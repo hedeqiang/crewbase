@@ -53,8 +53,8 @@ Windows. Please run them before you push.
 - **Web UI**: React and TypeScript. Icons come from `lucide-react`; don't use
   emoji as icons. Every string the user sees goes through `t()`, with the key
   in both `src/i18n/zh/<feature>.ts` (Chinese) and the same file under
-  `src/i18n/en/`. The build fails if a key is missing from either. Check light and dark themes and a phone-width window
-  (about 390px).
+  `src/i18n/en/`. The build fails if a key is missing from either. Check
+  light and dark themes and a phone-width window (about 390px).
 - **Dependencies**: prefer the official SDK of a service, at its newest
   version. Pin exact versions in `apps/web/package.json`.
 - **Security**: new tools state their category so the rule engine and
