@@ -1,0 +1,25 @@
+/* row menus */
+.rowmore { display: none; margin-left: auto; width: 22px; height: 22px; border-radius: var(--r-6); place-items: center; color: var(--muted); flex: none; }
+.rowmore:hover { background: var(--hover); color: var(--text); }
+.ci { position: relative; }
+.ci:hover .rowmore, .ci:focus-within .rowmore, .lsec.grp:hover .rowmore { display: grid; }
+.ci:hover .tm { visibility: hidden; }
+.ci .rowmore { position: absolute; right: 8px; top: 8px; }
+.lsec.grp .rowmore { width: 18px; height: 18px; }
+.rowmenu { position: fixed; z-index: var(--z-popover); padding: 4px; }
+.menu .mi.dng { color: var(--danger-text); }
+.menu .msep { height: 1px; background: var(--border); margin: 4px 2px; }
+.rmnote { margin: 0 0 6px; line-height: 1.6; color: var(--text2); }
+.modal.sm { width: min(400px, calc(100% - 24px)); }
+.ovscrim.show { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.28); z-index: var(--z-overlay-scrim); }
+.btn.dngfill { background: var(--danger); color: #fff; border-color: transparent; }
+.btn.dngfill:hover:not(:disabled) { opacity: .9; background: var(--danger); }
+
+.na-sugh, .wtplh { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.na-sugh .vsec { margin: 0; }
+.wtplh { width: 100%; margin: 14px 0 -4px; font-size: var(--fs-12); color: var(--muted); letter-spacing: .04em; }
+.btn.sm { height: 26px; padding: 0 10px; font-size: var(--fs-12); }
+.shuffle .muted { color: var(--muted); }
+.sugs { grid-template-columns: 1fr; }
+.sug { align-items: center; }
+

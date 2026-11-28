@@ -1,0 +1,36 @@
+/* ---- add provider: sections, icon picker, manual models */
+.ap-sec { font-size: var(--fs-12); color: var(--muted); margin: 12px 2px 8px; }
+.ap-sec:first-of-type { margin-top: 2px; }
+.ap-warn { display: flex; gap: 8px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-12); background: var(--amber-soft); color: var(--amber-text); font-size: var(--fs-13); line-height: 1.55; margin-bottom: 10px; }
+.ap-warn svg { flex: none; margin-top: 2px; }
+.ap-loading { display: flex; align-items: center; gap: 6px; padding: 8px 2px; }
+.ap-ident { display: flex; gap: 14px; align-items: flex-start; }
+.ap-ident .grow { flex: 1; min-width: 0; }
+.ap-iconpick { display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 6px; flex: none; width: 72px; }
+.ap-iconbtn { position: relative; width: 56px; height: 56px; border-radius: var(--r-16); border: 1px solid var(--border2); background: var(--raised); display: grid; place-items: center; }
+.ap-iconbtn:hover, .ap-iconbtn.on { border-color: var(--accent); }
+.ap-iconbtn > svg { position: absolute; right: 3px; bottom: 3px; color: var(--muted); }
+.ap-iconhint { font-size: var(--fs-11); color: var(--muted); display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ap-iconhint .linkbtn { font-size: var(--fs-11); display: inline-flex; align-items: center; gap: 4px; }
+.ap-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 6px; padding: 10px; margin: 10px 0 4px; border: 1px solid var(--border); border-radius: var(--r-12); background: var(--raised); max-height: 168px; overflow: auto; }
+.ap-ic { height: 38px; border-radius: var(--r-8); display: grid; place-items: center; border: 1px solid transparent; background: var(--surface); color: var(--text2); }
+.ap-ic:hover { border-color: var(--border2); }
+.ap-ic.sel { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.ap-ic.auto { color: var(--accent-text); }
+.ap-manual { width: 100%; margin: 8px 0 4px; resize: vertical; min-height: 64px; }
+.ap-err { color: var(--muted); word-break: break-all; }
+.amt { display: inline-flex; align-items: center; gap: 6px; color: var(--amber-text); }
+/* our letter tile: the first letter on a tint of a hue picked from the id */
+.pmark.mono-tile { border-radius: 26%; color: hsl(var(--h) 55% 32%); background: hsl(var(--h) 70% 90%); font-weight: 600; display: inline-grid; place-items: center; line-height: 1; letter-spacing: 0; box-shadow: inset 0 0 0 1px hsl(var(--h) 40% 50% / .18); }
+:root[data-theme="dark"] .pmark.mono-tile { color: hsl(var(--h) 75% 80%); background: hsl(var(--h) 35% 24%); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .pmark.mono-tile { color: hsl(var(--h) 75% 80%); background: hsl(var(--h) 35% 24%); } }
+@media (max-width: 560px) { .ap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ap-ident { flex-direction: column; align-items: stretch; } .ap-iconpick { flex-direction: row; width: auto; } }
+
+/* blank chats: a neutral speech-bubble tile instead of an agent avatar */
+.chatav { width: 32px; height: 32px; flex: none; border-radius: var(--r-8); display: grid; place-items: center; background: color-mix(in srgb, var(--c, var(--muted)) 16%, var(--page)); color: color-mix(in srgb, var(--c, var(--muted)) 88%, var(--text)); }
+.wacts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.thumbph { display: block; width: 120px; height: 90px; background: var(--sunken); }
+.pairsec { display: flex; align-items: center; gap: 6px; justify-content: center; color: var(--ok-text); font-size: var(--fs-13); margin: -4px 0 4px; }
+.paircode { letter-spacing: .12em; font-size: var(--fs-18); text-align: center; }
+.tokcard .fl { text-align: left; width: 100%; }
+

@@ -1,0 +1,22 @@
+/* ===== modal ===== */
+/* dialogs sit in the window below the desktop shell's title bar (its
+   traffic lights): --modal-top is 0 in a browser */
+.modal { position: fixed; left: 50%; top: calc(50% + var(--modal-top) / 2); transform: translate(-50%, -50%); width: min(460px, calc(100% - 24px)); max-height: calc(100% - 40px - var(--modal-top)); overflow: auto; background: var(--surface); border-radius: var(--r-16); box-shadow: var(--menu-shadow); z-index: var(--z-modal); }
+.mhd { display: flex; align-items: center; padding: 14px 16px 4px 18px; }
+.mhd h3 { margin: 0; font-size: var(--fs-16); font-weight: 600; flex: 1; }
+.mbd { padding: 0 18px 16px; }
+.mbd .fl:first-child { margin-top: 6px; }
+.mft { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.iwrap { display: flex; align-items: center; gap: 8px; cursor: text; }
+.iwrap input { border: 0; outline: none; background: transparent; flex: 1; min-width: 0; font-size: var(--fs-13); color: var(--text); }
+.iwrap:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.mpick { border: 1px solid var(--border2); border-radius: var(--r-12); max-height: 240px; overflow: auto; padding: 4px; }
+.mopt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border-radius: var(--r-8); text-align: left; }
+.mopt:hover { background: var(--hover); }
+.mopt[aria-selected="true"] { background: var(--accent-soft); }
+.mopt .g { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.mopt .g b { font-size: var(--fs-13); font-weight: 500; }
+.mopt .g span { font-size: var(--fs-12); color: var(--muted); }
+.mopt .ck { width: 16px; color: var(--accent-text); display: grid; place-items: center; }
+.fl .small { font-weight: 400; }
+

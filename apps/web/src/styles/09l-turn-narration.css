@@ -1,0 +1,22 @@
+/* approval answer on a tool step */
+.dtag { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: 6px; padding: 1px 8px; border-radius: var(--r-pill); font-size: var(--fs-11); line-height: 16px; white-space: nowrap; }
+.dtag.ok { color: var(--ok-text, #1a7f4b); background: color-mix(in srgb, var(--ok-text, #1a7f4b) 10%, transparent); }
+.dtag.no { color: var(--danger-text); background: color-mix(in srgb, var(--danger-text) 10%, transparent); }
+.stepnote { margin: 0 0 6px; color: var(--text2); }
+
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+/* a turn: narration (what the agent says while working) is quieter than
+   the answer and sits with the steps it introduces */
+/* narration differs from the answer by colour only: text being written
+   cannot know yet which it is, so it keeps its place and size and only
+   fades when a tool call shows it was narration */
+.m-agent.turn .narr { color: var(--text2); margin: 6px 0 0; }
+.m-agent.turn .narr.fresh { animation: narrfade .35s ease-out; }
+@keyframes narrfade { from { color: var(--text); } }
+.m-agent.turn .tans { margin-top: 6px; }
+.m-agent.turn .typing.in { padding: 6px 0 0; margin: 0; }
+
+/* a very long message folds; the button shows the rest */
+.m-user .bubble .bubmore { display: block; margin-top: 6px; font-size: var(--fs-12); font-weight: 500; color: var(--accent-text); background: none; border: 0; padding: 0; cursor: pointer; }
+.feed[data-bubbles="solid"] .m-user .bubble .bubmore { color: inherit; text-decoration: underline; }
+

@@ -1,0 +1,33 @@
+/* narrow screens: selects never push the page sideways */
+.ssel { min-width: 0; max-width: 100%; }
+@media (max-width: 560px) {
+  .ssel select { min-width: 0; width: 100%; }
+  .routerow .ssel, .addrow .ssel { flex: 1 1 100%; }
+  .routerow .arrow { display: none; }
+  .srow { flex-wrap: wrap; }
+  .srow .c { flex: 1 1 auto; justify-content: flex-end; min-width: 0; }
+}
+.snomatch { padding: 8px 12px; }
+
+/* new channel: members are checkboxes numbered in pick order */
+.ncnote { margin: -2px 0 8px; }
+.mopt .mbox { width: 18px; height: 18px; flex: none; border-radius: var(--r-4); border: 1.5px solid var(--border2); display: grid; place-items: center; font-size: var(--fs-11); font-weight: 600; color: #fff; transition: background var(--dur-fast), border-color var(--dur-fast); }
+.mopt .mbox.on { background: var(--accent); border-color: var(--accent); }
+
+/* answer versions after 重新生成: ‹ 2 / 3 › */
+.vswitch { display: flex; align-items: center; gap: 4px; margin: -4px 0 8px 40px; font-size: var(--fs-12); color: var(--muted); }
+.vswitch .ib { width: 22px; height: 22px; }
+.vswitch .ib:disabled { opacity: .35; }
+.versions.old .supbody { opacity: .7; }
+
+/* your bubbles in the agent's (channel's) colour: settings › 通用 › 外观 */
+.feed[data-bubbles="tint"] .m-user .bubble { background: color-mix(in srgb, var(--ac) 18%, var(--page)); }
+.feed[data-bubbles="solid"] .m-user .bubble { background: var(--ac); color: var(--ac-ink); }
+.feed[data-bubbles="solid"] .m-user .bubble .from { color: inherit; opacity: .75; }
+.mchip { color: var(--accent-text); font-weight: 600; }
+.feed[data-bubbles="solid"] .m-user .bubble .mchip { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.feed[data-bubbles="solid"] .m-user .bubble a { color: inherit; text-decoration: underline; }
+.bubseg .sw { display: inline-block; width: 10px; height: 10px; border-radius: var(--r-4); margin-right: 6px; vertical-align: -1px; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .feed[data-bubbles="tint"] .m-user .bubble { background: color-mix(in srgb, var(--ac) 28%, var(--page)); } }
+:root[data-theme="dark"] .feed[data-bubbles="tint"] .m-user .bubble { background: color-mix(in srgb, var(--ac) 28%, var(--page)); }
+

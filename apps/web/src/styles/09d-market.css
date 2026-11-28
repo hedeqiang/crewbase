@@ -1,0 +1,71 @@
+/* ===== 设置 › 插件与技能 (marketplace) =====
+   Two-column rows (40px icon, name, one-line description, + button);
+   the grid follows the pane's width, not the window's. */
+.mkwrap { container-type: inline-size; }
+.mkwrap > * { max-width: 1040px; }
+.search.mksearch { height: 38px; border-radius: var(--r-8); padding: 0 12px; margin-bottom: 22px; background: var(--raised); }
+.search.mksearch input { font-size: var(--fs-14); }
+.search.mksearch input::-webkit-search-cancel-button { display: none; }
+.mksec { margin-bottom: 26px; }
+.mksec h3 { margin: 0; font-size: var(--fs-14); font-weight: 600; }
+.mksec > .small { margin: 2px 0 8px; }
+.mksh { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-height: 26px; }
+.mksh .sp { flex: 1; }
+.mkgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; row-gap: 2px; margin: 0 -8px; }
+@container (max-width: 600px) { .mkgrid { grid-template-columns: minmax(0, 1fr); } }
+.mkrow { display: flex; align-items: center; gap: 12px; padding: 9px 8px; border-radius: var(--r-12); min-width: 0; }
+.mkgrid .mkrow:hover { background: var(--hover); }
+.mkrow > .g { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.mkrow > .g > b { font-size: var(--fs-14); font-weight: 600; display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.mkrow > .g > b .pill { flex: none; }
+.mkrow a.btn, .mksign a.btn, .mkdlg .mft a.btn { text-decoration: none; }
+.mkrow > .g > span { font-size: var(--fs-13); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mkrow > .g > span.mono { font-size: var(--fs-12); }
+.mkic { width: 40px; height: 40px; border-radius: var(--r-8); flex: none; display: grid; place-items: center; background: var(--raised); box-shadow: inset 0 0 0 1px var(--border); color: var(--text2); }
+.mkic.brand { color: var(--text); }
+.mkic.brand svg { width: 22px; height: 22px; display: block; }
+.mkrow .pmark.mono-tile, .mkdlg .pmark.mono-tile { border-radius: var(--r-8); font-size: var(--fs-18) !important; }
+.mkadd { width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center; border: 1px solid var(--border2); color: var(--text2); background: var(--surface); }
+.mkadd:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.mkadd.done { border-color: transparent; background: var(--ok-soft); color: var(--ok-text); }
+.mkmore { margin-top: 6px; font-size: var(--fs-13); font-weight: 500; color: var(--accent-text); padding: 3px 0; }
+.mkmore:hover { text-decoration: underline; }
+.mklist { border: 1px solid var(--border); border-radius: var(--r-14); background: var(--surface); }
+.mkirow + .mkirow { border-top: 1px solid var(--border); }
+.mkirow > .mkrow { padding: 10px 12px; }
+.mkirow.off .mkic, .mkirow.off .mkrow > .g > b { opacity: .6; }
+.mkirow .mkerr { padding: 0 12px 10px 64px; overflow-wrap: anywhere; }
+.mkirow .mknotice { padding: 0 12px 10px 64px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mkto { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; }
+.mkdetail { padding: 0 12px 10px 64px; }
+.mkpath { margin-top: 12px; }
+.mkdlg .mhd { gap: 12px; padding-top: 16px; }
+.mkdlg .mkdesc { margin: 8px 0 0; }
+.mkep { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; min-width: 0; }
+.mkep span { flex: none; }
+.mkep code { min-width: 0; color: var(--text2); }
+.mknote { font-size: var(--fs-13); color: var(--text2); background: var(--sunken); border-radius: var(--r-8); padding: 9px 12px; margin: 12px 0 0; line-height: 1.6; }
+.mksign { margin-top: 14px; }
+.mksign .spin { vertical-align: -1px; margin-right: 4px; }
+.mkic.brand.tile { padding: 0; overflow: hidden; box-shadow: none; background: none; outline: 1px solid var(--border); outline-offset: -1px; }
+.mkic.brand.tile svg { width: 40px; height: 40px; }
+.mkic.brand.wide svg { width: 32px; height: auto; }
+.mkrow > .g > span.mkrerr { font-size: var(--fs-12); color: var(--danger-text); }
+.mkconn { flex: none; min-width: 64px; justify-content: center; }
+.mkst { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-13); font-weight: 500; color: var(--muted); white-space: nowrap; }
+.mkst.ok { color: var(--ok-text); }
+.mkst.err { color: var(--danger-text); }
+.mkrow > .ix { flex: none; margin-left: -6px; }
+.mkcode { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 14px 0 12px; padding: 14px; border-radius: var(--r-12); background: var(--sunken); }
+.mkcode code { font: 600 var(--fs-24)/1.2 var(--mono, ui-monospace, monospace); letter-spacing: .12em; color: var(--text); user-select: all; }
+.mkghopen { width: 100%; justify-content: center; text-decoration: none; }
+.mkghwait { margin: 12px 0 0; text-align: center; }
+.mkghwait .spin, .mkghmsg .spin { vertical-align: -1px; margin-right: 4px; }
+.mkghmsg { margin: 12px 0 0; }
+@container (max-width: 600px) {
+  .mkirow .mkerr, .mkirow .mknotice, .mkdetail { padding-left: 12px; }
+  .mkirow > .mkrow { gap: 10px; }
+  .mkirow > .mkrow .btn.sm { padding: 0 8px; }
+}
+
+

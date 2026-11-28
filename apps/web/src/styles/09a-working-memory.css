@@ -1,0 +1,11 @@
+/* working memory (panel) */
+button.qi.wrow { width: 100%; text-align: left; background: none; border: 0; font: inherit; color: inherit; cursor: pointer; border-radius: var(--r-8); }
+button.qi.wrow:hover { background: var(--hover); }
+.psec.phead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.psec.phead .linkbtn { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12); }
+button.psec.toggle { width: 100%; background: none; border: 0; font-family: inherit; cursor: pointer; padding-left: 0; padding-right: 0; text-align: left; }
+.told { display: flex; flex-direction: column; gap: 8px; margin-bottom: 6px; }
+.toldi { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-13); padding: 8px 10px; border-radius: var(--r-8); background: var(--sunken); }
+.modal.wide { width: min(720px, calc(100vw - 32px)); }
+.wview { max-height: min(70vh, 640px); overflow: auto; }
+
