@@ -65,6 +65,7 @@ import giteeai from "@lobehub/icons-static-svg/icons/giteeai.svg?raw";
 import aihubmix from "@lobehub/icons-static-svg/icons/aihubmix-color.svg?raw";
 import ai302 from "@lobehub/icons-static-svg/icons/ai302-color.svg?raw";
 import zai from "@lobehub/icons-static-svg/icons/zai.svg?raw";
+import xiaomimimo from "@lobehub/icons-static-svg/icons/xiaomimimo.svg?raw";
 
 const ICONS: Record<string, string> = {
   anthropic, claude, codex, cursor, deepseek, doubao, gemini, grok, groq, kimi, lmstudio, magpie,
@@ -72,7 +73,7 @@ const ICONS: Record<string, string> = {
   xai, volcengine, baichuan, hunyuan, stepfun, yi, wenxin, spark, together, fireworks, perplexity,
   cohere, nvidia, azure, bedrock, vertexai, cloudflare, antigravity, meta, githubcopilot,
   // providers offered in 添加提供方
-  cerebras, deepinfra, sambanova, nebius, novita, hyperbolic, huggingface, github, vercel, modelscope, ppio, qiniu, infinigence, giteeai, aihubmix, ai302, zai,
+  cerebras, deepinfra, sambanova, nebius, novita, hyperbolic, huggingface, github, vercel, modelscope, ppio, qiniu, infinigence, giteeai, aihubmix, ai302, zai, xiaomimimo,
 };
 
 /** The raw SVG of an icon key (undefined when there is none). */

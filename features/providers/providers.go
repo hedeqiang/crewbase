@@ -112,6 +112,8 @@ var Presets = []Preset{
 	{ID: "baichuan", Name: "百川智能", API: APIOpenAI, BaseURL: "https://api.baichuan-ai.com/v1", KeyURL: "https://platform.baichuan-ai.com/console/apikey", Icon: "baichuan", Group: "cn", Desc: "Baichuan 系列"},
 	{ID: "spark", Name: "讯飞星火", API: APIOpenAI, BaseURL: "https://spark-api-open.xf-yun.com/v1", KeyURL: "https://console.xfyun.cn/services/bm4", Icon: "spark", Group: "cn", Desc: "星火系列，Key 填控制台的 APIPassword",
 		ModelHint: "模型 ID，如 4.0Ultra、generalv3.5、lite"},
+	{ID: "xiaomi", Name: "小米 MiMo", API: APIOpenAI, BaseURL: "https://api.xiaomimimo.com/v1", KeyURL: "https://platform.xiaomimimo.com/", Icon: "xiaomimimo", Group: "cn", Desc: "MiMo 系列，小米开放平台",
+		ModelHint: "模型 ID，如 mimo-v2-flash"},
 	{ID: "moonshot-intl", Name: "Kimi（国际版）", API: APIOpenAI, BaseURL: "https://api.moonshot.ai/v1", KeyURL: "https://platform.moonshot.ai/console/api-keys", Icon: "kimi", Group: "cn", Desc: "Kimi 的国际站，海外账号用"},
 	{ID: "zai", Name: "Z.ai（智谱国际版）", API: APIOpenAI, BaseURL: "https://api.z.ai/api/paas/v4", KeyURL: "https://z.ai/manage-apikey/apikey-list", Icon: "zai", Group: "cn", Desc: "GLM 系列的国际站"},
 	{ID: "qwen-intl", Name: "Qwen（阿里云国际版）", API: APIOpenAI, BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", KeyURL: "https://modelstudio.console.alibabacloud.com/", Icon: "qwen", Group: "cn", Desc: "Model Studio 国际站"},
