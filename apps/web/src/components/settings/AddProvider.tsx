@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, KeyRound, Loader2, Plus, Search, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, KeyRound, Loader2, Plus, Search, ShieldCheck, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API, desktop, type ModelKind, type ProviderPreset, type ProviderTestResult, type UserProvider } from "../../api";
 import { classifyModelId, modelKind } from "../../format";
@@ -363,7 +363,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                 <span className="flh">
                   {t("ap.key")}
                   {pre?.keyURL && (
-                    <button type="button" className="linkbtn" onClick={() => open(pre.keyURL)}>
+                    <button type="button" className="linkbtn ap-keylink" onClick={() => open(pre.keyURL)}>
                       {t("ap.getKey")} <ExternalLink size={12} />
                     </button>
                   )}
@@ -384,7 +384,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                     onKeyDown={(e) => e.key === "Enter" && (key || edit) && void runTest()}
                   />
                 </span>
-                <span className="small">{edit ? t("ap.keyKeepNote") : t("ap.keyNote")}</span>
+                <span className="small ap-keynote">{edit ? t("ap.keyKeepNote") : t("ap.keyNote")}</span>
               </label>
               {showIdent ? (
                 <label className="fl">
@@ -547,7 +547,10 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
             <p className="small ap-note">{t("ap.subNote")}</p>
           </div>
         ) : (
-          <div className="apage-body apage-key">{keyBody}</div>
+          <div className="apage-body apage-key">
+            <div className="apk-main">{keyBody}</div>
+            <ProviderAside pre={pre} custom={custom} api={api} baseURL={baseURL} test={test} onOpen={open} />
+          </div>
         )}
       </div>
     );
@@ -565,6 +568,84 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
         <div className="mbd">{step === "pick" ? pickBody : keyBody}</div>
       </div>
     </>
+  );
+}
+
+/** The key step's side panel (page mode): how to connect this provider,
+ *  what it is, and where the key goes. Built from the preset itself. */
+function ProviderAside({
+  pre,
+  custom,
+  api,
+  baseURL,
+  test,
+  onOpen,
+}: {
+  pre: ProviderPreset | null;
+  custom: boolean;
+  api: string;
+  baseURL: string;
+  test: ProviderTestResult | null;
+  onOpen: (url?: string) => void;
+}) {
+  const done = { key: !!test?.ok || !!test?.manualModels, models: !!test?.ok };
+  const steps = custom
+    ? [t("apx.c1"), t("apx.c2"), t("apx.c3")]
+    : [pre?.keyURL ? t("apx.s1", { name: pre?.name ?? "" }) : t("apx.s1nolink"), t("apx.s2"), t("apx.s3")];
+  const proto = api === "anthropic" ? "Anthropic Messages" : api === "gemini" ? "Google Gemini" : "OpenAI Chat Completions";
+  return (
+    <aside className="apk-side" aria-label={t("apx.title")}>
+      <section className="apk-card">
+        <h4>{t("apx.title")}</h4>
+        <ol className="apk-steps">
+          {steps.map((x, i) => {
+            const on = i === 0 ? done.key : i === 1 ? done.key : done.models;
+            return (
+              <li key={i} className={on ? "done" : ""}>
+                <span className="apk-n" aria-hidden>
+                  {on ? <Check size={12} /> : i + 1}
+                </span>
+                <span>{x}</span>
+              </li>
+            );
+          })}
+        </ol>
+        {!custom && pre?.keyURL && (
+          <button type="button" className="btn sm apk-go" onClick={() => onOpen(pre.keyURL)}>
+            <KeyRound size={13} />
+            {t("apx.getKey", { name: pre.name })}
+            <ExternalLink size={12} />
+          </button>
+        )}
+      </section>
+
+      <section className="apk-card">
+        <h4>{t("apx.about")}</h4>
+        <dl className="apk-facts">
+          {!custom && pre?.desc && (
+            <>
+              <dt>{t("apx.offers")}</dt>
+              <dd>{pre.desc}</dd>
+            </>
+          )}
+          <dt>{t("apx.protocol")}</dt>
+          <dd>{proto}</dd>
+          <dt>{t("apx.endpoint")}</dt>
+          <dd className={"mono" + (baseURL ? "" : " apk-ph")}>{baseURL || "https://…/v1"}</dd>
+          {!custom && pre?.modelHint && (
+            <>
+              <dt>{t("apx.models")}</dt>
+              <dd>{pre.modelHint}</dd>
+            </>
+          )}
+        </dl>
+      </section>
+
+      <p className="apk-safe">
+        <ShieldCheck size={14} />
+        <span>{t("apx.safe")}</span>
+      </p>
+    </aside>
   );
 }
 
