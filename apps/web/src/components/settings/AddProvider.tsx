@@ -91,6 +91,8 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
     setBaseURL(p?.baseURL ?? "");
     setApi(p?.api ?? "openai");
     setIcon(p?.icon ?? "");
+    // a key typed for another provider is not carried over to this one
+    setKey("");
     setTest(null);
     setExtra([]);
     setPicked(new Set());
