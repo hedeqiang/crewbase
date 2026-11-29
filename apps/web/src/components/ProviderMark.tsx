@@ -48,12 +48,31 @@ import vertexai from "@lobehub/icons-static-svg/icons/vertexai-color.svg?raw";
 import cloudflare from "@lobehub/icons-static-svg/icons/cloudflare-color.svg?raw";
 import antigravity from "@lobehub/icons-static-svg/icons/antigravity-color.svg?raw";
 import meta from "@lobehub/icons-static-svg/icons/meta-color.svg?raw";
+import cerebras from "@lobehub/icons-static-svg/icons/cerebras-color.svg?raw";
+import deepinfra from "@lobehub/icons-static-svg/icons/deepinfra-color.svg?raw";
+import sambanova from "@lobehub/icons-static-svg/icons/sambanova-color.svg?raw";
+import nebius from "@lobehub/icons-static-svg/icons/nebius.svg?raw";
+import novita from "@lobehub/icons-static-svg/icons/novita-color.svg?raw";
+import hyperbolic from "@lobehub/icons-static-svg/icons/hyperbolic-color.svg?raw";
+import huggingface from "@lobehub/icons-static-svg/icons/huggingface-color.svg?raw";
+import github from "@lobehub/icons-static-svg/icons/github.svg?raw";
+import vercel from "@lobehub/icons-static-svg/icons/vercel.svg?raw";
+import modelscope from "@lobehub/icons-static-svg/icons/modelscope-color.svg?raw";
+import ppio from "@lobehub/icons-static-svg/icons/ppio-color.svg?raw";
+import qiniu from "@lobehub/icons-static-svg/icons/qiniu-color.svg?raw";
+import infinigence from "@lobehub/icons-static-svg/icons/infinigence-color.svg?raw";
+import giteeai from "@lobehub/icons-static-svg/icons/giteeai.svg?raw";
+import aihubmix from "@lobehub/icons-static-svg/icons/aihubmix-color.svg?raw";
+import ai302 from "@lobehub/icons-static-svg/icons/ai302-color.svg?raw";
+import zai from "@lobehub/icons-static-svg/icons/zai.svg?raw";
 
 const ICONS: Record<string, string> = {
   anthropic, claude, codex, cursor, deepseek, doubao, gemini, grok, groq, kimi, lmstudio, magpie,
   minimax, mistral, moonshot, ollama, openai, opencode, openrouter, qwen, siliconcloud, vllm, zhipu,
   xai, volcengine, baichuan, hunyuan, stepfun, yi, wenxin, spark, together, fireworks, perplexity,
   cohere, nvidia, azure, bedrock, vertexai, cloudflare, antigravity, meta, githubcopilot,
+  // providers offered in 添加提供方
+  cerebras, deepinfra, sambanova, nebius, novita, hyperbolic, huggingface, github, vercel, modelscope, ppio, qiniu, infinigence, giteeai, aihubmix, ai302, zai,
 };
 
 /** The raw SVG of an icon key (undefined when there is none). */

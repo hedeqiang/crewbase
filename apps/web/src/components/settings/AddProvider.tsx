@@ -1,8 +1,8 @@
-import { AlertTriangle, Check, ChevronDown, ChevronRight, ExternalLink, KeyRound, Loader2, Plus, Search, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, KeyRound, Loader2, Plus, Search, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API, desktop, type ModelKind, type ProviderPreset, type ProviderTestResult, type UserProvider } from "../../api";
 import { classifyModelId, modelKind } from "../../format";
-import { t } from "../../i18n";
+import { t, type Key } from "../../i18n";
 import { resync, toast } from "../../store";
 import { autoIcon, IconMark, PICKABLE, ProviderMark } from "../ProviderMark";
 import { ModelChecklist } from "./ModelChecklist";
@@ -17,7 +17,7 @@ type Step = "pick" | "key";
  *  models step: the listing is fetched again with the stored key, models
  *  can be ticked / unticked or typed by hand, and a blank key keeps the
  *  stored one. */
-export function AddProviderDialog({ onClose, existing, edit }: { onClose: () => void; existing: string[]; edit?: UserProvider }) {
+export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: () => void; existing: string[]; edit?: UserProvider; page?: boolean }) {
   const [presets, setPresets] = useState<ProviderPreset[] | null>(null);
   const [loadErr, setLoadErr] = useState("");
   const [step, setStep] = useState<Step>(edit ? "key" : "pick");
@@ -64,9 +64,24 @@ export function AddProviderDialog({ onClose, existing, edit }: { onClose: () => 
     const ql = q.trim().toLowerCase();
     return (presets ?? []).filter((p) => !ql || p.name.toLowerCase().includes(ql) || p.id.includes(ql));
   }, [presets, q]);
-  const vendors = list.filter((p) => !p.group);
+  // the three kinds of preset; on the page a row of chips picks one
+  const [cat, setCat] = useState<"all" | Group>("all");
+  const groups = (["intl", "cn", "platform"] as Group[]).map((g) => ({ g, items: list.filter((p) => groupOf(p) === g) }));
+  const vendors = list.filter((p) => groupOf(p) !== "platform");
   const platforms = list.filter((p) => p.group === "platform");
   const showCustom = !q.trim() || t("ap.custom").toLowerCase().includes(q.trim().toLowerCase()) || !list.length;
+  // Esc on the page: from the key step back to the list, from the list out
+  useEffect(() => {
+    if (!page) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      e.preventDefault();
+      if (step === "key" && !edit) setStep("pick");
+      else onClose();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [page, step, edit, onClose]);
 
   const choose = (p: ProviderPreset | null) => {
     setPre(p);
@@ -204,19 +219,9 @@ export function AddProviderDialog({ onClose, existing, edit }: { onClose: () => 
   const [fresh] = useState(() => unseenNew());
   useEffect(() => markNewSeen(), []);
 
-  return (
+  const title = edit ? t("ap.edit", { name: edit.name || edit.id }) : step === "pick" ? t("set.addProvider") : t("ap.connect", { name: name || t("ap.custom") });
+  const pickBody = (
     <>
-      <div className="ovscrim show" onMouseDown={onClose} />
-      <div className="modal addprov" role="dialog" aria-modal="true" aria-label={edit ? t("ap.edit", { name: edit.name || edit.id }) : t("set.addProvider")}>
-        <div className="mhd">
-          <h3>{edit ? t("ap.edit", { name: edit.name || edit.id }) : step === "pick" ? t("set.addProvider") : t("ap.connect", { name: name || t("ap.custom") })}</h3>
-          <button className="ib" type="button" aria-label={t("common.close")} onClick={onClose}>
-            <X size={16} />
-          </button>
-        </div>
-        <div className="mbd">
-          {step === "pick" ? (
-            <>
               <label className="search ap-search">
                 <Search size={14} />
                 <input autoFocus value={q} placeholder={t("ap.search")} onChange={(e) => setQ(e.target.value)} />
@@ -255,9 +260,10 @@ export function AddProviderDialog({ onClose, existing, edit }: { onClose: () => 
                 )}
               </div>
               <p className="small ap-note">{t("ap.subNote")}</p>
-            </>
-          ) : (
-            <>
+    </>
+  );
+  const keyBody = (
+    <>
               {!showIdent && pre && (
                 <div className="ap-who">
                   <IconMark icon={pre.icon || pre.id} id={pre.id} label={pre.name} size={36} />
@@ -462,13 +468,107 @@ export function AddProviderDialog({ onClose, existing, edit }: { onClose: () => 
                   </button>
                 )}
               </div>
-            </>
+    </>
+  );
+
+  // 设置 › 模型 › 添加提供方 as a page of its own (many presets do not fit
+  // a dialog): a bar with 返回 and the search, chips for the kinds, a grid
+  if (page)
+    return (
+      <div className="apage" role="region" aria-label={title}>
+        <div className="apage-bar">
+          <button className="btn ghost sm" type="button" onClick={() => (step === "key" && !edit ? setStep("pick") : onClose())}>
+            <ChevronLeft size={14} />
+            {step === "key" && !edit ? t("ap.allProviders") : t("set.models")}
+          </button>
+          <b className="apage-t">{title}</b>
+          {step === "pick" && (
+            <label className="search apage-q">
+              <Search size={14} />
+              <input autoFocus value={q} placeholder={t("ap.search")} aria-label={t("ap.search")} onChange={(e) => setQ(e.target.value)} />
+            </label>
           )}
         </div>
+        {step === "pick" ? (
+          <div className="apage-body">
+            <div className="apage-cats" role="tablist" aria-label={t("ap.kinds")}>
+              <button type="button" role="tab" aria-selected={cat === "all"} className={"mkkind" + (cat === "all" ? " on" : "")} onClick={() => setCat("all")}>
+                {t("ap.g.all")}
+                <span>{list.length}</span>
+              </button>
+              {groups.map(({ g, items }) => (
+                <button key={g} type="button" role="tab" aria-selected={cat === g} className={"mkkind" + (cat === g ? " on" : "")} onClick={() => setCat(g)}>
+                  {t(`ap.g.${g}` as Key)}
+                  <span>{items.length}</span>
+                </button>
+              ))}
+            </div>
+            {loadErr && (
+              <div className="ap-warn">
+                <AlertTriangle size={15} />
+                <span>{loadErr}</span>
+              </div>
+            )}
+            {presets === null && !loadErr && (
+              <div className="small ap-loading">
+                <Loader2 size={14} className="spin" /> {t("common.loading")}
+              </div>
+            )}
+            {groups
+              .filter(({ g, items }) => items.length > 0 && (cat === "all" || cat === g))
+              .map(({ g, items }) => (
+                <section key={g} className="apage-sec">
+                  <div className="ap-sec">
+                    {t(`ap.g.${g}` as Key)} <span className="muted">{items.length}</span>
+                  </div>
+                  <div className="ap-grid apage-grid">{items.map(card)}</div>
+                </section>
+              ))}
+            {showCustom && (
+              <section className="apage-sec">
+                <div className="ap-sec">{t("ap.g.other")}</div>
+                <div className="ap-grid apage-grid">
+                  <button type="button" className="ap-card" disabled={!!loadErr} onClick={() => choose(null)}>
+                    <span className="ap-plus">
+                      <Plus size={14} />
+                    </span>
+                    <span className="ap-ct">
+                      <b>{t("ap.custom")}</b>
+                      <span>{t("ap.customDesc")}</span>
+                    </span>
+                    <ChevronRight size={15} className="ap-go" />
+                  </button>
+                </div>
+              </section>
+            )}
+            {q.trim() && list.length === 0 && <p className="small muted apage-none">{t("ap.noMatch", { q: q.trim() })}</p>}
+            <p className="small ap-note">{t("ap.subNote")}</p>
+          </div>
+        ) : (
+          <div className="apage-body apage-key">{keyBody}</div>
+        )}
+      </div>
+    );
+
+  return (
+    <>
+      <div className="ovscrim show" onMouseDown={onClose} />
+      <div className="modal addprov" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="mhd">
+          <h3>{title}</h3>
+          <button className="ib" type="button" aria-label={t("common.close")} onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+        <div className="mbd">{step === "pick" ? pickBody : keyBody}</div>
       </div>
     </>
   );
 }
+
+/** The kinds of preset: international vendors, Chinese vendors, platforms. */
+type Group = "intl" | "cn" | "platform";
+const groupOf = (p: ProviderPreset): Group => (p.group === "platform" ? "platform" : p.group === "cn" ? "cn" : "intl");
 
 /** Providers new in this version: a dot on their card until the add
  *  dialog has been opened once. */

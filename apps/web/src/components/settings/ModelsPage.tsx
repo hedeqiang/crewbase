@@ -111,29 +111,23 @@ export function Models() {
         right={
           <>
             <div className="seg">
-              <button type="button" aria-pressed={tab === "providers"} onClick={() => setTab("providers")}>
+              <button type="button" aria-pressed={tab === "providers" && !adding} onClick={() => (setAdding(false), setTab("providers"))}>
                 {t("set.providers")}
               </button>
-              <button type="button" aria-pressed={tab === "routing"} onClick={() => setTab("routing")}>
+              <button type="button" aria-pressed={tab === "routing" && !adding} onClick={() => (setAdding(false), setTab("routing"))}>
                 {t("set.routing")}
               </button>
-              <button type="button" aria-pressed={tab === "catalog"} onClick={() => setTab("catalog")}>
+              <button type="button" aria-pressed={tab === "catalog" && !adding} onClick={() => (setAdding(false), setTab("catalog"))}>
                 {t("mcat.tab")}
               </button>
             </div>
-            <button className="btn" type="button" onClick={() => setAdding(true)}>
+            <button className="btn" type="button" aria-pressed={adding} onClick={() => setAdding(true)}>
               <Plus size={14} />
               {t("set.addProvider")}
             </button>
           </>
         }
       />
-      {adding && (
-        <AddProviderDialog
-          existing={providers.map((p) => p.id)}
-          onClose={() => setAdding(false)}
-        />
-      )}
       {editing && (
         <AddProviderDialog
           existing={providers.map((p) => p.id)}
@@ -145,7 +139,10 @@ export function Models() {
         />
       )}
       {choosingMagpie && <MagpieModelsDialog onClose={() => setChoosingMagpie(false)} />}
-      {tab === "routing" ? (
+      {/* 添加提供方 is a page in place of the providers (dozens of presets) */}
+      {adding ? (
+        <AddProviderDialog page existing={providers.map((p) => p.id)} onClose={() => setAdding(false)} />
+      ) : tab === "routing" ? (
         <Routing />
       ) : tab === "catalog" ? (
         <ModelCatalog />
