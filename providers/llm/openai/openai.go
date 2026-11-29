@@ -79,6 +79,9 @@ var Presets = map[string]Preset{
 	"minimax":     {BaseURL: "https://api.minimaxi.com/v1", APIKeyEnv: "MINIMAX_API_KEY", EffortStyle: "none"},
 	"volcengine":  {BaseURL: "https://ark.cn-beijing.volces.com/api/v3", APIKeyEnv: "ARK_API_KEY", EffortStyle: "none"},
 	"zhipu":       {BaseURL: "https://open.bigmodel.cn/api/paas/v4", APIKeyEnv: "ZHIPU_API_KEY", EffortStyle: "zhipu", EffortModels: regexp.MustCompile(`^glm-(4\.[5-9]|[5-9])`)},
+	// international endpoints of the vendors above: the same dialect
+	"zai":       {BaseURL: "https://api.z.ai/api/paas/v4", APIKeyEnv: "ZAI_API_KEY", EffortStyle: "zhipu", EffortModels: regexp.MustCompile(`^glm-(4\.[5-9]|[5-9])`)},
+	"qwen-intl": {BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", APIKeyEnv: "DASHSCOPE_API_KEY", EffortStyle: "qwen", EffortModels: regexp.MustCompile(`qwen3|qwen-plus|qwen-turbo|qwen-flash|qwq`)},
 }
 
 // ProviderConfig configures one provider instance.

@@ -83,24 +83,63 @@ type Preset struct {
 }
 
 // Presets are offered in the UI; anything else is "自定义（OpenAI 兼容）".
+// Groups: "" international model vendors, "cn" Chinese model vendors (and
+// their international endpoints), "platform" aggregators and inference
+// platforms. Local runtimes (Ollama, LM Studio) are found by llm-local.
 var Presets = []Preset{
-	// official model vendors
+	// international model vendors
 	{ID: "anthropic", Name: "Anthropic", API: APIAnthropic, BaseURL: "https://api.anthropic.com", KeyURL: "https://console.anthropic.com/settings/keys", Icon: "anthropic", Desc: "Claude 系列，官方 API"},
 	{ID: "openai", Name: "OpenAI", API: APIOpenAI, BaseURL: "https://api.openai.com/v1", KeyURL: "https://platform.openai.com/api-keys", Icon: "openai", Desc: "GPT 与 o 系列，官方 API"},
 	{ID: "gemini", Name: "Google Gemini", API: APIGemini, BaseURL: "https://generativelanguage.googleapis.com", KeyURL: "https://aistudio.google.com/apikey", Icon: "gemini", Desc: "Gemini 系列，Google AI Studio"},
-	{ID: "deepseek", Name: "DeepSeek", API: APIOpenAI, BaseURL: "https://api.deepseek.com", KeyURL: "https://platform.deepseek.com/api_keys", Icon: "deepseek", Desc: "DeepSeek V 与 R 系列，价格低"},
 	{ID: "xai", Name: "xAI", API: APIOpenAI, BaseURL: "https://api.x.ai/v1", KeyURL: "https://console.x.ai/", Icon: "xai", Desc: "Grok 系列"},
-	{ID: "moonshot", Name: "Kimi（月之暗面）", API: APIOpenAI, BaseURL: "https://api.moonshot.cn/v1", KeyURL: "https://platform.moonshot.cn/console/api-keys", Icon: "kimi", Desc: "Kimi 系列，长上下文"},
-	{ID: "zhipu", Name: "智谱 GLM", API: APIOpenAI, BaseURL: "https://open.bigmodel.cn/api/paas/v4", KeyURL: "https://open.bigmodel.cn/usercenter/apikeys", Icon: "zhipu", Desc: "GLM 系列"},
-	{ID: "minimax", Name: "MiniMax", API: APIOpenAI, BaseURL: "https://api.minimaxi.com/v1", KeyURL: "https://platform.minimaxi.com/user-center/basic-information/interface-key", Icon: "minimax", Desc: "MiniMax 系列"},
-	{ID: "qwen", Name: "通义千问（阿里云百炼）", API: APIOpenAI, BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", KeyURL: "https://bailian.console.aliyun.com/", Icon: "qwen", Desc: "Qwen 系列，阿里云百炼"},
-	{ID: "volcengine", Name: "火山引擎（豆包）", API: APIOpenAI, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", KeyURL: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey", Icon: "volcengine", Desc: "豆包与托管的开源模型",
+	{ID: "mistral", Name: "Mistral", API: APIOpenAI, BaseURL: "https://api.mistral.ai/v1", KeyURL: "https://console.mistral.ai/api-keys", Icon: "mistral", Desc: "Mistral 与 Codestral"},
+	{ID: "cohere", Name: "Cohere", API: APIOpenAI, BaseURL: "https://api.cohere.ai/compatibility/v1", KeyURL: "https://dashboard.cohere.com/api-keys", Icon: "cohere", Desc: "Command 系列"},
+	{ID: "perplexity", Name: "Perplexity", API: APIOpenAI, BaseURL: "https://api.perplexity.ai", KeyURL: "https://www.perplexity.ai/settings/api", Icon: "perplexity", Desc: "Sonar 系列，自带联网搜索",
+		ModelHint: "模型 ID，如 sonar、sonar-pro、sonar-reasoning-pro"},
+	// Chinese model vendors
+	{ID: "deepseek", Name: "DeepSeek", API: APIOpenAI, BaseURL: "https://api.deepseek.com", KeyURL: "https://platform.deepseek.com/api_keys", Icon: "deepseek", Group: "cn", Desc: "DeepSeek V 与 R 系列，价格低"},
+	{ID: "moonshot", Name: "Kimi（月之暗面）", API: APIOpenAI, BaseURL: "https://api.moonshot.cn/v1", KeyURL: "https://platform.moonshot.cn/console/api-keys", Icon: "kimi", Group: "cn", Desc: "Kimi 系列，长上下文"},
+	{ID: "zhipu", Name: "智谱 GLM", API: APIOpenAI, BaseURL: "https://open.bigmodel.cn/api/paas/v4", KeyURL: "https://open.bigmodel.cn/usercenter/apikeys", Icon: "zhipu", Group: "cn", Desc: "GLM 系列"},
+	{ID: "qwen", Name: "通义千问（阿里云百炼）", API: APIOpenAI, BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", KeyURL: "https://bailian.console.aliyun.com/", Icon: "qwen", Group: "cn", Desc: "Qwen 系列，阿里云百炼"},
+	{ID: "volcengine", Name: "火山引擎（豆包）", API: APIOpenAI, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", KeyURL: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey", Icon: "volcengine", Group: "cn", Desc: "豆包与托管的开源模型",
 		ModelHint: "模型 ID（如 doubao-seed-…）或推理接入点 ID（ep-…）"},
+	{ID: "minimax", Name: "MiniMax", API: APIOpenAI, BaseURL: "https://api.minimaxi.com/v1", KeyURL: "https://platform.minimaxi.com/user-center/basic-information/interface-key", Icon: "minimax", Group: "cn", Desc: "MiniMax 系列"},
+	{ID: "baidu", Name: "百度千帆（文心）", API: APIOpenAI, BaseURL: "https://qianfan.baidubce.com/v2", KeyURL: "https://console.bce.baidu.com/iam/#/iam/apikey/list", Icon: "wenxin", Group: "cn", Desc: "文心 ERNIE 与千帆托管的模型",
+		ModelHint: "模型 ID，如 ernie-4.5-turbo-128k"},
+	{ID: "hunyuan", Name: "腾讯混元", API: APIOpenAI, BaseURL: "https://api.hunyuan.cloud.tencent.com/v1", KeyURL: "https://console.cloud.tencent.com/hunyuan/api-key", Icon: "hunyuan", Group: "cn", Desc: "混元系列",
+		ModelHint: "模型 ID，如 hunyuan-turbos-latest"},
+	{ID: "stepfun", Name: "阶跃星辰", API: APIOpenAI, BaseURL: "https://api.stepfun.com/v1", KeyURL: "https://platform.stepfun.com/interface-key", Icon: "stepfun", Group: "cn", Desc: "Step 系列，多模态"},
+	{ID: "baichuan", Name: "百川智能", API: APIOpenAI, BaseURL: "https://api.baichuan-ai.com/v1", KeyURL: "https://platform.baichuan-ai.com/console/apikey", Icon: "baichuan", Group: "cn", Desc: "Baichuan 系列"},
+	{ID: "spark", Name: "讯飞星火", API: APIOpenAI, BaseURL: "https://spark-api-open.xf-yun.com/v1", KeyURL: "https://console.xfyun.cn/services/bm4", Icon: "spark", Group: "cn", Desc: "星火系列，Key 填控制台的 APIPassword",
+		ModelHint: "模型 ID，如 4.0Ultra、generalv3.5、lite"},
+	{ID: "moonshot-intl", Name: "Kimi（国际版）", API: APIOpenAI, BaseURL: "https://api.moonshot.ai/v1", KeyURL: "https://platform.moonshot.ai/console/api-keys", Icon: "kimi", Group: "cn", Desc: "Kimi 的国际站，海外账号用"},
+	{ID: "zai", Name: "Z.ai（智谱国际版）", API: APIOpenAI, BaseURL: "https://api.z.ai/api/paas/v4", KeyURL: "https://z.ai/manage-apikey/apikey-list", Icon: "zai", Group: "cn", Desc: "GLM 系列的国际站"},
+	{ID: "qwen-intl", Name: "Qwen（阿里云国际版）", API: APIOpenAI, BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", KeyURL: "https://modelstudio.console.alibabacloud.com/", Icon: "qwen", Group: "cn", Desc: "Model Studio 国际站"},
+	{ID: "minimax-intl", Name: "MiniMax（国际版）", API: APIOpenAI, BaseURL: "https://api.minimax.io/v1", KeyURL: "https://www.minimax.io/platform/user-center/basic-information/interface-key", Icon: "minimax", Group: "cn", Desc: "MiniMax 的国际站"},
 	// aggregators and inference platforms
 	{ID: "openrouter", Name: "OpenRouter", API: APIOpenAI, BaseURL: "https://openrouter.ai/api/v1", KeyURL: "https://openrouter.ai/keys", Icon: "openrouter", Group: "platform", Desc: "一个 Key 用数百个模型"},
 	{ID: "siliconflow", Name: "SiliconFlow（硅基流动）", API: APIOpenAI, BaseURL: "https://api.siliconflow.cn/v1", KeyURL: "https://cloud.siliconflow.cn/account/ak", Icon: "siliconcloud", Group: "platform", Desc: "开源模型推理，国内访问快"},
 	{ID: "groq", Name: "Groq", API: APIOpenAI, BaseURL: "https://api.groq.com/openai/v1", KeyURL: "https://console.groq.com/keys", Icon: "groq", Group: "platform", Desc: "推理极快的开源模型"},
-	{ID: "mistral", Name: "Mistral", API: APIOpenAI, BaseURL: "https://api.mistral.ai/v1", KeyURL: "https://console.mistral.ai/api-keys", Icon: "mistral", Desc: "Mistral 系列"},
+	{ID: "together", Name: "Together AI", API: APIOpenAI, BaseURL: "https://api.together.xyz/v1", KeyURL: "https://api.together.ai/settings/api-keys", Icon: "together", Group: "platform", Desc: "开源模型推理与微调"},
+	{ID: "fireworks", Name: "Fireworks AI", API: APIOpenAI, BaseURL: "https://api.fireworks.ai/inference/v1", KeyURL: "https://fireworks.ai/account/api-keys", Icon: "fireworks", Group: "platform", Desc: "开源模型推理，速度快"},
+	{ID: "deepinfra", Name: "DeepInfra", API: APIOpenAI, BaseURL: "https://api.deepinfra.com/v1/openai", KeyURL: "https://deepinfra.com/dash/api_keys", Icon: "deepinfra", Group: "platform", Desc: "按量计费的开源模型"},
+	{ID: "cerebras", Name: "Cerebras", API: APIOpenAI, BaseURL: "https://api.cerebras.ai/v1", KeyURL: "https://cloud.cerebras.ai/", Icon: "cerebras", Group: "platform", Desc: "晶圆级芯片，输出速度极快"},
+	{ID: "sambanova", Name: "SambaNova", API: APIOpenAI, BaseURL: "https://api.sambanova.ai/v1", KeyURL: "https://cloud.sambanova.ai/apis", Icon: "sambanova", Group: "platform", Desc: "高速推理的开源模型"},
+	{ID: "nebius", Name: "Nebius AI Studio", API: APIOpenAI, BaseURL: "https://api.studio.nebius.com/v1", KeyURL: "https://studio.nebius.com/settings/api-keys", Icon: "nebius", Group: "platform", Desc: "开源模型推理"},
+	{ID: "novita", Name: "Novita AI", API: APIOpenAI, BaseURL: "https://api.novita.ai/v3/openai", KeyURL: "https://novita.ai/settings/key-management", Icon: "novita", Group: "platform", Desc: "开源模型推理，价格低"},
+	{ID: "hyperbolic", Name: "Hyperbolic", API: APIOpenAI, BaseURL: "https://api.hyperbolic.xyz/v1", KeyURL: "https://app.hyperbolic.xyz/settings", Icon: "hyperbolic", Group: "platform", Desc: "开源模型推理"},
+	{ID: "nvidia", Name: "NVIDIA NIM", API: APIOpenAI, BaseURL: "https://integrate.api.nvidia.com/v1", KeyURL: "https://build.nvidia.com/", Icon: "nvidia", Group: "platform", Desc: "NVIDIA 托管的模型，有免费额度"},
+	{ID: "huggingface", Name: "Hugging Face", API: APIOpenAI, BaseURL: "https://router.huggingface.co/v1", KeyURL: "https://huggingface.co/settings/tokens", Icon: "huggingface", Group: "platform", Desc: "Inference Providers，一个 Token 用多家"},
+	{ID: "github-models", Name: "GitHub Models", API: APIOpenAI, BaseURL: "https://models.github.ai/inference", KeyURL: "https://github.com/settings/personal-access-tokens", Icon: "github", Group: "platform", Desc: "用 GitHub Token 试用主流模型",
+		ModelHint: "模型 ID，如 openai/gpt-4.1、meta/llama-4-scout-17b-16e-instruct"},
+	{ID: "vercel", Name: "Vercel AI Gateway", API: APIOpenAI, BaseURL: "https://ai-gateway.vercel.sh/v1", KeyURL: "https://vercel.com/dashboard", Icon: "vercel", Group: "platform", Desc: "一个 Key 用多家模型"},
+	{ID: "modelscope", Name: "魔搭 ModelScope", API: APIOpenAI, BaseURL: "https://api-inference.modelscope.cn/v1", KeyURL: "https://modelscope.cn/my/myaccesstoken", Icon: "modelscope", Group: "platform", Desc: "阿里魔搭社区的推理 API"},
+	{ID: "ppio", Name: "PPIO 派欧云", API: APIOpenAI, BaseURL: "https://api.ppinfra.com/v3/openai", KeyURL: "https://ppinfra.com/settings/key-management", Icon: "ppio", Group: "platform", Desc: "国内开源模型推理"},
+	{ID: "qiniu", Name: "七牛云 AI", API: APIOpenAI, BaseURL: "https://api.qnaigc.com/v1", KeyURL: "https://portal.qiniu.com/ai-inference/api-key", Icon: "qiniu", Group: "platform", Desc: "国内模型推理"},
+	{ID: "infinigence", Name: "无问芯穹", API: APIOpenAI, BaseURL: "https://cloud.infini-ai.com/maas/v1", KeyURL: "https://cloud.infini-ai.com/iam/secret/key", Icon: "infinigence", Group: "platform", Desc: "国内模型推理"},
+	{ID: "giteeai", Name: "模力方舟（Gitee AI）", API: APIOpenAI, BaseURL: "https://ai.gitee.com/v1", KeyURL: "https://ai.gitee.com/dashboard/settings/tokens", Icon: "giteeai", Group: "platform", Desc: "国内开源模型推理"},
+	{ID: "aihubmix", Name: "AiHubMix", API: APIOpenAI, BaseURL: "https://aihubmix.com/v1", KeyURL: "https://aihubmix.com/token", Icon: "aihubmix", Group: "platform", Desc: "一个 Key 用多家模型"},
+	{ID: "ai302", Name: "302.AI", API: APIOpenAI, BaseURL: "https://api.302.ai/v1", KeyURL: "https://dash.302.ai/apis/list", Icon: "ai302", Group: "platform", Desc: "一个 Key 用多家模型"},
 }
 
 func presetByID(id string) (Preset, bool) {
