@@ -103,3 +103,42 @@ func TestDeepSeekDialect(t *testing.T) {
 		t.Fatalf("deepseek via gateway: %v", body)
 	}
 }
+
+// DeepSeek's listing gives ids only: its own ids get the names magpie
+// shows; other providers' ids and unknown ids keep no name.
+func TestDeepSeekModelNames(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"object":"list","data":[{"id":"deepseek-flash","object":"model"},{"id":"deepseek-v4-pro","object":"model"},{"id":"deepseek-chat","object":"model"}]}`)
+	}))
+	defer srv.Close()
+	names := func(pc ProviderConfig) map[string]string {
+		a, err := New(nil, pc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms, err := a.Models(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]string{}
+		for _, m := range ms {
+			out[m.ID] = m.Name
+		}
+		return out
+	}
+	got := names(ProviderConfig{ID: "deepseek", BaseURL: srv.URL, APIKey: "k"})
+	if got["deepseek-flash"] != "DeepSeek-V4.1-Flash" || got["deepseek-v4-pro"] != "DeepSeek-V4-Pro" || got["deepseek-chat"] != "" {
+		t.Fatalf("deepseek: %v", got)
+	}
+	// configured models (no listing) get them too
+	st := names(ProviderConfig{ID: "deepseek", BaseURL: srv.URL, APIKey: "k", Models: []ModelSpec{{ID: "deepseek-flash"}}})
+	if st["deepseek-flash"] != "DeepSeek-V4.1-Flash" {
+		t.Fatalf("configured: %v", st)
+	}
+	// another provider listing the same ids does not take DeepSeek's names
+	other := names(ProviderConfig{ID: "relay", BaseURL: srv.URL, APIKey: "k"})
+	if other["deepseek-flash"] != "" {
+		t.Fatalf("other provider: %v", other)
+	}
+}

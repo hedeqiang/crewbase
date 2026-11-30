@@ -262,7 +262,11 @@ func (a *Adapter) Models(ctx context.Context) ([]llm.ModelInfo, error) {
 	if len(a.static) > 0 {
 		out := make([]llm.ModelInfo, 0, len(a.static))
 		for _, m := range a.static {
-			out = append(out, a.withEfforts(m.Info(a.id, a.windowFor)))
+			mi := m.Info(a.id, a.windowFor)
+			if mi.Name == "" {
+				mi.Name = a.deepseekName(mi.ID)
+			}
+			out = append(out, a.withEfforts(mi))
 		}
 		return out, nil
 	}
@@ -313,6 +317,9 @@ func (a *Adapter) FetchModels(ctx context.Context) ([]llm.ModelInfo, error) {
 		name := ""
 		if fld, ok := m.JSON.ExtraFields["name"]; ok {
 			_ = json.Unmarshal([]byte(fld.Raw()), &name)
+		}
+		if name == "" {
+			name = a.deepseekName(m.ID) // DeepSeek lists ids only
 		}
 		mi := llm.ModelInfo{ID: m.ID, Provider: a.id, Name: name, ContextWindow: w, ContextEstimated: guessed && w > 0, Enabled: true}
 		if k := extraString(m.JSON.ExtraFields, "kind"); k == llm.KindImage || k == llm.KindVideo {

@@ -19,6 +19,23 @@ import (
 
 var deepseekModel = regexp.MustCompile(`(?i)(^|/)deepseek`)
 
+// deepseekNames are the names of DeepSeek's own model ids, which its
+// /models listing does not give (only ids): the same names magpie shows
+// for these ids, the versions they point to today.
+var deepseekNames = map[string]string{
+	"deepseek-flash":  "DeepSeek-V4.1-Flash",
+	"deepseek-v4-pro": "DeepSeek-V4-Pro",
+}
+
+// deepseekName is the name of a DeepSeek model id on this adapter, "" when
+// it is not one (or the adapter does not speak DeepSeek's dialect).
+func (a *Adapter) deepseekName(id string) string {
+	if a.effortStyle != "deepseek" {
+		return ""
+	}
+	return deepseekNames[id]
+}
+
 // isDeepSeek reports whether model speaks the DeepSeek dialect on this
 // adapter (the deepseek preset, or deepseek/* models behind a gateway).
 func (a *Adapter) isDeepSeek(model string) bool {
