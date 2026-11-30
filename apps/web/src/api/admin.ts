@@ -261,6 +261,8 @@ export interface ImGateway {
   error?: string;
   listen?: { agent: string; keywords?: string[] } | null;
   team?: string;
+  /** takes direct messages and "@bot …" naming no agent */
+  defaultAgent?: string;
 }
 
 export type Followup = { id: string; agent: string; session: string; note: string; due: string; set: string };

@@ -146,6 +146,8 @@ type Gateway struct {
 	Listen *im.Listen `json:"listen,omitempty"`
 	// Team: only this team's agents can be addressed from the chat.
 	Team string `json:"team,omitempty"`
+	// DefaultAgent takes direct messages and "@bot …" naming no agent.
+	DefaultAgent string `json:"defaultAgent,omitempty"`
 }
 
 // Input creates or edits a gateway; tokens are write-only.
@@ -164,6 +166,8 @@ type Input struct {
 	Listen *im.Listen `json:"listen"`
 	// Team binds the chat to a team ("" = any agent). nil = unchanged.
 	Team *string `json:"team"`
+	// DefaultAgent ("" = none). nil = unchanged.
+	DefaultAgent *string `json:"defaultAgent"`
 }
 
 // View is a gateway with whether its tokens are stored.
@@ -282,6 +286,9 @@ func (s *Service) mount(g Gateway) {
 	if g.Team != "" {
 		cfg["team"] = g.Team
 	}
+	if g.DefaultAgent != "" {
+		cfg["defaultAgent"] = g.DefaultAgent
+	}
 	for k, v := range s.extra {
 		cfg[k] = v
 	}
@@ -363,6 +370,9 @@ func (s *Service) Save(id string, in Input) (View, error) {
 	}
 	if in.Team != nil {
 		g.Team = strings.TrimSpace(*in.Team) // "" = any agent; "default" = the default team
+	}
+	if in.DefaultAgent != nil {
+		g.DefaultAgent = strings.TrimSpace(*in.DefaultAgent)
 	}
 	if in.Listen != nil {
 		if strings.TrimSpace(in.Listen.Agent) == "" {

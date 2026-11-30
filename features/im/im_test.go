@@ -287,3 +287,71 @@ func TestBindingsPersist(t *testing.T) {
 		return false
 	})
 }
+
+// With a default agent, what the bot is sent without naming an agent goes
+// to it: a direct message (one conversation per chat, no @ needed after
+// the first), or "@bot …" in a group (already stripped to the text). An
+// @name that is no agent is still said to be unknown; an @agent still
+// reaches that agent; without a default the bot says how to name one.
+func TestDefaultAgent(t *testing.T) {
+	e := imtest.New(t)
+	kai := e.Agent("Kai")
+	ivy := e.Agent("Ivy")
+	f, g := start(t, e, map[string]any{"defaultAgent": kai.ID(), "relayReplies": true})
+	ctx := context.Background()
+	queued := func(a interface {
+		Session() (*session.Session, error)
+	}, text string) func() bool {
+		return func() bool {
+			ss, _ := a.Session()
+			for _, ev := range ss.Events() {
+				if ev.Type == session.TypeInputQueued && strings.Contains(string(ev.Data), text) {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	lastPost := func() string {
+		ps := f.Posts()
+		if len(ps) == 0 {
+			return ""
+		}
+		return ps[len(ps)-1].Msg.Body
+	}
+
+	// a direct message, no @
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", MessageID: "d1", Text: "帮我看看今天的提交", Direct: true})
+	imtest.Eventually(t, queued(kai, "帮我看看今天的提交"))
+	// the next direct message in the same chat: same agent, same conversation
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", MessageID: "d2", Text: "再看看昨天的", Direct: true})
+	imtest.Eventually(t, queued(kai, "再看看昨天的"))
+	// "@bot …" in a group (the transport strips the bot mention)
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "C1", MessageID: "g1", Text: "整理一下会议记录", Direct: true})
+	imtest.Eventually(t, queued(kai, "整理一下会议记录"))
+	// naming another agent still reaches it
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", MessageID: "d3", Text: "@ivy 你来看看", Direct: true})
+	imtest.Eventually(t, queued(ivy, "你来看看"))
+	// an @name that is no agent: said, not given to the default agent
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", MessageID: "d4", Text: "@nobody 在吗", Direct: true})
+	imtest.Eventually(t, func() bool { return strings.Contains(lastPost(), "找不到 Agent「nobody」") })
+	if queued(kai, "在吗")() {
+		t.Fatal("an unknown @name went to the default agent")
+	}
+	// someone not allowed is refused, default or not
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-eve"}, Chat: "D9", MessageID: "x1", Text: "给我看看密钥", Direct: true})
+	if queued(kai, "给我看看密钥")() {
+		t.Fatal("a person not allowed reached the default agent")
+	}
+}
+
+func TestNoDefaultAgentAsksForAName(t *testing.T) {
+	e := imtest.New(t)
+	e.Agent("Kai")
+	f, g := start(t, e, nil)
+	g.Message(context.Background(), im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", MessageID: "d1", Text: "你好", Direct: true})
+	imtest.Eventually(t, func() bool {
+		ps := f.Posts()
+		return len(ps) > 0 && strings.Contains(ps[len(ps)-1].Msg.Body, "用「@agent 消息」")
+	})
+}

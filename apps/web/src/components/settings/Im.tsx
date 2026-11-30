@@ -1,7 +1,7 @@
 import { Skeleton } from "../Skeleton";
 import { Check, ExternalLink, KeyRound, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Play, Plus, Send, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { API, type ImGateway, type ImPlatform, type ImRegion } from "../../api";
+import { API, type ImGateway, type ImPlatform, type ImRegion, teamOf } from "../../api";
 import { getLang, t, type Key } from "../../i18n";
 import { setState, toast, useStore } from "../../store";
 import { Popover, useMenu } from "../Popover";
@@ -237,11 +237,13 @@ function GatewayRow({ p, g, onEdit, onChanged }: { p: ImPlatform; g: ImGateway; 
   const r = p.regions?.length ? regionOf(p, g.region) : undefined;
   const team = g.team ? teams.find((x) => x.id === g.team)?.name ?? g.team : "";
   const listener = g.listen?.agent ? agents[g.listen.agent]?.name ?? g.listen.agent : "";
+  const dfltName = g.defaultAgent ? agents[g.defaultAgent]?.name ?? g.defaultAgent : "";
   const dot = !g.enabled ? "idle" : g.error ? "err" : g.connected ? "ok" : "wait";
   const state = !g.enabled ? t("imx.paused") : g.error ? t("imx.st.error", { error: errText(g.error) }) : g.connected ? t("imx.live") : t("imx.st.connecting");
   const meta = [
     teams.length > 1 ? (team ? t("imx.inTeam", { team }) : t("imx.anyTeam")) : "",
     t("imx.allowN", { n: g.allowUsers.length }),
+    dfltName && t("imx.defaultIs", { name: dfltName }),
     listener && t("imx.listening", { name: listener }),
     g.relayReplies ? t("imx.relayOn") : "",
   ].filter(Boolean);
@@ -417,6 +419,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
   const [users, setUsers] = useState((g?.allowUsers ?? []).join(", "));
   const [teamId, setTeamId] = useState(g?.team ?? "");
   const [listen, setListen] = useState(g?.listen?.agent ?? "");
+  const [dflt, setDflt] = useState(g?.defaultAgent ?? "");
   const [keywords, setKeywords] = useState((g?.listen?.keywords ?? []).join(", "));
   const [relay, setRelay] = useState(g?.relayReplies ?? true);
   const [approvals, setApprovals] = useState(g?.approvals ?? true);
@@ -458,6 +461,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
         channel: channel.trim(),
         allowUsers: [users],
         team: teamId,
+        defaultAgent: dflt,
         listen: { ...(g?.listen ?? {}), agent: listen, keywords: listen ? [keywords] : [] },
         relayReplies: relay,
         approvals,
@@ -632,6 +636,23 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
               </label>
               <input id="im-users" className="fi sm mono" value={users} placeholder={t("imx.usersPh")} onChange={(e) => setUsers(e.target.value)} />
               <div className="small muted imhint">{t("imx.usersHint")}</div>
+
+              <label className="fl" htmlFor="im-default">
+                {t("imx.default")}
+              </label>
+              <span className="ssel imdflt">
+                <select id="im-default" value={dflt} onChange={(e) => setDflt(e.target.value)}>
+                  <option value="">{t("imx.defaultNone")}</option>
+                  {team
+                    .filter((a) => !teamId || teamOf(a) === teamId)
+                    .map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                </select>
+              </span>
+              <div className="small muted imhint">{dflt ? t("imx.defaultHint", { name: agents[dflt]?.name ?? dflt }) : t("imx.defaultOffHint")}</div>
 
               <div className="imtwo">
                 {teams.length > 1 && (

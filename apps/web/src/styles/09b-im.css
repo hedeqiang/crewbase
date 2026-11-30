@@ -61,3 +61,4 @@
   .ntim .linkbtn { display: none; }
 }
 .imtwo .fl:first-child { margin-top: 12px; }
+.imdflt, .imdflt select { width: 100%; }

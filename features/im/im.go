@@ -239,6 +239,10 @@ type Config struct {
 	// Team binds the chat to a team: only that team's agents can be
 	// addressed from it ("" = any agent).
 	Team string `json:"team,omitempty"`
+	// DefaultAgent takes what the bot is sent without naming an agent: a
+	// direct message, or "@bot …" with no agent named ("" = say how to
+	// name one). Its direct-message conversations go on where they left off.
+	DefaultAgent string `json:"defaultAgent,omitempty"`
 }
 
 // Listen configures listening in on the channel. Messages pass a program
@@ -1102,6 +1106,18 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	if reply.Thread == "" {
 		reply.Thread = in.MessageID
 	}
+	// nothing named, not a reply in a known thread: the default agent
+	// takes it, when there is one and it may be reached from here. A name
+	// that is no agent ("@someone …") is said to be unknown, not passed on.
+	if target == nil && b == nil && !mention {
+		if d, ok := g.defaultAgent(); ok {
+			rest = strings.TrimSpace(in.Text)
+			if rest == "" {
+				return
+			}
+			b = g.dmBinding(in, d)
+		}
+	}
 	switch {
 	case target != nil:
 		if rest == "" {
@@ -1116,7 +1132,9 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		b = &binding{id: newToken(), agent: target.ID(), session: target.Spec().Session, chat: in.Chat, anchor: anchor}
 		g.bind(b, in.Chat, anchor, in.MessageID)
 	case b != nil:
-		rest = strings.TrimSpace(in.Text)
+		if rest == "" {
+			rest = strings.TrimSpace(in.Text)
+		}
 		g.bind(b, in.Chat, in.MessageID)
 	default:
 		if mention {
@@ -1151,6 +1169,38 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	if ref, err := g.Post(ctx, reply); err == nil {
 		g.bind(b, in.Chat, ref.ID)
 	}
+}
+
+// defaultAgent is the gateway's default agent, when it exists and may be
+// reached from this chat.
+func (g *Gateway) defaultAgent() (*agent.Agent, bool) {
+	if g.cfg.DefaultAgent == "" {
+		return nil, false
+	}
+	return g.findAgent(g.cfg.DefaultAgent)
+}
+
+// dmBinding is the conversation a message for the default agent goes to.
+// A direct message (no thread) keeps one binding per chat, so the chat
+// reads as one conversation; in a group, or in a thread, the message
+// starts a binding of its own anchored on itself, as an @agent does.
+func (g *Gateway) dmBinding(in Inbound, a *agent.Agent) *binding {
+	anchor := in.Thread
+	if anchor == "" {
+		anchor = in.MessageID
+	}
+	if in.Direct && in.Thread == "" {
+		key := "dm:" + a.ID()
+		if b := g.lookupBinding(in.Chat, key); b != nil && b.agent == a.ID() {
+			return b
+		}
+		b := &binding{id: newToken(), agent: a.ID(), session: a.Spec().Session, chat: in.Chat, anchor: anchor}
+		g.bind(b, in.Chat, key, anchor)
+		return b
+	}
+	b := &binding{id: newToken(), agent: a.ID(), session: a.Spec().Session, chat: in.Chat, anchor: anchor}
+	g.bind(b, in.Chat, anchor)
+	return b
 }
 
 func (g *Gateway) agentHelp() string {
