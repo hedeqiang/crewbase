@@ -3,6 +3,22 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.33
+
+模型提供方从 14 家扩充到 45 家；「添加提供方」从弹窗改为独立页面，填 Key 那一步加上了连接说明。
+
+更多提供方
+- 国际厂商：新增 Cohere、Perplexity
+- 国内厂商：新增百度千帆（文心）、腾讯混元、阶跃星辰、百川、讯飞星火、小米 MiMo，以及 Kimi、智谱（Z.ai）、Qwen、MiniMax 的国际站
+- 聚合与推理平台：新增 Together、Fireworks、DeepInfra、Cerebras、SambaNova、Nebius、Novita、Hyperbolic、NVIDIA NIM、Hugging Face、GitHub Models、Vercel AI Gateway、魔搭、PPIO、七牛、无问芯穹、模力方舟、AiHubMix、302.AI
+- 不能自动列出模型的提供方会写明要填哪些模型 ID
+
+添加提供方页面
+- 设置 › 模型 › 添加提供方 改为一个页面：顶部返回和搜索，按「国际厂商 / 国内厂商 / 聚合与推理平台」分类，卡片随窗口宽度铺开
+- 选中后填 Key 的那一步在同一页：右侧是「怎么连接」三步（完成一步亮一步）、「去获取 Key」、这个提供方的接口和协议，以及 Key 只存在本机保管库的说明；窄窗口和手机上放在表单下方
+- Esc 先回到提供方列表，再按一次回到模型
+- 修复：换一个提供方时，上一个填的 Key 不再留在输入框里
+
 ## 0.9.32
 
 回复下的「做成例行」「做成技能」改为图标；magpie 不再显示额度；内部代码整理，界面和功能不变。
