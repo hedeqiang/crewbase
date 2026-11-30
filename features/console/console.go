@@ -921,7 +921,14 @@ var Plugin = kernel.Register(kernel.Spec{
 					Routes []router.Route `json:"routes"`
 				}
 				_ = r.Decode(&b)
-				rt.SetRoutes(b.Routes)
+				for _, x := range b.Routes {
+					if _, err := llm.ParseRef(x.Model); err != nil || x.Task == "" {
+						return nil, gateway.BadRequest("bad route %q → %q", x.Task, x.Model)
+					}
+				}
+				if err := rt.SaveRoutes(b.Routes); err != nil {
+					return nil, fmt.Errorf("save routes: %w", err)
+				}
 				return map[string]any{"routes": rt.Routes()}, nil
 			}})
 

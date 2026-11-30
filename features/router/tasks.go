@@ -242,11 +242,21 @@ func (r *Router) kindOf(ref llm.ModelRef) string {
 // only uses local models).
 func (r *Router) Allowed(a *agent.Agent, ref llm.ModelRef) bool { return r.allowed(a, ref) }
 
-// SetRoutes replaces the task routes.
+// SetRoutes replaces the task routes (the defaults, at start).
 func (r *Router) SetRoutes(routes []Route) {
 	r.mu.Lock()
 	r.routes = append([]Route(nil), routes...)
 	r.mu.Unlock()
+}
+
+// SaveRoutes replaces the task routes with the person's and keeps them
+// across restarts (when the router has a state dir).
+func (r *Router) SaveRoutes(routes []Route) error {
+	r.SetRoutes(routes)
+	if r.routesPath == "" {
+		return nil
+	}
+	return saveRoutes(r.routesPath, routes)
 }
 
 // Routes returns the task routes.

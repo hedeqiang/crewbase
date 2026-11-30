@@ -123,7 +123,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "llm-mock", Name: "@crewbase/llm-mock", Config: map[string]any{"ids": []string{"mock"}}, Disabled: true},
 	// Cheap chores go to DeepSeek Flash when it is reachable (directly or
 	// through magpie); otherwise the agent's own model order applies.
-	{ID: "router", Name: "@crewbase/router-default", Config: map[string]any{"routes": cheapRoutes()}},
+	{ID: "router", Name: "@crewbase/router-default", Config: map[string]any{"routes": cheapRoutes(), "stateDir": "${root}"}},
 	{ID: "agents", Name: "@crewbase/agents", Config: map[string]any{"root": "${root}"}}, // default models: the best of what is connected
 	{ID: "agent-loop", Name: "@crewbase/agent-loop"},
 	{ID: "channel", Name: "@crewbase/channel-local"},

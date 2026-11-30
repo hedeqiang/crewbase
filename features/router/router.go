@@ -7,6 +7,10 @@ package router
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -54,6 +58,9 @@ type Router struct {
 	exhausted map[string]ModelState
 	switches  int
 	routes    []Route
+	// routesPath keeps the routes set in 设置 › 模型 › 路由与切换 across
+	// restarts ("" = not kept: tests, a router without a state dir)
+	routesPath string
 }
 
 func (r *Router) usable(ref llm.ModelRef) bool {
@@ -225,8 +232,11 @@ var Plugin = kernel.Register(kernel.Spec{
 	Description: "Per-agent model order with lossless failover.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[struct {
-			// Routes by task type, e.g. [{"task":"summarize","model":"ollama/qwen3"}].
+			// Routes by task type, e.g. [{"task":"summarize","model":"ollama/qwen3"}]:
+			// the defaults, until the person sets their own (kept in StateDir).
 			Routes []Route `json:"routes"`
+			// StateDir holds routes.json, the routes the person set.
+			StateDir string `json:"stateDir"`
 		}](c)
 		if err != nil {
 			return err
@@ -238,6 +248,17 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		r := New(c, kernel.Use[*llm.Registry](c, llm.ServiceKey), nil)
 		r.SetRoutes(cfg.Routes)
+		if cfg.StateDir != "" {
+			r.routesPath = filepath.Join(cfg.StateDir, routesFile)
+			// what the person set wins over the defaults, an empty list too
+			if saved, ok, err := loadRoutes(r.routesPath); err != nil {
+				c.Log().Warn("router: saved routes unreadable, using the defaults", "path", r.routesPath, "err", err)
+			} else if ok {
+				r.mu.Lock()
+				r.routes = saved
+				r.mu.Unlock()
+			}
+		}
 		QuotaExhausted.Listen(c, func(_ context.Context, e Exhausted) (llm.ModelRef, bool) {
 			return r.nextInOrder(e.Agent, e.Failed)
 		})
@@ -246,3 +267,51 @@ var Plugin = kernel.Register(kernel.Spec{
 		return c.Provide(agentloop.RouterKey, agentloop.Router(r))
 	},
 })
+
+// routesFile is where the routes the person set are kept (in the state dir).
+const routesFile = "routes.json"
+
+// loadRoutes reads saved routes; ok is false when none were saved.
+func loadRoutes(path string) ([]Route, bool, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	var f struct {
+		Routes []Route `json:"routes"`
+	}
+	if err := json.Unmarshal(b, &f); err != nil {
+		return nil, false, err
+	}
+	out := f.Routes[:0]
+	for _, rt := range f.Routes {
+		if _, err := llm.ParseRef(rt.Model); err == nil && rt.Task != "" {
+			out = append(out, rt)
+		}
+	}
+	return out, true, nil
+}
+
+// saveRoutes writes routes atomically (a temp file renamed over).
+func saveRoutes(path string, routes []Route) error {
+	if routes == nil {
+		routes = []Route{}
+	}
+	b, err := json.MarshalIndent(struct {
+		Routes []Route `json:"routes"`
+	}{routes}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

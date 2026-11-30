@@ -2,6 +2,7 @@ package router_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -350,4 +351,70 @@ func TestRecoveredModelReturnsOnlyForANewTask(t *testing.T) {
 	if sel, _ := rt.SelectFor(a, in); sel != first {
 		t.Fatalf("an exhausted spare was kept: %v", sel)
 	}
+}
+
+// Routes set in 路由与切换 outlive a restart and win over the defaults the
+// profile ships (an empty list included); without a state dir nothing is
+// written.
+func TestSavedRoutesOutliveRestart(t *testing.T) {
+	dir := t.TempDir()
+	defaults := []map[string]string{{"task": "title", "model": "ollama/default"}}
+	start := func(state string) (*router.Router, func()) {
+		h := kernel.NewHost(nil)
+		cfg := map[string]any{"routes": defaults}
+		if state != "" {
+			cfg["stateDir"] = state
+		}
+		for _, x := range []struct {
+			s   kernel.Spec
+			cfg map[string]any
+		}{
+			{llm.Plugin, nil}, {mock.Plugin, map[string]any{"ids": []string{"claude-code", "ollama"}}},
+			{router.Plugin, cfg},
+		} {
+			h.Load(x.s, kernel.LoadOptions{Config: x.cfg})
+		}
+		r, _ := kernel.Lookup[agentloop.Router](h.Root(), agentloop.RouterKey)
+		return r.(*router.Router), h.Close
+	}
+	tasks := func(rt *router.Router) string {
+		var out []string
+		for _, x := range rt.Routes() {
+			out = append(out, x.Task+"="+x.Model)
+		}
+		return strings.Join(out, ",")
+	}
+
+	r1, stop := start(dir)
+	if got := tasks(r1); got != "title=ollama/default" {
+		t.Fatalf("defaults before anything is saved: %s", got)
+	}
+	if err := r1.SaveRoutes([]router.Route{{Task: "code", Model: "claude-code/default"}}); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	r2, stop := start(dir)
+	if got := tasks(r2); got != "code=claude-code/default" {
+		t.Fatalf("after restart: %s", got)
+	}
+	// cleared on purpose stays cleared (the defaults do not come back)
+	if err := r2.SaveRoutes(nil); err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	r3, stop := start(dir)
+	if got := tasks(r3); got != "" {
+		t.Fatalf("cleared routes came back: %s", got)
+	}
+	stop()
+
+	// no state dir: in memory only, the defaults again next time
+	r4, stop := start("")
+	_ = r4.SaveRoutes([]router.Route{{Task: "code", Model: "claude-code/default"}})
+	stop()
+	r5, stop := start("")
+	if got := tasks(r5); got != "title=ollama/default" {
+		t.Fatalf("without a state dir: %s", got)
+	}
+	stop()
 }
