@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -288,13 +289,17 @@ func probe(ctx context.Context, p netproxy.Proxy, target string) Check {
 	return out
 }
 
+// status407 is the status code alone, not digits inside a port or address
+// (a proxy on :40779 refusing connections is unreachable, not a bad login).
+var status407 = regexp.MustCompile(`(^|[^0-9.:])407([^0-9]|$)`)
+
 func classify(err error) string {
 	var ne net.Error
 	msg := strings.ToLower(err.Error())
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ne) && ne.Timeout()):
 		return "timeout"
-	case strings.Contains(msg, "407") || strings.Contains(msg, "proxy authentication") || strings.Contains(msg, "authentication failed") ||
+	case status407.MatchString(msg) || strings.Contains(msg, "proxy authentication") || strings.Contains(msg, "authentication failed") ||
 		strings.Contains(msg, "username/password") || strings.Contains(msg, "no acceptable authentication"):
 		return "auth"
 	case strings.Contains(msg, "connection refused") || strings.Contains(msg, "no such host") || strings.Contains(msg, "network is unreachable") ||

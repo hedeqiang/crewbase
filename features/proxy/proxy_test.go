@@ -205,3 +205,19 @@ func closedPort(t *testing.T) int {
 	ln.Close()
 	return port
 }
+
+// A port or address with 407 in it is not a 407 status (CI once drew :40779).
+func TestClassify407(t *testing.T) {
+	for msg, want := range map[string]string{
+		`proxyconnect tcp: dial tcp 127.0.0.1:44070: connect: connection refused`:                           "unreachable",
+		`Get "http://www.example.test:40779/x": proxyconnect tcp: dial tcp 127.0.0.1:1: connection refused`: "unreachable",
+		`proxyconnect tcp: dial tcp 10.0.407.1:80: connect: no route to host`:                               "unreachable",
+		`Proxy Authentication Required`:       "auth",
+		`proxyconnect: unexpected status 407`: "auth",
+		`407 Proxy Auth Required`:             "auth",
+	} {
+		if got := classify(errors.New(msg)); got != want {
+			t.Errorf("%q: %s, want %s", msg, got, want)
+		}
+	}
+}
