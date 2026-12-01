@@ -418,3 +418,48 @@ func TestSavedRoutesOutliveRestart(t *testing.T) {
 	}
 	stop()
 }
+
+// 试一句: where a message would go, and why, without sending it; a rule's
+// reasoning level reaches the model when the rule is used.
+func TestPreviewAndRouteEffort(t *testing.T) {
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	root := t.TempDir()
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, nil}, {prompt.Plugin, nil}, {tools.Plugin, nil},
+		{llm.Plugin, nil}, {mock.Plugin, map[string]any{"ids": []string{"claude-code", "ollama"}}},
+		{router.Plugin, map[string]any{"routes": []map[string]string{{"task": "code", "model": "ollama/default@high"}}}},
+		{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"claude-code/default"}}},
+		{agentloop.Plugin, nil},
+	} {
+		h.Load(x.s, kernel.LoadOptions{Config: x.cfg})
+	}
+	r := h.Root()
+	rt := kernel.Use[agentloop.Router](r, agentloop.RouterKey).(*router.Router)
+	a, _ := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Iris"})
+
+	for text, want := range map[string]router.Preview{
+		"请帮我实现登录页":            {Task: "code", Match: "实现", Model: "ollama/default@high", Via: "route"},
+		"Summarize this page": {Task: "summarize", Match: "summarize", Model: "claude-code/default", Via: "agent"},
+		"你好":                  {Task: "", Model: "claude-code/default", Via: "agent"},
+		strings.Repeat("字", router.LongDocRunes+1): {Task: "long-doc", Model: "claude-code/default", Via: "agent"},
+	} {
+		if got := rt.Preview(a, text); got != want {
+			t.Errorf("%.20q: %+v, want %+v", text, got, want)
+		}
+	}
+	if n := len(a.Spec().Models); n != 1 {
+		t.Fatalf("preview changed the agent: %d models", n)
+	}
+
+	a.Enqueue(agent.Input{Text: "implement the login page"})
+	agentloop.WaitIdle(a, 2*time.Second)
+	ol, _ := kernel.Use[*llm.Registry](r, llm.ServiceKey).Get("ollama")
+	reqs := ol.(*mock.Adapter).Requests()
+	if len(reqs) == 0 || reqs[len(reqs)-1].Effort != "high" {
+		t.Fatalf("the rule's reasoning level was not used: %+v", reqs)
+	}
+}

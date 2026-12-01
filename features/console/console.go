@@ -897,6 +897,27 @@ var Plugin = kernel.Register(kernel.Spec{
 				}
 				return map[string]any{"routes": routes, "tasks": router.Tasks, "inUse": inUse}, nil
 			}})
+		// where a message would go (路由与切换 › 试一句): its task kind, the
+		// words that decided it, and the model, without sending anything
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/router/preview",
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				rt, err := getRouter()
+				if err != nil {
+					return nil, err
+				}
+				var b struct {
+					Agent string `json:"agent"`
+					Text  string `json:"text"`
+				}
+				if err := r.Decode(&b); err != nil {
+					return nil, err
+				}
+				a, ok := agents.Get(b.Agent)
+				if !ok {
+					return nil, gateway.BadRequest("unknown agent %q", b.Agent)
+				}
+				return rt.Preview(a, b.Text), nil
+			}})
 		g.Handle(c, gateway.Route{Method: "PUT", Path: "/api/router/routes",
 			Validate: func(r *gateway.Request) error {
 				var b struct {

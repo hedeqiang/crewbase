@@ -184,3 +184,20 @@
 .list.web { padding-top: 6px; }
 .list.web .lhead { align-items: center; }
 
+/* 路由与切换 › 按任务分流: the reasoning level beside a rule's model */
+.rteff select { min-width: 0; }
+/* 试一句 */
+.rttry { gap: 10px; flex-wrap: wrap; }
+.rttry .fi { flex: 1 1 220px; min-width: 0; }
+.rtres { gap: 12px; flex-wrap: wrap; align-items: center; }
+.rtres-task, .rtres-model { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rtres-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+.rtres-arrow { color: var(--muted); flex: none; }
+@media (max-width: 600px) {
+  /* 试一句 on a phone: the agent and the sentence side by side, the answer on one line under them */
+  .srow.rttry, .srow.rtres { flex-direction: row; align-items: center; }
+  .rttry .ssel select { min-width: 0; max-width: 120px; }
+  .rttry .fi { flex: 1 1 0; }
+  .rtres-arrow { display: none; }
+  .srow.rtres { gap: 6px 12px; }
+}

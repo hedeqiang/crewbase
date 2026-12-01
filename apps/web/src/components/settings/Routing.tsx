@@ -1,10 +1,11 @@
 import { Skeleton } from "../Skeleton";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, RefreshCw, X } from "lucide-react";
-import { API, parseRef, refString, type ModelKind, type TaskRoute } from "../../api";
+import { ArrowDown, ArrowUp, ArrowRight, Plus, RefreshCw, X } from "lucide-react";
+import { API, parseRef, refString, type ModelKind, type RoutePreview, type TaskRoute } from "../../api";
 import { t, type Key } from "../../i18n";
-import { allModels, findProvider, modelLabel, modelMeta, modelOff, providerName, until } from "../../format";
+import { allModels, effortLabel, findModel, findProvider, modelLabel, modelMeta, modelOff, providerName, until } from "../../format";
 import { refreshModels, toast, useStore } from "../../store";
+import { effortsFor } from "../ModelPicker";
 import { ProviderMark } from "../ProviderMark";
 import { useSettingsData } from "../Settings";
 
@@ -18,6 +19,7 @@ export function Routing() {
       <Background />
       <Exhausted />
       <Routes />
+      <TryRoute />
       {models?.switches !== undefined && (
         <p className="small" style={{ marginTop: 16 }}>
           {t("set.switches", { n: models.switches })}
@@ -36,6 +38,7 @@ function ModelName({ ref_ }: { ref_: string }) {
     <>
       <ProviderMark provider={r.provider} model={r.model} size={16} />
       <span className="rtn">{modelLabel(models, r)}</span>
+      {effortLabel(r.effort) && <span className="pill sm">{effortLabel(r.effort)}</span>}
     </>
   );
 }
@@ -253,7 +256,8 @@ const REASONS: Record<string, true> = {
 
 /** The model part of "provider/model" ("magpie/deepseek/deepseek-flash" and
  *  "deepseek/deepseek-flash" are both DeepSeek Flash). */
-const modelPart = (ref: string) => {
+const modelPart = (full: string) => {
+  const ref = plainRef(full);
   const i = ref.indexOf("/");
   const p = ref.slice(0, i);
   return p === "magpie" || p === "openrouter" ? ref.slice(i + 1) : ref;
@@ -264,11 +268,47 @@ const viaOf = (ref: string) => {
   return p === "magpie" || p === "openrouter" ? t("rt.via", { name: providerName(p) }) : t("rt.direct");
 };
 
+/** "provider/model" without its reasoning level. */
+const plainRef = (ref: string) => {
+  const r = parseRef(ref);
+  return r ? refString(r, false) : ref;
+};
+
+/** A rule's reasoning level, beside its model: the levels that model
+ *  takes (默认 = the model's own), nothing when it takes none. */
+function EffortSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const models = useStore((s) => s.models);
+  const r = parseRef(value);
+  if (!r) return null;
+  const levels = effortsFor(findModel(models, r));
+  if (levels.length === 0) return null;
+  const cur = r.effort && levels.includes(r.effort) ? r.effort : "";
+  return (
+    <span className="ssel rteff">
+      <select aria-label={t("comp.effort")} title={t("comp.effort")} value={cur} onChange={(e) => onChange(refString({ ...r, effort: e.target.value || undefined }))}>
+        {levels.map((x) => (
+          <option key={x} value={x}>
+            {x ? effortLabel(x) : t("effort.default")}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
 function Routes() {
   const models = useStore((s) => s.models);
+  // a new model keeps the rule's reasoning level when it takes that level
+  const keepEffort = (next: string, prev: string) => {
+    const n = parseRef(next);
+    const e = parseRef(prev)?.effort;
+    if (!n || !e) return next;
+    return effortsFor(findModel(models, n)).includes(e) ? refString({ ...n, effort: e }) : next;
+  };
   // a rule whose provider is not connected is skipped by the router: say so
-  const offline = (ref: string) => {
-    if (!ref || !models) return false;
+  const offline = (full: string) => {
+    if (!full || !models) return false;
+    const ref = plainRef(full);
     const i = ref.indexOf("/");
     const p = findProvider(models, ref.slice(0, i));
     return !p || (p.models.length > 0 && !p.models.some((m) => m.id === ref.slice(i + 1) && m.enabled !== false));
@@ -375,10 +415,13 @@ function Routes() {
               <span className="arrow">→</span>
               <ModelSelect
                 kind={taskKind(r.task)}
-                value={r.model}
-                onChange={(v) => edit(routes.map((x, j) => (j === i ? { ...x, model: v } : x)))}
+                value={plainRef(r.model)}
+                onChange={(v) => edit(routes.map((x, j) => (j === i ? { ...x, model: keepEffort(v, x.model) } : x)))}
                 placeholder={taskKind(r.task) === "chat" ? t("rt.pickModel") : t(taskKind(r.task) === "image" ? "rt.pickImageModel" : "rt.pickVideoModel")}
               />
+              {taskKind(r.task) === "chat" && (
+                <EffortSelect value={r.model} onChange={(v) => edit(routes.map((x, j) => (j === i ? { ...x, model: v } : x)))} />
+              )}
               {/* the same model reached two ways (directly, through a gateway): say which this row is */}
               {r.model && routes.some((x, j) => j !== i && !hidden(j) && x.task === r.task && sameModel(x.model, r.model)) && (
                 <span className="pill sm">{viaOf(r.model)}</span>
@@ -412,6 +455,89 @@ function Routes() {
           {dirty && <span className="small muted">{t("rt.pickToSave")}</span>}
         </div>
       )}
+    </>
+  );
+}
+
+/** 试一句: type what you would send an agent and see which task it counts
+ *  as, why, and the model it would run on — nothing is sent. */
+function TryRoute() {
+  const agents = useStore((s) => s.agents);
+  const list = useMemo(() => Object.values(agents).filter((a) => a.kind !== "chat" && !a.ephemeral), [agents]);
+  const [agent, setAgent] = useState("");
+  const [text, setText] = useState("");
+  const [res, setRes] = useState<RoutePreview | null>(null);
+  const [rev, setRev] = useState(0);
+  const who = list.some((a) => a.id === agent) ? agent : (list[0]?.id ?? "");
+  // the rules above may change while a sentence is here: ask again
+  useEffect(() => {
+    const on = () => setRev((n) => n + 1);
+    window.addEventListener("crewbase:routes", on);
+    window.addEventListener("crewbase:task-routes", on);
+    return () => {
+      window.removeEventListener("crewbase:routes", on);
+      window.removeEventListener("crewbase:task-routes", on);
+    };
+  }, []);
+  useEffect(() => {
+    if (!who || !text.trim()) {
+      setRes(null);
+      return;
+    }
+    let live = true;
+    const id = setTimeout(() => {
+      API.previewRoute(who, text).then(
+        (r) => live && setRes(r),
+        () => live && setRes(null),
+      );
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(id);
+    };
+  }, [who, text, rev]);
+  if (list.length === 0) return null;
+  const task = res?.task ? t(`rt.task.${res.task}` as Key) : t("rt.try.noTask");
+  const why = !res ? "" : res.task === "long-doc" ? t("rt.try.long") : res.match ? t("rt.try.match", { word: res.match }) : "";
+  return (
+    <>
+      <div className="vsec">{t("rt.try")}</div>
+      <p className="small" style={{ margin: "0 0 8px" }}>
+        {t("rt.try.desc")}
+      </p>
+      <div className="sbox">
+        <div className="srow rttry">
+          <span className="ssel">
+            <select aria-label={t("rt.try.agent")} value={who} onChange={(e) => setAgent(e.target.value)}>
+              {list.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </span>
+          <input className="fi" value={text} placeholder={t("rt.try.ph")} aria-label={t("rt.try.ph")} onChange={(e) => setText(e.target.value)} />
+        </div>
+        {res && (
+          <div className="srow rtres" role="status" aria-live="polite">
+            <div className="rtres-task">
+              <b>{task}</b>
+              {why && <span className="small muted">{why}</span>}
+            </div>
+            <ArrowRight size={14} className="rtres-arrow" aria-hidden />
+            {res.model ? (
+              <div className="rtres-model">
+                <span className="rtres-name">
+                  <ModelName ref_={res.model} />
+                </span>
+                <span className="small muted">{t(res.via === "route" ? "rt.try.viaRoute" : res.task ? "rt.try.viaAgentNoRule" : "rt.try.viaAgent")}</span>
+              </div>
+            ) : (
+              <span className="small amber-t">{t("rt.try.none")}</span>
+            )}
+          </div>
+        )}
+      </div>
     </>
   );
 }
