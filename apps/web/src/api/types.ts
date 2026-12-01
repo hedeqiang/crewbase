@@ -757,18 +757,6 @@ export interface TaskRoute {
   model: string;
 }
 
-/** Where a message would go (POST /api/router/preview). */
-export interface RoutePreview {
-  /** the task kind ("" = none) */
-  task: string;
-  /** the words that decided it */
-  match?: string;
-  /** provider/model[@effort] ("" = no usable model) */
-  model?: string;
-  /** a 按任务分流 rule, the agent's own order, or no usable model */
-  via: "route" | "agent" | "none";
-}
-
 export interface HostView {
   id: string;
   name: string;

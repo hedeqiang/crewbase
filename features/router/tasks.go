@@ -56,73 +56,36 @@ var (
 	codeLead      = []string{"implement", "refactor", "fix the bug", "write a test", "write tests", "实现", "重构", "修复", "写测试", "写单测"}
 )
 
-// lead is the word of words t starts with (allowing a short polite
-// prefix: "please summarize", "请帮我总结").
-func lead(t string, words []string) (string, bool) {
+func leads(t string, words []string) bool {
 	t = strings.TrimSpace(strings.ToLower(t))
 	for _, w := range words {
+		if strings.HasPrefix(t, w) {
+			return true
+		}
+		// allow a short polite prefix: "please summarize", "请帮我总结"
 		if i := strings.Index(t, w); i >= 0 && i <= 12 {
-			return w, true
+			return true
 		}
 	}
-	return "", false
+	return false
 }
 
 // Classify guesses the task kind of an input. It is deliberately
 // conservative: unclear inputs stay on the agent's own model order.
 func Classify(in agent.Input) string {
-	task, _ := classify(in)
-	return task
-}
-
-// classify is Classify and the words that decided it ("" for a routine
-// or a long document, decided by its tag or its length).
-func classify(in agent.Input) (string, string) {
 	if strings.HasPrefix(in.Tag, "routine:") {
-		return TaskRoutine, ""
+		return TaskRoutine
 	}
-	if len([]rune(in.Text)) > LongDocRunes {
-		return TaskLongDoc, ""
+	if len([]rune(in.Text)) > 60000 {
+		return TaskLongDoc
 	}
-	if w, ok := lead(in.Text, summarizeLead); ok {
-		return TaskSummarize, w
+	if leads(in.Text, summarizeLead) {
+		return TaskSummarize
 	}
-	if w, ok := lead(in.Text, codeLead); ok {
-		return TaskCode, w
+	if leads(in.Text, codeLead) {
+		return TaskCode
 	}
-	return TaskDefault, ""
-}
-
-// LongDocRunes: a message longer than this is a long document.
-const LongDocRunes = 60000
-
-// Preview is where a message would go, worked out without sending it.
-type Preview struct {
-	Task  string `json:"task"`            // the task kind ("" = none)
-	Match string `json:"match,omitempty"` // the words that decided it
-	// Model is the model it would run on ("" = none usable), with its
-	// reasoning level when the rule sets one.
-	Model string `json:"model,omitempty"`
-	// Via: "route" (a 按任务分流 rule), "agent" (the agent's own order:
-	// no task, or no usable rule for it) or "none" (no usable model).
-	Via string `json:"via"`
-}
-
-// Preview says where text, sent to a, would go now. A new conversation is
-// assumed, so a model the agent fell over to elsewhere does not count.
-func (r *Router) Preview(a *agent.Agent, text string) Preview {
-	task, match := classify(agent.Input{Text: text})
-	p := Preview{Task: task, Match: match, Via: "none"}
-	if task != TaskDefault {
-		if ref, ok := r.RouteForAgent(task, a); ok {
-			p.Model, p.Via = ref.Full(), "route"
-			return p
-		}
-	}
-	if ref, ok := r.Select(a); ok {
-		p.Model, p.Via = ref.Full(), "agent"
-	}
-	return p
+	return TaskDefault
 }
 
 // local reports whether ref is served on this machine.

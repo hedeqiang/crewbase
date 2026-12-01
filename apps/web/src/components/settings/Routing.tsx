@@ -1,7 +1,7 @@
 import { Skeleton } from "../Skeleton";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, ArrowRight, Plus, RefreshCw, X } from "lucide-react";
-import { API, parseRef, refString, type ModelKind, type RoutePreview, type TaskRoute } from "../../api";
+import { ArrowDown, ArrowUp, Plus, RefreshCw, X } from "lucide-react";
+import { API, parseRef, refString, type ModelKind, type TaskRoute } from "../../api";
 import { t, type Key } from "../../i18n";
 import { allModels, effortLabel, findModel, findProvider, modelLabel, modelMeta, modelOff, providerName, until } from "../../format";
 import { refreshModels, toast, useStore } from "../../store";
@@ -19,7 +19,6 @@ export function Routing() {
       <Background />
       <Exhausted />
       <Routes />
-      <TryRoute />
       {models?.switches !== undefined && (
         <p className="small" style={{ marginTop: 16 }}>
           {t("set.switches", { n: models.switches })}
@@ -459,85 +458,3 @@ function Routes() {
   );
 }
 
-/** 试一句: type what you would send an agent and see which task it counts
- *  as, why, and the model it would run on — nothing is sent. */
-function TryRoute() {
-  const agents = useStore((s) => s.agents);
-  const list = useMemo(() => Object.values(agents).filter((a) => a.kind !== "chat" && !a.ephemeral), [agents]);
-  const [agent, setAgent] = useState("");
-  const [text, setText] = useState("");
-  const [res, setRes] = useState<RoutePreview | null>(null);
-  const [rev, setRev] = useState(0);
-  const who = list.some((a) => a.id === agent) ? agent : (list[0]?.id ?? "");
-  // the rules above may change while a sentence is here: ask again
-  useEffect(() => {
-    const on = () => setRev((n) => n + 1);
-    window.addEventListener("crewbase:routes", on);
-    window.addEventListener("crewbase:task-routes", on);
-    return () => {
-      window.removeEventListener("crewbase:routes", on);
-      window.removeEventListener("crewbase:task-routes", on);
-    };
-  }, []);
-  useEffect(() => {
-    if (!who || !text.trim()) {
-      setRes(null);
-      return;
-    }
-    let live = true;
-    const id = setTimeout(() => {
-      API.previewRoute(who, text).then(
-        (r) => live && setRes(r),
-        () => live && setRes(null),
-      );
-    }, 250);
-    return () => {
-      live = false;
-      clearTimeout(id);
-    };
-  }, [who, text, rev]);
-  if (list.length === 0) return null;
-  const task = res?.task ? t(`rt.task.${res.task}` as Key) : t("rt.try.noTask");
-  const why = !res ? "" : res.task === "long-doc" ? t("rt.try.long") : res.match ? t("rt.try.match", { word: res.match }) : "";
-  return (
-    <>
-      <div className="vsec">{t("rt.try")}</div>
-      <p className="small" style={{ margin: "0 0 8px" }}>
-        {t("rt.try.desc")}
-      </p>
-      <div className="sbox">
-        <div className="srow rttry">
-          <span className="ssel">
-            <select aria-label={t("rt.try.agent")} value={who} onChange={(e) => setAgent(e.target.value)}>
-              {list.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          </span>
-          <input className="fi" value={text} placeholder={t("rt.try.ph")} aria-label={t("rt.try.ph")} onChange={(e) => setText(e.target.value)} />
-        </div>
-        {res && (
-          <div className="srow rtres" role="status" aria-live="polite">
-            <div className="rtres-task">
-              <b>{task}</b>
-              {why && <span className="small muted">{why}</span>}
-            </div>
-            <ArrowRight size={14} className="rtres-arrow" aria-hidden />
-            {res.model ? (
-              <div className="rtres-model">
-                <span className="rtres-name">
-                  <ModelName ref_={res.model} />
-                </span>
-                <span className="small muted">{t(res.via === "route" ? "rt.try.viaRoute" : res.task ? "rt.try.viaAgentNoRule" : "rt.try.viaAgent")}</span>
-              </div>
-            ) : (
-              <span className="small amber-t">{t("rt.try.none")}</span>
-            )}
-          </div>
-        )}
-      </div>
-    </>
-  );
-}
