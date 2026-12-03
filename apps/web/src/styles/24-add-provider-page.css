@@ -39,7 +39,7 @@
    the form keeps both */
 .apage-key .ap-keylink, .apage-key .ap-keynote { display: none; }
 .apk-ph { color: var(--muted) !important; }
-.apk-main select.fi.sm { height: 36px; }
+.apk-main select.fi.sm, .addprov select.fi.sm { height: 36px; }
 @media (max-width: 1100px) {
   .apage-key .ap-keylink { display: inline-flex; }
   .apage-key .ap-keynote { display: block; }

@@ -28,6 +28,8 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
   const [name, setName] = useState(edit?.name ?? "");
   const [baseURL, setBaseURL] = useState(edit?.baseURL ?? "");
   const [api, setApi] = useState(edit?.api ?? "openai");
+  /** which OpenAI API a custom provider's chat requests use (new ones: 自动) */
+  const [resp, setResp] = useState(edit ? (edit.responses ?? "") : "auto");
   const [key, setKey] = useState("");
   /** "" = automatic (detected from the endpoint, name and models) */
   const [icon, setIcon] = useState(edit?.icon ?? "");
@@ -117,6 +119,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
     baseURL: baseURL.trim(),
     apiKey: key,
     icon: custom || edit ? effIcon : (pre?.icon ?? ""),
+    responses: custom && api === "openai" ? resp || undefined : undefined,
   });
 
   const runTest = async () => {
@@ -145,7 +148,16 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
       for (const m of models) if (kindOf(m) !== classifyModelId(m)) marks[m] = kindOf(m);
       if (edit) {
         const inp = input();
-        await API.updateProvider(edit.id, { name: inp.name, icon: inp.icon, baseURL: inp.baseURL, apiKey: key || undefined, models, kinds: marks });
+        await API.updateProvider(edit.id, {
+          name: inp.name,
+          icon: inp.icon,
+          baseURL: inp.baseURL,
+          apiKey: key || undefined,
+          models,
+          kinds: marks,
+          // only when changed: an old provider without a choice keeps its fallback to Responses
+          responses: custom && api === "openai" && resp !== (edit.responses ?? "") ? resp : undefined,
+        });
         toast(t("ap.saved", { name: name || id }));
       } else {
         await API.addProvider({ ...input(), models, kinds: marks });
@@ -400,14 +412,25 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                   </label>
                 </details>
               )}
-              {custom && !edit && (
+              {custom && (!edit || api === "openai") && (
                 <label className="fl">
                   <span>{t("ap.api")}</span>
-                  <select className="fi sm" value={api} onChange={(e) => setApi(e.target.value)}>
-                    <option value="openai">OpenAI Chat Completions</option>
-                    <option value="anthropic">Anthropic Messages</option>
-                    <option value="gemini">Google Gemini</option>
+                  <select
+                    className="fi sm"
+                    value={api === "openai" ? `openai:${resp || "never"}` : api}
+                    onChange={(e) => {
+                      const [a, r] = e.target.value.split(":");
+                      setApi(a);
+                      if (r) setResp(r);
+                    }}
+                  >
+                    <option value="openai:auto">{t("ap.proto.auto")}</option>
+                    <option value="openai:never">OpenAI Chat Completions</option>
+                    <option value="openai:always">OpenAI Responses</option>
+                    {!edit && <option value="anthropic">Anthropic Messages</option>}
+                    {!edit && <option value="gemini">Google Gemini</option>}
                   </select>
+                  {api === "openai" && <span className="small muted">{t(`ap.proto.${resp || "never"}Hint` as Key)}</span>}
                 </label>
               )}
 
@@ -549,7 +572,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
         ) : (
           <div className="apage-body apage-key">
             <div className="apk-main">{keyBody}</div>
-            <ProviderAside pre={pre} custom={custom} api={api} baseURL={baseURL} test={test} onOpen={open} />
+            <ProviderAside pre={pre} custom={custom} api={api} resp={resp} baseURL={baseURL} test={test} onOpen={open} />
           </div>
         )}
       </div>
@@ -577,6 +600,7 @@ function ProviderAside({
   pre,
   custom,
   api,
+  resp,
   baseURL,
   test,
   onOpen,
@@ -584,6 +608,7 @@ function ProviderAside({
   pre: ProviderPreset | null;
   custom: boolean;
   api: string;
+  resp: string;
   baseURL: string;
   test: ProviderTestResult | null;
   onOpen: (url?: string) => void;
@@ -592,7 +617,20 @@ function ProviderAside({
   const steps = custom
     ? [t("apx.c1"), t("apx.c2"), t("apx.c3")]
     : [pre?.keyURL ? t("apx.s1", { name: pre?.name ?? "" }) : t("apx.s1nolink"), t("apx.s2"), t("apx.s3")];
-  const proto = api === "anthropic" ? "Anthropic Messages" : api === "gemini" ? "Google Gemini" : "OpenAI Chat Completions";
+  const proto =
+    api === "anthropic"
+      ? "Anthropic Messages"
+      : api === "gemini"
+        ? "Google Gemini"
+        : !custom
+          ? pre?.id === "openai"
+            ? t("ap.proto.auto")
+            : "OpenAI Chat Completions"
+          : resp === "auto"
+            ? t("ap.proto.auto")
+            : resp === "always"
+              ? "OpenAI Responses"
+              : "OpenAI Chat Completions";
   return (
     <aside className="apk-side" aria-label={t("apx.title")}>
       <section className="apk-card">

@@ -391,6 +391,8 @@ export interface UserProvider {
   models?: string[];
   kinds?: Record<string, ModelKind>;
   icon?: string;
+  /** custom OpenAI-compatible: "auto" | "always" (Responses) | "never" (Chat Completions); unset = Chat Completions */
+  responses?: string;
   masked?: string;
   active: boolean;
   error?: string;
@@ -404,6 +406,8 @@ export interface ProviderPatch {
   apiKey?: string;
   models?: string[];
   kinds?: Record<string, ModelKind>;
+  /** custom OpenAI-compatible: "auto" | "always" (Responses) | "never" (Chat Completions); unset = Chat Completions */
+  responses?: string;
 }
 
 /** GET /api/providers/magpie/models */
@@ -434,6 +438,8 @@ export interface ProviderInput {
   apiKey?: string;
   /** vendor icon key, "mono" for a letter tile */
   icon?: string;
+  /** custom OpenAI-compatible: "auto" | "always" (Responses) | "never" (Chat Completions); unset = Chat Completions */
+  responses?: string;
 }
 
 export interface ProviderTestResult {

@@ -62,6 +62,12 @@ type Provider struct {
 	// for its chosen models (recorded when it is added or edited): what the
 	// provider says wins over the model catalog, which only fills gaps.
 	Windows map[string]int `json:"windows,omitempty"`
+	// Responses is the API a custom OpenAI-compatible provider's chat
+	// requests use: "auto" (OpenAI reasoning models through /responses,
+	// the rest through /chat/completions), "always" (/responses), "never"
+	// (/chat/completions). "" = the adapter's default (Chat Completions,
+	// with its fallback to /responses when a model asks for it).
+	Responses string `json:"responses,omitempty"`
 }
 
 // Preset is a known provider offered in the add dialog.
@@ -191,7 +197,7 @@ func (s *Service) adapter(ctx *kernel.Context, p Provider) (llm.Adapter, error) 
 	case APIGemini:
 		return gemini.New(ctx, gemini.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Models: specsGemini(p.Models, p.Kinds)}), nil
 	default:
-		pc := openai.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef}
+		pc := openai.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Responses: openai.ResponsesMode(p.Responses)}
 		if _, ok := openai.Presets[p.Preset]; ok {
 			pc.Preset = p.Preset
 		}
@@ -266,6 +272,8 @@ type Input struct {
 	// Kinds: see Provider.Kinds.
 	Kinds map[string]string `json:"kinds,omitempty"`
 	Icon  string            `json:"icon"`
+	// Responses: see Provider.Responses (custom OpenAI-compatible only).
+	Responses string `json:"responses,omitempty"`
 }
 
 func (in *Input) normalize() error {
@@ -315,6 +323,15 @@ func (in *Input) normalize() error {
 	case APIOpenAI, APIAnthropic, APIGemini:
 	default:
 		return fmt.Errorf("unknown api %q", in.API)
+	}
+	in.Responses = strings.ToLower(strings.TrimSpace(in.Responses))
+	switch in.Responses {
+	case "", string(openai.ResponsesAuto), string(openai.ResponsesAlways), string(openai.ResponsesNever):
+	default:
+		return fmt.Errorf("responses must be auto, always or never (got %q)", in.Responses)
+	}
+	if in.API != APIOpenAI || in.Preset != "" {
+		in.Responses = "" // presets keep the protocol their adapter knows
 	}
 	in.ID = strings.ToLower(strings.TrimSpace(in.ID))
 	if !idRe.MatchString(in.ID) {
@@ -412,7 +429,7 @@ func (s *Service) Add(in Input) (Provider, error) {
 		return Provider{}, err
 	}
 	prev, exists := s.Get(in.ID)
-	p := Provider{ID: in.ID, Name: in.Name, API: in.API, Preset: in.Preset, BaseURL: in.BaseURL, Models: in.Models, Kinds: in.Kinds, Icon: in.Icon, Created: time.Now().UTC()}
+	p := Provider{ID: in.ID, Name: in.Name, API: in.API, Preset: in.Preset, BaseURL: in.BaseURL, Models: in.Models, Kinds: in.Kinds, Icon: in.Icon, Responses: in.Responses, Created: time.Now().UTC()}
 	if exists {
 		p.Created, p.KeyRef = prev.Created, prev.KeyRef
 	}
@@ -509,6 +526,8 @@ type Patch struct {
 	Models *[]string `json:"models"`
 	// Kinds replaces the per-model kind marks (with Models or alone).
 	Kinds *map[string]string `json:"kinds"`
+	// Responses: see Provider.Responses.
+	Responses *string `json:"responses"`
 }
 
 // Update edits provider id (name, icon, base URL, key, models, kinds)
@@ -519,7 +538,7 @@ func (s *Service) Update(id string, pt Patch) (Provider, error) {
 		return Provider{}, errNotFound
 	}
 	in := Input{ID: cur.ID, Name: cur.Name, Preset: cur.Preset, API: cur.API, BaseURL: cur.BaseURL,
-		Models: append([]string(nil), cur.Models...), Kinds: map[string]string{}, Icon: cur.Icon}
+		Models: append([]string(nil), cur.Models...), Kinds: map[string]string{}, Icon: cur.Icon, Responses: cur.Responses}
 	for m, k := range cur.Kinds {
 		in.Kinds[m] = k
 	}
@@ -550,6 +569,9 @@ func (s *Service) Update(id string, pt Patch) (Provider, error) {
 	if pt.Kinds != nil {
 		in.Kinds = *pt.Kinds
 	}
+	if pt.Responses != nil {
+		in.Responses = *pt.Responses
+	}
 	if len(in.Name) > 80 {
 		return Provider{}, errors.New("name too long")
 	}
@@ -560,7 +582,7 @@ func (s *Service) Update(id string, pt Patch) (Provider, error) {
 		in.Kinds = nil
 	}
 	p := cur
-	p.Name, p.Icon, p.BaseURL, p.Models, p.Kinds = in.Name, in.Icon, in.BaseURL, in.Models, in.Kinds
+	p.Name, p.Icon, p.BaseURL, p.Models, p.Kinds, p.Responses = in.Name, in.Icon, in.BaseURL, in.Models, in.Kinds, in.Responses
 	if pt.APIKey != "" {
 		cs, err := s.creds()
 		if err != nil {

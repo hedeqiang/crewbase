@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -145,5 +146,68 @@ func TestProviderWindowsWin(t *testing.T) {
 			t.Fatal("the adapter does not report the provider's window")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A custom OpenAI-compatible provider says which API its chat requests
+// use (接口协议); it is kept, editable, and reaches the requests.
+func TestCustomProviderProtocol(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(500)
+		fmt.Fprint(w, `{"error":{"message":"test"}}`)
+	}))
+	defer srv.Close()
+	_, s, reg, _ := setup(t)
+	last := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(paths) == 0 {
+			return ""
+		}
+		return paths[len(paths)-1]
+	}
+	send := func(model string) string {
+		ad, _ := reg.Get("gw")
+		_, _ = ad.Stream(context.Background(), llm.Request{Model: model, Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "hi")}}, func(llm.Chunk) error { return nil })
+		return last()
+	}
+
+	if _, err := s.Add(providers.Input{ID: "gw", API: "openai", BaseURL: srv.URL, APIKey: secret, Models: []string{"qwen-max", "gpt-6.1-sol"}, Responses: "always"}); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := s.Get("gw"); p.Responses != "always" {
+		t.Fatalf("not kept: %+v", p)
+	}
+	if got := send("qwen-max"); !strings.HasSuffix(got, "/responses") {
+		t.Fatalf("always: %s", got)
+	}
+	if _, err := s.Update("gw", providers.Patch{Responses: ptr("auto")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := send("qwen-max"); !strings.HasSuffix(got, "/chat/completions") {
+		t.Fatalf("auto, not an OpenAI model: %s", got)
+	}
+	if got := send("gpt-6.1-sol"); !strings.HasSuffix(got, "/responses") {
+		t.Fatalf("auto, OpenAI reasoning model: %s", got)
+	}
+	if _, err := s.Update("gw", providers.Patch{Responses: ptr("never")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := send("gpt-6.1-sol"); !strings.HasSuffix(got, "/chat/completions") {
+		t.Fatalf("never: %s", got)
+	}
+
+	if _, err := s.Update("gw", providers.Patch{Responses: ptr("sometimes")}); err == nil {
+		t.Fatal("bad value accepted")
+	}
+	// presets keep the protocol their adapter knows
+	if p, err := s.Add(providers.Input{Preset: "deepseek", BaseURL: srv.URL, APIKey: secret, Models: []string{"deepseek-flash"}, Responses: "always"}); err != nil || p.Responses != "" {
+		t.Fatalf("preset: %+v %v", p, err)
 	}
 }
