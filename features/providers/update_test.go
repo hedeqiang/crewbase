@@ -155,9 +155,13 @@ func TestCustomProviderProtocol(t *testing.T) {
 	var mu sync.Mutex
 	var paths []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		paths = append(paths, r.URL.Path)
-		mu.Unlock()
+		// only chat requests: saving a provider lists its models in the
+		// background (learnWindows), at any moment
+		if !strings.HasSuffix(r.URL.Path, "/models") {
+			mu.Lock()
+			paths = append(paths, r.URL.Path)
+			mu.Unlock()
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(500)
 		fmt.Fprint(w, `{"error":{"message":"test"}}`)
