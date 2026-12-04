@@ -39,7 +39,7 @@ func TestArgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, seq := range [][]string{
-		{"run", "--rm"}, {"--security-opt", "no-new-privileges:true"}, {"--shm-size", "1g"},
+		{"run", "--rm"}, {"--cap-drop", "ALL"}, {"--security-opt", "no-new-privileges:true"}, {"--shm-size", "1g"},
 		{"--network", "none"}, {"--mount", "type=bind,source=/w/kai,target=/w/kai"}, {"-w", "/w/kai/sub"},
 		{"-e", "API"}, {"--user", "1000:1000"}, {"alpine:3", "sh", "-c", "ls"}, {"--name", "n1"},
 	} {
@@ -78,6 +78,12 @@ func TestArgs(t *testing.T) {
 	}
 	if _, err := d.Args("n", []string{"ls"}, "/w", nil, sandbox.Policy{Mode: sandbox.ModeWorkspaceWrite, WritableRoots: []string{"/a,b"}}); err == nil {
 		t.Fatal("comma in mount path")
+	}
+	if _, err := d.Args("n", []string{"ls"}, "/w", nil, sandbox.Policy{Mode: sandbox.ModeWorkspaceWrite, WritableRoots: []string{`/a"b`}}); err == nil {
+		t.Fatal("quote in mount path")
+	}
+	if _, err := d.Args("n", []string{"ls"}, "/w\nbad", nil, sandbox.Policy{}); err == nil {
+		t.Fatal("control char in cwd")
 	}
 	if _, err := New(Config{Image: "--privileged"}).Args("n", []string{"ls"}, "/w", nil, sandbox.Policy{}); err == nil {
 		t.Fatal("flag as image")

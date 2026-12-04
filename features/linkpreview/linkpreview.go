@@ -85,6 +85,53 @@ type call struct {
 	err  error
 }
 
+type proxyAuthKey struct{}
+
+type proxyAuth struct {
+	mu   sync.Mutex
+	addr string
+}
+
+func (p *proxyAuth) allow(u *url.URL) {
+	if u == nil {
+		return
+	}
+	addr := u.Host
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		switch u.Scheme {
+		case "https":
+			addr = net.JoinHostPort(u.Hostname(), "443")
+		case "socks5", "socks5h":
+			addr = net.JoinHostPort(u.Hostname(), "1080")
+		default:
+			addr = net.JoinHostPort(u.Hostname(), "80")
+		}
+	}
+	p.mu.Lock()
+	p.addr = addr
+	p.mu.Unlock()
+}
+
+func (p *proxyAuth) allowed(addr string) bool {
+	p.mu.Lock()
+	want := p.addr
+	p.mu.Unlock()
+	return want != "" && addr == want
+}
+
+type proxyAuthTransport struct {
+	base *http.Transport
+}
+
+func (t *proxyAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	pa := &proxyAuth{}
+	return t.base.RoundTrip(req.WithContext(context.WithValue(req.Context(), proxyAuthKey{}, pa)))
+}
+
+func (t *proxyAuthTransport) CloseIdleConnections() {
+	t.base.CloseIdleConnections()
+}
+
 // New returns a service with the default limits.
 func New() *Service {
 	s := &Service{
@@ -111,10 +158,13 @@ func New() *Service {
 			if _, err := s.resolve(req.Context(), req.URL.Hostname()); err != nil {
 				return nil, err
 			}
+			if pa, ok := req.Context().Value(proxyAuthKey{}).(*proxyAuth); ok {
+				pa.allow(p)
+			}
 			return p, nil
 		},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if netproxy.IsProxyAddr(addr) {
+			if pa, ok := ctx.Value(proxyAuthKey{}).(*proxyAuth); ok && pa.allowed(addr) {
 				return dialer.DialContext(ctx, network, addr)
 			}
 			host, port, err := net.SplitHostPort(addr)
@@ -143,7 +193,7 @@ func New() *Service {
 		ForceAttemptHTTP2:     true,
 	}
 	s.client = &http.Client{
-		Transport: tr,
+		Transport: &proxyAuthTransport{base: tr},
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > maxRedirects {
 				return fmt.Errorf("more than %d redirects", maxRedirects)

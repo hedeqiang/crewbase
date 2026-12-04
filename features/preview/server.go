@@ -21,7 +21,8 @@ const DefaultIdle = 30 * time.Minute
 // listens on its own random 127.0.0.1 port, so every preview is its own
 // origin: apart from the app (127.0.0.1:7788) and from the other previews.
 type Manager struct {
-	idle time.Duration
+	idle        time.Duration
+	gatewayAddr func() string
 
 	mu     sync.Mutex
 	sites  map[string]*site // agent + "\x00" + real root
@@ -243,7 +244,7 @@ func (s *site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // inside resolves p (following symlinks) and reports whether it exists
-// within the root.
+// within the root without landing on any dotfile segment.
 func (s *site) inside(p string) (string, os.FileInfo, bool) {
 	real, err := filepath.EvalSymlinks(p)
 	if err != nil {
@@ -251,6 +252,17 @@ func (s *site) inside(p string) (string, os.FileInfo, bool) {
 	}
 	if real != s.root && !strings.HasPrefix(real, s.root+string(filepath.Separator)) {
 		return "", nil, false
+	}
+	if real != s.root {
+		rel, err := filepath.Rel(s.root, real)
+		if err != nil {
+			return "", nil, false
+		}
+		for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+			if strings.HasPrefix(seg, ".") || strings.ContainsRune(seg, 0) {
+				return "", nil, false
+			}
+		}
 	}
 	info, err := os.Stat(real)
 	if err != nil {

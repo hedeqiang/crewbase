@@ -108,6 +108,12 @@ func TestStaticServer(t *testing.T) {
 	if code != 200 || body != "<h1>app</h1>" || !strings.HasPrefix(h.Get("Content-Type"), "text/html") {
 		t.Fatalf("index: %d %q %v", code, body, h)
 	}
+	// symlink pointing to a dotfile inside the root must be refused
+	if err := os.Symlink(filepath.Join(ws, "dist/.env"), filepath.Join(ws, "dist/leak.txt")); err == nil {
+		if c, b, _ := get(t, base+"/leak.txt"); c != 404 || strings.Contains(b, "SECRET=1") {
+			t.Fatalf("symlink to dotfile served: %d %q", c, b)
+		}
+	}
 	if h.Get("Access-Control-Allow-Origin") != "" {
 		t.Fatal("no CORS")
 	}

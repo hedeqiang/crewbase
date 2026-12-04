@@ -120,7 +120,7 @@ func (s *Seatbelt) Profile(p sandbox.Policy, env []string) (string, []string) {
 	if p.Mode == sandbox.ModeWorkspaceWrite {
 		roots = append(roots, p.WritableRoots...)
 	}
-	roots = append(roots, tempDirs(env)...)
+	roots = append(roots, tempDirs(p.Mode, env)...)
 	roots = append(roots, s.extra...)
 	var params []string
 	seen := map[string]bool{}
@@ -147,11 +147,19 @@ func (s *Seatbelt) Profile(p sandbox.Policy, env []string) (string, []string) {
 		params = append(params, "-D", key+"="+r)
 		fmt.Fprintf(&b, "(deny file-write* (subpath (param %q)))\n", key)
 	}
+	// Deny reading Crewbase's own secret files (vault, token, relay key).
+	for i, r := range sensitiveReadPaths(env) {
+		key := fmt.Sprintf("DENY_READ_%d", i)
+		params = append(params, "-D", key+"="+r)
+		fmt.Fprintf(&b, "(deny file-read* (subpath (param %q)))\n", key)
+	}
 	switch p.Network {
 	case sandbox.NetworkOpen, sandbox.NetworkAllowlist:
 		// allowlist cannot be filtered by domain here: reported as partial.
 	default:
 		b.WriteString("(deny network* (remote ip))\n")
+		b.WriteString("(deny network* (remote unix-socket))\n")
+		b.WriteString(`(allow network-outbound (remote unix-socket (path-literal "/var/run/syslog") (path-literal "/private/var/run/syslog")))` + "\n")
 	}
 	return b.String(), params
 }
@@ -191,12 +199,64 @@ func (s *Seatbelt) Confine(ctx context.Context, argv []string, cwd string, env [
 	return c, nil
 }
 
-// tempDirs lists the temp directories commands may write to.
-func tempDirs(env []string) []string {
+// tempDirs lists the system temp directories commands may write to.
+// Caller-supplied TMPDIR values are never blindly promoted outside system temp
+// directories, and are never added in read-only mode.
+func tempDirs(mode string, env []string) []string {
 	out := []string{"/private/tmp", "/private/var/tmp", os.TempDir()}
+	if mode == sandbox.ModeReadOnly {
+		return out
+	}
 	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" {
+		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" && isAllowedTempDir(v) {
 			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func isAllowedTempDir(v string) bool {
+	r := resolve(v)
+	if r == "" || r == "/" {
+		return false
+	}
+	for _, base := range []string{"/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", os.TempDir()} {
+		br := resolve(base)
+		if br == "" || br == "/" {
+			continue
+		}
+		if r == br || strings.HasPrefix(r, br+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// sensitiveReadPaths returns Crewbase's secret storage paths (vault, token,
+// relay private key) under ~/.crewbase and CREWBASE_HOME.
+func sensitiveReadPaths(env []string) []string {
+	var homes []string
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		homes = append(homes, filepath.Join(h, ".crewbase"))
+	}
+	if ch := os.Getenv("CREWBASE_HOME"); ch != "" {
+		homes = append(homes, ch)
+	}
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "CREWBASE_HOME="); ok && v != "" {
+			homes = append(homes, v)
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, dir := range homes {
+		for _, name := range []string{"vault", "token", "relay-key.pem"} {
+			r := resolve(filepath.Join(dir, name))
+			if r == "" || r == "/" || seen[r] {
+				continue
+			}
+			seen[r] = true
+			out = append(out, r)
 		}
 	}
 	return out

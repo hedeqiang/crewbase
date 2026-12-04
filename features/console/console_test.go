@@ -317,3 +317,42 @@ func TestEmptyFoldersPersist(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestConsoleFileWriteSymlinkEscapeAndTmpSymlink(t *testing.T) {
+	base, root, h := start(t)
+	agents := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
+	a, _ := agents.Create(agent.Spec{Name: "Kai", Role: "engineer"})
+
+	outside := filepath.Join(root, "outside")
+	if err := os.MkdirAll(outside, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(a.Workspace(), "escape")); err != nil {
+		t.Skip("no symlinks")
+	}
+	// Nested non-existent path through symlinked directory must be rejected.
+	if code, _ := do(t, base, "PUT", "/api/agents/kai/file", map[string]string{"path": "escape/nested/dir/pwn.txt", "content": "pwn"}); code != 400 {
+		t.Fatalf("nested symlink escape returned %d, want 400", code)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "nested")); !os.IsNotExist(err) {
+		t.Fatalf("nested symlink escape created outside dir: %v", err)
+	}
+
+	// Pre-existing .crewbase-tmp symlink must not be followed.
+	victim := filepath.Join(outside, "victim.txt")
+	if err := os.WriteFile(victim, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(a.Workspace(), "notes.md.crewbase-tmp")); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := do(t, base, "PUT", "/api/agents/kai/file", map[string]string{"path": "notes.md", "content": "safe"}); code != 200 {
+		t.Fatalf("PUT notes.md returned %d, want 200", code)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "original" {
+		t.Fatalf("victim file modified through tmp symlink: %q", string(b))
+	}
+	if b, _ := os.ReadFile(filepath.Join(a.Workspace(), "notes.md")); string(b) != "safe" {
+		t.Fatalf("notes.md = %q, want safe", string(b))
+	}
+}

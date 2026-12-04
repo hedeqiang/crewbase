@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strconv"
 	"testing"
 	"time"
 
@@ -73,5 +74,24 @@ func TestGuardedClientThroughProxy(t *testing.T) {
 	netproxy.Set(nil)
 	if _, err := c.Get("http://news.example.test:" + port + "/"); err == nil {
 		t.Fatal("reached a name that only the proxy knows the way to")
+	}
+}
+
+func TestDirectRequestToProxyAddressBlocked(t *testing.T) {
+	t.Cleanup(func() { netproxy.Set(nil) })
+	p := proxytest.HTTP(t, "", "")
+	netproxy.Set(&netproxy.Proxy{Type: netproxy.HTTP, Host: p.Host, Port: p.Port})
+
+	g := &netguard.Guard{}
+	c := g.Client(3*time.Second, 2)
+
+	// Direct request targeting the proxy's own loopback address must be blocked,
+	// even though netproxy is configured with that exact address.
+	proxyURL := "http://" + net.JoinHostPort(p.Host, strconv.Itoa(p.Port)) + "/admin"
+	if _, err := c.Get(proxyURL); !errors.Is(err, netguard.ErrBlocked) {
+		t.Fatalf("direct request to proxy address was not blocked: %v", err)
+	}
+	if p.Hits.Load() != 0 {
+		t.Fatalf("proxy received %d hits, want 0", p.Hits.Load())
 	}
 }

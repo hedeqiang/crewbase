@@ -45,13 +45,19 @@ type Server struct {
 	hk       *hookState
 }
 
+type clientConn struct {
+	c      *websocket.Conn
+	send   chan []byte
+	cancel context.CancelFunc
+}
+
 type hostConn struct {
 	id      string
 	c       *websocket.Conn
 	ctx     context.Context
 	cancel  context.CancelFunc
 	mu      sync.Mutex
-	clients map[uint32]*websocket.Conn
+	clients map[uint32]*clientConn
 	nextSID atomic.Uint32
 }
 
@@ -143,7 +149,7 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := HostIDOf(pub)
-	h := &hostConn{id: id, c: c, ctx: ctx, cancel: cancel, clients: map[uint32]*websocket.Conn{}}
+	h := &hostConn{id: id, c: c, ctx: ctx, cancel: cancel, clients: map[uint32]*clientConn{}}
 	s.mu.Lock()
 	if len(s.hosts) >= s.cfg.MaxHosts && s.hosts[id] == nil {
 		s.mu.Unlock()
@@ -154,14 +160,6 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 	old := s.hosts[id]
 	s.hosts[id] = h
 	s.mu.Unlock()
-	if old != nil {
-		old.cancel() // the same host reconnected; drop the stale link
-		old.c.Close(websocket.StatusGoingAway, "replaced")
-	}
-	if err := writeJSON(ctx, c, authMsg{OK: true, ID: id}); err != nil {
-		return
-	}
-	s.cfg.Log.Info("host online", "host", id)
 	defer func() {
 		s.mu.Lock()
 		if s.hosts[id] == h {
@@ -170,12 +168,21 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		h.mu.Lock()
 		for _, cc := range h.clients {
-			cc.Close(websocket.StatusGoingAway, "host offline")
+			cc.cancel()
+			cc.c.Close(websocket.StatusGoingAway, "host offline")
 		}
 		h.mu.Unlock()
 		s.dropHostHooks(h)
 		s.cfg.Log.Info("host offline", "host", id)
 	}()
+	if old != nil {
+		old.cancel() // the same host reconnected; drop the stale link
+		old.c.Close(websocket.StatusGoingAway, "replaced")
+	}
+	if err := writeJSON(ctx, c, authMsg{OK: true, ID: id}); err != nil {
+		return
+	}
+	s.cfg.Log.Info("host online", "host", id)
 	go keepalive(ctx, c)
 	for {
 		typ, b, err := c.Read(ctx)
@@ -197,7 +204,7 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if ft == FrameHookOK {
-			s.hookAnswered(sid, payload)
+			s.hookAnswered(h, sid, payload)
 			continue
 		}
 		h.mu.Lock()
@@ -208,13 +215,15 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 		}
 		switch ft {
 		case FrameData:
-			wctx, wc := context.WithTimeout(ctx, 30*time.Second)
-			if cc.Write(wctx, websocket.MessageBinary, payload) != nil {
-				cc.Close(websocket.StatusGoingAway, "write failed")
+			select {
+			case cc.send <- payload:
+			default:
+				cc.cancel()
+				cc.c.Close(websocket.StatusGoingAway, "slow client")
 			}
-			wc()
 		case FrameClose:
-			cc.Close(websocket.StatusNormalClosure, "closed by host")
+			cc.cancel()
+			cc.c.Close(websocket.StatusNormalClosure, "closed by host")
 		}
 	}
 }
@@ -232,6 +241,11 @@ func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 		c.Close(4404, "host offline")
 		return
 	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(h.ctx, cancel) // host gone → drop the device
+	defer stop()
+	cc := &clientConn{c: c, send: make(chan []byte, 64), cancel: cancel}
 	h.mu.Lock()
 	if len(h.clients) >= s.cfg.MaxClients {
 		h.mu.Unlock()
@@ -239,12 +253,8 @@ func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sid := h.nextSID.Add(1)
-	h.clients[sid] = c
+	h.clients[sid] = cc
 	h.mu.Unlock()
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	stop := context.AfterFunc(h.ctx, cancel) // host gone → drop the device
-	defer stop()
 	defer func() {
 		h.mu.Lock()
 		delete(h.clients, sid)
@@ -253,6 +263,23 @@ func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 		_ = h.c.Write(wctx, websocket.MessageBinary, EncodeFrame(FrameClose, sid, nil))
 		wc()
 		c.CloseNow()
+	}()
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case payload := <-cc.send:
+				wctx, wc := context.WithTimeout(ctx, 30*time.Second)
+				err := c.Write(wctx, websocket.MessageBinary, payload)
+				wc()
+				if err != nil {
+					cancel()
+					c.Close(websocket.StatusGoingAway, "write failed")
+					return
+				}
+			}
+		}
 	}()
 	if err := h.c.Write(ctx, websocket.MessageBinary, EncodeFrame(FrameOpen, sid, nil)); err != nil {
 		return

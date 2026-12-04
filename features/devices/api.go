@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -115,6 +116,9 @@ var Plugin = kernel.Register(kernel.Spec{
 			}})
 		g.Handle(c, gateway.Route{Method: "DELETE", Path: "/api/devices/pairing/{code}",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if p, ok := s.GetPairing(r.Params["code"]); ok && p.Member == "" && memberOf(r) != "" {
+					return nil, ownersOnly
+				}
 				s.CancelPairing(r.Params["code"])
 				return nil, nil
 			}})
@@ -143,7 +147,11 @@ var Plugin = kernel.Register(kernel.Spec{
 					Platform string `json:"platform"`
 				}
 				_ = r.Decode(&b)
-				p, err := s.Redeem(b.Code, b.Name, b.Platform, r.HTTP.Header.Get("X-Crewbase-Via"))
+				via := "lan"
+				if strings.HasPrefix(r.HTTP.RemoteAddr, "relay:") && r.HTTP.Header.Get("X-Crewbase-Via") == "relay" {
+					via = "relay"
+				}
+				p, err := s.Redeem(b.Code, b.Name, b.Platform, via)
 				if err != nil {
 					return nil, &gateway.Error{Status: 401, Code: "bad_code", Message: err.Error()}
 				}
@@ -151,8 +159,18 @@ var Plugin = kernel.Register(kernel.Spec{
 				return p, nil
 			}})
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/devices",
-			Handle: func(context.Context, *gateway.Request) (any, error) {
-				return map[string]any{"devices": s.List(), "pending": s.Pending()}, nil
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				pending := s.Pending()
+				if memberOf(r) != "" {
+					filtered := make([]Pairing, 0, len(pending))
+					for _, p := range pending {
+						if p.Member != "" {
+							filtered = append(filtered, p)
+						}
+					}
+					pending = filtered
+				}
+				return map[string]any{"devices": s.List(), "pending": pending}, nil
 			}})
 		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/devices/{id}",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

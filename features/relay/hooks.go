@@ -60,18 +60,23 @@ type hookTokensMsg struct {
 	Hooks []string `json:"hooks"`
 }
 
+type hookWaiter struct {
+	host *hostConn
+	ch   chan int
+}
+
 // hookState is the relay's side: tokens → host, waiting replies, rates.
 type hookState struct {
 	mu      sync.Mutex
 	owner   map[string]*hostConn // token → host
-	waiting map[uint32]chan int
+	waiting map[uint32]hookWaiter
 	next    uint32
 	rate    map[string][]time.Time
 }
 
 func (s *Server) hooks() *hookState {
 	s.hookOnce.Do(func() {
-		s.hk = &hookState{owner: map[string]*hostConn{}, waiting: map[uint32]chan int{}, rate: map[string][]time.Time{}}
+		s.hk = &hookState{owner: map[string]*hostConn{}, waiting: map[uint32]hookWaiter{}, rate: map[string][]time.Time{}}
 	})
 	return s.hk
 }
@@ -81,9 +86,11 @@ func (s *Server) setHostHooks(h *hostConn, tokens []string) {
 	hs := s.hooks()
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
+	var dropped []string
 	for t, o := range hs.owner {
 		if o == h {
 			delete(hs.owner, t)
+			dropped = append(dropped, t)
 		}
 	}
 	for i, t := range tokens {
@@ -93,23 +100,32 @@ func (s *Server) setHostHooks(h *hostConn, tokens []string) {
 		if len(t) < hookTokenMinLen || strings.ContainsAny(t, "/?# ") {
 			continue
 		}
+		if cur, ok := hs.owner[t]; ok && cur != h && cur.ctx.Err() == nil {
+			continue
+		}
 		hs.owner[t] = h
+	}
+	for _, t := range dropped {
+		if hs.owner[t] == nil {
+			delete(hs.rate, t)
+		}
 	}
 }
 
 func (s *Server) dropHostHooks(h *hostConn) { s.setHostHooks(h, nil) }
 
-// hookReply is a host's answer to a forwarded request.
-func (s *Server) hookAnswered(rid uint32, payload []byte) {
+// hookAnswered records a host's answer to a forwarded request, verifying that
+// the reply came from the host that was sent the request.
+func (s *Server) hookAnswered(h *hostConn, rid uint32, payload []byte) {
 	var r hookReply
 	_ = json.Unmarshal(payload, &r)
 	hs := s.hooks()
 	hs.mu.Lock()
-	ch := hs.waiting[rid]
+	w, ok := hs.waiting[rid]
 	hs.mu.Unlock()
-	if ch != nil {
+	if ok && w.host == h && w.ch != nil {
 		select {
-		case ch <- r.Status:
+		case w.ch <- r.Status:
 		default:
 		}
 	}
@@ -158,7 +174,7 @@ func (s *Server) serveHook(w http.ResponseWriter, r *http.Request) {
 	rid := hs.next
 	ch := make(chan int, 1)
 	if h != nil && !limited {
-		hs.waiting[rid] = ch
+		hs.waiting[rid] = hookWaiter{host: h, ch: ch}
 	}
 	hs.mu.Unlock()
 	if h == nil {

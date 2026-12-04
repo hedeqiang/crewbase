@@ -157,7 +157,7 @@ func (b *Bubblewrap) args(p sandbox.Policy, cwd string, env []string, acquire bo
 		roots = append(roots, p.WritableRoots...)
 	}
 	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" && v != "/tmp" {
+		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok && v != "" && v != "/tmp" && isAllowedTempDir(v) {
 			roots = append(roots, v)
 		}
 	}
@@ -227,6 +227,23 @@ func (b *Bubblewrap) Confine(ctx context.Context, argv []string, cwd string, env
 		c.BlockedSignatures = append(c.BlockedSignatures, "Network is unreachable", "Could not resolve host", "Temporary failure in name resolution")
 	}
 	return c, nil
+}
+
+func isAllowedTempDir(v string) bool {
+	r := resolve(v)
+	if r == "" || r == "/" {
+		return false
+	}
+	for _, base := range []string{"/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", os.TempDir()} {
+		br := resolve(base)
+		if br == "" || br == "/" {
+			continue
+		}
+		if r == br || strings.HasPrefix(r, br+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // resolve makes p absolute and resolves symlinks; a missing path keeps its

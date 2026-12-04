@@ -17,10 +17,11 @@ type Client struct {
 	c  *websocket.Conn
 	ch *Channel
 
-	mu   sync.Mutex
-	next int64
-	wait map[int64]chan tResp
-	err  error
+	mu      sync.Mutex
+	writeMu sync.Mutex
+	next    int64
+	wait    map[int64]chan tResp
+	err     error
 }
 
 // Response is a tunnelled response.
@@ -75,7 +76,15 @@ func (cl *Client) read() {
 					w := cl.wait[r.ID]
 					cl.mu.Unlock()
 					if w != nil {
-						w <- r
+						select {
+						case w <- r:
+						default:
+							cl.mu.Lock()
+							if cl.wait[r.ID] == w {
+								delete(cl.wait, r.ID)
+							}
+							cl.mu.Unlock()
+						}
 					}
 					continue
 				}
@@ -104,10 +113,19 @@ func (cl *Client) Do(ctx context.Context, method, path string, header map[string
 	id := cl.next
 	w := make(chan tResp, 64)
 	cl.wait[id] = w
+	cl.mu.Unlock()
+	defer func() {
+		cl.mu.Lock()
+		if cl.wait[id] == w {
+			delete(cl.wait, id)
+		}
+		cl.mu.Unlock()
+	}()
 	b, _ := json.Marshal(tReq{ID: id, M: method, P: path, H: header, B: body})
+	cl.writeMu.Lock()
 	frame := cl.ch.Seal(b)
 	err := cl.c.Write(ctx, websocket.MessageBinary, frame)
-	cl.mu.Unlock()
+	cl.writeMu.Unlock()
 	if err != nil {
 		return Response{}, err
 	}
@@ -125,9 +143,6 @@ func (cl *Client) Do(ctx context.Context, method, path string, header map[string
 			}
 			out.Body = append(out.Body, r.B...)
 			if r.End {
-				cl.mu.Lock()
-				delete(cl.wait, id)
-				cl.mu.Unlock()
 				if out.Status == 0 {
 					return out, fmt.Errorf("no response")
 				}

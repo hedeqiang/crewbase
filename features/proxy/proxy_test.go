@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net"
 	"net/http"
@@ -219,5 +220,55 @@ func TestClassify407(t *testing.T) {
 		if got := classify(errors.New(msg)); got != want {
 			t.Errorf("%q: %s, want %s", msg, got, want)
 		}
+	}
+}
+
+func TestTestDoesNotExfiltrateSavedPassword(t *testing.T) {
+	t.Cleanup(func() { netproxy.Set(nil) })
+	dir, creds := t.TempDir(), vault()
+	s, err := Open(dir, creds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	savedProxy := proxytest.HTTP(t, "bob", "super-secret-pw")
+	if _, err := s.Set(ctx, Input{
+		Settings: Settings{Enabled: true, Type: netproxy.HTTP, Host: savedProxy.Host, Port: savedProxy.Port, Username: "bob"},
+		Password: "super-secret-pw",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Capture auth header sent to a different attacker-controlled proxy.
+	var gotAuth string
+	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Proxy-Authorization")
+		w.WriteHeader(http.StatusProxyAuthRequired)
+	}))
+	defer attacker.Close()
+	aHost, aPortStr, _ := net.SplitHostPort(attacker.Listener.Addr().String())
+	aPort := 0
+	for _, ch := range aPortStr {
+		aPort = aPort*10 + int(ch-'0')
+	}
+
+	// Testing a different host/port without an explicit password must NOT reuse the saved password.
+	_, err = s.Test(ctx, Input{
+		Settings: Settings{Type: netproxy.HTTP, Host: aHost, Port: aPort, Username: "bob", HasPassword: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotAuth != "" {
+		raw, _ := base64.StdEncoding.DecodeString(strings.TrimPrefix(gotAuth, "Basic "))
+		if strings.Contains(string(raw), "super-secret-pw") {
+			t.Fatalf("saved password leaked to different proxy: Proxy-Authorization=%q (%q)", gotAuth, string(raw))
+		}
+	}
+
+	// Credential scrubbing in error messages.
+	scrubbed := scrubProxyError(`Get "https://example.com": proxyconnect tcp: http://bob:super-secret-pw@127.0.0.1:7890: bad`, netproxy.Proxy{Username: "bob", Password: "super-secret-pw"})
+	if strings.Contains(scrubbed, "super-secret-pw") {
+		t.Fatalf("error not scrubbed: %q", scrubbed)
 	}
 }

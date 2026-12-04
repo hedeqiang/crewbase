@@ -245,6 +245,15 @@ func (s *Service) StartPairingFor(tier, member string) (Pairing, error) {
 	return p, nil
 }
 
+// GetPairing returns an active pending pairing by code.
+func (s *Service) GetPairing(code string) (Pairing, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepLocked()
+	p, ok := s.pending[normCode(code)]
+	return p, ok
+}
+
 // CancelPairing closes an open code.
 func (s *Service) CancelPairing(code string) {
 	s.mu.Lock()

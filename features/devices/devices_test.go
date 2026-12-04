@@ -201,3 +201,94 @@ func TestExpiryAndDesktopTier(t *testing.T) {
 		t.Fatal("not persisted")
 	}
 }
+
+type fakeMembers struct {
+	byDevice map[string]string
+	tiers    map[string]string
+}
+
+func (f *fakeMembers) MemberIDOf(devID string) string { return f.byDevice[devID] }
+func (f *fakeMembers) MemberTier(member string) (string, bool) {
+	t, ok := f.tiers[member]
+	return t, ok
+}
+
+func TestAdminCannotSeeOrCancelOwnerPairingAndViaSpoofBlocked(t *testing.T) {
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	var addr string
+	gateway.Listening.Listen(h.Root(), func(a string) { addr = a })
+	dir := t.TempDir()
+	if _, err := h.Load(gateway.Plugin, kernel.LoadOptions{Config: map[string]any{"addr": "127.0.0.1:0", "token": tok}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Load(devices.Plugin, kernel.LoadOptions{Config: map[string]any{"dir": dir}}); err != nil {
+		t.Fatal(err)
+	}
+	fm := &fakeMembers{
+		byDevice: map[string]string{},
+		tiers:    map[string]string{"alice": devices.TierDesktop},
+	}
+	if err := h.Root().Provide("members", fm); err != nil {
+		t.Fatal(err)
+	}
+	base := "http://" + addr
+
+	// Create an admin device for alice.
+	code, ap := call(t, base, tok, "POST", "/api/devices/pairing", map[string]any{"member": "alice"})
+	if code != 200 {
+		t.Fatal(code, ap)
+	}
+	// Attempt to spoof X-Crewbase-Via: relay over direct LAN connection.
+	b, _ := json.Marshal(map[string]any{"code": ap["code"].(string), "name": "Alice Mac"})
+	req, _ := http.NewRequest("POST", base+"/api/pair", bytes.NewReader(b))
+	req.Header.Set("X-Crewbase-Via", "relay")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paired map[string]any
+	json.NewDecoder(resp.Body).Decode(&paired)
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode, paired)
+	}
+	aliceDev := paired["device"].(map[string]any)
+	if aliceDev["via"] != "lan" {
+		t.Fatalf("spoofed via header accepted: got %v, want lan", aliceDev["via"])
+	}
+	aliceTok := paired["token"].(string)
+	fm.byDevice[aliceDev["id"].(string)] = "alice"
+
+	// Owner creates an owner pairing code, and alice creates a member pairing code.
+	_, ownerPair := call(t, base, tok, "POST", "/api/devices/pairing", map[string]any{"tier": "desktop"})
+	ownerCode := ownerPair["code"].(string)
+	_, alicePair := call(t, base, aliceTok, "POST", "/api/devices/pairing", map[string]any{"tier": "mobile"})
+	aliceCode := alicePair["code"].(string)
+
+	// Alice must not see owner's pending pairing code in GET /api/devices.
+	code, list := call(t, base, aliceTok, "GET", "/api/devices", nil)
+	if code != 200 {
+		t.Fatal(code, list)
+	}
+	pending := list["pending"].([]any)
+	for _, it := range pending {
+		m := it.(map[string]any)
+		if m["code"] == ownerCode {
+			t.Fatalf("non-owner admin saw owner pending code: %v", m)
+		}
+	}
+	if len(pending) != 1 || pending[0].(map[string]any)["code"] != aliceCode {
+		t.Fatalf("unexpected pending for admin: %v", pending)
+	}
+
+	// Alice must be forbidden from cancelling owner's pairing code.
+	if code, _ := call(t, base, aliceTok, "DELETE", "/api/devices/pairing/"+ownerCode, nil); code != 403 {
+		t.Fatalf("admin cancel of owner code returned %d, want 403", code)
+	}
+	// Owner can still see it.
+	_, ownerList := call(t, base, tok, "GET", "/api/devices", nil)
+	if len(ownerList["pending"].([]any)) != 2 {
+		t.Fatalf("owner pending should still have 2 entries: %v", ownerList["pending"])
+	}
+}

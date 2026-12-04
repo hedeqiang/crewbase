@@ -195,6 +195,7 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 	}
 	cwd = filepath.Clean(cwd)
 	args = []string{"run", "--rm", "--init", "--name", name,
+		"--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges:true",
 		"--shm-size", d.cfg.ShmSize,
 		"--pids-limit", strconv.Itoa(d.cfg.PidsLimit),
@@ -222,8 +223,8 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 		var bound []string
 		for _, r := range p.WritableRoots {
 			r = filepath.Clean(r)
-			if strings.Contains(r, ":") || strings.Contains(r, ",") {
-				return nil, nil, fmt.Errorf("sandbox-docker: unsupported character in path %q", r)
+			if err := validMountPath(r); err != nil {
+				return nil, nil, err
 			}
 			args = append(args, "--mount", "type=bind,source="+r+",target="+r)
 			bound = append(bound, r)
@@ -243,8 +244,8 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 			if !filepath.IsAbs(r) {
 				continue
 			}
-			if strings.Contains(r, ":") || strings.Contains(r, ",") {
-				return nil, nil, fmt.Errorf("sandbox-docker: unsupported character in path %q", r)
+			if err := validMountPath(r); err != nil {
+				return nil, nil, err
 			}
 			protected = append(protected, r)
 		}
@@ -272,8 +273,8 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 		args = append(args, "--read-only", "--tmpfs", "/tmp:rw,size=256m")
 	}
 	if !cwdMounted {
-		if strings.Contains(cwd, ",") {
-			return nil, nil, fmt.Errorf("sandbox-docker: unsupported character in path %q", cwd)
+		if err := validMountPath(cwd); err != nil {
+			return nil, nil, err
 		}
 		args = append(args, "--mount", "type=bind,source="+cwd+",target="+cwd+",readonly")
 	}
@@ -284,6 +285,18 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 	args = append(args, d.cfg.Image)
 	args = append(args, argv...)
 	return args, release, nil
+}
+
+func validMountPath(p string) error {
+	if strings.ContainsAny(p, ":,\"") {
+		return fmt.Errorf("sandbox-docker: unsupported character in path %q", p)
+	}
+	for i := 0; i < len(p); i++ {
+		if p[i] < 0x20 || p[i] == 0x7f {
+			return fmt.Errorf("sandbox-docker: control character in path %q", p)
+		}
+	}
+	return nil
 }
 
 func within(p, root string) bool {

@@ -6,6 +6,8 @@ package console
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -107,6 +109,19 @@ type Settings struct {
 	Folders []string `json:"folders,omitempty"`
 }
 
+// realPath resolves symlinks in p; for a path that does not exist yet it
+// resolves the deepest existing ancestor and appends the remaining segments.
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(realPath(parent), filepath.Base(p))
+}
+
 // resolveIn returns an absolute path inside root, refusing escapes
 // (including through symlinks).
 func resolveIn(root, rel string) (string, error) {
@@ -121,12 +136,7 @@ func resolveIn(root, rel string) (string, error) {
 		return "", err
 	}
 	p := filepath.Join(rootReal, filepath.Clean(rel))
-	real := p
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		real = r
-	} else if r, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
-		real = filepath.Join(r, filepath.Base(p))
-	}
+	real := realPath(p)
 	if real != rootReal && !strings.HasPrefix(real, rootReal+string(filepath.Separator)) {
 		return "", errors.New("path is outside the workspace")
 	}
@@ -758,16 +768,54 @@ var Plugin = kernel.Register(kernel.Spec{
 				if err != nil {
 					return nil, gateway.BadRequest("%v", err)
 				}
-				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				rootReal, err := filepath.EvalSymlinks(a.Workspace())
+				if err != nil {
 					return nil, err
 				}
-				tmp := p + ".crewbase-tmp"
-				if err := os.WriteFile(tmp, []byte(b.Content), 0o644); err != nil {
+				relPath, err := filepath.Rel(rootReal, p)
+				if err != nil || relPath == "." || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+					return nil, gateway.BadRequest("path is outside the workspace")
+				}
+				root, err := os.OpenRoot(rootReal)
+				if err != nil {
 					return nil, err
 				}
-				if err := os.Rename(tmp, p); err != nil {
+				defer root.Close()
+				if dir := filepath.Dir(relPath); dir != "." {
+					if err := root.MkdirAll(dir, 0o755); err != nil {
+						return nil, err
+					}
+				}
+				var rnd [8]byte
+				if _, err := rand.Read(rnd[:]); err != nil {
 					return nil, err
 				}
+				tmpRel := filepath.Join(filepath.Dir(relPath), "."+filepath.Base(relPath)+".crewbase-tmp-"+hex.EncodeToString(rnd[:]))
+				f, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+				if err != nil {
+					return nil, err
+				}
+				ok := false
+				defer func() {
+					if !ok {
+						_ = root.Remove(tmpRel)
+					}
+				}()
+				if _, err := f.WriteString(b.Content); err != nil {
+					_ = f.Close()
+					return nil, err
+				}
+				if err := f.Sync(); err != nil {
+					_ = f.Close()
+					return nil, err
+				}
+				if err := f.Close(); err != nil {
+					return nil, err
+				}
+				if err := root.Rename(tmpRel, relPath); err != nil {
+					return nil, err
+				}
+				ok = true
 				return map[string]any{"path": b.Path, "size": len(b.Content)}, nil
 			}})
 

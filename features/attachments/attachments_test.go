@@ -173,6 +173,18 @@ func TestSaveAndResolve(t *testing.T) {
 	if _, err := Resolve(ws, "uploads/2026-11-15/link.txt", ""); err == nil {
 		t.Fatal("symlink escape accepted")
 	}
+	// backslash traversal out of uploads/ into workspace root must be rejected
+	os.WriteFile(filepath.Join(ws, "secret.txt"), []byte("top-secret"), 0o644)
+	for _, bad := range []string{`uploads/..\secret.txt`, `uploads\..\secret.txt`, `uploads/2026-11-15/..\..\secret.txt`} {
+		if _, err := Resolve(ws, bad, ""); err == nil {
+			t.Fatalf("backslash traversal accepted: %q", bad)
+		}
+	}
+	// symlink inside uploads/ pointing to workspace root (outside uploads/) must be rejected
+	os.Symlink(filepath.Join(ws, "secret.txt"), filepath.Join(ws, "uploads", "2026-11-15", "ws-link.txt"))
+	if _, err := Resolve(ws, "uploads/2026-11-15/ws-link.txt", ""); err == nil {
+		t.Fatal("symlink leaving uploads/ accepted")
+	}
 }
 
 type fakeAdapter struct {

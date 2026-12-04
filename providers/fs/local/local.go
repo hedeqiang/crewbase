@@ -411,6 +411,22 @@ func (l *Local) Delete(ctx context.Context, a fs.Access, p string, recursive boo
 	if l.isRoot(a, real) {
 		return fmt.Errorf("refusing to delete a root directory: %s", p)
 	}
+	if err := protect(a, p, real); err != nil {
+		return err
+	}
+	if recursive {
+		cleanP := filepath.Clean(p)
+		for _, pr := range a.Protected {
+			if !filepath.IsAbs(pr) {
+				continue
+			}
+			prClean := filepath.Clean(pr)
+			prReal := realPath(prClean)
+			if underFold(prClean, real) || underFold(prReal, real) || underFold(prClean, cleanP) || underFold(prReal, cleanP) {
+				return fmt.Errorf("%w: %s contains protected path %s", fs.ErrProtected, p, pr)
+			}
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	st, err := os.Lstat(real)

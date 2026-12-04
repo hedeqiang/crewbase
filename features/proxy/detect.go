@@ -226,15 +226,24 @@ type Check struct {
 }
 
 // Test reaches TestTarget through the proxy described by in (not saved;
-// an empty password uses the saved one).
+// an empty password uses the saved one only when targeting the same proxy
+// type, host, port, and username).
 func (s *Service) Test(ctx context.Context, in Input) (Check, error) {
 	in.Enabled = true
 	st, err := clean(in.Settings)
 	if err != nil {
 		return Check{}, err
 	}
+	st.HasPassword = false
 	if in.Password == "" && !in.ClearPassword {
-		st.HasPassword = s.Settings().HasPassword
+		saved := s.Settings()
+		if saved.HasPassword &&
+			st.Type == saved.Type &&
+			st.Host == saved.Host &&
+			st.Port == saved.Port &&
+			st.Username == saved.Username {
+			st.HasPassword = true
+		}
 	}
 	p := s.proxyOf(ctx, st, in.Password)
 	return probe(ctx, p, TestTarget), nil
@@ -273,7 +282,7 @@ func probe(ctx context.Context, p netproxy.Proxy, target string) Check {
 	resp, err := cl.Do(req)
 	out.MS = int(time.Since(start) / time.Millisecond)
 	if err != nil {
-		out.Code, out.Error = classify(err), err.Error()
+		out.Code, out.Error = classify(err), scrubProxyError(err.Error(), p)
 		return out
 	}
 	resp.Body.Close()
@@ -292,6 +301,21 @@ func probe(ctx context.Context, p netproxy.Proxy, target string) Check {
 // status407 is the status code alone, not digits inside a port or address
 // (a proxy on :40779 refusing connections is unreachable, not a bad login).
 var status407 = regexp.MustCompile(`(^|[^0-9.:])407([^0-9]|$)`)
+
+var urlCredsRe = regexp.MustCompile(`(://)[^/\s@]+:[^/\s@]*@`)
+
+func scrubProxyError(msg string, p netproxy.Proxy) string {
+	msg = urlCredsRe.ReplaceAllString(msg, "${1}[redacted]@")
+	if p.Password != "" {
+		msg = strings.ReplaceAll(msg, p.Password, "[redacted]")
+		if esc := url.UserPassword(p.Username, p.Password).String(); esc != "" {
+			if _, passEsc, ok := strings.Cut(esc, ":"); ok && passEsc != "" {
+				msg = strings.ReplaceAll(msg, passEsc, "[redacted]")
+			}
+		}
+	}
+	return msg
+}
 
 func classify(err error) string {
 	var ne net.Error

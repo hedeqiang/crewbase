@@ -271,6 +271,11 @@ func (s *snapshots) prune(agentID string) {
 					used[f.Hash] = true
 				}
 			}
+			for _, f := range sn.After {
+				if f.Hash != "" {
+					used[f.Hash] = true
+				}
+			}
 		}
 	}
 	_ = filepath.WalkDir(s.blobDir(), func(p string, d fs.DirEntry, err error) error {

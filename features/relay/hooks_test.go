@@ -106,3 +106,58 @@ func TestHookIntake(t *testing.T) {
 		t.Fatal(resp.StatusCode)
 	}
 }
+
+func TestHookOwnershipAndReplyVerification(t *testing.T) {
+	srv := NewServer(ServerConfig{})
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+	hA := &hostConn{id: "hostA", ctx: ctxA, cancel: cancelA}
+	hB := &hostConn{id: "hostB", ctx: ctxB, cancel: cancelB}
+	token := strings.Repeat("ef", 24)
+
+	// Host A claims token.
+	srv.setHostHooks(hA, []string{token})
+	if srv.hooks().owner[token] != hA {
+		t.Fatal("host A should own token")
+	}
+	// Live host B cannot hijack host A's token.
+	srv.setHostHooks(hB, []string{token})
+	if srv.hooks().owner[token] != hA {
+		t.Fatal("host B hijacked host A's token")
+	}
+
+	// Verify hookAnswered rejects spoofed reply from host B.
+	ch := make(chan int, 1)
+	hs := srv.hooks()
+	hs.mu.Lock()
+	hs.waiting[42] = hookWaiter{host: hA, ch: ch}
+	hs.mu.Unlock()
+	srv.hookAnswered(hB, 42, []byte(`{"s":200}`))
+	select {
+	case st := <-ch:
+		t.Fatalf("spoofed reply from host B accepted: %d", st)
+	default:
+	}
+	srv.hookAnswered(hA, 42, []byte(`{"s":202}`))
+	if st := <-ch; st != 202 {
+		t.Fatalf("legitimate reply status = %d, want 202", st)
+	}
+
+	// dropHostHooks prunes rate entries and frees token for host B.
+	hs.mu.Lock()
+	hs.rate[token] = []time.Time{time.Now()}
+	hs.mu.Unlock()
+	srv.dropHostHooks(hA)
+	hs.mu.Lock()
+	_, hasRate := hs.rate[token]
+	hs.mu.Unlock()
+	if hasRate {
+		t.Fatal("rate map entry not pruned on dropHostHooks")
+	}
+	srv.setHostHooks(hB, []string{token})
+	if srv.hooks().owner[token] != hB {
+		t.Fatal("host B should claim token after host A dropped it")
+	}
+}

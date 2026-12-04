@@ -340,9 +340,9 @@ func (r *gitRepo) list(ctx context.Context) (ChangesView, error) {
 		} else if binary[path] {
 			fc.Binary = true
 		} else if fc.Status == StatusAdded {
-			fc.Added, fc.Binary, fc.Large = countFile(filepath.Join(r.ws, rel))
+			fc.Added, fc.Binary, fc.Large = countFile(r.ws, rel)
 		}
-		if st, err := os.Stat(filepath.Join(r.ws, rel)); err == nil {
+		if st, err := wsStat(r.ws, rel); err == nil {
 			fc.Updated = st.ModTime()
 		}
 		if len(v.Files) >= maxChangedFiles {
@@ -411,8 +411,18 @@ func (c *changes) list(agentID, ws string) ChangesView {
 // state compares a kept file with the workspace; ok=false when unchanged.
 func (c *changes) state(agentID, ws, rel string, kf keptFile) (FileChange, bool) {
 	fc := FileChange{Path: rel}
-	p := filepath.Join(ws, filepath.FromSlash(rel))
-	st, err := os.Stat(p)
+	p := filepath.FromSlash(rel)
+	root, rootErr := os.OpenRoot(ws)
+	if rootErr == nil {
+		defer root.Close()
+	}
+	var st os.FileInfo
+	var err error
+	if rootErr == nil {
+		st, err = root.Stat(p)
+	} else {
+		err = rootErr
+	}
 	exists := err == nil && st.Mode().IsRegular()
 	switch {
 	case !kf.Existed && !exists:
@@ -434,7 +444,7 @@ func (c *changes) state(agentID, ws, rel string, kf keptFile) (FileChange, bool)
 	old, _ := c.blob(agentID, ws, kf.Blob)
 	var cur []byte
 	if exists {
-		cur, _ = os.ReadFile(p)
+		cur, _ = root.ReadFile(p)
 	}
 	if kf.Existed && exists && bytes.Equal(old, cur) {
 		return fc, false
@@ -548,16 +558,32 @@ func isBinary(b []byte) bool {
 	return bytes.IndexByte(b[:n], 0) >= 0 || !utf8.Valid(b[:n])
 }
 
+// wsStat stats rel inside ws via os.Root so symlinks cannot escape ws.
+func wsStat(ws, rel string) (os.FileInfo, error) {
+	root, err := os.OpenRoot(ws)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.Stat(filepath.FromSlash(rel))
+}
+
 // countFile is a new file's line count (or that it is binary / too large).
-func countFile(p string) (lines int, binary, large bool) {
-	st, err := os.Stat(p)
+func countFile(ws, rel string) (lines int, binary, large bool) {
+	root, err := os.OpenRoot(ws)
+	if err != nil {
+		return 0, false, false
+	}
+	defer root.Close()
+	p := filepath.FromSlash(rel)
+	st, err := root.Stat(p)
 	if err != nil || !st.Mode().IsRegular() {
 		return 0, false, false
 	}
 	if st.Size() > maxDiffFileBytes {
 		return 0, false, true
 	}
-	b, err := os.ReadFile(p)
+	b, err := root.ReadFile(p)
 	if err != nil {
 		return 0, false, false
 	}
@@ -610,7 +636,10 @@ func (c *changes) diff(ctx context.Context, agentID, ws, rel string) (FileDiff, 
 		old, _ = c.blob(agentID, ws, kf.Blob)
 	}
 	if fc.Status != StatusDeleted {
-		cur, _ = os.ReadFile(filepath.Join(ws, filepath.FromSlash(rel)))
+		if root, err := os.OpenRoot(ws); err == nil {
+			cur, _ = root.ReadFile(filepath.FromSlash(rel))
+			_ = root.Close()
+		}
 	}
 	if isBinary(old) || isBinary(cur) {
 		fd.Binary = true

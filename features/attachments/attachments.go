@@ -202,12 +202,20 @@ func resolveIn(workspace, rel string) (string, error) {
 // rebuilds it from the file on disk (the client's mime / size are not
 // trusted). Only files under uploads/ may be attached.
 func Resolve(workspace string, rel, name string) (llm.Attachment, error) {
-	if !strings.HasPrefix(path.Clean(rel), Dir+"/") {
+	cleanRel := path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+	if !strings.HasPrefix(cleanRel, Dir+"/") {
 		return llm.Attachment{}, fmt.Errorf("attachments must be uploaded first (%s)", rel)
 	}
-	p, err := resolveIn(workspace, rel)
+	p, err := resolveIn(workspace, cleanRel)
 	if err != nil {
 		return llm.Attachment{}, err
+	}
+	uploadsRoot, err := filepath.EvalSymlinks(filepath.Join(workspace, Dir))
+	if err != nil {
+		return llm.Attachment{}, fmt.Errorf("attachment %s not found", rel)
+	}
+	if !strings.HasPrefix(p, uploadsRoot+string(filepath.Separator)) {
+		return llm.Attachment{}, fmt.Errorf("attachment %s must stay inside %s/", rel, Dir)
 	}
 	info, err := os.Stat(p)
 	if err != nil || info.IsDir() {
@@ -221,10 +229,10 @@ func Resolve(workspace string, rel, name string) (llm.Attachment, error) {
 		return llm.Attachment{}, err
 	}
 	if name == "" {
-		name = path.Base(rel)
+		name = path.Base(cleanRel)
 	}
 	sum := sha256.Sum256(data)
-	return attachment(path.Clean(rel), safeName(name), data, hex.EncodeToString(sum[:])), nil
+	return attachment(cleanRel, safeName(name), data, hex.EncodeToString(sum[:])), nil
 }
 
 // ---------------------------------------------------------------- service

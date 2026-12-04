@@ -379,4 +379,23 @@ func TestProtectedPaths(t *testing.T) {
 			t.Errorf("write %s: %v", rel, err)
 		}
 	}
+	// delete of a protected path or a parent containing one is refused
+	if err := e.fs.Delete(ctx, e.a, e.p(".claude/settings.json"), false); !errors.Is(err, fs.ErrProtected) {
+		t.Errorf("delete protected file: %v", err)
+	}
+	if err := e.fs.Delete(ctx, e.a, e.p(".claude"), true); !errors.Is(err, fs.ErrProtected) {
+		t.Errorf("delete protected dir: %v", err)
+	}
+	// parent directory containing a protected path cannot be deleted recursively
+	nestedProtected := e.p("parent/inner/.claude")
+	os.MkdirAll(nestedProtected, 0o755)
+	os.WriteFile(filepath.Join(nestedProtected, "settings.json"), []byte("{}"), 0o644)
+	a2 := e.a
+	a2.Protected = []string{nestedProtected}
+	if err := e.fs.Delete(ctx, a2, e.p("parent"), true); !errors.Is(err, fs.ErrProtected) {
+		t.Errorf("recursive delete of parent containing protected path: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(nestedProtected, "settings.json")); err != nil {
+		t.Errorf("protected file was removed: %v", err)
+	}
 }

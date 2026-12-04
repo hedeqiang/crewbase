@@ -122,19 +122,22 @@ func (h *Host) session(ctx context.Context) error {
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(MaxFrame + 64)
+	hctx, hcancel := context.WithTimeout(ctx, 15*time.Second)
 	var ch authMsg
-	if err := readJSON(ctx, c, &ch); err != nil {
-		return err
-	}
-	sig, err := h.id.Sign(ch.Challenge)
-	if err != nil {
-		return err
-	}
-	if err := writeJSON(ctx, c, authMsg{Sig: sig}); err != nil {
-		return err
+	err = readJSON(hctx, c, &ch)
+	if err == nil {
+		var sig []byte
+		sig, err = h.id.Sign(ch.Challenge)
+		if err == nil {
+			err = writeJSON(hctx, c, authMsg{Sig: sig})
+		}
 	}
 	var ok authMsg
-	if err := readJSON(ctx, c, &ok); err != nil {
+	if err == nil {
+		err = readJSON(hctx, c, &ok)
+	}
+	hcancel()
+	if err != nil {
 		return err
 	}
 	if !ok.OK {
@@ -159,7 +162,10 @@ func (h *Host) session(ctx context.Context) error {
 		for {
 			ts := h.hookTokensNow()
 			if key := strings.Join(ts, ","); key != last {
-				if writeJSON(sctx, c, hookTokensMsg{Hooks: ts}) == nil {
+				tctx, tc := context.WithTimeout(sctx, 15*time.Second)
+				werr := writeJSON(tctx, c, hookTokensMsg{Hooks: ts})
+				tc()
+				if werr == nil {
 					last = key
 				}
 			}
@@ -237,10 +243,11 @@ type stream struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu   sync.Mutex // guards ch (Seal / Open counters) and reqs
-	ch   *Channel
-	reqs map[int64]context.CancelFunc
-	sem  chan struct{}
+	mu      sync.Mutex // guards ch pointer, Open counter, and reqs
+	writeMu sync.Mutex // serializes Seal + network write so s.mu is never held across I/O
+	ch      *Channel
+	reqs    map[int64]context.CancelFunc
+	sem     chan struct{}
 }
 
 const maxInflight = 16
@@ -268,7 +275,9 @@ func (s *stream) in(frame []byte) {
 		}
 		s.ch = ch
 		s.mu.Unlock()
+		s.writeMu.Lock()
 		_ = s.write(FrameData, s.sid, reply)
+		s.writeMu.Unlock()
 		return
 	}
 	plain, err := s.ch.Open(frame)
@@ -293,7 +302,7 @@ func (s *stream) in(frame []byte) {
 	select {
 	case s.sem <- struct{}{}:
 	default:
-		s.send(tResp{ID: r.ID, S: 429, B: []byte(`{"error":{"code":"busy","message":"too many requests in flight"}}`), End: true})
+		go s.send(tResp{ID: r.ID, S: 429, B: []byte(`{"error":{"code":"busy","message":"too many requests in flight"}}`), End: true})
 		return
 	}
 	rctx, rc := context.WithCancel(s.ctx)
@@ -315,14 +324,17 @@ func (s *stream) in(frame []byte) {
 func (s *stream) send(r tResp) {
 	b, _ := json.Marshal(r)
 	s.mu.Lock()
-	if s.ch == nil {
-		s.mu.Unlock()
+	ch := s.ch
+	s.mu.Unlock()
+	if ch == nil {
 		return
 	}
-	frame := s.ch.Seal(b)
-	// write under the lock so frames leave in counter order
+	// Serialize Seal and write under writeMu so frames leave in counter order
+	// without holding s.mu across network I/O.
+	s.writeMu.Lock()
+	frame := ch.Seal(b)
 	err := s.write(FrameData, s.sid, frame)
-	s.mu.Unlock()
+	s.writeMu.Unlock()
 	if err != nil {
 		s.cancel()
 	}

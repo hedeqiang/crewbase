@@ -21,6 +21,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -243,6 +244,9 @@ func (m *Manager) execute(ctx context.Context, call tools.Call) (tools.Result, e
 		if err != nil {
 			return tools.Errorf("%v", err), nil
 		}
+		if m.isGatewayURL(u) {
+			return tools.Errorf("refusing to open Crewbase's own gateway address in preview"), nil
+		}
 		if IsLoopback(u) && !answers(ctx, u, URLWait) {
 			return tools.Errorf("Nothing answers at %s, so the preview was not opened. Check that the dev server is running (job_output) and listening on that host and port, then call preview_open again.", u), nil
 		}
@@ -270,6 +274,44 @@ func (m *Manager) execute(ctx context.Context, call tools.Call) (tools.Result, e
 	return tools.Result{Content: fmt.Sprintf("Opened %q in the preview panel on the user's screen: %s.%s", o.Title, o.URL, note), Data: o}, nil
 }
 
+func (m *Manager) isGatewayURL(raw string) bool {
+	if m.gatewayAddr == nil {
+		return false
+	}
+	ga := m.gatewayAddr()
+	if ga == "" {
+		return false
+	}
+	gHost, gPort, err := net.SplitHostPort(ga)
+	if err != nil || gPort == "" {
+		return false
+	}
+	pu, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	uPort := pu.Port()
+	if uPort == "" {
+		if pu.Scheme == "https" {
+			uPort = "443"
+		} else {
+			uPort = "80"
+		}
+	}
+	if uPort != gPort {
+		return false
+	}
+	uHost := strings.Trim(strings.ToLower(pu.Hostname()), "[]")
+	gHost = strings.Trim(strings.ToLower(gHost), "[]")
+	if uHost == gHost {
+		return true
+	}
+	if (gHost == "" || gHost == "0.0.0.0" || gHost == "::" || gHost == "127.0.0.1" || gHost == "::1" || gHost == "localhost") && IsLoopback(raw) {
+		return true
+	}
+	return false
+}
+
 // Plugin provides the Manager and the preview_open tool.
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/preview",
@@ -290,6 +332,12 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 		}
 		m := NewManager(idle, 0)
+		m.gatewayAddr = func() string {
+			if g, ok := kernel.Lookup[*gateway.Gateway](c, gateway.ServiceKey); ok {
+				return g.Addr()
+			}
+			return ""
+		}
 		c.Defer(m.Close)
 		agent.Deleted.Listen(c, m.CloseAgent)
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)

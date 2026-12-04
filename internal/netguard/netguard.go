@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hedeqiang/crewbase/internal/netproxy"
@@ -121,6 +122,53 @@ func (g *Guard) Resolve(ctx context.Context, host string) ([]netip.Addr, error) 
 	return ips, nil
 }
 
+type proxyAuthKey struct{}
+
+type proxyAuth struct {
+	mu   sync.Mutex
+	addr string
+}
+
+func (p *proxyAuth) allow(u *url.URL) {
+	if u == nil {
+		return
+	}
+	addr := u.Host
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		switch u.Scheme {
+		case "https":
+			addr = net.JoinHostPort(u.Hostname(), "443")
+		case "socks5", "socks5h":
+			addr = net.JoinHostPort(u.Hostname(), "1080")
+		default:
+			addr = net.JoinHostPort(u.Hostname(), "80")
+		}
+	}
+	p.mu.Lock()
+	p.addr = addr
+	p.mu.Unlock()
+}
+
+func (p *proxyAuth) allowed(addr string) bool {
+	p.mu.Lock()
+	want := p.addr
+	p.mu.Unlock()
+	return want != "" && addr == want
+}
+
+type proxyAuthTransport struct {
+	base *http.Transport
+}
+
+func (t *proxyAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	pa := &proxyAuth{}
+	return t.base.RoundTrip(req.WithContext(context.WithValue(req.Context(), proxyAuthKey{}, pa)))
+}
+
+func (t *proxyAuthTransport) CloseIdleConnections() {
+	t.base.CloseIdleConnections()
+}
+
 // Client is an HTTP client whose connections only reach allowed addresses.
 // With a proxy set (Settings › 网络代理) the site is checked before the
 // request goes to the proxy (whose own address is not the site's), and a
@@ -128,9 +176,18 @@ func (g *Guard) Resolve(ctx context.Context, host string) ([]netip.Addr, error) 
 func (g *Guard) Client(timeout time.Duration, maxRedirects int) *http.Client {
 	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
 	tr := &http.Transport{
-		Proxy: g.Proxy,
+		Proxy: func(req *http.Request) (*url.URL, error) {
+			p, err := g.Proxy(req)
+			if err != nil || p == nil {
+				return nil, err
+			}
+			if pa, ok := req.Context().Value(proxyAuthKey{}).(*proxyAuth); ok {
+				pa.allow(p)
+			}
+			return p, nil
+		},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if netproxy.IsProxyAddr(addr) {
+			if pa, ok := ctx.Value(proxyAuthKey{}).(*proxyAuth); ok && pa.allowed(addr) {
 				return dialer.DialContext(ctx, network, addr)
 			}
 			host, port, err := net.SplitHostPort(addr)
@@ -158,7 +215,7 @@ func (g *Guard) Client(timeout time.Duration, maxRedirects int) *http.Client {
 		ForceAttemptHTTP2:     true,
 	}
 	return &http.Client{
-		Transport: tr,
+		Transport: &proxyAuthTransport{base: tr},
 		Timeout:   timeout * 2,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > maxRedirects {
