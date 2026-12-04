@@ -76,7 +76,15 @@ export function timeline(parts: TurnPart[], open: boolean): Piece[] {
 
 /** How long thoughts took as watched live (the log only knows it for a
  *  model call that wrote nothing else): by agent and how the thought begins. */
+const WATCHED_MAX = 200;
 const watched = new Map<string, number>();
+function setWatched(k: string, ms: number) {
+  if (!watched.has(k) && watched.size >= WATCHED_MAX) {
+    const oldest = watched.keys().next().value;
+    if (oldest !== undefined) watched.delete(oldest);
+  }
+  watched.set(k, ms);
+}
 const thinkKey = (agent: string, text: string) => agent + "|" + text.trim().slice(0, 80);
 export const thoughtMs = (agent: string, text: string, ms?: number) => ms ?? watched.get(thinkKey(agent, text));
 
@@ -123,12 +131,12 @@ export function LiveThought({ thinking, writing, agent, label }: { thinking: str
   last.current = thinking;
   if (writing && end.current === null && thinking) {
     end.current = Date.now();
-    watched.set(thinkKey(agent, thinking), end.current - start.current);
+    setWatched(thinkKey(agent, thinking), end.current - start.current);
   }
   useEffect(
     () => () => {
       // a thought that ended in a tool call: it stopped when it went away
-      if (end.current === null && last.current) watched.set(thinkKey(agent, last.current), Date.now() - start.current);
+      if (end.current === null && last.current) setWatched(thinkKey(agent, last.current), Date.now() - start.current);
     },
     [agent],
   );

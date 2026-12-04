@@ -1,7 +1,7 @@
 // Crewbase service worker: makes the app installable and opens it from
 // notifications. It caches only the app shell (HTML, JS, CSS, icons) —
 // never API responses, so nothing private is stored by it.
-const SHELL = "crewbase-shell-v1";
+const SHELL = "crewbase-shell-__BUILD_HASH__";
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => {
@@ -20,7 +20,7 @@ self.addEventListener("fetch", (e) => {
       .then((r) => {
         if (r.ok && (u.pathname === "/" || u.pathname.startsWith("/assets/") || /\.(png|svg|webmanifest)$/.test(u.pathname))) {
           const copy = r.clone();
-          caches.open(SHELL).then((c) => c.put(e.request.mode === "navigate" ? "/" : e.request, copy));
+          e.waitUntil(caches.open(SHELL).then((c) => c.put(e.request.mode === "navigate" ? "/" : e.request, copy)));
         }
         return r;
       })

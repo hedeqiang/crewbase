@@ -1,8 +1,21 @@
 import { type AgentItem, type FeedItem, type Rewind } from "../../projection";
 
+class BoundedMap<K, V> extends Map<K, V> {
+  constructor(private readonly max: number) {
+    super();
+  }
+  override set(k: K, v: V): this {
+    if (!this.has(k) && this.size >= this.max) {
+      const oldest = this.keys().next().value;
+      if (oldest !== undefined) this.delete(oldest);
+    }
+    return super.set(k, v);
+  }
+}
+
 /** How far from the bottom each conversation was left (only when not at
  *  the bottom), so going back to it returns to the same place. */
-export const scrollMemo = new Map<string, number>();
+export const scrollMemo = new BoundedMap<string, number>(200);
 
 /** The leading turn of a run: its user messages and what answered them,
  *  up to the next user message after a reply. */

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Lock, Pencil } from "lucide-react";
 import { API, parseRef, type ModelUse, type UsageStats } from "../../api";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
 import { kfmt, modelLabel, providerName, shortModelEffort } from "../../format";
 import { myName, patchProfile, useStore } from "../../store";
 import { Avatar, MeAvatar } from "../Avatar";
@@ -123,6 +124,7 @@ function NameEdit({ current, shown }: { current: string; shown: string }) {
         onChange={(e) => setEdit(e.target.value)}
         onBlur={save}
         onKeyDown={(e) => {
+          if (isComposing(e)) return;
           if (e.key === "Enter") save();
           if (e.key === "Escape") setEdit(null);
         }}

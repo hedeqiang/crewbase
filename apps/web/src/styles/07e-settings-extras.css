@@ -162,7 +162,7 @@
   .routerow .ssel select { min-width: 0; }
 }
 
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
 .waitc { color: var(--amber); }
 
 .apreview { margin: 8px 0 0; font-size: var(--fs-13); }

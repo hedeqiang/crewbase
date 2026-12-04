@@ -4,7 +4,7 @@ import type { AgentView, ModelRef } from "../api";
 import { activeModel, isExhausted, providerName, sameRef, shortModel, statusTone } from "../format";
 import { useStore } from "../store";
 import { t, type Key } from "../i18n";
-import { AVATAR_VENDORS, markName, markSvg, modelMaker, vendorFamily } from "./ProviderMark";
+import { AVATAR_VENDORS, hasMark, markName, modelMaker, useMarkSvg, vendorFamily } from "./ProviderMark";
 
 // 18 identity colours × 7 shapes (docs/03 §4). Identity colours never mix
 // with status colours.
@@ -254,14 +254,14 @@ export function useLiveModel(agent?: AgentView): ModelRef | null {
 export function modelMark(ref: ModelRef | null | undefined): string | undefined {
   if (!ref) return undefined;
   const k = modelMaker(ref.provider, ref.model);
-  return k && k !== "mono" && markSvg(k) ? k : undefined;
+  return k && k !== "mono" && hasMark(k) ? k : undefined;
 }
 
 /** A vendor mark worn as an avatar: the logo as it is, on a neutral tile the
  *  size and corner of a character avatar, so lists stay aligned. Without a
  *  mark: the provider's (or name's) first letter on the same tile. */
 export function VendorTile({ icon, size = 30, letter, title, auto = false }: { icon?: string; size?: number; letter?: string; title?: string; auto?: boolean }) {
-  const svg = icon ? markSvg(icon) : undefined;
+  const svg = useMarkSvg(icon);
   return (
     <span
       className={"av vav" + (size < 22 ? " xs" : "") + (auto ? " auto" : "")}

@@ -26,11 +26,30 @@ function isDark(): boolean {
 type Purify = typeof import("dompurify").default;
 let purifying: Promise<Purify> | null = null;
 
+function sanitizeCss(css: string): string {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/@import\b[^;\n]*(?:;|$)/gi, "")
+    .replace(/url\(\s*['"]?\s*(?:https?:|\/\/)[^)]*\)/gi, "none")
+    .replace(/expression\s*\(/gi, "blocked(");
+}
+
 /** The SVG Mermaid made, with anything that is not drawing removed:
  *  scripts, event handlers, foreignObject (labels are SVG text here),
- *  links out and external references. Its <style> (the theme) stays. */
+ *  links out and external references. Its <style> (the theme) stays,
+ *  stripped of @import / external url() / expression(). */
 async function clean(svg: string): Promise<string> {
-  purifying ??= import("dompurify").then((m) => m.default);
+  if (!purifying) {
+    purifying = import("dompurify").then((m) => {
+      const p = m.default;
+      p.addHook("uponSanitizeElement", (node) => {
+        if (node.nodeName?.toLowerCase() === "style" && node.textContent) {
+          node.textContent = sanitizeCss(node.textContent);
+        }
+      });
+      return p;
+    });
+  }
   const p = await purifying;
   return p.sanitize(svg, {
     USE_PROFILES: { svg: true, svgFilters: true },
@@ -38,6 +57,22 @@ async function clean(svg: string): Promise<string> {
     FORBID_TAGS: ["foreignObject", "script", "a", "image", "use"],
     FORBID_ATTR: ["href", "xlink:href"],
   });
+}
+
+/** Isolates a Mermaid SVG (and its <style>) inside a Shadow DOM host so
+ *  CSS rules inside the diagram can never leak into the global document. */
+function ShadowSvg({ svg, className, big = false }: { svg: string; className: string; big?: boolean }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+    const css = big
+      ? ":host{display:flex;justify-content:center;align-items:center}svg{max-width:none;max-height:none;width:auto;min-width:min(100%,900px)}"
+      : ":host{display:flex;justify-content:center}svg{max-width:100%;height:auto}";
+    root.innerHTML = `<style>${css}</style>${svg}`;
+  }, [svg, big]);
+  return <div className={className} ref={hostRef} />;
 }
 
 async function mermaid(): Promise<MermaidAPI> {
@@ -71,7 +106,6 @@ export function MermaidBlock({ code }: { code: string }) {
   const [source, setSource] = useState(false);
   const [full, setFull] = useState(false);
   const [dark, setDark] = useState(isDark());
-  const box = useRef<HTMLDivElement>(null);
 
   // follow the app's theme
   useEffect(() => {
@@ -93,9 +127,12 @@ export function MermaidBlock({ code }: { code: string }) {
     // wait a moment: a streaming answer changes the block on every chunk
     const h = setTimeout(() => {
       queue = queue.then(async () => {
+        if (!live) return;
         try {
           const m = await mermaid();
+          if (!live) return;
           await m.parse(text);
+          if (!live) return;
           const out = await m.render(id + (dark ? "d" : "l"), text);
           const safe = await clean(out.svg);
           if (live) {
@@ -143,7 +180,7 @@ export function MermaidBlock({ code }: { code: string }) {
         )}
       </div>
       {svg && !source ? (
-        <div className="mmdsvg" ref={box} dangerouslySetInnerHTML={{ __html: svg }} />
+        <ShadowSvg className="mmdsvg" svg={svg} />
       ) : showSource ? (
         <pre className="codeblk">
           <code>{code}</code>
@@ -178,7 +215,7 @@ function MermaidFull({ svg, code, onClose }: { svg: string; code: string; onClos
             <X size={15} />
           </button>
         </div>
-        <div className="mmdsvg big" dangerouslySetInnerHTML={{ __html: svg }} />
+        <ShadowSvg className="mmdsvg big" svg={svg} big />
       </div>
     </>,
     document.body,

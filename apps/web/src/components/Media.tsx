@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { AlertCircle, ChevronLeft, ChevronRight, Download, FolderOpen, ImageOff, Info, X } from "lucide-react";
 import { useRawURL } from "../api";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 import type { MediaFile, MediaItem } from "../projection";
 import { setState } from "../store";
 import { fmtSize } from "./Attachments";
@@ -111,6 +112,7 @@ function Viewer({ agent, files, at, setAt }: { agent: string; files: MediaFile[]
   const n = files.length;
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      if (isComposing(e)) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();

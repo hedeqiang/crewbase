@@ -37,13 +37,20 @@ export async function askNotify(): Promise<NotificationPermission | "unsupported
   return Notification.requestPermission();
 }
 
+const SEEN_MAX = 200;
 const seen = new Set<string>();
 let primed = false;
 
 /** Shows a notification for approvals that arrived while the page was hidden. */
 export function notifyApprovals(list: ApprovalRequest[], agentName: (id: string) => string) {
   const fresh = list.filter((a) => !seen.has(a.callId));
-  for (const a of list) seen.add(a.callId);
+  for (const a of list) {
+    if (!seen.has(a.callId) && seen.size >= SEEN_MAX) {
+      const oldest = seen.values().next().value;
+      if (oldest !== undefined) seen.delete(oldest);
+    }
+    seen.add(a.callId);
+  }
   // the first load only primes: approvals that were already waiting do not ring
   if (!primed) {
     primed = true;

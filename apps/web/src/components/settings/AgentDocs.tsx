@@ -213,17 +213,19 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
 // ---------------------------------------------------------------- inside Crewbase
 
 /** The docs URL with the theme and language of the app (and embed=1: the
- *  page alone, for a page shown in the panel). */
+ *  page alone, for a page shown in the panel). Returns "" for unsafe/same-origin URLs. */
 function docsSrc(raw: string, page: boolean): string {
   try {
     const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    if (typeof location !== "undefined" && u.origin === location.origin) return "";
     const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
     u.searchParams.set("theme", dark ? "dark" : "light");
     u.searchParams.set("lang", getLang() === "en" ? "en" : "zh");
     if (page && /^\/p\//.test(u.pathname)) u.searchParams.set("embed", "1");
     return u.toString();
   } catch {
-    return raw;
+    return "";
   }
 }
 
@@ -231,7 +233,8 @@ function docsSrc(raw: string, page: boolean): string {
  *  the session), then loads. Elsewhere (another host): a link out. */
 export function DocsFrame({ src, page = false }: { src: string; page?: boolean }) {
   const [ready, setReady] = useState(false);
-  const embeddable = docsEmbeddable();
+  const frameSrc = docsSrc(src, page);
+  const embeddable = docsEmbeddable() && !!frameSrc;
   useEffect(() => {
     if (!embeddable) return;
     let live = true;
@@ -254,7 +257,7 @@ export function DocsFrame({ src, page = false }: { src: string; page?: boolean }
       </div>
     );
   if (!ready) return <div className="docsframe loading small muted">{t("common.loading")}</div>;
-  return <iframe className="docsframe" src={docsSrc(src, page)} title="Open Agent Docs" allow="clipboard-read; clipboard-write" />;
+  return <iframe className="docsframe" src={frameSrc} title="Open Agent Docs" allow="clipboard-read; clipboard-write" />;
 }
 
 /** 设置 › Open Agent Docs: the whole docs workspace, with its connection. */

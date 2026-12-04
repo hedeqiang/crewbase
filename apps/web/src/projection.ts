@@ -300,8 +300,15 @@ function parseBg(from: BgKind, text: string, tasks: Map<string, string>): Omit<E
   return { kind: from, ok: !/失败|failed/i.test(first), title: head, body };
 }
 
+const projCache = new WeakMap<SessionEvent[], Map<string, Projection>>();
+
 /** `cards` are event types plugins render (conversation.node keys). */
 export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Projection {
+  const cacheKey = cards && cards.size > 0 ? [...cards].sort().join("\0") : "";
+  let byKey = projCache.get(events);
+  const hit = byKey?.get(cacheKey);
+  if (hit) return hit;
+
   const items: FeedItem[] = [];
   const context: Projection["context"] = {};
   const lastModel: Projection["lastModel"] = {};
@@ -468,7 +475,7 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
         const seen = new Set<string>();
         for (const p of parts) {
           const url = p.meta?.url;
-          if (p.type === "citation" && url && !seen.has(url)) {
+          if (p.type === "citation" && typeof url === "string" && /^https?:\/\//i.test(url) && !seen.has(url)) {
             seen.add(url);
             citations.push({ title: p.text || url, url });
           }
@@ -786,7 +793,13 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
   while (items.length && items[items.length - 1].k === "time") items.pop();
   // an arena's runs are its card's columns, not helpers being waited for
   const helpers = arenaSessions.size ? subruns.filter((r) => !arenaSessions.has(r.session)) : subruns;
-  return { items, context, lastModel, stuck, openTurns, subruns: helpers, compactedUpto, lastTurn, reactions, pins };
+  const result: Projection = { items, context, lastModel, stuck, openTurns, subruns: helpers, compactedUpto, lastTurn, reactions, pins };
+  if (!byKey) {
+    byKey = new Map();
+    projCache.set(events, byKey);
+  }
+  byKey.set(cacheKey, result);
+  return result;
 }
 
 /** Last text message in the log (for list snippets). */

@@ -6,8 +6,10 @@ import { Check, CircleDashed, CircleDot, Loader2, OctagonAlert, Plus, Trash2, X 
 import { useEffect, useMemo, useState } from "react";
 import { API, type BoardView, type TaskView } from "../api";
 import { t, type Key } from "../i18n";
+import { isComposing } from "../ime";
 import { toast, useStore } from "../store";
 import { Avatar } from "./Avatar";
+import { confirmDialog } from "./Confirm";
 
 const ICON: Record<string, React.ReactNode> = {
   todo: <CircleDashed size={14} />,
@@ -22,6 +24,7 @@ export function TaskBoard({ session }: { session: string }) {
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
+  const [blocking, setBlocking] = useState<{ id: string; note: string } | null>(null);
   const agents = useStore((s) => s.agents);
   const tier = useStore((s) => s.tier);
   const tick = useStore((s) => (board ? s.boardTick[board.root] ?? 0 : 0));
@@ -45,6 +48,8 @@ export function TaskBoard({ session }: { session: string }) {
   const done = board.tasks.filter((x) => x.status === "done").length;
 
   const change = async (task: TaskView, b: Record<string, unknown>) => {
+    if (busy) return;
+    setBusy(true);
     try {
       const v = await API.updateTask(session, task.id, b);
       setBoard((bd) => (bd ? { ...bd, tasks: bd.tasks.map((x) => (x.id === v.id ? v : x)) } : bd));
@@ -52,11 +57,13 @@ export function TaskBoard({ session }: { session: string }) {
       setBoard(await API.board(session));
     } catch (e: any) {
       toast(e?.message ?? String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
   const add = async () => {
-    if (!title.trim()) return;
+    if (busy || !title.trim()) return;
     setBusy(true);
     try {
       await API.addTask(session, { title: title.trim() });
@@ -71,12 +78,18 @@ export function TaskBoard({ session }: { session: string }) {
   };
 
   const remove = async (task: TaskView) => {
+    if (busy) return;
+    if (!(await confirmDialog({ text: t("board.removeConfirm", { title: task.title }), danger: true }))) return;
+    setBusy(true);
     try {
       await API.removeTask(session, task.id);
       setOpen(null);
+      setBlocking(null);
       setBoard(await API.board(session));
     } catch (e: any) {
       toast(e?.message ?? String(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -157,34 +170,89 @@ export function TaskBoard({ session }: { session: string }) {
                   ) : null}
                   <p className="small bmeta">{t("board.by", { by: x.by.replace(/^person:/, "") })}</p>
                   {edit && (
-                    <div className="bacts">
-                      <span className="ssel sm">
-                        <select value={x.status} aria-label={t("board.status")} onChange={(e) => void change(x, { status: e.target.value, ...(e.target.value === "blocked" && !x.note ? { note: window.prompt(t("board.blockedWhy")) ?? "" } : {}) })}>
-                          {["todo", "doing", "blocked", "done"].map((s) => (
-                            <option key={s} value={s}>
-                              {t(`board.st.${s}` as Key)}
-                            </option>
-                          ))}
-                        </select>
-                      </span>
-                      <span className="ssel sm">
-                        <select value={x.owner ?? ""} aria-label={t("board.owner")} onChange={(e) => void change(x, { owner: e.target.value })}>
-                          <option value="">{t("board.unassigned")}</option>
-                          <option value="member:owner">{t("board.you")}</option>
-                          {owners.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.name}
-                            </option>
-                          ))}
-                        </select>
-                      </span>
-                      <button className="ix dng" type="button" title={t("board.remove")} aria-label={t("board.remove")} onClick={() => void remove(x)}>
-                        <Trash2 size={12} />
-                      </button>
-                      <button className="ix" type="button" aria-label={t("common.close")} onClick={() => setOpen(null)}>
-                        <X size={12} />
-                      </button>
-                    </div>
+                    <>
+                      <div className="bacts">
+                        <span className="ssel sm">
+                          <select
+                            value={blocking?.id === x.id ? "blocked" : x.status}
+                            disabled={busy}
+                            aria-label={t("board.status")}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              if (next === "blocked" && !x.note) {
+                                setBlocking({ id: x.id, note: "" });
+                                return;
+                              }
+                              setBlocking(null);
+                              void change(x, { status: next });
+                            }}
+                          >
+                            {["todo", "doing", "blocked", "done"].map((s) => (
+                              <option key={s} value={s}>
+                                {t(`board.st.${s}` as Key)}
+                              </option>
+                            ))}
+                          </select>
+                        </span>
+                        <span className="ssel sm">
+                          <select value={x.owner ?? ""} disabled={busy} aria-label={t("board.owner")} onChange={(e) => void change(x, { owner: e.target.value })}>
+                            <option value="">{t("board.unassigned")}</option>
+                            <option value="member:owner">{t("board.you")}</option>
+                            {owners.map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.name}
+                              </option>
+                            ))}
+                          </select>
+                        </span>
+                        <button className="ix dng" type="button" disabled={busy} title={t("board.remove")} aria-label={t("board.remove")} onClick={() => void remove(x)}>
+                          <Trash2 size={12} />
+                        </button>
+                        <button className="ix" type="button" aria-label={t("common.close")} onClick={() => (setBlocking(null), setOpen(null))}>
+                          <X size={12} />
+                        </button>
+                      </div>
+                      {blocking?.id === x.id && (
+                        <div className="badd bblock">
+                          <input
+                            className="fi sm"
+                            autoFocus
+                            value={blocking.note}
+                            maxLength={200}
+                            placeholder={t("board.blockedWhy")}
+                            aria-label={t("board.blockedWhy")}
+                            onChange={(e) => setBlocking({ id: x.id, note: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (isComposing(e)) return;
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                const note = blocking.note.trim();
+                                setBlocking(null);
+                                void change(x, { status: "blocked", note });
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                setBlocking(null);
+                              }
+                            }}
+                          />
+                          <button
+                            className="btn pri sm"
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              const note = blocking.note.trim();
+                              setBlocking(null);
+                              void change(x, { status: "blocked", note });
+                            }}
+                          >
+                            {t("common.ok")}
+                          </button>
+                          <button className="btn ghost sm" type="button" onClick={() => setBlocking(null)}>
+                            {t("common.cancel")}
+                          </button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}

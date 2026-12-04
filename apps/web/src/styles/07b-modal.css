@@ -11,6 +11,12 @@
 .iwrap input { border: 0; outline: none; background: transparent; flex: 1; min-width: 0; font-size: var(--fs-13); color: var(--text); }
 .iwrap:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .mpick { border: 1px solid var(--border2); border-radius: var(--r-12); max-height: 240px; overflow: auto; padding: 4px; }
+.moptrow { display: flex; align-items: center; border-radius: var(--r-8); }
+.moptrow:hover { background: var(--hover); }
+.moptrow[aria-selected="true"] { background: var(--accent-soft); }
+.moptrow > .mopt { flex: 1; min-width: 0; }
+.moptrow > .mopt:hover { background: transparent; }
+.moptrow > .pill.lead { margin-right: 8px; flex: none; }
 .mopt { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border-radius: var(--r-8); text-align: left; }
 .mopt:hover { background: var(--hover); }
 .mopt[aria-selected="true"] { background: var(--accent-soft); }

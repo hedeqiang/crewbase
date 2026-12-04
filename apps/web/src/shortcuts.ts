@@ -54,8 +54,8 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "search", group: "nav", label: "keys.search", def: "mod+shift+f", inInput: true },
   { id: "back", group: "nav", label: "keys.back", def: "mod+[", inInput: true },
   { id: "forward", group: "nav", label: "keys.forward", def: "mod+]", inInput: true },
-  { id: "prevChat", group: "nav", label: "keys.prevChat", def: "alt+arrowup", inInput: true },
-  { id: "nextChat", group: "nav", label: "keys.nextChat", def: "alt+arrowdown", inInput: true },
+  { id: "prevChat", group: "nav", label: "keys.prevChat", def: "alt+arrowup", inInput: false },
+  { id: "nextChat", group: "nav", label: "keys.nextChat", def: "alt+arrowdown", inInput: false },
   { id: "approvals", group: "nav", label: "keys.approvals", def: "mod+shift+a", inInput: true },
   { id: "focusComposer", group: "chat", label: "keys.focusComposer", def: "/" },
   { id: "stop", group: "chat", label: "keys.stop", def: "mod+.", inInput: true },
@@ -238,8 +238,13 @@ export function display(combo: string): string[] {
   });
 }
 
+/** Formats a combo string as text (⌘⇧N on macOS, Ctrl+Shift+N elsewhere). */
+export function comboLabel(combo: string): string {
+  const d = display(combo);
+  return MAC ? d.join("") : d.join("+");
+}
+
 /** The current binding of id as text (⌘⇧N / Ctrl+Shift+N), for menus and tooltips. */
 export function keyLabel(id: ActionId): string {
-  const d = display(binding(id));
-  return MAC ? d.join("") : d.join("+");
+  return comboLabel(binding(id));
 }

@@ -2,7 +2,8 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Copy, CornerUpLeft, Pin, PinOff, Reply, SmilePlus, X } from "lucide-react";
 import { API, type AgentView, type Quote } from "../api";
 import type { Reactions as ReactionMap } from "../projection";
-import { t } from "../i18n";
+import { getLang, t } from "../i18n";
+import { copyText } from "../clipboard";
 import { setReply, toast, useStore } from "../store";
 import { Popover, useMenu } from "./Popover";
 
@@ -32,7 +33,7 @@ export function Reactions({ target }: { target: string }) {
       {list.map((r) => {
         const mine = r.who.includes("");
         const fresh = !seen.current!.has(r.emoji);
-        const names = r.who.map((w) => whoName(w, agents)).join("、");
+        const names = r.who.map((w) => whoName(w, agents)).join(getLang() === "zh" ? "、" : ", ");
         return (
           <button
             key={r.emoji}
@@ -218,7 +219,7 @@ export function PinnedBar({ items }: { items: { seq: number; who: string; text: 
           {k + 1}/{items.length}
         </button>
       )}
-      <button type="button" className="ix" aria-label={t("pin.off")} title={t("pin.off")} onClick={() => void API.pin(ctx.session, p.seq, true)}>
+      <button type="button" className="ix" aria-label={t("pin.off")} title={t("pin.off")} onClick={() => void API.pin(ctx.session, p.seq, true).catch((e) => toast(e instanceof Error ? e.message : String(e)))}>
         <X size={13} />
       </button>
     </div>
@@ -241,7 +242,10 @@ export function SelectionActions() {
       if (!host || !feed.contains(host)) return setAt(null);
       const r = range.getBoundingClientRect();
       const who = host.querySelector(".mh b")?.textContent || host.closest(".turn")?.querySelector(".mh b")?.textContent || (host.classList.contains("m-user") ? t("rx.you") : "");
-      setAt({ x: r.left + r.width / 2, y: r.top, text, seq: Number(host.dataset.seq), who });
+      const headBottom = document.querySelector(".chead")?.getBoundingClientRect().bottom ?? 52;
+      const x = Math.max(96, Math.min(window.innerWidth - 96, r.left + r.width / 2));
+      const y = Math.max(headBottom + 44, Math.min(window.innerHeight - 16, r.top));
+      setAt({ x, y, text, seq: Number(host.dataset.seq), who });
     };
     const up = () => setTimeout(check, 0);
     const change = () => {
@@ -273,7 +277,7 @@ export function SelectionActions() {
       <button
         type="button"
         onClick={() => {
-          void navigator.clipboard?.writeText(at.text).then(() => toast(t("msg.copied")));
+          void copyText(at.text).then((ok) => toast(ok ? t("msg.copied") : t("msg.copyFailed")));
           setAt(null);
         }}
       >

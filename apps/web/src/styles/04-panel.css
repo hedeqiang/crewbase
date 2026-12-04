@@ -1,16 +1,17 @@
 /* ===== right panel ===== */
-.panel { position: relative; width: 330px; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); transition: width var(--dur-med, .22s) var(--ease-out, ease); }
+.panel { position: relative; width: 330px; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); transition: width var(--dur-overlay) var(--ease-out); }
 .ptabs { display: flex; gap: 6px; height: var(--tbh); padding: 0 calc(10px + var(--inset-r)) 0 10px; border-bottom: 1px solid var(--border); align-items: center; flex: none; }
 .ptabsc { flex: 1; min-width: 0; display: flex; gap: 2px; align-items: center; }
 /* the name of a tab on hover (and keyboard focus), below it */
-.ptab::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 50%; translate: -50% -2px; padding: 3px 8px; border-radius: var(--r-6); background: var(--text); color: var(--surface); font-size: var(--fs-12); font-weight: 500; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--dur-fast, .12s), translate var(--dur-fast, .12s); z-index: var(--z-popup, 50); }
+.ptab::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 50%; translate: -50% -2px; padding: 3px 8px; border-radius: var(--r-6); background: var(--text); color: var(--surface); font-size: var(--fs-12); font-weight: 500; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--dur-fast), translate var(--dur-fast); z-index: var(--z-popup); }
 .ptab:hover::after, .ptab:focus-visible::after { opacity: 1; translate: -50% 0; transition-delay: .25s; }
 .ptabsc .ptab:first-child::after { left: 0; translate: 0 -2px; }
 .ptabsc .ptab:first-child:hover::after, .ptabsc .ptab:first-child:focus-visible::after { translate: 0 0; }
 /* the drag handle on the panel's left edge */
-.presize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 5; touch-action: none; }
+.presize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: var(--z-float); touch-action: none; }
 .presize::after { content: ""; position: absolute; left: 2px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background var(--dur-hover); }
-.presize:hover::after, .panel[data-resizing] .presize::after { background: var(--accent); }
+.presize:hover::after, .presize:focus-visible::after, .panel[data-resizing] .presize::after { background: var(--accent); }
+.presize:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .panel[data-resizing] { transition: none; }
 body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 body.col-resizing iframe { pointer-events: none; }
@@ -126,7 +127,7 @@ body.col-resizing iframe { pointer-events: none; }
 /* what a section shows when it is opened comes in, instead of appearing
    at full height in one frame */
 @keyframes p-reveal { from { opacity: 0; translate: 0 -4px; } to { opacity: 1; translate: 0 0; } }
-.pbody .bdet, .pbody .told, .pbody .runs { animation: p-reveal var(--dur-med, .2s) var(--ease-out, ease) both; }
+.pbody .bdet, .pbody .told, .pbody .runs { animation: p-reveal var(--dur-normal) var(--ease-out) both; }
 @media (prefers-reduced-motion: reduce) {
   .panel, .pbrief-body { transition: none; }
   .pbody .bdet, .pbody .told, .pbody .runs { animation: none; }

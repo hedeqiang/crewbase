@@ -5,23 +5,22 @@ import { CalendarClock, ChevronRight, Pencil, Play, Plus, Trash, X } from "lucid
 import { API, type Routine, type RoutineRun } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago, modeLabel, until } from "../../format";
-import { openDesk, openSession, toast, useStore } from "../../store";
+import { openSession, toast, useStore } from "../../store";
 import { Avatar } from "../Avatar";
 import { Head } from "./Head";
 import { confirmDialog } from "../Confirm";
+import { consumeAutomationFocus, openAutomation, scheduleLabel, type AutomationTab } from "../scheduleUtil";
+
+export { openAutomation, scheduleLabel };
 
 // the conversation imports this file (做成例行): the workflows page loads when opened
 const Workflows = lazy(() => import("./Workflows").then((m) => ({ default: m.Workflows })));
 
-type Tab = "routines" | "workflows";
+type Tab = AutomationTab;
 
 /** 设置 › 自动化: 例行巡检 + 晨报 and 工作流. */
 export function Automation() {
-  const [focus] = useState(() => {
-    const f = focusNext;
-    focusNext = null;
-    return f;
-  });
+  const [focus] = useState(() => consumeAutomationFocus());
   const [tab, setTab] = useState<Tab>(focus?.tab ?? "routines");
   return (
     <>
@@ -56,18 +55,6 @@ function errMsg(e: any) {
 
 const PRESETS = ["daily 08:30", "every 1h", "weekly mon 09:00", "webhook"];
 
-export function scheduleLabel(s: string): string {
-  if (!s || s === "manual") return t("auto.manual");
-  if (s === "webhook") return t("auto.webhook");
-  let m = /^daily (\d\d?:\d\d)$/i.exec(s);
-  if (m) return t("auto.daily", { time: m[1] });
-  m = /^every (\S+)$/i.exec(s);
-  if (m) return t("auto.every", { d: m[1].replace(/h$/, t("auto.hour")).replace(/m$/, t("auto.minute")) });
-  m = /^weekly (\w+) (\d\d?:\d\d)$/i.exec(s);
-  if (m) return t("auto.weekly", { day: t(`auto.wd.${m[1].slice(0, 3).toLowerCase()}` as Key), time: m[2] });
-  return s;
-}
-
 const RUN_TONE: Record<string, string> = { running: "blue", quiet: "", attention: "amber", failed: "red", completed: "ok", waiting: "amber", rejected: "red", cancelled: "" };
 export function runPill(status: string) {
   const k = `auto.st.${status}` as Key;
@@ -89,14 +76,6 @@ export function ScheduleField({ value, onChange, presets = PRESETS, hint = t("au
       <span className="small">{hint}</span>
     </div>
   );
-}
-
-/** Opens 自动化 on a tab, with one routine or workflow brought into view
- *  (the link after creating one from a conversation). */
-let focusNext: { tab: Tab; id: string } | null = null;
-export function openAutomation(tab: Tab, id: string) {
-  focusNext = { tab, id };
-  openDesk("auto");
 }
 
 export function AgentSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {

@@ -114,13 +114,34 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
         <span>{t("na.templates")}</span>
         <ShuffleButton page={page} cat={cat} onNext={() => setPage((p) => p + 1)} />
       </div>
-      <div className="wcats" role="tablist" aria-label={t("na.templates")}>
+      <div
+        className="wcats"
+        role="tablist"
+        aria-label={t("na.templates")}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+          const allCats = ["", ...TEMPLATE_CATS] as (TemplateCat | "")[];
+          const curIdx = allCats.indexOf(cat);
+          const nextIdx =
+            e.key === "Home"
+              ? 0
+              : e.key === "End"
+                ? allCats.length - 1
+                : (curIdx + (e.key === "ArrowRight" ? 1 : allCats.length - 1)) % allCats.length;
+          e.preventDefault();
+          setCat(allCats[nextIdx]);
+          setPage(0);
+          const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+          tabs[nextIdx]?.focus();
+        }}
+      >
         {(["", ...TEMPLATE_CATS] as (TemplateCat | "")[]).map((c) => (
           <button
             key={c || "all"}
             type="button"
             role="tab"
             aria-selected={cat === c}
+            tabIndex={cat === c ? 0 : -1}
             className={"wcat" + (cat === c ? " on" : "")}
             onClick={() => {
               setCat(c);

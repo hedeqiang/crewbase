@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BookOpen, MessageSquareQuote, Plug, Wrench, X } from "lucide-react";
 import { API, type PromptInfo, type SlashPick } from "../api";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 
 export interface SlashItem {
   key: string;
@@ -221,6 +222,18 @@ export function PickChips({ picks, argsOf, onRemove, onArgs, missing }: { picks:
                   value={p.args?.[a.name] ?? ""}
                   placeholder={a.description || (a.required ? t("slash.argRequired") : t("slash.argOptional"))}
                   onChange={(e) => onArgs(p, { ...(p.args ?? {}), [a.name]: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (isComposing(e)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      const form = e.currentTarget.closest("form");
+                      if (!form) return;
+                      const inputs = Array.from(form.querySelectorAll<HTMLInputElement>(".pkarg input"));
+                      const idx = inputs.indexOf(e.currentTarget);
+                      if (idx >= 0 && idx + 1 < inputs.length) inputs[idx + 1].focus();
+                      else form.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+                    }
+                  }}
                 />
               </label>
             ))}

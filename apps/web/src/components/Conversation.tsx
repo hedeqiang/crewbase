@@ -59,14 +59,16 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
   const override = useStore((s) => s.overrides[agent.id] ?? null);
   const oneToOne = !channel && kind === "agent";
   const idle = agent.status !== "running" && agent.status !== "waiting" && !agent.paused && agent.queue.length === 0;
+  const compactedUpto = proj.compactedUpto[agent.id] ?? 0;
+  const lastTurn = proj.lastTurn[agent.id];
   const actions = useMemo<MsgActions | null>(
     () =>
       oneToOne
         ? {
             agent,
             idle,
-            compactedUpto: proj.compactedUpto[agent.id] ?? 0,
-            lastTurn: proj.lastTurn[agent.id],
+            compactedUpto,
+            lastTurn,
             resend: async (seq, text) => {
               try {
                 await API.resend(agent.id, { session: sessionId, seq, text, model: override ?? undefined });
@@ -78,7 +80,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
             },
           }
         : null,
-    [oneToOne, agent, idle, proj, sessionId, override],
+    [oneToOne, agent, idle, compactedUpto, lastTurn, sessionId, override],
   );
   const feedCtx = useMemo(() => ({ session: sessionId, reactions: proj.reactions, pins: proj.pins }), [sessionId, proj.reactions, proj.pins]);
   // the pinned messages, as they read

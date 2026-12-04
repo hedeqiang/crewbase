@@ -23,6 +23,8 @@ import {
   API, teamOf, type Routine, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhTarget, type Workflow,
 } from "../../api";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
+import { copyText } from "../../clipboard";
 import { ago } from "../../format";
 
 /** "25 分钟前", "刚刚" */
@@ -176,9 +178,14 @@ function CopyField({ value, mono = true }: { value: string; mono?: boolean }) {
         aria-label={t("wh.copy")}
         title={t("wh.copy")}
         onClick={() => {
-          void navigator.clipboard?.writeText(value);
-          setDone(true);
-          setTimeout(() => setDone(false), 1200);
+          void copyText(value).then((ok) => {
+            if (ok) {
+              setDone(true);
+              setTimeout(() => setDone(false), 1200);
+            } else {
+              toast(t("msg.copyFailed"));
+            }
+          });
         }}
       >
         {done ? <Check size={14} /> : <Copy size={14} />}
@@ -689,7 +696,7 @@ function EndpointEditor({ team, e, provider, providers, onClose, onSaved }: {
                 value={custom}
                 placeholder={t("wh.eventOther")}
                 onChange={(x) => setCustom(x.target.value)}
-                onKeyDown={(x) => x.key === "Enter" && (x.preventDefault(), addCustom())}
+                onKeyDown={(x) => !isComposing(x) && x.key === "Enter" && (x.preventDefault(), addCustom())}
                 onBlur={addCustom}
               />
             </span>

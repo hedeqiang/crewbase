@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useMemo, useState, useRef, type ReactNode, t
 import { Settings2, Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, Puzzle, ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Globe, GripVertical, Link2, Minimize2, Pause, Play, Plus, Shuffle, Square, Trash, UserPlus, X, CornerDownRight } from "lucide-react";
 import { API, refString, type AgentView, type ChannelView, type ContextBreakdown, type ModelRef } from "../api";
 import { t, type Key } from "../i18n";
+import { isComposing } from "../ime";
 import { activeModel, allModels, detailLabel, effortLabel, exhaustedHint, exhaustedLabel, hhmm, isExhausted, kfmt, modeLabel, modelLabel, modelMeta, modelOff, pillTone, sameRef, statusLabel, until } from "../format";
 import { project, type SubRun } from "../projection";
 import { openSubRun, refreshChannel, setState, toast, useStore, sessionAgent, docsEmbeddable } from "../store";
@@ -16,10 +17,10 @@ import { shortPath, SubFeed } from "./Conversation";
 import { PanelView, SlotIcon, useSlot } from "./UISlots";
 import { confirmDialog } from "./Confirm";
 import { AgentConnectors } from "./AgentConnectors";
-import { FilesTab } from "./Files";
 
 // tabs that are not the first one seen, loaded when opened (with what
-// they pull in: settings pages, the library, code review)
+// they pull in: settings pages, the library, code review, file viewer)
+const FilesTab = lazy(() => import("./Files").then((m) => ({ default: m.FilesTab })));
 const CodeTab = lazy(() => import("./Code").then((m) => ({ default: m.CodeTab })));
 const LibraryTab = lazy(() => import("./Library").then((m) => ({ default: m.LibraryTab })));
 const DocsTab = lazy(() => import("./settings/AgentDocs").then((m) => ({ default: m.DocsTab })));
@@ -82,11 +83,28 @@ export function Panel() {
       <div
         className="presize"
         role="separator"
+        tabIndex={0}
         aria-orientation="vertical"
         aria-label={t("panel.resize")}
+        aria-valuemin={MIN_W}
+        aria-valuemax={pw.max}
+        aria-valuenow={pw.width}
         title={t("panel.resizeTip")}
         onPointerDown={pw.start}
         onDoubleClick={pw.reset}
+        onKeyDown={(e) => {
+          const step = e.shiftKey ? 64 : 24;
+          if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            pw.step(step);
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            pw.step(-step);
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            pw.reset();
+          }
+        }}
       />
       <div className="ptabs">
         {/* icon tabs: all fit, the name on hover */}
@@ -98,7 +116,7 @@ export function Panel() {
             </button>
           ))}
         </div>
-        <button className={"ix ptabgear" + (view === "agent" ? " on" : "")} type="button" role="tab" aria-selected={view === "agent"} data-tab="agent" aria-label={agentTab} title={agentTab} onClick={() => setState({ panelTab: "agent" })}>
+        <button className={"ix ptabgear" + (view === "agent" ? " on" : "")} type="button" aria-pressed={view === "agent"} data-tab="agent" aria-label={agentTab} title={agentTab} onClick={() => setState({ panelTab: "agent" })}>
           <Settings2 size={14} />
         </button>
         <button className="ix" type="button" aria-label={t("common.close")} onClick={() => setState({ panelOpen: false })}>
@@ -116,8 +134,8 @@ export function Panel() {
         {view === "task" && agent.kind !== "chat" && <TaskBoard key={"board:" + (current ?? agent.session)} session={current ?? agent.session} />}
           </>
         )}
-        {view === "files" && <FilesTab agent={agent} />}
         <Suspense fallback={null}>
+        {view === "files" && <FilesTab agent={agent} />}
         {view === "code" && <CodeTab key={"code:" + agent.id} agent={agent} session={channel ? agent.session : current ?? agent.session} />}
         {view === "library" && <LibraryTab />}
         {view === "docs" && <DocsTab />}
@@ -654,7 +672,7 @@ function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: string })
       <div className="psec" hidden={agent.kind === "chat"}>
         {t("panel.roleTag")} <span className="pn-sech">{t("panel.roleTagHint")}</span>
       </div>
-      <input hidden={agent.kind === "chat"} className="fi sm" value={role} placeholder={t("panel.rolePh")} onChange={(e) => setRole(e.target.value)} onBlur={saveRole} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+      <input hidden={agent.kind === "chat"} className="fi sm" value={role} placeholder={t("panel.rolePh")} onChange={(e) => setRole(e.target.value)} onBlur={saveRole} onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
       <ProfileSection agent={agent} />
 
       <div className="psec">
@@ -932,7 +950,7 @@ function ToolLoading({ agent }: { agent: AgentView }) {
       <div className="psec">{t("tl.title")}</div>
       <div className="seg tlseg" role="radiogroup" aria-label={t("tl.title")}>
         {(["auto", "never", "always"] as const).map((m) => (
-          <button key={m} type="button" role="radio" aria-checked={mode === m} aria-pressed={mode === m} onClick={() => void patch({ toolSearch: m })}>
+          <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => void patch({ toolSearch: m })}>
             {t(`tl.mode.${m}` as Key)}
           </button>
         ))}
@@ -1036,25 +1054,39 @@ function usePanelWidth(key: WidthKey) {
     }
     setSaved(next);
   };
+  const cleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => cleanupRef.current?.(), []);
   const start = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    cleanupRef.current?.();
     const x0 = e.clientX, w0 = width;
     let last = w0;
     const move = (ev: PointerEvent) => {
       last = clamp(w0 + (x0 - ev.clientX));
       setDrag(last);
     };
-    const up = () => {
+    const cleanup = () => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
       document.body.classList.remove("col-resizing");
+      cleanupRef.current = null;
+    };
+    const up = () => {
+      cleanup();
       setDrag(null);
       store(last);
     };
+    const cancel = () => {
+      cleanup();
+      setDrag(null);
+    };
+    cleanupRef.current = cleanup;
     document.body.classList.add("col-resizing");
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
   };
-  return { width, dragging: drag !== null, start, reset: () => store(undefined) };
+  return { width, max, dragging: drag !== null, start, step: (delta: number) => store(clamp(width + delta)), reset: () => store(undefined) };
 }

@@ -1,11 +1,13 @@
 /* row menus */
 .rowmore { display: none; margin-left: auto; width: 22px; height: 22px; border-radius: var(--r-6); place-items: center; color: var(--muted); flex: none; }
 .rowmore:hover { background: var(--hover); color: var(--text); }
-.ci { position: relative; }
-.ci:hover .rowmore, .ci:focus-within .rowmore, .lsec.grp:hover .rowmore { display: grid; }
-.ci:hover .tm { visibility: hidden; }
-.ci .rowmore { position: absolute; right: 8px; top: 8px; }
-.lsec.grp .rowmore { width: 18px; height: 18px; }
+.ci, .cirow, .lsecrow { position: relative; }
+.cirow + .cirow { margin-top: 1px; }
+.lsecrow { display: flex; align-items: center; }
+.ci:hover .rowmore, .ci:focus-within .rowmore, .cirow:hover .rowmore, .cirow:focus-within .rowmore, .lsec.grp:hover .rowmore, .lsecrow:hover .rowmore, .lsecrow:focus-within .rowmore { display: grid; }
+.ci:hover .tm, .cirow:hover .ci .tm { visibility: hidden; }
+.ci .rowmore, .cirow > .rowmore { position: absolute; right: 8px; top: 8px; }
+.lsec.grp .rowmore, .lsecrow > .rowmore { position: absolute; right: 6px; width: 18px; height: 18px; }
 .rowmenu { position: fixed; z-index: var(--z-popover); padding: 4px; }
 .menu .mi.dng { color: var(--danger-text); }
 .menu .msep { height: 1px; background: var(--border); margin: 4px 2px; }

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react"
 import { Bot, Check, ChevronDown, ChevronRight, FolderInput, Lock, Users, Workflow, FolderPlus, Hash, LifeBuoy, LogOut, Moon, Plus, Power, Search, Settings, Keyboard, MessageSquare } from "lucide-react";
 import type { AgentView, SessionMeta, UsageStats } from "../api";
 import { API, desktop, openExternal, setToken, teamOf, type TeamView } from "../api";
-import { t, type Key } from "../i18n";
+import { getLang, t, type Key } from "../i18n";
+import { isComposing } from "../ime";
 import { hhmm, kfmt, listTime, nextMorning, plainPreview, sinceLabel } from "../format";
 import { takeoverReason } from "./Browser";
 import { lastSnippet } from "../projection";
@@ -78,6 +79,7 @@ export function SessionList() {
   const profile = useStore((s) => s.profile);
   const [q, setQ] = useState("");
   const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const [deciding, setDeciding] = useState<Set<string>>(() => new Set());
   const plus = useMenu();
   const me = useMenu();
 
@@ -169,6 +171,8 @@ export function SessionList() {
     return d.arg ? `${verb} ${d.arg.split("\n")[0].slice(0, 60)}…` : `${verb}…`;
   };
   const quickDecide = async (r: (typeof approvals)[number], outcome: "allowed-once" | "rejected") => {
+    if (deciding.has(r.callId)) return;
+    setDeciding((prev) => new Set(prev).add(r.callId));
     const name = agents[r.agent]?.name ?? r.agent;
     try {
       await API.decide(r.callId, { outcome });
@@ -176,6 +180,11 @@ export function SessionList() {
     } catch (e: any) {
       toast(t("appr.failed", { error: e?.message ?? String(e) }));
     } finally {
+      setDeciding((prev) => {
+        const next = new Set(prev);
+        next.delete(r.callId);
+        return next;
+      });
       void refreshApprovals();
     }
   };
@@ -185,21 +194,23 @@ export function SessionList() {
     // the 需要你 section already lists what it waits for: no second chip here
     const waiting = needs === 0 && ((pendingBy[a.id] ?? 0) > 0 || !!takeoverReason(a));
     return (
-      <button key={a.id} className={"ci" + (unreadN(a.session) ? " unread" : "")} data-session={a.session} type="button" aria-current={sel(a.session)} onClick={() => openSession(a.session)} onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: a })}>
-        <Avatar agent={a} size={32} status={!isChat(a)} />
-        <span className="ct">
-          <span className="l1">
-            <b>{isChat(a) ? chatTitle(a, topic) : a.name}</b>
-            {waiting && <span className="waitchip">{t("list.wait")}</span>}
-            <span className="tm">{snip?.time ? listTime(snip.time) : ""}</span>
+      <div key={a.id} className="cirow">
+        <button className={"ci" + (unreadN(a.session) ? " unread" : "")} data-session={a.session} type="button" aria-current={sel(a.session)} onClick={() => openSession(a.session)} onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: a })}>
+          <Avatar agent={a} size={32} status={!isChat(a)} />
+          <span className="ct">
+            <span className="l1">
+              <b>{isChat(a) ? chatTitle(a, topic) : a.name}</b>
+              {waiting && <span className="waitchip">{t("list.wait")}</span>}
+              <span className="tm">{snip?.time ? listTime(snip.time) : ""}</span>
+            </span>
+            <span className="l2">
+              {workingLine(a) ? <span className="l2t doing">{workingLine(a)}</span> : <span className="l2t">{(isChat(a) ? snip?.text : topic || snip?.text || a.role) || " "}</span>}
+              <UnreadCount n={unreadN(a.session)} />
+            </span>
           </span>
-          <span className="l2">
-            {workingLine(a) ? <span className="l2t doing">{workingLine(a)}</span> : <span className="l2t">{(isChat(a) ? snip?.text : topic || snip?.text || a.role) || " "}</span>}
-            <UnreadCount n={unreadN(a.session)} />
-          </span>
-        </span>
+        </button>
         <RowMenuButton target={{ kind: "agent", agent: a }} />
-      </button>
+      </div>
     );
   };
 
@@ -210,38 +221,40 @@ export function SessionList() {
     const who = snip?.agent ? agents[snip.agent]?.name : undefined;
     const topic = summaries[m.id]?.topic;
     return (
-      <button key={m.id} className={"ci" + (ch?.state === "archived" ? " arch" : "") + (unreadN(m.id) ? " unread" : "")} data-session={m.id} type="button" aria-current={sel(m.id)} onClick={() => openSession(m.id)} onContextMenu={(e) => openRowMenu(e, { kind: "channel", meta: m })}>
-        <span className="chav tint" style={{ ["--c" as string]: channelColor(m.id) } as CSSProperties}>
-          <Hash size={16} strokeWidth={2.4} />
-          {owner && (
-            <span className="chown">
-              <Avatar agent={owner} size={14} />
-            </span>
-          )}
-        </span>
-        <span className="ct">
-          <span className="l1">
-            <b>{m.title || m.id}</b>
-            {ch?.state === "paused" && <span className="pill sm">{t("ch.paused")}</span>}
-            {ch?.state === "archived" && <span className="pill sm">{t("ch.archived")}</span>}
-            <span className="tm">{snip?.time ? listTime(snip.time) : ""}</span>
+      <div key={m.id} className="cirow">
+        <button className={"ci" + (ch?.state === "archived" ? " arch" : "") + (unreadN(m.id) ? " unread" : "")} data-session={m.id} type="button" aria-current={sel(m.id)} onClick={() => openSession(m.id)} onContextMenu={(e) => openRowMenu(e, { kind: "channel", meta: m })}>
+          <span className="chav tint" style={{ ["--c" as string]: channelColor(m.id) } as CSSProperties}>
+            <Hash size={16} strokeWidth={2.4} />
+            {owner && (
+              <span className="chown">
+                <Avatar agent={owner} size={14} />
+              </span>
+            )}
           </span>
-          <span className="l2">
-            <span className="l2t">
-              {topic ? (
-                topic
-              ) : (
-                <>
-                  {who && snip?.text ? <span className="who">{who}：</span> : null}
-                  {snip?.text || (owner ? t("ch.ownerIs", { name: owner.name }) : " ")}
-                </>
-              )}
+          <span className="ct">
+            <span className="l1">
+              <b>{m.title || m.id}</b>
+              {ch?.state === "paused" && <span className="pill sm">{t("ch.paused")}</span>}
+              {ch?.state === "archived" && <span className="pill sm">{t("ch.archived")}</span>}
+              <span className="tm">{snip?.time ? listTime(snip.time) : ""}</span>
             </span>
-            <UnreadCount n={unreadN(m.id)} />
+            <span className="l2">
+              <span className="l2t">
+                {topic ? (
+                  topic
+                ) : (
+                  <>
+                    {who && snip?.text ? <span className="who">{who}{getLang() === "zh" ? "：" : ": "}</span> : null}
+                    {snip?.text || (owner ? t("ch.ownerIs", { name: owner.name }) : " ")}
+                  </>
+                )}
+              </span>
+              <UnreadCount n={unreadN(m.id)} />
+            </span>
           </span>
-        </span>
+        </button>
         <RowMenuButton target={{ kind: "channel", meta: m }} />
-      </button>
+      </div>
     );
   };
 
@@ -331,10 +344,10 @@ export function SessionList() {
                     </span>
                   ) : canApprove(myself, r.category) && (
                     <span className="aprq">
-                      <button type="button" className="btn sm pri" onClick={() => void quickDecide(r, "allowed-once")}>
+                      <button type="button" className="btn sm pri" disabled={deciding.has(r.callId)} onClick={() => void quickDecide(r, "allowed-once")}>
                         {t("appr.approve")}
                       </button>
-                      <button type="button" className="btn sm ghost" onClick={() => void quickDecide(r, "rejected")}>
+                      <button type="button" className="btn sm ghost" disabled={deciding.has(r.callId)} onClick={() => void quickDecide(r, "rejected")}>
                         {t("appr.reject")}
                       </button>
                     </span>
@@ -364,18 +377,20 @@ export function SessionList() {
           return (
             <div key={folder || "_"} className="lgrp">
               {folder && (
-                <button
-                  className="lsec grp"
-                  type="button"
-                  aria-expanded={!folded[folder]}
-                  onClick={() => setFolded((f) => ({ ...f, [folder]: !f[folder] }))}
-                  onContextMenu={(e) => openRowMenu(e, { kind: "folder", name: folder })}
-                >
-                  <ChevronRight size={12} className="fold" />
-                  <span>{folder}</span>
-                  <span className="cnt">{g.agents.length + g.channels.length}</span>
+                <div className="lsecrow">
+                  <button
+                    className="lsec grp"
+                    type="button"
+                    aria-expanded={!folded[folder]}
+                    onClick={() => setFolded((f) => ({ ...f, [folder]: !f[folder] }))}
+                    onContextMenu={(e) => openRowMenu(e, { kind: "folder", name: folder })}
+                  >
+                    <ChevronRight size={12} className="fold" />
+                    <span>{folder}</span>
+                    <span className="cnt">{g.agents.length + g.channels.length}</span>
+                  </button>
                   <RowMenuButton target={{ kind: "folder", name: folder }} />
-                </button>
+                </div>
               )}
               {both && g.channels.length > 0 && (
                 <div className="lsec">
@@ -614,6 +629,7 @@ function MeMenu({ close, profile }: { close: () => void; profile: Profile }) {
               onChange={(e) => setName(e.target.value)}
               onBlur={saveName}
               onKeyDown={(e) => {
+                if (isComposing(e)) return;
                 if (e.key === "Enter") saveName();
                 if (e.key === "Escape") {
                   e.stopPropagation();
@@ -664,13 +680,13 @@ function MeMenu({ close, profile }: { close: () => void; profile: Profile }) {
       </button>
 
       <hr />
-      <button className="mi" type="button" aria-expanded={dndOpen} onClick={() => setDndOpen(!dndOpen)}>
+      <button className="mi" type="button" aria-expanded={dndOpen} aria-pressed={dnd} onClick={() => setDndOpen(!dndOpen)}>
         <Moon size={16} />
         <span className="g">
           {dnd ? t("me.dndUntil", { time: hhmm(profile.dndUntil) }) : t("me.dnd")}
           <span>{t("me.dndNote")}</span>
         </span>
-        <span className="tg" role="switch" aria-checked={dnd} aria-hidden />
+        <span className={"tg" + (dnd ? " on" : "")} aria-hidden />
       </button>
       {dndOpen && (
         <div className="subm">

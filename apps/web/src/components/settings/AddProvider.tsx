@@ -4,7 +4,7 @@ import { API, desktop, type ModelKind, type ProviderPreset, type ProviderTestRes
 import { classifyModelId, modelKind } from "../../format";
 import { t, type Key } from "../../i18n";
 import { resync, toast } from "../../store";
-import { autoIcon, IconMark, PICKABLE, ProviderMark } from "../ProviderMark";
+import { autoIcon, IconMark, markName, PICKABLE, ProviderMark } from "../ProviderMark";
 import { ModelChecklist } from "./ModelChecklist";
 
 type Step = "pick" | "key";
@@ -353,22 +353,25 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                   >
                     <IconMark icon="mono" id={id || "custom"} label={name || id || "?"} size={20} />
                   </button>
-                  {PICKABLE.map((p) => (
-                    <button
-                      key={p.key}
-                      type="button"
-                      role="option"
-                      aria-selected={icon === p.key}
-                      className={"ap-ic" + (icon === p.key ? " sel" : "")}
-                      title={p.name}
-                      onClick={() => {
-                        setIcon(p.key);
-                        setIconOpen(false);
-                      }}
-                    >
-                      <IconMark icon={p.key} id={p.key} label={p.name} size={20} />
-                    </button>
-                  ))}
+                  {PICKABLE.map((p) => {
+                    const label = markName(p.key);
+                    return (
+                      <button
+                        key={p.key}
+                        type="button"
+                        role="option"
+                        aria-selected={icon === p.key}
+                        className={"ap-ic" + (icon === p.key ? " sel" : "")}
+                        title={label}
+                        onClick={() => {
+                          setIcon(p.key);
+                          setIconOpen(false);
+                        }}
+                      >
+                        <IconMark icon={p.key} id={p.key} label={label} size={20} />
+                      </button>
+                    );
+                  })}
                 </div>
               )}
               <label className="fl">

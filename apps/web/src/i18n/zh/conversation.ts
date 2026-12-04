@@ -281,6 +281,7 @@ export const zhConversation = {
   "chat.reason.model_not_found": "不存在（提供方没有这个模型）",
   "chat.modelChosen": "{agent} 之后改用 {to}",
   "chat.showOlder": "显示更早的 {n} 条",
+  "feed.jumpBottom": "回到底部",
   "chat.reason.other": "出错",
   "chat.turnFailed": "这一轮失败了：{error}",
   "chat.turnCancelled": "已停止",

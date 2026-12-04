@@ -8,6 +8,7 @@ import { Check, Copy, ExternalLink, X } from "lucide-react";
 import { API, openExternal, type AgentView, type McpServer } from "../../../api";
 import { canUse, connectorsFor, nextConnectors, useConnectors } from "../../AgentConnectors";
 import { t } from "../../../i18n";
+import { copyText } from "../../../clipboard";
 import { toast, useStore } from "../../../store";
 import { errMsg } from "../ExtParts";
 import { ItemIcon, catalogAPI, sleep, tx, type CatItem, type SignInView, type Target } from "./shared";
@@ -200,13 +201,14 @@ export function GitHubDialog({ item, target, servers, onClose, onChanged }: { it
   if (pat) return <ConnectDialog item={{ ...item, auth: "token" }} target={target} servers={servers} onClose={onClose} onChanged={onChanged} />;
   const mins = v?.expiresAt ? Math.max(1, Math.round((Date.parse(v.expiresAt) - Date.now()) / 60000)) : 15;
   const copy = () =>
-    void navigator.clipboard?.writeText(v?.userCode ?? "").then(
-      () => {
+    void copyText(v?.userCode ?? "").then((ok) => {
+      if (ok) {
         setCopied(true);
         setTimeout(() => setCopied(false), 1500);
-      },
-      () => {},
-    );
+      } else {
+        toast(t("msg.copyFailed"));
+      }
+    });
   const url = v?.verificationUri || "https://github.com/login/device";
   return (
     <Modal item={item} title={t("mk2.ghTitle")} onClose={close}>

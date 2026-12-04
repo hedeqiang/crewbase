@@ -185,9 +185,16 @@ export function OpenArtifactDialog({ onClose }: { onClose: () => void }) {
 }
 
 /** The library can be framed only from the computer the daemon runs on
- *  (it listens on 127.0.0.1). */
-function embeddable() {
-  return typeof location !== "undefined" && ["127.0.0.1", "localhost", "[::1]", "::1"].includes(location.hostname);
+ *  (it listens on 127.0.0.1), and never if the URL shares our own origin. */
+function embeddable(u?: string) {
+  if (typeof location === "undefined" || !["127.0.0.1", "localhost", "[::1]", "::1"].includes(location.hostname)) return false;
+  if (!u) return false;
+  try {
+    const parsed = new URL(u);
+    return (parsed.protocol === "http:" || parsed.protocol === "https:") && parsed.origin !== location.origin;
+  } catch {
+    return false;
+  }
 }
 
 /** 设置 › Open Artifact: the library (every artifact), like Open Agent Docs'
@@ -221,7 +228,7 @@ export function OpenArtifactPage() {
           <Skeleton />
         ) : !url ? (
           <div className="docsframe loading small muted">{st.error ? t("oa.down", { error: st.error }) : t("oa.starting")}</div>
-        ) : !embeddable() ? (
+        ) : !embeddable(url) ? (
           <div className="docsout">
             <p className="small muted">{t("oa.notHere")}</p>
           </div>

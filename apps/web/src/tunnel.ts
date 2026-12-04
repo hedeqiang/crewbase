@@ -35,12 +35,12 @@ export function saveRelay(r: RelayHost | null) {
   }
 }
 
-function b64urlDecode(s: string): Bytes {
+export function b64urlDecode(s: string): Bytes {
   const b = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
   return Uint8Array.from(b, (c) => c.charCodeAt(0));
 }
 
-function concat(...xs: Uint8Array[]): Bytes {
+export function concat(...xs: Uint8Array[]): Bytes {
   const out = new Uint8Array(xs.reduce((n, x) => n + x.length, 0));
   let o = 0;
   for (const x of xs) {
@@ -50,19 +50,19 @@ function concat(...xs: Uint8Array[]): Bytes {
   return out;
 }
 
-function nonce(n: number): Bytes {
+export function nonce(n: number): Bytes {
   const b = new Uint8Array(12);
   new DataView(b.buffer).setBigUint64(4, BigInt(n));
   return b;
 }
 
-function b64(bytes: Uint8Array): string {
+export function b64(bytes: Uint8Array): string {
   let s = "";
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 }
 
-function unb64(s: string | undefined): Bytes {
+export function unb64(s: string | undefined): Bytes {
   if (!s) return new Uint8Array();
   return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 }
@@ -91,7 +91,10 @@ class Tunnel {
   private sendChain: Promise<void> = Promise.resolve();
   private recvChain: Promise<void> = Promise.resolve();
 
-  constructor(private relay: RelayHost) {}
+  private relay: RelayHost;
+  constructor(relay: RelayHost) {
+    this.relay = relay;
+  }
 
   private connect(): Promise<void> {
     if (this.ready) return this.ready;
@@ -103,7 +106,10 @@ class Tunnel {
       let eph: CryptoKeyPair;
       let ephPub: Bytes;
       let shook = false;
+      let settled = false;
       const fail = (err: Error) => {
+        if (settled || this.ws !== ws) return;
+        settled = true;
         this.ready = null;
         this.ws = null;
         for (const w of this.waiters.values()) w.onClose(err);
@@ -113,9 +119,19 @@ class Tunnel {
       ws.onerror = () => fail(new Error("relay connection failed"));
       ws.onclose = (e) => fail(new Error(e.code === 4404 ? "host offline" : "relay connection closed"));
       ws.onopen = async () => {
-        eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
-        ephPub = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
-        ws.send(concat(new Uint8Array([1]), ephPub));
+        try {
+          eph = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+          ephPub = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
+          if (settled || this.ws !== ws) return;
+          ws.send(concat(new Uint8Array([1]), ephPub));
+        } catch (e: any) {
+          try {
+            ws.close();
+          } catch {
+            /* ignore */
+          }
+          fail(e instanceof Error ? e : new Error(String(e)));
+        }
       };
       ws.onmessage = async (m) => {
         const data: Bytes = new Uint8Array(m.data as ArrayBuffer);
@@ -138,7 +154,7 @@ class Tunnel {
             resolve();
           } catch (e: any) {
             ws.close();
-            fail(e);
+            fail(e instanceof Error ? e : new Error(String(e)));
           }
           return;
         }
@@ -175,23 +191,40 @@ class Tunnel {
 
   /** Streams a request; onChunk gets the head first, then body pieces. */
   async request(method: string, path: string, headers: Record<string, string>, body: Bytes | null, w: Waiter, signal?: AbortSignal) {
+    if (signal?.aborted) {
+      w.onClose(new DOMException("Aborted", "AbortError"));
+      return;
+    }
     const id = ++this.next;
+    const onAbort = () => {
+      if (!this.waiters.delete(id)) return;
+      void this.sendJSON({ id, cancel: true }).catch(() => {});
+      w.onClose(new DOMException("Aborted", "AbortError"));
+    };
+    const cleanup = () => {
+      signal?.removeEventListener("abort", onAbort);
+    };
     this.waiters.set(id, {
       onChunk: (r) => {
+        if (r.end) {
+          this.waiters.delete(id);
+          cleanup();
+        }
         w.onChunk(r);
-        if (r.end) this.waiters.delete(id);
       },
-      onClose: w.onClose,
+      onClose: (err) => {
+        cleanup();
+        w.onClose(err);
+      },
     });
-    signal?.addEventListener("abort", () => {
-      this.waiters.delete(id);
-      void this.sendJSON({ id, cancel: true }).catch(() => {});
-    });
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       await this.sendJSON({ id, m: method, p: path, h: headers, b: body ? b64(body) : undefined });
     } catch (e: any) {
-      this.waiters.delete(id);
-      w.onClose(e instanceof Error ? e : new Error(String(e)));
+      if (this.waiters.delete(id)) {
+        cleanup();
+        w.onClose(e instanceof Error ? e : new Error(String(e)));
+      }
     }
   }
 }
@@ -238,9 +271,15 @@ export async function apiFetch(path: string, init: { method?: string; headers?: 
 }
 
 /** Server-sent events through the tunnel (EventSource cannot be tunnelled). */
-export function tunnelEvents(path: string, token: string, on: (type: string, data: string) => void, onError: () => void): () => void {
+export function tunnelEvents(path: string, token: string, on: (type: string, data: string) => void, onError: (status?: number) => void): () => void {
   const ac = new AbortController();
   let buf = "";
+  let done = false;
+  const fail = (status?: number) => {
+    if (done || ac.signal.aborted) return;
+    done = true;
+    onError(status);
+  };
   const dec = new TextDecoder();
   void tunnel!.request(
     "GET",
@@ -250,7 +289,8 @@ export function tunnelEvents(path: string, token: string, on: (type: string, dat
     {
       onChunk: (r) => {
         if (r.s && r.s !== 200) {
-          onError();
+          fail(r.s);
+          ac.abort();
           return;
         }
         if (r.b) {
@@ -268,9 +308,9 @@ export function tunnelEvents(path: string, token: string, on: (type: string, dat
             if (data.length) on(type, data.join("\n"));
           }
         }
-        if (r.end) onError();
+        if (r.end) fail();
       },
-      onClose: () => onError(),
+      onClose: () => fail(),
     },
     ac.signal,
   );

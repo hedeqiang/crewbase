@@ -9,16 +9,23 @@
 //  - a block that has just finished fades in, softly
 // The finished message renders with <Markdown> as before.
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "./Markdown";
 
-/** Where text can be cut: at a blank line, outside a code fence. */
-export function splitBlocks(text: string): string[] {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+/** Splits normalized (LF) text into blocks at blank lines outside code fences,
+ *  also returning the character offset after the last settled blank line
+ *  (one followed by a newline so further appended characters cannot alter it). */
+function splitBlocksWithSettled(norm: string): { blocks: string[]; settledCount: number; settledLen: number } {
+  const lines = norm.split("\n");
   const out: string[] = [];
   let cur: string[] = [];
   let fence: string | null = null;
-  for (const line of lines) {
+  let offset = 0;
+  let settledCount = 0;
+  let settledLen = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const nextOffset = offset + line.length + (i < lines.length - 1 ? 1 : 0);
     const f = line.match(/^\s*(`{3,}|~{3,})/);
     if (f) {
       if (fence === null) fence = f[1];
@@ -27,14 +34,25 @@ export function splitBlocks(text: string): string[] {
     if (fence === null && !line.trim() && cur.length && cur.some((l) => l.trim())) {
       out.push(cur.join("\n"));
       cur = [];
+      if (i < lines.length - 1) {
+        settledCount = out.length;
+        settledLen = nextOffset;
+      }
+      offset = nextOffset;
       continue;
     }
     cur.push(line);
+    offset = nextOffset;
   }
   if (cur.length) out.push(cur.join("\n"));
   // a list or a table split by a blank line between its items stays one
   // block's worth of look either way: each part is valid Markdown on its own
-  return out;
+  return { blocks: out, settledCount, settledLen };
+}
+
+/** Where text can be cut: at a blank line, outside a code fence. */
+export function splitBlocks(text: string): string[] {
+  return splitBlocksWithSettled(text.replace(/\r\n/g, "\n")).blocks;
 }
 
 const Block = memo(function Block({ text, fresh, last }: { text: string; fresh: boolean; last: boolean }) {
@@ -64,35 +82,81 @@ export function reducedMotion(): boolean {
  *  reduced motion. Shared by the reply and the thinking window. */
 export function usePacedLength(text: string, catchUp = 3, on = true): number {
   const [shown, setShown] = useState(() => text.length);
+  const shownRef = useRef(text.length);
   const target = useRef(text);
+  const prevPrefix = useRef(text.slice(0, 64));
+  const catchUpRef = useRef(catchUp);
   const last = useRef(0);
   const raf = useRef(0);
   const reduce = reducedMotion() || !on;
   target.current = text;
+  catchUpRef.current = catchUp;
+
   useEffect(() => {
+    const prev = prevPrefix.current;
+    const isNew = prev.length > 0 && !text.startsWith(prev);
+    if (isNew) {
+      shownRef.current = reduce ? text.length : 0;
+      last.current = 0;
+      setShown(shownRef.current);
+    }
+    prevPrefix.current = text.slice(0, 64);
+
     if (reduce) {
-      setShown(text.length);
+      if (raf.current) {
+        cancelAnimationFrame(raf.current);
+        raf.current = 0;
+      }
+      last.current = 0;
+      if (shownRef.current !== text.length) {
+        shownRef.current = text.length;
+        setShown(text.length);
+      }
       return;
     }
-    const tick = (now: number) => {
-      const dt = last.current ? Math.min(64, now - last.current) : 16;
-      last.current = now;
-      let done = false;
-      setShown((n) => {
+
+    if (shownRef.current > text.length) {
+      shownRef.current = text.length;
+      setShown(text.length);
+    }
+
+    if (raf.current === 0 && shownRef.current < target.current.length) {
+      const tick = (now: number) => {
+        raf.current = 0;
         const goal = target.current.length;
-        if (n >= goal) {
-          done = true;
-          return goal;
+        const cur = shownRef.current;
+        if (cur >= goal) {
+          last.current = 0;
+          if (cur > goal) {
+            shownRef.current = goal;
+            setShown(goal);
+          }
+          return;
         }
-        return Math.min(goal, n + step(goal - n, dt, catchUp));
-      });
-      if (!done) raf.current = requestAnimationFrame(tick);
-      else last.current = 0;
+        const dt = last.current ? Math.min(64, now - last.current) : 16;
+        last.current = now;
+        const next = Math.min(goal, cur + step(goal - cur, dt, catchUpRef.current));
+        shownRef.current = next;
+        setShown(next);
+        if (next < target.current.length) {
+          raf.current = requestAnimationFrame(tick);
+        } else {
+          last.current = 0;
+        }
+      };
+      raf.current = requestAnimationFrame(tick);
+    }
+  }, [text, reduce]);
+
+  useEffect(() => {
+    return () => {
+      if (raf.current) {
+        cancelAnimationFrame(raf.current);
+        raf.current = 0;
+      }
     };
-    cancelAnimationFrame(raf.current);
-    raf.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf.current);
-  }, [text, reduce, catchUp]);
+  }, []);
+
   return Math.min(shown, text.length);
 }
 
@@ -101,12 +165,50 @@ export function usePacedLength(text: string, catchUp = 3, on = true): number {
  *  is already paced by the caller (usePacedLength), show it as it is. */
 export function StreamMarkdown({ text, tail, catchUp, paced = true }: { text: string; tail?: number; catchUp?: number; paced?: boolean }) {
   const shown = usePacedLength(text, catchUp, paced);
-  // a new reply (the text no longer extends what was shown) starts over
   const visible = text.slice(0, shown);
-  const blocks = splitBlocks(visible);
+  const settledRef = useRef<{ prefix: string; blocks: string[] }>({ prefix: "", blocks: [] });
+  const prevPrefixRef = useRef(visible.slice(0, 64));
   const seen = useRef(0);
-  const freshFrom = seen.current;
-  if (blocks.length - 1 > seen.current) seen.current = blocks.length - 1;
+
+  const isNew = prevPrefixRef.current.length > 0 && !visible.startsWith(prevPrefixRef.current);
+
+  const { blocks, nextSettled } = useMemo(() => {
+    const norm = visible.replace(/\r\n/g, "\n");
+    const cached = settledRef.current;
+    if (!isNew && cached.prefix.length > 0 && norm.startsWith(cached.prefix)) {
+      const tailRes = splitBlocksWithSettled(norm.slice(cached.prefix.length));
+      const combined = tailRes.blocks.length ? [...cached.blocks, ...tailRes.blocks] : cached.blocks;
+      const next =
+        tailRes.settledLen > 0
+          ? {
+              prefix: norm.slice(0, cached.prefix.length + tailRes.settledLen),
+              blocks: [...cached.blocks, ...tailRes.blocks.slice(0, tailRes.settledCount)],
+            }
+          : cached;
+      return { blocks: combined, nextSettled: next };
+    }
+    const res = splitBlocksWithSettled(norm);
+    const next =
+      res.settledLen > 0
+        ? { prefix: norm.slice(0, res.settledLen), blocks: res.blocks.slice(0, res.settledCount) }
+        : { prefix: "", blocks: [] };
+    return { blocks: res.blocks, nextSettled: next };
+  }, [visible, isNew]);
+
+  const freshFrom = isNew ? 0 : seen.current;
+
+  useEffect(() => {
+    settledRef.current = nextSettled;
+    const prev = prevPrefixRef.current;
+    const reset = prev.length > 0 && !visible.startsWith(prev);
+    prevPrefixRef.current = visible.slice(0, 64);
+    if (reset) {
+      seen.current = Math.max(0, blocks.length - 1);
+    } else if (blocks.length - 1 > seen.current) {
+      seen.current = blocks.length - 1;
+    }
+  }, [visible, blocks.length, nextSettled]);
+
   const from = tail ? Math.max(0, blocks.length - tail) : 0;
   return (
     <>

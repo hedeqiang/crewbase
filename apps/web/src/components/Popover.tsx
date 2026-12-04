@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { isComposing } from "../ime";
 
 interface Props {
   anchor: HTMLElement | null;
@@ -45,12 +46,23 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
     place();
     const ro = new ResizeObserver(place);
     if (ref.current) ro.observe(ref.current);
+    const onScroll = (e: Event) => {
+      if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
+      const r = anchor.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth) {
+        onClose();
+        return;
+      }
+      place();
+    };
     window.addEventListener("resize", place);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       ro.disconnect();
       window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", onScroll, true);
     };
-  }, [open, anchor, placement, align, width]);
+  }, [open, anchor, placement, align, width, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -60,6 +72,7 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
       onClose();
     };
     const key = (e: KeyboardEvent) => {
+      if (isComposing(e)) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         onClose();

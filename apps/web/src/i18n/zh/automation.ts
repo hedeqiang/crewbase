@@ -16,6 +16,7 @@ export const zhAutomation = {
   "board.status": "状态",
   "board.owner": "负责人",
   "board.remove": "删除任务",
+  "board.removeConfirm": "确定删除任务「{title}」？",
   "board.blockedWhy": "卡在哪里？",
   "board.st.todo": "待办",
   "board.st.ready": "可以开始",

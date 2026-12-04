@@ -162,10 +162,12 @@ export function Markdown({ text }: { text: string }) {
     }
     const h = line.match(/^(#{1,6})\s+(.*?)(\s+#+)?\s*$/);
     if (h) {
+      const level = Math.min(h[1].length, 4) as 1 | 2 | 3 | 4;
+      const Tag = `h${level}` as "h1" | "h2" | "h3" | "h4";
       blocks.push(
-        <div key={key} className={`mdh mdh${Math.min(h[1].length, 4)}`}>
+        <Tag key={key} className={`mdh mdh${level}`}>
           {inline(h[2], key)}
-        </div>,
+        </Tag>,
       );
       i++;
       continue;

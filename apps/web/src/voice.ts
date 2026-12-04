@@ -251,18 +251,25 @@ export function plainForSpeech(text: string): string {
 }
 
 function browserSpeak(id: string, plain: string, onDone: () => void) {
-  if (!("speechSynthesis" in window)) {
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    if (speakingId === id) speakingId = null;
     onDone();
+  };
+  if (!("speechSynthesis" in window)) {
+    finish();
     return;
   }
   const synth = window.speechSynthesis;
   const u = new SpeechSynthesisUtterance(plain);
   u.lang = speechLang();
-  u.onend = u.onerror = () => {
-    if (speakingId === id) speakingId = null;
-    onDone();
+  u.onend = u.onerror = finish;
+  stopCurrent = () => {
+    synth.cancel();
+    finish();
   };
-  stopCurrent = () => synth.cancel();
   synth.speak(u);
 }
 
@@ -287,7 +294,10 @@ export function speak(id: string, text: string, onDone: () => void) {
   const ctl = new AbortController();
   let audio: HTMLAudioElement | null = null;
   let url = "";
+  let done = false;
   const end = () => {
+    if (done) return;
+    done = true;
     if (url) URL.revokeObjectURL(url);
     url = "";
     if (speakingId === id) speakingId = null;
@@ -296,9 +306,7 @@ export function speak(id: string, text: string, onDone: () => void) {
   stopCurrent = () => {
     ctl.abort();
     audio?.pause();
-    if (url) URL.revokeObjectURL(url);
-    url = "";
-    onDone();
+    end();
   };
   apiFetch("/api/voice/speak", {
     method: "POST",

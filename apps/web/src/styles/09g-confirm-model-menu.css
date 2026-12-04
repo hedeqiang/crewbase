@@ -1,5 +1,6 @@
 /* confirm dialog: title, optional detail, buttons, all inside one padded box */
-.modal.cfm { width: min(380px, calc(100% - 24px)); padding: 20px 20px 16px; overflow: hidden; }
+.scrim.cfmscrim { z-index: var(--z-confirm-scrim); }
+.modal.cfm { width: min(380px, calc(100% - 24px)); padding: 20px 20px 16px; overflow: hidden; z-index: var(--z-confirm); }
 .modal.cfm .mhd { padding: 0; }
 .modal.cfm .mhd b { font-size: var(--fs-16); font-weight: 600; line-height: 1.45; word-break: break-word; }
 .modal.cfm .mbd { padding: 8px 0 0; }

@@ -21,7 +21,7 @@
 // Older links keep working: #/session/<id>, #/settings/<section>[/<tab>],
 // #/library, and #/settings/library|auto (now in the 工作台).
 
-import { getState, loadSession, setState, subscribe, toast, type DeskPage, type PanelTab, type SettingsSection, type State } from "./store";
+import { getState, isSettingsSection, loadSession, setState, subscribe, toast, type DeskPage, type PanelTab, type SettingsSection, type State } from "./store";
 import { t } from "./i18n";
 
 export interface Loc {
@@ -106,7 +106,7 @@ export function parse(hash: string): Loc | null {
       const item = q.get("item");
       // these moved to the 工作台
       if (parts[1] && isDesk(parts[1])) return { view: "desk", desk: parts[1], item: item && /^\d+$/.test(item) ? Number(item) : undefined };
-      return { view: "settings", section: (parts[1] || undefined) as SettingsSection | undefined, tab: parts[2] };
+      return { view: "settings", section: isSettingsSection(parts[1]) ? parts[1] : undefined, tab: parts[2] };
     }
     case "desk": {
       const item = q.get("item");

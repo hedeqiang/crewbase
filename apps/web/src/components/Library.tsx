@@ -5,6 +5,7 @@
 
 import { Skeleton } from "./Skeleton";
 import { Popover, useMenu } from "./Popover";
+import { isComposing } from "../ime";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   Bot,
@@ -796,7 +797,7 @@ function Edits({ team, it, onSaved }: { team: string; it: LibItem; onSaved: (it:
           placeholder={it.name}
           onChange={(e) => setTitle(e.target.value)}
           onBlur={() => title !== (it.title ?? "") && void patch({ title })}
-          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (e.target as HTMLInputElement).blur()}
         />
       </label>
       <div className="lbl">
@@ -815,6 +816,7 @@ function Edits({ team, it, onSaved }: { team: string; it: LibItem; onSaved: (it:
             placeholder={t("lib.addTag")}
             onChange={(e) => setTag(e.target.value)}
             onKeyDown={(e) => {
+              if (isComposing(e)) return;
               if (e.key === "Enter" || e.key === ",") {
                 e.preventDefault();
                 addTag();

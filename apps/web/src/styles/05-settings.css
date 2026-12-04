@@ -33,8 +33,8 @@
 .ssel select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .tg { width: 34px; height: 20px; border-radius: var(--r-12); background: var(--border2); position: relative; flex: none; display: inline-block; }
 .tg::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform var(--dur-hover); box-shadow: 0 1px 2px rgba(0, 0, 0, .2); }
-.tg[aria-checked="true"] { background: var(--accent); }
-.tg[aria-checked="true"]::after { transform: translateX(14px); }
+.tg[aria-checked="true"], .tg.on { background: var(--accent); }
+.tg[aria-checked="true"]::after, .tg.on::after { transform: translateX(14px); }
 .tg[aria-disabled="true"] { opacity: .6; }
 .box { border: 1px solid var(--border); border-radius: var(--r-14); background: var(--surface); padding: 14px 16px; min-width: 0; }
 .rulenote { display: flex; gap: 10px; margin-top: 12px; font-size: var(--fs-13); background: var(--raised); }
@@ -93,6 +93,8 @@
 .caps { display: flex; gap: 4px; flex-wrap: wrap; }
 .cap { font-size: var(--fs-11); padding: 0 6px; line-height: 18px; border-radius: var(--r-4); background: var(--active); color: var(--text2); }
 .cap.c-reasoning { background: color-mix(in srgb, #8b7cf6 16%, transparent); color: #7a6ae0; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cap.c-reasoning { background: color-mix(in srgb, #a78bfa 20%, transparent); color: #c4b5fd; } }
+:root[data-theme="dark"] .cap.c-reasoning { background: color-mix(in srgb, #a78bfa 20%, transparent); color: #c4b5fd; }
 .cap.c-vision { background: color-mix(in srgb, #10a37f 16%, transparent); color: var(--ok-text); }
 .cap.c-tools { background: var(--accent-soft); color: var(--accent-text); }
 .cap.c-long { background: var(--amber-soft); color: var(--amber-text); }
@@ -113,7 +115,7 @@
 .palette { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); background: var(--surface); border-radius: var(--r-14); box-shadow: var(--menu-shadow); z-index: var(--z-modal); overflow: hidden; }
 .palette .pin { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); color: var(--muted); }
 .palette .pin input { flex: 1; border: 0; background: transparent; outline: none; font-size: var(--fs-14); color: var(--text); min-width: 0; }
-.plist { max-height: min(360px, 60vh); overflow: auto; padding: 6px; }
+.plist { max-height: min(360px, 60vh); max-height: min(360px, 60dvh); overflow: auto; padding: 6px; }
 .plist .pg { font-size: var(--fs-11); font-weight: 600; color: var(--muted); padding: 8px 10px 4px; }
 .plist .pi { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border-radius: var(--r-8); text-align: left; font-size: var(--fs-13); }
 .plist .pi[aria-selected="true"] { background: var(--active); }

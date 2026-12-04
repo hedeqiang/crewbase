@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, ChevronLeft, CornerLeftUp, Folder, FolderOpen, Clock, Undo2, Shield, ShieldAlert, Eye, ListPlus, ChevronUp, CornerDownRight, X } from "lucide-react";
 import { API, desktop, type AgentView } from "../../api";
 import { t } from "../../i18n";
+import { copyText } from "../../clipboard";
 import { refreshAgent, setState, toast } from "../../store";
 import { shortPath, dirName, recentDirs, rememberDir, tailPath } from "./util";
 
@@ -108,7 +109,7 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
         className="mi"
         type="button"
         title={t("comp.copyPath")}
-        onClick={() => void navigator.clipboard?.writeText(agent.workspace).then(() => toast(t("comp.copied")), () => {})}
+        onClick={() => void copyText(agent.workspace).then((ok) => toast(ok ? t("comp.copied") : t("msg.copyFailed")))}
       >
         <Folder size={16} />
         <span className="g">

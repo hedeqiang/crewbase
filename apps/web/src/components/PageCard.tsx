@@ -11,6 +11,17 @@ import { openPreview } from "../store";
 
 const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads";
 
+function isSafeFrameURL(u: string): boolean {
+  try {
+    const parsed = new URL(u);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    if (typeof location !== "undefined" && parsed.origin === location.origin) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function PageCard({ p, session }: { p: PageShown; session: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);
@@ -29,14 +40,28 @@ export function PageCard({ p, session }: { p: PageShown; session: string }) {
   }, [seen]);
   useEffect(() => {
     if (!seen || !p.agent) return;
+    let live = true;
     API.openPreview(p.agent, p.path).then(
-      (o) => setUrl(o.url),
-      (e) => setErr(e?.message ?? String(e)),
+      (o) => {
+        if (!live) return;
+        if (!isSafeFrameURL(o.url)) {
+          setErr("Blocked unsafe preview URL");
+          return;
+        }
+        setUrl(o.url);
+      },
+      (e) => {
+        if (live) setErr(e?.message ?? String(e));
+      },
     );
+    return () => {
+      live = false;
+    };
   }, [seen, p.agent, p.path]);
 
+  const safeUrl = url && isSafeFrameURL(url) ? url : "";
   const toPanel = () =>
-    openPreview(session, { title: p.title, url: url || p.url, kind: "path", path: p.path, agent: p.agent, source: "page", call: p.call, time: new Date().toISOString() });
+    openPreview(session, { title: p.title, url: safeUrl || p.url, kind: "path", path: p.path, agent: p.agent, source: "page", call: p.call, time: new Date().toISOString() });
 
   return (
     <div className={"pagecard" + (tall ? " tall" : "")} ref={ref}>
@@ -45,7 +70,7 @@ export function PageCard({ p, session }: { p: PageShown; session: string }) {
           {p.title}
         </span>
         <span className="sp" />
-        <button type="button" className="ix" title={t("page.reload")} aria-label={t("page.reload")} onClick={() => setTick(tick + 1)} disabled={!url}>
+        <button type="button" className="ix" title={t("page.reload")} aria-label={t("page.reload")} onClick={() => setTick(tick + 1)} disabled={!safeUrl}>
           <RotateCw size={13} />
         </button>
         <button type="button" className="ix" title={t(tall ? "page.shorter" : "page.taller")} aria-label={t(tall ? "page.shorter" : "page.taller")} onClick={() => setTall(!tall)}>
@@ -54,15 +79,15 @@ export function PageCard({ p, session }: { p: PageShown; session: string }) {
         <button type="button" className="ix" title={t("page.panel")} aria-label={t("page.panel")} onClick={toPanel}>
           <PanelRight size={13} />
         </button>
-        <a className="ix" href={url || undefined} target="_blank" rel="noreferrer noopener" title={t("page.browser")} aria-label={t("page.browser")}>
+        <a className="ix" href={safeUrl || undefined} target="_blank" rel="noreferrer noopener" title={t("page.browser")} aria-label={t("page.browser")}>
           <ExternalLink size={13} />
         </a>
       </div>
       <div className="pcb">
         {err ? (
           <div className="pcmsg small errt">{t("page.gone", { error: err })}</div>
-        ) : url ? (
-          <iframe key={tick} src={url} title={p.title} sandbox={SANDBOX} referrerPolicy="no-referrer" allow="clipboard-write; fullscreen" />
+        ) : safeUrl ? (
+          <iframe key={tick} src={safeUrl} title={p.title} sandbox={SANDBOX} referrerPolicy="no-referrer" allow="clipboard-write; fullscreen" />
         ) : (
           <div className="pcmsg small muted">{t("common.loading")}</div>
         )}

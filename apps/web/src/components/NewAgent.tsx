@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { leaveTo } from "../router";
 import { Check, ChevronDown, Dices, FileUp, Folder, Plus, RefreshCw, Search, Shield } from "lucide-react";
 import { API, refString, type ModelRef } from "../api";
+import { isComposing } from "../ime";
 import { ImportRoleDialog } from "./ImportRole";
 import { t, type Key } from "../i18n";
 import { allModels, effortLabel, findModel, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
@@ -222,6 +223,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
   };
 
   const create = async () => {
+    if (busy) return;
     const name = f.name.trim();
     if (!name) {
       // said once, at the field (no toast on top of it)
@@ -346,7 +348,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
                       set({ name: e.target.value });
                       if (e.target.value.trim()) setErr(false);
                     }}
-                    onKeyDown={(e) => e.key === "Enter" && create()}
+                    onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && create()}
                   />
                   {err && !f.name.trim() && <div className="ferr">{t("na.needName")}</div>}
                 </div>

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Head, Row } from "./Head";
 import { t, type Key } from "../../i18n";
-import { SHORTCUTS, binding, comboOf, conflict, display, enterSends, fixedKeys, isCustom, onShortcutsChange, resetAll, resetBinding, setBinding, setEnterSends, type ActionId, type Shortcut } from "../../shortcuts";
+import { SHORTCUTS, binding, comboLabel, comboOf, conflict, display, enterSends, fixedKeys, isCustom, onShortcutsChange, resetAll, resetBinding, setBinding, setEnterSends, type ActionId, type Shortcut } from "../../shortcuts";
 
 const GROUPS: { id: Shortcut["group"]; title: Key }[] = [
   { id: "general", title: "keys.general" },
@@ -52,7 +52,7 @@ export function Keys() {
       if (!c) return; // a modifier alone: keep waiting
       const why = conflict(rec, c);
       if (why === "reserved") {
-        setMsg(t("keys.reserved", { keys: display(c).join("") }));
+        setMsg(t("keys.reserved", { keys: comboLabel(c) }));
         return;
       }
       if (why === "needsModifier") {
@@ -68,8 +68,22 @@ export function Keys() {
       setBinding(rec, c);
       setRec(null);
     };
+    const cancel = () => {
+      setRec(null);
+      setMsg("");
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest("[data-recording]")) return;
+      cancel();
+    };
     window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
+    window.addEventListener("blur", cancel);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", cancel);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
   }, [rec]);
   const fixed = fixedKeys();
   const custom = SHORTCUTS.some((s) => isCustom(s.id));

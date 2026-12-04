@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { PanelLeft, PanelRight, ShieldCheck } from "lucide-react";
-import { t } from "../i18n";
+import { getLang, t } from "../i18n";
 import { ago } from "../format";
 import { chatTitle, isChat, openSession, sessionAgent, setState, useStore } from "../store";
 import { Avatar, LookAvatar } from "./Avatar";
@@ -163,7 +163,7 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
               <span className="g">
                 <b>{t("appr.wants", { agent: a?.name ?? (r.agent || t("appr.workflow")), summary: r.summary || r.tool })}</b>
                 <span>
-                  「{r.reason || r.category}」 · {ago(r.asked)}
+                  {getLang() === "zh" ? `「${r.reason || r.category}」` : `“${r.reason || r.category}”`} · {ago(r.asked)}
                 </span>
                 <ApprovalActions
                   req={r}

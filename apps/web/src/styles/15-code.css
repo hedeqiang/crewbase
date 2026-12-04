@@ -57,6 +57,8 @@
 .gxst.wt-ready, .gxst.rv-open { background: var(--accent-soft); color: var(--accent-text); }
 .gxst.wt-merged, .gxst.rv-approved { background: var(--ok-soft); color: var(--ok-text); }
 .gxst.rv-merged { background: color-mix(in srgb, #8250df 14%, transparent); color: #8250df; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gxst.rv-merged { background: color-mix(in srgb, #b38bfa 20%, transparent); color: #c4a7ff; } }
+:root[data-theme="dark"] .gxst.rv-merged { background: color-mix(in srgb, #b38bfa 20%, transparent); color: #c4a7ff; }
 .gxst.rv-changes_requested { background: var(--danger-soft); color: var(--danger-text); }
 .gxst.rv-draft, .gxst.rv-closed, .gxst.wt-removed, .gxst.wt-archived { background: var(--active); color: var(--muted); }
 

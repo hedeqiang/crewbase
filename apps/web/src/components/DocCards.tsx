@@ -34,7 +34,15 @@ export function docPageLinks(text: string): string[] {
 }
 
 // a card read a moment ago is not read again (several answers link one page)
+const CACHE_MAX = 200;
 const cache = new Map<string, { at: number; card: DocPageCard | null; err?: string }>();
+function setDocCache(url: string, v: { at: number; card: DocPageCard | null; err?: string }) {
+  if (!cache.has(url) && cache.size >= CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(url, v);
+}
 
 export function DocCards({ text }: { text: string }) {
   const connected = useStore((s) => !!s.agentDocs);
@@ -63,12 +71,12 @@ function DocCard({ url }: { url: string }) {
     API.agentDocsPage(url).then(
       (card) => {
         const v = { at: Date.now(), card };
-        cache.set(url, v);
+        setDocCache(url, v);
         if (live) setState(v);
       },
       (e) => {
         const v = { at: Date.now(), card: null, err: e?.status === 404 ? t("dcard.gone") : (e?.message ?? String(e)) };
-        cache.set(url, v);
+        setDocCache(url, v);
         if (live) setState(v);
       },
     );

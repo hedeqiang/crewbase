@@ -18,6 +18,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Copy, FolderGit2, GitBranch, RefreshCw, Send, Settings2, ShieldCheck, Terminal, TriangleExclamationPoint, X } from "lucide-react";
 import { API, type AgentView, type GitCommit, type GitPRSummary, type GitRepoView } from "../api";
 import { t } from "../i18n";
+import { copyText } from "../clipboard";
 import { openSettings, toast, useStore } from "../store";
 import { Skeleton } from "./Skeleton";
 import { Changes, useDiffs } from "./code/Changes";
@@ -245,9 +246,14 @@ function GHNeeded({ host, state }: { host: string; state?: string }) {
             aria-label={t("code.gh.copy")}
             title={t("code.gh.copy")}
             onClick={() => {
-              void navigator.clipboard?.writeText(cmd);
-              setDone(true);
-              setTimeout(() => setDone(false), 1200);
+              void copyText(cmd).then((ok) => {
+                if (ok) {
+                  setDone(true);
+                  setTimeout(() => setDone(false), 1200);
+                } else {
+                  toast(t("msg.copyFailed"));
+                }
+              });
             }}
           >
             {done ? <Check size={12} /> : <Copy size={12} />}

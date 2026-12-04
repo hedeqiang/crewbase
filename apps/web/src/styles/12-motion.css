@@ -192,7 +192,7 @@
 @media (max-width: 700px) { .pinbar { padding: 7px 12px; } }
 
 /* selected text in a reply (SelectionActions) */
-.selacts { position: fixed; z-index: var(--z-popover); translate: -50% calc(-100% - 8px); display: flex; gap: 2px; padding: 3px; border-radius: var(--r-8); background: var(--action); color: var(--on-action); box-shadow: var(--menu-shadow); animation: sel-in var(--dur-normal) var(--ease-spring) backwards; }
+.selacts { position: fixed; z-index: var(--z-banner); translate: -50% calc(-100% - 8px); display: flex; gap: 2px; padding: 3px; border-radius: var(--r-8); background: var(--action); color: var(--on-action); box-shadow: var(--menu-shadow); animation: sel-in var(--dur-normal) var(--ease-spring) backwards; }
 .selacts[data-exit] { animation: fade-out var(--dur-fast) both; }
 .selacts button { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px; border-radius: var(--r-6); font-size: var(--fs-12); color: inherit; }
 .selacts button:hover { background: rgb(255 255 255 / .14); }

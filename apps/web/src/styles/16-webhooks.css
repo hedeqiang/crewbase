@@ -16,7 +16,7 @@
 .whov { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 @media (max-width: 760px) { .whov { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .whovc { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; padding: 10px 12px; border-radius: var(--r-12); border: 1px solid var(--border2); background: var(--surface); text-align: left; transition: border-color var(--dur-hover), background var(--dur-hover); }
-.whovc:hover { border-color: var(--text3, var(--muted)); background: var(--raised); }
+.whovc:hover { border-color: var(--muted); background: var(--raised); }
 .whovc .l { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--text2); }
 .whovc .l i { width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
 .whovc b { font-size: 22px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
@@ -77,6 +77,8 @@
 .whtgt { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12); padding: 0 8px; line-height: 20px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); white-space: nowrap; }
 .whtgt.k-routine { background: var(--ok-soft); color: var(--ok-text); }
 .whtgt.k-workflow { background: color-mix(in srgb, #8250df 13%, transparent); color: #8250df; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .whtgt.k-workflow { background: color-mix(in srgb, #b38bfa 20%, transparent); color: #c4a7ff; } }
+:root[data-theme="dark"] .whtgt.k-workflow { background: color-mix(in srgb, #b38bfa 20%, transparent); color: #c4a7ff; }
 .whtgt .m { opacity: .8; }
 .whwarn { color: var(--amber-text); margin: 0; font-size: var(--fs-12); }
 .whcfoot { display: flex; align-items: center; gap: 10px; min-width: 0; margin-top: 2px; }
@@ -191,6 +193,7 @@
 .whevp.on { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
 .whevadd input { font-family: var(--mono); font-size: var(--fs-12); padding: 2px 9px; border-radius: var(--r-pill); border: 1px dashed var(--border2); background: transparent; color: var(--text); width: 150px; outline: none; }
 .whevadd input:focus { border-color: var(--accent); border-style: solid; }
+.whevadd input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .whgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
 .whgrid.three { grid-template-columns: 1fr 1.4fr 1fr; }
 @media (max-width: 560px) { .whgrid, .whgrid.three { grid-template-columns: 1fr; } }

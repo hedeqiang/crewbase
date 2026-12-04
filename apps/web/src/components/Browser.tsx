@@ -22,12 +22,17 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
   const [switching, setSwitching] = useState<"open" | "close" | null>(null);
 
   useEffect(() => {
+    let live = true;
     API.browser(agent.id)
       .then((b) => {
+        if (!live) return;
         setHere(!!b.windowHere);
         setState((s) => ({ browser: { ...s.browser, [agent.id]: b } }));
       })
       .catch(() => {});
+    return () => {
+      live = false;
+    };
   }, [agent.id]);
 
   // The server says whether the takeover is ours (same caller identity).
@@ -278,7 +283,7 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
           }}
         >
           <input value={text} aria-label={t("br.type")} placeholder={t("br.typePh")} onChange={(e) => setText(e.target.value)} autoComplete="off" />
-          <button className="btn ghost" type="submit" disabled={!text} title={t("br.typeSend")}>
+          <button className="btn ghost" type="submit" disabled={!text} aria-label={t("br.typeSend")} title={t("br.typeSend")}>
             <CornerDownLeft size={13} />
           </button>
         </form>

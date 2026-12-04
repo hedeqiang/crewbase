@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { API, type ApprovalRequest } from "../api";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 import { refreshApprovals, toast, useStore, canApprove } from "../store";
 import { ElicitAnswer } from "./Elicit";
 
@@ -16,6 +17,7 @@ export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRe
   const mayApprove = canApprove(me, req.category);
 
   const decide = async (outcome: "allowed-once" | "rejected", opts: { message?: string; remember?: boolean; confirmed?: boolean } = {}) => {
+    if (busy) return;
     setBusy(true);
     try {
       await API.decide(req.callId, { outcome, ...opts });
@@ -43,6 +45,7 @@ export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRe
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           onKeyDown={(e) => {
+            if (isComposing(e)) return;
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void decide("rejected", { message: reason.trim() || undefined });
             if (e.key === "Escape") setMode("idle");
           }}

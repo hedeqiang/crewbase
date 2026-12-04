@@ -2,6 +2,8 @@ import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { API, setToken } from "../api";
 import { t } from "../i18n";
+import { copyText } from "../clipboard";
+import { toast } from "../store";
 import { Logo } from "./Logo";
 
 export function TokenScreen({ onAuthed }: { onAuthed: () => void }) {
@@ -69,9 +71,13 @@ function CopyCmd({ text }: { text: string }) {
       aria-label={t("msg.copy")}
       title={t("msg.copy")}
       onClick={() =>
-        void navigator.clipboard?.writeText(text).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 1500);
+        void copyText(text).then((ok) => {
+          if (ok) {
+            setDone(true);
+            setTimeout(() => setDone(false), 1500);
+          } else {
+            toast(t("msg.copyFailed"));
+          }
         })
       }
     >

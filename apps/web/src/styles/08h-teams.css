@@ -16,7 +16,7 @@
 .tstack .pdot:first-child { margin-left: 0; }
 .pdot { display: inline-grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; flex: none; line-height: 1; }
 .pdot.more { width: 22px; height: 22px; background: var(--active); color: var(--text2); font-size: var(--fs-11); }
-.pdot.owner { background: #f2b33d; color: #fff; }
+.pdot.owner { background: #f2b33d; color: #1a1000; }
 .tbody { border-top: 1px solid var(--border); padding: 12px 14px 14px; animation: tin .18s ease-out; }
 .ttabs { margin-bottom: 10px; }
 .ttabs .cnt { margin-left: 4px; font-size: var(--fs-11); color: var(--muted); }

@@ -5,6 +5,8 @@ import { Copy, FileText, KeyRound, MessagesSquare, Plug, Plus } from "lucide-rea
 import { ProviderMark } from "../ProviderMark";
 import { API, type VaultItem } from "../../api";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
+import { copyText } from "../../clipboard";
 import { ago, providerName } from "../../format";
 import { toast } from "../../store";
 import { Head } from "../Settings";
@@ -155,6 +157,7 @@ function SecretRow({ it, onChange }: { it: VaultItem; onChange: () => void }) {
             placeholder={t("vlt.newValue")}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
+              if (isComposing(e)) return;
               if (e.key === "Enter") void save();
               if (e.key === "Escape") setReplacing(false);
             }}
@@ -173,7 +176,7 @@ function SecretRow({ it, onChange }: { it: VaultItem; onChange: () => void }) {
             type="button"
             title={t("vlt.copyRef", { ref: it.ref })}
             aria-label={t("vlt.copyRef", { ref: it.ref })}
-            onClick={() => void navigator.clipboard.writeText(it.ref).then(() => toast(t("vlt.copied", { ref: it.ref })))}
+            onClick={() => void copyText(it.ref).then((ok) => toast(ok ? t("vlt.copied", { ref: it.ref }) : t("msg.copyFailed")))}
           >
             <Copy size={13} />
           </button>
@@ -225,7 +228,7 @@ function AddSecret({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
           value={value}
           placeholder={t("vlt.valuePh")}
           onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && void save()}
+          onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && void save()}
         />
         <button className="btn sm pri" type="button" disabled={!ok || busy} onClick={() => void save()}>
           {t("vlt.save")}

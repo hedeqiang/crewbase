@@ -5,6 +5,7 @@ import { t } from "./i18n";
 import { applyTheme, connectEvents, disconnectEvents, docsEmbeddable, getState, isDocsLink, openDocs, resync, sessionAgent, setState, useStore } from "./store";
 import { leaveTo, setOverlayCloser, startRouter } from "./router";
 import { actionOf } from "./shortcuts";
+import { isComposing } from "./ime";
 import { runShortcut } from "./actions";
 import { ConvHeader, useNeedsYou } from "./components/Header";
 import { SessionList } from "./components/SessionList";
@@ -151,7 +152,7 @@ function Shell() {
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
+      if (e.defaultPrevented || isComposing(e)) return;
       const el = e.target as HTMLElement | null;
       const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
       // while a shortcut is being recorded in settings, keys belong to it
@@ -266,6 +267,12 @@ function ConnectModel() {
  *  nothing is open on top. With e (an Esc), dialogs that handle Esc
  *  themselves have their say first. */
 function closeTopOverlay(e?: KeyboardEvent): boolean {
+  // lightbox viewer sits above modals: close it first
+  const viewer = document.querySelector<HTMLElement>(".mviewer");
+  if (viewer) {
+    if (!e) viewer.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    return true;
+  }
   // a dialog: what clicking its backdrop does (the topmost one)
   const scrims = Array.from(document.querySelectorAll<HTMLElement>(".scrim, .ovscrim.show")).filter((x) => !x.classList.contains("list-scrim") && !x.classList.contains("panel-scrim"));
   const top = scrims[scrims.length - 1];
@@ -285,9 +292,8 @@ function closeTopOverlay(e?: KeyboardEvent): boolean {
   if (s.palette) return setState({ palette: false }), true;
   if (s.newChannel) return setState({ newChannel: false }), true;
   if (s.hostConfirm) return setState({ hostConfirm: null }), true;
-  // the list and the panel as overlays on a narrow window
+  // the list and the panel as overlays on a narrow window (aligned with 06-responsive.css)
   if (window.matchMedia("(max-width: 820px)").matches && s.listOpen) return setState({ listOpen: false }), true;
-  // (the panel as a sheet on a phone is a step of its own: router.ts)
-  if (window.matchMedia("(max-width: 1100px)").matches && !window.matchMedia("(max-width: 820px)").matches && s.panelOpen && s.view === "chat") return setState({ panelOpen: false }), true;
+  if (window.matchMedia("(max-width: 960px)").matches && s.panelOpen && s.view === "chat") return setState({ panelOpen: false }), true;
   return false;
 }

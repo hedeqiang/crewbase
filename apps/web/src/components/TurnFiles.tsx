@@ -1,13 +1,14 @@
 import { Skeleton } from "./Skeleton";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { BookUp, ChevronDown, ChevronRight, FileDiff as FileDiffIcon, Undo2 } from "lucide-react";
 import { API, type FileDiff, type TurnChanges, type TurnSummary } from "../api";
 import { t } from "../i18n";
 import { toast } from "../store";
 import { confirmDialog } from "./Confirm";
 import { Popover, useMenu } from "./Popover";
-import { UnifiedDiff } from "./Files";
 import { PublishBtn, publishFile, usePublished } from "./Publish";
+
+const UnifiedDiff = lazy(() => import("./Files").then((m) => ({ default: m.UnifiedDiff })));
 
 /* 撤销这一轮的改动: in the actions of a turn's last reply, the files the
  * turn changed in the agent's workspace (features/console/snapshots.go),
@@ -198,7 +199,9 @@ function TurnFile({ agent, turn, f, from }: { agent: string; turn: string; f: Tu
         ) : d.hunks.length === 0 ? (
           <div className="fxmsg small muted">{f.status === "deleted" ? t("fx.emptyDeleted") : t("fx.emptyFile")}</div>
         ) : (
-          <UnifiedDiff hunks={d.hunks} path={f.path} />
+          <Suspense fallback={<div className="fxmsg"><Skeleton kind="code" /></div>}>
+            <UnifiedDiff hunks={d.hunks} path={f.path} />
+          </Suspense>
         ))}
     </div>
   );

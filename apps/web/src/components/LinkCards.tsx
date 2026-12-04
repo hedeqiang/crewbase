@@ -53,10 +53,15 @@ export function cardLinks(text: string): string[] {
 }
 
 // per page load: one request per link, however often messages re-render
+const CACHE_MAX = 200;
 const cache = new Map<string, Promise<LinkCard | null>>();
 function unfurl(url: string): Promise<LinkCard | null> {
   let p = cache.get(url);
   if (!p) {
+    if (cache.size >= CACHE_MAX) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
     p = API.unfurl(url).catch(() => null);
     cache.set(url, p);
   }
@@ -194,6 +199,8 @@ function EmbedCard({ c }: { c: LinkCard }) {
   const [playing, setPlaying] = useState(false);
   const [noThumb, setNoThumb] = useState(!c.image);
   const e = c.embed!;
+  const safeEmbed = /^https:\/\//i.test(e.src);
+  if (!safeEmbed) return <PageCard c={c} />;
   const title = c.title || t("link.video");
   return (
     <div className="lcard lvideo">
@@ -202,6 +209,7 @@ function EmbedCard({ c }: { c: LinkCard }) {
           <iframe
             src={playSrc(e)}
             title={title}
+            sandbox="allow-scripts allow-same-origin allow-presentation"
             allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
             allowFullScreen
             referrerPolicy="strict-origin-when-cross-origin"

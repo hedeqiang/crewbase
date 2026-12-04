@@ -1,4 +1,5 @@
 import { keyLabel } from "../shortcuts";
+import { isComposing } from "../ime";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bot, Hash, ListChecks, Monitor, PanelRight, Search, Shield, Square, SunMoon, MessageSquare } from "lucide-react";
 import { API, type SearchHit } from "../api";
@@ -152,7 +153,7 @@ function PaletteInner() {
   return (
     <>
       <div className="scrim" onClick={close} />
-      <div className="palette" role="dialog" aria-label={t("keys.palette")}>
+      <div className="palette" role="dialog" aria-modal="true" aria-label={t("keys.palette")}>
         <label className="pin">
           <Search size={16} />
           <input
@@ -162,6 +163,7 @@ function PaletteInner() {
             autoComplete="off"
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
+              if (isComposing(e)) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setSel((s) => Math.min(items.length - 1, s + 1));
@@ -178,7 +180,7 @@ function PaletteInner() {
             }}
           />
         </label>
-        <div className="plist" ref={listRef}>
+        <div className="plist" role="listbox" ref={listRef}>
           {items.length === 0 && <p className="small" style={{ padding: "10px 12px", margin: 0 }}>{t("pal.empty")}</p>}
           {items.map((x, i) => {
             const head = x.group !== lastGroup ? <div className="pg">{x.group}</div> : null;
@@ -186,7 +188,7 @@ function PaletteInner() {
             return (
               <div key={i}>
                 {head}
-                <button className="pi" type="button" aria-selected={i === sel} onMouseMove={() => setSel(i)} onClick={() => runAt(i)}>
+                <button className="pi" type="button" role="option" aria-selected={i === sel} onMouseMove={() => setSel(i)} onClick={() => runAt(i)}>
                   {x.icon}
                   {x.mark ? (
                     <span className="g msg">

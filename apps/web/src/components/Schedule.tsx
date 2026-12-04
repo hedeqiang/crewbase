@@ -3,14 +3,17 @@
 // agent only) and the follow-ups it set for itself (followup_set).
 
 import { Skeleton } from "./Skeleton";
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { AlarmClock, ChevronRight, MessageSquare, Pencil, Play, Trash, X } from "lucide-react";
 import { API, type AgentView, type Followup, type Routine } from "../api";
 import { t } from "../i18n";
 import { ago, modeLabel, until } from "../format";
 import { openDesk, openSession, toast, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
-import { RoutineForm, RoutineRuns, scheduleLabel } from "./settings/Automation";
+import { scheduleLabel } from "./scheduleUtil";
+
+const RoutineForm = lazy(() => import("./settings/Automation").then((m) => ({ default: m.RoutineForm })));
+const RoutineRuns = lazy(() => import("./settings/Automation").then((m) => ({ default: m.RoutineRuns })));
 
 export interface ScheduleData {
   routines: Routine[] | null;
@@ -119,17 +122,19 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
         </div>
       )}
       {edit && (
-        <RoutineForm
-          key={edit.id ?? "new"}
-          init={edit}
-          onCancel={() => setEdit(null)}
-          onSaved={(r, created) => {
-            setEdit(null);
-            if (created && r.secret) setSecret({ name: r.name, secret: r.secret });
-            toast(created ? t("auto.created", { name: r.name }) : t("panel.saved"));
-            reload();
-          }}
-        />
+        <Suspense fallback={<Skeleton />}>
+          <RoutineForm
+            key={edit.id ?? "new"}
+            init={edit}
+            onCancel={() => setEdit(null)}
+            onSaved={(r, created) => {
+              setEdit(null);
+              if (created && r.secret) setSecret({ name: r.name, secret: r.secret });
+              toast(created ? t("auto.created", { name: r.name }) : t("panel.saved"));
+              reload();
+            }}
+          />
+        </Suspense>
       )}
       {routines === null ? (
         <Skeleton />
@@ -194,7 +199,11 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
                   </>
                 )}
               </div>
-              {open === r.id && <RoutineRuns r={r} />}
+              {open === r.id && (
+                <Suspense fallback={<Skeleton />}>
+                  <RoutineRuns r={r} />
+                </Suspense>
+              )}
             </div>
           ))}
         </div>

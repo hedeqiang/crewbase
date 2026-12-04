@@ -2,6 +2,7 @@ import { Archive, ArrowUpToLine, Repeat, Bot, Check, Folder, FolderInput, Folder
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { API, type AgentView, type SessionMeta } from "../api";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 import { chatTitle, isChat, newChat, openNewAgent, openNewChannel, openSession, refreshSessions, resync, setState, toast, useFolders, useStore } from "../store";
 import { requestAutoDraft } from "./conversation/autoDraft";
 import { teamOf } from "../api";
@@ -36,19 +37,15 @@ export function openRowMenu(e: MouseEvent, target: Target) {
 /** The ⋯ button shown on hover at the end of a list row. */
 export function RowMenuButton({ target }: { target: Target }) {
   return (
-    <span
-      role="button"
-      tabIndex={0}
+    <button
+      type="button"
       className="rowmore"
       aria-label={t("rm.more")}
       title={t("rm.more")}
       onClick={(e) => openRowMenu(e, target)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") openRowMenu(e as unknown as MouseEvent, target);
-      }}
     >
       <MoreHorizontal size={15} />
-    </span>
+    </button>
   );
 }
 
@@ -76,17 +73,19 @@ export function RowMenuHost() {
       setOpen(null);
     };
     const esc = (e: KeyboardEvent) => {
+      if (isComposing(e)) return;
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         setOpen(null);
       }
     };
     window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", esc);
+    window.addEventListener("keydown", esc, true);
     window.addEventListener("blur", close);
     return () => {
       window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", esc);
+      window.removeEventListener("keydown", esc, true);
       window.removeEventListener("blur", close);
     };
   }, [open]);
@@ -108,8 +107,8 @@ export function RowMenuHost() {
   const menu = () => {
     if (!open) return null;
     const tg = open.target;
-    const left = Math.min(open.x, window.innerWidth - 220);
-    const top = Math.min(open.y, window.innerHeight - 200);
+    const left = Math.max(8, Math.min(open.x, window.innerWidth - 220));
+    const top = Math.max(8, Math.min(open.y, window.innerHeight - 280));
     return (
       <div ref={ref} className="pop menu rowmenu" style={{ left, top, width: 210 }} role="menu">
         {tg.kind === "folder" ? (
@@ -201,6 +200,7 @@ function AddToFolder({ folder, onClose }: { folder: string; onClose: () => void 
       return n;
     });
   const save = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       for (const id of pick) {
@@ -258,6 +258,7 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
   const tg = d.target;
   const current = tg.kind === "agent" ? tg.agent.folder ?? "" : tg.kind === "channel" ? tg.meta.folder ?? "" : tg.name;
   const [val, setVal] = useState(d.kind === "move" ? current : d.kind === "create" ? "" : nameOf(tg));
+  const [newFolder, setNewFolder] = useState("");
   const [busy, setBusy] = useState(false);
   // 移到: a folder from the list (or a new one), never typed blind
   const NEW = "\u0000new";
@@ -273,6 +274,7 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
   }, [dest]);
 
   const submit = async () => {
+    if (busy) return;
     setBusy(true);
     await act(async () => {
       const v = val.trim();
@@ -290,7 +292,7 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
         return t("rm.renamed", { name: v });
       }
       if (d.kind === "move") {
-        const v = dest === NEW ? val.trim() : dest;
+        const v = dest === NEW ? newFolder.trim() : dest;
         if (dest === NEW && !v) throw new Error(t("rm.needName"));
         if (tg.kind === "agent") await API.patchAgent(tg.agent.id, { folder: v });
         else if (tg.kind === "channel") await API.updateChannel(tg.meta.id, { folder: v });
@@ -401,10 +403,11 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
               <input
                 ref={input}
                 className="fi"
-                value={val === current ? "" : val}
+                value={newFolder}
                 placeholder={t("rm.newFolderPh")}
-                onChange={(e) => setVal(e.target.value)}
+                onChange={(e) => setNewFolder(e.target.value)}
                 onKeyDown={(e) => {
+                  if (isComposing(e)) return;
                   if (e.key === "Enter") void submit();
                 }}
               />
@@ -420,6 +423,7 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
               placeholder={d.kind === "create" ? t("rm.newFolderPh") : ""}
               onChange={(e) => setVal(e.target.value)}
               onKeyDown={(e) => {
+                if (isComposing(e)) return;
                 if (e.key === "Enter") void submit();
                 if (e.key === "Escape") {
                   e.preventDefault();

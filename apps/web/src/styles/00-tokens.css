@@ -34,8 +34,8 @@
   /* Radii: controls, buttons and small cards 8; cards and panels 12; windows,
      settings boxes and large cards 14 (docs/03 §2); big tiles and the composer 16;
      anything pill- or capsule-shaped uses --r-pill. 1px and 50% (circles) stay literal. */
-  --r-4: 4px; --r-6: 6px; --r-8: 8px; --r-12: 12px; --r-14: 14px; --r-16: 16px; --r-pill: 999px;
-  --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-16: 16px; --fs-18: 18px; --fs-20: 20px; --fs-24: 24px; --fs-28: 28px;
+  --r-4: 4px; --r-6: 6px; --r-8: 8px; --r-10: 10px; --r-12: 12px; --r-14: 14px; --r-16: 16px; --r-pill: 999px;
+  --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-15: 15px; --fs-16: 16px; --fs-18: 18px; --fs-20: 20px; --fs-24: 24px; --fs-28: 28px;
   --z-raised: 1;       /* lifted over its siblings: sticky group headers, line numbers, small badges */
   --z-sticky: 2;       /* pane-level float（吸顶、提示、绝对定位的小按钮） */
   --z-mask: 3;         /* drop mask over the composer */
@@ -44,12 +44,15 @@
   --z-popup: 20;       /* @ and / menus above the composer */
   --z-panel-scrim: 25; /* scrim behind the side panel / list on narrow windows */
   --z-panel: 30;       /* side panel / list as an overlay on narrow windows */
+  --z-banner: 35;      /* offline banner, selection actions: below modals */
   --z-scrim: 45;       /* scrim behind the palette and modals */
   --z-overlay-scrim: 49; /* scrim behind settings overlays */
-  --z-modal: 50;       /* modals, ⌘K palette */
-  --z-popover: 60;     /* menus that pop out next to a row or a selection (row menus, selection actions); also offline banner, full-screen diagram */
-  --z-menu: 70;        /* global menus (header, composer, pickers): above row/selection popovers */
+  --z-modal: 50;       /* modals, ⌘K palette, full-screen diagram */
+  --z-popover: 60;     /* menus that pop out next to a row (row menus) */
+  --z-menu: 70;        /* global menus (header, composer, pickers): above row popovers */
   --z-submenu: 71;     /* a menu's flyout */
+  --z-confirm-scrim: 74; /* scrim behind ConfirmHost: above modals & menus */
+  --z-confirm: 75;     /* ConfirmHost dialog: above modals & menus */
   --z-top: 80;         /* toasts, media viewer */
 }
 @media (prefers-color-scheme: dark) {
@@ -93,7 +96,7 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body, #root { height: 100%; }
+html, body, #root { height: 100%; height: 100dvh; }
 html, body { background: var(--chrome); color: var(--text); }
 body { margin: 0; font-family: var(--font); font-size: var(--fs-14); line-height: 1.55; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; overflow: hidden; }
 button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 0; }

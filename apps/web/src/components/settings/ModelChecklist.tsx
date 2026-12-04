@@ -3,6 +3,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { ModelInfo, ModelKind } from "../../api";
 import { classifyModelId, modelKind, modelMeta, priceLong } from "../../format";
 import { t } from "../../i18n";
+import { isComposing } from "../../ime";
 
 const KINDS: ModelKind[] = ["chat", "image", "video"];
 const idRe = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$/;
@@ -156,7 +157,7 @@ export function ModelChecklist({
             aria-label={t("mc.addPh")}
             onChange={(e) => setTyped(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
+              if (!isComposing(e) && e.key === "Enter") {
                 e.preventDefault();
                 addTyped();
               }

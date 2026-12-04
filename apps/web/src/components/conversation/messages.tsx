@@ -5,6 +5,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { useCopy } from "../../clipboard";
 import { Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw } from "lucide-react";
 import { MAC } from "../../shortcuts";
+import { isComposing } from "../../ime";
 import { type AgentView } from "../../api";
 import { UsedCmds } from "../SlashMenu";
 import { t } from "../../i18n";
@@ -166,10 +167,11 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
             aria-label={t("msg.edit")}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
+              if (isComposing(e)) return;
               if (e.key === "Escape") {
                 e.preventDefault();
                 setEditing(false);
-              } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+              } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
                 void submit();
               }
@@ -299,13 +301,21 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
         {it.citations.length > 0 && (
           <div className="cites">
             <span className="small">{t("chat.sources")}</span>
-            {it.citations.map((c, i) => (
-              <a key={c.url} className="cite" href={c.url} target="_blank" rel="noreferrer noopener" title={c.url}>
-                <span className="n">{i + 1}</span>
-                <span className="site">{siteOf(c.url)}</span>
-                <span className="ct">{c.title}</span>
-              </a>
-            ))}
+            {it.citations.map((c, i) =>
+              /^https?:\/\//i.test(c.url) ? (
+                <a key={c.url} className="cite" href={c.url} target="_blank" rel="noreferrer noopener" title={c.url}>
+                  <span className="n">{i + 1}</span>
+                  <span className="site">{siteOf(c.url)}</span>
+                  <span className="ct">{c.title}</span>
+                </a>
+              ) : (
+                <span key={c.url + i} className="cite" title={c.url}>
+                  <span className="n">{i + 1}</span>
+                  <span className="site">{siteOf(c.url)}</span>
+                  <span className="ct">{c.title}</span>
+                </span>
+              ),
+            )}
           </div>
         )}
         {/* the answer, once the turn is over (never narration or a stream) */}

@@ -1,7 +1,7 @@
 import { catLabel } from "../settings/labels";
 import { Check, CircleX, AlarmClock } from "lucide-react";
 import { type AgentView, type ApprovalRequest } from "../../api";
-import { scheduleLabel } from "../settings/Automation";
+import { scheduleLabel } from "../scheduleUtil";
 import { t, type Key } from "../../i18n";
 import { argsPreview, type FeedItem } from "../../projection";
 import { useStore } from "../../store";

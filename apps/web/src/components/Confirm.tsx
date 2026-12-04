@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 
 /** A confirmation asked with the app's own dialog (theme, language, Esc),
  *  instead of the browser's window.confirm. Resolves true on OK. */
@@ -46,24 +47,41 @@ export function confirmDialog(o: ConfirmOptions | string): Promise<boolean> {
   return new Promise((done) => show!({ ...opts, done }));
 }
 
-/** Mounted once (App), renders the open confirmation. */
+/** Mounted once (App), renders queued confirmations one at a time. */
 export function ConfirmHost() {
-  const [p, setP] = useState<Pending | null>(null);
+  const [queue, setQueue] = useState<Pending[]>([]);
+  const p = queue[0] ?? null;
   const okRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const prevFocus = useRef<HTMLElement | null>(null);
+  const queueRef = useRef<Pending[]>(queue);
+  queueRef.current = queue;
   useEffect(() => {
-    show = (x) => setP(x);
+    show = (x) =>
+      setQueue((q) => {
+        if (q.length === 0 && document.activeElement instanceof HTMLElement) {
+          prevFocus.current = document.activeElement;
+        }
+        return [...q, x];
+      });
     return () => {
       show = null;
+      for (const item of queueRef.current) item.done(false);
     };
   }, []);
   useEffect(() => {
-    // a destructive answer is never one stray Enter away
-    if (p) (p.danger ? cancelRef : okRef).current?.focus();
+    if (p) {
+      // a destructive answer is never one stray Enter away
+      (p.danger ? cancelRef : okRef).current?.focus();
+    } else if (prevFocus.current) {
+      const el = prevFocus.current;
+      prevFocus.current = null;
+      if (el.isConnected) el.focus();
+    }
   }, [p]);
   if (!p) return null;
   const answer = (v: boolean) => {
-    setP(null);
+    setQueue((q) => q.slice(1));
     p.done(v);
   };
   // "删除 X？工作区会保留。" → title "删除 X？", body the rest. zh asks
@@ -72,15 +90,17 @@ export function ConfirmHost() {
   const [title, body] = splitQuestion(p.text);
   return (
     <>
-      <div className="scrim" onClick={() => answer(false)} />
+      <div className="scrim cfmscrim" onClick={() => answer(false)} />
       <div
         className="modal sm cfm"
         role="alertdialog"
         aria-modal="true"
         aria-label={title}
         onKeyDown={(e) => {
+          if (isComposing(e)) return;
           if (e.key === "Escape") {
             e.preventDefault();
+            e.stopPropagation();
             answer(false);
           }
         }}

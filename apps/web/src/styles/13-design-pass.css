@@ -156,7 +156,7 @@ input.fi { resize: none; }
 .tg::after { transition: transform var(--dur-normal) var(--ease-spring); }
 .seg button { transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease, box-shadow var(--dur-hover) ease; }
 .tg:active::after { width: 19px; }
-.tg[aria-checked="true"]:active::after { transform: translateX(11px); }
+.tg[aria-checked="true"]:active::after, .tg.on:active::after { transform: translateX(11px); }
 /* 定时 with nothing yet: a solid card with examples to tap (Schedule) */
 .schedhint { flex-direction: column; gap: 10px; border-style: solid; border-color: var(--border); }
 .schedhint .g { display: flex; gap: 8px; align-items: flex-start; }
@@ -170,8 +170,8 @@ input.fi { resize: none; }
 /* 新建频道: a member can be made the lead (hover shows how) */
 .pill.lead { cursor: pointer; }
 .pill.lead .pl2 { display: none; }
-.mopt:hover .pill.lead .pl1, .pill.lead:focus-visible .pl1 { display: none; }
-.mopt:hover .pill.lead .pl2, .pill.lead:focus-visible .pl2 { display: inline; color: var(--accent-text); }
+.mopt:hover .pill.lead .pl1, .moptrow:hover .pill.lead .pl1, .pill.lead:focus-visible .pl1 { display: none; }
+.mopt:hover .pill.lead .pl2, .moptrow:hover .pill.lead .pl2, .pill.lead:focus-visible .pl2 { display: inline; color: var(--accent-text); }
 @media (hover: none) { .pill.lead .pl1 { display: none; } .pill.lead .pl2 { display: inline; color: var(--accent-text); } }
 .cxplain { margin: 2px 0 0; font-size: var(--fs-14); line-height: 1.6; color: var(--text2); }
 .cxmore { align-self: flex-start; font-size: var(--fs-13); }

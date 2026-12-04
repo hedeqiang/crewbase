@@ -13,7 +13,7 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { API, desktop, type UIContribution, type UIField, type UIPanel } from "../api";
 import { t } from "../i18n";
 import { openSession, toast, useStore } from "../store";
@@ -39,7 +39,7 @@ export function SlotIcon({ name, size = 15 }: { name?: string; size?: number }) 
 
 export function useSlot(slot: UIContribution["slot"]): UIContribution[] {
   const ui = useStore((s) => s.ui);
-  return ui.filter((c) => c.slot === slot);
+  return useMemo(() => ui.filter((c) => c.slot === slot), [ui, slot]);
 }
 
 /** Resolves {{a.b}} against data. Results are text only. */

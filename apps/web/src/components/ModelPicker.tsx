@@ -260,6 +260,7 @@ function Flyout({ anchor, width, onBack, children }: { anchor: HTMLElement | nul
       style={{ width: pos?.w ?? width, left: pos?.left ?? -9999, top: pos?.top ?? -9999, maxHeight: pos?.maxH, visibility: pos ? "visible" : "hidden" }}
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft") {
+          if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
           e.preventDefault();
           onBack();
         }

@@ -17,6 +17,7 @@ export const enAutomation: Partial<Record<Key, string>> = {
   "board.status": "Status",
   "board.owner": "Owner",
   "board.remove": "Remove task",
+  "board.removeConfirm": "Remove task “{title}”?",
   "board.blockedWhy": "What is it blocked on?",
   "board.st.todo": "To do",
   "board.st.ready": "ready",

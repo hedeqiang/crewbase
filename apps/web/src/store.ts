@@ -26,6 +26,7 @@ import {
   type UIContribution,
   type PreviewInfo,
   getToken,
+  unauthorized,
   type Quote,
 } from "./api";
 import { tunnelEvents, viaRelay } from "./tunnel";
@@ -60,6 +61,31 @@ export type SettingsSection =
   | "teams"
   | "im"
   | "team";
+
+const SETTINGS_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
+  "general",
+  "profile",
+  "vault",
+  "notify",
+  "keys",
+  "models",
+  "market",
+  "docs",
+  "artifacts",
+  "computer",
+  "webhooks",
+  "proxy",
+  "git",
+  "approvals",
+  "hosts",
+  "teams",
+  "im",
+  "team",
+]);
+
+export function isSettingsSection(v: string | undefined): v is SettingsSection {
+  return !!v && SETTINGS_SECTIONS.has(v);
+}
 
 export interface StreamBuf {
   text: string;
@@ -337,7 +363,10 @@ let state: State = {
   teams: [],
   team: loadTeam(),
   ui: [],
-  settings: ((typeof location !== "undefined" && /^#\/settings\/([\w-]+)/.exec(location.hash)?.[1]) || "general") as SettingsSection,
+  settings: ((): SettingsSection => {
+    const m = typeof location !== "undefined" ? /^#\/settings\/([\w-]+)/.exec(location.hash)?.[1] : undefined;
+    return isSettingsSection(m) ? m : "general";
+  })(),
   desk: ((typeof location !== "undefined" && /^#\/desk\/(library|auto|memory)\b/.exec(location.hash)?.[1]) || "library") as DeskPage,
   listOpen: !narrow() || !LS.get("current"),
   panelOpen: !midWidth() && LS.get("panel") !== "0",
@@ -401,13 +430,7 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
 }
 
 export function useStore<T>(sel: (s: State) => T): T {
-  return useSyncExternalStore(
-    (f) => {
-      subs.add(f);
-      return () => subs.delete(f);
-    },
-    () => sel(state),
-  );
+  return useSyncExternalStore(subscribe, () => sel(state));
 }
 
 // ---------------------------------------------------------------- UI actions
@@ -457,6 +480,7 @@ export async function setLang(l: Lang) {
 }
 
 export function openSession(id: string) {
+  touchEventLRU(id);
   setState((s) => {
     let hist = s.hist;
     let histPos = s.histPos;
@@ -693,18 +717,25 @@ export async function refreshAgents() {
   setState({ agents, agentsLoaded: true });
 }
 
+let sessionsGen = 0;
+
 export async function refreshSessions() {
+  const gen = ++sessionsGen;
   const r = await API.sessions();
+  if (gen !== sessionsGen) return;
   const sessions: Record<string, SessionMeta> = {};
   for (const m of r.sessions) sessions[m.id] = m;
-  setState((s) => ({
-    sessions,
-    sessionsLoaded: true,
-    // forget history entries for sessions that no longer exist
-    hist: s.hist.filter((t) => sessions[t]),
-    histPos: Math.min(s.histPos, s.hist.filter((t) => sessions[t]).length - 1),
-    current: s.current && sessions[s.current] ? s.current : null,
-  }));
+  setState((s) => {
+    const hist = s.hist.filter((t) => sessions[t]);
+    return {
+      sessions,
+      sessionsLoaded: true,
+      // forget history entries for sessions that no longer exist
+      hist,
+      histPos: Math.min(s.histPos, hist.length - 1),
+      current: s.current && sessions[s.current] ? s.current : null,
+    };
+  });
 }
 
 export async function refreshSummaries() {
@@ -742,14 +773,21 @@ export function openNewChannel(folder = "") {
   setState({ newChannel: true, palette: false, createIn: folder });
 }
 
-let readTimer: number | undefined;
+const readTimers = new Map<string, number>();
 /** The person has seen session up to seq: the list's badge goes at once,
  *  the daemon hears it a moment later (any device then shows it read). */
 export function markRead(session: string, seq: number) {
   const sm = state.summaries[session];
   if (sm && (sm.unread || (sm.read ?? 0) < seq)) setState((s) => ({ summaries: { ...s.summaries, [session]: { ...sm, unread: 0, read: Math.max(sm.read ?? 0, seq) } } }));
-  window.clearTimeout(readTimer);
-  readTimer = window.setTimeout(() => void API.markRead(session, seq).catch(() => {}), 500);
+  const prev = readTimers.get(session);
+  if (prev !== undefined) window.clearTimeout(prev);
+  readTimers.set(
+    session,
+    window.setTimeout(() => {
+      readTimers.delete(session);
+      void API.markRead(session, seq).catch(() => {});
+    }, 500),
+  );
 }
 
 let sumTimer: number | undefined;
@@ -780,12 +818,31 @@ export const openConnect = () => setState({ connecting: true });
 // 额度 is read lazily by the daemon (a gateway asks its vendors, which takes
 // seconds): the list fetched at start may come before it. Fetch again
 // shortly after, then every few minutes while the window is shown.
-let modelsTicking = false;
+let modelsInitTimer: number | undefined;
+let modelsInterval: number | undefined;
 function tickModels() {
-  if (modelsTicking) return;
-  modelsTicking = true;
-  window.setTimeout(() => void refreshModels(), 8_000);
-  window.setInterval(() => document.visibilityState === "visible" && void refreshModels(), 180_000);
+  if (modelsInterval !== undefined || !getToken()) return;
+  modelsInitTimer = window.setTimeout(() => {
+    modelsInitTimer = undefined;
+    if (getToken()) void refreshModels();
+  }, 8_000);
+  modelsInterval = window.setInterval(() => {
+    if (!getToken()) {
+      stopModelsTick();
+      return;
+    }
+    if (document.visibilityState === "visible") void refreshModels();
+  }, 180_000);
+}
+function stopModelsTick() {
+  if (modelsInitTimer !== undefined) {
+    window.clearTimeout(modelsInitTimer);
+    modelsInitTimer = undefined;
+  }
+  if (modelsInterval !== undefined) {
+    window.clearInterval(modelsInterval);
+    modelsInterval = undefined;
+  }
 }
 
 export async function refreshModels() {
@@ -806,11 +863,58 @@ export async function refreshModels() {
   }
 }
 
+const MAX_INACTIVE_EVENTS = 15;
+const eventLRU: string[] = [];
+
+function touchEventLRU(id: string) {
+  const idx = eventLRU.indexOf(id);
+  if (idx >= 0) eventLRU.splice(idx, 1);
+  eventLRU.push(id);
+}
+
+function dropEventLRU(id: string) {
+  const idx = eventLRU.indexOf(id);
+  if (idx >= 0) eventLRU.splice(idx, 1);
+}
+
+function pruneEvents(events: Record<string, SessionEvent[]>, keepA: string | null, keepB: string | null): Record<string, SessionEvent[]> {
+  let inactive = 0;
+  for (const k of Object.keys(events)) {
+    if (k !== keepA && k !== keepB) inactive++;
+  }
+  if (inactive <= MAX_INACTIVE_EVENTS) return events;
+  const next = { ...events };
+  for (let i = 0; i < eventLRU.length && inactive > MAX_INACTIVE_EVENTS; ) {
+    const k = eventLRU[i];
+    if (k === keepA || k === keepB || !(k in next)) {
+      if (!(k in next)) eventLRU.splice(i, 1);
+      else i++;
+      continue;
+    }
+    delete next[k];
+    eventLRU.splice(i, 1);
+    inactive--;
+  }
+  if (inactive > MAX_INACTIVE_EVENTS) {
+    for (const k of Object.keys(next)) {
+      if (inactive <= MAX_INACTIVE_EVENTS) break;
+      if (k === keepA || k === keepB) continue;
+      delete next[k];
+      inactive--;
+    }
+  }
+  return next;
+}
+
 const inflight = new Map<string, Promise<void>>();
+const needsReload = new Set<string>();
 
 export function loadSession(id: string): Promise<void> {
   const p = inflight.get(id);
-  if (p) return p.then(() => loadSessionNow(id));
+  if (p) {
+    needsReload.add(id);
+    return p;
+  }
   return loadSessionNow(id);
 }
 
@@ -820,16 +924,49 @@ function loadSessionNow(id: string): Promise<void> {
     const since = have.length ? have[have.length - 1].seq : 0;
     try {
       const r = await API.events(id, since);
+      touchEventLRU(id);
       setState((s) => {
         const cur = s.events[id] ?? [];
         const last = cur.length ? cur[cur.length - 1].seq : 0;
         const add = r.events.filter((e) => e.seq > last);
         queueMicrotask(() => noteLiveModels(add));
         const { [id]: _, ...loadErr } = s.loadErr;
+        // Clear any stale streams superseded by terminal events we just loaded
+        const endedAgents = new Set<string>();
+        let clearAll = false;
+        for (const ev of add) {
+          if (ev.type === "message/assistant" || ev.type === "turn/end" || ev.type === "tool/call") {
+            if (ev.agent) endedAgents.add(ev.agent);
+            else clearAll = true;
+          }
+        }
+        let nextStreams = s.streams;
+        if (clearAll || endedAgents.size > 0) {
+          const prefix = id + "|";
+          for (const k of Array.from(pendingStreams.keys())) {
+            if (k.startsWith(prefix) && (clearAll || endedAgents.has(k.slice(prefix.length)))) pendingStreams.delete(k);
+          }
+          if (pendingStreams.size === 0 && streamRaf) {
+            cancelAnimationFrame(streamRaf);
+            streamRaf = 0;
+          }
+          let streamChanged = false;
+          const copy = { ...s.streams };
+          for (const k of Object.keys(copy)) {
+            if (k.startsWith(prefix) && (clearAll || endedAgents.has(k.slice(prefix.length)))) {
+              delete copy[k];
+              streamChanged = true;
+            }
+          }
+          if (streamChanged) nextStreams = copy;
+        }
+        const rawEvents = add.length || !s.events[id] ? { ...s.events, [id]: [...cur, ...add] } : s.events;
+        const events = pruneEvents(rawEvents, s.current, s.subView);
         return {
-          events: add.length || !s.events[id] ? { ...s.events, [id]: [...cur, ...add] } : s.events,
+          events,
           sessions: { ...s.sessions, [id]: r.meta },
           loadErr,
+          ...(nextStreams !== s.streams ? { streams: nextStreams } : {}),
         };
       });
     } catch (e: any) {
@@ -838,7 +975,10 @@ function loadSessionNow(id: string): Promise<void> {
   })();
   inflight.set(id, run);
   return run.finally(() => {
-    if (inflight.get(id) === run) inflight.delete(id);
+    if (inflight.get(id) === run) {
+      inflight.delete(id);
+      if (needsReload.delete(id)) void loadSessionNow(id);
+    }
   });
 }
 
@@ -955,20 +1095,68 @@ async function resyncNow() {
   ]);
   // first run on a phone: the list is empty, the welcome steps matter
   if (narrow() && state.listOpen && Object.keys(state.agents).length === 0) setState({ listOpen: false });
-  for (const id of Object.keys(state.events)) void loadSession(id);
-  if (state.current && !state.events[state.current]) void loadSession(state.current);
+  // Drop stale live streams for agents that are no longer running after reconnect
+  setState((s) => {
+    let changed = false;
+    const streams = { ...s.streams };
+    for (const k of Object.keys(streams)) {
+      const agId = k.slice(k.indexOf("|") + 1);
+      const ag = s.agents[agId];
+      if (!ag || ag.status !== "running") {
+        delete streams[k];
+        pendingStreams.delete(k);
+        changed = true;
+      }
+    }
+    return changed ? { streams } : {};
+  });
+  if (state.current) void loadSession(state.current);
+  if (state.subView && state.subView !== state.current) void loadSession(state.subView);
 }
 
 function streamKey(session: string, agent: string) {
   return `${session}|${agent}`;
 }
 
+const pendingStreams = new Map<string, StreamBuf>();
+let streamRaf = 0;
+
+function flushStreams() {
+  if (streamRaf) {
+    cancelAnimationFrame(streamRaf);
+    streamRaf = 0;
+  }
+  if (pendingStreams.size === 0) return;
+  const batch = Array.from(pendingStreams.entries());
+  pendingStreams.clear();
+  setState((s) => {
+    const streams = { ...s.streams };
+    for (const [k, delta] of batch) {
+      const prev = streams[k] ?? { text: "", thinking: "" };
+      streams[k] = {
+        text: delta.text ? prev.text + delta.text : prev.text,
+        thinking: delta.thinking ? prev.thinking + delta.thinking : prev.thinking,
+      };
+    }
+    return { streams };
+  });
+}
+
 function clearStream(session: string, agent?: string) {
+  const exact = streamKey(session, agent ?? "");
+  const prefix = session + "|";
+  for (const k of Array.from(pendingStreams.keys())) {
+    if (k === exact || (!agent && k.startsWith(prefix))) pendingStreams.delete(k);
+  }
+  if (pendingStreams.size === 0 && streamRaf) {
+    cancelAnimationFrame(streamRaf);
+    streamRaf = 0;
+  }
   setState((s) => {
     const streams = { ...s.streams };
     let changed = false;
     for (const k of Object.keys(streams)) {
-      if (k === streamKey(session, agent ?? "") || (!agent && k.startsWith(session + "|"))) {
+      if (k === exact || (!agent && k.startsWith(prefix))) {
         delete streams[k];
         changed = true;
       }
@@ -1030,6 +1218,7 @@ function applySessionEvent(ev: SessionEvent) {
   if (ev.type === "preview/opened" && ev.data?.url && ev.session === state.current) openPreview(ev.session, { ...ev.data, agent: ev.data.agent || ev.agent });
   const cur = state.events[ev.session];
   if (!cur) return; // not loaded; will be fetched when opened
+  touchEventLRU(ev.session);
   const last = cur.length ? cur[cur.length - 1].seq : 0;
   if (ev.seq === last + 1) setState((s) => ({ events: { ...s.events, [ev.session]: [...(s.events[ev.session] ?? []), ev] } }));
   else if (ev.seq > last + 1) void loadSession(ev.session); // gap: refetch
@@ -1058,11 +1247,25 @@ function applyStream(e: StreamChunk) {
   const c = e.chunk;
   if (c.type !== "text" && c.type !== "thinking") return;
   const k = streamKey(e.session, e.agent);
-  setState((s) => {
-    const prev = s.streams[k] ?? { text: "", thinking: "" };
-    const next = c.type === "text" ? { ...prev, text: prev.text + (c.text ?? "") } : { ...prev, thinking: prev.thinking + (c.text ?? "") };
-    return { streams: { ...s.streams, [k]: next } };
-  });
+  const piece = c.text ?? "";
+  if (!piece) return;
+  const cur = pendingStreams.get(k);
+  if (cur) {
+    if (c.type === "text") cur.text += piece;
+    else cur.thinking += piece;
+  } else {
+    pendingStreams.set(k, c.type === "text" ? { text: piece, thinking: "" } : { text: "", thinking: piece });
+  }
+  if (!streamRaf) {
+    if (typeof requestAnimationFrame === "function") {
+      streamRaf = requestAnimationFrame(() => {
+        streamRaf = 0;
+        flushStreams();
+      });
+    } else {
+      flushStreams();
+    }
+  }
 }
 
 // ---------------------------------------------------------------- SSE
@@ -1088,7 +1291,11 @@ export function connectEvents() {
   let src: EventSource | null = null;
   if (viaRelay()) {
     // EventSource cannot go through the tunnel: read the stream ourselves
-    const stop = tunnelEvents("/api/events", tok, dispatch, () => {
+    const stop = tunnelEvents("/api/events", tok, dispatch, (status) => {
+      if (status === 401) {
+        unauthorized();
+        return;
+      }
       setState({ connected: false });
       retry = Math.min(retry + 1, 6);
       retryTimer = window.setTimeout(() => getToken() && connectEvents(), 500 * 2 ** retry);
@@ -1128,9 +1335,74 @@ export function connectEvents() {
   on("agent.deleted", (d: { id: string }) => {
     setState((s) => {
       const { [d.id]: gone, ...agents } = s.agents;
-      const hist = gone ? s.hist.filter((t) => t !== gone.session) : s.hist;
-      const current = gone && s.current === gone.session ? hist[hist.length - 1] ?? null : s.current;
-      return { agents, hist, histPos: Math.min(s.histPos, hist.length - 1), current };
+      const sid = gone?.session;
+      const hist = sid ? s.hist.filter((t) => t !== sid) : s.hist;
+      const current = sid && s.current === sid ? hist[hist.length - 1] ?? null : s.current;
+      const subView = sid && s.subView === sid ? null : s.subView;
+      const { [d.id]: _br, ...browser } = s.browser;
+      const { [d.id]: _do, ...doing } = s.doing;
+      const { [d.id]: _lm, ...liveModel } = s.liveModel;
+
+      const omit = <T,>(m: Record<string, T>, k: string): Record<string, T> => {
+        if (!(k in m)) return m;
+        const { [k]: _, ...rest } = m;
+        return rest;
+      };
+      let events = s.events;
+      let sessions = s.sessions;
+      let summaries = s.summaries;
+      let drafts = s.drafts;
+      let replyTo = s.replyTo;
+      let loadErr = s.loadErr;
+      let attach = s.attach;
+      if (sid) {
+        dropEventLRU(sid);
+        const rt = readTimers.get(sid);
+        if (rt !== undefined) {
+          window.clearTimeout(rt);
+          readTimers.delete(sid);
+        }
+        const pendingAtt = s.attach[sid];
+        if (pendingAtt) {
+          for (const f of pendingAtt) if (f.preview) URL.revokeObjectURL(f.preview);
+        }
+        events = omit(s.events, sid);
+        sessions = omit(s.sessions, sid);
+        summaries = omit(s.summaries, sid);
+        drafts = omit(s.drafts, sid);
+        replyTo = omit(s.replyTo, sid);
+        loadErr = omit(s.loadErr, sid);
+        attach = omit(s.attach, sid);
+      }
+      const streams = { ...s.streams };
+      let streamChanged = false;
+      for (const k of Array.from(pendingStreams.keys())) {
+        if ((sid && k.startsWith(sid + "|")) || k.endsWith("|" + d.id)) pendingStreams.delete(k);
+      }
+      for (const k of Object.keys(streams)) {
+        if ((sid && k.startsWith(sid + "|")) || k.endsWith("|" + d.id)) {
+          delete streams[k];
+          streamChanged = true;
+        }
+      }
+      return {
+        agents,
+        hist,
+        histPos: Math.min(s.histPos, hist.length - 1),
+        current,
+        subView,
+        browser,
+        doing,
+        liveModel,
+        events,
+        sessions,
+        summaries,
+        drafts,
+        replyTo,
+        loadErr,
+        attach,
+        ...(streamChanged ? { streams } : {}),
+      };
     });
   });
   on("agent.stream", (d: StreamChunk) => applyStream(d));
@@ -1171,4 +1443,12 @@ export function disconnectEvents() {
   es?.close();
   es = null;
   window.clearTimeout(retryTimer);
+  stopModelsTick();
+  if (streamRaf) {
+    cancelAnimationFrame(streamRaf);
+    streamRaf = 0;
+  }
+  pendingStreams.clear();
+  for (const tm of readTimers.values()) window.clearTimeout(tm);
+  readTimers.clear();
 }

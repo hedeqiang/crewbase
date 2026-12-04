@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Boxes, Folder, Hash, Users, X } from "lucide-react";
 import { API, teamOf } from "../api";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 import { openSession, refreshAgents, refreshChannels, refreshSessions, setState, toast, useFolders, useStore, getState } from "../store";
 import { Avatar } from "./Avatar";
 import { RoundtablePicker, createSeats, defaultSeats, makersOf, type Seat } from "./Roundtable";
@@ -40,19 +41,21 @@ function Dialog() {
   useEffect(() => {
     nameRef.current?.focus();
     const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         e.preventDefault(); // handled: the app's Esc leaves it alone
         close();
       }
     };
-    window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
+    window.addEventListener("keydown", key, false);
+    return () => window.removeEventListener("keydown", key, false);
   }, []);
 
   const toggle = (id: string) => setMembers((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
 
   const create = async () => {
+    if (busy) return;
     const n = name.trim().replace(/^#/, "").trim();
     if (!n) {
       setErr(t("nc.needName"));
@@ -114,7 +117,6 @@ function Dialog() {
               type="button"
               role="radio"
               aria-checked={kind === "members"}
-              aria-pressed={kind === "members"}
               onClick={() => {
                 setKind("members");
                 setErr(null);
@@ -128,7 +130,6 @@ function Dialog() {
               type="button"
               role="radio"
               aria-checked={kind === "roundtable"}
-              aria-pressed={kind === "roundtable"}
               onClick={() => {
                 setKind("roundtable");
                 setErr(null);
@@ -142,7 +143,7 @@ function Dialog() {
           <label className="fl" htmlFor="ncName">
             {t("nc.name")} <i>*</i>
           </label>
-          <label className="fi sm iwrap">
+          <div className="fi sm iwrap">
             <Hash size={14} className="muted" />
             <input
               id="ncName"
@@ -154,7 +155,7 @@ function Dialog() {
                 setErr(null);
               }}
             />
-          </label>
+          </div>
           {kind === "roundtable" ? (
             <>
               <div className="fl rtfl">
@@ -180,40 +181,31 @@ function Dialog() {
             {list.map((a) => {
               const i = members.indexOf(a.id);
               return (
-                <button key={a.id} type="button" role="option" aria-selected={i >= 0} className="mopt" onClick={() => toggle(a.id)}>
-                  {/* a checkbox (several can be picked) showing the pick order */}
-                  <span className={"mbox" + (i >= 0 ? " on" : "")} aria-hidden>
-                    {i >= 0 ? i + 1 : ""}
-                  </span>
-                  <Avatar agent={a} size={26} />
-                  <span className="g">
-                    <b>{a.name}</b>
-                    <span>{a.role || a.id}</span>
-                  </span>
-                  {i === 0 && <span className="pill blue">{t("ch.owner")}</span>}
+                <div key={a.id} role="option" aria-selected={i >= 0} className="moptrow">
+                  <button type="button" className="mopt" onClick={() => toggle(a.id)}>
+                    {/* a checkbox (several can be picked) showing the pick order */}
+                    <span className={"mbox" + (i >= 0 ? " on" : "")} aria-hidden>
+                      {i >= 0 ? i + 1 : ""}
+                    </span>
+                    <Avatar agent={a} size={26} />
+                    <span className="g">
+                      <b>{a.name}</b>
+                      <span>{a.role || a.id}</span>
+                    </span>
+                    {i === 0 && <span className="pill blue">{t("ch.owner")}</span>}
+                  </button>
                   {i > 0 && (
-                    <span
+                    <button
+                      type="button"
                       className="pill lead"
-                      role="button"
-                      tabIndex={0}
                       title={t("nc.makeOwner")}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMembers((m) => [a.id, ...m.filter((x) => x !== a.id)]);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setMembers((m) => [a.id, ...m.filter((x) => x !== a.id)]);
-                        }
-                      }}
+                      onClick={() => setMembers((m) => [a.id, ...m.filter((x) => x !== a.id)])}
                     >
                       <span className="pl1">{t("nc.member")}</span>
                       <span className="pl2">{t("nc.makeOwner")}</span>
-                    </span>
+                    </button>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>
@@ -222,7 +214,7 @@ function Dialog() {
           <label className="fl" htmlFor="ncFolder">
             {t("na.folder")}
           </label>
-          <label className="fi sm iwrap">
+          <div className="fi sm iwrap">
             <Folder size={14} className="muted" />
             <input id="ncFolder" list="ncFolders" value={folder} placeholder={t("na.folderPh")} onChange={(e) => setFolder(e.target.value)} />
             <datalist id="ncFolders">
@@ -230,13 +222,13 @@ function Dialog() {
                 <option key={x} value={x} />
               ))}
             </datalist>
-          </label>
+          </div>
           <div className="fl">{t("nc.handover")}</div>
           <div className="seg nchand" role="radiogroup" aria-label={t("nc.handover")}>
-            <button type="button" aria-pressed={!confirm} onClick={() => setConfirm(false)}>
+            <button type="button" role="radio" aria-checked={!confirm} onClick={() => setConfirm(false)}>
               {t("nc.handoverAuto")}
             </button>
-            <button type="button" aria-pressed={confirm} onClick={() => setConfirm(true)}>
+            <button type="button" role="radio" aria-checked={confirm} onClick={() => setConfirm(true)}>
               {t("nc.handoverConfirm")}
             </button>
           </div>

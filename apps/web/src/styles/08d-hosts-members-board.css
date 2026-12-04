@@ -67,6 +67,7 @@
 .bdep.ok { color: var(--ok-text); }
 .bmeta { color: var(--muted); }
 .bacts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.bblock { margin-top: 6px; }
 .bacts .ssel select { min-width: 0; }
 .tiernote.viewnote { margin: 0; text-align: center; }
 .mcplogin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: var(--r-8); background: var(--amber-soft); margin-top: 6px; }

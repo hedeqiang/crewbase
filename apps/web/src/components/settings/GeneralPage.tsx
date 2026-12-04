@@ -161,7 +161,7 @@ export function General() {
           <LinkCardsRow />
           <Row title={t("set.language")} desc={t("set.languageDesc")}>
             <span className="ssel">
-              <select value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
+              <select value={lang} aria-label={t("set.language")} onChange={(e) => setLang(e.target.value as Lang)}>
                 <option value="zh">简体中文</option>
                 <option value="en">English</option>
               </select>
@@ -334,7 +334,7 @@ function DesktopUpdates({ st, setAuto }: { st: DesktopUpdateState; setAuto: (on:
         </span>
       );
       action = (
-        <button className="btn" type="button" onClick={downloadUpdate}>
+        <button className="btn" type="button" onClick={st.errorDuring === "check" ? checkForUpdates : downloadUpdate}>
           {t("common.retry")}
         </button>
       );

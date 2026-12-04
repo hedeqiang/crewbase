@@ -1,32 +1,70 @@
-// Syntax highlighting for the 文件 panel (code view and diffs). Only the
-// common languages are bundled; anything else shows as plain text.
-import hljs from "highlight.js/lib/core";
-import bash from "highlight.js/lib/languages/bash";
-import css from "highlight.js/lib/languages/css";
-import diff from "highlight.js/lib/languages/diff";
-import go from "highlight.js/lib/languages/go";
-import ini from "highlight.js/lib/languages/ini";
-import java from "highlight.js/lib/languages/java";
-import javascript from "highlight.js/lib/languages/javascript";
-import json from "highlight.js/lib/languages/json";
-import kotlin from "highlight.js/lib/languages/kotlin";
-import markdown from "highlight.js/lib/languages/markdown";
-import php from "highlight.js/lib/languages/php";
-import python from "highlight.js/lib/languages/python";
-import ruby from "highlight.js/lib/languages/ruby";
-import rust from "highlight.js/lib/languages/rust";
-import sql from "highlight.js/lib/languages/sql";
-import swift from "highlight.js/lib/languages/swift";
-import typescript from "highlight.js/lib/languages/typescript";
-import xml from "highlight.js/lib/languages/xml";
-import yaml from "highlight.js/lib/languages/yaml";
-import c from "highlight.js/lib/languages/c";
-import cpp from "highlight.js/lib/languages/cpp";
-import csharp from "highlight.js/lib/languages/csharp";
-import dockerfile from "highlight.js/lib/languages/dockerfile";
+// Syntax highlighting for the 文件 panel (code view and diffs). Core and
+// language grammars are loaded dynamically on demand so highlight.js does not
+// bloat the initial boot bundle; until a grammar finishes loading, lines fall
+// back to escaped plain text.
+import type { HLJSApi, LanguageFn } from "highlight.js";
 
-for (const [n, l] of Object.entries({ bash, css, diff, go, ini, java, javascript, json, kotlin, markdown, php, python, ruby, rust, sql, swift, typescript, xml, yaml, c, cpp, csharp, dockerfile })) {
-  hljs.registerLanguage(n, l);
+let hljsCore: HLJSApi | null = null;
+let coreLoading: Promise<HLJSApi> | null = null;
+const loadedLangs = new Set<string>();
+const pendingLangs = new Map<string, Promise<boolean>>();
+
+const LANG_LOADERS: Record<string, () => Promise<{ default: LanguageFn }>> = {
+  bash: () => import("highlight.js/lib/languages/bash"),
+  css: () => import("highlight.js/lib/languages/css"),
+  diff: () => import("highlight.js/lib/languages/diff"),
+  go: () => import("highlight.js/lib/languages/go"),
+  ini: () => import("highlight.js/lib/languages/ini"),
+  java: () => import("highlight.js/lib/languages/java"),
+  javascript: () => import("highlight.js/lib/languages/javascript"),
+  json: () => import("highlight.js/lib/languages/json"),
+  kotlin: () => import("highlight.js/lib/languages/kotlin"),
+  markdown: () => import("highlight.js/lib/languages/markdown"),
+  php: () => import("highlight.js/lib/languages/php"),
+  python: () => import("highlight.js/lib/languages/python"),
+  ruby: () => import("highlight.js/lib/languages/ruby"),
+  rust: () => import("highlight.js/lib/languages/rust"),
+  sql: () => import("highlight.js/lib/languages/sql"),
+  swift: () => import("highlight.js/lib/languages/swift"),
+  typescript: () => import("highlight.js/lib/languages/typescript"),
+  xml: () => import("highlight.js/lib/languages/xml"),
+  yaml: () => import("highlight.js/lib/languages/yaml"),
+  c: () => import("highlight.js/lib/languages/c"),
+  cpp: () => import("highlight.js/lib/languages/cpp"),
+  csharp: () => import("highlight.js/lib/languages/csharp"),
+  dockerfile: () => import("highlight.js/lib/languages/dockerfile"),
+};
+
+function loadCore(): Promise<HLJSApi> {
+  if (hljsCore) return Promise.resolve(hljsCore);
+  coreLoading ??= import("highlight.js/lib/core").then((m) => {
+    hljsCore = m.default;
+    return hljsCore;
+  });
+  return coreLoading;
+}
+
+export function isLangLoaded(lang: string): boolean {
+  return !lang || !(lang in LANG_LOADERS) || loadedLangs.has(lang);
+}
+
+export function ensureHighlight(lang: string): Promise<boolean> {
+  if (!lang || !(lang in LANG_LOADERS)) return Promise.resolve(false);
+  if (loadedLangs.has(lang)) return Promise.resolve(true);
+  const existing = pendingLangs.get(lang);
+  if (existing) return existing;
+  const p = Promise.all([loadCore(), LANG_LOADERS[lang]()])
+    .then(([core, mod]) => {
+      if (!core.getLanguage(lang)) core.registerLanguage(lang, mod.default);
+      loadedLangs.add(lang);
+      return true;
+    })
+    .catch(() => false)
+    .finally(() => {
+      pendingLangs.delete(lang);
+    });
+  pendingLangs.set(lang, p);
+  return p;
 }
 
 const BY_EXT: Record<string, string> = {
@@ -53,12 +91,13 @@ export function langOf(path: string): string {
 const escapeHTML = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Highlights code as HTML, one string per line (spans never cross lines,
- *  so lines can be laid out and numbered one by one). */
+ *  so lines can be laid out and numbered one by one). Falls back synchronously
+ *  to escaped plain text while the grammar chunk is still loading. */
 export function highlightLines(code: string, lang: string): string[] {
-  if (!lang || !hljs.getLanguage(lang) || code.length > 400_000) return code.split("\n").map(escapeHTML);
+  if (!lang || !hljsCore || !loadedLangs.has(lang) || code.length > 400_000) return code.split("\n").map(escapeHTML);
   let html: string;
   try {
-    html = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
+    html = hljsCore.highlight(code, { language: lang, ignoreIllegals: true }).value;
   } catch {
     return code.split("\n").map(escapeHTML);
   }

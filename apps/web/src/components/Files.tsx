@@ -13,7 +13,7 @@ import { PdfView } from "./PdfView";
 import { shortPath } from "./Conversation";
 import { confirmDialog } from "./Confirm";
 import { previewPath } from "./Preview";
-import { highlightLines, langOf } from "../lib/highlight";
+import { ensureHighlight, highlightLines, isLangLoaded, langOf } from "../lib/highlight";
 import { FileBadge, kindName } from "../lib/fileicons";
 import { changedRanges, markRanges } from "../lib/worddiff";
 import { PublishBtn, refreshPublished, usePublished } from "./Publish";
@@ -64,6 +64,26 @@ export function FilesTab({ agent }: { agent: AgentView }) {
   const [view, setView] = useState<View>(() => (sel ? "files" : read(VIEW_KEY, "files") === "changes" ? "changes" : "files"));
   const [tick, setTick] = useState(0);
   const [changes, setChanges] = useState<ChangesView | null>(null);
+  const dirtyRef = useRef(false);
+  const setDirty = useMemo(() => (d: boolean) => { dirtyRef.current = d; }, []);
+  const confirmDiscard = async () => !dirtyRef.current || (await confirmDialog(t("files.discard")));
+  const pickFile = async (p: string | null) => {
+    if (p === sel) return;
+    if (!(await confirmDiscard())) return;
+    dirtyRef.current = false;
+    setSel(p);
+  };
+  const switchView = async (v: View) => {
+    if (v === view) return;
+    if (v === "changes" && !(await confirmDiscard())) return;
+    if (v === "changes") dirtyRef.current = false;
+    setView(v);
+  };
+  const refresh = async () => {
+    if (!(await confirmDiscard())) return;
+    dirtyRef.current = false;
+    setTick((x) => x + 1);
+  };
   // the conversation's events: changes are looked at again as the agent works
   const evs = useStore((s) => (s.events[agent.session] ?? []).length);
 
@@ -88,10 +108,10 @@ export function FilesTab({ agent }: { agent: AgentView }) {
     <div className="fx">
       <div className="fxbar">
         <div className="seg fxseg" role="tablist">
-          <button type="button" role="tab" aria-selected={view === "files"} aria-pressed={view === "files"} onClick={() => setView("files")}>
+          <button type="button" role="tab" aria-selected={view === "files"} onClick={() => void switchView("files")}>
             {t("fx.files")}
           </button>
-          <button type="button" role="tab" aria-selected={view === "changes"} aria-pressed={view === "changes"} onClick={() => setView("changes")}>
+          <button type="button" role="tab" aria-selected={view === "changes"} onClick={() => void switchView("changes")}>
             {t("fx.changes")}
             {n > 0 && <span className="fxn">{n}</span>}
           </button>
@@ -105,17 +125,17 @@ export function FilesTab({ agent }: { agent: AgentView }) {
           )}
           {shortPath(agent.workspace)}
         </span>
-        <button className="ix" type="button" aria-label={t("files.refresh")} title={t("files.refresh")} onClick={() => setTick((x) => x + 1)}>
+        <button className="ix" type="button" aria-label={t("files.refresh")} title={t("files.refresh")} onClick={() => void refresh()}>
           <RefreshCw size={13} />
         </button>
       </div>
       {view === "files" ? (
         <div className="fxfiles">
           <div className="fxtree">
-            <Dir key={agent.id + tick} agentId={agent.id} path="" depth={0} sel={sel} onPick={setSel} changed={changes} />
+            <Dir key={agent.id + tick} agentId={agent.id} path="" depth={0} sel={sel} onPick={(p) => void pickFile(p)} changed={changes} />
           </div>
           {sel ? (
-            <Preview key={agent.id + sel + tick} agentId={agent.id} path={sel} onClose={() => setSel(null)} change={changes?.files.find((f) => f.path === sel)} onDiff={() => setView("changes")} />
+            <Preview key={agent.id + sel + tick} agentId={agent.id} path={sel} onClose={() => void pickFile(null)} change={changes?.files.find((f) => f.path === sel)} onDiff={() => void switchView("changes")} onDirty={setDirty} />
           ) : (
             <div className="fxempty small muted">{t("fx.pick")}</div>
           )}
@@ -134,9 +154,13 @@ function Dir({ agentId, path, depth, sel, onPick, changed }: { agentId: string; 
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   useEffect(() => {
+    let live = true;
     API.files(agentId, path)
-      .then((r) => setEntries((r.entries ?? []).slice().sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))))
-      .catch((e) => setErr(e?.message ?? String(e)));
+      .then((r) => live && setEntries((r.entries ?? []).slice().sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))))
+      .catch((e) => live && setErr(e?.message ?? String(e)));
+    return () => {
+      live = false;
+    };
   }, [agentId, path]);
   const status = useMemo(() => {
     const m = new Map<string, string>();
@@ -223,7 +247,7 @@ function RunPreviewBtn({ agentId, path }: { agentId: string; path: string }) {
 
 // ---------------------------------------------------------------- one file
 
-function Preview({ agentId, path, onClose, change, onDiff }: { agentId: string; path: string; onClose: () => void; change?: FileChange; onDiff: () => void }) {
+function Preview({ agentId, path, onClose, change, onDiff, onDirty }: { agentId: string; path: string; onClose: () => void; change?: FileChange; onDiff: () => void; onDirty?: (dirty: boolean) => void }) {
   const [f, setF] = useState<FileContent | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [edit, setEdit] = useState<string | null>(null);
@@ -236,12 +260,20 @@ function Preview({ agentId, path, onClose, change, onDiff }: { agentId: string; 
   useEffect(() => {
     setMarks(null);
     if (!change || change.binary || change.large || change.status === "deleted") return;
-    API.fileDiff(agentId, path).then((d) => setMarks(lineMarks(d.hunks)), () => {});
+    let live = true;
+    API.fileDiff(agentId, path).then((d) => live && setMarks(lineMarks(d.hunks)), () => {});
+    return () => {
+      live = false;
+    };
   }, [agentId, path, change?.added, change?.removed]);
   useEffect(() => {
+    let live = true;
     API.file(agentId, path)
-      .then(setF)
-      .catch((e) => setErr(e?.status === 404 ? t("files.missing") : e?.message ?? String(e)));
+      .then((res) => live && setF(res))
+      .catch((e) => live && setErr(e?.status === 404 ? t("files.missing") : e?.message ?? String(e)));
+    return () => {
+      live = false;
+    };
   }, [agentId, path]);
 
   const image = IMAGE_RE.test(path) && !/\.svg$/i.test(path);
@@ -251,8 +283,12 @@ function Preview({ agentId, path, onClose, change, onDiff }: { agentId: string; 
   const text = !!f && !f.binary && !f.tooLarge && !doc && !image && !video;
   const md = /\.md$/i.test(path);
   const dirty = edit !== null && edit !== (f?.content ?? "");
+  useEffect(() => {
+    onDirty?.(dirty);
+    return () => onDirty?.(false);
+  }, [dirty, onDirty]);
   const save = async () => {
-    if (edit === null) return;
+    if (saving || !dirty || edit === null) return;
     setSaving(true);
     try {
       await API.saveFile(agentId, path, edit);
@@ -390,9 +426,30 @@ function Preview({ agentId, path, onClose, change, onDiff }: { agentId: string; 
   );
 }
 
+function useHighlightLang(lang: string): boolean {
+  const [ready, setReady] = useState(() => isLangLoaded(lang));
+  useEffect(() => {
+    if (isLangLoaded(lang)) {
+      setReady(true);
+      return;
+    }
+    let live = true;
+    setReady(false);
+    void ensureHighlight(lang).then((ok) => {
+      if (live && ok) setReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [lang]);
+  return ready;
+}
+
 /** A file's text, highlighted, with line numbers. */
 export function Code({ text, path, wrap = true, marks }: { text: string; path: string; wrap?: boolean; marks?: Map<number, string> | null }) {
-  const lines = useMemo(() => highlightLines(text.replace(/\n$/, ""), langOf(path)), [text, path]);
+  const lang = langOf(path);
+  const hlReady = useHighlightLang(lang);
+  const lines = useMemo(() => highlightLines(text.replace(/\n$/, ""), lang), [text, lang, hlReady]);
   return (
     <div className={"fxbody fxcode hljs" + (wrap ? " wrap" : "")}>
       <table>
@@ -680,8 +737,15 @@ function DiffPane({ agentId, f, n, at, step, layout, setLayout, busy, onRevert, 
   const [rev, setRev] = useState(0);
   useEffect(() => {
     if (f.binary || f.large) return;
-    API.fileDiff(agentId, f.path).then(setD, (e) => setErr(e?.message ?? String(e)));
-  }, [rev]);
+    let live = true;
+    API.fileDiff(agentId, f.path).then(
+      (res) => live && setD(res),
+      (e) => live && setErr(e?.message ?? String(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [agentId, f.path, f.binary, f.large, rev]);
   // the file changed: how it stands against its document may have too
   useEffect(() => refreshPublished(agentId), []);
   const session = useStore((s) => s.current) ?? undefined;
@@ -774,8 +838,9 @@ function DiffPane({ agentId, f, n, at, step, layout, setLayout, busy, onRevert, 
 /** Highlight each side of the hunks as one text so tokens spanning lines
  *  (comments, strings) read right. */
 export function useHighlighted(hunks: Hunk[], path: string) {
+  const lang = langOf(path);
+  const hlReady = useHighlightLang(lang);
   return useMemo(() => {
-    const lang = langOf(path);
     const oldText: string[] = [];
     const newText: string[] = [];
     for (const h of hunks)
@@ -811,7 +876,7 @@ export function useHighlighted(hunks: Hunk[], path: string) {
       }
     }
     return { o, n };
-  }, [hunks, path]);
+  }, [hunks, lang, hlReady]);
 }
 
 function HunkHead({ h, cols }: { h: Hunk; cols: number }) {

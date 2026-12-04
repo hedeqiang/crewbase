@@ -6,6 +6,7 @@ import { useState } from "react";
 import { CircleCheck, GitBranch, GitCommitHorizontal, Upload } from "lucide-react";
 import { API, type AgentView, type GitCommit, type GitRepoView } from "../../api";
 import { t } from "../../i18n";
+import { isComposing } from "../../ime";
 import { toast } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { changedPaths, type Diffs } from "./Changes";
@@ -129,7 +130,7 @@ export function CommitForm({ agent, branch, protectedBranch, staged, worktree, o
     <div className="cdform">
       <textarea value={msg} rows={2} autoFocus={!push} placeholder={t("git.msgPh")} onChange={(e) => setMsg(e.target.value)}
         onKeyDown={(e) => {
-          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") (e.preventDefault(), void go());
+          if (!isComposing(e) && (e.metaKey || e.ctrlKey) && e.key === "Enter") (e.preventDefault(), void go());
         }} />
       <div className="gxcrow">
         {staged > 0 && (

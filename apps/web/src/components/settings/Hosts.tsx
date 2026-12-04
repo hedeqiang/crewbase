@@ -5,6 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { API, type DeviceView, type MemberView, type PairingCode, type RelayStatus } from "../../api";
 import { ago } from "../../format";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
+import { copyText } from "../../clipboard";
 import { setState, toast, useStore } from "../../store";
 import { Head } from "../Settings";
 import { confirmDialog } from "../Confirm";
@@ -241,6 +243,7 @@ export function Hosts() {
                       onChange={(e) => setRename({ id: d.id, name: e.target.value })}
                       onBlur={() => void saveName()}
                       onKeyDown={(e) => {
+                        if (isComposing(e)) return;
                         if (e.key === "Enter") void saveName();
                         if (e.key === "Escape") setRename(null);
                       }}
@@ -290,7 +293,7 @@ export function Hosts() {
                   {t("dev.needStep2")}
                   <div className="pncode">
                     <pre className="mono">{RELAY_PATCH}</pre>
-                    <button className="ix" type="button" aria-label={t("dev.copySnippet")} title={t("dev.copySnippet")} onClick={() => void navigator.clipboard?.writeText(RELAY_PATCH).then(() => toast(t("dev.copied")))}>
+                    <button className="ix" type="button" aria-label={t("dev.copySnippet")} title={t("dev.copySnippet")} onClick={() => void copyText(RELAY_PATCH).then((ok) => toast(ok ? t("dev.copied") : t("msg.copyFailed")))}>
                       <Copy size={13} />
                     </button>
                   </div>
@@ -354,7 +357,7 @@ export function Hosts() {
                   className="btn sm"
                   type="button"
                   onClick={() => {
-                    void navigator.clipboard?.writeText(open.link).then(() => toast(t("dev.copied")));
+                    void copyText(open.link).then((ok) => toast(ok ? t("dev.copied") : t("msg.copyFailed")));
                   }}
                 >
                   <Copy size={13} /> {t("dev.copyLink")}

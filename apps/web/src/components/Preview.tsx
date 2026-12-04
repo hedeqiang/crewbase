@@ -3,6 +3,9 @@ import { AppWindow, Eye, ExternalLink, Monitor, RotateCw, Smartphone, Tablet, Un
 import { API, type AgentView, type PreviewInfo } from "../api";
 import { t } from "../i18n";
 import { getState, openPreview, sessionAgent, setState, toast, useStore, isDocsLink } from "../store";
+import { addrOf, isSafeFrameURL, localLinks } from "../lib/previewUrl";
+
+export { addrOf, isSafeFrameURL, localLinks };
 
 // 预览 (docs/previews.md): pages an agent made, framed from their own origin
 // (a per-root static server on 127.0.0.1 or the dev server's address), never
@@ -12,7 +15,15 @@ const SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-
 export const previewKey = (p: PreviewInfo) => (p.kind === "path" ? `p|${p.agent ?? ""}|${p.path ?? ""}` : `u|${p.url}`);
 
 // per session, for this page's lifetime: what was opened from the app, the
-// one shown, and the ones closed
+// one shown, and the ones closed (bounded FIFO caches)
+const CACHE_MAX = 200;
+function setBounded<K, V>(m: Map<K, V>, k: K, v: V) {
+  if (!m.has(k) && m.size >= CACHE_MAX) {
+    const oldest = m.keys().next().value;
+    if (oldest !== undefined) m.delete(oldest);
+  }
+  m.set(k, v);
+}
 const opened = new Map<string, PreviewInfo[]>();
 const shown = new Map<string, string>();
 const closed = new Map<string, Set<string>>();
@@ -26,16 +37,6 @@ function savedWidth(): Width {
     return v === "tablet" || v === "phone" ? v : "desktop";
   } catch {
     return "desktop";
-  }
-}
-
-/** host:port/path of a URL, for the address line. */
-export function addrOf(u: string): string {
-  try {
-    const x = new URL(u);
-    return x.host + (x.pathname === "/" ? "" : x.pathname) + x.search;
-  } catch {
-    return u;
   }
 }
 
@@ -69,7 +70,13 @@ function merge(server: PreviewInfo[], local: PreviewInfo[]): PreviewInfo[] {
 export function PreviewTab({ session }: { session: string }) {
   const want = useStore((s) => s.previewOpen);
   // the session's preview/opened events: the list follows them
-  const evs = useStore((s) => (s.events[session] ?? []).filter((e) => e.type === "preview/opened").length);
+  const sessionEvents = useStore((s) => s.events[session]);
+  const evs = useMemo(() => {
+    if (!sessionEvents) return 0;
+    let n = 0;
+    for (const e of sessionEvents) if (e.type === "preview/opened") n++;
+    return n;
+  }, [sessionEvents]);
   const [server, setServer] = useState<PreviewInfo[]>([]);
   const [, bump] = useState(0);
 
@@ -77,8 +84,8 @@ export function PreviewTab({ session }: { session: string }) {
     if (want && want.session === session) {
       const k = previewKey(want.item);
       const list = (opened.get(session) ?? []).filter((p) => previewKey(p) !== k);
-      opened.set(session, [...list, { ...want.item, time: want.item.time || new Date().toISOString() }]);
-      shown.set(session, k);
+      setBounded(opened, session, [...list, { ...want.item, time: want.item.time || new Date().toISOString() }]);
+      setBounded(shown, session, k);
       closed.get(session)?.delete(k);
       setState({ previewOpen: null });
       bump((x) => x + 1);
@@ -108,12 +115,12 @@ export function PreviewTab({ session }: { session: string }) {
       </div>
     );
   const pick = (p: PreviewInfo) => {
-    shown.set(session, previewKey(p));
+    setBounded(shown, session, previewKey(p));
     bump((x) => x + 1);
   };
   const close = () => {
     const k = previewKey(cur);
-    if (!closed.has(session)) closed.set(session, new Set());
+    if (!closed.has(session)) setBounded(closed, session, new Set());
     closed.get(session)!.add(k);
     shown.delete(session);
     bump((x) => x + 1);
@@ -121,9 +128,28 @@ export function PreviewTab({ session }: { session: string }) {
   return (
     <div className="prview">
       {items.length > 1 && (
-        <div className="prvlist" role="tablist" aria-label={t("preview.recent")}>
+        <div
+          className="prvlist"
+          role="tablist"
+          aria-label={t("preview.recent")}
+          onKeyDown={(e) => {
+            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+            const visible = items.slice(0, 6);
+            const curIdx = Math.max(0, visible.indexOf(cur));
+            const nextIdx =
+              e.key === "Home"
+                ? 0
+                : e.key === "End"
+                  ? visible.length - 1
+                  : (curIdx + (e.key === "ArrowRight" ? 1 : visible.length - 1)) % visible.length;
+            e.preventDefault();
+            pick(visible[nextIdx]);
+            const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            tabs[nextIdx]?.focus();
+          }}
+        >
           {items.slice(0, 6).map((p) => (
-            <button key={previewKey(p)} type="button" role="tab" className="prvchip" aria-selected={p === cur} title={p.kind === "path" ? p.path : p.url} onClick={() => pick(p)}>
+            <button key={previewKey(p)} type="button" role="tab" className="prvchip" aria-selected={p === cur} tabIndex={p === cur ? 0 : -1} title={p.kind === "path" ? p.path : p.url} onClick={() => pick(p)}>
               {p.title || addrOf(p.url)}
             </button>
           ))}
@@ -160,6 +186,12 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
         }
       }
       if (!live) return;
+      if (!isSafeFrameURL(u)) {
+        setUrl(null);
+        setErr("Blocked unsafe preview URL");
+        setSt("failed");
+        return;
+      }
       setUrl(u);
       const ok = await answers(u);
       if (live) setSt(ok ? "ok" : "down");
@@ -216,6 +248,7 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
   const scale = want && boxW && want > boxW ? boxW / want : 1;
   const addr = addrOf(url ?? item.url);
   const shown = url ?? item.url;
+  const safeShown = isSafeFrameURL(shown);
   return (
     <div className="prvwrap">
       <div className="prvbar">
@@ -228,9 +261,11 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
         <button className="ix" type="button" aria-label={t("preview.reload")} title={t("preview.reload")} onClick={() => setTick((x) => x + 1)}>
           <RotateCw size={13} />
         </button>
-        <a className="ix" href={shown} target="_blank" rel="noopener noreferrer" aria-label={t("preview.openBrowser")} title={t("preview.openBrowser")}>
-          <ExternalLink size={13} />
-        </a>
+        {safeShown && (
+          <a className="ix" href={shown} target="_blank" rel="noopener noreferrer" aria-label={t("preview.openBrowser")} title={t("preview.openBrowser")}>
+            <ExternalLink size={13} />
+          </a>
+        )}
         {/* a tablet/phone width wider than the panel is drawn smaller: say how much */}
         {scale < 1 && (
           <span className="prvscale small muted" title={t("preview.scaled", { w: want ?? 0 })}>
@@ -257,10 +292,10 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
       <div className="prvstage" ref={box}>
         {state === "loading" ? (
           <div className="prvmsg small muted">{t("preview.loading")}</div>
-        ) : state === "down" || state === "failed" ? (
+        ) : state === "down" || state === "failed" || !safeShown ? (
           <div className="prvmsg prverr">
             <Unplug size={20} />
-            <p>{state === "down" ? (item.kind === "url" ? t("preview.down", { addr }) : t("preview.downStatic", { addr })) : t("preview.failed", { error: err })}</p>
+            <p>{state === "down" ? (item.kind === "url" ? t("preview.down", { addr }) : t("preview.downStatic", { addr })) : t("preview.failed", { error: err || "Blocked unsafe preview URL" })}</p>
             <button className="btn sm" type="button" onClick={() => setTick((x) => x + 1)}>
               {t("common.retry")}
             </button>
@@ -317,20 +352,6 @@ export async function previewSnippet(html: string) {
   }
 }
 
-const LOCAL_RE = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?(?:\/[^\s<>()`'"　-〿＀-￯]*)?/g;
-
-/** localhost addresses in an answer (outside code), at most three. */
-export function localLinks(text: string): string[] {
-  const prose = text.replace(/(```|~~~)[\s\S]*?(\1|$)/g, " ").replace(/`[^`\n]*`/g, " ");
-  const out: string[] = [];
-  for (const m of prose.matchAll(LOCAL_RE)) {
-    const u = m[0].replace(/[.,;:!?)\]]+$/, "").replace("//0.0.0.0", "//127.0.0.1");
-    if (!out.includes(u)) out.push(u);
-    if (out.length === 3) break;
-  }
-  return out;
-}
-
 // one address however it is written: 127.0.0.1:5173 and localhost:5173/
 const norm = (u: string) => u.replace("//localhost", "//127.0.0.1").replace("//0.0.0.0", "//127.0.0.1").replace(/\/+$/, "");
 
@@ -339,7 +360,7 @@ const norm = (u: string) => u.replace("//localhost", "//127.0.0.1").replace("//0
 export function LocalPreviewCards({ text, opened }: { text: string; opened?: string[] }) {
   const links = useMemo(() => {
     const seen = new Set((opened ?? []).map(norm));
-    return localLinks(text).filter((u) => !seen.has(norm(u)) && !isDocsLink(u));
+    return localLinks(text).filter((u) => isSafeFrameURL(u) && !seen.has(norm(u)) && !isDocsLink(u));
   }, [text, opened?.join(" ")]);
   if (!links.length) return null;
   return (

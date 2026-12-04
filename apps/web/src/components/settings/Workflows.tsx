@@ -6,6 +6,8 @@
 // the cards while it is going.
 
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { isComposing } from "../../ime";
+import { copyText } from "../../clipboard";
 import {
   ArrowDown,
   ArrowUp,
@@ -427,7 +429,7 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
       {hook && (
         <div className="wfv-hook">
           <code className="mono">POST {hook}</code>
-          <button className="ix" type="button" aria-label={t("dev.copyLink")} title={t("dev.copyLink")} onClick={() => void navigator.clipboard?.writeText(hook).then(() => toast(t("dev.copied")))}>
+          <button className="ix" type="button" aria-label={t("dev.copyLink")} title={t("dev.copyLink")} onClick={() => void copyText(hook).then((ok) => toast(ok ? t("dev.copied") : t("msg.copyFailed")))}>
             <Copy size={13} />
           </button>
         </div>
@@ -533,7 +535,7 @@ function RunButton({ usesInput, busy, onRun }: { usesInput: boolean; busy: boole
           placeholder={t("wf.runInputPh")}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) go();
+            if (!isComposing(e) && e.key === "Enter" && (e.metaKey || e.ctrlKey)) go();
           }}
         />
         <div className="acts sm">
@@ -1174,7 +1176,7 @@ function StepId({ s, onChange }: { s: WfStep; onChange: (id: string) => void }) 
         #{s.id}
       </button>
     );
-  return <input className="fi sm mono fid-in" autoFocus value={s.id} aria-label={t("auto.stepId")} onChange={(e) => onChange(e.target.value.replace(/[^A-Za-z0-9_-]/g, ""))} onBlur={() => setEdit(false)} onKeyDown={(e) => e.key === "Enter" && setEdit(false)} />;
+  return <input className="fi sm mono fid-in" autoFocus value={s.id} aria-label={t("auto.stepId")} onChange={(e) => onChange(e.target.value.replace(/[^A-Za-z0-9_-]/g, ""))} onBlur={() => setEdit(false)} onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && setEdit(false)} />;
 }
 
 // ---------------------------------------------------------------- runs

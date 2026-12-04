@@ -1,9 +1,9 @@
 import { ReplyChip } from "../MsgExtras";
 import { runShortcut } from "../../actions";
-import { keyLabel } from "../../shortcuts";
+import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
+import { isComposing } from "../../ime";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, Folder, Mic, Minimize2, Monitor, Plus, MicOff, Square, Sparkles, Paperclip, Swords } from "lucide-react";
-import { display, enterSends, MAC } from "../../shortcuts";
 import { API, ArenaAPI, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
@@ -205,13 +205,16 @@ export function Composer({
   };
   useEffect(() => {
     void primeVoice();
-    return () => stopRec.current?.();
   }, []);
+  useEffect(() => {
+    return () => {
+      stopRec.current?.();
+      stopRec.current = null;
+      setListening(false);
+    };
+  }, [sessionId]);
 
-  const sendKey = (() => {
-    const d = display(enterSends() ? "enter" : "mod+enter");
-    return MAC ? d.join("") : d.join("+");
-  })();
+  const sendKey = comboLabel(enterSends() ? "enter" : "mod+enter");
   const canSend = arena ? !!draft.trim() && arena.length >= ARENA_MIN : (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")) && !pending.some((f) => f.state === "up");
   const openArena = () => {
     setArena(defaultArena(models, shown, channel, agents));
@@ -552,13 +555,14 @@ export function Composer({
             // a long paste (a log, a document, a file's code) is sent as a
             // text file instead of filling the box
             const text = e.clipboardData.getData("text/plain");
-            if (!channel && text.length >= LONG_PASTE && new Blob([text]).size >= LONG_PASTE) {
+            if (!channel && text.length * 3 >= LONG_PASTE && new Blob([text]).size >= LONG_PASTE) {
               e.preventDefault();
               attach([pastedFile(text)]);
               toast(t("att.longPaste", { size: fmtKB(text) }));
             }
           }}
           onKeyDown={(e) => {
+            if (isComposing(e)) return;
             if (slashOpen) {
               const n = slashItems.length;
               if ((e.key === "ArrowDown" || e.key === "ArrowUp") && n > 0) {
@@ -566,7 +570,7 @@ export function Composer({
                 setSsel((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
                 return;
               }
-              if ((e.key === "Enter" || e.key === "Tab") && n > 0 && !e.nativeEvent.isComposing && !e.shiftKey) {
+              if ((e.key === "Enter" || e.key === "Tab") && n > 0 && !e.shiftKey) {
                 e.preventDefault();
                 pickSlash(slashItems[ssel % n]);
                 return;
@@ -611,12 +615,12 @@ export function Composer({
             // ⌘Enter sends; with 「Enter 发送」 on, plain Enter sends and
             // Shift+Enter starts a new line
             // while the agent works a message queues; ⌥Enter joins the running turn (插话)
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && busy && e.altKey && !e.shiftKey) {
+            if (e.key === "Enter" && busy && e.altKey && !e.shiftKey) {
               e.preventDefault();
               void send(true);
               return;
             }
-            if (e.key === "Enter" && !e.nativeEvent.isComposing && ((e.metaKey || e.ctrlKey) || (enterSends() && !e.shiftKey && !e.altKey))) {
+            if (e.key === "Enter" && ((e.metaKey || e.ctrlKey) || (enterSends() && !e.shiftKey && !e.altKey))) {
               e.preventDefault();
               void send();
             }
@@ -736,7 +740,7 @@ export function Composer({
                   type="submit"
                   disabled={sending}
                   aria-label={t("steer.queueTitle", { key: sendKey })}
-                  title={t("steer.queueTitle", { key: sendKey }) + "\n" + t("steer.sendTitle", { key: display("alt+enter").join("") })}
+                  title={t("steer.queueTitle", { key: sendKey }) + "\n" + t("steer.sendTitle", { key: comboLabel("alt+enter") })}
                 >
                   <ArrowUp size={16} />
                 </button>

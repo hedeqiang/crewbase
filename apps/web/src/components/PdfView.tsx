@@ -38,6 +38,7 @@ export function PdfView({ agent, path }: { agent: string; path: string }) {
       // every page's size first, so the pages hold their place while they render
       const ss: { w: number; h: number }[] = [];
       for (let i = 1; i <= d.numPages; i++) {
+        if (gone) break;
         const v = (await d.getPage(i)).getViewport({ scale: 1 });
         ss.push({ w: v.width, h: v.height });
       }
@@ -146,13 +147,24 @@ function Page({ doc, n, w, h, scale, root }: { doc: PDFDocumentProxy; n: number;
   useEffect(() => {
     const node = el.current;
     if (!node || !root.current) return;
-    const io = new IntersectionObserver((es) => es[0]?.isIntersecting && setNear(true), { root: root.current, rootMargin: "800px 0px" });
+    const io = new IntersectionObserver((es) => setNear(!!es[0]?.isIntersecting), { root: root.current, rootMargin: "800px 0px" });
     io.observe(node);
     return () => io.disconnect();
-  }, []);
+  }, [root]);
   useEffect(() => {
-    if (!near) return;
     const node = el.current;
+    if (!near) {
+      if (node) {
+        const oldCanvas = node.querySelector("canvas");
+        if (oldCanvas) {
+          oldCanvas.width = 0;
+          oldCanvas.height = 0;
+          oldCanvas.remove();
+        }
+        node.querySelector(".textLayer")?.remove();
+      }
+      return;
+    }
     if (!node) return;
     let task: { cancel: () => void } | null = null;
     let text: { cancel: () => void } | null = null;

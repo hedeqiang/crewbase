@@ -2,6 +2,7 @@ import { Check, ChevronRight, Globe, Lock, MoreHorizontal, Pencil, Plus, Trash2,
 import { useEffect, useState } from "react";
 import { API, DEFAULT_TEAM, teamOf, type MemberView, type TeamRole, type TeamView, type TeamVisibility } from "../../api";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
 import { refreshAgents, refreshTeams, switchTeam, toast, useStore } from "../../store";
 import { kfmt, modeLabel } from "../../format";
 import { Avatar } from "../Avatar";
@@ -149,6 +150,7 @@ function TeamCard({
               onBlur={rename}
               onKeyDown={(e) => {
                 e.stopPropagation();
+                if (isComposing(e)) return;
                 if (e.key === "Enter") rename();
                 if (e.key === "Escape") setRenaming(false);
               }}

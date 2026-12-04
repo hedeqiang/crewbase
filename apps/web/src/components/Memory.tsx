@@ -3,6 +3,7 @@ import { Brain, ClipboardList, FileText, Flag, MessageSquare, Pencil, Search, St
 import { API, MemAPI, type AgentView, type LibItem, type MemEntry, type MemList } from "../api";
 import { ago } from "../format";
 import { t, type Key } from "../i18n";
+import { isComposing } from "../ime";
 import { openDesk, openLibrary, openSession, toast, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
@@ -328,6 +329,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
       toast(res.told ? t("memp.flaggedTold", { name: agentName }) : t("memp.flagged"));
     });
   const keys = (e: KeyboardEvent, ok: () => void) => {
+    if (isComposing(e)) return;
     if (e.key === "Escape") (e.preventDefault(), setMode("view"));
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), ok());
   };
