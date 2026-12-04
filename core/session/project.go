@@ -365,7 +365,7 @@ func DeriveMessagesWith(events []Event, agent string, names map[string]string, o
 			images[r.CallID] = true
 		}
 	}
-	stopped := stoppedRequests(events)
+	stopped := stoppedRequests(events, agent)
 	appendUser := func(text string) {
 		if n := len(msgs); n > sealed && msgs[n-1].Role == llm.RoleUser && len(msgs[n-1].Parts) > 0 && msgs[n-1].Parts[0].Type == "text" {
 			msgs[n-1].Parts = append(msgs[n-1].Parts, llm.Part{Type: "text", Text: "\n\n" + text})
@@ -569,15 +569,22 @@ const turnCancelled = "cancelled"
 // turn the user stopped: those recorded for an agent after its last
 // assistant message, when its turn then ended as cancelled. Messages the
 // agent already answered (partial output, tool calls) stay as they are.
-func stoppedRequests(events []Event) map[int64]bool {
+func stoppedRequests(events []Event, agent string) map[int64]bool {
 	pending := map[string][]int64{} // agent -> unanswered user messages
 	out := map[int64]bool{}
 	for _, e := range events {
 		switch e.Type {
 		case TypeUserMessage:
 			var m UserMessage
-			if e.Decode(&m) == nil && m.To != "" {
-				pending[m.To] = append(pending[m.To], e.Seq)
+			if e.Decode(&m) == nil {
+				if m.To != "" {
+					pending[m.To] = append(pending[m.To], e.Seq)
+				}
+				for _, a := range m.Also {
+					if a != "" && a != m.To {
+						pending[a] = append(pending[a], e.Seq)
+					}
+				}
 			}
 		case TypeAssistantMessage:
 			delete(pending, e.Agent)
@@ -585,7 +592,7 @@ func stoppedRequests(events []Event) map[int64]bool {
 			var te struct {
 				Status string `json:"status"`
 			}
-			if e.Decode(&te) == nil && te.Status == turnCancelled {
+			if e.Decode(&te) == nil && te.Status == turnCancelled && (agent == "" || e.Agent == agent) {
 				for _, seq := range pending[e.Agent] {
 					out[seq] = true
 				}

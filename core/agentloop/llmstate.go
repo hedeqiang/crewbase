@@ -14,9 +14,23 @@ import (
 // state (llm.Store): agent id → adapter key → JSON document.
 const llmStateFile = "llm-state.json"
 
-// llmStateMu serialises the side file's read-modify-write across the
-// agents of a session.
-var llmStateMu sync.Mutex
+// sessionLocks is a fixed-size sharded mutex table keyed by session ID so
+// per-session side-file read-modify-writes don't contend globally or leak locks.
+type sessionLocks struct {
+	shards [64]sync.Mutex
+}
+
+func (s *sessionLocks) forSession(id string) *sync.Mutex {
+	var h uint32 = 2166136261
+	for i := 0; i < len(id); i++ {
+		h ^= uint32(id[i])
+		h *= 16777619
+	}
+	return &s.shards[h&63]
+}
+
+// llmStateLocks serialises llm-state.json read-modify-write per session shard.
+var llmStateLocks sessionLocks
 
 // sessionStore is an llm.Store kept in a session's side file, for one
 // agent. Without a session directory (an in-memory store) values live in
@@ -41,8 +55,9 @@ func (s sessionStore) Load(key string) ([]byte, bool) {
 		}
 		return v.([]byte), true
 	}
-	llmStateMu.Lock()
-	defer llmStateMu.Unlock()
+	mu := llmStateLocks.forSession(s.ss.ID())
+	mu.Lock()
+	defer mu.Unlock()
 	all := s.read()
 	v, ok := all[s.agent][key]
 	return v, ok && len(v) > 0
@@ -53,8 +68,9 @@ func (s sessionStore) Save(key string, value []byte) error {
 		memStates.Store(s.memKey(key), append([]byte(nil), value...))
 		return nil
 	}
-	llmStateMu.Lock()
-	defer llmStateMu.Unlock()
+	mu := llmStateLocks.forSession(s.ss.ID())
+	mu.Lock()
+	defer mu.Unlock()
 	all := s.read()
 	if all[s.agent] == nil {
 		all[s.agent] = map[string]json.RawMessage{}

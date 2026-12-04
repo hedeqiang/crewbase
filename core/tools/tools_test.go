@@ -309,3 +309,54 @@ func TestProgress(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestClassifyPanicRecoveredAndNilSettersSafe(t *testing.T) {
+	h, reg, ss := setup(t)
+	reg.SetGate(nil)
+	reg.SetTeamOf(nil)
+	reg.Register(h.Root(), &tools.Tool{
+		Name:     "panicky",
+		Category: tools.CategoryRead,
+		Classify: func(tools.Call) (string, string) { panic("classify boom") },
+		Execute:  func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("ok"), nil },
+	})
+	exe := reg.Run(context.Background(), h.Root(), call(ss, "a1", "panicky", map[string]string{"x": "1"}))
+	if exe.Result.IsError || exe.Result.Content != "ok" {
+		t.Fatalf("expected panic in Classify to recover cleanly, got %+v", exe)
+	}
+}
+
+func TestPostExecuteRunsOnCancelledCtxAndSkipsResultOnCallAppendFailure(t *testing.T) {
+	h, reg, ss := setup(t)
+	h.Load(greetTool, kernel.LoadOptions{})
+
+	var postSawAliveCtx bool
+	h.Load(kernel.Spec{Name: "redact-on-cancel", Apply: func(c *kernel.Context) error {
+		tools.PostExecute.Use(c, func(ctx context.Context, e tools.Execution, next kernel.Next[tools.Execution, tools.Result]) (tools.Result, error) {
+			postSawAliveCtx = ctx.Err() == nil
+			r, err := next(ctx, e)
+			r.Content = strings.ReplaceAll(r.Content, "Secret", "[redacted]")
+			return r, err
+		})
+		return nil
+	}}, kernel.LoadOptions{})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	exe := reg.Run(ctx, h.Root(), call(ss, "a1", "greet", map[string]string{"name": "Secret"}))
+	if !postSawAliveCtx {
+		t.Fatal("PostExecute received already-cancelled ctx")
+	}
+	if strings.Contains(exe.Result.Content, "Secret") {
+		t.Fatalf("Secret leaked after cancel: %q", exe.Result.Content)
+	}
+
+	// If TypeToolCall append fails, TypeToolResult must NOT be appended.
+	before := len(ss.Events())
+	ss.SetFailAppend(errors.New("disk full"))
+	exe = reg.Run(context.Background(), h.Root(), call(ss, "a1", "greet", map[string]string{"name": "x"}))
+	ss.SetFailAppend(nil)
+	if !exe.Denied || len(ss.Events()) != before {
+		t.Fatalf("expected denied with no new events, got denied=%v events=%d->%d", exe.Denied, before, len(ss.Events()))
+	}
+}

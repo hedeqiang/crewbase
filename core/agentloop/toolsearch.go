@@ -100,6 +100,16 @@ func (o *offers) get(agent, sess string) (map[string]bool, bool) {
 	return v.(map[string]bool), true
 }
 
+func (o *offers) deleteAgent(agentID string) {
+	prefix := agentID + "\x00"
+	o.m.Range(func(k, _ any) bool {
+		if s, ok := k.(string); ok && strings.HasPrefix(s, prefix) {
+			o.m.Delete(k)
+		}
+		return true
+	})
+}
+
 // tiers splits the tools a may be offered in ss into core (always sent,
 // including the agent's AlwaysLoad) and deferred, in registration order.
 func (l *loop) tiers(a *agent.Agent, kind string) (core, deferred []*tools.Tool, meta *tools.Tool) {
@@ -136,6 +146,10 @@ func (l *loop) deferConfig(a *agent.Agent) tools.DeferConfig {
 // planTools decides the tool set of a request to ad / model with a
 // context window of win tokens.
 func (l *loop) planTools(a *agent.Agent, ss *session.Session, ad llm.Adapter, model string, win int) toolPlan {
+	return l.planToolsWith(a, ss, ad, model, win, nil)
+}
+
+func (l *loop) planToolsWith(a *agent.Agent, ss *session.Session, ad llm.Adapter, model string, win int, events []session.Event) toolPlan {
 	if a.IsChat() {
 		return toolPlan{Mode: planAll} // a plain chat offers no tools
 	}
@@ -161,6 +175,9 @@ func (l *loop) planTools(a *agent.Agent, ss *session.Session, ad llm.Adapter, mo
 	for _, t := range deferred {
 		byName[t.Name] = t
 	}
+	if events == nil {
+		events = ss.Events()
+	}
 	if ts, ok := ad.(llm.ToolSearcher); ok && ts.SearchesTools(model) {
 		// Tools loaded through our own search (an earlier step on another
 		// provider), or by the provider's search before a compaction cut
@@ -168,7 +185,7 @@ func (l *loop) planTools(a *agent.Agent, ss *session.Session, ad llm.Adapter, mo
 		// are the provider's to find.
 		out := schemas(core)
 		promoted := map[string]bool{}
-		for _, n := range promotedForNative(ss.Events(), a.ID()) {
+		for _, n := range promotedForNative(events, a.ID()) {
 			if t, ok := byName[n]; ok {
 				out = append(out, t.Schema())
 				promoted[n] = true
@@ -198,7 +215,6 @@ func (l *loop) planTools(a *agent.Agent, ss *session.Session, ad llm.Adapter, mo
 	}
 	// loaded tools are callable (through call_tool, or by name); only those
 	// loaded before the cache last went cold are in the request's tools
-	events := ss.Events()
 	inTools := map[string]bool{}
 	for _, n := range promotedGeneric(events, a.ID(), clock()) {
 		inTools[n] = true

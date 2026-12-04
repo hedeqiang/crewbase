@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"slices"
 
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -62,14 +63,16 @@ type Catalog interface {
 func (r *Registry) SetCatalog(c *kernel.Context, cat Catalog) {
 	r.mu.Lock()
 	r.catalog = cat
+	r.catalogSeq++
+	seq := r.catalogSeq
 	r.mu.Unlock()
 	AdaptersChanged.Emit(c.Host(), struct{}{})
 	c.Defer(func() {
 		r.mu.Lock()
-		if r.catalog == cat {
+		defer r.mu.Unlock()
+		if r.catalogSeq == seq {
 			r.catalog = nil
 		}
-		r.mu.Unlock()
 	})
 }
 
@@ -137,6 +140,7 @@ func (r *Registry) ModelsOf(ctx context.Context, a Adapter) ([]ModelInfo, error)
 	sw := r.switches
 	r.mu.RUnlock()
 	if sw != nil {
+		ms = slices.Clone(ms)
 		for i := range ms {
 			if ms[i].Enabled && sw.Off(a.ID(), ms[i].ID) {
 				ms[i].Enabled = false
@@ -165,14 +169,16 @@ type Switches interface {
 func (r *Registry) SetSwitches(c *kernel.Context, s Switches) {
 	r.mu.Lock()
 	r.switches = s
+	r.switchesSeq++
+	seq := r.switchesSeq
 	r.mu.Unlock()
 	AdaptersChanged.Emit(c.Host(), struct{}{})
 	c.Defer(func() {
 		r.mu.Lock()
-		if r.switches == s {
+		defer r.mu.Unlock()
+		if r.switchesSeq == seq {
 			r.switches = nil
 		}
-		r.mu.Unlock()
 	})
 }
 

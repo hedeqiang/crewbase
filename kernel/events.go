@@ -66,6 +66,9 @@ func EventNames() map[string]string {
 }
 
 func addListener(c *Context, name string, fn any, prepend bool) {
+	if c.Disposed() {
+		return
+	}
 	h := c.host
 	h.mu.Lock()
 	h.seq++
@@ -91,8 +94,8 @@ func addListener(c *Context, name string, fn any, prepend bool) {
 
 func snapshot(d Dispatcher, name string) []*listener {
 	h, scope := d.dispatch()
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	all := h.listeners[name]
 	out := make([]*listener, 0, len(all))
 	for _, l := range all {

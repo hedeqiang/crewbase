@@ -346,6 +346,51 @@ func TestFailFromStaleContextIgnored(t *testing.T) {
 	}
 }
 
+func TestConcurrentFailAndReload(t *testing.T) {
+	h := NewHost(nil)
+	defer h.Close()
+
+	h.Load(Spec{Name: "dep", Apply: func(c *Context) error { return c.Provide("d", 1) }}, LoadOptions{})
+	for i := 0; i < 20; i++ {
+		var c1 *Context
+		h.Load(Spec{Name: "p", Inject: []string{"d"}, Apply: func(c *Context) error {
+			c1 = c
+			return nil
+		}}, LoadOptions{})
+		if c1 == nil {
+			t.Fatal("expected activation")
+		}
+		// Race Fail() against Unload() + Load().
+		c1.Fail(errors.New("transient"))
+		h.Unload("p")
+		h.Load(Spec{Name: "p", Inject: []string{"d"}, Apply: func(c *Context) error { return nil }}, LoadOptions{})
+		time.Sleep(2 * time.Millisecond)
+		if info, ok := h.Plugin("p"); !ok || info.State != StateActive {
+			t.Fatalf("iter %d: stale Fail corrupted reloaded plugin: ok=%v info=%+v", i, ok, info)
+		}
+		h.Unload("p")
+	}
+}
+
+func TestForkFromDisposedParentAndDisposedListener(t *testing.T) {
+	h := NewHost(nil)
+	defer h.Close()
+
+	parent := h.Root().Fork("parent")
+	parent.Dispose()
+
+	child := parent.Fork("child")
+	if !child.Disposed() {
+		t.Fatal("child forked from disposed parent must be marked disposed")
+	}
+	called := false
+	testEmit.Listen(child, func(string) { called = true })
+	testEmit.Emit(h, "hello")
+	if called {
+		t.Fatal("listener registered on disposed context must not run")
+	}
+}
+
 // testRegister is Register for tests: it replaces an existing entry, so a
 // test can run again in the same process (go test -count=N) with its own
 // Apply.

@@ -46,8 +46,11 @@ func (a *Agent) Cancel(inputID string) bool {
 	var found *Input
 	for i, x := range a.queue {
 		if x.ID == inputID {
-			found = &x
-			a.queue = append(a.queue[:i:i], a.queue[i+1:]...)
+			cp := x
+			found = &cp
+			copy(a.queue[i:], a.queue[i+1:])
+			a.queue[len(a.queue)-1] = Input{}
+			a.queue = a.queue[:len(a.queue)-1]
 			break
 		}
 	}
@@ -56,7 +59,9 @@ func (a *Agent) Cancel(inputID string) bool {
 		return false
 	}
 	if ss, err := a.reg.sessions.Get(found.Session); err == nil {
-		_, _ = ss.Append(session.TypeInputCancelled, a.id, map[string]string{"id": inputID})
+		if _, err := ss.Append(session.TypeInputCancelled, a.id, map[string]string{"id": inputID}); err != nil {
+			a.logAppendErr("input/cancelled", err)
+		}
 	}
 	QueueChanged.Emit(a.ctx, a.id)
 	return true
@@ -64,25 +69,39 @@ func (a *Agent) Cancel(inputID string) bool {
 
 // Pause stops claiming new inputs (the current turn continues).
 func (a *Agent) Pause() {
+	a.pauseMu.Lock()
 	a.mu.Lock()
 	a.paused = true
 	a.mu.Unlock()
 	if ss, err := a.Session(); err == nil {
-		_, _ = ss.Append(session.TypeQueuePaused, a.id, nil)
+		if _, err := ss.Append(session.TypeQueuePaused, a.id, nil); err != nil {
+			a.logAppendErr("queue/paused", err)
+		}
 	}
+	a.pauseMu.Unlock()
 	QueueChanged.Emit(a.ctx, a.id)
 }
 
 // Resume resumes claiming inputs.
 func (a *Agent) Resume() {
+	a.pauseMu.Lock()
 	a.mu.Lock()
 	a.paused = false
 	a.mu.Unlock()
 	if ss, err := a.Session(); err == nil {
-		_, _ = ss.Append(session.TypeQueueResumed, a.id, nil)
+		if _, err := ss.Append(session.TypeQueueResumed, a.id, nil); err != nil {
+			a.logAppendErr("queue/resumed", err)
+		}
 	}
+	a.pauseMu.Unlock()
 	a.signal()
 	QueueChanged.Emit(a.ctx, a.id)
+}
+
+func (a *Agent) logAppendErr(typ string, err error) {
+	if a.reg != nil && a.reg.c != nil {
+		a.reg.c.Log().Warn("agent queue: session append failed", "agent", a.id, "type", typ, "err", err)
+	}
 }
 
 // Paused reports whether the queue is paused.
@@ -107,11 +126,14 @@ func (a *Agent) Claim() (Input, bool) {
 		return Input{}, false
 	}
 	in := a.queue[0]
+	a.queue[0] = Input{}
 	a.queue = a.queue[1:]
 	a.curInput, a.curSession, a.stopCur = in.ID, in.Session, nil
 	a.mu.Unlock()
 	if ss, err := a.reg.sessions.Get(in.Session); err == nil {
-		_, _ = ss.Append(session.TypeInputClaimed, a.id, map[string]string{"id": in.ID})
+		if _, err := ss.Append(session.TypeInputClaimed, a.id, map[string]string{"id": in.ID}); err != nil {
+			a.logAppendErr("input/claimed", err)
+		}
 	}
 	QueueChanged.Emit(a.ctx, a.id)
 	return in, true
@@ -152,11 +174,14 @@ func (a *Agent) Absorb(cur Input) []Input {
 		return nil
 	}
 	got := append([]Input(nil), a.queue[:n]...)
+	clear(a.queue[:n])
 	a.queue = a.queue[n:]
 	a.mu.Unlock()
 	if ss, err := a.reg.sessions.Get(cur.Session); err == nil {
 		for _, in := range got {
-			_, _ = ss.Append(session.TypeInputClaimed, a.id, map[string]string{"id": in.ID, "joined": cur.ID})
+			if _, err := ss.Append(session.TypeInputClaimed, a.id, map[string]string{"id": in.ID, "joined": cur.ID}); err != nil {
+				a.logAppendErr("input/claimed", err)
+			}
 		}
 	}
 	QueueChanged.Emit(a.ctx, a.id)
@@ -288,9 +313,16 @@ func (a *Agent) StopIn(id string) bool {
 }
 
 // Stop cancels the running turn (the queue and workspace are kept).
+// A turn claimed but not started yet is stopped as soon as SetCurrent runs.
 func (a *Agent) Stop() bool {
 	a.mu.Lock()
 	stop := a.stopCur
+	cur := a.curInput
+	if stop == nil && cur != "" {
+		a.stopReq = cur
+		a.mu.Unlock()
+		return true
+	}
 	a.mu.Unlock()
 	if stop == nil {
 		return false

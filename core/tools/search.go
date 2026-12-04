@@ -251,13 +251,13 @@ func stripMCPPrefix(desc string) string {
 	return desc
 }
 
-// firstLine is the start of s: up to the first blank line, at most n bytes.
+// firstLine is the start of s: up to the first blank line, at most n runes.
 func firstLine(s string, n int) string {
 	if i := strings.Index(s, "\n\n"); i >= 0 {
 		s = s[:i]
 	}
-	if len(s) > n {
-		s = s[:n]
+	if r := []rune(s); len(r) > n {
+		s = string(r[:n])
 	}
 	return s
 }

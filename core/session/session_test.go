@@ -159,3 +159,87 @@ func TestDeriveMessagesThinkingMeta(t *testing.T) {
 		t.Fatalf("parts = %+v", p)
 	}
 }
+
+func TestListUsesSidecarWithoutLoadingEvents(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		ss, err := st.Create(Meta{Kind: "agent", Title: "sess"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ss.Append(TypeUserMessage, "", UserMessage{Text: "hello"}); err != nil {
+			t.Fatal(err)
+		}
+		if ss.LastSeq() != 2 {
+			t.Fatalf("LastSeq = %d, want 2", ss.LastSeq())
+		}
+	}
+	st.Close()
+
+	st2, err := NewStore(nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+
+	list := st2.List()
+	if len(list) != 10 {
+		t.Fatalf("List len = %d, want 10", len(list))
+	}
+	st2.mu.Lock()
+	loaded := len(st2.sessions)
+	st2.mu.Unlock()
+	if loaded != 0 {
+		t.Fatalf("List loaded %d full sessions into RAM, want 0", loaded)
+	}
+}
+
+func TestStatePathTraversalRejected(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(nil, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ss, err := st.Create(Meta{ID: "s1", Kind: "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", ".", "..", ".hidden", "../escape", "a/b", `a\b`} {
+		if err := ss.WriteState(bad, []byte("x")); err == nil {
+			t.Errorf("WriteState(%q) succeeded, want error", bad)
+		}
+		if _, err := ss.ReadState(bad); err == nil {
+			t.Errorf("ReadState(%q) succeeded, want error", bad)
+		}
+	}
+	if err := ss.WriteState("ok.json", []byte(`{"v":1}`)); err != nil {
+		t.Fatalf("WriteState valid failed: %v", err)
+	}
+	got, err := ss.ReadState("ok.json")
+	if err != nil || string(got) != `{"v":1}` {
+		t.Fatalf("ReadState valid = %q %v", got, err)
+	}
+}
+
+func TestStoppedRequestsIncludesAlso(t *testing.T) {
+	st, _ := NewStore(nil, "")
+	ss, _ := st.Create(Meta{Kind: "channel", Agents: []string{"kai", "ada"}})
+	ss.Append(TypeUserMessage, "", UserMessage{Text: "both do it", To: "kai", Also: []string{"ada"}})
+	ss.Append(TypeAssistantMessage, "kai", AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "kai done")})
+	ss.Append(TypeTurnEnd, "kai", map[string]any{"status": "completed"})
+	ss.Append(TypeTurnEnd, "ada", map[string]any{"status": "cancelled"})
+
+	adaMsgs := DeriveMessages(ss.Events(), "ada", nil)
+	if len(adaMsgs) == 0 || !strings.Contains(adaMsgs[0].Text(), StoppedNote) {
+		t.Fatalf("expected StoppedNote for ada (Also), got %+v", adaMsgs)
+	}
+	kaiMsgs := DeriveMessages(ss.Events(), "kai", nil)
+	if len(kaiMsgs) == 0 || strings.Contains(kaiMsgs[0].Text(), StoppedNote) {
+		t.Fatalf("kai answered so should not see StoppedNote, got %+v", kaiMsgs)
+	}
+}

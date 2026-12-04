@@ -79,7 +79,11 @@ func Resolve(o Options) ([]kernel.Entry, error) {
 		return nil, err
 	}
 	for i := range entries {
-		entries[i].Config = substitute(entries[i].Config, o.Root).(map[string]any)
+		if entries[i].Config == nil {
+			entries[i].Config = map[string]any{}
+		} else {
+			entries[i].Config = substitute(entries[i].Config, o.Root).(map[string]any)
+		}
 		if o.Addr != "" && entries[i].ID == "gateway" {
 			entries[i].Config["addr"] = o.Addr
 		}
@@ -90,14 +94,10 @@ func Resolve(o Options) ([]kernel.Entry, error) {
 func substitute(v any, root string) any {
 	switch x := v.(type) {
 	case nil:
-		return map[string]any{}
+		return nil
 	case map[string]any:
 		out := make(map[string]any, len(x))
 		for k, vv := range x {
-			if vv == nil {
-				out[k] = nil
-				continue
-			}
 			out[k] = substitute(vv, root)
 		}
 		return out

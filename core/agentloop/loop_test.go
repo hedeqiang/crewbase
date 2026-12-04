@@ -716,3 +716,181 @@ func lastToolResult(t *testing.T, ss *session.Session) llm.ToolResult {
 	e.Decode(&r)
 	return r
 }
+
+func TestTurnPanicRecoveryKeepsDriverAlive(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	ad, _ := e.llms.Get("claude-code")
+	m := ad.(*mock.Adapter)
+	calls := 0
+	m.Script = func(req llm.Request) (llm.Response, error) {
+		calls++
+		if calls == 1 {
+			panic("adapter exploded")
+		}
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "recovered ok")}, nil
+	}
+	var ends []agentloop.TurnEndEvent
+	var mu sync.Mutex
+	agentloop.TurnEnded.Listen(e.h.Root(), func(ev agentloop.TurnEndEvent) {
+		mu.Lock()
+		ends = append(ends, ev)
+		mu.Unlock()
+	})
+
+	a, err := e.agents.Create(agent.Spec{Name: "Panicky"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	send(t, a, "first")
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("driver did not recover to idle/failed after panic")
+	}
+	if st, detail := a.Status(); st != agent.StatusFailed || !strings.Contains(detail, "adapter exploded") {
+		t.Fatalf("after panic: status=%s detail=%q", st, detail)
+	}
+	// Driver must still process subsequent inputs.
+	send(t, a, "second")
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("driver stopped processing inputs after panic")
+	}
+	if _, txt := lastAssistant(t, ss); txt != "recovered ok" {
+		t.Fatalf("expected recovered reply, got %q", txt)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(ends) != 2 || ends[0].Status != "failed" || ends[1].Status != "completed" {
+		t.Fatalf("turn ends = %+v", ends)
+	}
+}
+
+func TestMaxStepsOffByOneAndFailureStatus(t *testing.T) {
+	root := t.TempDir()
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	load := func(s kernel.Spec, cfg map[string]any) {
+		if _, err := h.Load(s, kernel.LoadOptions{Config: cfg}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	load(session.Plugin, map[string]any{"dir": root + "/sessions"})
+	load(prompt.Plugin, nil)
+	load(tools.Plugin, nil)
+	load(approval.Plugin, nil)
+	load(approval.DesktopPlugin, nil)
+	load(llm.Plugin, nil)
+	load(mock.Plugin, map[string]any{"ids": []string{"claude-code"}})
+	load(router.Plugin, nil)
+	load(agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"claude-code/default"}})
+	load(agentloop.Plugin, map[string]any{"maxSteps": 2})
+
+	tr := kernel.Use[*tools.Registry](h.Root(), tools.ServiceKey)
+	tr.Register(h.Root(), &tools.Tool{
+		Name: "ping",
+		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
+			return tools.Text("pong " + call.String("n")), nil
+		},
+	})
+	agents := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
+	llms := kernel.Use[*llm.Registry](h.Root(), llm.ServiceKey)
+	ad, _ := llms.Get("claude-code")
+	m := ad.(*mock.Adapter)
+
+	var ends []agentloop.TurnEndEvent
+	var mu sync.Mutex
+	agentloop.TurnEnded.Listen(h.Root(), func(ev agentloop.TurnEndEvent) {
+		mu.Lock()
+		ends = append(ends, ev)
+		mu.Unlock()
+	})
+
+	a, err := agents.Create(agent.Spec{Name: "Stepper"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Case 1: finishes cleanly ON step 2 (== MaxSteps): must be completed with no error.
+	step := 0
+	m.Script = func(req llm.Request) (llm.Response, error) {
+		step++
+		if step == 1 {
+			return llm.Response{StopReason: "tool_use", Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+				{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "c1", Name: "ping", Args: json.RawMessage(`{"n":"1"}`)}}}}}, nil
+		}
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "done on step 2")}, nil
+	}
+	send(t, a, "finish in 2")
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("not idle")
+	}
+
+	// Case 2: still emitting tool calls on step 2 (== MaxSteps): must be failed.
+	step2 := 0
+	m.Script = func(req llm.Request) (llm.Response, error) {
+		step2++
+		return llm.Response{StopReason: "tool_use", Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+			{Type: "tool_call", ToolCall: &llm.ToolCall{ID: fmt.Sprintf("x%d", step2), Name: "ping", Args: json.RawMessage(fmt.Sprintf(`{"n":"%d"}`, step2))}}}}}, nil
+	}
+	send(t, a, "loop forever")
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("not idle")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(ends) != 2 {
+		t.Fatalf("expected 2 turn ends, got %+v", ends)
+	}
+	if ends[0].Status != "completed" || ends[0].Error != "" || ends[0].Steps != 2 {
+		t.Fatalf("clean completion on MaxSteps flagged wrongly: %+v", ends[0])
+	}
+	if ends[1].Status != "failed" || !strings.Contains(ends[1].Error, "stopped after 2 steps") {
+		t.Fatalf("exhausted MaxSteps should fail: %+v", ends[1])
+	}
+}
+
+func TestQueuedInputInSameSessionDoesNotParkApproval(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	ad, _ := e.llms.Get("claude-code")
+	m := ad.(*mock.Adapter)
+	reg := kernel.Use[*tools.Registry](e.h.Root(), tools.ServiceKey)
+	reg.Register(e.h.Root(), &tools.Tool{Name: "deploy", Category: tools.CategoryPublish,
+		Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("deployed"), nil }})
+	tools.PreExecute.Use(e.h.Root(), func(ctx context.Context, d *tools.Decision, next kernel.Next[*tools.Decision, *tools.Decision]) (*tools.Decision, error) {
+		if d.Call.Name == "deploy" {
+			d.RequireApproval("needs approval")
+		}
+		return next(ctx, d)
+	})
+	a, _ := e.agents.Create(agent.Spec{Name: "QueueApproval"})
+	ss, _ := a.Session()
+	calls := 0
+	m.Script = func(req llm.Request) (llm.Response, error) {
+		calls++
+		if calls == 1 {
+			return llm.Response{StopReason: "tool_use", Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+				{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "q1", Name: "deploy", Args: json.RawMessage(`{}`)}}}}}, nil
+		}
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "ok")}, nil
+	}
+	send(t, a, "deploy")
+	deadline := time.Now().Add(3 * time.Second)
+	for len(e.inbox.Pending()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(e.inbox.Pending()) != 1 {
+		t.Fatal("no approval asked")
+	}
+	// Choosing Queue=true in the same session must NOT park the active approval.
+	if _, err := a.Enqueue(agent.Input{Session: ss.ID(), Text: "afterwards", Queue: true}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if !reg.Waiting(a.ID()) {
+		t.Fatal("Queue=true in same session parked the active approval")
+	}
+	e.inbox.Decide(e.inbox.Pending()[0].CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce})
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("not idle after approval")
+	}
+}

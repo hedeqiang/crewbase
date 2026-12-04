@@ -30,6 +30,10 @@ func (r *Registry) AvailableDefaults() []llm.ModelRef { return r.availableDefaul
 // first model of each available provider is used instead so a new agent
 // can work out of the box.
 func (r *Registry) availableDefaults() []llm.ModelRef {
+	return r.availableDefaultsCtx(context.Background())
+}
+
+func (r *Registry) availableDefaultsCtx(parent context.Context) []llm.ModelRef {
 	defs := r.DefaultModels()
 	reg, ok := kernel.Lookup[*llm.Registry](r.c, llm.ServiceKey)
 	if !ok {
@@ -42,15 +46,18 @@ func (r *Registry) availableDefaults() []llm.ModelRef {
 		return out
 	}
 	r.mu.Unlock()
-	out := r.computeDefaults(reg, defs)
+	out := r.computeDefaults(parent, reg, defs)
+	if parent.Err() != nil {
+		return defs
+	}
 	r.mu.Lock()
 	r.fallback, r.fallbackAt = out, time.Now()
 	r.mu.Unlock()
 	return append([]llm.ModelRef(nil), out...)
 }
 
-func (r *Registry) computeDefaults(reg *llm.Registry, defs []llm.ModelRef) []llm.ModelRef {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func (r *Registry) computeDefaults(parent context.Context, reg *llm.Registry, defs []llm.ModelRef) []llm.ModelRef {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
 	var out []llm.ModelRef
 	seen := map[string]bool{}
@@ -126,11 +133,38 @@ func (r *Registry) computeDefaults(reg *llm.Registry, defs []llm.ModelRef) []llm
 	return out
 }
 
+// triggerAdoptDefaults runs adoptDefaults on a tracked plugin goroutine with
+// singleflight deduplication so rapid AdaptersChanged events do not pile up.
+func (r *Registry) triggerAdoptDefaults() {
+	if r.c == nil || r.c.Disposed() {
+		return
+	}
+	r.adoptPending.Store(true)
+	if !r.adopting.CompareAndSwap(false, true) {
+		return
+	}
+	r.c.Go(func(ctx context.Context) {
+		for {
+			for r.adoptPending.Swap(false) {
+				if ctx.Err() != nil {
+					r.adopting.Store(false)
+					return
+				}
+				r.adoptDefaults(ctx)
+			}
+			r.adopting.Store(false)
+			if !r.adoptPending.Load() || !r.adopting.CompareAndSwap(false, true) {
+				return
+			}
+		}
+	})
+}
+
 // adoptDefaults moves agents that still have the built-in model order,
 // none of it configured (made before any model was connected, e.g. the
 // first chat of a fresh install), onto the models that are available now.
 // An order someone chose is never touched; failover handles those.
-func (r *Registry) adoptDefaults() {
+func (r *Registry) adoptDefaults(ctx context.Context) {
 	reg, ok := kernel.Lookup[*llm.Registry](r.c, llm.ServiceKey)
 	if !ok {
 		return
@@ -138,13 +172,16 @@ func (r *Registry) adoptDefaults() {
 	defs := r.DefaultModels()
 	var now []llm.ModelRef
 	for _, a := range r.List() {
+		if ctx.Err() != nil {
+			return
+		}
 		ms := a.Spec().Models
 		if len(ms) > 0 && (!sameRefs(ms, defs) || anyConfigured(reg, ms)) {
 			continue
 		}
 		if now == nil {
-			now = r.availableDefaults()
-			if !anyConfigured(reg, now) {
+			now = r.availableDefaultsCtx(ctx)
+			if ctx.Err() != nil || !anyConfigured(reg, now) {
 				return // still nothing to move to
 			}
 		}

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -106,6 +107,11 @@ type Appended struct {
 // OnEvent notifies that an event was durably appended.
 var OnEvent = kernel.NewEmit[Appended]("session/event")
 
+const (
+	metaFileName = "meta.json"
+	maxOpenFiles = 64
+)
+
 // Store is the `sessions` service.
 type Store struct {
 	dir  string // "" = in-memory
@@ -113,6 +119,9 @@ type Store struct {
 
 	mu       sync.Mutex
 	sessions map[string]*Session
+
+	fdMu      sync.Mutex
+	openFiles []*Session
 }
 
 // NewStore creates a store rooted at dir ("" keeps everything in memory).
@@ -129,6 +138,8 @@ func NewStore(h *kernel.Host, dir string) (*Store, error) {
 // Session is an open, append-only log.
 type Session struct {
 	store      *Store
+	id         string // immutable after creation/load
+	metaMu     sync.Mutex
 	meta       Meta
 	mu         sync.Mutex
 	events     []Event
@@ -149,25 +160,113 @@ func (s *Store) Create(meta Meta) (*Session, error) {
 		s.mu.Unlock()
 		return nil, fmt.Errorf("session %s exists", meta.ID)
 	}
-	ss := &Session{store: s, meta: meta}
+	ss := &Session{store: s, id: meta.ID, meta: meta}
 	s.sessions[meta.ID] = ss
 	s.mu.Unlock()
+
+	rollback := func() {
+		_ = ss.Close()
+		s.mu.Lock()
+		if s.sessions[meta.ID] == ss {
+			delete(s.sessions, meta.ID)
+		}
+		s.mu.Unlock()
+	}
+
 	if s.dir != "" {
 		d := filepath.Join(s.dir, meta.ID)
 		if err := os.MkdirAll(d, 0o700); err != nil {
+			rollback()
 			return nil, err
 		}
 		if _, err := os.Stat(filepath.Join(d, logName())); err == nil {
+			rollback()
 			return nil, fmt.Errorf("session %s exists on disk", meta.ID)
 		}
 	}
 	if _, err := ss.Append(TypeCreated, "", meta); err != nil {
+		rollback()
 		return nil, err
 	}
+	ss.writeMetaSidecar(meta)
 	return ss, nil
 }
 
 func logName() string { return fmt.Sprintf("session.v%d.jsonl", Version) }
+
+func (ss *Session) writeMetaSidecar(m Meta) {
+	d := ss.Dir()
+	if d == "" {
+		return
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return
+	}
+	_ = atomicfile.WriteFile(filepath.Join(d, metaFileName), b, 0o600)
+}
+
+func readMetaSidecar(dir string) (Meta, bool) {
+	b, err := os.ReadFile(filepath.Join(dir, metaFileName))
+	if err != nil {
+		return Meta{}, false
+	}
+	var m Meta
+	if err := json.Unmarshal(b, &m); err != nil || m.ID == "" {
+		return Meta{}, false
+	}
+	return m, true
+}
+
+func readMetaFromLog(path string) (Meta, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return Meta{}, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	var (
+		m     Meta
+		found bool
+	)
+	for sc.Scan() {
+		line := sc.Bytes()
+		if len(line) == 0 {
+			continue
+		}
+		var e Event
+		if err := json.Unmarshal(line, &e); err != nil {
+			if !sc.Scan() {
+				break
+			}
+			return Meta{}, fmt.Errorf("%s: corrupt line: %w", path, err)
+		}
+		if e.V > Version {
+			return Meta{}, fmt.Errorf("%s: log version %d is newer than supported %d", path, e.V, Version)
+		}
+		if !found {
+			if e.Type != TypeCreated {
+				return Meta{}, fmt.Errorf("%s: missing %s", path, TypeCreated)
+			}
+			if err := e.Decode(&m); err != nil {
+				return Meta{}, err
+			}
+			found = true
+			continue
+		}
+		if e.Type == "session/meta" {
+			_ = e.Decode(&m)
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return Meta{}, err
+	}
+	if !found {
+		return Meta{}, fmt.Errorf("%s: missing %s", path, TypeCreated)
+	}
+	return m, nil
+}
 
 // Get returns an open session, loading it from disk if needed.
 func (s *Store) Get(id string) (*Session, error) {
@@ -187,7 +286,7 @@ func (s *Store) Get(id string) (*Session, error) {
 	if len(events) == 0 || events[0].Type != TypeCreated {
 		return nil, fmt.Errorf("session %s: missing %s", id, TypeCreated)
 	}
-	ss = &Session{store: s, events: events}
+	ss = &Session{store: s, id: id, events: events}
 	if err := events[0].Decode(&ss.meta); err != nil {
 		return nil, err
 	}
@@ -196,6 +295,15 @@ func (s *Store) Get(id string) (*Session, error) {
 		if e.Type == "session/meta" {
 			_ = e.Decode(&ss.meta)
 		}
+	}
+	if ss.meta.ID != "" {
+		ss.id = ss.meta.ID
+	} else {
+		ss.meta.ID = id
+	}
+	// Lazily backfill meta.json for legacy sessions.
+	if _, ok := readMetaSidecar(filepath.Join(s.dir, id)); !ok {
+		ss.writeMetaSidecar(ss.meta)
 	}
 	s.mu.Lock()
 	if prev, ok := s.sessions[id]; ok {
@@ -207,46 +315,75 @@ func (s *Store) Get(id string) (*Session, error) {
 	return ss, nil
 }
 
-// List returns all sessions' meta, newest first.
+// List returns all sessions' meta, newest first, reading lightweight meta.json
+// sidecars without loading unopened sessions' full event histories into RAM.
 func (s *Store) List() []Meta {
+	byID := map[string]Meta{}
+	s.mu.Lock()
+	for id, ss := range s.sessions {
+		byID[id] = ss.Meta()
+	}
+	s.mu.Unlock()
+
 	if s.dir != "" {
 		entries, _ := os.ReadDir(s.dir)
 		var todo []string
-		s.mu.Lock()
 		for _, e := range entries {
-			if _, ok := s.sessions[e.Name()]; e.IsDir() && !ok {
-				todo = append(todo, e.Name())
+			if e.IsDir() {
+				if _, ok := byID[e.Name()]; !ok {
+					todo = append(todo, e.Name())
+				}
 			}
 		}
-		s.mu.Unlock()
-		s.loadAll(todo)
+		if len(todo) > 0 {
+			loaded := s.loadMetaAll(todo)
+			for _, m := range loaded {
+				if _, ok := byID[m.ID]; !ok {
+					byID[m.ID] = m
+				}
+			}
+		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]Meta, 0, len(s.sessions))
-	for _, ss := range s.sessions {
-		out = append(out, ss.Meta())
+
+	out := make([]Meta, 0, len(byID))
+	for _, m := range byID {
+		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
 	return out
 }
 
-// loadAll opens the sessions in ids from disk, several at a time: the
-// first List reads every log, which on a big data dir was most of the
-// daemon's start.
-func (s *Store) loadAll(ids []string) {
-	if len(ids) == 0 {
-		return
-	}
+func (s *Store) loadMetaAll(ids []string) []Meta {
 	workers := min(runtime.GOMAXPROCS(0), 4, len(ids))
 	next := make(chan string)
-	var wg sync.WaitGroup
+	var (
+		mu  sync.Mutex
+		out []Meta
+		wg  sync.WaitGroup
+	)
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for id := range next {
-				_, _ = s.Get(id)
+				dir := filepath.Join(s.dir, id)
+				m, ok := readMetaSidecar(dir)
+				if !ok {
+					var err error
+					m, err = readMetaFromLog(filepath.Join(dir, logName()))
+					if err != nil {
+						continue
+					}
+					if m.ID == "" {
+						m.ID = id
+					}
+					if b, err := json.Marshal(m); err == nil {
+						_ = atomicfile.WriteFile(filepath.Join(dir, metaFileName), b, 0o600)
+					}
+				}
+				mu.Lock()
+				out = append(out, m)
+				mu.Unlock()
 			}
 		}()
 	}
@@ -255,6 +392,7 @@ func (s *Store) loadAll(ids []string) {
 	}
 	close(next)
 	wg.Wait()
+	return out
 }
 
 func readLog(path string) ([]Event, error) {
@@ -288,7 +426,7 @@ func readLog(path string) ([]Event, error) {
 }
 
 // ID returns the session id.
-func (ss *Session) ID() string { return ss.meta.ID }
+func (ss *Session) ID() string { return ss.id }
 
 // Meta returns a copy of the session meta.
 func (ss *Session) Meta() Meta {
@@ -301,14 +439,18 @@ func (ss *Session) Meta() Meta {
 
 // UpdateMeta records a meta change as an event.
 func (ss *Session) UpdateMeta(fn func(*Meta)) error {
+	ss.metaMu.Lock()
+	defer ss.metaMu.Unlock()
 	m := ss.Meta()
 	fn(&m)
+	m.ID = ss.id
 	if _, err := ss.Append("session/meta", "", m); err != nil {
 		return err
 	}
 	ss.mu.Lock()
 	ss.meta = m
 	ss.mu.Unlock()
+	ss.writeMetaSidecar(m)
 	return nil
 }
 
@@ -323,34 +465,75 @@ func (ss *Session) Append(typ, agent string, data any) (Event, error) {
 		}
 		raw = b
 	}
+	var openedFile bool
 	ss.mu.Lock()
 	if ss.failAppend != nil {
 		err := ss.failAppend
 		ss.mu.Unlock()
 		return Event{}, err
 	}
-	e := Event{V: Version, Seq: int64(len(ss.events)) + 1, Time: time.Now().UTC(), Session: ss.meta.ID, Type: typ, Agent: agent, Data: raw}
+	e := Event{V: Version, Seq: int64(len(ss.events)) + 1, Time: time.Now().UTC(), Session: ss.id, Type: typ, Agent: agent, Data: raw}
 	if ss.store.dir != "" {
 		if ss.file == nil {
-			f, err := os.OpenFile(filepath.Join(ss.store.dir, ss.meta.ID, logName()), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			f, err := os.OpenFile(filepath.Join(ss.store.dir, ss.id, logName()), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 			if err != nil {
 				ss.mu.Unlock()
 				return Event{}, err
 			}
 			ss.file = f
 		}
-		line, _ := json.Marshal(e)
-		if _, err := ss.file.Write(append(line, '\n')); err != nil {
+		var off int64
+		hasOff := false
+		if fi, err := ss.file.Stat(); err == nil {
+			off = fi.Size()
+			hasOff = true
+		}
+		line, err := json.Marshal(e)
+		if err != nil {
 			ss.mu.Unlock()
 			return Event{}, err
 		}
+		if _, err := ss.file.Write(append(line, '\n')); err != nil {
+			if hasOff {
+				_ = ss.file.Truncate(off)
+			}
+			ss.mu.Unlock()
+			return Event{}, err
+		}
+		if needsFsync(typ) {
+			if err := ss.file.Sync(); err != nil {
+				if hasOff {
+					_ = ss.file.Truncate(off)
+				}
+				ss.mu.Unlock()
+				return Event{}, err
+			}
+		}
+		openedFile = true
 	}
 	ss.events = append(ss.events, e)
 	ss.mu.Unlock()
+	if openedFile {
+		ss.store.touchOpenFile(ss)
+	}
 	if ss.store.host != nil {
-		OnEvent.Emit(kernel.For(ss.store.host, agent), Appended{Session: ss.meta.ID, Event: e})
+		OnEvent.Emit(kernel.For(ss.store.host, agent), Appended{Session: ss.id, Event: e})
 	}
 	return e, nil
+}
+
+// needsFsync returns true for fail-closed audit, approval, and turn-boundary
+// events that must hit stable storage before returning. High-frequency events
+// still write atomically with truncate-on-error rollback and flush on the next
+// boundary or file close.
+func needsFsync(typ string) bool {
+	switch typ {
+	case TypeCreated, "session/meta",
+		TypeApprovalAsked, TypeApprovalDecided, TypeApprovalPolicy,
+		TypeTurnEnd, TypeModelSwitched, "channel/handover":
+		return true
+	}
+	return false
 }
 
 // MustAppend appends and panics on failure (for events whose loss is a bug).
@@ -369,44 +552,66 @@ func (ss *Session) SetFailAppend(err error) {
 	ss.mu.Unlock()
 }
 
-// Events returns a snapshot of all events.
 // Dir is the directory the session's log lives in ("" for an in-memory
 // store).
 func (ss *Session) Dir() string {
 	if ss.store == nil || ss.store.dir == "" {
 		return ""
 	}
-	return filepath.Join(ss.store.dir, ss.meta.ID)
+	return filepath.Join(ss.store.dir, ss.id)
+}
+
+func validStateName(name string) bool {
+	if name == "" || name == "." || name == ".." || strings.HasPrefix(name, ".") {
+		return false
+	}
+	if strings.ContainsAny(name, `/\`) || filepath.Base(name) != name {
+		return false
+	}
+	return true
 }
 
 // WriteState stores a small side file next to the log (name must be a
 // plain file name). It is state a feature can rebuild, not history: it is
 // not part of the event log and not replayed. No-op in memory.
 func (ss *Session) WriteState(name string, b []byte) error {
+	if !validStateName(name) {
+		return fmt.Errorf("session: invalid state file name %q", name)
+	}
 	d := ss.Dir()
-	if d == "" || name == "" || filepath.Base(name) != name || strings.HasPrefix(name, ".") {
+	if d == "" {
 		return nil
 	}
-	tmp := filepath.Join(d, "."+name+".tmp")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(d, name))
+	return atomicfile.WriteFile(filepath.Join(d, name), b, 0o600)
 }
 
 // ReadState reads a side file written by WriteState.
 func (ss *Session) ReadState(name string) ([]byte, error) {
+	if !validStateName(name) {
+		return nil, fmt.Errorf("session: invalid state file name %q", name)
+	}
 	d := ss.Dir()
-	if d == "" || name == "" || filepath.Base(name) != name {
+	if d == "" {
 		return nil, os.ErrNotExist
 	}
 	return os.ReadFile(filepath.Join(d, name))
 }
 
+// Events returns a snapshot of all events.
 func (ss *Session) Events() []Event {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	return append([]Event(nil), ss.events...)
+}
+
+// LastSeq returns the sequence number of the last recorded event, or 0 if empty.
+func (ss *Session) LastSeq() int64 {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if n := len(ss.events); n > 0 {
+		return ss.events[n-1].Seq
+	}
+	return 0
 }
 
 // Since returns events with Seq > seq.
@@ -434,8 +639,7 @@ func (ss *Session) Last(typ string) (Event, bool) {
 	return Event{}, false
 }
 
-// Close releases the file handle.
-func (ss *Session) Close() error {
+func (ss *Session) closeFileOnly() error {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	if ss.file != nil {
@@ -444,6 +648,49 @@ func (ss *Session) Close() error {
 		return err
 	}
 	return nil
+}
+
+// Close releases the file handle.
+func (ss *Session) Close() error {
+	err := ss.closeFileOnly()
+	if ss.store != nil {
+		ss.store.untrackOpenFile(ss)
+	}
+	return err
+}
+
+func (s *Store) touchOpenFile(ss *Session) {
+	s.fdMu.Lock()
+	for i, x := range s.openFiles {
+		if x == ss {
+			s.openFiles = append(s.openFiles[:i], s.openFiles[i+1:]...)
+			break
+		}
+	}
+	s.openFiles = append(s.openFiles, ss)
+	var victims []*Session
+	for len(s.openFiles) > maxOpenFiles {
+		v := s.openFiles[0]
+		s.openFiles = s.openFiles[1:]
+		if v != ss {
+			victims = append(victims, v)
+		}
+	}
+	s.fdMu.Unlock()
+	for _, v := range victims {
+		_ = v.closeFileOnly()
+	}
+}
+
+func (s *Store) untrackOpenFile(ss *Session) {
+	s.fdMu.Lock()
+	defer s.fdMu.Unlock()
+	for i, x := range s.openFiles {
+		if x == ss {
+			s.openFiles = append(s.openFiles[:i], s.openFiles[i+1:]...)
+			break
+		}
+	}
 }
 
 // Fork creates a new session containing this session's events up to and
@@ -529,26 +776,31 @@ func keepOthers(raw json.RawMessage, set map[string]any) any {
 // Close closes all open files.
 func (s *Store) Close() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	sessions := make([]*Session, 0, len(s.sessions))
 	for _, ss := range s.sessions {
+		sessions = append(sessions, ss)
+	}
+	s.mu.Unlock()
+	for _, ss := range sessions {
 		_ = ss.Close()
 	}
 }
 
-var idMu sync.Mutex
-var lastID string
+var (
+	idMu     sync.Mutex
+	lastNano int64
+)
 
 // NewID returns a sortable unique id with a prefix.
 func NewID(prefix string) string {
 	idMu.Lock()
 	defer idMu.Unlock()
-	for {
-		id := prefix + "_" + strings.ToLower(fmt.Sprintf("%x", time.Now().UnixNano()))
-		if id != lastID {
-			lastID = id
-			return id
-		}
+	now := time.Now().UnixNano()
+	if now <= lastNano {
+		now = lastNano + 1
 	}
+	lastNano = now
+	return prefix + "_" + strings.ToLower(fmt.Sprintf("%x", now))
 }
 
 // ErrNotFound is returned for unknown sessions.

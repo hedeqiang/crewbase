@@ -165,7 +165,9 @@ func (s *Service) Ask(ctx context.Context, ss *session.Session, req Request) Dec
 	}
 	if Policy(ss) == PolicyNever {
 		d := Decision{Outcome: OutcomeRejected, Message: "approval policy is never", By: "policy"}
-		_, _ = ss.Append(session.TypeApprovalDecided, req.Agent, DecidedData{CallID: req.CallID, Decision: d})
+		if _, err := ss.Append(session.TypeApprovalDecided, req.Agent, DecidedData{CallID: req.CallID, Decision: d}); err != nil && s.host != nil {
+			s.host.Log().Warn("approval: failed to append policy decision", "callId", req.CallID, "err", err)
+		}
 		return d
 	}
 	if _, err := ss.Append(session.TypeApprovalAsked, req.Agent, req); err != nil {

@@ -192,6 +192,8 @@ type Agent struct {
 	created time.Time
 
 	mu            sync.Mutex
+	persistMu     sync.Mutex // serializes Update/SetSession spec persistence
+	pauseMu       sync.Mutex // serializes Pause/Resume state + session log appends
 	spec          Spec
 	status        Status
 	queue         []Input
@@ -207,13 +209,22 @@ type Agent struct {
 
 func (a *Agent) ID() string { return a.id }
 
-// Spec returns a copy of the agent definition.
+func cloneSpec(s Spec) Spec {
+	s.Models = slices.Clone(s.Models)
+	s.NativeTools = slices.Clone(s.NativeTools)
+	s.AlwaysLoad = slices.Clone(s.AlwaysLoad)
+	if s.Connectors != nil {
+		c := slices.Clone(*s.Connectors)
+		s.Connectors = &c
+	}
+	return s
+}
+
+// Spec returns a deep copy of the agent definition.
 func (a *Agent) Spec() Spec {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s := a.spec
-	s.Models = append([]llm.ModelRef(nil), s.Models...)
-	return s
+	return cloneSpec(a.spec)
 }
 
 // Ctx returns the agent-scope context. Registrations on it shadow globals
@@ -222,15 +233,25 @@ func (a *Agent) Ctx() *kernel.Context { return a.ctx }
 
 // Workspace is the agent's working directory.
 func (a *Agent) Workspace() string {
-	if a.spec.SharedWorkspace != "" {
-		return a.spec.SharedWorkspace
+	a.mu.Lock()
+	shared := a.spec.SharedWorkspace
+	home := a.spec.Home
+	a.mu.Unlock()
+	if shared != "" {
+		return shared
 	}
-	return a.ownDir()
+	if home != "" {
+		return home
+	}
+	return filepath.Join(a.reg.root, "workspaces", a.id)
 }
 
 func (a *Agent) ownDir() string {
-	if a.spec.Home != "" {
-		return a.spec.Home
+	a.mu.Lock()
+	home := a.spec.Home
+	a.mu.Unlock()
+	if home != "" {
+		return home
 	}
 	return filepath.Join(a.reg.root, "workspaces", a.id)
 }
@@ -271,19 +292,31 @@ func (s Spec) ConnectorList() (names []string, ok bool) {
 // land in someone's repository. A sub-agent sharing its parent's workspace
 // reads the parent's (as before).
 func (a *Agent) Home() string {
-	if a.spec.Ephemeral {
-		return a.Workspace()
+	a.mu.Lock()
+	ephemeral := a.spec.Ephemeral
+	shared := a.spec.SharedWorkspace
+	home := a.spec.Home
+	a.mu.Unlock()
+	if ephemeral && shared != "" {
+		return shared
 	}
-	return a.ownDir()
+	if home != "" {
+		return home
+	}
+	return filepath.Join(a.reg.root, "workspaces", a.id)
 }
 
 // ProjectDir is the project folder the agent works in, "" for its own
 // workspace.
 func (a *Agent) ProjectDir() string {
-	if a.spec.Ephemeral {
+	a.mu.Lock()
+	ephemeral := a.spec.Ephemeral
+	shared := a.spec.SharedWorkspace
+	a.mu.Unlock()
+	if ephemeral {
 		return ""
 	}
-	return a.spec.SharedWorkspace
+	return shared
 }
 
 // SetProjectDir points the agent at a project folder ("" = back to its own
@@ -394,10 +427,13 @@ func (a *Agent) StatusSession() string {
 
 // Update changes the spec and persists it.
 func (a *Agent) Update(fn func(*Spec)) error {
+	a.persistMu.Lock()
 	a.mu.Lock()
-	s := a.spec
+	base := cloneSpec(a.spec)
+	a.mu.Unlock()
+	s := base
 	fn(&s)
-	s.ID, s.Session, s.Created, s.Kind = a.id, a.spec.Session, a.spec.Created, a.spec.Kind
+	s.ID, s.Session, s.Created, s.Kind = a.id, base.Session, base.Created, base.Kind
 	if s.Kind == KindChat {
 		s.Role = "" // a chat stays a chat
 	}
@@ -407,11 +443,14 @@ func (a *Agent) Update(fn func(*Spec)) error {
 	if s.Mode != ModeHost {
 		s.ModeUntil = time.Time{}
 	}
-	a.spec = s
-	a.mu.Unlock()
 	if err := a.reg.persist(s); err != nil {
+		a.persistMu.Unlock()
 		return err
 	}
+	a.mu.Lock()
+	a.spec = cloneSpec(s)
+	a.mu.Unlock()
+	a.persistMu.Unlock()
 	Updated.Emit(a.ctx, s)
 	return nil
 }
@@ -435,13 +474,19 @@ func (a *Agent) SetSession(sessionID string) error {
 	if !slices.Contains(ss.Meta().Agents, a.id) {
 		return fmt.Errorf("session %s does not belong to agent %s", sessionID, a.id)
 	}
+	a.persistMu.Lock()
 	a.mu.Lock()
-	a.spec.Session = sessionID
-	s := a.spec
+	s := cloneSpec(a.spec)
 	a.mu.Unlock()
+	s.Session = sessionID
 	if err := a.reg.persist(s); err != nil {
+		a.persistMu.Unlock()
 		return err
 	}
+	a.mu.Lock()
+	a.spec = cloneSpec(s)
+	a.mu.Unlock()
+	a.persistMu.Unlock()
 	Updated.Emit(a.ctx, s)
 	return nil
 }

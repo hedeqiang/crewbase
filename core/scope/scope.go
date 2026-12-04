@@ -86,6 +86,9 @@ func (r *Registry[T]) Register(c *kernel.Context, name string, v T) {
 			}
 			if len(st) == 0 {
 				delete(m, name)
+				if scope != "" && len(m) == 0 && len(r.agents[scope]) == 0 {
+					delete(r.agents, scope)
+				}
 			} else {
 				top := st[len(st)-1]
 				top.stack = st

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -168,11 +169,11 @@ type loop struct {
 	toolsReg *tools.Registry
 	prompts  *prompt.Assembler
 
-	cur    sync.Map // agent id → agent.Input of the running turn
-	parked parkBook
-	offers offers
-	sent   sentLog
-	sentMu sync.Mutex // serialises sent.json read-modify-write
+	cur       sync.Map // agent id → agent.Input of the running turn
+	parked    parkBook
+	offers    offers
+	sent      sentLog
+	sentLocks sessionLocks // per-session sharded mutexes for sent.json
 }
 
 // Plugin is the default driver.
@@ -203,6 +204,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		l.toolsReg.Register(c, l.searchTool())
 		l.toolsReg.Register(c, l.callTool())
 		l.toolsReg.SetGate(l.gate)
+		c.Defer(func() { l.toolsReg.SetGate(nil) })
 		if err := c.Provide(ToolPlannerKey, ToolPlanner(l)); err != nil {
 			return err
 		}
@@ -226,6 +228,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			return struct{}{}, nil
 		})
 		agent.Deleted.Listen(c, func(id string) {
+			l.offers.deleteAgent(id)
 			dmu.Lock()
 			dc, ok := drivers[id]
 			delete(drivers, id)
@@ -274,10 +277,36 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		cancel()
 	}()
 	d := kernel.For(l.c, a.ID())
-	ss, err := l.agents.Sessions().Get(in.Session)
+	var (
+		ss    *session.Session
+		steps int
+		ended bool
+	)
+	finish := func(te TurnEnd) {
+		ended = true
+		l.endTurn(a, ss, in, te)
+	}
+	defer func() {
+		l.toolsReg.Unpark(a.ID())
+		if rec := recover(); rec != nil {
+			l.c.Log().Error("turn panic", "agent", a.ID(), "session", in.Session, "panic", rec, "stack", string(debug.Stack()))
+			if !ended {
+				errText := fmt.Sprintf("internal error: %v", rec)
+				if ss != nil {
+					l.endTurn(a, ss, in, TurnEnd{Status: "failed", Error: errText, Steps: steps})
+				} else {
+					a.SetStatus(agent.StatusFailed, errText)
+					TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: in.Session, Input: in, TurnEnd: TurnEnd{Status: "failed", Error: errText, Steps: steps}})
+				}
+			}
+		}
+	}()
+	var err error
+	ss, err = l.agents.Sessions().Get(in.Session)
 	if err != nil {
 		l.c.Log().Error("turn: session", "err", err)
 		a.SetStatus(agent.StatusFailed, "session unavailable")
+		ended = true
 		TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: in.Session, Input: in, TurnEnd: TurnEnd{Status: "failed", Error: "session unavailable: " + err.Error()}})
 		return
 	}
@@ -289,6 +318,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			_, _ = ss.Append(session.TypeTurnEnd, a.ID(), TurnEnd{Status: "rejected"})
 		}
 		a.SetStatus(agent.StatusIdle, "")
+		ended = true
 		// Waiters (workflows, subagents) track inputs by turn end.
 		TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, TurnEnd: TurnEnd{Status: "rejected", Error: fmt.Sprint(err)}})
 		return
@@ -298,6 +328,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		if err := ResolveInput(d, ctx, &in); err != nil {
 			_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"text": fmt.Sprintf("input rejected: %v", err)})
 			a.SetStatus(agent.StatusIdle, "")
+			ended = true
 			TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, TurnEnd: TurnEnd{Status: "rejected", Error: err.Error()}})
 			return
 		}
@@ -311,11 +342,13 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		// an instruction to the agent, not something the person said
 		if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: GreetingTag, Text: in.Text}); err != nil {
 			a.SetStatus(agent.StatusFailed, err.Error())
+			ended = true
 			TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, TurnEnd: TurnEnd{Status: "failed", Error: "could not record input: " + err.Error()}})
 			return
 		}
 	} else if _, err := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: in.Text, From: in.From, To: a.ID(), Attachments: in.Attachments, Reply: in.Reply, Use: in.Use}); err != nil {
 		a.SetStatus(agent.StatusFailed, err.Error())
+		ended = true
 		TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, TurnEnd: TurnEnd{Status: "failed", Error: "could not record input: " + err.Error()}})
 		return
 	}
@@ -326,17 +359,17 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 
 	ref, ok := l.selectModel(a, in)
 	if !ok {
-		l.endTurn(a, ss, in, TurnEnd{Status: "failed", Error: "no model configured"})
+		finish(TurnEnd{Status: "failed", Error: "no model configured"})
 		return
 	}
 	_, _ = ss.Append(session.TypeTurnStart, a.ID(), TurnStart{Input: in.ID, Model: ref, Tag: in.Tag})
 	TurnStarted.Emit(d, TurnStartEvent{Agent: a, Session: ss, Input: in})
 
-	steps := 0
 	var watch stuckWatch
+	finished := false
 	for steps < l.cfg.MaxSteps {
 		if ctx.Err() != nil {
-			l.endTurn(a, ss, in, TurnEnd{Status: stopStatus(parent), Steps: steps})
+			finish(TurnEnd{Status: stopStatus(parent), Steps: steps})
 			return
 		}
 		if steps > 0 {
@@ -348,10 +381,10 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		ref, resp, err = l.step(ctx, a, ss, ref, steps, agent.Stricter(a.Mode(), in.Mode))
 		if err != nil {
 			if ctx.Err() != nil {
-				l.endTurn(a, ss, in, TurnEnd{Status: stopStatus(parent), Steps: steps})
+				finish(TurnEnd{Status: stopStatus(parent), Steps: steps})
 				return
 			}
-			l.endTurn(a, ss, in, TurnEnd{Status: "failed", Error: err.Error(), Steps: steps})
+			finish(TurnEnd{Status: "failed", Error: err.Error(), Steps: steps})
 			return
 		}
 		calls := resp.Message.ToolCalls()
@@ -379,11 +412,16 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			_, _ = ss.Append(session.TypeInject, a.ID(), session.InjectData{Text: v.text, Source: "watchdog"})
 		case stuckStop:
 			_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"text": v.text})
-			l.endTurn(a, ss, in, TurnEnd{Status: "failed", Error: v.text, Steps: steps})
+			finish(TurnEnd{Status: "failed", Error: v.text, Steps: steps})
 			return
 		}
 		_, _ = ss.Append(session.TypeStepEnd, a.ID(), map[string]int{"step": steps})
+		if ctx.Err() != nil {
+			finish(TurnEnd{Status: stopStatus(parent), Steps: steps})
+			return
+		}
 		if stop {
+			finished = true
 			break
 		}
 		if len(calls) > 0 {
@@ -400,15 +438,21 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			cont = cont || m
 		}
 		if !cont {
+			finished = true
 			break
 		}
 	}
 	status := "completed"
 	errMsg := ""
-	if steps >= l.cfg.MaxSteps {
-		errMsg = fmt.Sprintf("stopped after %d steps", steps)
+	if !finished {
+		if ctx.Err() != nil {
+			status = stopStatus(parent)
+		} else {
+			status = "failed"
+			errMsg = fmt.Sprintf("stopped after %d steps", steps)
+		}
 	}
-	l.endTurn(a, ss, in, TurnEnd{Status: status, Error: errMsg, Steps: steps})
+	finish(TurnEnd{Status: status, Error: errMsg, Steps: steps})
 }
 
 // join records the queued messages that can join the turn of in
@@ -430,7 +474,9 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 		}
 		if xp.Logged {
 			n++
-		} else if _, err := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: xp.Text, From: xp.From, To: a.ID(), Attachments: xp.Attachments, Reply: xp.Reply, Use: xp.Use}); err == nil {
+		} else if _, err := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: xp.Text, From: xp.From, To: a.ID(), Attachments: xp.Attachments, Reply: xp.Reply, Use: xp.Use}); err != nil {
+			l.c.Log().Warn("join: failed to record user message", "agent", a.ID(), "session", ss.ID(), "input", xp.ID, "err", err)
+		} else {
 			n++
 		}
 	}
@@ -536,23 +582,27 @@ func SystemSections(p *prompt.Assembler, a *agent.Agent) []prompt.Section {
 	return p.Sections(a.ID())
 }
 
-// System renders a's system prompt (as prompt.Assembler.Assemble does).
-func System(p *prompt.Assembler, a *agent.Agent) string {
+func joinSections(secs []prompt.Section) string {
 	var parts []string
-	for _, s := range SystemSections(p, a) {
+	for _, s := range secs {
 		parts = append(parts, s.Text)
 	}
 	return strings.Join(parts, "\n\n")
 }
 
+// System renders a's system prompt (as prompt.Assembler.Assemble does).
+func System(p *prompt.Assembler, a *agent.Agent) string {
+	return joinSections(SystemSections(p, a))
+}
+
 func (l *loop) system(a *agent.Agent) string { return System(l.prompts, a) }
 
-// build makes the request of a step; section is the tool search section
-// added to its system prompt ("" for none).
-func (l *loop) build(a *agent.Agent, ss *session.Session, ad llm.Adapter, ref llm.ModelRef, mode string, win int) (req llm.Request, section string) {
-	plan := l.planTools(a, ss, ad, ref.Model, win)
+// build makes the request of a step using pre-snapshotted prompt sections and
+// session events; section is the tool search section added to its system prompt.
+func (l *loop) buildWith(a *agent.Agent, ss *session.Session, ad llm.Adapter, ref llm.ModelRef, mode string, win int, secs []prompt.Section, events []session.Event) (req llm.Request, section string) {
+	plan := l.planToolsWith(a, ss, ad, ref.Model, win, events)
 	l.offers.set(a.ID(), ss.ID(), plan)
-	system := l.system(a)
+	system := joinSections(secs)
 	if plan.Section != "" {
 		system = strings.TrimSpace(system + "\n\n" + plan.Section)
 	}
@@ -560,7 +610,7 @@ func (l *loop) build(a *agent.Agent, ss *session.Session, ad llm.Adapter, ref ll
 		Model:       ref.Model,
 		Effort:      ref.Effort,
 		System:      system,
-		Messages:    session.DeriveMessagesWith(ss.Events(), a.ID(), l.agents.Names(), session.DeriveOptions{AppendOnly: llm.KeepsPrefix(ad, ref.Model)}),
+		Messages:    session.DeriveMessagesWith(events, a.ID(), l.agents.Names(), session.DeriveOptions{AppendOnly: llm.KeepsPrefix(ad, ref.Model)}),
 		Tools:       plan.Tools,
 		NativeTools: a.Spec().NativeTools,
 		Agent:       a.ID(),
@@ -570,12 +620,38 @@ func (l *loop) build(a *agent.Agent, ss *session.Session, ad llm.Adapter, ref ll
 	}, plan.Section
 }
 
+func transientRetryDelay(err error, attempt int) (time.Duration, bool) {
+	var le *llm.Error
+	if !errors.As(err, &le) {
+		return 0, false
+	}
+	if le.Kind != llm.ErrRateLimited && le.Kind != llm.ErrUnavailable {
+		return 0, false
+	}
+	const maxBackoff = 5 * time.Second
+	delay := 200 * time.Millisecond << attempt
+	if le.RetryAfter > 0 {
+		delay = le.RetryAfter
+	}
+	if delay > maxBackoff {
+		delay = maxBackoff
+	}
+	return delay, true
+}
+
 // step performs one model request with failover; returns the model that
 // finally answered.
 func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, ref llm.ModelRef, n int, mode string) (llm.ModelRef, llm.Response, error) {
 	d := kernel.For(l.c, a.ID())
 	tried := map[string]bool{}
+	const (
+		maxCompactionsPerStep = 2
+		maxTransientRetries   = 2
+	)
+	compactions := 0
 	compacted := false
+	prevWin := 0
+	retries := 0
 	for {
 		ad, ok := l.llms.Get(ref.Provider)
 		if !ok {
@@ -585,18 +661,26 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 				return ref, llm.Response{}, err
 			}
 			ref = next
+			retries = 0
 			continue
 		}
 		win := l.window(ctx, ad, ref)
-		req, section := l.build(a, ss, ad, ref, mode, win)
+		if prevWin > 0 && win < prevWin && compactions < maxCompactionsPerStep {
+			compacted = false
+		}
+		prevWin = win
+		secs := SystemSections(l.prompts, a)
+		events := ss.Events()
+		req, section := l.buildWith(a, ss, ad, ref, mode, win, secs, events)
 		req.Tools = ChatTools(a, req.Tools)
 		if h, ok := kernel.Lookup[Hydrator](l.c, AttachmentsKey); ok {
 			h.Hydrate(ctx, a.Workspace(), ad, ref.Model, &req)
 		}
 		est := EstimateContext(req)
-		if !compacted && float64(est) > l.cfg.CompactThreshold*float64(win) {
+		if !compacted && compactions < maxCompactionsPerStep && float64(est) > l.cfg.CompactThreshold*float64(win) {
 			if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
 				compacted = true
+				compactions++
 				if err := cp.Compact(ctx, a, ss, ref, "threshold"); err != nil {
 					l.c.Log().Warn("compaction failed", "agent", a.ID(), "err", err)
 				}
@@ -615,13 +699,26 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			// a plain chat stays plain whatever a Request listener added
 			req.System, req.Tools, req.NativeTools = "", nil, nil
 		}
+		// Re-estimate after Request middleware so additions are reflected in
+		// StepStart.ContextTokens and threshold compaction checks.
+		est = EstimateContext(req)
+		if !compacted && compactions < maxCompactionsPerStep && float64(est) > l.cfg.CompactThreshold*float64(win) {
+			if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
+				compacted = true
+				compactions++
+				if err := cp.Compact(ctx, a, ss, ref, "threshold"); err != nil {
+					l.c.Log().Warn("compaction failed", "agent", a.ID(), "err", err)
+				}
+				continue
+			}
+		}
 		if llm.KeepsPrefix(ad, ref.Model) {
 			// what an append-only provider needs to keep its requests'
 			// start as it was (see llm.PrefixKeeper)
-			req.SystemParts = systemParts(SystemSections(l.prompts, a), section, req.System)
+			req.SystemParts = systemParts(secs, section, req.System)
 			req.Store = sessionStore{ss: ss, agent: a.ID()}
 		}
-		l.record(a, ss, req)
+		l.recordWith(a, ss, req, secs)
 		_, _ = ss.Append(session.TypeStepStart, a.ID(), StepStart{Step: n, Model: ref, ContextTokens: est, ContextWindow: win})
 
 		resp, err := ad.Stream(ctx, req, func(ch llm.Chunk) error {
@@ -652,9 +749,10 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			return ref, llm.Response{}, ctx.Err()
 		}
 		RequestError.Emit(d, err)
-		if llm.KindOf(err) == llm.ErrContextOverflow && !compacted {
+		if llm.KindOf(err) == llm.ErrContextOverflow && !compacted && compactions < maxCompactionsPerStep {
 			if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
 				compacted = true
+				compactions++
 				if cerr := cp.Compact(ctx, a, ss, ref, "overflow"); cerr == nil {
 					continue
 				}
@@ -665,8 +763,22 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		}
 		next, ok := l.failover(ctx, a, ss, ref, err, tried)
 		if !ok {
+			if retries < maxTransientRetries {
+				if delay, retryable := transientRetryDelay(err, retries); retryable {
+					retries++
+					timer := time.NewTimer(delay)
+					select {
+					case <-ctx.Done():
+						timer.Stop()
+						return ref, llm.Response{}, ctx.Err()
+					case <-timer.C:
+					}
+					continue
+				}
+			}
 			return ref, llm.Response{}, fmt.Errorf("no available model: %w", err)
 		}
+		retries = 0
 		ref = next
 	}
 }
@@ -749,7 +861,6 @@ type stuckWatch struct {
 	repeats  int // consecutive identical call+result
 	failures int // consecutive failing calls
 	nudged   bool
-	nudgedAt int // repeats / failures when nudged
 }
 
 // Thresholds.
@@ -785,6 +896,11 @@ func (w *stuckWatch) see(name string, args json.RawMessage, r tools.Result) {
 		w.failures++
 	} else {
 		w.failures = 0
+	}
+	// Reset nudged once the agent makes progress (a non-repeated succeeding
+	// call), so a subsequent stall later in the turn gets nudged again.
+	if w.repeats < stuckRepeatNudge && w.failures == 0 {
+		w.nudged = false
 	}
 }
 

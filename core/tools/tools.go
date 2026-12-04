@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -259,14 +260,15 @@ var (
 
 // Registry is the `tools` service.
 type Registry struct {
-	host *kernel.Host
-	reg  *scope.Registry[*Tool]
+	host    *kernel.Host
+	hostCtx context.Context
+	reg     *scope.Registry[*Tool]
 	// policy is the service key of the required policy plugin (rules
 	// engine). While it is missing, only read/none categories run.
 	policy string
 	// teamOf resolves an agent's team, for team-scoped tools (set by the
 	// agents plugin).
-	teamOf func(agent string) string
+	teamOf atomic.Pointer[func(agent string) string]
 	park   parking
 	conns  connectorState
 	gate   atomic.Pointer[Gate]
@@ -278,19 +280,32 @@ type Registry struct {
 type Gate func(call Call, tool *Tool, found bool) (res Result, stop bool)
 
 // SetGate installs the call gate (the agent loop's tool-search gate).
-func (r *Registry) SetGate(g Gate) { r.gate.Store(&g) }
+func (r *Registry) SetGate(g Gate) {
+	if g == nil {
+		r.gate.Store(nil)
+		return
+	}
+	r.gate.Store(&g)
+}
 
 // SetTeamOf installs the agent → team resolver team-scoped tools need.
-func (r *Registry) SetTeamOf(f func(agent string) string) { r.teamOf = f }
+func (r *Registry) SetTeamOf(f func(agent string) string) {
+	if f == nil {
+		r.teamOf.Store(nil)
+		return
+	}
+	r.teamOf.Store(&f)
+}
 
 func (r *Registry) inTeam(agent string, t *Tool) bool {
 	if len(t.Teams) == 0 {
 		return true
 	}
-	if agent == "" || r.teamOf == nil {
+	fp := r.teamOf.Load()
+	if agent == "" || fp == nil || *fp == nil {
 		return false
 	}
-	return slices.Contains(t.Teams, r.teamOf(agent))
+	return slices.Contains(t.Teams, (*fp)(agent))
 }
 
 // visibleTo applies the per-agent filters on top of scoping: the tool's
@@ -385,7 +400,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 	if ss != nil {
 		// Record before executing so a crash leaves a visible open call.
 		if _, err := ss.Append(session.TypeToolCall, call.Agent, session.ToolCallData{Call: llm.ToolCall{ID: call.ID, Name: call.Name, Args: call.Args}}); err != nil {
-			return r.finish(ctx, d, Execution{Call: call, Result: Errorf("tool call could not be recorded: %v", err), Denied: true})
+			return r.finish(ctx, d, Execution{Call: call, Result: Errorf("tool call could not be recorded: %v", err), Denied: true}, false)
 		}
 	}
 	OnCall.Emit(d, call)
@@ -394,21 +409,22 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 	if ok && ss != nil && !availableIn(tool, ss.Meta().Kind) {
 		ok = false
 	}
-	if g := r.gate.Load(); g != nil {
+	if g := r.gate.Load(); g != nil && *g != nil {
 		if res, stop := (*g)(call, tool, ok); stop {
-			return r.finish(ctx, d, Execution{Call: call, Result: res})
+			return r.finish(ctx, d, Execution{Call: call, Result: res}, true)
 		}
 	}
 	if !ok {
-		return r.finish(ctx, d, Execution{Call: call, Result: Errorf("unknown tool: %s", call.Name)})
+		return r.finish(ctx, d, Execution{Call: call, Result: Errorf("unknown tool: %s", call.Name)}, true)
 	}
 	if err := validate(tool, call.Args); err != nil {
-		return r.finish(ctx, d, Execution{Call: call, Result: Errorf("invalid arguments for %s: %v", call.Name, err)})
+		return r.finish(ctx, d, Execution{Call: call, Result: Errorf("invalid arguments for %s: %v", call.Name, err)}, true)
 	}
 
 	dec := &Decision{Call: &call, Tool: tool, Category: tool.Category, Verdict: Allow, Rememberable: true}
 	if tool.Classify != nil {
-		if cat, sum := tool.Classify(call); cat != "" {
+		cat, sum := r.safeClassify(tool, call)
+		if cat != "" {
 			dec.Category, dec.Summary = cat, sum
 		} else {
 			dec.Summary = sum
@@ -419,7 +435,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 	}
 	dec, err := PreExecute.Run(d, ctx, dec, func(_ context.Context, x *Decision) (*Decision, error) { return x, nil })
 	if err != nil || dec == nil {
-		return r.finish(ctx, d, Execution{Call: call, Result: Errorf("denied: pre-execute failed: %v", err), Denied: true})
+		return r.finish(ctx, d, Execution{Call: call, Result: Errorf("denied: pre-execute failed: %v", err), Denied: true}, true)
 	}
 	exe := Execution{Call: call, Category: dec.Category}
 	if r.policy != "" && dec.Verdict == Allow && dec.Category != CategoryRead && dec.Category != CategoryNone {
@@ -429,12 +445,12 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 	}
 	if dec.Verdict == Deny {
 		exe.Result, exe.Denied = Errorf("denied: %s", dec.Reason), true
-		return r.finish(ctx, d, exe)
+		return r.finish(ctx, d, exe, true)
 	}
 	// Guards may only deny or abstain; they cannot re-allow.
 	if reason, denied := Guard.Run(d, ctx, dec); denied {
 		exe.Result, exe.Denied = Errorf("denied: %s", reason), true
-		return r.finish(ctx, d, exe)
+		return r.finish(ctx, d, exe, true)
 	}
 	if dec.Verdict == Ask {
 		svc, ok := kernel.Lookup[*approval.Service](c, approval.ServiceKey)
@@ -444,7 +460,9 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 			if r.park.take(key) {
 				// the person approved this exact call while it was parked
 				dd = approval.Decision{Outcome: approval.OutcomeAllowedOnce, By: "earlier approval"}
-				_, _ = ss.Append(session.TypeApprovalDecided, call.Agent, approval.DecidedData{CallID: call.ID, Decision: dd})
+				if _, err := ss.Append(session.TypeApprovalDecided, call.Agent, approval.DecidedData{CallID: call.ID, Decision: dd}); err != nil && r.host != nil {
+					r.host.Log().Warn("tools: failed to append approval decision", "agent", call.Agent, "callId", call.ID, "err", err)
+				}
 			} else {
 				req := approval.Request{
 					CallID: call.ID, Session: ss.ID(), Agent: call.Agent, Tool: call.Name,
@@ -465,7 +483,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 					})
 				if parked {
 					exe.Result, exe.Parked = Text(ParkedResult), true
-					return r.finish(ctx, d, exe)
+					return r.finish(ctx, d, exe, true)
 				}
 			}
 		}
@@ -476,7 +494,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 				msg += ": " + dd.Message
 			}
 			exe.Result, exe.Denied = Errorf("not approved (%s). Re-plan without this action or ask the user.", msg), true
-			return r.finish(ctx, d, exe)
+			return r.finish(ctx, d, exe, true)
 		}
 		if dd.Remember {
 			OnRemember.Emit(d, Remembered{Agent: call.Agent, Category: dec.Category, Confirmed: dd.Confirmed || !dec.ConfirmRemember})
@@ -497,11 +515,25 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 		res = Errorf("cancelled")
 	}
 	exe.Result = res
-	return r.finish(ctx, d, exe)
+	return r.finish(ctx, d, exe, true)
 }
 
-func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Execution) Execution {
-	res, err := PostExecute.Run(d, ctx, exe, func(_ context.Context, e Execution) (Result, error) { return e.Result, nil })
+func (r *Registry) safeClassify(tool *Tool, call Call) (cat, sum string) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			if r.host != nil {
+				r.host.Log().Error("tool classify panic", "tool", tool.Name, "agent", call.Agent, "panic", rec)
+			}
+			cat, sum = "", ""
+		}
+	}()
+	return tool.Classify(call)
+}
+
+func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Execution, recordResult bool) Execution {
+	postCtx, postCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	res, err := PostExecute.Run(d, postCtx, exe, func(_ context.Context, e Execution) (Result, error) { return e.Result, nil })
+	postCancel()
 	if err == nil {
 		exe.Result = res
 	} else {
@@ -511,11 +543,15 @@ func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Executio
 	}
 	// finalized: immutable from here
 	OnResult.Emit(d, exe)
-	if ss := exe.Call.Session; ss != nil {
-		_, _ = ss.Append(session.TypeToolResult, exe.Call.Agent, llm.ToolResult{
-			CallID: exe.Call.ID, Name: exe.Call.Name, Content: exe.Result.Content, IsError: exe.Result.IsError,
-			Attachments: exe.Result.Attachments,
-		})
+	if recordResult {
+		if ss := exe.Call.Session; ss != nil {
+			if _, err := ss.Append(session.TypeToolResult, exe.Call.Agent, llm.ToolResult{
+				CallID: exe.Call.ID, Name: exe.Call.Name, Content: exe.Result.Content, IsError: exe.Result.IsError,
+				Attachments: exe.Result.Attachments,
+			}); err != nil && r.host != nil {
+				r.host.Log().Warn("tools: failed to append tool result", "agent", exe.Call.Agent, "callId", exe.Call.ID, "err", err)
+			}
+		}
 	}
 	return exe
 }
@@ -551,10 +587,14 @@ func validate(t *Tool, args json.RawMessage) error {
 }
 
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	if n <= 0 {
+		return ""
+	}
+	r := []rune(s)
+	if len(r) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	return string(r[:n]) + "…"
 }
 
 // Plugin provides the `tools` service. Config: {"requirePolicy": "rules"}
@@ -570,7 +610,9 @@ var Plugin = kernel.Register(kernel.Spec{
 			return err
 		}
 		r := NewRegistry(c.Host())
+		r.hostCtx = c.Context()
 		r.policy = cfg.RequirePolicy
+		c.Defer(r.CancelAllParked)
 		return c.Provide(ServiceKey, r)
 	},
 })

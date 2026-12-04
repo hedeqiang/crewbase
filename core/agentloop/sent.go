@@ -157,8 +157,9 @@ func (l *loop) persistSent(a *agent.Agent, ss *session.Session, rec *RecordedReq
 			}
 		}
 	}
-	l.sentMu.Lock()
-	defer l.sentMu.Unlock()
+	mu := l.sentLocks.forSession(ss.ID())
+	mu.Lock()
+	defer mu.Unlock()
 	notes := map[string]sentNote{}
 	if b, err := ss.ReadState(sentFile); err == nil {
 		_ = json.Unmarshal(b, &notes)
@@ -174,8 +175,8 @@ func (l *loop) persistSent(a *agent.Agent, ss *session.Session, rec *RecordedReq
 // record keeps a light copy of req as sent: attachment bytes are dropped
 // (their context size is kept in Attachment.Tokens) and the system prompt
 // is split into the agent's sections plus what was added to them.
-func (l *loop) record(a *agent.Agent, ss *session.Session, req llm.Request) {
-	rec := &RecordedRequest{Tools: append([]llm.ToolSchema(nil), req.Tools...), System: splitSystem(SystemSections(l.prompts, a), req.System)}
+func (l *loop) recordWith(a *agent.Agent, ss *session.Session, req llm.Request, secs []prompt.Section) {
+	rec := &RecordedRequest{Tools: append([]llm.ToolSchema(nil), req.Tools...), System: splitSystem(secs, req.System)}
 	for _, m := range req.Messages {
 		cm := m
 		cm.Parts = make([]llm.Part, len(m.Parts))
@@ -190,10 +191,7 @@ func (l *loop) record(a *agent.Agent, ss *session.Session, req llm.Request) {
 		}
 		rec.Messages = append(rec.Messages, cm)
 	}
-	var seq int64
-	if ev := ss.Events(); len(ev) > 0 {
-		seq = ev[len(ev)-1].Seq
-	}
+	seq := ss.LastSeq()
 	l.sent.set(a.ID(), ss.ID(), sentEntry{req: rec, seq: seq})
 	l.persistSent(a, ss, rec, seq)
 }

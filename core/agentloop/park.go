@@ -20,10 +20,12 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -51,13 +53,18 @@ type parkedCall struct {
 	Tool    string `json:"tool"`
 }
 
+const (
+	decidedTTL = 5 * time.Minute
+	maxDecided = 512
+)
+
 type parkBook struct {
 	mu   sync.Mutex
 	path string
 	m    map[string]parkedCall // call id →
 	// decided: calls whose decision came before they were recorded (the
-	// decision runs on its own goroutine); add skips them
-	decided map[string]bool
+	// decision runs on its own goroutine); add skips them. Bounded by TTL/cap.
+	decided map[string]time.Time
 }
 
 func (b *parkBook) load() []parkedCall {
@@ -81,16 +88,39 @@ func (b *parkBook) saveLocked() {
 		_ = os.Remove(b.path)
 		return
 	}
-	raw, _ := json.MarshalIndent(xs, "", "  ")
-	tmp := b.path + ".tmp"
-	if os.WriteFile(tmp, raw, 0o600) == nil {
-		_ = os.Rename(tmp, b.path)
+	raw, err := json.MarshalIndent(xs, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = atomicfile.WriteFile(b.path, raw, 0o600)
+}
+
+func (b *parkBook) pruneDecidedLocked(now time.Time) {
+	if len(b.decided) == 0 {
+		return
+	}
+	for k, ts := range b.decided {
+		if now.Sub(ts) > decidedTTL {
+			delete(b.decided, k)
+		}
+	}
+	for len(b.decided) > maxDecided {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, ts := range b.decided {
+			if oldestKey == "" || ts.Before(oldestAt) {
+				oldestKey, oldestAt = k, ts
+			}
+		}
+		delete(b.decided, oldestKey)
 	}
 }
 
 func (b *parkBook) add(p parkedCall) {
 	b.mu.Lock()
-	if b.decided[p.CallID] {
+	now := time.Now()
+	b.pruneDecidedLocked(now)
+	if _, ok := b.decided[p.CallID]; ok {
 		delete(b.decided, p.CallID)
 		b.mu.Unlock()
 		return
@@ -105,14 +135,17 @@ func (b *parkBook) add(p parkedCall) {
 
 func (b *parkBook) remove(callID string) {
 	b.mu.Lock()
+	now := time.Now()
+	b.pruneDecidedLocked(now)
 	if _, ok := b.m[callID]; ok {
 		delete(b.m, callID)
 		b.saveLocked()
 	} else {
 		if b.decided == nil {
-			b.decided = map[string]bool{}
+			b.decided = map[string]time.Time{}
 		}
-		b.decided[callID] = true
+		b.decided[callID] = now
+		b.pruneDecidedLocked(now)
 	}
 	b.mu.Unlock()
 }
@@ -182,6 +215,11 @@ func (l *loop) replyInsteadOfApproval(agentID string) {
 	cur := v.(agent.Input)
 	q := a.Queue()
 	if len(q) == 0 {
+		return
+	}
+	// Choosing "Queue" in the same session explicitly asks to wait for the
+	// current turn rather than parking its active approval.
+	if q[0].Session == cur.Session && q[0].Queue {
 		return
 	}
 	if q[0].Tag == "" && agent.Joinable(cur, q[0]) {

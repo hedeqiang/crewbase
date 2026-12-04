@@ -18,10 +18,57 @@ type Entry struct {
 	Name        string         `yaml:"name,omitempty" json:"name,omitempty"`
 	Config      map[string]any `yaml:"config,omitempty" json:"config,omitempty"`
 	Disabled    bool           `yaml:"disabled,omitempty" json:"disabled,omitempty"`
+	disabledSet bool           // true when "disabled" was explicitly set (YAML/JSON/WithDisabled)
 	Runtime     string         `yaml:"runtime,omitempty" json:"runtime,omitempty"` // "" (builtin) | process | wasm
 	Permissions []string       `yaml:"permissions,omitempty" json:"permissions,omitempty"`
 	Isolate     []string       `yaml:"isolate,omitempty" json:"isolate,omitempty"`
 	Group       string         `yaml:"group,omitempty" json:"group,omitempty"`
+}
+
+// WithDisabled returns a copy of e with Disabled explicitly set, so ApplyPatch
+// knows to override the base entry's Disabled flag even when setting it to false.
+func (e Entry) WithDisabled(v bool) Entry {
+	e.Disabled = v
+	e.disabledSet = true
+	return e
+}
+
+// UnmarshalYAML decodes an Entry while recording whether the "disabled" key
+// was explicitly present in the YAML mapping.
+func (e *Entry) UnmarshalYAML(value *yaml.Node) error {
+	type rawEntry Entry
+	var raw rawEntry
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	*e = Entry(raw)
+	if value.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(value.Content); i += 2 {
+			if value.Content[i].Value == "disabled" {
+				e.disabledSet = true
+				break
+			}
+		}
+	}
+	return nil
+}
+
+// UnmarshalJSON decodes an Entry while recording whether the "disabled" key
+// was explicitly present in the JSON object.
+func (e *Entry) UnmarshalJSON(data []byte) error {
+	type rawEntry Entry
+	var raw rawEntry
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*e = Entry(raw)
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err == nil {
+		if _, ok := m["disabled"]; ok {
+			e.disabledSet = true
+		}
+	}
+	return nil
 }
 
 // Bundle is a named, ordered list of entries.
@@ -125,7 +172,9 @@ func ApplyPatch(base, patch []Entry) []Entry {
 			out = append(out, p)
 		case p.Name == "":
 			e := out[idx]
-			e.Disabled = p.Disabled
+			if p.Disabled || p.disabledSet {
+				e.Disabled = p.Disabled
+			}
 			if p.Config != nil {
 				merged := make(map[string]any, len(e.Config)+len(p.Config))
 				for k, v := range e.Config {
@@ -194,16 +243,18 @@ func DumpConfig(entries []Entry) string {
 }
 
 func specFor(e Entry) (Spec, error) {
-	catalogMu.RLock()
-	defer catalogMu.RUnlock()
 	if e.Runtime != "" && e.Runtime != "builtin" {
+		catalogMu.RLock()
 		l, ok := runtimes[e.Runtime]
+		catalogMu.RUnlock()
 		if !ok {
 			return Spec{}, fmt.Errorf("no loader for runtime %q", e.Runtime)
 		}
 		return l(e)
 	}
+	catalogMu.RLock()
 	s, ok := catalog[e.Name]
+	catalogMu.RUnlock()
 	if !ok {
 		return Spec{}, fmt.Errorf("unknown plugin %q", e.Name)
 	}
@@ -237,7 +288,7 @@ func (h *Host) ApplyEntries(entries []Entry) error {
 	// unload in reverse order
 	for i := len(ids) - 1; i >= 0; i-- {
 		id := ids[i]
-		if w, ok := want[id]; !ok || !reflect.DeepEqual(normalize(w), normalize(current[id])) {
+		if w, ok := want[id]; !ok || !entriesEqual(w, current[id]) {
 			h.Unload(id)
 		}
 	}
@@ -293,9 +344,15 @@ func (p *Plugin) entry() Entry {
 	return Entry{ID: p.opts.ID, Name: p.spec.Name, Config: p.opts.Config, Isolate: p.opts.Isolate, Group: p.opts.Group}
 }
 
-func normalize(e Entry) string {
-	b, _ := json.Marshal(e)
-	return string(b)
+func entriesEqual(a, b Entry) bool {
+	ba, erra := json.Marshal(a)
+	bb, errb := json.Marshal(b)
+	if erra != nil || errb != nil {
+		a.disabledSet = false
+		b.disabledSet = false
+		return reflect.DeepEqual(a, b)
+	}
+	return string(ba) == string(bb)
 }
 
 // Decode converts the plugin's raw config into T (via JSON round trip).

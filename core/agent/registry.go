@@ -21,6 +21,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/mozillazg/go-pinyin"
 )
@@ -64,6 +65,9 @@ type Registry struct {
 	fallbackAt time.Time
 	// roots gives the folders besides its workspace an agent works in.
 	roots atomic.Pointer[func(agent string) (rw, ro []string)]
+	// singleflight guard for background adoptDefaults runs.
+	adopting     atomic.Bool
+	adoptPending atomic.Bool
 }
 
 // SetExtraRoots names the folders, besides its workspace, an agent works
@@ -162,7 +166,6 @@ func (r *Registry) Create(spec Spec) (*Agent, error) {
 	if len(spec.Models) == 0 {
 		spec.Models = r.availableDefaults()
 	}
-	r.mu.Lock()
 	if spec.ID == "" || (spec.Kind == KindChat && spec.ID == "chat") {
 		base := Slug(spec.Name)
 		// a template's key reads better than pinyin (researcher, not diao-yan-yuan)
@@ -172,28 +175,46 @@ func (r *Registry) Create(spec Spec) (*Agent, error) {
 		if spec.Kind == KindChat {
 			base = "chat"
 		}
-		spec.ID = base
-		// in a folder of the person's choosing, never adopt one of theirs
-		taken := func(id string) bool {
-			if _, ok := r.agents[id]; ok {
-				return true
+		for i := 1; ; i++ {
+			cand := base
+			if i > 1 {
+				cand = fmt.Sprintf("%s-%d", base, i)
 			}
-			if spec.Ephemeral {
-				return false
+			r.mu.Lock()
+			_, inMem := r.agents[cand]
+			if !inMem && spec.Ephemeral {
+				r.agents[cand] = nil // reserve
+				spec.ID = cand
+				r.mu.Unlock()
+				break
 			}
-			ents, err := os.ReadDir(filepath.Join(r.base(), id))
-			return err == nil && len(ents) > 0
+			r.mu.Unlock()
+			if inMem {
+				continue
+			}
+			// in a folder of the person's choosing, never adopt one of theirs
+			if ents, err := os.ReadDir(filepath.Join(r.base(), cand)); err == nil && len(ents) > 0 {
+				continue
+			}
+			r.mu.Lock()
+			if _, ok := r.agents[cand]; ok {
+				r.mu.Unlock()
+				continue
+			}
+			r.agents[cand] = nil // reserve
+			spec.ID = cand
+			r.mu.Unlock()
+			break
 		}
-		for i := 2; taken(spec.ID); i++ {
-			spec.ID = fmt.Sprintf("%s-%d", base, i)
+	} else {
+		r.mu.Lock()
+		if _, exists := r.agents[spec.ID]; exists {
+			r.mu.Unlock()
+			return nil, fmt.Errorf("agent %s exists", spec.ID)
 		}
-	}
-	if r.agents[spec.ID] != nil {
+		r.agents[spec.ID] = nil // reserve
 		r.mu.Unlock()
-		return nil, fmt.Errorf("agent %s exists", spec.ID)
 	}
-	r.agents[spec.ID] = nil // reserve
-	r.mu.Unlock()
 
 	spec.Created = time.Now().UTC()
 	ss, err := r.sessions.Create(session.Meta{Kind: "agent", Title: spec.Name, Agents: []string{spec.ID}, Folder: spec.Folder})
@@ -235,17 +256,17 @@ func (r *Registry) unreserve(id string) {
 }
 
 func (r *Registry) publish(spec Spec) (*Agent, error) {
-	a := &Agent{reg: r, id: spec.ID, created: spec.Created, spec: spec, status: StatusIdle, wake: make(chan struct{}, 1)}
+	a := &Agent{reg: r, id: spec.ID, created: spec.Created, spec: cloneSpec(spec), status: StatusIdle, wake: make(chan struct{}, 1)}
 	a.ctx = r.c.Fork(spec.ID)
 	if _, err := Setup.Run(a.ctx, a.ctx.Context(), a); err != nil {
 		a.ctx.Dispose()
 		r.unreserve(spec.ID)
 		return nil, fmt.Errorf("agent setup: %w", err)
 	}
+	r.restoreQueue(a)
 	r.mu.Lock()
 	r.agents[spec.ID] = a
 	r.mu.Unlock()
-	r.restoreQueue(a)
 	if _, err := Created.Run(a.ctx, a.ctx.Context(), a); err != nil {
 		r.c.Log().Warn("agent/created listener failed", "agent", spec.ID, "err", err)
 	}
@@ -266,6 +287,7 @@ func (r *Registry) restoreQueue(a *Agent) {
 	// paused or not: the latest pause / resume in any of its conversations
 	// (they are written where the agent was then; map order must not decide)
 	var pausedAt time.Time
+	var paused bool
 	for id := range ids {
 		ss, err := r.sessions.Get(id)
 		if err != nil {
@@ -314,7 +336,7 @@ func (r *Registry) restoreQueue(a *Agent) {
 			case session.TypeQueuePaused, session.TypeQueueResumed:
 				if !e.Time.Before(pausedAt) {
 					pausedAt = e.Time
-					a.paused = e.Type == session.TypeQueuePaused
+					paused = e.Type == session.TypeQueuePaused
 				}
 			}
 		}
@@ -330,7 +352,10 @@ func (r *Registry) restoreQueue(a *Agent) {
 		}
 	}
 	sort.SliceStable(pending, func(i, j int) bool { return pending[i].Queued.Before(pending[j].Queued) })
+	a.mu.Lock()
+	a.paused = paused
 	a.queue = pending
+	a.mu.Unlock()
 }
 
 func writeIfMissing(path, content string) {
@@ -367,18 +392,13 @@ func (r *Registry) persist(s Spec) error {
 		return err
 	}
 	if s.Ephemeral {
-		return os.WriteFile(r.ephemeralPath(s.ID), []byte(s.Parent), 0o600)
+		return atomicfile.WriteFile(r.ephemeralPath(s.ID), []byte(s.Parent), 0o600)
 	}
-	b, _ := json.MarshalIndent(s, "", "  ")
-	return writeAtomic(r.specPath(s.ID), b)
-}
-
-func writeAtomic(path string, b []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return atomicfile.WriteFile(r.specPath(s.ID), b, 0o600)
 }
 
 // Get returns a published agent.
@@ -463,6 +483,9 @@ func (r *Registry) Delete(id string) error {
 		return fmt.Errorf("agent %s not found", id)
 	}
 	a.Stop()
+	if tr, ok := kernel.Lookup[*tools.Registry](r.c, tools.ServiceKey); ok {
+		tr.CancelParked(id)
+	}
 	a.ctx.Dispose()
 	ws := a.ownDir()
 	if a.Spec().Ephemeral {
@@ -629,6 +652,7 @@ type Config struct {
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/agents",
 	Inject:      []string{session.ServiceKey, prompt.ServiceKey},
+	Optional:    []string{tools.ServiceKey},
 	Description: "Agent registry: workspaces, instructions, memory, queues, agent scopes.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
@@ -656,23 +680,58 @@ var Plugin = kernel.Register(kernel.Spec{
 		if ms := dropRetired(r.defaults); ms != nil {
 			r.defaults = ms
 		}
-		// team-scoped tools (a team's shared MCP servers) need the agent's team
-		if tr, ok := kernel.Lookup[*tools.Registry](c, tools.ServiceKey); ok {
+		// Wire team-scoped tools and per-agent connector lists onto tools.Registry,
+		// both when tools is already loaded and if it activates/reloads later.
+		var (
+			toolsMu    sync.Mutex
+			wiredTools *tools.Registry
+		)
+		wireTools := func() {
+			tr, ok := kernel.Lookup[*tools.Registry](c, tools.ServiceKey)
+			if !ok {
+				return
+			}
+			toolsMu.Lock()
+			if wiredTools == tr {
+				toolsMu.Unlock()
+				return
+			}
+			wiredTools = tr
+			toolsMu.Unlock()
 			tr.SetTeamOf(func(id string) string {
 				if a, ok := r.Get(id); ok {
 					return a.Spec().TeamID()
 				}
 				return ""
 			})
-			// an agent's connector list limits the connector tools it sees
 			tr.SetConnectorsOf(func(id string) ([]string, bool) {
 				if a, ok := r.Get(id); ok {
 					return a.Spec().ConnectorList()
 				}
 				return nil, false
 			})
-			Updated.Listen(c, func(Spec) { tr.Touch() })
 		}
+		wireTools()
+		kernel.PluginChanged.Listen(c, func(ev kernel.PluginEvent) {
+			if ev.To == kernel.StateActive {
+				wireTools()
+			}
+		})
+		Updated.Listen(c, func(Spec) {
+			if tr, ok := kernel.Lookup[*tools.Registry](c, tools.ServiceKey); ok {
+				tr.Touch()
+			}
+		})
+		c.Defer(func() {
+			toolsMu.Lock()
+			tr := wiredTools
+			wiredTools = nil
+			toolsMu.Unlock()
+			if tr != nil {
+				tr.SetTeamOf(nil)
+				tr.SetConnectorsOf(nil)
+			}
+		})
 		// Instructions and memory are prompt fragments resolved per agent.
 		pa := kernel.Use[*prompt.Assembler](c, prompt.ServiceKey)
 		pa.Register(c, &prompt.Fragment{Name: "agent-identity", Order: 10, Render: func(id string) string {
@@ -701,13 +760,13 @@ var Plugin = kernel.Register(kernel.Spec{
 			r.mu.Lock()
 			r.fallback = nil
 			r.mu.Unlock()
-			go r.adoptDefaults()
+			r.triggerAdoptDefaults()
 		})
 		if err := c.Provide(ServiceKey, r); err != nil {
 			return err
 		}
 		r.loadAll()
-		go r.adoptDefaults() // providers registered before this plugin loaded
+		r.triggerAdoptDefaults() // providers registered before this plugin loaded
 		return nil
 	},
 })

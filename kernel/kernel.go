@@ -58,9 +58,10 @@ type service struct {
 
 // Host is a running plugin tree.
 type Host struct {
-	mu        sync.Mutex
+	mu        sync.RWMutex
 	services  map[string]*service
 	plugins   []*Plugin
+	byID      map[string]*Plugin
 	listeners map[string][]*listener
 	seq       uint64
 	log       *slog.Logger
@@ -77,6 +78,7 @@ func NewHost(logger *slog.Logger) *Host {
 	}
 	h := &Host{
 		services:  map[string]*service{},
+		byID:      map[string]*Plugin{},
 		listeners: map[string][]*listener{},
 		log:       logger,
 	}
@@ -103,6 +105,7 @@ type LoadOptions struct {
 
 // Plugin is a loaded plugin entry.
 type Plugin struct {
+	opMu      sync.Mutex // serializes activate/deactivate/fail transitions
 	host      *Host
 	spec      Spec
 	opts      LoadOptions
@@ -127,14 +130,13 @@ func (h *Host) Load(spec Spec, opts LoadOptions) (*Plugin, error) {
 		opts.ID = spec.Name
 	}
 	h.mu.Lock()
-	for _, p := range h.plugins {
-		if p.opts.ID == opts.ID {
-			h.mu.Unlock()
-			return nil, fmt.Errorf("kernel: plugin id %q already loaded", opts.ID)
-		}
+	if _, exists := h.byID[opts.ID]; exists {
+		h.mu.Unlock()
+		return nil, fmt.Errorf("kernel: plugin id %q already loaded", opts.ID)
 	}
 	p := &Plugin{host: h, spec: spec, opts: opts, state: StatePending}
 	h.plugins = append(h.plugins, p)
+	h.byID[opts.ID] = p
 	h.dirty = true
 	h.mu.Unlock()
 	p.notify("")
@@ -145,16 +147,18 @@ func (h *Host) Load(spec Spec, opts LoadOptions) (*Plugin, error) {
 // Unload disposes a plugin and removes it from the tree.
 func (h *Host) Unload(id string) bool {
 	h.mu.Lock()
-	var target *Plugin
-	for i, p := range h.plugins {
-		if p.opts.ID == id {
-			target = p
-			h.plugins = append(h.plugins[:i:i], h.plugins[i+1:]...)
-			break
+	target, ok := h.byID[id]
+	if ok {
+		delete(h.byID, id)
+		for i, p := range h.plugins {
+			if p == target {
+				h.plugins = append(h.plugins[:i:i], h.plugins[i+1:]...)
+				break
+			}
 		}
 	}
 	h.mu.Unlock()
-	if target == nil {
+	if !ok {
 		return false
 	}
 	target.deactivate(StateDisposed)
@@ -168,6 +172,7 @@ func (h *Host) Close() {
 	h.mu.Lock()
 	ps := append([]*Plugin(nil), h.plugins...)
 	h.plugins = nil
+	h.byID = map[string]*Plugin{}
 	h.mu.Unlock()
 	for i := len(ps) - 1; i >= 0; i-- {
 		ps[i].deactivate(StateDisposed)
@@ -247,16 +252,34 @@ func (p *Plugin) missingLocked() []string {
 }
 
 func (p *Plugin) activate() {
+	var (
+		from   State
+		notify bool
+	)
+	defer func() {
+		if notify {
+			p.notify(from)
+		}
+	}()
+
+	p.opMu.Lock()
+	defer p.opMu.Unlock()
+
 	p.host.mu.Lock()
-	from := p.state
+	if p.state != StatePending || len(p.missingLocked()) > 0 {
+		p.host.mu.Unlock()
+		return
+	}
+	from = p.state
 	p.host.mu.Unlock()
-	defer p.notify(from)
+
 	ctx := newContext(p.host, p.host.root, p, "")
 	p.host.mu.Lock()
 	p.ctx = ctx
 	p.provides = nil
 	p.err = nil
 	p.host.mu.Unlock()
+	notify = true
 
 	err := safeCall(func() error {
 		if p.spec.Apply == nil {
@@ -268,16 +291,21 @@ func (p *Plugin) activate() {
 		p.host.log.Warn("plugin failed", "plugin", p.opts.ID, "err", err)
 		ctx.Dispose()
 		p.host.mu.Lock()
-		p.state, p.err, p.ctx = StateFailed, err, nil
+		if p.ctx == ctx {
+			p.state, p.err, p.ctx = StateFailed, err, nil
+		}
 		p.host.mu.Unlock()
 		return
 	}
 	p.host.mu.Lock()
-	p.state = StateActive
+	if p.ctx == ctx {
+		p.state = StateActive
+	}
 	p.host.mu.Unlock()
 }
 
 func (p *Plugin) deactivate(to State) {
+	p.opMu.Lock()
 	p.host.mu.Lock()
 	from := p.state
 	ctx := p.ctx
@@ -287,6 +315,7 @@ func (p *Plugin) deactivate(to State) {
 	if ctx != nil {
 		ctx.Dispose()
 	}
+	p.opMu.Unlock()
 	p.notify(from)
 }
 
@@ -322,17 +351,28 @@ func (c *Context) Fail(err error) {
 	for root.plugin == nil && root.parent != nil {
 		root = root.parent
 	}
-	p.host.mu.Lock()
+	p.host.mu.RLock()
 	current := p.ctx == root
-	p.host.mu.Unlock()
+	p.host.mu.RUnlock()
 	if !current {
 		return // a previous activation: never tear down the new one
 	}
 	go func() {
+		p.opMu.Lock()
 		p.host.mu.Lock()
+		if p.ctx != root {
+			p.host.mu.Unlock()
+			p.opMu.Unlock()
+			return
+		}
+		from := p.state
 		p.err = err
+		p.ctx = nil
+		p.state = StateFailed
 		p.host.mu.Unlock()
-		p.deactivate(StateFailed)
+		root.Dispose()
+		p.opMu.Unlock()
+		p.notify(from)
 	}()
 }
 
@@ -361,38 +401,43 @@ func (p *Plugin) notify(from State) {
 	}
 }
 
+func (p *Plugin) infoLocked() PluginInfo {
+	info := PluginInfo{ID: p.opts.ID, Name: p.spec.Name, State: p.state, Provides: append([]string(nil), p.provides...)}
+	if p.state == StatePending {
+		info.Missing = p.missingLocked()
+	}
+	if p.err != nil {
+		info.Error = p.err.Error()
+	}
+	return info
+}
+
 // Plugins lists loaded plugins in load order.
 func (h *Host) Plugins() []PluginInfo {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	out := make([]PluginInfo, 0, len(h.plugins))
 	for _, p := range h.plugins {
-		info := PluginInfo{ID: p.opts.ID, Name: p.spec.Name, State: p.state, Provides: append([]string(nil), p.provides...)}
-		if p.state == StatePending {
-			info.Missing = p.missingLocked()
-		}
-		if p.err != nil {
-			info.Error = p.err.Error()
-		}
-		out = append(out, info)
+		out = append(out, p.infoLocked())
 	}
 	return out
 }
 
 // Plugin returns a loaded plugin's info by id.
 func (h *Host) Plugin(id string) (PluginInfo, bool) {
-	for _, p := range h.Plugins() {
-		if p.ID == id {
-			return p, true
-		}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	p, ok := h.byID[id]
+	if !ok {
+		return PluginInfo{}, false
 	}
-	return PluginInfo{}, false
+	return p.infoLocked(), true
 }
 
 // Services lists provided service keys, sorted.
 func (h *Host) Services() []string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	h.mu.RLock()
+	defer h.mu.RUnlock()
 	keys := make([]string, 0, len(h.services))
 	for k := range h.services {
 		keys = append(keys, k)
@@ -428,6 +473,12 @@ func newContext(h *Host, parent *Context, p *Plugin, scope string) *Context {
 	c := &Context{host: h, parent: parent, plugin: p, scope: scope, goctx: gctx, cancel: cancel}
 	if parent != nil {
 		parent.mu.Lock()
+		if parent.disposed {
+			parent.mu.Unlock()
+			c.disposed = true
+			cancel()
+			return c
+		}
 		if parent.children == nil {
 			parent.children = map[*Context]struct{}{}
 		}
@@ -628,8 +679,8 @@ func (c *Context) MustProvide(key string, value any) {
 
 func (c *Context) lookup(key string) (any, bool) {
 	nk := c.resolveKey(key)
-	c.host.mu.Lock()
-	defer c.host.mu.Unlock()
+	c.host.mu.RLock()
+	defer c.host.mu.RUnlock()
 	s, ok := c.host.services[nk]
 	if !ok {
 		return nil, false

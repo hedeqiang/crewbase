@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"sync"
 	"time"
 
@@ -47,6 +48,8 @@ type parking struct {
 	waiting map[string]map[chan struct{}]string // agent → park signal → id of the call waiting for approval
 	sticky  map[string]bool                     // agent parked: later waits in the same turn park at once
 	grants  map[string]time.Time                // grantKey → expiry
+	lateSeq uint64
+	late    map[string]map[uint64]context.CancelFunc // agent → late-waiter cancels
 }
 
 func grantKey(agent, session, tool string, args []byte) string {
@@ -161,31 +164,113 @@ func (p *parking) take(key string) bool {
 	return time.Now().Before(exp)
 }
 
+func (p *parking) trackLate(agent string, cancel context.CancelFunc) uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.lateSeq++
+	id := p.lateSeq
+	if p.late == nil {
+		p.late = map[string]map[uint64]context.CancelFunc{}
+	}
+	if p.late[agent] == nil {
+		p.late[agent] = map[uint64]context.CancelFunc{}
+	}
+	p.late[agent][id] = cancel
+	return id
+}
+
+func (p *parking) untrackLate(agent string, id uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if m := p.late[agent]; m != nil {
+		delete(m, id)
+		if len(m) == 0 {
+			delete(p.late, agent)
+		}
+	}
+}
+
+// CancelParked cancels any late-waiter approval goroutines for agent (e.g. on agent deletion).
+func (r *Registry) CancelParked(agent string) {
+	r.park.mu.Lock()
+	m := r.park.late[agent]
+	delete(r.park.late, agent)
+	delete(r.park.sticky, agent)
+	r.park.mu.Unlock()
+	for _, cancel := range m {
+		cancel()
+	}
+}
+
+// CancelAllParked cancels all late-waiter approval goroutines (e.g. on plugin unload).
+func (r *Registry) CancelAllParked() {
+	r.park.mu.Lock()
+	all := r.park.late
+	r.park.late = nil
+	r.park.sticky = nil
+	r.park.mu.Unlock()
+	for _, m := range all {
+		for _, cancel := range m {
+			cancel()
+		}
+	}
+}
+
 // ask runs the approval and waits for it, unless the call is parked first:
 // then parked is true and the decision is handled when it comes (emitted
 // as ParkedDecided; an allowed call is granted one rerun).
 func (r *Registry) ask(ctx context.Context, agent, callID string, run func(context.Context) approval.Decision, onLate func(approval.Decision)) (dd approval.Decision, parked bool) {
-	// The request outlives the turn if the call is parked, so it does not
-	// use the turn's context; cancelling the turn still cancels it.
+	// The request outlives the turn if the call is parked, so it preserves
+	// ctx values without the turn's deadline/cancel, while binding its
+	// lifetime to r.hostCtx (plugin unload) and r.park.late (agent delete).
 	actx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopHostWatch := func() bool { return false }
+	if r.hostCtx != nil {
+		stopHostWatch = context.AfterFunc(r.hostCtx, cancel)
+	}
+	cleanup := func() {
+		stopHostWatch()
+		cancel()
+	}
 	res := make(chan approval.Decision, 1)
 	// waiting before the request is sent: a background result queued as
 	// soon as the card shows must find the call to park (registering after
 	// starting the request raced with it and left the turn stuck)
 	park := r.park.wait(agent, callID)
 	defer r.park.done(agent, park)
-	go func() { res <- run(actx) }()
+	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				if r.host != nil {
+					r.host.Log().Error("approval responder panic", "agent", agent, "callId", callID, "panic", rec)
+				}
+				res <- approval.Decision{Outcome: approval.OutcomeUnavailable, Message: fmt.Sprintf("approval panicked: %v", rec)}
+			}
+		}()
+		res <- run(actx)
+	}()
 	select {
 	case dd = <-res:
-		cancel()
+		cleanup()
 		return dd, false
 	case <-ctx.Done():
-		cancel()
+		cleanup()
 		return <-res, false
 	case <-park:
+		id := r.park.trackLate(agent, cancel)
 		go func() {
-			defer cancel()
-			onLate(<-res)
+			defer func() {
+				r.park.untrackLate(agent, id)
+				cleanup()
+				if rec := recover(); rec != nil && r.host != nil {
+					r.host.Log().Error("parked approval callback panic", "agent", agent, "callId", callID, "panic", rec)
+				}
+			}()
+			d := <-res
+			if actx.Err() != nil {
+				return
+			}
+			onLate(d)
 		}()
 		return approval.Decision{}, true
 	}

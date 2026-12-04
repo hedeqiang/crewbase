@@ -462,10 +462,12 @@ func ParseRef(s string) (ModelRef, error) {
 
 // Registry is the `llm` service.
 type Registry struct {
-	mu       sync.RWMutex
-	adapters map[string]Adapter
-	catalog  Catalog
-	switches Switches
+	mu          sync.RWMutex
+	adapters    map[string]Adapter
+	catalog     Catalog
+	catalogSeq  uint64
+	switches    Switches
+	switchesSeq uint64
 }
 
 func NewRegistry() *Registry { return &Registry{adapters: map[string]Adapter{}} }
@@ -577,6 +579,9 @@ func EstimateRequest(req Request) int {
 			}
 			if p.ToolResult != nil {
 				n += EstimateTokens(p.ToolResult.Content) + 8
+				for i := range p.ToolResult.Attachments {
+					n += EstimateAttachment(&p.ToolResult.Attachments[i])
+				}
 			}
 			if at := p.Attachment; at != nil {
 				n += EstimateAttachment(at)

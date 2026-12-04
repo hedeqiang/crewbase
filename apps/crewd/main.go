@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/hedeqiang/crewbase/apps/launch"
 	"github.com/hedeqiang/crewbase/apps/web"
@@ -58,10 +59,23 @@ func main() {
 			fmt.Fprintf(os.Stderr, "plugin %s: %s %v %s\n", p.ID, p.State, p.Missing, p.Error)
 		}
 	}
-	sig := make(chan os.Signal, 1)
+	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	<-sig
 	// Close unloads every plugin in reverse order: subprocess trees are
-	// killed, sessions flushed.
-	h.Close()
+	// killed, sessions flushed. Force exit on a second signal or after 15s.
+	done := make(chan struct{})
+	go func() {
+		h.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-sig:
+		fmt.Fprintln(os.Stderr, "crewd: received second signal, forcing exit")
+		os.Exit(1)
+	case <-time.After(15 * time.Second):
+		fmt.Fprintln(os.Stderr, "crewd: shutdown timed out after 15s, forcing exit")
+		os.Exit(1)
+	}
 }

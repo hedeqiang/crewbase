@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
 // ---------------------------------------------------------------- 默认工作区
@@ -72,11 +74,19 @@ func (r *Registry) SetWorkspaceBase(dir string) (string, error) {
 	if dir == "" || dir == def {
 		dir = ""
 	} else {
-		if dir == "/" || dir == filepath.Clean(os.Getenv("HOME")) {
+		realDir := resolveSymlinks(dir)
+		realHome := ""
+		if h, err := os.UserHomeDir(); err == nil && h != "" {
+			realHome = resolveSymlinks(h)
+		} else if h := os.Getenv("HOME"); h != "" {
+			realHome = resolveSymlinks(h)
+		}
+		if realDir == "/" || filepath.Dir(realDir) == realDir || (realHome != "" && realDir == realHome) {
 			return "", &WorkspaceError{Code: WsTooBroad, Dir: dir, Msg: "pick a folder of its own, not " + dir}
 		}
 		rootAbs, _ := filepath.Abs(r.root)
-		if within(dir, rootAbs) || within(rootAbs, dir) {
+		realRoot := resolveSymlinks(rootAbs)
+		if within(realDir, realRoot) || within(realRoot, realDir) {
 			return "", &WorkspaceError{Code: WsDataFolder, Dir: rootAbs, Msg: "the workspace folder cannot be inside Crewbase's data folder " + rootAbs + ", nor contain it"}
 		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -90,11 +100,36 @@ func (r *Registry) SetWorkspaceBase(dir string) (string, error) {
 		_ = os.Remove(probe.Name())
 	}
 	b, _ := json.Marshal(map[string]string{"dir": dir})
-	if err := os.WriteFile(filepath.Join(r.root, workspaceFile), b, 0o600); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(r.root, workspaceFile), b, 0o600); err != nil {
 		return "", err
 	}
 	r.wsBase.Store(dir)
 	return r.base(), nil
+}
+
+// resolveSymlinks resolves symlinks on p, or on its deepest existing ancestor
+// when p itself does not exist yet.
+func resolveSymlinks(p string) string {
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	var tail []string
+	cur := p
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				r = filepath.Join(r, tail[i])
+			}
+			return r
+		}
+	}
 }
 
 func (r *Registry) loadWorkspaceBase() {

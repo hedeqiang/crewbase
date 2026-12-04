@@ -52,4 +52,7 @@ func TestAgentShadowAndRestrict(t *testing.T) {
 	if v, _ := r.Get("kai", "t"); v != "global" {
 		t.Fatal(v)
 	}
+	if _, exists := r.agents["kai"]; exists {
+		t.Fatal("expected empty agent sub-map to be deleted on dispose")
+	}
 }

@@ -142,3 +142,29 @@ func TestSplitAndShouldDefer(t *testing.T) {
 		t.Fatal("custom max tools")
 	}
 }
+
+func TestUTF8SafeTruncateAndFirstLine(t *testing.T) {
+	in := strings.Repeat("你好", 150) // 300 runes, 900 bytes
+	got := truncate(in, 200)
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("expected ellipsis, got %q", got)
+	}
+	if len([]rune(got)) != 201 {
+		t.Fatalf("expected 201 runes, got %d", len([]rune(got)))
+	}
+	for _, r := range got {
+		if r == '\uFFFD' {
+			t.Fatal("truncate split a multi-byte UTF-8 rune")
+		}
+	}
+
+	fl := firstLine(strings.Repeat("世", 700)+"\n\nsecond", 600)
+	if len([]rune(fl)) != 600 {
+		t.Fatalf("expected 600 runes, got %d", len([]rune(fl)))
+	}
+	for _, r := range fl {
+		if r == '\uFFFD' {
+			t.Fatal("firstLine split a multi-byte UTF-8 rune")
+		}
+	}
+}
