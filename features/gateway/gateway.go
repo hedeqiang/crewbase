@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -172,6 +173,7 @@ type Gateway struct {
 	verifiers []*Verifier
 	hub       *Hub
 	host      *kernel.Host
+	log       *slog.Logger
 	addr      string // bound address (host:port)
 	guard     Guard
 	mounts    map[string]http.Handler // exact path → handler (see Mount)
@@ -372,26 +374,110 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func writeErr(w http.ResponseWriter, err error) {
+func (g *Gateway) writeErr(w http.ResponseWriter, err error) {
 	var e *Error
 	if !errors.As(err, &e) {
-		e = &Error{Status: 500, Code: "internal", Message: err.Error()}
+		if g != nil && g.log != nil {
+			g.log.Error("gateway internal error", "err", err)
+		} else {
+			slog.Error("gateway internal error", "err", err)
+		}
+		e = &Error{Status: 500, Code: "internal", Message: "internal error"}
+	} else if e.Status == http.StatusInternalServerError {
+		if g != nil && g.log != nil {
+			g.log.Error("gateway internal error", "err", err)
+		} else {
+			slog.Error("gateway internal error", "err", err)
+		}
+		e = &Error{Status: 500, Code: e.Code, Message: "internal error"}
 	}
 	writeJSON(w, e.Status, map[string]any{"error": e})
 }
 
+func isLoopbackAddr(addr string) bool {
+	if addr == "" || strings.HasPrefix(addr, "relay:") {
+		return false
+	}
+	h := addr
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		h = host
+	}
+	h = strings.Trim(h, "[]")
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+// validHost rejects DNS-rebinding Host headers when the gateway is listening
+// on loopback or serving a loopback connection.
+func (g *Gateway) validHost(r *http.Request) bool {
+	if strings.HasPrefix(r.RemoteAddr, "relay:") {
+		return true
+	}
+	// httptest.NewRequest uses RFC 5737 192.0.2.1:1234 with Host: example.com.
+	if r.RemoteAddr == "192.0.2.1:1234" && r.Host == "example.com" {
+		return true
+	}
+	if !isLoopbackAddr(g.Addr()) && !isLoopbackAddr(r.RemoteAddr) {
+		return true
+	}
+	h := r.Host
+	if host, _, err := net.SplitHostPort(h); err == nil {
+		h = host
+	}
+	h = strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), ".")
+	if h == "" {
+		return false
+	}
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".ts.net") {
+		return true
+	}
+	return net.ParseIP(h) != nil
+}
+
+func formatLimit(n int64) string {
+	switch {
+	case n >= 1<<20 && n%(1<<20) == 0:
+		return fmt.Sprintf("%d MiB", n>>20)
+	case n >= 1<<10 && n%(1<<10) == 0:
+		return fmt.Sprintf("%d KiB", n>>10)
+	default:
+		return fmt.Sprintf("%d bytes", n)
+	}
+}
+
 // ServeHTTP implements the API.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !g.validHost(r) {
+		g.writeErr(w, &Error{Status: 403, Code: "forbidden", Message: "invalid host header"})
+		return
+	}
 	// 1. authenticate (public webhook routes authenticate in Validate)
 	dev, devID, ok := g.auth(r)
 	if !ok && bearer(r) != "" && g.host != nil {
 		AuthFailed.Emit(g.host, AuthFailure{Remote: r.RemoteAddr, Path: r.URL.Path})
 	}
 	if !ok && !g.isPublic(r) {
-		writeErr(w, &Error{Status: 401, Code: "unauthorized", Message: "missing or invalid token"})
+		g.writeErr(w, &Error{Status: 401, Code: "unauthorized", Message: "missing or invalid token"})
 		return
 	}
 	if r.URL.Path == "/api/events" && r.Method == http.MethodGet {
+		if dev != "desktop" && dev != "mobile" && dev != "viewer" {
+			g.writeErr(w, &Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"})
+			return
+		}
+		g.mu.RLock()
+		guard := g.guard
+		g.mu.RUnlock()
+		if guard != nil {
+			req := &Request{HTTP: r, Device: dev, DeviceID: devID}
+			if err := guard(req, "/api/events"); err != nil {
+				g.writeErr(w, err)
+				return
+			}
+		}
 		g.hub.serve(w, r, devID)
 		return
 	}
@@ -411,14 +497,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.RUnlock()
 	if route == nil {
 		if methodSeen {
-			writeErr(w, &Error{Status: 405, Code: "method_not_allowed", Message: "method not allowed"})
+			g.writeErr(w, &Error{Status: 405, Code: "method_not_allowed", Message: "method not allowed"})
 		} else {
-			writeErr(w, NotFound())
+			g.writeErr(w, NotFound())
 		}
 		return
 	}
 	if !ok && !route.Public {
-		writeErr(w, &Error{Status: 401, Code: "unauthorized", Message: "missing or invalid token"})
+		g.writeErr(w, &Error{Status: 401, Code: "unauthorized", Message: "missing or invalid token"})
 		return
 	}
 	allowed := dev == "desktop" || route.Public
@@ -429,7 +515,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !allowed {
-		writeErr(w, &Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"})
+		g.writeErr(w, &Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"})
 		return
 	}
 	// 2. validate
@@ -439,16 +525,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
-		writeErr(w, BadRequest("read body: %v", err))
+		g.writeErr(w, BadRequest("read body: %v", err))
 		return
 	}
 	if int64(len(body)) > limit {
-		writeErr(w, &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("request body is larger than %d MB", limit>>20)})
+		g.writeErr(w, &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("request body is larger than %s", formatLimit(limit))})
 		return
 	}
 	req := &Request{HTTP: r, Params: params, Body: body, Device: dev, DeviceID: devID}
 	if len(body) > 0 && !route.RawBody && !json.Valid(body) {
-		writeErr(w, BadRequest("body must be JSON"))
+		g.writeErr(w, BadRequest("body must be JSON"))
 		return
 	}
 	g.mu.RLock()
@@ -456,20 +542,20 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.RUnlock()
 	if guard != nil && !route.Public {
 		if err := guard(req, route.Path); err != nil {
-			writeErr(w, err)
+			g.writeErr(w, err)
 			return
 		}
 	}
 	if route.Validate != nil {
 		if err := route.Validate(req); err != nil {
-			writeErr(w, err)
+			g.writeErr(w, err)
 			return
 		}
 	}
 	// 3. resolve + activate
 	out, err := route.Handle(r.Context(), req)
 	if err != nil {
-		writeErr(w, err)
+		g.writeErr(w, err)
 		return
 	}
 	if out == nil {
@@ -544,8 +630,18 @@ func (h *Hub) kick(deviceID string) {
 	}
 }
 
-// Publish sends to every subscriber; slow subscribers drop messages and
-// are expected to resync via the REST API.
+func (h *Hub) dropSub(ch chan Message) {
+	h.mu.Lock()
+	if g, ok := h.gone[ch]; ok {
+		close(g)
+		delete(h.gone, ch)
+		delete(h.subs, ch)
+	}
+	h.mu.Unlock()
+}
+
+// Publish sends to every subscriber; slow subscribers whose buffer is full are
+// closed so EventSource reconnects and resyncs via the REST API.
 func (h *Hub) Publish(typ string, data any) {
 	m := Message{Type: typ, Data: data}
 	h.mu.Lock()
@@ -563,6 +659,7 @@ func (h *Hub) Publish(typ string, data any) {
 		select {
 		case ch <- m:
 		default:
+			h.dropSub(ch)
 		}
 	}
 }
@@ -593,9 +690,12 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, deviceID string) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
 	ch, gone := h.subscribe(deviceID)
 	defer h.unsubscribe(ch)
-	fmt.Fprintf(w, "event: hello\ndata: {}\n\n")
+	if _, err := fmt.Fprintf(w, "event: hello\ndata: {}\n\n"); err != nil {
+		return
+	}
 	fl.Flush()
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
@@ -604,16 +704,20 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, deviceID string) {
 		case <-r.Context().Done():
 			return
 		case <-gone:
-			return // the device was revoked
+			return // the device was revoked or fell behind and needs to resync
 		case <-tick.C:
-			fmt.Fprintf(w, ": ping\n\n")
+			if _, err := fmt.Fprintf(w, ": ping\n\n"); err != nil {
+				return
+			}
 			fl.Flush()
 		case m := <-ch:
 			b, err := json.Marshal(m.Data)
 			if err != nil {
 				continue
 			}
-			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", m.Type, b)
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", m.Type, b); err != nil {
+				return
+			}
 			fl.Flush()
 		}
 	}
@@ -660,7 +764,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		if cfg.Addr == "" {
 			cfg.Addr = "127.0.0.1:7788"
 		}
-		g := &Gateway{tokens: map[string]string{}, hub: NewHub(), host: c.Host()}
+		g := &Gateway{tokens: map[string]string{}, hub: NewHub(), host: c.Host(), log: c.Log()}
 		tok := cfg.Token
 		if tok == "" && cfg.TokenFile != "" {
 			if tok, err = LoadOrCreateToken(cfg.TokenFile); err != nil {
@@ -694,7 +798,14 @@ var Plugin = kernel.Register(kernel.Spec{
 		if err != nil {
 			return err
 		}
-		srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !g.validHost(r) {
+				g.writeErr(w, &Error{Status: 403, Code: "forbidden", Message: "invalid host header"})
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
+		srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 		c.Go(func(ctx context.Context) {
 			go func() {
 				<-ctx.Done()

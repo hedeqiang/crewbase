@@ -119,7 +119,7 @@ func (d *daemon) getJSON(ctx context.Context, path string, v any) error {
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL()+path, nil)
 	req.Header.Set("Authorization", "Bearer "+d.token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := loopbackClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,11 @@ func (d *daemon) getJSON(ctx context.Context, path string, v any) error {
 func (d *daemon) watchEvents() {
 	backoff := time.Second
 	for {
+		start := time.Now()
 		err := d.streamOnce()
+		if time.Since(start) >= 5*time.Second {
+			backoff = time.Second
+		}
 		slog.Info("desktop: event stream ended; reconnecting", "err", err, "in", backoff)
 		d.poke() // resync after the gap
 		time.Sleep(backoff)
@@ -151,7 +155,7 @@ func (d *daemon) streamOnce() error {
 	req, _ := http.NewRequest(http.MethodGet, d.baseURL()+"/api/events", nil)
 	req.Header.Set("Authorization", "Bearer "+d.token)
 	req.Header.Set("Accept", "text/event-stream")
-	resp, err := (&http.Client{}).Do(req)
+	resp, err := loopbackClient.Do(req)
 	if err != nil {
 		return err
 	}

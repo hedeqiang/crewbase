@@ -44,7 +44,7 @@ func main() {
 	if web.Available() && !*noWeb {
 		cfg.Web = web.Dist
 	}
-	srv := &http.Server{Addr: *addr, Handler: relay.NewServer(cfg).Handler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *addr, Handler: relay.NewServer(cfg).Handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	go func() {
 		var err error
 		if *cert != "" {

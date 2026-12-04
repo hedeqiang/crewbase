@@ -101,13 +101,24 @@ func startDaemon() (*daemon, error) {
 	return d, nil
 }
 
+// loopbackClient talks directly to the local crewd without any proxy and
+// reuses connections across health checks, proxy polling, and SSE streams.
+var loopbackClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:               nil,
+		MaxIdleConns:        10,
+		IdleConnTimeout:     60 * time.Second,
+		TLSHandshakeTimeout: 5 * time.Second,
+	},
+}
+
 // healthy reports whether a crewd answers /api/health at addr with token.
 func healthy(addr, token string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/api/health", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := loopbackClient.Do(req)
 	if err != nil {
 		return false
 	}

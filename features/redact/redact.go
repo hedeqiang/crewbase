@@ -7,10 +7,12 @@ package redact
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/core/agentloop"
@@ -44,7 +46,146 @@ var patterns = []struct {
 	{regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}`), Placeholder},
 	{regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9\-]{10,}`), Placeholder},
 	{regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), Placeholder},
+	{regexp.MustCompile(`\bcbd_[A-Za-z0-9_\-]{32,}`), Placeholder},
+	{regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}`), Placeholder},
+	{regexp.MustCompile(`-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----`), Placeholder},
 	{regexp.MustCompile(`(?i)\b(Bearer)\s+[A-Za-z0-9\-._~+/]{8,}=*`), "${1} " + Placeholder},
+}
+
+// streamTailRe matches an incomplete secret token prefix at the very end of a
+// streamed chunk so it is held until the next chunk arrives.
+var streamTailRe = regexp.MustCompile(`(?i)(?:-----BEGIN(?: [A-Z0-9 ]*)?|\b(?:sk-|gh[pousr]_|github_pat_|xox[abprs]-|AKIA|ASIA|cbd_|AIza|Bearer\s+)[A-Za-z0-9\-._~+/=]*|\b(?:sk|gh[pousr]?|github_pat|xox[abprs]?|AKI|ASI|cb|AIz|Bear(?:er)?)|-{2,5}(?:BEG(?:IN)?)?)$`)
+
+const (
+	maxStreamHold    = 256
+	maxStreamEntries = 128
+	streamEntryTTL   = 2 * time.Minute
+)
+
+type streamState struct {
+	pending  string
+	lastType string
+	inToken  bool
+	updated  time.Time
+}
+
+type streamRedactor struct {
+	mu      sync.Mutex
+	streams map[any]*streamState
+}
+
+func newStreamRedactor() *streamRedactor {
+	return &streamRedactor{streams: map[any]*streamState{}}
+}
+
+func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets []string) llm.Chunk {
+	if ctx == nil || !reflect.TypeOf(ctx).Comparable() {
+		ch.Text = With(ch.Text, secrets)
+		return ch
+	}
+	now := time.Now()
+	sr.mu.Lock()
+	defer sr.mu.Unlock()
+	if len(sr.streams) > maxStreamEntries {
+		for k, st := range sr.streams {
+			if now.Sub(st.updated) > streamEntryTTL {
+				delete(sr.streams, k)
+			}
+		}
+		if len(sr.streams) > maxStreamEntries {
+			sr.streams = map[any]*streamState{}
+		}
+	}
+	if ch.Type != "text" && ch.Type != "thinking" {
+		delete(sr.streams, ctx)
+		ch.Text = With(ch.Text, secrets)
+		return ch
+	}
+	st, ok := sr.streams[ctx]
+	if !ok {
+		st = &streamState{}
+		sr.streams[ctx] = st
+	}
+	st.updated = now
+	if st.lastType != "" && st.lastType != ch.Type {
+		st.pending = ""
+		st.inToken = false
+	}
+	st.lastType = ch.Type
+
+	text := ch.Text
+	if st.inToken {
+		i := 0
+		for i < len(text) && isTokenChar(text[i]) {
+			i++
+		}
+		if i == len(text) {
+			ch.Text = ""
+			return ch
+		}
+		text = text[i:]
+		st.inToken = false
+	}
+
+	combined := st.pending + text
+	st.pending = ""
+	redacted := With(combined, secrets)
+	if strings.HasSuffix(redacted, Placeholder) && !strings.HasSuffix(combined, Placeholder) && len(combined) > 0 && isTokenChar(combined[len(combined)-1]) {
+		st.inToken = true
+		ch.Text = redacted
+		return ch
+	}
+	hold := holdbackLen(redacted, secrets)
+	if hold > maxStreamHold {
+		hold = maxStreamHold
+	}
+	if hold > 0 {
+		cut := len(redacted) - hold
+		for cut > 0 && !utf8.RuneStart(redacted[cut]) {
+			cut--
+		}
+		st.pending = redacted[cut:]
+		ch.Text = redacted[:cut]
+		return ch
+	}
+	ch.Text = redacted
+	return ch
+}
+
+func isTokenChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+		b == '-' || b == '_' || b == '.' || b == '~' || b == '+' || b == '/' || b == '='
+}
+
+func holdbackLen(s string, secrets []string) int {
+	if s == "" {
+		return 0
+	}
+	best := 0
+	if loc := streamTailRe.FindStringIndex(s); loc != nil {
+		if n := loc[1] - loc[0]; n > best {
+			best = n
+		}
+	}
+	for _, v := range secrets {
+		if len(v) < MinSecretLen {
+			continue
+		}
+		maxN := len(v) - 1
+		if maxN > len(s) {
+			maxN = len(s)
+		}
+		if maxN > maxStreamHold {
+			maxN = maxStreamHold
+		}
+		for n := maxN; n > best; n-- {
+			if s[len(s)-n:] == v[:n] {
+				best = n
+				break
+			}
+		}
+	}
+	return best
 }
 
 var (
@@ -262,9 +403,10 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 			return Response(out, secrets()), nil
 		})
+		sr := newStreamRedactor()
 		llm.StreamChunk.Prepend(c, func(ctx context.Context, ch llm.Chunk, next kernel.Next[llm.Chunk, llm.Chunk]) (llm.Chunk, error) {
 			s := secrets()
-			ch.Text = With(ch.Text, s)
+			ch = sr.process(ctx, ch, s)
 			out, err := next(ctx, ch)
 			out.Text = With(out.Text, s)
 			return out, err

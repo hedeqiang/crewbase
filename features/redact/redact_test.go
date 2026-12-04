@@ -28,6 +28,9 @@ func TestPatterns(t *testing.T) {
 		"token ghp_ABCDEFGHIJKLMNOPQRSTuvwx12",
 		"slack xoxb-1234567890-abcdef",
 		"aws AKIAIOSFODNN7EXAMPLE here",
+		"device cbd_" + strings.Repeat("aB12", 10) + " end",
+		"google AIzaSy" + strings.Repeat("A", 33) + " end",
+		"-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----",
 	}
 	for _, in := range cases {
 		out := redact.Redact(in)
@@ -144,6 +147,23 @@ func TestStreamChunk(t *testing.T) {
 		func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
 	if err != nil || out.Text != "x [redacted] y" {
 		t.Fatal(out, err)
+	}
+	// Secret split across adjacent chunks must not leak.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c1, err := llm.StreamChunk.Run(h, ctx, llm.Chunk{Type: "text", Text: "prefix streamed-sec"},
+		func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c2, err := llm.StreamChunk.Run(h, ctx, llm.Chunk{Type: "text", Text: "ret-1 suffix"},
+		func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := c1.Text + c2.Text
+	if strings.Contains(joined, "streamed-sec") || strings.Contains(joined, "ret-1") || joined != "prefix [redacted] suffix" {
+		t.Fatalf("split stream chunk leaked: %q + %q = %q", c1.Text, c2.Text, joined)
 	}
 }
 

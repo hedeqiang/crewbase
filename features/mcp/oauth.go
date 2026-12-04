@@ -136,6 +136,23 @@ func (s *Service) creds() *credentials.Service {
 	return cr
 }
 
+func trackStoredToken(cs *credentials.Service, st storedToken) {
+	if cs == nil {
+		return
+	}
+	if st.ClientSecret != "" {
+		cs.Track(st.ClientSecret)
+	}
+	if st.Token != nil {
+		if st.Token.AccessToken != "" {
+			cs.Track(st.Token.AccessToken)
+		}
+		if st.Token.RefreshToken != "" {
+			cs.Track(st.Token.RefreshToken)
+		}
+	}
+}
+
 // SignOut forgets a server's token.
 func (s *Service) SignOut(name string) error {
 	cs := s.creds()
@@ -180,13 +197,16 @@ func (c *conn) oauthHandler(ctx context.Context) (auth.OAuthHandler, error) {
 	var stored storedToken
 	if cs != nil {
 		if v, err := cs.Resolve(ctx, ref); err == nil && v != "" {
-			_ = json.Unmarshal([]byte(v), &stored)
+			if json.Unmarshal([]byte(v), &stored) == nil {
+				trackStoredToken(cs, stored)
+			}
 		}
 	}
 	save := func(st storedToken) {
 		if cs == nil {
 			return
 		}
+		trackStoredToken(cs, st)
 		b, _ := json.Marshal(st)
 		if err := cs.Set(ref, string(b)); err != nil {
 			c.ctx.Log().Warn("mcp: could not store the sign-in token", "server", srv.Name, "err", err)

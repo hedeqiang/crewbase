@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
 // Target kinds.
@@ -147,6 +149,7 @@ const (
 	MaxBody          = 1 << 20 // an inbound body
 	MaxKeptBody      = 256 << 10
 	MaxDeliveries    = 1000 // kept (pending ones always)
+	maxRejected      = 100  // in-memory rejected attempts (never evict valid deliveries)
 	DedupeWindow     = 48 * time.Hour
 )
 
@@ -157,10 +160,11 @@ type state struct {
 }
 
 type store struct {
-	mu   sync.Mutex
-	dir  string
-	st   state
-	dels []*Delivery // newest last
+	mu       sync.Mutex
+	dir      string
+	st       state
+	dels     []*Delivery // newest last (persisted)
+	rejected []*Delivery // newest last (in-memory only)
 }
 
 func openStore(dir string) (*store, error) {
@@ -186,11 +190,7 @@ func writeJSON(p string, v any) error {
 	if err != nil {
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
+	return atomicfile.WriteFile(p, b, 0o600)
 }
 
 // saveState / saveDeliveries: the caller holds mu.

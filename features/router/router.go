@@ -18,6 +18,8 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -55,6 +57,7 @@ type Router struct {
 	now  func() time.Time
 
 	mu        sync.Mutex
+	saveMu    sync.Mutex
 	exhausted map[string]ModelState
 	switches  int
 	routes    []Route
@@ -101,9 +104,7 @@ func chatID(m llm.ModelRef) bool { return llm.ClassifyModel(m.Model) == llm.Kind
 func backoff(err error, now time.Time) (time.Time, string) {
 	var le *llm.Error
 	kind := llm.KindOf(err)
-	if e, ok := err.(*llm.Error); ok {
-		le = e
-	}
+	_ = errors.As(err, &le)
 	switch kind {
 	case llm.ErrQuotaExhausted:
 		if le != nil && !le.ResetsAt.IsZero() {
@@ -217,6 +218,16 @@ func (r *Router) Reset(model string) {
 	r.mu.Unlock()
 }
 
+// Succeeded clears any strike history for ref after a successful model call.
+func (r *Router) Succeeded(ref llm.ModelRef) {
+	k := ref.String()
+	r.mu.Lock()
+	if st, ok := r.exhausted[k]; ok && st.Strikes > 0 {
+		delete(r.exhausted, k)
+	}
+	r.mu.Unlock()
+}
+
 // New creates a router (exported for tests).
 func New(c *kernel.Context, llms *llm.Registry, now func() time.Time) *Router {
 	if now == nil {
@@ -262,6 +273,32 @@ var Plugin = kernel.Register(kernel.Spec{
 		QuotaExhausted.Listen(c, func(_ context.Context, e Exhausted) (llm.ModelRef, bool) {
 			return r.nextInOrder(e.Agent, e.Failed)
 		})
+		agentloop.TurnEnded.Listen(c, func(e agentloop.TurnEndEvent) {
+			if e.Status != "completed" || e.Session == "" {
+				return
+			}
+			st, ok := kernel.Lookup[*session.Store](c, session.ServiceKey)
+			if !ok {
+				return
+			}
+			ss, err := st.Get(e.Session)
+			if err != nil {
+				return
+			}
+			evs := ss.Events()
+			for i := len(evs) - 1; i >= 0; i-- {
+				ev := evs[i]
+				if ev.Type == session.TypeUserMessage {
+					break
+				}
+				if ev.Type == session.TypeAssistantMessage && ev.Agent == e.Agent {
+					var m session.AssistantMessage
+					if ev.Decode(&m) == nil && m.Model.Provider != "" && m.Model.Model != "" {
+						r.Succeeded(m.Model)
+					}
+				}
+			}
+		})
 		var _ agentloop.Router = r
 		var _ agentloop.InputSelector = r
 		return c.Provide(agentloop.RouterKey, agentloop.Router(r))
@@ -306,12 +343,5 @@ func saveRoutes(path string, routes []Route) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.WriteFile(path, append(b, '\n'), 0o600)
 }

@@ -3,6 +3,7 @@ package webhooks
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 
@@ -56,10 +57,16 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					return nil, gateway.NotFound()
 				}
 				// detached: the targets are only started, not awaited
-				d, st := s.Ingest(context.WithoutCancel(ctx), e, r.HTTP.Header, r.Body, "direct")
+				via := "direct"
+				if host, _, err := net.SplitHostPort(r.HTTP.RemoteAddr); err == nil && host != "" {
+					via = "direct:" + host
+				}
+				d, st := s.Ingest(context.WithoutCancel(ctx), e, r.HTTP.Header, r.Body, via)
 				switch st {
 				case http.StatusUnauthorized:
 					return nil, &gateway.Error{Status: 401, Code: "unauthorized", Message: "signature did not verify"}
+				case http.StatusTooManyRequests:
+					return nil, &gateway.Error{Status: 429, Code: "rate_limited", Message: "too many unverified requests"}
 				case http.StatusNotFound:
 					return nil, gateway.NotFound()
 				case http.StatusServiceUnavailable:

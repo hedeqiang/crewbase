@@ -38,6 +38,8 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
@@ -338,6 +340,7 @@ type Gateway struct {
 	now            func() time.Time
 
 	mu        sync.Mutex
+	saveMu    sync.Mutex
 	secrets   []string
 	connected bool
 	lastErr   string
@@ -438,38 +441,39 @@ func (g *Gateway) saveSoon() {
 	if g.statePath() == "" || g.saveTimer != nil {
 		return
 	}
-	g.saveTimer = time.AfterFunc(2*time.Second, func() {
-		g.mu.Lock()
-		g.saveTimer = nil
-		list := make([]savedBinding, 0, len(g.order))
-		msgs := map[string][]string{}
-		for k, b := range g.bindings {
-			if _, m, ok := strings.Cut(k, "\x00"); ok {
-				msgs[b.id] = append(msgs[b.id], m)
-			}
+	g.saveTimer = time.AfterFunc(2*time.Second, g.flushBindings)
+}
+
+func (g *Gateway) flushBindings() {
+	g.mu.Lock()
+	g.saveTimer = nil
+	list := make([]savedBinding, 0, len(g.order))
+	msgs := map[string][]string{}
+	for k, b := range g.bindings {
+		if _, m, ok := strings.Cut(k, "\x00"); ok {
+			msgs[b.id] = append(msgs[b.id], m)
 		}
-		for _, id := range g.order {
-			b := g.byID[id]
-			if b == nil {
-				continue
-			}
-			sort.Strings(msgs[id])
-			list = append(list, savedBinding{ID: b.id, Agent: b.agent, Session: b.session, Chat: b.chat, Anchor: b.anchor, Msgs: msgs[id], Listen: b.listen})
+	}
+	for _, id := range g.order {
+		b := g.byID[id]
+		if b == nil {
+			continue
 		}
-		g.mu.Unlock()
-		data, err := json.Marshal(list)
-		if err != nil {
-			return
-		}
-		p := g.statePath()
-		if os.MkdirAll(filepath.Dir(p), 0o700) != nil {
-			return
-		}
-		tmp := p + ".tmp"
-		if os.WriteFile(tmp, data, 0o600) == nil {
-			_ = os.Rename(tmp, p)
-		}
-	})
+		sort.Strings(msgs[id])
+		list = append(list, savedBinding{ID: b.id, Agent: b.agent, Session: b.session, Chat: b.chat, Anchor: b.anchor, Msgs: msgs[id], Listen: b.listen})
+	}
+	g.mu.Unlock()
+	p := g.statePath()
+	if p == "" {
+		return
+	}
+	data, err := json.Marshal(list)
+	if err != nil {
+		return
+	}
+	g.saveMu.Lock()
+	defer g.saveMu.Unlock()
+	_ = atomicfile.WriteFile(p, data, 0o600)
 }
 
 // Name returns the gateway name.
@@ -513,6 +517,18 @@ func Start(c *kernel.Context, provider string, cfg Config, mk func(g *Gateway) (
 	if err := c.Provide(ServicePrefix+g.name, g); err != nil {
 		return nil, err
 	}
+	c.Defer(func() {
+		g.mu.Lock()
+		pending := g.saveTimer != nil
+		if g.saveTimer != nil {
+			g.saveTimer.Stop()
+			g.saveTimer = nil
+		}
+		g.mu.Unlock()
+		if pending {
+			g.flushBindings()
+		}
+	})
 	c.Go(g.run)
 	return g, nil
 }

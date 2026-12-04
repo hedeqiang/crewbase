@@ -262,7 +262,11 @@ func (s *shell) newWindow() {
 	// stays on the daemon's UI.
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
 		u, err := url.Parse(e.URL)
-		if err != nil || u.Scheme == "about" || u.Scheme == "data" {
+		if err != nil {
+			e.PreventDefault()
+			return
+		}
+		if u.Scheme == "about" {
 			return
 		}
 		if (u.Scheme == "http" || u.Scheme == "https") && u.Scheme+"://"+u.Host == origin {

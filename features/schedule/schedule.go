@@ -20,7 +20,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -36,8 +38,11 @@ type Job struct {
 	Enabled bool            `json:"enabled"`
 	Created time.Time       `json:"created"`
 	// Webhook jobs: secret required on POST /api/hooks/{id}.
-	Secret   string    `json:"secret,omitempty"`
-	LastFire time.Time `json:"lastFire,omitzero"`
+	// When the vault is available, the secret is kept there and only SecretRef
+	// is persisted to schedule.json.
+	Secret    string    `json:"secret,omitempty"`
+	SecretRef string    `json:"secretRef,omitempty"`
+	LastFire  time.Time `json:"lastFire,omitzero"`
 	LastKey  string    `json:"lastKey,omitempty"`
 	NextFire time.Time `json:"nextFire,omitzero"`
 	Fires    int       `json:"fires"`
@@ -97,12 +102,47 @@ func New(c *kernel.Context, dir string, now func() time.Time) (*Service, error) 
 			return nil, err
 		}
 	}
+	// Migrate any legacy plaintext webhook secrets into the vault.
+	migrated := false
+	for _, j := range s.jobs {
+		if j.IsWebhook() && j.Secret != "" && j.SecretRef == "" {
+			if ref, ok := s.storeSecret(j.ID, j.Secret); ok {
+				j.SecretRef = ref
+				j.Secret = ""
+				migrated = true
+			}
+		}
+	}
+	if migrated {
+		_ = s.saveLocked()
+	}
 	// Missed firings while the daemon was off are skipped, not replayed.
 	t := s.now()
 	for _, j := range s.jobs {
 		s.plan(j, t)
 	}
 	return s, nil
+}
+
+func secretRef(id string) string { return "vault:crewbase/schedule-" + id }
+
+func (s *Service) creds() (*credentials.Service, bool) {
+	if s.c == nil {
+		return nil, false
+	}
+	return kernel.Lookup[*credentials.Service](s.c, credentials.ServiceKey)
+}
+
+func (s *Service) storeSecret(id, secret string) (string, bool) {
+	cs, ok := s.creds()
+	if !ok || cs == nil {
+		return "", false
+	}
+	ref := secretRef(id)
+	if err := cs.Set(ref, secret); err != nil {
+		return "", false
+	}
+	return ref, true
 }
 
 func (s *Service) plan(j *Job, after time.Time) {
@@ -128,11 +168,7 @@ func (s *Service) saveLocked() error {
 	}
 	list := s.listLocked()
 	b, _ := json.MarshalIndent(list, "", "  ")
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return atomicfile.WriteFile(s.path, b, 0o600)
 }
 
 func (s *Service) listLocked() []Job {
@@ -155,13 +191,20 @@ func (s *Service) Add(j Job) (Job, error) {
 	if j.Owner == "" {
 		return j, errors.New("job owner is required")
 	}
-	if j.IsWebhook() {
-		j.Secret = randID("", 16)
-	} else if _, err := Parse(j.Spec); err != nil {
-		return j, err
-	}
 	if j.ID == "" {
 		j.ID = randID("job_", 6)
+	}
+	var plainSecret string
+	if j.IsWebhook() {
+		plainSecret = randID("", 16)
+		if ref, ok := s.storeSecret(j.ID, plainSecret); ok {
+			j.SecretRef = ref
+			j.Secret = ""
+		} else {
+			j.Secret = plainSecret
+		}
+	} else if _, err := Parse(j.Spec); err != nil {
+		return j, err
 	}
 	j.Created = s.now().UTC()
 	j.Enabled = true
@@ -175,6 +218,9 @@ func (s *Service) Add(j Job) (Job, error) {
 	s.jobs[j.ID] = &jj
 	err := s.saveLocked()
 	out := jj
+	if plainSecret != "" {
+		out.Secret = plainSecret
+	}
 	s.mu.Unlock()
 	Changed.Emit(s.c, struct{}{})
 	return out, err
@@ -190,7 +236,7 @@ func (s *Service) Update(id string, fn func(*Job)) (Job, error) {
 	}
 	cp := *j
 	fn(&cp)
-	cp.ID, cp.Owner, cp.Created, cp.Secret = j.ID, j.Owner, j.Created, j.Secret
+	cp.ID, cp.Owner, cp.Created, cp.Secret, cp.SecretRef = j.ID, j.Owner, j.Created, j.Secret, j.SecretRef
 	if !cp.IsWebhook() {
 		if _, err := Parse(cp.Spec); err != nil {
 			s.mu.Unlock()
@@ -208,13 +254,20 @@ func (s *Service) Update(id string, fn func(*Job)) (Job, error) {
 // Remove deletes a job.
 func (s *Service) Remove(id string) error {
 	s.mu.Lock()
-	if _, ok := s.jobs[id]; !ok {
+	j, ok := s.jobs[id]
+	if !ok {
 		s.mu.Unlock()
 		return fmt.Errorf("job %s not found", id)
 	}
+	ref := j.SecretRef
 	delete(s.jobs, id)
 	err := s.saveLocked()
 	s.mu.Unlock()
+	if ref != "" {
+		if cs, ok := s.creds(); ok && cs != nil {
+			_ = cs.Delete(ref)
+		}
+	}
 	Changed.Emit(s.c, struct{}{})
 	return err
 }
@@ -350,15 +403,27 @@ func (s *Service) Trigger(ctx context.Context, id, key string, body json.RawMess
 // CheckSecret validates a webhook secret in constant time.
 func (s *Service) CheckSecret(id, secret string) bool {
 	j, ok := s.Get(id)
-	if !ok || !j.IsWebhook() || j.Secret == "" {
+	if !ok || !j.IsWebhook() {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(j.Secret), []byte(secret)) == 1
+	expected := j.Secret
+	if j.SecretRef != "" {
+		if cs, ok := s.creds(); ok && cs != nil {
+			if v, err := cs.Resolve(context.Background(), j.SecretRef); err == nil && v != "" {
+				expected = v
+			}
+		}
+	}
+	if expected == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(secret)) == 1
 }
 
 // Plugin provides the schedule service. Config: {"dir": "${root}"}.
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/schedule",
+	Optional:    []string{credentials.ServiceKey},
 	Description: "Cron / interval / webhook triggers with idempotent delivery.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[struct {

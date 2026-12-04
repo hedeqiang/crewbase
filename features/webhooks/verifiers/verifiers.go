@@ -95,10 +95,12 @@ func Verify(provider, secret string, h http.Header, body []byte, now time.Time) 
 		if !equalHex(sig, mac(secret, body)) {
 			return Result{}, ErrMismatch
 		}
-		if ts := h.Get("Sentry-Hook-Timestamp"); ts != "" {
-			if err := window(ts, now, time.Second); err != nil {
-				return Result{}, err
-			}
+		ts := h.Get("Sentry-Hook-Timestamp")
+		if ts == "" {
+			return Result{}, ErrMissing
+		}
+		if err := window(ts, now, time.Second); err != nil {
+			return Result{}, err
 		}
 		ev := h.Get("Sentry-Hook-Resource")
 		if a := jsonString(body, "action"); a != "" && ev != "" {

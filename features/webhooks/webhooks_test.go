@@ -343,3 +343,73 @@ func TestRoutineFinishedGoesOut(t *testing.T) {
 		t.Fatal("not delivered")
 	}
 }
+
+func TestConcurrentDedupeAndReplaySkipsCooldown(t *testing.T) {
+	r := setup(t)
+	ch, err := r.ch.Create("ops", []string{"oncall"}, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "concurrent-secret"
+	e, _, err := r.s.SaveEndpoint("", "", "person:owner", webhooks.EndpointInput{
+		Name:     ptr("Concurrent"),
+		Provider: ptr(verifiers.GitHub),
+		Secret:   &secret,
+		Targets:  &[]webhooks.Target{{Kind: "channel", ID: ch.ID, Mention: "oncall"}},
+		Cooldown: ptr(300),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`{"action":"opened"}`)
+	hdr := http.Header{}
+	hdr.Set("X-Hub-Signature-256", ghSig(secret, body))
+	hdr.Set("X-GitHub-Event", "issues")
+	hdr.Set("X-GitHub-Delivery", "dup-race-1")
+
+	const n = 8
+	var wg sync.WaitGroup
+	statuses := make([]string, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			d, _ := r.s.Ingest(context.Background(), e, hdr, body, "direct")
+			statuses[idx] = d.Status
+		}(i)
+	}
+	wg.Wait()
+
+	accepted, dupes := 0, 0
+	for _, st := range statuses {
+		switch st {
+		case webhooks.StAccepted:
+			accepted++
+		case webhooks.StDuplicate:
+			dupes++
+		}
+	}
+	if accepted != 1 || dupes != n-1 {
+		t.Fatalf("concurrent dedupe failed: accepted=%d dupes=%d statuses=%v", accepted, dupes, statuses)
+	}
+
+	// Manual replay must bypass cooldown (300s).
+	ds := r.s.Deliveries("", e.ID, 10)
+	var acceptedID string
+	for _, d := range ds {
+		if d.Status == webhooks.StAccepted {
+			acceptedID = d.ID
+			break
+		}
+	}
+	if acceptedID == "" {
+		t.Fatal("missing accepted delivery")
+	}
+	replayed, err := r.s.Replay(context.Background(), "", acceptedID, "person:owner", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replayed.Status != webhooks.StAccepted {
+		t.Fatalf("manual replay was blocked by cooldown: %+v", replayed)
+	}
+}

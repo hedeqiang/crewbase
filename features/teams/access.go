@@ -278,6 +278,10 @@ func (s *Service) guard(r *gateway.Request, route string) error {
 // eventVisible is the event stream filter.
 func (s *Service) eventVisible(deviceID string, m gateway.Message) bool {
 	w := s.WhoIs(deviceID)
+	switch m.Type {
+	case "devices.changed", "members.changed":
+		return w.admin()
+	}
 	ref := map[string]any{}
 	switch d := m.Data.(type) {
 	case nil:
@@ -291,6 +295,9 @@ func (s *Service) eventVisible(deviceID string, m gateway.Message) bool {
 		}
 	}
 	str := func(k string) string { v, _ := ref[k].(string); return v }
+	if team := str("team"); team != "" && !s.TeamVisible(w, team) {
+		return false
+	}
 	if id := str("agent"); id != "" {
 		if a, ok := s.agents.Get(id); ok && !s.AgentVisible(w, a) {
 			return false

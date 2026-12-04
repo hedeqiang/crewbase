@@ -205,7 +205,12 @@ func (v *Vault) Set(_ context.Context, id, value string) error {
 	ct := v.aead.Seal(nil, nonce, []byte(value), []byte(id))
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if err := v.reload(false); err != nil {
+	unlock, err := lockFile(filepath.Join(v.dir, "vault.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := v.reload(true); err != nil {
 		return err
 	}
 	now := time.Now().UTC()
@@ -221,7 +226,12 @@ func (v *Vault) Set(_ context.Context, id, value string) error {
 func (v *Vault) Delete(_ context.Context, id string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if err := v.reload(false); err != nil {
+	unlock, err := lockFile(filepath.Join(v.dir, "vault.lock"))
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := v.reload(true); err != nil {
 		return err
 	}
 	if _, ok := v.data.Items[id]; !ok {
@@ -229,6 +239,21 @@ func (v *Vault) Delete(_ context.Context, id string) error {
 	}
 	delete(v.data.Items, id)
 	return v.save()
+}
+
+// values returns every decrypted value currently stored in the vault (for
+// seeding redaction tracking at startup).
+func (v *Vault) values() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	_ = v.reload(false)
+	out := make([]string, 0, len(v.data.Items))
+	for id, s := range v.data.Items {
+		if pt, err := v.open(id, s); err == nil && pt != "" {
+			out = append(out, pt)
+		}
+	}
+	return out
 }
 
 // List returns every item's metadata, by id.

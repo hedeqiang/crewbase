@@ -99,8 +99,7 @@ func fetchProxySetting(d *daemon) (proxySetting, error) {
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+d.addr+"/api/settings/proxy", nil)
 	req.Header.Set("Authorization", "Bearer "+d.token)
-	cl := &http.Client{Transport: &http.Transport{Proxy: nil}}
-	resp, err := cl.Do(req)
+	resp, err := loopbackClient.Do(req)
 	if err != nil {
 		return proxySetting{}, err
 	}

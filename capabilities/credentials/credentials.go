@@ -20,6 +20,7 @@ package credentials
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -92,12 +93,19 @@ func New() *Service {
 // Vault is the service's vault (nil without a data root).
 func (s *Service) Vault() *Vault { return s.vault }
 
-// UseVault makes v the store of the "vault" and "keychain" schemes.
+// UseVault makes v the store of the "vault" and "keychain" schemes and seeds
+// secret tracking with existing vault values so redaction covers them before
+// their first Resolve.
 func (s *Service) UseVault(v *Vault) {
 	s.mu.Lock()
 	s.backends["vault"], s.backends["keychain"] = v, v
 	s.vault = v
 	s.mu.Unlock()
+	if v != nil {
+		for _, val := range v.values() {
+			s.track(val)
+		}
+	}
 }
 
 // SetBackend installs (or replaces) the backend for a scheme.
@@ -145,13 +153,48 @@ func (s *Service) lock(ref string) *sync.Mutex {
 	return l
 }
 
+// Track registers a secret value for redaction tracking (in memory only).
+func (s *Service) Track(v string) { s.track(v) }
+
 func (s *Service) track(v string) {
 	if v == "" {
 		return
 	}
 	s.mu.Lock()
 	s.tracked[v] = struct{}{}
+	if strings.HasPrefix(strings.TrimSpace(v), "{") {
+		var obj map[string]any
+		if json.Unmarshal([]byte(v), &obj) == nil {
+			trackJSONSecrets(s.tracked, obj)
+		}
+	}
 	s.mu.Unlock()
+}
+
+var secretJSONKeys = map[string]bool{
+	"access_token":  true,
+	"refresh_token": true,
+	"id_token":      true,
+	"clientsecret":  true,
+	"client_secret": true,
+	"secret":        true,
+	"token":         true,
+	"password":      true,
+	"api_key":       true,
+	"apikey":        true,
+}
+
+func trackJSONSecrets(dst map[string]struct{}, m map[string]any) {
+	for k, v := range m {
+		switch x := v.(type) {
+		case string:
+			if x != "" && secretJSONKeys[strings.ToLower(k)] {
+				dst[x] = struct{}{}
+			}
+		case map[string]any:
+			trackJSONSecrets(dst, x)
+		}
+	}
 }
 
 // Secrets returns every secret value seen by this service (resolved or

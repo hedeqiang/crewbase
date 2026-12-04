@@ -328,23 +328,44 @@ func (s *Service) worker(ctx context.Context) {
 	}
 }
 
-// deliverDue sends every pending delivery whose time has come.
+// deliverDue sends every pending delivery whose time has come, copying values
+// under lock and dispatching through a bounded concurrent worker pool.
 func (s *Service) deliverDue(ctx context.Context) {
 	now := s.now()
 	s.st.mu.Lock()
-	var due []*Delivery
+	var due []Delivery
 	for _, d := range s.st.dels {
 		if d.Dir == "out" && d.Status == StPending && !d.Next.After(now) {
-			due = append(due, d)
+			due = append(due, *d)
 		}
 	}
 	s.st.mu.Unlock()
+	if len(due) == 0 {
+		return
+	}
+	const maxWorkers = 4
+	sem := make(chan struct{}, maxWorkers)
+	var wg sync.WaitGroup
 	for _, d := range due {
 		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
 			return
 		}
-		s.attempt(ctx, *d)
+		wg.Add(1)
+		go func(del Delivery) {
+			defer func() {
+				<-sem
+				wg.Done()
+			}()
+			s.attempt(ctx, del)
+		}(d)
 	}
+	wg.Wait()
 }
 
 func (s *Service) attempt(ctx context.Context, d Delivery) {
@@ -434,11 +455,37 @@ func (s *Service) bridge(c *kernel.Context) {
 				"summary": r.Summary, "session": r.Session})
 		}
 	})
+	type askedEntry struct {
+		req approval.Request
+		at  time.Time
+	}
+	const (
+		askedTTL = 24 * time.Hour
+		askedMax = 1000
+	)
 	var mu sync.Mutex
-	asked := map[string]approval.Request{} // callId → request (decided carries no agent)
+	asked := map[string]askedEntry{} // callId → request (decided carries no agent)
 	approval.Asked.Listen(c, func(r approval.Request) {
+		now := s.now()
 		mu.Lock()
-		asked[r.CallID] = r
+		for k, e := range asked {
+			if now.Sub(e.at) > askedTTL {
+				delete(asked, k)
+			}
+		}
+		if len(asked) >= askedMax {
+			var oldestKey string
+			var oldestAt time.Time
+			for k, e := range asked {
+				if oldestKey == "" || e.at.Before(oldestAt) {
+					oldestKey, oldestAt = k, e.at
+				}
+			}
+			if oldestKey != "" {
+				delete(asked, oldestKey)
+			}
+		}
+		asked[r.CallID] = askedEntry{req: r, at: now}
 		mu.Unlock()
 		if team := teamOf(r.Agent); team != "" {
 			s.Publish(team, OutApprovalAsked, map[string]any{"callId": r.CallID, "agent": r.Agent, "session": r.Session, "tool": r.Tool,
@@ -447,12 +494,13 @@ func (s *Service) bridge(c *kernel.Context) {
 	})
 	approval.Decided.Listen(c, func(d approval.DecidedData) {
 		mu.Lock()
-		r, ok := asked[d.CallID]
+		e, ok := asked[d.CallID]
 		delete(asked, d.CallID)
 		mu.Unlock()
 		if !ok {
 			return
 		}
+		r := e.req
 		if team := teamOf(r.Agent); team != "" {
 			s.Publish(team, OutApprovalDecided, map[string]any{"callId": d.CallID, "agent": r.Agent, "session": r.Session, "tool": r.Tool,
 				"outcome": d.Outcome, "summary": r.Summary})

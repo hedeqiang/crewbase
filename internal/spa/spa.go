@@ -32,6 +32,10 @@ func Handler(fsys fs.FS) http.Handler {
 			st, err = fs.Stat(fsys, p)
 		}
 		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		if h.Get("X-Frame-Options") == "" {
+			h.Set("X-Frame-Options", "SAMEORIGIN")
+		}
 		if strings.HasPrefix(p, "assets/") {
 			h.Set("Cache-Control", "public, max-age=31536000, immutable") // names carry a content hash
 		} else {

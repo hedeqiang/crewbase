@@ -279,7 +279,9 @@ var Plugin = kernel.Register(kernel.Spec{
 			},
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var b createBody
-				_ = r.Decode(&b)
+				if err := r.Decode(&b); err != nil {
+					return nil, err
+				}
 				spec := b.Spec
 				spec.ID, spec.IDHint = "", b.Template
 				// what the server decides, never the client: where the agent
@@ -417,7 +419,9 @@ var Plugin = kernel.Register(kernel.Spec{
 					ToolSearch *string   `json:"toolSearch"`
 					AlwaysLoad *[]string `json:"alwaysLoad"`
 				}
-				_ = r.Decode(&b)
+				if err := r.Decode(&b); err != nil {
+					return nil, err
+				}
 				if b.ToolSearch != nil && *b.ToolSearch != "" && *b.ToolSearch != tools.DeferAuto && *b.ToolSearch != tools.DeferAlways && *b.ToolSearch != tools.DeferNever {
 					return nil, gateway.BadRequest("toolSearch is auto, always or never")
 				}
@@ -565,7 +569,9 @@ var Plugin = kernel.Register(kernel.Spec{
 					return nil, err
 				}
 				var b sendBody
-				_ = r.Decode(&b)
+				if err := r.Decode(&b); err != nil {
+					return nil, err
+				}
 				in := agent.Input{Text: b.Text, From: b.From, Session: b.Session, Front: b.Front, Queue: b.Queue, Reply: quote(b.Reply)}
 				in.Use, _ = session.CleanUse(b.Use)
 				// a team member's messages carry their name, whatever the client says
@@ -625,7 +631,9 @@ var Plugin = kernel.Register(kernel.Spec{
 					return nil, err
 				}
 				var b resendBody
-				_ = r.Decode(&b)
+				if err := r.Decode(&b); err != nil {
+					return nil, err
+				}
 				ss, err := sessions.Get(b.Session)
 				if err != nil || !contains(ss.Meta().Agents, a.ID()) {
 					return nil, gateway.NotFound()
@@ -930,7 +938,9 @@ var Plugin = kernel.Register(kernel.Spec{
 					return nil, gateway.NotFound()
 				}
 				var b decideBody
-				_ = r.Decode(&b)
+				if err := r.Decode(&b); err != nil {
+					return nil, err
+				}
 				// Mobile/IM may not remember choices (rules changes are desktop-only).
 				if r.Device != "desktop" {
 					b.Remember = false
@@ -939,12 +949,15 @@ var Plugin = kernel.Register(kernel.Spec{
 				// Team members approve only what their role trusts them with.
 				if who, ok := kernel.Lookup[Approver](c, "members"); ok && r.DeviceID != "" {
 					cat := ""
+					found := false
 					for _, p := range in.Pending() {
 						if p.CallID == r.Params["callId"] {
 							cat = p.Category
+							found = true
+							break
 						}
 					}
-					if cat == "" {
+					if !found {
 						return nil, gateway.NotFound()
 					}
 					name, allowed := who.CanApprove(r.DeviceID, cat)

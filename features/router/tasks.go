@@ -94,15 +94,23 @@ func (r *Router) local(ref llm.ModelRef) bool {
 	return ok && ad.Kind() == "local"
 }
 
-// localOnly reports whether every model of the agent runs locally: such an
-// agent's content must never be routed to a remote provider.
+// definitelyRemote reports whether ref's provider is loaded and known to be
+// non-local. Unloaded/unknown providers return false so localOnly fails closed.
+func (r *Router) definitelyRemote(ref llm.ModelRef) bool {
+	ad, ok := r.llms.Get(ref.Provider)
+	return ok && ad.Kind() != "local"
+}
+
+// localOnly reports whether every model of the agent runs locally (or is
+// currently unknown/unloaded, failing closed): such an agent's content must
+// never be routed to a remote provider.
 func (r *Router) localOnly(a *agent.Agent) bool {
 	ms := a.Spec().Models
 	if len(ms) == 0 {
 		return false
 	}
 	for _, m := range ms {
-		if !r.local(m) {
+		if r.definitelyRemote(m) {
 			return false
 		}
 	}
@@ -250,13 +258,21 @@ func (r *Router) SetRoutes(routes []Route) {
 }
 
 // SaveRoutes replaces the task routes with the person's and keeps them
-// across restarts (when the router has a state dir).
+// across restarts (when the router has a state dir). In-memory routes are
+// committed only after persistence succeeds.
 func (r *Router) SaveRoutes(routes []Route) error {
-	r.SetRoutes(routes)
-	if r.routesPath == "" {
-		return nil
+	r.saveMu.Lock()
+	defer r.saveMu.Unlock()
+	cp := append([]Route(nil), routes...)
+	if r.routesPath != "" {
+		if err := saveRoutes(r.routesPath, cp); err != nil {
+			return err
+		}
 	}
-	return saveRoutes(r.routesPath, routes)
+	r.mu.Lock()
+	r.routes = cp
+	r.mu.Unlock()
+	return nil
 }
 
 // Routes returns the task routes.

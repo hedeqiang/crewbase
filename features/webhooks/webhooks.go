@@ -28,6 +28,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -83,11 +84,13 @@ type Service struct {
 	channels  func() *channel.Service
 	audit     func(typ, actor, agent, session string, data any)
 
-	mu    sync.Mutex
-	fired map[string][]time.Time // endpoint → recent triggers (rate limit)
-	cool  map[string]time.Time   // endpoint + key → last trigger
-	kick  chan struct{}          // an outbound delivery is due
-	out   outbox
+	mu         sync.Mutex
+	fired      map[string][]time.Time // endpoint → recent triggers (rate limit)
+	cool       map[string]time.Time   // endpoint + key → last trigger
+	rejectRate map[string][]time.Time // endpoint+source → recent unverified/rejected requests
+	inflight   map[string]time.Time   // endpoint\x00deliveryKey → in-flight dedupe lock
+	kick       chan struct{}          // an outbound delivery is due
+	out        outbox
 }
 
 func (s *Service) changed(team, kind, id string) {
@@ -419,37 +422,76 @@ func cleanList(xs []string) []string {
 
 // ---------------------------------------------------------------- ingest
 
+const unverifiedRatePerMin = 30
+
+// allowUnverified rate-limits unverified/invalid ingest attempts per key
+// (endpoint+IP or endpoint+via) so floods cannot exhaust CPU or disk.
+func (s *Service) allowUnverified(key string, now time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.rejectRate == nil {
+		s.rejectRate = map[string][]time.Time{}
+	}
+	if len(s.rejectRate) > 1000 {
+		for k, ts := range s.rejectRate {
+			if len(ts) == 0 || now.Sub(ts[len(ts)-1]) >= time.Minute {
+				delete(s.rejectRate, k)
+			}
+		}
+	}
+	recent := s.rejectRate[key][:0:0]
+	for _, t := range s.rejectRate[key] {
+		if now.Sub(t) < time.Minute {
+			recent = append(recent, t)
+		}
+	}
+	if len(recent) >= unverifiedRatePerMin {
+		s.rejectRate[key] = recent
+		return false
+	}
+	s.rejectRate[key] = append(recent, now)
+	return true
+}
+
 // Ingest takes one inbound request for endpoint id (or, via the relay, the
 // endpoint its token opens). It answers with the HTTP status the caller
 // gets: 202 when targets were given the event, 200 when it was verified
 // but not acted on (filtered, duplicate, cooldown), 401 when it did not
-// verify, 404 for an unknown or disabled endpoint.
+// verify, 429 when rate-limited, 404 for an unknown or disabled endpoint.
 func (s *Service) Ingest(ctx context.Context, e Endpoint, h http.Header, body []byte, via string) (Delivery, int) {
 	if !e.Enabled {
 		return Delivery{}, http.StatusNotFound
 	}
 	now := s.now().UTC()
-	d := &Delivery{ID: newID("dl"), Dir: "in", Team: e.Team, Endpoint: e.ID, Name: e.Name, Via: via, At: now, Updated: now, Headers: keepHeaders(e.Provider, h)}
+	rateKey := e.ID + "\x00" + via
+	viaLabel, _, _ := strings.Cut(via, ":")
+	d := &Delivery{ID: newID("dl"), Dir: "in", Team: e.Team, Endpoint: e.ID, Name: e.Name, Via: viaLabel, At: now, Updated: now, Headers: keepHeaders(e.Provider, h)}
 	sec, err := s.secret(ctx, e.Secret)
 	if err != nil {
 		d.Status, d.Error = StRejected, "the endpoint's secret is not available"
-		s.save(d)
+		s.saveRejected(d)
 		return *d, http.StatusServiceUnavailable
 	}
 	res, err := verifiers.Verify(e.Provider, sec, h, body, now)
 	if err != nil {
+		if !s.allowUnverified(rateKey, now) {
+			return Delivery{}, http.StatusTooManyRequests
+		}
 		// an unverified body is not kept: it may be anything
 		d.Status, d.Error = StRejected, err.Error()
-		s.save(d)
-		s.record("webhook/rejected", "webhook:"+e.ID, map[string]any{"endpoint": e.ID, "team": e.Team, "via": via, "error": err.Error()})
+		s.saveRejected(d)
+		s.record("webhook/rejected", "webhook:"+e.ID, map[string]any{"endpoint": e.ID, "team": e.Team, "via": viaLabel, "error": err.Error()})
 		return *d, http.StatusUnauthorized
 	}
 	d.Event, d.Key = res.Event, res.Delivery
 	d.keepBody(body)
-	if res.Delivery != "" && s.seen(e.ID, res.Delivery, now) {
-		d.Status = StDuplicate
-		s.save(d)
-		return *d, http.StatusOK
+	if res.Delivery != "" {
+		if !s.claimDelivery(e.ID, res.Delivery, now) {
+			d.Status = StDuplicate
+			s.save(d)
+			return *d, http.StatusOK
+		}
+		defer s.releaseDelivery(e.ID, res.Delivery)
 	}
 	ev := decode(res.Event, h, body)
 	// a code host's event keeps pull requests and local reviews in step
@@ -460,7 +502,7 @@ func (s *Service) Ingest(ctx context.Context, e Endpoint, h http.Header, body []
 			forged = true
 		}
 	}
-	s.handle(ctx, e, ev, d, false)
+	s.handle(ctx, e, ev, d, false, false)
 	if forged && (d.Status == StFiltered || len(e.Targets) == 0) {
 		d.Status, d.Error = StAccepted, ""
 	}
@@ -515,25 +557,46 @@ func keepHeaders(provider string, h http.Header) map[string]string {
 	return out
 }
 
-// seen records a delivery id; true when it was seen in the window.
-func (s *Service) seen(ep, key string, now time.Time) bool {
+// claimDelivery atomically checks whether (ep, key) was already seen or is
+// currently in flight; if not, it records it in flight and returns true.
+func (s *Service) claimDelivery(ep, key string, now time.Time) bool {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
+	if s.inflight == nil {
+		s.inflight = map[string]time.Time{}
+	}
+	for k, t := range s.inflight {
+		if now.Sub(t) > DedupeWindow {
+			delete(s.inflight, k)
+		}
+	}
+	fk := ep + "\x00" + key
+	if _, busy := s.inflight[fk]; busy {
+		return false
+	}
 	for i := len(s.st.dels) - 1; i >= 0; i-- {
 		d := s.st.dels[i]
 		if now.Sub(d.At) > DedupeWindow {
 			break
 		}
 		if d.Dir == "in" && d.Endpoint == ep && d.Key == key && d.Status != StRejected && d.Status != StDryRun {
-			return true
+			return false
 		}
 	}
-	return false
+	s.inflight[fk] = now
+	return true
+}
+
+func (s *Service) releaseDelivery(ep, key string) {
+	s.st.mu.Lock()
+	delete(s.inflight, ep+"\x00"+key)
+	s.st.mu.Unlock()
 }
 
 // handle filters, holds back and dispatches one verified event; d gets
-// the outcome. dry: only work out what would happen.
-func (s *Service) handle(ctx context.Context, e Endpoint, ev Event, d *Delivery, dry bool) {
+// the outcome. dry: only work out what would happen. skipHold: bypass cooldown
+// and rate limit (used by manual Replay).
+func (s *Service) handle(ctx context.Context, e Endpoint, ev Event, d *Delivery, dry, skipHold bool) {
 	if len(e.Events) > 0 && !matchEvent(e.Events, ev.Type) {
 		d.Status = StFiltered
 		d.Error = fmt.Sprintf("event %q is not one of %s", ev.Type, strings.Join(e.Events, ", "))
@@ -549,7 +612,7 @@ func (s *Service) handle(ctx context.Context, e Endpoint, ev Event, d *Delivery,
 		return
 	}
 	d.Prompt = Prompt(e, ev)
-	if !dry {
+	if !dry && !skipHold {
 		if why := s.hold(e, ev); why != "" {
 			if strings.HasPrefix(why, "rate") {
 				d.Status = StLimited
@@ -733,20 +796,35 @@ func (s *Service) dispatch(ctx context.Context, e Endpoint, t Target, d *Deliver
 	return r
 }
 
+// saveRejected keeps an invalid-signature attempt in a bounded in-memory ring
+// without rewriting deliveries.json or evicting valid deliveries.
+func (s *Service) saveRejected(d *Delivery) {
+	d.Updated = s.now().UTC()
+	cp := *d
+	s.st.mu.Lock()
+	s.st.rejected = append(s.st.rejected, &cp)
+	if len(s.st.rejected) > maxRejected {
+		s.st.rejected = s.st.rejected[len(s.st.rejected)-maxRejected:]
+	}
+	s.st.mu.Unlock()
+	s.changed(d.Team, "delivery", d.ID)
+}
+
 // save appends or updates a delivery.
 func (s *Service) save(d *Delivery) {
 	d.Updated = s.now().UTC()
+	cp := *d
 	s.st.mu.Lock()
 	found := false
 	for i, x := range s.st.dels {
-		if x.ID == d.ID {
-			s.st.dels[i] = d
+		if x.ID == cp.ID {
+			s.st.dels[i] = &cp
 			found = true
 			break
 		}
 	}
 	if !found {
-		s.st.dels = append(s.st.dels, d)
+		s.st.dels = append(s.st.dels, &cp)
 	}
 	_ = s.st.saveDeliveries()
 	s.st.mu.Unlock()
@@ -763,11 +841,21 @@ func (s *Service) Deliveries(team, of string, n int) []Delivery {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	out := []Delivery{}
-	for i := len(s.st.dels) - 1; i >= 0 && len(out) < n; i-- {
+	for i := len(s.st.dels) - 1; i >= 0; i-- {
 		d := s.st.dels[i]
 		if d.Team == team && (of == "" || d.Endpoint == of || d.Sub == of) {
 			out = append(out, *d)
 		}
+	}
+	for i := len(s.st.rejected) - 1; i >= 0; i-- {
+		d := s.st.rejected[i]
+		if d.Team == team && (of == "" || d.Endpoint == of || d.Sub == of) {
+			out = append(out, *d)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
+	if len(out) > n {
+		out = out[:n]
 	}
 	return out
 }
@@ -776,8 +864,14 @@ func (s *Service) Deliveries(team, of string, n int) []Delivery {
 func (s *Service) Delivery(team, id string) (Delivery, bool) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
+	t := agent.TeamOf(team)
 	for _, d := range s.st.dels {
-		if d.ID == id && d.Team == agent.TeamOf(team) {
+		if d.ID == id && d.Team == t {
+			return *d, true
+		}
+	}
+	for _, d := range s.st.rejected {
+		if d.ID == id && d.Team == t {
 			return *d, true
 		}
 	}
@@ -811,7 +905,7 @@ func (s *Service) Replay(ctx context.Context, team, id, by string, dry bool) (De
 	now := s.now().UTC()
 	d := &Delivery{ID: newID("dl"), Dir: "in", Team: e.Team, Endpoint: e.ID, Name: e.Name, Event: old.Event, Key: old.Key, Via: "replay", At: now, Headers: old.Headers}
 	d.keepBody(body)
-	s.handle(ctx, e, decode(old.Event, h, body), d, dry)
+	s.handle(ctx, e, decode(old.Event, h, body), d, dry, true)
 	if !dry {
 		s.save(d)
 		s.record("webhook/replayed", by, map[string]any{"of": id, "delivery": d.ID, "status": d.Status, "targets": d.Targets})
