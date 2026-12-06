@@ -15,6 +15,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -126,28 +127,32 @@ func passagesOf(text string) []chunk {
 	return out
 }
 
-// indexPassages writes item id's passages (callers hold s.mu, in tx).
-func indexPassages(tx *sql.Tx, id int64, body string) error {
+// indexPassages writes item id's passages and their vectors (callers hold s.mu, in tx).
+func (s *Service) indexPassages(tx *sql.Tx, id int64, team, body string) ([]libEmbedJob, error) {
+	var jobs []libEmbedJob
 	for i, c := range passagesOf(body) {
 		// the stored body is exactly what is indexed (the heading is searched
 		// too): the FTS tables read it back for snippets
 		text := c.heading + "\n" + c.body
 		res, err := tx.Exec(`INSERT INTO passages(item, ord, start, heading, body) VALUES (?, ?, ?, ?, ?)`, id, i, c.start, c.heading, text)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		pid, _ := res.LastInsertId()
 		if _, err := tx.Exec(`INSERT INTO passages_fts(rowid, body) VALUES (?, ?)`, pid, text); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tx.Exec(`INSERT INTO passages_tri(rowid, body) VALUES (?, ?)`, pid, text); err != nil {
-			return err
+			return nil, err
+		}
+		if job := s.indexVecTx(tx, libPassageDocID(id, pid), team, "passage", text); job != nil {
+			jobs = append(jobs, *job)
 		}
 	}
-	return nil
+	return jobs, nil
 }
 
-// unindexPassages removes item id's passages (callers hold s.mu).
+// unindexPassages removes item id's passages and their vectors (callers hold s.mu).
 func (s *Service) unindexPassages(id int64) {
 	rows, err := s.db.Query(`SELECT id, body FROM passages WHERE item = ?`, id)
 	if err != nil {
@@ -166,6 +171,7 @@ func (s *Service) unindexPassages(id int64) {
 	}
 	rows.Close()
 	if len(rs) == 0 {
+		_, _ = s.db.Exec(`DELETE FROM vectors WHERE doc_id LIKE ? AND kind = 'passage'`, fmt.Sprintf("lib:%d:%%", id))
 		return
 	}
 	tx, err := s.db.Begin()
@@ -184,6 +190,7 @@ func (s *Service) unindexPassages(id int64) {
 	if _, err := tx.Exec(`DELETE FROM passages WHERE item = ?`, id); err != nil {
 		return
 	}
+	_, _ = tx.Exec(`DELETE FROM vectors WHERE doc_id LIKE ? AND kind = 'passage'`, fmt.Sprintf("lib:%d:%%", id))
 	_ = tx.Commit()
 }
 
@@ -398,15 +405,17 @@ func (s *Service) rewriteHead(id int64) {
 		return
 	}
 	body := s.Body(id)
-	full := s.headOf(it) + "\n\n" + body
+	head := s.headOf(it)
+	full := head + "\n\n" + body
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	var old string
 	if s.db.QueryRow(`SELECT body FROM texts WHERE id = ?`, id).Scan(&old) != nil {
+		s.mu.Unlock()
 		return
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
+		s.mu.Unlock()
 		return
 	}
 	defer tx.Rollback()
@@ -415,18 +424,26 @@ func (s *Service) rewriteHead(id int64) {
 		`INSERT INTO texts_tri(texts_tri, rowid, body) VALUES('delete', ?, ?)`,
 	} {
 		if _, err := tx.Exec(q, id, old); err != nil {
+			s.mu.Unlock()
 			return
 		}
 	}
 	if _, err := tx.Exec(`UPDATE texts SET body = ? WHERE id = ?`, full, id); err != nil {
+		s.mu.Unlock()
 		return
 	}
 	for _, q := range []string{`INSERT INTO texts_fts(rowid, body) VALUES (?, ?)`, `INSERT INTO texts_tri(rowid, body) VALUES (?, ?)`} {
 		if _, err := tx.Exec(q, id, full); err != nil {
+			s.mu.Unlock()
 			return
 		}
 	}
-	_ = tx.Commit()
+	hJob := s.indexVecTx(tx, libHeadDocID(id), it.Team, "head", head)
+	committed := tx.Commit() == nil
+	s.mu.Unlock()
+	if committed && hJob != nil {
+		s.enqueueEmbed(*hJob)
+	}
 }
 
 // headOf is the searchable head of an item: one line each for its name,

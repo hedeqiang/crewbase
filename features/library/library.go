@@ -41,9 +41,12 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/attachments"
+	"github.com/hedeqiang/crewbase/internal/vecindex"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -148,6 +151,15 @@ type Service struct {
 
 	summarize Summarizer    // nil: no summaries
 	sumKick   chan struct{} // a summary may be due
+
+	semMu       sync.RWMutex
+	semCtx      *kernel.Context
+	semCfg      sharedSemanticConfig
+	semCfgPath  string
+	semCfgMtime time.Time
+	semCustom   bool
+	resolver    *vecindex.Resolver
+	embedQueue  chan libEmbedJob
 }
 
 // Open opens (creating) the library under root.
@@ -164,7 +176,12 @@ func Open(root string) (*Service, error) {
 		db.Close()
 		return nil, fmt.Errorf("library index: %w", err)
 	}
+	if err := vecindex.EnsureSchema(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("library vector index: %w", err)
+	}
 	s := &Service{root: root, db: db, pending: make(chan int64, 256), sumKick: make(chan struct{}, 1)}
+	s.initSemantic()
 	if err := s.linksInit(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("library index: %w", err)
@@ -614,40 +631,54 @@ func (s *Service) Search(ctx context.Context, v Viewer, q string, limit int) ([]
 		}
 		return out, rows.Err()
 	}
+	var lexHits []Hit
 	for _, op := range []string{"AND", "OR"} {
 		if hasCJK(q) {
 			if m := trigramQuery(q, op); m != "" {
-				if h, err := run("texts_tri", m); err != nil || len(h) > 0 {
-					return withPassages(h, "passages_tri", m, ""), err
+				h, err := run("texts_tri", m)
+				if err != nil {
+					return nil, err
+				}
+				if len(h) > 0 {
+					lexHits = withPassages(h, "passages_tri", m, "")
+					break
 				}
 			}
 		}
 		if m := ftsQuery(q, op); m != "" {
-			if h, err := run("texts_fts", m); err != nil || len(h) > 0 {
-				return withPassages(h, "passages_fts", m, ""), err
+			h, err := run("texts_fts", m)
+			if err != nil {
+				return nil, err
+			}
+			if len(h) > 0 {
+				lexHits = withPassages(h, "passages_fts", m, "")
+				break
 			}
 		}
 	}
-	// short CJK words: a substring match on the text
-	like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
-	rows, err := s.db.Query(`SELECT `+icols+` FROM texts t JOIN items i ON i.id = t.id WHERE t.body LIKE ? ESCAPE '\' AND `+where+` ORDER BY i.updated DESC LIMIT ?`,
-		append(append([]any{like}, args...), limit)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Hit
-	for rows.Next() {
-		it, err := scanItem(rows)
+	if len(lexHits) == 0 {
+		// short CJK words: a substring match on the text
+		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
+		rows, err := s.db.Query(`SELECT `+icols+` FROM texts t JOIN items i ON i.id = t.id WHERE t.body LIKE ? ESCAPE '\' AND `+where+` ORDER BY i.updated DESC LIMIT ?`,
+			append(append([]any{like}, args...), limit)...)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Hit{Item: it})
+		defer rows.Close()
+		var out []Hit
+		for rows.Next() {
+			it, err := scanItem(rows)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, Hit{Item: it})
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		lexHits = withPassages(out, "", "", like)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return withPassages(out, "", "", like), nil
+	return s.fuseWithSemantic(ctx, v, q, lexHits, limit), nil
 }
 
 // Text is an item's extracted text ("" when it has none).
@@ -827,25 +858,29 @@ func (s *Service) index(ctx context.Context, id int64) {
 	body, ok := s.extract(ctx, it, data)
 	// the head (name, title, note, tags, summary: one line each, never
 	// blank) is searchable too; Body strips it again
-	full := s.headOf(it) + "\n\n" + strings.TrimSpace(body)
+	head := s.headOf(it)
+	full := head + "\n\n" + strings.TrimSpace(body)
 	if r := []rune(full); len(r) > maxTextChars {
 		full = string(r[:maxTextChars])
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.unindex(id)
 	tx, err := s.db.Begin()
 	if err != nil {
+		s.mu.Unlock()
 		return
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`INSERT INTO texts(id, body) VALUES (?, ?)`, id, full); err != nil {
+		s.mu.Unlock()
 		return
 	}
 	if _, err := tx.Exec(`INSERT INTO texts_fts(rowid, body) VALUES (?, ?)`, id, full); err != nil {
+		s.mu.Unlock()
 		return
 	}
 	if _, err := tx.Exec(`INSERT INTO texts_tri(rowid, body) VALUES (?, ?)`, id, full); err != nil {
+		s.mu.Unlock()
 		return
 	}
 	// the passages of the text as kept (what Body returns)
@@ -853,31 +888,44 @@ func (s *Service) index(ctx context.Context, id int64) {
 	if i := strings.Index(full, "\n\n"); i >= 0 {
 		kept = strings.TrimSpace(full[i+2:])
 	}
-	if err := indexPassages(tx, id, kept); err != nil {
+	pJobs, err := s.indexPassages(tx, id, it.Team, kept)
+	if err != nil {
+		s.mu.Unlock()
 		return
+	}
+	if hJob := s.indexVecTx(tx, libHeadDocID(id), it.Team, "head", head); hJob != nil {
+		pJobs = append(pJobs, *hJob)
 	}
 	state := "none"
 	if ok {
 		state = "ok"
 	}
 	if _, err := tx.Exec(`UPDATE items SET text_state = ? WHERE id = ?`, state, id); err != nil {
+		s.mu.Unlock()
 		return
 	}
-	if tx.Commit() == nil && ok {
-		s.kickSummaries()
+	committed := tx.Commit() == nil
+	s.mu.Unlock()
+	if committed {
+		for _, j := range pJobs {
+			s.enqueueEmbed(j)
+		}
+		if ok {
+			s.kickSummaries()
+		}
 	}
 }
 
 // unindex removes item id's search rows (callers hold s.mu).
 func (s *Service) unindex(id int64) {
 	var body string
-	if s.db.QueryRow(`SELECT body FROM texts WHERE id = ?`, id).Scan(&body) != nil {
-		return
+	if s.db.QueryRow(`SELECT body FROM texts WHERE id = ?`, id).Scan(&body) == nil {
+		_, _ = s.db.Exec(`INSERT INTO texts_fts(texts_fts, rowid, body) VALUES('delete', ?, ?)`, id, body)
+		_, _ = s.db.Exec(`INSERT INTO texts_tri(texts_tri, rowid, body) VALUES('delete', ?, ?)`, id, body)
+		_, _ = s.db.Exec(`DELETE FROM texts WHERE id = ?`, id)
 	}
-	_, _ = s.db.Exec(`INSERT INTO texts_fts(texts_fts, rowid, body) VALUES('delete', ?, ?)`, id, body)
-	_, _ = s.db.Exec(`INSERT INTO texts_tri(texts_tri, rowid, body) VALUES('delete', ?, ?)`, id, body)
-	_, _ = s.db.Exec(`DELETE FROM texts WHERE id = ?`, id)
 	s.unindexPassages(id)
+	_ = vecindex.DeletePrefix(s.db, fmt.Sprintf("lib:%d:", id))
 }
 
 // extract is a file's text: documents through attachments.Extract, scans
@@ -1008,6 +1056,7 @@ type Config struct {
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/library",
 	Inject:      []string{agent.ServiceKey, tools.ServiceKey},
+	Optional:    []string{llm.ServiceKey, credentials.ServiceKey},
 	Description: "文档库: uploads, generated media and agents' documents, per team, searchable by every agent.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
@@ -1025,11 +1074,13 @@ var Plugin = kernel.Register(kernel.Spec{
 			return err
 		}
 		c.Defer(func() { _ = s.Close() })
+		s.attachSemantic(c, root)
 		s.ocr = func() attachments.OCR {
 			o, _ := kernel.Lookup[attachments.OCR](c, attachments.OCRKey)
 			return o
 		}
 		c.Go(s.worker)
+		c.Go(s.embedWorker)
 		s.summarize = summarizer(c)
 		c.Go(s.summaryWorker)
 		agents := kernel.Use[*agent.Registry](c, agent.ServiceKey)

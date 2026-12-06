@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +18,8 @@ import (
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/kernel"
 )
+
+var _ llm.Embedder = (*Ollama)(nil)
 
 // Ollama is a native Ollama adapter (/api/chat, /api/tags, /api/show).
 type Ollama struct {
@@ -156,7 +160,15 @@ func (o *Ollama) Models(ctx context.Context) ([]llm.ModelInfo, error) {
 		if o.numCtx > 0 {
 			w = o.numCtx
 		}
-		out = append(out, llm.ModelInfo{ID: m.Name, Provider: o.id, Name: m.Name, ContextWindow: w, Capabilities: info.caps, Enabled: true, SizeBytes: m.Size})
+		mi := llm.ModelInfo{ID: m.Name, Provider: o.id, Name: m.Name, ContextWindow: w, Capabilities: info.caps, Enabled: true, SizeBytes: m.Size}
+		if slices.Contains(info.caps, "embedding") || llm.ClassifyModel(m.Name) == llm.KindEmbedding {
+			mi.Kind = llm.KindEmbedding
+			mi.Efforts = llm.NoEfforts
+			if !slices.Contains(mi.Capabilities, "embedding") {
+				mi.Capabilities = append(mi.Capabilities, "embedding")
+			}
+		}
+		out = append(out, mi)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	o.mu.Lock()
@@ -424,4 +436,129 @@ func (o *Ollama) Stream(ctx context.Context, req llm.Request, onChunk func(llm.C
 		stop = "max_tokens"
 	}
 	return llm.Response{Message: msg, Usage: estimateUsage(usage, req, msg), StopReason: stop}, nil
+}
+
+// ---- embeddings ----
+
+const maxOllamaEmbedJSON = 64 << 20
+
+// Embed calls Ollama's batch POST /api/embed endpoint, falling back to the
+// legacy per-item POST /api/embeddings endpoint when the server returns 404
+// (older Ollama versions).
+func (o *Ollama) Embed(ctx context.Context, req llm.EmbedRequest) (llm.EmbedResponse, error) {
+	if req.Model == "" {
+		return llm.EmbedResponse{}, &llm.Error{Kind: llm.ErrBadRequest, Provider: o.id, Message: "no embedding model specified"}
+	}
+	if len(req.Input) == 0 {
+		return llm.EmbedResponse{}, nil
+	}
+	body := map[string]any{
+		"model": req.Model,
+		"input": req.Input,
+	}
+	if req.Dimensions > 0 {
+		body["dimensions"] = req.Dimensions
+	}
+	resp, key, err := o.doRaw(ctx, http.MethodPost, "/api/embed", body)
+	if err != nil {
+		return llm.EmbedResponse{}, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		resp.Body.Close()
+		// Legacy Ollama returns 404 for unknown route /api/embed, while missing
+		// models return JSON mentioning "model". Only fall back on route 404.
+		lower := strings.ToLower(string(raw))
+		if !strings.Contains(lower, "model") {
+			return o.embedLegacy(ctx, req)
+		}
+		msg, code, _ := parseErrorBody(raw)
+		return llm.EmbedResponse{}, classify(o.id, resp.StatusCode, resp.Header, msg, code, key)
+	}
+	if resp.StatusCode/100 != 2 {
+		defer resp.Body.Close()
+		return llm.EmbedResponse{}, httpError(o.id, resp, key)
+	}
+	defer resp.Body.Close()
+	var er struct {
+		Embeddings      [][]float32 `json:"embeddings"`
+		PromptEvalCount int         `json:"prompt_eval_count"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxOllamaEmbedJSON)).Decode(&er); err != nil {
+		return llm.EmbedResponse{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: o.id, Message: "bad /api/embed response"}
+	}
+	if len(er.Embeddings) != len(req.Input) {
+		return llm.EmbedResponse{}, &llm.Error{
+			Kind:     llm.ErrUnavailable,
+			Provider: o.id,
+			Message:  fmt.Sprintf("embeddings count mismatch: got %d, want %d", len(er.Embeddings), len(req.Input)),
+		}
+	}
+	return llm.EmbedResponse{
+		Vectors: er.Embeddings,
+		Usage:   llm.Usage{InputTokens: er.PromptEvalCount},
+	}, nil
+}
+
+func (o *Ollama) embedLegacy(ctx context.Context, req llm.EmbedRequest) (llm.EmbedResponse, error) {
+	vecs := make([][]float32, len(req.Input))
+	inTok := 0
+	for i, text := range req.Input {
+		resp, _, err := o.do(ctx, http.MethodPost, "/api/embeddings", map[string]any{
+			"model":  req.Model,
+			"prompt": text,
+		})
+		if err != nil {
+			return llm.EmbedResponse{}, err
+		}
+		var er struct {
+			Embedding []float32 `json:"embedding"`
+		}
+		decErr := json.NewDecoder(io.LimitReader(resp.Body, maxOllamaEmbedJSON)).Decode(&er)
+		resp.Body.Close()
+		if decErr != nil || len(er.Embedding) == 0 {
+			return llm.EmbedResponse{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: o.id, Message: "bad /api/embeddings response"}
+		}
+		vecs[i] = er.Embedding
+		inTok += llm.EstimateTokens(text)
+	}
+	return llm.EmbedResponse{
+		Vectors: vecs,
+		Usage:   llm.Usage{InputTokens: inTok, Estimated: true},
+	}, nil
+}
+
+func (o *Ollama) doRaw(ctx context.Context, method, path string, body any) (*http.Response, string, error) {
+	key, err := o.keys.Key(ctx, o.id)
+	if err != nil {
+		return nil, "", err
+	}
+	var rd *bytes.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, "", &llm.Error{Kind: llm.ErrBadRequest, Provider: o.id, Message: "cannot encode request"}
+		}
+		rd = bytes.NewReader(b)
+	}
+	var req *http.Request
+	if rd != nil {
+		req, err = http.NewRequestWithContext(ctx, method, o.baseURL+path, rd)
+	} else {
+		req, err = http.NewRequestWithContext(ctx, method, o.baseURL+path, nil)
+	}
+	if err != nil {
+		return nil, "", &llm.Error{Kind: llm.ErrBadRequest, Provider: o.id, Message: "bad base URL"}
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := o.http.Do(req)
+	if err != nil {
+		return nil, key, transportError(ctx, o.id, err, key)
+	}
+	return resp, key, nil
 }

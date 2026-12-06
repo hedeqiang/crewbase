@@ -266,7 +266,7 @@ func (a *Adapter) Models(ctx context.Context) ([]llm.ModelInfo, error) {
 			if mi.Name == "" {
 				mi.Name = a.deepseekName(mi.ID)
 			}
-			out = append(out, a.withEfforts(mi))
+			out = append(out, a.withEfforts(withEmbeddingCap(mi)))
 		}
 		return out, nil
 	}
@@ -322,8 +322,8 @@ func (a *Adapter) FetchModels(ctx context.Context) ([]llm.ModelInfo, error) {
 			name = a.deepseekName(m.ID) // DeepSeek lists ids only
 		}
 		mi := llm.ModelInfo{ID: m.ID, Provider: a.id, Name: name, ContextWindow: w, ContextEstimated: guessed && w > 0, Enabled: true}
-		if k := extraString(m.JSON.ExtraFields, "kind"); k == llm.KindImage || k == llm.KindVideo {
-			mi.Kind = k // gateways that list media models say so
+		if k := extraString(m.JSON.ExtraFields, "kind"); k == llm.KindImage || k == llm.KindVideo || k == llm.KindEmbedding {
+			mi.Kind = k // gateways that list media/embedding models say so
 		}
 		if raw, ok := m.JSON.ExtraFields["supported_parameters"]; ok {
 			// OpenRouter lists what a model accepts: "reasoning" /
@@ -338,7 +338,7 @@ func (a *Adapter) FetchModels(ctx context.Context) ([]llm.ModelInfo, error) {
 				}
 			}
 		}
-		out = append(out, a.withEfforts(mediaInfo(mi)))
+		out = append(out, a.withEfforts(withEmbeddingCap(mediaInfo(mi))))
 	}
 	if err := it.Err(); err != nil {
 		return nil, a.classifyErr(ctx, err, key)

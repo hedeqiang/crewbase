@@ -51,7 +51,11 @@ func (s *Store) registerTools(reg *tools.Registry) {
 			s.noteUsed(c.Agent, hits)
 			var b strings.Builder
 			for _, h := range hits {
-				fmt.Fprintf(&b, "MEMORY.md:%d %s\n", h.Seq, h.Snippet)
+				if h.MatchMode == "hybrid" || h.MatchMode == "semantic" {
+					fmt.Fprintf(&b, "MEMORY.md:%d [%s %.2f] %s\n", h.Seq, h.MatchMode, h.Score, h.Snippet)
+				} else {
+					fmt.Fprintf(&b, "MEMORY.md:%d %s\n", h.Seq, h.Snippet)
+				}
 			}
 			return tools.Result{Content: b.String(), Data: hits}, nil
 		},
@@ -82,7 +86,11 @@ func (s *Store) registerTools(reg *tools.Registry) {
 			}
 			var b strings.Builder
 			for _, h := range hits {
-				fmt.Fprintf(&b, "session=%s seq=%d [%s] %s\n", h.Session, h.Seq, h.Role, h.Snippet)
+				if h.MatchMode == "hybrid" || h.MatchMode == "semantic" {
+					fmt.Fprintf(&b, "session=%s seq=%d [%s] [%s %.2f] %s\n", h.Session, h.Seq, h.Role, h.MatchMode, h.Score, h.Snippet)
+				} else {
+					fmt.Fprintf(&b, "session=%s seq=%d [%s] %s\n", h.Session, h.Seq, h.Role, h.Snippet)
+				}
 			}
 			return tools.Result{Content: b.String(), Data: hits}, nil
 		},

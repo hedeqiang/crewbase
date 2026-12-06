@@ -42,7 +42,7 @@ func TestGeminiModelsKind(t *testing.T) {
 		}
 	}
 	want := map[string]string{"gemini-3-flash": "", "gemini-3.1-flash-image": "image", "gemini-nano-banana-2.1": "image",
-		"gemini-omni-1.2-flash": "video", "veo-3.1-generate-preview": "video", "text-embedding-004": ""}
+		"gemini-omni-1.2-flash": "video", "veo-3.1-generate-preview": "video", "text-embedding-004": "embedding"}
 	for id, k := range want {
 		if g, ok := got[id]; !ok || g != k {
 			t.Errorf("%s: %q (listed %v), want %q", id, g, ok, k)

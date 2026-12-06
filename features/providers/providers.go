@@ -308,9 +308,9 @@ func (in *Input) normalize() error {
 	}
 	for m, k := range in.Kinds {
 		switch k {
-		case llm.KindChat, llm.KindImage, llm.KindVideo:
+		case llm.KindChat, llm.KindImage, llm.KindVideo, llm.KindEmbedding:
 		default:
-			return fmt.Errorf("model kind must be chat, image or video (got %q)", k)
+			return fmt.Errorf("model kind must be chat, image, video or embedding (got %q)", k)
 		}
 		if !slices.Contains(in.Models, m) {
 			return fmt.Errorf("model %q is marked %s but not in the model list", m, k)
@@ -408,7 +408,7 @@ func (s *Service) describe(provider string, ms []llm.ModelInfo) []llm.ModelInfo 
 		if m.Kind != "" {
 			continue
 		}
-		if e, ok := s.llms.Lookup(m.ID); ok && (e.Kind == llm.KindImage || e.Kind == llm.KindVideo) {
+		if e, ok := s.llms.Lookup(m.ID); ok && (e.Kind == llm.KindImage || e.Kind == llm.KindVideo || e.Kind == llm.KindEmbedding) {
 			ms[i].Kind, ms[i].ContextWindow, ms[i].ContextEstimated = e.Kind, 0, false
 		}
 	}

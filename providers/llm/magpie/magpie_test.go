@@ -36,7 +36,7 @@ func (f *fakeMagpie) handler() http.Handler {
 		fmt.Fprint(w, `{"name":"magpie","version":"9.9.9"}`)
 	})
 	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("kind") != "chat,image,video" {
+		if r.URL.Query().Get("kind") != "chat,image,video,embedding" {
 			http.Error(w, "want every kind", 400)
 			return
 		}
@@ -71,6 +71,10 @@ func (f *fakeMagpie) handler() http.Handler {
 		}
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	})
+	mux.HandleFunc("/v1/embeddings", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"object":"list","data":[{"index":0,"embedding":[0.6,0.8]}],"usage":{"prompt_tokens":3}}`)
+	})
 	return mux
 }
 
@@ -98,13 +102,21 @@ func TestDiscoveryModelsStreamAndDisappear(t *testing.T) {
 		t.Fatal(ad.Kind())
 	}
 	ms, _ := ad.Models(context.Background())
-	if len(ms) != 3 { // embeddings left out
+	if len(ms) != 4 { // chat + image + embedding
 		t.Fatalf("%+v", ms)
 	}
 	if img := ms[1]; img.ID != "flux/flux-2" || img.Kind != llm.KindImage || len(img.Capabilities) != 1 || img.Capabilities[0] != llm.CapImageEdit {
 		t.Fatalf("image model: %+v", img)
 	}
-	ms = append(ms[:1], ms[2])
+	if emb := ms[3]; emb.ID != "x/embed" || emb.Kind != llm.KindEmbedding {
+		t.Fatalf("embedding model: %+v", emb)
+	}
+	if em, ok := ad.(llm.Embedder); !ok {
+		t.Fatal("magpie adapter must implement llm.Embedder")
+	} else if er, err := em.Embed(context.Background(), llm.EmbedRequest{Model: "x/embed", Input: []string{"hi"}}); err != nil || len(er.Vectors) != 1 || er.Vectors[0][0] != 0.6 {
+		t.Fatalf("magpie embed: %+v %v", er, err)
+	}
+	ms = []llm.ModelInfo{ms[0], ms[2]}
 	opus := ms[0]
 	if opus.ID != "claude/claude-opus-5-5" || opus.ContextWindow != 1000000 || !strings.Contains(strings.Join(opus.Capabilities, ","), "reasoning") || !strings.Contains(strings.Join(opus.Capabilities, ","), "vision") {
 		t.Fatalf("%+v", opus)
@@ -131,7 +143,7 @@ func TestDiscoveryModelsStreamAndDisappear(t *testing.T) {
 	f.mu.Unlock()
 
 	st := kernel.Use[*magpie.Discovery](h.Root(), magpie.ServiceKey).Status()
-	if !st.Running || st.Version != "9.9.9" || st.Models != 3 {
+	if !st.Running || st.Version != "9.9.9" || st.Models != 4 {
 		t.Fatalf("%+v", st)
 	}
 
@@ -185,11 +197,11 @@ func TestEnabledModels(t *testing.T) {
 		return strings.Join(out, ",")
 	}
 	h, ad, d := load()
-	// default: everything, as before
-	if got := ids(ad); got != "claude/claude-opus-5-5,flux/flux-2,opus-anywhere" {
+	// default: everything, including embedding models
+	if got := ids(ad); got != "claude/claude-opus-5-5,flux/flux-2,opus-anywhere,x/embed" {
 		t.Fatal(got)
 	}
-	if ch := d.Choice(); !ch.Running || len(ch.Models) != 3 || ch.Enabled != nil {
+	if ch := d.Choice(); !ch.Running || len(ch.Models) != 4 || ch.Enabled != nil {
 		t.Fatalf("%+v", ch)
 	}
 	var changed atomic.Int32
@@ -200,7 +212,7 @@ func TestEnabledModels(t *testing.T) {
 	if got := ids(ad); got != "claude/claude-opus-5-5,flux/flux-2" || changed.Load() == 0 {
 		t.Fatal(got, changed.Load())
 	}
-	if st := d.Status(); st.Models != 2 || st.Total != 3 || !st.Chosen {
+	if st := d.Status(); st.Models != 2 || st.Total != 4 || !st.Chosen {
 		t.Fatalf("%+v", st)
 	}
 	// a disabled model still streams for an agent that already uses it
@@ -219,7 +231,7 @@ func TestEnabledModels(t *testing.T) {
 	if err := d.SetEnabled(nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := ids(ad); got != "claude/claude-opus-5-5,flux/flux-2,opus-anywhere" {
+	if got := ids(ad); got != "claude/claude-opus-5-5,flux/flux-2,opus-anywhere,x/embed" {
 		t.Fatal(got)
 	}
 }

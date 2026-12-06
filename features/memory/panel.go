@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -297,8 +298,16 @@ func (s *Store) origins() (mem map[string]map[string]origin, team map[string]ori
 
 type panel struct {
 	c      *kernel.Context
+	gw     *gateway.Gateway
 	st     *Store
 	agents *agent.Registry
+}
+
+func (p *panel) emitChanged(reason string) {
+	if p.gw == nil {
+		return
+	}
+	p.gw.Hub().Publish("memory.changed", map[string]any{"reason": reason})
 }
 
 func (p *panel) working() *Working {
@@ -573,6 +582,7 @@ func (p *panel) update(r *gateway.Request, x change) (any, error) {
 			}
 		}
 		p.audit(r, AuditEdited, e, map[string]any{"before": m.text, "after": text})
+		p.emitChanged("updated")
 		return map[string]any{"text": text}, nil
 	case KindTask, KindNote:
 		a, err := p.agent(x.Agent)
@@ -599,6 +609,7 @@ func (p *panel) update(r *gateway.Request, x change) (any, error) {
 			}
 		}
 		p.audit(r, AuditEdited, e, map[string]any{"before": oneLine(before, 300), "after": oneLine(x.Text, 300)})
+		p.emitChanged("updated")
 		return map[string]any{"text": x.Text}, nil
 	}
 	return nil, gateway.BadRequest("unknown kind %q", x.Kind)
@@ -649,6 +660,7 @@ func (p *panel) remove(r *gateway.Request, x change) (any, error) {
 	default:
 		return nil, gateway.BadRequest("unknown kind %q", x.Kind)
 	}
+	p.emitChanged("deleted")
 	return map[string]any{"ok": true}, nil
 }
 
@@ -696,6 +708,7 @@ func (p *panel) wrong(r *gateway.Request, x change) (any, error) {
 		}
 	}
 	p.audit(r, AuditFlagged, e, map[string]any{"text": m.text, "correction": corr, "told": told})
+	p.emitChanged("flagged")
 	return map[string]any{"ok": true, "told": told}, nil
 }
 
@@ -716,6 +729,140 @@ func (w *Working) DeleteTask(a *agent.Agent, name string) error {
 	return nil
 }
 
+func (p *panel) search(ctx context.Context, r *gateway.Request) (any, error) {
+	q := r.HTTP.URL.Query()
+	queryText := strings.TrimSpace(q.Get("q"))
+	agentID := strings.TrimSpace(q.Get("agent"))
+	kind := strings.TrimSpace(q.Get("kind"))
+	mode := strings.TrimSpace(q.Get("mode"))
+	limit, _ := strconv.Atoi(q.Get("limit"))
+
+	var allowed map[string]bool
+	var ts *teams.Service
+	var who teams.Who
+	if ts = p.teams(); ts != nil {
+		who = ts.WhoIs(r.DeviceID)
+		allowed = map[string]bool{}
+		for _, a := range p.agents.List() {
+			if ts.AgentVisible(who, a) {
+				allowed[a.ID()] = true
+			}
+		}
+		if agentID != "" && !allowed[agentID] {
+			return nil, gateway.NotFound()
+		}
+	}
+
+	hits, err := p.st.HybridSearch(ctx, SearchRequest{
+		Query:         queryText,
+		Agent:         agentID,
+		Kind:          kind,
+		Mode:          mode,
+		Limit:         limit,
+		AllowedAgents: allowed,
+	})
+	if err != nil {
+		return nil, gateway.BadRequest("%v", err)
+	}
+	if ts != nil && len(hits) > 0 {
+		filtered := hits[:0]
+		for _, h := range hits {
+			if h.Kind == "message" && h.Session != "" && !ts.SessionVisible(who, h.Session) {
+				continue
+			}
+			filtered = append(filtered, h)
+		}
+		hits = filtered
+	}
+	if hits == nil {
+		hits = []HybridHit{}
+	}
+	info := p.st.resolver.ActiveInfo(ctx)
+	return map[string]any{
+		"hits":       hits,
+		"mode":       mode,
+		"engineMode": info.Mode,
+		"model":      info.Model,
+	}, nil
+}
+
+func (p *panel) semanticView(ctx context.Context) map[string]any {
+	return map[string]any{
+		"config":          p.st.SemanticConfig(),
+		"status":          p.st.SemanticStatus(ctx),
+		"availableModels": p.st.AvailableSemanticModels(ctx),
+	}
+}
+
+func (p *panel) updateSemantic(ctx context.Context, r *gateway.Request) (any, error) {
+	var in struct {
+		Enabled   *bool    `json:"enabled"`
+		Model     *string  `json:"model"`
+		Alpha     *float64 `json:"alpha"`
+		AutoIndex *bool    `json:"autoIndex"`
+		Endpoint  *string  `json:"endpoint"`
+		APIKeyRef *string  `json:"apiKeyRef"`
+		APIKey    string   `json:"apiKey"` // write-only, persisted in vault only
+		Reindex   *bool    `json:"reindex"`
+	}
+	if err := r.Decode(&in); err != nil {
+		return nil, err
+	}
+	cfg := p.st.SemanticConfig()
+	if in.Enabled != nil {
+		cfg.Enabled = *in.Enabled
+	}
+	if in.Model != nil {
+		cfg.Model = *in.Model
+	}
+	if in.Alpha != nil {
+		cfg.Alpha = *in.Alpha
+	}
+	if in.AutoIndex != nil {
+		cfg.AutoIndex = *in.AutoIndex
+	}
+	if in.Endpoint != nil {
+		cfg.Endpoint = *in.Endpoint
+	}
+	if in.APIKeyRef != nil {
+		cfg.APIKeyRef = *in.APIKeyRef
+	}
+	modelChanged, err := p.st.SetSemanticConfig(cfg, in.APIKey)
+	if err != nil {
+		return nil, gateway.BadRequest("%v", err)
+	}
+	shouldReindex := modelChanged && cfg.AutoIndex
+	if in.Reindex != nil {
+		shouldReindex = *in.Reindex
+	}
+	if shouldReindex {
+		p.st.StartVectorReindex(func() { p.emitChanged("reindexed") })
+	}
+	p.emitChanged("semantic-config")
+	return p.semanticView(ctx), nil
+}
+
+func (p *panel) reindexSemantic(_ context.Context, _ *gateway.Request) (any, error) {
+	started := p.st.StartVectorReindex(func() { p.emitChanged("reindexed") })
+	return map[string]any{
+		"started":    started,
+		"reindexing": p.st.reindexing.Load(),
+	}, nil
+}
+
+func (p *panel) testSemantic(ctx context.Context, r *gateway.Request) (any, error) {
+	var in struct {
+		Model     string `json:"model"`
+		Endpoint  string `json:"endpoint"`
+		APIKey    string `json:"apiKey"`
+		APIKeyRef string `json:"apiKeyRef"`
+	}
+	if err := r.Decode(&in); err != nil {
+		return nil, err
+	}
+	return p.st.TestSemantic(ctx, in.Model, in.Endpoint, in.APIKey, in.APIKeyRef), nil
+}
+
 // PanelAPIPlugin serves the memory panel.
 var PanelAPIPlugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/memory-panel-api",
@@ -724,9 +871,16 @@ var PanelAPIPlugin = kernel.Register(kernel.Spec{
 	Description: "The memory panel: every agent's and team's memory and working memory, searchable, editable and deletable (changes audited).",
 	Apply: func(c *kernel.Context) error {
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
-		p := &panel{c: c, st: kernel.Use[*Store](c, ServiceKey), agents: kernel.Use[*agent.Registry](c, agent.ServiceKey)}
+		p := &panel{c: c, gw: g, st: kernel.Use[*Store](c, ServiceKey), agents: kernel.Use[*agent.Registry](c, agent.ServiceKey)}
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/memories",
 			Handle: func(context.Context, *gateway.Request) (any, error) { return p.list(), nil }})
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/memories/search", Devices: []string{"mobile"},
+			Handle: p.search})
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/memory/semantic",
+			Handle: func(ctx context.Context, _ *gateway.Request) (any, error) { return p.semanticView(ctx), nil }})
+		g.Handle(c, gateway.Route{Method: "PUT", Path: "/api/memory/semantic", Handle: p.updateSemantic})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/memory/semantic/reindex", Handle: p.reindexSemantic})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/memory/semantic/test", Handle: p.testSemantic})
 		body := func(f func(*gateway.Request, change) (any, error)) func(context.Context, *gateway.Request) (any, error) {
 			return func(_ context.Context, r *gateway.Request) (any, error) {
 				var x change

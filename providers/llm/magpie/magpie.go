@@ -262,6 +262,21 @@ func (a *Adapter) GenerateVideo(ctx context.Context, req llm.VideoRequest, progr
 	return inner.GenerateVideo(ctx, req, progress)
 }
 
+// Embed goes through magpie's /v1/embeddings (OpenAI's shape).
+func (a *Adapter) Embed(ctx context.Context, req llm.EmbedRequest) (llm.EmbedResponse, error) {
+	inner, err := a.innerOrErr()
+	if err != nil {
+		return llm.EmbedResponse{}, err
+	}
+	resp, err := inner.Embed(ctx, req)
+	if le, ok := err.(*llm.Error); ok {
+		le.Provider = ProviderID
+	}
+	return resp, err
+}
+
+var _ llm.Embedder = (*Adapter)(nil)
+
 // AcceptsFile follows the model's input modalities in magpie's catalog.
 func (a *Adapter) AcceptsFile(model, mime string) bool {
 	a.mu.RLock()
@@ -302,7 +317,7 @@ func hello(ctx context.Context, client *http.Client, root string) (string, error
 }
 
 func (a *Adapter) fetchModels(ctx context.Context) ([]modelEntry, error) {
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, a.root+"/v1/models?kind=chat,image,video", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, a.root+"/v1/models?kind=chat,image,video,embedding", nil)
 	req.Header.Set("Authorization", "Bearer "+AppKey)
 	req.Header.Set("User-Agent", "Crewbase")
 	resp, err := a.client.Do(req)
@@ -322,9 +337,9 @@ func (a *Adapter) fetchModels(ctx context.Context) ([]modelEntry, error) {
 	var out []modelEntry
 	for _, m := range body.Data {
 		switch m.Kind {
-		case "", llm.KindChat, llm.KindImage, llm.KindVideo:
+		case "", llm.KindChat, llm.KindImage, llm.KindVideo, llm.KindEmbedding:
 		default:
-			continue // embeddings, audio, ... are not used
+			continue // audio, ... are not used
 		}
 		if m.ID == "" {
 			continue
@@ -372,6 +387,12 @@ func (a *Adapter) refresh(ctx context.Context) (bool, error) {
 			}
 			infos = append(infos, llm.ModelInfo{ID: m.ID, Provider: ProviderID, Name: name, Kind: m.Kind, Capabilities: caps, Enabled: true})
 			specs = append(specs, openai.ModelSpec{ID: m.ID, Name: name, Kind: m.Kind, Capabilities: caps})
+			continue
+		}
+		if m.Kind == llm.KindEmbedding {
+			caps := []string{"embedding"}
+			infos = append(infos, llm.ModelInfo{ID: m.ID, Provider: ProviderID, Name: name, Kind: llm.KindEmbedding, ContextWindow: m.ContextWindow, Capabilities: caps, Efforts: llm.NoEfforts, Enabled: true})
+			specs = append(specs, openai.ModelSpec{ID: m.ID, Name: name, Kind: llm.KindEmbedding, ContextWindow: m.ContextWindow, Capabilities: caps, Efforts: llm.NoEfforts})
 			continue
 		}
 		w, guessed := m.ContextWindow, false

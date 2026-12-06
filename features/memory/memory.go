@@ -38,10 +38,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/vecindex"
 	"github.com/hedeqiang/crewbase/kernel"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite with FTS5
@@ -62,13 +64,15 @@ type Config struct {
 
 // Hit is one search result.
 type Hit struct {
-	Kind    string `json:"kind"` // message | memory
-	Agent   string `json:"agent,omitempty"`
-	Session string `json:"session,omitempty"`
-	Seq     int64  `json:"seq"` // event seq (message) or line number (memory)
-	Role    string `json:"role"`
-	Time    string `json:"time,omitempty"`
-	Snippet string `json:"snippet"`
+	Kind      string  `json:"kind"` // message | memory
+	Agent     string  `json:"agent,omitempty"`
+	Session   string  `json:"session,omitempty"`
+	Seq       int64   `json:"seq"` // event seq (message) or line number (memory)
+	Role      string  `json:"role"`
+	Time      string  `json:"time,omitempty"`
+	Snippet   string  `json:"snippet"`
+	Score     float64 `json:"score,omitempty"`
+	MatchMode string  `json:"matchMode,omitempty"` // hybrid | semantic | lexical
 }
 
 // Store is the `memory` service.
@@ -84,6 +88,12 @@ type Store struct {
 
 	queue chan queued
 	dirty atomic.Bool // events were dropped: the worker catches up from the logs
+
+	semMu      sync.RWMutex
+	semCfg     SemanticConfig
+	resolver   *vecindex.Resolver
+	embedQueue chan embedJob
+	reindexing atomic.Bool
 }
 
 // QueueSize bounds the indexing queue.
@@ -115,7 +125,8 @@ const triSchema = `CREATE VIRTUAL TABLE docs_tri USING fts5(text, content='docs'
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/memory-markdown-sqlite",
 	Inject:      []string{agent.ServiceKey, session.ServiceKey, tools.ServiceKey},
-	Description: "Long-term memory: MEMORY.md + SQLite FTS5 index of memory and sessions; memory_* and history_* tools.",
+	Optional:    []string{llm.ServiceKey, credentials.ServiceKey},
+	Description: "Long-term memory: MEMORY.md + SQLite FTS5 & semantic hybrid vector index of memory and sessions; memory_* and history_* tools.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
@@ -128,6 +139,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		c.Defer(func() { _ = st.db.Close() })
 		session.OnEvent.Listen(c, func(ap session.Appended) { st.enqueue(ap.Event) })
 		c.Go(st.worker)
+		c.Go(st.embedWorker)
 		st.registerTools(kernel.Use[*tools.Registry](c, tools.ServiceKey))
 		if err := c.Provide(ServiceKey, st); err != nil {
 			return err
@@ -171,7 +183,13 @@ func Open(c *kernel.Context, cfg Config) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("memory: init trigram index: %w", err)
 	}
-	return &Store{c: c, cfg: cfg, agents: ag, db: db, path: path, memMtime: map[string]time.Time{}, queue: make(chan queued, QueueSize)}, nil
+	if err := vecindex.EnsureSchema(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("memory: init vector index: %w", err)
+	}
+	st := &Store{c: c, cfg: cfg, agents: ag, db: db, path: path, memMtime: map[string]time.Time{}, queue: make(chan queued, QueueSize)}
+	st.initSemantic()
+	return st, nil
 }
 
 // initTrigram creates the trigram index, filling it from docs when an
@@ -424,14 +442,23 @@ func (s *Store) indexBatch(evs []session.Event) error {
 			}
 		}
 	}
+	var pendingEmbeds []embedJob
 	for _, sessID := range order {
 		if st := states[sessID]; len(st.evs) > 0 {
-			if err := s.insert(tx, sessID, st.evs); err != nil {
+			jobs, err := s.insert(tx, sessID, st.evs)
+			if err != nil {
 				return err
 			}
+			pendingEmbeds = append(pendingEmbeds, jobs...)
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, j := range pendingEmbeds {
+		s.enqueueEmbed(j)
+	}
+	return nil
 }
 
 // insertTri mirrors a docs row into the trigram index.
@@ -444,11 +471,12 @@ func insertTri(tx *sql.Tx, res sql.Result, text string) error {
 	return err
 }
 
-func (s *Store) insert(tx *sql.Tx, sessionID string, evs []session.Event) error {
+func (s *Store) insert(tx *sql.Tx, sessionID string, evs []session.Event) ([]embedJob, error) {
 	if len(evs) == 0 {
-		return nil
+		return nil, nil
 	}
 	agents := map[string]bool{}
+	var jobs []embedJob
 	for _, e := range evs {
 		if e.Type == session.TypeCreated || e.Type == "session/meta" {
 			var m session.Meta
@@ -461,28 +489,39 @@ func (s *Store) insert(tx *sql.Tx, sessionID string, evs []session.Event) error 
 		if e.Agent != "" {
 			agents[e.Agent] = true
 		}
-		for _, r := range s.rows(e) {
+		rs := s.rows(e)
+		var eventText strings.Builder
+		for _, r := range rs {
 			if r.agent != "" {
 				agents[r.agent] = true
 			}
 			res, err := tx.Exec(`INSERT INTO docs(text, kind, agent, session, seq, role, time) VALUES (?, 'message', ?, ?, ?, ?, ?)`,
 				r.text, r.agent, sessionID, e.Seq, r.role, e.Time.Format(time.RFC3339))
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if err := insertTri(tx, res, r.text); err != nil {
-				return err
+				return nil, err
+			}
+			if eventText.Len() > 0 {
+				eventText.WriteByte('\n')
+			}
+			eventText.WriteString(r.text)
+		}
+		if eventText.Len() > 0 {
+			if job := s.indexLocalVecTx(tx, msgDocID(sessionID, e.Seq), sessionID, "message", eventText.String()); job != nil {
+				jobs = append(jobs, *job)
 			}
 		}
 	}
 	for a := range agents {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO session_agents(session, agent) VALUES (?, ?)`, sessionID, a); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	_, err := tx.Exec(`INSERT INTO indexed(session, last_seq) VALUES (?, ?) ON CONFLICT(session) DO UPDATE SET last_seq = excluded.last_seq`,
 		sessionID, evs[len(evs)-1].Seq)
-	return err
+	return jobs, err
 }
 
 // IndexSession indexes events of a session not yet in the index.
@@ -492,20 +531,32 @@ func (s *Store) IndexSession(sessionID string) error {
 		return err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
-	defer tx.Rollback()
 	last, _, err := s.lastSeq(tx, sessionID)
+	if err != nil {
+		tx.Rollback()
+		s.mu.Unlock()
+		return err
+	}
+	jobs, err := s.insert(tx, sessionID, ss.Since(last))
+	if err != nil {
+		tx.Rollback()
+		s.mu.Unlock()
+		return err
+	}
+	err = tx.Commit()
+	s.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	if err := s.insert(tx, sessionID, ss.Since(last)); err != nil {
-		return err
+	for _, j := range jobs {
+		s.enqueueEmbed(j)
 	}
-	return tx.Commit()
+	return nil
 }
 
 // CatchUp incrementally indexes every session and every agent's memory.
@@ -531,7 +582,7 @@ func (s *Store) CatchUp(ctx context.Context) error {
 // agents' MEMORY.md files.
 func (s *Store) Reindex(ctx context.Context) error {
 	s.mu.Lock()
-	_, err := s.db.Exec(`INSERT INTO docs_tri(docs_tri) VALUES ('delete-all'); DELETE FROM docs; DELETE FROM indexed; DELETE FROM session_agents; DELETE FROM memory_files;`)
+	_, err := s.db.Exec(`INSERT INTO docs_tri(docs_tri) VALUES ('delete-all'); DELETE FROM docs; DELETE FROM indexed; DELETE FROM session_agents; DELETE FROM memory_files; DELETE FROM vectors;`)
 	s.memMtime = map[string]time.Time{}
 	s.mu.Unlock()
 	if err != nil {
@@ -575,6 +626,8 @@ func (s *Store) refreshMemory(a *agent.Agent, force bool) error {
 	if _, err := tx.Exec(`DELETE FROM docs WHERE kind = 'memory' AND agent = ?`, a.ID()); err != nil {
 		return err
 	}
+	liveVecs := map[string]bool{}
+	var pendingEmbeds []embedJob
 	for i, line := range strings.Split(a.Memory(), "\n") {
 		t := strings.TrimSpace(line)
 		if t == "" || strings.HasPrefix(t, "#") && !strings.Contains(t, " ") {
@@ -588,6 +641,25 @@ func (s *Store) refreshMemory(a *agent.Agent, force bool) error {
 		if err := insertTri(tx, res, t); err != nil {
 			return err
 		}
+		docID := memDocID(a.ID(), t)
+		liveVecs[docID] = true
+		if job := s.indexLocalVecTx(tx, docID, a.ID(), "memory", t); job != nil {
+			pendingEmbeds = append(pendingEmbeds, *job)
+		}
+	}
+	// Remove vectors for deleted/edited MEMORY.md lines.
+	if rows, err := tx.Query(`SELECT doc_id FROM vectors WHERE scope = ? AND kind = 'memory'`, a.ID()); err == nil {
+		var stale []string
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil && !liveVecs[id] {
+				stale = append(stale, id)
+			}
+		}
+		rows.Close()
+		for _, id := range stale {
+			_ = vecindex.Delete(tx, id)
+		}
 	}
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO memory_files(agent, mtime) VALUES (?, ?)`, a.ID(), mt.UnixNano()); err != nil {
 		return err
@@ -596,6 +668,9 @@ func (s *Store) refreshMemory(a *agent.Agent, force bool) error {
 		return err
 	}
 	s.memMtime[a.ID()] = mt
+	for _, j := range pendingEmbeds {
+		s.enqueueEmbed(j)
+	}
 	return nil
 }
 
@@ -720,26 +795,30 @@ func scanHits(rows *sql.Rows) ([]Hit, error) {
 }
 
 // SearchHistory searches messages in sessions agentID took part in
-// (optionally one session).
+// (optionally one session), fusing FTS5 lexical hits with semantic vector hits
+// when semantic search is enabled.
 func (s *Store) SearchHistory(agentID, q, sessionID string, limit int) ([]Hit, error) {
 	s.syncBrief()
-	where := `kind = 'message' AND session IN (SELECT session FROM session_agents WHERE agent = ?)`
-	args := []any{agentID}
-	if sessionID != "" {
-		where += ` AND session = ?`
-		args = append(args, sessionID)
+	ctx := context.Background()
+	if s.c != nil {
+		ctx = s.c.Context()
 	}
-	return s.query(where, args, q, limit)
+	return s.searchHistoryHybrid(ctx, agentID, q, sessionID, limit)
 }
 
-// SearchMemory searches agentID's MEMORY.md entries.
+// SearchMemory searches agentID's MEMORY.md entries, fusing FTS5 lexical hits
+// with semantic vector hits when semantic search is enabled.
 func (s *Store) SearchMemory(agentID, q string, limit int) ([]Hit, error) {
 	if a, ok := s.agents.Get(agentID); ok {
 		if err := s.refreshMemory(a, false); err != nil {
 			return nil, err
 		}
 	}
-	return s.query(`kind = 'memory' AND agent = ?`, []any{agentID}, q, limit)
+	ctx := context.Background()
+	if s.c != nil {
+		ctx = s.c.Context()
+	}
+	return s.searchMemoryHybrid(ctx, agentID, q, limit)
 }
 
 // Add appends a dated bullet to agentID's MEMORY.md.

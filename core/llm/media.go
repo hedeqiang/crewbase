@@ -20,9 +20,10 @@ import (
 
 // Model output kinds.
 const (
-	KindChat  = "chat"
-	KindImage = "image"
-	KindVideo = "video"
+	KindChat      = "chat"
+	KindImage     = "image"
+	KindVideo     = "video"
+	KindEmbedding = "embedding"
 )
 
 // CapImageEdit marks image models that take input images (edits,
@@ -32,7 +33,7 @@ const CapImageEdit = "image-edit"
 // OutputKind is the model's kind, chat when unset.
 func (m ModelInfo) OutputKind() string {
 	switch m.Kind {
-	case KindImage, KindVideo:
+	case KindImage, KindVideo, KindEmbedding:
 		return m.Kind
 	}
 	return KindChat
@@ -55,6 +56,10 @@ func ClassifyModel(id string) string {
 	if i := strings.LastIndex(l, "/"); i >= 0 {
 		l = l[i+1:]
 	}
+	base := l
+	if i := strings.Index(base, ":"); i >= 0 {
+		base = base[:i]
+	}
 	switch {
 	case strings.HasPrefix(l, "gpt-image"), strings.HasPrefix(l, "chatgpt-image"), strings.HasPrefix(l, "dall-e"),
 		strings.HasPrefix(l, "imagen"), strings.HasPrefix(l, "gemini-nano-banana"),
@@ -62,8 +67,32 @@ func ClassifyModel(id string) string {
 		return KindImage
 	case strings.HasPrefix(l, "sora-"), strings.HasPrefix(l, "veo-"), strings.HasPrefix(l, "gemini-omni"):
 		return KindVideo
+	case isEmbeddingModel(base):
+		return KindEmbedding
 	}
 	return KindChat
+}
+
+func isEmbeddingModel(base string) bool {
+	switch {
+	case base == "embedding",
+		strings.HasPrefix(base, "text-embedding"),
+		strings.HasPrefix(base, "gemini-embedding"),
+		strings.HasPrefix(base, "embedding-"),
+		strings.HasPrefix(base, "bge-"),
+		strings.HasPrefix(base, "nomic-embed"),
+		strings.HasPrefix(base, "mxbai-embed"),
+		strings.HasPrefix(base, "gte-"),
+		strings.HasPrefix(base, "snowflake-arctic-embed"),
+		strings.HasPrefix(base, "jina-embeddings"),
+		strings.HasPrefix(base, "all-minilm"),
+		strings.HasPrefix(base, "multilingual-e5"),
+		strings.Contains(base, "-embedding"),
+		strings.HasSuffix(base, "-embed"),
+		strings.Contains(base, "-embed-"):
+		return true
+	}
+	return false
 }
 
 // EditsByID reports whether an image model id is known to take input

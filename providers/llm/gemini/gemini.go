@@ -190,10 +190,17 @@ func (a *Adapter) fetchModels(ctx context.Context) ([]llm.ModelInfo, error) {
 			return nil, a.classifyErr(ctx, err, key)
 		}
 		id := strings.TrimPrefix(m.Name, "models/")
-		if k := llm.ClassifyModel(id); k != llm.KindChat {
+		if k := llm.ClassifyModel(id); k == llm.KindImage || k == llm.KindVideo {
 			// image / video models (generateContent, predict,
 			// predictLongRunning or the Interactions API alike)
 			out = append(out, mediaInfo(llm.ModelInfo{ID: id, Provider: a.id, Name: m.DisplayName, Kind: k, Enabled: true}))
+			continue
+		} else if k == llm.KindEmbedding {
+			out = append(out, llm.ModelInfo{
+				ID: id, Provider: a.id, Name: m.DisplayName, Kind: llm.KindEmbedding,
+				ContextWindow: int(m.InputTokenLimit), Capabilities: []string{"embedding"},
+				Efforts: llm.NoEfforts, Enabled: true,
+			})
 			continue
 		}
 		gen := len(m.SupportedActions) == 0
@@ -210,11 +217,15 @@ func (a *Adapter) fetchModels(ctx context.Context) ([]llm.ModelInfo, error) {
 			continue
 		}
 		var caps []string
+		kind := ""
+		var efforts []string
 		if gen {
 			caps = append(caps, "tools", "vision")
 		}
 		if embed && !gen {
 			caps = append(caps, "embedding")
+			kind = llm.KindEmbedding
+			efforts = llm.NoEfforts
 		}
 		if m.Thinking {
 			caps = append(caps, "reasoning")
@@ -222,8 +233,8 @@ func (a *Adapter) fetchModels(ctx context.Context) ([]llm.ModelInfo, error) {
 		if m.InputTokenLimit >= 500000 {
 			caps = append(caps, "long-context")
 		}
-		out = append(out, llm.ModelInfo{ID: id, Provider: a.id, Name: m.DisplayName,
-			ContextWindow: int(m.InputTokenLimit), Capabilities: caps, Enabled: true})
+		out = append(out, llm.ModelInfo{ID: id, Provider: a.id, Name: m.DisplayName, Kind: kind,
+			ContextWindow: int(m.InputTokenLimit), Capabilities: caps, Efforts: efforts, Enabled: true})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
