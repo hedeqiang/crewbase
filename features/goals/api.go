@@ -3,15 +3,19 @@ package goals
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
 type putBody struct {
-	Objective string `json:"objective"`
-	MaxRounds int    `json:"maxRounds"`
-	Agent     string `json:"agent"`
+	Objective string   `json:"objective"`
+	MaxRounds int      `json:"maxRounds"`
+	Agent     string   `json:"agent"`
+	Budget    Budget   `json:"budget"`
+	Criteria  []string `json:"criteria"`
+	Verify    string   `json:"verify"`
 	// Authorize defaults to true: a person setting a goal through the
 	// desktop API is the authorisation. Send false to set it paused-for-review.
 	Authorize *bool `json:"authorize"`
@@ -37,7 +41,7 @@ func apiErr(err error) error {
 var APIPlugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/goals-api",
 	Inject:      []string{gateway.ServiceKey, ServiceKey},
-	Description: "Remote methods for session goals (get, set, authorize, pause, resume).",
+	Description: "Remote methods for session goals (list, get, set, authorize, pause, resume).",
 	Apply: func(c *kernel.Context) error {
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 		s := kernel.Use[*Service](c, ServiceKey)
@@ -49,6 +53,20 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			return nil
 		}
 		by := func(r *gateway.Request) string { return "api:" + r.Device }
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/goals", Devices: mobile,
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				type access interface {
+					Session(deviceID, id string) bool
+				}
+				acc, limited := kernel.Lookup[access](c, "access")
+				items := []Goal{}
+				for _, goal := range s.List() {
+					if !limited || acc.Session(r.DeviceID, goal.Session) {
+						items = append(items, goal)
+					}
+				}
+				return map[string]any{"goals": items}, nil
+			}})
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/sessions/{id}/goal", Devices: mobile,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				if err := exists(r); err != nil {
@@ -66,11 +84,14 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				if err := r.Decode(&b); err != nil {
 					return err
 				}
-				if b.Objective == "" {
+				if strings.TrimSpace(b.Objective) == "" {
 					return gateway.BadRequest("objective is required")
 				}
 				if b.MaxRounds < 0 {
 					return gateway.BadRequest("maxRounds must be positive")
+				}
+				if b.Budget.MaxUSD < 0 || b.Budget.MaxTokens < 0 || b.Budget.MaxMinutes < 0 {
+					return gateway.BadRequest("budget limits must not be negative")
 				}
 				return nil
 			},
@@ -81,7 +102,16 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				var b putBody
 				_ = r.Decode(&b)
 				auth := b.Authorize == nil || *b.Authorize
-				goal, err := s.Set(r.Params["id"], SetOptions{Objective: b.Objective, MaxRounds: b.MaxRounds, Agent: b.Agent, Authorize: auth, By: by(r)})
+				goal, err := s.Set(r.Params["id"], SetOptions{
+					Objective: b.Objective,
+					MaxRounds: b.MaxRounds,
+					Agent:     b.Agent,
+					Budget:    b.Budget,
+					Criteria:  b.Criteria,
+					Verify:    b.Verify,
+					Authorize: auth,
+					By:        by(r),
+				})
 				if err != nil {
 					return nil, apiErr(err)
 				}

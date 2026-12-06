@@ -1,18 +1,23 @@
 package goals_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -21,6 +26,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/features/goals"
+	"github.com/hedeqiang/crewbase/features/usage"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/mock"
 )
@@ -353,5 +359,566 @@ func TestValidation(t *testing.T) {
 	}
 	if g, _ := e.goals.Get(ss.ID()); g != nil {
 		t.Fatalf("cleared: %+v", g)
+	}
+	// negative budgets are rejected
+	if code, _ := e.api(t, "PUT", "/api/sessions/"+ss.ID()+"/goal", desktopTok, map[string]any{
+		"objective": "x", "budget": map[string]any{"maxUsd": -1},
+	}); code != 400 {
+		t.Fatalf("negative budget: %d", code)
+	}
+}
+
+type fullEnv struct {
+	*env
+	notify *notify.Service
+	usage  *usage.Service
+}
+
+func startFull(t *testing.T, root string, usageCfg map[string]any) *fullEnv {
+	t.Helper()
+	h := kernel.NewHost(nil)
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, map[string]any{"dir": filepath.Join(root, "sessions")}}, {prompt.Plugin, nil}, {tools.Plugin, nil},
+		{approval.Plugin, nil}, {approval.DesktopPlugin, nil}, {notify.Plugin, nil},
+		{llm.Plugin, nil}, {mock.Plugin, nil},
+		{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"mock/default"}}},
+		{usage.Plugin, usageCfg},
+		{agentloop.Plugin, nil}, {goals.Plugin, nil},
+		{gateway.Plugin, map[string]any{"addr": "127.0.0.1:0", "token": desktopTok}}, {goals.APIPlugin, nil},
+	} {
+		p, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info, _ := h.Plugin(p.ID()); info.State != kernel.StateActive {
+			t.Fatalf("%+v", info)
+		}
+	}
+	r := h.Root()
+	ad, _ := kernel.Use[*llm.Registry](r, llm.ServiceKey).Get("mock")
+	g := kernel.Use[*gateway.Gateway](r, gateway.ServiceKey)
+	g.AddToken("tok-mobile", "mobile")
+	base := &env{
+		h:      h,
+		agents: kernel.Use[*agent.Registry](r, agent.ServiceKey),
+		goals:  kernel.Use[*goals.Service](r, goals.ServiceKey),
+		mock:   ad.(*mock.Adapter),
+		gw:     g,
+		tools:  kernel.Use[*tools.Registry](r, tools.ServiceKey),
+		inbox:  kernel.Use[*approval.Inbox](r, approval.InboxKey),
+	}
+	return &fullEnv{
+		env:    base,
+		notify: kernel.Use[*notify.Service](r, notify.ServiceKey),
+		usage:  kernel.Use[*usage.Service](r, usage.ServiceKey),
+	}
+}
+
+func waitNotify(t *testing.T, n *notify.Service, kind string) notify.Notification {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, item := range n.Recent() {
+			if item.Kind == kind {
+				return item
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("notification kind %q not received; recent=%+v", kind, n.Recent())
+	return notify.Notification{}
+}
+
+func TestMaxTokensBudgetBetweenRoundsAndMidTurn(t *testing.T) {
+	fe := startFull(t, t.TempDir(), nil)
+	t.Cleanup(fe.h.Close)
+
+	a, _ := fe.agents.Create(agent.Spec{Name: "Tok"})
+	ss, _ := a.Session()
+
+	// Append a large pre-goal assistant message; SetSeq must ignore it!
+	if _, err := ss.Append(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{
+		Message: llm.TextMessage(llm.RoleAssistant, "old history"),
+		Model:   llm.ModelRef{Provider: "mock", Model: "default"},
+		Usage:   llm.Usage{InputTokens: 5000, OutputTokens: 5000},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Part A: between rounds (onStopping)
+	var calls atomic.Int32
+	fe.mock.Script = func(req llm.Request) (llm.Response, error) {
+		calls.Add(1)
+		// Long enough text so this single goal reply exceeds 150 tokens.
+		return textResp(strings.Repeat("token ", 250))
+	}
+	if _, err := fe.goals.Set(ss.ID(), goals.SetOptions{
+		Objective: "token cap between rounds",
+		MaxRounds: 10,
+		Budget:    goals.Budget{MaxTokens: 150},
+		Authorize: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := waitGoal(t, fe.env, ss.ID(), func(g *goals.Goal) bool { return g.Status == goals.StatusBlocked })
+	if g.BlockedReason != goals.CodeBudgetTokens {
+		t.Fatalf("expected %s, got %+v", goals.CodeBudgetTokens, g)
+	}
+	if g.SpentTokens < 150 || g.SpentTokens >= 10000 {
+		t.Fatalf("expected spentTokens >= 150 and excluding pre-goal 10000, got %d", g.SpentTokens)
+	}
+	if g.Rounds != 0 {
+		t.Fatalf("expected 0 continuation rounds after budget exceeded, got %d", g.Rounds)
+	}
+	agentloop.WaitIdle(a, 2*time.Second)
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 LLM call, got %d", calls.Load())
+	}
+	n := waitNotify(t, fe.notify, notify.KindNeedsYou)
+	if n.Session != ss.ID() || !strings.Contains(n.Body, goals.CodeBudgetTokens) {
+		t.Fatalf("unexpected notification: %+v", n)
+	}
+
+	// Part B: mid-turn enforcement via agentloop.Request
+	fe.tools.Register(fe.h.Root(), &tools.Tool{
+		Name:     "noop",
+		Category: tools.CategoryNone,
+		Execute: func(context.Context, tools.Call) (tools.Result, error) {
+			return tools.Text("ok"), nil
+		},
+	})
+	ss2, _ := fe.agents.Sessions().Create(session.Meta{Kind: "agent", Agents: []string{a.ID()}})
+	calls.Store(0)
+	fe.mock.Script = func(req llm.Request) (llm.Response, error) {
+		if calls.Add(1) == 1 {
+			// Return a tool call so the turn tries to continue directly to step 2
+			// without firing onStopping. The request+text itself exceeds 20 tokens.
+			return callResp("c1", "noop", `{}`)
+		}
+		return textResp("step 2 must never execute")
+	}
+	if _, err := fe.goals.Set(ss2.ID(), goals.SetOptions{
+		Objective: "mid-turn token guard",
+		MaxRounds: 10,
+		Budget:    goals.Budget{MaxTokens: 20},
+		Authorize: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g2 := waitGoal(t, fe.env, ss2.ID(), func(g *goals.Goal) bool { return g.Status == goals.StatusBlocked })
+	agentloop.WaitIdle(a, 2*time.Second)
+	if g2.BlockedReason != goals.CodeBudgetTokens {
+		t.Fatalf("mid-turn guard expected %s, got %+v", goals.CodeBudgetTokens, g2)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("mid-turn guard must stop before step 2, got %d LLM calls", calls.Load())
+	}
+}
+
+func TestMaxUSDBudget(t *testing.T) {
+	// Price mock provider at $10,000 / 1M tokens ($0.01 per token) so a short reply easily exceeds $0.10.
+	fe := startFull(t, t.TempDir(), map[string]any{
+		"prices": map[string]any{
+			"mock": map[string]any{"input": 10000.0, "output": 10000.0},
+		},
+	})
+	t.Cleanup(fe.h.Close)
+
+	var n atomic.Int32
+	fe.mock.Script = func(req llm.Request) (llm.Response, error) {
+		return textResp(fmt.Sprintf("expensive step %d", n.Add(1)))
+	}
+	a, _ := fe.agents.Create(agent.Spec{Name: "Priced"})
+	ss, _ := a.Session()
+	if _, err := fe.goals.Set(ss.ID(), goals.SetOptions{
+		Objective: "cost capped task",
+		MaxRounds: 10,
+		Budget:    goals.Budget{MaxUSD: 0.10},
+		Authorize: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := waitGoal(t, fe.env, ss.ID(), func(g *goals.Goal) bool { return g.Status == goals.StatusBlocked })
+	agentloop.WaitIdle(a, 2*time.Second)
+	if g.BlockedReason != goals.CodeBudgetUSD {
+		t.Fatalf("expected %s, got %+v", goals.CodeBudgetUSD, g)
+	}
+	if g.SpentUSD < 0.10 {
+		t.Fatalf("expected spentUsd >= 0.10, got %f", g.SpentUSD)
+	}
+	if !strings.Contains(g.BlockedDetail, "$") {
+		t.Fatalf("expected dollar detail, got %q", g.BlockedDetail)
+	}
+}
+
+func TestMaxMinutesBudget(t *testing.T) {
+	fe := startFull(t, t.TempDir(), nil)
+	t.Cleanup(fe.h.Close)
+
+	now := time.Now()
+	var clockMu sync.Mutex
+	fe.goals.SetNow(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	})
+
+	var step atomic.Int32
+	fe.mock.Script = func(req llm.Request) (llm.Response, error) {
+		c := step.Add(1)
+		if c == 2 {
+			// Advance clock past the 5-minute budget during round 1.
+			clockMu.Lock()
+			now = now.Add(6 * time.Minute)
+			clockMu.Unlock()
+		}
+		return textResp(fmt.Sprintf("minute progress %d", c))
+	}
+
+	a, _ := fe.agents.Create(agent.Spec{Name: "Clock"})
+	ss, _ := a.Session()
+	if _, err := fe.goals.Set(ss.ID(), goals.SetOptions{
+		Objective: "timed task",
+		MaxRounds: 10,
+		Budget:    goals.Budget{MaxMinutes: 5},
+		Authorize: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := waitGoal(t, fe.env, ss.ID(), func(g *goals.Goal) bool { return g.Status == goals.StatusBlocked })
+	agentloop.WaitIdle(a, 2*time.Second)
+	if g.BlockedReason != goals.CodeBudgetTime {
+		t.Fatalf("expected %s, got %+v", goals.CodeBudgetTime, g)
+	}
+	if g.ElapsedSec < 300 {
+		t.Fatalf("expected elapsedSec >= 300, got %d", g.ElapsedSec)
+	}
+}
+
+func TestCheckpointCriteriaStallResetAndVerificationPrompt(t *testing.T) {
+	fe := startFull(t, t.TempDir(), nil)
+	t.Cleanup(fe.h.Close)
+
+	var (
+		mu      sync.Mutex
+		prompts []string
+		step    int
+	)
+	fe.mock.Script = func(req llm.Request) (llm.Response, error) {
+		mu.Lock()
+		step++
+		s := step
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role == llm.RoleUser {
+			prompts = append(prompts, last.Text())
+		}
+		mu.Unlock()
+
+		switch s {
+		case 1:
+			// Round 0: plain text reply "still working"
+			return textResp("still working")
+		case 2:
+			// Round 1 step 1: log a checkpoint completing first criterion (must NOT stop turn)
+			return callResp("cp1", "goal_checkpoint", `{"summary":"code implemented","completed_criteria":["write code"],"verified":false}`)
+		case 3:
+			// Round 1 step 2 (after goal_checkpoint tool result): reply with EXACT SAME text as Round 0!
+			// Because goal_checkpoint reset stall detection, this must NOT trigger CodeNoProgress.
+			if last.Role != llm.RoleTool || !strings.Contains(last.Parts[0].ToolResult.Content, "Checkpoint recorded") {
+				return textResp("missing checkpoint result")
+			}
+			return textResp("still working")
+		case 4:
+			// Round 2: complete with verified=true and second criterion
+			return callResp("done1", "goal_complete", `{"summary":"all criteria met","verified":true,"completed_criteria":["run tests"]}`)
+		}
+		return textResp("unexpected")
+	}
+
+	a, _ := fe.agents.Create(agent.Spec{Name: "Check"})
+	ss, _ := a.Session()
+
+	code, out := fe.api(t, "PUT", "/api/sessions/"+ss.ID()+"/goal", desktopTok, map[string]any{
+		"objective": "ship feature",
+		"maxRounds": 5,
+		"budget":    map[string]any{"maxTokens": 50000, "maxMinutes": 30},
+		"criteria":  []string{"write code", "run tests"},
+		"verify":    "run go test before calling goal_complete",
+	})
+	if code != 200 || out["goal"] == nil {
+		t.Fatalf("PUT goal failed: %d %v", code, out)
+	}
+
+	g := waitGoal(t, fe.env, ss.ID(), func(g *goals.Goal) bool { return g.Status == goals.StatusComplete })
+	agentloop.WaitIdle(a, 2*time.Second)
+
+	if g.Rounds != 2 || g.Summary != "all criteria met" || !g.Verified {
+		t.Fatalf("unexpected completed goal: %+v", g)
+	}
+	if len(g.Checkpoints) != 1 {
+		t.Fatalf("expected 1 checkpoint, got %+v", g.Checkpoints)
+	}
+	cp := g.Checkpoints[0]
+	if cp.Summary != "code implemented" || cp.Round != 1 || cp.Tokens <= 0 || cp.At.IsZero() {
+		t.Fatalf("unexpected checkpoint: %+v", cp)
+	}
+	if len(g.CompletedCriteria) != 2 || g.CompletedCriteria[0] != "write code" || g.CompletedCriteria[1] != "run tests" {
+		t.Fatalf("unexpected completedCriteria: %+v", g.CompletedCriteria)
+	}
+
+	// Verify continuation prompts dynamically reflected remaining criteria, budgets, verify instruction, and goal_checkpoint.
+	mu.Lock()
+	ps := append([]string(nil), prompts...)
+	mu.Unlock()
+	if len(ps) < 3 {
+		t.Fatalf("expected at least 3 user/inject prompts, got %d: %v", len(ps), ps)
+	}
+	round1Prompt := ps[1]
+	if !strings.Contains(round1Prompt, "Round 1/5") ||
+		!strings.Contains(round1Prompt, "- [ ] write code") ||
+		!strings.Contains(round1Prompt, "- [ ] run tests") ||
+		!strings.Contains(round1Prompt, "run go test before calling goal_complete") ||
+		!strings.Contains(round1Prompt, "goal_checkpoint") ||
+		!strings.Contains(round1Prompt, "tokens remaining") {
+		t.Fatalf("round 1 continuation prompt missing dynamic fields:\n%s", round1Prompt)
+	}
+	round2Prompt := ps[2]
+	if strings.Contains(round2Prompt, "- [ ] write code") {
+		t.Fatalf("round 2 prompt should omit completed criterion 'write code':\n%s", round2Prompt)
+	}
+	if !strings.Contains(round2Prompt, "- [ ] run tests") {
+		t.Fatalf("round 2 prompt should still list remaining criterion 'run tests':\n%s", round2Prompt)
+	}
+
+	n := waitNotify(t, fe.notify, notify.KindTaskDone)
+	if n.Session != ss.ID() || !strings.Contains(n.Body, "all criteria met") {
+		t.Fatalf("unexpected completion notification: %+v", n)
+	}
+}
+
+type fakeAccess struct {
+	deny string
+}
+
+func (f fakeAccess) Session(_, id string) bool { return id != f.deny }
+
+type ssePipeWriter struct {
+	hdr http.Header
+	pw  *io.PipeWriter
+}
+
+func (w *ssePipeWriter) Header() http.Header         { return w.hdr }
+func (w *ssePipeWriter) WriteHeader(int)             {}
+func (w *ssePipeWriter) Write(p []byte) (int, error) { return w.pw.Write(p) }
+func (w *ssePipeWriter) Flush()                      {}
+
+func TestListGoalsAPIAndTeamVisibilityAndSSE(t *testing.T) {
+	fe := startFull(t, t.TempDir(), nil)
+	t.Cleanup(fe.h.Close)
+
+	// Subscribe to live SSE events in-process via ServeHTTP (no TCP socket needed).
+	pr, pw := io.Pipe()
+	sseCtx, cancelSSE := context.WithCancel(context.Background())
+	sseDone := make(chan struct{})
+	go func() {
+		defer close(sseDone)
+		defer pw.Close()
+		req := httptest.NewRequest("GET", "/api/events", nil).WithContext(sseCtx)
+		req.Header.Set("Authorization", "Bearer "+desktopTok)
+		fe.gw.ServeHTTP(&ssePipeWriter{hdr: make(http.Header), pw: pw}, req)
+	}()
+	t.Cleanup(func() {
+		cancelSSE()
+		_ = pr.Close()
+		<-sseDone
+	})
+
+	eventsCh := make(chan string, 64)
+	helloCh := make(chan struct{})
+	go func() {
+		sc := bufio.NewScanner(pr)
+		helloSent := false
+		for sc.Scan() {
+			line := sc.Text()
+			if !helloSent && strings.HasPrefix(line, "event: hello") {
+				helloSent = true
+				close(helloCh)
+			}
+			if strings.HasPrefix(line, "event: goals.changed") || strings.HasPrefix(line, "data: ") {
+				eventsCh <- line
+			}
+		}
+	}()
+	select {
+	case <-helloCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SSE hello")
+	}
+
+	a, _ := fe.agents.Create(agent.Spec{Name: "ListAgent"})
+	a.Pause() // hold execution so we control exact statuses deterministically
+
+	sActive, _ := a.Session()
+	sPaused, _ := fe.agents.Sessions().Create(session.Meta{Kind: "agent", Agents: []string{a.ID()}})
+	sComplete, _ := fe.agents.Sessions().Create(session.Meta{Kind: "agent", Agents: []string{a.ID()}})
+	sCleared, _ := fe.agents.Sessions().Create(session.Meta{Kind: "agent", Agents: []string{a.ID()}})
+
+	if _, err := fe.goals.Set(sComplete.ID(), goals.SetOptions{Objective: "complete goal"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sComplete.Append(goals.TypeStatus, a.ID(), goals.StatusData{Status: goals.StatusComplete, Summary: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if _, err := fe.goals.Set(sPaused.ID(), goals.SetOptions{Objective: "paused goal"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fe.goals.Pause(sPaused.ID(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if _, err := fe.goals.Set(sActive.ID(), goals.SetOptions{Objective: "active goal", Authorize: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fe.goals.Set(sCleared.ID(), goals.SetOptions{Objective: "cleared goal"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fe.goals.Clear(sCleared.ID(), "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify SSE goals.changed was emitted
+	gotSSE := false
+	deadline := time.After(2 * time.Second)
+	for !gotSSE {
+		select {
+		case line := <-eventsCh:
+			if strings.Contains(line, "goals.changed") {
+				gotSSE = true
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for SSE goals.changed event")
+		}
+	}
+
+	// Mobile token is allowed to list goals
+	code, out := fe.api(t, "GET", "/api/goals", "tok-mobile", nil)
+	if code != 200 {
+		t.Fatalf("GET /api/goals mobile: %d %v", code, out)
+	}
+	raw, _ := json.Marshal(out["goals"])
+	var list []goals.Goal
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 3 {
+		t.Fatalf("expected 3 non-cleared goals, got %d: %+v", len(list), list)
+	}
+	// Ordering: active/blocked first, then paused, then complete
+	if list[0].Session != sActive.ID() || !list[0].Authorized ||
+		list[1].Session != sPaused.ID() || list[1].Status != goals.StatusPaused ||
+		list[2].Session != sComplete.ID() || list[2].Status != goals.StatusComplete {
+		t.Fatalf("unexpected goal ordering/fields: %+v", list)
+	}
+
+	// Register access service that hides sPaused; GET /api/goals must filter it out.
+	if err := fe.h.Root().Provide("access", fakeAccess{deny: sPaused.ID()}); err != nil {
+		t.Fatal(err)
+	}
+	code, out = fe.api(t, "GET", "/api/goals", desktopTok, nil)
+	if code != 200 {
+		t.Fatalf("GET /api/goals with access: %d %v", code, out)
+	}
+	raw, _ = json.Marshal(out["goals"])
+	list = nil
+	_ = json.Unmarshal(raw, &list)
+	if len(list) != 2 {
+		t.Fatalf("expected 2 visible goals after access filter, got %d: %+v", len(list), list)
+	}
+	for _, g := range list {
+		if g.Session == sPaused.ID() {
+			t.Fatalf("hidden session goal leaked: %+v", g)
+		}
+	}
+}
+
+func TestRestartPreservesBudgetsCriteriaAndRequiresReauth(t *testing.T) {
+	root := t.TempDir()
+	e := start(t, root)
+	a, _ := e.agents.Create(agent.Spec{Name: "Persist"})
+	ss, _ := a.Session()
+	a.Pause()
+
+	if _, err := e.goals.Set(ss.ID(), goals.SetOptions{
+		Objective: "long horizon job",
+		MaxRounds: 15,
+		Budget:    goals.Budget{MaxUSD: 2.5, MaxTokens: 100000, MaxMinutes: 45},
+		Criteria:  []string{"design", "implement", "verify"},
+		Verify:    "run full test suite",
+		Authorize: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ss.Append(goals.TypeGoalCheckpoint, a.ID(), goals.CheckpointData{
+		Round:             1,
+		Summary:           "design complete",
+		CompletedCriteria: []string{"design"},
+		Tokens:            1234,
+		USD:               0.05,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lastEv, _ := ss.Last(goals.TypeGoalCheckpoint)
+	fk, err := e.agents.Sessions().Fork(ss, lastEv.Seq, session.Meta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Fork must preserve budgets/criteria/checkpoints and MUST NOT replay Authorized!
+	fg, _ := e.goals.Get(fk.ID())
+	if fg == nil || fg.Authorized || fg.Budget.MaxUSD != 2.5 || fg.Budget.MaxTokens != 100000 || fg.Budget.MaxMinutes != 45 ||
+		len(fg.Criteria) != 3 || fg.Verify != "run full test suite" || len(fg.Checkpoints) != 1 || len(fg.CompletedCriteria) != 1 {
+		t.Fatalf("forked goal mismatch: %+v", fg)
+	}
+	sid := ss.ID()
+	e.h.Close()
+
+	// Restart daemon on same root
+	e = start(t, root)
+	t.Cleanup(e.h.Close)
+
+	g, err := e.goals.Get(sid)
+	if err != nil || g == nil {
+		t.Fatalf("after restart: %+v %v", g, err)
+	}
+	if g.Authorized {
+		t.Fatalf("SECURITY INVARIANT VIOLATED: Authorized was replayed after restart: %+v", g)
+	}
+	if g.Budget.MaxUSD != 2.5 || g.Budget.MaxTokens != 100000 || g.Budget.MaxMinutes != 45 ||
+		len(g.Criteria) != 3 || g.Verify != "run full test suite" ||
+		len(g.Checkpoints) != 1 || g.Checkpoints[0].Summary != "design complete" ||
+		len(g.CompletedCriteria) != 1 || g.CompletedCriteria[0] != "design" {
+		t.Fatalf("after restart fields not preserved: %+v", g)
+	}
+
+	// Mobile cannot re-authorize after restart
+	if code, _ := e.api(t, "POST", "/api/sessions/"+sid+"/goal/authorize", "tok-mobile", nil); code != 403 {
+		t.Fatalf("mobile re-authorize must be forbidden, got %d", code)
+	}
+	// Desktop re-authorization works
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		return callResp("done", "goal_complete", `{"summary":"resumed and finished","verified":true}`)
+	}
+	a, _ = e.agents.Get(a.ID())
+	a.Resume()
+	if code, out := e.api(t, "POST", "/api/sessions/"+sid+"/goal/authorize", desktopTok, nil); code != 200 || out["goal"].(map[string]any)["authorized"] != true {
+		t.Fatalf("desktop re-authorize failed: %d %v", code, out)
+	}
+	g = waitGoal(t, e, sid, func(g *goals.Goal) bool { return g.Status == goals.StatusComplete })
+	agentloop.WaitIdle(a, 2*time.Second)
+	if !g.Verified || g.Summary != "resumed and finished" {
+		t.Fatalf("unexpected goal after re-auth completion: %+v", g)
 	}
 }
