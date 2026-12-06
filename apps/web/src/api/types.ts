@@ -247,7 +247,7 @@ export interface ModelPricing {
   image?: number;
   source?: string;
 }
-export type ModelKind = "chat" | "image" | "video";
+export type ModelKind = "chat" | "image" | "video" | "embedding";
 export interface Quota {
   known: boolean;
   remaining: number;
@@ -1093,4 +1093,169 @@ export interface UsageStats {
   kinds: Record<string, number>;
   /** images / videos generated per provider (billed by the provider per item) */
   generated?: { provider: string; images: number; videos: number }[];
+}
+
+// ---- Long-Horizon Autonomous Execution (features/goals)
+
+export interface GoalBudget {
+  maxUsd?: number;
+  maxTokens?: number;
+  maxMinutes?: number;
+}
+
+export interface GoalCheckpoint {
+  round: number;
+  summary: string;
+  completedCriteria?: string[];
+  verified?: boolean;
+  tokens?: number;
+  usd?: number;
+  at: string;
+}
+
+export interface Goal {
+  session: string;
+  agent: string;
+  objective: string;
+  maxRounds: number;
+  budget?: GoalBudget;
+  criteria?: string[];
+  verify?: string;
+  status: "active" | "paused" | "blocked" | "complete" | string;
+  rounds: number;
+  blockedReason?: string;
+  blockedDetail?: string;
+  summary?: string;
+  verified?: boolean;
+  completedCriteria?: string[];
+  checkpoints?: GoalCheckpoint[];
+  spentTokens?: number;
+  spentUsd?: number;
+  elapsedSec?: number;
+  setSeq?: number;
+  authorized: boolean;
+  setAt: string;
+  updatedAt: string;
+}
+
+export interface SetGoalInput {
+  objective: string;
+  maxRounds?: number;
+  agent?: string;
+  budget?: GoalBudget;
+  criteria?: string[];
+  verify?: string;
+  authorize?: boolean;
+}
+
+// ---- Semantic Hybrid Memory (features/memory/semantic.go)
+
+export interface SemanticConfig {
+  enabled: boolean;
+  model: string;
+  alpha: number;
+  autoIndex: boolean;
+  endpoint?: string;
+  apiKeyRef?: string;
+}
+
+export interface SemanticStatus {
+  mode: "neural" | "local" | string;
+  model: string;
+  dim: number;
+  indexed: number;
+  byModel: Record<string, number>;
+  reindexing: boolean;
+  providers?: string[];
+}
+
+export interface SemanticModelOption {
+  ref: string;
+  provider: string;
+  model: string;
+  name?: string;
+  kind: "local" | "api" | "gateway" | string;
+  mode: "local" | "neural" | string;
+}
+
+export interface SemanticInfo {
+  config: SemanticConfig;
+  status: SemanticStatus;
+  availableModels: SemanticModelOption[];
+}
+
+export interface SemanticTestResult {
+  ok: boolean;
+  mode: string;
+  model: string;
+  dim: number;
+  ms: number;
+  error?: string;
+}
+
+export interface HybridMemoryHit {
+  kind: "memory" | "message" | string;
+  agent?: string;
+  session?: string;
+  seq: number;
+  role?: string;
+  time?: string;
+  text: string;
+  snippet: string;
+  score: number;
+  matchMode: "hybrid" | "semantic" | "lexical" | string;
+}
+
+// ---- Contextual Proactive Heartbeat & Nudges (features/heartbeat)
+
+export interface HeartbeatAgentConfig {
+  enabled?: boolean;
+  intervalMin?: number;
+  checklist?: string;
+}
+
+export interface HeartbeatConfig {
+  enabled: boolean;
+  defaultIntervalMin: number;
+  maxNudgesPerDay: number;
+  respectQuietHours: boolean;
+  agents?: Record<string, HeartbeatAgentConfig>;
+}
+
+export interface HeartbeatAgentStatus {
+  agent: string;
+  enabled: boolean;
+  intervalMin: number;
+  checklist?: string;
+  lastPulse?: string;
+  lastOutcome?: string;
+  lastSignals?: string[];
+  nextPulse?: string;
+}
+
+export interface Nudge {
+  id: string;
+  agent: string;
+  session: string;
+  title: string;
+  body: string;
+  signals?: string[];
+  time: string;
+  status: "unread" | "seen" | "dismissed" | "snoozed" | "acted" | string;
+  snoozeUntil?: string;
+}
+
+export interface HeartbeatSnapshot {
+  config: HeartbeatConfig;
+  agents: HeartbeatAgentStatus[];
+  nudges: Nudge[];
+  unread: number;
+  nudgesToday: number;
+  quietNow: boolean;
+}
+
+export interface HeartbeatPulseResult {
+  ok: boolean;
+  outcome: string;
+  signals: string[];
 }

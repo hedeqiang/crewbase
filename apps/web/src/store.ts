@@ -25,6 +25,7 @@ import {
   type SystemInfo,
   type UIContribution,
   type PreviewInfo,
+  type Nudge,
   getToken,
   unauthorized,
   type Quote,
@@ -138,6 +139,16 @@ export interface State {
   gitTick: number;
   /** a webhook change (an endpoint, a delivery): the Webhook page asks again */
   webhookTick: number;
+  /** Bumped on SSE "goals.changed" */
+  goalsTick: number;
+  /** Bumped on SSE "memory.changed" */
+  memoryTick: number;
+  /** Bumped on SSE "heartbeat.changed" */
+  heartbeatTick: number;
+  /** Proactive nudges from heartbeat engine (newest first) */
+  nudges: Nudge[];
+  /** Count of unread proactive nudges */
+  unreadNudges: number;
   /** Member to pair a device for when 主机与设备 opens (from 成员与角色). */
   pairFor: string | null;
   /** Sub-tab a deep link asks a settings page to open (e.g. market/mcp). */
@@ -319,6 +330,11 @@ let state: State = {
   boardTick: {},
   gitTick: 0,
   webhookTick: 0,
+  goalsTick: 0,
+  memoryTick: 0,
+  heartbeatTick: 0,
+  nudges: [],
+  unreadNudges: 0,
   pairFor: null,
   settingsTab: null,
   connected: false,
@@ -898,6 +914,15 @@ export async function refreshApprovals() {
   }
 }
 
+export async function refreshNudges() {
+  try {
+    const r = await API.nudges();
+    setState({ nudges: r.nudges ?? [], unreadNudges: r.unread ?? 0 });
+  } catch {
+    /* older daemon without heartbeat */
+  }
+}
+
 /** Whether any model can answer: null while the list is still loading. */
 export function hasModels(s: State = state): boolean | null {
   if (!s.models) return null;
@@ -1183,6 +1208,7 @@ async function resyncNow() {
     refreshAddonUpdates(),
     refreshAgentDocs(),
     refreshOpenArtifact(),
+    refreshNudges(),
   ]);
   // first run on a phone: the list is empty, the welcome steps matter
   if (narrow() && state.listOpen && Object.keys(state.agents).length === 0) setState({ listOpen: false });
@@ -1509,6 +1535,12 @@ export function connectEvents() {
   on("teams.changed", () => void refreshTeams());
   on("git.changed", () => setState((s) => ({ gitTick: s.gitTick + 1 })));
   on("webhooks.changed", () => setState((s) => ({ webhookTick: s.webhookTick + 1 })));
+  on("goals.changed", () => setState((s) => ({ goalsTick: s.goalsTick + 1 })));
+  on("memory.changed", () => setState((s) => ({ memoryTick: s.memoryTick + 1 })));
+  on("heartbeat.changed", () => {
+    setState((s) => ({ heartbeatTick: s.heartbeatTick + 1 }));
+    void refreshNudges();
+  });
   on("board.changed", (d: { root: string }) => setState((s) => ({ boardTick: { ...s.boardTick, [d.root]: (s.boardTick[d.root] ?? 0) + 1 } })));
   if (!src) return;
   const es2 = src;

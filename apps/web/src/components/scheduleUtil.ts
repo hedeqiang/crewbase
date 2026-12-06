@@ -3,7 +3,7 @@ import { API, type AgentView, type Followup, type Routine } from "../api";
 import { t, type Key } from "../i18n";
 import { openDesk } from "../store";
 
-export type AutomationTab = "routines" | "workflows";
+export type AutomationTab = "routines" | "workflows" | "goals" | "heartbeat";
 
 export interface ScheduleData {
   routines: Routine[] | null;

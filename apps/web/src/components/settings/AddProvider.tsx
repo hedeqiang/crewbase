@@ -190,6 +190,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
       <option value="chat">{t("set.kind.chat")}</option>
       <option value="image">{t("set.kind.image")}</option>
       <option value="video">{t("set.kind.video")}</option>
+      <option value="embedding">{t("set.kind.embedding")}</option>
     </select>
   );
 

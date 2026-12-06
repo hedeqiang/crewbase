@@ -1,9 +1,10 @@
+import "../styles/25-autonomy.css";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Globe, GripVertical, Link2, Minimize2, Plus, Trash, X } from "lucide-react";
-import { API, refString, type AgentView, type ContextBreakdown, type ModelRef } from "../api";
+import { ArrowDown, ArrowUp, Globe, GripVertical, HeartPulse, Link2, Minimize2, Plus, Trash, X } from "lucide-react";
+import { API, refString, type AgentView, type ContextBreakdown, type HeartbeatSnapshot, type ModelRef } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { activeModel, allModels, effortLabel, exhaustedHint, exhaustedLabel, isExhausted, kfmt, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
+import { activeModel, ago, allModels, effortLabel, exhaustedHint, exhaustedLabel, isExhausted, kfmt, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
 import { project } from "../projection";
 import { setState, toast, useStore } from "../store";
 import { Avatar } from "./Avatar";
@@ -14,6 +15,7 @@ import { confirmDialog } from "./Confirm";
 import { BadgeMarks, ProfileSection } from "./Profile";
 import { AgentConnectors } from "./AgentConnectors";
 import { WorkNotes } from "./Working";
+import { openAutomation } from "./scheduleUtil";
 
 const AgentMemories = lazy(() => import("./Memory").then((m) => ({ default: m.AgentMemories })));
 
@@ -283,6 +285,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
 
       <ToolLoading agent={agent} />
 
+      {agent.kind !== "chat" && <AgentHeartbeat agent={agent} />}
+
       <div className="psec">{t("panel.context")}</div>
       <div className="pn-ctx">
         <span>{win ? `${kfmt(used)} / ${kfmt(win)}` : "—"}</span>
@@ -489,4 +493,96 @@ function groupLabel(g: { name: string; summary: string }): { name: string; desc:
   }
   const mcp = /^MCP server tools, e\.g\. (.*)$/.exec(g.summary);
   return { name: g.name, desc: mcp ? t("tg.mcp", { names: mcp[1] }) : g.summary };
+}
+
+/** Compact proactive heartbeat summary & controls inside the Agent settings panel. */
+function AgentHeartbeat({ agent }: { agent: AgentView }) {
+  const heartbeatTick = useStore((s) => s.heartbeatTick);
+  const desktopTier = useStore((s) => s.tier === "desktop");
+  const [snap, setSnap] = useState<HeartbeatSnapshot | null>(null);
+  const [busy, setBusy] = useState<"" | "toggle" | "pulse">("");
+
+  useEffect(() => {
+    let live = true;
+    API.heartbeat()
+      .then((r) => live && setSnap(r))
+      .catch(() => live && setSnap(null));
+    return () => {
+      live = false;
+    };
+  }, [agent.id, heartbeatTick]);
+
+  const st = snap?.agents?.find((x) => x.agent === agent.id);
+  if (!snap || !st) return null;
+
+  const outcomeKey = (st.lastOutcome ? `hb.out.${st.lastOutcome}` : "hb.out.never") as Key;
+  const outcomeText = t(outcomeKey) === outcomeKey ? st.lastOutcome || "" : t(outcomeKey);
+
+  const toggle = async () => {
+    if (busy || !desktopTier) return;
+    setBusy("toggle");
+    try {
+      const nextAgents = { ...(snap.config.agents ?? {}) };
+      nextAgents[agent.id] = { ...(nextAgents[agent.id] ?? {}), enabled: !st.enabled };
+      await API.setHeartbeat({ ...snap.config, agents: nextAgents });
+      toast(t("panel.saved"));
+    } catch (e: any) {
+      toast(e?.message ?? String(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const pulse = async () => {
+    if (busy || !desktopTier) return;
+    setBusy("pulse");
+    try {
+      const r = await API.pulseHeartbeat(agent.id);
+      const rk = `hb.out.${r.outcome}` as Key;
+      toast(t("hb.pulsedToast", { outcome: t(rk) === rk ? r.outcome : t(rk) }));
+    } catch (e: any) {
+      toast(e?.message ?? String(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <>
+      <div className="psec apf-sech">
+        <span>{t("hb.panelTitle")}</span>
+        <button className="linkbtn" type="button" onClick={() => openAutomation("heartbeat", agent.id)}>
+          {t("hb.manageAll")}
+        </button>
+      </div>
+      <div className="hb-panel">
+        <div className="hb-panel-top">
+          <span className="small">
+            {t("hb.everyMin", { m: st.intervalMin })} · {outcomeText}
+            {st.lastPulse ? ` · ${ago(st.lastPulse)}` : ""}
+          </span>
+          {desktopTier && (
+            <button
+              className="tg"
+              type="button"
+              role="switch"
+              aria-checked={st.enabled}
+              disabled={!!busy}
+              aria-label={t("hb.agentToggle", { name: agent.name })}
+              onClick={() => void toggle()}
+            />
+          )}
+        </div>
+        {st.checklist && <div className="hb-panel-cl">{st.checklist}</div>}
+        {desktopTier && (
+          <div className="acts sm">
+            <button className="btn" type="button" disabled={!!busy} onClick={() => void pulse()}>
+              {busy === "pulse" ? <span className="spin sm" /> : <HeartPulse size={12} />}
+              {t("hb.pulseNow")}
+            </button>
+          </div>
+        )}
+      </div>
+    </>
+  );
 }

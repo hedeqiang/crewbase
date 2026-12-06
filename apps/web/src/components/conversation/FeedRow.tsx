@@ -1,5 +1,5 @@
 import { lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Terminal, AlarmClock, Users, Minimize2, Monitor, Shield, ArrowRightLeft, Link2, UserRound, Pause, Archive, Play } from "lucide-react";
+import { ChevronRight, Terminal, AlarmClock, Users, Minimize2, Monitor, Shield, ArrowRightLeft, Link2, UserRound, Pause, Archive, Play, HeartPulse, Target, CheckCircle2, AlertTriangle, Flag } from "lucide-react";
 import { parseRef, type AgentView } from "../../api";
 import { t, type Key } from "../../i18n";
 import { project, type FeedItem, type Step } from "../../projection";
@@ -44,6 +44,8 @@ export function rowAgents(it: FeedItem, agents: Record<string, AgentView>): [Age
       return [it.key === "chat.modelChosen" && it.vars ? agents[it.vars.agent] : undefined, undefined];
     case "bg":
       return [it.who ? Object.values(agents).find((a) => a.id === it.who || a.name === it.who) : undefined, undefined];
+    case "goal":
+      return [it.agent ? agents[it.agent] : undefined, undefined];
     default:
       return [undefined, undefined];
   }
@@ -97,6 +99,8 @@ export const FeedRow = memo(function FeedRow({ it, agent, agent2, showModel }: {
       );
     case "compact":
       return <Compact it={it} />;
+    case "goal":
+      return <GoalRow it={it} />;
     case "handover":
       return <Handover it={it} from={agent} to={agent2} />;
     case "owner": {
@@ -225,9 +229,11 @@ function BgCard({ it, agent }: { it: Extract<FeedItem, { k: "bg" }>; agent?: Age
       ? t(it.ok ? "bg.delegationDone" : "bg.delegationFailed", { who: who || t("bg.subAgent") })
       : it.kind === "followup"
         ? t("bg.followup")
-        : t(it.ok ? "bg.jobDone" : "bg.jobFailed");
+        : it.kind === "heartbeat"
+          ? t("bg.heartbeat")
+          : t(it.ok ? "bg.jobDone" : "bg.jobFailed");
   const what = it.kind === "delegation" ? it.task || "" : it.title;
-  const Icon = it.kind === "delegation" ? Users : it.kind === "followup" ? AlarmClock : Terminal;
+  const Icon = it.kind === "delegation" ? Users : it.kind === "followup" ? AlarmClock : it.kind === "heartbeat" ? HeartPulse : Terminal;
   const canOpen = !!it.body;
   return (
     <div className={"bgcard" + (it.ok ? "" : " bad") + (open ? " open" : "")}>
@@ -309,5 +315,91 @@ function Compact({ it }: { it: Extract<FeedItem, { k: "compact" }> }) {
         </div>
       )}
     </>
+  );
+}
+
+function GoalRow({ it }: { it: Extract<FeedItem, { k: "goal" }> }) {
+  if (it.event === "set") {
+    return (
+      <div className="sys">
+        <Target size={14} />
+        <span>
+          {t("goal.ev.set", { objective: it.objective || "" })}
+          {it.maxRounds ? ` · ${t("goal.ev.maxRounds", { n: it.maxRounds })}` : ""}
+          {it.criteriaCount ? ` · ${t("goal.ev.criteriaN", { n: it.criteriaCount })}` : ""}
+        </span>
+      </div>
+    );
+  }
+  if (it.event === "checkpoint") {
+    const meta: string[] = [];
+    if (it.completedCount) meta.push(t("goal.ev.criteriaDone", { n: it.completedCount }));
+    if (it.tokens) meta.push(kfmt(it.tokens) + " tok");
+    if (it.usd) meta.push(it.usd < 0.1 ? `$${it.usd.toFixed(4)}` : `$${it.usd.toFixed(2)}`);
+    return (
+      <div className="sys">
+        <Flag size={14} />
+        <span>
+          {t("goal.ev.checkpoint", { round: it.round ?? 0, summary: it.summary || "" })}
+          {meta.length ? ` (${meta.join(" · ")})` : ""}
+        </span>
+        {it.verified && <span className="pill ok">{t("goal.verified")}</span>}
+      </div>
+    );
+  }
+  if (it.event === "cleared") {
+    return (
+      <div className="sys muted">
+        <Target size={14} />
+        <span>{t("goal.ev.cleared")}</span>
+      </div>
+    );
+  }
+  // status
+  if (it.status === "complete") {
+    return (
+      <div className="sys">
+        <CheckCircle2 size={14} />
+        <span>
+          {t("goal.ev.complete")}
+          {it.summary ? `: ${it.summary}` : ""}
+        </span>
+        {it.verified && <span className="pill ok">{t("goal.verified")}</span>}
+      </div>
+    );
+  }
+  if (it.status === "blocked") {
+    const detail = [it.code, it.reason].filter(Boolean).join(" — ");
+    return (
+      <div className="sys err">
+        <AlertTriangle size={14} />
+        <span>
+          {t("goal.ev.blocked")}
+          {detail ? `: ${detail}` : ""}
+        </span>
+      </div>
+    );
+  }
+  if (it.status === "paused") {
+    return (
+      <div className="sys muted">
+        <Pause size={14} />
+        <span>{t("goal.ev.paused")}</span>
+      </div>
+    );
+  }
+  if (it.authorized) {
+    return (
+      <div className="sys">
+        <Play size={14} />
+        <span>{t("goal.ev.authorized")}</span>
+      </div>
+    );
+  }
+  return (
+    <div className="sys muted">
+      <Target size={14} />
+      <span>{t("goal.ev.status", { status: it.status || "" })}</span>
+    </div>
   );
 }

@@ -14,15 +14,18 @@ import { consumeAutomationFocus, openAutomation, scheduleLabel, type AutomationT
 
 export { openAutomation, scheduleLabel };
 
-// the conversation imports this file (做成例行): the workflows page loads when opened
+// the conversation imports this file (做成例行): the workflows and autonomy tabs load when opened
 const Workflows = lazy(() => import("./Workflows").then((m) => ({ default: m.Workflows })));
+const GoalsDash = lazy(() => import("../AutonomyViews").then((m) => ({ default: m.GoalsDash })));
+const HeartbeatDash = lazy(() => import("../AutonomyViews").then((m) => ({ default: m.HeartbeatDash })));
 
 type Tab = AutomationTab;
 
-/** 设置 › 自动化: 例行巡检 + 晨报 and 工作流. */
+/** 设置 › 自动化: 例行巡检、工作流、长程目标、主动脉搏与晨报. */
 export function Automation() {
   const [focus] = useState(() => consumeAutomationFocus());
   const [tab, setTab] = useState<Tab>(focus?.tab ?? "routines");
+  const unreadNudges = useStore((s) => s.unreadNudges);
   return (
     <>
       <Head
@@ -36,14 +39,29 @@ export function Automation() {
             <button type="button" aria-pressed={tab === "workflows"} onClick={() => setTab("workflows")}>
               {t("auto.workflows")}
             </button>
+            <button type="button" aria-pressed={tab === "goals"} onClick={() => setTab("goals")}>
+              {t("auto.goals")}
+            </button>
+            <button type="button" aria-pressed={tab === "heartbeat"} onClick={() => setTab("heartbeat")}>
+              {t("auto.heartbeat")}
+              {unreadNudges > 0 ? ` (${unreadNudges})` : ""}
+            </button>
           </div>
         }
       />
       {tab === "routines" ? (
         <Routines focus={focus?.tab === "routines" ? focus.id : undefined} />
-      ) : (
+      ) : tab === "workflows" ? (
         <Suspense fallback={<Skeleton kind="rows" />}>
           <Workflows focus={focus?.tab === "workflows" ? focus.id : undefined} />
+        </Suspense>
+      ) : tab === "goals" ? (
+        <Suspense fallback={<Skeleton kind="rows" />}>
+          <GoalsDash focus={focus?.tab === "goals" ? focus.id : undefined} />
+        </Suspense>
+      ) : (
+        <Suspense fallback={<Skeleton kind="rows" />}>
+          <HeartbeatDash focus={focus?.tab === "heartbeat" ? focus.id : undefined} />
         </Suspense>
       )}
     </>

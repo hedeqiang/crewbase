@@ -240,14 +240,24 @@ export function activeModel(models: ModelsResponse | null, a: AgentView | undefi
 
 /** What a model produces (chat when the provider does not say). */
 export function modelKind(m: Pick<ModelInfo, "kind"> | undefined): ModelKind {
-  return m?.kind === "image" || m?.kind === "video" ? m.kind : "chat";
+  return m?.kind === "image" || m?.kind === "video" || m?.kind === "embedding" ? m.kind : "chat";
 }
 
 /** The daemon's id rules (core/llm ClassifyModel), for ids typed by hand. */
 export function classifyModelId(id: string): ModelKind {
   const l = id.toLowerCase().split("/").pop() ?? "";
+  const base = l.includes(":") ? l.slice(0, l.indexOf(":")) : l;
   if (/^(gpt-image|chatgpt-image|dall-e|imagen|gemini-nano-banana)/.test(l) || (l.startsWith("gemini-") && l.includes("-image"))) return "image";
   if (/^(sora-|veo-|gemini-omni)/.test(l)) return "video";
+  if (
+    base === "embedding" ||
+    /^(text-embedding|gemini-embedding|embedding-|bge-|nomic-embed|mxbai-embed|gte-|snowflake-arctic-embed|jina-embeddings|all-minilm|multilingual-e5)/.test(base) ||
+    base.includes("-embedding") ||
+    base.endsWith("-embed") ||
+    base.includes("-embed-")
+  ) {
+    return "embedding";
+  }
   return "chat";
 }
 

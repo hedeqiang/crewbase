@@ -4,7 +4,7 @@ import { type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceVie
 import { ApiError, api, enc, getToken, tq, unauthorized } from "./api/client";
 import { gq, type GitCommentInput, type GitCommit, type GitFileDiff, type GitLock, type GitMergePreview, type GitPRSummary, type GitPRView, type GitRepoInfo, type GitRepoView, type GitReview, type GitSettings, type GitWorktree } from "./api/git";
 import { libQS, type LibFileLink, type LibItem, type LibLink, type LibQuery, type LibStats, type LibVersion } from "./api/library";
-import { type AgentView, type ApprovalHistoryItem, type ApprovalRequest, type Attachment, type AutoDraft, type Brief, type BrowserInput, type BrowserState, type ChangesView, type ChannelView, type ComputerOverview, type ComputerPerm, type ComputerState, type ConnectorInfo, type ContextBreakdown, type ContextItemContent, type FileContent, type FileDiff, type FileEntry, type HostView, type ImportOptions, type ImportSource, type Input, type MarketEntry, type McpServer, type McpSkill, type McpStatus, type McpTool, type ModelInfo, type ModelKind, type ModelRef, type ModelSwitches, type ModelsResponse, type NotifyState, type OpenArtifactStatus, type Permissions, type PluginView, type PreviewInfo, type PromptInfo, type Quote, type RememberedChoice, type RoleTemplate, type Routine, type RoutineRun, type Screenshot, type SearchHit, type SessionEvent, type SessionMeta, type SessionSummary, type Settings, type SkillDraft, type SlashPick, type SystemInfo, type TaskRoute, type TeamRole, type TeamView, type TeamVisibility, type TurnChanges, type TurnSummary, type UIContribution, type UIPanel, type UpdateInfo, type UsageStats, type VaultItem, type WfRun, type Workflow } from "./api/types";
+import { type AgentView, type ApprovalHistoryItem, type ApprovalRequest, type Attachment, type AutoDraft, type Brief, type BrowserInput, type BrowserState, type ChangesView, type ChannelView, type ComputerOverview, type ComputerPerm, type ComputerState, type ConnectorInfo, type ContextBreakdown, type ContextItemContent, type FileContent, type FileDiff, type FileEntry, type Goal, type HeartbeatConfig, type HeartbeatPulseResult, type HeartbeatSnapshot, type HostView, type HybridMemoryHit, type ImportOptions, type ImportSource, type Input, type MarketEntry, type McpServer, type McpSkill, type McpStatus, type McpTool, type ModelInfo, type ModelKind, type ModelRef, type ModelSwitches, type ModelsResponse, type NotifyState, type Nudge, type OpenArtifactStatus, type Permissions, type PluginView, type PreviewInfo, type PromptInfo, type Quote, type RememberedChoice, type RoleTemplate, type Routine, type RoutineRun, type Screenshot, type SearchHit, type SemanticInfo, type SemanticTestResult, type SessionEvent, type SessionMeta, type SessionSummary, type SetGoalInput, type Settings, type SkillDraft, type SlashPick, type SystemInfo, type TaskRoute, type TeamRole, type TeamView, type TeamVisibility, type TurnChanges, type TurnSummary, type UIContribution, type UIPanel, type UpdateInfo, type UsageStats, type VaultItem, type WfRun, type Workflow } from "./api/types";
 // REST helpers and API types (mirrors features/api, core/session, core/agent,
 // capabilities/approval). The page is served by crewd on the same origin.
 
@@ -14,7 +14,7 @@ import { type AgentView, type ApprovalHistoryItem, type ApprovalRequest, type At
 // (token and requests), library.ts, git.ts, admin.ts; the API object and
 // the providers, arena and memory shapes stay in this file.
 
-export { DEFAULT_TEAM, desktop, openExternal, teamOf, type AgentView, type ApprovalHistoryItem, type ApprovalRequest, type ArtifactCardInfo, type Attachment, type AutoDraft, type Brief, type BrowserInput, type BrowserState, type ChangesView, type ChannelView, type ComputerApp, type ComputerBlocked, type ComputerLive, type ComputerOverview, type ComputerPerm, type ComputerState, type ConnectorInfo, type ContextBreakdown, type ContextCache, type ContextItem, type ContextItemContent, type ContextItemPart, type ContextSegment, type CrewbaseDesktop, type DesktopPermission, type DesktopUpdateState, type DiffLine, type ElicitField, type ElicitSchema, type Elicitation, type FileChange, type FileContent, type FileDiff, type FileEntry, type HostView, type Hunk, type ImportOptions, type ImportSource, type Input, type LastLine, type MarketEntry, type McpServer, type McpSkill, type McpStatus, type McpTool, type McpToolFilter, type Message, type Mode, type ModelInfo, type ModelKind, type ModelPricing, type ModelRef, type ModelState, type ModelSwitches, type ModelUse, type ModelsResponse, type NotifyPrefs, type NotifyState, type OpenArtifactStatus, type PageShown, type Part, type Permissions, type PluginView, type PreviewInfo, type PromptInfo, type ProviderView, type QuietHours, type Quota, type QuotaAccount, type QuotaAccountWindow, type Quote, type RememberedChoice, type RoleTemplate, type Routine, type RoutineRun, type Screenshot, type SearchHit, type SessionEvent, type SessionMeta, type SessionSummary, type Settings, type SkillDraft, type SlashPick, type Status, type StreamChunk, type SystemInfo, type TaskRoute, type TeamRole, type TeamView, type TeamVisibility, type ToolCall, type ToolResult, type TurnChanges, type TurnSummary, type UIContribution, type UIField, type UIPanel, type UpdateInfo, type UsageStats, type VaultItem, type WfRun, type WfStep, type WfStepView, type Workflow } from "./api/types";
+export { DEFAULT_TEAM, desktop, openExternal, teamOf, type AgentView, type ApprovalHistoryItem, type ApprovalRequest, type ArtifactCardInfo, type Attachment, type AutoDraft, type Brief, type BrowserInput, type BrowserState, type ChangesView, type ChannelView, type ComputerApp, type ComputerBlocked, type ComputerLive, type ComputerOverview, type ComputerPerm, type ComputerState, type ConnectorInfo, type ContextBreakdown, type ContextCache, type ContextItem, type ContextItemContent, type ContextItemPart, type ContextSegment, type CrewbaseDesktop, type DesktopPermission, type DesktopUpdateState, type DiffLine, type ElicitField, type ElicitSchema, type Elicitation, type FileChange, type FileContent, type FileDiff, type FileEntry, type Goal, type GoalBudget, type GoalCheckpoint, type HeartbeatAgentConfig, type HeartbeatAgentStatus, type HeartbeatConfig, type HeartbeatPulseResult, type HeartbeatSnapshot, type HostView, type Hunk, type HybridMemoryHit, type ImportOptions, type ImportSource, type Input, type LastLine, type MarketEntry, type McpServer, type McpSkill, type McpStatus, type McpTool, type McpToolFilter, type Message, type Mode, type ModelInfo, type ModelKind, type ModelPricing, type ModelRef, type ModelState, type ModelSwitches, type ModelUse, type ModelsResponse, type NotifyPrefs, type NotifyState, type Nudge, type OpenArtifactStatus, type PageShown, type Part, type Permissions, type PluginView, type PreviewInfo, type PromptInfo, type ProviderView, type QuietHours, type Quota, type QuotaAccount, type QuotaAccountWindow, type Quote, type RememberedChoice, type RoleTemplate, type Routine, type RoutineRun, type Screenshot, type SearchHit, type SemanticConfig, type SemanticInfo, type SemanticModelOption, type SemanticStatus, type SemanticTestResult, type SessionEvent, type SessionMeta, type SessionSummary, type SetGoalInput, type Settings, type SkillDraft, type SlashPick, type Status, type StreamChunk, type SystemInfo, type TaskRoute, type TeamRole, type TeamView, type TeamVisibility, type ToolCall, type ToolResult, type TurnChanges, type TurnSummary, type UIContribution, type UIField, type UIPanel, type UpdateInfo, type UsageStats, type VaultItem, type WfRun, type WfStep, type WfStepView, type Workflow } from "./api/types";
 export { ApiError, api, getToken, initToken, rawURL, setToken, setUnauthorizedHandler, unauthorized, uploadFile, useRawURL } from "./api/client";
 export { libRawText, libRawURL, uploadLibrary, useLibRawURL, type LibFileLink, type LibFolder, type LibItem, type LibLink, type LibQuery, type LibSource, type LibStats, type LibVersion } from "./api/library";
 export { type GitCheck, type GitComment, type GitCommentInput, type GitCommit, type GitFileDiff, type GitFileStatus, type GitHunk, type GitLine, type GitLock, type GitMergePreview, type GitOrigin, type GitPRLink, type GitPRSummary, type GitPRView, type GitRepoInfo, type GitRepoView, type GitReview, type GitReviewState, type GitSettings, type GitSeverity, type GitStatus, type GitVerdict, type GitWorktree } from "./api/git";
@@ -273,6 +273,23 @@ export const API = {
   runRoutine: (id: string) => api("POST", `/api/routines/${enc(id)}/run`),
   routineRuns: (id: string) => api<{ runs: RoutineRun[] }>("GET", `/api/routines/${enc(id)}/runs`),
   brief: () => api<{ preview: Brief; history: Brief[] }>("GET", "/api/brief"),
+
+  // Long-horizon autonomous goals (features/goals)
+  goals: () => api<{ goals: Goal[] }>("GET", "/api/goals"),
+  goal: (session: string) => api<{ goal: Goal | null }>("GET", `/api/sessions/${enc(session)}/goal`),
+  setGoal: (session: string, body: SetGoalInput) => api<{ goal: Goal }>("PUT", `/api/sessions/${enc(session)}/goal`, body),
+  clearGoal: (session: string) => api("DELETE", `/api/sessions/${enc(session)}/goal`),
+  authorizeGoal: (session: string) => api<{ goal: Goal }>("POST", `/api/sessions/${enc(session)}/goal/authorize`),
+  resumeGoal: (session: string) => api<{ goal: Goal }>("POST", `/api/sessions/${enc(session)}/goal/resume`),
+  pauseGoal: (session: string) => api<{ goal: Goal }>("POST", `/api/sessions/${enc(session)}/goal/pause`),
+
+  // Contextual proactive heartbeat & nudges (features/heartbeat)
+  heartbeat: () => api<HeartbeatSnapshot>("GET", "/api/heartbeat"),
+  setHeartbeat: (cfg: HeartbeatConfig) => api<{ config: HeartbeatConfig }>("PUT", "/api/heartbeat", cfg),
+  pulseHeartbeat: (agent: string) => api<HeartbeatPulseResult>("POST", `/api/heartbeat/${enc(agent)}/pulse`),
+  nudges: () => api<{ nudges: Nudge[]; unread: number }>("GET", "/api/nudges"),
+  ackNudge: (id: string, action: "seen" | "dismiss" | "snooze" | "acted", snoozeMinutes?: number) =>
+    api<{ ok: boolean; nudge: Nudge }>("POST", `/api/nudges/${enc(id)}/ack`, snoozeMinutes ? { action, snoozeMinutes } : { action }),
 
   workflows: () => api<{ workflows: Workflow[] }>("GET", "/api/workflows"),
   createWorkflow: (b: Workflow) => api<Workflow>("POST", "/api/workflows", b),
@@ -566,4 +583,18 @@ export const MemAPI = {
   /** 这条不对: removed, or replaced by the correction; tell = the agent hears of it */
   wrong: (r: MemRef, correction: string, tell: boolean) => api<{ ok: boolean; told: boolean }>("POST", "/api/memories/wrong", { ...memRef(r), correction, tell }),
   profile: (agent: string) => api<AgentProfile>("GET", `/api/agents/${encodeURIComponent(agent)}/profile`),
+  search: (q: string, opts?: { agent?: string; kind?: string; mode?: "hybrid" | "semantic" | "lexical"; limit?: number }) => {
+    const p = new URLSearchParams({ q });
+    if (opts?.agent) p.set("agent", opts.agent);
+    if (opts?.kind) p.set("kind", opts.kind);
+    if (opts?.mode) p.set("mode", opts.mode);
+    if (opts?.limit) p.set("limit", String(opts.limit));
+    return api<{ hits: HybridMemoryHit[]; mode: string; engineMode: string; model: string }>("GET", `/api/memories/search?${p}`);
+  },
+  semantic: () => api<SemanticInfo>("GET", "/api/memory/semantic"),
+  setSemantic: (body: { enabled?: boolean; model?: string; alpha?: number; autoIndex?: boolean; endpoint?: string; apiKeyRef?: string; apiKey?: string; reindex?: boolean }) =>
+    api<SemanticInfo>("PUT", "/api/memory/semantic", body),
+  reindexSemantic: () => api<{ started: boolean; reindexing: boolean }>("POST", "/api/memory/semantic/reindex"),
+  testSemantic: (body?: { model?: string; endpoint?: string; apiKey?: string; apiKeyRef?: string }) =>
+    api<SemanticTestResult>("POST", "/api/memory/semantic/test", body ?? {}),
 };

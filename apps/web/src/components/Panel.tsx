@@ -1,6 +1,6 @@
 import { WorkTasks } from "./Working";
 import { lazy, Suspense, useEffect, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
-import { Settings2, Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, Puzzle, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, UserPlus, X, CornerDownRight } from "lucide-react";
+import { Settings2, Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, Puzzle, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, Target, UserPlus, X, CornerDownRight } from "lucide-react";
 import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { activeModel, detailLabel, effortLabel, hhmm, modeLabel, modelLabel, pillTone, statusLabel, until } from "../format";
@@ -24,6 +24,7 @@ const PreviewTab = lazy(() => import("./PreviewTab").then((m) => ({ default: m.P
 const ScheduleTab = lazy(() => import("./Schedule").then((m) => ({ default: m.ScheduleTab })));
 const AgentTab = lazy(() => import("./PanelAgentTab").then((m) => ({ default: m.AgentTab })));
 const TaskBoard = lazy(() => import("./TaskBoard").then((m) => ({ default: m.TaskBoard })));
+const GoalDialog = lazy(() => import("./GoalBanner").then((m) => ({ default: m.GoalDialog })));
 
 /** /tmp/uiaudit/root/workspaces/kai → /tmp/…/workspaces/kai: the start and
  *  the end, which say where it is and what it is */
@@ -405,6 +406,9 @@ function SubRunView({ session, parentSession }: { session: string; parentSession
 
 function TaskTab({ agent }: { agent: AgentView }) {
   const models = useStore((s) => s.models);
+  const current = useStore((s) => s.current);
+  const desktopTier = useStore((s) => s.tier === "desktop");
+  const [goalOpen, setGoalOpen] = useState(false);
   const m = activeModel(models, agent);
   const chat = agent.kind === "chat";
   const act = async (a: "stop" | "pause" | "resume") => {
@@ -465,7 +469,8 @@ function TaskTab({ agent }: { agent: AgentView }) {
         {(() => {
           const busy = agent.status === "running" || agent.status === "waiting";
           const pause = !chat && (agent.paused || agent.queue.length > 0 || busy);
-          if (!busy && !pause) return null;
+          const showGoal = !chat && desktopTier;
+          if (!busy && !pause && !showGoal) return null;
           return (
             <div className="acts">
               {busy && (
@@ -486,10 +491,21 @@ function TaskTab({ agent }: { agent: AgentView }) {
                     {t("panel.pause")}
                   </button>
                 ))}
+              {showGoal && (
+                <button className="btn ghost" type="button" onClick={() => setGoalOpen(true)}>
+                  <Target size={12} />
+                  {t("goal.setBtn")}
+                </button>
+              )}
             </div>
           );
         })()}
       </div>
+      {goalOpen && (
+        <Suspense fallback={null}>
+          <GoalDialog sessionId={current ?? agent.session} agentId={agent.id} onClose={() => setGoalOpen(false)} />
+        </Suspense>
+      )}
       {(!chat || agent.queue.length > 0) && (
         <div className="psec">{chat ? t("chat.queue", { n: agent.queue.length }) : t("panel.queue", { name: agent.name, n: agent.queue.length })}</div>
       )}

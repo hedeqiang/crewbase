@@ -1,14 +1,16 @@
-import { useMemo } from "react";
-import { PanelLeft, PanelRight, ShieldCheck } from "lucide-react";
+import { lazy, Suspense, useMemo, useState } from "react";
+import { PanelLeft, PanelRight, ShieldCheck, Target } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
-import { chatTitle, isChat, openSession, sessionAgent, setState, useStore } from "../store";
+import { chatTitle, isChat, openSession, refreshNudges, sessionAgent, setState, toast, useStore } from "../store";
 import { Avatar, LookAvatar } from "./Avatar";
 import { usePreferredModel } from "./agentDraft";
 import { ApprovalActions } from "./Approval";
 import { takeoverReason } from "../lib/takeover";
 import { Popover, useMenu } from "./Popover";
-import { desktop, type ModelRef } from "../api";
+import { API, desktop, type ModelRef, type Nudge } from "../api";
+
+const GoalDialog = lazy(() => import("./GoalBanner").then((m) => ({ default: m.GoalDialog })));
 
 /** Toggle for the session list; lives in the sidebar's title-bar area or, when
  *  the sidebar is hidden, at the left of the conversation header. */
@@ -28,12 +30,14 @@ export function ListToggle({ className = "" }: { className?: string }) {
   );
 }
 
-/** Pending approvals + browser takeovers: the "需要你" count. */
+/** Pending approvals + browser takeovers + unread proactive nudges: the "需要你" count. */
 export function useNeedsYou() {
   const agents = useStore((s) => s.agents);
   const approvals = useStore((s) => s.approvals);
+  const nudges = useStore((s) => s.nudges);
   const takeovers = useMemo(() => Object.values(agents).filter((a) => !!takeoverReason(a)), [agents]);
-  return { approvals, takeovers, n: approvals.length + takeovers.length };
+  const unreadNudges = useMemo(() => nudges.filter((x) => x.status === "unread"), [nudges]);
+  return { approvals, takeovers, nudges: unreadNudges, n: approvals.length + takeovers.length + unreadNudges.length };
 }
 
 /** The 44px strip on top of the main column: who this conversation is with,
@@ -48,8 +52,30 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   const summaries = useStore((s) => s.summaries);
   const panelOpen = useStore((s) => s.panelOpen);
   const approvals = useStore((s) => s.approvals);
-  const { takeovers, n } = useNeedsYou();
+  const desktopTier = useStore((s) => s.tier === "desktop");
+  const { takeovers, nudges: unreadNudges, n } = useNeedsYou();
   const inbox = useMenu();
+  const [goalOpen, setGoalOpen] = useState(false);
+  const [nudgeBusy, setNudgeBusy] = useState<string | null>(null);
+
+  const actNudge = async (x: Nudge, action: "acted" | "snooze" | "dismiss", snoozeMinutes?: number) => {
+    if (nudgeBusy) return;
+    setNudgeBusy(x.id);
+    try {
+      await API.ackNudge(x.id, action, snoozeMinutes);
+      void refreshNudges();
+      if (action === "acted") {
+        inbox.close();
+        if (x.session) openSession(x.session);
+      } else if (action === "snooze") {
+        toast(t("hb.snoozedToast"));
+      }
+    } catch (e: any) {
+      toast(e?.message ?? String(e));
+    } finally {
+      setNudgeBusy(null);
+    }
+  };
 
   const meta = current ? sessions[current] : undefined;
   const isChannel = meta?.kind === "channel";
@@ -116,6 +142,17 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
         {n > 0 && (
           <button className="inboxbtn nodrag" type="button" ref={inbox.ref} onClick={inbox.toggle} aria-haspopup="menu">
             {t("tb.needsYou")} <b>{n}</b>
+          </button>
+        )}
+        {view === "chat" && current && agent && !isChat(agent) && desktopTier && (
+          <button
+            className="ib nodrag"
+            type="button"
+            aria-label={t("goal.setBtn")}
+            title={t("goal.setBtn")}
+            onClick={() => setGoalOpen(true)}
+          >
+            <Target size={15} />
           </button>
         )}
         <button
@@ -185,7 +222,46 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
             </div>
           );
         })}
+        {unreadNudges.length > 0 && (
+          <>
+            {(takeovers.length > 0 || approvals.length > 0) && <hr />}
+            <div className="mlbl">
+              {t("hb.inboxTitle")} · {unreadNudges.length}
+            </div>
+            {unreadNudges.map((x) => {
+              const a = agents[x.agent];
+              const busy = nudgeBusy === x.id;
+              return (
+                <div key={"nd" + x.id} className="mi top">
+                  <Avatar agent={a} size={26} status />
+                  <span className="g">
+                    <b>{x.title || a?.name || x.agent}</b>
+                    <span>
+                      {(a?.name ?? x.agent) + " · " + ago(x.time)}
+                    </span>
+                    <span className="acts sm">
+                      <button className="btn pri" type="button" disabled={busy} onClick={() => void actNudge(x, "acted")}>
+                        {t("hb.open")}
+                      </button>
+                      <button className="btn ghost" type="button" disabled={busy} onClick={() => void actNudge(x, "snooze", 60)}>
+                        {t("hb.snooze1h")}
+                      </button>
+                      <button className="btn ghost" type="button" disabled={busy} onClick={() => void actNudge(x, "dismiss")}>
+                        {t("hb.dismiss")}
+                      </button>
+                    </span>
+                  </span>
+                </div>
+              );
+            })}
+          </>
+        )}
       </Popover>
+      {goalOpen && current && agent && (
+        <Suspense fallback={null}>
+          <GoalDialog sessionId={current} agentId={agent.id} onClose={() => setGoalOpen(false)} />
+        </Suspense>
+      )}
     </header>
   );
 }

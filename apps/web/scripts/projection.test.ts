@@ -137,8 +137,17 @@ test("incremental COW project matches fresh full project at every step and prese
     next("message/pin", { target: 4 }, "", 47),
     next("message/pin", { target: 34 }, "", 48),
     next("message/pin", { target: 4, remove: true }, "", 49),
-    // Background delegation card + standalone video job lifecycle
+    // Background delegation card + heartbeat background card + standalone video job lifecycle
     next("message/user", { from: "delegation", text: "[委派结果] d1（研究员）完成：\n\nFound 3 metrics." }, "", 50),
+    next("message/user", { from: "heartbeat", text: "[上下文主动巡检 · 只读模式]\n\n检测到的本地信号：\n- 工作任务 deploy：已 5h 未更新" }, "", 50),
+    // Goal lifecycle events (set, checkpoint, status, cleared)
+    next("goal/set", { objective: "Ship v2 release", maxRounds: 12, agent: "a1", criteria: ["Tests pass", "Docs updated"] }, "a1", 50),
+    next("goal/checkpoint", { round: 2, summary: "All unit tests green", completedCriteria: ["Tests pass"], verified: true, tokens: 1200, usd: 0.03 }, "a1", 50),
+    next("goal/status", { status: "paused", rounds: 2 }, "a1", 50),
+    next("goal/status", { status: "active", rounds: 2, authorized: true }, "a1", 50),
+    next("goal/status", { status: "blocked", rounds: 3, code: "needs_input", reason: "Need API key" }, "a1", 50),
+    next("goal/status", { status: "complete", rounds: 4, summary: "Shipped cleanly", verified: true }, "a1", 50),
+    next("goal/cleared", { by: "api:desktop" }, "a1", 50),
     next("media/video-job", { job: "vj1", status: "started", prompt: "demo", model: "veo", seconds: 5 }, "a1", 51),
     next("media/generated", { kind: "video", job: "vj1", path: "/tmp/v.mp4", mime: "video/mp4", size: 5000 }, "a1", 52),
     next("media/video-job", { job: "vj1", status: "done" }, "a1", 53),
@@ -237,4 +246,31 @@ test("incremental COW project matches fresh full project at every step and prese
   const pb = project(branchB, cards);
   assert.deepStrictEqual(pa, project(branchA.map((e) => ({ ...e })), cards));
   assert.deepStrictEqual(pb, project(branchB.map((e) => ({ ...e })), cards));
+});
+
+test("project handles goal milestones and heartbeat background cards", () => {
+  const events: SessionEvent[] = [
+    ev(1, "message/user", { from: "heartbeat", text: "[上下文主动巡检 · 只读模式]\n\n检测到的本地信号：\n- 目标已阻塞：修复 CI" }, ""),
+    ev(2, "goal/set", { objective: "Fix CI pipeline", maxRounds: 8, agent: "a1", criteria: ["Build", "Tests"] }, "a1"),
+    ev(3, "goal/checkpoint", { round: 1, summary: "Build passes", completedCriteria: ["Build"], verified: true, tokens: 800, usd: 0.02 }, "a1"),
+    ev(4, "goal/status", { status: "blocked", rounds: 2, code: "budget_usd", reason: "Exceeded $1.00" }, "a1"),
+    ev(5, "goal/status", { status: "complete", rounds: 3, summary: "CI green", verified: true }, "a1"),
+    ev(6, "goal/cleared", { by: "api:desktop" }, "a1"),
+  ];
+  const full = project(events);
+  const hb = full.items.find((x) => x.k === "bg" && x.kind === "heartbeat");
+  assert.ok(hb && hb.k === "bg");
+  assert.equal(hb.title, "目标已阻塞：修复 CI");
+  assert.ok(hb.body.includes("检测到的本地信号"));
+
+  const goals = full.items.filter((x) => x.k === "goal");
+  assert.equal(goals.length, 5);
+  assert.equal(goals[0].k === "goal" && goals[0].event, "set");
+  assert.equal(goals[0].k === "goal" && goals[0].criteriaCount, 2);
+  assert.equal(goals[1].k === "goal" && goals[1].event, "checkpoint");
+  assert.equal(goals[1].k === "goal" && goals[1].verified, true);
+  assert.equal(goals[2].k === "goal" && goals[2].status, "blocked");
+  assert.equal(goals[2].k === "goal" && goals[2].code, "budget_usd");
+  assert.equal(goals[3].k === "goal" && goals[3].status, "complete");
+  assert.equal(goals[4].k === "goal" && goals[4].event, "cleared");
 });

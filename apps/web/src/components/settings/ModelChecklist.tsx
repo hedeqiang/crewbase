@@ -5,7 +5,7 @@ import { classifyModelId, modelKind, modelMeta, priceLong } from "../../format";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
 
-const KINDS: ModelKind[] = ["chat", "image", "video"];
+const KINDS: ModelKind[] = ["chat", "image", "video", "embedding"];
 const idRe = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$/;
 
 /** Model ids typed by hand: one per line or separated by commas / spaces. */

@@ -5,6 +5,7 @@ import type { Draft } from "./agentDraft";
 import { lazy, Suspense, useEffect, useMemo } from "react";
 
 const Welcome = lazy(() => import("./Welcome").then((m) => ({ default: m.Welcome })));
+const GoalBanner = lazy(() => import("./GoalBanner").then((m) => ({ default: m.GoalBanner })));
 import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { project } from "../projection";
@@ -113,6 +114,9 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
       <MsgCtx.Provider value={actions}>
         <FeedCtx.Provider value={feedCtx}>
           <PinnedBar items={pinned} />
+          <Suspense fallback={null}>
+            <GoalBanner sessionId={sessionId} agentId={agent.id} />
+          </Suspense>
           <Feed sessionId={sessionId} agent={agent} channel={channel} items={proj.items} working={proj.openTurns} loading={!events} error={err} />
           <SelectionActions />
           <AutoDraftResolver session={sessionId} items={proj.items} />

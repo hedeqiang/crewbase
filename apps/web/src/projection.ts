@@ -155,6 +155,26 @@ export type FeedItem = (
   | { k: "switch"; id: string; agent: string; from: ModelRef; to: ModelRef; reason: string; detail?: string }
   | { k: "mode"; id: string; agent: string; to: string; until?: string }
   | { k: "compact"; id: string; summary: string; before: number; after: number }
+  | {
+      k: "goal";
+      id: string;
+      event: "set" | "checkpoint" | "status" | "cleared";
+      agent?: string;
+      objective?: string;
+      maxRounds?: number;
+      status?: string;
+      round?: number;
+      code?: string;
+      reason?: string;
+      summary?: string;
+      verified?: boolean;
+      criteriaCount?: number;
+      completedCount?: number;
+      tokens?: number;
+      usd?: number;
+      authorized?: boolean;
+      time: string;
+    }
   | { k: "sys"; id: string; tone: "info" | "error" | "muted"; text: string; key?: string; vars?: Record<string, string> }
   /** Images / a video an agent generated (features/media). */
   | {
@@ -275,8 +295,8 @@ function textOf(parts: Part[] | null | undefined, type: string): string {
     .join("");
 }
 
-export type BgKind = "delegation" | "job" | "followup";
-const BG_FROM = new Set<string>(["delegation", "job", "followup"]);
+export type BgKind = "delegation" | "job" | "followup" | "heartbeat";
+const BG_FROM = new Set<string>(["delegation", "job", "followup", "heartbeat"]);
 
 /** Splits a background result's text ("[委派结果] d1（研究员）完成：\n\n…")
  *  into what the card shows. */
@@ -296,6 +316,10 @@ function parseBg(from: BgKind, text: string, tasks: Map<string, string>): Omit<E
     // the note is the paragraph after the header; the instructions that follow are for the agent
     const note = body.split(/\n\s*\n/)[0]?.trim() ?? "";
     return { kind: from, ok: true, title: note || head, body: "" };
+  }
+  if (from === "heartbeat") {
+    const firstSig = body.split("\n").find((l) => l.trim().startsWith("- "))?.trim().slice(2).trim() ?? "";
+    return { kind: from, ok: true, title: firstSig || head, body };
   }
   return { kind: from, ok: !/失败|failed/i.test(first), title: head, body };
 }
@@ -1276,6 +1300,62 @@ function advanceState(
         break;
       case "queue/resumed":
         push({ k: "sys", id, tone: "muted", text: "", key: "chat.resumed" }, e.time);
+        break;
+      case "goal/set":
+        push(
+          {
+            k: "goal",
+            id,
+            event: "set",
+            agent: d.agent || e.agent,
+            objective: d.objective ?? "",
+            maxRounds: typeof d.maxRounds === "number" ? d.maxRounds : undefined,
+            criteriaCount: Array.isArray(d.criteria) ? d.criteria.length : 0,
+            time: e.time,
+          },
+          e.time,
+        );
+        break;
+      case "goal/checkpoint":
+        push(
+          {
+            k: "goal",
+            id,
+            event: "checkpoint",
+            agent: e.agent,
+            round: typeof d.round === "number" ? d.round : undefined,
+            summary: d.summary ?? "",
+            completedCount: Array.isArray(d.completedCriteria) ? d.completedCriteria.length : 0,
+            verified: !!d.verified,
+            tokens: typeof d.tokens === "number" && d.tokens > 0 ? d.tokens : undefined,
+            usd: typeof d.usd === "number" && d.usd > 0 ? d.usd : undefined,
+            time: e.time,
+          },
+          e.time,
+        );
+        break;
+      case "goal/status":
+        push(
+          {
+            k: "goal",
+            id,
+            event: "status",
+            agent: e.agent,
+            status: d.status ?? "",
+            round: typeof d.rounds === "number" ? d.rounds : undefined,
+            code: d.code || undefined,
+            reason: d.reason || undefined,
+            summary: d.summary || undefined,
+            verified: !!d.verified,
+            completedCount: Array.isArray(d.completedCriteria) ? d.completedCriteria.length : 0,
+            authorized: typeof d.authorized === "boolean" ? d.authorized : undefined,
+            time: e.time,
+          },
+          e.time,
+        );
+        break;
+      case "goal/cleared":
+        push({ k: "goal", id, event: "cleared", agent: e.agent, time: e.time }, e.time);
         break;
       default:
         // session/created, session/meta, input/*, step/end, agent/inject, approval/policy: not shown

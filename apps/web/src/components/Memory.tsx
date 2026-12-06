@@ -1,11 +1,12 @@
 import "../styles/22c-memory-profile.css";
+import "../styles/25-autonomy.css";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Brain, ClipboardList, FileText, Flag, MessageSquare, Pencil, Search, StickyNote, Trash2, Users, X } from "lucide-react";
-import { API, MemAPI, type AgentView, type LibItem, type MemEntry, type MemList } from "../api";
+import { Brain, CheckCircle2, ChevronDown, ChevronRight, ClipboardList, Cpu, FileText, Flag, MessageSquare, Pencil, RefreshCw, Search, Sparkles, StickyNote, Trash2, Users, X, Zap } from "lucide-react";
+import { API, MemAPI, type AgentView, type HybridMemoryHit, type LibItem, type MemEntry, type MemList, type SemanticInfo, type SemanticTestResult } from "../api";
 import { ago } from "../format";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { openDesk, openLibrary, openSession, toast, useStore } from "../store";
+import { openDesk, openLibrary, openSession, setState, toast, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
 import { Skeleton } from "./Skeleton";
@@ -100,13 +101,19 @@ const errMsg = (e: any) => e?.message ?? String(e);
 export function MemoryPage() {
   const team = useStore((s) => s.team);
   const live = useStore((s) => s.agents);
+  const memoryTick = useStore((s) => s.memoryTick);
+  const desktopTier = useStore((s) => s.tier === "desktop");
   const [data, setData] = useState<MemList | null>(null);
   const [docs, setDocs] = useState<LibItem[]>([]);
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
+  const [searchMode, setSearchMode] = useState<"hybrid" | "semantic" | "lexical">("hybrid");
   const [kind, setKind] = useState<KindFilter>("all");
   const [agent, setAgent] = useState(preset);
   const [range, setRange] = useState<Range>("all");
+  const [semHits, setSemHits] = useState<{ hits: HybridMemoryHit[]; engineMode: string; model: string } | null>(null);
+  const [semLoading, setSemLoading] = useState(false);
+  const [semErr, setSemErr] = useState("");
   const seq = useRef(0);
   useEffect(() => {
     preset = "";
@@ -122,7 +129,39 @@ export function MemoryPage() {
       () => n === seq.current && setDocs([]),
     );
   };
-  useEffect(load, [team]);
+  useEffect(load, [team, memoryTick]);
+
+  const useServerSearch = q.trim().length >= 2 && (searchMode === "hybrid" || searchMode === "semantic");
+
+  useEffect(() => {
+    if (!useServerSearch) {
+      setSemHits(null);
+      setSemLoading(false);
+      setSemErr("");
+      return;
+    }
+    let cancelled = false;
+    setSemLoading(true);
+    setSemErr("");
+    const timer = window.setTimeout(() => {
+      const apiKind = kind === "memory" ? "memory" : undefined;
+      MemAPI.search(q.trim(), { agent: agent || undefined, kind: apiKind, mode: searchMode, limit: 40 })
+        .then((r) => {
+          if (cancelled) return;
+          setSemHits({ hits: r.hits ?? [], engineMode: r.engineMode, model: r.model });
+          setSemLoading(false);
+        })
+        .catch((e) => {
+          if (cancelled) return;
+          setSemErr(errMsg(e));
+          setSemLoading(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [q, searchMode, agent, kind, useServerSearch, memoryTick]);
 
   const names = useMemo(() => {
     const m: Record<string, string> = {};
@@ -197,6 +236,13 @@ export function MemoryPage() {
               </button>
             )}
           </label>
+          <div className="seg memp-mode" role="radiogroup" aria-label={t("sem.modeLabel")}>
+            {(["hybrid", "semantic", "lexical"] as const).map((m) => (
+              <button key={m} type="button" role="radio" aria-checked={searchMode === m} aria-pressed={searchMode === m} onClick={() => setSearchMode(m)}>
+                {t(`sem.mode.${m}` as Key)}
+              </button>
+            ))}
+          </div>
           <div className="memp-filters">
             <select className="memp-sel" value={agent} aria-label={t("memp.fAgent")} onChange={(e) => setAgent(e.target.value)}>
               <option value="">{t("memp.allAgents")}</option>
@@ -214,6 +260,7 @@ export function MemoryPage() {
             </select>
           </div>
         </div>
+        <SemanticEnginePanel desktopTier={desktopTier} memoryTick={memoryTick} />
         <div className="memp-kinds" role="tablist" aria-label={t("memp.fKind")}>
           {KINDS.map((k) => (
             <button key={k} type="button" role="tab" aria-selected={kind === k} className="memp-kind" onClick={() => setKind(k)}>
@@ -223,42 +270,393 @@ export function MemoryPage() {
           ))}
         </div>
 
-        {!data && !err && <Skeleton kind="rows" />}
-        {err && <EmptyState icon={<Brain size={18} />} title={t("memp.loadFailed")} desc={err} action={<button className="btn" type="button" onClick={load}>{t("common.retry")}</button>} />}
-        {data && rows.length === 0 && <EmptyState icon={<Brain size={18} />} title={t("memp.empty")} desc={t("memp.emptyDesc")} />}
-        {data && rows.length > 0 && shown.length === 0 && <EmptyState compact icon={<Search size={18} />} title={t("memp.noMatch")} desc={t("memp.noMatchDesc")} />}
+        {useServerSearch ? (
+          <div className="sem-hits">
+            {semLoading && <Skeleton kind="rows" />}
+            {!semLoading && semErr && <EmptyState compact icon={<Sparkles size={18} />} title={t("sem.searchFailed")} desc={semErr} />}
+            {!semLoading && !semErr && semHits && semHits.hits.length === 0 && (
+              <EmptyState compact icon={<Search size={18} />} title={t("memp.noMatch")} desc={t("memp.noMatchDesc")} />
+            )}
+            {!semLoading && !semErr && semHits && semHits.hits.length > 0 && (
+              <>
+                <div className="sem-hits-h">
+                  <span>{t("sem.hitsCount", { n: semHits.hits.length })}</span>
+                  <span className="mono">{semHits.model}</span>
+                </div>
+                {semHits.hits.map((h, i) => {
+                  const scorePct = Math.round(Math.min(1, Math.max(0, h.score)) * 100);
+                  const agName = h.agent ? names[h.agent] || live[h.agent]?.name || h.agent : "";
+                  const modeKey = (h.matchMode === "hybrid" || h.matchMode === "semantic" || h.matchMode === "lexical" ? `sem.match.${h.matchMode}` : "sem.match.hybrid") as Key;
+                  return (
+                    <div key={`${h.kind}-${h.session ?? h.agent ?? ""}-${h.seq}-${i}`} className="sem-hit">
+                      <span className="memrow-ico" title={h.kind === "message" ? t("sem.hitMessage") : t("memp.k.memory")}>
+                        {h.kind === "message" ? <MessageSquare size={14} /> : <Brain size={14} />}
+                      </span>
+                      <div className="sem-hit-main">
+                        <div className="sem-hit-top">
+                          <span className="sem-score">{scorePct}%</span>
+                          <span className={"sem-mode " + h.matchMode}>{t(modeKey)}</span>
+                          <span className="small">{h.kind === "message" ? t("sem.hitMessage") : t("memp.k.memory")}</span>
+                          {agName && <span className="small">· {agName}</span>}
+                          {h.time && <span className="small">· {whenLabel(h.time)}</span>}
+                        </div>
+                        <div className="sem-hit-txt">
+                          <Hl text={h.snippet || h.text} q={q} />
+                        </div>
+                        {h.session && (
+                          <div className="sem-hit-meta">
+                            <button
+                              className="memrow-src"
+                              type="button"
+                              onClick={() => {
+                                openSession(h.session!);
+                                if (h.kind === "message" && h.seq > 0) setState({ jump: { session: h.session!, seq: h.seq } });
+                              }}
+                            >
+                              <MessageSquare size={11} />
+                              <span>{t("sem.jumpChat")}</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        ) : (
+          <>
+            {!data && !err && <Skeleton kind="rows" />}
+            {err && <EmptyState icon={<Brain size={18} />} title={t("memp.loadFailed")} desc={err} action={<button className="btn" type="button" onClick={load}>{t("common.retry")}</button>} />}
+            {data && rows.length === 0 && <EmptyState icon={<Brain size={18} />} title={t("memp.empty")} desc={t("memp.emptyDesc")} />}
+            {data && rows.length > 0 && shown.length === 0 && <EmptyState compact icon={<Search size={18} />} title={t("memp.noMatch")} desc={t("memp.noMatchDesc")} />}
 
-        {groups.map(([key, list]) => {
-          const isTeam = key.startsWith("t:");
-          const id = key.slice(2);
-          const a: AgentView | undefined = isTeam ? undefined : live[id];
-          return (
-            <section className="memp-group" key={key}>
-              <div className="memp-gh">
-                {isTeam ? (
-                  <span className="memp-gico">
-                    <Users size={15} />
-                  </span>
-                ) : a ? (
-                  <Avatar agent={a} size={24} />
-                ) : (
-                  <span className="memp-gico">
-                    <Brain size={15} />
-                  </span>
-                )}
-                <b>{isTeam ? t("memp.teamOf", { name: teamName[id] || id }) : names[id] || id}</b>
-                <span className="memp-gn">{t("memp.n", { n: list.length })}</span>
-              </div>
-              <div className="memp-list">
-                {list.map((r, i) => (
-                  <MemRow key={r.kind + (r.line ?? "") + (r.name ?? "") + (r.raw ?? r.text) + i} r={r} q={q} agentName={r.agent ? names[r.agent] || r.agent : ""} onPatch={(n) => patch(r, n)} />
-                ))}
-              </div>
-            </section>
-          );
-        })}
+            {groups.map(([key, list]) => {
+              const isTeam = key.startsWith("t:");
+              const id = key.slice(2);
+              const a: AgentView | undefined = isTeam ? undefined : live[id];
+              return (
+                <section className="memp-group" key={key}>
+                  <div className="memp-gh">
+                    {isTeam ? (
+                      <span className="memp-gico">
+                        <Users size={15} />
+                      </span>
+                    ) : a ? (
+                      <Avatar agent={a} size={24} />
+                    ) : (
+                      <span className="memp-gico">
+                        <Brain size={15} />
+                      </span>
+                    )}
+                    <b>{isTeam ? t("memp.teamOf", { name: teamName[id] || id }) : names[id] || id}</b>
+                    <span className="memp-gn">{t("memp.n", { n: list.length })}</span>
+                  </div>
+                  <div className="memp-list">
+                    {list.map((r, i) => (
+                      <MemRow key={r.kind + (r.line ?? "") + (r.name ?? "") + (r.raw ?? r.text) + i} r={r} q={q} agentName={r.agent ? names[r.agent] || r.agent : ""} onPatch={(n) => patch(r, n)} />
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </>
+        )}
       </div>
     </>
+  );
+}
+
+/** Collapsible Semantic Vector Engine configuration, live test, and reindex panel. */
+function SemanticEnginePanel({ desktopTier, memoryTick }: { desktopTier: boolean; memoryTick: number }) {
+  const [info, setInfo] = useState<SemanticInfo | null>(null);
+  const [open, setOpen] = useState(false);
+  const [enabled, setEnabled] = useState(true);
+  const [autoIndex, setAutoIndex] = useState(true);
+  const [sourceChoice, setSourceChoice] = useState("");
+  const [customModel, setCustomModel] = useState("");
+  const [endpoint, setEndpoint] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [alpha, setAlpha] = useState(0.5);
+  const [busy, setBusy] = useState<"" | "save" | "test" | "reindex">("");
+  const [testRes, setTestRes] = useState<SemanticTestResult | null>(null);
+  const dirtyRef = useRef(false);
+
+  const syncForm = (si: SemanticInfo) => {
+    setEnabled(si.config.enabled);
+    setAutoIndex(si.config.autoIndex);
+    setAlpha(typeof si.config.alpha === "number" ? si.config.alpha : 0.5);
+    setEndpoint(si.config.endpoint ?? "");
+    const m = si.config.model ?? "";
+    const known = (si.availableModels ?? []).some((x) => x.ref === m);
+    if ((m === "" || m === "local" || known) && !si.config.endpoint) {
+      setSourceChoice(m);
+      setCustomModel(m === "local" ? "" : m);
+    } else {
+      setSourceChoice("__custom__");
+      setCustomModel(m);
+    }
+  };
+
+  useEffect(() => {
+    let live = true;
+    MemAPI.semantic()
+      .then((r) => {
+        if (!live) return;
+        setInfo(r);
+        if (!dirtyRef.current) syncForm(r);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [memoryTick]);
+
+  if (!info) return null;
+
+  const isCustom = sourceChoice === "__custom__";
+  const effectiveModel = isCustom ? customModel.trim() : sourceChoice;
+  const effectiveEndpoint = isCustom ? endpoint.trim() : "";
+  const neuralModels = (info.availableModels ?? []).filter((m) => m.ref !== "local");
+  const isNeural = info.status.mode === "neural";
+  const badgeLabel = isNeural
+    ? t("sem.badgeNeural", { model: info.status.model, dim: info.status.dim || "?" })
+    : t("sem.badgeLocal", { model: info.status.model, dim: info.status.dim || 256 });
+
+  const doTest = async () => {
+    if (busy) return;
+    setBusy("test");
+    setTestRes(null);
+    try {
+      const r = await MemAPI.testSemantic({
+        model: effectiveModel || undefined,
+        endpoint: effectiveEndpoint || undefined,
+        apiKey: apiKey.trim() || undefined,
+      });
+      setTestRes(r);
+    } catch (e: any) {
+      setTestRes({ ok: false, mode: "", model: effectiveModel, dim: 0, ms: 0, error: errMsg(e) });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const doSave = async () => {
+    if (busy) return;
+    setBusy("save");
+    try {
+      const next = await MemAPI.setSemantic({
+        enabled,
+        autoIndex,
+        model: effectiveModel,
+        alpha,
+        endpoint: effectiveEndpoint,
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      });
+      dirtyRef.current = false;
+      setApiKey("");
+      setInfo(next);
+      syncForm(next);
+      toast(t("sem.savedToast"));
+    } catch (e: any) {
+      toast(errMsg(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const doReindex = async () => {
+    if (busy) return;
+    setBusy("reindex");
+    try {
+      const r = await MemAPI.reindexSemantic();
+      setInfo((prev) => (prev ? { ...prev, status: { ...prev.status, reindexing: r.reindexing } } : prev));
+      toast(r.started ? t("sem.reindexStarted") : t("sem.reindexing"));
+    } catch (e: any) {
+      toast(errMsg(e));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  return (
+    <div className="sem-box">
+      <button
+        type="button"
+        className="sem-head"
+        aria-expanded={open}
+        disabled={!desktopTier}
+        onClick={() => desktopTier && setOpen(!open)}
+      >
+        <Cpu size={14} className="muted" />
+        <b>{t("sem.engineTitle")}</b>
+        <span className={"sem-badge " + (isNeural ? "neural" : "local")} title={badgeLabel}>
+          {badgeLabel}
+        </span>
+        <span className="small">{t("sem.indexedCount", { n: info.status.indexed })}</span>
+        {info.status.reindexing && (
+          <span className="small" style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span className="spin sm" />
+            {t("sem.reindexing")}
+          </span>
+        )}
+        <span className="sp" />
+        {desktopTier && (open ? <ChevronDown size={14} className="muted" /> : <ChevronRight size={14} className="muted" />)}
+      </button>
+
+      {open && desktopTier && (
+        <div className="sem-body">
+          <div className="tglist">
+            <div className="tgrow">
+              <span className="g">
+                <b>{t("sem.enableTitle")}</b>
+                <span>{t("sem.enableDesc")}</span>
+              </span>
+              <button
+                className="tg"
+                type="button"
+                role="switch"
+                aria-checked={enabled}
+                aria-label={t("sem.enableTitle")}
+                onClick={() => {
+                  dirtyRef.current = true;
+                  setEnabled(!enabled);
+                }}
+              />
+            </div>
+            <div className="tgrow">
+              <span className="g">
+                <b>{t("sem.autoIndexTitle")}</b>
+                <span>{t("sem.autoIndexDesc")}</span>
+              </span>
+              <button
+                className="tg"
+                type="button"
+                role="switch"
+                aria-checked={autoIndex}
+                aria-label={t("sem.autoIndexTitle")}
+                onClick={() => {
+                  dirtyRef.current = true;
+                  setAutoIndex(!autoIndex);
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="sem-grid">
+            <label htmlFor="sem-source">{t("sem.sourceLabel")}</label>
+            <select
+              id="sem-source"
+              className="fi sm"
+              value={sourceChoice}
+              onChange={(e) => {
+                dirtyRef.current = true;
+                setSourceChoice(e.target.value);
+                setTestRes(null);
+              }}
+            >
+              <option value="">{t("sem.sourceAuto")}</option>
+              <option value="local">{t("sem.sourceLocal")}</option>
+              {neuralModels.map((m) => (
+                <option key={m.ref} value={m.ref}>
+                  {m.name && m.name !== m.model ? `${m.name} (${m.ref})` : m.ref}
+                </option>
+              ))}
+              <option value="__custom__">{t("sem.sourceCustom")}</option>
+            </select>
+
+            {isCustom && (
+              <>
+                <label htmlFor="sem-model">{t("sem.customModelLabel")}</label>
+                <input
+                  id="sem-model"
+                  className="fi sm mono"
+                  value={customModel}
+                  placeholder="ollama/bge-m3 · openai/text-embedding-3-small"
+                  onChange={(e) => {
+                    dirtyRef.current = true;
+                    setCustomModel(e.target.value);
+                  }}
+                />
+                <label htmlFor="sem-ep">{t("sem.endpointLabel")}</label>
+                <input
+                  id="sem-ep"
+                  className="fi sm mono"
+                  value={endpoint}
+                  placeholder={t("sem.endpointPh")}
+                  onChange={(e) => {
+                    dirtyRef.current = true;
+                    setEndpoint(e.target.value);
+                  }}
+                />
+                <label htmlFor="sem-key">{t("sem.apiKeyLabel")}</label>
+                <input
+                  id="sem-key"
+                  className="fi sm mono"
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  placeholder={info.config.apiKeyRef ? t("sem.apiKeyStoredPh") : t("sem.apiKeyPh")}
+                  onChange={(e) => {
+                    dirtyRef.current = true;
+                    setApiKey(e.target.value);
+                  }}
+                />
+              </>
+            )}
+
+            <label htmlFor="sem-alpha">{t("sem.alphaLabel")}</label>
+            <div className="sem-range">
+              <input
+                id="sem-alpha"
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={alpha}
+                onChange={(e) => {
+                  dirtyRef.current = true;
+                  setAlpha(Number(e.target.value));
+                }}
+              />
+              <span className="small mono" style={{ minWidth: 112, textAlign: "right" }}>
+                {t("sem.alphaReadout", { sem: Math.round(alpha * 100), lex: Math.round((1 - alpha) * 100) })}
+              </span>
+            </div>
+          </div>
+
+          {testRes && (
+            <div className={"sem-test " + (testRes.ok ? "ok" : "err")}>
+              {testRes.ok ? (
+                <>
+                  <CheckCircle2 size={14} />
+                  <span>{t("sem.testOk", { model: testRes.model, dim: testRes.dim, ms: testRes.ms })}</span>
+                </>
+              ) : (
+                <span>{t("sem.testErr", { error: testRes.error || "failed" })}</span>
+              )}
+            </div>
+          )}
+
+          <div className="acts sm">
+            <button className="btn" type="button" disabled={!!busy} onClick={() => void doTest()}>
+              {busy === "test" ? <span className="spin sm" /> : <Zap size={12} />}
+              {t("sem.testBtn")}
+            </button>
+            <button className="btn pri" type="button" disabled={!!busy} onClick={() => void doSave()}>
+              {busy === "save" ? <span className="spin sm" /> : null}
+              {t("sem.saveBtn")}
+            </button>
+            <span className="sp" />
+            <button className="btn ghost" type="button" disabled={!!busy || info.status.reindexing} onClick={() => void doReindex()}>
+              {busy === "reindex" || info.status.reindexing ? <span className="spin sm" /> : <RefreshCw size={12} />}
+              {t("sem.reindexBtn")}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 

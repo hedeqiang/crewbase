@@ -323,7 +323,7 @@ function commonCaps(list: ModelInfo[]): string[] {
 /** A provider's models, grouped by what they produce (chat / image / video)
  *  when it serves more than one kind, each with its on/off switch. */
 function ModelTable({ provider, models, busy, onFlip, switches = true }: { provider: ProviderView; models: ModelInfo[]; busy: string | null; onFlip: (m: ModelInfo) => void; switches?: boolean }) {
-  const kinds = (["chat", "image", "video"] as const).filter((k) => models.some((m) => modelKind(m) === k));
+  const kinds = (["chat", "image", "video", "embedding"] as const).filter((k) => models.some((m) => modelKind(m) === k));
   return (
     <>
       {kinds.map((kind) => {

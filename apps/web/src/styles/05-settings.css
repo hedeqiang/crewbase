@@ -109,6 +109,7 @@
 .mkind.k-chat { background: var(--accent-soft); color: var(--accent-text); }
 .mkind.k-image { background: color-mix(in srgb, var(--cat-5) 16%, transparent); color: var(--cat-5); }
 .mkind.k-video { background: color-mix(in srgb, var(--cat-7) 16%, transparent); color: var(--cat-7); }
+.mkind.k-embedding { background: var(--ok-soft); color: var(--ok-text); }
 
 /* palette */
 .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .18); z-index: var(--z-scrim); }
