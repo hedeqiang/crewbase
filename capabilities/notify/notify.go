@@ -226,6 +226,14 @@ func (s *Service) Quiet() bool {
 	return s.quietLocked()
 }
 
+// QuietNow reports whether non-urgent notifications are currently suppressed
+// by do-not-disturb or configured quiet hours.
+func (s *Service) QuietNow() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.quietLocked()
+}
+
 func (s *Service) quietLocked() bool {
 	now := s.now()
 	return now.Before(s.dndUntil) || s.prefs.Quiet.Contains(now)

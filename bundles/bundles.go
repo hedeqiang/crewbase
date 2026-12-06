@@ -39,6 +39,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/gateway"
 	_ "github.com/hedeqiang/crewbase/features/git"
 	_ "github.com/hedeqiang/crewbase/features/goals"
+	_ "github.com/hedeqiang/crewbase/features/heartbeat"
 	_ "github.com/hedeqiang/crewbase/features/im"
 	_ "github.com/hedeqiang/crewbase/features/imconfig"
 	_ "github.com/hedeqiang/crewbase/features/library"
@@ -142,6 +143,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "media", Name: "@crewbase/media"},
 	{ID: "schedule", Name: "@crewbase/schedule", Config: map[string]any{"dir": "${root}"}},
 	{ID: "routines", Name: "@crewbase/routines", Config: map[string]any{"dir": "${root}"}},
+	{ID: "heartbeat", Name: "@crewbase/heartbeat", Config: map[string]any{"dir": "${root}"}},
 	{ID: "followups", Name: "@crewbase/followups"},
 	{ID: "alerts", Name: "@crewbase/alerts"},
 	{ID: "topics", Name: "@crewbase/topics"},
@@ -197,6 +199,7 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "channel-api", Name: "@crewbase/channel-api"},
 	{ID: "webhook", Name: "@crewbase/webhook"},
 	{ID: "routines-api", Name: "@crewbase/routines-api"},
+	{ID: "heartbeat-api", Name: "@crewbase/heartbeat-api"},
 	{ID: "agentdocs-api", Name: "@crewbase/agentdocs-api"},
 	// 插件与技能 › 更新: plugins, skills from GitHub, apps Crewbase runs.
 	{ID: "addon-updates", Name: "@crewbase/addon-updates"},
@@ -272,6 +275,7 @@ var Server = kernel.Bundle{Name: "server", Entries: []kernel.Entry{
 	{ID: "members", Name: "@crewbase/members", Config: map[string]any{"dir": "${root}"}},
 	{ID: "teams", Name: "@crewbase/teams", Config: map[string]any{"dir": "${root}"}},
 	{ID: "taskboard-api", Name: "@crewbase/taskboard-api"},
+	{ID: "heartbeat-api", Name: "@crewbase/heartbeat-api"},
 	{ID: "proxy-api", Name: "@crewbase/proxy-api"},
 	{ID: "relay", Name: "@crewbase/relay", Config: map[string]any{"dir": "${root}"}, Disabled: true},
 }}

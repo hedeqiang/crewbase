@@ -19,12 +19,18 @@ func TestDoNotDisturbKeepsUrgent(t *testing.T) {
 	r := &rec{}
 	s.channels = append(s.channels, r)
 	s.SetDoNotDisturb(time.Now().Add(time.Hour))
+	if !s.QuietNow() {
+		t.Fatal("QuietNow should be true during DND")
+	}
 	s.Send(context.Background(), Notification{Kind: KindTaskDone, Title: "done"})
 	s.Send(context.Background(), Notification{Kind: KindNeedsYou, Title: "approve", Urgent: true})
 	if len(r.got) != 1 || r.got[0] != "approve" {
 		t.Fatalf("%v", r.got)
 	}
 	s.SetDoNotDisturb(time.Time{})
+	if s.QuietNow() {
+		t.Fatal("QuietNow should be false after clearing DND")
+	}
 	s.Send(context.Background(), Notification{Kind: KindTaskDone, Title: "done2"})
 	if len(r.got) != 2 || s.DoNotDisturb() != (time.Time{}) {
 		t.Fatalf("%v", r.got)
@@ -86,7 +92,7 @@ func TestPrefsOverrideChannelConfigAndQuietKeepsUrgent(t *testing.T) {
 	p := s.Prefs()
 	p.Quiet = QuietHours{On: true, Start: "22:00", End: "08:00"}
 	s.SetPrefs(p)
-	if !s.Quiet() {
+	if !s.Quiet() || !s.QuietNow() {
 		t.Fatal("should be quiet")
 	}
 	s.Send(context.Background(), Notification{Kind: KindTaskDone, Title: "late"})
