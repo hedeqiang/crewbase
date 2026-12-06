@@ -4,10 +4,13 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  Brain,
   Check,
   CheckCircle2,
   Copy,
+  Eye,
   Globe,
+  Image as ImageIcon,
   KeyRound,
   Layers,
   ListChecks,
@@ -16,6 +19,7 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Wrench,
   XCircle,
   Zap,
 } from "lucide-react";
@@ -40,11 +44,23 @@ import { QuotaAccounts } from "./QuotaAccounts";
 const capName = (c: string) => (t(`set.cap.${c}` as Key) === `set.cap.${c}` ? c : t(`set.cap.${c}` as Key));
 const shortErr = (msg: string) => (msg.length > 72 ? msg.slice(0, 72) + "…" : msg);
 
-/** capabilities at least 80% of the models share */
-function commonCaps(list: ModelInfo[]): string[] {
-  const n: Record<string, number> = {};
-  for (const m of list) for (const c of m.capabilities ?? []) n[c] = (n[c] ?? 0) + 1;
-  return Object.keys(n).filter((c) => n[c] >= Math.ceil(list.length * 0.8));
+const CAP_ICON_ORDER = ["vision", "tools", "reasoning", "image-edit", "embedding"] as const;
+
+function CapIcon({ cap }: { cap: string }) {
+  switch (cap) {
+    case "vision":
+      return <Eye size={13} />;
+    case "tools":
+      return <Wrench size={13} />;
+    case "reasoning":
+      return <Brain size={13} />;
+    case "image-edit":
+      return <ImageIcon size={13} />;
+    case "embedding":
+      return <Layers size={13} />;
+    default:
+      return null;
+  }
 }
 
 export interface ProviderDetailProps {
@@ -646,7 +662,6 @@ function ModelDirectory({
     <>
       {kinds.map((kind) => {
         const list = models.filter((m) => modelKind(m) === kind);
-        const common = commonCaps(list);
         return (
           <div key={kind} className="mkgroup">
             {kinds.length > 1 && (
@@ -657,25 +672,17 @@ function ModelDirectory({
                 </span>
               </div>
             )}
-            {common.length > 0 && list.length > 3 && (
-              <div className="mcommon small">
-                {t("set.capsAll")}
-                {common.map((c) => (
-                  <span key={c} className={"cap c-" + c.split("-")[0]}>
-                    {capName(c)}
-                  </span>
-                ))}
-              </div>
-            )}
             <div className="mtable">
               {list.map((m) => {
                 const on = m.enabled !== false;
-                const levels = (m.efforts ?? []).length;
+                const caps = m.capabilities ?? [];
+                const iconCaps = CAP_ICON_ORDER.filter((c) => caps.includes(c));
                 const key = `${provider.id}:${m.id}`;
                 const ping = pings[key];
                 const pinging = pingingKey === key;
                 const canPing = kind === "chat" || kind === "embedding";
                 const showErr = !!ping && !ping.ok && !!ping.error && !!expandedErr[key];
+                const price = priceShort(m.pricing);
                 return (
                   <div className="pvd-mrow-wrap" key={m.id}>
                     <div className={"pvd-mrow" + (on ? "" : " off") + (switches ? " has-switch" : "")}>
@@ -684,45 +691,46 @@ function ModelDirectory({
                         <span className="mono">{m.id}</span>
                       </span>
 
-                      <span className="caps">
-                        {(m.capabilities ?? [])
-                          .filter((c) => list.length <= 3 || !common.includes(c))
-                          .map((c) => (
-                            <span key={c} className={"cap c-" + c.split("-")[0]}>
-                              {capName(c)}
-                            </span>
-                          ))}
-                        {list.length > 3 &&
-                          common
-                            .filter((c) => !(m.capabilities ?? []).includes(c))
-                            .map((c) => (
-                              <span key={"no" + c} className="cap c-none" title={t("set.capMissing", { cap: capName(c) })}>
-                                {t("set.capNo", { cap: capName(c) })}
-                              </span>
-                            ))}
-                        {levels > 1 && (
-                          <span className="cap c-reasoning" title={(m.efforts ?? []).join(" · ")}>
-                            {t("set.capLevels", { n: levels })}
-                          </span>
-                        )}
-                      </span>
-
-                      <span className="pvd-mmeta">
-                        {kind === "chat" ? (
-                          <>
+                      <span className="pvd-badges">
+                        {iconCaps.map((c) => {
+                          const tip =
+                            c === "reasoning" && (m.efforts ?? []).length > 1
+                              ? `${capName(c)} (${(m.efforts ?? []).join(" / ")})`
+                              : capName(c);
+                          return (
                             <span
-                              className="mctx"
-                              title={m.maxOutput ? t("mc.maxOut", { n: kfmt(m.maxOutput) }) : undefined}
+                              key={c}
+                              className={"pvd-ibadge c-" + c.split("-")[0]}
+                              title={tip}
+                              aria-label={tip}
                             >
-                              {m.contextWindow ? kfmt(m.contextWindow) : "—"}
+                              <CapIcon cap={c} />
                             </span>
-                            <span className="mprice" title={priceLong(m.pricing) || t("mc.noPrice")}>
-                              {priceShort(m.pricing) || "—"}
+                          );
+                        })}
+                        {kind === "chat" ? (
+                          m.contextWindow ? (
+                            <span
+                              className="pvd-ctx-pill"
+                              title={
+                                [
+                                  m.maxOutput ? t("mc.maxOut", { n: kfmt(m.maxOutput) }) : "",
+                                  priceLong(m.pricing) || "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ") || undefined
+                              }
+                            >
+                              {kfmt(m.contextWindow)}
                             </span>
-                          </>
+                          ) : null
                         ) : (
                           <span className={"mkind sm k-" + kind}>{t(`set.kind.${kind}` as Key)}</span>
                         )}
+                      </span>
+
+                      <span className="pvd-price" title={priceLong(m.pricing) || t("mc.noPrice")}>
+                        {kind === "chat" ? price || "—" : ""}
                       </span>
 
                       <span className="pvd-ping-col">
