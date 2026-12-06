@@ -1,3 +1,4 @@
+import "../styles/22c-memory-profile.css";
 import { useEffect, useState, type ReactNode } from "react";
 import { Brain, CalendarCheck, ChevronDown, GitMerge, MessagesSquare, Shapes, ShieldCheck, Wrench } from "lucide-react";
 import { MemAPI, type AgentProfile, type AgentView } from "../api";

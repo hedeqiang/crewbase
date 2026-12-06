@@ -56,10 +56,74 @@ const pdfjsAssets = (): Plugin => ({
   },
 });
 
+const lucideDir = resolve(new URL("./node_modules/lucide-react/dist/esm/", import.meta.url).pathname);
+
+// Builds an exact exportName -> iconFile map from lucide-react's ESM entry
+// files so `import { A, B as C } from "lucide-react"` rewrites directly to
+// `lucide-react/icons/<file>` without pulling the 2,000-icon barrel module.
+function loadLucideMap(): Map<string, string> {
+  const map = new Map<string, string>();
+  const addFrom = (file: string, prefixRe: RegExp) => {
+    if (!existsSync(file)) return;
+    const src = readFileSync(file, "utf8");
+    for (const m of src.matchAll(/export\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g)) {
+      const target = m[2].match(prefixRe)?.[1];
+      if (!target) continue;
+      for (const spec of m[1].split(",")) {
+        const parts = spec.trim().split(/\s+as\s+/);
+        const name = (parts[1] ?? parts[0]).trim();
+        if (name && name !== "default") map.set(name, target);
+      }
+    }
+  };
+  addFrom(join(lucideDir, "icons/index.mjs"), /^\.\/([^/]+)\.mjs$/);
+  addFrom(join(lucideDir, "lucide-react.mjs"), /^\.\/icons\/([^/]+)\.mjs$/);
+  return map;
+}
+
+const lucideDirectImports = (): Plugin => {
+  let iconMap: Map<string, string> | null = null;
+  const IMPORT_RE = /import\s*\{([^{}]+)\}\s*from\s*["']lucide-react["']\s*;?/g;
+  return {
+    name: "crewbase-lucide-direct",
+    enforce: "pre",
+    transform(code, id) {
+      if (!code.includes("lucide-react") || id.includes("node_modules")) return null;
+      iconMap ??= loadLucideMap();
+      if (iconMap.size === 0) return null;
+      let changed = false;
+      const out = code.replace(IMPORT_RE, (full, body: string) => {
+        const direct: string[] = [];
+        const rest: string[] = [];
+        for (const raw of body.split(",")) {
+          const item = raw.trim();
+          if (!item) continue;
+          if (/^type\s+/.test(item)) {
+            rest.push(item);
+            continue;
+          }
+          const m = /^(\w+)(?:\s+as\s+(\w+))?$/.exec(item);
+          const iconFile = m ? iconMap!.get(m[1]) : undefined;
+          if (m && iconFile) {
+            direct.push(`import ${m[2] ?? m[1]} from "lucide-react/icons/${iconFile}";`);
+          } else {
+            rest.push(item);
+          }
+        }
+        if (direct.length === 0) return full;
+        changed = true;
+        if (rest.length > 0) direct.push(`import { ${rest.join(", ")} } from "lucide-react";`);
+        return direct.join("\n");
+      });
+      return changed ? { code: out, map: null } : null;
+    },
+  };
+};
+
 const daemon = process.env.CREWD_ADDR ?? "http://127.0.0.1:7788";
 
 export default defineConfig({
-  plugins: [react(), keepAndSwHash(), pdfjsAssets()],
+  plugins: [lucideDirectImports(), react(), keepAndSwHash(), pdfjsAssets()],
   build: { outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 1200 },
   server: { proxy: { "/api": { target: daemon, changeOrigin: false } } },
 });

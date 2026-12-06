@@ -300,71 +300,357 @@ function parseBg(from: BgKind, text: string, tasks: Map<string, string>): Omit<E
   return { kind: from, ok: !/失败|failed/i.test(first), title: head, body };
 }
 
+type TurnItem = Extract<FeedItem, { k: "turn" }>;
+type ApprovalItem = Extract<FeedItem, { k: "approval" }>;
+type OpenTurn = {
+  from?: number;
+  input?: string;
+  steps: TurnStep[];
+  lastRef?: { turnId: string; msgId: string };
+  stepAt?: number;
+};
+
+interface IncrementalState {
+  first: SessionEvent;
+  last: SessionEvent;
+  len: number;
+  rawItems: FeedItem[];
+  lastOutItems: FeedItem[];
+  context: Projection["context"];
+  lastModel: Projection["lastModel"];
+  stuck: Projection["stuck"];
+  openTurns: Set<string>;
+  subruns: SubRun[];
+  lastHelpers: SubRun[];
+  compactedUpto: Record<string, number>;
+  lastTurn: Projection["lastTurn"];
+  reactions: Reactions;
+  pins: number[];
+  steps: Map<string, Step>;
+  stepMeta: Map<string, { turnId: string; partId: string }>;
+  calls: Map<string, ToolCall>;
+  delegated: Map<string, string>;
+  subOf: Map<string, SubRun>;
+  pendingDelegate: string[];
+  approvals: Map<string, ApprovalItem>;
+  mediaById: Map<string, MediaItem>;
+  mediaOwner: Map<string, string | null>;
+  videoJobs: Map<string, string>;
+  lastMediaId: string | null;
+  lastTime: number;
+  seenState: boolean;
+  rewinds: Rewind[];
+  turns: Map<string, OpenTurn>;
+  askedBy: Map<string, string>;
+  pendingFrom: Map<string, number>;
+  cur: Map<string, string>;
+  turnById: Map<string, TurnItem>;
+  greeting: Set<string>;
+  greetedIds: string[];
+  arenas: Map<string, ArenaItem>;
+  arenaSessions: Set<string>;
+}
+
 const projCache = new WeakMap<SessionEvent[], Map<string, Projection>>();
+const incCache = new WeakMap<SessionEvent, Map<string, IncrementalState>>();
 
-/** `cards` are event types plugins render (conversation.node keys). */
-export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Projection {
-  const cacheKey = cards && cards.size > 0 ? [...cards].sort().join("\0") : "";
-  let byKey = projCache.get(events);
-  const hit = byKey?.get(cacheKey);
-  if (hit) return hit;
-
-  const items: FeedItem[] = [];
-  const context: Projection["context"] = {};
-  const lastModel: Projection["lastModel"] = {};
-  const stuck: Projection["stuck"] = {};
-  const openTurns = new Set<string>();
-  const steps = new Map<string, Step>();
-  const calls = new Map<string, ToolCall>();
-  const delegated = new Map<string, string>(); // delegation id → its task
-  const subruns: SubRun[] = [];
-  const subOf = new Map<string, SubRun>(); // child session →
-  const pendingDelegate: Step[] = []; // delegate calls not yet matched to a run
-  const runForTask = (task?: string) => {
-    if (!task) return undefined;
-    const k = task.trim().slice(0, 60);
-    for (let i = subruns.length - 1; i >= 0; i--) if (subruns[i].task.trim().slice(0, 60) === k) return subruns[i];
-    return undefined;
-  };
-  const approvals = new Map<string, Extract<FeedItem, { k: "approval" }>>();
-  const videoJobs = new Map<string, Extract<FeedItem, { k: "media" }>>();
-  let lastMedia: Extract<FeedItem, { k: "media" }> | null = null;
-
-  let lastTime = 0;
-  let seenState = false;
-
-  // regenerate / edit: what a later history/rewind took back from the model
+function createState(events: SessionEvent[]): IncrementalState {
   const rewinds: Rewind[] = [];
   for (const e of events)
     if (e.type === "history/rewind" && e.data?.from > 0 && e.data.from < e.seq)
       rewinds.push({ from: e.data.from, at: e.seq, agent: e.agent ?? "", reason: e.data.reason ?? "" });
-  const compactedUpto: Record<string, number> = {};
-  const lastTurn: Projection["lastTurn"] = {};
-  const reactions: Reactions = {};
-  let pins: number[] = [];
-  // the open turn per agent: its first user message, model calls, last reply
-  type Open = { from?: number; input?: string; steps: TurnStep[]; last?: Extract<FeedItem, { k: "agent" }>; stepAt?: number };
-  const turns = new Map<string, Open>();
-  const askedBy = new Map<string, string>(); // agent → text of messages since its last turn ended
-  const pendingFrom = new Map<string, number>(); // agent → first user message since its last turn
+  const rawItems: FeedItem[] = [];
+  const subruns: SubRun[] = [];
+  return {
+    first: events[0],
+    last: events[events.length - 1],
+    len: 0,
+    rawItems,
+    lastOutItems: rawItems,
+    context: {},
+    lastModel: {},
+    stuck: {},
+    openTurns: new Set<string>(),
+    subruns,
+    lastHelpers: subruns,
+    compactedUpto: {},
+    lastTurn: {},
+    reactions: {},
+    pins: [],
+    steps: new Map(),
+    stepMeta: new Map(),
+    calls: new Map(),
+    delegated: new Map(),
+    subOf: new Map(),
+    pendingDelegate: [],
+    approvals: new Map(),
+    mediaById: new Map(),
+    mediaOwner: new Map(),
+    videoJobs: new Map(),
+    lastMediaId: null,
+    lastTime: 0,
+    seenState: false,
+    rewinds,
+    turns: new Map(),
+    askedBy: new Map(),
+    pendingFrom: new Map(),
+    cur: new Map(),
+    turnById: new Map(),
+    greeting: new Set(),
+    greetedIds: [],
+    arenas: new Map(),
+    arenaSessions: new Set(),
+  };
+}
 
-  // the open turn item per agent; content of that agent goes into it
-  const cur = new Map<string, Extract<FeedItem, { k: "turn" }>>();
+function advanceState(
+  st: IncrementalState,
+  events: SessionEvent[],
+  startIdx: number,
+  cards: ReadonlySet<string> | undefined,
+  fresh: boolean,
+): Projection {
+  // Objects allocated during this delta (or during a fresh full projection) can be
+  // mutated in place without cloning; anything from an earlier snapshot is COW-cloned first.
+  const owned = new Set<object>();
+  if (fresh) {
+    owned.add(st.rawItems);
+    owned.add(st.context);
+    owned.add(st.lastModel);
+    owned.add(st.stuck);
+    owned.add(st.openTurns);
+    owned.add(st.subruns);
+    owned.add(st.compactedUpto);
+    owned.add(st.lastTurn);
+    owned.add(st.reactions);
+    owned.add(st.pins);
+  }
+  let itemsMutated = fresh;
+  let subrunsDirty = fresh;
+
+  const cowItems = () => {
+    itemsMutated = true;
+    if (!owned.has(st.rawItems)) {
+      st.rawItems = st.rawItems.slice();
+      owned.add(st.rawItems);
+    }
+    return st.rawItems;
+  };
+  const cowContext = () => {
+    if (!owned.has(st.context)) {
+      st.context = { ...st.context };
+      owned.add(st.context);
+    }
+    return st.context;
+  };
+  const cowLastModel = () => {
+    if (!owned.has(st.lastModel)) {
+      st.lastModel = { ...st.lastModel };
+      owned.add(st.lastModel);
+    }
+    return st.lastModel;
+  };
+  const cowStuck = () => {
+    if (!owned.has(st.stuck)) {
+      st.stuck = { ...st.stuck };
+      owned.add(st.stuck);
+    }
+    return st.stuck;
+  };
+  const cowOpenTurns = () => {
+    if (!owned.has(st.openTurns)) {
+      st.openTurns = new Set(st.openTurns);
+      owned.add(st.openTurns);
+    }
+    return st.openTurns;
+  };
+  const cowSubruns = () => {
+    subrunsDirty = true;
+    if (!owned.has(st.subruns)) {
+      st.subruns = st.subruns.slice();
+      owned.add(st.subruns);
+    }
+    return st.subruns;
+  };
+  const cowCompactedUpto = () => {
+    if (!owned.has(st.compactedUpto)) {
+      st.compactedUpto = { ...st.compactedUpto };
+      owned.add(st.compactedUpto);
+    }
+    return st.compactedUpto;
+  };
+  const cowLastTurn = () => {
+    if (!owned.has(st.lastTurn)) {
+      st.lastTurn = { ...st.lastTurn };
+      owned.add(st.lastTurn);
+    }
+    return st.lastTurn;
+  };
+  const cowReactions = () => {
+    if (!owned.has(st.reactions)) {
+      st.reactions = { ...st.reactions };
+      owned.add(st.reactions);
+    }
+    return st.reactions;
+  };
+
+  const cowTurnById = (turnId: string): TurnItem | undefined => {
+    const old = st.turnById.get(turnId);
+    if (!old) return undefined;
+    if (owned.has(old)) return old;
+    const arr = cowItems();
+    const idx = arr.lastIndexOf(old);
+    const parts = old.parts.slice();
+    const next: TurnItem = { ...old, parts };
+    owned.add(next);
+    owned.add(parts);
+    if (idx >= 0) arr[idx] = next;
+    st.turnById.set(turnId, next);
+    return next;
+  };
+
+  const cowStep = (callId: string): Step | undefined => {
+    const old = st.steps.get(callId);
+    if (!old) return undefined;
+    if (owned.has(old)) return old;
+    const meta = st.stepMeta.get(callId);
+    if (!meta) return undefined;
+    const turn = cowTurnById(meta.turnId);
+    if (!turn) return undefined;
+    let pIdx = -1;
+    for (let i = turn.parts.length - 1; i >= 0; i--) {
+      const p = turn.parts[i];
+      if (p.k === "steps" && p.id === meta.partId) {
+        pIdx = i;
+        break;
+      }
+    }
+    if (pIdx < 0) return undefined;
+    let part = turn.parts[pIdx] as Extract<TurnPart, { k: "steps" }>;
+    if (!owned.has(part)) {
+      const stepsCopy = part.steps.slice();
+      part = { ...part, steps: stepsCopy };
+      owned.add(part);
+      owned.add(stepsCopy);
+      turn.parts[pIdx] = part;
+    }
+    const sIdx = part.steps.lastIndexOf(old);
+    const next: Step = { ...old };
+    owned.add(next);
+    if (sIdx >= 0) part.steps[sIdx] = next;
+    st.steps.set(callId, next);
+    return next;
+  };
+
+  const cowArena = (arenaId: string): ArenaItem | undefined => {
+    const old = st.arenas.get(arenaId);
+    if (!old) return undefined;
+    if (owned.has(old)) return old;
+    const arr = cowItems();
+    const idx = arr.lastIndexOf(old);
+    const runs = old.runs.slice();
+    const next: ArenaItem = { ...old, runs };
+    owned.add(next);
+    owned.add(runs);
+    if (idx >= 0) arr[idx] = next;
+    st.arenas.set(arenaId, next);
+    return next;
+  };
+
+  const cowArenaRun = (arenaId: string, index: number): ArenaRun | undefined => {
+    const a = cowArena(arenaId);
+    const old = a?.runs[index];
+    if (!a || !old) return undefined;
+    if (owned.has(old)) return old;
+    const next: ArenaRun = { ...old };
+    owned.add(next);
+    a.runs[index] = next;
+    return next;
+  };
+
+  const cowMedia = (mediaId: string): MediaItem | undefined => {
+    const old = st.mediaById.get(mediaId);
+    if (!old) return undefined;
+    if (owned.has(old)) return old;
+    const files = old.files.slice();
+    const calls = old.calls ? old.calls.slice() : undefined;
+    const next: MediaItem = calls ? { ...old, files, calls } : { ...old, files };
+    owned.add(next);
+    owned.add(files);
+    if (calls) owned.add(calls);
+    st.mediaById.set(mediaId, next);
+    const turnId = st.mediaOwner.get(mediaId);
+    if (turnId) {
+      const turn = cowTurnById(turnId);
+      if (turn) {
+        for (let i = turn.parts.length - 1; i >= 0; i--) {
+          const p = turn.parts[i];
+          if (p.k === "media" && p.m === old) {
+            const np: TurnPart = { ...p, m: next };
+            owned.add(np);
+            turn.parts[i] = np;
+            break;
+          }
+        }
+      }
+    } else {
+      const arr = cowItems();
+      const idx = arr.lastIndexOf(old);
+      if (idx >= 0) arr[idx] = next;
+    }
+    return next;
+  };
+
+  const runForTask = (task?: string) => {
+    if (!task) return undefined;
+    const k = task.trim().slice(0, 60);
+    for (let i = st.subruns.length - 1; i >= 0; i--) if (st.subruns[i].task.trim().slice(0, 60) === k) return st.subruns[i];
+    return undefined;
+  };
+
+  // something else came into the conversation: an agent's later output
+  // starts a new item below it rather than growing one above it
+  // an item left behind is closed: the agent's live output (its stream)
+  // shows in the newest one only
+  const breakTurns = (agent?: string) => {
+    if (agent === undefined) {
+      for (const tid of st.cur.values()) {
+        const curTurn = st.turnById.get(tid);
+        if (curTurn && curTurn.open) {
+          const nt = cowTurnById(tid);
+          if (nt) nt.open = false;
+        }
+      }
+      st.cur.clear();
+    } else {
+      const tid = st.cur.get(agent);
+      if (tid) {
+        const curTurn = st.turnById.get(tid);
+        if (curTurn && curTurn.open) {
+          const nt = cowTurnById(tid);
+          if (nt) nt.open = false;
+        }
+        st.cur.delete(agent);
+      }
+    }
+  };
+
   const push = (it: FeedItem, time: string) => {
+    const arr = cowItems();
     const ts = new Date(time).getTime();
     // the widest rewind covering it: an edit further back takes in an
     // earlier regenerate, and shows as one run
     let sup: Rewind | undefined;
-    for (const r of rewinds) if (Number(it.id) >= r.from && Number(it.id) < r.at && (!sup || r.from < sup.from || (r.from === sup.from && r.at > sup.at))) sup = r;
+    for (const r of st.rewinds) if (Number(it.id) >= r.from && Number(it.id) < r.at && (!sup || r.from < sup.from || (r.from === sup.from && r.at > sup.at))) sup = r;
     if (sup) it.superseded = sup;
-    if (!lastTime || ts - lastTime > GAP_MS) {
+    if (!st.lastTime || ts - st.lastTime > GAP_MS) {
       // a time with nothing after it (the item that set it went away, as
       // a superseded model choice does) gives way to this one
-      if (items[items.length - 1]?.k === "time") items.pop();
-      items.push({ k: "time", id: "t" + it.id, time, superseded: sup });
+      if (arr[arr.length - 1]?.k === "time") arr.pop();
+      arr.push({ k: "time", id: "t" + it.id, time, superseded: sup });
     }
-    lastTime = ts;
-    items.push(it);
+    st.lastTime = ts;
+    arr.push(it);
     // a line or card between: the agent's next output starts a new item
     // (a pending approval card is the exception: it leaves once answered)
     if (it.k !== "turn" && it.k !== "approval") {
@@ -373,57 +659,58 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
     }
   };
 
-  const greeting = new Set<string>(); // agents whose open turn is a greeting
-  const greeted: Extract<FeedItem, { k: "turn" }>[] = [];
-  const turnFor = (agent: string, id: string, time: string) => {
-    let t = cur.get(agent);
-    if (!t) {
-      t = { k: "turn", id, agent, time, parts: [], open: true };
-      if (greeting.has(agent)) {
-        t.greeting = t.starters = true;
-        greeted.push(t);
-      }
-      cur.set(agent, t);
-      push(t, time);
+  const turnFor = (agent: string, id: string, time: string): TurnItem => {
+    const existingId = st.cur.get(agent);
+    if (existingId) return cowTurnById(existingId)!;
+    const parts: TurnPart[] = [];
+    const t: TurnItem = { k: "turn", id, agent, time, parts, open: true };
+    owned.add(t);
+    owned.add(parts);
+    if (st.greeting.has(agent)) {
+      t.greeting = t.starters = true;
+      st.greetedIds.push(id);
     }
+    st.cur.set(agent, id);
+    st.turnById.set(id, t);
+    push(t, time);
     return t;
   };
-  // something else came into the conversation: an agent's later output
-  // starts a new item below it rather than growing one above it
-  // an item left behind is closed: the agent's live output (its stream)
-  // shows in the newest one only
-  function breakTurns(agent?: string) {
-    for (const [ag, t] of cur) if (agent === undefined || ag === agent) t.open = false;
-    if (agent === undefined) cur.clear();
-    else cur.delete(agent);
-  }
-  const arenas = new Map<string, ArenaItem>(); // arena id →
-  const arenaSessions = new Set<string>(); // its runs' sessions (not shown as helpers)
-  for (const e of events) {
+
+  for (let i = startIdx; i < events.length; i++) {
+    const e = events[i];
     const d = e.data ?? {};
     const id = String(e.seq);
     switch (e.type) {
       case "arena/started": {
-        const runs: ArenaRun[] = (d.models ?? []).map((m: string) => ({ model: parseRef(m) ?? { provider: "", model: m } }));
+        const runs: ArenaRun[] = (d.models ?? []).map((m: string) => {
+          const r: ArenaRun = { model: parseRef(m) ?? { provider: "", model: m } };
+          owned.add(r);
+          return r;
+        });
         const it: ArenaItem = { k: "arena", id, arena: d.id, task: d.task ?? "", category: d.category ?? "other", agent: d.agent ?? "", members: d.members, runs, time: e.time };
-        arenas.set(d.id, it);
+        owned.add(it);
+        owned.add(runs);
+        st.arenas.set(d.id, it);
         push(it, e.time);
         break;
       }
       case "arena/run": {
-        const r = arenas.get(d.id)?.runs[d.index];
+        const r = cowArenaRun(d.id, d.index);
         // (again: a run started over replaces the one before)
         if (r) Object.assign(r, { child: d.child, session: d.childSession, started: e.time, result: undefined });
-        if (d.childSession) arenaSessions.add(d.childSession);
+        if (d.childSession && !st.arenaSessions.has(d.childSession)) {
+          st.arenaSessions.add(d.childSession);
+          subrunsDirty = true;
+        }
         break;
       }
       case "arena/result": {
-        const r = arenas.get(d.id)?.runs[d.index];
+        const r = cowArenaRun(d.id, d.index);
         if (r) r.result = { status: d.status, error: d.error, answer: d.answer, ms: d.ms ?? 0, calls: d.calls ?? 0, input: d.input ?? 0, output: d.output ?? 0, cacheRead: d.cacheRead, costUsd: d.costUsd ?? 0, priced: !!d.priced, time: e.time };
         break;
       }
       case "arena/picked": {
-        const a = arenas.get(d.id);
+        const a = cowArena(d.id);
         if (a) a.picked = d.index;
         break;
       }
@@ -431,44 +718,103 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
         const key = String(d.target ?? "");
         const who = e.agent || d.from || "";
         if (!key || !d.emoji) break;
-        const list = (reactions[key] ??= []);
-        let r = list.find((x) => x.emoji === d.emoji);
+        const reactions = cowReactions();
+        let list = reactions[key];
+        if (!list) {
+          list = [];
+          owned.add(list);
+          reactions[key] = list;
+        } else if (!owned.has(list)) {
+          list = list.slice();
+          owned.add(list);
+          reactions[key] = list;
+        }
+        const rIdx = list.findIndex((x) => x.emoji === d.emoji);
         if (d.remove) {
-          if (r) r.who = r.who.filter((w) => w !== who);
-          reactions[key] = list.filter((x) => x.who.length > 0);
+          if (rIdx >= 0) {
+            let r = list[rIdx];
+            const nextWho = r.who.filter((w) => w !== who);
+            owned.add(nextWho);
+            if (!owned.has(r)) {
+              r = { emoji: r.emoji, who: nextWho };
+              owned.add(r);
+              list[rIdx] = r;
+            } else {
+              r.who = nextWho;
+            }
+          }
+          const filtered = list.filter((x) => x.who.length > 0);
+          owned.add(filtered);
+          reactions[key] = filtered;
         } else {
-          if (!r) list.push((r = { emoji: d.emoji, who: [] }));
-          if (!r.who.includes(who)) r.who.push(who);
+          if (rIdx < 0) {
+            const whoArr = [who];
+            const r = { emoji: d.emoji, who: whoArr };
+            owned.add(whoArr);
+            owned.add(r);
+            list.push(r);
+          } else {
+            let r = list[rIdx];
+            if (!r.who.includes(who)) {
+              if (!owned.has(r)) {
+                const whoArr = [...r.who, who];
+                r = { emoji: r.emoji, who: whoArr };
+                owned.add(whoArr);
+                owned.add(r);
+                list[rIdx] = r;
+              } else {
+                if (!owned.has(r.who)) {
+                  r.who = [...r.who];
+                  owned.add(r.who);
+                }
+                r.who.push(who);
+              }
+            }
+          }
         }
         break;
       }
       case "message/pin": {
         const n = Number(d.target);
         if (!n) break;
-        pins = pins.filter((x) => x !== n);
-        if (!d.remove) pins.unshift(n);
+        const nextPins = st.pins.filter((x) => x !== n);
+        if (!d.remove) nextPins.unshift(n);
+        st.pins = nextPins;
+        owned.add(nextPins);
         break;
       }
       case "message/user":
-        for (const k of Object.keys(lastTurn)) delete lastTurn[k];
-        for (const g of greeted) g.starters = false;
+        if (Object.keys(st.lastTurn).length > 0) {
+          st.lastTurn = {};
+          owned.add(st.lastTurn);
+        }
+        if (st.greetedIds.length > 0) {
+          for (const gid of st.greetedIds) {
+            const g = st.turnById.get(gid);
+            if (g && g.starters !== false) {
+              const ng = cowTurnById(gid);
+              if (ng) ng.starters = false;
+            }
+          }
+          st.greetedIds.length = 0;
+        }
         // a message joined into a running turn belongs to that turn
-        for (const to of [d.to ?? "", ...((d.also as string[] | undefined) ?? [])]) if (!pendingFrom.has(to) && !turns.has(to)) pendingFrom.set(to, e.seq);
+        for (const to of [d.to ?? "", ...((d.also as string[] | undefined) ?? [])]) if (!st.pendingFrom.has(to) && !st.turns.has(to)) st.pendingFrom.set(to, e.seq);
         if (INJECTED.test(d.text ?? "")) break;
         breakTurns();
         if (BG_FROM.has(d.from ?? "") && /^\[[^\]]+\]/.test(d.text ?? "")) {
-          const bg = parseBg(d.from as BgKind, d.text ?? "", delegated);
+          const bg = parseBg(d.from as BgKind, d.text ?? "", st.delegated);
           push({ k: "bg", id, time: e.time, ...bg, sub: bg.kind === "delegation" ? runForTask(bg.task)?.session : undefined }, e.time);
           break;
         }
         push({ k: "user", id, seq: e.seq, text: d.text ?? "", from: d.from, time: e.time, to: d.to, attachments: d.attachments, reply: d.reply?.seq ? d.reply : undefined, use: Array.isArray(d.use) && d.use.length ? d.use.map((u: any) => ({ kind: String(u.kind), name: String(u.name) })) : undefined }, e.time);
-        for (const to of [d.to ?? "", ...((d.also as string[] | undefined) ?? [])]) askedBy.set(to, (askedBy.get(to) ?? "") + "\n" + (d.text ?? ""));
+        for (const to of [d.to ?? "", ...((d.also as string[] | undefined) ?? [])]) st.askedBy.set(to, (st.askedBy.get(to) ?? "") + "\n" + (d.text ?? ""));
         break;
       case "message/assistant": {
         // an arena's picked answer: its card shows it
         if (d.arena) break;
         const parts: Part[] = d.message?.parts ?? [];
-        if (d.model?.provider) lastModel[e.agent ?? ""] = d.model;
+        if (d.model?.provider) cowLastModel()[e.agent ?? ""] = d.model;
         const text = textOf(parts, "text");
         const thinking = textOf(parts, "thinking");
         const citations: Citation[] = [];
@@ -482,7 +828,7 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
         }
         const searches = parts.filter((p) => p.type === "server_tool" && p.text).map((p) => p.text as string);
         const refusal = d.stop === "refusal";
-        const turn = turns.get(e.agent ?? "");
+        const turn = st.turns.get(e.agent ?? "");
         if (turn) {
           const ts = new Date(e.time).getTime();
           const u = d.usage ?? {};
@@ -496,54 +842,93 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
         if (text || thinking || citations.length || searches.length || refusal) {
           const it: AgentItem = { k: "agent", id, agent: e.agent ?? "", text, thinking, model: d.model, time: e.time, citations, searches, refusal, // the call's whole time: only thinking time when it wrote no reply text
             tookMs: text ? undefined : turn?.steps[turn.steps.length - 1]?.ms };
-          if (turn) turn.last = it;
+          owned.add(it);
           const narration = parts.some((p) => p.type === "tool_call");
-          turnFor(e.agent ?? "", id, e.time).parts.push({ k: "msg", it, narration });
+          const tu = turnFor(e.agent ?? "", id, e.time);
+          const msgPart: TurnPart = { k: "msg", it, narration };
+          owned.add(msgPart);
+          tu.parts.push(msgPart);
+          if (turn) turn.lastRef = { turnId: tu.id, msgId: id };
         }
         break;
       }
       case "subagent/spawned": {
         const r: SubRun = { session: d.childSession, child: d.child, task: d.task ?? "", provider: d.provider ?? "", started: e.time };
         if (r.session) {
-          subruns.push(r);
-          subOf.set(r.session, r);
+          owned.add(r);
+          cowSubruns().push(r);
+          st.subOf.set(r.session, r);
           // the delegate call that started it: the oldest one not matched yet
-          const st = pendingDelegate.shift();
-          if (st) st.sub = r.session;
+          const cid = st.pendingDelegate.shift();
+          if (cid) {
+            const step = cowStep(cid);
+            if (step) step.sub = r.session;
+          }
         }
         break;
       }
       case "subagent/finished": {
-        const r = subOf.get(d.childSession);
-        if (r) Object.assign(r, { finished: e.time, stop: d.stopReason, diagnostic: d.diagnostic });
+        let r = st.subOf.get(d.childSession);
+        if (r) {
+          if (!owned.has(r)) {
+            const arr = cowSubruns();
+            const idx = arr.lastIndexOf(r);
+            r = { ...r };
+            owned.add(r);
+            if (idx >= 0) arr[idx] = r;
+            st.subOf.set(d.childSession, r);
+          } else {
+            subrunsDirty = true;
+          }
+          Object.assign(r, { finished: e.time, stop: d.stopReason, diagnostic: d.diagnostic });
+        }
         break;
       }
       case "tool/call": {
         const call: ToolCall = d.call ?? { id: id, name: "?", args: null };
-        calls.set(call.id, call);
-        const st: Step = { call, time: e.time };
-        steps.set(call.id, st);
-        if (call.name === "delegate") pendingDelegate.push(st);
+        st.calls.set(call.id, call);
+        const step: Step = { call, time: e.time };
+        owned.add(step);
+        st.steps.set(call.id, step);
+        if (call.name === "delegate") st.pendingDelegate.push(call.id);
         const tt = turnFor(e.agent ?? "", id, e.time);
         const lastPart = tt.parts[tt.parts.length - 1];
-        if (lastPart?.k === "steps") lastPart.steps.push(st);
-        else tt.parts.push({ k: "steps", id, steps: [st] });
+        if (lastPart?.k === "steps") {
+          if (!owned.has(lastPart)) {
+            const stepsCopy = [...lastPart.steps, step];
+            const np: TurnPart = { ...lastPart, steps: stepsCopy };
+            owned.add(np);
+            owned.add(stepsCopy);
+            tt.parts[tt.parts.length - 1] = np;
+            st.stepMeta.set(call.id, { turnId: tt.id, partId: np.id });
+          } else {
+            lastPart.steps.push(step);
+            st.stepMeta.set(call.id, { turnId: tt.id, partId: lastPart.id });
+          }
+        } else {
+          const stepsArr = [step];
+          const np: TurnPart = { k: "steps", id, steps: stepsArr };
+          owned.add(np);
+          owned.add(stepsArr);
+          tt.parts.push(np);
+          st.stepMeta.set(call.id, { turnId: tt.id, partId: id });
+        }
         break;
       }
       case "tool/result": {
         const r: ToolResult = d;
-        const st = steps.get(r.callId);
-        if (st) {
-          st.result = r;
-          st.doneAt = e.time;
+        const step = cowStep(r.callId);
+        if (step) {
+          step.result = r;
+          step.doneAt = e.time;
         }
-        const name = r.name ?? calls.get(r.callId)?.name;
+        const name = r.name ?? st.calls.get(r.callId)?.name;
         // a background delegation: remember its task for the result card
         const dm = /Delegated as (\S+?)\b/.exec(r.content ?? "");
         if (dm && name === "delegate") {
-          const a = calls.get(r.callId)?.args;
+          const a = st.calls.get(r.callId)?.args;
           const task = typeof a === "string" ? (() => { try { return JSON.parse(a).task; } catch { return ""; } })() : a?.task;
-          if (task) delegated.set(dm[1], String(task));
+          if (task) st.delegated.set(dm[1], String(task));
         }
         if (name && cards?.has("tool:" + name)) {
           let result: any;
@@ -552,111 +937,163 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
           } catch {
             result = { text: r.content };
           }
-          push({ k: "plugin", id, type: "tool:" + name, data: { args: calls.get(r.callId)?.args ?? {}, result, isError: !!r.isError }, time: e.time }, e.time);
+          push({ k: "plugin", id, type: "tool:" + name, data: { args: st.calls.get(r.callId)?.args ?? {}, result, isError: !!r.isError }, time: e.time }, e.time);
         }
         break;
       }
       case "approval/asked": {
         const req: ApprovalRequest = { ...d, session: d.session ?? e.session, agent: d.agent ?? e.agent ?? "" };
-        const it: Extract<FeedItem, { k: "approval" }> = { k: "approval", id, req, call: calls.get(req.callId), time: e.time };
-        approvals.set(req.callId, it);
+        const it: ApprovalItem = { k: "approval", id, req, call: st.calls.get(req.callId), time: e.time };
+        owned.add(it);
+        st.approvals.set(req.callId, it);
         // a server's question waits on the call it belongs to
-        const st = steps.get(req.parent || req.callId);
-        if (st) {
-          st.awaiting = true;
-          st.asking = !!req.elicit;
+        const step = cowStep(req.parent || req.callId);
+        if (step) {
+          step.awaiting = true;
+          step.asking = !!req.elicit;
         }
         push(it, e.time);
         break;
       }
       case "approval/decided": {
-        const it = approvals.get(d.callId);
+        const oldIt = st.approvals.get(d.callId);
         const dec: Decision = { outcome: d.outcome, message: d.message, remember: d.remember, by: d.by };
-        if (it) it.decided = dec;
         // a question stays in the feed, saying how it was answered; the
         // call it belongs to carries on (no decision of its own)
-        if (it?.req.elicit) {
-          const ps = it.req.parent ? steps.get(it.req.parent) : undefined;
+        if (oldIt?.req.elicit) {
+          let it = oldIt;
+          if (!owned.has(it)) {
+            const arr = cowItems();
+            const idx = arr.lastIndexOf(it);
+            it = { ...it, decided: dec };
+            owned.add(it);
+            if (idx >= 0) arr[idx] = it;
+            st.approvals.set(d.callId, it);
+          } else {
+            it.decided = dec;
+          }
+          const ps = it.req.parent ? cowStep(it.req.parent) : undefined;
           if (ps) ps.awaiting = ps.asking = false;
           break;
         }
-        const st = steps.get(d.callId);
-        if (st) {
-          st.awaiting = false;
-          st.decision = dec;
+        const step = cowStep(d.callId);
+        if (step) {
+          step.awaiting = false;
+          step.decision = dec;
           // the answer shows on the tool step itself; the card leaves the feed
-          if (it) {
-            const at = items.indexOf(it);
-            if (at >= 0) items.splice(at, 1);
+          if (oldIt) {
+            const arr = cowItems();
+            const at = arr.lastIndexOf(oldIt);
+            if (at >= 0) arr.splice(at, 1);
+            if (!owned.has(oldIt)) {
+              const nextIt: ApprovalItem = { ...oldIt, decided: dec };
+              owned.add(nextIt);
+              st.approvals.set(d.callId, nextIt);
+            } else {
+              oldIt.decided = dec;
+            }
+          }
+        } else if (oldIt) {
+          let it = oldIt;
+          if (!owned.has(it)) {
+            const arr = cowItems();
+            const idx = arr.lastIndexOf(it);
+            it = { ...it, decided: dec };
+            owned.add(it);
+            if (idx >= 0) arr[idx] = it;
+            st.approvals.set(d.callId, it);
+          } else {
+            it.decided = dec;
           }
         }
         break;
       }
       case "model/chosen": {
         // choices in a row (nothing said in between): only the last counts
-        let k = items.length - 1;
-        while (k >= 0 && items[k].k === "time") k--;
-        const prev = items[k];
-        if (prev?.k === "sys" && prev.key === "chat.modelChosen" && prev.vars?.agent === (e.agent ?? "")) items.splice(k, 1);
+        let k = st.rawItems.length - 1;
+        while (k >= 0 && st.rawItems[k].k === "time") k--;
+        const prev = st.rawItems[k];
+        if (prev?.k === "sys" && prev.key === "chat.modelChosen" && prev.vars?.agent === (e.agent ?? "")) {
+          cowItems().splice(k, 1);
+        }
         push({ k: "sys", id, tone: "muted", text: "", key: "chat.modelChosen", vars: { agent: e.agent ?? "", to: d.to ? `${d.to.provider}/${d.to.model}` : "" } }, e.time);
-        if (d.to) lastModel[e.agent ?? ""] = d.to;
-        delete stuck[e.agent ?? ""];
+        if (d.to) cowLastModel()[e.agent ?? ""] = d.to;
+        if ((e.agent ?? "") in st.stuck) delete cowStuck()[e.agent ?? ""];
         break;
       }
       case "model/switched":
         push({ k: "switch", id, agent: e.agent ?? "", from: d.from, to: d.to, reason: d.reason ?? "", detail: d.detail }, e.time);
-        if (d.to) lastModel[e.agent ?? ""] = d.to;
+        if (d.to) cowLastModel()[e.agent ?? ""] = d.to;
         // the conversation keeps it until a new task (features/router stuck)
-        if (d.to) stuck[e.agent ?? ""] = d.to;
+        if (d.to) cowStuck()[e.agent ?? ""] = d.to;
         break;
       case "mode/changed":
         push({ k: "mode", id, agent: e.agent ?? "", to: d.to, until: d.until && !String(d.until).startsWith("0001") ? d.until : undefined }, e.time);
         break;
       case "compaction/summary":
-        if (e.agent) delete stuck[e.agent];
-        else for (const k of Object.keys(stuck)) delete stuck[k];
+        if (e.agent) {
+          if (e.agent in st.stuck) delete cowStuck()[e.agent];
+        } else if (Object.keys(st.stuck).length > 0) {
+          st.stuck = {};
+          owned.add(st.stuck);
+        }
         push({ k: "compact", id, summary: d.summary ?? "", before: d.tokensBefore ?? 0, after: d.tokensAfter ?? 0 }, e.time);
         // the footer's context figure follows the compaction until the next step
-        if (d.tokensAfter && context[e.agent ?? ""]) context[e.agent ?? ""] = { ...context[e.agent ?? ""], tokens: d.tokensAfter };
-        if (d.uptoSeq) compactedUpto[e.agent ?? ""] = d.uptoSeq;
+        if (d.tokensAfter && st.context[e.agent ?? ""]) cowContext()[e.agent ?? ""] = { ...st.context[e.agent ?? ""], tokens: d.tokensAfter };
+        if (d.uptoSeq) cowCompactedUpto()[e.agent ?? ""] = d.uptoSeq;
         break;
       case "turn/start": {
         const ag = e.agent ?? "";
         breakTurns(ag);
-        openTurns.add(ag);
-        delete lastTurn[ag];
-        if (d.tag === "greeting") greeting.add(ag);
-        else greeting.delete(ag);
-        turns.set(ag, { from: pendingFrom.get(ag) ?? pendingFrom.get(""), input: d.input, steps: [] });
-        pendingFrom.delete(ag);
-        pendingFrom.delete("");
+        if (!st.openTurns.has(ag)) cowOpenTurns().add(ag);
+        if (ag in st.lastTurn) delete cowLastTurn()[ag];
+        if (d.tag === "greeting") st.greeting.add(ag);
+        else st.greeting.delete(ag);
+        st.turns.set(ag, { from: st.pendingFrom.get(ag) ?? st.pendingFrom.get(""), input: d.input, steps: [] });
+        st.pendingFrom.delete(ag);
+        st.pendingFrom.delete("");
         break;
       }
       case "turn/end": {
         const ag = e.agent ?? "";
-        openTurns.delete(ag);
-        greeting.delete(ag);
-        const answered = askedBy.get(ag);
-        const ti = cur.get(ag);
-        if (ti) ti.open = false;
+        if (st.openTurns.has(ag)) cowOpenTurns().delete(ag);
+        st.greeting.delete(ag);
+        const answered = st.askedBy.get(ag);
         breakTurns(ag);
-        const turn = turns.get(ag);
-        turns.delete(ag);
-        if (turn?.last) {
-          turn.last.asked = (answered ?? "") + (askedBy.get("") ?? "");
-          askedBy.delete(ag);
-          askedBy.delete("");
-          turn.last.stats = { steps: turn.steps, status: d.status ?? "" };
-          turn.last.turnFrom = turn.from;
-          turn.last.turnInput = turn.input;
-          turn.last.turnEnded = e.time;
-          if (turn.from !== undefined) lastTurn[ag] = { item: turn.last.id, from: turn.from };
+        const turn = st.turns.get(ag);
+        st.turns.delete(ag);
+        if (turn?.lastRef) {
+          const tu = cowTurnById(turn.lastRef.turnId);
+          if (tu) {
+            for (let pi = tu.parts.length - 1; pi >= 0; pi--) {
+              const p = tu.parts[pi];
+              if (p.k === "msg" && p.it.id === turn.lastRef.msgId) {
+                let it = p.it;
+                if (!owned.has(it)) {
+                  it = { ...it };
+                  owned.add(it);
+                  const np: TurnPart = { ...p, it };
+                  owned.add(np);
+                  tu.parts[pi] = np;
+                }
+                it.asked = (answered ?? "") + (st.askedBy.get("") ?? "");
+                st.askedBy.delete(ag);
+                st.askedBy.delete("");
+                it.stats = { steps: turn.steps, status: d.status ?? "" };
+                it.turnFrom = turn.from;
+                it.turnInput = turn.input;
+                it.turnEnded = e.time;
+                if (turn.from !== undefined) cowLastTurn()[ag] = { item: it.id, from: turn.from };
+                break;
+              }
+            }
+          }
         }
         if (d.status === "failed") {
           push({ k: "sys", id, tone: "error", text: d.error ?? "", key: "chat.turnFailed", vars: { error: d.error ?? "" } }, e.time);
           // a failed turn can be retried from its first message (when it has
           // no reply to regenerate, the error row offers it)
-          if (turn?.from !== undefined && !turn.last) lastTurn[ag] = { item: id, from: turn.from };
+          if (turn?.from !== undefined && !turn.lastRef) cowLastTurn()[ag] = { item: id, from: turn.from };
         }
         else if (d.status === "cancelled") push({ k: "sys", id, tone: "muted", text: "", key: "chat.turnCancelled" }, e.time);
         break;
@@ -665,10 +1102,10 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
         push({ k: "sys", id, tone: "error", text: d.error ?? d.text ?? JSON.stringify(d) }, e.time);
         break;
       case "step/start":
-        context[e.agent ?? ""] = { tokens: d.contextTokens ?? 0, window: d.contextWindow ?? 0, model: d.model };
-        if (d.model?.provider) lastModel[e.agent ?? ""] = d.model;
+        cowContext()[e.agent ?? ""] = { tokens: d.contextTokens ?? 0, window: d.contextWindow ?? 0, model: d.model };
+        if (d.model?.provider) cowLastModel()[e.agent ?? ""] = d.model;
         {
-          const turn = turns.get(e.agent ?? "");
+          const turn = st.turns.get(e.agent ?? "");
           if (turn) turn.stepAt = new Date(e.time).getTime();
         }
         break;
@@ -682,81 +1119,127 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
         }
         break;
       case "channel/state":
-        if (seenState) {
-          const prev = items[items.length - 1];
+        if (st.seenState) {
+          const prev = st.rawItems[st.rawItems.length - 1];
           // Archive stops first: show one line, not "stopped" + "archived".
-          if (d.state === "archived" && prev?.k === "chstate" && prev.state === "paused") items.pop();
+          if (d.state === "archived" && prev?.k === "chstate" && prev.state === "paused") cowItems().pop();
           push({ k: "chstate", id, state: d.state, by: d.by }, e.time);
         }
-        seenState = true;
+        st.seenState = true;
         break;
       case "page/shown": {
         if (!d.path) break;
         const tu = turnFor(e.agent ?? "", id, e.time);
         // a new version of the same page replaces the one shown before
-        tu.parts = tu.parts.filter((x) => !(x.k === "page" && x.p.path === d.path));
-        tu.parts.push({ k: "page", id, p: { ...d, agent: d.agent || e.agent, time: d.time || e.time } });
+        const nextParts = tu.parts.filter((x) => !(x.k === "page" && x.p.path === d.path));
+        nextParts.push({ k: "page", id, p: { ...d, agent: d.agent || e.agent, time: d.time || e.time } });
+        owned.add(nextParts);
+        tu.parts = nextParts;
         break;
       }
       case "open-artifact/artifact": {
         if (!d.url) break;
         const tu = turnFor(e.agent ?? "", id, e.time);
         // one card per artifact in a turn, where it was last changed
-        tu.parts = tu.parts.filter((x) => !(x.k === "artifact" && x.a.url === d.url));
-        tu.parts.push({ k: "artifact", id, a: { ...d, agent: d.agent || e.agent } });
+        const nextParts = tu.parts.filter((x) => !(x.k === "artifact" && x.a.url === d.url));
+        nextParts.push({ k: "artifact", id, a: { ...d, agent: d.agent || e.agent } });
+        owned.add(nextParts);
+        tu.parts = nextParts;
         break;
       }
       case "preview/opened":
         if (d.url) turnFor(e.agent ?? "", id, e.time).parts.push({ k: "preview", id, p: { ...d, agent: d.agent || e.agent, time: d.time || e.time } });
         break;
       case "tool/progress": {
-        const st = d.callId ? steps.get(d.callId) : undefined;
-        if (st) st.progress = d.text || undefined;
+        const step = d.callId ? cowStep(d.callId) : undefined;
+        if (step) step.progress = d.text || undefined;
         break;
       }
       case "computer/action": {
-        const st = d.call ? steps.get(d.call) : undefined;
-        if (st) (st.computer ??= []).push(d as ComputerAction);
+        const step = d.call ? cowStep(d.call) : undefined;
+        if (step) {
+          if (!step.computer) {
+            step.computer = [d as ComputerAction];
+            owned.add(step.computer);
+          } else if (owned.has(step.computer)) {
+            step.computer.push(d as ComputerAction);
+          } else {
+            step.computer = [...step.computer, d as ComputerAction];
+            owned.add(step.computer);
+          }
+        }
         break;
       }
       case "media/generated": {
         const f: MediaFile = { path: d.path ?? "", mime: d.mime ?? "", size: d.size ?? 0, prompt: d.prompt ?? "" };
-        const job = d.job ? videoJobs.get(d.job) : undefined;
-        if (job) {
-          job.files = [f];
-          job.status = "done";
+        const jobId = d.job ? st.videoJobs.get(d.job) : undefined;
+        if (jobId) {
+          const job = cowMedia(jobId);
+          if (job) {
+            job.files = [f];
+            owned.add(job.files);
+            job.status = "done";
+          }
           break;
         }
         // the images of one call, and of the calls of one reply (four
         // variations made side by side), show together
-        const tu0 = cur.get(e.agent ?? "");
+        const ag = e.agent ?? "";
+        const tu0Id = st.cur.get(ag);
+        const tu0 = tu0Id ? st.turnById.get(tu0Id) : undefined;
         const prev = tu0?.parts[tu0.parts.length - 1];
+        const lastMedia = st.lastMediaId ? st.mediaById.get(st.lastMediaId) : null;
         const joins =
           lastMedia && lastMedia.kind === "image" && d.kind === "image" &&
           ((d.call && lastMedia.call === d.call) || (tu0 && tu0.parts.some((p) => p.k === "media" && p.m === lastMedia) && (prev?.k === "steps" || (prev?.k === "media" && prev.m === lastMedia))));
-        if (joins && lastMedia) {
-          lastMedia.files.push(f);
-          if (d.call && !lastMedia.calls?.includes(d.call)) (lastMedia.calls ??= []).push(d.call);
+        if (joins && st.lastMediaId) {
+          const lm = cowMedia(st.lastMediaId);
+          if (lm) {
+            lm.files.push(f);
+            if (d.call && !lm.calls?.includes(d.call)) {
+              if (!lm.calls) {
+                lm.calls = [d.call];
+                owned.add(lm.calls);
+              } else {
+                lm.calls.push(d.call);
+              }
+            }
+          }
           // keep the pictures where the first ones are: the steps after them stay below
           break;
         }
-        lastMedia = { k: "media", id, agent: e.agent ?? "", kind: d.kind === "video" ? "video" : "image", files: [f], prompt: d.prompt ?? "", model: d.model ?? "", call: d.call, calls: d.call ? [d.call] : [], job: d.job, status: "done", time: e.time };
+        const files = [f];
+        const callsArr = d.call ? [d.call] : [];
+        const m: MediaItem = { k: "media", id, agent: ag, kind: d.kind === "video" ? "video" : "image", files, prompt: d.prompt ?? "", model: d.model ?? "", call: d.call, calls: callsArr, job: d.job, status: "done", time: e.time };
+        owned.add(m);
+        owned.add(files);
+        owned.add(callsArr);
+        st.mediaById.set(id, m);
+        st.lastMediaId = id;
         // in the turn that made them, where the call ran (its step line is
         // not shown: the pictures are what it did)
-        const tu = cur.get(e.agent ?? "");
-        if (tu) tu.parts.push({ k: "media", id, m: lastMedia });
-        else push(lastMedia, e.time);
+        if (tu0Id) {
+          const tu = cowTurnById(tu0Id)!;
+          st.mediaOwner.set(id, tu.id);
+          const mp: TurnPart = { k: "media", id, m };
+          owned.add(mp);
+          tu.parts.push(mp);
+        } else {
+          st.mediaOwner.set(id, null);
+          push(m, e.time);
+        }
         break;
       }
       case "media/video-job": {
-        const it = videoJobs.get(d.job);
-        if (d.status === "started" && !it) {
-          const m: Extract<FeedItem, { k: "media" }> = {
+        const jobId = st.videoJobs.get(d.job);
+        if (d.status === "started" && !jobId) {
+          const files: MediaFile[] = [];
+          const m: MediaItem = {
             k: "media",
             id,
             agent: e.agent ?? "",
             kind: "video",
-            files: [],
+            files,
             prompt: d.prompt ?? "",
             model: d.model ?? "",
             job: d.job,
@@ -764,13 +1247,24 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
             spec: { seconds: d.seconds, aspect: d.aspect, resolution: d.resolution },
             time: e.time,
           };
-          videoJobs.set(d.job, m);
+          owned.add(m);
+          owned.add(files);
+          st.mediaById.set(id, m);
+          st.mediaOwner.set(id, null);
+          st.videoJobs.set(d.job, id);
           push(m, e.time);
-        } else if (it && d.status === "failed") {
-          it.status = "failed";
-          it.error = d.error ?? "";
-        } else if (it && d.status === "done" && it.files.length) {
-          it.status = "done";
+        } else if (jobId && d.status === "failed") {
+          const it = cowMedia(jobId);
+          if (it) {
+            it.status = "failed";
+            it.error = d.error ?? "";
+          }
+        } else if (jobId && d.status === "done") {
+          const curM = st.mediaById.get(jobId);
+          if (curM && curM.files.length) {
+            const it = cowMedia(jobId);
+            if (it) it.status = "done";
+          }
         }
         break;
       }
@@ -789,11 +1283,85 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
         break;
     }
   }
-  // a time divider closing the conversation stands for nothing
-  while (items.length && items[items.length - 1].k === "time") items.pop();
+
+  // a time divider closing the conversation stands for nothing (trim on output, keep rawItems intact)
+  if (itemsMutated) {
+    let end = st.rawItems.length;
+    while (end > 0 && st.rawItems[end - 1].k === "time") end--;
+    st.lastOutItems = end === st.rawItems.length ? st.rawItems : st.rawItems.slice(0, end);
+  }
   // an arena's runs are its card's columns, not helpers being waited for
-  const helpers = arenaSessions.size ? subruns.filter((r) => !arenaSessions.has(r.session)) : subruns;
-  const result: Projection = { items, context, lastModel, stuck, openTurns, subruns: helpers, compactedUpto, lastTurn, reactions, pins };
+  if (subrunsDirty) {
+    st.lastHelpers = st.arenaSessions.size ? st.subruns.filter((r) => !st.arenaSessions.has(r.session)) : st.subruns;
+  }
+  st.len = events.length;
+  st.last = events[events.length - 1];
+  return {
+    items: st.lastOutItems,
+    context: st.context,
+    lastModel: st.lastModel,
+    stuck: st.stuck,
+    openTurns: st.openTurns,
+    subruns: st.lastHelpers,
+    compactedUpto: st.compactedUpto,
+    lastTurn: st.lastTurn,
+    reactions: st.reactions,
+    pins: st.pins,
+  };
+}
+
+/** `cards` are event types plugins render (conversation.node keys). */
+export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Projection {
+  const cacheKey = cards && cards.size > 0 ? [...cards].sort().join("\0") : "";
+  let byKey = projCache.get(events);
+  const hit = byKey?.get(cacheKey);
+  if (hit) return hit;
+
+  let state: IncrementalState | undefined;
+  let startIdx = 0;
+  let fresh = true;
+
+  if (events.length > 1) {
+    // Check recent tail positions (index len-2 first for single-event SSE append,
+    // up to 64 events back for batched appends).
+    const minIdx = Math.max(0, events.length - 65);
+    for (let idx = events.length - 2; idx >= minIdx; idx--) {
+      const prevMap = incCache.get(events[idx]);
+      const cand = prevMap?.get(cacheKey);
+      if (cand && cand.len === idx + 1 && cand.first === events[0] && cand.last === events[idx]) {
+        let hasRewind = false;
+        for (let j = cand.len; j < events.length; j++) {
+          if (events[j].type === "history/rewind") {
+            hasRewind = true;
+            break;
+          }
+        }
+        if (!hasRewind) {
+          // Move ownership of IncrementalState forward to the new tail event
+          // so any future branch from events[idx] never mutates shared state.
+          prevMap!.delete(cacheKey);
+          state = cand;
+          startIdx = cand.len;
+          fresh = false;
+        }
+        break;
+      }
+    }
+  }
+
+  if (!state) state = createState(events);
+  const result = advanceState(state, events, startIdx, cards, fresh);
+
+  if (events.length > 0) {
+    const tail = events[events.length - 1];
+    let tailMap = incCache.get(tail);
+    if (!tailMap) {
+      tailMap = new Map();
+      incCache.set(tail, tailMap);
+    }
+    tailMap.set(cacheKey, state);
+  }
+
   if (!byKey) {
     byKey = new Map();
     projCache.set(events, byKey);

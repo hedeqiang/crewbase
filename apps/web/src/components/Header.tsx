@@ -4,9 +4,9 @@ import { getLang, t } from "../i18n";
 import { ago } from "../format";
 import { chatTitle, isChat, openSession, sessionAgent, setState, useStore } from "../store";
 import { Avatar, LookAvatar } from "./Avatar";
-import { usePreferredModel } from "./NewAgent";
+import { usePreferredModel } from "./agentDraft";
 import { ApprovalActions } from "./Approval";
-import { takeoverReason } from "./Browser";
+import { takeoverReason } from "../lib/takeover";
 import { Popover, useMenu } from "./Popover";
 import { desktop, type ModelRef } from "../api";
 

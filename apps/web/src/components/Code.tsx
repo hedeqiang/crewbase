@@ -20,6 +20,9 @@ import { API, type AgentView, type GitCommit, type GitPRSummary, type GitRepoVie
 import { t } from "../i18n";
 import { copyText } from "../clipboard";
 import { openSettings, toast, useStore } from "../store";
+import "../styles/10-preview-files.css";
+import "../styles/15-code.css";
+import "../styles/20-code-pr.css";
 import { Skeleton } from "./Skeleton";
 import { Changes, useDiffs } from "./code/Changes";
 import { LogFold, OtherPRsFold, TeamFold } from "./code/Elsewhere";

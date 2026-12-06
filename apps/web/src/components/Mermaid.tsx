@@ -1,3 +1,4 @@
+import "../styles/11b-mermaid.css";
 // ```mermaid blocks drawn as diagrams. Mermaid is large, so it is loaded
 // the first time a diagram is on screen; its output is SVG made with
 // securityLevel "strict" (no scripts, no click handlers, HTML labels

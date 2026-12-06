@@ -1,7 +1,6 @@
 import { UndoTurnBtn } from "../TurnFiles";
 import { FeedCtx, PinBtn, QuoteLine, ReactBtn, Reactions, ReplyBtn } from "../MsgExtras";
-import { PageCard } from "../PageCard";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../clipboard";
 import { Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw } from "lucide-react";
 import { MAC } from "../../shortcuts";
@@ -10,12 +9,10 @@ import { type AgentView } from "../../api";
 import { UsedCmds } from "../SlashMenu";
 import { t } from "../../i18n";
 import { type AgentItem, type FeedItem, type TurnPart, type TurnStats } from "../../projection";
-import { toast, useStore } from "../../store";
+import { getState, toast, useStore, useStream } from "../../store";
 import { speak, speaking, speakSupported } from "../../voice";
 import { MsgAttachments } from "../Attachments";
-import { MediaCard } from "../Media";
 import { LocalPreviewCards, PreviewLine } from "../Preview";
-import { ArtifactCard } from "../ArtifactCard";
 import { detailLabel, hhmm, modelLabel, shortModelEffort, replyUsage, tokfmt, costfmt, numLocale } from "../../format";
 import { Avatar } from "../Avatar";
 import { Markdown } from "../Markdown";
@@ -31,6 +28,10 @@ import { splitStarters, Starters } from "./other";
 import { AutoDraftBtn, AutoDraftSlot } from "./autoDraft";
 import { SkillDraftBtn, SkillDraftSlot } from "./skillDraft";
 
+const MediaCard = lazy(() => import("../Media").then((m) => ({ default: m.MediaCard })));
+const ArtifactCard = lazy(() => import("../ArtifactCard").then((m) => ({ default: m.ArtifactCard })));
+const PageCard = lazy(() => import("../PageCard").then((m) => ({ default: m.PageCard })));
+
 function CopyBtn({ text }: { text: string }) {
   const { copied, copy } = useCopy();
   const label = copied ? t("msg.copied") : t("msg.copy");
@@ -43,7 +44,8 @@ function CopyBtn({ text }: { text: string }) {
 
 /** Model · speed on the left; tokens and cost of the whole turn on the right. */
 function ReplyStats({ stats }: { stats: TurnStats }) {
-  const models = useStore((s) => s.models);
+  const feedCtx = useContext(FeedCtx);
+  const models = feedCtx ? feedCtx.models : getState().models;
   const u = replyUsage(models, stats);
   const total = u.input + u.output;
   const name = u.model ? shortModelEffort(models, u.model) : null;
@@ -93,6 +95,11 @@ function ReplyStats({ stats }: { stats: TurnStats }) {
 /** A user message: copy, and edit and resend in a one-to-one conversation. */
 /** Text with "@Name" / "@id" of known agents shown as mention chips. */
 function WithMentions({ text }: { text: string }) {
+  if (!text.includes("@")) return <>{text}</>;
+  return <WithMentionsInner text={text} />;
+}
+
+function WithMentionsInner({ text }: { text: string }) {
   const agents = useStore((s) => s.agents);
   const parts = useMemo(() => {
     if (!text.includes("@")) return null;
@@ -243,12 +250,13 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
 }
 
 export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { it: AgentItem; agent?: AgentView; showModel: boolean; bare?: boolean; opened?: string[]; extra?: ReactNode; fold?: boolean }) {
+  const feedCtx = useContext(FeedCtx);
   // saving a skill is the desktop's (a paired phone cannot)
-  const manage = useStore((s) => s.tier === "desktop");
-  const models = useStore((s) => s.models);
+  const manage = (feedCtx ? feedCtx.tier : getState().tier) === "desktop";
+  const models = feedCtx ? feedCtx.models : getState().models;
   const [reading, setReading] = useState(false);
   const acts = useContext(MsgCtx);
-  const feedSession = useContext(FeedCtx)?.session;
+  const feedSession = feedCtx?.session;
   const [regen, setRegen] = useState(false);
   const sm = it.model ? shortModelEffort(models, it.model) : null;
   // regenerate: the last finished turn of a one-to-one conversation
@@ -387,10 +395,11 @@ function Wrap({ bare, final, agent, seq, children }: { bare?: boolean; final?: b
  *  runs, what it thinks rolls at the end of the timeline and the text being
  *  written grows below it. */
 export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; agent?: AgentView; showModel?: boolean }) {
-  const models = useStore((s) => s.models);
+  const feedCtx = useContext(FeedCtx);
+  const models = feedCtx ? feedCtx.models : getState().models;
   const sid = useContext(SessionCtx);
-  const live = useStore((s) => (it.open ? s.streams[sid + "|" + it.agent] : undefined));
-  const waiting = useStore((s) => s.approvals.some((a) => a.agent === it.agent && a.session === sid));
+  const live = useStream(it.open ? sid + "|" + it.agent : "");
+  const waiting = feedCtx ? feedCtx.pendingApprovalAgents.has(it.agent) : false;
   // between steps, with nothing being written yet: say it is working
   const lastPart = it.parts[it.parts.length - 1];
   const stepRunning = lastPart?.k === "steps" && lastPart.steps.some((x) => !x.result);
@@ -438,13 +447,19 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
               </div>
             </FoldedWords>
           ) : p.k === "steps" ? null : p.k === "media" ? (
-            <MediaCard key={p.id} it={p.m} inTurn />
+            <Suspense key={p.id} fallback={null}>
+              <MediaCard it={p.m} inTurn />
+            </Suspense>
           ) : p.k === "preview" ? (
             <PreviewLine key={p.id} p={p.p} session={sid} />
           ) : p.k === "artifact" ? (
-            <ArtifactCard key={p.id} a={p.a} session={sid} />
+            <Suspense key={p.id} fallback={null}>
+              <ArtifactCard a={p.a} session={sid} />
+            </Suspense>
           ) : p.k === "page" ? (
-            <PageCard key={p.id} p={p.p} session={sid} />
+            <Suspense key={p.id} fallback={null}>
+              <PageCard p={p.p} session={sid} />
+            </Suspense>
           ) : p.narration ? (
             p.it.text || p.it.searches.length ? (
               <div className={"narr" + (it.open ? " fresh" : "")} key={p.it.id}>

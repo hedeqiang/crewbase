@@ -10,21 +10,24 @@ import { runShortcut } from "./actions";
 import { ConvHeader, useNeedsYou } from "./components/Header";
 import { SessionList } from "./components/SessionList";
 import { Conversation } from "./components/Conversation";
-import { Panel } from "./components/Panel";
-import { NewAgent, emptyDraft, type Draft } from "./components/NewAgent";
-import { Palette } from "./components/Palette";
-import { TokenScreen } from "./components/TokenScreen";
-import { PairScreen, pairParams } from "./components/PairScreen";
+import { emptyDraft, type Draft } from "./components/agentDraft";
+import { pairParams } from "./lib/pairParams";
 import { savedRelay, useRelay } from "./tunnel";
-import { NewChannel } from "./components/NewChannel";
 import { ConfirmHost } from "./components/Confirm";
-import { UpdateNotes } from "./components/Update";
 import { Logo } from "./components/Logo";
+import { useUpdateNotesOpen } from "./updates";
 
-// Loaded when first opened: most sessions never visit settings.
+// Loaded when first opened: most sessions never visit these screens/modals.
+const Panel = lazy(() => import("./components/Panel").then((m) => ({ default: m.Panel })));
 const Settings = lazy(() => import("./components/Settings").then((m) => ({ default: m.Settings })));
 const Desk = lazy(() => import("./components/Desk").then((m) => ({ default: m.Desk })));
 const AddProviderDialog = lazy(() => import("./components/settings/AddProvider").then((m) => ({ default: m.AddProviderDialog })));
+const NewAgent = lazy(() => import("./components/NewAgent").then((m) => ({ default: m.NewAgent })));
+const Palette = lazy(() => import("./components/Palette").then((m) => ({ default: m.Palette })));
+const NewChannel = lazy(() => import("./components/NewChannel").then((m) => ({ default: m.NewChannel })));
+const UpdateNotes = lazy(() => import("./components/Update").then((m) => ({ default: m.UpdateNotes })));
+const TokenScreen = lazy(() => import("./components/TokenScreen").then((m) => ({ default: m.TokenScreen })));
+const PairScreen = lazy(() => import("./components/PairScreen").then((m) => ({ default: m.PairScreen })));
 
 export function App() {
   const authed = useStore((s) => s.authed);
@@ -64,15 +67,17 @@ export function App() {
   const [pairing, setPairing] = useState(() => pairParams());
   if (pairing)
     return (
-      <PairScreen
-        key={lang}
-        code={pairing.code}
-        relay={pairing.relay}
-        onPaired={() => {
-          setPairing(null);
-          start();
-        }}
-      />
+      <Suspense fallback={null}>
+        <PairScreen
+          key={lang}
+          code={pairing.code}
+          relay={pairing.relay}
+          onPaired={() => {
+            setPairing(null);
+            start();
+          }}
+        />
+      </Suspense>
     );
   if (authed === null)
     return (
@@ -81,7 +86,12 @@ export function App() {
         <i className="bootbar" />
       </div>
     );
-  if (!authed) return <TokenScreen key={lang} onAuthed={start} />;
+  if (!authed)
+    return (
+      <Suspense fallback={null}>
+        <TokenScreen key={lang} onAuthed={start} />
+      </Suspense>
+    );
   return <Shell key={lang} />;
 }
 
@@ -217,24 +227,60 @@ function Shell() {
               <div className="center">
                 <ConvHeader draftColor={draft.color} draftShape={draft.shape} draftFace={draft.face} draftLook={draft} />
                 {view === "newAgent" ? (
-                  <NewAgent draft={draft} setDraft={setDraft} />
+                  <Suspense fallback={<div className="main" />}>
+                    <NewAgent draft={draft} setDraft={setDraft} />
+                  </Suspense>
                 ) : (
                   <Conversation onTemplate={(d) => setDraft({ ...emptyDraft(), ...d })} />
                 )}
               </div>
             )}
-            {showPanel && <Panel />}
+            {showPanel && (
+              <Suspense fallback={null}>
+                <Panel />
+              </Suspense>
+            )}
             {showPanel && <div className="ovscrim panel-scrim" onClick={() => setState({ panelOpen: false })} />}
           </>
         )}
       </div>
-      <Palette />
+      <LazyPalette />
       <ConnectModel />
-      <NewChannel />
+      <LazyNewChannel />
       <Toasts />
-      <UpdateNotes />
+      <LazyUpdateNotes />
       <ConfirmHost />
     </div>
+  );
+}
+
+function LazyPalette() {
+  const open = useStore((s) => s.palette);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <Palette />
+    </Suspense>
+  );
+}
+
+function LazyNewChannel() {
+  const open = useStore((s) => s.newChannel);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <NewChannel />
+    </Suspense>
+  );
+}
+
+function LazyUpdateNotes() {
+  const open = useUpdateNotesOpen();
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <UpdateNotes />
+    </Suspense>
   );
 }
 

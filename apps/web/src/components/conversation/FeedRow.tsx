@@ -1,13 +1,13 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, Terminal, AlarmClock, Users, Minimize2, Monitor, Shield, ArrowRightLeft, Link2, UserRound, Pause, Archive, Play } from "lucide-react";
 import { parseRef, type AgentView } from "../../api";
 import { t, type Key } from "../../i18n";
 import { project, type FeedItem, type Step } from "../../projection";
-import { loadSession, openConnect, openSubRun, useStore } from "../../store";
-import { MediaCard } from "../Media";
+import { getState, loadSession, openConnect, openSubRun, useStore } from "../../store";
 import { dayLabel, hhmm, kfmt, modeLabel, modelLabel, shortModelEffort, until, NO_MODEL, MODEL_UNAVAILABLE } from "../../format";
 import { Avatar } from "../Avatar";
 import { Markdown } from "../Markdown";
+import { FeedCtx } from "../MsgExtras";
 import { PluginCard, useSlot } from "../UISlots";
 import { speaker } from "./util";
 import { groupFeed } from "./feedUtil";
@@ -15,41 +15,68 @@ import { UserMsg, AgentMsg, TurnMsg } from "./messages";
 import { Steps } from "./timeline";
 import { ApprovalCard } from "./approval";
 import { RetryButton } from "./other";
-import { ArenaCard } from "./Arena";
+
+const ArenaCard = lazy(() => import("./Arena").then((m) => ({ default: m.ArenaCard })));
+const MediaCard = lazy(() => import("../Media").then((m) => ({ default: m.MediaCard })));
 
 function PluginFeedCard({ type, data }: { type: string; data: any }) {
   const c = useSlot("conversation.node").find((x) => x.key === type);
   return c ? <PluginCard c={c} data={data} /> : null;
 }
 
+/** Extracts only the agent(s) a FeedRow actually references so unrelated agent
+ *  updates never bust memo(FeedRow). */
+export function rowAgents(it: FeedItem, agents: Record<string, AgentView>): [AgentView | undefined, AgentView | undefined] {
+  switch (it.k) {
+    case "agent":
+    case "turn":
+    case "steps":
+    case "switch":
+    case "mode":
+      return [agents[it.agent], undefined];
+    case "approval":
+      return [agents[it.req.agent], undefined];
+    case "handover":
+      return [agents[it.from], agents[it.to]];
+    case "owner":
+      return [agents[it.owner], it.by ? agents[it.by] : undefined];
+    case "sys":
+      return [it.key === "chat.modelChosen" && it.vars ? agents[it.vars.agent] : undefined, undefined];
+    case "bg":
+      return [it.who ? Object.values(agents).find((a) => a.id === it.who || a.name === it.who) : undefined, undefined];
+    default:
+      return [undefined, undefined];
+  }
+}
+
 // memo: a streamed reply re-renders the feed on every chunk; the rows it
 // does not touch (the open turn reads its stream itself) stay as they are
-export const FeedRow = memo(function FeedRow({ it, agents, showModel }: { it: FeedItem; agents: Record<string, AgentView>; showModel?: boolean }) {
-  const models = useStore((s) => s.models);
+export const FeedRow = memo(function FeedRow({ it, agent, agent2, showModel }: { it: FeedItem; agent?: AgentView; agent2?: AgentView; showModel?: boolean }) {
+  const feedCtx = useContext(FeedCtx);
+  const models = feedCtx ? feedCtx.models : getState().models;
   switch (it.k) {
     case "time":
       return <div className="tmark">{dayLabel(it.time)}</div>;
     case "user":
       return <UserMsg it={it} />;
     case "agent":
-      return <AgentMsg it={it} agent={agents[it.agent]} showModel={!!showModel} />;
+      return <AgentMsg it={it} agent={agent} showModel={!!showModel} />;
     case "turn":
-      return <TurnMsg it={it} agent={agents[it.agent]} showModel={!!showModel} />;
+      return <TurnMsg it={it} agent={agent} showModel={!!showModel} />;
     case "steps":
-      return <WorkingTurn agent={agents[it.agent]} id={it.agent} steps={it.steps} />;
+      return <WorkingTurn agent={agent} id={it.agent} steps={it.steps} />;
     case "bg":
-      return <BgCard it={it} agents={agents} />;
+      return <BgCard it={it} agent={agent} />;
     case "approval":
-      return <ApprovalCard it={it} agent={agents[it.req.agent]} />;
+      return <ApprovalCard it={it} agent={agent} />;
     case "switch": {
-      const a = agents[it.agent];
       const reason = t((`chat.reason.${it.reason}` as Key) in REASONS ? (`chat.reason.${it.reason}` as Key) : "chat.reason.other");
       return (
         <div className="sys" title={it.detail}>
           <span className="dot err" />
           <span>
             {t("chat.modelSwitched", {
-              agent: a?.name ?? it.agent,
+              agent: agent?.name ?? it.agent,
               from: it.from ? modelLabel(models, it.from) : "?",
               to: it.to ? modelLabel(models, it.to) : "?",
               reason,
@@ -58,28 +85,23 @@ export const FeedRow = memo(function FeedRow({ it, agents, showModel }: { it: Fe
         </div>
       );
     }
-    case "mode": {
-      const a = agents[it.agent];
+    case "mode":
       return (
         <div className="sys">
           {it.to === "host" ? <Monitor size={14} /> : <Shield size={14} />}
           <span>
-            {t("chat.modeChanged", { agent: a?.name ?? it.agent, mode: modeLabel(it.to) })}
+            {t("chat.modeChanged", { agent: agent?.name ?? it.agent, mode: modeLabel(it.to) })}
             {it.until ? t("chat.modeUntil", { time: until(it.until) }) : ""}
           </span>
         </div>
       );
-    }
     case "compact":
       return <Compact it={it} />;
-    case "handover": {
-      const from = agents[it.from];
-      const to = agents[it.to];
-      return <Handover it={it} from={from} to={to} />;
-    }
+    case "handover":
+      return <Handover it={it} from={agent} to={agent2} />;
     case "owner": {
-      const o = agents[it.owner]?.name ?? it.owner;
-      const by = !it.by || it.by === "desktop" || it.by === "mobile" ? t("common.you") : agents[it.by]?.name ?? it.by;
+      const o = agent?.name ?? it.owner;
+      const by = !it.by || it.by === "desktop" || it.by === "mobile" ? t("common.you") : agent2?.name ?? it.by;
       return (
         <div className="sys">
           <UserRound size={14} />
@@ -97,9 +119,17 @@ export const FeedRow = memo(function FeedRow({ it, agents, showModel }: { it: Fe
     case "plugin":
       return <PluginFeedCard type={it.type} data={it.data} />;
     case "media":
-      return <MediaCard it={it} />;
+      return (
+        <Suspense fallback={null}>
+          <MediaCard it={it} />
+        </Suspense>
+      );
     case "arena":
-      return <ArenaCard it={it} />;
+      return (
+        <Suspense fallback={null}>
+          <ArenaCard it={it} />
+        </Suspense>
+      );
     case "sys":
       return (
         <div className={"sys " + (it.tone === "error" ? "err" : it.tone)}>
@@ -114,7 +144,7 @@ export const FeedRow = memo(function FeedRow({ it, agents, showModel }: { it: Fe
               </button>
             </>
           ) : it.key === "chat.modelChosen" && it.vars ? (
-            <span>{t("chat.modelChosen", { agent: agents[it.vars.agent]?.name ?? it.vars.agent, to: (() => { const r = parseRef(it.vars.to ?? ""); return r ? shortModelEffort(models, r).name : it.vars.to ?? ""; })() })}</span>
+            <span>{t("chat.modelChosen", { agent: agent?.name ?? it.vars.agent, to: (() => { const r = parseRef(it.vars.to ?? ""); return r ? shortModelEffort(models, r).name : it.vars.to ?? ""; })() })}</span>
           ) : (
             <span>{it.key ? t(it.key as Key, it.vars) : it.text}</span>
           )}
@@ -161,7 +191,10 @@ export function SubFeed({ sessionId, child, parent }: { sessionId: string; child
   return (
     <div className="subfeed" ref={ref}>
       {groupFeed(items).map((g) =>
-        g.items.map((x) => <FeedRow key={x.it.id} it={x.it} agents={agents} />),
+        g.items.map((x) => {
+          const [a, a2] = rowAgents(x.it, agents);
+          return <FeedRow key={x.it.id} it={x.it} agent={a} agent2={a2} />;
+        }),
       )}
     </div>
   );
@@ -184,9 +217,9 @@ function WorkingTurn({ agent, id, steps }: { agent?: AgentView; id: string; step
 }
 
 /** A result that came back on its own: one line, opened on demand. */
-function BgCard({ it, agents }: { it: Extract<FeedItem, { k: "bg" }>; agents: Record<string, AgentView> }) {
+function BgCard({ it, agent }: { it: Extract<FeedItem, { k: "bg" }>; agent?: AgentView }) {
   const [open, setOpen] = useState(false);
-  const who = it.who ? (Object.values(agents).find((a) => a.id === it.who || a.name === it.who)?.name ?? it.who) : "";
+  const who = it.who ? (agent?.name ?? it.who) : "";
   const label =
     it.kind === "delegation"
       ? t(it.ok ? "bg.delegationDone" : "bg.delegationFailed", { who: who || t("bg.subAgent") })

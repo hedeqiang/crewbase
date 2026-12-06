@@ -1,3 +1,4 @@
+import "../styles/09j-update.css";
 import { useEffect, useState } from "react";
 import { AlertCircle, ArrowDownToLine, Check, RotateCw, X } from "lucide-react";
 import type { DesktopUpdateState } from "../api";

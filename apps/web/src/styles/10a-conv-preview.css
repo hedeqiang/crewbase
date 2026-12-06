@@ -1,0 +1,47 @@
+/* Conversation/composer/panel preview cards & narrow composer container rules. */
+.prvline { display: inline-flex; align-items: center; gap: 6px; margin: 4px 0; padding: 3px 8px 3px 8px; border-radius: var(--r-6); font-size: var(--fs-13); color: var(--accent-text); background: var(--accent-soft); max-width: 100%; }
+.prvline span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prvline:hover { filter: brightness(.97); }
+.prvcards { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 2px; }
+.prvcard { display: flex; align-items: center; gap: 10px; padding: 8px 14px 8px 10px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); text-align: left; max-width: 100%; min-width: 0; }
+.prvcard:hover { background: var(--hover); }
+.prvcic { width: 30px; height: 30px; flex: none; border-radius: var(--r-8); display: inline-flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent-text); }
+.prvct { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
+.prvct b { font-size: var(--fs-13); font-weight: 600; }
+.prvct span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oacard { padding: 0 6px 0 0; gap: 2px; }
+.oacard:hover { background: var(--surface); }
+.oamain { display: flex; align-items: center; gap: 10px; padding: 8px 10px; min-width: 0; border-radius: var(--r-12) 0 0 var(--r-12); text-align: left; }
+.oamain:hover:not(:disabled) { background: var(--hover); }
+.oacard .prvct span { max-width: 420px; }
+.codewrap.haslang:has(.codeprev) { grid-template-columns: minmax(0, 1fr) auto auto; }
+.codeprev { color: var(--accent-text); }
+.feedolder { align-self: center; font-size: var(--fs-13); color: var(--text2); background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 4px 14px; cursor: pointer; }
+.feedolder:hover { color: var(--text); }
+/* the agent's auto-written instructions in the panel */
+.pbrief { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.pbrief-body { white-space: pre-wrap; font-size: var(--fs-13); line-height: 1.55; color: var(--text2); background: var(--raised); border-radius: var(--r-8); padding: 8px 10px; max-height: 7.8em; overflow: hidden; cursor: pointer; width: 100%; box-sizing: border-box; -webkit-mask-image: linear-gradient(#000 70%, transparent); mask-image: linear-gradient(#000 70%, transparent); }
+.pbrief-body { transition: max-height var(--dur-overlay) var(--ease-out); }
+.pbrief-body.open { max-height: 60em; max-height: max-content; cursor: auto; -webkit-mask-image: none; mask-image: none; }
+@supports (interpolate-size: allow-keywords) { .pbrief-body { interpolate-size: allow-keywords; } }
+.pbrief-wait { display: flex; align-items: center; gap: 6px; }
+/* a narrow composer (right panel open, small window): the side chips keep
+   just their icon so the model name stays readable */
+.composer { container: comp / inline-size; }
+@container comp (max-width: 520px) {
+  .crow .cbtn:not(.cmodel):not(.round):not(.envchip) { width: 28px; padding: 0; justify-content: center; flex: none; }
+  .crow .cbtn:not(.cmodel):not(.round):not(.envchip) .lbl,
+  .crow .cbtn:not(.cmodel):not(.round):not(.envchip) > svg.lucide:last-child:not(:first-child) { display: none; }
+  .crow .envchip .envdir, .crow .envchip > svg.lucide:last-child { display: none; }
+  .crow .cmodel { flex-shrink: 0; max-width: 180px; }
+}
+@container comp (max-width: 380px) {
+  .crow .cmodel { flex-shrink: 1; min-width: 0; max-width: 150px; }
+  .crow .cmodel .lbl, .crow .cmodel > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .crow { gap: 4px; }
+}
+.crow .send { flex: none; }
+/* example requests under a greeting / a new chat's opening */
+.starters { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 10px; }
+.starter { text-align: left; font-size: var(--fs-13); line-height: 1.4; padding: 7px 12px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); color: var(--text); max-width: 100%; }
+.starter:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }

@@ -1,9 +1,10 @@
 import { WaitingFor } from "./WaitingFor";
 import { FeedCtx, PinnedBar, SelectionActions } from "./MsgExtras";
 import { Skeleton } from "./Skeleton";
-import { Welcome } from "./Welcome";
-import type { Draft } from "./NewAgent";
-import { useEffect, useMemo } from "react";
+import type { Draft } from "./agentDraft";
+import { lazy, Suspense, useEffect, useMemo } from "react";
+
+const Welcome = lazy(() => import("./Welcome").then((m) => ({ default: m.Welcome })));
 import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { project } from "../projection";
@@ -42,7 +43,9 @@ export function Conversation({ onTemplate }: { onTemplate?: (d: Partial<Draft>) 
   if (!current || !agent)
     return (
       <section className="main">
-        <Welcome onTemplate={onTemplate ?? (() => {})} />
+        <Suspense fallback={null}>
+          <Welcome onTemplate={onTemplate ?? (() => {})} />
+        </Suspense>
       </section>
     );
   return <ConversationView key={current} sessionId={current} agent={agent} channel={channel} />;
@@ -82,7 +85,20 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
         : null,
     [oneToOne, agent, idle, compactedUpto, lastTurn, sessionId, override],
   );
-  const feedCtx = useMemo(() => ({ session: sessionId, reactions: proj.reactions, pins: proj.pins }), [sessionId, proj.reactions, proj.pins]);
+  const models = useStore((s) => s.models);
+  const tier = useStore((s) => s.tier);
+  const linkCards = useStore((s) => s.linkCards);
+  const agentDocs = useStore((s) => s.agentDocs);
+  const approvals = useStore((s) => s.approvals);
+  const pendingApprovalAgents = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of approvals) if (a.session === sessionId) set.add(a.agent);
+    return set;
+  }, [approvals, sessionId]);
+  const feedCtx = useMemo(
+    () => ({ session: sessionId, reactions: proj.reactions, pins: proj.pins, models, tier, linkCards, agentDocs, pendingApprovalAgents }),
+    [sessionId, proj.reactions, proj.pins, models, tier, linkCards, agentDocs, pendingApprovalAgents],
+  );
   // the pinned messages, as they read
   const pinned = useMemo(() => {
     const out: { seq: number; who: string; text: string }[] = [];

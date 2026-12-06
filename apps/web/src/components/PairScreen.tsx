@@ -1,19 +1,11 @@
+import "../styles/05c-token-screen.css";
 import { Loader2, ShieldCheck, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { API, setToken } from "../api";
 import { t } from "../i18n";
 import { saveRelay, useRelay, type RelayHost } from "../tunnel";
 import { Logo } from "./Logo";
-
-/** Parses #/pair?host=…&key=…&code=… (relay) or #/pair?code=… (same network). */
-export function pairParams(hash = location.hash): { code: string; relay: RelayHost | null } | null {
-  const m = /^#\/pair\?(.*)$/.exec(hash);
-  if (!m) return null;
-  const q = new URLSearchParams(m[1]);
-  const host = q.get("host") ?? "";
-  const key = q.get("key") ?? "";
-  return { code: q.get("code") ?? "", relay: host && key ? { host, key } : null };
-}
+export { pairParams } from "../lib/pairParams";
 
 function platformHint(): string {
   const ua = navigator.userAgent;

@@ -1,3 +1,5 @@
+import "../../styles/22a-chat-to-routine.css";
+import "../../styles/07e-settings-extras.css";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, CalendarClock, Check, Hand, MessageSquare, Play, RefreshCw, Trash, Workflow as WorkflowIcon, X } from "lucide-react";
 import { API, parseRef, type AutoDraft, type Routine, type WfRun, type WfStep, type Workflow } from "../../api";

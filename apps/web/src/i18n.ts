@@ -4,40 +4,25 @@
 // The strings live by feature in i18n/zh/*.ts and i18n/en/*.ts (the same
 // files in both): add a key next to its kind, in both languages.
 
-import { zhCore } from "./i18n/zh/core";
-import { zhConversation } from "./i18n/zh/conversation";
-import { zhAgents } from "./i18n/zh/agents";
-import { zhSettings } from "./i18n/zh/settings";
-import { zhGit } from "./i18n/zh/git";
-import { zhWebhooks } from "./i18n/zh/webhooks";
-import { zhAutomation } from "./i18n/zh/automation";
-import { zhMarket } from "./i18n/zh/market";
-import { zhIm } from "./i18n/zh/im";
-import { zhLibrary } from "./i18n/zh/library";
+import type { zh as ZhCatalog } from "./i18n.zh";
 
-const zh = {
-  ...zhCore,
-  ...zhConversation,
-  ...zhAgents,
-  ...zhSettings,
-  ...zhGit,
-  ...zhWebhooks,
-  ...zhAutomation,
-  ...zhMarket,
-  ...zhIm,
-  ...zhLibrary,
-} as const;
+export type Key = keyof typeof ZhCatalog;
 
-export type Key = keyof typeof zh;
-
+let zh: Partial<Record<Key, string>> = {};
 let en: Partial<Record<Key, string>> = {};
+let zhLoaded = false;
 let enLoaded = false;
 
-/** Loads the catalog for l (English is its own chunk); call before setLang. */
+/** Loads the catalog for l (each language is its own chunk); call before setLang. */
 export async function loadLang(l: Lang): Promise<void> {
-  if (l === "en" && !enLoaded) {
-    en = (await import("./i18n.en")).en;
-    enLoaded = true;
+  if (l === "en") {
+    if (!enLoaded) {
+      en = (await import("./i18n.en")).en;
+      enLoaded = true;
+    }
+  } else if (!zhLoaded) {
+    zh = (await import("./i18n.zh")).zh;
+    zhLoaded = true;
   }
 }
 
@@ -78,7 +63,7 @@ export function setLang(l: Lang) {
 }
 
 export function t(key: Key, vars?: Record<string, string | number>): string {
-  let s: string = (lang === "en" && en[key]) || zh[key] || key;
+  let s: string = (lang === "en" ? en[key] || zh[key] : zh[key]) || key;
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
   return s;
 }

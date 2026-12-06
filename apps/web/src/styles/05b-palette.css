@@ -1,0 +1,12 @@
+/* palette (components/Palette.tsx) */
+.palette { position: fixed; left: 50%; top: 84px; transform: translateX(-50%); width: min(560px, calc(100% - 24px)); background: var(--surface); border-radius: var(--r-14); box-shadow: var(--menu-shadow); z-index: var(--z-modal); overflow: hidden; }
+.palette .pin { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); color: var(--muted); }
+.palette .pin input { flex: 1; border: 0; background: transparent; outline: none; font-size: var(--fs-14); color: var(--text); min-width: 0; }
+.plist { max-height: min(360px, 60vh); max-height: min(360px, 60dvh); overflow: auto; padding: 6px; }
+.plist .pg { font-size: var(--fs-11); font-weight: 600; color: var(--muted); padding: 8px 10px 4px; }
+.plist .pi { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border-radius: var(--r-8); text-align: left; font-size: var(--fs-13); }
+.plist .pi[aria-selected="true"] { background: var(--active); }
+.plist .pi .g { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plist .pi .g span { font-size: var(--fs-12); color: var(--muted); margin-left: 8px; }
+.plist .pi svg { color: var(--text2); }
+.pfoot { display: flex; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--border); font-size: var(--fs-11); color: var(--muted); }

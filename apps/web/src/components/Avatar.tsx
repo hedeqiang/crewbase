@@ -1,10 +1,10 @@
-import { Boxes, MessageSquare, RefreshCw, Smile } from "lucide-react";
+import { MessageSquare, RefreshCw } from "lucide-react";
 import { useEffect, type CSSProperties, type ReactNode } from "react";
 import type { AgentView, ModelRef } from "../api";
 import { activeModel, isExhausted, providerName, sameRef, shortModel, statusTone } from "../format";
-import { useStore } from "../store";
-import { t, type Key } from "../i18n";
-import { AVATAR_VENDORS, hasMark, markName, modelMaker, useMarkSvg, vendorFamily } from "./ProviderMark";
+import { useLiveModelState, useStore } from "../store";
+import { t } from "../i18n";
+import { hasMark, markName, modelMaker, useMarkSvg, vendorFamily } from "./ProviderMark";
 
 // 18 identity colours × 7 shapes (docs/03 §4). Identity colours never mix
 // with status colours.
@@ -243,7 +243,7 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name }: { colo
  *  model of its order (activeModel skips one that is off or used up). */
 export function useLiveModel(agent?: AgentView): ModelRef | null {
   const models = useStore((s) => s.models);
-  const live = useStore((s) => (agent ? s.liveModel[agent.id] : undefined));
+  const live = useLiveModelState(agent?.id);
   if (!agent) return null;
   const first = agent.models?.[0];
   if (live?.switched && first && live.first === `${first.provider}/${first.model}` && agent.models?.some((r) => sameRef(r, live.ref)) && !isExhausted(models, live.ref)) return live.ref;
@@ -300,13 +300,44 @@ export function LookAvatar({ look, model, size = 30, name }: { look: Look; model
   return <VendorTile icon={icon} size={size} letter={model ? providerName(model.provider).charAt(0).toUpperCase() : monogram(name)} />;
 }
 
-export function Avatar({ agent, size = 30, status = false }: { agent?: AgentView; size?: number; status?: boolean }) {
-  const pending = useStore((s) => !!agent && s.approvals.some((a) => a.agent === agent.id));
+function AvatarStatusWrap({ agent, size, status, mismatch = "", children }: { agent: AgentView; size: number; status: boolean; mismatch?: string; children: ReactNode }) {
+  const pending = useStore((s) => status && s.approvals.some((a) => a.agent === agent.id));
+  // Waiting on an approval is shown as amber even while the turn is "running".
+  const tone = !status ? "idle" : pending && agent.status !== "failed" ? "wait" : statusTone(agent.status);
+  // idle is the normal state: no dot, so a list of resting agents stays calm
+  if (tone === "idle" && !mismatch) return <>{children}</>;
+  const dot = Math.max(8, Math.round(size * 0.36));
+  const mm = Math.min(10, Math.max(6, Math.round(size * 0.22)));
+  return (
+    <span className={"avw " + tone} title={mismatch || undefined}>
+      {children}
+      {mismatch && <span className="mmd" style={{ width: mm, height: mm }} aria-label={mismatch} role="img" />}
+      {tone !== "idle" && <span className={`sd ${tone}`} style={{ width: dot, height: dot }} />}
+    </span>
+  );
+}
+
+function VendorAvatar({ agent, size, status }: { agent: AgentView; size: number; status: boolean }) {
   const models = useStore((s) => s.models);
+  const live = useLiveModel(agent);
+  const liveKey = modelMark(live);
+  const icon = agent.vendor || liveKey;
+  const model = live ? shortModel(models, live) : "";
+  // a fixed mark of another maker than the model in use says so
+  const mismatch = agent.vendor && liveKey && vendorFamily(agent.vendor) !== vendorFamily(liveKey) ? t("av.mismatch", { mark: markName(agent.vendor), model }) : "";
+  const title = mismatch || (model ? t(agent.vendor ? "av.fixedTitle" : "av.followTitle", { model, mark: agent.vendor ? markName(agent.vendor) : "" }) : undefined);
+  const raw = <VendorTile icon={icon} size={size} title={title} letter={live ? providerName(live.provider).charAt(0).toUpperCase() : monogram(agent.name)} />;
+  if (!status && !mismatch) return raw;
+  return (
+    <AvatarStatusWrap agent={agent} size={size} status={status} mismatch={mismatch}>
+      {raw}
+    </AvatarStatusWrap>
+  );
+}
+
+export function Avatar({ agent, size = 30, status = false }: { agent?: AgentView; size?: number; status?: boolean }) {
   const vendorStyle = agent?.avatar === "vendor" && agent.kind !== "chat";
-  const live = useLiveModel(vendorStyle ? agent : undefined);
-  const color = agent?.color || colorFor(agent?.id ?? "?");
-  let mismatch = "";
+  if (vendorStyle && agent) return <VendorAvatar agent={agent} size={size} status={status} />;
   let raw: ReactNode;
   if (agent?.kind === "chat") {
     // blank chats have no persona: a neutral speech-bubble tile
@@ -319,29 +350,15 @@ export function Avatar({ agent, size = 30, status = false }: { agent?: AgentView
         <MessageSquare size={Math.round(size * 0.5)} strokeWidth={2.2} />
       </span>
     );
-  } else if (vendorStyle && agent) {
-    const liveKey = modelMark(live);
-    const icon = agent.vendor || liveKey;
-    const model = live ? shortModel(models, live) : "";
-    // a fixed mark of another maker than the model in use says so
-    if (agent.vendor && liveKey && vendorFamily(agent.vendor) !== vendorFamily(liveKey)) mismatch = t("av.mismatch", { mark: markName(agent.vendor), model });
-    const title = mismatch || (model ? t(agent.vendor ? "av.fixedTitle" : "av.followTitle", { model, mark: agent.vendor ? markName(agent.vendor) : "" }) : undefined);
-    raw = <VendorTile icon={icon} size={size} title={title} letter={live ? providerName(live.provider).charAt(0).toUpperCase() : monogram(agent.name)} />;
   } else {
+    const color = agent?.color || colorFor(agent?.id ?? "?");
     raw = <AvatarRaw color={color} shape={agent?.shape} face={agent?.face} size={size} name={agent?.name} />;
   }
-  // Waiting on an approval is shown as amber even while the turn is "running".
-  const tone = !status || !agent ? "idle" : pending && agent.status !== "failed" ? "wait" : statusTone(agent.status);
-  // idle is the normal state: no dot, so a list of resting agents stays calm
-  if (tone === "idle" && !mismatch) return raw;
-  const dot = Math.max(8, Math.round(size * 0.36));
-  const mm = Math.min(10, Math.max(6, Math.round(size * 0.22)));
+  if (!status || !agent) return raw;
   return (
-    <span className={"avw " + tone} title={mismatch || undefined}>
+    <AvatarStatusWrap agent={agent} size={size} status={status}>
       {raw}
-      {mismatch && <span className="mmd" style={{ width: mm, height: mm }} aria-label={mismatch} role="img" />}
-      {tone !== "idle" && <span className={`sd ${tone}`} style={{ width: dot, height: dot }} />}
-    </span>
+    </AvatarStatusWrap>
   );
 }
 
@@ -351,105 +368,4 @@ export function MeAvatar({ size = 26, label = "•" }: { size?: number; label?: 
       {label}
     </span>
   );
-}
-
-/** The avatar editor: a style switch (角色: shape, face and colour | 模型:
- *  a vendor mark, or 跟随模型), then that style's choices. Each choice is
- *  reported at once; switching style keeps the other style's picks. */
-export function AvatarEditor({ look, name, live, onChange, extra }: { look: Look; name?: string; live: ModelRef | null; onChange: (p: Look) => void; extra?: ReactNode }) {
-  const models = useStore((s) => s.models);
-  const vendorStyle = look.avatar === "vendor";
-  const color = look.color || COLORS[0];
-  const shape = look.shape || "sq";
-  const face = look.face || "eyes";
-  const liveKey = modelMark(live);
-  const liveName = live ? shortModel(models, live) : "";
-  const letter = live ? providerName(live.provider).charAt(0).toUpperCase() : monogram(name);
-  const mismatch = !!look.vendor && !!liveKey && vendorFamily(look.vendor) !== vendorFamily(liveKey);
-  return (
-    <div className="lookpick">
-      <div className="avstyle">
-        <div className="seg" role="radiogroup" aria-label={t("av.style")}>
-          <button type="button" role="radio" aria-checked={!vendorStyle} aria-pressed={!vendorStyle} onClick={() => vendorStyle && onChange({ avatar: "" })}>
-            <Smile size={13} />
-            {t("av.styleRole")}
-          </button>
-          <button type="button" role="radio" aria-checked={vendorStyle} aria-pressed={vendorStyle} onClick={() => !vendorStyle && onChange({ avatar: "vendor" })}>
-            <Boxes size={13} />
-            {t("av.styleModel")}
-          </button>
-        </div>
-        {!vendorStyle && extra}
-      </div>
-      {!vendorStyle ? (
-        <>
-          <div className="lookhero">
-            <AvatarRaw color={color} shape={shape} face={face} size={64} name={name} />
-          </div>
-          <div className="na-shapes" role="radiogroup" aria-label={t("na.shape")}>
-            {SHAPES.map((sh) => (
-              <button key={sh} type="button" className="shp" aria-pressed={shape === sh} aria-label={sh} onClick={() => onChange({ shape: sh })}>
-                <AvatarRaw color={color} shape={sh} face={face} size={24} name={name} />
-              </button>
-            ))}
-          </div>
-          <div className="na-shapes" role="radiogroup" aria-label={t("na.face")}>
-            {FACES.map((fc) => (
-              <button key={fc} type="button" className="shp" aria-pressed={face === fc} aria-label={t(`face.${fc}` as Key)} title={t(`face.${fc}` as Key)} onClick={() => onChange({ face: fc })}>
-                <AvatarRaw color={color} shape={shape} face={fc} size={24} name={name} />
-              </button>
-            ))}
-          </div>
-          <div className="na-colors" role="radiogroup" aria-label={t("na.color")}>
-            {COLORS.map((c) => (
-              <button key={c} type="button" className="dotc" style={{ ["--c" as string]: c } as CSSProperties} aria-pressed={color === c} aria-label={c} onClick={() => onChange({ color: c })} />
-            ))}
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="lookhero vhero">
-            <VendorTile icon={look.vendor || liveKey} size={64} letter={letter} />
-            <div className="vcap">
-              <b>{look.vendor ? markName(look.vendor) : t("av.follow")}</b>
-              <span className={mismatch ? "warn" : undefined}>
-                {look.vendor
-                  ? mismatch
-                    ? t("av.mismatchShort", { model: liveName })
-                    : t("av.fixedHint")
-                  : liveName
-                    ? t("av.followNow", { model: liveName })
-                    : t("av.followNone")}
-              </span>
-            </div>
-          </div>
-          <button type="button" className="vfollow" aria-pressed={!look.vendor} onClick={() => onChange({ vendor: "" })}>
-            <VendorTile icon={liveKey} size={30} letter={letter} auto />
-            <span className="g">
-              <b>{t("av.follow")}</b>
-              <span>{t("av.followDesc")}</span>
-            </span>
-          </button>
-          {AVATAR_VENDORS.map((g) => (
-            <div className="vgrp" key={g.group}>
-              <div className="vgrph">{t(`av.group.${g.group}` as Key)}</div>
-              <div className="vgrid" role="radiogroup" aria-label={t(`av.group.${g.group}` as Key)}>
-                {g.keys.map((k) => (
-                  <button key={k} type="button" className="shp vpick" aria-pressed={look.vendor === k} aria-label={markName(k)} title={markName(k)} onClick={() => onChange({ vendor: k })}>
-                    <VendorTile icon={k} size={26} />
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </>
-      )}
-    </div>
-  );
-}
-
-/** The look of an existing agent; each click saves. */
-export function LookPicker({ agent, onChange }: { agent: AgentView; onChange: (p: Look) => void }) {
-  const live = useLiveModel(agent);
-  return <AvatarEditor look={{ ...agent, color: agent.color || colorFor(agent.id) }} name={agent.name} live={live} onChange={onChange} />;
 }

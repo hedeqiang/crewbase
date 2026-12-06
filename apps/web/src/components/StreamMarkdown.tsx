@@ -10,49 +10,60 @@
 // The finished message renders with <Markdown> as before.
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { reducedMotion } from "../lib/motion";
 import { Markdown } from "./Markdown";
 
-/** Splits normalized (LF) text into blocks at blank lines outside code fences,
- *  also returning the character offset after the last settled blank line
+export { reducedMotion };
+
+const FENCE_START_RE = /^\s*(`{3,}|~{3,})/;
+const FENCE_END_RE = /^\s*(`{3,}|~{3,})\s*$/;
+
+/** Splits raw text (LF or CRLF) into blocks at blank lines outside code fences,
+ *  also returning the raw character offset after the last settled blank line
  *  (one followed by a newline so further appended characters cannot alter it). */
-function splitBlocksWithSettled(norm: string): { blocks: string[]; settledCount: number; settledLen: number } {
-  const lines = norm.split("\n");
+function splitBlocksWithSettled(raw: string): { blocks: string[]; settledCount: number; settledRawLen: number } {
   const out: string[] = [];
   let cur: string[] = [];
   let fence: string | null = null;
-  let offset = 0;
   let settledCount = 0;
-  let settledLen = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const nextOffset = offset + line.length + (i < lines.length - 1 ? 1 : 0);
-    const f = line.match(/^\s*(`{3,}|~{3,})/);
+  let settledRawLen = 0;
+  let pos = 0;
+  const len = raw.length;
+  while (pos <= len) {
+    const nl = raw.indexOf("\n", pos);
+    const hasNl = nl >= 0;
+    const lineEnd = hasNl ? (nl > pos && raw.charCodeAt(nl - 1) === 13 ? nl - 1 : nl) : len;
+    const line = raw.slice(pos, lineEnd);
+    const nextPos = hasNl ? nl + 1 : len + 1;
+    const f = FENCE_START_RE.exec(line);
     if (f) {
       if (fence === null) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length && /^\s*(`{3,}|~{3,})\s*$/.test(line)) fence = null;
+      else if (f[1][0] === fence[0] && f[1].length >= fence.length && FENCE_END_RE.test(line)) fence = null;
     }
     if (fence === null && !line.trim() && cur.length && cur.some((l) => l.trim())) {
       out.push(cur.join("\n"));
       cur = [];
-      if (i < lines.length - 1) {
+      if (hasNl) {
         settledCount = out.length;
-        settledLen = nextOffset;
+        settledRawLen = nextPos;
       }
-      offset = nextOffset;
+      pos = nextPos;
+      if (!hasNl) break;
       continue;
     }
     cur.push(line);
-    offset = nextOffset;
+    pos = nextPos;
+    if (!hasNl) break;
   }
   if (cur.length) out.push(cur.join("\n"));
   // a list or a table split by a blank line between its items stays one
   // block's worth of look either way: each part is valid Markdown on its own
-  return { blocks: out, settledCount, settledLen };
+  return { blocks: out, settledCount, settledRawLen };
 }
 
 /** Where text can be cut: at a blank line, outside a code fence. */
 export function splitBlocks(text: string): string[] {
-  return splitBlocksWithSettled(text.replace(/\r\n/g, "\n")).blocks;
+  return splitBlocksWithSettled(text).blocks;
 }
 
 const Block = memo(function Block({ text, fresh, last }: { text: string; fresh: boolean; last: boolean }) {
@@ -70,11 +81,6 @@ function step(behind: number, dtMs: number, catchUp = 3): number {
   const base = 90; // chars per second at least: reading speed and then some
   const perSec = Math.max(base, behind * catchUp);
   return Math.max(1, Math.round((perSec * dtMs) / 1000));
-}
-
-/** prefers-reduced-motion, read once per render */
-export function reducedMotion(): boolean {
-  return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 }
 
 /** How much of a growing text to show now: advances at a steady pace each
@@ -166,32 +172,47 @@ export function usePacedLength(text: string, catchUp = 3, on = true): number {
 export function StreamMarkdown({ text, tail, catchUp, paced = true }: { text: string; tail?: number; catchUp?: number; paced?: boolean }) {
   const shown = usePacedLength(text, catchUp, paced);
   const visible = text.slice(0, shown);
-  const settledRef = useRef<{ prefix: string; blocks: string[] }>({ prefix: "", blocks: [] });
+  const settledRef = useRef<{ rawOffset: number; head: string; tail: string; blocks: string[] }>({ rawOffset: 0, head: "", tail: "", blocks: [] });
   const prevPrefixRef = useRef(visible.slice(0, 64));
   const seen = useRef(0);
 
   const isNew = prevPrefixRef.current.length > 0 && !visible.startsWith(prevPrefixRef.current);
 
   const { blocks, nextSettled } = useMemo(() => {
-    const norm = visible.replace(/\r\n/g, "\n");
     const cached = settledRef.current;
-    if (!isNew && cached.prefix.length > 0 && norm.startsWith(cached.prefix)) {
-      const tailRes = splitBlocksWithSettled(norm.slice(cached.prefix.length));
+    const canReuse =
+      !isNew &&
+      cached.rawOffset > 0 &&
+      visible.length >= cached.rawOffset &&
+      visible.startsWith(cached.head) &&
+      visible.slice(Math.max(0, cached.rawOffset - 64), cached.rawOffset) === cached.tail;
+    if (canReuse) {
+      const tailRes = splitBlocksWithSettled(visible.slice(cached.rawOffset));
       const combined = tailRes.blocks.length ? [...cached.blocks, ...tailRes.blocks] : cached.blocks;
-      const next =
-        tailRes.settledLen > 0
-          ? {
-              prefix: norm.slice(0, cached.prefix.length + tailRes.settledLen),
-              blocks: [...cached.blocks, ...tailRes.blocks.slice(0, tailRes.settledCount)],
-            }
-          : cached;
-      return { blocks: combined, nextSettled: next };
+      if (tailRes.settledRawLen > 0) {
+        const nextOff = cached.rawOffset + tailRes.settledRawLen;
+        return {
+          blocks: combined,
+          nextSettled: {
+            rawOffset: nextOff,
+            head: visible.slice(0, Math.min(64, nextOff)),
+            tail: visible.slice(Math.max(0, nextOff - 64), nextOff),
+            blocks: [...cached.blocks, ...tailRes.blocks.slice(0, tailRes.settledCount)],
+          },
+        };
+      }
+      return { blocks: combined, nextSettled: cached };
     }
-    const res = splitBlocksWithSettled(norm);
+    const res = splitBlocksWithSettled(visible);
     const next =
-      res.settledLen > 0
-        ? { prefix: norm.slice(0, res.settledLen), blocks: res.blocks.slice(0, res.settledCount) }
-        : { prefix: "", blocks: [] };
+      res.settledRawLen > 0
+        ? {
+            rawOffset: res.settledRawLen,
+            head: visible.slice(0, Math.min(64, res.settledRawLen)),
+            tail: visible.slice(Math.max(0, res.settledRawLen - 64), res.settledRawLen),
+            blocks: res.blocks.slice(0, res.settledCount),
+          }
+        : { rawOffset: 0, head: "", tail: "", blocks: [] };
     return { blocks: res.blocks, nextSettled: next };
   }, [visible, isNew]);
 

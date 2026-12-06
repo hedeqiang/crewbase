@@ -1,3 +1,4 @@
+import "../styles/07f-welcome.css";
 import { keyLabel } from "../shortcuts";
 import { Check, KeyRound, Loader2, MessageSquare, Plus } from "lucide-react";
 import { useMemo, useState } from "react";

@@ -1,16 +1,27 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Copy, CornerUpLeft, Pin, PinOff, Reply, SmilePlus, X } from "lucide-react";
-import { API, type AgentView, type Quote } from "../api";
+import { API, type AgentView, type ModelsResponse, type Quote } from "../api";
 import type { Reactions as ReactionMap } from "../projection";
 import { getLang, t } from "../i18n";
 import { copyText } from "../clipboard";
-import { setReply, toast, useStore } from "../store";
+import { setReply, toast, useStore, type State } from "../store";
 import { Popover, useMenu } from "./Popover";
 
 /* Reactions (emoji on a message) and replies (回复, a quoted message),
  * features/reactions and UserMessage.reply. */
 
-export const FeedCtx = createContext<{ session: string; reactions: ReactionMap; pins: number[] } | null>(null);
+export interface FeedCtxValue {
+  session: string;
+  reactions: ReactionMap;
+  pins: number[];
+  models: ModelsResponse | null;
+  tier: State["tier"];
+  linkCards: boolean;
+  agentDocs: State["agentDocs"];
+  pendingApprovalAgents: ReadonlySet<string>;
+}
+
+export const FeedCtx = createContext<FeedCtxValue | null>(null);
 
 const QUICK = ["👍", "❤️", "😂", "🎉", "🤔", "👀", "✅", "🙏"];
 
@@ -22,12 +33,16 @@ function whoName(w: string, agents: Record<string, AgentView>) {
 /** The emoji under a message; click one to add or take back yours. */
 export function Reactions({ target }: { target: string }) {
   const ctx = useContext(FeedCtx);
+  const list = ctx?.reactions[target];
+  if (!ctx || !list || list.length === 0) return null;
+  return <ReactionsList session={ctx.session} target={target} list={list} />;
+}
+
+function ReactionsList({ session, target, list }: { session: string; target: string; list: { emoji: string; who: string[] }[] }) {
   const agents = useStore((s) => s.agents);
-  const list = ctx?.reactions[target] ?? [];
   // the ones that arrive while it is on screen pop in
   const seen = useRef<Set<string> | null>(null);
   if (seen.current === null) seen.current = new Set(list.map((r) => r.emoji));
-  if (!ctx || list.length === 0) return null;
   return (
     <div className="rxs">
       {list.map((r) => {
@@ -42,7 +57,7 @@ export function Reactions({ target }: { target: string }) {
             title={t("rx.by", { names, emoji: r.emoji })}
             aria-pressed={mine}
             onAnimationEnd={() => seen.current!.add(r.emoji)}
-            onClick={() => void API.react(ctx.session, Number(target), r.emoji, mine).catch((e) => toast(e?.message ?? String(e)))}
+            onClick={() => void API.react(session, Number(target), r.emoji, mine).catch((e) => toast(e?.message ?? String(e)))}
           >
             <span className="e">{r.emoji}</span>
             <span className="n">{r.who.length}</span>

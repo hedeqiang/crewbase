@@ -1,18 +1,19 @@
 import { toolLabel } from "./Conversation";
 import { Skeleton } from "./Skeleton";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Bot, Check, ChevronDown, ChevronRight, FolderInput, Lock, Users, Workflow, FolderPlus, Hash, LifeBuoy, LogOut, Moon, Plus, Power, Search, Settings, Keyboard, MessageSquare } from "lucide-react";
 import type { AgentView, SessionMeta, UsageStats } from "../api";
 import { API, desktop, openExternal, setToken, teamOf, type TeamView } from "../api";
 import { getLang, t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { hhmm, kfmt, listTime, nextMorning, plainPreview, sinceLabel } from "../format";
-import { takeoverReason } from "./Browser";
+import { takeoverReason } from "../lib/takeover";
 import { lastSnippet } from "../projection";
 import { leaveTo } from "../router";
 import {
   disconnectEvents,
   canApprove,
+  getState,
   refreshApprovals,
   dndActive,
   myName,
@@ -31,6 +32,7 @@ import {
   switchTeam,
   refreshTeams,
   toast,
+  useDoing,
   useStore,
   type Profile,
   type Theme,
@@ -40,8 +42,20 @@ import { ListToggle } from "./Header";
 import { RowMenuButton, RowMenuHost, openAddToFolder, openNewFolder, openRowMenu } from "./RowMenu";
 import { Popover, useMenu } from "./Popover";
 import { keyLabel } from "../shortcuts";
-import { UpdatePill } from "./Update";
+import { useDesktopUpdate } from "../updates";
 import { DESK } from "./settings/nav";
+
+const UpdatePillLazy = lazy(() => import("./Update").then((m) => ({ default: m.UpdatePill })));
+
+function UpdatePillSlot() {
+  const st = useDesktopUpdate();
+  if (!st || (st.state === "idle" && !(st.user && st.upToDate))) return null;
+  return (
+    <Suspense fallback={null}>
+      <UpdatePillLazy />
+    </Suspense>
+  );
+}
 
 const ISSUES_URL = "https://github.com/hedeqiang/crewbase/issues";
 
@@ -65,11 +79,10 @@ function UnreadCount({ n }: { n: number }) {
 export function SessionList() {
   const agents = useStore((s) => s.agents);
   const loaded = useStore((s) => s.agentsLoaded);
-  const doing = useStore((s) => s.doing);
+  const doing = useDoing();
   const myself = useStore((s) => s.me);
   const sessions = useStore((s) => s.sessions);
   const approvals = useStore((s) => s.approvals);
-  const events = useStore((s) => s.events);
   const current = useStore((s) => s.current);
   const view = useStore((s) => s.view);
   const addonUpdates = useStore((s) => s.addonUpdates);
@@ -117,8 +130,8 @@ export function SessionList() {
 
   const snippet = (sid: string): { text: string; time: string; agent?: string } | null => {
     const sm = summaries[sid];
-    const local = lastSnippet(events[sid]);
-    const s = sm?.last && (!local || sm.last.time >= local.time) ? sm.last : local ?? (sm ? { text: "", time: sm.updated } : null);
+    const local = sm ? null : lastSnippet(getState().events[sid]);
+    const s = sm?.last ?? local ?? (sm ? { text: "", time: sm.updated } : null);
     return s && { ...s, text: plainPreview(s.text) };
   };
 
@@ -445,7 +458,7 @@ export function SessionList() {
         )}
         {noMatch && <p className="small lempty">{t("list.noMatch")}</p>}
       </div>
-      <UpdatePill />
+      <UpdatePillSlot />
       {manage && (
       <nav className="ldesk" aria-label={t("desk.title")}>
         {DESK.map((d) => (

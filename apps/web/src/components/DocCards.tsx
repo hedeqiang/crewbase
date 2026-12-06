@@ -2,12 +2,13 @@
 // and its first blocks, read through Crewbase (the docs' HTML is not put in
 // the app: the Markdown is drawn by our own renderer), with 在右侧打开.
 
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { ExternalLink, FileText, PanelRight, RefreshCw } from "lucide-react";
 import { API, openExternal, type DocPageCard } from "../api";
 import { t } from "../i18n";
 import { ago } from "../format";
-import { docsEmbeddable, isDocsLink, openDocs, useStore } from "../store";
+import { docsEmbeddable, getState, isDocsLink, openDocs } from "../store";
+import { FeedCtx } from "./MsgExtras";
 import { Markdown } from "./Markdown";
 
 const URL_RE = /https?:\/\/[^\s<>()`'"\]]+/g;
@@ -45,7 +46,8 @@ function setDocCache(url: string, v: { at: number; card: DocPageCard | null; err
 }
 
 export function DocCards({ text }: { text: string }) {
-  const connected = useStore((s) => !!s.agentDocs);
+  const ctx = useContext(FeedCtx);
+  const connected = !!(ctx ? ctx.agentDocs : getState().agentDocs);
   if (!connected) return null;
   const links = docPageLinks(text);
   if (!links.length) return null;

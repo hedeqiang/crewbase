@@ -1,3 +1,9 @@
+import "../styles/05-settings.css";
+import "../styles/07e-settings-extras.css";
+import "../styles/08d-hosts-members-board.css";
+import "../styles/11-library.css";
+import "../styles/14-settings-layout.css";
+import "../styles/22c-memory-profile.css";
 import { useStore } from "../store";
 import { t } from "../i18n";
 import { LibraryPage } from "./Library";

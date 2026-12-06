@@ -3,12 +3,7 @@ import { AppWindow, ArrowDown, ArrowUp, CornerDownLeft, Globe, Hand, MonitorSmar
 import { API, ApiError, type AgentView } from "../api";
 import { t } from "../i18n";
 import { setState, toast, useStore } from "../store";
-
-/** Detail of a waiting agent that asks a person to take over its browser. */
-export function takeoverReason(a?: AgentView): string | null {
-  if (!a || a.status !== "waiting" || !a.detail?.startsWith("takeover:")) return null;
-  return a.detail.slice("takeover:".length) || "login";
-}
+export { takeoverReason } from "../lib/takeover";
 
 const KEYS = ["Enter", "Tab", "Backspace", "Escape"] as const;
 

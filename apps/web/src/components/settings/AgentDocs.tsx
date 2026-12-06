@@ -1,3 +1,4 @@
+import "../../styles/11-library.css";
 // Open Agent Docs (features/agentdocs): a self-hosted document server where
 // people and agents write pages together. Connected once with its address
 // and an admin agent token; every agent then gets its own identity there,

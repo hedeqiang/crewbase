@@ -2,24 +2,26 @@ import { ReplyChip } from "../MsgExtras";
 import { runShortcut } from "../../actions";
 import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
 import { isComposing } from "../../ime";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, Folder, Mic, Minimize2, Monitor, Plus, MicOff, Square, Sparkles, Paperclip, Swords } from "lucide-react";
 import { API, ArenaAPI, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
-import { hasModels, setModelOverride, openConnect, setState, toast, useStore, getState, setReply, newChat, openSettings } from "../../store";
+import { hasModels, setDraftState, setModelOverride, openConnect, setState, toast, useDraft, useStore, getState, setReply, newChat, openSettings } from "../../store";
 import { cloudVoice, dictate, dictationSupported, primeVoice } from "../../voice";
 import { addFiles, addLibraryFile, clearFiles, filesFrom, LIB_DRAG, libraryFrom, PendingChips } from "../Attachments";
 import { activeModel, modeLabel, shortModelEffort, isExhausted } from "../../format";
 import { Avatar, bubbleColor, bubbleVars } from "../Avatar";
 import { Popover, useMenu } from "../Popover";
 import { ProviderMark } from "../ProviderMark";
-import { ContextMap } from "../ContextMap";
 import { ModelPicker } from "../ModelPicker";
 import { SlotIcon, runCommand, useSlot } from "../UISlots";
 import { shortPath, dirName } from "./util";
 import { DirMenu, ModeIcon, QueueStack } from "./composerParts";
-import { ARENA_MIN, ArenaBar, defaultArena, isRoundtable, rememberArena } from "./Arena";
+import { ARENA_MIN, isRoundtable, rememberArena } from "./arenaUtil";
+
+const ContextMap = lazy(() => import("../ContextMap").then((m) => ({ default: m.ContextMap })));
+const ArenaBar = lazy(() => import("./Arena").then((m) => ({ default: m.ArenaBar })));
 
 /** pastes this long (bytes) become a text attachment */
 const LONG_PASTE = 32 * 1024;
@@ -91,7 +93,7 @@ export function Composer({
   const [missing, setMissing] = useState<string | null>(null);
   // 模型擂台: the models the next message goes to (null: arena mode off)
   const [arena, setArena] = useState<string[] | null>(null);
-  const draft = useStore((s) => s.drafts[sessionId] ?? "");
+  const draft = useDraft(sessionId);
   const override = useStore((s) => s.overrides[agent.id] ?? null);
   const hostConfirm = useStore((s) => s.hostConfirm === agent.id);
   const models = useStore((s) => s.models);
@@ -125,7 +127,7 @@ export function Composer({
     setArena(null);
   }, [sessionId]);
 
-  const setDraft = (v: string) => setState((s) => ({ drafts: { ...s.drafts, [sessionId]: v } }));
+  const setDraft = (v: string) => setDraftState(sessionId, v);
   const overrideRef = override && !channel ? parseRef(override) : null;
   // in a channel the button is about the agent the draft is for: the
   // first member it @mentions, else the owner (who gets unaddressed messages)
@@ -217,7 +219,7 @@ export function Composer({
   const sendKey = comboLabel(enterSends() ? "enter" : "mod+enter");
   const canSend = arena ? !!draft.trim() && arena.length >= ARENA_MIN : (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")) && !pending.some((f) => f.state === "up");
   const openArena = () => {
-    setArena(defaultArena(models, shown, channel, agents));
+    void import("./Arena").then((m) => setArena(m.defaultArena(models, shown, channel, agents)));
     setTimeout(() => ta.current?.focus(), 0);
   };
   const roundtable = isRoundtable(channel, agents);
@@ -473,7 +475,11 @@ export function Composer({
             setPicks((l) => l.map((x) => (x === p ? { ...x, args } : x)));
           }}
         />
-        {arena && <ArenaBar picked={arena} setPicked={setArena} draft={draft} onClose={() => setArena(null)} />}
+        {arena && (
+          <Suspense fallback={null}>
+            <ArenaBar picked={arena} setPicked={setArena} draft={draft} onClose={() => setArena(null)} />
+          </Suspense>
+        )}
         {slashOpen && (
           <SlashMenu
             items={slashItems}
@@ -825,7 +831,11 @@ export function Composer({
         <ModelPicker models={models} agent={target} override={overrideRef} shown={shown} setOverride={setOverride} close={modelM.close} />
       </Popover>
 
-      {ctxM.open && <ContextMap agent={agent} sessionId={sessionId} channel={!!channel} ctx={ctx} onClose={ctxM.close} />}
+      {ctxM.open && (
+        <Suspense fallback={null}>
+          <ContextMap agent={agent} sessionId={sessionId} channel={!!channel} ctx={ctx} onClose={ctxM.close} />
+        </Suspense>
+      )}
     </div>
   );
 }

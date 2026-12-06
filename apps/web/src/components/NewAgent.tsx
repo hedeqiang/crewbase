@@ -1,3 +1,4 @@
+import "../styles/08g-new-agent.css";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { leaveTo } from "../router";
 import { Check, ChevronDown, Dices, FileUp, Folder, Plus, RefreshCw, Search, Shield } from "lucide-react";
@@ -7,30 +8,14 @@ import { ImportRoleDialog } from "./ImportRole";
 import { t, type Key } from "../i18n";
 import { allModels, effortLabel, findModel, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
 import { openSession, refreshAgents, refreshSessions, setState, toast, useFolders, useStore, currentTeam, teamMode } from "../store";
-import { AvatarEditor, AvatarRaw, COLORS, FACES, LookAvatar, SHAPES } from "./Avatar";
+import { AvatarRaw, COLORS, FACES, LookAvatar, SHAPES } from "./Avatar";
+import { AvatarEditor } from "./AvatarEditor";
 import { Popover, useMenu } from "./Popover";
 import { ProviderMark } from "./ProviderMark";
 import { effortsFor } from "./ModelPicker";
+import { emptyDraft, usePreferredModel, type Draft } from "./agentDraft";
 
-export interface Draft {
-  name: string;
-  role: string;
-  desc: string;
-  color: string;
-  shape: string;
-  face: string;
-  /** "" the character above, "vendor" a model's mark (vendor "" = follow the model) */
-  avatar: string;
-  vendor: string;
-  mode: "read-only" | "sandbox";
-  folder: string;
-  model: ModelRef | null;
-  effort: string;
-}
-
-export function emptyDraft(): Draft {
-  return { name: "", role: "", desc: "", color: COLORS[0], shape: "sq", face: "eyes", avatar: "", vendor: "", mode: teamMode("sandbox"), folder: "", model: null, effort: "" };
-}
+export { emptyDraft, usePreferredModel, type Draft };
 
 export type TemplateKey =
   | "lead" | "researcher" | "translator" | "weekly" | "review" | "frontend" | "backend" | "tester" | "architect" | "techdocs" | "release" | "uiux" | "designqa" | "uxwriter" | "visual" | "pm" | "userresearch" | "watch" | "data" | "writer" | "social" | "seo" | "community" | "campaign" | "support" | "oncall" | "sre" | "cicd" | "security" | "incident" | "cost";
@@ -107,23 +92,6 @@ export function ShuffleButton({ page, onNext, cat = "" }: { page: number; onNext
 
 /** The model a new agent starts on: the first of Settings › 路由与切换's
  *  order that is connected, else a strong one, else the first listed. */
-export function usePreferredModel(): ModelRef | null {
-  const models = useStore((s) => s.models);
-  const settingsDefault = useStore((s) => s.profile.defaultModels)?.[0];
-  return useMemo(() => {
-    const all = allModels(models);
-    if (settingsDefault) {
-      const hit = all.find((m) => refString(m.ref) === settingsDefault || refString({ ...m.ref, effort: undefined }) === settingsDefault.split("@")[0]);
-      if (hit) return hit.ref;
-    }
-    for (const want of ["claude-opus-5-5", "claude-sonnet-5-5", "gpt-6.2", "gpt-6.1", "gpt-6", "deepseek-v4-pro", "deepseek-flash"]) {
-      const hit = all.find((m) => m.ref.model.includes(want));
-      if (hit) return hit.ref;
-    }
-    return all[0]?.ref ?? null;
-  }, [models, settingsDefault]);
-}
-
 export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: Draft) => void }) {
   const models = useStore((s) => s.models);
   const [err, setErr] = useState(false);

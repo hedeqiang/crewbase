@@ -1,3 +1,4 @@
+import "../styles/09k-context-map.css";
 // The context window map: what the next request of an agent carries, as a
 // treemap (or a sorted list) of prompt sections, tools, tool calls and
 // messages, with the content of any block one click away.

@@ -9,7 +9,8 @@ import { t } from "../../i18n";
 import { costfmt, providerName, shortModel } from "../../format";
 import { useStore } from "../../store";
 import { modelMark, VendorTile } from "../Avatar";
-import { catName } from "../conversation/Arena";
+import "../../styles/22b-arena.css";
+import { catName } from "../conversation/arenaUtil";
 
 function secs(ms: number) {
   return ms >= 60_000 ? `${Math.round(ms / 60_000)}m` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;

@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
-import { isDocsLink } from "../store";
+import { useContext, useEffect, useState } from "react";
+import { getState, isDocsLink } from "../store";
 import { Play } from "lucide-react";
 import { API, type LinkCard } from "../api";
 import { t } from "../i18n";
-import { useStore } from "../store";
+import { FeedCtx } from "./MsgExtras";
 
 // Link cards (docs/previews.md, part 一): the first three http(s) links of
 // a message, unfurled by the daemon (GET /api/unfurl). Links in code are
@@ -71,7 +71,8 @@ function unfurl(url: string): Promise<LinkCard | null> {
 /** exclude: text whose links already have cards (an answer repeating the
  *  links of the message it answers shows no second card). */
 export function LinkCards({ text, mine, exclude }: { text: string; mine?: boolean; exclude?: string }) {
-  const on = useStore((s) => s.linkCards);
+  const ctx = useContext(FeedCtx);
+  const on = ctx ? ctx.linkCards : getState().linkCards;
   if (!on) return null;
   const seen = exclude ? new Set(cardLinks(exclude)) : null;
   const links = cardLinks(text).filter((u) => !seen?.has(u));

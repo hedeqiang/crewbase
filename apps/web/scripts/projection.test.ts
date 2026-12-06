@@ -76,3 +76,165 @@ test("project memoizes results in WeakMap per events array and card set", () => 
   const p5 = project(copy);
   assert.notEqual(p1, p5);
 });
+
+test("incremental COW project matches fresh full project at every step and preserves untouched item identity", () => {
+  const base = Date.parse("2026-01-01T10:00:00Z");
+  const at = (sec: number) => new Date(base + sec * 1000).toISOString();
+  const cards = new Set(["tool:custom_widget", "ext:card"]);
+  let seq = 0;
+  const next = (type: string, data: any, agent = "a1", sec = seq * 5): SessionEvent => {
+    seq++;
+    return { seq, session: "s1", type, agent, time: at(sec), data };
+  };
+
+  // Build a rich 120+ event session covering every projection branch
+  const all: SessionEvent[] = [
+    // Greeting turn (starters should turn false on first user message)
+    next("turn/start", { tag: "greeting", input: "init" }, "a1", 0),
+    next("message/assistant", { message: { parts: [{ type: "text", text: "Hi, I am your assistant!" }] } }, "a1", 2),
+    next("turn/end", { status: "completed" }, "a1", 4),
+    // First user message + multi-step turn with tools, progress, computer actions, approvals, media, pages, artifacts, previews
+    next("message/user", { text: "Please inspect and build the chart", to: "a1" }, "", 10),
+    next("turn/start", { input: "in1" }, "a1", 11),
+    next("step/start", { contextTokens: 1200, contextWindow: 128000, model: { provider: "openai", model: "gpt-5" } }, "a1", 12),
+    next("message/assistant", { model: { provider: "openai", model: "gpt-5" }, usage: { input: 100, output: 20 }, message: { parts: [{ type: "thinking", text: "Let me plan..." }, { type: "text", text: "Checking workspace" }, { type: "tool_call" }] } }, "a1", 14),
+    next("tool/call", { call: { id: "c1", name: "bash", args: { cmd: "ls -la" } } }, "a1", 15),
+    next("tool/progress", { callId: "c1", text: "running ls" }, "a1", 16),
+    next("approval/asked", { callId: "c1", reason: "Run shell" }, "a1", 17),
+    next("approval/decided", { callId: "c1", outcome: "allowed-once", by: "user" }, "a1", 18),
+    next("tool/result", { callId: "c1", name: "bash", content: "README.md\nsrc/" }, "a1", 19),
+    // Computer action + elicit approval
+    next("tool/call", { call: { id: "c2", name: "computer_click", args: { x: 10, y: 20 } } }, "a1", 20),
+    next("computer/action", { call: "c2", app: "Safari", action: "click", ok: true }, "a1", 21),
+    next("computer/action", { call: "c2", app: "Safari", action: "type", text: "hello", ok: true }, "a1", 22),
+    next("approval/asked", { callId: "e1", parent: "c2", elicit: { prompt: "Confirm?" } }, "a1", 23),
+    next("approval/decided", { callId: "e1", outcome: "allowed-once", message: "yes" }, "a1", 24),
+    next("tool/result", { callId: "c2", name: "computer_click", content: "clicked" }, "a1", 25),
+    // Plugin tool card + media joining inside turn + pages/artifacts/previews
+    next("tool/call", { call: { id: "c3", name: "custom_widget", args: { q: "sales" } } }, "a1", 26),
+    next("tool/result", { callId: "c3", name: "custom_widget", content: JSON.stringify({ ok: true, value: 42 }) }, "a1", 27),
+    next("media/generated", { kind: "image", path: "/tmp/a.png", mime: "image/png", size: 100, prompt: "chart", call: "c3" }, "a1", 28),
+    next("media/generated", { kind: "image", path: "/tmp/b.png", mime: "image/png", size: 200, prompt: "chart 2", call: "c3" }, "a1", 29),
+    next("page/shown", { path: "/out/p1.html", title: "v1" }, "a1", 30),
+    next("page/shown", { path: "/out/p1.html", title: "v2" }, "a1", 31),
+    next("open-artifact/artifact", { url: "art://1", title: "a1" }, "a1", 32),
+    next("open-artifact/artifact", { url: "art://1", title: "a2" }, "a1", 33),
+    next("preview/opened", { url: "http://127.0.0.1:3000" }, "a1", 34),
+    // Delegation + subagent
+    next("tool/call", { call: { id: "c4", name: "delegate", args: { task: "Research benchmarks" } } }, "a1", 35),
+    next("subagent/spawned", { childSession: "sub1", child: "researcher", task: "Research benchmarks", provider: "openai" }, "a1", 36),
+    next("tool/result", { callId: "c4", name: "delegate", content: "Delegated as d1 to researcher" }, "a1", 37),
+    next("subagent/finished", { childSession: "sub1", stopReason: "end_turn" }, "a1", 38),
+    next("step/start", { contextTokens: 2400, contextWindow: 128000, model: { provider: "openai", model: "gpt-5" } }, "a1", 39),
+    next("message/assistant", { model: { provider: "openai", model: "gpt-5" }, usage: { input: 200, output: 80 }, message: { parts: [{ type: "text", text: "All done!" }] } }, "a1", 40),
+    next("turn/end", { status: "completed" }, "a1", 41),
+    // Reactions & pins (add + update + remove)
+    next("message/reaction", { target: 4, emoji: "👍" }, "a1", 42),
+    next("message/reaction", { target: 4, emoji: "👍", from: "u1" }, "", 43),
+    next("message/reaction", { target: 4, emoji: "🔥" }, "a1", 44),
+    next("message/reaction", { target: 4, emoji: "👍", remove: true }, "a1", 45),
+    next("message/reaction", { target: 4, emoji: "🔥", remove: true }, "a1", 46),
+    next("message/pin", { target: 4 }, "", 47),
+    next("message/pin", { target: 34 }, "", 48),
+    next("message/pin", { target: 4, remove: true }, "", 49),
+    // Background delegation card + standalone video job lifecycle
+    next("message/user", { from: "delegation", text: "[委派结果] d1（研究员）完成：\n\nFound 3 metrics." }, "", 50),
+    next("media/video-job", { job: "vj1", status: "started", prompt: "demo", model: "veo", seconds: 5 }, "a1", 51),
+    next("media/generated", { kind: "video", job: "vj1", path: "/tmp/v.mp4", mime: "video/mp4", size: 5000 }, "a1", 52),
+    next("media/video-job", { job: "vj1", status: "done" }, "a1", 53),
+    next("media/video-job", { job: "vj2", status: "started", prompt: "fail", model: "veo" }, "a1", 54),
+    next("media/video-job", { job: "vj2", status: "failed", error: "quota" }, "a1", 55),
+    // Arena lifecycle (including arena session filtering from subruns)
+    next("arena/started", { id: "ar1", task: "Compare", category: "code", agent: "a1", models: ["openai/gpt-5", "anthropic/claude-4"] }, "a1", 60),
+    next("arena/run", { id: "ar1", index: 0, child: "m0", childSession: "as0" }, "a1", 61),
+    next("subagent/spawned", { childSession: "as0", child: "m0", task: "Compare", provider: "openai" }, "a1", 62),
+    next("arena/result", { id: "ar1", index: 0, status: "ok", answer: "A0", ms: 400, calls: 1, input: 10, output: 20, costUsd: 0.01, priced: true }, "a1", 63),
+    next("arena/run", { id: "ar1", index: 1, child: "m1", childSession: "as1" }, "a1", 64),
+    next("arena/result", { id: "ar1", index: 1, status: "ok", answer: "A1", ms: 300, calls: 1, input: 10, output: 25, costUsd: 0.02, priced: true }, "a1", 65),
+    next("arena/picked", { id: "ar1", index: 1 }, "a1", 66),
+    // Model chosen dedup, switched, mode, compaction, channel state/owner/handover, plugin event, trailing time divider edge case
+    next("model/chosen", { to: { provider: "openai", model: "gpt-5" } }, "a1", 1000),
+    next("model/chosen", { to: { provider: "anthropic", model: "claude-4" } }, "a1", 1002),
+    next("model/switched", { from: { provider: "anthropic", model: "claude-4" }, to: { provider: "google", model: "gemini-2.5" }, reason: "fallback" }, "a1", 1005),
+    next("mode/changed", { to: "plan" }, "a1", 1006),
+    next("compaction/summary", { summary: "Compact", tokensBefore: 2400, tokensAfter: 800, uptoSeq: 40 }, "a1", 1007),
+    next("channel/owner", { reason: "assigned", owner: "a2", prev: "a1", by: "user" }, "a1", 1008),
+    next("channel/handover", { from: "a1", to: "a2", note: "take over", files: ["a.ts"] }, "a1", 1009),
+    next("channel/state", { state: "active" }, "a1", 1010),
+    next("channel/state", { state: "paused", by: "user" }, "a1", 1011),
+    next("channel/state", { state: "archived", by: "user" }, "a1", 1012),
+    next("ext:card", { title: "hello" }, "a1", 1013),
+    next("queue/paused", {}, "", 1014),
+    next("queue/resumed", {}, "", 1015),
+    // Trailing time divider edge case: approval asked after >15min gap then removed on decision, followed by another event within 15min
+    next("tool/call", { call: { id: "c_gap", name: "bash", args: { cmd: "pwd" } } }, "a1", 3000),
+    next("approval/asked", { callId: "c_gap", reason: "pwd" }, "a1", 5000),
+    next("approval/decided", { callId: "c_gap", outcome: "allowed-once" }, "a1", 5005),
+    next("notice", { text: "after gap" }, "", 5010),
+  ];
+
+  // Add 10 more turns (50 more events) so total > 120 events
+  for (let round = 0; round < 10; round++) {
+    const t0 = 6000 + round * 30;
+    all.push(
+      next("message/user", { text: `Follow-up ${round}`, to: "a1" }, "", t0),
+      next("turn/start", { input: `r${round}` }, "a1", t0 + 1),
+      next("step/start", { contextTokens: 900 + round * 50, contextWindow: 128000, model: { provider: "openai", model: "gpt-5" } }, "a1", t0 + 2),
+      next("message/assistant", { model: { provider: "openai", model: "gpt-5" }, usage: { input: 50, output: 20 }, message: { parts: [{ type: "text", text: `Reply ${round}` }] } }, "a1", t0 + 3),
+      next("turn/end", { status: round === 9 ? "failed" : "completed", error: round === 9 ? "boom" : undefined }, "a1", t0 + 4),
+    );
+  }
+  // Finally a history/rewind event that forces clean full fallback
+  all.push(next("history/rewind", { from: 70, reason: "regenerate" }, "a1", 9000));
+  all.push(next("message/user", { text: "After rewind", to: "a1" }, "", 9005));
+
+  assert.ok(all.length >= 120);
+
+  let incEvents: SessionEvent[] = [];
+  const incSnaps: ReturnType<typeof project>[] = [];
+  const freshSnaps: ReturnType<typeof project>[] = [];
+
+  for (let i = 0; i < all.length; i++) {
+    incEvents = [...incEvents, all[i]];
+    const inc = project(incEvents, cards);
+    // Fresh clone of event objects forces full replay from scratch (misses incCache)
+    const freshEvents = incEvents.map((e) => ({ ...e }));
+    const fresh = project(freshEvents, cards);
+
+    assert.deepStrictEqual(inc, fresh, `Mismatch at event #${i + 1} (${all[i].type})`);
+    incSnaps.push(inc);
+    freshSnaps.push(fresh);
+
+    // Check untouched FeedItem objects keep strict === identity on non-rewind appends
+    if (i > 0 && all[i].type !== "history/rewind") {
+      const prev = incSnaps[i - 1];
+      if (prev.items.length >= 3) {
+        // The very first greeting turn and first user message are untouched after step 10
+        if (i > 10 && prev.items[0].k === "time" && inc.items[0].k === "time") {
+          assert.strictEqual(inc.items[0], prev.items[0], `Untouched item[0] changed identity at #${i + 1}`);
+        }
+        if (i > 10) {
+          const prevUser = prev.items.find((x) => x.k === "user" && x.id === "4");
+          const incUser = inc.items.find((x) => x.k === "user" && x.id === "4");
+          if (prevUser && incUser) {
+            assert.strictEqual(incUser, prevUser, `Untouched user item changed identity at #${i + 1}`);
+          }
+        }
+      }
+    }
+  }
+
+  // Verify past snapshots were NEVER mutated by subsequent incremental updates
+  for (let i = 0; i < incSnaps.length; i++) {
+    assert.deepStrictEqual(incSnaps[i], freshSnaps[i], `Snapshot #${i + 1} was mutated retroactively`);
+  }
+
+  // Verify branching from an earlier prefix is safe and exact
+  const prefix = all.slice(0, 20);
+  const branchA = [...prefix, next("notice", { text: "branch A" }, "", 9500)];
+  const branchB = [...prefix, next("notice", { text: "branch B" }, "", 9501)];
+  const pa = project(branchA, cards);
+  const pb = project(branchB, cards);
+  assert.deepStrictEqual(pa, project(branchA.map((e) => ({ ...e })), cards));
+  assert.deepStrictEqual(pb, project(branchB.map((e) => ({ ...e })), cards));
+});

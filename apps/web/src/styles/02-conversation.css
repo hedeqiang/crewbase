@@ -12,6 +12,7 @@
 .chico { width: 72px; height: 72px; border-radius: var(--r-16); background: var(--active); display: grid; place-items: center; color: var(--text2); }
 .chico svg { width: 32px; height: 32px; }
 .tmark { align-self: center; font-size: var(--fs-12); color: var(--muted); padding: 4px 0 0; }
+.m-user, .m-agent { content-visibility: auto; contain-intrinsic-size: auto 120px; }
 .m-user { display: flex; flex-direction: column; align-items: flex-end; }
 .bubble { background: var(--bubble); padding: 8px 14px; border-radius: var(--r-16) var(--r-16) var(--r-6) var(--r-16); max-width: min(560px, 85%); overflow-wrap: anywhere; white-space: pre-wrap; }
 .bubble .from { display: block; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }

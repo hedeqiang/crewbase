@@ -1,3 +1,4 @@
+import "../styles/22c-memory-profile.css";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Brain, ClipboardList, FileText, Flag, MessageSquare, Pencil, Search, StickyNote, Trash2, Users, X } from "lucide-react";
 import { API, MemAPI, type AgentView, type LibItem, type MemEntry, type MemList } from "../api";

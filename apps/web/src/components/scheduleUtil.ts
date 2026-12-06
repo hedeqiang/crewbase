@@ -1,7 +1,53 @@
+import { useCallback, useEffect, useState } from "react";
+import { API, type AgentView, type Followup, type Routine } from "../api";
 import { t, type Key } from "../i18n";
 import { openDesk } from "../store";
 
 export type AutomationTab = "routines" | "workflows";
+
+export interface ScheduleData {
+  routines: Routine[] | null;
+  followups: Followup[] | null;
+  reload: () => void;
+}
+
+/** This agent's routines and follow-ups, refreshed while the panel is open
+ *  (and whenever the agent's status changes: follow-ups are set and come
+ *  back in its turns). */
+export function useSchedule(agent: AgentView | undefined): ScheduleData {
+  const [routines, setRoutines] = useState<Routine[] | null>(null);
+  const [followups, setFollowups] = useState<Followup[] | null>(null);
+  const id = agent && agent.kind !== "chat" ? agent.id : "";
+  const reload = useCallback(() => {
+    if (!id) return;
+    API.routines().then(
+      (r) => setRoutines((r.routines ?? []).filter((x) => x.agent === id)),
+      () => setRoutines([]),
+    );
+    API.followups(id).then(
+      (r) => setFollowups(r.followups ?? []),
+      () => setFollowups([]),
+    );
+  }, [id]);
+  useEffect(() => {
+    setRoutines(null);
+    setFollowups(null);
+    reload();
+  }, [reload]);
+  useEffect(() => {
+    reload();
+  }, [agent?.status]);
+  useEffect(() => {
+    const h = setInterval(() => document.visibilityState === "visible" && reload(), 30_000);
+    return () => clearInterval(h);
+  }, [reload]);
+  return { routines, followups, reload };
+}
+
+/** How many things are scheduled (the tab's count). */
+export function scheduleCount(d: ScheduleData): number {
+  return (d.routines?.filter((r) => r.enabled).length ?? 0) + (d.followups?.length ?? 0);
+}
 
 export function scheduleLabel(s: string): string {
   if (!s || s === "manual") return t("auto.manual");

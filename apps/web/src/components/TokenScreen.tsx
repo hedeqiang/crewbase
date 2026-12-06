@@ -1,3 +1,4 @@
+import "../styles/05c-token-screen.css";
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { API, setToken } from "../api";

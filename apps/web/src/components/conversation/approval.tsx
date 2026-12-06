@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { catLabel } from "../settings/labels";
 import { Check, CircleX, AlarmClock } from "lucide-react";
 import { type AgentView, type ApprovalRequest } from "../../api";
@@ -7,9 +8,10 @@ import { argsPreview, type FeedItem } from "../../projection";
 import { useStore } from "../../store";
 import { ago, modeLabel } from "../../format";
 import { ApprovalActions } from "../Approval";
-import { ElicitHead } from "../Elicit";
 import { Markdown } from "../Markdown";
 import { toolLabel } from "./steps";
+
+const ElicitHead = lazy(() => import("../Elicit").then((m) => ({ default: m.ElicitHead })));
 
 /** Why a request asks, in the UI's language: the category ("删除文件"),
  *  and whether a rule or the default asked; the engine's own wording
@@ -131,7 +133,9 @@ function ElicitCard({ it, pending, req, name }: { it: Extract<FeedItem, { k: "ap
   }
   return (
     <div className={"qcard elcard" + (pending ? " wait" : "")}>
-      <ElicitHead req={it.req} agentName={name} />
+      <Suspense fallback={null}>
+        <ElicitHead req={it.req} agentName={name} />
+      </Suspense>
       {pending ? <ApprovalActions req={req} /> : <p className="small" style={{ margin: "10px 0 0" }}>{t("appr.expired")}</p>}
     </div>
   );

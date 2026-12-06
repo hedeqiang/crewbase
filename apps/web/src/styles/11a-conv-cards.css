@@ -1,0 +1,83 @@
+/* Boot conversation cards, touch hit targets, panel badge, update dot, turn-files & page cards. */
+.ptabn { position: absolute; top: 2px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: var(--r-pill); background: var(--accent); color: #fff; font-size: 10px; font-weight: 600; line-height: 14px; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
+.lfoot .ib { position: relative; }
+.updot { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--page); pointer-events: none; }
+.updot.static { position: static; display: inline-block; box-shadow: none; flex: none; }
+
+/* a docs page linked in an answer */
+.doccards { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 2px; max-width: 640px; }
+.doccard { border: 1px solid var(--border); border-radius: var(--r-12); background: var(--surface); overflow: hidden; }
+.doccard.bad { display: flex; align-items: center; gap: 8px; padding: 9px 12px; color: var(--muted); }
+.dch { display: flex; align-items: center; gap: 8px; padding: 9px 8px 9px 12px; border-bottom: 1px solid var(--border); }
+.dcic { width: 26px; height: 26px; border-radius: var(--r-6); display: grid; place-items: center; background: linear-gradient(135deg, #2a78d6, #6250d6); color: #fff; flex: none; }
+.dcic .emoji { font-size: var(--fs-16); }
+.dct { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; gap: 1px; }
+.dct b { font-size: var(--fs-14); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.dct:hover b { color: var(--accent-text); }
+.dcbody { display: block; width: 100%; text-align: left; position: relative; max-height: 200px; overflow: hidden; padding: 2px 14px 6px; font-size: var(--fs-13); cursor: pointer; overflow-wrap: anywhere; }
+.dcbody::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 44px; background: linear-gradient(transparent, var(--surface)); pointer-events: none; }
+.dcbody:hover { background: var(--hover); }
+.dcbody .fxmd { pointer-events: none; }
+.dcfoot { display: flex; align-items: center; gap: 10px; padding: 8px 12px 10px; flex-wrap: wrap; }
+
+/* touch screens: buttons a finger can hit (36px), message actions always shown */
+@media (pointer: coarse) {
+  .ix { width: 36px; height: 36px; border-radius: var(--r-8); }
+  .ptabs > .ix { width: 36px; height: 36px; }
+  .msgacts { opacity: 1; gap: 4px; }
+  .msgacts button, .msgacts .ix, .mact { width: 36px; height: 36px; }
+  .tg { width: 42px; height: 24px; border-radius: var(--r-12); }
+  .tg::after { width: 20px; height: 20px; }
+  .tg[aria-checked="true"]::after, .tg.on::after { transform: translateX(18px); }
+}
+
+.cbtn.qbtn { flex: none; }
+/* 撤销这一轮的改动 (TurnFiles.tsx): a reply action's panel */
+.menu.tfpop { padding: 0; overflow: hidden; display: flex; flex-direction: column; max-height: min(520px, 70vh); }
+.tfph { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: var(--fs-13); }
+.tfph b { font-weight: 600; }
+.tfl { flex: 1; min-height: 0; overflow: auto; }
+.tff + .tff { border-top: 1px solid var(--border); }
+.tff .fxdiff { border-top: 1px solid var(--border); }
+.tfpf { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--raised); }
+.tfpf .small { flex: 1; min-width: 0; line-height: 1.45; }
+.tfpf .btn { flex: none; }
+.tfundone { font-size: var(--fs-11); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--r-4); background: var(--sunken); color: var(--muted); }
+.tfph:has(.tfundone) .fxic { opacity: .55; text-decoration: line-through; }
+/* 发布到文档库 (Publish.tsx) */
+.tffrow { display: flex; align-items: center; }
+.tffrow .fxitem { flex: 1; min-width: 0; }
+.tffrow .pubb { flex: none; margin-right: 6px; }
+.pubb.ix { color: var(--muted); }
+.pubb.ix:hover:not(:disabled) { color: var(--text); }
+.pubb.pub-same { color: var(--ok-text); }
+.pubb.pub-file, .pubb.pub-both { color: var(--amber-text); }
+.pubb.pub-doc { color: var(--accent-text); }
+.btn.pubb { flex: none; gap: 4px; }
+.btn.pubb.pub-file, .btn.pubb.pub-both { background: var(--amber-soft); }
+.btn.pubb.pub-doc { background: var(--accent-soft); }
+.menu.pubpop { padding: 6px; }
+.pubh { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 4px; min-width: 0; }
+.pubh b { font-size: var(--fs-13); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pubst { margin: 0 8px 6px; line-height: 1.5; color: var(--text2); }
+.pubpop .pubst { padding: 6px 8px; border-radius: var(--r-6); background: var(--sunken); }
+.pubst.pub-file, .pubst.pub-both { color: var(--amber-text); }
+.pubst.pub-doc { color: var(--accent-text); }
+.fxpub { flex: none; display: inline-flex; color: var(--ok-text); }
+.fxpub.pub-file, .fxpub.pub-both { color: var(--amber-text); }
+.fxpub.pub-doc { color: var(--accent-text); }
+/* a visual reply (PageCard.tsx) */
+.pagecard { margin: 10px 0 6px; border: 1px solid var(--border2); border-radius: var(--r-12); overflow: hidden; background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / .04); }
+.pch { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px 12px; border-bottom: 1px solid var(--border); background: var(--raised); min-width: 0; }
+.pch .sp { flex: 1; }
+.pct { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.pch .ix { flex: none; width: 26px; height: 26px; display: inline-grid; place-items: center; border-radius: var(--r-6); color: var(--text2); }
+.pch .ix:hover { background: var(--hover); color: var(--text); }
+.pch .ix:disabled { opacity: .4; }
+.pcb { height: 460px; background: #fff; }
+.pagecard.tall .pcb { height: min(82vh, 900px); }
+.pcb iframe { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.pcmsg { height: 100%; display: grid; place-items: center; padding: 16px; text-align: center; background: var(--surface); }
+.pcnote { padding: 4px 12px; border-top: 1px solid var(--border); font-size: var(--fs-12); }
+@media (max-width: 600px) { .pcb { height: 520px; } }
+.amber-t { color: var(--amber-text); }

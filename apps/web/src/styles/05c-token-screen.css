@@ -1,0 +1,8 @@
+/* token & pair screen (components/TokenScreen.tsx, PairScreen.tsx) */
+.tokscreen { height: 100%; display: grid; place-items: center; padding: 16px; background: var(--page); }
+.tokcard { width: min(420px, 100%); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-16); box-shadow: var(--shadow); padding: 28px 24px; display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+.tokcard .logo { align-self: center; }
+.tokcard h1 { font-size: var(--fs-20); margin: 6px 0 0; text-align: center; letter-spacing: -.01em; }
+.tokcard p { margin: 0; color: var(--text2); font-size: var(--fs-13); text-align: center; }
+.tokcard .cmd { margin: 4px 0; text-align: center; }
+.tokcard .btn { justify-content: center; }

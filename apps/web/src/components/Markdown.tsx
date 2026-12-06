@@ -1,10 +1,11 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, lazy, memo, Suspense, type ReactNode } from "react";
 import { AppWindow, Check, Copy } from "lucide-react";
 import { previewSnippet } from "./Preview";
-import { MermaidBlock } from "./Mermaid";
 import { useCopy } from "../clipboard";
 import { t } from "../i18n";
 import { toast } from "../store";
+
+const MermaidBlock = lazy(() => import("./Mermaid").then((m) => ({ default: m.MermaidBlock })));
 
 // Markdown-lite: fenced code (with a copy button and the language),
 // headings, bullet / numbered / task lists, block quotes, rules, GFM
@@ -20,7 +21,7 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   return (
     <div className={"codewrap" + (lang ? " haslang" : "")}>
       {lang && <span className="codelang">{lang}</span>}
-      {/^html?$/i.test(lang ?? "") && code.trim() && (
+      {HTML_LANG_RE.test(lang ?? "") && code.trim() && (
         <button type="button" className="codecopy codeprev" aria-label={t("preview.btn")} title={t("preview.inPanel")} onClick={() => void previewSnippet(code)}>
           <AppWindow size={13} />
           <span>{t("preview.btn")}</span>
@@ -37,13 +38,28 @@ export function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   );
 }
 
+const INLINE_RE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+[^\s<>().,;:!?'"\u3000-\u303f\uff00-\uffef])|(~~[^~\n]+~~)/g;
+const HTML_LANG_RE = /^html?$/i;
+const MERMAID_LANG_RE = /^mermaid$/i;
+const FENCE_RE = /^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)/;
+const HR_RE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+const HEADING_RE = /^(#{1,6})\s+(.*?)(\s+#+)?\s*$/;
+const UL_RE = /^\s*[-*+]\s+/;
+const TASK_RE = /^\[([ xX])\]\s+/;
+const OL_RE = /^\s*\d+[.)]\s+/;
+const BQ_RE = /^\s*>/;
+const BQ_STRIP_RE = /^\s*>\s?/;
+const PARA_FENCE_RE = /^\s*(```|~~~)/;
+const PARA_HEAD_RE = /^(#{1,6})\s+/;
+const PARA_LIST_RE = /^\s*([-*+]|\d+[.)])\s+/;
+
 function inline(s: string, key = ""): ReactNode[] {
   const out: ReactNode[] = [];
-  const re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+[^\s<>().,;:!?'"\u3000-\u303f\uff00-\uffef])|(~~[^~\n]+~~)/g;
+  INLINE_RE.lastIndex = 0;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
-  while ((m = re.exec(s))) {
+  while ((m = INLINE_RE.exec(s))) {
     if (m.index > last) out.push(s.slice(last, m.index));
     const k = `${key}-${i++}`;
     if (m[1]) out.push(<code key={k}>{m[1].slice(1, -1)}</code>);
@@ -92,15 +108,15 @@ function withBreaks(lines: string[], key: string): ReactNode[] {
   return lines.flatMap((l, i) => (i ? [<br key={`${key}-br${i}`} />, ...inline(l, `${key}-${i}`)] : inline(l, `${key}-${i}`)));
 }
 
-export function Markdown({ text }: { text: string }) {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const lines = (text.includes("\r") ? text.replace(/\r\n/g, "\n") : text).split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
   let b = 0;
   while (i < lines.length) {
     const line = lines[i];
     const key = "b" + b++;
-    const fence = line.match(/^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)/);
+    const fence = line.match(FENCE_RE);
     if (fence) {
       const body: string[] = [];
       const close = new RegExp("^\\s*" + fence[2][0] + "{" + fence[2].length + ",}\\s*$");
@@ -112,12 +128,19 @@ export function Markdown({ text }: { text: string }) {
         body.push(indent && l.slice(0, indent).trim() === "" ? l.slice(indent) : l);
       }
       i++;
+      const codeStr = body.join("\n");
       blocks.push(
-        /^mermaid$/i.test(fence[3]) ? <MermaidBlock key={key} code={body.join("\n")} /> : <CodeBlock key={key} code={body.join("\n")} lang={fence[3] || undefined} />,
+        MERMAID_LANG_RE.test(fence[3]) ? (
+          <Suspense key={key} fallback={<CodeBlock code={codeStr} lang="mermaid" />}>
+            <MermaidBlock code={codeStr} />
+          </Suspense>
+        ) : (
+          <CodeBlock key={key} code={codeStr} lang={fence[3] || undefined} />
+        ),
       );
       continue;
     }
-    if (/^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(line)) {
+    if (HR_RE.test(line)) {
       blocks.push(<hr key={key} className="mdhr" />);
       i++;
       continue;
@@ -160,7 +183,7 @@ export function Markdown({ text }: { text: string }) {
       );
       continue;
     }
-    const h = line.match(/^(#{1,6})\s+(.*?)(\s+#+)?\s*$/);
+    const h = line.match(HEADING_RE);
     if (h) {
       const level = Math.min(h[1].length, 4) as 1 | 2 | 3 | 4;
       const Tag = `h${level}` as "h1" | "h2" | "h3" | "h4";
@@ -172,13 +195,13 @@ export function Markdown({ text }: { text: string }) {
       i++;
       continue;
     }
-    if (/^\s*[-*+]\s+/.test(line)) {
+    if (UL_RE.test(line)) {
       const items: string[] = [];
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*[-*+]\s+/, ""));
+      while (i < lines.length && UL_RE.test(lines[i])) items.push(lines[i++].replace(UL_RE, ""));
       blocks.push(
         <ul key={key}>
           {items.map((x, j) => {
-            const task = /^\[([ xX])\]\s+/.exec(x);
+            const task = TASK_RE.exec(x);
             if (!task) return <li key={j}>{inline(x, `${key}-${j}`)}</li>;
             return (
               <li key={j} className="task">
@@ -191,9 +214,9 @@ export function Markdown({ text }: { text: string }) {
       );
       continue;
     }
-    if (/^\s*\d+[.)]\s+/.test(line)) {
+    if (OL_RE.test(line)) {
       const items: string[] = [];
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*\d+[.)]\s+/, ""));
+      while (i < lines.length && OL_RE.test(lines[i])) items.push(lines[i++].replace(OL_RE, ""));
       blocks.push(
         <ol key={key}>
           {items.map((x, j) => (
@@ -203,9 +226,9 @@ export function Markdown({ text }: { text: string }) {
       );
       continue;
     }
-    if (/^\s*>/.test(line)) {
+    if (BQ_RE.test(line)) {
       const q: string[] = [];
-      while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ""));
+      while (i < lines.length && BQ_RE.test(lines[i])) q.push(lines[i++].replace(BQ_STRIP_RE, ""));
       blocks.push(<blockquote key={key}>{withBreaks(q, key)}</blockquote>);
       continue;
     }
@@ -213,13 +236,13 @@ export function Markdown({ text }: { text: string }) {
     while (
       i < lines.length &&
       lines[i].trim() &&
-      !/^\s*(```|~~~)/.test(lines[i]) &&
-      !/^(#{1,6})\s+/.test(lines[i]) &&
-      !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]) &&
-      !/^\s*>/.test(lines[i])
+      !PARA_FENCE_RE.test(lines[i]) &&
+      !PARA_HEAD_RE.test(lines[i]) &&
+      !PARA_LIST_RE.test(lines[i]) &&
+      !BQ_RE.test(lines[i])
     )
       para.push(lines[i++]);
     blocks.push(<p key={key}>{withBreaks(para, key)}</p>);
   }
   return <Fragment>{blocks}</Fragment>;
-}
+});

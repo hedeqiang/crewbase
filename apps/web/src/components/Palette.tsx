@@ -1,3 +1,4 @@
+import "../styles/05b-palette.css";
 import { keyLabel } from "../shortcuts";
 import { isComposing } from "../ime";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";

@@ -1,13 +1,15 @@
 import { jumpTo } from "../MsgExtras";
 import { Skeleton } from "../Skeleton";
 import { markEntering } from "../../lib/motion";
-import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
+import { Fragment, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import { ArrowDown, ChevronRight, ChevronLeft, History } from "lucide-react";
 import { type AgentView, type ChannelView } from "../../api";
 import { t } from "../../i18n";
 import { type FeedItem, type Rewind } from "../../projection";
-import { loadSession, setState, useStore, getState, markRead, type StreamBuf } from "../../store";
-import { TakeoverCard, takeoverReason } from "../Browser";
+import { loadSession, setState, useStore, useSessionStreams, getState, markRead } from "../../store";
+import { takeoverReason } from "../../lib/takeover";
+
+const TakeoverCard = lazy(() => import("../Browser").then((m) => ({ default: m.TakeoverCard })));
 import { detailLabel } from "../../format";
 import { Avatar, bubbleColor, bubbleVars } from "../Avatar";
 import { StreamMarkdown } from "../StreamMarkdown";
@@ -15,7 +17,7 @@ import { LiveThought } from "./timeline";
 import { MsgCtx, SessionCtx } from "./context";
 import { speaker, shortPath } from "./util";
 import { scrollMemo, FEED_WINDOW, blocks, groupFeed } from "./feedUtil";
-import { FeedRow } from "./FeedRow";
+import { FeedRow, rowAgents } from "./FeedRow";
 import { ChatOpening } from "./other";
 
 /** Messages a regenerate / edit took back from the model: one line,
@@ -35,7 +37,10 @@ function Superseded({ rw, rows, agents }: { rw: Rewind; rows: FeedItem[]; agents
         <div className="supbody">
           <MsgCtx.Provider value={null}>
             {groupFeed(rows).map((g) =>
-              g.items.map((x) => <FeedRow key={x.it.id} it={x.it} agents={agents} showModel={x.showModel} />),
+              g.items.map((x) => {
+                const [a, a2] = rowAgents(x.it, agents);
+                return <FeedRow key={x.it.id} it={x.it} agent={a} agent2={a2} showModel={x.showModel} />;
+              }),
             )}
           </MsgCtx.Provider>
         </div>
@@ -47,59 +52,34 @@ function Superseded({ rw, rows, agents }: { rw: Rewind; rows: FeedItem[]; agents
 /** Rows of one feed run, grouped as the feed renders them. */
 const Rows = memo(function Rows({ items, agents, firstNew }: { items: FeedItem[]; agents: Record<string, AgentView>; firstNew?: string | null }) {
   const grouped = useMemo(() => groupFeed(items), [items]);
+  const renderRow = (x: { it: FeedItem; showModel?: boolean }, withModel = true) => {
+    const [a, a2] = rowAgents(x.it, agents);
+    return <FeedRow key={x.it.id} it={x.it} agent={a} agent2={a2} showModel={withModel ? x.showModel : undefined} />;
+  };
   return (
     <>
       {grouped.map((g) =>
         firstNew && !g.sys && g.items.some((x) => x.it.id === firstNew) ? (
-          g.items.map((x) => (
-            <Fragment key={x.it.id}>
-              {x.it.id === firstNew && <NewDivider />}
-              <FeedRow it={x.it} agents={agents} showModel={x.showModel} />
-            </Fragment>
-          ))
+          g.items.map((x) => {
+            const [a, a2] = rowAgents(x.it, agents);
+            return (
+              <Fragment key={x.it.id}>
+                {x.it.id === firstNew && <NewDivider />}
+                <FeedRow it={x.it} agent={a} agent2={a2} showModel={x.showModel} />
+              </Fragment>
+            );
+          })
         ) : g.sys ? (
           <div className="sysgrp" key={g.items[0].it.id}>
-            {g.items.map((x) => (
-              <FeedRow key={x.it.id} it={x.it} agents={agents} />
-            ))}
+            {g.items.map((x) => renderRow(x, false))}
           </div>
         ) : (
-          g.items.map((x) => <FeedRow key={x.it.id} it={x.it} agents={agents} showModel={x.showModel} />)
+          g.items.map((x) => renderRow(x, true))
         ),
       )}
     </>
   );
 });
-
-const EMPTY_STREAMS: [string, StreamBuf][] = [];
-
-function useSessionStreams(sessionId: string): [string, StreamBuf][] {
-  const cache = useRef<{ src: Record<string, StreamBuf> | null; sid: string; val: [string, StreamBuf][] }>({
-    src: null,
-    sid: sessionId,
-    val: EMPTY_STREAMS,
-  });
-  return useStore((s) => {
-    const c = cache.current;
-    if (c.src === s.streams && c.sid === sessionId) return c.val;
-    const prefix = sessionId + "|";
-    const next: [string, StreamBuf][] = [];
-    for (const k in s.streams) {
-      if (k.startsWith(prefix)) next.push([k, s.streams[k]]);
-    }
-    if (
-      c.sid === sessionId &&
-      next.length === c.val.length &&
-      next.every(([k, v], i) => c.val[i][0] === k && c.val[i][1] === v)
-    ) {
-      c.src = s.streams;
-      return c.val;
-    }
-    const out = next.length ? next : EMPTY_STREAMS;
-    cache.current = { src: s.streams, sid: sessionId, val: out };
-    return out;
-  });
-}
 
 function LiveTail({
   sessionId,
@@ -434,8 +414,13 @@ export function Feed({
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
+    let raf = 0;
     const ro = new ResizeObserver(() => {
-      if (stick.current && busy.current) scrollToEnd(false);
+      if (!stick.current || !busy.current || raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (stick.current && busy.current) scrollToEnd(false);
+      });
     });
     const watch = () => {
       ro.disconnect();
@@ -446,6 +431,7 @@ export function Feed({
     const mo = new MutationObserver(watch);
     mo.observe(el, { childList: true });
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       ro.disconnect();
       mo.disconnect();
     };
@@ -536,9 +522,13 @@ export function Feed({
         ),
       )}
       </SessionCtx.Provider>
-      {takeovers.map((a) => (
-        <TakeoverCard key={a.id} agent={a} reason={takeoverReason(a) ?? ""} />
-      ))}
+      {takeovers.length > 0 && (
+        <Suspense fallback={null}>
+          {takeovers.map((a) => (
+            <TakeoverCard key={a.id} agent={a} reason={takeoverReason(a) ?? ""} />
+          ))}
+        </Suspense>
+      )}
       <LiveTail sessionId={sessionId} agent={agent} channel={channel} working={working} openTurns={openTurns} agents={agents} busyRef={busy} />
       </div>
       {!pinned && (

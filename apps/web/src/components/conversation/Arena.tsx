@@ -6,12 +6,13 @@
 //    when narrow) with its live answer, then its time, tokens and cost and
 //    选这个; the picked answer goes on as the conversation's reply
 
+import "../../styles/22b-arena.css";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Check, RotateCcw, ChevronDown, ChevronUp, Clock, Lightbulb, Plus, Search, Square, Swords, X } from "lucide-react";
 import { ArenaAPI, parseRef, refString, type AgentView, type ArenaSuggestion, type ChannelView, type ModelRef, type ModelsResponse } from "../../api";
 import { t, type Key } from "../../i18n";
 import { allModels, findModel, costfmt, modelOff, providerName, sameRef, shortModel, tokfmt } from "../../format";
-import { loadSession, openSubRun, toast, useStore } from "../../store";
+import { loadSession, openSubRun, toast, useAgentDoing, useStore, useStream } from "../../store";
 import type { ArenaItem, ArenaRun } from "../../projection";
 import { modelMark, VendorTile } from "../Avatar";
 import { makersOf, type Maker } from "../Roundtable";
@@ -19,36 +20,11 @@ import { Markdown } from "../Markdown";
 import { StreamMarkdown } from "../StreamMarkdown";
 import { ApprovalCard } from "./approval";
 import { SessionCtx } from "./context";
+import { ARENA_MAX, ARENA_MIN, catName, isRoundtable, rememberArena, rememberedArena } from "./arenaUtil";
 
-export const ARENA_MIN = 2;
-export const ARENA_MAX = 4;
-
-const CATS = ["code", "writing", "analysis", "translate", "qa", "other"] as const;
-/** A task category's name (写代码 / 写作 / …). */
-export function catName(c: string): string {
-  return t(`arena.cat.${(CATS as readonly string[]).includes(c) ? c : "other"}` as Key);
-}
+export { ARENA_MAX, ARENA_MIN, catName, isRoundtable, rememberArena };
 
 const plain = (r: ModelRef) => refString(r, false);
-const KEY = "crewbase.arenaModels";
-
-function remembered(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(KEY) || "[]");
-    return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-/** Keeps the models of the last arena for the next one. */
-export function rememberArena(refs: string[]) {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(refs));
-  } catch {
-    /* private window: the next arena starts from the defaults */
-  }
-}
 
 const usable = (models: ModelsResponse | null, s: string) => {
   const r = parseRef(s);
@@ -80,12 +56,6 @@ export function valueModel(models: ModelsResponse | null, mk: Maker): ModelRef {
   return (all.find((m) => VALUE_TIER.test(m.ref.model)) ?? all.find((m) => !FLAGSHIP.test(m.ref.model)) ?? all[0]).ref;
 }
 
-/** A 模型圆桌: a channel whose members each wear their model's mark. */
-export function isRoundtable(channel: ChannelView | undefined, agents: Record<string, AgentView>): boolean {
-  if (!channel || channel.members.length < 2) return false;
-  return channel.members.every((id) => agents[id]?.avatar === "vendor" && (agents[id]?.models?.length ?? 0) > 0);
-}
-
 /** The models an arena starts with: a roundtable's members' models; else
  *  the last arena's; else the model in use and the strongest of other makers. */
 export function defaultArena(models: ModelsResponse | null, current: ModelRef | null, channel: ChannelView | undefined, agents: Record<string, AgentView>): string[] {
@@ -96,7 +66,7 @@ export function defaultArena(models: ModelsResponse | null, current: ModelRef | 
   if (channel) for (const id of channel.members) if (agents[id]?.models?.[0]) add(plain(agents[id].models![0]));
   if (out.length >= ARENA_MIN) return out;
   out.length = 0;
-  for (const s of remembered()) add(s);
+  for (const s of rememberedArena()) add(s);
   if (out.length >= ARENA_MIN) return out;
   out.length = 0;
   // one good-value model per maker, the maker of the model in use first
@@ -251,9 +221,9 @@ function secs(ms: number): string {
  *  the latest message it wrote between tool calls. */
 function useLive(run: ArenaRun): { text: string; streaming: boolean; tool?: string } {
   const key = run.session && run.child ? `${run.session}|${run.child}` : "";
-  const stream = useStore((s) => (key ? s.streams[key] : undefined));
+  const stream = useStream(key);
   const events = useStore((s) => (run.session ? s.events[run.session] : undefined));
-  const doing = useStore((s) => (run.child ? s.doing[run.child] : undefined));
+  const doing = useAgentDoing(run.child);
   const done = !!run.result;
   useEffect(() => {
     if (run.session && !done) void loadSession(run.session);

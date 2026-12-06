@@ -1,63 +1,37 @@
-/* Crewbase web UI styles, in cascade order. Split from the old
-   src/styles.css: each file is a contiguous run of it, in its original
-   order. Keep this order; later files override earlier ones.
-
-   The 07* / 08* / 09* files were once three "additions" files, cut at
-   their sections and named for what they style; their order, and so the
-   built stylesheet, is unchanged. */
+/* Crewbase web UI boot styles, in cascade order.
+   Feature-specific sheets (settings, code, files, preview tab, library,
+   memory/profile, arena, context map, welcome, new agent, elicit, mermaid,
+   palette, token screen, update, etc.) are imported by their lazy components
+   so initial boot CSS stays small. */
 @import "./00-tokens.css";
 @import "./01-shell.css";
 @import "./02-conversation.css";
 @import "./03-composer.css";
 @import "./04-panel.css";
-@import "./05-settings.css";
+@import "./05a-primitives.css";
 @import "./06-responsive.css";
 @import "./07a-list.css";
 @import "./07b-modal.css";
 @import "./07c-conversation-extras.css";
 @import "./07d-panel-extras.css";
-@import "./07e-settings-extras.css";
-@import "./07f-welcome.css";
 @import "./07g-row-menus.css";
-@import "./07h-add-provider.css";
-@import "./07i-notify-settings.css";
-@import "./07j-import-role.css";
 @import "./08a-ui-slots.css";
 @import "./08b-attachments-media.css";
 @import "./08c-provider-marks.css";
-@import "./08d-hosts-members-board.css";
 @import "./08e-message-actions.css";
 @import "./08f-avatar-motion.css";
-@import "./08g-new-agent.css";
-@import "./08h-teams.css";
 @import "./08i-first-run.css";
 @import "./09a-working-memory.css";
-@import "./09b-im.css";
 @import "./09c-browser-frame.css";
-@import "./09d-market.css";
-@import "./09e-im-groups.css";
 @import "./09f-sub-results.css";
 @import "./09g-confirm-model-menu.css";
 @import "./09h-looks-computer.css";
 @import "./09i-narrow-misc.css";
-@import "./09j-update.css";
-@import "./09k-context-map.css";
 @import "./09l-turn-narration.css";
 @import "./09m-link-cards.css";
-@import "./10-preview-files.css";
-@import "./11-library.css";
+@import "./10a-conv-preview.css";
+@import "./11a-conv-cards.css";
 @import "./12-motion.css";
 @import "./13-design-pass.css";
-@import "./14-settings-layout.css";
-@import "./15-code.css";
-@import "./16-webhooks.css";
 @import "./17-timeline.css";
-@import "./18-proxy.css";
-@import "./19-elicit.css";
-@import "./20-code-pr.css";
 @import "./21-avatar-vendor.css";
-@import "./22a-chat-to-routine.css";
-@import "./22b-arena.css";
-@import "./22c-memory-profile.css";
-@import "./23-quota-accounts.css";
-@import "./24-add-provider-page.css";

@@ -1,3 +1,4 @@
+import "../styles/08d-hosts-members-board.css";
 // 任务板 (A-7): the task DAG shared by a conversation and its sub-agents.
 // Shown in the right panel's 任务 tab; agents edit it with task_* tools,
 // people here. Live via SSE "board.changed".

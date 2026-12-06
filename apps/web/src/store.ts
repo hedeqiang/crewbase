@@ -4,7 +4,7 @@
 // the REST API or applied from SSE pushes; the conversation is a projection
 // of the session events.
 
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo, useRef, useSyncExternalStore } from "react";
 import {
   API,
   DEFAULT_TEAM,
@@ -394,12 +394,30 @@ let state: State = {
 };
 
 const subs = new Set<() => void>();
+const streamSubs = new Set<() => void>();
+const doingSubs = new Set<() => void>();
+const liveModelSubs = new Set<() => void>();
+const draftSubs = new Set<() => void>();
+
+const noopSub = () => () => {};
+
+function subOf(set: Set<() => void>) {
+  return (f: () => void): (() => void) => {
+    set.add(f);
+    return () => set.delete(f);
+  };
+}
+
+const subscribeStreams = subOf(streamSubs);
+const subscribeDoing = subOf(doingSubs);
+const subscribeLiveModel = subOf(liveModelSubs);
+const subscribeDrafts = subOf(draftSubs);
 
 export function getState(): State {
   return state;
 }
 
-/** Calls f after every change (the router follows the store with it). */
+/** Calls f after every non-ephemeral change (the router follows the store with it). */
 export function subscribe(f: () => void): () => void {
   subs.add(f);
   return () => subs.delete(f);
@@ -410,8 +428,12 @@ export function subscribe(f: () => void): () => void {
 const besideWidth = () => window.matchMedia("(min-width: 961px) and (max-width: 1100px)").matches;
 let listFoldedForPanel = false;
 
+const EPHEMERAL_KEYS = new Set<string>(["streams", "doing", "liveModel", "drafts"]);
+
 export function setState(patch: Partial<State> | ((s: State) => Partial<State>)) {
   let p = typeof patch === "function" ? patch(state) : patch;
+  const keys = Object.keys(p);
+  if (keys.length === 0) return;
   if ("panelOpen" in p && p.panelOpen !== state.panelOpen && typeof window !== "undefined" && besideWidth()) {
     if (p.panelOpen && state.listOpen && !("listOpen" in p)) {
       p = { ...p, listOpen: false };
@@ -426,11 +448,80 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
   if ("current" in p) LS.set("current", state.current);
   if ("drafts" in p) saveDrafts();
   if ("panelOpen" in p && !midWidth()) LS.set("panel", state.panelOpen ? "1" : "0");
-  subs.forEach((f) => f());
+  let notifyMain = false;
+  for (const k of keys) {
+    if (!EPHEMERAL_KEYS.has(k)) {
+      notifyMain = true;
+      break;
+    }
+  }
+  if (notifyMain) subs.forEach((f) => f());
+  if ("streams" in p) streamSubs.forEach((f) => f());
+  if ("doing" in p) doingSubs.forEach((f) => f());
+  if ("liveModel" in p) liveModelSubs.forEach((f) => f());
+  if ("drafts" in p) draftSubs.forEach((f) => f());
 }
 
 export function useStore<T>(sel: (s: State) => T): T {
   return useSyncExternalStore(subscribe, () => sel(state));
+}
+
+export function useStream(key: string): StreamBuf | undefined {
+  return useSyncExternalStore(key ? subscribeStreams : noopSub, () => (key ? state.streams[key] : undefined));
+}
+
+export function useAllStreams(): Record<string, StreamBuf> {
+  return useSyncExternalStore(subscribeStreams, () => state.streams);
+}
+
+const EMPTY_STREAMS: [string, StreamBuf][] = [];
+
+export function useSessionStreams(sessionId: string): [string, StreamBuf][] {
+  const cache = useRef<{ src: Record<string, StreamBuf> | null; sid: string; val: [string, StreamBuf][] }>({
+    src: null,
+    sid: sessionId,
+    val: EMPTY_STREAMS,
+  });
+  return useSyncExternalStore(subscribeStreams, () => {
+    const c = cache.current;
+    if (c.src === state.streams && c.sid === sessionId) return c.val;
+    const prefix = sessionId + "|";
+    const next: [string, StreamBuf][] = [];
+    for (const k in state.streams) {
+      if (k.startsWith(prefix)) next.push([k, state.streams[k]]);
+    }
+    if (
+      c.sid === sessionId &&
+      next.length === c.val.length &&
+      next.every(([k, v], i) => c.val[i][0] === k && c.val[i][1] === v)
+    ) {
+      c.src = state.streams;
+      return c.val;
+    }
+    const out = next.length ? next : EMPTY_STREAMS;
+    cache.current = { src: state.streams, sid: sessionId, val: out };
+    return out;
+  });
+}
+
+export function useDoing(): State["doing"] {
+  return useSyncExternalStore(subscribeDoing, () => state.doing);
+}
+
+export function useAgentDoing(agentId?: string): State["doing"][string] {
+  return useSyncExternalStore(agentId ? subscribeDoing : noopSub, () => (agentId ? state.doing[agentId] : undefined));
+}
+
+export function useLiveModelState(agentId?: string): LiveModel | undefined {
+  return useSyncExternalStore(agentId ? subscribeLiveModel : noopSub, () => (agentId ? state.liveModel[agentId] : undefined));
+}
+
+export function useDraft(sessionId: string): string {
+  return useSyncExternalStore(subscribeDrafts, () => state.drafts[sessionId] ?? "");
+}
+
+export function setDraftState(sessionId: string, value: string) {
+  setState((s) => (s.drafts[sessionId] === value ? {} : { drafts: { ...s.drafts, [sessionId]: value } }));
 }
 
 // ---------------------------------------------------------------- UI actions

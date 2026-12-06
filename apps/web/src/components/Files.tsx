@@ -1,3 +1,4 @@
+import "../styles/10-preview-files.css";
 import { Skeleton } from "./Skeleton";
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {

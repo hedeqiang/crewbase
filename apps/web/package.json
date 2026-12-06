@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node scripts/check-css-tokens.mjs && node scripts/check-i18n.mjs && tsc -p . && vite build",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc -p .",
     "preview": "vite preview",
     "check-css": "node scripts/check-css-tokens.mjs",

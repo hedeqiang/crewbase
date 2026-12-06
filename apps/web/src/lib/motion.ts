@@ -62,14 +62,20 @@ export function installExitGhosts() {
     if (reducedMotion()) return;
     let n = 0;
     for (const r of records) {
-      if (!(r.target as Node).isConnected) continue;
-      r.removedNodes.forEach((node) => {
-        if (!(node instanceof HTMLElement) || node.dataset.exit !== undefined || n > 6) return;
+      if (r.removedNodes.length === 0) continue;
+      const target = r.target;
+      if (!target.isConnected) continue;
+      // Exit ghosts only apply to overlays/bars outside the conversation feed;
+      // skip feed mutations immediately to avoid walking 60fps streaming DOM churn.
+      if (target instanceof Element && target.closest(".feed")) continue;
+      for (let i = 0; i < r.removedNodes.length; i++) {
+        const node = r.removedNodes[i];
+        if (!(node instanceof HTMLElement) || node.dataset.exit !== undefined || n > 6) continue;
         if (node.matches(GHOST)) {
           n++;
-          ghost(node, r.target, r.nextSibling);
+          ghost(node, target, r.nextSibling);
         }
-      });
+      }
     }
   }).observe(document.body, { childList: true, subtree: true });
 }
@@ -93,7 +99,17 @@ export function markEntering(root: HTMLElement, session: string): () => void {
     if (reducedMotion() || root.dataset.sess !== session) return;
     // a finished answer replacing its live stream is the same text: it
     // does not come in again
-    const replacesStream = records.some((r) => Array.from(r.removedNodes).some((n) => n instanceof HTMLElement && n.classList.contains("live")));
+    let replacesStream = false;
+    outer: for (let i = 0; i < records.length; i++) {
+      const rem = records[i].removedNodes;
+      for (let j = 0; j < rem.length; j++) {
+        const node = rem[j];
+        if (node instanceof HTMLElement && node.classList.contains("live")) {
+          replacesStream = true;
+          break outer;
+        }
+      }
+    }
     for (const r of records) {
       const p = r.target as HTMLElement;
       const inFeed = p === root;

@@ -1,3 +1,4 @@
+import "../styles/11-library.css";
 // 文档库: the team's documents — what people uploaded, what agents saved and
 // the images and videos they generated (features/library). A full page for
 // browsing and managing, and a compact right-panel tab to drag documents

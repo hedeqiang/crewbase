@@ -1,3 +1,4 @@
+import "../../styles/22a-chat-to-routine.css";
 import { EmptyState } from "../EmptyState";
 import { Skeleton } from "../Skeleton";
 import { lazy, Suspense, useEffect, useState } from "react";
