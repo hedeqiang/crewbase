@@ -392,8 +392,10 @@ export interface ProviderPreset {
   baseURL: string;
   keyURL?: string;
   icon?: string;
-  /** "" = model vendor, "platform" = aggregator / inference platform */
+  /** "" = intl vendor, "cn" = CN vendor, "platform" = aggregator, "local" = on this machine */
   group?: string;
+  /** local runtimes where an API key is optional */
+  optionalKey?: boolean;
   modelHint?: string;
   /** what it offers, in a few words */
   desc?: string;

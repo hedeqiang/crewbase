@@ -68,11 +68,12 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
     const ql = q.trim().toLowerCase();
     return (presets ?? []).filter((p) => !ql || p.name.toLowerCase().includes(ql) || p.id.includes(ql));
   }, [presets, q]);
-  // the three kinds of preset; on the page a row of chips picks one
+  // the four kinds of preset; on the page a row of chips picks one
   const [cat, setCat] = useState<"all" | Group>("all");
-  const groups = (["intl", "cn", "platform"] as Group[]).map((g) => ({ g, items: list.filter((p) => groupOf(p) === g) }));
-  const vendors = list.filter((p) => groupOf(p) !== "platform");
-  const platforms = list.filter((p) => p.group === "platform");
+  const groups = (["local", "intl", "cn", "platform"] as Group[]).map((g) => ({ g, items: list.filter((p) => groupOf(p) === g) }));
+  const locals = list.filter((p) => groupOf(p) === "local");
+  const vendors = list.filter((p) => groupOf(p) === "intl" || groupOf(p) === "cn");
+  const platforms = list.filter((p) => groupOf(p) === "platform");
   const showCustom = !q.trim() || t("ap.custom").toLowerCase().includes(q.trim().toLowerCase()) || !list.length;
   // Esc on the page: from the key step back to the list, from the list out
   useEffect(() => {
@@ -208,6 +209,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
 
   const idTaken = !edit && !!id && existing.includes(id) && !test?.ok;
   const showIdent = custom || !!edit;
+  const keyOptional = !!pre?.optionalKey || isLocalURL(baseURL);
 
   const card = (p: ProviderPreset) => {
     const added = existing.includes(p.id);
@@ -253,6 +255,12 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                 <div className="small ap-loading">
                   <Loader2 size={14} className="spin" /> {t("common.loading")}
                 </div>
+              )}
+              {locals.length > 0 && (
+                <>
+                  <div className="ap-sec">{t("ap.g.local")}</div>
+                  <div className="ap-grid">{locals.map(card)}</div>
+                </>
               )}
               {vendors.length > 0 && (
                 <>
@@ -379,7 +387,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
               )}
               <label className="fl">
                 <span className="flh">
-                  {t("ap.key")}
+                  {keyOptional ? t("ap.keyOptional") : t("ap.key")}
                   {pre?.keyURL && (
                     <button type="button" className="linkbtn ap-keylink" onClick={() => open(pre.keyURL)}>
                       {t("ap.getKey")} <ExternalLink size={12} />
@@ -394,20 +402,29 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                     autoComplete="off"
                     spellCheck={false}
                     value={key}
-                    placeholder={edit ? t("ap.keyKeep", { masked: edit.masked || "••••" }) : "sk-…"}
+                    placeholder={edit ? t("ap.keyKeep", { masked: edit.masked || "••••" }) : keyOptional ? t("ap.keyOptionalPh") : "sk-…"}
                     onChange={(e) => {
                       setKey(e.target.value);
                       if (!edit) setTest(null);
                     }}
-                    onKeyDown={(e) => e.key === "Enter" && (key || edit) && void runTest()}
+                    onKeyDown={(e) => e.key === "Enter" && (key || edit || keyOptional) && void runTest()}
                   />
                 </span>
-                <span className="small ap-keynote">{edit ? t("ap.keyKeepNote") : t("ap.keyNote")}</span>
+                <span className="small ap-keynote">{edit ? t("ap.keyKeepNote") : keyOptional ? t("ap.keyOptionalNote") : t("ap.keyNote")}</span>
               </label>
-              {showIdent ? (
+              {showIdent || keyOptional ? (
                 <label className="fl">
                   <span>{t("ap.base")}</span>
-                  <input className="fi sm mono" value={baseURL} placeholder="https://…/v1" onChange={(e) => setBaseURL(e.target.value)} />
+                  <input
+                    className="fi sm mono"
+                    value={baseURL}
+                    placeholder={keyOptional ? "http://127.0.0.1:8000/v1" : "https://…/v1"}
+                    onChange={(e) => {
+                      setBaseURL(e.target.value);
+                      if (!edit) setTest(null);
+                    }}
+                    onKeyDown={(e) => e.key === "Enter" && (key || edit || keyOptional) && baseURL && void runTest()}
+                  />
                 </label>
               ) : (
                 <details className="ap-adv">
@@ -435,6 +452,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                     <option value="openai:always">OpenAI Responses</option>
                     {!edit && <option value="anthropic">Anthropic Messages</option>}
                     {!edit && <option value="gemini">Google Gemini</option>}
+                    {!edit && <option value="ollama">Ollama Native API</option>}
                   </select>
                   {api === "openai" && <span className="small muted">{t(`ap.proto.${resp || "never"}Hint` as Key)}</span>}
                 </label>
@@ -493,7 +511,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                     {edit ? t("ap.save", { n: chosen.length }) : t("ap.add", { n: chosen.length })}
                   </button>
                 ) : (
-                  <button className="btn pri" type="button" disabled={busy !== "" || (!key && !edit) || !id || !baseURL} onClick={() => void runTest()}>
+                  <button className="btn pri" type="button" disabled={busy !== "" || (!key && !edit && !keyOptional) || !id || !baseURL} onClick={() => void runTest()}>
                     {busy === "test" ? <Loader2 size={14} className="spin" /> : null}
                     {t("ap.test")}
                   </button>
@@ -620,23 +638,28 @@ function ProviderAside({
   onOpen: (url?: string) => void;
 }) {
   const done = { key: !!test?.ok || !!test?.manualModels, models: !!test?.ok };
+  const isLocal = !!pre?.optionalKey || isLocalURL(baseURL);
   const steps = custom
     ? [t("apx.c1"), t("apx.c2"), t("apx.c3")]
-    : [pre?.keyURL ? t("apx.s1", { name: pre?.name ?? "" }) : t("apx.s1nolink"), t("apx.s2"), t("apx.s3")];
+    : isLocal
+      ? [t("apx.l1", { name: pre?.name ?? "" }), t("apx.l2"), t("apx.l3")]
+      : [pre?.keyURL ? t("apx.s1", { name: pre?.name ?? "" }) : t("apx.s1nolink"), t("apx.s2"), t("apx.s3")];
   const proto =
     api === "anthropic"
       ? "Anthropic Messages"
       : api === "gemini"
         ? "Google Gemini"
-        : !custom
-          ? pre?.id === "openai"
-            ? t("ap.proto.auto")
-            : "OpenAI Chat Completions"
-          : resp === "auto"
-            ? t("ap.proto.auto")
-            : resp === "always"
-              ? "OpenAI Responses"
-              : "OpenAI Chat Completions";
+        : api === "ollama"
+          ? "Ollama Native API"
+          : !custom
+            ? pre?.id === "openai"
+              ? t("ap.proto.auto")
+              : "OpenAI Chat Completions"
+            : resp === "auto"
+              ? t("ap.proto.auto")
+              : resp === "always"
+                ? "OpenAI Responses"
+                : "OpenAI Chat Completions";
   return (
     <aside className="apk-side" aria-label={t("apx.title")}>
       <section className="apk-card">
@@ -693,9 +716,28 @@ function ProviderAside({
   );
 }
 
-/** The kinds of preset: international vendors, Chinese vendors, platforms. */
-type Group = "intl" | "cn" | "platform";
-const groupOf = (p: ProviderPreset): Group => (p.group === "platform" ? "platform" : p.group === "cn" ? "cn" : "intl");
+/** The kinds of preset: local on-this-machine runtimes, international vendors, Chinese vendors, platforms. */
+type Group = "local" | "intl" | "cn" | "platform";
+const groupOf = (p: ProviderPreset): Group =>
+  p.group === "local" ? "local" : p.group === "platform" ? "platform" : p.group === "cn" ? "cn" : "intl";
+
+function isLocalURL(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    const h = u.hostname.toLowerCase();
+    return (
+      h === "localhost" ||
+      h === "127.0.0.1" ||
+      h === "::1" ||
+      h.endsWith(".local") ||
+      /^10\./.test(h) ||
+      /^192\.168\./.test(h) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    );
+  } catch {
+    return false;
+  }
+}
 
 /** Providers new in this version: a dot on their card until the add
  *  dialog has been opened once. */

@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -29,6 +31,7 @@ import (
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/anthropic"
 	"github.com/hedeqiang/crewbase/providers/llm/gemini"
+	"github.com/hedeqiang/crewbase/providers/llm/local"
 	"github.com/hedeqiang/crewbase/providers/llm/magpie"
 	"github.com/hedeqiang/crewbase/providers/llm/openai"
 )
@@ -40,6 +43,7 @@ const (
 	APIOpenAI    = "openai"    // Chat Completions (OpenAI, DeepSeek, Qwen, …)
 	APIAnthropic = "anthropic" // Messages
 	APIGemini    = "gemini"
+	APIOllama    = "ollama" // Native Ollama API (/api/chat, /api/embed, /api/tags)
 )
 
 // Provider is one user-added provider.
@@ -78,9 +82,12 @@ type Preset struct {
 	BaseURL string `json:"baseURL"`
 	KeyURL  string `json:"keyURL,omitempty"` // where to get a key
 	Icon    string `json:"icon,omitempty"`   // vendor icon key (LobeHub icons in the UI)
-	// Group is "" for model vendors, "platform" for aggregators and
-	// inference platforms (shown in a second section).
+	// Group is "" for international model vendors, "cn" for Chinese vendors,
+	// "platform" for aggregators/inference platforms, and "local" for
+	// on-this-machine / self-hosted local model runtimes.
 	Group string `json:"group,omitempty"`
+	// OptionalKey marks local runtimes where an API key is not required.
+	OptionalKey bool `json:"optionalKey,omitempty"`
 	// ModelHint is shown when the provider cannot list its models and the
 	// person types model ids.
 	ModelHint string `json:"modelHint,omitempty"`
@@ -89,10 +96,18 @@ type Preset struct {
 }
 
 // Presets are offered in the UI; anything else is "自定义（OpenAI 兼容）".
-// Groups: "" international model vendors, "cn" Chinese model vendors (and
-// their international endpoints), "platform" aggregators and inference
-// platforms. Local runtimes (Ollama, LM Studio) are found by llm-local.
+// Groups: "local" on-this-machine runtimes, "" international model vendors,
+// "cn" Chinese model vendors (and their international endpoints),
+// "platform" aggregators and inference platforms.
 var Presets = []Preset{
+	// on-this-machine / local model runtimes
+	{ID: "ollama", Name: "Ollama", API: APIOllama, BaseURL: "http://127.0.0.1:11434", Icon: "ollama", Group: "local", OptionalKey: true, Desc: "本机开源模型与本地向量嵌入（默认 :11434）"},
+	{ID: "lmstudio", Name: "LM Studio", API: APIOpenAI, BaseURL: "http://127.0.0.1:1234/v1", Icon: "lmstudio", Group: "local", OptionalKey: true, Desc: "桌面端本地模型运行器，OpenAI 兼容（默认 :1234）"},
+	{ID: "omlx", Name: "oMLX", API: APIOpenAI, BaseURL: "http://127.0.0.1:8000/v1", Icon: "omlx", Group: "local", OptionalKey: true, Desc: "Apple Silicon MLX 本地推理服务，支持 KV 缓存与批处理"},
+	{ID: "gpustack", Name: "GPUStack", API: APIOpenAI, BaseURL: "http://127.0.0.1:80/v1-openai", Icon: "gpustack", Group: "local", OptionalKey: true, Desc: "GPU 集群与本机模型推理平台，支持多卡与 Embedding"},
+	{ID: "mlx-serve", Name: "MLX-Serve", API: APIOpenAI, BaseURL: "http://127.0.0.1:8080/v1", Icon: "mlx-serve", Group: "local", OptionalKey: true, Desc: "Apple Silicon MLX 轻量本地推理服务（mlx-serve / mlx_lm）"},
+	{ID: "llama-cpp", Name: "llama.cpp", API: APIOpenAI, BaseURL: "http://127.0.0.1:8080/v1", Icon: "llama-cpp", Group: "local", OptionalKey: true, Desc: "GGUF 轻量本地推理引擎 llama-server（默认 :8080）"},
+	{ID: "vllm", Name: "vLLM", API: APIOpenAI, BaseURL: "http://127.0.0.1:8000/v1", Icon: "vllm", Group: "local", OptionalKey: true, Desc: "高吞吐开源推理引擎（OpenAI 兼容）"},
 	// international model vendors
 	{ID: "anthropic", Name: "Anthropic", API: APIAnthropic, BaseURL: "https://api.anthropic.com", KeyURL: "https://console.anthropic.com/settings/keys", Icon: "anthropic", Desc: "Claude 系列，官方 API"},
 	{ID: "openai", Name: "OpenAI", API: APIOpenAI, BaseURL: "https://api.openai.com/v1", KeyURL: "https://platform.openai.com/api-keys", Icon: "openai", Desc: "GPT 与 o 系列，官方 API"},
@@ -196,8 +211,15 @@ func (s *Service) adapter(ctx *kernel.Context, p Provider) (llm.Adapter, error) 
 		return anthropic.New(ctx, anthropic.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Models: specsAnthropic(p.Models)}), nil
 	case APIGemini:
 		return gemini.New(ctx, gemini.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Models: specsGemini(p.Models, p.Kinds)}), nil
+	case APIOllama:
+		return local.NewOllama(ctx, local.ServerConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef}), nil
 	default:
 		pc := openai.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Responses: openai.ResponsesMode(p.Responses)}
+		if pr, ok := presetByID(p.Preset); ok && pr.Group == "local" {
+			pc.Kind = "local"
+		} else if p.KeyRef == "" && isLocalBaseURL(p.BaseURL) {
+			pc.Kind = "local"
+		}
 		if _, ok := openai.Presets[p.Preset]; ok {
 			pc.Preset = p.Preset
 		}
@@ -320,7 +342,7 @@ func (in *Input) normalize() error {
 		in.API = APIOpenAI
 	}
 	switch in.API {
-	case APIOpenAI, APIAnthropic, APIGemini:
+	case APIOpenAI, APIAnthropic, APIGemini, APIOllama:
 	default:
 		return fmt.Errorf("unknown api %q", in.API)
 	}
@@ -338,10 +360,34 @@ func (in *Input) normalize() error {
 		return errors.New("id must be lower-case letters, digits and dashes (max 32)")
 	}
 	in.BaseURL = strings.TrimRight(strings.TrimSpace(in.BaseURL), "/")
-	if in.BaseURL != "" && !strings.HasPrefix(in.BaseURL, "https://") && !strings.HasPrefix(in.BaseURL, "http://127.0.0.1") && !strings.HasPrefix(in.BaseURL, "http://localhost") {
-		return errors.New("base URL must use https (http is only allowed for localhost)")
+	if in.BaseURL != "" && !strings.HasPrefix(in.BaseURL, "https://") && !isLocalBaseURL(in.BaseURL) {
+		return errors.New("base URL must use https (http is only allowed for localhost or private network)")
 	}
 	return nil
+}
+
+// isLocalBaseURL reports whether raw is an http(s) URL pointing to loopback
+// or a private LAN host (e.g. local Ollama / oMLX / GPUStack / llama.cpp).
+func isLocalBaseURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || host == "127.0.0.1" || host == "::1" || strings.HasSuffix(host, ".local") {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	return false
+}
+
+func isKeyOptional(preset, baseURL string) bool {
+	if pr, ok := presetByID(preset); ok && pr.OptionalKey {
+		return true
+	}
+	return isLocalBaseURL(baseURL)
 }
 
 // TestResult reports a connection test.
@@ -443,7 +489,7 @@ func (s *Service) Add(in Input) (Provider, error) {
 			return Provider{}, fmt.Errorf("store API key: %w", err)
 		}
 	}
-	if p.KeyRef == "" {
+	if p.KeyRef == "" && !isKeyOptional(p.Preset, p.BaseURL) {
 		return Provider{}, errors.New("an API key is required")
 	}
 	if !exists {

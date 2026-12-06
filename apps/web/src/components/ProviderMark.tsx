@@ -27,6 +27,7 @@ const KNOWN_ICONS = new Set<string>([
   "cohere", "nvidia", "azure", "bedrock", "vertexai", "cloudflare", "antigravity", "meta", "githubcopilot",
   "cerebras", "deepinfra", "sambanova", "nebius", "novita", "hyperbolic", "huggingface", "github", "vercel", "modelscope",
   "ppio", "qiniu", "infinigence", "giteeai", "aihubmix", "ai302", "zai", "xiaomimimo",
+  "omlx", "gpustack", "mlx-serve", "llama-cpp",
 ]);
 
 let extraLoaded = false;
@@ -78,7 +79,7 @@ export const AVATAR_VENDORS: { group: "intl" | "cn" | "platform"; keys: string[]
   { group: "cn", keys: ["deepseek", "qwen", "kimi", "moonshot", "zhipu", "minimax", "doubao", "volcengine", "hunyuan", "wenxin", "baichuan", "stepfun", "yi", "spark"] },
   {
     group: "platform",
-    keys: ["openrouter", "siliconcloud", "groq", "together", "fireworks", "nvidia", "azure", "bedrock", "vertexai", "cloudflare", "cursor", "opencode", "antigravity", "ollama", "lmstudio", "vllm"],
+    keys: ["openrouter", "siliconcloud", "groq", "together", "fireworks", "nvidia", "azure", "bedrock", "vertexai", "cloudflare", "cursor", "opencode", "antigravity", "ollama", "lmstudio", "omlx", "gpustack", "mlx-serve", "llama-cpp", "vllm"],
   },
 ];
 
@@ -119,7 +120,9 @@ export const PICKABLE: { key: string; name: string; en?: string }[] = [
   { key: "together", name: "Together" }, { key: "fireworks", name: "Fireworks" }, { key: "perplexity", name: "Perplexity" },
   { key: "cohere", name: "Cohere" }, { key: "nvidia", name: "NVIDIA" }, { key: "azure", name: "Azure" },
   { key: "bedrock", name: "Bedrock" }, { key: "vertexai", name: "Vertex AI" }, { key: "cloudflare", name: "Cloudflare" },
-  { key: "ollama", name: "Ollama" }, { key: "lmstudio", name: "LM Studio" }, { key: "vllm", name: "vLLM" },
+  { key: "ollama", name: "Ollama" }, { key: "lmstudio", name: "LM Studio" }, { key: "omlx", name: "oMLX" },
+  { key: "gpustack", name: "GPUStack" }, { key: "mlx-serve", name: "MLX-Serve" }, { key: "llama-cpp", name: "llama.cpp" },
+  { key: "vllm", name: "vLLM" },
 ];
 
 // Where a custom endpoint lives says who runs it.
@@ -153,6 +156,7 @@ export function autoIcon(baseURL: string, name = "", models: string[] = []): str
     })();
     if ((host === "127.0.0.1" || host === "localhost") && port === "11434") return "ollama";
     if ((host === "127.0.0.1" || host === "localhost") && port === "1234") return "lmstudio";
+    if (/\/v1-openai/i.test(baseURL)) return "gpustack";
     for (const [re, key] of BY_HOST) if (re.test(host)) return key;
   }
   const n = name.toLowerCase();
@@ -206,6 +210,10 @@ const BY_PROVIDER: Record<string, string> = {
   deepseek: "deepseek",
   ollama: "ollama",
   lmstudio: "lmstudio",
+  omlx: "omlx",
+  gpustack: "gpustack",
+  "mlx-serve": "mlx-serve",
+  "llama-cpp": "llama-cpp",
   vllm: "vllm",
   xai: "xai",
   grok: "grok",

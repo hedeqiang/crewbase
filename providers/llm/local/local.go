@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,9 @@ type ServerConfig struct {
 	NumCtx    int                `json:"numCtx,omitempty"`
 	Models    []openai.ModelSpec `json:"models,omitempty"`
 	Disabled  bool               `json:"disabled,omitempty"`
+	// Match disambiguates default servers that share a common port
+	// (e.g. llama-cpp vs mlx-serve on :8080, omlx vs vllm on :8000).
+	Match string `json:"match,omitempty"`
 }
 
 // Config is the plugin config.
@@ -61,8 +65,8 @@ type Config struct {
 	Servers        []ServerConfig `json:"servers,omitempty"`
 }
 
-// DefaultServers are probed when discovery is on. OLLAMA_HOST overrides the
-// Ollama address.
+// DefaultServers are probed when discovery is on. OLLAMA_HOST and
+// GPUSTACK_HOST override their respective default addresses.
 func DefaultServers() []ServerConfig {
 	ollama := "http://127.0.0.1:11434"
 	if h := strings.TrimSpace(os.Getenv("OLLAMA_HOST")); h != "" {
@@ -71,10 +75,25 @@ func DefaultServers() []ServerConfig {
 		}
 		ollama = h
 	}
+	gpustack := "http://127.0.0.1:80/v1-openai"
+	if h := strings.TrimSpace(os.Getenv("GPUSTACK_HOST")); h != "" {
+		if !strings.Contains(h, "://") {
+			h = "http://" + h
+		}
+		h = trimSlash(h)
+		if !strings.HasSuffix(h, "/v1-openai") && !strings.HasSuffix(h, "/v1") {
+			h += "/v1-openai"
+		}
+		gpustack = h
+	}
 	return []ServerConfig{
 		{ID: "ollama", Type: "ollama", BaseURL: ollama},
 		{ID: "lmstudio", Type: "openai", BaseURL: "http://127.0.0.1:1234/v1"},
-		{ID: "vllm", Type: "openai", BaseURL: "http://127.0.0.1:8000/v1"},
+		{ID: "omlx", Type: "openai", BaseURL: "http://127.0.0.1:8000/v1", Match: "omlx"},
+		{ID: "vllm", Type: "openai", BaseURL: "http://127.0.0.1:8000/v1", Match: "not-omlx"},
+		{ID: "llama-cpp", Type: "openai", BaseURL: "http://127.0.0.1:8080/v1", Match: "llamacpp"},
+		{ID: "mlx-serve", Type: "openai", BaseURL: "http://127.0.0.1:8080/v1", Match: "not-llamacpp"},
+		{ID: "gpustack", Type: "openai", BaseURL: gpustack},
 	}
 }
 
@@ -254,7 +273,79 @@ func (d *Discovery) probe(ctx context.Context, cfg ServerConfig) error {
 	if _, ok := body[key]; !ok {
 		return fmt.Errorf("not a model server")
 	}
+	if cfg.Match != "" && cfg.Type == "openai" {
+		if !d.matchServer(ctx, cfg, body["data"]) {
+			return fmt.Errorf("different local server on port")
+		}
+	}
 	return nil
+}
+
+// matchServer disambiguates local OpenAI-compatible servers that default to
+// the same port (llama.cpp vs MLX-Serve on :8080, oMLX vs vLLM on :8000).
+func (d *Discovery) matchServer(ctx context.Context, cfg ServerConfig, rawData json.RawMessage) bool {
+	var items []struct {
+		ID      string `json:"id"`
+		OwnedBy string `json:"owned_by"`
+	}
+	_ = json.Unmarshal(rawData, &items)
+	hasOwner := func(substrs ...string) bool {
+		for _, it := range items {
+			ow := strings.ToLower(it.OwnedBy)
+			for _, sub := range substrs {
+				if strings.Contains(ow, sub) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	switch cfg.Match {
+	case "llamacpp":
+		return hasOwner("llamacpp", "llama.cpp") || d.hasLlamaProps(ctx, cfg.BaseURL)
+	case "not-llamacpp":
+		return !(hasOwner("llamacpp", "llama.cpp") || d.hasLlamaProps(ctx, cfg.BaseURL))
+	case "omlx":
+		if hasOwner("omlx", "mlx") {
+			return true
+		}
+		if hasOwner("vllm") {
+			return false
+		}
+		return runtime.GOOS == "darwin"
+	case "not-omlx":
+		if hasOwner("vllm") {
+			return true
+		}
+		if hasOwner("omlx", "mlx") {
+			return false
+		}
+		return runtime.GOOS != "darwin"
+	}
+	return true
+}
+
+func (d *Discovery) hasLlamaProps(ctx context.Context, baseURL string) bool {
+	root := strings.TrimSuffix(trimSlash(baseURL), "/v1")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/props", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := d.http.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var props map[string]json.RawMessage
+	if err := json.NewDecoder(resp.Body).Decode(&props); err != nil {
+		return false
+	}
+	_, hasGen := props["default_generation_settings"]
+	_, hasSlots := props["total_slots"]
+	return hasGen || hasSlots
 }
 
 func parseDuration(s string, def time.Duration) time.Duration {

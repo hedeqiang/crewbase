@@ -341,13 +341,80 @@ func waitFor(t *testing.T, cond func() bool) {
 
 func TestMergeServersAndDefaults(t *testing.T) {
 	t.Setenv("OLLAMA_HOST", "10.0.0.5:11434")
-	got := mergeServers(DefaultServers(), []ServerConfig{{ID: "vllm", BaseURL: "http://gpu:8000/v1"}, {ID: "extra", Type: "ollama", BaseURL: "http://x"}})
-	if len(got) != 4 || got[0].BaseURL != "http://10.0.0.5:11434" || got[2].BaseURL != "http://gpu:8000/v1" || got[2].Type != "openai" || got[3].ID != "extra" {
+	t.Setenv("GPUSTACK_HOST", "10.0.0.6:8080")
+	defs := DefaultServers()
+	got := mergeServers(defs, []ServerConfig{{ID: "vllm", BaseURL: "http://gpu:8000/v1"}, {ID: "extra", Type: "ollama", BaseURL: "http://x"}})
+	byID := map[string]ServerConfig{}
+	for _, s := range got {
+		byID[s.ID] = s
+	}
+	if len(got) != len(defs)+1 || byID["ollama"].BaseURL != "http://10.0.0.5:11434" || byID["vllm"].BaseURL != "http://gpu:8000/v1" || byID["vllm"].Type != "openai" || byID["gpustack"].BaseURL != "http://10.0.0.6:8080/v1-openai" || byID["extra"].ID != "extra" {
 		t.Fatalf("merged = %+v", got)
+	}
+	for _, want := range []string{"ollama", "lmstudio", "omlx", "vllm", "llama-cpp", "mlx-serve", "gpustack"} {
+		if _, ok := byID[want]; !ok {
+			t.Fatalf("missing default server %q in %+v", want, got)
+		}
 	}
 	if parseDuration("", time.Minute) != time.Minute || parseDuration("0", time.Minute) != 0 || parseDuration("5s", 0) != 5*time.Second {
 		t.Fatal("parseDuration")
 	}
+}
+
+func TestSharedPortDisambiguation(t *testing.T) {
+	// llama.cpp server exposes /props + owned_by llamacpp
+	llamaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/props":
+			io.WriteString(w, `{"default_generation_settings":{},"total_slots":4}`)
+		case "/v1/models":
+			io.WriteString(w, `{"data":[{"id":"qwen3-8b.gguf","owned_by":"llamacpp"}]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer llamaSrv.Close()
+
+	// oMLX server exposes owned_by omlx
+	omlxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/models" {
+			io.WriteString(w, `{"data":[{"id":"mlx-community/Qwen3-8B-4bit","owned_by":"omlx"}]}`)
+			return
+		}
+		w.WriteHeader(404)
+	}))
+	defer omlxSrv.Close()
+
+	h, reg := newHost(t)
+	defer h.Close()
+	_, err := h.Load(Plugin, kernel.LoadOptions{Config: map[string]any{
+		"discover":       false,
+		"rescanInterval": "0",
+		"servers": []any{
+			map[string]any{"id": "llama-cpp", "type": "openai", "baseURL": llamaSrv.URL + "/v1", "match": "llamacpp"},
+			map[string]any{"id": "mlx-serve", "type": "openai", "baseURL": llamaSrv.URL + "/v1", "match": "not-llamacpp"},
+			map[string]any{"id": "omlx", "type": "openai", "baseURL": omlxSrv.URL + "/v1", "match": "omlx"},
+			map[string]any{"id": "vllm", "type": "openai", "baseURL": omlxSrv.URL + "/v1", "match": "not-omlx"},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := reg.Get("llama-cpp"); !ok {
+		t.Fatal("expected llama-cpp to be registered")
+	}
+	if _, ok := reg.Get("mlx-serve"); ok {
+		t.Fatal("mlx-serve must not double-register for a llama.cpp server")
+	}
+	if _, ok := reg.Get("omlx"); !ok {
+		t.Fatal("expected omlx to be registered")
+	}
+	if _, ok := reg.Get("vllm"); ok {
+		t.Fatal("vllm must not double-register for an oMLX server")
+	}
+}
+
+func TestHumanSize(t *testing.T) {
 	if HumanSize(4_700_000_000) != "4.7 GB" {
 		t.Fatal(HumanSize(4_700_000_000))
 	}

@@ -124,3 +124,36 @@ func TestCheckProviderAndModels(t *testing.T) {
 		t.Fatalf("expected error for unknown provider")
 	}
 }
+
+func TestAddLocalPresetsWithoutAPIKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			fmt.Fprint(w, `{"object":"list","data":[{"id":"qwen3-8b-4bit","object":"model"}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"qwen3-8b-4bit\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"OK\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	_, s, reg, _ := setup(t)
+	for _, preset := range []string{"omlx", "gpustack", "mlx-serve", "llama-cpp", "lmstudio"} {
+		_, err := s.Add(providers.Input{
+			Preset:  preset,
+			BaseURL: srv.URL + "/v1",
+			Models:  []string{"qwen3-8b-4bit"},
+		})
+		if err != nil {
+			t.Fatalf("add local preset %q without api key: %v", preset, err)
+		}
+		ad, ok := reg.Get(preset)
+		if !ok || ad.Kind() != "local" {
+			t.Fatalf("expected %q mounted as local, ok=%v kind=%v", preset, ok, ad)
+		}
+		res, err := s.Check(context.Background(), preset, providers.CheckInput{})
+		if err != nil || !res.OK || !res.ProbeOK {
+			t.Fatalf("check local preset %q: res=%+v err=%v", preset, res, err)
+		}
+	}
+}

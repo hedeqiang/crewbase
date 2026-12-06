@@ -53,6 +53,15 @@ import ai302 from "@lobehub/icons-static-svg/icons/ai302-color.svg?raw";
 import zai from "@lobehub/icons-static-svg/icons/zai.svg?raw";
 import xiaomimimo from "@lobehub/icons-static-svg/icons/xiaomimimo.svg?raw";
 
+// Crisp inline brand marks for local runtimes not yet shipped in @lobehub/icons-static-svg.
+const omlx = `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M13.6 3.5c-2.6 0-4.6 1.8-5.1 4.4L6.7 16.5l-1.9 3c-.3.5 0 1 .6 1h9.5c2.9 0 5.1-2.2 5.1-5.2 0-1.6-.6-3.1-1.6-4.2l-.4-.4c.1-.7.2-1.4.2-2.1 0-1.1-.3-2.1-.9-2.8l2-1.1c.4-.2.3-.8-.2-.9l-2.3-.3c-.9-.6-2-1-3.2-1Z" fill="currentColor"/><circle cx="13.8" cy="7.5" r="1.2" fill="var(--surface, #fff)"/></svg>`;
+
+const gpustack = `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="9.2" stroke="#1e6bff" stroke-width="2.2" stroke-dasharray="2.4 2.1" stroke-linecap="round"/><path d="M16.2 9.4A5.2 5.2 0 1 0 17.2 12h-4.6" stroke="#2563eb" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="1.2" fill="#06b6d4"/></svg>`;
+
+const mlxServe = `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="2.5" y="2.5" width="19" height="19" rx="4.2" fill="currentColor"/><path d="M8.2 8.2L15.8 15.8M15.8 8.2L8.2 15.8" stroke="var(--surface, #fff)" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+
+const llamaCpp = `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M9.6 3.5h4.2L9.4 14.2H5.2L9.6 3.5Z" fill="currentColor"/><path d="M9.4 14.2h9.4l-2.2 5.3H7.2l2.2-5.3Z" fill="currentColor" opacity="0.82"/></svg>`;
+
 export const EXTRA_ICONS: Record<string, string> = {
   codex, cursor, githubcopilot, doubao, grok, groq, lmstudio, magpie,
   minimax, mistral, moonshot, opencode, openrouter, siliconcloud, vllm, zhipu,
@@ -61,4 +70,5 @@ export const EXTRA_ICONS: Record<string, string> = {
   cloudflare, antigravity, meta, cerebras, deepinfra, sambanova, nebius, novita,
   hyperbolic, huggingface, github, vercel, modelscope, ppio, qiniu, infinigence,
   giteeai, aihubmix, ai302, zai, xiaomimimo,
+  omlx, gpustack, "mlx-serve": mlxServe, "llama-cpp": llamaCpp,
 };
