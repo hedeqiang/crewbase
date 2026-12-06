@@ -281,13 +281,41 @@ export interface QuotaAccountWindow {
 }
 export interface ProviderView {
   id: string;
-  kind: "api" | "local" | string;
+  kind: "api" | "local" | "gateway" | string;
+  endpoint?: string;
+  version?: string;
+  supportsEmbed?: boolean;
   models: ModelInfo[];
   quota?: Quota;
   /** each model's own allowance (a gateway's models draw on different
    *  accounts); present = the provider reports per model, absent key = none */
   modelQuota?: Record<string, Quota>;
   error?: string;
+}
+export interface ProviderCheckInput {
+  model?: string;
+  probe?: "auto" | "list" | "chat" | "embed";
+}
+export interface ProviderCheckResult {
+  ok: boolean;
+  provider: string;
+  kind?: string;
+  endpoint?: string;
+  version?: string;
+  supportsEmbed?: boolean;
+  listOk: boolean;
+  listMs?: number;
+  modelCount: number;
+  counts?: Record<string, number>;
+  probeOk?: boolean;
+  probeKind?: "list" | "chat" | "embedding" | string;
+  probeModel?: string;
+  ttftMs?: number;
+  latencyMs: number;
+  embedDim?: number;
+  reply?: string;
+  error?: string;
+  checkedAt: string;
 }
 export interface ModelSwitches {
   provider: string;

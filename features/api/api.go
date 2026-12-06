@@ -81,10 +81,13 @@ func connectorsPatch(c *kernel.Context, a *agent.Agent, raw json.RawMessage) (li
 
 // ProviderView describes one model provider.
 type ProviderView struct {
-	ID     string          `json:"id"`
-	Kind   string          `json:"kind"`
-	Models []llm.ModelInfo `json:"models"`
-	Quota  *llm.Quota      `json:"quota,omitempty"`
+	ID            string          `json:"id"`
+	Kind          string          `json:"kind"`
+	Endpoint      string          `json:"endpoint,omitempty"`
+	Version       string          `json:"version,omitempty"`
+	SupportsEmbed bool            `json:"supportsEmbed,omitempty"`
+	Models        []llm.ModelInfo `json:"models"`
+	Quota         *llm.Quota      `json:"quota,omitempty"`
 	// ModelQuota is each model's own allowance, for a provider whose models
 	// draw on different accounts (magpie); a model absent has none known.
 	ModelQuota map[string]llm.Quota `json:"modelQuota,omitempty"`
@@ -980,6 +983,15 @@ var Plugin = kernel.Register(kernel.Spec{
 				out := []ProviderView{}
 				for _, ad := range llms.List() {
 					pv := ProviderView{ID: ad.ID(), Kind: ad.Kind(), Models: []llm.ModelInfo{}}
+					if ep, ok := ad.(interface{ BaseURL() string }); ok {
+						pv.Endpoint = ep.BaseURL()
+					}
+					if vr, ok := ad.(interface{ Version() string }); ok {
+						pv.Version = vr.Version()
+					}
+					if _, ok := ad.(llm.Embedder); ok {
+						pv.SupportsEmbed = true
+					}
 					mctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 					ms, err := llms.ModelsOf(mctx, ad)
 					cancel()

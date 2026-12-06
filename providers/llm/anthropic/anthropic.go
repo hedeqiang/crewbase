@@ -130,8 +130,9 @@ func New(c *kernel.Context, pc ProviderConfig) *Adapter {
 // SetHTTPClient replaces the HTTP client.
 func (a *Adapter) SetHTTPClient(c *http.Client) { a.httpClient = c }
 
-func (a *Adapter) ID() string   { return a.id }
-func (a *Adapter) Kind() string { return "api" }
+func (a *Adapter) ID() string      { return a.id }
+func (a *Adapter) Kind() string    { return "api" }
+func (a *Adapter) BaseURL() string { return a.baseURL }
 
 // client builds an SDK client with the key resolved now. Environment
 // defaults (ANTHROPIC_* variables, profiles) are ignored on purpose: the

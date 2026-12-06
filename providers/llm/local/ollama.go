@@ -57,8 +57,9 @@ func NewOllama(c *kernel.Context, cfg ServerConfig) *Ollama {
 // SetHTTPClient replaces the HTTP client.
 func (o *Ollama) SetHTTPClient(c *http.Client) { o.http = c }
 
-func (o *Ollama) ID() string   { return o.id }
-func (o *Ollama) Kind() string { return "local" }
+func (o *Ollama) ID() string      { return o.id }
+func (o *Ollama) Kind() string    { return "local" }
+func (o *Ollama) BaseURL() string { return o.baseURL }
 
 func (o *Ollama) do(ctx context.Context, method, path string, body any) (*http.Response, string, error) {
 	key, err := o.keys.Key(ctx, o.id)

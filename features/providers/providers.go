@@ -749,6 +749,23 @@ func registerAPI(c *kernel.Context, g *gateway.Gateway, s *Service) {
 			}
 			return s.Test(ctx, in), nil
 		}})
+	g.Handle(c, gateway.Route{Method: "POST", Path: "/api/providers/{id}/check",
+		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+			var in CheckInput
+			if len(r.Body) > 0 {
+				if err := r.Decode(&in); err != nil {
+					return nil, err
+				}
+			}
+			res, err := s.Check(ctx, r.Params["id"], in)
+			if errors.Is(err, errNotFound) {
+				return nil, gateway.NotFound()
+			}
+			if err != nil {
+				return nil, err
+			}
+			return res, nil
+		}})
 	g.Handle(c, gateway.Route{Method: "POST", Path: "/api/providers",
 		Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 			var in Input
