@@ -103,6 +103,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(
 );
 CREATE TABLE IF NOT EXISTS indexed (session TEXT PRIMARY KEY, last_seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS session_agents (session TEXT NOT NULL, agent TEXT NOT NULL, PRIMARY KEY (session, agent));
+CREATE INDEX IF NOT EXISTS session_agents_agent ON session_agents(agent, session);
 CREATE TABLE IF NOT EXISTS memory_files (agent TEXT PRIMARY KEY, mtime INTEGER NOT NULL);
 `
 
@@ -157,7 +158,7 @@ func Open(c *kernel.Context, cfg Config) (*Store, error) {
 		return nil, err
 	}
 	path := filepath.Join(cfg.Root, "index.sqlite")
-	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-32000)&_pragma=temp_store(MEMORY)")
 	if err != nil {
 		return nil, err
 	}
@@ -208,24 +209,49 @@ func (s *Store) enqueue(e session.Event) {
 	}
 }
 
-// worker indexes queued events in order; after an overflow it runs a
-// catch-up pass once the queue is empty (or at a barrier).
+const maxIndexBatch = 64
+
+// worker indexes queued events in order, draining bursts into single SQLite
+// transactions; after an overflow it runs a catch-up pass once the queue is
+// empty (or at a barrier).
 func (s *Store) worker(ctx context.Context) {
+	evs := make([]session.Event, 0, maxIndexBatch)
+	var barriers []chan struct{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case q := <-s.queue:
+			evs = evs[:0]
+			barriers = barriers[:0]
 			if q.done == nil {
-				if err := s.indexEvent(q.ev); err != nil {
-					s.c.Log().Warn("memory: index event", "session", q.ev.Session, "seq", q.ev.Seq, "err", err)
+				evs = append(evs, q.ev)
+			} else {
+				barriers = append(barriers, q.done)
+			}
+			for len(evs)+len(barriers) < maxIndexBatch {
+				select {
+				case next := <-s.queue:
+					if next.done == nil {
+						evs = append(evs, next.ev)
+					} else {
+						barriers = append(barriers, next.done)
+					}
+				default:
+					goto flush
 				}
 			}
-			if s.dirty.Load() && (q.done != nil || len(s.queue) == 0) {
+		flush:
+			if len(evs) > 0 {
+				if err := s.indexBatch(evs); err != nil {
+					s.c.Log().Warn("memory: index batch", "count", len(evs), "err", err)
+				}
+			}
+			if s.dirty.Load() && (len(barriers) > 0 || len(s.queue) == 0) {
 				s.catchUpDirty(ctx)
 			}
-			if q.done != nil {
-				close(q.done)
+			for _, done := range barriers {
+				close(done)
 			}
 		}
 	}
@@ -338,6 +364,15 @@ func (s *Store) lastSeq(tx *sql.Tx, sessionID string) (int64, bool, error) {
 // indexEvent indexes one appended event, catching up first if earlier
 // events of the session were missed.
 func (s *Store) indexEvent(e session.Event) error {
+	return s.indexBatch([]session.Event{e})
+}
+
+// indexBatch indexes a batch of appended events in a single SQLite transaction,
+// catching up per-session gaps when earlier events were missed.
+func (s *Store) indexBatch(evs []session.Event) error {
+	if len(evs) == 0 {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
@@ -345,28 +380,56 @@ func (s *Store) indexEvent(e session.Event) error {
 		return err
 	}
 	defer tx.Rollback()
-	last, known, err := s.lastSeq(tx, e.Session)
-	if err != nil {
-		return err
+
+	type sessState struct {
+		last  int64
+		known bool
+		evs   []session.Event
 	}
-	if e.Seq <= last {
-		return nil
-	}
-	evs := []session.Event{e}
-	if e.Seq != last+1 || !known && e.Seq != 1 {
+	states := make(map[string]*sessState, 4)
+	var order []string
+	for _, e := range evs {
+		st, ok := states[e.Session]
+		if !ok {
+			last, known, err := s.lastSeq(tx, e.Session)
+			if err != nil {
+				return err
+			}
+			st = &sessState{last: last, known: known}
+			states[e.Session] = st
+			order = append(order, e.Session)
+		}
+		if e.Seq <= st.last {
+			continue
+		}
+		if e.Seq == st.last+1 || (!st.known && e.Seq == 1) {
+			st.evs = append(st.evs, e)
+			st.last = e.Seq
+			st.known = true
+			continue
+		}
 		ss, err := s.agents.Sessions().Get(e.Session)
 		if err != nil {
-			return err
+			if len(evs) == 1 {
+				return err
+			}
+			s.c.Log().Warn("memory: index event", "session", e.Session, "seq", e.Seq, "err", err)
+			continue
 		}
-		evs = nil
-		for _, x := range ss.Since(last) {
+		for _, x := range ss.Since(st.last) {
 			if x.Seq <= e.Seq {
-				evs = append(evs, x)
+				st.evs = append(st.evs, x)
+				st.last = x.Seq
+				st.known = true
 			}
 		}
 	}
-	if err := s.insert(tx, e.Session, evs); err != nil {
-		return err
+	for _, sessID := range order {
+		if st := states[sessID]; len(st.evs) > 0 {
+			if err := s.insert(tx, sessID, st.evs); err != nil {
+				return err
+			}
+		}
 	}
 	return tx.Commit()
 }

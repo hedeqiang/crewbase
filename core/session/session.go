@@ -145,6 +145,9 @@ type Session struct {
 	events     []Event
 	file       *os.File
 	failAppend error // test hook: force append failures
+
+	projMu sync.Mutex
+	projs  map[projKey]*projCache
 }
 
 // Create creates a new session.

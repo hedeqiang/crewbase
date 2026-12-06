@@ -165,11 +165,26 @@ func (s *Service) unindexPassages(id int64) {
 		}
 	}
 	rows.Close()
-	for _, r := range rs {
-		_, _ = s.db.Exec(`INSERT INTO passages_fts(passages_fts, rowid, body) VALUES('delete', ?, ?)`, r.id, r.text)
-		_, _ = s.db.Exec(`INSERT INTO passages_tri(passages_tri, rowid, body) VALUES('delete', ?, ?)`, r.id, r.text)
+	if len(rs) == 0 {
+		return
 	}
-	_, _ = s.db.Exec(`DELETE FROM passages WHERE item = ?`, id)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return
+	}
+	defer tx.Rollback()
+	for _, r := range rs {
+		if _, err := tx.Exec(`INSERT INTO passages_fts(passages_fts, rowid, body) VALUES('delete', ?, ?)`, r.id, r.text); err != nil {
+			return
+		}
+		if _, err := tx.Exec(`INSERT INTO passages_tri(passages_tri, rowid, body) VALUES('delete', ?, ?)`, r.id, r.text); err != nil {
+			return
+		}
+	}
+	if _, err := tx.Exec(`DELETE FROM passages WHERE item = ?`, id); err != nil {
+		return
+	}
+	_ = tx.Commit()
 }
 
 // bestPassage is item id's passage that best matches match in table

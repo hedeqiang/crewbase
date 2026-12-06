@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -169,11 +170,12 @@ type loop struct {
 	toolsReg *tools.Registry
 	prompts  *prompt.Assembler
 
-	cur       sync.Map // agent id → agent.Input of the running turn
-	parked    parkBook
-	offers    offers
-	sent      sentLog
-	sentLocks sessionLocks // per-session sharded mutexes for sent.json
+	cur        sync.Map // agent id → agent.Input of the running turn
+	parked     parkBook
+	offers     offers
+	sent       sentLog
+	sentLocks  sessionLocks  // per-session sharded mutexes for sent.json
+	sentWriter sentPersister // coalesced async writer for sent.json
 }
 
 // Plugin is the default driver.
@@ -201,6 +203,9 @@ var Plugin = kernel.Register(kernel.Spec{
 			toolsReg: kernel.Use[*tools.Registry](c, tools.ServiceKey),
 			prompts:  kernel.Use[*prompt.Assembler](c, prompt.ServiceKey),
 		}
+		l.sentWriter.locks = &l.sentLocks
+		l.sentWriter.log = c.Log().Warn
+		c.Defer(l.sentWriter.flush)
 		l.toolsReg.Register(c, l.searchTool())
 		l.toolsReg.Register(c, l.callTool())
 		l.toolsReg.SetGate(l.gate)
@@ -388,25 +393,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			return
 		}
 		calls := resp.Message.ToolCalls()
-		stop := false
-		for _, tc := range calls {
-			if ctx.Err() != nil {
-				break
-			}
-			// a call through call_tool runs (and is recorded) as the tool it names
-			name, args, _ := unwrapCall(tc.Name, tc.Args)
-			rw, ro := a.ExtraRoots()
-			exe := l.toolsReg.Run(ctx, l.c, tools.Call{
-				ID: tc.ID, Name: name, Args: args, Agent: a.ID(), Session: ss,
-				Mode: agent.Stricter(a.Mode(), in.Mode), Workspace: a.Workspace(), Roots: rw, ReadRoots: ro,
-			})
-			stop = stop || exe.Result.StopTurn
-			if exe.Parked {
-				l.parkedNow(a.ID(), ss.ID(), exe)
-			} else {
-				watch.see(name, args, exe.Result)
-			}
-		}
+		stop := l.runToolCalls(ctx, a, ss, in, calls, &watch)
 		switch v := watch.verdict(); v.action {
 		case stuckNudge:
 			_, _ = ss.Append(session.TypeInject, a.ID(), session.InjectData{Text: v.text, Source: "watchdog"})
@@ -453,6 +440,141 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 	}
 	finish(TurnEnd{Status: status, Error: errMsg, Steps: steps})
+}
+
+const maxParallelTools = 8
+
+type preparedCall struct {
+	call     tools.Call
+	parallel bool
+}
+
+func isStatefulTool(name string) bool {
+	switch name {
+	case ToolSearchName, CallToolName, "delegate", "handover", "ask_user", llm.NativeComputer:
+		return true
+	}
+	return strings.HasPrefix(name, "computer_") || strings.HasPrefix(name, "browser_")
+}
+
+func safeToolCategory(t *tools.Tool, call tools.Call) (cat string, ok bool) {
+	cat = t.Category
+	if t.Classify == nil {
+		return cat, true
+	}
+	defer func() {
+		if recover() != nil {
+			cat, ok = "", false
+		}
+	}()
+	if c, _ := t.Classify(call); c != "" {
+		cat = c
+	}
+	return cat, true
+}
+
+func (l *loop) canRunParallel(agentID string, ss *session.Session, ssKind string, call tools.Call) bool {
+	if isStatefulTool(call.Name) {
+		return false
+	}
+	t, ok := l.toolsReg.Get(agentID, call.Name)
+	if !ok || t == nil {
+		return false
+	}
+	if ssKind != "" && len(t.SessionKinds) > 0 && !slices.Contains(t.SessionKinds, ssKind) {
+		return false
+	}
+	if offered, gated := l.offers.get(agentID, ss.ID()); gated && !offered[call.Name] {
+		return false
+	}
+	cat, ok := safeToolCategory(t, call)
+	if !ok {
+		return false
+	}
+	return cat == tools.CategoryRead || cat == tools.CategoryNone
+}
+
+// runToolCalls executes a step's tool calls, running consecutive batches of >=2
+// parallel-safe read-only calls concurrently (bounded by maxParallelTools) and
+// running mutating or stateful calls strictly sequentially. Results are folded
+// into stop, parkedNow, and watch in exact calls[i] order.
+func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Session, in agent.Input, calls []llm.ToolCall, watch *stuckWatch) bool {
+	if len(calls) == 0 {
+		return false
+	}
+	rw, ro := a.ExtraRoots()
+	effMode := agent.Stricter(a.Mode(), in.Mode)
+	ws := a.Workspace()
+	agentID := a.ID()
+	ssKind := ss.Meta().Kind
+
+	prep := make([]preparedCall, len(calls))
+	for i, tc := range calls {
+		// a call through call_tool runs (and is recorded) as the tool it names
+		name, args, _ := unwrapCall(tc.Name, tc.Args)
+		c := tools.Call{
+			ID: tc.ID, Name: name, Args: args, Agent: agentID, Session: ss,
+			Mode: effMode, Workspace: ws, Roots: rw, ReadRoots: ro,
+		}
+		par := len(calls) > 1 && l.canRunParallel(agentID, ss, ssKind, c)
+		prep[i] = preparedCall{call: c, parallel: par}
+	}
+
+	stop := false
+	fold := func(c tools.Call, exe tools.Execution) {
+		stop = stop || exe.Result.StopTurn
+		if exe.Parked {
+			l.parkedNow(agentID, ss.ID(), exe)
+		} else {
+			watch.see(c.Name, c.Args, exe.Result)
+		}
+	}
+
+	for i := 0; i < len(prep); {
+		if ctx.Err() != nil {
+			break
+		}
+		if !prep[i].parallel || i+1 == len(prep) || !prep[i+1].parallel {
+			exe := l.toolsReg.Run(ctx, l.c, prep[i].call)
+			fold(prep[i].call, exe)
+			i++
+			continue
+		}
+		j := i + 2
+		for j < len(prep) && prep[j].parallel {
+			j++
+		}
+		batch := prep[i:j]
+		res := make([]tools.Execution, len(batch))
+		ran := make([]bool, len(batch))
+		sem := make(chan struct{}, min(maxParallelTools, len(batch)))
+		var wg sync.WaitGroup
+		for idx, pc := range batch {
+			wg.Add(1)
+			go func(idx int, c tools.Call) {
+				defer wg.Done()
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					return
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				res[idx] = l.toolsReg.Run(ctx, l.c, c)
+				ran[idx] = true
+			}(idx, pc.call)
+		}
+		wg.Wait()
+		for idx, pc := range batch {
+			if ran[idx] {
+				fold(pc.call, res[idx])
+			}
+		}
+		i = j
+	}
+	return stop
 }
 
 // join records the queued messages that can join the turn of in
@@ -549,13 +671,8 @@ func (l *loop) selectModel(a *agent.Agent, in agent.Input) (llm.ModelRef, bool) 
 }
 
 func (l *loop) window(ctx context.Context, ad llm.Adapter, ref llm.ModelRef) int {
-	ms, err := l.llms.ModelsOf(ctx, ad) // the catalog fills windows providers do not report
-	if err == nil {
-		for _, m := range ms {
-			if m.ID == ref.Model && m.ContextWindow > 0 {
-				return m.ContextWindow
-			}
-		}
+	if w := l.llms.ContextWindow(ctx, ad, ref.Model); w > 0 {
+		return w
 	}
 	return l.cfg.DefaultWindow
 }
@@ -597,10 +714,11 @@ func System(p *prompt.Assembler, a *agent.Agent) string {
 
 func (l *loop) system(a *agent.Agent) string { return System(l.prompts, a) }
 
-// build makes the request of a step using pre-snapshotted prompt sections and
-// session events; section is the tool search section added to its system prompt.
-func (l *loop) buildWith(a *agent.Agent, ss *session.Session, ad llm.Adapter, ref llm.ModelRef, mode string, win int, secs []prompt.Section, events []session.Event) (req llm.Request, section string) {
-	plan := l.planToolsWith(a, ss, ad, ref.Model, win, events)
+// buildWith makes the request of a step using pre-snapshotted prompt sections
+// and the session's incremental message projection; section is the tool search
+// section added to its system prompt.
+func (l *loop) buildWith(a *agent.Agent, ss *session.Session, ad llm.Adapter, ref llm.ModelRef, mode string, win int, secs []prompt.Section) (req llm.Request, section string) {
+	plan := l.planTools(a, ss, ad, ref.Model, win)
 	l.offers.set(a.ID(), ss.ID(), plan)
 	system := joinSections(secs)
 	if plan.Section != "" {
@@ -610,7 +728,7 @@ func (l *loop) buildWith(a *agent.Agent, ss *session.Session, ad llm.Adapter, re
 		Model:       ref.Model,
 		Effort:      ref.Effort,
 		System:      system,
-		Messages:    session.DeriveMessagesWith(events, a.ID(), l.agents.Names(), session.DeriveOptions{AppendOnly: llm.KeepsPrefix(ad, ref.Model)}),
+		Messages:    ss.DeriveMessages(a.ID(), l.agents.Names(), session.DeriveOptions{AppendOnly: llm.KeepsPrefix(ad, ref.Model)}),
 		Tools:       plan.Tools,
 		NativeTools: a.Spec().NativeTools,
 		Agent:       a.ID(),
@@ -670,9 +788,9 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		}
 		prevWin = win
 		secs := SystemSections(l.prompts, a)
-		events := ss.Events()
-		req, section := l.buildWith(a, ss, ad, ref, mode, win, secs, events)
+		req, section := l.buildWith(a, ss, ad, ref, mode, win, secs)
 		req.Tools = ChatTools(a, req.Tools)
+		plannedTools := req.Tools[:len(req.Tools):len(req.Tools)]
 		if h, ok := kernel.Lookup[Hydrator](l.c, AttachmentsKey); ok {
 			h.Hydrate(ctx, a.Workspace(), ad, ref.Model, &req)
 		}
@@ -687,6 +805,7 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 				continue
 			}
 		}
+		preSys, preMsgs, preTools := req.System, len(req.Messages), len(req.Tools)
 		reqp, err := Request.Run(d, ctx, RequestArgs{Agent: a, Session: ss, Request: &req}, func(_ context.Context, x RequestArgs) (*llm.Request, error) {
 			return x.Request, nil
 		})
@@ -699,17 +818,18 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			// a plain chat stays plain whatever a Request listener added
 			req.System, req.Tools, req.NativeTools = "", nil, nil
 		}
-		// Re-estimate after Request middleware so additions are reflected in
-		// StepStart.ContextTokens and threshold compaction checks.
-		est = EstimateContext(req)
-		if !compacted && compactions < maxCompactionsPerStep && float64(est) > l.cfg.CompactThreshold*float64(win) {
-			if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
-				compacted = true
-				compactions++
-				if err := cp.Compact(ctx, a, ss, ref, "threshold"); err != nil {
-					l.c.Log().Warn("compaction failed", "agent", a.ID(), "err", err)
+		// Re-estimate after Request middleware only if it altered the request.
+		if req.System != preSys || len(req.Messages) != preMsgs || len(req.Tools) != preTools {
+			est = EstimateContext(req)
+			if !compacted && compactions < maxCompactionsPerStep && float64(est) > l.cfg.CompactThreshold*float64(win) {
+				if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
+					compacted = true
+					compactions++
+					if err := cp.Compact(ctx, a, ss, ref, "threshold"); err != nil {
+						l.c.Log().Warn("compaction failed", "agent", a.ID(), "err", err)
+					}
+					continue
 				}
-				continue
 			}
 		}
 		if llm.KeepsPrefix(ad, ref.Model) {
@@ -718,7 +838,7 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			req.SystemParts = systemParts(secs, section, req.System)
 			req.Store = sessionStore{ss: ss, agent: a.ID()}
 		}
-		l.recordWith(a, ss, req, secs)
+		l.recordWith(a, ss, req, secs, plannedTools)
 		_, _ = ss.Append(session.TypeStepStart, a.ID(), StepStart{Step: n, Model: ref, ContextTokens: est, ContextWindow: win})
 
 		resp, err := ad.Stream(ctx, req, func(ch llm.Chunk) error {

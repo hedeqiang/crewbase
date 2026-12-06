@@ -10,6 +10,7 @@ import (
 )
 
 func TestTurnEndCarriesOnlyItsOwnText(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	a, err := e.agents.Create(agent.Spec{Name: "Kai", Role: "engineer"})
 	if err != nil {

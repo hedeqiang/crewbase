@@ -2,9 +2,11 @@ package session
 
 import (
 	"fmt"
-	"github.com/hedeqiang/crewbase/core/llm"
 	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/hedeqiang/crewbase/core/llm"
 )
 
 // Payloads of well-known events.
@@ -207,9 +209,9 @@ func CompactedUpto(events []Event, agent string) int64 {
 // itself in; its instruction is an agent/inject of that source).
 const greetingTag = "greeting"
 
-// greetingSeqs are agent's greeting turns that have ended: the instruction
-// that asked for it and everything the agent did in that turn.
-func greetingSeqs(events []Event, agent string) map[int64]bool {
+// greetingSeqsState returns agent's ended greeting seqs plus whether a greeting
+// turn is currently still open at the end of events.
+func greetingSeqsState(events []Event, agent string) (map[int64]bool, bool) {
 	var out map[int64]bool
 	var inject int64 // the latest greeting instruction not yet answered
 	open := false
@@ -255,7 +257,7 @@ func greetingSeqs(events []Event, agent string) map[int64]bool {
 			turn = append(turn, e.Seq)
 		}
 	}
-	return out
+	return out, open
 }
 
 // IsolatedKinds are session kinds whose agents do not share history.
@@ -286,11 +288,148 @@ type DeriveOptions struct {
 
 // DeriveMessagesWith is DeriveMessages with options.
 func DeriveMessagesWith(events []Event, agent string, names map[string]string, opt DeriveOptions) []llm.Message {
+	return buildProjCache(events, agent, names, "", opt).msgs
+}
+
+type projKey struct {
+	agent      string
+	appendOnly bool
+}
+
+type projCache struct {
+	n              int // raw event count incorporated from ss.events
+	namesKey       string
+	isolated       bool
+	compSeq        int64
+	compUpto       int64
+	sealed         int
+	greetingOpen   bool
+	lateOpen       bool
+	hasPendingLate bool
+	results        map[string]llm.ToolResult
+	images         map[string]bool
+	emittedCalls   map[string]bool
+	msgs           []llm.Message
+}
+
+// DeriveMessages projects the model history for agent from ss's append-only
+// log, reusing an incremental cache across steps so steady-state appends run
+// in O(Δ) rather than re-scanning and re-unmarshaling the full session log.
+func (ss *Session) DeriveMessages(agent string, names map[string]string, opt DeriveOptions) []llm.Message {
+	key := projKey{agent: agent, appendOnly: opt.AppendOnly}
+	nk := namesKey(names)
+
+	ss.projMu.Lock()
+	defer ss.projMu.Unlock()
+
+	c := ss.projs[key]
+	ss.mu.Lock()
+	n := len(ss.events)
+	if c != nil && c.namesKey == nk && c.n == n {
+		ss.mu.Unlock()
+		return cloneProjected(c.msgs)
+	}
+	var delta []Event
+	if c != nil && c.namesKey == nk && n > c.n {
+		delta = append([]Event(nil), ss.events[c.n:n]...)
+		ss.mu.Unlock()
+		if c.advance(delta, agent, names, opt) {
+			c.n = n
+			return cloneProjected(c.msgs)
+		}
+		// Fallback to full rebuild with the latest events snapshot.
+		ss.mu.Lock()
+		n = len(ss.events)
+	}
+	all := append([]Event(nil), ss.events...)
+	ss.mu.Unlock()
+
+	c = buildProjCache(all, agent, names, nk, opt)
+	c.n = n
+	if ss.projs == nil {
+		ss.projs = map[projKey]*projCache{}
+	}
+	ss.projs[key] = c
+	return cloneProjected(c.msgs)
+}
+
+func namesKey(names map[string]string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(names))
+	for k := range names {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		v := names[k]
+		b.WriteString(strconv.Itoa(len(k)))
+		b.WriteByte(':')
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(strconv.Itoa(len(v)))
+		b.WriteByte(':')
+		b.WriteString(v)
+		b.WriteByte(';')
+	}
+	return b.String()
+}
+
+// cloneProjected returns a caller-safe copy of msgs so in-place mutations
+// (such as Hydrator.Hydrate populating Attachment.Data/Text or ToolResult.Attachments)
+// never mutate cached slices or structs.
+func cloneProjected(msgs []llm.Message) []llm.Message {
+	if len(msgs) == 0 {
+		return nil
+	}
+	out := make([]llm.Message, len(msgs))
+	copy(out, msgs)
+	for i := range out {
+		needsClone := false
+		for j := range out[i].Parts {
+			p := &out[i].Parts[j]
+			if p.Attachment != nil || (p.ToolResult != nil && len(p.ToolResult.Attachments) > 0) {
+				needsClone = true
+				break
+			}
+		}
+		if !needsClone {
+			continue
+		}
+		parts := make([]llm.Part, len(out[i].Parts))
+		copy(parts, out[i].Parts)
+		for j := range parts {
+			if parts[j].Attachment != nil {
+				at := *parts[j].Attachment
+				parts[j].Attachment = &at
+			}
+			if parts[j].ToolResult != nil && len(parts[j].ToolResult.Attachments) > 0 {
+				tr := *parts[j].ToolResult
+				tr.Attachments = append([]llm.Attachment(nil), tr.Attachments...)
+				parts[j].ToolResult = &tr
+			}
+		}
+		out[i].Parts = parts
+	}
+	return out
+}
+
+func buildProjCache(events []Event, agent string, names map[string]string, nk string, opt DeriveOptions) *projCache {
+	c := &projCache{
+		namesKey:     nk,
+		results:      map[string]llm.ToolResult{},
+		images:       map[string]bool{},
+		emittedCalls: map[string]bool{},
+	}
 	// regenerated / edited history is not part of the model's view
 	events = Visible(events, agent)
 	// nor is the greeting a new agent opened with, once it is over: it was
 	// for the person to read, not context for the work that follows
-	if g := greetingSeqs(events, agent); len(g) > 0 {
+	var g map[int64]bool
+	g, c.greetingOpen = greetingSeqsState(events, agent)
+	if len(g) > 0 {
 		kept := make([]Event, 0, len(events))
 		for _, e := range events {
 			if !g[e.Seq] {
@@ -300,16 +439,17 @@ func DeriveMessagesWith(events []Event, agent string, names map[string]string, o
 		events = kept
 	}
 	if opt.AppendOnly {
-		events = lateAfterSteps(events, agent)
+		events, c.lateOpen, c.hasPendingLate = lateAfterStepsState(events, agent)
 	}
 	// find the latest compaction for this agent
 	var comp *CompactionData
-	var compSeq int64
 	for i := len(events) - 1; i >= 0; i-- {
 		if events[i].Type == TypeCompaction && (events[i].Agent == agent || events[i].Agent == "") {
-			var c CompactionData
-			if events[i].Decode(&c) == nil {
-				comp, compSeq = &c, events[i].Seq
+			var cd CompactionData
+			if events[i].Decode(&cd) == nil {
+				comp = &cd
+				c.compSeq = events[i].Seq
+				c.compUpto = cd.UptoSeq
 			}
 			break
 		}
@@ -317,26 +457,20 @@ func DeriveMessagesWith(events []Event, agent string, names map[string]string, o
 	// Isolated sessions (workflow runs, subagent tasks): each agent sees
 	// only what was addressed to it and its own turns; data flows between
 	// steps explicitly (templates), not through shared history.
-	isolated := false
 	if len(events) > 0 && events[0].Type == TypeCreated {
 		var m Meta
 		if events[0].Decode(&m) == nil {
-			isolated = IsolatedKinds[m.Kind]
+			c.isolated = IsolatedKinds[m.Kind]
 		}
 	}
-	var msgs []llm.Message
-	// sealed: messages before it take no more text (the summary of an
-	// append-only history stays as it was first sent)
-	sealed := 0
 	if comp != nil && !opt.AppendOnly {
-		msgs = append(msgs, llm.TextMessage(llm.RoleUser, SummaryHeader+"\n"+comp.Summary))
+		c.msgs = append(c.msgs, llm.TextMessage(llm.RoleUser, SummaryHeader+"\n"+comp.Summary))
 	}
-	results := map[string]llm.ToolResult{}
 	for _, e := range events {
 		if e.Type == TypeToolResult && e.Agent == agent {
 			var r llm.ToolResult
 			if e.Decode(&r) == nil {
-				results[r.CallID] = r
+				c.results[r.CallID] = r
 			}
 		}
 	}
@@ -344,173 +478,309 @@ func DeriveMessagesWith(events []Event, agent string, names map[string]string, o
 		if e.Type == TypeToolPruned && e.Agent == agent {
 			var p PrunedData
 			if e.Decode(&p) == nil {
-				if r, ok := results[p.CallID]; ok {
+				if r, ok := c.results[p.CallID]; ok {
 					r.Content = p.Content
 					r.Attachments = nil // a pruned result is not looked at again
-					results[p.CallID] = r
+					c.results[p.CallID] = r
 				}
 			}
 		}
 	}
 	// only the latest few tool images reach the model (screenshots are
 	// large; older ones stay in the workspace, named in their result text)
-	images := map[string]bool{}
-	for i := len(events) - 1; i >= 0 && (opt.AppendOnly || len(images) < MaxToolImages); i-- {
+	for i := len(events) - 1; i >= 0 && (opt.AppendOnly || len(c.images) < MaxToolImages); i-- {
 		e := events[i]
 		if e.Type != TypeToolResult || e.Agent != agent || (comp != nil && e.Seq <= comp.UptoSeq) {
 			continue
 		}
 		var r llm.ToolResult
-		if e.Decode(&r) == nil && len(results[r.CallID].Attachments) > 0 {
-			images[r.CallID] = true
+		if e.Decode(&r) == nil && len(c.results[r.CallID].Attachments) > 0 {
+			c.images[r.CallID] = true
 		}
 	}
 	stopped := stoppedRequests(events, agent)
-	appendUser := func(text string) {
-		if n := len(msgs); n > sealed && msgs[n-1].Role == llm.RoleUser && len(msgs[n-1].Parts) > 0 && msgs[n-1].Parts[0].Type == "text" {
-			msgs[n-1].Parts = append(msgs[n-1].Parts, llm.Part{Type: "text", Text: "\n\n" + text})
-			return
-		}
-		msgs = append(msgs, llm.TextMessage(llm.RoleUser, text))
-	}
 	for _, e := range events {
 		if comp != nil && e.Seq <= comp.UptoSeq {
 			continue
 		}
-		if comp != nil && opt.AppendOnly && e.Seq == compSeq {
-			msgs = append(msgs, llm.TextMessage(llm.RoleUser, SummaryAfterHeader+"\n"+comp.Summary))
-			sealed = len(msgs)
+		if comp != nil && opt.AppendOnly && e.Seq == c.compSeq {
+			c.msgs = append(c.msgs, llm.TextMessage(llm.RoleUser, SummaryAfterHeader+"\n"+comp.Summary))
+			c.sealed = len(c.msgs)
 			continue
 		}
+		c.projectEvent(e, agent, names, stopped)
+	}
+	return c
+}
+
+// advance incorporates delta events into c in O(Δ). It returns false when any
+// delta event retroactively changes earlier history and requires a full rebuild.
+func (c *projCache) advance(delta []Event, agent string, names map[string]string, opt DeriveOptions) bool {
+	if c.n == 0 || c.hasPendingLate {
+		return false
+	}
+	gOpen := c.greetingOpen
+	var deltaResults []llm.ToolResult
+	var deltaResultIDs map[string]struct{}
+	var newImages []string
+
+	for _, e := range delta {
 		switch e.Type {
-		case TypeUserMessage:
-			var m UserMessage
-			if e.Decode(&m) != nil {
-				continue
+		case TypeRewind:
+			if e.Agent == agent || e.Agent == "" {
+				return false
 			}
-			if isolated && m.To != "" && m.To != agent {
-				continue
+		case TypeCompaction:
+			if e.Agent == agent || e.Agent == "" {
+				return false
 			}
-			text := m.Text
-			if len(m.Use) > 0 {
-				text = invokeNote(m.Use) + text
+		case TypeToolPruned:
+			if e.Agent == agent {
+				return false
 			}
-			if q := m.Reply; q != nil && q.Text != "" {
-				text = "[replying to " + q.Who + ": \"" + q.Text + "\"]\n" + text
-			}
-			if m.From != "" {
-				text = "[" + m.From + "]: " + text
-			}
-			// in a channel, a request for someone else is context, not work;
-			// one given to several agents says who else has it
-			name := func(id string) string {
-				if n := names[id]; n != "" {
-					return n
+		case TypeTurnStart:
+			if e.Agent == agent {
+				var m struct {
+					Tag string `json:"tag"`
 				}
-				return id
+				gOpen = e.Decode(&m) == nil && m.Tag == greetingTag
 			}
-			switch all := append([]string{m.To}, m.Also...); {
-			case m.To == "":
-			case !slices.Contains(all, agent):
-				text = "[for " + name(m.To) + ", not you: do not answer or act on it]\n" + text
-			case len(all) > 1:
-				var others []string
-				for _, id := range all {
-					if id != agent {
-						others = append(others, name(id))
+		case TypeTurnEnd:
+			if e.Agent == agent && gOpen {
+				return false
+			}
+			if agent == "" || e.Agent == agent {
+				var te struct {
+					Status string `json:"status"`
+				}
+				if e.Decode(&te) == nil && te.Status == turnCancelled {
+					return false
+				}
+			}
+			if e.Agent == agent {
+				gOpen = false
+			}
+		case TypeToolResult:
+			if e.Agent == agent {
+				var r llm.ToolResult
+				if e.Decode(&r) == nil {
+					if c.emittedCalls[r.CallID] {
+						return false
+					}
+					if _, exists := c.results[r.CallID]; exists {
+						return false
+					}
+					if deltaResultIDs == nil {
+						deltaResultIDs = map[string]struct{}{}
+					}
+					if _, dup := deltaResultIDs[r.CallID]; dup {
+						return false
+					}
+					deltaResultIDs[r.CallID] = struct{}{}
+					deltaResults = append(deltaResults, r)
+					if len(r.Attachments) > 0 && (c.compSeq == 0 || e.Seq > c.compUpto) {
+						newImages = append(newImages, r.CallID)
 					}
 				}
-				text = "[also sent to " + strings.Join(others, ", ") + ", who will each do their own part: do only the part addressed to you, do not delegate or answer theirs, and just answer without remarking on this split]\n" + text
-			}
-			if stopped[e.Seq] {
-				text += "\n" + StoppedNote
-			}
-			appendUser(text)
-			// Attachments follow the text of the same user message; only
-			// the addressed agent gets them (they live in its workspace).
-			if len(m.Attachments) > 0 && (m.To == "" || m.To == agent) {
-				last := &msgs[len(msgs)-1]
-				for _, at := range m.Attachments {
-					at := at
-					last.Parts = append(last.Parts, llm.Part{Type: llm.PartAttachment, Attachment: &at})
-				}
-			}
-		case TypeInject:
-			if e.Agent != "" && e.Agent != agent {
-				continue
-			}
-			var m InjectData
-			if e.Decode(&m) == nil {
-				appendUser(m.Text)
-			}
-		case TypeAssistantMessage:
-			var m AssistantMessage
-			if e.Decode(&m) != nil {
-				continue
-			}
-			if e.Agent != agent {
-				if isolated {
-					continue
-				}
-				if t := m.Message.Text(); t != "" {
-					name := names[e.Agent]
-					if name == "" {
-						name = e.Agent
-					}
-					appendUser("[" + name + "]: " + t)
-				}
-				continue
-			}
-			msg := llm.Message{Role: llm.RoleAssistant}
-			for _, p := range m.Message.Parts {
-				// Plain thinking text is not sent back; thinking that carries
-				// provider data (signatures) must round-trip to that provider,
-				// which skips parts it does not recognise.
-				if p.Type == llm.PartCitation || p.Type == llm.PartServerTool {
-					continue
-				}
-				if p.Type == "thinking" && len(p.Meta) == 0 {
-					continue
-				}
-				msg.Parts = append(msg.Parts, p)
-			}
-			if len(msg.Parts) == 0 {
-				continue
-			}
-			msgs = append(msgs, msg)
-			// Results follow in call order; calls that never got a result
-			// are closed as interrupted.
-			var seen []llm.Part
-			for _, tc := range msg.ToolCalls() {
-				r, ok := results[tc.ID]
-				if !ok {
-					r = llm.ToolResult{CallID: tc.ID, Name: tc.Name, Content: InterruptedResult, IsError: true}
-				}
-				switch {
-				case tc.Name == llm.NativeComputer && images[tc.ID]:
-					// a provider's own computer tool carries its screenshot
-					// inside the result; the adapter places it
-				case images[tc.ID]:
-					for _, at := range r.Attachments {
-						at := at
-						seen = append(seen, llm.Part{Type: llm.PartAttachment, Attachment: &at})
-					}
-					r.Attachments = nil
-				default:
-					r.Attachments = nil
-				}
-				msgs = append(msgs, toolMsg(r))
-			}
-			// Images a tool returned follow every result of the step as one
-			// user message (tool results cannot carry images on most APIs,
-			// and nothing may sit between a step's results).
-			if len(seen) > 0 {
-				parts := append([]llm.Part{{Type: "text", Text: ToolImagesNote}}, seen...)
-				msgs = append(msgs, llm.Message{Role: llm.RoleUser, Parts: parts})
 			}
 		}
 	}
-	return msgs
+	if !opt.AppendOnly && len(newImages) > 0 && len(c.images)+len(newImages) > MaxToolImages {
+		return false
+	}
+
+	// Commit incremental state updates.
+	c.greetingOpen = gOpen
+	for _, r := range deltaResults {
+		c.results[r.CallID] = r
+	}
+	for _, id := range newImages {
+		c.images[id] = true
+	}
+
+	ordered := delta
+	if opt.AppendOnly {
+		ordered = make([]Event, 0, len(delta))
+		var late []Event
+		open := c.lateOpen
+		for _, e := range delta {
+			mine := e.Agent == agent
+			switch {
+			case e.Type == TypeStepStart && mine, e.Type == TypeTurnEnd && mine:
+				ordered = append(append(ordered, late...), e)
+				late, open = nil, e.Type == TypeStepStart
+			case e.Type == TypeAssistantMessage && mine:
+				ordered = append(append(ordered, e), late...)
+				late, open = nil, false
+			case open && (e.Type == TypeUserMessage || e.Type == TypeInject || e.Type == TypeAssistantMessage):
+				late = append(late, e)
+			default:
+				ordered = append(ordered, e)
+			}
+		}
+		if len(late) > 0 {
+			ordered = append(ordered, late...)
+			c.hasPendingLate = true
+		}
+		c.lateOpen = open
+	}
+
+	for _, e := range ordered {
+		if c.compSeq != 0 && e.Seq <= c.compUpto {
+			continue
+		}
+		c.projectEvent(e, agent, names, nil)
+	}
+	return true
+}
+
+func (c *projCache) appendUser(text string) {
+	if n := len(c.msgs); n > c.sealed && c.msgs[n-1].Role == llm.RoleUser && len(c.msgs[n-1].Parts) > 0 && c.msgs[n-1].Parts[0].Type == "text" {
+		// Allocate a fresh Parts slice so previously returned shallow copies
+		// never alias or race with newly appended parts.
+		old := c.msgs[n-1].Parts
+		parts := make([]llm.Part, len(old)+1)
+		copy(parts, old)
+		parts[len(old)] = llm.Part{Type: "text", Text: "\n\n" + text}
+		c.msgs[n-1].Parts = parts
+		return
+	}
+	c.msgs = append(c.msgs, llm.TextMessage(llm.RoleUser, text))
+}
+
+func (c *projCache) projectEvent(e Event, agent string, names map[string]string, stopped map[int64]bool) {
+	switch e.Type {
+	case TypeUserMessage:
+		var m UserMessage
+		if e.Decode(&m) != nil {
+			return
+		}
+		if c.isolated && m.To != "" && m.To != agent {
+			return
+		}
+		text := m.Text
+		if len(m.Use) > 0 {
+			text = invokeNote(m.Use) + text
+		}
+		if q := m.Reply; q != nil && q.Text != "" {
+			text = "[replying to " + q.Who + ": \"" + q.Text + "\"]\n" + text
+		}
+		if m.From != "" {
+			text = "[" + m.From + "]: " + text
+		}
+		// in a channel, a request for someone else is context, not work;
+		// one given to several agents says who else has it
+		name := func(id string) string {
+			if n := names[id]; n != "" {
+				return n
+			}
+			return id
+		}
+		switch all := append([]string{m.To}, m.Also...); {
+		case m.To == "":
+		case !slices.Contains(all, agent):
+			text = "[for " + name(m.To) + ", not you: do not answer or act on it]\n" + text
+		case len(all) > 1:
+			var others []string
+			for _, id := range all {
+				if id != agent {
+					others = append(others, name(id))
+				}
+			}
+			text = "[also sent to " + strings.Join(others, ", ") + ", who will each do their own part: do only the part addressed to you, do not delegate or answer theirs, and just answer without remarking on this split]\n" + text
+		}
+		if stopped[e.Seq] {
+			text += "\n" + StoppedNote
+		}
+		c.appendUser(text)
+		// Attachments follow the text of the same user message; only
+		// the addressed agent gets them (they live in its workspace).
+		if len(m.Attachments) > 0 && (m.To == "" || m.To == agent) {
+			last := &c.msgs[len(c.msgs)-1]
+			old := last.Parts
+			parts := make([]llm.Part, len(old), len(old)+len(m.Attachments))
+			copy(parts, old)
+			for _, at := range m.Attachments {
+				at := at
+				parts = append(parts, llm.Part{Type: llm.PartAttachment, Attachment: &at})
+			}
+			last.Parts = parts
+		}
+	case TypeInject:
+		if e.Agent != "" && e.Agent != agent {
+			return
+		}
+		var m InjectData
+		if e.Decode(&m) == nil {
+			c.appendUser(m.Text)
+		}
+	case TypeAssistantMessage:
+		var m AssistantMessage
+		if e.Decode(&m) != nil {
+			return
+		}
+		if e.Agent != agent {
+			if c.isolated {
+				return
+			}
+			if t := m.Message.Text(); t != "" {
+				name := names[e.Agent]
+				if name == "" {
+					name = e.Agent
+				}
+				c.appendUser("[" + name + "]: " + t)
+			}
+			return
+		}
+		msg := llm.Message{Role: llm.RoleAssistant}
+		for _, p := range m.Message.Parts {
+			// Plain thinking text is not sent back; thinking that carries
+			// provider data (signatures) must round-trip to that provider,
+			// which skips parts it does not recognise.
+			if p.Type == llm.PartCitation || p.Type == llm.PartServerTool {
+				continue
+			}
+			if p.Type == "thinking" && len(p.Meta) == 0 {
+				continue
+			}
+			msg.Parts = append(msg.Parts, p)
+		}
+		if len(msg.Parts) == 0 {
+			return
+		}
+		c.msgs = append(c.msgs, msg)
+		// Results follow in call order; calls that never got a result
+		// are closed as interrupted.
+		var seen []llm.Part
+		for _, tc := range msg.ToolCalls() {
+			c.emittedCalls[tc.ID] = true
+			r, ok := c.results[tc.ID]
+			if !ok {
+				r = llm.ToolResult{CallID: tc.ID, Name: tc.Name, Content: InterruptedResult, IsError: true}
+			}
+			switch {
+			case tc.Name == llm.NativeComputer && c.images[tc.ID]:
+				// a provider's own computer tool carries its screenshot
+				// inside the result; the adapter places it
+			case c.images[tc.ID]:
+				for _, at := range r.Attachments {
+					at := at
+					seen = append(seen, llm.Part{Type: llm.PartAttachment, Attachment: &at})
+				}
+				r.Attachments = nil
+			default:
+				r.Attachments = nil
+			}
+			c.msgs = append(c.msgs, toolMsg(r))
+		}
+		// Images a tool returned follow every result of the step as one
+		// user message (tool results cannot carry images on most APIs,
+		// and nothing may sit between a step's results).
+		if len(seen) > 0 {
+			parts := append([]llm.Part{{Type: "text", Text: ToolImagesNote}}, seen...)
+			c.msgs = append(c.msgs, llm.Message{Role: llm.RoleUser, Parts: parts})
+		}
+	}
 }
 
 // lateAfterSteps moves what arrived while a step of agent was being
@@ -520,7 +790,7 @@ func DeriveMessagesWith(events []Event, agent string, names map[string]string, o
 // a message would merge into the one the request ended with). What
 // arrived during a step that never got a reply goes before the next step
 // (or the end of the turn).
-func lateAfterSteps(events []Event, agent string) []Event {
+func lateAfterStepsState(events []Event, agent string) ([]Event, bool, bool) {
 	out := make([]Event, 0, len(events))
 	var late []Event
 	open := false
@@ -539,7 +809,8 @@ func lateAfterSteps(events []Event, agent string) []Event {
 			out = append(out, e)
 		}
 	}
-	return append(out, late...)
+	hasPending := len(late) > 0
+	return append(out, late...), open, hasPending
 }
 
 // SummaryHeader starts the compaction summary in front of the kept turns.

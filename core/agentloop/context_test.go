@@ -38,6 +38,7 @@ func noop(context.Context, tools.Call) (tools.Result, error) { return tools.Resu
 // Blank chats have no skills catalog (chatFragments), so they are not
 // offered skill_load either; agents are.
 func TestBlankChatHasNoTools(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	r := e.h.Root()
 	tr := kernel.Use[*tools.Registry](r, tools.ServiceKey)

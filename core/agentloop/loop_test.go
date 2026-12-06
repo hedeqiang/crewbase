@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,6 +85,7 @@ func send(t *testing.T, a *agent.Agent, text string) {
 // the next model and continues; a push action is suspended for approval and
 // resumes after approval; the session can be rebuilt from the log.
 func TestPhase1ExitCriteria(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	e := newEnv(t, root)
 
@@ -191,6 +193,7 @@ func TestPhase1ExitCriteria(t *testing.T) {
 }
 
 func TestQueuePauseResumeStopAndNoModel(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	a, _ := e.agents.Create(agent.Spec{Name: "Otto"})
 	ss, _ := a.Session()
@@ -229,6 +232,7 @@ func TestQueuePauseResumeStopAndNoModel(t *testing.T) {
 }
 
 func TestQueueRestoredAfterRestart(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	e := newEnv(t, root)
 	a, _ := e.agents.Create(agent.Spec{Name: "Iris"})
@@ -243,6 +247,7 @@ func TestQueueRestoredAfterRestart(t *testing.T) {
 }
 
 func TestEphemeralAgentNotPersisted(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	e := newEnv(t, root)
 	a, err := e.agents.Create(agent.Spec{Name: "Lead-sub-1", Ephemeral: true, Parent: "lead"})
@@ -271,6 +276,7 @@ func TestEphemeralAgentNotPersisted(t *testing.T) {
 // A blank chat works like an agent (tools run) but its system prompt
 // carries no persona, instructions, memory or plugin fragments.
 func TestBlankChat(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	ran := false
 	tr := kernel.Use[*tools.Registry](e.h.Root(), tools.ServiceKey)
@@ -346,6 +352,7 @@ func count(ss *session.Session, typ string) int {
 // Messages sent in a row become one turn with one reply; tagged inputs
 // (IM, workflows, routines, subagents) and other conversations never join.
 func TestMessagesInARowJoinOneTurn(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	ad, _ := e.llms.Get("claude-code")
 	m := ad.(*mock.Adapter)
@@ -380,6 +387,7 @@ func TestMessagesInARowJoinOneTurn(t *testing.T) {
 // A message sent while the agent works is seen at its next step, in the
 // same turn.
 func TestMessageMidTurnIsSeenNextStep(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	ad, _ := e.llms.Get("claude-code")
 	m := ad.(*mock.Adapter)
@@ -411,6 +419,7 @@ func TestMessageMidTurnIsSeenNextStep(t *testing.T) {
 // A model repeating the same call is nudged once, then stopped, instead of
 // running to the step limit.
 func TestStuckLoopIsNudgedThenStopped(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	ad, _ := e.llms.Get("claude-code")
 	m := ad.(*mock.Adapter)
@@ -446,6 +455,7 @@ func TestStuckLoopIsNudgedThenStopped(t *testing.T) {
 // A turn cut off by a shutdown is picked up again after the restart, once,
 // without repeating the person's message; a turn a person stopped is not.
 func TestInterruptedTurnResumesAfterRestart(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	e := newEnv(t, root)
 	ad, _ := e.llms.Get("claude-code")
@@ -495,18 +505,27 @@ func TestInterruptedTurnResumesAfterRestart(t *testing.T) {
 }
 
 func TestStoppedTurnIsNotResumed(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	e := newEnv(t, root)
 	ad, _ := e.llms.Get("claude-code")
+	m := ad.(*mock.Adapter)
+	m.SetDelay(3 * time.Second)
 	started := make(chan struct{}, 1)
-	ad.(*mock.Adapter).Script = func(req llm.Request) (llm.Response, error) {
-		started <- struct{}{}
-		time.Sleep(3 * time.Second)
-		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "x")}, nil
-	}
+	agentloop.Request.Use(e.h.Root(), func(ctx context.Context, x agentloop.RequestArgs, next kernel.Next[agentloop.RequestArgs, *llm.Request]) (*llm.Request, error) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		return next(ctx, x)
+	})
 	a, _ := e.agents.Create(agent.Spec{Name: "Sid"})
 	send(t, a, "long task")
 	<-started
+	deadline := time.Now().Add(3 * time.Second)
+	for len(m.Requests()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
 	a.Stop()
 	agentloop.WaitIdle(a, 5*time.Second)
 	e.h.Close()
@@ -520,6 +539,7 @@ func TestStoppedTurnIsNotResumed(t *testing.T) {
 // Writing to an agent that waits for approval declines the request, and
 // the message is what the agent reads next, in the same turn.
 func TestReplyInsteadOfApproval(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	ad, _ := e.llms.Get("claude-code")
 	m := ad.(*mock.Adapter)
@@ -575,6 +595,7 @@ func TestReplyInsteadOfApproval(t *testing.T) {
 // result arriving parks it (the request stays open), the agent moves on,
 // and once the person approves, the same call runs without asking again.
 func TestParkedApproval(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	e := newEnv(t, root)
 	ad, _ := e.llms.Get("claude-code")
@@ -679,6 +700,7 @@ func TestParkedApproval(t *testing.T) {
 
 // A parked approval lost in a restart: the agent is told to ask again.
 func TestParkedApprovalLostInRestart(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	e := newEnv(t, root)
 	a, _ := e.agents.Create(agent.Spec{Name: "Dee"})
@@ -718,6 +740,7 @@ func lastToolResult(t *testing.T, ss *session.Session) llm.ToolResult {
 }
 
 func TestTurnPanicRecoveryKeepsDriverAlive(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	ad, _ := e.llms.Get("claude-code")
 	m := ad.(*mock.Adapter)
@@ -765,6 +788,7 @@ func TestTurnPanicRecoveryKeepsDriverAlive(t *testing.T) {
 }
 
 func TestMaxStepsOffByOneAndFailureStatus(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	h := kernel.NewHost(nil)
 	t.Cleanup(h.Close)
@@ -850,6 +874,7 @@ func TestMaxStepsOffByOneAndFailureStatus(t *testing.T) {
 }
 
 func TestQueuedInputInSameSessionDoesNotParkApproval(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	ad, _ := e.llms.Get("claude-code")
 	m := ad.(*mock.Adapter)
@@ -892,5 +917,143 @@ func TestQueuedInputInSameSessionDoesNotParkApproval(t *testing.T) {
 	e.inbox.Decide(e.inbox.Pending()[0].CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce})
 	if !agentloop.WaitIdle(a, 3*time.Second) {
 		t.Fatal("not idle after approval")
+	}
+}
+
+func TestParallelReadOnlyToolExecution(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, t.TempDir())
+	ad, _ := e.llms.Get("claude-code")
+	m := ad.(*mock.Adapter)
+	reg := kernel.Use[*tools.Registry](e.h.Root(), tools.ServiceKey)
+
+	var (
+		readActive  atomic.Int32
+		readPeak    atomic.Int32
+		writeActive atomic.Int32
+		writePeak   atomic.Int32
+		mu          sync.Mutex
+		order       []string
+	)
+	recordPeak := func(cur, peak *atomic.Int32) {
+		n := cur.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+	}
+
+	reg.Register(e.h.Root(), &tools.Tool{
+		Name:     "slow_read",
+		Category: tools.CategoryRead,
+		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
+			recordPeak(&readActive, &readPeak)
+			defer readActive.Add(-1)
+			time.Sleep(80 * time.Millisecond)
+			return tools.Text("read:" + call.String("id")), nil
+		},
+	})
+	reg.Register(e.h.Root(), &tools.Tool{
+		Name:     "slow_write",
+		Category: tools.CategoryWrite,
+		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
+			recordPeak(&writeActive, &writePeak)
+			defer writeActive.Add(-1)
+			if readActive.Load() != 0 {
+				t.Errorf("write tool overlapped with active read tool")
+			}
+			mu.Lock()
+			order = append(order, call.String("id"))
+			mu.Unlock()
+			time.Sleep(35 * time.Millisecond)
+			return tools.Text("write:" + call.String("id")), nil
+		},
+	})
+
+	a, err := e.agents.Create(agent.Spec{Name: "Par"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Part 1: 4 parallel CategoryRead tools (80ms each) must finish in <180ms.
+	var step int
+	var readDone time.Duration
+	var batchStart time.Time
+	m.Script = func(req llm.Request) (llm.Response, error) {
+		step++
+		if step == 1 {
+			batchStart = time.Now()
+			return llm.Response{
+				StopReason: "tool_use",
+				Message: llm.Message{
+					Role: llm.RoleAssistant,
+					Parts: []llm.Part{
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "r1", Name: "slow_read", Args: json.RawMessage(`{"id":"1"}`)}},
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "r2", Name: "slow_read", Args: json.RawMessage(`{"id":"2"}`)}},
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "r3", Name: "slow_read", Args: json.RawMessage(`{"id":"3"}`)}},
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "r4", Name: "slow_read", Args: json.RawMessage(`{"id":"4"}`)}},
+					},
+				},
+			}, nil
+		}
+		readDone = time.Since(batchStart)
+		// Verify deterministic tool result ordering in the next request.
+		var gotIDs []string
+		for _, msg := range req.Messages {
+			for _, p := range msg.Parts {
+				if p.ToolResult != nil {
+					gotIDs = append(gotIDs, p.ToolResult.CallID)
+				}
+			}
+		}
+		if strings.Join(gotIDs, ",") != "r1,r2,r3,r4" {
+			t.Errorf("tool result order = %v, want [r1 r2 r3 r4]", gotIDs)
+		}
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "reads done")}, nil
+	}
+	send(t, a, "read 4")
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("not idle after parallel reads")
+	}
+	if readDone >= 180*time.Millisecond {
+		t.Fatalf("4x80ms parallel reads took %v, want <180ms", readDone)
+	}
+	if readPeak.Load() < 2 {
+		t.Fatalf("read peak concurrency = %d, want >= 2", readPeak.Load())
+	}
+
+	// Part 2: CategoryWrite tools must execute strictly serially in exact order.
+	step = 0
+	m.Script = func(req llm.Request) (llm.Response, error) {
+		step++
+		if step == 1 {
+			return llm.Response{
+				StopReason: "tool_use",
+				Message: llm.Message{
+					Role: llm.RoleAssistant,
+					Parts: []llm.Part{
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "w1", Name: "slow_write", Args: json.RawMessage(`{"id":"w1"}`)}},
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "w2", Name: "slow_write", Args: json.RawMessage(`{"id":"w2"}`)}},
+						{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "w3", Name: "slow_write", Args: json.RawMessage(`{"id":"w3"}`)}},
+					},
+				},
+			}, nil
+		}
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "writes done")}, nil
+	}
+	send(t, a, "write 3")
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("not idle after serial writes")
+	}
+	if writePeak.Load() != 1 {
+		t.Fatalf("write peak concurrency = %d, want 1", writePeak.Load())
+	}
+	mu.Lock()
+	gotOrder := strings.Join(order, ",")
+	mu.Unlock()
+	if gotOrder != "w1,w2,w3" {
+		t.Fatalf("write order = %q, want w1,w2,w3", gotOrder)
 	}
 }

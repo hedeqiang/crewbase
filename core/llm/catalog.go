@@ -64,6 +64,8 @@ func (r *Registry) SetCatalog(c *kernel.Context, cat Catalog) {
 	r.mu.Lock()
 	r.catalog = cat
 	r.catalogSeq++
+	r.winCache = nil
+	r.winGen++
 	seq := r.catalogSeq
 	r.mu.Unlock()
 	AdaptersChanged.Emit(c.Host(), struct{}{})
@@ -72,6 +74,8 @@ func (r *Registry) SetCatalog(c *kernel.Context, cat Catalog) {
 		defer r.mu.Unlock()
 		if r.catalogSeq == seq {
 			r.catalog = nil
+			r.winCache = nil
+			r.winGen++
 		}
 	})
 }
@@ -188,6 +192,49 @@ func (r *Registry) ModelOff(ref ModelRef) bool {
 	sw := r.switches
 	r.mu.RUnlock()
 	return sw != nil && sw.Off(ref.Provider, ref.Model)
+}
+
+// ContextWindow returns the context window of modelID on a (0 if unknown),
+// caching the provider's enriched model windows until adapters or the catalog
+// change.
+func (r *Registry) ContextWindow(ctx context.Context, a Adapter, modelID string) int {
+	key := winKey{provider: a.ID(), model: modelID}
+	r.mu.RLock()
+	gen := r.winGen
+	if w, ok := r.winCache[key]; ok {
+		r.mu.RUnlock()
+		return w
+	}
+	r.mu.RUnlock()
+
+	ms, err := r.ModelsOf(ctx, a)
+	if err != nil {
+		return 0
+	}
+	found := 0
+	r.mu.Lock()
+	if r.winGen == gen {
+		if r.winCache == nil {
+			r.winCache = make(map[winKey]int, len(ms))
+		}
+		for _, m := range ms {
+			if m.ContextWindow > 0 {
+				r.winCache[winKey{provider: a.ID(), model: m.ID}] = m.ContextWindow
+				if m.ID == modelID {
+					found = m.ContextWindow
+				}
+			}
+		}
+	} else {
+		for _, m := range ms {
+			if m.ID == modelID && m.ContextWindow > 0 {
+				found = m.ContextWindow
+				break
+			}
+		}
+	}
+	r.mu.Unlock()
+	return found
 }
 
 // PriceOf returns the list price of ref when the catalog knows it (nil

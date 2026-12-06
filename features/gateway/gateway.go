@@ -6,6 +6,7 @@
 package gateway
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -21,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -368,13 +370,59 @@ func (g *Gateway) isPublic(r *http.Request) bool {
 	return false
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+const gzipMinBytes = 1024
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		zw, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return zw
+	},
 }
 
-func (g *Gateway) writeErr(w http.ResponseWriter, err error) {
+func acceptsGzip(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	for _, part := range strings.Split(r.Header.Get("Accept-Encoding"), ",") {
+		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+			continue
+		}
+		if v, ok := strings.CutPrefix(strings.ReplaceAll(params, " ", ""), "q="); ok {
+			q, err := strconv.ParseFloat(v, 64)
+			return err == nil && q > 0
+		}
+		return true
+	}
+	return false
+}
+
+func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		b = []byte(`{"error":{"code":"internal","message":"internal error"}}`)
+		status = http.StatusInternalServerError
+	}
+	b = append(b, '\n')
+	h := w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	if len(b) >= gzipMinBytes && acceptsGzip(r) {
+		h.Set("Content-Encoding", "gzip")
+		h.Add("Vary", "Accept-Encoding")
+		w.WriteHeader(status)
+		zw := gzipWriterPool.Get().(*gzip.Writer)
+		zw.Reset(w)
+		_, _ = zw.Write(b)
+		_ = zw.Close()
+		zw.Reset(io.Discard)
+		gzipWriterPool.Put(zw)
+		return
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(b)
+}
+
+func (g *Gateway) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	var e *Error
 	if !errors.As(err, &e) {
 		if g != nil && g.log != nil {
@@ -391,7 +439,7 @@ func (g *Gateway) writeErr(w http.ResponseWriter, err error) {
 		}
 		e = &Error{Status: 500, Code: e.Code, Message: "internal error"}
 	}
-	writeJSON(w, e.Status, map[string]any{"error": e})
+	writeJSON(w, r, e.Status, map[string]any{"error": e})
 }
 
 func isLoopbackAddr(addr string) bool {
@@ -451,7 +499,7 @@ func formatLimit(n int64) string {
 // ServeHTTP implements the API.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !g.validHost(r) {
-		g.writeErr(w, &Error{Status: 403, Code: "forbidden", Message: "invalid host header"})
+		g.writeErr(w, r, &Error{Status: 403, Code: "forbidden", Message: "invalid host header"})
 		return
 	}
 	// 1. authenticate (public webhook routes authenticate in Validate)
@@ -460,12 +508,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		AuthFailed.Emit(g.host, AuthFailure{Remote: r.RemoteAddr, Path: r.URL.Path})
 	}
 	if !ok && !g.isPublic(r) {
-		g.writeErr(w, &Error{Status: 401, Code: "unauthorized", Message: "missing or invalid token"})
+		g.writeErr(w, r, &Error{Status: 401, Code: "unauthorized", Message: "missing or invalid token"})
 		return
 	}
 	if r.URL.Path == "/api/events" && r.Method == http.MethodGet {
 		if dev != "desktop" && dev != "mobile" && dev != "viewer" {
-			g.writeErr(w, &Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"})
+			g.writeErr(w, r, &Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"})
 			return
 		}
 		g.mu.RLock()
@@ -474,7 +522,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if guard != nil {
 			req := &Request{HTTP: r, Device: dev, DeviceID: devID}
 			if err := guard(req, "/api/events"); err != nil {
-				g.writeErr(w, err)
+				g.writeErr(w, r, err)
 				return
 			}
 		}
@@ -497,14 +545,14 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.RUnlock()
 	if route == nil {
 		if methodSeen {
-			g.writeErr(w, &Error{Status: 405, Code: "method_not_allowed", Message: "method not allowed"})
+			g.writeErr(w, r, &Error{Status: 405, Code: "method_not_allowed", Message: "method not allowed"})
 		} else {
-			g.writeErr(w, NotFound())
+			g.writeErr(w, r, NotFound())
 		}
 		return
 	}
 	if !ok && !route.Public {
-		g.writeErr(w, &Error{Status: 401, Code: "unauthorized", Message: "missing or invalid token"})
+		g.writeErr(w, r, &Error{Status: 401, Code: "unauthorized", Message: "missing or invalid token"})
 		return
 	}
 	allowed := dev == "desktop" || route.Public
@@ -515,7 +563,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !allowed {
-		g.writeErr(w, &Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"})
+		g.writeErr(w, r, &Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"})
 		return
 	}
 	// 2. validate
@@ -525,16 +573,16 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
-		g.writeErr(w, BadRequest("read body: %v", err))
+		g.writeErr(w, r, BadRequest("read body: %v", err))
 		return
 	}
 	if int64(len(body)) > limit {
-		g.writeErr(w, &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("request body is larger than %s", formatLimit(limit))})
+		g.writeErr(w, r, &Error{Status: 413, Code: "too_large", Message: fmt.Sprintf("request body is larger than %s", formatLimit(limit))})
 		return
 	}
 	req := &Request{HTTP: r, Params: params, Body: body, Device: dev, DeviceID: devID}
 	if len(body) > 0 && !route.RawBody && !json.Valid(body) {
-		g.writeErr(w, BadRequest("body must be JSON"))
+		g.writeErr(w, r, BadRequest("body must be JSON"))
 		return
 	}
 	g.mu.RLock()
@@ -542,20 +590,20 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.RUnlock()
 	if guard != nil && !route.Public {
 		if err := guard(req, route.Path); err != nil {
-			g.writeErr(w, err)
+			g.writeErr(w, r, err)
 			return
 		}
 	}
 	if route.Validate != nil {
 		if err := route.Validate(req); err != nil {
-			g.writeErr(w, err)
+			g.writeErr(w, r, err)
 			return
 		}
 	}
 	// 3. resolve + activate
 	out, err := route.Handle(r.Context(), req)
 	if err != nil {
-		g.writeErr(w, err)
+		g.writeErr(w, r, err)
 		return
 	}
 	if out == nil {
@@ -584,7 +632,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, p, http.StatusFound)
 		return
 	}
-	writeJSON(w, 200, out)
+	writeJSON(w, r, 200, out)
 }
 
 // ---------------------------------------------------------------- SSE hub
@@ -800,7 +848,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !g.validHost(r) {
-				g.writeErr(w, &Error{Status: 403, Code: "forbidden", Message: "invalid host header"})
+				g.writeErr(w, r, &Error{Status: 403, Code: "forbidden", Message: "invalid host header"})
 				return
 			}
 			mux.ServeHTTP(w, r)

@@ -20,6 +20,7 @@ func (prefixKeeper) KeepsPrefix(string) bool { return true }
 // A provider that keeps the prefix gets the system prompt's parts and a
 // store kept with the session; others get neither.
 func TestPrefixKeeperGetsStoreAndParts(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, t.TempDir())
 	m := mock.New("keeper", 200000)
 	if err := e.llms.Register(e.h.Root(), prefixKeeper{m}); err != nil {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -460,6 +461,11 @@ func ParseRef(s string) (ModelRef, error) {
 	return ModelRef{Provider: p, Model: m, Effort: effort}, nil
 }
 
+type winKey struct {
+	provider string
+	model    string
+}
+
 // Registry is the `llm` service.
 type Registry struct {
 	mu          sync.RWMutex
@@ -468,6 +474,8 @@ type Registry struct {
 	catalogSeq  uint64
 	switches    Switches
 	switchesSeq uint64
+	winCache    map[winKey]int
+	winGen      uint64
 }
 
 func NewRegistry() *Registry { return &Registry{adapters: map[string]Adapter{}} }
@@ -480,12 +488,16 @@ func (r *Registry) Register(c *kernel.Context, a Adapter) error {
 		return fmt.Errorf("llm: adapter %q already registered", a.ID())
 	}
 	r.adapters[a.ID()] = a
+	r.winCache = nil
+	r.winGen++
 	r.mu.Unlock()
 	AdaptersChanged.Emit(c.Host(), struct{}{})
 	c.Defer(func() {
 		r.mu.Lock()
 		if r.adapters[a.ID()] == a {
 			delete(r.adapters, a.ID())
+			r.winCache = nil
+			r.winGen++
 		}
 		r.mu.Unlock()
 		AdaptersChanged.Emit(c.Host(), struct{}{})
@@ -592,8 +604,65 @@ func EstimateRequest(req Request) int {
 		if t.Deferred { // outside the context until the model loads it
 			continue
 		}
-		b, _ := json.Marshal(t)
-		n += EstimateTokens(string(b))
+		n += estimateToolSchema(t)
 	}
 	return n
+}
+
+type toolEstKey struct {
+	name     string
+	desc     string
+	group    string
+	deferred bool
+	params   uintptr
+	paramLen int
+}
+
+type toolEstEntry struct {
+	// keep a reference to the map so its heap address cannot be recycled
+	// while cached
+	params map[string]any
+	tokens int
+}
+
+const maxToolEstCache = 512
+
+var (
+	toolEstMu    sync.RWMutex
+	toolEstCache = map[toolEstKey]toolEstEntry{}
+)
+
+func estimateToolSchema(t ToolSchema) int {
+	var ptr uintptr
+	plen := len(t.Parameters)
+	if t.Parameters == nil {
+		plen = -1
+	} else if plen > 0 {
+		ptr = reflect.ValueOf(t.Parameters).Pointer()
+	}
+	key := toolEstKey{
+		name:     t.Name,
+		desc:     t.Description,
+		group:    t.Group,
+		deferred: t.Deferred,
+		params:   ptr,
+		paramLen: plen,
+	}
+	toolEstMu.RLock()
+	if e, ok := toolEstCache[key]; ok {
+		toolEstMu.RUnlock()
+		return e.tokens
+	}
+	toolEstMu.RUnlock()
+
+	b, _ := json.Marshal(t)
+	tok := EstimateTokens(string(b))
+
+	toolEstMu.Lock()
+	if len(toolEstCache) >= maxToolEstCache {
+		toolEstCache = make(map[toolEstKey]toolEstEntry, maxToolEstCache/2)
+	}
+	toolEstCache[key] = toolEstEntry{params: t.Parameters, tokens: tok}
+	toolEstMu.Unlock()
+	return tok
 }

@@ -256,6 +256,10 @@ func (r *Registry) unreserve(id string) {
 }
 
 func (r *Registry) publish(spec Spec) (*Agent, error) {
+	return r.publishWith(spec, nil, false)
+}
+
+func (r *Registry) publishWith(spec Spec, sessionIDs []string, preloaded bool) (*Agent, error) {
 	a := &Agent{reg: r, id: spec.ID, created: spec.Created, spec: cloneSpec(spec), status: StatusIdle, wake: make(chan struct{}, 1)}
 	a.ctx = r.c.Fork(spec.ID)
 	if _, err := Setup.Run(a.ctx, a.ctx.Context(), a); err != nil {
@@ -263,7 +267,11 @@ func (r *Registry) publish(spec Spec) (*Agent, error) {
 		r.unreserve(spec.ID)
 		return nil, fmt.Errorf("agent setup: %w", err)
 	}
-	r.restoreQueue(a)
+	if preloaded {
+		r.restoreQueueWith(a, sessionIDs)
+	} else {
+		r.restoreQueue(a)
+	}
 	r.mu.Lock()
 	r.agents[spec.ID] = a
 	r.mu.Unlock()
@@ -275,12 +283,28 @@ func (r *Registry) publish(spec Spec) (*Agent, error) {
 
 // restoreQueue rebuilds unclaimed inputs from the agent's sessions.
 func (r *Registry) restoreQueue(a *Agent) {
-	ids := map[string]bool{a.spec.Session: true}
+	var extra []string
 	for _, m := range r.sessions.List() {
 		for _, x := range m.Agents {
 			if x == a.id {
-				ids[m.ID] = true
+				extra = append(extra, m.ID)
+				break
 			}
+		}
+	}
+	r.restoreQueueWith(a, extra)
+}
+
+// restoreQueueWith rebuilds unclaimed inputs from a's own session plus any
+// pre-indexed sessions a participated in.
+func (r *Registry) restoreQueueWith(a *Agent, extraSessions []string) {
+	ids := map[string]bool{}
+	if a.spec.Session != "" {
+		ids[a.spec.Session] = true
+	}
+	for _, id := range extraSessions {
+		if id != "" {
+			ids[id] = true
 		}
 	}
 	var pending []Input
@@ -531,6 +555,16 @@ func (r *Registry) loadAll() {
 		}
 	}
 	sort.Strings(ids)
+	// List sessions once for all agents so startup scales O(S) instead of O(A*S).
+	var byAgent map[string][]string
+	if len(ids) > 0 {
+		byAgent = map[string][]string{}
+		for _, m := range r.sessions.List() {
+			for _, aid := range m.Agents {
+				byAgent[aid] = append(byAgent[aid], m.ID)
+			}
+		}
+	}
 	for _, id := range ids {
 		s, ok := r.loadSpec(id)
 		if !ok {
@@ -549,7 +583,7 @@ func (r *Registry) loadAll() {
 		r.mu.Lock()
 		r.agents[s.ID] = nil
 		r.mu.Unlock()
-		if _, err := r.publish(s); err != nil {
+		if _, err := r.publishWith(s, byAgent[s.ID], true); err != nil {
 			r.c.Log().Warn("restore agent failed", "agent", s.ID, "err", err)
 		}
 	}

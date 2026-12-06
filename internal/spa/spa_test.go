@@ -71,3 +71,50 @@ func TestHandler(t *testing.T) {
 		t.Fatal("traversal must fall back to the app")
 	}
 }
+
+func TestHandlerETagAndNotModified(t *testing.T) {
+	js := strings.Repeat("console.log('etag');\n", 150)
+	h := Handler(fstest.MapFS{
+		"index.html":       {Data: []byte("<!doctype html><title>Crewbase</title>")},
+		"assets/app-2b.js": {Data: []byte(js)},
+	})
+
+	req := func(p, enc, inm string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", p, nil)
+		if enc != "" {
+			r.Header.Set("Accept-Encoding", enc)
+		}
+		if inm != "" {
+			r.Header.Set("If-None-Match", inm)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	// Gzipped asset returns strong SHA-256 ETag ("<16-hex>") and honors If-None-Match -> 304.
+	w1 := req("/assets/app-2b.js", "gzip", "")
+	etag := w1.Header().Get("ETag")
+	if w1.Code != 200 || len(etag) != 18 || etag[0] != '"' || etag[len(etag)-1] != '"' {
+		t.Fatalf("gzipped ETag invalid: code=%d etag=%q", w1.Code, etag)
+	}
+	w2 := req("/assets/app-2b.js", "gzip", etag)
+	if w2.Code != 304 || w2.Body.Len() != 0 {
+		t.Fatalf("gzipped If-None-Match: code=%d bodyLen=%d", w2.Code, w2.Body.Len())
+	}
+	w3 := req("/assets/app-2b.js", "gzip", `"0000000000000000"`)
+	if w3.Code != 200 {
+		t.Fatalf("mismatched ETag returned %d, want 200", w3.Code)
+	}
+
+	// Small uncompressed fallback (index.html) also returns ETag and honors If-None-Match -> 304.
+	idx1 := req("/", "", "")
+	idxTag := idx1.Header().Get("ETag")
+	if idx1.Code != 200 || len(idxTag) != 18 || idxTag[0] != '"' || idxTag[len(idxTag)-1] != '"' {
+		t.Fatalf("index ETag invalid: code=%d etag=%q", idx1.Code, idxTag)
+	}
+	idx2 := req("/client/route", "", idxTag)
+	if idx2.Code != 304 || idx2.Body.Len() != 0 {
+		t.Fatalf("index If-None-Match: code=%d bodyLen=%d", idx2.Code, idx2.Body.Len())
+	}
+}

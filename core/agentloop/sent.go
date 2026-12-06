@@ -115,7 +115,7 @@ func (l *loop) LastSent(agentID, sess string) (*RecordedRequest, int64, bool) {
 	if n.Additions != "" {
 		rec.System = append(rec.System, RecordedBlock{Name: "additions", Text: n.Additions})
 	}
-	for _, m := range session.DeriveMessages(ss.Events(), agentID, l.agents.Names()) {
+	for _, m := range ss.DeriveMessages(agentID, l.agents.Names(), session.DeriveOptions{}) {
 		for i, p := range m.Parts {
 			if p.Attachment != nil {
 				if t := n.Attachments[p.Attachment.Path]; t > 0 {
@@ -130,21 +130,108 @@ func (l *loop) LastSent(agentID, sess string) (*RecordedRequest, int64, bool) {
 	return rec, n.Seq, true
 }
 
-// persistSent writes the compact note of rec for a into the session.
-func (l *loop) persistSent(a *agent.Agent, ss *session.Session, rec *RecordedRequest, seq int64) {
+type pendingSent struct {
+	ss      *session.Session
+	notes   map[string]sentNote // agentID → latest note
+	running bool
+}
+
+// sentPersister coalesces sent.json disk writes per session off the LLM
+// critical path and drains cleanly on shutdown.
+type sentPersister struct {
+	locks   *sessionLocks
+	log     func(msg string, args ...any)
+	mu      sync.Mutex
+	closed  bool
+	pending map[string]*pendingSent
+	wg      sync.WaitGroup
+}
+
+func (p *sentPersister) enqueue(ss *session.Session, agentID string, n sentNote) {
+	if ss.Dir() == "" {
+		return
+	}
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		p.writeBatch(ss, map[string]sentNote{agentID: n})
+		return
+	}
+	if p.pending == nil {
+		p.pending = map[string]*pendingSent{}
+	}
+	ps := p.pending[ss.ID()]
+	if ps == nil {
+		ps = &pendingSent{ss: ss, notes: map[string]sentNote{}}
+		p.pending[ss.ID()] = ps
+	}
+	ps.notes[agentID] = n
+	if !ps.running {
+		ps.running = true
+		p.wg.Add(1)
+		go p.drain(ss.ID(), ps)
+	}
+	p.mu.Unlock()
+}
+
+func (p *sentPersister) drain(sessID string, ps *pendingSent) {
+	defer p.wg.Done()
+	for {
+		p.mu.Lock()
+		if len(ps.notes) == 0 {
+			ps.running = false
+			delete(p.pending, sessID)
+			p.mu.Unlock()
+			return
+		}
+		batch := ps.notes
+		ps.notes = map[string]sentNote{}
+		p.mu.Unlock()
+		p.writeBatch(ps.ss, batch)
+	}
+}
+
+func (p *sentPersister) writeBatch(ss *session.Session, batch map[string]sentNote) {
+	mu := p.locks.forSession(ss.ID())
+	mu.Lock()
+	defer mu.Unlock()
+	notes := map[string]sentNote{}
+	if b, err := ss.ReadState(sentFile); err == nil {
+		_ = json.Unmarshal(b, &notes)
+	}
+	for agentID, n := range batch {
+		notes[agentID] = n
+	}
+	if b, err := json.Marshal(notes); err == nil {
+		if err := ss.WriteState(sentFile, b); err != nil && p.log != nil {
+			p.log("keeping the sent request note failed", "session", ss.ID(), "err", err)
+		}
+	}
+}
+
+func (p *sentPersister) flush() {
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
+	p.wg.Wait()
+}
+
+func buildSentNote(rec *RecordedRequest, seq int64, plannedTools []llm.ToolSchema) sentNote {
 	n := sentNote{Seq: seq}
 	for _, b := range rec.System {
 		if b.Name == "additions" {
 			n.Additions = b.Text
 		}
 	}
-	planned := map[string]bool{}
-	for _, t := range ToolSchemas(l.toolsReg, a, ss.Meta().Kind) {
-		planned[t.Name] = true
-	}
-	for _, t := range rec.Tools {
-		if !planned[t.Name] && t.Name != ToolSearchName && t.Name != CallToolName && !t.Deferred {
-			n.Tools = append(n.Tools, t)
+	if len(rec.Tools) > 0 {
+		planned := make(map[string]bool, len(plannedTools))
+		for _, t := range plannedTools {
+			planned[t.Name] = true
+		}
+		for _, t := range rec.Tools {
+			if !planned[t.Name] && t.Name != ToolSearchName && t.Name != CallToolName && !t.Deferred {
+				n.Tools = append(n.Tools, t)
+			}
 		}
 	}
 	for _, m := range rec.Messages {
@@ -157,25 +244,14 @@ func (l *loop) persistSent(a *agent.Agent, ss *session.Session, rec *RecordedReq
 			}
 		}
 	}
-	mu := l.sentLocks.forSession(ss.ID())
-	mu.Lock()
-	defer mu.Unlock()
-	notes := map[string]sentNote{}
-	if b, err := ss.ReadState(sentFile); err == nil {
-		_ = json.Unmarshal(b, &notes)
-	}
-	notes[a.ID()] = n
-	if b, err := json.Marshal(notes); err == nil {
-		if err := ss.WriteState(sentFile, b); err != nil {
-			l.c.Log().Warn("keeping the sent request note failed", "session", ss.ID(), "err", err)
-		}
-	}
+	return n
 }
 
-// record keeps a light copy of req as sent: attachment bytes are dropped
+// recordWith keeps a light copy of req as sent: attachment bytes are dropped
 // (their context size is kept in Attachment.Tokens) and the system prompt
-// is split into the agent's sections plus what was added to them.
-func (l *loop) recordWith(a *agent.Agent, ss *session.Session, req llm.Request, secs []prompt.Section) {
+// is split into the agent's sections plus what was added to them. The in-memory
+// snapshot updates synchronously; sent.json persistence is coalesced asynchronously.
+func (l *loop) recordWith(a *agent.Agent, ss *session.Session, req llm.Request, secs []prompt.Section, plannedTools []llm.ToolSchema) {
 	rec := &RecordedRequest{Tools: append([]llm.ToolSchema(nil), req.Tools...), System: splitSystem(secs, req.System)}
 	for _, m := range req.Messages {
 		cm := m
@@ -193,7 +269,7 @@ func (l *loop) recordWith(a *agent.Agent, ss *session.Session, req llm.Request, 
 	}
 	seq := ss.LastSeq()
 	l.sent.set(a.ID(), ss.ID(), sentEntry{req: rec, seq: seq})
-	l.persistSent(a, ss, rec, seq)
+	l.sentWriter.enqueue(ss, a.ID(), buildSentNote(rec, seq, plannedTools))
 }
 
 // splitSystem names the parts of system: the agent's prompt sections in

@@ -7,6 +7,8 @@ package spa
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -17,10 +19,13 @@ import (
 	"time"
 )
 
+const maxETagBytes = 2 << 20
+
 // Handler serves fsys as a single-page app.
 func Handler(fsys fs.FS) http.Handler {
 	files := http.FileServer(http.FS(fsys))
-	var cache sync.Map // path → *packed
+	var cache sync.Map     // path → *packed
+	var etagCache sync.Map // path → *cachedETag
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
 		if p == "" {
@@ -41,18 +46,33 @@ func Handler(fsys fs.FS) http.Handler {
 		} else {
 			h.Set("Cache-Control", "no-cache") // index.html: always check for a new build
 		}
-		if err == nil && compressible(p) && st.Size() >= 1024 && acceptsGzip(r) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if err == nil && compressible(p) && st.Size() >= 1024 && acceptsGzip(r) && isRead {
 			if pk := pack(&cache, fsys, p, st); pk != nil {
-				h.Set("Content-Encoding", "gzip")
+				h.Set("ETag", pk.etag)
 				h.Add("Vary", "Accept-Encoding")
+				h.Set("Last-Modified", st.ModTime().UTC().Format(http.TimeFormat))
+				if etagMatches(r.Header.Get("If-None-Match"), pk.etag) {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+				h.Set("Content-Encoding", "gzip")
 				h.Set("Content-Type", pk.mime)
 				h.Set("Content-Length", strconv.Itoa(len(pk.gz)))
-				h.Set("Last-Modified", st.ModTime().UTC().Format(http.TimeFormat))
 				if r.Method == http.MethodHead {
 					return
 				}
 				_, _ = w.Write(pk.gz)
 				return
+			}
+		}
+		if err == nil && isRead && st.Size() <= maxETagBytes {
+			if etag := etagOf(&etagCache, &cache, fsys, p, st); etag != "" {
+				h.Set("ETag", etag)
+				if etagMatches(r.Header.Get("If-None-Match"), etag) {
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
 			}
 		}
 		if p == "index.html" {
@@ -66,7 +86,19 @@ type packed struct {
 	size int64
 	mod  time.Time
 	mime string
+	etag string
 	gz   []byte
+}
+
+type cachedETag struct {
+	size int64
+	mod  time.Time
+	etag string
+}
+
+func makeETag(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return `"` + hex.EncodeToString(sum[:8]) + `"`
 }
 
 func pack(cache *sync.Map, fsys fs.FS, p string, st fs.FileInfo) *packed {
@@ -89,9 +121,42 @@ func pack(cache *sync.Map, fsys fs.FS, p string, st fs.FileInfo) *packed {
 	if ct == "" {
 		ct = http.DetectContentType(raw)
 	}
-	pk := &packed{size: st.Size(), mod: st.ModTime(), mime: ct, gz: b.Bytes()}
+	pk := &packed{size: st.Size(), mod: st.ModTime(), mime: ct, etag: makeETag(raw), gz: b.Bytes()}
 	cache.Store(p, pk)
 	return pk
+}
+
+func etagOf(etagCache, packCache *sync.Map, fsys fs.FS, p string, st fs.FileInfo) string {
+	if v, ok := packCache.Load(p); ok {
+		if pk := v.(*packed); pk.size == st.Size() && pk.mod.Equal(st.ModTime()) {
+			return pk.etag
+		}
+	}
+	if v, ok := etagCache.Load(p); ok {
+		if ce := v.(*cachedETag); ce.size == st.Size() && ce.mod.Equal(st.ModTime()) {
+			return ce.etag
+		}
+	}
+	raw, err := fs.ReadFile(fsys, p)
+	if err != nil {
+		return ""
+	}
+	tag := makeETag(raw)
+	etagCache.Store(p, &cachedETag{size: st.Size(), mod: st.ModTime(), etag: tag})
+	return tag
+}
+
+func etagMatches(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" || etag == "" {
+		return false
+	}
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		t := strings.TrimSpace(part)
+		if t == "*" || t == etag || strings.TrimPrefix(t, "W/") == etag {
+			return true
+		}
+	}
+	return false
 }
 
 func compressible(p string) bool {

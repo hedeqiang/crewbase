@@ -155,7 +155,7 @@ func Open(root string) (*Service, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(root, "index.sqlite")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", filepath.Join(root, "index.sqlite")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-32000)&_pragma=temp_store(MEMORY)")
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +189,7 @@ CREATE TABLE IF NOT EXISTS items (
 );
 CREATE INDEX IF NOT EXISTS items_team ON items(team, updated);
 CREATE INDEX IF NOT EXISTS items_hash ON items(team, sha256);
+CREATE INDEX IF NOT EXISTS items_pending ON items(id) WHERE text_state = 'pending';
 CREATE TABLE IF NOT EXISTS versions (
   id INTEGER PRIMARY KEY, item INTEGER NOT NULL, blob TEXT NOT NULL, size INTEGER NOT NULL,
   agent TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', at TEXT NOT NULL
