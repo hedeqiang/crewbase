@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { API, type AgentView, type Working as WorkingData } from "../api";
 import { ago } from "../format";
 import { t, type Key } from "../i18n";
+import { isComposing } from "../ime";
 import { canManage, toast, useStore } from "../store";
 import { Markdown } from "./Markdown";
 import { confirmDialog } from "./Confirm";
@@ -180,6 +181,7 @@ const checks = (s: string) => s.replace(/^(\s*[-*] )\[[xX]\] /gm, "$1☑ ").repl
 function Viewer({ agent, view, onClose, onDelete }: { agent: AgentView; view: NonNullable<Viewing>; onClose: () => void; onDelete?: () => void }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();

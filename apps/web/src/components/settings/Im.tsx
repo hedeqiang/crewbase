@@ -3,6 +3,7 @@ import { Check, ExternalLink, KeyRound, Loader2, MessagesSquare, MoreHorizontal,
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { API, type ImGateway, type ImPlatform, type ImRegion, teamOf } from "../../api";
 import { getLang, t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
 import { setState, toast, useStore } from "../../store";
 import { Popover, useMenu } from "../Popover";
 import { Head } from "../Settings";
@@ -192,7 +193,7 @@ function PlatformCard({
   const act = () => (connected ? onToggle() : onConnect());
   return (
     <div className={"tcard imcard" + (open ? " open" : "")}>
-      <div className="tcardh" role="button" tabIndex={0} aria-expanded={connected ? open : undefined} onClick={act} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), act())}>
+      <div className="tcardh" role="button" tabIndex={0} aria-expanded={connected ? open : undefined} onClick={act} onKeyDown={(e) => !isComposing(e) && (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), act())}>
         <ImMark platform={p.id} label={pname(p)} />
         <span className="g">
           <b>{pname(p)}</b>
@@ -428,7 +429,10 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), [step]);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") onClose();
+    };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
@@ -547,6 +551,9 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
           {step === 1 && (
             <form
               className="impane"
+              onKeyDown={(e) => {
+                if (isComposing(e) && e.key === "Enter") e.preventDefault();
+              }}
               onSubmit={(e) => {
                 e.preventDefault();
                 if (credsOk) setStep(2);
@@ -609,6 +616,9 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
           {step === 2 && (
             <form
               className="impane"
+              onKeyDown={(e) => {
+                if (isComposing(e) && e.key === "Enter") e.preventDefault();
+              }}
               onSubmit={(e) => {
                 e.preventDefault();
                 if (channel.trim()) void save();

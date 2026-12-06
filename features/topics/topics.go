@@ -88,7 +88,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		type job struct{ session, agent string }
 		pending := make(chan job, 64)
 		agentloop.TurnEnded.Listen(c, func(e agentloop.TurnEndEvent) {
-			if e.Status != "completed" || strings.HasPrefix(e.Input.Tag, "routine:") || strings.HasPrefix(e.Input.Tag, "workflow:") {
+			if e.Status != "completed" || e.Input.From == "heartbeat" || strings.HasPrefix(e.Input.Tag, "routine:") || strings.HasPrefix(e.Input.Tag, "workflow:") || strings.HasPrefix(e.Input.Tag, "heartbeat:") {
 				return
 			}
 			select {

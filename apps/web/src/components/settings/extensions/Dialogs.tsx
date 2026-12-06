@@ -8,6 +8,7 @@ import { Check, Copy, ExternalLink, X } from "lucide-react";
 import { API, openExternal, type AgentView, type McpServer } from "../../../api";
 import { canUse, connectorsFor, nextConnectors, useConnectors } from "../../AgentConnectors";
 import { t } from "../../../i18n";
+import { isComposing } from "../../../ime";
 import { copyText } from "../../../clipboard";
 import { toast, useStore } from "../../../store";
 import { errMsg } from "../ExtParts";
@@ -20,7 +21,10 @@ import { ItemIcon, catalogAPI, sleep, tx, type CatItem, type SignInView, type Ta
 
 export function useEsc(onClose: () => void) {
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const esc = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") onClose();
+    };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);

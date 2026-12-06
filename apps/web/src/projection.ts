@@ -297,6 +297,7 @@ function textOf(parts: Part[] | null | undefined, type: string): string {
 
 export type BgKind = "delegation" | "job" | "followup" | "heartbeat";
 const BG_FROM = new Set<string>(["delegation", "job", "followup", "heartbeat"]);
+const QUIET_HEARTBEAT = /^NO_NUDGE[\s.。!！]*$/i;
 
 /** Splits a background result's text ("[委派结果] d1（研究员）完成：\n\n…")
  *  into what the card shows. */
@@ -862,6 +863,23 @@ function advanceState(
             ms: turn.stepAt !== undefined && ts >= turn.stepAt ? ts - turn.stepAt : undefined,
           });
           turn.stepAt = undefined;
+        }
+        if (QUIET_HEARTBEAT.test(text.trim()) && !parts.some((p) => p.type === "tool_call") && !citations.length && !searches.length && !refusal) {
+          // Silent proactive heartbeat check: suppress both the NO_NUDGE sentinel
+          // and its immediately preceding heartbeat trigger card so quiet checks
+          // never clutter the conversation feed.
+          const last = st.rawItems[st.rawItems.length - 1];
+          if (last?.k === "bg" && last.kind === "heartbeat") {
+            const arr = cowItems();
+            arr.pop();
+            if (arr.length > 0 && arr[arr.length - 1].k === "time") {
+              arr.pop();
+            }
+            const prev = arr[arr.length - 1];
+            const prevTime = prev && "time" in prev ? (prev as { time?: string }).time : undefined;
+            st.lastTime = prevTime ? new Date(prevTime).getTime() : 0;
+          }
+          break;
         }
         if (text || thinking || citations.length || searches.length || refusal) {
           const it: AgentItem = { k: "agent", id, agent: e.agent ?? "", text, thinking, model: d.model, time: e.time, citations, searches, refusal, // the call's whole time: only thinking time when it wrote no reply text
@@ -1455,10 +1473,10 @@ export function lastSnippet(events: SessionEvent[] | undefined): { text: string;
   if (!events) return null;
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
-    if (e.type === "message/user" && !INJECTED.test(e.data?.text ?? "")) return { text: e.data?.text ?? "", time: e.time };
+    if (e.type === "message/user" && e.data?.from !== "heartbeat" && !INJECTED.test(e.data?.text ?? "")) return { text: e.data?.text ?? "", time: e.time };
     if (e.type === "message/assistant") {
       const t = textOf(e.data?.message?.parts, "text");
-      if (t) return { text: t, time: e.time };
+      if (t && !QUIET_HEARTBEAT.test(t.trim())) return { text: t, time: e.time };
     }
   }
   return null;

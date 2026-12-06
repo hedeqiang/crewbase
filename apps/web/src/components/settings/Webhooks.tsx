@@ -146,11 +146,22 @@ function useData() {
   const [n, setN] = useState(0);
   const [data, setData] = useState<Awaited<ReturnType<typeof API.webhooks>> | null>(null);
   const [log, setLog] = useState<WhDelivery[] | null>(null);
+  const [loadErr, setLoadErr] = useState("");
   useEffect(() => {
     let live = true;
+    setLoadErr("");
     API.webhooks(team).then(
-      (d) => live && setData(d),
-      (e) => live && toast(errOf(e)),
+      (d) => {
+        if (!live) return;
+        setData(d);
+        setLoadErr("");
+      },
+      (e) => {
+        if (!live) return;
+        const msg = errOf(e);
+        setLoadErr(msg);
+        toast(msg);
+      },
     );
     API.deliveries(team, undefined, 500).then(
       (r) => live && setLog(r.deliveries),
@@ -158,7 +169,7 @@ function useData() {
     );
     return () => void (live = false);
   }, [team, tick, n]);
-  return { team, data, log, reload: () => setN((x) => x + 1) };
+  return { team, data, log, loadErr, reload: () => setN((x) => x + 1) };
 }
 
 type LogFilter = { dir: "" | "in" | "out"; tone: "" | Tone; of: string; q: string };
@@ -197,7 +208,7 @@ function CopyField({ value, mono = true }: { value: string; mono?: boolean }) {
 // ---------------------------------------------------------------- page
 
 export function Webhooks() {
-  const { team, data, log, reload } = useData();
+  const { team, data, log, loadErr, reload } = useData();
   const [tab, setTab] = useState<Tab>("in");
   const [filter, setFilter] = useState<LogFilter>(NO_FILTER);
   const openLog = (f: Partial<LogFilter>) => {
@@ -239,6 +250,19 @@ export function Webhooks() {
               <Log log={log} data={data} filter={filter} setFilter={setFilter} />
             )}
           </>
+        ) : loadErr ? (
+          <div className="sbox">
+            <div className="srow">
+              <span className="g">
+                <span className="small errt">{loadErr}</span>
+              </span>
+              <span className="c">
+                <button type="button" className="btn sm" onClick={reload}>
+                  {t("common.retry")}
+                </button>
+              </span>
+            </div>
+          </div>
         ) : (
           <Skeleton kind="rows" />
         )}

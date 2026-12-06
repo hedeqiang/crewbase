@@ -4,6 +4,7 @@ import { AlertCircle, ArrowDownToLine, Check, RotateCw, X } from "lucide-react";
 import type { DesktopUpdateState } from "../api";
 import { openExternal } from "../api";
 import { getLang, t } from "../i18n";
+import { isComposing } from "../ime";
 import { downloadUpdate, openUpdateNotes, percent, restartToUpdate, useDesktopUpdate, useUpdateNotesOpen } from "../updates";
 import { Markdown } from "./Markdown";
 
@@ -181,7 +182,13 @@ export function UpdateNotes() {
   const st = useDesktopUpdate();
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && openUpdateNotes(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        openUpdateNotes(false);
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);

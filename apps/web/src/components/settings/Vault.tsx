@@ -119,16 +119,24 @@ function SecretRow({ it, onChange }: { it: VaultItem; onChange: () => void }) {
       setBusy(false);
     }
   };
+  const cancelReplace = () => {
+    setReplacing(false);
+    setValue("");
+  };
   const del = async () => {
+    if (busy) return;
     // one in use: say what stops working
     const text = it.inUse ? (it.kind === "app" ? t("vlt.deleteAppConfirm", { name: l.name, what: l.what }) : t("vlt.deleteInUseConfirm", { name: l.name, what: l.what })) : t("vlt.deleteConfirm", { name: l.name, what: l.what });
     if (!(await confirmDialog({ text, danger: true, ok: t("vlt.delete") }))) return;
+    setBusy(true);
     try {
       await API.deleteSecret(it.id);
       toast(t("vlt.deleted", { name: l.name }));
       onChange();
     } catch (e: any) {
       toast(e?.message ?? String(e));
+    } finally {
+      setBusy(false);
     }
   };
   return (
@@ -158,14 +166,14 @@ function SecretRow({ it, onChange }: { it: VaultItem; onChange: () => void }) {
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
               if (isComposing(e)) return;
-              if (e.key === "Enter") void save();
-              if (e.key === "Escape") setReplacing(false);
+              if (e.key === "Enter" && !busy) void save();
+              if (e.key === "Escape") cancelReplace();
             }}
           />
           <button className="btn sm pri" type="button" disabled={busy || !value.trim()} onClick={() => void save()}>
             {t("vlt.save")}
           </button>
-          <button className="btn sm ghost" type="button" onClick={() => setReplacing(false)}>
+          <button className="btn sm ghost" type="button" disabled={busy} onClick={cancelReplace}>
             {t("common.cancel")}
           </button>
         </span>
@@ -181,11 +189,11 @@ function SecretRow({ it, onChange }: { it: VaultItem; onChange: () => void }) {
             <Copy size={13} />
           </button>
           {it.kind !== "app" && (
-            <button className="btn sm" type="button" onClick={() => setReplacing(true)}>
+            <button className="btn sm" type="button" disabled={busy} onClick={() => setReplacing(true)}>
               {t("vlt.replace")}
             </button>
           )}
-          <button className="btn sm dng" type="button" onClick={() => void del()}>
+          <button className="btn sm dng" type="button" disabled={busy} onClick={() => void del()}>
             {t("vlt.delete")}
           </button>
         </span>
@@ -228,7 +236,7 @@ function AddSecret({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
           value={value}
           placeholder={t("vlt.valuePh")}
           onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && void save()}
+          onKeyDown={(e) => !isComposing(e) && !busy && e.key === "Enter" && void save()}
         />
         <button className="btn sm pri" type="button" disabled={!ok || busy} onClick={() => void save()}>
           {t("vlt.save")}

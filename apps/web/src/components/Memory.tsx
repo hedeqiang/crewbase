@@ -131,7 +131,8 @@ export function MemoryPage() {
   };
   useEffect(load, [team, memoryTick]);
 
-  const useServerSearch = q.trim().length >= 2 && (searchMode === "hybrid" || searchMode === "semantic");
+  const serverSupportedKind = kind === "all" || kind === "memory";
+  const useServerSearch = q.trim().length >= 2 && (searchMode === "hybrid" || searchMode === "semantic") && serverSupportedKind;
 
   useEffect(() => {
     if (!useServerSearch) {
@@ -184,6 +185,16 @@ export function MemoryPage() {
   }, [data, docs]);
 
   const since = range === "all" ? 0 : Date.now() - Number(range) * 86400000;
+  const filteredSemHits = semHits
+    ? semHits.hits.filter((h) => {
+        if (kind === "memory" && h.kind !== "memory") return false;
+        if (since) {
+          const d = savedAt(h.time);
+          if (!d || d.getTime() < since - 86400000 * (h.time && h.time.length === 10 ? 1 : 0)) return false;
+        }
+        return true;
+      })
+    : [];
   const shown = rows.filter((r) => {
     if (kind !== "all" && group(r.kind) !== kind) return false;
     if (agent && r.agent !== agent) return false;
@@ -274,16 +285,16 @@ export function MemoryPage() {
           <div className="sem-hits">
             {semLoading && <Skeleton kind="rows" />}
             {!semLoading && semErr && <EmptyState compact icon={<Sparkles size={18} />} title={t("sem.searchFailed")} desc={semErr} />}
-            {!semLoading && !semErr && semHits && semHits.hits.length === 0 && (
+            {!semLoading && !semErr && semHits && filteredSemHits.length === 0 && (
               <EmptyState compact icon={<Search size={18} />} title={t("memp.noMatch")} desc={t("memp.noMatchDesc")} />
             )}
-            {!semLoading && !semErr && semHits && semHits.hits.length > 0 && (
+            {!semLoading && !semErr && semHits && filteredSemHits.length > 0 && (
               <>
                 <div className="sem-hits-h">
-                  <span>{t("sem.hitsCount", { n: semHits.hits.length })}</span>
+                  <span>{t("sem.hitsCount", { n: filteredSemHits.length })}</span>
                   <span className="mono">{semHits.model}</span>
                 </div>
-                {semHits.hits.map((h, i) => {
+                {filteredSemHits.map((h, i) => {
                   const scorePct = Math.round(Math.min(1, Math.max(0, h.score)) * 100);
                   const agName = h.agent ? names[h.agent] || live[h.agent]?.name || h.agent : "";
                   const modeKey = (h.matchMode === "hybrid" || h.matchMode === "semantic" || h.matchMode === "lexical" ? `sem.match.${h.matchMode}` : "sem.match.hybrid") as Key;
@@ -692,6 +703,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
     setMode("edit");
   };
   const run = async (f: () => Promise<void>) => {
+    if (busy) return;
     setBusy(true);
     try {
       await f();
@@ -702,8 +714,9 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
       setBusy(false);
     }
   };
-  const save = () =>
-    run(async () => {
+  const save = () => {
+    if (!draft.trim()) return;
+    return run(async () => {
       if (r.kind === "doc") return;
       const res = await MemAPI.update(r, draft);
       const text = r.kind === "task" || r.kind === "note" ? draft.replace(/\s+/g, " ").trim().slice(0, 600) : res.text;
@@ -711,6 +724,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
       onPatch({ text, raw });
       toast(t("memp.saved"));
     });
+  };
   const del = () =>
     run(async () => {
       if (r.kind === "doc") return;
@@ -729,7 +743,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
     });
   const keys = (e: KeyboardEvent, ok: () => void) => {
     if (isComposing(e)) return;
-    if (e.key === "Escape") (e.preventDefault(), setMode("view"));
+    if (e.key === "Escape" && !busy) (e.preventDefault(), setMode("view"));
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), ok());
   };
 
@@ -745,7 +759,19 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
       <div className="memrow-main">
         {mode === "edit" ? (
           <div className="memrow-edit">
-            <textarea ref={area} className="fi sm" rows={r.kind === "task" || r.kind === "note" ? 8 : 3} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => keys(e, save)} aria-label={t("memp.edit")} />
+            <textarea
+              ref={area}
+              className="fi sm"
+              rows={r.kind === "task" || r.kind === "note" ? 8 : 3}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) =>
+                keys(e, () => {
+                  if (!busy && draft.trim()) void save();
+                })
+              }
+              aria-label={t("memp.edit")}
+            />
             <div className="memrow-acts">
               <span className="small muted">{t("memp.editHint")}</span>
               <button className="btn ghost" type="button" onClick={() => setMode("view")} disabled={busy}>
@@ -791,7 +817,20 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
               <Flag size={13} />
               <b>{t("memp.wrongTitle")}</b>
             </div>
-            <textarea ref={area} className="fi sm" rows={2} value={draft} placeholder={t("memp.wrongPh")} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => keys(e, flag)} aria-label={t("memp.wrongTitle")} />
+            <textarea
+              ref={area}
+              className="fi sm"
+              rows={2}
+              value={draft}
+              placeholder={t("memp.wrongPh")}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) =>
+                keys(e, () => {
+                  if (!busy) void flag();
+                })
+              }
+              aria-label={t("memp.wrongTitle")}
+            />
             {r.kind === "memory" && (
               <label className="memrow-tell">
                 <input type="checkbox" checked={tell} onChange={(e) => setTell(e.target.checked)} />

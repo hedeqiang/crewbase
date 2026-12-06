@@ -18,7 +18,7 @@
    in view while the form scrolls; under the form on narrow windows */
 .apage-key { display: grid; grid-template-columns: minmax(0, 640px) 300px; gap: 32px; align-items: start; justify-content: start; }
 .apk-main { min-width: 0; }
-.apk-main .mft { position: sticky; bottom: -40px; padding: 12px 0 14px; background: var(--surface); margin-bottom: -14px; }
+.apk-main .mft { position: sticky; bottom: -40px; padding: 12px 0 14px; background: var(--page); border-top: 1px solid var(--border); margin-bottom: -14px; }
 .apk-side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .apk-card { border: 1px solid var(--border); border-radius: var(--r-12); background: var(--raised); padding: 14px 16px; }
 .apk-card h4 { margin: 0 0 10px; font-size: var(--fs-13); font-weight: 600; color: var(--text); }

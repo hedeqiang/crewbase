@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import { Check, ExternalLink, FileText, Home, Maximize2, RefreshCw, X } from "lucide-react";
 import { API, openExternal, type AgentDocsStatus } from "../../api";
 import { getLang, t } from "../../i18n";
+import { isComposing } from "../../ime";
 import { docsEmbeddable, openSettings, refreshAgentDocs, setState, toast, useStore } from "../../store";
 import { Head } from "../Settings";
 import { confirmDialog } from "../Confirm";
@@ -43,7 +44,10 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
   const [password, setPassword] = useState("");
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") onClose();
+    };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);
@@ -358,6 +362,9 @@ function Repair({ managed, email, busy, onRepair }: { managed: boolean; email?: 
   return (
     <form
       className="adrepair"
+      onKeyDown={(e) => {
+        if (isComposing(e) && e.key === "Enter") e.preventDefault();
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         if (v.trim()) onRepair(managed ? { password: v } : { token: v.trim() });

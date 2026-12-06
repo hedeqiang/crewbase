@@ -23,6 +23,7 @@
 .lscroll .ci { -webkit-user-select: none; user-select: none; }
 /* inputs never show a resize corner */
 input.fi { resize: none; }
+select.fi { resize: none; }
 /* while the agent works: 排队 ⌥↵ (outlined) and 插话 ↵ (filled), labelled */
 .qstack { margin: 0 0 6px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); padding: 4px 6px 4px 10px; display: flex; flex-direction: column; }
 .qshd { display: flex; align-items: center; gap: 6px; color: var(--muted); padding: 4px 0 2px; }
@@ -192,7 +193,7 @@ input.fi { resize: none; }
 .vltrow .g b { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vlwhat { font-weight: 400; color: var(--text2); font-size: var(--fs-13); }
 .vltrow .c { flex-wrap: nowrap; }
-@media (hover: hover) { .vltrow .c .btn, .vltrow .c .ix { opacity: 0; transition: opacity var(--dur-hover) ease; } .vltrow:hover .c .btn, .vltrow:hover .c .ix, .vltrow:focus-within .c .btn, .vltrow:focus-within .c .ix { opacity: 1; } }
+@media (hover: hover) { .vltrow .c:not(.vltedit) .btn, .vltrow .c:not(.vltedit) .ix { opacity: 0; transition: opacity var(--dur-hover) ease; } .vltrow:hover .c .btn, .vltrow:hover .c .ix, .vltrow:focus-within .c .btn, .vltrow:focus-within .c .ix { opacity: 1; } }
 
 /* settings menu: 返回对话 and search stay at the top while the sections
    scroll (scrolled up, they went under the window's buttons, out of reach) */

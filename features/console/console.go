@@ -64,6 +64,9 @@ func lastLine(ss *session.Session) *LastLine {
 		case session.TypeUserMessage:
 			var m session.UserMessage
 			_ = e.Decode(&m)
+			if m.From == "heartbeat" {
+				continue
+			}
 			text = m.Text
 			if strings.TrimSpace(text) == "" && len(m.Attachments) > 0 {
 				names := make([]string, len(m.Attachments))
@@ -76,6 +79,9 @@ func lastLine(ss *session.Session) *LastLine {
 			var m session.AssistantMessage
 			_ = e.Decode(&m)
 			text = m.Message.Text()
+			if isQuietHeartbeatText(text) {
+				continue
+			}
 		case session.TypeApprovalAsked:
 			var r approval.Request
 			_ = e.Decode(&r)

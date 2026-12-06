@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Lock, Search, X } from "lucide-react";
 import { MonoMark } from "../ProviderMark";
 import { API, api, type PluginView } from "../../api";
 import { getLang, t } from "../../i18n";
+import { isComposing } from "../../ime";
 import { toast } from "../../store";
 import { errMsg, settle, signInWindow } from "./ExtParts";
 
@@ -189,6 +190,7 @@ export function PasteInstall({
                 }
               }}
               onKeyDown={(e) => {
+                if (isComposing(e)) return;
                 if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void run();
               }}
             />
@@ -433,6 +435,7 @@ function SkillPicker({
               setClosedQ(new Set());
             }}
             onKeyDown={(e) => {
+              if (isComposing(e)) return;
               if (e.key === "Escape" && q) {
                 e.stopPropagation();
                 setQ("");

@@ -1,7 +1,7 @@
 import { toolLabel } from "./Conversation";
 import { Skeleton } from "./Skeleton";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Bot, Check, ChevronDown, ChevronRight, FolderInput, Lock, Users, Workflow, FolderPlus, Hash, LifeBuoy, LogOut, Moon, Plus, Power, Search, Settings, Keyboard, MessageSquare } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronRight, FolderInput, Lock, Users, Workflow, FolderPlus, Hash, LifeBuoy, LogOut, Moon, Plus, Power, Search, Settings, Keyboard, MessageSquare, X } from "lucide-react";
 import type { AgentView, SessionMeta, UsageStats } from "../api";
 import { API, desktop, openExternal, setToken, teamOf, type TeamView } from "../api";
 import { getLang, t, type Key } from "../i18n";
@@ -285,7 +285,22 @@ export function SessionList() {
       <div className="lhead">
         <label className="search">
           <Search size={14} />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("list.search")} />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (!isComposing(e) && e.key === "Escape" && q) {
+                e.preventDefault();
+                setQ("");
+              }
+            }}
+            placeholder={t("list.search")}
+          />
+          {q && (
+            <button className="ix" type="button" aria-label={t("mc.clear")} onClick={() => setQ("")}>
+              <X size={12} />
+            </button>
+          )}
         </label>
         {manage && (
           <button className="ib bordered" type="button" ref={plus.ref} onClick={plus.toggle} aria-label={t("list.new")} title={t("list.new")} aria-haspopup="menu">

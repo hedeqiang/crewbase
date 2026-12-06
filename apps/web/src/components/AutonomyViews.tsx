@@ -332,6 +332,7 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
   const [cfg, setCfg] = useState<HeartbeatConfig | null>(null);
   const cfgDirty = useRef(false);
   const [checklists, setChecklists] = useState<Record<string, string>>({});
+  const dirtyChecklistsRef = useRef<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = () => {
@@ -341,10 +342,14 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
         setErr("");
         if (!cfgDirty.current) {
           setCfg(r.config);
-          const cls: Record<string, string> = {};
-          for (const st of r.agents ?? []) cls[st.agent] = st.checklist ?? "";
-          setChecklists(cls);
         }
+        setChecklists((prev) => {
+          const cls: Record<string, string> = {};
+          for (const st of r.agents ?? []) {
+            cls[st.agent] = dirtyChecklistsRef.current.has(st.agent) && st.agent in prev ? prev[st.agent] : (st.checklist ?? "");
+          }
+          return cls;
+        });
       },
       (e) => setErr(errMsg(e)),
     );
@@ -364,13 +369,18 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
     }
   }, [focus, snap]);
 
-  const saveConfig = async (nextCfg: HeartbeatConfig, key = "cfg") => {
+  const saveConfig = async (nextCfg: HeartbeatConfig, key = "cfg", onSuccess?: () => void) => {
     if (busy) return;
     setBusy(key);
     try {
       const res = await API.setHeartbeat(nextCfg);
-      cfgDirty.current = false;
-      setCfg(res.config);
+      if (key === "cfg") {
+        cfgDirty.current = false;
+        setCfg(res.config);
+      } else {
+        setCfg((prev) => (cfgDirty.current && prev ? { ...prev, agents: res.config.agents } : res.config));
+      }
+      onSuccess?.();
       toast(t("panel.saved"));
       load();
     } catch (e) {
@@ -382,7 +392,7 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
 
   const toggleAgent = async (agentId: string, currentlyEnabled: boolean) => {
     if (!snap) return;
-    const base = cfg ?? snap.config;
+    const base = snap.config;
     const curAgents: Record<string, HeartbeatAgentConfig> = { ...(base.agents ?? {}) };
     curAgents[agentId] = { ...(curAgents[agentId] ?? {}), enabled: !currentlyEnabled };
     await saveConfig({ ...base, agents: curAgents }, `toggle:${agentId}`);
@@ -390,10 +400,12 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
 
   const saveChecklist = async (agentId: string) => {
     if (!snap) return;
-    const base = cfg ?? snap.config;
+    const base = snap.config;
     const curAgents: Record<string, HeartbeatAgentConfig> = { ...(base.agents ?? {}) };
     curAgents[agentId] = { ...(curAgents[agentId] ?? {}), checklist: (checklists[agentId] ?? "").trim() };
-    await saveConfig({ ...base, agents: curAgents }, `cl:${agentId}`);
+    await saveConfig({ ...base, agents: curAgents }, `cl:${agentId}`, () => {
+      dirtyChecklistsRef.current.delete(agentId);
+    });
   };
 
   const pulse = async (agentId: string) => {
@@ -722,7 +734,7 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
             </div>
 
             <div className="acts sm">
-              <button className="btn pri" type="button" disabled={busy === "cfg"} onClick={() => void saveConfig(cfg, "cfg")}>
+              <button className="btn pri" type="button" disabled={busy === "cfg"} onClick={() => void saveConfig({ ...cfg, agents: snap.config.agents }, "cfg")}>
                 {busy === "cfg" ? <span className="spin sm" /> : null}
                 {t("common.save")}
               </button>
@@ -791,7 +803,12 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
                           value={cl}
                           placeholder={t("hb.checklistPh")}
                           aria-label={t("hb.checklistLabel")}
-                          onChange={(e) => setChecklists((prev) => ({ ...prev, [st.agent]: e.target.value }))}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === (st.checklist ?? "")) dirtyChecklistsRef.current.delete(st.agent);
+                            else dirtyChecklistsRef.current.add(st.agent);
+                            setChecklists((prev) => ({ ...prev, [st.agent]: val }));
+                          }}
                         />
                         <div className="acts sm">
                           <button className="btn" type="button" disabled={!!busy} onClick={() => void pulse(st.agent)}>

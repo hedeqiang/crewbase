@@ -280,7 +280,7 @@ export function ProviderDetail({
             </div>
             <div className="pvd-hero-acts">
               <button
-                className="btn sm primary"
+                className="btn sm pri"
                 type="button"
                 disabled={isChecking}
                 onClick={() => void runProviderCheck()}

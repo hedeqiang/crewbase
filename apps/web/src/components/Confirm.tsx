@@ -55,7 +55,14 @@ export function ConfirmHost() {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const prevFocus = useRef<HTMLElement | null>(null);
   const queueRef = useRef<Pending[]>(queue);
+  const settledRef = useRef<WeakSet<Pending>>(new WeakSet());
   queueRef.current = queue;
+  const settle = (item: Pending, v: boolean) => {
+    if (settledRef.current.has(item)) return;
+    settledRef.current.add(item);
+    setQueue((q) => (q[0] === item ? q.slice(1) : q.filter((x) => x !== item)));
+    item.done(v);
+  };
   useEffect(() => {
     show = (x) =>
       setQueue((q) => {
@@ -66,9 +73,26 @@ export function ConfirmHost() {
       });
     return () => {
       show = null;
-      for (const item of queueRef.current) item.done(false);
+      for (const item of queueRef.current) {
+        if (!settledRef.current.has(item)) {
+          settledRef.current.add(item);
+          item.done(false);
+        }
+      }
     };
   }, []);
+  useEffect(() => {
+    if (!p) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isComposing(e)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        settle(p, false);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [p]);
   useEffect(() => {
     if (p) {
       // a destructive answer is never one stray Enter away
@@ -80,10 +104,7 @@ export function ConfirmHost() {
     }
   }, [p]);
   if (!p) return null;
-  const answer = (v: boolean) => {
-    setQueue((q) => q.slice(1));
-    p.done(v);
-  };
+  const answer = (v: boolean) => settle(p, v);
   // "删除 X？工作区会保留。" → title "删除 X？", body the rest. zh asks
   // with a full-width ？ (names typed with an ASCII "?" stay whole); en with
   // a "?" ending the text or followed by a new sentence.

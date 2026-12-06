@@ -4,7 +4,8 @@ import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalL
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API, desktop, type ModelKind, type ProviderPreset, type ProviderTestResult, type UserProvider } from "../../api";
 import { classifyModelId, modelKind } from "../../format";
-import { t, type Key } from "../../i18n";
+import { getLang, t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
 import { resync, toast } from "../../store";
 import { autoIcon, IconMark, markName, PICKABLE, ProviderMark } from "../ProviderMark";
 import { ModelChecklist } from "./ModelChecklist";
@@ -64,9 +65,16 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
     if (step === "key" && !edit) keyRef.current?.focus();
   }, [step, edit]);
 
+  const en = getLang() === "en";
+  const pName = (p: ProviderPreset) => (en ? p.nameEn || p.name : p.name);
+  const pDesc = (p: ProviderPreset) => (en ? p.descEn || p.desc : p.desc);
+  const pHint = (p: ProviderPreset) => (en ? p.modelHintEn || p.modelHint : p.modelHint);
+
   const list = useMemo(() => {
     const ql = q.trim().toLowerCase();
-    return (presets ?? []).filter((p) => !ql || p.name.toLowerCase().includes(ql) || p.id.includes(ql));
+    return (presets ?? []).filter(
+      (p) => !ql || p.name.toLowerCase().includes(ql) || (p.nameEn || "").toLowerCase().includes(ql) || p.id.includes(ql),
+    );
   }, [presets, q]);
   // the four kinds of preset; on the page a row of chips picks one
   const [cat, setCat] = useState<"all" | Group>("all");
@@ -75,24 +83,25 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
   const vendors = list.filter((p) => groupOf(p) === "intl" || groupOf(p) === "cn");
   const platforms = list.filter((p) => groupOf(p) === "platform");
   const showCustom = !q.trim() || t("ap.custom").toLowerCase().includes(q.trim().toLowerCase()) || !list.length;
-  // Esc on the page: from the key step back to the list, from the list out
+  // Esc on the page: clear search first, then from the key step back to the list, then close
   useEffect(() => {
     if (!page) return;
     const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+      if (e.key !== "Escape" || isComposing(e) || e.defaultPrevented) return;
       e.preventDefault();
-      if (step === "key" && !edit) setStep("pick");
+      if (step === "pick" && q.trim()) setQ("");
+      else if (step === "key" && !edit) setStep("pick");
       else onClose();
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [page, step, edit, onClose]);
+  }, [page, step, edit, onClose, q]);
 
   const choose = (p: ProviderPreset | null) => {
     setPre(p);
     setCustom(!p);
     setId(p?.id ?? "");
-    setName(p?.name ?? "");
+    setName(p ? pName(p) : "");
     setBaseURL(p?.baseURL ?? "");
     setApi(p?.api ?? "openai");
     setIcon(p?.icon ?? "");
@@ -213,15 +222,17 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
 
   const card = (p: ProviderPreset) => {
     const added = existing.includes(p.id);
+    const label = pName(p);
+    const desc = pDesc(p);
     return (
       <button key={p.id} type="button" className="ap-card" disabled={added} onClick={() => choose(p)} title={added ? t("ap.already") : p.baseURL}>
-        {p.icon ? <IconMark icon={p.icon} id={p.id} label={p.name} size={24} /> : <ProviderMark provider={p.id} size={24} />}
+        {p.icon ? <IconMark icon={p.icon} id={p.id} label={label} size={24} /> : <ProviderMark provider={p.id} size={24} />}
         <span className="ap-ct">
           <b>
-            {p.name}
+            {label}
             {fresh.includes(p.id) && !added && <i className="ap-new" aria-label={t("ap.newTag")} title={t("ap.newTag")} />}
           </b>
-          {p.desc && <span>{p.desc}</span>}
+          {desc && <span>{desc}</span>}
         </span>
         {added ? (
           <span className="ap-state">
@@ -291,9 +302,9 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
     <>
               {!showIdent && pre && (
                 <div className="ap-who">
-                  <IconMark icon={pre.icon || pre.id} id={pre.id} label={pre.name} size={36} />
+                  <IconMark icon={pre.icon || pre.id} id={pre.id} label={pName(pre)} size={36} />
                   <span className="ap-ct">
-                    <b>{pre.name}</b>
+                    <b>{pName(pre)}</b>
                     <span className="mono">{pre.baseURL}</span>
                   </span>
                 </div>
@@ -407,7 +418,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                       setKey(e.target.value);
                       if (!edit) setTest(null);
                     }}
-                    onKeyDown={(e) => e.key === "Enter" && (key || edit || keyOptional) && void runTest()}
+                    onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (key || edit || keyOptional) && void runTest()}
                   />
                 </span>
                 <span className="small ap-keynote">{edit ? t("ap.keyKeepNote") : keyOptional ? t("ap.keyOptionalNote") : t("ap.keyNote")}</span>
@@ -423,7 +434,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                       setBaseURL(e.target.value);
                       if (!edit) setTest(null);
                     }}
-                    onKeyDown={(e) => e.key === "Enter" && (key || edit || keyOptional) && baseURL && void runTest()}
+                    onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (key || edit || keyOptional) && baseURL && void runTest()}
                   />
                 </label>
               ) : (
@@ -485,7 +496,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
                     kindOf={kindOf}
                     kindSelect={kindSelect}
                     onAdd={addIds}
-                    addPlaceholder={pre?.modelHint}
+                    addPlaceholder={pre ? pHint(pre) : undefined}
                     autoFocus={!edit}
                   />
                   <p className="small">
@@ -637,13 +648,17 @@ function ProviderAside({
   test: ProviderTestResult | null;
   onOpen: (url?: string) => void;
 }) {
+  const en = getLang() === "en";
+  const preName = pre ? (en ? pre.nameEn || pre.name : pre.name) : "";
+  const preDesc = pre ? (en ? pre.descEn || pre.desc : pre.desc) : "";
+  const preHint = pre ? (en ? pre.modelHintEn || pre.modelHint : pre.modelHint) : "";
   const done = { key: !!test?.ok || !!test?.manualModels, models: !!test?.ok };
   const isLocal = !!pre?.optionalKey || isLocalURL(baseURL);
   const steps = custom
     ? [t("apx.c1"), t("apx.c2"), t("apx.c3")]
     : isLocal
-      ? [t("apx.l1", { name: pre?.name ?? "" }), t("apx.l2"), t("apx.l3")]
-      : [pre?.keyURL ? t("apx.s1", { name: pre?.name ?? "" }) : t("apx.s1nolink"), t("apx.s2"), t("apx.s3")];
+      ? [t("apx.l1", { name: preName }), t("apx.l2"), t("apx.l3")]
+      : [pre?.keyURL ? t("apx.s1", { name: preName }) : t("apx.s1nolink"), t("apx.s2"), t("apx.s3")];
   const proto =
     api === "anthropic"
       ? "Anthropic Messages"
@@ -680,7 +695,7 @@ function ProviderAside({
         {!custom && pre?.keyURL && (
           <button type="button" className="btn sm apk-go" onClick={() => onOpen(pre.keyURL)}>
             <KeyRound size={13} />
-            {t("apx.getKey", { name: pre.name })}
+            {t("apx.getKey", { name: preName })}
             <ExternalLink size={12} />
           </button>
         )}
@@ -689,20 +704,20 @@ function ProviderAside({
       <section className="apk-card">
         <h4>{t("apx.about")}</h4>
         <dl className="apk-facts">
-          {!custom && pre?.desc && (
+          {!custom && preDesc && (
             <>
               <dt>{t("apx.offers")}</dt>
-              <dd>{pre.desc}</dd>
+              <dd>{preDesc}</dd>
             </>
           )}
           <dt>{t("apx.protocol")}</dt>
           <dd>{proto}</dd>
           <dt>{t("apx.endpoint")}</dt>
           <dd className={"mono" + (baseURL ? "" : " apk-ph")}>{baseURL || "https://…/v1"}</dd>
-          {!custom && pre?.modelHint && (
+          {!custom && preHint && (
             <>
               <dt>{t("apx.models")}</dt>
-              <dd>{pre.modelHint}</dd>
+              <dd>{preHint}</dd>
             </>
           )}
         </dl>

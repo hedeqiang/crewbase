@@ -36,7 +36,12 @@ function Dialog() {
   // a channel lives in one team: the team the sidebar shows
   const list = useMemo(() => Object.values(agents).filter((a) => a.kind !== "chat" && !a.ephemeral && teamOf(a) === team).sort((a, b) => a.name.localeCompare(b.name)), [agents, team]);
   const folders = useFolders();
-  const close = () => setState({ newChannel: false, createIn: "" });
+  const busyRef = useRef(false);
+  busyRef.current = busy;
+  const close = () => {
+    if (busyRef.current) return;
+    setState({ newChannel: false, createIn: "" });
+  };
 
   useEffect(() => {
     nameRef.current?.focus();
@@ -101,7 +106,7 @@ function Dialog() {
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ncTitle">
         <div className="mhd">
           <h3 id="ncTitle">{t("list.newChannel")}</h3>
-          <button className="ix" type="button" aria-label={t("common.close")} onClick={close}>
+          <button className="ix" type="button" disabled={busy} aria-label={t("common.close")} onClick={close}>
             <X size={14} />
           </button>
         </div>
@@ -235,7 +240,7 @@ function Dialog() {
           <p className="small muted ncnote">{t(confirm ? "nc.handoverConfirmHint" : "nc.handoverAutoHint")}</p>
           {err && <div className="ferr">{err}</div>}
           <div className="mft">
-            <button className="btn ghost" type="button" onClick={close}>
+            <button className="btn ghost" type="button" disabled={busy} onClick={close}>
               {t("common.cancel")}
             </button>
             <button className="btn pri" type="submit" disabled={busy}>

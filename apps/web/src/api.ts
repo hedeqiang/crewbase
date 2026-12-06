@@ -388,6 +388,7 @@ export function parseRef(s: string): ModelRef | null {
 export interface ProviderPreset {
   id: string;
   name: string;
+  nameEn?: string;
   api: string;
   baseURL: string;
   keyURL?: string;
@@ -397,8 +398,10 @@ export interface ProviderPreset {
   /** local runtimes where an API key is optional */
   optionalKey?: boolean;
   modelHint?: string;
+  modelHintEn?: string;
   /** what it offers, in a few words */
   desc?: string;
+  descEn?: string;
 }
 
 /** A provider added from the UI (GET /api/providers). */

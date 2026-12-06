@@ -56,7 +56,7 @@ func unread(ss *session.Session, from int64) int {
 		switch e.Type {
 		case session.TypeAssistantMessage:
 			var m session.AssistantMessage
-			if e.Decode(&m) == nil && strings.TrimSpace(m.Message.Text()) != "" && !said[e.Agent] {
+			if e.Decode(&m) == nil && strings.TrimSpace(m.Message.Text()) != "" && !isQuietHeartbeatText(m.Message.Text()) && !said[e.Agent] {
 				said[e.Agent] = true
 				n++
 			}
@@ -67,4 +67,9 @@ func unread(ss *session.Session, from int64) int {
 		}
 	}
 	return n
+}
+
+func isQuietHeartbeatText(s string) bool {
+	t := strings.TrimRight(strings.TrimSpace(s), ".。!！")
+	return strings.EqualFold(t, "NO_NUDGE")
 }

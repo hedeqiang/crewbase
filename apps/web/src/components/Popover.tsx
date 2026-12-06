@@ -72,17 +72,18 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
       onClose();
     };
     const key = (e: KeyboardEvent) => {
-      if (isComposing(e)) return;
+      if (e.defaultPrevented || isComposing(e)) return;
       if (e.key === "Escape") {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
       }
     };
     document.addEventListener("pointerdown", down, true);
-    document.addEventListener("keydown", key, true);
+    document.addEventListener("keydown", key, false);
     return () => {
       document.removeEventListener("pointerdown", down, true);
-      document.removeEventListener("keydown", key, true);
+      document.removeEventListener("keydown", key, false);
     };
   }, [open, anchor, onClose]);
 

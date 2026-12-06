@@ -18,23 +18,71 @@ export function GitPage() {
   const agents = useStore((x) => x.agents);
   const [saved, setSaved] = useState<GitSettings | null>(null);
   const [s, setS] = useState<GitSettings | null>(null);
+  const [protectedText, setProtectedText] = useState("");
+  const [loadErr, setLoadErr] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => void API.gitSettings().then((x) => (setSaved(x), setS(x)), (e) => toast(errOf(e))), []);
+  const load = () => {
+    setLoadErr("");
+    void API.gitSettings().then(
+      (x) => {
+        setSaved(x);
+        setS(x);
+        setProtectedText(x.protected.join(", "));
+      },
+      (e) => {
+        const msg = errOf(e);
+        setLoadErr(msg);
+        toast(msg);
+      },
+    );
+  };
+  useEffect(load, []);
   if (!s || !saved) {
     return (
       <>
         <Head title={t("set.git")} sub={t("gitset.sub")} />
-        <div className="vb"><Skeleton kind="rows" n={5} /></div>
+        <div className="vb">
+          {loadErr ? (
+            <div className="sbox">
+              <div className="srow">
+                <span className="g">
+                  <span className="small errt">{loadErr}</span>
+                </span>
+                <span className="c">
+                  <button type="button" className="btn sm" onClick={load}>
+                    {t("common.retry")}
+                  </button>
+                </span>
+              </div>
+            </div>
+          ) : (
+            <Skeleton kind="rows" n={5} />
+          )}
+        </div>
       </>
     );
   }
-  const dirty = JSON.stringify(s) !== JSON.stringify(saved);
+  const parseProtected = (text: string) =>
+    text
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const normalizedDraft: GitSettings = {
+    ...s,
+    protected: parseProtected(protectedText),
+    remotes: s.remotes.map((r) => ({ ...r, host: r.host.trim(), credential: r.credential.trim() })),
+  };
+  const dirty = JSON.stringify(normalizedDraft) !== JSON.stringify(saved);
   const save = async () => {
     setBusy(true);
     try {
-      const out = await API.setGitSettings({ ...s, protected: s.protected.filter(Boolean), remotes: s.remotes.filter((r) => r.host.trim()) });
+      const out = await API.setGitSettings({
+        ...normalizedDraft,
+        remotes: normalizedDraft.remotes.filter((r) => r.host),
+      });
       setSaved(out);
       setS(out);
+      setProtectedText(out.protected.join(", "));
       toast(t("git.saved"));
     } catch (e) {
       toast(errOf(e));
@@ -50,7 +98,18 @@ export function GitPage() {
         sub={t("gitset.sub")}
         right={
           <>
-            {dirty && <button type="button" className="btn sm ghost" onClick={() => setS(saved)}>{t("common.cancel")}</button>}
+            {dirty && (
+              <button
+                type="button"
+                className="btn sm ghost"
+                onClick={() => {
+                  setS(saved);
+                  setProtectedText(saved.protected.join(", "));
+                }}
+              >
+                {t("common.cancel")}
+              </button>
+            )}
             <button type="button" className="btn sm pri" disabled={!dirty || busy} onClick={() => void save()}>{t("common.save")}</button>
           </>
         }
@@ -66,8 +125,8 @@ export function GitPage() {
           </Row>
           {s.remotes.map((r, i) => (
             <div key={i} className="srow gsr">
-              <input className="fi sm" value={r.host} placeholder="github.com" aria-label={t("gitset.host")} onChange={(e) => remote(i, { host: e.target.value.trim() })} />
-              <input className="fi sm mono" value={r.credential} placeholder="vault:github/token" aria-label={t("gitset.cred")} onChange={(e) => remote(i, { credential: e.target.value.trim() })} />
+              <input className="fi sm" value={r.host} placeholder="github.com" aria-label={t("gitset.host")} onChange={(e) => remote(i, { host: e.target.value })} />
+              <input className="fi sm mono" value={r.credential} placeholder="vault:github/token" aria-label={t("gitset.cred")} onChange={(e) => remote(i, { credential: e.target.value })} />
               <button type="button" className="ix" aria-label={t("common.delete")} title={t("common.delete")} onClick={() => setS({ ...s, remotes: s.remotes.filter((_, j) => j !== i) })}>
                 <X size={13} />
               </button>
@@ -105,7 +164,7 @@ export function GitPage() {
         <div className="vsec">{t("git.set.protected")}</div>
         <div className="sbox">
           <Row title={t("gitset.protectedTitle")} desc={t("git.set.protectedHint")}>
-            <input className="fi sm mono gsw" value={s.protected.join(", ")} placeholder="main, release/*" onChange={(e) => setS({ ...s, protected: e.target.value.split(",").map((x) => x.trim()) })} />
+            <input className="fi sm mono gsw" value={protectedText} placeholder="main, release/*" onChange={(e) => setProtectedText(e.target.value)} />
           </Row>
         </div>
 

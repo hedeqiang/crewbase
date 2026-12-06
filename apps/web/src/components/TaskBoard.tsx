@@ -123,7 +123,22 @@ export function TaskBoard({ session }: { session: string }) {
             void add();
           }}
         >
-          <input className="fi sm" autoFocus value={title} maxLength={120} placeholder={t("board.addPh")} onChange={(e) => setTitle(e.target.value)} />
+          <input
+            className="fi sm"
+            autoFocus
+            value={title}
+            maxLength={120}
+            placeholder={t("board.addPh")}
+            onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (!isComposing(e) && e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setTitle("");
+                setAdding(false);
+              }
+            }}
+          />
           <button className="btn pri sm" type="submit" disabled={busy || !title.trim()}>
             {busy ? <Loader2 size={12} className="spin" /> : t("common.add")}
           </button>

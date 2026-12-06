@@ -1,8 +1,9 @@
 import "../styles/07j-import-role.css";
 import { FileUp, FolderUp, Loader2, ShieldCheck, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { API, type ImportOptions, type ImportSource, type RoleTemplate } from "../api";
-import { t, type Key } from "../i18n";
+import { getLang, t, type Key } from "../i18n";
+import { isComposing } from "../ime";
 import { openSession, refreshAgents, refreshSessions, toast } from "../store";
 
 const MAX_FILE = 1 << 20;
@@ -57,6 +58,23 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
   const dirIn = useRef<HTMLInputElement>(null);
   const fileIn = useRef<HTMLInputElement>(null);
 
+  const safeClose = () => {
+    if (!busy) onClose();
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!busy) onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, false);
+    return () => window.removeEventListener("keydown", onKey, false);
+  }, [busy, onClose]);
+
   const preview = async (s: ImportSource, loc: { path: string; reason: string }[] = []) => {
     setBusy("read");
     setError("");
@@ -109,11 +127,11 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
 
   return (
     <>
-      <div className="ovscrim show" onMouseDown={onClose} />
+      <div className="ovscrim show" onMouseDown={safeClose} />
       <div className="modal ir" role="dialog" aria-modal="true" aria-label={t("ir.title")}>
         <div className="mhd">
           <h3>{t("ir.title")}</h3>
-          <button className="ib" type="button" aria-label={t("common.close")} onClick={onClose}>
+          <button className="ib" type="button" disabled={busy !== ""} aria-label={t("common.close")} onClick={safeClose}>
             <X size={16} />
           </button>
         </div>
@@ -165,7 +183,7 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
               </label>
               {error && <div className="confirmbar errbar">{error}</div>}
               <div className="mft">
-                <button className="btn" type="button" onClick={onClose}>
+                <button className="btn" type="button" disabled={busy !== ""} onClick={safeClose}>
                   {t("common.cancel")}
                 </button>
                 <button className="btn pri" type="button" disabled={busy !== "" || !text.trim()} onClick={() => void preview({ text })}>
@@ -218,7 +236,7 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
                         {g.items
                           .slice(0, 8)
                           .map((s) => s.path)
-                          .join("、")}
+                          .join(getLang() === "zh" ? "、" : ", ")}
                         {g.items.length > 8 ? ` +${g.items.length - 8}` : ""}
                       </span>
                     </div>
@@ -231,6 +249,7 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
                 <button
                   className="btn"
                   type="button"
+                  disabled={busy !== ""}
                   onClick={() => {
                     setTpl(null);
                     setSrc(null);

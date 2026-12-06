@@ -12,6 +12,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Code2, Download, Maximize2, Network, X } from "lucide-react";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 import { toast } from "../store";
 import { Popover, useMenu } from "./Popover";
 
@@ -202,7 +203,13 @@ export function MermaidBlock({ code }: { code: string }) {
 
 function MermaidFull({ svg, code, onClose }: { svg: string; code: string; onClose: () => void }) {
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);

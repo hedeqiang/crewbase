@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Head, Row } from "./Head";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
 import { SHORTCUTS, binding, comboLabel, comboOf, conflict, display, enterSends, fixedKeys, isCustom, onShortcutsChange, resetAll, resetBinding, setBinding, setEnterSends, type ActionId, type Shortcut } from "../../shortcuts";
 
 const GROUPS: { id: Shortcut["group"]; title: Key }[] = [
@@ -35,6 +36,7 @@ export function Keys() {
   useEffect(() => {
     if (!rec) return;
     const key = (e: KeyboardEvent) => {
+      if (isComposing(e)) return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key === "Escape") {

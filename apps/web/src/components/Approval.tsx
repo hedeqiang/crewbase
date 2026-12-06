@@ -52,8 +52,15 @@ export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRe
           onChange={(e) => setReason(e.target.value)}
           onKeyDown={(e) => {
             if (isComposing(e)) return;
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void decide("rejected", { message: reason.trim() || undefined });
-            if (e.key === "Escape") setMode("idle");
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              void decide("rejected", { message: reason.trim() || undefined });
+            }
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setMode("idle");
+            }
           }}
         />
         <div className="acts">

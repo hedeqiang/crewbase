@@ -7,6 +7,7 @@ import { chatTitle, isChat, newChat, openNewAgent, openNewChannel, openSession, 
 import { requestAutoDraft } from "./conversation/autoDraft";
 import { teamOf } from "../api";
 import { Avatar } from "./Avatar";
+import { confirmDialog } from "./Confirm";
 
 type Target = { kind: "agent"; agent: AgentView } | { kind: "channel"; meta: SessionMeta } | { kind: "folder"; name: string };
 
@@ -132,12 +133,15 @@ export function RowMenuHost() {
               requestAutoDraft(sid);
             })}
             {tg.kind === "channel" &&
-              item(<Archive size={15} />, t("rm.archive"), () =>
-                act(async () => {
-                  await API.channelAction(tg.meta.id, "archive");
-                  return t("rm.archived", { name: tg.meta.title || tg.meta.id });
-                }),
-              )}
+              item(<Archive size={15} />, t("rm.archive"), () => {
+                void confirmDialog({ text: t("ch.archiveConfirm", { name: tg.meta.title || tg.meta.id }), danger: false }).then((ok) => {
+                  if (!ok) return;
+                  void act(async () => {
+                    await API.channelAction(tg.meta.id, "archive");
+                    return t("rm.archived", { name: tg.meta.title || tg.meta.id });
+                  });
+                });
+              })}
             <div className="msep" />
             {item(<Trash2 size={15} />, tg.kind === "agent" ? (isChat(tg.agent) ? t("rm.deleteChat") : t("rm.deleteAgent")) : t("rm.deleteChannel"), () => setDialog({ kind: "delete", target: tg }), true)}
           </>
@@ -155,12 +159,14 @@ export function RowMenuHost() {
   );
 }
 
-async function act(fn: () => Promise<string>) {
+async function act(fn: () => Promise<string>): Promise<boolean> {
   try {
     toast(await fn());
     await resync();
+    return true;
   } catch (e: any) {
     toast(t("rm.failed", { error: e?.message ?? String(e) }));
+    return false;
   }
 }
 
@@ -276,7 +282,7 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
   const submit = async () => {
     if (busy) return;
     setBusy(true);
-    await act(async () => {
+    const ok = await act(async () => {
       const v = val.trim();
       if (d.kind === "create") {
         if (!v) throw new Error(t("rm.needName"));
@@ -326,7 +332,7 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
       return t("rm.dissolved", { name: tg.name });
     });
     setBusy(false);
-    onClose();
+    if (ok) onClose();
   };
 
   const title =

@@ -6,6 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { MessageSquarePlus, Send } from "lucide-react";
 import type { GitComment, GitFileDiff, GitFileStatus, GitHunk, GitSeverity, Hunk } from "../../api";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
 import { ago } from "../../format";
 import { useHighlighted } from "../Files";
 import { Markdown } from "../Markdown";
@@ -113,8 +114,13 @@ export function NoteComposer({ onCancel, onSave }: { onCancel: () => void; onSav
     <div className="gxcomposer">
       <textarea ref={ref} rows={2} value={body} placeholder={t("code.notePh")} onChange={(e) => setBody(e.target.value)}
         onKeyDown={(e) => {
+          if (isComposing(e)) return;
           if ((e.metaKey || e.ctrlKey) && e.key === "Enter") (e.preventDefault(), save());
-          if (e.key === "Escape") onCancel();
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            onCancel();
+          }
         }} />
       <div className="gxcrow">
         <span className="small muted">{t("code.noteHint")}</span>
@@ -148,8 +154,13 @@ export function SevComposer({ onCancel, onSave }: { onCancel: () => void; onSave
       </div>
       <textarea ref={ref} rows={2} value={body} placeholder={t("git.commentPh")} onChange={(e) => setBody(e.target.value)}
         onKeyDown={(e) => {
+          if (isComposing(e)) return;
           if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && body.trim()) (e.preventDefault(), onSave(sev, body.trim()));
-          if (e.key === "Escape") onCancel();
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            onCancel();
+          }
         }} />
       <div className="gxcrow">
         <span className="small muted">{t("git.pendingHint")}</span>

@@ -1,5 +1,5 @@
 import { MessagesSquare, Moon, Send } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { API, type ImGateway, type ImPlatform, type NotifyPrefs, type NotifyState, type QuietHours } from "../../api";
 import { hhmm, nextMorning } from "../../format";
 import { t, type Key } from "../../i18n";
@@ -27,30 +27,53 @@ function channelName(ch: string, im?: ImInfo) {
 /** Settings › 通知: what to tell you, where, and when to stay quiet. */
 export function Notify() {
   const [st, setSt] = useState<NotifyState | null>(null);
+  const [loadErr, setLoadErr] = useState("");
   const [prefs, setPrefs] = useState<NotifyPrefs>({ matrix: {}, quiet: DEFAULT_QUIET });
   const [testing, setTesting] = useState("");
+  const [dndBusy, setDndBusy] = useState(false);
   const [im, setIm] = useState<ImInfo>();
+  const saveSeq = useRef(0);
   const profile = useStore((s) => s.profile);
   const dnd = dndActive(profile);
 
-  useEffect(() => {
+  const load = () => {
+    setLoadErr("");
     Promise.all([API.notify(), API.settings()])
       .then(([n, s]) => {
         setSt(n);
         setPrefs({ matrix: s.notify?.matrix ?? {}, quiet: s.notify?.quiet?.start ? s.notify.quiet : DEFAULT_QUIET });
       })
-      .catch((e) => toast(t("nt.failed", { error: e?.message ?? String(e) })));
+      .catch((e) => {
+        const msg = t("nt.failed", { error: e?.message ?? String(e) });
+        setLoadErr(msg);
+        toast(msg);
+      });
     API.imConfig().then(setIm, () => {});
-  }, []);
+  };
+
+  useEffect(load, []);
 
   const save = async (p: NotifyPrefs) => {
+    const seq = ++saveSeq.current;
     setPrefs(p);
     try {
       await API.patchSettings({ notify: p });
-      setSt(await API.notify());
+      const latest = await API.notify();
+      if (seq === saveSeq.current) setSt(latest);
     } catch (e: any) {
       toast(t("nt.failed", { error: e?.message ?? String(e) }));
-      setSt(await API.notify().catch(() => st));
+      const latest = await API.notify().catch(() => null);
+      if (seq === saveSeq.current && latest) setSt(latest);
+    }
+  };
+
+  const setDnd = async (dndUntil: string) => {
+    if (dndBusy) return;
+    setDndBusy(true);
+    try {
+      await patchProfile({ dndUntil });
+    } finally {
+      setDndBusy(false);
     }
   };
 
@@ -86,7 +109,7 @@ export function Notify() {
             <Moon size={15} />
             <span className="g">{dnd ? t("nt.dndNow", { time: hhmm(profile.dndUntil) }) : t("nt.quietNow", { end: prefs.quiet.end })}</span>
             {dnd && (
-              <button className="btn sm" type="button" onClick={() => void patchProfile({ dndUntil: "" })}>
+              <button className="btn sm" type="button" disabled={dndBusy} onClick={() => void setDnd("")}>
                 {t("nt.dndEnd")}
               </button>
             )}
@@ -95,7 +118,22 @@ export function Notify() {
 
         <div className="vsec">{t("nt.what")}</div>
         {!st ? (
-          <Skeleton kind="rows" n={5} />
+          loadErr ? (
+            <div className="sbox">
+              <div className="srow">
+                <span className="g">
+                  <span className="small errt">{loadErr}</span>
+                </span>
+                <span className="c">
+                  <button type="button" className="btn sm" onClick={load}>
+                    {t("common.retry")}
+                  </button>
+                </span>
+              </div>
+            </div>
+          ) : (
+            <Skeleton kind="rows" n={5} />
+          )
         ) : (
           <div className="sbox ntbl" style={{ ["--n" as any]: channels.length }}>
             <div className="ntr nth">
@@ -161,15 +199,15 @@ export function Notify() {
           </Row>
           <Row title={t("nt.dnd")} desc={dnd ? t("nt.dndNow", { time: hhmm(profile.dndUntil) }) : t("nt.dndDesc")}>
             {dnd ? (
-              <button className="btn sm" type="button" onClick={() => void patchProfile({ dndUntil: "" })}>
+              <button className="btn sm" type="button" disabled={dndBusy} onClick={() => void setDnd("")}>
                 {t("nt.dndEnd")}
               </button>
             ) : (
               <>
-                <button className="btn sm" type="button" onClick={() => void patchProfile({ dndUntil: new Date(Date.now() + 3600_000).toISOString() })}>
+                <button className="btn sm" type="button" disabled={dndBusy} onClick={() => void setDnd(new Date(Date.now() + 3600_000).toISOString())}>
                   {t("me.dnd1h")}
                 </button>
-                <button className="btn sm" type="button" onClick={() => void patchProfile({ dndUntil: nextMorning().toISOString() })}>
+                <button className="btn sm" type="button" disabled={dndBusy} onClick={() => void setDnd(nextMorning().toISOString())}>
                   {t("me.dndMorning")}
                 </button>
               </>

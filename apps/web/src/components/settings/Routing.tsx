@@ -235,7 +235,7 @@ function Exhausted() {
               </div>
               <div className="c">
                 <button className="btn" type="button" disabled={busy === x.model} onClick={() => reset(x.model)}>
-                  <RefreshCw size={13} />
+                  <RefreshCw size={13} className={busy === x.model ? "spin" : undefined} />
                   {t("rt.recheck")}
                 </button>
               </div>
@@ -340,24 +340,38 @@ function Routes() {
     window.addEventListener("crewbase:task-routes", on);
     return () => window.removeEventListener("crewbase:task-routes", on);
   }, []);
-  // a change is saved as it is made (a rule without a model yet waits
-  // until one is picked); 已保存 says so
+  // a change is saved as it is made (an incomplete row without a model stays
+  // in UI state while edits to other complete rows are persisted right away)
+  const completeOf = (list: TaskRoute[]) => list.filter((x) => !isBackground(x.task) && x.task && x.model);
   const edit = (next: TaskRoute[]) => {
     const n = ++edits.current;
+    const prevComplete = completeOf(routes ?? []);
+    const complete = completeOf(next);
+    const hasIncomplete = next.some((x) => !isBackground(x.task) && (!x.task || !x.model));
     setRoutes(next);
-    setDirty(true);
-    const complete = next.filter((x) => x.task && x.model);
-    if (complete.length === next.length) queue.current = queue.current.then(() => save(complete, n));
+    setDirty(hasIncomplete);
+    if (JSON.stringify(complete) !== JSON.stringify(prevComplete)) {
+      queue.current = queue.current.then(() => save(complete, next, hasIncomplete, n));
+    }
   };
-  const save = async (list: TaskRoute[], n: number) => {
+  const save = async (list: TaskRoute[], draft: TaskRoute[], hasIncomplete: boolean, n: number) => {
     try {
       // the background tasks' rules belong to another section and may have
       // changed since this one loaded: keep the latest ones
       const latest = (await API.routes()).routes ?? [];
-      const r = await API.setRoutes([...latest.filter((x) => isBackground(x.task)), ...list.filter((x) => !isBackground(x.task))]);
+      const r = await API.setRoutes([...latest.filter((x) => isBackground(x.task)), ...list]);
       if (n === edits.current) {
-        setRoutes(r.routes ?? []);
-        setDirty(false);
+        if (hasIncomplete) {
+          const savedBg = (r.routes ?? []).filter((x) => isBackground(x.task));
+          const savedNonBg = (r.routes ?? []).filter((x) => !isBackground(x.task));
+          let k = 0;
+          const merged = draft.filter((x) => !isBackground(x.task)).map((x) => (x.task && x.model ? (savedNonBg[k++] ?? x) : x));
+          setRoutes([...savedBg, ...merged, ...savedNonBg.slice(k)]);
+          setDirty(true);
+        } else {
+          setRoutes(r.routes ?? []);
+          setDirty(false);
+        }
       }
       toast(t("panel.saved"));
       window.dispatchEvent(new Event("crewbase:routes"));
@@ -375,6 +389,7 @@ function Routes() {
     if (!routes || !r?.model || !offline(r.model)) return false;
     return routes.some((x, j) => j !== i && x.task === r.task && sameModel(x.model, r.model) && !offline(x.model));
   };
+  const free = tasks.filter((k) => !isBackground(k));
   const taskLabel = (k: string) => {
     const key = `rt.task.${k}` as Key;
     return t(key) === key ? k : t(key);
@@ -442,9 +457,8 @@ function Routes() {
           <button
             className="btn"
             type="button"
-            disabled={tasks.length === 0}
+            disabled={free.length === 0}
             onClick={() => {
-              const free = tasks.filter((k) => !isBackground(k));
               edit([...routes, { task: free.find((k) => !routes.some((r) => r.task === k)) ?? free[0], model: "" }]);
             }}
           >

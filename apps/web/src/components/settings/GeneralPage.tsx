@@ -6,6 +6,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Head, Row } from "./Head";
 import { API, desktop, type DesktopPermission, type DesktopUpdateState, type UpdateInfo, type Settings as SettingsData } from "../../api";
 import { getLang, t, type Key, type Lang } from "../../i18n";
+import { isComposing } from "../../ime";
 import { ago, modeLabel } from "../../format";
 import { setBubbles, setLang, setLinkCards, setState, toast, useStore, type Bubbles } from "../../store";
 import { shortPath } from "../Conversation";
@@ -446,10 +447,27 @@ function WorkspaceDir() {
             className="wsedit"
             onSubmit={(e) => {
               e.preventDefault();
-              void save(edit);
+              if (!busy && edit.trim()) void save(edit);
             }}
           >
-            <input className="fi sm mono" autoFocus value={edit} placeholder="~/Crewbase" spellCheck={false} onChange={(e) => setEdit(e.target.value)} />
+            <input
+              className="fi sm mono"
+              autoFocus
+              value={edit}
+              placeholder="~/Crewbase"
+              spellCheck={false}
+              onChange={(e) => setEdit(e.target.value)}
+              onKeyDown={(e) => {
+                if (isComposing(e)) {
+                  if (e.key === "Enter") e.preventDefault();
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setEdit(null);
+                }
+              }}
+            />
             <button className="btn sm pri" type="submit" disabled={busy || !edit.trim()}>
               {t("common.save")}
             </button>

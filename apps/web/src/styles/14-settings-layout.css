@@ -6,8 +6,6 @@
 .setwrap .vh { padding: 16px calc(28px + var(--inset-r)) 14px 28px; min-height: 64px; gap: 4px 12px; }
 .setwrap .vh h2 { font-size: var(--fs-18); font-weight: 600; }
 .setwrap .vh .sub { font-size: var(--fs-13); color: var(--text2); margin-top: 0; }
-.setwrap .vh .r .btn.pri { background: var(--surface); color: var(--text); border-color: var(--border2); }
-.setwrap .vh .r .btn.pri:hover:not(:disabled) { background: var(--hover); opacity: 1; }
 .setwrap .vb { padding: 22px 28px 48px; }
 /* section labels: one style (two existed) */
 .setwrap .vw .vsec, .setwrap .vw .psec2 { font-size: var(--fs-13); font-weight: 600; color: var(--text); margin: 28px 0 10px; letter-spacing: 0; }
@@ -202,7 +200,6 @@
 .trig .seg button { height: 26px; }
 .trig .ssel.sm select, .trig .fi.sm { height: 30px; }
 .trig .ssel.sm select, .trig .fi.sm { padding-top: 0; padding-bottom: 0; line-height: 28px; }
-.trig .ssel.sm::after { right: 10px; }
 
 /* the / menu's picks (the menu's own rules live in 03-composer.css) */
 .pickchips { display: flex; flex-wrap: wrap; gap: 6px; }

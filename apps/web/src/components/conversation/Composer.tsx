@@ -103,6 +103,7 @@ export function Composer({
   const viewer = useStore((s) => s.tier === "viewer");
   const bubbles = useStore((s) => s.bubbles);
   const [sending, setSending] = useState(false);
+  const [hostBusy, setHostBusy] = useState(false);
   const pending = useStore((s) => s.attach[sessionId]) ?? NO_FILES;
   const [dragging, setDragging] = useState(false);
   const fileIn = useRef<HTMLInputElement>(null);
@@ -124,6 +125,7 @@ export function Composer({
     ta.current?.focus();
     setPicks([]);
     setSlash(null);
+    setMention(null);
     setArena(null);
   }, [sessionId]);
 
@@ -338,13 +340,17 @@ export function Composer({
   };
 
   const confirmHost = async () => {
+    if (hostBusy) return;
+    setHostBusy(true);
     try {
       await API.patchAgent(agent.id, { mode: "host" });
       toast(t("comp.hostEnabled", { name: agent.name }));
+      setState({ hostConfirm: null });
     } catch (e: any) {
       toast(e?.message ?? String(e));
+    } finally {
+      setHostBusy(false);
     }
-    setState({ hostConfirm: null });
   };
 
   // The pick becomes the first model of the agent the message is for (kept
@@ -413,10 +419,10 @@ export function Composer({
           <p>
             <b>{t("comp.hostConfirm", { name: agent.name })}</b> {t("comp.hostConfirmDesc")}
           </p>
-          <button className="btn" type="button" onClick={() => setState({ hostConfirm: null })}>
+          <button className="btn" type="button" disabled={hostBusy} onClick={() => setState({ hostConfirm: null })}>
             {t("comp.hostKeep")}
           </button>
-          <button className="btn dng" type="button" onClick={confirmHost}>
+          <button className="btn dng" type="button" disabled={hostBusy} onClick={() => void confirmHost()}>
             {t("comp.hostOk")}
           </button>
         </div>

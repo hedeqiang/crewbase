@@ -8,7 +8,7 @@
 //                  the vault), what goes direct; 测试连接 tries it unsaved
 // Saving with the proxy on tests it straight away.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, CircleCheck, Globe, KeyRound, LoaderCircle, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
 import { API, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxySettings, type ProxyType } from "../../api";
 import { t, type Key } from "../../i18n";
@@ -43,25 +43,40 @@ const inputOf = (d: Draft, enabled = d.enabled): ProxyInput => ({
   clearPassword: d.clearPassword || undefined,
 });
 
-/** "socks5://user@host:1080" pasted into the address: taken apart */
+/** "socks5://user@host:1080" or "127.0.0.1:7890" pasted into the address: taken apart */
 function parsePasted(raw: string): Partial<Draft> | null {
-  const m = /^(https?|socks5h?|socks):\/\/(?:([^:@/]*)(?::[^@/]*)?@)?(\[[^\]]+\]|[^:/]+):(\d+)/i.exec(raw.trim());
-  if (!m) return null;
-  const scheme = m[1].toLowerCase();
-  const type: ProxyType = scheme.startsWith("socks") ? "socks5" : (scheme as ProxyType);
-  return { type, host: m[3].replace(/^\[|\]$/g, ""), port: Number(m[4]), ...(m[2] ? { username: m[2] } : {}) };
+  const s = raw.trim();
+  const m = /^(https?|socks5h?|socks):\/\/(?:([^:@/]*)(?::[^@/]*)?@)?(\[[^\]]+\]|[^:/]+):(\d+)/i.exec(s);
+  if (m) {
+    const scheme = m[1].toLowerCase();
+    const type: ProxyType = scheme.startsWith("socks") ? "socks5" : (scheme as ProxyType);
+    const port = Number(m[4]);
+    if (port < 1 || port > 65535) return null;
+    return { type, host: m[3].replace(/^\[|\]$/g, ""), port, ...(m[2] ? { username: m[2] } : {}) };
+  }
+  const bare = /^(\[[^\]]+\]|[^:/\s]+):(\d{1,5})$/.exec(s);
+  if (bare) {
+    const port = Number(bare[2]);
+    if (port < 1 || port > 65535) return null;
+    return { host: bare[1].replace(/^\[|\]$/g, ""), port };
+  }
+  return null;
 }
 
 export function ProxyPage() {
   const [saved, setSaved] = useState<ProxySettings | null>(null);
   const [env, setEnv] = useState<string | undefined>();
   const [d, setD] = useState<Draft | null>(null);
+  const [loadErr, setLoadErr] = useState("");
   const [busy, setBusy] = useState<"" | "save" | "test" | "toggle">("");
   const [check, setCheck] = useState<ProxyCheck | null>(null);
   const [err, setErr] = useState("");
   const [login, setLogin] = useState(false);
+  const hostRef = useRef<HTMLInputElement>(null);
+  const portRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  const load = () => {
+    setLoadErr("");
     API.proxySettings().then(
       (v) => {
         setSaved(v.settings);
@@ -69,9 +84,15 @@ export function ProxyPage() {
         setD(draftOf(v.settings));
         setLogin(!!v.settings.username || v.settings.hasPassword);
       },
-      (e) => toast(errOf(e)),
+      (e) => {
+        const msg = errOf(e);
+        setLoadErr(msg);
+        toast(msg);
+      },
     );
-  }, []);
+  };
+
+  useEffect(load, []);
 
   const dirty = useMemo(() => {
     if (!d || !saved) return false;
@@ -92,7 +113,22 @@ export function ProxyPage() {
       <>
         <Head title={t("set.proxy")} sub={t("sub.proxy")} />
         <div className="vb">
-          <Skeleton kind="rows" />
+          {loadErr ? (
+            <div className="sbox">
+              <div className="srow">
+                <span className="g">
+                  <span className="small errt">{loadErr}</span>
+                </span>
+                <span className="c">
+                  <button type="button" className="btn sm" onClick={load}>
+                    {t("common.retry")}
+                  </button>
+                </span>
+              </div>
+            </div>
+          ) : (
+            <Skeleton kind="rows" />
+          )}
         </div>
       </>
     );
@@ -123,6 +159,7 @@ export function ProxyPage() {
       setSaved(v.settings);
       setEnv(v.env);
       setD(draftOf(v.settings));
+      setLogin(!!v.settings.username || v.settings.hasPassword);
       toast(why === "toggle" ? (enabled ? t("px.turnedOn") : t("px.turnedOff")) : t("px.saved"));
       setBusy("");
       // on: see that it works
@@ -162,7 +199,14 @@ export function ProxyPage() {
               aria-checked={saved.enabled}
               aria-label={t("px.use")}
               disabled={!!busy}
-              onClick={() => void save(!saved.enabled, "toggle")}
+              onClick={() => {
+                if (!saved.enabled && (!d.host.trim() || !d.port)) {
+                  toast(`${t("px.server")}: ${t("px.host")} / ${t("px.port")}`);
+                  (!d.host.trim() ? hostRef : portRef).current?.focus();
+                  return;
+                }
+                void save(!saved.enabled, "toggle");
+              }}
             />
           )}
         </section>
@@ -191,6 +235,7 @@ export function ProxyPage() {
             <label className="fl">
               {t("px.host")}
               <input
+                ref={hostRef}
                 className="fi mono"
                 value={d.host}
                 placeholder="127.0.0.1"
@@ -208,7 +253,7 @@ export function ProxyPage() {
             <span className="pxcolon">:</span>
             <label className="fl pxport">
               {t("px.port")}
-              <input className="fi mono" inputMode="numeric" value={d.port || ""} placeholder="7890" onChange={(e) => set({ port: Number(e.target.value.replace(/\D/g, "").slice(0, 5)) || 0 })} />
+              <input ref={portRef} className="fi mono" inputMode="numeric" value={d.port || ""} placeholder="7890" onChange={(e) => set({ port: Number(e.target.value.replace(/\D/g, "").slice(0, 5)) || 0 })} />
             </label>
           </div>
           <span className="small muted pxpaste">{t("px.pasteHint")}</span>
@@ -292,7 +337,12 @@ export function ProxyPage() {
           </button>
           <span className="sp" />
           {dirty && (
-            <button type="button" className="btn ghost" disabled={!!busy} onClick={() => (setD(draftOf(saved)), setCheck(null), setErr(""))}>
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={!!busy}
+              onClick={() => (setD(draftOf(saved)), setLogin(!!saved.username || saved.hasPassword), setCheck(null), setErr(""))}
+            >
               {t("common.cancel")}
             </button>
           )}

@@ -1,5 +1,5 @@
 import "../styles/25-autonomy.css";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Circle, Pause, Pencil, Play, ShieldAlert, Target, Trash2, X } from "lucide-react";
 import { API, type Goal, type SetGoalInput } from "../api";
 import { ago, kfmt } from "../format";
@@ -284,6 +284,9 @@ export function GoalDialog({
   onSaved?: (g: Goal) => void;
   onClose: () => void;
 }) {
+  const [existing, setExisting] = useState<Goal | null>(initial ?? null);
+  const [loading, setLoading] = useState(initial === undefined);
+  const dirtyRef = useRef(false);
   const [objective, setObjective] = useState(initial?.objective ?? "");
   const [maxRounds, setMaxRounds] = useState(String(initial?.maxRounds ?? 10));
   const [maxUsd, setMaxUsd] = useState(initial?.budget?.maxUsd ? String(initial.budget.maxUsd) : "");
@@ -295,19 +298,47 @@ export function GoalDialog({
   const [err, setErr] = useState("");
 
   useEffect(() => {
+    if (initial !== undefined) return;
+    let live = true;
+    setLoading(true);
+    API.goal(sessionId)
+      .then((r) => {
+        if (!live) return;
+        const g = r.goal ?? null;
+        setExisting(g);
+        if (g && !dirtyRef.current) {
+          setObjective(g.objective ?? "");
+          setMaxRounds(String(g.maxRounds ?? 10));
+          setMaxUsd(g.budget?.maxUsd ? String(g.budget.maxUsd) : "");
+          setMaxTokens(g.budget?.maxTokens ? String(g.budget.maxTokens) : "");
+          setMaxMinutes(g.budget?.maxMinutes ? String(g.budget.maxMinutes) : "");
+          setCriteriaText((g.criteria ?? []).join("\n"));
+          setVerify(g.verify ?? "");
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [sessionId, initial]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isComposing(e)) return;
+      if (e.defaultPrevented || isComposing(e)) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        onClose();
+        if (!busy) onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, busy]);
 
   const submit = async () => {
-    if (busy) return;
+    if (busy || loading) return;
     const obj = objective.trim();
     if (!obj) {
       setErr(t("goal.errObjective"));
@@ -328,7 +359,7 @@ export function GoalDialog({
     const body: SetGoalInput = {
       objective: obj,
       maxRounds: rounds,
-      agent: agentId || initial?.agent || undefined,
+      agent: agentId || existing?.agent || undefined,
       budget: usd || toks || mins ? { ...(usd ? { maxUsd: usd } : {}), ...(toks ? { maxTokens: toks } : {}), ...(mins ? { maxMinutes: mins } : {}) } : undefined,
       criteria: criteria.length ? criteria : undefined,
       verify: verify.trim() || undefined,
@@ -351,9 +382,9 @@ export function GoalDialog({
   return (
     <>
       <div className="scrim" onClick={() => !busy && onClose()} />
-      <div className="modal gdlg-modal" role="dialog" aria-modal="true" aria-label={initial ? t("goal.editTitle") : t("goal.newTitle")}>
+      <div className="modal gdlg-modal" role="dialog" aria-modal="true" aria-label={existing ? t("goal.editTitle") : t("goal.newTitle")}>
         <div className="mhd">
-          <h3>{initial ? t("goal.editTitle") : t("goal.newTitle")}</h3>
+          <h3>{existing ? t("goal.editTitle") : t("goal.newTitle")}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={() => !busy && onClose()}>
             <X size={14} />
           </button>
@@ -370,9 +401,13 @@ export function GoalDialog({
             className="fi sm"
             rows={3}
             autoFocus
+            disabled={loading || busy}
             value={objective}
             placeholder={t("goal.objectivePh")}
-            onChange={(e) => setObjective(e.target.value)}
+            onChange={(e) => {
+              dirtyRef.current = true;
+              setObjective(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (!isComposing(e) && e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
@@ -384,19 +419,19 @@ export function GoalDialog({
           <div className="gdlg-grid">
             <div className="gdlg-field">
               <label htmlFor="goal-rounds">{t("goal.maxRoundsLabel")}</label>
-              <input id="goal-rounds" className="fi sm" type="number" min={1} max={100} value={maxRounds} onChange={(e) => setMaxRounds(e.target.value)} />
+              <input id="goal-rounds" className="fi sm" type="number" min={1} max={100} disabled={loading || busy} value={maxRounds} onChange={(e) => { dirtyRef.current = true; setMaxRounds(e.target.value); }} />
             </div>
             <div className="gdlg-field">
               <label htmlFor="goal-usd">{t("goal.maxUsdLabel")}</label>
-              <input id="goal-usd" className="fi sm" type="number" min={0} step="0.1" placeholder={t("goal.unlimitedPh")} value={maxUsd} onChange={(e) => setMaxUsd(e.target.value)} />
+              <input id="goal-usd" className="fi sm" type="number" min={0} step="0.1" disabled={loading || busy} placeholder={t("goal.unlimitedPh")} value={maxUsd} onChange={(e) => { dirtyRef.current = true; setMaxUsd(e.target.value); }} />
             </div>
             <div className="gdlg-field">
               <label htmlFor="goal-tok">{t("goal.maxTokensLabel")}</label>
-              <input id="goal-tok" className="fi sm" type="number" min={0} step="10000" placeholder={t("goal.unlimitedPh")} value={maxTokens} onChange={(e) => setMaxTokens(e.target.value)} />
+              <input id="goal-tok" className="fi sm" type="number" min={0} step="10000" disabled={loading || busy} placeholder={t("goal.unlimitedPh")} value={maxTokens} onChange={(e) => { dirtyRef.current = true; setMaxTokens(e.target.value); }} />
             </div>
             <div className="gdlg-field">
               <label htmlFor="goal-min">{t("goal.maxMinutesLabel")}</label>
-              <input id="goal-min" className="fi sm" type="number" min={0} step="5" placeholder={t("goal.unlimitedPh")} value={maxMinutes} onChange={(e) => setMaxMinutes(e.target.value)} />
+              <input id="goal-min" className="fi sm" type="number" min={0} step="5" disabled={loading || busy} placeholder={t("goal.unlimitedPh")} value={maxMinutes} onChange={(e) => { dirtyRef.current = true; setMaxMinutes(e.target.value); }} />
             </div>
           </div>
 
@@ -407,9 +442,13 @@ export function GoalDialog({
             id="goal-crit"
             className="fi sm"
             rows={3}
+            disabled={loading || busy}
             value={criteriaText}
             placeholder={t("goal.criteriaPh")}
-            onChange={(e) => setCriteriaText(e.target.value)}
+            onChange={(e) => {
+              dirtyRef.current = true;
+              setCriteriaText(e.target.value);
+            }}
           />
 
           <label className="fl" htmlFor="goal-verify" style={{ marginTop: 10, display: "block" }}>
@@ -418,9 +457,13 @@ export function GoalDialog({
           <input
             id="goal-verify"
             className="fi sm"
+            disabled={loading || busy}
             value={verify}
             placeholder={t("goal.verifyPh")}
-            onChange={(e) => setVerify(e.target.value)}
+            onChange={(e) => {
+              dirtyRef.current = true;
+              setVerify(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (!isComposing(e) && e.key === "Enter") {
                 e.preventDefault();
@@ -439,9 +482,9 @@ export function GoalDialog({
             <button className="btn ghost" type="button" disabled={busy} onClick={onClose}>
               {t("common.cancel")}
             </button>
-            <button className="btn pri" type="button" disabled={busy || !objective.trim()} onClick={() => void submit()}>
-              {busy ? <span className="spin sm" /> : <Target size={13} />}
-              {initial ? t("goal.updateBtn") : t("goal.startBtn")}
+            <button className="btn pri" type="button" disabled={loading || busy || !objective.trim()} onClick={() => void submit()}>
+              {busy || loading ? <span className="spin sm" /> : <Target size={13} />}
+              {existing ? t("goal.updateBtn") : t("goal.startBtn")}
             </button>
           </div>
         </div>

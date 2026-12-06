@@ -274,3 +274,22 @@ test("project handles goal milestones and heartbeat background cards", () => {
   assert.equal(goals[3].k === "goal" && goals[3].status, "complete");
   assert.equal(goals[4].k === "goal" && goals[4].event, "cleared");
 });
+
+test("quiet NO_NUDGE heartbeat pulse is suppressed from feed and lastSnippet", async () => {
+  const { lastSnippet } = await import("../src/projection.ts");
+  const evs: SessionEvent[] = [
+    { ...ev(1, "message/user", { text: "Hello", to: "a1" }, ""), time: "2026-12-06T09:00:00Z" },
+    { ...ev(2, "message/assistant", { message: { parts: [{ type: "text", text: "Hi there!" }] } }, "a1"), time: "2026-12-06T09:00:02Z" },
+    { ...ev(3, "message/user", { text: "[主动巡检] 检查待办：\n- 巡检网关状态", from: "heartbeat", to: "a1" }, ""), time: "2026-12-06T09:30:00Z" },
+    { ...ev(4, "message/assistant", { message: { parts: [{ type: "text", text: "NO_NUDGE" }] } }, "a1"), time: "2026-12-06T09:30:02Z" },
+  ];
+  const step3 = project(evs.slice(0, 3));
+  assert.ok(step3.items.some((x) => x.k === "bg" && x.kind === "heartbeat"));
+  const inc = project(evs);
+  const fresh = project(evs.map((e) => ({ ...e })));
+  assert.deepStrictEqual(inc, fresh);
+  assert.ok(!inc.items.some((x) => x.k === "bg" && x.kind === "heartbeat"));
+  assert.ok(!inc.items.some((x) => x.k === "turn" && x.parts.some((p) => p.k === "msg" && p.it.text.includes("NO_NUDGE"))));
+  const snip = lastSnippet(evs);
+  assert.equal(snip?.text, "Hi there!");
+});

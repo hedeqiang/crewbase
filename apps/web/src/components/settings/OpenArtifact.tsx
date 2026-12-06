@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { API, openExternal, type OpenArtifactStatus } from "../../api";
 import { t } from "../../i18n";
+import { isComposing } from "../../ime";
 import { refreshOpenArtifact, toast } from "../../store";
 import { Head, Row } from "../Settings";
 
@@ -154,7 +155,10 @@ function Body({ st, setSt }: { st: OpenArtifactStatus; setSt: (s: OpenArtifactSt
 export function OpenArtifactDialog({ onClose }: { onClose: () => void }) {
   const { st, setSt } = useOpenArtifact();
   useEffect(() => {
-    const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const k = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") onClose();
+    };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, [onClose]);

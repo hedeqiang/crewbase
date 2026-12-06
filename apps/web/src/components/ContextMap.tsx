@@ -10,6 +10,7 @@ import { API, type AgentView, type ContextBreakdown, type ContextItem, type Cont
 import { useCopy } from "../clipboard";
 import { kfmt, modelLabel } from "../format";
 import { t, type Key } from "../i18n";
+import { isComposing } from "../ime";
 import { openSession, refreshAgents, refreshSessions, toast, useStore } from "../store";
 import { squarify, type Rect } from "../treemap";
 import { Markdown } from "./Markdown";
@@ -175,6 +176,7 @@ export function ContextMap({
   }, [agent.id, sessionId, evCount]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
       if (e.key !== "Escape") return;
       e.preventDefault();
       if (sel) setSel(null);

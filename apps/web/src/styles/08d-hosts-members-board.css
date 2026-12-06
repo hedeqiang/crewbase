@@ -37,7 +37,7 @@
 .teamadd { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .teamadd .fi { flex: 1; min-width: 160px; }
 .apprro { color: var(--muted); }
-.ssel.sm select { padding: 4px 28px 4px 10px; font-size: var(--fs-13); min-width: 0; line-height: 18px; }
+.ssel.sm select { padding: 4px 10px; font-size: var(--fs-13); min-width: 0; line-height: 18px; }
 
 /* ---- task board */
 .boardhead { display: flex; align-items: center; justify-content: space-between; margin-top: 18px; }
