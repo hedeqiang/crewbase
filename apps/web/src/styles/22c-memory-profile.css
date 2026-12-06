@@ -9,7 +9,7 @@
 .memp-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: var(--fs-14); color: var(--text); }
 .memp-search input::-webkit-search-cancel-button { display: none; }
 .memp-filters { display: flex; gap: 8px; flex: none; }
-.memp-sel { height: 36px; padding: 0 28px 0 12px; border: 1px solid var(--border2); border-radius: var(--r-pill); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238e8e95' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 10px center; font: inherit; font-size: var(--fs-13); color: var(--text); appearance: none; -webkit-appearance: none; max-width: 160px; cursor: pointer; }
+.memp-sel { height: 36px; padding: 0 12px; border: 1px solid var(--border2); border-radius: var(--r-pill); background: var(--surface); font: inherit; font-size: var(--fs-13); color: var(--text); max-width: 160px; cursor: pointer; }
 .memp-sel:hover { background-color: var(--hover); }
 .memp-sel:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
