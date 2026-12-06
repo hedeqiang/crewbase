@@ -392,7 +392,7 @@ function Defaults() {
           ))}
         </div>
       </Row>
-      <Row title={t("set.defaultModels")} desc={t("set.defaultModelsDesc", { n: st?.defaultModels.length ?? 0 })}>
+      <Row title={t("set.defaultModels")} desc={t("set.defaultModelsDesc", { n: st?.defaultModels?.length ?? 0 })}>
         <button className="btn" type="button" onClick={() => setState({ settings: "models", modelsTab: "routing" })}>
           {t("set.routing")}
         </button>

@@ -133,7 +133,7 @@ export function GoalsDash({ focus }: { focus?: string }) {
       {!list && !err && <Skeleton kind="rows" />}
       {list && shown.length === 0 && <EmptyState icon={<Target size={22} />} title={t("goal.empty")} desc={t("goal.emptyDesc")} />}
 
-      <div className="cards">
+      <div className="goal-list">
         {shown.map((g) => {
           const a = agents[g.agent];
           const tone = goalTone(g);
@@ -162,8 +162,10 @@ export function GoalsDash({ focus }: { focus?: string }) {
                     {g.updatedAt ? ` · ${ago(g.updatedAt)}` : ""}
                   </span>
                 </div>
-                <span className={"pill " + tone.pill}>{tone.label}</span>
-                {g.verified && <span className="pill ok">{t("goal.verified")}</span>}
+                <div className="gcard-pills">
+                  <span className={"pill " + tone.pill}>{tone.label}</span>
+                  {g.verified && <span className="pill ok">{t("goal.verified")}</span>}
+                </div>
               </div>
 
               {g.status === "blocked" && (g.blockedReason || g.blockedDetail) && (
@@ -561,7 +563,7 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
       )}
 
       {visibleNudges.length > 0 && (
-        <div className="cards" style={{ marginBottom: 20 }}>
+        <div className="nudge-grid" style={{ marginBottom: 20 }}>
           {visibleNudges.map((n) => {
             const a = agents[n.agent];
             const isUnread = n.status === "unread";
@@ -738,7 +740,7 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
           {snap.agents.length === 0 ? (
             <EmptyState compact icon={<HeartPulse size={18} />} title={t("hb.noAgents")} desc={t("hb.noAgentsDesc")} />
           ) : (
-            <div className="cards">
+            <div className="hb-agents">
               {snap.agents.map((st) => {
                 const a = agents[st.agent];
                 const cl = checklists[st.agent] ?? "";

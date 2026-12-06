@@ -381,14 +381,29 @@
   flex-wrap: wrap;
   margin-bottom: 12px;
 }
+.goal-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  gap: 12px;
+}
+.nudge-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 12px;
+}
+.hb-agents {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 12px;
+}
 .gcard {
   border: 1px solid var(--border);
   border-radius: var(--r-12);
   background: var(--surface);
-  padding: 14px 16px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 .gcard.reauth {
   border-color: color-mix(in srgb, var(--amber) 40%, var(--border));
@@ -399,20 +414,29 @@
 .gcard-h {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
 }
 .gcard-h .g {
-  flex: 1;
+  flex: 1 1 260px;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
+.gcard-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: none;
+}
 .gcard-h b {
   font-size: var(--fs-14);
   font-weight: 600;
   color: var(--text);
-  line-height: 1.4;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 .gcard-bars {
   display: grid;
