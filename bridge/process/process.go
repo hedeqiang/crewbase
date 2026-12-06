@@ -92,6 +92,7 @@ type Config struct {
 	HookTimeoutMs   int `json:"hookTimeoutMs,omitempty"`   // waterfall hooks, default 2000
 	ToolTimeoutMs   int `json:"toolTimeoutMs,omitempty"`   // default 60000
 	InitTimeoutMs   int `json:"initTimeoutMs,omitempty"`   // handshake, default 10000
+	StopTimeoutMs   int `json:"stopTimeoutMs,omitempty"`   // graceful shutdown / SIGTERM grace, default 1500
 	MaxRestarts     int `json:"maxRestarts,omitempty"`     // default 3
 	RestartWindowMs int `json:"restartWindowMs,omitempty"` // default 60000
 	BackoffMs       int `json:"backoffMs,omitempty"`       // first restart delay, default 250
@@ -106,6 +107,7 @@ func (c *Config) defaults() {
 	def(&c.HookTimeoutMs, 2000)
 	def(&c.ToolTimeoutMs, 60000)
 	def(&c.InitTimeoutMs, 10000)
+	def(&c.StopTimeoutMs, 1500)
 	def(&c.MaxRestarts, 3)
 	def(&c.RestartWindowMs, 60000)
 	def(&c.BackoffMs, 250)
@@ -623,6 +625,10 @@ func (g *generation) readStderr(r io.ReadCloser) {
 
 func (g *generation) stop() {
 	g.stopping.Store(true)
+	grace := ms(g.p.cfg.StopTimeoutMs)
+	if grace <= 0 {
+		grace = 1500 * time.Millisecond
+	}
 	select {
 	case <-g.exited:
 	default:
@@ -630,11 +636,11 @@ func (g *generation) stop() {
 		_ = g.conn.Close() // closes stdin: SDKs exit on EOF
 		select {
 		case <-g.exited:
-		case <-time.After(1500 * time.Millisecond):
+		case <-time.After(grace):
 			terminateTree(g.cmd)
 			select {
 			case <-g.exited:
-			case <-time.After(1500 * time.Millisecond):
+			case <-time.After(grace):
 				killTree(g.cmd)
 				<-g.exited
 			}

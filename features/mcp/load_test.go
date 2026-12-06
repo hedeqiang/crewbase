@@ -8,6 +8,7 @@ import (
 )
 
 func TestToolsDeferredUnlessAlwaysLoad(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	if _, err := e.svc.Add(stdioServer("lazy", nil)); err != nil {
 		t.Fatal(err)

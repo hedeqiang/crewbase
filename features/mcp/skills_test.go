@@ -241,6 +241,7 @@ func skillCall(e *env, server, args string) tools.Execution {
 }
 
 func TestSkillsListingIsLazyPagedAndNamespaced(t *testing.T) {
+	t.Parallel()
 	e, docs, evil := skillEnv(t)
 	list, _, _ := e.svc.Skills("docs")
 	byURI := map[string]mcp.SkillInfo{}
@@ -301,6 +302,7 @@ func TestSkillsListingIsLazyPagedAndNamespaced(t *testing.T) {
 }
 
 func TestSkillsVerification(t *testing.T) {
+	t.Parallel()
 	e, docs, _ := skillEnv(t)
 	for name, want := range map[string]string{"bad-digest": "digest", "bad-size": "bytes", "bad-fm": `"description" differs`, "no-res": "cannot be loaded"} {
 		x := skillCall(e, "docs", `{"action":"load","skill":"`+name+`"}`)
@@ -360,6 +362,7 @@ func TestSkillsVerification(t *testing.T) {
 }
 
 func TestSkillsGateCodeExecutionAndCrossServerReads(t *testing.T) {
+	t.Parallel()
 	e, _, _ := skillEnv(t)
 	ran := 0
 	e.tools.Register(e.h.Root(), &tools.Tool{Name: "bash", Category: tools.CategoryExec, Execute: func(context.Context, tools.Call) (tools.Result, error) {

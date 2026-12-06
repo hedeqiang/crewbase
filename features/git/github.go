@@ -344,9 +344,16 @@ func (c *ghClient) getPR(ctx context.Context, n int) (ghPR, error) {
 	return p, err
 }
 
+// mergeableRetryDelay overrides the delay between getPRMergeable retries when
+// positive (tests set it in TestMain to avoid sleeping 700ms–1s per retry).
+var mergeableRetryDelay time.Duration
+
 // getPRMergeable reads a PR until GitHub has worked out whether it merges
 // (mergeable is null at first), for at most a few seconds.
 func (c *ghClient) getPRMergeable(ctx context.Context, n int, tries int, wait time.Duration) (ghPR, error) {
+	if mergeableRetryDelay > 0 {
+		wait = mergeableRetryDelay
+	}
 	var p ghPR
 	var err error
 	for i := 0; i < max(tries, 1); i++ {

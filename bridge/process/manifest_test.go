@@ -7,6 +7,7 @@ import (
 )
 
 func TestManifestParse(t *testing.T) {
+	t.Parallel()
 	m, err := ParseManifest([]byte(`name = "notify-feishu"
 version = "0.3.1"
 runtime = "process"
@@ -47,6 +48,7 @@ credentials = ["feishu-bot"]
 }
 
 func TestPermissionSets(t *testing.T) {
+	t.Parallel()
 	granted, err := ParsePermissions([]string{"service:tools", "network:a.com", "subprocess"})
 	if err != nil {
 		t.Fatal(err)

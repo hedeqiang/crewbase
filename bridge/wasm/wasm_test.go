@@ -20,6 +20,7 @@ import (
 var (
 	buildOnce sync.Once
 	built     string
+	buildOut  []byte
 	buildErr  error
 )
 
@@ -39,23 +40,27 @@ func example(t *testing.T) string {
 			buildErr = err
 			return
 		}
-		cmd := exec.Command(goBin, "build", "-buildmode=c-shared", "-o", out, ".")
+		cmd := exec.Command(goBin, "build", "-trimpath", "-buildmode=c-shared", "-o", out, ".")
 		cmd.Dir = src
 		cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOWORK=off")
 		if b, err := cmd.CombinedOutput(); err != nil {
 			buildErr = err
-			t.Logf("%s", b)
+			buildOut = b
 			return
 		}
 		built = out
 	})
 	if buildErr != nil {
+		if len(buildOut) > 0 {
+			t.Logf("%s", buildOut)
+		}
 		t.Skipf("cannot build the example module: %v", buildErr)
 	}
 	return built
 }
 
 func TestHooksRedactAndRule(t *testing.T) {
+	t.Parallel()
 	path := example(t)
 	m, err := wasm.Load(context.Background(), "wasm-redact", path, []string{"stream_chunk", "tool_result", "rule"}, time.Second, nil)
 	if err != nil {
@@ -106,6 +111,7 @@ func TestHooksRedactAndRule(t *testing.T) {
 // A hook that never returns is cut off by the budget, passes through, and
 // the next call works on a fresh instance.
 func TestBudgetAndRecovery(t *testing.T) {
+	t.Parallel()
 	path := example(t)
 	m, err := wasm.Load(context.Background(), "spin", path, []string{"stream_chunk", "spin"}, 100*time.Millisecond, nil)
 	if err == nil {
@@ -130,6 +136,7 @@ func TestBudgetAndRecovery(t *testing.T) {
 }
 
 func TestRefusesForeignImportsAndMissingHooks(t *testing.T) {
+	t.Parallel()
 	path := example(t)
 	if _, err := wasm.Load(context.Background(), "x", path, []string{"nope"}, 0, nil); err == nil || !strings.Contains(err.Error(), "hook_nope") {
 		t.Fatalf("missing hook: %v", err)

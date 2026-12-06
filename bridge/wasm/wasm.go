@@ -24,14 +24,17 @@ package wasm
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -88,6 +91,58 @@ func (w *logWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+var (
+	sharedCacheOnce sync.Once
+	sharedCache     wazero.CompilationCache
+	compileLocks    sync.Map // [32]byte -> *sync.Mutex
+)
+
+// sharedCompilationCache returns a process-wide compilation cache so repeated
+// loads of the same module (and reinstantiations after timeout) skip AOT
+// compilation. Uses a persistent disk cache when writable and falls back to an
+// in-memory cache without ever failing Load.
+func sharedCompilationCache() wazero.CompilationCache {
+	sharedCacheOnce.Do(func() {
+		if env := strings.TrimSpace(os.Getenv("CREWBASE_WASM_CACHE")); env != "" {
+			if env == "none" || env == "memory" {
+				sharedCache = wazero.NewCompilationCache()
+				return
+			}
+			if c, err := wazero.NewCompilationCacheWithDir(env); err == nil {
+				sharedCache = c
+				return
+			}
+		}
+		var dirs []string
+		if !testing.Testing() {
+			if base, err := os.UserCacheDir(); err == nil && base != "" {
+				dirs = append(dirs, filepath.Join(base, "crewbase", "wazero-cache"))
+			}
+		}
+		dirs = append(dirs, filepath.Join(os.TempDir(), "crewbase-wazero-cache"))
+		for _, dir := range dirs {
+			if c, err := wazero.NewCompilationCacheWithDir(dir); err == nil {
+				sharedCache = c
+				return
+			}
+		}
+		sharedCache = wazero.NewCompilationCache()
+	})
+	return sharedCache
+}
+
+// compileLock serializes concurrent CompileModule calls for identical binaries
+// so only one goroutine performs cold AOT compilation while others hit the cache.
+func compileLock(bin []byte) *sync.Mutex {
+	key := sha256.Sum256(bin)
+	if v, ok := compileLocks.Load(key); ok {
+		return v.(*sync.Mutex)
+	}
+	mu := &sync.Mutex{}
+	actual, _ := compileLocks.LoadOrStore(key, mu)
+	return actual.(*sync.Mutex)
+}
+
 // Load compiles and instantiates path. hooks are the declared hooks; each
 // must be exported as hook_<name>.
 func Load(ctx context.Context, name, path string, hooks []string, budget time.Duration, log *slog.Logger) (*Module, error) {
@@ -108,7 +163,7 @@ func Load(ctx context.Context, name, path string, hooks []string, budget time.Du
 	if log == nil {
 		log = slog.Default()
 	}
-	m := &Module{name: name, bin: bin, hooks: hooks, budget: budget, log: log, out: &logWriter{log: log, name: name}, cache: wazero.NewCompilationCache()}
+	m := &Module{name: name, bin: bin, hooks: hooks, budget: budget, log: log, out: &logWriter{log: log, name: name}, cache: sharedCompilationCache()}
 	inst, err := m.instantiate(ctx)
 	if err != nil {
 		return nil, err
@@ -127,7 +182,10 @@ func (m *Module) instantiate(ctx context.Context) (*instance, error) {
 	if _, err := wasi_snapshot_preview1.Instantiate(ctx, rt); err != nil {
 		return fail(err)
 	}
+	cmu := compileLock(m.bin)
+	cmu.Lock()
 	compiled, err := rt.CompileModule(ctx, m.bin)
+	cmu.Unlock()
 	if err != nil {
 		return fail(fmt.Errorf("compile: %w", err))
 	}
@@ -182,7 +240,7 @@ func (randReader) Read(p []byte) (int, error) {
 	return io.ReadFull(f, p)
 }
 
-// Close releases the module.
+// Close releases the module instance (leaving the shared compilation cache open).
 func (m *Module) Close(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -191,7 +249,6 @@ func (m *Module) Close(ctx context.Context) error {
 		err = m.inst.rt.Close(ctx)
 		m.inst = nil
 	}
-	_ = m.cache.Close(ctx)
 	return err
 }
 

@@ -18,6 +18,7 @@ import (
 // A prompt template picked with / is listed for the agent and filled in
 // with the person's arguments when the turn starts (ResolveUse).
 func TestPromptTemplatesForTheSlashMenu(t *testing.T) {
+	t.Parallel()
 	srv := sdk.NewServer(&sdk.Implementation{Name: "docs", Version: "1"}, nil)
 	srv.AddPrompt(&sdk.Prompt{Name: "review", Title: "Code review", Description: "Review a change", Arguments: []*sdk.PromptArgument{{Name: "topic", Description: "what changed", Required: true}}},
 		func(_ context.Context, req *sdk.GetPromptRequest) (*sdk.GetPromptResult, error) {

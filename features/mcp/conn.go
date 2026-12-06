@@ -481,6 +481,14 @@ func (p *session) exitReason() string {
 	return scrub(b.String(), p.secrets)
 }
 
+// Session teardown timeouts (package vars so tests can shorten them without
+// changing production defaults).
+var (
+	closeGraceWait = 2 * time.Second
+	closeKillWait  = time.Second
+	closeDoneWait  = 5 * time.Second
+)
+
 // close ends the session and kills the whole process tree.
 func (p *session) close() {
 	p.once.Do(func() {
@@ -494,11 +502,11 @@ func (p *session) close() {
 		if p.pid > 0 {
 			select {
 			case <-p.exited:
-			case <-time.After(2 * time.Second):
+			case <-time.After(closeGraceWait):
 				signalGroup(p.pid, syscall.SIGTERM)
 				select {
 				case <-p.exited:
-				case <-time.After(time.Second):
+				case <-time.After(closeKillWait):
 				}
 			}
 			killGroup(p.pid) // stragglers in the process group
@@ -509,7 +517,7 @@ func (p *session) close() {
 		}
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(closeDoneWait):
 		}
 	})
 }

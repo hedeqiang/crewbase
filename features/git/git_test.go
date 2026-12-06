@@ -141,6 +141,7 @@ func (r *rig) write(t *testing.T, who, path, content string) error {
 }
 
 func TestSubAgentsGetWorktreesAndReviewFlow(t *testing.T) {
+	t.Parallel()
 	r := setup(t)
 	ctx := context.Background()
 	lead, _ := r.agents.Get("lead")
@@ -284,6 +285,7 @@ func TestSubAgentsGetWorktreesAndReviewFlow(t *testing.T) {
 }
 
 func TestFreezeLocks(t *testing.T) {
+	t.Parallel()
 	r := setup(t)
 	ctx := context.Background()
 	info, _ := r.s.Repo(ctx, r.repo)
@@ -332,6 +334,7 @@ func TestFreezeLocks(t *testing.T) {
 }
 
 func TestRemoveKeepsWork(t *testing.T) {
+	t.Parallel()
 	r := setup(t)
 	ctx := context.Background()
 	w, err := r.s.Spawn(ctx, SpawnRequest{Dir: r.repo, Holder: "lead", Parent: "lead", Origin: "tool"})
@@ -356,6 +359,7 @@ func TestRemoveKeepsWork(t *testing.T) {
 }
 
 func TestToolsClassify(t *testing.T) {
+	t.Parallel()
 	r := setup(t)
 	reg, _ := kernel.Lookup[*tools.Registry](r.h.Root(), tools.ServiceKey)
 	lead, _ := r.agents.Get("lead")
@@ -395,6 +399,7 @@ func isCode(err error, code string) bool {
 // The panel refreshes reviews as it shows them; asking for another round
 // afterwards must still go to the reviewers (and be a new round).
 func TestAgainAfterRefreshAsksReviewers(t *testing.T) {
+	t.Parallel()
 	r := setup(t)
 	ctx := context.Background()
 	w, err := r.s.Spawn(ctx, SpawnRequest{Dir: r.repo, Holder: "lead", Parent: "lead", Origin: "tool"})
@@ -442,6 +447,7 @@ func TestAgainAfterRefreshAsksReviewers(t *testing.T) {
 }
 
 func TestRoundsBound(t *testing.T) {
+	t.Parallel()
 	r := setup(t)
 	ctx := context.Background()
 	w, _ := r.s.Spawn(ctx, SpawnRequest{Dir: r.repo, Holder: "lead", Parent: "lead", Origin: "tool"})

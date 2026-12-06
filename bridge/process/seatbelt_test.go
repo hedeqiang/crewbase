@@ -16,6 +16,7 @@ import (
 // The examples run under the real macOS sandbox with the policy a plugin
 // gets by default: read-only files except its data dir, no network.
 func TestExamplesUnderSeatbelt(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skip("sandbox-exec not available")
 	}
@@ -30,6 +31,7 @@ func TestExamplesUnderSeatbelt(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			if _, err := exec.LookPath(c.need); err != nil {
 				t.Skip(c.need + " not available")
 			}

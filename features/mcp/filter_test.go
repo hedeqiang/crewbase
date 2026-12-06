@@ -15,6 +15,7 @@ import (
 )
 
 func TestToolFilterAllows(t *testing.T) {
+	t.Parallel()
 	var none *mcp.ToolFilter
 	if !none.Allows("x", "s__x") {
 		t.Fatal("nil filter must allow")
@@ -34,6 +35,7 @@ func TestToolFilterAllows(t *testing.T) {
 }
 
 func TestToolFilterValidation(t *testing.T) {
+	t.Parallel()
 	s := stdioServer("v", nil)
 	s.Tools = &mcp.ToolFilter{Exclude: []string{"[bad"}}
 	if _, err := s.Normalize(); !errors.Is(err, mcp.ErrInvalid) {
@@ -49,6 +51,7 @@ func TestToolFilterValidation(t *testing.T) {
 // The filter applies at registration and to refreshed lists
 // (list_changed); changing it re-registers without reconnecting.
 func TestToolFilterRegisterAndListChanged(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	srv := stdioServer("f", nil)
 	srv.Tools = &mcp.ToolFilter{Exclude: []string{"wipe", "extra*"}}
@@ -113,6 +116,7 @@ func TestToolFilterRegisterAndListChanged(t *testing.T) {
 // Tools of a team-shared server are tagged with their source and still
 // limited to the team.
 func TestTeamScopedSourceAndLargeSchema(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(nil)
 	props := map[string]any{}
 	for i := 0; i < 200; i++ {
@@ -124,7 +128,7 @@ func TestTeamScopedSourceAndLargeSchema(t *testing.T) {
 		})
 	h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, nil)
 	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
+	t.Cleanup(func() { ts.CloseClientConnections(); ts.Close() })
 
 	e := newEnv(t, nil)
 	e.tools.SetTeamOf(func(a string) string {

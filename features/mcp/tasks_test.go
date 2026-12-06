@@ -154,7 +154,7 @@ func declared(meta map[string]any) bool {
 
 func (ts *taskServer) view(t *srvTask) wireTask {
 	ms := func(n int) *int64 { v := int64(n); return &v }
-	w := wireTask{TaskID: t.id, Status: "working", CreatedAt: t.created.UTC().Format(time.RFC3339Nano), LastUpdatedAt: time.Now().UTC().Format(time.RFC3339Nano), PollIntervalMs: ms(20)}
+	w := wireTask{TaskID: t.id, Status: "working", CreatedAt: t.created.UTC().Format(time.RFC3339Nano), LastUpdatedAt: time.Now().UTC().Format(time.RFC3339Nano), PollIntervalMs: ms(15)}
 	if t.args.Interval > 0 {
 		w.PollIntervalMs = ms(t.args.Interval)
 	}
@@ -347,7 +347,7 @@ func newTaskEnv(t *testing.T, transport string, cfg map[string]any, advertise bo
 			}
 			h.ServeHTTP(w, r)
 		}))
-		t.Cleanup(hs.Close) // before newEnv: closed after the host stopped
+		t.Cleanup(func() { hs.CloseClientConnections(); hs.Close() }) // before newEnv: closed after the host stopped
 		srv = mcp.Server{Name: "jobs", Transport: mcp.TransportHTTP, URL: hs.URL, Enabled: true}
 	}
 	e := newEnv(t, cfg, load{session.Plugin, nil}, load{approval.Plugin, nil}, load{approval.DesktopPlugin, nil})
@@ -397,13 +397,17 @@ func (e *taskEnv) progress(callID string) []string {
 
 func eachTransport(t *testing.T, f func(t *testing.T, transport string)) {
 	for _, tr := range []string{"stdio", "http"} {
-		t.Run(tr, func(t *testing.T) { f(t, tr) })
+		t.Run(tr, func(t *testing.T) {
+			t.Parallel()
+			f(t, tr)
+		})
 	}
 }
 
 // A task polled to completion: the call returns the task's result, the
 // step shows the status messages, the capability went on the call.
 func TestTaskCompletes(t *testing.T) {
+	t.Parallel()
 	eachTransport(t, func(t *testing.T, tr string) {
 		e := newTaskEnv(t, tr, nil, true)
 		res := e.run(t, "build", `{"polls":3}`)
@@ -432,6 +436,7 @@ func TestTaskCompletes(t *testing.T) {
 }
 
 func TestTaskFails(t *testing.T) {
+	t.Parallel()
 	eachTransport(t, func(t *testing.T, tr string) {
 		e := newTaskEnv(t, tr, nil, true)
 		res := e.run(t, "broken", `{}`)
@@ -444,6 +449,7 @@ func TestTaskFails(t *testing.T) {
 // input_required: the elicitation goes to the person once (the same key
 // polled again is not asked again), the answer goes back with tasks/update.
 func TestTaskInputRequired(t *testing.T) {
+	t.Parallel()
 	eachTransport(t, func(t *testing.T, tr string) {
 		e := newTaskEnv(t, tr, nil, true)
 		ch := e.start(context.Background(), "confirm", "call_conf", `{}`)
@@ -482,6 +488,7 @@ func TestTaskInputRequired(t *testing.T) {
 
 // A stopped turn sends tasks/cancel.
 func TestTaskCancelledByCaller(t *testing.T) {
+	t.Parallel()
 	eachTransport(t, func(t *testing.T, tr string) {
 		e := newTaskEnv(t, tr, nil, true)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -502,6 +509,7 @@ func TestTaskCancelledByCaller(t *testing.T) {
 
 // A server without the extension: no capability on the call, plain results.
 func TestTaskServerWithoutExtension(t *testing.T) {
+	t.Parallel()
 	eachTransport(t, func(t *testing.T, tr string) {
 		e := newTaskEnv(t, tr, nil, false)
 		res := e.run(t, "build", `{"polls":3}`)
@@ -519,9 +527,10 @@ func TestTaskServerWithoutExtension(t *testing.T) {
 
 // pollIntervalMs is honoured between polls.
 func TestTaskPollInterval(t *testing.T) {
+	t.Parallel()
 	e := newTaskEnv(t, "http", nil, true)
 	start := time.Now()
-	if res := e.run(t, "build", `{"polls":4,"interval":150}`); res.Content != "built after 4 polls" {
+	if res := e.run(t, "build", `{"polls":4,"interval":40}`); res.Content != "built after 4 polls" {
 		t.Fatalf("%+v", res)
 	}
 	var at []int64
@@ -530,11 +539,11 @@ func TestTaskPollInterval(t *testing.T) {
 		n, _ := strconv.ParseInt(f[2], 10, 64)
 		at = append(at, n)
 	}
-	if len(at) != 4 || at[0]-start.UnixMilli() < 140 {
+	if len(at) != 4 || at[0]-start.UnixMilli() < 35 {
 		t.Fatalf("polls at %v (start %d)", at, start.UnixMilli())
 	}
 	for i := 1; i < len(at); i++ {
-		if d := at[i] - at[i-1]; d < 140 {
+		if d := at[i] - at[i-1]; d < 35 {
 			t.Fatalf("polls %dms apart: %v", d, at)
 		}
 	}
@@ -543,24 +552,28 @@ func TestTaskPollInterval(t *testing.T) {
 // A task may outlive callTimeout: its time is its ttlMs, capped by
 // taskTimeout; running out of it cancels the task.
 func TestTaskOutlivesCallTimeout(t *testing.T) {
+	t.Parallel()
 	eachTransport(t, func(t *testing.T, tr string) {
-		e := newTaskEnv(t, tr, map[string]any{"callTimeout": "200ms", "taskTimeout": "5s"}, true)
-		if res := e.run(t, "slow", `{"ms":900}`); res.IsError || res.Content != "slow done" {
+		e := newTaskEnv(t, tr, map[string]any{"callTimeout": "80ms", "taskTimeout": "5s"}, true)
+		if res := e.run(t, "slow", `{"ms":180}`); res.IsError || res.Content != "slow done" {
 			t.Fatalf("%+v", res)
 		}
 		// its ttlMs is shorter than taskTimeout
 		start := time.Now()
-		res := e.run(t, "forever", `{"ttl":400}`)
+		res := e.run(t, "forever", `{"ttl":100}`)
 		if !res.IsError || !strings.Contains(res.Content, "timed out") || time.Since(start) > 4*time.Second {
 			t.Fatalf("%+v after %v", res, time.Since(start))
 		}
 		waitFor(t, "tasks/cancel", func() bool { return len(e.log.with("cancel task-")) == 1 })
 	})
 	// taskTimeout caps a task without ttlMs
-	e := newTaskEnv(t, "http", map[string]any{"callTimeout": "100ms", "taskTimeout": "500ms"}, true)
-	start := time.Now()
-	res := e.run(t, "forever", `{}`)
-	if !res.IsError || !strings.Contains(res.Content, "timed out") || time.Since(start) < 450*time.Millisecond {
-		t.Fatalf("%+v after %v", res, time.Since(start))
-	}
+	t.Run("taskTimeout", func(t *testing.T) {
+		t.Parallel()
+		e := newTaskEnv(t, "http", map[string]any{"callTimeout": "50ms", "taskTimeout": "120ms"}, true)
+		start := time.Now()
+		res := e.run(t, "forever", `{}`)
+		if !res.IsError || !strings.Contains(res.Content, "timed out") || time.Since(start) < 100*time.Millisecond {
+			t.Fatalf("%+v after %v", res, time.Since(start))
+		}
+	})
 }

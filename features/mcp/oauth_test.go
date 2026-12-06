@@ -82,6 +82,7 @@ func newFakeOAuth(t *testing.T) *fakeOAuth {
 }
 
 func TestOAuthSignIn(t *testing.T) {
+	t.Parallel()
 	f := newFakeOAuth(t)
 	e := newEnv(t, nil)
 	mb := credentials.NewMemory() // the vault and its old name, in memory
@@ -96,7 +97,7 @@ func TestOAuthSignIn(t *testing.T) {
 		}
 		e.svc.OAuthCallback(q.Get("code"), q.Get("state"), q.Get("iss"))
 	}))
-	t.Cleanup(cb.Close)
+	t.Cleanup(func() { cb.CloseClientConnections(); cb.Close() })
 	e.svc.SetRedirectBase(cb.URL)
 
 	if _, err := e.svc.Add(mcp.Server{Name: "cloud", Transport: mcp.TransportHTTP, URL: f.ts.URL + "/mcp", Enabled: true, OAuth: &mcp.OAuth{}}); err != nil {

@@ -130,7 +130,7 @@ func bareHost(t *testing.T) (*kernel.Host, *syncBuf) {
 
 func load(t *testing.T, h *kernel.Host, id, dir string, perms []string, extra map[string]any) {
 	t.Helper()
-	cfg := map[string]any{"dir": dir}
+	cfg := map[string]any{"dir": dir, "stopTimeoutMs": 200}
 	for k, v := range extra {
 		cfg[k] = v
 	}
@@ -151,7 +151,7 @@ func waitFor(t *testing.T, what string, d time.Duration, cond func() bool) {
 		if cond() {
 			return
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }
@@ -172,6 +172,7 @@ func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 // (ApplyEntries → runtime "process"), executes through the tool pipeline,
 // is revoked when killed, re-registers on restart and dies on unload.
 func TestPythonExampleLifecycle(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	h := kernel.NewHost(nil)
 	t.Cleanup(h.Close)
@@ -181,7 +182,7 @@ func TestPythonExampleLifecycle(t *testing.T) {
 		{ID: "prompt", Name: "@crewbase/prompt"},
 		// no sandbox service here: it runs because a person allowed it unconfined
 		{ID: "hello", Name: "hello-py", Runtime: "process", Permissions: []string{"service:tools", "unsandboxed"},
-			Config: map[string]any{"dir": dir, "backoffMs": 600}},
+			Config: map[string]any{"dir": dir, "backoffMs": 200, "stopTimeoutMs": 200}},
 	}
 	if err := h.ApplyEntries(entries); err != nil {
 		t.Fatal(err)
@@ -244,17 +245,18 @@ p = Plugin("crashy")
 def t(args, ctx):
     return "ok"
 def die():
-    time.sleep(0.2)
+    time.sleep(0.05)
     os._exit(3)
 threading.Thread(target=die, daemon=True).start()
 p.run()
 `
 
 func TestCrashLoopFails(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	h, _ := newHost(t)
 	dir := writePlugin(t, crashyManifest, crashyMain)
-	load(t, h, "crashy", dir, []string{"service:tools"}, map[string]any{"backoffMs": 30, "maxRestarts": 2})
+	load(t, h, "crashy", dir, []string{"service:tools"}, map[string]any{"backoffMs": 20, "maxRestarts": 2})
 	waitFor(t, "FAILED", 15*time.Second, func() bool {
 		info, _ := h.Plugin("crashy")
 		return info.State == kernel.StateFailed
@@ -297,6 +299,7 @@ p.run()
 `
 
 func TestPermissions(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	h, _ := newHost(t)
 	cs := kernel.Use[*credentials.Service](h.Root(), credentials.ServiceKey)
@@ -335,6 +338,7 @@ services = ["tools"]
 `
 
 func TestUndeclaredRegistrationsRejected(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	h, _ := newHost(t)
 	cases := map[string]string{
@@ -408,6 +412,7 @@ p.run()
 `
 
 func TestWaterfallHooks(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	h, _ := newHost(t)
 	r := h.Root()
@@ -514,6 +519,7 @@ func TestSandboxConfinement(t *testing.T) {
 
 // The TypeScript example end to end: tool + tools/result listener.
 func TestTypeScriptExample(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not available")
 	}
@@ -537,6 +543,7 @@ func TestTypeScriptExample(t *testing.T) {
 
 // The Go example, built with the Go SDK, runs as a real subprocess.
 func TestGoExample(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("builds a binary")
 	}
@@ -567,6 +574,7 @@ services = ["tools"]
 // A plugin is sandboxed by default; opting out is a permission a person
 // approves; with no sandbox it runs only if a person allowed that.
 func TestSandboxIsTheDefault(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	m, err := process.ParseManifest([]byte(crashyManifest))
 	if err != nil || !m.Sandbox || m.Requested().Unsandboxed {

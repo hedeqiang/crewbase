@@ -42,7 +42,7 @@ func start(t *testing.T, dir string, cfg map[string]any) *env {
 	t.Cleanup(h.Close)
 	var addr string
 	gateway.Listening.Listen(h.Root(), func(a string) { addr = a })
-	mcfg := map[string]any{"dir": dir, "process": map[string]any{"backoffMs": 100}}
+	mcfg := map[string]any{"dir": dir, "process": map[string]any{"backoffMs": 100, "stopTimeoutMs": 200}}
 	for k, v := range cfg {
 		mcfg[k] = v
 	}
@@ -135,6 +135,7 @@ func repo(t *testing.T, rel string) string {
 }
 
 func TestInstallApproveEnableDisable(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	dir := t.TempDir()
 	e := start(t, dir, nil)
@@ -171,11 +172,14 @@ func TestInstallApproveEnableDisable(t *testing.T) {
 	if state(v) != plugins.StateDisabled || e.hasTool("py_hello") {
 		t.Fatalf("disable: %v", v)
 	}
-	if p1 == 0 || syscall.Kill(p1, 0) == nil {
-		time.Sleep(200 * time.Millisecond)
-		if syscall.Kill(p1, 0) == nil {
+	if p1 == 0 {
+		t.Fatal("missing pid")
+	}
+	for dead := time.Now().Add(2 * time.Second); syscall.Kill(p1, 0) == nil; {
+		if time.Now().After(dead) {
 			t.Fatalf("process %d still alive after disable", p1)
 		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	v = e.must("POST", "/api/plugins/hello-py/enable", nil)
 	if state(v) != "ACTIVE" || !e.hasTool("py_hello") {
@@ -187,7 +191,7 @@ func TestInstallApproveEnableDisable(t *testing.T) {
 	e2 := start(t, dir, nil)
 	deadline := time.Now().Add(5 * time.Second)
 	for !e2.hasTool("py_hello") && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	if !e2.hasTool("py_hello") {
 		t.Fatalf("not restored at startup: %v", e2.must("GET", "/api/plugins/installed", nil))
@@ -228,6 +232,7 @@ func writeVersion(t *testing.T, dir, version, extra string) {
 }
 
 func TestNewVersionNeedsReapproval(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	e := start(t, t.TempDir(), nil)
 	src := t.TempDir()
@@ -299,6 +304,7 @@ func tarball(t *testing.T, src, prefix string) string {
 }
 
 func TestInstallTarball(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	e := start(t, t.TempDir(), nil)
 	tgz := tarball(t, repo(t, "examples/plugins/hello-py"), "package/")
@@ -319,6 +325,7 @@ func TestInstallTarball(t *testing.T) {
 }
 
 func TestDefaultMarket(t *testing.T) {
+	t.Parallel()
 	e := start(t, t.TempDir(), map[string]any{"marketBase": repo(t, "")})
 	out := e.must("GET", "/api/market", nil)
 	ps, _ := out["plugins"].([]any)
@@ -341,6 +348,7 @@ func TestDefaultMarket(t *testing.T) {
 // Phase 2 exit criterion: a third-party TypeScript plugin is installed from
 // the marketplace, authorized per its manifest and hot-reloaded.
 func TestPhase2MarketInstallApproveReload(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not available")
 	}
@@ -417,6 +425,7 @@ func copyDir(t *testing.T, src, dst string) {
 
 // Marketplace packages can be pinned and signed by a trusted publisher.
 func TestSignedPackages(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	tgz := tarball(t, repo(t, "examples/plugins/hello-py"), "package/")
 	pub, priv, err := plugins.Keygen()
@@ -479,6 +488,7 @@ func TestSignedPackages(t *testing.T) {
 // A wasm plugin installs like any other, asks to approve its hooks, and
 // then runs in the host (here: masking ticket ids in tool results).
 func TestWasmPlugin(t *testing.T) {
+	t.Parallel()
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skip("go toolchain not on PATH")
@@ -489,7 +499,7 @@ func TestWasmPlugin(t *testing.T) {
 		b, _ := os.ReadFile(filepath.Join(ex, f))
 		os.WriteFile(filepath.Join(src, f), b, 0o644)
 	}
-	cmd := exec.Command(goBin, "build", "-buildmode=c-shared", "-o", "plugin.wasm", ".")
+	cmd := exec.Command(goBin, "build", "-trimpath", "-buildmode=c-shared", "-o", "plugin.wasm", ".")
 	cmd.Dir = src
 	cmd.Env = append(os.Environ(), "GOOS=wasip1", "GOARCH=wasm", "GOWORK=off")
 	if b, err := cmd.CombinedOutput(); err != nil {
@@ -536,6 +546,7 @@ func (passBox) Confine(_ context.Context, argv []string, _ string, env []string,
 // A newer marketplace version is offered and installed; new permissions
 // keep it stopped until approved; the person's own copy is never offered.
 func TestMarketUpdates(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not available")
 	}
@@ -590,6 +601,7 @@ func TestMarketUpdates(t *testing.T) {
 }
 
 func TestVersionNewer(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		a, b string
 		want bool
@@ -603,6 +615,7 @@ func TestVersionNewer(t *testing.T) {
 // An approval vouches for a package from where it came: the same name and
 // version from another source is asked about again.
 func TestAnotherSourceNeedsReapproval(t *testing.T) {
+	t.Parallel()
 	approved := &plugins.Grant{Version: "1.0.0", Origin: "publisher:acme"}
 	man := process.Manifest{Name: "foo", Version: "1.0.0"}
 	ok, needs := plugins.ApprovalFor(man, plugins.Record{Publisher: "acme"}, approved)

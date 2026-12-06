@@ -13,7 +13,9 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
+	"github.com/hedeqiang/crewbase/features/mcp"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -30,6 +32,7 @@ func TestMain(m *testing.M) {
 		runStdioServer()
 		os.Exit(0)
 	}
+	mcp.SetCloseTimeoutsForTest(150*time.Millisecond, 150*time.Millisecond, 500*time.Millisecond)
 	os.Exit(m.Run())
 }
 

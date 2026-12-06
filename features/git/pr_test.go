@@ -26,6 +26,11 @@ import (
 	"github.com/hedeqiang/crewbase/features/toolsbasic"
 )
 
+func TestMain(m *testing.M) {
+	mergeableRetryDelay = 10 * time.Millisecond
+	os.Exit(m.Run())
+}
+
 // fakeGitHub is the part of the GitHub REST API pull requests use.
 type fakeGitHub struct {
 	mu        sync.Mutex
@@ -173,12 +178,12 @@ func setupPR(t *testing.T) *prRig {
 		t.Skip("git daemon not available")
 	}
 	t.Cleanup(func() { d.Process.Kill(); d.Wait() })
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 600; i++ {
 		if c, err := net.Dial("tcp", "127.0.0.1:"+strconv.Itoa(port)); err == nil {
 			c.Close()
 			break
 		}
-		time.Sleep(30 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	gitRun(t, r.repo, "remote", "add", "origin", fmt.Sprintf("git://127.0.0.1:%d/acme/api.git", port))
 
@@ -194,7 +199,7 @@ func setupPR(t *testing.T) *prRig {
 	}{"acme/api"}
 	gh.prs[7] = fork
 	srv := httptest.NewServer(gh.handler(t))
-	t.Cleanup(srv.Close)
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
 	// the local gh, swapped for the fake GitHub (signed in to its host only)
 	r.s.ghCallFor = func(string) ghCall { return fakeCall(srv.URL) }
 	r.s.ghReachFor = func(host string) string {
@@ -242,6 +247,7 @@ func run(t *testing.T, dir string, args ...string) string {
 }
 
 func TestForkPRIsReadOnly(t *testing.T) {
+	t.Parallel()
 	r := setupPR(t)
 	ctx := context.Background()
 	ps, err := r.s.ListPRs(ctx, r.repo, "open")
@@ -305,6 +311,7 @@ func TestForkPRIsReadOnly(t *testing.T) {
 }
 
 func TestPRCreateReviewMerge(t *testing.T) {
+	t.Parallel()
 	r := setupPR(t)
 	ctx := context.Background()
 	w, _ := r.s.Spawn(ctx, SpawnRequest{Dir: r.repo, Holder: "lead", Parent: "lead", Origin: "tool"})
@@ -394,6 +401,7 @@ func TestPRCreateReviewMerge(t *testing.T) {
 }
 
 func TestGitHubReviewAndAutoReview(t *testing.T) {
+	t.Parallel()
 	r := setupPR(t)
 	ctx := context.Background()
 	w, _ := r.s.Spawn(ctx, SpawnRequest{Dir: r.repo, Holder: "lead", Parent: "lead", Origin: "tool"})
@@ -456,6 +464,7 @@ func (fakeDocker) Confine(_ context.Context, argv []string, _ string, env []stri
 }
 
 func TestForkPRRunsOnlyInDockerOffline(t *testing.T) {
+	t.Parallel()
 	r := setupPR(t)
 	ctx := context.Background()
 	w, err := r.s.CheckoutPR(ctx, r.repo, 7, "lead", "agent:lead", "")
@@ -479,6 +488,7 @@ func TestForkPRRunsOnlyInDockerOffline(t *testing.T) {
 // The 代码 panel: the origin decides what it offers, a change on main moves
 // to a branch of its own, and the person's 合并 approves and merges at once.
 func TestPanelBranchOriginAndPersonMerge(t *testing.T) {
+	t.Parallel()
 	r := setupPR(t)
 	ctx := context.Background()
 	o := r.s.originOf(ctx, r.repo)

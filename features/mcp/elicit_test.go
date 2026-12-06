@@ -74,7 +74,7 @@ func newElicitEnv(t *testing.T, cfg map[string]any) *elicitEnv {
 	t.Helper()
 	srv := elicitServer()
 	ts := httptest.NewServer(sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, nil))
-	t.Cleanup(ts.Close)
+	t.Cleanup(func() { ts.CloseClientConnections(); ts.Close() })
 	e := newEnv(t, cfg, load{session.Plugin, nil}, load{approval.Plugin, nil}, load{approval.DesktopPlugin, nil})
 	if _, err := e.svc.Add(mcp.Server{Name: "repos", Transport: mcp.TransportHTTP, URL: ts.URL, Enabled: true}); err != nil {
 		t.Fatal(err)
@@ -122,6 +122,7 @@ func result(t *testing.T, ch <-chan tools.Execution) string {
 }
 
 func TestElicitForm(t *testing.T) {
+	t.Parallel()
 	e := newElicitEnv(t, nil)
 	ch := e.run("delete_repo", "call_del")
 	req := e.asked(t)
@@ -166,6 +167,7 @@ func TestElicitForm(t *testing.T) {
 }
 
 func TestElicitURL(t *testing.T) {
+	t.Parallel()
 	e := newElicitEnv(t, nil)
 	ch := e.run("connect", "call_conn")
 	req := e.asked(t)
@@ -184,10 +186,11 @@ func TestElicitURL(t *testing.T) {
 
 // Waiting for the person does not count against the call's timeout.
 func TestElicitPausesTheCallTimeout(t *testing.T) {
-	e := newElicitEnv(t, map[string]any{"callTimeout": "400ms"})
+	t.Parallel()
+	e := newElicitEnv(t, map[string]any{"callTimeout": "120ms"})
 	ch := e.run("delete_repo", "call_slow")
 	req := e.asked(t)
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(250 * time.Millisecond)
 	e.inbox.Decide(req.CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce, Values: map[string]any{"name": "slow"}})
 	if out := result(t, ch); out != "accept:slow" {
 		t.Fatalf("result %q", out)
@@ -197,6 +200,7 @@ func TestElicitPausesTheCallTimeout(t *testing.T) {
 // A call outside a conversation (no session to ask in) is answered
 // "cancel" at once, never left waiting.
 func TestElicitWithoutSession(t *testing.T) {
+	t.Parallel()
 	e := newElicitEnv(t, nil)
 	x := e.tools.Run(context.Background(), e.h.Root(), tools.Call{ID: "call_ns", Name: "repos__delete_repo", Args: json.RawMessage(`{}`)})
 	if x.Result.Content != "cancel" || len(e.inbox.Pending()) != 0 {

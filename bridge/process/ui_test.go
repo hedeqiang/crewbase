@@ -36,6 +36,7 @@ p.run()
 `
 
 func TestPluginUIContributions(t *testing.T) {
+	t.Parallel()
 	needPython(t)
 	h, _ := newHost(t)
 	if _, err := h.Load(ui.Plugin, kernel.LoadOptions{}); err != nil {

@@ -60,7 +60,7 @@ func newEnv(t *testing.T, cfg map[string]any, extra ...load) *env {
 	} else {
 		dir = cfg["dir"].(string)
 	}
-	cfg["backoffMin"], cfg["backoffMax"] = "50ms", "200ms"
+	cfg["backoffMin"], cfg["backoffMax"] = "30ms", "150ms"
 	ls := []load{{tools.Plugin, nil}, {credentials.Plugin, nil}}
 	ls = append(ls, extra...)
 	ls = append(ls, load{mcp.Plugin, cfg})
@@ -92,7 +92,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -128,6 +128,7 @@ func waitDead(t *testing.T, pid int) {
 // ---------------------------------------------------------------- unit
 
 func TestToolNameAndCategory(t *testing.T) {
+	t.Parallel()
 	if n := mcp.ToolName("gh", "create.issue/v2"); n != "gh__create_issue_v2" {
 		t.Fatal(n)
 	}
@@ -166,6 +167,7 @@ func TestToolNameAndCategory(t *testing.T) {
 }
 
 func TestValidation(t *testing.T) {
+	t.Parallel()
 	bad := []mcp.Server{
 		{Name: "Bad Name", Transport: "stdio", Command: []string{"x"}},
 		{Name: "a", Transport: "stdio"},
@@ -192,6 +194,7 @@ func TestValidation(t *testing.T) {
 // ---------------------------------------------------------------- stdio
 
 func TestRegisterCallAndCategories(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	srv1 := stdioServer("t1", nil)
 	srv1.TrustAnnotations = true
@@ -249,6 +252,7 @@ func TestRegisterCallAndCategories(t *testing.T) {
 }
 
 func TestListChangedRefreshAndFailedRefreshKeepsTools(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	e.svc.Add(stdioServer("lc", nil))
 	st := e.waitState(t, "lc", mcp.StateReady)
@@ -269,6 +273,7 @@ func TestListChangedRefreshAndFailedRefreshKeepsTools(t *testing.T) {
 }
 
 func TestCrashReconnects(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	e.svc.Add(stdioServer("cr", nil))
 	st := e.waitState(t, "cr", mcp.StateReady)
@@ -283,6 +288,7 @@ func TestCrashReconnects(t *testing.T) {
 }
 
 func TestDisableRemovesToolsAndKillsTree(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	childFile := filepath.Join(t.TempDir(), "child.pid")
 	e.svc.Add(stdioServer("dk", map[string]string{"CREWBASE_MCP_TEST_CHILD": childFile}))
@@ -316,6 +322,7 @@ func TestDisableRemovesToolsAndKillsTree(t *testing.T) {
 }
 
 func TestRemoveAndConfigDeclared(t *testing.T) {
+	t.Parallel()
 	decl := stdioServer("decl", nil)
 	decl.Enabled = false
 	e := newEnv(t, map[string]any{"servers": []any{decl}})
@@ -340,6 +347,7 @@ func TestRemoveAndConfigDeclared(t *testing.T) {
 }
 
 func TestProbeRegistersNothing(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	list, err := e.svc.Probe(context.Background(), stdioServer("pr", nil))
 	if err != nil {
@@ -357,6 +365,7 @@ func TestProbeRegistersNothing(t *testing.T) {
 }
 
 func TestAgentScoped(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, map[string]any{}, load{session.Plugin, nil}, load{prompt.Plugin, nil}, load{agent.Plugin, map[string]any{"root": t.TempDir()}})
 	agents := kernel.Use[*agent.Registry](e.h.Root(), agent.ServiceKey)
 	ana, err := agents.Create(agent.Spec{Name: "Ana"})
@@ -399,6 +408,7 @@ func TestAgentScoped(t *testing.T) {
 }
 
 func TestCredentialRefsAndMasking(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	secret := "s3cret-token-value"
 	if err := e.creds.Set("mem:mcp-test", secret); err != nil {
@@ -440,8 +450,10 @@ func TestCredentialRefsAndMasking(t *testing.T) {
 }
 
 func TestSandboxedFailsClosed(t *testing.T) {
+	t.Parallel()
 	for name, extra := range map[string][]load{"no sandbox": nil, "sandbox-none": {{sandboxnone.Plugin, nil}}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			e := newEnv(t, nil, extra...)
 			marker := filepath.Join(t.TempDir(), "child.pid")
 			srv := stdioServer("sb", map[string]string{"CREWBASE_MCP_TEST_CHILD": marker})
@@ -454,7 +466,7 @@ func TestSandboxedFailsClosed(t *testing.T) {
 			if !strings.Contains(st.Error, sandbox.CodeUnavailable) || st.PID != 0 || st.Tools != 0 {
 				t.Fatalf("%+v", st)
 			}
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(60 * time.Millisecond)
 			if _, err := os.Stat(marker); err == nil {
 				t.Fatal("server process was started without a sandbox")
 			}
@@ -466,6 +478,7 @@ func TestSandboxedFailsClosed(t *testing.T) {
 }
 
 func TestSeatbeltSandboxedServer(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("seatbelt is macOS only")
 	}
@@ -496,6 +509,7 @@ func TestSeatbeltSandboxedServer(t *testing.T) {
 // ---------------------------------------------------------------- http
 
 func TestHTTPTransport(t *testing.T) {
+	t.Parallel()
 	srv := newTestServer(nil)
 	var mu sync.Mutex
 	var auth []string
@@ -510,7 +524,7 @@ func TestHTTPTransport(t *testing.T) {
 		}
 		handler.ServeHTTP(w, r)
 	}))
-	t.Cleanup(ts.Close)
+	t.Cleanup(func() { ts.CloseClientConnections(); ts.Close() })
 
 	e := newEnv(t, nil)
 	e.creds.Set("mem:http-tok", "http-tok-123")
@@ -542,6 +556,7 @@ func TestHTTPTransport(t *testing.T) {
 // ---------------------------------------------------------------- api
 
 func TestAPI(t *testing.T) {
+	t.Parallel()
 	addr := make(chan string, 1)
 	dir := t.TempDir() // first: removed after the host has stopped
 	h := kernel.NewHost(nil)
@@ -626,6 +641,7 @@ func TestAPI(t *testing.T) {
 }
 
 func TestUntrustedAnnotationsAndOverrides(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, nil)
 	srv := stdioServer("ua", nil)
 	if _, err := e.svc.Add(srv); err != nil {
@@ -666,6 +682,7 @@ func TestUntrustedAnnotationsAndOverrides(t *testing.T) {
 }
 
 func TestPathArgsFromSchema(t *testing.T) {
+	t.Parallel()
 	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 	schema := map[string]any{"type": "object", "properties": map[string]any{
 		"path":        str(""),
@@ -723,6 +740,7 @@ func (p *policySandbox) last() (sandbox.Policy, int) {
 }
 
 func TestReadOnlyAgentServerSandboxReadOnly(t *testing.T) {
+	t.Parallel()
 	sb := &policySandbox{}
 	sbSpec := kernel.Spec{Name: "policy-sandbox", Apply: func(c *kernel.Context) error {
 		return c.Provide(sandbox.ServiceKey, sandbox.Sandbox(sb))
@@ -766,6 +784,7 @@ func TestReadOnlyAgentServerSandboxReadOnly(t *testing.T) {
 // Resources and prompts become <server>__resources / <server>__prompt
 // (read category) when the server advertises them.
 func TestResourcesAndPrompts(t *testing.T) {
+	t.Parallel()
 	srv := sdk.NewServer(&sdk.Implementation{Name: "docs", Version: "1"}, nil)
 	srv.AddResource(&sdk.Resource{URI: "doc://handbook", Name: "handbook", Title: "员工手册", MIMEType: "text/markdown", Description: "the handbook"},
 		func(context.Context, *sdk.ReadResourceRequest) (*sdk.ReadResourceResult, error) {
