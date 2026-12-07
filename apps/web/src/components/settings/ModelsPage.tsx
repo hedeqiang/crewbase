@@ -125,6 +125,24 @@ export function Models() {
   const users = cur ? Object.values(agents).filter((a) => (a.models ?? []).some((r) => r.provider === cur.id)) : [];
   const curUser = cur ? userProv.find((u) => u.id === cur.id) : undefined;
 
+  if (adding || editing) {
+    return (
+      <AddProviderDialog
+        page
+        existing={providers.map((p) => p.id)}
+        edit={editing ?? undefined}
+        onClose={(savedId) => {
+          const prevEdit = editing?.id;
+          setAdding(false);
+          setEditing(null);
+          if (savedId) setSel(savedId);
+          else if (prevEdit) setSel(prevEdit);
+          void loadUser();
+        }}
+      />
+    );
+  }
+
   return (
     <>
       <Head
@@ -133,37 +151,25 @@ export function Models() {
         right={
           <>
             <div className="seg">
-              <button type="button" aria-pressed={tab === "providers" && !adding} onClick={() => (setAdding(false), setTab("providers"))}>
+              <button type="button" aria-pressed={tab === "providers"} onClick={() => setTab("providers")}>
                 {t("set.providers")}
               </button>
-              <button type="button" aria-pressed={tab === "routing" && !adding} onClick={() => (setAdding(false), setTab("routing"))}>
+              <button type="button" aria-pressed={tab === "routing"} onClick={() => setTab("routing")}>
                 {t("set.routing")}
               </button>
-              <button type="button" aria-pressed={tab === "catalog" && !adding} onClick={() => (setAdding(false), setTab("catalog"))}>
+              <button type="button" aria-pressed={tab === "catalog"} onClick={() => setTab("catalog")}>
                 {t("mcat.tab")}
               </button>
             </div>
-            <button className="btn" type="button" aria-pressed={adding} onClick={() => setAdding(true)}>
+            <button className="btn" type="button" onClick={() => setAdding(true)}>
               <Plus size={14} />
               {t("set.addProvider")}
             </button>
           </>
         }
       />
-      {editing && (
-        <AddProviderDialog
-          existing={providers.map((p) => p.id)}
-          edit={editing}
-          onClose={() => {
-            setEditing(null);
-            void loadUser();
-          }}
-        />
-      )}
       {choosingMagpie && <MagpieModelsDialog onClose={() => setChoosingMagpie(false)} />}
-      {adding ? (
-        <AddProviderDialog page existing={providers.map((p) => p.id)} onClose={() => setAdding(false)} />
-      ) : tab === "routing" ? (
+      {tab === "routing" ? (
         <Routing />
       ) : tab === "catalog" ? (
         <ModelCatalog />

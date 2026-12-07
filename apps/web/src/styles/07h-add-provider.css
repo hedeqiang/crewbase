@@ -15,7 +15,12 @@
 .ap-state { flex: none; display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-12); color: var(--ok-text); }
 .ap-new { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
 .ap-who { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: var(--r-12); background: var(--raised); }
-.ap-who .ap-ct > span { font-size: var(--fs-11); -webkit-line-clamp: 1; }
+.ap-who .ap-ct > span { font-size: var(--fs-12); -webkit-line-clamp: 1; }
+.ap-getkey { flex: none; }
+.ap-eye { flex: none; width: 24px; height: 24px; border-radius: var(--r-6); display: grid; place-items: center; color: var(--muted); }
+.ap-eye:hover { background: var(--hover); color: var(--text); }
+.ap-safe-inline { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.ap-safe-inline svg { flex: none; color: var(--ok-text); }
 .ap-adv { margin-top: 10px; }
 .ap-adv > summary { cursor: pointer; font-size: var(--fs-12); color: var(--muted); list-style: none; display: inline-flex; align-items: center; gap: 4px; }
 .ap-adv > summary::-webkit-details-marker { display: none; }
@@ -32,9 +37,10 @@
 .ap-mh { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-13); }
 .okt { color: var(--ok-text); display: inline-flex; align-items: center; gap: 4px; }
 .ap-ml { max-height: min(320px, 38vh); overflow: auto; margin: 8px 0 4px; display: flex; flex-direction: column; gap: 2px; }
-.ap-m { display: flex; align-items: center; gap: 8px; padding: 4px 2px; cursor: pointer; }
+.ap-m { display: flex; align-items: center; gap: 8px; padding: 6px 6px; cursor: pointer; border-radius: var(--r-6); transition: background var(--dur-hover), border-color var(--dur-hover); }
 .ap-m .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ap-m:hover { background: var(--hover); border-radius: var(--r-6); }
+.ap-m:hover { background: var(--hover); }
+.ap-m.on { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 .ap-mn { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; overflow: hidden; }
 .ap-mn b { font-weight: 500; font-size: var(--fs-13); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ap-mn > .mono:only-child { color: var(--text); }
@@ -42,6 +48,7 @@
 .ap-meta { flex: none; font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
 .ap-tag { flex: none; font-size: var(--fs-11); padding: 0 6px; line-height: 18px; border-radius: var(--r-4); background: var(--active); color: var(--text2); }
 .mcl-bar { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.mcl-pills { margin-top: 2px; }
 .mcl-q { height: 30px; }
 .mcl-q .ib.sm { width: 20px; height: 20px; display: grid; place-items: center; border-radius: var(--r-4); color: var(--muted); }
 .mcl-n { flex: none; color: var(--muted); }

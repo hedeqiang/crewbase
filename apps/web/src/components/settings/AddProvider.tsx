@@ -1,6 +1,6 @@
 import "../../styles/07h-add-provider.css";
 import "../../styles/24-add-provider-page.css";
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, KeyRound, Loader2, Plus, Search, ShieldCheck, Sparkles, X } from "lucide-react";
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Plus, RefreshCw, Search, ShieldCheck, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API, desktop, type ModelKind, type ProviderPreset, type ProviderTestResult, type UserProvider } from "../../api";
 import { classifyModelId, modelKind } from "../../format";
@@ -12,15 +12,24 @@ import { ModelChecklist } from "./ModelChecklist";
 
 type Step = "pick" | "key";
 
-/** Settings › 模型 › 添加提供方: pick a provider, paste the key, test,
- *  choose models, add. The key goes to the vault; the provider is
- *  live immediately, no restart.
- *
- *  With `edit`, the same dialog edits an added provider, opened at the
- *  models step: the listing is fetched again with the stored key, models
- *  can be ticked / unticked or typed by hand, and a blank key keeps the
- *  stored one. */
-export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: () => void; existing: string[]; edit?: UserProvider; page?: boolean }) {
+/** Settings › 模型 › 添加/编辑提供方:
+ *  - In `page` mode (Settings › Models): full-canvas adaptive workspace.
+ *    Step 1: full-width searchable preset gallery.
+ *    Step 2A (before test): centered focused credential card.
+ *    Step 2B (after test / editing): full-bleed split workspace (left sticky
+ *    connection pane + right full-height model directory).
+ *  - Without `page` (e.g. onboarding modal): compact modal flow. */
+export function AddProviderDialog({
+  onClose,
+  existing,
+  edit,
+  page,
+}: {
+  onClose: (savedId?: string) => void;
+  existing: string[];
+  edit?: UserProvider;
+  page?: boolean;
+}) {
   const [presets, setPresets] = useState<ProviderPreset[] | null>(null);
   const [loadErr, setLoadErr] = useState("");
   const [step, setStep] = useState<Step>(edit ? "key" : "pick");
@@ -34,6 +43,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
   /** which OpenAI API a custom provider's chat requests use (new ones: 自动) */
   const [resp, setResp] = useState(edit ? (edit.responses ?? "") : "auto");
   const [key, setKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
   /** "" = automatic (detected from the endpoint, name and models) */
   const [icon, setIcon] = useState(edit?.icon ?? "");
   const [iconOpen, setIconOpen] = useState(false);
@@ -54,10 +64,8 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
       })
       .catch((e: any) => {
         setPresets([]);
-        // an older daemon without the providers API answers 404
         setLoadErr(e?.status === 404 ? t("ap.oldDaemon") : t("ap.loadFailed", { error: e?.message ?? String(e) }));
       });
-    // editing: list the provider's models again with the stored key
     if (edit) void runTest();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -76,25 +84,25 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
       (p) => !ql || p.name.toLowerCase().includes(ql) || (p.nameEn || "").toLowerCase().includes(ql) || p.id.includes(ql),
     );
   }, [presets, q]);
-  // the four kinds of preset; on the page a row of chips picks one
   const [cat, setCat] = useState<"all" | Group>("all");
   const groups = (["local", "intl", "cn", "platform"] as Group[]).map((g) => ({ g, items: list.filter((p) => groupOf(p) === g) }));
   const locals = list.filter((p) => groupOf(p) === "local");
   const vendors = list.filter((p) => groupOf(p) === "intl" || groupOf(p) === "cn");
   const platforms = list.filter((p) => groupOf(p) === "platform");
   const showCustom = !q.trim() || t("ap.custom").toLowerCase().includes(q.trim().toLowerCase()) || !list.length;
+
   // Esc on the page: clear search first, then from the key step back to the list, then close
   useEffect(() => {
     if (!page) return;
-    const key = (e: KeyboardEvent) => {
+    const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || isComposing(e) || e.defaultPrevented) return;
       e.preventDefault();
       if (step === "pick" && q.trim()) setQ("");
       else if (step === "key" && !edit) setStep("pick");
       else onClose();
     };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, [page, step, edit, onClose, q]);
 
   const choose = (p: ProviderPreset | null) => {
@@ -105,8 +113,8 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
     setBaseURL(p?.baseURL ?? "");
     setApi(p?.api ?? "openai");
     setIcon(p?.icon ?? "");
-    // a key typed for another provider is not carried over to this one
     setKey("");
+    setShowKey(false);
     setTest(null);
     setExtra([]);
     setPicked(new Set());
@@ -116,8 +124,6 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
 
   const detected = useMemo(() => autoIcon(baseURL, name, test?.models?.map((m) => m.id) ?? []), [baseURL, name, test]);
   const effIcon = icon || detected;
-  // the listing is unavailable: models are typed by hand (editing: also
-  // when the re-fetch failed, so the stored list stays editable)
   const manualMode = !!test && !test.ok && (!!test.manualModels || !!edit);
   const listing = test?.ok ? test.models : [];
   const all = [...listing.map((m) => m.id), ...extra.filter((x) => !listing.some((m) => m.id === x))];
@@ -141,8 +147,6 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
       const r = await API.testProvider(input());
       r.models = r.models ?? [];
       setTest(r);
-      // start with two chat models; image / video models are opt-in
-      // (editing keeps what is enabled)
       if (r.ok && !edit) setPicked(new Set(r.models.filter((m) => modelKind(m) === "chat").slice(0, 2).map((m) => m.id)));
     } catch (e: any) {
       setTest({ ok: false, latencyMs: 0, models: [], error: e?.message ?? String(e) });
@@ -155,9 +159,9 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
     setBusy("add");
     try {
       const models = chosen;
-      // send only kinds the daemon would not derive from the id itself
       const marks: Record<string, ModelKind> = {};
       for (const m of models) if (kindOf(m) !== classifyModelId(m)) marks[m] = kindOf(m);
+      let savedId = edit?.id ?? id.trim();
       if (edit) {
         const inp = input();
         await API.updateProvider(edit.id, {
@@ -167,7 +171,6 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
           apiKey: key || undefined,
           models,
           kinds: marks,
-          // only when changed: an old provider without a choice keeps its fallback to Responses
           responses: custom && api === "openai" && resp !== (edit.responses ?? "") ? resp : undefined,
         });
         toast(t("ap.saved", { name: name || id }));
@@ -176,7 +179,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
         toast(t("ap.added", { name: name || id }));
       }
       await resync();
-      onClose();
+      onClose(savedId);
     } catch (e: any) {
       toast(t("ap.failed", { error: e?.message ?? String(e) }));
     } finally {
@@ -219,6 +222,18 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
   const idTaken = !edit && !!id && existing.includes(id) && !test?.ok;
   const showIdent = custom || !!edit;
   const keyOptional = !!pre?.optionalKey || isLocalURL(baseURL);
+  const hasModelsPane = !!edit || !!test?.ok || manualMode;
+  const protoLabel =
+    api === "anthropic"
+      ? "Anthropic"
+      : api === "gemini"
+        ? "Gemini"
+        : api === "ollama"
+          ? "Ollama"
+          : "OpenAI API";
+
+  const [fresh] = useState(() => unseenNew());
+  useEffect(() => markNewSeen(), []);
 
   const card = (p: ProviderPreset) => {
     const added = existing.includes(p.id);
@@ -244,296 +259,260 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
       </button>
     );
   };
-  // a provider just added to the list carries a dot until the dialog has
-  // shown it once
-  const [fresh] = useState(() => unseenNew());
-  useEffect(() => markNewSeen(), []);
 
   const title = edit ? t("ap.edit", { name: edit.name || edit.id }) : step === "pick" ? t("set.addProvider") : t("ap.connect", { name: name || t("ap.custom") });
+
+  const credentialsForm = (
+    <>
+      {!showIdent && pre && (
+        <div className="ap-who">
+          <IconMark icon={pre.icon || pre.id} id={pre.id} label={pName(pre)} size={38} />
+          <span className="ap-ct">
+            <b>{pName(pre)}</b>
+            <span>{pDesc(pre) || pre.baseURL}</span>
+          </span>
+          {pre.keyURL && (
+            <button type="button" className="btn sm ghost ap-getkey" onClick={() => open(pre.keyURL)}>
+              {t("ap.getKey")} <ExternalLink size={12} />
+            </button>
+          )}
+        </div>
+      )}
+      {showIdent && (
+        <div className="ap-ident">
+          <div className="ap-iconpick">
+            <button
+              type="button"
+              className={"ap-iconbtn" + (iconOpen ? " on" : "")}
+              aria-haspopup="listbox"
+              aria-expanded={iconOpen}
+              title={t("ap.icon")}
+              onClick={() => setIconOpen((v) => !v)}
+            >
+              <IconMark icon={effIcon} id={id || "custom"} label={name || id || "?"} size={28} />
+              <ChevronDown size={12} />
+            </button>
+            <span className="ap-iconhint">
+              {icon ? (
+                <button type="button" className="btn sm ghost" onClick={() => setIcon("")}>
+                  <Sparkles size={11} /> {t("ap.iconAutoBack")}
+                </button>
+              ) : (
+                <>
+                  <Sparkles size={11} /> {t("ap.iconAuto")}
+                </>
+              )}
+            </span>
+          </div>
+          <div className="ap-row2 grow">
+            <label className="fl">
+              <span>{t("ap.id")}</span>
+              <input className="fi sm" value={id} disabled={!!edit} placeholder="my-provider" onChange={(e) => setId(e.target.value.toLowerCase())} />
+            </label>
+            <label className="fl">
+              <span>{t("ap.name")}</span>
+              <input className="fi sm" value={name} placeholder={t("ap.namePh")} onChange={(e) => setName(e.target.value)} />
+            </label>
+          </div>
+        </div>
+      )}
+      {showIdent && iconOpen && (
+        <div className="ap-icons" role="listbox" aria-label={t("ap.icon")}>
+          <button
+            type="button"
+            role="option"
+            aria-selected={!icon}
+            className={"ap-ic auto" + (!icon ? " sel" : "")}
+            title={t("ap.iconAuto")}
+            onClick={() => {
+              setIcon("");
+              setIconOpen(false);
+            }}
+          >
+            <Sparkles size={16} />
+          </button>
+          <button
+            type="button"
+            role="option"
+            aria-selected={icon === "mono"}
+            className={"ap-ic" + (icon === "mono" ? " sel" : "")}
+            title={t("ap.iconMono")}
+            onClick={() => {
+              setIcon("mono");
+              setIconOpen(false);
+            }}
+          >
+            <IconMark icon="mono" id={id || "custom"} label={name || id || "?"} size={20} />
+          </button>
+          {PICKABLE.map((p) => {
+            const label = markName(p.key);
+            return (
+              <button
+                key={p.key}
+                type="button"
+                role="option"
+                aria-selected={icon === p.key}
+                className={"ap-ic" + (icon === p.key ? " sel" : "")}
+                title={label}
+                onClick={() => {
+                  setIcon(p.key);
+                  setIconOpen(false);
+                }}
+              >
+                <IconMark icon={p.key} id={p.key} label={label} size={20} />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <label className="fl">
+        <span className="flh">
+          {keyOptional ? t("ap.keyOptional") : t("ap.key")}
+          {showIdent && pre?.keyURL && (
+            <button type="button" className="linkbtn ap-keylink" onClick={() => open(pre.keyURL)}>
+              {t("ap.getKey")} <ExternalLink size={12} />
+            </button>
+          )}
+        </span>
+        <span className="iwrap fi sm">
+          <KeyRound size={14} />
+          <input
+            ref={keyRef}
+            type={showKey ? "text" : "password"}
+            autoComplete="off"
+            spellCheck={false}
+            value={key}
+            placeholder={edit ? t("ap.keyKeep", { masked: edit.masked || "••••" }) : keyOptional ? t("ap.keyOptionalPh") : "sk-…"}
+            onChange={(e) => {
+              setKey(e.target.value);
+              if (!edit) setTest(null);
+            }}
+            onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (key || edit || keyOptional) && void runTest()}
+          />
+          {key && (
+            <button
+              type="button"
+              className="ap-eye"
+              tabIndex={-1}
+              aria-label={showKey ? "Hide key" : "Show key"}
+              onClick={() => setShowKey((v) => !v)}
+            >
+              {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
+            </button>
+          )}
+        </span>
+        <span className="small ap-safe-inline">
+          <ShieldCheck size={12} />
+          <span>{edit ? t("ap.keyKeepNote") : keyOptional ? t("ap.keyOptionalNote") : t("ap.keyNote")}</span>
+        </span>
+      </label>
+
+      {showIdent || keyOptional ? (
+        <label className="fl">
+          <span>{t("ap.base")}</span>
+          <input
+            className="fi sm mono"
+            value={baseURL}
+            placeholder={keyOptional ? "http://127.0.0.1:8000/v1" : "https://…/v1"}
+            onChange={(e) => {
+              setBaseURL(e.target.value);
+              if (!edit) setTest(null);
+            }}
+            onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (key || edit || keyOptional) && baseURL && void runTest()}
+          />
+        </label>
+      ) : (
+        <details className="ap-adv">
+          <summary>{t("ap.advanced")}</summary>
+          <label className="fl">
+            <span>{t("ap.base")}</span>
+            <input className="fi sm mono" value={baseURL} placeholder="https://…/v1" onChange={(e) => setBaseURL(e.target.value)} />
+          </label>
+        </details>
+      )}
+
+      {custom && (!edit || api === "openai") && (
+        <label className="fl">
+          <span>{t("ap.api")}</span>
+          <select
+            className="fi sm"
+            value={api === "openai" ? `openai:${resp || "never"}` : api}
+            onChange={(e) => {
+              const [a, r] = e.target.value.split(":");
+              setApi(a);
+              if (r) setResp(r);
+            }}
+          >
+            <option value="openai:auto">{t("ap.proto.auto")}</option>
+            <option value="openai:never">OpenAI Chat Completions</option>
+            <option value="openai:always">OpenAI Responses</option>
+            {!edit && <option value="anthropic">Anthropic Messages</option>}
+            {!edit && <option value="gemini">Google Gemini</option>}
+            {!edit && <option value="ollama">Ollama Native API</option>}
+          </select>
+          {api === "openai" && <span className="small muted">{t(`ap.proto.${resp || "never"}Hint` as Key)}</span>}
+        </label>
+      )}
+
+      {test && !test.ok && !manualMode && <div className="confirmbar errbar">{test.error || t("ap.testFailed")}</div>}
+      {idTaken && <p className="small dngt">{t("ap.idTaken", { id })}</p>}
+    </>
+  );
+
   const pickBody = (
     <>
-              <label className="search ap-search">
-                <Search size={14} />
-                <input autoFocus value={q} placeholder={t("ap.search")} onChange={(e) => setQ(e.target.value)} />
-              </label>
-              {loadErr && (
-                <div className="ap-warn">
-                  <AlertTriangle size={15} />
-                  <span>{loadErr}</span>
-                </div>
-              )}
-              {presets === null && !loadErr && (
-                <div className="small ap-loading">
-                  <Loader2 size={14} className="spin" /> {t("common.loading")}
-                </div>
-              )}
-              {locals.length > 0 && (
-                <>
-                  <div className="ap-sec">{t("ap.g.local")}</div>
-                  <div className="ap-grid">{locals.map(card)}</div>
-                </>
-              )}
-              {vendors.length > 0 && (
-                <>
-                  <div className="ap-sec">{t("ap.vendors")}</div>
-                  <div className="ap-grid">{vendors.map(card)}</div>
-                </>
-              )}
-              {(platforms.length > 0 || showCustom) && <div className="ap-sec">{t("ap.platforms")}</div>}
-              <div className="ap-grid">
-                {platforms.map(card)}
-                {showCustom && (
-                  <button type="button" className="ap-card" disabled={!!loadErr} onClick={() => choose(null)}>
-                    <span className="ap-plus">
-                      <Plus size={14} />
-                    </span>
-                    <span className="ap-ct">
-                      <b>{t("ap.custom")}</b>
-                      <span>{t("ap.customDesc")}</span>
-                    </span>
-                    <ChevronRight size={15} className="ap-go" />
-                  </button>
-                )}
-              </div>
-              <p className="small ap-note">{t("ap.subNote")}</p>
-    </>
-  );
-  const keyBody = (
-    <>
-              {!showIdent && pre && (
-                <div className="ap-who">
-                  <IconMark icon={pre.icon || pre.id} id={pre.id} label={pName(pre)} size={36} />
-                  <span className="ap-ct">
-                    <b>{pName(pre)}</b>
-                    <span className="mono">{pre.baseURL}</span>
-                  </span>
-                </div>
-              )}
-              {showIdent && (
-                <div className="ap-ident">
-                  <div className="ap-iconpick">
-                    <button
-                      type="button"
-                      className={"ap-iconbtn" + (iconOpen ? " on" : "")}
-                      aria-haspopup="listbox"
-                      aria-expanded={iconOpen}
-                      title={t("ap.icon")}
-                      onClick={() => setIconOpen((v) => !v)}
-                    >
-                      <IconMark icon={effIcon} id={id || "custom"} label={name || id || "?"} size={28} />
-                      <ChevronDown size={12} />
-                    </button>
-                    <span className="ap-iconhint">
-                      {icon ? (
-                        <button type="button" className="btn sm ghost" onClick={() => setIcon("")}>
-                          <Sparkles size={11} /> {t("ap.iconAutoBack")}
-                        </button>
-                      ) : (
-                        <>
-                          <Sparkles size={11} /> {t("ap.iconAuto")}
-                        </>
-                      )}
-                    </span>
-                  </div>
-                  <div className="ap-row2 grow">
-                    <label className="fl">
-                      <span>{t("ap.id")}</span>
-                      <input className="fi sm" value={id} disabled={!!edit} placeholder="my-provider" onChange={(e) => setId(e.target.value.toLowerCase())} />
-                    </label>
-                    <label className="fl">
-                      <span>{t("ap.name")}</span>
-                      <input className="fi sm" value={name} placeholder={t("ap.namePh")} onChange={(e) => setName(e.target.value)} />
-                    </label>
-                  </div>
-                </div>
-              )}
-              {showIdent && iconOpen && (
-                <div className="ap-icons" role="listbox" aria-label={t("ap.icon")}>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={!icon}
-                    className={"ap-ic auto" + (!icon ? " sel" : "")}
-                    title={t("ap.iconAuto")}
-                    onClick={() => {
-                      setIcon("");
-                      setIconOpen(false);
-                    }}
-                  >
-                    <Sparkles size={16} />
-                  </button>
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={icon === "mono"}
-                    className={"ap-ic" + (icon === "mono" ? " sel" : "")}
-                    title={t("ap.iconMono")}
-                    onClick={() => {
-                      setIcon("mono");
-                      setIconOpen(false);
-                    }}
-                  >
-                    <IconMark icon="mono" id={id || "custom"} label={name || id || "?"} size={20} />
-                  </button>
-                  {PICKABLE.map((p) => {
-                    const label = markName(p.key);
-                    return (
-                      <button
-                        key={p.key}
-                        type="button"
-                        role="option"
-                        aria-selected={icon === p.key}
-                        className={"ap-ic" + (icon === p.key ? " sel" : "")}
-                        title={label}
-                        onClick={() => {
-                          setIcon(p.key);
-                          setIconOpen(false);
-                        }}
-                      >
-                        <IconMark icon={p.key} id={p.key} label={label} size={20} />
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              <label className="fl">
-                <span className="flh">
-                  {keyOptional ? t("ap.keyOptional") : t("ap.key")}
-                  {pre?.keyURL && (
-                    <button type="button" className="linkbtn ap-keylink" onClick={() => open(pre.keyURL)}>
-                      {t("ap.getKey")} <ExternalLink size={12} />
-                    </button>
-                  )}
-                </span>
-                <span className="iwrap fi sm">
-                  <KeyRound size={14} />
-                  <input
-                    ref={keyRef}
-                    type="password"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={key}
-                    placeholder={edit ? t("ap.keyKeep", { masked: edit.masked || "••••" }) : keyOptional ? t("ap.keyOptionalPh") : "sk-…"}
-                    onChange={(e) => {
-                      setKey(e.target.value);
-                      if (!edit) setTest(null);
-                    }}
-                    onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (key || edit || keyOptional) && void runTest()}
-                  />
-                </span>
-                <span className="small ap-keynote">{edit ? t("ap.keyKeepNote") : keyOptional ? t("ap.keyOptionalNote") : t("ap.keyNote")}</span>
-              </label>
-              {showIdent || keyOptional ? (
-                <label className="fl">
-                  <span>{t("ap.base")}</span>
-                  <input
-                    className="fi sm mono"
-                    value={baseURL}
-                    placeholder={keyOptional ? "http://127.0.0.1:8000/v1" : "https://…/v1"}
-                    onChange={(e) => {
-                      setBaseURL(e.target.value);
-                      if (!edit) setTest(null);
-                    }}
-                    onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (key || edit || keyOptional) && baseURL && void runTest()}
-                  />
-                </label>
-              ) : (
-                <details className="ap-adv">
-                  <summary>{t("ap.advanced")}</summary>
-                  <label className="fl">
-                    <span>{t("ap.base")}</span>
-                    <input className="fi sm mono" value={baseURL} placeholder="https://…/v1" onChange={(e) => setBaseURL(e.target.value)} />
-                  </label>
-                </details>
-              )}
-              {custom && (!edit || api === "openai") && (
-                <label className="fl">
-                  <span>{t("ap.api")}</span>
-                  <select
-                    className="fi sm"
-                    value={api === "openai" ? `openai:${resp || "never"}` : api}
-                    onChange={(e) => {
-                      const [a, r] = e.target.value.split(":");
-                      setApi(a);
-                      if (r) setResp(r);
-                    }}
-                  >
-                    <option value="openai:auto">{t("ap.proto.auto")}</option>
-                    <option value="openai:never">OpenAI Chat Completions</option>
-                    <option value="openai:always">OpenAI Responses</option>
-                    {!edit && <option value="anthropic">Anthropic Messages</option>}
-                    {!edit && <option value="gemini">Google Gemini</option>}
-                    {!edit && <option value="ollama">Ollama Native API</option>}
-                  </select>
-                  {api === "openai" && <span className="small muted">{t(`ap.proto.${resp || "never"}Hint` as Key)}</span>}
-                </label>
-              )}
-
-              {test && !test.ok && !manualMode && <div className="confirmbar errbar">{test.error || t("ap.testFailed")}</div>}
-              {(manualMode || test?.ok) && (
-                <div className="ap-models">
-                  <div className="ap-mh">
-                    {test?.ok ? (
-                      <span className="okt">
-                        <Check size={14} /> {t("ap.connected", { ms: test.latencyMs, n: test.models.length })}
-                      </span>
-                    ) : (
-                      <span className="amt">
-                        <AlertTriangle size={14} /> {test?.manualModels ? t("ap.noList") : t("ap.listFailed")}
-                      </span>
-                    )}
-                    {edit && (
-                      <button type="button" className="btn sm ghost" disabled={busy !== ""} onClick={() => void runTest()}>
-                        {t("ap.refetch")}
-                      </button>
-                    )}
-                  </div>
-                  <ModelChecklist
-                    models={listing}
-                    extra={extra}
-                    picked={picked}
-                    setPicked={setPicked}
-                    kindOf={kindOf}
-                    kindSelect={kindSelect}
-                    onAdd={addIds}
-                    addPlaceholder={pre ? pHint(pre) : undefined}
-                    autoFocus={!edit}
-                  />
-                  <p className="small">
-                    {manualMode ? t("ap.manualNote") : t("ap.modelsNote")}
-                    {manualMode && test?.error ? <span className="mono ap-err"> {test.error}</span> : null}
-                  </p>
-                </div>
-              )}
-              {edit && busy === "test" && (
-                <div className="small ap-loading">
-                  <Loader2 size={14} className="spin" /> {t("ap.refetching")}
-                </div>
-              )}
-              {idTaken && <p className="small dngt">{t("ap.idTaken", { id })}</p>}
-
-              <div className="mft">
-                <button className="btn" type="button" onClick={() => (edit ? onClose() : setStep("pick"))}>
-                  {edit ? t("common.cancel") : t("ap.back")}
-                </button>
-                {test?.ok || manualMode ? (
-                  <button className="btn pri" type="button" disabled={busy !== "" || chosen.length === 0} onClick={() => void add()}>
-                    {busy === "add" ? <Loader2 size={14} className="spin" /> : null}
-                    {edit ? t("ap.save", { n: chosen.length }) : t("ap.add", { n: chosen.length })}
-                  </button>
-                ) : (
-                  <button className="btn pri" type="button" disabled={busy !== "" || (!key && !edit && !keyOptional) || !id || !baseURL} onClick={() => void runTest()}>
-                    {busy === "test" ? <Loader2 size={14} className="spin" /> : null}
-                    {t("ap.test")}
-                  </button>
-                )}
-              </div>
+      <label className="search ap-search">
+        <Search size={14} />
+        <input autoFocus value={q} placeholder={t("ap.search")} onChange={(e) => setQ(e.target.value)} />
+      </label>
+      {loadErr && (
+        <div className="ap-warn">
+          <AlertTriangle size={15} />
+          <span>{loadErr}</span>
+        </div>
+      )}
+      {presets === null && !loadErr && (
+        <div className="small ap-loading">
+          <Loader2 size={14} className="spin" /> {t("common.loading")}
+        </div>
+      )}
+      {locals.length > 0 && (
+        <>
+          <div className="ap-sec">{t("ap.g.local")}</div>
+          <div className="ap-grid">{locals.map(card)}</div>
+        </>
+      )}
+      {vendors.length > 0 && (
+        <>
+          <div className="ap-sec">{t("ap.vendors")}</div>
+          <div className="ap-grid">{vendors.map(card)}</div>
+        </>
+      )}
+      {(platforms.length > 0 || showCustom) && <div className="ap-sec">{t("ap.platforms")}</div>}
+      <div className="ap-grid">
+        {platforms.map(card)}
+        {showCustom && (
+          <button type="button" className="ap-card" disabled={!!loadErr} onClick={() => choose(null)}>
+            <span className="ap-plus">
+              <Plus size={14} />
+            </span>
+            <span className="ap-ct">
+              <b>{t("ap.custom")}</b>
+              <span>{t("ap.customDesc")}</span>
+            </span>
+            <ChevronRight size={15} className="ap-go" />
+          </button>
+        )}
+      </div>
+      <p className="small ap-note">{t("ap.subNote")}</p>
     </>
   );
 
-  // 设置 › 模型 › 添加提供方 as a page of its own (many presets do not fit
-  // a dialog): a bar with 返回 and the search, chips for the kinds, a grid
-  if (page)
+  // Full-canvas page mode inside Settings › Models
+  if (page) {
+    const canTest = busy === "" && (!!key || !!edit || keyOptional) && !!id.trim() && !!baseURL.trim();
+    const canSave = busy === "" && chosen.length > 0 && (!!test?.ok || manualMode);
     return (
       <div className="apage" role="region" aria-label={title}>
         <div className="apage-bar">
@@ -541,14 +520,40 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
             <ChevronLeft size={14} />
             {step === "key" && !edit ? t("ap.allProviders") : t("set.models")}
           </button>
+          <span className="apage-sep" aria-hidden />
+          {step === "key" && (
+            <IconMark icon={custom || edit ? effIcon : (pre?.icon || pre?.id || "custom")} id={id || pre?.id || "custom"} label={name || id || "?"} size={20} />
+          )}
           <b className="apage-t">{title}</b>
-          {step === "pick" && (
+          {step === "key" && <span className="apage-badge">{keyOptional ? t("kind.local") : protoLabel}</span>}
+
+          {step === "pick" ? (
             <label className="search apage-q">
               <Search size={14} />
               <input autoFocus value={q} placeholder={t("ap.search")} aria-label={t("ap.search")} onChange={(e) => setQ(e.target.value)} />
             </label>
+          ) : (
+            <div className="apage-acts">
+              {test?.ok && (
+                <span className="apage-stat ok">
+                  <Check size={13} /> {t("ap.connected", { ms: test.latencyMs, n: test.models.length })}
+                </span>
+              )}
+              {manualMode && (
+                <span className="apage-stat warn">
+                  <AlertTriangle size={13} /> {test?.manualModels ? t("ap.noList") : t("ap.listFailed")}
+                </span>
+              )}
+              {hasModelsPane && (
+                <button className="btn sm pri" type="button" disabled={!canSave} onClick={() => void add()}>
+                  {busy === "add" ? <Loader2 size={13} className="spin" /> : null}
+                  {edit ? t("ap.save", { n: chosen.length }) : t("ap.add", { n: chosen.length })}
+                </button>
+              )}
+            </div>
           )}
         </div>
+
         {step === "pick" ? (
           <div className="apage-body">
             <div className="apage-cats" role="tablist" aria-label={t("ap.kinds")}>
@@ -588,7 +593,7 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
               <section className="apage-sec">
                 <div className="ap-sec">{t("ap.g.other")}</div>
                 <div className="ap-grid apage-grid">
-                  <button type="button" className="ap-card" disabled={!!loadErr} onClick={() => choose(null)}>
+                  <button type="button" className="ap-card ap-card-custom" disabled={!!loadErr} onClick={() => choose(null)}>
                     <span className="ap-plus">
                       <Plus size={14} />
                     </span>
@@ -604,130 +609,140 @@ export function AddProviderDialog({ onClose, existing, edit, page }: { onClose: 
             {q.trim() && list.length === 0 && <p className="small muted apage-none">{t("ap.noMatch", { q: q.trim() })}</p>}
             <p className="small ap-note">{t("ap.subNote")}</p>
           </div>
+        ) : !hasModelsPane ? (
+          /* Stage 2A: centered focused credential card before models are loaded */
+          <div className="apage-body apage-focus">
+            <div className="ap-focus-card">
+              {credentialsForm}
+              <div className="ap-focus-foot">
+                <button className="btn" type="button" onClick={() => setStep("pick")}>
+                  {t("ap.back")}
+                </button>
+                <button className="btn pri" type="button" disabled={!canTest} onClick={() => void runTest()}>
+                  {busy === "test" ? <Loader2 size={14} className="spin" /> : null}
+                  {t("ap.test")}
+                </button>
+              </div>
+            </div>
+          </div>
         ) : (
-          <div className="apage-body apage-key">
-            <div className="apk-main">{keyBody}</div>
-            <ProviderAside pre={pre} custom={custom} api={api} resp={resp} baseURL={baseURL} test={test} onOpen={open} />
+          /* Stage 2B: full-bleed split workspace (left config + right full-height model catalog) */
+          <div className="apage-split">
+            <div className="aps-left">
+              <div className="aps-form">
+                {credentialsForm}
+                <div className="aps-retest">
+                  <button className="btn sm" type="button" disabled={!canTest} onClick={() => void runTest()}>
+                    {busy === "test" ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />}
+                    {edit ? t("ap.refetch") : t("ap.test")}
+                  </button>
+                  {manualMode && test?.error && <span className="small mono ap-err">{test.error}</span>}
+                </div>
+              </div>
+            </div>
+
+            <div className="aps-right">
+              {edit && busy === "test" && !test ? (
+                <div className="aps-loading small muted">
+                  <Loader2 size={16} className="spin" /> {t("ap.refetching")}
+                </div>
+              ) : (
+                <ModelChecklist
+                  full
+                  models={listing}
+                  extra={extra}
+                  picked={picked}
+                  setPicked={setPicked}
+                  kindOf={kindOf}
+                  kindSelect={kindSelect}
+                  onAdd={addIds}
+                  addPlaceholder={pre ? pHint(pre) : undefined}
+                  autoFocus={!edit}
+                />
+              )}
+            </div>
           </div>
         )}
       </div>
     );
+  }
 
-  return (
+  // Modal fallback (e.g. onboarding connect dialog from App.tsx)
+  const modalKeyBody = (
     <>
-      <div className="ovscrim show" onMouseDown={onClose} />
-      <div className="modal addprov" role="dialog" aria-modal="true" aria-label={title}>
-        <div className="mhd">
-          <h3>{title}</h3>
-          <button className="ib" type="button" aria-label={t("common.close")} onClick={onClose}>
-            <X size={16} />
-          </button>
+      {credentialsForm}
+      {(manualMode || test?.ok) && (
+        <div className="ap-models">
+          <div className="ap-mh">
+            {test?.ok ? (
+              <span className="okt">
+                <Check size={14} /> {t("ap.connected", { ms: test.latencyMs, n: test.models.length })}
+              </span>
+            ) : (
+              <span className="amt">
+                <AlertTriangle size={14} /> {test?.manualModels ? t("ap.noList") : t("ap.listFailed")}
+              </span>
+            )}
+            {edit && (
+              <button type="button" className="btn sm ghost" disabled={busy !== ""} onClick={() => void runTest()}>
+                {t("ap.refetch")}
+              </button>
+            )}
+          </div>
+          <ModelChecklist
+            models={listing}
+            extra={extra}
+            picked={picked}
+            setPicked={setPicked}
+            kindOf={kindOf}
+            kindSelect={kindSelect}
+            onAdd={addIds}
+            addPlaceholder={pre ? pHint(pre) : undefined}
+            autoFocus={!edit}
+          />
+          <p className="small">
+            {manualMode ? t("ap.manualNote") : t("ap.modelsNote")}
+            {manualMode && test?.error ? <span className="mono ap-err"> {test.error}</span> : null}
+          </p>
         </div>
-        <div className="mbd">{step === "pick" ? pickBody : keyBody}</div>
+      )}
+      {edit && busy === "test" && (
+        <div className="small ap-loading">
+          <Loader2 size={14} className="spin" /> {t("ap.refetching")}
+        </div>
+      )}
+      <div className="mft">
+        <button className="btn" type="button" onClick={() => (edit ? onClose() : setStep("pick"))}>
+          {edit ? t("common.cancel") : t("ap.back")}
+        </button>
+        {test?.ok || manualMode ? (
+          <button className="btn pri" type="button" disabled={busy !== "" || chosen.length === 0} onClick={() => void add()}>
+            {busy === "add" ? <Loader2 size={14} className="spin" /> : null}
+            {edit ? t("ap.save", { n: chosen.length }) : t("ap.add", { n: chosen.length })}
+          </button>
+        ) : (
+          <button className="btn pri" type="button" disabled={busy !== "" || (!key && !edit && !keyOptional) || !id || !baseURL} onClick={() => void runTest()}>
+            {busy === "test" ? <Loader2 size={14} className="spin" /> : null}
+            {t("ap.test")}
+          </button>
+        )}
       </div>
     </>
   );
-}
 
-/** The key step's side panel (page mode): how to connect this provider,
- *  what it is, and where the key goes. Built from the preset itself. */
-function ProviderAside({
-  pre,
-  custom,
-  api,
-  resp,
-  baseURL,
-  test,
-  onOpen,
-}: {
-  pre: ProviderPreset | null;
-  custom: boolean;
-  api: string;
-  resp: string;
-  baseURL: string;
-  test: ProviderTestResult | null;
-  onOpen: (url?: string) => void;
-}) {
-  const en = getLang() === "en";
-  const preName = pre ? (en ? pre.nameEn || pre.name : pre.name) : "";
-  const preDesc = pre ? (en ? pre.descEn || pre.desc : pre.desc) : "";
-  const preHint = pre ? (en ? pre.modelHintEn || pre.modelHint : pre.modelHint) : "";
-  const done = { key: !!test?.ok || !!test?.manualModels, models: !!test?.ok };
-  const isLocal = !!pre?.optionalKey || isLocalURL(baseURL);
-  const steps = custom
-    ? [t("apx.c1"), t("apx.c2"), t("apx.c3")]
-    : isLocal
-      ? [t("apx.l1", { name: preName }), t("apx.l2"), t("apx.l3")]
-      : [pre?.keyURL ? t("apx.s1", { name: preName }) : t("apx.s1nolink"), t("apx.s2"), t("apx.s3")];
-  const proto =
-    api === "anthropic"
-      ? "Anthropic Messages"
-      : api === "gemini"
-        ? "Google Gemini"
-        : api === "ollama"
-          ? "Ollama Native API"
-          : !custom
-            ? pre?.id === "openai"
-              ? t("ap.proto.auto")
-              : "OpenAI Chat Completions"
-            : resp === "auto"
-              ? t("ap.proto.auto")
-              : resp === "always"
-                ? "OpenAI Responses"
-                : "OpenAI Chat Completions";
   return (
-    <aside className="apk-side" aria-label={t("apx.title")}>
-      <section className="apk-card">
-        <h4>{t("apx.title")}</h4>
-        <ol className="apk-steps">
-          {steps.map((x, i) => {
-            const on = i === 0 ? done.key : i === 1 ? done.key : done.models;
-            return (
-              <li key={i} className={on ? "done" : ""}>
-                <span className="apk-n" aria-hidden>
-                  {on ? <Check size={12} /> : i + 1}
-                </span>
-                <span>{x}</span>
-              </li>
-            );
-          })}
-        </ol>
-        {!custom && pre?.keyURL && (
-          <button type="button" className="btn sm apk-go" onClick={() => onOpen(pre.keyURL)}>
-            <KeyRound size={13} />
-            {t("apx.getKey", { name: preName })}
-            <ExternalLink size={12} />
+    <>
+      <div className="ovscrim show" onMouseDown={() => onClose()} />
+      <div className="modal addprov" role="dialog" aria-modal="true" aria-label={title}>
+        <div className="mhd">
+          <h3>{title}</h3>
+          <button className="ib" type="button" aria-label={t("common.close")} onClick={() => onClose()}>
+            <X size={16} />
           </button>
-        )}
-      </section>
-
-      <section className="apk-card">
-        <h4>{t("apx.about")}</h4>
-        <dl className="apk-facts">
-          {!custom && preDesc && (
-            <>
-              <dt>{t("apx.offers")}</dt>
-              <dd>{preDesc}</dd>
-            </>
-          )}
-          <dt>{t("apx.protocol")}</dt>
-          <dd>{proto}</dd>
-          <dt>{t("apx.endpoint")}</dt>
-          <dd className={"mono" + (baseURL ? "" : " apk-ph")}>{baseURL || "https://…/v1"}</dd>
-          {!custom && preHint && (
-            <>
-              <dt>{t("apx.models")}</dt>
-              <dd>{preHint}</dd>
-            </>
-          )}
-        </dl>
-      </section>
-
-      <p className="apk-safe">
-        <ShieldCheck size={14} />
-        <span>{t("apx.safe")}</span>
-      </p>
-    </aside>
+        </div>
+        <div className="mbd">{step === "pick" ? pickBody : modalKeyBody}</div>
+      </div>
+    </>
   );
 }
 
@@ -754,8 +769,6 @@ function isLocalURL(raw: string): boolean {
   }
 }
 
-/** Providers new in this version: a dot on their card until the add
- *  dialog has been opened once. */
 const NEW_PROVIDERS: string[] = [];
 const SEEN_KEY = "crewbase.newProvidersSeen";
 
@@ -773,6 +786,6 @@ function markNewSeen() {
     const seen: string[] = JSON.parse(localStorage.getItem(SEEN_KEY) || "[]");
     localStorage.setItem(SEEN_KEY, JSON.stringify([...new Set([...seen, ...NEW_PROVIDERS])]));
   } catch {
-    /* storage unavailable: the dot shows again next time */
+    /* storage unavailable */
   }
 }

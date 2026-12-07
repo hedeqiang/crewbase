@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  Bot,
   Brain,
   Check,
   CheckCircle2,
@@ -37,7 +38,6 @@ import { kfmt, modelKind, priceLong, priceShort, until } from "../../format";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { openSession, refreshModels, toast } from "../../store";
-import { Avatar } from "../Avatar";
 import { ProviderMark } from "../ProviderMark";
 import { QuotaAccounts } from "./QuotaAccounts";
 
@@ -227,17 +227,6 @@ export function ProviderDetail({
     [kindCounts],
   );
 
-  // Aggregated capabilities across all enabled models
-  const allCaps = useMemo(() => {
-    const set = new Set<string>();
-    for (const m of listed) {
-      if (m.enabled === false) continue;
-      for (const c of m.capabilities ?? []) set.add(c);
-    }
-    if (provider.supportsEmbed || kindCounts.embedding > 0) set.add("embedding");
-    return Array.from(set).slice(0, 5);
-  }, [listed, provider.supportsEmbed, kindCounts.embedding]);
-
   // Filtered models by search query + kind tab
   const filteredModels = useMemo(() => {
     const ql = modelQ.trim().toLowerCase();
@@ -365,6 +354,19 @@ export function ProviderDetail({
                 <span>{t("pvd.embedSupported")}</span>
               </span>
             )}
+            {agents.length > 0 && (
+              <button
+                type="button"
+                className="pvd-chip copyable"
+                title={agents.map((a) => a.name).join(" · ")}
+                onClick={() => openSession(agents[0].session)}
+              >
+                <Bot size={13} />
+                <span>
+                  {t("pvd.kpiAgents")} · {agents.length}
+                </span>
+              </button>
+            )}
           </div>
         </section>
 
@@ -415,84 +417,6 @@ export function ProviderDetail({
             {checkRes.error && <div className="pvd-diag-err">{checkRes.error}</div>}
           </section>
         )}
-
-        {/* ---- 4-Tile KPI Overview ---- */}
-        <section className="pvd-kpis">
-          <div className="pvd-kpi">
-            <span className="pvd-kpi-lbl">{t("pvd.kpiModels")}</span>
-            <div className="pvd-kpi-val">{listed.filter((m) => m.enabled !== false).length}</div>
-            <div className="pvd-kpi-sub">
-              {presentKinds.map((k) => (
-                <span key={k}>
-                  {t(`set.kind.${k}` as Key)} {kindCounts[k]}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          <div className="pvd-kpi">
-            <span className="pvd-kpi-lbl">{t("pvd.kpiLatency")}</span>
-            {checkRes ? (
-              <>
-                <div className={"pvd-kpi-val " + (checkRes.ok ? "ok" : "err")}>
-                  {checkRes.ok ? `${checkRes.ttftMs || checkRes.latencyMs} ms` : t("pvd.pingFail")}
-                </div>
-                <div className="pvd-kpi-sub">
-                  <span className="mono" title={checkRes.probeModel || undefined}>
-                    {checkRes.probeModel || (checkRes.listOk ? "GET /models" : "")}
-                  </span>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="pvd-kpi-val sm muted">{t("pvd.kpiLatencyNone")}</div>
-                <div className="pvd-kpi-sub">
-                  <button
-                    type="button"
-                    className="pvd-kpi-link"
-                    disabled={isChecking}
-                    onClick={() => void runProviderCheck()}
-                  >
-                    {t("pvd.kpiLatencyAction")} →
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="pvd-kpi">
-            <span className="pvd-kpi-lbl">{t("pvd.kpiAgents")}</span>
-            <div className="pvd-kpi-val">{agents.length}</div>
-            <div className="pvd-kpi-sub">
-              {agents.length ? (
-                agents.slice(0, 3).map((a) => (
-                  <button key={a.id} className="uchip" type="button" onClick={() => openSession(a.session)}>
-                    <Avatar agent={a} size={15} />
-                    {a.name}
-                  </button>
-                ))
-              ) : (
-                <span>{t("pvd.kpiAgentsNone")}</span>
-              )}
-            </div>
-          </div>
-
-          <div className="pvd-kpi">
-            <span className="pvd-kpi-lbl">{t("pvd.kpiCaps")}</span>
-            <div className="pvd-kpi-val">{allCaps.length || 1}</div>
-            <div className="pvd-kpi-sub">
-              {allCaps.length ? (
-                allCaps.map((c) => (
-                  <span key={c} className={"cap c-" + c.split("-")[0]}>
-                    {capName(c)}
-                  </span>
-                ))
-              ) : (
-                <span>{t("pvd.kpiCapsNone")}</span>
-              )}
-            </div>
-          </div>
-        </section>
 
         {/* ---- Error & Quota Bars ---- */}
         {provider.error && <div className="confirmbar errbar">{provider.error}</div>}

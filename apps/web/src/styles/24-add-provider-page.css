@@ -1,55 +1,73 @@
-/* 设置 › 模型 › 添加提供方, a page of its own (AddProvider page mode):
-   a bar with 返回, the title and the search; chips for the kinds of
-   provider; each kind a grid of cards. The key step is one column. */
-.apage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.apage-bar { display: flex; align-items: center; gap: 12px; padding: 12px 28px; border-bottom: 1px solid var(--border); flex: none; }
+/* 设置 › 模型 › 添加/编辑提供方 (AddProvider full-canvas adaptive workspace):
+   - Single sticky top bar with back, brand mark, status pill & primary CTA
+   - Step 1 (pick): full-width preset gallery
+   - Step 2A (before test): centered focused credential card
+   - Step 2B (models loaded / edit): full-bleed split workspace (356px left
+     connection pane + 1fr full-height model catalog) */
+.apage { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--page); }
+.apage-bar { display: flex; align-items: center; gap: 10px; padding: 12px 24px; border-bottom: 1px solid var(--border); background: var(--page); flex: none; min-height: 54px; }
+.apage-sep { width: 1px; height: 16px; background: var(--border2); flex: none; }
 .apage-t { font-size: var(--fs-14); font-weight: 600; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.apage-badge { font-size: var(--fs-11); font-weight: 500; color: var(--muted); background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 2px 8px; flex: none; }
 .apage-q { margin-left: auto; width: min(320px, 40%); flex: none; }
-.apage-body { flex: 1; min-height: 0; overflow: auto; padding: 18px 28px 40px; }
-.apage-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
-.apage-sec { margin-top: 14px; }
+.apage-acts { margin-left: auto; display: flex; align-items: center; gap: 10px; flex: none; }
+.apage-stat { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-12); font-weight: 500; padding: 3px 10px; border-radius: var(--r-pill); white-space: nowrap; }
+.apage-stat.ok { background: var(--ok-soft); color: var(--ok-text); }
+.apage-stat.warn { background: var(--amber-soft); color: var(--amber-text); }
+
+/* Step 1: full-width preset gallery */
+.apage-body { flex: 1; min-height: 0; overflow: auto; padding: 20px 28px 40px; }
+.apage-cats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.apage-sec { margin-top: 16px; }
 .apage-sec .ap-sec { display: flex; align-items: baseline; gap: 6px; font-weight: 600; color: var(--text2); }
 .apage-sec .ap-sec .muted { font-weight: 400; }
-.apage-grid { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.apage-grid { grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); gap: 10px; }
+.ap-card-custom { border-style: dashed; }
 .apage-none { margin: 18px 2px 0; }
 .apage .ap-note { margin-top: 22px; }
-/* the key step: the form in a readable column, a side panel beside it
-   (how to connect, what the provider is, where the key goes) that stays
-   in view while the form scrolls; under the form on narrow windows */
-.apage-key { display: grid; grid-template-columns: minmax(0, 640px) 300px; gap: 32px; align-items: start; justify-content: start; }
-.apk-main { min-width: 0; }
-.apk-main .mft { position: sticky; bottom: -40px; padding: 12px 0 14px; background: var(--page); border-top: 1px solid var(--border); margin-bottom: -14px; }
-.apk-side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.apk-card { border: 1px solid var(--border); border-radius: var(--r-12); background: var(--raised); padding: 14px 16px; }
-.apk-card h4 { margin: 0 0 10px; font-size: var(--fs-13); font-weight: 600; color: var(--text); }
-.apk-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; counter-reset: none; }
-.apk-steps li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; align-items: start; font-size: var(--fs-13); line-height: 1.5; color: var(--text2); }
-.apk-n { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: var(--fs-12); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text2); background: var(--surface); border: 1px solid var(--border2); }
-.apk-steps li.done { color: var(--text); }
-.apk-steps li.done .apk-n { background: var(--ok-soft); border-color: transparent; color: var(--ok-text); }
-.apk-go { margin-top: 14px; width: 100%; justify-content: center; }
-.apk-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; margin: 0; font-size: var(--fs-13); line-height: 1.5; }
-.apk-facts dt { color: var(--muted); white-space: nowrap; }
-.apk-facts dd { margin: 0; color: var(--text); min-width: 0; overflow-wrap: anywhere; }
-.apk-facts dd.mono { font-size: var(--fs-12); }
-.apk-safe { display: flex; gap: 8px; align-items: flex-start; margin: 0; padding: 0 4px; font-size: var(--fs-12); line-height: 1.55; color: var(--muted); }
-.apk-safe svg { flex: none; margin-top: 2px; color: var(--ok-text); }
-/* beside the panel, the form does not repeat what the panel says (the
-   key link and where the key is kept); narrow, the panel is below and
-   the form keeps both */
-.apage-key .ap-keylink, .apage-key .ap-keynote { display: none; }
-.apk-ph { color: var(--muted) !important; }
-.apk-main select.fi.sm, .addprov select.fi.sm { height: 36px; }
-@media (max-width: 1100px) {
-  .apage-key .ap-keylink { display: inline-flex; }
-  .apage-key .ap-keynote { display: block; }
-  .apage-key { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .apk-main { max-width: 640px; }
-  .apk-side { position: static; max-width: 640px; }
+
+/* Stage 2A: centered focused credential card */
+.apage-focus { display: flex; justify-content: center; align-items: flex-start; padding: 36px 24px 48px; }
+.ap-focus-card { width: 100%; max-width: 540px; border: 1px solid var(--border); border-radius: var(--r-16); background: var(--surface); padding: 24px 26px 22px; box-shadow: 0 1px 3px rgba(0, 0, 0, .03); }
+.ap-focus-card select.fi.sm { height: 36px; }
+.ap-focus-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); }
+
+/* Stage 2B: full-bleed split workspace */
+.apage-split { flex: 1; min-height: 0; display: grid; grid-template-columns: 356px minmax(0, 1fr); overflow: hidden; }
+.aps-left { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--raised); }
+.aps-form { flex: 1; min-height: 0; overflow: auto; padding: 20px 22px 24px; }
+.aps-form select.fi.sm { height: 36px; }
+.aps-form .ap-who { background: var(--surface); }
+.aps-retest { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+
+.aps-right { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--page); }
+.aps-loading { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; }
+
+/* Full-height ModelChecklist inside .aps-right */
+.mcl.full { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.mcl.full .mcl-top { flex: none; padding: 14px 24px 12px; border-bottom: 1px solid var(--border); background: var(--page); display: flex; flex-direction: column; gap: 10px; }
+.mcl.full .mcl-bar { margin-top: 0; }
+.mcl.full .mcl-q { flex: 1; max-width: 380px; height: 32px; }
+.mcl.full .ap-ml { flex: 1; min-height: 0; max-height: none; overflow: auto; margin: 0; padding: 10px 20px 18px; gap: 3px; }
+.mcl.full .mcl-gh { background: var(--page); padding: 10px 6px 5px; }
+.mcl.full .ap-m { padding: 8px 10px; border-radius: var(--r-8); border: 1px solid transparent; gap: 10px; }
+.mcl.full .ap-m:hover { background: var(--hover); }
+.mcl.full .ap-m.on { background: color-mix(in srgb, var(--accent) 6%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 22%, var(--border)); }
+.mcl.full .mcl-foot { flex: none; padding: 12px 24px; border-top: 1px solid var(--border); background: var(--surface); }
+.mcl.full .mcl-add { margin: 0; }
+
+@media (max-width: 960px) {
+  .apage-split { grid-template-columns: minmax(0, 1fr); overflow: auto; }
+  .aps-left { border-right: 0; border-bottom: 1px solid var(--border); }
+  .aps-form { overflow: visible; }
+  .mcl.full .ap-ml { max-height: 55vh; }
 }
 @media (max-width: 820px) {
   .apage-bar { padding: 10px 16px; flex-wrap: wrap; }
   .apage-q { width: 100%; order: 3; margin-left: 0; }
   .apage-body { padding: 14px 16px 32px; }
+  .apage-focus { padding: 16px; }
+  .ap-focus-card { padding: 18px 16px; }
   .apage-grid { grid-template-columns: 1fr; }
+  .apage-stat { display: none; }
 }
