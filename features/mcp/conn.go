@@ -510,7 +510,10 @@ func (p *session) close() {
 				}
 			}
 			killGroup(p.pid) // stragglers in the process group
-			<-p.exited
+			select {
+			case <-p.exited:
+			case <-time.After(2 * time.Second):
+			}
 		}
 		if p.kill != nil {
 			p.kill()

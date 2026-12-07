@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -145,5 +146,31 @@ func TestGatewayJSONGzipCompression(t *testing.T) {
 	rec = call("/api/tiny", "gzip")
 	if rec.Code != 200 || rec.Header().Get("Content-Encoding") != "" {
 		t.Fatalf("tiny response should not be compressed: %v", rec.Header())
+	}
+}
+
+func TestGatewayCloseEndsSSEImmediately(t *testing.T) {
+	h := kernel.NewHost(nil)
+	var addr string
+	gateway.Listening.Listen(h.Root(), func(a string) { addr = a })
+	if _, err := h.Load(gateway.Plugin, kernel.LoadOptions{Config: map[string]any{"addr": "127.0.0.1:0", "token": "test-token-012345678901234567890123"}}); err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequest("GET", "http://"+addr+"/api/events", nil)
+	req.Header.Set("Authorization", "Bearer test-token-012345678901234567890123")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("SSE status = %d", resp.StatusCode)
+	}
+	// Closing the host while an SSE stream is open must return well under
+	// the 2s http.Server.Shutdown timeout.
+	start := time.Now()
+	h.Close()
+	if took := time.Since(start); took > 800*time.Millisecond {
+		t.Fatalf("host.Close() with open SSE took %v (expected < 800ms)", took)
 	}
 }

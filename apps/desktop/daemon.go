@@ -40,7 +40,9 @@ type daemon struct {
 	token string // desktop token (${root}/token)
 
 	host      *kernel.Host // in-process mode only
+	closeFn   func()       // optional test hook overriding host.Close
 	closeOnce sync.Once
+	closeDone chan struct{}
 	closed    atomic.Bool
 	stopping  atomic.Bool // a quit is closing the host
 
@@ -183,19 +185,55 @@ func (d *daemon) startHost(addr string) error {
 	return nil
 }
 
-// closeHost stops the in-process host: plugins unload in reverse order,
-// subprocess trees (codex, claude, MCP servers) are killed and sessions
-// flushed. Safe to call more than once and in attach mode (no-op).
-func (d *daemon) closeHost() {
-	if d.host == nil {
-		return
+// closeHostAsync begins stopping the in-process host at most once (on a
+// background goroutine) and returns a channel closed when it finishes.
+// Unlike blocking inside sync.Once.Do, calling closeHostAsync or
+// closeHostWithin a second time after a timeout NEVER deadlocks waiting on
+// a stuck first close.
+func (d *daemon) closeHostAsync() <-chan struct{} {
+	if d.host == nil && d.closeFn == nil {
+		ch := make(chan struct{})
+		close(ch)
+		return ch
 	}
 	d.closeOnce.Do(func() {
-		start := time.Now()
-		d.host.Close()
-		d.closed.Store(true)
-		slog.Info("desktop: host closed", "took", time.Since(start).Round(time.Millisecond))
+		d.closeDone = make(chan struct{})
+		fn := d.closeFn
+		if fn == nil {
+			fn = d.host.Close
+		}
+		go func() {
+			defer close(d.closeDone)
+			start := time.Now()
+			fn()
+			d.closed.Store(true)
+			slog.Info("desktop: host closed", "took", time.Since(start).Round(time.Millisecond))
+		}()
 	})
+	return d.closeDone
+}
+
+// closeHostWithin stops the in-process host, giving up after timeout.
+// Reports true if the host finished closing before the deadline.
+func (d *daemon) closeHostWithin(timeout time.Duration) bool {
+	done := d.closeHostAsync()
+	if timeout <= 0 {
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		slog.Warn("desktop: host close timed out; quitting anyway", "timeout", timeout)
+		return false
+	}
 }
 
 // nativeChannel is the notify channel "desktop-native": it hands the

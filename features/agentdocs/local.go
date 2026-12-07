@@ -473,13 +473,13 @@ func (s *Service) stopLocal() {
 		// the run loop owns Wait; here: signal, then watch the pid until it is gone
 		pid := cmd.Process.Pid
 		_ = cmd.Process.Signal(syscall.SIGTERM)
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(1500 * time.Millisecond)
 		for alive(pid) && time.Now().Before(deadline) {
 			time.Sleep(50 * time.Millisecond)
 		}
 		if alive(pid) {
 			_ = cmd.Process.Kill() // it waits for open requests (long polls) otherwise
-			for i := 0; i < 40 && alive(pid); i++ {
+			for i := 0; i < 20 && alive(pid); i++ {
 				time.Sleep(50 * time.Millisecond)
 			}
 		}

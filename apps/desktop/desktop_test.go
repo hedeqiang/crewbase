@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
@@ -136,7 +137,29 @@ func TestQuitAfterUpdateIsNotDeferred(t *testing.T) {
 	if !s.d.closed.Load() {
 		t.Fatal("agents must be stopped before the quit goes on")
 	}
+}
 
+// Regression test for desktop update-restart freeze: when host.Close hangs
+// past the timeout in beforeQuit, a subsequent closeHostWithin (or OnQuit)
+// must NEVER deadlock waiting on sync.Once.Do.
+func TestCloseHostTimeoutDoesNotDeadlock(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	d := &daemon{
+		closeFn: func() { <-release },
+	}
+	if ok := d.closeHostWithin(30 * time.Millisecond); ok {
+		t.Fatal("expected first closeHostWithin to time out")
+	}
+	// Second call (e.g. from OnQuit) must also respect its timeout immediately
+	// instead of blocking forever on sync.Once.Do.
+	start := time.Now()
+	if ok := d.closeHostWithin(20 * time.Millisecond); ok {
+		t.Fatal("expected second closeHostWithin to time out")
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("second closeHostWithin blocked for %v", elapsed)
+	}
 }
 
 func TestComputerUILabels(t *testing.T) {

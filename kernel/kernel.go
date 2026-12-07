@@ -175,7 +175,11 @@ func (h *Host) Close() {
 	h.byID = map[string]*Plugin{}
 	h.mu.Unlock()
 	for i := len(ps) - 1; i >= 0; i-- {
+		start := time.Now()
 		ps[i].deactivate(StateDisposed)
+		if took := time.Since(start); took >= time.Second {
+			h.log.Warn("slow plugin shutdown", "plugin", ps[i].opts.ID, "took", took.Round(time.Millisecond))
+		}
 	}
 	h.root.Dispose()
 }

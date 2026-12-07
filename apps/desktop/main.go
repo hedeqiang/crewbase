@@ -60,9 +60,10 @@ type shell struct {
 
 	webBadge atomic.Int64 // window.crewbaseDesktop.setBadge
 	cu       *computerUI  // computer-use indicator, border and hotkey
-	// updateInstalled: an update is staged; quitting must not be deferred
-	// (see beforeQuit)
+	// updateInstalled: an update is staged; relaunching: RestartToUpdate
+	// is stopping the host off the main thread before calling App.Relaunch.
 	updateInstalled atomic.Bool
+	relaunching     atomic.Bool
 	quitting        atomic.Bool // a quit started (OnBeforeQuit)
 	hidden          bool        // opened at login: stay hidden until asked
 }
@@ -95,7 +96,7 @@ func main() {
 		// "检查更新…" becomes "重启以完成更新"
 		mygo.App.SetMenu(s.menuBar())
 		s.updateTray()
-	}), s.prefs)
+	}, s.relaunchForUpdate), s.prefs)
 	mygo.Bind(Desktop{s})
 	mygo.App.SetMenu(s.menuBar())
 	s.setDockMenu()
@@ -119,9 +120,11 @@ func main() {
 	mygo.App.OnBeforeQuit(s.beforeQuit)
 	mygo.App.OnQuit(func() {
 		s.upd.stop()
-		// Last resort (e.g. a second Ctrl+C): never leave agents running.
-		if d := s.daemon(); d != nil {
-			d.closeHost()
+		// Last resort (e.g. a second Ctrl+C that bypassed beforeQuit): never
+		// leave agents running, and never block OnQuit if beforeQuit or
+		// relaunchForUpdate already initiated shutdown (or timed out).
+		if d := s.daemon(); d != nil && !d.attached() && d.stopping.CompareAndSwap(false, true) {
+			d.closeHostWithin(3 * time.Second)
 		}
 	})
 	mygo.App.WhenReady(s.ready)
@@ -321,6 +324,27 @@ func (s *shell) openSession(id string) {
 
 func (s *shell) openSettings() { s.navigate("#/settings") }
 
+// relaunchForUpdate stops the in-process host OFF the AppKit main thread
+// before calling mygo.App.Relaunch(), so clicking "重启以完成更新" never
+// freezes the UI or deadlocks OnQuit even if a plugin takes several seconds
+// to tear down after long uptime.
+func (s *shell) relaunchForUpdate() {
+	if !s.relaunching.CompareAndSwap(false, true) {
+		return
+	}
+	s.quitting.Store(true)
+	if win := s.window(); win != nil {
+		win.Hide()
+	}
+	go func() {
+		s.upd.stop()
+		if d := s.daemon(); d != nil && !d.attached() && d.stopping.CompareAndSwap(false, true) {
+			d.closeHostWithin(5 * time.Second)
+		}
+		mygo.App.Relaunch()
+	}()
+}
+
 // beforeQuit stops the in-process host before the app exits. Close kills
 // the agents' subprocess trees, which may take a few seconds, so it runs
 // off the main thread: the quit is held, the window hidden, and the app
@@ -329,17 +353,17 @@ func (s *shell) beforeQuit(e *mygo.QuitEvent) {
 	s.quitting.Store(true)
 	d := s.daemon()
 	if d == nil || d.attached() || !d.stopping.CompareAndSwap(false, true) {
-		return // nothing to stop, or already stopping: let the quit go on
+		return // nothing to stop, or already stopping (e.g. relaunchForUpdate): let quit proceed
 	}
-	// logout/shutdown must finish synchronously. So must a quit after an
-	// update was installed: "重启以完成更新" (App.Relaunch) quits through
-	// here, and a quit that is prevented (to stop agents in the background)
-	// drops the relaunch, so the app quit and never came back.
+	// OS logout/shutdown — or a direct quit after an update is staged —
+	// must not defer the quit (preventing drops App.Relaunch), with a
+	// strict bound. Normal "重启以完成更新" clicks already stop the host
+	// off the main thread in relaunchForUpdate so stopping is already true.
 	if e.SessionEnding || s.updateInstalled.Load() {
 		if win := s.window(); win != nil {
 			win.Hide()
 		}
-		closeWithin(d, 15*time.Second)
+		d.closeHostWithin(5 * time.Second)
 		return
 	}
 	e.PreventDefault()
@@ -347,20 +371,9 @@ func (s *shell) beforeQuit(e *mygo.QuitEvent) {
 		win.Hide()
 	}
 	go func() {
-		closeWithin(d, 15*time.Second)
+		d.closeHostWithin(5 * time.Second)
 		mygo.App.Quit()
 	}()
-}
-
-// closeWithin stops the in-process host, giving up after d.
-func closeWithin(dm *daemon, d time.Duration) {
-	done := make(chan struct{})
-	go func() { dm.closeHost(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(d):
-		slog.Warn("desktop: host close timed out; quitting anyway")
-	}
 }
 
 func (s *shell) setDockMenu() {

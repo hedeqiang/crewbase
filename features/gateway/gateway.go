@@ -688,6 +688,17 @@ func (h *Hub) dropSub(ch chan Message) {
 	h.mu.Unlock()
 }
 
+// Close ends every open SSE stream so http.Server.Shutdown returns immediately.
+func (h *Hub) Close() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch, g := range h.gone {
+		close(g)
+		delete(h.gone, ch)
+		delete(h.subs, ch)
+	}
+}
+
 // Publish sends to every subscriber; slow subscribers whose buffer is full are
 // closed so EventSource reconnects and resyncs via the REST API.
 func (h *Hub) Publish(typ string, data any) {
@@ -857,9 +868,13 @@ var Plugin = kernel.Register(kernel.Spec{
 		c.Go(func(ctx context.Context) {
 			go func() {
 				<-ctx.Done()
+				// End open SSE streams immediately so Shutdown does not wait the full timeout.
+				g.hub.Close()
 				sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
-				_ = srv.Shutdown(sctx)
+				if err := srv.Shutdown(sctx); err != nil {
+					_ = srv.Close()
+				}
 			}()
 			if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				c.Log().Error("gateway serve", "err", err)

@@ -31,8 +31,11 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		s := &Service{c: c, dir: cfg.Dir, agents: kernel.Use[*agent.Registry](c, agent.ServiceKey), client: &http.Client{Timeout: 70 * time.Second}}
 		s.load()
-		c.Defer(s.stopListeners)
+		// Disposers run in LIFO order: register stopLocal first so
+		// stopListeners runs before it, closing long-poll HTTP requests
+		// immediately and letting open-agent-docs exit cleanly on SIGTERM.
 		c.Defer(s.stopLocal)
+		c.Defer(s.stopListeners)
 		// new agents get their identity; deleted ones lose it
 		resync := func() {
 			go func() {

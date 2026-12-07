@@ -1041,14 +1041,25 @@ func (s *Service) close() {
 	defer s.op.Unlock()
 	s.mu.Lock()
 	s.closed = true
-	es := make([]*entry, 0, len(s.entries))
+	conns := make([]*conn, 0, len(s.entries))
 	for _, e := range s.entries {
-		es = append(es, e)
+		if e.conn != nil {
+			conns = append(conns, e.conn)
+			e.conn = nil
+		}
 	}
 	s.mu.Unlock()
-	for _, e := range es {
-		s.stopLocked(e)
+	// Stop all MCP connections in parallel so shutdown time is bounded by the
+	// slowest server instead of the sum across every configured server.
+	var wg sync.WaitGroup
+	for _, c := range conns {
+		wg.Add(1)
+		go func(c *conn) {
+			defer wg.Done()
+			c.ctx.Dispose()
+		}(c)
 	}
+	wg.Wait()
 }
 
 // ---------------------------------------------------------------- plugin

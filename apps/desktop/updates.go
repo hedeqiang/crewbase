@@ -78,7 +78,10 @@ type updateDeps struct {
 	installed func()
 }
 
-func mygoUpdateDeps(installed func()) updateDeps {
+func mygoUpdateDeps(installed, relaunch func()) updateDeps {
+	if relaunch == nil {
+		relaunch = func() { mygo.App.Relaunch() }
+	}
 	return updateDeps{
 		current: mygo.App.Version(),
 		enabled: mygo.Updater.Enabled,
@@ -90,7 +93,7 @@ func mygoUpdateDeps(installed func()) updateDeps {
 			return &release{version: up.Version, notes: up.Notes, install: up.Install}, nil
 		},
 		emit:      func(st updateState) { _ = updateEvent.Broadcast(st) },
-		relaunch:  func() { mygo.App.Relaunch() },
+		relaunch:  relaunch,
 		now:       time.Now,
 		installed: installed,
 	}
