@@ -192,14 +192,19 @@ export interface ApprovalRequest {
   parent?: string;
 }
 
-/** What an MCP server asks for (features/mcp/elicit.go). */
+/** What an MCP server or built-in tool asks for (features/mcp/elicit.go, features/toolsbasic/secrets.go). */
 export interface Elicitation {
   server: string;
-  mode: "form" | "url";
+  mode: "form" | "url" | "secret";
   message: string;
   /** form: a flat JSON Schema (strings, numbers, booleans, enums) */
   schema?: ElicitSchema;
   url?: string;
+  /** secret: suggested vault secret name, optional env hint, and whether it already exists */
+  secretName?: string;
+  envHint?: string;
+  exists?: boolean;
+  masked?: string;
 }
 export interface ElicitSchema {
   type?: "object";

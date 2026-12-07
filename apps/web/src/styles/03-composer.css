@@ -3,6 +3,23 @@
 .confirmbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent); background: var(--danger-soft); border-radius: var(--r-12); padding: 9px 12px; font-size: var(--fs-13); margin-bottom: 8px; }
 .confirmbar p { margin: 0; flex: 1; min-width: 200px; }
 .confirmbar.errbar { margin: 12px 0 0; color: var(--danger-text); }
+/* Secret vault name input + composer plaintext secret guard banner */
+.elsec-namebox { display: flex; align-items: center; flex: 1; min-width: 0; border: 1px solid var(--border2); border-radius: var(--r-8); background: var(--surface); overflow: hidden; }
+.elsec-namebox:focus-within { border-color: var(--accent); }
+.elsec-pre { flex: none; padding: 0 2px 0 10px; font-family: var(--mono); font-size: var(--fs-12); color: var(--text2); user-select: none; }
+.elsec-namein { border: 0 !important; background: transparent !important; padding-left: 2px !important; box-shadow: none !important; min-width: 90px; }
+.secbar { display: flex; flex-direction: column; gap: 10px; border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border)); background: var(--surface); border-radius: var(--r-12); padding: 11px 13px; margin-bottom: 8px; box-shadow: 0 2px 10px rgba(20, 20, 20, .06); }
+.secbar-head { display: flex; align-items: flex-start; gap: 9px; }
+.secbar-head > svg { flex: none; margin-top: 2px; color: var(--accent-text); }
+.secbar-txt { flex: 1; min-width: 0; }
+.secbar-txt b { display: block; font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+.secbar-txt p { margin: 3px 0 0; font-size: var(--fs-12); line-height: 1.5; color: var(--text2); }
+.secbar-list { display: flex; flex-direction: column; gap: 6px; }
+.secbar-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.secbar-mask { flex: none; padding: 4px 8px; border-radius: var(--r-6); background: var(--sunken); border: 1px solid var(--border); font-family: var(--mono); font-size: var(--fs-12); color: var(--text); }
+.secbar-arrow { font-size: var(--fs-12); color: var(--text2); user-select: none; }
+.secbar-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.secbar-acts .btn svg { margin-right: 4px; }
 .composer { border: 1px solid var(--border2); border-radius: var(--r-16); background: var(--surface); padding: 12px 8px 8px 16px; box-shadow: 0 1px 2px rgba(20, 20, 20, .03), 0 4px 16px rgba(20, 20, 20, .04); transition: border-color var(--dur-hover), box-shadow var(--dur-hover); }
 .composer.goal-on { border-color: color-mix(in srgb, var(--accent) 42%, var(--border2)); }
 .composer:focus-within { border-color: color-mix(in srgb, var(--text) 20%, transparent); box-shadow: 0 1px 2px rgba(20, 20, 20, .04), 0 8px 24px rgba(20, 20, 20, .07); }

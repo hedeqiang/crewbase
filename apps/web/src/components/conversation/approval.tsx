@@ -122,6 +122,18 @@ function ElicitCard({ it, pending, req, name }: { it: Extract<FeedItem, { k: "ap
   if (it.decided) {
     const d = it.decided;
     const by = d.by && d.by !== "desktop" ? d.by + " " : t("common.you");
+    if (el.mode === "secret") {
+      const secName = el.secretName || "secret";
+      const ref = `vault:crewbase/${secName}`;
+      const key: Key =
+        d.outcome === "allowed-once" ? "el.secDoneSaved" : d.outcome === "rejected" ? "el.secDoneDeclined" : d.outcome === "cancelled" ? "el.secDoneDismissed" : "el.secDoneExpired";
+      return (
+        <div className={"sys" + (d.outcome === "allowed-once" ? "" : " muted")}>
+          {d.outcome === "allowed-once" ? <Check size={14} /> : <CircleX size={14} />}
+          <span>{t(key, { by, name: secName, ref })}</span>
+        </div>
+      );
+    }
     const key: Key =
       d.outcome === "allowed-once" ? (el.mode === "url" ? "el.doneOpened" : "el.doneAnswered") : d.outcome === "rejected" ? "el.doneDeclined" : d.outcome === "cancelled" ? "el.doneDismissed" : "el.doneExpired";
     return (
@@ -132,7 +144,7 @@ function ElicitCard({ it, pending, req, name }: { it: Extract<FeedItem, { k: "ap
     );
   }
   return (
-    <div className={"qcard elcard" + (pending ? " wait" : "")}>
+    <div className={"qcard elcard" + (el.mode === "secret" ? " elsec" : "") + (pending ? " wait" : "")}>
       <Suspense fallback={null}>
         <ElicitHead req={it.req} agentName={name} />
       </Suspense>

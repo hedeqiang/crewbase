@@ -388,6 +388,7 @@ function computerLabel(s: Step): string | null {
 const TOOL_LABELS: Record<string, Key> = {
   delegate: "tool.delegate",
   bash: "tool.bash",
+  request_secret: "tool.requestSecret",
   show_page: "tool.page",
   library_save: "tool.libSave",
   library_search: "tool.libSearch",

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/capabilities/fs"
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
 	"github.com/hedeqiang/crewbase/capabilities/shell"
@@ -41,6 +43,7 @@ type Config struct {
 }
 
 type basic struct {
+	c       *kernel.Context
 	sh      shell.Shell
 	fsys    fs.FS
 	hosts   []string
@@ -166,6 +169,11 @@ func (b *basic) bashTool() *tools.Tool {
 			"cwd":             tools.Prop("string", "Working directory (relative to the workspace). Default: the workspace."),
 			"timeout_seconds": tools.Prop("integer", "Timeout in seconds (default 120; background jobs 1800, at most 7200)."),
 			"background":      tools.Prop("boolean", "Run in the background and return at once (default false)."),
+			"secrets": map[string]any{
+				"type":                 "object",
+				"description":          "Optional map of environment variable name to user vault secret reference (e.g. {\"GITHUB_TOKEN\": \"vault:crewbase/github_token\"}). Resolved host-side into the command's environment so secret values never appear in the command text or model context.",
+				"additionalProperties": map[string]any{"type": "string"},
+			},
 		}, "command"),
 		Category: tools.CategoryExec,
 		PathArgs: []string{"cwd"},
@@ -190,10 +198,11 @@ func oneLine(s string, n int) string {
 
 func (b *basic) bash(ctx context.Context, call tools.Call) (tools.Result, error) {
 	var args struct {
-		Command    string  `json:"command"`
-		Cwd        string  `json:"cwd"`
-		Timeout    float64 `json:"timeout_seconds"`
-		Background bool    `json:"background"`
+		Command    string            `json:"command"`
+		Cwd        string            `json:"cwd"`
+		Timeout    float64           `json:"timeout_seconds"`
+		Background bool              `json:"background"`
+		Secrets    map[string]string `json:"secrets"`
 	}
 	if err := call.Decode(&args); err != nil {
 		return tools.Errorf("invalid arguments: %v", err), nil
@@ -216,13 +225,21 @@ func (b *basic) bash(ctx context.Context, call tools.Call) (tools.Result, error)
 	if mode != agent.ModeHost && call.Workspace == "" {
 		return tools.Errorf("no workspace is set for this agent; commands are not allowed in %s mode", mode), nil
 	}
+	env := cacheEnv(mode, call.Workspace)
+	if len(args.Secrets) > 0 {
+		secretEnv, err := b.resolveBashSecrets(ctx, args.Secrets)
+		if err != nil {
+			return tools.Errorf("%v", err), nil
+		}
+		env = append(env, secretEnv...)
+	}
 	if args.Background {
 		timeout := DefaultJobTimeout
 		if args.Timeout > 0 {
 			timeout = min(time.Duration(args.Timeout*float64(time.Second)), MaxJobTimeout)
 		}
 		return b.jobs.start(call, args.Command, shell.ExecRequest{
-			Command: args.Command, Cwd: cwd, Timeout: timeout, Policy: PolicyFor(call, b.hosts), Env: cacheEnv(mode, call.Workspace),
+			Command: args.Command, Cwd: cwd, Timeout: timeout, Policy: PolicyFor(call, b.hosts), Env: env,
 		})
 	}
 	timeout := b.timeout
@@ -234,7 +251,7 @@ func (b *basic) bash(ctx context.Context, call tools.Call) (tools.Result, error)
 	}
 	res, err := b.sh.Exec(ctx, shell.ExecRequest{
 		Command: args.Command, Cwd: cwd, Timeout: timeout,
-		Policy: PolicyFor(call, b.hosts), Env: cacheEnv(mode, call.Workspace),
+		Policy: PolicyFor(call, b.hosts), Env: env,
 	})
 	if err != nil {
 		if errors.Is(err, sandbox.ErrUnavailable) {
@@ -529,14 +546,16 @@ func (b *basic) deleteTool() *tools.Tool {
 // Plugin registers the basic tools on the `tools` registry.
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/tools-basic",
-	Description: "bash, read_file, write_file, edit_file, list_dir, delete_file (consumers of shell + fs).",
+	Description: "bash, read_file, write_file, edit_file, list_dir, delete_file, request_secret (consumers of shell + fs).",
 	Inject:      []string{tools.ServiceKey, shell.ServiceKey, fs.ServiceKey},
+	Optional:    []string{credentials.ServiceKey, approval.ServiceKey},
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
 			return err
 		}
 		b := &basic{
+			c:       c,
 			sh:      kernel.Use[shell.Shell](c, shell.ServiceKey),
 			fsys:    kernel.Use[fs.FS](c, fs.ServiceKey),
 			hosts:   cfg.AllowHosts,
@@ -561,7 +580,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		b.jobs = &jobs{b: b, c: c, all: map[string]*job{}}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
-		for _, t := range []*tools.Tool{b.bashTool(), b.readTool(), b.writeTool(), b.editTool(), b.listTool(), b.deleteTool()} {
+		for _, t := range []*tools.Tool{b.bashTool(), b.readTool(), b.writeTool(), b.editTool(), b.listTool(), b.deleteTool(), b.requestSecretTool()} {
 			reg.Register(c, t)
 		}
 		for _, t := range b.jobs.tools() {
@@ -572,6 +591,12 @@ var Plugin = kernel.Register(kernel.Spec{
 		if pa, ok := kernel.Lookup[*prompt.Assembler](c, prompt.ServiceKey); ok {
 			env := Environment(c)
 			pa.Register(c, &prompt.Fragment{Name: "environment", Order: 12, Render: func(string) string { return env }})
+			pa.Register(c, &prompt.Fragment{Name: "secrets", Order: 13, Render: func(string) string {
+				if b.creds() == nil {
+					return ""
+				}
+				return SecretGuidance
+			}})
 		}
 		return nil
 	},

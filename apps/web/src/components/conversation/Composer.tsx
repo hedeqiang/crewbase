@@ -3,8 +3,9 @@ import { runShortcut } from "../../actions";
 import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
 import { isComposing } from "../../ime";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, Folder, Mic, Minimize2, Monitor, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, Folder, KeyRound, Lock, Mic, Minimize2, Monitor, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
 import { API, ArenaAPI, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
+import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
 import { hasModels, setDraftState, setModelOverride, openConnect, setState, toast, useDraft, useStore, getState, setReply, newChat, openSettings } from "../../store";
@@ -99,6 +100,13 @@ export function Composer({
   const [arena, setArena] = useState<string[] | null>(null);
   // 长程目标模式: sending starts an autonomous multi-round goal directly
   const [goalMode, setGoalMode] = useState(false);
+  // Secret paste/send guard: pauses sending when plaintext API keys are detected
+  // so the user can encrypt them into the vault and send safe references instead.
+  const [secretGuard, setSecretGuard] = useState<{
+    steer: boolean;
+    items: (DetectedSecret & { name: string })[];
+    busy: boolean;
+  } | null>(null);
   const draft = useDraft(sessionId);
   const override = useStore((s) => s.overrides[agent.id] ?? null);
   const hostConfirm = useStore((s) => s.hostConfirm === agent.id);
@@ -134,9 +142,13 @@ export function Composer({
     setMention(null);
     setArena(null);
     setGoalMode(false);
+    setSecretGuard(null);
   }, [sessionId]);
 
-  const setDraft = (v: string) => setDraftState(sessionId, v);
+  const setDraft = (v: string) => {
+    setSecretGuard(null);
+    setDraftState(sessionId, v);
+  };
   const overrideRef = override && !channel ? parseRef(override) : null;
   // in a channel the button is about the agent the draft is for: the
   // first member it @mentions, else the owner (who gets unaddressed messages)
@@ -271,9 +283,9 @@ export function Composer({
 
   /** While the agent works a message waits for the turn to end (排队);
    *  steer: it joins the running turn at its next step instead (插话). */
-  const send = async (steer = false) => {
+  const send = async (steer = false, opts?: { overrideText?: string; bypassSecretCheck?: boolean }) => {
     const queue = !steer;
-    const text = draft.trim();
+    const text = (opts?.overrideText ?? draft).trim();
     const ready = pending.filter((f) => f.state === "ok" && f.att);
     if (arena) {
       // the same task to each picked model, side by side
@@ -302,6 +314,26 @@ export function Composer({
       return;
     }
     if ((!text && !ready.length && !picks.length) || sending || archived) return;
+    if (manage && !opts?.bypassSecretCheck && text) {
+      const detected = detectSecrets(text);
+      if (detected.length > 0) {
+        let existing = new Set<string>();
+        try {
+          const r = await API.vault();
+          existing = new Set((r.items ?? []).map((it) => it.id.replace(/^crewbase\//, "")));
+        } catch {
+          /* fall back to local uniqueness only */
+        }
+        const used = new Set(existing);
+        const items = detected.map((d) => {
+          const name = uniqueName(d.suggestedName, used);
+          used.add(name);
+          return { ...d, name };
+        });
+        setSecretGuard({ steer, items, busy: false });
+        return;
+      }
+    }
     for (const p of picks) {
       const need = p.kind === "prompt" ? (argDefs.current.get(p.name) ?? []).find((a) => a.required && !p.args?.[a.name]?.trim()) : undefined;
       if (need) {
@@ -399,6 +431,36 @@ export function Composer({
     }
   };
 
+  const storeSecretsAndSend = async () => {
+    if (!secretGuard || secretGuard.busy) return;
+    setSecretGuard((g) => (g ? { ...g, busy: true } : null));
+    try {
+      const entries: { value: string; name: string }[] = [];
+      for (const item of secretGuard.items) {
+        const cleanName = normalizeSecretName(item.name || item.suggestedName);
+        try {
+          await API.addSecret(cleanName, item.value);
+        } catch (e: any) {
+          // If the user explicitly typed an existing vault name, replace it cleanly.
+          if (String(e?.message ?? "").toLowerCase().includes("already exists")) {
+            await API.replaceSecret("crewbase/" + cleanName, item.value);
+          } else {
+            throw e;
+          }
+        }
+        entries.push({ value: item.value, name: cleanName });
+      }
+      const sanitized = replaceSecretsWithRefs(draft.trim(), entries);
+      const steer = secretGuard.steer;
+      setSecretGuard(null);
+      toast(t("sec.guardSavedToast", { n: entries.length }));
+      await send(steer, { overrideText: sanitized, bypassSecretCheck: true });
+    } catch (e: any) {
+      toast(t("sec.guardStoreFailed", { error: e?.message ?? String(e) }));
+      setSecretGuard((g) => (g ? { ...g, busy: false } : null));
+    }
+  };
+
   const confirmHost = async () => {
     if (hostBusy) return;
     setHostBusy(true);
@@ -486,6 +548,74 @@ export function Composer({
           <button className="btn dng" type="button" disabled={hostBusy} onClick={() => void confirmHost()}>
             {t("comp.hostOk")}
           </button>
+        </div>
+      )}
+      {secretGuard && (
+        <div className="secbar" role="region" aria-label={t("sec.guardTitle", { n: secretGuard.items.length })}>
+          <div className="secbar-head">
+            <KeyRound size={15} />
+            <div className="secbar-txt">
+              <b>{t("sec.guardTitle", { n: secretGuard.items.length })}</b>
+              <p>{t("sec.guardDesc")}</p>
+            </div>
+            <button
+              type="button"
+              className="ix"
+              aria-label={t("common.close")}
+              disabled={secretGuard.busy}
+              onClick={() => setSecretGuard(null)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div className="secbar-list">
+            {secretGuard.items.map((it, idx) => (
+              <div key={it.value} className="secbar-row">
+                <code className="secbar-mask">{it.masked}</code>
+                <span className="secbar-arrow">→</span>
+                <div className="elsec-namebox">
+                  <span className="elsec-pre">vault:crewbase/</span>
+                  <input
+                    className="fi mono elsec-namein"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={64}
+                    disabled={secretGuard.busy}
+                    value={it.name}
+                    onChange={(e) =>
+                      setSecretGuard((g) =>
+                        g
+                          ? {
+                              ...g,
+                              items: g.items.map((x, j) => (j === idx ? { ...x, name: e.target.value } : x)),
+                            }
+                          : null,
+                      )
+                    }
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="secbar-acts">
+            <button className="btn pri sm" type="button" disabled={secretGuard.busy} onClick={() => void storeSecretsAndSend()}>
+              <Lock size={13} />
+              {t("sec.guardStoreSend")}
+            </button>
+            <button
+              className="btn ghost sm"
+              type="button"
+              disabled={secretGuard.busy}
+              onClick={() => {
+                const steer = secretGuard.steer;
+                setSecretGuard(null);
+                void send(steer, { bypassSecretCheck: true });
+              }}
+            >
+              {t("sec.guardSendRaw")}
+            </button>
+          </div>
         </div>
       )}
       {noModels && !archived && (

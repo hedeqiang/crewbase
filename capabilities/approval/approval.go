@@ -61,15 +61,21 @@ type Request struct {
 	Parent string       `json:"parent,omitempty"`
 }
 
-// Elicitation is what an MCP server asks the person (MCP elicitation):
+// Elicitation is what an MCP server or built-in tool asks the person:
 // a form (Schema: a flat JSON Schema of strings, numbers, booleans and
-// enums) or a link to open (URL), with why it asks.
+// enums), a link to open (URL), or a secret to store in the vault (mode
+// "secret", whose submitted value is returned in-memory to the caller and
+// never written to session logs or emitted events).
 type Elicitation struct {
-	Server  string          `json:"server"` // the MCP server, as configured here
-	Mode    string          `json:"mode"`   // form | url
-	Message string          `json:"message"`
-	Schema  json.RawMessage `json:"schema,omitempty"`
-	URL     string          `json:"url,omitempty"`
+	Server     string          `json:"server"` // the MCP server, or "vault" for secret requests
+	Mode       string          `json:"mode"`   // form | url | secret
+	Message    string          `json:"message"`
+	Schema     json.RawMessage `json:"schema,omitempty"`
+	URL        string          `json:"url,omitempty"`
+	SecretName string          `json:"secretName,omitempty"` // suggested vault secret name (mode "secret")
+	EnvHint    string          `json:"envHint,omitempty"`    // optional env var hint (mode "secret")
+	Exists     bool            `json:"exists,omitempty"`     // true if vault already has this secret
+	Masked     string          `json:"masked,omitempty"`     // masked preview if Exists
 }
 
 // Decision is a responder's answer.
@@ -189,6 +195,10 @@ func (s *Service) Ask(ctx context.Context, ss *session.Session, req Request) Dec
 		d.Values = nil
 	}
 	dd := DecidedData{CallID: req.CallID, Decision: d}
+	if req.Elicit != nil && req.Elicit.Mode == "secret" {
+		// Never write submitted secret values into session logs or broadcast events.
+		dd.Values = nil
+	}
 	if _, err := ss.Append(session.TypeApprovalDecided, req.Agent, dd); err != nil {
 		return Decision{Outcome: OutcomeUnavailable, Message: errAudit.Error()}
 	}

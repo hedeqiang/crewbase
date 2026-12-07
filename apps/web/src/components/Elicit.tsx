@@ -11,9 +11,10 @@ import "../styles/19-elicit.css";
 // 拒绝 says no; 不回答 dismisses it. Neither shows what was entered.
 
 import { useMemo, useState } from "react";
-import { AlertTriangle, ExternalLink, Server } from "lucide-react";
+import { AlertTriangle, ExternalLink, Eye, EyeOff, KeyRound, Lock, Server, ShieldCheck } from "lucide-react";
 import { API, openExternal, type ApprovalRequest, type ElicitField, type ElicitSchema } from "../api";
 import { t } from "../i18n";
+import { normalizeSecretName } from "../secretDetect";
 import { canApprove, refreshApprovals, toast, useStore } from "../store";
 
 type Values = Record<string, unknown>;
@@ -95,9 +96,172 @@ function encode(schema: ElicitSchema | undefined, v: Values): Values {
   return out;
 }
 
-/** The answer to a server's question: its form or its link, and 拒绝 / 不回答. */
+/** Secure masked secret input card: stores directly into the encrypted vault,
+ *  never writing plaintext to chat history or model context. */
+function SecretAnswer({ req }: { req: ApprovalRequest }) {
+  const el = req.elicit!;
+  const me = useStore((s) => s.me);
+  const tier = useStore((s) => s.tier);
+  const may = canApprove(me, req.category);
+  const initialName = el.secretName || "secret";
+  const [name, setName] = useState(initialName);
+  const [value, setValue] = useState("");
+  const [showVal, setShowVal] = useState(false);
+  const [replacing, setReplacing] = useState(!el.exists);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (outcome: "allowed-once" | "rejected" | "cancelled", vals?: Values, reused = false) => {
+    setBusy(true);
+    try {
+      const cleanName = normalizeSecretName(name || initialName);
+      const ref = `vault:crewbase/${cleanName}`;
+      await API.decide(req.callId, { outcome, values: vals });
+      toast(
+        outcome === "allowed-once"
+          ? t(reused ? "el.secToastReused" : "el.secToastSaved", { ref })
+          : outcome === "rejected"
+            ? t("el.toastDeclined")
+            : t("el.toastDismissed"),
+      );
+      setValue("");
+    } catch (e: any) {
+      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+    } finally {
+      setBusy(false);
+      void refreshApprovals();
+    }
+  };
+
+  if (tier === "viewer") return <p className="small apprro">{t("team.viewerApproval")}</p>;
+
+  const no = (
+    <>
+      <button className="btn" type="button" disabled={busy} onClick={() => void submit("rejected")}>
+        {t("el.decline")}
+      </button>
+      <button className="btn ghost" type="button" disabled={busy} onClick={() => void submit("cancelled")}>
+        {t("el.dismiss")}
+      </button>
+    </>
+  );
+
+  if (el.exists && !replacing) {
+    const ref = `vault:crewbase/${initialName}`;
+    return (
+      <div className="elans">
+        <div className="elsec-exist">
+          <KeyRound size={14} />
+          <span className="elsec-exist-txt">{t("el.secExists", { ref, masked: el.masked || "••••" })}</span>
+          {el.envHint && <span className="elsec-env">${el.envHint}</span>}
+        </div>
+        <div className="acts">
+          {may ? (
+            <>
+              <button
+                className="btn pri"
+                type="button"
+                disabled={busy}
+                onClick={() => void submit("allowed-once", { name: initialName, reuse: true }, true)}
+              >
+                <ShieldCheck size={14} />
+                {t("el.secReuse")}
+              </button>
+              <button className="btn" type="button" disabled={busy} onClick={() => setReplacing(true)}>
+                {t("el.secReplaceToggle")}
+              </button>
+            </>
+          ) : (
+            <span className="small apprro">{t("team.cannotApprove", { category: req.category })}</span>
+          )}
+          {no}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <form
+      className="elans"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!value.trim() || busy || !may) return;
+        const cleanName = normalizeSecretName(name || initialName);
+        void submit("allowed-once", { name: cleanName, value: value.trim() });
+      }}
+    >
+      <div className="elfield">
+        <div className="elsec-lblrow">
+          <label htmlFor={`el-sec-name-${req.callId}`}>{t("el.secNameLabel")}</label>
+          {el.envHint && <span className="elsec-env" title={t("el.secEnvHint", { env: el.envHint })}>${el.envHint}</span>}
+        </div>
+        <div className="elsec-namebox">
+          <span className="elsec-pre">vault:crewbase/</span>
+          <input
+            id={`el-sec-name-${req.callId}`}
+            className="fi mono elsec-namein"
+            type="text"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={64}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            disabled={busy || !may}
+          />
+        </div>
+      </div>
+      <div className="elfield">
+        <label htmlFor={`el-sec-val-${req.callId}`}>
+          {t("el.secValueLabel")}
+          <span className="req">*</span>
+        </label>
+        <div className="elsec-valbox">
+          <input
+            id={`el-sec-val-${req.callId}`}
+            className="fi mono"
+            type={showVal ? "text" : "password"}
+            autoComplete="new-password"
+            spellCheck={false}
+            autoFocus
+            placeholder={t("el.secValuePh")}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            disabled={busy || !may}
+          />
+          <button
+            type="button"
+            className="elsec-eye"
+            aria-label={t(showVal ? "el.secHide" : "el.secShow")}
+            title={t(showVal ? "el.secHide" : "el.secShow")}
+            onClick={() => setShowVal((v) => !v)}
+          >
+            {showVal ? <EyeOff size={14} /> : <Eye size={14} />}
+          </button>
+        </div>
+      </div>
+      <div className="acts">
+        {may ? (
+          <button className="btn pri" type="submit" disabled={busy || !value.trim()}>
+            <Lock size={13} />
+            {t("el.secSave")}
+          </button>
+        ) : (
+          <span className="small apprro">{t("team.cannotApprove", { category: req.category })}</span>
+        )}
+        {el.exists && (
+          <button className="btn ghost" type="button" disabled={busy} onClick={() => setReplacing(false)}>
+            {t("el.secBackReuse")}
+          </button>
+        )}
+        {no}
+      </div>
+    </form>
+  );
+}
+
+/** The answer to a server's question: its form, link, or secret vault input, and 拒绝 / 不回答. */
 export function ElicitAnswer({ req }: { req: ApprovalRequest }) {
   const el = req.elicit!;
+  if (el.mode === "secret") return <SecretAnswer req={req} />;
   const me = useStore((s) => s.me);
   const tier = useStore((s) => s.tier);
   const may = canApprove(me, req.category);
@@ -297,9 +461,21 @@ export function ElicitAnswer({ req }: { req: ApprovalRequest }) {
   );
 }
 
-/** "repos 需要你填写" with the server's mark. */
+/** Header for an elicitation card (MCP form/link or vault secret request). */
 export function ElicitHead({ req, agentName }: { req: ApprovalRequest; agentName: string }) {
   const el = req.elicit!;
+  if (el.mode === "secret") {
+    return (
+      <>
+        <h4 className="elh">
+          <KeyRound size={15} />
+          {t("el.secTitle", { agent: agentName })}
+        </h4>
+        <div className="qs">{t("el.secSub")}</div>
+        {el.message && <p className="elmsg">{el.message}</p>}
+      </>
+    );
+  }
   return (
     <>
       <h4 className="elh">

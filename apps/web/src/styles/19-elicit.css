@@ -25,3 +25,15 @@
 .elurl b { font-weight: 700; color: var(--text); }
 .elwarn { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--amber-text); }
 .elwarn svg { flex: none; margin-top: 2px; }
+
+/* Secret vault input card (Elicit.tsx mode="secret") */
+.elsec-lblrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.elsec-lblrow > label { font-size: var(--fs-13); font-weight: 500; color: var(--text); }
+.elsec-env { font-family: var(--mono); font-size: var(--fs-11); padding: 1px 7px; border-radius: var(--r-pill); background: var(--sunken); border: 1px solid var(--border); color: var(--text2); }
+.elsec-valbox { position: relative; display: flex; align-items: center; }
+.elsec-valbox .fi { padding-right: 36px; }
+.elsec-eye { position: absolute; right: 6px; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-6); color: var(--text2); }
+.elsec-eye:hover { background: var(--hover); color: var(--text); }
+.elsec-exist { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 9px 11px; border-radius: var(--r-8); background: var(--sunken); border: 1px solid var(--border); font-size: var(--fs-13); color: var(--text); }
+.elsec-exist svg { flex: none; color: var(--accent-text); }
+.elsec-exist-txt { flex: 1; min-width: 140px; font-family: var(--mono); font-size: var(--fs-12); overflow-wrap: anywhere; }
