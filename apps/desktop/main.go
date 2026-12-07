@@ -261,7 +261,6 @@ func (s *shell) newWindow() {
 		TitleBarHeight:       titleBarHeight,
 		TrafficLightPosition: &mygo.Point{X: trafficLightX, Y: trafficLightY},
 		BackgroundColor:      "light-dark(#F5F5F6, #1A1A1A)",
-		Vibrancy:             mygo.VibrancySidebar,
 		Content: ui.View(func() {
 			appPane := func() {
 				ui.Dynamic(func() {
@@ -282,8 +281,7 @@ func (s *shell) newWindow() {
 		}),
 	})
 	av, err := win.NewWebView(mygo.WebViewOptions{
-		URL:         origin + "/?token=" + url.QueryEscape(d.token),
-		Transparent: true,
+		URL: origin + "/?token=" + url.QueryEscape(d.token),
 		Page: mygo.PageOptions{
 			// The page is served by the daemon over loopback http, not from
 			// mygo://: trust that origin so it may call the Desktop service.
