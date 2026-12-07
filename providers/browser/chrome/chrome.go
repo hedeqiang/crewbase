@@ -402,8 +402,8 @@ func (c *Chrome) launch(ctx context.Context, agentID string, headless bool) (*in
 		in.tabCancel = func() {}
 		return fail(fmt.Errorf("browser-chrome: %w", err))
 	}
-	in.tabCtx, in.tabCancel = chromedp.NewContext(in.browserCtx, chromedp.WithTargetID(id))
-	if err := initTab(ctx, in.tabCtx, c.start); err != nil {
+	in.tabCtx, in.tabCancel = chromedp.NewContext(in.browserCtx, chromedp.WithTargetID(id), chromedp.WithDetachOnCancel())
+	if err := initTab(ctx, in.tabCtx, c.start, headless); err != nil {
 		return fail(fmt.Errorf("browser-chrome: attach tab: %w", err))
 	}
 	in.page = &cdpPage{tab: in.tabCtx}
@@ -478,7 +478,7 @@ func (c *Chrome) connect(ctx context.Context, agentID string, s *slot) (*instanc
 		}
 	}
 	in.tabCtx, in.tabCancel = chromedp.NewContext(in.browserCtx, opts...)
-	if err := initTab(ctx, in.tabCtx, c.start); err != nil {
+	if err := initTab(ctx, in.tabCtx, c.start, false); err != nil {
 		return fail(fmt.Errorf("browser-chrome: attach tab: %w", err))
 	}
 	if t := chromedp.FromContext(in.tabCtx).Target; t != nil {
@@ -508,22 +508,42 @@ func bounded(ctx context.Context, timeout time.Duration, fn func() error) error 
 	}
 }
 
-func initTab(ctx, tab context.Context, timeout time.Duration) error {
+func initTab(ctx, tab context.Context, timeout time.Duration, headless bool) error {
+	// Never inject page scripts into real headed Chrome windows: Google/Apple/SSO
+	// OAuth popups, passkeys, and multi-tab user browsing must see 100% pure Chrome.
+	if !headless {
+		return bounded(ctx, timeout, func() error {
+			return chromedp.Do(tab, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+				return nil
+			}))
+		})
+	}
 	return bounded(ctx, timeout, func() error {
 		return chromedp.Do(tab, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 			run := true
-			_, err := cdp.Call(ctx, t, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: sameTabJS, RunImmediately: &run})
+			if _, err := cdp.Call(ctx, t, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: sameTabJS, RunImmediately: &run}); err != nil {
+				return err
+			}
+			_, err := cdp.Call(ctx, t, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: chromePreloadJS, RunImmediately: &run})
 			return err
 		}))
 	})
 }
 
-// sameTabJS keeps the agent in one tab: links with a target and
-// window.open load in the current tab, so the agent sees where it went
-// (new tabs would be invisible to it). Forms with a target likewise.
+// sameTabJS keeps headless agents in one tab for ordinary target="_blank"
+// links, while leaving OAuth / popup window.open() calls untouched.
 const sameTabJS = `(() => {
   if (window.top !== window || window.__crewSameTab) return;
   window.__crewSameTab = true;
+  const isAuthPopup = (u, features) => {
+    if (features && /(width|height|popup)/i.test(String(features))) return true;
+    try {
+      const p = new URL(u, location.href);
+      const h = p.hostname.toLowerCase();
+      if (h === "accounts.google.com" || h === "appleid.apple.com" || h === "login.microsoftonline.com" || h === "login.live.com") return true;
+      return /(\/oauth|\/authorize|\/gsi\/|\/sso\/|\/saml|\/oidc)/i.test(p.pathname);
+    } catch { return false; }
+  };
   const fix = (e) => {
     const el = e.target && e.target.closest && e.target.closest("a[target], area[target], form[target]");
     if (el && el.target && el.target !== "_self" && el.target !== "_top" && el.target !== "_parent") el.target = "_self";
@@ -531,9 +551,56 @@ const sameTabJS = `(() => {
   document.addEventListener("click", fix, true);
   document.addEventListener("submit", fix, true);
   const open = window.open;
-  window.open = function (url) {
-    if (url) { location.href = new URL(url, location.href).href; return window; }
+  window.open = function (url, name, features) {
+    if (url && !isAuthPopup(url, features)) { location.href = new URL(url, location.href).href; return window; }
     return open.apply(window, arguments);
+  };
+})();`
+
+// chromePreloadJS captures console/network errors and provides the subtle
+// virtual cursor overlay in headless Screencast mode, skipping sensitive auth
+// hosts completely.
+const chromePreloadJS = `(() => {
+  if (window.top !== window || window.__crewbaseChromePreload) return;
+  const h = (location.hostname || "").toLowerCase();
+  if (h === "accounts.google.com" || h === "appleid.apple.com" || h === "login.microsoftonline.com" || h === "login.live.com") return;
+  window.__crewbaseChromePreload = true;
+  const diag = { console: [], network: [] };
+  const push = (arr, v) => { arr.push(String(v).slice(0, 300)); if (arr.length > 30) arr.shift(); };
+  window.addEventListener("error", (e) => push(diag.console, "error: " + (e.message || "script error")));
+  window.addEventListener("unhandledrejection", (e) => push(diag.console, "rejection: " + (e.reason && e.reason.message ? e.reason.message : e.reason)));
+  const origErr = console.error;
+  console.error = function(...a) { try { push(diag.console, "console.error: " + a.map(String).join(" ")); } catch {} return origErr.apply(this, a); };
+  window.__crewbaseDrainDiag = () => { const out = { console: diag.console.slice(), network: diag.network.slice() }; diag.console.length = 0; diag.network.length = 0; return out; };
+  let pill = null, dot = null;
+  window.__crewbaseSetOverlay = (label, x, y, showCursor) => {
+    try {
+      if (!label && !showCursor) {
+        if (pill) pill.style.display = "none";
+        if (dot) dot.style.display = "none";
+        return;
+      }
+      if (!pill && document.documentElement) {
+        pill = document.createElement("div");
+        pill.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:2147483647;pointer-events:none;font:600 12px/1.3 -apple-system,BlinkMacSystemFont,sans-serif;color:#fff;background:rgba(17,24,39,0.82);backdrop-filter:blur(8px);padding:5px 10px;border-radius:999px;box-shadow:0 4px 12px rgba(0,0,0,.22);max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+        document.documentElement.appendChild(pill);
+      }
+      if (pill) {
+        pill.textContent = label || "";
+        pill.style.display = label ? "block" : "none";
+      }
+      if (showCursor && x >= 0 && y >= 0 && document.documentElement) {
+        if (!dot) {
+          dot = document.createElement("div");
+          dot.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:999px;background:rgba(37,99,235,0.28);border:2px solid #2563eb;transition:transform 120ms ease;";
+          document.documentElement.appendChild(dot);
+        }
+        dot.style.display = "block";
+        dot.style.transform = "translate(" + Math.round(x) + "px," + Math.round(y) + "px)";
+      } else if (dot) {
+        dot.style.display = "none";
+      }
+    } catch {}
   };
 })();`
 
@@ -721,7 +788,7 @@ func (c *Chrome) Handback(agentID string) error {
 
 // State implements browser.Browser.
 func (c *Chrome) State(agentID string) browser.State {
-	st := browser.State{Agent: agentID, Headless: c.headless, Attached: c.attach != "", View: "window"}
+	st := browser.State{Agent: agentID, Engine: "chrome", Headless: c.headless, Attached: c.attach != "", View: "window"}
 	st.TakenOverBy, st.Since = c.ctl.Holder(agentID)
 	c.mu.Lock()
 	s := c.slots[agentID]

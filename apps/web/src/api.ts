@@ -331,6 +331,8 @@ export const API = {
   handback: (id: string) => api<BrowserState>("POST", `/api/agents/${enc(id)}/browser/handback`),
   /** Move a takeover to a desktop window (open) or back to the in-app frame view. */
   browserWindow: (id: string, open: boolean) => api<BrowserState>("POST", `/api/agents/${enc(id)}/browser/window`, { open }),
+  /** Hand off an active Built-in Browser session/takeover to a real desktop Chrome window. */
+  browserHandoffChrome: (id: string, url?: string) => api<BrowserState>("POST", `/api/agents/${enc(id)}/browser/handoff-chrome`, { url: url ?? "" }),
   screenshot: (id: string) => api<Screenshot>("GET", `/api/agents/${enc(id)}/browser/screenshot`),
   /** One frame as a PNG (an object URL the caller revokes); falls back to JSON on older daemons. */
   screenshotFrame: async (id: string): Promise<{ src: string; width: number; height: number; url: string; revoke: boolean }> => {

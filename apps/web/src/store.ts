@@ -1527,7 +1527,18 @@ export function connectEvents() {
   on("agent.stream", (d: StreamChunk) => applyStream(d));
   on("approvals.changed", () => void refreshApprovals());
   on("channel.owner", (d: { channel: string }) => void refreshChannel(d.channel));
-  on("browser.state", (d: BrowserState) => setState((s) => ({ browser: { ...s.browser, [d.agent]: d } })));
+  on("browser.state", (d: BrowserState) =>
+    setState((s) => {
+      const prev = s.browser[d.agent];
+      const merged: BrowserState = {
+        ...d,
+        ...(prev?.chromeAvailable && d.chromeAvailable === undefined ? { chromeAvailable: prev.chromeAvailable } : {}),
+        ...(prev?.windowHere && d.windowHere === undefined ? { windowHere: prev.windowHere } : {}),
+        ...(prev?.mine && d.mine === undefined && d.takenOverBy && d.takenOverBy === prev.takenOverBy ? { mine: true } : {}),
+      };
+      return { browser: { ...s.browser, [d.agent]: merged } };
+    }),
+  );
   on("computer.state", (d: ComputerState) => setState({ computer: d }));
   on("mcp", () => setState((s) => ({ mcpTick: s.mcpTick + 1 })));
   on("addons.updates", (d: { count: number }) => setState({ addonUpdates: d.count ?? 0 }));

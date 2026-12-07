@@ -186,6 +186,15 @@ type Windower interface {
 	SetWindow(agentID, by string, open bool) error
 }
 
+// ChromeHandoffer is implemented by dual-engine desktop browsers that can
+// seamlessly transfer an active tab or takeover (e.g. Google/Apple OAuth
+// sign-in blocked in embedded WebViews) to a real desktop Chrome window
+// without interrupting an in-flight browser_request_takeover.
+type ChromeHandoffer interface {
+	ChromeAvailable() bool
+	HandoffToChrome(ctx context.Context, agentID, by, rawURL string) error
+}
+
 // Input is one human input during a takeover.
 type Input struct {
 	Type string  `json:"type"` // click | key | navigate | scroll

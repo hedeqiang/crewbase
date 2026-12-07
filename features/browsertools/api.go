@@ -111,13 +111,18 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				}
 				st := b.State(r.Params["id"])
 				_, win := b.(browser.Windower)
+				chromeAvail := false
+				if ch, ok := b.(browser.ChromeHandoffer); ok && ch.ChromeAvailable() {
+					chromeAvail = Local(r)
+				}
 				return struct {
 					browser.State
 					Mine bool `json:"mine"`
 					// WindowHere: this client can move the takeover to a window
 					// (it runs on the machine where the window would open).
-					WindowHere bool `json:"windowHere"`
-				}{st, st.TakenOverBy != "" && st.TakenOverBy == Caller(r), win && st.CanWindow && Local(r)}, nil
+					WindowHere      bool `json:"windowHere"`
+					ChromeAvailable bool `json:"chromeAvailable,omitempty"`
+				}{st, st.TakenOverBy != "" && st.TakenOverBy == Caller(r), win && st.CanWindow && Local(r), chromeAvail}, nil
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agents/{id}/browser/takeover",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
@@ -184,6 +189,36 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					return nil, apiErr(err)
 				}
 				return b.State(id), nil
+			}})
+		// Seamlessly hand off an active Built-in Browser session / waiting takeover
+		// to a real desktop Chrome window (for Google/Apple/SSO OAuth sign-in).
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agents/{id}/browser/handoff-chrome",
+			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+				id := r.Params["id"]
+				if _, err := agentFor(id); err != nil {
+					return nil, err
+				}
+				if !Local(r) {
+					return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: "Chrome handoff is only available on the local desktop computer"}
+				}
+				ch, ok := b.(browser.ChromeHandoffer)
+				if !ok || !ch.ChromeAvailable() {
+					return nil, gateway.Conflict("local Chrome/Chromium is not available")
+				}
+				var in struct {
+					URL string `json:"url"`
+				}
+				_ = r.Decode(&in)
+				if err := ch.HandoffToChrome(ctx, id, Caller(r), strings.TrimSpace(in.URL)); err != nil {
+					return nil, apiErr(err)
+				}
+				st := b.State(id)
+				return struct {
+					browser.State
+					Mine            bool `json:"mine"`
+					WindowHere      bool `json:"windowHere"`
+					ChromeAvailable bool `json:"chromeAvailable"`
+				}{st, st.TakenOverBy != "" && st.TakenOverBy == Caller(r), true, true}, nil
 			}})
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/browser/screenshot",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

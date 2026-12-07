@@ -286,4 +286,54 @@ func TestBuiltinBrowserOAuthPopupAndHumanControl(t *testing.T) {
 	if !sb.isHumanAllowed("nova") {
 		t.Fatal("expected active takeover to allow human OAuth/navigation")
 	}
+
+	if !isWebViewBlockedAuthURL("https://accounts.google.com/v3/signin/identifier") {
+		t.Fatal("expected accounts.google.com to be flagged as WebView-blocked OAuth")
+	}
+	if isWebViewBlockedAuthURL("https://x.com/i/flow/login") {
+		t.Fatal("did not expect x.com to be flagged as WebView-blocked OAuth")
+	}
+}
+
+func TestBuiltinBrowserChromeHandoffBannerAndButton(t *testing.T) {
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+
+	var tester *ui.Tester
+	sb.onUIFn = func(fn func()) {
+		fn()
+		if tester != nil {
+			tester.Frame()
+		}
+	}
+
+	gotCh := make(chan [2]string, 1)
+	sb.setChromeHandoff(true, func(agentID, rawURL string) error {
+		gotCh <- [2]string{agentID, rawURL}
+		return nil
+	})
+	sb.tabs = []*builtinTab{
+		{id: "tab-1", owner: "agent", agentID: "nova", url: "https://x.com/i/flow/login", title: "X Login"},
+	}
+	sb.active = "tab-1"
+	sb.stepLabels["nova"] = "waiting:请登录 X"
+	sb.syncUI()
+	sb.noteWebViewBlockedAuth("https://accounts.google.com/v3/signin")
+
+	tester = ui.NewTester(func() {
+		ui.Themed(ui.LightTheme()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			sb.sideBrowserView()
+		})
+	}, 560, 420)
+
+	if sb.oauthHint.Peek() == "" {
+		t.Fatal("expected oauthHint banner when accounts.google.com is detected and Chrome is available")
+	}
+	if err := tester.Click("用 Chrome 登录"); err != nil {
+		t.Fatalf("click 用 Chrome 登录: %v", err)
+	}
+	got := <-gotCh
+	if got[0] != "nova" || got[1] != "https://x.com/i/flow/login" {
+		t.Fatalf("handoffChrome got (%q, %q), want (nova, https://x.com/i/flow/login)", got[0], got[1])
+	}
 }

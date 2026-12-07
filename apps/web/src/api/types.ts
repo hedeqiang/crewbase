@@ -1086,6 +1086,8 @@ export interface BrowserState {
   canWindow?: boolean;
   /** …and this client runs where that window would open */
   windowHere?: boolean;
+  /** true when local Chrome is available for seamless OAuth handoff */
+  chromeAvailable?: boolean;
   /** Active browser engine ("builtin" | "chrome") */
   engine?: string;
   tabCount?: number;

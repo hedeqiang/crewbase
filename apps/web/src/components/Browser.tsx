@@ -14,7 +14,8 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
   const [other, setOther] = useState(false);
   // this client runs where a desktop window would open (local desktop only)
   const [here, setHere] = useState(false);
-  const [switching, setSwitching] = useState<"open" | "close" | null>(null);
+  const [chromeAvail, setChromeAvail] = useState(false);
+  const [switching, setSwitching] = useState<"open" | "close" | "chrome" | null>(null);
   const [showTimeline, setShowTimeline] = useState(false);
 
   useEffect(() => {
@@ -23,6 +24,7 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
       .then((b) => {
         if (!live) return;
         setHere(!!b.windowHere);
+        setChromeAvail(!!b.chromeAvailable);
         setState((s) => ({ browser: { ...s.browser, [agent.id]: b } }));
       })
       .catch(() => {});
@@ -39,13 +41,42 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
     setBusy(true);
     try {
       const b = await API.takeover(agent.id);
-      setState((s) => ({ browser: { ...s.browser, [agent.id]: b } }));
+      setState((s) => ({ browser: { ...s.browser, [agent.id]: { ...b, mine: true, windowHere: here || b.windowHere, chromeAvailable: chromeAvail || b.chromeAvailable } } }));
       setOther(false);
+      // On local desktop using Chrome engine in headless frame mode, open the
+      // real desktop Chrome window automatically in one click (native Google/OAuth support).
+      if ((here || b.windowHere) && b.canWindow && b.view === "frames" && !b.window) {
+        setSwitching("open");
+        try {
+          const wb = await API.browserWindow(agent.id, true);
+          setState((s) => ({ browser: { ...s.browser, [agent.id]: { ...wb, mine: true, windowHere: true, chromeAvailable: chromeAvail || wb.chromeAvailable } } }));
+        } catch {
+          // Gracefully keep FrameView if launching desktop window fails.
+        } finally {
+          setSwitching(null);
+        }
+      }
     } catch (e: any) {
       if (e instanceof ApiError && e.status === 403) setOther(true);
       toast(t("br.failed", { error: e?.message ?? String(e) }));
     } finally {
       setBusy(false);
+    }
+  };
+  const handoffChrome = async () => {
+    setBusy(true);
+    setSwitching("chrome");
+    try {
+      const b = await API.browserHandoffChrome(agent.id, st?.url);
+      setHere(true);
+      setChromeAvail(true);
+      setOther(false);
+      setState((s) => ({ browser: { ...s.browser, [agent.id]: { ...b, mine: true, windowHere: true, chromeAvailable: true } } }));
+    } catch (e: any) {
+      toast(t("brx.noWindow", { error: e?.message ?? String(e) }));
+    } finally {
+      setBusy(false);
+      setSwitching(null);
     }
   };
   // Frame view ⇄ real window: the same browser (profile, logins, tabs) is
@@ -90,7 +121,9 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
       {active ? (
         switching ? (
           <div className="screen brswitch">
-            <div className="screenph">{switching === "open" ? t("brx.opening") : t("brx.closing")}</div>
+            <div className="screenph">
+              {switching === "chrome" ? t("brx.handoffChromeOpening") : switching === "open" ? t("brx.opening") : t("brx.closing")}
+            </div>
           </div>
         ) : st?.window ? (
           <div className="brwin">
@@ -137,6 +170,12 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
                 </button>
               )
             )}
+            {(chromeAvail || st?.chromeAvailable) && st?.engine === "builtin" && (
+              <button className="btn ghost" type="button" disabled={busy} onClick={handoffChrome} title={t("brx.handoffChromeHint")}>
+                <AppWindow size={13} />
+                {t("brx.handoffChrome")}
+              </button>
+            )}
             <button className="btn pri" type="button" disabled={busy} onClick={handback}>
               <Undo2 size={13} />
               {t("br.handback")}
@@ -152,6 +191,12 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
               <Hand size={13} />
               {t("br.takeover")}
             </button>
+            {(chromeAvail || st?.chromeAvailable) && st?.engine === "builtin" && (
+              <button className="btn ghost" type="button" disabled={busy} onClick={handoffChrome} title={t("brx.handoffChromeHint")}>
+                <AppWindow size={13} />
+                {t("brx.handoffChrome")}
+              </button>
+            )}
             <button className="btn ghost" type="button" onClick={() => setShowTimeline((v) => !v)}>
               <Film size={13} />
               {t("br.timelineBtn")}

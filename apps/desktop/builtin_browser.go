@@ -219,19 +219,23 @@ type builtinBrowser struct {
 	bannerText *ui.Signal[string]
 	bannerMode *ui.Signal[string] // "" | "agent" | "waiting" | "takeover"
 	bannerAg   *ui.Signal[string]
+	oauthHint  *ui.Signal[string] // non-empty when a WebView-blocked OAuth flow (e.g. Google) is detected
 
-	mu           sync.Mutex
-	onUIFn       func(func()) // optional test hook overriding win.Update/RunOnMain
-	nextTabSeq   atomic.Uint64
-	tabs         []*builtinTab
-	active       string
-	lastURLTab   string
-	lastURLVal   string
-	agentTabs    map[string]string            // agentID → active tab ID
+	mu            sync.Mutex
+	onUIFn        func(func()) // optional test hook overriding win.Update/RunOnMain
+	hasChrome     bool
+	handoffChrome func(agentID, rawURL string) error
+	nextTabSeq    atomic.Uint64
+	tabs          []*builtinTab
+	active        string
+	lastURLTab    string
+	lastURLVal    string
+	agentTabs     map[string]string            // agentID → active tab ID
 	filters       map[string]func(string) bool // agentID → host allowlist
 	stepLabels    map[string]string            // agentID → latest step pill
 	sessions      map[string]*mygo.Session     // sessionName → persistent session
 	pendingPopups []*popupCtx                  // FIFO queue for App.OnWindowCreated popup wiring
+	popups        map[*mygo.Window]struct{}    // open popup windows for cleanup on Chrome handoff
 	offWinCreated func()
 }
 
@@ -273,10 +277,12 @@ func newBuiltinBrowser(s *shell, d kernel.Dispatcher, changed func(browser.State
 		bannerText: ui.NewSignal(""),
 		bannerMode: ui.NewSignal(""),
 		bannerAg:   ui.NewSignal(""),
+		oauthHint:  ui.NewSignal(""),
 		agentTabs:  map[string]string{},
 		filters:    map[string]func(string) bool{},
 		stepLabels: map[string]string{},
 		sessions:   map[string]*mygo.Session{},
+		popups:     map[*mygo.Window]struct{}{},
 	}
 	// MyGo clears WindowOptions.URL for window.open() child windows, leaving
 	// child.origin == "" — which causes untrusted pages without an explicit
@@ -291,6 +297,72 @@ func (b *builtinBrowser) closeListeners() {
 	if b.offWinCreated != nil {
 		b.offWinCreated()
 		b.offWinCreated = nil
+	}
+}
+
+func (b *builtinBrowser) setChromeHandoff(avail bool, fn func(agentID, rawURL string) error) {
+	b.mu.Lock()
+	b.hasChrome = avail
+	b.handoffChrome = fn
+	b.mu.Unlock()
+}
+
+func (b *builtinBrowser) chromeAvailable() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.hasChrome && b.handoffChrome != nil
+}
+
+func (b *builtinBrowser) clearOAuthHint() {
+	b.onUI(func() { b.oauthHint.Set("") })
+}
+
+func (b *builtinBrowser) noteWebViewBlockedAuth(rawURL string) {
+	if !isWebViewBlockedAuthURL(rawURL) || !b.chromeAvailable() {
+		return
+	}
+	b.onUI(func() {
+		b.oauthHint.Set("Google 禁止在嵌入式浏览器登录，点右侧一键切到真实 Chrome 完成认证")
+	})
+}
+
+func (b *builtinBrowser) closePopups() {
+	b.mu.Lock()
+	list := make([]*mygo.Window, 0, len(b.popups))
+	for w := range b.popups {
+		list = append(list, w)
+	}
+	b.popups = map[*mygo.Window]struct{}{}
+	b.mu.Unlock()
+	for _, w := range list {
+		w.Close()
+	}
+}
+
+func (b *builtinBrowser) triggerChromeHandoff() {
+	b.mu.Lock()
+	fn := b.handoffChrome
+	b.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	var ag, u string
+	if t := b.activeTab(); t != nil {
+		t.mu.Lock()
+		ag = t.agentID
+		u = t.url
+		t.mu.Unlock()
+		if t.wv != nil {
+			if cur := strings.TrimSpace(t.wv.Page().URL()); strings.HasPrefix(cur, "http://") || strings.HasPrefix(cur, "https://") {
+				u = cur
+			}
+		}
+	}
+	if ag == "" {
+		ag = b.bannerAg.Peek()
+	}
+	if err := fn(ag, u); err != nil {
+		slog.Warn("desktop builtin browser: handoff to chrome failed", "agent", ag, "url", u, "err", err)
 	}
 }
 
@@ -346,6 +418,7 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 
 	pg := wv.Page()
 	pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		b.noteWebViewBlockedAuth(e.URL)
 		u, err := url.Parse(e.URL)
 		if err != nil {
 			e.PreventDefault()
@@ -521,6 +594,7 @@ func (b *builtinBrowser) makeWindowOpenHandler(owner, agentID string, sess *mygo
 			if !req.UserInitiated && owner == "agent" && !b.isHumanAllowed(agentID) {
 				return nil
 			}
+			b.noteWebViewBlockedAuth(req.URL)
 			w := clampPopupDim(req.Width, 480, 960, 540)
 			h := clampPopupDim(req.Height, 540, 860, 680)
 			b.mu.Lock()
@@ -572,7 +646,16 @@ func (b *builtinBrowser) wirePopupWindow(popupWin *mygo.Window, pctx *popupCtx) 
 	if pg == nil {
 		return
 	}
+	b.mu.Lock()
+	b.popups[popupWin] = struct{}{}
+	b.mu.Unlock()
+	popupWin.OnClosed(func() {
+		b.mu.Lock()
+		delete(b.popups, popupWin)
+		b.mu.Unlock()
+	})
 	pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		b.noteWebViewBlockedAuth(e.URL)
 		u, err := url.Parse(e.URL)
 		if err != nil {
 			e.PreventDefault()
@@ -682,6 +765,18 @@ func isAuthPopupURL(raw string) bool {
 		return strings.Contains(p, "/login") || strings.Contains(p, "/signin")
 	}
 	return false
+}
+
+// isWebViewBlockedAuthURL reports whether raw targets an OAuth identity
+// provider (such as Google Accounts) that enforces RFC 8252 and refuses
+// sign-in inside embedded WKWebViews.
+func isWebViewBlockedAuthURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "accounts.google.com" || host == "accounts.youtube.com"
 }
 
 func (b *builtinBrowser) onUI(fn func()) {
@@ -1455,6 +1550,68 @@ func (b *builtinBrowser) sideBrowserView() {
 			})
 		})
 
+		// 2.5 OAuth WebView-block notice banner (shown automatically when Google
+		// Sign-In is detected in WKWebView and Chrome is installed on this Mac/PC).
+		ui.Dynamic(func() {
+			hint := b.oauthHint.Get()
+			if hint == "" || !b.chromeAvailable() {
+				return
+			}
+			ui.Row().Style(
+				style.Width(style.Fill),
+				style.Height(36),
+				style.Padding(0, 10),
+				style.Gap(8),
+				style.Align(style.Center),
+				style.Background(cbAmberBg),
+				style.BorderWidth(0, 0, 1, 0),
+				style.BorderColor(cbAmberBorder),
+			).Children(func() {
+				ui.Box().Style(
+					style.Width(7),
+					style.Height(7),
+					style.Radius(4),
+					style.NoShrink(true),
+					style.Background(cbAmber),
+				)
+				ui.Text(hint).Style(
+					style.Grow(1),
+					style.MinWidth(0),
+					style.FontSize(12),
+					style.FontWeight(style.Medium),
+					style.TextColor(cbAmberText),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				)
+				ui.ButtonBase().
+					Label("用 Chrome 登录").
+					Tooltip("一键切换到真实 Chrome 窗口继续登录，完成后自动交还给 Agent").
+					Style(
+						style.Height(24),
+						style.Padding(0, 10),
+						style.Gap(4),
+						style.Radius(6),
+						style.NoShrink(true),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.Background(cbAccent),
+						style.TextColor(style.Hex("#FFFFFF")),
+						style.Cursor(style.CursorPointer),
+						style.Hover(style.Background(cbAccentHover)),
+					).
+					OnClick(func() {
+						go b.triggerChromeHandoff()
+					}).
+					Children(func() {
+						ui.Icon(icoExternal).Style(style.Width(12), style.Height(12))
+						ui.Text("用 Chrome 登录").Style(style.FontSize(11.5), style.FontWeight(style.Medium), style.SingleLine(true))
+					})
+				ghostIconButton(icoClose, 12, "关闭提示", func() {
+					b.oauthHint.Set("")
+				})
+			})
+		})
+
 		// 3. Active Native 60fps WebView
 		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.Background(cbSurface)).Children(func() {
 			ui.Dynamic(func() {
@@ -1533,6 +1690,33 @@ func (b *builtinBrowser) sideBrowserView() {
 				)
 				switch mode {
 				case "waiting":
+					if b.chromeAvailable() {
+						ui.ButtonBase().
+							Label("用 Chrome 登录").
+							Tooltip("切换到真实 Chrome 窗口继续（完整支持 Google / 第三方 OAuth 登录）").
+							Style(
+								style.Height(26),
+								style.Padding(0, 9),
+								style.Gap(4),
+								style.Radius(7),
+								style.NoShrink(true),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.Background(cbSurface),
+								style.TextColor(cbText),
+								style.BorderWidth(1),
+								style.BorderColor(cbBorder),
+								style.Cursor(style.CursorPointer),
+								style.Hover(style.Background(cbHover)),
+							).
+							OnClick(func() {
+								go b.triggerChromeHandoff()
+							}).
+							Children(func() {
+								ui.Icon(icoExternal).Style(style.Width(12), style.Height(12))
+								ui.Text("Chrome 登录").Style(style.FontSize(11.5), style.FontWeight(style.Medium), style.SingleLine(true))
+							})
+					}
 					ui.ButtonBase().
 						Label("接管浏览器").
 						Style(
@@ -1558,6 +1742,33 @@ func (b *builtinBrowser) sideBrowserView() {
 							ui.Text("接管浏览器").Style(style.FontSize(12), style.FontWeight(style.Medium), style.SingleLine(true))
 						})
 				case "takeover":
+					if b.chromeAvailable() {
+						ui.ButtonBase().
+							Label("用 Chrome 登录").
+							Tooltip("切换到真实 Chrome 窗口继续（完整支持 Google / 第三方 OAuth 登录）").
+							Style(
+								style.Height(26),
+								style.Padding(0, 9),
+								style.Gap(4),
+								style.Radius(7),
+								style.NoShrink(true),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.Background(cbSurface),
+								style.TextColor(cbText),
+								style.BorderWidth(1),
+								style.BorderColor(cbBorder),
+								style.Cursor(style.CursorPointer),
+								style.Hover(style.Background(cbHover)),
+							).
+							OnClick(func() {
+								go b.triggerChromeHandoff()
+							}).
+							Children(func() {
+								ui.Icon(icoExternal).Style(style.Width(12), style.Height(12))
+								ui.Text("Chrome 登录").Style(style.FontSize(11.5), style.FontWeight(style.Medium), style.SingleLine(true))
+							})
+					}
 					ui.ButtonBase().
 						Label("还给 Agent").
 						Style(
