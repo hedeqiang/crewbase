@@ -92,17 +92,17 @@
 .profname-btn svg { color: var(--muted); opacity: 0; transition: opacity var(--dur-hover); }
 .profname-btn:hover svg, .profname-btn:focus-visible svg { opacity: 1; }
 .profname { width: 200px; height: 30px; }
-.hmain { display: flex; gap: 24px; align-items: flex-start; }
+.hmain { display: flex; gap: 18px; align-items: flex-start; }
 .hmain .hmscroll { flex: 0 1 auto; min-width: 0; }
-.hsum { flex: 1; min-width: 160px; margin: 16px 0 0; padding-left: 24px; border-left: 1px solid var(--border); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-content: start; }
+.hsum { flex: 1; min-width: 160px; margin: 16px 0 0; padding-left: 18px; border-left: 1px solid var(--border); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-content: start; }
 .hsum div { min-width: 0; }
 .hsum dt { font-size: var(--fs-12); color: var(--muted); }
 .hsum dd { margin: 2px 0 0; font-size: var(--fs-18); font-weight: 600; }
-@media (max-width: 1100px) { .hmain { flex-direction: column; gap: 12px; } .hmain .hmscroll { width: 100%; } .hsum { padding-left: 0; border-left: 0; border-top: 1px solid var(--border); padding-top: 12px; margin-top: 0; width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (max-width: 1220px) { .hmain { flex-direction: column; gap: 12px; } .hmain .hmscroll { width: 100%; } .hsum { padding-left: 0; border-left: 0; border-top: 1px solid var(--border); padding-top: 12px; margin-top: 0; width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .hsum { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .heat { padding: 14px 16px 10px; }
 .hmscroll { overflow-x: auto; padding-bottom: 4px; }
-.hmonths { display: grid; grid-template-columns: repeat(53, 11px); column-gap: 3px; font-size: var(--fs-11); color: var(--muted); height: 16px; width: max-content; }
+.hmonths { display: grid; grid-template-columns: repeat(53, 11px); column-gap: 3px; font-size: var(--fs-11); color: var(--muted); height: 16px; width: 739px; overflow: hidden; }
 .hmonths span { white-space: nowrap; }
 .hgrid { display: flex; gap: 3px; width: max-content; }
 .hcol { display: flex; flex-direction: column; gap: 3px; }

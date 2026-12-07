@@ -8,8 +8,8 @@
 .memp-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .memp-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: var(--fs-14); color: var(--text); }
 .memp-search input::-webkit-search-cancel-button { display: none; }
-.memp-filters { display: flex; gap: 8px; flex: none; }
-.memp-sel { height: 36px; padding: 0 12px; border: 1px solid var(--border2); border-radius: var(--r-pill); background: var(--surface); font: inherit; font-size: var(--fs-13); color: var(--text); max-width: 160px; cursor: pointer; }
+.memp-filters { display: flex; gap: 8px; flex: none; align-items: center; }
+.memp-sel { padding: 7px 12px; border: 1px solid var(--border2); border-radius: var(--r-pill); background: var(--surface); font-size: var(--fs-13); line-height: 20px; color: var(--text); max-width: 160px; cursor: pointer; }
 .memp-sel:hover { background-color: var(--hover); }
 .memp-sel:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 

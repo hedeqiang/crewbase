@@ -4,8 +4,10 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hedeqiang/crewbase/capabilities/browser"
@@ -108,7 +110,11 @@ func TestBuiltinBrowserChromeRender(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+			defer sb.closeListeners()
 			sb.tabsSig.Set(tc.tabs)
+			if len(tc.tabs) > 0 {
+				sb.activeID.Set(tc.tabs[0].ID)
+			}
 			sb.urlText.Set(tc.url)
 			sb.bannerMode.Set(tc.mode)
 			sb.bannerText.Set(tc.text)
@@ -136,5 +142,148 @@ func TestBuiltinBrowserChromeRender(t *testing.T) {
 				_ = f.Close()
 			}
 		})
+	}
+}
+
+func TestBuiltinBrowserTabSwitchingAndHitTargets(t *testing.T) {
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+
+	// Wire synchronous UI updates for ui.NewTester (no live NSWindow).
+	var tester *ui.Tester
+	sb.onUIFn = func(fn func()) {
+		fn()
+		if tester != nil {
+			tester.Frame()
+		}
+	}
+
+	sb.tabs = []*builtinTab{
+		{id: "tab-1", owner: "agent", agentID: "nova", url: "https://x.com/i/flow/login", title: "X Login"},
+		{id: "tab-2", owner: "user", url: "https://github.com/hedeqiang/crewbase", title: "GitHub"},
+		{id: "tab-3", owner: "user", url: "about:blank", title: "新标签页"},
+	}
+	sb.active = "tab-1"
+	sb.syncUI()
+
+	tester = ui.NewTester(func() {
+		ui.Themed(ui.LightTheme()).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			sb.sideBrowserView()
+		})
+	}, 520, 420)
+
+	// Guard against style.LineHeight multiplier regression: URL TextInput must
+	// stay strictly inside the toolbar (height <= 32px, Y >= 36px) and never
+	// overlap the tab strip above it.
+	if ub, ok := tester.Find("输入网址…"); ok {
+		if ub.H > 32 || ub.Y < 36 {
+			t.Fatalf("URL input bounds overlap tab strip: %+v (expected Y>=36, H<=32)", ub)
+		}
+	}
+
+	// Click Tab 2 -> switches active tab and updates URL bar.
+	// Tester.Click also verifies hit-testing (fails if anything overlaps the tab).
+	if err := tester.Click("GitHub"); err != nil {
+		t.Fatalf("click Tab 2: %v", err)
+	}
+	if got := sb.activeID.Peek(); got != "tab-2" {
+		t.Fatalf("after clicking Tab 2: activeID = %q, want tab-2", got)
+	}
+	if got := sb.urlText.Peek(); got != "https://github.com/hedeqiang/crewbase" {
+		t.Fatalf("after clicking Tab 2: urlText = %q", got)
+	}
+
+	// Click Tab 3 (about:blank) -> switches active tab and clears URL bar.
+	if err := tester.Click("新标签页"); err != nil {
+		t.Fatalf("click Tab 3: %v", err)
+	}
+	if got := sb.activeID.Peek(); got != "tab-3" {
+		t.Fatalf("after clicking Tab 3: activeID = %q, want tab-3", got)
+	}
+	if got := sb.urlText.Peek(); got != "" {
+		t.Fatalf("after clicking blank Tab 3: urlText = %q, want empty", got)
+	}
+
+	// Click Tab 1 -> switches back and restores X Login URL.
+	if err := tester.Click("X Login"); err != nil {
+		t.Fatalf("click Tab 1: %v", err)
+	}
+	if got := sb.activeID.Peek(); got != "tab-1" {
+		t.Fatalf("after clicking Tab 1: activeID = %q, want tab-1", got)
+	}
+	if got := sb.urlText.Peek(); got != "https://x.com/i/flow/login" {
+		t.Fatalf("after clicking Tab 1: urlText = %q", got)
+	}
+}
+
+func TestBuiltinBrowserOAuthPopupAndHumanControl(t *testing.T) {
+	if ua := builtinBrowserUserAgent(); !strings.Contains(ua, "Safari/") && !strings.Contains(ua, "Chrome/") {
+		t.Fatalf("unexpected desktop browser user agent: %q", ua)
+	}
+
+	popupCases := []struct {
+		name string
+		req  mygo.WindowOpenRequest
+		want bool
+	}{
+		{
+			name: "explicit popup dimensions",
+			req:  mygo.WindowOpenRequest{URL: "https://example.com/step", Width: 500, Height: 600},
+			want: true,
+		},
+		{
+			name: "blank popup for JS location assignment",
+			req:  mygo.WindowOpenRequest{URL: "about:blank"},
+			want: true,
+		},
+		{
+			name: "Google accounts sign-in",
+			req:  mygo.WindowOpenRequest{URL: "https://accounts.google.com/o/oauth2/v2/auth?client_id=abc"},
+			want: true,
+		},
+		{
+			name: "Apple ID sign-in",
+			req:  mygo.WindowOpenRequest{URL: "https://appleid.apple.com/auth/authorize?client_id=x"},
+			want: true,
+		},
+		{
+			name: "custom enterprise SSO with OAuth query params",
+			req:  mygo.WindowOpenRequest{URL: "https://id.corp.example/login?client_id=123&redirect_uri=https://app.example/cb"},
+			want: true,
+		},
+		{
+			name: "normal external target=_blank article link",
+			req:  mygo.WindowOpenRequest{URL: "https://github.com/hedeqiang/crewbase", FrameName: "_blank"},
+			want: false,
+		},
+	}
+	for _, tc := range popupCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldOpenAsPopup(tc.req); got != tc.want {
+				t.Fatalf("shouldOpenAsPopup(%+v) = %v, want %v", tc.req, got, tc.want)
+			}
+		})
+	}
+
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+
+	if sb.isHumanAllowed("nova") {
+		t.Fatal("expected autonomous agent tab not to bypass host filter initially")
+	}
+	sb.mu.Lock()
+	sb.stepLabels["nova"] = "waiting:请登录 X"
+	sb.mu.Unlock()
+	if !sb.isHumanAllowed("nova") {
+		t.Fatal("expected waiting takeover state to allow human OAuth/navigation")
+	}
+	sb.mu.Lock()
+	sb.stepLabels["nova"] = "正在浏览"
+	sb.mu.Unlock()
+	if _, err := sb.ctl.Begin("nova", "user"); err != nil {
+		t.Fatalf("ctl.Begin: %v", err)
+	}
+	if !sb.isHumanAllowed("nova") {
+		t.Fatal("expected active takeover to allow human OAuth/navigation")
 	}
 }

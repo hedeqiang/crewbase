@@ -2,7 +2,7 @@ import { Skeleton } from "../Skeleton";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Lock, Pencil } from "lucide-react";
 import { API, parseRef, type ModelUse, type UsageStats } from "../../api";
-import { t, type Key } from "../../i18n";
+import { getLang, t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { kfmt, modelLabel, providerName, shortModelEffort } from "../../format";
 import { myName, patchProfile, useStore } from "../../store";
@@ -162,6 +162,11 @@ function Heatmap({ days }: { days: Record<string, number> }) {
     const level = (n: number) => (n <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((n / max) * 4))));
     const weeks: { d: string; n: number; lv: number; future: boolean }[][] = [];
     const months: { col: number; label: string }[] = [];
+    const lang = getLang();
+    const fmtMonth = (dt: Date) =>
+      lang === "zh"
+        ? `${dt.getMonth() + 1}${t("prof.month")}`
+        : new Intl.DateTimeFormat("en", { month: "short" }).format(dt);
     let lastMonth = -1;
     for (let w = 0; w < 53; w++) {
       const col = [];
@@ -172,10 +177,17 @@ function Heatmap({ days }: { days: Record<string, number> }) {
         col.push({ d, n, lv: level(n), future: dt > today });
         if (i === 0 && dt.getMonth() !== lastMonth) {
           lastMonth = dt.getMonth();
-          months.push({ col: w, label: `${dt.getMonth() + 1}${t("prof.month")}` });
+          months.push({ col: w, label: fmtMonth(dt) });
         }
       }
       weeks.push(col);
+    }
+    // Avoid overlapping or clipped partial-month labels at the left or right edge.
+    if (months.length >= 2 && months[0].col === 0 && months[1].col <= 2) {
+      months.shift();
+    }
+    if (months.length >= 2 && months[months.length - 1].col >= 50) {
+      months.pop();
     }
     // streaks and the busiest weekday, over the same window
     let cur = 0;

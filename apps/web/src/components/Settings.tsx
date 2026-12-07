@@ -65,14 +65,16 @@ export function Settings() {
   return (
     <div className={"setwrap" + (list ? " slist" : " spage")}>
       <nav className="snav" aria-label={t("tb.settings")}>
-        <button className="back" type="button" onClick={() => leaveTo("chat")}>
-          <ChevronLeft size={16} />
-          {t("set.back")}
-        </button>
-        <label className="search sset">
-          <Search size={14} />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("set.search")} />
-        </label>
+        <div className="snav-top">
+          <button className="back" type="button" onClick={() => leaveTo("chat")}>
+            <ChevronLeft size={16} />
+            {t("set.back")}
+          </button>
+          <label className="search sset">
+            <Search size={14} />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("set.search")} />
+          </label>
+        </div>
         {NAV.map((g) => {
           const items = g.items.filter((i) => shown(i.id) && (manage || MOBILE_SECTIONS.has(i.id)) && (!ql || matchesSection(i.id, ql)));
           if (!items.length) return null;

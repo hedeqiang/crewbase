@@ -230,9 +230,9 @@
 .sem-head b { font-weight: 600; color: var(--text); }
 .sem-head .sp { flex: 1; }
 .sem-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  display: inline-block;
+  vertical-align: middle;
+  line-height: 18px;
   padding: 2px 8px;
   border-radius: var(--r-pill);
   font-size: var(--fs-11);

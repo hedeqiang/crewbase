@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -219,21 +220,47 @@ type builtinBrowser struct {
 	bannerMode *ui.Signal[string] // "" | "agent" | "waiting" | "takeover"
 	bannerAg   *ui.Signal[string]
 
-	mu         sync.Mutex
-	nextTabSeq atomic.Uint64
-	tabs       []*builtinTab
-	active     string
-	agentTabs  map[string]string            // agentID → active tab ID
-	filters    map[string]func(string) bool // agentID → host allowlist
-	stepLabels map[string]string            // agentID → latest step pill
-	sessions   map[string]*mygo.Session     // sessionName → persistent session
+	mu           sync.Mutex
+	onUIFn       func(func()) // optional test hook overriding win.Update/RunOnMain
+	nextTabSeq   atomic.Uint64
+	tabs         []*builtinTab
+	active       string
+	lastURLTab   string
+	lastURLVal   string
+	agentTabs    map[string]string            // agentID → active tab ID
+	filters       map[string]func(string) bool // agentID → host allowlist
+	stepLabels    map[string]string            // agentID → latest step pill
+	sessions      map[string]*mygo.Session     // sessionName → persistent session
+	pendingPopups []*popupCtx                  // FIFO queue for App.OnWindowCreated popup wiring
+	offWinCreated func()
+}
+
+type popupCtx struct {
+	owner         string
+	agentID       string
+	sess          *mygo.Session
+	userInitiated bool
+}
+
+// builtinBrowserUserAgent returns a standard desktop browser User-Agent so
+// OAuth providers (Google Sign-In, Apple, X, GitHub, Cloudflare) do not reject
+// the built-in WebView as an unsupported embedded webview.
+func builtinBrowserUserAgent() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0"
+	case "linux":
+		return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+	default:
+		return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+	}
 }
 
 func newBuiltinBrowser(s *shell, d kernel.Dispatcher, changed func(browser.State)) *builtinBrowser {
 	if changed == nil {
 		changed = func(browser.State) {}
 	}
-	return &builtinBrowser{
+	b := &builtinBrowser{
 		s:          s,
 		ctl:        browser.NewControl(d),
 		changed:    changed,
@@ -250,6 +277,20 @@ func newBuiltinBrowser(s *shell, d kernel.Dispatcher, changed func(browser.State
 		filters:    map[string]func(string) bool{},
 		stepLabels: map[string]string{},
 		sessions:   map[string]*mygo.Session{},
+	}
+	// MyGo clears WindowOptions.URL for window.open() child windows, leaving
+	// child.origin == "" — which causes untrusted pages without an explicit
+	// OnWillNavigate listener to reject every navigation (including OAuth
+	// popups). App.OnWindowCreated fires synchronously inside newWindow before
+	// WebKit starts loading, so we wire OnWillNavigate/Title/nested popups here.
+	b.offWinCreated = mygo.App.OnWindowCreated(b.handleWindowCreated)
+	return b
+}
+
+func (b *builtinBrowser) closeListeners() {
+	if b.offWinCreated != nil {
+		b.offWinCreated()
+		b.offWinCreated = nil
 	}
 }
 
@@ -282,6 +323,7 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 		Page: mygo.PageOptions{
 			Untrusted:            true,
 			Session:              sess,
+			UserAgent:            builtinBrowserUserAgent(),
 			PreloadScript:        builtinPreloadJS,
 			BackgroundThrottling: mygo.ThrottlingOff,
 			SwipeNavigation:      true,
@@ -316,7 +358,7 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 			e.PreventDefault()
 			return
 		}
-		if owner == "agent" && agentID != "" {
+		if owner == "agent" && agentID != "" && !b.isHumanAllowed(agentID) && !e.UserInitiated {
 			b.mu.Lock()
 			allow := b.filters[agentID]
 			b.mu.Unlock()
@@ -338,7 +380,7 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 			e.PreventDefault()
 			return
 		}
-		if owner == "agent" && agentID != "" {
+		if owner == "agent" && agentID != "" && !b.isHumanAllowed(agentID) {
 			b.mu.Lock()
 			allow := b.filters[agentID]
 			b.mu.Unlock()
@@ -347,14 +389,7 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 			}
 		}
 	})
-	pg.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
-		if u, err := url.Parse(req.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-			go func() {
-				_, _ = b.createTab(owner, agentID, req.URL, true)
-			}()
-		}
-		return nil
-	})
+	pg.SetWindowOpenHandler(b.makeWindowOpenHandler(owner, agentID, sess))
 	pg.OnDidNavigate(func(u string) {
 		tab.mu.Lock()
 		tab.url = u
@@ -416,7 +451,7 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 	}
 	// Foreground tab protection: if user is actively browsing their own tab
 	// while an agent opens a tab, keep user's tab focused unless panel was closed.
-	wasOpen := b.panelOpen.Get()
+	wasOpen := b.panelOpen.Peek()
 	curActive := b.findTabLocked(b.active)
 	if activate || b.active == "" || !wasOpen || curActive == nil || curActive.owner == "agent" {
 		b.active = id
@@ -455,7 +490,209 @@ func (b *builtinBrowser) activeTabForAgentLocked(agentID string) *builtinTab {
 	return nil
 }
 
+func (b *builtinBrowser) isTakenOver(agentID string) bool {
+	if agentID == "" {
+		return false
+	}
+	holder, _ := b.ctl.Holder(agentID)
+	return holder != ""
+}
+
+func (b *builtinBrowser) isHumanAllowed(agentID string) bool {
+	if agentID == "" {
+		return true
+	}
+	if b.isTakenOver(agentID) {
+		return true
+	}
+	b.mu.Lock()
+	lbl := b.stepLabels[agentID]
+	b.mu.Unlock()
+	return strings.HasPrefix(lbl, "waiting:")
+}
+
+func (b *builtinBrowser) makeWindowOpenHandler(owner, agentID string, sess *mygo.Session) func(mygo.WindowOpenRequest) *mygo.WindowOptions {
+	return func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+		// OAuth / SSO sign-in popups (Google, Apple, GitHub, etc.) rely on
+		// window.opener, postMessage(), window.close(), and shared cookies.
+		// Returning *mygo.WindowOptions lets WebKit create a real child popup
+		// window in the opener's Session with window.opener intact.
+		if shouldOpenAsPopup(req) {
+			if !req.UserInitiated && owner == "agent" && !b.isHumanAllowed(agentID) {
+				return nil
+			}
+			w := clampPopupDim(req.Width, 480, 960, 540)
+			h := clampPopupDim(req.Height, 540, 860, 680)
+			b.mu.Lock()
+			b.pendingPopups = append(b.pendingPopups, &popupCtx{
+				owner:         owner,
+				agentID:       agentID,
+				sess:          sess,
+				userInitiated: req.UserInitiated,
+			})
+			b.mu.Unlock()
+			return &mygo.WindowOptions{
+				Title:  "登录",
+				Width:  w,
+				Height: h,
+				Page: mygo.PageOptions{
+					Untrusted:       true,
+					Session:         sess,
+					UserAgent:       builtinBrowserUserAgent(),
+					SwipeNavigation: true,
+				},
+			}
+		}
+		if u, err := url.Parse(req.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			go func() {
+				_, _ = b.createTab(owner, agentID, req.URL, true)
+			}()
+		}
+		return nil
+	}
+}
+
+func (b *builtinBrowser) handleWindowCreated(w *mygo.Window) {
+	b.mu.Lock()
+	if len(b.pendingPopups) == 0 {
+		b.mu.Unlock()
+		return
+	}
+	pctx := b.pendingPopups[0]
+	b.pendingPopups = b.pendingPopups[1:]
+	b.mu.Unlock()
+	b.wirePopupWindow(w, pctx)
+}
+
+func (b *builtinBrowser) wirePopupWindow(popupWin *mygo.Window, pctx *popupCtx) {
+	if popupWin == nil {
+		return
+	}
+	pg := popupWin.Page()
+	if pg == nil {
+		return
+	}
+	pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		u, err := url.Parse(e.URL)
+		if err != nil {
+			e.PreventDefault()
+			return
+		}
+		if u.Scheme == "about" || u.Scheme == "blob" || u.Scheme == "data" {
+			return
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			e.PreventDefault()
+			return
+		}
+		if !pctx.userInitiated && pctx.owner == "agent" && pctx.agentID != "" && !b.isHumanAllowed(pctx.agentID) {
+			b.mu.Lock()
+			allow := b.filters[pctx.agentID]
+			b.mu.Unlock()
+			if allow != nil && !allow(u.Hostname()) {
+				e.PreventDefault()
+			}
+		}
+	})
+	pg.OnWillDownload(func(e *mygo.DownloadEvent) {
+		u, err := url.Parse(e.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			e.PreventDefault()
+			return
+		}
+		ext := strings.ToLower(filepath.Ext(e.SuggestedName))
+		if dangerousDownloadExts[ext] {
+			slog.Warn("desktop builtin browser popup: blocked dangerous download", "name", e.SuggestedName, "url", e.URL)
+			e.PreventDefault()
+		}
+	})
+	pg.OnPageTitleUpdated(func(e *mygo.TitleEvent) {
+		if t := strings.TrimSpace(e.Title); t != "" {
+			popupWin.SetTitle(t)
+		}
+	})
+	pg.SetWindowOpenHandler(b.makeWindowOpenHandler(pctx.owner, pctx.agentID, pctx.sess))
+}
+
+func clampPopupDim(v, lo, hi, def int) int {
+	if v <= 0 {
+		return def
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func shouldOpenAsPopup(req mygo.WindowOpenRequest) bool {
+	if req.Width > 0 || req.Height > 0 {
+		return true
+	}
+	raw := strings.TrimSpace(req.URL)
+	if raw == "" || raw == "about:blank" {
+		return true
+	}
+	if fn := strings.TrimSpace(req.FrameName); fn != "" && fn != "_blank" && fn != "_self" {
+		return true
+	}
+	return isAuthPopupURL(raw)
+}
+
+func isAuthPopupURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	switch host {
+	case "accounts.google.com",
+		"appleid.apple.com",
+		"login.microsoftonline.com",
+		"login.live.com",
+		"auth0.com",
+		"open.weixin.qq.com":
+		return true
+	}
+	if strings.HasSuffix(host, ".auth0.com") ||
+		strings.HasSuffix(host, ".okta.com") ||
+		strings.HasSuffix(host, ".clerk.accounts.dev") ||
+		strings.HasSuffix(host, ".firebaseapp.com") {
+		return true
+	}
+	p := strings.ToLower(u.Path)
+	if strings.Contains(p, "/oauth") ||
+		strings.Contains(p, "/authorize") ||
+		strings.Contains(p, "/sso/") ||
+		strings.Contains(p, "/saml") ||
+		strings.Contains(p, "/oidc") ||
+		strings.Contains(p, "/gsi/") ||
+		strings.Contains(p, "/auth/") ||
+		strings.Contains(p, "/flow/login") {
+		return true
+	}
+	q := u.Query()
+	if q.Has("client_id") && (q.Has("redirect_uri") || q.Has("response_type")) {
+		return true
+	}
+	switch host {
+	case "api.twitter.com", "x.com", "github.com":
+		return strings.Contains(p, "/login") || strings.Contains(p, "/signin")
+	}
+	return false
+}
+
 func (b *builtinBrowser) onUI(fn func()) {
+	if b.onUIFn != nil {
+		b.onUIFn(fn)
+		return
+	}
+	if win := b.s.window(); win != nil {
+		win.Update(fn)
+		return
+	}
 	mygo.RunOnMain(fn)
 }
 
@@ -499,16 +736,24 @@ func (b *builtinBrowser) syncUI() {
 			}
 		}
 	}
+	updateURL := false
+	shownURL := ""
+	if activeID != b.lastURLTab || curURL != b.lastURLVal {
+		updateURL = true
+		b.lastURLTab = activeID
+		b.lastURLVal = curURL
+		if curURL != "" && curURL != "about:blank" {
+			shownURL = curURL
+		}
+	}
 	b.mu.Unlock()
 
 	b.onUI(func() {
 		b.tabsSig.Set(list)
 		b.activeID.Set(activeID)
 		b.activeWV.Set(wv)
-		if curURL != "" && curURL != "about:blank" {
-			b.urlText.Set(curURL)
-		} else if act == nil {
-			b.urlText.Set("")
+		if updateURL {
+			b.urlText.Set(shownURL)
 		}
 		b.bannerMode.Set(bMode)
 		b.bannerText.Set(bText)
@@ -972,13 +1217,10 @@ func (b *builtinBrowser) sideBrowserView() {
 				style.Align(style.Center),
 				style.Overflow(style.ClipX),
 			).Children(func() {
-				ui.For(b.tabsSig, func(t browser.TabInfo) string { return t.ID }, func(t browser.TabInfo) {
-					isAct := t.Active
-					lbl := strings.TrimSpace(t.Title)
-					if lbl == "" {
-						lbl = shortHostTitle(t.URL)
-					}
-					tabAttrs := []style.Attr{
+				ui.ForStore(b.tabsSig, func(t browser.TabInfo) string { return t.ID }, func(ts *ui.Store[browser.TabInfo]) {
+					id := ts.Peek().ID
+					isAct := func() bool { return b.activeID.Get() == id }
+					ui.Row().Style(
 						style.Height(28),
 						style.MinWidth(76),
 						style.MaxWidth(200),
@@ -989,56 +1231,75 @@ func (b *builtinBrowser) sideBrowserView() {
 						style.Radius(8),
 						style.Cursor(style.CursorPointer),
 						style.BorderWidth(1),
-					}
-					if isAct {
-						tabAttrs = append(tabAttrs,
-							style.Background(cbTabActiveBg),
-							style.BorderColor(cbBorder),
-							style.Shadow(cbTabShadow),
-						)
-					} else {
-						tabAttrs = append(tabAttrs,
-							style.Background(style.Transparent),
-							style.BorderColor(style.Transparent),
-							style.Hover(style.Background(cbHover)),
-						)
-					}
-					ui.Row().Style(tabAttrs...).OnClick(func() {
-						b.activateTab(t.ID)
-					}).Children(func() {
-						if t.Loading {
-							ui.Spinner().Style(style.Width(12), style.Height(12))
-						} else if t.Owner == "agent" {
-							dotColor := func() style.Color {
-								switch b.bannerMode.Get() {
-								case "takeover":
-									return cbOk
-								case "waiting":
-									return cbAmber
-								default:
-									return cbAccent
-								}
+						style.Background(func() style.Color {
+							if isAct() {
+								return cbTabActiveBg
 							}
-							ui.Box().Style(
-								style.Width(7),
-								style.Height(7),
-								style.Radius(4),
-								style.NoShrink(true),
-								style.Background(dotColor),
-							)
-						} else {
-							ui.Icon(icoGlobe).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(cbMuted))
-						}
-						textColor := cbText2
-						textWeight := style.Regular
-						if isAct {
-							textColor = cbText
-							textWeight = style.Medium
-						}
-						ui.Text(lbl).Style(
+							return style.Transparent
+						}),
+						style.BorderColor(func() style.Color {
+							if isAct() {
+								return cbBorder
+							}
+							return style.Transparent
+						}),
+						style.Shadow(func() style.BoxShadow {
+							if isAct() {
+								return cbTabShadow
+							}
+							return style.BoxShadow{}
+						}),
+						style.Hover(style.Background(cbHover)),
+					).OnClick(func() {
+						b.activateTab(id)
+					}).Children(func() {
+						ui.Dynamic(func() {
+							item := ts.Get()
+							if item.Loading {
+								ui.Spinner().Style(style.Width(12), style.Height(12))
+							} else if item.Owner == "agent" {
+								dotColor := func() style.Color {
+									switch b.bannerMode.Get() {
+									case "takeover":
+										return cbOk
+									case "waiting":
+										return cbAmber
+									default:
+										return cbAccent
+									}
+								}
+								ui.Box().Style(
+									style.Width(7),
+									style.Height(7),
+									style.Radius(4),
+									style.NoShrink(true),
+									style.Background(dotColor),
+								)
+							} else {
+								ui.Icon(icoGlobe).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(cbMuted))
+							}
+						})
+						ui.Text(func() string {
+							item := ts.Get()
+							lbl := strings.TrimSpace(item.Title)
+							if lbl == "" {
+								return shortHostTitle(item.URL)
+							}
+							return lbl
+						}).Style(
 							style.FontSize(12),
-							style.FontWeight(textWeight),
-							style.TextColor(textColor),
+							style.FontWeight(func() style.Weight {
+								if isAct() {
+									return style.Medium
+								}
+								return style.Regular
+							}),
+							style.TextColor(func() style.Color {
+								if isAct() {
+									return cbText
+								}
+								return cbText2
+							}),
 							style.SingleLine(true),
 							style.Ellipsis("…"),
 							style.MinWidth(0),
@@ -1059,7 +1320,7 @@ func (b *builtinBrowser) sideBrowserView() {
 								style.Hover(style.Background(cbHover), style.TextColor(cbText)),
 							).
 							OnClick(func() {
-								b.closeTabByUser(t.ID)
+								b.closeTabByUser(id)
 							}).
 							Children(func() {
 								ui.Icon(icoClose).Style(style.Width(11), style.Height(11))
@@ -1112,6 +1373,7 @@ func (b *builtinBrowser) sideBrowserView() {
 				style.Gap(6),
 				style.Align(style.Center),
 				style.Radius(8),
+				style.Overflow(style.Clip),
 				style.Background(cbFieldBg),
 				style.BorderWidth(1),
 				style.BorderColor(style.Transparent),
@@ -1146,7 +1408,7 @@ func (b *builtinBrowser) sideBrowserView() {
 						style.Grow(1),
 						style.MinWidth(0),
 						style.FontSize(12),
-						style.LineHeight(16),
+						style.LineHeight(1.25),
 						style.TextColor(cbText),
 						style.PlaceholderColor(cbMuted),
 						style.Background(style.Transparent),

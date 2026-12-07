@@ -311,17 +311,25 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
               </button>
             );
           })}
-          <div className="lnsec">{t("lib.bySource")}</div>
-          {SOURCES.filter((x) => (stats?.sources[x] ?? 0) > 0 || f.source === x).map((x) => {
-            const Ic = SOURCE_ICON[x];
+          {(() => {
+            const visibleSources = SOURCES.filter((x) => (stats?.sources[x] ?? 0) > 0 || f.source === x);
+            if (!visibleSources.length) return null;
             return (
-              <button key={x} type="button" className="lnv" aria-current={f.source === x} onClick={() => setF({ ...f, source: f.source === x ? "" : x })}>
-                <Ic size={15} />
-                <span>{t(`lib.source.${x}` as any)}</span>
-                <span className="cnt">{stats?.sources[x] ?? 0}</span>
-              </button>
+              <>
+                <div className="lnsec">{t("lib.bySource")}</div>
+                {visibleSources.map((x) => {
+                  const Ic = SOURCE_ICON[x];
+                  return (
+                    <button key={x} type="button" className="lnv" aria-current={f.source === x} onClick={() => setF({ ...f, source: f.source === x ? "" : x })}>
+                      <Ic size={15} />
+                      <span>{t(`lib.source.${x}` as any)}</span>
+                      <span className="cnt">{stats?.sources[x] ?? 0}</span>
+                    </button>
+                  );
+                })}
+              </>
             );
-          })}
+          })()}
           {!!stats?.tags.length && (
             <>
               <div className="lnsec">{t("lib.tags")}</div>

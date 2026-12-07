@@ -197,14 +197,15 @@ select.fi { resize: none; }
 
 /* settings menu: 返回对话 and search stay at the top while the sections
    scroll (scrolled up, they went under the window's buttons, out of reach) */
-.snav { padding-top: 0; }
-/* 返回对话 stays at the top; only its own row is the button. The title
-   bar strip above it is covered by its shadow (not part of the button,
-   so the window still drags there) */
-.snav .back { position: sticky; top: var(--tbh); z-index: var(--z-sticky); margin-top: var(--tbh); flex: none; background: var(--page); box-shadow: 0 calc(var(--tbh) / -2) 0 calc(var(--tbh) / 2) var(--page); }
-.snav .back:hover { background: linear-gradient(var(--hover), var(--hover)) var(--page); }
-.snav .sset { position: sticky; top: calc(var(--tbh) + 41px); z-index: var(--z-sticky); box-shadow: 0 -6px 0 var(--page), 0 6px 0 var(--page); background: var(--page); }
-@media (max-width: 820px) { .snav .back { top: 0; margin-top: 0; box-shadow: none; } .snav .sset { top: 41px; } }
+.snav { padding-top: 0; overflow-x: hidden; }
+/* 返回对话 + search live inside one opaque sticky header block so scrolled
+   sections never bleed through and the back row is never clipped; the top
+   padding keeps the window's titlebar strip draggable. */
+.snav-top { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--page); padding: var(--tbh) 8px 6px; margin: 0 -8px 2px; display: flex; flex-direction: column; gap: 6px; flex: none; }
+.snav .back { flex: none; background: transparent; }
+.snav .back:hover { background: var(--hover); }
+.snav .sset { margin: 0; height: 32px; flex: none; }
+@media (max-width: 820px) { .snav-top { position: static; padding: 0; margin: 0; flex-direction: row; } .snav .sset { display: none; } }
 .upv .small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .upvacts { display: inline-flex; gap: 6px; flex: none; }
 

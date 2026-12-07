@@ -66,7 +66,7 @@
 .libcard .cap span { font-size: var(--fs-12); color: var(--muted); }
 
 .libempty { max-width: 420px; margin: 64px auto; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; color: var(--text2); }
-.libempty svg { color: var(--muted); }
+.libempty > svg { color: var(--muted); }
 .libempty h3 { font-size: var(--fs-16); font-weight: 600; color: var(--text); margin: 4px 0 0; }
 .libempty p { font-size: var(--fs-13); line-height: 1.6; margin: 0 0 6px; }
 
