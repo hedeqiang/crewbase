@@ -1,6 +1,6 @@
 # 桌面端（Crewbase.app）
 
-`apps/desktop` 是 Crewbase 的桌面壳，用 [MyGo](https://github.com/egoist/mygo)（v0.9.0，纯 Go、无 CGO、系统 WebView）构建：一个窗口显示 `crewd` 网关提供的 Web UI，外加菜单栏图标、Dock 角标和原生通知。进程模型见 [技术架构 §2](04-architecture.md#2-进程模型)。
+`apps/desktop` 是 Crewbase 的桌面壳，用 [MyGo](https://github.com/egoist/mygo)（v1.0，纯 Go、无 CGO、系统 WebView）构建：一个窗口显示 `crewd` 网关提供的 Web UI，外加菜单栏图标、Dock 角标和原生通知。进程模型见 [技术架构 §2](04-architecture.md#2-进程模型)。
 
 ## 构建
 
@@ -13,7 +13,7 @@ make desktop PLATFORM=darwin/universal,windows/amd64,linux/amd64   # 交叉构�
 
 - 配置：`apps/desktop/mygo.json`（名称 Crewbase、标识 `app.crewbase.desktop`、版本 0.1.0）。
 - 图标：`resources/icon.png`（1024×1024）与 `assets/tray.png`（32×32 模板图）以及网页的 `icon-{180,192,512}.png` 都由 `go generate ./apps/desktop` 从 [`docs/brand/crewbase-mark.svg`](brand/crewbase-mark.svg) 渲染，SVG 是唯一真源；改了标识后重新生成即可。
-- 无 CGO：`CGO_ENABLED=0 GOOS=windows go build ./apps/desktop` 与 `GOOS=linux` 都可编译。Linux 运行时需要 WebKitGTK 4.1，托盘需要 `libayatana-appindicator3`；Windows 需要 WebView2 Runtime。
+- 无 CGO：`CGO_ENABLED=0 GOOS=windows go build ./apps/desktop` 与 `GOOS=linux` 都可编译。Linux 运行时需要 GTK 4.14 与 WebKitGTK 6.0（托盘已由 MyGo 通过 D-Bus StatusNotifierItem 原生实现，不再依赖 AppIndicator）；Windows 需要 WebView2 Runtime。
 
 开发时可直接 `go run ./apps/desktop`（应用名、版本按开发版处理，带 DevTools）。
 
