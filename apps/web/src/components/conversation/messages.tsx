@@ -17,7 +17,7 @@ import { detailLabel, hhmm, modelLabel, shortModelEffort, replyUsage, tokfmt, co
 import { Avatar } from "../Avatar";
 import { Markdown } from "../Markdown";
 import { StreamMarkdown } from "../StreamMarkdown";
-import { LinkCards } from "../LinkCards";
+import { bareCardLinks, LinkCards } from "../LinkCards";
 import { DocCards } from "../DocCards";
 import { MsgCtx, SessionCtx } from "./context";
 import { siteOf, speaker } from "./util";
@@ -204,23 +204,26 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
         </div>
       </div>
     );
+  const showBubble = !!(it.text || it.use?.length || !it.attachments?.length);
+  const bubble = showBubble ? (
+    <div className={"bubble" + (long && !expanded ? " clipped" : "")}>
+      {it.from && <span className="from">{it.from}</span>}
+      <UsedCmds use={it.use} />
+      <WithMentions text={long && !expanded ? it.text.slice(0, LONG_MSG) + "…" : it.text} />
+      {long && (
+        <button type="button" className="bubmore" onClick={() => setExpanded(!expanded)}>
+          {expanded ? t("msg.collapse") : t("msg.expand", { n: it.text.length.toLocaleString() })}
+        </button>
+      )}
+    </div>
+  ) : null;
+  const bareLinks = !!bubble && !!it.text && !it.from && !it.use?.length && !!bareCardLinks(it.text);
   return (
     <div className="m-user" data-seq={it.seq}>
       {it.reply && <QuoteLine q={it.reply} mine />}
       {it.attachments?.length ? <MsgAttachments agent={it.to} items={it.attachments} /> : null}
-      {(it.text || it.use?.length || !it.attachments?.length) && (
-        <div className={"bubble" + (long && !expanded ? " clipped" : "")}>
-          {it.from && <span className="from">{it.from}</span>}
-          <UsedCmds use={it.use} />
-          <WithMentions text={long && !expanded ? it.text.slice(0, LONG_MSG) + "…" : it.text} />
-          {long && (
-            <button type="button" className="bubmore" onClick={() => setExpanded(!expanded)}>
-              {expanded ? t("msg.collapse") : t("msg.expand", { n: it.text.length.toLocaleString() })}
-            </button>
-          )}
-        </div>
-      )}
-      {it.text && <LinkCards text={it.text} mine />}
+      {!bareLinks && bubble}
+      {it.text && <LinkCards text={it.text} mine replace={bareLinks ? bubble : undefined} />}
       <Reactions target={String(it.seq)} />
       {it.text && (
         <div className="msgacts">

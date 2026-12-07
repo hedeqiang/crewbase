@@ -1,8 +1,9 @@
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { getState, isDocsLink } from "../store";
 import { Play } from "lucide-react";
 import { API, type LinkCard } from "../api";
 import { t } from "../i18n";
+import { extractBareCardLinks, extractCardLinks, MAX_LINK_CARDS } from "../linkCards";
 import { FeedCtx } from "./MsgExtras";
 
 // Link cards (docs/previews.md, part 一): the first three http(s) links of
@@ -11,50 +12,20 @@ import { FeedCtx } from "./MsgExtras";
 // them anyway; localhost belongs to the 预览 panel). A link that cannot be
 // fetched shows nothing.
 
-const MAX = 3; // cards shown
-const TRY = 8; // links fetched to find them (dead links take no slot)
-const LINK = /\[[^\]\n]+\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()　-〿＀-￯]+[^\s<>().,;:!?'"　-〿＀-￯])/g;
-
-function localHost(h: string): boolean {
-  h = h.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true;
-  if (/^(127|10|0)\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
-  return h.includes(":") && (h === "::1" || h === "::" || /^f[cde]/.test(h) || h.startsWith("::ffff:"));
-}
-
 /** The links worth a card, in order, without duplicates. */
 export function cardLinks(text: string): string[] {
-  let fence = "";
-  const kept: string[] = [];
-  for (const line of text.split("\n")) {
-    const f = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) {
-      if (f && f[0] === fence[0] && f.length >= fence.length) fence = "";
-    } else if (f) fence = f;
-    else kept.push(line);
-  }
-  const prose = kept.join("\n").replace(/`[^`\n]+`/g, " "); // inline code
-  const out: string[] = [];
-  for (const m of prose.matchAll(LINK)) {
-    const raw = m[1] ?? m[2];
-    let u: URL;
-    try {
-      u = new URL(raw);
-    } catch {
-      continue;
-    }
-    if (localHost(u.hostname) || isDocsLink(u.href)) continue; // docs pages get a doc card
-    u.hash = "";
-    const k = u.toString();
-    if (!out.includes(k)) out.push(k);
-    if (out.length >= TRY) break;
-  }
-  return out;
+  return extractCardLinks(text, isDocsLink);
+}
+
+/** Normalized URLs when text is purely 1..MAX_LINK_CARDS bare unfurlable URLs. */
+export function bareCardLinks(text: string): string[] | null {
+  return extractBareCardLinks(text, isDocsLink);
 }
 
 // per page load: one request per link, however often messages re-render
 const CACHE_MAX = 200;
 const cache = new Map<string, Promise<LinkCard | null>>();
+const resolved = new Map<string, LinkCard | null>();
 function unfurl(url: string): Promise<LinkCard | null> {
   let p = cache.get(url);
   if (!p) {
@@ -62,32 +33,51 @@ function unfurl(url: string): Promise<LinkCard | null> {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
     }
-    p = API.unfurl(url).catch(() => null);
+    p = API.unfurl(url)
+      .catch(() => null)
+      .then((card) => {
+        if (!resolved.has(url) && resolved.size >= CACHE_MAX) {
+          const oldest = resolved.keys().next().value;
+          if (oldest !== undefined) resolved.delete(oldest);
+        }
+        resolved.set(url, card);
+        return card;
+      });
     cache.set(url, p);
   }
   return p;
 }
 
 /** exclude: text whose links already have cards (an answer repeating the
- *  links of the message it answers shows no second card). */
-export function LinkCards({ text, mine, exclude }: { text: string; mine?: boolean; exclude?: string }) {
+ *  links of the message it answers shows no second card).
+ *  replace: fallback node (e.g. a bare-URL user bubble) hidden once every
+ *  extracted link has unfurled into a preview card. */
+export function LinkCards({ text, mine, exclude, replace }: { text: string; mine?: boolean; exclude?: string; replace?: ReactNode }) {
   const ctx = useContext(FeedCtx);
   const on = ctx ? ctx.linkCards : getState().linkCards;
-  if (!on) return null;
+  if (!on) return <>{replace ?? null}</>;
   const seen = exclude ? new Set(cardLinks(exclude)) : null;
   const links = cardLinks(text).filter((u) => !seen?.has(u));
-  if (!links.length) return null;
-  return <Cards links={links} mine={mine} />;
+  if (!links.length) return <>{replace ?? null}</>;
+  return <Cards key={links.join(" ")} links={links} mine={mine} replace={replace} />;
 }
 
-/** The first MAX links that unfurl, in text order: a card shows once every
- *  link before it has answered, so cards never jump. */
-function Cards({ links, mine }: { links: string[]; mine?: boolean }) {
-  const [got, setGot] = useState<Record<string, LinkCard | null>>({});
+/** The first MAX_LINK_CARDS links that unfurl, in text order: a card shows once
+ *  every link before it has answered, so cards never jump. */
+function Cards({ links, mine, replace }: { links: string[]; mine?: boolean; replace?: ReactNode }) {
+  const [got, setGot] = useState<Record<string, LinkCard | null>>(() => {
+    const init: Record<string, LinkCard | null> = {};
+    for (const u of links) {
+      if (resolved.has(u)) init[u] = resolved.get(u) ?? null;
+    }
+    return init;
+  });
   const key = links.join(" ");
   useEffect(() => {
     let live = true;
-    for (const u of links) void unfurl(u).then((x) => live && setGot((g) => ({ ...g, [u]: x })));
+    for (const u of links) {
+      void unfurl(u).then((x) => live && setGot((g) => (u in g && g[u] === x ? g : { ...g, [u]: x })));
+    }
     return () => {
       live = false;
     };
@@ -98,15 +88,19 @@ function Cards({ links, mine }: { links: string[]; mine?: boolean }) {
     if (!(u in got)) break;
     const c = got[u];
     if (c) show.push(c);
-    if (show.length >= MAX) break;
+    if (show.length >= MAX_LINK_CARDS) break;
   }
-  if (!show.length) return null;
+  const covered = !!replace && show.length === links.length;
+  if (!show.length) return <>{replace ?? null}</>;
   return (
-    <div className={"lcards" + (mine ? " mine" : "")}>
-      {show.map((c, i) => (
-        <OneCard key={c.url + i} c={c} lead={i === 0} />
-      ))}
-    </div>
+    <>
+      {!covered && replace}
+      <div className={"lcards" + (mine ? " mine" : "")}>
+        {show.map((c, i) => (
+          <OneCard key={c.url + i} c={c} lead={i === 0} />
+        ))}
+      </div>
+    </>
   );
 }
 

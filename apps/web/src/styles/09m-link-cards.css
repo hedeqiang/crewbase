@@ -1,8 +1,10 @@
 /* link cards (components/LinkCards.tsx): under your messages and the answer */
 .lcards { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; width: 100%; max-width: 460px; min-width: 0; }
 .lcards.mine { align-items: flex-end; margin-top: 6px; }
+.m-user > .lcards.mine:first-child { margin-top: 0; }
 .lcard { display: flex; min-width: 0; max-width: 100%; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); overflow: hidden; color: var(--text); text-decoration: none; }
 .lcards.mine .lcard { width: 100%; }
+.lcards.mine .lcard.limg { width: fit-content; }
 a.lcard:hover, .lvideo .ltext:hover { background: var(--hover); }
 .lpage { align-items: stretch; }
 .lcard .ltext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; color: inherit; text-decoration: none; }
