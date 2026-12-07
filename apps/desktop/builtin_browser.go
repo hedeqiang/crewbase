@@ -216,7 +216,7 @@ type builtinBrowser struct {
 	activeID   *ui.Signal[string]
 	activeWV   *ui.Signal[*mygo.WebView]
 	bannerText *ui.Signal[string]
-	bannerMode *ui.Signal[string] // "" | "agent" | "takeover"
+	bannerMode *ui.Signal[string] // "" | "agent" | "waiting" | "takeover"
 	bannerAg   *ui.Signal[string]
 
 	mu         sync.Mutex
@@ -481,12 +481,19 @@ func (b *builtinBrowser) syncUI() {
 			bAgent = act.agentID
 			if holder, _ := b.ctl.Holder(act.agentID); holder != "" {
 				bMode = "takeover"
-				bText = "你正在控制此标签页（Agent 已暂停）"
+				bText = "你正在控制浏览器 · 完成后交还给 Agent"
+			} else if lbl := b.stepLabels[act.agentID]; strings.HasPrefix(lbl, "waiting:") {
+				bMode = "waiting"
+				reason := strings.TrimSpace(strings.TrimPrefix(lbl, "waiting:"))
+				if reason == "" {
+					bText = "Agent 正在等待你接管此页面"
+				} else {
+					bText = "等待你接管：" + reason
+				}
 			} else {
 				bMode = "agent"
-				lbl := b.stepLabels[act.agentID]
 				if lbl == "" {
-					lbl = "Agent 正在使用内置浏览器…"
+					lbl = "Agent 正在使用内置浏览器"
 				}
 				bText = lbl
 			}
@@ -620,6 +627,9 @@ func (b *builtinBrowser) Handback(agentID string) error {
 	if err := b.ctl.End(agentID); err != nil {
 		return err
 	}
+	b.mu.Lock()
+	delete(b.stepLabels, agentID)
+	b.mu.Unlock()
 	b.syncUI()
 	b.changed(b.State(agentID))
 	return nil
@@ -933,150 +943,302 @@ func (b *builtinBrowser) sideBrowserView() {
 	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
-		style.Background(style.Palette.Background),
+		style.Background(cbSurface),
 		style.BorderWidth(0, 0, 0, 1),
-		style.BorderColor(style.Palette.Border),
+		style.BorderColor(cbBorder),
 	).Children(func() {
-		// 1. Native Tab Bar
+		// 1. Native Tab Strip — exact 44px height aligning seamlessly with
+		// Crewbase's 44px conversation header (.chead).
 		ui.Row().Style(
 			style.Width(style.Fill),
-			style.Height(36),
-			style.Padding(4, 8),
+			style.Height(titleBarHeight),
+			style.Padding(0, 10),
 			style.Gap(4),
 			style.Align(style.Center),
-			style.Background(style.Palette.Surface),
+			style.Background(cbPageBg),
 			style.BorderWidth(0, 0, 1, 0),
-			style.BorderColor(style.Palette.Border),
+			style.BorderColor(cbBorder),
 		).Children(func() {
-			ui.For(b.tabsSig, func(t browser.TabInfo) string { return t.ID }, func(t browser.TabInfo) {
-				isAct := t.Active
-				lbl := t.Title
-				if lbl == "" {
-					lbl = shortHostTitle(t.URL)
-				}
-				if len([]rune(lbl)) > 18 {
-					lbl = string([]rune(lbl)[:17]) + "…"
-				}
-				if t.Owner == "agent" {
-					lbl = "● " + lbl
-				}
-				bg := style.Transparent
-				if isAct {
-					bg = style.Palette.Background
-				}
-				ui.Row().Style(
-					style.Height(26),
-					style.Padding(0, 8),
-					style.Gap(4),
-					style.Align(style.Center),
-					style.Radius(6),
-					style.Background(bg),
-					style.BorderWidth(1),
-					style.BorderColor(func() style.Color {
-						if isAct {
-							return style.Palette.Border
+			// Tabs + new-tab button inside a flex container so many tabs never
+			// push the right-side collapse button off-screen.
+			ui.Row().Style(
+				style.Grow(1),
+				style.MinWidth(0),
+				style.Height(titleBarHeight),
+				style.Gap(4),
+				style.Align(style.Center),
+				style.Overflow(style.ClipX),
+			).Children(func() {
+				ui.For(b.tabsSig, func(t browser.TabInfo) string { return t.ID }, func(t browser.TabInfo) {
+					isAct := t.Active
+					lbl := strings.TrimSpace(t.Title)
+					if lbl == "" {
+						lbl = shortHostTitle(t.URL)
+					}
+					tabAttrs := []style.Attr{
+						style.Height(28),
+						style.MinWidth(76),
+						style.MaxWidth(200),
+						style.Shrink(1),
+						style.Padding(0, 6, 0, 10),
+						style.Gap(6),
+						style.Align(style.Center),
+						style.Radius(8),
+						style.Cursor(style.CursorPointer),
+						style.BorderWidth(1),
+					}
+					if isAct {
+						tabAttrs = append(tabAttrs,
+							style.Background(cbTabActiveBg),
+							style.BorderColor(cbBorder),
+							style.Shadow(cbTabShadow),
+						)
+					} else {
+						tabAttrs = append(tabAttrs,
+							style.Background(style.Transparent),
+							style.BorderColor(style.Transparent),
+							style.Hover(style.Background(cbHover)),
+						)
+					}
+					ui.Row().Style(tabAttrs...).OnClick(func() {
+						b.activateTab(t.ID)
+					}).Children(func() {
+						if t.Loading {
+							ui.Spinner().Style(style.Width(12), style.Height(12))
+						} else if t.Owner == "agent" {
+							dotColor := func() style.Color {
+								switch b.bannerMode.Get() {
+								case "takeover":
+									return cbOk
+								case "waiting":
+									return cbAmber
+								default:
+									return cbAccent
+								}
+							}
+							ui.Box().Style(
+								style.Width(7),
+								style.Height(7),
+								style.Radius(4),
+								style.NoShrink(true),
+								style.Background(dotColor),
+							)
+						} else {
+							ui.Icon(icoGlobe).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(cbMuted))
 						}
-						return style.Transparent
-					}()),
-				).OnClick(func() {
-					b.activateTab(t.ID)
-				}).Children(func() {
-					ui.Text(lbl).Style(style.FontSize(12), style.TextColor(style.Palette.Text))
-					ui.Button("×").Style(style.Padding(0, 3), style.MinHeight(18), style.FontSize(11)).OnClick(func() {
-						b.closeTabByUser(t.ID)
+						textColor := cbText2
+						textWeight := style.Regular
+						if isAct {
+							textColor = cbText
+							textWeight = style.Medium
+						}
+						ui.Text(lbl).Style(
+							style.FontSize(12),
+							style.FontWeight(textWeight),
+							style.TextColor(textColor),
+							style.SingleLine(true),
+							style.Ellipsis("…"),
+							style.MinWidth(0),
+							style.Shrink(1),
+						)
+						ui.ButtonBase().
+							Label("关闭标签页").
+							Style(
+								style.Width(18),
+								style.Height(18),
+								style.Radius(5),
+								style.NoShrink(true),
+								style.Align(style.Center),
+								style.Justify(style.Center),
+								style.Background(style.Transparent),
+								style.TextColor(cbMuted),
+								style.Cursor(style.CursorPointer),
+								style.Hover(style.Background(cbHover), style.TextColor(cbText)),
+							).
+							OnClick(func() {
+								b.closeTabByUser(t.ID)
+							}).
+							Children(func() {
+								ui.Icon(icoClose).Style(style.Width(11), style.Height(11))
+							})
 					})
 				})
+				ghostIconButton(icoPlus, 14, "新建标签页", func() {
+					go func() { _ = b.OpenUserTab("about:blank") }()
+				})
+				ui.Spacer().DragWindow()
 			})
-			ui.Button("+").Style(style.Padding(0, 8), style.MinHeight(24), style.FontSize(13)).OnClick(func() {
-				go func() { _ = b.OpenUserTab("about:blank") }()
-			})
-			ui.Spacer()
-			ui.Button("»").Style(style.Padding(0, 8), style.MinHeight(24), style.FontSize(12)).OnClick(func() {
+			ghostIconButton(icoPanelClose, 15, "收起内置浏览器", func() {
 				b.panelOpen.Set(false)
 			})
 		})
 
-		// 2. Navigation Toolbar
+		// 2. Navigation & URL Bar — borderless ghost icons + Safari/Arc capsule field.
 		ui.Row().Style(
 			style.Width(style.Fill),
-			style.Height(38),
-			style.Padding(4, 8),
+			style.Height(40),
+			style.Padding(0, 10),
 			style.Gap(4),
 			style.Align(style.Center),
-			style.Background(style.Palette.Surface),
+			style.Background(cbSurface),
 			style.BorderWidth(0, 0, 1, 0),
-			style.BorderColor(style.Palette.Border),
+			style.BorderColor(cbBorder),
 		).Children(func() {
-			ui.Button("←").Style(style.Padding(0, 7), style.MinHeight(26)).OnClick(func() {
+			ghostIconButton(icoBack, 15, "后退", func() {
 				if t := b.activeTab(); t != nil {
 					t.wv.Page().GoBack()
 				}
 			})
-			ui.Button("→").Style(style.Padding(0, 7), style.MinHeight(26)).OnClick(func() {
+			ghostIconButton(icoForward, 15, "前进", func() {
 				if t := b.activeTab(); t != nil {
 					t.wv.Page().GoForward()
 				}
 			})
-			ui.Button("↻").Style(style.Padding(0, 7), style.MinHeight(26)).OnClick(func() {
+			ghostIconButton(icoReload, 13.5, "刷新页面", func() {
 				if t := b.activeTab(); t != nil {
 					t.wv.Page().Reload()
 				}
 			})
-			ui.TextInput(b.urlText).Placeholder("输入网址…").OnSubmit(func() {
-				raw := strings.TrimSpace(b.urlText.Get())
-				if raw == "" {
-					return
-				}
-				if !strings.Contains(raw, "://") {
-					raw = "https://" + raw
-				}
-				if t := b.activeTab(); t != nil {
-					_ = t.wv.Page().LoadURL(raw)
-				} else {
-					go func() { _ = b.OpenUserTab(raw) }()
-				}
-			}).Style(style.Grow(1), style.MinHeight(26), style.FontSize(12))
-			ui.Button("引用到对话").Style(style.Padding(0, 9), style.MinHeight(26), style.FontSize(12)).OnClick(func() {
-				b.sendActivePageToChat()
+
+			// Sleek capsule URL input
+			ui.Row().Style(
+				style.Grow(1),
+				style.MinWidth(0),
+				style.Height(28),
+				style.Padding(0, 10),
+				style.Gap(6),
+				style.Align(style.Center),
+				style.Radius(8),
+				style.Background(cbFieldBg),
+				style.BorderWidth(1),
+				style.BorderColor(style.Transparent),
+				style.FocusWithin(
+					style.Background(cbSurface),
+					style.BorderColor(cbAccent),
+				),
+			).Children(func() {
+				ui.Icon(func() *ui.SVG {
+					if strings.HasPrefix(b.urlText.Get(), "https://") {
+						return icoLock
+					}
+					return icoGlobe
+				}).Style(style.Width(12), style.Height(12), style.NoShrink(true), style.TextColor(cbMuted))
+				ui.TextInputBase(b.urlText).
+					Placeholder("输入网址…").
+					OnSubmit(func() {
+						raw := strings.TrimSpace(b.urlText.Get())
+						if raw == "" {
+							return
+						}
+						if !strings.Contains(raw, "://") {
+							raw = "https://" + raw
+						}
+						if t := b.activeTab(); t != nil {
+							_ = t.wv.Page().LoadURL(raw)
+						} else {
+							go func() { _ = b.OpenUserTab(raw) }()
+						}
+					}).
+					Style(
+						style.Grow(1),
+						style.MinWidth(0),
+						style.FontSize(12),
+						style.LineHeight(16),
+						style.TextColor(cbText),
+						style.PlaceholderColor(cbMuted),
+						style.Background(style.Transparent),
+						style.BorderWidth(0),
+						style.Padding(0),
+					)
 			})
-			ui.Button("</>").Style(style.Padding(0, 7), style.MinHeight(26), style.FontSize(11)).OnClick(func() {
-				if t := b.activeTab(); t != nil {
-					t.wv.Page().ToggleDevTools()
-				}
-			})
-			ui.Button("↗").Style(style.Padding(0, 7), style.MinHeight(26), style.FontSize(12)).OnClick(func() {
+
+			// Send current page context & screenshot to chat composer
+			ui.ButtonBase().
+				Label("引用到对话").
+				Tooltip("将当前页面上下文与截图引用到对话").
+				Style(
+					style.Height(28),
+					style.Padding(0, 10),
+					style.Gap(5),
+					style.Radius(8),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+					style.Background(cbAccentSoft),
+					style.TextColor(cbAccentText),
+					style.Cursor(style.CursorPointer),
+					style.Hover(style.Background(cbAccentSoftHover)),
+				).
+				OnClick(func() {
+					b.sendActivePageToChat()
+				}).
+				Children(func() {
+					ui.Icon(icoSendChat).Style(style.Width(13), style.Height(13))
+					ui.Text("引用").Style(style.FontSize(12), style.FontWeight(style.Medium), style.SingleLine(true))
+				})
+
+			ghostIconButton(icoExternal, 14, "在系统浏览器中打开", func() {
 				if t := b.activeTab(); t != nil {
 					if u := t.wv.Page().URL(); strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") {
 						go mygo.Shell.OpenExternal(u)
 					}
 				}
 			})
+			ghostIconButton(icoDevTools, 14, "开发者工具", func() {
+				if t := b.activeTab(); t != nil {
+					t.wv.Page().ToggleDevTools()
+				}
+			})
 		})
 
 		// 3. Active Native 60fps WebView
-		ui.Box().Style(style.Width(style.Fill), style.Grow(1)).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.Background(cbSurface)).Children(func() {
 			ui.Dynamic(func() {
 				if wv := b.activeWV.Get(); wv != nil {
 					ui.WebView(wv).Style(style.Width(style.Fill), style.Height(style.Fill))
 				} else {
-					ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(8)).Children(func() {
-						ui.Text("Crewbase 内置浏览器").Style(style.FontSize(15), style.TextColor(style.Palette.Text))
-						ui.Text("输入网址手动浏览，或让 Agent 自动打开网页实时协作").Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					ui.Column().Style(
+						style.Width(style.Fill),
+						style.Height(style.Fill),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.Gap(10),
+						style.Padding(24),
+					).Children(func() {
+						ui.Box().Style(
+							style.Width(44),
+							style.Height(44),
+							style.Radius(12),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							style.Background(cbPageBg),
+							style.BorderWidth(1),
+							style.BorderColor(cbBorder),
+						).Children(func() {
+							ui.Icon(icoGlobe).Style(style.Width(20), style.Height(20), style.TextColor(cbMuted))
+						})
+						ui.Text("Crewbase 内置浏览器").Style(style.FontSize(14), style.FontWeight(style.Semibold), style.TextColor(cbText))
+						ui.Text("输入网址直接浏览，或让 Agent 在这里实时操作页面").Style(style.FontSize(12), style.TextColor(cbMuted))
 					})
 				}
 			})
 		})
 
-		// 4. Live Agent Control / Takeover Status Strip
+		// 4. Live Agent / Waiting / Takeover Status Strip — refined light/dark
+		// native surface matching Crewbase's palette (never a harsh dark slab).
 		ui.Dynamic(func() {
 			mode := b.bannerMode.Get()
 			if mode == "" {
 				return
 			}
 			ag := b.bannerAg.Get()
-			bg := style.Hex("#1E293B")
-			if mode == "takeover" {
-				bg = style.Hex("#065F46")
+			var bg, border, dot, txt style.Color
+			switch mode {
+			case "waiting":
+				bg, border, dot, txt = cbAmberBg, cbAmberBorder, cbAmber, cbAmberText
+			case "takeover":
+				bg, border, dot, txt = cbOkBg, cbOkBorder, cbOk, cbOkText
+			default:
+				bg, border, dot, txt = cbPageBg, cbBorder, cbAccent, cbText2
 			}
 			ui.Row().Style(
 				style.Width(style.Fill),
@@ -1085,26 +1247,101 @@ func (b *builtinBrowser) sideBrowserView() {
 				style.Gap(8),
 				style.Align(style.Center),
 				style.Background(bg),
+				style.BorderWidth(1, 0, 0, 0),
+				style.BorderColor(border),
 			).Children(func() {
-				ui.Text(b.bannerText).Style(style.Grow(1), style.FontSize(12), style.TextColor(style.Hex("#FFFFFF")))
-				if mode == "agent" {
-					ui.Button("停止并接管").Style(
-						style.Background(style.Hex("#DC2626")),
-						style.TextColor(style.Hex("#FFFFFF")),
-						style.Padding(4, 10),
-						style.Radius(6),
-						style.FontSize(12),
-					).OnClick(func() {
-						if ag != "" {
-							go func() { _ = b.Takeover(ag, "desktop") }()
-						}
-					})
-				} else {
-					ui.PrimaryButton("还给 Agent").Style(style.Padding(4, 10), style.FontSize(12)).OnClick(func() {
-						if ag != "" {
-							go func() { _ = b.Handback(ag) }()
-						}
-					})
+				ui.Box().Style(
+					style.Width(8),
+					style.Height(8),
+					style.Radius(4),
+					style.NoShrink(true),
+					style.Background(dot),
+				)
+				ui.Text(b.bannerText).Style(
+					style.Grow(1),
+					style.MinWidth(0),
+					style.FontSize(12),
+					style.FontWeight(style.Medium),
+					style.TextColor(txt),
+					style.SingleLine(true),
+					style.Ellipsis("…"),
+				)
+				switch mode {
+				case "waiting":
+					ui.ButtonBase().
+						Label("接管浏览器").
+						Style(
+							style.Height(26),
+							style.Padding(0, 11),
+							style.Gap(5),
+							style.Radius(7),
+							style.NoShrink(true),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							style.Background(cbAccent),
+							style.TextColor(style.Hex("#FFFFFF")),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(cbAccentHover)),
+						).
+						OnClick(func() {
+							if ag != "" {
+								go func() { _ = b.Takeover(ag, "desktop") }()
+							}
+						}).
+						Children(func() {
+							ui.Icon(icoHand).Style(style.Width(13), style.Height(13))
+							ui.Text("接管浏览器").Style(style.FontSize(12), style.FontWeight(style.Medium), style.SingleLine(true))
+						})
+				case "takeover":
+					ui.ButtonBase().
+						Label("还给 Agent").
+						Style(
+							style.Height(26),
+							style.Padding(0, 11),
+							style.Gap(5),
+							style.Radius(7),
+							style.NoShrink(true),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							style.Background(cbOk),
+							style.TextColor(style.Hex("#FFFFFF")),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(cbOkHover)),
+						).
+						OnClick(func() {
+							if ag != "" {
+								go func() { _ = b.Handback(ag) }()
+							}
+						}).
+						Children(func() {
+							ui.Icon(icoPlay).Style(style.Width(12), style.Height(12))
+							ui.Text("还给 Agent").Style(style.FontSize(12), style.FontWeight(style.Medium), style.SingleLine(true))
+						})
+				default:
+					ui.ButtonBase().
+						Label("停止并接管").
+						Style(
+							style.Height(26),
+							style.Padding(0, 10),
+							style.Gap(5),
+							style.Radius(7),
+							style.NoShrink(true),
+							style.Align(style.Center),
+							style.Justify(style.Center),
+							style.Background(cbDangerSoft),
+							style.TextColor(cbDangerText),
+							style.Cursor(style.CursorPointer),
+							style.Hover(style.Background(cbDangerSoftHover)),
+						).
+						OnClick(func() {
+							if ag != "" {
+								go func() { _ = b.Takeover(ag, "desktop") }()
+							}
+						}).
+						Children(func() {
+							ui.Icon(icoHand).Style(style.Width(13), style.Height(13))
+							ui.Text("停止并接管").Style(style.FontSize(12), style.FontWeight(style.Medium), style.SingleLine(true))
+						})
 				}
 			})
 		})
@@ -1350,7 +1587,12 @@ func (p *builtinPage) SetAgentStatus(ctx context.Context, label string, x, y flo
 		p.b.mu.Unlock()
 		p.b.syncUI()
 	}
-	b, _ := json.Marshal(label)
+	overlayLabel := label
+	if strings.HasPrefix(label, "waiting:") {
+		overlayLabel = ""
+		showCursor = false
+	}
+	b, _ := json.Marshal(overlayLabel)
 	expr := fmt.Sprintf(`window.__crewbaseSetOverlay && window.__crewbaseSetOverlay(%s, %f, %f, %t)`, string(b), x, y, showCursor)
 	_ = p.Eval(ctx, expr, nil)
 }

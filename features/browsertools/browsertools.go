@@ -518,7 +518,10 @@ func (t *bt) requestTakeover(ctx context.Context, call tools.Call) (tools.Result
 	// Make sure there is a browser to take over (no-op if one runs or the
 	// user already holds it).
 	sctx, cancel := context.WithTimeout(ctx, t.action)
-	_, err := t.b.Session(sctx, call.Agent)
+	s, err := t.b.Session(sctx, call.Agent)
+	if err == nil && s != nil {
+		s.SetAgentStatus(sctx, "waiting:"+reason, 0, 0, false)
+	}
 	cancel()
 	if err != nil && !errors.Is(err, browser.ErrTakenOver) {
 		return fail(err)

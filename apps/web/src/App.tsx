@@ -196,12 +196,32 @@ function Shell() {
     return () => window.removeEventListener("keydown", key);
   }, []);
 
-  // Close overlays when shrinking into the overlay breakpoints.
+  // Close overlays when shrinking into the overlay breakpoints, and restore
+  // the sidebar when expanding back (e.g. after closing the built-in browser).
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 960px)");
-    const on = () => mq.matches && setState({ panelOpen: false });
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
+    const mqPanel = window.matchMedia("(max-width: 960px)");
+    const onPanel = () => mqPanel.matches && setState({ panelOpen: false });
+    mqPanel.addEventListener("change", onPanel);
+
+    const mqList = window.matchMedia("(max-width: 820px)");
+    let foldedForNarrow = false;
+    const onList = () => {
+      const s = getState();
+      if (mqList.matches) {
+        if (s.listOpen && (s.current || s.view !== "chat")) {
+          foldedForNarrow = true;
+          setState({ listOpen: false });
+        }
+      } else if (foldedForNarrow) {
+        foldedForNarrow = false;
+        setState({ listOpen: true });
+      }
+    };
+    mqList.addEventListener("change", onList);
+    return () => {
+      mqPanel.removeEventListener("change", onPanel);
+      mqList.removeEventListener("change", onList);
+    };
   }, []);
 
   // on a phone with no conversation open the list is the page, not a drawer
