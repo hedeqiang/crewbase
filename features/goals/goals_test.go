@@ -912,10 +912,13 @@ func TestRestartPreservesBudgetsCriteriaAndRequiresReauth(t *testing.T) {
 		return callResp("done", "goal_complete", `{"summary":"resumed and finished","verified":true}`)
 	}
 	a, _ = e.agents.Get(a.ID())
-	a.Resume()
+	// Authorize while paused so the queued kickoff cannot complete the goal
+	// before the HTTP handler finishes processing /goal/authorize.
+	a.Pause()
 	if code, out := e.api(t, "POST", "/api/sessions/"+sid+"/goal/authorize", desktopTok, nil); code != 200 || out["goal"].(map[string]any)["authorized"] != true {
 		t.Fatalf("desktop re-authorize failed: %d %v", code, out)
 	}
+	a.Resume()
 	g = waitGoal(t, e, sid, func(g *goals.Goal) bool { return g.Status == goals.StatusComplete })
 	agentloop.WaitIdle(a, 2*time.Second)
 	if !g.Verified || g.Summary != "resumed and finished" {
