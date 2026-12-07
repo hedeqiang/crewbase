@@ -3,6 +3,18 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.41
+
+打通内置侧边浏览器与本机真实 Chrome 的**一键无缝接力**，并全面升级托管 Chrome 引擎的多标签与真实窗口 OAuth 登录体验，彻底解决 Google 等第三方登录在嵌入式 WebView 被拦截的痛点。
+
+内置浏览器 → 真实 Chrome 一键无缝接力
+- 自动识别 WebView 受限登录：内置侧边浏览器检测到 Google 登录弹窗（`accounts.google.com`）时自动弹出顶部提示条与 **「用 Chrome 登录」** 主按钮；等待接管条、接管控制条与对话内接管卡片均提供一键入口
+- 跨引擎无缝转交不中断任务：点击「用 Chrome 登录」自动关闭受限弹窗与侧栏、直接以真实 Chrome 窗口打开当前网址，并将等待中的 `browser_request_takeover` 无缝转交给 Chrome；完成 Google / Apple / Passkey 登录并交还控制后，Agent 直接在已登录的 Chrome 会话中继续执行
+
+托管 Chrome 引擎升级
+- 真实窗口零脚本注入：桌面真实 Chrome 窗口不再注入 `sameTabJS` 或页面预加载脚本，完整保留原生 `window.opener`、`postMessage`、Passkey 与 OAuth 弹窗体验；无头模式同样放行 OAuth 弹窗
+- 补齐 Chrome 多标签能力：实现完整 `browser.TabbedBrowser`（新建、列举、切换与关闭标签页），并在本地桌面使用 Chrome 引擎时支持点击「接管浏览器」一步直接打开真实 Chrome 窗口
+
 ## 0.9.40
 
 升级桌面底座至 MyGo 1.0 `v1.0.0-beta.4`，彻底修复内置浏览器标签页无法点击切换及接管后 Google / OAuth 弹窗登录无响应的问题，并完成全站页面（浅色/深色双主题）视觉与交互打磨。
