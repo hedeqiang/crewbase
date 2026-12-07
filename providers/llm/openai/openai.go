@@ -266,7 +266,7 @@ func (a *Adapter) Models(ctx context.Context) ([]llm.ModelInfo, error) {
 			if mi.Name == "" {
 				mi.Name = a.deepseekName(mi.ID)
 			}
-			out = append(out, a.withEfforts(withEmbeddingCap(mi)))
+			out = append(out, a.withCapabilities(a.withEfforts(withEmbeddingCap(mi))))
 		}
 		return out, nil
 	}
@@ -325,20 +325,59 @@ func (a *Adapter) FetchModels(ctx context.Context) ([]llm.ModelInfo, error) {
 		if k := extraString(m.JSON.ExtraFields, "kind"); k == llm.KindImage || k == llm.KindVideo || k == llm.KindEmbedding {
 			mi.Kind = k // gateways that list media/embedding models say so
 		}
+		var hasParams, paramTools, paramReasoning, hasInputMod, modVision bool
 		if raw, ok := m.JSON.ExtraFields["supported_parameters"]; ok {
-			// OpenRouter lists what a model accepts: "reasoning" /
-			// "include_reasoning" mean it takes an effort
+			// OpenRouter lists what a model accepts: "tools", "reasoning" /
+			// "include_reasoning" / "reasoning_effort".
 			var ps []string
 			if json.Unmarshal([]byte(raw.Raw()), &ps) == nil {
+				hasParams = true
 				mi.Efforts = llm.NoEfforts
 				for _, p := range ps {
-					if p == "reasoning" || p == "reasoning_effort" {
+					switch p {
+					case "tools":
+						paramTools = true
+					case "reasoning", "reasoning_effort", "include_reasoning":
+						paramReasoning = true
 						mi.Efforts = nil // decided by withEfforts below
 					}
 				}
 			}
 		}
-		out = append(out, a.withEfforts(withEmbeddingCap(mediaInfo(mi))))
+		if raw, ok := m.JSON.ExtraFields["architecture"]; ok {
+			var arch struct {
+				Input []string `json:"input_modalities"`
+			}
+			if json.Unmarshal([]byte(raw.Raw()), &arch) == nil && len(arch.Input) > 0 {
+				hasInputMod = true
+				for _, in := range arch.Input {
+					if in == "image" {
+						modVision = true
+					}
+				}
+			}
+		}
+		mi = a.withEfforts(withEmbeddingCap(mediaInfo(mi)))
+		if mi.OutputKind() == llm.KindChat && len(mi.Capabilities) == 0 && (hasParams || hasInputMod) {
+			var caps []string
+			if hasParams {
+				if paramTools {
+					caps = append(caps, "tools")
+				}
+			} else {
+				caps = append(caps, "tools")
+			}
+			if (hasInputMod && modVision) || (!hasInputMod && visionModel.MatchString(mi.ID)) {
+				caps = append(caps, "vision")
+			}
+			if (hasParams && paramReasoning) || (!hasParams && a.inferredReasoning(mi.ID)) {
+				caps = append(caps, "reasoning")
+			}
+			mi.Capabilities = caps
+		} else {
+			mi = a.withCapabilities(mi)
+		}
+		out = append(out, mi)
 	}
 	if err := it.Err(); err != nil {
 		return nil, a.classifyErr(ctx, err, key)
@@ -474,6 +513,30 @@ func (a *Adapter) withEfforts(mi llm.ModelInfo) llm.ModelInfo {
 		// thinking on or off: minimal turns it off, anything else on
 		mi.Efforts = []string{"minimal", "high"}
 	}
+	return mi
+}
+
+func (a *Adapter) inferredReasoning(model string) bool {
+	if a.effortStyle == "deepseek" || a.effortModels != nil {
+		return a.effortFor(model)
+	}
+	return reasoningModel.MatchString(model)
+}
+
+// withCapabilities fills chat model capabilities (tools, vision, reasoning)
+// when neither a static spec nor the provider's /models response reported any.
+func (a *Adapter) withCapabilities(mi llm.ModelInfo) llm.ModelInfo {
+	if mi.OutputKind() != llm.KindChat || len(mi.Capabilities) > 0 {
+		return mi
+	}
+	caps := []string{"tools"}
+	if visionModel.MatchString(mi.ID) {
+		caps = append(caps, "vision")
+	}
+	if a.inferredReasoning(mi.ID) {
+		caps = append(caps, "reasoning")
+	}
+	mi.Capabilities = caps
 	return mi
 }
 

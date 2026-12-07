@@ -25,6 +25,8 @@ type Entry struct {
 	Image      float64 `json:"img,omitempty"`
 	// Kind is "" for chat, image or video.
 	Kind string `json:"k,omitempty"`
+	// Caps lists known capabilities (tools, vision, reasoning) for chat models.
+	Caps []string `json:"caps,omitempty"`
 }
 
 func (e Entry) priced() bool { return e.Input > 0 || e.Output > 0 || e.Image > 0 }
@@ -183,8 +185,10 @@ func ParseOpenRouter(b []byte) (map[string]Entry, error) {
 				MaxCompletion num `json:"max_completion_tokens"`
 			} `json:"top_provider"`
 			Architecture struct {
+				Input  []string `json:"input_modalities"`
 				Output []string `json:"output_modalities"`
 			} `json:"architecture"`
+			SupportedParams []string `json:"supported_parameters"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
@@ -218,6 +222,31 @@ func ParseOpenRouter(b []byte) (map[string]Entry, error) {
 				if e.Kind == "" {
 					e.Kind = "image"
 				}
+			}
+		}
+		if e.Kind == "" {
+			var hasTools, hasVision, hasReasoning bool
+			for _, in := range m.Architecture.Input {
+				if in == "image" {
+					hasVision = true
+				}
+			}
+			for _, p := range m.SupportedParams {
+				switch p {
+				case "tools":
+					hasTools = true
+				case "reasoning", "include_reasoning", "reasoning_effort":
+					hasReasoning = true
+				}
+			}
+			if hasTools {
+				e.Caps = append(e.Caps, "tools")
+			}
+			if hasVision {
+				e.Caps = append(e.Caps, "vision")
+			}
+			if hasReasoning {
+				e.Caps = append(e.Caps, "reasoning")
 			}
 		}
 		out[k] = e
@@ -261,8 +290,11 @@ func ParseLiteLLM(b []byte) (map[string]Entry, error) {
 		Input      num    `json:"input_cost_per_token"`
 		Output     num    `json:"output_cost_per_token"`
 		CacheRead  num    `json:"cache_read_input_token_cost"`
-		CacheWrite num    `json:"cache_creation_input_token_cost"`
-		Image      num    `json:"output_cost_per_image"`
+		CacheWrite        num    `json:"cache_creation_input_token_cost"`
+		Image             num    `json:"output_cost_per_image"`
+		SupportsVision    bool   `json:"supports_vision"`
+		SupportsTools     bool   `json:"supports_function_calling"`
+		SupportsReasoning bool   `json:"supports_reasoning"`
 	}
 	ids := make([]string, 0, len(doc))
 	for id := range doc {
@@ -305,6 +337,17 @@ func ParseLiteLLM(b []byte) (map[string]Entry, error) {
 		}
 		if e.Context == 0 && kind == "" {
 			e.Context = int(r.MaxTokens)
+		}
+		if kind == "" {
+			if r.SupportsTools {
+				e.Caps = append(e.Caps, "tools")
+			}
+			if r.SupportsVision {
+				e.Caps = append(e.Caps, "vision")
+			}
+			if r.SupportsReasoning {
+				e.Caps = append(e.Caps, "reasoning")
+			}
 		}
 		if e.Context == 0 && e.MaxOutput == 0 && !e.priced() {
 			continue

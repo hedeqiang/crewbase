@@ -49,6 +49,9 @@ type CatalogEntry struct {
 	ContextWindow int
 	MaxOutput     int
 	Pricing       *Pricing
+	// Capabilities lists known model capabilities (tools, vision, reasoning)
+	// reported by catalog sources, used when an adapter does not report them.
+	Capabilities []string
 	// Kind is the catalog's output kind (chat | image | video): a hint for
 	// people choosing models, never applied to a provider's own listing.
 	Kind string
@@ -120,6 +123,9 @@ func (r *Registry) Enrich(provider string, ms []ModelInfo) []ModelInfo {
 		}
 		if chat && m.MaxOutput == 0 {
 			out[i].MaxOutput = e.MaxOutput
+		}
+		if chat && len(m.Capabilities) == 0 && len(e.Capabilities) > 0 {
+			out[i].Capabilities = slices.Clone(e.Capabilities)
 		}
 		if m.Pricing == nil && e.Pricing != nil && !local {
 			p := *e.Pricing

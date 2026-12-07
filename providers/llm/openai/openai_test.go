@@ -525,3 +525,74 @@ func TestStreamFromLooserServers(t *testing.T) {
 		t.Fatalf("calls: %+v", calls)
 	}
 }
+
+func TestModelCapabilitiesInferenceAndOpenRouter(t *testing.T) {
+	// 1. OpenAI preset: gpt-5.4 has vision+tools+reasoning; gpt-4o has vision+tools only.
+	oai := newAdapter(t, "https://api.openai.com/v1", func(pc *ProviderConfig) {
+		pc.ID, pc.Preset = "openai", "openai"
+		pc.Models = []ModelSpec{{ID: "gpt-5.4"}, {ID: "gpt-4o"}, {ID: "text-embedding-3-small"}}
+	})
+	ms, err := oai.Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string][]string{}
+	for _, m := range ms {
+		byID[m.ID] = m.Capabilities
+	}
+	if got := strings.Join(byID["gpt-5.4"], ","); got != "tools,vision,reasoning" {
+		t.Fatalf("gpt-5.4 caps = %q, want tools,vision,reasoning", got)
+	}
+	if got := strings.Join(byID["gpt-4o"], ","); got != "tools,vision" {
+		t.Fatalf("gpt-4o caps = %q, want tools,vision", got)
+	}
+	if got := strings.Join(byID["text-embedding-3-small"], ","); got != "embedding" {
+		t.Fatalf("embedding caps = %q, want embedding", got)
+	}
+
+	// 2. DeepSeek preset: tools+reasoning, no vision.
+	ds := newAdapter(t, "https://api.deepseek.com", func(pc *ProviderConfig) {
+		pc.ID, pc.Preset = "deepseek", "deepseek"
+		pc.Models = []ModelSpec{{ID: "deepseek-chat"}, {ID: "deepseek-reasoner"}}
+	})
+	ms, err = ds.Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		if got := strings.Join(m.Capabilities, ","); got != "tools,reasoning" {
+			t.Fatalf("%s caps = %q, want tools,reasoning", m.ID, got)
+		}
+	}
+
+	// 3. OpenRouter-style /models metadata overrides inference accurately.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"vendor/vision-thinker","architecture":{"input_modalities":["text","image"]},"supported_parameters":["tools","reasoning"]},
+			{"id":"vendor/plain-text","architecture":{"input_modalities":["text"]},"supported_parameters":["max_tokens"]},
+			{"id":"custom/claude-fable-5-1"}
+		]}`))
+	}))
+	defer srv.Close()
+	or := newAdapter(t, srv.URL, func(pc *ProviderConfig) {
+		pc.ID, pc.Preset = "openrouter", "openrouter"
+	})
+	ms, err = or.FetchModels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotOR := map[string]string{}
+	for _, m := range ms {
+		gotOR[m.ID] = strings.Join(m.Capabilities, ",")
+	}
+	if gotOR["vendor/vision-thinker"] != "tools,vision,reasoning" {
+		t.Fatalf("vision-thinker = %q", gotOR["vendor/vision-thinker"])
+	}
+	if gotOR["vendor/plain-text"] != "" {
+		t.Fatalf("plain-text should trust empty supported_parameters, got %q", gotOR["vendor/plain-text"])
+	}
+	if gotOR["custom/claude-fable-5-1"] != "tools,vision,reasoning" {
+		t.Fatalf("claude-fable-5-1 = %q", gotOR["custom/claude-fable-5-1"])
+	}
+}

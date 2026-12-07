@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -68,7 +69,7 @@ func TestParseOpenRouter(t *testing.T) {
 	}
 	opus := m["claude-opus-5-5"]
 	// the :batch variant (half price) must not replace the list price
-	if opus != (Entry{Context: 1000000, MaxOutput: 128000, Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5}) {
+	if !reflect.DeepEqual(opus, Entry{Context: 1000000, MaxOutput: 128000, Input: 4, Output: 20, CacheRead: 0.2, CacheWrite: 5, Caps: []string{"tools", "vision", "reasoning"}}) {
 		t.Fatalf("%+v", opus)
 	}
 	if e := m["deepseek-v4-pro"]; e.Input != 0.9 || e.Output != 1.5 || e.CacheRead != 0.25 || e.Context != 1048576 {
@@ -306,5 +307,24 @@ func TestEmbeddedSnapshot(t *testing.T) {
 		if len(d.Models) < 100 || d.Fetched.IsZero() {
 			t.Fatalf("%s: %d models", d.URL, len(d.Models))
 		}
+	}
+}
+
+func TestParseCapabilitiesOpenRouterAndLiteLLM(t *testing.T) {
+	orJSON := []byte(`{"data":[{"id":"anthropic/claude-sonnet-4","context_length":200000,"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":["tools","reasoning"]}]}`)
+	_, orm, err := Parse(orJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := orm["claude-sonnet-4"].Caps; !reflect.DeepEqual(got, []string{"tools", "vision", "reasoning"}) {
+		t.Fatalf("openrouter caps: %v", got)
+	}
+	llJSON := []byte(`{"deepseek-reasoner":{"litellm_provider":"deepseek","mode":"chat","max_input_tokens":128000,"supports_function_calling":true,"supports_vision":false,"supports_reasoning":true}}`)
+	_, llmMap, err := Parse(llJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := llmMap["deepseek-reasoner"].Caps; !reflect.DeepEqual(got, []string{"tools", "reasoning"}) {
+		t.Fatalf("litellm caps: %v", got)
 	}
 }

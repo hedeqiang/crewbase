@@ -36,6 +36,10 @@ import (
 // visionModel guesses image input for models whose capabilities are unknown.
 var visionModel = regexp.MustCompile(`(?i)(^|/)(gpt-4o|gpt-4\.1|gpt-5|gpt-6|o3|o4|grok-4|grok-2-vision|claude|gemini|pixtral|llama-4|deepseek-flash|kimi-k2\.5|kimi-latest)|(-vl|vl-|vision|qwen3\.5|glm-4\.\dv|glm-5v)`)
 
+// reasoningModel guesses thinking/reasoning support for chat models whose
+// provider listing does not report capabilities explicitly.
+var reasoningModel = regexp.MustCompile(`(?i)(^|/)(o[134]($|[-.])|gpt-[5-9]|codex|deepseek-(reasoner|r1|v3\.[12]|v4)|qwq|qwen3(\.5)?($|[-.])|claude-(3-7|3\.7|4|[a-z]+-(4|5))|gemini-(2\.5|3)|grok-(3-mini|4)|glm-(4\.[5-9]|[5-9])|kimi-k2(\.5|-thinking)|minimax-m[12])|(-thinking|-r1($|[-.])|reasoner)`)
+
 const (
 	mimeDOC  = "application/msword"
 	mimeDOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

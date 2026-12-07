@@ -259,6 +259,9 @@ func (s *Service) rebuildLocked() {
 				m.Input, m.Output, m.CacheRead, m.CacheWrite, m.Image = e.Input, e.Output, e.CacheRead, e.CacheWrite, e.Image
 				m.priceSrc = d.Format
 			}
+			if len(m.Caps) == 0 && len(e.Caps) > 0 {
+				m.Caps = append([]string(nil), e.Caps...)
+			}
 			idx[k] = m
 		}
 	}
@@ -281,6 +284,9 @@ func (s *Service) Lookup(id string) (llm.CatalogEntry, bool) {
 			continue
 		}
 		ce := llm.CatalogEntry{ContextWindow: m.Context, MaxOutput: m.MaxOutput, Kind: m.Kind}
+		if len(m.Caps) > 0 {
+			ce.Capabilities = append([]string(nil), m.Caps...)
+		}
 		if m.priceSrc != "" {
 			ce.Pricing = &llm.Pricing{Input: m.Input, Output: m.Output, CacheRead: m.CacheRead, CacheWrite: m.CacheWrite, Image: m.Image, Source: m.priceSrc}
 		}
