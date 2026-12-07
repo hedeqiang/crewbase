@@ -931,7 +931,7 @@ export const enConversation: Partial<Record<Key, string>> = {
   "goal.short": "Goal",
   "goal.mentionGroup": "Mode",
   "goal.mentionDesc": "Set a goal to keep pursuing",
-  "goal.toggleTitle": "Goal mode (or type @goal): pursue across rounds automatically",
+  "goal.toggleTitle": "Goal mode active: pursue across rounds automatically (click or press Esc to exit)",
   "goal.composerPh": "Describe a goal to keep pursuing across rounds...",
   "goal.startedToast": "Goal started — pause or adjust limits anytime at the top",
   // Heartbeat background card & Goal inline events

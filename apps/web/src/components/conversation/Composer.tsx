@@ -938,17 +938,18 @@ export function Composer({
             <ChevronDown size={14} />
           </button>
           </>)}
-          {/* 目标模式: one-click toggle (or type @goal) to pursue a goal across rounds */}
-          {canGoal && (
+          {/* 目标模式: shown only when selected via @goal (or /goal); click to exit */}
+          {canGoal && goalMode && (
             <button
-              className={"cbtn goalbtn" + (goalMode ? " on" : "")}
+              className="cbtn goalbtn on"
               type="button"
-              aria-pressed={goalMode}
+              aria-pressed={true}
               title={t("goal.toggleTitle")}
               onClick={toggleGoalMode}
             >
               <Target size={15} />
               <span className="lbl">{t("goal.short")}</span>
+              <X size={12} aria-hidden="true" />
             </button>
           )}
           {/* a 模型圆桌 puts the same question to its members' models */}

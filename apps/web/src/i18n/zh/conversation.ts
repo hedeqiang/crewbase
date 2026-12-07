@@ -930,7 +930,7 @@ export const zhConversation = {
   "goal.short": "目标",
   "goal.mentionGroup": "模式",
   "goal.mentionDesc": "设定持续推进的目标",
-  "goal.toggleTitle": "目标模式（也可输入 @goal）：发送后自动分轮推进",
+  "goal.toggleTitle": "目标模式已开启：发送后自动分轮推进（点击或按 Esc 退出）",
   "goal.composerPh": "描述要持续推进的目标，发送后自动多轮执行...",
   "goal.startedToast": "已启动长程目标，可在顶部随时暂停或调整参数",
   // 主动脉搏与目标里程碑
