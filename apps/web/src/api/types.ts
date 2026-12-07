@@ -656,6 +656,21 @@ export interface CrewbaseDesktop {
   permissions?: () => Promise<DesktopPermission[]>;
   requestPermission?: (id: string) => Promise<DesktopPermission[]>;
   openPermissionSettings?: (id: string) => void;
+  /** Built-in MyGo 1.0 native side-panel browser controls */
+  openInBuiltInBrowser?: (url: string) => Promise<void>;
+  toggleBuiltInBrowser?: () => Promise<boolean>;
+  builtInBrowserOpen?: () => Promise<boolean>;
+  openLinksIn?: () => Promise<"builtin" | "external">;
+  setOpenLinksIn?: (v: "builtin" | "external") => Promise<"builtin" | "external">;
+  onBrowserContext?: (fn: (ctx: BrowserContextPayload) => void) => () => void;
+}
+
+export interface BrowserContextPayload {
+  url: string;
+  title: string;
+  selection?: string;
+  errors?: string[];
+  screenshot?: string; // base64 PNG
 }
 
 /** Computer use (features/computertools): GET /api/computer. */
@@ -1071,6 +1086,51 @@ export interface BrowserState {
   canWindow?: boolean;
   /** …and this client runs where that window would open */
   windowHere?: boolean;
+  /** Active browser engine ("builtin" | "chrome") */
+  engine?: string;
+  tabCount?: number;
+  stepLabel?: string;
+  streamable?: boolean;
+}
+export interface BrowserDomainRule {
+  pattern: string;
+  action: "allow" | "ask" | "deny";
+}
+export interface BrowserRulesConfig {
+  mode: "open" | "allowlist";
+  executeRules: BrowserDomainRule[];
+  downloadRules: BrowserDomainRule[];
+}
+export interface BrowserSettings {
+  engine: "builtin" | "chrome" | string;
+  availableEngines: string[];
+  profileMode: "per-agent" | "shared" | string;
+  sidePanelOpen: boolean;
+  rules: BrowserRulesConfig;
+}
+export interface BrowserTabInfo {
+  id: string;
+  url: string;
+  title: string;
+  active: boolean;
+  loading?: boolean;
+  agent?: string;
+  owner: "agent" | "user";
+}
+export interface BrowserStepRecord {
+  id: string;
+  seq: number;
+  agent: string;
+  action: string;
+  summary: string;
+  url?: string;
+  title?: string;
+  x?: number;
+  y?: number;
+  errors?: string[];
+  durationMs: number;
+  at: string;
+  hasFrame: boolean;
 }
 export interface Screenshot {
   mime: string;

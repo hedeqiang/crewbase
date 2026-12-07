@@ -54,6 +54,7 @@ export type SettingsSection =
   | "docs"
   | "artifacts"
   | "computer"
+  | "browser"
   | "webhooks"
   | "proxy"
   | "git"
@@ -74,6 +75,7 @@ const SETTINGS_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
   "docs",
   "artifacts",
   "computer",
+  "browser",
   "webhooks",
   "proxy",
   "git",

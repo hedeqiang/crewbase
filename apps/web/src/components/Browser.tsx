@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { AppWindow, ArrowDown, ArrowUp, CornerDownLeft, Globe, Hand, MonitorSmartphone, MousePointerClick, Undo2 } from "lucide-react";
-import { API, ApiError, type AgentView } from "../api";
+import { AppWindow, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CornerDownLeft, Film, Globe, Hand, MonitorSmartphone, MousePointerClick, Pause, Play, Trash2, Undo2 } from "lucide-react";
+import { API, ApiError, type AgentView, type BrowserStepRecord } from "../api";
 import { t } from "../i18n";
 import { setState, toast, useStore } from "../store";
 export { takeoverReason } from "../lib/takeover";
@@ -15,6 +15,7 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
   // this client runs where a desktop window would open (local desktop only)
   const [here, setHere] = useState(false);
   const [switching, setSwitching] = useState<"open" | "close" | null>(null);
+  const [showTimeline, setShowTimeline] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -140,14 +141,111 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
               <Undo2 size={13} />
               {t("br.handback")}
             </button>
+            <button className="btn ghost" type="button" onClick={() => setShowTimeline((v) => !v)}>
+              <Film size={13} />
+              {t("br.timelineBtn")}
+            </button>
           </>
         ) : (
-          <button className="btn pri" type="button" disabled={busy} onClick={takeover}>
-            <Hand size={13} />
-            {t("br.takeover")}
-          </button>
+          <>
+            <button className="btn pri" type="button" disabled={busy} onClick={takeover}>
+              <Hand size={13} />
+              {t("br.takeover")}
+            </button>
+            <button className="btn ghost" type="button" onClick={() => setShowTimeline((v) => !v)}>
+              <Film size={13} />
+              {t("br.timelineBtn")}
+            </button>
+          </>
         )}
       </div>
+      {showTimeline && <BrowserTimeline agentId={agent.id} />}
+    </div>
+  );
+}
+
+/** Interactive Step Timeline & Keyframe Replay Inspector. */
+export function BrowserTimeline({ agentId }: { agentId: string }) {
+  const [steps, setSteps] = useState<BrowserStepRecord[] | null>(null);
+  const [idx, setIdx] = useState(0);
+  const [playing, setPlaying] = useState(false);
+
+  const load = () => {
+    API.browserTimeline(agentId)
+      .then((r) => {
+        const list = r.steps ?? [];
+        setSteps(list);
+        setIdx((cur) => (list.length ? Math.min(cur, list.length - 1) : 0));
+      })
+      .catch(() => setSteps([]));
+  };
+
+  useEffect(() => {
+    load();
+  }, [agentId]);
+
+  useEffect(() => {
+    if (!playing || !steps || steps.length <= 1) return;
+    const id = window.setInterval(() => {
+      setIdx((i) => {
+        if (i + 1 >= steps.length) {
+          setPlaying(false);
+          return i;
+        }
+        return i + 1;
+      });
+    }, 1100);
+    return () => window.clearInterval(id);
+  }, [playing, steps]);
+
+  if (!steps) return <div className="brtl small muted">{t("common.loading")}</div>;
+  if (!steps.length) return <div className="brtl small muted">{t("br.timelineEmpty")}</div>;
+  const cur = steps[Math.min(idx, steps.length - 1)];
+
+  return (
+    <div className="brtl">
+      <div className="brtl-bar">
+        <button className="ix" type="button" aria-label={t(playing ? "br.pause" : "br.play")} onClick={() => setPlaying((p) => !p)}>
+          {playing ? <Pause size={13} /> : <Play size={13} />}
+        </button>
+        <button className="ix" type="button" disabled={idx <= 0} onClick={() => (setPlaying(false), setIdx((i) => Math.max(0, i - 1)))}>
+          <ChevronLeft size={13} />
+        </button>
+        <span className="brtl-pos mono">
+          {idx + 1} / {steps.length}
+        </span>
+        <button className="ix" type="button" disabled={idx >= steps.length - 1} onClick={() => (setPlaying(false), setIdx((i) => Math.min(steps.length - 1, i + 1)))}>
+          <ChevronRight size={13} />
+        </button>
+        <span className="brtl-sum">
+          <b>{cur.summary || cur.action}</b>
+          {cur.durationMs > 0 && <span className="muted"> · {cur.durationMs}ms</span>}
+        </span>
+        <button
+          className="ix"
+          type="button"
+          title={t("br.timelineClear")}
+          onClick={() => void API.clearBrowserTimeline(agentId).then(() => (setSteps([]), setPlaying(false)))}
+        >
+          <Trash2 size={13} />
+        </button>
+      </div>
+      {cur.hasFrame && (
+        <div className="brtl-stage">
+          <img src={API.browserTimelineFrameURL(agentId, cur.id)} alt={cur.summary} draggable={false} />
+          {cur.x && cur.y ? <span className="clickdot" style={{ left: `${Math.min(98, Math.max(2, (cur.x / 1280) * 100))}%`, top: `${Math.min(98, Math.max(2, (cur.y / 800) * 100))}%` }} /> : null}
+        </div>
+      )}
+      {cur.url && <div className="small muted mono brtl-url">{cur.url}</div>}
+      {cur.errors && cur.errors.length > 0 && (
+        <div className="brtl-errs">
+          {cur.errors.map((e, i) => (
+            <div key={i} className="small errt mono">
+              {e}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -158,45 +256,103 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
   const [url, setUrl] = useState("");
   const [text, setText] = useState("");
   const [dot, setDot] = useState<{ x: number; y: number } | null>(null);
+  const [liveWS, setLiveWS] = useState(false);
   const editing = useRef(false);
   const img = useRef<HTMLImageElement>(null);
   const wheel = useRef(0);
   const live = useRef<string | null>(null); // object URL of the frame on screen
+  const wsRef = useRef<WebSocket | null>(null);
 
-  // ~2 fps; each request waits for the previous one.
+  // Prefer real-time 15-30fps WebSocket Screencast; gracefully fall back to HTTP polling.
   useEffect(() => {
     let stop = false;
     let timer: number | undefined;
-    const tick = async () => {
-      try {
-        const s = await API.screenshotFrame(agentId);
-        if (stop) {
-          if (s.revoke) URL.revokeObjectURL(s.src);
-          return;
+    let ws: WebSocket | null = null;
+
+    const startPolling = () => {
+      if (stop) return;
+      const tick = async () => {
+        try {
+          const s = await API.screenshotFrame(agentId);
+          if (stop) {
+            if (s.revoke) URL.revokeObjectURL(s.src);
+            return;
+          }
+          setShot((prev) => {
+            if (prev?.revoke) URL.revokeObjectURL(prev.src);
+            live.current = s.revoke ? s.src : null;
+            return s;
+          });
+          setErr(null);
+          if (!editing.current && s.url) setUrl(s.url);
+        } catch (e: any) {
+          if (stop) return;
+          if (e instanceof ApiError && e.status === 403) onForbidden();
+          setErr(e?.message ?? String(e));
         }
-        setShot((prev) => {
-          if (prev?.revoke) URL.revokeObjectURL(prev.src);
-          live.current = s.revoke ? s.src : null;
-          return s;
-        });
-        setErr(null);
-        if (!editing.current && s.url) setUrl(s.url);
-      } catch (e: any) {
-        if (stop) return;
-        if (e instanceof ApiError && e.status === 403) onForbidden();
-        setErr(e?.message ?? String(e));
-      }
-      if (!stop) timer = window.setTimeout(tick, 500);
+        if (!stop) timer = window.setTimeout(tick, 350);
+      };
+      void tick();
     };
-    void tick();
+
+    try {
+      ws = new WebSocket(API.browserStreamURL(agentId));
+      wsRef.current = ws;
+      ws.onopen = () => {
+        if (!stop) setLiveWS(true);
+      };
+      ws.onmessage = (ev) => {
+        if (stop) return;
+        try {
+          const msg = JSON.parse(String(ev.data)) as { type?: string; mime?: string; data?: string; width?: number; height?: number; url?: string };
+          if (msg.type === "frame" && msg.data) {
+            const src = `data:${msg.mime || "image/jpeg"};base64,${msg.data}`;
+            setShot((prev) => {
+              if (prev?.revoke) URL.revokeObjectURL(prev.src);
+              live.current = null;
+              return { src, width: msg.width || 1280, height: msg.height || 800, url: msg.url || "", revoke: false };
+            });
+            setErr(null);
+            if (!editing.current && msg.url) setUrl(msg.url);
+          }
+        } catch {
+          /* ignore malformed frame */
+        }
+      };
+      ws.onerror = () => {
+        if (!stop) {
+          setLiveWS(false);
+          wsRef.current = null;
+          startPolling();
+        }
+      };
+      ws.onclose = () => {
+        if (!stop && wsRef.current === ws) {
+          setLiveWS(false);
+          wsRef.current = null;
+        }
+      };
+    } catch {
+      startPolling();
+    }
+
     return () => {
       stop = true;
       window.clearTimeout(timer);
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        ws.close();
+      }
+      if (wsRef.current === ws) wsRef.current = null;
       if (live.current) URL.revokeObjectURL(live.current);
     };
   }, [agentId]);
 
   const send = async (b: Parameters<typeof API.browserInput>[1]) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(b));
+      return;
+    }
     try {
       await API.browserInput(agentId, b);
     } catch (e: any) {
@@ -265,6 +421,7 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
         <span className="livetag">
           <MousePointerClick size={12} />
           {t("br.youControl")}
+          {liveWS && " · LIVE"}
         </span>
       </div>
       <div className="kbdrow">

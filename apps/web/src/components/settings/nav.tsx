@@ -21,6 +21,7 @@ export const NAV: { group: Key; items: { id: SettingsSection; icon: ReactNode }[
     items: [
       { id: "models", icon: <Cpu size={16} /> },
       { id: "market", icon: <Puzzle size={16} /> },
+      { id: "browser", icon: <Globe size={16} /> },
       { id: "computer", icon: <MousePointerClick size={16} /> },
       { id: "approvals", icon: <ListChecks size={16} /> },
     ],

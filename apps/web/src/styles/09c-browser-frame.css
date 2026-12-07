@@ -4,3 +4,22 @@
 .brwin p { margin: 0; line-height: 1.55; }
 .brwin svg { flex: none; margin-top: 1px; }
 .brcard .acts { flex-wrap: wrap; }
+
+/* Browser 2.0 interactive step timeline & keyframe replay */
+.brtl { margin-top: 10px; border: 1px solid var(--border); border-radius: var(--r-10); background: var(--surface); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.brtl-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.brtl-pos { font-size: var(--fs-12); color: var(--text2); padding: 0 4px; }
+.brtl-sum { flex: 1; min-width: 140px; font-size: var(--fs-13); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brtl-stage { position: relative; border-radius: var(--r-8); overflow: hidden; border: 1px solid var(--border); background: var(--sunken); }
+.brtl-stage img { display: block; width: 100%; height: auto; max-height: 360px; object-fit: contain; }
+.brtl-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brtl-errs { display: flex; flex-direction: column; gap: 3px; padding: 6px 8px; border-radius: var(--r-6); background: var(--danger-soft); }
+
+/* Settings › Browser */
+.srow-t { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 200px; }
+.srow-t > b { font-size: var(--fs-13); font-weight: 500; color: var(--text); }
+.brs-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--border); }
+.brs-add .fi { flex: 1; min-width: 180px; }
+.brs-empty { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--border); }
+.brs-pat { font-family: var(--mono); font-size: var(--fs-13); color: var(--text); }
+.brs-row-acts { display: flex; align-items: center; gap: 6px; }

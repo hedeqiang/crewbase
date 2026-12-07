@@ -4,7 +4,7 @@ import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
 import { isComposing } from "../../ime";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, Folder, KeyRound, Lock, Mic, Minimize2, Monitor, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
-import { API, ArenaAPI, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
+import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
 import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
@@ -144,6 +144,38 @@ export function Composer({
     setGoalMode(false);
     setSecretGuard(null);
   }, [sessionId]);
+
+  // Bidirectional context from the native Built-in Side Browser ("引用到对话"):
+  // inserts structured URL + selection + console/network errors into the draft
+  // and attaches the captured PNG screenshot!
+  useEffect(() => {
+    const dt = desktop();
+    if (!dt?.onBrowserContext) return;
+    return dt.onBrowserContext((bctx) => {
+      const parts: string[] = [];
+      if (bctx.title || bctx.url) parts.push(`[网页上下文] ${bctx.title ? `${bctx.title} — ` : ""}${bctx.url}`);
+      if (bctx.selection) parts.push(`选中内容：\n> ${bctx.selection.replace(/\n/g, "\n> ")}`);
+      if (bctx.errors && bctx.errors.length > 0) parts.push(`页面报错：\n${bctx.errors.map((e) => "- " + e).join("\n")}`);
+      const block = parts.join("\n\n");
+      if (block) {
+        const cur = getState().drafts[sessionId] ?? "";
+        setDraftState(sessionId, cur ? `${cur}\n\n${block}\n` : `${block}\n\n`);
+      }
+      if (bctx.screenshot && !channel) {
+        try {
+          const bin = atob(bctx.screenshot);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          const f = new File([arr], `browser-context-${Date.now()}.png`, { type: "image/png" });
+          addFiles(sessionId, agent.id, [f]);
+        } catch {
+          /* ignore screenshot decode issue */
+        }
+      }
+      toast(t("brs.contextAdded"));
+      ta.current?.focus();
+    });
+  }, [sessionId, agent.id, channel]);
 
   const setDraft = (v: string) => {
     setSecretGuard(null);

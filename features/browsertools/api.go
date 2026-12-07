@@ -6,12 +6,17 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"image/png"
 	"net"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/hedeqiang/crewbase/capabilities/browser"
 	"github.com/hedeqiang/crewbase/core/agent"
@@ -252,7 +257,273 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				return nil, nil
 			}})
 
+		// ---- Browser 2.0 settings, actuation rules, tabs & step timeline
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/browser/settings", Devices: mobile,
+			Handle: func(_ context.Context, _ *gateway.Request) (any, error) {
+				engine := "chrome"
+				avail := []string{"chrome"}
+				profileMode := "per-agent"
+				sideOpen := false
+				if ec, ok := b.(browser.EngineController); ok {
+					engine = ec.Engine()
+					avail = ec.AvailableEngines()
+					profileMode = ec.ProfileMode()
+					sideOpen = ec.SidePanelOpen()
+				}
+				rules := RulesConfig{Mode: "open", ExecuteRules: []DomainRule{}, DownloadRules: []DomainRule{}}
+				if rs, ok := kernel.Lookup[*rulesStore](c, RulesServiceKey); ok {
+					rules = rs.Get()
+				}
+				return map[string]any{
+					"engine":           engine,
+					"availableEngines": avail,
+					"profileMode":      profileMode,
+					"sidePanelOpen":    sideOpen,
+					"rules":            rules,
+				}, nil
+			}})
+		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/browser/settings",
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				var in struct {
+					Engine        string       `json:"engine,omitempty"`
+					ProfileMode   string       `json:"profileMode,omitempty"`
+					SidePanelOpen *bool        `json:"sidePanelOpen,omitempty"`
+					Rules         *RulesConfig `json:"rules,omitempty"`
+				}
+				if err := r.Decode(&in); err != nil {
+					return nil, err
+				}
+				if ec, ok := b.(browser.EngineController); ok {
+					if in.Engine != "" {
+						if err := ec.SetEngine(in.Engine); err != nil {
+							return nil, gateway.BadRequest("%v", err)
+						}
+					}
+					if in.ProfileMode != "" {
+						if err := ec.SetProfileMode(in.ProfileMode); err != nil {
+							return nil, gateway.BadRequest("%v", err)
+						}
+					}
+					if in.SidePanelOpen != nil {
+						ec.SetSidePanelOpen(*in.SidePanelOpen)
+					}
+				}
+				if in.Rules != nil {
+					if rs, ok := kernel.Lookup[*rulesStore](c, RulesServiceKey); ok {
+						if err := rs.Set(*in.Rules); err != nil {
+							return nil, gateway.BadRequest("%v", err)
+						}
+					}
+				}
+				return map[string]any{"ok": true}, nil
+			}})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/browser/open",
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				var in struct {
+					URL string `json:"url"`
+				}
+				if err := r.Decode(&in); err != nil {
+					return nil, err
+				}
+				ec, ok := b.(browser.EngineController)
+				if !ok {
+					return nil, gateway.Conflict("built-in browser side panel is only available in the desktop app")
+				}
+				if err := ec.OpenUserTab(strings.TrimSpace(in.URL)); err != nil {
+					return nil, gateway.BadRequest("%v", err)
+				}
+				return map[string]any{"ok": true}, nil
+			}})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/browser/clear-history",
+			Handle: func(_ context.Context, _ *gateway.Request) (any, error) {
+				ec, ok := b.(browser.EngineController)
+				if !ok {
+					return nil, gateway.Conflict("built-in browser is not active")
+				}
+				if err := ec.ClearHistory(); err != nil {
+					return nil, gateway.BadRequest("%v", err)
+				}
+				return map[string]any{"ok": true}, nil
+			}})
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/browser/tabs", Devices: mobile,
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				id := r.Params["id"]
+				if _, err := agentFor(id); err != nil {
+					return nil, err
+				}
+				tabs := []browser.TabInfo{}
+				if tb, ok := b.(browser.TabbedBrowser); ok {
+					tabs = tb.Tabs(id)
+				}
+				return map[string]any{"tabs": tabs}, nil
+			}})
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/browser/timeline", Devices: mobile,
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				id := r.Params["id"]
+				if _, err := agentFor(id); err != nil {
+					return nil, err
+				}
+				steps := []StepRecord{}
+				if ts, ok := kernel.Lookup[*timelineStore](c, TimelineServiceKey); ok {
+					steps = ts.List(id)
+				}
+				return map[string]any{"steps": steps}, nil
+			}})
+		g.Handle(c, gateway.Route{Method: "DELETE", Path: "/api/agents/{id}/browser/timeline",
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				id := r.Params["id"]
+				if _, err := agentFor(id); err != nil {
+					return nil, err
+				}
+				if ts, ok := kernel.Lookup[*timelineStore](c, TimelineServiceKey); ok {
+					ts.Clear(id)
+				}
+				return map[string]any{"ok": true}, nil
+			}})
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/browser/timeline/{stepId}/frame", Devices: mobile,
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				id := r.Params["id"]
+				if _, err := agentFor(id); err != nil {
+					return nil, err
+				}
+				ts, ok := kernel.Lookup[*timelineStore](c, TimelineServiceKey)
+				if !ok {
+					return nil, gateway.NotFound()
+				}
+				data, mime, ok := ts.Frame(id, r.Params["stepId"])
+				if !ok {
+					return nil, gateway.NotFound()
+				}
+				return &gateway.Blob{Name: r.Params["stepId"] + ".png", Mime: mime, Data: data, NoStore: true}, nil
+			}})
+
+		// ---- 30fps Live Screencast + Low-Latency Input WebSocket
+		// Path: /ws/browser-stream?agent=<agentID>&token=<tok>
+		g.Mount(c, "/ws/browser-stream", &browserStreamHandler{g: g, b: b, agentFor: agentFor})
+
 		browser.Changed.Listen(c, func(st browser.State) { g.Hub().Publish("browser.state", st) })
 		return nil
 	},
 })
+
+// browserStreamHandler is a pointer-typed http.Handler (comparable for
+// Gateway.Mount cleanup) serving live 15-30fps Screencast frames and
+// low-latency takeover inputs over a single WebSocket.
+type browserStreamHandler struct {
+	g        *gateway.Gateway
+	b        browser.Browser
+	agentFor func(id string) (*agent.Agent, error)
+}
+
+func (h *browserStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if tok == "" {
+		tok = r.URL.Query().Get("token")
+	}
+	dev, _, ok := h.g.Verify(tok)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
+	if agentID == "" {
+		http.Error(w, "missing agent query param", http.StatusBadRequest)
+		return
+	}
+	if _, err := h.agentFor(agentID); err != nil {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	sum := sha256.Sum256([]byte(tok))
+	callerID := dev + ":" + hex.EncodeToString(sum[:8])
+
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	// Reader goroutine: accepts low-latency human takeover inputs.
+	go func() {
+		defer cancel()
+		for {
+			_, msg, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var in browser.Input
+			if json.Unmarshal(msg, &in) == nil && in.Type != "" {
+				_ = h.b.Input(agentID, callerID, in)
+			}
+		}
+	}()
+
+	writeFrame := func(f browser.ScreencastFrame) error {
+		payload, err := json.Marshal(map[string]any{
+			"type":   "frame",
+			"mime":   f.Mime,
+			"data":   base64.StdEncoding.EncodeToString(f.Data),
+			"width":  f.Width,
+			"height": f.Height,
+			"url":    f.URL,
+			"title":  f.Title,
+			"seq":    f.Seq,
+		})
+		if err != nil {
+			return err
+		}
+		wctx, wcancel := context.WithTimeout(ctx, 3*time.Second)
+		defer wcancel()
+		return conn.Write(wctx, websocket.MessageText, payload)
+	}
+
+	// Prefer native CDP Screencast (15-30fps JPEG push), fallback to fast 160ms capture loop.
+	if sc, ok := h.b.(browser.Screencaster); ok {
+		if ch, err := sc.SubscribeScreencast(ctx, agentID); err == nil {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case f, ok := <-ch:
+					if !ok {
+						return
+					}
+					if err := writeFrame(f); err != nil {
+						return
+					}
+				}
+			}
+		}
+	}
+
+	ticker := time.NewTicker(160 * time.Millisecond)
+	defer ticker.Stop()
+	var seq uint64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			st := h.b.State(agentID)
+			if st.TakenOverBy != "" && st.TakenOverBy != callerID {
+				return
+			}
+			img, err := h.b.Screenshot(agentID)
+			if err != nil || len(img) == 0 {
+				continue
+			}
+			seq++
+			wPx, hPx := 0, 0
+			if cfg, err := png.DecodeConfig(bytes.NewReader(img)); err == nil {
+				wPx, hPx = cfg.Width, cfg.Height
+			}
+			if err := writeFrame(browser.ScreencastFrame{
+				Data: img, Mime: "image/png", Width: wPx, Height: hPx, URL: st.URL, Title: st.Title, Seq: seq,
+			}); err != nil {
+				return
+			}
+		}
+	}
+}

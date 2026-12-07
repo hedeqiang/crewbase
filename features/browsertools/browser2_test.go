@@ -1,0 +1,367 @@
+package browsertools
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/browser"
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
+	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/kernel"
+)
+
+func TestRulesPortIsolationAndPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "browser-rules.json")
+	rs := newRulesStore(path)
+	if raw, _ := json.Marshal(rs.Get()); strings.Contains(string(raw), "null") {
+		t.Fatalf("empty rules must marshal as [], never null: %s", string(raw))
+	}
+
+	if err := rs.Set(RulesConfig{
+		Mode: "allowlist",
+		ExecuteRules: []DomainRule{
+			{Pattern: "localhost:3000", Action: RuleAllow},
+			{Pattern: "*.example.com", Action: RuleAllow},
+			{Pattern: "evil.example.com", Action: RuleDeny},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reload from disk to verify persistence.
+	rs2 := newRulesStore(path)
+
+	if act, key := rs2.Evaluate("s1", "http://localhost:3000/checkout"); act != RuleAllow || key != "localhost:3000" {
+		t.Fatalf("localhost:3000 = %v, %q", act, key)
+	}
+	// Port isolation: localhost:8080 must NOT inherit localhost:3000!
+	if act, key := rs2.Evaluate("s1", "http://localhost:8080/admin"); act != RuleAsk || key != "localhost:8080" {
+		t.Fatalf("localhost:8080 = %v, %q; want ask", act, key)
+	}
+	if act, _ := rs2.Evaluate("s1", "https://docs.example.com/guide"); act != RuleAllow {
+		t.Fatalf("docs.example.com = %v; want allow", act)
+	}
+	// Explicit deny beats wildcard allow.
+	if act, _ := rs2.Evaluate("s1", "https://evil.example.com/"); act != RuleDeny {
+		t.Fatalf("evil.example.com = %v; want deny", act)
+	}
+	// Conversation grant applies only to that session.
+	rs2.GrantSession("s1", "api.stripe.com")
+	if act, _ := rs2.Evaluate("s1", "https://api.stripe.com/v1"); act != RuleAllow {
+		t.Fatalf("s1 granted host = %v; want allow", act)
+	}
+	if act, _ := rs2.Evaluate("s2", "https://api.stripe.com/v1"); act != RuleAsk {
+		t.Fatalf("s2 ungranted host = %v; want ask", act)
+	}
+}
+
+func TestTimelineRingBuffer(t *testing.T) {
+	ts := newTimelineStore()
+	for i := 0; i < maxTimelineSteps+5; i++ {
+		ts.Record(StepRecord{Agent: "kai", Action: "click", Summary: "step"}, []byte{0x89, 0x50, 0x4E, 0x47}, "image/png")
+	}
+	list := ts.List("kai")
+	if len(list) != maxTimelineSteps {
+		t.Fatalf("len(list) = %d, want %d", len(list), maxTimelineSteps)
+	}
+	last := list[len(list)-1]
+	data, mime, ok := ts.Frame("kai", last.ID)
+	if !ok || mime != "image/png" || len(data) != 4 {
+		t.Fatalf("Frame = %v %q %d", ok, mime, len(data))
+	}
+	ts.Clear("kai")
+	if len(ts.List("kai")) != 0 {
+		t.Fatal("Clear did not empty timeline")
+	}
+}
+
+type mockVisualBrowser struct {
+	mu    sync.Mutex
+	ctl   *browser.Control
+	page  *mockVisualPage
+	tabs  []browser.TabInfo
+	input []browser.Input
+}
+
+type mockVisualPage struct {
+	url       string
+	title     string
+	png       []byte
+	evalLog   []string
+	diag      browser.Diagnostics
+	lastLabel string
+}
+
+func (p *mockVisualPage) Navigate(_ context.Context, u string) error { p.url = u; return nil }
+func (p *mockVisualPage) Back(_ context.Context) error               { return nil }
+func (p *mockVisualPage) Click(_ context.Context, _, _ float64) error {
+	p.evalLog = append(p.evalLog, "click")
+	return nil
+}
+func (p *mockVisualPage) Hover(_ context.Context, _, _ float64) error {
+	p.evalLog = append(p.evalLog, "hover")
+	return nil
+}
+func (p *mockVisualPage) DoubleClick(_ context.Context, _, _ float64) error { return nil }
+func (p *mockVisualPage) RightClick(_ context.Context, _, _ float64) error  { return nil }
+func (p *mockVisualPage) SetViewport(_ context.Context, _, _ int) error     { return nil }
+func (p *mockVisualPage) InsertText(_ context.Context, s string) error {
+	p.evalLog = append(p.evalLog, "type:"+s)
+	return nil
+}
+func (p *mockVisualPage) Key(_ context.Context, k string) error {
+	p.evalLog = append(p.evalLog, "key:"+k)
+	return nil
+}
+func (p *mockVisualPage) Scroll(_ context.Context, _, _, _ float64) error {
+	p.evalLog = append(p.evalLog, "scroll")
+	return nil
+}
+func (p *mockVisualPage) Screenshot(_ context.Context) ([]byte, error) { return p.png, nil }
+func (p *mockVisualPage) Location(_ context.Context) (string, string, error) {
+	return p.url, p.title, nil
+}
+func (p *mockVisualPage) Diagnostics(_ context.Context) (browser.Diagnostics, error) {
+	d := p.diag
+	p.diag = browser.Diagnostics{}
+	return d, nil
+}
+func (p *mockVisualPage) SetAgentStatus(_ context.Context, label string, _, _ float64, _ bool) {
+	if label != "" {
+		p.lastLabel = label
+	}
+}
+func (p *mockVisualPage) Eval(_ context.Context, expr string, out any) error {
+	switch {
+	case expr == readyJS:
+		return json.Unmarshal([]byte(`"complete"`), out)
+	case strings.Contains(expr, "__crewbaseRefs = refs"):
+		snap := map[string]any{
+			"url": p.url, "title": p.title,
+			"lines": []string{"[1] input[text] \"Email\"", "[2] input[password] \"Password\"", "[3] button \"Sign In\""},
+			"marks": []int{1, 2, 3},
+			"refs":  3,
+			"hints": map[string]bool{"password": true},
+		}
+		b, _ := json.Marshal(snap)
+		return json.Unmarshal(b, out)
+	case strings.Contains(expr, "scrollIntoView") && strings.Contains(expr, "sensitive"):
+		if strings.Contains(expr, ")(2,") {
+			return json.Unmarshal([]byte(`{"sensitive":"password"}`), out)
+		}
+		return json.Unmarshal([]byte(`{"ok":true}`), out)
+	case strings.Contains(expr, "secretVal"):
+		p.evalLog = append(p.evalLog, "vault_fill")
+		return json.Unmarshal([]byte(`{"ok":true}`), out)
+	case strings.Contains(expr, "elementFromPoint"):
+		return json.Unmarshal([]byte(`{"x":100,"y":200}`), out)
+	}
+	if out != nil {
+		return json.Unmarshal([]byte(`{}`), out)
+	}
+	return nil
+}
+
+func (m *mockVisualBrowser) Session(_ context.Context, id string) (*browser.Session, error) {
+	return browser.NewSession(id, m.page, m.ctl, nil), nil
+}
+func (m *mockVisualBrowser) Release(string) {}
+func (m *mockVisualBrowser) Takeover(id, by string) error {
+	_, err := m.ctl.Begin(id, by)
+	return err
+}
+func (m *mockVisualBrowser) Handback(id string) error { return m.ctl.End(id) }
+func (m *mockVisualBrowser) State(id string) browser.State {
+	by, since := m.ctl.Holder(id)
+	return browser.State{Agent: id, Running: true, URL: m.page.url, Title: m.page.title, TakenOverBy: by, Since: since, Engine: "builtin"}
+}
+func (m *mockVisualBrowser) Screenshot(string) ([]byte, error) { return m.page.png, nil }
+func (m *mockVisualBrowser) Input(_ string, _ string, in browser.Input) error {
+	m.mu.Lock()
+	m.input = append(m.input, in)
+	m.mu.Unlock()
+	return nil
+}
+func (m *mockVisualBrowser) AwaitHandback(ctx context.Context, id string) (browser.State, error) {
+	return m.State(id), m.ctl.Await(ctx, id)
+}
+func (m *mockVisualBrowser) Tabs(string) []browser.TabInfo { return m.tabs }
+func (m *mockVisualBrowser) OpenTab(_ context.Context, id, u string) (browser.TabInfo, error) {
+	tb := browser.TabInfo{ID: "tab-2", URL: u, Title: "New", Active: true, Agent: id, Owner: "agent"}
+	m.tabs = append(m.tabs, tb)
+	return tb, nil
+}
+func (m *mockVisualBrowser) SwitchTab(_ context.Context, _, _ string) error { return nil }
+func (m *mockVisualBrowser) CloseTab(_ context.Context, _, _ string) error  { return nil }
+
+func TestBrowserTools2BatchScreenshotVaultFillAndStream(t *testing.T) {
+	h := kernel.NewHost(nil)
+	defer h.Close()
+
+	// Minimal 1x1 PNG
+	pngBytes := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
+		0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+		0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
+		0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	mb := &mockVisualBrowser{
+		ctl: browser.NewControl(h),
+		page: &mockVisualPage{
+			url:   "https://app.example.com/login",
+			title: "Login",
+			png:   pngBytes,
+			diag: browser.Diagnostics{
+				Console: []browser.ConsoleEntry{{Level: "error", Text: "Uncaught TypeError: sk-secret1234567890abcdef"}},
+				Network: []browser.NetworkError{{Method: "POST", URL: "https://app.example.com/api/pay?token=abc", Status: 500, Reason: "Internal Error"}},
+			},
+		},
+		tabs: []browser.TabInfo{{ID: "tab-1", URL: "https://app.example.com/login", Title: "Login", Active: true, Agent: "kai", Owner: "agent"}},
+	}
+
+	root := t.TempDir()
+	for _, l := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, nil},
+		{tools.Plugin, nil},
+		{approval.Plugin, nil},
+		{approval.DesktopPlugin, nil},
+		{credentials.Plugin, map[string]any{"root": root}},
+		{gateway.Plugin, map[string]any{"addr": "127.0.0.1:0", "token": "tok123"}},
+	} {
+		if _, err := h.Load(l.s, kernel.LoadOptions{Config: l.cfg}); err != nil {
+			t.Fatalf("load %s: %v", l.s.Name, err)
+		}
+	}
+	if _, err := h.Load(kernel.Spec{
+		Name: "mock-browser",
+		Apply: func(c *kernel.Context) error {
+			return c.Provide(browser.ServiceKey, browser.Browser(mb))
+		},
+	}, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Load(Plugin, kernel.LoadOptions{Config: map[string]any{"dir": root}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Load(APIPlugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	r := h.Root()
+	reg := kernel.Use[*tools.Registry](r, tools.ServiceKey)
+	st := kernel.Use[*session.Store](r, session.ServiceKey)
+	cs := kernel.Use[*credentials.Service](r, credentials.ServiceKey)
+	inbox := kernel.Use[*approval.Inbox](r, approval.InboxKey)
+	gw := kernel.Use[*gateway.Gateway](r, gateway.ServiceKey)
+	ss, _ := st.Create(session.Meta{Kind: "agent"})
+	ws := t.TempDir()
+
+	run := func(name string, args any) tools.Execution {
+		b, _ := json.Marshal(args)
+		return reg.Run(context.Background(), r, tools.Call{
+			ID: session.NewID("call"), Name: name, Args: b,
+			Agent: "kai", Mode: agent.ModeSandbox, Workspace: ws, Session: ss,
+		})
+	}
+
+	// 1. Open populates refs, records timeline step, and includes redacted diagnostics!
+	ex := run(ToolOpen, map[string]any{"url": "https://app.example.com/login"})
+	if ex.Result.IsError {
+		t.Fatalf("open failed: %s", ex.Result.Content)
+	}
+	if !strings.Contains(ex.Result.Content, "[console.error] Uncaught TypeError: [redacted]") {
+		t.Fatalf("diagnostics missing or not redacted: %s", ex.Result.Content)
+	}
+	if strings.Contains(ex.Result.Content, "token=abc") {
+		t.Fatalf("network URL query token was not stripped: %s", ex.Result.Content)
+	}
+
+	// 2. browser_screenshot captures PNG attachment!
+	exShot := run(ToolScreenshot, map[string]any{})
+	if exShot.Result.IsError || len(exShot.Result.Attachments) != 1 || exShot.Result.Attachments[0].Mime != "image/png" {
+		t.Fatalf("screenshot failed: %+v", exShot.Result)
+	}
+
+	// 3. browser_act_batch runs multi-step sequence and refuses password field [2]!
+	exBatch := run(ToolActBatch, map[string]any{
+		"steps": []map[string]any{
+			{"action": "type", "ref": 1, "text": "alice@example.com"},
+			{"action": "type", "ref": 2, "text": "hunter2"},
+		},
+	})
+	if !exBatch.Result.IsError || !strings.Contains(exBatch.Result.Content, "password field") {
+		t.Fatalf("batch should refuse password field [2], got: %s", exBatch.Result.Content)
+	}
+
+	// 4. browser_vault_fill rejects internal provider key, allows user secret after approval without leaking plaintext!
+	_ = cs.Set("vault:crewbase/openai", "sk-internal-do-not-expose-123456")
+	_ = cs.Set("vault:crewbase/staging_pw", "MySuperSecretPass123!")
+	exBadFill := run(ToolVaultFill, map[string]any{"ref": 2, "secret_ref": "vault:crewbase/openai"})
+	if !exBadFill.Result.IsError {
+		t.Fatal("vault_fill must reject internal provider ref")
+	}
+	done := make(chan tools.Execution, 1)
+	go func() {
+		done <- run(ToolVaultFill, map[string]any{"ref": 2, "secret_ref": "vault:crewbase/staging_pw"})
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if p := inbox.Pending(); len(p) > 0 {
+			inbox.Decide(p[0].CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce, By: "desktop"})
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	exFill := <-done
+	if exFill.Result.IsError || strings.Contains(exFill.Result.Content, "MySuperSecretPass123!") {
+		t.Fatalf("vault_fill failed or leaked: %+v", exFill.Result)
+	}
+
+	// 5. Step timeline recorded multiple steps!
+	ts := kernel.Use[*timelineStore](r, TimelineServiceKey)
+	if steps := ts.List("kai"); len(steps) < 3 {
+		t.Fatalf("expected >= 3 recorded timeline steps, got %d", len(steps))
+	}
+
+	// 6. WebSocket Screencast stream connects on live gateway, pushes frame, and forwards input!
+	wsURL := "ws://" + gw.Addr() + "/ws/browser-stream?agent=kai&token=tok123"
+	wsCtx, wsCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer wsCancel()
+	conn, _, err := websocket.Dial(wsCtx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("ws dial: %v", err)
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "")
+	_, msg, err := conn.Read(wsCtx)
+	if err != nil {
+		t.Fatalf("ws read frame: %v", err)
+	}
+	if !strings.Contains(string(msg), `"type":"frame"`) {
+		t.Fatalf("unexpected ws frame: %s", string(msg))
+	}
+	_ = conn.Write(wsCtx, websocket.MessageText, []byte(`{"type":"click","x":42,"y":84}`))
+	time.Sleep(50 * time.Millisecond)
+	mb.mu.Lock()
+	gotIn := append([]browser.Input(nil), mb.input...)
+	mb.mu.Unlock()
+	if len(gotIn) == 0 || gotIn[0].X != 42 {
+		t.Fatalf("ws input not forwarded: %+v", gotIn)
+	}
+}

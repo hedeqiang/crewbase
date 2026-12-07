@@ -73,6 +73,107 @@ type State struct {
 	Window bool `json:"window,omitempty"`
 	// CanWindow is true when a takeover can switch to a desktop window.
 	CanWindow bool `json:"canWindow,omitempty"`
+	// Engine identifies the active browser engine ("builtin" or "chrome").
+	Engine string `json:"engine,omitempty"`
+	// TabCount is the number of tabs owned by this agent.
+	TabCount int `json:"tabCount,omitempty"`
+	// StepLabel describes the agent's current live browser action.
+	StepLabel string `json:"stepLabel,omitempty"`
+	// Streamable is true when the provider supports real-time WebSocket screencast.
+	Streamable bool `json:"streamable,omitempty"`
+}
+
+// TabInfo describes a single browser tab.
+type TabInfo struct {
+	ID      string `json:"id"`
+	URL     string `json:"url"`
+	Title   string `json:"title"`
+	Active  bool   `json:"active"`
+	Loading bool   `json:"loading,omitempty"`
+	Agent   string `json:"agent,omitempty"`
+	Owner   string `json:"owner"` // "agent" | "user"
+}
+
+// ConsoleEntry is a captured browser console error or warning.
+type ConsoleEntry struct {
+	Level string    `json:"level"`
+	Text  string    `json:"text"`
+	URL   string    `json:"url,omitempty"`
+	Line  int       `json:"line,omitempty"`
+	At    time.Time `json:"at,omitzero"`
+}
+
+// NetworkError is a failed HTTP/fetch/XHR request observed in the page.
+type NetworkError struct {
+	Method string    `json:"method,omitempty"`
+	URL    string    `json:"url"`
+	Status int       `json:"status,omitempty"`
+	Reason string    `json:"reason,omitempty"`
+	At     time.Time `json:"at,omitzero"`
+}
+
+// Diagnostics holds recent console errors and failed network requests.
+type Diagnostics struct {
+	Console []ConsoleEntry `json:"console,omitempty"`
+	Network []NetworkError `json:"network,omitempty"`
+}
+
+// ScreencastFrame is one live frame pushed over WebSocket screencast.
+type ScreencastFrame struct {
+	Data   []byte
+	Mime   string // "image/jpeg" | "image/png"
+	Width  int
+	Height int
+	URL    string
+	Title  string
+	Seq    uint64
+}
+
+// VisualPage is an optional extension of Page for richer human-like input,
+// viewport resizing, live virtual cursor overlays, and console/network capture.
+type VisualPage interface {
+	Hover(ctx context.Context, x, y float64) error
+	DoubleClick(ctx context.Context, x, y float64) error
+	RightClick(ctx context.Context, x, y float64) error
+	SetViewport(ctx context.Context, width, height int) error
+	Diagnostics(ctx context.Context) (Diagnostics, error)
+	SetAgentStatus(ctx context.Context, label string, x, y float64, showCursor bool)
+}
+
+// UploadPage is an optional extension of Page for attaching local files to
+// `<input type="file">` elements.
+type UploadPage interface {
+	UploadFiles(ctx context.Context, frame string, localRef int, paths []string) error
+}
+
+// TabbedBrowser is an optional extension of Browser for managing multiple
+// isolated tabs per agent.
+type TabbedBrowser interface {
+	Tabs(agentID string) []TabInfo
+	OpenTab(ctx context.Context, agentID, rawURL string) (TabInfo, error)
+	SwitchTab(ctx context.Context, agentID, tabID string) error
+	CloseTab(ctx context.Context, agentID, tabID string) error
+}
+
+// Screencaster is an optional extension of Browser that streams live frames
+// (e.g. CDP Page.startScreencast at 15-30fps) instead of 2fps PNG polling.
+type Screencaster interface {
+	SubscribeScreencast(ctx context.Context, agentID string) (<-chan ScreencastFrame, error)
+}
+
+// EngineController is an optional extension of Browser exposed by desktop
+// dual-engine builds so settings can inspect/switch active engines and open
+// user tabs in the built-in side-panel browser.
+type EngineController interface {
+	Engine() string
+	AvailableEngines() []string
+	SetEngine(engine string) error
+	ProfileMode() string
+	SetProfileMode(mode string) error
+	OpenUserTab(rawURL string) error
+	SetSidePanelOpen(open bool)
+	SidePanelOpen() bool
+	ClearHistory() error
 }
 
 // Windower is implemented by browsers whose takeover can move from the

@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
@@ -289,4 +290,93 @@ func (s *Session) ChildFrame(ctx context.Context, frame string, index int) (stri
 		return e
 	})
 	return id, err
+}
+
+// Screenshot captures the visible viewport as PNG only when no person is
+// controlling the browser (takeover isolation is strictly enforced).
+func (s *Session) Screenshot(ctx context.Context) ([]byte, error) {
+	var img []byte
+	if err := s.do(ctx, func(ctx context.Context) error {
+		var e error
+		img, e = s.page.Screenshot(ctx)
+		return e
+	}); err != nil {
+		return nil, err
+	}
+	return img, nil
+}
+
+// Hover moves the pointer to (x, y) without clicking.
+func (s *Session) Hover(ctx context.Context, x, y float64) error {
+	if vp, ok := s.page.(VisualPage); ok {
+		return s.do(ctx, func(ctx context.Context) error { return vp.Hover(ctx, x, y) })
+	}
+	return nil
+}
+
+// DoubleClick double-clicks at (x, y).
+func (s *Session) DoubleClick(ctx context.Context, x, y float64) error {
+	if vp, ok := s.page.(VisualPage); ok {
+		return s.do(ctx, func(ctx context.Context) error { return vp.DoubleClick(ctx, x, y) })
+	}
+	return s.do(ctx, func(ctx context.Context) error {
+		if err := s.page.Click(ctx, x, y); err != nil {
+			return err
+		}
+		return s.page.Click(ctx, x, y)
+	})
+}
+
+// RightClick context-clicks at (x, y).
+func (s *Session) RightClick(ctx context.Context, x, y float64) error {
+	if vp, ok := s.page.(VisualPage); ok {
+		return s.do(ctx, func(ctx context.Context) error { return vp.RightClick(ctx, x, y) })
+	}
+	return nil
+}
+
+// SetViewport resizes the page viewport (when supported by the provider).
+func (s *Session) SetViewport(ctx context.Context, width, height int) error {
+	if vp, ok := s.page.(VisualPage); ok {
+		return s.do(ctx, func(ctx context.Context) error { return vp.SetViewport(ctx, width, height) })
+	}
+	return nil
+}
+
+// Diagnostics drains recent console errors and failed network requests.
+func (s *Session) Diagnostics(ctx context.Context) (Diagnostics, error) {
+	vp, ok := s.page.(VisualPage)
+	if !ok {
+		return Diagnostics{}, nil
+	}
+	var d Diagnostics
+	err := s.do(ctx, func(ctx context.Context) error {
+		var e error
+		d, e = vp.Diagnostics(ctx)
+		return e
+	})
+	return d, err
+}
+
+// SetAgentStatus updates the live virtual cursor and status pill overlay.
+func (s *Session) SetAgentStatus(ctx context.Context, label string, x, y float64, showCursor bool) {
+	vp, ok := s.page.(VisualPage)
+	if !ok {
+		return
+	}
+	_ = s.do(ctx, func(ctx context.Context) error {
+		vp.SetAgentStatus(ctx, label, x, y, showCursor)
+		return nil
+	})
+}
+
+// UploadFiles attaches local files to an <input type="file"> element.
+func (s *Session) UploadFiles(ctx context.Context, frame string, localRef int, paths []string) error {
+	up, ok := s.page.(UploadPage)
+	if !ok {
+		return errors.New("this browser engine does not support programmatic file uploads")
+	}
+	return s.do(ctx, func(ctx context.Context) error {
+		return up.UploadFiles(ctx, frame, localRef, paths)
+	})
 }

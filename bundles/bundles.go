@@ -167,7 +167,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "delegate", Name: "@crewbase/delegate"},
 	{ID: "workflows", Name: "@crewbase/workflows", Config: map[string]any{"dir": "${root}"}},
 	{ID: "browser", Name: "@crewbase/browser-chrome"},
-	{ID: "browser-tools", Name: "@crewbase/browser-tools"},
+	{ID: "browser-tools", Name: "@crewbase/browser-tools", Config: map[string]any{"dir": "${root}"}},
 	{ID: "mcp", Name: "@crewbase/mcp", Config: map[string]any{"dir": "${root}"}},
 	// Open Agent Docs (docs/agentdocs.md): idle until a server is connected.
 	{ID: "agentdocs", Name: "@crewbase/agentdocs", Config: map[string]any{"dir": "${root}"}},

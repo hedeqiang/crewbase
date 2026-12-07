@@ -101,6 +101,7 @@ func preloadScript(origin, version string) string {
 	v, _ := json.Marshal(version)
 	p, _ := json.Marshal(runtime.GOOS)
 	ev, _ := json.Marshal(updateEvent.Name())
+	bcev, _ := json.Marshal(browserContextEvent.Name())
 	return `(() => {
   if (window.top !== window || location.origin !== ` + string(o) + ` || !window.mygo) return;
   if (` + string(p) + ` === "darwin" || ` + string(p) + ` === "windows") {
@@ -131,6 +132,15 @@ func preloadScript(origin, version string) string {
       permissions: () => window.mygo.call("Desktop.Permissions"),
       requestPermission: (id) => window.mygo.call("Desktop.RequestPermission", String(id)),
       openPermissionSettings: (id) => { call("OpenPermissionSettings", String(id)); },
+      openInBuiltInBrowser: (url) => window.mygo.call("Desktop.OpenInBuiltInBrowser", String(url || "")),
+      toggleBuiltInBrowser: () => window.mygo.call("Desktop.ToggleBuiltInBrowser"),
+      builtInBrowserOpen: () => window.mygo.call("Desktop.BuiltInBrowserOpen"),
+      openLinksIn: () => window.mygo.call("Desktop.OpenLinksIn"),
+      setOpenLinksIn: (v) => window.mygo.call("Desktop.SetOpenLinksIn", String(v || "builtin")),
+      onBrowserContext: (fn) => {
+        if (typeof fn !== "function") return () => {};
+        return window.mygo.on(` + string(bcev) + `, (ctx) => { try { fn(ctx); } catch (e) { console.warn("crewbaseDesktop.onBrowserContext", e); } });
+      },
     }),
   });
 })();`
@@ -145,4 +155,38 @@ func (d Desktop) SetKeepRunning(on bool) bool {
 	d.s.prefs.setKeepRunning(on)
 	d.s.updateTray()
 	return d.s.prefs.keepRunning()
+}
+
+// OpenInBuiltInBrowser opens an http(s) URL directly inside the native
+// side-panel built-in browser (expanding the panel if collapsed).
+func (d Desktop) OpenInBuiltInBrowser(rawURL string) error {
+	if rawURL != "" {
+		u, err := url.Parse(rawURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return errors.New("only http and https URLs can open in the built-in browser")
+		}
+	}
+	return d.s.sideBrowser().OpenUserTab(rawURL)
+}
+
+// ToggleBuiltInBrowser toggles visibility of the right-hand native browser pane.
+func (d Desktop) ToggleBuiltInBrowser() bool {
+	sb := d.s.sideBrowser()
+	next := !sb.SidePanelOpen()
+	sb.SetSidePanelOpen(next)
+	return next
+}
+
+// BuiltInBrowserOpen reports whether the native side-panel browser is expanded.
+func (d Desktop) BuiltInBrowserOpen() bool {
+	return d.s.sideBrowser().SidePanelOpen()
+}
+
+// OpenLinksIn reports "builtin" or "external".
+func (d Desktop) OpenLinksIn() string { return d.s.prefs.openLinksIn() }
+
+// SetOpenLinksIn changes where external links clicked in chat open.
+func (d Desktop) SetOpenLinksIn(v string) string {
+	d.s.prefs.setOpenLinksIn(v)
+	return d.s.prefs.openLinksIn()
 }

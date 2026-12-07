@@ -17,6 +17,7 @@ import (
 	"github.com/hedeqiang/crewbase/apps/launch"
 	"github.com/hedeqiang/crewbase/apps/web"
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/browser"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/features/gateway"
@@ -73,7 +74,7 @@ func (d *daemon) post(n notify.Notification) {
 // startDaemon attaches to a running crewd that accepts our token on
 // 127.0.0.1:7788 (CREWBASE_ADDR), or starts the host in this process: on 7788 when the port
 // is free, else on a free port (the address comes from gateway.Listening).
-func startDaemon() (*daemon, error) {
+func startDaemon(s *shell) (*daemon, error) {
 	d := &daemon{
 		root:    launch.DefaultRoot(),
 		changed: make(chan struct{}, 1),
@@ -96,7 +97,7 @@ func startDaemon() (*daemon, error) {
 	} else {
 		ln.Close()
 	}
-	if err := d.startHost(addr); err != nil {
+	if err := d.startHost(s, addr); err != nil {
 		return nil, err
 	}
 	slog.Info("desktop: started crewd in-process", "addr", d.addr, "root", d.root)
@@ -133,7 +134,7 @@ func healthy(addr, token string) bool {
 // gateway plugin applies, so it must be observed from the start), and the
 // desktop-native notify channel, loaded as a plugin so it follows the
 // notify service through reloads.
-func (d *daemon) startHost(addr string) error {
+func (d *daemon) startHost(s *shell, addr string) error {
 	if web.Available() {
 		gateway.Static = web.Dist
 	} else {
@@ -147,11 +148,35 @@ func (d *daemon) startHost(addr string) error {
 	if err != nil {
 		return err
 	}
+	// Replace the standalone Chrome browser entry with our desktop dual-engine
+	// provider (MyGo 1.0 native side-panel Built-in Browser + optional Chrome CDP).
+	filtered := make([]kernel.Entry, 0, len(entries))
+	for _, e := range entries {
+		if e.ID == "browser" && e.Name == "@crewbase/browser-chrome" {
+			continue
+		}
+		filtered = append(filtered, e)
+	}
 	h := kernel.NewHost(nil)
 	var listening atomic.Value
 	gateway.Listening.Listen(h.Root(), func(a string) { listening.Store(a) })
 	approval.Changed.Listen(h.Root(), func(struct{}) { d.poke() })
 	agent.StatusChanged.Listen(h.Root(), func(agent.StatusEvent) { d.poke() })
+	if _, err := h.Load(kernel.Spec{
+		Name:        "@crewbase/browser-desktop",
+		Optional:    []string{agent.ServiceKey},
+		Description: "Desktop dual-engine browser (MyGo 1.0 built-in native WebView + Chrome CDP).",
+		Apply: func(c *kernel.Context) error {
+			db := newDualBrowser(s, c, d.root)
+			s.mu.Lock()
+			s.browser = db
+			s.mu.Unlock()
+			agent.Deleted.Listen(c, func(id string) { db.Release(id) })
+			return c.Provide(browser.ServiceKey, browser.Browser(db))
+		},
+	}, kernel.LoadOptions{ID: "browser"}); err != nil {
+		return err
+	}
 	if _, err := h.Load(kernel.Spec{
 		Name:        "@crewbase/desktop-native",
 		Inject:      []string{notify.ServiceKey},
@@ -163,7 +188,7 @@ func (d *daemon) startHost(addr string) error {
 	}, kernel.LoadOptions{ID: "desktop-native"}); err != nil {
 		return err
 	}
-	if err := h.ApplyEntries(entries); err != nil {
+	if err := h.ApplyEntries(filtered); err != nil {
 		h.Log().Warn("some plugins failed", "err", err)
 	}
 	for _, p := range h.Plugins() {

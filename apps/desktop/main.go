@@ -28,6 +28,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/hedeqiang/crewbase/internal/loginpath"
 	"github.com/hedeqiang/crewbase/kernel"
 	// The UI is written in Chinese: MyGo's own menus, dialogs and roles
@@ -54,6 +56,9 @@ type shell struct {
 	mu      sync.Mutex
 	d       *daemon
 	win     *mygo.Window
+	appView *mygo.WebView
+	browser *dualBrowser
+	side    *builtinBrowser // always available even in attach mode
 	tray    *mygo.Tray
 	needs   []need
 	pending int // len(needs), for the badge
@@ -158,6 +163,32 @@ func (s *shell) window() *mygo.Window {
 	return s.win
 }
 
+func (s *shell) mainPage() *mygo.Page {
+	s.mu.Lock()
+	av := s.appView
+	w := s.win
+	s.mu.Unlock()
+	if av != nil {
+		return av.Page()
+	}
+	if w != nil {
+		return w.Page()
+	}
+	return nil
+}
+
+func (s *shell) sideBrowser() *builtinBrowser {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.browser != nil {
+		return s.browser.builtin
+	}
+	if s.side == nil {
+		s.side = newBuiltinBrowser(s, nil, nil)
+	}
+	return s.side
+}
+
 // ready runs on the main thread once the app has launched.
 func (s *shell) ready() {
 	tray, err := mygo.NewTray(mygo.TrayOptions{
@@ -185,7 +216,7 @@ func (s *shell) ready() {
 }
 
 func (s *shell) boot() {
-	d, err := startDaemon()
+	d, err := startDaemon(s)
 	if err == nil {
 		proxyDaemon.Store(d) // updates follow its proxy setting (proxy.go)
 	}
@@ -209,13 +240,17 @@ func (s *shell) boot() {
 }
 
 // newWindow runs on the main thread, so its listeners are in place before
-// the page can be ready.
+// the page can be ready. The window uses MyGo 1.0's native Content layout so
+// Crewbase's main React WebView and the collapsible native Built-in Browser
+// side panel live seamlessly in one 60fps window with zero Chrome setup.
 func (s *shell) newWindow() {
 	d := s.daemon()
 	origin := d.baseURL()
+	sb := s.sideBrowser()
+	appSig := ui.NewSignalFunc[*mygo.WebView](nil, func(a, b *mygo.WebView) bool { return a == b })
+
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:                appName,
-		URL:                  origin + "/?token=" + url.QueryEscape(d.token),
 		Width:                1200,
 		Height:               780,
 		MinWidth:             820,
@@ -227,6 +262,28 @@ func (s *shell) newWindow() {
 		TrafficLightPosition: &mygo.Point{X: trafficLightX, Y: trafficLightY},
 		BackgroundColor:      "light-dark(#F5F5F6, #1A1A1A)",
 		Vibrancy:             mygo.VibrancySidebar,
+		Content: ui.View(func() {
+			appPane := func() {
+				ui.Dynamic(func() {
+					if v := appSig.Get(); v != nil {
+						ui.WebView(v).Style(style.Width(style.Fill), style.Height(style.Fill))
+					}
+				})
+			}
+			ui.Show(sb.panelOpen, func() {
+				ui.Split(sb.panelWidth, appPane, sb.sideBrowserView).
+					Second().
+					Limits(ui.SplitLimits{FirstMin: 480, SecondMin: 360}).
+					Reset(520).
+					Style(style.Width(style.Fill), style.Height(style.Fill))
+			}, func() {
+				appPane()
+			})
+		}),
+	})
+	av, err := win.NewWebView(mygo.WebViewOptions{
+		URL:         origin + "/?token=" + url.QueryEscape(d.token),
+		Transparent: true,
 		Page: mygo.PageOptions{
 			// The page is served by the daemon over loopback http, not from
 			// mygo://: trust that origin so it may call the Desktop service.
@@ -239,8 +296,15 @@ func (s *shell) newWindow() {
 			SwipeNavigation: true,
 		},
 	})
+	if err != nil {
+		slog.Error("desktop: create main webview", "err", err)
+		mygo.App.Quit()
+		return
+	}
+	appSig.Set(av)
 	s.mu.Lock()
 	s.win = win
+	s.appView = av
 	s.mu.Unlock()
 
 	win.OnReadyToShow(func() {
@@ -255,16 +319,31 @@ func (s *shell) newWindow() {
 		e.PreventDefault()
 		win.Hide()
 	})
-	page := win.Page()
-	// target=_blank and window.open: http(s) to the system browser.
-	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
-		if u, err := url.Parse(req.URL); err == nil && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "mailto") {
-			go mygo.Shell.OpenExternal(req.URL)
+	page := av.Page()
+	openLink := func(raw string) {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return
 		}
+		if u.Scheme == "mailto" || s.prefs.openLinksIn() == "external" {
+			go mygo.Shell.OpenExternal(raw)
+			return
+		}
+		if u.Scheme == "http" || u.Scheme == "https" {
+			go func() {
+				if err := sb.OpenUserTab(raw); err != nil {
+					_ = mygo.Shell.OpenExternal(raw)
+				}
+			}()
+		}
+	}
+	// target=_blank and window.open: open in built-in side browser (or external per pref).
+	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+		openLink(req.URL)
 		return nil
 	})
-	// Links to other origins leave the app for the browser; the window
-	// stays on the daemon's UI.
+	// Links to other origins leave the app view (to built-in side browser or system browser);
+	// the main app view stays on the daemon's UI.
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
 		u, err := url.Parse(e.URL)
 		if err != nil {
@@ -278,9 +357,7 @@ func (s *shell) newWindow() {
 			return
 		}
 		e.PreventDefault()
-		if u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "mailto" {
-			go mygo.Shell.OpenExternal(e.URL)
-		}
+		openLink(e.URL)
 	})
 }
 
@@ -309,8 +386,12 @@ func (s *shell) navigate(hash string) {
 		return
 	}
 	go func() {
+		pg := s.mainPage()
+		if pg == nil {
+			return
+		}
 		code := fmt.Sprintf("location.hash = %q; return true", hash)
-		if _, err := win.Page().Eval(code); err != nil {
+		if _, err := pg.Eval(code); err != nil {
 			slog.Warn("desktop: navigate", "hash", hash, "err", err)
 		}
 	}()

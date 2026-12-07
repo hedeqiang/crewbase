@@ -25,6 +25,12 @@ type prefs struct {
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
 	// LastUpdateCheck is when a check for updates last succeeded.
 	LastUpdateCheck time.Time `json:"lastUpdateCheck,omitzero"`
+	// BrowserEngine chooses "builtin" (MyGo native WebView, default) or "chrome" (CDP).
+	BrowserEngine string `json:"browserEngine,omitempty"`
+	// BrowserProfile chooses "per-agent" (isolated per agent, default) or "shared".
+	BrowserProfile string `json:"browserProfile,omitempty"`
+	// OpenLinksIn chooses "builtin" (open chat links in side-panel browser, default) or "external".
+	OpenLinksIn string `json:"openLinksIn,omitempty"`
 }
 
 func loadPrefs() *prefs {
@@ -69,6 +75,54 @@ func (p *prefs) lastUpdateCheck() time.Time {
 
 func (p *prefs) setLastUpdateCheck(t time.Time) {
 	p.change(func() { p.LastUpdateCheck = t.UTC().Truncate(time.Second) })
+}
+
+func (p *prefs) browserEngine() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.BrowserEngine == "chrome" {
+		return "chrome"
+	}
+	return "builtin"
+}
+
+func (p *prefs) setBrowserEngine(v string) {
+	if v != "builtin" && v != "chrome" {
+		return
+	}
+	p.change(func() { p.BrowserEngine = v })
+}
+
+func (p *prefs) browserProfile() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.BrowserProfile == "shared" {
+		return "shared"
+	}
+	return "per-agent"
+}
+
+func (p *prefs) setBrowserProfile(v string) {
+	if v != "per-agent" && v != "shared" {
+		return
+	}
+	p.change(func() { p.BrowserProfile = v })
+}
+
+func (p *prefs) openLinksIn() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.OpenLinksIn == "external" {
+		return "external"
+	}
+	return "builtin"
+}
+
+func (p *prefs) setOpenLinksIn(v string) {
+	if v != "builtin" && v != "external" {
+		return
+	}
+	p.change(func() { p.OpenLinksIn = v })
 }
 
 // change applies fn and saves the file.

@@ -15,13 +15,18 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/capabilities/browser"
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
+	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/toolsbasic"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -40,6 +45,8 @@ type Config struct {
 	// host, ".example.com" / "*.example.com" also its subdomains. Empty =
 	// no limit (as for commands, see tools-basic allowHosts).
 	AllowHosts []string `json:"allowHosts,omitempty"`
+	// Dir is the data root where browser-rules.json is persisted (empty in tests).
+	Dir string `json:"dir,omitempty"`
 }
 
 // HostAllowed reports whether host matches an allowlist entry.
@@ -123,6 +130,8 @@ type bt struct {
 	action   time.Duration
 	takeover time.Duration
 	allow    []string
+	rules    *rulesStore
+	timeline *timelineStore
 
 	mu   sync.Mutex
 	refs map[string]*pageRefs // agent → element numbers of its latest snapshot
@@ -243,6 +252,7 @@ func refArg(call tools.Call) (int, error) {
 const staleMsg = "element [%d] is not on the page any more (the page changed); call browser_snapshot and use the new numbers"
 
 func (t *bt) open(ctx context.Context, call tools.Call) (tools.Result, error) {
+	started := time.Now()
 	u, err := checkURL(call.String("url"))
 	if err != nil {
 		return tools.Errorf("%v", err), nil
@@ -250,18 +260,22 @@ func (t *bt) open(ctx context.Context, call tools.Call) (tools.Result, error) {
 	if err := t.allowedURL(call, u); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
+	if err := t.checkDynamicRule(ctx, call, u); err != nil {
+		return tools.Errorf("%v", err), nil
+	}
 	s, ctx, cancel, err := t.session(ctx, call)
 	if err != nil {
 		return fail(err)
 	}
 	defer cancel()
+	s.SetAgentStatus(ctx, "正在打开 "+truncate(safeURL(u), 50), 0, 0, false)
 	if err := s.Navigate(ctx, u); err != nil {
 		return fail(err)
 	}
 	if err := t.leftAllowlist(ctx, call, s); err != nil { // e.g. a redirect
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snap(ctx, s, "")
+	return t.snapWithStep(ctx, s, "", "open", "打开 "+truncate(safeURL(u), 60), 0, 0, started)
 }
 
 func (t *bt) snapshotTool(ctx context.Context, call tools.Call) (tools.Result, error) {
@@ -270,10 +284,20 @@ func (t *bt) snapshotTool(ctx context.Context, call tools.Call) (tools.Result, e
 		return fail(err)
 	}
 	defer cancel()
-	return t.snap(ctx, s, "")
+	res, err := t.snap(ctx, s, "")
+	if err != nil || res.IsError {
+		return res, err
+	}
+	if diag, derr := s.Diagnostics(ctx); derr == nil {
+		if diagText, _ := formatDiagnostics(diag); diagText != "" {
+			res.Content += diagText
+		}
+	}
+	return res, nil
 }
 
 func (t *bt) click(ctx context.Context, call tools.Call) (tools.Result, error) {
+	started := time.Now()
 	n, err := refArg(call)
 	if err != nil {
 		return tools.Errorf("%v", err), nil
@@ -307,8 +331,11 @@ func (t *bt) click(ctx context.Context, call tools.Call) (tools.Result, error) {
 	if r.Error != "" {
 		return tools.Errorf(staleMsg, n), nil
 	}
+	var clickX, clickY float64
 	if !r.Clicked {
 		x, y, visible, err := toPage(ctx, s, pr, rf.frame, r.X, r.Y)
+		clickX, clickY = x, y
+		s.SetAgentStatus(ctx, fmt.Sprintf("正在点击 [%d]", n), x, y, visible)
 		switch {
 		case errors.Is(err, errStale):
 			return tools.Errorf(staleMsg, n), nil
@@ -332,7 +359,7 @@ func (t *bt) click(ctx context.Context, call tools.Call) (tools.Result, error) {
 	if err := t.leftAllowlist(ctx, call, s); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snap(ctx, s, fmt.Sprintf("Clicked [%d].\n", n))
+	return t.snapWithStep(ctx, s, fmt.Sprintf("Clicked [%d].\n", n), "click", fmt.Sprintf("点击 [%d]", n), clickX, clickY, started)
 }
 
 // clickInFrame clicks a ref inside an iframe with the real mouse. The
@@ -377,6 +404,7 @@ func (t *bt) clickInFrame(ctx context.Context, s *browser.Session, pr *pageRefs,
 }
 
 func (t *bt) typeTool(ctx context.Context, call tools.Call) (tools.Result, error) {
+	started := time.Now()
 	n, err := refArg(call)
 	if err != nil {
 		return tools.Errorf("%v", err), nil
@@ -424,6 +452,7 @@ func (t *bt) typeTool(ctx context.Context, call tools.Call) (tools.Result, error
 		return tools.Errorf("cannot type into [%d]: %s", n, r.Error), nil
 	}
 	if a.Text != "" {
+		s.SetAgentStatus(ctx, fmt.Sprintf("正在输入到 [%d]", n), 0, 0, false)
 		if err := s.InsertText(ctx, a.Text); err != nil {
 			return fail(err)
 		}
@@ -441,15 +470,17 @@ func (t *bt) typeTool(ctx context.Context, call tools.Call) (tools.Result, error
 	if err := t.leftAllowlist(ctx, call, s); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snap(ctx, s, prefix)
+	return t.snapWithStep(ctx, s, prefix, "type", fmt.Sprintf("输入到 [%d]", n), 0, 0, started)
 }
 
 func (t *bt) back(ctx context.Context, call tools.Call) (tools.Result, error) {
+	started := time.Now()
 	s, ctx, cancel, err := t.session(ctx, call)
 	if err != nil {
 		return fail(err)
 	}
 	defer cancel()
+	s.SetAgentStatus(ctx, "返回上一页", 0, 0, false)
 	if err := s.Back(ctx); err != nil {
 		if errors.Is(err, browser.ErrTakenOver) {
 			return fail(err)
@@ -462,7 +493,7 @@ func (t *bt) back(ctx context.Context, call tools.Call) (tools.Result, error) {
 	if err := t.leftAllowlist(ctx, call, s); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snap(ctx, s, "Went back.\n")
+	return t.snapWithStep(ctx, s, "Went back.\n", "back", "返回上一页", 0, 0, started)
 }
 
 // safeURL drops the query and fragment (they can carry login tokens).
@@ -591,19 +622,32 @@ func (t *bt) tools() []*tools.Tool {
 	}
 }
 
+// allTools returns both core tools and Browser Tools 2.0 extensions.
+func (t *bt) allTools() []*tools.Tool {
+	return append(t.tools(), t.tools2()...)
+}
+
 // Plugin registers the browser_* tools.
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/browser-tools",
 	Inject:      []string{tools.ServiceKey, browser.ServiceKey},
-	Optional:    []string{agent.ServiceKey, notify.ServiceKey},
-	Description: "browser_open / snapshot / click / type / back / request_takeover (text snapshots only; no screenshots to the model).",
+	Optional:    []string{agent.ServiceKey, notify.ServiceKey, approval.ServiceKey, credentials.ServiceKey, subagent.ServiceKey, prompt.ServiceKey},
+	Description: "Browser Use 2.0 tools: DOM snapshots + vision screenshots + batch actions + multi-tab + console/network diagnostics + dynamic actuation rules + browser subagent.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
 			return err
 		}
+		rulesPath := ""
+		if cfg.Dir != "" {
+			rulesPath = filepath.Join(cfg.Dir, "browser-rules.json")
+		}
+		rs := newRulesStore(rulesPath)
+		ts := newTimelineStore()
+		_ = c.Provide(RulesServiceKey, rs)
+		_ = c.Provide(TimelineServiceKey, ts)
 		t := &bt{c: c, b: kernel.Use[browser.Browser](c, browser.ServiceKey), max: cfg.MaxSnapshotChars, allow: cfg.AllowHosts,
-			action: 30 * time.Second, takeover: 15 * time.Minute}
+			rules: rs, timeline: ts, action: 30 * time.Second, takeover: 15 * time.Minute}
 		if t.max <= 0 {
 			t.max = 12000
 		}
@@ -618,9 +662,18 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 		}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
-		for _, tool := range t.tools() {
+		for _, tool := range t.allTools() {
 			tool.Load, tool.Group = tools.LoadDeferred, "browser"
 			reg.Register(c, tool)
+		}
+		if pa, ok := kernel.Lookup[*prompt.Assembler](c, prompt.ServiceKey); ok {
+			pa.Register(c, &prompt.Fragment{
+				Name:  "browser",
+				Order: 14,
+				Render: func(string) string {
+					return "Built-in Browser: For multi-step web testing, visual checks, or interactive browsing, prefer `browser_task` (isolated Browser Subagent) or `browser_open` + `browser_act_batch` + `browser_screenshot`. Always inspect Diagnostics (console errors & failed network requests) after interactions."
+				},
+			})
 		}
 		return nil
 	},

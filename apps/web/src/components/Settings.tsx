@@ -31,6 +31,7 @@ import { Hosts } from "./settings/Hosts";
 import { Team } from "./settings/Team";
 import { Teams } from "./settings/Teams";
 import { Computer } from "./settings/Computer";
+import { BrowserSettingsPage } from "./settings/BrowserSettings";
 import { Notify } from "./settings/Notify";
 import { Im } from "./settings/Im";
 import { DocsPage } from "./settings/AgentDocs";
@@ -118,7 +119,8 @@ export function Settings() {
         {manage && sec === "teams" && <Teams />}
         {manage && sec === "im" && <Im />}
         {manage && sec === "computer" && <Computer />}
-        {manage && !["general", "models", "approvals", "webhooks", "proxy", "git", "market", "docs", "artifacts", "profile", "vault", "keys", "notify", "hosts", "team", "teams", "im", "computer"].includes(sec) && <Soon sec={sec} />}
+        {manage && sec === "browser" && <BrowserSettingsPage />}
+        {manage && !["general", "models", "approvals", "webhooks", "proxy", "git", "market", "docs", "artifacts", "profile", "vault", "keys", "notify", "hosts", "team", "teams", "im", "computer", "browser"].includes(sec) && <Soon sec={sec} />}
       </div>
     </div>
   );
