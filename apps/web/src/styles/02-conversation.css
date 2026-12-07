@@ -65,9 +65,11 @@
 .smblk.smlast > :last-child::after { content: ""; display: inline-block; width: 7px; height: 15px; background: var(--text2); vertical-align: -2px; margin-left: 2px; border-radius: var(--r-4); animation: blink 1s steps(2) infinite; }
 .smblk.smlast > pre:last-child::after, .smblk.smlast > .codewrap:last-child::after, .smblk.smlast > .mdtable:last-child::after, .smblk.smlast > ul:last-child::after, .smblk.smlast > ol:last-child::after { display: none; }
 .smblk.smlast > ul:last-child > li:last-child::after, .smblk.smlast > ol:last-child > li:last-child::after { content: ""; display: inline-block; width: 7px; height: 15px; background: var(--text2); vertical-align: -2px; margin-left: 2px; border-radius: var(--r-4); animation: blink 1s steps(2) infinite; }
-.smnew { animation: sm-in .28s ease-out both; }
-@keyframes sm-in { from { opacity: .35; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .smnew { animation: none; } }
+.smtok { animation: sm-tok 260ms var(--ease-out) backwards; }
+@keyframes sm-tok { from { opacity: 0; filter: blur(3.5px); } to { opacity: 1; filter: blur(0px); } }
+.smnew { animation: sm-in 260ms var(--ease-out) backwards; }
+@keyframes sm-in { from { opacity: 0; filter: blur(2.5px); } to { opacity: 1; filter: blur(0px); } }
+@media (prefers-reduced-motion: reduce) { .smnew, .smtok { animation: none; } }
 @keyframes blink { to { opacity: 0; } }
 .sys { align-self: center; display: flex; align-items: center; gap: 6px; font-size: var(--fs-12); line-height: 18px; color: var(--muted); flex-wrap: wrap; justify-content: center; text-align: center; max-width: 100%; }
 .sys svg.lucide { width: 13px; height: 13px; opacity: .85; }

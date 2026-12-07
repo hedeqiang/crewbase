@@ -66,10 +66,10 @@ export function splitBlocks(text: string): string[] {
   return splitBlocksWithSettled(text).blocks;
 }
 
-const Block = memo(function Block({ text, fresh, last }: { text: string; fresh: boolean; last: boolean }) {
+const Block = memo(function Block({ text, fresh, last, animate }: { text: string; fresh: boolean; last: boolean; animate: boolean }) {
   return (
     <div className={"smblk" + (fresh ? " smnew" : "") + (last ? " smlast" : "")}>
-      <Markdown text={text} />
+      <Markdown text={text} streaming={animate} />
     </div>
   );
 });
@@ -216,6 +216,7 @@ export function StreamMarkdown({ text, tail, catchUp, paced = true }: { text: st
     return { blocks: res.blocks, nextSettled: next };
   }, [visible, isNew]);
 
+  const reduce = reducedMotion();
   const freshFrom = isNew ? 0 : seen.current;
 
   useEffect(() => {
@@ -224,9 +225,9 @@ export function StreamMarkdown({ text, tail, catchUp, paced = true }: { text: st
     const reset = prev.length > 0 && !visible.startsWith(prev);
     prevPrefixRef.current = visible.slice(0, 64);
     if (reset) {
-      seen.current = Math.max(0, blocks.length - 1);
-    } else if (blocks.length - 1 > seen.current) {
-      seen.current = blocks.length - 1;
+      seen.current = blocks.length;
+    } else if (blocks.length > seen.current) {
+      seen.current = blocks.length;
     }
   }, [visible, blocks.length, nextSettled]);
 
@@ -235,7 +236,8 @@ export function StreamMarkdown({ text, tail, catchUp, paced = true }: { text: st
     <>
       {blocks.slice(from).map((b, j) => {
         const i = from + j;
-        return <Block key={i} text={b} fresh={i >= freshFrom && i < blocks.length - 1} last={i === blocks.length - 1} />;
+        const last = i === blocks.length - 1;
+        return <Block key={i} text={b} fresh={i >= freshFrom && !last} last={last} animate={last && !reduce} />;
       })}
     </>
   );

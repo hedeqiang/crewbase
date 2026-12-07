@@ -4,6 +4,7 @@ import { previewSnippet } from "./Preview";
 import { useCopy } from "../clipboard";
 import { t } from "../i18n";
 import { toast } from "../store";
+import { healStreamingMarkdown, tokenizeStreamText } from "../streamText";
 
 const MermaidBlock = lazy(() => import("./Mermaid").then((m) => ({ default: m.MermaidBlock })));
 
@@ -53,35 +54,66 @@ const PARA_FENCE_RE = /^\s*(```|~~~)/;
 const PARA_HEAD_RE = /^(#{1,6})\s+/;
 const PARA_LIST_RE = /^\s*([-*+]|\d+[.)])\s+/;
 
-function inline(s: string, key = ""): ReactNode[] {
+function streamSpan(s: string, key: string): ReactNode {
+  const toks = tokenizeStreamText(s);
+  return (
+    <Fragment key={key}>
+      {toks.map((tok, idx) => (
+        <span key={idx} className="smtok">
+          {tok}
+        </span>
+      ))}
+    </Fragment>
+  );
+}
+
+function inline(s: string, key = "", streaming = false): ReactNode[] {
   const out: ReactNode[] = [];
   INLINE_RE.lastIndex = 0;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
   while ((m = INLINE_RE.exec(s))) {
-    if (m.index > last) out.push(s.slice(last, m.index));
-    const k = `${key}-${i++}`;
-    if (m[1]) out.push(<code key={k}>{m[1].slice(1, -1)}</code>);
-    else if (m[2]) out.push(<b key={k}>{m[2].slice(2, -2)}</b>);
-    else if (m[3]) out.push(<i key={k}>{m[3].slice(1, -1)}</i>);
-    else if (m[7]) out.push(<s key={k}>{m[7].slice(2, -2)}</s>);
-    else if (m[4]) {
+    if (m.index > last) {
+      const slice = s.slice(last, m.index);
+      out.push(streaming ? streamSpan(slice, `${key}-p${i}`) : slice);
+    }
+    const k = `${key}-m${i++}`;
+    if (m[1]) {
+      out.push(
+        <code key={k} className={streaming ? "smtok" : undefined}>
+          {m[1].slice(1, -1)}
+        </code>,
+      );
+    } else if (m[2]) {
+      const inner = m[2].slice(2, -2);
+      out.push(<b key={k}>{streaming ? streamSpan(inner, `${k}-t`) : inner}</b>);
+    } else if (m[3]) {
+      const inner = m[3].slice(1, -1);
+      out.push(<i key={k}>{streaming ? streamSpan(inner, `${k}-t`) : inner}</i>);
+    } else if (m[7]) {
+      const inner = m[7].slice(2, -2);
+      out.push(<s key={k}>{streaming ? streamSpan(inner, `${k}-t`) : inner}</s>);
+    } else if (m[4]) {
       const text = m[4].slice(1, m[4].indexOf("]"));
       out.push(
         <a key={k} href={m[5]} target="_blank" rel="noreferrer noopener">
-          {text}
+          {streaming ? streamSpan(text, `${k}-t`) : text}
         </a>,
       );
-    } else if (m[6])
+    } else if (m[6]) {
       out.push(
-        <a key={k} href={m[6]} target="_blank" rel="noreferrer noopener">
+        <a key={k} className={streaming ? "smtok" : undefined} href={m[6]} target="_blank" rel="noreferrer noopener">
           {m[6]}
         </a>,
       );
+    }
     last = m.index + m[0].length;
   }
-  if (last < s.length) out.push(s.slice(last));
+  if (last < s.length) {
+    const tail = s.slice(last);
+    out.push(streaming ? streamSpan(tail, `${key}-p${i}`) : tail);
+  }
   return out;
 }
 
@@ -104,12 +136,13 @@ function align(sep: string): ("left" | "center" | "right" | undefined)[] {
   });
 }
 
-function withBreaks(lines: string[], key: string): ReactNode[] {
-  return lines.flatMap((l, i) => (i ? [<br key={`${key}-br${i}`} />, ...inline(l, `${key}-${i}`)] : inline(l, `${key}-${i}`)));
+function withBreaks(lines: string[], key: string, streaming = false): ReactNode[] {
+  return lines.flatMap((l, i) => (i ? [<br key={`${key}-br${i}`} />, ...inline(l, `${key}-${i}`, streaming)] : inline(l, `${key}-${i}`, streaming)));
 }
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  const lines = (text.includes("\r") ? text.replace(/\r\n/g, "\n") : text).split("\n");
+export const Markdown = memo(function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
+  const src = streaming ? healStreamingMarkdown(text) : text;
+  const lines = (src.includes("\r") ? src.replace(/\r\n/g, "\n") : src).split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
   let b = 0;
@@ -162,7 +195,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
               <tr>
                 {head.map((c, j) => (
                   <th key={j} style={{ textAlign: al[j] }}>
-                    {inline(c, `${key}-h${j}`)}
+                    {inline(c, `${key}-h${j}`, streaming)}
                   </th>
                 ))}
               </tr>
@@ -172,7 +205,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
                 <tr key={ri}>
                   {head.map((_, j) => (
                     <td key={j} style={{ textAlign: al[j] }}>
-                      {inline(r[j] ?? "", `${key}-${ri}-${j}`)}
+                      {inline(r[j] ?? "", `${key}-${ri}-${j}`, streaming)}
                     </td>
                   ))}
                 </tr>
@@ -189,7 +222,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       const Tag = `h${level}` as "h1" | "h2" | "h3" | "h4";
       blocks.push(
         <Tag key={key} className={`mdh mdh${level}`}>
-          {inline(h[2], key)}
+          {inline(h[2], key, streaming)}
         </Tag>,
       );
       i++;
@@ -202,11 +235,11 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
         <ul key={key}>
           {items.map((x, j) => {
             const task = TASK_RE.exec(x);
-            if (!task) return <li key={j}>{inline(x, `${key}-${j}`)}</li>;
+            if (!task) return <li key={j}>{inline(x, `${key}-${j}`, streaming)}</li>;
             return (
               <li key={j} className="task">
                 <input type="checkbox" checked={task[1] !== " "} readOnly disabled aria-label={task[1] !== " " ? t("msg.taskDone") : t("msg.taskOpen")} />
-                {inline(x.slice(task[0].length), `${key}-${j}`)}
+                {inline(x.slice(task[0].length), `${key}-${j}`, streaming)}
               </li>
             );
           })}
@@ -220,7 +253,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       blocks.push(
         <ol key={key}>
           {items.map((x, j) => (
-            <li key={j}>{inline(x, `${key}-${j}`)}</li>
+            <li key={j}>{inline(x, `${key}-${j}`, streaming)}</li>
           ))}
         </ol>,
       );
@@ -229,7 +262,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
     if (BQ_RE.test(line)) {
       const q: string[] = [];
       while (i < lines.length && BQ_RE.test(lines[i])) q.push(lines[i++].replace(BQ_STRIP_RE, ""));
-      blocks.push(<blockquote key={key}>{withBreaks(q, key)}</blockquote>);
+      blocks.push(<blockquote key={key}>{withBreaks(q, key, streaming)}</blockquote>);
       continue;
     }
     const para: string[] = [];
@@ -242,7 +275,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       !BQ_RE.test(lines[i])
     )
       para.push(lines[i++]);
-    blocks.push(<p key={key}>{withBreaks(para, key)}</p>);
+    blocks.push(<p key={key}>{withBreaks(para, key, streaming)}</p>);
   }
   return <Fragment>{blocks}</Fragment>;
 });
