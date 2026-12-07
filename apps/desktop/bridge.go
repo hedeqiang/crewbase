@@ -104,6 +104,13 @@ func preloadScript(origin, version string) string {
 	bcev, _ := json.Marshal(browserContextEvent.Name())
 	return `(() => {
   if (window.top !== window || location.origin !== ` + string(o) + ` || !window.mygo) return;
+  if (` + string(p) + ` === "darwin") {
+    const s = document.documentElement.style;
+    s.setProperty("--mygo-titlebar-height", "44px");
+    s.setProperty("--mygo-titlebar-inset-left", "78px");
+    s.setProperty("--mygo-titlebar-inset-right", "0px");
+    s.setProperty("--mygo-titlebar-controls-bottom", "29px");
+  }
   const call = (m, ...a) => window.mygo.call("Desktop." + m, ...a).catch((e) => console.warn("crewbaseDesktop." + m, e));
   Object.defineProperty(window, "crewbaseDesktop", {
     configurable: false, enumerable: false, writable: false,

@@ -248,6 +248,26 @@ func (s *shell) newWindow() {
 	origin := d.baseURL()
 	sb := s.sideBrowser()
 	appSig := ui.NewSignalFunc[*mygo.WebView](nil, func(a, b *mygo.WebView) bool { return a == b })
+	var (
+		tbMu      sync.Mutex
+		haveTB    bool
+		lastTB    ui.TitleBar
+		lastRight float32
+	)
+	applyInsets := func(pg *mygo.Page, tb ui.TitleBar, right float32) {
+		if pg == nil {
+			return
+		}
+		h := tb.Height
+		if h == 0 && (tb.Left > 0 || right > 0) {
+			h = titleBarHeight
+		}
+		js := fmt.Sprintf(
+			`(() => { const s = document.documentElement.style; s.setProperty("--mygo-titlebar-height", "%.1fpx"); s.setProperty("--mygo-titlebar-inset-left", "%.1fpx"); s.setProperty("--mygo-titlebar-inset-right", "%.1fpx"); s.setProperty("--mygo-titlebar-controls-bottom", "%.1fpx"); })()`,
+			h, tb.Left, right, tb.Bottom,
+		)
+		go func() { _, _ = pg.Eval(js) }()
+	}
 
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:                appName,
@@ -262,6 +282,31 @@ func (s *shell) newWindow() {
 		TrafficLightPosition: &mygo.Point{X: trafficLightX, Y: trafficLightY},
 		BackgroundColor:      "light-dark(#F5F5F6, #1A1A1A)",
 		Content: ui.View(func() {
+			tbSig := ui.Current().TitleBar()
+			// MyGo's child webviews (win.NewWebView) do not receive the host
+			// window's title-bar insets automatically, so forward the live
+			// safe area (macOS traffic lights, fullscreen zeroing, Windows /
+			// Linux caption buttons) into the main React page.
+			ui.Effect(func() {
+				tb := tbSig.Get()
+				open := sb.panelOpen.Get()
+				v := appSig.Get()
+				right := tb.Right
+				if open {
+					right = 0 // side browser owns the top-right window controls
+				}
+				tbMu.Lock()
+				if tb != (ui.TitleBar{}) {
+					haveTB = true
+				}
+				shouldApply := haveTB
+				lastTB = tb
+				lastRight = right
+				tbMu.Unlock()
+				if v != nil && shouldApply {
+					applyInsets(v.Page(), tb, right)
+				}
+			})
 			appPane := func() {
 				ui.Dynamic(func() {
 					if v := appSig.Get(); v != nil {
@@ -318,6 +363,14 @@ func (s *shell) newWindow() {
 		win.Hide()
 	})
 	page := av.Page()
+	page.OnDidFinishLoad(func() {
+		tbMu.Lock()
+		ok, tb, right := haveTB, lastTB, lastRight
+		tbMu.Unlock()
+		if ok {
+			applyInsets(page, tb, right)
+		}
+	})
 	openLink := func(raw string) {
 		u, err := url.Parse(raw)
 		if err != nil {

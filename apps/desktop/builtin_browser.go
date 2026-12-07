@@ -940,6 +940,7 @@ func (b *builtinBrowser) sendActivePageToChat() {
 // ---- Native GPU Side-Panel UI (mygo/ui) ----
 
 func (b *builtinBrowser) sideBrowserView() {
+	tbSig := ui.Current().TitleBar()
 	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
@@ -948,11 +949,13 @@ func (b *builtinBrowser) sideBrowserView() {
 		style.BorderColor(cbBorder),
 	).Children(func() {
 		// 1. Native Tab Strip — exact 44px height aligning seamlessly with
-		// Crewbase's 44px conversation header (.chead).
+		// Crewbase's 44px conversation header (.chead), keeping clear of
+		// Windows/Linux top-right window controls when present.
 		ui.Row().Style(
 			style.Width(style.Fill),
 			style.Height(titleBarHeight),
 			style.Padding(0, 10),
+			style.PaddingRight(func() float32 { return 10 + tbSig.Get().Right }),
 			style.Gap(4),
 			style.Align(style.Center),
 			style.Background(cbPageBg),
