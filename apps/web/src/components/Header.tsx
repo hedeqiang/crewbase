@@ -1,5 +1,5 @@
-import { lazy, Suspense, useMemo, useState } from "react";
-import { PanelLeft, PanelRight, ShieldCheck, Target } from "lucide-react";
+import { useMemo, useState } from "react";
+import { PanelLeft, PanelRight, ShieldCheck } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
 import { chatTitle, isChat, openSession, refreshNudges, sessionAgent, setState, toast, useStore } from "../store";
@@ -9,8 +9,6 @@ import { ApprovalActions } from "./Approval";
 import { takeoverReason } from "../lib/takeover";
 import { Popover, useMenu } from "./Popover";
 import { API, desktop, type ModelRef, type Nudge } from "../api";
-
-const GoalDialog = lazy(() => import("./GoalBanner").then((m) => ({ default: m.GoalDialog })));
 
 /** Toggle for the session list; lives in the sidebar's title-bar area or, when
  *  the sidebar is hidden, at the left of the conversation header. */
@@ -52,10 +50,8 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   const summaries = useStore((s) => s.summaries);
   const panelOpen = useStore((s) => s.panelOpen);
   const approvals = useStore((s) => s.approvals);
-  const desktopTier = useStore((s) => s.tier === "desktop");
   const { takeovers, nudges: unreadNudges, n } = useNeedsYou();
   const inbox = useMenu();
-  const [goalOpen, setGoalOpen] = useState(false);
   const [nudgeBusy, setNudgeBusy] = useState<string | null>(null);
 
   const actNudge = async (x: Nudge, action: "acted" | "snooze" | "dismiss", snoozeMinutes?: number) => {
@@ -142,17 +138,6 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
         {n > 0 && (
           <button className="inboxbtn nodrag" type="button" ref={inbox.ref} onClick={inbox.toggle} aria-haspopup="menu">
             {t("tb.needsYou")} <b>{n}</b>
-          </button>
-        )}
-        {view === "chat" && current && agent && !isChat(agent) && desktopTier && (
-          <button
-            className="ib nodrag"
-            type="button"
-            aria-label={t("goal.setBtn")}
-            title={t("goal.setBtn")}
-            onClick={() => setGoalOpen(true)}
-          >
-            <Target size={15} />
           </button>
         )}
         <button
@@ -257,11 +242,6 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
           </>
         )}
       </Popover>
-      {goalOpen && current && agent && (
-        <Suspense fallback={null}>
-          <GoalDialog sessionId={current} agentId={agent.id} onClose={() => setGoalOpen(false)} />
-        </Suspense>
-      )}
     </header>
   );
 }

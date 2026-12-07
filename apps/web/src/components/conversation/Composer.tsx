@@ -3,7 +3,7 @@ import { runShortcut } from "../../actions";
 import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
 import { isComposing } from "../../ime";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, Folder, Mic, Minimize2, Monitor, Plus, MicOff, Square, Sparkles, Paperclip, Swords } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, Folder, Mic, Minimize2, Monitor, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target } from "lucide-react";
 import { API, ArenaAPI, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
@@ -53,12 +53,16 @@ interface Mention {
   q: string;
 }
 
+type MentionItem = { kind: "agent"; agent: AgentView } | { kind: "goal" };
+
 /** "@xx" right before the caret (letters, digits, _ and -, like the daemon). */
 function mentionAt(text: string, caret: number): Mention | null {
   const m = /(^|\s)@([\p{L}\p{N}_-]*)$/u.exec(text.slice(0, caret));
   if (!m) return null;
   return { start: caret - m[2].length - 1, q: m[2].toLowerCase() };
 }
+
+const INLINE_GOAL_RE = /^@goal(?:\s+|$)/i;
 
 const NO_FILES: never[] = [];
 
@@ -93,6 +97,8 @@ export function Composer({
   const [missing, setMissing] = useState<string | null>(null);
   // 模型擂台: the models the next message goes to (null: arena mode off)
   const [arena, setArena] = useState<string[] | null>(null);
+  // 长程目标模式: sending starts an autonomous multi-round goal directly
+  const [goalMode, setGoalMode] = useState(false);
   const draft = useDraft(sessionId);
   const override = useStore((s) => s.overrides[agent.id] ?? null);
   const hostConfirm = useStore((s) => s.hostConfirm === agent.id);
@@ -127,6 +133,7 @@ export function Composer({
     setSlash(null);
     setMention(null);
     setArena(null);
+    setGoalMode(false);
   }, [sessionId]);
 
   const setDraft = (v: string) => setDraftState(sessionId, v);
@@ -148,17 +155,39 @@ export function Composer({
   const shown = overrideRef ?? kept ?? activeModel(models, target) ?? (target === agent ? lastModel : undefined) ?? null;
   const pct = ctx && ctx.window > 0 ? Math.min(100, Math.round((ctx.tokens / ctx.window) * 100)) : null;
 
-  const candidates = useMemo(() => {
-    if (!channel || !mention) return [];
-    return channel.members
-      .map((id) => agents[id])
-      .filter((a): a is AgentView => !!a && (!mention.q || a.name.toLowerCase().startsWith(mention.q) || a.id.toLowerCase().startsWith(mention.q)));
-  }, [channel, mention, agents]);
+  const archived = channel?.state === "archived";
+  const canGoal = !channel && !plain && manage && !archived;
 
-  const pick = (a: AgentView) => {
+  const mentionItems: MentionItem[] = useMemo(() => {
+    if (!mention) return [];
+    if (channel) {
+      return channel.members
+        .map((id) => agents[id])
+        .filter((a): a is AgentView => !!a && (!mention.q || a.name.toLowerCase().startsWith(mention.q) || a.id.toLowerCase().startsWith(mention.q)))
+        .map((agent) => ({ kind: "agent" as const, agent }));
+    }
+    if (canGoal && (!mention.q || "goal".startsWith(mention.q) || "目标".startsWith(mention.q))) {
+      return [{ kind: "goal" as const }];
+    }
+    return [];
+  }, [channel, canGoal, mention, agents]);
+
+  const pickMention = (item: MentionItem) => {
     const el = ta.current;
     if (!el || !mention) return;
     const caret = el.selectionStart ?? draft.length;
+    if (item.kind === "goal") {
+      const before = draft.slice(0, mention.start);
+      const after = draft.slice(caret).replace(/^\s+/, "");
+      const next = before && after && !/\s$/.test(before) ? before + " " + after : before + after;
+      setDraft(next);
+      setMention(null);
+      setArena(null);
+      setGoalMode(true);
+      caretAfter.current = before.length;
+      return;
+    }
+    const a = item.agent;
     // The daemon matches names made of letters, digits, _ and -.
     const handle = /^[\p{L}\p{N}_-]+$/u.test(a.name) ? a.name : a.id;
     const next = draft.slice(0, mention.start) + "@" + handle + " " + draft.slice(caret);
@@ -177,8 +206,6 @@ export function Composer({
     el.focus();
     el.setSelectionRange(pos, pos);
   }, [draft]);
-
-  const archived = channel?.state === "archived";
 
   // dictation appends to the draft; interim words show live and are
   // replaced by the final transcript
@@ -221,7 +248,13 @@ export function Composer({
   const sendKey = comboLabel(enterSends() ? "enter" : "mod+enter");
   const canSend = arena ? !!draft.trim() && arena.length >= ARENA_MIN : (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")) && !pending.some((f) => f.state === "up");
   const openArena = () => {
+    setGoalMode(false);
     void import("./Arena").then((m) => setArena(m.defaultArena(models, shown, channel, agents)));
+    setTimeout(() => ta.current?.focus(), 0);
+  };
+  const toggleGoalMode = () => {
+    setArena(null);
+    setGoalMode((v) => !v);
     setTimeout(() => ta.current?.focus(), 0);
   };
   const roundtable = isRoundtable(channel, agents);
@@ -282,6 +315,20 @@ export function Composer({
       toast(t("att.waitUpload"));
       return;
     }
+    const inlineGoal = canGoal && !goalMode && INLINE_GOAL_RE.test(text);
+    const asGoal = canGoal && (goalMode || inlineGoal);
+    const sendText = inlineGoal ? text.replace(INLINE_GOAL_RE, "").trim() : text;
+    if (asGoal && !sendText) {
+      if (inlineGoal) {
+        setGoalMode(true);
+        setDraft("");
+        setMention(null);
+        ta.current?.focus();
+      } else {
+        toast(t("goal.errObjective"));
+      }
+      return;
+    }
     setSending(true);
     if (channel) {
       try {
@@ -302,8 +349,16 @@ export function Composer({
     }
     try {
       const wasBusy = agent.status === "running" || agent.queue.length > 0;
+      if (asGoal) {
+        await API.setGoal(sessionId, {
+          objective: sendText,
+          agent: agent.id,
+          authorize: true,
+          kickoff: false,
+        });
+      }
       await API.send(agent.id, {
-        text,
+        text: sendText,
         queue: queue && busy ? true : undefined,
         model: override ?? undefined,
         session: sessionId === agent.session ? undefined : sessionId,
@@ -315,8 +370,13 @@ export function Composer({
       setReply(sessionId, null);
       clearFiles(sessionId);
       setPicks([]);
-      // a queued message shows above the composer; say only what is not seen there
-      if (wasBusy && busy && !queue) toast(t("steer.sent", { name: agent.name }));
+      if (asGoal) {
+        setGoalMode(false);
+        toast(t("goal.startedToast"));
+      } else if (wasBusy && busy && !queue) {
+        // a queued message shows above the composer; say only what is not seen there
+        toast(t("steer.sent", { name: agent.name }));
+      }
     } catch (e: any) {
       toast(t("chat.sendFailed", { error: e?.message ?? String(e) }));
     } finally {
@@ -378,6 +438,7 @@ export function Composer({
     ? [
         { key: "cmd:new", kind: "cmd", name: "new", desc: t("slash.cmd.new"), icon: <Plus size={14} />, run: () => void newChat() },
         { key: "cmd:model", kind: "cmd", name: "model", desc: t("slash.cmd.model"), icon: <Sparkles size={14} />, run: () => setTimeout(() => modelM.setOpen(true), 0) },
+        ...(canGoal ? [{ key: "cmd:goal", kind: "cmd" as const, name: "goal", desc: t("slash.cmd.goal"), icon: <Target size={14} />, run: toggleGoalMode }] : []),
         ...(arena ? [] : [{ key: "cmd:arena", kind: "cmd" as const, name: "arena", desc: t("slash.cmd.arena"), icon: <Swords size={14} />, run: openArena }]),
         ...(!plain && !channel && manage ? [{ key: "cmd:mode", kind: "cmd" as const, name: "mode", desc: t("slash.cmd.mode"), icon: <ModeIcon mode={mode} size={14} />, run: () => setTimeout(() => permM.setOpen(true), 0) }] : []),
         ...(channel ? [] : [{ key: "cmd:attach", kind: "cmd" as const, name: "attach", desc: t("slash.cmd.attach"), icon: <Paperclip size={14} />, run: () => fileIn.current?.click() }]),
@@ -439,7 +500,7 @@ export function Composer({
       )}
       {!channel && <QueueStack agent={agent} session={sessionId} busy={busy} />}
       <form
-        className={"composer" + (dragging ? " drop" : "")}
+        className={"composer" + (dragging ? " drop" : "") + (goalMode ? " goal-on" : "")}
         onSubmit={(e) => {
           e.preventDefault();
           void send();
@@ -505,32 +566,54 @@ export function Composer({
             }
           />
         )}
-        {candidates.length > 0 && (
-          <div className="mention" role="listbox" aria-label={t("ch.mention")}>
-            <div className="mlbl">{t("ch.mention")}</div>
-            {candidates.map((a, i) => (
-              <button
-                key={a.id}
-                type="button"
-                role="option"
-                aria-selected={i === msel % candidates.length}
-                className="mi"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  pick(a);
-                }}
-              >
-                <Avatar agent={a} size={22} status />
-                <span className="g">
-                  <b>{a.name}</b>
-                  <span>
-                    {a.role || a.id}
-                    {a.id === channel?.owner ? ` · ${t("ch.owner")}` : ""}
-                    {a.queue.length ? ` · ${t("ch.queueLen", { n: a.queue.length })}` : ""}
+        {mentionItems.length > 0 && (
+          <div className="mention" role="listbox" aria-label={channel ? t("ch.mention") : t("goal.mentionGroup")}>
+            <div className="mlbl">{channel ? t("ch.mention") : t("goal.mentionGroup")}</div>
+            {mentionItems.map((item, i) =>
+              item.kind === "goal" ? (
+                <button
+                  key="goal"
+                  type="button"
+                  role="option"
+                  aria-selected={i === msel % mentionItems.length}
+                  className="mi"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    pickMention(item);
+                  }}
+                >
+                  <span className="mic">
+                    <Target size={14} />
                   </span>
-                </span>
-              </button>
-            ))}
+                  <span className="g">
+                    <b>{t("goal.short")}</b>
+                    <span>{t("goal.mentionDesc")}</span>
+                  </span>
+                </button>
+              ) : (
+                <button
+                  key={item.agent.id}
+                  type="button"
+                  role="option"
+                  aria-selected={i === msel % mentionItems.length}
+                  className="mi"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    pickMention(item);
+                  }}
+                >
+                  <Avatar agent={item.agent} size={22} status />
+                  <span className="g">
+                    <b>{item.agent.name}</b>
+                    <span>
+                      {item.agent.role || item.agent.id}
+                      {item.agent.id === channel?.owner ? ` · ${t("ch.owner")}` : ""}
+                      {item.agent.queue.length ? ` · ${t("ch.queueLen", { n: item.agent.queue.length })}` : ""}
+                    </span>
+                  </span>
+                </button>
+              ),
+            )}
           </div>
         )}
         <textarea
@@ -538,7 +621,7 @@ export function Composer({
           rows={1}
           value={draft}
           disabled={archived}
-          placeholder={archived ? t("ch.archivedPh") : arena ? t("arena.ph", { n: arena.length }) : channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t("chat.placeholder", { name: agent.name })}
+          placeholder={archived ? t("ch.archivedPh") : goalMode ? t("goal.composerPh") : arena ? t("arena.ph", { n: arena.length }) : channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t("chat.placeholder", { name: agent.name })}
           aria-label={channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t("chat.placeholder", { name: agent.name })}
           onChange={(e) => {
             setDraft(e.target.value);
@@ -547,7 +630,7 @@ export function Composer({
               setSlash(q);
               if (q !== slash) setSsel(0);
             }
-            if (channel) {
+            if (channel || canGoal) {
               const m = mentionAt(e.target.value, e.target.selectionStart ?? e.target.value.length);
               setMention(m);
               setMsel(0);
@@ -594,21 +677,28 @@ export function Composer({
                 return;
               }
             }
-            // Backspace at the very start takes back the last pick
-            if (e.key === "Backspace" && picks.length && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0) {
-              e.preventDefault();
-              setPicks((l) => l.slice(0, -1));
-              return;
+            // Backspace at the very start takes back the last pick, or exits Goal mode
+            if (e.key === "Backspace" && e.currentTarget.selectionStart === 0 && e.currentTarget.selectionEnd === 0) {
+              if (picks.length) {
+                e.preventDefault();
+                setPicks((l) => l.slice(0, -1));
+                return;
+              }
+              if (goalMode) {
+                e.preventDefault();
+                setGoalMode(false);
+                return;
+              }
             }
-            if (candidates.length > 0) {
+            if (mentionItems.length > 0) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
-                setMsel((i) => (i + (e.key === "ArrowDown" ? 1 : candidates.length - 1)) % candidates.length);
+                setMsel((i) => (i + (e.key === "ArrowDown" ? 1 : mentionItems.length - 1)) % mentionItems.length);
                 return;
               }
               if (e.key === "Enter" || e.key === "Tab") {
                 e.preventDefault();
-                pick(candidates[msel % candidates.length]);
+                pickMention(mentionItems[msel % mentionItems.length]);
                 return;
               }
               if (e.key === "Escape") {
@@ -622,6 +712,12 @@ export function Composer({
               e.preventDefault();
               e.stopPropagation();
               setReply(sessionId, null);
+              return;
+            }
+            if (e.key === "Escape" && goalMode) {
+              e.preventDefault();
+              e.stopPropagation();
+              setGoalMode(false);
               return;
             }
             // ⌘Enter sends; with 「Enter 发送」 on, plain Enter sends and
@@ -680,6 +776,19 @@ export function Composer({
             <ChevronDown size={14} />
           </button>
           </>)}
+          {/* 目标模式: one-click toggle (or type @goal) to pursue a goal across rounds */}
+          {canGoal && (
+            <button
+              className={"cbtn goalbtn" + (goalMode ? " on" : "")}
+              type="button"
+              aria-pressed={goalMode}
+              title={t("goal.toggleTitle")}
+              onClick={toggleGoalMode}
+            >
+              <Target size={15} />
+              <span className="lbl">{t("goal.short")}</span>
+            </button>
+          )}
           {/* a 模型圆桌 puts the same question to its members' models */}
           {roundtable && !archived && (
             <button className={"cbtn arbtn" + (arena ? " on" : "")} type="button" aria-pressed={!!arena} title={t("slash.cmd.arena")} onClick={() => (arena ? setArena(null) : openArena())}>

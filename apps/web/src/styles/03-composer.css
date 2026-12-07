@@ -4,6 +4,7 @@
 .confirmbar p { margin: 0; flex: 1; min-width: 200px; }
 .confirmbar.errbar { margin: 12px 0 0; color: var(--danger-text); }
 .composer { border: 1px solid var(--border2); border-radius: var(--r-16); background: var(--surface); padding: 12px 8px 8px 16px; box-shadow: 0 1px 2px rgba(20, 20, 20, .03), 0 4px 16px rgba(20, 20, 20, .04); transition: border-color var(--dur-hover), box-shadow var(--dur-hover); }
+.composer.goal-on { border-color: color-mix(in srgb, var(--accent) 42%, var(--border2)); }
 .composer:focus-within { border-color: color-mix(in srgb, var(--text) 20%, transparent); box-shadow: 0 1px 2px rgba(20, 20, 20, .04), 0 8px 24px rgba(20, 20, 20, .07); }
 .composer textarea { width: 100%; border: 0; background: transparent; outline: none; font-size: var(--fs-14); padding: 2px 8px 8px 0; min-height: 44px; resize: none; line-height: 22px; max-height: 178px; display: block; }
 .composer textarea::placeholder { color: var(--muted); }
@@ -20,6 +21,8 @@
 .cbtn.round { width: 30px; padding: 0; justify-content: center; flex: none; }
 .cbtn.envchip, .cbtn.cmodel { border-color: transparent; }
 .cbtn.envchip { color: var(--text2); }
+.cbtn.goalbtn.on { background: var(--accent-soft); color: var(--accent-text); }
+.cbtn.goalbtn.on > svg.lucide { color: var(--accent-text); }
 .cbtn.danger { color: var(--danger-text); background: color-mix(in srgb, var(--danger) 9%, transparent); }
 .cbtn.danger > svg.lucide { color: var(--danger-text) !important; }
 .cmodel { color: var(--text); max-width: 240px; }
@@ -91,6 +94,8 @@
    so ↑↓ and the mouse always agree on what Enter picks. */
 .mention { position: absolute; left: 8px; bottom: calc(100% + 6px); width: min(340px, calc(100% - 16px)); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-12); box-shadow: var(--menu-shadow); padding: 5px; z-index: var(--z-popup); font-size: var(--fs-13); overscroll-behavior: contain; }
 .mention .mi { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 8px; border-radius: var(--r-8); text-align: left; }
+.mention .mi .mic { width: 22px; height: 22px; border-radius: var(--r-6); background: var(--sunken); color: var(--text2); display: grid; place-items: center; flex: none; }
+.mention .mi[aria-selected="true"] .mic { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-text); }
 .mention .mi .g { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
 .mention .mi .g b { font-weight: 500; }
 .mention .mi .g span { font-size: var(--fs-12); color: var(--muted); }

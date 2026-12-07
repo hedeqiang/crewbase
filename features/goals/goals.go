@@ -619,6 +619,9 @@ type SetOptions struct {
 	Criteria  []string
 	Verify    string
 	Authorize bool
+	// NoKickoff skips queueing the synthetic "goal" prompt on Set+Authorize
+	// (used when the caller sends the user's own chat message right after).
+	NoKickoff bool
 	By        string
 }
 
@@ -666,7 +669,7 @@ func (s *Service) Set(sessionID string, o SetOptions) (*Goal, error) {
 	s.setAuth(ss.ID(), false)
 	s.opMu.Unlock()
 	if o.Authorize {
-		return s.Authorize(sessionID, o.By)
+		return s.authorize(sessionID, o.By, !o.NoKickoff)
 	}
 	g := s.get(ss)
 	s.emitChanged(ss.ID(), g.Agent, g.Status)
@@ -699,13 +702,17 @@ func (s *Service) Clear(sessionID, by string) error {
 // is required again after every restart or fork). An active goal starts
 // working right away.
 func (s *Service) Authorize(sessionID, by string) (*Goal, error) {
+	return s.authorize(sessionID, by, true)
+}
+
+func (s *Service) authorize(sessionID, by string, kickoff bool) (*Goal, error) {
 	return s.transition(sessionID, by, func(g *Goal) (StatusData, error) {
 		if g.Status == StatusComplete {
 			return StatusData{}, ErrComplete
 		}
 		d := StatusData{Status: g.Status, Code: g.BlockedReason, Reason: g.BlockedDetail}
 		return d, nil
-	}, true)
+	}, true, kickoff)
 }
 
 // Resume reactivates a paused or blocked goal and authorises it.
@@ -715,7 +722,7 @@ func (s *Service) Resume(sessionID, by string) (*Goal, error) {
 			return StatusData{}, ErrComplete
 		}
 		return StatusData{Status: StatusActive}, nil
-	}, true)
+	}, true, true)
 }
 
 // Pause stops automatic continuation (the running step finishes).
@@ -725,10 +732,10 @@ func (s *Service) Pause(sessionID, by string) (*Goal, error) {
 			return StatusData{}, ErrComplete
 		}
 		return StatusData{Status: StatusPaused}, nil
-	}, false)
+	}, false, false)
 }
 
-func (s *Service) transition(sessionID, by string, fn func(*Goal) (StatusData, error), authorize bool) (*Goal, error) {
+func (s *Service) transition(sessionID, by string, fn func(*Goal) (StatusData, error), authorize, kickoff bool) (*Goal, error) {
 	ss, err := s.session(sessionID)
 	if err != nil {
 		return nil, err
@@ -758,7 +765,7 @@ func (s *Service) transition(sessionID, by string, fn func(*Goal) (StatusData, e
 	s.opMu.Unlock()
 	g = s.get(ss)
 	s.emitChanged(ss.ID(), g.Agent, g.Status)
-	if authorize && g.Status == StatusActive {
+	if authorize && kickoff && g.Status == StatusActive {
 		s.kickoff(ss, g)
 	}
 	return g, nil
@@ -866,6 +873,35 @@ func (s *Service) guardBudget(a *agent.Agent, ss *session.Session) error {
 	s.opMu.Unlock()
 	s.afterBlocked(ss.ID(), g, code, detail)
 	return fmt.Errorf("goal budget exceeded (%s): %s", code, detail)
+}
+
+// systemNote returns a concise reminder for the LLM system prompt when an
+// active authorized goal is attached to the session, so even the very first
+// user-initiated turn knows it is pursuing a persistent autonomous goal.
+func (s *Service) systemNote(a *agent.Agent, ss *session.Session) string {
+	if a == nil || ss == nil {
+		return ""
+	}
+	s.opMu.Lock()
+	g := s.get(ss)
+	s.opMu.Unlock()
+	if g == nil || g.Status != StatusActive || !g.Authorized || g.Agent != a.ID() {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "[Active autonomous goal]\nObjective: %s\nRounds used: %d/%d", g.Objective, g.Rounds, g.MaxRounds)
+	if rem := remainingCriteria(g); len(rem) > 0 {
+		b.WriteString("\nRemaining acceptance criteria:")
+		for _, c := range rem {
+			fmt.Fprintf(&b, "\n- [ ] %s", c)
+		}
+	}
+	if g.Verify != "" {
+		fmt.Fprintf(&b, "\nSelf-verification before calling goal_complete: %s", g.Verify)
+	}
+	fmt.Fprintf(&b, "\nUse goal_checkpoint to record milestones, goal_complete when finished, or goal_blocked (%s, %s, %s, or %s) if you need human input.",
+		CodeNeedsInput, CodeApprovalRejected, CodeError, CodeNoProgress)
+	return b.String()
 }
 
 // onStopping decides whether the turn continues for another round.
@@ -1213,7 +1249,14 @@ var Plugin = kernel.Register(kernel.Spec{
 			if err := s.guardBudget(x.Agent, x.Session); err != nil {
 				return nil, err
 			}
-			return next(ctx, x)
+			req, err := next(ctx, x)
+			if err != nil || req == nil || x.Agent == nil || x.Session == nil {
+				return req, err
+			}
+			if note := s.systemNote(x.Agent, x.Session); note != "" {
+				req.System = strings.TrimSpace(req.System + "\n\n" + note)
+			}
+			return req, nil
 		})
 		agentloop.TurnStarted.Listen(c, func(e agentloop.TurnStartEvent) {
 			s.mu.Lock()

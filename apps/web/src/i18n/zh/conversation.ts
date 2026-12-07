@@ -886,6 +886,13 @@ export const zhConversation = {
   "c2r.needAgentStep": "至少要有一步交给 Agent",
   // 模型擂台 (features/arena)
   "slash.cmd.arena": "擂台：同一个问题让几个模型各自回答，比一比",
+  "slash.cmd.goal": "目标：开启长程自治模式，自动分轮推进直到完成",
+  "goal.short": "目标",
+  "goal.mentionGroup": "模式",
+  "goal.mentionDesc": "设定持续推进的目标",
+  "goal.toggleTitle": "目标模式（也可输入 @goal）：发送后自动分轮推进",
+  "goal.composerPh": "描述要持续推进的目标，发送后自动多轮执行...",
+  "goal.startedToast": "已启动长程目标，可在顶部随时暂停或调整参数",
   // 主动脉搏与目标里程碑
   "bg.heartbeat": "主动脉搏巡检",
   "goal.ev.set": "已设定目标：{objective}",

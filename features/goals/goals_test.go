@@ -922,3 +922,49 @@ func TestRestartPreservesBudgetsCriteriaAndRequiresReauth(t *testing.T) {
 		t.Fatalf("unexpected goal after re-auth completion: %+v", g)
 	}
 }
+
+func TestSetGoalNoKickoffInjectsFirstTurnContext(t *testing.T) {
+	e := start(t, t.TempDir())
+	a, _ := e.agents.Create(agent.Spec{Name: "A"})
+	ss, _ := a.Session()
+	var mu sync.Mutex
+	var seenSystem string
+	var calls int
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		mu.Lock()
+		calls++
+		seenSystem = req.System
+		mu.Unlock()
+		return callResp("done", "goal_complete", `{"summary":"shipped via @goal"}`)
+	}
+	code, out := e.api(t, "PUT", "/api/sessions/"+ss.ID()+"/goal", desktopTok, map[string]any{
+		"objective": "refactor auth and pass tests",
+		"kickoff":   false,
+	})
+	if code != 200 || out["goal"].(map[string]any)["authorized"] != true {
+		t.Fatalf("PUT goal with kickoff=false failed: %d %v", code, out)
+	}
+	// No synthetic kickoff turn should be queued automatically.
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	gotCalls := calls
+	mu.Unlock()
+	if gotCalls != 0 {
+		t.Fatalf("expected 0 LLM calls when kickoff=false, got %d", gotCalls)
+	}
+	// Sending the user's own chat message starts turn 1 with the active goal injected into System.
+	if _, err := a.Enqueue(agent.Input{Session: ss.ID(), Text: "refactor auth and pass tests"}); err != nil {
+		t.Fatalf("enqueue user message: %v", err)
+	}
+	g := waitGoal(t, e, ss.ID(), func(g *goals.Goal) bool { return g.Status == goals.StatusComplete })
+	agentloop.WaitIdle(a, 2*time.Second)
+	mu.Lock()
+	sys := seenSystem
+	mu.Unlock()
+	if !strings.Contains(sys, "[Active autonomous goal]") || !strings.Contains(sys, "refactor auth and pass tests") {
+		t.Fatalf("expected active goal context in turn-1 System prompt, got %q", sys)
+	}
+	if g.Summary != "shipped via @goal" {
+		t.Fatalf("unexpected goal summary: %+v", g)
+	}
+}

@@ -1174,6 +1174,7 @@ export interface SetGoalInput {
   criteria?: string[];
   verify?: string;
   authorize?: boolean;
+  kickoff?: boolean;
 }
 
 // ---- Semantic Hybrid Memory (features/memory/semantic.go)

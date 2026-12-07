@@ -19,6 +19,9 @@ type putBody struct {
 	// Authorize defaults to true: a person setting a goal through the
 	// desktop API is the authorisation. Send false to set it paused-for-review.
 	Authorize *bool `json:"authorize"`
+	// Kickoff defaults to true: queue an initial synthetic kickoff turn right
+	// away. Send false when the caller immediately sends the user's own message.
+	Kickoff *bool `json:"kickoff"`
 }
 
 func apiErr(err error) error {
@@ -102,6 +105,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				var b putBody
 				_ = r.Decode(&b)
 				auth := b.Authorize == nil || *b.Authorize
+				noKickoff := b.Kickoff != nil && !*b.Kickoff
 				goal, err := s.Set(r.Params["id"], SetOptions{
 					Objective: b.Objective,
 					MaxRounds: b.MaxRounds,
@@ -110,6 +114,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Criteria:  b.Criteria,
 					Verify:    b.Verify,
 					Authorize: auth,
+					NoKickoff: noKickoff,
 					By:        by(r),
 				})
 				if err != nil {

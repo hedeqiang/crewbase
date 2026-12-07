@@ -887,6 +887,13 @@ export const enConversation: Partial<Record<Key, string>> = {
   "c2r.needAgentStep": "At least one step needs an agent",
   // 模型擂台 (features/arena)
   "slash.cmd.arena": "Arena: several models answer the same question, side by side",
+  "slash.cmd.goal": "Goal: keep pursuing an objective across rounds automatically",
+  "goal.short": "Goal",
+  "goal.mentionGroup": "Mode",
+  "goal.mentionDesc": "Set a goal to keep pursuing",
+  "goal.toggleTitle": "Goal mode (or type @goal): pursue across rounds automatically",
+  "goal.composerPh": "Describe a goal to keep pursuing across rounds...",
+  "goal.startedToast": "Goal started — pause or adjust limits anytime at the top",
   // Heartbeat background card & Goal inline events
   "bg.heartbeat": "Proactive heartbeat",
   "goal.ev.set": "Goal set: {objective}",
