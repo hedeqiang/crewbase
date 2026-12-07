@@ -5,11 +5,12 @@ import (
 	"log/slog"
 	"runtime"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/features/computertools"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -30,6 +31,21 @@ const stopHotkey = "Control+Alt+Command+."
 // it does not flicker off between two steps.
 const liveLinger = 1500 * time.Millisecond
 
+type borderOverlay struct {
+	win    *mygo.Window
+	color  *ui.Signal[style.Color]
+	paused *ui.Signal[bool]
+}
+
+var defaultBorderColor = style.Hex("#3987e5")
+
+func parseBorderColor(raw string) style.Color {
+	if c, err := style.ParseHex(raw); err == nil {
+		return c
+	}
+	return defaultBorderColor
+}
+
 type computerUI struct {
 	s *shell
 
@@ -37,7 +53,7 @@ type computerUI struct {
 	state   computertools.State
 	shown   []computertools.Live // what the indicator shows (lingering)
 	clearAt time.Time
-	borders map[string]*mygo.Window // by agent
+	borders map[string]*borderOverlay // by agent
 	timer   *time.Timer
 }
 
@@ -46,7 +62,7 @@ func (s *shell) watchComputer(d *daemon) {
 	if d.host == nil {
 		return // attached to another daemon: it has no shell to draw in
 	}
-	u := &computerUI{s: s, borders: map[string]*mygo.Window{}}
+	u := &computerUI{s: s, borders: map[string]*borderOverlay{}}
 	s.mu.Lock()
 	s.cu = u
 	s.mu.Unlock()
@@ -194,10 +210,10 @@ func (u *computerUI) drawBorders() {
 			want[l.Agent] = l
 		}
 	}
-	for id, w := range u.borders {
-		if _, ok := want[id]; !ok || w.IsDestroyed() {
-			if !w.IsDestroyed() {
-				w.Close()
+	for id, ov := range u.borders {
+		if _, ok := want[id]; !ok || ov.win.IsDestroyed() {
+			if !ov.win.IsDestroyed() {
+				ov.win.Close()
 			}
 			delete(u.borders, id)
 		}
@@ -215,42 +231,58 @@ func (u *computerUI) drawBorders() {
 			Width:  int(l.Window.W) + 2*borderMargin,
 			Height: int(l.Window.H) + 2*borderMargin,
 		}
-		color := specs[id].Color
-		if color == "" {
-			color = "#3987e5"
-		}
-		if w := u.borders[id]; w != nil {
-			w.SetBounds(r)
+		col := parseBorderColor(specs[id].Color)
+		if ov := u.borders[id]; ov != nil {
+			ov.win.SetBounds(r)
+			ov.color.Set(col)
+			ov.paused.Set(l.Paused)
 			continue
 		}
-		w := newBorderWindow(r, color, l.Paused)
-		if w != nil {
-			u.borders[id] = w
+		if ov := newBorderOverlay(r, col, l.Paused); ov != nil {
+			u.borders[id] = ov
 		}
 	}
 }
 
-// newBorderWindow opens a transparent, click-through panel with a
-// coloured frame. It never takes focus or input.
-func newBorderWindow(r mygo.Rectangle, color string, paused bool) *mygo.Window {
-	style := "solid"
-	if paused {
-		style = "dashed"
-	}
-	html := `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:transparent;overflow:hidden}` +
-		`div{position:fixed;inset:0;border:3px ` + style + ` ` + color + `;border-radius:12px;box-shadow:0 0 18px ` + color + `66, inset 0 0 12px ` + color + `33}</style><div></div>`
+// newBorderOverlay opens a transparent, click-through native UI panel with a
+// GPU-rendered coloured frame (no WebView process). It never takes focus or
+// input, and updates colour / solid-vs-dashed style reactively via signals.
+func newBorderOverlay(r mygo.Rectangle, col style.Color, paused bool) *borderOverlay {
+	colorSig := ui.NewSignal(col)
+	pausedSig := ui.NewSignal(paused)
 	w := mygo.NewWindow(mygo.WindowOptions{
 		Title: "Crewbase computer use",
 		X:     r.X, Y: r.Y, Width: r.Width, Height: r.Height,
 		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
 		DisableResize: true, DisableMove: true, DisableShadow: true, SkipTaskbar: true,
+		Content: ui.View(func() {
+			ui.Box().Style(style.Of(
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.Radius(12),
+				style.BorderWidth(3),
+				style.BorderColor(colorSig),
+				style.BorderStyle(func() style.LineStyle {
+					if pausedSig.Get() {
+						return style.Dashed
+					}
+					return style.Solid
+				}),
+				style.Shadow(func() []style.BoxShadow {
+					c := colorSig.Get()
+					return []style.BoxShadow{
+						{Blur: 18, Color: c.Alpha(0.4)},
+						{Blur: 12, Color: c.Alpha(0.2), Inset: true},
+					}
+				}),
+			))
+		}),
 	})
 	if w == nil {
 		slog.Warn("desktop: computer-use border window not created")
 		return nil
 	}
 	w.SetIgnoreMouseEvents(true)
-	w.Page().LoadHTML(strings.TrimSpace(html), "about:blank")
 	w.ShowInactive()
-	return w
+	return &borderOverlay{win: w, color: colorSig, paused: pausedSig}
 }

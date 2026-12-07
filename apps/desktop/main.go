@@ -118,6 +118,7 @@ func main() {
 		}
 	})
 	mygo.App.OnBeforeQuit(s.beforeQuit)
+	mygo.App.OnQuitCanceled(func() { s.quitting.Store(false) })
 	mygo.App.OnQuit(func() {
 		s.upd.stop()
 		// Last resort (e.g. a second Ctrl+C that bypassed beforeQuit): never
@@ -225,6 +226,7 @@ func (s *shell) newWindow() {
 		TitleBarHeight:       titleBarHeight,
 		TrafficLightPosition: &mygo.Point{X: trafficLightX, Y: trafficLightY},
 		BackgroundColor:      "light-dark(#F5F5F6, #1A1A1A)",
+		Vibrancy:             mygo.VibrancySidebar,
 		Page: mygo.PageOptions{
 			// The page is served by the daemon over loopback http, not from
 			// mygo://: trust that origin so it may call the Desktop service.

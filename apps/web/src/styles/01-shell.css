@@ -9,6 +9,36 @@
 .drag, .chead, .lbar, .ptabs, .snav, .vh { --app-region: drag; -webkit-app-region: drag; }
 .nodrag, .chead button, .chead a, .lbar button, .ptabs button, .snav button, .snav input, .snav label, .vh button, .vh input, .vh select, .vh label, .vh a { --app-region: no-drag; -webkit-app-region: no-drag; }
 .app { height: 100%; display: flex; flex-direction: column; background: var(--surface); position: relative; }
+/* Native desktop sidebar vibrancy (macOS NSVisualEffectView Sidebar / Windows 11 Mica).
+   Only active when the desktop preload sets data-vibrancy="1" AND the page theme matches
+   system appearance (auto, or explicit light/dark matching OS), keeping the main chat and
+   settings content panes crisp opaque and falling back to solid fills on narrow drawers. */
+:root[data-vibrancy="1"],
+:root[data-vibrancy="1"] body,
+:root[data-vibrancy="1"] #root,
+:root[data-vibrancy="1"] .app,
+:root[data-vibrancy="1"] .inner { background: transparent; }
+:root[data-vibrancy="1"] .vw { background: var(--page); }
+:root[data-vibrancy="1"]:not([data-theme="light"]):not([data-theme="dark"]) .list,
+:root[data-vibrancy="1"]:not([data-theme="light"]):not([data-theme="dark"]) .snav {
+  background: color-mix(in srgb, var(--page) 46%, transparent);
+}
+@media (prefers-color-scheme: light) {
+  :root[data-vibrancy="1"][data-theme="light"] .list,
+  :root[data-vibrancy="1"][data-theme="light"] .snav {
+    background: color-mix(in srgb, var(--page) 46%, transparent);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-vibrancy="1"][data-theme="dark"] .list,
+  :root[data-vibrancy="1"][data-theme="dark"] .snav {
+    background: color-mix(in srgb, var(--page) 46%, transparent);
+  }
+}
+@media (max-width: 820px) {
+  :root[data-vibrancy="1"] .list,
+  :root[data-vibrancy="1"] .snav { background: var(--page); }
+}
 .ib { width: 28px; height: 28px; border-radius: var(--r-8); display: grid; place-items: center; color: var(--text2); flex: none; }
 .ib:hover { background: var(--hover); color: var(--text); }
 .ib[aria-pressed="true"] { color: var(--text); }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/features/computertools"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -108,7 +109,7 @@ func TestClip(t *testing.T) {
 
 func TestPreloadScript(t *testing.T) {
 	js := preloadScript("http://127.0.0.1:7788", "0.1.0")
-	for _, want := range []string{`location.origin !== "http://127.0.0.1:7788"`, `version: "0.1.0"`, "quit:", "openExternal:", "setBadge:", "pickFolder:", "updateState:", "onUpdate:", `window.mygo.on("crewbase:update"`, "checkForUpdates:", "downloadUpdate:", "restartToUpdate:", "setAutoUpdate:", "keepRunning:", "setKeepRunning:", "permissions:", "requestPermission:", "openPermissionSettings:", `"Desktop." + m`} {
+	for _, want := range []string{`location.origin !== "http://127.0.0.1:7788"`, `version: "0.1.0"`, "quit:", "openExternal:", "setBadge:", "pickFolder:", "updateState:", "onUpdate:", `window.mygo.on("crewbase:update"`, "checkForUpdates:", "downloadUpdate:", "restartToUpdate:", "setAutoUpdate:", "keepRunning:", "setKeepRunning:", "permissions:", "requestPermission:", "openPermissionSettings:", `"Desktop." + m`, `dataset.vibrancy = "1"`} {
 		if !strings.Contains(js, want) {
 			t.Errorf("preload lacks %q", want)
 		}
@@ -167,12 +168,24 @@ func TestComputerUILabels(t *testing.T) {
 	if got := liveLabel("Kai", l); !strings.Contains(got, "Kai") || !strings.Contains(got, "备忘录") {
 		t.Fatalf("label %q", got)
 	}
-	u := &computerUI{borders: map[string]*mygo.Window{}}
+	u := &computerUI{borders: map[string]*borderOverlay{}}
 	if u.title() != "" || u.menuItems() != nil {
 		t.Fatal("nothing shown while nobody operates")
 	}
 	u.shown = []computertools.Live{l, {Agent: "ada", App: "com.apple.TextEdit", AppName: "文本编辑"}}
 	if got := u.title(); got != "● 备忘录 +1" {
 		t.Fatalf("title %q", got)
+	}
+}
+
+func TestParseBorderColor(t *testing.T) {
+	if got, want := parseBorderColor("#ff00aa"), style.Hex("#ff00aa"); got != want {
+		t.Fatalf("parseBorderColor(#ff00aa) = %+v, want %+v", got, want)
+	}
+	if got := parseBorderColor("not-a-color"); got != defaultBorderColor {
+		t.Fatalf("parseBorderColor(invalid) = %+v, want default %+v", got, defaultBorderColor)
+	}
+	if got := parseBorderColor(""); got != defaultBorderColor {
+		t.Fatalf("parseBorderColor(empty) = %+v, want default %+v", got, defaultBorderColor)
 	}
 }

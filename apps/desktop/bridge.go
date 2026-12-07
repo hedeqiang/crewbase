@@ -103,6 +103,9 @@ func preloadScript(origin, version string) string {
 	ev, _ := json.Marshal(updateEvent.Name())
 	return `(() => {
   if (window.top !== window || location.origin !== ` + string(o) + ` || !window.mygo) return;
+  if (` + string(p) + ` === "darwin" || ` + string(p) + ` === "windows") {
+    document.documentElement.dataset.vibrancy = "1";
+  }
   const call = (m, ...a) => window.mygo.call("Desktop." + m, ...a).catch((e) => console.warn("crewbaseDesktop." + m, e));
   Object.defineProperty(window, "crewbaseDesktop", {
     configurable: false, enumerable: false, writable: false,
