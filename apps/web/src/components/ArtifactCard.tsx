@@ -2,7 +2,7 @@
 // (open-artifact/artifact): its type, title and folder; a click shows it
 // in the 预览 panel.
 
-import { ChartColumn, Clapperboard, ExternalLink, FileText, Palette, Presentation, Shapes, Sheet, PenTool } from "lucide-react";
+import { ChartColumn, Clapperboard, ExternalLink, FileText, Globe, Palette, Presentation, Shapes, Sheet, PenTool } from "lucide-react";
 import type { ReactNode } from "react";
 import { openExternal, type ArtifactCardInfo } from "../api";
 import { t, type Key } from "../i18n";
@@ -17,6 +17,7 @@ const ICONS: Record<string, ReactNode> = {
   whiteboard: <Shapes size={16} />,
   motion: <Clapperboard size={16} />,
   data: <ChartColumn size={16} />,
+  page: <Globe size={16} />,
 };
 const KNOWN = new Set(Object.keys(ICONS));
 

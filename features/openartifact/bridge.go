@@ -1,6 +1,6 @@
 package openartifact
 
-// The stdio bridge: `open-artifact harness --stdio --harness crewbase`, one
+// The stdio bridge: `open-artifacts harness --stdio --harness crewbase`, one
 // JSON-RPC 2.0 object per line each way. It finds or starts the daemon,
 // holds its token (never seen here), reconnects and attaches our sessions
 // again. We call it (hello, tools.call, …); it calls us (wake.deliver,

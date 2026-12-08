@@ -1,5 +1,5 @@
-// Package openartifact is @crewbase/open-artifact: Open Artifact
-// (github.com/JimLiu/open-artifact) inside Crewbase. Agents make slides,
+// Package openartifact is @crewbase/open-artifact: Open Artifacts
+// (github.com/openartifactsai/open-artifacts) inside Crewbase. Agents make slides,
 // designs, design systems, whiteboards, sheets, dashboards, docs and short
 // films as plain folders of files; the person opens them in a real editor
 // (in the 预览 panel), edits them, comments, exports, and "Send to
@@ -20,7 +20,7 @@
 //   - pages: Artifact open shows the page in the 预览 panel.
 //   - files the agent writes itself in an artifact's folder are reported,
 //     so they are not taken for the person's edits.
-//   - the skill (/open-artifact <type> …) is written to the skills folder.
+//   - the skill (/open-artifacts <type> …) is written to the skills folder.
 package openartifact
 
 import (
@@ -51,7 +51,7 @@ const Harness = "crewbase"
 type Config struct {
 	Dir      string `json:"dir"`      // the data directory (runtime in <dir>/apps/open-artifact)
 	Registry string `json:"registry"` // npm registry (default https://registry.npmjs.org)
-	// Home is OPEN_ARTIFACT_HOME ("" = Open Artifact's own default, shared
+	// Home is OPEN_ARTIFACTS_HOME ("" = Open Artifacts' own default, shared
 	// with the person's other agent apps).
 	Home string `json:"home"`
 	Node string `json:"node"` // the node binary ("" = from PATH)
@@ -150,32 +150,58 @@ func (s *Service) wake() {
 	}
 }
 
-// home is OPEN_ARTIFACT_HOME as the daemon will use it.
+// home is OPEN_ARTIFACTS_HOME as the daemon will use it.
 func (s *Service) home() string {
 	if s.cfg.Home != "" {
 		return s.cfg.Home
+	}
+	if h := os.Getenv("OPEN_ARTIFACTS_HOME"); h != "" {
+		return h
 	}
 	if h := os.Getenv("OPEN_ARTIFACT_HOME"); h != "" {
 		return h
 	}
 	d, _ := os.UserHomeDir()
-	return filepath.Join(d, ".agents", "open-artifact")
+	// If the currently active runtime is still a pre-migration @open-artifact/cli
+	// install and no new home exists yet, report its legacy home dir.
+	if dir := s.runtimeDir(); dir != "" {
+		if script, err := runtimeScript(dir); err == nil && filepath.Base(script) == "open-artifact.mjs" {
+			newHome := filepath.Join(d, ".agents", "open-artifacts")
+			if _, err := os.Stat(filepath.Join(newHome, "daemon.json")); err != nil {
+				return filepath.Join(d, ".agents", "open-artifact")
+			}
+		}
+	}
+	return filepath.Join(d, ".agents", "open-artifacts")
 }
 
 // homeURL is the daemon's home page, from <home>/daemon.json (only the port
 // is read; the token stays where it is).
 func (s *Service) homeURL() string {
-	b, err := os.ReadFile(filepath.Join(s.home(), "daemon.json"))
-	if err != nil {
-		return ""
+	readPort := func(dir string) string {
+		b, err := os.ReadFile(filepath.Join(dir, "daemon.json"))
+		if err != nil {
+			return ""
+		}
+		var d struct {
+			Port int `json:"port"`
+		}
+		if json.Unmarshal(b, &d) != nil || d.Port == 0 {
+			return ""
+		}
+		return fmt.Sprintf("http://127.0.0.1:%d/", d.Port)
 	}
-	var d struct {
-		Port int `json:"port"`
+	if u := readPort(s.home()); u != "" {
+		return u
 	}
-	if json.Unmarshal(b, &d) != nil || d.Port == 0 {
-		return ""
+	if s.cfg.Home == "" {
+		if d, err := os.UserHomeDir(); err == nil {
+			if u := readPort(filepath.Join(d, ".agents", "open-artifact")); u != "" {
+				return u
+			}
+		}
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d/", d.Port)
+	return ""
 }
 
 // Status is the current state.
@@ -371,9 +397,13 @@ func (s *Service) setDown(why string) {
 
 // session runs one bridge until it ends.
 func (s *Service) session(ctx context.Context, node, dir string) error {
+	script, err := runtimeScript(dir)
+	if err != nil {
+		return err
+	}
 	env := os.Environ()
 	if s.cfg.Home != "" {
-		env = append(env, "OPEN_ARTIFACT_HOME="+s.cfg.Home)
+		env = append(env, "OPEN_ARTIFACTS_HOME="+s.cfg.Home, "OPEN_ARTIFACT_HOME="+s.cfg.Home)
 	}
 	logf, _ := os.OpenFile(filepath.Join(s.apps, "bridge.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	var errw io.Writer = io.Discard
@@ -383,7 +413,7 @@ func (s *Service) session(ctx context.Context, node, dir string) error {
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c, err := startConn(cctx, []string{node, filepath.Join(dir, "scripts", "open-artifact.mjs"), "harness", "--stdio", "--harness", Harness},
+	c, err := startConn(cctx, []string{node, script, "harness", "--stdio", "--harness", Harness},
 		env, s.apps, s.handle, s.notify, errw)
 	if err != nil {
 		return err
@@ -444,7 +474,7 @@ func (s *Service) helloParams(dir string) map[string]any {
 			"tools":     "native",
 			"wake":      map[string]any{"resume": true},
 			"open":      open,
-			"commands":  map[string]any{"names": []string{"open-artifact"}},
+			"commands":  map[string]any{"names": []string{"open-artifacts"}},
 			"library":   "cards",
 		},
 		"profile": map[string]any{
@@ -730,9 +760,9 @@ func (s *Service) wrote(sessionID, agentID string, paths []string) {
 
 func (s *Service) skillsDir() string { return filepath.Join(s.cfg.Dir, "skills") }
 
-// installSkill writes /open-artifact into the skills folder when it changed.
+// installSkill writes /open-artifacts into the skills folder when it changed.
 func (s *Service) installSkill(ctx context.Context, c *conn) {
-	res, err := c.call(ctx, "skill.get", map[string]any{"command": "open-artifact", "agentName": "Crewbase", "tools": "native", "opens": "host"})
+	res, err := c.call(ctx, "skill.get", map[string]any{"command": "open-artifacts", "agentName": "Crewbase", "tools": "native", "opens": "host"})
 	if err != nil {
 		return
 	}
@@ -746,7 +776,7 @@ func (s *Service) installSkill(ctx context.Context, c *conn) {
 	if json.Unmarshal(res, &sk) != nil || sk.Body == "" {
 		return
 	}
-	dir := filepath.Join(s.skillsDir(), "open-artifact")
+	dir := filepath.Join(s.skillsDir(), "open-artifacts")
 	file := filepath.Join(dir, "SKILL.md")
 	s.mu.Lock()
 	same := s.st.Skill == sk.Etag && sk.Etag != ""
@@ -759,11 +789,19 @@ func (s *Service) installSkill(ctx context.Context, c *conn) {
 		return
 	}
 	desc := strings.ReplaceAll(sk.Description, "\n", " ")
-	text := fmt.Sprintf("---\nname: open-artifact\ndescription: %s\nargument-hint: %s\nopen-artifact-etag: %s\n---\n\n%s\n", yamlString(desc), yamlString(sk.ArgumentHint), sk.Etag, sk.Body)
+	text := fmt.Sprintf("---\nname: open-artifacts\ndescription: %s\nargument-hint: %s\nopen-artifact-etag: %s\n---\n\n%s\n", yamlString(desc), yamlString(sk.ArgumentHint), sk.Etag, sk.Body)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return
 	}
 	if os.WriteFile(file, []byte(text), 0o644) == nil {
+		// Remove legacy managed skills/open-artifact/SKILL.md only if we wrote it,
+		// so users don't see duplicate slash commands after migrating.
+		oldDir := filepath.Join(s.skillsDir(), "open-artifact")
+		oldFile := filepath.Join(oldDir, "SKILL.md")
+		if b, err := os.ReadFile(oldFile); err == nil && strings.Contains(string(b), "open-artifact-etag:") {
+			_ = os.Remove(oldFile)
+			_ = os.Remove(oldDir)
+		}
 		s.mu.Lock()
 		s.st.Skill = sk.Etag
 		_ = s.saveLocked()

@@ -61,9 +61,14 @@ func tgz(t *testing.T, es []entry) []byte {
 }
 
 var goodPkg = []entry{
-	{name: "package/package.json", body: `{"name":"@open-artifact/cli","version":"9.9.9"}`},
-	{name: "package/scripts/open-artifact.mjs", body: "// runtime\n"},
+	{name: "package/package.json", body: `{"name":"@openartifactsai/cli","version":"9.9.9"}`},
+	{name: "package/scripts/open-artifacts.mjs", body: "// runtime\n"},
 	{name: "package/link", typ: tar.TypeSymlink, link: "/etc/passwd"},
+}
+
+var legacyPkg = []entry{
+	{name: "package/package.json", body: `{"name":"@open-artifact/cli","version":"0.23.0"}`},
+	{name: "package/scripts/open-artifact.mjs", body: "// legacy runtime\n"},
 }
 
 func TestUntarRefusesEscapes(t *testing.T) {
@@ -87,6 +92,19 @@ func TestUntarRefusesEscapes(t *testing.T) {
 	if ok, err := runtimeAt(filepath.Join(dir, "package")); !ok {
 		t.Fatal(err)
 	}
+	// Existing pre-migration @open-artifact/cli installs remain runnable until upgraded.
+	ldir := t.TempDir()
+	lf := filepath.Join(t.TempDir(), "legacy.tgz")
+	os.WriteFile(lf, tgz(t, legacyPkg), 0o644)
+	if err := untar(lf, ldir); err != nil {
+		t.Fatal(err)
+	}
+	if script, err := runtimeScript(filepath.Join(ldir, "package")); err != nil || filepath.Base(script) != "open-artifact.mjs" {
+		t.Fatalf("legacy runtimeScript = %q, %v", script, err)
+	}
+	if _, err := runtimeScriptStrict(filepath.Join(ldir, "package")); err == nil {
+		t.Fatal("expected runtimeScriptStrict to reject legacy package on fresh install")
+	}
 }
 
 // registry serves a packument for 9.9.9 with the given integrity.
@@ -96,7 +114,7 @@ func registry(t *testing.T, body []byte, integrity string) *httptest.Server {
 		switch {
 		case strings.HasSuffix(r.URL.Path, ".tgz"):
 			w.Write(body)
-		case strings.Contains(r.URL.Path, "open-artifact"):
+		case strings.Contains(r.URL.Path, "openartifactsai"):
 			json.NewEncoder(w).Encode(map[string]any{
 				"dist-tags": map[string]string{"latest": "9.9.9"},
 				"versions": map[string]any{"9.9.9": map[string]any{"dist": map[string]string{
@@ -328,13 +346,20 @@ func TestWakeRouting(t *testing.T) {
 func TestResultCardAndErrors(t *testing.T) {
 	r := setup(t, nil)
 	call := tools.Call{Agent: "kai", Session: r.ss, Workspace: r.ws, Args: json.RawMessage(`{"action":"publish","title":"Q4 deck"}`)}
-	res := r.s.result(call, "Artifact", "publish", json.RawMessage(`{"url":"open-artifact://artifact/art_9","root":"/w/deck","view_url":"http://127.0.0.1:4800/a/art_9","type_url":"open-artifact://type/slides"}`))
+	// New open-artifacts:// scheme (v0.26+)
+	res := r.s.result(call, "Artifact", "publish", json.RawMessage(`{"url":"open-artifacts://artifact/art_9","root":"/w/deck","view_url":"http://127.0.0.1:4800/a/art_9","type_url":"open-artifacts://type/slides"}`))
 	c, ok := res.Data.(*Card)
 	if res.IsError || !ok || c.Title != "Q4 deck" || c.Type != "slides" || c.ViewURL == "" {
 		t.Fatalf("%+v %+v", res, c)
 	}
-	if len(r.events(EventArtifact)) != 1 || r.s.roots["open-artifact://artifact/art_9"] != "/w/deck" {
+	if len(r.events(EventArtifact)) != 1 || r.s.roots["open-artifacts://artifact/art_9"] != "/w/deck" {
 		t.Fatal("no card / root")
+	}
+	// Legacy open-artifact:// scheme still works and normalizes to canonical root key
+	res = r.s.result(call, "Artifact", "publish", json.RawMessage(`{"url":"open-artifact://artifact/art_10","root":"/w/page","view_url":"http://127.0.0.1:4800/a/art_10","type_url":"open-artifact://type/page"}`))
+	c, ok = res.Data.(*Card)
+	if res.IsError || !ok || c.Type != "page" || r.s.roots["open-artifacts://artifact/art_10"] != "/w/page" {
+		t.Fatalf("legacy scheme: %+v %+v", res, c)
 	}
 	res = r.s.result(call, "Artifact", "publish", json.RawMessage(`{"error":{"code":"type_missing","message":"No type doc is installed.","fix":"Artifact {action: \"list\"} lists what is."}}`))
 	if !res.IsError || !strings.Contains(res.Content, "type_missing") || !strings.Contains(res.Content, "lists what is") {
@@ -378,7 +403,7 @@ func TestHelperBridge(t *testing.T) {
 			res = map[string]any{"tools": []any{map[string]any{"name": "Artifact", "description": "Make artifacts.",
 				"inputSchema": map[string]any{"type": "object"}, "actions": map[string]string{"publish": "write", "list": "read", "open": "ui"}}}}
 		case "skill.get":
-			res = map[string]any{"name": "open-artifact", "description": "Make an artifact", "argumentHint": "<type>", "body": "# Open Artifact\nUse the Artifact tool.", "etag": "e1"}
+			res = map[string]any{"name": "open-artifacts", "description": "Make an artifact", "argumentHint": "<type>", "body": "# Open Artifacts\nUse the Artifact tool.", "etag": "e1"}
 		case "session.attach":
 			res = map[string]any{"key": "crewbase:x", "inbox": []any{}}
 		case "tools.call":
@@ -392,12 +417,12 @@ func TestHelperBridge(t *testing.T) {
 			json.Unmarshal(m.Params, &p)
 			switch p.Arguments["action"] {
 			case "list":
-				res = map[string]any{"artifacts": []any{map[string]any{"url": "open-artifact://artifact/art_out", "root": "/elsewhere/deck"}}}
+				res = map[string]any{"artifacts": []any{map[string]any{"url": "open-artifacts://artifact/art_out", "root": "/elsewhere/deck"}}}
 			default:
 				root := filepath.Join(p.Caller.Workspace, "deck")
-				res = map[string]any{"url": "open-artifact://artifact/art_1", "root": root, "view_url": "http://127.0.0.1:4800/a/art_1", "type_url": "open-artifact://type/slides"}
+				res = map[string]any{"url": "open-artifacts://artifact/art_1", "root": root, "view_url": "http://127.0.0.1:4800/a/art_1", "type_url": "open-artifacts://type/slides"}
 				// the daemon shows the page after the first write
-				send(map[string]any{"id": "d1", "method": "host.open", "params": map[string]any{"session": p.Caller.Session, "url": "open-artifact://artifact/art_1", "view_url": "http://127.0.0.1:4800/a/art_1", "title": "Deck"}})
+				send(map[string]any{"id": "d1", "method": "host.open", "params": map[string]any{"session": p.Caller.Session, "url": "open-artifacts://artifact/art_1", "view_url": "http://127.0.0.1:4800/a/art_1", "title": "Deck"}})
 			}
 		default:
 			res = map[string]any{"ok": true}
@@ -420,8 +445,12 @@ func TestFlowThroughBridge(t *testing.T) {
 	// a runtime in place, as Install leaves it
 	rt := filepath.Join(r.s.apps, "9.9.9")
 	os.MkdirAll(filepath.Join(rt, "scripts"), 0o755)
-	os.WriteFile(filepath.Join(rt, "scripts", "open-artifact.mjs"), []byte("//"), 0o644)
-	os.WriteFile(filepath.Join(rt, "package.json"), []byte(`{"name":"@open-artifact/cli","version":"9.9.9"}`), 0o644)
+	os.WriteFile(filepath.Join(rt, "scripts", "open-artifacts.mjs"), []byte("//"), 0o644)
+	os.WriteFile(filepath.Join(rt, "package.json"), []byte(`{"name":"@openartifactsai/cli","version":"9.9.9"}`), 0o644)
+	// seed an old managed skills/open-artifact/SKILL.md to verify automatic cleanup on migration
+	oldSkillDir := filepath.Join(r.s.cfg.Dir, "skills", "open-artifact")
+	os.MkdirAll(oldSkillDir, 0o755)
+	os.WriteFile(filepath.Join(oldSkillDir, "SKILL.md"), []byte("---\nname: open-artifact\nopen-artifact-etag: old\n---\n"), 0o644)
 	r.s.mu.Lock()
 	r.s.st.Version = "9.9.9"
 	r.s.mu.Unlock()
@@ -446,10 +475,13 @@ func TestFlowThroughBridge(t *testing.T) {
 	if tool.Load != tools.LoadDeferred || tool.Group != Group {
 		t.Fatalf("tool %+v", tool)
 	}
-	// the skill
-	b, err := os.ReadFile(filepath.Join(r.s.cfg.Dir, "skills", "open-artifact", "SKILL.md"))
-	if err != nil || !strings.HasPrefix(string(b), "---\nname: open-artifact\n") || !strings.Contains(string(b), "Use the Artifact tool.") {
+	// the skill (migrated to open-artifacts, old managed open-artifact cleaned up)
+	b, err := os.ReadFile(filepath.Join(r.s.cfg.Dir, "skills", "open-artifacts", "SKILL.md"))
+	if err != nil || !strings.HasPrefix(string(b), "---\nname: open-artifacts\n") || !strings.Contains(string(b), "Use the Artifact tool.") {
 		t.Fatalf("skill %q %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(oldSkillDir, "SKILL.md")); !os.IsNotExist(err) {
+		t.Fatalf("expected legacy managed skill to be removed, err=%v", err)
 	}
 
 	call := tools.Call{Name: "Artifact", Agent: "kai", Session: r.ss, Workspace: r.ws, Mode: agent.ModeSandbox, Args: json.RawMessage(`{"title":"Deck"}`)}
@@ -469,11 +501,16 @@ func TestFlowThroughBridge(t *testing.T) {
 	if len(r.events(EventPreviewOpened)) != 1 {
 		t.Fatal("host.open did not open the preview")
 	}
-	// an artifact outside the workspace is refused outside host mode
+	// an artifact outside the workspace is refused outside host mode (both new and legacy schemes)
+	call.Args = json.RawMessage(`{"action":"publish","url":"open-artifacts://artifact/art_out"}`)
+	res, _ = tool.Execute(context.Background(), call)
+	if !res.IsError || !strings.Contains(res.Content, "outside your workspace") {
+		t.Fatalf("outside (new scheme): %+v", res)
+	}
 	call.Args = json.RawMessage(`{"action":"publish","url":"open-artifact://artifact/art_out"}`)
 	res, _ = tool.Execute(context.Background(), call)
 	if !res.IsError || !strings.Contains(res.Content, "outside your workspace") {
-		t.Fatalf("outside: %+v", res)
+		t.Fatalf("outside (legacy scheme): %+v", res)
 	}
 	call.Mode = agent.ModeHost
 	if res, _ = tool.Execute(context.Background(), call); res.IsError {

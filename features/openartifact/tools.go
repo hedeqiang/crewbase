@@ -173,7 +173,7 @@ func (s *Service) execute(ctx context.Context, d toolDef, call tools.Call) (tool
 	}
 	// outside host mode an agent works only on artifacts in its own folders
 	if call.Mode != agent.ModeHost && kind != "ui" {
-		if u, _ := args["url"].(string); u != "" && strings.HasPrefix(u, "open-artifact://artifact/") {
+		if u, _ := args["url"].(string); isArtifactURL(u) {
 			if err := s.confined(ctx, c, k, call, u); err != nil {
 				return tools.Errorf("%s", err.Error()), nil
 			}
@@ -213,10 +213,29 @@ func within(p, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+func isArtifactURL(u string) bool {
+	return strings.HasPrefix(u, "open-artifacts://artifact/") || strings.HasPrefix(u, "open-artifact://artifact/")
+}
+
+func trimTypeURL(t string) string {
+	t = strings.TrimPrefix(t, "open-artifacts://type/")
+	return strings.TrimPrefix(t, "open-artifact://type/")
+}
+
+// canonicalArtifactKey normalizes open-artifact:// and open-artifacts:// to a
+// single lookup key so roots remembered under either scheme always match.
+func canonicalArtifactKey(u string) string {
+	if rest, ok := strings.CutPrefix(u, "open-artifact://"); ok {
+		return "open-artifacts://" + rest
+	}
+	return u
+}
+
 // rootOf is an artifact's folder (from earlier results, else the library).
 func (s *Service) rootOf(ctx context.Context, c *conn, k, ws, u string) string {
+	key := canonicalArtifactKey(u)
 	s.mu.Lock()
-	root, ok := s.roots[u]
+	root, ok := s.roots[key]
 	s.mu.Unlock()
 	if ok {
 		return root
@@ -239,10 +258,10 @@ func (s *Service) rootOf(ctx context.Context, c *conn, k, ws, u string) string {
 	defer s.mu.Unlock()
 	for _, a := range l.Artifacts {
 		if a.URL != "" && a.Root != "" {
-			s.roots[a.URL] = a.Root
+			s.roots[canonicalArtifactKey(a.URL)] = a.Root
 		}
 	}
-	return s.roots[u]
+	return s.roots[key]
 }
 
 // Card is an artifact shown in the conversation.
@@ -282,12 +301,12 @@ func (s *Service) result(call tools.Call, tool, action string, res json.RawMessa
 	note := func(m map[string]any) {
 		u, _ := m["url"].(string)
 		root, _ := m["root"].(string)
-		if !strings.HasPrefix(u, "open-artifact://artifact/") {
+		if !isArtifactURL(u) {
 			return
 		}
 		if root != "" {
 			s.mu.Lock()
-			s.roots[u] = root
+			s.roots[canonicalArtifactKey(u)] = root
 			s.mu.Unlock()
 		}
 		if card == nil {
@@ -295,7 +314,7 @@ func (s *Service) result(call tools.Call, tool, action string, res json.RawMessa
 			card.Title, _ = m["title"].(string)
 			card.ViewURL, _ = m["view_url"].(string)
 			if t, _ := m["type_url"].(string); t != "" {
-				card.Type = strings.TrimPrefix(t, "open-artifact://type/")
+				card.Type = trimTypeURL(t)
 			} else {
 				card.Type, _ = m["type"].(string)
 			}
@@ -309,7 +328,7 @@ func (s *Service) result(call tools.Call, tool, action string, res json.RawMessa
 				root, _ := m["root"].(string)
 				if u != "" && root != "" {
 					s.mu.Lock()
-					s.roots[u] = root
+					s.roots[canonicalArtifactKey(u)] = root
 					s.mu.Unlock()
 				}
 			}

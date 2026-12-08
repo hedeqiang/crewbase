@@ -14,7 +14,7 @@ import { refreshOpenArtifact, toast } from "../../store";
 import { Head, Row } from "../Settings";
 
 const fail = (e: any) => toast(e?.message ?? String(e));
-const REPO = "https://github.com/JimLiu/open-artifact";
+const REPO = "https://github.com/openartifactsai/open-artifacts";
 
 /** The status, polled while shown (the daemon starts a moment after it is turned on). */
 export function useOpenArtifact() {
