@@ -214,6 +214,9 @@ func TestBuiltinBrowserTabSwitchingAndHitTargets(t *testing.T) {
 	if got := sb.urlText.Peek(); got != "https://x.com/i/flow/login" {
 		t.Fatalf("after clicking Tab 1: urlText = %q", got)
 	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reactive reads in sideBrowserView: %v", u)
+	}
 }
 
 func TestBuiltinBrowserOAuthPopupAndHumanControl(t *testing.T) {
@@ -335,5 +338,8 @@ func TestBuiltinBrowserChromeHandoffBannerAndButton(t *testing.T) {
 	got := <-gotCh
 	if got[0] != "nova" || got[1] != "https://x.com/i/flow/login" {
 		t.Fatalf("handoffChrome got (%q, %q), want (nova, https://x.com/i/flow/login)", got[0], got[1])
+	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reactive reads with OAuth banner: %v", u)
 	}
 }

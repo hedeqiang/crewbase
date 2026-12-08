@@ -189,3 +189,22 @@ func TestParseBorderColor(t *testing.T) {
 		t.Fatalf("parseBorderColor(empty) = %+v, want default %+v", got, defaultBorderColor)
 	}
 }
+
+func TestPickSystemLang(t *testing.T) {
+	if got := pickSystemLang([]string{"zh-Hans-CN", "en-US"}); got != "zh" {
+		t.Fatalf("zh-Hans-CN = %q, want zh", got)
+	}
+	if got := pickSystemLang([]string{"en-GB", "zh-Hans"}); got != "en" {
+		t.Fatalf("en-GB = %q, want en", got)
+	}
+	if got := pickSystemLang([]string{"C", "POSIX", "C.UTF-8", "ja-JP"}); got != "en" {
+		t.Fatalf("C/POSIX/ja-JP = %q, want en", got)
+	}
+	if got := pickSystemLang([]string{"", "C"}); got != "" {
+		t.Fatalf("empty/C = %q, want empty", got)
+	}
+	// Verify systemLang() using mygo.App.PreferredLanguages() does not block before Run().
+	if got := systemLang(); got != "zh" && got != "en" {
+		t.Fatalf("systemLang() = %q", got)
+	}
+}

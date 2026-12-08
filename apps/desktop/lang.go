@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"sync/atomic"
+
+	"github.com/egoist/mygo"
 )
 
 // The desktop shell's own words (menu bar, tray, dialogs) in the UI's
@@ -19,17 +21,34 @@ func lang() string {
 	return systemLang()
 }
 
-// systemLang guesses from the environment (the page corrects it at once).
+// systemLang reads the OS preferred languages via MyGo (safe before Run in
+// mygo >= v1.0.0-beta.7, covering macOS System Settings / Windows display
+// languages even when launched from Finder/Dock with empty LANG), falling
+// back to POSIX locale env vars.
 func systemLang() string {
+	if picked := pickSystemLang(mygo.App.PreferredLanguages()); picked != "" {
+		return picked
+	}
 	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		if v := strings.ToLower(getenv(k)); v != "" {
-			if strings.HasPrefix(v, "zh") {
-				return "zh"
-			}
-			return "en"
+		if picked := pickSystemLang([]string{getenv(k)}); picked != "" {
+			return picked
 		}
 	}
 	return "zh"
+}
+
+func pickSystemLang(tags []string) string {
+	for _, raw := range tags {
+		v := strings.ToLower(strings.TrimSpace(raw))
+		if v == "" || v == "c" || v == "posix" || strings.HasPrefix(v, "c.") {
+			continue
+		}
+		if strings.HasPrefix(v, "zh") {
+			return "zh"
+		}
+		return "en"
+	}
+	return ""
 }
 
 var words = map[string][2]string{ // key → {zh, en}
