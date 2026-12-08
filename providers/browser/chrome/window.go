@@ -40,8 +40,9 @@ type tabState struct {
 	URL     string  `json:"url"`
 	X       float64 `json:"x"`
 	Y       float64 `json:"y"`
-	Front   bool    `json:"front"` // visible (the tab in front of its window)
-	Agent   bool    `json:"agent"` // the agent's tab
+	Front   bool    `json:"front"`   // visible (the tab in front of its window)
+	Focused bool    `json:"focused"` // active document focus (disambiguates headless multi-visible tabs)
+	Agent   bool    `json:"agent"`   // the agent's tab
 	Present bool    `json:"-"`
 }
 
@@ -97,11 +98,12 @@ func (c *Chrome) capture(ctx context.Context, in *instance, cookies bool) (*carr
 			continue
 		}
 		var v struct {
-			X, Y  float64
-			Front bool
+			X, Y    float64
+			Front   bool
+			Focused bool
 		}
-		if err := f.inTab(ctx, t.TargetID, `({X: scrollX, Y: scrollY, Front: document.visibilityState === "visible"})`, &v); err == nil {
-			tab.X, tab.Y, tab.Front = v.X, v.Y, v.Front
+		if err := f.inTab(ctx, t.TargetID, `({X: scrollX, Y: scrollY, Front: document.visibilityState === "visible", Focused: document.hasFocus()})`, &v); err == nil {
+			tab.X, tab.Y, tab.Front, tab.Focused = v.X, v.Y, v.Front, v.Focused
 		}
 		if tab.Agent {
 			out.tabs = append([]tabState{tab}, out.tabs...)
@@ -165,8 +167,9 @@ func (f *frameConn) inTab(ctx context.Context, tid target.ID, expr string, out a
 }
 
 // pick returns the tab the agent continues in after a switch: the one the
-// person was looking at (a single tab in front), else the agent's own tab,
-// else the first. It is moved to the front of the list.
+// person was looking at (a single tab in front, or when multiple tabs report
+// visible — e.g. multi-window or headless — the single focused tab), else the
+// agent's own tab, else the first. It is moved to the front of the list.
 func pick(tabs []tabState) []tabState {
 	if len(tabs) == 0 {
 		return nil
@@ -179,6 +182,20 @@ func pick(tabs []tabState) []tabState {
 			if at < 0 || t.Agent {
 				at = i
 			}
+		}
+	}
+	if front > 1 {
+		// Multiple tabs reported visible: prefer the uniquely focused one.
+		focAt, foc := -1, 0
+		for i, t := range tabs {
+			if t.Front && t.Focused {
+				foc++
+				focAt = i
+			}
+		}
+		if foc == 1 {
+			at = focAt
+			front = 1
 		}
 	}
 	if at < 0 || front > 1 && !tabs[at].Agent {
