@@ -32,11 +32,13 @@ const tok = "test-token-0123456789abcdef0123456789"
 
 func start(t *testing.T) (string, *kernel.Host) {
 	t.Helper()
+	// Allocate TempDir before registering h.Close so LIFO t.Cleanup closes
+	// the host and drains all session writers before TempDir RemoveAll runs.
+	root := t.TempDir()
 	h := kernel.NewHost(nil)
 	t.Cleanup(h.Close)
 	var addr string
 	gateway.Listening.Listen(h.Root(), func(a string) { addr = a })
-	root := t.TempDir()
 	for _, x := range []struct {
 		s   kernel.Spec
 		cfg map[string]any
