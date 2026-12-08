@@ -3,6 +3,22 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.42
+
+新增 **Artideck** 内置插件（含完整工程工作流，与 Open Artifact 和平共存），将 **Open Artifact** 迁移至官方新仓库 `openartifactsai/open-artifacts`，并升级桌面底座至 **MyGo `v1.0.0-beta.7`**。
+
+Artideck 内置插件与 Full Workflow
+- 按需本机运行时与内嵌作品库：在「插件与技能 › 发现 › 应用」一键从 npm 安装并校验 `sha512` 启动 `artideck`，通过本地回环反向代理自动改写 `frame-ancestors` 与跨端口安全头，在「设置 › Artideck」与对话右侧「预览」栏直接流畅渲染 Artideck 作品库与全部 8 类作品（画板、设计文档、白板、HTML 调参台、幻灯片、数据报告、视频分镜、验收报告）
+- 原生工具与评论实时回传：新增独立工具组 `Artideck` 与 `ArtideckComments`（工作区隔离、自动发卡片与预览事件），后台自动监听用户批注、文档内联回答、Artboard 方案选择与 Verify 通过/驳回结论并去重送回当前对话
+- 完整工程工作流（可一键开关）与 Open Artifact 共存：默认同步 `/artideck` 与 6 个工程工作流技能（头脑风暴、规格执行 TDD、验收报告、设计系统、界面工艺、Git 工作树）及动态会话路由，同时与 Open Artifact 明确分工、可同时启用互不冲突
+
+Open Artifact 官方仓库迁移
+- 切换至 `openartifactsai/open-artifacts`（`@openartifactsai/cli`，支持 `OPEN_ARTIFACTS_HOME`、`open-artifacts://` 与 `/open-artifacts` 技能），新增第 9 种 `Page`（页面）作品卡片，并平滑兼容旧版 `@open-artifact/cli` 运行时与自动清理旧受管技能
+
+桌面底座升级（MyGo `v1.0.0-beta.7`）与稳定性修复
+- 升级 MyGo 至 `v1.0.0-beta.7`：接入 `App.PreferredLanguages()` 使 macOS / Windows 桌面菜单与托盘首启即跟随系统语言，并在内置浏览器 UI 测试加入 `Tester.Untracked()` 响应式漏追踪回归守护；同步获得 macOS 全屏隐藏退出、37× 布局提速、Split 尺寸信号跟随、移除节点自动解绑、无 `.fseventsd` DMG 打包及 Windows / Linux 底层多项修复
+- 修复托管 Chrome 多标签前台焦点判定（引入 `document.hasFocus()` 消歧）及跨平台编译与测试清理竞态
+
 ## 0.9.41
 
 打通内置侧边浏览器与本机真实 Chrome 的**一键无缝接力**，并全面升级托管 Chrome 引擎的多标签与真实窗口 OAuth 登录体验，彻底解决 Google 等第三方登录在嵌入式 WebView 被拦截的痛点。
