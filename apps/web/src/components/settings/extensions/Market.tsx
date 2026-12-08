@@ -4,6 +4,7 @@ import { Skeleton } from "../../Skeleton";
 import { Fragment, useState, type ReactNode } from "react";
 import { AgentDocsDialog, AgentDocsIcon, useAgentDocs } from "../AgentDocs";
 import { OpenArtifactDialog, OpenArtifactIcon, oaInstalled, useOpenArtifact } from "../OpenArtifact";
+import { ArtideckDialog, ArtideckIcon, adkInstalled, useArtideck } from "../Artideck";
 import { Check, ClipboardPaste, ExternalLink, LogIn } from "lucide-react";
 import { API, openExternal, type MarketEntry } from "../../../api";
 import { t } from "../../../i18n";
@@ -72,6 +73,8 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
   const [docsOpen, setDocsOpen] = useState(false);
   const oa = useOpenArtifact();
   const [oaOpen, setOaOpen] = useState(false);
+  const adk = useArtideck();
+  const [adkOpen, setAdkOpen] = useState(false);
   const servers = d.servers ?? [];
   const mark = (id: string, on: boolean) => setBusy((b) => ({ ...b, [id]: on }));
   const fail = (id: string, e: unknown) => setErrs((x) => ({ ...x, [id]: errMsg(e) }));
@@ -247,7 +250,21 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
     onAct: () => setOaOpen(true),
     manage: true,
   };
-  const apps = [...(docsShown ? [docsRow] : []), ...(oaShown ? [oaRow] : [])];
+  const adkShown = (kind === "all" || kind === "mcp") && matches(q, "Artideck", t("adk.short"), "artboard 画板 原型 document 评审 whiteboard 白板 html slides report storyboard verify 验收 ryugi workflow 工作流");
+  const adkRow: Row = {
+    key: "app:artideck",
+    name: "Artideck",
+    desc: t("adk.short"),
+    icon: <ArtideckIcon />,
+    badge: { label: t("adk.badge"), tone: "" as const },
+    verb: "add",
+    version: adkInstalled(adk.st) ? adk.st!.version : undefined,
+    state: adk.st?.busy ? "busy" : adkInstalled(adk.st) ? (adk.st!.enabled && adk.st!.error ? "error" : "added") : "idle",
+    error: adk.st?.enabled && adk.st.error ? adk.st.error : undefined,
+    onAct: () => setAdkOpen(true),
+    manage: true,
+  };
+  const apps = [...(docsShown ? [docsRow] : []), ...(oaShown ? [oaRow] : []), ...(adkShown ? [adkRow] : [])];
   return (
     <>
       {!q && <PasteHero onPaste={onPaste} />}
@@ -286,6 +303,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
             void refreshAgentDocs();
           }} />}
       {oaOpen && <OpenArtifactDialog onClose={() => setOaOpen(false)} />}
+      {adkOpen && <ArtideckDialog onClose={() => setAdkOpen(false)} />}
       {dialog && <ConnectDialog item={dialog} target={target} servers={servers} onClose={() => setDialog(null)} onChanged={reload} onSignIn={onSignIn} />}
     </>
   );

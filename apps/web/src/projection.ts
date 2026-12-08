@@ -1179,7 +1179,8 @@ function advanceState(
         tu.parts = nextParts;
         break;
       }
-      case "open-artifact/artifact": {
+      case "open-artifact/artifact":
+      case "artideck/artifact": {
         if (!d.url) break;
         const tu = turnFor(e.agent ?? "", id, e.time);
         // one card per artifact in a turn, where it was last changed

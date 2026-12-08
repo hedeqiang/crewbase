@@ -53,6 +53,7 @@ export type SettingsSection =
   | "market"
   | "docs"
   | "artifacts"
+  | "artideck"
   | "computer"
   | "browser"
   | "webhooks"
@@ -74,6 +75,7 @@ const SETTINGS_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
   "market",
   "docs",
   "artifacts",
+  "artideck",
   "computer",
   "browser",
   "webhooks",
@@ -204,6 +206,7 @@ export interface State {
   agentDocs: { url: string; workspace?: string; local: boolean } | null;
   /** Open Artifact is installed and on (Settings lists its library) */
   openArtifact: boolean;
+  artideck: boolean;
   /** the docs page shown in the right panel's 文档 tab (null: the docs home) */
   docsOpen: string | null;
   events: Record<string, SessionEvent[]>;
@@ -366,6 +369,7 @@ let state: State = {
   addonUpdates: 0,
   agentDocs: null,
   openArtifact: false,
+  artideck: false,
   docsOpen: null,
   events: {},
   loadErr: {},
@@ -681,6 +685,15 @@ export async function refreshOpenArtifact() {
   try {
     const d = await API.openArtifact();
     setState({ openArtifact: d.enabled && !!d.version && d.installed.includes(d.version) });
+  } catch {
+    /* not this daemon (a phone, an older server) */
+  }
+}
+
+export async function refreshArtideck() {
+  try {
+    const d = await API.artideck();
+    setState({ artideck: d.enabled && !!d.version && d.installed.includes(d.version) });
   } catch {
     /* not this daemon (a phone, an older server) */
   }
@@ -1210,6 +1223,7 @@ async function resyncNow() {
     refreshAddonUpdates(),
     refreshAgentDocs(),
     refreshOpenArtifact(),
+    refreshArtideck(),
     refreshNudges(),
   ]);
   // first run on a phone: the list is empty, the welcome steps matter

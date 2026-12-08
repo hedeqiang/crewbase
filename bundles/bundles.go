@@ -24,6 +24,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/alerts"
 	_ "github.com/hedeqiang/crewbase/features/api"
 	_ "github.com/hedeqiang/crewbase/features/arena"
+	_ "github.com/hedeqiang/crewbase/features/artideck"
 	_ "github.com/hedeqiang/crewbase/features/attachments"
 	_ "github.com/hedeqiang/crewbase/features/audit"
 	_ "github.com/hedeqiang/crewbase/features/autodraft"
@@ -186,6 +187,9 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	// Open Artifact (docs/open-artifact.md): idle until installed and turned
 	// on in Settings › Open Artifact.
 	{ID: "open-artifact", Name: "@crewbase/open-artifact", Config: map[string]any{"dir": "${root}"}},
+	// Artideck (docs/artideck.md): idle until installed and turned on in
+	// Settings › Plugins & skills › Apps › Artideck. Coexists with Open Artifact.
+	{ID: "artideck", Name: "@crewbase/artideck", Config: map[string]any{"dir": "${root}"}},
 	// Nightly: agents curate an overgrown MEMORY.md (backed up first).
 	{ID: "memory-tidy", Name: "@crewbase/memory-tidy"},
 	{ID: "memory-working", Name: "@crewbase/memory-working"},
@@ -248,6 +252,7 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "git-api", Name: "@crewbase/git-api"},
 	{ID: "webhooks-api", Name: "@crewbase/webhooks-api"},
 	{ID: "open-artifact-api", Name: "@crewbase/open-artifact-api"},
+	{ID: "artideck-api", Name: "@crewbase/artideck-api"},
 	// Link cards (docs/previews.md): GET /api/unfurl, public addresses only.
 	{ID: "linkpreview", Name: "@crewbase/linkpreview"},
 	// 预览: preview_open and the right panel's preview tab (docs/previews.md).

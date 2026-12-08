@@ -169,6 +169,7 @@
 /* Open Agent Docs */
 .adicon { display: grid; place-items: center; border-radius: var(--r-8); background: linear-gradient(135deg, #2a78d6, #6250d6); color: #fff; flex: none; }
 .oaicon { background: linear-gradient(135deg, #e0682b, #c43d7a); }
+.adkicon { background: linear-gradient(135deg, #0d9488, #2563eb); }
 .addlg .mbd { display: flex; flex-direction: column; gap: 6px; }
 .addesc { line-height: 1.6; margin: 0 0 6px; }
 .adsteps { margin: 0 0 8px; padding-left: 20px; line-height: 1.7; color: var(--text2); }

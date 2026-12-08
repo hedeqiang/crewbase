@@ -722,15 +722,37 @@ export interface OpenArtifactStatus {
   busy?: string;
 }
 
-/** An artifact a turn made (open-artifact/artifact). */
+/** Settings › Artideck (features/artideck). */
+export interface ArtideckStatus {
+  enabled: boolean;
+  workflow: boolean;
+  installed: string[];
+  version?: string;
+  latest?: string;
+  node: { path?: string; version?: string; ok: boolean; problem?: string };
+  running: boolean;
+  serverVersion?: string;
+  error?: string;
+  home: string;
+  homeUrl?: string;
+  externalUrl?: string;
+  tools?: string[];
+  sessions: number;
+  artifacts: number;
+  busy?: string;
+}
+
+/** An artifact a turn made (open-artifact/artifact or artideck/artifact). */
 export interface ArtifactCardInfo {
   url: string;
   title?: string;
   type?: string;
   root?: string;
   viewUrl?: string;
+  externalUrl?: string;
   action?: string;
   agent?: string;
+  source?: string;
 }
 
 export interface ComputerOverview {
