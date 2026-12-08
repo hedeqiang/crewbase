@@ -24,7 +24,7 @@ func Headed(c *Chrome, agent string) (bool, int) {
 	return !in.headless, in.cmd.Process.Pid
 }
 
-// OpenTab opens another tab (as a person would in the window).
+// OpenTab opens another tab and activates it (as a person would in the window).
 func OpenTab(c *Chrome, agent, url string) error {
 	in := c.peek(agent)
 	if !in.alive() || in.frames == nil {
@@ -32,7 +32,16 @@ func OpenTab(c *Chrome, agent, url string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return in.frames.call(ctx, "", "Target.createTarget", map[string]any{"url": url}, nil)
+	var r struct {
+		TargetID string `json:"targetId"`
+	}
+	if err := in.frames.call(ctx, "", "Target.createTarget", map[string]any{"url": url}, &r); err != nil {
+		return err
+	}
+	if r.TargetID != "" {
+		_ = in.frames.call(ctx, "", "Target.activateTarget", map[string]any{"targetId": r.TargetID}, nil)
+	}
+	return nil
 }
 
 // Tabs returns the open tabs as "url@scrollY", the agent's first.

@@ -21,7 +21,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -69,14 +68,6 @@ func (i serverInfo) externalBase() string {
 		uh = "localhost"
 	}
 	return fmt.Sprintf("http://%s:%d", uh, i.Port)
-}
-
-func pidAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	return err == nil || err == syscall.EPERM
 }
 
 func readServerInfo(serverHome string) (serverInfo, bool) {
