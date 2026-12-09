@@ -321,7 +321,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
           }} />}
       {oaOpen && <OpenArtifactDialog onClose={() => setOaOpen(false)} />}
       {adkOpen && <ArtideckDialog onClose={() => setAdkOpen(false)} />}
-      {larkOpen && <LarkDialog onClose={() => setLarkOpen(false)} />}
+      {larkOpen && <LarkDialog onClose={() => setLarkOpen(false)} onChanged={lark.setSt} />}
       {dialog && <ConnectDialog item={dialog} target={target} servers={servers} onClose={() => setDialog(null)} onChanged={reload} onSignIn={onSignIn} />}
     </>
   );

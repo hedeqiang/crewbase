@@ -37,7 +37,6 @@ import { Im } from "./settings/Im";
 import { DocsPage } from "./settings/AgentDocs";
 import { OpenArtifactPage } from "./settings/OpenArtifact";
 import { ArtideckPage } from "./settings/Artideck";
-import { LarkPage } from "./settings/Lark";
 import { leaveTo } from "../router";
 export { Head, Row, catLabel };
 // moved to settings/GeneralPage (still importable from here)
@@ -60,9 +59,8 @@ export function Settings() {
   const docsOn = useStore((s) => !!s.agentDocs);
   const oaOn = useStore((s) => s.openArtifact);
   const adkOn = useStore((s) => s.artideck);
-  const larkOn = useStore((s) => s.lark);
   // apps set up under 插件与技能 get a section once they are there
-  const shown = (id: string) => (id !== "docs" || docsOn) && (id !== "artifacts" || oaOn) && (id !== "artideck" || adkOn) && (id !== "lark" || larkOn);
+  const shown = (id: string) => (id !== "docs" || docsOn) && (id !== "artifacts" || oaOn) && (id !== "artideck" || adkOn);
   const manage = useStore((s) => s.tier === "desktop");
   const [q, setQ] = useState("");
   const ql = q.trim().toLowerCase();
@@ -117,7 +115,6 @@ export function Settings() {
         {manage && sec === "docs" && <DocsPage />}
         {manage && sec === "artifacts" && <OpenArtifactPage />}
         {manage && sec === "artideck" && <ArtideckPage />}
-        {manage && sec === "lark" && <LarkPage />}
         {manage && sec === "profile" && <Profile />}
         {manage && sec === "vault" && <Vault />}
         {sec === "keys" && <Keys />}
@@ -128,7 +125,7 @@ export function Settings() {
         {manage && sec === "im" && <Im />}
         {manage && sec === "computer" && <Computer />}
         {manage && sec === "browser" && <BrowserSettingsPage />}
-        {manage && !["general", "models", "approvals", "webhooks", "proxy", "git", "market", "docs", "artifacts", "artideck", "lark", "profile", "vault", "keys", "notify", "hosts", "team", "teams", "im", "computer", "browser"].includes(sec) && <Soon sec={sec} />}
+        {manage && !["general", "models", "approvals", "webhooks", "proxy", "git", "market", "docs", "artifacts", "artideck", "profile", "vault", "keys", "notify", "hosts", "team", "teams", "im", "computer", "browser"].includes(sec) && <Soon sec={sec} />}
       </div>
     </div>
   );

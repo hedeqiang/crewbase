@@ -2,6 +2,7 @@
 // host so sandboxed agents can operate Calendar, Messenger, Docs, Drive,
 // Base, Sheets, Slides, Tasks, Wiki, Mail, Meetings, Approval, and OKR via
 // `lark_cli` + `lark_skill` with Crewbase's native approvals and proxy.
+// Configured exclusively inside 插件与技能 › 发现 › 应用 (no extra Settings sidebar item).
 
 import { Skeleton } from "../Skeleton";
 import { Check, ExternalLink, Info, KeyRound, LogIn, LogOut, RefreshCw, ShieldCheck, Sparkles, X } from "lucide-react";
@@ -11,8 +12,8 @@ import feishuSvg from "../../assets/im/feishu.svg?raw";
 import { API, openExternal, type LarkStatus } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
-import { refreshLark, toast } from "../../store";
-import { Head, Row } from "../Settings";
+import { toast } from "../../store";
+import { Row } from "../Settings";
 
 const fail = (e: any) => toast(e?.message ?? String(e));
 const REPO = "https://github.com/larksuite/cli";
@@ -29,11 +30,12 @@ export function useLark() {
 }
 
 export function LarkIcon({ size = 36 }: { size?: number }) {
-  const pad = Math.round(size * 0.16);
+  const pad = Math.round(size * 0.14);
   return (
     <span
-      className="adicon"
-      style={{ width: size, height: size, padding: pad, background: "var(--surface2)" }}
+      className="adicon larkicon"
+      aria-hidden
+      style={{ width: size, height: size, padding: pad }}
       dangerouslySetInnerHTML={{ __html: feishuSvg }}
     />
   );
@@ -43,20 +45,15 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
   const [busy, setBusy] = useState(false);
   const [checked, setChecked] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
-  const [brand, setBrand] = useState<"feishu" | "lark">((st.auth.brand === "lark" ? "lark" : "feishu"));
+  const [brand, setBrand] = useState<"feishu" | "lark">(st.auth.brand === "lark" ? "lark" : "feishu");
   const [appId, setAppId] = useState(st.auth.appId ?? "");
   const [appSecret, setAppSecret] = useState("");
-
-  const changed = (s: LarkStatus) => {
-    setSt(s);
-    void refreshLark();
-  };
 
   const install = async (version?: string) => {
     setBusy(true);
     try {
       const s = await API.installLark(version);
-      changed(s);
+      setSt(s);
       toast(t("lark.installed", { version: s.version ?? "" }));
     } catch (e) {
       fail(e);
@@ -82,7 +79,7 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
     setBusy(true);
     try {
       const s = await API.configLarkFromIM(gatewayId);
-      changed(s);
+      setSt(s);
       toast(t("lark.configured"));
     } catch (e) {
       fail(e);
@@ -95,7 +92,7 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
     setBusy(true);
     try {
       const s = await API.configLarkNew(brand);
-      changed(s);
+      setSt(s);
       if (s.pendingFlow?.verificationUrl) {
         openExternal(s.pendingFlow.verificationUrl);
       }
@@ -113,7 +110,7 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
       const s = await API.configLark(brand, appId.trim(), appSecret.trim());
       setAppSecret("");
       setManualOpen(false);
-      changed(s);
+      setSt(s);
       toast(t("lark.configured"));
     } catch (e) {
       fail(e);
@@ -126,7 +123,7 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
     setBusy(true);
     try {
       const s = await API.loginLark();
-      changed(s);
+      setSt(s);
       if (s.pendingFlow?.verificationUrl) {
         openExternal(s.pendingFlow.verificationUrl);
       }
@@ -141,7 +138,7 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
     setBusy(true);
     try {
       const s = await API.logoutLark();
-      changed(s);
+      setSt(s);
       toast(t("lark.loggedOut"));
     } catch (e) {
       fail(e);
@@ -154,7 +151,7 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
     setBusy(true);
     try {
       const s = await API.refreshLark();
-      changed(s);
+      setSt(s);
     } catch (e) {
       fail(e);
     } finally {
@@ -222,39 +219,41 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
               role="switch"
               aria-checked={st.enabled}
               aria-label={t("lark.switch")}
-              onClick={() => void API.setLark(!st.enabled).then(changed, fail)}
+              onClick={() => void API.setLark(!st.enabled).then(setSt, fail)}
             />
           </Row>
         )}
 
         {has && (
           <Row title={t("lark.auth")} desc={authSummary()}>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
-              {st.auth.configured && !st.auth.loggedIn && (
-                <button className="btn sm pri" type="button" disabled={installing} onClick={() => void startLogin()}>
-                  <LogIn size={13} />
-                  {t("lark.login")}
+            {st.auth.configured && !st.auth.loggedIn && (
+              <button className="btn sm pri" type="button" disabled={installing} onClick={() => void startLogin()}>
+                <LogIn size={13} />
+                {t("lark.login")}
+              </button>
+            )}
+            {st.auth.loggedIn && (
+              <>
+                <button className="btn sm" type="button" disabled={installing} onClick={() => void verify()}>
+                  <Check size={13} />
+                  {t("lark.verify")}
                 </button>
-              )}
-              {st.auth.loggedIn && (
-                <>
-                  <button className="btn sm" type="button" disabled={installing} onClick={() => void verify()}>
-                    <Check size={13} />
-                    {t("lark.verify")}
-                  </button>
-                  <button className="btn sm" type="button" disabled={installing} onClick={() => void logout()}>
-                    <LogOut size={13} />
-                    {t("lark.logout")}
-                  </button>
-                </>
-              )}
-            </div>
+                <button className="btn sm" type="button" disabled={installing} onClick={() => void logout()}>
+                  <LogOut size={13} />
+                  {t("lark.logout")}
+                </button>
+              </>
+            )}
           </Row>
         )}
 
         {has && (
-          <Row title={t("lark.appSetup")} desc={st.auth.configured ? t("lark.appSetupDone") : t("lark.appSetupDesc")}>
-            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          <div className="larkrow">
+            <div className="g">
+              <b>{t("lark.appSetup")}</b>
+              <span>{st.auth.configured ? t("lark.appSetupDone") : t("lark.appSetupDesc")}</span>
+            </div>
+            <div className="larkacts">
               {imGateways.map((gw) => (
                 <button
                   key={gw.id}
@@ -271,82 +270,97 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
                 <ExternalLink size={13} />
                 {t("lark.createNewApp")}
               </button>
-              <button className="btn sm" type="button" disabled={installing} onClick={() => setManualOpen((v) => !v)}>
+              <button
+                className="btn sm"
+                type="button"
+                aria-expanded={manualOpen}
+                disabled={installing}
+                onClick={() => setManualOpen((v) => !v)}
+              >
                 <KeyRound size={13} />
                 {t("lark.manual")}
               </button>
             </div>
-          </Row>
-        )}
 
-        {has && manualOpen && (
-          <div style={{ padding: "12px 16px", borderTop: "1px solid var(--line)", display: "flex", flexDirection: "column", gap: 8 }}>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <select
-                className="inp"
-                style={{ width: 150 }}
-                value={brand}
-                onChange={(e) => setBrand(e.target.value === "lark" ? "lark" : "feishu")}
-              >
-                <option value="feishu">{t("imx.feishu")} (feishu.cn)</option>
-                <option value="lark">Lark (larksuite.com)</option>
-              </select>
-              <input
-                className="inp"
-                style={{ flex: 1, minWidth: 160 }}
-                value={appId}
-                onChange={(e) => setAppId(e.target.value)}
-                placeholder="App ID (cli_...)"
-              />
-              <input
-                className="inp"
-                type="password"
-                style={{ flex: 1, minWidth: 180 }}
-                value={appSecret}
-                onChange={(e) => setAppSecret(e.target.value)}
-                placeholder="App Secret"
-              />
-              <button
-                className="btn sm pri"
-                type="button"
-                disabled={installing || !appId.trim() || !appSecret.trim()}
-                onClick={() => void saveManual()}
-              >
-                {t("lark.saveConfig")}
-              </button>
-            </div>
+            {manualOpen && (
+              <div className="larkform">
+                <span className="ssel sm">
+                  <select
+                    value={brand}
+                    aria-label="Brand"
+                    onChange={(e) => setBrand(e.target.value === "lark" ? "lark" : "feishu")}
+                  >
+                    <option value="feishu">{t("imx.feishu")} (feishu.cn)</option>
+                    <option value="lark">Lark (larksuite.com)</option>
+                  </select>
+                </span>
+                <div className="larkgrid">
+                  <input
+                    className="fi sm"
+                    value={appId}
+                    onChange={(e) => setAppId(e.target.value)}
+                    placeholder="App ID (cli_...)"
+                  />
+                  <input
+                    className="fi sm"
+                    type="password"
+                    value={appSecret}
+                    onChange={(e) => setAppSecret(e.target.value)}
+                    placeholder="App Secret"
+                  />
+                </div>
+                <div className="larkacts">
+                  <button
+                    className="btn sm pri"
+                    type="button"
+                    disabled={installing || !appId.trim() || !appSecret.trim()}
+                    onClick={() => void saveManual()}
+                  >
+                    {t("lark.saveConfig")}
+                  </button>
+                  <button className="btn sm" type="button" onClick={() => setManualOpen(false)}>
+                    {t("common.cancel")}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
         {flow && (
-          <div style={{ padding: "12px 16px", borderTop: "1px solid var(--line)", display: "flex", flexDirection: "column", gap: 6 }}>
-            <div className="small" style={{ fontWeight: 500 }}>
-              {flow.kind === "login" ? t("lark.flowLogin") : t("lark.flowInit")}
-            </div>
+          <div className="larkflow">
+            <div className="small">{flow.kind === "login" ? t("lark.flowLogin") : t("lark.flowInit")}</div>
             {flow.userCode && (
-              <div className="small muted">
-                {t("lark.userCode")}: <code>{flow.userCode}</code>
+              <div className="mkcode">
+                <code>{flow.userCode}</code>
               </div>
             )}
             {flow.verificationUrl && (
-              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <div className="larkacts">
                 <button className="btn sm pri" type="button" onClick={() => openExternal(flow.verificationUrl!)}>
                   <ExternalLink size={13} />
                   {t("lark.openAuth")}
                 </button>
-                <span className="small muted" style={{ wordBreak: "break-all" }}>
-                  {flow.verificationUrl}
-                </span>
+                <span className="small muted larkflow-url">{flow.verificationUrl}</span>
               </div>
             )}
-            {flow.error && <div className="small" style={{ color: "var(--err)" }}>{flow.error}</div>}
+            {flow.error && <div className="small errt">{flow.error}</div>}
+          </div>
+        )}
+
+        {st.error && (
+          <div className="larkflow">
+            <div className="small errt">{st.error}</div>
           </div>
         )}
 
         {st.binaryPath && (
-          <Row title={t("lark.binPath")} desc={st.binaryPath}>
-            {null}
-          </Row>
+          <div className="larkrow larkpathrow">
+            <div className="g">
+              <b>{t("lark.binPath")}</b>
+              <span className="larkpath">{st.binaryPath}</span>
+            </div>
+          </div>
         )}
       </div>
 
@@ -368,12 +382,16 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
   );
 }
 
-/** 插件与技能 › 发现 › 应用 › Lark / Feishu CLI. */
-export function LarkDialog({ onClose }: { onClose: () => void }) {
+/** 插件与技能 › 发现 › 应用 › 飞书 / Lark CLI. */
+export function LarkDialog({ onClose, onChanged }: { onClose: () => void; onChanged?: (s: LarkStatus) => void }) {
   const { st, setSt } = useLark();
+  const update = (s: LarkStatus) => {
+    setSt(s);
+    onChanged?.(s);
+  };
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
-      if (isComposing(e)) return;
+      if (e.defaultPrevented || isComposing(e)) return;
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", k);
@@ -383,7 +401,7 @@ export function LarkDialog({ onClose }: { onClose: () => void }) {
   return createPortal(
     <>
       <div className="scrim" onClick={onClose} />
-      <div className="modal mkdlg addlg oadlg" role="dialog" aria-modal="true" aria-labelledby="larkTitle">
+      <div className="modal mkdlg addlg larkdlg" role="dialog" aria-modal="true" aria-labelledby="larkTitle">
         <div className="mhd">
           <LarkIcon size={32} />
           <h3 id="larkTitle">{t("lark.title")}</h3>
@@ -398,30 +416,10 @@ export function LarkDialog({ onClose }: { onClose: () => void }) {
               GitHub
             </button>
           </p>
-          {st ? <Body st={st} setSt={setSt} /> : <Skeleton />}
+          {st ? <Body st={st} setSt={update} /> : <Skeleton />}
         </div>
       </div>
     </>,
     document.body,
-  );
-}
-
-/** 设置 › 飞书 / Lark CLI. */
-export function LarkPage() {
-  const { st, setSt } = useLark();
-  return (
-    <>
-      <Head
-        title={t("lark.title")}
-        sub={t("lark.short")}
-        right={
-          <button className="btn sm" type="button" onClick={() => openExternal(REPO)}>
-            <ExternalLink size={12} />
-            GitHub
-          </button>
-        }
-      />
-      {st ? <Body st={st} setSt={setSt} /> : <Skeleton />}
-    </>
   );
 }

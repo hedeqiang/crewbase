@@ -54,7 +54,6 @@ export type SettingsSection =
   | "docs"
   | "artifacts"
   | "artideck"
-  | "lark"
   | "computer"
   | "browser"
   | "webhooks"
@@ -77,7 +76,6 @@ const SETTINGS_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
   "docs",
   "artifacts",
   "artideck",
-  "lark",
   "computer",
   "browser",
   "webhooks",
@@ -209,7 +207,6 @@ export interface State {
   /** Open Artifact is installed and on (Settings lists its library) */
   openArtifact: boolean;
   artideck: boolean;
-  lark: boolean;
   /** the docs page shown in the right panel's 文档 tab (null: the docs home) */
   docsOpen: string | null;
   events: Record<string, SessionEvent[]>;
@@ -373,7 +370,6 @@ let state: State = {
   agentDocs: null,
   openArtifact: false,
   artideck: false,
-  lark: false,
   docsOpen: null,
   events: {},
   loadErr: {},
@@ -700,15 +696,6 @@ export async function refreshArtideck() {
     setState({ artideck: d.enabled && !!d.version && d.installed.includes(d.version) });
   } catch {
     /* not this daemon (a phone, an older server) */
-  }
-}
-
-export async function refreshLark() {
-  try {
-    const d = await API.lark();
-    setState({ lark: d.enabled && d.installed });
-  } catch {
-    /* not this daemon */
   }
 }
 
@@ -1237,7 +1224,6 @@ async function resyncNow() {
     refreshAgentDocs(),
     refreshOpenArtifact(),
     refreshArtideck(),
-    refreshLark(),
     refreshNudges(),
   ]);
   // first run on a phone: the list is empty, the welcome steps matter
