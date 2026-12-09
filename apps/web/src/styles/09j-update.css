@@ -29,7 +29,15 @@
 .updst .updlink { font-size: inherit; }
 .upddot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; box-shadow: 0 0 0 3px var(--accent-soft); }
 .modal.updnotesdlg { width: min(560px, calc(100% - 24px)); }
-.updnotesbody { max-height: min(56vh, 520px); overflow: auto; font-size: var(--fs-13); padding: 4px 2px 0; border-top: 1px solid var(--border); margin-top: 8px; }
+.updnotesbody { max-height: min(56vh, 520px); overflow: auto; font-size: var(--fs-13); line-height: 1.6; padding: 10px 0 4px; border-top: 1px solid var(--border); margin-top: 8px; }
+.updnotesbody ul, .updnotesbody ol { margin: 4px 0 8px; padding-left: 16px; }
+.updnotesbody li { margin: 3px 0; }
+.updnotesbody li::marker { color: var(--muted); }
+.updnotesbody p { margin: 0 0 6px; }
+.updnotesbody p:last-child, .updnotesbody ul:last-child, .updnotesbody ol:last-child { margin-bottom: 0; }
+.updnotesbody .mdh { margin: 12px 0 4px; font-size: var(--fs-13); font-weight: 600; }
+.updnotesbody > .mdh:first-child { margin-top: 0; }
+.updnotesbody code { background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-4); padding: 0 4px; font-size: var(--fs-12); }
 .updnoteslang { margin: 4px 0 0; }
 @keyframes updin { from { opacity: 0; transform: translateY(6px); } }
 @keyframes updspin { from { transform: rotate(-90deg); } to { transform: rotate(270deg); } }

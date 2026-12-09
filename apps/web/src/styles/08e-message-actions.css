@@ -80,7 +80,15 @@
 .teammem textarea { width: 100%; font-size: var(--fs-12); line-height: 1.5; }
 .teammem .acts { display: flex; justify-content: flex-end; }
 
-.updnotes { padding: 4px 16px 12px; font-size: var(--fs-13); border-top: 1px solid var(--border); }
+.updnotes { padding: 8px 16px 12px; font-size: var(--fs-13); line-height: 1.6; border-top: 1px solid var(--border); }
+.updnotes ul, .updnotes ol { margin: 4px 0 8px; padding-left: 16px; }
+.updnotes li { margin: 3px 0; }
+.updnotes li::marker { color: var(--muted); }
+.updnotes p { margin: 0 0 6px; }
+.updnotes p:last-child, .updnotes ul:last-child, .updnotes ol:last-child { margin-bottom: 0; }
+.updnotes .mdh { margin: 10px 0 4px; font-size: var(--fs-13); font-weight: 600; }
+.updnotes > .mdh:first-child { margin-top: 0; }
+.updnotes code { background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-4); padding: 0 4px; font-size: var(--fs-12); }
 
 .krow { display: inline-flex; align-items: center; gap: 8px; }
 .kbtn { display: inline-flex; align-items: center; min-width: 88px; justify-content: flex-end; padding: 3px 6px; border-radius: var(--r-8); border: 1px dashed transparent; background: none; cursor: pointer; }
