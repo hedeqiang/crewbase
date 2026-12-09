@@ -3,6 +3,15 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.45
+
+精简插件与应用详情弹窗，优化飞书 / Lark CLI 入口布局与更新日志列表排版。
+
+插件与应用弹窗体验优化
+- 飞书 / Lark CLI 入口收敛与界面修复：移除设置侧边栏多余的「飞书 / Lark CLI」子项，统一在「插件与技能 › 发现 › 应用」卡片弹窗中管理（设置页搜索“飞书 / Lark”自动定位到插件与技能）；修复飞书图标缩放、手动配置表单样式与按钮布局，并在安装/切换后即时同步卡片状态
+- 精简应用详情弹窗：移除飞书 / Lark CLI、Artideck 与 Open Artifact 弹窗底部冗余的长篇使用说明与安全脚注，统一 4 个内置应用弹窗的宽度与长路径折行表现
+- 更新日志列表排版收紧：修复更新弹窗与设置页更新日志沿用浏览器默认 `40px` 列表缩进导致的左侧大片留白，收紧列表缩进与小标题间距
+
 ## 0.9.44
 
 新增官方 **飞书 / Lark CLI**（`larksuite/cli`）宿主机托管插件，全仓模型提示词统一英文并深度对齐 Claude Code v2.1.337 最佳实践，并升级桌面底座至 **MyGo `v1.0.0-beta.9`**。
