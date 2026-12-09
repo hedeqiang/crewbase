@@ -116,10 +116,11 @@ func (t *tidier) fire(_ context.Context, f schedule.Firing) error {
 			continue
 		}
 		_ = os.WriteFile(filepath.Join(memDir(a), "last-tidy"), []byte(now.UTC().Format(time.RFC3339)), 0o600)
-		text := fmt.Sprintf("[夜间整理记忆] 你的 MEMORY.md 已有 %d 字，超过每次对话能完整带上的长度。请整理它：\n"+
-			"- 合并重复和相近的条目；删掉已经过时、或被后来的信息推翻的条目；\n"+
-			"- 长期有效的事实（用户是谁、偏好、约定、项目背景）放在最前面，近期进展放后面；\n"+
-			"- 不要编造新内容；拿不准的保留；\n"+
+		text := fmt.Sprintf("[夜间整理记忆] 你的 MEMORY.md 已有 %d 字，超过每次对话能完整带上的长度。请按以下原则整理它：\n"+
+			"- 合并重复和相近的条目；删掉已经过时、被后续信息推翻、属于一次性任务进度、或可直接从代码库/git 重新读出的条目；\n"+
+			"- 把相对时间（如“昨天”“上周”“下周”）换算成绝对日期（YYYY-MM-DD），避免日后产生歧义；\n"+
+			"- 长期有效的核心事实（用户画像、偏好、明确纠偏及原因、团队约定、项目背景）放在最前面，近期持久进展放后面；\n"+
+			"- 不要编造新内容，不要写入密钥/凭据；拿不准是否仍有效的条目暂时保留；\n"+
 			"- 直接改写 MEMORY.md。整理前的版本已备份在 %s，需要时可以对照。\n"+
 			"完成后用一两句话说明合并和删掉了什么。只做这件事，不要做别的。", n, bak)
 		if _, err := a.Enqueue(agent.Input{Text: text, From: "memory", Tag: "memory-tidy:" + stamp}); err != nil {

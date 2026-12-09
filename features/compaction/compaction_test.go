@@ -516,7 +516,7 @@ func TestKeptToolResultsPruned(t *testing.T) {
 	e := newEnv(t, t.TempDir(), map[string]any{"keepRecentTokens": 2400, "pruneToolResultChars": 400})
 	a, _ := e.agents.Create(agent.Spec{Name: "Pam"})
 	ss, _ := a.Session()
-	send(t, a, ss.ID(), filler(1))
+	send(t, a, ss.ID(), "start")
 	for i := 0; i < 3; i++ {
 		send(t, a, ss.ID(), "/tool big_output {}")
 	}

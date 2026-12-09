@@ -149,7 +149,7 @@ func (r *runner) createEphemeral(parent *agent.Agent, mode string, req subagent.
 		mode = agent.ModeSandbox // children never start in host mode
 	}
 	spec.Mode = mode
-	spec.Instructions = "You are a sub-agent. Complete the delegated task and reply with the result only.\n"
+	spec.Instructions = "You are a sub-agent executing a delegated task. Work autonomously within the requested scope, verify your findings against actual tool output, and reply directly with the concise factual result (file paths, evidence, and outcome). If anything failed or could not be verified, state that in the first sentence.\n"
 	if req.Instructions != "" {
 		spec.Instructions = req.Instructions
 	}
@@ -544,12 +544,13 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 		}
 		kernel.Use[*tools.Registry](c, tools.ServiceKey).Register(c, &tools.Tool{
 			Name: "delegate",
-			Description: "Delegate a self-contained task to a sub-agent (or a teammate: agent = its id) and get its result. " +
-				"The sub-agent does not see your private tools. Use provider \"fork\" to give it this conversation's context. " +
-				"With background: true it returns at once and the result comes back to you as a message when it is done — " +
-				"use it to run several tasks in parallel, or to stay available while one runs.",
+			Description: "Delegate a genuinely independent, sizeable, or naturally parallel task to a sub-agent (or a teammate via agent = their id) and receive its result. " +
+				"Do small, bounded work (a few reads, one search, a short edit, inline verification) yourself instead of spawning a sub-agent; keep spawn counts low and do not duplicate work you delegated. " +
+				"Unless provider is \"fork\", the sub-agent starts with zero conversation context and does not see your private tools — write a self-contained brief explaining the goal and why it matters, relevant file paths, what you already know or ruled out, constraints, and desired output format. " +
+				"For investigations, hand over the question rather than rigid step-by-step commands. " +
+				"With background: true it returns at once and the result arrives later as a message — use it to run independent tracks in parallel without polling.",
 			Params: tools.Schema(map[string]any{
-				"task":       tools.Prop("string", "complete instructions for the sub-agent"),
+				"task":       tools.Prop("string", "self-contained brief for the sub-agent: goal, context/why, relevant paths, what is already known or ruled out, constraints, and expected output"),
 				"agent":      tools.Prop("string", "optional id of an existing agent to delegate to (default: a temporary sub-agent)"),
 				"mode":       tools.Prop("string", "optional run mode: read-only or sandbox (never wider than yours)"),
 				"provider":   tools.Prop("string", "local (default) or fork"),

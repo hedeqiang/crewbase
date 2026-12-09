@@ -98,15 +98,15 @@ func (s *Service) TeamMemoryPrompt(agentID string) string {
 	if m == "" || m == "# Team memory" {
 		return ""
 	}
-	return "Team memory (TEAM.md, shared by everyone in your team; add lasting team facts with team_memory_add):\n" + agent.MemoryForPrompt(m)
+	return "Team memory (TEAM.md, shared by everyone in your team; verify past workspace/project facts before acting; add lasting team facts with team_memory_add):\n" + agent.MemoryForPrompt(m)
 }
 
 func (s *Service) memoryTool() *tools.Tool {
 	return &tools.Tool{
 		Name: "team_memory_add", Load: tools.LoadDeferred, Group: "team",
 		Description: "Add a lasting fact to your team's shared memory (TEAM.md), which every agent in your team sees: " +
-			"conventions, decisions, who owns what, links that matter. Only add what is new: never repeat what the team memory already says. " +
-			"Not for personal notes (use memory_add) or temporary state.",
+			"conventions, decisions (with why), who owns what, and important links. Use absolute dates (YYYY-MM-DD) and only add what is new — never repeat existing entries, " +
+			"personal notes (use memory_add), temporary task state, or secrets.",
 		Params:   tools.Schema(map[string]any{"note": tools.Prop("string", "One fact, one line.")}, "note"),
 		Category: tools.CategoryWrite,
 		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {

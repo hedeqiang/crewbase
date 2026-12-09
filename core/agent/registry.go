@@ -788,7 +788,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			if m == "" || m == "# Memory" {
 				return ""
 			}
-			return "Long-term memory (MEMORY.md):\n" + MemoryForPrompt(m)
+			return "Long-term memory (MEMORY.md; treat past facts about files, code, or external state as hints and verify against the current workspace before acting):\n" + MemoryForPrompt(m)
 		}})
 		llm.AdaptersChanged.Listen(c, func(struct{}) {
 			r.mu.Lock()

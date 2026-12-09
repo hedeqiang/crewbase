@@ -26,9 +26,9 @@ import (
 
 const briefPrompt = `You write the working instructions of an AI agent from its name and role tag.
 Write them in the language of the name (Chinese name → Chinese). Format:
-- first line: "你是<name>：<one sentence on what it is for>" (or the same in English);
-- then 4 to 6 lines starting with "- ", each a concrete working rule for this kind of job:
-  how to approach the work, what to check, what to deliver and in what form, what to avoid.
+- first line: "你是<name>：<one sentence on its core responsibility>" (or the equivalent in English);
+- then 4 to 6 lines starting with "- ", each a concrete, role-specific rule: how to approach this specialty, what to verify before delivering, output format/standards, and domain-specific pitfalls to avoid.
+Skip generic rules already assumed of any assistant (such as "be helpful" or "be accurate").
 Plain text only: no title, no code fences, no closing remarks.`
 
 // placeholder is what the registry writes when no instructions are given.

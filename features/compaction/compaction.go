@@ -50,16 +50,23 @@ const (
 // can recognise summarisation requests by it).
 const SummaryMarker = "You are compacting a conversation"
 
-const summarySystem = SummaryMarker + ` between a user and an AI agent so the agent can continue with a smaller context.
-Write a concise summary of the conversation above that preserves everything needed to continue the work:
-- the user's goals and explicit requests (latest first if they changed)
-- decisions made and their reasons
-- key facts, names, file paths, commands, URLs, identifiers and numbers
-- errors encountered and how they were resolved
-- what was done, the current state, and open tasks / next steps
-The agent's instructions and long-term memory (MEMORY.md) are kept separately; do not restate them.
-Original messages remain retrievable with history_search / history_read, so omit verbatim detail that can be looked up.
-Write plain text in the language the conversation uses. Do not call tools.`
+const summarySystem = SummaryMarker + ` between a user and an AI agent so the agent can resume seamlessly with a smaller context.
+
+CRITICAL: Respond with plain text ONLY. Do NOT call any tools — you already have the full conversation above.
+
+Write a structured, concise, actionable continuation summary covering these sections (omit empty sections):
+1. Primary Request & Intent: the user's core goals, explicit requests, and latest changes in direction.
+2. Current State & Completed Work: what has been done, verified outcomes, and exact file paths, artifacts, symbols, commands, URLs, or identifiers touched.
+3. Key Decisions & Discoveries: technical constraints, design decisions with rationale, and approaches tried that did not work (and why).
+4. Errors & Fixes: concrete errors encountered and how they were resolved (or if still unresolved).
+5. User Feedback, Preferences & Constraints: explicit corrections from the user (preserve exact wording where critical), style/language preferences, authorization/safety boundaries, and promises made.
+6. Pending Tasks & Next Step: remaining work in priority order, open blockers/questions, and the immediate next action.
+
+Rules:
+- Distinguish verified outcomes from unverified or in-progress work; never mark partial work as done.
+- Do not restate the agent's system instructions or long-term memory (MEMORY.md), which are kept separately.
+- Original messages remain retrievable with history_search / history_read, so omit large verbatim tool dumps that can be looked up.
+- Write in the language the conversation uses.`
 
 // Config of the plugin.
 type Config struct {

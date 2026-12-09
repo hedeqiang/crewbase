@@ -159,11 +159,13 @@ func (b *basic) bashTool() *tools.Tool {
 	return &tools.Tool{
 		Name: "bash",
 		Description: "Run a shell command (/bin/sh -c) in the agent workspace and return its exit code and output. " +
+			"Prefer read_file, edit_file, write_file, and list_dir over shell cat/sed/echo/ls. " +
 			"In sandbox mode the command runs confined to the workspace with network access (installing dependencies and fetching work; package caches live in a private temp dir). " +
 			"In read-only mode writes and network access are blocked. " +
 			"If the result says the sandbox blocked the command, do not retry; ask the user for a wider run mode. " +
+			"Before destructive or git-discarding commands (checkout/restore/reset/clean, rm -rf), inspect target state (e.g. git status) and confirm when user work could be lost; avoid --no-verify or force-pushing without explicit confirmation. " +
 			"For anything long-running (builds, test suites, dev servers, downloads) pass background: true: it returns at once, " +
-			"you keep working, and you get a message when it ends (job_output / job_stop / job_list).",
+			"you keep working without sleep-polling, and you get a message when it ends (job_output / job_stop / job_list).",
 		Params: tools.Schema(map[string]any{
 			"command":         tools.Prop("string", "The command line to run."),
 			"cwd":             tools.Prop("string", "Working directory (relative to the workspace). Default: the workspace."),
@@ -318,8 +320,9 @@ func (b *basic) fileCtx(call tools.Call, p string) (fs.Access, string, error) {
 
 func (b *basic) readTool() *tools.Tool {
 	return &tools.Tool{
-		Name:        "read_file",
-		Description: "Read a text file. Returns numbered lines (`N<TAB>text`). Use offset/limit for large files. A file must be read before it can be edited or overwritten.",
+		Name: "read_file",
+		Description: "Read a text file (use list_dir for directories). Returns numbered lines (`N<TAB>text`); do not include line-number prefixes in edit_file arguments. " +
+			"Use offset/limit for large files, and call read_file in parallel when reading multiple independent files. A file must be read before it can be edited or overwritten.",
 		Params: tools.Schema(map[string]any{
 			"path":   tools.Prop("string", "File path, relative to the workspace or absolute."),
 			"offset": tools.Prop("integer", "First line to return (1-based, default 1)."),
@@ -391,8 +394,9 @@ func (b *basic) numbered(content string, offset, limit int) string {
 
 func (b *basic) writeTool() *tools.Tool {
 	return &tools.Tool{
-		Name:        "write_file",
-		Description: "Create or overwrite a file with the given content (parent directories are created). Overwriting an existing file requires reading it first.",
+		Name: "write_file",
+		Description: "Create a new file or overwrite an existing file with full content (parent directories are created). " +
+			"Prefer edit_file for modifying existing files; use write_file only for new files or full rewrites. Overwriting an existing file requires reading it first. Do not create unsolicited documentation or README files unless asked.",
 		Params: tools.Schema(map[string]any{
 			"path":    tools.Prop("string", "File path, relative to the workspace or absolute."),
 			"content": tools.Prop("string", "Full file content."),
@@ -425,8 +429,9 @@ func (b *basic) writeTool() *tools.Tool {
 func (b *basic) editTool() *tools.Tool {
 	return &tools.Tool{
 		Name: "edit_file",
-		Description: "Replace one exact occurrence of old_string with new_string in a file. old_string must match exactly (including whitespace) and occur exactly once; " +
-			"the file must have been read since it last changed.",
+		Description: "Replace one exact occurrence of old_string with new_string in a file. " +
+			"old_string must match the file content exactly (including tabs/spaces after the `N<TAB>` prefix from read_file — never include line numbers) and occur exactly once; include surrounding lines if needed for uniqueness. " +
+			"Prefer editing existing files over creating new ones. The file must have been read since it last changed.",
 		Params: tools.Schema(map[string]any{
 			"path":       tools.Prop("string", "File path, relative to the workspace or absolute."),
 			"old_string": tools.Prop("string", "Exact text to replace."),
@@ -509,7 +514,7 @@ func (b *basic) listTool() *tools.Tool {
 func (b *basic) deleteTool() *tools.Tool {
 	return &tools.Tool{
 		Name:        "delete_file",
-		Description: "Delete a file, or a directory when recursive is true.",
+		Description: "Delete a file, or a directory when recursive is true. Inspect the target first; never delete unfamiliar files or user work without confirmation.",
 		Params: tools.Schema(map[string]any{
 			"path":      tools.Prop("string", "Path, relative to the workspace or absolute."),
 			"recursive": tools.Prop("boolean", "Delete a directory and its contents."),
