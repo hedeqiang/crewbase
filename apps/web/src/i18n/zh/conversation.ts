@@ -101,7 +101,7 @@ export const zhConversation = {
   "dir.default": "默认工作区",
   "dir.title": "{name} 在哪个文件夹工作",
   "dir.pick": "选择文件夹…",
-  "dir.pathPh": "输入或粘贴路径，如 ~/code 或 /tmp/demo",
+  "dir.pathPh": "输入路径，如 ~/code 或 /tmp/demo",
   "dir.up": "上一级",
   "dir.useShort": "使用",
   "dir.useHere": "使用当前",

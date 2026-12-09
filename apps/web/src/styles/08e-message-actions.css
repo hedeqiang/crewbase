@@ -37,6 +37,9 @@
 .cbtn.cdir.on { color: var(--text); }
 .mi .g .mono { font-family: var(--mono); font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dirbrowse { display: flex; flex-direction: column; min-height: 0; }
+.dirtype { display: flex; align-items: center; gap: 6px; padding: 6px 8px 4px; }
+.dirtype .fi { flex: 1; min-width: 0; font-size: var(--fs-12); }
+.dirtype .btn { flex: none; }
 .dbhead { display: flex; align-items: center; gap: 6px; padding: 2px 4px 6px; border-bottom: 1px solid var(--border); font-size: var(--fs-12); }
 .dbhead .g { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dblist { max-height: 300px; overflow: auto; padding: 4px 0; }

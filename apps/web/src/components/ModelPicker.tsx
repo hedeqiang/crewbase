@@ -253,7 +253,7 @@ function Flyout({ anchor, width, onBack, children }: { anchor: HTMLElement | nul
       const m = menu.getBoundingClientRect();
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const maxH = vh - 16;
+      const maxH = Math.min(vh - 32, 520);
       const h = Math.min(el.scrollHeight, maxH);
       // beside the menu when the planned width fits on either side, else
       // (phones) over it, as wide as it, with a back row
