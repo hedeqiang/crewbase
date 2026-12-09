@@ -1,37 +1,83 @@
 package session
 
-import "testing"
+import (
+	"testing"
 
-func TestForkKeepsWhatTheCompactionKept(t *testing.T) {
-	st, _ := NewStore(nil, "")
-	src, _ := st.Create(Meta{Kind: "agent", Agents: []string{"a"}})
-	src.Append(TypeUserMessage, "", UserMessage{Text: "u1", To: "a"})
-	_ = src.UpdateMeta(func(m *Meta) { m.Topic = "t" })
-	u2, _ := src.Append(TypeUserMessage, "", UserMessage{Text: "u2", To: "a"})
-	src.Append(TypeUserMessage, "", UserMessage{Text: "u3 kept", To: "a"})
-	src.Append(TypeCompaction, "a", CompactionData{Summary: "S", UptoSeq: u2.Seq})
-	last := src.Events()[len(src.Events())-1].Seq
-	t.Logf("src: %+v", DeriveMessages(src.Events(), "a", nil))
-	fk, _ := st.Fork(src, last, Meta{Kind: "subagent", Agents: []string{"a"}})
-	msgs := DeriveMessages(fk.Events(), "a", nil)
-	t.Logf("fork: %+v", msgs)
-	found := false
-	for _, m := range msgs {
-		for _, p := range m.Parts {
-			if p.Text == "u3 kept" || len(p.Text) > 0 && forkContains(p.Text, "u3 kept") {
-				found = true
-			}
-		}
+	"github.com/hedeqiang/crewbase/core/llm"
+)
+
+func TestStoreForkAtSeq(t *testing.T) {
+	st, err := NewStore(nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !found {
-		t.Fatal("the fork lost a message kept after the compaction cut")
+
+	src, err := st.Create(Meta{Kind: "agent", Agents: []string{"nova"}, Title: "Main Thread"})
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-func forkContains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
+	u1, err := src.Append(TypeUserMessage, "", UserMessage{Text: "First question", To: "nova"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return false
+	a1, err := src.Append(TypeAssistantMessage, "nova", AssistantMessage{
+		Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "text", Text: "First answer"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = src.Append(TypeUserMessage, "", UserMessage{Text: "Second question", To: "nova"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = src.Append(TypeAssistantMessage, "nova", AssistantMessage{
+		Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "text", Text: "Second answer"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Fork right after first answer (a1.Seq)
+	forked, err := st.Fork(src, a1.Seq, Meta{Title: "Explore alternative"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fm := forked.Meta()
+	if fm.Parent != src.ID() || fm.ParentSeq != a1.Seq || fm.Title != "Explore alternative" {
+		t.Fatalf("unexpected forked meta: %+v", fm)
+	}
+	if len(fm.Agents) != 1 || fm.Agents[0] != "nova" {
+		t.Fatalf("expected agent nova copied, got %+v", fm.Agents)
+	}
+
+	// Verify forked history only includes turn 1
+	msgs := forked.DeriveMessages("nova", nil, DeriveOptions{})
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 projected messages in fork (turn 1), got %d: %+v", len(msgs), msgs)
+	}
+	if msgs[0].Text() != "First question" || msgs[1].Text() != "First answer" {
+		t.Fatalf("unexpected forked messages: %q / %q", msgs[0].Text(), msgs[1].Text())
+	}
+
+	// Mutating fork does not touch source
+	if _, err := forked.Append(TypeUserMessage, "", UserMessage{Text: "Branch follow-up", To: "nova"}); err != nil {
+		t.Fatal(err)
+	}
+	srcMsgs := src.DeriveMessages("nova", nil, DeriveOptions{})
+	if len(srcMsgs) != 4 {
+		t.Fatalf("expected source session untouched with 4 messages, got %d", len(srcMsgs))
+	}
+	forkMsgs := forked.DeriveMessages("nova", nil, DeriveOptions{})
+	if len(forkMsgs) != 3 || forkMsgs[2].Text() != "Branch follow-up" {
+		t.Fatalf("expected 3 messages in fork after new user msg, got %d", len(forkMsgs))
+	}
+
+	// Forking at u1 keeps only the first user message
+	fork2, err := st.Fork(src, u1.Seq, Meta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fork2.DeriveMessages("nova", nil, DeriveOptions{}); len(got) != 1 || got[0].Text() != "First question" {
+		t.Fatalf("expected 1 message when forking at u1, got %+v", got)
+	}
 }

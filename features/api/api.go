@@ -897,6 +897,35 @@ var Plugin = kernel.Register(kernel.Spec{
 				}
 				return map[string]any{"meta": ss.Meta(), "events": evs}, nil
 			}})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/sessions/{id}/fork", Devices: mobile,
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				srcID := r.Params["id"]
+				if acc, ok := kernel.Lookup[Access](c, "access"); ok && !acc.Session(r.DeviceID, srcID) {
+					return nil, gateway.NotFound()
+				}
+				var b struct {
+					Seq   int64  `json:"seq"`
+					Title string `json:"title"`
+				}
+				if len(r.Body) > 0 {
+					if err := r.Decode(&b); err != nil {
+						return nil, gateway.BadRequest("%v", err)
+					}
+				}
+				src, err := sessions.Get(srcID)
+				if err != nil {
+					return nil, gateway.NotFound()
+				}
+				title := strings.TrimSpace(b.Title)
+				if r := []rune(title); len(r) > 80 {
+					title = string(r[:80]) + "…"
+				}
+				forked, err := sessions.Fork(src, b.Seq, session.Meta{Title: title, Topic: title})
+				if err != nil {
+					return nil, gateway.BadRequest("%v", err)
+				}
+				return map[string]any{"meta": forked.Meta()}, nil
+			}})
 
 		// ---- approvals
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/approvals", Devices: mobile,

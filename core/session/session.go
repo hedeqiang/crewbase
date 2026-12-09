@@ -88,8 +88,9 @@ type Meta struct {
 	Agents []string `json:"agents,omitempty"`
 	Folder string   `json:"folder,omitempty"`
 	// Team of a channel ("" = the default team).
-	Team   string `json:"team,omitempty"`
-	Parent string `json:"parent,omitempty"` // forked from
+	Team      string `json:"team,omitempty"`
+	Parent    string `json:"parent,omitempty"`    // forked from session id
+	ParentSeq int64  `json:"parentSeq,omitempty"` // source event seq the branch forked at
 	// Topic is a short generated description of what the session is about.
 	Topic   string    `json:"topic,omitempty"`
 	Created time.Time `json:"created"`
@@ -700,10 +701,25 @@ func (s *Store) untrackOpenFile(ss *Session) {
 // including seq (a turn boundary). The new log starts with session/created
 // and replays the copied events under new sequence numbers.
 func (s *Store) Fork(src *Session, uptoSeq int64, meta Meta) (*Session, error) {
+	sm := src.Meta()
+	if sm.Deleted {
+		return nil, fmt.Errorf("session %s is deleted", src.ID())
+	}
+	evs := src.Events()
+	if uptoSeq <= 0 && len(evs) > 0 {
+		uptoSeq = evs[len(evs)-1].Seq
+	}
 	meta.Parent = src.ID()
+	meta.ParentSeq = uptoSeq
 	if meta.Kind == "" {
-		meta.Kind = src.Meta().Kind
-		meta.Agents = src.Meta().Agents
+		meta.Kind = sm.Kind
+		meta.Agents = append([]string(nil), sm.Agents...)
+	}
+	if meta.Folder == "" {
+		meta.Folder = sm.Folder
+	}
+	if meta.Team == "" {
+		meta.Team = sm.Team
 	}
 	ns, err := s.Create(meta)
 	if err != nil {
@@ -719,11 +735,12 @@ func (s *Store) Fork(src *Session, uptoSeq int64, meta Meta) (*Session, error) {
 		}
 		return news[i-1]
 	}
-	for _, e := range src.Events() {
+	for _, e := range evs {
 		if e.Seq > uptoSeq {
 			break
 		}
-		if e.Type == TypeCreated || e.Type == "session/meta" {
+		switch e.Type {
+		case TypeCreated, "session/meta", TypeToolProgress, TypeInputQueued, TypeInputClaimed, TypeInputCancelled:
 			continue
 		}
 		data := renumber(e, at)

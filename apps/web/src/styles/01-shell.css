@@ -44,6 +44,13 @@
 .hst.blue i { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
 .ownchip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px 0 4px; border: 1px solid var(--border); border-radius: var(--r-12); font-size: var(--fs-12); color: var(--text2); flex: none; margin-left: 4px; }
+.forkchip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--border2); border-radius: var(--r-pill); font-size: var(--fs-12); color: var(--text2); background: var(--surface); flex: none; margin-left: 4px; transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
+.forkchip:hover { background: var(--hover); color: var(--text); }
+.forkchip.on { background: var(--accent-soft); color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 30%, transparent); font-weight: 500; }
+.forkmenu { min-width: 240px; max-width: 320px; }
+.forkmenu .fork-back { color: var(--accent-text); border-bottom: 1px solid var(--border); margin-bottom: 4px; padding-bottom: 8px; border-radius: 0; }
+.fork-mi-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fork-ck { color: var(--accent-text); flex: none; }
 .chead .tr { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }
 .inboxbtn { height: 26px; border-radius: var(--r-12); padding: 0 4px 0 10px; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); font-weight: 600; background: var(--amber-soft); color: var(--amber-text); white-space: nowrap; }
 .inboxbtn:hover { background: color-mix(in srgb, var(--amber) 22%, transparent); }

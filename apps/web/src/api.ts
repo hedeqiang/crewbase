@@ -173,6 +173,8 @@ export const API = {
   moveInput: (id: string, input: string, by: number) => api<AgentView>("POST", `/api/agents/${enc(id)}/queue/${enc(input)}/move`, { by }),
   cancelInput: (id: string, input: string) => api<AgentView>("DELETE", `/api/agents/${enc(id)}/queue/${enc(input)}`),
   sessions: () => api<{ sessions: SessionMeta[] }>("GET", "/api/sessions"),
+  forkSession: (id: string, body?: { seq?: number; title?: string }) =>
+    api<{ meta: SessionMeta }>("POST", `/api/sessions/${enc(id)}/fork`, body ?? {}),
   events: (id: string, since: number) =>
     api<{ meta: SessionMeta; events: SessionEvent[] }>("GET", `/api/sessions/${enc(id)}/events?since=${since}`),
   approvals: () => api<{ pending: ApprovalRequest[] }>("GET", "/api/approvals"),

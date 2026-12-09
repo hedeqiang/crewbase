@@ -86,6 +86,7 @@ export interface SessionMeta {
   /** channel's team ("" / unset = the default team) */
   team?: string;
   parent?: string;
+  parentSeq?: number;
   topic?: string;
   created: string;
 }

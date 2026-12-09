@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { Copy, CornerUpLeft, Pin, PinOff, Reply, SmilePlus, X } from "lucide-react";
+import { Copy, CornerUpLeft, GitFork, Pin, PinOff, Reply, SmilePlus, X } from "lucide-react";
 import { API, type AgentView, type ModelsResponse, type Quote } from "../api";
 import type { Reactions as ReactionMap } from "../projection";
 import { getLang, t } from "../i18n";
 import { copyText } from "../clipboard";
-import { setReply, toast, useStore, type State } from "../store";
+import { openSession, refreshSessions, setReply, toast, useStore, type State } from "../store";
 import { Popover, useMenu } from "./Popover";
 
 /* Reactions (emoji on a message) and replies (回复, a quoted message),
@@ -115,6 +115,40 @@ export function ReplyBtn({ q }: { q: Quote }) {
       }}
     >
       <Reply size={14} />
+    </button>
+  );
+}
+
+/** 从这里分支对话: create a new independent conversation branch up to seq. */
+export function ForkBtn({ seq, text }: { seq: number; text?: string }) {
+  const ctx = useContext(FeedCtx);
+  const [busy, setBusy] = useState(false);
+  if (!ctx || !seq || ctx.tier === "viewer") return null;
+  const fork = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const title = text ? excerpt(text, 44) : undefined;
+      const r = await API.forkSession(ctx.session, { seq, title });
+      await refreshSessions();
+      openSession(r.meta.id);
+      toast(t("fork.created"));
+    } catch (e: any) {
+      toast(t("fork.failed", { error: e?.message ?? String(e) }));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button
+      type="button"
+      className="ix mact"
+      disabled={busy}
+      aria-label={t("fork.btn")}
+      title={t("fork.btnTitle")}
+      onClick={() => void fork()}
+    >
+      <GitFork size={14} />
     </button>
   );
 }

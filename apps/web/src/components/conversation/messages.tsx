@@ -1,5 +1,5 @@
 import { UndoTurnBtn } from "../TurnFiles";
-import { FeedCtx, PinBtn, QuoteLine, ReactBtn, Reactions, ReplyBtn } from "../MsgExtras";
+import { FeedCtx, ForkBtn, PinBtn, QuoteLine, ReactBtn, Reactions, ReplyBtn } from "../MsgExtras";
 import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../clipboard";
 import { Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw } from "lucide-react";
@@ -230,6 +230,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
           <ReactBtn target={String(it.seq)} />
           <ReplyBtn q={{ seq: it.seq, who: it.from || t("rx.you"), text: it.text }} />
           <PinBtn target={it.seq} />
+          {acts && <ForkBtn seq={it.seq} text={it.text} />}
           {editable && (
             <button
               type="button"
@@ -340,6 +341,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
             {it.text && <ReactBtn target={it.id} />}
             {it.text && <ReplyBtn q={{ seq: Number(it.id), who: agent?.name ?? it.agent, text: it.text }} />}
             {it.text && <PinBtn target={Number(it.id)} />}
+            {acts && <ForkBtn seq={Number(it.id)} text={it.text} />}
             {it.stats && it.turnInput && it.turnEnded && <UndoTurnBtn agent={it.agent} turn={it.turnInput} ended={it.turnEnded} session={feedSession} seq={Number(it.id)} />}
             {it.stats && it.turnEnded && feedSession && !it.superseded && <AutoDraftBtn session={feedSession} item={it.id} agent={it.agent} />}
             {it.stats && it.turnEnded && feedSession && !it.superseded && manage && <SkillDraftBtn session={feedSession} item={it.id} agent={it.agent} />}

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Globe, PanelLeft, PanelRight, ShieldCheck } from "lucide-react";
+import { Check, ChevronDown, CornerUpLeft, GitFork, Globe, PanelLeft, PanelRight, ShieldCheck } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
 import { chatTitle, isChat, openSession, refreshNudges, sessionAgent, setState, toast, useStore } from "../store";
@@ -52,6 +52,7 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   const approvals = useStore((s) => s.approvals);
   const { takeovers, nudges: unreadNudges, n } = useNeedsYou();
   const inbox = useMenu();
+  const branchMenu = useMenu();
   const [nudgeBusy, setNudgeBusy] = useState<string | null>(null);
 
   const actNudge = async (x: Nudge, action: "acted" | "snooze" | "dismiss", snoozeMinutes?: number) => {
@@ -78,6 +79,27 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   const agent = useMemo(() => sessionAgent(current), [current, sessions, agents, channels]);
   const ch = current ? channels[current] : undefined;
   const owner = ch ? agents[ch.owner] : undefined;
+
+  // Compute branch tree rooted at the original conversation so the user can
+  // hop cleanly between the main thread and any forked branches.
+  const branchTree = useMemo(() => {
+    if (!current || !meta) return null;
+    const rootOf = (id: string) => {
+      let cur = id;
+      const seen = new Set<string>();
+      while (sessions[cur]?.parent && !seen.has(cur)) {
+        seen.add(cur);
+        cur = sessions[cur].parent!;
+      }
+      return cur;
+    };
+    const rootId = rootOf(current);
+    const list = Object.values(sessions)
+      .filter((s) => s.id === rootId || (s.parent && rootOf(s.id) === rootId))
+      .sort((a, b) => (a.id === rootId ? -1 : b.id === rootId ? 1 : b.created.localeCompare(a.created)));
+    if (list.length <= 1 && !meta.parent) return null;
+    return { rootId, parent: meta.parent ? sessions[meta.parent] : undefined, list };
+  }, [current, meta, sessions]);
 
   let state: { cls: string; text: string } | null = null;
   if (view === "chat" && agent && !isChannel) {
@@ -124,6 +146,66 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
                 <i />
                 {state.text}
               </span>
+            )}
+            {branchTree && (
+              <>
+                <button
+                  type="button"
+                  ref={branchMenu.ref}
+                  className={"forkchip nodrag" + (meta?.parent ? " on" : "")}
+                  aria-haspopup="menu"
+                  aria-expanded={branchMenu.open}
+                  title={t("fork.switchTitle")}
+                  onClick={branchMenu.toggle}
+                >
+                  <GitFork size={12} />
+                  <span>
+                    {meta?.parent
+                      ? t("fork.badgeBranch")
+                      : t("fork.badgeCount", { n: branchTree.list.length - 1 })}
+                  </span>
+                  <ChevronDown size={12} />
+                </button>
+                <Popover anchor={branchMenu.anchor} open={branchMenu.open} onClose={branchMenu.close} placement="bottom" align="start" className="menu forkmenu">
+                  {branchTree.parent && (
+                    <button
+                      type="button"
+                      className="mi fork-back"
+                      onClick={() => {
+                        branchMenu.close();
+                        openSession(branchTree.parent!.id);
+                      }}
+                    >
+                      <CornerUpLeft size={13} />
+                      <span>{t("fork.backParent")}</span>
+                    </button>
+                  )}
+                  <div className="mlbl">{t("fork.menuTitle")}</div>
+                  {branchTree.list.map((s) => {
+                    const isRoot = s.id === branchTree.rootId;
+                    const active = s.id === current;
+                    const label = isRoot
+                      ? t("fork.mainThread")
+                      : s.title || s.topic || summaries[s.id]?.topic || t("fork.untitled");
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={"mi" + (active ? " on" : "")}
+                        onClick={() => {
+                          branchMenu.close();
+                          if (!active) openSession(s.id);
+                        }}
+                      >
+                        <GitFork size={13} />
+                        <span className="fork-mi-t">{label}</span>
+                        <span className="small muted">{ago(s.created)}</span>
+                        {active && <Check size={13} className="fork-ck" />}
+                      </button>
+                    );
+                  })}
+                </Popover>
+              </>
             )}
           </>
         )}

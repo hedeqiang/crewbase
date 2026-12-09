@@ -208,7 +208,14 @@ export function SessionList() {
     const waiting = needs === 0 && ((pendingBy[a.id] ?? 0) > 0 || !!takeoverReason(a));
     return (
       <div key={a.id} className="cirow">
-        <button className={"ci" + (unreadN(a.session) ? " unread" : "")} data-session={a.session} type="button" aria-current={sel(a.session)} onClick={() => openSession(a.session)} onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: a })}>
+        <button
+          className={"ci" + (unreadN(a.session) ? " unread" : "")}
+          data-session={a.session}
+          type="button"
+          aria-current={sel(a.session) || (view === "chat" && !!current && sessions[current]?.kind === "agent" && sessions[current]?.agents?.[0] === a.id)}
+          onClick={() => openSession(a.session)}
+          onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: a })}
+        >
           <Avatar agent={a} size={32} status={!isChat(a)} />
           <span className="ct">
             <span className="l1">
