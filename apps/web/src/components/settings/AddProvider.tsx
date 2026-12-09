@@ -1,5 +1,7 @@
+import "../../styles/05-settings.css";
 import "../../styles/07h-add-provider.css";
 import "../../styles/24-add-provider-page.css";
+import "../../styles/26-provider-detail.css";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Plus, RefreshCw, Search, ShieldCheck, Sparkles, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API, desktop, type ModelKind, type ProviderPreset, type ProviderTestResult, type UserProvider } from "../../api";
@@ -91,9 +93,8 @@ export function AddProviderDialog({
   const platforms = list.filter((p) => groupOf(p) === "platform");
   const showCustom = !q.trim() || t("ap.custom").toLowerCase().includes(q.trim().toLowerCase()) || !list.length;
 
-  // Esc on the page: clear search first, then from the key step back to the list, then close
+  // Esc: clear search first, then from the key step back to the list, then close
   useEffect(() => {
-    if (!page) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || isComposing(e) || e.defaultPrevented) return;
       e.preventDefault();
@@ -103,7 +104,7 @@ export function AddProviderDialog({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [page, step, edit, onClose, q]);
+  }, [step, edit, onClose, q]);
 
   const choose = (p: ProviderPreset | null) => {
     setPre(p);
@@ -141,6 +142,7 @@ export function AddProviderDialog({
   });
 
   const runTest = async () => {
+    if (busy !== "") return;
     setBusy("test");
     setTest(null);
     try {
@@ -156,6 +158,7 @@ export function AddProviderDialog({
   };
 
   const add = async () => {
+    if (busy !== "") return;
     setBusy("add");
     try {
       const models = chosen;
@@ -222,6 +225,7 @@ export function AddProviderDialog({
   const idTaken = !edit && !!id && existing.includes(id) && !test?.ok;
   const showIdent = custom || !!edit;
   const keyOptional = !!pre?.optionalKey || isLocalURL(baseURL);
+  const canTest = busy === "" && (!!key || !!edit || keyOptional) && !!id.trim() && !!baseURL.trim();
   const hasModelsPane = !!edit || !!test?.ok || manualMode;
   const protoLabel =
     api === "anthropic"
@@ -388,7 +392,7 @@ export function AddProviderDialog({
               setKey(e.target.value);
               if (!edit) setTest(null);
             }}
-            onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (key || edit || keyOptional) && void runTest()}
+            onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && busy === "" && canTest && void runTest()}
           />
           {key && (
             <button
@@ -419,7 +423,7 @@ export function AddProviderDialog({
               setBaseURL(e.target.value);
               if (!edit) setTest(null);
             }}
-            onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (key || edit || keyOptional) && baseURL && void runTest()}
+            onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && busy === "" && canTest && void runTest()}
           />
         </label>
       ) : (
@@ -511,7 +515,6 @@ export function AddProviderDialog({
 
   // Full-canvas page mode inside Settings › Models
   if (page) {
-    const canTest = busy === "" && (!!key || !!edit || keyOptional) && !!id.trim() && !!baseURL.trim();
     const canSave = busy === "" && chosen.length > 0 && (!!test?.ok || manualMode);
     return (
       <div className="apage" role="region" aria-label={title}>
@@ -721,7 +724,7 @@ export function AddProviderDialog({
             {edit ? t("ap.save", { n: chosen.length }) : t("ap.add", { n: chosen.length })}
           </button>
         ) : (
-          <button className="btn pri" type="button" disabled={busy !== "" || (!key && !edit && !keyOptional) || !id || !baseURL} onClick={() => void runTest()}>
+          <button className="btn pri" type="button" disabled={!canTest} onClick={() => void runTest()}>
             {busy === "test" ? <Loader2 size={14} className="spin" /> : null}
             {t("ap.test")}
           </button>
@@ -736,8 +739,8 @@ export function AddProviderDialog({
       <div className="modal addprov" role="dialog" aria-modal="true" aria-label={title}>
         <div className="mhd">
           <h3>{title}</h3>
-          <button className="ib" type="button" aria-label={t("common.close")} onClick={() => onClose()}>
-            <X size={16} />
+          <button className="ix" type="button" aria-label={t("common.close")} onClick={() => onClose()}>
+            <X size={14} />
           </button>
         </div>
         <div className="mbd">{step === "pick" ? pickBody : modalKeyBody}</div>

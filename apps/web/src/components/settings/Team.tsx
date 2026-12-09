@@ -3,6 +3,7 @@ import { Check, ChevronRight, Crown, Loader2, MoreHorizontal, Smartphone, Trash2
 import { useEffect, useState } from "react";
 import { API, type MemberView } from "../../api";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
 import { openSettings, setState, toast, useStore } from "../../store";
 import { Popover, useMenu } from "../Popover";
 import { Head } from "../Settings";
@@ -284,8 +285,19 @@ function AddMemberDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("member");
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   const add = async (pair: boolean) => {
-    if (!name.trim()) return;
+    if (busy || !name.trim()) return;
     setBusy(true);
     try {
       const m = await API.addTeamMember({ name: name.trim(), role });
@@ -309,6 +321,9 @@ function AddMemberDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (
         </div>
         <form
           className="mbd"
+          onKeyDown={(e) => {
+            if (isComposing(e) && e.key === "Enter") e.preventDefault();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             void add(true);

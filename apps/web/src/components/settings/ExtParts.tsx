@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Plus, RefreshCw, X } from "lucide-react";
 import { API, desktop, openExternal, type McpServer, type McpSkill, type McpTool, type McpToolFilter, type Permissions, type PluginView } from "../../api";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
 import { toast } from "../../store";
 import { catLabel } from "./labels";
 import { PanelView, SlotIcon, useSlot } from "../UISlots";
@@ -70,6 +71,14 @@ export function ApproveDialog({ p, onClose, onDone }: { p: PluginView; onClose: 
   const [trust, setTrust] = useState(p.grant?.trustFutureVersions ?? false);
   const [busy, setBusy] = useState(false);
   const pending = !p.approved || (p.needsApproval?.length ?? 0) > 0;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   const ok = async () => {
     setBusy(true);
     try {

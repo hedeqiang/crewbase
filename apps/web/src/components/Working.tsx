@@ -203,7 +203,7 @@ function Viewer({ agent, view, onClose, onDelete }: { agent: AgentView; view: No
             <X size={15} />
           </button>
         </div>
-        <div className="mbd wview">
+        <div className="mbd wview mt">
           {view.name.endsWith(".txt") ? <pre className="codeblk">{view.text}</pre> : <Markdown text={checks(view.text)} />}
         </div>
         {onDelete && (

@@ -37,7 +37,7 @@ import {
   Presentation,
   Tag,
 } from "lucide-react";
-import { API, libRawText, libRawURL, uploadLibrary, useLibRawURL, type LibFolder, type LibItem, type LibLink, type LibSource, type LibStats, type LibVersion } from "../api";
+import { API, desktop, libRawText, libRawURL, uploadLibrary, useLibRawURL, type LibFolder, type LibItem, type LibLink, type LibSource, type LibStats, type LibVersion } from "../api";
 import { t } from "../i18n";
 import { ago, modelLabel } from "../format";
 import { parseRef } from "../api";
@@ -268,8 +268,8 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
           }
         />
       ) : (
-      <div className="chead libhead">
-        {!listOpen && <ListToggle />}
+      <div className={"chead libhead" + (desktop() ? "" : " web")}>
+        {(!listOpen || !desktop()) && <ListToggle />}
         <span className="who">
           <LibraryIcon size={16} />
           <span className="nm">{t("lib.title")}</span>

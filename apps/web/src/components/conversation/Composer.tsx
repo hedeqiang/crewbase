@@ -87,6 +87,7 @@ export function Composer({
   const noModels = useStore((s) => hasModels(s) === false);
   const [mention, setMention] = useState<Mention | null>(null);
   const [msel, setMsel] = useState(0);
+  const mentionRef = useRef<HTMLDivElement>(null);
   // the / menu (one-to-one conversations): its query, the row chosen, and
   // the skills / tool families picked for the next message
   const [slash, setSlash] = useState<string | null>(null);
@@ -215,6 +216,10 @@ export function Composer({
     }
     return [];
   }, [channel, canGoal, mention, agents]);
+
+  useEffect(() => {
+    mentionRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [msel, mentionItems]);
 
   const pickMention = (item: MentionItem) => {
     const el = ta.current;
@@ -729,7 +734,7 @@ export function Composer({
           />
         )}
         {mentionItems.length > 0 && (
-          <div className="mention" role="listbox" aria-label={channel ? t("ch.mention") : t("goal.mentionGroup")}>
+          <div className="mention" ref={mentionRef} role="listbox" aria-label={channel ? t("ch.mention") : t("goal.mentionGroup")} onMouseDown={(e) => e.preventDefault()}>
             <div className="mlbl">{channel ? t("ch.mention") : t("goal.mentionGroup")}</div>
             {mentionItems.map((item, i) =>
               item.kind === "goal" ? (
@@ -739,6 +744,7 @@ export function Composer({
                   role="option"
                   aria-selected={i === msel % mentionItems.length}
                   className="mi"
+                  onMouseEnter={() => setMsel(i)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     pickMention(item);
@@ -759,6 +765,7 @@ export function Composer({
                   role="option"
                   aria-selected={i === msel % mentionItems.length}
                   className="mi"
+                  onMouseEnter={() => setMsel(i)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     pickMention(item);
@@ -880,6 +887,12 @@ export function Composer({
               e.preventDefault();
               e.stopPropagation();
               setGoalMode(false);
+              return;
+            }
+            if (e.key === "Escape" && arena) {
+              e.preventDefault();
+              e.stopPropagation();
+              setArena(null);
               return;
             }
             // ⌘Enter sends; with 「Enter 发送」 on, plain Enter sends and

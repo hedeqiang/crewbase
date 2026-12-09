@@ -57,6 +57,10 @@ export function Extensions() {
       setState({ settingsTab: null });
     }
   }, [want]);
+  useEffect(() => {
+    if (!focus) return;
+    if (view === "market" || (d.servers !== null && d.skills !== null && d.plugins !== null)) setFocus(null);
+  }, [focus, view, d.servers, d.skills, d.plugins]);
   // events can trigger reloads in quick succession: only the newest answer
   // counts, and a failed reload keeps what is shown (empty only at first)
   const seq = useRef(0);

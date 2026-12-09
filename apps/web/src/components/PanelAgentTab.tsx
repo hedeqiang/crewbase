@@ -6,7 +6,7 @@ import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { activeModel, ago, allModels, effortLabel, exhaustedHint, exhaustedLabel, isExhausted, kfmt, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
 import { project } from "../projection";
-import { setState, toast, useStore } from "../store";
+import { refreshSessions, setState, toast, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { LookPicker } from "./AvatarEditor";
 import { Popover, useMenu } from "./Popover";
@@ -27,10 +27,12 @@ export function supportsNative(r: ModelRef | null | undefined): boolean {
 
 export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: string }) {
   const models = useStore((s) => s.models);
+  const desktopTier = useStore((s) => s.tier === "desktop");
   const events = useStore((s) => s.events[sessionId]);
   const ctx = useMemo(() => project(events ?? []).context[agent.id], [events, agent.id]);
   const [bd, setBd] = useState<ContextBreakdown | null>(null);
   const [compacting, setCompacting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const evCount = events?.length ?? 0;
   useEffect(() => {
     let live = true;
@@ -115,12 +117,23 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
     }
   };
   const del = async () => {
+    if (deleting) return;
     if (!(await confirmDialog(t("panel.deleteConfirm", { name: agent.name })))) return;
+    setDeleting(true);
     try {
       await API.deleteAgent(agent.id);
+      setState((s) => {
+        const { [agent.id]: _a, ...agents } = s.agents;
+        const { [agent.session]: _s, ...sessions } = s.sessions;
+        const hist = s.hist.filter((x) => x !== agent.session);
+        return { agents, sessions, hist, histPos: Math.min(s.histPos, hist.length - 1), current: s.current === agent.session ? null : s.current };
+      });
+      void refreshSessions();
       toast(t("panel.deleted", { name: agent.name }));
     } catch (e: any) {
       toast(e?.message ?? String(e));
+    } finally {
+      setDeleting(false);
     }
   };
   const candidates = allModels(models).filter((m) => !order.some((r) => sameRef(r, m.ref)));
@@ -315,27 +328,31 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
         </button>
       </div>
 
-      {agent.kind !== "chat" && <div className="psec">{t("panel.instrMem")}</div>}
-      <div className="tree" hidden={agent.kind === "chat"}>
-        {(["INSTRUCTIONS.md", "MEMORY.md"] as const).map((f) => (
-          <button
-            key={f}
-            className="tn"
-            type="button"
-            onClick={() => setState({ panelTab: "files", fileOpen: f })}
-          >
-            <Link2 size={13} />
-            <span className="g">{f}</span>
-            <span className="small">{t(f === "MEMORY.md" ? "panel.files.memory" : "panel.files.instructions")}</span>
-          </button>
-        ))}
-      </div>
+      {agent.kind !== "chat" && desktopTier && (
+        <>
+          <div className="psec">{t("panel.instrMem")}</div>
+          <div className="tree">
+            {(["INSTRUCTIONS.md", "MEMORY.md"] as const).map((f) => (
+              <button
+                key={f}
+                className="tn"
+                type="button"
+                onClick={() => setState({ panelTab: "files", fileOpen: f })}
+              >
+                <Link2 size={13} />
+                <span className="g">{f}</span>
+                <span className="small">{t(f === "MEMORY.md" ? "panel.files.memory" : "panel.files.instructions")}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
       <Suspense fallback={null}>
         <AgentMemories agent={agent} />
       </Suspense>
       <WorkNotes agent={agent} />
       <div className="pn-del">
-        <button className="btn dng" type="button" onClick={del}>
+        <button className="btn dng" type="button" disabled={deleting} onClick={del}>
           <Trash size={13} />
           {agent.kind === "chat" ? t("chat.delete") : t("panel.deleteAgent")}
         </button>
@@ -348,6 +365,7 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
  *  right after creation, so while INSTRUCTIONS.md is still the placeholder
  *  the panel says so and checks again every few seconds. */
 function Brief({ agent }: { agent: AgentView }) {
+  const desktopTier = useStore((s) => s.tier === "desktop");
   const [text, setText] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const placeholder = "# " + agent.name + "\n\n" + (agent.role ?? "") + "\n";
@@ -395,9 +413,11 @@ function Brief({ agent }: { agent: AgentView }) {
       ) : (
         <div className="small">{t("panel.briefEmpty")}</div>
       )}
-      <button className="linkbtn" type="button" onClick={() => setState({ panelTab: "files", fileOpen: "INSTRUCTIONS.md" })}>
-        {t("panel.briefEdit")}
-      </button>
+      {desktopTier && (
+        <button className="linkbtn" type="button" onClick={() => setState({ panelTab: "files", fileOpen: "INSTRUCTIONS.md" })}>
+          {t("panel.briefEdit")}
+        </button>
+      )}
     </div>
   );
 }

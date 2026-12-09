@@ -452,6 +452,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
     }
   };
   const save = async () => {
+    if (busy || !channel.trim()) return;
     setBusy(true);
     setErr("");
     try {
@@ -621,7 +622,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
               }}
               onSubmit={(e) => {
                 e.preventDefault();
-                if (channel.trim()) void save();
+                if (!busy && channel.trim()) void save();
               }}
             >
               <label className="fl" htmlFor="im-ch">
@@ -671,7 +672,18 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
                       {t("imx.team")}
                     </label>
                     <span className="ssel">
-                      <select id="im-team" value={teamId} onChange={(e) => setTeamId(e.target.value)}>
+                      <select
+                        id="im-team"
+                        value={teamId}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setTeamId(next);
+                          if (next && dflt) {
+                            const a = agents[dflt];
+                            if (!a || teamOf(a) !== next) setDflt("");
+                          }
+                        }}
+                      >
                         <option value="">{t("imx.teamAny")}</option>
                         {teams.map((tm) => (
                           <option key={tm.id} value={tm.id}>

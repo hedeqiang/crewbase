@@ -216,7 +216,7 @@ function Updates() {
   useEffect(() => {
     if (!inPlace) API.updates().then(setInfo, () => setInfo(null));
   }, []);
-  if (inPlace) return du ? <DesktopUpdates st={du} setAuto={(on) => void d!.setAutoUpdate?.(on)} /> : null;
+  if (inPlace) return du ? <DesktopUpdates st={du} setAuto={(on) => void d!.setAutoUpdate?.(on)?.catch((e: any) => toast(e?.message ?? String(e)))} /> : null;
   if (!info) return null;
   const check = async () => {
     setBusy(true);
@@ -252,7 +252,7 @@ function Updates() {
       </Row>
       {/* the notes are written in Chinese (CHANGELOG.md); the release page link stands in for them in English */}
       {info.available && info.notes && (getLang() === "zh" || !/[\u4e00-\u9fff]/.test(info.notes)) && (
-        <div className="updnotes">
+        <div className="updnotes mt">
           <Markdown text={info.notes} />
         </div>
       )}

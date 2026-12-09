@@ -367,7 +367,7 @@ function Repair({ managed, email, busy, onRepair }: { managed: boolean; email?: 
       }}
       onSubmit={(e) => {
         e.preventDefault();
-        if (v.trim()) onRepair(managed ? { password: v } : { token: v.trim() });
+        if (!busy && v.trim()) onRepair(managed ? { password: v } : { token: v.trim() });
       }}
     >
       <b>{t("ad.needsAdmin")}</b>

@@ -3,6 +3,7 @@
 // where sub-agents work, and how local reviews go. Every box is made of
 // rows (title, description, control), like the other settings pages.
 
+import "../../styles/20-code-pr.css";
 import { useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { API, type GitSettings } from "../../api";

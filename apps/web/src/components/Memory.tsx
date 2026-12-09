@@ -557,25 +557,26 @@ function SemanticEnginePanel({ desktopTier, memoryTick }: { desktopTier: boolean
 
           <div className="sem-grid">
             <label htmlFor="sem-source">{t("sem.sourceLabel")}</label>
-            <select
-              id="sem-source"
-              className="fi sm"
-              value={sourceChoice}
-              onChange={(e) => {
-                dirtyRef.current = true;
-                setSourceChoice(e.target.value);
-                setTestRes(null);
-              }}
-            >
-              <option value="">{t("sem.sourceAuto")}</option>
-              <option value="local">{t("sem.sourceLocal")}</option>
-              {neuralModels.map((m) => (
-                <option key={m.ref} value={m.ref}>
-                  {m.name && m.name !== m.model ? `${m.name} (${m.ref})` : m.ref}
-                </option>
-              ))}
-              <option value="__custom__">{t("sem.sourceCustom")}</option>
-            </select>
+            <span className="ssel sm">
+              <select
+                id="sem-source"
+                value={sourceChoice}
+                onChange={(e) => {
+                  dirtyRef.current = true;
+                  setSourceChoice(e.target.value);
+                  setTestRes(null);
+                }}
+              >
+                <option value="">{t("sem.sourceAuto")}</option>
+                <option value="local">{t("sem.sourceLocal")}</option>
+                {neuralModels.map((m) => (
+                  <option key={m.ref} value={m.ref}>
+                    {m.name && m.name !== m.model ? `${m.name} (${m.ref})` : m.ref}
+                  </option>
+                ))}
+                <option value="__custom__">{t("sem.sourceCustom")}</option>
+              </select>
+            </span>
 
             {isCustom && (
               <>

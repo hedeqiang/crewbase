@@ -1,12 +1,12 @@
 // 插件与技能 › 已安装: installed servers, skills and plugins, with their menus.
 
 import { Skeleton } from "../../Skeleton";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, LogIn, MoreHorizontal, Plus, ShieldAlert, Timer } from "lucide-react";
 import { API, type McpServer } from "../../../api";
 import { t, type Key } from "../../../i18n";
 import { toast, useStore } from "../../../store";
+import { Popover, useMenu } from "../../Popover";
 import { errMsg, MCP_TONE, McpForm, McpSkills, McpTools, PluginCards, stateLabel } from "../ExtParts";
 
 // Brand icons from LobeHub Icons (@lobehub/icons-static-svg, MIT), as in
@@ -25,56 +25,40 @@ export interface MenuItem {
   onClick: () => void;
 }
 
-/** ⋯ button with a small menu (fixed, so it escapes scrolling lists). */
+/** ⋯ button with an anchored popover menu. */
 export function MoreMenu({ items }: { items: MenuItem[] }) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!at) return;
-    const close = (e: Event) => {
-      if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
-      setAt(null);
-    };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setAt(null);
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", esc);
-    window.addEventListener("resize", close);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", esc);
-      window.removeEventListener("resize", close);
-    };
-  }, [at]);
-  const open = (e: MouseEvent) => {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setAt(at ? null : { x: r.right, y: r.bottom + 4 });
-  };
+  const m = useMenu();
   return (
     <>
-      <button className="ix" type="button" aria-label={t("mk.more")} title={t("mk.more")} aria-haspopup="menu" aria-expanded={!!at} onClick={open}>
+      <button
+        ref={m.ref}
+        className="ix"
+        type="button"
+        aria-label={t("mk.more")}
+        title={t("mk.more")}
+        aria-haspopup="menu"
+        aria-expanded={m.open}
+        onClick={m.toggle}
+      >
         <MoreHorizontal size={15} />
       </button>
-      {at &&
-        createPortal(
-          <div ref={ref} className="menu" role="menu" style={{ top: at.y, right: Math.max(8, window.innerWidth - at.x), minWidth: 180 } as CSSProperties}>
-            {items.map((m) => (
-              <button
-                key={m.label}
-                type="button"
-                role="menuitem"
-                className={"mi" + (m.danger ? " dng" : "")}
-                disabled={m.disabled}
-                onClick={() => {
-                  setAt(null);
-                  m.onClick();
-                }}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>,
-          document.body,
-        )}
+      <Popover anchor={m.anchor} open={m.open} onClose={m.close} align="end">
+        {items.map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            role="menuitem"
+            className={"mi" + (item.danger ? " dng" : "")}
+            disabled={item.disabled}
+            onClick={() => {
+              m.close();
+              item.onClick();
+            }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </Popover>
     </>
   );
 }
@@ -100,9 +84,10 @@ export function InstalledView({ d, q, reload, reloadMarket, onApprove, onSignIn,
   const builtinSkills = useMemo(() => new Map((d.catalog?.items ?? []).filter((it) => it.kind === "skill").map((it) => [it.name, it])), [d.catalog]);
   const sharedDir = (d.skills ?? []).find((s) => !s.agent)?.source;
   const localSkillNames = useMemo(() => new Set((d.skills ?? []).map((s) => s.name)), [d.skills]);
+  const loading = d.servers === null || d.skills === null || d.plugins === null;
   useEffect(() => {
-    if (focus) document.getElementById("mk-srv-" + focus)?.scrollIntoView({ block: "center" });
-  }, [focus, d.servers === null]);
+    if (focus && !loading) document.getElementById("mk-srv-" + focus)?.scrollIntoView({ block: "center" });
+  }, [focus, loading]);
 
   const scopeLabel = (scope?: string) =>
     !scope || scope === "global"
@@ -127,7 +112,6 @@ export function InstalledView({ d, q, reload, reloadMarket, onApprove, onSignIn,
   const servers = (d.servers ?? []).filter((s) => !isDocsServer(s.name)).filter((s) => matches(q, s.name, byServer[s.name]?.name, s.url, (s.command ?? []).join(" ")));
   const skills = (d.skills ?? []).filter((s) => matches(q, s.name, s.description));
   const plugins = (d.plugins ?? []).filter((p) => matches(q, p.name, p.description));
-  const loading = d.servers === null || d.skills === null || d.plugins === null;
   if (loading) return <Skeleton />;
 
   return (

@@ -41,6 +41,7 @@ export const oaInstalled = (st: OpenArtifactStatus | null) => !!st?.version && s
 /** The controls: Node, the runtime, the switch, the daemon, the library. */
 function Body({ st, setSt }: { st: OpenArtifactStatus; setSt: (s: OpenArtifactStatus) => void }) {
   const [busy, setBusy] = useState(false);
+  const [toggling, setToggling] = useState(false);
   const [checked, setChecked] = useState(false);
   const changed = (s: OpenArtifactStatus) => {
     setSt(s);
@@ -71,6 +72,17 @@ function Body({ st, setSt }: { st: OpenArtifactStatus; setSt: (s: OpenArtifactSt
     }
   };
   const installing = busy || !!st.busy;
+  const toggle = async () => {
+    if (installing || toggling) return;
+    setToggling(true);
+    try {
+      changed(await API.setOpenArtifact(!st.enabled));
+    } catch (e) {
+      fail(e);
+    } finally {
+      setToggling(false);
+    }
+  };
   const has = oaInstalled(st);
   const newer = has && st.latest && st.latest !== st.version ? st.latest : "";
   return (
@@ -101,7 +113,7 @@ function Body({ st, setSt }: { st: OpenArtifactStatus; setSt: (s: OpenArtifactSt
         </Row>
         {has && (
           <Row title={t("oa.switch")} desc={t(st.enabled ? "oa.switchOn" : "oa.switchOff")}>
-            <button className="tg" type="button" role="switch" aria-checked={st.enabled} aria-label={t("oa.switch")} onClick={() => void API.setOpenArtifact(!st.enabled).then(changed, fail)} />
+            <button className="tg" type="button" role="switch" disabled={installing || toggling} aria-checked={st.enabled} aria-label={t("oa.switch")} onClick={() => void toggle()} />
           </Row>
         )}
         {has && st.enabled && (

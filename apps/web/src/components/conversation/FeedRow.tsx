@@ -252,7 +252,7 @@ function BgCard({ it, agent }: { it: Extract<FeedItem, { k: "bg" }>; agent?: Age
         </button>
       )}
       {open && canOpen && (
-        <div className="bgbody">
+        <div className="bgbody mt">
           <Markdown text={it.body} />
         </div>
       )}
@@ -278,7 +278,7 @@ function Handover({ it, from, to }: { it: Extract<FeedItem, { k: "handover" }>; 
         )}
       </div>
       {open && (
-        <div className="brief">
+        <div className="brief mt">
           {it.note && <Markdown text={it.note} />}
           {it.files.length > 0 && (
             <div className="hfiles">
@@ -310,7 +310,7 @@ function Compact({ it }: { it: Extract<FeedItem, { k: "compact" }> }) {
         )}
       </div>
       {open && (
-        <div className="brief">
+        <div className="brief mt">
           <Markdown text={it.summary} />
         </div>
       )}

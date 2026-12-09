@@ -65,7 +65,9 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
       {req.preview && (
         <details className="apreview">
           <summary>{t("appr.preview")}</summary>
-          <Markdown text={req.preview} />
+          <div className="mt">
+            <Markdown text={req.preview} />
+          </div>
         </details>
       )}
       {/* the friendly tool name (when the title did not already use it); ids only in the tooltip */}

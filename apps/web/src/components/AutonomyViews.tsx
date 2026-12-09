@@ -608,7 +608,7 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
                 )}
 
                 {n.body && (
-                  <div className="nudge-body">
+                  <div className="nudge-body mt">
                     <Markdown text={n.body} />
                   </div>
                 )}
@@ -700,21 +700,22 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
             <div className="hb-cfg-grid">
               <div className="gdlg-field">
                 <label htmlFor="hb-interval">{t("hb.intervalLabel")}</label>
-                <select
-                  id="hb-interval"
-                  className="fi sm"
-                  value={cfg.defaultIntervalMin}
-                  onChange={(e) => {
-                    cfgDirty.current = true;
-                    setCfg({ ...cfg, defaultIntervalMin: Number(e.target.value) || 60 });
-                  }}
-                >
-                  {INTERVAL_OPTIONS.map((m) => (
-                    <option key={m} value={m}>
-                      {t("hb.everyMin", { m })}
-                    </option>
-                  ))}
-                </select>
+                <span className="ssel sm">
+                  <select
+                    id="hb-interval"
+                    value={cfg.defaultIntervalMin}
+                    onChange={(e) => {
+                      cfgDirty.current = true;
+                      setCfg({ ...cfg, defaultIntervalMin: Number(e.target.value) || 60 });
+                    }}
+                  >
+                    {INTERVAL_OPTIONS.map((m) => (
+                      <option key={m} value={m}>
+                        {t("hb.everyMin", { m })}
+                      </option>
+                    ))}
+                  </select>
+                </span>
               </div>
               <div className="gdlg-field">
                 <label htmlFor="hb-max">{t("hb.maxNudgesLabel")}</label>

@@ -5,7 +5,7 @@
 import { AlertCircle, File, FileImage, FileSpreadsheet, FileText, Presentation, X } from "lucide-react";
 import { API, uploadFile, useRawURL, type Attachment } from "../api";
 import { t } from "../i18n";
-import { getState, setState, toast, type PendingFile } from "../store";
+import { getState, setState, toast, useStore, type PendingFile } from "../store";
 
 export const MAX_FILES = 10;
 const MAX_BYTES = 30 << 20;
@@ -150,6 +150,7 @@ export function PendingChips({ session, files }: { session: string; files: Pendi
 
 /** Attachments in a sent message: image thumbnails and file chips. */
 export function MsgAttachments({ agent, items }: { agent?: string; items: Attachment[] }) {
+  const desktopTier = useStore((s) => s.tier === "desktop");
   if (!items.length || !agent) return null;
   const images = items.filter((a) => IMAGE.test(a.mime));
   const files = items.filter((a) => !IMAGE.test(a.mime));
@@ -162,24 +163,55 @@ export function MsgAttachments({ agent, items }: { agent?: string; items: Attach
           ))}
         </div>
       )}
-      {files.map((a) => (
-        <button
-          key={a.path}
-          type="button"
-          className="attchip sent"
-          title={t("att.saved", { path: a.path })}
-          onClick={() => setState({ fileOpen: a.path, panelOpen: true, panelTab: "files" })}
-        >
-          <span className="ai">
-            <FileIcon mime={a.mime} name={a.name} />
-          </span>
-          <span className="an">
-            <b>{a.name}</b>
-            <span>{fmtSize(a.size)}</span>
-          </span>
-        </button>
-      ))}
+      {files.map((a) =>
+        desktopTier ? (
+          <button
+            key={a.path}
+            type="button"
+            className="attchip sent"
+            title={t("att.saved", { path: a.path })}
+            onClick={() => setState({ fileOpen: a.path, panelOpen: true, panelTab: "files" })}
+          >
+            <span className="ai">
+              <FileIcon mime={a.mime} name={a.name} />
+            </span>
+            <span className="an">
+              <b>{a.name}</b>
+              <span>{fmtSize(a.size)}</span>
+            </span>
+          </button>
+        ) : (
+          <FileChipLink key={a.path} agent={agent} a={a} />
+        ),
+      )}
     </div>
+  );
+}
+
+function FileChipLink({ agent, a }: { agent: string; a: Attachment }) {
+  const href = useRawURL(agent, a.path);
+  return (
+    <a
+      className="attchip sent"
+      href={href}
+      download={a.name}
+      target="_blank"
+      rel="noreferrer"
+      style={{ textDecoration: "none" }}
+      title={t("att.open", { name: a.name })}
+      aria-disabled={!href || undefined}
+      onClick={(e) => {
+        if (!href) e.preventDefault();
+      }}
+    >
+      <span className="ai">
+        <FileIcon mime={a.mime} name={a.name} />
+      </span>
+      <span className="an">
+        <b>{a.name}</b>
+        <span>{fmtSize(a.size)}</span>
+      </span>
+    </a>
   );
 }
 

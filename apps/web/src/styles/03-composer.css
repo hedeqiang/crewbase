@@ -109,7 +109,7 @@
    The name sits left, its hint right as a quiet badge, the description
    under them; only the row under the cursor is tinted (accent, not grey),
    so ↑↓ and the mouse always agree on what Enter picks. */
-.mention { position: absolute; left: 8px; bottom: calc(100% + 6px); width: min(340px, calc(100% - 16px)); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-12); box-shadow: var(--menu-shadow); padding: 5px; z-index: var(--z-popup); font-size: var(--fs-13); overscroll-behavior: contain; }
+.mention { position: absolute; left: 8px; bottom: calc(100% + 6px); width: min(340px, calc(100% - 16px)); max-height: min(320px, 45vh); max-height: min(320px, 45dvh); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-12); box-shadow: var(--menu-shadow); padding: 5px; z-index: var(--z-popup); font-size: var(--fs-13); overscroll-behavior: contain; }
 .mention .mi { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 8px; border-radius: var(--r-8); text-align: left; }
 .mention .mi .mic { width: 22px; height: 22px; border-radius: var(--r-6); background: var(--sunken); color: var(--text2); display: grid; place-items: center; flex: none; }
 .mention .mi[aria-selected="true"] .mic { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-text); }

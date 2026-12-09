@@ -4,6 +4,7 @@ import "../styles/08d-hosts-members-board.css";
 import "../styles/11-library.css";
 import "../styles/14-settings-layout.css";
 import "../styles/22c-memory-profile.css";
+import { desktop } from "../api";
 import { useStore } from "../store";
 import { t } from "../i18n";
 import { LibraryPage } from "./Library";
@@ -21,8 +22,8 @@ export function Desk() {
   if (page === "library" && manage) return <LibraryPage />;
   return (
     <div className="center desk" data-desk={page}>
-      {!listOpen && (
-        <div className="chead deskhead">
+      {(!listOpen || !desktop()) && (
+        <div className={"chead deskhead" + (desktop() ? "" : " web")}>
           <ListToggle />
         </div>
       )}

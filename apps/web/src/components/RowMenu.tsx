@@ -1,5 +1,6 @@
 import { Archive, ArrowUpToLine, Repeat, Bot, Check, Folder, FolderInput, FolderMinus, FolderPlus, Hash, MessageSquare, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { API, type AgentView, type SessionMeta } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
@@ -150,12 +151,14 @@ export function RowMenuHost() {
     );
   };
 
-  return (
+  if (!open && !dialog) return null;
+  return createPortal(
     <>
       {menu()}
       {dialog && dialog.kind === "add" && dialog.target.kind === "folder" && <AddToFolder folder={dialog.target.name} onClose={() => setDialog(null)} />}
       {dialog && dialog.kind !== "add" && <RowDialog d={dialog} folders={folders} onClose={() => setDialog(null)} />}
-    </>
+    </>,
+    document.body,
   );
 }
 
@@ -379,6 +382,7 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
             aria-label={title}
             ref={listRef}
             onKeyDown={(e) => {
+              if (isComposing(e) || e.target instanceof HTMLInputElement) return;
               const opts = ["", ...folders, NEW];
               const i = opts.indexOf(dest);
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {

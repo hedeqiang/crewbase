@@ -304,7 +304,7 @@ function Column({ it, run, i, badges, onPick, picking, onRerun }: { it: ArenaIte
           ))}
         </div>
       )}
-      <div ref={body} className={"arbody" + (open ? " open" : "") + (tall && !open ? " folded" : "") + (running ? " live" : "")} style={open ? undefined : { maxHeight: FOLD_PX }}>
+      <div ref={body} className={"arbody mt" + (live.streaming ? " streaming" : "") + (open ? " open" : "") + (tall && !open ? " folded" : "") + (running ? " live" : "")} style={open ? undefined : { maxHeight: FOLD_PX }}>
         {failed ? (
           <p className="arerr">
             {res!.status === "cancelled" ? t("arena.stopped") : res!.status === "interrupted" ? t("arena.interrupted") : t("arena.failed")}

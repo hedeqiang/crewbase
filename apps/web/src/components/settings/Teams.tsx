@@ -374,6 +374,7 @@ function AddPerson({ tm, people, personName, onAdd }: { tm: TeamView; people: Me
 function TeamSettings({ tm }: { tm: TeamView }) {
   const [text, setText] = useState<string | null>(null);
   const [saved, setSaved] = useState("");
+  const [savingMem, setSavingMem] = useState(false);
   useEffect(() => {
     API.teamMemory(tm.id).then(
       (r) => {
@@ -428,18 +429,25 @@ function TeamSettings({ tm }: { tm: TeamView }) {
             <textarea className="fi mono" rows={6} value={text} readOnly={!tm.canManage} placeholder={t("teams.memoryPh")} onChange={(e) => setText(e.target.value)} />
             {tm.canManage && text !== saved && (
               <div className="tsave">
-                <button className="btn sm" type="button" onClick={() => setText(saved)}>
+                <button className="btn sm" type="button" disabled={savingMem} onClick={() => setText(saved)}>
                   {t("common.cancel")}
                 </button>
                 <button
                   className="btn pri sm"
                   type="button"
-                  onClick={() =>
-                    void run(async () => {
-                      const r = await API.setTeamMemory(tm.id, text);
-                      setSaved(r.text);
-                    }, t("teams.memorySaved"))
-                  }
+                  disabled={savingMem}
+                  onClick={async () => {
+                    if (savingMem) return;
+                    setSavingMem(true);
+                    try {
+                      await run(async () => {
+                        const r = await API.setTeamMemory(tm.id, text);
+                        setSaved(r.text);
+                      }, t("teams.memorySaved"));
+                    } finally {
+                      setSavingMem(false);
+                    }
+                  }}
                 >
                   {t("common.save")}
                 </button>
@@ -458,8 +466,19 @@ function NewTeamDialog({ onClose, onCreated }: { onClose: () => void; onCreated:
   const [vis, setVis] = useState<TeamVisibility>("public");
   const [color, setColor] = useState(COLORS[teams.length % COLORS.length]);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   const create = async () => {
-    if (!name.trim()) return;
+    if (busy || !name.trim()) return;
     setBusy(true);
     let id = "";
     const ok = await run(async () => {
@@ -482,6 +501,9 @@ function NewTeamDialog({ onClose, onCreated }: { onClose: () => void; onCreated:
         </div>
         <form
           className="mbd"
+          onKeyDown={(e) => {
+            if (isComposing(e) && e.key === "Enter") e.preventDefault();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             void create();

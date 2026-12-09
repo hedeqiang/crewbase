@@ -164,6 +164,7 @@ export function GitHubDialog({ item, target, servers, onClose, onChanged }: { it
   const [n, setN] = useState(0); // restarts
   const done = useRef(false);
   useEffect(() => {
+    if (pat) return;
     let live = true;
     setV(null);
     setErr(null);
@@ -196,7 +197,7 @@ export function GitHubDialog({ item, target, servers, onClose, onChanged }: { it
     return () => {
       live = false;
     };
-  }, [n]);
+  }, [n, pat]);
   const close = () => {
     if (!done.current) void catalogAPI.cancelSignIn(item.id).catch(() => {});
     onClose();

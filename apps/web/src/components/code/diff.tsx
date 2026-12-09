@@ -196,7 +196,7 @@ export function InlineComment({ c, onResolve, pending, onDrop, sev = true, pendi
           </button>
         )}
       </div>
-      <div className="gxcmb md">
+      <div className="gxcmb md mt">
         <Markdown text={c.body} />
       </div>
     </div>

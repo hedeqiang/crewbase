@@ -94,6 +94,14 @@ export function PasteInstall({
     if (initial.trim()) void run(initial);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   const editServer = (i: number, f: (s: PlanServer) => PlanServer) => setPlan((p) => (p ? { ...p, servers: p.servers!.map((s, j) => (j === i ? f(s) : s)) } : p));
   const editVar = (i: number, field: "env" | "headers", k: number, value: string) =>
     editServer(i, (s) => ({ ...s, [field]: (s[field] ?? []).map((v, j) => (j === k ? { ...v, value } : v)) }));
@@ -108,6 +116,7 @@ export function PasteInstall({
     if (!plan) return;
     setBusy(true);
     setErr("");
+    let win: ((url: string | null) => boolean) | null = null;
     try {
       if (plan.kind === "plugin") {
         const v = await API.install({ source: plan.plugin! });
@@ -124,7 +133,7 @@ export function PasteInstall({
       }
       // a server that signs in opens its page: the window is opened during the click
       const signIn = (plan.servers ?? []).find((s) => s.oauth);
-      const win = signIn ? signInWindow() : null;
+      win = signIn ? signInWindow() : null;
       const r = await apply({ kind: "mcp", source: plan.source, servers: plan.servers });
       onDone();
       const names = (r.servers ?? []).map((s) => s.name);
@@ -138,6 +147,7 @@ export function PasteInstall({
       }
       onClose();
     } catch (e) {
+      win?.(null);
       setErr(errMsg(e));
     } finally {
       setBusy(false);
@@ -191,7 +201,7 @@ export function PasteInstall({
               }}
               onKeyDown={(e) => {
                 if (isComposing(e)) return;
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void run();
+                if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !busy) void run();
               }}
             />
             {!plan && (
@@ -437,6 +447,7 @@ function SkillPicker({
             onKeyDown={(e) => {
               if (isComposing(e)) return;
               if (e.key === "Escape" && q) {
+                e.preventDefault();
                 e.stopPropagation();
                 setQ("");
               }

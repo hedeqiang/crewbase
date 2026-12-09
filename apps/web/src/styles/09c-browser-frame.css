@@ -18,8 +18,8 @@
 /* Settings › Browser */
 .srow-t { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 200px; }
 .srow-t > b { font-size: var(--fs-13); font-weight: 500; color: var(--text); }
-.brs-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--border); }
+.brs-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--border); }
 .brs-add .fi { flex: 1; min-width: 180px; }
-.brs-empty { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--border); }
-.brs-pat { font-family: var(--mono); font-size: var(--fs-13); color: var(--text); }
-.brs-row-acts { display: flex; align-items: center; gap: 6px; }
+.brs-empty { display: flex; align-items: center; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border); }
+.brs-pat { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--fs-13); color: var(--text); }
+.brs-row-acts { flex: none; display: flex; align-items: center; gap: 6px; }

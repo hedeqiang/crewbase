@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { API, type CatalogStatus, type MagpieChoice } from "../../api";
 import { ago } from "../../format";
 import { t } from "../../i18n";
+import { isComposing } from "../../ime";
 import { resync, toast } from "../../store";
 import { Row } from "../Settings";
 import { ModelChecklist } from "./ModelChecklist";
@@ -22,9 +23,20 @@ export function MagpieModelsDialog({ onClose }: { onClose: () => void }) {
       (e: any) => setErr(e?.message ?? String(e)),
     );
   }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
   const extra = (ch?.enabled ?? []).filter((id) => !ch?.models.some((m) => m.id === id));
   const save = async (all: boolean) => {
-    if (!ch) return;
+    if (!ch || busy) return;
     setBusy(true);
     try {
       const ids = [...ch.models.map((m) => m.id), ...extra].filter((id) => picked.has(id));
@@ -46,8 +58,8 @@ export function MagpieModelsDialog({ onClose }: { onClose: () => void }) {
       <div className="modal addprov" role="dialog" aria-modal="true" aria-label={t("mp.title")}>
         <div className="mhd">
           <h3>{t("mp.title")}</h3>
-          <button className="ib" type="button" aria-label={t("common.close")} onClick={onClose}>
-            <X size={16} />
+          <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
+            <X size={14} />
           </button>
         </div>
         <div className="mbd">
@@ -114,6 +126,7 @@ export function ModelCatalog() {
     void load();
   }, []);
   const refresh = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       const r = await API.refreshModelCatalog();
@@ -128,7 +141,8 @@ export function ModelCatalog() {
     }
   };
   const save = async (b: { sources?: string[]; autoRefresh?: boolean }) => {
-    if (!st) return;
+    if (!st || busy) return;
+    setBusy(true);
     try {
       const r = await API.setModelCatalog({ sources: b.sources ?? st.settings.sources, autoRefresh: b.autoRefresh ?? st.settings.autoRefresh });
       setSt(r);
@@ -137,13 +151,22 @@ export function ModelCatalog() {
       await resync();
     } catch (e: any) {
       toast(t("ap.failed", { error: e?.message ?? String(e) }));
+    } finally {
+      setBusy(false);
     }
   };
-  if (err) return <div className="confirmbar errbar">{err}</div>;
+  if (err)
+    return (
+      <div className="vb">
+        <div className="confirmbar errbar">{err}</div>
+      </div>
+    );
   if (!st)
     return (
-      <div className="small ap-loading">
-        <Loader2 size={14} className="spin" /> {t("common.loading")}
+      <div className="vb">
+        <div className="small ap-loading">
+          <Loader2 size={14} className="spin" /> {t("common.loading")}
+        </div>
       </div>
     );
   const offline = st.settings.sources.length === 0;
@@ -192,7 +215,7 @@ export function ModelCatalog() {
             role="switch"
             aria-checked={st.settings.autoRefresh && !offline}
             aria-label={t("mcat.auto")}
-            disabled={offline}
+            disabled={busy || offline}
             onClick={() => void save({ autoRefresh: !st.settings.autoRefresh })}
           />
         </Row>
@@ -211,18 +234,19 @@ export function ModelCatalog() {
             onChange={(e) => setDraft(e.target.value)}
           />
           <div className="mcat-act">
-            <button type="button" className="btn sm ghost" onClick={() => setDraft(defaults.join("\n"))}>
+            <button type="button" className="btn sm ghost" disabled={busy} onClick={() => setDraft(defaults.join("\n"))}>
               {t("mcat.defaults")}
             </button>
             <span className="grow" />
             {draft !== null && (
               <>
-                <button className="btn sm" type="button" onClick={() => setDraft(null)}>
+                <button className="btn sm" type="button" disabled={busy} onClick={() => setDraft(null)}>
                   {t("common.cancel")}
                 </button>
                 <button
                   className="btn pri sm"
                   type="button"
+                  disabled={busy}
                   onClick={() =>
                     void save({
                       sources: draft

@@ -432,7 +432,7 @@ function Feedback({ agent, session, v, review, branch }: { agent: AgentView; ses
               <span className="sp" />
               {x.at && <span className="small muted">{ago(x.at)}</span>}
             </div>
-            <div className="cdfbb md">
+            <div className="cdfbb md mt">
               <Markdown text={x.body} />
             </div>
             <div className="cdfba">

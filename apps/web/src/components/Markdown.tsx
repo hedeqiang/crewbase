@@ -270,6 +270,8 @@ export const Markdown = memo(function Markdown({ text, streaming = false }: { te
       i < lines.length &&
       lines[i].trim() &&
       !PARA_FENCE_RE.test(lines[i]) &&
+      !HR_RE.test(lines[i]) &&
+      !(isRow(lines[i]) && lines[i + 1] !== undefined && isSep(lines[i + 1])) &&
       !PARA_HEAD_RE.test(lines[i]) &&
       !PARA_LIST_RE.test(lines[i]) &&
       !BQ_RE.test(lines[i])

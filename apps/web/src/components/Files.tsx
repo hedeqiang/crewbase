@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { API, rawURL, useRawURL, type AgentView, type ChangesView, type FileChange, type FileContent, type FileDiff, type FileEntry, type Hunk } from "../api";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 import { ago } from "../format";
 import { setState, toast, useStore } from "../store";
 import { Markdown } from "./Markdown";
@@ -537,8 +538,9 @@ function Changes({ agent, data, onChanged, onOpen }: { agent: AgentView; data: C
   stepRef.current = step;
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
       const el = e.target as HTMLElement | null;
-      if (e.metaKey || e.ctrlKey || e.altKey || !el || el.closest("input, textarea, select, [contenteditable=true], .menu, .modal")) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !el || el.closest('input, textarea, select, [contenteditable=true], .menu, .modal, [role="dialog"], [role="alertdialog"]')) return;
       // arrows only in the list (elsewhere they scroll)
       const inList = !!el.closest(".fxclist");
       if (e.key === "j" || (inList && e.key === "ArrowDown")) (e.preventDefault(), stepRef.current(1));

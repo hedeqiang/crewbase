@@ -86,10 +86,18 @@ function Repo({ agent, session, view, n, reload, review, setReview, showAll, set
   const wt = mine?.worktree ? view.worktrees?.find((w) => w.id === mine.worktree && w.state === "active") : undefined;
   const nNotes = notes.list.length;
 
+  const [sendingNotes, setSendingNotes] = useState(false);
+
   const sendNotes = async () => {
-    const text = notesMessage(notes.list, t("code.notesIntro", { branch: branch || "HEAD" }), (path, line, side) =>
-      side === "old" ? t("code.atOldLine", { path, line }) : t("code.atLine", { path, line }));
-    if (await tellAgent(agent, session, text)) notes.clear();
+    if (sendingNotes) return;
+    setSendingNotes(true);
+    try {
+      const text = notesMessage(notes.list, t("code.notesIntro", { branch: branch || "HEAD" }), (path, line, side) =>
+        side === "old" ? t("code.atOldLine", { path, line }) : t("code.atLine", { path, line }));
+      if (await tellAgent(agent, session, text)) notes.clear();
+    } finally {
+      setSendingNotes(false);
+    }
   };
 
   return (
@@ -151,10 +159,10 @@ function Repo({ agent, session, view, n, reload, review, setReview, showAll, set
         <footer className="cdnotes">
           <span className="cdnotesn">{nNotes}</span>
           <span className="g small">{t("code.notesN", { n: nNotes })}</span>
-          <button type="button" className="ix" aria-label={t("code.notesClear")} title={t("code.notesClear")} onClick={notes.clear}>
+          <button type="button" className="ix" disabled={sendingNotes} aria-label={t("code.notesClear")} title={t("code.notesClear")} onClick={notes.clear}>
             <X size={13} />
           </button>
-          <button type="button" className="btn sm pri" onClick={() => void sendNotes()}>
+          <button type="button" className="btn sm pri" disabled={sendingNotes} onClick={() => void sendNotes()}>
             <Send size={12} />
             {t("code.notesSend", { name: agent.name })}
           </button>

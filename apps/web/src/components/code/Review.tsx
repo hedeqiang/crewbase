@@ -352,7 +352,7 @@ function ReviewBody({ text }: { text: string }) {
   const long = text.length > 420 || text.split("\n").length > 8;
   return (
     <div className={"gxrdb" + (long && !open ? " fold" : "")}>
-      <div className="md">
+      <div className="md mt">
         <Markdown text={text} />
       </div>
       {long && (

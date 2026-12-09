@@ -41,6 +41,7 @@ export const adkInstalled = (st: ArtideckStatus | null) => !!st?.version && st.i
 
 function Body({ st, setSt }: { st: ArtideckStatus; setSt: (s: ArtideckStatus) => void }) {
   const [busy, setBusy] = useState(false);
+  const [toggling, setToggling] = useState(false);
   const [checked, setChecked] = useState(false);
   const changed = (s: ArtideckStatus) => {
     setSt(s);
@@ -82,6 +83,17 @@ function Body({ st, setSt }: { st: ArtideckStatus; setSt: (s: ArtideckStatus) =>
     }
   };
   const installing = busy || !!st.busy;
+  const runToggle = async (fn: () => Promise<ArtideckStatus>) => {
+    if (installing || toggling) return;
+    setToggling(true);
+    try {
+      changed(await fn());
+    } catch (e) {
+      fail(e);
+    } finally {
+      setToggling(false);
+    }
+  };
   const has = adkInstalled(st);
   const newer = has && st.latest && st.latest !== st.version ? st.latest : "";
   const openUrl = st.externalUrl || st.homeUrl;
@@ -114,12 +126,12 @@ function Body({ st, setSt }: { st: ArtideckStatus; setSt: (s: ArtideckStatus) =>
         </Row>
         {has && (
           <Row title={t("adk.switch")} desc={t(st.enabled ? "adk.switchOn" : "adk.switchOff")}>
-            <button className="tg" type="button" role="switch" aria-checked={st.enabled} aria-label={t("adk.switch")} onClick={() => void API.setArtideck(!st.enabled).then(changed, fail)} />
+            <button className="tg" type="button" role="switch" disabled={installing || toggling} aria-checked={st.enabled} aria-label={t("adk.switch")} onClick={() => void runToggle(() => API.setArtideck(!st.enabled))} />
           </Row>
         )}
         {has && st.enabled && (
           <Row title={t("adk.workflow")} desc={t(st.workflow ? "adk.workflowOn" : "adk.workflowOff")}>
-            <button className="tg" type="button" role="switch" aria-checked={st.workflow} aria-label={t("adk.workflow")} onClick={() => void API.setArtideckWorkflow(!st.workflow).then(changed, fail)} />
+            <button className="tg" type="button" role="switch" disabled={installing || toggling} aria-checked={st.workflow} aria-label={t("adk.workflow")} onClick={() => void runToggle(() => API.setArtideckWorkflow(!st.workflow))} />
           </Row>
         )}
         {has && st.enabled && (

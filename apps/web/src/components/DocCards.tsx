@@ -125,7 +125,7 @@ function DocCard({ url }: { url: string }) {
       {card && (
         <button type="button" className="dcbody" onClick={open} title={t("dcard.openRight")}>
           {md ? (
-            <div className="fxmd">
+            <div className="fxmd mt">
               <Markdown text={md} />
             </div>
           ) : (

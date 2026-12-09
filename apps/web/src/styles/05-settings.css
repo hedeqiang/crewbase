@@ -1,14 +1,14 @@
 /* ===== settings ===== */
 .setwrap { display: grid; grid-template-columns: 208px minmax(0, 1fr); min-height: 0; min-width: 0; }
 .vw { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.snav { border-right: 1px solid var(--border); background: var(--page); padding: 0 8px 10px; display: flex; flex-direction: column; gap: 2px; overflow: auto; }
+.snav { border-right: 1px solid var(--border); background: var(--page); padding: 0 8px 10px; display: flex; flex-direction: column; gap: 2px; overflow-x: hidden; overflow-y: auto; }
 .snav .sh { font-size: var(--fs-12); font-weight: 600; color: var(--muted); padding: 12px 10px 6px; }
 .snav button { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--r-8); font-size: var(--fs-13); color: var(--text2); text-align: left; width: 100%; }
 .snav button:hover { background: var(--hover); color: var(--text); }
 .snav button[aria-current="true"] { background: var(--surface); color: var(--text); font-weight: 500; box-shadow: 0 0 0 1px var(--border2); }
 .snav button.back { color: var(--text); font-weight: 500; }
 .snav .sn { margin-left: auto; min-width: 18px; height: 18px; border-radius: var(--r-8); background: var(--amber); color: #1a1000; font-size: var(--fs-11); display: grid; place-items: center; padding: 0 4px; }
-.snav .sset { margin: 6px 0 2px; height: 32px; flex: none; }
+.snav .sset { margin: 0; height: 32px; flex: none; }
 .sgrp { display: flex; flex-direction: column; gap: 2px; }
 .vh { display: flex; align-items: center; gap: 12px; padding: 14px calc(24px + var(--inset-r)) 14px 24px; border-bottom: 1px solid var(--border); flex-wrap: wrap; min-height: 58px; }
 .vh h2 { margin: 0; font-size: var(--fs-16); font-weight: 600; }

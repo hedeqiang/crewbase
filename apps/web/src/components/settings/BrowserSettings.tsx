@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Globe, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { API, desktop, type BrowserDomainRule, type BrowserRulesConfig, type BrowserSettings } from "../../api";
 import { t } from "../../i18n";
+import { isComposing } from "../../ime";
 import { toast } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { Head } from "../Settings";
@@ -249,6 +250,7 @@ export function BrowserSettingsPage() {
                   placeholder={t("brs.patternPh")}
                   onChange={(e) => setPattern(e.target.value)}
                   onKeyDown={(e) => {
+                    if (isComposing(e) || busy) return;
                     if (e.key === "Enter") {
                       e.preventDefault();
                       addRule();

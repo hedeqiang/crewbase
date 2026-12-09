@@ -85,7 +85,8 @@
 /* Settings › 保管库 */
 .vltempty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 0; color: var(--muted); }
 .vltrow .c { flex-wrap: wrap; justify-content: flex-end; }
-.vltedit .fi { width: 220px; }
+.vltrow .c.vltedit { flex-wrap: wrap; max-width: 100%; }
+.vltedit .fi { width: min(220px, 100%); flex: 1 1 160px; }
 .vltform { flex-wrap: wrap; gap: 8px; }
 .vltform .fi { flex: 1 1 180px; min-width: 0; }
 .vltadd { margin-bottom: 18px; }

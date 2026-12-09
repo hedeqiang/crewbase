@@ -649,6 +649,7 @@ function EndpointEditor({ team, e, provider, providers, onClose, onSaved }: {
     setCustom("");
   };
   const save = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       const r = await API.saveEndpoint(team, e?.id ?? null, { ...f, name: f.name?.trim() || `${PROVIDER_NAME[p] ?? p}`, secret: secret.trim() || undefined });
@@ -662,7 +663,14 @@ function EndpointEditor({ team, e, provider, providers, onClose, onSaved }: {
   };
   const order = [...QUICK, ...providers.filter((x) => !QUICK.includes(x))].filter((x) => providers.includes(x));
   return (
-    <form ref={top} className="whcard whedit" onSubmit={(x) => (x.preventDefault(), void save())}>
+    <form
+      ref={top}
+      className="whcard whedit"
+      onKeyDown={(ev) => {
+        if (isComposing(ev) && ev.key === "Enter") ev.preventDefault();
+      }}
+      onSubmit={(x) => (x.preventDefault(), void save())}
+    >
       <header className="wheh">
         <b>{e ? t("wh.editEndpoint") : t("wh.newEndpoint")}</b>
         <button type="button" className="ix" aria-label={t("common.close")} onClick={onClose}>
@@ -720,7 +728,12 @@ function EndpointEditor({ team, e, provider, providers, onClose, onSaved }: {
                 value={custom}
                 placeholder={t("wh.eventOther")}
                 onChange={(x) => setCustom(x.target.value)}
-                onKeyDown={(x) => !isComposing(x) && x.key === "Enter" && (x.preventDefault(), addCustom())}
+                onKeyDown={(x) => {
+                  if (x.key === "Enter") {
+                    x.preventDefault();
+                    if (!isComposing(x)) addCustom();
+                  }
+                }}
                 onBlur={addCustom}
               />
             </span>
@@ -1061,9 +1074,10 @@ function SubEditor({ team, x, events, onClose, onSaved }: { team: string; x: WhS
     top.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, []);
   const save = async () => {
+    if (busy || !url.trim() || evs.length === 0) return;
     setBusy(true);
     try {
-      const r = await API.saveSubscription(team, x?.id ?? null, { name, url, events: evs, filter, secret: secret.trim() || undefined });
+      const r = await API.saveSubscription(team, x?.id ?? null, { name, url: url.trim(), events: evs, filter, secret: secret.trim() || undefined });
       onSaved(r.subscription, r.secret);
       toast(t("wh.saved"));
     } catch (e) {
@@ -1073,7 +1087,14 @@ function SubEditor({ team, x, events, onClose, onSaved }: { team: string; x: WhS
     }
   };
   return (
-    <form ref={top} className="whcard whedit" onSubmit={(e) => (e.preventDefault(), void save())}>
+    <form
+      ref={top}
+      className="whcard whedit"
+      onKeyDown={(e) => {
+        if (isComposing(e) && e.key === "Enter") e.preventDefault();
+      }}
+      onSubmit={(e) => (e.preventDefault(), void save())}
+    >
       <header className="wheh">
         <b>{x ? t("wh.editSub") : t("wh.newSub")}</b>
         <button type="button" className="ix" aria-label={t("common.close")} onClick={onClose}>

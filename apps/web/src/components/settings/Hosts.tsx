@@ -1,7 +1,7 @@
 import { EmptyState } from "../EmptyState";
 import { Cloud, Copy, Laptop, Loader2, Pencil, RefreshCw, ShieldCheck, Smartphone, Trash2, Wifi, X } from "lucide-react";
 import qrcode from "qrcode-generator";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { API, type DeviceView, type MemberView, type PairingCode, type RelayStatus } from "../../api";
 import { ago } from "../../format";
 import { t, type Key } from "../../i18n";
@@ -62,6 +62,7 @@ export function Hosts() {
   const [rechecking, setRechecking] = useState(false);
   const [busy, setBusy] = useState("");
   const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
+  const savingName = useRef(false);
   const sys = useStore((s) => s.profile.system);
   const pairFor = useStore((s) => s.pairFor);
   const [members, setMembers] = useState<MemberView[]>([]);
@@ -122,6 +123,20 @@ export function Hosts() {
     void load();
   };
 
+  useEffect(() => {
+    if (!need && !open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isComposing(e)) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (open) void close();
+        else setNeed(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [need, open]);
+
   // the dialog closes itself when the code is used or expires
   useEffect(() => {
     if (!open) return;
@@ -147,13 +162,18 @@ export function Hosts() {
   };
 
   const saveName = async () => {
-    if (!rename) return;
+    if (!rename || busy !== "" || savingName.current) return;
+    savingName.current = true;
+    setBusy("rename");
     try {
       await API.renameDevice(rename.id, rename.name);
       setRename(null);
       void load();
     } catch (e: any) {
       toast(e?.message ?? String(e));
+    } finally {
+      savingName.current = false;
+      setBusy("");
     }
   };
 
@@ -278,8 +298,8 @@ export function Hosts() {
           <div className="modal pairdlg" role="dialog" aria-modal="true" aria-label={t("dev.pairTitle")}>
             <div className="mhd">
               <h3>{need === "desktop" ? t("dev.pairComputer") : t("dev.pairPhone")}</h3>
-              <button className="ib" type="button" aria-label={t("common.close")} onClick={() => setNeed(null)}>
-                <X size={16} />
+              <button className="ix" type="button" aria-label={t("common.close")} onClick={() => setNeed(null)}>
+                <X size={14} />
               </button>
             </div>
             <div className="mbd pairneed">
@@ -341,8 +361,8 @@ export function Hosts() {
           <div className="modal pairdlg" role="dialog" aria-modal="true" aria-label={t("dev.pairTitle")}>
             <div className="mhd">
               <h3>{open.p.tier === "desktop" ? t("dev.pairComputer") : t("dev.pairPhone")}</h3>
-              <button className="ib" type="button" aria-label={t("common.close")} onClick={() => void close()}>
-                <X size={16} />
+              <button className="ix" type="button" aria-label={t("common.close")} onClick={() => void close()}>
+                <X size={14} />
               </button>
             </div>
             <div className="mbd pairbody">

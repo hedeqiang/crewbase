@@ -208,7 +208,7 @@ export function UpdateNotes() {
         <div className="mbd">
           {/* CHANGELOG.md is written in Chinese: say so in English */}
           {getLang() === "en" && st.notes && /[一-鿿]/.test(st.notes) && <p className="small updnoteslang">{t("upd.notesZh")}</p>}
-          <div className="updnotesbody">{st.notes?.trim() ? <Markdown text={st.notes} /> : <p className="small">{t("upd.notesEmpty")}</p>}</div>
+          <div className="updnotesbody mt">{st.notes?.trim() ? <Markdown text={st.notes} /> : <p className="small">{t("upd.notesEmpty")}</p>}</div>
           <div className="mft">
             <button className="btn ghost" type="button" style={{ marginRight: "auto" }} onClick={() => openExternal(`${RELEASES}/tag/v${v}`)}>
               {t("upd.onGithub")}

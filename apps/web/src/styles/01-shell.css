@@ -35,7 +35,7 @@
 .chead.web { padding-left: calc(10px + var(--inset-l)); }
 .chead .who { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; }
 .chead .nm { font-size: var(--fs-14); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.chead .role { font-size: var(--fs-13); color: var(--muted); flex: none; }
+.chead .role { font-size: var(--fs-13); color: var(--muted); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; max-width: 28ch; }
 .chead .hash { color: var(--muted); font-weight: 600; font-size: var(--fs-16); margin-right: -3px; }
 .chead .avw .sd { border-color: var(--surface); }
 .hst { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); font-weight: 500; flex: none; margin-left: 4px; }

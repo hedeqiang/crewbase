@@ -112,6 +112,9 @@ function Dialog() {
         </div>
         <form
           className="mbd"
+          onKeyDown={(e) => {
+            if (isComposing(e) && e.key === "Enter") e.preventDefault();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             void create();

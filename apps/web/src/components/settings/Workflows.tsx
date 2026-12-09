@@ -293,6 +293,7 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
     }));
 
   const save = async (quiet = false): Promise<Workflow | null> => {
+    if (busy) return null;
     const p = problem(w);
     if (p) {
       setErr(p);
@@ -368,12 +369,14 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
   }, [shown]);
 
   const run = async (input: string) => {
+    if (busy) return;
     let id = base.id;
     if (dirty) {
       const out = await save(true);
       if (!out) return;
       id = out.id;
     }
+    setBusy(true);
     try {
       const r = await API.runWorkflow(id, input);
       toast(t("auto.started", { name: w.name }));
@@ -382,6 +385,8 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
       void loadRuns();
     } catch (e) {
       toast(errMsg(e));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -516,6 +521,7 @@ function RunButton({ usesInput, busy, onRun }: { usesInput: boolean; busy: boole
   const m = useMenu();
   const [input, setInput] = useState("");
   const go = () => {
+    if (busy) return;
     m.close();
     void onRun(input.trim()).then(() => setInput(""));
   };
@@ -541,7 +547,7 @@ function RunButton({ usesInput, busy, onRun }: { usesInput: boolean; busy: boole
         <div className="acts sm">
           <span className="small muted">{t("wf.runInputHint")}</span>
           <span className="sp" />
-          <button className="btn pri sm" type="button" onClick={go}>
+          <button className="btn pri sm" type="button" disabled={busy} onClick={go}>
             <Play size={12} />
             {t("wf.run")}
           </button>
@@ -1267,7 +1273,7 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
                 </div>
                 {s.error && <div className="small errt">{s.error}</div>}
                 {s.output && (
-                  <div className="wout">
+                  <div className="wout mt">
                     <Markdown text={s.output.length > 1200 ? s.output.slice(0, 1200) + "…" : s.output} />
                   </div>
                 )}

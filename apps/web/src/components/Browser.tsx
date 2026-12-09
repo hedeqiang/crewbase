@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppWindow, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CornerDownLeft, Film, Globe, Hand, MonitorSmartphone, MousePointerClick, Pause, Play, Trash2, Undo2 } from "lucide-react";
 import { API, ApiError, type AgentView, type BrowserStepRecord } from "../api";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 import { setState, toast, useStore } from "../store";
 export { takeoverReason } from "../lib/takeover";
 
@@ -429,6 +430,9 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
     <div className="frame">
       <form
         className="urlbar"
+        onKeyDown={(e) => {
+          if (isComposing(e) && e.key === "Enter") e.preventDefault();
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           editing.current = false;
@@ -472,6 +476,9 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
       <div className="kbdrow">
         <form
           className="urlbar grow"
+          onKeyDown={(e) => {
+            if (isComposing(e) && e.key === "Enter") e.preventDefault();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             if (!text) return;

@@ -17,26 +17,38 @@ const fail = (e: any) => toast(e?.message ?? String(e));
 export function Computer() {
   const [ov, setOv] = useState<ComputerOverview | null>(null);
   const [none, setNone] = useState(false);
+  const [loadErr, setLoadErr] = useState("");
+  const [busy, setBusy] = useState(false);
   const live = useStore((s) => s.computer);
-  const load = () =>
-    API.computer().then(
+  const load = () => {
+    setLoadErr("");
+    return API.computer().then(
       (o) => {
         setOv(o);
         setNone(false);
+        setLoadErr("");
       },
       (e) => {
         if (e instanceof ApiError && e.status === 404) setNone(true);
-        else fail(e);
+        else {
+          setLoadErr(e?.message ?? String(e));
+          fail(e);
+        }
       },
     );
+  };
   useEffect(() => {
     void load();
   }, []);
-  const run = async (p: Promise<ComputerOverview>) => {
+  const run = async (fn: () => Promise<ComputerOverview>) => {
+    if (busy) return;
+    setBusy(true);
     try {
-      setOv(await p);
+      setOv(await fn());
     } catch (e) {
       fail(e);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -60,7 +72,22 @@ export function Computer() {
       <>
         <Head title={t("set.computer")} sub={t("cu.sub")} />
         <div className="vb">
-          <Skeleton />
+          {loadErr ? (
+            <div className="sbox">
+              <div className="srow">
+                <span className="g">
+                  <span className="small errt">{loadErr}</span>
+                </span>
+                <span className="c">
+                  <button type="button" className="btn sm" onClick={() => void load()}>
+                    {t("common.retry")}
+                  </button>
+                </span>
+              </div>
+            </div>
+          ) : (
+            <Skeleton />
+          )}
         </div>
       </>
     );
@@ -71,7 +98,7 @@ export function Computer() {
       <div className="vb">
         <div className="sbox">
           <Row title={t("cu.switch")} desc={t(ov.enabled ? "cu.switchOn" : "cu.switchOff")}>
-            <button className="tg" type="button" role="switch" aria-checked={ov.enabled} aria-label={t("cu.switch")} onClick={() => void run(API.setComputer(!ov.enabled))} />
+            <button className="tg" type="button" role="switch" aria-checked={ov.enabled} aria-label={t("cu.switch")} disabled={busy} onClick={() => void run(() => API.setComputer(!ov.enabled))} />
           </Row>
           {ov.enabled && <LiveRows state={state} />}
         </div>
@@ -102,8 +129,19 @@ export function Computer() {
 /** Who operates what now, and stop / resume. */
 function LiveRows({ state }: { state: ComputerOverview["state"] }) {
   const agents = useStore((s) => s.agents);
+  const [busy, setBusy] = useState(false);
   const name = (id: string) => agents[id]?.name ?? id;
-  const act = (p: Promise<unknown>) => void p.catch(fail);
+  const act = async (fn: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
   const stopped = state.stoppedAll || state.stopped.length > 0;
   return (
     <>
@@ -113,7 +151,7 @@ function LiveRows({ state }: { state: ComputerOverview["state"] }) {
           title={t("cu.liveRow", { agent: name(l.agent), app: l.appName || l.app })}
           desc={l.paused ? t("cu.paused") : l.foreground ? t("cu.foreground") : t("cu.background")}
         >
-          <button className="btn sm" type="button" onClick={() => act(API.stopComputer(l.agent))}>
+          <button className="btn sm" type="button" disabled={busy} onClick={() => void act(() => API.stopComputer(l.agent))}>
             <Hand size={13} />
             {t("cu.stop")}
           </button>
@@ -124,11 +162,11 @@ function LiveRows({ state }: { state: ComputerOverview["state"] }) {
         desc={stopped ? (state.stoppedAll ? t("cu.stoppedAllDesc") : t("cu.stoppedDesc", { agents: state.stopped.map(name).join("、") })) : t("cu.stopAllDesc")}
       >
         {stopped ? (
-          <button className="btn sm" type="button" onClick={() => act(API.resumeComputer())}>
+          <button className="btn sm" type="button" disabled={busy} onClick={() => void act(() => API.resumeComputer())}>
             {t("cu.resume")}
           </button>
         ) : (
-          <button className="btn sm" type="button" onClick={() => act(API.stopComputer())}>
+          <button className="btn sm" type="button" disabled={busy} onClick={() => void act(() => API.stopComputer())}>
             {t("cu.stopAll")}
           </button>
         )}
@@ -142,6 +180,7 @@ function LiveRows({ state }: { state: ComputerOverview["state"] }) {
 function SysPerms({ ov }: { ov: ComputerOverview }) {
   const d = desktop();
   const [rows, setRows] = useState<DesktopPermission[] | null>(null);
+  const [busy, setBusy] = useState("");
   const load = () => d?.permissions?.().then(setRows, () => setRows(null));
   useEffect(() => {
     void load();
@@ -156,12 +195,16 @@ function SysPerms({ ov }: { ov: ComputerOverview }) {
     return id === "accessibility" ? ov.permissions.accessibility : ov.permissions.screenRecording;
   };
   const ask = async (id: string) => {
+    if (busy) return;
     const r = rows?.find((x) => x.id === id);
+    setBusy(id);
     try {
       if (r?.canRequest && d?.requestPermission) setRows(await d.requestPermission(id));
       else d?.openPermissionSettings?.(id);
     } catch (e) {
       fail(e);
+    } finally {
+      setBusy("");
     }
   };
   return (
@@ -175,7 +218,7 @@ function SysPerms({ ov }: { ov: ComputerOverview }) {
               <span className="permr">
                 <span className={"pill sm " + (ok ? "ok" : "red")}>{t(ok ? "perm.st.granted" : "perm.st.denied")}</span>
                 {!ok && (d?.requestPermission || d?.openPermissionSettings) && (
-                  <button className="btn sm" type="button" onClick={() => void ask(id)}>
+                  <button className="btn sm" type="button" disabled={busy === id} onClick={() => void ask(id)}>
                     {t("cu.grant")}
                   </button>
                 )}

@@ -14,6 +14,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangle, ExternalLink, Eye, EyeOff, KeyRound, Lock, Server, ShieldCheck } from "lucide-react";
 import { API, openExternal, type ApprovalRequest, type ElicitField, type ElicitSchema } from "../api";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 import { normalizeSecretName } from "../secretDetect";
 import { canApprove, refreshApprovals, toast, useStore } from "../store";
 
@@ -182,6 +183,9 @@ function SecretAnswer({ req }: { req: ApprovalRequest }) {
   return (
     <form
       className="elans"
+      onKeyDown={(e) => {
+        if (isComposing(e) && e.key === "Enter") e.preventDefault();
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         if (!value.trim() || busy || !may) return;
@@ -361,6 +365,9 @@ export function ElicitAnswer({ req }: { req: ApprovalRequest }) {
   return (
     <form
       className="elans"
+      onKeyDown={(e) => {
+        if (isComposing(e) && e.key === "Enter") e.preventDefault();
+      }}
       onSubmit={(e) => {
         e.preventDefault();
         setTried(true);

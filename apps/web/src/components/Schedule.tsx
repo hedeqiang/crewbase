@@ -26,17 +26,24 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
   const [edit, setEdit] = useState<Partial<Routine> | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [secret, setSecret] = useState<{ name: string; secret: string } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
 
   const err = (e: any) => toast(e?.message ?? String(e));
   const toggle = async (r: Routine) => {
+    if (busy) return;
+    setBusy(`toggle:${r.id}`);
     try {
       await API.patchRoutine(r.id, { enabled: !r.enabled });
       reload();
     } catch (e) {
       err(e);
+    } finally {
+      setBusy(null);
     }
   };
   const runNow = async (r: Routine) => {
+    if (busy) return;
+    setBusy(`run:${r.id}`);
     try {
       await API.runRoutine(r.id);
       toast(t("auto.started", { name: r.name }));
@@ -44,23 +51,33 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
       window.setTimeout(reload, 800);
     } catch (e) {
       err(e);
+    } finally {
+      setBusy(null);
     }
   };
   const del = async (r: Routine) => {
+    if (busy) return;
     if (!(await confirmDialog(t("auto.deleteConfirm", { name: r.name })))) return;
+    setBusy(`del:${r.id}`);
     try {
       await API.deleteRoutine(r.id);
       reload();
     } catch (e) {
       err(e);
+    } finally {
+      setBusy(null);
     }
   };
   const cancelFollowup = async (f: Followup) => {
+    if (busy) return;
+    setBusy(`fu:${f.id}`);
     try {
       await API.cancelFollowup(agent.id, f.id);
       reload();
     } catch (e) {
       err(e);
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -115,7 +132,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
                   </span>
                 </div>
                 {manage ? (
-                  <button className="tg" type="button" role="switch" aria-checked={r.enabled} aria-label={t("auto.enabled")} onClick={() => void toggle(r)} />
+                  <button className="tg" type="button" role="switch" aria-checked={r.enabled} disabled={!!busy} aria-label={t("auto.enabled")} onClick={() => void toggle(r)} />
                 ) : (
                   !r.enabled && <span className="pill sm">{t("aprx.off")}</span>
                 )}
@@ -139,7 +156,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
                 {r.lastRun && <span>{t("auto.lastRun", { time: ago(r.lastRun) })}</span>}
               </div>
               <div className="acts sm">
-                <button className="btn" type="button" onClick={() => void runNow(r)}>
+                <button className="btn" type="button" disabled={!!busy} onClick={() => void runNow(r)}>
                   <Play size={12} />
                   {t("auto.runNow")}
                 </button>
@@ -150,10 +167,10 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
                 <span className="sp" />
                 {manage && (
                   <>
-                    <button className="ix" type="button" aria-label={t("auto.edit")} title={t("auto.edit")} onClick={() => setEdit(r)}>
+                    <button className="ix" type="button" disabled={!!busy} aria-label={t("auto.edit")} title={t("auto.edit")} onClick={() => setEdit(r)}>
                       <Pencil size={13} />
                     </button>
-                    <button className="ix" type="button" aria-label={t("common.delete")} title={t("common.delete")} onClick={() => void del(r)}>
+                    <button className="ix" type="button" disabled={!!busy} aria-label={t("common.delete")} title={t("common.delete")} onClick={() => void del(r)}>
                       <Trash size={13} />
                     </button>
                   </>
@@ -186,7 +203,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
                 {dueLabel(f.due)}
               </span>
             </span>
-            <button className="ix" type="button" aria-label={t("fu.cancel")} title={t("fu.cancel")} onClick={() => void cancelFollowup(f)}>
+            <button className="ix" type="button" disabled={!!busy} aria-label={t("fu.cancel")} title={t("fu.cancel")} onClick={() => void cancelFollowup(f)}>
               <X size={13} />
             </button>
           </div>

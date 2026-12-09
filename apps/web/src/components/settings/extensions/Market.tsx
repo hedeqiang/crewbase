@@ -9,6 +9,7 @@ import { LarkDialog, LarkIcon, useLark } from "../Lark";
 import { Check, ClipboardPaste, ExternalLink, LogIn } from "lucide-react";
 import { API, openExternal, type MarketEntry } from "../../../api";
 import { t } from "../../../i18n";
+import { isComposing } from "../../../ime";
 import { toast, useStore, refreshAgentDocs } from "../../../store";
 import { errMsg, settle, signInWindow } from "../ExtParts";
 
@@ -378,6 +379,9 @@ export function PasteHero({ onPaste }: { onPaste: (text: string) => void }) {
       </div>
       <form
         className="mkheroin"
+        onKeyDown={(e) => {
+          if (isComposing(e) && e.key === "Enter") e.preventDefault();
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           if (v.trim()) onPaste(v);

@@ -108,7 +108,7 @@ export function Panel() {
         {/* icon tabs: all fit, the name on hover */}
         <div className="ptabsc" role="tablist" ref={tabsRef}>
           {tabs.map(([k, l, ic]) => (
-            <button key={k} className="ptab" type="button" role="tab" aria-selected={view === k} aria-label={l} data-tab={k} data-tip={l} onClick={() => setState({ panelTab: k })}>
+            <button key={k} className="ptab" type="button" role="tab" aria-selected={view === k} aria-label={l} data-tab={k} title={l} onClick={() => setState({ panelTab: k })}>
               {ic}
               {k === "schedule" && nSched > 0 && <span className="ptabn">{nSched > 9 ? "9+" : nSched}</span>}
             </button>

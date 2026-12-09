@@ -140,6 +140,7 @@ select.fi { resize: none; }
 @media (max-width: 820px) {
   .setwrap.slist { grid-template-rows: minmax(0, 1fr); }
   .setwrap.slist .snav { flex-direction: column; overflow-x: hidden; overflow-y: auto; border-bottom: 0; padding: calc(8px + var(--tbh, 0px)) 12px 24px; }
+  .setwrap.slist .snav-top { flex-direction: column; gap: 6px; margin-bottom: 8px; }
   .setwrap.slist .snav .sh { display: block; }
   .setwrap.slist .snav .sset { display: flex; }
   .setwrap.slist .snav button { width: 100%; flex: none; padding: 12px 12px; font-size: var(--fs-16); }
@@ -193,6 +194,7 @@ select.fi { resize: none; }
 .vltrow .g b { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .vlwhat { font-weight: 400; color: var(--text2); font-size: var(--fs-13); }
 .vltrow .c { flex-wrap: nowrap; }
+.vltrow .c.vltedit { flex-wrap: wrap; max-width: 100%; }
 @media (hover: hover) { .vltrow .c:not(.vltedit) .btn, .vltrow .c:not(.vltedit) .ix { opacity: 0; transition: opacity var(--dur-hover) ease; } .vltrow:hover .c .btn, .vltrow:hover .c .ix, .vltrow:focus-within .c .btn, .vltrow:focus-within .c .ix { opacity: 1; } }
 
 /* settings menu: 返回对话 and search stay at the top while the sections

@@ -569,7 +569,7 @@ function Detail({
             {!p.text ? (
               <p className="small muted">{t("cmap.empty")}</p>
             ) : p.format === "markdown" ? (
-              <div className="cxmd">
+              <div className="cxmd mt">
                 <Markdown text={p.text} />
               </div>
             ) : (

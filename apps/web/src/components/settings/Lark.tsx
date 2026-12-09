@@ -43,6 +43,7 @@ export function LarkIcon({ size = 36 }: { size?: number }) {
 
 function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void }) {
   const [busy, setBusy] = useState(false);
+  const [toggling, setToggling] = useState(false);
   const [checked, setChecked] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [brand, setBrand] = useState<"feishu" | "lark">(st.auth.brand === "lark" ? "lark" : "feishu");
@@ -160,6 +161,17 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
   };
 
   const installing = busy || !!st.busy;
+  const toggle = async () => {
+    if (installing || toggling) return;
+    setToggling(true);
+    try {
+      setSt(await API.setLark(!st.enabled));
+    } catch (e) {
+      fail(e);
+    } finally {
+      setToggling(false);
+    }
+  };
   const has = st.installed;
   const newer = has && st.latest && st.version && st.latest !== st.version ? st.latest : "";
   const imGateways = st.imGateways ?? [];
@@ -217,9 +229,10 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
               className="tg"
               type="button"
               role="switch"
+              disabled={installing || toggling}
               aria-checked={st.enabled}
               aria-label={t("lark.switch")}
-              onClick={() => void API.setLark(!st.enabled).then(setSt, fail)}
+              onClick={() => void toggle()}
             />
           </Row>
         )}

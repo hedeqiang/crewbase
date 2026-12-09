@@ -138,6 +138,7 @@ function Routines({ focus }: { focus?: string }) {
   const [secret, setSecret] = useState<{ name: string; secret: string } | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
   const load = () => API.routines().then((r) => setList(r.routines ?? []), (e) => setErr(errMsg(e)));
   useEffect(() => {
     void load();
@@ -147,14 +148,20 @@ function Routines({ focus }: { focus?: string }) {
   }, [focus, list]);
 
   const toggle = async (r: Routine) => {
+    if (busy[r.id]) return;
+    setBusy((b) => ({ ...b, [r.id]: true }));
     try {
       await API.patchRoutine(r.id, { enabled: !r.enabled });
-      void load();
+      await load();
     } catch (e) {
       toast(errMsg(e));
+    } finally {
+      setBusy((b) => ({ ...b, [r.id]: false }));
     }
   };
   const runNow = async (r: Routine) => {
+    if (busy[r.id]) return;
+    setBusy((b) => ({ ...b, [r.id]: true }));
     try {
       await API.runRoutine(r.id);
       toast(t("auto.started", { name: r.name }));
@@ -162,15 +169,21 @@ function Routines({ focus }: { focus?: string }) {
       window.setTimeout(load, 800);
     } catch (e) {
       toast(errMsg(e));
+    } finally {
+      setBusy((b) => ({ ...b, [r.id]: false }));
     }
   };
   const del = async (r: Routine) => {
+    if (busy[r.id]) return;
     if (!(await confirmDialog(t("auto.deleteConfirm", { name: r.name })))) return;
+    setBusy((b) => ({ ...b, [r.id]: true }));
     try {
       await API.deleteRoutine(r.id);
-      void load();
+      await load();
     } catch (e) {
       toast(errMsg(e));
+    } finally {
+      setBusy((b) => ({ ...b, [r.id]: false }));
     }
   };
   const saved = (r: Routine, created: boolean) => {
@@ -213,6 +226,7 @@ function Routines({ focus }: { focus?: string }) {
       <div className="cards">
         {list?.map((r) => {
           const a = agents[r.agent];
+          const isBusy = !!busy[r.id];
           return (
             <div className={"rcard" + (r.enabled ? "" : " off") + (focus === r.id ? " focus" : "")} key={r.id} data-routine={r.id}>
               <div className="rch">
@@ -223,7 +237,7 @@ function Routines({ focus }: { focus?: string }) {
                     {a?.name ?? r.agent} · {scheduleLabel(r.schedule)} · {modeLabel(r.mode)}
                   </span>
                 </div>
-                <button className="tg" type="button" role="switch" aria-checked={r.enabled} aria-label={t("auto.enabled")} onClick={() => toggle(r)} />
+                <button className="tg" type="button" role="switch" aria-checked={r.enabled} aria-label={t("auto.enabled")} disabled={isBusy} onClick={() => void toggle(r)} />
               </div>
               <p className="rprompt">{r.prompt}</p>
               <div className="rmeta small">
@@ -231,7 +245,7 @@ function Routines({ focus }: { focus?: string }) {
                 {r.lastRun && <span>{t("auto.lastRun", { time: ago(r.lastRun) })}</span>}
               </div>
               <div className="acts sm">
-                <button className="btn" type="button" onClick={() => runNow(r)}>
+                <button className="btn" type="button" disabled={isBusy} onClick={() => void runNow(r)}>
                   <Play size={12} />
                   {t("auto.runNow")}
                 </button>
@@ -240,10 +254,10 @@ function Routines({ focus }: { focus?: string }) {
                   {t("auto.runs")}
                 </button>
                 <span className="sp" />
-                <button className="ix" type="button" aria-label={t("auto.edit")} title={t("auto.edit")} onClick={() => setEdit(r)}>
+                <button className="ix" type="button" aria-label={t("auto.edit")} title={t("auto.edit")} disabled={isBusy} onClick={() => setEdit(r)}>
                   <Pencil size={13} />
                 </button>
-                <button className="ix" type="button" aria-label={t("common.delete")} title={t("common.delete")} onClick={() => del(r)}>
+                <button className="ix" type="button" aria-label={t("common.delete")} title={t("common.delete")} disabled={isBusy} onClick={() => void del(r)}>
                   <Trash size={13} />
                 </button>
               </div>
@@ -263,6 +277,7 @@ export function RoutineForm({ init, onCancel, onSaved }: { init: Partial<Routine
   const set = (p: Partial<Routine>) => setF((x) => ({ ...x, ...p }));
   const isNew = !init.id;
   const save = async () => {
+    if (busy) return;
     if (!f.name?.trim() || !f.agent || !f.prompt?.trim() || !f.schedule?.trim()) {
       setErr(t("auto.required"));
       return;

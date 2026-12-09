@@ -167,7 +167,7 @@ export function UpdatesSection({ u, onChanged, onApprove }: { u: ReturnType<type
                     </div>
                   )}
                   {notes && (
-                    <div className="updnotes fxmd">
+                    <div className="updnotes fxmd mt">
                       <Markdown text={notes.length > 3000 ? notes.slice(0, 3000) + "\n\n…" : notes} />
                     </div>
                   )}

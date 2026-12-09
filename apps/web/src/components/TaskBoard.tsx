@@ -118,6 +118,9 @@ export function TaskBoard({ session }: { session: string }) {
       {adding && (
         <form
           className="badd"
+          onKeyDown={(e) => {
+            if (isComposing(e) && e.key === "Enter") e.preventDefault();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             void add();
@@ -131,7 +134,11 @@ export function TaskBoard({ session }: { session: string }) {
             placeholder={t("board.addPh")}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => {
-              if (!isComposing(e) && e.key === "Escape") {
+              if (isComposing(e)) {
+                if (e.key === "Enter") e.preventDefault();
+                return;
+              }
+              if (e.key === "Escape") {
                 e.preventDefault();
                 e.stopPropagation();
                 setTitle("");

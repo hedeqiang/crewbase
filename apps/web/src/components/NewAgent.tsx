@@ -429,6 +429,9 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
         <hr />
         <form
           className="dirtype"
+          onKeyDown={(e) => {
+            if (isComposing(e) && e.key === "Enter") e.preventDefault();
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             const v = newFolder.trim();

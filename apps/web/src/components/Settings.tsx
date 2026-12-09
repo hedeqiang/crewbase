@@ -94,7 +94,7 @@ export function Settings() {
             </div>
           );
         })}
-        {ql && !NAV.some((g) => g.items.some((i) => (manage || MOBILE_SECTIONS.has(i.id)) && matchesSection(i.id, ql))) && (
+        {ql && !NAV.some((g) => g.items.some((i) => shown(i.id) && (manage || MOBILE_SECTIONS.has(i.id)) && matchesSection(i.id, ql))) && (
           <p className="small muted snomatch">{t("set.searchNone")}</p>
         )}
       </nav>

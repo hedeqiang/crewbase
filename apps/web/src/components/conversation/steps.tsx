@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, CircleX, CircleMinus, Hand, ShieldCheck, ShieldX, ChevronUp } from "lucide-react";
 import { useRawURL } from "../../api";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
 import { argsFull, argsPreview, type Decision, type Step, type TurnPart } from "../../projection";
 import { openSubRun } from "../../store";
 
@@ -167,6 +168,7 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
               openSubRun(s.sub!);
             }}
             onKeyDown={(e) => {
+              if (isComposing(e)) return;
               if (e.key === "Enter") {
                 e.stopPropagation();
                 openSubRun(s.sub!);
