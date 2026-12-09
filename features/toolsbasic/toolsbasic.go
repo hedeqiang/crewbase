@@ -585,7 +585,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		b.jobs = &jobs{b: b, c: c, all: map[string]*job{}}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
-		for _, t := range []*tools.Tool{b.bashTool(), b.readTool(), b.writeTool(), b.editTool(), b.listTool(), b.deleteTool(), b.requestSecretTool()} {
+		for _, t := range []*tools.Tool{b.bashTool(), b.readTool(), b.writeTool(), b.editTool(), b.listTool(), b.deleteTool(), b.requestSecretTool(), b.askUserTool()} {
 			reg.Register(c, t)
 		}
 		for _, t := range b.jobs.tools() {

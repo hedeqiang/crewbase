@@ -1189,7 +1189,7 @@ export async function refreshTier() {
 
 /** Whether this person may approve an action of category. */
 export function canApprove(me: Me | null, category: string): boolean {
-  return !me || me.role === "owner" || me.approve.includes(category);
+  return category === "question" || !me || me.role === "owner" || me.approve.includes(category);
 }
 
 /** Phones (and other mobile-tier devices) may not manage things. */

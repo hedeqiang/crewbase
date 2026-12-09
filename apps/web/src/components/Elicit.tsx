@@ -10,9 +10,9 @@ import "../styles/19-elicit.css";
 //          browser only on 在浏览器中打开 (never fetched before)
 // 拒绝 says no; 不回答 dismisses it. Neither shows what was entered.
 
-import { useMemo, useState } from "react";
-import { AlertTriangle, ExternalLink, Eye, EyeOff, KeyRound, Lock, Server, ShieldCheck } from "lucide-react";
-import { API, openExternal, type ApprovalRequest, type ElicitField, type ElicitSchema } from "../api";
+import { useMemo, useRef, useState } from "react";
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, ExternalLink, Eye, EyeOff, KeyRound, ListChecks, Lock, PencilLine, Server, ShieldCheck } from "lucide-react";
+import { API, openExternal, type ApprovalRequest, type ElicitField, type ElicitQuestion, type ElicitSchema } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
 import { normalizeSecretName } from "../secretDetect";
@@ -262,10 +262,246 @@ function SecretAnswer({ req }: { req: ApprovalRequest }) {
   );
 }
 
-/** The answer to a server's question: its form, link, or secret vault input, and 拒绝 / 不回答. */
+type QuestionDraft = {
+  active: number;
+  picked: Record<string, string[]>;
+  custom: Record<string, string>;
+  customOpen: Record<string, boolean>;
+};
+const questionDrafts = new Map<string, QuestionDraft>();
+
+/** Interactive Claude Code-style multiple-choice + custom supplement card (mode="question"). */
+function QuestionAnswer({ req }: { req: ApprovalRequest }) {
+  const el = req.elicit!;
+  const qs: ElicitQuestion[] = el.questions ?? [];
+  const agents = useStore((s) => s.agents);
+  const tier = useStore((s) => s.tier);
+  const agentName = agents[req.agent]?.name ?? req.agent;
+  const saved = questionDrafts.get(req.callId);
+  const [active, setActive0] = useState(saved?.active ?? 0);
+  const [picked, setPicked0] = useState<Record<string, string[]>>(saved?.picked ?? {});
+  const [custom, setCustom0] = useState<Record<string, string>>(saved?.custom ?? {});
+  const [customOpen, setCustomOpen0] = useState<Record<string, boolean>>(saved?.customOpen ?? {});
+  const [busy, setBusy] = useState(false);
+  const customInputRef = useRef<HTMLInputElement | null>(null);
+
+  const saveDraft = (next: Partial<QuestionDraft>) => {
+    const cur = questionDrafts.get(req.callId) ?? { active, picked, custom, customOpen };
+    questionDrafts.set(req.callId, { ...cur, ...next });
+  };
+  const setActive = (n: number) => {
+    setActive0(n);
+    saveDraft({ active: n });
+  };
+  const setPicked = (fn: (prev: Record<string, string[]>) => Record<string, string[]>) => {
+    setPicked0((prev) => {
+      const next = fn(prev);
+      saveDraft({ picked: next });
+      return next;
+    });
+  };
+  const setCustom = (fn: (prev: Record<string, string>) => Record<string, string>) => {
+    setCustom0((prev) => {
+      const next = fn(prev);
+      saveDraft({ custom: next });
+      return next;
+    });
+  };
+  const setCustomOpen = (fn: (prev: Record<string, boolean>) => Record<string, boolean>) => {
+    setCustomOpen0((prev) => {
+      const next = fn(prev);
+      saveDraft({ customOpen: next });
+      return next;
+    });
+  };
+
+  if (tier === "viewer") return <p className="small apprro">{t("team.viewerApproval")}</p>;
+  if (qs.length === 0) return null;
+
+  const idx = Math.min(active, qs.length - 1);
+  const q = qs[idx];
+  const curPicked = picked[q.id] ?? [];
+  const curCustom = custom[q.id] ?? "";
+  const isOtherOpen = !!customOpen[q.id] || curCustom.length > 0;
+
+  const isAnswered = (item: ElicitQuestion) => (picked[item.id]?.length ?? 0) > 0 || !!(custom[item.id] ?? "").trim();
+  const doneCount = qs.filter(isAnswered).length;
+
+  const toggleOption = (label: string) => {
+    if (busy) return;
+    setPicked((prev) => {
+      const cur = prev[q.id] ?? [];
+      if (q.multiSelect) {
+        const next = cur.includes(label) ? cur.filter((x) => x !== label) : [...cur, label];
+        return { ...prev, [q.id]: next };
+      }
+      return { ...prev, [q.id]: cur.length === 1 && cur[0] === label ? [] : [label] };
+    });
+  };
+
+  const openCustom = () => {
+    setCustomOpen((prev) => ({ ...prev, [q.id]: true }));
+    setTimeout(() => customInputRef.current?.focus(), 0);
+  };
+
+  const submit = async () => {
+    if (busy || doneCount === 0) return;
+    setBusy(true);
+    try {
+      const answers: Record<string, { selected: string[]; custom?: string }> = {};
+      for (const item of qs) {
+        const sel = picked[item.id] ?? [];
+        const note = (custom[item.id] ?? "").trim();
+        if (sel.length > 0 || note) {
+          answers[item.id] = note ? { selected: sel, custom: note } : { selected: sel };
+        }
+      }
+      await API.decide(req.callId, { outcome: "allowed-once", values: { answers } });
+      questionDrafts.delete(req.callId);
+      toast(t("el.qToastSent", { agent: agentName }));
+    } catch (e: any) {
+      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+    } finally {
+      setBusy(false);
+      void refreshApprovals();
+    }
+  };
+
+  const skip = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await API.decide(req.callId, { outcome: "cancelled" });
+      questionDrafts.delete(req.callId);
+      toast(t("el.qToastSkipped"));
+    } catch (e: any) {
+      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+    } finally {
+      setBusy(false);
+      void refreshApprovals();
+    }
+  };
+
+  return (
+    <div className="elq">
+      {qs.length > 1 && (
+        <div className="elq-tabs" role="tablist">
+          {qs.map((item, i) => {
+            const done = isAnswered(item);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={i === idx}
+                className={"elq-tab" + (i === idx ? " on" : "") + (done ? " done" : "")}
+                onClick={() => setActive(i)}
+              >
+                <span className="elq-tab-lbl">
+                  {i + 1}. {item.header || item.question}
+                </span>
+                {done && <Check size={12} className="elq-tab-ok" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="elq-q">
+        <span>{q.question}</span>
+        {q.multiSelect && !/多选|multi[- ]?select/i.test(q.question) && <span className="pill sm">{t("el.qMulti")}</span>}
+      </div>
+
+      <div className="elq-opts" role={q.multiSelect ? "group" : "radiogroup"} aria-label={q.question}>
+        {q.options.map((opt) => {
+          const on = curPicked.includes(opt.label);
+          return (
+            <button
+              key={opt.label}
+              type="button"
+              role={q.multiSelect ? "checkbox" : "radio"}
+              aria-checked={on}
+              disabled={busy}
+              className={"elq-opt" + (on ? " on" : "")}
+              onClick={() => toggleOption(opt.label)}
+            >
+              <span className={"elq-mark" + (q.multiSelect ? " multi" : "")}>{on && <Check size={11} strokeWidth={2.75} />}</span>
+              <span className="elq-optb">
+                <span className="elq-opth">
+                  <b>{opt.label}</b>
+                  {opt.recommended && <span className="pill sm blue">{t("el.qRec")}</span>}
+                </span>
+                {opt.description && <span className="elq-optd">{opt.description}</span>}
+              </span>
+            </button>
+          );
+        })}
+
+        {!isOtherOpen ? (
+          <button type="button" className="elq-other-btn" disabled={busy} onClick={openCustom}>
+            <PencilLine size={14} />
+            <span>{t("el.qOther")}</span>
+          </button>
+        ) : (
+          <div className={"elq-other" + (curCustom.trim() ? " on" : "")}>
+            <div className="elq-other-hd">
+              <PencilLine size={13} />
+              <span>{t("el.qOther")}</span>
+            </div>
+            <input
+              ref={customInputRef}
+              className="fi sm"
+              type="text"
+              value={curCustom}
+              disabled={busy}
+              placeholder={t("el.qOtherPh")}
+              onChange={(e) => setCustom((prev) => ({ ...prev, [q.id]: e.target.value }))}
+              onKeyDown={(e) => {
+                if (isComposing(e)) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (idx < qs.length - 1) setActive(idx + 1);
+                  else void submit();
+                }
+              }}
+            />
+            <span className="small muted">{curPicked.length > 0 ? t("el.qOtherWithPick") : t("el.qOtherSolo")}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="elq-foot">
+        {qs.length > 1 && (
+          <>
+            <button className="btn sm" type="button" disabled={busy || idx === 0} onClick={() => setActive(idx - 1)}>
+              <ChevronLeft size={13} />
+              {t("el.qPrev")}
+            </button>
+            {idx < qs.length - 1 && (
+              <button className="btn sm" type="button" disabled={busy} onClick={() => setActive(idx + 1)}>
+                {t("el.qNext")}
+                <ChevronRight size={13} />
+              </button>
+            )}
+          </>
+        )}
+        <span className="sp" />
+        <button className="btn ghost sm" type="button" disabled={busy} onClick={() => void skip()}>
+          {t("el.qSkip")}
+        </button>
+        <button className="btn pri sm" type="button" disabled={busy || doneCount === 0} onClick={() => void submit()}>
+          {qs.length > 1 && doneCount < qs.length ? t("el.qSubmitCount", { done: String(doneCount), total: String(qs.length) }) : t("el.qSubmit")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The answer to a server's question: its form, link, secret vault input, or agent option card. */
 export function ElicitAnswer({ req }: { req: ApprovalRequest }) {
   const el = req.elicit!;
   if (el.mode === "secret") return <SecretAnswer req={req} />;
+  if (el.mode === "question") return <QuestionAnswer req={req} />;
   const me = useStore((s) => s.me);
   const tier = useStore((s) => s.tier);
   const may = canApprove(me, req.category);
@@ -468,9 +704,20 @@ export function ElicitAnswer({ req }: { req: ApprovalRequest }) {
   );
 }
 
-/** Header for an elicitation card (MCP form/link or vault secret request). */
+/** Header for an elicitation card (MCP form/link, vault secret, or agent question). */
 export function ElicitHead({ req, agentName }: { req: ApprovalRequest; agentName: string }) {
   const el = req.elicit!;
+  if (el.mode === "question") {
+    return (
+      <>
+        <h4 className="elh">
+          <ListChecks size={15} />
+          {t("el.qTitle", { agent: agentName })}
+        </h4>
+        <div className="qs">{t("el.qSub")}</div>
+      </>
+    );
+  }
   if (el.mode === "secret") {
     return (
       <>

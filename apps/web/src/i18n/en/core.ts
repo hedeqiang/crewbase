@@ -159,6 +159,7 @@ export const enCore: Partial<Record<Key, string>> = {
   "app.name": "Crewbase",
   "cat.delete": "Delete files",
   "cat.exec": "Run commands",
+  "cat.question": "Question",
   "cat.handover": "Task handover",
   "cat.install": "Install dependencies",
   "cat.none": "Internal",

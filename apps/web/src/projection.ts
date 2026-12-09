@@ -59,6 +59,7 @@ export interface Decision {
   message?: string;
   remember?: boolean;
   by?: string;
+  values?: Record<string, unknown>;
 }
 
 /** Token counts of one model call, as recorded (core/llm Usage). */
@@ -999,7 +1000,7 @@ function advanceState(
       }
       case "approval/decided": {
         const oldIt = st.approvals.get(d.callId);
-        const dec: Decision = { outcome: d.outcome, message: d.message, remember: d.remember, by: d.by };
+        const dec: Decision = { outcome: d.outcome, message: d.message, remember: d.remember, by: d.by, values: d.values };
         // a question stays in the feed, saying how it was answered; the
         // call it belongs to carries on (no decision of its own)
         if (oldIt?.req.elicit) {

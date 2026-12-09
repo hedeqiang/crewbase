@@ -61,14 +61,31 @@ type Request struct {
 	Parent string       `json:"parent,omitempty"`
 }
 
+// QuestionOption is one selectable choice in an agent's ask_user question.
+type QuestionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	Recommended bool   `json:"recommended,omitempty"`
+}
+
+// Question is one structured question presented by the agent via ask_user.
+type Question struct {
+	ID          string           `json:"id"`
+	Header      string           `json:"header,omitempty"`
+	Question    string           `json:"question"`
+	MultiSelect bool             `json:"multiSelect,omitempty"`
+	Options     []QuestionOption `json:"options"`
+}
+
 // Elicitation is what an MCP server or built-in tool asks the person:
 // a form (Schema: a flat JSON Schema of strings, numbers, booleans and
-// enums), a link to open (URL), or a secret to store in the vault (mode
+// enums), a link to open (URL), a secret to store in the vault (mode
 // "secret", whose submitted value is returned in-memory to the caller and
-// never written to session logs or emitted events).
+// never written to session logs or emitted events), or structured
+// multiple-choice questions from the agent (mode "question").
 type Elicitation struct {
-	Server     string          `json:"server"` // the MCP server, or "vault" for secret requests
-	Mode       string          `json:"mode"`   // form | url | secret
+	Server     string          `json:"server"` // the MCP server, "vault", or "agent"
+	Mode       string          `json:"mode"`   // form | url | secret | question
 	Message    string          `json:"message"`
 	Schema     json.RawMessage `json:"schema,omitempty"`
 	URL        string          `json:"url,omitempty"`
@@ -76,6 +93,7 @@ type Elicitation struct {
 	EnvHint    string          `json:"envHint,omitempty"`    // optional env var hint (mode "secret")
 	Exists     bool            `json:"exists,omitempty"`     // true if vault already has this secret
 	Masked     string          `json:"masked,omitempty"`     // masked preview if Exists
+	Questions  []Question      `json:"questions,omitempty"`  // structured questions (mode "question")
 }
 
 // Decision is a responder's answer.

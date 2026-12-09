@@ -964,6 +964,9 @@ var Plugin = kernel.Register(kernel.Spec{
 						return nil, gateway.NotFound()
 					}
 					name, allowed := who.CanApprove(r.DeviceID, cat)
+					if cat == "question" {
+						allowed = true
+					}
 					if !allowed && b.Outcome != approval.OutcomeRejected {
 						return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: fmt.Sprintf("your role cannot approve %s actions; you can reject it or ask the owner", cat)}
 					}

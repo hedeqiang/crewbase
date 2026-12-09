@@ -391,6 +391,9 @@ const TOOL_LABELS: Record<string, Key> = {
   delegate: "tool.delegate",
   bash: "tool.bash",
   request_secret: "tool.requestSecret",
+  ask_user: "tool.askUser",
+  preview_open: "tool.previewOpen",
+  delete_file: "tool.delete",
   show_page: "tool.page",
   library_save: "tool.libSave",
   library_search: "tool.libSearch",
@@ -404,6 +407,10 @@ const TOOL_LABELS: Record<string, Key> = {
   web_fetch: "tool.fetch",
   web_search: "tool.search",
   browser_open: "tool.browse",
+  browser_click: "tool.brClick",
+  browser_type: "tool.brType",
+  browser_navigate: "tool.brNav",
+  browser_read: "tool.brRead",
   browser_screenshot: "tool.brShot",
   browser_scroll: "tool.brScroll",
   browser_hover: "tool.brHover",
@@ -429,10 +436,12 @@ const TOOL_LABELS: Record<string, Key> = {
   computer_script: "tool.cuScript",
   computer_shortcut: "tool.cuShortcut",
   computer_shortcuts: "tool.cuShortcuts",
+  lark_cli: "tool.larkCli",
+  lark_skill: "tool.larkSkill",
 };
 export const toolLabel = (name: string) => (TOOL_LABELS[name] ? t(TOOL_LABELS[name]) : "");
 /** tools whose main argument is prose (a task, a prompt), not code */
-const PROSE_ARGS = new Set(["delegate", "image_generate", "video_generate", "memory_add", "followup_set", "web_search"]);
+const PROSE_ARGS = new Set(["delegate", "ask_user", "image_generate", "video_generate", "memory_add", "followup_set", "web_search"]);
 
 /** Start of tools.ParkedResult: the call stopped waiting for its approval. */
 const PARKED = "Waiting for the user's approval";

@@ -250,6 +250,7 @@ export const zhCore = {
   "list.newChannelDesc": "几个 Agent 一起做，一个负责人",
   "cat.read": "读取",
   "cat.exec": "执行命令",
+  "cat.question": "交互确认",
   "cat.install": "安装依赖",
   "cat.write": "写文件",
   "cat.push": "推送代码",

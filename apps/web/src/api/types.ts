@@ -192,10 +192,24 @@ export interface ApprovalRequest {
   parent?: string;
 }
 
-/** What an MCP server or built-in tool asks for (features/mcp/elicit.go, features/toolsbasic/secrets.go). */
+export interface ElicitQuestionOption {
+  label: string;
+  description?: string;
+  recommended?: boolean;
+}
+
+export interface ElicitQuestion {
+  id: string;
+  header?: string;
+  question: string;
+  multiSelect?: boolean;
+  options: ElicitQuestionOption[];
+}
+
+/** What an MCP server or built-in tool asks for (features/mcp/elicit.go, features/toolsbasic/secrets.go, features/toolsbasic/ask_user.go). */
 export interface Elicitation {
   server: string;
-  mode: "form" | "url" | "secret";
+  mode: "form" | "url" | "secret" | "question";
   message: string;
   /** form: a flat JSON Schema (strings, numbers, booleans, enums) */
   schema?: ElicitSchema;
@@ -205,6 +219,8 @@ export interface Elicitation {
   envHint?: string;
   exists?: boolean;
   masked?: string;
+  /** question: structured multiple-choice questions from the agent (mode "question") */
+  questions?: ElicitQuestion[];
 }
 export interface ElicitSchema {
   type?: "object";

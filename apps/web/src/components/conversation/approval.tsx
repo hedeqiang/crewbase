@@ -1,3 +1,4 @@
+import "../../styles/19-elicit.css";
 import { lazy, Suspense } from "react";
 import { catLabel } from "../settings/labels";
 import { Check, CircleX, AlarmClock } from "lucide-react";
@@ -124,6 +125,57 @@ function ElicitCard({ it, pending, req, name }: { it: Extract<FeedItem, { k: "ap
   if (it.decided) {
     const d = it.decided;
     const by = d.by && d.by !== "desktop" ? d.by + " " : t("common.you");
+    if (el.mode === "question") {
+      if (d.outcome === "allowed-once") {
+        const answers = (d.values?.answers ?? {}) as Record<string, { selected?: string[]; custom?: string }>;
+        const qs = el.questions ?? [];
+        const rows = qs
+          .map((q) => {
+            const a = answers[q.id];
+            const sel = Array.isArray(a?.selected) ? a.selected.filter(Boolean) : [];
+            const custom = typeof a?.custom === "string" ? a.custom.trim() : "";
+            if (!sel.length && !custom) return null;
+            return { id: q.id, label: q.header || q.question, sel, custom };
+          })
+          .filter((x): x is { id: string; label: string; sel: string[]; custom: string } => x !== null);
+        if (rows.length > 0) {
+          return (
+            <div className="elq-done">
+              <div className="elq-done-hd">
+                <Check size={13} />
+                <span>{t("el.qDoneAnswered", { by })}</span>
+              </div>
+              <div className="elq-done-rows">
+                {rows.map((r) => (
+                  <div className="elq-done-row" key={r.id}>
+                    <span className="elq-done-k">{r.label}:</span>
+                    {r.sel.length > 0 && <span className="elq-done-v">{r.sel.join("、")}</span>}
+                    {r.custom && (
+                      <span className="elq-done-c">
+                        {r.sel.length > 0 ? `（${t("el.qCustomTag")}：${r.custom}）` : r.custom}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div className="sys">
+            <Check size={14} />
+            <span>{t("el.qDoneAnswered", { by })}</span>
+          </div>
+        );
+      }
+      const key: Key = d.outcome === "unavailable" ? "el.qDoneExpired" : "el.qDoneSkipped";
+      return (
+        <div className="sys muted">
+          <CircleX size={14} />
+          <span>{t(key)}</span>
+        </div>
+      );
+    }
     if (el.mode === "secret") {
       const secName = el.secretName || "secret";
       const ref = `vault:crewbase/${secName}`;
