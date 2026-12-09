@@ -59,7 +59,7 @@ const WORK_KINDS: { key: Key; tools: string[] }[] = [
   { key: "work.wrote", tools: ["write_file", "edit_file", "library_save", "memory_add"] },
   { key: "work.ran", tools: ["bash", "computer_script", "computer_shortcut"] },
   { key: "work.read", tools: ["read_file", "list_dir", "library_read", "note_read"] },
-  { key: "work.searched", tools: ["web_search", "library_search", "search_tools"] },
+  { key: "work.searched", tools: ["web_search", "library_search", "search_tools", "grep_search", "glob_files"] },
   { key: "work.opened", tools: ["web_fetch", "browser_open", "browser_navigate"] },
   { key: "work.made", tools: ["show_page", "image_generate", "video_generate", "preview_open"] },
   { key: "work.handed", tools: ["delegate"] },
@@ -185,6 +185,18 @@ function taskPlanPreview(s: Step): string {
   return done > 0 ? `${done}/${rows.length}` : t("todo.total", { n: rows.length });
 }
 
+/** One-line preview for grep_search / glob_files in the timeline. */
+function codeSearchPreview(s: Step): string {
+  const a = parsedArgs(s.call.args);
+  const pat = typeof a.pattern === "string" ? a.pattern.trim() : "";
+  const glob = typeof a.glob === "string" ? a.glob.trim() : "";
+  const dir = typeof a.path === "string" ? a.path.trim() : "";
+  const parts = [pat];
+  if (glob) parts.push(glob);
+  if (dir && dir !== ".") parts.push(dir);
+  return parts.filter(Boolean).join(" · ");
+}
+
 /** One tool call as one line: how it went, what it is, its main argument,
  *  how long it took (a clock while it runs). Its arguments and result open
  *  in place below it. live: the turn is still going (a step with no result
@@ -196,8 +208,9 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
   const cu = computerLabel(s);
   const isAsk = s.call.name === "ask_user";
   const isPlan = s.call.name === "task_plan";
+  const isSearch = s.call.name === "grep_search" || s.call.name === "glob_files";
   // a command that starts by going to the agent's own folder: that part says nothing
-  const pv = cu ? "" : isAsk ? askUserPreview(s) : isPlan ? taskPlanPreview(s) : argsPreview(s.call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, "");
+  const pv = cu ? "" : isAsk ? askUserPreview(s) : isPlan ? taskPlanPreview(s) : isSearch ? codeSearchPreview(s) : argsPreview(s.call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, "");
   const shots = (s.computer ?? []).filter((c) => c.screenshot).map((c) => c.screenshot!);
   const oc = s.result ? outcome(s) : null;
   const exit = oc === "exit" ? /^Exit code: (\d+)/.exec(s.result!.content)?.[1] : undefined;
@@ -512,6 +525,8 @@ const TOOL_LABELS: Record<string, Key> = {
   write_file: "tool.write",
   edit_file: "tool.edit",
   list_dir: "tool.list",
+  grep_search: "tool.grepSearch",
+  glob_files: "tool.globFiles",
   web_fetch: "tool.fetch",
   web_search: "tool.search",
   browser_open: "tool.browse",

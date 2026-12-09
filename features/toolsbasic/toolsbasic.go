@@ -551,7 +551,7 @@ func (b *basic) deleteTool() *tools.Tool {
 // Plugin registers the basic tools on the `tools` registry.
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/tools-basic",
-	Description: "bash, read_file, write_file, edit_file, list_dir, delete_file, request_secret (consumers of shell + fs).",
+	Description: "bash, read_file, write_file, edit_file, list_dir, delete_file, glob_files, grep_search, request_secret, ask_user (consumers of shell + fs).",
 	Inject:      []string{tools.ServiceKey, shell.ServiceKey, fs.ServiceKey},
 	Optional:    []string{credentials.ServiceKey, approval.ServiceKey},
 	Apply: func(c *kernel.Context) error {
@@ -585,7 +585,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		b.jobs = &jobs{b: b, c: c, all: map[string]*job{}}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
-		for _, t := range []*tools.Tool{b.bashTool(), b.readTool(), b.writeTool(), b.editTool(), b.listTool(), b.deleteTool(), b.requestSecretTool(), b.askUserTool()} {
+		for _, t := range []*tools.Tool{b.bashTool(), b.readTool(), b.writeTool(), b.editTool(), b.listTool(), b.deleteTool(), b.globTool(), b.grepTool(), b.requestSecretTool(), b.askUserTool()} {
 			reg.Register(c, t)
 		}
 		for _, t := range b.jobs.tools() {

@@ -1023,6 +1023,8 @@ export const enConversation: Partial<Record<Key, string>> = {
   "tool.taskAdd": "Add task",
   "tool.taskUpdate": "Update task",
   "tool.taskList": "View task board",
+  "tool.grepSearch": "Search code",
+  "tool.globFiles": "Find files",
   "todo.title": "Tasks",
   "todo.allDone": "All tasks completed",
   "todo.openBoard": "Open in task board",
