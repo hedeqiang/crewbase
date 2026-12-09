@@ -14,6 +14,7 @@ import "../styles/16-webhooks.css";
 import "../styles/18-proxy.css";
 import "../styles/23-quota-accounts.css";
 import "../styles/24-add-provider-page.css";
+import "../styles/26-hooks.css";
 import { useState } from "react";
 import { ChevronLeft, Search } from "lucide-react";
 import { NAV, SECTION_ICONS } from "./settings/nav";
@@ -45,6 +46,7 @@ import { Keys } from "./settings/KeysPage";
 import { General } from "./settings/GeneralPage";
 import { Models } from "./settings/ModelsPage";
 import { Approvals } from "./settings/ApprovalsPage";
+import { HooksPage } from "./settings/Hooks";
 
 
 
@@ -108,6 +110,7 @@ export function Settings() {
         {(sec === "general" || (!manage && !MOBILE_SECTIONS.has(sec))) && <General />}
         {manage && sec === "models" && <Models />}
         {sec === "approvals" && <Approvals />}
+        {manage && sec === "hooks" && <HooksPage />}
         {manage && sec === "webhooks" && <Webhooks />}
         {manage && sec === "proxy" && <ProxyPage />}
         {manage && sec === "git" && <GitPage />}
@@ -125,7 +128,7 @@ export function Settings() {
         {manage && sec === "im" && <Im />}
         {manage && sec === "computer" && <Computer />}
         {manage && sec === "browser" && <BrowserSettingsPage />}
-        {manage && !["general", "models", "approvals", "webhooks", "proxy", "git", "market", "docs", "artifacts", "artideck", "profile", "vault", "keys", "notify", "hosts", "team", "teams", "im", "computer", "browser"].includes(sec) && <Soon sec={sec} />}
+        {manage && !["general", "models", "approvals", "hooks", "webhooks", "proxy", "git", "market", "docs", "artifacts", "artideck", "profile", "vault", "keys", "notify", "hosts", "team", "teams", "im", "computer", "browser"].includes(sec) && <Soon sec={sec} />}
       </div>
     </div>
   );

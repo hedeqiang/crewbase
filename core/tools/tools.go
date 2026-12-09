@@ -531,7 +531,7 @@ func (r *Registry) safeClassify(tool *Tool, call Call) (cat, sum string) {
 }
 
 func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Execution, recordResult bool) Execution {
-	postCtx, postCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	postCtx, postCancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 	res, err := PostExecute.Run(d, postCtx, exe, func(_ context.Context, e Execution) (Result, error) { return e.Result, nil })
 	postCancel()
 	if err == nil {

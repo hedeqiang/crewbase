@@ -1443,3 +1443,52 @@ export interface HeartbeatPulseResult {
   outcome: string;
   signals: string[];
 }
+
+// ---- Declarative Lifecycle Hooks (features/hooks)
+
+export type HookEvent = "PreToolUse" | "PostToolUse" | "Stop";
+
+export interface HookRunInfo {
+  at: string;
+  exitCode: number;
+  blocked?: boolean;
+  durationMs: number;
+  output?: string;
+  tool?: string;
+  error?: string;
+}
+
+export interface LifecycleHook {
+  id: string;
+  name: string;
+  description?: string;
+  event: HookEvent;
+  matcher?: string;
+  agent?: string;
+  command: string;
+  timeoutSec: number;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastRun?: HookRunInfo;
+}
+
+export interface LifecycleHookInput {
+  name?: string;
+  description?: string;
+  event?: HookEvent;
+  matcher?: string;
+  agent?: string;
+  command?: string;
+  timeoutSec?: number;
+  enabled?: boolean;
+}
+
+export interface HookRunResult {
+  exitCode: number;
+  blocked?: boolean;
+  durationMs: number;
+  stdout: string;
+  stderr: string;
+  error?: string;
+}

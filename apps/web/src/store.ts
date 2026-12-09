@@ -60,6 +60,7 @@ export type SettingsSection =
   | "proxy"
   | "git"
   | "approvals"
+  | "hooks"
   | "hosts"
   | "teams"
   | "im"
@@ -82,6 +83,7 @@ const SETTINGS_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
   "proxy",
   "git",
   "approvals",
+  "hooks",
   "hosts",
   "teams",
   "im",

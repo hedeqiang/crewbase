@@ -41,6 +41,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/git"
 	_ "github.com/hedeqiang/crewbase/features/goals"
 	_ "github.com/hedeqiang/crewbase/features/heartbeat"
+	_ "github.com/hedeqiang/crewbase/features/hooks"
 	_ "github.com/hedeqiang/crewbase/features/im"
 	_ "github.com/hedeqiang/crewbase/features/imconfig"
 	_ "github.com/hedeqiang/crewbase/features/lark"
@@ -134,6 +135,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "shell", Name: "@crewbase/shell-local"},
 	{ID: "fs", Name: "@crewbase/fs-local"},
 	{ID: "tools-basic", Name: "@crewbase/tools-basic"},
+	{ID: "hooks", Name: "@crewbase/hooks", Config: map[string]any{"dir": "${root}"}},
 	{ID: "runmode", Name: "@crewbase/runmode"},
 	{ID: "notify", Name: "@crewbase/notify"},
 	{ID: "ui", Name: "@crewbase/ui"},
@@ -255,6 +257,7 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "library-api", Name: "@crewbase/library-api"},
 	{ID: "git-api", Name: "@crewbase/git-api"},
 	{ID: "webhooks-api", Name: "@crewbase/webhooks-api"},
+	{ID: "hooks-api", Name: "@crewbase/hooks-api"},
 	{ID: "open-artifact-api", Name: "@crewbase/open-artifact-api"},
 	{ID: "artideck-api", Name: "@crewbase/artideck-api"},
 	{ID: "lark-api", Name: "@crewbase/lark-api"},
