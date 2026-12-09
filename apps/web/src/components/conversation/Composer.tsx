@@ -11,7 +11,7 @@ import { t, type Key } from "../../i18n";
 import { hasModels, setDraftState, setModelOverride, openConnect, setState, toast, useDraft, useStore, getState, setReply, newChat, openSettings } from "../../store";
 import { cloudVoice, dictate, dictationSupported, primeVoice } from "../../voice";
 import { addFiles, addLibraryFile, clearFiles, filesFrom, LIB_DRAG, libraryFrom, PendingChips } from "../Attachments";
-import { activeModel, modeLabel, shortModelEffort, isExhausted } from "../../format";
+import { activeModel, exhaustedHint, exhaustedLabel, modeLabel, shortModelEffort, isExhausted } from "../../format";
 import { Avatar, bubbleColor, bubbleVars } from "../Avatar";
 import { Popover, useMenu } from "../Popover";
 import { ProviderMark } from "../ProviderMark";
@@ -979,25 +979,33 @@ export function Composer({
             </button>
           ))}
           <span className="sp" />
-          <button
-            className={"cbtn cmodel" + (override && !channel ? " ov" : "")}
-            type="button"
-            ref={modelM.ref}
-            onClick={modelM.toggle}
-            title={channel ? t("ch.modelOf", { name: target.name }) : t("comp.modelTitle")}
-            aria-haspopup="menu"
-          >
-            {shown ? (
-              <>
-                <ProviderMark provider={shown.provider} model={shown.model} size={12} />
-                <span className="lbl">{shortModelEffort(models, shown).name}</span>
-                {shortModelEffort(models, shown).effort && <span className="eff">{shortModelEffort(models, shown).effort}</span>}
-              </>
-            ) : (
-              <span className="lbl">{t("na.modelNone")}</span>
-            )}
-            <ChevronDown size={14} />
-          </button>
+          {(() => {
+            const shownEx = shown ? isExhausted(models, shown) : null;
+            const baseTitle = channel ? t("ch.modelOf", { name: target.name }) : t("comp.modelTitle");
+            const warnTitle = shownEx ? `${exhaustedLabel(shownEx)}${shownEx.until ? " · " + exhaustedHint(shownEx) : ""}` : "";
+            return (
+              <button
+                className={"cbtn cmodel" + (override && !channel ? " ov" : "")}
+                type="button"
+                ref={modelM.ref}
+                onClick={modelM.toggle}
+                title={warnTitle ? `${baseTitle} — ${warnTitle}` : baseTitle}
+                aria-haspopup="menu"
+              >
+                {shown ? (
+                  <>
+                    <ProviderMark provider={shown.provider} model={shown.model} size={12} />
+                    <span className="lbl">{shortModelEffort(models, shown).name}</span>
+                    {shortModelEffort(models, shown).effort && <span className="eff">{shortModelEffort(models, shown).effort}</span>}
+                    {shownEx && <span className="cmodel-warn" aria-label={warnTitle} />}
+                  </>
+                ) : (
+                  <span className="lbl">{t("na.modelNone")}</span>
+                )}
+                <ChevronDown size={14} />
+              </button>
+            );
+          })()}
           {/* how full the context is: a ring; the number shows once it is getting full */}
           <button
             className={"cbtn round ctxbtn" + (pct !== null && pct >= 80 ? " hi" : "")}

@@ -211,6 +211,7 @@ export const zhAgents = {
   "na.mode": "运行权限",
   "na.modeNote": "完全访问不能在创建时开启，需要时在对话中单独确认。",
   "na.folder": "放在",
+  "na.workspace": "工作文件夹",
   "na.folderPh": "项目文件夹（可新建）",
   "na.create": "创建 Agent",
   "na.creating": "创建中…",

@@ -13,6 +13,7 @@ export const enConversation: Partial<Record<Key, string>> = {
   "dir.default": "Default workspace",
   "dir.title": "Where {name} works",
   "dir.pick": "Choose folder…",
+  "dir.pathPh": "Type or paste a path, e.g. ~/code or /tmp/demo",
   "dir.up": "Up one level",
   "dir.useShort": "Use",
   "dir.useHere": "Use this one",

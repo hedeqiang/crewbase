@@ -17,4 +17,8 @@
 .menu.flyout .mlbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu .flsearch { display: flex; align-items: center; gap: 6px; margin: 2px 2px 6px; padding: 6px 8px; border-radius: var(--r-8); background: var(--hover); color: var(--muted); }
 .menu .flsearch input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; color: var(--text); }
+.menu .mi.ex { opacity: .72; }
+.menu .mi .mp-h { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.menu .mi .mp-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu .mi .mp-h .pill { flex: none; }
 

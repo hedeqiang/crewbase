@@ -45,6 +45,7 @@
 .cmodel { color: var(--text); max-width: 240px; }
 .cmodel.ov { border-color: var(--accent); background: var(--accent-soft); }
 .cmodel .eff { color: var(--muted); flex: none; font-size: var(--fs-11); }
+.cmodel-warn { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); flex: none; }
 .send { width: 32px; height: 32px; border-radius: 50%; background: var(--active); color: var(--muted); display: grid; place-items: center; flex: none; margin-left: 4px; transition: background var(--dur-hover), color var(--dur-hover), transform var(--dur-hover); }
 .send.on { background: var(--accent); color: #fff; box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 45%, transparent); }
 .send.on:hover:not(:disabled) { background: color-mix(in srgb, var(--accent), #000 8%); }

@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import { Check, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { AgentView, ModelRef, ModelsResponse } from "../api";
 import { t } from "../i18n";
+import { isComposing } from "../ime";
 import { allModels, effortLabel, exhaustedHint, exhaustedLabel, findModel, isExhausted, modelLabel, modelMeta, modelOff, sameRef } from "../format";
 import { ProviderMark } from "./ProviderMark";
 
@@ -107,6 +108,7 @@ export function ModelPicker({
       onMouseEnter={() => !disabled && setSub(which)}
       onClick={() => setSub(which)}
       onKeyDown={(e) => {
+        if (isComposing(e)) return;
         if (e.key === "ArrowRight" || e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           setSub(which);
@@ -163,14 +165,23 @@ export function ModelPicker({
               const ex = isExhausted(models, r);
               const e = withEffort(r).effort;
               return (
-                <button key={plain(r)} className="mi" type="button" onClick={() => pick(r)}>
+                <button
+                  key={plain(r)}
+                  className={"mi" + (ex ? " ex" : "")}
+                  type="button"
+                  title={ex ? `${exhaustedLabel(ex)}${ex.until ? " · " + exhaustedHint(ex) : ""}` : undefined}
+                  onClick={() => pick(r)}
+                >
                   <ProviderMark provider={r.provider} model={r.model} size={16} />
                   <span className="g">
-                    {modelLabel(models, r)}
+                    <span className="mp-h">
+                      <span className="mp-n">{modelLabel(models, r)}</span>
+                      {ex && <span className="pill sm amber">{exhaustedLabel(ex)}</span>}
+                    </span>
                     <span>
                       {order[0] && sameRef(order[0], r) ? t("comp.modelPrimary") : t("comp.modelBackup")}
                       {e ? ` · ${effortLabel(e)}` : ""}
-                      {ex ? ` · ${exhaustedLabel(ex)}${ex.until ? " · " + exhaustedHint(ex) : ""}` : ""}
+                      {ex?.until ? ` · ${exhaustedHint(ex)}` : ""}
                     </span>
                   </span>
                   <span className="ck">{override && sameRef(override, r) && <Check size={14} />}</span>
@@ -181,16 +192,27 @@ export function ModelPicker({
           {others
             .filter((m) => hit(m.info.id, m.info.name, m.provider.id))
             .map((m) => {
+              const ex = isExhausted(models, m.ref);
               const e = withEffort(m.ref).effort;
               return (
-                <button key={plain(m.ref)} className="mi" type="button" onClick={() => pick(m.ref)}>
+                <button
+                  key={plain(m.ref)}
+                  className={"mi" + (ex ? " ex" : "")}
+                  type="button"
+                  title={ex ? `${exhaustedLabel(ex)}${ex.until ? " · " + exhaustedHint(ex) : ""}` : undefined}
+                  onClick={() => pick(m.ref)}
+                >
                   <ProviderMark provider={m.ref.provider} model={m.ref.model} size={16} />
                   <span className="g">
-                    {m.info.name || m.info.id}
+                    <span className="mp-h">
+                      <span className="mp-n">{m.info.name || m.info.id}</span>
+                      {ex && <span className="pill sm amber">{exhaustedLabel(ex)}</span>}
+                    </span>
                     <span>
                       {m.provider.id}
                       {modelMeta(m.info) ? ` · ${modelMeta(m.info)}` : ""}
                       {e ? ` · ${effortLabel(e)}` : ""}
+                      {ex?.until ? ` · ${exhaustedHint(ex)}` : ""}
                     </span>
                   </span>
                   <span className="ck">{override && sameRef(override, m.ref) && <Check size={14} />}</span>

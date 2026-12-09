@@ -15,6 +15,7 @@ import { pairParams } from "./lib/pairParams";
 import { savedRelay, useRelay } from "./tunnel";
 import { ConfirmHost } from "./components/Confirm";
 import { Logo } from "./components/Logo";
+import { Skeleton } from "./components/Skeleton";
 import { useUpdateNotesOpen } from "./updates";
 
 // Loaded when first opened: most sessions never visit these screens/modals.
@@ -232,7 +233,7 @@ function Shell() {
       {!connected && <div className="offline">{t("conn.offline")}</div>}
       <div className={cls}>
         {view === "settings" ? (
-          <Suspense fallback={<div className="center" />}>
+          <Suspense fallback={<div className="center"><div className="vb"><Skeleton /></div></div>}>
             <Settings />
           </Suspense>
         ) : (
@@ -240,14 +241,14 @@ function Shell() {
             {showList && <SessionList />}
             {showList && <div className="ovscrim list-scrim" onClick={() => setState({ listOpen: false })} />}
             {view === "desk" ? (
-              <Suspense fallback={<div className="center" />}>
+              <Suspense fallback={<div className="center"><div className="vb"><Skeleton /></div></div>}>
                 <Desk />
               </Suspense>
             ) : (
               <div className="center">
                 <ConvHeader draftColor={draft.color} draftShape={draft.shape} draftFace={draft.face} draftLook={draft} />
                 {view === "newAgent" ? (
-                  <Suspense fallback={<div className="main" />}>
+                  <Suspense fallback={<div className="main"><div className="vb"><Skeleton /></div></div>}>
                     <NewAgent draft={draft} setDraft={setDraft} />
                   </Suspense>
                 ) : (
@@ -256,7 +257,7 @@ function Shell() {
               </div>
             )}
             {showPanel && (
-              <Suspense fallback={null}>
+              <Suspense fallback={<aside className="panel"><div className="pbody"><Skeleton /></div></aside>}>
                 <Panel />
               </Suspense>
             )}

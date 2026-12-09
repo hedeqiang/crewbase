@@ -44,7 +44,7 @@ export function Conversation({ onTemplate }: { onTemplate?: (d: Partial<Draft>) 
   if (!current || !agent)
     return (
       <section className="main">
-        <Suspense fallback={null}>
+        <Suspense fallback={<div className="feed"><Skeleton kind="chat" /></div>}>
           <Welcome onTemplate={onTemplate ?? (() => {})} />
         </Suspense>
       </section>

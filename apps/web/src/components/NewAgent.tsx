@@ -1,12 +1,12 @@
 import "../styles/08g-new-agent.css";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { leaveTo } from "../router";
-import { Check, ChevronDown, Dices, FileUp, Folder, Plus, RefreshCw, Search, Shield } from "lucide-react";
-import { API, refString, type ModelRef } from "../api";
+import { Check, ChevronDown, Clock, Dices, FileUp, Folder, FolderOpen, Plus, RefreshCw, Search, Shield } from "lucide-react";
+import { API, desktop, refString, type ModelRef } from "../api";
 import { isComposing } from "../ime";
 import { ImportRoleDialog } from "./ImportRole";
 import { t, type Key } from "../i18n";
-import { allModels, effortLabel, findModel, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
+import { allModels, effortLabel, exhaustedHint, exhaustedLabel, findModel, isExhausted, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
 import { openSession, refreshAgents, refreshSessions, setState, toast, useFolders, useStore, currentTeam, teamMode } from "../store";
 import { AvatarRaw, COLORS, FACES, LookAvatar, SHAPES } from "./Avatar";
 import { AvatarEditor } from "./AvatarEditor";
@@ -14,6 +14,8 @@ import { Popover, useMenu } from "./Popover";
 import { ProviderMark } from "./ProviderMark";
 import { effortsFor } from "./ModelPicker";
 import { emptyDraft, usePreferredModel, type Draft } from "./agentDraft";
+import { DirBrowser } from "./conversation/composerParts";
+import { dirName, recentDirs, rememberDir, shortPath } from "./conversation/util";
 
 export { emptyDraft, usePreferredModel, type Draft };
 
@@ -182,6 +184,10 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
   }, [all, defaultOrder, primary]);
   const backup = backups[0] ?? null;
   const set = (p: Partial<Draft>) => setDraft({ ...f, ...p });
+  const manage = useStore((s) => s.tier === "desktop");
+  const wsM = useMenu();
+  const [wsBrowse, setWsBrowse] = useState(false);
+  const [wsTyped, setWsTyped] = useState("");
   const [importing, setImporting] = useState(false);
   const modelRefs = () => {
     const refs: string[] = [];
@@ -214,11 +220,13 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
         avatar: f.avatar || undefined,
         vendor: (f.avatar && f.vendor) || undefined,
         folder: f.folder.trim() || undefined,
+        sharedWorkspace: f.sharedWorkspace.trim() || undefined,
         team: currentTeam(),
         modelRefs: refs.length ? refs : undefined,
         template: picked || undefined,
         greet: true,
       });
+      if (f.sharedWorkspace.trim() && a.workspace) rememberDir(a.workspace);
       toast(t("na.created", { name }));
       setDraft(emptyDraft());
       await Promise.allSettled([refreshAgents(), refreshSessions()]);
@@ -377,6 +385,16 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
                   <ChevronDown size={14} />
                 </span>
               </button>
+              {manage && (
+                <button type="button" className="rowsel" ref={wsM.ref} onClick={() => { setWsBrowse(false); wsM.toggle(); }} aria-haspopup="menu">
+                  <span>{t("na.workspace")}</span>
+                  <span className="v" title={f.sharedWorkspace || undefined}>
+                    <FolderOpen size={15} />
+                    {f.sharedWorkspace.trim() ? dirName(f.sharedWorkspace.trim(), true) : <i>{t("dir.default")}</i>}
+                    <ChevronDown size={14} />
+                  </span>
+                </button>
+              )}
               <button type="button" className="rowsel" ref={folderM.ref} onClick={folderM.toggle} aria-haspopup="menu">
                 <span>{t("na.folder")}</span>
                 <span className="v">
@@ -398,6 +416,102 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
           </div>
         </div>
       </div>
+      <Popover
+        anchor={wsM.anchor}
+        open={wsM.open}
+        onClose={() => {
+          wsM.close();
+          setWsBrowse(false);
+        }}
+        width={300}
+      >
+        {wsBrowse ? (
+          <DirBrowser
+            start={f.sharedWorkspace || ""}
+            busy={busy}
+            onPick={(dir) => {
+              set({ sharedWorkspace: dir });
+              setWsBrowse(false);
+              wsM.close();
+            }}
+            onBack={() => setWsBrowse(false)}
+          />
+        ) : (
+          <>
+            <div className="mlbl">{t("na.workspace")}</div>
+            <button
+              className="mi"
+              type="button"
+              onClick={() => {
+                set({ sharedWorkspace: "" });
+                wsM.close();
+              }}
+            >
+              <Folder size={15} />
+              <span className="g">{t("dir.default")}</span>
+              <span className="ck">{!f.sharedWorkspace.trim() && <Check size={14} />}</span>
+            </button>
+            {recentDirs().map((r) => (
+              <button
+                key={r}
+                className="mi"
+                type="button"
+                onClick={() => {
+                  set({ sharedWorkspace: r });
+                  wsM.close();
+                }}
+              >
+                <Clock size={15} />
+                <span className="g">
+                  {dirName(r, true)}
+                  <span className="mono">{shortPath(r)}</span>
+                </span>
+                <span className="ck">{f.sharedWorkspace.trim() === r && <Check size={14} />}</span>
+              </button>
+            ))}
+            <hr />
+            <button
+              className="mi"
+              type="button"
+              onClick={async () => {
+                const d = desktop();
+                if (!d?.pickFolder) return setWsBrowse(true);
+                const dir = await d.pickFolder(f.sharedWorkspace || undefined).catch(() => "");
+                if (dir) {
+                  set({ sharedWorkspace: dir });
+                  wsM.close();
+                }
+              }}
+            >
+              <FolderOpen size={15} />
+              <span className="g">{t("dir.pick")}</span>
+            </button>
+            <form
+              className="dirtype"
+              onKeyDown={(e) => {
+                if (isComposing(e) && e.key === "Enter") e.preventDefault();
+              }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const v = wsTyped.trim();
+                if (v) {
+                  set({ sharedWorkspace: v });
+                  setWsTyped("");
+                  wsM.close();
+                }
+              }}
+            >
+              <input className="fi sm mono" value={wsTyped} spellCheck={false} autoComplete="off" onChange={(e) => setWsTyped(e.target.value)} placeholder={t("dir.pathPh")} />
+              <button className="btn sm" type="submit" disabled={!wsTyped.trim()}>
+                {t("dir.useShort")}
+              </button>
+            </form>
+            <p className="small" style={{ margin: "4px 9px 6px" }}>
+              {t("dir.note")}
+            </p>
+          </>
+        )}
+      </Popover>
       <Popover anchor={folderM.anchor} open={folderM.open} onClose={folderM.close} width={260}>
         <div className="mlbl">{t("na.folder")}</div>
         <button
@@ -472,12 +586,15 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
           </label>
         )}
         {all.length === 0 && <p className="small" style={{ margin: "4px 9px 8px" }}>{t("na.modelNone")}</p>}
-        {shownModels.map((m, i) => (
+        {shownModels.map((m, i) => {
+          const ex = isExhausted(models, m.ref);
+          return (
           <Fragment key={refString(m.ref)}>
           {(i === 0 || shownModels[i - 1].provider.id !== m.provider.id) && <div className="mlbl">{providerName(m.provider.id)}</div>}
           <button
-            className="mi"
+            className={"mi" + (ex ? " ex" : "")}
             type="button"
+            title={ex ? `${exhaustedLabel(ex)}${ex.until ? " · " + exhaustedHint(ex) : ""}` : undefined}
             onClick={() => {
               set({ model: m.ref });
               modelM.close();
@@ -485,16 +602,21 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
           >
             <ProviderMark provider={m.ref.provider} model={m.ref.model} size={16} />
             <span className="g">
-              {m.info.name || m.info.id}
+              <span className="mp-h">
+                <span className="mp-n">{m.info.name || m.info.id}</span>
+                {ex && <span className="pill sm amber">{exhaustedLabel(ex)}</span>}
+              </span>
               <span>
                 {t(`kind.${m.provider.kind}` as Key)}
                 {modelMeta(m.info) ? ` · ${modelMeta(m.info)}` : ""}
+                {ex?.until ? ` · ${exhaustedHint(ex)}` : ""}
               </span>
             </span>
             <span className="ck">{sameRef(primary, m.ref) && <Check size={14} />}</span>
           </button>
           </Fragment>
-        ))}
+          );
+        })}
         {mq && shownModels.length === 0 && <p className="small" style={{ margin: "4px 9px 8px" }}>{t("list.noMatch")}</p>}
         {primaryLevels.length > 0 && (
           <>

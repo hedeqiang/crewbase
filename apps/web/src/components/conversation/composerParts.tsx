@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, ChevronLeft, CornerLeftUp, Folder, FolderOpen, Clock, Undo2, Shield, ShieldAlert, Eye, ListPlus, ChevronUp, CornerDownRight, X } from "lucide-react";
 import { API, desktop, type AgentView } from "../../api";
 import { t } from "../../i18n";
+import { isComposing } from "../../ime";
 import { copyText } from "../../clipboard";
 import { refreshAgent, setState, toast } from "../../store";
 import { shortPath, dirName, recentDirs, rememberDir, tailPath } from "./util";
 
 /** Folders on the host, one level at a time (no native picker here). */
-function DirBrowser({ start, busy, onPick, onBack }: { start: string; busy: boolean; onPick: (dir: string) => void; onBack: () => void }) {
+export function DirBrowser({ start, busy, onPick, onBack }: { start: string; busy: boolean; onPick: (dir: string) => void; onBack: () => void }) {
   const [at, setAt] = useState<{ path: string; parent: string; home: string; dirs: { name: string; path: string }[] } | null>(null);
   const [err, setErr] = useState("");
+  const [typed, setTyped] = useState("");
   const seq = useRef(0);
   // fast clicks: only the newest folder counts
   const go = (p?: string) => {
@@ -46,6 +48,22 @@ function DirBrowser({ start, busy, onPick, onBack }: { start: string; busy: bool
           </button>
         )}
       </div>
+      <form
+        className="dirtype"
+        onKeyDown={(e) => {
+          if (isComposing(e) && e.key === "Enter") e.preventDefault();
+        }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const v = typed.trim();
+          if (v && !busy) onPick(v);
+        }}
+      >
+        <input className="fi sm mono" value={typed} spellCheck={false} autoComplete="off" onChange={(e) => setTyped(e.target.value)} placeholder={t("dir.pathPh")} />
+        <button className="btn sm" type="submit" disabled={busy || !typed.trim()}>
+          {t("dir.useShort")}
+        </button>
+      </form>
       {err && <p className="small errt" style={{ margin: "6px 9px" }}>{err}</p>}
       <div className="dblist" key={at?.path}>
         {at && !atHome && at.parent && (
@@ -77,6 +95,7 @@ function DirBrowser({ start, busy, onPick, onBack }: { start: string; busy: bool
 export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  const [typed, setTyped] = useState("");
   const d = desktop();
   const project = agent.sharedWorkspace || "";
   const use = async (dir: string) => {
@@ -134,6 +153,22 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
         <FolderOpen size={16} />
         <span className="g">{t("dir.pick")}</span>
       </button>
+      <form
+        className="dirtype"
+        onKeyDown={(e) => {
+          if (isComposing(e) && e.key === "Enter") e.preventDefault();
+        }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const v = typed.trim();
+          if (v && !busy) void use(v);
+        }}
+      >
+        <input className="fi sm mono" value={typed} spellCheck={false} autoComplete="off" onChange={(e) => setTyped(e.target.value)} placeholder={t("dir.pathPh")} />
+        <button className="btn sm" type="submit" disabled={busy || !typed.trim()}>
+          {t("dir.useShort")}
+        </button>
+      </form>
       {project && (
         <button className="mi" type="button" disabled={busy} onClick={() => void use("")}>
           <Undo2 size={16} />

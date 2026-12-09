@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { refString, type ModelRef } from "../api";
-import { allModels } from "../format";
+import { allModels, isExhausted } from "../format";
 import { teamMode, useStore } from "../store";
 import { COLORS } from "./Avatar";
 
@@ -15,13 +15,14 @@ export interface Draft {
   avatar: string;
   vendor: string;
   mode: "read-only" | "sandbox";
+  sharedWorkspace: string;
   folder: string;
   model: ModelRef | null;
   effort: string;
 }
 
 export function emptyDraft(): Draft {
-  return { name: "", role: "", desc: "", color: COLORS[0], shape: "sq", face: "eyes", avatar: "", vendor: "", mode: teamMode("sandbox"), folder: "", model: null, effort: "" };
+  return { name: "", role: "", desc: "", color: COLORS[0], shape: "sq", face: "eyes", avatar: "", vendor: "", mode: teamMode("sandbox"), sharedWorkspace: "", folder: "", model: null, effort: "" };
 }
 
 export function usePreferredModel(): ModelRef | null {
@@ -29,14 +30,16 @@ export function usePreferredModel(): ModelRef | null {
   const settingsDefault = useStore((s) => s.profile.defaultModels)?.[0];
   return useMemo(() => {
     const all = allModels(models);
+    const healthy = all.filter((m) => !isExhausted(models, m.ref));
+    const pool = healthy.length ? healthy : all;
     if (settingsDefault) {
-      const hit = all.find((m) => refString(m.ref) === settingsDefault || refString({ ...m.ref, effort: undefined }) === settingsDefault.split("@")[0]);
+      const hit = pool.find((m) => refString(m.ref) === settingsDefault || refString({ ...m.ref, effort: undefined }) === settingsDefault.split("@")[0]);
       if (hit) return hit.ref;
     }
     for (const want of ["claude-opus-5-5", "claude-sonnet-5-5", "gpt-6.2", "gpt-6.1", "gpt-6", "deepseek-v4-pro", "deepseek-flash"]) {
-      const hit = all.find((m) => m.ref.model.includes(want));
+      const hit = pool.find((m) => m.ref.model.includes(want));
       if (hit) return hit.ref;
     }
-    return all[0]?.ref ?? null;
+    return pool[0]?.ref ?? null;
   }, [models, settingsDefault]);
 }

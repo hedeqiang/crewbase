@@ -275,6 +275,7 @@ export const enAgents: Partial<Record<Key, string>> = {
   "na.creating": "Creating…",
   "na.failed": "Could not create: {error}",
   "na.folder": "Location",
+  "na.workspace": "Working folder",
   "na.folderPh": "Project folder (can be new)",
   "na.mode": "Run mode",
   "na.modeNote": "Full access cannot be turned on at creation; confirm it separately in a conversation when needed.",
