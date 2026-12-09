@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -102,8 +103,9 @@ func change(args json.RawMessage) (Change, string, error) {
 	return c, id, nil
 }
 
-// PlanGuidance tells agents when and how to publish live checklists via task_plan.
+// PlanGuidance tells agents when and how to publish live checklists via task_plan or request approval via plan_propose.
 const PlanGuidance = `## Task planning
+- When the user enables Plan Mode (` + "`/plan`" + `) or asks to review a plan before making edits on multi-file or architectural changes, explore read-only first (` + "`grep_search`" + `, ` + "`glob_files`" + `, ` + "`read_file`" + `), then call ` + "`plan_propose`" + ` to present an interactive Plan Review Card and wait for user approval before editing files.
 - For multi-step tasks (3+ distinct steps, multiple files, or explicit checklists), call ` + "`task_plan`" + ` upfront to publish a concise plan visible to the user, and keep it updated as you work: mark the active step ` + "`doing`" + ` before starting it and ` + "`done`" + ` as soon as it completes (keep at most one step ` + "`doing`" + ` at a time, and mark ` + "`blocked`" + ` with a ` + "`note`" + ` if stuck).
 - Skip ` + "`task_plan`" + ` for quick single-step questions, lookups, or trivial edits.
 - For multi-agent work with explicit dependencies, owners, or write scopes, use ` + "`task_add`" + `, ` + "`task_update`" + `, and ` + "`task_list`" + ` on the same shared board.`
@@ -112,7 +114,7 @@ const PlanGuidance = `## Task planning
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/taskboard",
 	Inject:      []string{session.ServiceKey, agent.ServiceKey, tools.ServiceKey},
-	Optional:    []string{MembersKey, prompt.ServiceKey},
+	Optional:    []string{MembersKey, prompt.ServiceKey, approval.ServiceKey},
 	Description: "Team task board: one task DAG per delegation tree, one owner per task (A-7).",
 	Apply: func(c *kernel.Context) error {
 		agents := kernel.Use[*agent.Registry](c, agent.ServiceKey)
@@ -136,6 +138,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 			return call.Session.ID(), nil
 		}
+		registerPlanPropose(c, reg, s)
 		reg.Register(c, &tools.Tool{
 			Name:     "task_plan",
 			Category: tools.CategoryNone,

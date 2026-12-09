@@ -6,7 +6,7 @@
 // (agentloop.ResolveUse). "/name" typed in IM picks a skill the same way.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { BookOpen, MessageSquareQuote, Plug, Wrench, X } from "lucide-react";
+import { BookOpen, ClipboardList, MessageSquareQuote, Plug, Wrench, X } from "lucide-react";
 import { API, type PromptInfo, type SlashPick } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
@@ -191,14 +191,16 @@ export function SlashMenu({ items, sel, query, loading, onPick, onHover, empty, 
   );
 }
 
-const pickIcon = (kind: string, size: number) => (kind === "skill" ? <BookOpen size={size} /> : kind === "prompt" ? <MessageSquareQuote size={size} /> : <Wrench size={size} />);
+const pickIcon = (kind: string, size: number) =>
+  kind === "skill" ? <BookOpen size={size} /> : kind === "prompt" ? <MessageSquareQuote size={size} /> : kind === "plan" ? <ClipboardList size={size} /> : <Wrench size={size} />;
 const pickLabel = (p: { kind: string; name: string }) => (p.kind === "prompt" ? p.name.slice(p.name.indexOf("/") + 1) : p.name);
 
 /** The picks for the next message, above the box; a prompt template
  *  asks for its arguments here. */
 export function PickChips({ picks, argsOf, onRemove, onArgs, missing }: { picks: SlashPick[]; argsOf: (p: SlashPick) => PromptInfo["args"]; onRemove: (p: SlashPick) => void; onArgs: (p: SlashPick, args: Record<string, string>) => void; missing?: string | null }) {
   if (!picks.length) return null;
-  const tip = (p: SlashPick) => (p.kind === "skill" ? t("slash.skillTip", { name: p.name }) : p.kind === "prompt" ? t("slash.promptTip", { name: p.name }) : t("slash.toolsTip", { name: p.name }));
+  const tip = (p: SlashPick) =>
+    p.kind === "skill" ? t("slash.skillTip", { name: p.name }) : p.kind === "prompt" ? t("slash.promptTip", { name: p.name }) : p.kind === "plan" ? t("slash.planTip") : t("slash.toolsTip", { name: p.name });
   return (
     <div className="pickchips">
       {picks.map((p) => {
@@ -249,7 +251,8 @@ export function PickChips({ picks, argsOf, onRemove, onArgs, missing }: { picks:
  *  its bubble as they were typed: one token each, no chip outside it. */
 export function UsedCmds({ use }: { use?: { kind: string; name: string }[] }) {
   if (!use?.length) return null;
-  const tip = (u: { kind: string; name: string }) => (u.kind === "skill" ? t("slash.usedSkill", { name: u.name }) : u.kind === "prompt" ? t("slash.usedPrompt", { name: u.name }) : t("slash.usedTools", { name: u.name }));
+  const tip = (u: { kind: string; name: string }) =>
+    u.kind === "skill" ? t("slash.usedSkill", { name: u.name }) : u.kind === "prompt" ? t("slash.usedPrompt", { name: u.name }) : u.kind === "plan" ? t("slash.usedPlan") : t("slash.usedTools", { name: u.name });
   return (
     <>
       {use.map((u) => (

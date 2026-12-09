@@ -44,6 +44,7 @@ const (
 	InvokeSkill  = "skill"
 	InvokeTools  = "tools"
 	InvokePrompt = "prompt"
+	InvokePlan   = "plan"
 )
 
 // MaxUse is how many / picks one message may carry.
@@ -59,8 +60,8 @@ func CleanUse(in []Invoke) ([]Invoke, error) {
 	var out []Invoke
 	for _, u := range in {
 		u.Name = strings.TrimSpace(u.Name)
-		if (u.Kind != InvokeSkill && u.Kind != InvokeTools && u.Kind != InvokePrompt) || u.Name == "" || len(u.Name) > 200 {
-			return nil, fmt.Errorf("use: kind must be skill, tools or prompt, with a name")
+		if (u.Kind != InvokeSkill && u.Kind != InvokeTools && u.Kind != InvokePrompt && u.Kind != InvokePlan) || u.Name == "" || len(u.Name) > 200 {
+			return nil, fmt.Errorf("use: kind must be skill, tools, prompt or plan, with a name")
 		}
 		if len(u.Args) > 20 {
 			return nil, fmt.Errorf("use: at most 20 arguments")
@@ -87,6 +88,8 @@ func invokeNote(use []Invoke) string {
 			b.WriteString("[The person wants you to use the " + u.Name + " tools for this message; if they are not loaded yet, find them with tool_search.]\n")
 		case InvokePrompt:
 			b.WriteString("[The person picked the prompt template \"" + u.Name + "\" (from an MCP server) for this message: follow it as guidance.]\n<prompt name=\"" + u.Name + "\">\n" + strings.TrimSpace(u.Text) + "\n</prompt>\n")
+		case InvokePlan:
+			b.WriteString("[The person explicitly enabled Plan Mode (/plan) for this request. First inspect the workspace read-only (read_file, grep_search, glob_files, list_dir) without editing files or running destructive commands. Then call plan_propose with a concise, concrete implementation plan (title, summary, affected files, ordered steps, and any risks) and wait for the user's approval before making any edits.]\n")
 		}
 	}
 	return b.String()

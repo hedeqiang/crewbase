@@ -965,7 +965,7 @@ var Plugin = kernel.Register(kernel.Spec{
 						return nil, gateway.NotFound()
 					}
 					name, allowed := who.CanApprove(r.DeviceID, cat)
-					if cat == "question" {
+					if cat == "question" || cat == "plan" {
 						allowed = true
 					}
 					if !allowed && b.Outcome != approval.OutcomeRejected {

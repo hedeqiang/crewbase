@@ -207,10 +207,18 @@ export interface ElicitQuestion {
   options: ElicitQuestionOption[];
 }
 
-/** What an MCP server or built-in tool asks for (features/mcp/elicit.go, features/toolsbasic/secrets.go, features/toolsbasic/ask_user.go). */
+export interface ElicitPlan {
+  title: string;
+  summary?: string;
+  files?: string[];
+  steps: string[];
+  risks?: string[];
+}
+
+/** What an MCP server or built-in tool asks for (features/mcp/elicit.go, features/toolsbasic/secrets.go, features/toolsbasic/ask_user.go, features/taskboard/plan_review.go). */
 export interface Elicitation {
   server: string;
-  mode: "form" | "url" | "secret" | "question";
+  mode: "form" | "url" | "secret" | "question" | "plan";
   message: string;
   /** form: a flat JSON Schema (strings, numbers, booleans, enums) */
   schema?: ElicitSchema;
@@ -222,6 +230,8 @@ export interface Elicitation {
   masked?: string;
   /** question: structured multiple-choice questions from the agent (mode "question") */
   questions?: ElicitQuestion[];
+  /** plan: structured implementation plan review from the agent (mode "plan") */
+  plan?: ElicitPlan;
 }
 export interface ElicitSchema {
   type?: "object";
@@ -938,7 +948,7 @@ export interface Brief {
 /** A / pick sent with a message: a skill, a family of tools, or an MCP
  *  prompt template ("<server>/<prompt>", filled in with args). */
 export interface SlashPick {
-  kind: "skill" | "tools" | "prompt";
+  kind: "skill" | "tools" | "prompt" | "plan";
   name: string;
   args?: Record<string, string>;
 }

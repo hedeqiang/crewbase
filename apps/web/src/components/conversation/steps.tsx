@@ -185,6 +185,24 @@ function taskPlanPreview(s: Step): string {
   return done > 0 ? `${done}/${rows.length}` : t("todo.total", { n: rows.length });
 }
 
+/** One-line preview for plan_propose in the timeline. */
+function planProposePreview(s: Step): string {
+  const plan = s.elicit?.plan;
+  const a = parsedArgs(s.call.args);
+  const title = plan?.title || (typeof a.title === "string" ? a.title.trim() : "");
+  const count = plan?.steps?.length ?? (Array.isArray(a.steps) ? a.steps.length : 0);
+  if (s.elicit?.mode === "plan" && s.decision) {
+    const tag =
+      s.decision.outcome === "allowed-once"
+        ? t("el.planDoneApproved", { n: count })
+        : s.decision.outcome === "rejected"
+          ? t("el.planDoneRevised")
+          : t("el.planDoneCancelled");
+    return title ? `${title} · ${tag}` : tag;
+  }
+  return count > 0 && title ? `${title} (${count})` : title;
+}
+
 /** One-line preview for grep_search / glob_files in the timeline. */
 function codeSearchPreview(s: Step): string {
   const a = parsedArgs(s.call.args);
@@ -208,9 +226,20 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
   const cu = computerLabel(s);
   const isAsk = s.call.name === "ask_user";
   const isPlan = s.call.name === "task_plan";
+  const isPlanPropose = s.call.name === "plan_propose";
   const isSearch = s.call.name === "grep_search" || s.call.name === "glob_files";
   // a command that starts by going to the agent's own folder: that part says nothing
-  const pv = cu ? "" : isAsk ? askUserPreview(s) : isPlan ? taskPlanPreview(s) : isSearch ? codeSearchPreview(s) : argsPreview(s.call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, "");
+  const pv = cu
+    ? ""
+    : isAsk
+      ? askUserPreview(s)
+      : isPlan
+        ? taskPlanPreview(s)
+        : isPlanPropose
+          ? planProposePreview(s)
+          : isSearch
+            ? codeSearchPreview(s)
+            : argsPreview(s.call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, "");
   const shots = (s.computer ?? []).filter((c) => c.screenshot).map((c) => c.screenshot!);
   const oc = s.result ? outcome(s) : null;
   const exit = oc === "exit" ? /^Exit code: (\d+)/.exec(s.result!.content)?.[1] : undefined;
@@ -246,7 +275,7 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
         {s.awaiting && <span className="pill sm amber">{t(s.asking ? "el.waiting" : "appr.waiting")}</span>}
         {exit && <span className="stepexit">{t("step.exit", { n: exit })}</span>}
         {!s.result && !s.awaiting && !live && <span className="stepexit">{t("step.unfinished")}</span>}
-        {s.decision && !isAsk && <DecisionTag d={s.decision} />}
+        {s.decision && !isAsk && !isPlanPropose && <DecisionTag d={s.decision} />}
         {s.sub && (
           <span
             className="steplink"
@@ -299,6 +328,33 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
             ) : (
               <p className="small muted">{t("el.qDoneSkipped")}</p>
             )
+          ) : isPlanPropose && s.elicit?.mode === "plan" && s.elicit.plan ? (
+            <div className="elp-step-view">
+              <div className="elp-title">{s.elicit.plan.title}</div>
+              {s.elicit.plan.summary && <p className="elp-sum">{s.elicit.plan.summary}</p>}
+              {s.elicit.plan.files && s.elicit.plan.files.length > 0 && (
+                <div className="elp-files">
+                  {s.elicit.plan.files.map((f) => (
+                    <span key={f} className="elp-file mono">
+                      {f}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <ol className="elp-steps">
+                {s.elicit.plan.steps.map((st, i) => (
+                  <li key={i} className="elp-step">
+                    <span className="elp-num">{i + 1}</span>
+                    <span className="elp-step-txt">{st}</span>
+                  </li>
+                ))}
+              </ol>
+              {s.decision?.message && (
+                <p className="small stepnote">
+                  {t("el.planReviseNote")}: {s.decision.message}
+                </p>
+              )}
+            </div>
           ) : isPlan && taskPlanRows(s).length > 0 ? (
             <ul className="tplan-list">
               {taskPlanRows(s).map((r, i) => (
@@ -513,6 +569,7 @@ const TOOL_LABELS: Record<string, Key> = {
   bash: "tool.bash",
   request_secret: "tool.requestSecret",
   ask_user: "tool.askUser",
+  plan_propose: "tool.planPropose",
   preview_open: "tool.previewOpen",
   delete_file: "tool.delete",
   show_page: "tool.page",
@@ -568,7 +625,7 @@ const TOOL_LABELS: Record<string, Key> = {
 };
 export const toolLabel = (name: string) => (TOOL_LABELS[name] ? t(TOOL_LABELS[name]) : "");
 /** tools whose main argument is prose (a task, a prompt), not code */
-const PROSE_ARGS = new Set(["delegate", "ask_user", "task_plan", "task_add", "image_generate", "video_generate", "memory_add", "followup_set", "web_search"]);
+const PROSE_ARGS = new Set(["delegate", "ask_user", "plan_propose", "task_plan", "task_add", "image_generate", "video_generate", "memory_add", "followup_set", "web_search"]);
 
 /** Start of tools.ParkedResult: the call stopped waiting for its approval. */
 const PARKED = "Waiting for the user's approval";

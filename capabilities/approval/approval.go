@@ -77,15 +77,26 @@ type Question struct {
 	Options     []QuestionOption `json:"options"`
 }
 
+// PlanProposal is a structured implementation plan presented by the agent via
+// plan_propose before making edits.
+type PlanProposal struct {
+	Title   string   `json:"title"`
+	Summary string   `json:"summary,omitempty"`
+	Files   []string `json:"files,omitempty"`
+	Steps   []string `json:"steps"`
+	Risks   []string `json:"risks,omitempty"`
+}
+
 // Elicitation is what an MCP server or built-in tool asks the person:
 // a form (Schema: a flat JSON Schema of strings, numbers, booleans and
 // enums), a link to open (URL), a secret to store in the vault (mode
 // "secret", whose submitted value is returned in-memory to the caller and
-// never written to session logs or emitted events), or structured
-// multiple-choice questions from the agent (mode "question").
+// never written to session logs or emitted events), structured
+// multiple-choice questions from the agent (mode "question"), or an
+// interactive implementation plan review card (mode "plan").
 type Elicitation struct {
 	Server     string          `json:"server"` // the MCP server, "vault", or "agent"
-	Mode       string          `json:"mode"`   // form | url | secret | question
+	Mode       string          `json:"mode"`   // form | url | secret | question | plan
 	Message    string          `json:"message"`
 	Schema     json.RawMessage `json:"schema,omitempty"`
 	URL        string          `json:"url,omitempty"`
@@ -94,6 +105,7 @@ type Elicitation struct {
 	Exists     bool            `json:"exists,omitempty"`     // true if vault already has this secret
 	Masked     string          `json:"masked,omitempty"`     // masked preview if Exists
 	Questions  []Question      `json:"questions,omitempty"`  // structured questions (mode "question")
+	Plan       *PlanProposal   `json:"plan,omitempty"`       // structured plan review (mode "plan")
 }
 
 // Decision is a responder's answer.

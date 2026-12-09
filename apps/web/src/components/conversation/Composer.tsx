@@ -3,7 +3,7 @@ import { runShortcut } from "../../actions";
 import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
 import { isComposing } from "../../ime";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, Folder, KeyRound, Lock, Mic, Minimize2, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, ClipboardList, Folder, KeyRound, Lock, Mic, Minimize2, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
 import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
 import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
@@ -64,6 +64,7 @@ function mentionAt(text: string, caret: number): Mention | null {
 }
 
 const INLINE_GOAL_RE = /^@goal(?:\s+|$)/i;
+const INLINE_PLAN_RE = /^\/plan(?:\s+|$)/i;
 
 const NO_FILES: never[] = [];
 
@@ -101,6 +102,8 @@ export function Composer({
   const [arena, setArena] = useState<string[] | null>(null);
   // 长程目标模式: sending starts an autonomous multi-round goal directly
   const [goalMode, setGoalMode] = useState(false);
+  // 计划模式 (/plan): agent explores read-only first and submits an interactive Plan Review Card
+  const [planMode, setPlanMode] = useState(false);
   // Secret paste/send guard: pauses sending when plaintext API keys are detected
   // so the user can encrypt them into the vault and send safe references instead.
   const [secretGuard, setSecretGuard] = useState<{
@@ -298,12 +301,20 @@ export function Composer({
   const canSend = arena ? !!draft.trim() && arena.length >= ARENA_MIN : (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")) && !pending.some((f) => f.state === "up");
   const openArena = () => {
     setGoalMode(false);
+    setPlanMode(false);
     void import("./Arena").then((m) => setArena(m.defaultArena(models, shown, channel, agents)));
     setTimeout(() => ta.current?.focus(), 0);
   };
   const toggleGoalMode = () => {
     setArena(null);
+    setPlanMode(false);
     setGoalMode((v) => !v);
+    setTimeout(() => ta.current?.focus(), 0);
+  };
+  const togglePlanMode = () => {
+    setArena(null);
+    setGoalMode(false);
+    setPlanMode((v) => !v);
     setTimeout(() => ta.current?.focus(), 0);
   };
   const roundtable = isRoundtable(channel, agents);
@@ -386,7 +397,14 @@ export function Composer({
     }
     const inlineGoal = canGoal && !goalMode && INLINE_GOAL_RE.test(text);
     const asGoal = canGoal && (goalMode || inlineGoal);
-    const sendText = inlineGoal ? text.replace(INLINE_GOAL_RE, "").trim() : text;
+    const canPlan = !channel && !plain;
+    const inlinePlan = canPlan && !asGoal && !planMode && INLINE_PLAN_RE.test(text);
+    const asPlan = canPlan && !asGoal && (planMode || inlinePlan);
+    const sendText = inlineGoal
+      ? text.replace(INLINE_GOAL_RE, "").trim()
+      : inlinePlan
+        ? text.replace(INLINE_PLAN_RE, "").trim()
+        : text;
     if (asGoal && !sendText) {
       if (inlineGoal) {
         setGoalMode(true);
@@ -395,6 +413,17 @@ export function Composer({
         ta.current?.focus();
       } else {
         toast(t("goal.errObjective"));
+      }
+      return;
+    }
+    if (asPlan && !sendText) {
+      if (inlinePlan) {
+        setPlanMode(true);
+        setDraft("");
+        setSlash(null);
+        ta.current?.focus();
+      } else {
+        toast(t("plan.errEmpty"));
       }
       return;
     }
@@ -426,6 +455,7 @@ export function Composer({
           kickoff: false,
         });
       }
+      const effectivePicks: SlashPick[] = asPlan && !picks.some((p) => p.kind === "plan") ? [...picks, { kind: "plan", name: "plan" }] : picks;
       await API.send(agent.id, {
         text: sendText,
         queue: queue && busy ? true : undefined,
@@ -433,12 +463,15 @@ export function Composer({
         session: sessionId === agent.session ? undefined : sessionId,
         attachments: ready.length ? ready.map((f) => ({ path: f.att!.path, name: f.att!.name })) : undefined,
         reply: getState().replyTo[sessionId],
-        use: picks.length ? picks : undefined,
+        use: effectivePicks.length ? effectivePicks : undefined,
       });
       setDraft("");
       setReply(sessionId, null);
       clearFiles(sessionId);
       setPicks([]);
+      if (asPlan) {
+        setPlanMode(false);
+      }
       if (asGoal) {
         setGoalMode(false);
         toast(t("goal.startedToast"));
@@ -538,6 +571,7 @@ export function Composer({
         { key: "cmd:new", kind: "cmd", name: "new", desc: t("slash.cmd.new"), icon: <Plus size={14} />, run: () => void newChat() },
         { key: "cmd:model", kind: "cmd", name: "model", desc: t("slash.cmd.model"), icon: <Sparkles size={14} />, run: () => setTimeout(() => modelM.setOpen(true), 0) },
         ...(canGoal ? [{ key: "cmd:goal", kind: "cmd" as const, name: "goal", desc: t("slash.cmd.goal"), icon: <Target size={14} />, run: toggleGoalMode }] : []),
+        ...(!channel && !plain ? [{ key: "cmd:plan", kind: "cmd" as const, name: "plan", desc: t("slash.cmd.plan"), icon: <ClipboardList size={14} />, run: togglePlanMode }] : []),
         ...(arena ? [] : [{ key: "cmd:arena", kind: "cmd" as const, name: "arena", desc: t("slash.cmd.arena"), icon: <Swords size={14} />, run: openArena }]),
         ...(!plain && !channel && manage ? [{ key: "cmd:mode", kind: "cmd" as const, name: "mode", desc: t("slash.cmd.mode"), icon: <ModeIcon mode={mode} size={14} />, run: () => setTimeout(() => permM.setOpen(true), 0) }] : []),
         ...(channel ? [] : [{ key: "cmd:attach", kind: "cmd" as const, name: "attach", desc: t("slash.cmd.attach"), icon: <Paperclip size={14} />, run: () => fileIn.current?.click() }]),
@@ -667,7 +701,7 @@ export function Composer({
       )}
       {!channel && <QueueStack agent={agent} session={sessionId} busy={busy} />}
       <form
-        className={"composer" + (dragging ? " drop" : "") + (goalMode ? " goal-on" : "")}
+        className={"composer" + (dragging ? " drop" : "") + (goalMode ? " goal-on" : "") + (planMode ? " plan-on" : "")}
         onSubmit={(e) => {
           e.preventDefault();
           void send();
@@ -790,7 +824,7 @@ export function Composer({
           rows={1}
           value={draft}
           disabled={archived}
-          placeholder={archived ? t("ch.archivedPh") : goalMode ? t("goal.composerPh") : arena ? t("arena.ph", { n: arena.length }) : channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t("chat.placeholder", { name: agent.name })}
+          placeholder={archived ? t("ch.archivedPh") : goalMode ? t("goal.composerPh") : planMode ? t("plan.composerPh") : arena ? t("arena.ph", { n: arena.length }) : channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t("chat.placeholder", { name: agent.name })}
           aria-label={channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t("chat.placeholder", { name: agent.name })}
           onChange={(e) => {
             setDraft(e.target.value);
@@ -858,6 +892,11 @@ export function Composer({
                 setGoalMode(false);
                 return;
               }
+              if (planMode) {
+                e.preventDefault();
+                setPlanMode(false);
+                return;
+              }
             }
             if (mentionItems.length > 0) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -887,6 +926,12 @@ export function Composer({
               e.preventDefault();
               e.stopPropagation();
               setGoalMode(false);
+              return;
+            }
+            if (e.key === "Escape" && planMode) {
+              e.preventDefault();
+              e.stopPropagation();
+              setPlanMode(false);
               return;
             }
             if (e.key === "Escape" && arena) {
@@ -951,6 +996,20 @@ export function Composer({
             <ChevronDown size={14} />
           </button>
           </>)}
+          {/* 计划模式 (/plan): always one click away for coding/agent conversations */}
+          {!plain && !channel && !archived && (
+            <button
+              className={"cbtn planbtn" + (planMode ? " on" : "")}
+              type="button"
+              aria-pressed={planMode}
+              title={t("plan.toggleTitle")}
+              onClick={togglePlanMode}
+            >
+              <ClipboardList size={15} />
+              <span className="lbl">{t("plan.short")}</span>
+              {planMode && <X size={12} aria-hidden="true" />}
+            </button>
+          )}
           {/* 目标模式: shown only when selected via @goal (or /goal); click to exit */}
           {canGoal && goalMode && (
             <button

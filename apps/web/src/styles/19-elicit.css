@@ -79,3 +79,50 @@
 .elq-done-v { color: var(--text); font-weight: 500; }
 .elq-done-c { color: var(--text2); font-size: var(--fs-12); }
 .elq-step-qa { padding: 2px 0; }
+
+/* Agent plan_propose interactive Plan Review Card (Elicit.tsx mode="plan") */
+.elp { display: flex; flex-direction: column; gap: 11px; margin-top: 12px; }
+.elp-step-view { display: flex; flex-direction: column; gap: 8px; padding: 4px 0; }
+.elp-title { font-size: var(--fs-14); font-weight: 600; color: var(--text); line-height: 1.45; }
+.elp-sum { margin: 0; font-size: var(--fs-13); color: var(--text2); line-height: 1.55; }
+.elp-sec { display: flex; flex-direction: column; gap: 6px; }
+.elp-sec-lbl { font-size: var(--fs-11); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+.elp-files { display: flex; flex-wrap: wrap; gap: 6px; }
+.elp-file {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border-radius: var(--r-6);
+  background: var(--sunken); border: 1px solid var(--border);
+  font-size: var(--fs-11); color: var(--text2); max-width: 100%; overflow-wrap: anywhere;
+}
+.elp-file svg { color: var(--accent-text); flex: none; }
+.elp-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.elp-step {
+  display: flex; align-items: flex-start; gap: 9px;
+  padding: 8px 10px; border-radius: var(--r-8);
+  background: var(--raised); border: 1px solid var(--border);
+  font-size: var(--fs-13); line-height: 1.45; color: var(--text);
+}
+.elp-num {
+  width: 19px; height: 19px; flex: none; margin-top: 1px;
+  border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent-text);
+  font-size: var(--fs-11); font-weight: 600;
+}
+.elp-step-txt { flex: 1; min-width: 0; }
+.elp-risks {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 9px 11px; border-radius: var(--r-8);
+  background: var(--amber-soft); border: 1px solid color-mix(in srgb, var(--amber) 25%, transparent);
+  font-size: var(--fs-12); color: var(--amber-text);
+}
+.elp-risks-hd { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.elp-risks ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.elp-rev { display: flex; flex-direction: column; gap: 8px; }
+.elp-rev-in { width: 100%; resize: vertical; min-height: 58px; font-size: var(--fs-13); }
+.elp-rev-acts { display: flex; justify-content: flex-end; gap: 6px; }
+.elp-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 2px; }
+.elp-foot .btn svg { margin-right: 4px; }
+
+/* Composer Plan Mode pill */
+.composer.plan-on { border-color: color-mix(in srgb, var(--accent) 55%, var(--border2)); }
+.cbtn.planbtn.on { background: var(--accent-soft); color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }

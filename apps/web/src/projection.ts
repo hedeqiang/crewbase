@@ -1007,9 +1007,9 @@ function advanceState(
         // call it belongs to carries on (no decision of its own)
         if (oldIt?.req.elicit) {
           const ps = oldIt.req.parent ? cowStep(oldIt.req.parent) : undefined;
-          // ask_user folds inline into its own timeline step once answered so it
-          // never lingers below the agent's follow-up reply in the same turn.
-          if (oldIt.req.elicit.mode === "question" && ps) {
+          // ask_user and plan_propose fold inline into their own timeline step once answered so they
+          // never linger below the agent's follow-up reply in the same turn.
+          if ((oldIt.req.elicit.mode === "question" || oldIt.req.elicit.mode === "plan") && ps) {
             ps.awaiting = ps.asking = false;
             ps.elicit = oldIt.req.elicit;
             ps.decision = dec;

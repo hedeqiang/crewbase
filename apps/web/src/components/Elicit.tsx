@@ -11,7 +11,7 @@ import "../styles/19-elicit.css";
 // 拒绝 says no; 不回答 dismisses it. Neither shows what was entered.
 
 import { useMemo, useRef, useState } from "react";
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, ExternalLink, Eye, EyeOff, KeyRound, ListChecks, Lock, PencilLine, Server, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, Eye, EyeOff, FileCode2, KeyRound, ListChecks, Lock, MessageSquareDiff, PencilLine, Server, ShieldCheck } from "lucide-react";
 import { API, openExternal, type ApprovalRequest, type ElicitField, type ElicitQuestion, type ElicitSchema } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
@@ -497,11 +497,138 @@ function QuestionAnswer({ req }: { req: ApprovalRequest }) {
   );
 }
 
-/** The answer to a server's question: its form, link, secret vault input, or agent option card. */
+/** Interactive implementation plan review card (plan_propose, mode="plan"). */
+function PlanAnswer({ req }: { req: ApprovalRequest }) {
+  const plan = req.elicit!.plan;
+  const tier = useStore((s) => s.tier);
+  const [revising, setRevising] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  if (tier === "viewer") return <p className="small apprro">{t("team.viewerApproval")}</p>;
+  if (!plan) return null;
+
+  const decide = async (outcome: "allowed-once" | "rejected" | "cancelled", message?: string) => {
+    setBusy(true);
+    try {
+      await API.decide(req.callId, { outcome, message: message?.trim() || undefined });
+      toast(
+        outcome === "allowed-once"
+          ? t("el.planToastApproved")
+          : outcome === "rejected"
+            ? t("el.planToastRevised")
+            : t("el.planToastCancelled"),
+      );
+    } catch (e: any) {
+      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+    } finally {
+      setBusy(false);
+      void refreshApprovals();
+    }
+  };
+
+  return (
+    <div className="elp">
+      <div className="elp-title">{plan.title}</div>
+      {plan.summary && <p className="elp-sum">{plan.summary}</p>}
+
+      {plan.files && plan.files.length > 0 && (
+        <div className="elp-sec">
+          <span className="elp-sec-lbl">{t("el.planFiles")}</span>
+          <div className="elp-files">
+            {plan.files.map((f) => (
+              <span key={f} className="elp-file mono">
+                <FileCode2 size={12} />
+                {f}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="elp-sec">
+        <span className="elp-sec-lbl">{t("el.planSteps", { n: plan.steps.length })}</span>
+        <ol className="elp-steps">
+          {plan.steps.map((st, i) => (
+            <li key={i} className="elp-step">
+              <span className="elp-num">{i + 1}</span>
+              <span className="elp-step-txt">{st}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+
+      {plan.risks && plan.risks.length > 0 && (
+        <div className="elp-risks">
+          <div className="elp-risks-hd">
+            <AlertTriangle size={13} />
+            <span>{t("el.planRisks")}</span>
+          </div>
+          <ul>
+            {plan.risks.map((rk, i) => (
+              <li key={i}>{rk}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {revising && (
+        <form
+          className="elp-rev"
+          onKeyDown={(e) => {
+            if (isComposing(e) && e.key === "Enter") e.preventDefault();
+          }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!feedback.trim() || busy) return;
+            void decide("rejected", feedback);
+          }}
+        >
+          <textarea
+            className="fi elp-rev-in"
+            rows={2}
+            autoFocus
+            value={feedback}
+            onChange={(e) => setFeedback(e.target.value)}
+            placeholder={t("el.planRevisePh")}
+            disabled={busy}
+          />
+          <div className="elp-rev-acts">
+            <button className="btn sm" type="button" disabled={busy} onClick={() => setRevising(false)}>
+              {t("el.planReviseBack")}
+            </button>
+            <button className="btn pri sm" type="submit" disabled={busy || !feedback.trim()}>
+              {t("el.planReviseSend")}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {!revising && (
+        <div className="elp-foot">
+          <button className="btn pri" type="button" disabled={busy} onClick={() => void decide("allowed-once")}>
+            <Check size={14} />
+            {t("el.planApprove")}
+          </button>
+          <button className="btn" type="button" disabled={busy} onClick={() => setRevising(true)}>
+            <MessageSquareDiff size={14} />
+            {t("el.planRevise")}
+          </button>
+          <button className="btn ghost" type="button" disabled={busy} onClick={() => void decide("cancelled")}>
+            {t("el.planCancel")}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The answer to a server's question: its form, link, secret vault input, agent option card, or plan review card. */
 export function ElicitAnswer({ req }: { req: ApprovalRequest }) {
   const el = req.elicit!;
   if (el.mode === "secret") return <SecretAnswer req={req} />;
   if (el.mode === "question") return <QuestionAnswer req={req} />;
+  if (el.mode === "plan") return <PlanAnswer req={req} />;
   const me = useStore((s) => s.me);
   const tier = useStore((s) => s.tier);
   const may = canApprove(me, req.category);
@@ -707,6 +834,17 @@ export function ElicitAnswer({ req }: { req: ApprovalRequest }) {
 /** Header for an elicitation card (MCP form/link, vault secret, or agent question). */
 export function ElicitHead({ req, agentName }: { req: ApprovalRequest; agentName: string }) {
   const el = req.elicit!;
+  if (el.mode === "plan") {
+    return (
+      <>
+        <h4 className="elh">
+          <ClipboardList size={15} />
+          {t("el.planTitle", { agent: agentName })}
+        </h4>
+        <div className="qs">{t("el.planSub")}</div>
+      </>
+    );
+  }
   if (el.mode === "question") {
     return (
       <>
