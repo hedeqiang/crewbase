@@ -37,7 +37,7 @@ import {
   type Profile,
   type Theme,
 } from "../store";
-import { Avatar, channelColor, MeAvatar } from "./Avatar";
+import { Avatar, AvatarRaw, channelColor, MeAvatar } from "./Avatar";
 import { ListToggle } from "./Header";
 import { RowMenuButton, RowMenuHost, openAddToFolder, openNewFolder, openRowMenu } from "./RowMenu";
 import { Popover, useMenu } from "./Popover";
@@ -467,8 +467,35 @@ export function SessionList() {
         })}
         {empty && !loaded && <Skeleton kind="rows" n={6} />}
         {empty && loaded && (
-          <div className="lempty">
-            <p className="small">{t("list.empty")}</p>
+          <div className="lempty-wrap">
+            <div className="lempty-card">
+              <div className="lempty-crew" aria-hidden>
+                <span className="lempty-av side l">
+                  <AvatarRaw color="#8b7cf6" shape="cloud" face="smile" size={28} name="" />
+                </span>
+                <span className="lempty-av mid">
+                  <AvatarRaw color="#3987e5" shape="sq" face="eyes" size={38} name="" />
+                </span>
+                <span className="lempty-av side r">
+                  <AvatarRaw color="#1fb5a8" shape="cat" face="visor" size={28} name="" />
+                </span>
+              </div>
+              <b className="lempty-title">{t("list.emptyTitle")}</b>
+              <p className="small muted lempty-desc">{t("list.empty")}</p>
+              {manage && (
+                <div className="lempty-acts">
+                  <button type="button" className="lempty-btn pri" onClick={() => openNewAgent()}>
+                    <Bot size={14} />
+                    <span>{t("list.newAgent")}</span>
+                  </button>
+                  <button type="button" className="lempty-btn" onClick={() => void newChat()}>
+                    <MessageSquare size={14} />
+                    <span>{t("list.newChat")}</span>
+                    <kbd>{keyLabel("newChat")}</kbd>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
         {noMatch && <p className="small lempty">{t("list.noMatch")}</p>}

@@ -133,4 +133,11 @@ export const zhIm = {
   "imx.ntGo": "前往即时通讯",
   "imx.feishu": "飞书",
   "imx.errNoToken": "保管库里没有它的令牌，点 ⋯ › 编辑 重新填写",
+  "imx.larkFound": "检测到本地 Lark CLI 配置",
+  "imx.larkReuseBtn": "一键复用",
+  "imx.larkReused": "已复用 App ID 和版本，请补填 App Secret",
+  "imx.larkReusedWithUser": "已复用 App ID、版本和你的 open_id，请补填 App Secret",
+  "imx.openAppCreds": "打开应用凭证页",
+  "imx.larkReuseTip": "提示：如果该应用由 Lark CLI 创建，请确认在开放平台已开启「机器人」能力并订阅长连接事件（im.message.receive_v1、card.action.trigger）。",
+  "imx.useMyOpenId": "填入我的 open_id",
 } as const;

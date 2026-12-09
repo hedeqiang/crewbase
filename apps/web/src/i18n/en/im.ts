@@ -134,4 +134,11 @@ export const enIm: Partial<Record<Key, string>> = {
   "imx.ntGo": "Go to Chat apps",
   "imx.feishu": "Feishu",
   "imx.errNoToken": "Its token is not in the vault; open ⋯ › Edit to enter it again",
+  "imx.larkFound": "Local Lark CLI configuration detected",
+  "imx.larkReuseBtn": "Reuse",
+  "imx.larkReused": "Prefilled App ID and edition — paste App Secret to finish",
+  "imx.larkReusedWithUser": "Prefilled App ID, edition, and your open_id — paste App Secret to finish",
+  "imx.openAppCreds": "Open app credentials",
+  "imx.larkReuseTip": "Tip: if this app was created by Lark CLI, verify Bot capability and persistent connection events (im.message.receive_v1, card.action.trigger) are enabled in the console.",
+  "imx.useMyOpenId": "Insert my open_id",
 };

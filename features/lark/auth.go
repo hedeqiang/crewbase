@@ -82,6 +82,12 @@ func parseAuthStatus(stdout, stderr string) AuthInfo {
 				info.LoggedIn = true
 				info.Configured = true
 			}
+			if info.UserName == "" {
+				info.UserName = strField(u, "userName", "user_name", "name")
+			}
+			if info.OpenID == "" {
+				info.OpenID = strField(u, "openId", "open_id")
+			}
 		}
 		if b, ok := ids["bot"].(map[string]any); ok {
 			if avail, _ := b["available"].(bool); avail {

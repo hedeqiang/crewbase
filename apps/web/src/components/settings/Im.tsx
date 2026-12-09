@@ -1,7 +1,7 @@
 import { Skeleton } from "../Skeleton";
-import { Check, ExternalLink, KeyRound, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Play, Plus, Send, Trash2, X } from "lucide-react";
+import { Check, ExternalLink, KeyRound, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Play, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { API, type ImGateway, type ImPlatform, type ImRegion, teamOf } from "../../api";
+import { API, type ImGateway, type ImPlatform, type ImRegion, type LarkAuthInfo, teamOf } from "../../api";
 import { getLang, t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { setState, toast, useStore } from "../../store";
@@ -426,8 +426,24 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
   const [approvals, setApprovals] = useState(g?.approvals ?? true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [larkAuth, setLarkAuth] = useState<LarkAuthInfo | null>(null);
+  const [reusedFromLark, setReusedFromLark] = useState(false);
   const first = useRef<HTMLInputElement>(null);
+  const botRef = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), [step]);
+  useEffect(() => {
+    if (p.id !== "feishu") return;
+    let live = true;
+    API.lark().then(
+      (st) => {
+        if (live && st?.installed && st.auth?.configured && st.auth.appId) setLarkAuth(st.auth);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [p.id]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isComposing(e)) return;
@@ -485,6 +501,58 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
     setCheck(null);
   };
 
+  const mergeOpenId = (openId: string) => {
+    const id = openId.trim();
+    if (!id) return false;
+    const list = users
+      .split(/[\s,，]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (list.includes(id)) return false;
+    setUsers([...list, id].join(", "));
+    return true;
+  };
+
+  const reuseLark = () => {
+    if (!larkAuth?.appId) return;
+    const nextRegion = larkAuth.brand === "lark" ? "intl" : "cn";
+    setRegion(nextRegion);
+    setAppId(larkAuth.appId);
+    setCheck(null);
+    setReusedFromLark(true);
+    const addedUser = larkAuth.openId ? mergeOpenId(larkAuth.openId) : false;
+    if (step === 0) setStep(1);
+    toast(t(addedUser ? "imx.larkReusedWithUser" : "imx.larkReused"));
+    window.setTimeout(() => botRef.current?.focus(), 60);
+  };
+
+  const larkBrandLabel = larkAuth?.brand === "lark" ? "Lark" : t("imx.feishu");
+  const larkReuseBanner = !!larkAuth?.appId && step < 2 && (
+    <div className="imreuse">
+      <span className="imreuse-ic" aria-hidden>
+        <Sparkles size={14} />
+      </span>
+      <span className="g">
+        <b>{t("imx.larkFound")}</b>
+        <span className="small muted">
+          <span className="mono">{larkAuth.appId}</span> · {larkBrandLabel}
+          {larkAuth.userName ? ` · ${larkAuth.userName}` : larkAuth.openId ? ` · ${larkAuth.openId}` : ""}
+        </span>
+      </span>
+      <button type="button" className="btn sm" onClick={reuseLark}>
+        {t("imx.larkReuseBtn")}
+      </button>
+    </div>
+  );
+  const feishuCredsUrl = p.id === "feishu" && appId.trim() ? `${(r?.domain ?? "https://open.feishu.cn").replace(/\/+$/, "")}/app/${encodeURIComponent(appId.trim())}/baseinfo` : "";
+  const canQuickFillOpenId =
+    p.id === "feishu" &&
+    !!larkAuth?.openId &&
+    !users
+      .split(/[\s,，]+/)
+      .map((s) => s.trim())
+      .includes(larkAuth.openId);
+
   const regionSeg = !!p.regions?.length && step < 2 && (
     <div className="imregion">
       <span className="small muted">{t("imx.region")}</span>
@@ -533,6 +601,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
             ))}
           </ol>
           {regionSeg}
+          {larkReuseBanner}
 
           {step === 0 && (
             <div className="impane">
@@ -568,12 +637,22 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
                   <input id="im-appid" ref={first} className="fi sm mono" value={appId} placeholder="cli_…" autoComplete="off" onChange={credChange(setAppId)} />
                 </>
               )}
-              <label className="fl" htmlFor="im-bot">
-                {p.appId ? "App Secret" : t("imx.botToken")}
-              </label>
+              <div className="imlabelrow">
+                <label className="fl" htmlFor="im-bot">
+                  {p.appId ? "App Secret" : t("imx.botToken")}
+                </label>
+                {feishuCredsUrl && (
+                  <a className="linkbtn small imopenapp" href={feishuCredsUrl} target="_blank" rel="noreferrer noopener">
+                    {t("imx.openAppCreds")} <ExternalLink size={11} />
+                  </a>
+                )}
+              </div>
               <input
                 id="im-bot"
-                ref={p.appId ? undefined : first}
+                ref={(el) => {
+                  botRef.current = el;
+                  if (!p.appId) first.current = el;
+                }}
                 className="fi sm mono"
                 type="password"
                 autoComplete="off"
@@ -609,6 +688,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
                 )}
               </div>
               {regionChanged && <p className="small muted">{t("imx.regionChanged")}</p>}
+              {reusedFromLark && <p className="small muted imreusetip">{t("imx.larkReuseTip")}</p>}
               <p className="small muted imkeynote">{t("imx.keyNote")}</p>
               <button type="submit" hidden />
             </form>
@@ -642,9 +722,16 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
                 </>
               )}
 
-              <label className="fl" htmlFor="im-users">
-                {t("imx.users")}
-              </label>
+              <div className="imlabelrow">
+                <label className="fl" htmlFor="im-users">
+                  {t("imx.users")}
+                </label>
+                {canQuickFillOpenId && (
+                  <button type="button" className="linkbtn small" onClick={() => mergeOpenId(larkAuth!.openId!)}>
+                    {t("imx.useMyOpenId")}
+                  </button>
+                )}
+              </div>
               <input id="im-users" className="fi sm mono" value={users} placeholder={t("imx.usersPh")} onChange={(e) => setUsers(e.target.value)} />
               <div className="small muted imhint">{t("imx.usersHint")}</div>
 
