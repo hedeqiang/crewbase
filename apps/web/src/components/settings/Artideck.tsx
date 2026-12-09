@@ -5,7 +5,7 @@
 // Crewbase's CSP-rewriting loopback proxy.
 
 import { Skeleton } from "../Skeleton";
-import { ExternalLink, Info, Layers, Play, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { ExternalLink, Layers, Play, RefreshCw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { API, openExternal, type ArtideckStatus } from "../../api";
@@ -157,21 +157,6 @@ function Body({ st, setSt }: { st: ArtideckStatus; setSt: (s: ArtideckStatus) =>
           {null}
         </Row>
       </div>
-
-      <div className="vsec">{t("adk.how")}</div>
-      <div className="box cusafe">
-        <Info size={16} className="muted" />
-        <ul>
-          <li>{t("adk.how1")}</li>
-          <li>{t("adk.how2")}</li>
-          <li>{t("adk.how3")}</li>
-          <li>{t("adk.how4")}</li>
-        </ul>
-      </div>
-      <p className="small muted cufoot">
-        <ShieldCheck size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-        {t("adk.safe")}
-      </p>
     </>
   );
 }

@@ -5,7 +5,7 @@
 // Configured exclusively inside 插件与技能 › 发现 › 应用 (no extra Settings sidebar item).
 
 import { Skeleton } from "../Skeleton";
-import { Check, ExternalLink, Info, KeyRound, LogIn, LogOut, RefreshCw, ShieldCheck, Sparkles, X } from "lucide-react";
+import { Check, ExternalLink, KeyRound, LogIn, LogOut, RefreshCw, Sparkles, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import feishuSvg from "../../assets/im/feishu.svg?raw";
@@ -363,21 +363,6 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
           </div>
         )}
       </div>
-
-      <div className="vsec">{t("lark.how")}</div>
-      <div className="box cusafe">
-        <Info size={16} className="muted" />
-        <ul>
-          <li>{t("lark.how1")}</li>
-          <li>{t("lark.how2")}</li>
-          <li>{t("lark.how3")}</li>
-          <li>{t("lark.how4")}</li>
-        </ul>
-      </div>
-      <p className="small muted cufoot">
-        <ShieldCheck size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-        {t("lark.safe")}
-      </p>
     </>
   );
 }

@@ -4,7 +4,7 @@
 // The runtime comes from npm, checked against its sha512 digest.
 
 import { Skeleton } from "../Skeleton";
-import { ExternalLink, Info, RefreshCw, Shapes, ShieldCheck, X } from "lucide-react";
+import { ExternalLink, RefreshCw, Shapes, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { API, openExternal, type OpenArtifactStatus } from "../../api";
@@ -132,21 +132,6 @@ function Body({ st, setSt }: { st: OpenArtifactStatus; setSt: (s: OpenArtifactSt
           {null}
         </Row>
       </div>
-
-      <div className="vsec">{t("oa.how")}</div>
-      <div className="box cusafe">
-        <Info size={16} className="muted" />
-        <ul>
-          <li>{t("oa.how1")}</li>
-          <li>{t("oa.how2")}</li>
-          <li>{t("oa.how3")}</li>
-          <li>{t("oa.how4")}</li>
-        </ul>
-      </div>
-      <p className="small muted cufoot">
-        <ShieldCheck size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-        {t("oa.safe")}
-      </p>
     </>
   );
 }
