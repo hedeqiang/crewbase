@@ -182,8 +182,8 @@ func TestFeishuApprovalAndChat(t *testing.T) {
 	kai.Claim()
 	e.EndTurn(kai, q, "早，今天一切正常")
 	imtest.Eventually(t, func() bool {
-		_, r, _ := api.snap()
-		return len(r) == 2 && r[1][0] == in.MessageID && strings.Contains(r[1][1], "今天一切正常")
+		_, r, p := api.snap()
+		return len(r) == 1 && r[0][0] == in.MessageID && len(p) >= 2 && strings.Contains(p[len(p)-1][1], "今天一切正常")
 	})
 }
 

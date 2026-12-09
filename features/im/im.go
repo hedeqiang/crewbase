@@ -62,19 +62,30 @@ type Button struct {
 	Style string `json:"style,omitempty"` // "primary" | "danger" | ""
 }
 
+// Attachment is a multimedia file exchanged over IM (image, PDF, document, etc.).
+type Attachment struct {
+	Key  string // provider resource key (e.g. Feishu image_key / file_key)
+	Name string // original file name
+	Mime string // MIME type (e.g. image/png)
+	Kind string // "image" | "file"
+	Data []byte // optional in-memory bytes (for inbound)
+	Path string // local workspace path (for outbound upload)
+}
+
 // Message is a platform-neutral outgoing message.
 type Message struct {
 	Chat string // conversation id; "" = the gateway's configured channel
 	// Thread is the root anchor of a conversation thread (Slack thread_ts).
 	// ReplyTo is the specific message to reply to (Telegram, Discord,
 	// Feishu); transports fall back to Thread when it is empty.
-	Thread  string
-	ReplyTo string
-	Title   string
-	Body    string
-	Agent   string // agent display name, shown as context
-	Footer  string // status line, e.g. "已批准 · Ada"
-	Buttons []Button
+	Thread      string
+	ReplyTo     string
+	Title       string
+	Body        string
+	Agent       string // agent display name, shown as context
+	Footer      string // status line, e.g. "已批准 · Ada"
+	Buttons     []Button
+	Attachments []Attachment
 }
 
 // Text renders m as plain text (used by transports without rich layout and
@@ -143,7 +154,8 @@ type Inbound struct {
 	Thread string
 	Text   string // bot mention already stripped
 	// Direct: the bot is addressed (DM, @bot, reply to the bot).
-	Direct bool
+	Direct      bool
+	Attachments []Attachment
 }
 
 // Events receives inbound traffic from a transport.
@@ -166,6 +178,19 @@ type Transport interface {
 	Run(ctx context.Context, ev Events) error
 	Post(ctx context.Context, m Message) (Ref, error)
 	Edit(ctx context.Context, ref Ref, m Message) error
+}
+
+// MediaTransport is an optional Transport extension supporting inbound
+// attachment download and outbound image/file upload.
+type MediaTransport interface {
+	Download(ctx context.Context, messageID string, att Attachment) ([]byte, string, error)
+	SendAttachment(ctx context.Context, chat, replyTo string, att Attachment) (Ref, error)
+}
+
+// StreamingTransport is an optional Transport marker indicating that Edit can
+// progressively patch an in-flight reply card while the model streams tokens.
+type StreamingTransport interface {
+	SupportsStreaming() bool
 }
 
 // ---------------------------------------------------------------- config
@@ -357,6 +382,9 @@ type Gateway struct {
 	listenLim *rate.Limiter
 	// inputs enqueued from chat (input id → queued), for the chat norm
 	chatInputs map[string]time.Time
+	// progressive streaming cards keyed by input ID and active agent+session
+	streamsByInput  map[string]*streamCard
+	streamsByActive map[string]*streamCard
 }
 
 // New creates a gateway without starting it (Start does both).
@@ -512,6 +540,8 @@ func Start(c *kernel.Context, provider string, cfg Config, mk func(g *Gateway) (
 	approval.Decided.Listen(c, g.onDecided)
 	agentloop.TurnEnded.Listen(c, g.onTurnEnded)
 	if cfg.RelayReplies {
+		agentloop.TurnStarted.Listen(c, g.onTurnStarted)
+		agentloop.Stream.Listen(c, g.onStreamChunk)
 		agentloop.Request.Use(c, g.chatNorm)
 	}
 	if err := c.Provide(ServicePrefix+g.name, g); err != nil {
@@ -1128,7 +1158,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	if target == nil && b == nil && !mention {
 		if d, ok := g.defaultAgent(); ok {
 			rest = strings.TrimSpace(in.Text)
-			if rest == "" {
+			if rest == "" && len(in.Attachments) == 0 {
 				return
 			}
 			b = g.dmBinding(in, d)
@@ -1136,7 +1166,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	}
 	switch {
 	case target != nil:
-		if rest == "" {
+		if rest == "" && len(in.Attachments) == 0 {
 			reply.Body = "要对 " + target.Spec().Name + " 说什么？用法：@" + target.ID() + " 你的消息"
 			g.postLog(ctx, reply)
 			return
@@ -1162,28 +1192,53 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		return
 	}
 	a, ok := g.findAgent(b.agent)
-	if !ok || rest == "" {
+	if !ok || (rest == "" && len(in.Attachments) == 0) {
 		return
+	}
+	var llmAtts []llm.Attachment
+	if len(in.Attachments) > 0 {
+		llmAtts = g.saveInboundAttachments(ctx, a, in)
+		if rest == "" {
+			if len(llmAtts) > 0 {
+				rest = "请查看附件并处理。"
+			} else {
+				reply.Body = "收到附件但下载失败，请稍后重试。"
+				g.postLog(ctx, reply)
+				return
+			}
+		}
 	}
 	from := in.User.display()
 	// noted before it is queued: the agent may claim it and build the
 	// request (chatNorm) before Enqueue even returns
 	id := session.NewID("in")
 	g.noteChatInput(id)
-	if _, err := a.Enqueue(agent.Input{ID: id, Session: b.session, Text: rest, From: from, Tag: g.tag(b.id, in.MessageID)}); err != nil {
-		g.forgetChatInput(id)
-		g.log.Warn("im enqueue failed", "agent", b.agent, "err", err.Error())
-		reply.Body = "没能把消息交给 " + a.Spec().Name + "，请稍后再试。"
-		g.postLog(ctx, reply)
-		return
-	}
+	streaming := g.cfg.RelayReplies && g.supportsStreaming()
 	reply.Thread = b.anchor
-	reply.Body = "已转给 " + a.Spec().Name
-	if !g.cfg.RelayReplies {
-		reply.Body += "（回复请在桌面查看）"
+	if streaming {
+		reply.Agent = a.Spec().Name
+		reply.Body = "思考中…"
+		reply.Footer = "生成中"
+	} else {
+		reply.Body = "已转给 " + a.Spec().Name
+		if !g.cfg.RelayReplies {
+			reply.Body += "（回复请在桌面查看）"
+		}
 	}
 	if ref, err := g.Post(ctx, reply); err == nil {
 		g.bind(b, in.Chat, ref.ID)
+		if streaming {
+			g.registerStreamCard(id, b, a.Spec().Name, ref)
+		}
+	}
+	if _, err := a.Enqueue(agent.Input{ID: id, Session: b.session, Text: rest, From: from, Attachments: llmAtts, Tag: g.tag(b.id, in.MessageID)}); err != nil {
+		g.forgetChatInput(id)
+		g.dropStreamCard(id)
+		g.log.Warn("im enqueue failed", "agent", b.agent, "err", err.Error())
+		reply.Body = "没能把消息交给 " + a.Spec().Name + "，请稍后再试。"
+		reply.Footer = ""
+		g.postLog(ctx, reply)
+		return
 	}
 }
 
@@ -1357,10 +1412,22 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 		g.bind(b, b.chat, b.listen) // replies to that message now reach it
 	}
 	parts := SplitReply(text, MaxRelay, MaxRelayParts)
+	sc := g.takeStreamCard(e.Input.ID, e.Agent, e.Session)
+	outAtts := g.collectTurnAttachments(e.Agent, e.Session, e.Input.ID)
 	g.later(func(ctx context.Context) {
 		reply := msgID
-		for _, p := range parts {
-			m := Message{Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Agent: g.agentName(b.agent), Body: p}
+		agentName := g.agentName(b.agent)
+		startIdx := 0
+		if sc != nil && len(parts) > 0 {
+			finalMsg := Message{Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Agent: agentName, Body: parts[0]}
+			if err := g.Edit(ctx, sc.ref, finalMsg); err == nil {
+				startIdx = 1
+			} else if ctx.Err() == nil {
+				g.log.Warn("im stream card finalize failed; falling back to post", "err", err.Error())
+			}
+		}
+		for _, p := range parts[startIdx:] {
+			m := Message{Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Agent: agentName, Body: p}
 			ref, err := g.Post(ctx, m)
 			if err != nil {
 				if ctx.Err() == nil {
@@ -1369,6 +1436,9 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 				return
 			}
 			g.bind(b, b.chat, ref.ID)
+		}
+		if len(outAtts) > 0 {
+			g.sendOutboundAttachments(ctx, b, reply, outAtts)
 		}
 	})
 }

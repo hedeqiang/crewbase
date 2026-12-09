@@ -170,22 +170,67 @@ func str(p *string) string {
 	return *p
 }
 
-// Inbound converts im.message.receive_v1 (text messages only).
+// Inbound converts im.message.receive_v1 (text, image, file, and post messages).
 func Inbound(e *larkim.P2MessageReceiveV1) (im.Inbound, bool) {
 	if e == nil || e.Event == nil || e.Event.Message == nil || e.Event.Sender == nil {
 		return im.Inbound{}, false
 	}
 	m, s := e.Event.Message, e.Event.Sender
-	if str(s.SenderType) != "user" || s.SenderId == nil || str(m.MessageType) != "text" {
+	if str(s.SenderType) != "user" || s.SenderId == nil {
 		return im.Inbound{}, false
 	}
-	var content struct {
-		Text string `json:"text"`
-	}
-	if json.Unmarshal([]byte(str(m.Content)), &content) != nil {
+	var text string
+	var atts []im.Attachment
+	msgType := str(m.MessageType)
+	raw := str(m.Content)
+	switch msgType {
+	case "text":
+		var content struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal([]byte(raw), &content) != nil {
+			return im.Inbound{}, false
+		}
+		text = content.Text
+	case "image":
+		var content struct {
+			ImageKey string `json:"image_key"`
+		}
+		if json.Unmarshal([]byte(raw), &content) != nil || strings.TrimSpace(content.ImageKey) == "" {
+			return im.Inbound{}, false
+		}
+		atts = append(atts, im.Attachment{
+			Key:  content.ImageKey,
+			Kind: "image",
+			Name: content.ImageKey + ".png",
+		})
+	case "file":
+		var content struct {
+			FileKey  string `json:"file_key"`
+			FileName string `json:"file_name"`
+		}
+		if json.Unmarshal([]byte(raw), &content) != nil || strings.TrimSpace(content.FileKey) == "" {
+			return im.Inbound{}, false
+		}
+		name := strings.TrimSpace(content.FileName)
+		if name == "" {
+			name = content.FileKey
+		}
+		atts = append(atts, im.Attachment{
+			Key:  content.FileKey,
+			Kind: "file",
+			Name: name,
+		})
+	case "post":
+		t, pa := parsePostContent(raw)
+		text, atts = t, pa
+		if strings.TrimSpace(text) == "" && len(atts) == 0 {
+			return im.Inbound{}, false
+		}
+	default:
 		return im.Inbound{}, false
 	}
-	text := content.Text
+
 	direct := str(m.ChatType) == "p2p"
 	for _, mn := range m.Mentions {
 		key := str(mn.Key)
@@ -205,8 +250,15 @@ func Inbound(e *larkim.P2MessageReceiveV1) (im.Inbound, bool) {
 	if thread == "" {
 		thread = str(m.RootId)
 	}
-	return im.Inbound{User: im.User{ID: str(s.SenderId.OpenId)}, Chat: str(m.ChatId), MessageID: str(m.MessageId),
-		Thread: thread, Text: strings.TrimSpace(text), Direct: direct || thread != ""}, true
+	return im.Inbound{
+		User:        im.User{ID: str(s.SenderId.OpenId)},
+		Chat:        str(m.ChatId),
+		MessageID:   str(m.MessageId),
+		Thread:      thread,
+		Text:        strings.TrimSpace(text),
+		Direct:      direct || thread != "",
+		Attachments: atts,
+	}, true
 }
 
 // CardAction converts a card.action.trigger callback.
