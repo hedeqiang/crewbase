@@ -37,7 +37,7 @@ import {
   type Profile,
   type Theme,
 } from "../store";
-import { Avatar, AvatarRaw, channelColor, MeAvatar } from "./Avatar";
+import { Avatar, channelColor, MeAvatar } from "./Avatar";
 import { ListToggle } from "./Header";
 import { RowMenuButton, RowMenuHost, openAddToFolder, openNewFolder, openRowMenu } from "./RowMenu";
 import { Popover, useMenu } from "./Popover";
@@ -467,34 +467,54 @@ export function SessionList() {
         })}
         {empty && !loaded && <Skeleton kind="rows" n={6} />}
         {empty && loaded && (
-          <div className="lempty-wrap">
-            <div className="lempty-card">
-              <div className="lempty-crew" aria-hidden>
-                <span className="lempty-av side l">
-                  <AvatarRaw color="#8b7cf6" shape="cloud" face="smile" size={28} name="" />
+          <div className="lempty-slots">
+            <div className="lsec">
+              <span>{t("list.agents")}</span>
+            </div>
+            {manage ? (
+              <button type="button" className="lslot act" onClick={() => openNewAgent()}>
+                <span className="lslot-av" aria-hidden>
+                  <Plus size={15} />
                 </span>
-                <span className="lempty-av mid">
-                  <AvatarRaw color="#3987e5" shape="sq" face="eyes" size={38} name="" />
+                <span className="lslot-t">
+                  <b>{t("list.emptyCta")}</b>
+                  <span>{t("list.emptyCtaSub")}</span>
                 </span>
-                <span className="lempty-av side r">
-                  <AvatarRaw color="#1fb5a8" shape="cat" face="visor" size={28} name="" />
+              </button>
+            ) : (
+              <div className="lslot ro">
+                <span className="lslot-av" aria-hidden>
+                  <Bot size={15} />
+                </span>
+                <span className="lslot-t">
+                  <b>{t("list.emptyTitle")}</b>
+                  <span>{t("list.empty")}</span>
                 </span>
               </div>
-              <b className="lempty-title">{t("list.emptyTitle")}</b>
-              <p className="small muted lempty-desc">{t("list.empty")}</p>
-              {manage && (
-                <div className="lempty-acts">
-                  <button type="button" className="lempty-btn pri" onClick={() => openNewAgent()}>
-                    <Bot size={14} />
-                    <span>{t("list.newAgent")}</span>
-                  </button>
-                  <button type="button" className="lempty-btn" onClick={() => void newChat()}>
-                    <MessageSquare size={14} />
-                    <span>{t("list.newChat")}</span>
-                    <kbd>{keyLabel("newChat")}</kbd>
-                  </button>
-                </div>
-              )}
+            )}
+            <div className="lslot ghost g1" aria-hidden>
+              <span className="lslot-av">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none">
+                  <circle cx="9" cy="11" r="1.4" fill="currentColor" />
+                  <circle cx="15" cy="11" r="1.4" fill="currentColor" />
+                  <path d="M9.5 15c1.5 1.1 3.5 1.1 5 0" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+              </span>
+              <span className="lslot-bars">
+                <i style={{ width: "54%" }} />
+                <i className="s" style={{ width: "78%" }} />
+              </span>
+            </div>
+            <div className="lslot ghost g2" aria-hidden>
+              <span className="lslot-av">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none">
+                  <rect x="7" y="10" width="10" height="3.2" rx="1.6" fill="currentColor" />
+                </svg>
+              </span>
+              <span className="lslot-bars">
+                <i style={{ width: "44%" }} />
+                <i className="s" style={{ width: "64%" }} />
+              </span>
             </div>
           </div>
         )}
