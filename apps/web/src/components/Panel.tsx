@@ -1,6 +1,6 @@
 import { WorkTasks } from "./Working";
 import { lazy, Suspense, useEffect, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
-import { Settings2, Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, Puzzle, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, UserPlus, X, CornerDownRight } from "lucide-react";
+import { Settings2, Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, Puzzle, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, TerminalSquare, UserPlus, X, CornerDownRight } from "lucide-react";
 import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { activeModel, detailLabel, effortLabel, hhmm, modeLabel, modelLabel, pillTone, statusLabel, until } from "../format";
@@ -18,6 +18,7 @@ import { confirmDialog } from "./Confirm";
 // they pull in: settings pages, the library, code review, file viewer)
 const FilesTab = lazy(() => import("./Files").then((m) => ({ default: m.FilesTab })));
 const CodeTab = lazy(() => import("./Code").then((m) => ({ default: m.CodeTab })));
+const TerminalTab = lazy(() => import("./TerminalTab").then((m) => ({ default: m.TerminalTab })));
 const LibraryTab = lazy(() => import("./Library").then((m) => ({ default: m.LibraryTab })));
 const DocsTab = lazy(() => import("./settings/AgentDocs").then((m) => ({ default: m.DocsTab })));
 const PreviewTab = lazy(() => import("./PreviewTab").then((m) => ({ default: m.PreviewTab })));
@@ -56,13 +57,14 @@ export function Panel() {
   }, [tab, agent?.id]);
   if (!agent) return null;
   const chat = agent.kind === "chat";
-  const view: typeof tab = (!desktopTier && tab === "files") || (chat && (tab === "files" || tab === "code" || tab === "library" || tab === "schedule" || tab === "docs")) || (tab === "docs" && !docsOn) ? "task" : tab;
+  const view: typeof tab = (!desktopTier && (tab === "files" || tab === "terminal")) || (chat && (tab === "files" || tab === "code" || tab === "terminal" || tab === "library" || tab === "schedule" || tab === "docs")) || (tab === "docs" && !docsOn) ? "task" : tab;
   // a plain chat has no workspace to browse (an HTML answer can still be previewed)
   const tabs: [typeof tab, string, ReactNode][] = [
     ["task", t("panel.task"), <ListChecks size={16} />],
     ...(chat ? [] : ([["schedule", t("sched.tab"), <CalendarClock size={16} />]] as [typeof tab, string, ReactNode][])),
     ...(chat || !desktopTier ? [] : ([["files", t("panel.files"), <FolderTree size={16} />]] as [typeof tab, string, ReactNode][])),
     ...(chat ? [] : ([["code", t("panel.code"), <Code2 size={16} />]] as [typeof tab, string, ReactNode][])),
+    ...(chat || !desktopTier ? [] : ([["terminal", t("panel.terminal"), <TerminalSquare size={16} />]] as [typeof tab, string, ReactNode][])),
     ["preview", t("panel.preview"), <Eye size={16} />],
     ...(chat ? [] : ([["library", t("lib.title"), <LibraryIcon size={16} />]] as [typeof tab, string, ReactNode][])),
     ...(!chat && docsOn ? ([["docs", t("adx.tab"), <FileText size={16} />]] as [typeof tab, string, ReactNode][]) : []),
@@ -73,7 +75,7 @@ export function Panel() {
   const pluginTab = view.startsWith("ui:") ? pluginTabs.find((c) => "ui:" + c.key === view) : undefined;
   return (
     <aside
-      className={"panel" + (view === "preview" || view === "docs" ? " wide" : view === "files" || view === "code" ? " files-wide" : "")}
+      className={"panel" + (view === "preview" || view === "docs" ? " wide" : view === "files" || view === "code" || view === "terminal" ? " files-wide" : "")}
       style={{ width: pw.width }}
       data-resizing={pw.dragging || undefined}
     >
@@ -139,6 +141,7 @@ export function Panel() {
         <Suspense fallback={null}>
         {view === "files" && <FilesTab agent={agent} />}
         {view === "code" && <CodeTab key={"code:" + agent.id} agent={agent} session={channel ? agent.session : current ?? agent.session} />}
+        {view === "terminal" && <TerminalTab key={"term:" + agent.id} agent={agent} />}
         {view === "library" && <LibraryTab />}
         {view === "docs" && <DocsTab />}
         {view === "preview" && <PreviewTab key={"prv:" + (current ?? agent.session)} session={current ?? agent.session} />}
@@ -542,7 +545,7 @@ const DEFAULT_W: Record<WidthKey, number> = { narrow: 330, files: 720, preview: 
 const MIN_W = 300;
 
 function widthKey(tab: string): WidthKey {
-  if (tab === "files" || tab === "code") return "files";
+  if (tab === "files" || tab === "code" || tab === "terminal") return "files";
   if (tab === "preview" || tab === "docs") return "preview";
   return "narrow";
 }

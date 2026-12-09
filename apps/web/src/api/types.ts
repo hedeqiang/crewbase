@@ -1503,3 +1503,13 @@ export interface HookRunResult {
   stderr: string;
   error?: string;
 }
+
+// ---- Interactive PTY Terminal (features/terminal)
+
+export interface TerminalStatus {
+  running: boolean;
+  pid?: number;
+  cwd?: string;
+  shell?: string;
+  buffer?: string;
+}

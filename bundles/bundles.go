@@ -72,6 +72,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/taskboard"
 	_ "github.com/hedeqiang/crewbase/features/teams"
 	_ "github.com/hedeqiang/crewbase/features/telemetry"
+	_ "github.com/hedeqiang/crewbase/features/terminal"
 	_ "github.com/hedeqiang/crewbase/features/toolsbasic"
 	_ "github.com/hedeqiang/crewbase/features/topics"
 	_ "github.com/hedeqiang/crewbase/features/usage"
@@ -260,6 +261,8 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "git-api", Name: "@crewbase/git-api"},
 	{ID: "webhooks-api", Name: "@crewbase/webhooks-api"},
 	{ID: "hooks-api", Name: "@crewbase/hooks-api"},
+	{ID: "terminal", Name: "@crewbase/terminal"},
+	{ID: "terminal-api", Name: "@crewbase/terminal-api"},
 	{ID: "open-artifact-api", Name: "@crewbase/open-artifact-api"},
 	{ID: "artideck-api", Name: "@crewbase/artideck-api"},
 	{ID: "lark-api", Name: "@crewbase/lark-api"},
