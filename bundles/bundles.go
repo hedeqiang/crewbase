@@ -43,6 +43,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/heartbeat"
 	_ "github.com/hedeqiang/crewbase/features/im"
 	_ "github.com/hedeqiang/crewbase/features/imconfig"
+	_ "github.com/hedeqiang/crewbase/features/lark"
 	_ "github.com/hedeqiang/crewbase/features/library"
 	_ "github.com/hedeqiang/crewbase/features/linkpreview"
 	_ "github.com/hedeqiang/crewbase/features/mcp"
@@ -190,6 +191,9 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	// Artideck (docs/artideck.md): idle until installed and turned on in
 	// Settings › Plugins & skills › Apps › Artideck. Coexists with Open Artifact.
 	{ID: "artideck", Name: "@crewbase/artideck", Config: map[string]any{"dir": "${root}"}},
+	// Lark / Feishu CLI (larksuite/cli): idle until installed and enabled in
+	// Settings › Plugins & skills › Apps › Lark CLI.
+	{ID: "lark", Name: "@crewbase/lark", Config: map[string]any{"dir": "${root}"}},
 	// Nightly: agents curate an overgrown MEMORY.md (backed up first).
 	{ID: "memory-tidy", Name: "@crewbase/memory-tidy"},
 	{ID: "memory-working", Name: "@crewbase/memory-working"},
@@ -253,6 +257,7 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "webhooks-api", Name: "@crewbase/webhooks-api"},
 	{ID: "open-artifact-api", Name: "@crewbase/open-artifact-api"},
 	{ID: "artideck-api", Name: "@crewbase/artideck-api"},
+	{ID: "lark-api", Name: "@crewbase/lark-api"},
 	// Link cards (docs/previews.md): GET /api/unfurl, public addresses only.
 	{ID: "linkpreview", Name: "@crewbase/linkpreview"},
 	// 预览: preview_open and the right panel's preview tab (docs/previews.md).

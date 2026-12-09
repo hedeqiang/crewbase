@@ -5,6 +5,7 @@ import { Fragment, useState, type ReactNode } from "react";
 import { AgentDocsDialog, AgentDocsIcon, useAgentDocs } from "../AgentDocs";
 import { OpenArtifactDialog, OpenArtifactIcon, oaInstalled, useOpenArtifact } from "../OpenArtifact";
 import { ArtideckDialog, ArtideckIcon, adkInstalled, useArtideck } from "../Artideck";
+import { LarkDialog, LarkIcon, useLark } from "../Lark";
 import { Check, ClipboardPaste, ExternalLink, LogIn } from "lucide-react";
 import { API, openExternal, type MarketEntry } from "../../../api";
 import { t } from "../../../i18n";
@@ -75,6 +76,8 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
   const [oaOpen, setOaOpen] = useState(false);
   const adk = useArtideck();
   const [adkOpen, setAdkOpen] = useState(false);
+  const lark = useLark();
+  const [larkOpen, setLarkOpen] = useState(false);
   const servers = d.servers ?? [];
   const mark = (id: string, on: boolean) => setBusy((b) => ({ ...b, [id]: on }));
   const fail = (id: string, e: unknown) => setErrs((x) => ({ ...x, [id]: errMsg(e) }));
@@ -264,7 +267,21 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
     onAct: () => setAdkOpen(true),
     manage: true,
   };
-  const apps = [...(docsShown ? [docsRow] : []), ...(oaShown ? [oaRow] : []), ...(adkShown ? [adkRow] : [])];
+  const larkShown = (kind === "all" || kind === "mcp") && matches(q, t("lark.title"), "Lark CLI", "Feishu CLI", "飞书", t("lark.short"), "lark feishu calendar doc docs base bitable sheets slides drive mail task wiki meeting approval okr im");
+  const larkRow: Row = {
+    key: "app:lark",
+    name: t("lark.title"),
+    desc: t("lark.short"),
+    icon: <LarkIcon />,
+    badge: { label: t("lark.badge"), tone: "" as const },
+    verb: "add",
+    version: lark.st?.installed ? lark.st.version : undefined,
+    state: lark.st?.busy ? "busy" : lark.st?.installed ? (lark.st.enabled && lark.st.error ? "error" : "added") : "idle",
+    error: lark.st?.enabled && lark.st.error ? lark.st.error : undefined,
+    onAct: () => setLarkOpen(true),
+    manage: true,
+  };
+  const apps = [...(docsShown ? [docsRow] : []), ...(oaShown ? [oaRow] : []), ...(adkShown ? [adkRow] : []), ...(larkShown ? [larkRow] : [])];
   return (
     <>
       {!q && <PasteHero onPaste={onPaste} />}
@@ -304,6 +321,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
           }} />}
       {oaOpen && <OpenArtifactDialog onClose={() => setOaOpen(false)} />}
       {adkOpen && <ArtideckDialog onClose={() => setAdkOpen(false)} />}
+      {larkOpen && <LarkDialog onClose={() => setLarkOpen(false)} />}
       {dialog && <ConnectDialog item={dialog} target={target} servers={servers} onClose={() => setDialog(null)} onChanged={reload} onSignIn={onSignIn} />}
     </>
   );

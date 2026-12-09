@@ -742,6 +742,55 @@ export interface ArtideckStatus {
   busy?: string;
 }
 
+/** Settings › Lark / Feishu CLI (features/lark). */
+export interface LarkAuthInfo {
+  configured: boolean;
+  brand?: string;
+  appId?: string;
+  identity?: string;
+  loggedIn: boolean;
+  userName?: string;
+  openId?: string;
+  scopesCount?: number;
+  verified?: boolean;
+  verifyError?: string;
+  note?: string;
+}
+
+export interface LarkIMGatewayOption {
+  id: string;
+  appId: string;
+  region: string;
+  brand: string;
+}
+
+export interface LarkPendingFlow {
+  kind: string;
+  verificationUrl?: string;
+  userCode?: string;
+  deviceCode?: string;
+  message?: string;
+  error?: string;
+  done?: boolean;
+  startedAt?: number;
+}
+
+export interface LarkStatus {
+  enabled: boolean;
+  installed: boolean;
+  managed: boolean;
+  binaryPath?: string;
+  version?: string;
+  latest?: string;
+  busy?: string;
+  error?: string;
+  auth: LarkAuthInfo;
+  skillsCount: number;
+  tools?: string[];
+  imGateways?: LarkIMGatewayOption[];
+  pendingFlow?: LarkPendingFlow;
+}
+
 /** An artifact a turn made (open-artifact/artifact or artideck/artifact). */
 export interface ArtifactCardInfo {
   url: string;
