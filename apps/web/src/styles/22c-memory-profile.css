@@ -2,69 +2,108 @@
    (components/Memory.tsx, components/Profile.tsx). */
 
 /* ---- page */
-.memp { max-width: 880px; width: 100%; padding: 18px 28px 40px; box-sizing: border-box; }
-.memp-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.memp-search { flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 12px; border: 1px solid var(--border2); border-radius: var(--r-pill); background: var(--surface); color: var(--muted); transition: border-color var(--dur-hover) ease, box-shadow var(--dur-hover) ease; }
-.memp-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.memp-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: var(--fs-14); color: var(--text); }
+.memp { max-width: 920px; width: 100%; padding: 20px 28px 48px; box-sizing: border-box; }
+.memp-top { display: flex; flex-direction: column; gap: 10px; }
+
+/* unified command search bar with embedded mode switcher */
+.memp-searchbar { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 4px 6px 4px 14px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); box-shadow: 0 1px 2px rgba(20, 20, 20, .03); transition: border-color var(--dur-hover) ease, box-shadow var(--dur-hover) ease; }
+.memp-searchbar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.memp-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; color: var(--muted); }
+.memp-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: var(--fs-14); color: var(--text); height: 32px; }
+.memp-search input::placeholder { color: var(--muted); }
 .memp-search input::-webkit-search-cancel-button { display: none; }
-.memp-filters { display: flex; gap: 8px; flex: none; align-items: center; }
-.memp-sel { padding: 7px 28px 7px 12px; border: 1px solid var(--border2); border-radius: var(--r-pill); background: var(--surface); font-size: var(--fs-13); line-height: 20px; color: var(--text); max-width: 160px; cursor: pointer; }
-.memp-sel:hover { background-color: var(--hover); }
-.memp-sel:focus-visible { outline: 0; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.memp-sep { width: 1px; height: 20px; background: var(--border); flex: none; margin: 0 2px; }
+.memp-modes { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--r-8); background: var(--raised); flex: none; }
+.memp-mbtn { height: 26px; padding: 0 9px; border-radius: var(--r-6); font-size: var(--fs-12); font-weight: 500; color: var(--muted); white-space: nowrap; transition: background var(--dur-hover) ease, color var(--dur-hover) ease, box-shadow var(--dur-hover) ease; }
+.memp-mbtn:hover { color: var(--text); }
+.memp-mbtn.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(20, 20, 20, .06), 0 0 0 1px var(--border); }
 
-.memp-kinds { display: flex; gap: 4px; margin: 14px 0 6px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+/* agent avatar pills + time range ribbon */
+.memp-ribbon { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.memp-agents { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; flex: 1; }
+.memp-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--surface); font-size: var(--fs-12); font-weight: 500; color: var(--text2); white-space: nowrap; transition: background var(--dur-hover) ease, border-color var(--dur-hover) ease, color var(--dur-hover) ease; }
+.memp-chip:hover { background: var(--hover); border-color: var(--border2); color: var(--text); }
+.memp-chip.on { background: var(--text); border-color: var(--text); color: var(--surface); }
+.memp-range { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: var(--r-8); background: var(--raised); border: 1px solid var(--border); flex: none; }
+.memp-rbtn { height: 24px; padding: 0 8px; border-radius: var(--r-6); font-size: var(--fs-12); font-weight: 500; color: var(--muted); white-space: nowrap; transition: background var(--dur-hover) ease, color var(--dur-hover) ease; }
+.memp-rbtn:hover { color: var(--text); }
+.memp-rbtn.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(20, 20, 20, .06); }
+
+/* category filter strip with subtle tinted icons & counts */
+.memp-kinds { display: flex; gap: 6px; margin: 16px 0 8px; padding: 4px; border-radius: var(--r-12); background: var(--raised); border: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .memp-kinds::-webkit-scrollbar { display: none; }
-.memp-kind { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 10px 10px; font-size: var(--fs-13); font-weight: 500; color: var(--text2); white-space: nowrap; flex: none; }
-.memp-kind:hover { color: var(--text); }
-.memp-kind .n { font-size: var(--fs-11); font-weight: 600; color: var(--muted); background: var(--active); border-radius: var(--r-pill); padding: 0 6px; line-height: 17px; min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }
-.memp-kind[aria-selected="true"] { color: var(--text); }
-.memp-kind[aria-selected="true"]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--text); }
-.memp-kind[aria-selected="true"] .n { background: var(--text); color: var(--surface); }
+.memp-kind { flex: 1 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 34px; padding: 0 12px; border-radius: var(--r-8); border: 1px solid transparent; font-size: var(--fs-13); font-weight: 500; color: var(--text2); white-space: nowrap; transition: background var(--dur-hover) ease, color var(--dur-hover) ease, border-color var(--dur-hover) ease, box-shadow var(--dur-hover) ease; }
+.memp-kind:hover { color: var(--text); background: var(--hover); }
+.memp-kico { display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.memp-kind[data-kind="memory"] .memp-kico { color: var(--seg-memory); }
+.memp-kind[data-kind="team"] .memp-kico { color: var(--accent-text); }
+.memp-kind[data-kind="working"] .memp-kico { color: var(--ok-text); }
+.memp-kind[data-kind="doc"] .memp-kico { color: var(--seg-messages); }
+.memp-kind .n { font-size: var(--fs-11); font-weight: 600; color: var(--muted); background: var(--sunken); border-radius: var(--r-pill); padding: 0 6px; line-height: 18px; min-width: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.memp-kind[aria-selected="true"] { background: var(--surface); color: var(--text); border-color: var(--border2); box-shadow: 0 1px 2px rgba(20, 20, 20, .05); }
+.memp-kind[aria-selected="true"] .n { background: var(--active); color: var(--text); }
 
+/* collapsible agent / team groups */
 .memp-group { margin-top: 22px; }
-.memp-gh { display: flex; align-items: center; gap: 10px; margin: 0 2px 8px; }
+.memp-gh { width: 100%; display: flex; align-items: center; gap: 8px; padding: 4px 4px 10px; text-align: left; color: var(--text); }
+.memp-gchev { display: inline-flex; color: var(--muted); flex: none; }
+.memp-gh:hover .memp-gchev { color: var(--text); }
 .memp-gh b { font-size: var(--fs-14); font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.memp-gn { font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; }
+.memp-gn { font-size: var(--fs-11); font-weight: 500; color: var(--muted); background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-pill); padding: 0 7px; line-height: 18px; font-variant-numeric: tabular-nums; flex: none; }
+.memp-gline { flex: 1; height: 1px; background: var(--border); margin-left: 6px; opacity: .7; }
 .memp-gico { width: 24px; height: 24px; border-radius: var(--r-8); display: grid; place-items: center; background: var(--active); color: var(--text2); flex: none; }
-.memp-list { border: 1px solid var(--border); border-radius: var(--r-12); background: var(--surface); overflow: hidden; }
-.memp-list.inpanel { border-radius: var(--r-8); }
+.memp-list { border: 1px solid var(--border); border-radius: var(--r-14); background: var(--surface); overflow: hidden; box-shadow: 0 1px 2px rgba(20, 20, 20, .03); }
+.memp-list.inpanel { border-radius: var(--r-8); box-shadow: none; }
 .memp-none { padding: 2px 0 4px; line-height: 1.5; }
 .memp-more { display: block; width: 100%; padding: 8px 12px; font-size: var(--fs-12); font-weight: 500; color: var(--text2); text-align: left; border-top: 1px solid var(--border); }
 .memp-more:hover { background: var(--hover); color: var(--text); }
 
+/* informative empty guide */
+.memp-empty { margin-top: 24px; padding: 32px 24px 26px; border: 1px dashed var(--border2); border-radius: var(--r-14); background: color-mix(in srgb, var(--surface) 60%, transparent); display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.memp-empty-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; max-width: 440px; }
+.memp-empty-ico { width: 44px; height: 44px; border-radius: var(--r-12); display: grid; place-items: center; background: color-mix(in srgb, var(--seg-memory) 13%, var(--surface)); color: var(--seg-memory); border: 1px solid color-mix(in srgb, var(--seg-memory) 24%, transparent); margin-bottom: 4px; }
+.memp-empty-hero b { font-size: var(--fs-15); font-weight: 600; color: var(--text); }
+.memp-empty-hero p { margin: 0; line-height: 1.55; }
+.memp-guide { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.memp-gcard { padding: 14px 14px 15px; border-radius: var(--r-12); border: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; gap: 6px; }
+.memp-gcard b { font-size: var(--fs-13); font-weight: 600; color: var(--text); margin-top: 2px; }
+.memp-gcard p { margin: 0; line-height: 1.5; }
+.memp-gcard[data-kind="memory"] .memrow-ico { color: var(--seg-memory); background: color-mix(in srgb, var(--seg-memory) 13%, transparent); }
+.memp-gcard[data-kind="team"] .memrow-ico { color: var(--accent-text); background: var(--accent-soft); }
+.memp-gcard[data-kind="working"] .memrow-ico { color: var(--ok-text); background: var(--ok-soft); }
+
 /* ---- an entry */
-.memrow { position: relative; display: flex; gap: 10px; padding: 11px 12px 11px 14px; align-items: flex-start; }
+.memrow { position: relative; display: flex; gap: 12px; padding: 14px 16px; align-items: flex-start; transition: background var(--dur-hover) ease; }
 .memrow + .memrow { border-top: 1px solid var(--border); }
 .memrow:hover { background: var(--raised); }
 .memrow.on { background: var(--raised); }
-.memrow-ico { width: 24px; height: 24px; border-radius: var(--r-6); display: grid; place-items: center; flex: none; margin-top: 1px; color: var(--text2); background: var(--active); }
+.memrow-ico { width: 28px; height: 28px; border-radius: var(--r-8); display: grid; place-items: center; flex: none; margin-top: 1px; color: var(--text2); background: var(--active); }
 .memrow[data-kind="memory"] .memrow-ico { color: var(--seg-memory); background: color-mix(in srgb, var(--seg-memory) 13%, transparent); }
 .memrow[data-kind="team"] .memrow-ico { color: var(--accent-text); background: var(--accent-soft); }
 .memrow[data-kind="task"] .memrow-ico, .memrow[data-kind="note"] .memrow-ico { color: var(--ok-text); background: var(--ok-soft); }
 .memrow[data-kind="doc"] .memrow-ico { color: var(--seg-messages); background: color-mix(in srgb, var(--seg-messages) 13%, transparent); }
 .memrow-main { flex: 1; min-width: 0; }
-.memrow-text { font-size: var(--fs-14); line-height: 1.55; color: var(--text); overflow-wrap: anywhere; }
+.memrow-text { font-size: var(--fs-14); line-height: 1.6; color: var(--text); overflow-wrap: anywhere; }
 .memrow-text[role="button"] { cursor: pointer; }
 .memrow-text.clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.memrow-text mark { background: var(--amber-soft); color: inherit; border-radius: 3px; padding: 0 1px; }
+.memrow-text mark { background: var(--amber-soft); color: inherit; border-radius: 3px; padding: 0 2px; }
 .memrow-name { font-weight: 600; margin-right: 6px; }
-.memrow-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 4px; font-size: var(--fs-12); color: var(--muted); }
-.memrow-sec { color: var(--text2); background: var(--active); border-radius: var(--r-4); padding: 0 6px; line-height: 18px; }
+.memrow-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 7px; font-size: var(--fs-12); color: var(--muted); }
+.memrow-sec { color: var(--text2); background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-6); padding: 0 7px; line-height: 19px; font-weight: 500; }
 .memrow-kind { color: var(--text2); }
-.memrow-src { display: inline-flex; align-items: center; gap: 4px; color: var(--accent-text); font-size: var(--fs-12); max-width: 220px; min-width: 0; }
+.memrow-src { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); font-size: var(--fs-12); font-weight: 500; max-width: 240px; min-width: 0; transition: background var(--dur-hover) ease; }
 .memrow-src span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.memrow-src:hover span { text-decoration: underline; }
-.memrow-tools { display: flex; gap: 2px; flex: none; opacity: 0; transition: opacity var(--dur-hover) ease; }
+.memrow-src:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.memrow-tools { display: flex; gap: 2px; flex: none; padding: 2px; border-radius: var(--r-8); background: var(--surface); border: 1px solid var(--border); box-shadow: 0 2px 8px rgba(20, 20, 20, .06); opacity: 0; transition: opacity var(--dur-hover) ease; }
 .memrow:hover .memrow-tools, .memrow:focus-within .memrow-tools { opacity: 1; }
 @media (hover: none) {
   .memrow-tools { opacity: 1; }
   .memrow.compact { flex-wrap: wrap; }
-  .memrow.compact .memrow-tools { position: static; order: 3; flex-basis: 100%; padding: 0 0 0 26px; background: none; box-shadow: none; }
+  .memrow.compact .memrow-tools { position: static; order: 3; flex-basis: 100%; padding: 0 0 0 26px; background: none; border: 0; box-shadow: none; }
 }
-.memrow-tools .ix { width: 28px; height: 28px; position: relative; }
+.memrow-tools .ix { width: 26px; height: 26px; position: relative; }
 .memrow-tools .ix.dng:hover { color: var(--danger-text); background: var(--danger-soft); }
-.memrow-tools .ix[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 4px); left: 50%; translate: -50% 2px; padding: 3px 8px; border-radius: var(--r-6); background: var(--text); color: var(--surface); font-size: var(--fs-12); font-weight: 500; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--dur-fast) ease, translate var(--dur-fast) ease; z-index: var(--z-sticky); }
+.memrow-tools .ix[data-tip]::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 6px); left: 50%; translate: -50% 2px; padding: 3px 8px; border-radius: var(--r-6); background: var(--text); color: var(--surface); font-size: var(--fs-12); font-weight: 500; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity var(--dur-fast) ease, translate var(--dur-fast) ease; z-index: var(--z-sticky); }
 .memrow-tools .ix[data-tip]:hover::after, .memrow-tools .ix[data-tip]:focus-visible::after { opacity: 1; translate: -50% 0; }
 .memrow-tools .btn.sm { height: 26px; padding: 0 10px; font-size: var(--fs-12); }
 .memrow-edit .fi, .memrow-wrong .fi { display: block; font-size: var(--fs-14); line-height: 1.5; background: var(--surface); }
@@ -72,7 +111,7 @@
 .memrow-acts { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .memrow-acts .small { margin-right: auto; }
 .memrow-acts .btn, .memrow-del .btn { height: 28px; }
-.memrow-wrong { margin-top: 10px; padding: 10px 12px 12px; border-radius: var(--r-8); background: var(--surface); border: 1px solid var(--border2); animation: memrow-in var(--dur-normal) var(--ease-out); }
+.memrow-wrong { margin-top: 10px; padding: 12px 14px; border-radius: var(--r-12); background: var(--surface); border: 1px solid var(--border2); box-shadow: 0 2px 10px rgba(20, 20, 20, .05); animation: memrow-in var(--dur-normal) var(--ease-out); }
 .memrow-wq { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: var(--fs-13); color: var(--amber-text); }
 .memrow-wq b { font-weight: 600; color: var(--text); }
 .memrow-tell { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; font-size: var(--fs-12); color: var(--text2); line-height: 1.45; cursor: pointer; }
@@ -86,16 +125,14 @@
 
 /* compact rows in the agent panel */
 .memrow.compact { padding: 9px 8px 9px 10px; gap: 8px; }
-.memrow.compact .memrow-ico { width: 20px; height: 20px; }
+.memrow.compact .memrow-ico { width: 20px; height: 20px; border-radius: var(--r-6); }
 .memrow.compact .memrow-ico svg { width: 12px; height: 12px; }
 .memrow.compact .memrow-text { font-size: var(--fs-13); line-height: 1.5; }
-.memrow.compact .memrow-meta { gap: 2px 10px; margin-top: 2px; }
+.memrow.compact .memrow-meta { gap: 2px 10px; margin-top: 3px; }
 .memrow.compact .memrow-tools .ix { width: 24px; height: 24px; }
-/* in the narrow panel the tools float over the row's corner on hover
-   instead of taking a column from the text */
 .memrow.compact .memrow-tools { position: absolute; top: 6px; right: 6px; padding: 2px; border-radius: var(--r-8); background: var(--raised); box-shadow: 0 0 0 1px var(--border); }
 .memrow.compact .memrow-tools .ix[data-tip]::after { bottom: auto; top: calc(100% + 4px); }
-.memrow.compact .memrow-src { max-width: 140px; }
+.memrow.compact .memrow-src { max-width: 140px; padding: 0 6px; }
 
 /* ---- 档案 */
 .apf-sech { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -163,25 +200,24 @@
 
 @media (max-width: 820px) {
   .memp { padding: 14px 16px 32px; }
-  .memp-filters { flex: 1 1 100%; }
-  .memp-sel { flex: 1; max-width: none; min-width: 0; }
-  .memrow { padding: 10px 10px 10px 12px; flex-wrap: wrap; }
-  .memrow:not(.compact) .memrow-tools { order: 3; flex-basis: 100%; padding-left: 30px; margin: -2px 0 -4px -6px; opacity: 1; }
+  .memp-guide { grid-template-columns: 1fr; }
+  .memp-searchbar { flex-wrap: wrap; padding: 6px 8px 6px 12px; }
+  .memp-sep { display: none; }
+  .memp-modes { width: 100%; justify-content: space-between; }
+  .memp-mbtn { flex: 1; }
+  .memrow { padding: 12px 12px; flex-wrap: wrap; }
+  .memrow:not(.compact) .memrow-tools { order: 3; flex-basis: 100%; margin: 2px 0 -2px 40px; background: none; border: 0; box-shadow: none; padding: 0; opacity: 1; }
   .memrow-tools .ix[data-tip]::after { display: none; }
-  .memrow-src { max-width: 160px; }
+  .memrow-src { max-width: 180px; }
 }
 
 @media (max-width: 520px) {
-  .memp-kinds { flex-wrap: wrap; gap: 6px; border-bottom: 0; overflow: visible; }
-  .memp-kind { padding: 4px 10px; border-radius: var(--r-pill); background: var(--active); }
-  .memp-kind[aria-selected="true"] { background: var(--text); color: var(--surface); }
-  .memp-kind[aria-selected="true"]::after { display: none; }
-  .memp-kind .n { background: transparent; padding: 0; min-width: 0; }
-  .memp-kind[aria-selected="true"] .n { background: transparent; color: inherit; opacity: .7; }
+  .memp-kinds { gap: 4px; padding: 3px; }
+  .memp-kind { flex: 0 0 auto; padding: 0 10px; }
   .memrow-tools .ix[data-tip]::after { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .memrow-wrong, .memrow-del, .apf-detail { animation: none; }
-  .memrow-tools, .apf-chev, .memp-search, .apf-mark::after, .memrow-tools .ix[data-tip]::after { transition: none; }
+  .memrow-tools, .apf-chev, .memp-searchbar, .apf-mark::after, .memrow-tools .ix[data-tip]::after { transition: none; }
 }
