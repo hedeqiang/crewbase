@@ -23,7 +23,7 @@ type Config struct {
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/agentdocs",
 	Inject:      []string{agent.ServiceKey, mcp.ServiceKey, credentials.ServiceKey},
-	Description: "Open Agent Docs: pages people and agents write together; each agent gets its own identity, and comments that call it become its tasks.",
+	Description: "Open Agent Artifacts: shared library of docs, databases, dashboards, slides and web artifacts where each agent gets its own identity and comments wake it.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
@@ -76,7 +76,7 @@ var Plugin = kernel.Register(kernel.Spec{
 var APIPlugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/agentdocs-api",
 	Inject:      []string{gateway.ServiceKey, ServiceKey},
-	Description: "Settings API of the Open Agent Docs connection.",
+	Description: "Settings API of the Open Agent Artifacts connection.",
 	Apply: func(c *kernel.Context) error {
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 		s := kernel.Use[*Service](c, ServiceKey)

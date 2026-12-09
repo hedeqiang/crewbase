@@ -223,10 +223,10 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
     { id: "skill" as const, label: t("mk3.k.skill"), n: count("skill") },
     { id: "plugin" as const, label: t("mk3.k.plugin"), n: count("plugin") },
   ];
-  const docsShown = (kind === "all" || kind === "mcp") && matches(q, "Open Agent Docs", t("ad.short"), "文档 docs notion");
+  const docsShown = (kind === "all" || kind === "mcp") && matches(q, "Open Agent Artifacts", "Open Agent Docs", t("ad.short"), "文档 作品 数据库 docs artifacts notion");
   const docsRow: Row = {
     key: "app:agentdocs",
-    name: "Open Agent Docs",
+    name: "Open Agent Artifacts",
     desc: t("ad.short"),
     icon: <AgentDocsIcon />,
     badge: { label: t("ad.badge"), tone: "" as const },

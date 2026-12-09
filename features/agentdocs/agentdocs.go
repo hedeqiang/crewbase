@@ -1,4 +1,5 @@
-// Package agentdocs connects Open Agent Docs (github.com/kadaliao/open-agent-docs),
+// Package agentdocs connects Open Agent Artifacts (formerly Open Agent Docs,
+// github.com/kadaliao/open-agent-artifacts),
 // a self-hosted document server where people and agents write pages
 // together, as an app:
 //
@@ -770,18 +771,33 @@ func (s *Service) deliver(id Identity, n Note) error {
 	return err
 }
 
-// TaskText is what the agent is told when a comment calls it.
+// TaskText is what the agent is told when a comment or suggestion notification calls it.
 func TaskText(n Note, server string) string {
 	var b strings.Builder
-	who := n.Comment.Author.Name
-	if who == "" {
-		who = "Someone"
-	}
 	title := n.Page.Title
 	if title == "" {
 		title = "a page"
 	}
-	fmt.Fprintf(&b, "%s called you in a comment on the document 「%s」", who, title)
+	if n.Type == "suggestion" || (n.ThreadID == "" && strings.TrimSpace(n.Comment.Body) == "") {
+		fmt.Fprintf(&b, "Update on your suggestion on 「%s」", title)
+		if n.Page.URL != "" {
+			fmt.Fprintf(&b, " (%s)", n.Page.URL)
+		}
+		b.WriteString(":\n")
+		if q := strings.TrimSpace(n.Quote); q != "" {
+			fmt.Fprintf(&b, "\nPassage: \"%s\"\n", clip(q, 600))
+		}
+		if p := strings.TrimSpace(n.Prompt); p != "" {
+			b.WriteString("\n" + clip(p, 4000) + "\n")
+		}
+		fmt.Fprintf(&b, "\nUse the %s__… tools (e.g. %s__read_page, page id %s) if further follow-up is needed.", server, server, n.Page.ID)
+		return b.String()
+	}
+	who := n.Comment.Author.Name
+	if who == "" {
+		who = "Someone"
+	}
+	fmt.Fprintf(&b, "%s called you in a comment on 「%s」", who, title)
 	if n.Page.URL != "" {
 		fmt.Fprintf(&b, " (%s)", n.Page.URL)
 	}
@@ -795,9 +811,14 @@ func TaskText(n Note, server string) string {
 	if p := strings.TrimSpace(n.Prompt); p != "" {
 		b.WriteString("\n" + clip(p, 4000) + "\n")
 	}
-	fmt.Fprintf(&b, "\nUse the %s__… tools: read the page (%s__read_page, page id %s), make the change asked for, "+
-		"then reply in the comment thread (%s__comment, thread %s) saying what you did. Reply there even when you cannot do it, and say why.",
-		server, server, n.Page.ID, server, n.ThreadID)
+	if n.ThreadID != "" {
+		fmt.Fprintf(&b, "\nUse the %s__… tools: read the page (%s__read_page, page id %s), make the change asked for, "+
+			"then reply in the comment thread (%s__comment, thread %s) saying what you did. Reply there even when you cannot do it, and say why.",
+			server, server, n.Page.ID, server, n.ThreadID)
+	} else {
+		fmt.Fprintf(&b, "\nUse the %s__… tools: read the page (%s__read_page, page id %s) and apply the requested change.",
+			server, server, n.Page.ID)
+	}
 	return b.String()
 }
 

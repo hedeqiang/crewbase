@@ -14,7 +14,7 @@ import { docsEmbeddable, openSettings, refreshAgentDocs, setState, toast, useSto
 import { Head } from "../Settings";
 import { confirmDialog } from "../Confirm";
 
-const REPO = "https://github.com/kadaliao/open-agent-docs";
+const REPO = "https://github.com/kadaliao/open-agent-artifacts";
 
 export function useAgentDocs() {
   const [st, setSt] = useState<AgentDocsStatus | null>(null);
@@ -74,7 +74,7 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
       <div className="modal mkdlg addlg" role="dialog" aria-modal="true" aria-labelledby="adTitle">
         <div className="mhd">
           <AgentDocsIcon size={32} />
-          <h3 id="adTitle">Open Agent Docs</h3>
+          <h3 id="adTitle">Open Agent Artifacts</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
             <X size={14} />
           </button>
@@ -262,7 +262,7 @@ export function DocsFrame({ src, page = false }: { src: string; page?: boolean }
       </div>
     );
   if (!ready) return <div className="docsframe loading small muted">{t("common.loading")}</div>;
-  return <iframe className="docsframe" src={frameSrc} title="Open Agent Docs" allow="clipboard-read; clipboard-write" />;
+  return <iframe className="docsframe" src={frameSrc} title="Open Agent Artifacts" allow="clipboard-read; clipboard-write" />;
 }
 
 /** 设置 › Open Agent Docs: the whole docs workspace, with its connection. */
@@ -278,7 +278,7 @@ export function DocsPage() {
   if (!docs)
     return (
       <>
-        <Head title="Open Agent Docs" />
+        <Head title="Open Agent Artifacts" />
         <div className="vb">
           <p className="small muted">{t("adx.notConnected")}</p>
         </div>
@@ -287,7 +287,7 @@ export function DocsPage() {
   return (
     <>
       <Head
-        title="Open Agent Docs"
+        title="Open Agent Artifacts"
         sub={[docs.workspace, docs.local ? t("ad.runByCrewbase") : docs.url].filter(Boolean).join(" · ")}
         right={
           <span className="docshr">

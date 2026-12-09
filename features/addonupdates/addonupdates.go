@@ -122,12 +122,12 @@ func (s *Service) Check(ctx context.Context) State {
 	if d := s.docs(); d != nil {
 		st, err := d.CheckLocal(ctx)
 		if err != nil {
-			s.c.Log().Warn("addonupdates: could not check Open Agent Docs", "err", err)
+			s.c.Log().Warn("addonupdates: could not check Open Agent Artifacts", "err", err)
 		} else if st.Update != nil {
 			if _, err := d.UpdateLocal(ctx); err != nil {
-				s.c.Log().Warn("addonupdates: could not update Open Agent Docs", "err", err)
+				s.c.Log().Warn("addonupdates: could not update Open Agent Artifacts", "err", err)
 			} else {
-				s.c.Log().Info("addonupdates: Open Agent Docs updated", "version", st.Update.Tag)
+				s.c.Log().Info("addonupdates: Open Agent Artifacts updated", "version", st.Update.Tag)
 			}
 		}
 	}
