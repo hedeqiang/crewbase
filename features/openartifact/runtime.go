@@ -5,9 +5,6 @@ package openartifact
 // <root>/apps/open-artifact/<version>. It is downloaded from the npm
 // registry and installed only when its bytes match the registry's sha512
 // integrity digest. It runs on the computer's Node (22.18 or later).
-//
-// Older installed runtimes from the previous package (@open-artifact/cli,
-// scripts/open-artifact.mjs) remain runnable until the user updates.
 
 import (
 	"archive/tar"
@@ -35,10 +32,6 @@ import (
 
 // Package is the npm package of the runtime.
 const Package = "@openartifactsai/cli"
-
-// legacyPackage is the pre-migration npm package name, still accepted when
-// running a previously installed local version until the user upgrades.
-const legacyPackage = "@open-artifact/cli"
 
 // MinNode is the oldest Node the runtime runs on.
 var MinNode = [3]int{22, 18, 0}
@@ -168,7 +161,7 @@ func install(ctx context.Context, client *http.Client, apps string, rel Release)
 		return "", fmt.Errorf("unpack %s %s: %w", Package, rel.Version, err)
 	}
 	root := filepath.Join(stage, "package")
-	if _, err := runtimeScriptStrict(root); err != nil {
+	if _, err := runtimeScript(root); err != nil {
 		return "", fmt.Errorf("%s %s is not a runtime: %v", Package, rel.Version, err)
 	}
 	if err := os.Rename(root, dest); err != nil {
@@ -236,8 +229,9 @@ func untar(file, dir string) error {
 	}
 }
 
-// runtimeScriptStrict validates a freshly downloaded @openartifactsai/cli runtime.
-func runtimeScriptStrict(dir string) (string, error) {
+// runtimeScript validates an installed @openartifactsai/cli runtime and returns
+// its CLI entrypoint (scripts/open-artifacts.mjs).
+func runtimeScript(dir string) (string, error) {
 	script := filepath.Join(dir, "scripts", "open-artifacts.mjs")
 	if _, err := os.Stat(script); err != nil {
 		return "", errors.New("no scripts/open-artifacts.mjs")
@@ -255,32 +249,7 @@ func runtimeScriptStrict(dir string) (string, error) {
 	return script, nil
 }
 
-// runtimeScript returns the CLI entry script for an installed runtime,
-// accepting both @openartifactsai/cli (scripts/open-artifacts.mjs) and legacy
-// @open-artifact/cli (scripts/open-artifact.mjs) so existing installs keep
-// working seamlessly until upgraded.
-func runtimeScript(dir string) (string, error) {
-	if script, err := runtimeScriptStrict(dir); err == nil {
-		return script, nil
-	}
-	legacy := filepath.Join(dir, "scripts", "open-artifact.mjs")
-	if _, err := os.Stat(legacy); err != nil {
-		return "", errors.New("no scripts/open-artifacts.mjs")
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "package.json"))
-	if err != nil {
-		return "", err
-	}
-	var p struct {
-		Name string `json:"name"`
-	}
-	if json.Unmarshal(b, &p) != nil || p.Name != legacyPackage {
-		return "", fmt.Errorf("package.json names %q", p.Name)
-	}
-	return legacy, nil
-}
-
-// runtimeAt reports whether dir holds a valid runtime (current or legacy).
+// runtimeAt reports whether dir holds a valid runtime.
 func runtimeAt(dir string) (bool, error) {
 	_, err := runtimeScript(dir)
 	return err == nil, err

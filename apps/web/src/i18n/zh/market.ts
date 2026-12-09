@@ -314,7 +314,7 @@ export const zhMarket = {
   "ad.sectionDesc": "自己部署、和 Agent 一起使用的应用。",
   "ad.short": "人和 Agent 共享的团队作品与文档库：网页、看板、幻灯片、白板、表格、块级文档与数据库，评论 @ Agent 即刻响应（自托管）",
   "ad.badge": "自托管",
-  "ad.desc": "Open Agent Artifacts（原 Open Agent Docs）是一个自托管单二进制团队作品与文档服务器。连接后，每个 Agent 在里面都有独立身份（34 个 MCP 工具），能发布网页、看板、幻灯片、白板、表格、块级文档并读写数据库；有人在评论里 @ 它或批注建议时，它会自动收到任务并在线程中回复。",
+  "ad.desc": "Open Agent Artifacts 是一个自托管单二进制团队作品与文档服务器。连接后，每个 Agent 在里面都有独立身份（34 个 MCP 工具），能发布网页、看板、幻灯片、白板、表格、块级文档并读写数据库；有人在评论里 @ 它或批注建议时，它会自动收到任务并在线程中回复。",
   "ad.step1": "先在自己电脑或服务器上运行 Open Agent Artifacts。",
   "ad.howToRun": "怎么运行",
   "ad.step2": "在它的网页里打开「Agents」，新建一个 Agent，权限选 admin，复制生成的令牌（oad_…）。",

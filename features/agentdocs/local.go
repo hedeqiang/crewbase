@@ -1,12 +1,11 @@
 package agentdocs
 
-// 一键启动: Crewbase downloads the latest Open Agent Artifacts (formerly Open
-// Agent Docs) release, checks it against the SHA256SUMS published with it, and
-// runs it on 127.0.0.1 with its data in <root>/apps/open-agent-docs (kept for
-// seamless data compatibility). It follows upstream: a newer release is
-// offered as an update (UpdateLocal). The person picks the email and password
-// they sign in to its web app with; Crewbase signs in once with them to
-// create its admin agent, then connects as usual. The password is not kept.
+// 一键启动: Crewbase downloads the latest Open Agent Artifacts release, checks
+// it against the SHA256SUMS published with it, and runs it on 127.0.0.1 with
+// its data in <root>/apps/open-agent-artifacts. It follows upstream: a newer
+// release is offered as an update (UpdateLocal). The person picks the email and
+// password they sign in to its web app with; Crewbase signs in once with them
+// to create its admin agent, then connects as usual. The password is not kept.
 
 import (
 	"archive/tar"
@@ -95,9 +94,6 @@ func latestViaRedirect(ctx context.Context) (Release, error) {
 		return Release{}, fmt.Errorf("Open Agent Artifacts %s has no build for %s", tag, platform())
 	}
 	asset := fmt.Sprintf("open-agent-artifacts-%s-%s.tar.gz", tag, triple)
-	if !newer(tag, "v0.4.999") {
-		asset = fmt.Sprintf("open-agent-docs-%s-%s.tar.gz", tag, triple)
-	}
 	base := "https://github.com/kadaliao/open-agent-artifacts/releases/download/" + url.PathEscape(tag)
 	return Release{
 		Tag:     tag,
@@ -163,8 +159,6 @@ func (s *Service) latest(ctx context.Context, fresh bool) (Release, error) {
 		case a.Name == "SHA256SUMS":
 			r.sums = a.URL
 		case strings.HasPrefix(a.Name, "open-agent-artifacts-") && strings.HasSuffix(a.Name, suffix):
-			r.archive, r.asset = a.URL, a.Name
-		case r.archive == "" && strings.HasPrefix(a.Name, "open-agent-docs-") && strings.HasSuffix(a.Name, suffix):
 			r.archive, r.asset = a.URL, a.Name
 		}
 	}
@@ -243,22 +237,10 @@ func platform() string { return runtime.GOOS + "/" + runtime.GOARCH }
 // LocalSupported reports whether 一键启动 has a build for this computer.
 func LocalSupported() bool { _, ok := releaseTriples[platform()]; return ok }
 
-func (s *Service) appDir() string { return filepath.Join(s.dir, "apps", "open-agent-docs") }
+func (s *Service) appDir() string { return filepath.Join(s.dir, "apps", "open-agent-artifacts") }
 
 func (s *Service) binPath(version string) string {
 	return filepath.Join(s.appDir(), version, "open-agent-artifacts")
-}
-
-// existingBin returns the installed binary for version, accepting both the
-// current open-agent-artifacts name (0.5+) and legacy open-agent-docs (0.4.x).
-func (s *Service) existingBin(version string) string {
-	for _, name := range []string{"open-agent-artifacts", "open-agent-docs"} {
-		p := filepath.Join(s.appDir(), version, name)
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
-			return p
-		}
-	}
-	return ""
 }
 
 // Local reports the managed server.
@@ -332,11 +314,7 @@ func (s *Service) StartLocal(ctx context.Context, r StartLocalRequest) (Status, 
 	m := &Managed{Version: rel.Tag, Port: port, Email: email}
 	s.setStep("start", "")
 	// the first start creates the account (ignored once any user exists)
-	adminEnv := map[string]string{"OAA_ADMIN_EMAIL": email, "OAA_ADMIN_PASSWORD": r.Password}
-	if !newer(rel.Tag, "v0.4.999") {
-		adminEnv = map[string]string{"OAD_ADMIN_EMAIL": email, "OAD_ADMIN_PASSWORD": r.Password}
-	}
-	if err := s.run(bin, m, adminEnv); err != nil {
+	if err := s.run(bin, m, map[string]string{"OAA_ADMIN_EMAIL": email, "OAA_ADMIN_PASSWORD": r.Password}); err != nil {
 		return fail("start", err)
 	}
 	base := localURL(port)
@@ -380,10 +358,10 @@ func (s *Service) StartLocal(ctx context.Context, r StartLocalRequest) (Status, 
 // install downloads rel, checks it against its SHA256SUMS and unpacks the
 // server binary (once per release).
 func (s *Service) install(ctx context.Context, rel Release) (string, error) {
-	if existing := s.existingBin(rel.Tag); existing != "" {
-		return existing, nil
-	}
 	bin := s.binPath(rel.Tag)
+	if fi, err := os.Stat(bin); err == nil && fi.Mode().IsRegular() {
+		return bin, nil
+	}
 	sums, err := download(ctx, rel.sums, 64<<10)
 	if err != nil {
 		return "", fmt.Errorf("could not download the Open Agent Artifacts checksums: %w", err)
@@ -413,8 +391,7 @@ func (s *Service) install(ctx context.Context, rel Release) (string, error) {
 		return "", err
 	}
 	tr := tar.NewReader(zr)
-	wantNew := name + "/open-agent-artifacts"
-	wantOld := name + "/open-agent-docs"
+	binName := name + "/open-agent-artifacts"
 	if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
 		return "", err
 	}
@@ -426,8 +403,7 @@ func (s *Service) install(ctx context.Context, rel Release) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		cleaned := path.Clean(h.Name)
-		if (cleaned != wantNew && cleaned != wantOld) || h.Typeflag != tar.TypeReg {
+		if path.Clean(h.Name) != binName || h.Typeflag != tar.TypeReg {
 			continue
 		}
 		tmp := bin + ".tmp"
@@ -528,8 +504,8 @@ func (s *Service) killStale(m *Managed) {
 	if err != nil {
 		return
 	}
-	// only our own binary: the pid may have been reused (match both new and legacy names)
-	if out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(m.PID)).Output(); err == nil && (strings.Contains(string(out), "open-agent-artifacts") || strings.Contains(string(out), "open-agent-docs")) {
+	// only our own binary: the pid may have been reused
+	if out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(m.PID)).Output(); err == nil && strings.Contains(string(out), "open-agent-artifacts") {
 		// until it is gone: a new server cannot open the same data meanwhile
 		_ = p.Signal(syscall.SIGTERM)
 		deadline := time.Now().Add(5 * time.Second)
@@ -578,8 +554,8 @@ func (s *Service) resumeLocal(ctx context.Context) {
 	if m == nil {
 		return
 	}
-	bin := s.existingBin(m.Version)
-	if bin == "" {
+	bin := s.binPath(m.Version)
+	if _, err := os.Stat(bin); err != nil {
 		s.setStep("", "the Open Agent Artifacts server is missing; disconnect and start it again")
 		return
 	}
@@ -634,16 +610,10 @@ func (s *Service) UpdateLocal(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	old := m.Version
-	oldBin := s.existingBin(old)
 	s.setStep("start", "")
 	s.stopListeners() // their long polls would hold the old server open
 	defer s.restartListeners()
 	s.stopLocal()
-	// Upgrading from 0.4.x to 0.5+ runs irreversible DB schema migrations
-	// (007–013); save a one-time backup of oad.db while the server is stopped.
-	if !newer(old, "v0.4.999") && newer(rel.Tag, "v0.4.999") {
-		s.backupDBOnce("oad-before-0.5.db")
-	}
 	s.mu.Lock()
 	m.Version = rel.Tag
 	_ = s.saveLocked()
@@ -662,44 +632,13 @@ func (s *Service) UpdateLocal(ctx context.Context) (Status, error) {
 	m.Version = old
 	_ = s.saveLocked()
 	s.mu.Unlock()
-	if oldBin == "" {
-		oldBin = s.binPath(old)
-	}
-	if err := s.run(oldBin, m, nil); err != nil {
+	if err := s.run(s.binPath(old), m, nil); err != nil {
 		s.setStep("", err.Error())
 		return Status{}, err
 	}
 	err = fmt.Errorf("Open Agent Artifacts %s did not start; still on the earlier version", rel.Tag)
 	s.setStep("", err.Error())
 	return Status{}, err
-}
-
-func (s *Service) backupDBOnce(name string) {
-	data := filepath.Join(s.appDir(), "data")
-	src := filepath.Join(data, "oad.db")
-	dst := filepath.Join(data, name)
-	if _, err := os.Stat(dst); err == nil {
-		return
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return
-	}
-	defer in.Close()
-	tmp := dst + ".tmp"
-	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return
-	}
-	_, err = io.Copy(out, in)
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
-		return
-	}
-	_ = os.Rename(tmp, dst)
 }
 
 // newer reports whether tag a is a later version than b (v1.2.3).
@@ -827,7 +766,7 @@ func waitUp(ctx context.Context, base string, d time.Duration) error {
 	if other != 0 {
 		return fmt.Errorf("Open Agent Artifacts did not start in time: another program answers on %s (HTTP %d); Crewbase moves the server to a free port when it starts next", base, other)
 	}
-	return errors.New("Open Agent Artifacts did not start in time (see apps/open-agent-docs/server.log in the data folder)")
+	return errors.New("Open Agent Artifacts did not start in time (see apps/open-agent-artifacts/server.log in the data folder)")
 }
 
 // hasLocalData: a server ran here before (its account already exists).

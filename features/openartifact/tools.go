@@ -214,22 +214,14 @@ func within(p, dir string) bool {
 }
 
 func isArtifactURL(u string) bool {
-	return strings.HasPrefix(u, "open-artifacts://artifact/") || strings.HasPrefix(u, "open-artifact://artifact/")
+	return strings.HasPrefix(u, "open-artifacts://artifact/")
 }
 
 func trimTypeURL(t string) string {
-	t = strings.TrimPrefix(t, "open-artifacts://type/")
-	return strings.TrimPrefix(t, "open-artifact://type/")
+	return strings.TrimPrefix(t, "open-artifacts://type/")
 }
 
-// canonicalArtifactKey normalizes open-artifact:// and open-artifacts:// to a
-// single lookup key so roots remembered under either scheme always match.
-func canonicalArtifactKey(u string) string {
-	if rest, ok := strings.CutPrefix(u, "open-artifact://"); ok {
-		return "open-artifacts://" + rest
-	}
-	return u
-}
+func canonicalArtifactKey(u string) string { return u }
 
 // rootOf is an artifact's folder (from earlier results, else the library).
 func (s *Service) rootOf(ctx context.Context, c *conn, k, ws, u string) string {

@@ -315,7 +315,7 @@ export const enMarket: Partial<Record<Key, string>> = {
   "ad.sectionDesc": "Self-hosted apps your agents work in with you.",
   "ad.short": "Shared team library for people and agents: web artifacts, dashboards, slides, whiteboards, sheets, block-level docs and databases, with @mention comment wake-ups (self-hosted)",
   "ad.badge": "Self-hosted",
-  "ad.desc": "Open Agent Artifacts (formerly Open Agent Docs) is a self-hosted single-binary library server for teams and AI agents. Once connected, every agent gets its own identity (34 MCP tools) to publish web pages, dashboards, slides, whiteboards, sheets, docs and databases; comments and @mentions wake the agent to update and reply in thread.",
+  "ad.desc": "Open Agent Artifacts is a self-hosted single-binary library server for teams and AI agents. Once connected, every agent gets its own identity (34 MCP tools) to publish web pages, dashboards, slides, whiteboards, sheets, docs and databases; comments and @mentions wake the agent to update and reply in thread.",
   "ad.step1": "Run Open Agent Artifacts on your computer or a server.",
   "ad.howToRun": "How to run it",
   "ad.step2": "In its web app open Agents, create an agent with the admin scope and copy its token (oad_…).",

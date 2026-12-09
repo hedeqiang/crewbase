@@ -1,4 +1,4 @@
-# Open Agent Artifacts (formerly Open Agent Docs)
+# Open Agent Artifacts
 
 [Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts) is a self-hosted single-binary library server where people and agents
 publish and collaborate on web artifacts, dashboards, slides, whiteboards, sheets, block-level documents and databases over MCP. Crewbase connects to
@@ -11,8 +11,8 @@ person will sign in to the docs with, then:
 
 1. asks GitHub for the latest release, downloads this platform's archive and its `SHA256SUMS`, and checks the archive
    against it; a release without checksums, or a file that does not match, is refused and nothing is installed;
-2. unpacks only the server binary (`open-agent-artifacts`, falling back to legacy `open-agent-docs` for pre-0.5 archives) to `<root>/apps/open-agent-docs/<tag>/` and runs it on `127.0.0.1` (port 8848, or a
-   free one) with its data in `<root>/apps/open-agent-docs/data` (preserved seamlessly across the 0.4 → 0.5+ rename, with an automatic `oad-before-0.5.db` backup before migrating) and its log in `server.log` there; the first start creates
+2. unpacks only the server binary (`open-agent-artifacts`) to `<root>/apps/open-agent-artifacts/<tag>/` and runs it on `127.0.0.1` (port 8848, or a
+   free one) with its data in `<root>/apps/open-agent-artifacts/data` and its log in `server.log` there; the first start creates
    the person's account using `OAA_ADMIN_EMAIL` / `OAA_ADMIN_PASSWORD`;
 3. signs in once with that account to create Crewbase's admin agent (`Crewbase`, or `Crewbase-2` … when an earlier one
    exists), then connects as below. The password is not kept; the admin token is in the vault.

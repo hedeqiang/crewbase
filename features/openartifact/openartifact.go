@@ -158,50 +158,24 @@ func (s *Service) home() string {
 	if h := os.Getenv("OPEN_ARTIFACTS_HOME"); h != "" {
 		return h
 	}
-	if h := os.Getenv("OPEN_ARTIFACT_HOME"); h != "" {
-		return h
-	}
 	d, _ := os.UserHomeDir()
-	// If the currently active runtime is still a pre-migration @open-artifact/cli
-	// install and no new home exists yet, report its legacy home dir.
-	if dir := s.runtimeDir(); dir != "" {
-		if script, err := runtimeScript(dir); err == nil && filepath.Base(script) == "open-artifact.mjs" {
-			newHome := filepath.Join(d, ".agents", "open-artifacts")
-			if _, err := os.Stat(filepath.Join(newHome, "daemon.json")); err != nil {
-				return filepath.Join(d, ".agents", "open-artifact")
-			}
-		}
-	}
 	return filepath.Join(d, ".agents", "open-artifacts")
 }
 
 // homeURL is the daemon's home page, from <home>/daemon.json (only the port
 // is read; the token stays where it is).
 func (s *Service) homeURL() string {
-	readPort := func(dir string) string {
-		b, err := os.ReadFile(filepath.Join(dir, "daemon.json"))
-		if err != nil {
-			return ""
-		}
-		var d struct {
-			Port int `json:"port"`
-		}
-		if json.Unmarshal(b, &d) != nil || d.Port == 0 {
-			return ""
-		}
-		return fmt.Sprintf("http://127.0.0.1:%d/", d.Port)
+	b, err := os.ReadFile(filepath.Join(s.home(), "daemon.json"))
+	if err != nil {
+		return ""
 	}
-	if u := readPort(s.home()); u != "" {
-		return u
+	var d struct {
+		Port int `json:"port"`
 	}
-	if s.cfg.Home == "" {
-		if d, err := os.UserHomeDir(); err == nil {
-			if u := readPort(filepath.Join(d, ".agents", "open-artifact")); u != "" {
-				return u
-			}
-		}
+	if json.Unmarshal(b, &d) != nil || d.Port == 0 {
+		return ""
 	}
-	return ""
+	return fmt.Sprintf("http://127.0.0.1:%d/", d.Port)
 }
 
 // Status is the current state.
@@ -403,7 +377,7 @@ func (s *Service) session(ctx context.Context, node, dir string) error {
 	}
 	env := os.Environ()
 	if s.cfg.Home != "" {
-		env = append(env, "OPEN_ARTIFACTS_HOME="+s.cfg.Home, "OPEN_ARTIFACT_HOME="+s.cfg.Home)
+		env = append(env, "OPEN_ARTIFACTS_HOME="+s.cfg.Home)
 	}
 	logf, _ := os.OpenFile(filepath.Join(s.apps, "bridge.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	var errw io.Writer = io.Discard
@@ -794,14 +768,6 @@ func (s *Service) installSkill(ctx context.Context, c *conn) {
 		return
 	}
 	if os.WriteFile(file, []byte(text), 0o644) == nil {
-		// Remove legacy managed skills/open-artifact/SKILL.md only if we wrote it,
-		// so users don't see duplicate slash commands after migrating.
-		oldDir := filepath.Join(s.skillsDir(), "open-artifact")
-		oldFile := filepath.Join(oldDir, "SKILL.md")
-		if b, err := os.ReadFile(oldFile); err == nil && strings.Contains(string(b), "open-artifact-etag:") {
-			_ = os.Remove(oldFile)
-			_ = os.Remove(oldDir)
-		}
 		s.mu.Lock()
 		s.st.Skill = sk.Etag
 		_ = s.saveLocked()
