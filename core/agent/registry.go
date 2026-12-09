@@ -779,6 +779,13 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 			return fmt.Sprintf("Your name is %s (agent id %s). %s\n\n%s", s.Name, s.ID, a.whereLine(), a.Instructions())
 		}})
+		pa.Register(c, &prompt.Fragment{Name: "project-instructions", Order: 18, Render: func(id string) string {
+			a, ok := r.Get(id)
+			if !ok {
+				return ""
+			}
+			return a.ProjectInstructionsPrompt()
+		}})
 		pa.Register(c, &prompt.Fragment{Name: "agent-memory", Order: 20, Render: func(id string) string {
 			a, ok := r.Get(id)
 			if !ok || a.IsChat() {

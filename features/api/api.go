@@ -32,10 +32,11 @@ type AgentView struct {
 	Detail string       `json:"detail,omitempty"`
 	// StatusSession is where a waiting status is waiting (approval / takeover).
 	StatusSession string        `json:"statusSession,omitempty"`
-	Paused        bool          `json:"paused"`
-	Queue         []agent.Input `json:"queue"`
-	Workspace     string        `json:"workspace"`
-	Effective     string        `json:"effectiveMode"`
+	Paused              bool          `json:"paused"`
+	Queue               []agent.Input `json:"queue"`
+	Workspace           string        `json:"workspace"`
+	Effective           string        `json:"effectiveMode"`
+	ProjectInstructions []string      `json:"projectInstructions,omitempty"`
 }
 
 func view(a *agent.Agent) AgentView {
@@ -44,7 +45,7 @@ func view(a *agent.Agent) AgentView {
 	if q == nil {
 		q = []agent.Input{}
 	}
-	return AgentView{Spec: a.Spec(), Status: st, Detail: d, StatusSession: a.StatusSession(), Paused: a.Paused(), Queue: q, Workspace: a.Workspace(), Effective: a.Mode()}
+	return AgentView{Spec: a.Spec(), Status: st, Detail: d, StatusSession: a.StatusSession(), Paused: a.Paused(), Queue: q, Workspace: a.Workspace(), Effective: a.Mode(), ProjectInstructions: a.ProjectInstructionFiles()}
 }
 
 // connectorsPatch reads the "connectors" field of an agent PATCH: absent →

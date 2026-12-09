@@ -344,6 +344,23 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
                 <span className="small">{t(f === "MEMORY.md" ? "panel.files.memory" : "panel.files.instructions")}</span>
               </button>
             ))}
+            {(agent.projectInstructions ?? []).map((f) => {
+              const inWs = !f.startsWith("../");
+              return (
+                <button
+                  key={f}
+                  className="tn"
+                  type="button"
+                  disabled={!inWs}
+                  title={f}
+                  onClick={() => inWs && setState({ panelTab: "files", fileOpen: f })}
+                >
+                  <Link2 size={13} />
+                  <span className="g">{f}</span>
+                  <span className="small">{t("panel.files.project")}</span>
+                </button>
+              );
+            })}
           </div>
         </>
       )}

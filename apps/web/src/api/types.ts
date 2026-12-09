@@ -62,6 +62,7 @@ export interface AgentView {
   team?: string;
   workspace: string;
   effectiveMode: Mode;
+  projectInstructions?: string[];
   nativeTools?: string[] | null;
   /** when deferred tools are held back: "" auto | "always" | "never" */
   toolSearch?: string;

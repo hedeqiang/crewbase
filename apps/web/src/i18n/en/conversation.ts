@@ -699,6 +699,7 @@ export const enConversation: Partial<Record<Key, string>> = {
   "panel.dir": "Directory",
   "panel.down": "Move down",
   "panel.files.instructions": "Role instructions",
+  "panel.files.project": "Project rules",
   "panel.files.memory": "Long-term memory",
   "panel.filesSoon": "Workspace file tree and preview are coming soon.",
   "panel.instrMem": "Instructions and memory",

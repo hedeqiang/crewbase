@@ -563,6 +563,7 @@ export const zhConversation = {
   "panel.context": "上下文",
   "panel.contextNote": "达到 80% 自动压缩，保留指令、最近对话和关键步骤。",
   "panel.files.instructions": "角色指令",
+  "panel.files.project": "项目规范",
   "panel.files.memory": "长期记忆",
   "panel.instrMem": "指令与记忆",
   "panel.deleteAgent": "删除这个 Agent",
