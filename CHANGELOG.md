@@ -3,6 +3,19 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.43
+
+全面升级 **Agent 提示词与工具工程体系**，并将内置协作文档库插件正式迁移至 **Open Agent Artifacts**（`kadaliao/open-agent-artifacts`）。
+
+Agent 提示词与工具体系升级
+- 基础系统提示词升级：由原先 3 句极简提示词重构为结构化高密度工程纪律（任务完成度与克制、本地可逆与高风险/对外操作确认边界、外部网页/API/仓库不可信隔离、独立工具并行调用、基于实证结果的诚实汇报与结果先行），同时保持纯聊天（`KindChat`）零提示词注入
+- 工具与子 Agent 委派增强：补齐 `bash` / `read_file` / `edit_file` / `write_file` / `delete_file` 精确用法与安全约束；升级 `delegate` 工具描述与子 Agent 默认指令（委派克制、不重复劳动、非 `fork` 需提供自包含 brief）
+- 上下文压缩与记忆体系优化：升级上下文压缩总结为 6 段式结构化续做模板并强禁工具调用；优化 `MEMORY.md` / `TEAM.md` 注入（行动前核验历史事实）、`memory_add` / `team_memory_add` 写入边界与绝对日期规范、夜间记忆整理策略，以及技能加载、浏览器子 Agent 与自动角色指令生成提示词
+
+Open Agent Artifacts 迁移与精简
+- 全面切换至官方新仓库 `kadaliao/open-agent-artifacts`（`@open-agent-artifacts/cli` v0.5+/v0.6+，CLI `oaa`、`oaa.config.yaml`、`agents.json` 与内置 `/open-agent-artifacts` 技能），与 Open Artifact、Artideck 统一采用本机按需 npm 安装与 `sha512` 校验
+- 清理 Open Agent Artifacts 与 Open Artifact 改名前的历史兼容路径与旧受管技能代码，实现更干净轻量的维护结构
+
 ## 0.9.42
 
 新增 **Artideck** 内置插件（含完整工程工作流，与 Open Artifact 和平共存），将 **Open Artifact** 迁移至官方新仓库 `openartifactsai/open-artifacts`，并升级桌面底座至 **MyGo `v1.0.0-beta.7`**。
