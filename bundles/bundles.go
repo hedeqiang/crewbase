@@ -36,6 +36,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/console"
 	_ "github.com/hedeqiang/crewbase/features/deepseek"
 	_ "github.com/hedeqiang/crewbase/features/devices"
+	_ "github.com/hedeqiang/crewbase/features/diagnostics"
 	_ "github.com/hedeqiang/crewbase/features/followups"
 	_ "github.com/hedeqiang/crewbase/features/gateway"
 	_ "github.com/hedeqiang/crewbase/features/git"
@@ -136,6 +137,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "fs", Name: "@crewbase/fs-local"},
 	{ID: "tools-basic", Name: "@crewbase/tools-basic"},
 	{ID: "hooks", Name: "@crewbase/hooks", Config: map[string]any{"dir": "${root}"}},
+	{ID: "diagnostics", Name: "@crewbase/diagnostics"},
 	{ID: "runmode", Name: "@crewbase/runmode"},
 	{ID: "notify", Name: "@crewbase/notify"},
 	{ID: "ui", Name: "@crewbase/ui"},

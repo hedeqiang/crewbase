@@ -1051,6 +1051,7 @@ export const zhConversation = {
   "tool.taskList": "查看任务板",
   "tool.grepSearch": "搜索代码",
   "tool.globFiles": "查找文件",
+  "tool.diagnostics": "诊断检查",
   "todo.title": "任务清单",
   "todo.allDone": "全部任务已完成",
   "todo.openBoard": "在右侧任务板打开",

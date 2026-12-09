@@ -584,6 +584,7 @@ const TOOL_LABELS: Record<string, Key> = {
   list_dir: "tool.list",
   grep_search: "tool.grepSearch",
   glob_files: "tool.globFiles",
+  diagnostics: "tool.diagnostics",
   web_fetch: "tool.fetch",
   web_search: "tool.search",
   browser_open: "tool.browse",
