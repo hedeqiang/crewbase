@@ -65,12 +65,14 @@ func checkAgentSchedule(spec string) error {
 
 func modeOf(m string) (string, error) {
 	switch m {
-	case "", agent.ModeReadOnly:
-		return agent.ModeReadOnly, nil
-	case agent.ModeSandbox:
+	case "", agent.ModeSandbox:
 		return agent.ModeSandbox, nil
+	case agent.ModeAsk:
+		return agent.ModeAsk, nil
+	case agent.ModeReadOnly:
+		return agent.ModeReadOnly, nil
 	}
-	return "", fmt.Errorf("mode must be read-only or sandbox")
+	return "", fmt.Errorf("mode must be sandbox or ask")
 }
 
 // own returns routine id when it belongs to agentID.
@@ -119,10 +121,13 @@ func scheduleWords(spec string) string {
 }
 
 func modeWords(m string) string {
-	if m == agent.ModeSandbox {
-		return "sandbox"
+	switch m {
+	case agent.ModeAsk:
+		return "ask"
+	case agent.ModeReadOnly:
+		return "read-only"
 	}
-	return "read-only"
+	return "sandbox"
 }
 
 func (s *Service) registerTools(c *kernel.Context) {
@@ -140,7 +145,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 			"name":     tools.Prop("string", "Short name, e.g. Competitor pricing check."),
 			"prompt":   tools.Prop("string", "What to do each run, written for your future self: what to check, how, and what counts as worth reporting."),
 			"schedule": tools.Prop("string", "When: daily 08:30, weekly fri 17:00, every 2h, or a 5-field cron expression (local time; at most hourly)."),
-			"mode":     tools.Prop("string", "read-only (default: look, do not change anything) or sandbox (may write in your workspace)."),
+			"mode":     tools.Prop("string", "sandbox (default: run inside your workspace sandbox) or ask (confirm before writes and commands)."),
 		}, "name", "prompt", "schedule"),
 		Category: tools.CategoryNone,
 		Group:    "routines",

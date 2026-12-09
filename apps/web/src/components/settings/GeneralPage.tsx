@@ -381,12 +381,12 @@ export function useSettingsData() {
 
 function Defaults() {
   const [st, patch] = useSettingsData();
-  const cur = st?.defaultMode || "sandbox";
+  const cur = st?.defaultMode === "read-only" ? "ask" : st?.defaultMode || "sandbox";
   return (
     <div className="sbox">
       <Row title={t("set.defaultMode")} desc={t("set.defaultModeDesc")}>
         <div className="seg">
-          {(["read-only", "sandbox"] as const).map((m) => (
+          {(["sandbox", "ask"] as const).map((m) => (
             <button key={m} type="button" aria-pressed={cur === m} disabled={!st} onClick={() => patch({ defaultMode: m })}>
               {modeLabel(m)}
             </button>

@@ -576,7 +576,7 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 					return tools.Errorf("task is required"), nil
 				}
 				switch a.Mode {
-				case "", agent.ModeReadOnly, agent.ModeSandbox:
+				case "", agent.ModeReadOnly, agent.ModeAsk, agent.ModeSandbox:
 				case agent.ModeHost:
 					return tools.Errorf("sub-agents cannot run in host mode"), nil
 				default:

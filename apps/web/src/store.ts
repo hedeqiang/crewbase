@@ -669,11 +669,11 @@ export function switchTeam(id: string) {
   });
 }
 
-/** A new agent's run mode in the team on screen: read-only when the team
- *  starts its agents read-only, else m. */
-export function teamMode<M extends string>(m: M): M | "read-only" {
+/** A new agent's run mode in the team on screen: ask when the team
+ *  starts its agents in ask mode, else m. */
+export function teamMode<M extends string>(m: M): M | "ask" {
   const tm = state.teams.find((x) => x.id === state.team);
-  return tm?.defaultMode === "read-only" ? "read-only" : m;
+  return tm?.defaultMode === "ask" || tm?.defaultMode === "read-only" ? "ask" : m;
 }
 
 /** The team new things are created in ("" = default, as the API stores it). */

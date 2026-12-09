@@ -85,8 +85,8 @@ func TestQuietAttentionAndBrief(t *testing.T) {
 	if len(sent) != 1 || sent[0].Kind != notify.KindRoutine {
 		t.Fatalf("sent %+v", sent)
 	}
-	if len(modes) == 0 || modes[0] != agent.ModeReadOnly {
-		t.Fatalf("routine must run read-only, got %v", modes)
+	if len(modes) == 0 || modes[0] != agent.ModeSandbox {
+		t.Fatalf("routine must run sandbox by default, got %v", modes)
 	}
 
 	// 3) brief lists only what needs a person; quiet runs folded

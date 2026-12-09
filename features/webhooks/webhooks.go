@@ -237,11 +237,11 @@ func (s *Service) SaveEndpoint(team, id, by string, in EndpointInput) (Endpoint,
 		return Endpoint{}, "", bad("condition: %v", err)
 	}
 	switch e.Mode {
-	case agent.ModeSandbox, agent.ModeReadOnly:
+	case agent.ModeSandbox, agent.ModeAsk, agent.ModeReadOnly:
 	case "":
 		e.Mode = agent.ModeSandbox
 	default:
-		return Endpoint{}, "", bad("an endpoint's turns run in sandbox or read-only mode, never %s", e.Mode)
+		return Endpoint{}, "", bad("an endpoint's turns run in sandbox or ask mode, never %s", e.Mode)
 	}
 	if e.Cooldown < 0 || e.Cooldown > 7*24*3600 || e.RateLimit < 0 || e.RateLimit > 600 {
 		return Endpoint{}, "", bad("cooldown 0–7 days, rate limit 0–600 a minute")

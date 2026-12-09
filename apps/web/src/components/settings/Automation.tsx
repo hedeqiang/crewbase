@@ -118,10 +118,11 @@ export function AgentSelect({ value, onChange }: { value: string; onChange: (v: 
 }
 
 export function ModeSeg({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const cur = value === "read-only" ? "ask" : value || "sandbox";
   return (
     <div className="seg">
-      {(["read-only", "sandbox"] as const).map((m) => (
-        <button key={m} type="button" aria-pressed={value === m} onClick={() => onChange(m)}>
+      {(["sandbox", "ask"] as const).map((m) => (
+        <button key={m} type="button" aria-pressed={cur === m} onClick={() => onChange(m)}>
           {modeLabel(m)}
         </button>
       ))}
@@ -199,7 +200,7 @@ function Routines({ focus }: { focus?: string }) {
         <span>{t("auto.routines")}</span>
         <span className="sp" />
         {!edit && (
-          <button className="btn" type="button" disabled={Object.keys(agents).length === 0} onClick={() => setEdit({ mode: "read-only", schedule: "daily 08:30", enabled: true })}>
+          <button className="btn" type="button" disabled={Object.keys(agents).length === 0} onClick={() => setEdit({ mode: "sandbox", schedule: "daily 08:30", enabled: true })}>
             <Plus size={13} />
             {t("auto.newRoutine")}
           </button>
@@ -308,7 +309,7 @@ export function RoutineForm({ init, onCancel, onSaved }: { init: Partial<Routine
         <ScheduleField value={f.schedule ?? ""} onChange={(v) => set({ schedule: v })} />
         <label className="fl">{t("na.mode")}</label>
         <div>
-          <ModeSeg value={f.mode || "read-only"} onChange={(v) => set({ mode: v })} />
+          <ModeSeg value={f.mode || "sandbox"} onChange={(v) => set({ mode: v })} />
           <div className="small" style={{ marginTop: 4 }}>
             {t("auto.modeHint")}
           </div>

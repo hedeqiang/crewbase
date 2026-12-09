@@ -106,7 +106,7 @@ function RoutineAsk({ it, name, pending, req }: { it: Extract<FeedItem, { k: "ap
       {a.schedule || a.mode ? (
         <div className="rawhen">
           {a.schedule && <span className="pill blue">{scheduleLabel(a.schedule)}</span>}
-          {(create || a.mode) && <span className="pill">{modeLabel(a.mode || "read-only")}</span>}
+          {(create || a.mode) && <span className="pill">{modeLabel(a.mode || "sandbox")}</span>}
         </div>
       ) : (
         <div className="qs">{it.req.summary}</div>

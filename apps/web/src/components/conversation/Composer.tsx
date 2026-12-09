@@ -3,7 +3,7 @@ import { runShortcut } from "../../actions";
 import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
 import { isComposing } from "../../ime";
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, Folder, KeyRound, Lock, Mic, Minimize2, Monitor, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, Folder, KeyRound, Lock, Mic, Minimize2, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
 import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
 import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
@@ -1082,27 +1082,15 @@ export function Composer({
           </>
         ) : (
           <>
-            <div className="mlbl">{t("env.where")}</div>
-            <div className="mi static">
-              <Monitor size={16} />
-              <span className="g">
-                {t("comp.hostLocal")}
-                <span>
-                  <i className="hdot on" />
-                  {t("comp.hostLocalDesc")}
-                </span>
-              </span>
-            </div>
-            <hr />
             <div className="mlbl">{t("env.perm")}</div>
-            {(["read-only", "sandbox", "host"] as const).map((m) => (
+            {(["ask", "sandbox", "host"] as const).map((m) => (
               <button key={m} className={"mi" + (m === "host" ? " envhost" : "")} type="button" onClick={() => setMode(m)}>
                 <ModeIcon mode={m} size={16} />
                 <span className="g">
                   {modeLabel(m)}
                   <span>{t(`mode.${m}.desc` as Key)}</span>
                 </span>
-                <span className="ck">{mode === m && <Check size={14} />}</span>
+                <span className="ck">{(mode === m || (mode === "read-only" && m === "ask")) && <Check size={14} />}</span>
               </button>
             ))}
             {!channel && (

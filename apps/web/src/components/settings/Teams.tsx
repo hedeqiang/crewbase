@@ -406,11 +406,11 @@ function TeamSettings({ tm }: { tm: TeamView }) {
           <span className="small muted">{t("teams.defaultModeDesc")}</span>
         </span>
         <div className="seg sm">
-          {(["sandbox", "read-only"] as const).map((m) => (
+          {(["sandbox", "ask"] as const).map((m) => (
             <button
               key={m}
               type="button"
-              aria-pressed={(tm.defaultMode || "sandbox") === m}
+              aria-pressed={((tm.defaultMode === "read-only" ? "ask" : tm.defaultMode) || "sandbox") === m}
               disabled={!tm.canManage}
               onClick={() => void run(() => API.patchTeam(tm.id, { defaultMode: m === "sandbox" ? "" : m }))}
             >

@@ -76,7 +76,7 @@ func Record(ss *session.Session, agentID string, ch Change) error {
 // mode is changed again.
 func Set(a *agent.Agent, ss *session.Session, mode, by, reason string) (Change, error) {
 	switch mode {
-	case agent.ModeReadOnly, agent.ModeSandbox, agent.ModeHost:
+	case agent.ModeReadOnly, agent.ModeAsk, agent.ModeSandbox, agent.ModeHost:
 	default:
 		return Change{}, fmt.Errorf("runmode: unknown mode %q", mode)
 	}

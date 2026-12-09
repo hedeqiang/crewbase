@@ -46,7 +46,7 @@ func TestParseAndBuild(t *testing.T) {
 	if d.Kind != KindWorkflow || !d.Both || d.Routine.Schedule != "weekly fri 17:00" || d.ScheduleGuessed {
 		t.Fatalf("draft %+v", d)
 	}
-	if d.Routine.Agent != "ag" || d.Routine.Origin != "s1" || d.Routine.Mode != "read-only" || d.Quiet != "no new issues" {
+	if d.Routine.Agent != "ag" || d.Routine.Origin != "s1" || d.Routine.Mode != "sandbox" || d.Quiet != "no new issues" {
 		t.Fatalf("routine %+v", d.Routine)
 	}
 	st := d.Workflow.Steps

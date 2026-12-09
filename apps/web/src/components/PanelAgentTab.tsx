@@ -262,8 +262,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
 
       <div className="psec">{t("na.mode")}</div>
       <div className="modes">
-        {(["read-only", "sandbox", "host"] as const).map((m) => (
-          <button key={m} className={"mode" + (m === "host" ? " c" : "")} type="button" aria-pressed={agent.effectiveMode === m} onClick={() => setMode(m)}>
+        {(["ask", "sandbox", "host"] as const).map((m) => (
+          <button key={m} className={"mode" + (m === "host" ? " c" : "")} type="button" aria-pressed={agent.effectiveMode === m || (agent.effectiveMode === "read-only" && m === "ask")} onClick={() => setMode(m)}>
             <b>
               {modeLabel(m)}
               {m === "sandbox" && <span className="pill blue">{t("mode.recommended")}</span>}

@@ -796,8 +796,8 @@ function EndpointEditor({ team, e, provider, providers, onClose, onSaved }: {
               <div className="fl">
                 {t("wh.mode")}
                 <span className="seg whmode">
-                  {(["sandbox", "read-only"] as const).map((m) => (
-                    <button key={m} type="button" aria-pressed={f.mode === m} onClick={() => set("mode", m)}>
+                  {(["sandbox", "ask"] as const).map((m) => (
+                    <button key={m} type="button" aria-pressed={(f.mode === "read-only" ? "ask" : f.mode) === m} onClick={() => set("mode", m)}>
                       {t(`wh.mode.${m}` as Key)}
                     </button>
                   ))}

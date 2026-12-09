@@ -96,7 +96,7 @@ function PaletteInner() {
     it.push({ group: t("pal.commands"), icon: <SunMoon size={16} />, title: t("pal.cmd.theme", { theme: t(`theme.${nextTheme}`) }), run: () => setTheme(nextTheme) });
     it.push({ group: t("pal.commands"), icon: <PanelRight size={16} />, title: t("pal.cmd.panel"), run: () => setState((s) => ({ panelOpen: !s.panelOpen, view: "chat" })) });
     if (cur) {
-      for (const m of ["read-only", "sandbox", "host"] as const)
+      for (const m of ["ask", "sandbox", "host"] as const)
         if (m !== cur.effectiveMode)
           it.push({
             group: t("pal.commands"),

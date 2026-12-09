@@ -124,7 +124,7 @@ func (s *Service) Create(r Routine) (Routine, error) {
 		return r, fmt.Errorf("unknown agent %q", r.Agent)
 	}
 	if r.Mode == "" {
-		r.Mode = agent.ModeReadOnly // routines are read-only by default
+		r.Mode = agent.ModeSandbox
 	}
 	if r.Mode == agent.ModeHost {
 		return r, errors.New("routines cannot run in host mode")

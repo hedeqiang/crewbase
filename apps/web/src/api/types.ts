@@ -2,7 +2,7 @@
 // and quota, context, files and changes, settings, the desktop bridge,
 // routines and workflows, MCP, plugins and the vault, the browser, usage.
 
-export type Mode = "read-only" | "sandbox" | "host";
+export type Mode = "ask" | "sandbox" | "host" | "read-only";
 export type Status = "idle" | "running" | "waiting" | "paused" | "failed";
 
 export interface ModelRef {
@@ -102,7 +102,7 @@ export interface TeamView {
   /** blank chats (not counted in agents) */
   chats?: number;
   channels: number;
-  defaultMode?: "" | "read-only" | "sandbox";
+  defaultMode?: "" | "ask" | "sandbox" | "read-only";
   tokens: number;
   /** for the person asking */
   myRole: "" | "lead" | "member" | "viewer";

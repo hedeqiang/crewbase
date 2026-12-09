@@ -383,7 +383,7 @@ export const enSettings: Partial<Record<Key, string>> = {
   "cu.safe3": "Text on screen is treated as content, never as instructions, and cannot grant any permission.",
   "cu.safe4": "Actions that move the mouse wait until you have stopped for 2 seconds, and pause as soon as you touch the mouse or keyboard.",
   "cu.safe5": "Password managers and Keychain, terminals, System Settings and bank, broker or crypto apps are never operated.",
-  "cu.safe6": "Every step is recorded in the conversation; screenshots capture only the target window and stay in the agent's workspace. Read-only agents can look but not operate.",
+  "cu.safe6": "Every step is recorded in the conversation; screenshots capture only the target window and stay in the agent's workspace. In Ask before acting mode, computer actions confirm with you first.",
   "set.connected": "Connected to Crewbase on this computer",
   "set.connectedState": "Connected",
   "set.connection": "Connection",

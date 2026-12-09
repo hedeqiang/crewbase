@@ -3,7 +3,8 @@ import { t, type Key } from "./i18n";
 import type { TurnStats, Usage } from "./projection";
 
 export function modeLabel(m: string | undefined): string {
-  if (m === "read-only" || m === "sandbox" || m === "host") return t(`mode.${m}` as Key);
+  if (m === "ask" || m === "sandbox" || m === "host") return t(`mode.${m}` as Key);
+  if (m === "read-only") return t("mode.ask");
   return t("mode.sandbox");
 }
 

@@ -291,11 +291,11 @@ func (s *Service) Update(id string, in Input) (View, error) {
 	}
 	if in.DefaultMode != nil {
 		switch *in.DefaultMode {
-		case "", agent.ModeReadOnly, agent.ModeSandbox:
+		case "", agent.ModeReadOnly, agent.ModeAsk, agent.ModeSandbox:
 			nt.DefaultMode = *in.DefaultMode
 		default:
 			s.mu.Unlock()
-			return View{}, errors.New("团队默认权限只能是只读或容器沙箱")
+			return View{}, errors.New("团队默认权限只能是每次询问或沙箱")
 		}
 	}
 	if in.People != nil {

@@ -100,7 +100,7 @@ Answer with ONE JSON object and nothing else (no code fences):
   "tools": ["tool names the agent used"],
   "schedule": "daily HH:MM" | "weekly mon|tue|wed|thu|fri|sat|sun HH:MM" | "every Nh" | "" (empty when the conversation names no time),
   "scheduleWhy": "the words in the conversation the schedule comes from, or empty",
-  "mode": "read-only" (only looks) | "sandbox" (must write files in its workspace),
+  "mode": "sandbox" (default: runs inside workspace sandbox) | "ask" (confirms before writes/commands),
   "steps": [ {"name": "short stage name", "prompt": "what this stage does, self-contained", "approval": false} ]
 }
 "steps" is for the workflow: 2 to 5 stages in order; a stage with "approval": true is the person approving before the next stage (its prompt is what they are shown). For a plain routine give a single step with the task.`
@@ -282,9 +282,9 @@ func build(a answer, agentID string, origin string) Draft {
 	if sched == "" {
 		sched, d.ScheduleGuessed = DefaultSchedule, true
 	}
-	mode := agent.ModeReadOnly
-	if a.Mode == agent.ModeSandbox {
-		mode = agent.ModeSandbox
+	mode := agent.ModeSandbox
+	if a.Mode == agent.ModeAsk {
+		mode = agent.ModeAsk
 	}
 	if d.Task == "" {
 		var parts []string
@@ -299,9 +299,6 @@ func build(a answer, agentID string, origin string) Draft {
 
 	wf := workflows.Workflow{Name: name, Description: clip(d.Task, 300), Trigger: sched}
 	stepMode := mode
-	if stepMode == agent.ModeReadOnly && d.Kind == KindWorkflow {
-		stepMode = agent.ModeSandbox // stages hand work on: drafts are written
-	}
 	seen := map[string]bool{}
 	for i, s := range a.Steps {
 		p := strings.TrimSpace(s.Prompt)

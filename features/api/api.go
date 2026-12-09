@@ -364,7 +364,7 @@ var Plugin = kernel.Register(kernel.Spec{
 						}
 					}
 				}
-				if m, ok := b["mode"].(string); ok && m != agent.ModeReadOnly && m != agent.ModeSandbox && m != agent.ModeHost {
+				if m, ok := b["mode"].(string); ok && m != agent.ModeReadOnly && m != agent.ModeAsk && m != agent.ModeSandbox && m != agent.ModeHost {
 					return gateway.BadRequest("unknown mode %q", m)
 				}
 				// the avatar as it would be after the change

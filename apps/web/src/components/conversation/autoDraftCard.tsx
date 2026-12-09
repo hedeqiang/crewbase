@@ -203,9 +203,9 @@ export function AutoDraftCard({ session, anchor, onClose }: { session: string; a
           </div>
           <label className="fl">{t("na.mode")}</label>
           <div>
-            <ModeSeg value={r.mode || "read-only"} onChange={(v) => setR({ ...r, mode: v })} />
+            <ModeSeg value={r.mode || "sandbox"} onChange={(v) => setR({ ...r, mode: v })} />
             <div className="small" style={{ marginTop: 4 }}>
-              {t(r.mode === "sandbox" ? "c2r.modeSandbox" : "c2r.modeRead")}
+              {t(r.mode === "ask" || r.mode === "read-only" ? "c2r.modeRead" : "c2r.modeSandbox")}
             </div>
           </div>
         </div>

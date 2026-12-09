@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, ChevronLeft, CornerLeftUp, Folder, FolderOpen, Clock, Undo2, Shield, ShieldAlert, Eye, ListPlus, ChevronUp, CornerDownRight, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, ChevronLeft, CornerLeftUp, Folder, FolderOpen, Clock, Undo2, Shield, ShieldAlert, Hand, ListPlus, ChevronUp, CornerDownRight, X } from "lucide-react";
 import { API, desktop, type AgentView } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
@@ -186,9 +186,9 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
 }
 
 
-/** A run mode's icon: look (只读), shield (沙箱), shield with a mark (完全访问). */
+/** A run mode's icon: hand (每次询问), shield (沙箱自动), shield with a mark (完全权限). */
 export function ModeIcon({ mode, size }: { mode: string; size: number }) {
-  return mode === "read-only" ? <Eye size={size} /> : mode === "host" ? <ShieldAlert size={size} /> : <Shield size={size} />;
+  return mode === "ask" || mode === "read-only" ? <Hand size={size} /> : mode === "host" ? <ShieldAlert size={size} /> : <Shield size={size} />;
 }
 
 /** The messages waiting for the running turn (排队), above the composer:

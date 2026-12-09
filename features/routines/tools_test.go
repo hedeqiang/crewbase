@@ -113,7 +113,7 @@ func TestAgentSetsUpRoutines(t *testing.T) {
 		t.Fatalf("card: %q / %q", req.Summary, req.Preview)
 	}
 	list := svc.List()
-	if len(list) != 1 || list[0].Agent != kai.ID() || list[0].By != "agent" || list[0].Origin != sid(kai) || list[0].Mode != agent.ModeReadOnly {
+	if len(list) != 1 || list[0].Agent != kai.ID() || list[0].By != "agent" || list[0].Origin != sid(kai) || list[0].Mode != agent.ModeSandbox {
 		t.Fatalf("created %+v (result %q)", list, last())
 	}
 	id := list[0].ID

@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -258,18 +259,19 @@ type eval struct {
 	reason       string
 	rememberable bool
 	preRemember  tools.Verdict
+	enforced     bool
 }
 
-func (e *Engine) evalLocked(agent, cat string) eval {
+func (e *Engine) evalLocked(agentID, cat string) eval {
 	if cat == tools.CategoryPayment {
-		return eval{verdict: Block, preRemember: Block, reason: "rules: external payment is always blocked"}
+		return eval{verdict: Block, preRemember: Block, enforced: true, reason: "rules: external payment is always blocked"}
 	}
 	v, ok := e.global[cat]
 	src := "default"
 	if !ok {
 		v, src = tools.Ask, "unknown category"
 	}
-	if ar, ok := e.agents[agent][cat]; ok && agent != "" && rank(ar) > rank(v) {
+	if ar, ok := e.agents[agentID][cat]; ok && agentID != "" && rank(ar) > rank(v) {
 		v, src = ar, "agent rule"
 	}
 	en, hasEnf := e.enforced[cat]
@@ -283,10 +285,10 @@ func (e *Engine) evalLocked(agent, cat string) eval {
 	if rank(floor) > rank(v) {
 		v, src = floor, "enforced"
 	}
-	out := eval{preRemember: v}
+	out := eval{preRemember: v, enforced: hasEnf && rank(floor) >= 1}
 	out.rememberable = !(hasEnf && (en.NoRemember || rank(floor) >= 1))
-	if v == tools.Ask && out.rememberable && agent != "" {
-		if _, ok := e.remembered[agent][cat]; ok {
+	if v == tools.Ask && out.rememberable && agentID != "" {
+		if _, ok := e.remembered[agentID][cat]; ok {
 			v, src = tools.Allow, "remembered"
 		}
 	}
@@ -300,6 +302,25 @@ func (e *Engine) evalLocked(agent, cat string) eval {
 		out.reason = fmt.Sprintf("rules: %s blocked (%s)", cat, src)
 	}
 	return out
+}
+
+func (e *Engine) evalForModeLocked(agentID, cat, mode string) eval {
+	r := e.evalLocked(agentID, cat)
+	switch mode {
+	case agent.ModeAsk:
+		if cat != tools.CategoryRead && cat != tools.CategoryNone && r.verdict != Block {
+			r.verdict = tools.Ask
+			r.preRemember = tools.Ask
+			r.rememberable = false
+			r.reason = fmt.Sprintf("ask mode: confirm before %s", cat)
+		}
+	case agent.ModeHost:
+		if r.verdict == tools.Ask && !r.enforced {
+			r.verdict = tools.Allow
+			r.reason = fmt.Sprintf("full access mode: %s allowed", cat)
+		}
+	}
+	return r
 }
 
 // Evaluate returns the effective verdict for agent and category, and the
@@ -546,14 +567,15 @@ func (e *Engine) onRemember(log interface{ Warn(string, ...any) }, r tools.Remem
 
 // Middleware is the tools/pre-execute listener.
 func (e *Engine) Middleware(ctx context.Context, d *tools.Decision, next kernel.Next[*tools.Decision, *tools.Decision]) (*tools.Decision, error) {
-	agent := ""
+	agentID, mode := "", ""
 	if d.Call != nil {
-		agent = d.Call.Agent
+		agentID = d.Call.Agent
+		mode = d.Call.Mode
 	}
 	e.mu.Lock()
-	r := e.evalLocked(agent, d.Category)
-	if r.verdict == tools.Ask && r.rememberable && agent != "" && d.Call != nil && d.Call.Session != nil &&
-		e.granted[grantKey(agent, d.Call.Session.ID(), d.Category)] {
+	r := e.evalForModeLocked(agentID, d.Category, mode)
+	if r.verdict == tools.Ask && r.rememberable && agentID != "" && d.Call != nil && d.Call.Session != nil &&
+		e.granted[grantKey(agentID, d.Call.Session.ID(), d.Category)] {
 		r.verdict, r.reason = tools.Allow, fmt.Sprintf("rules: %s allowed (approved earlier in this conversation)", d.Category)
 	}
 	e.mu.Unlock()
@@ -588,7 +610,7 @@ func (e *Engine) Middleware(ctx context.Context, d *tools.Decision, next kernel.
 	if out.Category != d.Category {
 		// Category rewritten downstream: re-evaluate the new one.
 		e.mu.Lock()
-		r2 := e.evalLocked(agent, out.Category)
+		r2 := e.evalForModeLocked(agentID, out.Category, mode)
 		e.mu.Unlock()
 		switch r2.verdict {
 		case Block:

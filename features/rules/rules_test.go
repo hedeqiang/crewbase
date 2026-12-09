@@ -226,7 +226,7 @@ func setup(t *testing.T, cfg map[string]any) (*kernel.Host, *tools.Registry, *se
 		t.Fatal(err)
 	}
 	reg := kernel.Use[*tools.Registry](h.Root(), tools.ServiceKey)
-	for _, cat := range []string{"read", "push", "publish", "payment", "delete"} {
+	for _, cat := range []string{"read", "write", "exec", "push", "publish", "payment", "delete"} {
 		cat := cat
 		reg.Register(h.Root(), &tools.Tool{Name: "do-" + cat, Category: cat, Execute: func(context.Context, tools.Call) (tools.Result, error) {
 			return tools.Text("did " + cat), nil
@@ -238,7 +238,7 @@ func setup(t *testing.T, cfg map[string]any) (*kernel.Host, *tools.Registry, *se
 }
 
 func mkcall(ss *session.Session, agent, name string) tools.Call {
-	return tools.Call{ID: session.NewID("call"), Name: name, Args: json.RawMessage(`{}`), Agent: agent, Session: ss, Mode: "host"}
+	return tools.Call{ID: session.NewID("call"), Name: name, Args: json.RawMessage(`{}`), Agent: agent, Session: ss, Mode: "sandbox"}
 }
 
 func waitPending(t *testing.T, in *approval.Inbox) approval.Request {
@@ -474,5 +474,58 @@ func TestSessionGrant(t *testing.T) {
 	eng.RevokeSessions("kai", "push")
 	if eng.SessionGranted("kai", ss.ID(), "push") {
 		t.Fatal("revoke kept the grant")
+	}
+}
+
+func TestAskAndFullAccessModesInPipeline(t *testing.T) {
+	h, reg, ss, inbox, eng := setup(t, map[string]any{
+		"enforced": []map[string]any{{"category": "publish", "verdict": "ask"}},
+	})
+
+	// Ask mode: read & none pass without asking; write & exec prompt every time (not rememberable).
+	readCall := mkcall(ss, "kai", "do-read")
+	readCall.Mode = "ask"
+	if exe := reg.Run(context.Background(), h.Root(), readCall); exe.Result.Content != "did read" {
+		t.Fatalf("ask mode should allow read: %+v", exe)
+	}
+	writeCall := mkcall(ss, "kai", "do-write")
+	writeCall.Mode = "ask"
+	done := runAsync(reg, h, writeCall)
+	req := waitPending(t, inbox)
+	if req.Rememberable {
+		t.Fatalf("ask mode prompt should not be rememberable: %+v", req)
+	}
+	inbox.Decide(writeCall.ID, approval.Decision{Outcome: approval.OutcomeAllowedOnce})
+	if exe := <-done; exe.Result.Content != "did write" {
+		t.Fatalf("approved write in ask mode failed: %+v", exe)
+	}
+
+	// Host (Full Access) mode: auto-allows default Ask categories (push, delete),
+	// while still enforcing admin-enforced Ask (publish), explicit Block, and Payment Block.
+	pushCall := mkcall(ss, "kai", "do-push")
+	pushCall.Mode = "host"
+	if exe := reg.Run(context.Background(), h.Root(), pushCall); exe.Result.Content != "did push" {
+		t.Fatalf("host mode should auto-allow non-enforced push: %+v", exe)
+	}
+	payCall := mkcall(ss, "kai", "do-payment")
+	payCall.Mode = "host"
+	if exe := reg.Run(context.Background(), h.Root(), payCall); !exe.Denied {
+		t.Fatalf("host mode must still block payment: %+v", exe)
+	}
+	pubCall := mkcall(ss, "kai", "do-publish")
+	pubCall.Mode = "host"
+	done = runAsync(reg, h, pubCall)
+	waitPending(t, inbox)
+	inbox.Decide(pubCall.ID, approval.Decision{Outcome: approval.OutcomeRejected})
+	if exe := <-done; !exe.Denied {
+		t.Fatalf("host mode must still respect enforced ask: %+v", exe)
+	}
+	if err := eng.SetAgentRule("kai", "delete", rules.Block); err != nil {
+		t.Fatal(err)
+	}
+	delCall := mkcall(ss, "kai", "do-delete")
+	delCall.Mode = "host"
+	if exe := reg.Run(context.Background(), h.Root(), delCall); !exe.Denied {
+		t.Fatalf("host mode must still respect explicit block: %+v", exe)
 	}
 }

@@ -226,7 +226,7 @@ func Render(tpl, input, prev string, outputs map[string]string) string {
 
 func checkMode(m string) error {
 	switch m {
-	case "", agent.ModeReadOnly, agent.ModeSandbox:
+	case "", agent.ModeReadOnly, agent.ModeAsk, agent.ModeSandbox:
 		return nil
 	case agent.ModeHost:
 		return errors.New("workflow steps cannot run in host mode")

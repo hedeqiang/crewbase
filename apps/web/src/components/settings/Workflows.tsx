@@ -840,7 +840,7 @@ function AgentCard({ n, s, i, steps, open, toggle, set, patchNode, moveStage, gr
       <div className="fstep-h" role="button" tabIndex={0} aria-expanded={isOpen} onClick={() => toggle(r)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), toggle(r))}>
         <Badge n={n} st={stat(s.id)} />
         <Who a={a} id={s.agent} />
-        {s.mode === "read-only" && <span className="tag">{modeLabel("read-only")}</span>}
+        {(s.mode === "ask" || s.mode === "read-only") && <span className="tag">{modeLabel(s.mode)}</span>}
         <span className="fgrip" title={t("wf.drag")} {...grip(r)} onClick={(e) => e.stopPropagation()}>
           <GripVertical size={14} />
         </span>

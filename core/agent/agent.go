@@ -22,9 +22,10 @@ const ServiceKey = "agents"
 
 // Run mode presets (docs/06 §2).
 const (
-	ModeReadOnly = "read-only"
-	ModeSandbox  = "sandbox"
-	ModeHost     = "host"
+	ModeReadOnly = "read-only" // internal/legacy only (passive listen, heartbeat, untrusted worktrees)
+	ModeAsk      = "ask"       // workspace sandbox + confirm before write/exec/external actions
+	ModeSandbox  = "sandbox"   // workspace sandbox + auto-allow local actions, ask on high-risk
+	ModeHost     = "host"      // unconfined host + auto-allow non-enforced actions
 )
 
 // Spec is the persisted definition of an agent.
@@ -457,7 +458,7 @@ func (a *Agent) Update(fn func(*Spec)) error {
 
 // Stricter returns the more restrictive of two run modes ("" = no limit).
 func Stricter(a, b string) string {
-	rank := map[string]int{ModeReadOnly: 0, ModeSandbox: 1, ModeHost: 2, "": 3}
+	rank := map[string]int{ModeReadOnly: 0, ModeAsk: 1, ModeSandbox: 2, ModeHost: 3, "": 4}
 	if rank[b] < rank[a] {
 		return b
 	}

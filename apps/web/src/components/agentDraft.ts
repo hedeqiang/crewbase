@@ -14,7 +14,7 @@ export interface Draft {
   /** "" the character above, "vendor" a model's mark (vendor "" = follow the model) */
   avatar: string;
   vendor: string;
-  mode: "read-only" | "sandbox";
+  mode: "ask" | "sandbox";
   sharedWorkspace: string;
   folder: string;
   model: ModelRef | null;

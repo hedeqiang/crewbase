@@ -418,7 +418,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				if b.DefaultMode == agent.ModeHost {
 					return gateway.BadRequest("host mode cannot be a default")
 				}
-				if b.DefaultMode != "" && b.DefaultMode != agent.ModeSandbox && b.DefaultMode != agent.ModeReadOnly {
+				if b.DefaultMode != "" && b.DefaultMode != agent.ModeSandbox && b.DefaultMode != agent.ModeAsk && b.DefaultMode != agent.ModeReadOnly {
 					return gateway.BadRequest("unknown mode %q", b.DefaultMode)
 				}
 				for _, m := range b.DefaultModels {

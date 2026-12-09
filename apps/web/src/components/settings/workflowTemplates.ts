@@ -29,7 +29,7 @@ interface Def {
   source?: Text;
   name: Text;
   trigger: string;
-  steps: { id: string; name: Text; mode?: "read-only" | "sandbox"; prompt?: Text; approval?: Text }[];
+  steps: { id: string; name: Text; mode?: "ask" | "sandbox"; prompt?: Text; approval?: Text }[];
 }
 
 const DEFS: Def[] = [
@@ -44,7 +44,7 @@ const DEFS: Def[] = [
       {
         id: "review",
         name: { zh: "评审", en: "Review" },
-        mode: "read-only",
+        mode: "sandbox",
         prompt: {
           zh: "这是一个 GitHub PR 事件：\n{{input}}\n\n用本地的 gh 读这个 PR（gh pr view、gh pr diff）。按严重程度列出问题：会出错的、会出安全问题的、该补的测试、可以简化的地方。每条写明文件和行号、为什么是问题、建议怎么改。没有问题就直说。",
           en: "A GitHub pull request event:\n{{input}}\n\nRead the PR with the local gh (gh pr view, gh pr diff). List the issues by severity: what will break, security problems, missing tests, what could be simpler. For each, give the file and line, why it is a problem and how to fix it. If there are none, say so.",
@@ -76,7 +76,7 @@ const DEFS: Def[] = [
       {
         id: "gather",
         name: { zh: "收集", en: "Gather" },
-        mode: "read-only",
+        mode: "sandbox",
         prompt: {
           zh: "收集今天的工作：工作区里各个仓库今天的提交（git log --since=midnight）、今天新开和合并的 PR、还没处理的 review 请求和 issue（用本地的 gh）。按仓库列出，只写事实，不评论。",
           en: "Gather today's work: today's commits in the repositories in the workspace (git log --since=midnight), PRs opened and merged today, and review requests and issues still waiting (with the local gh). List them by repository; facts only.",
@@ -85,7 +85,7 @@ const DEFS: Def[] = [
       {
         id: "write",
         name: { zh: "写日报", en: "Write" },
-        mode: "read-only",
+        mode: "sandbox",
         prompt: {
           zh: "根据下面的材料写今天的日报：今天完成了什么、进行中的、卡住的和需要谁帮忙的、明天要做的。每部分几条，短句，不要套话。\n\n{{steps.gather}}",
           en: "Write today's report from the material below: what was done, what is in progress, what is blocked and who could help, what comes tomorrow. A few short points each, no filler.\n\n{{steps.gather}}",
@@ -104,7 +104,7 @@ const DEFS: Def[] = [
       {
         id: "triage",
         name: { zh: "分诊", en: "Triage" },
-        mode: "read-only",
+        mode: "sandbox",
         prompt: {
           zh: "这是一条 Sentry 告警：\n{{input}}\n\n判断：严重程度（影响多少用户、是否在持续发生）、出错的位置（结合仓库代码找到对应的文件和函数）、最可能的原因。如果是已知问题或噪声，直接说明、给出理由。最后一行写「需要修复」或「不需要修复」。",
           en: "A Sentry alert:\n{{input}}\n\nJudge its severity (how many users, whether it keeps happening), where it fails (find the file and function in the repository) and the most likely cause. If it is a known issue or noise, say so and why. End with a line saying either \"fix needed\" or \"no fix needed\".",
@@ -137,7 +137,7 @@ const DEFS: Def[] = [
       {
         id: "plan",
         name: { zh: "读懂并计划", en: "Plan" },
-        mode: "read-only",
+        mode: "sandbox",
         prompt: {
           zh: "这是一个 Linear 工单事件：\n{{input}}\n\n读懂要做什么，在仓库里找到相关的代码，写一份实现计划：改哪些文件、怎么改、怎么测、有哪些不确定的地方。需求不清楚时列出要问的问题。",
           en: "A Linear issue event:\n{{input}}\n\nWork out what is asked, find the related code in the repository and write an implementation plan: which files change and how, how to test it, what is uncertain. If the request is unclear, list the questions to ask.",

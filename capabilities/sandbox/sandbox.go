@@ -169,7 +169,7 @@ func Unconfined(argv, env []string) Confined {
 // (sandbox) and anything unknown fails closed to read-only.
 func EffectiveRunMode(m string) string {
 	switch m {
-	case agent.ModeHost, agent.ModeSandbox, agent.ModeReadOnly:
+	case agent.ModeHost, agent.ModeSandbox, agent.ModeAsk, agent.ModeReadOnly:
 		return m
 	case "":
 		return agent.ModeSandbox
@@ -186,7 +186,7 @@ func PolicyFor(runMode, workspace string, allowHosts []string) Policy {
 	switch EffectiveRunMode(runMode) {
 	case agent.ModeHost:
 		p = Policy{Mode: ModeFull, Network: NetworkOpen}
-	case agent.ModeSandbox:
+	case agent.ModeSandbox, agent.ModeAsk:
 		// The coding CLIs' project config in the workspace stays read-only:
 		// a command must not hand the next CLI turn hooks, MCP servers or
 		// an allow-list (agent.CLIConfigNames), and git's control files

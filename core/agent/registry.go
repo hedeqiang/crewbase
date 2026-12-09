@@ -662,7 +662,7 @@ func (r *Registry) distrustLegacy(id string, s Spec) Spec {
 		r.c.Log().Warn("agent spec migrated: host mode reset to sandbox, grant it again if needed", "agent", id)
 	}
 	s.ModeUntil = time.Time{}
-	if s.Mode != ModeReadOnly {
+	if s.Mode != ModeReadOnly && s.Mode != ModeAsk {
 		s.Mode = ModeSandbox
 	}
 	if s.SharedWorkspace != "" {
