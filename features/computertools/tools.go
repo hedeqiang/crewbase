@@ -67,7 +67,7 @@ func (st step) action(app string) (computer.Action, error) {
 		}
 	case computer.Menu:
 		if len(st.Menu) == 0 {
-			return a, errors.New(`menu needs menu: the path of titles, e.g. ["文件", "新建备忘录"]`)
+			return a, errors.New(`menu needs menu: the path of titles, e.g. ["File", "New Note"]`)
 		}
 	case computer.Type:
 		if a.Text == "" {
@@ -185,7 +185,7 @@ func errResult(err error) tools.Result {
 	case errors.Is(err, computer.ErrNoElement):
 		return tools.Errorf("%v", computer.ErrNoElement)
 	case errors.Is(err, computer.ErrNoAccessibility), errors.Is(err, computer.ErrNoScreenRecording):
-		return tools.Errorf("%v: ask the user to grant it in Settings › 电脑操作", err)
+		return tools.Errorf("%v: ask the user to grant it in Settings > Computer Use", err)
 	case errors.Is(err, computer.ErrNoApp):
 		return tools.Errorf("%v: start it with computer_open", computer.ErrNoApp)
 	}
@@ -524,7 +524,7 @@ func truncate(s string, n int) string {
 const ladderHead = "How to act, most reliable first: "
 
 const ladder = ladderHead +
-	"(1) menu (menu: [\"文件\", \"新建备忘录\"]), press and set_value on element numbers [n] from computer_observe — these run in the background without moving the user's mouse; " +
+	"(1) menu (menu: [\"File\", \"New Note\"]), press and set_value on element numbers [n] from computer_observe — these run in the background without moving the user's mouse; " +
 	"(2) type (into the focused element) and key (\"cmd+n\", \"return\", \"down\") for the keyboard; " +
 	"(3) click / double_click / triple_click / right_click / middle_click / move / scroll / drag at window coordinates only when the outline lacks the target (observe with screenshot: true to see it); mods holds keys during them (\"cmd\" for cmd-click); these bring the app to the front and wait while the user is using the computer. " +
 	"After anything that changes the window, call computer_observe again: element numbers belong to one outline. " +
@@ -539,7 +539,7 @@ func stepProps() map[string]any {
 		"element": tools.Prop("integer", "element number [n] from the latest computer_observe"),
 		"text":    tools.Prop("string", "set_value: the new value; type: text to type into the focused element"),
 		"keys":    tools.Prop("string", `key: a key or chord, e.g. "return", "cmd+n", "cmd+shift+z", "down"`),
-		"menu":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": `menu: titles from the menu bar down, e.g. ["文件", "新建备忘录"]`},
+		"menu":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": `menu: titles from the menu bar down, e.g. ["File", "New Note"]`},
 		"x":       num("window points from the left (coordinate actions)"),
 		"y":       num("window points from the top"),
 		"to_x":    num("drag: end x"),
@@ -552,7 +552,7 @@ func stepProps() map[string]any {
 }
 
 func (s *Service) tools() []*tools.Tool {
-	appProp := tools.Prop("string", `the app's name or bundle id from computer_apps, e.g. "备忘录" or "com.apple.Notes"`)
+	appProp := tools.Prop("string", `the app's name or bundle id from computer_apps, e.g. "Notes" or "com.apple.Notes"`)
 	act := stepProps()
 	act["app"] = appProp
 	ladder := ladder

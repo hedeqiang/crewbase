@@ -677,19 +677,19 @@ func (s *Service) collectSignals(a *agent.Agent, checklist string, now time.Time
 			}
 			var parts []string
 			if blocked {
-				parts = append(parts, "标记为阻塞")
+				parts = append(parts, "marked blocked")
 			}
 			if stale {
-				parts = append(parts, fmt.Sprintf("已 %s 未更新", formatAge(age)))
+				parts = append(parts, fmt.Sprintf("stale for %s", formatAge(age)))
 			}
 			if unchecked > 0 {
-				parts = append(parts, fmt.Sprintf("%d 项未完成", unchecked))
+				parts = append(parts, fmt.Sprintf("%d unchecked", unchecked))
 			}
 			label := task.Name
 			if task.Title != "" {
 				label += " (" + clipOneLine(task.Title, 60) + ")"
 			}
-			add(fmt.Sprintf("工作任务 %s：%s", label, strings.Join(parts, "，")))
+			add(fmt.Sprintf("Working task %s: %s", label, strings.Join(parts, ", ")))
 		}
 	}
 
@@ -703,7 +703,7 @@ func (s *Service) collectSignals(a *agent.Agent, checklist string, now time.Time
 			if desc == "" {
 				desc = req.Tool
 			}
-			add(fmt.Sprintf("待审批请求 (%s)：%s", req.Tool, desc))
+			add(fmt.Sprintf("Pending approval (%s): %s", req.Tool, desc))
 		}
 	}
 
@@ -723,11 +723,11 @@ func (s *Service) collectSignals(a *agent.Agent, checklist string, now time.Time
 			case g.Status == goals.StatusBlocked:
 				reason := strings.TrimSpace(strings.TrimSpace(g.BlockedReason) + " " + clipOneLine(g.BlockedDetail, 80))
 				if reason == "" {
-					reason = "需要人工介入"
+					reason = "needs human input"
 				}
-				add(fmt.Sprintf("目标已阻塞：%s（%s）", clipOneLine(g.Objective, 80), reason))
+				add(fmt.Sprintf("Goal blocked: %s (%s)", clipOneLine(g.Objective, 80), reason))
 			case g.Status == goals.StatusActive && !g.Authorized:
-				add(fmt.Sprintf("目标等待重新授权继续：%s（已进行 %d/%d 轮）", clipOneLine(g.Objective, 80), g.Rounds, g.MaxRounds))
+				add(fmt.Sprintf("Goal awaiting reauthorization: %s (%d/%d rounds used)", clipOneLine(g.Objective, 80), g.Rounds, g.MaxRounds))
 			}
 		}
 
@@ -752,7 +752,7 @@ func (s *Service) collectSignals(a *agent.Agent, checklist string, now time.Time
 
 	// 4. Custom user checklist on AgentConfig.
 	if strings.TrimSpace(checklist) != "" {
-		add("自定义关注清单已配置")
+		add("Custom watchlist configured")
 	}
 
 	return signals
@@ -781,30 +781,30 @@ func (s *Service) recentDismissedLocked(agentID string, now time.Time) []string 
 
 func buildPrompt(signals []string, checklist string, dismissed []string) string {
 	var b strings.Builder
-	b.WriteString("[上下文主动巡检 · 只读模式]\n")
+	b.WriteString("[Proactive context check (read-only)]\n")
 	if len(signals) > 0 {
-		b.WriteString("\n检测到的本地信号：\n")
+		b.WriteString("\nDetected local signals:\n")
 		for _, sig := range signals {
 			fmt.Fprintf(&b, "- %s\n", sig)
 		}
 	} else {
-		b.WriteString("\n当前未检测到自动信号（由用户手动触发检查）。\n")
+		b.WriteString("\nNo automatic signals detected (manually triggered check).\n")
 	}
 	if cl := strings.TrimSpace(checklist); cl != "" {
-		b.WriteString("\n用户自定义关注清单：\n")
+		b.WriteString("\nUser watchlist:\n")
 		b.WriteString(cl)
 		b.WriteString("\n")
 	}
 	if len(dismissed) > 0 {
-		b.WriteString("\n用户最近忽略了这些提醒，不要重复类似内容：\n")
+		b.WriteString("\nRecently dismissed reminders (do not repeat similar items):\n")
 		for _, title := range dismissed {
 			fmt.Fprintf(&b, "- %s\n", title)
 		}
 	}
-	b.WriteString("\n要求：\n")
-	b.WriteString("1. 你当前处于严格只读模式，只检查上下文，不要尝试修改文件或执行写操作。\n")
-	b.WriteString("2. 如果当前没有任何真正需要用户立即关注或决策的新事项，请严格只回复 " + Sentinel + "（不要附带其他任何文字）。\n")
-	b.WriteString("3. 如果确实有值得提醒用户的事项，请用 1–3 句简洁、自然、可行动的话直接告诉用户。\n")
+	b.WriteString("\nRequirements:\n")
+	b.WriteString("1. You are in strict read-only mode: inspect context only, do not modify files or run write actions.\n")
+	b.WriteString("2. If nothing genuinely needs the user's immediate attention or decision, reply with exactly " + Sentinel + " and nothing else.\n")
+	b.WriteString("3. Otherwise, notify the user directly in 1-3 concise, actionable sentences (in the user's language).\n")
 	return b.String()
 }
 
@@ -1066,12 +1066,12 @@ func hasBlockedMarker(body string) bool {
 
 func formatAge(d time.Duration) string {
 	if d >= 24*time.Hour {
-		return fmt.Sprintf("%d 天", int(d/(24*time.Hour)))
+		return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
 	}
 	if d >= time.Hour {
-		return fmt.Sprintf("%d 小时", int(d/time.Hour))
+		return fmt.Sprintf("%dh", int(d/time.Hour))
 	}
-	return fmt.Sprintf("%d 分钟", max(1, int(d/time.Minute)))
+	return fmt.Sprintf("%dm", max(1, int(d/time.Minute)))
 }
 
 func nonNil[T any](xs []T) []T {

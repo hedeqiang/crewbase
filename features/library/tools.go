@@ -74,10 +74,10 @@ func registerTools(c *kernel.Context, s *Service, agents *agent.Registry) {
 
 	reg.Register(c, &tools.Tool{
 		Name: "library_search",
-		Description: "Search the team's document library (文档库): files the person uploaded, images and videos agents generated, and documents agents saved. " +
+		Description: "Search the team's document library: files the person uploaded, images and videos agents generated, and documents agents saved. " +
 			"It matches names, titles, tags, summaries and the text inside PDFs, Word, Excel, PowerPoint and text files, and says where in each document " +
 			"the best match is (section / page) and the offset to read it from. The search is by words, not meaning: give several phrasings at once in " +
-			"queries — synonyms, the Chinese and the English term (e.g. [\"流失\", \"churn\", \"用户离开\"]) — rather than searching again and again. " +
+			"queries — synonyms and bilingual terms when relevant (e.g. [\"churn\", \"cancellation\", \"attrition\"]) — rather than searching again and again. " +
 			"Use it when the person refers to a document, a file they sent before, or earlier work you cannot see in this conversation. " +
 			"No query lists the newest documents.",
 		Params: tools.Schema(map[string]any{
@@ -224,7 +224,7 @@ func registerTools(c *kernel.Context, s *Service, agents *agent.Registry) {
 			"in the same folder replaces it and keeps the earlier content as a version.",
 		Params: tools.Schema(map[string]any{
 			"path":    tools.Prop("string", "a file in your workspace to keep"),
-			"name":    tools.Prop("string", "the document's file name, e.g. 竞品分析.md (with content, or to rename path)"),
+			"name":    tools.Prop("string", "the document's file name, e.g. competitor-analysis.md (with content, or to rename path)"),
 			"content": tools.Prop("string", "the document's text, instead of path"),
 			"title":   tools.Prop("string", "a short title"),
 			"tags":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "tags, e.g. a project name"},
@@ -271,7 +271,7 @@ func registerTools(c *kernel.Context, s *Service, agents *agent.Registry) {
 				}
 			case args.Content != nil:
 				if name == "" {
-					return tools.Errorf("content needs a name, e.g. 方案.md"), nil
+					return tools.Errorf("content needs a name, e.g. proposal.md"), nil
 				}
 				if !strings.Contains(name, ".") {
 					name += ".md"

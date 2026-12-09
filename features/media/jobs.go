@@ -228,11 +228,11 @@ func (js *jobs) report(j *videoJob) {
 	j.mu.Unlock()
 	var b strings.Builder
 	if status == "done" {
-		fmt.Fprintf(&b, "[后台视频生成完成] %s「%s」：已保存到 %s（%s，模型 %s）。视频已经显示在对话里。\n", j.ID, short(j.Args.Prompt, 60), saved.Path, fmtSize(saved.Size), j.Model)
-		b.WriteString("如果它是你计划里的一步，就接着做下一步；否则简短告诉用户视频好了即可。")
+		fmt.Fprintf(&b, "[Background video generation completed] %s %q: saved to %s (%s, model %s). The video is already displayed in the conversation.\n", j.ID, short(j.Args.Prompt, 60), saved.Path, fmtSize(saved.Size), j.Model)
+		b.WriteString("If this is part of your active plan, proceed to the next step; otherwise briefly inform the user that the video is ready.")
 	} else {
-		fmt.Fprintf(&b, "[后台视频生成失败] %s「%s」：%v\n", j.ID, short(j.Args.Prompt, 60), err)
-		b.WriteString("告诉用户失败的原因；不要自动重试（每次生成都要付费），除非用户要求。")
+		fmt.Fprintf(&b, "[Background video generation failed] %s %q: %v\n", j.ID, short(j.Args.Prompt, 60), err)
+		b.WriteString("Report the failure reason to the user. Do not retry automatically (each generation is billed) unless the user asks.")
 	}
 	in := agent.Input{Text: b.String(), From: "job", Tag: "job:" + j.ID}
 	if j.Session != nil {

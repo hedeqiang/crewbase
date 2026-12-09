@@ -428,7 +428,7 @@ func TestBackgroundDelegation(t *testing.T) {
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	if !strings.Contains(res, "[委派结果] d1") || !strings.Contains(res, "check prices") {
+	if !strings.Contains(res, "[Delegation result] d1") || !strings.Contains(res, "check prices") {
 		t.Fatalf("result message: %q", res)
 	}
 }

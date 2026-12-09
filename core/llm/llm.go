@@ -114,7 +114,7 @@ func (a *Attachment) Fallback() string {
 	if a.Text != "" {
 		return a.Text
 	}
-	return fmt.Sprintf("[附件 %s（%s，%d 字节）已保存在工作区 %s]", a.Name, a.Mime, a.Size, a.Path)
+	return fmt.Sprintf("[Attachment %s (%s, %d bytes) saved in workspace at %s]", a.Name, a.Mime, a.Size, a.Path)
 }
 
 // Message is a provider-neutral chat message.

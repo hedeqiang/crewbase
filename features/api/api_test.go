@@ -236,7 +236,7 @@ func TestProjectDir(t *testing.T) {
 	}
 	_, ev := do(t, base, tok, "GET", "/api/sessions/"+out["session"].(string)+"/events", nil)
 	b, _ := json.Marshal(ev)
-	if !strings.Contains(string(b), "工作目录已更改") || !strings.Contains(string(b), real) {
+	if !strings.Contains(string(b), "Working directory changed") || !strings.Contains(string(b), real) {
 		t.Fatal("the agent was not told its folder changed")
 	}
 	if code, _ := do(t, base, tok, "PATCH", "/api/agents/"+id, map[string]any{"projectDir": "/"}); code != 400 {

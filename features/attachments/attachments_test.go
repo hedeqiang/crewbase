@@ -216,7 +216,7 @@ func TestHydrate(t *testing.T) {
 	req := mk()
 	s.Hydrate(context.Background(), ws, fakeAdapter{}, "m", &req)
 	ps := req.Messages[0].Parts
-	if ps[1].Attachment.Data != nil || !strings.Contains(ps[1].Attachment.Text, "不能查看图片") {
+	if ps[1].Attachment.Data != nil || !strings.Contains(ps[1].Attachment.Text, "cannot view images") {
 		t.Fatalf("image for text model: %+v", ps[1].Attachment)
 	}
 	if !strings.Contains(ps[2].Attachment.Text, "line two") || !strings.Contains(ps[2].Attachment.Text, doc.Path) {
@@ -225,7 +225,7 @@ func TestHydrate(t *testing.T) {
 	if !strings.Contains(ps[3].Attachment.Text, "Native PDF") {
 		t.Fatalf("pdf text: %q", ps[3].Attachment.Text)
 	}
-	if !strings.Contains(ps[4].Attachment.Text, "已不在工作区") {
+	if !strings.Contains(ps[4].Attachment.Text, "no longer in the workspace") {
 		t.Fatalf("missing file: %q", ps[4].Attachment.Text)
 	}
 	if orig[1].Attachment.Text != "" {
@@ -258,7 +258,7 @@ func TestClipLongText(t *testing.T) {
 	req := llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{{Type: llm.PartAttachment, Attachment: &at}}}}}
 	NewService().Hydrate(context.Background(), ws, fakeAdapter{}, "m", &req)
 	txt := req.Messages[0].Parts[0].Attachment.Text
-	if !strings.Contains(txt, "内容过长") || strings.Count(txt, "字") > MaxTextRunes+20 {
+	if !strings.Contains(txt, "Content truncated") || strings.Count(txt, "字") > MaxTextRunes+20 {
 		t.Fatal("long text not clipped")
 	}
 }
@@ -333,7 +333,7 @@ func TestOCRFallback(t *testing.T) {
 	for range 3 {
 		r := llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Parts: []llm.Part{{Type: llm.PartAttachment, Attachment: &img2}}}}}
 		s3.Hydrate(context.Background(), ws2, fakeAdapter{}, "m", &r)
-		if !strings.Contains(r.Messages[0].Parts[0].Attachment.Text, "不能查看图片") {
+		if !strings.Contains(r.Messages[0].Parts[0].Attachment.Text, "cannot view images") {
 			t.Fatal("failure text")
 		}
 	}

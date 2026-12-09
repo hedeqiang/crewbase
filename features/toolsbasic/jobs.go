@@ -209,19 +209,19 @@ func (js *jobs) report(j *job) {
 	}
 	out, skipped := j.tail(6000)
 	var b strings.Builder
-	fmt.Fprintf(&b, "[后台命令结束] %s `%s`：%s。\n", j.ID, oneLine(j.Command, 200), j.state())
+	fmt.Fprintf(&b, "[Background command finished] %s `%s`: %s.\n", j.ID, oneLine(j.Command, 200), j.state())
 	if strings.TrimSpace(out) != "" {
 		if skipped > 0 {
-			fmt.Fprintf(&b, "最后的输出（前面还有 %d 字节，用 job_output 查看）：\n", skipped)
+			fmt.Fprintf(&b, "Latest output (%d earlier bytes omitted; call job_output to inspect):\n", skipped)
 		} else {
-			b.WriteString("输出：\n")
+			b.WriteString("Output:\n")
 		}
 		b.WriteString("```\n" + strings.TrimRight(out, "\n") + "\n```\n")
 	}
 	if j.result.Blocked {
-		b.WriteString("沙箱拦截了这个命令的某个操作；不要原样重试。\n")
+		b.WriteString("The sandbox blocked an operation of this command; do not retry it unchanged.\n")
 	}
-	b.WriteString("如果它是你手头计划里的一步，就接着做下一步；失败就根据输出找原因。如果没有后续步骤，简短告诉用户结果即可——不要为了找事做去翻工作区。")
+	b.WriteString("If this is part of your active plan, proceed to the next step; if it failed, diagnose from the output. Otherwise report the result concisely to the user without inventing extra work.")
 	_, _ = a.Enqueue(agent.Input{Session: j.Session, Text: b.String(), From: "job", Tag: "job:" + j.ID})
 }
 

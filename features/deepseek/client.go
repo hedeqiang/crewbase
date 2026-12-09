@@ -250,11 +250,11 @@ func (r OCRResult) Text() string {
 			if i > 0 {
 				b.WriteString("\n\n")
 			}
-			fmt.Fprintf(&b, "## 第 %d 页\n\n", p.Index+1)
+			fmt.Fprintf(&b, "## Page %d\n\n", p.Index+1)
 		}
 		b.WriteString(CleanOCR(p.Text))
 		if p.FinishReason == "length" {
-			b.WriteString("\n[本页文字过长，识别结果不完整]")
+			b.WriteString("\n[Page text too long; OCR output truncated]")
 		}
 	}
 	return strings.TrimSpace(b.String())

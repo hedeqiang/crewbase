@@ -116,13 +116,15 @@ func (t *tidier) fire(_ context.Context, f schedule.Firing) error {
 			continue
 		}
 		_ = os.WriteFile(filepath.Join(memDir(a), "last-tidy"), []byte(now.UTC().Format(time.RFC3339)), 0o600)
-		text := fmt.Sprintf("[夜间整理记忆] 你的 MEMORY.md 已有 %d 字，超过每次对话能完整带上的长度。请按以下原则整理它：\n"+
-			"- 合并重复和相近的条目；删掉已经过时、被后续信息推翻、属于一次性任务进度、或可直接从代码库/git 重新读出的条目；\n"+
-			"- 把相对时间（如“昨天”“上周”“下周”）换算成绝对日期（YYYY-MM-DD），避免日后产生歧义；\n"+
-			"- 长期有效的核心事实（用户画像、偏好、明确纠偏及原因、团队约定、项目背景）放在最前面，近期持久进展放后面；\n"+
-			"- 不要编造新内容，不要写入密钥/凭据；拿不准是否仍有效的条目暂时保留；\n"+
-			"- 直接改写 MEMORY.md。整理前的版本已备份在 %s，需要时可以对照。\n"+
-			"完成后用一两句话说明合并和删掉了什么。只做这件事，不要做别的。", n, bak)
+		text := fmt.Sprintf("[Nightly memory consolidation] Your MEMORY.md has grown to %d characters, exceeding what fits cleanly into every prompt. Consolidate it directly:\n"+
+			"- Orient first: read MEMORY.md to see existing entries before editing.\n"+
+			"- Merge duplicates and near-duplicates into concise, self-contained entries.\n"+
+			"- Remove outdated, contradicted, or transient entries (completed-work recaps, one-off task status, or facts easily re-derived from workspace files or git).\n"+
+			"- Convert relative dates (\"yesterday\", \"last week\", \"next Friday\") to absolute dates (YYYY-MM-DD).\n"+
+			"- Keep only applicable, durable memories: place user profile, standing preferences, explicit user corrections (with why and how to apply), and core project background at the top; lasting recent context below.\n"+
+			"- Never fabricate facts and never store secrets or credentials; keep entries you are unsure about.\n"+
+			"- Rewrite MEMORY.md directly (the previous version is backed up at %s).\n"+
+			"When finished, reply in 1-2 concise sentences stating what was merged or removed. Do nothing else.", n, bak)
 		if _, err := a.Enqueue(agent.Input{Text: text, From: "memory", Tag: "memory-tidy:" + stamp}); err != nil {
 			t.c.Log().Warn("memory tidy: enqueue", "agent", a.ID(), "err", err)
 		}

@@ -12,9 +12,10 @@ import (
 func (s *Store) registerTools(reg *tools.Registry) {
 	reg.Register(s.c, &tools.Tool{
 		Name: "memory_add",
-		Description: "Save a durable fact, user preference, explicit feedback/correction (include why and how to apply), lasting decision, or external reference to long-term memory (MEMORY.md). " +
-			"Shown in every future conversation, so keep each entry short, self-contained, and use absolute dates (YYYY-MM-DD) instead of relative words like 'tomorrow'. " +
-			"Do NOT save temporary task progress (use task_progress), session-only state, secrets/credentials, or code/repo facts easily read from workspace files or git.",
+		Description: "Save an applicable, durable memory to MEMORY.md (shown in every future conversation). " +
+			"Save in the same turn (before finishing) whenever the user corrects you, steers your approach, or states a standing preference — include what, why, and how to apply — or when you discover a lasting environment/project constraint or external reference. " +
+			"Keep entries short, self-contained, and use absolute dates (YYYY-MM-DD) instead of relative words like 'tomorrow'. " +
+			"Do NOT save completed-work recaps, temporary task progress (use task_progress), session-only state, secrets/credentials, or code/repo facts derivable from workspace files or git.",
 		Category:    tools.CategoryWrite,
 		Params:      tools.Schema(map[string]any{"text": tools.Prop("string", "the fact to remember")}, "text"),
 		Classify: func(c tools.Call) (string, string) {

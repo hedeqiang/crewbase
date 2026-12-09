@@ -44,7 +44,7 @@ func TestNightlyTidy(t *testing.T) {
 	td := &tidier{c: h.Root(), agents: agents, min: 6000, now: func() time.Time { return now }}
 
 	td.fire(context.Background(), schedule.Firing{})
-	if q := big.Queue(); len(q) != 1 || !strings.Contains(q[0].Text, "整理") || !strings.HasPrefix(q[0].Tag, "memory-tidy:") {
+	if q := big.Queue(); len(q) != 1 || !strings.Contains(q[0].Text, "Nightly memory consolidation") || !strings.HasPrefix(q[0].Tag, "memory-tidy:") {
 		t.Fatalf("big: %+v", q)
 	}
 	if len(small.Queue()) != 0 || len(ro.Queue()) != 0 {

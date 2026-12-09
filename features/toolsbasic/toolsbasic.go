@@ -159,13 +159,13 @@ func (b *basic) bashTool() *tools.Tool {
 	return &tools.Tool{
 		Name: "bash",
 		Description: "Run a shell command (/bin/sh -c) in the agent workspace and return its exit code and output. " +
-			"Prefer read_file, edit_file, write_file, and list_dir over shell cat/sed/echo/ls. " +
+			"Prefer read_file, edit_file, write_file, and list_dir over shell cat/sed/echo/ls; quote paths containing spaces and use cwd instead of chaining redundant `cd` commands. " +
 			"In sandbox mode the command runs confined to the workspace with network access (installing dependencies and fetching work; package caches live in a private temp dir). " +
 			"In read-only mode writes and network access are blocked. " +
 			"If the result says the sandbox blocked the command, do not retry; ask the user for a wider run mode. " +
-			"Before destructive or git-discarding commands (checkout/restore/reset/clean, rm -rf), inspect target state (e.g. git status) and confirm when user work could be lost; avoid --no-verify or force-pushing without explicit confirmation. " +
+			"Git & safety: prefer new commits over amending, never skip hooks (--no-verify) or bypass signing unless explicitly requested, inspect git status before commands that could discard uncommitted work (checkout/restore/reset/clean, rm -rf), and confirm before destructive or force-push operations. " +
 			"For anything long-running (builds, test suites, dev servers, downloads) pass background: true: it returns at once, " +
-			"you keep working without sleep-polling, and you get a message when it ends (job_output / job_stop / job_list).",
+			"you keep working without sleep-polling, and you get notified when it ends (job_output / job_stop / job_list).",
 		Params: tools.Schema(map[string]any{
 			"command":         tools.Prop("string", "The command line to run."),
 			"cwd":             tools.Prop("string", "Working directory (relative to the workspace). Default: the workspace."),

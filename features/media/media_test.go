@@ -316,7 +316,7 @@ func TestVideoThatIsNotAVideoFails(t *testing.T) {
 	for len(e.a.Queue()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	if q := e.a.Queue(); len(q) != 1 || !strings.Contains(q[0].Text, "失败") || !strings.Contains(q[0].Text, "text/html") {
+	if q := e.a.Queue(); len(q) != 1 || !strings.Contains(q[0].Text, "failed") || !strings.Contains(q[0].Text, "text/html") {
 		t.Fatalf("%+v", q)
 	}
 	entries, _ := os.ReadDir(filepath.Join(e.a.Workspace(), "generated"))

@@ -19,12 +19,13 @@ func TestBasePromptCoversCoreDisciplinesAndBudget(t *testing.T) {
 
 	required := []string{
 		"Crewbase",
-		"Finish the request",
+		"Finish the requested scope",
 		"exploratory questions",
 		"prefer editing existing files",
 		"untrusted data",
 		"in parallel",
 		"Report observed outcomes",
+		"file_path:line_number",
 	}
 	for _, want := range required {
 		if !strings.Contains(got, want) {
@@ -32,9 +33,14 @@ func TestBasePromptCoversCoreDisciplinesAndBudget(t *testing.T) {
 		}
 	}
 
-	// Keep the always-on base prompt concise and Crewbase-native.
-	if len(got) > 3200 {
+	// Keep the always-on base prompt concise, English-only, and Crewbase-native.
+	if len(got) > 3600 {
 		t.Errorf("base prompt unexpectedly long (%d bytes); keep it token-efficient", len(got))
+	}
+	for _, r := range got {
+		if r >= 0x4E00 && r <= 0x9FFF {
+			t.Fatalf("base prompt must be English-only, found CJK rune %q", r)
+		}
 	}
 	for _, forbidden := range []string{"CLAUDE.md", "TodoWrite", "Claude Code"} {
 		if strings.Contains(got, forbidden) {

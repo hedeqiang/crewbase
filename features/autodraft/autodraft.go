@@ -94,7 +94,7 @@ Answer with ONE JSON object and nothing else (no code fences):
 {
   "kind": "routine" | "workflow",
   "both": true | false,
-  "name": "short name in the conversation's language, at most 16 characters, e.g. CI 失败巡检",
+  "name": "short name in the conversation's language, at most 16 characters, e.g. CI failure check",
   "task": "instructions for the agent's future self for each run, in the conversation's language: what to check or do, step by step, naming the exact repos/paths/URLs/commands and tools from the conversation, and what to report when something needs attention. Self-contained: the future run does not see this conversation.",
   "quiet": "one sentence: when everything is normal and there is nothing to report",
   "tools": ["tool names the agent used"],
@@ -324,7 +324,7 @@ func build(a answer, agentID string, origin string) Draft {
 					p += "\n\n{{input}}"
 				}
 			} else if !strings.Contains(p, "{{prev}}") && !strings.Contains(p, "{{steps.") {
-				p += "\n\n上一步的结果：\n{{prev}}"
+				p += "\n\nResult from previous step:\n{{prev}}"
 			}
 			st.Prompt = p
 		}

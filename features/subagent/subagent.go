@@ -128,7 +128,7 @@ func (r *runner) sessions() *session.Store { return r.agents.Sessions() }
 
 // createEphemeral creates the ephemeral agent "<parent>-sub-<n>" with the
 // parent's model order.
-func (r *runner) createEphemeral(parent *agent.Agent, mode string, req subagent.Request) (*agent.Agent, error) {
+func (r *runner) createEphemeral(parent *agent.Agent, mode string, fork bool, req subagent.Request) (*agent.Agent, error) {
 	base := "sub"
 	spec := agent.Spec{Ephemeral: true, Role: "sub-agent"}
 	if parent != nil {
@@ -149,7 +149,16 @@ func (r *runner) createEphemeral(parent *agent.Agent, mode string, req subagent.
 		mode = agent.ModeSandbox // children never start in host mode
 	}
 	spec.Mode = mode
-	spec.Instructions = "You are a sub-agent executing a delegated task. Work autonomously within the requested scope, verify your findings against actual tool output, and reply directly with the concise factual result (file paths, evidence, and outcome). If anything failed or could not be verified, state that in the first sentence.\n"
+	if fork {
+		spec.Instructions = "You are a forked sub-agent. The transcript above is the parent's history — inherited reference, not your situation. You are NOT a continuation of the parent agent. Execute ONE directive, then stop.\n" +
+			"Hard rules:\n" +
+			"- Do NOT spawn sub-agents with delegate; you ARE the fork, execute directly.\n" +
+			"- One shot: stay in scope, verify findings against actual tool output, report once concisely with observed results and file paths (lead with any failure or blocker), and stop.\n"
+	} else {
+		spec.Instructions = "You are a sub-agent executing a delegated task. Complete the task fully — do not gold-plate, and do not leave it half-done. " +
+			"Prefer editing existing files over creating new ones, do not create unsolicited documentation files, and do not re-delegate your entire assignment to another single sub-agent. " +
+			"Verify your findings against actual tool output and reply directly with a concise factual report covering what was done, file paths, and key findings (lead with any failure or blocker).\n"
+	}
 	if req.Instructions != "" {
 		spec.Instructions = req.Instructions
 	}
@@ -226,7 +235,7 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 	var child *agent.Agent
 	ephemeral := req.Agent == ""
 	if ephemeral {
-		a, err := r.createEphemeral(parent, mode, req)
+		a, err := r.createEphemeral(parent, mode, fork, req)
 		if err != nil {
 			return subagent.Result{}, fmt.Errorf("create sub-agent: %w", err)
 		}
@@ -652,15 +661,15 @@ func (b *background) start(call tools.Call, a DelegateArgs, req subagent.Request
 			return
 		}
 		r := formatResult(res, err)
-		status := "完成"
+		status := "completed"
 		if r.IsError {
-			status = "没有完成"
+			status = "failed"
 		}
-		text := fmt.Sprintf("[委派结果] %s（%s）%s：\n\n%s", id, who, status, clipText(r.Content, 12000))
+		text := fmt.Sprintf("[Delegation result] %s (%s) %s:\n\n%s", id, who, status, clipText(r.Content, 12000))
 		_, _ = parent.Enqueue(agent.Input{Session: session, Text: text, From: "delegation", Tag: "delegation:" + id})
 	})
-	return tools.Text(fmt.Sprintf("Delegated as %s to %s, running in the background. Its result will come back to you as a message; "+
-		"you do not need to wait or poll. Carry on with other work, or tell the user what is under way and end your turn.", id, who))
+	return tools.Text(fmt.Sprintf("Delegated as %s to %s, running in the background. Do not duplicate this agent's work or poll it — its result will arrive automatically as a message. "+
+		"Carry on with other independent work, or tell the user what is under way and end your turn.", id, who))
 }
 
 func (b *background) cancelFor(agentID string) {
@@ -676,7 +685,7 @@ func (b *background) cancelFor(agentID string) {
 
 func clipText(s string, n int) string {
 	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "\n…（结果过长，已截断）"
+		return string(r[:n]) + "\n…(output truncated)"
 	}
 	return s
 }

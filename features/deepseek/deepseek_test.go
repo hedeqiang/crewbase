@@ -149,7 +149,7 @@ func TestClient(t *testing.T) {
 		t.Fatalf("ocr: %v %+v", err, r)
 	}
 	txt := r.Text()
-	if !strings.Contains(txt, "## 第 1 页") || !strings.Contains(txt, "发票\n金额 100 元") || strings.Contains(txt, "box") || strings.Contains(txt, "[[") || !strings.Contains(txt, "不完整") {
+	if !strings.Contains(txt, "## Page 1") || !strings.Contains(txt, "发票\n金额 100 元") || strings.Contains(txt, "box") || strings.Contains(txt, "[[") || !strings.Contains(txt, "truncated") {
 		t.Fatalf("ocr text: %q", txt)
 	}
 	if _, err := c.OCR(ctx, "a.pdf", []byte("broken"), ""); err == nil || !strings.Contains(err.Error(), "encrypted") {

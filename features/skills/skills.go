@@ -407,7 +407,7 @@ func catalog(list []Skill) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("Skills available (when a task matches a skill's description, load its full instructions with skill_load before proceeding):\n")
+	b.WriteString("Skills available (when a task matches a listed skill's description, load its full instructions with skill_load first and follow them in place of your default approach):\n")
 	for _, sk := range list {
 		fmt.Fprintf(&b, "- %s: %s\n", sk.Name, sk.Description)
 	}
@@ -497,8 +497,9 @@ var Plugin = kernel.Register(kernel.Spec{
 			return next(ctx, r)
 		})
 		kernel.Use[*tools.Registry](c, tools.ServiceKey).Register(c, &tools.Tool{
-			Name:        "skill_load",
-			Description: "Load the full SKILL.md instructions of a matching skill from the skills catalog before carrying out a skill-covered task.",
+			Name: "skill_load",
+			Description: "Load the full SKILL.md instructions of a listed skill (exact name from the catalog, no leading slash) before carrying out a matching task. " +
+				"Follow the loaded instructions in place of your default approach; do not call again if the skill is already loaded in this turn.",
 			Params:      tools.Schema(map[string]any{"name": tools.Prop("string", "skill name from the catalog")}, "name"),
 			Category:    tools.CategoryRead,
 			Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {

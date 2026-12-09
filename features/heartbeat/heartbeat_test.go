@@ -438,7 +438,7 @@ func TestSignalsReadOnlyNudgeAckSnoozeAndDismissFeedback(t *testing.T) {
 	mu.Lock()
 	lastPrompt := prompts[len(prompts)-1]
 	mu.Unlock()
-	if !strings.Contains(lastPrompt, "用户最近忽略了这些提醒") || !strings.Contains(lastPrompt, n.Title) {
+	if !strings.Contains(lastPrompt, "Recently dismissed reminders") || !strings.Contains(lastPrompt, n.Title) {
 		t.Fatalf("dismissed title not fed back into subsequent prompt:\n%s", lastPrompt)
 	}
 }
@@ -660,7 +660,7 @@ func TestTickSchedulePendingApprovalAndReload(t *testing.T) {
 	<-apDone
 
 	nudges := env.svc.Nudges()
-	if len(nudges) != 1 || len(nudges[0].Signals) == 0 || !strings.Contains(nudges[0].Signals[0], "待审批请求") {
+	if len(nudges) != 1 || len(nudges[0].Signals) == 0 || !strings.Contains(nudges[0].Signals[0], "Pending approval") {
 		t.Fatalf("expected pending approval signal on nudge, got %+v", nudges)
 	}
 

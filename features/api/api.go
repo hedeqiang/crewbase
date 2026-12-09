@@ -439,7 +439,7 @@ var Plugin = kernel.Register(kernel.Spec{
 					}
 					if now := a.Workspace(); now != prev {
 						if ss, err := a.Session(); err == nil {
-							_ = a.Inject(ss, fmt.Sprintf("[工作目录已更改] 从现在起在 %s 工作（之前是 %s）。相对路径和命令都从这里开始；之前目录里的文件不在这里。", now, prev), "workdir")
+							_ = a.Inject(ss, fmt.Sprintf("[Working directory changed] From now on work in %s (previously %s). Relative paths and commands resolve here; files from the previous directory are not in this directory.", now, prev), "workdir")
 						}
 					}
 				}

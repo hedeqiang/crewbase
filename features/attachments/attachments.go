@@ -333,14 +333,14 @@ func (s *Service) Hydrate(ctx context.Context, workspace string, ad llm.Adapter,
 }
 
 func (s *Service) fill(ctx context.Context, workspace string, fa llm.FileAccepter, model string, at *llm.Attachment) {
-	where := fmt.Sprintf("工作区路径 %s", at.Path)
+	where := fmt.Sprintf("workspace path %s", at.Path)
 	p, err := resolveIn(workspace, at.Path)
 	var data []byte
 	if err == nil {
 		data, err = os.ReadFile(p)
 	}
 	if err != nil {
-		at.Text = fmt.Sprintf("[附件 %s 已不在工作区（%s）]", at.Name, at.Path)
+		at.Text = fmt.Sprintf("[Attachment %s is no longer in the workspace (%s)]", at.Name, at.Path)
 		return
 	}
 	native := fa != nil && fa.AcceptsFile(model, at.Mime)
@@ -349,11 +349,11 @@ func (s *Service) fill(ctx context.Context, workspace string, fa llm.FileAccepte
 	}
 	if at.IsImage() || strings.HasPrefix(at.Mime, "image/") {
 		if native {
-			at.Text = fmt.Sprintf("[图片 %s，%s]", at.Name, where)
+			at.Text = fmt.Sprintf("[Image %s, %s]", at.Name, where)
 		} else if t, ok := s.recognize(ctx, workspace, at, data); ok {
-			at.Text = fmt.Sprintf("[图片 %s（%s）；当前模型不能查看图片，以下是 OCR 识别出的文字]\n<file name=%q>\n%s\n</file>", at.Name, where, at.Name, t)
+			at.Text = fmt.Sprintf("[Image %s (%s); this model cannot view images, OCR text follows]\n<file name=%q>\n%s\n</file>", at.Name, where, at.Name, t)
 		} else {
-			at.Text = fmt.Sprintf("[图片 %s 已保存（%s）；当前模型不能查看图片，需要时请让用户换用支持图片的模型]", at.Name, where)
+			at.Text = fmt.Sprintf("[Image %s saved (%s); this model cannot view images — ask the user to switch to a vision-capable model if needed]", at.Name, where)
 		}
 		return
 	}
@@ -364,13 +364,13 @@ func (s *Service) fill(ctx context.Context, workspace string, fa llm.FileAccepte
 			e = textEntry{text: t, ok: true, truncated: cut}
 		}
 	}
-	head := fmt.Sprintf("[附件 %s（%s，%s）]", at.Name, where, humanSize(at.Size))
-	full := head + "\n[无法直接读取此类文件的文字；文件已在工作区，可用工具处理]"
+	head := fmt.Sprintf("[Attachment %s (%s, %s)]", at.Name, where, humanSize(at.Size))
+	full := head + "\n[Text could not be extracted directly from this file type; the file is in the workspace and can be inspected with tools]"
 	switch {
 	case e.ok && e.truncated:
-		full = fmt.Sprintf("%s 文字内容如下：\n<file name=%q>\n%s\n</file>\n[内容过长，只附上前 %d 字；完整文件在工作区，可用文件工具读取]", head, at.Name, e.text, MaxTextRunes)
+		full = fmt.Sprintf("%s Text content follows:\n<file name=%q>\n%s\n</file>\n[Content truncated to the first %d characters; the full file is in the workspace and readable via file tools]", head, at.Name, e.text, MaxTextRunes)
 	case e.ok:
-		full = fmt.Sprintf("%s 文字内容如下（已完整提供，无需再读取文件）：\n<file name=%q>\n%s\n</file>", head, at.Name, e.text)
+		full = fmt.Sprintf("%s Text content follows (complete, no need to re-read the file):\n<file name=%q>\n%s\n</file>", head, at.Name, e.text)
 	}
 	if native {
 		at.Text, at.Alt = head, full // the model reads the file itself
