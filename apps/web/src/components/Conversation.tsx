@@ -1,4 +1,5 @@
 import { WaitingFor } from "./WaitingFor";
+import { TodoBar } from "./TodoBar";
 import { FeedCtx, PinnedBar, SelectionActions } from "./MsgExtras";
 import { Skeleton } from "./Skeleton";
 import type { Draft } from "./agentDraft";
@@ -123,6 +124,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
         </FeedCtx.Provider>
       </MsgCtx.Provider>
       <WaitingFor runs={proj.subruns} />
+      <TodoBar sessionId={sessionId} />
       <Composer sessionId={sessionId} agent={agent} channel={channel} ctx={ctx} lastModel={proj.lastModel[agent.id]} stuck={proj.stuck[agent.id]} />
     </section>
   );

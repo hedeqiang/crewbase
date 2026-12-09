@@ -78,3 +78,4 @@
 .elq-done-k { font-weight: 500; color: var(--text2); font-size: var(--fs-12); }
 .elq-done-v { color: var(--text); font-weight: 500; }
 .elq-done-c { color: var(--text2); font-size: var(--fs-12); }
+.elq-step-qa { padding: 2px 0; }

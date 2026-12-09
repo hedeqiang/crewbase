@@ -94,6 +94,16 @@ type Change struct {
 	Note   *string   `json:"note,omitempty"`
 }
 
+// PlanItem is one checklist entry passed to SyncPlan.
+type PlanItem struct {
+	ID     string `json:"id,omitempty"`
+	Title  string `json:"title"`
+	Status string `json:"status,omitempty"`
+	Note   string `json:"note,omitempty"`
+}
+
+const maxPlanItems = 50
+
 // Actor is who edits: an agent (restricted to its own or unassigned
 // tasks) or a person (any task).
 type Actor struct {
@@ -358,6 +368,228 @@ func (s *Service) Update(sessionID, id string, a Actor, c Change) (View, error) 
 		return View{}, err
 	}
 	return find(view(tasks), t.ID), nil
+}
+
+func normalizePlanStatus(s string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", StatusTodo, "pending":
+		return StatusTodo, nil
+	case StatusDoing, "in_progress", "in-progress", "active":
+		return StatusDoing, nil
+	case StatusBlocked:
+		return StatusBlocked, nil
+	case StatusDone, "completed", "complete":
+		return StatusDone, nil
+	default:
+		return "", fmt.Errorf("unknown status %q (todo, doing, blocked, done)", s)
+	}
+}
+
+// SyncPlan creates or updates a batch of checklist tasks in one atomic board
+// pass. Existing editable tasks are matched by id first, then by exact
+// case-insensitive title. When replace is true, any omitted task owned by
+// a.Agent (or any task when a.Agent == "") is marked removed.
+func (s *Service) SyncPlan(sessionID string, a Actor, items []PlanItem, replace bool) (Board, error) {
+	if len(items) == 0 {
+		return Board{}, errors.New("at least one task is required")
+	}
+	if len(items) > maxPlanItems {
+		return Board{}, fmt.Errorf("at most %d tasks per task_plan call", maxPlanItems)
+	}
+	type cleanItem struct {
+		id     string
+		title  string
+		status string
+		note   string
+	}
+	cleaned := make([]cleanItem, 0, len(items))
+	for i, it := range items {
+		title := clip(it.Title, maxTitle)
+		if title == "" {
+			return Board{}, fmt.Errorf("task #%d requires a title", i+1)
+		}
+		st, err := normalizePlanStatus(it.Status)
+		if err != nil {
+			return Board{}, err
+		}
+		cleaned = append(cleaned, cleanItem{
+			id:     strings.TrimPrefix(strings.TrimSpace(it.ID), "#"),
+			title:  title,
+			status: st,
+			note:   clip(it.Note, 1000),
+		})
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	root, err := s.Root(sessionID)
+	if err != nil {
+		return Board{}, err
+	}
+	tasks := load(root)
+	canEdit := func(t Task) bool {
+		return a.Agent == "" || t.Owner == "" || t.Owner == a.Agent
+	}
+
+	// Deterministic list of existing live task IDs in ascending numeric order.
+	liveIDs := make([]string, 0, len(tasks))
+	maxID := 0
+	for id, t := range tasks {
+		maxID = max(maxID, numID(id))
+		if t.Status != StatusRemoved {
+			liveIDs = append(liveIDs, id)
+		}
+	}
+	sort.Slice(liveIDs, func(i, j int) bool { return numID(liveIDs[i]) < numID(liveIDs[j]) })
+
+	// First pass: resolve matches against existing tasks without mutating.
+	matched := map[string]bool{}
+	matchIDs := make([]string, len(cleaned))
+	newCount := 0
+	for i, it := range cleaned {
+		if it.id != "" {
+			if t, ok := tasks[it.id]; ok && t.Status != StatusRemoved && !matched[it.id] {
+				if !canEdit(t) {
+					return Board{}, fmt.Errorf("task #%s belongs to %s; ask them (or a person) to change it", t.ID, t.Owner)
+				}
+				matched[it.id] = true
+				matchIDs[i] = it.id
+				continue
+			}
+		}
+		// Fallback: exact case-insensitive title match among editable tasks.
+		for _, id := range liveIDs {
+			if matched[id] {
+				continue
+			}
+			t := tasks[id]
+			if canEdit(t) && strings.EqualFold(t.Title, it.title) {
+				matched[id] = true
+				matchIDs[i] = id
+				break
+			}
+		}
+		if matchIDs[i] == "" {
+			newCount++
+		}
+	}
+
+	var toRemove []string
+	if replace {
+		for _, id := range liveIDs {
+			if matched[id] {
+				continue
+			}
+			t := tasks[id]
+			if a.Agent == "" || t.Owner == a.Agent {
+				toRemove = append(toRemove, id)
+			}
+		}
+	}
+	if len(liveIDs)+newCount-len(toRemove) > MaxTasks {
+		return Board{}, fmt.Errorf("the board is full (%d tasks)", MaxTasks)
+	}
+
+	// Work on a copy of tasks so any validation error aborts cleanly without persisting.
+	next := make(map[string]Task, len(tasks)+newCount)
+	for k, v := range tasks {
+		next[k] = v
+	}
+
+	now := time.Now().UTC()
+	var changed []Task
+	for i, it := range cleaned {
+		if id := matchIDs[i]; id != "" {
+			t := next[id]
+			if it.status == StatusDoing {
+				var waiting []string
+				for _, d := range t.Deps {
+					if dt := next[d]; dt.Status != StatusDone && dt.Status != StatusRemoved {
+						waiting = append(waiting, "#"+d)
+					}
+				}
+				if len(waiting) > 0 {
+					return Board{}, fmt.Errorf("task #%s waits for %s", t.ID, strings.Join(waiting, ", "))
+				}
+			}
+			orig := t
+			t.Title = it.title
+			t.Status = it.status
+			if it.note != "" {
+				t.Note = it.note
+			} else if t.Status == StatusBlocked && strings.TrimSpace(t.Note) == "" {
+				t.Note = "blocked"
+			}
+			if t.Owner == "" && a.Agent != "" && (t.Status == StatusDoing || t.Status == StatusDone) {
+				t.Owner = a.Agent
+			}
+			if t.Title != orig.Title || t.Status != orig.Status || t.Note != orig.Note || t.Owner != orig.Owner {
+				t.By = a.by()
+				t.Updated = now
+				next[id] = t
+				changed = append(changed, t)
+			}
+			continue
+		}
+		maxID++
+		id := strconv.Itoa(maxID)
+		note := it.note
+		if it.status == StatusBlocked && note == "" {
+			note = "blocked"
+		}
+		t := Task{
+			ID:      id,
+			Title:   it.title,
+			Owner:   a.Agent,
+			Status:  it.status,
+			Note:    note,
+			By:      a.by(),
+			Created: now,
+			Updated: now,
+		}
+		next[id] = t
+		changed = append(changed, t)
+	}
+
+	if len(toRemove) > 0 {
+		removedSet := make(map[string]bool, len(toRemove))
+		for _, id := range toRemove {
+			removedSet[id] = true
+			t := next[id]
+			t.Status = StatusRemoved
+			t.By = a.by()
+			t.Updated = now
+			next[id] = t
+			changed = append(changed, t)
+		}
+		for _, id := range liveIDs {
+			if removedSet[id] {
+				continue
+			}
+			o := next[id]
+			if len(o.Deps) == 0 {
+				continue
+			}
+			kept := slices.DeleteFunc(slices.Clone(o.Deps), func(d string) bool { return removedSet[d] })
+			if len(kept) != len(o.Deps) {
+				o.Deps = kept
+				o.By = a.by()
+				o.Updated = now
+				next[id] = o
+				changed = append(changed, o)
+			}
+		}
+	}
+
+	for _, t := range changed {
+		if _, err := root.Append(TypeTask, a.Agent, t); err != nil {
+			return Board{}, err
+		}
+	}
+	if len(changed) > 0 {
+		Changed.Emit(s.h, root.ID())
+	}
+	return Board{Root: root.ID(), Tasks: view(next)}, nil
 }
 
 // Remove deletes a task (people only) and drops it from others' deps.

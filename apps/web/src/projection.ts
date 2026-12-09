@@ -1,7 +1,7 @@
 // Projects a session's event log into conversation feed items.
 
 import { parseRef } from "./api";
-import type { ApprovalRequest, ArtifactCardInfo, Attachment, ModelRef, Part, PageShown, PreviewInfo, Quote, SessionEvent, ToolCall, ToolResult } from "./api";
+import type { ApprovalRequest, ArtifactCardInfo, Attachment, Elicitation, ModelRef, Part, PageShown, PreviewInfo, Quote, SessionEvent, ToolCall, ToolResult } from "./api";
 
 export interface Step {
   call: ToolCall;
@@ -15,6 +15,8 @@ export interface Step {
   asking?: boolean;
   /** How the approval card for this call was answered (shown on the step). */
   decision?: Decision;
+  /** Structured elicitation attached to this call (e.g. ask_user once answered). */
+  elicit?: Elicitation;
   /** delegate: the sub-agent run it started (its session) */
   sub?: string;
   /** computer_*: what it did in the app, from computer/action events */
@@ -1004,6 +1006,25 @@ function advanceState(
         // a question stays in the feed, saying how it was answered; the
         // call it belongs to carries on (no decision of its own)
         if (oldIt?.req.elicit) {
+          const ps = oldIt.req.parent ? cowStep(oldIt.req.parent) : undefined;
+          // ask_user folds inline into its own timeline step once answered so it
+          // never lingers below the agent's follow-up reply in the same turn.
+          if (oldIt.req.elicit.mode === "question" && ps) {
+            ps.awaiting = ps.asking = false;
+            ps.elicit = oldIt.req.elicit;
+            ps.decision = dec;
+            const arr = cowItems();
+            const at = arr.lastIndexOf(oldIt);
+            if (at >= 0) arr.splice(at, 1);
+            if (!owned.has(oldIt)) {
+              const nextIt: ApprovalItem = { ...oldIt, decided: dec };
+              owned.add(nextIt);
+              st.approvals.set(d.callId, nextIt);
+            } else {
+              oldIt.decided = dec;
+            }
+            break;
+          }
           let it = oldIt;
           if (!owned.has(it)) {
             const arr = cowItems();
@@ -1015,7 +1036,6 @@ function advanceState(
           } else {
             it.decided = dec;
           }
-          const ps = it.req.parent ? cowStep(it.req.parent) : undefined;
           if (ps) ps.awaiting = ps.asking = false;
           break;
         }

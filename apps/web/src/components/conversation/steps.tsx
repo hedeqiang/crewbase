@@ -111,6 +111,80 @@ function firstLine(s: string): string {
   );
 }
 
+/** Summary rows for an answered ask_user step. */
+function askUserRows(s: Step): { id: string; label: string; sel: string[]; custom: string }[] {
+  const qs = s.elicit?.questions ?? [];
+  const answers = (s.decision?.values?.answers ?? {}) as Record<string, { selected?: string[]; custom?: string }>;
+  const rows: { id: string; label: string; sel: string[]; custom: string }[] = [];
+  for (const q of qs) {
+    const a = answers[q.id];
+    const sel = Array.isArray(a?.selected) ? a.selected.filter(Boolean) : [];
+    const custom = typeof a?.custom === "string" ? a.custom.trim() : "";
+    if (!sel.length && !custom) continue;
+    rows.push({ id: q.id, label: q.header || q.question, sel, custom });
+  }
+  return rows;
+}
+
+/** One-line preview for ask_user in the timeline (question while waiting, chosen answers once submitted). */
+function askUserPreview(s: Step): string {
+  if (s.elicit?.mode === "question" && s.decision) {
+    if (s.decision.outcome !== "allowed-once") return t("el.qDoneSkipped");
+    const rows = askUserRows(s);
+    if (rows.length) {
+      return rows
+        .map((r) => {
+          const picked = r.sel.join("、");
+          if (picked && r.custom) return `${picked}（${r.custom}）`;
+          return picked || r.custom;
+        })
+        .join(" · ");
+    }
+    return "";
+  }
+  const a = parsedArgs(s.call.args);
+  const first = Array.isArray(a.questions) ? a.questions[0] : null;
+  if (first && typeof first.question === "string") {
+    return a.questions.length > 1 ? `${first.question} (+${a.questions.length - 1})` : first.question;
+  }
+  return "";
+}
+
+/** Normalized checklist entries from a task_plan tool call. */
+function taskPlanRows(s: Step): { title: string; status: string; note: string }[] {
+  const a = parsedArgs(s.call.args);
+  if (!Array.isArray(a.tasks)) return [];
+  const rows: { title: string; status: string; note: string }[] = [];
+  for (const raw of a.tasks) {
+    if (!raw || typeof raw !== "object") continue;
+    const title = typeof raw.title === "string" ? raw.title.trim() : "";
+    if (!title) continue;
+    const stRaw = typeof raw.status === "string" ? raw.status.trim().toLowerCase() : "todo";
+    const status =
+      stRaw === "done" || stRaw === "completed" || stRaw === "complete"
+        ? "done"
+        : stRaw === "doing" || stRaw === "in_progress" || stRaw === "in-progress" || stRaw === "active"
+          ? "doing"
+          : stRaw === "blocked"
+            ? "blocked"
+            : "todo";
+    const note = typeof raw.note === "string" ? raw.note.trim() : "";
+    rows.push({ title, status, note });
+  }
+  return rows;
+}
+
+/** One-line preview for task_plan in the timeline (e.g. "1/4 · Build UI"). */
+function taskPlanPreview(s: Step): string {
+  const rows = taskPlanRows(s);
+  if (!rows.length) return "";
+  const done = rows.filter((r) => r.status === "done").length;
+  const active = rows.find((r) => r.status === "doing") ?? rows.find((r) => r.status === "blocked");
+  if (done === rows.length) return `${done}/${rows.length} · ${t("todo.allDone")}`;
+  if (active) return `${done}/${rows.length} · ${active.title}`;
+  return done > 0 ? `${done}/${rows.length}` : t("todo.total", { n: rows.length });
+}
+
 /** One tool call as one line: how it went, what it is, its main argument,
  *  how long it took (a clock while it runs). Its arguments and result open
  *  in place below it. live: the turn is still going (a step with no result
@@ -120,8 +194,10 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
   const running = !s.result && !s.awaiting && live;
   useTick(running);
   const cu = computerLabel(s);
+  const isAsk = s.call.name === "ask_user";
+  const isPlan = s.call.name === "task_plan";
   // a command that starts by going to the agent's own folder: that part says nothing
-  const pv = cu ? "" : argsPreview(s.call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, "");
+  const pv = cu ? "" : isAsk ? askUserPreview(s) : isPlan ? taskPlanPreview(s) : argsPreview(s.call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, "");
   const shots = (s.computer ?? []).filter((c) => c.screenshot).map((c) => c.screenshot!);
   const oc = s.result ? outcome(s) : null;
   const exit = oc === "exit" ? /^Exit code: (\d+)/.exec(s.result!.content)?.[1] : undefined;
@@ -157,7 +233,7 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
         {s.awaiting && <span className="pill sm amber">{t(s.asking ? "el.waiting" : "appr.waiting")}</span>}
         {exit && <span className="stepexit">{t("step.exit", { n: exit })}</span>}
         {!s.result && !s.awaiting && !live && <span className="stepexit">{t("step.unfinished")}</span>}
-        {s.decision && <DecisionTag d={s.decision} />}
+        {s.decision && !isAsk && <DecisionTag d={s.decision} />}
         {s.sub && (
           <span
             className="steplink"
@@ -192,28 +268,60 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
       )}
       {open && (
         <div className="stepbody">
-          {s.call.name === "computer_act_batch" && (s.computer?.length ?? 0) > 0 && (
-            <ol className="custeps small">
-              {s.computer!.map((c, i) => (
-                <li key={i} className={c.ok ? "" : "errc"}>
-                  {cuActionLabel(c.action, { target: c.elementName || (c.element ? `[${c.element}]` : ""), text: c.text ?? "", keys: c.keys ?? "", path: (c.menu ?? []).join(" › "), app: c.appName || c.app })}
-                  {c.error ? " · " + c.error : ""}
+          {isAsk && s.elicit?.mode === "question" && s.decision ? (
+            s.decision.outcome === "allowed-once" ? (
+              <div className="elq-done-rows elq-step-qa">
+                {askUserRows(s).map((r) => (
+                  <div className="elq-done-row" key={r.id}>
+                    <span className="elq-done-k">{r.label}:</span>
+                    {r.sel.length > 0 && <span className="elq-done-v">{r.sel.join("、")}</span>}
+                    {r.custom && (
+                      <span className="elq-done-c">
+                        {r.sel.length > 0 ? `（${t("el.qCustomTag")}：${r.custom}）` : r.custom}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="small muted">{t("el.qDoneSkipped")}</p>
+            )
+          ) : isPlan && taskPlanRows(s).length > 0 ? (
+            <ul className="tplan-list">
+              {taskPlanRows(s).map((r, i) => (
+                <li key={i} className={`tplan-row s-${r.status}`}>
+                  <span className="tplan-dot" aria-hidden />
+                  <span className="tplan-t">{r.title}</span>
+                  {r.note && <span className="tplan-note">· {r.note}</span>}
                 </li>
               ))}
-            </ol>
+            </ul>
+          ) : (
+            <>
+              {s.call.name === "computer_act_batch" && (s.computer?.length ?? 0) > 0 && (
+                <ol className="custeps small">
+                  {s.computer!.map((c, i) => (
+                    <li key={i} className={c.ok ? "" : "errc"}>
+                      {cuActionLabel(c.action, { target: c.elementName || (c.element ? `[${c.element}]` : ""), text: c.text ?? "", keys: c.keys ?? "", path: (c.menu ?? []).join(" › "), app: c.appName || c.app })}
+                      {c.error ? " · " + c.error : ""}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {s.decision?.message && (
+                <p className="small stepnote">
+                  {t("appr.noteFrom", { by: decidedBy(s.decision) })}「{s.decision.message}」
+                </p>
+              )}
+              <ArgsView args={s.call.args} />
+              {s.result &&
+                (parked ? (
+                  <p className="small muted">{t("appr.parked")}</p>
+                ) : (
+                  <OutputView content={s.result.content} error={oc === "error"} />
+                ))}
+            </>
           )}
-          {s.decision?.message && (
-            <p className="small stepnote">
-              {t("appr.noteFrom", { by: decidedBy(s.decision) })}「{s.decision.message}」
-            </p>
-          )}
-          <ArgsView args={s.call.args} />
-          {s.result &&
-            (parked ? (
-              <p className="small muted">{t("appr.parked")}</p>
-            ) : (
-              <OutputView content={s.result.content} error={oc === "error"} />
-            ))}
         </div>
       )}
     </div>
@@ -426,6 +534,10 @@ const TOOL_LABELS: Record<string, Key> = {
   followup_set: "tool.followup",
   routine_create: "tool.routineCreate",
   routine_update: "tool.routineUpdate",
+  task_plan: "tool.taskPlan",
+  task_add: "tool.taskAdd",
+  task_update: "tool.taskUpdate",
+  task_list: "tool.taskList",
   task_progress: "tool.progress",
   note_read: "tool.note",
   computer_apps: "tool.cuApps",
@@ -441,7 +553,7 @@ const TOOL_LABELS: Record<string, Key> = {
 };
 export const toolLabel = (name: string) => (TOOL_LABELS[name] ? t(TOOL_LABELS[name]) : "");
 /** tools whose main argument is prose (a task, a prompt), not code */
-const PROSE_ARGS = new Set(["delegate", "ask_user", "image_generate", "video_generate", "memory_add", "followup_set", "web_search"]);
+const PROSE_ARGS = new Set(["delegate", "ask_user", "task_plan", "task_add", "image_generate", "video_generate", "memory_add", "followup_set", "web_search"]);
 
 /** Start of tools.ParkedResult: the call stopped waiting for its approval. */
 const PARKED = "Waiting for the user's approval";

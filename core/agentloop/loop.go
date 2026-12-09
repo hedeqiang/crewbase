@@ -451,7 +451,7 @@ type preparedCall struct {
 
 func isStatefulTool(name string) bool {
 	switch name {
-	case ToolSearchName, CallToolName, "delegate", "handover", "ask_user", llm.NativeComputer:
+	case ToolSearchName, CallToolName, "delegate", "handover", "ask_user", "task_plan", llm.NativeComputer:
 		return true
 	}
 	return strings.HasPrefix(name, "computer_") || strings.HasPrefix(name, "browser_")

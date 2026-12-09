@@ -79,3 +79,56 @@
 .cbtn.rec { color: var(--danger-text); background: var(--danger-soft); border-color: transparent; animation: recpulse 1.4s ease-in-out infinite; }
 @keyframes recpulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .cbtn.rec { animation: none; } }
+
+/* ---- live composer TodoBar (TodoBar.tsx) */
+.todobar { margin: 0 max(24px, calc((100% - 760px) / 2)) 6px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--raised); overflow: hidden; transition: border-color var(--dur-hover); }
+.todobar.s-blocked { border-color: color-mix(in srgb, var(--danger) 40%, var(--border2)); }
+.todobar-head { display: flex; align-items: center; min-height: 36px; padding: 2px 6px 2px 2px; gap: 2px; }
+.todobar-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-8); text-align: left; font-size: var(--fs-13); color: var(--text); transition: background var(--dur-hover); }
+.todobar-toggle:hover { background: var(--hover); }
+.todobar-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.todobar-ic.doing { color: var(--accent-text); }
+.todobar-ic.blocked { color: var(--danger-text); }
+.todobar-ic.done { color: var(--ok-text); }
+.todobar-lbl { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todobar.s-done .todobar-lbl { color: var(--text2); }
+.todobar-cnt { flex: none; font-size: var(--fs-11); font-variant-numeric: tabular-nums; padding: 1px 7px; border-radius: var(--r-pill); background: var(--sunken); color: var(--text2); font-weight: 500; }
+.todobar-cnt.ok { background: var(--ok-soft); color: var(--ok-text); }
+.todobar-chev { flex: none; display: inline-flex; color: var(--muted); }
+.todobar-acts { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.todobar-btn { width: 26px; height: 26px; border-radius: var(--r-6); display: grid; place-items: center; color: var(--muted); transition: background var(--dur-hover), color var(--dur-hover); }
+.todobar-btn:hover { background: var(--hover); color: var(--text); }
+.todobar-list { list-style: none; margin: 0; padding: 2px 8px 8px; max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border); }
+.todobar-row { display: flex; align-items: flex-start; gap: 8px; padding: 5px 4px; border-radius: var(--r-8); transition: background var(--dur-hover); }
+.todobar-row:hover { background: var(--hover); }
+.todobar-chk { flex: none; width: 20px; height: 20px; margin-top: 1px; border-radius: var(--r-6); display: grid; place-items: center; color: var(--muted); transition: background var(--dur-hover), color var(--dur-hover); }
+.todobar-chk:hover:not(:disabled) { background: var(--sunken); color: var(--text); }
+.todobar-row.s-doing .todobar-chk { color: var(--accent-text); }
+.todobar-row.s-blocked .todobar-chk { color: var(--danger-text); }
+.todobar-row.s-done .todobar-chk { color: var(--ok-text); }
+.todobar-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.todobar-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.todobar-t { flex: 1; min-width: 0; font-size: var(--fs-13); line-height: 1.45; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todobar-row.s-doing .todobar-t { font-weight: 500; }
+.todobar-row.s-done .todobar-t { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 55%, transparent); }
+.todobar-tag { flex: none; font-size: var(--fs-11); padding: 0 6px; line-height: 18px; border-radius: var(--r-pill); font-weight: 500; }
+.todobar-tag.doing { background: var(--accent-soft); color: var(--accent-text); }
+.todobar-tag.blocked { background: var(--danger-soft); color: var(--danger-text); }
+.todobar-owner { flex: none; font-size: var(--fs-11); color: var(--muted); }
+.todobar-note { font-size: var(--fs-12); color: var(--muted); line-height: 1.4; }
+.todobar-note.blk { color: var(--danger-text); }
+.todobar-prog { height: 2px; background: var(--sunken); }
+.todobar-prog i { display: block; height: 100%; background: var(--accent); transition: width .25s ease; }
+.todobar.s-done .todobar-prog i { background: var(--ok); }
+.todobar.s-blocked .todobar-prog i { background: var(--danger); }
+@media (max-width: 700px) { .todobar { margin: 0 12px 6px; } }
+
+/* ---- compact checklist preview inside expanded task_plan timeline step */
+.tplan-list { list-style: none; margin: 2px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.tplan-row { display: flex; align-items: baseline; gap: 7px; font-size: var(--fs-12); line-height: 1.5; color: var(--text); }
+.tplan-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--border2); transform: translateY(-1px); }
+.tplan-row.s-doing .tplan-dot { background: var(--accent); }
+.tplan-row.s-done .tplan-dot { background: var(--ok); }
+.tplan-row.s-blocked .tplan-dot { background: var(--danger); }
+.tplan-row.s-done .tplan-t { color: var(--muted); text-decoration: line-through; }
+.tplan-note { color: var(--muted); font-size: var(--fs-11); }

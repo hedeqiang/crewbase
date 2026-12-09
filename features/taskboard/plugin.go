@@ -9,6 +9,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/gateway"
@@ -26,7 +27,7 @@ const MembersKey = "members"
 // Format renders a board for a model (and for logs).
 func Format(b Board, self string) string {
 	if len(b.Tasks) == 0 {
-		return "The task board is empty. Use task_add to plan work as tasks with owners and dependencies."
+		return "The task board is empty. Use task_plan to create a step-by-step checklist, or task_add for team tasks with owners and dependencies."
 	}
 	var sb strings.Builder
 	sb.WriteString("Task board (#id [status] title — owner; deps; scope):\n")
@@ -101,11 +102,17 @@ func change(args json.RawMessage) (Change, string, error) {
 	return c, id, nil
 }
 
+// PlanGuidance tells agents when and how to publish live checklists via task_plan.
+const PlanGuidance = `## Task planning
+- For multi-step tasks (3+ distinct steps, multiple files, or explicit checklists), call ` + "`task_plan`" + ` upfront to publish a concise plan visible to the user, and keep it updated as you work: mark the active step ` + "`doing`" + ` before starting it and ` + "`done`" + ` as soon as it completes (keep at most one step ` + "`doing`" + ` at a time, and mark ` + "`blocked`" + ` with a ` + "`note`" + ` if stuck).
+- Skip ` + "`task_plan`" + ` for quick single-step questions, lookups, or trivial edits.
+- For multi-agent work with explicit dependencies, owners, or write scopes, use ` + "`task_add`" + `, ` + "`task_update`" + `, and ` + "`task_list`" + ` on the same shared board.`
+
 // Plugin provides the board, its tools and its API.
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/taskboard",
 	Inject:      []string{session.ServiceKey, agent.ServiceKey, tools.ServiceKey},
-	Optional:    []string{MembersKey},
+	Optional:    []string{MembersKey, prompt.ServiceKey},
 	Description: "Team task board: one task DAG per delegation tree, one owner per task (A-7).",
 	Apply: func(c *kernel.Context) error {
 		agents := kernel.Use[*agent.Registry](c, agent.ServiceKey)
@@ -119,6 +126,9 @@ var Plugin = kernel.Register(kernel.Spec{
 			a, ok := agents.Get(o)
 			return ok && !a.IsChat()
 		})
+		if pa, ok := kernel.Lookup[*prompt.Assembler](c, prompt.ServiceKey); ok {
+			pa.Register(c, prompt.Static("task-plan", 14, PlanGuidance))
+		}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
 		sessionOf := func(call tools.Call) (string, error) {
 			if call.Session == nil {
@@ -126,6 +136,58 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 			return call.Session.ID(), nil
 		}
+		reg.Register(c, &tools.Tool{
+			Name:     "task_plan",
+			Category: tools.CategoryNone,
+			Description: "Create or update your live step-by-step checklist for this conversation in a single call. " +
+				"Shown to the user above the composer and synced with the task board. " +
+				"Pass the full ordered list of tasks (each with title and status: todo, doing, blocked, or done; include id when renaming an existing task). " +
+				"Existing tasks are matched by id or title and updated in place; set replace=false to merge without removing omitted tasks.",
+			Params: tools.Schema(map[string]any{
+				"tasks": map[string]any{
+					"type":        "array",
+					"description": "Ordered list of tasks (1-50 items)",
+					"items": map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"id":     tools.Prop("string", "optional existing task id, e.g. 2"),
+							"title":  tools.Prop("string", "concise actionable task title"),
+							"status": map[string]any{"type": "string", "enum": []string{StatusTodo, StatusDoing, StatusBlocked, StatusDone}, "description": "todo, doing, blocked, or done"},
+							"note":   tools.Prop("string", "optional short progress or blocker note"),
+						},
+						"required": []string{"title", "status"},
+					},
+				},
+				"replace": tools.Prop("boolean", "when true (default), remove your own omitted tasks; other agents' and users' tasks are preserved"),
+			}, "tasks"),
+			Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
+				sid, err := sessionOf(call)
+				if err != nil {
+					return tools.Errorf("%v", err), nil
+				}
+				var in struct {
+					Tasks   []PlanItem `json:"tasks"`
+					Replace *bool      `json:"replace"`
+				}
+				if err := json.Unmarshal(call.Args, &in); err != nil {
+					return tools.Errorf("invalid arguments: %v", err), nil
+				}
+				replace := true
+				if in.Replace != nil {
+					replace = *in.Replace
+				}
+				b, err := s.SyncPlan(sid, Actor{Agent: call.Agent}, in.Tasks, replace)
+				if err != nil {
+					return tools.Errorf("%v", err), nil
+				}
+				done := 0
+				for _, t := range b.Tasks {
+					if t.Status == StatusDone {
+						done++
+					}
+				}
+				return tools.Result{Content: fmt.Sprintf("Plan updated (%d/%d done).\n%s", done, len(b.Tasks), Format(b, call.Agent))}, nil
+			}})
 		reg.Register(c, &tools.Tool{
 			Name:        "task_list",
 			Description: "Show the team task board shared by this conversation and its sub-agents: tasks, owners, dependencies (a DAG), what is ready to start, and write scopes.",
@@ -232,7 +294,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				return req, nil
 			}
 			req.System = strings.TrimSpace(req.System + "\n\n" + Format(b, x.Agent.ID()) +
-				"\nKeep the board current with task_update: start (doing) when you begin, done when finished, blocked with a note when stuck.")
+				"\nKeep the board current with task_plan (or task_update for individual tasks): mark doing when you start a step, done when finished, blocked with a note when stuck.")
 			return req, nil
 		})
 		return c.Provide(ServiceKey, s)
