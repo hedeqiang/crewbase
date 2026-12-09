@@ -3,6 +3,22 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.44
+
+新增官方 **飞书 / Lark CLI**（`larksuite/cli`）宿主机托管插件，全仓模型提示词统一英文并深度对齐 Claude Code v2.1.337 最佳实践，并升级桌面底座至 **MyGo `v1.0.0-beta.9`**。
+
+飞书 / Lark CLI 内置插件（`@crewbase/lark`）
+- 免 Node.js 宿主机按需安装：在「插件与技能 › 发现 › 应用」或「设置 › 飞书 / Lark CLI」一键下载并 SHA-256 校验官方预编译 `lark-cli` Go 二进制（GitHub Releases + npmmirror 镜像回退），自动转发 Crewbase 网络代理与系统钥匙串
+- 零门槛应用配置与用户 OAuth 登录：支持一键复用 Crewbase 已配好的「飞书 / Lark」IM 网关凭据（App Secret 经 stdin 管道安全写入）、浏览器一键新建应用（`config init --new`）与手动填写，以及扫码/浏览器 OAuth 登录与实时状态轮询
+- 200+ 办公命令与 25 个内置技能按需加载：向 Agent 暴露 `lark_cli` 与 `lark_skill` 延迟工具及 `/lark` 快捷入口，按需读取二进制内嵌的官方领域技能（日历、消息、文档、云盘、多维表格、表格、幻灯片、任务、知识库、邮件、会议、审批、OKR），并接入 Crewbase 读写/删除分级审批与高风险写操作（退出码 10）二次确认门禁
+
+全仓模型提示词英文统一与深度对齐
+- 将全仓所有发给模型的提示词、系统注入消息与工具描述 100% 统一为英文（含夜间记忆整理、主动巡检 Heartbeat、跟进提醒、后台命令/视频/委派回传、工作目录切换与附件标签），同时保持 Agent 按用户语言回复
+- 完整对齐 Claude Code v2.1.337 规范：升级主系统提示词（清晰提问与行动边界、仅解释 WHY 的注释纪律、共享 `git stash` 安全、代码行号引用与克制纠错）、9 段式上下文压缩（含被裁剪工具结果防臆测规则）、`fork` 子 Agent 专职指令、Dream 记忆整理、技能加载与会话标题生成
+
+桌面底座升级（MyGo `v1.0.0-beta.9`）
+- 升级 MyGo 至 `v1.0.0-beta.9`：获得旧版 WebKit 无 JavaScriptCore 桥接回传修复（macOS）、IME 候选框定位与触控板平滑滚动（Windows）、分数缩放与 Vulkan 合成修复（Linux），以及字形图集缓存、大文字阴影模糊与多项 UI 稳定性提升
+
 ## 0.9.43
 
 全面升级 **Agent 提示词与工具工程体系**，并将内置协作文档库插件正式迁移至 **Open Agent Artifacts**（`kadaliao/open-agent-artifacts`）。
