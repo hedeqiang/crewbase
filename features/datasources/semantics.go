@@ -158,9 +158,9 @@ func SearchSchema(cfg DataSourceConfig, snap *SchemaSnapshot, query string, maxT
 			}
 			return list[i].t.Name < list[j].t.Name
 		})
-		// Fallback: if nothing matched a natural-language query, return top tables so the agent can still explore.
+		// Fallback: if nothing matched a natural-language query, return top allowed tables so the agent can still explore.
 		if len(list) == 0 && len(snap.Tables) > 0 {
-			for i := 0; i < len(snap.Tables) && i < maxTables; i++ {
+			for i := 0; i < len(snap.Tables) && len(hit.Tables) < maxTables; i++ {
 				if CheckTableAccess(snap.Tables[i].Name, cfg.AllowTables, cfg.DenyTables) == nil {
 					hit.Tables = append(hit.Tables, snap.Tables[i])
 				}

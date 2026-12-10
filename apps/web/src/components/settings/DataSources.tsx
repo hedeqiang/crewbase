@@ -4,6 +4,8 @@ import {
   BookOpen,
   Check,
   Database,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Pencil,
   Play,
@@ -51,8 +53,42 @@ const DEFAULT_PORT: Record<DataSourceDriver, number> = {
 
 type StudioTab = "schema" | "semantics" | "playground" | "security";
 
+function matchTablePattern(pattern: string, name: string): boolean {
+  const p = pattern.trim().toLowerCase();
+  if (!p) return false;
+  if (p === name) return true;
+  const esc = p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${esc}$`).test(name);
+}
+
+function getTableBlockState(
+  tableName: string,
+  allowTables?: string[],
+  denyTables?: string[],
+): { blocked: boolean; byDenyRule?: string; notInAllow?: boolean } {
+  const norm = tableName.trim().toLowerCase();
+  const dot = norm.lastIndexOf(".");
+  const short = dot >= 0 ? norm.slice(dot + 1) : norm;
+
+  for (const d of denyTables ?? []) {
+    if (matchTablePattern(d, norm) || matchTablePattern(d, short)) {
+      return { blocked: true, byDenyRule: d };
+    }
+  }
+  const allow = (allowTables ?? []).filter((x) => x.trim().length > 0);
+  if (allow.length > 0) {
+    const allowed = allow.some((a) => matchTablePattern(a, norm) || matchTablePattern(a, short));
+    if (!allowed) {
+      return { blocked: true, notInAllow: true };
+    }
+  }
+  return { blocked: false };
+}
+
 function sampleQueryFor(ds: DataSourceView, schema?: SchemaSnapshot | null): { query: string; index: string } {
-  const firstTbl = schema?.tables?.[0]?.name ?? "";
+  const all = schema?.tables ?? [];
+  const firstEnabled = all.find((tb) => !getTableBlockState(tb.name, ds.allowTables, ds.denyTables).blocked);
+  const firstTbl = (firstEnabled ?? all[0])?.name ?? "";
   if (ds.driver === "elasticsearch") {
     return {
       index: firstTbl || "*",
@@ -382,7 +418,14 @@ export function DataSourcesPage() {
                 <button type="button" role="tab" aria-selected={tab === "schema"} onClick={() => setTab("schema")}>
                   <Table2 size={14} />
                   {t("ds.tab.schema")}
-                  <span className="n">{schema?.tables?.length ?? selected.tableCount ?? 0}</span>
+                  <span className="n">
+                    {(() => {
+                      const total = schema?.tables?.length ?? 0;
+                      if (total === 0) return selected.tableCount ?? 0;
+                      const activeCnt = schema!.tables.filter((tb) => !getTableBlockState(tb.name, selected.allowTables, selected.denyTables).blocked).length;
+                      return activeCnt < total ? `${activeCnt}/${total}` : total;
+                    })()}
+                  </span>
                 </button>
                 <button type="button" role="tab" aria-selected={tab === "semantics"} onClick={() => setTab("semantics")}>
                   <BookOpen size={14} />
@@ -424,6 +467,44 @@ export function DataSourcesPage() {
                       setList((prev) => prev.map((x) => (x.id === selected.id ? r.datasource : x)));
                       toast(t("ds.maskSaved"));
                     }}
+                    onToggleTable={async (tblName, enable) => {
+                      const norm = tblName.trim().toLowerCase();
+                      const dot = norm.lastIndexOf(".");
+                      const short = dot >= 0 ? norm.slice(dot + 1) : norm;
+                      let nextDeny = [...(selected.denyTables ?? [])];
+                      let nextAllow = [...(selected.allowTables ?? [])];
+
+                      if (!enable) {
+                        const alreadyDenied = nextDeny.some((d) => matchTablePattern(d, norm) || matchTablePattern(d, short));
+                        if (!alreadyDenied) nextDeny.push(tblName);
+                      } else {
+                        // Check if a wildcard denylist pattern blocks this table
+                        const wildDeny = nextDeny.find(
+                          (d) => (d.includes("*") || d.includes("?")) && (matchTablePattern(d, norm) || matchTablePattern(d, short)),
+                        );
+                        if (wildDeny) {
+                          toast(t("ds.tbl.disabledByRule", { rule: wildDeny }));
+                          return;
+                        }
+                        nextDeny = nextDeny.filter((d) => {
+                          const dl = d.trim().toLowerCase();
+                          return dl !== norm && dl !== short;
+                        });
+                        const cleanAllow = nextAllow.filter((a) => a.trim().length > 0);
+                        if (cleanAllow.length > 0 && !cleanAllow.some((a) => matchTablePattern(a, norm) || matchTablePattern(a, short))) {
+                          nextAllow = [...cleanAllow, tblName];
+                        }
+                      }
+
+                      const r = await DataSourcesAPI.update(selected.id, {
+                        ...selected,
+                        denyTables: nextDeny,
+                        allowTables: nextAllow,
+                      });
+                      setList((prev) => prev.map((x) => (x.id === selected.id ? r.datasource : x)));
+                      toast(enable ? t("ds.tbl.enabledToast", { name: tblName }) : t("ds.tbl.disabledToast", { name: tblName }));
+                    }}
+                    onOpenSecurity={() => setTab("security")}
                     onInspectTable={(tblName) => {
                       if (selected.driver === "elasticsearch") {
                         jumpToPlayground(JSON.stringify({ size: 10, query: { match_all: {} } }, null, 2), tblName);
@@ -463,9 +544,11 @@ export function DataSourcesPage() {
                             onChange={(e) => setPgIndex(e.target.value)}
                           />
                           <datalist id="ds-es-indices">
-                            {(schema?.tables ?? []).map((tb) => (
-                              <option key={tb.name} value={tb.name} />
-                            ))}
+                            {(schema?.tables ?? [])
+                              .filter((tb) => !getTableBlockState(tb.name, selected.allowTables, selected.denyTables).blocked)
+                              .map((tb) => (
+                                <option key={tb.name} value={tb.name} />
+                              ))}
                           </datalist>
                         </div>
                       )}
@@ -575,30 +658,65 @@ function SchemaTab({
   schema,
   onSync,
   onUpdateMask,
+  onToggleTable,
+  onOpenSecurity,
   onInspectTable,
 }: {
   ds: DataSourceView;
   schema: SchemaSnapshot | null;
   onSync: () => void;
   onUpdateMask: (key: string, mode: MaskMode) => Promise<void>;
+  onToggleTable: (tableName: string, enable: boolean) => Promise<void>;
+  onOpenSecurity: () => void;
   onInspectTable: (name: string) => void;
 }) {
   const [q, setQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "disabled">("all");
   const [selTbl, setSelTbl] = useState("");
+  const [togglingTbl, setTogglingTbl] = useState("");
+
+  const annotated = useMemo(() => {
+    const list = schema?.tables ?? [];
+    return list.map((tb) => ({
+      table: tb,
+      block: getTableBlockState(tb.name, ds.allowTables, ds.denyTables),
+    }));
+  }, [schema, ds.allowTables, ds.denyTables]);
+
+  const counts = useMemo(() => {
+    const total = annotated.length;
+    const disabled = annotated.filter((x) => x.block.blocked).length;
+    return { total, active: total - disabled, disabled };
+  }, [annotated]);
 
   const tables = useMemo(() => {
     const term = q.trim().toLowerCase();
-    const list = schema?.tables ?? [];
-    if (!term) return list;
-    return list.filter(
-      (tb) =>
+    return annotated.filter(({ table: tb, block }) => {
+      if (statusFilter === "active" && block.blocked) return false;
+      if (statusFilter === "disabled" && !block.blocked) return false;
+      if (!term) return true;
+      return (
         tb.name.toLowerCase().includes(term) ||
         (tb.comment ?? "").toLowerCase().includes(term) ||
-        tb.columns.some((c) => c.name.toLowerCase().includes(term) || (c.comment ?? "").toLowerCase().includes(term)),
-    );
-  }, [schema, q]);
+        tb.columns.some((c) => c.name.toLowerCase().includes(term) || (c.comment ?? "").toLowerCase().includes(term))
+      );
+    });
+  }, [annotated, q, statusFilter]);
 
-  const active = tables.find((x) => x.name === selTbl) ?? tables[0] ?? null;
+  const activeEntry = tables.find((x) => x.table.name === selTbl) ?? tables[0] ?? null;
+  const active = activeEntry?.table ?? null;
+  const activeBlock = activeEntry?.block ?? { blocked: false };
+
+  const triggerToggle = async (tableName: string, enable: boolean) => {
+    setTogglingTbl(tableName);
+    try {
+      await onToggleTable(tableName, enable);
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setTogglingTbl("");
+    }
+  };
 
   if (!schema || schema.tables.length === 0) {
     return (
@@ -622,32 +740,107 @@ function SchemaTab({
           <Search size={12} aria-hidden />
           <input value={q} placeholder={t("ds.schemaSearch")} onChange={(e) => setQ(e.target.value)} />
         </label>
+        <div className="ds-tbl-filters" role="group">
+          <button type="button" className={statusFilter === "all" ? "on" : ""} onClick={() => setStatusFilter("all")}>
+            {t("ds.tbl.filterAll")} <em>{counts.total}</em>
+          </button>
+          <button type="button" className={statusFilter === "active" ? "on" : ""} onClick={() => setStatusFilter("active")}>
+            {t("ds.tbl.filterActive")} <em>{counts.active}</em>
+          </button>
+          <button
+            type="button"
+            className={(statusFilter === "disabled" ? "on " : "") + (counts.disabled > 0 ? "warn" : "")}
+            onClick={() => setStatusFilter("disabled")}
+          >
+            {t("ds.tbl.filterDisabled")} <em>{counts.disabled}</em>
+          </button>
+        </div>
         <div className="ds-tbl-list">
-          {tables.map((tb) => (
-            <button key={tb.name} type="button" className={"ds-tbl-btn" + (active?.name === tb.name ? " on" : "")} onClick={() => setSelTbl(tb.name)}>
-              <span title={tb.name}>{tb.name}</span>
-              <em>{tb.columns.length}</em>
-            </button>
-          ))}
+          {tables.length === 0 ? (
+            <div className="small muted" style={{ padding: "14px 8px", textAlign: "center" }}>
+              {t("ds.tbl.emptyFilter")}
+            </div>
+          ) : (
+            tables.map(({ table: tb, block }) => (
+              <div
+                key={tb.name}
+                className={"ds-tbl-row" + (active?.name === tb.name ? " on" : "") + (block.blocked ? " off" : "")}
+              >
+                <button type="button" className="ds-tbl-pick" onClick={() => setSelTbl(tb.name)}>
+                  <span className="ds-tbl-name" title={tb.name}>
+                    {tb.name}
+                  </span>
+                  <em>{tb.columns.length}</em>
+                </button>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!block.blocked}
+                  aria-label={block.blocked ? t("ds.tbl.enableAction") : t("ds.tbl.disableAction")}
+                  title={block.blocked ? t("ds.tbl.enableTip") : t("ds.tbl.disableTip")}
+                  disabled={togglingTbl === tb.name}
+                  className="ds-tbl-sw"
+                  onClick={() => void triggerToggle(tb.name, block.blocked)}
+                />
+              </div>
+            ))
+          )}
         </div>
       </div>
 
       {active && (
         <div className="ds-col-pane">
           <div className="ds-col-head">
-            <div>
+            <div className="ds-col-title">
               <b>{active.name}</b>
-              <span className="small muted" style={{ marginLeft: 8 }}>
+              <span className={"ds-tbl-pill " + (activeBlock.blocked ? "off" : "ok")}>
+                {activeBlock.blocked ? t("ds.tbl.badgeDisabled") : t("ds.tbl.badgeActive")}
+              </span>
+              <span className="small muted">
                 {t("ds.rowsEst", { n: active.rowCount ?? 0 })}
                 {active.comment ? ` · ${active.comment}` : ""}
               </span>
             </div>
-            <button type="button" className="btn sm ghost" onClick={() => onInspectTable(active.name)}>
-              <Play size={11} />
-              {t("ds.runInPlay")}
-            </button>
+            <div className="ds-col-acts">
+              <button
+                type="button"
+                className={"btn sm " + (activeBlock.blocked ? "pri" : "ghost")}
+                disabled={togglingTbl === active.name}
+                onClick={() => void triggerToggle(active.name, activeBlock.blocked)}
+              >
+                {activeBlock.blocked ? <Eye size={12} /> : <EyeOff size={12} />}
+                {activeBlock.blocked ? t("ds.tbl.enableAction") : t("ds.tbl.disableAction")}
+              </button>
+              <button
+                type="button"
+                className="btn sm ghost"
+                disabled={activeBlock.blocked}
+                onClick={() => onInspectTable(active.name)}
+              >
+                <Play size={11} />
+                {t("ds.runInPlay")}
+              </button>
+            </div>
           </div>
-          <div className="ds-col-scroll">
+          {activeBlock.blocked && (
+            <div className="ds-disabled-bar">
+              <div className="ds-disabled-bar-l">
+                <EyeOff size={13} style={{ flex: "none" }} />
+                <span>
+                  {activeBlock.byDenyRule && (activeBlock.byDenyRule.includes("*") || activeBlock.byDenyRule.includes("?"))
+                    ? t("ds.tbl.disabledByRule", { rule: activeBlock.byDenyRule })
+                    : t("ds.tbl.disabledNotice")}
+                </span>
+              </div>
+              {activeBlock.byDenyRule && (activeBlock.byDenyRule.includes("*") || activeBlock.byDenyRule.includes("?")) && (
+                <button type="button" className="btn sm ghost" onClick={onOpenSecurity}>
+                  <Shield size={12} />
+                  {t("ds.tab.security")}
+                </button>
+              )}
+            </div>
+          )}
+          <div className={"ds-col-scroll" + (activeBlock.blocked ? " dim" : "")}>
             <table className="ds-col-tbl">
               <thead>
                 <tr>

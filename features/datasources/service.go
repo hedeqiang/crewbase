@@ -347,6 +347,9 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	}
 
 	s.mu.Lock()
+	if snap := s.schemas[id]; snap != nil {
+		cfg.TableCount = countEnabledTables(cfg, snap)
+	}
 	s.sources[id] = cfg
 	err := s.saveLocked()
 	s.mu.Unlock()
@@ -473,7 +476,7 @@ func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, e
 	s.schemas[id] = snap
 	if cur, ok := s.sources[id]; ok {
 		cur.SchemaSyncedAt = snap.SyncedAt
-		cur.TableCount = len(snap.Tables)
+		cur.TableCount = countEnabledTables(cur, snap)
 		cur.LastStatus = "ok"
 		cur.LastError = ""
 		s.sources[id] = cur
@@ -481,6 +484,19 @@ func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, e
 	}
 	s.mu.Unlock()
 	return snap, nil
+}
+
+func countEnabledTables(cfg DataSourceConfig, snap *SchemaSnapshot) int {
+	if snap == nil {
+		return cfg.TableCount
+	}
+	n := 0
+	for _, t := range snap.Tables {
+		if CheckTableAccess(t.Name, cfg.AllowTables, cfg.DenyTables) == nil {
+			n++
+		}
+	}
+	return n
 }
 
 func (s *Service) ExecuteQuery(ctx context.Context, id string, req QueryRequest, actor, agentID, sessionID, workspace string) (*QueryResult, error) {

@@ -174,15 +174,14 @@ func syncElasticsearchSchema(ctx context.Context, conn ResolvedConn) (*SchemaSna
 		if strings.HasPrefix(row.Index, ".") && len(conn.Config.AllowTables) == 0 {
 			continue
 		}
-		if err := CheckTableAccess(row.Index, conn.Config.AllowTables, conn.Config.DenyTables); err != nil {
-			continue
-		}
 		rc, _ := strconv.ParseInt(row.DocsCount, 10, 64)
 		cols := fetchESMappingCols(tctx, conn, row.Index)
 		for i := range cols {
 			cols[i].AutoMask = ResolveMaskMode(conn.Config, row.Index, cols[i].Name)
 		}
-		sampleESTerms(tctx, conn, row.Index, cols)
+		if CheckTableAccess(row.Index, conn.Config.AllowTables, conn.Config.DenyTables) == nil {
+			sampleESTerms(tctx, conn, row.Index, cols)
+		}
 		tables = append(tables, TableSchema{
 			Name:     row.Index,
 			Kind:     "index",

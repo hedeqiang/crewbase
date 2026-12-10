@@ -468,24 +468,21 @@ func syncSQLSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapshot, err
 		return nil, err
 	}
 
-	// Filter by allow/deny and sample low-cardinality enum values (capped for speed).
-	var filtered []TableSchema
-	for _, tbl := range tables {
-		if err := CheckTableAccess(tbl.Name, conn.Config.AllowTables, conn.Config.DenyTables); err != nil {
-			continue
+	// Retain all introspected tables in the cached admin snapshot so users can visually
+	// toggle individual tables off/on without re-syncing. Runtime agent search, describe,
+	// query guard, and enum sampling strictly enforce AllowTables / DenyTables.
+	for ti := range tables {
+		for ci := range tables[ti].Columns {
+			col := &tables[ti].Columns[ci]
+			col.AutoMask = ResolveMaskMode(conn.Config, tables[ti].Name, col.Name)
 		}
-		for i := range tbl.Columns {
-			col := &tbl.Columns[i]
-			col.AutoMask = ResolveMaskMode(conn.Config, tbl.Name, col.Name)
-		}
-		filtered = append(filtered, tbl)
 	}
-	sampleEnumValues(tctx, db, conn.Config, filtered)
+	sampleEnumValues(tctx, db, conn.Config, tables)
 
 	return &SchemaSnapshot{
 		DatasourceID: conn.Config.ID,
 		SyncedAt:     time.Now().UTC().Format(time.RFC3339),
-		Tables:       filtered,
+		Tables:       tables,
 	}, nil
 }
 
@@ -765,6 +762,9 @@ func sampleEnumValues(ctx context.Context, db *sql.DB, cfg DataSourceConfig, tab
 			return
 		}
 		tbl := &tables[ti]
+		if CheckTableAccess(tbl.Name, cfg.AllowTables, cfg.DenyTables) != nil {
+			continue
+		}
 		for ci := range tbl.Columns {
 			if budget <= 0 {
 				return

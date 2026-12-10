@@ -139,13 +139,22 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 		t.Fatalf("SLS test failed: %+v", tr)
 	}
 
-	// SyncSchema: audit-internal filtered out by DenyTables; app-gateway indexes + json_keys + PII auto-masking discovered!
+	// SyncSchema retains all 2 logstores in admin cache so UI can toggle them on/off;
+	// enabled TableCount & SearchSchema strictly filter out audit-internal via DenyTables!
 	snap, err := svc.SyncSchema(ctx, ds.ID)
-	if err != nil || len(snap.Tables) != 1 || snap.Tables[0].Name != "app-gateway" {
+	if err != nil || len(snap.Tables) != 2 {
 		t.Fatalf("unexpected SLS schema: err=%v snap=%+v", err, snap)
 	}
+	vAfterSync, _, _ := svc.Get(ds.ID)
+	if vAfterSync.TableCount != 1 {
+		t.Fatalf("expected enabled TableCount=1, got %d", vAfterSync.TableCount)
+	}
+	hit := SearchSchema(vAfterSync.DataSourceConfig, snap, "", 10)
+	if len(hit.Tables) != 1 || hit.Tables[0].Name != "app-gateway" {
+		t.Fatalf("expected SearchSchema to only expose app-gateway, got %+v", hit.Tables)
+	}
 	colByName := map[string]ColumnSchema{}
-	for _, c := range snap.Tables[0].Columns {
+	for _, c := range hit.Tables[0].Columns {
 		colByName[c.Name] = c
 	}
 	if !colByName["service"].Indexed || colByName["user_phone"].AutoMask != MaskPartial || colByName["payload.region"].Type != "text" {

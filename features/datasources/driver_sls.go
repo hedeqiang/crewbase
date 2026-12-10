@@ -254,9 +254,6 @@ func syncAliyunSLSSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsho
 
 	var tables []TableSchema
 	for _, ls := range listResp.Logstores {
-		if err := CheckTableAccess(ls, conn.Config.AllowTables, conn.Config.DenyTables); err != nil {
-			continue
-		}
 		cols := fetchSLSIndexCols(tctx, conn, ls)
 		for i := range cols {
 			cols[i].AutoMask = ResolveMaskMode(conn.Config, ls, cols[i].Name)

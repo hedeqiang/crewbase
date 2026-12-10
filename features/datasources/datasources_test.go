@@ -265,3 +265,108 @@ func TestCSVAndSQLiteEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected SQLite query result: err=%v res=%+v", err, sqRes)
 	}
 }
+
+func TestPerTableDisableToggle(t *testing.T) {
+	root := t.TempDir()
+	sqFile := filepath.Join(root, "multi.sqlite")
+	rawDB, err := sql.Open("sqlite", sqFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = rawDB.Exec(`
+		CREATE TABLE orders(id INTEGER PRIMARY KEY, amount REAL);
+		CREATE TABLE products(id INTEGER PRIMARY KEY, name TEXT);
+		CREATE TABLE salaries(id INTEGER PRIMARY KEY, base REAL);
+		CREATE TABLE audit_logs(id INTEGER PRIMARY KEY, action TEXT);
+		INSERT INTO orders VALUES (1, 100.0);
+		INSERT INTO products VALUES (1, 'Pro');
+		INSERT INTO salaries VALUES (1, 50000.0);
+		INSERT INTO audit_logs VALUES (1, 'login');
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rawDB.Close()
+
+	svc, err := NewService(root, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{
+		Name:   "Multi Table DB",
+		Driver: DriverSQLite,
+		URL:    sqFile,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := svc.SyncSchema(ctx, ds.ID)
+	if err != nil || len(snap.Tables) != 4 {
+		t.Fatalf("expected 4 synced tables, got err=%v n=%d", err, len(snap.Tables))
+	}
+
+	// Disable 2 out of 4 tables (salaries + audit_logs) without re-syncing
+	updated, err := svc.Update(ds.ID, SaveRequest{DataSourceConfig: DataSourceConfig{
+		Name:       ds.Name,
+		Driver:     ds.Driver,
+		URL:        ds.URL,
+		Enabled:    true,
+		DenyTables: []string{"salaries", "audit_logs"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.TableCount != 2 {
+		t.Fatalf("expected active TableCount=2 after disabling 2/4 tables, got %d", updated.TableCount)
+	}
+
+	// Snapshot still keeps all 4 tables for admin UI toggle
+	_, cachedSnap, ok := svc.Get(ds.ID)
+	if !ok || cachedSnap == nil || len(cachedSnap.Tables) != 4 {
+		t.Fatalf("expected cached admin snapshot to retain all 4 tables, got %+v", cachedSnap)
+	}
+
+	// Agent schema search (including fallback on non-matching query) only returns the 2 enabled tables
+	hit := SearchSchema(updated.DataSourceConfig, cachedSnap, "", 10)
+	if len(hit.Tables) != 2 {
+		t.Fatalf("expected SearchSchema to return 2 enabled tables, got %+v", hit.Tables)
+	}
+	for _, tbl := range hit.Tables {
+		if tbl.Name == "salaries" || tbl.Name == "audit_logs" {
+			t.Fatalf("disabled table %q leaked into SearchSchema", tbl.Name)
+		}
+	}
+	fallbackHit := SearchSchema(updated.DataSourceConfig, cachedSnap, "nonexistent_keyword_xyz", 2)
+	if len(fallbackHit.Tables) != 2 {
+		t.Fatalf("expected fallback SearchSchema to fill 2 enabled tables, got %d", len(fallbackHit.Tables))
+	}
+
+	// Querying a disabled table is blocked; querying an enabled table succeeds
+	if _, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{Query: "SELECT * FROM salaries"}, "agent:a", "", "", ""); err == nil {
+		t.Fatal("expected query against disabled table 'salaries' to be blocked")
+	}
+	if _, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{Query: "SELECT o.id FROM orders o JOIN audit_logs a ON o.id = a.id"}, "agent:a", "", "", ""); err == nil {
+		t.Fatal("expected JOIN against disabled table 'audit_logs' to be blocked")
+	}
+	okRes, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{Query: "SELECT COUNT(*) AS n FROM orders"}, "agent:a", "", "", "")
+	if err != nil || okRes.Rows[0][0] != int64(1) {
+		t.Fatalf("expected enabled table query to succeed, err=%v res=%+v", err, okRes)
+	}
+
+	// Re-enabling salaries immediately restores TableCount=3 and query access without re-syncing
+	reEnabled, err := svc.Update(ds.ID, SaveRequest{DataSourceConfig: DataSourceConfig{
+		Name:       ds.Name,
+		Driver:     ds.Driver,
+		URL:        ds.URL,
+		Enabled:    true,
+		DenyTables: []string{"audit_logs"},
+	}})
+	if err != nil || reEnabled.TableCount != 3 {
+		t.Fatalf("expected TableCount=3 after re-enabling salaries, err=%v count=%d", err, reEnabled.TableCount)
+	}
+	if _, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{Query: "SELECT base FROM salaries"}, "agent:a", "", "", ""); err != nil {
+		t.Fatalf("expected re-enabled table 'salaries' to be queryable, got %v", err)
+	}
+}

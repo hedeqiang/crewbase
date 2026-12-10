@@ -155,9 +155,6 @@ func syncClickHouseSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsh
 			continue
 		}
 		name := fmt.Sprint(row[0])
-		if err := CheckTableAccess(name, conn.Config.AllowTables, conn.Config.DenyTables); err != nil {
-			continue
-		}
 		engine := strings.ToLower(fmt.Sprint(row[1]))
 		kind := "table"
 		if strings.Contains(engine, "view") {
