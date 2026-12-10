@@ -2,7 +2,7 @@ import "../styles/10-preview-files.css";
 import { Skeleton } from "./Skeleton";
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
-  AppWindow, BookCheck, ChevronDown, ChevronRight, ChevronUp, Columns2, Download, FileSearch, GitBranch,
+  AppWindow, BookCheck, ChevronDown, ChevronRight, ChevronUp, Columns2, Download, FileSearch, FolderTree, GitBranch,
   Pencil, RefreshCw, Rows3, Save, Undo2, WrapText, X,
 } from "lucide-react";
 import { API, rawURL, useRawURL, type AgentView, type ChangesView, type FileChange, type FileContent, type FileDiff, type FileEntry, type Hunk } from "../api";
@@ -58,10 +58,13 @@ const write = (k: string, v: string) => {
 };
 
 /** 文件 tab: 文件 (the workspace tree and a file) and 改动 (what changed,
- *  as a diff). */
-export function FilesTab({ agent }: { agent: AgentView }) {
+ *  as a diff). When `standaloneFile` is provided (e.g. a file opened directly
+ *  into its own workbench tab), skip the explorer tree and top mode switcher
+ *  and show the file content directly. */
+export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: AgentView; standaloneFile?: string; onRevealTree?: () => void }) {
   // the open file is the store's (and so the address's: router.ts)
-  const sel = useStore((s) => s.fileOpen);
+  const storeSel = useStore((s) => s.fileOpen);
+  const sel = standaloneFile ?? storeSel;
   const setSel = (p: string | null) => setState({ fileOpen: p });
   const [view, setView] = useState<View>(() => (sel ? "files" : read(VIEW_KEY, "files") === "changes" ? "changes" : "files"));
   const [tick, setTick] = useState(0);
@@ -93,7 +96,9 @@ export function FilesTab({ agent }: { agent: AgentView }) {
   useEffect(() => {
     if (sel) setView("files");
   }, [sel]);
-  useEffect(() => write(VIEW_KEY, view), [view]);
+  useEffect(() => {
+    if (!standaloneFile) write(VIEW_KEY, view);
+  }, [view, standaloneFile]);
   useEffect(() => {
     let live = true;
     API.changes(agent.id).then(
@@ -104,6 +109,23 @@ export function FilesTab({ agent }: { agent: AgentView }) {
       live = false;
     };
   }, [agent.id, tick, Math.floor(evs / 3)]);
+
+  if (standaloneFile) {
+    return (
+      <div className="fx">
+        <Preview
+          key={agent.id + standaloneFile + tick}
+          agentId={agent.id}
+          path={standaloneFile}
+          change={changes?.files.find((f) => f.path === standaloneFile)}
+          onDiff={() => setState({ panelTab: "code" })}
+          onRefresh={() => void refresh()}
+          onRevealTree={onRevealTree}
+          onDirty={setDirty}
+        />
+      </div>
+    );
+  }
 
   const n = changes?.files.length ?? 0;
   return (
@@ -249,7 +271,7 @@ function RunPreviewBtn({ agentId, path }: { agentId: string; path: string }) {
 
 // ---------------------------------------------------------------- one file
 
-function Preview({ agentId, path, onClose, change, onDiff, onDirty }: { agentId: string; path: string; onClose: () => void; change?: FileChange; onDiff: () => void; onDirty?: (dirty: boolean) => void }) {
+function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTree, onDirty }: { agentId: string; path: string; onClose?: () => void; change?: FileChange; onDiff: () => void; onRefresh?: () => void; onRevealTree?: () => void; onDirty?: (dirty: boolean) => void }) {
   const [f, setF] = useState<FileContent | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [edit, setEdit] = useState<string | null>(null);
@@ -366,12 +388,22 @@ function Preview({ agentId, path, onClose, change, onDiff, onDirty }: { agentId:
           </>
         )}
         {edit === null && HTML_RE.test(path) && <PreviewBtn agentId={agentId} path={path} />}
+        {edit === null && onRevealTree && (
+          <button className="ix" type="button" aria-label={t("fx.openInTree")} title={t("fx.openInTree")} onClick={onRevealTree}>
+            <FolderTree size={13} />
+          </button>
+        )}
+        {edit === null && onRefresh && (
+          <button className="ix" type="button" aria-label={t("files.refresh")} title={t("files.refresh")} onClick={onRefresh}>
+            <RefreshCw size={13} />
+          </button>
+        )}
         {edit === null && f && (
           <a className="ix" href={rawURL(agentId, path)} download={name} aria-label={t("files.download")} title={t("files.download")}>
             <Download size={13} />
           </a>
         )}
-        {edit === null && (
+        {edit === null && onClose && (
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
             <X size={13} />
           </button>

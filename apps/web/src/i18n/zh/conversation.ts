@@ -736,6 +736,7 @@ export const zhConversation = {
   "pdf.locked": "PDF 有密码保护",
   "pdf.tooLarge": "文件太大，无法在这里打开，请下载查看",
   "fx.files": "文件",
+  "fx.openInTree": "在文件树中查看",
   "fx.changes": "改动",
   "fx.pick": "选择一个文件查看",
   "fx.seeDiff": "查看改动",

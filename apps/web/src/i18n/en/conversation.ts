@@ -680,6 +680,7 @@ export const enConversation: Partial<Record<Key, string>> = {
   "pdf.locked": "The PDF is password protected",
   "pdf.tooLarge": "Too large to open here; download it instead",
   "fx.files": "Files",
+  "fx.openInTree": "Open in workspace tree",
   "fx.changes": "Changes",
   "fx.pick": "Pick a file to view",
   "fx.seeDiff": "See the changes",

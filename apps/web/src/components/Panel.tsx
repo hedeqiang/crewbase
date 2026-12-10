@@ -148,7 +148,7 @@ export function Panel() {
       const targetFile = view === "files" && fileOpen ? fileOpen : undefined;
       const targetTitle = view === "preview" && previewOpen?.session === sessionKey ? previewOpen.item.title : undefined;
       const cur = prev.tabs.find((x) => x.id === prev.activeId);
-      if (cur && cur.kind === view && (view !== "files" || !targetFile || cur.file === targetFile)) {
+      if (cur && cur.kind === view && (view !== "files" || !targetFile || !cur.file || cur.file === targetFile)) {
         if (targetTitle && cur.title !== targetTitle) {
           return { ...prev, tabs: prev.tabs.map((x) => (x.id === cur.id ? { ...x, title: targetTitle } : x)) };
         }
@@ -435,7 +435,13 @@ export function Panel() {
           </>
         )}
         <Suspense fallback={null}>
-          {activeView === "files" && <FilesTab agent={agent} />}
+          {activeView === "files" && (
+            <FilesTab
+              agent={agent}
+              standaloneFile={activeTab.file}
+              onRevealTree={activeTab.file ? () => openFromNewTab("files") : undefined}
+            />
+          )}
           {activeView === "code" && <CodeTab key={"code:" + agent.id} agent={agent} session={channel ? agent.session : current ?? agent.session} />}
           {activeView === "terminal" && <TerminalTab key={"term:" + agent.id} agent={agent} />}
           {activeView === "library" && <LibraryTab />}
