@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Check, ChevronDown, CornerUpLeft, GitFork, Globe, PanelLeft, PanelRight, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, ShieldCheck, Trash2 } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
 import { chatTitle, isChat, openSession, refreshNudges, refreshSessions, sessionAgent, setState, toast, useStore } from "../store";
@@ -259,17 +259,6 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
         {n > 0 && (
           <button className="inboxbtn nodrag" type="button" ref={inbox.ref} onClick={inbox.toggle} aria-haspopup="menu">
             {t("tb.needsYou")} <b>{n}</b>
-          </button>
-        )}
-        {desktop()?.toggleBuiltInBrowser && (
-          <button
-            className="ib nodrag"
-            type="button"
-            aria-label={t("brs.toggleSide")}
-            title={t("brs.toggleSide")}
-            onClick={() => void desktop()?.toggleBuiltInBrowser?.()}
-          >
-            <Globe size={16} />
           </button>
         )}
         <button

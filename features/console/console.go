@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -721,6 +722,99 @@ var Plugin = kernel.Register(kernel.Spec{
 					return out[i].Name < out[j].Name
 				})
 				return map[string]any{"entries": out}, nil
+			}})
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/files/search",
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				a, err := getAgent(r)
+				if err != nil {
+					return nil, err
+				}
+				rootDir := a.Workspace()
+				q := strings.ToLower(strings.TrimSpace(r.HTTP.URL.Query().Get("q")))
+				limit := 24
+				if s := r.HTTP.URL.Query().Get("limit"); s != "" {
+					if n, err := strconv.Atoi(s); err == nil && n > 0 && n <= 100 {
+						limit = n
+					}
+				}
+				type fileHit struct {
+					Path     string    `json:"path"`
+					Name     string    `json:"name"`
+					Size     int64     `json:"size"`
+					Modified time.Time `json:"modified"`
+					rank     int
+				}
+				skipDirs := map[string]bool{
+					".git": true, "node_modules": true, "dist": true, "build": true,
+					"target": true, ".venv": true, "__pycache__": true, ".next": true,
+					".cache": true, "vendor": true, ".remote": true, "browser": true,
+				}
+				var hits []fileHit
+				visited := 0
+				const maxWalk = 4000
+				_ = filepath.WalkDir(rootDir, func(p string, d fs.DirEntry, walkErr error) error {
+					if walkErr != nil {
+						return nil
+					}
+					if p == rootDir {
+						return nil
+					}
+					name := d.Name()
+					if d.IsDir() {
+						if skipDirs[name] {
+							return filepath.SkipDir
+						}
+						return nil
+					}
+					if name == "agent.json" || name == ".DS_Store" {
+						return nil
+					}
+					visited++
+					if visited > maxWalk {
+						return fs.SkipAll
+					}
+					rel, err := filepath.Rel(rootDir, p)
+					if err != nil {
+						return nil
+					}
+					rel = filepath.ToSlash(rel)
+					rank := 3
+					if q != "" {
+						lname := strings.ToLower(name)
+						lrel := strings.ToLower(rel)
+						switch {
+						case lname == q:
+							rank = 0
+						case strings.HasPrefix(lname, q):
+							rank = 1
+						case strings.Contains(lname, q):
+							rank = 2
+						case strings.Contains(lrel, q):
+							rank = 3
+						default:
+							return nil
+						}
+					}
+					info, err := d.Info()
+					if err != nil {
+						return nil
+					}
+					hits = append(hits, fileHit{Path: rel, Name: name, Size: info.Size(), Modified: info.ModTime(), rank: rank})
+					return nil
+				})
+				sort.Slice(hits, func(i, j int) bool {
+					if hits[i].rank != hits[j].rank {
+						return hits[i].rank < hits[j].rank
+					}
+					if q == "" && !hits[i].Modified.Equal(hits[j].Modified) {
+						return hits[i].Modified.After(hits[j].Modified)
+					}
+					return hits[i].Path < hits[j].Path
+				})
+				if len(hits) > limit {
+					hits = hits[:limit]
+				}
+				return map[string]any{"files": hits}, nil
 			}})
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/file",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

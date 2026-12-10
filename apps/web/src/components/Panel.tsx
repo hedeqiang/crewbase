@@ -1,11 +1,11 @@
 import { WorkTasks } from "./Working";
-import { lazy, Suspense, useEffect, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
-import { Settings2, Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, Puzzle, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, TerminalSquare, UserPlus, X, CornerDownRight } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, PanelRightClose, Plus, Puzzle, Settings2, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, TerminalSquare, UserPlus, X, CornerDownRight } from "lucide-react";
 import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { activeModel, detailLabel, effortLabel, hhmm, modeLabel, modelLabel, pillTone, statusLabel, until } from "../format";
 import { project, type SubRun } from "../projection";
-import { openSubRun, refreshChannel, setState, toast, useStore, sessionAgent, docsEmbeddable } from "../store";
+import { openSubRun, refreshChannel, setState, toast, useStore, sessionAgent, docsEmbeddable, type PanelTab } from "../store";
 import { scheduleCount, useSchedule } from "./scheduleUtil";
 import { Avatar } from "./Avatar";
 import { Popover, useMenu } from "./Popover";
@@ -13,6 +13,7 @@ import { ProviderMark } from "./ProviderMark";
 import { shortPath, SubFeed } from "./Conversation";
 import { PanelView, SlotIcon, useSlot } from "./UISlots";
 import { confirmDialog } from "./Confirm";
+import { PanelNewTab } from "./PanelNewTab";
 
 // tabs that are not the first one seen, loaded when opened (with what
 // they pull in: settings pages, the library, code review, file viewer)
@@ -34,9 +35,53 @@ function midPath(p: string) {
   return [parts[0], parts[1], "…", ...parts.slice(-2)].join("/");
 }
 
+interface WorkbenchTab {
+  id: string;
+  kind: PanelTab;
+  file?: string;
+  title?: string;
+}
+
+interface SessionTabState {
+  tabs: WorkbenchTab[];
+  activeId: string;
+}
+
+const SESSION_TABS_MAX = 80;
+const sessionTabsCache = new Map<string, SessionTabState>();
+let tabSeq = 1;
+
+function saveSessionTabs(key: string, st: SessionTabState) {
+  if (!sessionTabsCache.has(key) && sessionTabsCache.size >= SESSION_TABS_MAX) {
+    const oldest = sessionTabsCache.keys().next().value;
+    if (oldest !== undefined) sessionTabsCache.delete(oldest);
+  }
+  sessionTabsCache.set(key, st);
+}
+
+function baseName(p: string) {
+  const i = p.lastIndexOf("/");
+  return i >= 0 ? p.slice(i + 1) : p;
+}
+
+function makeTab(kind: PanelTab, opts?: { file?: string; title?: string }): WorkbenchTab {
+  if (kind === "files" && opts?.file) return { id: `files:${opts.file}`, kind: "files", file: opts.file, title: baseName(opts.file) };
+  if (kind === "new") return { id: `new:${tabSeq++}`, kind: "new" };
+  return { id: kind, kind, title: opts?.title };
+}
+
+function sanitizeKind(k: PanelTab, chat: boolean, desktopTier: boolean, docsOn: boolean): PanelTab {
+  if ((!desktopTier && (k === "files" || k === "terminal")) || (chat && (k === "files" || k === "code" || k === "terminal" || k === "library" || k === "schedule" || k === "docs")) || (k === "docs" && !docsOn)) {
+    return "agent";
+  }
+  return k;
+}
+
 export function Panel() {
   const current = useStore((s) => s.current);
   const tab = useStore((s) => s.panelTab);
+  const fileOpen = useStore((s) => s.fileOpen);
+  const previewOpen = useStore((s) => s.previewOpen);
   const agents = useStore((s) => s.agents);
   const sessions = useStore((s) => s.sessions);
   const channels = useStore((s) => s.channels);
@@ -49,37 +94,231 @@ export function Panel() {
   const desktopTier = useStore((s) => s.tier === "desktop");
   const nSched = scheduleCount(sched);
   const tabsRef = useRef<HTMLDivElement>(null);
-  const pw = usePanelWidth(widthKey(tab));
-  // the open tab stays in sight
+
+  const sessionKey = current ?? agent?.session ?? "";
+  const chat = agent?.kind === "chat";
+  const view: PanelTab = sanitizeKind(tab, !!chat, desktopTier, docsOn);
+
+  const [tabState, setTabState] = useState<SessionTabState>(() => {
+    const existing = sessionKey ? sessionTabsCache.get(sessionKey) : undefined;
+    if (existing && existing.tabs.length > 0) return existing;
+    const initial = makeTab(view, view === "files" && fileOpen ? { file: fileOpen } : undefined);
+    return { tabs: [initial], activeId: initial.id };
+  });
+
+  // Restore or initialize per-session tab list when switching conversations
+  const prevSessionRef = useRef(sessionKey);
   useEffect(() => {
-    const el = tabsRef.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(tab)}"]`);
+    if (!sessionKey || prevSessionRef.current === sessionKey) return;
+    prevSessionRef.current = sessionKey;
+    const cached = sessionTabsCache.get(sessionKey);
+    if (cached && cached.tabs.length > 0) {
+      setTabState(cached);
+      const act = cached.tabs.find((x) => x.id === cached.activeId) ?? cached.tabs[0];
+      if (act && act.kind !== tab) {
+        setState({ panelTab: act.kind, ...(act.kind === "files" ? { fileOpen: act.file ?? null } : {}) });
+      }
+      return;
+    }
+    const initial = makeTab(view, view === "files" && fileOpen ? { file: fileOpen } : undefined);
+    const next = { tabs: [initial], activeId: initial.id };
+    saveSessionTabs(sessionKey, next);
+    setTabState(next);
+  }, [sessionKey]);
+
+  const tabStateRef = useRef(tabState);
+  tabStateRef.current = tabState;
+
+  const commitTabs = useCallback(
+    (updater: (prev: SessionTabState) => SessionTabState) => {
+      setTabState((prev) => {
+        const next = updater(prev);
+        tabStateRef.current = next;
+        if (sessionKey) saveSessionTabs(sessionKey, next);
+        return next;
+      });
+    },
+    [sessionKey],
+  );
+
+  // Sync external store changes (chat links, file clicks, previews, TodoBar, shortcuts) into the tab bar
+  useEffect(() => {
+    if (!agent) return;
+    commitTabs((prev) => {
+      const targetFile = view === "files" && fileOpen ? fileOpen : undefined;
+      const targetTitle = view === "preview" && previewOpen?.session === sessionKey ? previewOpen.item.title : undefined;
+      const cur = prev.tabs.find((x) => x.id === prev.activeId);
+      if (cur && cur.kind === view && (view !== "files" || !targetFile || cur.file === targetFile)) {
+        if (targetTitle && cur.title !== targetTitle) {
+          return { ...prev, tabs: prev.tabs.map((x) => (x.id === cur.id ? { ...x, title: targetTitle } : x)) };
+        }
+        return prev;
+      }
+      const match = prev.tabs.find((x) => (view === "files" && targetFile ? x.kind === "files" && x.file === targetFile : x.kind === view && (view !== "files" || !x.file)));
+      if (match) {
+        // Drop an active empty "new" tab if we're jumping straight to an existing tab
+        const dropNew = cur?.kind === "new" && prev.tabs.length > 1;
+        const tabs = (dropNew ? prev.tabs.filter((x) => x.id !== cur.id) : prev.tabs).map((x) =>
+          x.id === match.id && targetTitle ? { ...x, title: targetTitle } : x,
+        );
+        return { tabs, activeId: match.id };
+      }
+      const created = makeTab(view, { file: targetFile, title: targetTitle });
+      if (cur?.kind === "new") {
+        return { tabs: prev.tabs.map((x) => (x.id === cur.id ? created : x)), activeId: created.id };
+      }
+      return { tabs: [...prev.tabs, created], activeId: created.id };
+    });
+  }, [view, fileOpen, previewOpen?.n, sessionKey, agent, commitTabs]);
+
+  // Filter out any tabs that became unavailable (e.g. plugin unloaded or chat mode)
+  const validTabs = useMemo(() => {
+    const pluginKeys = new Set(pluginTabs.map((c) => "ui:" + c.key));
+    return tabState.tabs.filter((item) => {
+      if (item.kind.startsWith("ui:")) return pluginKeys.has(item.kind);
+      return sanitizeKind(item.kind, !!chat, desktopTier, docsOn) === item.kind;
+    });
+  }, [tabState.tabs, pluginTabs, chat, desktopTier, docsOn]);
+
+  const listOpen = useStore((s) => s.listOpen);
+  const activeTab = validTabs.find((x) => x.id === tabState.activeId) ?? validTabs[0] ?? { id: "new:0", kind: "new" as PanelTab };
+  const activeView: PanelTab = activeTab.kind;
+  const pw = usePanelWidth(widthKey(activeView), listOpen);
+
+  // Keep active tab scrolled into view
+  useEffect(() => {
+    const el = tabsRef.current?.querySelector<HTMLElement>(`[data-tid="${CSS.escape(activeTab.id)}"]`);
     el?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [tab, agent?.id]);
+  }, [activeTab.id, agent?.id]);
+
+  const activateTab = useCallback(
+    (item: WorkbenchTab) => {
+      commitTabs((prev) => ({ ...prev, activeId: item.id }));
+      setState({
+        panelTab: item.kind,
+        ...(item.kind === "files" ? { fileOpen: item.file ?? null } : {}),
+      });
+    },
+    [commitTabs],
+  );
+
+  const openFromNewTab = useCallback(
+    (kind: Exclude<PanelTab, "new">, opts?: { file?: string }) => {
+      const targetFile = kind === "files" ? opts?.file : undefined;
+      commitTabs((prev) => {
+        const cur = prev.tabs.find((x) => x.id === prev.activeId);
+        const match = prev.tabs.find((x) => (kind === "files" && targetFile ? x.kind === "files" && x.file === targetFile : x.kind === kind && (kind !== "files" || !x.file)));
+        if (match) {
+          const tabs = cur?.kind === "new" && prev.tabs.length > 1 ? prev.tabs.filter((x) => x.id !== cur.id) : prev.tabs;
+          return { tabs, activeId: match.id };
+        }
+        const created = makeTab(kind, { file: targetFile });
+        if (cur?.kind === "new") {
+          return { tabs: prev.tabs.map((x) => (x.id === cur.id ? created : x)), activeId: created.id };
+        }
+        return { tabs: [...prev.tabs, created], activeId: created.id };
+      });
+      setState({
+        panelTab: kind,
+        ...(kind === "files" ? { fileOpen: targetFile ?? null } : {}),
+      });
+    },
+    [commitTabs],
+  );
+
+  const addNewTab = useCallback(() => {
+    commitTabs((prev) => {
+      const existingNew = prev.tabs.find((x) => x.kind === "new");
+      if (existingNew) return { ...prev, activeId: existingNew.id };
+      const created = makeTab("new");
+      return { tabs: [...prev.tabs, created], activeId: created.id };
+    });
+    setState({ panelTab: "new" });
+  }, [commitTabs]);
+
+  const closeTab = useCallback(
+    (id: string) => {
+      const prev = tabStateRef.current;
+      const idx = prev.tabs.findIndex((x) => x.id === id);
+      if (idx < 0) return;
+      const rest = prev.tabs.filter((x) => x.id !== id);
+      if (rest.length === 0) {
+        const fresh = makeTab("new");
+        commitTabs(() => ({ tabs: [fresh], activeId: fresh.id }));
+        setState({ panelTab: "new" });
+        return;
+      }
+      const nextActive = prev.activeId !== id ? (rest.find((x) => x.id === prev.activeId) ?? rest[0]) : rest[Math.min(idx, rest.length - 1)];
+      commitTabs(() => ({ tabs: rest, activeId: nextActive.id }));
+      if (prev.activeId === id) {
+        setState({
+          panelTab: nextActive.kind,
+          ...(nextActive.kind === "files" ? { fileOpen: nextActive.file ?? null } : {}),
+        });
+      }
+    },
+    [commitTabs],
+  );
+
   if (!agent) return null;
-  const chat = agent.kind === "chat";
-  const view: typeof tab = (!desktopTier && (tab === "files" || tab === "terminal")) || (chat && (tab === "files" || tab === "code" || tab === "terminal" || tab === "library" || tab === "schedule" || tab === "docs")) || (tab === "docs" && !docsOn) ? "task" : tab;
-  // a plain chat has no workspace to browse (an HTML answer can still be previewed)
-  const tabs: [typeof tab, string, ReactNode][] = [
-    ["task", t("panel.task"), <ListChecks size={16} />],
-    ...(chat ? [] : ([["schedule", t("sched.tab"), <CalendarClock size={16} />]] as [typeof tab, string, ReactNode][])),
-    ...(chat || !desktopTier ? [] : ([["files", t("panel.files"), <FolderTree size={16} />]] as [typeof tab, string, ReactNode][])),
-    ...(chat ? [] : ([["code", t("panel.code"), <Code2 size={16} />]] as [typeof tab, string, ReactNode][])),
-    ...(chat || !desktopTier ? [] : ([["terminal", t("panel.terminal"), <TerminalSquare size={16} />]] as [typeof tab, string, ReactNode][])),
-    ["preview", t("panel.preview"), <Eye size={16} />],
-    ...(chat ? [] : ([["library", t("lib.title"), <LibraryIcon size={16} />]] as [typeof tab, string, ReactNode][])),
-    ...(!chat && docsOn ? ([["docs", t("adx.tab"), <FileText size={16} />]] as [typeof tab, string, ReactNode][]) : []),
-    ...pluginTabs.map((c): [typeof tab, string, ReactNode] => [`ui:${c.key}`, c.title || c.key, c.icon ? <SlotIcon name={c.icon} size={16} /> : <Puzzle size={16} />]),
-  ];
-  // the agent's own settings: a gear at the end, not a tab named after it
-  const agentTab = agent.kind === "chat" ? t("chat.settingsTab") : t("panel.agentOf", { name: agent.name || t("panel.agent") });
-  const pluginTab = view.startsWith("ui:") ? pluginTabs.find((c) => "ui:" + c.key === view) : undefined;
+
+  const pluginTab = activeView.startsWith("ui:") ? pluginTabs.find((c) => "ui:" + c.key === activeView) : undefined;
+  const tabMeta = (item: WorkbenchTab): { icon: ReactNode; label: string; title: string } => {
+    switch (item.kind) {
+      case "new":
+        return { icon: <Plus size={13} />, label: t("panel.newTab"), title: t("panel.newTab") };
+      case "agent": {
+        const full = agent.kind === "chat" ? t("chat.settingsTab") : t("panel.agentOf", { name: agent.name || t("panel.agent") });
+        return {
+          icon: agent.kind === "chat" ? <Settings2 size={13} /> : <Avatar agent={agent} size={15} />,
+          label: agent.kind === "chat" ? t("chat.settingsTab") : agent.name || t("panel.agent"),
+          title: full,
+        };
+      }
+      case "task":
+        return { icon: <ListChecks size={13} />, label: t("panel.task"), title: t("panel.task") };
+      case "schedule":
+        return { icon: <CalendarClock size={13} />, label: t("sched.tab"), title: t("sched.tab") };
+      case "files":
+        return {
+          icon: item.file ? <FileText size={13} /> : <FolderTree size={13} />,
+          label: item.file ? baseName(item.file) : t("panel.files"),
+          title: item.file || t("panel.files"),
+        };
+      case "code":
+        return { icon: <Code2 size={13} />, label: t("panel.code"), title: t("panel.code") };
+      case "terminal":
+        return { icon: <TerminalSquare size={13} />, label: t("panel.terminal"), title: t("panel.terminal") };
+      case "preview":
+        return { icon: <Eye size={13} />, label: item.title || t("panel.preview"), title: item.title || t("panel.preview") };
+      case "library":
+        return { icon: <LibraryIcon size={13} />, label: t("lib.title"), title: t("lib.title") };
+      case "docs":
+        return { icon: <FileText size={13} />, label: t("adx.tab"), title: t("adx.tab") };
+      default: {
+        const pc = pluginTabs.find((c) => "ui:" + c.key === item.kind);
+        const lbl = pc?.title || item.kind.slice(3);
+        return { icon: pc?.icon ? <SlotIcon name={pc.icon} size={13} /> : <Puzzle size={13} />, label: lbl, title: lbl };
+      }
+    }
+  };
+
   return (
     <aside
-      className={"panel" + (view === "preview" || view === "docs" ? " wide" : view === "files" || view === "code" || view === "terminal" ? " files-wide" : "")}
+      className={
+        "panel" +
+        (activeView === "preview" || activeView === "docs"
+          ? " wide"
+          : activeView === "files" || activeView === "code" || activeView === "terminal"
+            ? " files-wide"
+            : activeView === "new"
+              ? " new-wide"
+              : "")
+      }
       style={{ width: pw.width }}
       data-resizing={pw.dragging || undefined}
     >
-      {/* drag the edge to widen or narrow the panel; each tab keeps its width */}
+      {/* drag the edge to widen or narrow the panel; each tab group keeps its width */}
       <div
         className="presize"
         role="separator"
@@ -107,46 +346,103 @@ export function Panel() {
         }}
       />
       <div className="ptabs">
-        {/* icon tabs: all fit, the name on hover */}
         <div className="ptabsc" role="tablist" ref={tabsRef}>
-          {tabs.map(([k, l, ic]) => (
-            <button key={k} className="ptab" type="button" role="tab" aria-selected={view === k} aria-label={l} data-tab={k} title={l} onClick={() => setState({ panelTab: k })}>
-              {ic}
-              {k === "schedule" && nSched > 0 && <span className="ptabn">{nSched > 9 ? "9+" : nSched}</span>}
-            </button>
-          ))}
+          {validTabs.map((item) => {
+            const m = tabMeta(item);
+            const active = item.id === activeTab.id;
+            const onlyEmptyNew = validTabs.length === 1 && item.kind === "new";
+            return (
+              <div
+                key={item.id}
+                data-tid={item.id}
+                data-tab={item.kind}
+                className={"wtab" + (active ? " on" : "")}
+                onMouseDown={(e) => {
+                  if (e.button === 1 && !onlyEmptyNew) {
+                    e.preventDefault();
+                    closeTab(item.id);
+                  }
+                }}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  className="wtab-main"
+                  aria-selected={active}
+                  title={m.title}
+                  onClick={() => activateTab(item)}
+                >
+                  <span className="wtab-ic" aria-hidden>
+                    {m.icon}
+                  </span>
+                  <span className="wtab-lbl">{m.label}</span>
+                  {item.kind === "schedule" && nSched > 0 && <span className="wtab-cnt">{nSched > 9 ? "9+" : nSched}</span>}
+                </button>
+                {!onlyEmptyNew && (
+                  <button
+                    type="button"
+                    className="wtab-x"
+                    aria-label={t("panel.closeTab")}
+                    title={t("panel.closeTab")}
+                    onClick={() => closeTab(item.id)}
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
-        <button className={"ix ptabgear" + (view === "agent" ? " on" : "")} type="button" aria-pressed={view === "agent"} data-tab="agent" aria-label={agentTab} title={agentTab} onClick={() => setState({ panelTab: "agent" })}>
-          <Settings2 size={14} />
+        <button type="button" className="ix wtab-add" aria-label={t("panel.addTab")} title={t("panel.addTab")} onClick={addNewTab}>
+          <Plus size={14} />
         </button>
-        <button className="ix" type="button" aria-label={t("common.close")} onClick={() => setState({ panelOpen: false })}>
-          <X size={13} />
+        <button
+          className="ix"
+          type="button"
+          aria-label={t("panel.closePanel")}
+          title={t("panel.closePanel")}
+          onClick={() => setState({ panelOpen: false })}
+        >
+          <PanelRightClose size={15} />
         </button>
       </div>
       <div className="pbody">
-        {subView && view === "task" ? (
+        {activeView === "new" && (
+          <PanelNewTab
+            key={"new:" + sessionKey + ":" + activeTab.id}
+            agent={agent}
+            session={sessionKey}
+            chat={chat}
+            desktopTier={desktopTier}
+            docsOn={docsOn}
+            nSched={nSched}
+            pluginTabs={pluginTabs}
+            onOpenTab={openFromNewTab}
+          />
+        )}
+        {subView && activeView === "task" ? (
           <SubRunView key={subView} session={subView} parentSession={current ?? agent.session} />
         ) : (
           <>
-        {/* siblings: keys must differ (in a channel current is the channel id) */}
-        {view === "task" && (channel ? <ChannelTask key={"ch:" + channel.id} channel={channel} /> : <TaskTab agent={agent} />)}
-        {view === "task" && <SubRuns session={current ?? agent.session} />}
-        {view === "task" && agent.kind !== "chat" && (
-          <Suspense fallback={null}>
-            <TaskBoard key={"board:" + (current ?? agent.session)} session={current ?? agent.session} />
-          </Suspense>
-        )}
+            {/* siblings: keys must differ (in a channel current is the channel id) */}
+            {activeView === "task" && (channel ? <ChannelTask key={"ch:" + channel.id} channel={channel} /> : <TaskTab agent={agent} />)}
+            {activeView === "task" && <SubRuns session={current ?? agent.session} />}
+            {activeView === "task" && agent.kind !== "chat" && (
+              <Suspense fallback={null}>
+                <TaskBoard key={"board:" + (current ?? agent.session)} session={current ?? agent.session} />
+              </Suspense>
+            )}
           </>
         )}
         <Suspense fallback={null}>
-        {view === "files" && <FilesTab agent={agent} />}
-        {view === "code" && <CodeTab key={"code:" + agent.id} agent={agent} session={channel ? agent.session : current ?? agent.session} />}
-        {view === "terminal" && <TerminalTab key={"term:" + agent.id} agent={agent} />}
-        {view === "library" && <LibraryTab />}
-        {view === "docs" && <DocsTab />}
-        {view === "preview" && <PreviewTab key={"prv:" + (current ?? agent.session)} session={current ?? agent.session} />}
-        {view === "schedule" && <ScheduleTab key={"sched:" + agent.id} agent={agent} data={sched} />}
-        {view === "agent" && <AgentTab key={"agent:" + agent.id} agent={agent} sessionId={current ?? agent.session} />}
+          {activeView === "files" && <FilesTab agent={agent} />}
+          {activeView === "code" && <CodeTab key={"code:" + agent.id} agent={agent} session={channel ? agent.session : current ?? agent.session} />}
+          {activeView === "terminal" && <TerminalTab key={"term:" + agent.id} agent={agent} />}
+          {activeView === "library" && <LibraryTab />}
+          {activeView === "docs" && <DocsTab />}
+          {activeView === "preview" && <PreviewTab key={"prv:" + (current ?? agent.session)} session={current ?? agent.session} />}
+          {activeView === "schedule" && <ScheduleTab key={"sched:" + agent.id} agent={agent} data={sched} />}
+          {activeView === "agent" && <AgentTab key={"agent:" + agent.id} agent={agent} sessionId={current ?? agent.session} />}
         </Suspense>
         {pluginTab && (
           <div className="uitab">
@@ -538,15 +834,16 @@ function TaskTab({ agent }: { agent: AgentView }) {
   );
 }
 
-/** The width groups: the narrow tabs share one, files / code another,
- *  preview / docs a third (their defaults are the old fixed widths). */
-type WidthKey = "narrow" | "files" | "preview";
-const DEFAULT_W: Record<WidthKey, number> = { narrow: 330, files: 720, preview: 640 };
+/** The width groups: the narrow tabs share one, new tab has a spacious
+ *  workbench width, files / code / terminal another, preview / docs a third. */
+type WidthKey = "narrow" | "new" | "files" | "preview";
+const DEFAULT_W: Record<WidthKey, number> = { narrow: 380, new: 560, files: 720, preview: 640 };
 const MIN_W = 300;
 
 function widthKey(tab: string): WidthKey {
   if (tab === "files" || tab === "code" || tab === "terminal") return "files";
   if (tab === "preview" || tab === "docs") return "preview";
+  if (tab === "new") return "new";
   return "narrow";
 }
 
@@ -560,7 +857,7 @@ function readWidths(): Partial<Record<WidthKey, number>> {
 
 /** The panel's width for a tab group: the one dragged to last time, else
  *  its default, never more than the window leaves for the conversation. */
-function usePanelWidth(key: WidthKey) {
+function usePanelWidth(key: WidthKey, listOpen: boolean) {
   const [saved, setSaved] = useState(readWidths);
   const [drag, setDrag] = useState<number | null>(null);
   const [win, setWin] = useState(() => window.innerWidth);
@@ -569,9 +866,8 @@ function usePanelWidth(key: WidthKey) {
     window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
   }, []);
-  // the conversation keeps at least 520px beside the list (its input box
-  // squeezes its controls below that)
-  const max = Math.max(MIN_W, win - 264 - 520);
+  // the conversation keeps at least 440px beside the list (its input box stays comfortable)
+  const max = Math.max(MIN_W, win - (listOpen ? 264 : 0) - 440);
   const clamp = (w: number) => Math.round(Math.min(max, Math.max(MIN_W, w)));
   const width = clamp(drag ?? saved[key] ?? DEFAULT_W[key]);
   const store = (w: number | undefined) => {

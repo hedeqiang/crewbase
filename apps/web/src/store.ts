@@ -41,7 +41,7 @@ export type View = "chat" | "newAgent" | "settings" | "desk";
  *  Approvals stay in settings: the 需要你 pill and ⌘⇧A reach what waits. */
 export type DeskPage = "library" | "auto" | "memory";
 /** Built-in tabs, or `ui:<key>` for a plugin's sidebar-right.tab. */
-export type PanelTab = "task" | "schedule" | "files" | "code" | "terminal" | "preview" | "library" | "docs" | "agent" | `ui:${string}`;
+export type PanelTab = "new" | "task" | "schedule" | "files" | "code" | "terminal" | "preview" | "library" | "docs" | "agent" | `ui:${string}`;
 export type Theme = "system" | "light" | "dark";
 export type SettingsSection =
   | "general"
@@ -394,7 +394,7 @@ let state: State = {
   desk: ((typeof location !== "undefined" && /^#\/desk\/(library|auto|memory)\b/.exec(location.hash)?.[1]) || "library") as DeskPage,
   listOpen: !narrow() || !LS.get("current"),
   panelOpen: !midWidth() && LS.get("panel") !== "0",
-  panelTab: "task",
+  panelTab: "agent",
   subView: null,
   theme: ((): Theme => {
     const v = LS.get("theme");

@@ -191,6 +191,7 @@ export const API = {
   compact: (id: string, session?: string) => api("POST", `/api/agents/${enc(id)}/compact`, { session }),
   newConversation: (id: string) => api<SessionMeta>("POST", `/api/agents/${enc(id)}/sessions`, {}),
   files: (id: string, path: string) => api<{ entries: FileEntry[] }>("GET", `/api/agents/${enc(id)}/files?path=${enc(path)}`),
+  searchFiles: (id: string, q: string, limit = 20) => api<{ files: { path: string; name: string; size: number; modified: string }[] }>("GET", `/api/agents/${enc(id)}/files/search?q=${enc(q)}&limit=${limit}`),
   file: (id: string, path: string) => api<FileContent>("GET", `/api/agents/${enc(id)}/file?path=${enc(path)}`),
   changes: (id: string) => api<ChangesView>("GET", `/api/agents/${enc(id)}/changes`),
   fileDiff: (id: string, path: string) => api<FileDiff>("GET", `/api/agents/${enc(id)}/changes/diff?path=${enc(path)}`),

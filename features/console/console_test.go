@@ -93,7 +93,7 @@ func TestConsoleEndpoints(t *testing.T) {
 	if s0["last"].(map[string]any)["text"] != "default: hello there" {
 		t.Fatal(s0)
 	}
-	// files: list, read, write, escape refused
+	// files: list, read, write, search, escape refused
 	_, out = do(t, base, "GET", "/api/agents/kai/files", nil)
 	if len(out["entries"].([]any)) < 2 {
 		t.Fatal(out)
@@ -101,6 +101,16 @@ func TestConsoleEndpoints(t *testing.T) {
 	code, _ := do(t, base, "PUT", "/api/agents/kai/file", map[string]string{"path": "INSTRUCTIONS.md", "content": "# Kai\nBe precise.\n"})
 	if code != 200 || a.Instructions() != "# Kai\nBe precise.\n" {
 		t.Fatal(code, a.Instructions())
+	}
+	os.MkdirAll(filepath.Join(a.Workspace(), "src"), 0o755)
+	os.WriteFile(filepath.Join(a.Workspace(), "src", "panel_demo.ts"), []byte("export const x = 1;\n"), 0o644)
+	code, out = do(t, base, "GET", "/api/agents/kai/files/search?q=panel_demo", nil)
+	if code != 200 {
+		t.Fatal(code, out)
+	}
+	found := out["files"].([]any)
+	if len(found) != 1 || found[0].(map[string]any)["path"] != "src/panel_demo.ts" {
+		t.Fatalf("unexpected search hits: %v", found)
 	}
 	os.Symlink(root, filepath.Join(a.Workspace(), "escape"))
 	for _, p := range []string{"../token", "escape/settings.json", "/etc/passwd"} {
