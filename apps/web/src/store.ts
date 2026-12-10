@@ -1579,7 +1579,7 @@ export function connectEvents() {
   on("achievement.unlocked", (d: AchievementUnlockEvent) => {
     setState((s) => {
       const inDnd = !!(s.profile.dndUntil && new Date(s.profile.dndUntil).getTime() > Date.now());
-      const key = `${d.badgeId}:${d.newTier}:${Date.now()}`;
+      const key = `${d.kind ?? "badge"}:${d.badgeId ?? d.setId ?? d.questId ?? ""}:${d.newTier}:${Date.now()}:${s.achToasts.length}`;
       const nextToasts = inDnd ? s.achToasts : [...s.achToasts.slice(-4), { key, event: d }];
       return {
         achTick: s.achTick + 1,

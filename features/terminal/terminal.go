@@ -102,7 +102,12 @@ type Service struct {
 	mu       sync.Mutex
 	sessions map[string]*termSession
 	agents   func() *agent.Registry
+	// onStart, when set, is told about every freshly spawned shell.
+	onStart func(agentID string)
 }
+
+// Started is emitted with the agent id whenever a new PTY shell starts.
+var Started = kernel.NewEmit[string]("terminal/started")
 
 // NewService constructs a terminal Service.
 func NewService(agents func() *agent.Registry) *Service {
@@ -214,6 +219,9 @@ func (s *Service) AttachOrStart(agentID, cwdOverride string, cols, rows int, res
 	s.mu.Unlock()
 
 	go ts.readLoop()
+	if s.onStart != nil {
+		s.onStart(agentID)
+	}
 
 	st := Status{
 		Running: true,
@@ -344,6 +352,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			return reg
 		}
 		svc := NewService(agents)
+		svc.onStart = func(agentID string) { Started.Emit(c, agentID) }
 		c.Defer(svc.CloseAll)
 		return c.Provide(ServiceKey, svc)
 	},

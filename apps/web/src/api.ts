@@ -644,7 +644,19 @@ export interface AgentProfile {
   badges: { id: string; earned: boolean; progress: number; goal: number; at?: string; tier?: number; maxTier?: number; nextGoal?: number; xp?: number; category?: string }[];
 }
 
-export type AchievementCategory = "core" | "engineering" | "planning" | "knowledge" | "automation" | "collaboration" | "craft" | "legacy";
+export type AchievementCategory =
+  | "core"
+  | "engineering"
+  | "git"
+  | "planning"
+  | "knowledge"
+  | "automation"
+  | "collaboration"
+  | "craft"
+  | "legacy"
+  | "secret";
+
+export type AchievementRarity = "common" | "rare" | "epic" | "legendary";
 
 export interface TierUnlock {
   at: string;
@@ -655,12 +667,14 @@ export interface AchievementBadge {
   id: string;
   category: AchievementCategory;
   scope: "agent+global" | "global";
+  rarity: AchievementRarity;
+  sets?: string[];
   tier: number;
   maxTier: number;
   progress: number;
   nextGoal: number;
   thresholds: [number, number, number, number, number];
-  unit: "count" | "tokens" | "usd" | "days" | "weeks" | "kinds";
+  unit: "count" | "tokens" | "usd" | "days" | "weeks" | "kinds" | "hours";
   xp: number;
   hidden?: boolean;
   hiddenLocked?: boolean;
@@ -691,6 +705,53 @@ export interface AchievementSnapshot {
   unread: number;
   agents: { id: string; name: string; xp: number; earnedCount: number }[];
   badges: AchievementBadge[];
+  sets: AchievementSet[];
+  quests?: AchievementQuestBoard;
+  title: string;
+  titles?: AchievementTitle[];
+  journal: AchievementJournalEntry[];
+  xpBreakdown: { badges: number; sets: number; quests: number };
+}
+
+export interface AchievementSet {
+  id: string;
+  members: string[];
+  level: number;
+  xp: number;
+  lagging?: string[];
+}
+
+export interface AchievementQuest {
+  slot: number;
+  id: string;
+  metric: string;
+  difficulty: 0 | 1 | 2;
+  target: number;
+  progress: number;
+  reward: number;
+  done: boolean;
+  claimed: boolean;
+}
+
+export interface AchievementQuestBoard {
+  week: string;
+  endsAt: string;
+  rerollsLeft: number;
+  quests: AchievementQuest[];
+  claimedXp: number;
+}
+
+export interface AchievementTitle {
+  id: string;
+  tier: number;
+  owned: boolean;
+}
+
+export interface AchievementJournalEntry {
+  badgeId: string;
+  tier: number;
+  at: string;
+  agent?: string;
 }
 
 export interface AchievementContributor {
@@ -707,9 +768,13 @@ export interface AchievementDetail {
 }
 
 export interface AchievementUnlockEvent {
+  kind?: "badge" | "set" | "quest" | "rank";
   scope: string;
-  badgeId: string;
-  category: AchievementCategory;
+  badgeId?: string;
+  setId?: string;
+  questId?: string;
+  goal?: number;
+  category?: AchievementCategory;
   prevTier: number;
   newTier: number;
   xpDelta: number;
@@ -724,6 +789,10 @@ export const AchievementsAPI = {
   detail: (id: string) => api<AchievementDetail>("GET", `/api/achievements/${encodeURIComponent(id)}`),
   setPinned: (badgeIds: string[]) => api<{ pinned: string[] }>("PUT", "/api/achievements/pinned", { badgeIds }),
   markSeen: () => api<{ ok: boolean }>("POST", "/api/achievements/seen", {}),
+  claimQuest: (slot: number) =>
+    api<{ quests: AchievementQuestBoard; unlocks: AchievementUnlockEvent[] }>("POST", `/api/achievements/quests/${slot}/claim`, {}),
+  rerollQuest: (slot: number) => api<{ quests: AchievementQuestBoard }>("POST", `/api/achievements/quests/${slot}/reroll`, {}),
+  setTitle: (title: string) => api<{ title: string }>("PUT", "/api/achievements/title", { title }),
 };
 const memRef = (r: MemRef) => ({ kind: r.kind, agent: r.agent, team: r.team, line: r.line, raw: r.raw, name: r.name });
 export const MemAPI = {

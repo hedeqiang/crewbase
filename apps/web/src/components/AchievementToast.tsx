@@ -1,11 +1,12 @@
-import { useEffect, useRef } from "react";
-import { Sparkles, X } from "lucide-react";
+import { useEffect, useRef, type CSSProperties } from "react";
+import { Crown, Sparkles, Star, Target, X } from "lucide-react";
 import { t, type Key } from "../i18n";
 import { dismissAchToast, useStore } from "../store";
-import { openAchievements } from "./Achievements";
+import { SET_ART } from "./achievements/art";
+import { openAchievements, rankTier } from "./Achievements";
 import { BadgeCrest } from "./BadgeCrest";
 
-/** Non-intrusive top-right Celebration Toast for live achievement unlocks & tier upgrades. */
+/** Non-intrusive top-right celebration toast for badge tiers, constellations, bounties and rank-ups. */
 export function AchievementToastHost() {
   const queue = useStore((s) => s.achToasts);
   const paused = useRef(false);
@@ -13,21 +14,67 @@ export function AchievementToastHost() {
 
   useEffect(() => {
     if (!active) return;
+    const big = active.event.newTier >= 4 || active.event.kind === "set" || !!active.event.rankUp;
     const timer = window.setInterval(() => {
-      if (!paused.current) {
-        dismissAchToast(active.key);
-      }
-    }, 5500);
+      if (!paused.current) dismissAchToast(active.key);
+    }, big ? 7000 : 5500);
     return () => window.clearInterval(timer);
   }, [active]);
 
   if (!active) return null;
   const ev = active.event;
-  const isUpgrade = ev.prevTier > 0;
-  const label = isUpgrade
-    ? t("ach.toastUpgrade", { prev: t(`ach.tier.${ev.prevTier}` as Key), next: t(`ach.tier.${ev.newTier}` as Key) })
-    : t("ach.toastUnlock");
-  const name = t(`ach.b.${ev.badgeId}` as Key);
+  const kind = ev.kind ?? "badge";
+
+  let label = "";
+  let name = "";
+  let art = null;
+  let tier = ev.newTier;
+  switch (kind) {
+    case "set": {
+      const sa = SET_ART[ev.setId ?? ""];
+      const Icon = sa?.icon ?? Star;
+      label = ev.prevTier > 0 ? t("ach.toastSetUp", { tier: t(`ach.tier.${ev.newTier}` as Key) }) : t("ach.toastSetLit");
+      name = t(`ach.set.${ev.setId}` as Key);
+      art = (
+        <span className="ach-toast-sig" style={{ "--h": sa?.hue ?? 45 } as CSSProperties}>
+          <Icon size={22} />
+        </span>
+      );
+      break;
+    }
+    case "quest":
+      label = t("ach.toastQuest");
+      name = t(`ach.q.${ev.questId}` as Key, { n: ev.goal ?? "" });
+      tier = 3;
+      art = (
+        <span className="ach-toast-sig quest">
+          <Target size={22} />
+        </span>
+      );
+      break;
+    case "rank":
+      label = t("ach.toastRankUpOnly");
+      name = t("ach.rankTitle", { n: ev.newTier, name: t(`ach.rank.${ev.newTier}` as Key) });
+      tier = rankTier(ev.newTier);
+      art = (
+        <span className="ach-toast-sig rank">
+          <Crown size={22} />
+        </span>
+      );
+      break;
+    default:
+      label =
+        ev.prevTier > 0
+          ? t("ach.toastUpgrade", { prev: t(`ach.tier.${ev.prevTier}` as Key), next: t(`ach.tier.${ev.newTier}` as Key) })
+          : t("ach.toastUnlock");
+      name = t(`ach.b.${ev.badgeId}` as Key);
+      art = <BadgeCrest id={ev.badgeId ?? ""} tier={ev.newTier} size={54} showPips={false} />;
+  }
+
+  const open = () => {
+    dismissAchToast(active.key);
+    openAchievements(kind === "badge" && ev.badgeId ? { badgeId: ev.badgeId } : undefined);
+  };
 
   return (
     <div
@@ -44,20 +91,19 @@ export function AchievementToastHost() {
       <div
         role="button"
         tabIndex={0}
-        className={`ach-toast t-${ev.newTier}`}
-        onClick={() => {
-          dismissAchToast(active.key);
-          openAchievements({ badgeId: ev.badgeId });
-        }}
+        className={`ach-toast t-${Math.max(1, Math.min(5, tier))} k-${kind}`}
+        onClick={open}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            dismissAchToast(active.key);
-            openAchievements({ badgeId: ev.badgeId });
+            open();
           }
         }}
       >
-        <BadgeCrest id={ev.badgeId} tier={ev.newTier} size={44} showPips={false} />
+        <span className="ach-toast-art">
+          {art}
+          <span className="ach-toast-rays" aria-hidden />
+        </span>
         <span className="ach-toast-g">
           <span className="ach-toast-k">
             <Sparkles size={11} />
@@ -65,9 +111,10 @@ export function AchievementToastHost() {
           </span>
           <b>{name}</b>
           <span className="ach-toast-sub">
-            <span className={`tierpill t-${ev.newTier}`}>{t(`ach.tierFull.${ev.newTier}` as Key)}</span>
-            <span className="ach-toast-xp">+{ev.xpDelta} XP</span>
-            {ev.rankUp && <span>· {t("ach.toastRankUp", { n: ev.rankUp.next, name: t(`ach.rank.${ev.rankUp.next}` as Key) })}</span>}
+            {kind === "badge" && <span className={`tierpill t-${ev.newTier}`}>{t(`ach.tierFull.${ev.newTier}` as Key)}</span>}
+            {ev.xpDelta > 0 && <span className="ach-toast-xp">+{ev.xpDelta} XP</span>}
+            {kind === "quest" && <span>{t("ach.toastQuestClaim")}</span>}
+            {ev.rankUp && kind !== "rank" && <span className="ach-toast-rk">{t("ach.toastRankUp", { n: ev.rankUp.next, name: t(`ach.rank.${ev.rankUp.next}` as Key) })}</span>}
           </span>
         </span>
         <button
@@ -81,6 +128,7 @@ export function AchievementToastHost() {
         >
           <X size={12} />
         </button>
+        {queue.length > 1 && <span className="ach-toast-more">+{queue.length - 1}</span>}
       </div>
     </div>
   );

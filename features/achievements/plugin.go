@@ -6,7 +6,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"strconv"
+
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -21,7 +24,8 @@ type Config struct {
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/achievements",
 	Inject:      []string{gateway.ServiceKey, session.ServiceKey, agent.ServiceKey},
-	Description: "60 upgradeable 5-tier achievement badges, 10 commander ranks, SQLite persistence, and live SSE unlock notifications.",
+	Optional:    []string{llm.ServiceKey},
+	Description: "120 upgradeable 5-tier achievement badges, 16 constellations, weekly bounties, titles, 20 commander ranks, SQLite persistence, and live SSE unlock notifications.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
@@ -44,12 +48,14 @@ var Plugin = kernel.Register(kernel.Spec{
 		if err != nil {
 			return err
 		}
+		svc.llms, _ = kernel.Lookup[*llm.Registry](c, llm.ServiceKey)
 		if err := c.Provide(ServiceKey, svc); err != nil {
 			return err
 		}
 
 		session.OnEvent.Listen(c, svc.enqueueSession)
 		OnCustom.Listen(c, svc.Record)
+		svc.listenSources(c)
 		c.Go(svc.worker)
 
 		gw.Handle(c, gateway.Route{
@@ -84,6 +90,63 @@ var Plugin = kernel.Register(kernel.Spec{
 					return nil, gateway.BadRequest("invalid json")
 				}
 				return map[string]any{"pinned": svc.SetPinned(body.BadgeIDs)}, nil
+			},
+		})
+		slotOf := func(r *gateway.Request) (int, error) {
+			n, err := strconv.Atoi(r.Params["slot"])
+			if err != nil {
+				return 0, gateway.BadRequest("invalid slot")
+			}
+			return n, nil
+		}
+		gw.Handle(c, gateway.Route{
+			Method: "POST",
+			Path:   "/api/achievements/quests/{slot}/claim",
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				n, err := slotOf(r)
+				if err != nil {
+					return nil, err
+				}
+				board, unlocks, err := svc.ClaimQuest(n)
+				if err != nil {
+					return nil, gateway.BadRequest("%s", err.Error())
+				}
+				if unlocks == nil {
+					unlocks = []UnlockEvent{}
+				}
+				return map[string]any{"quests": board, "unlocks": unlocks}, nil
+			},
+		})
+		gw.Handle(c, gateway.Route{
+			Method: "POST",
+			Path:   "/api/achievements/quests/{slot}/reroll",
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				n, err := slotOf(r)
+				if err != nil {
+					return nil, err
+				}
+				board, err := svc.RerollQuest(n)
+				if err != nil {
+					return nil, gateway.BadRequest("%s", err.Error())
+				}
+				return map[string]any{"quests": board}, nil
+			},
+		})
+		gw.Handle(c, gateway.Route{
+			Method: "PUT",
+			Path:   "/api/achievements/title",
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				var body struct {
+					Title string `json:"title"`
+				}
+				if err := json.Unmarshal(r.Body, &body); err != nil {
+					return nil, gateway.BadRequest("invalid json")
+				}
+				id, err := svc.SetTitle(body.Title)
+				if err != nil {
+					return nil, gateway.BadRequest("%s", err.Error())
+				}
+				return map[string]any{"title": id}, nil
 			},
 		})
 		gw.Handle(c, gateway.Route{

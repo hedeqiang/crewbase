@@ -33,6 +33,8 @@ type BadgeView struct {
 	ID            string                `json:"id"`
 	Category      Category              `json:"category"`
 	Scope         ScopeKind             `json:"scope"`
+	Rarity        Rarity                `json:"rarity"`
+	Sets          []string              `json:"sets,omitempty"`
 	Tier          int                   `json:"tier"`
 	MaxTier       int                   `json:"maxTier"`
 	Progress      float64               `json:"progress"`
@@ -58,18 +60,31 @@ type AgentSummary struct {
 
 // SnapshotResponse is returned by GET /api/achievements.
 type SnapshotResponse struct {
-	Scope         string         `json:"scope"`
-	Ready         bool           `json:"ready"`
-	Rank          RankState      `json:"rank"`
-	EarnedCount   int            `json:"earnedCount"`
-	TotalCount    int            `json:"totalCount"`
-	TiersUnlocked int            `json:"tiersUnlocked"`
-	TiersTotal    int            `json:"tiersTotal"`
+	Scope         string           `json:"scope"`
+	Ready         bool             `json:"ready"`
+	Rank          RankState        `json:"rank"`
+	EarnedCount   int              `json:"earnedCount"`
+	TotalCount    int              `json:"totalCount"`
+	TiersUnlocked int              `json:"tiersUnlocked"`
+	TiersTotal    int              `json:"tiersTotal"`
 	TierCounts    [MaxTier + 1]int `json:"tierCounts"`
-	Pinned        []string       `json:"pinned"`
-	Unread        int            `json:"unread"`
-	Agents        []AgentSummary `json:"agents"`
-	Badges        []BadgeView    `json:"badges"`
+	Pinned        []string         `json:"pinned"`
+	Unread        int              `json:"unread"`
+	Agents        []AgentSummary   `json:"agents"`
+	Badges        []BadgeView      `json:"badges"`
+	Sets          []SetView        `json:"sets"`
+	Quests        *QuestBoard      `json:"quests,omitempty"`
+	Title         string           `json:"title"`
+	Titles        []TitleView      `json:"titles,omitempty"`
+	Journal       []JournalEntry   `json:"journal"`
+	XPBreakdown   XPBreakdown      `json:"xpBreakdown"`
+}
+
+// XPBreakdown shows where a scope's XP comes from.
+type XPBreakdown struct {
+	Badges int `json:"badges"`
+	Sets   int `json:"sets"`
+	Quests int `json:"quests"`
 }
 
 // AgentContribution shows how much one agent contributed to an A+G badge.
@@ -87,18 +102,30 @@ type BadgeDetailResponse struct {
 	Contributors []AgentContribution `json:"contributors"`
 }
 
+// Unlock event kinds.
+const (
+	KindBadge = "badge" // a badge reached a new tier
+	KindSet   = "set"   // a constellation reached a new level
+	KindQuest = "quest" // a weekly bounty is ready to claim
+	KindRank  = "rank"  // a commander rank-up not tied to a badge
+)
+
 // UnlockEvent is broadcast over SSE ("achievement.unlocked") on tier unlock/upgrade.
 type UnlockEvent struct {
-	Scope    string       `json:"scope"`
-	BadgeID  string       `json:"badgeId"`
-	Category Category     `json:"category"`
-	PrevTier int          `json:"prevTier"`
-	NewTier  int          `json:"newTier"`
-	XPDelta  int          `json:"xpDelta"`
-	TotalXP  int          `json:"totalXp"`
-	RankUp   *RankUpInfo  `json:"rankUp,omitempty"`
-	AgentID  string       `json:"agentId,omitempty"`
-	At       string       `json:"at"`
+	Kind     string      `json:"kind"`
+	Scope    string      `json:"scope"`
+	BadgeID  string      `json:"badgeId,omitempty"`
+	SetID    string      `json:"setId,omitempty"`
+	QuestID  string      `json:"questId,omitempty"`
+	Goal     float64     `json:"goal,omitempty"` // bounty target
+	Category Category    `json:"category,omitempty"`
+	PrevTier int         `json:"prevTier"`
+	NewTier  int         `json:"newTier"`
+	XPDelta  int         `json:"xpDelta"`
+	TotalXP  int         `json:"totalXp"`
+	RankUp   *RankUpInfo `json:"rankUp,omitempty"`
+	AgentID  string      `json:"agentId,omitempty"`
+	At       string      `json:"at"`
 }
 
 // RankUpInfo accompanies UnlockEvent when crossing a commander rank threshold.
@@ -137,6 +164,7 @@ var OnCustom = kernel.NewEmit[CustomEvent]("achievements/custom")
 type queuedItem struct {
 	sessionEv *session.Appended
 	customEv  *CustomEvent
+	apply     func() []UnlockEvent // runs on the worker with mu held
 }
 
 // Service manages incremental achievement tracking, SQLite storage, and queries.
@@ -155,11 +183,13 @@ type Service struct {
 	prefs       map[string]string
 	dirtyPrefs  map[string]bool
 
-	// Per-session ephemeral tracking (failover recovery, combo, session turn count)
-	sessTurns       map[string]int
-	sessFailover    map[string]bool
-	toolCombo       map[string]int // scope → current error-free tool streak
-	autonomyStreak  int
+	llms *llm.Registry
+
+	// Per-session ephemeral tracking (rebuilt from the log on backfill).
+	sess           map[string]*sessState
+	toolCombo      map[string]int // scope → current error-free tool streak
+	autonomyStreak int
+	boardStatus    map[string]string // session|task → last status
 
 	queue chan queuedItem
 	dirty atomic.Bool
@@ -188,9 +218,9 @@ func newService(root string, sessions *session.Store, agents *agent.Registry, gw
 		dirtyCursor: map[string]bool{},
 		prefs:       prefs,
 		dirtyPrefs:  map[string]bool{},
-		sessTurns:   map[string]int{},
-		sessFailover: map[string]bool{},
+		sess:        map[string]*sessState{},
 		toolCombo:   map[string]int{},
+		boardStatus: map[string]string{},
 		queue:       make(chan queuedItem, QueueSize),
 	}, nil
 }
@@ -248,7 +278,10 @@ func (s *Service) worker(ctx context.Context) {
 				}
 			} else if it.customEv != nil {
 				unlocks = append(unlocks, s.applyCustomLocked(*it.customEv, false)...)
+			} else if it.apply != nil {
+				unlocks = append(unlocks, it.apply()...)
 			}
+			unlocks = append(unlocks, s.checkQuestsLocked(false)...)
 			s.mu.Unlock()
 
 			if len(unlocks) > 0 {
@@ -420,6 +453,9 @@ func (s *Service) counterLocked(scope, key string) *counterRow {
 		c = &counterRow{extra: map[string]any{}}
 		s.counters[scope][key] = c
 	}
+	if c.extra == nil {
+		c.extra = map[string]any{}
+	}
 	return c
 }
 
@@ -435,10 +471,22 @@ func (s *Service) badgeLocked(scope, id string) *badgeRow {
 	return b
 }
 
-func (s *Service) totalXPLocked(scope string) int {
+func (s *Service) badgeXPLocked(scope string) int {
 	total := 0
-	for _, b := range s.badges[scope] {
-		total += CumTierXP(b.tier)
+	for id, b := range s.badges[scope] {
+		if _, ok := catalogByID[id]; ok {
+			total += CumTierXP(b.tier)
+		}
+	}
+	return total
+}
+
+// totalXPLocked is badge XP plus constellation XP, plus claimed bounty XP
+// for the workspace scope.
+func (s *Service) totalXPLocked(scope string) int {
+	total := s.badgeXPLocked(scope) + s.setXPLocked(scope)
+	if scope == ScopeGlobal {
+		total += s.questXPLocked()
 	}
 	return total
 }
@@ -461,38 +509,66 @@ func (s *Service) evalMetricLocked(scope, key string, val float64, atISO, agentI
 			b.updatedAt = atISO
 			b.dirty = true
 		}
-		if newTier > oldTier {
-			prevRank := RankForXP(s.totalXPLocked(scope)).Level
-			b.tier = newTier
-			b.updatedAt = atISO
-			b.dirty = true
-			for lv := oldTier + 1; lv <= newTier; lv++ {
-				k := strconv.Itoa(lv)
-				if _, exists := b.unlocked[k]; !exists {
-					b.unlocked[k] = TierUnlock{At: atISO, Agent: agentID}
-				}
+		if newTier <= oldTier {
+			continue
+		}
+		prevRank := RankForXP(s.totalXPLocked(scope)).Level
+		prevSets := map[string]int{}
+		for _, sid := range badgeToSets[d.ID] {
+			prevSets[sid] = s.setLevelLocked(scope, setByID[sid])
+		}
+		b.tier = newTier
+		b.updatedAt = atISO
+		b.dirty = true
+		for lv := oldTier + 1; lv <= newTier; lv++ {
+			k := strconv.Itoa(lv)
+			if _, exists := b.unlocked[k]; !exists {
+				b.unlocked[k] = TierUnlock{At: atISO, Agent: agentID}
 			}
-			newTotalXP := s.totalXPLocked(scope)
-			nextRank := RankForXP(newTotalXP).Level
-			if !silent && newTier > b.notifiedTier {
-				b.notifiedTier = newTier
-				ev := UnlockEvent{
+		}
+		newTotalXP := s.totalXPLocked(scope)
+		nextRank := RankForXP(newTotalXP).Level
+		if silent {
+			b.notifiedTier = newTier
+			continue
+		}
+		var rankUp *RankUpInfo
+		if scope == ScopeGlobal && nextRank > prevRank {
+			rankUp = &RankUpInfo{Prev: prevRank, Next: nextRank}
+		}
+		if newTier > b.notifiedTier {
+			b.notifiedTier = newTier
+			unlocks = append(unlocks, UnlockEvent{
+				Kind:     KindBadge,
+				Scope:    scope,
+				BadgeID:  d.ID,
+				Category: d.Category,
+				PrevTier: oldTier,
+				NewTier:  newTier,
+				XPDelta:  CumTierXP(newTier) - CumTierXP(oldTier),
+				TotalXP:  newTotalXP,
+				RankUp:   rankUp,
+				AgentID:  agentID,
+				At:       atISO,
+			})
+			rankUp = nil
+		}
+		for _, sid := range badgeToSets[d.ID] {
+			now := s.setLevelLocked(scope, setByID[sid])
+			if now > prevSets[sid] {
+				unlocks = append(unlocks, UnlockEvent{
+					Kind:     KindSet,
 					Scope:    scope,
-					BadgeID:  d.ID,
-					Category: d.Category,
-					PrevTier: oldTier,
-					NewTier:  newTier,
-					XPDelta:  CumTierXP(newTier) - CumTierXP(oldTier),
+					SetID:    sid,
+					PrevTier: prevSets[sid],
+					NewTier:  now,
+					XPDelta:  SetXP[now] - SetXP[prevSets[sid]],
 					TotalXP:  newTotalXP,
+					RankUp:   rankUp,
 					AgentID:  agentID,
 					At:       atISO,
-				}
-				if scope == ScopeGlobal && nextRank > prevRank {
-					ev.RankUp = &RankUpInfo{Prev: prevRank, Next: nextRank}
-				}
-				unlocks = append(unlocks, ev)
-			} else if silent {
-				b.notifiedTier = newTier
+				})
+				rankUp = nil
 			}
 		}
 	}
@@ -613,26 +689,49 @@ func classifyWorkKind(tool string) string {
 	return ""
 }
 
-func (s *Service) trackActiveDayLocked(scope, day, atISO, agentID string, silent bool) []UnlockEvent {
+func (s *Service) trackActiveDayLocked(scope, day, week, atISO, agentID string, silent bool) []UnlockEvent {
 	var unlocks []UnlockEvent
-	c := s.counterLocked(scope, "active_days_set")
-	if c.extra == nil {
-		c.extra = map[string]any{}
-	}
-	if _, seen := c.extra[day]; !seen {
-		c.extra[day] = true
-		c.value = float64(len(c.extra))
-		c.updatedAt = atISO
-		c.dirty = true
-		best := computeBestStreak(c.extra)
+	if best, added := s.markDayLocked(scope, "active_days_set", day, atISO); added {
 		unlocks = append(unlocks, s.setMaxLocked(scope, "best_streak_days", float64(best), atISO, agentID, silent)...)
+		total := s.counterLocked(scope, "active_days_set").value
+		unlocks = append(unlocks, s.setMaxLocked(scope, "active_days_total", total, atISO, agentID, silent)...)
+	}
+	wc := s.counterLocked(scope, "active_weeks_set")
+	if _, seen := wc.extra[week]; !seen {
+		wc.extra[week] = true
+		wc.value = float64(len(wc.extra))
+		wc.updatedAt = atISO
+		wc.dirty = true
+		unlocks = append(unlocks, s.setMaxLocked(scope, "best_streak_weeks", float64(computeBestWeekStreak(wc.extra)), atISO, agentID, silent)...)
+	}
+
+	// Distinct agents at work on one day (workspace only)
+	if scope == ScopeGlobal && agentID != "" {
+		ac := s.counterLocked(scope, "day_agents_map")
+		k := day + "|" + agentID
+		if _, seen := ac.extra[k]; !seen {
+			ac.extra[k] = true
+			n := 0
+			for key := range ac.extra {
+				if strings.HasPrefix(key, day+"|") {
+					n++
+				}
+			}
+			if len(ac.extra) > 400 {
+				for key := range ac.extra {
+					if !strings.HasPrefix(key, day+"|") {
+						delete(ac.extra, key)
+					}
+				}
+			}
+			ac.updatedAt = atISO
+			ac.dirty = true
+			unlocks = append(unlocks, s.setMaxLocked(scope, "day_agents_best", float64(n), atISO, agentID, silent)...)
+		}
 	}
 
 	// Best single-day turns sprint
 	dc := s.counterLocked(scope, "day_turns_map")
-	if dc.extra == nil {
-		dc.extra = map[string]any{}
-	}
 	cur := 0.0
 	if raw, ok := dc.extra[day]; ok {
 		switch v := raw.(type) {
@@ -659,6 +758,35 @@ func (s *Service) trackActiveDayLocked(scope, day, atISO, agentID string, silent
 	dc.dirty = true
 	unlocks = append(unlocks, s.setMaxLocked(scope, "best_day_turns", cur, atISO, agentID, silent)...)
 	return unlocks
+}
+
+// computeBestWeekStreak finds the longest run of consecutive ISO weeks.
+func computeBestWeekStreak(weeks map[string]any) int {
+	var mondays []time.Time
+	for w := range weeks {
+		var y, n int
+		if _, err := fmt.Sscanf(w, "%04d-W%02d", &y, &n); err != nil {
+			continue
+		}
+		// ISO week 1 contains Jan 4th.
+		jan4 := time.Date(y, 1, 4, 12, 0, 0, 0, time.UTC)
+		wd := int(jan4.Weekday())
+		if wd == 0 {
+			wd = 7
+		}
+		mondays = append(mondays, jan4.AddDate(0, 0, 1-wd+(n-1)*7))
+	}
+	sort.Slice(mondays, func(i, j int) bool { return mondays[i].Before(mondays[j]) })
+	best, run := 0, 0
+	for i, m := range mondays {
+		if i > 0 && m.Sub(mondays[i-1]).Hours() > 24*6 && m.Sub(mondays[i-1]).Hours() < 24*8 {
+			run++
+		} else {
+			run = 1
+		}
+		best = max(best, run)
+	}
+	return best
 }
 
 func computeBestStreak(daysMap map[string]any) int {
@@ -732,265 +860,6 @@ func (s *Service) trackApprovalWeekLocked(scope, week string, rejected bool, atI
 		}
 	}
 	return s.setMaxLocked(scope, "clean_approval_weeks", float64(cleanWeeks), atISO, agentID, silent)
-}
-
-func (s *Service) applySessionEvent(sessID string, e session.Event, silent bool) []UnlockEvent {
-	var unlocks []UnlockEvent
-	ts := e.Time
-	if ts.IsZero() {
-		ts = s.now()
-	}
-	local := ts.In(time.Local)
-	atISO := nowISO(ts)
-	day := local.Format("2006-01-02")
-	yr, wk := local.ISOWeek()
-	week := fmt.Sprintf("%04d-W%02d", yr, wk)
-	ag := e.Agent
-
-	switch e.Type {
-	case session.TypeCreated:
-		var m struct {
-			ForkOf string `json:"forkOf"`
-		}
-		if e.Decode(&m) == nil && m.ForkOf != "" {
-			unlocks = append(unlocks, s.incLocked(ScopeGlobal, "session_forks", 1, atISO, ag, silent)...)
-		}
-
-	case session.TypeUserMessage:
-		var u session.UserMessage
-		if e.Decode(&u) == nil {
-			if len(u.Use) > 0 {
-				unlocks = append(unlocks, s.incBothLocked(ag, "slash_uses", 1, atISO, silent)...)
-				for _, inv := range u.Use {
-					if inv.Kind == session.InvokeSkill && inv.Name != "" {
-						unlocks = append(unlocks, s.addUniqueBothLocked(ag, "skills_unique", inv.Name, atISO, silent)...)
-					}
-				}
-			}
-			if len(u.Attachments) > 0 {
-				unlocks = append(unlocks, s.incBothLocked(ag, "docs_and_attachments", float64(len(u.Attachments)), atISO, silent)...)
-			}
-		}
-
-	case session.TypeTurnEnd:
-		var d struct {
-			Status string `json:"status"`
-			Tag    string `json:"tag"`
-		}
-		if e.Decode(&d) == nil && d.Status == "completed" {
-			unlocks = append(unlocks, s.incBothLocked(ag, "turns_completed", 1, atISO, silent)...)
-			unlocks = append(unlocks, s.trackActiveDayLocked(ScopeGlobal, day, atISO, ag, silent)...)
-			if ag != "" {
-				unlocks = append(unlocks, s.trackActiveDayLocked(ag, day, atISO, ag, silent)...)
-				if tc := s.counterLocked(ag, "turns_completed"); tc.value >= 5 {
-					unlocks = append(unlocks, s.addUniqueLocked(ScopeGlobal, "active_agents_unique", ag, atISO, ag, silent)...)
-				}
-			}
-			// Session depth marathon
-			s.sessTurns[sessID]++
-			unlocks = append(unlocks, s.setMaxBothLocked(ag, "longest_session_turns", float64(s.sessTurns[sessID]), atISO, silent)...)
-
-			// Secret time-of-day & weekend Easter eggs
-			h := local.Hour()
-			if h >= 0 && h < 5 {
-				unlocks = append(unlocks, s.incBothLocked(ag, "night_turns", 1, atISO, silent)...)
-			} else if h >= 5 && (h < 7 || (h == 7 && local.Minute() < 30)) {
-				unlocks = append(unlocks, s.incBothLocked(ag, "dawn_turns", 1, atISO, silent)...)
-			}
-			wd := local.Weekday()
-			if wd == time.Saturday || wd == time.Sunday {
-				unlocks = append(unlocks, s.incBothLocked(ag, "weekend_turns", 1, atISO, silent)...)
-			}
-			// Failover recovery Easter egg
-			if s.sessFailover[sessID] {
-				s.sessFailover[sessID] = false
-				unlocks = append(unlocks, s.incBothLocked(ag, "failover_recoveries", 1, atISO, silent)...)
-			}
-			// Channel turns (session id starting with ch_ or tagged)
-			if strings.HasPrefix(sessID, "ch_") || strings.HasPrefix(sessID, "channel_") {
-				unlocks = append(unlocks, s.incBothLocked(ag, "channel_actions", 1, atISO, silent)...)
-			}
-			if d.Tag == "heartbeat" {
-				unlocks = append(unlocks, s.incBothLocked(ag, "heartbeat_runs", 1, atISO, silent)...)
-				s.autonomyStreak++
-				unlocks = append(unlocks, s.setMaxLocked(ScopeGlobal, "autonomy_best_streak", float64(s.autonomyStreak), atISO, ag, silent)...)
-			}
-		} else if d.Tag == "heartbeat" && d.Status == "failed" {
-			s.autonomyStreak = 0
-		}
-
-	case session.TypeAssistantMessage:
-		var m session.AssistantMessage
-		if e.Decode(&m) == nil {
-			toks := float64(m.Usage.InputTokens + m.Usage.OutputTokens)
-			if toks > 0 {
-				unlocks = append(unlocks, s.incBothLocked(ag, "tokens_total", toks, atISO, silent)...)
-			}
-			if m.Model.Model != "" {
-				modelRef := m.Model.Model
-				if m.Model.Provider != "" {
-					modelRef = m.Model.Provider + "/" + m.Model.Model
-				}
-				unlocks = append(unlocks, s.addUniqueBothLocked(ag, "models_unique", modelRef, atISO, silent)...)
-			}
-		}
-
-	case session.TypeToolResult:
-		var r llm.ToolResult
-		if e.Decode(&r) != nil || r.Name == "" {
-			return nil
-		}
-		if r.IsError {
-			s.toolCombo[ScopeGlobal] = 0
-			if ag != "" {
-				s.toolCombo[ag] = 0
-			}
-			return nil
-		}
-		unlocks = append(unlocks, s.incBothLocked(ag, "tool_success", 1, atISO, silent)...)
-		// Error-free tool combo Easter egg
-		s.toolCombo[ScopeGlobal]++
-		unlocks = append(unlocks, s.setMaxLocked(ScopeGlobal, "best_tool_combo", float64(s.toolCombo[ScopeGlobal]), atISO, ag, silent)...)
-		if ag != "" {
-			s.toolCombo[ag]++
-			unlocks = append(unlocks, s.setMaxLocked(ag, "best_tool_combo", float64(s.toolCombo[ag]), atISO, ag, silent)...)
-		}
-
-		if k := classifyWorkKind(r.Name); k != "" {
-			unlocks = append(unlocks, s.addUniqueBothLocked(ag, "work_kinds_unique", k, atISO, silent)...)
-		}
-		if strings.Contains(r.Name, "__") {
-			unlocks = append(unlocks, s.incBothLocked(ag, "mcp_calls", 1, atISO, silent)...)
-		}
-
-		switch r.Name {
-		case "edit_file", "write_file", "apply_patch", "git_hunk_apply":
-			unlocks = append(unlocks, s.incBothLocked(ag, "code_edits", 1, atISO, silent)...)
-		case "grep_search", "glob_files", "read_file":
-			unlocks = append(unlocks, s.incBothLocked(ag, "code_searches", 1, atISO, silent)...)
-		case "bash", "job_output":
-			unlocks = append(unlocks, s.incBothLocked(ag, "shell_runs", 1, atISO, silent)...)
-		case "git_commit", "git_push":
-			unlocks = append(unlocks, s.incBothLocked(ag, "git_commits", 1, atISO, silent)...)
-		case "git_pr_create", "git_pr_review", "git_pr_merge":
-			unlocks = append(unlocks, s.incBothLocked(ag, "git_prs", 1, atISO, silent)...)
-		case "git_worktree_spawn", "git_conflict_resolve":
-			unlocks = append(unlocks, s.incBothLocked(ag, "git_worktrees", 1, atISO, silent)...)
-		case "plan_propose":
-			unlocks = append(unlocks, s.incBothLocked(ag, "plans_approved", 1, atISO, silent)...)
-		case "goal_complete":
-			unlocks = append(unlocks, s.incBothLocked(ag, "goals_completed", 1, atISO, silent)...)
-		case "goal_checkpoint":
-			unlocks = append(unlocks, s.incBothLocked(ag, "goal_checkpoints", 1, atISO, silent)...)
-		case "task_plan", "task_add":
-			unlocks = append(unlocks, s.incBothLocked(ag, "tasks_planned", 1, atISO, silent)...)
-		case "task_update":
-			if strings.Contains(strings.ToLower(r.Content), "done") || strings.Contains(strings.ToLower(r.Content), "completed") {
-				unlocks = append(unlocks, s.incBothLocked(ag, "tasks_completed", 1, atISO, silent)...)
-			}
-		case "ask_user":
-			unlocks = append(unlocks, s.incBothLocked(ag, "clarifications", 1, atISO, silent)...)
-		case "memory_add":
-			unlocks = append(unlocks, s.incBothLocked(ag, "memories_added", 1, atISO, silent)...)
-		case "memory_search", "history_search", "history_read":
-			unlocks = append(unlocks, s.incBothLocked(ag, "memory_recalls", 1, atISO, silent)...)
-		case "team_memory_add":
-			unlocks = append(unlocks, s.incBothLocked(ag, "team_memories_added", 1, atISO, silent)...)
-		case "library_save":
-			unlocks = append(unlocks, s.incBothLocked(ag, "library_saved", 1, atISO, silent)...)
-		case "library_search", "library_read":
-			unlocks = append(unlocks, s.incBothLocked(ag, "library_reads", 1, atISO, silent)...)
-		case "task_progress", "note_read":
-			unlocks = append(unlocks, s.incBothLocked(ag, "working_notes", 1, atISO, silent)...)
-		case "delegate":
-			unlocks = append(unlocks, s.incBothLocked(ag, "subagent_delegations", 1, atISO, silent)...)
-		case "handover":
-			unlocks = append(unlocks, s.incBothLocked(ag, "channel_actions", 1, atISO, silent)...)
-		case "lark_cli", "lark_skill":
-			unlocks = append(unlocks, s.incBothLocked(ag, "im_interactions", 1, atISO, silent)...)
-		case "skill_load":
-			unlocks = append(unlocks, s.addUniqueBothLocked(ag, "skills_unique", strings.TrimSpace(r.Content[:min(len(r.Content), 48)]), atISO, silent)...)
-		case "show_page", "preview_open":
-			unlocks = append(unlocks, s.incBothLocked(ag, "artifacts_created", 1, atISO, silent)...)
-		case "image_generate", "video_generate":
-			unlocks = append(unlocks, s.incBothLocked(ag, "media_generated", 1, atISO, silent)...)
-		default:
-			switch {
-			case r.Name == "browser" || strings.HasPrefix(r.Name, "browser_"):
-				unlocks = append(unlocks, s.incBothLocked(ag, "browser_calls", 1, atISO, silent)...)
-			case strings.HasPrefix(r.Name, "computer_"):
-				unlocks = append(unlocks, s.incBothLocked(ag, "computer_calls", 1, atISO, silent)...)
-			case strings.HasPrefix(r.Name, "artideck_") || strings.HasPrefix(r.Name, "openartifact_") || strings.HasPrefix(r.Name, "artifact_"):
-				unlocks = append(unlocks, s.incBothLocked(ag, "artifacts_created", 1, atISO, silent)...)
-			case strings.HasPrefix(r.Name, "agentdocs_") || strings.HasPrefix(r.Name, "docs_"):
-				unlocks = append(unlocks, s.incBothLocked(ag, "docs_and_attachments", 1, atISO, silent)...)
-			}
-		}
-
-	case session.TypeCompaction:
-		unlocks = append(unlocks, s.incBothLocked(ag, "compactions", 1, atISO, silent)...)
-
-	case session.TypeApprovalDecided:
-		var d struct {
-			Outcome string `json:"outcome"`
-		}
-		if e.Decode(&d) == nil && (d.Outcome == "allowed-once" || d.Outcome == "rejected") {
-			rej := d.Outcome == "rejected"
-			unlocks = append(unlocks, s.trackApprovalWeekLocked(ScopeGlobal, week, rej, atISO, ag, silent)...)
-			if ag != "" {
-				unlocks = append(unlocks, s.trackApprovalWeekLocked(ag, week, rej, atISO, ag, silent)...)
-			}
-		}
-
-	case session.TypeReaction, session.TypePin:
-		unlocks = append(unlocks, s.incLocked(ScopeGlobal, "reactions_and_pins", 1, atISO, ag, silent)...)
-
-	case session.TypeModelSwitched:
-		s.sessFailover[sessID] = true
-
-	case "session/rewind", "rewind":
-		unlocks = append(unlocks, s.incBothLocked(ag, "rewinds", 1, atISO, silent)...)
-
-	case "arena/picked":
-		unlocks = append(unlocks, s.incLocked(ScopeGlobal, "arena_picks", 1, atISO, ag, silent)...)
-
-	case "media/generated":
-		unlocks = append(unlocks, s.incBothLocked(ag, "media_generated", 1, atISO, silent)...)
-
-	case "preview/opened":
-		unlocks = append(unlocks, s.incBothLocked(ag, "artifacts_created", 1, atISO, silent)...)
-
-	case "goal/status":
-		var g struct {
-			Status string `json:"status"`
-		}
-		if e.Decode(&g) == nil && g.Status == "completed" {
-			unlocks = append(unlocks, s.incBothLocked(ag, "goals_completed", 1, atISO, silent)...)
-		}
-
-	case "goal/checkpoint":
-		unlocks = append(unlocks, s.incBothLocked(ag, "goal_checkpoints", 1, atISO, silent)...)
-
-	case "board/task":
-		var bt struct {
-			Status string `json:"status"`
-		}
-		if e.Decode(&bt) == nil && (bt.Status == "done" || bt.Status == "completed") {
-			unlocks = append(unlocks, s.incBothLocked(ag, "tasks_completed", 1, atISO, silent)...)
-		}
-
-	case "routine/run":
-		unlocks = append(unlocks, s.incBothLocked(ag, "routine_runs", 1, atISO, silent)...)
-		s.autonomyStreak++
-		unlocks = append(unlocks, s.setMaxLocked(ScopeGlobal, "autonomy_best_streak", float64(s.autonomyStreak), atISO, ag, silent)...)
-
-	case "workflow/run":
-		unlocks = append(unlocks, s.incLocked(ScopeGlobal, "workflow_runs", 1, atISO, ag, silent)...)
-		s.autonomyStreak++
-		unlocks = append(unlocks, s.setMaxLocked(ScopeGlobal, "autonomy_best_streak", float64(s.autonomyStreak), atISO, ag, silent)...)
-	}
-
-	return unlocks
 }
 
 // ---- Read / Query APIs ----
@@ -1068,6 +937,8 @@ func (s *Service) buildBadgeViewLocked(scope string, d BadgeDef, pinSet map[stri
 		ID:            d.ID,
 		Category:      d.Category,
 		Scope:         d.Scope,
+		Rarity:        d.Rarity,
+		Sets:          badgeToSets[d.ID],
 		Tier:          tier,
 		MaxTier:       MaxTier,
 		Progress:      progress,
@@ -1169,6 +1040,7 @@ func (s *Service) Snapshot(scope string) SnapshotResponse {
 				axp += CumTierXP(b.tier)
 			}
 		}
+		axp += s.setXPLocked(aid)
 		agents = append(agents, AgentSummary{ID: aid, Name: name, XP: axp, EarnedCount: aEarned})
 	}
 	sort.Slice(agents, func(i, j int) bool {
@@ -1178,8 +1050,26 @@ func (s *Service) Snapshot(scope string) SnapshotResponse {
 		return agents[i].Name < agents[j].Name
 	})
 
-	rank := RankForXP(totalXP)
-	rank.MaxXP = len(badges) * CumTierXP(MaxTier)
+	sets := s.setViewsLocked(scope)
+	setXP := 0
+	for _, sv := range sets {
+		setXP += sv.XP
+	}
+	breakdown := XPBreakdown{Badges: totalXP, Sets: setXP}
+	var quests *QuestBoard
+	title := ""
+	var titles []TitleView
+	if scope == ScopeGlobal {
+		breakdown.Quests = s.questXPLocked()
+		qb := s.questBoardLocked()
+		quests = &qb
+		titles = s.titlesLocked()
+		if t := s.prefs["title"]; s.titleOwnedLocked(t) {
+			title = t
+		}
+	}
+	rank := RankForXP(breakdown.Badges + breakdown.Sets + breakdown.Quests)
+	rank.MaxXP = len(badges)*CumTierXP(MaxTier) + len(sets)*SetXP[MaxTier]
 
 	return SnapshotResponse{
 		Scope:         scope,
@@ -1194,6 +1084,12 @@ func (s *Service) Snapshot(scope string) SnapshotResponse {
 		Unread:        unread,
 		Agents:        agents,
 		Badges:        badges,
+		Sets:          sets,
+		Quests:        quests,
+		Title:         title,
+		Titles:        titles,
+		Journal:       s.journalLocked(scope),
+		XPBreakdown:   breakdown,
 	}
 }
 
