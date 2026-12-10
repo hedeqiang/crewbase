@@ -3,6 +3,23 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.47
+
+全面补齐主流 Harness Bot 8 项核心生产级能力，并升级桌面端 MyGo 至 `v1.0.0-beta.10`。
+
+核心 Agent 工程能力升级
+- 专用只读搜索工具（`grep_search` & `glob_files`）：内置工作区安全限定、`.gitignore` 过滤、二进制/大文件跳过与按修改时间排序，替代低效的 shell 搜索往返
+- 项目级 `AGENTS.md` / `CREWBASE.md` 自动发现：从 `.git` 根目录到工作区逐层加载项目规范注入系统提示词，并在右侧 Agent 面板直接展示与一键打开
+- 声明式生命周期钩子（`PreToolUse` / `PostToolUse` / `Stop`）与「设置 › 生命周期钩子」页：仅从本机配置加载，支持退出码 `2` 确定性拦截/反馈、工具正则匹配、一键预设模板与在线测试运行
+- 实时语言诊断（`diagnostics` 工具与编辑后自动报错反馈）：自动识别 Go（`go vet`）、TypeScript（`tsc`）、Python（`ruff` / `py_compile`）与 Rust（`cargo check`），写入或修改代码引入错误时即时附带精确 `file:line:col` 诊断
+
+交互式规划、会话分支与工作台增强
+- 显式 `/plan` 计划模式与交互式计划审阅卡（`plan_propose`）：输入框提供一键「计划」模式开关与 `/plan` 命令，先只读调研再弹出含涉及文件、编号步骤、风险提示的审阅卡，支持批准执行（自动折叠进时间线并同步点亮 TodoBar）、按意见修改与取消
+- 会话分支（任意轮次 Fork）与分支导航：任意消息悬浮一键创建独立分支对话，顶部标题栏自动展示分支切换器，可在主对话与各分支间自由跳转
+- 右侧交互式 PTY 终端面板与回合耗时瀑布图（Turn Trace）：桌面端工作区真 PTY 终端（SSE 实时 ANSI 彩色流、快捷命令与历史记录；Windows 兼容回退），以及已完成回合底部的可展开耗时分布与工具调用瀑布图
+- IM 多媒体附件与飞书流式卡片：支持飞书入站图片、文件、富文本内嵌图片自动下载并传给多模态模型，出站自动上传生成附件，回复过程通过节流 `Patch` 流式刷新卡片
+- 桌面框架升级：升级 `github.com/egoist/mygo` 至 `v1.0.0-beta.10`（Windows Direct Manipulation 触控/渲染与 Linux GTK4 优化）
+
 ## 0.9.46
 
 全面升级 Agent 对话交互与核心工作台体验：新增 `ask_user` 选项确认卡与输入框上方实时 `TodoBar`、重构三档聊天权限体系、重设计记忆模块 UI，并支持飞书 IM 网关一键复用本地 Lark CLI 配置。
