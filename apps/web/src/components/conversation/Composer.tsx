@@ -996,18 +996,18 @@ export function Composer({
             <ChevronDown size={14} />
           </button>
           </>)}
-          {/* 计划模式 (/plan): always one click away for coding/agent conversations */}
-          {!plain && !channel && !archived && (
+          {/* 计划模式 (/plan): shown only when selected via /plan; click to exit */}
+          {!plain && !channel && !archived && planMode && (
             <button
-              className={"cbtn planbtn" + (planMode ? " on" : "")}
+              className="cbtn planbtn on"
               type="button"
-              aria-pressed={planMode}
+              aria-pressed={true}
               title={t("plan.toggleTitle")}
               onClick={togglePlanMode}
             >
               <ClipboardList size={15} />
               <span className="lbl">{t("plan.short")}</span>
-              {planMode && <X size={12} aria-hidden="true" />}
+              <X size={12} aria-hidden="true" />
             </button>
           )}
           {/* 目标模式: shown only when selected via @goal (or /goal); click to exit */}
