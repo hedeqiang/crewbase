@@ -14,9 +14,9 @@ func DetectPIIMode(colName string) MaskMode {
 		c = c[dot+1:]
 	}
 	switch {
-	case containsAny(c, "password", "passwd", "pwd_hash", "secret", "private_key", "access_key", "api_key", "auth_token", "refresh_token", "session_token"):
+	case c == "token" || strings.HasSuffix(c, "_token") || containsAny(c, "password", "passwd", "pwd_hash", "secret", "private_key", "privatekey", "access_key", "api_key", "apikey", "auth_token", "api_token", "access_token", "refresh_token", "session_token", "bearer_token", "security_token"):
 		return MaskRedact
-	case containsAny(c, "phone", "mobile", "cellphone", "tel_no", "telephone", "email", "e_mail", "id_card", "idcard", "id_number", "identity_no", "ssn", "passport", "bank_card", "card_no", "credit_card", "iban", "salary", "wage"):
+	case containsAny(c, "phone", "mobile", "cellphone", "tel_no", "telephone", "email", "e_mail", "id_card", "idcard", "id_number", "identity_no", "ssn", "social_security", "tax_id", "passport", "bank_card", "bank_account", "card_no", "credit_card", "iban", "salary", "wage"):
 		return MaskPartial
 	default:
 		return MaskNone

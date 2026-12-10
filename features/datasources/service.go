@@ -142,6 +142,9 @@ func (s *Service) viewOf(c DataSourceConfig) DataSourceView {
 	if c.PasswordRef != "" && s.creds != nil {
 		hasPw = s.creds.Describe(c.PasswordRef).Configured
 	}
+	if snap := s.schemas[c.ID]; snap != nil && c.TotalTableCount == 0 {
+		c.TotalTableCount = len(snap.Tables)
+	}
 	return DataSourceView{DataSourceConfig: c, HasPassword: hasPw}
 }
 
@@ -330,6 +333,7 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	if cfg.SchemaSyncedAt == "" {
 		cfg.SchemaSyncedAt = existing.SchemaSyncedAt
 		cfg.TableCount = existing.TableCount
+		cfg.TotalTableCount = existing.TotalTableCount
 	}
 	if err := normalizeConfig(&cfg, false); err != nil {
 		return DataSourceView{}, err
@@ -349,6 +353,7 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	s.mu.Lock()
 	if snap := s.schemas[id]; snap != nil {
 		cfg.TableCount = countEnabledTables(cfg, snap)
+		cfg.TotalTableCount = len(snap.Tables)
 	}
 	s.sources[id] = cfg
 	err := s.saveLocked()
@@ -477,6 +482,7 @@ func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, e
 	if cur, ok := s.sources[id]; ok {
 		cur.SchemaSyncedAt = snap.SyncedAt
 		cur.TableCount = countEnabledTables(cur, snap)
+		cur.TotalTableCount = len(snap.Tables)
 		cur.LastStatus = "ok"
 		cur.LastError = ""
 		s.sources[id] = cur

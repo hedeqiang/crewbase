@@ -875,6 +875,7 @@ export interface DataSourceConfig {
   privilegeNote?: "readonly" | "writable_guarded" | "";
   schemaSyncedAt?: string;
   tableCount?: number;
+  totalTableCount?: number;
 }
 
 export interface DataSourceView extends DataSourceConfig {

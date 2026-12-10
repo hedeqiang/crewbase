@@ -318,8 +318,11 @@ func TestPerTableDisableToggle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.TableCount != 2 {
-		t.Fatalf("expected active TableCount=2 after disabling 2/4 tables, got %d", updated.TableCount)
+	if updated.TableCount != 2 || updated.TotalTableCount != 4 {
+		t.Fatalf("expected active TableCount=2 and TotalTableCount=4 after disabling 2/4 tables, got %d/%d", updated.TableCount, updated.TotalTableCount)
+	}
+	if DetectPIIMode("api_token") != MaskRedact || DetectPIIMode("oauth_token") != MaskRedact || DetectPIIMode("bank_account") != MaskPartial {
+		t.Fatalf("expected api_token/oauth_token/bank_account to auto-detect PII")
 	}
 
 	// Snapshot still keeps all 4 tables for admin UI toggle

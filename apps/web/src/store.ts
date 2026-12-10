@@ -570,7 +570,9 @@ export function setReply(session: string, q: Quote | null) {
 
 export function toast(text: string) {
   const id = ++toastId;
-  setState((s) => ({ toasts: [...s.toasts, { id, text }] }));
+  setState((s) => ({
+    toasts: [...s.toasts.filter((x) => x.text !== text), { id, text }].slice(-2),
+  }));
   setTimeout(() => setState((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })), 3200);
 }
 

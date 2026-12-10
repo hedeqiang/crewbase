@@ -53,6 +53,50 @@ const DEFAULT_PORT: Record<DataSourceDriver, number> = {
 
 type StudioTab = "schema" | "semantics" | "playground" | "security";
 
+interface PlaygroundDraft {
+  query: string;
+  index: string;
+  from: string;
+  explain: boolean;
+  result: DataSourceQueryResult | null;
+  err: string;
+}
+
+const playgroundCache = new Map<string, PlaygroundDraft>();
+
+function formatQueryError(raw: string): { message: string; action?: "schema" | "security" } {
+  const s = raw.trim();
+  const denyMatch = s.match(/access to "([^"]+)" is denied by data source policy/i);
+  if (denyMatch) {
+    return { message: t("ds.err.tableDenied", { name: denyMatch[1] }), action: "schema" };
+  }
+  const allowMatch = s.match(/access to "([^"]+)" is not in this data source's allowed/i);
+  if (allowMatch) {
+    return { message: t("ds.err.tableNotAllowed", { name: allowMatch[1] }), action: "security" };
+  }
+  const stmtMatch = s.match(/statement starting with "([^"]+)" is blocked/i);
+  if (stmtMatch) {
+    return { message: t("ds.err.readOnlyStmt", { kw: stmtMatch[1] }) };
+  }
+  if (/multiple SQL statements are not permitted/i.test(s)) {
+    return { message: t("ds.err.multiStmt") };
+  }
+  const fnMatch = s.match(/function ([a-z0-9_]+)\(\) is blocked in read-only mode/i);
+  if (fnMatch) {
+    return { message: t("ds.err.blockedFn", { fn: fnMatch[1] }) };
+  }
+  if (/row-locking FOR UPDATE\/SHARE/i.test(s)) {
+    return { message: t("ds.err.rowLock") };
+  }
+  if (/INTO clause is blocked in read-only mode/i.test(s)) {
+    return { message: t("ds.err.intoBlocked") };
+  }
+  if (/write\/admin endpoints are blocked/i.test(s)) {
+    return { message: t("ds.err.esWriteBlocked") };
+  }
+  return { message: s };
+}
+
 function matchTablePattern(pattern: string, name: string): boolean {
   const p = pattern.trim().toLowerCase();
   if (!p) return false;
@@ -179,12 +223,27 @@ export function DataSourcesPage() {
   }, []);
 
   useEffect(() => {
-    setPgResult(null);
-    setPgErr("");
-    setPgQuery("");
-    setPgIndex("");
+    const cached = selectedId ? playgroundCache.get(selectedId) : undefined;
+    setPgQuery(cached?.query ?? "");
+    setPgIndex(cached?.index ?? "");
+    setPgFrom(cached?.from ?? "-1h");
+    setPgExplain(cached?.explain ?? false);
+    setPgResult(cached?.result ?? null);
+    setPgErr(cached?.err ?? "");
     if (selectedId) void loadDetail(selectedId);
   }, [selectedId, loadDetail]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    playgroundCache.set(selectedId, {
+      query: pgQuery,
+      index: pgIndex,
+      from: pgFrom,
+      explain: pgExplain,
+      result: pgResult,
+      err: pgErr,
+    });
+  }, [selectedId, pgQuery, pgIndex, pgFrom, pgExplain, pgResult, pgErr]);
 
   const selected = useMemo(() => list.find((x) => x.id === selectedId) ?? null, [list, selectedId]);
 
@@ -339,7 +398,13 @@ export function DataSourcesPage() {
                   </span>
                   <span className="ds-item-meta">
                     <span className={`ds-env e-${ds.env || "prod"}`}>{t(`ds.env.${ds.env || "prod"}` as Key)}</span>
-                    <span>{ds.tableCount ? t("ds.tablesCount", { n: ds.tableCount }) : t(`ds.driver.${ds.driver}` as Key)}</span>
+                    <span>
+                      {ds.totalTableCount && ds.totalTableCount > (ds.tableCount ?? 0)
+                        ? t("ds.tablesRatio", { active: ds.tableCount ?? 0, total: ds.totalTableCount })
+                        : ds.tableCount
+                          ? t("ds.tablesCount", { n: ds.tableCount })
+                          : t(`ds.driver.${ds.driver}` as Key)}
+                    </span>
                   </span>
                 </span>
               </button>
@@ -394,7 +459,12 @@ export function DataSourcesPage() {
                       <Pencil size={13} />
                       {t("ds.edit")}
                     </button>
-                    <button type="button" className="btn sm ghost" onClick={() => void handleToggleEnabled(selected)}>
+                    <button
+                      type="button"
+                      className={"ds-state-btn" + (selected.enabled ? " on" : "")}
+                      onClick={() => void handleToggleEnabled(selected)}
+                    >
+                      <i aria-hidden />
                       {selected.enabled ? t("ds.enabled") : t("ds.disabled")}
                     </button>
                     <button type="button" className="ix" title={t("ds.delete")} aria-label={t("ds.delete")} onClick={() => void handleDelete(selected)}>
@@ -410,7 +480,7 @@ export function DataSourcesPage() {
                       ? t("ds.lastSynced", { t: new Date(selected.schemaSyncedAt).toLocaleString(locale, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) })
                       : t("ds.notSynced")}
                   </span>
-                  {selected.description && <span>· {selected.description}</span>}
+                  {selected.description && <span className="ds-head-desc">{selected.description}</span>}
                 </div>
               </header>
 
@@ -504,6 +574,50 @@ export function DataSourcesPage() {
                       setList((prev) => prev.map((x) => (x.id === selected.id ? r.datasource : x)));
                       toast(enable ? t("ds.tbl.enabledToast", { name: tblName }) : t("ds.tbl.disabledToast", { name: tblName }));
                     }}
+                    onBatchToggleTables={async (tblNames, enable) => {
+                      if (tblNames.length === 0) return;
+                      let nextDeny = [...(selected.denyTables ?? [])];
+                      let nextAllow = [...(selected.allowTables ?? [])];
+                      let wildSkipped = "";
+
+                      for (const tblName of tblNames) {
+                        const norm = tblName.trim().toLowerCase();
+                        const dot = norm.lastIndexOf(".");
+                        const short = dot >= 0 ? norm.slice(dot + 1) : norm;
+                        if (!enable) {
+                          const alreadyDenied = nextDeny.some((d) => matchTablePattern(d, norm) || matchTablePattern(d, short));
+                          if (!alreadyDenied) nextDeny.push(tblName);
+                        } else {
+                          const wildDeny = nextDeny.find(
+                            (d) => (d.includes("*") || d.includes("?")) && (matchTablePattern(d, norm) || matchTablePattern(d, short)),
+                          );
+                          if (wildDeny) {
+                            wildSkipped = wildDeny;
+                            continue;
+                          }
+                          nextDeny = nextDeny.filter((d) => {
+                            const dl = d.trim().toLowerCase();
+                            return dl !== norm && dl !== short;
+                          });
+                          const cleanAllow = nextAllow.filter((a) => a.trim().length > 0);
+                          if (cleanAllow.length > 0 && !cleanAllow.some((a) => matchTablePattern(a, norm) || matchTablePattern(a, short))) {
+                            nextAllow = [...cleanAllow, tblName];
+                          }
+                        }
+                      }
+
+                      const r = await DataSourcesAPI.update(selected.id, {
+                        ...selected,
+                        denyTables: nextDeny,
+                        allowTables: nextAllow,
+                      });
+                      setList((prev) => prev.map((x) => (x.id === selected.id ? r.datasource : x)));
+                      if (wildSkipped) {
+                        toast(t("ds.tbl.disabledByRule", { rule: wildSkipped }));
+                      } else {
+                        toast(enable ? t("ds.tbl.batchEnabledToast", { n: tblNames.length }) : t("ds.tbl.batchDisabledToast", { n: tblNames.length }));
+                      }
+                    }}
                     onOpenSecurity={() => setTab("security")}
                     onInspectTable={(tblName) => {
                       if (selected.driver === "elasticsearch") {
@@ -521,6 +635,7 @@ export function DataSourcesPage() {
                 {tab === "semantics" && (
                   <SemanticsTab
                     ds={selected}
+                    schema={schema}
                     onSave={async (patch) => {
                       const r = await DataSourcesAPI.update(selected.id, { ...selected, ...patch });
                       setList((prev) => prev.map((x) => (x.id === selected.id ? r.datasource : x)));
@@ -611,7 +726,22 @@ export function DataSourcesPage() {
                       </button>
                     </div>
 
-                    {pgErr && <div className="ds-testbanner err">{pgErr}</div>}
+                    {pgErr && (() => {
+                      const fe = formatQueryError(pgErr);
+                      return (
+                        <div className="ds-testbanner err">
+                          <div className="ds-testbanner-l">
+                            <ShieldAlert size={14} style={{ flex: "none" }} />
+                            <span>{fe.message}</span>
+                          </div>
+                          {fe.action && (
+                            <button type="button" className="btn sm ghost" onClick={() => setTab(fe.action!)}>
+                              {fe.action === "schema" ? t("ds.err.goSchema") : t("ds.err.goSecurity")}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
                     {pgResult && <DataResultView res={pgResult} onSavedVerified={() => void loadDetail(selected.id)} />}
                   </>
                 )}
@@ -659,6 +789,7 @@ function SchemaTab({
   onSync,
   onUpdateMask,
   onToggleTable,
+  onBatchToggleTables,
   onOpenSecurity,
   onInspectTable,
 }: {
@@ -667,6 +798,7 @@ function SchemaTab({
   onSync: () => void;
   onUpdateMask: (key: string, mode: MaskMode) => Promise<void>;
   onToggleTable: (tableName: string, enable: boolean) => Promise<void>;
+  onBatchToggleTables: (tableNames: string[], enable: boolean) => Promise<void>;
   onOpenSecurity: () => void;
   onInspectTable: (name: string) => void;
 }) {
@@ -674,6 +806,9 @@ function SchemaTab({
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "disabled">("all");
   const [selTbl, setSelTbl] = useState("");
   const [togglingTbl, setTogglingTbl] = useState("");
+  const [batchMode, setBatchMode] = useState(false);
+  const [checkedTbls, setCheckedTbls] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
 
   const annotated = useMemo(() => {
     const list = schema?.tables ?? [];
@@ -718,6 +853,27 @@ function SchemaTab({
     }
   };
 
+  const toggleChecked = (name: string) => {
+    setCheckedTbls((prev) => (prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]));
+  };
+
+  const visibleNames = useMemo(() => tables.map((x) => x.table.name), [tables]);
+  const allVisibleChecked = visibleNames.length > 0 && visibleNames.every((n) => checkedTbls.includes(n));
+
+  const runBatch = async (enable: boolean) => {
+    if (checkedTbls.length === 0) return;
+    setBatchBusy(true);
+    try {
+      await onBatchToggleTables(checkedTbls, enable);
+      setCheckedTbls([]);
+      setBatchMode(false);
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   if (!schema || schema.tables.length === 0) {
     return (
       <div className="ds-secbox" style={{ alignItems: "center", textAlign: "center", padding: 32 }}>
@@ -740,21 +896,56 @@ function SchemaTab({
           <Search size={12} aria-hidden />
           <input value={q} placeholder={t("ds.schemaSearch")} onChange={(e) => setQ(e.target.value)} />
         </label>
-        <div className="ds-tbl-filters" role="group">
-          <button type="button" className={statusFilter === "all" ? "on" : ""} onClick={() => setStatusFilter("all")}>
-            {t("ds.tbl.filterAll")} <em>{counts.total}</em>
-          </button>
-          <button type="button" className={statusFilter === "active" ? "on" : ""} onClick={() => setStatusFilter("active")}>
-            {t("ds.tbl.filterActive")} <em>{counts.active}</em>
-          </button>
-          <button
-            type="button"
-            className={(statusFilter === "disabled" ? "on " : "") + (counts.disabled > 0 ? "warn" : "")}
-            onClick={() => setStatusFilter("disabled")}
-          >
-            {t("ds.tbl.filterDisabled")} <em>{counts.disabled}</em>
-          </button>
+        <div className="ds-tbl-filters">
+          <div className="ds-tbl-fgrp" role="group">
+            <button type="button" className={statusFilter === "all" ? "on" : ""} onClick={() => setStatusFilter("all")}>
+              {t("ds.tbl.filterAll")} <em>{counts.total}</em>
+            </button>
+            <button type="button" className={statusFilter === "active" ? "on" : ""} onClick={() => setStatusFilter("active")}>
+              {t("ds.tbl.filterActive")} <em>{counts.active}</em>
+            </button>
+            <button
+              type="button"
+              className={(statusFilter === "disabled" ? "on " : "") + (counts.disabled > 0 ? "warn" : "")}
+              onClick={() => setStatusFilter("disabled")}
+            >
+              {t("ds.tbl.filterDisabled")} <em>{counts.disabled}</em>
+            </button>
+          </div>
+          {counts.total > 1 && (
+            <button
+              type="button"
+              className={"ds-batch-btn" + (batchMode ? " on" : "")}
+              onClick={() => {
+                setBatchMode(!batchMode);
+                setCheckedTbls([]);
+              }}
+            >
+              {batchMode ? t("ds.tbl.batchDone") : t("ds.tbl.batchMode")}
+            </button>
+          )}
         </div>
+        {batchMode && (
+          <div className="ds-batch-bar">
+            <label className="small" style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                className="ds-tbl-chk"
+                checked={allVisibleChecked}
+                onChange={() => setCheckedTbls(allVisibleChecked ? [] : visibleNames)}
+              />
+              {t("ds.tbl.selectAll")}
+            </label>
+            <div className="ds-batch-bar-acts">
+              <button type="button" className="btn sm ghost" disabled={batchBusy || checkedTbls.length === 0} onClick={() => void runBatch(true)}>
+                {t("ds.tbl.enableSelected", { n: checkedTbls.length })}
+              </button>
+              <button type="button" className="btn sm ghost" disabled={batchBusy || checkedTbls.length === 0} onClick={() => void runBatch(false)}>
+                {t("ds.tbl.disableSelected", { n: checkedTbls.length })}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="ds-tbl-list">
           {tables.length === 0 ? (
             <div className="small muted" style={{ padding: "14px 8px", textAlign: "center" }}>
@@ -766,22 +957,32 @@ function SchemaTab({
                 key={tb.name}
                 className={"ds-tbl-row" + (active?.name === tb.name ? " on" : "") + (block.blocked ? " off" : "")}
               >
+                {batchMode && (
+                  <input
+                    type="checkbox"
+                    className="ds-tbl-chk"
+                    checked={checkedTbls.includes(tb.name)}
+                    onChange={() => toggleChecked(tb.name)}
+                  />
+                )}
                 <button type="button" className="ds-tbl-pick" onClick={() => setSelTbl(tb.name)}>
                   <span className="ds-tbl-name" title={tb.name}>
                     {tb.name}
                   </span>
-                  <em>{tb.columns.length}</em>
+                  <em>{t("ds.colsCount", { n: tb.columns.length })}</em>
                 </button>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={!block.blocked}
-                  aria-label={block.blocked ? t("ds.tbl.enableAction") : t("ds.tbl.disableAction")}
-                  title={block.blocked ? t("ds.tbl.enableTip") : t("ds.tbl.disableTip")}
-                  disabled={togglingTbl === tb.name}
-                  className="ds-tbl-sw"
-                  onClick={() => void triggerToggle(tb.name, block.blocked)}
-                />
+                {!batchMode && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!block.blocked}
+                    aria-label={block.blocked ? t("ds.tbl.enableAction") : t("ds.tbl.disableAction")}
+                    title={block.blocked ? t("ds.tbl.enableTip") : t("ds.tbl.disableTip")}
+                    disabled={togglingTbl === tb.name}
+                    className="ds-tbl-sw"
+                    onClick={() => void triggerToggle(tb.name, block.blocked)}
+                  />
+                )}
               </div>
             ))
           )}
@@ -908,56 +1109,86 @@ function SchemaTab({
 
 function SemanticsTab({
   ds,
+  schema,
   onSave,
   onRunVerified,
 }: {
   ds: DataSourceView;
+  schema: SchemaSnapshot | null;
   onSave: (patch: Partial<DataSourceView>) => Promise<void>;
   onRunVerified: (vq: VerifiedQuery) => void;
 }) {
   const [addG, setAddG] = useState(false);
+  const [editGId, setEditGId] = useState("");
   const [gTerm, setGTerm] = useState("");
   const [gDef, setGDef] = useState("");
   const [gTables, setGTables] = useState("");
 
   const [addV, setAddV] = useState(false);
+  const [editVId, setEditVId] = useState("");
   const [vQ, setVQ] = useState("");
   const [vSql, setVSql] = useState("");
   const [vIdx, setVIdx] = useState("");
   const [vNote, setVNote] = useState("");
 
-  const saveGlossary = async () => {
-    if (!gTerm.trim() || !gDef.trim()) return;
-    const item: GlossaryTerm = {
-      id: "",
-      term: gTerm.trim(),
-      definition: gDef.trim(),
-      tables: gTables
+  const syncedTables = useMemo(
+    () => (schema?.tables ?? []).filter((tb) => !getTableBlockState(tb.name, ds.allowTables, ds.denyTables).blocked).map((tb) => tb.name),
+    [schema, ds.allowTables, ds.denyTables],
+  );
+
+  const selectedTableList = useMemo(
+    () =>
+      gTables
         .split(",")
         .map((x) => x.trim())
         .filter(Boolean),
-    };
-    await onSave({ glossary: [item, ...(ds.glossary ?? [])] });
+    [gTables],
+  );
+
+  const toggleGlossaryTable = (tbl: string) => {
+    const exists = selectedTableList.some((x) => x.toLowerCase() === tbl.toLowerCase());
+    const next = exists ? selectedTableList.filter((x) => x.toLowerCase() !== tbl.toLowerCase()) : [...selectedTableList, tbl];
+    setGTables(next.join(", "));
+  };
+
+  const resetGlossaryForm = () => {
+    setEditGId("");
     setGTerm("");
     setGDef("");
     setGTables("");
     setAddG(false);
   };
 
-  const removeGlossary = async (id: string) => {
-    await onSave({ glossary: (ds.glossary ?? []).filter((x) => x.id !== id) });
+  const startEditGlossary = (g: GlossaryTerm) => {
+    setEditGId(g.id);
+    setGTerm(g.term);
+    setGDef(g.definition);
+    setGTables((g.tables ?? []).join(", "));
+    setAddG(true);
   };
 
-  const saveVerified = async () => {
-    if (!vQ.trim() || !vSql.trim()) return;
-    const item: VerifiedQuery = {
-      id: "",
-      question: vQ.trim(),
-      query: vSql.trim(),
-      index: vIdx.trim() || undefined,
-      note: vNote.trim() || undefined,
+  const saveGlossary = async () => {
+    if (!gTerm.trim() || !gDef.trim()) return;
+    const item: GlossaryTerm = {
+      id: editGId,
+      term: gTerm.trim(),
+      definition: gDef.trim(),
+      tables: selectedTableList,
     };
-    await onSave({ verified: [item, ...(ds.verified ?? [])] });
+    const nextList = editGId
+      ? (ds.glossary ?? []).map((x) => (x.id === editGId ? item : x))
+      : [item, ...(ds.glossary ?? [])];
+    await onSave({ glossary: nextList });
+    resetGlossaryForm();
+  };
+
+  const removeGlossary = async (id: string) => {
+    await onSave({ glossary: (ds.glossary ?? []).filter((x) => x.id !== id) });
+    if (editGId === id) resetGlossaryForm();
+  };
+
+  const resetVerifiedForm = () => {
+    setEditVId("");
     setVQ("");
     setVSql("");
     setVIdx("");
@@ -965,8 +1196,34 @@ function SemanticsTab({
     setAddV(false);
   };
 
+  const startEditVerified = (vq: VerifiedQuery) => {
+    setEditVId(vq.id);
+    setVQ(vq.question);
+    setVSql(vq.query);
+    setVIdx(vq.index ?? "");
+    setVNote(vq.note ?? "");
+    setAddV(true);
+  };
+
+  const saveVerified = async () => {
+    if (!vQ.trim() || !vSql.trim()) return;
+    const item: VerifiedQuery = {
+      id: editVId,
+      question: vQ.trim(),
+      query: vSql.trim(),
+      index: vIdx.trim() || undefined,
+      note: vNote.trim() || undefined,
+    };
+    const nextList = editVId
+      ? (ds.verified ?? []).map((x) => (x.id === editVId ? item : x))
+      : [item, ...(ds.verified ?? [])];
+    await onSave({ verified: nextList });
+    resetVerifiedForm();
+  };
+
   const removeVerified = async (id: string) => {
     await onSave({ verified: (ds.verified ?? []).filter((x) => x.id !== id) });
+    if (editVId === id) resetVerifiedForm();
   };
 
   return (
@@ -977,7 +1234,14 @@ function SemanticsTab({
             <b>{t("ds.glossaryTitle")}</b>
             <p>{t("ds.glossarySub")}</p>
           </div>
-          <button type="button" className="btn sm" onClick={() => setAddG(!addG)}>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => {
+              if (addG) resetGlossaryForm();
+              else setAddG(true);
+            }}
+          >
             <Plus size={12} />
             {t("ds.glossaryAdd")}
           </button>
@@ -985,13 +1249,27 @@ function SemanticsTab({
 
         {addG && (
           <div className="ds-inlineform">
+            {editGId && <span className="small muted">{t("ds.glossaryEdit")}</span>}
             <div className="ds-inlineform-row">
               <input className="fi" value={gTerm} placeholder={t("ds.glossaryTermPh")} onChange={(e) => setGTerm(e.target.value)} />
-              <input className="fi" value={gTables} placeholder={t("ds.glossaryTablesPh")} onChange={(e) => setGTables(e.target.value)} />
+              <input className="fi mono" value={gTables} placeholder={t("ds.glossaryTablesPh")} onChange={(e) => setGTables(e.target.value)} />
             </div>
-            <input className="fi" value={gDef} placeholder={t("ds.glossaryDefPh")} onChange={(e) => setGDef(e.target.value)} />
+            {syncedTables.length > 0 && (
+              <div className="ds-tbl-chips">
+                <span className="small muted">{t("ds.glossaryPickTables")}</span>
+                {syncedTables.slice(0, 14).map((tb) => {
+                  const on = selectedTableList.some((x) => x.toLowerCase() === tb.toLowerCase());
+                  return (
+                    <button key={tb} type="button" className={"ds-tbl-chip" + (on ? " on" : "")} onClick={() => toggleGlossaryTable(tb)}>
+                      {tb}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <textarea className="fi" rows={2} value={gDef} placeholder={t("ds.glossaryDefPh")} onChange={(e) => setGDef(e.target.value)} />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
-              <button type="button" className="btn sm ghost" onClick={() => setAddG(false)}>
+              <button type="button" className="btn sm ghost" onClick={resetGlossaryForm}>
                 {t("common.cancel")}
               </button>
               <button type="button" className="btn sm pri" disabled={!gTerm.trim() || !gDef.trim()} onClick={() => void saveGlossary()}>
@@ -1011,9 +1289,14 @@ function SemanticsTab({
               <div key={g.id} className="ds-gloss-card">
                 <div className="ds-card-h">
                   <b>{g.term}</b>
-                  <button type="button" className="ix" onClick={() => void removeGlossary(g.id)}>
-                    <Trash2 size={13} />
-                  </button>
+                  <div style={{ display: "flex", gap: 2 }}>
+                    <button type="button" className="ix" title={t("ds.glossaryEdit")} onClick={() => startEditGlossary(g)}>
+                      <Pencil size={13} />
+                    </button>
+                    <button type="button" className="ix" onClick={() => void removeGlossary(g.id)}>
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 </div>
                 <div className="small">{g.definition}</div>
                 {(g.tables?.length ?? 0) > 0 && (
@@ -1037,7 +1320,14 @@ function SemanticsTab({
             <b>{t("ds.verifiedTitle")}</b>
             <p>{t("ds.verifiedSub")}</p>
           </div>
-          <button type="button" className="btn sm" onClick={() => setAddV(!addV)}>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() => {
+              if (addV) resetVerifiedForm();
+              else setAddV(true);
+            }}
+          >
             <Plus size={12} />
             {t("ds.verifiedAdd")}
           </button>
@@ -1045,14 +1335,15 @@ function SemanticsTab({
 
         {addV && (
           <div className="ds-inlineform">
+            {editVId && <span className="small muted">{t("ds.verifiedEdit")}</span>}
             <input className="fi" value={vQ} placeholder={t("ds.verifiedQPh")} onChange={(e) => setVQ(e.target.value)} />
             {(ds.driver === "elasticsearch" || ds.driver === "aliyun_sls") && (
-              <input className="fi" value={vIdx} placeholder={ds.driver === "aliyun_sls" ? t("ds.playLogstorePh") : t("ds.playIndexPh")} onChange={(e) => setVIdx(e.target.value)} />
+              <input className="fi mono" value={vIdx} placeholder={ds.driver === "aliyun_sls" ? t("ds.playLogstorePh") : t("ds.playIndexPh")} onChange={(e) => setVIdx(e.target.value)} />
             )}
-            <textarea className="fi" value={vSql} placeholder={t("ds.verifiedSqlPh")} onChange={(e) => setVSql(e.target.value)} />
+            <textarea className="fi mono" rows={3} value={vSql} placeholder={t("ds.verifiedSqlPh")} onChange={(e) => setVSql(e.target.value)} />
             <input className="fi" value={vNote} placeholder={t("ds.verifiedNotePh")} onChange={(e) => setVNote(e.target.value)} />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
-              <button type="button" className="btn sm ghost" onClick={() => setAddV(false)}>
+              <button type="button" className="btn sm ghost" onClick={resetVerifiedForm}>
                 {t("common.cancel")}
               </button>
               <button type="button" className="btn sm pri" disabled={!vQ.trim() || !vSql.trim()} onClick={() => void saveVerified()}>
@@ -1076,6 +1367,9 @@ function SemanticsTab({
                     <button type="button" className="btn sm ghost" onClick={() => onRunVerified(vq)}>
                       <Play size={11} />
                       {t("ds.runInPlay")}
+                    </button>
+                    <button type="button" className="ix" title={t("ds.verifiedEdit")} onClick={() => startEditVerified(vq)}>
+                      <Pencil size={13} />
                     </button>
                     <button type="button" className="ix" onClick={() => void removeVerified(vq.id)}>
                       <Trash2 size={13} />
@@ -1202,6 +1496,34 @@ function SecurityTab({
   );
 }
 
+interface DriverDraft {
+  host: string;
+  port: number;
+  database: string;
+  schema: string;
+  username: string;
+  password: string;
+  tlsMode: string;
+  url: string;
+  csvPath: string;
+  authType: string;
+}
+
+function emptyDriverDraft(d: DataSourceDriver): DriverDraft {
+  return {
+    host: d === "mysql" || d === "postgres" || d === "clickhouse" ? "127.0.0.1" : "",
+    port: DEFAULT_PORT[d],
+    database: "",
+    schema: "",
+    username: "",
+    password: "",
+    tlsMode: d === "postgres" ? "prefer" : "disable",
+    url: "",
+    csvPath: "",
+    authType: "basic",
+  };
+}
+
 function ConnectionModal({
   initial,
   presetDriver,
@@ -1213,18 +1535,19 @@ function ConnectionModal({
   onClose: () => void;
   onSaved: (ds: DataSourceView) => void;
 }) {
-  const [driver, setDriver] = useState<DataSourceDriver>(initial?.driver ?? presetDriver);
+  const initDriver = initial?.driver ?? presetDriver;
+  const [driver, setDriver] = useState<DataSourceDriver>(initDriver);
   const [uri, setUri] = useState("");
   const [name, setName] = useState(initial?.name ?? "");
-  const [env, setEnv] = useState(initial?.env ?? (presetDriver === "sqlite" ? "local" : "prod"));
+  const [env, setEnv] = useState(initial?.env ?? (initDriver === "sqlite" ? "local" : "prod"));
   const [description, setDescription] = useState(initial?.description ?? "");
-  const [host, setHost] = useState(initial?.host ?? "127.0.0.1");
-  const [port, setPort] = useState(initial?.port ?? DEFAULT_PORT[initial?.driver ?? presetDriver]);
+  const [host, setHost] = useState(initial?.host ?? emptyDriverDraft(initDriver).host);
+  const [port, setPort] = useState(initial?.port ?? DEFAULT_PORT[initDriver]);
   const [database, setDatabase] = useState(initial?.database ?? "");
   const [schema, setSchema] = useState(initial?.schema ?? "");
   const [username, setUsername] = useState(initial?.username ?? "");
   const [password, setPassword] = useState("");
-  const [tlsMode, setTlsMode] = useState(initial?.tlsMode ?? "disable");
+  const [tlsMode, setTlsMode] = useState(initial?.tlsMode ?? emptyDriverDraft(initDriver).tlsMode);
   const [url, setUrl] = useState(initial?.url ?? "");
   const [csvPath, setCsvPath] = useState(initial?.csvPath ?? "");
   const [authType, setAuthType] = useState(initial?.authType ?? "basic");
@@ -1233,16 +1556,44 @@ function ConnectionModal({
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const draftsRef = useRef<Partial<Record<DataSourceDriver, DriverDraft>>>({});
+
+  const applyDraft = (dr: DriverDraft) => {
+    setHost(dr.host);
+    setPort(dr.port);
+    setDatabase(dr.database);
+    setSchema(dr.schema);
+    setUsername(dr.username);
+    setPassword(dr.password);
+    setTlsMode(dr.tlsMode);
+    setUrl(dr.url);
+    setCsvPath(dr.csvPath);
+    setAuthType(dr.authType);
+  };
 
   const pickDriver = (d: DataSourceDriver) => {
-    setDriver(d);
+    if (d === driver) return;
     if (!initial) {
-      setPort(DEFAULT_PORT[d]);
+      // Save current driver's draft and load target driver's isolated draft (no credential leakage!)
+      draftsRef.current[driver] = { host, port, database, schema, username, password, tlsMode, url, csvPath, authType };
+      applyDraft(draftsRef.current[d] ?? emptyDriverDraft(d));
       if (d === "sqlite") setEnv("local");
       else if (env === "local") setEnv("prod");
+    } else {
+      setPort(DEFAULT_PORT[d]);
     }
+    setDriver(d);
     setTestRes(null);
   };
+
+  const hasRequiredConn = useMemo(() => {
+    if (driver === "sqlite") return Boolean(url.trim() || csvPath.trim());
+    if (driver === "elasticsearch") return Boolean(url.trim());
+    if (driver === "aliyun_sls") {
+      return Boolean((url.trim() || host.trim()) && database.trim() && username.trim() && (password.trim() || initial?.hasPassword));
+    }
+    return Boolean(host.trim());
+  }, [driver, url, csvPath, host, database, username, password, initial?.hasPassword]);
 
   const buildPayload = (): DataSourceSaveReq => ({
     ...(initial ?? {}),
@@ -1268,18 +1619,24 @@ function ConnectionModal({
     if (!uri.trim()) return;
     try {
       const p = await DataSourcesAPI.parseUri(uri.trim());
-      if (p.driver) setDriver(p.driver);
-      if (p.host) setHost(String(p.host));
-      if (p.port) setPort(Number(p.port));
-      if (p.database) setDatabase(String(p.database));
-      if (p.schema) setSchema(String(p.schema));
-      if (p.username) setUsername(String(p.username));
-      if (p.password) setPassword(String(p.password));
-      if (p.tlsMode) setTlsMode(String(p.tlsMode));
-      if (p.url) setUrl(String(p.url));
-      if (p.authType) setAuthType(String(p.authType));
+      const nextDriver = p.driver ?? driver;
+      const base = emptyDriverDraft(nextDriver);
+      applyDraft({
+        host: p.host ? String(p.host) : base.host,
+        port: p.port ? Number(p.port) : base.port,
+        database: p.database ? String(p.database) : "",
+        schema: p.schema ? String(p.schema) : "",
+        username: p.username ? String(p.username) : "",
+        password: p.password ? String(p.password) : "",
+        tlsMode: p.tlsMode ? String(p.tlsMode) : base.tlsMode,
+        url: p.url ? String(p.url) : "",
+        csvPath: "",
+        authType: p.authType ? String(p.authType) : base.authType,
+      });
+      setDriver(nextDriver);
       if (!name && (p.database || p.host)) setName(String(p.database || p.host));
       setUri("");
+      setTestRes(null);
     } catch (e: any) {
       toast(e?.message ?? String(e));
     }
@@ -1403,22 +1760,21 @@ function ConnectionModal({
                   <label>{t("ds.form.database")}</label>
                   <input className="fi mono" value={database} placeholder={driver === "postgres" ? "postgres" : driver === "clickhouse" ? "default" : "shop"} onChange={(e) => setDatabase(e.target.value)} />
                 </div>
-                {driver === "postgres" ? (
+                {driver === "postgres" && (
                   <div className="ds-field">
                     <label>{t("ds.form.schema")}</label>
                     <input className="fi mono" value={schema} placeholder="public" onChange={(e) => setSchema(e.target.value)} />
                   </div>
-                ) : (
-                  <div className="ds-field">
-                    <label>{t("ds.form.tls")}</label>
-                    <select className="fi" value={tlsMode} onChange={(e) => setTlsMode(e.target.value)}>
-                      <option value="disable">disable</option>
-                      <option value="prefer">prefer</option>
-                      <option value="require">require</option>
-                      <option value="skip-verify">skip-verify</option>
-                    </select>
-                  </div>
                 )}
+                <div className="ds-field">
+                  <label>{t("ds.form.tls")}</label>
+                  <select className="fi" value={tlsMode} onChange={(e) => setTlsMode(e.target.value)}>
+                    <option value="disable">disable</option>
+                    <option value="prefer">prefer</option>
+                    <option value="require">require</option>
+                    <option value="skip-verify">skip-verify</option>
+                  </select>
+                </div>
                 <div className="ds-field">
                   <label>{t("ds.form.username")}</label>
                   <input className="fi mono" value={username} onChange={(e) => setUsername(e.target.value)} />
@@ -1506,7 +1862,7 @@ function ConnectionModal({
                 </div>
                 <div className="ds-field span2">
                   <label>{t("ds.form.slsSts")}</label>
-                  <input className="fi mono" value={schema} placeholder="optional STS SecurityToken" onChange={(e) => setSchema(e.target.value)} />
+                  <input className="fi mono" value={schema} placeholder={t("ds.form.slsStsPh")} onChange={(e) => setSchema(e.target.value)} />
                 </div>
               </>
             )}
@@ -1518,7 +1874,7 @@ function ConnectionModal({
                   <input
                     className="fi mono"
                     value={csvPath || url}
-                    placeholder="/path/to/data.sqlite or /path/to/budget.csv"
+                    placeholder={t("ds.form.filePathPh")}
                     onChange={(e) => {
                       const v = e.target.value;
                       if (v.toLowerCase().endsWith(".csv") || v.toLowerCase().endsWith(".tsv")) {
@@ -1572,7 +1928,7 @@ function ConnectionModal({
         </div>
 
         <div className="ds-mfoot">
-          <button type="button" className="btn sm" disabled={testing} onClick={() => void doTest()}>
+          <button type="button" className="btn sm" disabled={testing || !hasRequiredConn} onClick={() => void doTest()}>
             <Check size={13} />
             {testing ? t("ds.testing") : t("ds.test")}
           </button>
@@ -1580,7 +1936,7 @@ function ConnectionModal({
             <button type="button" className="btn sm ghost" onClick={onClose}>
               {t("common.cancel")}
             </button>
-            <button type="button" className="btn sm pri" disabled={saving || !name.trim()} onClick={() => void doSave()}>
+            <button type="button" className="btn sm pri" disabled={saving || !name.trim() || !hasRequiredConn} onClick={() => void doSave()}>
               {t("common.save")}
             </button>
           </div>

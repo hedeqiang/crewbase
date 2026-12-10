@@ -1,5 +1,5 @@
 import "../styles/29-datasources.css";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, BarChart3, BookmarkPlus, Check, Code2, Copy, Download, FileJson, ShieldAlert, Table2 } from "lucide-react";
 import { DataSourcesAPI, type DataSourceDriver, type DataSourceQueryResult } from "../api";
 import { t } from "../i18n";
@@ -29,6 +29,12 @@ function csvEscape(v: any): string {
   return s;
 }
 
+function formatFileTimestamp(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
 function downloadCSV(res: DataSourceQueryResult) {
   const lines = [
     res.columns.map((c) => csvEscape(c.name)).join(","),
@@ -38,7 +44,8 @@ function downloadCSV(res: DataSourceQueryResult) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${res.datasourceName || "query"}-${Date.now()}.csv`;
+  const base = (res.datasourceName || "query").replace(/[\\/:*?"<>|]+/g, "_");
+  a.download = `${base}-${formatFileTimestamp()}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -62,6 +69,15 @@ export function DataResultView({
   const [savingVq, setSavingVq] = useState(false);
   const [vqQuestion, setVqQuestion] = useState("");
   const [vqOpen, setVqOpen] = useState(false);
+
+  // Reset transient per-result UI whenever a fresh query result arrives
+  useEffect(() => {
+    setVqOpen(false);
+    setVqQuestion("");
+    setFilter("");
+    setSortCol(-1);
+    setView((prev) => (prev === "explain" && !res.explain ? "table" : prev));
+  }, [res]);
 
   const numericCols = useMemo(() => {
     const idx: number[] = [];
@@ -198,13 +214,15 @@ export function DataResultView({
             )}
           </div>
           {res.rows.length > 0 && (
-            <button type="button" className="ix" title={t("ds.res.exportCsv")} aria-label={t("ds.res.exportCsv")} onClick={() => downloadCSV(res)}>
-              <Download size={13} />
+            <button type="button" className="btn sm ghost" title={t("ds.res.exportCsv")} onClick={() => downloadCSV(res)}>
+              <Download size={12} />
+              {t("ds.res.exportShort")}
             </button>
           )}
           {res.datasourceId && (
-            <button type="button" className="ix" title={t("ds.saveVerified")} aria-label={t("ds.saveVerified")} onClick={() => setVqOpen(!vqOpen)}>
-              <BookmarkPlus size={13} />
+            <button type="button" className={"btn sm " + (vqOpen ? "pri" : "ghost")} title={t("ds.saveVerified")} onClick={() => setVqOpen(!vqOpen)}>
+              <BookmarkPlus size={12} />
+              {t("ds.res.saveShort")}
             </button>
           )}
         </div>
@@ -247,7 +265,7 @@ export function DataResultView({
 
       {view === "table" && (
         <>
-          {res.rows.length > 5 && (
+          {res.rows.length > 1 && (
             <div className="ds-res-filter">
               <input value={filter} placeholder={t("ds.res.filterPh")} onChange={(e) => setFilter(e.target.value)} />
               <span className="small muted">{t("ds.res.rows", { n: filteredRows.length })}</span>

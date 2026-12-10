@@ -83,8 +83,9 @@ type DataSourceConfig struct {
 	LastError      string `json:"lastError,omitempty"`
 	Version        string `json:"version,omitempty"`
 	PrivilegeNote  string `json:"privilegeNote,omitempty"` // readonly | writable_guarded | ""
-	SchemaSyncedAt string `json:"schemaSyncedAt,omitempty"`
-	TableCount     int    `json:"tableCount,omitempty"`
+	SchemaSyncedAt  string `json:"schemaSyncedAt,omitempty"`
+	TableCount      int    `json:"tableCount,omitempty"`
+	TotalTableCount int    `json:"totalTableCount,omitempty"`
 }
 
 // DataSourceView is the API-safe representation returned to the web UI.
