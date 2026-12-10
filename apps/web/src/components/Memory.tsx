@@ -1,16 +1,17 @@
 import "../styles/22c-memory-profile.css";
 import "../styles/25-autonomy.css";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Brain, CheckCircle2, ChevronDown, ChevronRight, ClipboardList, Cpu, FileText, Flag, Layers, MessageSquare, Pencil, RefreshCw, Search, SlidersHorizontal, Sparkles, StickyNote, Trash2, Users, X, Zap } from "lucide-react";
-import { API, MemAPI, type AgentView, type HybridMemoryHit, type LibItem, type MemEntry, type MemList, type SemanticInfo, type SemanticTestResult } from "../api";
+import { Brain, CheckCircle2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardList, Cpu, FileText, Flag, Layers, MessageSquare, Pencil, RefreshCw, Search, SlidersHorizontal, Sparkles, StickyNote, Trash2, Users, X, Zap } from "lucide-react";
+import { API, MemAPI, desktop, type AgentView, type HybridMemoryHit, type LibItem, type MemEntry, type MemList, type SemanticInfo, type SemanticTestResult } from "../api";
 import { ago } from "../format";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { openDesk, openLibrary, openSession, setState, toast, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
+import { ListToggle } from "./Header";
+import { Popover, useMenu } from "./Popover";
 import { Skeleton } from "./Skeleton";
-import { Head } from "./Settings";
 
 // 记忆: what agents know across conversations, in one place — every
 // agent's long-term memory (MEMORY.md), team memory (TEAM.md), working
@@ -21,6 +22,7 @@ import { Head } from "./Settings";
 type Row = MemEntry | (Omit<MemEntry, "kind"> & { kind: "doc"; doc: LibItem });
 type KindFilter = "all" | "memory" | "team" | "working" | "doc";
 type Range = "all" | "1" | "7" | "30";
+type MemScope = { kind: "all" } | { kind: "team" } | { kind: "agent"; id: string };
 
 const KIND_ICON: Record<Row["kind"], ReactNode> = {
   memory: <Brain size={14} />,
@@ -104,19 +106,21 @@ const plain = (s: string) =>
 
 const errMsg = (e: any) => e?.message ?? String(e);
 
-/** The 记忆 page of the 工作台. */
+/** The 记忆 page of the 工作台 — two-column index + memory stream layout. */
 export function MemoryPage() {
   const team = useStore((s) => s.team);
   const live = useStore((s) => s.agents);
+  const listOpen = useStore((s) => s.listOpen);
   const memoryTick = useStore((s) => s.memoryTick);
   const desktopTier = useStore((s) => s.tier === "desktop");
   const [data, setData] = useState<MemList | null>(null);
   const [docs, setDocs] = useState<LibItem[]>([]);
   const [err, setErr] = useState("");
   const [q, setQ] = useState("");
+  const [agentQ, setAgentQ] = useState("");
   const [searchMode, setSearchMode] = useState<"hybrid" | "semantic" | "lexical">("hybrid");
   const [kind, setKind] = useState<KindFilter>("all");
-  const [agent, setAgent] = useState(preset);
+  const [scope, setScope] = useState<MemScope>(() => (preset ? { kind: "agent", id: preset } : { kind: "all" }));
   const [range, setRange] = useState<Range>("all");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [semInfo, setSemInfo] = useState<SemanticInfo | null>(null);
@@ -124,6 +128,7 @@ export function MemoryPage() {
   const [semHits, setSemHits] = useState<{ hits: HybridMemoryHit[]; engineMode: string; model: string } | null>(null);
   const [semLoading, setSemLoading] = useState(false);
   const [semErr, setSemErr] = useState("");
+  const picker = useMenu();
   const seq = useRef(0);
   useEffect(() => {
     preset = "";
@@ -151,8 +156,9 @@ export function MemoryPage() {
     };
   }, [memoryTick]);
 
+  const activeAgent = scope.kind === "agent" ? scope.id : "";
   const serverSupportedKind = kind === "all" || kind === "memory";
-  const useServerSearch = q.trim().length >= 2 && (searchMode === "hybrid" || searchMode === "semantic") && serverSupportedKind;
+  const useServerSearch = scope.kind !== "team" && q.trim().length >= 2 && (searchMode === "hybrid" || searchMode === "semantic") && serverSupportedKind;
 
   useEffect(() => {
     if (!useServerSearch) {
@@ -166,7 +172,7 @@ export function MemoryPage() {
     setSemErr("");
     const timer = window.setTimeout(() => {
       const apiKind = kind === "memory" ? "memory" : undefined;
-      MemAPI.search(q.trim(), { agent: agent || undefined, kind: apiKind, mode: searchMode, limit: 40 })
+      MemAPI.search(q.trim(), { agent: activeAgent || undefined, kind: apiKind, mode: searchMode, limit: 40 })
         .then((r) => {
           if (cancelled) return;
           setSemHits({ hits: r.hits ?? [], engineMode: r.engineMode, model: r.model });
@@ -182,7 +188,7 @@ export function MemoryPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [q, searchMode, agent, kind, useServerSearch, memoryTick]);
+  }, [q, searchMode, activeAgent, kind, useServerSearch, memoryTick]);
 
   const names = useMemo(() => {
     const m: Record<string, string> = {};
@@ -204,6 +210,48 @@ export function MemoryPage() {
     return out;
   }, [data, docs]);
 
+  const { agentCounts, teamCount } = useMemo(() => {
+    const ac: Record<string, number> = {};
+    let tc = 0;
+    for (const r of rows) {
+      if (r.kind === "team") tc++;
+      else if (r.agent) ac[r.agent] = (ac[r.agent] ?? 0) + 1;
+    }
+    return { agentCounts: ac, teamCount: tc };
+  }, [rows]);
+
+  const sortedAgents = useMemo(() => {
+    const list = [...(data?.agents ?? [])];
+    // Include any agent ID referenced in rows/live preset even if not yet listed
+    const seen = new Set(list.map((a) => a.id));
+    if (scope.kind === "agent" && !seen.has(scope.id)) {
+      list.push({ id: scope.id, name: live[scope.id]?.name || scope.id, team: live[scope.id]?.team || team });
+    }
+    return list.sort((a, b) => (agentCounts[b.id] ?? 0) - (agentCounts[a.id] ?? 0) || a.name.localeCompare(b.name));
+  }, [data, agentCounts, scope, live, team]);
+
+  const filteredAgents = useMemo(() => {
+    const s = agentQ.trim().toLowerCase();
+    if (!s) return sortedAgents;
+    return sortedAgents.filter((a) => {
+      const role = live[a.id]?.role ?? "";
+      return a.name.toLowerCase().includes(s) || a.id.toLowerCase().includes(s) || role.toLowerCase().includes(s);
+    });
+  }, [sortedAgents, agentQ, live]);
+
+  const selectScope = (next: MemScope) => {
+    setScope(next);
+    if (next.kind === "team") setKind("all");
+    else if (next.kind === "agent" && kind === "team") setKind("all");
+    picker.setOpen(false);
+  };
+
+  const scopeRows = useMemo(() => {
+    if (scope.kind === "all") return rows;
+    if (scope.kind === "team") return rows.filter((r) => r.kind === "team");
+    return rows.filter((r) => r.kind !== "team" && r.agent === scope.id);
+  }, [rows, scope]);
+
   const since = range === "all" ? 0 : Date.now() - Number(range) * 86400000;
   const filteredSemHits = semHits
     ? semHits.hits.filter((h) => {
@@ -215,21 +263,27 @@ export function MemoryPage() {
         return true;
       })
     : [];
-  const shown = rows.filter((r) => {
-    if (kind !== "all" && group(r.kind) !== kind) return false;
-    if (agent && r.agent !== agent) return false;
-    if (since) {
-      const d = savedAt(r.saved);
-      if (!d || d.getTime() < since - 86400000 * (r.saved && r.saved.length === 10 ? 1 : 0)) return false;
+  const shown = useMemo(
+    () =>
+      scopeRows.filter((r) => {
+        if (scope.kind !== "team" && kind !== "all" && group(r.kind) !== kind) return false;
+        if (since) {
+          const d = savedAt(r.saved);
+          if (!d || d.getTime() < since - 86400000 * (r.saved && r.saved.length === 10 ? 1 : 0)) return false;
+        }
+        return matches(r, q);
+      }),
+    [scopeRows, scope.kind, kind, since, q],
+  );
+
+  const counts = useMemo(() => {
+    const c: Record<KindFilter, number> = { all: 0, memory: 0, team: 0, working: 0, doc: 0 };
+    for (const r of scopeRows) {
+      c.all++;
+      c[group(r.kind)]++;
     }
-    return matches(r, q);
-  });
-  const counts: Record<KindFilter, number> = { all: 0, memory: 0, team: 0, working: 0, doc: 0 };
-  for (const r of rows) {
-    if (agent && r.agent !== agent) continue;
-    counts.all++;
-    counts[group(r.kind)]++;
-  }
+    return c;
+  }, [scopeRows]);
 
   // grouped by who knows it: each agent, then each team
   const groups = useMemo(() => {
@@ -243,6 +297,17 @@ export function MemoryPage() {
     return [...m.entries()].sort((a, b) => order(a[0]) - order(b[0]) || b[1].length - a[1].length);
   }, [shown]);
 
+  const allFolded = groups.length > 1 && groups.every(([k]) => !!collapsed[k]);
+  const toggleAllGroups = () => {
+    if (allFolded) {
+      setCollapsed({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const [k] of groups) next[k] = true;
+      setCollapsed(next);
+    }
+  };
+
   const patch = (r: Row, next: Partial<MemEntry> | null) => {
     if (r.kind === "doc") return;
     setData((d) => {
@@ -252,13 +317,13 @@ export function MemoryPage() {
     });
   };
 
-  const agentList = data?.agents ?? [];
-  const hasFilters = !!(q.trim() || agent || range !== "all" || kind !== "all");
+  const hasSubFilters = !!(q.trim() || range !== "all" || kind !== "all");
+  const hasFilters = hasSubFilters || scope.kind !== "all";
   const resetFilters = () => {
     setQ("");
-    setAgent("");
     setRange("all");
     setKind("all");
+    if (!hasSubFilters) setScope({ kind: "all" });
   };
 
   const isNeural = semInfo?.status.mode === "neural";
@@ -287,7 +352,7 @@ export function MemoryPage() {
     </button>
   ) : null;
 
-  const KINDS: KindFilter[] = ["all", "memory", "team", "working", "doc"];
+  const visibleKinds: KindFilter[] = scope.kind === "team" ? [] : scope.kind === "agent" ? ["all", "memory", "working", "doc"] : ["all", "memory", "team", "working", "doc"];
   const RANGES: { id: Range; label: Key }[] = [
     { id: "all", label: "memp.anyTime" },
     { id: "1", label: "memp.d1" },
@@ -295,212 +360,398 @@ export function MemoryPage() {
     { id: "30", label: "memp.d30" },
   ];
 
-  return (
-    <>
-      <Head title={t("memp.title")} sub={t("memp.sub")} right={headerRight} />
-      <div className="vb memp">
-        {semOpen && semInfo && desktopTier && (
-          <SemanticEngineDrawer info={semInfo} onChange={setSemInfo} onClose={() => setSemOpen(false)} />
-        )}
+  const showTeamNav = teamCount > 0 || (data?.teams?.length ?? 0) > 0;
+  const showAgentSearch = sortedAgents.length > 4;
+  const focusedLive = scope.kind === "agent" ? live[scope.id] : undefined;
+  const focusedName = scope.kind === "agent" ? names[scope.id] || focusedLive?.name || scope.id : scope.kind === "team" ? t("memp.teamScope") : t("memp.allMemories");
 
-        <div className="memp-top">
-          <div className="memp-searchbar">
-            <label className="memp-search">
-              <Search size={15} aria-hidden />
-              <input type="search" value={q} placeholder={t("memp.searchPh")} aria-label={t("memp.searchPh")} onChange={(e) => setQ(e.target.value)} />
-              {q && (
-                <button type="button" className="ix" aria-label={t("memp.clear")} onClick={() => setQ("")}>
-                  <X size={13} />
+  const renderScopeNav = (inPopover = false) => (
+    <>
+      <div className="memnav-top">
+        <button type="button" className="memnav-item" aria-current={scope.kind === "all"} onClick={() => selectScope({ kind: "all" })}>
+          <span className="memnav-ico all" aria-hidden>
+            <Layers size={14} />
+          </span>
+          <span className="memnav-nm">{t("memp.allMemories")}</span>
+          <span className={"memnav-cnt" + (rows.length === 0 ? " zero" : "")}>{rows.length}</span>
+        </button>
+        {showTeamNav && (
+          <button type="button" className="memnav-item" aria-current={scope.kind === "team"} onClick={() => selectScope({ kind: "team" })}>
+            <span className="memnav-ico team" aria-hidden>
+              <Users size={14} />
+            </span>
+            <span className="memnav-nm">{t("memp.teamScope")}</span>
+            <span className={"memnav-cnt" + (teamCount === 0 ? " zero" : "")}>{teamCount}</span>
+          </button>
+        )}
+      </div>
+
+      {sortedAgents.length > 0 && (
+        <>
+          <div className="memnav-sec">
+            <span>{t("memp.agentsSection")}</span>
+            <span className="memnav-seccnt">{sortedAgents.length}</span>
+          </div>
+          {showAgentSearch && (
+            <label className="memnav-search">
+              <Search size={13} aria-hidden />
+              <input
+                type="search"
+                value={agentQ}
+                placeholder={t("memp.filterAgentsPh")}
+                aria-label={t("memp.filterAgentsPh")}
+                onChange={(e) => setAgentQ(e.target.value)}
+              />
+              {agentQ && (
+                <button type="button" className="ix" aria-label={t("memp.clear")} onClick={() => setAgentQ("")}>
+                  <X size={12} />
                 </button>
               )}
             </label>
-            <span className="memp-sep" aria-hidden />
-            <div className="memp-modes" role="radiogroup" aria-label={t("sem.modeLabel")}>
-              {(["hybrid", "semantic", "lexical"] as const).map((m) => (
-                <button key={m} type="button" role="radio" className={"memp-mbtn" + (searchMode === m ? " on" : "")} aria-checked={searchMode === m} onClick={() => setSearchMode(m)}>
-                  {t(`sem.match.${m}` as Key)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="memp-ribbon">
-            <div className="memp-agents" role="radiogroup" aria-label={t("memp.fAgent")}>
-              <button type="button" role="radio" className={"memp-chip" + (!agent ? " on" : "")} aria-checked={!agent} onClick={() => setAgent("")}>
-                {t("memp.allAgents")}
-              </button>
-              {agentList.map((a) => {
+          )}
+          <div className={"memnav-list" + (inPopover ? " inpop" : "")}>
+            {filteredAgents.length === 0 ? (
+              <div className="memnav-empty small muted">{t("memp.noAgentsMatch")}</div>
+            ) : (
+              filteredAgents.map((a) => {
                 const liveAgent = live[a.id];
+                const cnt = agentCounts[a.id] ?? 0;
+                const active = scope.kind === "agent" && scope.id === a.id;
                 return (
-                  <button key={a.id} type="button" role="radio" className={"memp-chip" + (agent === a.id ? " on" : "")} aria-checked={agent === a.id} onClick={() => setAgent(agent === a.id ? "" : a.id)}>
-                    {liveAgent ? <Avatar agent={liveAgent} size={16} /> : <Brain size={12} />}
-                    <span>{a.name}</span>
+                  <button
+                    key={a.id}
+                    type="button"
+                    className={"memnav-item" + (cnt === 0 ? " zero" : "")}
+                    aria-current={active}
+                    title={liveAgent?.role ? `${a.name} · ${liveAgent.role}` : a.name}
+                    onClick={() => selectScope({ kind: "agent", id: a.id })}
+                  >
+                    {liveAgent ? (
+                      <Avatar agent={liveAgent} size={20} />
+                    ) : (
+                      <span className="memnav-ico" aria-hidden>
+                        <Brain size={12} />
+                      </span>
+                    )}
+                    <span className="memnav-nm">{a.name}</span>
+                    <span className={"memnav-cnt" + (cnt === 0 ? " zero" : "")}>{cnt}</span>
                   </button>
                 );
-              })}
-            </div>
-            <div className="memp-range" role="radiogroup" aria-label={t("memp.fDate")}>
-              {RANGES.map((rg) => (
-                <button key={rg.id} type="button" role="radio" className={"memp-rbtn" + (range === rg.id ? " on" : "")} aria-checked={range === rg.id} onClick={() => setRange(rg.id)}>
-                  {t(rg.label)}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="memp-kinds" role="tablist" aria-label={t("memp.fKind")}>
-          {KINDS.map((k) => (
-            <button key={k} type="button" role="tab" aria-selected={kind === k} className="memp-kind" data-kind={k} onClick={() => setKind(k)}>
-              <span className="memp-kico" aria-hidden>
-                {TAB_ICON[k]}
-              </span>
-              <span className="memp-klbl">{k === "all" ? t("memp.kAll") : t(`memp.g.${k}` as Key)}</span>
-              <span className="n">{counts[k]}</span>
-            </button>
-          ))}
-        </div>
-
-        {useServerSearch ? (
-          <div className="sem-hits">
-            {semLoading && <Skeleton kind="rows" />}
-            {!semLoading && semErr && <EmptyState compact icon={<Sparkles size={18} />} title={t("sem.searchFailed")} desc={semErr} />}
-            {!semLoading && !semErr && semHits && filteredSemHits.length === 0 && (
-              <EmptyState
-                compact
-                icon={<Search size={18} />}
-                title={t("memp.noMatch")}
-                desc={t("memp.noMatchDesc")}
-                action={
-                  hasFilters ? (
-                    <button className="btn sm" type="button" onClick={resetFilters}>
-                      {t("memp.clearFilters")}
-                    </button>
-                  ) : undefined
-                }
-              />
+              })
             )}
-            {!semLoading && !semErr && semHits && filteredSemHits.length > 0 && (
-              <>
-                <div className="sem-hits-h">
-                  <span>{t("sem.hitsCount", { n: filteredSemHits.length })}</span>
-                  <span className="mono">{semHits.model}</span>
+          </div>
+        </>
+      )}
+    </>
+  );
+
+  return (
+    <div className="center memshell">
+      <div className={"chead memhead" + (desktop() ? "" : " web")}>
+        {(!listOpen || !desktop()) && <ListToggle />}
+        <span className="who">
+          <Brain size={16} />
+          <span className="nm">{t("memp.title")}</span>
+          <span className="role">{t("memp.sub")}</span>
+        </span>
+        <span className="tr">{headerRight}</span>
+      </div>
+
+      <div className="membody">
+        <nav className="memnav" aria-label={t("memp.navTitle")}>
+          {renderScopeNav(false)}
+        </nav>
+
+        <div className="memmain">
+          <div className="memp-inner">
+            {semOpen && semInfo && desktopTier && (
+              <SemanticEngineDrawer info={semInfo} onChange={setSemInfo} onClose={() => setSemOpen(false)} />
+            )}
+
+            <div className="memp-mscope">
+              <button
+                ref={picker.ref}
+                type="button"
+                className="memp-mpick"
+                aria-expanded={picker.open}
+                aria-haspopup="menu"
+                onClick={picker.toggle}
+              >
+                {scope.kind === "agent" ? (
+                  focusedLive ? <Avatar agent={focusedLive} size={18} /> : <Brain size={14} />
+                ) : scope.kind === "team" ? (
+                  <Users size={14} />
+                ) : (
+                  <Layers size={14} />
+                )}
+                <span className="memp-mpick-nm">{focusedName}</span>
+                <span className="memnav-cnt">{scopeRows.length}</span>
+                <ChevronDown size={14} className="muted" />
+              </button>
+              <Popover anchor={picker.anchor} open={picker.open} onClose={picker.close} className="mempop" width={264}>
+                {renderScopeNav(true)}
+              </Popover>
+            </div>
+
+            {scope.kind !== "all" && (
+              <div className="memp-scope">
+                {scope.kind === "agent" ? (
+                  focusedLive ? (
+                    <Avatar agent={focusedLive} size={30} />
+                  ) : (
+                    <span className="memp-sico">
+                      <Brain size={16} />
+                    </span>
+                  )
+                ) : (
+                  <span className="memp-sico team">
+                    <Users size={16} />
+                  </span>
+                )}
+                <div className="memp-smeta">
+                  <div className="memp-stitle">
+                    <b>{focusedName}</b>
+                    <span className="memp-gn">{t("memp.n", { n: scopeRows.length })}</span>
+                  </div>
+                  {scope.kind === "agent" && focusedLive?.role && <span className="small muted">{focusedLive.role}</span>}
                 </div>
-                <div className="memp-list">
-                  {filteredSemHits.map((h, i) => {
-                    const scorePct = Math.round(Math.min(1, Math.max(0, h.score)) * 100);
-                    const agName = h.agent ? names[h.agent] || live[h.agent]?.name || h.agent : "";
-                    const modeKey = (h.matchMode === "hybrid" || h.matchMode === "semantic" || h.matchMode === "lexical" ? `sem.match.${h.matchMode}` : "sem.match.hybrid") as Key;
-                    return (
-                      <div key={`${h.kind}-${h.session ?? h.agent ?? ""}-${h.seq}-${i}`} className="sem-hit" data-kind={h.kind === "message" ? "doc" : "memory"}>
-                        <span className="memrow-ico" title={h.kind === "message" ? t("sem.hitMessage") : t("memp.k.memory")}>
-                          {h.kind === "message" ? <MessageSquare size={14} /> : <Brain size={14} />}
+                <button type="button" className="memp-sback" onClick={() => selectScope({ kind: "all" })}>
+                  <span>{t("memp.backAll")}</span>
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+
+            <div className="memp-top">
+              <div className="memp-searchbar">
+                <label className="memp-search">
+                  <Search size={15} aria-hidden />
+                  <input type="search" value={q} placeholder={t("memp.searchPh")} aria-label={t("memp.searchPh")} onChange={(e) => setQ(e.target.value)} />
+                  {q && (
+                    <button type="button" className="ix" aria-label={t("memp.clear")} onClick={() => setQ("")}>
+                      <X size={13} />
+                    </button>
+                  )}
+                </label>
+                {scope.kind !== "team" && (
+                  <>
+                    <span className="memp-sep" aria-hidden />
+                    <div className="memp-modes" role="radiogroup" aria-label={t("sem.modeLabel")}>
+                      {(["hybrid", "semantic", "lexical"] as const).map((m) => (
+                        <button key={m} type="button" role="radio" className={"memp-mbtn" + (searchMode === m ? " on" : "")} aria-checked={searchMode === m} onClick={() => setSearchMode(m)}>
+                          {t(`sem.match.${m}` as Key)}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="memp-bar">
+                {visibleKinds.length > 0 && (
+                  <div className="memp-kinds" role="tablist" aria-label={t("memp.fKind")}>
+                    {visibleKinds.map((k) => (
+                      <button key={k} type="button" role="tab" aria-selected={kind === k} className="memp-kind" data-kind={k} onClick={() => setKind(k)}>
+                        <span className="memp-kico" aria-hidden>
+                          {TAB_ICON[k]}
                         </span>
-                        <div className="sem-hit-main">
-                          <div className="sem-hit-top">
-                            <span className="sem-score">
-                              {scorePct}%
-                              <i className="sem-score-bar" aria-hidden>
-                                <b style={{ width: `${scorePct}%` }} />
-                              </i>
+                        <span className="memp-klbl">{k === "all" ? t("memp.kAll") : t(`memp.g.${k}` as Key)}</span>
+                        <span className="n">{counts[k]}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="memp-range" role="radiogroup" aria-label={t("memp.fDate")}>
+                  {RANGES.map((rg) => (
+                    <button key={rg.id} type="button" role="radio" className={"memp-rbtn" + (range === rg.id ? " on" : "")} aria-checked={range === rg.id} onClick={() => setRange(rg.id)}>
+                      {t(rg.label)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {useServerSearch ? (
+              <div className="sem-hits">
+                {semLoading && <Skeleton kind="rows" />}
+                {!semLoading && semErr && <EmptyState compact icon={<Sparkles size={18} />} title={t("sem.searchFailed")} desc={semErr} />}
+                {!semLoading && !semErr && semHits && filteredSemHits.length === 0 && (
+                  <EmptyState
+                    compact
+                    icon={<Search size={18} />}
+                    title={t("memp.noMatch")}
+                    desc={t("memp.noMatchDesc")}
+                    action={
+                      hasFilters ? (
+                        <button className="btn sm" type="button" onClick={resetFilters}>
+                          {t("memp.clearFilters")}
+                        </button>
+                      ) : undefined
+                    }
+                  />
+                )}
+                {!semLoading && !semErr && semHits && filteredSemHits.length > 0 && (
+                  <>
+                    <div className="sem-hits-h">
+                      <span>{t("sem.hitsCount", { n: filteredSemHits.length })}</span>
+                      <span className="mono">{semHits.model}</span>
+                    </div>
+                    <div className="memp-list">
+                      {filteredSemHits.map((h, i) => {
+                        const scorePct = Math.round(Math.min(1, Math.max(0, h.score)) * 100);
+                        const agName = h.agent ? names[h.agent] || live[h.agent]?.name || h.agent : "";
+                        const modeKey = (h.matchMode === "hybrid" || h.matchMode === "semantic" || h.matchMode === "lexical" ? `sem.match.${h.matchMode}` : "sem.match.hybrid") as Key;
+                        return (
+                          <div key={`${h.kind}-${h.session ?? h.agent ?? ""}-${h.seq}-${i}`} className="sem-hit" data-kind={h.kind === "message" ? "doc" : "memory"}>
+                            <span className="memrow-ico" title={h.kind === "message" ? t("sem.hitMessage") : t("memp.k.memory")}>
+                              {h.kind === "message" ? <MessageSquare size={14} /> : <Brain size={14} />}
                             </span>
-                            <span className={"sem-mode " + h.matchMode}>{t(modeKey)}</span>
-                            <span className="sem-kind-lbl">{h.kind === "message" ? t("sem.hitMessage") : t("memp.k.memory")}</span>
-                            {agName && <span className="small muted">· {agName}</span>}
-                            {h.time && <span className="small muted">· {whenLabel(h.time)}</span>}
+                            <div className="sem-hit-main">
+                              <div className="sem-hit-top">
+                                <span className="sem-score">
+                                  {scorePct}%
+                                  <i className="sem-score-bar" aria-hidden>
+                                    <b style={{ width: `${scorePct}%` }} />
+                                  </i>
+                                </span>
+                                <span className={"sem-mode " + h.matchMode}>{t(modeKey)}</span>
+                                <span className="sem-kind-lbl">{h.kind === "message" ? t("sem.hitMessage") : t("memp.k.memory")}</span>
+                                {agName && <span className="small muted">· {agName}</span>}
+                                {h.time && <span className="small muted">· {whenLabel(h.time)}</span>}
+                              </div>
+                              <div className="sem-hit-txt">
+                                <Hl text={h.snippet || h.text} q={q} />
+                              </div>
+                              {h.session && (
+                                <div className="sem-hit-meta">
+                                  <button
+                                    className="memrow-src"
+                                    type="button"
+                                    onClick={() => {
+                                      openSession(h.session!);
+                                      if (h.kind === "message" && h.seq > 0) setState({ jump: { session: h.session!, seq: h.seq } });
+                                    }}
+                                  >
+                                    <MessageSquare size={11} />
+                                    <span>{t("sem.jumpChat")}</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
-                          <div className="sem-hit-txt">
-                            <Hl text={h.snippet || h.text} q={q} />
-                          </div>
-                          {h.session && (
-                            <div className="sem-hit-meta">
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <>
+                {!data && !err && <Skeleton kind="rows" />}
+                {err && <EmptyState icon={<Brain size={18} />} title={t("memp.loadFailed")} desc={err} action={<button className="btn" type="button" onClick={load}>{t("common.retry")}</button>} />}
+                {data && rows.length === 0 && <MemoryEmptyGuide />}
+                {data && rows.length > 0 && scopeRows.length === 0 && (
+                  <EmptyState
+                    compact
+                    icon={scope.kind === "team" ? <Users size={18} /> : <Brain size={18} />}
+                    title={scope.kind === "team" ? t("memp.teamEmptyMain") : t("memp.agentEmptyMain")}
+                    desc={scope.kind === "team" ? t("memp.emptyTeamDesc") : t("memp.agentEmptyMainDesc")}
+                  />
+                )}
+                {data && scopeRows.length > 0 && shown.length === 0 && (
+                  <EmptyState
+                    compact
+                    icon={<Search size={18} />}
+                    title={t("memp.noMatch")}
+                    desc={t("memp.noMatchDesc")}
+                    action={
+                      hasFilters ? (
+                        <button className="btn sm" type="button" onClick={resetFilters}>
+                          {t("memp.clearFilters")}
+                        </button>
+                      ) : undefined
+                    }
+                  />
+                )}
+
+                {scope.kind === "agent" && shown.length > 0 && (
+                  <div className="memp-list memp-flat">
+                    {shown.map((r, i) => (
+                      <MemRow key={r.kind + (r.line ?? "") + (r.name ?? "") + (r.raw ?? r.text) + i} r={r} q={q} agentName={r.agent ? names[r.agent] || r.agent : ""} onPatch={(n) => patch(r, n)} />
+                    ))}
+                  </div>
+                )}
+
+                {scope.kind !== "agent" && shown.length > 0 && (
+                  <>
+                    {groups.length > 1 && (
+                      <div className="memp-gtools">
+                        <span className="small muted">{t("memp.groupsSummary", { groups: groups.length, n: shown.length })}</span>
+                        <button type="button" className="memp-gtool" onClick={toggleAllGroups}>
+                          {allFolded ? <ChevronsUpDown size={13} /> : <ChevronsDownUp size={13} />}
+                          <span>{allFolded ? t("memp.expandAll") : t("memp.collapseAll")}</span>
+                        </button>
+                      </div>
+                    )}
+                    {groups.map(([key, list]) => {
+                      const isTeam = key.startsWith("t:");
+                      const id = key.slice(2);
+                      const a: AgentView | undefined = isTeam ? undefined : live[id];
+                      const isFolded = !!collapsed[key];
+                      const hideHeader = scope.kind === "team" && groups.length === 1;
+                      return (
+                        <section className={"memp-group" + (hideHeader ? " flat" : "")} key={key}>
+                          {!hideHeader && (
+                            <div className="memp-gh">
                               <button
-                                className="memrow-src"
                                 type="button"
-                                onClick={() => {
-                                  openSession(h.session!);
-                                  if (h.kind === "message" && h.seq > 0) setState({ jump: { session: h.session!, seq: h.seq } });
-                                }}
+                                className="memp-ghtog"
+                                aria-expanded={!isFolded}
+                                onClick={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
                               >
-                                <MessageSquare size={11} />
-                                <span>{t("sem.jumpChat")}</span>
+                                <span className="memp-gchev" aria-hidden>
+                                  {isFolded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                                </span>
+                                {isTeam ? (
+                                  <span className="memp-gico">
+                                    <Users size={14} />
+                                  </span>
+                                ) : a ? (
+                                  <Avatar agent={a} size={22} />
+                                ) : (
+                                  <span className="memp-gico">
+                                    <Brain size={14} />
+                                  </span>
+                                )}
+                                <b>{isTeam ? t("memp.teamOf", { name: teamName[id] || id }) : names[id] || id}</b>
+                                <span className="memp-gn">{t("memp.n", { n: list.length })}</span>
                               </button>
+                              <span className="memp-gline" aria-hidden />
+                              {!isTeam && scope.kind === "all" && (
+                                <button type="button" className="memp-gfocus" onClick={() => selectScope({ kind: "agent", id })}>
+                                  {t("memp.focusAgent")}
+                                </button>
+                              )}
                             </div>
                           )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                          {(!isFolded || hideHeader) && (
+                            <div className="memp-list">
+                              {list.map((r, i) => (
+                                <MemRow key={r.kind + (r.line ?? "") + (r.name ?? "") + (r.raw ?? r.text) + i} r={r} q={q} agentName={r.agent ? names[r.agent] || r.agent : ""} onPatch={(n) => patch(r, n)} />
+                              ))}
+                            </div>
+                          )}
+                        </section>
+                      );
+                    })}
+                  </>
+                )}
               </>
             )}
           </div>
-        ) : (
-          <>
-            {!data && !err && <Skeleton kind="rows" />}
-            {err && <EmptyState icon={<Brain size={18} />} title={t("memp.loadFailed")} desc={err} action={<button className="btn" type="button" onClick={load}>{t("common.retry")}</button>} />}
-            {data && rows.length === 0 && <MemoryEmptyGuide />}
-            {data && rows.length > 0 && shown.length === 0 && (
-              <EmptyState
-                compact
-                icon={<Search size={18} />}
-                title={t("memp.noMatch")}
-                desc={t("memp.noMatchDesc")}
-                action={
-                  hasFilters ? (
-                    <button className="btn sm" type="button" onClick={resetFilters}>
-                      {t("memp.clearFilters")}
-                    </button>
-                  ) : undefined
-                }
-              />
-            )}
-
-            {groups.map(([key, list]) => {
-              const isTeam = key.startsWith("t:");
-              const id = key.slice(2);
-              const a: AgentView | undefined = isTeam ? undefined : live[id];
-              const isFolded = !!collapsed[key];
-              return (
-                <section className="memp-group" key={key}>
-                  <button
-                    type="button"
-                    className="memp-gh"
-                    aria-expanded={!isFolded}
-                    onClick={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
-                  >
-                    <span className="memp-gchev" aria-hidden>
-                      {isFolded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-                    </span>
-                    {isTeam ? (
-                      <span className="memp-gico">
-                        <Users size={14} />
-                      </span>
-                    ) : a ? (
-                      <Avatar agent={a} size={24} />
-                    ) : (
-                      <span className="memp-gico">
-                        <Brain size={14} />
-                      </span>
-                    )}
-                    <b>{isTeam ? t("memp.teamOf", { name: teamName[id] || id }) : names[id] || id}</b>
-                    <span className="memp-gn">{t("memp.n", { n: list.length })}</span>
-                    <span className="memp-gline" aria-hidden />
-                  </button>
-                  {!isFolded && (
-                    <div className="memp-list">
-                      {list.map((r, i) => (
-                        <MemRow key={r.kind + (r.line ?? "") + (r.name ?? "") + (r.raw ?? r.text) + i} r={r} q={q} agentName={r.agent ? names[r.agent] || r.agent : ""} onPatch={(n) => patch(r, n)} />
-                      ))}
-                    </div>
-                  )}
-                </section>
-              );
-            })}
-          </>
-        )}
+        </div>
       </div>
-    </>
+    </div>
   );
 }
 

@@ -18,8 +18,9 @@ export function Desk() {
   const page = useStore((s) => s.desk);
   const listOpen = useStore((s) => s.listOpen);
   const manage = useStore((s) => s.tier === "desktop");
-  // the library brings its own header and panes
+  // the library and memory pages bring their own headers and split panes
   if (page === "library" && manage) return <LibraryPage />;
+  if (page === "memory" && manage) return <MemoryPage />;
   return (
     <div className="center desk" data-desk={page}>
       {(!listOpen || !desktop()) && (
@@ -29,7 +30,6 @@ export function Desk() {
       )}
       <div className="vw">
         {page === "auto" && manage && <Automation />}
-        {page === "memory" && manage && <MemoryPage />}
         {!manage && <p className="tiernote">{t("tier.mobileNote")}</p>}
       </div>
     </div>
