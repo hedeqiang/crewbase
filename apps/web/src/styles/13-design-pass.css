@@ -12,12 +12,7 @@
 @keyframes toast-in { from { opacity: 0; translate: 0 10px; scale: .96; } }
 @keyframes toast-out { to { opacity: 0; translate: 0 6px; scale: .98; } }
 
-/* a reply's model · speed · tokens · cost: on hover (and always on touch
-   screens, which have no hover) */
-@media (hover: hover) {
-  .replystats { opacity: 0; transition: opacity var(--dur-hover) ease; }
-  .m-agent:hover .replystats, .tans:hover .replystats, .m-agent:focus-within .replystats { opacity: 1; }
-}
+/* a reply's model · speed · tokens · cost stays directly visible above actions & turn trace */
 
 /* list rows are not text to select (a right-click selected the name) */
 .lscroll .ci { -webkit-user-select: none; user-select: none; }
