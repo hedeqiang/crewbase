@@ -365,7 +365,7 @@ export function MemoryPage() {
   const focusedLive = scope.kind === "agent" ? live[scope.id] : undefined;
   const focusedName = scope.kind === "agent" ? names[scope.id] || focusedLive?.name || scope.id : scope.kind === "team" ? t("memp.teamScope") : t("memp.allMemories");
 
-  const renderScopeNav = (inPopover = false) => (
+  const renderScopeNav = () => (
     <>
       <div className="memnav-top">
         <button type="button" className="memnav-item" aria-current={scope.kind === "all"} onClick={() => selectScope({ kind: "all" })}>
@@ -409,7 +409,7 @@ export function MemoryPage() {
               )}
             </label>
           )}
-          <div className={"memnav-list" + (inPopover ? " inpop" : "")}>
+          <div className="memnav-list inpop">
             {filteredAgents.length === 0 ? (
               <div className="memnav-empty small muted">{t("memp.noAgentsMatch")}</div>
             ) : (
@@ -457,72 +457,53 @@ export function MemoryPage() {
         <span className="tr">{headerRight}</span>
       </div>
 
-      <div className="membody">
-        <nav className="memnav" aria-label={t("memp.navTitle")}>
-          {renderScopeNav(false)}
-        </nav>
+      <div className="memmain">
+        <div className="memp-inner">
+          {semOpen && semInfo && desktopTier && (
+            <SemanticEngineDrawer info={semInfo} onChange={setSemInfo} onClose={() => setSemOpen(false)} />
+          )}
 
-        <div className="memmain">
-          <div className="memp-inner">
-            {semOpen && semInfo && desktopTier && (
-              <SemanticEngineDrawer info={semInfo} onChange={setSemInfo} onClose={() => setSemOpen(false)} />
-            )}
-
-            <div className="memp-mscope">
-              <button
-                ref={picker.ref}
-                type="button"
-                className="memp-mpick"
-                aria-expanded={picker.open}
-                aria-haspopup="menu"
-                onClick={picker.toggle}
-              >
-                {scope.kind === "agent" ? (
-                  focusedLive ? <Avatar agent={focusedLive} size={18} /> : <Brain size={14} />
-                ) : scope.kind === "team" ? (
-                  <Users size={14} />
-                ) : (
-                  <Layers size={14} />
-                )}
-                <span className="memp-mpick-nm">{focusedName}</span>
-                <span className="memnav-cnt">{scopeRows.length}</span>
-                <ChevronDown size={14} className="muted" />
-              </button>
-              <Popover anchor={picker.anchor} open={picker.open} onClose={picker.close} className="mempop" width={264}>
-                {renderScopeNav(true)}
-              </Popover>
-            </div>
-
-            {scope.kind !== "all" && (
-              <div className="memp-scope">
-                {scope.kind === "agent" ? (
-                  focusedLive ? (
-                    <Avatar agent={focusedLive} size={30} />
+          <div className="memp-top">
+            <div className="memp-searchrow">
+              <div className="memp-scopepick">
+                <button
+                  ref={picker.ref}
+                  type="button"
+                  className={"memp-mpick" + (scope.kind !== "all" ? " on" : "")}
+                  aria-expanded={picker.open}
+                  aria-haspopup="menu"
+                  title={t("memp.fAgent")}
+                  onClick={picker.toggle}
+                >
+                  {scope.kind === "agent" ? (
+                    focusedLive ? <Avatar agent={focusedLive} size={18} /> : <Brain size={14} />
+                  ) : scope.kind === "team" ? (
+                    <Users size={14} />
                   ) : (
-                    <span className="memp-sico">
-                      <Brain size={16} />
-                    </span>
-                  )
-                ) : (
-                  <span className="memp-sico team">
-                    <Users size={16} />
-                  </span>
-                )}
-                <div className="memp-smeta">
-                  <div className="memp-stitle">
-                    <b>{focusedName}</b>
-                    <span className="memp-gn">{t("memp.n", { n: scopeRows.length })}</span>
-                  </div>
-                  {scope.kind === "agent" && focusedLive?.role && <span className="small muted">{focusedLive.role}</span>}
-                </div>
-                <button type="button" className="memp-sback" onClick={() => selectScope({ kind: "all" })}>
-                  <span>{t("memp.backAll")}</span>
-                  <X size={13} />
+                    <Layers size={14} />
+                  )}
+                  <span className="memp-mpick-nm">{focusedName}</span>
+                  <span className="memp-mpick-cnt">{scopeRows.length}</span>
+                  <ChevronDown size={13} className="muted" />
                 </button>
+                {scope.kind !== "all" && (
+                  <button
+                    type="button"
+                    className="memp-mpick-x"
+                    aria-label={t("memp.backAll")}
+                    title={t("memp.backAll")}
+                    onClick={() => selectScope({ kind: "all" })}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+                <Popover anchor={picker.anchor} open={picker.open} onClose={picker.close} className="mempop" width={276}>
+                  <nav className="mempop-nav" aria-label={t("memp.navTitle")}>
+                    {renderScopeNav()}
+                  </nav>
+                </Popover>
               </div>
-            )}
 
-            <div className="memp-top">
               <div className="memp-searchbar">
                 <label className="memp-search">
                   <Search size={15} aria-hidden />
@@ -546,30 +527,60 @@ export function MemoryPage() {
                   </>
                 )}
               </div>
+            </div>
 
-              <div className="memp-bar">
-                {visibleKinds.length > 0 && (
-                  <div className="memp-kinds" role="tablist" aria-label={t("memp.fKind")}>
-                    {visibleKinds.map((k) => (
-                      <button key={k} type="button" role="tab" aria-selected={kind === k} className="memp-kind" data-kind={k} onClick={() => setKind(k)}>
-                        <span className="memp-kico" aria-hidden>
-                          {TAB_ICON[k]}
-                        </span>
-                        <span className="memp-klbl">{k === "all" ? t("memp.kAll") : t(`memp.g.${k}` as Key)}</span>
-                        <span className="n">{counts[k]}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="memp-range" role="radiogroup" aria-label={t("memp.fDate")}>
-                  {RANGES.map((rg) => (
-                    <button key={rg.id} type="button" role="radio" className={"memp-rbtn" + (range === rg.id ? " on" : "")} aria-checked={range === rg.id} onClick={() => setRange(rg.id)}>
-                      {t(rg.label)}
+            <div className="memp-bar">
+              {visibleKinds.length > 0 && (
+                <div className="memp-kinds" role="tablist" aria-label={t("memp.fKind")}>
+                  {visibleKinds.map((k) => (
+                    <button key={k} type="button" role="tab" aria-selected={kind === k} className="memp-kind" data-kind={k} onClick={() => setKind(k)}>
+                      <span className="memp-kico" aria-hidden>
+                        {TAB_ICON[k]}
+                      </span>
+                      <span className="memp-klbl">{k === "all" ? t("memp.kAll") : t(`memp.g.${k}` as Key)}</span>
+                      <span className="n">{counts[k]}</span>
                     </button>
                   ))}
                 </div>
+              )}
+              <div className="memp-range" role="radiogroup" aria-label={t("memp.fDate")}>
+                {RANGES.map((rg) => (
+                  <button key={rg.id} type="button" role="radio" className={"memp-rbtn" + (range === rg.id ? " on" : "")} aria-checked={range === rg.id} onClick={() => setRange(rg.id)}>
+                    {t(rg.label)}
+                  </button>
+                ))}
               </div>
             </div>
+          </div>
+
+          {scope.kind !== "all" && (
+            <div className="memp-scope">
+              {scope.kind === "agent" ? (
+                focusedLive ? (
+                  <Avatar agent={focusedLive} size={28} />
+                ) : (
+                  <span className="memp-sico">
+                    <Brain size={15} />
+                  </span>
+                )
+              ) : (
+                <span className="memp-sico team">
+                  <Users size={15} />
+                </span>
+              )}
+              <div className="memp-smeta">
+                <div className="memp-stitle">
+                  <b>{focusedName}</b>
+                  <span className="memp-gn">{t("memp.n", { n: scopeRows.length })}</span>
+                </div>
+                {scope.kind === "agent" && focusedLive?.role && <span className="small muted">{focusedLive.role}</span>}
+              </div>
+              <button type="button" className="memp-sback" onClick={() => selectScope({ kind: "all" })}>
+                <span>{t("memp.backAll")}</span>
+                <X size={13} />
+              </button>
+            </div>
+          )}
 
             {useServerSearch ? (
               <div className="sem-hits">
@@ -748,7 +759,6 @@ export function MemoryPage() {
                 )}
               </>
             )}
-          </div>
         </div>
       </div>
     </div>

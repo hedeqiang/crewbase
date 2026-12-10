@@ -1,26 +1,24 @@
 /* 记忆 page (工作台) and the agent panel's 记忆 and 档案
    (components/Memory.tsx, components/Profile.tsx). */
 
-/* ---- full-height two-column workspace shell */
+/* ---- full-height single-column workspace shell + compact scope popover */
 .memshell { position: relative; }
 .memhead .who { gap: 8px; color: var(--text); min-width: 0; }
 .memhead .who svg { color: var(--seg-memory); flex: none; }
 .memhead .who .role { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.membody { flex: 1; min-height: 0; display: grid; grid-template-columns: 212px minmax(0, 1fr); }
 
-/* left scope & agent index rail */
-.memnav { border-right: 1px solid var(--border); padding: 12px 10px 14px; display: flex; flex-direction: column; min-height: 0; background: var(--raised); }
+/* scope & agent picker popover (shared across all viewport sizes) */
 .memnav-top { display: flex; flex-direction: column; gap: 2px; flex: none; }
-.memnav-sec { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 14px 10px 6px; font-size: var(--fs-11); font-weight: 600; color: var(--muted); letter-spacing: .02em; flex: none; }
+.memnav-sec { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 10px 10px 6px; font-size: var(--fs-11); font-weight: 600; color: var(--muted); letter-spacing: .02em; flex: none; }
 .memnav-seccnt { font-variant-numeric: tabular-nums; background: var(--sunken); color: var(--muted); border-radius: var(--r-pill); padding: 0 6px; line-height: 16px; }
-.memnav-search { display: flex; align-items: center; gap: 6px; height: 30px; margin: 0 2px 8px; padding: 0 6px 0 9px; border-radius: var(--r-8); border: 1px solid var(--border); background: var(--surface); color: var(--muted); flex: none; transition: border-color var(--dur-hover) ease, box-shadow var(--dur-hover) ease; }
-.memnav-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.memnav-search { display: flex; align-items: center; gap: 6px; height: 30px; margin: 0 2px 8px; padding: 0 6px 0 9px; border-radius: var(--r-8); border: 1px solid var(--border); background: var(--raised); color: var(--muted); flex: none; transition: border-color var(--dur-hover) ease, background var(--dur-hover) ease, box-shadow var(--dur-hover) ease; }
+.memnav-search:focus-within { border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 2px var(--accent-soft); }
 .memnav-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: var(--fs-12); color: var(--text); }
 .memnav-search input::placeholder { color: var(--muted); }
 .memnav-search input::-webkit-search-cancel-button { display: none; }
 .memnav-search .ix { width: 20px; height: 20px; flex: none; }
 .memnav-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
-.memnav-list.inpop { max-height: 280px; }
+.memnav-list.inpop { max-height: 300px; }
 .memnav-item { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 9px; border-radius: var(--r-8); font-size: var(--fs-13); color: var(--text2); text-align: left; width: 100%; flex: none; transition: background var(--dur-hover) ease, color var(--dur-hover) ease, opacity var(--dur-hover) ease; }
 .memnav-item:hover { background: var(--hover); color: var(--text); }
 .memnav-item[aria-current="true"] { background: var(--active); color: var(--text); font-weight: 500; }
@@ -36,32 +34,38 @@
 .memnav-item[aria-current="true"] .memnav-cnt { color: var(--text2); font-weight: 600; opacity: 1; }
 .memnav-empty { padding: 14px 10px; text-align: center; }
 
-/* narrow-screen scope picker popover */
-.memp-mscope { display: none; margin-bottom: 12px; }
-.memp-mpick { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 11px; border-radius: var(--r-10); border: 1px solid var(--border2); background: var(--surface); font-size: var(--fs-13); font-weight: 500; color: var(--text); max-width: 100%; }
+/* inline scope picker + search bar row */
+.memp-searchrow { display: flex; align-items: center; gap: 8px; }
+.memp-scopepick { display: inline-flex; align-items: center; flex: none; max-width: 240px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); box-shadow: 0 1px 2px rgba(20, 20, 20, .03); overflow: hidden; transition: border-color var(--dur-hover) ease, background var(--dur-hover) ease; }
+.memp-scopepick:hover { border-color: var(--text2); }
+.memp-mpick { display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 10px 0 11px; font-size: var(--fs-13); font-weight: 500; color: var(--text); min-width: 0; transition: background var(--dur-hover) ease; }
 .memp-mpick:hover { background: var(--hover); }
+.memp-mpick.on { background: var(--raised); }
 .memp-mpick-nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memp-mpick-cnt { font-size: var(--fs-11); font-weight: 600; color: var(--muted); background: var(--sunken); border-radius: var(--r-pill); padding: 0 6px; line-height: 17px; font-variant-numeric: tabular-nums; flex: none; }
+.memp-mpick-x { display: grid; place-items: center; width: 28px; height: 38px; color: var(--muted); border-left: 1px solid var(--border); flex: none; transition: background var(--dur-hover) ease, color var(--dur-hover) ease; }
+.memp-mpick-x:hover { background: var(--hover); color: var(--text); }
 .mempop { padding: 8px; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border2); border-radius: var(--r-12); box-shadow: var(--menu-shadow); }
-.mempop .memnav-sec { padding-top: 10px; }
+.mempop-nav { display: flex; flex-direction: column; min-height: 0; }
 
-/* right scrollable memory pane */
+/* main scrollable memory pane */
 .memmain { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; }
-.memp-inner { max-width: 900px; width: 100%; padding: 18px 24px 48px; box-sizing: border-box; }
+.memp-inner { max-width: 920px; width: 100%; padding: 20px 28px 48px; box-sizing: border-box; }
 .memp-top { display: flex; flex-direction: column; gap: 10px; }
 
 /* focused agent / team header banner */
-.memp-scope { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; padding: 10px 12px; border-radius: var(--r-12); background: var(--raised); border: 1px solid var(--border); }
-.memp-sico { width: 30px; height: 30px; border-radius: var(--r-8); display: grid; place-items: center; flex: none; background: var(--active); color: var(--text2); }
+.memp-scope { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 10px 12px; border-radius: var(--r-12); background: var(--raised); border: 1px solid var(--border); }
+.memp-sico { width: 28px; height: 28px; border-radius: var(--r-8); display: grid; place-items: center; flex: none; background: var(--active); color: var(--text2); }
 .memp-sico.team { background: var(--accent-soft); color: var(--accent-text); }
 .memp-smeta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .memp-stitle { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.memp-stitle b { font-size: var(--fs-15); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memp-stitle b { font-size: var(--fs-14); font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .memp-smeta > .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .memp-sback { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px; border-radius: var(--r-pill); font-size: var(--fs-12); font-weight: 500; color: var(--text2); background: var(--surface); border: 1px solid var(--border); flex: none; transition: background var(--dur-hover) ease, color var(--dur-hover) ease, border-color var(--dur-hover) ease; }
 .memp-sback:hover { background: var(--hover); color: var(--text); border-color: var(--border2); }
 
 /* unified command search bar with embedded mode switcher */
-.memp-searchbar { display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 6px 4px 13px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); box-shadow: 0 1px 2px rgba(20, 20, 20, .03); transition: border-color var(--dur-hover) ease, box-shadow var(--dur-hover) ease; }
+.memp-searchbar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; min-height: 40px; padding: 4px 6px 4px 13px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); box-shadow: 0 1px 2px rgba(20, 20, 20, .03); transition: border-color var(--dur-hover) ease, box-shadow var(--dur-hover) ease; }
 .memp-searchbar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .memp-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; color: var(--muted); }
 .memp-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: var(--fs-14); color: var(--text); height: 30px; }
@@ -264,11 +268,10 @@
   .memhead .who .role { display: none; }
 }
 
-@media (max-width: 860px) {
-  .membody { grid-template-columns: minmax(0, 1fr); }
-  .memnav { display: none; }
-  .memp-mscope { display: block; }
+@media (max-width: 820px) {
   .memp-inner { padding: 14px 16px 32px; }
+  .memp-searchrow { flex-wrap: wrap; }
+  .memp-scopepick { max-width: 100%; }
   .memp-guide { grid-template-columns: 1fr; }
   .memrow { padding: 12px 12px; flex-wrap: wrap; }
   .memrow:not(.compact) .memrow-tools { order: 3; flex-basis: 100%; margin: 2px 0 -2px 40px; background: none; border: 0; box-shadow: none; padding: 0; opacity: 1; }
