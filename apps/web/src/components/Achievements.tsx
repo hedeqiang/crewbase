@@ -18,7 +18,7 @@ import { kfmt, usd } from "../format";
 import { getLang, t, type Key } from "../i18n";
 import { openDesk, setState, toast, useStore } from "../store";
 import { CATEGORY_ART, FRAMES, SET_ART } from "./achievements/art";
-import { Avatar } from "./Avatar";
+import { Avatar, FallbackAvatar } from "./Avatar";
 import { BadgeCrest } from "./BadgeCrest";
 import { EmptyState } from "./EmptyState";
 import { ListToggle } from "./Header";
@@ -306,7 +306,7 @@ export function AchievementsPage() {
                         </>
                       ) : (
                         <span className="ach-titlechip agent">
-                          {scopeAgent ? <Avatar agent={scopeAgent} size={14} /> : <Layers size={12} />}
+                          {scopeAgent ? <Avatar agent={scopeAgent} size={14} /> : <FallbackAvatar id={scopeAgentId} name={scopeLabel} size={14} />}
                           <span>{scopeLabel}</span>
                         </span>
                       )}
@@ -660,7 +660,13 @@ function ScopePicker({
         title={t("ach.scopeLabel")}
         onClick={menu.toggle}
       >
-        {scopeAgent ? <Avatar agent={scopeAgent} size={18} /> : <Layers size={14} />}
+        {scopeAgent ? (
+          <Avatar agent={scopeAgent} size={18} />
+        ) : scope.startsWith("agent:") ? (
+          <FallbackAvatar id={scope.slice(6)} name={label} size={18} />
+        ) : (
+          <Layers size={14} />
+        )}
         <span className="memp-mpick-nm">{label}</span>
         <span className="memp-mpick-cnt">{count}</span>
         <ChevronDown size={13} className="muted" />
@@ -707,13 +713,7 @@ function ScopePicker({
                       menu.close();
                     }}
                   >
-                    {live ? (
-                      <Avatar agent={live} size={20} />
-                    ) : (
-                      <span className="memnav-ico">
-                        <Trophy size={13} />
-                      </span>
-                    )}
+                    {live ? <Avatar agent={live} size={20} /> : <FallbackAvatar id={a.id} name={a.name} size={20} />}
                     <span className="memnav-nm">{a.name}</span>
                     <span className="memnav-cnt">{a.earnedCount}</span>
                   </button>
@@ -1057,7 +1057,7 @@ function Journal({ entries, badgeById, onOpen }: { entries: AchievementSnapshot[
                       <b>{b ? badgeTitle({ id: e.badgeId, hiddenLocked: false }) : e.badgeId}</b>
                       <span>{e.tier === 1 ? t("ach.journal.unlocked") : t("ach.journal.upgraded", { tier: t(`ach.tierFull.${e.tier}` as Key) })}</span>
                     </span>
-                    {ag && <Avatar agent={ag} size={18} />}
+                    {ag ? <Avatar agent={ag} size={18} /> : e.agent ? <FallbackAvatar id={e.agent} size={18} /> : null}
                     <span className="xp">+{TIER_XP[e.tier]} XP</span>
                   </button>
                 </li>
@@ -1236,13 +1236,7 @@ function BadgeDetailModal({
                       return (
                         <div key={c.agentId} className="ach-crow">
                           <span className="ach-cname">
-                            {live ? (
-                              <Avatar agent={live} size={18} />
-                            ) : (
-                              <span className="ach-cavatar" aria-hidden>
-                                {(c.name || "?").slice(0, 1).toUpperCase()}
-                              </span>
-                            )}
+                            {live ? <Avatar agent={live} size={18} /> : <FallbackAvatar id={c.agentId} name={c.name} size={18} />}
                             <span>{c.name}</span>
                           </span>
                           <span className="ach-cbar">

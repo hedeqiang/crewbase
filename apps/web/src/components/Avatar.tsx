@@ -238,6 +238,16 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name }: { colo
   );
 }
 
+/** Deterministic colourful creature avatar for a historical/deleted agent. */
+export function FallbackAvatar({ id, name, size = 18 }: { id: string; name?: string; size?: number }) {
+  const h = seed(id || name || "agent");
+  const palette = COLORS.filter((c) => c !== "#9b9ba3");
+  const color = palette[h % palette.length];
+  const shape = SHAPES[(h >>> 4) % SHAPES.length];
+  const face = FACES[(h >>> 9) % FACES.length];
+  return <AvatarRaw color={color} shape={shape} face={face} size={size} name={name || id} />;
+}
+
 /** The model an agent is running on now: a failover it is still on
  *  (features/router keeps it until a new task), else the first usable
  *  model of its order (activeModel skips one that is off or used up). */
