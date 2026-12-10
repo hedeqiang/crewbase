@@ -392,11 +392,13 @@ func (s *Service) agentTools() []*tools.Tool {
 		},
 		{
 			Name:        "ds_query",
-			Description: "Execute a strictly read-only SQL query (MySQL, PostgreSQL, ClickHouse, SQLite/CSV) or Elasticsearch JSON Query DSL (with aggs or hits). PII columns are automatically masked. Optionally set export_file to save the full masked result as a CSV in your workspace for Python/chart analysis.",
+			Description: "Execute a strictly read-only SQL query (MySQL, PostgreSQL, ClickHouse, SQLite/CSV), Elasticsearch JSON Query DSL, or Aliyun SLS log search / SQL analytics (`* | SELECT ...`). PII columns are automatically masked. Optionally set export_file to save the full masked result as a CSV in your workspace.",
 			Params: tools.Schema(map[string]any{
 				"datasource":  tools.Prop("string", "Data source ID or name."),
-				"query":       tools.Prop("string", "Read-only SQL statement (SELECT / WITH / EXPLAIN / SHOW) or Elasticsearch JSON Query DSL body."),
-				"index":       tools.Prop("string", "Elasticsearch index or index pattern (required only for elasticsearch driver)."),
+				"query":       tools.Prop("string", "Read-only SQL statement, Elasticsearch JSON Query DSL, or Aliyun SLS query (e.g. 'status >= 500 | SELECT service, count(*) AS cnt GROUP BY service')."),
+				"index":       tools.Prop("string", "Elasticsearch index/pattern OR Aliyun SLS Logstore name (required for elasticsearch and aliyun_sls)."),
+				"from":        tools.Prop("string", "Optional start time for Aliyun SLS (e.g. '-15m', '-1h', '-24h', '-7d', RFC3339, or Unix seconds; defaults to '-1h')."),
+				"to":          tools.Prop("string", "Optional end time for Aliyun SLS (e.g. 'now', RFC3339, or Unix seconds; defaults to 'now')."),
 				"limit":       tools.Prop("integer", "Optional row cap (default 500)."),
 				"explain":     tools.Prop("boolean", "Include EXPLAIN query plan for SQL sources."),
 				"export_file": tools.Prop("string", "Optional relative CSV file path inside workspace (e.g. 'analysis/orders.csv') to save query results for Python/chart analysis."),
@@ -407,6 +409,8 @@ func (s *Service) agentTools() []*tools.Tool {
 					Datasource string `json:"datasource"`
 					Query      string `json:"query"`
 					Index      string `json:"index"`
+					From       string `json:"from"`
+					To         string `json:"to"`
 					Limit      int    `json:"limit"`
 					Explain    bool   `json:"explain"`
 					ExportFile string `json:"export_file"`
@@ -425,6 +429,8 @@ func (s *Service) agentTools() []*tools.Tool {
 				res, err := s.ExecuteQuery(ctx, cfg.ID, QueryRequest{
 					Query:      a.Query,
 					Index:      a.Index,
+					From:       a.From,
+					To:         a.To,
 					Limit:      a.Limit,
 					Explain:    a.Explain,
 					ExportFile: a.ExportFile,

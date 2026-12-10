@@ -11,6 +11,7 @@ const DRIVER_BADGE: Record<DataSourceDriver, string> = {
   elasticsearch: "ES",
   clickhouse: "CH",
   sqlite: "SQ",
+  aliyun_sls: "SLS",
 };
 
 export function DriverBadge({ driver, size = "md" }: { driver: DataSourceDriver; size?: "sm" | "md" }) {
@@ -212,7 +213,13 @@ export function DataResultView({
       {showQuery && (
         <div className="ds-qdrawer">
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-            <span className="small muted">{res.driver === "elasticsearch" ? `POST /${res.index || ""}/_search` : "SQL"}</span>
+            <span className="small muted">
+              {res.driver === "elasticsearch"
+                ? `POST /${res.index || ""}/_search`
+                : res.driver === "aliyun_sls"
+                  ? `SLS · ${res.index || ""}`
+                  : "SQL"}
+            </span>
             <button type="button" className="btn sm ghost" onClick={copyQuery}>
               {copied ? <Check size={12} /> : <Copy size={12} />}
               {copied ? t("ds.res.copied") : t("ds.res.copy")}

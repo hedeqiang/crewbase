@@ -1,0 +1,203 @@
+package datasources
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
+)
+
+func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
+	const testAK = "LTAI5tTestAccessKey"
+	const testSK = "SuperSecretKeyForSLSTest123"
+	var incompleteCount atomic.Int32
+
+	// Mock Alibaba Cloud SLS REST server that strictly verifies HMAC-SHA1 Authorization signatures!
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Reconstruct query map with unescaped values per SLS V1 canonicalization spec
+		qMap := map[string]string{}
+		for k, vals := range r.URL.Query() {
+			if len(vals) > 0 {
+				qMap[k] = vals[0]
+			}
+		}
+		hdrs := map[string]string{
+			"Date":                  r.Header.Get("Date"),
+			"Content-MD5":           r.Header.Get("Content-MD5"),
+			"Content-Type":          r.Header.Get("Content-Type"),
+			"x-log-apiversion":      r.Header.Get("x-log-apiversion"),
+			"x-log-signaturemethod": r.Header.Get("x-log-signaturemethod"),
+			"x-log-bodyrawsize":     r.Header.Get("x-log-bodyrawsize"),
+		}
+		if sts := r.Header.Get("x-acs-security-token"); sts != "" {
+			hdrs["x-acs-security-token"] = sts
+		}
+		expectedAuth := signSLSRequest(r.Method, r.URL.Path, qMap, hdrs, testAK, testSK)
+		if got := r.Header.Get("Authorization"); got != expectedAuth {
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"errorCode":    "Unauthorized",
+				"errorMessage": "signature mismatch: got " + got,
+			})
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/logstores":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"count":     2,
+				"total":     2,
+				"logstores": []string{"app-gateway", "audit-internal"},
+			})
+		case "/logstores/app-gateway/index":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"keys": map[string]any{
+					"service":    map[string]any{"type": "text", "doc_value": true, "alias": "微服务名"},
+					"status":     map[string]any{"type": "long", "doc_value": true},
+					"latency_ms": map[string]any{"type": "double", "doc_value": true},
+					"user_phone": map[string]any{"type": "text", "doc_value": false},
+					"payload": map[string]any{
+						"type": "json",
+						"json_keys": map[string]any{
+							"region": map[string]any{"type": "text", "doc_value": true},
+						},
+					},
+				},
+			})
+		case "/logstores/app-gateway":
+			q := r.URL.Query().Get("query")
+			if strings.Contains(q, "|") {
+				// Simulate 1 Incomplete poll followed by Complete
+				if incompleteCount.Add(1) == 1 {
+					w.Header().Set("x-log-progress", "Incomplete")
+				} else {
+					w.Header().Set("x-log-progress", "Complete")
+				}
+				w.Header().Set("x-log-count", "2")
+				_ = json.NewEncoder(w).Encode([]map[string]any{
+					{"service": "checkout", "cnt": "42", "err_rate": "0.15", "avg_ms": "128.5"},
+					{"service": "search", "cnt": "100", "err_rate": "0", "avg_ms": "18.2"},
+				})
+				return
+			}
+			w.Header().Set("x-log-progress", "Complete")
+			w.Header().Set("x-log-count", "1")
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"__time__":   "1765353600",
+					"__source__": "10.0.1.12",
+					"service":    "checkout",
+					"status":     "502",
+					"user_phone": "13812345678",
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	root := t.TempDir()
+	creds := credentials.New()
+	v, err := credentials.OpenVault(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds.UseVault(v)
+	svc, err := NewService(root, creds, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ds, err := svc.Create(SaveRequest{
+		DataSourceConfig: DataSourceConfig{
+			Name:        "生产网关日志 SLS",
+			Driver:      DriverAliyunSLS,
+			Env:         "prod",
+			URL:         srv.URL,
+			Database:    "prod-k8s-logs",
+			Username:    testAK,
+			AutoMaskPII: true,
+			DenyTables:  []string{"audit-*"},
+		},
+		Password: testSK,
+	})
+	if err != nil {
+		t.Fatalf("create SLS ds failed: %v", err)
+	}
+
+	ctx := context.Background()
+	tr := svc.Test(ctx, SaveRequest{DataSourceConfig: ds.DataSourceConfig})
+	if !tr.OK || tr.TableCount != 2 {
+		t.Fatalf("SLS test failed: %+v", tr)
+	}
+
+	// SyncSchema: audit-internal filtered out by DenyTables; app-gateway indexes + json_keys + PII auto-masking discovered!
+	snap, err := svc.SyncSchema(ctx, ds.ID)
+	if err != nil || len(snap.Tables) != 1 || snap.Tables[0].Name != "app-gateway" {
+		t.Fatalf("unexpected SLS schema: err=%v snap=%+v", err, snap)
+	}
+	colByName := map[string]ColumnSchema{}
+	for _, c := range snap.Tables[0].Columns {
+		colByName[c.Name] = c
+	}
+	if !colByName["service"].Indexed || colByName["user_phone"].AutoMask != MaskPartial || colByName["payload.region"].Type != "text" {
+		t.Fatalf("unexpected SLS columns: %+v", colByName)
+	}
+
+	// 1. Raw log search: verify __time__ formatted & user_phone masked
+	rawRes, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{
+		Index: "app-gateway",
+		Query: "status >= 500",
+		From:  "-24h",
+		To:    "now",
+	}, "agent:a", "", "", "")
+	if err != nil || rawRes.RowCount != 1 {
+		t.Fatalf("SLS raw query failed: err=%v res=%+v", err, rawRes)
+	}
+	idx := map[string]int{}
+	for i, c := range rawRes.Columns {
+		idx[c.Name] = i
+	}
+	if rawRes.Rows[0][idx["user_phone"]] != "138****5678" {
+		t.Fatalf("expected masked SLS phone, got %v", rawRes.Rows[0][idx["user_phone"]])
+	}
+	if !strings.HasPrefix(rawRes.Rows[0][idx["__time__"]].(string), "2025-12-10") {
+		t.Fatalf("expected formatted __time__, got %v", rawRes.Rows[0][idx["__time__"]])
+	}
+
+	// 2. Analytic SQL query: verify Incomplete auto-retry + exact numeric parsing (int, 0.15, 0, 128.5)
+	sqlRes, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{
+		Index: "app-gateway",
+		Query: "* | SELECT service, count(*) AS cnt, avg(latency_ms) AS avg_ms GROUP BY service",
+		From:  "-1h",
+	}, "agent:a", "", "", "")
+	if err != nil || sqlRes.RowCount != 2 || sqlRes.Truncated {
+		t.Fatalf("SLS analytic query failed: err=%v res=%+v", err, sqlRes)
+	}
+	if incompleteCount.Load() != 2 {
+		t.Fatalf("expected 1 retry after Incomplete header, got %d requests", incompleteCount.Load())
+	}
+	sidx := map[string]int{}
+	for i, c := range sqlRes.Columns {
+		sidx[c.Name] = i
+	}
+	if sqlRes.Rows[0][sidx["cnt"]] != int64(42) || math.Abs(sqlRes.Rows[0][sidx["err_rate"]].(float64)-0.15) > 1e-6 || sqlRes.Rows[1][sidx["err_rate"]] != int64(0) {
+		t.Fatalf("SLS numeric parsing mismatch: %+v", sqlRes.Rows)
+	}
+
+	// 3. Guardrails: denylist logstore & mutating SQL after '|' blocked!
+	if _, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{Index: "audit-internal", Query: "*"}, "agent:a", "", "", ""); err == nil {
+		t.Fatal("expected denylisted logstore to be blocked")
+	}
+	if _, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{Index: "app-gateway", Query: "* | DROP TABLE logs"}, "agent:a", "", "", ""); err == nil {
+		t.Fatal("expected mutating SLS analytic SQL to be blocked")
+	}
+}

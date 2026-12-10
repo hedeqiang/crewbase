@@ -232,7 +232,7 @@ func normalizeConfig(c *DataSourceConfig, isNew bool) error {
 		return errors.New("data source name is required")
 	}
 	switch c.Driver {
-	case DriverMySQL, DriverPostgres, DriverElasticsearch, DriverClickHouse, DriverSQLite:
+	case DriverMySQL, DriverPostgres, DriverElasticsearch, DriverClickHouse, DriverSQLite, DriverAliyunSLS:
 	default:
 		return fmt.Errorf("unsupported driver %q", c.Driver)
 	}
@@ -410,6 +410,8 @@ func (s *Service) Test(ctx context.Context, req SaveRequest) TestResult {
 		res = testElasticsearch(ctx, conn)
 	case DriverClickHouse:
 		res = testClickHouse(ctx, conn)
+	case DriverAliyunSLS:
+		res = testAliyunSLS(ctx, conn)
 	default:
 		res = TestResult{OK: false, Error: fmt.Sprintf("unsupported driver %q", cfg.Driver)}
 	}
@@ -457,6 +459,8 @@ func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, e
 		snap, err = syncElasticsearchSchema(ctx, conn)
 	case DriverClickHouse:
 		snap, err = syncClickHouseSchema(ctx, conn)
+	case DriverAliyunSLS:
+		snap, err = syncAliyunSLSSchema(ctx, conn)
 	default:
 		return nil, fmt.Errorf("unsupported driver %q", cfg.Driver)
 	}
@@ -500,6 +504,8 @@ func (s *Service) ExecuteQuery(ctx context.Context, id string, req QueryRequest,
 		res, err = queryElasticsearch(ctx, conn, req)
 	case DriverClickHouse:
 		res, err = queryClickHouse(ctx, conn, req)
+	case DriverAliyunSLS:
+		res, err = queryAliyunSLS(ctx, conn, req)
 	default:
 		return nil, fmt.Errorf("unsupported driver %q", cfg.Driver)
 	}
@@ -687,7 +693,7 @@ func (s *Service) RenderPrompt(agentID string) string {
 	b.WriteString("1. **Always inspect schema first**: Never guess table names, column names, join keys, or enum values. Call `ds_search_schema` / `ds_describe` first.\n")
 	b.WriteString("2. **Honor business glossary & verified queries**: Follow every matching metric definition (e.g., excluding test orders/accounts, timezone rules, status filters) and state the exact definition used in your answer.\n")
 	b.WriteString("3. **Never approximate or compute aggregates in your head**: Compute sums, rates, YoY/MoM ratios, and percentiles via SQL/Elasticsearch aggregations or by exporting via `export_file` to the workspace and running Python. If a result is truncated, never sum the truncated sample.\n")
-	b.WriteString("4. **Elasticsearch aggregations**: Always use `.keyword` subfields for `terms`/sorting aggregations on text fields, and set `size: 0` when only aggregate numbers are needed.\n")
+	b.WriteString("4. **Elasticsearch & Aliyun SLS**: For ES, always use `.keyword` subfields for `terms`/sorting aggregations on text fields and set `size: 0` for aggregate-only queries. For Aliyun SLS (`aliyun_sls`), pass the Logstore name in `index`, optional `from`/`to` time range (e.g. `from: \"-1h\"`, `\"-24h\"`, default last 1 hour), and use SLS search + SQL analytics (`* | SELECT ...`) for aggregations.\n")
 	b.WriteString("5. **Privacy & read-only**: All queries are strictly read-only and PII columns are masked automatically. Cite exact figures, time window, and source name clearly.\n")
 	return b.String()
 }

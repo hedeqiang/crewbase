@@ -12,6 +12,7 @@ const (
 	DriverElasticsearch DriverKind = "elasticsearch"
 	DriverClickHouse    DriverKind = "clickhouse"
 	DriverSQLite        DriverKind = "sqlite"
+	DriverAliyunSLS     DriverKind = "aliyun_sls"
 )
 
 type MaskMode string
@@ -144,7 +145,9 @@ type ColumnMeta struct {
 
 type QueryRequest struct {
 	Query      string `json:"query"`
-	Index      string `json:"index,omitempty"` // Elasticsearch index / pattern
+	Index      string `json:"index,omitempty"` // Elasticsearch index or Aliyun SLS logstore
+	From       string `json:"from,omitempty"`  // Optional time window start (e.g. "-1h", "-24h", RFC3339, Unix)
+	To         string `json:"to,omitempty"`    // Optional time window end (e.g. "now", RFC3339, Unix)
 	Limit      int    `json:"limit,omitempty"`
 	Explain    bool   `json:"explain,omitempty"`
 	ExportFile string `json:"exportFile,omitempty"`

@@ -820,7 +820,7 @@ export const MemAPI = {
 
 // ---- Enterprise Data Sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, SQLite/CSV) ----
 
-export type DataSourceDriver = "mysql" | "postgres" | "elasticsearch" | "clickhouse" | "sqlite";
+export type DataSourceDriver = "mysql" | "postgres" | "elasticsearch" | "clickhouse" | "sqlite" | "aliyun_sls";
 export type MaskMode = "none" | "mask" | "hash" | "redact";
 
 export interface GlossaryTerm {
@@ -928,6 +928,8 @@ export interface DataSourceTestResult {
 export interface DataSourceQueryReq {
   query: string;
   index?: string;
+  from?: string;
+  to?: string;
   limit?: number;
   explain?: boolean;
   exportFile?: string;

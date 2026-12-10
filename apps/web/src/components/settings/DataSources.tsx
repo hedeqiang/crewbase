@@ -38,13 +38,14 @@ import { toast, useStore } from "../../store";
 import { Avatar } from "../Avatar";
 import { DataResultView, DriverBadge } from "../DataResultView";
 
-const DRIVERS: DataSourceDriver[] = ["mysql", "postgres", "elasticsearch", "clickhouse", "sqlite"];
+const DRIVERS: DataSourceDriver[] = ["mysql", "postgres", "elasticsearch", "clickhouse", "aliyun_sls", "sqlite"];
 const ENVS = ["prod", "staging", "warehouse", "local"] as const;
 const DEFAULT_PORT: Record<DataSourceDriver, number> = {
   mysql: 3306,
   postgres: 5432,
   elasticsearch: 9200,
   clickhouse: 8123,
+  aliyun_sls: 0,
   sqlite: 0,
 };
 
@@ -63,6 +64,12 @@ function sampleQueryFor(ds: DataSourceView, schema?: SchemaSnapshot | null): { q
         null,
         2,
       ),
+    };
+  }
+  if (ds.driver === "aliyun_sls") {
+    return {
+      index: firstTbl,
+      query: "* | SELECT count(*) AS total_logs LIMIT 20",
     };
   }
   if (firstTbl) {
@@ -94,6 +101,7 @@ export function DataSourcesPage() {
   // Playground state
   const [pgQuery, setPgQuery] = useState("");
   const [pgIndex, setPgIndex] = useState("");
+  const [pgFrom, setPgFrom] = useState("-1h");
   const [pgExplain, setPgExplain] = useState(false);
   const [pgRunning, setPgRunning] = useState(false);
   const [pgResult, setPgResult] = useState<DataSourceQueryResult | null>(null);
@@ -225,8 +233,10 @@ export function DataSourcesPage() {
     try {
       const res = await DataSourcesAPI.query(selected.id, {
         query: q,
-        index: selected.driver === "elasticsearch" ? idx : undefined,
-        explain: selected.driver !== "elasticsearch" ? pgExplain : false,
+        index: selected.driver === "elasticsearch" || selected.driver === "aliyun_sls" ? idx : undefined,
+        from: selected.driver === "aliyun_sls" ? pgFrom : undefined,
+        to: selected.driver === "aliyun_sls" ? "now" : undefined,
+        explain: selected.driver !== "elasticsearch" && selected.driver !== "aliyun_sls" ? pgExplain : false,
       });
       setPgResult(res);
     } catch (e: any) {
@@ -417,6 +427,8 @@ export function DataSourcesPage() {
                     onInspectTable={(tblName) => {
                       if (selected.driver === "elasticsearch") {
                         jumpToPlayground(JSON.stringify({ size: 10, query: { match_all: {} } }, null, 2), tblName);
+                      } else if (selected.driver === "aliyun_sls") {
+                        jumpToPlayground("*", tblName);
                       } else {
                         const q = selected.driver === "mysql" ? `\`${tblName}\`` : tblName.includes(".") ? tblName : `"${tblName}"`;
                         jumpToPlayground(`SELECT *\nFROM ${q}\nLIMIT 20`);
@@ -439,15 +451,15 @@ export function DataSourcesPage() {
                 {tab === "playground" && (
                   <>
                     <div className="ds-play-bar">
-                      {selected.driver === "elasticsearch" && (
+                      {(selected.driver === "elasticsearch" || selected.driver === "aliyun_sls") && (
                         <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 200 }}>
-                          <span className="small muted">{t("ds.playIndex")}</span>
+                          <span className="small muted">{selected.driver === "aliyun_sls" ? t("ds.playLogstore") : t("ds.playIndex")}</span>
                           <input
                             className="fi"
                             style={{ height: 30, flex: 1, fontFamily: "var(--mono)", fontSize: 12 }}
                             list="ds-es-indices"
                             value={pgIndex}
-                            placeholder={t("ds.playIndexPh")}
+                            placeholder={selected.driver === "aliyun_sls" ? t("ds.playLogstorePh") : t("ds.playIndexPh")}
                             onChange={(e) => setPgIndex(e.target.value)}
                           />
                           <datalist id="ds-es-indices">
@@ -456,6 +468,18 @@ export function DataSourcesPage() {
                             ))}
                           </datalist>
                         </div>
+                      )}
+                      {selected.driver === "aliyun_sls" && (
+                        <label className="small" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          <span className="muted">{t("ds.playRange")}</span>
+                          <select className="fi" style={{ height: 30, fontSize: 12 }} value={pgFrom} onChange={(e) => setPgFrom(e.target.value)}>
+                            <option value="-15m">{t("ds.range.15m")}</option>
+                            <option value="-1h">{t("ds.range.1h")}</option>
+                            <option value="-6h">{t("ds.range.6h")}</option>
+                            <option value="-24h">{t("ds.range.24h")}</option>
+                            <option value="-7d">{t("ds.range.7d")}</option>
+                          </select>
+                        </label>
                       )}
                       <button
                         type="button"
@@ -469,7 +493,7 @@ export function DataSourcesPage() {
                         <Sparkles size={12} />
                         {t("ds.playSample")}
                       </button>
-                      {selected.driver !== "elasticsearch" && (
+                      {selected.driver !== "elasticsearch" && selected.driver !== "aliyun_sls" && (
                         <label className="small" style={{ display: "inline-flex", alignItems: "center", gap: 5, cursor: "pointer" }}>
                           <input type="checkbox" checked={pgExplain} onChange={(e) => setPgExplain(e.target.checked)} />
                           {t("ds.playExplain")}
@@ -480,7 +504,13 @@ export function DataSourcesPage() {
                     <textarea
                       className="ds-play-editor"
                       value={pgQuery}
-                      placeholder={selected.driver === "elasticsearch" ? t("ds.playEsPh") : t("ds.playSqlPh")}
+                      placeholder={
+                        selected.driver === "elasticsearch"
+                          ? t("ds.playEsPh")
+                          : selected.driver === "aliyun_sls"
+                            ? t("ds.playSlsPh")
+                            : t("ds.playSqlPh")
+                      }
                       onChange={(e) => setPgQuery(e.target.value)}
                       onKeyDown={(e) => {
                         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -823,8 +853,8 @@ function SemanticsTab({
         {addV && (
           <div className="ds-inlineform">
             <input className="fi" value={vQ} placeholder={t("ds.verifiedQPh")} onChange={(e) => setVQ(e.target.value)} />
-            {ds.driver === "elasticsearch" && (
-              <input className="fi" value={vIdx} placeholder={t("ds.playIndexPh")} onChange={(e) => setVIdx(e.target.value)} />
+            {(ds.driver === "elasticsearch" || ds.driver === "aliyun_sls") && (
+              <input className="fi" value={vIdx} placeholder={ds.driver === "aliyun_sls" ? t("ds.playLogstorePh") : t("ds.playIndexPh")} onChange={(e) => setVIdx(e.target.value)} />
             )}
             <textarea className="fi" value={vSql} placeholder={t("ds.verifiedSqlPh")} onChange={(e) => setVSql(e.target.value)} />
             <input className="fi" value={vNote} placeholder={t("ds.verifiedNotePh")} onChange={(e) => setVNote(e.target.value)} />
@@ -1128,7 +1158,7 @@ function ConnectionModal({
             ))}
           </div>
 
-          {!initial && driver !== "sqlite" && (
+          {!initial && driver !== "sqlite" && driver !== "aliyun_sls" && (
             <div className="ds-field">
               <label>{t("ds.form.uriLabel")}</label>
               <div className="ds-uribar">
@@ -1254,6 +1284,37 @@ function ConnectionModal({
                     />
                   </div>
                 )}
+              </>
+            )}
+
+            {driver === "aliyun_sls" && (
+              <>
+                <div className="ds-field">
+                  <label>{t("ds.form.slsEndpoint")}</label>
+                  <input className="fi mono" value={url || host} placeholder="cn-hangzhou.log.aliyuncs.com" onChange={(e) => { setUrl(e.target.value); setHost(e.target.value); }} />
+                </div>
+                <div className="ds-field">
+                  <label>{t("ds.form.slsProject")}</label>
+                  <input className="fi mono" value={database} placeholder="prod-app-logs" onChange={(e) => setDatabase(e.target.value)} />
+                </div>
+                <div className="ds-field">
+                  <label>{t("ds.form.slsAk")}</label>
+                  <input className="fi mono" value={username} placeholder="LTAI5t..." onChange={(e) => setUsername(e.target.value)} />
+                </div>
+                <div className="ds-field">
+                  <label>{t("ds.form.slsSk")}</label>
+                  <input
+                    className="fi mono"
+                    type="password"
+                    value={password}
+                    placeholder={initial?.hasPassword ? t("ds.form.passwordKeep") : "••••••••"}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                </div>
+                <div className="ds-field span2">
+                  <label>{t("ds.form.slsSts")}</label>
+                  <input className="fi mono" value={schema} placeholder="optional STS SecurityToken" onChange={(e) => setSchema(e.target.value)} />
+                </div>
               </>
             )}
 
