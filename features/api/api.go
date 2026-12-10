@@ -926,6 +926,20 @@ var Plugin = kernel.Register(kernel.Spec{
 				}
 				return map[string]any{"meta": forked.Meta()}, nil
 			}})
+		g.Handle(c, gateway.Route{Method: "DELETE", Path: "/api/sessions/{id}", Devices: mobile,
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				id := r.Params["id"]
+				if acc, ok := kernel.Lookup[Access](c, "access"); ok && !acc.Session(r.DeviceID, id) {
+					return nil, gateway.NotFound()
+				}
+				if _, err := sessions.Get(id); err != nil {
+					return nil, gateway.NotFound()
+				}
+				if err := sessions.DeleteFork(id); err != nil {
+					return nil, gateway.BadRequest("%v", err)
+				}
+				return map[string]any{"ok": true}, nil
+			}})
 
 		// ---- approvals
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/approvals", Devices: mobile,

@@ -47,8 +47,13 @@
 .forkchip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--border2); border-radius: var(--r-pill); font-size: var(--fs-12); color: var(--text2); background: var(--surface); flex: none; margin-left: 4px; transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
 .forkchip:hover { background: var(--hover); color: var(--text); }
 .forkchip.on { background: var(--accent-soft); color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 30%, transparent); font-weight: 500; }
-.forkmenu { min-width: 240px; max-width: 320px; }
+.forkmenu { min-width: 260px; max-width: 340px; }
 .forkmenu .fork-back { color: var(--accent-text); border-bottom: 1px solid var(--border); margin-bottom: 4px; padding-bottom: 8px; border-radius: 0; }
+.fork-row { display: flex; align-items: center; gap: 2px; }
+.fork-item { flex: 1; min-width: 0; }
+.fork-del { flex: none; width: 26px; height: 26px; border-radius: var(--r-6); color: var(--muted); opacity: 0.7; }
+.fork-row:hover .fork-del, .fork-del:focus-visible { opacity: 1; }
+.fork-del:hover:not(:disabled) { color: var(--danger-text); background: var(--danger-soft); }
 .fork-mi-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fork-ck { color: var(--accent-text); flex: none; }
 .chead .tr { margin-left: auto; display: flex; align-items: center; gap: 6px; flex: none; }

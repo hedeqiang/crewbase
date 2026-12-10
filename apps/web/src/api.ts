@@ -175,6 +175,7 @@ export const API = {
   sessions: () => api<{ sessions: SessionMeta[] }>("GET", "/api/sessions"),
   forkSession: (id: string, body?: { seq?: number; title?: string }) =>
     api<{ meta: SessionMeta }>("POST", `/api/sessions/${enc(id)}/fork`, body ?? {}),
+  deleteSession: (id: string) => api<{ ok: boolean }>("DELETE", `/api/sessions/${enc(id)}`),
   events: (id: string, since: number) =>
     api<{ meta: SessionMeta; events: SessionEvent[] }>("GET", `/api/sessions/${enc(id)}/events?since=${since}`),
   approvals: () => api<{ pending: ApprovalRequest[] }>("GET", "/api/approvals"),

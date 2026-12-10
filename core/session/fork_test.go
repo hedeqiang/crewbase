@@ -80,4 +80,24 @@ func TestStoreForkAtSeq(t *testing.T) {
 	if got := fork2.DeriveMessages("nova", nil, DeriveOptions{}); len(got) != 1 || got[0].Text() != "First question" {
 		t.Fatalf("expected 1 message when forking at u1, got %+v", got)
 	}
+
+	// Main session cannot be deleted via DeleteFork
+	if err := st.DeleteFork(src.ID()); err == nil {
+		t.Fatal("expected error deleting main non-forked session")
+	}
+
+	// Create a nested child fork under forked, then delete forked -> child reparents to src
+	nested, err := st.Fork(forked, 0, Meta{Title: "Nested"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteFork(forked.ID()); err != nil {
+		t.Fatalf("DeleteFork failed: %v", err)
+	}
+	if !forked.Meta().Deleted {
+		t.Fatal("expected forked session marked deleted")
+	}
+	if nested.Meta().Parent != src.ID() {
+		t.Fatalf("expected nested child reparented to %s, got %s", src.ID(), nested.Meta().Parent)
+	}
 }

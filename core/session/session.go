@@ -775,6 +775,36 @@ func (s *Store) Fork(src *Session, uptoSeq int64, meta Meta) (*Session, error) {
 	return ns, nil
 }
 
+// DeleteFork marks a forked branch session as deleted and reparents any
+// non-deleted child branches to its parent so the branch tree stays intact.
+// Non-forked sessions (Parent == "") cannot be deleted with this method.
+func (s *Store) DeleteFork(id string) error {
+	ss, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	m := ss.Meta()
+	if m.Deleted {
+		return nil
+	}
+	if m.Parent == "" {
+		return fmt.Errorf("session %s is not a forked branch", id)
+	}
+	if err := ss.UpdateMeta(func(mm *Meta) { mm.Deleted = true }); err != nil {
+		return err
+	}
+	// Reparent any direct child branches so they remain reachable.
+	for _, other := range s.List() {
+		if other.Deleted || other.Parent != id {
+			continue
+		}
+		if child, err := s.Get(other.ID); err == nil {
+			_ = child.UpdateMeta(func(cm *Meta) { cm.Parent = m.Parent })
+		}
+	}
+	return nil
+}
+
 // renumber returns e's data with the seqs it refers to mapped by at:
 // a compaction's cut, a rewind's start, a reply's quoted message.
 func renumber(e Event, at func(int64) int64) any {

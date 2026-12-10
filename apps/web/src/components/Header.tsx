@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
-import { Check, ChevronDown, CornerUpLeft, GitFork, Globe, PanelLeft, PanelRight, ShieldCheck } from "lucide-react";
+import { Check, ChevronDown, CornerUpLeft, GitFork, Globe, PanelLeft, PanelRight, ShieldCheck, Trash2 } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
-import { chatTitle, isChat, openSession, refreshNudges, sessionAgent, setState, toast, useStore } from "../store";
+import { chatTitle, isChat, openSession, refreshNudges, refreshSessions, sessionAgent, setState, toast, useStore } from "../store";
+import { confirmDialog } from "./Confirm";
 import { Avatar, LookAvatar } from "./Avatar";
 import { usePreferredModel } from "./agentDraft";
 import { ApprovalActions } from "./Approval";
@@ -49,11 +50,13 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   const channels = useStore((s) => s.channels);
   const summaries = useStore((s) => s.summaries);
   const panelOpen = useStore((s) => s.panelOpen);
+  const tier = useStore((s) => s.tier);
   const approvals = useStore((s) => s.approvals);
   const { takeovers, nudges: unreadNudges, n } = useNeedsYou();
   const inbox = useMenu();
   const branchMenu = useMenu();
   const [nudgeBusy, setNudgeBusy] = useState<string | null>(null);
+  const [delBranch, setDelBranch] = useState<string | null>(null);
 
   const actNudge = async (x: Nudge, action: "acted" | "snooze" | "dismiss", snoozeMinutes?: number) => {
     if (nudgeBusy) return;
@@ -187,21 +190,57 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
                     const label = isRoot
                       ? t("fork.mainThread")
                       : s.title || s.topic || summaries[s.id]?.topic || t("fork.untitled");
+                    const onDelete = async () => {
+                      branchMenu.close();
+                      const ok = await confirmDialog({
+                        text: t("fork.deleteAsk", { name: label }),
+                        ok: t("fork.delete"),
+                        danger: true,
+                      });
+                      if (!ok) return;
+                      setDelBranch(s.id);
+                      try {
+                        await API.deleteSession(s.id);
+                        if (active) {
+                          const next = (s.parent && sessions[s.parent]?.id) || branchTree.rootId;
+                          openSession(next);
+                        }
+                        await refreshSessions();
+                        toast(t("fork.deleted"));
+                      } catch (e: any) {
+                        toast(t("fork.deleteFailed", { error: e?.message ?? String(e) }));
+                      } finally {
+                        setDelBranch(null);
+                      }
+                    };
                     return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        className={"mi" + (active ? " on" : "")}
-                        onClick={() => {
-                          branchMenu.close();
-                          if (!active) openSession(s.id);
-                        }}
-                      >
-                        <GitFork size={13} />
-                        <span className="fork-mi-t">{label}</span>
-                        <span className="small muted">{ago(s.created)}</span>
-                        {active && <Check size={13} className="fork-ck" />}
-                      </button>
+                      <div key={s.id} className="fork-row">
+                        <button
+                          type="button"
+                          className={"mi fork-item" + (active ? " on" : "")}
+                          onClick={() => {
+                            branchMenu.close();
+                            if (!active) openSession(s.id);
+                          }}
+                        >
+                          <GitFork size={13} />
+                          <span className="fork-mi-t">{label}</span>
+                          <span className="small muted">{ago(s.created)}</span>
+                          {active && <Check size={13} className="fork-ck" />}
+                        </button>
+                        {!isRoot && tier !== "viewer" && (
+                          <button
+                            type="button"
+                            className="ix fork-del"
+                            disabled={delBranch === s.id}
+                            aria-label={t("fork.delete")}
+                            title={t("fork.delete")}
+                            onClick={() => void onDelete()}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </Popover>
