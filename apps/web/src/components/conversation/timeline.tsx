@@ -221,8 +221,8 @@ function RollWindow({ text }: { text: string }) {
 /** Items shown at the end of a running segment; older ones fold. */
 const TAIL = 6;
 
-function Item({ x, live, agent }: { x: TlItem; live: boolean; agent?: string }) {
-  if (x.k === "step") return <StepRow s={x.s} agent={agent} live={live} />;
+function Item({ x, live, agent, suppressDsCard }: { x: TlItem; live: boolean; agent?: string; suppressDsCard?: boolean }) {
+  if (x.k === "step") return <StepRow s={x.s} agent={agent} live={live} suppressDsCard={suppressDsCard} />;
   if (x.k === "think") return <ThoughtRow text={x.text} ms={thoughtMs(x.agent, x.text, x.ms)} />;
   return (
     <div className={"tlitem narr" + (live ? " fresh" : "")}>
@@ -267,7 +267,7 @@ function segSummary(items: TlItem[]): string {
  *  order. live: the turn is running; active: and this is where it is now
  *  (tail: what is happening at the end, the live thought); after: the turn
  *  went on past it (a failure it recovered from is a pill, not the mark). */
-export function Segment({ items, live, active, agent, tail, after }: { items: TlItem[]; live: boolean; active?: boolean; agent?: string; tail?: ReactNode; after?: boolean }) {
+export function Segment({ items, live, active, agent, tail, after, suppressDsCard }: { items: TlItem[]; live: boolean; active?: boolean; agent?: string; tail?: ReactNode; after?: boolean; suppressDsCard?: boolean }) {
   const [mode, setMode] = useState<"tail" | "open" | "closed">(live ? "tail" : "closed");
   // one item needs no header line, unless more is coming (a header that
   // appeared later would push what is on screen down); once there, it stays
@@ -276,7 +276,7 @@ export function Segment({ items, live, active, agent, tail, after }: { items: Tl
   if (!head.current)
     return (
       <div className={"tl" + (tail ? "" : " solo")}>
-        <Item x={items[0]} live={live} agent={agent} />
+        <Item x={items[0]} live={live} agent={agent} suppressDsCard={suppressDsCard} />
         {tail}
       </div>
     );
@@ -284,6 +284,7 @@ export function Segment({ items, live, active, agent, tail, after }: { items: Tl
   const running = live && steps.some((s) => !s.result && !s.awaiting);
   const awaiting = steps.some((s) => s.awaiting);
   const errors = steps.filter((s) => s.result && outcome(s) === "error").length;
+  const allFailed = steps.length > 0 && errors === steps.length;
   const declined = steps.filter((s) => s.result && outcome(s) === "declined").length;
   const cut = !live && steps.some((s) => !s.result && !s.awaiting);
   const shown = mode === "closed" ? [] : mode === "tail" && items.length > TAIL + 1 ? items.slice(-TAIL) : items;
@@ -296,7 +297,7 @@ export function Segment({ items, live, active, agent, tail, after }: { items: Tl
             <Hand size={13} className="waitc" />
           ) : running || active ? (
             <span className="spin sm" />
-          ) : errors && !live && !after ? (
+          ) : errors && !live && (!after || allFailed) ? (
             <CircleX size={13} className="errc" />
           ) : cut ? (
             <CircleMinus size={13} className="muted" />
@@ -323,7 +324,7 @@ export function Segment({ items, live, active, agent, tail, after }: { items: Tl
         </button>
       )}
       {shown.map((x) => (
-        <Item key={x.id} x={x} live={live} agent={agent} />
+        <Item key={x.id} x={x} live={live} agent={agent} suppressDsCard={suppressDsCard} />
       ))}
       {tail}
     </div>

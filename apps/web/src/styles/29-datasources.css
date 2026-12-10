@@ -245,6 +245,7 @@
   min-height: 0;
   overflow: hidden;
   background: var(--surface);
+  container-type: inline-size;
 }
 
 .ds-empty {
@@ -767,14 +768,21 @@
 }
 .ds-col-tbl {
   width: 100%;
+  min-width: 540px;
   table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--fs-12);
 }
-.ds-col-tbl th:nth-child(1) { width: 30%; }
-.ds-col-tbl th:nth-child(2) { width: 16%; }
+.ds-col-tbl th:nth-child(1) { width: 28%; }
+.ds-col-tbl th:nth-child(2) { width: 104px; }
 .ds-col-tbl th:nth-child(3) { width: auto; }
-.ds-col-tbl th:nth-child(4) { width: 120px; }
+.ds-col-tbl th:nth-child(4) { width: 118px; }
+.ds-col-tbl td:nth-child(2) {
+  white-space: nowrap;
+  word-break: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .ds-col-tbl th {
   position: sticky;
   top: 0;
@@ -1020,6 +1028,32 @@
 }
 .ds-res.inchat {
   margin-top: 6px;
+}
+.ds-turn-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.ds-turn-cards .ds-res.inchat {
+  margin-top: 0;
+}
+.ds-vq-savebar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ds-vq-savebar .fi {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  font-size: var(--fs-12);
+}
+.ds-vq-savebar .btn {
+  flex: 0 0 auto;
+  width: auto;
 }
 .ds-res-head {
   display: flex;
@@ -1378,22 +1412,13 @@
 .ds-testbanner.ok { background: var(--ok-soft); color: var(--ok-text); }
 .ds-testbanner.err { background: var(--danger-soft); color: var(--danger-text); }
 
-@media (max-width: 1180px) {
-  .ds-layout {
-    grid-template-columns: 204px minmax(0, 1fr);
-  }
-  .ds-schema-split {
-    grid-template-columns: 206px minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 960px) {
+@container (max-width: 780px) {
   .ds-schema-split {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
   .ds-tbl-rail {
-    max-height: 200px;
+    max-height: 156px;
   }
   .ds-tbl-list {
     flex: 1 1 auto;
@@ -1407,6 +1432,15 @@
     width: auto;
     border: 1px solid var(--border);
     padding: 3px 6px 3px 8px;
+  }
+  .ds-col-pane {
+    max-height: none;
+  }
+}
+
+@media (max-width: 1180px) {
+  .ds-layout {
+    grid-template-columns: 204px minmax(0, 1fr);
   }
 }
 

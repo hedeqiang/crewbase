@@ -151,6 +151,7 @@ export const zhConversation = {
   "work.ran": "跑了 {n} 条命令",
   "work.read": "看了 {n} 个文件",
   "work.searched": "搜了 {n} 次",
+  "work.queried": "查了 {n} 次数据",
   "work.opened": "打开 {n} 个网页",
   "work.made": "做了 {n} 个页面或图片",
   "work.handed": "交出 {n} 项任务",

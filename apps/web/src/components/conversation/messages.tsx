@@ -22,7 +22,8 @@ import { DocCards } from "../DocCards";
 import { MsgCtx, SessionCtx } from "./context";
 import { siteOf, speaker } from "./util";
 import { lastMsg } from "./feedUtil";
-import { FoldedWords, withoutMediaSteps } from "./steps";
+import { extractDsResult, FoldedWords, withoutMediaSteps } from "./steps";
+import { DataResultView } from "../DataResultView";
 import { LiveThought, Segment, ThoughtRow, thoughtMs, timeline } from "./timeline";
 import { splitStarters, Starters } from "./other";
 import { AutoDraftBtn, AutoDraftSlot } from "./autoDraft";
@@ -415,6 +416,18 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
   const opened = it.parts.flatMap((p) => (p.k === "preview" ? [p.p.url] : []));
   const last = lastMsg(it);
   const answer = msgs.find((p) => !p.narration && p.it.stats)?.it;
+  const dsCards = useMemo(() => {
+    const out: { id: string; res: NonNullable<ReturnType<typeof extractDsResult>> }[] = [];
+    for (const p of it.parts) {
+      if (p.k !== "steps") continue;
+      for (const st of p.steps) {
+        const r = extractDsResult(st);
+        if (r) out.push({ id: st.call.id, res: r });
+      }
+    }
+    return out;
+  }, [it.parts]);
+  const hoistDsCards = !it.open && !!answer && dsCards.length > 0;
   const sm = last?.model ? shortModelEffort(models, last.model) : null;
   const pieces = timeline(withoutMediaSteps(it.parts), !!it.open);
   const lastPiece = pieces[pieces.length - 1];
@@ -442,7 +455,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
         </div>
         {pieces.map((p, i, all) =>
           p.k === "seg" ? (
-            <Segment key={p.id} items={p.items} live={!!it.open} active={!!it.open && i === all.length - 1 && !live?.text} agent={it.agent} tail={i === all.length - 1 ? liveNode : null} after={i < all.length - 1} />
+            <Segment key={p.id} items={p.items} live={!!it.open} active={!!it.open && i === all.length - 1 && !live?.text} agent={it.agent} tail={i === all.length - 1 ? liveNode : null} after={i < all.length - 1} suppressDsCard={hoistDsCards} />
           ) : // after the pictures they made, the words are a click away
           p.k === "msg" && p.narration && p.it.text && !it.open && all.slice(0, i).some((x) => x.k === "media") ? (
             <FoldedWords key={p.it.id} text={p.it.text}>
@@ -493,7 +506,24 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
               extra={it.starters && !it.open && agent ? <Starters agent={agent} items={splitStarters(p.it.text).starters} /> : null}
             />
           ) : (
-            <AgentMsg key={p.it.id} it={p.it} agent={agent} showModel={false} bare opened={opened} fold={!it.open && all.slice(0, i).some((x) => x.k === "media")} />
+            <AgentMsg
+              key={p.it.id}
+              it={p.it}
+              agent={agent}
+              showModel={false}
+              bare
+              opened={opened}
+              fold={!it.open && all.slice(0, i).some((x) => x.k === "media")}
+              extra={
+                hoistDsCards && p.it.id === answer?.id ? (
+                  <div className="ds-turn-cards">
+                    {dsCards.map((c) => (
+                      <DataResultView key={c.id} res={c.res} compact defaultQuestion={p.it.asked} />
+                    ))}
+                  </div>
+                ) : null
+              }
+            />
           ),
         )}
         {liveNode && lastPiece?.k !== "seg" && <div className="tl">{liveNode}</div>}

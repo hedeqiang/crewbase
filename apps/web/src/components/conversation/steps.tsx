@@ -60,7 +60,8 @@ const WORK_KINDS: { key: Key; tools: string[] }[] = [
   { key: "work.wrote", tools: ["write_file", "edit_file", "library_save", "memory_add"] },
   { key: "work.ran", tools: ["bash", "computer_script", "computer_shortcut"] },
   { key: "work.read", tools: ["read_file", "list_dir", "library_read", "note_read"] },
-  { key: "work.searched", tools: ["web_search", "library_search", "search_tools", "grep_search", "glob_files", "ds_list", "ds_search_schema", "ds_describe", "ds_query"] },
+  { key: "work.searched", tools: ["web_search", "library_search", "search_tools", "grep_search", "glob_files"] },
+  { key: "work.queried", tools: ["ds_list", "ds_search_schema", "ds_describe", "ds_query", "ds_save_verified"] },
   { key: "work.opened", tools: ["web_fetch", "browser_open", "browser_navigate"] },
   { key: "work.made", tools: ["show_page", "image_generate", "video_generate", "preview_open"] },
   { key: "work.handed", tools: ["delegate"] },
@@ -216,11 +217,21 @@ function codeSearchPreview(s: Step): string {
   return parts.filter(Boolean).join(" · ");
 }
 
+export function extractDsResult(s: Step): DataSourceQueryResult | null {
+  if (s.call.name !== "ds_query" || !s.result || s.result.isError) return null;
+  try {
+    const p = JSON.parse(s.result.content) as DataSourceQueryResult;
+    return p && Array.isArray(p.columns) && Array.isArray(p.rows) ? p : null;
+  } catch {
+    return null;
+  }
+}
+
 /** One tool call as one line: how it went, what it is, its main argument,
  *  how long it took (a clock while it runs). Its arguments and result open
  *  in place below it. live: the turn is still going (a step with no result
  *  is running; in a finished turn it was cut off). */
-export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; live?: boolean }) {
+export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: Step; agent?: string; live?: boolean; suppressDsCard?: boolean }) {
   const [open, setOpen] = useState(false);
   const running = !s.result && !s.awaiting && live;
   useTick(running);
@@ -242,15 +253,7 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
             ? codeSearchPreview(s)
             : argsPreview(s.call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, "");
   const shots = (s.computer ?? []).filter((c) => c.screenshot).map((c) => c.screenshot!);
-  const dsResult = (() => {
-    if (s.call.name !== "ds_query" || !s.result || s.result.isError) return null;
-    try {
-      const p = JSON.parse(s.result.content) as DataSourceQueryResult;
-      return p && Array.isArray(p.columns) && Array.isArray(p.rows) ? p : null;
-    } catch {
-      return null;
-    }
-  })();
+  const dsResult = suppressDsCard ? null : extractDsResult(s);
   const oc = s.result ? outcome(s) : null;
   const exit = oc === "exit" ? /^Exit code: (\d+)/.exec(s.result!.content)?.[1] : undefined;
   const t0 = Date.parse(s.time);

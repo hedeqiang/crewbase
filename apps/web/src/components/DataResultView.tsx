@@ -50,13 +50,39 @@ function downloadCSV(res: DataSourceQueryResult) {
   URL.revokeObjectURL(url);
 }
 
+function pickDefaultMetricCol(columns: DataSourceQueryResult["columns"], numericCols: number[], query?: string): number {
+  if (numericCols.length === 0) return -1;
+  if (numericCols.length === 1) return numericCols[0];
+
+  // 1. Prefer column referenced in SQL ORDER BY clause
+  if (query) {
+    const m = query.match(/order\s+by\s+[`"\[]?([a-zA-Z0-9_.\u4e00-\u9fa5]+)[`"\]]?/i);
+    if (m) {
+      const target = m[1].toLowerCase().split(".").pop() ?? "";
+      const hit = numericCols.find((i) => columns[i]?.name.toLowerCase() === target);
+      if (hit !== undefined) return hit;
+    }
+  }
+
+  // 2. Prefer primary business metrics over plain counts/ids
+  const metricRe = /(gmv|aov|amount|revenue|sales|total|sum|avg|rate|ratio|price|profit|cost|margin|budget|latency|duration|score|value|pay)/i;
+  const preferred = numericCols.find((i) => metricRe.test(columns[i]?.name ?? ""));
+  if (preferred !== undefined) return preferred;
+
+  // 3. Avoid pure ID columns when another numeric column exists
+  const nonId = numericCols.find((i) => !/(^|_)id$/i.test(columns[i]?.name ?? ""));
+  return nonId ?? numericCols[0];
+}
+
 export function DataResultView({
   res,
   compact = false,
+  defaultQuestion,
   onSavedVerified,
 }: {
   res: DataSourceQueryResult;
   compact?: boolean;
+  defaultQuestion?: string;
   onSavedVerified?: () => void;
 }) {
   const [view, setView] = useState<"table" | "chart" | "json" | "explain">("table");
@@ -97,11 +123,17 @@ export function DataResultView({
     return idx;
   }, [res, numericCols]);
 
+  const defaultValIdx = useMemo(() => pickDefaultMetricCol(res.columns, numericCols, res.query), [res.columns, numericCols, res.query]);
   const [dimIdx, setDimIdx] = useState<number>(() => labelCols[0] ?? 0);
-  const [valIdx, setValIdx] = useState<number>(() => numericCols[0] ?? -1);
+  const [valIdx, setValIdx] = useState<number>(() => defaultValIdx);
+
+  useEffect(() => {
+    setValIdx(defaultValIdx);
+    setDimIdx(labelCols[0] ?? 0);
+  }, [res, defaultValIdx, labelCols]);
 
   const effDim = labelCols.includes(dimIdx) ? dimIdx : (labelCols[0] ?? 0);
-  const effVal = numericCols.includes(valIdx) ? valIdx : (numericCols[0] ?? -1);
+  const effVal = numericCols.includes(valIdx) ? valIdx : defaultValIdx;
 
   const filteredRows = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -220,7 +252,18 @@ export function DataResultView({
             </button>
           )}
           {res.datasourceId && (
-            <button type="button" className={"btn sm " + (vqOpen ? "pri" : "ghost")} title={t("ds.saveVerified")} onClick={() => setVqOpen(!vqOpen)}>
+            <button
+              type="button"
+              className={"btn sm " + (vqOpen ? "pri" : "ghost")}
+              title={t("ds.saveVerified")}
+              onClick={() => {
+                const next = !vqOpen;
+                setVqOpen(next);
+                if (next && !vqQuestion.trim() && defaultQuestion?.trim()) {
+                  setVqQuestion(defaultQuestion.trim().slice(0, 120));
+                }
+              }}
+            >
               <BookmarkPlus size={12} />
               {t("ds.res.saveShort")}
             </button>
@@ -248,15 +291,20 @@ export function DataResultView({
       )}
 
       {vqOpen && (
-        <div className="ds-qdrawer" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <div className="ds-qdrawer ds-vq-savebar">
           <input
             className="fi"
-            style={{ flex: 1, height: 30, fontSize: 12 }}
             value={vqQuestion}
             placeholder={t("ds.verifiedQPh")}
             onChange={(e) => setVqQuestion(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && void saveVerified()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void saveVerified();
+              if (e.key === "Escape") setVqOpen(false);
+            }}
           />
+          <button type="button" className="btn sm ghost" onClick={() => setVqOpen(false)}>
+            {t("common.cancel")}
+          </button>
           <button type="button" className="btn sm pri" disabled={savingVq || !vqQuestion.trim()} onClick={() => void saveVerified()}>
             {t("common.save")}
           </button>

@@ -421,6 +421,7 @@ export const enConversation: Partial<Record<Key, string>> = {
   "work.ran": "ran {n} command(s)",
   "work.read": "read {n} file(s)",
   "work.searched": "searched {n} time(s)",
+  "work.queried": "queried data {n} time(s)",
   "work.opened": "opened {n} page(s)",
   "work.made": "made {n} page(s) or image(s)",
   "work.handed": "handed out {n} task(s)",
