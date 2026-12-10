@@ -1,28 +1,42 @@
 import "../styles/22c-memory-profile.css";
-import { useEffect, useState, type ReactNode } from "react";
-import { Brain, CalendarCheck, ChevronDown, GitMerge, MessagesSquare, Shapes, ShieldCheck, Wrench } from "lucide-react";
+import "../styles/28-achievements.css";
+import { useEffect, useState } from "react";
+import { ChevronDown, Trophy } from "lucide-react";
 import { MemAPI, type AgentProfile, type AgentView } from "../api";
 import { kfmt, usd } from "../format";
 import { t, type Key } from "../i18n";
 import { useStore } from "../store";
+import { openAchievements } from "./Achievements";
+import { BadgeCrest, badgeCenterIcon } from "./BadgeCrest";
 import { toolLabel } from "./Conversation";
 import { ProviderMark } from "./ProviderMark";
 
 // 档案: an agent's track record — turns, tools, approvals, models and cost,
-// active days, what it does most — and the badges it earned. Counted by the
-// daemon as events happen (features/usage profile.go); this only reads it.
+// active days, what it does most — and the upgradeable badges it earned.
 
-const BADGE_ICON: Record<string, ReactNode> = {
-  "first-pr": <GitMerge size={12} />,
-  "streak-7": <CalendarCheck size={12} />,
-  "tools-100": <Wrench size={12} />,
-  "clean-week": <ShieldCheck size={12} />,
-  "first-memory": <Brain size={12} />,
-  "turns-50": <MessagesSquare size={12} />,
-  versatile: <Shapes size={12} />,
+const LEGACY_TO_NEW: Record<string, string> = {
+  "first-pr": "git_pr_merger",
+  "streak-7": "streak_flame",
+  "tools-100": "tool_virtuoso",
+  "clean-week": "clean_approval_streak",
+  "first-memory": "memory_keeper",
+  "turns-50": "dialogue_marathon",
+  versatile: "polymath_agent",
 };
-const badgeName = (id: string) => t(`apf.b.${id}` as Key);
-const badgeDesc = (id: string) => t(`apf.bd.${id}` as Key);
+
+const normId = (id: string) => LEGACY_TO_NEW[id] ?? id;
+const badgeName = (id: string) => {
+  const nid = normId(id);
+  const k = `ach.b.${nid}` as Key;
+  const v = t(k);
+  return v !== k ? v : t(`apf.b.${id}` as Key);
+};
+const badgeDesc = (id: string) => {
+  const nid = normId(id);
+  const k = `ach.d.${nid}` as Key;
+  const v = t(k);
+  return v !== k ? v : t(`apf.bd.${id}` as Key);
+};
 
 // one answer per agent, shared by the header marks and the section, kept a
 // few seconds (the numbers move only when a turn ends)
@@ -52,18 +66,22 @@ export function useProfile(agent: AgentView) {
   return p;
 }
 
-/** Earned badges as tiny marks (the name shows on hover or focus). */
+/** Earned badges as tiny tier-colored marks (the name + tier shows on hover or focus). */
 export function BadgeMarks({ agent }: { agent: AgentView }) {
   const p = useProfile(agent);
   const earned = p?.badges.filter((b) => b.earned) ?? [];
   if (!earned.length) return null;
   return (
     <span className="apf-marks" aria-label={t("apf.badgesN", { n: earned.length, total: p!.badges.length })}>
-      {earned.map((b) => (
-        <span key={b.id} className="apf-mark" tabIndex={0} data-tip={badgeName(b.id)} aria-label={badgeName(b.id)}>
-          {BADGE_ICON[b.id]}
-        </span>
-      ))}
+      {earned.slice(0, 5).map((b) => {
+        const lv = b.tier ?? 1;
+        const tip = `${badgeName(b.id)} · ${t(`ach.tierFull.${lv}` as Key)}`;
+        return (
+          <span key={b.id} className={`apf-mark t-${lv}`} tabIndex={0} data-tip={tip} aria-label={tip}>
+            {badgeCenterIcon(normId(b.id), 10)}
+          </span>
+        );
+      })}
     </span>
   );
 }
@@ -148,12 +166,21 @@ export function ProfileSection({ agent }: { agent: AgentView }) {
           <span className="apf-k">{t("apf.badges")}</span>
           <span className="apf-chips">
             {earned.length ? (
-              earned.map((b) => (
-                <span key={b.id} className="apf-badge" title={badgeDesc(b.id)}>
-                  {BADGE_ICON[b.id]}
-                  {badgeName(b.id)}
-                </span>
-              ))
+              earned.slice(0, 6).map((b) => {
+                const lv = b.tier ?? 1;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className={`tierpill t-${lv}`}
+                    title={`${badgeDesc(b.id)} (${t(`ach.tierFull.${lv}` as Key)})`}
+                    onClick={() => openAchievements({ agent: agent.id, badgeId: normId(b.id) })}
+                  >
+                    {badgeCenterIcon(normId(b.id), 11)}
+                    {badgeName(b.id)}
+                  </button>
+                );
+              })
             ) : (
               <span className="small muted">{t("apf.noBadges")}</span>
             )}
@@ -205,21 +232,35 @@ export function ProfileSection({ agent }: { agent: AgentView }) {
             )}
             <div className="apf-dh">{t("apf.allBadges", { n: earned.length, total: p.badges.length })}</div>
             <div className="apf-grid">
-              {p.badges.map((b) => (
-                <div key={b.id} className={"apf-cell" + (b.earned ? " got" : "")}>
-                  <span className="apf-ci">{BADGE_ICON[b.id]}</span>
-                  <span className="apf-ct">
-                    <b>{badgeName(b.id)}</b>
-                    <span>{b.earned ? (b.at ? t("apf.earnedAt", { day: b.at.slice(5).replace("-", "/") }) : t("apf.earned")) : badgeDesc(b.id)}</span>
-                  </span>
-                  {!b.earned && b.goal > 1 && (
-                    <span className="apf-prog" aria-label={`${b.progress}/${b.goal}`}>
-                      <i style={{ width: (b.progress / b.goal) * 100 + "%" }} />
+              {p.badges.slice(0, 8).map((b) => {
+                const lv = b.tier ?? (b.earned ? 1 : 0);
+                const nextGoal = b.nextGoal || b.goal;
+                const pct = nextGoal > 0 ? Math.min(100, (b.progress / nextGoal) * 100) : 0;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className={"apf-cell" + (b.earned ? " got" : "")}
+                    onClick={() => openAchievements({ agent: agent.id, badgeId: normId(b.id) })}
+                  >
+                    <BadgeCrest id={normId(b.id)} tier={lv} size={28} showPips={false} />
+                    <span className="apf-ct">
+                      <b>{badgeName(b.id)}</b>
+                      <span>{b.earned ? t(`ach.tierFull.${lv}` as Key) : `${b.progress}/${nextGoal}`}</span>
                     </span>
-                  )}
-                </div>
-              ))}
+                    {lv < (b.maxTier ?? 5) && nextGoal > 1 && (
+                      <span className="apf-prog" aria-label={`${b.progress}/${nextGoal}`}>
+                        <i style={{ width: pct + "%" }} />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
+            <button type="button" className="btn ghost sm apf-allbtn" onClick={() => openAchievements({ agent: agent.id })}>
+              <Trophy size={12} />
+              {t("ach.openAgentHall")}
+            </button>
           </div>
         )}
       </div>

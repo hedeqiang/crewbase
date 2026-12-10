@@ -122,7 +122,7 @@ export function parse(hash: string): Loc | null {
   return null;
 }
 
-const isDesk = (x: string): x is DeskPage => x === "library" || x === "auto" || x === "memory";
+const isDesk = (x: string): x is DeskPage => x === "library" || x === "auto" || x === "memory" || x === "achievements";
 
 let started = false;
 let applying = false;

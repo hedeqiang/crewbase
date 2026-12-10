@@ -87,6 +87,7 @@ export function SessionList() {
   const view = useStore((s) => s.view);
   const addonUpdates = useStore((s) => s.addonUpdates);
   const deskPage = useStore((s) => s.desk);
+  const achUnread = useStore((s) => s.achUnread);
   const manage = useStore((s) => s.tier === "desktop");
   const connected = useStore((s) => s.connected);
   const profile = useStore((s) => s.profile);
@@ -534,6 +535,7 @@ export function SessionList() {
           <button key={d.id} type="button" className="dk" aria-current={view === "desk" && deskPage === d.id} onClick={() => openDesk(d.id)}>
             {d.icon}
             <span className="nm">{t(d.title)}</span>
+            {d.id === "achievements" && achUnread > 0 && <span className="ach-dot" aria-hidden />}
           </button>
         ))}
       </nav>

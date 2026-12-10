@@ -25,6 +25,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/features/achievements"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -76,6 +77,11 @@ type Badge struct {
 	Progress int    `json:"progress"`
 	Goal     int    `json:"goal"`
 	At       string `json:"at,omitempty"` // the day it was earned, when known
+	Tier     int    `json:"tier,omitempty"`
+	MaxTier  int    `json:"maxTier,omitempty"`
+	NextGoal int    `json:"nextGoal,omitempty"`
+	XP       int    `json:"xp,omitempty"`
+	Category string `json:"category,omitempty"`
 }
 
 // workKind sorts a tool into a kind of work ("" = not telling).
@@ -142,6 +148,7 @@ func earlier(cur, d string) string {
 // tracker keeps the counters.
 type tracker struct {
 	u        *Service
+	ach      *achievements.Service
 	sessions *session.Store
 	agents   *agent.Registry
 	now      func() time.Time
@@ -426,16 +433,33 @@ func (t *tracker) Profile(id string) Profile {
 		}
 		return 0
 	}
-	add := func(id string, prog, goal int, at string) {
-		p.Badges = append(p.Badges, Badge{ID: id, Earned: prog >= goal, Progress: min(prog, goal), Goal: goal, At: at})
+	if t.ach != nil {
+		for _, ab := range t.ach.AgentProfileBadges(id) {
+			p.Badges = append(p.Badges, Badge{
+				ID:       ab.ID,
+				Earned:   ab.Earned,
+				Progress: ab.Progress,
+				Goal:     ab.Goal,
+				At:       ab.At,
+				Tier:     ab.Tier,
+				MaxTier:  ab.MaxTier,
+				NextGoal: ab.NextGoal,
+				XP:       ab.XP,
+				Category: string(ab.Category),
+			})
+		}
+	} else {
+		add := func(id string, prog, goal int, at string) {
+			p.Badges = append(p.Badges, Badge{ID: id, Earned: prog >= goal, Progress: min(prog, goal), Goal: goal, At: at})
+		}
+		add("first-pr", one(s.firstPR), 1, s.firstPR)
+		add("streak-7", p.BestStreak, goalStreak, "")
+		add("tools-100", s.toolCalls, goalTools, "")
+		add("clean-week", clean, goalCleanWeek, "")
+		add("first-memory", one(s.firstMemory), 1, s.firstMemory)
+		add("turns-50", s.turns, goalTurns, "")
+		add("versatile", usedKinds, goalKinds, "")
 	}
-	add("first-pr", one(s.firstPR), 1, s.firstPR)
-	add("streak-7", p.BestStreak, goalStreak, "")
-	add("tools-100", s.toolCalls, goalTools, "")
-	add("clean-week", clean, goalCleanWeek, "")
-	add("first-memory", one(s.firstMemory), 1, s.firstMemory)
-	add("turns-50", s.turns, goalTurns, "")
-	add("versatile", usedKinds, goalKinds, "")
 	if p.Tools == nil {
 		p.Tools = []Count{}
 	}
@@ -452,10 +476,13 @@ const ProfileQueue = 2048
 var ProfilePlugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/agent-profile",
 	Inject:      []string{gateway.ServiceKey, ServiceKey, session.ServiceKey, agent.ServiceKey},
+	Optional:    []string{achievements.ServiceKey},
 	Description: "Agent track records (turns, tools, approvals, models and cost, active days, badges), counted incrementally from the session logs.",
 	Apply: func(c *kernel.Context) error {
+		ach, _ := kernel.Lookup[*achievements.Service](c, achievements.ServiceKey)
 		t := &tracker{
 			u:        kernel.Use[*Service](c, ServiceKey),
+			ach:      ach,
 			sessions: kernel.Use[*session.Store](c, session.ServiceKey),
 			agents:   kernel.Use[*agent.Registry](c, agent.ServiceKey),
 			now:      time.Now,

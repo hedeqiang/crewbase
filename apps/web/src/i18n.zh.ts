@@ -9,6 +9,7 @@ import { zhAutomation } from "./i18n/zh/automation";
 import { zhMarket } from "./i18n/zh/market";
 import { zhIm } from "./i18n/zh/im";
 import { zhLibrary } from "./i18n/zh/library";
+import { zhAchievements } from "./i18n/zh/achievements";
 
 export const zh = {
   ...zhCore,
@@ -21,4 +22,5 @@ export const zh = {
   ...zhMarket,
   ...zhIm,
   ...zhLibrary,
+  ...zhAchievements,
 } as const;

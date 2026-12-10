@@ -1,12 +1,15 @@
 import { Skeleton } from "../Skeleton";
+import "../../styles/28-achievements.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Lock, Pencil } from "lucide-react";
-import { API, parseRef, type ModelUse, type UsageStats } from "../../api";
+import { Lock, Pencil, Trophy } from "lucide-react";
+import { API, AchievementsAPI, parseRef, type AchievementSnapshot, type ModelUse, type UsageStats } from "../../api";
 import { getLang, t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { kfmt, modelLabel, providerName, shortModelEffort } from "../../format";
 import { myName, patchProfile, useStore } from "../../store";
+import { openAchievements } from "../Achievements";
 import { Avatar, MeAvatar } from "../Avatar";
+import { BadgeCrest } from "../BadgeCrest";
 import { ProviderMark } from "../ProviderMark";
 import { Head } from "../Settings";
 import { ArenaStats } from "./ArenaStats";
@@ -28,12 +31,14 @@ function ymd(d: Date) {
 /** 个人资料 (docs/03 §5.4): name, and usage computed by the daemon from local logs. */
 export function Profile() {
   const [u, setU] = useState<UsageStats | null>(null);
+  const [ach, setAch] = useState<AchievementSnapshot | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const agents = useStore((s) => s.agents);
   const profile = useStore((s) => s.profile);
   const connected = useStore((s) => s.connected);
   useEffect(() => {
     API.usage().then(setU, (e) => setErr(e?.message ?? String(e)));
+    AchievementsAPI.list("global").then(setAch, () => {});
   }, []);
 
   return (
@@ -54,6 +59,7 @@ export function Profile() {
             {t("prof.private")}
           </span>
         </div>
+        {ach && <ProfileAchievementCard snap={ach} />}
         {err && <p className="small errt">{err}</p>}
         {!u && !err && <Skeleton />}
         {u && (
@@ -415,6 +421,55 @@ function Members({ rows }: { rows: UsageStats["byAgent"] }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function ProfileAchievementCard({ snap }: { snap: AchievementSnapshot }) {
+  const rank = snap.rank;
+  const pct =
+    rank.nextRankXp > 0
+      ? Math.max(2, Math.min(100, Math.round(((rank.xp - rank.floorXp) / Math.max(1, rank.nextRankXp - rank.floorXp)) * 100)))
+      : 100;
+  const byId = new Map(snap.badges.map((b) => [b.id, b]));
+  const pinned = snap.pinned.map((id) => byId.get(id)).filter((x): x is NonNullable<typeof x> => !!x);
+  const showcase = pinned.length > 0 ? pinned : snap.badges.filter((b) => b.tier > 0).sort((a, b) => b.tier - a.tier).slice(0, 5);
+
+  return (
+    <div className="ach-profcard">
+      <div className="ach-profcard-h">
+        <div className="ach-profcard-l">
+          <Trophy size={16} />
+          <b>{t("ach.rankTitle", { n: rank.level, name: t(`ach.rank.${rank.level}` as Key) })}</b>
+          <span className="small muted">
+            {t("ach.summaryStats", {
+              earned: snap.earnedCount,
+              total: snap.totalCount,
+              tiers: snap.tiersUnlocked,
+              tiersTotal: snap.tiersTotal,
+            })}
+          </span>
+        </div>
+        <button type="button" className="btn sm" onClick={() => openAchievements()}>
+          {t("ach.openHall")}
+        </button>
+      </div>
+      <div className="ach-xpbar">
+        <i style={{ width: `${pct}%` }} />
+      </div>
+      {showcase.length > 0 && (
+        <div className="ach-showslots">
+          {showcase.map((b) => (
+            <button key={b.id} type="button" className="ach-pinchip" onClick={() => openAchievements({ badgeId: b.id })}>
+              <BadgeCrest id={b.id} tier={b.tier} size={26} hiddenLocked={b.hiddenLocked} showPips={false} />
+              <span className="g">
+                <b>{t(`ach.b.${b.id}` as Key)}</b>
+                <span>{t(`ach.tierFull.${b.tier}` as Key)}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

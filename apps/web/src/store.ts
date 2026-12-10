@@ -26,6 +26,7 @@ import {
   type UIContribution,
   type PreviewInfo,
   type Nudge,
+  type AchievementUnlockEvent,
   getToken,
   unauthorized,
   type Quote,
@@ -39,7 +40,7 @@ import { argsPreview } from "./projection";
 export type View = "chat" | "newAgent" | "settings" | "desk";
 /** The pages of the 工作台 (the list's foot): used every day, so not in settings.
  *  Approvals stay in settings: the 需要你 pill and ⌘⇧A reach what waits. */
-export type DeskPage = "library" | "auto" | "memory";
+export type DeskPage = "library" | "auto" | "memory" | "achievements";
 /** Built-in tabs, or `ui:<key>` for a plugin's sidebar-right.tab. */
 export type PanelTab = "new" | "task" | "schedule" | "files" | "code" | "terminal" | "preview" | "library" | "docs" | "agent" | `ui:${string}`;
 export type Theme = "system" | "light" | "dark";
@@ -149,6 +150,12 @@ export interface State {
   goalsTick: number;
   /** Bumped on SSE "memory.changed" */
   memoryTick: number;
+  /** Bumped on SSE "achievement.unlocked" */
+  achTick: number;
+  /** Unread newly unlocked achievements for sidebar indicator */
+  achUnread: number;
+  /** Queued celebration toasts for newly unlocked / upgraded badges */
+  achToasts: { key: string; event: AchievementUnlockEvent }[];
   /** Bumped on SSE "heartbeat.changed" */
   heartbeatTick: number;
   /** Proactive nudges from heartbeat engine (newest first) */
@@ -339,6 +346,9 @@ let state: State = {
   webhookTick: 0,
   goalsTick: 0,
   memoryTick: 0,
+  achTick: 0,
+  achUnread: 0,
+  achToasts: [],
   heartbeatTick: 0,
   nudges: [],
   unreadNudges: 0,
@@ -391,7 +401,7 @@ let state: State = {
     const m = typeof location !== "undefined" ? /^#\/settings\/([\w-]+)/.exec(location.hash)?.[1] : undefined;
     return isSettingsSection(m) ? m : "general";
   })(),
-  desk: ((typeof location !== "undefined" && /^#\/desk\/(library|auto|memory)\b/.exec(location.hash)?.[1]) || "library") as DeskPage,
+  desk: ((typeof location !== "undefined" && /^#\/desk\/(library|auto|memory|achievements)\b/.exec(location.hash)?.[1]) || "library") as DeskPage,
   listOpen: !narrow() || !LS.get("current"),
   panelOpen: !midWidth() && LS.get("panel") !== "0",
   panelTab: "agent",
@@ -1566,6 +1576,18 @@ export function connectEvents() {
   on("webhooks.changed", () => setState((s) => ({ webhookTick: s.webhookTick + 1 })));
   on("goals.changed", () => setState((s) => ({ goalsTick: s.goalsTick + 1 })));
   on("memory.changed", () => setState((s) => ({ memoryTick: s.memoryTick + 1 })));
+  on("achievement.unlocked", (d: AchievementUnlockEvent) => {
+    setState((s) => {
+      const inDnd = !!(s.profile.dndUntil && new Date(s.profile.dndUntil).getTime() > Date.now());
+      const key = `${d.badgeId}:${d.newTier}:${Date.now()}`;
+      const nextToasts = inDnd ? s.achToasts : [...s.achToasts.slice(-4), { key, event: d }];
+      return {
+        achTick: s.achTick + 1,
+        achUnread: s.view === "desk" && s.desk === "achievements" ? 0 : s.achUnread + 1,
+        achToasts: nextToasts,
+      };
+    });
+  });
   on("heartbeat.changed", () => {
     setState((s) => ({ heartbeatTick: s.heartbeatTick + 1 }));
     void refreshNudges();
@@ -1589,6 +1611,10 @@ export function connectEvents() {
       }, 500 * 2 ** retry);
     }
   };
+}
+
+export function dismissAchToast(key: string) {
+  setState((s) => ({ achToasts: s.achToasts.filter((x) => x.key !== key) }));
 }
 
 export function disconnectEvents() {

@@ -14,6 +14,7 @@ import { emptyDraft, type Draft } from "./components/agentDraft";
 import { pairParams } from "./lib/pairParams";
 import { savedRelay, useRelay } from "./tunnel";
 import { ConfirmHost } from "./components/Confirm";
+import { AchievementToastHost } from "./components/AchievementToast";
 import { Logo } from "./components/Logo";
 import { Skeleton } from "./components/Skeleton";
 import { useUpdateNotesOpen } from "./updates";
@@ -269,6 +270,7 @@ function Shell() {
       <ConnectModel />
       <LazyNewChannel />
       <Toasts />
+      <AchievementToastHost />
       <LazyUpdateNotes />
       <ConfirmHost />
     </div>

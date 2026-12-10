@@ -11,6 +11,7 @@ import { LibraryPage } from "./Library";
 import { Automation } from "./settings/Automation";
 import { ListToggle } from "./Header";
 import { MemoryPage } from "./Memory";
+import { AchievementsPage } from "./Achievements";
 
 /** 工作台: the pages used every day (文档库, 自动化, 记忆), in the main
  *  column beside the conversation list instead of inside settings. */
@@ -18,9 +19,10 @@ export function Desk() {
   const page = useStore((s) => s.desk);
   const listOpen = useStore((s) => s.listOpen);
   const manage = useStore((s) => s.tier === "desktop");
-  // the library and memory pages bring their own headers and split panes
+  // the library, memory, and achievements pages bring their own headers and full-height shells
   if (page === "library" && manage) return <LibraryPage />;
   if (page === "memory" && manage) return <MemoryPage />;
+  if (page === "achievements" && manage) return <AchievementsPage />;
   return (
     <div className="center desk" data-desk={page}>
       {(!listOpen || !desktop()) && (

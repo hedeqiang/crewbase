@@ -641,8 +641,90 @@ export interface AgentProfile {
   /** turns per day, the last 28 days, oldest first */
   recent: number[];
   strengths: { kind: string; n: number; share: number }[];
-  badges: { id: string; earned: boolean; progress: number; goal: number; at?: string }[];
+  badges: { id: string; earned: boolean; progress: number; goal: number; at?: string; tier?: number; maxTier?: number; nextGoal?: number; xp?: number; category?: string }[];
 }
+
+export type AchievementCategory = "core" | "engineering" | "planning" | "knowledge" | "automation" | "collaboration" | "craft" | "legacy";
+
+export interface TierUnlock {
+  at: string;
+  agent?: string;
+}
+
+export interface AchievementBadge {
+  id: string;
+  category: AchievementCategory;
+  scope: "agent+global" | "global";
+  tier: number;
+  maxTier: number;
+  progress: number;
+  nextGoal: number;
+  thresholds: [number, number, number, number, number];
+  unit: "count" | "tokens" | "usd" | "days" | "weeks" | "kinds";
+  xp: number;
+  hidden?: boolean;
+  hiddenLocked?: boolean;
+  unlockedTiers?: Record<string, TierUnlock>;
+  pinned?: boolean;
+  updatedAt?: string;
+  legacyAlias?: string;
+}
+
+export interface AchievementRank {
+  level: number;
+  xp: number;
+  floorXp: number;
+  nextRankXp: number;
+  maxXp: number;
+}
+
+export interface AchievementSnapshot {
+  scope: string;
+  ready: boolean;
+  rank: AchievementRank;
+  earnedCount: number;
+  totalCount: number;
+  tiersUnlocked: number;
+  tiersTotal: number;
+  tierCounts: [number, number, number, number, number, number];
+  pinned: string[];
+  unread: number;
+  agents: { id: string; name: string; xp: number; earnedCount: number }[];
+  badges: AchievementBadge[];
+}
+
+export interface AchievementContributor {
+  agentId: string;
+  name: string;
+  progress: number;
+  tier: number;
+  share: number;
+}
+
+export interface AchievementDetail {
+  badge: AchievementBadge;
+  contributors: AchievementContributor[];
+}
+
+export interface AchievementUnlockEvent {
+  scope: string;
+  badgeId: string;
+  category: AchievementCategory;
+  prevTier: number;
+  newTier: number;
+  xpDelta: number;
+  totalXp: number;
+  rankUp?: { prev: number; next: number };
+  agentId?: string;
+  at: string;
+}
+
+export const AchievementsAPI = {
+  list: (scope?: string) => api<AchievementSnapshot>("GET", scope ? `/api/achievements?scope=${encodeURIComponent(scope)}` : "/api/achievements"),
+  detail: (id: string) => api<AchievementDetail>("GET", `/api/achievements/${encodeURIComponent(id)}`),
+  setPinned: (badgeIds: string[]) => api<{ pinned: string[] }>("PUT", "/api/achievements/pinned", { badgeIds }),
+  markSeen: () => api<{ ok: boolean }>("POST", "/api/achievements/seen", {}),
+};
 const memRef = (r: MemRef) => ({ kind: r.kind, agent: r.agent, team: r.team, line: r.line, raw: r.raw, name: r.name });
 export const MemAPI = {
   list: () => api<MemList>("GET", "/api/memories"),

@@ -1,4 +1,4 @@
-import { Bell, Boxes, Brain, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, ListChecks, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, User, Webhook, Workflow, Users, Zap } from "lucide-react";
+import { Bell, Boxes, Brain, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, ListChecks, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, Trophy, User, Webhook, Workflow, Users, Zap } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Key } from "../../i18n";
 import type { DeskPage, SettingsSection } from "../../store";
@@ -56,6 +56,7 @@ export const DESK: { id: DeskPage; icon: ReactNode; title: Key }[] = [
   { id: "library", icon: <Library size={16} />, title: "lib.title" },
   { id: "auto", icon: <Workflow size={16} />, title: "set.auto" },
   { id: "memory", icon: <Brain size={16} />, title: "memp.title" },
+  { id: "achievements", icon: <Trophy size={16} />, title: "ach.title" },
 ];
 
 export const SECTION_ICONS: Record<SettingsSection, ReactNode> = Object.fromEntries(NAV.flatMap((g) => g.items.map((i) => [i.id, i.icon]))) as any;

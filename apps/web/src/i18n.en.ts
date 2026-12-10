@@ -10,6 +10,7 @@ import { enAutomation } from "./i18n/en/automation";
 import { enMarket } from "./i18n/en/market";
 import { enIm } from "./i18n/en/im";
 import { enLibrary } from "./i18n/en/library";
+import { enAchievements } from "./i18n/en/achievements";
 
 export const en: Partial<Record<Key, string>> = {
   ...enCore,
@@ -22,4 +23,5 @@ export const en: Partial<Record<Key, string>> = {
   ...enMarket,
   ...enIm,
   ...enLibrary,
+  ...enAchievements,
 };

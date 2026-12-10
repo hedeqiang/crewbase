@@ -19,6 +19,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/core/prompt"
 	_ "github.com/hedeqiang/crewbase/core/session"
 	_ "github.com/hedeqiang/crewbase/core/tools"
+	_ "github.com/hedeqiang/crewbase/features/achievements"
 	_ "github.com/hedeqiang/crewbase/features/addonupdates"
 	_ "github.com/hedeqiang/crewbase/features/agentdocs"
 	_ "github.com/hedeqiang/crewbase/features/alerts"
@@ -251,8 +252,9 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "usage-api", Name: "@crewbase/usage-api"},
 	// 模型擂台: one task to several models side by side (<root>/arena.json).
 	{ID: "arena", Name: "@crewbase/arena", Config: map[string]any{"dir": "${root}"}},
-	// 记忆 page and agent 档案 (track record and badges).
+	// 记忆 page, 成就殿堂, and agent 档案 (track record and badges).
 	{ID: "memory-panel-api", Name: "@crewbase/memory-panel-api"},
+	{ID: "achievements", Name: "@crewbase/achievements", Config: map[string]any{"dir": "${root}"}},
 	{ID: "agent-profile", Name: "@crewbase/agent-profile"},
 	{ID: "roles", Name: "@crewbase/roles"},
 	{ID: "ui-api", Name: "@crewbase/ui-api"},
