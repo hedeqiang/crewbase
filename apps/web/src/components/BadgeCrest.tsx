@@ -234,7 +234,7 @@ export function BadgeCrest({ id, tier, size = 56, hiddenLocked = false, interact
       onMouseMove={interactive ? onMove : undefined}
       onMouseLeave={interactive ? onLeave : undefined}
     >
-      <svg className="bcrest-svg" viewBox="0 0 100 100" width={size} height={size} aria-hidden>
+      <svg className="bcrest-svg" viewBox="-4 -4 108 108" width={size} height={size} aria-hidden>
         <defs>
           {metal && (
             <linearGradient id={`${gid}-m`} x1="8%" y1="4%" x2="92%" y2="96%">
@@ -310,8 +310,8 @@ export function BadgeCrest({ id, tier, size = 56, hiddenLocked = false, interact
           {/* silver+: rivets */}
           {clamped >= 2 && !locked && (
             <g fill="#fff" fillOpacity="0.85" stroke={metal.edge} strokeWidth="0.6">
-              <circle cx="50" cy={frame.cy - 31} r="1.9" />
-              <circle cx="50" cy={Math.min(frame.cy + 31, 86)} r="1.9" />
+              <circle cx="50" cy={frame.rivets[0]} r="1.9" />
+              <circle cx="50" cy={frame.rivets[1]} r="1.9" />
             </g>
           )}
 
@@ -336,15 +336,32 @@ export function BadgeCrest({ id, tier, size = 56, hiddenLocked = false, interact
         {/* tier ribbon */}
         {ribbon && (
           <g className="bcrest-ribbon">
-            <path d="M30 86 H70 L74 91.5 L70 97 H30 L26 91.5 Z" fill={`url(#${gid}-m)`} stroke={metal.edge} strokeWidth="0.9" strokeLinejoin="round" />
-            <text x="50" y="94.1" textAnchor="middle" fontSize="7.4" fontWeight="800" fill={clamped >= 4 ? "#fff" : metal.edge} letterSpacing="0.8">
+            <path
+              d="M30 86 H70 L74 91.5 L70 97 H30 L26 91.5 Z"
+              fill={`url(#${gid}-m)`}
+              stroke={clamped === 5 ? "#4c1d95" : metal.edge}
+              strokeWidth="0.9"
+              strokeLinejoin="round"
+            />
+            <text
+              x="50"
+              y="94.1"
+              textAnchor="middle"
+              fontSize="7.4"
+              fontWeight="800"
+              fill={clamped >= 4 ? "#fff" : metal.edge}
+              stroke={clamped === 5 ? "#312e81" : undefined}
+              strokeWidth={clamped === 5 ? "1.6" : undefined}
+              paintOrder={clamped === 5 ? "stroke" : undefined}
+              letterSpacing="0.8"
+            >
               {ROMAN[clamped]}
             </text>
           </g>
         )}
       </svg>
 
-      <span className="bcrest-ic" aria-hidden style={{ translate: `0 ${(iconTop - 50).toFixed(1)}%` }}>
+      <span className="bcrest-ic" aria-hidden style={{ translate: `0 ${((iconTop - 50) / 1.08).toFixed(1)}%` }}>
         <Icon size={iconSize} strokeWidth={2.2} />
       </span>
 

@@ -15,7 +15,7 @@ import {
   type AchievementSnapshot,
 } from "../api";
 import { kfmt, usd } from "../format";
-import { t, type Key } from "../i18n";
+import { getLang, t, type Key } from "../i18n";
 import { openDesk, setState, toast, useStore } from "../store";
 import { CATEGORY_ART, FRAMES, SET_ART } from "./achievements/art";
 import { Avatar } from "./Avatar";
@@ -707,7 +707,13 @@ function ScopePicker({
                       menu.close();
                     }}
                   >
-                    {live ? <Avatar agent={live} size={20} /> : <Trophy size={13} />}
+                    {live ? (
+                      <Avatar agent={live} size={20} />
+                    ) : (
+                      <span className="memnav-ico">
+                        <Trophy size={13} />
+                      </span>
+                    )}
                     <span className="memnav-nm">{a.name}</span>
                     <span className="memnav-cnt">{a.earnedCount}</span>
                   </button>
@@ -750,13 +756,17 @@ function TitlePicker({ titles, current, onPick }: { titles: NonNullable<Achievem
             <span>{t("ach.title.locked")}</span>
             <span className="memnav-seccnt">{locked.length}</span>
           </div>
-          {locked.map((x) => (
-            <div key={x.id} className="memnav-item zero ach-titlelocked">
-              <Lock size={12} />
-              <span className="memnav-nm">{titleName(x.id)}</span>
-              <span className="small muted">{t(`ach.set.${x.id.slice(4)}` as Key)}</span>
-            </div>
-          ))}
+          {locked.map((x) => {
+            const tName = titleName(x.id);
+            const setName = t(`ach.set.${x.id.slice(4)}` as Key);
+            return (
+              <div key={x.id} className="memnav-item zero ach-titlelocked">
+                <Lock size={12} />
+                <span className="memnav-nm">{tName}</span>
+                {setName !== tName && <span className="small muted">{setName}</span>}
+              </div>
+            );
+          })}
         </>
       )}
     </div>
@@ -927,11 +937,11 @@ function BadgeCard({ b, canPin, onOpen, onPin }: { b: AchievementBadge; canPin: 
 
 // Five star positions (pentagon) for a constellation chart.
 const STAR_POS = [
-  [50, 14],
-  [86, 40],
-  [72, 84],
-  [28, 84],
-  [14, 40],
+  [50, 17],
+  [84, 41],
+  [71, 82],
+  [29, 82],
+  [16, 41],
 ];
 
 function Constellations({ sets, badgeById, onOpen }: { sets: AchievementSet[]; badgeById: Map<string, AchievementBadge>; onOpen: (id: string) => void }) {
@@ -1021,9 +1031,10 @@ function Constellations({ sets, badgeById, onOpen }: { sets: AchievementSet[]; b
 function Journal({ entries, badgeById, onOpen }: { entries: AchievementSnapshot["journal"]; badgeById: Map<string, AchievementBadge>; onOpen: (id: string) => void }) {
   const liveAgents = useStore((s) => s.agents);
   if (entries.length === 0) return <EmptyState compact icon={<BookOpenCheck size={18} />} title={t("ach.journal.empty")} />;
+  const locale = getLang() === "zh" ? "zh-CN" : "en-US";
   const days: { day: string; items: typeof entries }[] = [];
   for (const e of entries) {
-    const day = new Date(e.at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", weekday: "short" });
+    const day = new Date(e.at).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric", weekday: "short" });
     if (!days.length || days[days.length - 1].day !== day) days.push({ day, items: [] });
     days[days.length - 1].items.push(e);
   }
@@ -1039,7 +1050,7 @@ function Journal({ entries, badgeById, onOpen }: { entries: AchievementSnapshot[
               return (
                 <li key={`${e.badgeId}-${e.tier}`}>
                   <button type="button" onClick={() => onOpen(e.badgeId)} className={`t-${e.tier}`}>
-                    <span className="time">{new Date(e.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</span>
+                    <span className="time">{new Date(e.at).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
                     <span className="dot" />
                     <BadgeCrest id={e.badgeId} tier={e.tier} size={34} showPips={false} />
                     <span className="g">
@@ -1093,6 +1104,7 @@ function BadgeDetailModal({
     };
   }, [badgeId, onClose]);
 
+  const locale = getLang() === "zh" ? "zh-CN" : "en-US";
   const b = det?.badge;
   const shownTier = b ? (previewTier !== null ? previewTier : b.tier) : 0;
   const pct = b ? Math.round(progressRatio(b) * 100) : 0;
@@ -1142,7 +1154,7 @@ function BadgeDetailModal({
           ) : (
             <>
               <div className={`ach-stage t-${shownTier}`} style={{ "--h": CATEGORY_ART[b.category].hue } as CSSProperties}>
-                <BadgeCrest id={b.id} tier={shownTier} size={136} hiddenLocked={b.hiddenLocked && previewTier === null} interactive />
+                <BadgeCrest id={b.id} tier={shownTier} size={128} hiddenLocked={b.hiddenLocked && previewTier === null} interactive />
                 <h3>{badgeTitle(b)}</h3>
                 {!b.hiddenLocked && <blockquote>{t(`ach.lore.${b.id}` as Key)}</blockquote>}
                 <p>{badgeDesc(b)}</p>
@@ -1186,7 +1198,7 @@ function BadgeDetailModal({
                           <BadgeCrest id={b.id} tier={lv} size={46} showPips={false} />
                           <span className={`tierpill t-${lv}`}>{t(`ach.tier.${lv}` as Key)}</span>
                           <b>{fmtMetric(b.thresholds[lv - 1], b.unit)}</b>
-                          {got ? <em>{ul?.at ? new Date(ul.at).toLocaleDateString(undefined, { month: "numeric", day: "numeric" }) : <Check size={11} />}</em> : <span>+{TIER_XP[lv]} XP</span>}
+                          {got ? <em>{ul?.at ? new Date(ul.at).toLocaleDateString(locale, { month: "numeric", day: "numeric" }) : <Check size={11} />}</em> : <span>+{TIER_XP[lv]} XP</span>}
                         </button>
                       );
                     })}
@@ -1224,7 +1236,13 @@ function BadgeDetailModal({
                       return (
                         <div key={c.agentId} className="ach-crow">
                           <span className="ach-cname">
-                            {live && <Avatar agent={live} size={18} />}
+                            {live ? (
+                              <Avatar agent={live} size={18} />
+                            ) : (
+                              <span className="ach-cavatar" aria-hidden>
+                                {(c.name || "?").slice(0, 1).toUpperCase()}
+                              </span>
+                            )}
                             <span>{c.name}</span>
                           </span>
                           <span className="ach-cbar">

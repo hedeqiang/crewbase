@@ -289,44 +289,50 @@ export interface FrameShape {
   inner: string;
   /** Vertical centre of the enamel field, in viewBox units (icon anchor). */
   cy: number;
+  /** Vertical centres [top, bottom] for Lv.2+ metal rim rivets. */
+  rivets: [number, number];
 }
 
 /** Each category has its own silhouette so a badge's family reads at a glance. */
 export const FRAMES: Record<AchievementCategory, FrameShape> = {
   // scalloped seal coin
-  core: { outer: polar((t) => 39 + 2.4 * Math.cos(16 * t)), inner: circle(28), cy: 50 },
+  core: { outer: polar((t) => 39 + 2.4 * Math.cos(16 * t)), inner: circle(28), cy: 50, rivets: [16.5, 83.5] },
   // hex nut with a round bore
-  engineering: { outer: poly(6, 41, 0), inner: circle(27), cy: 50 },
+  engineering: { outer: poly(6, 41, 0), inner: circle(27), cy: 50, rivets: [18.8, 81.2] },
   // heater shield
   git: {
     outer: "M50 10 L84 19 V47 C84 70 68 82 50 91 C32 82 16 70 16 47 V19 Z",
     inner: "M50 19.5 L75.5 26.5 V47.5 C75.5 64.5 63.5 74 50 81 C36.5 74 24.5 64.5 24.5 47.5 V26.5 Z",
     cy: 48,
+    rivets: [15, 85.5],
   },
   // eight-point compass rose
-  planning: { outer: star(8, 43, 34), inner: circle(27), cy: 50 },
+  planning: { outer: star(8, 43, 34), inner: circle(27), cy: 50, rivets: [15, 85] },
   // arched library tablet
   knowledge: {
     outer: "M17 88 V45 A33 33 0 0 1 83 45 V88 Z",
     inner: "M25.5 80.5 V46 A24.5 24.5 0 0 1 74.5 46 V80.5 Z",
     cy: 54,
+    rivets: [17, 84.2],
   },
   // ten-tooth gear
-  automation: { outer: gear(10, 43, 35.5), inner: circle(27), cy: 50 },
+  automation: { outer: gear(10, 43, 35.5), inner: circle(27), cy: 50, rivets: [16, 84] },
   // four-lobed quatrefoil
-  collaboration: { outer: polar((t) => 33.5 + 8 * Math.abs(Math.cos(2 * t + Math.PI / 4)) ** 0.8), inner: circle(26), cy: 50 },
+  collaboration: { outer: polar((t) => 33.5 + 8 * Math.abs(Math.cos(2 * t + Math.PI / 4)) ** 0.8), inner: circle(26), cy: 50, rivets: [20, 80] },
   // brilliant-cut gem
   craft: {
     outer: "M31 12 H69 L89 37 L50 91 L11 37 Z",
     inner: "M35 20 H65 L79 38 L50 78 L21 38 Z",
     cy: 42,
+    rivets: [16, 84],
   },
   // swallow-tail pennant
   legacy: {
     outer: "M17 10 H83 V76 L50 92 L17 76 Z",
     inner: "M25 18 H75 V70 L50 82 L25 70 Z",
     cy: 47,
+    rivets: [14.2, 86.5],
   },
   // twelve-point starburst
-  secret: { outer: star(12, 44, 36), inner: circle(27), cy: 50 },
+  secret: { outer: star(12, 44, 36), inner: circle(27), cy: 50, rivets: [15, 85] },
 };
