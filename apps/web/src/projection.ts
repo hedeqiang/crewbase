@@ -302,16 +302,25 @@ export type BgKind = "delegation" | "job" | "followup" | "heartbeat";
 const BG_FROM = new Set<string>(["delegation", "job", "followup", "heartbeat"]);
 const QUIET_HEARTBEAT = /^NO_NUDGE[\s.。!！]*$/i;
 
-/** Splits a background result's text ("[委派结果] d1（研究员）完成：\n\n…")
- *  into what the card shows. */
+function cleanJobBody(body: string): string {
+  return body
+    .replace(/\n*If this is part of your active plan,[\s\S]*$/i, "")
+    .replace(/\n*Report the failure reason to the user\.[\s\S]*$/i, "")
+    .replace(/;\s*do not retry it unchanged\./gi, ".")
+    .replace(/;\s*call job_output to inspect/gi, "")
+    .trim();
+}
+
+/** Splits a background result's text ("[Delegation result] d1 (researcher) completed:\n\n…")
+ *  into what the card shows, stripping agent-only instructions. */
 function parseBg(from: BgKind, text: string, tasks: Map<string, string>): Omit<Extract<FeedItem, { k: "bg" }>, "k" | "id" | "time"> {
   const nl = text.indexOf("\n");
   const first = (nl < 0 ? text : text.slice(0, nl)).trim();
   let body = (nl < 0 ? "" : text.slice(nl + 1)).trim();
   const head = first.replace(/^\[[^\]]*\]\s*/, "").replace(/[：:]\s*$/, "");
   if (from === "delegation") {
-    // "<id>（<who>）<完成|没有完成>"
-    const m = /^(\S+?)（([^）]*)）(.*)$/.exec(head);
+    // "<id> (<who>) <completed|failed>" or "<id>（<who>）<完成|没有完成>"
+    const m = /^(\S+?)\s*[（(]([^）)]*)[）)]\s*(.*)$/.exec(head);
     const id = m?.[1] ?? "";
     const who = m && m[2] !== "a sub-agent" ? m[2] : undefined;
     return { kind: from, ok: !/没有完成|failed|not/i.test(m?.[3] ?? head), who, task: tasks.get(id), title: head, body };
@@ -322,10 +331,11 @@ function parseBg(from: BgKind, text: string, tasks: Map<string, string>): Omit<E
     return { kind: from, ok: true, title: note || head, body: "" };
   }
   if (from === "heartbeat") {
-    const firstSig = body.split("\n").find((l) => l.trim().startsWith("- "))?.trim().slice(2).trim() ?? "";
-    return { kind: from, ok: true, title: firstSig || head, body };
+    const clean = body.replace(/\n*(?:Requirements|要求)[：:]\n[\s\S]*$/i, "").trim();
+    const firstSig = clean.split("\n").find((l) => l.trim().startsWith("- "))?.trim().slice(2).trim() ?? "";
+    return { kind: from, ok: true, title: firstSig || head, body: clean };
   }
-  return { kind: from, ok: !/失败|failed/i.test(first), title: head, body };
+  return { kind: from, ok: !/失败|failed|timed out|exited\s+[1-9]/i.test(first), title: head, body: cleanJobBody(body) };
 }
 
 type TurnItem = Extract<FeedItem, { k: "turn" }>;
@@ -1495,7 +1505,7 @@ export function lastSnippet(events: SessionEvent[] | undefined): { text: string;
   if (!events) return null;
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
-    if (e.type === "message/user" && e.data?.from !== "heartbeat" && !INJECTED.test(e.data?.text ?? "")) return { text: e.data?.text ?? "", time: e.time };
+    if (e.type === "message/user" && !BG_FROM.has(e.data?.from ?? "") && !INJECTED.test(e.data?.text ?? "")) return { text: e.data?.text ?? "", time: e.time };
     if (e.type === "message/assistant") {
       const t = textOf(e.data?.message?.parts, "text");
       if (t && !QUIET_HEARTBEAT.test(t.trim())) return { text: t, time: e.time };

@@ -293,3 +293,90 @@ test("quiet NO_NUDGE heartbeat pulse is suppressed from feed and lastSnippet", a
   const snip = lastSnippet(evs);
   assert.equal(snip?.text, "Hi there!");
 });
+
+test("parseBg strips agent-only steering prompts from job and heartbeat cards", async () => {
+  const { lastSnippet } = await import("../src/projection.ts");
+  const evs: SessionEvent[] = [
+    ev(1, "message/user", { text: "Run build in background", to: "a1" }, ""),
+    ev(
+      2,
+      "message/user",
+      {
+        from: "job",
+        to: "a1",
+        text:
+          "[Background command finished] job1 `pnpm build`: exited 0 after 4s.\n" +
+          "Latest output (120 earlier bytes omitted; call job_output to inspect):\n" +
+          "```\n✓ built in 1.2s\n```\n" +
+          "If this is part of your active plan, proceed to the next step; if it failed, diagnose from the output. Otherwise report the result concisely to the user without inventing extra work.",
+      },
+      "",
+    ),
+    ev(
+      3,
+      "message/user",
+      {
+        from: "job",
+        to: "a1",
+        text:
+          "[Background command finished] job2 `go test ./...`: exited 1 after 2s.\n" +
+          "The sandbox blocked an operation of this command; do not retry it unchanged.\n" +
+          "If this is part of your active plan, proceed to the next step; if it failed, diagnose from the output. Otherwise report the result concisely to the user without inventing extra work.",
+      },
+      "",
+    ),
+    ev(
+      4,
+      "message/user",
+      {
+        from: "job",
+        to: "a1",
+        text:
+          '[Background video generation completed] vid1 "sunset": saved to out.mp4 (2MB, model veo).\n' +
+          "If this is part of your active plan, proceed to the next step; otherwise briefly inform the user that the video is ready.",
+      },
+      "",
+    ),
+    ev(
+      5,
+      "message/user",
+      {
+        from: "heartbeat",
+        to: "a1",
+        text:
+          "[Proactive context check (read-only)]\n\nDetected local signals:\n- Build failed\n\nRequirements:\n1. You are in strict read-only mode.\n2. Reply with NO_NUDGE if nothing needs attention.",
+      },
+      "",
+    ),
+    ev(6, "message/user", { from: "delegation", to: "a1", text: "[Delegation result] d1 (researcher) completed:\n\nAll clear." }, ""),
+  ];
+  const res = project(evs);
+  const bgs = res.items.filter((x): x is Extract<typeof x, { k: "bg" }> => x.k === "bg");
+  assert.equal(bgs.length, 5);
+
+  // job1: keeps factual output, strips agent steering & job_output hint
+  assert.equal(bgs[0].ok, true);
+  assert.ok(bgs[0].body.includes("✓ built in 1.2s"));
+  assert.ok(!bgs[0].body.includes("active plan"));
+  assert.ok(!bgs[0].body.includes("job_output"));
+
+  // job2: non-zero exit code marked failed, sandbox note kept without retry directive
+  assert.equal(bgs[1].ok, false);
+  assert.equal(bgs[1].body, "The sandbox blocked an operation of this command.");
+
+  // vid1: no extra body left after stripping steering line
+  assert.equal(bgs[2].ok, true);
+  assert.equal(bgs[2].body, "");
+
+  // heartbeat: strips Requirements block
+  assert.equal(bgs[3].title, "Build failed");
+  assert.ok(!bgs[3].body.includes("Requirements:"));
+  assert.ok(!bgs[3].body.includes("NO_NUDGE"));
+
+  // English delegation header parses who cleanly
+  assert.equal(bgs[4].ok, true);
+  assert.equal(bgs[4].who, "researcher");
+
+  // lastSnippet skips internal bg wakeups
+  assert.equal(lastSnippet(evs)?.text, "Run build in background");
+});
