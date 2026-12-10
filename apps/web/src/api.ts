@@ -817,3 +817,165 @@ export const MemAPI = {
   testSemantic: (body?: { model?: string; endpoint?: string; apiKey?: string; apiKeyRef?: string }) =>
     api<SemanticTestResult>("POST", "/api/memory/semantic/test", body ?? {}),
 };
+
+// ---- Enterprise Data Sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, SQLite/CSV) ----
+
+export type DataSourceDriver = "mysql" | "postgres" | "elasticsearch" | "clickhouse" | "sqlite";
+export type MaskMode = "none" | "mask" | "hash" | "redact";
+
+export interface GlossaryTerm {
+  id: string;
+  term: string;
+  definition: string;
+  tables?: string[];
+  example?: string;
+}
+
+export interface VerifiedQuery {
+  id: string;
+  question: string;
+  query: string;
+  index?: string;
+  note?: string;
+  updatedAt?: string;
+}
+
+export interface DataSourceConfig {
+  id: string;
+  name: string;
+  driver: DataSourceDriver;
+  env?: string;
+  description?: string;
+  enabled: boolean;
+  host?: string;
+  port?: number;
+  database?: string;
+  schema?: string;
+  username?: string;
+  passwordRef?: string;
+  tlsMode?: string;
+  url?: string;
+  authType?: string;
+  csvPath?: string;
+  maxRows?: number;
+  timeoutSec?: number;
+  allowTables?: string[];
+  denyTables?: string[];
+  agents?: string[];
+  autoMaskPii: boolean;
+  maskRules?: Record<string, MaskMode>;
+  glossary?: GlossaryTerm[];
+  verified?: VerifiedQuery[];
+  createdAt?: string;
+  updatedAt?: string;
+  lastTestedAt?: string;
+  lastStatus?: "ok" | "error" | "";
+  lastError?: string;
+  version?: string;
+  privilegeNote?: "readonly" | "writable_guarded" | "";
+  schemaSyncedAt?: string;
+  tableCount?: number;
+}
+
+export interface DataSourceView extends DataSourceConfig {
+  hasPassword: boolean;
+}
+
+export interface DataSourceSaveReq extends Partial<DataSourceConfig> {
+  name: string;
+  driver: DataSourceDriver;
+  password?: string;
+  clearPassword?: boolean;
+}
+
+export interface ColumnSchema {
+  name: string;
+  type: string;
+  nullable?: boolean;
+  primaryKey?: boolean;
+  indexed?: boolean;
+  foreignKey?: string;
+  comment?: string;
+  samples?: string[];
+  keywordPath?: string;
+  autoMask?: MaskMode;
+}
+
+export interface TableSchema {
+  name: string;
+  kind: string;
+  comment?: string;
+  rowCount?: number;
+  columns: ColumnSchema[];
+  primaryKey?: string[];
+}
+
+export interface SchemaSnapshot {
+  datasourceId: string;
+  syncedAt: string;
+  tables: TableSchema[];
+}
+
+export interface DataSourceTestResult {
+  ok: boolean;
+  latencyMs: number;
+  version?: string;
+  tableCount?: number;
+  privilegeNote?: "readonly" | "writable_guarded" | "";
+  error?: string;
+}
+
+export interface DataSourceQueryReq {
+  query: string;
+  index?: string;
+  limit?: number;
+  explain?: boolean;
+  exportFile?: string;
+}
+
+export interface DataSourceQueryResult {
+  datasourceId: string;
+  datasourceName: string;
+  driver: DataSourceDriver;
+  query: string;
+  index?: string;
+  columns: { name: string; type?: string; masked?: MaskMode }[];
+  rows: any[][];
+  rowCount: number;
+  totalHits?: number;
+  truncated?: boolean;
+  durationMs: number;
+  maskedColumns?: string[];
+  exportedPath?: string;
+  warnings?: string[];
+  explain?: string;
+}
+
+export const DataSourcesAPI = {
+  list: () => api<{ datasources: DataSourceView[] }>("GET", "/api/datasources"),
+  get: (id: string) => api<{ datasource: DataSourceView; schema?: SchemaSnapshot | null }>("GET", `/api/datasources/${enc(id)}`),
+  create: (req: DataSourceSaveReq) => api<{ datasource: DataSourceView }>("POST", "/api/datasources", req),
+  update: (id: string, req: DataSourceSaveReq) => api<{ datasource: DataSourceView }>("PUT", `/api/datasources/${enc(id)}`, req),
+  remove: (id: string) => api<{ ok: boolean }>("DELETE", `/api/datasources/${enc(id)}`),
+  test: (req: DataSourceSaveReq) => api<DataSourceTestResult>("POST", "/api/datasources/test", req),
+  sync: (id: string) => api<{ datasource: DataSourceView; schema: SchemaSnapshot }>("POST", `/api/datasources/${enc(id)}/sync`, {}),
+  query: (id: string, req: DataSourceQueryReq) => api<DataSourceQueryResult>("POST", `/api/datasources/${enc(id)}/query`, req),
+  addVerified: (id: string, vq: { question: string; query: string; index?: string; note?: string }) =>
+    api<{ datasource: DataSourceView }>("POST", `/api/datasources/${enc(id)}/verified`, vq),
+  parseUri: (uri: string) => api<Record<string, any>>("POST", "/api/datasources/parse-uri", { uri }),
+  uploadFile: async (file: File): Promise<{ path: string; name: string }> => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const tok = getToken();
+    const res = await apiFetch("/api/datasources/upload-file", {
+      method: "POST",
+      headers: tok ? { Authorization: `Bearer ${tok}` } : undefined,
+      body: fd,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => res.statusText);
+      throw new ApiError(res.status, "upload_failed", txt);
+    }
+    return res.json();
+  },
+};

@@ -10,6 +10,7 @@ import { zhMarket } from "./i18n/zh/market";
 import { zhIm } from "./i18n/zh/im";
 import { zhLibrary } from "./i18n/zh/library";
 import { zhAchievements } from "./i18n/zh/achievements";
+import { zhDatasources } from "./i18n/zh/datasources";
 
 export const zh = {
   ...zhCore,
@@ -23,4 +24,5 @@ export const zh = {
   ...zhIm,
   ...zhLibrary,
   ...zhAchievements,
+  ...zhDatasources,
 } as const;

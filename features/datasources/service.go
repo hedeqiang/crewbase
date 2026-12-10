@@ -1,0 +1,693 @@
+package datasources
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/csv"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hedeqiang/crewbase/capabilities/credentials"
+	"github.com/hedeqiang/crewbase/features/audit"
+)
+
+type Service struct {
+	root  string
+	creds *credentials.Service
+	audit *audit.Service
+
+	mu      sync.RWMutex
+	sources map[string]DataSourceConfig
+	schemas map[string]*SchemaSnapshot
+}
+
+func NewService(root string, creds *credentials.Service, aud *audit.Service) (*Service, error) {
+	if root == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			root = filepath.Join(home, ".crewbase")
+		} else {
+			root = ".crewbase"
+		}
+	}
+	s := &Service{
+		root:    root,
+		creds:   creds,
+		audit:   aud,
+		sources: map[string]DataSourceConfig{},
+		schemas: map[string]*SchemaSnapshot{},
+	}
+	if err := os.MkdirAll(s.dir(), 0o700); err != nil {
+		return nil, err
+	}
+	_ = s.loadAll()
+	return s, nil
+}
+
+func (s *Service) dir() string           { return filepath.Join(s.root, "datasources") }
+func (s *Service) configPath() string    { return filepath.Join(s.dir(), "datasources.json") }
+func (s *Service) schemaDir() string     { return filepath.Join(s.dir(), "schema") }
+func (s *Service) uploadDir() string     { return filepath.Join(s.dir(), "uploads") }
+func (s *Service) schemaPath(id string) string {
+	return filepath.Join(s.schemaDir(), sanitizeIdent(id)+".json")
+}
+
+func (s *Service) loadAll() error {
+	raw, err := os.ReadFile(s.configPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var list []DataSourceConfig
+	if err := json.Unmarshal(raw, &list); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, item := range list {
+		if item.ID != "" {
+			s.sources[item.ID] = item
+		}
+	}
+	// Load cached schemas
+	entries, _ := os.ReadDir(s.schemaDir())
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(s.schemaDir(), e.Name()))
+		if err != nil {
+			continue
+		}
+		var snap SchemaSnapshot
+		if json.Unmarshal(b, &snap) == nil && snap.DatasourceID != "" {
+			s.schemas[snap.DatasourceID] = &snap
+		}
+	}
+	return nil
+}
+
+func (s *Service) saveLocked() error {
+	list := make([]DataSourceConfig, 0, len(s.sources))
+	for _, c := range s.sources {
+		list = append(list, c)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].CreatedAt != list[j].CreatedAt {
+			return list[i].CreatedAt < list[j].CreatedAt
+		}
+		return list[i].Name < list[j].Name
+	})
+	raw, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.configPath() + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.configPath())
+}
+
+func (s *Service) saveSchemaFile(snap *SchemaSnapshot) error {
+	if snap == nil || snap.DatasourceID == "" {
+		return nil
+	}
+	if err := os.MkdirAll(s.schemaDir(), 0o700); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.schemaPath(snap.DatasourceID) + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.schemaPath(snap.DatasourceID))
+}
+
+func (s *Service) viewOf(c DataSourceConfig) DataSourceView {
+	hasPw := false
+	if c.PasswordRef != "" && s.creds != nil {
+		hasPw = s.creds.Describe(c.PasswordRef).Configured
+	}
+	return DataSourceView{DataSourceConfig: c, HasPassword: hasPw}
+}
+
+func (s *Service) List() []DataSourceView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]DataSourceView, 0, len(s.sources))
+	for _, c := range s.sources {
+		out = append(out, s.viewOf(c))
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+func (s *Service) Get(id string) (DataSourceView, *SchemaSnapshot, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	c, ok := s.sources[id]
+	if !ok {
+		return DataSourceView{}, nil, false
+	}
+	return s.viewOf(c), s.schemas[id], true
+}
+
+func (s *Service) CanAgentAccess(agentID string, c DataSourceConfig) bool {
+	if !c.Enabled {
+		return false
+	}
+	if len(c.Agents) == 0 || agentID == "" {
+		return true
+	}
+	for _, a := range c.Agents {
+		if a == agentID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) AccessibleByAgent(agentID string) []DataSourceConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []DataSourceConfig
+	for _, c := range s.sources {
+		if s.CanAgentAccess(agentID, c) {
+			out = append(out, c)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func (s *Service) resolveByIDOrName(agentID, ref string) (DataSourceConfig, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	q := strings.TrimSpace(ref)
+	if c, ok := s.sources[q]; ok {
+		if !s.CanAgentAccess(agentID, c) {
+			return DataSourceConfig{}, fmt.Errorf("agent %q is not authorized to access data source %q", agentID, c.Name)
+		}
+		return c, nil
+	}
+	for _, c := range s.sources {
+		if strings.EqualFold(c.Name, q) {
+			if !s.CanAgentAccess(agentID, c) {
+				return DataSourceConfig{}, fmt.Errorf("agent %q is not authorized to access data source %q", agentID, c.Name)
+			}
+			return c, nil
+		}
+	}
+	return DataSourceConfig{}, fmt.Errorf("data source %q not found (call ds_list to see available sources)", ref)
+}
+
+func newID(prefix string) string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return prefix + "_" + hex.EncodeToString(b[:])
+}
+
+func normalizeConfig(c *DataSourceConfig, isNew bool) error {
+	c.Name = strings.TrimSpace(c.Name)
+	if c.Name == "" {
+		return errors.New("data source name is required")
+	}
+	switch c.Driver {
+	case DriverMySQL, DriverPostgres, DriverElasticsearch, DriverClickHouse, DriverSQLite:
+	default:
+		return fmt.Errorf("unsupported driver %q", c.Driver)
+	}
+	if c.Env == "" {
+		if c.Driver == DriverSQLite {
+			c.Env = "local"
+		} else {
+			c.Env = "prod"
+		}
+	}
+	if c.MaxRows <= 0 {
+		c.MaxRows = 500
+	}
+	if c.TimeoutSec <= 0 {
+		c.TimeoutSec = 15
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	if isNew {
+		if c.ID == "" {
+			c.ID = newID("ds")
+		}
+		c.CreatedAt = now
+		c.Enabled = true
+	}
+	c.UpdatedAt = now
+	// Normalize mask rule keys to lowercase
+	if len(c.MaskRules) > 0 {
+		clean := make(map[string]MaskMode, len(c.MaskRules))
+		for k, v := range c.MaskRules {
+			kl := strings.ToLower(strings.TrimSpace(k))
+			if kl != "" && v != "" {
+				clean[kl] = v
+			}
+		}
+		c.MaskRules = clean
+	}
+	for i := range c.Glossary {
+		if c.Glossary[i].ID == "" {
+			c.Glossary[i].ID = newID("gl")
+		}
+	}
+	for i := range c.Verified {
+		if c.Verified[i].ID == "" {
+			c.Verified[i].ID = newID("vq")
+		}
+		if c.Verified[i].UpdatedAt == "" {
+			c.Verified[i].UpdatedAt = now
+		}
+	}
+	return nil
+}
+
+func (s *Service) Create(req SaveRequest) (DataSourceView, error) {
+	cfg := req.DataSourceConfig
+	// Default AutoMaskPII on for new connections unless explicitly false?
+	// Note: Go bool zero value is false, so UI explicitly sends autoMaskPii: true by default.
+	if err := normalizeConfig(&cfg, true); err != nil {
+		return DataSourceView{}, err
+	}
+	if req.Password != "" && s.creds != nil {
+		ref := "vault:datasources/" + cfg.ID
+		if err := s.creds.Set(ref, req.Password); err != nil {
+			return DataSourceView{}, fmt.Errorf("store credential in vault: %w", err)
+		}
+		cfg.PasswordRef = ref
+	}
+	s.mu.Lock()
+	s.sources[cfg.ID] = cfg
+	err := s.saveLocked()
+	s.mu.Unlock()
+	if err != nil {
+		return DataSourceView{}, err
+	}
+	return s.viewOf(cfg), nil
+}
+
+func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
+	s.mu.Lock()
+	existing, ok := s.sources[id]
+	s.mu.Unlock()
+	if !ok {
+		return DataSourceView{}, fmt.Errorf("data source %q not found", id)
+	}
+	cfg := req.DataSourceConfig
+	cfg.ID = id
+	cfg.CreatedAt = existing.CreatedAt
+	cfg.PasswordRef = existing.PasswordRef
+	if cfg.LastTestedAt == "" {
+		cfg.LastTestedAt = existing.LastTestedAt
+		cfg.LastStatus = existing.LastStatus
+		cfg.LastError = existing.LastError
+		cfg.Version = existing.Version
+		cfg.PrivilegeNote = existing.PrivilegeNote
+	}
+	if cfg.SchemaSyncedAt == "" {
+		cfg.SchemaSyncedAt = existing.SchemaSyncedAt
+		cfg.TableCount = existing.TableCount
+	}
+	if err := normalizeConfig(&cfg, false); err != nil {
+		return DataSourceView{}, err
+	}
+
+	if req.ClearPassword && cfg.PasswordRef != "" && s.creds != nil {
+		_ = s.creds.Delete(cfg.PasswordRef)
+		cfg.PasswordRef = ""
+	} else if req.Password != "" && s.creds != nil {
+		ref := "vault:datasources/" + id
+		if err := s.creds.Set(ref, req.Password); err != nil {
+			return DataSourceView{}, fmt.Errorf("update credential in vault: %w", err)
+		}
+		cfg.PasswordRef = ref
+	}
+
+	s.mu.Lock()
+	s.sources[id] = cfg
+	err := s.saveLocked()
+	s.mu.Unlock()
+	if err != nil {
+		return DataSourceView{}, err
+	}
+	return s.viewOf(cfg), nil
+}
+
+func (s *Service) Delete(id string) error {
+	s.mu.Lock()
+	c, ok := s.sources[id]
+	if !ok {
+		s.mu.Unlock()
+		return fmt.Errorf("data source %q not found", id)
+	}
+	delete(s.sources, id)
+	delete(s.schemas, id)
+	err := s.saveLocked()
+	s.mu.Unlock()
+	if c.PasswordRef != "" && s.creds != nil {
+		_ = s.creds.Delete(c.PasswordRef)
+	}
+	_ = os.Remove(s.schemaPath(id))
+	_ = os.Remove(filepath.Join(s.dir(), "csv", sanitizeIdent(id)+".sqlite"))
+	return err
+}
+
+func (s *Service) resolveConn(ctx context.Context, cfg DataSourceConfig, inlinePassword string) ResolvedConn {
+	pw := inlinePassword
+	if pw == "" && cfg.PasswordRef != "" && s.creds != nil {
+		if v, err := s.creds.Resolve(ctx, cfg.PasswordRef); err == nil {
+			pw = v
+		}
+	}
+	return ResolvedConn{
+		Config:   cfg,
+		Password: pw,
+		Timeout:  cfg.effectiveTimeout(),
+		MaxRows:  cfg.effectiveMaxRows(0),
+		DataRoot: s.root,
+	}
+}
+
+func (s *Service) Test(ctx context.Context, req SaveRequest) TestResult {
+	cfg := req.DataSourceConfig
+	if cfg.ID != "" && req.Password == "" && !req.ClearPassword {
+		s.mu.RLock()
+		if existing, ok := s.sources[cfg.ID]; ok {
+			cfg.PasswordRef = existing.PasswordRef
+		}
+		s.mu.RUnlock()
+	}
+	conn := s.resolveConn(ctx, cfg, req.Password)
+
+	var res TestResult
+	switch cfg.Driver {
+	case DriverMySQL, DriverPostgres, DriverSQLite:
+		res = testSQL(ctx, conn)
+	case DriverElasticsearch:
+		res = testElasticsearch(ctx, conn)
+	case DriverClickHouse:
+		res = testClickHouse(ctx, conn)
+	default:
+		res = TestResult{OK: false, Error: fmt.Sprintf("unsupported driver %q", cfg.Driver)}
+	}
+
+	// Persist latest health status if this is a saved data source
+	if cfg.ID != "" {
+		s.mu.Lock()
+		if cur, ok := s.sources[cfg.ID]; ok {
+			cur.LastTestedAt = time.Now().UTC().Format(time.RFC3339)
+			if res.OK {
+				cur.LastStatus = "ok"
+				cur.LastError = ""
+				cur.Version = res.Version
+				cur.PrivilegeNote = res.PrivilegeNote
+				if res.TableCount > 0 {
+					cur.TableCount = res.TableCount
+				}
+			} else {
+				cur.LastStatus = "error"
+				cur.LastError = res.Error
+			}
+			s.sources[cfg.ID] = cur
+			_ = s.saveLocked()
+		}
+		s.mu.Unlock()
+	}
+	return res
+}
+
+func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, error) {
+	s.mu.RLock()
+	cfg, ok := s.sources[id]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("data source %q not found", id)
+	}
+	conn := s.resolveConn(ctx, cfg, "")
+
+	var snap *SchemaSnapshot
+	var err error
+	switch cfg.Driver {
+	case DriverMySQL, DriverPostgres, DriverSQLite:
+		snap, err = syncSQLSchema(ctx, conn)
+	case DriverElasticsearch:
+		snap, err = syncElasticsearchSchema(ctx, conn)
+	case DriverClickHouse:
+		snap, err = syncClickHouseSchema(ctx, conn)
+	default:
+		return nil, fmt.Errorf("unsupported driver %q", cfg.Driver)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	_ = s.saveSchemaFile(snap)
+	s.mu.Lock()
+	s.schemas[id] = snap
+	if cur, ok := s.sources[id]; ok {
+		cur.SchemaSyncedAt = snap.SyncedAt
+		cur.TableCount = len(snap.Tables)
+		cur.LastStatus = "ok"
+		cur.LastError = ""
+		s.sources[id] = cur
+		_ = s.saveLocked()
+	}
+	s.mu.Unlock()
+	return snap, nil
+}
+
+func (s *Service) ExecuteQuery(ctx context.Context, id string, req QueryRequest, actor, agentID, sessionID, workspace string) (*QueryResult, error) {
+	s.mu.RLock()
+	cfg, ok := s.sources[id]
+	s.mu.RUnlock()
+	if !ok {
+		return nil, fmt.Errorf("data source %q not found", id)
+	}
+	if agentID != "" && !s.CanAgentAccess(agentID, cfg) {
+		return nil, fmt.Errorf("agent %q is not authorized to query %q", agentID, cfg.Name)
+	}
+	conn := s.resolveConn(ctx, cfg, "")
+
+	var res *QueryResult
+	var err error
+	switch cfg.Driver {
+	case DriverMySQL, DriverPostgres, DriverSQLite:
+		res, err = querySQL(ctx, conn, req)
+	case DriverElasticsearch:
+		res, err = queryElasticsearch(ctx, conn, req)
+	case DriverClickHouse:
+		res, err = queryClickHouse(ctx, conn, req)
+	default:
+		return nil, fmt.Errorf("unsupported driver %q", cfg.Driver)
+	}
+
+	s.recordAudit(actor, agentID, sessionID, cfg, req, res, err)
+	if err != nil {
+		return nil, err
+	}
+
+	// Optional CSV export into agent's workspace for downstream Python/charting analysis
+	if exp := strings.TrimSpace(req.ExportFile); exp != "" && workspace != "" {
+		exported, expErr := exportResultCSV(workspace, exp, res)
+		if expErr != nil {
+			res.Warnings = append(res.Warnings, "CSV export failed: "+expErr.Error())
+		} else {
+			res.ExportedPath = exported
+		}
+	}
+	return res, nil
+}
+
+func (s *Service) recordAudit(actor, agentID, sessionID string, cfg DataSourceConfig, req QueryRequest, res *QueryResult, err error) {
+	if s.audit == nil {
+		return
+	}
+	qPreview := strings.TrimSpace(req.Query)
+	if len(qPreview) > 600 {
+		qPreview = qPreview[:600] + "…"
+	}
+	data := map[string]any{
+		"datasourceId":   cfg.ID,
+		"datasourceName": cfg.Name,
+		"driver":         cfg.Driver,
+		"index":          req.Index,
+		"query":          qPreview,
+	}
+	if err != nil {
+		data["error"] = err.Error()
+		data["ok"] = false
+	} else if res != nil {
+		data["ok"] = true
+		data["rowCount"] = res.RowCount
+		data["durationMs"] = res.DurationMs
+		data["truncated"] = res.Truncated
+		if len(res.MaskedColumns) > 0 {
+			data["maskedColumns"] = res.MaskedColumns
+		}
+	}
+	_, _ = s.audit.Record(audit.Entry{
+		Type:    "datasource/query",
+		Actor:   actor,
+		Agent:   agentID,
+		Session: sessionID,
+		Data:    data,
+	})
+}
+
+func exportResultCSV(workspace, rel string, res *QueryResult) (string, error) {
+	cleanRel := filepath.Clean(strings.TrimLeft(rel, "/\\"))
+	if strings.HasPrefix(cleanRel, "..") || filepath.IsAbs(cleanRel) {
+		return "", errors.New("export path must stay inside the agent workspace")
+	}
+	full := filepath.Join(workspace, cleanRel)
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.Create(full)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	w := csv.NewWriter(f)
+	hdr := make([]string, len(res.Columns))
+	for i, c := range res.Columns {
+		hdr[i] = c.Name
+	}
+	if err := w.Write(hdr); err != nil {
+		return "", err
+	}
+	for _, row := range res.Rows {
+		rec := make([]string, len(hdr))
+		for i := range hdr {
+			if i < len(row) && row[i] != nil {
+				rec[i] = fmt.Sprint(row[i])
+			}
+		}
+		if err := w.Write(rec); err != nil {
+			return "", err
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		return "", err
+	}
+	return cleanRel, nil
+}
+
+func (s *Service) AddVerified(id string, vq VerifiedQuery) (DataSourceView, error) {
+	s.mu.Lock()
+	cfg, ok := s.sources[id]
+	if !ok {
+		s.mu.Unlock()
+		return DataSourceView{}, fmt.Errorf("data source %q not found", id)
+	}
+	vq.Question = strings.TrimSpace(vq.Question)
+	vq.Query = strings.TrimSpace(vq.Query)
+	if vq.Question == "" || vq.Query == "" {
+		s.mu.Unlock()
+		return DataSourceView{}, errors.New("question and query are required")
+	}
+	if vq.ID == "" {
+		vq.ID = newID("vq")
+	}
+	vq.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	cfg.Verified = append([]VerifiedQuery{vq}, cfg.Verified...)
+	cfg.UpdatedAt = vq.UpdatedAt
+	s.sources[id] = cfg
+	err := s.saveLocked()
+	s.mu.Unlock()
+	if err != nil {
+		return DataSourceView{}, err
+	}
+	return s.viewOf(cfg), nil
+}
+
+// SaveUpload persists a user-uploaded .csv / .tsv / .sqlite / .db file under ${root}/datasources/uploads/.
+func (s *Service) SaveUpload(filename string, r io.Reader) (string, error) {
+	ext := strings.ToLower(filepath.Ext(filename))
+	switch ext {
+	case ".csv", ".tsv", ".sqlite", ".sqlite3", ".db":
+	default:
+		return "", fmt.Errorf("unsupported file type %q (supported: .csv, .tsv, .sqlite, .db)", ext)
+	}
+	if err := os.MkdirAll(s.uploadDir(), 0o700); err != nil {
+		return "", err
+	}
+	base := sanitizeIdent(strings.TrimSuffix(filepath.Base(filename), ext))
+	if base == "" {
+		base = "dataset"
+	}
+	dst := filepath.Join(s.uploadDir(), fmt.Sprintf("%s_%d%s", base, time.Now().Unix(), ext))
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	if _, err := io.Copy(f, io.LimitReader(r, 100<<20)); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+// RenderPrompt builds a concise dynamic system prompt section only for agents
+// that have at least one enabled data source.
+func (s *Service) RenderPrompt(agentID string) string {
+	list := s.AccessibleByAgent(agentID)
+	if len(list) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("## Connected Enterprise Data Sources\n")
+	b.WriteString("You have read-only access to the following enterprise data sources via `ds_list`, `ds_search_schema`, `ds_describe`, `ds_query`, and `ds_save_verified`:\n")
+	for _, ds := range list {
+		fmt.Fprintf(&b, "- `%s` (%s, engine: %s, env: %s", ds.Name, ds.ID, ds.Driver, ds.Env)
+		if ds.TableCount > 0 {
+			fmt.Fprintf(&b, ", %d tables/indices", ds.TableCount)
+		}
+		b.WriteString(")")
+		if ds.Description != "" {
+			b.WriteString(" — " + ds.Description)
+		}
+		b.WriteByte('\n')
+		if len(ds.Glossary) > 0 {
+			b.WriteString("  Key business definitions: ")
+			limit := minInt(len(ds.Glossary), 5)
+			parts := make([]string, 0, limit)
+			for i := 0; i < limit; i++ {
+				parts = append(parts, fmt.Sprintf("%s = %s", ds.Glossary[i].Term, ds.Glossary[i].Definition))
+			}
+			b.WriteString(strings.Join(parts, "; "))
+			b.WriteByte('\n')
+		}
+	}
+	b.WriteString("\n### Data & Semantic Accuracy Rules\n")
+	b.WriteString("1. **Always inspect schema first**: Never guess table names, column names, join keys, or enum values. Call `ds_search_schema` / `ds_describe` first.\n")
+	b.WriteString("2. **Honor business glossary & verified queries**: Follow every matching metric definition (e.g., excluding test orders/accounts, timezone rules, status filters) and state the exact definition used in your answer.\n")
+	b.WriteString("3. **Never approximate or compute aggregates in your head**: Compute sums, rates, YoY/MoM ratios, and percentiles via SQL/Elasticsearch aggregations or by exporting via `export_file` to the workspace and running Python. If a result is truncated, never sum the truncated sample.\n")
+	b.WriteString("4. **Elasticsearch aggregations**: Always use `.keyword` subfields for `terms`/sorting aggregations on text fields, and set `size: 0` when only aggregate numbers are needed.\n")
+	b.WriteString("5. **Privacy & read-only**: All queries are strictly read-only and PII columns are masked automatically. Cite exact figures, time window, and source name clearly.\n")
+	return b.String()
+}

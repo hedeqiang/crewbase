@@ -1,7 +1,8 @@
 import { excerpt } from "../MsgExtras";
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, CircleX, CircleMinus, Hand, ShieldCheck, ShieldX, ChevronUp } from "lucide-react";
-import { useRawURL } from "../../api";
+import { useRawURL, type DataSourceQueryResult } from "../../api";
+import { DataResultView } from "../DataResultView";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { argsFull, argsPreview, type Decision, type Step, type TurnPart } from "../../projection";
@@ -59,7 +60,7 @@ const WORK_KINDS: { key: Key; tools: string[] }[] = [
   { key: "work.wrote", tools: ["write_file", "edit_file", "library_save", "memory_add"] },
   { key: "work.ran", tools: ["bash", "computer_script", "computer_shortcut"] },
   { key: "work.read", tools: ["read_file", "list_dir", "library_read", "note_read"] },
-  { key: "work.searched", tools: ["web_search", "library_search", "search_tools", "grep_search", "glob_files"] },
+  { key: "work.searched", tools: ["web_search", "library_search", "search_tools", "grep_search", "glob_files", "ds_list", "ds_search_schema", "ds_describe", "ds_query"] },
   { key: "work.opened", tools: ["web_fetch", "browser_open", "browser_navigate"] },
   { key: "work.made", tools: ["show_page", "image_generate", "video_generate", "preview_open"] },
   { key: "work.handed", tools: ["delegate"] },
@@ -241,6 +242,15 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
             ? codeSearchPreview(s)
             : argsPreview(s.call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, "");
   const shots = (s.computer ?? []).filter((c) => c.screenshot).map((c) => c.screenshot!);
+  const dsResult = (() => {
+    if (s.call.name !== "ds_query" || !s.result || s.result.isError) return null;
+    try {
+      const p = JSON.parse(s.result.content) as DataSourceQueryResult;
+      return p && Array.isArray(p.columns) && Array.isArray(p.rows) ? p : null;
+    } catch {
+      return null;
+    }
+  })();
   const oc = s.result ? outcome(s) : null;
   const exit = oc === "exit" ? /^Exit code: (\d+)/.exec(s.result!.content)?.[1] : undefined;
   const t0 = Date.parse(s.time);
@@ -308,6 +318,7 @@ export function StepRow({ s, agent, live = true }: { s: Step; agent?: string; li
           ))}
         </div>
       )}
+      {dsResult && <DataResultView res={dsResult} compact />}
       {open && (
         <div className="stepbody">
           {isAsk && s.elicit?.mode === "question" && s.decision ? (
@@ -623,6 +634,11 @@ const TOOL_LABELS: Record<string, Key> = {
   computer_shortcuts: "tool.cuShortcuts",
   lark_cli: "tool.larkCli",
   lark_skill: "tool.larkSkill",
+  ds_list: "ds.tool.list",
+  ds_search_schema: "ds.tool.search",
+  ds_describe: "ds.tool.describe",
+  ds_query: "ds.tool.query",
+  ds_save_verified: "ds.tool.saveVerified",
 };
 export const toolLabel = (name: string) => (TOOL_LABELS[name] ? t(TOOL_LABELS[name]) : "");
 /** tools whose main argument is prose (a task, a prompt), not code */

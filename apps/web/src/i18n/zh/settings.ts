@@ -558,6 +558,7 @@ export const zhSettings = {
   "px.scope.updates": "Crewbase 自身的更新检查和下载",
   "px.scopeLocal": "本机和局域网地址始终直连，比如本地的 Ollama 和 magpie（magpie 自己的网络按它的设置走）。",
   "set.webhooks": "Webhook",
+  "set.datasources": "数据源",
   "set.hooks": "生命周期钩子",
   "set.kw.hooks": "钩子,hooks,PreToolUse,PostToolUse,Stop,格式化,gofmt,prettier,拦截,脚本,shell,自动化",
   "hk.sub": "在工具执行前后或回合结束时自动运行本机脚本，支持确定性拦截与格式化",

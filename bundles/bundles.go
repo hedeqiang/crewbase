@@ -35,6 +35,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/compaction"
 	_ "github.com/hedeqiang/crewbase/features/computertools"
 	_ "github.com/hedeqiang/crewbase/features/console"
+	_ "github.com/hedeqiang/crewbase/features/datasources"
 	_ "github.com/hedeqiang/crewbase/features/deepseek"
 	_ "github.com/hedeqiang/crewbase/features/devices"
 	_ "github.com/hedeqiang/crewbase/features/diagnostics"
@@ -255,6 +256,7 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	// 记忆 page, 成就殿堂, and agent 档案 (track record and badges).
 	{ID: "memory-panel-api", Name: "@crewbase/memory-panel-api"},
 	{ID: "achievements", Name: "@crewbase/achievements", Config: map[string]any{"dir": "${root}"}},
+	{ID: "datasources", Name: "@crewbase/datasources", Config: map[string]any{"dir": "${root}"}},
 	{ID: "agent-profile", Name: "@crewbase/agent-profile"},
 	{ID: "roles", Name: "@crewbase/roles"},
 	{ID: "ui-api", Name: "@crewbase/ui-api"},

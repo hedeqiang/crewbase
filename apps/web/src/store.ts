@@ -58,6 +58,7 @@ export type SettingsSection =
   | "computer"
   | "browser"
   | "webhooks"
+  | "datasources"
   | "proxy"
   | "git"
   | "approvals"
@@ -81,6 +82,7 @@ const SETTINGS_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
   "computer",
   "browser",
   "webhooks",
+  "datasources",
   "proxy",
   "git",
   "approvals",

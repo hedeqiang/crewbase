@@ -23,6 +23,7 @@ import { catLabel } from "./settings/labels";
 import { t, type Key } from "../i18n";
 import { setState, useStore, type SettingsSection } from "../store";
 import { Webhooks } from "./settings/Webhooks";
+import { DataSourcesPage } from "./settings/DataSources";
 import { ProxyPage } from "./settings/Proxy";
 import { GitPage } from "./settings/Git";
 import { Extensions } from "./settings/Extensions";
@@ -112,6 +113,7 @@ export function Settings() {
         {sec === "approvals" && <Approvals />}
         {manage && sec === "hooks" && <HooksPage />}
         {manage && sec === "webhooks" && <Webhooks />}
+        {manage && sec === "datasources" && <DataSourcesPage />}
         {manage && sec === "proxy" && <ProxyPage />}
         {manage && sec === "git" && <GitPage />}
         {manage && sec === "market" && <Extensions />}
@@ -128,7 +130,7 @@ export function Settings() {
         {manage && sec === "im" && <Im />}
         {manage && sec === "computer" && <Computer />}
         {manage && sec === "browser" && <BrowserSettingsPage />}
-        {manage && !["general", "models", "approvals", "hooks", "webhooks", "proxy", "git", "market", "docs", "artifacts", "artideck", "profile", "vault", "keys", "notify", "hosts", "team", "teams", "im", "computer", "browser"].includes(sec) && <Soon sec={sec} />}
+        {manage && !["general", "models", "approvals", "hooks", "webhooks", "datasources", "proxy", "git", "market", "docs", "artifacts", "artideck", "profile", "vault", "keys", "notify", "hosts", "team", "teams", "im", "computer", "browser"].includes(sec) && <Soon sec={sec} />}
       </div>
     </div>
   );
@@ -138,7 +140,7 @@ export function Settings() {
  *  in one column of about 760px */
 const WIDE_SECTIONS = new Set<string>(["market", "profile"]);
 /** pages with their own panes (a list beside details, a file browser) */
-const FULL_SECTIONS = new Set<string>(["models", "docs", "artifacts", "artideck"]);
+const FULL_SECTIONS = new Set<string>(["models", "docs", "artifacts", "artideck", "datasources"]);
 
 
 /** A settings section matches its title or what is on the page (set.kw.*,

@@ -552,6 +552,7 @@ export const enSettings: Partial<Record<Key, string>> = {
   "px.scope.updates": "Crewbase's own update checks and downloads",
   "px.scopeLocal": "This machine and the local network always go direct, such as a local Ollama or magpie (magpie's own traffic follows its own settings).",
   "set.webhooks": "Webhooks",
+  "set.datasources": "Data Sources",
   "set.hooks": "Lifecycle Hooks",
   "set.kw.hooks": "hooks,lifecycle,PreToolUse,PostToolUse,Stop,format,gofmt,prettier,guard,shell,script",
   "hk.sub": "Run local shell commands before/after tools or when a turn finishes for deterministic guardrails and formatting",
