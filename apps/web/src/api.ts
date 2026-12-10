@@ -416,9 +416,13 @@ export const API = {
     api<{ ok: boolean }>("POST", `/api/agents/${enc(agentId)}/terminal/resize`, { cols, rows }),
   terminalStop: (agentId: string) =>
     api<{ ok: boolean }>("POST", `/api/agents/${enc(agentId)}/terminal/stop`),
-  terminalStreamURL: (agentId: string) => {
+  terminalWSURL: (agentId: string, cols = 80, rows = 24, restart = false) => {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const tok = getToken();
-    return `/stream/terminal?agent=${enc(agentId)}${tok ? `&token=${enc(tok)}` : ""}`;
+    const q = new URLSearchParams({ agent: agentId, cols: String(cols), rows: String(rows) });
+    if (restart) q.set("restart", "1");
+    if (tok) q.set("token", tok);
+    return `${proto}//${location.host}/ws/terminal?${q.toString()}`;
   },
   system: () => api<SystemInfo>("GET", "/api/system"),
 };

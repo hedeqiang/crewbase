@@ -36,14 +36,24 @@ func startProcess(cwd string, cols, rows int) (ptyProc, string, error) {
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
-	cmd.Env = append(os.Environ(),
+	env := append([]string(nil), os.Environ()...)
+	hasLang := false
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "LANG=") || strings.HasPrefix(kv, "LC_ALL=") {
+			hasLang = true
+			break
+		}
+	}
+	if !hasLang {
+		env = append(env, "LANG=en_US.UTF-8")
+	}
+	cmd.Env = append(env,
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
 		"CLICOLOR=1",
-		"FORCE_COLOR=1",
 	)
 	sz := &pty.Winsize{
-		Rows: uint16(clamp(rows, 10, 200)),
+		Rows: uint16(clamp(rows, 8, 200)),
 		Cols: uint16(clamp(cols, 20, 400)),
 	}
 	ptmx, err := pty.StartWithSize(cmd, sz)
@@ -58,7 +68,7 @@ func (u *unixPTY) Write(p []byte) (int, error) { return u.ptmx.Write(p) }
 
 func (u *unixPTY) Resize(cols, rows int) error {
 	return pty.Setsize(u.ptmx, &pty.Winsize{
-		Rows: uint16(clamp(rows, 10, 200)),
+		Rows: uint16(clamp(rows, 8, 200)),
 		Cols: uint16(clamp(cols, 20, 400)),
 	})
 }

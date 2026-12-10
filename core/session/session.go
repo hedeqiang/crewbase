@@ -709,6 +709,28 @@ func (s *Store) Fork(src *Session, uptoSeq int64, meta Meta) (*Session, error) {
 	if uptoSeq <= 0 && len(evs) > 0 {
 		uptoSeq = evs[len(evs)-1].Seq
 	}
+	// If uptoSeq lands right on an assistant message before its immediately
+	// trailing step/end or turn/end closing records, extend uptoSeq to include
+	// them so the forked turn is cleanly finalized with its stats & trace.
+	for i, e := range evs {
+		if e.Seq != uptoSeq {
+			continue
+		}
+		if e.Type == TypeAssistantMessage {
+			for j := i + 1; j < len(evs); j++ {
+				nxt := evs[j]
+				if nxt.Agent == e.Agent && (nxt.Type == TypeStepEnd || nxt.Type == TypeTurnEnd) {
+					uptoSeq = nxt.Seq
+					if nxt.Type == TypeTurnEnd {
+						break
+					}
+					continue
+				}
+				break
+			}
+		}
+		break
+	}
 	meta.Parent = src.ID()
 	meta.ParentSeq = uptoSeq
 	if meta.Kind == "" {
