@@ -3,6 +3,25 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.51
+
+全栈架构深度审计与稳定性加固，升级阿里云 SLS 至官方 `GetLogsV2` 接口，并同步升级 Go 1.27.5、MyGo `beta.11` 与全量前后端依赖。
+
+后端架构与稳定性审计修复
+- 模型调用与工作流可靠性：统一 LLM HTTP 传输层的响应头/空闲/总超时，流式卡死自动降级为 `ErrUnavailable` 故障转移，且支持按提供方独立配置超时；工作流新增单步默认 30 分钟超时保护；审批收件箱改为先注册请求再广播事件，消除瞬时回复竞态
+- 会话与网关性能加固：会话层引入 64 席常驻 LRU 与流式 `Scan/Fold/Info` 接口，控制台、用量、记忆、检索不再整本加载日志；网关 SSE Hub 改为单次编码 + 有界订阅队列，接入索引化路由、请求体读取截止时间与 64 KiB 头部上限，团队权限改为失败关闭（fail-closed）
+- 数据源安全与连接池：方言感知 SQL 护栏提取全部引用表并严格失败关闭（拦截 `sleepEachRow`），新增列血缘级 PII 脱敏、每数据源独立连接池与 ClickHouse HTTP 客户端缓存
+- 内核与基础设施：受监管 `GoLoop` 工作协程（附 panic 堆栈）、父目录 `fsync` 原子写盘、脱敏与向量检索缓存、IM 卡片按卡串行更新，并修复向量嵌入端点裸域名自动补齐 `/v1` 与临时子 Agent 删除清理
+
+阿里云 SLS 升级至 `GetLogsV2`
+- 全面迁移至官方 `GetLogsV2`（`POST /logstores/{logstore}/logs` + `Content-MD5` / `x-log-bodyrawsize` 签名），精确解析 `{meta, data}` 中的扫描进度、`meta.limited` 100 行截断提示与 SQL 返回列
+- 实机联调修复：按首字节嗅探识别 zlib/gzip 压缩流、8 路并发拉取 Logstore 索引避免多库同步超时、规范翻页与未加 `LIMIT` 分析语句告警，并补充真实 SLS 集成测试
+
+前端工程质量、依赖升级与 CI
+- Web UI 新增 `ErrorBoundary`、统一无障碍 `Dialog`、分层 Toast、对话内代码块高亮、Chunk 失效自动重载与数据源模块拆分；启用 `eslint-plugin-react-hooks` 修复 114 项问题，`any` 从 231 降至 1；清理重复/无用 CSS 并接入构建期产物预算与未用样式门禁
+- 依赖全面升级：Go `1.27.5`、MyGo `v1.0.0-beta.11`、`anthropic-sdk-go v2.21.0`、`openai-go v3.111.0`、`genai v1.82.0`、`MCP go-sdk v1.9.1`、`chromedp v0.24.8`、`vite 8.4.2`、`mermaid 12.4.1`、`lucide-react 1.89.0` 等（首屏 Boot JS 降至 236.7 KB gzip）
+- CI 新增 `gofmt` 与前端单测检查，Docker 沙箱单测增加 `alpine:3` 拉取重试以消除镜像源偶发断连
+
 ## 0.9.50
 
 全新原生 iOS 客户端（`apps/mobile`）上线，全面重构数据源结构页的树形表浏览器与可折叠侧栏，替换六大引擎官方品牌矢量图标并适配暗黑模式，同时统一全站下拉框与弹层视觉体验。
