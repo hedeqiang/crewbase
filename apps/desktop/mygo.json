@@ -2,7 +2,7 @@
   "name": "Crewbase",
   "slug": "crewbase",
   "identifier": "app.crewbase.desktop",
-  "version": "0.9.48",
+  "version": "0.9.49",
   "copyright": "© 2026 Crewbase",
   "license": "MIT",
   "icon": "resources/icon.png",
