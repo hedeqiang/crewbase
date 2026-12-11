@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,59 +60,64 @@ func slsEndpoint(cfg DataSourceConfig) (baseURL, hostHeader string, err error) {
 	return scheme + "://" + h, h, nil
 }
 
-// signSLSRequest signs an HTTP request per Alibaba Cloud SLS V1 HMAC-SHA1 specification:
-// StringToSign = VERB + "\n" + CONTENT-MD5 + "\n" + CONTENT-TYPE + "\n" + DATE + "\n" + CanonicalizedLOGHeaders + "\n" + CanonicalizedResource
-func signSLSRequest(method, path string, query map[string]string, headers map[string]string, accessKeyID, accessKeySecret string) string {
+// slsStringToSign builds the V1 signature message (Alibaba Cloud SLS
+// "request signatures"): VERB, Content-MD5, Content-Type and Date each on
+// a line, then every x-log-* / x-acs-* header as "key:value" sorted by key,
+// one per line, then the path and the query sorted by key with raw values
+// ("/logstores?logstoreName=&offset=0&size=1000").
+func slsStringToSign(method, path string, query map[string]string, headers map[string]string) string {
 	var logKeys []string
-	for k := range headers {
+	normHeaders := make(map[string]string, len(headers))
+	for k, v := range headers {
 		low := strings.ToLower(k)
+		normHeaders[low] = strings.TrimSpace(v)
 		if strings.HasPrefix(low, "x-log-") || strings.HasPrefix(low, "x-acs-") {
 			logKeys = append(logKeys, low)
 		}
 	}
 	sort.Strings(logKeys)
-	normHeaders := make(map[string]string, len(headers))
-	for k, v := range headers {
-		normHeaders[strings.ToLower(k)] = strings.TrimSpace(v)
+	var b strings.Builder
+	b.WriteString(strings.ToUpper(method))
+	b.WriteByte('\n')
+	b.WriteString(normHeaders["content-md5"])
+	b.WriteByte('\n')
+	b.WriteString(normHeaders["content-type"])
+	b.WriteByte('\n')
+	b.WriteString(normHeaders["date"])
+	b.WriteByte('\n')
+	for _, k := range logKeys {
+		b.WriteString(k)
+		b.WriteByte(':')
+		b.WriteString(normHeaders[k])
+		b.WriteByte('\n')
 	}
-	var canonHdrs strings.Builder
-	for i, k := range logKeys {
-		if i > 0 {
-			canonHdrs.WriteByte('\n')
-		}
-		canonHdrs.WriteString(k)
-		canonHdrs.WriteByte(':')
-		canonHdrs.WriteString(normHeaders[k])
-	}
-
-	// SLS V1 CanonicalizedResource uses raw (unescaped) parameter values sorted lexicographically by key.
-	canonRes := path
+	b.WriteString(path)
 	if len(query) > 0 {
 		qKeys := make([]string, 0, len(query))
 		for k := range query {
 			qKeys = append(qKeys, k)
 		}
 		sort.Strings(qKeys)
-		parts := make([]string, 0, len(qKeys))
-		for _, k := range qKeys {
-			parts = append(parts, k+"="+query[k])
+		for i, k := range qKeys {
+			if i == 0 {
+				b.WriteByte('?')
+			} else {
+				b.WriteByte('&')
+			}
+			b.WriteString(k)
+			b.WriteByte('=')
+			b.WriteString(query[k])
 		}
-		canonRes = path + "?" + strings.Join(parts, "&")
 	}
+	return b.String()
+}
 
-	strToSign := strings.Join([]string{
-		strings.ToUpper(method),
-		normHeaders["content-md5"],
-		normHeaders["content-type"],
-		normHeaders["date"],
-		canonHdrs.String(),
-		canonRes,
-	}, "\n")
-
+// signSLSRequest returns the Authorization header ("LOG <AccessKeyId>:<sig>",
+// sig = base64(HMAC-SHA1(AccessKeySecret, slsStringToSign(...)))).
+func signSLSRequest(method, path string, query map[string]string, headers map[string]string, accessKeyID, accessKeySecret string) string {
 	mac := hmac.New(sha1.New, []byte(accessKeySecret))
-	mac.Write([]byte(strToSign))
-	sig := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	return "LOG " + accessKeyID + ":" + sig
+	mac.Write([]byte(slsStringToSign(method, path, query, headers)))
+	return "LOG " + accessKeyID + ":" + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
 func slsDo(ctx context.Context, conn ResolvedConn, method, path string, query map[string]string) ([]byte, http.Header, int, error) {
@@ -157,12 +164,12 @@ func slsDo(ctx context.Context, conn ResolvedConn, method, path string, query ma
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("Accept", "application/json")
 
-	client := &http.Client{
-		Timeout: conn.Timeout,
-		Transport: &http.Transport{
-			TLSClientConfig: makeHTTPClient(conn.Timeout, conn.Config.TLSMode),
-		},
+	tr := &http.Transport{
+		Proxy:           http.ProxyFromEnvironment,
+		TLSClientConfig: makeHTTPClient(conn.Timeout, conn.Config.TLSMode),
 	}
+	defer tr.CloseIdleConnections() // a transport per call: never leave its connections behind
+	client := &http.Client{Timeout: conn.Timeout, Transport: tr}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, 0, err
@@ -408,13 +415,12 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	if slsQuery == "" {
 		slsQuery = "*"
 	}
-	// If query contains an analytic SQL clause after '|', verify the SQL part is strictly read-only!
-	if pipe := strings.IndexByte(slsQuery, '|'); pipe >= 0 {
-		sqlPart := strings.TrimSpace(slsQuery[pipe+1:])
-		if sqlPart != "" {
-			if _, err := ValidateReadOnlySQL(DriverAliyunSLS, sqlPart, nil, nil); err != nil {
-				return nil, fmt.Errorf("SLS analytic SQL blocked: %w", err)
-			}
+	// An analytic statement is the SQL after the first '|' that is not
+	// inside a quoted string; it must be strictly read-only.
+	_, sqlPart, isAnalytic := splitSLSQuery(slsQuery)
+	if isAnalytic {
+		if _, err := ValidateReadOnlySQL(DriverAliyunSLS, sqlPart, nil, nil); err != nil {
+			return nil, fmt.Errorf("SLS analytic SQL blocked: %w", err)
 		}
 	}
 
@@ -436,40 +442,43 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	qctx, cancel := context.WithTimeout(ctx, conn.Timeout)
 	defer cancel()
 
-	params := map[string]string{
-		"type":    "log",
-		"from":    strconv.FormatInt(fromUnix, 10),
-		"to":      strconv.FormatInt(toUnix, 10),
-		"query":   slsQuery,
-		"line":    strconv.Itoa(maxRows),
-		"offset":  "0",
-		"reverse": "true",
+	base := map[string]string{
+		"type":  "log",
+		"from":  strconv.FormatInt(fromUnix, 10),
+		"to":    strconv.FormatInt(toUnix, 10),
+		"query": slsQuery,
 	}
-
-	var body []byte
-	var hdr http.Header
-	var code int
-	for attempt := 0; attempt < 3; attempt++ {
-		body, hdr, code, err = slsDo(qctx, conn, "GET", "/logstores/"+url.PathEscape(logstore), params)
+	var rawLogs []map[string]any
+	incomplete := false
+	if isAnalytic {
+		// line, offset and reverse do not apply to analytic statements
+		// (the SQL's LIMIT and ORDER BY do), so none is sent.
+		page, done, err := slsGetLogs(qctx, conn, logstore, base)
 		if err != nil {
 			return nil, err
 		}
-		if code >= 400 {
-			return nil, fmt.Errorf("SLS GetLogs HTTP %d: %s", code, compactSLSError(body))
+		rawLogs, incomplete = page, !done
+	} else {
+		// GetLogs returns at most 100 logs per call (line: 0–100): page
+		// with offset until maxRows logs or a short page.
+		for offset := 0; offset < maxRows; offset += slsMaxLine {
+			line := min(slsMaxLine, maxRows-offset)
+			params := maps.Clone(base)
+			params["line"] = strconv.Itoa(line)
+			params["offset"] = strconv.Itoa(offset)
+			params["reverse"] = "true"
+			page, done, err := slsGetLogs(qctx, conn, logstore, params)
+			if err != nil {
+				return nil, err
+			}
+			rawLogs = append(rawLogs, page...)
+			if !done {
+				incomplete = true
+			}
+			if len(page) < line {
+				break
+			}
 		}
-		if !strings.EqualFold(hdr.Get("x-log-progress"), "Incomplete") {
-			break
-		}
-		select {
-		case <-qctx.Done():
-			break
-		case <-time.After(350 * time.Millisecond):
-		}
-	}
-
-	var rawLogs []map[string]any
-	if err := json.Unmarshal(body, &rawLogs); err != nil {
-		return nil, fmt.Errorf("decode SLS logs: %w", err)
 	}
 
 	// Build stable column order: __time__ first (if present), then non-internal fields sorted, then __source__/__topic__.
@@ -494,7 +503,6 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	sort.Strings(tailCols)
 	colNames := append(append(headCols, midCols...), tailCols...)
 
-	isAnalytic := strings.Contains(slsQuery, "|")
 	cols := make([]ColumnMeta, len(colNames))
 	for i, name := range colNames {
 		cols[i] = ColumnMeta{Name: name}
@@ -523,22 +531,94 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 		RowCount:       len(rows),
 		DurationMs:     time.Since(start).Milliseconds(),
 	}
-	if cntStr := hdr.Get("x-log-count"); cntStr != "" {
-		if n, err := strconv.ParseInt(cntStr, 10, 64); err == nil && n > 0 {
-			res.TotalHits = n
-		}
-	}
-	if strings.EqualFold(hdr.Get("x-log-progress"), "Incomplete") {
+	// x-log-count is the number of logs in one response, not the number
+	// of matches, so it is not reported as TotalHits.
+	switch {
+	case incomplete:
 		res.Truncated = true
 		res.Warnings = append(res.Warnings, "SLS returned x-log-progress: Incomplete (partial shard scan). Narrow the time window or re-run for complete results.")
-	} else if !isAnalytic && len(rows) >= maxRows {
+	case !isAnalytic && len(rows) >= maxRows:
 		res.Truncated = true
 		res.Warnings = append(res.Warnings, fmt.Sprintf("Showing latest %d logs. Append '| SELECT ...' for exact SLS SQL aggregation.", maxRows))
+	case isAnalytic && len(rows) >= slsDefaultSQLRows && !slsSQLHasLimit(sqlPart):
+		res.Truncated = true
+		res.Warnings = append(res.Warnings, fmt.Sprintf("SLS returns at most %d rows for SQL without a LIMIT clause; add LIMIT n to get more.", slsDefaultSQLRows))
 	}
 
 	ApplyRowMasking(conn.Config, []string{logstore}, res)
 	return res, nil
 }
+
+const (
+	// slsMaxLine is GetLogs' maximum line (logs per call) for query statements.
+	slsMaxLine = 100
+	// slsDefaultSQLRows is how many rows SLS returns for an analytic
+	// statement that has no LIMIT clause.
+	slsDefaultSQLRows = 100
+	// slsIncompleteRetries bounds repeated calls while x-log-progress is
+	// Incomplete (each repeat costs query CUs).
+	slsIncompleteRetries = 3
+)
+
+// slsGetLogs calls GetLogs (GET /logstores/{logstore}?type=log…) and
+// repeats it while SLS reports x-log-progress: Incomplete. done is false
+// when the last answer was still incomplete.
+func slsGetLogs(ctx context.Context, conn ResolvedConn, logstore string, params map[string]string) (logs []map[string]any, done bool, err error) {
+	var body []byte
+	for attempt := 0; ; attempt++ {
+		var hdr http.Header
+		var code int
+		body, hdr, code, err = slsDo(ctx, conn, "GET", "/logstores/"+url.PathEscape(logstore), params)
+		if err != nil {
+			return nil, false, err
+		}
+		if code >= 400 {
+			return nil, false, fmt.Errorf("SLS GetLogs HTTP %d: %s", code, compactSLSError(body))
+		}
+		done = !strings.EqualFold(hdr.Get("x-log-progress"), "Incomplete")
+		if done || attempt+1 >= slsIncompleteRetries {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			// out of time: keep the partial answer we have
+		case <-time.After(350 * time.Millisecond):
+			continue
+		}
+		break
+	}
+	if err := json.Unmarshal(body, &logs); err != nil {
+		return nil, false, fmt.Errorf("decode SLS logs: %w", err)
+	}
+	return logs, done, nil
+}
+
+// splitSLSQuery splits "search | sql" at the first '|' outside a quoted
+// string ('…' or "…", backslash escapes honoured), as SLS does.
+func splitSLSQuery(q string) (search, sql string, analytic bool) {
+	var quote byte
+	for i := 0; i < len(q); i++ {
+		c := q[i]
+		switch {
+		case quote != 0 && c == '\\':
+			i++
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote != 0:
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '|':
+			sql = strings.TrimSpace(q[i+1:])
+			return strings.TrimSpace(q[:i]), sql, sql != ""
+		}
+	}
+	return strings.TrimSpace(q), "", false
+}
+
+var slsLimitRe = regexp.MustCompile(`(?i)\blimit\s+\d`)
+
+// slsSQLHasLimit reports whether an analytic statement has a LIMIT clause.
+func slsSQLHasLimit(sql string) bool { return slsLimitRe.MatchString(sql) }
 
 func normalizeSLSValue(col string, v any, isAnalytic bool) any {
 	if v == nil {
