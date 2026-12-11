@@ -6,15 +6,17 @@ import { isComposing } from "../ime";
 import { openSession, refreshAgents, refreshChannels, refreshSessions, setState, toast, useFolders, useStore, getState } from "../store";
 import { Avatar } from "./Avatar";
 import { RoundtablePicker, createSeats, defaultSeats, makersOf, type Seat } from "./Roundtable";
+import { Dialog } from "./Dialog";
+import { errMsg } from "../lib/errors";
 
 /** 新建频道: name, members (first selected = owner), folder (docs/03 §5.2). */
 export function NewChannel() {
   const open = useStore((s) => s.newChannel);
   if (!open) return null;
-  return <Dialog />;
+  return <NewChannelDialog />;
 }
 
-function Dialog() {
+function NewChannelDialog() {
   const agents = useStore((s) => s.agents);
   const team = useStore((s) => s.team);
   const [name, setName] = useState("");
@@ -92,8 +94,8 @@ function Dialog() {
       await Promise.allSettled([refreshSessions(), refreshChannels()]);
       openSession(ch.id);
       toast(round ? t("rt.created", { name: n, n: ids.length }) : t("nc.created", { name: n }));
-    } catch (e: any) {
-      setErr(e?.message ?? String(e));
+    } catch (e) {
+      setErr(errMsg(e));
     } finally {
       setBusy(false);
       setMade(0);
@@ -102,8 +104,7 @@ function Dialog() {
 
   return (
     <>
-      <div className="scrim" onClick={close} />
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ncTitle">
+      <Dialog onClose={close} labelledBy="ncTitle">
         <div className="mhd">
           <h3 id="ncTitle">{t("list.newChannel")}</h3>
           <button className="ix" type="button" disabled={busy} aria-label={t("common.close")} onClick={close}>
@@ -251,7 +252,7 @@ function Dialog() {
             </button>
           </div>
         </form>
-      </div>
+      </Dialog>
     </>
   );
 }

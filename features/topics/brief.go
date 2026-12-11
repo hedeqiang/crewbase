@@ -84,7 +84,7 @@ var BriefPlugin = kernel.Register(kernel.Spec{
 			}
 			return struct{}{}, nil
 		})
-		c.Go(func(ctx context.Context) {
+		c.GoLoop("topics/brief", kernel.Supervised(func(ctx context.Context) {
 			for {
 				select {
 				case <-ctx.Done():
@@ -93,15 +93,19 @@ var BriefPlugin = kernel.Register(kernel.Spec{
 					if !needsBrief(a) {
 						continue
 					}
-					writing.start(a.ID())
-					err := writeBrief(ctx, c, llms, a)
-					writing.done(a.ID())
+					// done is deferred so a panic does not leave waiters
+					// blocked on this agent while the loop restarts
+					err := func() error {
+						writing.start(a.ID())
+						defer writing.done(a.ID())
+						return writeBrief(ctx, c, llms, a)
+					}()
 					if err != nil {
 						c.Log().Warn("agent brief not written; it is retried after a restart", "agent", a.ID(), "err", err)
 					}
 				}
 			}
-		})
+		}))
 		return nil
 	},
 })

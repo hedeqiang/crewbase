@@ -453,7 +453,7 @@ func (a *Adapter) streamResponses(ctx context.Context, req llm.Request, onChunk 
 	for k, v := range body {
 		extra = append(extra, option.WithJSONSet(k, v))
 	}
-	stream := svc.NewStreaming(ctx, responses.ResponseNewParams{Model: shared.ResponsesModel(req.Model)}, extra...)
+	stream := svc.NewStreaming(streaming(ctx), responses.ResponseNewParams{Model: shared.ResponsesModel(req.Model)}, extra...)
 	defer stream.Close()
 
 	var done *rEvent

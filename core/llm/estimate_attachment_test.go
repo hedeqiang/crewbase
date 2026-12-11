@@ -65,9 +65,9 @@ type stubAdapter struct {
 	models []ModelInfo
 }
 
-func (s *stubAdapter) ID() string                                       { return s.id }
-func (s *stubAdapter) Kind() string                                     { return "test" }
-func (s *stubAdapter) Models(context.Context) ([]ModelInfo, error)      { return s.models, nil }
+func (s *stubAdapter) ID() string                                  { return s.id }
+func (s *stubAdapter) Kind() string                                { return "test" }
+func (s *stubAdapter) Models(context.Context) ([]ModelInfo, error) { return s.models, nil }
 func (s *stubAdapter) Stream(context.Context, Request, func(Chunk) error) (Response, error) {
 	return Response{}, nil
 }

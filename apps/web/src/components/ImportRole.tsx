@@ -5,6 +5,8 @@ import { API, type ImportOptions, type ImportSource, type RoleTemplate } from ".
 import { getLang, t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { openSession, refreshAgents, refreshSessions, toast } from "../store";
+import { Dialog } from "./Dialog";
+import { errMsg } from "../lib/errors";
 
 const MAX_FILE = 1 << 20;
 const MAX_TOTAL = 8 << 20;
@@ -85,8 +87,8 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
       setLocal(loc);
       setName(r.name || "");
       setRole(r.role || "");
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
+    } catch (e) {
+      setError(errMsg(e));
     } finally {
       setBusy("");
     }
@@ -97,8 +99,8 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
     try {
       const { src: s, local: loc } = await readFiles(list);
       await preview(s, loc);
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
+    } catch (e) {
+      setError(errMsg(e));
     }
   };
 
@@ -115,8 +117,8 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
       await Promise.allSettled([refreshAgents(), refreshSessions()]);
       onClose();
       openSession(r.session);
-    } catch (e: any) {
-      setError(e?.message ?? String(e));
+    } catch (e) {
+      setError(errMsg(e));
     } finally {
       setBusy("");
     }
@@ -127,8 +129,7 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
 
   return (
     <>
-      <div className="ovscrim show" onMouseDown={safeClose} />
-      <div className="modal ir" role="dialog" aria-modal="true" aria-label={t("ir.title")}>
+      <Dialog onClose={safeClose} scrim="overlay" className="ir" label={t("ir.title")}>
         <div className="mhd">
           <h3>{t("ir.title")}</h3>
           <button className="ib" type="button" disabled={busy !== ""} aria-label={t("common.close")} onClick={safeClose}>
@@ -160,7 +161,7 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
                 type="file"
                 hidden
                 multiple
-                {...({ webkitdirectory: "", directory: "" } as any)}
+                {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
                 onChange={(e) => {
                   void pick(e.target.files);
                   e.target.value = "";
@@ -266,7 +267,7 @@ export function ImportRoleDialog({ onClose, options }: { onClose: () => void; op
             </>
           )}
         </div>
-      </div>
+      </Dialog>
     </>
   );
 }

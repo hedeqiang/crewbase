@@ -175,8 +175,16 @@ func (l *loop) planToolsWith(a *agent.Agent, ss *session.Session, ad llm.Adapter
 	for _, t := range deferred {
 		byName[t.Name] = t
 	}
+	var ps planState
 	if events == nil {
-		events = ss.Events()
+		// folded incrementally: a step reads only what was appended since
+		// the previous one, not the whole history
+		agentID := a.ID()
+		ps = session.Fold(ss, "agentloop/plan|"+agentID,
+			func(p *planState, e session.Event) { p.step(e, agentID) },
+			func(p *planState) planState { return p.clone() })
+	} else {
+		ps = foldPlan(events, a.ID())
 	}
 	if ts, ok := ad.(llm.ToolSearcher); ok && ts.SearchesTools(model) {
 		// Tools loaded through our own search (an earlier step on another
@@ -185,7 +193,7 @@ func (l *loop) planToolsWith(a *agent.Agent, ss *session.Session, ad llm.Adapter
 		// are the provider's to find.
 		out := schemas(core)
 		promoted := map[string]bool{}
-		for _, n := range promotedForNative(events, a.ID()) {
+		for _, n := range ps.native() {
 			if t, ok := byName[n]; ok {
 				out = append(out, t.Schema())
 				promoted[n] = true
@@ -216,10 +224,10 @@ func (l *loop) planToolsWith(a *agent.Agent, ss *session.Session, ad llm.Adapter
 	// loaded tools are callable (through call_tool, or by name); only those
 	// loaded before the cache last went cold are in the request's tools
 	inTools := map[string]bool{}
-	for _, n := range promotedGeneric(events, a.ID(), clock()) {
+	for _, n := range ps.generic(clock()) {
 		inTools[n] = true
 	}
-	for _, n := range tools.Loaded(events, a.ID()) {
+	for _, n := range ps.loads.Order {
 		t, ok := byName[n]
 		if !ok || offered[n] {
 			continue
@@ -238,71 +246,88 @@ func (l *loop) planToolsWith(a *agent.Agent, ss *session.Session, ad llm.Adapter
 	return toolPlan{Tools: out, Section: section, Mode: planGeneric, offered: offered}
 }
 
-// promotedGeneric lists the loaded tools a generic request sends in its
-// tools: those loaded before the agent's cache last went cold (its latest
-// compaction, or a request more than cacheTTL after the one before), in
-// load order. A request now, after more than cacheTTL, is such a point.
-func promotedGeneric(events []session.Event, agentID string, now time.Time) []string {
-	var cold int64
-	var last time.Time
-	for _, e := range events {
-		if e.Agent != agentID && !(e.Type == session.TypeCompaction && e.Agent == "") {
-			continue
-		}
-		switch e.Type {
-		case session.TypeCompaction:
-			cold = e.Seq
-		case session.TypeStepStart:
-			if !last.IsZero() && e.Time.Sub(last) > cacheTTL {
-				cold = e.Seq
-			}
-			last = e.Time
-		case session.TypeAssistantMessage:
-			last = e.Time // the cache was last used when the answer came
-		}
-	}
-	if !last.IsZero() && now.Sub(last) > cacheTTL {
-		return tools.Loaded(events, agentID)
-	}
-	var before []session.Event
-	for _, e := range events {
-		if e.Seq < cold {
-			before = append(before, e)
-		}
-	}
-	return tools.Loaded(before, agentID)
+// planState is what tool planning reads from an agent's log, kept as an
+// incremental projection (session.Fold) so a step does not rescan it.
+type planState struct {
+	loads     tools.Loads
+	cold      int64     // the agent's cache last went cold at this seq
+	last      time.Time // when the agent's cache was last used
+	compacted int64     // seq of the agent's latest compaction
 }
 
-// promotedForNative lists the loaded tools a native-search request sends
-// as loaded: those loaded by our own search or a call, and those the
-// provider loaded before the latest compaction of agent's history.
-func promotedForNative(events []session.Event, agentID string) []string {
-	var compacted int64
-	for _, e := range events {
-		if e.Type == session.TypeCompaction && (e.Agent == agentID || e.Agent == "") {
-			compacted = e.Seq
+func (p *planState) step(e session.Event, agentID string) {
+	p.loads.Step(e, agentID)
+	if e.Agent != agentID && !(e.Type == session.TypeCompaction && e.Agent == "") {
+		return
+	}
+	switch e.Type {
+	case session.TypeCompaction:
+		p.cold = e.Seq
+		p.compacted = e.Seq
+	case session.TypeStepStart:
+		if !p.last.IsZero() && e.Time.Sub(p.last) > cacheTTL {
+			p.cold = e.Seq
 		}
+		p.last = e.Time
+	case session.TypeAssistantMessage:
+		p.last = e.Time // the cache was last used when the answer came
 	}
-	var before []session.Event
+}
+
+func (p *planState) clone() planState {
+	c := *p
+	c.loads = p.loads.Clone()
+	return c
+}
+
+func foldPlan(events []session.Event, agentID string) planState {
+	var p planState
 	for _, e := range events {
-		if e.Seq < compacted {
-			before = append(before, e)
-		}
+		p.step(e, agentID)
 	}
-	keep := map[string]bool{}
-	for _, n := range tools.LoadedVia(before, agentID, nil) {
-		keep[n] = true
-	}
-	for _, n := range tools.LoadedVia(events, agentID, func(v string) bool { return v != tools.ViaNative }) {
-		keep[n] = true
+	return p
+}
+
+// generic lists the loaded tools a generic request sends in its tools:
+// those loaded before the agent's cache last went cold (its latest
+// compaction, or a request more than cacheTTL after the one before), in
+// load order. A request now, after more than cacheTTL, is such a point.
+func (p *planState) generic(now time.Time) []string {
+	if !p.last.IsZero() && now.Sub(p.last) > cacheTTL {
+		return slices.Clone(p.loads.Order)
 	}
 	var out []string
-	for _, n := range tools.Loaded(events, agentID) {
-		if keep[n] {
+	for _, n := range p.loads.Order {
+		if p.loads.First[n] < p.cold {
 			out = append(out, n)
 		}
 	}
 	return out
+}
+
+// native lists the loaded tools a native-search request sends as loaded:
+// those loaded by our own search or a call, and those the provider loaded
+// before the latest compaction of agent's history.
+func (p *planState) native() []string {
+	var out []string
+	for _, n := range p.loads.Order {
+		if p.loads.First[n] < p.compacted || p.loads.NonNative[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// promotedGeneric is planState.generic over events.
+func promotedGeneric(events []session.Event, agentID string, now time.Time) []string {
+	p := foldPlan(events, agentID)
+	return p.generic(now)
+}
+
+// promotedForNative is planState.native over events.
+func promotedForNative(events []session.Event, agentID string) []string {
+	p := foldPlan(events, agentID)
+	return p.native()
 }
 
 // searchSection is the prompt section about the deferred tools not loaded

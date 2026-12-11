@@ -8,6 +8,7 @@ package reactions
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -44,27 +45,16 @@ func valid(e string) bool {
 // lastFor is the seq of the newest message to agent (or to whoever owns
 // the conversation) in ss.
 func lastFor(ss *session.Session, agent string) int64 {
-	ev := ss.Events()
-	for i := len(ev) - 1; i >= 0; i-- {
-		e := ev[i]
+	for e := range ss.Backward() {
 		if e.Type != session.TypeUserMessage {
 			continue
 		}
 		var m session.UserMessage
-		if e.Decode(&m) == nil && (m.To == "" || m.To == agent || containsStr(m.Also, agent)) {
+		if e.Decode(&m) == nil && (m.To == "" || m.To == agent || slices.Contains(m.Also, agent)) {
 			return e.Seq
 		}
 	}
 	return 0
-}
-
-func containsStr(xs []string, s string) bool {
-	for _, x := range xs {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func tool() *tools.Tool {
@@ -128,7 +118,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				if !valid(b.Emoji) {
 					return nil, gateway.BadRequest("not an emoji")
 				}
-				if b.Target <= 0 || b.Target > int64(len(ss.Events())) {
+				if b.Target <= 0 || b.Target > ss.LastSeq() {
 					return nil, gateway.BadRequest("no such message")
 				}
 				b.From = ""
@@ -150,7 +140,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				if err := r.Decode(&b); err != nil {
 					return nil, gateway.BadRequest("%v", err)
 				}
-				if b.Target <= 0 || b.Target > int64(len(ss.Events())) {
+				if b.Target <= 0 || b.Target > ss.LastSeq() {
 					return nil, gateway.BadRequest("no such message")
 				}
 				if _, err := ss.Append(session.TypePin, "", b); err != nil {

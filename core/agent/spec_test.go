@@ -201,3 +201,39 @@ func TestOldHostGrantsOnLoad(t *testing.T) {
 		t.Fatal("a new grant got an end")
 	}
 }
+
+// Deleting a sub-agent drops its own session when nothing happened in it
+// (delegate runs the task in a session of its own), and keeps one that
+// was used.
+func TestEphemeralDeleteDropsUnusedSession(t *testing.T) {
+	reg := startAgents(t, t.TempDir())
+	st := reg.Sessions()
+	unused, err := reg.Create(agent.Spec{Name: "sub", Ephemeral: true, Parent: "kai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, err := reg.Create(agent.Spec{Name: "sub2", Ephemeral: true, Parent: "kai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	us, err := used.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := us.Append("message/user", "", map[string]string{"text": "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	unusedID, usedID := unused.Spec().Session, used.Spec().Session
+	if err := reg.Delete(unused.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Delete(used.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := st.Meta(unusedID); err != nil || !m.Deleted {
+		t.Fatalf("unused session kept: %+v %v", m, err)
+	}
+	if m, err := st.Meta(usedID); err != nil || m.Deleted {
+		t.Fatalf("used session dropped: %+v %v", m, err)
+	}
+}

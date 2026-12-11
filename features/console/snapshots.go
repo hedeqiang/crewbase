@@ -27,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
 const (
@@ -175,7 +177,7 @@ func (s *snapshots) take(agentID, session, turn, ws string) error {
 		return err
 	}
 	b, _ := json.Marshal(snap)
-	if err := os.WriteFile(filepath.Join(s.dir(agentID), turn+".json"), b, 0o600); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(s.dir(agentID), turn+".json"), b, 0o600); err != nil {
 		return err
 	}
 	s.prune(agentID)
@@ -197,11 +199,7 @@ func (s *snapshots) store(p string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", err
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return "", err
-	}
-	return h, os.Rename(tmp, dst)
+	return h, atomicfile.WriteFile(dst, b, 0o600)
 }
 
 func (s *snapshots) blob(h string) ([]byte, error) {
@@ -424,7 +422,7 @@ func (s *snapshots) markUndone(agentID string, sn Snapshot) error {
 		}
 		o.Undone = now
 		b, _ := json.Marshal(o)
-		if err := os.WriteFile(filepath.Join(s.dir(agentID), o.Turn+".json"), b, 0o600); err != nil {
+		if err := atomicfile.WriteFile(filepath.Join(s.dir(agentID), o.Turn+".json"), b, 0o600); err != nil {
 			return err
 		}
 	}
@@ -445,7 +443,7 @@ func (s *snapshots) finish(agentID, turn string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	b, _ := json.Marshal(sn)
-	return os.WriteFile(filepath.Join(s.dir(agentID), turn+".json"), b, 0o600)
+	return atomicfile.WriteFile(filepath.Join(s.dir(agentID), turn+".json"), b, 0o600)
 }
 
 // turnChanges is what turn changed (from its start to its end; while it

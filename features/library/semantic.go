@@ -398,7 +398,7 @@ func (s *Service) fuseWithSemantic(ctx context.Context, v Viewer, q string, lexH
 	// fall back to local vectors so search still works immediately.
 	if info.Mode == "neural" {
 		var n int
-		if s.db.QueryRow(`SELECT COUNT(*) FROM vectors WHERE scope = ? AND model = ?`, team, info.Model).Scan(&n) == nil && n == 0 {
+		if s.rdb.QueryRowContext(ctx, `SELECT COUNT(*) FROM vectors WHERE scope = ? AND model = ?`, team, info.Model).Scan(&n) == nil && n == 0 {
 			qVec = r.Local().EmbedOne(q)
 			info = r.Local().Info()
 		}
@@ -408,7 +408,7 @@ func (s *Service) fuseWithSemantic(ctx context.Context, v Viewer, q string, lexH
 	if info.Mode == "neural" {
 		minScore = libNeuralMinScore
 	}
-	rawVecs, err := vecindex.Search(s.db, team, "", info.Model, qVec, max(limit*4, 40), minScore)
+	rawVecs, err := vecindex.Search(s.rdb, team, "", info.Model, qVec, max(limit*4, 40), minScore)
 	if err != nil || len(rawVecs) == 0 {
 		return lexHits
 	}
@@ -423,7 +423,7 @@ func (s *Service) fuseWithSemantic(ctx context.Context, v Viewer, q string, lexH
 		if cur, exists := bestByItem[iid]; exists && cur.score >= vh.Score {
 			continue
 		}
-		it, err := s.get(iid)
+		it, err := s.getFrom(ctx, s.rdb, iid)
 		if err != nil || !v.sees(it) {
 			continue
 		}
@@ -482,7 +482,7 @@ func (s *Service) fuseWithSemantic(ctx context.Context, v Viewer, q string, lexH
 		if !m.isHead && m.passageID > 0 {
 			var p Passage
 			var body string
-			if s.db.QueryRow(`SELECT start, heading, body FROM passages WHERE id = ?`, m.passageID).Scan(&p.Start, &p.Heading, &body) == nil {
+			if s.rdb.QueryRowContext(ctx, `SELECT start, heading, body FROM passages WHERE id = ?`, m.passageID).Scan(&p.Start, &p.Heading, &body) == nil {
 				h.Passage = &p
 				snip := body
 				if i := strings.Index(snip, "\n"); i >= 0 && strings.HasPrefix(p.Heading+"\n", snip[:i+1]) {
@@ -494,7 +494,7 @@ func (s *Service) fuseWithSemantic(ctx context.Context, v Viewer, q string, lexH
 				}
 				h.Snippet = snip
 			}
-		} else if sum, _ := s.summaryOf(m.item.ID); sum != "" {
+		} else if sum, _ := s.summaryOf(ctx, m.item.ID); sum != "" {
 			h.Snippet, h.BySummary = sum, true
 		} else if m.item.Note != "" {
 			h.Snippet = m.item.Note

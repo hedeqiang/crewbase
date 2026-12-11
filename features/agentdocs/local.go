@@ -31,6 +31,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/hedeqiang/crewbase/internal/textutil"
 )
 
 var releaseTriples = map[string]string{
@@ -152,7 +154,7 @@ func (s *Service) latest(ctx context.Context, fresh bool) (Release, error) {
 	if out.Tag == "" || out.Draft {
 		return Release{}, errors.New("Open Agent Artifacts has no published release")
 	}
-	r := Release{Tag: out.Tag, Notes: clip(strings.TrimSpace(out.Body), 4000), Published: out.Published}
+	r := Release{Tag: out.Tag, Notes: textutil.TruncateRunes(strings.TrimSpace(out.Body), 4000), Published: out.Published}
 	suffix := "-" + releaseTriples[platform()] + ".tar.gz"
 	for _, a := range out.Assets {
 		switch {

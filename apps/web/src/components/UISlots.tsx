@@ -13,11 +13,13 @@ import {
   Zap,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { API, desktop, type UIContribution, type UIField, type UIPanel } from "../api";
 import { t } from "../i18n";
 import { openSession, toast, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
+import { errMsg } from "../lib/errors";
+import { useAsync } from "../lib/useAsync";
 
 /** Plugins name icons; only this set is rendered (others fall back). */
 const ICONS: Record<string, LucideIcon> = {
@@ -43,10 +45,10 @@ export function useSlot(slot: UIContribution["slot"]): UIContribution[] {
 }
 
 /** Resolves {{a.b}} against data. Results are text only. */
-export function fillTemplate(tpl: string, data: any): string {
+export function fillTemplate(tpl: string, data: unknown): string {
   return tpl.replace(/\{\{\s*([\w.-]+)\s*\}\}/g, (_, path: string) => {
     let v = data;
-    for (const k of path.split(".")) v = v == null ? undefined : v[k];
+    for (const k of path.split(".")) v = v == null ? undefined : (v as Record<string, unknown>)[k];
     if (v == null) return "";
     return typeof v === "object" ? JSON.stringify(v) : String(v);
   });
@@ -85,7 +87,7 @@ function FieldRows({ fields }: { fields: UIField[] }) {
 }
 
 /** conversation.node: a card for a plugin's session event. */
-export function PluginCard({ c, data }: { c: UIContribution; data: any }) {
+export function PluginCard({ c, data }: { c: UIContribution; data: unknown }) {
   const card = c.card!;
   const fields = (card.fields ?? []).map((f) => ({ ...f, value: fillTemplate(f.value, data), href: f.href ? fillTemplate(f.href, data) : undefined })).filter((f) => f.value || f.href);
   const tone = card.tone ?? "info";
@@ -105,19 +107,8 @@ export function PluginCard({ c, data }: { c: UIContribution; data: any }) {
 
 /** Fetches and renders a tab / settings card panel. */
 export function PanelView({ c, session = "" }: { c: UIContribution; session?: string }) {
-  const [p, setP] = useState<UIPanel | null>(null);
-  const [err, setErr] = useState("");
   const tick = useStore((s) => s.ui);
-  useEffect(() => {
-    let live = true;
-    setErr("");
-    API.uiPanel(c.slot, c.key, session)
-      .then((r) => live && setP(r))
-      .catch((e) => live && setErr(e?.message ?? String(e)));
-    return () => {
-      live = false;
-    };
-  }, [c.slot, c.key, session, tick]);
+  const { data: p, error: err } = useAsync<UIPanel>(() => API.uiPanel(c.slot, c.key, session), [c.slot, c.key, session, tick]);
   if (err) return <div className="small dngt">{t("ui.failed", { error: err })}</div>;
   if (!p)
     return (
@@ -146,7 +137,7 @@ export async function runCommand(c: UIContribution, session = "") {
     const r = await API.uiRun(c.slot, c.key, session);
     if (r.toast) toast(r.toast);
     if (r.open) openSession(r.open);
-  } catch (e: any) {
-    toast(t("ui.failed", { error: e?.message ?? String(e) }));
+  } catch (e) {
+    toast(t("ui.failed", { error: errMsg(e) }), "error");
   }
 }

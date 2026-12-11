@@ -12,7 +12,7 @@ import { Check, RotateCcw, ChevronDown, ChevronUp, Clock, Lightbulb, Plus, Searc
 import { ArenaAPI, parseRef, refString, type AgentView, type ArenaSuggestion, type ChannelView, type ModelRef, type ModelsResponse } from "../../api";
 import { t, type Key } from "../../i18n";
 import { allModels, findModel, costfmt, modelOff, providerName, sameRef, shortModel, tokfmt } from "../../format";
-import { loadSession, openSubRun, toast, useAgentDoing, useStore, useStream } from "../../store";
+import { loadSession, openSubRun, toast, toastError, useAgentDoing, useStore, useStream } from "../../store";
 import type { ArenaItem, ArenaRun } from "../../projection";
 import { modelMark, VendorTile } from "../Avatar";
 import { makersOf, type Maker } from "../Roundtable";
@@ -259,12 +259,13 @@ function Column({ it, run, i, badges, onPick, picking, onRerun }: { it: ArenaIte
   const won = it.picked === i;
   const decided = it.picked !== undefined;
   // a folded answer: while it streams, the newest lines show; once done, the start
+  // (live.text: measured again as the answer grows)
   useLayoutEffect(() => {
     const el = body.current;
     if (!el) return;
     setTall(el.scrollHeight > FOLD_PX + 40);
     if (!open) el.scrollTop = running ? el.scrollHeight : 0;
-  });
+  }, [open, running, live.text]);
   const member = it.members?.[i] ? agents[it.members[i]] : undefined;
   const asks = run.session ? approvals.filter((a) => a.session === run.session) : [];
   const failed = res && res.status !== "completed";
@@ -410,18 +411,18 @@ export function ArenaCard({ it }: { it: ArenaItem }) {
     setPicking(true);
     try {
       await ArenaAPI.pick(session, it.arena, i);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setPicking(false);
     }
   };
   const stop = () => {
-    if (session) ArenaAPI.stop(session, it.arena).catch((e) => toast(e?.message ?? String(e)));
+    if (session) ArenaAPI.stop(session, it.arena).catch((e) => toastError(e));
   };
   const winner = it.picked !== undefined ? runs[it.picked] : undefined;
   const rerun = (i: number) => {
-    if (session) ArenaAPI.rerun(session, it.arena, i).catch((e) => toast(e?.message ?? String(e)));
+    if (session) ArenaAPI.rerun(session, it.arena, i).catch((e) => toastError(e));
   };
   return (
     <div className="arena" data-n={n}>

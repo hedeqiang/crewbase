@@ -191,7 +191,7 @@ func TestListUsesSidecarWithoutLoadingEvents(t *testing.T) {
 		t.Fatalf("List len = %d, want 10", len(list))
 	}
 	st2.mu.Lock()
-	loaded := len(st2.sessions)
+	loaded := len(st2.live)
 	st2.mu.Unlock()
 	if loaded != 0 {
 		t.Fatalf("List loaded %d full sessions into RAM, want 0", loaded)

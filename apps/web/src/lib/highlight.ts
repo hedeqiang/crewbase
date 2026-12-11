@@ -1,4 +1,5 @@
-// Syntax highlighting for the 文件 panel (code view and diffs). Core and
+// Syntax highlighting for the 文件 panel (code view and diffs) and finished
+// code blocks in chat (Markdown.tsx). Core and
 // language grammars are loaded dynamically on demand so highlight.js does not
 // bloat the initial boot bundle; until a grammar finishes loading, lines fall
 // back to escaped plain text.
@@ -86,6 +87,22 @@ export function langOf(path: string): string {
   if (/^\.(env|gitignore|npmrc|editorconfig)/.test(base)) return "ini";
   const ext = base.includes(".") ? base.split(".").pop()!.toLowerCase() : "";
   return BY_EXT[ext] ?? "";
+}
+
+const FENCE_ALIAS: Record<string, string> = {
+  shell: "bash", console: "bash", sh: "bash", zsh: "bash", shellscript: "bash",
+  golang: "go", py: "python", python3: "python", js: "javascript", node: "javascript",
+  ts: "typescript", html: "xml", svg: "xml", vue: "xml", "c++": "cpp", "c#": "csharp", cs: "csharp",
+  docker: "dockerfile", toml: "ini", yml: "yaml", md: "markdown", patch: "diff", rs: "rust", rb: "ruby", kt: "kotlin",
+};
+
+/** The grammar for a fenced code block's language tag ("" when none or not supported). */
+export function fenceLang(tag: string | undefined): string {
+  const k = (tag ?? "").trim().toLowerCase();
+  if (!k) return "";
+  if (k in LANG_LOADERS) return k;
+  const l = FENCE_ALIAS[k] ?? BY_EXT[k] ?? "";
+  return l in LANG_LOADERS ? l : "";
 }
 
 const escapeHTML = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

@@ -357,6 +357,10 @@ func TransportError(ctx context.Context, provider string, err error, secret stri
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	var le *llm.Error
+	if errors.As(err, &le) { // already classified (e.g. a time limit of Transport)
+		return le
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
@@ -367,6 +371,10 @@ func TransportError(ctx context.Context, provider string, err error, secret stri
 func StreamReadError(ctx context.Context, provider string, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	var le *llm.Error
+	if errors.As(err, &le) { // a stall caught by Transport
+		return le
 	}
 	return &llm.Error{Kind: llm.ErrUnavailable, Provider: provider, Message: "stream interrupted: " + Sanitize(err.Error(), "")}
 }

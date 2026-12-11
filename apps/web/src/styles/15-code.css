@@ -56,9 +56,8 @@
 .gxst.wt-dirty { background: var(--amber-soft); color: var(--amber-text); }
 .gxst.wt-ready, .gxst.rv-open { background: var(--accent-soft); color: var(--accent-text); }
 .gxst.wt-merged, .gxst.rv-approved { background: var(--ok-soft); color: var(--ok-text); }
-.gxst.rv-merged { background: color-mix(in srgb, #8250df 14%, transparent); color: #8250df; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gxst.rv-merged { background: color-mix(in srgb, #b38bfa 20%, transparent); color: #c4a7ff; } }
-:root[data-theme="dark"] .gxst.rv-merged { background: color-mix(in srgb, #b38bfa 20%, transparent); color: #c4a7ff; }
+.gxst.rv-merged { background: color-mix(in srgb, var(--violet) 14%, transparent); color: var(--violet); }
+:root[data-theme="dark"] .gxst.rv-merged { background: color-mix(in srgb, var(--violet-dk) 20%, transparent); color: var(--violet-dk-text); }
 .gxst.rv-changes_requested { background: var(--danger-soft); color: var(--danger-text); }
 .gxst.rv-draft, .gxst.rv-closed, .gxst.wt-removed, .gxst.wt-archived { background: var(--active); color: var(--muted); }
 
@@ -146,7 +145,7 @@
 /* pull request marks */
 .prst.open { color: var(--ok-text); }
 .prst.draft { color: var(--muted); }
-.prst.merged { color: #8250df; }
+.prst.merged { color: var(--violet); }
 .prst.closed { color: var(--danger-text); }
 .prtag { flex: none; font-size: var(--fs-11); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--r-pill); background: var(--active); color: var(--text2); }
 .prtag.fork { background: var(--amber-soft); color: var(--amber-text); }

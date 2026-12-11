@@ -1,0 +1,18 @@
+/* Error boundaries (ErrorBoundary.tsx): a region that failed to render shows
+   a card ("page") or one line ("inline") in its place. */
+.ebox { flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 32px 20px; overflow: auto; }
+.ebox.eroot { height: 100%; background: var(--chrome); }
+.ebox-card { width: min(440px, 100%); display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-14); box-shadow: var(--shadow); padding: 24px 22px 18px; }
+.ebox-ic { color: var(--danger-text); }
+.ebox-title { font-size: var(--fs-15); font-weight: 600; }
+.ebox-desc { margin: 0; max-width: 40ch; color: var(--text2); }
+.ebox-acts { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; justify-content: center; }
+.ebox-det { align-self: stretch; margin-top: 8px; text-align: left; }
+.ebox-det summary { cursor: pointer; text-align: center; }
+.ebox-pre { margin: 8px 0 0; max-height: 200px; overflow: auto; background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-8); padding: 8px 10px; font-family: var(--mono); font-size: var(--fs-11); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text2); }
+.ebline { display: flex; align-items: center; gap: 8px; margin: 6px 0; padding: 6px 8px 6px 12px; border: 1px dashed var(--border2); border-radius: var(--r-8); color: var(--danger-text); background: var(--danger-soft); }
+.ebline .small { color: var(--text2); flex: 1; min-width: 0; }
+.ebline .btn { margin-left: auto; }
+
+/* Dialog.tsx: the box itself takes focus when it has no field to focus first */
+.modal[data-focus-trap]:focus { outline: none; }

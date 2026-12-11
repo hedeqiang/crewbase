@@ -41,7 +41,9 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 	"github.com/hedeqiang/crewbase/providers/llm/openai"
 )
 
@@ -562,11 +564,7 @@ func (d *Discovery) SetEnabled(ids []string) error {
 	}
 	if d.statePath != "" {
 		b, _ := json.MarshalIndent(state{Enabled: ids}, "", "  ")
-		tmp := d.statePath + ".tmp"
-		if err := os.WriteFile(tmp, b, 0o600); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, d.statePath); err != nil {
+		if err := atomicfile.WriteFile(d.statePath, b, 0o600); err != nil {
 			return err
 		}
 	}
@@ -654,6 +652,10 @@ type Config struct {
 	DefaultContextWindow int `json:"defaultContextWindow"`
 	// StateDir keeps magpie.json (the models the person enabled).
 	StateDir string `json:"stateDir"`
+	// TimeoutConfig: headerTimeout (default 3m), idleTimeout (2m),
+	// requestTimeout (10m); magpie forwards to hosted models, so the
+	// hosted defaults apply.
+	common.TimeoutConfig
 }
 
 // ServiceKey exposes the discovery (status for the settings UI).
@@ -681,7 +683,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			cfg.DefaultContextWindow = 128000
 		}
 		d := &Discovery{c: c, reg: kernel.Use[*llm.Registry](c, llm.ServiceKey), baseURL: cfg.BaseURL,
-			client: &http.Client{Timeout: 0}, window: cfg.DefaultContextWindow}
+			client: common.NewHTTPClient(ProviderID, cfg.TimeoutConfig.Resolve(common.DefaultTimeouts)), window: cfg.DefaultContextWindow}
 		if cfg.StateDir != "" {
 			d.statePath = filepath.Join(cfg.StateDir, "magpie.json")
 			if b, err := os.ReadFile(d.statePath); err == nil {
@@ -697,7 +699,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		d.Rescan(c.Context())
 		if interval > 0 {
-			c.Go(func(ctx context.Context) {
+			c.GoLoop("magpie/rescan", kernel.Supervised(func(ctx context.Context) {
 				t := time.NewTicker(interval)
 				defer t.Stop()
 				for {
@@ -708,7 +710,7 @@ var Plugin = kernel.Register(kernel.Spec{
 						d.Rescan(ctx)
 					}
 				}
-			})
+			}))
 		}
 		return nil
 	},

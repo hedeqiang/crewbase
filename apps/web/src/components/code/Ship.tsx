@@ -7,10 +7,9 @@ import { CircleCheck, GitBranch, GitCommitHorizontal, Upload } from "lucide-reac
 import { API, type AgentView, type GitCommit, type GitRepoView } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
-import { toast } from "../../store";
+import { toast, toastError } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { changedPaths, type Diffs } from "./Changes";
-import { errOf } from "./shared";
 
 export function Ship({ agent, view, diffs, commits, reload }: {
   agent: AgentView;
@@ -58,7 +57,7 @@ export function Ship({ agent, view, diffs, commits, reload }: {
       await API.gitPush({ agent: agent.id, branch });
       toast(t("git.pushed", { branch }));
     } catch (e) {
-      toast(errOf(e));
+      toastError(e);
     } finally {
       setBusy(false);
       reload();
@@ -121,7 +120,7 @@ export function CommitForm({ agent, branch, protectedBranch, staged, worktree, o
       setMsg("");
       onDone();
     } catch (e) {
-      toast(errOf(e));
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -130,7 +129,7 @@ export function CommitForm({ agent, branch, protectedBranch, staged, worktree, o
     <div className="cdform">
       <textarea value={msg} rows={2} autoFocus={!push} placeholder={t("git.msgPh")} onChange={(e) => setMsg(e.target.value)}
         onKeyDown={(e) => {
-          if (!isComposing(e) && (e.metaKey || e.ctrlKey) && e.key === "Enter") (e.preventDefault(), void go());
+          if (!isComposing(e) && (e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); void go(); }
         }} />
       <div className="gxcrow">
         {staged > 0 && (

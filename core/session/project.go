@@ -300,7 +300,7 @@ type projKey struct {
 }
 
 type projCache struct {
-	n              int // raw event count incorporated from ss.events
+	n              int // raw event count incorporated from the log
 	namesKey       string
 	isolated       bool
 	compSeq        int64
@@ -326,26 +326,19 @@ func (ss *Session) DeriveMessages(agent string, names map[string]string, opt Der
 	defer ss.projMu.Unlock()
 
 	c := ss.projs[key]
-	ss.mu.Lock()
-	n := len(ss.events)
+	// events are append-only and never modified: the shared view needs no copy
+	all := ss.view()
+	n := len(all)
 	if c != nil && c.namesKey == nk && c.n == n {
-		ss.mu.Unlock()
 		return cloneProjected(c.msgs)
 	}
-	var delta []Event
 	if c != nil && c.namesKey == nk && n > c.n {
-		delta = append([]Event(nil), ss.events[c.n:n]...)
-		ss.mu.Unlock()
-		if c.advance(delta, agent, names, opt) {
+		if c.advance(all[c.n:n], agent, names, opt) {
 			c.n = n
 			return cloneProjected(c.msgs)
 		}
-		// Fallback to full rebuild with the latest events snapshot.
-		ss.mu.Lock()
-		n = len(ss.events)
+		// Fallback to full rebuild.
 	}
-	all := append([]Event(nil), ss.events...)
-	ss.mu.Unlock()
 
 	c = buildProjCache(all, agent, names, nk, opt)
 	c.n = n

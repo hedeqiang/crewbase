@@ -4,8 +4,9 @@ import { API, type AgentView, type ModelsResponse, type Quote } from "../api";
 import type { Reactions as ReactionMap } from "../projection";
 import { getLang, t } from "../i18n";
 import { copyText } from "../clipboard";
-import { openSession, refreshSessions, setReply, toast, useStore, type State } from "../store";
+import { openSession, refreshSessions, setReply, type State, toast, toastError, useStore } from "../store";
 import { Popover, useMenu } from "./Popover";
+import { errMsg } from "../lib/errors";
 
 /* Reactions (emoji on a message) and replies (回复, a quoted message),
  * features/reactions and UserMessage.reply. */
@@ -57,7 +58,7 @@ function ReactionsList({ session, target, list }: { session: string; target: str
             title={t("rx.by", { names, emoji: r.emoji })}
             aria-pressed={mine}
             onAnimationEnd={() => seen.current!.add(r.emoji)}
-            onClick={() => void API.react(session, Number(target), r.emoji, mine).catch((e) => toast(e?.message ?? String(e)))}
+            onClick={() => void API.react(session, Number(target), r.emoji, mine).catch((e) => toastError(e))}
           >
             <span className="e">{r.emoji}</span>
             <span className="n">{r.who.length}</span>
@@ -88,7 +89,7 @@ export function ReactBtn({ target }: { target: string }) {
             aria-label={e}
             onClick={() => {
               m.close();
-              void API.react(ctx.session, Number(target), e, mine.has(e)).catch((x) => toast(x?.message ?? String(x)));
+              void API.react(ctx.session, Number(target), e, mine.has(e)).catch((x) => toastError(x));
             }}
           >
             {e}
@@ -133,8 +134,8 @@ export function ForkBtn({ seq, text }: { seq: number; text?: string }) {
       await refreshSessions();
       openSession(r.meta.id);
       toast(t("fork.created"));
-    } catch (e: any) {
-      toast(t("fork.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("fork.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
     }
@@ -241,7 +242,7 @@ export function PinBtn({ target }: { target: number }) {
       aria-label={t(on ? "pin.off" : "pin.on")}
       title={t(on ? "pin.off" : "pin.on")}
       aria-pressed={on}
-      onClick={() => void API.pin(ctx.session, target, on).then(() => toast(t(on ? "pin.offDone" : "pin.onDone")), (e) => toast(e?.message ?? String(e)))}
+      onClick={() => void API.pin(ctx.session, target, on).then(() => toast(t(on ? "pin.offDone" : "pin.onDone")), (e) => toastError(e))}
     >
       {on ? <PinOff size={14} /> : <Pin size={14} />}
     </button>

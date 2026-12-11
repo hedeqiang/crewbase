@@ -1,0 +1,22 @@
+/* Syntax colours for highlight.js output: chat code blocks (Markdown.tsx),
+   the Files panel and diffs (10-preview-files.css). Loaded at boot because
+   chat code blocks are. */
+:root {
+  --hl-kw: #cf222e; --hl-str: #0a3069; --hl-num: #0550ae; --hl-fn: #8250df; --hl-cm: #6e7781; --hl-ty: #953800; --hl-at: #116329; --hl-var: #24292f;
+}
+:root[data-theme="dark"] {
+  --hl-kw: #ff7b72; --hl-str: #a5d6ff; --hl-num: #79c0ff; --hl-fn: #d2a8ff; --hl-cm: #8b949e; --hl-ty: #ffa657; --hl-at: #7ee787; --hl-var: #e6edf3;
+}
+/* syntax colours (highlight.js classes) */
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-doctag { color: var(--hl-kw); }
+.hljs-string, .hljs-regexp, .hljs-meta .hljs-string { color: var(--hl-str); }
+.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: var(--hl-num); }
+.hljs-title, .hljs-title.function_, .hljs-section { color: var(--hl-fn); }
+.hljs-comment, .hljs-quote { color: var(--hl-cm); font-style: italic; }
+.hljs-type, .hljs-title.class_, .hljs-params .hljs-type, .hljs-variable.language_ { color: var(--hl-ty); }
+.hljs-attr, .hljs-attribute, .hljs-name, .hljs-tag, .hljs-selector-id, .hljs-selector-class { color: var(--hl-at); }
+.hljs-meta, .hljs-property { color: var(--hl-num); }
+.hljs-addition { color: var(--dfa-mark, var(--ok-text)); }
+.hljs-deletion { color: var(--dfd-mark, var(--danger-text)); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 600; }

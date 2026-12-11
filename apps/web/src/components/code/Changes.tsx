@@ -7,12 +7,12 @@ import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, MessageSquare, Minus, Plus, Undo2 } from "lucide-react";
 import { API, type AgentView, type GitComment, type GitFileDiff, type GitHunk } from "../../api";
 import { t } from "../../i18n";
-import { toast, useStore } from "../../store";
+import { toastError, useStore } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { FileBadge } from "../../lib/fileicons";
 import { Skeleton } from "../Skeleton";
 import { GitDiff, InlineComment, NoteComposer, StatusTag, lineText } from "./diff";
-import { errOf, MidPath, useAct } from "./shared";
+import { MidPath, useAct } from "./shared";
 import type { Notes } from "./notes";
 
 export interface Diffs {
@@ -30,7 +30,7 @@ export function useDiffs(agent: string, worktree: string | undefined, n: number,
     let live = true;
     Promise.all([API.gitDiff(agent, { worktree, side: "work" }), API.gitDiff(agent, { worktree, side: "staged" })]).then(
       ([a, b]) => live && setD({ work: a.files ?? [], staged: b.files ?? [] }),
-      (e) => live && toast(errOf(e)),
+      (e) => live && toastError(e),
     );
     return () => void (live = false);
   }, [agent, worktree, tick, n, on]);

@@ -124,7 +124,7 @@ class Tunnel {
           ephPub = new Uint8Array(await crypto.subtle.exportKey("raw", eph.publicKey));
           if (settled || this.ws !== ws) return;
           ws.send(concat(new Uint8Array([1]), ephPub));
-        } catch (e: any) {
+        } catch (e) {
           try {
             ws.close();
           } catch {
@@ -152,7 +152,7 @@ class Tunnel {
             this.sendN = this.recvN = 0;
             shook = true;
             resolve();
-          } catch (e: any) {
+          } catch (e) {
             ws.close();
             fail(e instanceof Error ? e : new Error(String(e)));
           }
@@ -220,7 +220,7 @@ class Tunnel {
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       await this.sendJSON({ id, m: method, p: path, h: headers, b: body ? b64(body) : undefined });
-    } catch (e: any) {
+    } catch (e) {
       if (this.waiters.delete(id)) {
         cleanup();
         w.onClose(e instanceof Error ? e : new Error(String(e)));
@@ -232,7 +232,7 @@ class Tunnel {
 let tunnel: Tunnel | null = null;
 
 /** Turns on the tunnel for every API call in this page. */
-export function useRelay(r: RelayHost) {
+export function enableRelay(r: RelayHost) {
   tunnel = new Tunnel(r);
 }
 

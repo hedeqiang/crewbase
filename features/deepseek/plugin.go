@@ -407,7 +407,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			default:
 			}
 		})
-		c.Go(func(ctx context.Context) {
+		c.GoLoop("deepseek/sync", kernel.Supervised(func(ctx context.Context) {
 			// providers mount their keys while the host starts
 			t := time.NewTimer(2 * time.Second)
 			defer t.Stop()
@@ -424,7 +424,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				sync(ctx)
 				t.Reset(5 * time.Minute)
 			}
-		})
+		}))
 		return nil
 	},
 })

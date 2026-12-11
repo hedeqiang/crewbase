@@ -11,20 +11,19 @@ import { createPortal } from "react-dom";
 import { API, openExternal, type ArtideckStatus } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
-import { refreshArtideck, toast } from "../../store";
+import { refreshArtideck, toast, toastError } from "../../store";
 import { Head, Row } from "../Settings";
+import { Dialog } from "../Dialog";
+import { usePolling } from "../../lib/usePolling";
 
-const fail = (e: any) => toast(e?.message ?? String(e));
+const fail = (e: unknown) => toastError(e);
 const REPO = "https://github.com/Innei/artideck";
 
 /** Live Artideck status, polled while shown. */
-export function useArtideck() {
+export function useArtideck(ms = 4000) {
   const [st, setSt] = useState<ArtideckStatus | null>(null);
-  useEffect(() => {
-    void API.artideck().then(setSt, () => setSt(null));
-    const id = setInterval(() => void API.artideck().then(setSt, () => {}), 4000);
-    return () => clearInterval(id);
-  }, []);
+  // paused while the window is hidden; backs off while the daemon is down
+  usePolling(async () => setSt(await API.artideck()), ms);
   return { st, setSt };
 }
 
@@ -186,8 +185,7 @@ export function ArtideckDialog({ onClose }: { onClose: () => void }) {
   }, [onClose]);
   return createPortal(
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal mkdlg addlg oadlg" role="dialog" aria-modal="true" aria-labelledby="adkTitle">
+      <Dialog onClose={onClose} className="mkdlg addlg oadlg" labelledBy="adkTitle">
         <div className="mhd">
           <ArtideckIcon size={32} />
           <h3 id="adkTitle">Artideck</h3>
@@ -204,7 +202,7 @@ export function ArtideckDialog({ onClose }: { onClose: () => void }) {
           </p>
           {st ? <Body st={st} setSt={setSt} /> : <Skeleton />}
         </div>
-      </div>
+      </Dialog>
     </>,
     document.body,
   );

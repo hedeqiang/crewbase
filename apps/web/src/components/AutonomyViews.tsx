@@ -28,17 +28,14 @@ import {
 } from "../api";
 import { ago, kfmt, until } from "../format";
 import { t, type Key } from "../i18n";
-import { openSession, openSettings, refreshNudges, toast, useStore } from "../store";
+import { openSession, openSettings, refreshNudges, toast, toastError, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { confirmDialog } from "./Confirm";
 import { EmptyState } from "./EmptyState";
 import { fmtElapsed, fmtUsd, goalBlockedCodeLabel, goalTone } from "./GoalBanner";
 import { Markdown } from "./Markdown";
 import { Skeleton } from "./Skeleton";
-
-function errMsg(e: any) {
-  return e?.message ?? String(e);
-}
+import { errMsg } from "../lib/errors";
 
 // ---------------------------------------------------------------- Goals Dashboard
 
@@ -100,7 +97,7 @@ export function GoalsDash({ focus }: { focus?: string }) {
       if (ok) toast(ok);
       load();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(null);
     }
@@ -384,7 +381,7 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
       toast(t("panel.saved"));
       load();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(null);
     }
@@ -416,7 +413,7 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
       toast(t("hb.pulsedToast", { outcome: outcomeLabel(r.outcome) }));
       load();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(null);
     }
@@ -435,15 +432,15 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
       }
       load();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(null);
     }
   };
 
-  const nudges = snap?.nudges ?? [];
+  const nudges = snap?.nudges;
   const visibleNudges = useMemo(
-    () => (showAllNudges ? nudges : nudges.filter((x) => x.status === "unread" || x.status === "snoozed")),
+    () => (showAllNudges ? (nudges ?? []) : (nudges ?? []).filter((x) => x.status === "unread" || x.status === "snoozed")),
     [nudges, showAllNudges],
   );
 
@@ -564,7 +561,7 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
         </span>
         <span className="sp" />
         <button className="linkbtn" type="button" onClick={() => setShowAllNudges(!showAllNudges)}>
-          {showAllNudges ? t("hb.showUnread") : t("hb.showAll", { n: nudges.length })}
+          {showAllNudges ? t("hb.showUnread") : t("hb.showAll", { n: nudges?.length ?? 0 })}
         </button>
       </div>
 

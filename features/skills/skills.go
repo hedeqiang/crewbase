@@ -500,8 +500,8 @@ var Plugin = kernel.Register(kernel.Spec{
 			Name: "skill_load",
 			Description: "Load the full SKILL.md instructions of a listed skill (exact name from the catalog, no leading slash) before carrying out a matching task. " +
 				"Follow the loaded instructions in place of your default approach; do not call again if the skill is already loaded in this turn.",
-			Params:      tools.Schema(map[string]any{"name": tools.Prop("string", "skill name from the catalog")}, "name"),
-			Category:    tools.CategoryRead,
+			Params:   tools.Schema(map[string]any{"name": tools.Prop("string", "skill name from the catalog")}, "name"),
+			Category: tools.CategoryRead,
 			Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
 				sk, body, files, err := s.Load(call.Agent, call.String("name"))
 				if err != nil {

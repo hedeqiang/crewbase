@@ -28,12 +28,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -229,7 +229,7 @@ func (s *Service) elicit(ctx context.Context, server string, p *sdk.ElicitParams
 	if mode == "" {
 		mode = "form"
 	}
-	el := &approval.Elicitation{Server: server, Mode: mode, Message: clip(strings.TrimSpace(p.Message), 2000)}
+	el := &approval.Elicitation{Server: server, Mode: mode, Message: textutil.TruncateRunes(strings.TrimSpace(p.Message), 2000)}
 	switch mode {
 	case "form":
 		if p.RequestedSchema != nil {
@@ -259,7 +259,7 @@ func (s *Service) elicit(ctx context.Context, server string, p *sdk.ElicitParams
 		Agent:    a.call.Agent,
 		Tool:     a.call.Name,
 		Category: cat,
-		Summary:  fmt.Sprintf("%s asks: %s", server, clip(firstLine(el.Message), 160)),
+		Summary:  fmt.Sprintf("%s asks: %s", server, textutil.TruncateRunes(firstLine(el.Message), 160)),
 		Reason:   "mcp: " + server + " asked during the call",
 		Elicit:   el,
 	}
@@ -304,12 +304,4 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
-}
-
-func clip(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:n]) + "…"
 }

@@ -5,6 +5,7 @@ import { ArrowUpRight, Check, RefreshCw, Sparkles, X } from "lucide-react";
 import { API, type SkillDraft } from "../../api";
 import { t } from "../../i18n";
 import { openSettings, toast, useStore } from "../../store";
+import { errMsg, errStatus } from "../../lib/errors";
 
 type Scope = "turn" | "all";
 export interface SkillAnchor {
@@ -14,7 +15,6 @@ export interface SkillAnchor {
 }
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
-const errMsg = (e: any) => e?.message ?? String(e);
 
 export function SkillDraftCard({ session, anchor, onClose }: { session: string; anchor: SkillAnchor; onClose: () => void }) {
   const agentName = useStore((s) => s.agents[anchor.agent]?.name ?? anchor.agent);
@@ -47,9 +47,10 @@ export function SkillDraftCard({ session, anchor, onClose }: { session: string; 
     };
   }, [session, anchor.agent, anchor.upto, scope, nonce]);
   // opened below the answer: in view
+  const hasDraft = !!draft;
   useEffect(() => {
     ref.current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-  }, [!!draft]);
+  }, [hasDraft]);
 
   // the name in the front matter follows the folder name
   const setFolder = (v: string) => {
@@ -66,8 +67,8 @@ export function SkillDraftCard({ session, anchor, onClose }: { session: string; 
       await API.saveSkill({ name, content, agent: forAll ? undefined : anchor.agent });
       setSaved(name);
       toast(t("sk2.saved", { name }));
-    } catch (e: any) {
-      setErr(e?.status === 409 ? t("sk2.exists", { name }) : errMsg(e));
+    } catch (e) {
+      setErr(errStatus(e) === 409 ? t("sk2.exists", { name }) : errMsg(e));
     } finally {
       setBusy(false);
     }

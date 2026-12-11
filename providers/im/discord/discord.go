@@ -26,6 +26,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/features/im"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -199,15 +200,15 @@ func (t *Transport) OnInteraction(ctx context.Context, ev im.Events, i *discordg
 
 // Render builds the embed and button row for m.
 func Render(m im.Message) ([]*discordgo.MessageEmbed, []discordgo.MessageComponent) {
-	em := &discordgo.MessageEmbed{Title: trunc(m.Title, 256), Description: trunc(m.Body, 4000)}
+	em := &discordgo.MessageEmbed{Title: textutil.FitRunes(m.Title, 256), Description: textutil.FitRunes(m.Body, 4000)}
 	if m.Agent != "" {
 		em.Footer = &discordgo.MessageEmbedFooter{Text: "Crewbase · " + m.Agent}
 	}
 	if m.Footer != "" {
-		em.Fields = []*discordgo.MessageEmbedField{{Name: "状态", Value: trunc(m.Footer, 1024)}}
+		em.Fields = []*discordgo.MessageEmbedField{{Name: "状态", Value: textutil.FitRunes(m.Footer, 1024)}}
 	}
 	if m.Title == "" && m.Body == "" {
-		em.Description = trunc(m.Text(), 4000)
+		em.Description = textutil.FitRunes(m.Text(), 4000)
 	}
 	var comps []discordgo.MessageComponent
 	if len(m.Buttons) > 0 {
@@ -225,13 +226,6 @@ func Render(m im.Message) ([]*discordgo.MessageEmbed, []discordgo.MessageCompone
 		comps = append(comps, row)
 	}
 	return []*discordgo.MessageEmbed{em}, comps
-}
-
-func trunc(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
 }
 
 // Post implements im.Transport.

@@ -1,9 +1,9 @@
-import "../styles/29-datasources.css";
+import "../styles/29a-ds-results.css";
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, BarChart3, BookmarkPlus, Check, Code2, Copy, Download, FileJson, Send, ShieldAlert, Table2 } from "lucide-react";
 import { DataSourcesAPI, type DataSourceDriver, type DataSourceQueryResult } from "../api";
 import { t } from "../i18n";
-import { toast } from "../store";
+import { toast, toastError } from "../store";
 import { LarkSendModal } from "./LarkSendModal";
 import mysqlIcon from "../assets/datasources/mysql.svg";
 import mysqlDarkIcon from "../assets/datasources/mysql-dark.svg";
@@ -39,11 +39,11 @@ export function DriverBadge({ driver, size = "md" }: { driver: DataSourceDriver;
   );
 }
 
-function isNumVal(v: any): v is number {
+function isNumVal(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
 }
 
-function csvEscape(v: any): string {
+function csvEscape(v: unknown): string {
   if (v === null || v === undefined) return "";
   const s = typeof v === "object" ? JSON.stringify(v) : String(v);
   if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
@@ -77,7 +77,7 @@ function pickDefaultMetricCol(columns: DataSourceQueryResult["columns"], numeric
 
   // 1. Prefer column referenced in SQL ORDER BY clause
   if (query) {
-    const m = query.match(/order\s+by\s+[`"\[]?([a-zA-Z0-9_.\u4e00-\u9fa5]+)[`"\]]?/i);
+    const m = query.match(/order\s+by\s+[`"[]?([a-zA-Z0-9_.\u4e00-\u9fa5]+)[`"\]]?/i);
     if (m) {
       const target = m[1].toLowerCase().split(".").pop() ?? "";
       const hit = numericCols.find((i) => columns[i]?.name.toLowerCase() === target);
@@ -207,8 +207,8 @@ export function DataResultView({
       setVqOpen(false);
       setVqQuestion("");
       onSavedVerified?.();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setSavingVq(false);
     }

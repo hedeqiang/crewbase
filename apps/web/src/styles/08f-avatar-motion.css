@@ -1,7 +1,7 @@
 /* ---- badge motion: squash on hover / press, breathe while working,
    nudge when waiting, pop when the look changes (reduced motion: none) */
 .av .avb { transform-origin: 50% 60%; transform-box: fill-box; }
-.ci:hover .av .avb, .shp:hover .av .avb, .wcard:hover .av .avb, .sug:hover .av .avb, .teamagent:hover .av .avb { animation: avWiggle .5s cubic-bezier(.3, 1.6, .5, 1); }
+.ci:hover .av .avb, .shp:hover .av .avb, .wcard:hover .av .avb { animation: avWiggle .5s cubic-bezier(.3, 1.6, .5, 1); }
 .ci:active .av .avb, .shp:active .av .avb, .na-heroav:active .av .avb { animation: none; transform: scale(1.08, .88); transition: transform .08s; }
 .avw.run .av .avb { animation: avBreath 2.4s ease-in-out infinite; }
 .avw.wait .av .avb { animation: avNudge 2.8s ease-in-out infinite; }

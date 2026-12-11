@@ -23,6 +23,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
 const passageChars = 600
@@ -196,17 +198,17 @@ func (s *Service) unindexPassages(id int64) {
 
 // bestPassage is item id's passage that best matches match in table
 // (passages_fts / passages_tri), or a LIKE match on like when match is "".
-func (s *Service) bestPassage(id int64, table, match, like string) (Passage, string, bool) {
+func (s *Service) bestPassage(ctx context.Context, id int64, table, match, like string) (Passage, string, bool) {
 	var p Passage
 	var snip string
 	var err error
 	if match != "" {
-		err = s.db.QueryRow(`SELECT p.start, p.heading, snippet(`+table+`, 0, '«', '»', '…', 24)
+		err = s.rdb.QueryRowContext(ctx, `SELECT p.start, p.heading, snippet(`+table+`, 0, '«', '»', '…', 24)
 			FROM `+table+` JOIN passages p ON p.id = `+table+`.rowid WHERE `+table+` MATCH ? AND p.item = ? ORDER BY `+table+`.rank LIMIT 1`,
 			match, id).Scan(&p.Start, &p.Heading, &snip)
 	} else {
 		var body string
-		err = s.db.QueryRow(`SELECT start, heading, body FROM passages WHERE item = ? AND body LIKE ? ESCAPE '\' ORDER BY ord LIMIT 1`, id, like).Scan(&p.Start, &p.Heading, &body)
+		err = s.rdb.QueryRowContext(ctx, `SELECT start, heading, body FROM passages WHERE item = ? AND body LIKE ? ESCAPE '\' ORDER BY ord LIMIT 1`, id, like).Scan(&p.Start, &p.Heading, &body)
 		snip = body
 	}
 	if err != nil {
@@ -305,7 +307,7 @@ func (s *Service) Settings() Settings {
 // documents that have none.
 func (s *Service) SetSettings(st Settings) error {
 	b, _ := json.MarshalIndent(st, "", "  ")
-	if err := os.WriteFile(s.settingsPath(), b, 0o600); err != nil {
+	if err := atomicfile.WriteFile(s.settingsPath(), b, 0o600); err != nil {
 		return err
 	}
 	if st.Summaries {
@@ -319,9 +321,9 @@ func (s *Service) SetSettings(st Settings) error {
 type Summarizer func(ctx context.Context, name, text string) (summary string, keywords []string, err error)
 
 // summaryOf is item id's summary and keywords ("" when none).
-func (s *Service) summaryOf(id int64) (string, []string) {
+func (s *Service) summaryOf(ctx context.Context, id int64) (string, []string) {
 	var sum, kw string
-	if s.db.QueryRow(`SELECT summary, keywords FROM summaries WHERE id = ? AND state = 'ok'`, id).Scan(&sum, &kw) != nil {
+	if s.rdb.QueryRowContext(ctx, `SELECT summary, keywords FROM summaries WHERE id = ? AND state = 'ok'`, id).Scan(&sum, &kw) != nil {
 		return "", nil
 	}
 	return sum, splitTags(kw)
@@ -450,7 +452,7 @@ func (s *Service) rewriteHead(id int64) {
 // title, note, tags, and its summary and keywords when written.
 func (s *Service) headOf(it Item) string {
 	parts := append([]string{it.Name, it.Title, it.Note}, it.Tags...)
-	if sum, kw := s.summaryOf(it.ID); sum != "" {
+	if sum, kw := s.summaryOf(context.Background(), it.ID); sum != "" {
 		parts = append(parts, sum, strings.Join(kw, " "))
 	}
 	var head []string

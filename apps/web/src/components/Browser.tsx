@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { AppWindow, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CornerDownLeft, Film, Globe, Hand, MonitorSmartphone, MousePointerClick, Pause, Play, Trash2, Undo2 } from "lucide-react";
 import { API, ApiError, type AgentView, type BrowserStepRecord } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
 import { setState, toast, useStore } from "../store";
+import { errMsg } from "../lib/errors";
 export { takeoverReason } from "../lib/takeover";
 
 const KEYS = ["Enter", "Tab", "Backspace", "Escape"] as const;
@@ -57,9 +58,9 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
           setSwitching(null);
         }
       }
-    } catch (e: any) {
+    } catch (e) {
       if (e instanceof ApiError && e.status === 403) setOther(true);
-      toast(t("br.failed", { error: e?.message ?? String(e) }));
+      toast(t("br.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
     }
@@ -73,8 +74,8 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
       setChromeAvail(true);
       setOther(false);
       setState((s) => ({ browser: { ...s.browser, [agent.id]: { ...b, mine: true, windowHere: true, chromeAvailable: true } } }));
-    } catch (e: any) {
-      toast(t("brx.noWindow", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("brx.noWindow", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
       setSwitching(null);
@@ -88,8 +89,8 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
     try {
       const b = await API.browserWindow(agent.id, open);
       setState((s) => ({ browser: { ...s.browser, [agent.id]: b } }));
-    } catch (e: any) {
-      toast(open ? t("brx.noWindow", { error: e?.message ?? String(e) }) : t("br.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(open ? t("brx.noWindow", { error: errMsg(e) }) : t("br.failed", { error: errMsg(e) }), "error");
       API.browser(agent.id)
         .then((b) => setState((s) => ({ browser: { ...s.browser, [agent.id]: b } })))
         .catch(() => {});
@@ -104,8 +105,8 @@ export function TakeoverCard({ agent, reason }: { agent: AgentView; reason: stri
       const b = await API.handback(agent.id);
       setState((s) => ({ browser: { ...s.browser, [agent.id]: b } }));
       toast(t("br.handedBack", { name: agent.name }));
-    } catch (e: any) {
-      toast(t("br.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("br.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
     }
@@ -216,7 +217,7 @@ export function BrowserTimeline({ agentId }: { agentId: string }) {
   const [idx, setIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
 
-  const load = () => {
+  const load = useCallback(() => {
     API.browserTimeline(agentId)
       .then((r) => {
         const list = r.steps ?? [];
@@ -224,11 +225,11 @@ export function BrowserTimeline({ agentId }: { agentId: string }) {
         setIdx((cur) => (list.length ? Math.min(cur, list.length - 1) : 0));
       })
       .catch(() => setSteps([]));
-  };
+  }, [agentId]);
 
   useEffect(() => {
     load();
-  }, [agentId]);
+  }, [load]);
 
   useEffect(() => {
     if (!playing || !steps || steps.length <= 1) return;
@@ -254,13 +255,13 @@ export function BrowserTimeline({ agentId }: { agentId: string }) {
         <button className="ix" type="button" aria-label={t(playing ? "br.pause" : "br.play")} onClick={() => setPlaying((p) => !p)}>
           {playing ? <Pause size={13} /> : <Play size={13} />}
         </button>
-        <button className="ix" type="button" disabled={idx <= 0} onClick={() => (setPlaying(false), setIdx((i) => Math.max(0, i - 1)))}>
+        <button className="ix" type="button" aria-label={t("br.prevStep")} title={t("br.prevStep")} disabled={idx <= 0} onClick={() => (setPlaying(false), setIdx((i) => Math.max(0, i - 1)))}>
           <ChevronLeft size={13} />
         </button>
         <span className="brtl-pos mono">
           {idx + 1} / {steps.length}
         </span>
-        <button className="ix" type="button" disabled={idx >= steps.length - 1} onClick={() => (setPlaying(false), setIdx((i) => Math.min(steps.length - 1, i + 1)))}>
+        <button className="ix" type="button" aria-label={t("br.nextStep")} title={t("br.nextStep")} disabled={idx >= steps.length - 1} onClick={() => (setPlaying(false), setIdx((i) => Math.min(steps.length - 1, i + 1)))}>
           <ChevronRight size={13} />
         </button>
         <span className="brtl-sum">
@@ -308,6 +309,8 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
   const wheel = useRef(0);
   const live = useRef<string | null>(null); // object URL of the frame on screen
   const wsRef = useRef<WebSocket | null>(null);
+  // the parent's latest callback, without reconnecting when it changes
+  const forbidden = useEffectEvent(() => onForbidden());
 
   // Prefer real-time 15-30fps WebSocket Screencast; gracefully fall back to HTTP polling.
   useEffect(() => {
@@ -331,10 +334,10 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
           });
           setErr(null);
           if (!editing.current && s.url) setUrl(s.url);
-        } catch (e: any) {
+        } catch (e) {
           if (stop) return;
-          if (e instanceof ApiError && e.status === 403) onForbidden();
-          setErr(e?.message ?? String(e));
+          if (e instanceof ApiError && e.status === 403) forbidden();
+          setErr(errMsg(e));
         }
         if (!stop) timer = window.setTimeout(tick, 350);
       };
@@ -401,8 +404,8 @@ function FrameView({ agentId, onForbidden }: { agentId: string; onForbidden: () 
     }
     try {
       await API.browserInput(agentId, b);
-    } catch (e: any) {
-      toast(t("br.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("br.failed", { error: errMsg(e) }), "error");
     }
   };
 

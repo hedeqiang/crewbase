@@ -1,15 +1,16 @@
 import { jumpTo } from "../MsgExtras";
 import { Skeleton } from "../Skeleton";
 import { markEntering } from "../../lib/motion";
-import { Fragment, lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
+import { Fragment, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
+import { lazyRetry } from "../../lib/chunks";
 import { ArrowDown, ChevronRight, ChevronLeft, History } from "lucide-react";
 import { type AgentView, type ChannelView } from "../../api";
 import { t } from "../../i18n";
 import { type FeedItem, type Rewind } from "../../projection";
-import { loadSession, setState, useStore, useSessionStreams, getState, markRead } from "../../store";
+import { chatTitle, isChat, loadSession, setState, useStore, useSessionStreams, getState, markRead } from "../../store";
 import { takeoverReason } from "../../lib/takeover";
 
-const TakeoverCard = lazy(() => import("../Browser").then((m) => ({ default: m.TakeoverCard })));
+const TakeoverCard = lazyRetry(() => import("../Browser").then((m) => ({ default: m.TakeoverCard })));
 import { detailLabel } from "../../format";
 import { Avatar, bubbleColor, bubbleVars } from "../Avatar";
 import { StreamMarkdown } from "../StreamMarkdown";
@@ -19,10 +20,11 @@ import { speaker, shortPath } from "./util";
 import { scrollMemo, FEED_WINDOW, blocks, groupFeed } from "./feedUtil";
 import { FeedRow, rowAgents } from "./FeedRow";
 import { ChatOpening } from "./other";
+import { ErrorBoundary } from "../ErrorBoundary";
 
 /** Messages a regenerate / edit took back from the model: one line,
  *  opened on demand, shown dimmed. */
-function Superseded({ rw, rows, agents }: { rw: Rewind; rows: FeedItem[]; agents: Record<string, AgentView> }) {
+function Superseded({ rw, rows }: { rw: Rewind; rows: FeedItem[] }) {
   const [open, setOpen] = useState(false);
   const n = rows.filter((x) => x.k === "user" || x.k === "agent" || x.k === "turn").length;
   return (
@@ -36,12 +38,7 @@ function Superseded({ rw, rows, agents }: { rw: Rewind; rows: FeedItem[]; agents
       {open && (
         <div className="supbody">
           <MsgCtx.Provider value={null}>
-            {groupFeed(rows).map((g) =>
-              g.items.map((x) => {
-                const [a, a2] = rowAgents(x.it, agents);
-                return <FeedRow key={x.it.id} it={x.it} agent={a} agent2={a2} showModel={x.showModel} />;
-              }),
-            )}
+            {groupFeed(rows).map((g) => g.items.map((x) => <Row key={x.it.id} it={x.it} showModel={x.showModel} />))}
           </MsgCtx.Provider>
         </div>
       )}
@@ -49,26 +46,34 @@ function Superseded({ rw, rows, agents }: { rw: Rewind; rows: FeedItem[]; agents
   );
 }
 
+/** One feed row with the agents it shows: each row reads only its own
+ *  agents from the store, so a status change of one agent re-renders the
+ *  rows about that agent, not the whole feed. A row that fails to render
+ *  shows one line instead of taking the feed down. */
+const Row = memo(function Row({ it, showModel }: { it: FeedItem; showModel?: boolean }) {
+  const a = useStore((s) => rowAgents(it, s.agents)[0]);
+  const a2 = useStore((s) => rowAgents(it, s.agents)[1]);
+  return (
+    <ErrorBoundary variant="inline">
+      <FeedRow it={it} agent={a} agent2={a2} showModel={showModel} />
+    </ErrorBoundary>
+  );
+});
+
 /** Rows of one feed run, grouped as the feed renders them. */
-const Rows = memo(function Rows({ items, agents, firstNew }: { items: FeedItem[]; agents: Record<string, AgentView>; firstNew?: string | null }) {
+const Rows = memo(function Rows({ items, firstNew }: { items: FeedItem[]; firstNew?: string | null }) {
   const grouped = useMemo(() => groupFeed(items), [items]);
-  const renderRow = (x: { it: FeedItem; showModel?: boolean }, withModel = true) => {
-    const [a, a2] = rowAgents(x.it, agents);
-    return <FeedRow key={x.it.id} it={x.it} agent={a} agent2={a2} showModel={withModel ? x.showModel : undefined} />;
-  };
+  const renderRow = (x: { it: FeedItem; showModel?: boolean }, withModel = true) => <Row key={x.it.id} it={x.it} showModel={withModel ? x.showModel : undefined} />;
   return (
     <>
       {grouped.map((g) =>
         firstNew && !g.sys && g.items.some((x) => x.it.id === firstNew) ? (
-          g.items.map((x) => {
-            const [a, a2] = rowAgents(x.it, agents);
-            return (
-              <Fragment key={x.it.id}>
-                {x.it.id === firstNew && <NewDivider />}
-                <FeedRow it={x.it} agent={a} agent2={a2} showModel={x.showModel} />
-              </Fragment>
-            );
-          })
+          g.items.map((x) => (
+            <Fragment key={x.it.id}>
+              {x.it.id === firstNew && <NewDivider />}
+              <Row it={x.it} showModel={x.showModel} />
+            </Fragment>
+          ))
         ) : g.sys ? (
           <div className="sysgrp" key={g.items[0].it.id}>
             {g.items.map((x) => renderRow(x, false))}
@@ -108,15 +113,22 @@ function LiveTail({
     .filter((id) => !live.some(([k, v]) => k.endsWith("|" + id) && (v.text || v.thinking)))
     .filter((id) => !openTurns.has(id));
   busyRef.current = live.length > 0 || openTurns.size > 0 || typingIds.length > 0;
+  // who is replying right now (a growing reply is not a live region: it
+  // would be read out word by word); when one stops, it is said once
+  const replying = [...new Set([...openTurns, ...live.filter(([, v]) => v.text || v.thinking).map(([k]) => k.split("|")[1])])].sort().join(",");
+  const done = useFinishedReplies(sessionId, replying, agents);
   return (
     <>
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {done}
+      </div>
       {live.map(([k, v]) => {
         const agId = k.split("|")[1];
         const a = agents[agId];
         if (!v.text && !v.thinking) return null;
         if (openTurns.has(agId)) return null; // shown inside its turn
         return (
-          <div className="m-agent live" key={k} aria-live="polite">
+          <div className="m-agent live" key={k}>
             <Avatar agent={a} size={28} />
             <div style={{ minWidth: 0 }}>
               <div className="mh">
@@ -156,6 +168,37 @@ function LiveTail({
   );
 }
 
+/** "<name> finished replying", once each time an agent stops replying in
+ *  this conversation (replying: the ids replying now, joined). */
+function useFinishedReplies(sessionId: string, replying: string, agents: Record<string, AgentView>): string {
+  const [msg, setMsg] = useState("");
+  const prev = useRef({ sessionId, ids: replying });
+  const names = useRef(agents);
+  names.current = agents;
+  const timer = useRef(0);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    const was = prev.current;
+    prev.current = { sessionId, ids: replying };
+    if (was.sessionId !== sessionId) return setMsg("");
+    const now = new Set(replying.split(",").filter(Boolean));
+    const ended = was.ids.split(",").filter((id) => id && !now.has(id));
+    if (ended.length === 0) return;
+    setMsg(
+      ended
+        .map((id) => {
+          const a = names.current[id];
+          return t("chat.doneReplying", { name: a ? (isChat(a) ? chatTitle(a) : a.name) : id });
+        })
+        .join(" "),
+    );
+    // cleared after a moment so the same words are announced again next time
+    clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setMsg(""), 4000);
+  }, [sessionId, replying]);
+  return msg;
+}
+
 /** 新消息: the first reply the person has not seen yet. The first time
  *  the conversation opens on it, it is scrolled into view. */
 function NewDivider() {
@@ -176,7 +219,7 @@ function NewDivider() {
 
 /** Answers to the same message after 重新生成: the one the model sees
  *  (last) and the earlier ones, switched with ‹ n/m ›. */
-function Versions({ older, current, agents }: { older: FeedItem[][]; current: FeedItem[]; agents: Record<string, AgentView> }) {
+function Versions({ older, current }: { older: FeedItem[][]; current: FeedItem[] }) {
   const all = [...older, current];
   const [i, setI] = useState(all.length - 1);
   const at = Math.min(i, all.length - 1);
@@ -187,13 +230,13 @@ function Versions({ older, current, agents }: { older: FeedItem[][]; current: Fe
   const a = shown.filter((x) => x.k !== "user" && x.k !== "time");
   return (
     <div className={"versions" + (live ? "" : " old")}>
-      <Rows items={q} agents={agents} />
+      <Rows items={q} />
       {live ? (
-        <Rows items={a} agents={agents} />
+        <Rows items={a} />
       ) : (
         <div className="supbody">
           <MsgCtx.Provider value={null}>
-            <Rows items={a} agents={agents} />
+            <Rows items={a} />
           </MsgCtx.Provider>
         </div>
       )}
@@ -303,12 +346,13 @@ export function Feed({
   }, [items, shownN]);
   const all = useMemo(() => blocks(cut ? items.slice(cut) : items), [items, cut]);
   // the first reply after the read position gets the divider
+  // (readAt is captured once, when the summary first arrives)
+  const readAt = readAtOpen.current;
   const firstNew = useMemo(() => {
-    const r = readAtOpen.current;
-    if (r === null || r === Infinity) return null;
-    const it = items.find((i) => (i.k === "turn" || i.k === "agent") && Number(i.id) > r);
+    if (readAt === null || readAt === Infinity) return null;
+    const it = items.find((i) => (i.k === "turn" || i.k === "agent") && Number(i.id) > readAt);
     return it ? it.id : null;
-  }, [items, summary !== undefined]);
+  }, [items, readAt]);
   // a message found by search: expand shownN if needed, then scroll to it
   const jump = useStore((s) => (s.jump?.session === sessionId ? s.jump : null));
   useEffect(() => {
@@ -514,18 +558,20 @@ export function Feed({
       )}
       {all.map((b) =>
         b.kind === "sup" ? (
-          <Superseded key={"sup" + b.items[0].id} rw={b.rw} rows={b.items} agents={agents} />
+          <Superseded key={"sup" + b.items[0].id} rw={b.rw} rows={b.items} />
         ) : b.kind === "versions" ? (
-          <Versions key={"v" + b.older[0][0].id} older={b.older} current={b.current} agents={agents} />
+          <Versions key={"v" + b.older[0][0].id} older={b.older} current={b.current} />
         ) : (
-          <Rows key={"r" + b.items[0].id} items={b.items} agents={agents} firstNew={firstNew} />
+          <Rows key={"r" + b.items[0].id} items={b.items} firstNew={firstNew} />
         ),
       )}
       </SessionCtx.Provider>
       {takeovers.length > 0 && (
         <Suspense fallback={null}>
           {takeovers.map((a) => (
-            <TakeoverCard key={a.id} agent={a} reason={takeoverReason(a) ?? ""} />
+            <ErrorBoundary key={a.id} variant="inline">
+              <TakeoverCard agent={a} reason={takeoverReason(a) ?? ""} />
+            </ErrorBoundary>
           ))}
         </Suspense>
       )}

@@ -7,6 +7,7 @@ import { getLang, t } from "../i18n";
 import { isComposing } from "../ime";
 import { downloadUpdate, openUpdateNotes, percent, restartToUpdate, useDesktopUpdate, useUpdateNotesOpen } from "../updates";
 import { Markdown } from "./Markdown";
+import { Dialog } from "./Dialog";
 
 const RELEASES = "https://github.com/hedeqiang/crewbase/releases";
 
@@ -197,8 +198,7 @@ export function UpdateNotes() {
   const v = st.version;
   return (
     <>
-      <div className="scrim" onClick={close} />
-      <div className="modal updnotesdlg" role="dialog" aria-modal="true" aria-label={t("upd.notesTitle", { v })}>
+      <Dialog onClose={close} className="updnotesdlg" label={t("upd.notesTitle", { v })}>
         <div className="mhd">
           <h3>{t("upd.notesTitle", { v })}</h3>
           <button className="ib" type="button" aria-label={t("common.close")} onClick={close}>
@@ -247,7 +247,7 @@ export function UpdateNotes() {
             )}
           </div>
         </div>
-      </div>
+      </Dialog>
     </>
   );
 }

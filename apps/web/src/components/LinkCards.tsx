@@ -72,16 +72,16 @@ function Cards({ links, mine, replace }: { links: string[]; mine?: boolean; repl
     }
     return init;
   });
+  // by value: the list is rebuilt on every render upstream (links have no spaces)
   const key = links.join(" ");
   useEffect(() => {
     let live = true;
-    for (const u of links) {
+    for (const u of key.split(" ")) {
       void unfurl(u).then((x) => live && setGot((g) => (u in g && g[u] === x ? g : { ...g, [u]: x })));
     }
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   const show: LinkCard[] = [];
   for (const u of links) {

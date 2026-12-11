@@ -136,23 +136,6 @@ func (s *Service) creds() *credentials.Service {
 	return cr
 }
 
-func trackStoredToken(cs *credentials.Service, st storedToken) {
-	if cs == nil {
-		return
-	}
-	if st.ClientSecret != "" {
-		cs.Track(st.ClientSecret)
-	}
-	if st.Token != nil {
-		if st.Token.AccessToken != "" {
-			cs.Track(st.Token.AccessToken)
-		}
-		if st.Token.RefreshToken != "" {
-			cs.Track(st.Token.RefreshToken)
-		}
-	}
-}
-
 // SignOut forgets a server's token.
 func (s *Service) SignOut(name string) error {
 	cs := s.creds()
@@ -196,17 +179,18 @@ func (c *conn) oauthHandler(ctx context.Context) (auth.OAuthHandler, error) {
 	ref := oauthRef(srv.Name)
 	var stored storedToken
 	if cs != nil {
+		// Resolve tracks the blob's secret fields under ref, so they are
+		// scrubbed and retired when a refresh replaces them.
 		if v, err := cs.Resolve(ctx, ref); err == nil && v != "" {
-			if json.Unmarshal([]byte(v), &stored) == nil {
-				trackStoredToken(cs, stored)
-			}
+			_ = json.Unmarshal([]byte(v), &stored)
 		}
 	}
 	save := func(st storedToken) {
 		if cs == nil {
 			return
 		}
-		trackStoredToken(cs, st)
+		// Set tracks the new token under ref before writing and retires the
+		// previous one once the write succeeded.
 		b, _ := json.Marshal(st)
 		if err := cs.Set(ref, string(b)); err != nil {
 			c.ctx.Log().Warn("mcp: could not store the sign-in token", "server", srv.Name, "err", err)

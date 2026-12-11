@@ -1,14 +1,16 @@
 import { Skeleton } from "./Skeleton";
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
+import { lazyRetry } from "../lib/chunks";
 import { BookUp, ChevronDown, ChevronRight, FileDiff as FileDiffIcon, Undo2 } from "lucide-react";
 import { API, type FileDiff, type TurnChanges, type TurnSummary } from "../api";
-import { t } from "../i18n";
-import { toast } from "../store";
+import { t, type Key } from "../i18n";
+import { toast, toastError } from "../store";
 import { confirmDialog } from "./Confirm";
 import { Popover, useMenu } from "./Popover";
 import { PublishBtn, publishFile, usePublished } from "./Publish";
+import { errMsg } from "../lib/errors";
 
-const UnifiedDiff = lazy(() => import("./Files").then((m) => ({ default: m.UnifiedDiff })));
+const UnifiedDiff = lazyRetry(() => import("./Files").then((m) => ({ default: m.UnifiedDiff })));
 
 /* 撤销这一轮的改动: in the actions of a turn's last reply, the files the
  * turn changed in the agent's workspace (features/console/snapshots.go),
@@ -74,7 +76,7 @@ export function UndoTurnBtn({ agent, turn, ended, session, seq }: { agent: strin
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!m.open || tc) return;
-    API.turnChanges(agent, turn).then(setTc, (e) => setErr(e?.message ?? String(e)));
+    API.turnChanges(agent, turn).then(setTc, (e) => setErr(errMsg(e)));
   }, [m.open, tc, agent, turn]);
   if (!sum || sum.files === 0) return null;
   const n = sum.files;
@@ -91,8 +93,8 @@ export function UndoTurnBtn({ agent, turn, ended, session, seq }: { agent: strin
       toast(t("tf.undone", { n: r.restored }));
       setTc(null);
       refreshTurnFiles(agent);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -167,7 +169,7 @@ function TurnFile({ agent, turn, f, from }: { agent: string; turn: string; f: Tu
   const [err, setErr] = useState("");
   useEffect(() => {
     if (!open || d || f.binary || f.large) return;
-    API.turnDiff(agent, turn, f.path).then(setD, (e) => setErr(e?.message ?? String(e)));
+    API.turnDiff(agent, turn, f.path).then(setD, (e) => setErr(errMsg(e)));
   }, [open, d, agent, turn, f]);
   return (
     <div className="tff">
@@ -177,7 +179,7 @@ function TurnFile({ agent, turn, f, from }: { agent: string; turn: string; f: Tu
         <span className="fxip" title={f.path}>
           {f.path}
         </span>
-        <span className={"fxtag st-" + f.status}>{t(`fx.st.${f.status}` as any)}</span>
+        <span className={"fxtag st-" + f.status}>{t(`fx.st.${f.status}` as Key)}</span>
         {!f.binary && !f.large && (
           <span className="fxic">
             <span className="add">+{f.added}</span>

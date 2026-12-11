@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -568,11 +569,83 @@ func (c *Context) Go(fn func(ctx context.Context)) {
 		defer c.wg.Done()
 		defer func() {
 			if r := recover(); r != nil {
-				c.Log().Error("goroutine panic", "panic", r)
+				c.Log().Error("goroutine panic", "panic", r, "stack", string(debug.Stack()))
 			}
 		}()
 		fn(c.goctx)
 	}()
+}
+
+// Restart backoff of GoLoop: the delay doubles from goLoopMinBackoff up to
+// goLoopMaxBackoff, and resets once a run lasted at least goLoopMaxBackoff.
+var (
+	goLoopMinBackoff = time.Second
+	goLoopMaxBackoff = time.Minute
+)
+
+// GoLoop runs a long-lived worker like Go, but supervises it: when fn
+// panics or returns a non-nil error while the context is still live, the
+// failure is logged (with the stack, for a panic) and fn is restarted after
+// an exponential backoff (1s doubling up to 1m). fn returning nil, or the
+// context being disposed, ends the loop. Use it for indexers and other
+// background loops that must not die silently.
+func (c *Context) GoLoop(name string, fn func(ctx context.Context) error) {
+	c.Go(func(ctx context.Context) {
+		delay := goLoopMinBackoff
+		for attempt := 1; ; attempt++ {
+			start := time.Now()
+			err := runGuarded(fn, ctx)
+			if ctx.Err() != nil {
+				return
+			}
+			if err == nil {
+				return
+			}
+			if time.Since(start) >= goLoopMaxBackoff {
+				delay = goLoopMinBackoff // it ran healthily for a while
+			}
+			attrs := []any{"name", name, "attempt", attempt, "restart_in", delay.String()}
+			if pe, ok := err.(*panicError); ok {
+				attrs = append(attrs, "panic", pe.value, "stack", pe.stack)
+			} else {
+				attrs = append(attrs, "err", err)
+			}
+			c.Log().Error("worker failed; restarting", attrs...)
+			t := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+			delay = min(delay*2, goLoopMaxBackoff)
+		}
+	})
+}
+
+// Supervised adapts a worker without an error result for GoLoop: the worker
+// is restarted only after a panic, and returning ends it for good.
+//
+//	c.GoLoop("memory/index", kernel.Supervised(st.worker))
+func Supervised(fn func(ctx context.Context)) func(ctx context.Context) error {
+	return func(ctx context.Context) error { fn(ctx); return nil }
+}
+
+type panicError struct {
+	value any
+	stack string
+}
+
+func (p *panicError) Error() string { return fmt.Sprintf("panic: %v", p.value) }
+
+// runGuarded calls fn, turning a panic into a *panicError.
+func runGuarded(fn func(context.Context) error, ctx context.Context) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = &panicError{value: r, stack: string(debug.Stack())}
+		}
+	}()
+	return fn(ctx)
 }
 
 // Fork creates a child context. scope "" keeps the parent's scope. The child

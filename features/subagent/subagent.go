@@ -370,7 +370,7 @@ func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Sessi
 func TurnOutput(ss *session.Session, agentID, inputID string) string {
 	in := false
 	text := ""
-	for _, e := range ss.Events() {
+	for e := range ss.All() {
 		if e.Agent != agentID {
 			continue
 		}
@@ -409,7 +409,7 @@ func lineage(store *session.Store, ss *session.Session) (subagent.SpawnedData, *
 	if err != nil {
 		return subagent.SpawnedData{}, nil, false
 	}
-	evs := pss.Events()
+	evs := pss.View() // read-only
 	for i := len(evs) - 1; i >= 0; i-- {
 		if evs[i].Type != subagent.TypeSpawned {
 			continue

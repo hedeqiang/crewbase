@@ -39,6 +39,8 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -453,7 +455,7 @@ func (w *Working) registerTools(c *kernel.Context, reg *tools.Registry) {
 			"done": tools.Prop("boolean", "true when the task is finished"),
 		}, "task"),
 		Classify: func(call tools.Call) (string, string) {
-			return "", "task progress: " + truncate(call.String("task"), 60)
+			return "", "task progress: " + textutil.TruncateBytes(call.String("task"), 60)
 		},
 		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
 			a, err := agentOf(call)
@@ -521,11 +523,7 @@ func (w *Working) registerTools(c *kernel.Context, reg *tools.Registry) {
 }
 
 func writeAtomic(p string, b []byte) error {
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
+	return atomicfile.WriteFile(p, b, 0o600)
 }
 
 // WorkingPlugin provides working memory: the told record, task progress

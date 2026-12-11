@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/computer"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 )
 
 // errSecure: agents never type into password fields.
@@ -238,7 +239,7 @@ func (p *Provider) setValue(st *appState, a computer.Action) (computer.Result, e
 	case !now.HasValue:
 		return computer.Result{Done: false, Note: "typed the value, but the element does not expose its value; observe or take a screenshot to check"}, nil
 	}
-	return computer.Result{Done: false, Note: fmt.Sprintf("typed the value, but the element now reads %q", truncate(now.Value, 80))}, nil
+	return computer.Result{Done: false, Note: fmt.Sprintf("typed the value, but the element now reads %q", textutil.TruncateRunes(now.Value, 80))}, nil
 }
 
 // postText types s, Return and Tab as keys.

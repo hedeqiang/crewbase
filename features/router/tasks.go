@@ -174,7 +174,7 @@ func (r *Router) Stuck(a *agent.Agent, sessionID string) (llm.ModelRef, bool) {
 	if err != nil {
 		return llm.ModelRef{}, false
 	}
-	evs := ss.Events()
+	evs := ss.View() // read-only
 	for i := len(evs) - 1; i >= 0; i-- {
 		e := evs[i]
 		switch {

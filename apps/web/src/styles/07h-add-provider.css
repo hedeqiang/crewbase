@@ -84,6 +84,5 @@
 .dngt { color: var(--danger-text); }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.upv { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0; }
 @media (max-width: 560px) { .ap-grid { grid-template-columns: 1fr; } }
 

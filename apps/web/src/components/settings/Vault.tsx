@@ -8,9 +8,10 @@ import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { copyText } from "../../clipboard";
 import { ago, providerName } from "../../format";
-import { toast } from "../../store";
+import { toast, toastError } from "../../store";
 import { Head } from "../Settings";
 import { confirmDialog } from "../Confirm";
+import { errMsg } from "../../lib/errors";
 
 /** Settings › 保管库: every secret Crewbase keeps, by what it is for. Values
  *  are write-only: replace or delete, never read back. */
@@ -24,7 +25,7 @@ export function Vault() {
         setItems(r.items ?? []);
         setErr("");
       },
-      (e) => setErr(e?.message ?? String(e)),
+      (e) => setErr(errMsg(e)),
     );
   useEffect(() => {
     void load();
@@ -113,8 +114,8 @@ function SecretRow({ it, onChange }: { it: VaultItem; onChange: () => void }) {
       setReplacing(false);
       setValue("");
       onChange();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -133,8 +134,8 @@ function SecretRow({ it, onChange }: { it: VaultItem; onChange: () => void }) {
       await API.deleteSecret(it.id);
       toast(t("vlt.deleted", { name: l.name }));
       onChange();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -214,8 +215,8 @@ function AddSecret({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
       const it = await API.addSecret(name, value);
       toast(t("vlt.added", { ref: it.ref }));
       onDone();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }

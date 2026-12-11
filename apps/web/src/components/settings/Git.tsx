@@ -8,11 +8,12 @@ import { useEffect, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { API, type GitSettings } from "../../api";
 import { t, type Key } from "../../i18n";
-import { setState, toast, useStore } from "../../store";
+import { setState, toast, toastError, useStore } from "../../store";
 import { Head, Row } from "../Settings";
 import { Skeleton } from "../Skeleton";
+import { errMsg } from "../../lib/errors";
 
-const errOf = (e: any) => e?.message ?? String(e);
+const errOf = errMsg;
 const ISO: GitSettings["isolation"][] = ["worktree-on-write", "isolated-worktree", "shared"];
 
 export function GitPage() {
@@ -86,7 +87,7 @@ export function GitPage() {
       setProtectedText(out.protected.join(", "));
       toast(t("git.saved"));
     } catch (e) {
-      toast(errOf(e));
+      toastError(e);
     } finally {
       setBusy(false);
     }

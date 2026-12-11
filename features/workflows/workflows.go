@@ -23,13 +23,14 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/schedule"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -84,6 +85,14 @@ type Step struct {
 	// {{prev}} (previous step output), {{steps.<id>}} (a named step's output).
 	Prompt string `json:"prompt,omitempty"`
 	Mode   string `json:"mode,omitempty"` // read-only | sandbox (default); host is forbidden
+	// Timeout bounds an agent step, from being queued to the end of its
+	// turn: a Go duration ("45m", "2h"). Empty or "0" uses the default
+	// (Config.StepTimeout, 30 minutes). When it passes, the agent's turn
+	// is stopped and the step fails with "timed out after …", like any
+	// failed step (the run fails and can be rerun from it). On a parallel
+	// step it is the default of its sub-steps; approval steps wait for a
+	// person and take none.
+	Timeout string `json:"timeout,omitempty"`
 	// Parallel steps: agent steps run concurrently, outputs joined.
 	Parallel []Step `json:"parallel,omitempty"`
 	// Approval steps.
@@ -247,10 +256,51 @@ func (s *Service) checkAgentStep(st *Step) error {
 	if err := checkMode(st.Mode); err != nil {
 		return fmt.Errorf("step %s: %w", st.ID, err)
 	}
+	if err := checkTimeout(st.Timeout); err != nil {
+		return fmt.Errorf("step %s: %w", st.ID, err)
+	}
 	if st.Mode == "" {
 		st.Mode = agent.ModeSandbox
 	}
 	return nil
+}
+
+// DefaultStepTimeout bounds an agent step that sets no timeout.
+const DefaultStepTimeout = 30 * time.Minute
+
+// parseTimeout reads Step.Timeout; 0 means "the default".
+func parseTimeout(s string) (time.Duration, error) {
+	s = strings.TrimSpace(s)
+	if s == "" || s == "0" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, fmt.Errorf("timeout %q: want a duration such as 30m or 2h", s)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("timeout %q must not be negative", s)
+	}
+	return d, nil
+}
+
+func checkTimeout(s string) error {
+	_, err := parseTimeout(s)
+	return err
+}
+
+// stepTimeout is how long st may run: its own timeout, else its parallel
+// group's (group), else the service default.
+func (s *Service) stepTimeout(st Step, group string) time.Duration {
+	for _, v := range []string{st.Timeout, group} {
+		if d, _ := parseTimeout(v); d > 0 {
+			return d
+		}
+	}
+	if s.defTimeout > 0 {
+		return s.defTimeout
+	}
+	return DefaultStepTimeout
 }
 
 // Check validates and normalizes a definition without touching state:
@@ -313,6 +363,9 @@ func (s *Service) Check(wf Workflow) (Workflow, error) {
 			if len(st.Parallel) == 0 {
 				return wf, fmt.Errorf("step %s: parallel step needs sub-steps", st.ID)
 			}
+			if err := checkTimeout(st.Timeout); err != nil {
+				return wf, fmt.Errorf("step %s: %w", st.ID, err)
+			}
 			subs := make([]Step, len(st.Parallel))
 			copy(subs, st.Parallel)
 			for j := range subs {
@@ -340,6 +393,9 @@ func (s *Service) Check(wf Workflow) (Workflow, error) {
 		case KindApproval:
 			if len(st.Parallel) > 0 || st.Agent != "" {
 				return wf, fmt.Errorf("step %s: approval steps have no agent or sub-steps", st.ID)
+			}
+			if st.Timeout != "" {
+				return wf, fmt.Errorf("step %s: approval steps wait for a person and take no timeout", st.ID)
 			}
 			if st.Approval == nil {
 				st.Approval = &ApprovalGate{}
@@ -404,6 +460,9 @@ type Service struct {
 	sessions *session.Store
 	dir      string // "" = definitions in memory only
 	w        *waiter
+	// defTimeout bounds agent steps without a timeout of their own
+	// (Config.StepTimeout; 0 = DefaultStepTimeout).
+	defTimeout time.Duration
 
 	mu    sync.Mutex
 	defs  map[string]Workflow
@@ -420,11 +479,7 @@ func (s *Service) persist(wf Workflow) error {
 		return nil
 	}
 	b, _ := json.MarshalIndent(wf, "", "  ")
-	tmp := s.path(wf.ID) + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path(wf.ID))
+	return atomicfile.WriteFile(s.path(wf.ID), b, 0o600)
 }
 
 func (s *Service) load() error {
@@ -769,7 +824,7 @@ func (s *Service) execute(ctx context.Context, lr *liveRun, from int, outputs ma
 }
 
 func (s *Service) finish(lr *liveRun, status, output, msg string) {
-	ev := RunEvent{Run: lr.id, Workflow: lr.wf.ID, Status: status, Output: truncate(output, MaxRecordedOutput), Error: msg}
+	ev := RunEvent{Run: lr.id, Workflow: lr.wf.ID, Status: status, Output: textutil.TruncateBytes(output, MaxRecordedOutput), Error: msg}
 	_, _ = lr.ss.Append(TypeRun, "", ev)
 	RunFinished.Emit(s.c, RunDone{RunEvent: ev, Name: lr.wf.Name, Agents: agentIDs(lr.wf)})
 }
@@ -792,7 +847,7 @@ func (s *Service) StartTriggered(id, input, trigger string) (RunView, error) {
 }
 
 func (s *Service) record(lr *liveRun, ev StepEvent) {
-	ev.Output = truncate(ev.Output, MaxRecordedOutput)
+	ev.Output = textutil.TruncateBytes(ev.Output, MaxRecordedOutput)
 	_, _ = lr.ss.Append(TypeStep, ev.Agent, ev)
 }
 
@@ -808,7 +863,7 @@ func (s *Service) runStep(ctx context.Context, lr *liveRun, st Step, prev string
 	}
 	switch st.Kind {
 	case KindAgent:
-		return s.runAgentStep(ctx, lr, st, "", Render(st.Prompt, lr.input, prev, snapshot()))
+		return s.runAgentStep(ctx, lr, st, "", s.stepTimeout(st, ""), Render(st.Prompt, lr.input, prev, snapshot()))
 	case KindApproval:
 		return s.runApproval(ctx, lr, st, prev, snapshot())
 	case KindParallel:
@@ -823,7 +878,7 @@ func (s *Service) runStep(ctx context.Context, lr *liveRun, st Step, prev string
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				out, err := s.runAgentStep(gctx, lr, sub, st.ID, Render(sub.Prompt, lr.input, prev, outs))
+				out, err := s.runAgentStep(gctx, lr, sub, st.ID, s.stepTimeout(sub, st.Timeout), Render(sub.Prompt, lr.input, prev, outs))
 				results[j], errs[j] = out, err
 				if err != nil {
 					cancel() // first failure stops the siblings
@@ -893,7 +948,7 @@ func (s *Service) runApproval(ctx context.Context, lr *liveRun, st Step, prev st
 	if svc, ok := kernel.Lookup[*approval.Service](s.c, approval.ServiceKey); ok {
 		d = svc.Ask(ctx, lr.ss, approval.Request{
 			CallID: lr.id + "/" + st.ID, Session: lr.id, Tool: "workflow", Category: "workflow",
-			Summary: oneLine(summary, 160), Preview: truncateRunes(prev, 4000), Reason: "workflow approval gate", Rememberable: false,
+			Summary: oneLine(summary, 160), Preview: textutil.TruncateRunes(prev, 4000), Reason: "workflow approval gate", Rememberable: false,
 		})
 	}
 	if d.Outcome == approval.OutcomeAllowedOnce {
@@ -912,7 +967,9 @@ func (s *Service) runApproval(ctx context.Context, lr *liveRun, st Step, prev st
 	return "", &stepErr{status: status, msg: msg}
 }
 
-func (s *Service) runAgentStep(ctx context.Context, lr *liveRun, st Step, group, text string) (string, error) {
+// runAgentStep queues text for st's agent and waits for the turn, at most
+// limit (then the turn is stopped and the step fails as timed out).
+func (s *Service) runAgentStep(ctx context.Context, lr *liveRun, st Step, group string, limit time.Duration, text string) (string, error) {
 	a, ok := s.agents.Get(st.Agent)
 	if !ok {
 		msg := fmt.Sprintf("agent %s not found", st.Agent)
@@ -932,6 +989,16 @@ func (s *Service) runAgentStep(ctx context.Context, lr *liveRun, st Step, group,
 		return "", failWith(StatusFailed, "enqueue: %v", err)
 	}
 	s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusRunning, Input: in.ID})
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	stop := func() { // queued: removed; claimed or running: stopped
+		if !a.Cancel(in.ID) && a.StopInput(in.ID) {
+			select {
+			case <-ch:
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}
 	select {
 	case e := <-ch:
 		out := turnOutput(lr.ss, a.ID(), in.ID)
@@ -957,13 +1024,13 @@ func (s *Service) runAgentStep(ctx context.Context, lr *liveRun, st Step, group,
 			s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusFailed, Input: in.ID, Error: msg})
 			return "", failWith(StatusFailed, "%s", msg)
 		}
+	case <-timer.C:
+		stop()
+		msg := fmt.Sprintf("timed out after %s", limit)
+		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusFailed, Input: in.ID, Error: msg})
+		return "", failWith(StatusFailed, "%s", msg)
 	case <-ctx.Done():
-		if !a.Cancel(in.ID) && a.StopInput(in.ID) { // queued: removed; claimed or running: stopped
-			select {
-			case <-ch:
-			case <-time.After(5 * time.Second):
-			}
-		}
+		stop()
 		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusCancelled, Input: in.ID, Error: "cancelled"})
 		return "", failWith(StatusCancelled, "cancelled")
 	}
@@ -1105,7 +1172,7 @@ func (s *Service) Rerun(runID, fromStep string) (RunView, error) {
 func buildRun(ss *session.Session) RunView {
 	rv := RunView{ID: ss.ID(), Name: ss.Meta().Title, Steps: []StepView{}}
 	idx := map[string]int{}
-	for _, e := range ss.Events() {
+	for e := range ss.All() {
 		switch e.Type {
 		case TypeRun:
 			var r RunEvent
@@ -1151,7 +1218,7 @@ func buildRun(ss *session.Session) RunView {
 func turnOutput(ss *session.Session, agentID, inputID string) string {
 	in := false
 	text := ""
-	for _, e := range ss.Events() {
+	for e := range ss.All() {
 		if e.Agent != agentID {
 			continue
 		}
@@ -1178,17 +1245,6 @@ func turnOutput(ss *session.Session, agentID, inputID string) string {
 		}
 	}
 	return text
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	cut := n
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + "…"
 }
 
 // recoverRuns folds every existing run session into the index and closes runs
@@ -1287,6 +1343,9 @@ func (w *waiter) isRunning(tag string) bool {
 // ${root}/workflows/<id>.json ("" keeps them in memory).
 type Config struct {
 	Dir string `json:"dir"`
+	// StepTimeout bounds agent steps that set no timeout of their own (a
+	// Go duration; default 30m).
+	StepTimeout string `json:"stepTimeout,omitempty"`
 }
 
 // Plugin provides the `workflows` service.
@@ -1309,6 +1368,9 @@ var Plugin = kernel.Register(kernel.Spec{
 		if cfg.Dir != "" {
 			s.dir = filepath.Join(cfg.Dir, "workflows")
 		}
+		if s.defTimeout, err = parseTimeout(cfg.StepTimeout); err != nil {
+			return fmt.Errorf("stepTimeout: %w", err)
+		}
 		if err := s.load(); err != nil {
 			return err
 		}
@@ -1326,13 +1388,5 @@ func oneLine(s string, n int) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = strings.TrimSpace(s[:i]) + " …"
 	}
-	return truncateRunes(s, n)
-}
-
-func truncateRunes(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
+	return textutil.TruncateRunes(s, n)
 }

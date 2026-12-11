@@ -5,7 +5,7 @@
 .wstep.head { border: 0; background: none; padding: 6px 2px 0; }
 .wstep-h { display: flex; align-items: center; gap: 8px; font-size: var(--fs-14); }
 .wnum { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; font-size: var(--fs-12); font-weight: 600; background: var(--text); color: var(--surface); flex: none; }
-.wstep.done .wnum { background: var(--ok, #24b07e); color: #fff; }
+.wstep.done .wnum { background: var(--ok); color: #fff; }
 .wstep.later .wnum { background: var(--border); color: var(--muted); }
 .wstep-b { margin: 10px 0 0 31px; }
 .wstep-b > p { margin: 0; }

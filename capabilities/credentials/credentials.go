@@ -25,8 +25,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -73,8 +75,26 @@ type Service struct {
 	mu       sync.Mutex
 	backends map[string]Backend
 	locks    map[string]*sync.Mutex
-	tracked  map[string]struct{}
+
+	// Secret tracking for redaction (in memory only). Values derived from a
+	// reference's current value live in byRef and are replaced when the
+	// reference is written, refreshed or deleted; the replaced values stay
+	// in retired for retireGrace so output already in flight that still
+	// carries them is scrubbed. Values registered with Track (no reference)
+	// are pinned for the process lifetime.
+	tmu         sync.Mutex
+	pinned      map[string]struct{}
+	byRef       map[string][]string
+	retired     map[string]time.Time // value -> expiry
+	retireGrace time.Duration
+	version     atomic.Uint64 // bumps whenever the Secrets set changes
+	nextExpiry  atomic.Int64  // unix nanos of the earliest retired expiry; 0 = none
 }
+
+// DefaultRetireGrace is how long a replaced or deleted secret is still
+// scrubbed, so output produced with the old value (in-flight tool results,
+// streams) is not leaked right after a rotation.
+const DefaultRetireGrace = 10 * time.Minute
 
 // New creates a service with the mem and env backends; UseVault adds the
 // vault (the plugin does, for its data root).
@@ -83,7 +103,11 @@ func New() *Service {
 		timeout:  15 * time.Second,
 		backends: map[string]Backend{},
 		locks:    map[string]*sync.Mutex{},
-		tracked:  map[string]struct{}{},
+
+		pinned:      map[string]struct{}{},
+		byRef:       map[string][]string{},
+		retired:     map[string]time.Time{},
+		retireGrace: DefaultRetireGrace,
 	}
 	s.backends["mem"] = NewMemory()
 	s.backends["env"] = Env{}
@@ -102,8 +126,8 @@ func (s *Service) UseVault(v *Vault) {
 	s.vault = v
 	s.mu.Unlock()
 	if v != nil {
-		for _, val := range v.values() {
-			s.track(val)
+		for id, val := range v.values() {
+			s.trackRef("vault:"+id, val, true)
 		}
 	}
 }
@@ -154,21 +178,137 @@ func (s *Service) lock(ref string) *sync.Mutex {
 }
 
 // Track registers a secret value for redaction tracking (in memory only).
-func (s *Service) Track(v string) { s.track(v) }
-
-func (s *Service) track(v string) {
-	if v == "" {
+// The value is not tied to a reference, so it is scrubbed for the process
+// lifetime; prefer letting Resolve/Set track values, which are pruned when
+// the reference changes.
+func (s *Service) Track(v string) {
+	vals := expandSecret(v)
+	if len(vals) == 0 {
 		return
 	}
-	s.mu.Lock()
-	s.tracked[v] = struct{}{}
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	changed := false
+	for _, x := range vals {
+		if _, ok := s.pinned[x]; !ok {
+			s.pinned[x] = struct{}{}
+			changed = true
+		}
+	}
+	if changed {
+		s.version.Add(1)
+	}
+}
+
+// expandSecret returns v plus the secret fields of a JSON object value
+// (e.g. an OAuth token blob), sorted and de-duplicated.
+func expandSecret(v string) []string {
+	if v == "" {
+		return nil
+	}
+	out := []string{v}
 	if strings.HasPrefix(strings.TrimSpace(v), "{") {
 		var obj map[string]any
 		if json.Unmarshal([]byte(v), &obj) == nil {
-			trackJSONSecrets(s.tracked, obj)
+			set := map[string]struct{}{}
+			trackJSONSecrets(set, obj)
+			for x := range set {
+				out = append(out, x)
+			}
 		}
 	}
-	s.mu.Unlock()
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// trackKey canonicalises a reference for tracking: keychain: and vault:
+// name the same vault item.
+func trackKey(ref string) string {
+	if rest, ok := strings.CutPrefix(ref, "keychain:"); ok {
+		return "vault:" + rest
+	}
+	return ref
+}
+
+// trackRef records v as the current value of ref. With replace, values the
+// reference carried before that v does not are retired; without it they
+// are kept alongside (used before a write that may still fail).
+func (s *Service) trackRef(ref, v string, replace bool) {
+	vals := expandSecret(v)
+	if len(vals) == 0 {
+		return
+	}
+	key := trackKey(ref)
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	old := s.byRef[key]
+	next := vals
+	if !replace {
+		next = append(append([]string(nil), old...), vals...)
+		slices.Sort(next)
+		next = slices.Compact(next)
+	}
+	if slices.Equal(old, next) {
+		return
+	}
+	for _, x := range next {
+		delete(s.retired, x)
+	}
+	for _, o := range old {
+		if _, found := slices.BinarySearch(next, o); !found {
+			s.retireLocked(o)
+		}
+	}
+	s.byRef[key] = next
+	s.version.Add(1)
+}
+
+// untrackRef retires every value ref carried (after a delete).
+func (s *Service) untrackRef(ref string) {
+	key := trackKey(ref)
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	old, ok := s.byRef[key]
+	if !ok {
+		return
+	}
+	delete(s.byRef, key)
+	for _, o := range old {
+		s.retireLocked(o)
+	}
+	s.version.Add(1)
+}
+
+func (s *Service) retireLocked(v string) {
+	exp := time.Now().Add(s.retireGrace)
+	s.retired[v] = exp
+	if n := s.nextExpiry.Load(); n == 0 || exp.UnixNano() < n {
+		s.nextExpiry.Store(exp.UnixNano())
+	}
+}
+
+// pruneLocked drops retired values whose grace period ended.
+func (s *Service) pruneLocked(now time.Time) {
+	n := s.nextExpiry.Load()
+	if n == 0 || now.UnixNano() < n {
+		return
+	}
+	var next int64
+	removed := false
+	for v, exp := range s.retired {
+		if !now.Before(exp) {
+			delete(s.retired, v)
+			removed = true
+			continue
+		}
+		if next == 0 || exp.UnixNano() < next {
+			next = exp.UnixNano()
+		}
+	}
+	s.nextExpiry.Store(next)
+	if removed {
+		s.version.Add(1)
+	}
 }
 
 var secretJSONKeys = map[string]bool{
@@ -197,16 +337,43 @@ func trackJSONSecrets(dst map[string]struct{}, m map[string]any) {
 	}
 }
 
-// Secrets returns every secret value seen by this service (resolved or
-// written) since start. Used by redaction; never persisted.
+// Secrets returns every secret value the service currently tracks: the
+// current values of references it has resolved or written, values passed
+// to Track, and values replaced or deleted within the retire grace period.
+// Used by redaction; never persisted.
 func (s *Service) Secrets() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]string, 0, len(s.tracked))
-	for v := range s.tracked {
+	s.tmu.Lock()
+	defer s.tmu.Unlock()
+	s.pruneLocked(time.Now())
+	set := make(map[string]struct{}, len(s.pinned)+len(s.byRef)+len(s.retired))
+	for v := range s.pinned {
+		set[v] = struct{}{}
+	}
+	for _, vals := range s.byRef {
+		for _, v := range vals {
+			set[v] = struct{}{}
+		}
+	}
+	for v := range s.retired {
+		set[v] = struct{}{}
+	}
+	out := make([]string, 0, len(set))
+	for v := range set {
 		out = append(out, v)
 	}
 	return out
+}
+
+// SecretsVersion changes whenever the set Secrets returns may have changed,
+// so callers (redaction) can cache work derived from it. It is lock-free
+// unless a retired value's grace period has just ended.
+func (s *Service) SecretsVersion() uint64 {
+	if n := s.nextExpiry.Load(); n != 0 && time.Now().UnixNano() >= n {
+		s.tmu.Lock()
+		s.pruneLocked(time.Now())
+		s.tmu.Unlock()
+	}
+	return s.version.Load()
 }
 
 func (s *Service) get(ctx context.Context, ref string) (string, error) {
@@ -221,7 +388,7 @@ func (s *Service) get(ctx context.Context, ref string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	s.track(v)
+	s.trackRef(ref, v, true)
 	return v, nil
 }
 
@@ -270,12 +437,16 @@ func (s *Service) setLocked(ref, value string) error {
 	if err != nil {
 		return err
 	}
-	s.track(value)
+	// Track before writing so the value is scrubbed even if it is read back
+	// concurrently; the previous value is retired only once the write
+	// succeeded.
+	s.trackRef(ref, value, false)
 	ctx, cancel := s.bg()
 	defer cancel()
 	if err := b.Set(ctx, id, value); err != nil {
 		return err
 	}
+	s.trackRef(ref, value, true)
 	s.changed(ref, "set")
 	return nil
 }
@@ -315,9 +486,11 @@ func (s *Service) deleteLocked(ref string) error {
 	defer cancel()
 	err = b.Delete(ctx, id)
 	if errors.Is(err, ErrNotFound) {
+		s.untrackRef(ref)
 		return nil
 	}
 	if err == nil {
+		s.untrackRef(ref)
 		s.changed(ref, "delete")
 	}
 	return err

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { API, type AgentView, type Followup, type Routine } from "../api";
 import { t, type Key } from "../i18n";
 import { openDesk } from "../store";
+import { usePolling } from "../lib/usePolling";
 
 export type AutomationTab = "routines" | "workflows" | "goals" | "heartbeat";
 
@@ -34,13 +35,12 @@ export function useSchedule(agent: AgentView | undefined): ScheduleData {
     setFollowups(null);
     reload();
   }, [reload]);
+  // follow-ups are set and come due as the agent works
+  const status = agent?.status;
   useEffect(() => {
     reload();
-  }, [agent?.status]);
-  useEffect(() => {
-    const h = setInterval(() => document.visibilityState === "visible" && reload(), 30_000);
-    return () => clearInterval(h);
-  }, [reload]);
+  }, [reload, status]);
+  usePolling(reload, 30_000, { immediate: false });
   return { routines, followups, reload };
 }
 

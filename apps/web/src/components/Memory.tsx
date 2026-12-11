@@ -6,12 +6,13 @@ import { API, MemAPI, desktop, type AgentView, type HybridMemoryHit, type LibIte
 import { ago } from "../format";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { openDesk, openLibrary, openSession, setState, toast, useStore } from "../store";
+import { openDesk, openLibrary, openSession, setState, toast, toastError, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
 import { ListToggle } from "./Header";
 import { Popover, useMenu } from "./Popover";
 import { Skeleton } from "./Skeleton";
+import { errMsg } from "../lib/errors";
 
 // 记忆: what agents know across conversations, in one place — every
 // agent's long-term memory (MEMORY.md), team memory (TEAM.md), working
@@ -103,8 +104,6 @@ const plain = (s: string) =>
     .replace(/(^|\s)[-*]\s/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
-
-const errMsg = (e: any) => e?.message ?? String(e);
 
 /** The 记忆 page of the 工作台 — two-column index + memory stream layout. */
 export function MemoryPage() {
@@ -856,7 +855,7 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
         apiKey: apiKey.trim() || undefined,
       });
       setTestRes(r);
-    } catch (e: any) {
+    } catch (e) {
       setTestRes({ ok: false, mode: "", model: effectiveModel, dim: 0, ms: 0, error: errMsg(e) });
     } finally {
       setBusy("");
@@ -880,8 +879,8 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
       onChange(next);
       syncForm(next);
       toast(t("sem.savedToast"));
-    } catch (e: any) {
-      toast(errMsg(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy("");
     }
@@ -894,8 +893,8 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
       const r = await MemAPI.reindexSemantic();
       onChange({ ...info, status: { ...info.status, reindexing: r.reindexing } });
       toast(r.started ? t("sem.reindexStarted") : t("sem.reindexing"));
-    } catch (e: any) {
-      toast(errMsg(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy("");
     }
@@ -1094,7 +1093,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
         const full = r.kind === "task" ? await API.taskProgress(r.agent!, r.name!) : await API.note(r.agent!, r.name!);
         setDraft(full.text);
       } catch (e) {
-        toast(errMsg(e));
+        toastError(e);
         return;
       }
     } else setDraft(r.text);
@@ -1107,7 +1106,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
       await f();
       setMode("view");
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -1141,8 +1140,8 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
     });
   const keys = (e: KeyboardEvent, ok: () => void) => {
     if (isComposing(e)) return;
-    if (e.key === "Escape" && !busy) (e.preventDefault(), setMode("view"));
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) (e.preventDefault(), ok());
+    if (e.key === "Escape" && !busy) { e.preventDefault(); setMode("view"); }
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok(); }
   };
 
   const when = whenLabel(r.saved);
@@ -1310,7 +1309,7 @@ export function AgentMemories({ agent }: { agent: AgentView }) {
       (r) => n === seq.current && setList(r.entries.filter((e) => e.agent === agent.id && e.kind === "memory")),
       () => n === seq.current && setList(null),
     );
-  }, [agent.id, agent.status]);
+  }, [agent.id, agent.kind, agent.status]);
   if (agent.kind === "chat" || list === null) return null;
   const SHOW = 4;
   const newest = [...list].reverse();

@@ -19,6 +19,7 @@ import (
 	"sync"
 
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/internal/netproxy"
 )
 
@@ -227,9 +228,5 @@ func writeFile(path string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.WriteFile(path, b, 0o600)
 }

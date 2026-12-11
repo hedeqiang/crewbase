@@ -49,6 +49,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -614,11 +615,7 @@ func (s *Service) persist() error {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
-	tmp := f + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, f)
+	return atomicfile.WriteFile(f, append(b, '\n'), 0o600)
 }
 
 // ---------------------------------------------------------------- queries

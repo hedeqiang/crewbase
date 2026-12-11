@@ -5,8 +5,10 @@ import { API, type Goal, type SetGoalInput } from "../api";
 import { ago, kfmt } from "../format";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { toast, useStore } from "../store";
+import { toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
+import { Dialog } from "./Dialog";
+import { errMsg } from "../lib/errors";
 
 export function fmtUsd(v: number): string {
   if (!v) return "$0.00";
@@ -95,8 +97,8 @@ export function GoalBanner({ sessionId, agentId }: { sessionId: string; agentId?
       const res = (await fn()) as { goal?: Goal } | void;
       if (res && typeof res === "object" && "goal" in res) setGoal(res.goal ?? null);
       if (okMsg) toast(okMsg);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -372,8 +374,8 @@ export function GoalDialog({
       toast(t("goal.savedToast"));
       if (res.goal) onSaved?.(res.goal);
       onClose();
-    } catch (e: any) {
-      setErr(e?.message ?? String(e));
+    } catch (e) {
+      setErr(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -381,8 +383,7 @@ export function GoalDialog({
 
   return (
     <>
-      <div className="scrim" onClick={() => !busy && onClose()} />
-      <div className="modal gdlg-modal" role="dialog" aria-modal="true" aria-label={existing ? t("goal.editTitle") : t("goal.newTitle")}>
+      <Dialog onClose={() => !busy && onClose()} className="gdlg-modal" label={existing ? t("goal.editTitle") : t("goal.newTitle")}>
         <div className="mhd">
           <h3>{existing ? t("goal.editTitle") : t("goal.newTitle")}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={() => !busy && onClose()}>
@@ -488,7 +489,7 @@ export function GoalDialog({
             </button>
           </div>
         </div>
-      </div>
+      </Dialog>
     </>
   );
 }

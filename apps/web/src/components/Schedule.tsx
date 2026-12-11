@@ -5,19 +5,20 @@
 import "../styles/11-library.css";
 import "../styles/07e-settings-extras.css";
 import { Skeleton } from "./Skeleton";
-import { lazy, Suspense, useState } from "react";
+import { Suspense, useState } from "react";
+import { lazyRetry } from "../lib/chunks";
 import { AlarmClock, ChevronRight, MessageSquare, Pencil, Play, Trash, X } from "lucide-react";
 import { API, type AgentView, type Followup, type Routine } from "../api";
 import { t } from "../i18n";
 import { ago, modeLabel, until } from "../format";
-import { openDesk, openSession, toast, useStore } from "../store";
+import { openDesk, openSession, toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
 import { scheduleCount, scheduleLabel, useSchedule, type ScheduleData } from "./scheduleUtil";
 
 export { scheduleCount, useSchedule, type ScheduleData };
 
-const RoutineForm = lazy(() => import("./settings/Automation").then((m) => ({ default: m.RoutineForm })));
-const RoutineRuns = lazy(() => import("./settings/Automation").then((m) => ({ default: m.RoutineRuns })));
+const RoutineForm = lazyRetry(() => import("./settings/Automation").then((m) => ({ default: m.RoutineForm })));
+const RoutineRuns = lazyRetry(() => import("./settings/Automation").then((m) => ({ default: m.RoutineRuns })));
 
 export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleData }) {
   const { routines, followups, reload } = data;
@@ -28,7 +29,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
   const [secret, setSecret] = useState<{ name: string; secret: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const err = (e: any) => toast(e?.message ?? String(e));
+  const err = (e: unknown) => toastError(e);
   const toggle = async (r: Routine) => {
     if (busy) return;
     setBusy(`toggle:${r.id}`);

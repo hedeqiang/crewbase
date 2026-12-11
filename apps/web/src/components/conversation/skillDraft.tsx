@@ -1,11 +1,12 @@
 // 做成技能: a finished turn's work becomes a skill (SKILL.md).
 
-import { lazy, Suspense, useSyncExternalStore } from "react";
+import { Suspense, useSyncExternalStore } from "react";
+import { lazyRetry } from "../../lib/chunks";
 import { Sparkles } from "lucide-react";
 import { t } from "../../i18n";
 import type { SkillAnchor } from "./skillDraftCard";
 
-const SkillDraftCard = lazy(() => import("./skillDraftCard").then((m) => ({ default: m.SkillDraftCard })));
+const SkillDraftCard = lazyRetry(() => import("./skillDraftCard").then((m) => ({ default: m.SkillDraftCard })));
 
 let anchors: Record<string, SkillAnchor | undefined> = {};
 const subs = new Set<() => void>();

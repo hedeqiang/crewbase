@@ -14,7 +14,10 @@
 //	    "maxTokens": 32000,                         // output budget when the request has none
 //	    "thinking": true,                           // adaptive thinking (default true)
 //	    "promptCache": true,                        // cache breakpoints on tools, system and history (default true)
-//	    "toolSearch": null                          // native tool search: null = by model, true / false to force
+//	    "toolSearch": null,                         // native tool search: null = by model, true / false to force
+//	    "headerTimeout": "3m",                      // streaming reply must start within (default 3m; "0" = off)
+//	    "idleTimeout": "2m",                        // longest silence inside a reply (default 2m); then fail over
+//	    "requestTimeout": "10m"                     // non-streaming call (default 10m)
 //	}]}
 package anthropic
 
@@ -58,6 +61,8 @@ type ProviderConfig struct {
 	Thinking     *bool             `json:"thinking,omitempty"`
 	PromptCache  *bool             `json:"promptCache,omitempty"`
 	ToolSearch   *bool             `json:"toolSearch,omitempty"`
+	// TimeoutConfig: headerTimeout, idleTimeout, requestTimeout.
+	TimeoutConfig
 }
 
 // Config is the plugin config.
@@ -97,8 +102,9 @@ func New(c *kernel.Context, pc ProviderConfig) *Adapter {
 	}
 	a := &Adapter{
 		id: pc.ID, baseURL: trimSlash(pc.BaseURL), defModel: pc.DefaultModel, headers: pc.Headers, static: pc.Models,
-		maxTokens: pc.MaxTokens, thinking: true, cache: true, toolSearch: pc.ToolSearch, httpClient: &http.Client{},
-		cacheTTL: 5 * time.Minute, meta: map[string]modelMeta{},
+		maxTokens: pc.MaxTokens, thinking: true, cache: true, toolSearch: pc.ToolSearch,
+		httpClient: newHTTPClient(pc.ID, pc.TimeoutConfig.Resolve(defaultTimeouts)),
+		cacheTTL:   5 * time.Minute, meta: map[string]modelMeta{},
 	}
 	if a.baseURL == "" {
 		a.baseURL = "https://api.anthropic.com"
@@ -478,7 +484,7 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	if err != nil {
 		return llm.Response{}, err
 	}
-	stream := cl.Messages.NewStreaming(ctx, a.params(req))
+	stream := cl.Messages.NewStreaming(streaming(ctx), a.params(req))
 	defer stream.Close()
 
 	var acc sdk.Message

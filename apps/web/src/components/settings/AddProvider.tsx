@@ -3,7 +3,7 @@ import "../../styles/07h-add-provider.css";
 import "../../styles/24-add-provider-page.css";
 import "../../styles/26-provider-detail.css";
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Plus, RefreshCw, Search, ShieldCheck, Sparkles, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { API, desktop, type ModelKind, type ProviderPreset, type ProviderTestResult, type UserProvider } from "../../api";
 import { classifyModelId, modelKind } from "../../format";
 import { getLang, t, type Key } from "../../i18n";
@@ -11,6 +11,8 @@ import { isComposing } from "../../ime";
 import { resync, toast } from "../../store";
 import { autoIcon, IconMark, markName, PICKABLE, ProviderMark } from "../ProviderMark";
 import { ModelChecklist } from "./ModelChecklist";
+import { Dialog } from "../Dialog";
+import { errMsg, errStatus } from "../../lib/errors";
 
 type Step = "pick" | "key";
 
@@ -58,18 +60,21 @@ export function AddProviderDialog({
   const [kinds, setKinds] = useState<Record<string, ModelKind>>((edit?.kinds as Record<string, ModelKind>) ?? {});
   const keyRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  // once, on open: the presets, and a test of the provider being edited
+  const init = useEffectEvent(() => {
     API.providers()
       .then((r) => {
         setPresets(r.presets ?? []);
         if (edit?.preset) setPre(r.presets?.find((p) => p.id === edit.preset) ?? null);
       })
-      .catch((e: any) => {
+      .catch((e: unknown) => {
         setPresets([]);
-        setLoadErr(e?.status === 404 ? t("ap.oldDaemon") : t("ap.loadFailed", { error: e?.message ?? String(e) }));
+        setLoadErr(errStatus(e) === 404 ? t("ap.oldDaemon") : t("ap.loadFailed", { error: errMsg(e) }));
       });
     if (edit) void runTest();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+  useEffect(() => {
+    init();
   }, []);
   useEffect(() => {
     if (step === "key" && !edit) keyRef.current?.focus();
@@ -150,8 +155,8 @@ export function AddProviderDialog({
       r.models = r.models ?? [];
       setTest(r);
       if (r.ok && !edit) setPicked(new Set(r.models.filter((m) => modelKind(m) === "chat").slice(0, 2).map((m) => m.id)));
-    } catch (e: any) {
-      setTest({ ok: false, latencyMs: 0, models: [], error: e?.message ?? String(e) });
+    } catch (e) {
+      setTest({ ok: false, latencyMs: 0, models: [], error: errMsg(e) });
     } finally {
       setBusy("");
     }
@@ -164,7 +169,7 @@ export function AddProviderDialog({
       const models = chosen;
       const marks: Record<string, ModelKind> = {};
       for (const m of models) if (kindOf(m) !== classifyModelId(m)) marks[m] = kindOf(m);
-      let savedId = edit?.id ?? id.trim();
+      const savedId = edit?.id ?? id.trim();
       if (edit) {
         const inp = input();
         await API.updateProvider(edit.id, {
@@ -183,8 +188,8 @@ export function AddProviderDialog({
       }
       await resync();
       onClose(savedId);
-    } catch (e: any) {
-      toast(t("ap.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("ap.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy("");
     }
@@ -735,8 +740,7 @@ export function AddProviderDialog({
 
   return (
     <>
-      <div className="ovscrim show" onMouseDown={() => onClose()} />
-      <div className="modal addprov" role="dialog" aria-modal="true" aria-label={title}>
+      <Dialog onClose={() => onClose()} scrim="overlay" className="addprov" label={title}>
         <div className="mhd">
           <h3>{title}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={() => onClose()}>
@@ -744,7 +748,7 @@ export function AddProviderDialog({
           </button>
         </div>
         <div className="mbd">{step === "pick" ? pickBody : modalKeyBody}</div>
-      </div>
+      </Dialog>
     </>
   );
 }

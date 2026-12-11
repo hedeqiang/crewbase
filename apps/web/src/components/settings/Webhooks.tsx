@@ -32,7 +32,7 @@ const since = (iso: string) => {
   const a = ago(iso);
   return a === t("time.justNow") ? a : t("wh.ago", { t: a });
 };
-import { toast, useStore } from "../../store";
+import { toast, toastError, useStore } from "../../store";
 import { Head } from "../Settings";
 import { confirmDialog } from "../Confirm";
 import { Skeleton } from "../Skeleton";
@@ -42,9 +42,10 @@ import gitlabIcon from "../../assets/webhooks/gitlab.svg?raw";
 import sentryIcon from "../../assets/webhooks/sentry.svg?raw";
 import linearIcon from "../../assets/webhooks/linear.svg?raw";
 import stripeIcon from "../../assets/webhooks/stripe.svg?raw";
+import { errMsg } from "../../lib/errors";
 
 type Tab = "in" | "out" | "log";
-const errOf = (e: any) => e?.message ?? String(e);
+const errOf = errMsg;
 const DAY = 24 * 3600 * 1000;
 
 const PROVIDER_NAME: Record<string, string> = {
@@ -517,7 +518,7 @@ function EndpointCard({ e, team, list, secret, onEdit, onChanged, onAll }: { e: 
       await API.saveEndpoint(team, e.id, { enabled: !e.enabled });
       onChanged();
     } catch (err) {
-      toast(errOf(err));
+      toastError(err);
     }
   };
   const remove = async () => {
@@ -526,7 +527,7 @@ function EndpointCard({ e, team, list, secret, onEdit, onChanged, onAll }: { e: 
       await API.deleteEndpoint(team, e.id);
       onChanged();
     } catch (err) {
-      toast(errOf(err));
+      toastError(err);
     }
   };
   const limits = [
@@ -841,7 +842,7 @@ function useTargets(team: string) {
   }, []);
   const inTeam = (id: string) => !!agents[id] && teamOf(agents[id]) === team;
   return {
-    workflows: wfs.filter((w) => (w.steps ?? []).every((s: any) => !s.agent || inTeam(s.agent))),
+    workflows: wfs.filter((w) => (w.steps ?? []).every((s) => !s.agent || inTeam(s.agent))),
     routines: rts.filter((r) => inTeam(r.agent)),
     channels: Object.values(channels).filter((c) => teamOf(c) === team && c.state !== "archived"),
   };
@@ -982,7 +983,7 @@ function SubCard({ x, team, list, secret, onEdit, onChanged, onAll }: { x: WhSub
       if (msg) toast(msg);
       onChanged();
     } catch (e) {
-      toast(errOf(e));
+      toastError(e);
     }
   };
   return (
@@ -1183,7 +1184,7 @@ function OutSettings() {
       setS(x);
       toast(t("wh.saved"));
     } catch (e) {
-      toast(errOf(e));
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -1338,7 +1339,7 @@ function DeliveryDetail({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<"body" | "headers" | "prompt">("body");
   useEffect(() => {
-    API.delivery(team, id).then(setD, (e) => toast(errOf(e)));
+    API.delivery(team, id).then(setD, (e) => toastError(e));
   }, [team, id, tick]);
   if (!d)
     return (
@@ -1358,7 +1359,7 @@ function DeliveryDetail({ id }: { id: string }) {
       if (isDry) setDry(r);
       else toast(t("wh.replayed"));
     } catch (e) {
-      toast(errOf(e));
+      toastError(e);
     } finally {
       setBusy(false);
     }

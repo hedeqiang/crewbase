@@ -1,10 +1,12 @@
-import { lazy, Suspense, useState } from "react";
+import { Suspense, useState } from "react";
+import { lazyRetry } from "../lib/chunks";
 import { API, mobile, type ApprovalRequest } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
 import { refreshApprovals, toast, useStore, canApprove } from "../store";
+import { errMsg } from "../lib/errors";
 
-const ElicitAnswer = lazy(() => import("./Elicit").then((m) => ({ default: m.ElicitAnswer })));
+const ElicitAnswer = lazyRetry(() => import("./Elicit").then((m) => ({ default: m.ElicitAnswer })));
 
 /** 批准 / 拒绝(填原因) / 以后都允许 — shared by the card, the 需要你 menu and settings. */
 export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRequest; small?: boolean; extra?: React.ReactNode }) {
@@ -25,9 +27,9 @@ export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRe
       mobile()?.haptic(outcome === "rejected" ? "warning" : "success");
       toast(outcome === "rejected" ? t("appr.toastNo", { agent: name }) : t("appr.toastOk", { agent: name }));
       setMode("idle");
-    } catch (e: any) {
+    } catch (e) {
       mobile()?.haptic("error");
-      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+      toast(t("appr.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
       void refreshApprovals();

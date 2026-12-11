@@ -5,8 +5,9 @@
 // and a bar at the bottom saves them (⌘S). The latest run is drawn onto
 // the cards while it is going.
 
-import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { isComposing } from "../../ime";
+import { validTimeout } from "../../lib/duration";
 import { copyText } from "../../clipboard";
 import {
   ArrowDown,
@@ -33,7 +34,7 @@ import {
 import { API, type AgentView, type WfRun, type WfStep, type Workflow } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago, hhmm, modeLabel, until } from "../../format";
-import { getState, toast, useStore } from "../../store";
+import { getState, toast, toastError, useStore } from "../../store";
 import { Avatar } from "../Avatar";
 import { Markdown } from "../Markdown";
 import { EmptyState } from "../EmptyState";
@@ -43,13 +44,16 @@ import { confirmDialog } from "../Confirm";
 import { addBranch, insertStep, moveNode, nodeAt, removeNode, type NodeRef } from "./wfsteps";
 import { ModeSeg, runPill, scheduleLabel } from "./Automation";
 import { workflowTemplates } from "./workflowTemplates";
+import { usePolling } from "../../lib/usePolling";
+import { errMsg } from "../../lib/errors";
 
-const errMsg = (e: any) => e?.message ?? String(e);
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 const blank = (): Workflow => ({ id: "", name: "", trigger: "manual", steps: [{ id: "step1", kind: "agent", agent: "", prompt: "{{input}}" }] });
 const same = (a: NodeRef | null, b: NodeRef | null) => !!a && !!b && a.stage === b.stage && a.branch === b.branch;
 
 /** What is sent to the server: only the fields each kind of step has. */
+const timeoutOf = (s: WfStep) => s.timeout?.trim() || undefined;
+
 function clean(w: Workflow): Workflow {
   return {
     ...w,
@@ -59,8 +63,14 @@ function clean(w: Workflow): Workflow {
       s.kind === "approval"
         ? { id: s.id, name: s.name, kind: s.kind, approval: s.approval }
         : s.kind === "parallel"
-          ? { id: s.id, name: s.name, kind: s.kind, parallel: (s.parallel ?? []).map((p) => ({ id: p.id, kind: "agent", agent: p.agent, prompt: p.prompt, mode: p.mode || undefined })) }
-          : { id: s.id, name: s.name, kind: "agent", agent: s.agent, prompt: s.prompt, mode: s.mode || undefined },
+          ? {
+              id: s.id,
+              name: s.name,
+              kind: s.kind,
+              timeout: timeoutOf(s),
+              parallel: (s.parallel ?? []).map((p) => ({ id: p.id, kind: "agent", agent: p.agent, prompt: p.prompt, mode: p.mode || undefined, timeout: timeoutOf(p) })),
+            }
+          : { id: s.id, name: s.name, kind: "agent", agent: s.agent, prompt: s.prompt, mode: s.mode || undefined, timeout: timeoutOf(s) },
     ),
   };
 }
@@ -75,7 +85,9 @@ function problem(w: Workflow): { msg: string; at?: NodeRef } | null {
     for (const { b, at } of nodes) {
       if (!b.agent) return { msg: t("wf.needAgent", { n: i + 1 }), at };
       if (!b.prompt?.trim()) return { msg: t("wf.needPrompt", { n: i + 1 }), at };
+      if (!validTimeout(b.timeout)) return { msg: t("wf.badTimeout", { n: i + 1 }), at };
     }
+    if (s.kind === "parallel" && !validTimeout(s.timeout)) return { msg: t("wf.badTimeout", { n: i + 1 }) };
   }
   return null;
 }
@@ -89,8 +101,9 @@ export function Workflows({ focus }: { focus?: string } = {}) {
   const [from, setFrom] = useState<Workflow | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const dirty = useRef(false);
-  const load = () =>
-    API.workflows().then(
+  const load = useCallback(
+    () =>
+      API.workflows().then(
       (r) => {
         setList(r.workflows ?? []);
         return r.workflows ?? [];
@@ -99,13 +112,18 @@ export function Workflows({ focus }: { focus?: string } = {}) {
         setErr(errMsg(e));
         return [] as Workflow[];
       },
-    );
+    ),
+    [],
+  );
+  // the first list picks the focused workflow (or the first one); a later
+  // focus change does not steal the selection
+  const pickInitial = useEffectEvent((l: Workflow[]) => {
+    const f = focus && l.find((w) => w.id === focus);
+    if (f || l[0]) setSel((s) => s ?? (f || l[0]).id);
+  });
   useEffect(() => {
-    void load().then((l) => {
-      const f = focus && l.find((w) => w.id === focus);
-      if (f || l[0]) setSel((s) => s ?? (f || l[0]).id);
-    });
-  }, []);
+    void load().then(pickInitial);
+  }, [load]);
   const pick = async (id: string | null) => {
     if (id === sel) return;
     if (dirty.current && !(await confirmDialog(t("wf.discardConfirm")))) return;
@@ -270,12 +288,13 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
   const dirty = isNew || sig(w) !== sig(base);
   dirtyRef.current = dirty && !(isNew && sig(w) === sig(blank()));
   // the list reloaded (another tab, a save): take it unless something here is unsaved
-  useEffect(() => {
+  const takeInit = useEffectEvent((next: Workflow) => {
     if (!dirty) {
-      setBase(init);
-      setW(clone(init));
+      setBase(next);
+      setW(clone(next));
     }
-  }, [init]);
+  });
+  useEffect(() => takeInit(init), [init]);
 
   const set = (steps: WfStep[], select?: NodeRef | null) => {
     setW((x) => ({ ...x, steps }));
@@ -343,23 +362,25 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
       await API.deleteWorkflow(base.id);
       onClose();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     }
   };
 
   // runs
   const [runs, setRuns] = useState<WfRun[] | null>(isNew ? [] : null);
   const [openRun, setOpenRun] = useState<string | null>(null);
-  const loadRuns = () => (isNew ? Promise.resolve() : API.workflowRuns(base.id).then((r) => setRuns(r.runs ?? []), () => setRuns([])));
+  // keyed on the saved id, not on isNew: right after the first save base.id is
+  // set while init (and so isNew) may still be the unsaved draft
+  const runsOf = base.id;
+  const loadRuns = useCallback(
+    () => (!runsOf ? Promise.resolve() : API.workflowRuns(runsOf).then((r) => setRuns(r.runs ?? []), () => setRuns([]))),
+    [runsOf],
+  );
   const live = runs?.find((r) => r.status === "running" || r.status === "waiting");
   useEffect(() => {
     void loadRuns();
-  }, [base.id]);
-  useEffect(() => {
-    if (!live) return;
-    const iv = window.setInterval(() => void loadRuns(), 2000);
-    return () => window.clearInterval(iv);
-  }, [live?.id, base.id]);
+  }, [loadRuns]);
+  usePolling(loadRuns, 2000, { enabled: !!live, immediate: false });
   // the run drawn onto the cards: the one going, else the one opened below
   const shown = live ?? runs?.find((r) => r.id === openRun) ?? null;
   const status = useMemo(() => {
@@ -384,7 +405,7 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
       setRuns((l) => [r, ...(l ?? [])]);
       void loadRuns();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -1098,6 +1119,8 @@ function AgentFields({ s, steps, stage, onChange }: { s: WfStep; steps: WfStep[]
     el.style.height = Math.min(el.scrollHeight + 2, 260) + "px";
   };
   useEffect(() => fit(ta.current), [s.prompt]);
+  const tid = useId();
+  const badTimeout = !validTimeout(s.timeout);
   return (
     <div className="ffields">
       <label className="fl">{t("wf.who")}</label>
@@ -1126,6 +1149,22 @@ function AgentFields({ s, steps, stage, onChange }: { s: WfStep; steps: WfStep[]
               {t("wf.tok.step", { step: stepTitle(steps, x.id) })}
             </button>
           ))}
+      </div>
+      <label className="fl" htmlFor={tid}>
+        {t("wf.timeout")}
+      </label>
+      <input
+        id={tid}
+        className="fi sm mono"
+        value={s.timeout ?? ""}
+        placeholder="30m"
+        spellCheck={false}
+        aria-invalid={badTimeout || undefined}
+        aria-describedby={tid + "-h"}
+        onChange={(e) => onChange({ timeout: e.target.value })}
+      />
+      <div id={tid + "-h"} className={"small " + (badTimeout ? "errt" : "muted")}>
+        {badTimeout ? t("wf.badTimeout", { n: stage + 1 }) : t("wf.timeoutHelp")}
       </div>
     </div>
   );
@@ -1199,7 +1238,7 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
   useEffect(() => setDetail(r), [r]);
   useEffect(() => {
     if (open) void API.workflowRun(r.id).then(setDetail, () => {});
-  }, [open, r.status]);
+  }, [open, r.id, r.status]);
   const rerun = async (from: string) => {
     setBusy(true);
     try {
@@ -1207,7 +1246,7 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
       toast(t("auto.rerunStarted", { step: from }));
       onChanged(x);
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -1217,7 +1256,7 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
       await API.cancelRun(r.id);
       onChanged();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     }
   };
   const live = detail.status === "running" || detail.status === "waiting";

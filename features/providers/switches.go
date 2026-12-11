@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/magpie"
 )
@@ -88,11 +89,7 @@ func (s *switchStore) set(provider, model string, on bool) error {
 	}
 	if s.path != "" {
 		b, _ := json.MarshalIndent(next, "", "  ")
-		tmp := s.path + ".tmp"
-		if err := os.WriteFile(tmp, b, 0o600); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, s.path); err != nil {
+		if err := atomicfile.WriteFile(s.path, b, 0o600); err != nil {
 			return err
 		}
 	}

@@ -285,7 +285,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			if err != nil {
 				return
 			}
-			evs := ss.Events()
+			evs := ss.View() // read-only
 			for i := len(evs) - 1; i >= 0; i-- {
 				ev := evs[i]
 				if ev.Type == session.TypeUserMessage {

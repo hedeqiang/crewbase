@@ -457,7 +457,7 @@ func (s *Service) session(id string) (*session.Session, error) {
 }
 
 func (s *Service) metrics(ss *session.Session, g *Goal) (tokens int, usd float64, elapsedSec int) {
-	return s.metricsFromEvents(ss.Events(), g)
+	return s.metricsFromEvents(ss.View(), g)
 }
 
 func (s *Service) metricsFromEvents(events []session.Event, g *Goal) (tokens int, usd float64, elapsedSec int) {
@@ -535,7 +535,7 @@ func (s *Service) Get(sessionID string) (*Goal, error) {
 }
 
 func (s *Service) get(ss *session.Session) *Goal {
-	events := ss.Events()
+	events := ss.View() // read-only
 	g := Project(events)
 	if g == nil {
 		return nil

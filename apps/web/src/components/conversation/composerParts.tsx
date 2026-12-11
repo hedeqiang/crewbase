@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, ChevronRight, ChevronLeft, CornerLeftUp, Folder, FolderOpen, Clock, Undo2, Shield, ShieldAlert, Hand, ListPlus, ChevronUp, CornerDownRight, X } from "lucide-react";
 import { API, desktop, type AgentView } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
 import { copyText } from "../../clipboard";
-import { refreshAgent, setState, toast } from "../../store";
+import { refreshAgent, setState, toast, toastError } from "../../store";
 import { shortPath, dirName, recentDirs, rememberDir, tailPath } from "./util";
+import { errMsg, errStatus } from "../../lib/errors";
 
 /** Folders on the host, one level at a time (no native picker here). */
 export function DirBrowser({ start, busy, onPick, onBack }: { start: string; busy: boolean; onPick: (dir: string) => void; onBack: () => void }) {
@@ -14,7 +15,7 @@ export function DirBrowser({ start, busy, onPick, onBack }: { start: string; bus
   const [typed, setTyped] = useState("");
   const seq = useRef(0);
   // fast clicks: only the newest folder counts
-  const go = (p?: string) => {
+  const go = useCallback((p?: string): Promise<void> => {
     const n = ++seq.current;
     return API.browseDirs(p).then(
       (r) => {
@@ -22,16 +23,16 @@ export function DirBrowser({ start, busy, onPick, onBack }: { start: string; bus
         setAt(r);
         setErr("");
       },
-      (e: any) => {
+      (e: unknown) => {
         if (n !== seq.current) return;
-        if (e?.status === 404 && p) return void go(); // the folder is gone: start at home
-        setErr(e?.status === 403 ? t("dir.browseOwner") : e?.message ?? String(e));
+        if (errStatus(e) === 404 && p) return void go(); // the folder is gone: start at home
+        setErr(errStatus(e) === 403 ? t("dir.browseOwner") : errMsg(e));
       },
     );
-  };
+  }, []);
   useEffect(() => {
     void go(start || undefined);
-  }, []);
+  }, [go, start]);
   const atHome = at && at.path === at.home;
   return (
     <div className="dirbrowse">
@@ -98,7 +99,7 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
   const [typed, setTyped] = useState("");
   const d = desktop();
   const project = agent.sharedWorkspace || "";
-  const use = async (dir: string) => {
+  const choose = async (dir: string) => {
     setBusy(true);
     try {
       const a = await API.setProjectDir(agent.id, dir);
@@ -106,8 +107,8 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
       if (dir) rememberDir(a.workspace);
       toast(dir ? t("dir.set", { dir: shortPath(a.workspace) }) : t("dir.reset"));
       onDone();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -117,9 +118,9 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
   const pick = async () => {
     if (!d?.pickFolder) return setBrowsing(true);
     const dir = await d.pickFolder(project || undefined).catch(() => "");
-    if (dir) await use(dir);
+    if (dir) await choose(dir);
   };
-  if (browsing) return <DirBrowser start={project || ""} busy={busy} onPick={(dir) => void use(dir)} onBack={() => setBrowsing(false)} />;
+  if (browsing) return <DirBrowser start={project || ""} busy={busy} onPick={(dir) => void choose(dir)} onBack={() => setBrowsing(false)} />;
   const recents = recentDirs().filter((x) => x !== project);
   return (
     <>
@@ -140,7 +141,7 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
         </span>
       </button>
       {recents.map((r) => (
-        <button key={r} className="mi" type="button" disabled={busy} onClick={() => void use(r)}>
+        <button key={r} className="mi" type="button" disabled={busy} onClick={() => void choose(r)}>
           <Clock size={16} />
           <span className="g">
             {dirName(r, true)}
@@ -161,7 +162,7 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
         onSubmit={(e) => {
           e.preventDefault();
           const v = typed.trim();
-          if (v && !busy) void use(v);
+          if (v && !busy) void choose(v);
         }}
       >
         <input className="fi sm mono" value={typed} spellCheck={false} autoComplete="off" onChange={(e) => setTyped(e.target.value)} placeholder={t("dir.pathPh")} />
@@ -170,7 +171,7 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
         </button>
       </form>
       {project && (
-        <button className="mi" type="button" disabled={busy} onClick={() => void use("")}>
+        <button className="mi" type="button" disabled={busy} onClick={() => void choose("")}>
           <Undo2 size={16} />
           <span className="g">
             {t("dir.back")}
@@ -201,7 +202,7 @@ export function QueueStack({ agent, session, busy }: { agent: AgentView; session
   const act = (p: Promise<unknown>) =>
     void p.catch((e) => {
       if (e?.status === 404) void refreshAgent(agent.id);
-      else toast(e?.message ?? String(e));
+      else toastError(e);
     });
   const all = agent.queue;
   return (

@@ -38,6 +38,8 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/features/mcp"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -137,11 +139,7 @@ func (s *Service) saveLocked() error {
 		return nil
 	}
 	b, _ := json.MarshalIndent(s.st, "", "  ")
-	tmp := s.path() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path())
+	return atomicfile.WriteFile(s.path(), b, 0o600)
 }
 
 func (s *Service) status() Status {
@@ -785,10 +783,10 @@ func TaskText(n Note, server string) string {
 		}
 		b.WriteString(":\n")
 		if q := strings.TrimSpace(n.Quote); q != "" {
-			fmt.Fprintf(&b, "\nPassage: \"%s\"\n", clip(q, 600))
+			fmt.Fprintf(&b, "\nPassage: \"%s\"\n", textutil.TruncateRunes(q, 600))
 		}
 		if p := strings.TrimSpace(n.Prompt); p != "" {
-			b.WriteString("\n" + clip(p, 4000) + "\n")
+			b.WriteString("\n" + textutil.TruncateRunes(p, 4000) + "\n")
 		}
 		fmt.Fprintf(&b, "\nUse the %s__… tools (e.g. %s__read_page, page id %s) if further follow-up is needed.", server, server, n.Page.ID)
 		return b.String()
@@ -806,10 +804,10 @@ func TaskText(n Note, server string) string {
 		b.WriteString("> " + l + "\n")
 	}
 	if q := strings.TrimSpace(n.Quote); q != "" {
-		fmt.Fprintf(&b, "\nThe comment is on this passage: \"%s\"\n", clip(q, 600))
+		fmt.Fprintf(&b, "\nThe comment is on this passage: \"%s\"\n", textutil.TruncateRunes(q, 600))
 	}
 	if p := strings.TrimSpace(n.Prompt); p != "" {
-		b.WriteString("\n" + clip(p, 4000) + "\n")
+		b.WriteString("\n" + textutil.TruncateRunes(p, 4000) + "\n")
 	}
 	if n.ThreadID != "" {
 		fmt.Fprintf(&b, "\nUse the %s__… tools: read the page (%s__read_page, page id %s), make the change asked for, "+
@@ -820,14 +818,6 @@ func TaskText(n Note, server string) string {
 			server, server, n.Page.ID)
 	}
 	return b.String()
-}
-
-func clip(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
 }
 
 // ---------------------------------------------------------------- page cards
@@ -896,7 +886,7 @@ func (s *Service) Page(ctx context.Context, link string, blocks int) (PageCard, 
 	if err := s.call(ctx, base, tok, "GET", fmt.Sprintf("/pages/%s/content?limit=%d", url.PathEscape(m[1]), blocks), nil, &c); err != nil {
 		return PageCard{}, err
 	}
-	card := PageCard{ID: pg.ID, URL: base + "/p/" + pg.ID, Title: pg.Title, Updated: pg.UpdatedAt, Markdown: clip(c.Markdown, 6000), Total: c.Total, Shown: min(blocks, c.Total)}
+	card := PageCard{ID: pg.ID, URL: base + "/p/" + pg.ID, Title: pg.Title, Updated: pg.UpdatedAt, Markdown: textutil.TruncateRunes(c.Markdown, 6000), Total: c.Total, Shown: min(blocks, c.Total)}
 	if pg.Icon != nil {
 		card.Icon = *pg.Icon
 	}

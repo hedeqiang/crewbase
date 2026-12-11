@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -121,47 +122,117 @@ func isAllDigits(r []rune) bool {
 	return true
 }
 
-// ApplyRowMasking masks any matching columns in-place across a QueryResult.
-func ApplyRowMasking(cfg DataSourceConfig, tables []string, res *QueryResult) {
-	if res == nil || len(res.Columns) == 0 {
-		return
+// nameMaskMode resolves a mode from an output column name alone (strictest match
+// across the referenced tables, then column-wide rules / auto-detection).
+func nameMaskMode(cfg DataSourceConfig, tables []string, col string) MaskMode {
+	mode := MaskNone
+	for _, tbl := range tables {
+		mode = maxMode(mode, ResolveMaskMode(cfg, tbl, col))
 	}
+	return maxMode(mode, ResolveMaskMode(cfg, "", col))
+}
+
+// isAggregateColumnName matches default output names of cardinality aggregates such as
+// "count", "count(*)" or ClickHouse "uniqExact(user_id)". A name that merely starts with
+// "count" (country_phone, count_phone) is NOT exempt.
+func isAggregateColumnName(name string) bool {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "count" {
+		return true
+	}
+	open := strings.IndexByte(low, '(')
+	if open <= 0 || !strings.HasSuffix(low, ")") || !countFuncs[strings.ToUpper(low[:open])] {
+		return false
+	}
+	depth := 0
+	for i := open; i < len(low); i++ {
+		switch low[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 && i != len(low)-1 {
+				return false // e.g. "count(x) || (phone)"
+			}
+		}
+	}
+	return depth == 0
+}
+
+var (
+	piiEmailValue  = regexp.MustCompile(`^[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}$`)
+	piiMobileValue = regexp.MustCompile(`^(\+?86[ -]?)?1[3-9][0-9]{9}$`)
+	piiIDCardValue = regexp.MustCompile(`^[1-9][0-9]{16}[0-9Xx]$`)
+)
+
+// looksLikePIIValue detects values that are themselves an e-mail address, a mobile
+// number or a mainland-China ID card number, regardless of the column name.
+func looksLikePIIValue(s string) bool {
+	s = strings.TrimSpace(s)
+	if len(s) < 6 || len(s) > 254 {
+		return false
+	}
+	return piiEmailValue.MatchString(s) || piiMobileValue.MatchString(s) || piiIDCardValue.MatchString(s)
+}
+
+// applyColumnModes masks cells in place. Columns without a mode are scanned for
+// PII-looking string values when AutoMaskPII is enabled (exempt aggregates skipped).
+func applyColumnModes(cfg DataSourceConfig, res *QueryResult, modes []MaskMode, exempt []bool) {
 	salt := cfg.ID
 	var maskedCols []string
-	colModes := make([]MaskMode, len(res.Columns))
-	for i := range res.Columns {
-		col := res.Columns[i].Name
+	for c := range res.Columns {
 		mode := MaskNone
-		for _, tbl := range tables {
-			if m := ResolveMaskMode(cfg, tbl, col); m != MaskNone {
-				mode = m
-				break
+		if c < len(modes) {
+			mode = maxMode(MaskNone, modes[c])
+		}
+		if mode != MaskNone {
+			res.Columns[c].Masked = mode
+			maskedCols = append(maskedCols, res.Columns[c].Name)
+			for _, row := range res.Rows {
+				if c < len(row) {
+					row[c] = ApplyMask(mode, salt, row[c])
+				}
+			}
+			continue
+		}
+		if !cfg.AutoMaskPII || (c < len(exempt) && exempt[c]) {
+			continue
+		}
+		hit := false
+		for _, row := range res.Rows {
+			if c >= len(row) {
+				continue
+			}
+			if s, ok := row[c].(string); ok && looksLikePIIValue(s) {
+				row[c] = ApplyMask(MaskPartial, salt, s)
+				hit = true
 			}
 		}
-		if mode == MaskNone {
-			mode = ResolveMaskMode(cfg, "", col)
-		}
-		// Never mask pure numeric aggregate aliases like count(*), sum(...), avg(...)
-		low := strings.ToLower(col)
-		if strings.HasPrefix(low, "count") || strings.HasPrefix(low, "sum(") || strings.HasPrefix(low, "avg(") {
-			mode = MaskNone
-		}
-		colModes[i] = mode
-		if mode != MaskNone {
-			res.Columns[i].Masked = mode
-			maskedCols = append(maskedCols, col)
+		if hit {
+			res.Columns[c].Masked = MaskPartial
+			maskedCols = append(maskedCols, res.Columns[c].Name)
 		}
 	}
-	if len(maskedCols) == 0 {
+	if len(maskedCols) > 0 {
+		res.MaskedColumns = maskedCols
+	}
+}
+
+// ApplyRowMasking masks result columns by output column name (Elasticsearch, SLS and
+// other non-SQL engines). SQL engines use ApplySQLRowMasking, which also follows
+// aliases and expressions back to their source columns.
+func ApplyRowMasking(cfg DataSourceConfig, tables []string, res *QueryResult) {
+	if res == nil || len(res.Columns) == 0 || !maskingEnabled(cfg) {
 		return
 	}
-	for r := range res.Rows {
-		row := res.Rows[r]
-		for c, mode := range colModes {
-			if mode != MaskNone && c < len(row) {
-				row[c] = ApplyMask(mode, salt, row[c])
-			}
+	modes := make([]MaskMode, len(res.Columns))
+	exempt := make([]bool, len(res.Columns))
+	for i, c := range res.Columns {
+		if isAggregateColumnName(c.Name) {
+			exempt[i] = true
+			continue
 		}
+		modes[i] = nameMaskMode(cfg, tables, c.Name)
 	}
-	res.MaskedColumns = maskedCols
+	applyColumnModes(cfg, res, modes, exempt)
 }

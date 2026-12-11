@@ -260,19 +260,21 @@ func (t *tracker) count(e session.Event) {
 }
 
 // catchUp counts what the session logged after the cursor (t.mu held).
+// It streams the log (session.Store.Scan) rather than loading the session,
+// and skips a session with nothing new.
 func (t *tracker) catchUp(id string) {
-	ss, err := t.sessions.Get(id)
-	if err != nil {
+	cur := t.cursor[id]
+	last, err := t.sessions.LastSeq(id)
+	if err != nil || last <= cur {
 		return
 	}
-	cur := t.cursor[id]
-	for _, e := range ss.Since(cur) {
-		if e.Seq <= cur {
-			continue
+	_ = t.sessions.Scan(id, cur, func(e session.Event) bool {
+		if e.Seq > cur {
+			t.count(e)
+			cur = e.Seq
 		}
-		t.count(e)
-		cur = e.Seq
-	}
+		return true
+	})
 	t.cursor[id] = cur
 }
 
@@ -303,22 +305,28 @@ func (t *tracker) worker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case a := <-t.queue:
-			t.mu.Lock()
-			cur, known := t.cursor[a.Session]
-			switch {
-			case a.Event.Seq <= cur:
-			case a.Event.Seq == cur+1 && (known || a.Event.Seq == 1):
-				t.count(a.Event)
-				t.cursor[a.Session] = a.Event.Seq
-			default:
-				t.catchUp(a.Session)
-			}
-			t.mu.Unlock()
+			t.apply(a)
 			if t.dirty.Load() && len(t.queue) == 0 {
 				t.dirty.Store(false)
 				t.catchUpAll(ctx)
 			}
 		}
+	}
+}
+
+// apply counts one appended event under the lock; the deferred unlock keeps
+// a panic from leaving the tracker locked when the worker is restarted.
+func (t *tracker) apply(a session.Appended) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	cur, known := t.cursor[a.Session]
+	switch {
+	case a.Event.Seq <= cur:
+	case a.Event.Seq == cur+1 && (known || a.Event.Seq == 1):
+		t.count(a.Event)
+		t.cursor[a.Session] = a.Event.Seq
+	default:
+		t.catchUp(a.Session)
 	}
 }
 
@@ -490,7 +498,7 @@ var ProfilePlugin = kernel.Register(kernel.Spec{
 			queue: make(chan session.Appended, ProfileQueue),
 		}
 		session.OnEvent.Listen(c, t.enqueue)
-		c.Go(t.worker)
+		c.GoLoop("usage/profile", kernel.Supervised(t.worker))
 		kernel.Use[*gateway.Gateway](c, gateway.ServiceKey).Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/profile", Devices: []string{"mobile"},
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				id := r.Params["id"]

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { apiFetch, b64, b64urlDecode, concat, nonce, unb64, useRelay, viaRelay } from "../src/tunnel.ts";
+import { apiFetch, b64, b64urlDecode, concat, nonce, unb64, enableRelay, viaRelay } from "../src/tunnel.ts";
 
 test("tunnel binary framing helpers round-trip correctly", () => {
   const raw = new Uint8Array([0, 1, 2, 127, 128, 255]);
@@ -28,7 +28,7 @@ test("nonce encodes big-endian 64-bit counter in bytes 4..11", () => {
 });
 
 test("apiFetch through relay rejects immediately on already-aborted signal", async () => {
-  useRelay({ host: "test-host", key: "AAAA" });
+  enableRelay({ host: "test-host", key: "AAAA" });
   assert.equal(viaRelay(), true);
   const ac = new AbortController();
   ac.abort();
@@ -62,7 +62,7 @@ test("apiFetch reconnects cleanly after a failed WebSocket handshake", async () 
   try {
     (globalThis as any).WebSocket = MockWS;
     (globalThis as any).location = { protocol: "https:", host: "relay.example" };
-    useRelay({ host: "offline-host", key: "AAAA" });
+    enableRelay({ host: "offline-host", key: "AAAA" });
 
     await assert.rejects(() => apiFetch("/api/agents"), /host offline/);
     await assert.rejects(() => apiFetch("/api/agents"), /host offline/);

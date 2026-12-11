@@ -1,0 +1,102 @@
+package api
+
+import (
+	"context"
+	"strconv"
+	"strings"
+
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/kernel"
+)
+
+// listSessions lists the live sessions the caller may see.
+func (h *handlers) listSessions(_ context.Context, r *gateway.Request) (any, error) {
+	list := h.sessions.List()
+	live := list[:0:0]
+	for _, m := range list {
+		if !m.Deleted {
+			live = append(live, m)
+		}
+	}
+	list = live
+	if acc, ok := kernel.Lookup[Access](h.c, "access"); ok {
+		out := list[:0:0]
+		for _, m := range list {
+			if acc.Session(r.DeviceID, m.ID) {
+				out = append(out, m)
+			}
+		}
+		list = out
+	}
+	return map[string]any{"sessions": list}, nil
+}
+
+// validateSessionEvents checks the since query parameter.
+func (h *handlers) validateSessionEvents(r *gateway.Request) error {
+	if s := r.HTTP.URL.Query().Get("since"); s != "" {
+		if _, err := strconv.ParseInt(s, 10, 64); err != nil {
+			return gateway.BadRequest("since must be an integer")
+		}
+	}
+	return nil
+}
+
+// sessionEvents returns a session's meta and its events after since.
+func (h *handlers) sessionEvents(_ context.Context, r *gateway.Request) (any, error) {
+	ss, err := h.sessions.Get(r.Params["id"])
+	if err != nil {
+		return nil, gateway.NotFound()
+	}
+	since, _ := strconv.ParseInt(r.HTTP.URL.Query().Get("since"), 10, 64)
+	evs := ss.Since(since)
+	if evs == nil {
+		evs = []session.Event{}
+	}
+	return map[string]any{"meta": ss.Meta(), "events": evs}, nil
+}
+
+// forkSession copies a session up to a seq into a new one.
+func (h *handlers) forkSession(_ context.Context, r *gateway.Request) (any, error) {
+	srcID := r.Params["id"]
+	if acc, ok := kernel.Lookup[Access](h.c, "access"); ok && !acc.Session(r.DeviceID, srcID) {
+		return nil, gateway.NotFound()
+	}
+	var b struct {
+		Seq   int64  `json:"seq"`
+		Title string `json:"title"`
+	}
+	if len(r.Body) > 0 {
+		if err := r.Decode(&b); err != nil {
+			return nil, gateway.BadRequest("%v", err)
+		}
+	}
+	src, err := h.sessions.Get(srcID)
+	if err != nil {
+		return nil, gateway.NotFound()
+	}
+	title := strings.TrimSpace(b.Title)
+	if r := []rune(title); len(r) > 80 {
+		title = string(r[:80]) + "…"
+	}
+	forked, err := h.sessions.Fork(src, b.Seq, session.Meta{Title: title, Topic: title})
+	if err != nil {
+		return nil, gateway.BadRequest("%v", err)
+	}
+	return map[string]any{"meta": forked.Meta()}, nil
+}
+
+// deleteSession deletes a forked session.
+func (h *handlers) deleteSession(_ context.Context, r *gateway.Request) (any, error) {
+	id := r.Params["id"]
+	if acc, ok := kernel.Lookup[Access](h.c, "access"); ok && !acc.Session(r.DeviceID, id) {
+		return nil, gateway.NotFound()
+	}
+	if _, err := h.sessions.Get(id); err != nil {
+		return nil, gateway.NotFound()
+	}
+	if err := h.sessions.DeleteFork(id); err != nil {
+		return nil, gateway.BadRequest("%v", err)
+	}
+	return map[string]any{"ok": true}, nil
+}

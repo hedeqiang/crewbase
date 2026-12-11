@@ -454,7 +454,7 @@ func (s *Service) HandOver(ctx context.Context, h Handover) (Handover, error) {
 		// Do not hold the service lock while a person decides.
 		s.mu.Unlock()
 		d := svc.Ask(ctx, ss, approval.Request{
-			CallID: fmt.Sprintf("handover/%s/%d", ss.ID(), len(ss.Events())), Session: ss.ID(), Agent: h.From,
+			CallID: fmt.Sprintf("handover/%s/%d", ss.ID(), ss.LastSeq()), Session: ss.ID(), Agent: h.From,
 			Tool: "handover", Category: "handover", Reason: "this channel requires confirming handovers",
 			Summary: fmt.Sprintf("hand the task to %s: %s", h.To, h.Note),
 		})

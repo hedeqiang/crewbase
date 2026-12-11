@@ -1,6 +1,8 @@
 /* Crewbase desktop UI. Tokens follow docs/03 §2:
    neutral grey canvas, white surfaces, hairline borders, a single blue accent,
-   pill buttons; follows the system light/dark scheme unless [data-theme]. */
+   pill buttons. <html data-theme> is always "light" or "dark" (resolved from the
+   user's choice or the system scheme by index.html and applyTheme in store.ts),
+   so every dark override lives once, under :root[data-theme="dark"]. */
 :root {
   --page: #f5f5f6; --chrome: #e9e9ec; --surface: #ffffff; --raised: #f7f7f8; --sunken: #f0f0f2; --bubble: #ebebef;
   --text: #141414; --text2: #55555b; --muted: #6e6e75;
@@ -20,6 +22,20 @@
   --cat-1: #2a78d6; --cat-2: #eb6834; --cat-3: #1baf7a; --cat-4: #eda100; --cat-5: #e87ba4; --cat-6: #008300; --cat-7: #6250d6; --cat-8: #9b9ba3;
   --heat-0: rgba(20, 20, 20, .06); --heat-1: #c6dcf6; --heat-2: #86b4ec; --heat-3: #3f87dd; --heat-4: #1a5aa8;
   --takeover: #007cf7;
+  /* Fixed hues: the same in both schemes (dark-scheme rules pick the -dk ones). */
+  --on-amber: #1a1000;                       /* text on an amber fill */
+  --me-avatar: #b9b9c0;                      /* your own avatar when it has no picture */
+  --viewer-scrim: rgba(8, 8, 10, .94);       /* behind the full-screen media viewer */
+  --grad-doc: linear-gradient(135deg, #2a78d6, #6250d6); /* docs / agent-doc icon tiles */
+  --violet: #8250df; --violet-dk: #b38bfa; --violet-dk-text: #c4a7ff; --violet-dk-ink: #b392f0; /* merged, workflows */
+  --reasoning: #8b7cf6; --reasoning-ink: #7a6ae0; --reasoning-dk: #a78bfa; --reasoning-dk-ink: #c4b5fd; /* model capability badges */
+  --vision: #10a37f;
+  --indigo: #6250d6;                         /* page / app tiles in the library */
+  --sky: #38bdf8;                            /* data-source bar tint */
+  --owner: #f2b33d;                          /* a team's owner dot */
+  --pdf-selection: #0a84ff;                  /* pdf.js text-layer selection */
+  --poster-blank: #2a2a2e;                   /* a link card's video poster with no image */
+  --term-dk: #14161a;                        /* terminal stage, dark scheme */
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236e6e75' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   color-scheme: light;
 }
@@ -27,8 +43,8 @@
 /* Type and stacking scales. Colours are above, motion (--dur-* / --ease-*) is
    with the motion rules further down. Font sizes: the integer px sizes in use;
    the variable name is the value, so only whole-px steps exist and stray
-   sizes (12.5, 11.5, ...) are folded into the neighbouring step. 10px is kept
-   as a literal for the tiny file-status badge (.fxst).
+   sizes (12.5, 11.5, ...) are folded into the neighbouring step. 10px is only
+   for tiny badges (.fxst, .ds-ktag); 22/26 for headline numbers.
    Layers keep their historical values (nothing was merged); pdf.js's own
    text-layer z-indexes are left alone. */
 :root {
@@ -36,7 +52,7 @@
      settings boxes and large cards 14 (docs/03 §2); big tiles and the composer 16;
      anything pill- or capsule-shaped uses --r-pill. 1px and 50% (circles) stay literal. */
   --r-4: 4px; --r-6: 6px; --r-8: 8px; --r-10: 10px; --r-12: 12px; --r-14: 14px; --r-16: 16px; --r-pill: 999px;
-  --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-15: 15px; --fs-16: 16px; --fs-18: 18px; --fs-20: 20px; --fs-24: 24px; --fs-28: 28px;
+  --fs-10: 10px; --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-15: 15px; --fs-16: 16px; --fs-18: 18px; --fs-20: 20px; --fs-22: 22px; --fs-24: 24px; --fs-26: 26px; --fs-28: 28px;
   --z-raised: 1;       /* lifted over its siblings: sticky group headers, line numbers, small badges */
   --z-sticky: 2;       /* pane-level float（吸顶、提示、绝对定位的小按钮） */
   --z-mask: 3;         /* drop mask over the composer */
@@ -56,27 +72,7 @@
   --z-confirm: 75;     /* ConfirmHost dialog: above modals & menus */
   --z-top: 80;         /* toasts, media viewer */
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --page: #1a1a1a; --chrome: #141414; --surface: #1c1c1c; --raised: #222222; --sunken: #161616; --bubble: #2c2c2f;
-    --text: #ececee; --text2: #a9a9ae; --muted: #8e8e95;
-    --border: rgba(255, 255, 255, .07); --border2: rgba(255, 255, 255, .12);
-    --hover: rgba(255, 255, 255, .05); --active: rgba(255, 255, 255, .085);
-    --accent: #1f8fff; --accent-text: #5aacff; --accent-soft: rgba(31, 143, 255, .18);
-    --amber: #ff9412; --amber-text: #ffb65c; --amber-soft: rgba(255, 148, 18, .16);
-    --danger: #fd2f3b; --danger-text: #ff6971; --danger-soft: rgba(253, 47, 59, .16);
-    --ok: #199e70; --ok-text: #45cf9c; --ok-soft: rgba(25, 158, 112, .18);
-    --action: #f0f0f0; --on-action: #141414;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 40px rgba(0, 0, 0, .4);
-    --menu-shadow: 0 10px 30px rgba(0, 0, 0, .5), 0 0 0 1px rgba(255, 255, 255, .08);
-    --seg-system: #3987e5; --seg-memory: #d95926; --seg-tools: #199e70; --seg-skills: #c98500; --seg-toolio: #d55181; --seg-messages: #9085e9; --seg-free: var(--active);
-    --cat-1: #3987e5; --cat-2: #d95926; --cat-3: #199e70; --cat-4: #c98500; --cat-5: #d55181; --cat-6: #008300; --cat-7: #9085e9; --cat-8: #76767c;
-    --heat-0: rgba(255, 255, 255, .06); --heat-1: #173a63; --heat-2: #1f5c9e; --heat-3: #3987e5; --heat-4: #8cc0f7;
-    --row-active: #262626;
-    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a9a9ae' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-    color-scheme: dark;
-  }
-}
+/* Dark scheme. */
 :root[data-theme="dark"] {
   --page: #1a1a1a; --chrome: #141414; --surface: #1c1c1c; --raised: #222222; --sunken: #161616; --bubble: #2c2c2f;
   --text: #ececee; --text2: #a9a9ae; --muted: #8e8e95;

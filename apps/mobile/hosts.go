@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+
 	"github.com/egoist/mygo"
 )
 
@@ -103,11 +105,7 @@ func (s *HostStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.statePath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.statePath())
+	return atomicfile.WriteFile(s.statePath(), b, 0o600)
 }
 
 func (s *HostStore) saveFallbackTokensLocked() {
@@ -116,10 +114,7 @@ func (s *HostStore) saveFallbackTokensLocked() {
 		return
 	}
 	if b, err := json.Marshal(s.fallbackTokens); err == nil {
-		tmp := s.tokensPath() + ".tmp"
-		if os.WriteFile(tmp, b, 0o600) == nil {
-			_ = os.Rename(tmp, s.tokensPath())
-		}
+		_ = atomicfile.WriteFile(s.tokensPath(), b, 0o600)
 	}
 }
 

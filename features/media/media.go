@@ -381,7 +381,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 		})
 		kick <- struct{}{} // first check off the start path (listing models may take seconds)
-		c.Go(func(ctx context.Context) {
+		c.GoLoop("media/scan", kernel.Supervised(func(ctx context.Context) {
 			var tick <-chan time.Time
 			if every > 0 {
 				t := time.NewTicker(every)
@@ -403,7 +403,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				}
 				s.sync(ctx)
 			}
-		})
+		}))
 		return nil
 	},
 })

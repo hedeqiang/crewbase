@@ -12,7 +12,6 @@
 .devrow { cursor: default; grid-template-columns: auto minmax(0, 1fr) auto auto; }
 .devrow .g span { font-size: var(--fs-12); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .devrow .ix.dng:hover { color: var(--danger-text); }
-.devempty { padding: 14px 0 0; }
 .modal.pairdlg { width: min(520px, calc(100% - 24px)); }
 .pairbody { display: flex; gap: 20px; align-items: center; }
 .qr { border-radius: var(--r-12); border: 1px solid var(--border2); flex: none; background: #fff; }
@@ -24,18 +23,10 @@
 .tiernote { margin: 12px 24px 0; padding: 10px 12px; border-radius: var(--r-8); background: var(--raised); font-size: var(--fs-13); color: var(--text2); }
 
 /* ---- members & roles */
-.teamrow { cursor: default; align-items: center; grid-template-columns: auto minmax(0, 1fr) auto auto auto; }
-.teamrow .ssel select { min-width: 110px; }
-.teamrow .tcats { white-space: normal; }
-.teamrow .g { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
-.teamrow .g > span { font-size: var(--fs-12); color: var(--muted); }
-.tav.owner { width: 30px; height: 30px; border-radius: var(--r-pill); display: grid; place-items: center; background: var(--amber-soft); color: var(--amber-text); flex: none; }
 .tcats { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 4px; }
 .tcats .small { margin-right: 2px; }
 .tcat { height: 22px; padding: 0 8px; border-radius: var(--r-pill); border: 1px solid var(--border2); font-size: var(--fs-12); color: var(--muted); background: var(--surface); }
 .tcat.on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); color: var(--accent-text); }
-.teamadd { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
-.teamadd .fi { flex: 1; min-width: 160px; }
 .apprro { color: var(--muted); }
 .ssel.sm select { padding: 4px 28px 4px 10px; font-size: var(--fs-13); min-width: 0; line-height: 18px; background-position: right 8px center; }
 
@@ -69,16 +60,9 @@
 .bacts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .bblock { margin-top: 6px; }
 .bacts .ssel select { min-width: 0; }
-.tiernote.viewnote { margin: 0; text-align: center; }
-.mcplogin { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border-radius: var(--r-8); background: var(--amber-soft); margin-top: 6px; }
-.mcplogin .small { color: var(--amber-text); flex: 1; min-width: 160px; }
 .chk { display: flex; align-items: center; gap: 8px; }
 
 .pubok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok-text); }
-.pubno { color: var(--amber-text); }
-.cbtn.rec { color: var(--danger-text); background: var(--danger-soft); border-color: transparent; animation: recpulse 1.4s ease-in-out infinite; }
-@keyframes recpulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .cbtn.rec { animation: none; } }
 
 /* ---- live composer TodoBar (TodoBar.tsx) */
 .todobar { margin: 0 max(24px, calc((100% - 760px) / 2)) 6px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--raised); overflow: hidden; transition: border-color var(--dur-hover); }

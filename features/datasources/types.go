@@ -18,10 +18,10 @@ const (
 type MaskMode string
 
 const (
-	MaskNone   MaskMode = "none"
+	MaskNone    MaskMode = "none"
 	MaskPartial MaskMode = "mask"
-	MaskHash   MaskMode = "hash"
-	MaskRedact MaskMode = "redact"
+	MaskHash    MaskMode = "hash"
+	MaskRedact  MaskMode = "redact"
 )
 
 type GlossaryTerm struct {
@@ -63,8 +63,8 @@ type DataSourceConfig struct {
 	CSVPath     string `json:"csvPath,omitempty"`  // local CSV/TSV file auto-imported into SQLite
 
 	// Guardrails & access control.
-	MaxRows     int                 `json:"maxRows,omitempty"`    // default 500
-	TimeoutSec  int                 `json:"timeoutSec,omitempty"` // default 15
+	MaxRows             int                 `json:"maxRows,omitempty"`    // default 500
+	TimeoutSec          int                 `json:"timeoutSec,omitempty"` // default 15
 	AllowTables         []string            `json:"allowTables,omitempty"`
 	DenyTables          []string            `json:"denyTables,omitempty"`
 	Agents              []string            `json:"agents,omitempty"` // empty = all agents allowed
@@ -77,13 +77,13 @@ type DataSourceConfig struct {
 	Verified []VerifiedQuery `json:"verified,omitempty"`
 
 	// Runtime status metadata.
-	CreatedAt      string `json:"createdAt,omitempty"`
-	UpdatedAt      string `json:"updatedAt,omitempty"`
-	LastTestedAt   string `json:"lastTestedAt,omitempty"`
-	LastStatus     string `json:"lastStatus,omitempty"` // ok | error | ""
-	LastError      string `json:"lastError,omitempty"`
-	Version        string `json:"version,omitempty"`
-	PrivilegeNote  string `json:"privilegeNote,omitempty"` // readonly | writable_guarded | ""
+	CreatedAt       string `json:"createdAt,omitempty"`
+	UpdatedAt       string `json:"updatedAt,omitempty"`
+	LastTestedAt    string `json:"lastTestedAt,omitempty"`
+	LastStatus      string `json:"lastStatus,omitempty"` // ok | error | ""
+	LastError       string `json:"lastError,omitempty"`
+	Version         string `json:"version,omitempty"`
+	PrivilegeNote   string `json:"privilegeNote,omitempty"` // readonly | writable_guarded | ""
 	SchemaSyncedAt  string `json:"schemaSyncedAt,omitempty"`
 	TableCount      int    `json:"tableCount,omitempty"`
 	TotalTableCount int    `json:"totalTableCount,omitempty"`

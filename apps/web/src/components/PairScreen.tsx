@@ -3,8 +3,9 @@ import { Loader2, ShieldCheck, Smartphone } from "lucide-react";
 import { useState } from "react";
 import { API, setToken } from "../api";
 import { t } from "../i18n";
-import { saveRelay, useRelay, type RelayHost } from "../tunnel";
+import { saveRelay, enableRelay, type RelayHost } from "../tunnel";
 import { Logo } from "./Logo";
+import { errMsg, errStatus } from "../lib/errors";
 export { pairParams } from "../lib/pairParams";
 
 function platformHint(): string {
@@ -25,15 +26,15 @@ export function PairScreen({ code: initial, relay, onPaired }: { code: string; r
     setBusy(true);
     setErr("");
     try {
-      if (relay) useRelay(relay);
+      if (relay) enableRelay(relay);
       const r = await API.pair({ code: code.trim(), name: name.trim(), platform: platformHint() });
       setToken(r.token);
       if (relay) saveRelay(relay);
       // the code was single-use; drop it from the address bar and history
       history.replaceState(null, "", location.pathname + location.search);
       onPaired();
-    } catch (e: any) {
-      setErr(e?.status === 401 ? t("pair.badCode") : e?.status === 429 ? t("pair.slowDown") : e?.message ?? String(e));
+    } catch (e) {
+      setErr(errStatus(e) === 401 ? t("pair.badCode") : errStatus(e) === 429 ? t("pair.slowDown") : errMsg(e));
     } finally {
       setBusy(false);
     }

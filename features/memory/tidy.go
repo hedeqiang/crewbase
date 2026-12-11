@@ -21,6 +21,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/features/schedule"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -83,7 +84,7 @@ func (t *tidier) backup(a *agent.Agent, stamp string) (string, error) {
 		return "", err
 	}
 	name := "MEMORY-" + stamp + ".md"
-	if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+	if err := atomicfile.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
 		return "", err
 	}
 	// keep the latest few
@@ -115,7 +116,7 @@ func (t *tidier) fire(_ context.Context, f schedule.Firing) error {
 			t.c.Log().Warn("memory tidy: backup", "agent", a.ID(), "err", err)
 			continue
 		}
-		_ = os.WriteFile(filepath.Join(memDir(a), "last-tidy"), []byte(now.UTC().Format(time.RFC3339)), 0o600)
+		_ = atomicfile.WriteFile(filepath.Join(memDir(a), "last-tidy"), []byte(now.UTC().Format(time.RFC3339)), 0o600)
 		text := fmt.Sprintf("[Nightly memory consolidation] Your MEMORY.md has grown to %d characters, exceeding what fits cleanly into every prompt. Consolidate it directly:\n"+
 			"- Orient first: read MEMORY.md to see existing entries before editing.\n"+
 			"- Merge duplicates and near-duplicates into concise, self-contained entries.\n"+
@@ -141,7 +142,7 @@ func (t *tidier) tidied(e agentloop.TurnEndEvent) {
 	if a, ok := t.agents.Get(e.Agent); ok {
 		p := filepath.Join(memDir(a), "last-tidy")
 		now := t.now()
-		_ = os.WriteFile(p, []byte(now.UTC().Format(time.RFC3339)), 0o600)
+		_ = atomicfile.WriteFile(p, []byte(now.UTC().Format(time.RFC3339)), 0o600)
 		_ = os.Chtimes(p, now, now)
 	}
 }

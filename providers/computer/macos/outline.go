@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/capabilities/computer"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 )
 
 // Limits of an outline.
@@ -199,7 +199,7 @@ func (n rawNode) secure() bool {
 func (n rawNode) name() string {
 	for _, s := range []string{n.Title, n.Description, n.Label, n.Help, n.Placeholder} {
 		if s = strings.TrimSpace(s); s != "" {
-			return truncate(s, maxValueRunes)
+			return textutil.TruncateRunes(s, maxValueRunes)
 		}
 	}
 	return ""
@@ -222,14 +222,6 @@ func (n rawNode) actionable() bool {
 		return true
 	}
 	return false
-}
-
-func truncate(s string, max int) string {
-	if utf8.RuneCountInString(s) <= max {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:max]) + "…"
 }
 
 // elemInfo is what Act needs of a numbered element.
@@ -335,7 +327,7 @@ func toElement(n rawNode, origin computer.Rect) computer.Element {
 		Secure:   n.secure(),
 	}
 	if n.HasValue && !e.Secure {
-		v := truncate(n.Value, maxValueRunes)
+		v := textutil.TruncateRunes(n.Value, maxValueRunes)
 		if v != e.Name {
 			e.Value = v
 		}

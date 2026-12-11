@@ -22,6 +22,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/scope"
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -431,7 +432,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 		}
 	}
 	if dec.Summary == "" {
-		dec.Summary = call.Name + " " + truncate(string(call.Args), 200)
+		dec.Summary = call.Name + " " + textutil.TruncateRunes(string(call.Args), 200)
 	}
 	dec, err := PreExecute.Run(d, ctx, dec, func(_ context.Context, x *Decision) (*Decision, error) { return x, nil })
 	if err != nil || dec == nil {
@@ -584,17 +585,6 @@ func validate(t *Tool, args json.RawMessage) error {
 		return fmt.Errorf("missing required: %s", strings.Join(missing, ", "))
 	}
 	return nil
-}
-
-func truncate(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…"
 }
 
 // Plugin provides the `tools` service. Config: {"requirePolicy": "rules"}

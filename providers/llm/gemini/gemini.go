@@ -47,6 +47,9 @@ type ProviderConfig struct {
 	DefaultModel    string            `json:"defaultModel,omitempty"`
 	Headers         map[string]string `json:"headers,omitempty"`
 	ThinkingBudgets map[string]int    `json:"thinkingBudgets,omitempty"`
+	// TimeoutConfig: headerTimeout (default 3m), idleTimeout (2m),
+	// requestTimeout (10m); "0" turns one off.
+	TimeoutConfig
 }
 
 // Config is the plugin config.
@@ -85,8 +88,9 @@ func New(c *kernel.Context, pc ProviderConfig) *Adapter {
 	}
 	a := &Adapter{
 		id: pc.ID, baseURL: strings.TrimSpace(pc.BaseURL), apiVersion: pc.APIVersion, defModel: pc.DefaultModel,
-		headers: pc.Headers, static: pc.Models, budgets: map[string]int{}, httpClient: &http.Client{},
-		cacheTTL: 5 * time.Minute,
+		headers: pc.Headers, static: pc.Models, budgets: map[string]int{},
+		httpClient: newHTTPClient(pc.ID, pc.TimeoutConfig.Resolve(defaultTimeouts)),
+		cacheTTL:   5 * time.Minute,
 	}
 	if a.baseURL != "" && !strings.HasSuffix(a.baseURL, "/") {
 		a.baseURL += "/"
@@ -465,7 +469,7 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	// one reply's computer actions run as a batch
 	batch := fmt.Sprintf("gemini_turn_%d_%d", time.Now().UnixNano(), a.seq.Add(1))
 	computer := a.computerTool(req, model) != nil
-	for resp, err := range cl.Models.GenerateContentStream(ctx, model, a.mapContents(model, req.Messages), a.config(req, model)) {
+	for resp, err := range cl.Models.GenerateContentStream(streaming(ctx), model, a.mapContents(model, req.Messages), a.config(req, model)) {
 		if err != nil {
 			return llm.Response{}, a.classifyErr(ctx, err, key)
 		}

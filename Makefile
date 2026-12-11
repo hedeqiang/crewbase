@@ -1,4 +1,4 @@
-.PHONY: build test vet check web desktop ios-sim ios-dev ios-ipa bin/crewd bin/crew
+.PHONY: build test vet fmt fmt-check check web desktop ios-sim ios-dev ios-ipa bin/crewd bin/crew
 
 apps/web/node_modules/.modules.yaml: apps/web/package.json apps/web/pnpm-lock.yaml
 	cd apps/web && (pnpm install --frozen-lockfile || pnpm install)
@@ -21,7 +21,13 @@ test:
 vet:
 	go vet ./...
 
-check: vet test
+fmt:
+	gofmt -w $$(git ls-files '*.go')
+
+fmt-check:
+	@out=$$(gofmt -l $$(git ls-files '*.go')); if [ -n "$$out" ]; then echo "needs gofmt:"; echo "$$out"; exit 1; fi
+
+check: fmt-check vet test
 
 web: apps/web/node_modules/.modules.yaml
 	cd apps/web && pnpm build

@@ -36,6 +36,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
 // VaultDir is the vault folder under a data root.
@@ -241,16 +243,16 @@ func (v *Vault) Delete(_ context.Context, id string) error {
 	return v.save()
 }
 
-// values returns every decrypted value currently stored in the vault (for
-// seeding redaction tracking at startup).
-func (v *Vault) values() []string {
+// values returns every decrypted value currently stored in the vault, by
+// id (for seeding redaction tracking at startup).
+func (v *Vault) values() map[string]string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	_ = v.reload(false)
-	out := make([]string, 0, len(v.data.Items))
+	out := make(map[string]string, len(v.data.Items))
 	for id, s := range v.data.Items {
 		if pt, err := v.open(id, s); err == nil && pt != "" {
-			out = append(out, pt)
+			out[id] = pt
 		}
 	}
 	return out
@@ -275,31 +277,9 @@ func (v *Vault) List() ([]VaultItem, error) {
 	return out, nil
 }
 
-// writeFileAtomic writes b to p (0600) through a temp file and a rename.
-func writeFileAtomic(p string, b []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(p), "."+filepath.Base(p)+".*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if err := f.Chmod(0o600); err != nil {
-		f.Close()
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
-}
+// writeFileAtomic writes b to p (0600) through a synced temp file, a
+// rename and a directory sync.
+func writeFileAtomic(p string, b []byte) error { return atomicfile.WriteFile(p, b, 0o600) }
 
 var vaultID = regexp.MustCompile(`^[A-Za-z0-9._@-]{1,128}/[A-Za-z0-9._@-]{1,128}$`)
 

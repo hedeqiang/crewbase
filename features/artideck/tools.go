@@ -27,7 +27,7 @@ const Group = "artideck"
 // Card is persisted in session events (artideck/artifact) to render an
 // interactive artifact card in the conversation timeline.
 type Card struct {
-	URL         string `json:"url"`                   // canonical id: artideck://<type>/<id>
+	URL         string `json:"url"` // canonical id: artideck://<type>/<id>
 	Title       string `json:"title,omitempty"`
 	Type        string `json:"type,omitempty"`        // artboard|document|whiteboard|html|slides|report|storyboard|verify
 	Root        string `json:"root,omitempty"`        // project directory or relative artifact path
@@ -35,7 +35,7 @@ type Card struct {
 	ExternalURL string `json:"externalUrl,omitempty"` // direct localhost URL for browser
 	Action      string `json:"action,omitempty"`
 	Agent       string `json:"agent,omitempty"`
-	Source      string `json:"source"`                // "artideck"
+	Source      string `json:"source"` // "artideck"
 }
 
 func (s *Service) registerTools() {
@@ -69,8 +69,8 @@ func (s *Service) artideckTool() *tools.Tool {
 			"Edit the returned native file directly with write_file/edit_file, then call action='check' to validate.",
 		Params: tools.Schema(map[string]any{
 			"action": map[string]any{
-				"type": "string",
-				"enum": []string{"start", "get", "check", "list", "changes", "modules", "tags", "scene", "canvas", "publish", "pull", "report", "storyboard", "stop"},
+				"type":        "string",
+				"enum":        []string{"start", "get", "check", "list", "changes", "modules", "tags", "scene", "canvas", "publish", "pull", "report", "storyboard", "stop"},
 				"description": "Operation to perform. Use 'start' to create/open an artifact, 'check' to validate edits, 'get' or 'list' to inspect artifacts, 'changes' to inspect human edits, 'publish' to share on Artideck Cloud.",
 			},
 			"artifact": map[string]any{
@@ -164,7 +164,7 @@ func (s *Service) artideckTool() *tools.Tool {
 
 func (s *Service) commentsTool() *tools.Tool {
 	return &tools.Tool{
-		Name: "ArtideckComments",
+		Name:        "ArtideckComments",
 		Description: "Read and respond to human feedback on an Artideck artifact: comments, inline document asks, artboard option choices/rounds, and verify pass/reject/waive verdicts.",
 		Params: tools.Schema(map[string]any{
 			"action": map[string]any{

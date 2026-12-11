@@ -3,20 +3,22 @@ import { TodoBar } from "./TodoBar";
 import { FeedCtx, PinnedBar, SelectionActions } from "./MsgExtras";
 import { Skeleton } from "./Skeleton";
 import type { Draft } from "./agentDraft";
-import { lazy, Suspense, useEffect, useMemo } from "react";
+import { Suspense, useEffect, useMemo } from "react";
+import { lazyRetry } from "../lib/chunks";
 
-const Welcome = lazy(() => import("./Welcome").then((m) => ({ default: m.Welcome })));
-const GoalBanner = lazy(() => import("./GoalBanner").then((m) => ({ default: m.GoalBanner })));
+const Welcome = lazyRetry(() => import("./Welcome").then((m) => ({ default: m.Welcome })));
+const GoalBanner = lazyRetry(() => import("./GoalBanner").then((m) => ({ default: m.GoalBanner })));
 import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { project } from "../projection";
-import { loadSession, toast, useStore, sessionAgent } from "../store";
+import { loadSession, toast, useStore, agentOfSession } from "../store";
 import { useSlot } from "./UISlots";
 import { type MsgActions, MsgCtx } from "./conversation/context";
 import { findMsg } from "./conversation/util";
 import { Feed } from "./conversation/Feed";
 import { Composer } from "./conversation/Composer";
 import { AutoDraftResolver } from "./conversation/autoDraft";
+import { errMsg } from "../lib/errors";
 
 export function Conversation({ onTemplate }: { onTemplate?: (d: Partial<Draft>) => void } = {}) {
   const current = useStore((s) => s.current);
@@ -29,7 +31,7 @@ export function Conversation({ onTemplate }: { onTemplate?: (d: Partial<Draft>) 
   useEffect(() => {
     if (current) void loadSession(current);
   }, [current]);
-  const agent = useMemo(() => sessionAgent(current), [current, sessions, agents, channels]);
+  const agent = useMemo(() => agentOfSession(current, { sessions, agents, channels }), [current, sessions, agents, channels]);
   const channel = current ? channels[current] : undefined;
 
   // until the list has arrived nothing is empty: the shape of a
@@ -78,8 +80,8 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
               try {
                 await API.resend(agent.id, { session: sessionId, seq, text, model: override ?? undefined });
                 return true;
-              } catch (e: any) {
-                toast(t("msg.resendFailed", { error: e?.message ?? String(e) }));
+              } catch (e) {
+                toast(t("msg.resendFailed", { error: errMsg(e) }), "error");
                 return false;
               }
             },

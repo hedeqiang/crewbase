@@ -4,17 +4,19 @@
 import "../../styles/26-provider-detail.css";
 import { AddProviderDialog } from "./AddProvider";
 import { MagpieModelsDialog, ModelCatalog } from "./ModelSources";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Search } from "lucide-react";
 import { Head } from "./Head";
 import { API, type ModelInfo, type ProviderView, type UserProvider } from "../../api";
 import { t, type Key } from "../../i18n";
 import { providerName } from "../../format";
-import { refreshModels, setState, toast, useStore, resync } from "../../store";
+import { refreshModels, resync, setState, toast, toastError, useStore } from "../../store";
 import { Routing } from "./Routing";
 import { ProviderMark } from "../ProviderMark";
 import { confirmDialog } from "../Confirm";
 import { ProviderDetail } from "./ProviderDetail";
+import { usePolling } from "../../lib/usePolling";
+import { errMsg } from "../../lib/errors";
 
 function providerState(p: ProviderView, exhausted: boolean): "ok" | "err" | "" {
   if (p.error || exhausted) return "err";
@@ -34,14 +36,10 @@ export function Models() {
 
   // 额度 changes while you look (and was read when the app started, maybe
   // before a gateway had it): fresh on opening, then every minute
-  useEffect(() => {
-    void refreshModels();
-    const iv = window.setInterval(() => document.visibilityState === "visible" && void refreshModels(), 60_000);
-    return () => window.clearInterval(iv);
-  }, []);
+  usePolling(refreshModels, 60_000);
 
   const [userProv, setUserProv] = useState<UserProvider[]>([]);
-  const pname = (id: string) => userProv.find((u) => u.id === id)?.name || providerName(id);
+  const pname = useCallback((id: string) => userProv.find((u) => u.id === id)?.name || providerName(id), [userProv]);
   const loadUser = () =>
     API.providers()
       .then((r) => setUserProv(r.providers))
@@ -66,8 +64,7 @@ export function Models() {
       if (ps.length) out.push([kind, ps]);
     }
     return out;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [providers, q, userProv]);
+  }, [providers, q, pname]);
 
   const cur = providers.find((p) => p.id === sel) ?? groups[0]?.[1][0];
 
@@ -76,18 +73,20 @@ export function Models() {
   const [sw, setSw] = useState<{ provider: string; models: ModelInfo[] } | null>(null);
   const [swBusy, setSwBusy] = useState<string | null>(null);
   const [editingList, setEditingList] = useState(false);
-  useEffect(() => setEditingList(false), [cur?.id]);
+  const curId = cur?.id;
+  const curModels = cur?.models; // asked again when the provider's list changes
+  useEffect(() => setEditingList(false), [curId]);
   useEffect(() => {
-    if (!cur || !editingList) return;
+    if (!curId || !editingList) return;
     let live = true;
-    API.modelSwitches(cur.id).then(
-      (r) => live && setSw({ provider: cur.id, models: r.models ?? [] }),
+    API.modelSwitches(curId).then(
+      (r) => live && setSw({ provider: curId, models: r.models ?? [] }),
       () => live && setSw(null),
     );
     return () => {
       live = false;
     };
-  }, [cur?.id, cur?.models, editingList]);
+  }, [curId, curModels, editingList]);
 
   const listed = cur
     ? editingList && sw?.provider === cur.id && sw.models.length
@@ -103,8 +102,8 @@ export function Models() {
       setSw({ provider: cur.id, models: r.models ?? [] });
       toast(t(m.enabled === false ? "set.modelOnToast" : "set.modelOffToast", { name: m.name || m.id }));
       void refreshModels();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setSwBusy(null);
     }
@@ -117,8 +116,8 @@ export function Models() {
       toast(t("ap.removed", { name: up.name || up.id }));
       await resync();
       void loadUser();
-    } catch (e: any) {
-      toast(t("ap.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("ap.failed", { error: errMsg(e) }), "error");
     }
   };
 

@@ -380,7 +380,7 @@ func (s *Service) Make(ctx context.Context, ss *session.Session, req Request) (D
 	if !ok {
 		return Draft{}, fmt.Errorf("unknown agent %q", agentID)
 	}
-	text, from, upto := transcript(ss.Events(), a.ID(), req.Upto, req.Scope)
+	text, from, upto := transcript(ss.View(), a.ID(), req.Upto, req.Scope)
 	if strings.TrimSpace(text) == "" {
 		return Draft{}, errors.New("nothing in this stretch of conversation to draft from")
 	}

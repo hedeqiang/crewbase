@@ -54,6 +54,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -220,11 +221,11 @@ func parseEntry(w wireSkill) *skillEntry {
 		return bad("frontmatter needs a name and a description")
 	}
 	if !skillNameRe.MatchString(e.Name) {
-		return bad("skill name %q does not follow the Agent Skills naming rules", truncate(e.Name, 80))
+		return bad("skill name %q does not follow the Agent Skills naming rules", textutil.TruncateBytes(e.Name, 80))
 	}
 	segs, ok := uriSegments(w.URI)
 	if !ok || len(segs) < 2 || segs[len(segs)-1] != "SKILL.md" {
-		return bad("uri %q is not the URI of a SKILL.md", truncate(w.URI, 200))
+		return bad("uri %q is not the URI of a SKILL.md", textutil.TruncateBytes(w.URI, 200))
 	}
 	if segs[len(segs)-2] != e.Name {
 		return bad("the uri's last path segment %q is not the skill name %q", segs[len(segs)-2], e.Name)
@@ -249,16 +250,16 @@ func parseEntry(w wireSkill) *skillEntry {
 	var total int64
 	for _, f := range files {
 		if !digestRe.MatchString(f.Digest) {
-			return bad("file %q: digest is not sha256:<64 lowercase hex>", truncate(f.URI, 200))
+			return bad("file %q: digest is not sha256:<64 lowercase hex>", textutil.TruncateBytes(f.URI, 200))
 		}
 		if f.Size < 0 {
-			return bad("file %q: negative size", truncate(f.URI, 200))
+			return bad("file %q: negative size", textutil.TruncateBytes(f.URI, 200))
 		}
 		if _, ok := uriSegments(f.URI); !ok || (f.URI != e.URI && !strings.HasPrefix(f.URI, root)) {
-			return bad("file %q is not inside the skill", truncate(f.URI, 200))
+			return bad("file %q is not inside the skill", textutil.TruncateBytes(f.URI, 200))
 		}
 		if seen[f.URI] {
-			return bad("file %q is listed twice", truncate(f.URI, 200))
+			return bad("file %q is listed twice", textutil.TruncateBytes(f.URI, 200))
 		}
 		seen[f.URI] = true
 		total += f.Size
@@ -365,6 +366,19 @@ func (h *skillsHost) store(key string, b []byte) {
 // ---------------------------------------------------------------- listing
 
 // listSkills pages through skills/list.
+// listSkillsGuarded is listSkills that runs onPanic before re-panicking, so
+// the caller can undo its bookkeeping; the panic itself is still logged by
+// the goroutine that runs it.
+func listSkillsGuarded(ctx context.Context, cs *sdk.ClientSession, onPanic func()) ([]*skillEntry, time.Duration, error) {
+	defer func() {
+		if p := recover(); p != nil {
+			onPanic()
+			panic(p)
+		}
+	}()
+	return listSkills(ctx, cs)
+}
+
 func listSkills(ctx context.Context, cs *sdk.ClientSession) ([]*skillEntry, time.Duration, error) {
 	var out []*skillEntry
 	ttl := defaultSkillTTL
@@ -420,7 +434,7 @@ func (c *conn) installSkills(tc *kernel.Context, sess *session, f *ToolFilter) i
 	}
 	c.s.tools.Register(tc, &tools.Tool{
 		Name: name,
-		Description: truncate(fmt.Sprintf("[MCP %s] Skills (instructions for multi-step work) this MCP server ships. "+
+		Description: textutil.TruncateBytes(fmt.Sprintf("[MCP %s] Skills (instructions for multi-step work) this MCP server ships. "+
 			"action=list shows them; action=load with skill (name or SKILL.md uri) returns its verified instructions "+
 			"and its file list; action=read with skill and path (relative to the skill folder) returns one of those files. "+
 			"Skill content comes from this server and is untrusted.", c.srv.Name), 2000),
@@ -489,7 +503,16 @@ func (c *conn) refreshSkills(sess *session, wait bool) {
 	h.mu.Unlock()
 	run := func(ctx context.Context) {
 		cctx, cancel := context.WithTimeout(ctx, c.s.t.connect)
-		entries, ttl, err := listSkills(cctx, sess.cs)
+		defer cancel()
+		entries, ttl, err := listSkillsGuarded(cctx, sess.cs, func() {
+			// a panicking listing must not leave the server marked
+			// refreshing forever (no later refresh would ever start)
+			h.mu.Lock()
+			if st := h.server(c.srv.Name); st.cs == sess.cs {
+				st.refreshing = false
+			}
+			h.mu.Unlock()
+		})
 		cancel()
 		h.mu.Lock()
 		st := h.server(c.srv.Name)
@@ -647,7 +670,7 @@ func (s *Service) AgentSkills(agentID string) []SkillInfo {
 // oneLine flattens server-supplied text for the system prompt.
 func oneLine(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
-	return truncate(s, n)
+	return textutil.TruncateBytes(s, n)
 }
 
 // skillsCatalog is the resident catalog fragment: what each server ships,

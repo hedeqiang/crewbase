@@ -13,6 +13,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/toolsbasic"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -366,7 +367,7 @@ func (s *Service) runScript(ctx context.Context, call tools.Call) (tools.Result,
 	ctx, done := s.track(ctx, call.Agent)
 	defer done()
 	apps, _ := s.scriptTargets(ctx, a)
-	l := ActionLog{Action: "script", Text: truncate(a.Source, 200)}
+	l := ActionLog{Action: "script", Text: textutil.TruncateRunes(a.Source, 200)}
 	live := Live{Agent: call.Agent, Action: "script"}
 	if len(apps) > 0 {
 		l.App, l.AppName = apps[0].ID, apps[0].Name

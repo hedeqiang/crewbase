@@ -5,14 +5,15 @@
 
 import { Skeleton } from "../Skeleton";
 import { Hand, MonitorOff, ShieldCheck } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { API, ApiError, desktop, type ComputerOverview, type DesktopPermission } from "../../api";
 import { t, type Key } from "../../i18n";
-import { toast, useStore } from "../../store";
+import { toastError, useStore } from "../../store";
 import { Head, Row } from "../Settings";
+import { errMsg } from "../../lib/errors";
 
 
-const fail = (e: any) => toast(e?.message ?? String(e));
+const fail = (e: unknown) => toastError(e);
 
 export function Computer() {
   const [ov, setOv] = useState<ComputerOverview | null>(null);
@@ -31,7 +32,7 @@ export function Computer() {
       (e) => {
         if (e instanceof ApiError && e.status === 404) setNone(true);
         else {
-          setLoadErr(e?.message ?? String(e));
+          setLoadErr(errMsg(e));
           fail(e);
         }
       },
@@ -181,13 +182,13 @@ function SysPerms({ ov }: { ov: ComputerOverview }) {
   const d = desktop();
   const [rows, setRows] = useState<DesktopPermission[] | null>(null);
   const [busy, setBusy] = useState("");
-  const load = () => d?.permissions?.().then(setRows, () => setRows(null));
+  const load = useCallback(() => d?.permissions?.().then(setRows, () => setRows(null)), [d]);
   useEffect(() => {
     void load();
     const back = () => document.visibilityState === "visible" && void load();
     window.addEventListener("focus", back);
     return () => window.removeEventListener("focus", back);
-  }, []);
+  }, [load]);
   const ids = ["accessibility", "screen-recording"] as const;
   const granted = (id: (typeof ids)[number]) => {
     const r = rows?.find((x) => x.id === id);

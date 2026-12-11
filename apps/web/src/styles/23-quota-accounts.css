@@ -3,7 +3,7 @@
 .qavendors { display: flex; flex-direction: column; gap: 12px; }
 .qavendor { border: 1px solid var(--border2); border-radius: var(--r-14); background: var(--surface); padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
 .qavh { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.qavh > b { font-size: var(--fs-15, 15px); font-weight: 600; }
+.qavh > b { font-size: var(--fs-15); font-weight: 600; }
 .qavmark { flex: none; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: var(--raised); border: 1px solid var(--border); }
 .qaexp { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; color: var(--text2); }
 .qaexp svg { transition: transform var(--dur-hover); }

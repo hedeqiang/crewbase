@@ -10,6 +10,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/vcs"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/internal/ids"
 )
 
 // OpenRequest opens a review (or asks for another round of an open one).
@@ -225,7 +226,7 @@ func (s *Service) Open(ctx context.Context, o OpenRequest) (Review, error) {
 	}
 	set := s.st.settings()
 	now := time.Now().UTC()
-	r := &Review{ID: newID("rv"), Repo: info.ID, RepoRoot: main, Worktree: wtID, Source: source, Target: target, Title: trunc(title, 200), Body: trunc(o.Body, 4000),
+	r := &Review{ID: ids.New("rv", 5), Repo: info.ID, RepoRoot: main, Worktree: wtID, Source: source, Target: target, Title: trunc(title, 200), Body: trunc(o.Body, 4000),
 		Author: author, Origin: s.origin(author), Reviewers: reviewers, State: RvOpen, Head: p.SourceHead, Base: p.Base, Round: 1, MaxRounds: set.MaxAutoRounds,
 		Comments: []Comment{}, Verdicts: []Verdict{}, Session: o.Session, Created: now, Updated: now}
 	if o.Draft {
@@ -479,7 +480,7 @@ func (s *Service) Submit(ctx context.Context, q SubmitRequest) (Review, error) {
 			if side != "old" {
 				side = "new"
 			}
-			x.Comments = append(x.Comments, Comment{ID: newID("cm"), Author: q.Actor, Path: c.Path, Line: max(c.Line, 0), Side: side, Severity: sev(c.Severity),
+			x.Comments = append(x.Comments, Comment{ID: ids.New("cm", 5), Author: q.Actor, Path: c.Path, Line: max(c.Line, 0), Side: side, Severity: sev(c.Severity),
 				Body: trunc(body, 4000), Commit: x.Head, Round: x.Round, Created: now})
 		}
 		x.Verdicts = append(x.Verdicts, Verdict{Reviewer: q.Actor, Decision: q.Decision, Body: trunc(strings.TrimSpace(q.Body), 4000), Commit: x.Head, Round: x.Round, At: now})

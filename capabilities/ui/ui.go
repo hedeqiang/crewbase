@@ -31,6 +31,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -285,16 +286,8 @@ func (s *Service) Run(ctx context.Context, slot, key, session string) (Result, e
 	if err != nil {
 		return Result{}, err
 	}
-	r.Toast = clip(r.Toast, 200)
+	r.Toast = textutil.FitRunes(r.Toast, 200)
 	return r, nil
-}
-
-func clip(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
 }
 
 func clampPanel(p Panel) Panel {
@@ -303,20 +296,20 @@ func clampPanel(p Panel) Panel {
 	}
 	for i := range p.Sections {
 		sec := &p.Sections[i]
-		sec.Title = clip(sec.Title, 80)
-		sec.Text = clip(sec.Text, 2000)
+		sec.Title = textutil.FitRunes(sec.Title, 80)
+		sec.Text = textutil.FitRunes(sec.Text, 2000)
 		if len(sec.Fields) > 50 {
 			sec.Fields = sec.Fields[:50]
 		}
 		for j := range sec.Fields {
 			f := &sec.Fields[j]
-			f.Label, f.Value = clip(f.Label, 80), clip(f.Value, 500)
+			f.Label, f.Value = textutil.FitRunes(f.Label, 80), textutil.FitRunes(f.Value, 500)
 			if checkHref(f.Href, false) != nil {
 				f.Href = ""
 			}
 		}
 	}
-	p.Empty = clip(p.Empty, 200)
+	p.Empty = textutil.FitRunes(p.Empty, 200)
 	if p.Sections == nil {
 		p.Sections = []Section{}
 	}

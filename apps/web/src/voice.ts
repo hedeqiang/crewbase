@@ -10,6 +10,7 @@
 import { getLang } from "./i18n";
 import { apiFetch } from "./tunnel";
 import { getToken } from "./api";
+import { errName } from "./lib/errors";
 
 type Rec = {
   lang: string;
@@ -18,13 +19,15 @@ type Rec = {
   start(): void;
   stop(): void;
   abort(): void;
-  onresult: ((e: any) => void) | null;
-  onerror: ((e: any) => void) | null;
+  onresult: ((e: RecResultEvent) => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
   onend: (() => void) | null;
 };
+/** The parts of SpeechRecognitionEvent read here (not in every DOM lib). */
+type RecResultEvent = { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> };
 
 function ctor(): (new () => Rec) | null {
-  const w = window as any;
+  const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
@@ -106,12 +109,12 @@ function cloudDictate(onText: (final: string, interim: string) => void, onEnd: (
   let finish: () => void = () => {
     stopped = true;
   };
-  (async () => {
+  void (async () => {
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
-    } catch (e: any) {
-      onEnd(e?.name === "NotAllowedError" || e?.name === "SecurityError" ? "denied" : "error");
+    } catch (e) {
+      onEnd(errName(e) === "NotAllowedError" || errName(e) === "SecurityError" ? "denied" : "error");
       return;
     }
     const ac = new AudioContext();
@@ -192,7 +195,7 @@ export function dictate(onText: (final: string, interim: string) => void, onEnd:
   r.interimResults = true;
   let final = "";
   let ended = false;
-  r.onresult = (e: any) => {
+  r.onresult = (e) => {
     let interim = "";
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const res = e.results[i];
@@ -201,7 +204,7 @@ export function dictate(onText: (final: string, interim: string) => void, onEnd:
     }
     onText(final, interim);
   };
-  r.onerror = (e: any) => {
+  r.onerror = (e) => {
     if (!ended) {
       ended = true;
       onEnd(e?.error === "not-allowed" || e?.error === "service-not-allowed" ? "denied" : e?.error === "no-speech" ? "silence" : e?.error || "error");

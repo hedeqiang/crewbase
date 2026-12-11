@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -34,7 +35,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				return gateway.NotFound()
 			}
 			// a plugin's own error message, shown on the card
-			return gateway.BadRequest("%s", clip(err.Error(), 300))
+			return gateway.BadRequest("%s", textutil.FitRunes(err.Error(), 300))
 		}
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/ui/panel", Devices: mobile,
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {

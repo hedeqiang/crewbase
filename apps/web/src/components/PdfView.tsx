@@ -7,6 +7,7 @@ import { Maximize2, Minus, Plus } from "lucide-react";
 import { useRawURL } from "../api";
 import { t } from "../i18n";
 import type { PDFDocumentProxy, PDFPageProxy } from "../lib/pdf";
+import { errMsg } from "../lib/errors";
 
 type Lib = typeof import("../lib/pdf");
 let lib: Promise<Lib> | null = null;
@@ -45,7 +46,7 @@ export function PdfView({ agent, path }: { agent: string; path: string }) {
       if (gone) return void d.loadingTask.destroy();
       setSizes(ss);
       setDoc(d);
-    })().catch((e) => !gone && setErr(e?.name === "PasswordException" ? t("pdf.locked") : e?.message ?? String(e)));
+    })().catch((e) => !gone && setErr(e?.name === "PasswordException" ? t("pdf.locked") : errMsg(e)));
     return () => {
       gone = true;
       void opened?.loadingTask.destroy();
@@ -89,9 +90,9 @@ export function PdfView({ agent, path }: { agent: string; path: string }) {
   // ⌘ + / − / 0 while the PDF is focused or hovered
   const keys = (e: React.KeyboardEvent) => {
     if (!(e.metaKey || e.ctrlKey)) return;
-    if (e.key === "=" || e.key === "+") (e.preventDefault(), step(1));
-    else if (e.key === "-") (e.preventDefault(), step(-1));
-    else if (e.key === "0") (e.preventDefault(), setZoom("fit"));
+    if (e.key === "=" || e.key === "+") { e.preventDefault(); step(1); }
+    else if (e.key === "-") { e.preventDefault(); step(-1); }
+    else if (e.key === "0") { e.preventDefault(); setZoom("fit"); }
   };
 
   // many PDFs (Chrome's among them) map CJK characters to their look-alike
@@ -197,7 +198,7 @@ function Page({ doc, n, w, h, scale, root }: { doc: PDFDocumentProxy; n: number;
       task?.cancel();
       text?.cancel();
     };
-  }, [near, scale]);
+  }, [doc, n, near, scale]);
   return (
     <div
       ref={el}

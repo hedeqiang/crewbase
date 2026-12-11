@@ -1,4 +1,5 @@
-import { lazy, memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazyRetry } from "../../lib/chunks";
 import { ChevronRight, Terminal, AlarmClock, Users, Minimize2, Monitor, Shield, ArrowRightLeft, Link2, UserRound, Pause, Archive, Play, HeartPulse, Target, CheckCircle2, AlertTriangle, Flag } from "lucide-react";
 import { parseRef, type AgentView } from "../../api";
 import { t, type Key } from "../../i18n";
@@ -16,10 +17,10 @@ import { Steps } from "./timeline";
 import { ApprovalCard } from "./approval";
 import { RetryButton } from "./other";
 
-const ArenaCard = lazy(() => import("./Arena").then((m) => ({ default: m.ArenaCard })));
-const MediaCard = lazy(() => import("../Media").then((m) => ({ default: m.MediaCard })));
+const ArenaCard = lazyRetry(() => import("./Arena").then((m) => ({ default: m.ArenaCard })));
+const MediaCard = lazyRetry(() => import("../Media").then((m) => ({ default: m.MediaCard })));
 
-function PluginFeedCard({ type, data }: { type: string; data: any }) {
+function PluginFeedCard({ type, data }: { type: string; data: unknown }) {
   const c = useSlot("conversation.node").find((x) => x.key === type);
   return c ? <PluginCard c={c} data={data} /> : null;
 }

@@ -76,7 +76,6 @@
 .hk-code svg { color: var(--muted); flex: none; }
 
 .hk-actions { display: flex; align-items: center; gap: 6px; flex: none; }
-.hk-act-btn { padding: 5px 10px; font-size: var(--fs-12); }
 
 .hk-last {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -177,5 +176,4 @@
   background: var(--surface); border: 1px solid var(--border);
 }
 .hk-preset-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.hk-preset-btn { padding: 3px 9px; font-size: var(--fs-11); }
 .hk-preset-name { font-size: var(--fs-13); font-weight: 600; color: var(--text); }

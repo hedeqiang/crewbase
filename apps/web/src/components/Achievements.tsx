@@ -16,7 +16,7 @@ import {
 } from "../api";
 import { kfmt, usd } from "../format";
 import { getLang, t, type Key } from "../i18n";
-import { openDesk, setState, toast, useStore } from "../store";
+import { openDesk, setState, toast, toastError, useStore } from "../store";
 import { CATEGORY_ART, FRAMES, SET_ART } from "./achievements/art";
 import { Avatar, FallbackAvatar } from "./Avatar";
 import { BadgeCrest } from "./BadgeCrest";
@@ -24,6 +24,8 @@ import { EmptyState } from "./EmptyState";
 import { ListToggle } from "./Header";
 import { Popover, useMenu } from "./Popover";
 import { Skeleton } from "./Skeleton";
+import { Dialog } from "./Dialog";
+import { errMsg } from "../lib/errors";
 
 const TIER_XP = [0, 10, 25, 60, 120, 250];
 const SET_XP = [0, 50, 120, 250, 500, 1000];
@@ -126,7 +128,7 @@ export function AchievementsPage() {
           setState({ achUnread: 0 });
         }
       },
-      (e) => n === seq.current && setErr(e?.message ?? String(e)),
+      (e) => n === seq.current && setErr(errMsg(e)),
     );
   }, [scope]);
 
@@ -150,8 +152,8 @@ export function AchievementsPage() {
     apply(next);
     try {
       apply((await AchievementsAPI.setPinned(next)).pinned);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
       load();
     }
   };
@@ -163,8 +165,8 @@ export function AchievementsPage() {
     try {
       const r = await AchievementsAPI.setTitle(id);
       setData((d) => (d ? { ...d, title: r.title } : d));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
 
@@ -784,8 +786,8 @@ function BountyBoard({ board, onChange }: { board: AchievementQuestBoard; onChan
       window.setTimeout(() => setBurst(-1), 1200);
       onChange(r.quests);
       setState((s) => ({ achTick: s.achTick + 1 }));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(-1);
     }
@@ -794,8 +796,8 @@ function BountyBoard({ board, onChange }: { board: AchievementQuestBoard; onChan
     setBusy(q.slot);
     try {
       onChange((await AchievementsAPI.rerollQuest(q.slot)).quests);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(-1);
     }
@@ -1094,13 +1096,8 @@ function BadgeDetailModal({
     AchievementsAPI.detail(badgeId)
       .then((r) => live && setDet(r))
       .catch(() => live && onClose());
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
     return () => {
       live = false;
-      window.removeEventListener("keydown", onKey);
     };
   }, [badgeId, onClose]);
 
@@ -1110,151 +1107,149 @@ function BadgeDetailModal({
   const pct = b ? Math.round(progressRatio(b) * 100) : 0;
 
   return (
-    <div className="scrim" role="presentation" onClick={onClose}>
-      <div className={`modal ach-modal t-${b?.tier ?? 0}`} role="dialog" aria-modal="true" aria-label={b ? badgeTitle(b) : undefined} onClick={(e) => e.stopPropagation()}>
-        <div className="ach-mhead">
-          <div className="ach-mhead-l">
-            {b && <span className={`tierpill t-${b.tier}`}>{t(`ach.tierFull.${b.tier}` as Key)}</span>}
-            {b && (
-              <span className={`ach-rarity r-${b.rarity}`}>
-                <i />
-                {t(`ach.rarity.${b.rarity}` as Key)}
-              </span>
-            )}
-            {b && (
-              <span className="small muted ach-mcat">
-                <CategoryMark cat={b.category} size={16} />
-                {t(`ach.cat.${b.category}` as Key)}
-              </span>
-            )}
-          </div>
-          <div className="ach-mhead-l">
-            {b && canPin && b.tier > 0 && (
-              <button
-                type="button"
-                className={"btn sm" + (b.pinned ? " pri" : " ghost")}
-                onClick={() => {
-                  onTogglePin(b.id);
-                  setDet((d) => (d ? { ...d, badge: { ...d.badge, pinned: !d.badge.pinned } } : d));
-                }}
-              >
-                <Pin size={12} />
-                {b.pinned ? t("ach.unpin") : t("ach.pin")}
-              </button>
-            )}
-            <button type="button" className="ix" aria-label={t("common.close")} onClick={onClose}>
-              <X size={14} />
-            </button>
-          </div>
-        </div>
-
-        <div className="ach-mbody">
-          {!b ? (
-            <Skeleton kind="rows" />
-          ) : (
-            <>
-              <div className={`ach-stage t-${shownTier}`} style={{ "--h": CATEGORY_ART[b.category].hue } as CSSProperties}>
-                <BadgeCrest id={b.id} tier={shownTier} size={128} hiddenLocked={b.hiddenLocked && previewTier === null} interactive />
-                <h3>{badgeTitle(b)}</h3>
-                {!b.hiddenLocked && <blockquote>{t(`ach.lore.${b.id}` as Key)}</blockquote>}
-                <p>{badgeDesc(b)}</p>
-                {!b.hiddenLocked && (
-                  <div className="ach-trackbox">
-                    <div className="ach-trackrow">
-                      <span>{t(`ach.how.${b.id}` as Key)}</span>
-                      <b>
-                        {fmtMetric(b.progress, b.unit)}
-                        {b.tier < b.maxTier && <em> / {fmtMetric(b.nextGoal, b.unit)}</em>}
-                      </b>
-                    </div>
-                    <div className={`ach-pbar t-${Math.min(5, b.tier + 1)}`}>
-                      <i style={{ width: `${pct}%` }} />
-                    </div>
-                    <span className="ach-previewhint">
-                      {previewTier !== null && previewTier !== b.tier
-                        ? t("ach.previewing", { tier: t(`ach.tierFull.${previewTier}` as Key) })
-                        : b.tier >= b.maxTier
-                          ? t("ach.maxedNote")
-                          : t("ach.toNext", { left: fmtMetric(Math.max(0, b.nextGoal - b.progress), b.unit), tier: t(`ach.tierFull.${b.tier + 1}` as Key) })}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {!b.hiddenLocked && (
-                <div>
-                  <div className="ach-sech">{t("ach.ladderTitle")}</div>
-                  <div className="ach-ladder">
-                    {[1, 2, 3, 4, 5].map((lv) => {
-                      const got = b.tier >= lv;
-                      const ul = b.unlockedTiers?.[String(lv)];
-                      return (
-                        <button
-                          key={lv}
-                          type="button"
-                          className={"ach-step" + (got ? " got" : "") + (shownTier === lv ? " viewing" : "")}
-                          onClick={() => setPreviewTier(lv)}
-                        >
-                          <BadgeCrest id={b.id} tier={lv} size={46} showPips={false} />
-                          <span className={`tierpill t-${lv}`}>{t(`ach.tier.${lv}` as Key)}</span>
-                          <b>{fmtMetric(b.thresholds[lv - 1], b.unit)}</b>
-                          {got ? <em>{ul?.at ? new Date(ul.at).toLocaleDateString(locale, { month: "numeric", day: "numeric" }) : <Check size={11} />}</em> : <span>+{TIER_XP[lv]} XP</span>}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {(b.sets?.length ?? 0) > 0 && (
-                <div>
-                  <div className="ach-sech">{t("ach.partOf")}</div>
-                  <div className="ach-setchips">
-                    {b.sets!.map((sid) => {
-                      const art = SET_ART[sid];
-                      const Icon = art?.icon ?? Star;
-                      return (
-                        <button key={sid} type="button" className="ach-setchip" style={{ "--h": art?.hue ?? 45 } as CSSProperties} onClick={onOpenSet}>
-                          <Icon size={12} />
-                          {t(`ach.set.${sid}` as Key)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {b.scope === "global" ? (
-                <div className="small muted">{t("ach.globalOnlyNote")}</div>
-              ) : (
-                det &&
-                det.contributors.length > 0 && (
-                  <div className="ach-contrib">
-                    <div className="ach-sech">{t("ach.contribTitle")}</div>
-                    {det.contributors.map((c) => {
-                      const live = liveAgents[c.agentId];
-                      return (
-                        <div key={c.agentId} className="ach-crow">
-                          <span className="ach-cname">
-                            {live ? <Avatar agent={live} size={18} /> : <FallbackAvatar id={c.agentId} name={c.name} size={18} />}
-                            <span>{c.name}</span>
-                          </span>
-                          <span className="ach-cbar">
-                            <i style={{ width: `${Math.max(4, Math.round(c.share * 100))}%` }} />
-                          </span>
-                          <span className="ach-cval">
-                            {fmtMetric(c.progress, b.unit)} · {t(`ach.tier.${c.tier}` as Key)}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )
-              )}
-            </>
+    <Dialog onClose={onClose} className={`ach-modal t-${b?.tier ?? 0}`} label={b ? badgeTitle(b) : t("ach.title")}>
+      <div className="ach-mhead">
+        <div className="ach-mhead-l">
+          {b && <span className={`tierpill t-${b.tier}`}>{t(`ach.tierFull.${b.tier}` as Key)}</span>}
+          {b && (
+            <span className={`ach-rarity r-${b.rarity}`}>
+              <i />
+              {t(`ach.rarity.${b.rarity}` as Key)}
+            </span>
+          )}
+          {b && (
+            <span className="small muted ach-mcat">
+              <CategoryMark cat={b.category} size={16} />
+              {t(`ach.cat.${b.category}` as Key)}
+            </span>
           )}
         </div>
+        <div className="ach-mhead-l">
+          {b && canPin && b.tier > 0 && (
+            <button
+              type="button"
+              className={"btn sm" + (b.pinned ? " pri" : " ghost")}
+              onClick={() => {
+                onTogglePin(b.id);
+                setDet((d) => (d ? { ...d, badge: { ...d.badge, pinned: !d.badge.pinned } } : d));
+              }}
+            >
+              <Pin size={12} />
+              {b.pinned ? t("ach.unpin") : t("ach.pin")}
+            </button>
+          )}
+          <button type="button" className="ix" aria-label={t("common.close")} onClick={onClose}>
+            <X size={14} />
+          </button>
+        </div>
       </div>
-    </div>
+
+      <div className="ach-mbody">
+        {!b ? (
+          <Skeleton kind="rows" />
+        ) : (
+          <>
+            <div className={`ach-stage t-${shownTier}`} style={{ "--h": CATEGORY_ART[b.category].hue } as CSSProperties}>
+              <BadgeCrest id={b.id} tier={shownTier} size={128} hiddenLocked={b.hiddenLocked && previewTier === null} interactive />
+              <h3>{badgeTitle(b)}</h3>
+              {!b.hiddenLocked && <blockquote>{t(`ach.lore.${b.id}` as Key)}</blockquote>}
+              <p>{badgeDesc(b)}</p>
+              {!b.hiddenLocked && (
+                <div className="ach-trackbox">
+                  <div className="ach-trackrow">
+                    <span>{t(`ach.how.${b.id}` as Key)}</span>
+                    <b>
+                      {fmtMetric(b.progress, b.unit)}
+                      {b.tier < b.maxTier && <em> / {fmtMetric(b.nextGoal, b.unit)}</em>}
+                    </b>
+                  </div>
+                  <div className={`ach-pbar t-${Math.min(5, b.tier + 1)}`}>
+                    <i style={{ width: `${pct}%` }} />
+                  </div>
+                  <span className="ach-previewhint">
+                    {previewTier !== null && previewTier !== b.tier
+                      ? t("ach.previewing", { tier: t(`ach.tierFull.${previewTier}` as Key) })
+                      : b.tier >= b.maxTier
+                        ? t("ach.maxedNote")
+                        : t("ach.toNext", { left: fmtMetric(Math.max(0, b.nextGoal - b.progress), b.unit), tier: t(`ach.tierFull.${b.tier + 1}` as Key) })}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {!b.hiddenLocked && (
+              <div>
+                <div className="ach-sech">{t("ach.ladderTitle")}</div>
+                <div className="ach-ladder">
+                  {[1, 2, 3, 4, 5].map((lv) => {
+                    const got = b.tier >= lv;
+                    const ul = b.unlockedTiers?.[String(lv)];
+                    return (
+                      <button
+                        key={lv}
+                        type="button"
+                        className={"ach-step" + (got ? " got" : "") + (shownTier === lv ? " viewing" : "")}
+                        onClick={() => setPreviewTier(lv)}
+                      >
+                        <BadgeCrest id={b.id} tier={lv} size={46} showPips={false} />
+                        <span className={`tierpill t-${lv}`}>{t(`ach.tier.${lv}` as Key)}</span>
+                        <b>{fmtMetric(b.thresholds[lv - 1], b.unit)}</b>
+                        {got ? <em>{ul?.at ? new Date(ul.at).toLocaleDateString(locale, { month: "numeric", day: "numeric" }) : <Check size={11} />}</em> : <span>+{TIER_XP[lv]} XP</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {(b.sets?.length ?? 0) > 0 && (
+              <div>
+                <div className="ach-sech">{t("ach.partOf")}</div>
+                <div className="ach-setchips">
+                  {b.sets!.map((sid) => {
+                    const art = SET_ART[sid];
+                    const Icon = art?.icon ?? Star;
+                    return (
+                      <button key={sid} type="button" className="ach-setchip" style={{ "--h": art?.hue ?? 45 } as CSSProperties} onClick={onOpenSet}>
+                        <Icon size={12} />
+                        {t(`ach.set.${sid}` as Key)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {b.scope === "global" ? (
+              <div className="small muted">{t("ach.globalOnlyNote")}</div>
+            ) : (
+              det &&
+              det.contributors.length > 0 && (
+                <div className="ach-contrib">
+                  <div className="ach-sech">{t("ach.contribTitle")}</div>
+                  {det.contributors.map((c) => {
+                    const live = liveAgents[c.agentId];
+                    return (
+                      <div key={c.agentId} className="ach-crow">
+                        <span className="ach-cname">
+                          {live ? <Avatar agent={live} size={18} /> : <FallbackAvatar id={c.agentId} name={c.name} size={18} />}
+                          <span>{c.name}</span>
+                        </span>
+                        <span className="ach-cbar">
+                          <i style={{ width: `${Math.max(4, Math.round(c.share * 100))}%` }} />
+                        </span>
+                        <span className="ach-cval">
+                          {fmtMetric(c.progress, b.unit)} · {t(`ach.tier.${c.tier}` as Key)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            )}
+          </>
+        )}
+      </div>
+    </Dialog>
   );
 }

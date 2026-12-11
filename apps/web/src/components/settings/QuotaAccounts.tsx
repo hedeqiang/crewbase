@@ -12,7 +12,7 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, Wallet } from "lucide-react";
 import type { QuotaAccount, QuotaAccountWindow } from "../../api";
-import { t } from "../../i18n";
+import { t, type Key } from "../../i18n";
 import { until } from "../../format";
 import { IconMark, vendorIcon } from "../ProviderMark";
 
@@ -54,7 +54,7 @@ const NAMES: Record<string, string> = {
 };
 function windowName(n: string): string {
   const k = NAMES[n.trim().toLowerCase()];
-  return k ? t(k as any) : n;
+  return k ? t(k as Key) : n;
 }
 
 const UNLIMITED = /^(unlimited|∞|无限)$/i;
@@ -109,7 +109,7 @@ function summary(accts: QuotaAccount[]): QuotaAccountWindow[] {
   const by = new Map<string, QuotaAccountWindow[]>();
   for (const a of accts)
     for (const w of a.windows ?? []) {
-      if (!by.has(w.name)) (order.push(w.name), by.set(w.name, []));
+      if (!by.has(w.name)) { order.push(w.name); by.set(w.name, []); }
       by.get(w.name)!.push(w);
     }
   return order.map((name) => {
@@ -164,7 +164,10 @@ function VendorCard({ vendor, accts }: { vendor: string; accts: QuotaAccount[] }
   const name = accts[0].vendorName || vendor;
   const many = accts.length > 1;
   const subs = accts.filter((a) => !a.balance);
-  const sum = useMemo(() => (many && subs.length > 1 ? summary(subs) : []), [accts]);
+  const sum = useMemo(() => {
+    const subs = accts.filter((a) => !a.balance);
+    return accts.length > 1 && subs.length > 1 ? summary(subs) : [];
+  }, [accts]);
   const toggle = () => {
     const next = !open;
     setOpen(next);
@@ -213,7 +216,7 @@ export function QuotaAccounts({ accounts, solo }: { accounts: QuotaAccount[]; so
     const order: string[] = [];
     const m = new Map<string, QuotaAccount[]>();
     for (const a of accounts) {
-      if (!m.has(a.vendor)) (order.push(a.vendor), m.set(a.vendor, []));
+      if (!m.has(a.vendor)) { order.push(a.vendor); m.set(a.vendor, []); }
       m.get(a.vendor)!.push(a);
     }
     // subscriptions first, prepaid balances after

@@ -10,6 +10,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/computer"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 )
 
 // step is one action as the model writes it.
@@ -415,7 +416,7 @@ func (s *Service) one(ctx context.Context, call tools.Call, app computer.App, a 
 		l.ElementName, l.ElementRole = el.Name, el.Role
 	}
 	if a.Text != "" {
-		l.Text = truncate(a.Text, 80)
+		l.Text = textutil.TruncateRunes(a.Text, 80)
 	}
 	live := Live{Agent: call.Agent, App: app.ID, AppName: app.Name, Action: string(a.Kind), Foreground: a.Foreground()}
 	s.setLive(live)
@@ -510,13 +511,6 @@ func describe(a computer.Action, el *computer.Element) string {
 		return fmt.Sprintf("drag (%.0f, %.0f) → (%.0f, %.0f)", a.X, a.Y, a.ToX, a.ToY)
 	}
 	return string(a.Kind) + " " + target
-}
-
-func truncate(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "…"
-	}
-	return s
 }
 
 // ---------------------------------------------------------------- definitions

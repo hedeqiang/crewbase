@@ -62,7 +62,7 @@ export function useProfile(agent: AgentView) {
     return () => {
       live = false;
     };
-  }, [agent.id, agent.status]);
+  }, [agent.id, agent.kind, agent.status]);
   return p;
 }
 

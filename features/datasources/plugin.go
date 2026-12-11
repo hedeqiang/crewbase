@@ -35,6 +35,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		if err != nil {
 			return err
 		}
+		c.Defer(svc.Close)
 		if larkSvc, ok := kernel.Lookup[*lark.Service](c, lark.ServiceKey); ok {
 			svc.SetLarkRunner(larkSvc)
 		}

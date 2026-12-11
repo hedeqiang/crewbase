@@ -2,7 +2,6 @@
    finished turn, the 做成例行 turn action, and the routine brought into
    view in 自动化. */
 
-.mact.c2r-btn.on { color: var(--accent-text); background: var(--accent-soft); }
 
 .c2r { margin-top: 10px; max-width: 720px; border: 1px solid var(--border); border-radius: var(--r-14); background: var(--surface); overflow: hidden; animation: c2r-in .22s var(--ease-out, ease-out); }
 @keyframes c2r-in { from { opacity: 0; translate: 0 6px; } }

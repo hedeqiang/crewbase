@@ -112,7 +112,7 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	if err != nil {
 		return Breakdown{}, nil, err
 	}
-	events := ss.Events()
+	events := ss.View() // read-only: no copy of the whole history
 	ctx := context.Background()
 	ref := s.currentModel(a, events)
 	win := s.window(ctx, ref)
@@ -349,7 +349,7 @@ func (s *Service) CompactNow(ctx context.Context, agentID, sessionID string) (Re
 	if err != nil {
 		return Result{}, err
 	}
-	return s.compact(ctx, a, ss, s.currentModel(a, ss.Events()), "manual")
+	return s.compact(ctx, a, ss, s.currentModel(a, ss.View()), "manual")
 }
 
 // NewConversation starts a fresh direct session for the same agent

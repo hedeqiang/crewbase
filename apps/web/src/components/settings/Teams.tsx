@@ -1,14 +1,15 @@
 import { Check, ChevronRight, Globe, Lock, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { API, DEFAULT_TEAM, teamOf, type MemberView, type TeamRole, type TeamView, type TeamVisibility } from "../../api";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
-import { refreshAgents, refreshTeams, switchTeam, toast, useStore } from "../../store";
+import { refreshAgents, refreshTeams, switchTeam, toast, toastError, useStore } from "../../store";
 import { kfmt, modeLabel } from "../../format";
 import { Avatar } from "../Avatar";
 import { Popover, useMenu } from "../Popover";
 import { Head } from "../Settings";
 import { confirmDialog } from "../Confirm";
+import { Dialog } from "../Dialog";
 
 const COLORS = ["#3b32c4", "#24b07e", "#f2b33d", "#e5484d", "#3987e5", "#d651c8", "#1fb5a8", "#ef8a45"];
 
@@ -30,8 +31,8 @@ async function run(fn: () => Promise<unknown>, ok?: string) {
     if (ok) toast(ok);
     await Promise.all([refreshTeams(), refreshAgents()]);
     return true;
-  } catch (e: any) {
-    toast(e?.message ?? String(e));
+  } catch (e) {
+    toastError(e);
     return false;
   }
 }
@@ -491,8 +492,7 @@ function NewTeamDialog({ onClose, onCreated }: { onClose: () => void; onCreated:
   };
   return (
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="ntTitle">
+      <Dialog onClose={onClose} labelledBy="ntTitle">
         <div className="mhd">
           <h3 id="ntTitle">{t("teams.new")}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
@@ -517,7 +517,7 @@ function NewTeamDialog({ onClose, onCreated }: { onClose: () => void; onCreated:
           <input className="fi" autoFocus value={name} maxLength={40} onChange={(e) => setName(e.target.value)} placeholder={t("teams.namePh")} />
           <div className="ntcolors">
             {COLORS.map((c) => (
-              <button key={c} type="button" className="dotc" style={{ ["--c" as any]: c }} aria-pressed={color === c} aria-label={c} onClick={() => setColor(c)} />
+              <button key={c} type="button" className="dotc" style={{ "--c": c } as CSSProperties} aria-pressed={color === c} aria-label={c} onClick={() => setColor(c)} />
             ))}
           </div>
           <div className="ntvis" role="radiogroup">
@@ -540,7 +540,7 @@ function NewTeamDialog({ onClose, onCreated }: { onClose: () => void; onCreated:
             </button>
           </div>
         </form>
-      </div>
+      </Dialog>
     </>
   );
 }

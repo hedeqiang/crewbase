@@ -46,6 +46,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/attachments"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/internal/vecindex"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -142,9 +143,12 @@ var (
 
 // Service is the library.
 type Service struct {
-	root string // <data root>/library
-	db   *sql.DB
-	ocr  func() attachments.OCR
+	root string  // <data root>/library
+	db   *sql.DB // the writer: one connection, serialised with indexing
+	// rdb is a read-only pool for searches: in WAL mode readers do not wait
+	// for the writer, so a search never queues behind indexing.
+	rdb *sql.DB
+	ocr func() attachments.OCR
 
 	mu      sync.Mutex // serialises writes
 	pending chan int64 // items whose text still has to be extracted
@@ -167,7 +171,8 @@ func Open(root string) (*Service, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(root, "index.sqlite")+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-32000)&_pragma=temp_store(MEMORY)")
+	dsn := filepath.Join(root, "index.sqlite") + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-32000)&_pragma=temp_store(MEMORY)"
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
@@ -180,18 +185,32 @@ func Open(root string) (*Service, error) {
 		db.Close()
 		return nil, fmt.Errorf("library vector index: %w", err)
 	}
-	s := &Service{root: root, db: db, pending: make(chan int64, 256), sumKick: make(chan struct{}, 1)}
-	s.initSemantic()
-	if err := s.linksInit(); err != nil {
+	// opened after the writer created the file and switched it to WAL
+	rdb, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	rdb.SetMaxOpenConns(readConns)
+	rdb.SetMaxIdleConns(readConns)
+	s := &Service{root: root, db: db, rdb: rdb, pending: make(chan int64, 256), sumKick: make(chan struct{}, 1)}
+	fail := func(err error) (*Service, error) {
+		rdb.Close()
 		db.Close()
 		return nil, fmt.Errorf("library index: %w", err)
 	}
+	s.initSemantic()
+	if err := s.linksInit(); err != nil {
+		return fail(err)
+	}
 	if err := s.migratePassages(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("library index: %w", err)
+		return fail(err)
 	}
 	return s, nil
 }
+
+// readConns is the size of the read-only search pool.
+const readConns = 4
 
 const schema = `
 CREATE TABLE IF NOT EXISTS items (
@@ -218,7 +237,13 @@ CREATE VIRTUAL TABLE IF NOT EXISTS texts_tri USING fts5(body, content='texts', c
 `
 
 // Close closes the index.
-func (s *Service) Close() error { return s.db.Close() }
+func (s *Service) Close() error {
+	rerr := s.rdb.Close()
+	if err := s.db.Close(); err != nil {
+		return err
+	}
+	return rerr
+}
 
 // Root is the library folder.
 func (s *Service) Root() string { return s.root }
@@ -435,8 +460,11 @@ func scanItem(sc interface{ Scan(...any) error }) (Item, error) {
 	return it, nil
 }
 
-func (s *Service) get(id int64) (Item, error) {
-	it, err := scanItem(s.db.QueryRow(`SELECT `+cols+` FROM items WHERE id = ?`, id))
+func (s *Service) get(id int64) (Item, error) { return s.getFrom(context.Background(), s.db, id) }
+
+// getFrom reads item id through db (the writer, or the read pool).
+func (s *Service) getFrom(ctx context.Context, db *sql.DB, id int64) (Item, error) {
+	it, err := scanItem(db.QueryRowContext(ctx, `SELECT `+cols+` FROM items WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Item{}, ErrNotFound
 	}
@@ -514,7 +542,7 @@ func (s *Service) Get(v Viewer, id int64) (Item, error) {
 	if !v.sees(it) {
 		return Item{}, ErrNotFound
 	}
-	it.Summary, it.Keywords = s.summaryOf(id)
+	it.Summary, it.Keywords = s.summaryOf(context.Background(), id)
 	return it, nil
 }
 
@@ -593,12 +621,12 @@ func (s *Service) Search(ctx context.Context, v Viewer, q string, limit int) ([]
 	// each hit's best passage: a focused snippet, its place, where to read
 	withPassages := func(hits []Hit, table, match, like string) []Hit {
 		for i := range hits {
-			if p, snip, ok := s.bestPassage(hits[i].ID, table, match, like); ok {
+			if p, snip, ok := s.bestPassage(ctx, hits[i].ID, table, match, like); ok {
 				hits[i].Passage = &p
 				if strings.TrimSpace(snip) != "" {
 					hits[i].Snippet = snip
 				}
-			} else if sum, _ := s.summaryOf(hits[i].ID); sum != "" && !strings.Contains(strings.ToLower(hits[i].Name+" "+hits[i].Title), strings.ToLower(strings.Trim(match, `"*`))) {
+			} else if sum, _ := s.summaryOf(ctx, hits[i].ID); sum != "" && !strings.Contains(strings.ToLower(hits[i].Name+" "+hits[i].Title), strings.ToLower(strings.Trim(match, `"*`))) {
 				// matched by its summary or keywords: show the summary, not the keyword list
 				hits[i].Snippet, hits[i].BySummary = sum, true
 			}
@@ -606,7 +634,7 @@ func (s *Service) Search(ctx context.Context, v Viewer, q string, limit int) ([]
 		return hits
 	}
 	run := func(table, match string) ([]Hit, error) {
-		rows, err := s.db.Query(`SELECT `+icols+`, snippet(`+table+`, 0, '«', '»', '…', 18)
+		rows, err := s.rdb.QueryContext(ctx, `SELECT `+icols+`, snippet(`+table+`, 0, '«', '»', '…', 18)
 			FROM `+table+` JOIN items i ON i.id = `+table+`.rowid WHERE `+table+` MATCH ? AND `+where+` ORDER BY `+table+`.rank LIMIT ?`,
 			append(append([]any{match}, args...), limit)...)
 		if err != nil {
@@ -632,53 +660,101 @@ func (s *Service) Search(ctx context.Context, v Viewer, q string, limit int) ([]
 		return out, rows.Err()
 	}
 	var lexHits []Hit
+	cjk := hasCJK(q)
+	try := func(table, passages, m string) (bool, error) {
+		if m == "" || len(lexHits) > 0 {
+			return len(lexHits) > 0, nil
+		}
+		h, err := run(table, m)
+		if err != nil {
+			return false, err
+		}
+		if len(h) > 0 {
+			lexHits = withPassages(h, passages, m, "")
+		}
+		return len(lexHits) > 0, nil
+	}
 	for _, op := range []string{"AND", "OR"} {
-		if hasCJK(q) {
-			if m := trigramQuery(q, op); m != "" {
-				h, err := run("texts_tri", m)
+		if cjk {
+			if done, err := try("texts_tri", "passages_tri", trigramQuery(q, op)); err != nil || done {
 				if err != nil {
 					return nil, err
 				}
-				if len(h) > 0 {
-					lexHits = withPassages(h, "passages_tri", m, "")
-					break
-				}
-			}
-		}
-		if m := ftsQuery(q, op); m != "" {
-			h, err := run("texts_fts", m)
-			if err != nil {
-				return nil, err
-			}
-			if len(h) > 0 {
-				lexHits = withPassages(h, "passages_fts", m, "")
 				break
 			}
 		}
-	}
-	if len(lexHits) == 0 {
-		// short CJK words: a substring match on the text
-		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
-		rows, err := s.db.Query(`SELECT `+icols+` FROM texts t JOIN items i ON i.id = t.id WHERE t.body LIKE ? ESCAPE '\' AND `+where+` ORDER BY i.updated DESC LIMIT ?`,
-			append(append([]any{like}, args...), limit)...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var out []Hit
-		for rows.Next() {
-			it, err := scanItem(rows)
+		if done, err := try("texts_fts", "passages_fts", ftsQuery(q, op)); err != nil || done {
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, Hit{Item: it})
+			break
 		}
-		if err := rows.Err(); err != nil {
+	}
+	if !cjk {
+		// part of a word ("migrat"): the trigram index still has it
+		if _, err := try("texts_tri", "passages_tri", trigramQuery(q, "AND")); err != nil {
 			return nil, err
 		}
-		lexHits = withPassages(out, "", "", like)
+	}
+	if len(lexHits) == 0 && needsSubstringScan(q) {
+		hits, like, err := s.substringSearch(ctx, q, where, args, limit)
+		if err != nil {
+			return nil, err
+		}
+		lexHits = withPassages(hits, "", "", like)
 	}
 	return s.fuseWithSemantic(ctx, v, q, lexHits, limit), nil
+}
+
+// needsSubstringScan reports whether q is something neither full-text index
+// can express: CJK words shorter than three characters (unicode61 keeps a
+// run of Han characters as one token, and trigram needs three). Any other
+// query that the indexes did not match has no match, so the costly LIKE scan
+// is skipped.
+func needsSubstringScan(q string) bool {
+	return hasCJK(q) && trigramQuery(q, "AND") == ""
+}
+
+// substringScanLimit caps how many text bodies the LIKE fallback examines.
+const substringScanLimit = 2000
+
+// substringSearch is the LIKE fallback for short CJK queries: names and
+// titles first (small), then a bounded scan of the most recent texts.
+func (s *Service) substringSearch(ctx context.Context, q, where string, args []any, limit int) ([]Hit, string, error) {
+	like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(q) + "%"
+	var out []Hit
+	seen := map[int64]bool{}
+	collect := func(query string, qargs ...any) error {
+		rows, err := s.rdb.QueryContext(ctx, query, qargs...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			it, err := scanItem(rows)
+			if err != nil {
+				return err
+			}
+			if !seen[it.ID] && len(out) < limit {
+				seen[it.ID] = true
+				out = append(out, Hit{Item: it})
+			}
+		}
+		return rows.Err()
+	}
+	if err := collect(`SELECT `+icols+` FROM items i WHERE (i.name LIKE ? ESCAPE '\' OR i.title LIKE ? ESCAPE '\') AND `+where+` ORDER BY i.updated DESC LIMIT ?`,
+		append(append([]any{like, like}, args...), limit)...); err != nil {
+		return nil, like, err
+	}
+	if len(out) < limit {
+		// the newest substringScanLimit texts in scope, not the whole library
+		if err := collect(`SELECT `+icols+` FROM (SELECT i.* FROM items i WHERE `+where+` ORDER BY i.updated DESC LIMIT ?) i
+			JOIN texts t ON t.id = i.id WHERE t.body LIKE ? ESCAPE '\' ORDER BY i.updated DESC LIMIT ?`,
+			append(append(append([]any{}, args...), substringScanLimit, like), limit)...); err != nil {
+			return nil, like, err
+		}
+	}
+	return out, like, nil
 }
 
 // Text is an item's extracted text ("" when it has none).
@@ -840,7 +916,7 @@ func (s *Service) drain(ctx context.Context, d time.Duration) {
 	end := time.Now().Add(d)
 	for time.Now().Before(end) && ctx.Err() == nil {
 		var n int
-		_ = s.db.QueryRow(`SELECT count(*) FROM items WHERE text_state = 'pending'`).Scan(&n)
+		_ = s.rdb.QueryRowContext(ctx, `SELECT count(*) FROM items WHERE text_state = 'pending'`).Scan(&n)
 		if n == 0 {
 			return
 		}
@@ -981,23 +1057,7 @@ func mergeTags(a, b []string) []string {
 	return out
 }
 
-func writeFileAtomic(p string, b []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(p), ".lib-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	_ = os.Chmod(tmp, 0o644)
-	return os.Rename(tmp, p)
-}
+func writeFileAtomic(p string, b []byte) error { return atomicfile.WriteFile(p, b, 0o644) }
 
 func removeFile(p string) error {
 	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -1079,10 +1139,15 @@ var Plugin = kernel.Register(kernel.Spec{
 			o, _ := kernel.Lookup[attachments.OCR](c, attachments.OCRKey)
 			return o
 		}
-		c.Go(s.worker)
-		c.Go(s.embedWorker)
+		// supervised: a panic restarts the loop (with backoff) instead of
+		// silently ending indexing for the rest of the session
+		loop := func(fn func(context.Context)) func(context.Context) error {
+			return func(ctx context.Context) error { fn(ctx); return nil }
+		}
+		c.GoLoop("library/index", loop(s.worker))
+		c.GoLoop("library/embed", loop(s.embedWorker))
 		s.summarize = summarizer(c)
-		c.Go(s.summaryWorker)
+		c.GoLoop("library/summaries", loop(s.summaryWorker))
 		agents := kernel.Use[*agent.Registry](c, agent.ServiceKey)
 		teamOf := func(id string) string {
 			if a, ok := agents.Get(id); ok {

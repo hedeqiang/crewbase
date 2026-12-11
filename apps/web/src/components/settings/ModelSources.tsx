@@ -7,6 +7,8 @@ import { isComposing } from "../../ime";
 import { resync, toast } from "../../store";
 import { Row } from "../Settings";
 import { ModelChecklist } from "./ModelChecklist";
+import { Dialog } from "../Dialog";
+import { errMsg, errStatus } from "../../lib/errors";
 
 /** Choose which of magpie's models Crewbase offers (default: all). */
 export function MagpieModelsDialog({ onClose }: { onClose: () => void }) {
@@ -20,7 +22,7 @@ export function MagpieModelsDialog({ onClose }: { onClose: () => void }) {
         setCh(r);
         setPicked(new Set(r.enabled ?? r.models.map((m) => m.id)));
       },
-      (e: any) => setErr(e?.message ?? String(e)),
+      (e: unknown) => setErr(errMsg(e)),
     );
   }, []);
   useEffect(() => {
@@ -46,16 +48,15 @@ export function MagpieModelsDialog({ onClose }: { onClose: () => void }) {
       toast(t("mp.saved", { n: everything ? ch.models.length : ids.length }));
       await resync();
       onClose();
-    } catch (e: any) {
-      toast(t("ap.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("ap.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
     }
   };
   return (
     <>
-      <div className="ovscrim show" onMouseDown={onClose} />
-      <div className="modal addprov" role="dialog" aria-modal="true" aria-label={t("mp.title")}>
+      <Dialog onClose={onClose} scrim="overlay" className="addprov" label={t("mp.title")}>
         <div className="mhd">
           <h3>{t("mp.title")}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
@@ -93,7 +94,7 @@ export function MagpieModelsDialog({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         </div>
-      </div>
+      </Dialog>
     </>
   );
 }
@@ -120,7 +121,7 @@ export function ModelCatalog() {
         setSt(r);
         setErr("");
       },
-      (e: any) => setErr(e?.status === 404 ? t("ap.oldDaemon") : (e?.message ?? String(e))),
+      (e: unknown) => setErr(errStatus(e) === 404 ? t("ap.oldDaemon") : errMsg(e)),
     );
   useEffect(() => {
     void load();
@@ -134,8 +135,8 @@ export function ModelCatalog() {
       const failed = r.sources.filter((s) => s.error);
       toast(failed.length ? t("mcat.partial", { n: failed.length }) : t("mcat.done", { n: r.models }));
       await resync();
-    } catch (e: any) {
-      toast(t("ap.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("ap.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
     }
@@ -149,8 +150,8 @@ export function ModelCatalog() {
       setDraft(null);
       toast(t("panel.saved"));
       await resync();
-    } catch (e: any) {
-      toast(t("ap.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("ap.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
     }

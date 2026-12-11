@@ -31,6 +31,7 @@ import (
 	"github.com/openai/openai-go/v3/packages/param"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
 // visionModel guesses image input for models whose capabilities are unknown.
@@ -193,10 +194,7 @@ func (a *Adapter) saveRemote(workspace string, m map[string]remoteFile) {
 		return
 	}
 	b, _ := json.MarshalIndent(m, "", "  ")
-	tmp := p + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, p)
-	}
+	_ = atomicfile.WriteFile(p, b, 0o600)
 }
 
 // uploadDocuments makes sure every document attachment in req has a

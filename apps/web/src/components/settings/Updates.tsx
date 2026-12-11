@@ -7,9 +7,10 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, ChevronDown, ChevronRight, RefreshCw, ShieldAlert, Sparkles } from "lucide-react";
 import { API, type AddonUpdate, type AddonUpdates, type PluginView } from "../../api";
-import { t } from "../../i18n";
-import { setState, toast, useStore } from "../../store";
+import { t, type Key } from "../../i18n";
+import { setState, toast, toastError, useStore } from "../../store";
 import { Markdown } from "../Markdown";
+import { errMsg } from "../../lib/errors";
 
 const key = (u: AddonUpdate) => `${u.kind}:${u.agent ?? ""}:${u.id}`;
 
@@ -51,10 +52,11 @@ export function UpdatesSection({ u, onChanged, onApprove }: { u: ReturnType<type
       setState({ addonUpdates: r.state.items.length });
       setDone((m) => ({ ...m, [k]: { name: x.name, text: x.kind === "plugin" && x.latest ? t("aup.doneTo", { v: x.latest }) : t("aup.done") } }));
       // a plugin asking for more waits for 批准
-      if (x.kind === "plugin" && r.result && r.result.approved === false) onApprove(r.result as PluginView);
+      const res = r.result as (PluginView & { approved?: boolean }) | null | undefined;
+      if (x.kind === "plugin" && res && res.approved === false) onApprove(res);
       return true;
-    } catch (e: any) {
-      setErrs((m) => ({ ...m, [k]: e?.message ?? String(e) }));
+    } catch (e) {
+      setErrs((m) => ({ ...m, [k]: errMsg(e) }));
       return false;
     } finally {
       setBusy((b) => ({ ...b, [k]: false }));
@@ -75,8 +77,8 @@ export function UpdatesSection({ u, onChanged, onApprove }: { u: ReturnType<type
       setD(x);
       setState({ addonUpdates: x.items.length });
       if (!x.items.length) toast(t("aup.none"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setChecking(false);
     }
@@ -117,7 +119,7 @@ export function UpdatesSection({ u, onChanged, onApprove }: { u: ReturnType<type
           return (
             <div className="updrow" key={k}>
               <div className="updmain">
-                <span className={"updkind k-" + x.kind}>{t(`aup.kind.${x.kind}` as any)}</span>
+                <span className={"updkind k-" + x.kind}>{t(`aup.kind.${x.kind}` as Key)}</span>
                 <div className="g">
                   <b>{x.name}</b>
                   <span className="small muted">
@@ -126,7 +128,7 @@ export function UpdatesSection({ u, onChanged, onApprove }: { u: ReturnType<type
                         {x.current} <ArrowRight size={11} /> {x.latest}
                       </span>
                     ) : (
-                      t(`aup.what.${x.kind}` as any)
+                      t(`aup.what.${x.kind}` as Key)
                     )}
                     {x.agent ? " · " + t("aup.forAgent") : ""}
                   </span>

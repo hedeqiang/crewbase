@@ -9,6 +9,8 @@ import { requestAutoDraft } from "./conversation/autoDraft";
 import { teamOf } from "../api";
 import { Avatar } from "./Avatar";
 import { confirmDialog } from "./Confirm";
+import { Dialog } from "./Dialog";
+import { errMsg } from "../lib/errors";
 
 type Target = { kind: "agent"; agent: AgentView } | { kind: "channel"; meta: SessionMeta } | { kind: "folder"; name: string };
 
@@ -167,8 +169,8 @@ async function act(fn: () => Promise<string>): Promise<boolean> {
     toast(await fn());
     await resync();
     return true;
-  } catch (e: any) {
-    toast(t("rm.failed", { error: e?.message ?? String(e) }));
+  } catch (e) {
+    toast(t("rm.failed", { error: errMsg(e) }), "error");
     return false;
   }
 }
@@ -219,16 +221,15 @@ function AddToFolder({ folder, onClose }: { folder: string; onClose: () => void 
       toast(t("rm.addedToFolder", { n: pick.size, folder }));
       await resync();
       onClose();
-    } catch (e: any) {
-      toast(t("rm.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("rm.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
     }
   };
   return (
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal rmd" role="dialog" aria-modal="true" aria-label={t("rm.addTitle", { folder })}>
+      <Dialog onClose={onClose} className="rmd" label={t("rm.addTitle", { folder })}>
         <div className="mhd">
           <b>{t("rm.addTitle", { folder })}</b>
         </div>
@@ -258,7 +259,7 @@ function AddToFolder({ folder, onClose }: { folder: string; onClose: () => void 
             {t("rm.addBtn", { n: pick.size })}
           </button>
         </div>
-      </div>
+      </Dialog>
     </>
   );
 }
@@ -277,7 +278,7 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
   useEffect(() => {
     if (d.kind === "move") listRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
     else input.current?.select();
-  }, []);
+  }, [d.kind]);
   useEffect(() => {
     if (dest === NEW) setTimeout(() => input.current?.focus(), 0);
   }, [dest]);
@@ -368,8 +369,7 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
 
   return (
     <>
-      <div className="ovscrim show" onMouseDown={onClose} />
-      <div className="modal sm" role="dialog" aria-modal="true" aria-label={title}>
+      <Dialog onClose={onClose} scrim="overlay" className="sm" label={title}>
         <div className="mhd">
           <h3>{title}</h3>
         </div>
@@ -452,7 +452,7 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
           </button>
         </div>
         </div>
-      </div>
+      </Dialog>
     </>
   );
 }

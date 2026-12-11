@@ -2,13 +2,14 @@ import { ReplyChip } from "../MsgExtras";
 import { runShortcut } from "../../actions";
 import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
 import { isComposing } from "../../ime";
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazyRetry } from "../../lib/chunks";
 import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, ClipboardList, Folder, KeyRound, Lock, Mic, Minimize2, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
 import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
 import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
-import { hasModels, setDraftState, setModelOverride, openConnect, setState, toast, useDraft, useStore, getState, setReply, newChat, openSettings } from "../../store";
+import { getState, hasModels, newChat, openConnect, openSettings, setDraftState, setModelOverride, setReply, setState, toast, toastError, useDraft, useStore } from "../../store";
 import { cloudVoice, dictate, dictationSupported, primeVoice } from "../../voice";
 import { addFiles, addLibraryFile, clearFiles, filesFrom, LIB_DRAG, libraryFrom, PendingChips } from "../Attachments";
 import { activeModel, exhaustedHint, exhaustedLabel, modeLabel, shortModelEffort, isExhausted } from "../../format";
@@ -20,9 +21,10 @@ import { SlotIcon, runCommand, useSlot } from "../UISlots";
 import { shortPath, dirName } from "./util";
 import { DirMenu, ModeIcon, QueueStack } from "./composerParts";
 import { ARENA_MIN, isRoundtable, rememberArena } from "./arenaUtil";
+import { errMsg, rawErr } from "../../lib/errors";
 
-const ContextMap = lazy(() => import("../ContextMap").then((m) => ({ default: m.ContextMap })));
-const ArenaBar = lazy(() => import("./Arena").then((m) => ({ default: m.ArenaBar })));
+const ContextMap = lazyRetry(() => import("../ContextMap").then((m) => ({ default: m.ContextMap })));
+const ArenaBar = lazyRetry(() => import("./Arena").then((m) => ({ default: m.ArenaBar })));
 
 /** pastes this long (bytes) become a text attachment */
 const LONG_PASTE = 32 * 1024;
@@ -157,9 +159,10 @@ export function Composer({
     if (!dt?.onBrowserContext) return;
     return dt.onBrowserContext((bctx) => {
       const parts: string[] = [];
-      if (bctx.title || bctx.url) parts.push(`[网页上下文] ${bctx.title ? `${bctx.title} — ` : ""}${bctx.url}`);
-      if (bctx.selection) parts.push(`选中内容：\n> ${bctx.selection.replace(/\n/g, "\n> ")}`);
-      if (bctx.errors && bctx.errors.length > 0) parts.push(`页面报错：\n${bctx.errors.map((e) => "- " + e).join("\n")}`);
+      // plain text in the person's message (nothing parses it back): in their language
+      if (bctx.title || bctx.url) parts.push(t("brs.ctxPage", { page: `${bctx.title ? `${bctx.title} — ` : ""}${bctx.url}` }));
+      if (bctx.selection) parts.push(`${t("brs.ctxSelection")}\n> ${bctx.selection.replace(/\n/g, "\n> ")}`);
+      if (bctx.errors && bctx.errors.length > 0) parts.push(`${t("brs.ctxErrors")}\n${bctx.errors.map((e) => "- " + e).join("\n")}`);
       const block = parts.join("\n\n");
       if (block) {
         const cur = getState().drafts[sessionId] ?? "";
@@ -353,8 +356,8 @@ export function Composer({
         setDraft("");
         setReply(sessionId, null);
         setArena(null);
-      } catch (e: any) {
-        toast(t("arena.startFailed", { error: e?.message ?? String(e) }));
+      } catch (e) {
+        toast(t("arena.startFailed", { error: errMsg(e) }), "error");
       } finally {
         setSending(false);
         ta.current?.focus();
@@ -437,8 +440,8 @@ export function Composer({
         setPicks([]);
         const who = agents[r.agent]?.name ?? r.agent;
         toast(r.position > 0 ? t("ch.queued", { name: who, n: r.position }) : t("ch.sentTo", { name: who }));
-      } catch (e: any) {
-        toast(t("chat.sendFailed", { error: e?.message ?? String(e) }));
+      } catch (e) {
+        toast(t("chat.sendFailed", { error: errMsg(e) }), "error");
       } finally {
         setSending(false);
         ta.current?.focus();
@@ -479,8 +482,8 @@ export function Composer({
         // a queued message shows above the composer; say only what is not seen there
         toast(t("steer.sent", { name: agent.name }));
       }
-    } catch (e: any) {
-      toast(t("chat.sendFailed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("chat.sendFailed", { error: errMsg(e) }), "error");
     } finally {
       setSending(false);
       ta.current?.focus();
@@ -496,8 +499,8 @@ export function Composer({
     try {
       await API.patchAgent(agent.id, { mode: m });
       toast(t("comp.modeSet", { name: agent.name, mode: modeLabel(m) }));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
 
@@ -510,9 +513,9 @@ export function Composer({
         const cleanName = normalizeSecretName(item.name || item.suggestedName);
         try {
           await API.addSecret(cleanName, item.value);
-        } catch (e: any) {
+        } catch (e) {
           // If the user explicitly typed an existing vault name, replace it cleanly.
-          if (String(e?.message ?? "").toLowerCase().includes("already exists")) {
+          if (rawErr(e).toLowerCase().includes("already exists")) {
             await API.replaceSecret("crewbase/" + cleanName, item.value);
           } else {
             throw e;
@@ -525,8 +528,8 @@ export function Composer({
       setSecretGuard(null);
       toast(t("sec.guardSavedToast", { n: entries.length }));
       await send(steer, { overrideText: sanitized, bypassSecretCheck: true });
-    } catch (e: any) {
-      toast(t("sec.guardStoreFailed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("sec.guardStoreFailed", { error: errMsg(e) }), "error");
       setSecretGuard((g) => (g ? { ...g, busy: false } : null));
     }
   };
@@ -538,8 +541,8 @@ export function Composer({
       await API.patchAgent(agent.id, { mode: "host" });
       toast(t("comp.hostEnabled", { name: agent.name }));
       setState({ hostConfirm: null });
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setHostBusy(false);
     }
@@ -557,7 +560,7 @@ export function Composer({
     const rest = (target.models ?? []).filter((m) => !(m.provider === r.provider && m.model === r.model));
     void API.patchAgent(target.id, { modelRefs: [refString(r), ...rest.map((m) => refString(m))], session: sessionId })
       .then(() => toast(t("comp.modelSet", { name: target.name, model: shortModelEffort(models, r)?.name ?? r.model })))
-      .catch((e: any) => toast(e?.message ?? String(e)));
+      .catch((e: unknown) => toastError(e));
   };
 
   const mode = agent.effectiveMode || agent.mode || "sandbox";
@@ -575,8 +578,8 @@ export function Composer({
         ...(arena ? [] : [{ key: "cmd:arena", kind: "cmd" as const, name: "arena", desc: t("slash.cmd.arena"), icon: <Swords size={14} />, run: openArena }]),
         ...(!plain && !channel && manage ? [{ key: "cmd:mode", kind: "cmd" as const, name: "mode", desc: t("slash.cmd.mode"), icon: <ModeIcon mode={mode} size={14} />, run: () => setTimeout(() => permM.setOpen(true), 0) }] : []),
         ...(channel ? [] : [{ key: "cmd:attach", kind: "cmd" as const, name: "attach", desc: t("slash.cmd.attach"), icon: <Paperclip size={14} />, run: () => fileIn.current?.click() }]),
-        ...(!channel && ctx && ctx.tokens > 0 ? [{ key: "cmd:compact", kind: "cmd" as const, name: "compact", desc: t("slash.cmd.compact"), icon: <Minimize2 size={14} />, run: () => void API.compact(agent.id, sessionId).then(() => toast(t("ctx.compacted", { name: agent.name })), (e) => toast(e?.message ?? String(e))) }] : []),
-        ...(busy ? [{ key: "cmd:stop", kind: "cmd" as const, name: "stop", desc: t("slash.cmd.stop"), icon: <Square size={14} />, run: () => void API.action(agent.id, "stop").catch((e) => toast(e?.message ?? String(e))) }] : []),
+        ...(!channel && ctx && ctx.tokens > 0 ? [{ key: "cmd:compact", kind: "cmd" as const, name: "compact", desc: t("slash.cmd.compact"), icon: <Minimize2 size={14} />, run: () => void API.compact(agent.id, sessionId).then(() => toast(t("ctx.compacted", { name: agent.name })), (e) => toastError(e)) }] : []),
+        ...(busy ? [{ key: "cmd:stop", kind: "cmd" as const, name: "stop", desc: t("slash.cmd.stop"), icon: <Square size={14} />, run: () => void API.action(agent.id, "stop").catch((e) => toastError(e)) }] : []),
         ...composerActions.map((c) => ({ key: "slot:" + c.key, kind: "cmd" as const, name: c.key.replace(/^.*[/:]/, ""), desc: c.desc || c.title, icon: <SlotIcon name={c.icon} />, run: () => void runCommand(c, sessionId) })),
       ]
     : [];
@@ -1075,7 +1078,7 @@ export function Composer({
             title={pct === null ? t("comp.contextNone") : t("comp.context", { pct })}
             aria-label={pct === null ? t("comp.contextNone") : t("comp.context", { pct })}
           >
-            <i className={"ring" + (pct !== null && pct >= 80 ? " hi" : "")} style={{ ["--p" as any]: pct ?? 0 }} />
+            <i className={"ring" + (pct !== null && pct >= 80 ? " hi" : "")} style={{ "--p": pct ?? 0 } as CSSProperties} />
             {pct !== null && pct >= 80 ? <span className="lbl">{pct}%</span> : null}
           </button>
           <button

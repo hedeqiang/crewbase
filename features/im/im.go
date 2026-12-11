@@ -33,6 +33,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -362,7 +363,8 @@ type Gateway struct {
 	log            *slog.Logger
 	t              Transport
 	limiter        *rate.Limiter
-	now            func() time.Time
+	// clock is swappable in tests while the gateway runs; read via now().
+	clock atomic.Pointer[func() time.Time]
 
 	mu        sync.Mutex
 	saveMu    sync.Mutex
@@ -401,13 +403,13 @@ func New(c *kernel.Context, provider string, cfg Config) *Gateway {
 		name: name, provider: provider, cfg: cfg, c: c,
 		log:      c.Log().With("im", name),
 		limiter:  rate.NewLimiter(rate.Every(time.Minute/time.Duration(rpm)), 5),
-		now:      time.Now,
 		pending:  map[string]*pendingCard{},
 		closed:   map[string]closedCard{},
 		bindings: map[string]*binding{},
 		byID:     map[string]*binding{},
 		refused:  map[string]time.Time{},
 	}
+	g.setNow(time.Now)
 	g.cardWait = sync.NewCond(&g.mu)
 	g.loadBindings()
 	return g
@@ -559,7 +561,12 @@ func Start(c *kernel.Context, provider string, cfg Config, mk func(g *Gateway) (
 			g.flushBindings()
 		}
 	})
-	c.Go(g.run)
+	// run reconnects on its own; GoLoop also restarts it after a panic in
+	// the transport instead of leaving the gateway dead
+	c.GoLoop("im/"+g.name, func(ctx context.Context) error {
+		g.run(ctx)
+		return nil
+	})
 	return g, nil
 }
 
@@ -642,6 +649,10 @@ func (g *Gateway) run(ctx context.Context) {
 	}
 	g.Connected(false, nil)
 }
+
+func (g *Gateway) now() time.Time { return (*g.clock.Load())() }
+
+func (g *Gateway) setNow(f func() time.Time) { g.clock.Store(&f) }
 
 // Connected implements Events.
 func (g *Gateway) Connected(ok bool, err error) {
@@ -1420,7 +1431,9 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 		startIdx := 0
 		if sc != nil && len(parts) > 0 {
 			finalMsg := Message{Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Agent: agentName, Body: parts[0]}
-			if err := g.Edit(ctx, sc.ref, finalMsg); err == nil {
+			// sent by the card's editor after any preview in flight, so a
+			// slow preview can never land on top of the final text
+			if err := g.finishCard(ctx, sc, finalMsg); err == nil {
 				startIdx = 1
 			} else if ctx.Err() == nil {
 				g.log.Warn("im stream card finalize failed; falling back to post", "err", err.Error())

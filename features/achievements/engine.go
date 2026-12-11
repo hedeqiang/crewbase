@@ -261,29 +261,7 @@ func (s *Service) worker(ctx context.Context) {
 		case <-ticker.C:
 			s.flushNow()
 		case it := <-s.queue:
-			var unlocks []UnlockEvent
-			s.mu.Lock()
-			if it.sessionEv != nil {
-				a := *it.sessionEv
-				ck := "session:" + a.Session
-				cur, known := s.cursors[ck]
-				switch {
-				case a.Event.Seq <= cur:
-				case a.Event.Seq == cur+1 && (known || a.Event.Seq == 1):
-					unlocks = append(unlocks, s.applySessionEvent(a.Session, a.Event, false)...)
-					s.cursors[ck] = a.Event.Seq
-					s.dirtyCursor[ck] = true
-				default:
-					unlocks = append(unlocks, s.catchUpSessionLocked(a.Session, false)...)
-				}
-			} else if it.customEv != nil {
-				unlocks = append(unlocks, s.applyCustomLocked(*it.customEv, false)...)
-			} else if it.apply != nil {
-				unlocks = append(unlocks, it.apply()...)
-			}
-			unlocks = append(unlocks, s.checkQuestsLocked(false)...)
-			s.mu.Unlock()
-
+			unlocks := s.applyItem(it)
 			if len(unlocks) > 0 {
 				s.flushNow()
 				s.publishUnlocks(unlocks)
@@ -294,6 +272,34 @@ func (s *Service) worker(ctx context.Context) {
 			}
 		}
 	}
+}
+
+// applyItem applies one queued item under the lock and returns the unlocks
+// it caused; the deferred unlock keeps a panic from leaving the service
+// locked when the worker is restarted.
+func (s *Service) applyItem(it queuedItem) (unlocks []UnlockEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if it.sessionEv != nil {
+		a := *it.sessionEv
+		ck := "session:" + a.Session
+		cur, known := s.cursors[ck]
+		switch {
+		case a.Event.Seq <= cur:
+		case a.Event.Seq == cur+1 && (known || a.Event.Seq == 1):
+			unlocks = append(unlocks, s.applySessionEvent(a.Session, a.Event, false)...)
+			s.cursors[ck] = a.Event.Seq
+			s.dirtyCursor[ck] = true
+		default:
+			unlocks = append(unlocks, s.catchUpSessionLocked(a.Session, false)...)
+		}
+	} else if it.customEv != nil {
+		unlocks = append(unlocks, s.applyCustomLocked(*it.customEv, false)...)
+	} else if it.apply != nil {
+		unlocks = append(unlocks, it.apply()...)
+	}
+	unlocks = append(unlocks, s.checkQuestsLocked(false)...)
+	return unlocks
 }
 
 func (s *Service) catchUpAll(ctx context.Context) {
@@ -337,20 +343,21 @@ func (s *Service) catchUpAll(ctx context.Context) {
 }
 
 func (s *Service) catchUpSessionLocked(sessID string, silent bool) []UnlockEvent {
-	ss, err := s.sessions.Get(sessID)
-	if err != nil {
-		return nil
-	}
 	ck := "session:" + sessID
 	cur := s.cursors[ck]
-	var unlocks []UnlockEvent
-	for _, e := range ss.Since(cur) {
-		if e.Seq <= cur {
-			continue
-		}
-		unlocks = append(unlocks, s.applySessionEvent(sessID, e, silent)...)
-		cur = e.Seq
+	// nothing new since the stored cursor: the log is not read at all
+	last, err := s.sessions.LastSeq(sessID)
+	if err != nil || last <= cur {
+		return nil
 	}
+	var unlocks []UnlockEvent
+	_ = s.sessions.Scan(sessID, cur, func(e session.Event) bool {
+		if e.Seq > cur {
+			unlocks = append(unlocks, s.applySessionEvent(sessID, e, silent)...)
+			cur = e.Seq
+		}
+		return true
+	})
 	if cur > s.cursors[ck] {
 		s.cursors[ck] = cur
 		s.dirtyCursor[ck] = true

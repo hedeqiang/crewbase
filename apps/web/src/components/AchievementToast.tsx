@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { Crown, Sparkles, Star, Target, X } from "lucide-react";
 import { t, type Key } from "../i18n";
 import { dismissAchToast, useStore } from "../store";
@@ -25,9 +25,9 @@ export function AchievementToastHost() {
   const ev = active.event;
   const kind = ev.kind ?? "badge";
 
-  let label = "";
-  let name = "";
-  let art = null;
+  let label: string;
+  let name: string;
+  let art: ReactNode;
   let tier = ev.newTier;
   switch (kind) {
     case "set": {

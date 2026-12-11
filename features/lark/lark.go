@@ -27,6 +27,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/imconfig"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -90,19 +91,19 @@ type PendingFlow struct {
 
 // Status is returned by GET /api/lark for the Settings UI.
 type Status struct {
-	Enabled      bool              `json:"enabled"`
-	Installed    bool              `json:"installed"`
-	Managed      bool              `json:"managed"` // true if installed inside <dir>/apps/lark
-	BinaryPath   string            `json:"binaryPath,omitempty"`
-	Version      string            `json:"version,omitempty"`
-	Latest       string            `json:"latest,omitempty"`
-	Busy         string            `json:"busy,omitempty"`
-	Error        string            `json:"error,omitempty"`
-	Auth         AuthInfo          `json:"auth"`
-	SkillsCount  int               `json:"skillsCount"`
-	Tools        []string          `json:"tools,omitempty"`
-	IMGateways   []IMGatewayOption `json:"imGateways,omitempty"`
-	PendingFlow  *PendingFlow      `json:"pendingFlow,omitempty"`
+	Enabled     bool              `json:"enabled"`
+	Installed   bool              `json:"installed"`
+	Managed     bool              `json:"managed"` // true if installed inside <dir>/apps/lark
+	BinaryPath  string            `json:"binaryPath,omitempty"`
+	Version     string            `json:"version,omitempty"`
+	Latest      string            `json:"latest,omitempty"`
+	Busy        string            `json:"busy,omitempty"`
+	Error       string            `json:"error,omitempty"`
+	Auth        AuthInfo          `json:"auth"`
+	SkillsCount int               `json:"skillsCount"`
+	Tools       []string          `json:"tools,omitempty"`
+	IMGateways  []IMGatewayOption `json:"imGateways,omitempty"`
+	PendingFlow *PendingFlow      `json:"pendingFlow,omitempty"`
 }
 
 // Service manages the lark-cli binary, configuration, OAuth login, tools,
@@ -173,11 +174,7 @@ func (s *Service) saveStateLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.statePath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.statePath())
+	return atomicfile.WriteFile(s.statePath(), b, 0o600)
 }
 
 // SetEnabled toggles agent access to Lark CLI tools and the /lark skill.

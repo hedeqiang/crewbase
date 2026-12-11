@@ -1,7 +1,4 @@
 /* ===== responsive ===== */
-@media (max-width: 1100px) {
-  .sugs { grid-template-columns: minmax(0, 1fr); }
-}
 /* 960–1100: the panel stays beside the conversation (the list folds away
    while it is open, store.ts), a little narrower */
 @media (min-width: 961px) and (max-width: 1100px) {
@@ -28,8 +25,6 @@
   .chead .role, .ownchip { display: none; }
   .pvwrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .pvlist { border-right: 0; border-bottom: 1px solid var(--border); max-height: 200px; }
-  .mrow { grid-template-columns: 18px minmax(0, 1fr) 84px 44px 34px; }
-  .mrow .caps { display: none; }
 }
 @media (max-width: 640px) {
   .setwrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -124,7 +119,6 @@ html[data-crewbase-mobile] .tokscreen {
   padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
 }
 html[data-crewbase-mobile] .lscroll,
-html[data-crewbase-mobile] .sbody,
 html[data-crewbase-mobile] .feed {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-y: contain;

@@ -5,6 +5,7 @@ import { toast } from "../../store";
 import { Avatar } from "../Avatar";
 import { MsgCtx, SessionCtx } from "./context";
 import { speaker } from "./util";
+import { errMsg } from "../../lib/errors";
 
 /** 重试 on the error row of the last turn when it failed without a reply:
  *  resends that turn's messages as they were (like regenerate). */
@@ -60,8 +61,8 @@ export function Starters({ agent, items, session }: { agent: AgentView; items: s
             setBusy(true);
             try {
               await API.send(agent.id, { text: x, session: s && s !== agent.session ? s : undefined });
-            } catch (e: any) {
-              toast(t("chat.sendFailed", { error: e?.message ?? String(e) }));
+            } catch (e) {
+              toast(t("chat.sendFailed", { error: errMsg(e) }), "error");
             } finally {
               setBusy(false);
             }

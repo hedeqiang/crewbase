@@ -33,7 +33,7 @@ func makeFakeTarball(t *testing.T, pkgName, scriptBody string) ([]byte, string) 
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	files := map[string]string{
-		"package/package.json": fmt.Sprintf(`{"name":%q,"version":"1.2.3","bin":{"adeck":"bin/ryugi.cjs"}}`, pkgName),
+		"package/package.json":  fmt.Sprintf(`{"name":%q,"version":"1.2.3","bin":{"adeck":"bin/ryugi.cjs"}}`, pkgName),
 		"package/bin/ryugi.cjs": scriptBody,
 	}
 	for name, body := range files {

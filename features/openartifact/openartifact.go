@@ -38,6 +38,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -136,11 +137,7 @@ func newService(c *kernel.Context, cfg Config, agents *agent.Registry, reg *tool
 
 func (s *Service) saveLocked() error {
 	b, _ := json.MarshalIndent(s.st, "", "  ")
-	tmp := filepath.Join(s.apps, "state.json.tmp")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(s.apps, "state.json"))
+	return atomicfile.WriteFile(filepath.Join(s.apps, "state.json"), b, 0o600)
 }
 
 func (s *Service) wake() {
@@ -809,7 +806,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			return err
 		}
 		s.hooks(c)
-		c.Go(s.loop)
+		c.GoLoop("openartifact", kernel.Supervised(s.loop))
 		return nil
 	},
 })

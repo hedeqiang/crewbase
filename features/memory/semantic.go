@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,6 +17,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/internal/vecindex"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -25,6 +27,15 @@ const (
 	semanticVaultRef   = "vault:crewbase/memory-semantic"
 	embedQueueSize     = 2048
 	embedBatchSize     = 32
+)
+
+// Retry policy of failed background neural embeddings: a failed job is
+// requeued after embedRetryBase·2^(attempt-1) (capped at embedRetryCap) up
+// to embedMaxAttempts times; after that ReindexVectors catches it up.
+var (
+	embedRetryBase   = 5 * time.Second
+	embedRetryCap    = 5 * time.Minute
+	embedMaxAttempts = 5
 )
 
 // SemanticConfig persists the semantic hybrid search settings at <root>/semantic.json.
@@ -93,11 +104,19 @@ type HybridHit struct {
 }
 
 type embedJob struct {
-	docID string
-	scope string
-	kind  string
-	text  string
-	hash  string
+	docID    string
+	scope    string
+	kind     string
+	text     string
+	hash     string
+	attempts int // failed embedding attempts so far
+}
+
+func (s *Store) logger() *slog.Logger {
+	if s.c != nil {
+		return s.c.Log()
+	}
+	return slog.Default()
 }
 
 func memDocID(agentID, text string) string {
@@ -395,25 +414,85 @@ func (s *Store) processEmbedBatch(ctx context.Context, batch []embedJob) {
 	for i, j := range todo {
 		texts[i] = j.text
 	}
+	// Strict: a provider failure must not be papered over with local
+	// vectors (the local fallback vector is already stored); it is retried.
 	ectx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	vecs, actualInfo, err := s.resolver.Embed(ectx, texts)
+	vecs, actualInfo, err := s.resolver.EmbedStrict(ectx, texts)
 	cancel()
-	if err != nil || len(vecs) != len(todo) {
+	if err == nil && len(vecs) != len(todo) {
+		err = fmt.Errorf("embedder returned %d vectors for %d texts", len(vecs), len(todo))
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			s.retryEmbed(ctx, todo, actualInfo.Model, err)
+		}
 		return
 	}
+	if err := s.storeEmbeddings(todo, actualInfo.Model, vecs); err != nil {
+		s.logger().Warn("memory: store neural vectors", "model", actualInfo.Model, "count", len(todo), "err", err)
+	}
+}
+
+func (s *Store) storeEmbeddings(todo []embedJob, model string, vecs [][]float32) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
-		return
+		return err
 	}
 	defer tx.Rollback()
 	for i, j := range todo {
-		if err := vecindex.Upsert(tx, j.docID, j.scope, j.kind, actualInfo.Model, j.hash, vecs[i]); err != nil {
-			return
+		if err := vecindex.Upsert(tx, j.docID, j.scope, j.kind, model, j.hash, vecs[i]); err != nil {
+			return err
 		}
 	}
-	_ = tx.Commit()
+	return tx.Commit()
+}
+
+// embedRetryDelay is the backoff before retry number attempt (1-based).
+func embedRetryDelay(attempt int) time.Duration {
+	d := embedRetryBase
+	for i := 1; i < attempt && d < embedRetryCap; i++ {
+		d *= 2
+	}
+	return min(d, embedRetryCap)
+}
+
+// retryEmbed logs a failed embedding batch and requeues its jobs after an
+// exponential backoff; jobs out of attempts are dropped (with a log) for
+// ReindexVectors to catch up.
+func (s *Store) retryEmbed(ctx context.Context, jobs []embedJob, model string, cause error) {
+	var again []embedJob
+	dropped := 0
+	attempt := 0
+	for _, j := range jobs {
+		j.attempts++
+		if j.attempts >= embedMaxAttempts {
+			dropped++
+			continue
+		}
+		attempt = max(attempt, j.attempts)
+		again = append(again, j)
+	}
+	log := s.logger()
+	if dropped > 0 {
+		log.Warn("memory: neural embedding failed; giving up until the next reindex",
+			"model", model, "count", dropped, "attempts", embedMaxAttempts, "err", cause)
+	}
+	if len(again) == 0 {
+		return
+	}
+	delay := embedRetryDelay(attempt)
+	log.Warn("memory: neural embedding failed; will retry",
+		"model", model, "count", len(again), "attempt", attempt, "retry_in", delay.String(), "err", cause)
+	time.AfterFunc(delay, func() {
+		if ctx.Err() != nil {
+			return
+		}
+		for _, j := range again {
+			s.enqueueEmbed(j)
+		}
+	})
 }
 
 // indexLocalVecTx writes a local hash vector inside tx (microseconds) and returns
@@ -657,6 +736,14 @@ func (s *Store) queryWithText(where string, args []any, q string, limit int) ([]
 	return hits, nil
 }
 
+// logVecErr logs a failed vector search; hybrid search then degrades to
+// its lexical half instead of failing.
+func (s *Store) logVecErr(err error) {
+	if err != nil {
+		s.logger().Warn("memory: vector search failed; using lexical results only", "err", err)
+	}
+}
+
 func (s *Store) embedQueryForSearch(ctx context.Context, q string, preferredKind string) (qVec []float32, info vecindex.Info, ok bool) {
 	vecs, active, err := s.resolver.Embed(ctx, []string{q})
 	if err != nil || len(vecs) == 0 || len(vecs[0]) == 0 {
@@ -754,7 +841,7 @@ func (s *Store) searchMemoryHybrid(ctx context.Context, agentID, q string, limit
 							Agent:   agentID,
 							Seq:     seq,
 							Role:    "memory",
-							Snippet: truncate(strings.Join(strings.Fields(text), " "), 240),
+							Snippet: textutil.TruncateBytes(strings.Join(strings.Fields(text), " "), 240),
 						}
 					}
 				}
@@ -863,7 +950,7 @@ func (s *Store) searchHistoryHybrid(ctx context.Context, agentID, q, sessionID s
 				Seq:     seq,
 				Role:    role,
 				Time:    tm,
-				Snippet: truncate(strings.Join(strings.Fields(text), " "), 240),
+				Snippet: textutil.TruncateBytes(strings.Join(strings.Fields(text), " "), 240),
 			}
 		}
 		h.Score = f.Score
@@ -1069,6 +1156,7 @@ func (s *Store) HybridSearch(ctx context.Context, req SearchRequest) ([]HybridHi
 	if alpha > 0.0 {
 		qVec, info, ok := s.embedQueryForSearch(ctx, q, kind)
 		if ok {
+			var err error
 			minScore := localMinScoreMemory
 			if info.Mode == "neural" {
 				minScore = neuralMinScore
@@ -1082,7 +1170,8 @@ func (s *Store) HybridSearch(ctx context.Context, req SearchRequest) ([]HybridHi
 				if req.Agent == "" && req.AllowedAgents == nil {
 					scopes = nil
 				}
-				vecHits, _ = vecindex.SearchScopes(s.db, scopes, "memory", info.Model, qVec, max(limit*2, 20), minScore)
+				vecHits, err = vecindex.SearchScopes(s.db, scopes, "memory", info.Model, qVec, max(limit*2, 20), minScore)
+				s.logVecErr(err)
 			case kind == "message":
 				scopes := allowedSessions
 				if req.Agent == "" && req.AllowedAgents == nil {
@@ -1091,19 +1180,23 @@ func (s *Store) HybridSearch(ctx context.Context, req SearchRequest) ([]HybridHi
 					scopes = nil
 				}
 				if req.Agent == "" && req.AllowedAgents == nil || len(allowedSessions) > 0 {
-					vecHits, _ = vecindex.SearchScopes(s.db, scopes, "message", info.Model, qVec, max(limit*2, 20), minScore)
+					vecHits, err = vecindex.SearchScopes(s.db, scopes, "message", info.Model, qVec, max(limit*2, 20), minScore)
+					s.logVecErr(err)
 				}
 			default:
 				if req.Agent == "" && req.AllowedAgents == nil {
-					vecHits, _ = vecindex.Search(s.db, "", "", info.Model, qVec, max(limit*2, 20), minScore)
+					vecHits, err = vecindex.Search(s.db, "", "", info.Model, qVec, max(limit*2, 20), minScore)
+					s.logVecErr(err)
 				} else {
 					var combined []vecindex.VecHit
 					if len(targetAgents) > 0 {
-						mh, _ := vecindex.SearchScopes(s.db, targetAgents, "memory", info.Model, qVec, max(limit*2, 20), minScore)
+						mh, err := vecindex.SearchScopes(s.db, targetAgents, "memory", info.Model, qVec, max(limit*2, 20), minScore)
+						s.logVecErr(err)
 						combined = append(combined, mh...)
 					}
 					if len(allowedSessions) > 0 {
-						sh, _ := vecindex.SearchScopes(s.db, allowedSessions, "message", info.Model, qVec, max(limit*2, 20), minScore)
+						sh, err := vecindex.SearchScopes(s.db, allowedSessions, "message", info.Model, qVec, max(limit*2, 20), minScore)
+						s.logVecErr(err)
 						combined = append(combined, sh...)
 					}
 					sort.Slice(combined, func(i, j int) bool {
@@ -1153,7 +1246,7 @@ func (s *Store) HybridSearch(ctx context.Context, req SearchRequest) ([]HybridHi
 						Seq:     seq,
 						Role:    "memory",
 						Text:    text,
-						Snippet: truncate(strings.Join(strings.Fields(text), " "), 240),
+						Snippet: textutil.TruncateBytes(strings.Join(strings.Fields(text), " "), 240),
 					}
 				}
 			}
@@ -1176,7 +1269,7 @@ func (s *Store) HybridSearch(ctx context.Context, req SearchRequest) ([]HybridHi
 						Role:    role,
 						Time:    tm,
 						Text:    text,
-						Snippet: truncate(strings.Join(strings.Fields(text), " "), 240),
+						Snippet: textutil.TruncateBytes(strings.Join(strings.Fields(text), " "), 240),
 					}
 					ok = true
 				}

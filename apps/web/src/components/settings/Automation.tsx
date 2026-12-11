@@ -1,23 +1,26 @@
 import "../../styles/22a-chat-to-routine.css";
 import { EmptyState } from "../EmptyState";
 import { Skeleton } from "../Skeleton";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { lazyRetry } from "../../lib/chunks";
 import { CalendarClock, ChevronRight, Pencil, Play, Plus, Trash, X } from "lucide-react";
 import { API, type Routine, type RoutineRun } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago, modeLabel, until } from "../../format";
-import { openSession, toast, useStore } from "../../store";
+import { openSession, toast, toastError, useStore } from "../../store";
 import { Avatar } from "../Avatar";
 import { Head } from "./Head";
 import { confirmDialog } from "../Confirm";
 import { consumeAutomationFocus, openAutomation, scheduleLabel, type AutomationTab } from "../scheduleUtil";
+import { usePolling } from "../../lib/usePolling";
+import { errMsg } from "../../lib/errors";
 
 export { openAutomation, scheduleLabel };
 
 // the conversation imports this file (做成例行): the workflows and autonomy tabs load when opened
-const Workflows = lazy(() => import("./Workflows").then((m) => ({ default: m.Workflows })));
-const GoalsDash = lazy(() => import("../AutonomyViews").then((m) => ({ default: m.GoalsDash })));
-const HeartbeatDash = lazy(() => import("../AutonomyViews").then((m) => ({ default: m.HeartbeatDash })));
+const Workflows = lazyRetry(() => import("./Workflows").then((m) => ({ default: m.Workflows })));
+const GoalsDash = lazyRetry(() => import("../AutonomyViews").then((m) => ({ default: m.GoalsDash })));
+const HeartbeatDash = lazyRetry(() => import("../AutonomyViews").then((m) => ({ default: m.HeartbeatDash })));
 
 type Tab = AutomationTab;
 
@@ -66,10 +69,6 @@ export function Automation() {
       )}
     </>
   );
-}
-
-function errMsg(e: any) {
-  return e?.message ?? String(e);
 }
 
 const PRESETS = ["daily 08:30", "every 1h", "weekly mon 09:00", "webhook"];
@@ -155,7 +154,7 @@ function Routines({ focus }: { focus?: string }) {
       await API.patchRoutine(r.id, { enabled: !r.enabled });
       await load();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy((b) => ({ ...b, [r.id]: false }));
     }
@@ -169,7 +168,7 @@ function Routines({ focus }: { focus?: string }) {
       setOpen(r.id);
       window.setTimeout(load, 800);
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy((b) => ({ ...b, [r.id]: false }));
     }
@@ -182,7 +181,7 @@ function Routines({ focus }: { focus?: string }) {
       await API.deleteRoutine(r.id);
       await load();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy((b) => ({ ...b, [r.id]: false }));
     }
@@ -340,16 +339,20 @@ function AgentName({ id }: { id: string }) {
 
 export function RoutineRuns({ r }: { r: Routine }) {
   const [runs, setRuns] = useState<RoutineRun[] | null>(null);
-  useEffect(() => {
-    let stop = false;
-    const load = () => API.routineRuns(r.id).then((x) => !stop && setRuns(x.runs ?? []), () => !stop && setRuns([]));
-    void load();
-    const iv = window.setInterval(load, 4000);
-    return () => {
-      stop = true;
-      window.clearInterval(iv);
-    };
-  }, [r.id]);
+  const rid = useRef(r.id);
+  rid.current = r.id;
+  const poll = usePolling(async () => {
+    const id = r.id;
+    try {
+      const x = await API.routineRuns(id);
+      if (rid.current === id) setRuns(x.runs ?? []);
+    } catch (e) {
+      if (rid.current === id) setRuns([]);
+      throw e; // backs off
+    }
+  }, 4000);
+  // another routine: ask for its runs at once
+  useEffect(() => poll(), [poll, r.id]);
   if (!runs) return <Skeleton />;
   return (
     <div className="runs">

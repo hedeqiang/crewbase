@@ -36,6 +36,7 @@ import { notifyApprovals } from "./companion";
 import { getLang, loadLang, setLang as setLangRaw, t, type Lang } from "./i18n";
 import { modelKind, setUserProviders } from "./format";
 import { argsPreview } from "./projection";
+import { errMsg } from "./lib/errors";
 
 export type View = "chat" | "newAgent" | "settings" | "desk";
 /** The pages of the 工作台 (the list's foot): used every day, so not in settings.
@@ -122,9 +123,14 @@ export interface Me {
   approve: string[];
 }
 
+export type ToastKind = "info" | "success" | "error";
+
 export interface Toast {
   id: number;
   text: string;
+  kind: ToastKind;
+  /** how long it stays (ms) while not hovered */
+  ms: number;
 }
 
 export interface Profile {
@@ -568,17 +574,42 @@ export function setReply(session: string, q: Quote | null) {
   setState((s) => ({ replyTo: { ...s.replyTo, [session]: q ?? undefined } }));
 }
 
-export function toast(text: string) {
+/** A short notice at the top of the window. Errors stay longer (and are
+ *  announced at once); every toast can be dismissed and pauses while hovered
+ *  (the timer lives in the Toasts view in App.tsx). */
+export function toast(text: string, kind: ToastKind = "info") {
   const id = ++toastId;
+  const ms = kind === "error" ? 8000 : 3200;
   setState((s) => ({
-    toasts: [...s.toasts.filter((x) => x.text !== text), { id, text }].slice(-2),
+    toasts: [...s.toasts.filter((x) => x.text !== text), { id, text, kind, ms }].slice(-4),
   }));
-  setTimeout(() => setState((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })), 3200);
 }
 
+/** An error toast for whatever a failed call threw (see errMsg). */
+export function toastError(e: unknown) {
+  toast(errMsg(e), "error");
+}
+
+export function dismissToast(id: number) {
+  setState((s) => (s.toasts.some((x) => x.id === id) ? { toasts: s.toasts.filter((x) => x.id !== id) } : {}));
+}
+
+// <html data-theme> always holds the resolved scheme ("light" | "dark"), so the
+// stylesheets carry each dark override once, under :root[data-theme="dark"].
+// index.html sets it before first paint; while the preference is "system" it
+// follows prefers-color-scheme live.
+let systemDark: MediaQueryList | null = null;
+const followSystem = () => {
+  document.documentElement.dataset.theme = systemDark?.matches ? "dark" : "light";
+};
+
 export function applyTheme(t: Theme) {
-  if (t === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = t;
+  systemDark ??= window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
+  systemDark?.removeEventListener?.("change", followSystem);
+  if (t === "system") {
+    followSystem();
+    systemDark?.addEventListener?.("change", followSystem);
+  } else document.documentElement.dataset.theme = t;
   try {
     window.crewbaseMobile?.setTheme?.(t);
   } catch {
@@ -659,7 +690,7 @@ const CHAT_DEFAULT_NAME = "新对话";
 /** What a chat is called: its name (the daemon renames a chat after its
  *  generated topic, and a name the person gave it stays), else the topic
  *  while it still has the default name. */
-export const chatTitle = (a: AgentView, topic?: string) => (a.name && a.name !== CHAT_DEFAULT_NAME ? a.name : topic || a.name);
+export const chatTitle = (a: AgentView, topic?: string) => (a.name && a.name !== CHAT_DEFAULT_NAME ? a.name : topic || (a.name === CHAT_DEFAULT_NAME ? t("chat.newTitle") : a.name));
 
 // a function declaration (hoisted): the initial state reads it at load
 function teamKey() {
@@ -825,8 +856,8 @@ async function newChatOnce(folder?: string) {
     setState((s) => ({ agents: { ...s.agents, [a.id]: a }, palette: false }));
     await refreshSessions();
     openSession(a.session);
-  } catch (e: any) {
-    toast(t("chat.newFailed", { error: e?.message ?? String(e) }));
+  } catch (e) {
+    toast(t("chat.newFailed", { error: errMsg(e) }), "error");
   }
 }
 
@@ -844,13 +875,18 @@ export function openNewAgent(folder = "") {
 
 /** The agent a session talks to: the agent itself, or a channel's owner. */
 export function sessionAgent(sessionId: string | null): AgentView | undefined {
+  return agentOfSession(sessionId, state);
+}
+
+/** sessionAgent over the given slices (for components: memoize on exactly these). */
+export function agentOfSession(sessionId: string | null, s: Pick<State, "sessions" | "channels" | "agents">): AgentView | undefined {
   if (!sessionId) return undefined;
-  const meta = state.sessions[sessionId];
-  const ch = state.channels[sessionId];
-  if (ch) return state.agents[ch.owner] ?? state.agents[ch.members?.[0] ?? ""];
+  const meta = s.sessions[sessionId];
+  const ch = s.channels[sessionId];
+  if (ch) return s.agents[ch.owner] ?? s.agents[ch.members?.[0] ?? ""];
   const id = meta?.agents?.[0];
-  if (id && state.agents[id]) return state.agents[id];
-  return Object.values(state.agents).find((a) => a.session === sessionId);
+  if (id && s.agents[id]) return s.agents[id];
+  return Object.values(s.agents).find((a) => a.session === sessionId);
 }
 
 export async function refreshAgents() {
@@ -1121,8 +1157,8 @@ function loadSessionNow(id: string): Promise<void> {
           ...(nextStreams !== s.streams ? { streams: nextStreams } : {}),
         };
       });
-    } catch (e: any) {
-      setState((s) => ({ loadErr: { ...s.loadErr, [id]: e?.message ?? String(e) } }));
+    } catch (e) {
+      setState((s) => ({ loadErr: { ...s.loadErr, [id]: errMsg(e) } }));
     }
   })();
   inflight.set(id, run);
@@ -1167,9 +1203,9 @@ export async function patchProfile(b: { displayName?: string; dndUntil?: string 
   try {
     const r = await API.patchSettings(b);
     setState((s) => ({ profile: { ...s.profile, displayName: r.displayName ?? s.profile.displayName, dndUntil: r.dndUntil ?? s.profile.dndUntil } }));
-  } catch (e: any) {
+  } catch (e) {
     setState({ profile: prev });
-    toast(e?.message ?? String(e));
+    toastError(e);
   }
 }
 
@@ -1433,8 +1469,9 @@ export function connectEvents() {
   window.clearTimeout(retryTimer);
   const tok = getToken();
   if (!tok) return;
-  const handlers = new Map<string, (d: any) => void>();
-  const on = (type: string, fn: (d: any) => void) => handlers.set(type, fn);
+  // each handler names the shape of its event's data (the daemon's JSON)
+  const handlers = new Map<string, (d: unknown) => void>();
+  const on = <T,>(type: string, fn: (d: T) => void) => handlers.set(type, fn as (d: unknown) => void);
   const dispatch = (type: string, data: string) => {
     try {
       handlers.get(type)?.(JSON.parse(data));

@@ -34,7 +34,7 @@ type ParsedPair struct {
 //  1. LAN QR link:    http://192.168.1.10:7788/#/pair?code=ABCD1234
 //  2. Relay QR link:  https://relay.example.com/#/pair?host=H&key=K&code=ABCD1234
 //  3. Deep link:      crewbase://pair?url=http://...&code=ABCD1234
-//                     crewbase://pair?relay=https://...&host=H&key=K&code=ABCD1234
+//     crewbase://pair?relay=https://...&host=H&key=K&code=ABCD1234
 //  4. Direct token:   http://192.168.1.10:7788/?token=xxxx
 func ParsePairInput(raw string) (ParsedPair, error) {
 	s := strings.TrimSpace(raw)

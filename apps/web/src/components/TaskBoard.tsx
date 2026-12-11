@@ -8,7 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { API, type BoardView, type TaskView } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { toast, useStore } from "../store";
+import { toastError, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { confirmDialog } from "./Confirm";
 
@@ -56,8 +56,8 @@ export function TaskBoard({ session }: { session: string }) {
       setBoard((bd) => (bd ? { ...bd, tasks: bd.tasks.map((x) => (x.id === v.id ? v : x)) } : bd));
       // readiness of others may change
       setBoard(await API.board(session));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -71,8 +71,8 @@ export function TaskBoard({ session }: { session: string }) {
       setTitle("");
       setAdding(false);
       setBoard(await API.board(session));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -87,8 +87,8 @@ export function TaskBoard({ session }: { session: string }) {
       setOpen(null);
       setBlocking(null);
       setBoard(await API.board(session));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }

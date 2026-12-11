@@ -315,6 +315,8 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: in.Session, Input: in, TurnEnd: TurnEnd{Status: "failed", Error: "session unavailable: " + err.Error()}})
 		return
 	}
+	// a session is in use while a turn runs: its events stay in RAM
+	defer ss.Pin()()
 	inp, err := PreStep.Run(d, ctx, &in, func(_ context.Context, x *agent.Input) (*agent.Input, error) { return x, nil })
 	if err != nil || inp == nil {
 		_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"text": fmt.Sprintf("input rejected: %v", err)})
@@ -620,12 +622,10 @@ func (l *loop) endTurn(a *agent.Agent, ss *session.Session, in agent.Input, te T
 // ended: none when the turn wrote no reply (stopped before the model
 // answered, failed on its first step), never an earlier turn's.
 func turnText(ss *session.Session, agentID string) string {
-	evs := ss.Events()
 	// back from the end: past this turn's own turn/end (just appended;
 	// other agents may have written after it in a channel), up to its start
 	own := false
-	for i := len(evs) - 1; i >= 0; i-- {
-		e := evs[i]
+	for e := range ss.Backward() {
 		if e.Agent != agentID {
 			continue
 		}

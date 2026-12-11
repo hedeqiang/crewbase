@@ -55,7 +55,7 @@ func clean(s string) string {
 }
 
 func firstExchange(ss *session.Session) (user, reply string) {
-	for _, e := range ss.Events() {
+	for e := range ss.All() {
 		switch e.Type {
 		case session.TypeUserMessage:
 			if user == "" {
@@ -99,7 +99,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			default:
 			}
 		})
-		c.Go(func(ctx context.Context) {
+		c.GoLoop("topics/namer", kernel.Supervised(func(ctx context.Context) {
 			for {
 				select {
 				case <-ctx.Done():
@@ -156,7 +156,7 @@ var Plugin = kernel.Register(kernel.Spec{
 					}
 				}
 			}
-		})
+		}))
 		return nil
 	},
 })

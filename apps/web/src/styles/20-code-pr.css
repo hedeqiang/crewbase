@@ -78,10 +78,9 @@
 .cdtag { font-size: var(--fs-11); font-weight: 600; padding: 0 8px; line-height: 19px; border-radius: var(--r-pill); background: var(--active); color: var(--text2); white-space: nowrap; }
 .cdtag.st-open { background: var(--ok-soft); color: var(--ok-text); }
 .cdtag.st-draft { background: var(--active); color: var(--muted); }
-.cdtag.st-merged { background: color-mix(in srgb, #8250df 15%, transparent); color: #8250df; }
+.cdtag.st-merged { background: color-mix(in srgb, var(--violet) 15%, transparent); color: var(--violet); }
 .cdtag.st-closed { background: var(--danger-soft); color: var(--danger-text); }
-:root[data-theme="dark"] .cdtag.st-merged, :root[data-theme="dark"] .prst.merged, :root[data-theme="dark"] .cddone.merged .cddoneic { color: #b392f0; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .cdtag.st-merged, :root:not([data-theme="light"]) .prst.merged, :root:not([data-theme="light"]) .cddone.merged .cddoneic { color: #b392f0; } }
+:root[data-theme="dark"] .cdtag.st-merged, :root[data-theme="dark"] .prst.merged, :root[data-theme="dark"] .cddone.merged .cddoneic { color: var(--violet-dk-ink); }
 .cdprt { margin: -2px 0 0; font-size: var(--fs-16); font-weight: 600; line-height: 1.4; letter-spacing: -.005em; overflow-wrap: anywhere; }
 .cdgate { list-style: none; margin: 0; padding: 8px 10px; border-radius: var(--r-8); background: var(--raised); display: flex; flex-direction: column; gap: 5px; font-size: var(--fs-13); min-height: 78px; }
 .cdgate li { display: flex; align-items: flex-start; gap: 8px; color: var(--text2); line-height: 1.45; }
@@ -140,8 +139,8 @@
 /* merged / closed */
 .cddone { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
 .cddoneic { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; }
-.cddone.merged { border-color: color-mix(in srgb, #8250df 30%, var(--border2)); background: color-mix(in srgb, #8250df 5%, var(--surface)); }
-.cddone.merged .cddoneic { background: color-mix(in srgb, #8250df 15%, transparent); color: #8250df; }
+.cddone.merged { border-color: color-mix(in srgb, var(--violet) 30%, var(--border2)); background: color-mix(in srgb, var(--violet) 5%, var(--surface)); }
+.cddone.merged .cddoneic { background: color-mix(in srgb, var(--violet) 15%, transparent); color: var(--violet); }
 .cddone.closed .cddoneic { background: var(--active); color: var(--muted); }
 .cddonet { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; }
 .cddonet b { font-size: var(--fs-14); font-weight: 600; }

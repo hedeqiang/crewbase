@@ -115,7 +115,7 @@ export function NoteComposer({ onCancel, onSave }: { onCancel: () => void; onSav
       <textarea ref={ref} rows={2} value={body} placeholder={t("code.notePh")} onChange={(e) => setBody(e.target.value)}
         onKeyDown={(e) => {
           if (isComposing(e)) return;
-          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") (e.preventDefault(), save());
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") { e.preventDefault(); save(); }
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();
@@ -155,7 +155,7 @@ export function SevComposer({ onCancel, onSave }: { onCancel: () => void; onSave
       <textarea ref={ref} rows={2} value={body} placeholder={t("git.commentPh")} onChange={(e) => setBody(e.target.value)}
         onKeyDown={(e) => {
           if (isComposing(e)) return;
-          if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && body.trim()) (e.preventDefault(), onSave(sev, body.trim()));
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && body.trim()) { e.preventDefault(); onSave(sev, body.trim()); }
           if (e.key === "Escape") {
             e.preventDefault();
             e.stopPropagation();

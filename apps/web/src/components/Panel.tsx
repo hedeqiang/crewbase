@@ -1,11 +1,12 @@
 import { WorkTasks } from "./Working";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { lazyRetry } from "../lib/chunks";
 import { Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, PanelRightClose, Plus, Puzzle, Settings2, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, TerminalSquare, UserPlus, X, CornerDownRight } from "lucide-react";
 import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { activeModel, detailLabel, effortLabel, hhmm, modeLabel, modelLabel, pillTone, statusLabel, until } from "../format";
 import { project, type SubRun } from "../projection";
-import { openSubRun, refreshChannel, setState, toast, useStore, sessionAgent, docsEmbeddable, type PanelTab } from "../store";
+import { agentOfSession, docsEmbeddable, openSubRun, type PanelTab, refreshChannel, sessionAgent, setState, toast, toastError, useStore } from "../store";
 import { scheduleCount, useSchedule } from "./scheduleUtil";
 import { Avatar } from "./Avatar";
 import { Popover, useMenu } from "./Popover";
@@ -17,15 +18,15 @@ import { PanelNewTab } from "./PanelNewTab";
 
 // tabs that are not the first one seen, loaded when opened (with what
 // they pull in: settings pages, the library, code review, file viewer)
-const FilesTab = lazy(() => import("./Files").then((m) => ({ default: m.FilesTab })));
-const CodeTab = lazy(() => import("./Code").then((m) => ({ default: m.CodeTab })));
-const TerminalTab = lazy(() => import("./TerminalTab").then((m) => ({ default: m.TerminalTab })));
-const LibraryTab = lazy(() => import("./Library").then((m) => ({ default: m.LibraryTab })));
-const DocsTab = lazy(() => import("./settings/AgentDocs").then((m) => ({ default: m.DocsTab })));
-const PreviewTab = lazy(() => import("./PreviewTab").then((m) => ({ default: m.PreviewTab })));
-const ScheduleTab = lazy(() => import("./Schedule").then((m) => ({ default: m.ScheduleTab })));
-const AgentTab = lazy(() => import("./PanelAgentTab").then((m) => ({ default: m.AgentTab })));
-const TaskBoard = lazy(() => import("./TaskBoard").then((m) => ({ default: m.TaskBoard })));
+const FilesTab = lazyRetry(() => import("./Files").then((m) => ({ default: m.FilesTab })));
+const CodeTab = lazyRetry(() => import("./Code").then((m) => ({ default: m.CodeTab })));
+const TerminalTab = lazyRetry(() => import("./TerminalTab").then((m) => ({ default: m.TerminalTab })));
+const LibraryTab = lazyRetry(() => import("./Library").then((m) => ({ default: m.LibraryTab })));
+const DocsTab = lazyRetry(() => import("./settings/AgentDocs").then((m) => ({ default: m.DocsTab })));
+const PreviewTab = lazyRetry(() => import("./PreviewTab").then((m) => ({ default: m.PreviewTab })));
+const ScheduleTab = lazyRetry(() => import("./Schedule").then((m) => ({ default: m.ScheduleTab })));
+const AgentTab = lazyRetry(() => import("./PanelAgentTab").then((m) => ({ default: m.AgentTab })));
+const TaskBoard = lazyRetry(() => import("./TaskBoard").then((m) => ({ default: m.TaskBoard })));
 
 /** /tmp/uiaudit/root/workspaces/kai → /tmp/…/workspaces/kai: the start and
  *  the end, which say where it is and what it is */
@@ -85,7 +86,7 @@ export function Panel() {
   const agents = useStore((s) => s.agents);
   const sessions = useStore((s) => s.sessions);
   const channels = useStore((s) => s.channels);
-  const agent = useMemo(() => sessionAgent(current), [current, agents, sessions, channels]);
+  const agent = useMemo(() => agentOfSession(current, { agents, sessions, channels }), [current, agents, sessions, channels]);
   const channel = current ? channels[current] : undefined;
   const pluginTabs = useSlot("sidebar-right.tab");
   const subView = useStore((s) => s.subView);
@@ -108,9 +109,9 @@ export function Panel() {
 
   // Restore or initialize per-session tab list when switching conversations
   const prevSessionRef = useRef(sessionKey);
-  useEffect(() => {
-    if (!sessionKey || prevSessionRef.current === sessionKey) return;
-    prevSessionRef.current = sessionKey;
+  // reads the panel's tab/view/file as they are at the switch, without
+  // re-running when those change afterwards
+  const restoreTabs = useEffectEvent((sessionKey: string) => {
     const cached = sessionTabsCache.get(sessionKey);
     if (cached && cached.tabs.length > 0) {
       setTabState(cached);
@@ -124,6 +125,11 @@ export function Panel() {
     const next = { tabs: [initial], activeId: initial.id };
     saveSessionTabs(sessionKey, next);
     setTabState(next);
+  });
+  useEffect(() => {
+    if (!sessionKey || prevSessionRef.current === sessionKey) return;
+    prevSessionRef.current = sessionKey;
+    restoreTabs(sessionKey);
   }, [sessionKey]);
 
   const tabStateRef = useRef(tabState);
@@ -142,11 +148,14 @@ export function Panel() {
   );
 
   // Sync external store changes (chat links, file clicks, previews, TodoBar, shortcuts) into the tab bar
+  // (previewN: the same preview opened again still selects its tab)
+  const previewN = previewOpen?.n;
+  const previewTitle = previewOpen?.session === sessionKey ? previewOpen.item.title : undefined;
   useEffect(() => {
     if (!agent) return;
     commitTabs((prev) => {
       const targetFile = view === "files" && fileOpen ? fileOpen : undefined;
-      const targetTitle = view === "preview" && previewOpen?.session === sessionKey ? previewOpen.item.title : undefined;
+      const targetTitle = view === "preview" ? previewTitle : undefined;
       const cur = prev.tabs.find((x) => x.id === prev.activeId);
       if (cur && cur.kind === view && (view !== "files" || !targetFile || !cur.file || cur.file === targetFile)) {
         if (targetTitle && cur.title !== targetTitle) {
@@ -169,7 +178,7 @@ export function Panel() {
       }
       return { tabs: [...prev.tabs, created], activeId: created.id };
     });
-  }, [view, fileOpen, previewOpen?.n, sessionKey, agent, commitTabs]);
+  }, [view, fileOpen, previewN, previewTitle, agent, commitTabs]);
 
   // Filter out any tabs that became unavailable (e.g. plugin unloaded or chat mode)
   const validTabs = useMemo(() => {
@@ -477,8 +486,8 @@ function ChannelTask({ channel }: { channel: ChannelView }) {
       await fn();
       if (ok) toast(ok);
       await refreshChannel(channel.id);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -715,15 +724,15 @@ function TaskTab({ agent }: { agent: AgentView }) {
   const act = async (a: "stop" | "pause" | "resume") => {
     try {
       await API.action(agent.id, a);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   const cancel = async (id: string) => {
     try {
       await API.cancelInput(agent.id, id);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   return (
@@ -822,7 +831,7 @@ function TaskTab({ agent }: { agent: AgentView }) {
                 onClick={() =>
                   void API.steer(agent.id, q.id).then(
                     () => toast(t("steer.sent", { name: agent.name })),
-                    (e) => toast(e?.message ?? String(e)),
+                    (e) => toastError(e),
                   )
                 }
               >

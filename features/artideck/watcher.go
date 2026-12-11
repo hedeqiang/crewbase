@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
 type subscription struct {
@@ -63,10 +64,7 @@ func (s *Service) saveSubscriptionsLocked() {
 		list = append(list, sub)
 	}
 	b, _ := json.MarshalIndent(list, "", "  ")
-	tmp := s.subsFile() + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, s.subsFile())
-	}
+	_ = atomicfile.WriteFile(s.subsFile(), b, 0o600)
 }
 
 func (s *Service) trackSubscription(sessionID, agentID, projectDir, artifact string) {

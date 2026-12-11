@@ -10,7 +10,7 @@ import { Check, ClipboardPaste, ExternalLink, LogIn } from "lucide-react";
 import { API, openExternal, type MarketEntry } from "../../../api";
 import { t } from "../../../i18n";
 import { isComposing } from "../../../ime";
-import { toast, useStore, refreshAgentDocs } from "../../../store";
+import { refreshAgentDocs, toast, toastError, useStore } from "../../../store";
 import { errMsg, settle, signInWindow } from "../ExtParts";
 
 // Brand icons from LobeHub Icons (@lobehub/icons-static-svg, MIT), as in
@@ -73,11 +73,11 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
   const [dialog, setDialog] = useState<CatItem | null>(null);
   const docs = useAgentDocs();
   const [docsOpen, setDocsOpen] = useState(false);
-  const oa = useOpenArtifact();
+  const oa = useOpenArtifact(15_000);
   const [oaOpen, setOaOpen] = useState(false);
-  const adk = useArtideck();
+  const adk = useArtideck(15_000);
   const [adkOpen, setAdkOpen] = useState(false);
-  const lark = useLark();
+  const lark = useLark(15_000);
   const [larkOpen, setLarkOpen] = useState(false);
   const servers = d.servers ?? [];
   const mark = (id: string, on: boolean) => setBusy((b) => ({ ...b, [id]: on }));
@@ -122,7 +122,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
     mark(it.id, true);
     catalogAPI
       .uninstall(it.id)
-      .then(() => toast(t("mk2.disconnected", { name: it.name })), (e) => toast(errMsg(e)))
+      .then(() => toast(t("mk2.disconnected", { name: it.name })), (e) => toastError(e))
       .finally(() => {
         mark(it.id, false);
         reload();
@@ -137,7 +137,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
       void reloadMarket();
       if (!v.approved) onApprove(v);
     } catch (e) {
-      toast(t("mk.addFailed", { error: errMsg(e) }));
+      toast(t("mk.addFailed", { error: errMsg(e) }), "error");
     } finally {
       mark("plugin:" + m.name, false);
     }

@@ -118,7 +118,7 @@ export function useLibRawURL(team: string, id: number, version?: number): string
       live = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [team, id, version]);
+  }, [team, id, version, direct]);
   return url;
 }
 

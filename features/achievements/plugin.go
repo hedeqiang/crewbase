@@ -56,7 +56,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		session.OnEvent.Listen(c, svc.enqueueSession)
 		OnCustom.Listen(c, svc.Record)
 		svc.listenSources(c)
-		c.Go(svc.worker)
+		c.GoLoop("achievements/worker", kernel.Supervised(svc.worker))
 
 		gw.Handle(c, gateway.Route{
 			Method:  "GET",

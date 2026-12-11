@@ -18,6 +18,12 @@
 //	  ]
 //	}
 //
+// A server entry also takes "headerTimeout" (a streaming reply must start
+// within; default 15m, as loading a model and reading a long prompt can
+// take that long), "idleTimeout" (longest silence inside a reply; default
+// 5m) and "requestTimeout" (non-streaming calls; default 15m). "0" turns
+// one off.
+//
 // The discovery service is provided under ServiceKey so the UI can call
 // Rescan and Servers.
 package local
@@ -54,6 +60,8 @@ type ServerConfig struct {
 	// Match disambiguates default servers that share a common port
 	// (e.g. llama-cpp vs mlx-serve on :8080, omlx vs vllm on :8000).
 	Match string `json:"match,omitempty"`
+	// TimeoutConfig: headerTimeout, idleTimeout, requestTimeout.
+	TimeoutConfig
 }
 
 // Config is the plugin config.
@@ -135,7 +143,7 @@ func NewDiscovery(c *kernel.Context, reg *llm.Registry, servers []ServerConfig, 
 	if dropAfter <= 0 {
 		dropAfter = 2
 	}
-	d := &Discovery{c: c, reg: reg, http: &http.Client{}, timeout: probeTimeout, dropAfter: dropAfter}
+	d := &Discovery{c: c, reg: reg, http: newHTTPClient("local", localTimeouts), timeout: probeTimeout, dropAfter: dropAfter}
 	for _, s := range servers {
 		s.BaseURL = trimSlash(s.BaseURL)
 		if s.Type == "" {
@@ -221,11 +229,11 @@ func (d *Discovery) adapter(cfg ServerConfig) (llm.Adapter, error) {
 	case "ollama":
 		return NewOllama(d.c, cfg), nil
 	case "openai":
-		a, err := openai.New(d.c, openai.ProviderConfig{ID: cfg.ID, BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, APIKeyRef: cfg.APIKeyRef, Models: cfg.Models, Kind: "local"})
+		// kind local: the openai adapter takes the local time limits
+		a, err := openai.New(d.c, openai.ProviderConfig{ID: cfg.ID, BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, APIKeyRef: cfg.APIKeyRef, Models: cfg.Models, Kind: "local", TimeoutConfig: cfg.TimeoutConfig})
 		if err != nil {
 			return nil, err
 		}
-		a.SetHTTPClient(d.http)
 		return a, nil
 	}
 	return nil, fmt.Errorf("unknown server type %q", cfg.Type)
@@ -411,7 +419,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		d.Rescan(c.Context()) // first scan synchronously so adapters exist right after start
 		if every := parseDuration(cfg.RescanInterval, 60*time.Second); every > 0 {
-			c.Go(func(ctx context.Context) {
+			c.GoLoop("local/rescan", kernel.Supervised(func(ctx context.Context) {
 				t := time.NewTicker(every)
 				defer t.Stop()
 				for {
@@ -422,7 +430,7 @@ var Plugin = kernel.Register(kernel.Spec{
 						d.Rescan(ctx)
 					}
 				}
-			})
+			}))
 		}
 		return nil
 	},

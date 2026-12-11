@@ -58,29 +58,15 @@
 .cfoot .sp { flex: 1; }
 .cfoot .cnote { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 .cfoot > span { display: inline-flex; align-items: center; gap: 4px; }
-.hostlink { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-12); border-radius: var(--r-6); padding: 2px 6px; margin-left: -6px; min-width: 0; max-width: 60%; }
-.hostlink .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-11); min-width: 0; }
-.hostlink .path.mid { display: flex; }
-.hostlink .path.mid .hd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.hostlink .path.mid .tl { flex: none; }
-.hostlink:hover { background: var(--hover); color: var(--text); }
 .ctxbtn { color: var(--muted); }
 .cbtn.ctxbtn:has(.lbl) { width: auto; padding: 0 8px; gap: 5px; font-variant-numeric: tabular-nums; }
 .ctxbtn.hi { color: var(--amber-text); }
 .ring { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--text2) calc(var(--p) * 1%), var(--border2) 0); position: relative; display: inline-block; flex: none; }
 .ring.hi { background: conic-gradient(var(--amber) calc(var(--p) * 1%), var(--border2) 0); }
 .ring::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--surface); }
-.ctxp { padding: 8px 10px 4px; }
-.ctxp .ch { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
-.ctxp .ch b { font-size: var(--fs-14); } .ctxp .ch span { font-size: var(--fs-13); color: var(--text2); }
 .cbar { display: flex; gap: 2px; height: 8px; position: relative; margin-bottom: 6px; }
 .cbar i { border-radius: var(--r-4); min-width: 3px; }
 .cbar .thr { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); border-radius: var(--r-4); }
-.clist { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; font-size: var(--fs-13); }
-.clist div { display: flex; align-items: center; gap: 8px; }
-.clist i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
-.clist span { flex: 1; color: var(--text2); }
-.clist b { font-weight: 500; }
 
 /* menus */
 .menu { position: fixed; z-index: var(--z-menu); min-width: 220px; max-width: calc(100vw - 16px); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-12); box-shadow: var(--menu-shadow); padding: 5px; font-size: var(--fs-13); overflow: auto; overscroll-behavior: contain; }

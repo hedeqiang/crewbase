@@ -78,6 +78,7 @@ export function TokenScreen({ onAuthed }: { onAuthed: () => void }) {
           <code className="cmd">{t("token.hint")}</code>
           <CopyCmd text={t("token.hint")} />
         </span>
+        <p className="small tknote">{t("token.rootNote")}</p>
         <input
           className={"fi" + (err ? " bad" : "")}
           autoFocus

@@ -33,6 +33,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -222,11 +223,7 @@ func (e *Engine) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := e.path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, e.path)
+	return atomicfile.WriteFile(e.path, append(b, '\n'), 0o600)
 }
 
 func (e *Engine) changed() {

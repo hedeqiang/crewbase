@@ -4,6 +4,7 @@ import { API, type AgentView, type PreviewInfo } from "../api";
 import { t } from "../i18n";
 import { getState, openPreview, sessionAgent, toast, isDocsLink } from "../store";
 import { addrOf, isSafeFrameURL, localLinks } from "../lib/previewUrl";
+import { errMsg } from "../lib/errors";
 
 export { addrOf, isSafeFrameURL, localLinks };
 
@@ -27,8 +28,8 @@ export async function previewPath(agent: string, path: string, title?: string) {
   try {
     const p = await API.openPreview(agent, path, session || undefined, title);
     openPreview(session, p);
-  } catch (e: any) {
-    toast(t("preview.failed", { error: e?.message ?? String(e) }));
+  } catch (e) {
+    toast(t("preview.failed", { error: errMsg(e) }), "error");
   }
 }
 
@@ -44,8 +45,8 @@ export async function previewSnippet(html: string) {
     const own = new DOMParser().parseFromString(html, "text/html").title.replace(/\s+/g, " ").trim();
     const p = await API.previewHTML(a.id, html, session || undefined, own ? own.slice(0, 60) : t("preview.snippet"));
     openPreview(session, p);
-  } catch (e: any) {
-    toast(t("preview.failed", { error: e?.message ?? String(e) }));
+  } catch (e) {
+    toast(t("preview.failed", { error: errMsg(e) }), "error");
   }
 }
 
@@ -55,10 +56,12 @@ const norm = (u: string) => u.replace("//localhost", "//127.0.0.1").replace("//0
 /** 在右侧预览 cards for the localhost links of an answer (opened: ones the
  *  turn already showed with preview_open). */
 export function LocalPreviewCards({ text, opened }: { text: string; opened?: string[] }) {
+  // by value: the list is rebuilt on every render upstream
+  const openedKey = (opened ?? []).join("\n");
   const links = useMemo(() => {
-    const seen = new Set((opened ?? []).map(norm));
+    const seen = new Set(openedKey ? openedKey.split("\n").map(norm) : []);
     return localLinks(text).filter((u) => isSafeFrameURL(u) && !seen.has(norm(u)) && !isDocsLink(u));
-  }, [text, opened?.join(" ")]);
+  }, [text, openedKey]);
   if (!links.length) return null;
   return (
     <div className="prvcards">

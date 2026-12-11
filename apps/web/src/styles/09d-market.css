@@ -11,10 +11,7 @@
 .mksec > .small { margin: 2px 0 8px; }
 .mksh { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-height: 26px; }
 .mksh .sp { flex: 1; }
-.mkgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; row-gap: 2px; margin: 0 -8px; }
-@container (max-width: 600px) { .mkgrid { grid-template-columns: minmax(0, 1fr); } }
 .mkrow { display: flex; align-items: center; gap: 12px; padding: 9px 8px; border-radius: var(--r-12); min-width: 0; }
-.mkgrid .mkrow:hover { background: var(--hover); }
 .mkrow > .g { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .mkrow > .g > b { font-size: var(--fs-14); font-weight: 600; display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; overflow: hidden; }
 .mkrow > .g > b .pill { flex: none; }
@@ -25,11 +22,6 @@
 .mkic.brand { color: var(--text); }
 .mkic.brand svg { width: 22px; height: 22px; display: block; }
 .mkrow .pmark.mono-tile, .mkdlg .pmark.mono-tile { border-radius: var(--r-8); font-size: var(--fs-18) !important; }
-.mkadd { width: 30px; height: 30px; border-radius: 50%; flex: none; display: grid; place-items: center; border: 1px solid var(--border2); color: var(--text2); background: var(--surface); }
-.mkadd:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.mkadd.done { border-color: transparent; background: var(--ok-soft); color: var(--ok-text); }
-.mkmore { margin-top: 6px; font-size: var(--fs-13); font-weight: 500; color: var(--accent-text); padding: 3px 0; }
-.mkmore:hover { text-decoration: underline; }
 .mklist { border: 1px solid var(--border); border-radius: var(--r-14); background: var(--surface); }
 .mkirow + .mkirow { border-top: 1px solid var(--border); }
 .mkirow > .mkrow { padding: 10px 12px; }
@@ -38,19 +30,14 @@
 .mkirow .mknotice { padding: 0 12px 10px 64px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mkto { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; }
 .mkdetail { padding: 0 12px 10px 64px; }
-.mkpath { margin-top: 12px; }
 .mkdlg .mhd { gap: 12px; padding-top: 16px; }
 .mkdlg .mkdesc { margin: 8px 0 0; }
-.mkep { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; min-width: 0; }
-.mkep span { flex: none; }
-.mkep code { min-width: 0; color: var(--text2); }
 .mknote { font-size: var(--fs-13); color: var(--text2); background: var(--sunken); border-radius: var(--r-8); padding: 9px 12px; margin: 12px 0 0; line-height: 1.6; }
 .mksign { margin-top: 14px; }
 .mksign .spin { vertical-align: -1px; margin-right: 4px; }
 .mkic.brand.tile { padding: 0; overflow: hidden; box-shadow: none; background: none; outline: 1px solid var(--border); outline-offset: -1px; }
 .mkic.brand.tile svg { width: 40px; height: 40px; }
 .mkic.brand.wide svg { width: 32px; height: auto; }
-.mkrow > .g > span.mkrerr { font-size: var(--fs-12); color: var(--danger-text); }
 .mkconn { flex: none; min-width: 64px; justify-content: center; }
 .mkst { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-13); font-weight: 500; color: var(--muted); white-space: nowrap; }
 .mkst.ok { color: var(--ok-text); }

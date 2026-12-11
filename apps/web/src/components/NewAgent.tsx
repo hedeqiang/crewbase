@@ -1,5 +1,5 @@
 import "../styles/08g-new-agent.css";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { leaveTo } from "../router";
 import { Check, ChevronDown, Clock, Dices, FileUp, Folder, FolderOpen, Plus, RefreshCw, Search, Shield } from "lucide-react";
 import { API, desktop, refString, type ModelRef } from "../api";
@@ -16,6 +16,7 @@ import { effortsFor } from "./ModelPicker";
 import { emptyDraft, usePreferredModel, type Draft } from "./agentDraft";
 import { DirBrowser } from "./conversation/composerParts";
 import { dirName, recentDirs, rememberDir, shortPath } from "./conversation/util";
+import { errMsg } from "../lib/errors";
 
 export { emptyDraft, usePreferredModel, type Draft };
 
@@ -154,16 +155,19 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
   const teamDefault = useStore((s) => s.teams.find((x) => x.id === s.team)?.defaultMode);
   // opened from a folder's + : the agent goes into that folder
   const createIn = useStore((s) => s.createIn);
+  // (effect events: the draft as it is then, without re-running on every edit)
+  const intoFolder = useEffectEvent((folder: string) => {
+    setDraft({ ...f, folder });
+    setState({ createIn: "" });
+  });
   useEffect(() => {
-    if (createIn) {
-      setDraft({ ...f, folder: createIn });
-      setState({ createIn: "" });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (createIn) intoFolder(createIn);
   }, [createIn]);
+  const askByDefault = useEffectEvent(() => {
+    if (f.mode === "sandbox") setDraft({ ...f, mode: "ask" });
+  });
   useEffect(() => {
-    if ((teamDefault === "ask" || teamDefault === "read-only") && f.mode === "sandbox") setDraft({ ...f, mode: "ask" });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (teamDefault === "ask" || teamDefault === "read-only") askByDefault();
   }, [teamDefault]);
   // Default: the same preference the daemon uses for new agents (a strong
   // model from what is available), not simply the first listed.
@@ -231,8 +235,8 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
       setDraft(emptyDraft());
       await Promise.allSettled([refreshAgents(), refreshSessions()]);
       openSession(a.session);
-    } catch (e: any) {
-      toast(t("na.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("na.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
     }

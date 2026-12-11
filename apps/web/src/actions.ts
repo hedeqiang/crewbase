@@ -3,7 +3,7 @@
 import { leaveTo } from "./router";
 import { API } from "./api";
 import type { ActionId } from "./shortcuts";
-import { getState, goHistory, newChat, openNewAgent, openNewChannel, openSession, openSettings, sessionAgent, setState, setTheme, toast } from "./store";
+import { getState, goHistory, newChat, openNewAgent, openNewChannel, openSession, openSettings, sessionAgent, setState, setTheme, toast, toastError } from "./store";
 import { t } from "./i18n";
 
 /** Sessions in the order the sidebar lists them (data-session on rows). */
@@ -83,7 +83,7 @@ export function runShortcut(id: ActionId) {
       if (a && (a.status === "running" || a.status === "waiting")) {
         API.action(a.id, "stop").then(
           () => toast(t("keys.stopped", { name: a.name })),
-          (e) => toast(e?.message ?? String(e)),
+          (e) => toastError(e),
         );
       }
       break;

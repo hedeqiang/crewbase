@@ -30,7 +30,10 @@ jobs:
           cache-dependency-path: apps/web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: apps/web
+      # build runs the CSS-token, unused-CSS, i18n, lint and type checks too
       - run: pnpm build
+        working-directory: apps/web
+      - run: pnpm test
         working-directory: apps/web
 
   go:
@@ -57,6 +60,13 @@ jobs:
           sudo apt-get install -y -q bubblewrap || (sudo apt-get update -q && sudo apt-get install -y -q bubblewrap)
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid --unshare-net -- /bin/true && echo "bwrap works"
+      - name: gofmt
+        if: runner.os == 'Linux'
+        run: |
+          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"; echo "$unformatted"; exit 1
+          fi
       - run: go vet ./...
       - run: go test -race -count=1 ./...
       - name: Cross-compile for Windows

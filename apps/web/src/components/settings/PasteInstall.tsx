@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useEffectEvent, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ChevronDown, ChevronRight, Lock, Search, X } from "lucide-react";
 import { MonoMark } from "../ProviderMark";
 import { API, api, type PluginView } from "../../api";
-import { getLang, t } from "../../i18n";
+import { getLang, t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { toast } from "../../store";
 import { errMsg, settle, signInWindow } from "./ExtParts";
+import { Dialog } from "../Dialog";
 
 type Text = { zh: string; en: string };
 interface PlanVar {
@@ -89,10 +90,12 @@ export function PasteInstall({
       setBusy(false);
     }
   };
-  // pasted on the page: recognise it straight away
-  useEffect(() => {
+  // pasted on the page: recognise it straight away (once, on open)
+  const runInitial = useEffectEvent(() => {
     if (initial.trim()) void run(initial);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+  useEffect(() => {
+    runInitial();
   }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -156,8 +159,7 @@ export function PasteInstall({
 
   return (
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className={"modal pstmodal" + (plan?.kind === "skill" ? " sk" + ((plan.skills?.length ?? 0) > MANY ? " tall" : "") : "")} role="dialog" aria-modal="true" aria-labelledby="pstTitle">
+      <Dialog onClose={onClose} className={"pstmodal" + (plan?.kind === "skill" ? " sk" + ((plan.skills?.length ?? 0) > MANY ? " tall" : "") : "")} labelledBy="pstTitle">
         <div className="mhd">
           <h3 id="pstTitle">{plan ? t("pst.confirmTitle") : t("pst.title")}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
@@ -217,7 +219,7 @@ export function PasteInstall({
 
           {plan && (
             <div className="pstplan">
-              <div className="fl">{t(`pst.kind.${plan.kind}` as any)}</div>
+              <div className="fl">{t(`pst.kind.${plan.kind}` as Key)}</div>
               {plan.note && <p className="small warnline">{tx(plan.note)}</p>}
 
               {plan.kind === "mcp" &&
@@ -288,7 +290,7 @@ export function PasteInstall({
             </div>
           )}
         </div>
-      </div>
+      </Dialog>
     </>
   );
 }

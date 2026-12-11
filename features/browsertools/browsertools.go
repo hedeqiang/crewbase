@@ -29,6 +29,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/toolsbasic"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -268,14 +269,14 @@ func (t *bt) open(ctx context.Context, call tools.Call) (tools.Result, error) {
 		return fail(err)
 	}
 	defer cancel()
-	s.SetAgentStatus(ctx, "正在打开 "+truncate(safeURL(u), 50), 0, 0, false)
+	s.SetAgentStatus(ctx, "正在打开 "+textutil.TruncateBytes(safeURL(u), 50), 0, 0, false)
 	if err := s.Navigate(ctx, u); err != nil {
 		return fail(err)
 	}
 	if err := t.leftAllowlist(ctx, call, s); err != nil { // e.g. a redirect
 		return tools.Errorf("%v", err), nil
 	}
-	return t.snapWithStep(ctx, s, "", "open", "打开 "+truncate(safeURL(u), 60), 0, 0, started)
+	return t.snapWithStep(ctx, s, "", "open", "打开 "+textutil.TruncateBytes(safeURL(u), 60), 0, 0, started)
 }
 
 func (t *bt) snapshotTool(ctx context.Context, call tools.Call) (tools.Result, error) {
@@ -511,7 +512,7 @@ func (t *bt) requestTakeover(ctx context.Context, call tools.Call) (tools.Result
 	if reason == "" {
 		reason = "login"
 	}
-	reason = truncate(strings.Join(strings.Fields(reason), " "), 200)
+	reason = textutil.TruncateBytes(strings.Join(strings.Fields(reason), " "), 200)
 	if call.Agent == "" {
 		return tools.Errorf("no agent for this call"), nil
 	}
@@ -577,13 +578,6 @@ func (t *bt) requestTakeover(ctx context.Context, call tools.Call) (tools.Result
 	}, nil
 }
 
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
-}
-
 // Tools returns the tool definitions bound to b. Exported for tests.
 func (t *bt) tools() []*tools.Tool {
 	refProp := map[string]any{"type": "integer", "description": "element number [n] from the latest browser_snapshot"}
@@ -592,7 +586,7 @@ func (t *bt) tools() []*tools.Tool {
 			Description: "Open a web page in your own browser (it keeps your logins) and return a text snapshot with numbered interactive elements.",
 			Params:      tools.Schema(map[string]any{"url": tools.Prop("string", "http(s) URL")}, "url"),
 			Classify: func(c tools.Call) (string, string) {
-				return "", "open " + truncate(c.String("url"), 200)
+				return "", "open " + textutil.TruncateBytes(c.String("url"), 200)
 			},
 			Execute: t.open},
 		{Name: ToolSnapshot, Category: tools.CategoryRead,
@@ -612,7 +606,7 @@ func (t *bt) tools() []*tools.Tool {
 				"submit": tools.Prop("boolean", "press Enter afterwards")}, "ref", "text"),
 			Classify: func(c tools.Call) (string, string) {
 				n, _ := refArg(c)
-				return "", fmt.Sprintf("type %q into [%d] in the browser", truncate(c.String("text"), 80), n)
+				return "", fmt.Sprintf("type %q into [%d] in the browser", textutil.TruncateBytes(c.String("text"), 80), n)
 			},
 			Execute: t.typeTool},
 		{Name: ToolBack, Category: tools.CategoryRead,

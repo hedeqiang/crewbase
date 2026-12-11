@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
@@ -266,7 +267,7 @@ var Plugin = kernel.Register(kernel.Spec{
 					b, _ := s.Get(sid)
 					var ready []string
 					for _, t := range b.Tasks {
-						if t.Ready && contains(t.Deps, v.ID) {
+						if t.Ready && slices.Contains(t.Deps, v.ID) {
 							ready = append(ready, "#"+t.ID)
 						}
 					}
@@ -303,15 +304,6 @@ var Plugin = kernel.Register(kernel.Spec{
 		return c.Provide(ServiceKey, s)
 	},
 })
-
-func contains(xs []string, x string) bool {
-	for _, y := range xs {
-		if y == x {
-			return true
-		}
-	}
-	return false
-}
 
 // PersonFunc names the person behind a request (the members service).
 type PersonFunc interface {

@@ -152,9 +152,9 @@ type mockEmbedAdapter struct {
 	fail   bool
 }
 
-func (m *mockEmbedAdapter) ID() string                                          { return m.id }
-func (m *mockEmbedAdapter) Kind() string                                        { return m.kind }
-func (m *mockEmbedAdapter) Models(context.Context) ([]llm.ModelInfo, error)     { return m.models, nil }
+func (m *mockEmbedAdapter) ID() string                                      { return m.id }
+func (m *mockEmbedAdapter) Kind() string                                    { return m.kind }
+func (m *mockEmbedAdapter) Models(context.Context) ([]llm.ModelInfo, error) { return m.models, nil }
 func (m *mockEmbedAdapter) Stream(context.Context, llm.Request, func(llm.Chunk) error) (llm.Response, error) {
 	return llm.Response{}, nil
 }

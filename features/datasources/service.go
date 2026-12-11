@@ -2,9 +2,7 @@ package datasources
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/csv"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +16,8 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/features/audit"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/ids"
 )
 
 type Service struct {
@@ -31,6 +31,9 @@ type Service struct {
 	schemas       map[string]*SchemaSnapshot
 	recentResults map[string]*QueryResult
 	recentOrder   []string
+
+	pools *sqlPoolCache  // pooled SQL connections per data source
+	chs   *chClientCache // pooled ClickHouse HTTP clients per data source
 }
 
 func NewService(root string, creds *credentials.Service, aud *audit.Service) (*Service, error) {
@@ -48,12 +51,20 @@ func NewService(root string, creds *credentials.Service, aud *audit.Service) (*S
 		sources:       map[string]DataSourceConfig{},
 		schemas:       map[string]*SchemaSnapshot{},
 		recentResults: map[string]*QueryResult{},
+		pools:         newSQLPoolCache(),
+		chs:           newCHClientCache(),
 	}
 	if err := os.MkdirAll(s.dir(), 0o700); err != nil {
 		return nil, err
 	}
 	_ = s.loadAll()
 	return s, nil
+}
+
+// Close releases pooled data source connections (plugin shutdown).
+func (s *Service) Close() {
+	s.pools.closeAll()
+	s.chs.closeAll()
 }
 
 // SetLarkRunner attaches the optional @crewbase/lark host runner so query results
@@ -69,7 +80,7 @@ func (s *Service) cacheResult(res *QueryResult) {
 		return
 	}
 	if res.ResultID == "" {
-		res.ResultID = newID("qr")
+		res.ResultID = ids.New("qr_", 6)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -91,10 +102,10 @@ func (s *Service) cachedResult(id string) (*QueryResult, bool) {
 	return r, ok
 }
 
-func (s *Service) dir() string           { return filepath.Join(s.root, "datasources") }
-func (s *Service) configPath() string    { return filepath.Join(s.dir(), "datasources.json") }
-func (s *Service) schemaDir() string     { return filepath.Join(s.dir(), "schema") }
-func (s *Service) uploadDir() string     { return filepath.Join(s.dir(), "uploads") }
+func (s *Service) dir() string        { return filepath.Join(s.root, "datasources") }
+func (s *Service) configPath() string { return filepath.Join(s.dir(), "datasources.json") }
+func (s *Service) schemaDir() string  { return filepath.Join(s.dir(), "schema") }
+func (s *Service) uploadDir() string  { return filepath.Join(s.dir(), "uploads") }
 func (s *Service) schemaPath(id string) string {
 	return filepath.Join(s.schemaDir(), sanitizeIdent(id)+".json")
 }
@@ -151,11 +162,7 @@ func (s *Service) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.configPath() + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.configPath())
+	return atomicfile.WriteFile(s.configPath(), raw, 0o600)
 }
 
 func (s *Service) saveSchemaFile(snap *SchemaSnapshot) error {
@@ -169,11 +176,7 @@ func (s *Service) saveSchemaFile(snap *SchemaSnapshot) error {
 	if err != nil {
 		return err
 	}
-	tmp := s.schemaPath(snap.DatasourceID) + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.schemaPath(snap.DatasourceID))
+	return atomicfile.WriteFile(s.schemaPath(snap.DatasourceID), raw, 0o600)
 }
 
 func (s *Service) viewOf(c DataSourceConfig) DataSourceView {
@@ -262,12 +265,6 @@ func (s *Service) resolveByIDOrName(agentID, ref string) (DataSourceConfig, erro
 	return DataSourceConfig{}, fmt.Errorf("data source %q not found (call ds_list to see available sources)", ref)
 }
 
-func newID(prefix string) string {
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	return prefix + "_" + hex.EncodeToString(b[:])
-}
-
 func normalizeConfig(c *DataSourceConfig, isNew bool) error {
 	c.Name = strings.TrimSpace(c.Name)
 	if c.Name == "" {
@@ -294,7 +291,7 @@ func normalizeConfig(c *DataSourceConfig, isNew bool) error {
 	now := time.Now().UTC().Format(time.RFC3339)
 	if isNew {
 		if c.ID == "" {
-			c.ID = newID("ds")
+			c.ID = ids.New("ds_", 6)
 		}
 		c.CreatedAt = now
 		c.Enabled = true
@@ -313,12 +310,12 @@ func normalizeConfig(c *DataSourceConfig, isNew bool) error {
 	}
 	for i := range c.Glossary {
 		if c.Glossary[i].ID == "" {
-			c.Glossary[i].ID = newID("gl")
+			c.Glossary[i].ID = ids.New("gl_", 6)
 		}
 	}
 	for i := range c.Verified {
 		if c.Verified[i].ID == "" {
-			c.Verified[i].ID = newID("vq")
+			c.Verified[i].ID = ids.New("vq_", 6)
 		}
 		if c.Verified[i].UpdatedAt == "" {
 			c.Verified[i].UpdatedAt = now
@@ -397,6 +394,9 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	s.sources[id] = cfg
 	err := s.saveLocked()
 	s.mu.Unlock()
+	// Connection settings, credentials or guardrails may have changed: drop pooled connections.
+	s.pools.invalidate(id)
+	s.chs.invalidate(id)
 	if err != nil {
 		return DataSourceView{}, err
 	}
@@ -414,6 +414,8 @@ func (s *Service) Delete(id string) error {
 	delete(s.schemas, id)
 	err := s.saveLocked()
 	s.mu.Unlock()
+	s.pools.invalidate(id)
+	s.chs.invalidate(id)
 	if c.PasswordRef != "" && s.creds != nil {
 		_ = s.creds.Delete(c.PasswordRef)
 	}
@@ -456,7 +458,7 @@ func (s *Service) Test(ctx context.Context, req SaveRequest) TestResult {
 	case DriverElasticsearch:
 		res = testElasticsearch(ctx, conn)
 	case DriverClickHouse:
-		res = testClickHouse(ctx, conn)
+		res = testClickHouse(ctx, s.chs, conn)
 	case DriverAliyunSLS:
 		res = testAliyunSLS(ctx, conn)
 	default:
@@ -501,11 +503,11 @@ func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, e
 	var err error
 	switch cfg.Driver {
 	case DriverMySQL, DriverPostgres, DriverSQLite:
-		snap, err = syncSQLSchema(ctx, conn)
+		snap, err = syncSQLSchema(ctx, s.pools, conn)
 	case DriverElasticsearch:
 		snap, err = syncElasticsearchSchema(ctx, conn)
 	case DriverClickHouse:
-		snap, err = syncClickHouseSchema(ctx, conn)
+		snap, err = syncClickHouseSchema(ctx, s.chs, conn)
 	case DriverAliyunSLS:
 		snap, err = syncAliyunSLSSchema(ctx, conn)
 	default:
@@ -560,11 +562,11 @@ func (s *Service) ExecuteQuery(ctx context.Context, id string, req QueryRequest,
 	var err error
 	switch cfg.Driver {
 	case DriverMySQL, DriverPostgres, DriverSQLite:
-		res, err = querySQL(ctx, conn, req)
+		res, err = querySQL(ctx, s.pools, conn, req)
 	case DriverElasticsearch:
 		res, err = queryElasticsearch(ctx, conn, req)
 	case DriverClickHouse:
-		res, err = queryClickHouse(ctx, conn, req)
+		res, err = queryClickHouse(ctx, s.chs, conn, req)
 	case DriverAliyunSLS:
 		res, err = queryAliyunSLS(ctx, conn, req)
 	default:
@@ -679,7 +681,7 @@ func (s *Service) AddVerified(id string, vq VerifiedQuery) (DataSourceView, erro
 		return DataSourceView{}, errors.New("question and query are required")
 	}
 	if vq.ID == "" {
-		vq.ID = newID("vq")
+		vq.ID = ids.New("vq_", 6)
 	}
 	vq.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	cfg.Verified = append([]VerifiedQuery{vq}, cfg.Verified...)

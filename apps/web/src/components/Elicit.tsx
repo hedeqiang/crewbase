@@ -17,6 +17,7 @@ import { t } from "../i18n";
 import { isComposing } from "../ime";
 import { normalizeSecretName } from "../secretDetect";
 import { canApprove, refreshApprovals, toast, useStore } from "../store";
+import { errMsg } from "../lib/errors";
 
 type Values = Record<string, unknown>;
 
@@ -125,8 +126,8 @@ function SecretAnswer({ req }: { req: ApprovalRequest }) {
             : t("el.toastDismissed"),
       );
       setValue("");
-    } catch (e: any) {
-      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("appr.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
       void refreshApprovals();
@@ -359,8 +360,8 @@ function QuestionAnswer({ req }: { req: ApprovalRequest }) {
       await API.decide(req.callId, { outcome: "allowed-once", values: { answers } });
       questionDrafts.delete(req.callId);
       toast(t("el.qToastSent", { agent: agentName }));
-    } catch (e: any) {
-      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("appr.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
       void refreshApprovals();
@@ -374,8 +375,8 @@ function QuestionAnswer({ req }: { req: ApprovalRequest }) {
       await API.decide(req.callId, { outcome: "cancelled" });
       questionDrafts.delete(req.callId);
       toast(t("el.qToastSkipped"));
-    } catch (e: any) {
-      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("appr.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
       void refreshApprovals();
@@ -519,8 +520,8 @@ function PlanAnswer({ req }: { req: ApprovalRequest }) {
             ? t("el.planToastRevised")
             : t("el.planToastCancelled"),
       );
-    } catch (e: any) {
-      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("appr.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
       void refreshApprovals();
@@ -629,21 +630,28 @@ export function ElicitAnswer({ req }: { req: ApprovalRequest }) {
   if (el.mode === "secret") return <SecretAnswer req={req} />;
   if (el.mode === "question") return <QuestionAnswer req={req} />;
   if (el.mode === "plan") return <PlanAnswer req={req} />;
+  // keyed so a request whose mode changes never reuses another mode's hook state
+  return <FormAnswer key={el.mode} req={req} />;
+}
+
+/** A form (or a link to open) the server asks for. */
+function FormAnswer({ req }: { req: ApprovalRequest }) {
+  const el = req.elicit!;
   const me = useStore((s) => s.me);
   const tier = useStore((s) => s.tier);
   const may = canApprove(me, req.category);
   const [values, setValues] = useState<Values>(() => initial(el.schema));
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
-  const required = new Set(el.schema?.required ?? []);
+  const required = useMemo(() => new Set(el.schema?.required ?? []), [el.schema]);
   // required fields first, in the order the server lists them (the daemon
   // decodes the schema into a map, which loses the properties' order)
   const fields = useMemo(() => {
     const all = Object.entries(el.schema?.properties ?? {});
     const req = (el.schema?.required ?? []).flatMap((k) => all.filter(([n]) => n === k));
     return [...req, ...all.filter(([n]) => !required.has(n))];
-  }, [el.schema]);
-  const errors = useMemo(() => Object.fromEntries(fields.map(([k, f]) => [k, problem(f, values[k], required.has(k))])), [values, el.schema]);
+  }, [el.schema, required]);
+  const errors = useMemo(() => Object.fromEntries(fields.map(([k, f]) => [k, problem(f, values[k], required.has(k))])), [values, fields, required]);
   const bad = Object.values(errors).some(Boolean);
 
   const answer = async (outcome: "allowed-once" | "rejected" | "cancelled", vals?: Values) => {
@@ -651,8 +659,8 @@ export function ElicitAnswer({ req }: { req: ApprovalRequest }) {
     try {
       await API.decide(req.callId, { outcome, values: vals });
       toast(outcome === "allowed-once" ? t(el.mode === "url" ? "el.toastOpened" : "el.toastSent", { server: el.server }) : outcome === "rejected" ? t("el.toastDeclined") : t("el.toastDismissed"));
-    } catch (e: any) {
-      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("appr.failed", { error: errMsg(e) }), "error");
     } finally {
       setBusy(false);
       void refreshApprovals();
@@ -681,7 +689,7 @@ export function ElicitAnswer({ req }: { req: ApprovalRequest }) {
       /* the daemon only passes http(s) links */
     }
     const at = host ? url.indexOf(host) : -1;
-    const suspicious = /(^|\.)xn--/i.test(host) || /[^\x00-\x7f]/.test(host);
+    const suspicious = /(^|\.)xn--/i.test(host) || /[^\p{ASCII}]/u.test(host);
     return (
       <div className="elans">
         <div className="elurl" title={el.url}>

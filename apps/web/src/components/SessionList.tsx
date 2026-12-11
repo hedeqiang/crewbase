@@ -1,8 +1,9 @@
 import { toolLabel } from "./Conversation";
 import { Skeleton } from "./Skeleton";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazyRetry } from "../lib/chunks";
 import { Bot, Check, ChevronDown, ChevronRight, FolderInput, Lock, Users, Workflow, FolderPlus, Hash, LifeBuoy, LogOut, Moon, Plus, Power, Search, Server, Settings, Keyboard, MessageSquare, X } from "lucide-react";
-import type { AgentView, SessionMeta, UsageStats } from "../api";
+import type { AgentView, ChannelView, SessionMeta, SessionSummary, UsageStats } from "../api";
 import { API, desktop, mobile, openExternal, setToken, teamOf, type TeamView } from "../api";
 import { getLang, t, type Key } from "../i18n";
 import { isComposing } from "../ime";
@@ -13,7 +14,6 @@ import { leaveTo } from "../router";
 import {
   disconnectEvents,
   canApprove,
-  getState,
   refreshApprovals,
   dndActive,
   myName,
@@ -32,10 +32,11 @@ import {
   switchTeam,
   refreshTeams,
   toast,
-  useDoing,
+  useAgentDoing,
   useStore,
   type Profile,
   type Theme,
+  toastError,
 } from "../store";
 import { Avatar, channelColor, MeAvatar } from "./Avatar";
 import { ListToggle } from "./Header";
@@ -44,8 +45,9 @@ import { Popover, useMenu } from "./Popover";
 import { keyLabel } from "../shortcuts";
 import { useDesktopUpdate } from "../updates";
 import { DESK } from "./settings/nav";
+import { errMsg } from "../lib/errors";
 
-const UpdatePillLazy = lazy(() => import("./Update").then((m) => ({ default: m.UpdatePill })));
+const UpdatePillLazy = lazyRetry(() => import("./Update").then((m) => ({ default: m.UpdatePill })));
 
 function UpdatePillSlot() {
   const st = useDesktopUpdate();
@@ -76,10 +78,110 @@ function UnreadCount({ n }: { n: number }) {
   );
 }
 
+type Snip = { text: string; time: string; agent?: string } | null;
+
+/** The last line of a conversation for its row, as plain text (computed once
+ *  per change of its summary, not on every render of the list). */
+function useSnippet(sid: string, sm: SessionSummary | undefined): Snip {
+  // without a summary yet: what has been loaded of the conversation
+  const events = useStore((s) => (sm ? undefined : s.events[sid]));
+  return useMemo(() => {
+    const local = sm ? null : lastSnippet(events);
+    const x = sm?.last ?? local ?? (sm ? { text: "", time: sm.updated } : null);
+    return x && { ...x, text: plainPreview(x.text) };
+  }, [sm, events]);
+}
+
+/** An agent's row. Its own component (memoised) so what one agent is doing
+ *  right now re-renders that row only, not the whole list. */
+const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting }: { a: AgentView; summary?: SessionSummary; unread: number; selected: boolean; waiting: boolean }) {
+  const snip = useSnippet(a.session, summary);
+  const doing = useAgentDoing(a.status === "running" ? a.id : undefined);
+  const topic = summary?.topic;
+  // while it works: what it is doing now (写入 summary.md…), not its old topic
+  let working = "";
+  if (a.status === "running") {
+    if (!doing) working = t("list.working");
+    else {
+      const verb = toolLabel(doing.tool) || t("list.working");
+      working = doing.arg ? `${verb} ${doing.arg.split("\n")[0].slice(0, 60)}…` : `${verb}…`;
+    }
+  }
+  return (
+    <div className="cirow">
+      <button
+        className={"ci" + (unread ? " unread" : "")}
+        data-session={a.session}
+        type="button"
+        aria-current={selected}
+        onClick={() => openSession(a.session)}
+        onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: a })}
+      >
+        <Avatar agent={a} size={32} status={!isChat(a)} />
+        <span className="ct">
+          <span className="l1">
+            <b>{isChat(a) ? chatTitle(a, topic) : a.name}</b>
+            {waiting && <span className="waitchip">{t("list.wait")}</span>}
+            <span className="tm">{snip?.time ? listTime(snip.time) : ""}</span>
+          </span>
+          <span className="l2">
+            {working ? <span className="l2t doing">{working}</span> : <span className="l2t">{(isChat(a) ? snip?.text : topic || snip?.text || a.role) || " "}</span>}
+            <UnreadCount n={unread} />
+          </span>
+        </span>
+      </button>
+      <RowMenuButton target={{ kind: "agent", agent: a }} />
+    </div>
+  );
+});
+
+/** A channel's row (memoised, like AgentRow). */
+const ChannelRow = memo(function ChannelRow({ m, ch, summary, unread, selected }: { m: SessionMeta; ch?: ChannelView; summary?: SessionSummary; unread: number; selected: boolean }) {
+  const snip = useSnippet(m.id, summary);
+  const owner = useStore((s) => (ch ? s.agents[ch.owner] : undefined));
+  const who = useStore((s) => (snip?.agent ? s.agents[snip.agent]?.name : undefined));
+  const topic = summary?.topic;
+  return (
+    <div className="cirow">
+      <button className={"ci" + (ch?.state === "archived" ? " arch" : "") + (unread ? " unread" : "")} data-session={m.id} type="button" aria-current={selected} onClick={() => openSession(m.id)} onContextMenu={(e) => openRowMenu(e, { kind: "channel", meta: m })}>
+        <span className="chav tint" style={{ ["--c" as string]: channelColor(m.id) } as CSSProperties}>
+          <Hash size={16} strokeWidth={2.4} />
+          {owner && (
+            <span className="chown">
+              <Avatar agent={owner} size={14} />
+            </span>
+          )}
+        </span>
+        <span className="ct">
+          <span className="l1">
+            <b>{m.title || m.id}</b>
+            {ch?.state === "paused" && <span className="pill sm">{t("ch.paused")}</span>}
+            {ch?.state === "archived" && <span className="pill sm">{t("ch.archived")}</span>}
+            <span className="tm">{snip?.time ? listTime(snip.time) : ""}</span>
+          </span>
+          <span className="l2">
+            <span className="l2t">
+              {topic ? (
+                topic
+              ) : (
+                <>
+                  {who && snip?.text ? <span className="who">{who}{getLang() === "zh" ? "：" : ": "}</span> : null}
+                  {snip?.text || (owner ? t("ch.ownerIs", { name: owner.name }) : " ")}
+                </>
+              )}
+            </span>
+            <UnreadCount n={unread} />
+          </span>
+        </span>
+      </button>
+      <RowMenuButton target={{ kind: "channel", meta: m }} />
+    </div>
+  );
+});
+
 export function SessionList() {
   const agents = useStore((s) => s.agents);
   const loaded = useStore((s) => s.agentsLoaded);
-  const doing = useDoing();
   const myself = useStore((s) => s.me);
   const sessions = useStore((s) => s.sessions);
   const approvals = useStore((s) => s.approvals);
@@ -129,13 +231,6 @@ export function SessionList() {
     return [...g.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
   }, [agents, sessions, summaries, channels, savedFolders, q, team]);
 
-  const snippet = (sid: string): { text: string; time: string; agent?: string } | null => {
-    const sm = summaries[sid];
-    const local = sm ? null : lastSnippet(getState().events[sid]);
-    const s = sm?.last ?? local ?? (sm ? { text: "", time: sm.updated } : null);
-    return s && { ...s, text: plainPreview(s.text) };
-  };
-
   const takeovers = useMemo(() => Object.values(agents).filter((a) => !!takeoverReason(a)), [agents]);
   const pendingBy = useMemo(() => {
     const m: Record<string, number> = {};
@@ -146,7 +241,7 @@ export function SessionList() {
   // 未读: conversations with replies not seen yet, gathered at the top. A
   // row stays there while it is open (it does not jump away under the
   // click), and goes back to its place once another one is opened.
-  const unreadN = (sid: string) => (view === "chat" && current === sid ? 0 : summaries[sid]?.unread ?? 0);
+  const unreadN = useCallback((sid: string) => (view === "chat" && current === sid ? 0 : summaries[sid]?.unread ?? 0), [view, current, summaries]);
   const kept = useRef<Set<string>>(new Set());
   const unreadSet = useMemo(() => {
     const out = new Set<string>();
@@ -156,7 +251,7 @@ export function SessionList() {
       for (const m of g.channels) if (unreadN(m.id) > 0 || (current === m.id && kept.current.has(m.id))) out.add(m.id);
     }
     return out;
-  }, [groups, summaries, current, view, q]);
+  }, [groups, unreadN, current, q]);
   kept.current = unreadSet;
   const unreadRows = useMemo(() => {
     const rows: ({ a: AgentView } | { m: SessionMeta })[] = [];
@@ -170,20 +265,14 @@ export function SessionList() {
   const totalUnread = unreadRows.reduce((n, r) => n + unreadN("a" in r ? r.a.session : r.m.id), 0);
 
   const empty = Object.keys(agents).length === 0;
+  // a long list lets the rows out of view skip layout and paint (07a-list.css)
+  const rowCount = groups.reduce((n, [, g]) => n + g.agents.length + g.channels.length, 0);
   const noMatch = !empty && groups.length === 0;
   const needs = approvals.length + takeovers.length;
   const sel = (sid: string) => view === "chat" && current === sid;
   const dnd = dndActive(profile);
   const host = profile.system?.hostname;
 
-  // while it works: what it is doing now (写入 summary.md…), not its old topic
-  const workingLine = (a: AgentView) => {
-    if (a.status !== "running") return "";
-    const d = doing[a.id];
-    if (!d) return t("list.working");
-    const verb = toolLabel(d.tool) || t("list.working");
-    return d.arg ? `${verb} ${d.arg.split("\n")[0].slice(0, 60)}…` : `${verb}…`;
-  };
   const quickDecide = async (r: (typeof approvals)[number], outcome: "allowed-once" | "rejected") => {
     if (deciding.has(r.callId)) return;
     setDeciding((prev) => new Set(prev).add(r.callId));
@@ -191,8 +280,8 @@ export function SessionList() {
     try {
       await API.decide(r.callId, { outcome });
       toast(outcome === "rejected" ? t("appr.toastNo", { agent: name }) : t("appr.toastOk", { agent: name }));
-    } catch (e: any) {
-      toast(t("appr.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("appr.failed", { error: errMsg(e) }), "error");
     } finally {
       setDeciding((prev) => {
         const next = new Set(prev);
@@ -202,82 +291,18 @@ export function SessionList() {
       void refreshApprovals();
     }
   };
-  const agentRow = (a: AgentView) => {
-    const snip = snippet(a.session);
-    const topic = summaries[a.session]?.topic;
-    // the 需要你 section already lists what it waits for: no second chip here
-    const waiting = needs === 0 && ((pendingBy[a.id] ?? 0) > 0 || !!takeoverReason(a));
-    return (
-      <div key={a.id} className="cirow">
-        <button
-          className={"ci" + (unreadN(a.session) ? " unread" : "")}
-          data-session={a.session}
-          type="button"
-          aria-current={sel(a.session) || (view === "chat" && !!current && sessions[current]?.kind === "agent" && sessions[current]?.agents?.[0] === a.id)}
-          onClick={() => openSession(a.session)}
-          onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: a })}
-        >
-          <Avatar agent={a} size={32} status={!isChat(a)} />
-          <span className="ct">
-            <span className="l1">
-              <b>{isChat(a) ? chatTitle(a, topic) : a.name}</b>
-              {waiting && <span className="waitchip">{t("list.wait")}</span>}
-              <span className="tm">{snip?.time ? listTime(snip.time) : ""}</span>
-            </span>
-            <span className="l2">
-              {workingLine(a) ? <span className="l2t doing">{workingLine(a)}</span> : <span className="l2t">{(isChat(a) ? snip?.text : topic || snip?.text || a.role) || " "}</span>}
-              <UnreadCount n={unreadN(a.session)} />
-            </span>
-          </span>
-        </button>
-        <RowMenuButton target={{ kind: "agent", agent: a }} />
-      </div>
-    );
-  };
-
-  const channelRow = (m: SessionMeta) => {
-    const ch = channels[m.id];
-    const owner = ch ? agents[ch.owner] : undefined;
-    const snip = snippet(m.id);
-    const who = snip?.agent ? agents[snip.agent]?.name : undefined;
-    const topic = summaries[m.id]?.topic;
-    return (
-      <div key={m.id} className="cirow">
-        <button className={"ci" + (ch?.state === "archived" ? " arch" : "") + (unreadN(m.id) ? " unread" : "")} data-session={m.id} type="button" aria-current={sel(m.id)} onClick={() => openSession(m.id)} onContextMenu={(e) => openRowMenu(e, { kind: "channel", meta: m })}>
-          <span className="chav tint" style={{ ["--c" as string]: channelColor(m.id) } as CSSProperties}>
-            <Hash size={16} strokeWidth={2.4} />
-            {owner && (
-              <span className="chown">
-                <Avatar agent={owner} size={14} />
-              </span>
-            )}
-          </span>
-          <span className="ct">
-            <span className="l1">
-              <b>{m.title || m.id}</b>
-              {ch?.state === "paused" && <span className="pill sm">{t("ch.paused")}</span>}
-              {ch?.state === "archived" && <span className="pill sm">{t("ch.archived")}</span>}
-              <span className="tm">{snip?.time ? listTime(snip.time) : ""}</span>
-            </span>
-            <span className="l2">
-              <span className="l2t">
-                {topic ? (
-                  topic
-                ) : (
-                  <>
-                    {who && snip?.text ? <span className="who">{who}{getLang() === "zh" ? "：" : ": "}</span> : null}
-                    {snip?.text || (owner ? t("ch.ownerIs", { name: owner.name }) : " ")}
-                  </>
-                )}
-              </span>
-              <UnreadCount n={unreadN(m.id)} />
-            </span>
-          </span>
-        </button>
-        <RowMenuButton target={{ kind: "channel", meta: m }} />
-      </div>
-    );
-  };
+  const agentRow = (a: AgentView) => (
+    <AgentRow
+      key={a.id}
+      a={a}
+      summary={summaries[a.session]}
+      unread={unreadN(a.session)}
+      selected={sel(a.session) || (view === "chat" && !!current && sessions[current]?.kind === "agent" && sessions[current]?.agents?.[0] === a.id)}
+      // the 需要你 section already lists what it waits for: no second chip here
+      waiting={needs === 0 && ((pendingBy[a.id] ?? 0) > 0 || !!takeoverReason(a))}
+    />
+  );
+  const channelRow = (m: SessionMeta) => <ChannelRow key={m.id} m={m} ch={channels[m.id]} summary={summaries[m.id]} unread={unreadN(m.id)} selected={sel(m.id)} />;
 
   return (
     <aside className={"list" + (desktop() ? "" : " web")}>
@@ -331,7 +356,7 @@ export function SessionList() {
         )}
       </div>
       <div
-        className="lscroll"
+        className={"lscroll" + (rowCount > 60 ? " long" : "")}
         onKeyDown={(e) => {
           // ↑ ↓ move between rows, as in a native list (Enter opens)
           if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -942,7 +967,7 @@ function TeamSwitcher({ teams, current }: { teams: TeamView[]; current: string }
                         toast(t("teams.joined", { name: x.name }));
                         void refreshTeams();
                       },
-                      (err) => toast(err?.message ?? String(err)),
+                      (err) => toastError(err),
                     );
                   }}
                 >

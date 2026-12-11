@@ -174,3 +174,33 @@ func TestGatewayCloseEndsSSEImmediately(t *testing.T) {
 		t.Fatalf("host.Close() with open SSE took %v (expected < 800ms)", took)
 	}
 }
+
+func TestGatewayCapsHeaderSize(t *testing.T) {
+	h := kernel.NewHost(nil)
+	defer h.Close()
+	var addr string
+	gateway.Listening.Listen(h.Root(), func(a string) { addr = a })
+	const tok = "test-token-012345678901234567890123"
+	if _, err := h.Load(gateway.Plugin, kernel.LoadOptions{Config: map[string]any{"addr": "127.0.0.1:0", "token": tok}}); err != nil {
+		t.Fatal(err)
+	}
+	g := kernel.Use[*gateway.Gateway](h.Root(), gateway.ServiceKey)
+	g.Handle(h.Root(), gateway.Route{Method: "GET", Path: "/api/ok", Handle: func(context.Context, *gateway.Request) (any, error) { return nil, nil }})
+	get := func(pad int) int {
+		req, _ := http.NewRequest("GET", "http://"+addr+"/api/ok", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("X-Pad", strings.Repeat("a", pad))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	if code := get(8 << 10); code != 200 {
+		t.Fatalf("8 KiB of headers: %d", code)
+	}
+	if code := get(200 << 10); code != http.StatusRequestHeaderFieldsTooLarge {
+		t.Fatalf("200 KiB of headers: %d", code)
+	}
+}

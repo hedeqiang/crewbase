@@ -3,7 +3,7 @@ import { Check, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, ListCheck
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API, type BoardView, type TaskView } from "../api";
 import { t, type Key } from "../i18n";
-import { setState, toast, useStore } from "../store";
+import { setState, toastError, useStore } from "../store";
 
 /* Live collapsible task checklist anchored directly above the composer.
  * Backed by the session's shared taskboard (SSE "board.changed") so agent
@@ -32,7 +32,8 @@ export function TodoBar({ sessionId }: { sessionId: string }) {
     };
   }, [sessionId, tick]);
 
-  const tasks = board?.tasks ?? [];
+  const boardTasks = board?.tasks;
+  const tasks = useMemo(() => boardTasks ?? [], [boardTasks]);
   const sig = useMemo(() => tasks.map((x) => `${x.id}:${x.status}:${x.title}`).join("|"), [tasks]);
 
   // Auto-reopen when tasks transition from empty -> active? Stay compact collapsed by default,
@@ -78,8 +79,8 @@ export function TodoBar({ sessionId }: { sessionId: string }) {
     try {
       await API.updateTask(sessionId, task.id, { status: next });
       setBoard(await API.board(sessionId));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusyId(null);
     }

@@ -224,102 +224,103 @@ func (s *Service) Compute() Stats {
 	agentModels := map[string]map[string]*ModelShare{}
 	gens := map[string]*GenShare{}
 	prices := map[string]*llm.Pricing{} // model → catalog price (nil = unknown)
+	visit := func(e session.Event) {
+		if e.Time.Before(from) {
+			return
+		}
+		switch e.Type {
+		case session.TypeAssistantMessage:
+			var am session.AssistantMessage
+			if e.Decode(&am) != nil {
+				return
+			}
+			// an arena's picked answer, copied into the conversation:
+			// the run that wrote it was counted already
+			var mark struct {
+				Arena string `json:"arena"`
+			}
+			if e.Decode(&mark) == nil && mark.Arena != "" {
+				return
+			}
+			n := am.Usage.InputTokens + am.Usage.OutputTokens
+			st.Messages++
+			st.Tokens += n
+			st.InputTokens += am.Usage.InputTokens
+			st.OutputTokens += am.Usage.OutputTokens
+			st.Days[e.Time.Local().Format("2006-01-02")] += n // the host's own calendar day
+			byProv[am.Model.Provider] += n
+			v := s.value(am, prices)
+			kind, spent, saved, priced := v.kind, v.spent, v.saved, v.priced
+			st.Kinds[kind] += n
+			if v.catalog {
+				st.PricedTokens += n
+			}
+			if kind == "gateway" {
+				st.GatewayUSD += spent
+			}
+			st.SpentUSD += spent
+			st.SavedUSD += saved
+			if spent > 0 {
+				st.DaysUSD[e.Time.Local().Format("2006-01-02")] += spent
+			}
+			ref := am.Model.String()
+			ms := byModel[ref]
+			if ms == nil {
+				ms = &ModelShare{Model: ref, Provider: am.Model.Provider, Kind: kind}
+				byModel[ref] = ms
+			}
+			ms.add(am, spent, saved, priced)
+			as := byAgent[e.Agent]
+			if as == nil {
+				as = &AgentShare{Agent: e.Agent}
+				byAgent[e.Agent] = as
+				agentModels[e.Agent] = map[string]*ModelShare{}
+			}
+			as.Tokens += n
+			as.Messages++
+			as.SpentUSD += spent
+			as.Model = ref
+			am2 := agentModels[e.Agent][ref]
+			if am2 == nil {
+				am2 = &ModelShare{Model: ref, Provider: am.Model.Provider, Kind: kind}
+				agentModels[e.Agent][ref] = am2
+			}
+			am2.add(am, spent, saved, priced)
+		case typeGenerated:
+			var g struct {
+				Kind  string `json:"kind"`
+				Model string `json:"model"`
+			}
+			if e.Decode(&g) != nil {
+				return
+			}
+			prov, _, _ := strings.Cut(g.Model, "/")
+			gs := gens[prov]
+			if gs == nil {
+				gs = &GenShare{Provider: prov}
+				gens[prov] = gs
+			}
+			if g.Kind == "video" {
+				gs.Videos++
+			} else {
+				gs.Images++
+			}
+		case session.TypeModelSwitched:
+			st.Switches++
+		case session.TypeTurnEnd:
+			// Failover could not continue: a person had to step in.
+			var te agentloop.TurnEnd
+			if e.Decode(&te) == nil && te.Status == "failed" && strings.Contains(te.Error, "no available model") {
+				st.Interventions++
+			}
+		}
+	}
 	for _, m := range s.sessions.List() {
-		ss, err := s.sessions.Get(m.ID)
-		if err != nil {
+		// streamed, not loaded; a session quiet since before the window is skipped
+		if in, err := s.sessions.Info(m.ID); err != nil || in.LastTime.Before(from) {
 			continue
 		}
-		for _, e := range ss.Events() {
-			if e.Time.Before(from) {
-				continue
-			}
-			switch e.Type {
-			case session.TypeAssistantMessage:
-				var am session.AssistantMessage
-				if e.Decode(&am) != nil {
-					continue
-				}
-				// an arena's picked answer, copied into the conversation:
-				// the run that wrote it was counted already
-				var mark struct {
-					Arena string `json:"arena"`
-				}
-				if e.Decode(&mark) == nil && mark.Arena != "" {
-					continue
-				}
-				n := am.Usage.InputTokens + am.Usage.OutputTokens
-				st.Messages++
-				st.Tokens += n
-				st.InputTokens += am.Usage.InputTokens
-				st.OutputTokens += am.Usage.OutputTokens
-				st.Days[e.Time.Local().Format("2006-01-02")] += n // the host's own calendar day
-				byProv[am.Model.Provider] += n
-				v := s.value(am, prices)
-				kind, spent, saved, priced := v.kind, v.spent, v.saved, v.priced
-				st.Kinds[kind] += n
-				if v.catalog {
-					st.PricedTokens += n
-				}
-				if kind == "gateway" {
-					st.GatewayUSD += spent
-				}
-				st.SpentUSD += spent
-				st.SavedUSD += saved
-				if spent > 0 {
-					st.DaysUSD[e.Time.Local().Format("2006-01-02")] += spent
-				}
-				ref := am.Model.String()
-				ms := byModel[ref]
-				if ms == nil {
-					ms = &ModelShare{Model: ref, Provider: am.Model.Provider, Kind: kind}
-					byModel[ref] = ms
-				}
-				ms.add(am, spent, saved, priced)
-				as := byAgent[e.Agent]
-				if as == nil {
-					as = &AgentShare{Agent: e.Agent}
-					byAgent[e.Agent] = as
-					agentModels[e.Agent] = map[string]*ModelShare{}
-				}
-				as.Tokens += n
-				as.Messages++
-				as.SpentUSD += spent
-				as.Model = ref
-				am2 := agentModels[e.Agent][ref]
-				if am2 == nil {
-					am2 = &ModelShare{Model: ref, Provider: am.Model.Provider, Kind: kind}
-					agentModels[e.Agent][ref] = am2
-				}
-				am2.add(am, spent, saved, priced)
-			case typeGenerated:
-				var g struct {
-					Kind  string `json:"kind"`
-					Model string `json:"model"`
-				}
-				if e.Decode(&g) != nil {
-					continue
-				}
-				prov, _, _ := strings.Cut(g.Model, "/")
-				gs := gens[prov]
-				if gs == nil {
-					gs = &GenShare{Provider: prov}
-					gens[prov] = gs
-				}
-				if g.Kind == "video" {
-					gs.Videos++
-				} else {
-					gs.Images++
-				}
-			case session.TypeModelSwitched:
-				st.Switches++
-			case session.TypeTurnEnd:
-				// Failover could not continue: a person had to step in.
-				var te agentloop.TurnEnd
-				if e.Decode(&te) == nil && te.Status == "failed" && strings.Contains(te.Error, "no available model") {
-					st.Interventions++
-				}
-			}
-		}
+		_ = s.sessions.Scan(m.ID, 0, func(e session.Event) bool { visit(e); return true })
 	}
 	for d, n := range st.Days {
 		if n > st.PeakTokens || (n == st.PeakTokens && d > st.PeakDay) {

@@ -27,6 +27,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/features/im"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -285,10 +286,10 @@ const actionPrefix = "crewbase_"
 func Blocks(m im.Message) []slack.Block {
 	var bs []slack.Block
 	if m.Title != "" {
-		bs = append(bs, slack.NewHeaderBlock(slack.NewTextBlockObject(slack.PlainTextType, trunc(m.Title, 150), true, false)))
+		bs = append(bs, slack.NewHeaderBlock(slack.NewTextBlockObject(slack.PlainTextType, textutil.FitRunes(m.Title, 150), true, false)))
 	}
 	if m.Body != "" {
-		bs = append(bs, slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, trunc(m.Body, 3000), false, true), nil, nil))
+		bs = append(bs, slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, textutil.FitRunes(m.Body, 3000), false, true), nil, nil))
 	}
 	if m.Agent != "" {
 		bs = append(bs, slack.NewContextBlock("", slack.NewTextBlockObject(slack.MarkdownType, "Crewbase · "+m.Agent, false, true)))
@@ -314,15 +315,8 @@ func Blocks(m im.Message) []slack.Block {
 	return bs
 }
 
-func trunc(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
-}
-
 func options(m im.Message) []slack.MsgOption {
-	return []slack.MsgOption{slack.MsgOptionText(trunc(m.Text(), 3000), false), slack.MsgOptionBlocks(Blocks(m)...)}
+	return []slack.MsgOption{slack.MsgOptionText(textutil.FitRunes(m.Text(), 3000), false), slack.MsgOptionBlocks(Blocks(m)...)}
 }
 
 // Post implements im.Transport.

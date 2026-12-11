@@ -23,8 +23,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/page"
 	"io"
 	"net/url"
 	"os"
@@ -35,6 +33,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/page"
 
 	"github.com/chromedp/cdproto"
 	cdpbrowser "github.com/chromedp/cdproto/browser"
@@ -1001,7 +1002,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		agent.Deleted.Listen(c, func(id string) { ch.Release(id) })
 		if ch.idle > 0 {
 			every := min(max(ch.idle/4, 10*time.Millisecond), 30*time.Second)
-			c.Go(func(ctx context.Context) {
+			c.GoLoop("chrome/reap", kernel.Supervised(func(ctx context.Context) {
 				t := time.NewTicker(every)
 				defer t.Stop()
 				for {
@@ -1012,7 +1013,7 @@ var Plugin = kernel.Register(kernel.Spec{
 						ch.Reap()
 					}
 				}
-			})
+			}))
 		}
 		if ch.exe != "" {
 			c.Log().Debug("browser-chrome ready", "executable", ch.exe, "headless", ch.headless)

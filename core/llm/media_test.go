@@ -56,9 +56,9 @@ func TestOutputKindAndEdits(t *testing.T) {
 
 type fakeChatAdapter struct{ id string }
 
-func (f fakeChatAdapter) ID() string                                          { return f.id }
-func (f fakeChatAdapter) Kind() string                                        { return "api" }
-func (f fakeChatAdapter) Models(context.Context) ([]ModelInfo, error)         { return nil, nil }
+func (f fakeChatAdapter) ID() string                                  { return f.id }
+func (f fakeChatAdapter) Kind() string                                { return "api" }
+func (f fakeChatAdapter) Models(context.Context) ([]ModelInfo, error) { return nil, nil }
 func (f fakeChatAdapter) Stream(context.Context, Request, func(Chunk) error) (Response, error) {
 	return Response{}, nil
 }

@@ -1,5 +1,6 @@
 import "../../styles/19-elicit.css";
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyRetry } from "../../lib/chunks";
 import { catLabel } from "../settings/labels";
 import { Check, CircleX, AlarmClock } from "lucide-react";
 import { type AgentView, type ApprovalRequest } from "../../api";
@@ -12,7 +13,7 @@ import { ApprovalActions } from "../Approval";
 import { Markdown } from "../Markdown";
 import { toolLabel } from "./steps";
 
-const ElicitHead = lazy(() => import("../Elicit").then((m) => ({ default: m.ElicitHead })));
+const ElicitHead = lazyRetry(() => import("../Elicit").then((m) => ({ default: m.ElicitHead })));
 
 /** Why a request asks, in the UI's language: the category ("删除文件"),
  *  and whether a rule or the default asked; the engine's own wording

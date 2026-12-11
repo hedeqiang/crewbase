@@ -43,6 +43,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/internal/vecindex"
 	"github.com/hedeqiang/crewbase/kernel"
 
@@ -138,8 +139,8 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		c.Defer(func() { _ = st.db.Close() })
 		session.OnEvent.Listen(c, func(ap session.Appended) { st.enqueue(ap.Event) })
-		c.Go(st.worker)
-		c.Go(st.embedWorker)
+		c.GoLoop("memory/index", kernel.Supervised(st.worker))
+		c.GoLoop("memory/embed", kernel.Supervised(st.embedWorker))
 		st.registerTools(kernel.Use[*tools.Registry](c, tools.ServiceKey))
 		if err := c.Provide(ServiceKey, st); err != nil {
 			return err
@@ -235,6 +236,13 @@ const maxIndexBatch = 64
 func (s *Store) worker(ctx context.Context) {
 	evs := make([]session.Event, 0, maxIndexBatch)
 	var barriers []chan struct{}
+	// barriers holds only unreleased waiters; release them if a panic ends
+	// this run so a flush never hangs while the worker is restarted.
+	defer func() {
+		for _, done := range barriers {
+			close(done)
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -271,6 +279,7 @@ func (s *Store) worker(ctx context.Context) {
 			for _, done := range barriers {
 				close(done)
 			}
+			barriers = barriers[:0]
 		}
 	}
 }
@@ -357,7 +366,7 @@ func (s *Store) rows(e session.Event) []row {
 			out = append(out, row{text: t, role: "assistant", agent: e.Agent})
 		}
 		for _, tc := range m.Message.ToolCalls() {
-			out = append(out, row{text: tc.Name + " " + truncate(string(tc.Args), 500), role: "tool_call", agent: e.Agent})
+			out = append(out, row{text: tc.Name + " " + textutil.TruncateBytes(string(tc.Args), 500), role: "tool_call", agent: e.Agent})
 		}
 		return out
 	case session.TypeToolResult:
@@ -365,7 +374,7 @@ func (s *Store) rows(e session.Event) []row {
 		if e.Decode(&r) != nil || r.Content == "" {
 			return nil
 		}
-		return []row{{text: truncate(r.Content, s.cfg.ToolResultChars), role: "tool:" + r.Name, agent: e.Agent}}
+		return []row{{text: textutil.TruncateBytes(r.Content, s.cfg.ToolResultChars), role: "tool:" + r.Name, agent: e.Agent}}
 	}
 	return nil
 }
@@ -525,8 +534,13 @@ func (s *Store) insert(tx *sql.Tx, sessionID string, evs []session.Event) ([]emb
 }
 
 // IndexSession indexes events of a session not yet in the index.
+//
+// It reads the session's last seq without loading it and streams only the
+// events after the index's watermark: a catch-up over every session leaves
+// them on disk, and a session with nothing new is not read at all.
 func (s *Store) IndexSession(sessionID string) error {
-	ss, err := s.agents.Sessions().Get(sessionID)
+	sessions := s.agents.Sessions()
+	upto, err := sessions.LastSeq(sessionID)
 	if err != nil {
 		return err
 	}
@@ -542,7 +556,24 @@ func (s *Store) IndexSession(sessionID string) error {
 		s.mu.Unlock()
 		return err
 	}
-	jobs, err := s.insert(tx, sessionID, ss.Since(last))
+	if upto <= last {
+		tx.Rollback()
+		s.mu.Unlock()
+		return nil
+	}
+	var delta []session.Event
+	if err := sessions.Scan(sessionID, last, func(e session.Event) bool {
+		if e.Seq > upto {
+			return false
+		}
+		delta = append(delta, e)
+		return true
+	}); err != nil {
+		tx.Rollback()
+		s.mu.Unlock()
+		return err
+	}
+	jobs, err := s.insert(tx, sessionID, delta)
 	if err != nil {
 		tx.Rollback()
 		s.mu.Unlock()
@@ -867,7 +898,7 @@ func (s *Store) CanRead(agentID string, ss *session.Session) bool {
 	if slices.Contains(ss.Meta().Agents, agentID) {
 		return true
 	}
-	for _, e := range ss.Events() {
+	for e := range ss.All() {
 		if e.Agent == agentID {
 			return true
 		}
@@ -898,7 +929,13 @@ func (s *Store) Read(agentID, sessionID string, from, to int64, maxChars int) (s
 	names := s.agents.Names()
 	var b strings.Builder
 	n := 0
-	for _, e := range ss.Since(from - 1) {
+	// events are seq-ordered from 1: read the shared view in place instead
+	// of copying the tail (Since)
+	var tail []session.Event
+	if evs := ss.View(); from-1 < int64(len(evs)) {
+		tail = evs[from-1:]
+	}
+	for _, e := range tail {
 		if e.Seq > to {
 			break
 		}
@@ -908,7 +945,7 @@ func (s *Store) Read(agentID, sessionID string, from, to int64, maxChars int) (s
 		}
 		if b.Len()+len(line) > maxChars {
 			if n == 0 {
-				line = truncate(line, maxChars)
+				line = textutil.TruncateBytes(line, maxChars)
 				b.WriteString(line + "\n")
 				if e.Seq < to {
 					fmt.Fprintf(&b, "…[output limit reached; continue with from=%d]\n", e.Seq+1)
@@ -922,7 +959,7 @@ func (s *Store) Read(agentID, sessionID string, from, to int64, maxChars int) (s
 		n++
 	}
 	if n == 0 {
-		return fmt.Sprintf("(no messages in seq %d..%d of %s; the session has %d events)", from, to, sessionID, len(ss.Events())), nil
+		return fmt.Sprintf("(no messages in seq %d..%d of %s; the session has %d events)", from, to, sessionID, ss.LastSeq()), nil
 	}
 	return b.String(), nil
 }
@@ -962,7 +999,7 @@ func render(e session.Event, names map[string]string) string {
 			parts = append(parts, t)
 		}
 		for _, tc := range m.Message.ToolCalls() {
-			parts = append(parts, fmt.Sprintf("→ %s(%s) [call %s]", tc.Name, truncate(string(tc.Args), 300), tc.ID))
+			parts = append(parts, fmt.Sprintf("→ %s(%s) [call %s]", tc.Name, textutil.TruncateBytes(string(tc.Args), 300), tc.ID))
 		}
 		if len(parts) == 0 {
 			return ""
@@ -977,13 +1014,13 @@ func render(e session.Event, names map[string]string) string {
 		if r.IsError {
 			st = "error"
 		}
-		return fmt.Sprintf("%s[%s %s, call %s] %s", p, r.Name, st, r.CallID, truncate(r.Content, 4000))
+		return fmt.Sprintf("%s[%s %s, call %s] %s", p, r.Name, st, r.CallID, textutil.TruncateBytes(r.Content, 4000))
 	case session.TypeCompaction:
 		var c session.CompactionData
 		if e.Decode(&c) != nil {
 			return ""
 		}
-		return fmt.Sprintf("%s[compaction of seq ≤ %d] %s", p, c.UptoSeq, truncate(c.Summary, 600))
+		return fmt.Sprintf("%s[compaction of seq ≤ %d] %s", p, c.UptoSeq, textutil.TruncateBytes(c.Summary, 600))
 	case session.TypeModelSwitched:
 		var m session.ModelSwitchData
 		if e.Decode(&m) != nil {
@@ -991,17 +1028,7 @@ func render(e session.Event, names map[string]string) string {
 		}
 		return fmt.Sprintf("%s[model switched %s → %s: %s]", p, m.From, m.To, m.Reason)
 	case session.TypeNotice, session.TypeError:
-		return p + "[" + e.Type + "] " + truncate(string(e.Data), 300)
+		return p + "[" + e.Type + "] " + textutil.TruncateBytes(string(e.Data), 300)
 	}
 	return ""
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && s[n]&0xC0 == 0x80 {
-		n--
-	}
-	return s[:n] + "…"
 }

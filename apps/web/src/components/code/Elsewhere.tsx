@@ -7,7 +7,7 @@ import { ArrowRight, ChevronDown, ChevronRight, CircleDot, GitBranch, GitCommitH
 import { API, type AgentView, type GitCommit, type GitLock, type GitPRSummary, type GitRepoView, type GitReview, type GitWorktree } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago } from "../../format";
-import { toast, useStore } from "../../store";
+import { toast, toastError, useStore } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { Skeleton } from "../Skeleton";
 import { Changes, useDiffs } from "./Changes";
@@ -295,7 +295,7 @@ function PRList({ agent, mine, onReview }: { agent: AgentView; mine?: number; on
       const w = await API.gitPRCheckout(agent.id, p.number);
       toast(t("pr.checkedOutTo", { id: w.branch }));
     } catch (e) {
-      toast(errOf(e));
+      toastError(e);
     } finally {
       setBusy(0);
     }

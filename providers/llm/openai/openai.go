@@ -23,7 +23,10 @@
 //	    "shortToolIDs": false,                   // remap tool call ids to 9 alnum chars (Mistral)
 //	    "defaultContextWindow": 0,               // reported for fetched models of unknown window
 //	    "responses": "auto",                     // auto | always | never (see responses.go)
-//	    "toolSearch": null                       // force OpenAI's hosted tool search on / off
+//	    "toolSearch": null,                      // force OpenAI's hosted tool search on / off
+//	    "headerTimeout": "3m",                   // streaming reply must start within (default 3m, 15m for kind local; "0" = off)
+//	    "idleTimeout": "2m",                     // longest silence inside a reply (default 2m, 5m local); then fail over
+//	    "requestTimeout": "10m"                  // non-streaming call (default 10m, 15m local)
 //	}]}
 package openai
 
@@ -113,6 +116,8 @@ type ProviderConfig struct {
 	// defer_loading) on or off; by default it is on for GPT-5.4 and later
 	// on the openai preset when the request goes through Responses.
 	ToolSearch *bool `json:"toolSearch,omitempty"`
+	// TimeoutConfig: headerTimeout, idleTimeout, requestTimeout.
+	TimeoutConfig
 }
 
 // Config is the plugin config.
@@ -166,11 +171,16 @@ func New(c *kernel.Context, pc ProviderConfig) (*Adapter, error) {
 	a := &Adapter{
 		id: pc.ID, kind: pc.Kind, baseURL: trimSlash(pc.BaseURL), headers: pc.Headers, static: pc.Models,
 		effortStyle: pc.EffortStyle, maxField: pc.MaxTokensField, streamUsage: true, defWindow: pc.DefaultContextWindow,
-		httpClient: &http.Client{}, cacheTTL: 5 * time.Minute, safety: pc.SafetyCheck,
+		cacheTTL: 5 * time.Minute, safety: pc.SafetyCheck,
 	}
 	if a.kind == "" {
 		a.kind = "api"
 	}
+	limits := defaultTimeouts
+	if a.kind == "local" {
+		limits = localTimeouts
+	}
+	a.httpClient = newHTTPClient(pc.ID, pc.TimeoutConfig.Resolve(limits))
 	env := pc.APIKeyEnv
 	if hasPreset {
 		if a.baseURL == "" {
@@ -683,7 +693,7 @@ func (a *Adapter) streamChat(ctx context.Context, req llm.Request, onChunk func(
 	for k, v := range extra {
 		opts = append(opts, option.WithJSONSet(k, v))
 	}
-	stream := svc.NewStreaming(ctx, p, opts...)
+	stream := svc.NewStreaming(streaming(ctx), p, opts...)
 	defer stream.Close()
 
 	var acc sdk.ChatCompletionAccumulator

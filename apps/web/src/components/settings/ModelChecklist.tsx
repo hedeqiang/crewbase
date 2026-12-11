@@ -1,5 +1,5 @@
 import { Brain, Eye, Image as ImageIcon, Layers, Plus, Search, Wrench, X } from "lucide-react";
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ModelInfo, ModelKind } from "../../api";
 import { classifyModelId, kfmt, modelKind, priceLong, priceShort } from "../../format";
 import { t, type Key } from "../../i18n";
@@ -72,7 +72,7 @@ export function ModelChecklist({
   const listRef = useRef<HTMLDivElement>(null);
   const info = useMemo(() => new Map(models.map((m) => [m.id, m])), [models]);
   const ids = useMemo(() => [...models.map((m) => m.id), ...extra.filter((x) => !info.has(x))], [models, extra, info]);
-  const kind = (id: string): ModelKind => kindOf?.(id) ?? (info.has(id) ? modelKind(info.get(id)) : classifyModelId(id));
+  const kind = useCallback((id: string): ModelKind => kindOf?.(id) ?? (info.has(id) ? modelKind(info.get(id)) : classifyModelId(id)), [kindOf, info]);
 
   const kindCounts = useMemo(() => {
     const c: Record<ModelKind, number> = { chat: 0, image: 0, video: 0, embedding: 0 };
@@ -81,8 +81,7 @@ export function ModelChecklist({
       c[k] = (c[k] ?? 0) + 1;
     }
     return c;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ids, info, kindOf]);
+  }, [ids, kind]);
 
   const presentKinds = useMemo(() => KINDS.filter((k) => kindCounts[k] > 0), [kindCounts]);
   const activeFilter = kindFilter === "all" || kindCounts[kindFilter] > 0 ? kindFilter : "all";

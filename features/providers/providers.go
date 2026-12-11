@@ -28,6 +28,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/anthropic"
 	"github.com/hedeqiang/crewbase/providers/llm/gemini"
@@ -72,17 +73,22 @@ type Provider struct {
 	// (/chat/completions). "" = the adapter's default (Chat Completions,
 	// with its fallback to /responses when a model asks for it).
 	Responses string `json:"responses,omitempty"`
+	// Optional HTTP time limits (Go durations; "0" or "off" turns one off):
+	// headerTimeout, idleTimeout (the stalled-stream watchdog) and
+	// requestTimeout. Empty keeps the adapter's defaults. Edited in
+	// providers.json; Update keeps them.
+	openai.TimeoutConfig
 }
 
 // Preset is a known provider offered in the add dialog.
 type Preset struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	NameEn      string `json:"nameEn,omitempty"`
-	API         string `json:"api"`
-	BaseURL     string `json:"baseURL"`
-	KeyURL      string `json:"keyURL,omitempty"` // where to get a key
-	Icon        string `json:"icon,omitempty"`   // vendor icon key (LobeHub icons in the UI)
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	NameEn  string `json:"nameEn,omitempty"`
+	API     string `json:"api"`
+	BaseURL string `json:"baseURL"`
+	KeyURL  string `json:"keyURL,omitempty"` // where to get a key
+	Icon    string `json:"icon,omitempty"`   // vendor icon key (LobeHub icons in the UI)
 	// Group is "" for international model vendors, "cn" for Chinese vendors,
 	// "platform" for aggregators/inference platforms, and "local" for
 	// on-this-machine / self-hosted local model runtimes.
@@ -211,13 +217,13 @@ func keyRef(id string) string { return "vault:crewbase/provider-" + id }
 func (s *Service) adapter(ctx *kernel.Context, p Provider) (llm.Adapter, error) {
 	switch p.API {
 	case APIAnthropic:
-		return anthropic.New(ctx, anthropic.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Models: specsAnthropic(p.Models)}), nil
+		return anthropic.New(ctx, anthropic.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Models: specsAnthropic(p.Models), TimeoutConfig: p.TimeoutConfig}), nil
 	case APIGemini:
-		return gemini.New(ctx, gemini.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Models: specsGemini(p.Models, p.Kinds)}), nil
+		return gemini.New(ctx, gemini.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Models: specsGemini(p.Models, p.Kinds), TimeoutConfig: p.TimeoutConfig}), nil
 	case APIOllama:
-		return local.NewOllama(ctx, local.ServerConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef}), nil
+		return local.NewOllama(ctx, local.ServerConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, TimeoutConfig: p.TimeoutConfig}), nil
 	default:
-		pc := openai.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Responses: openai.ResponsesMode(p.Responses)}
+		pc := openai.ProviderConfig{ID: p.ID, BaseURL: p.BaseURL, APIKeyRef: p.KeyRef, Responses: openai.ResponsesMode(p.Responses), TimeoutConfig: p.TimeoutConfig}
 		if pr, ok := presetByID(p.Preset); ok && pr.Group == "local" {
 			pc.Kind = "local"
 		} else if p.KeyRef == "" && isLocalBaseURL(p.BaseURL) {
@@ -278,11 +284,7 @@ func (s *Service) save() error {
 	s.mu.Unlock()
 	sort.Slice(list, func(i, j int) bool { return list[i].Created.Before(list[j].Created) })
 	b, _ := json.MarshalIndent(list, "", "  ")
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return atomicfile.WriteFile(s.path, b, 0o600)
 }
 
 // Input of Test / Add.

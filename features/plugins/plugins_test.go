@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hedeqiang/crewbase/bridge/process"
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/gateway"
-	"github.com/hedeqiang/crewbase/bridge/process"
 	"github.com/hedeqiang/crewbase/features/plugins"
 	"github.com/hedeqiang/crewbase/kernel"
 )

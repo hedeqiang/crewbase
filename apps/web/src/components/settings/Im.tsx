@@ -1,10 +1,10 @@
 import { Skeleton } from "../Skeleton";
 import { Check, ExternalLink, KeyRound, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Play, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from "react";
 import { API, type ImGateway, type ImPlatform, type ImRegion, type LarkAuthInfo, teamOf } from "../../api";
 import { getLang, t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
-import { setState, toast, useStore } from "../../store";
+import { setState, toast, toastError, useStore } from "../../store";
 import { Popover, useMenu } from "../Popover";
 import { Head } from "../Settings";
 import slackSvg from "../../assets/im/slack.svg?raw";
@@ -12,6 +12,9 @@ import discordSvg from "../../assets/im/discord.svg?raw";
 import telegramSvg from "../../assets/im/telegram.svg?raw";
 import feishuSvg from "../../assets/im/feishu.svg?raw";
 import { confirmDialog } from "../Confirm";
+import { Dialog } from "../Dialog";
+import { usePolling } from "../../lib/usePolling";
+import { errMsg, errStatus } from "../../lib/errors";
 
 // Each platform's own mark, from its official brand assets (slack.com,
 // discord.com/branding, telegram.org, feishu.cn / larksuite.com).
@@ -80,8 +83,8 @@ export function Im() {
     try {
       setData(await API.imConfig());
       setErr("");
-    } catch (e: any) {
-      setErr(e?.status === 404 ? t("dev.old") : e?.message ?? String(e));
+    } catch (e) {
+      setErr(errStatus(e) === 404 ? t("dev.old") : errMsg(e));
     }
   };
   useEffect(() => {
@@ -89,15 +92,14 @@ export function Im() {
   }, []);
   // a gateway that was just enabled takes a few seconds to reach its platform
   const pending = !!data?.gateways.some((g) => g.enabled && g.running && !g.connected && !g.error);
+  const [gaveUp, setGaveUp] = useState(false);
   useEffect(() => {
+    setGaveUp(false);
     if (!pending) return;
-    const id = window.setInterval(() => void load(), 3000);
-    const stop = window.setTimeout(() => window.clearInterval(id), 60_000);
-    return () => {
-      window.clearInterval(id);
-      window.clearTimeout(stop);
-    };
+    const stop = window.setTimeout(() => setGaveUp(true), 60_000);
+    return () => window.clearTimeout(stop);
   }, [pending]);
+  usePolling(load, 3000, { enabled: pending && !gaveUp, immediate: false });
 
   const gateways = data?.gateways ?? [];
   return (
@@ -253,8 +255,8 @@ function GatewayRow({ p, g, onEdit, onChanged }: { p: ImPlatform; g: ImGateway; 
     try {
       await API.saveIm(g.id, b);
       if (ok) toast(ok);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
     await onChanged();
   };
@@ -263,14 +265,14 @@ function GatewayRow({ p, g, onEdit, onChanged }: { p: ImPlatform; g: ImGateway; 
     try {
       const res = await API.testIm(g.id);
       toast(res.ok ? t("imx.testOk") : t("imx.testFailed", { error: res.error ?? "" }));
-    } catch (e: any) {
-      toast(t("imx.testFailed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("imx.testFailed", { error: errMsg(e) }), "error");
     }
   };
   const remove = async () => {
     more.close();
     if (!(await confirmDialog(t("imx.removeConfirm", { name: g.channel })))) return;
-    await API.removeIm(g.id).catch((e) => toast(e?.message ?? String(e)));
+    await API.removeIm(g.id).catch((e) => toastError(e));
     await onChanged();
   };
   return (
@@ -341,14 +343,16 @@ function GroupPicker({ query, value, onChange, placeholder }: { query: Parameter
       setList(r);
       // one group and nothing chosen yet: that is the one
       if (!value && r.chats.length === 1) onChange(r.chats[0].id);
-    } catch (e: any) {
-      setErr(e?.message ?? String(e));
+    } catch (e) {
+      setErr(errMsg(e));
     } finally {
       setBusy(false);
     }
   };
+  // the first list, once (later ones come from the search box)
+  const loadFirst = useEffectEvent(() => void load());
   useEffect(() => {
-    void load();
+    loadFirst();
   }, []);
   const known = !!list?.chats.some((c) => c.id === value);
   const typing = paste || !list || list.chats.length === 0 || (!!value && !known);
@@ -463,8 +467,8 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
     try {
       const res = await API.verifyIm({ platform: p.id, region, appId: appId.trim() || undefined, botToken: bot.trim() || undefined, appToken: app.trim() || undefined, id: g?.id });
       setCheck(res.ok ? { ok: true, msg: res.bot ? t("imx.checkOkAs", { bot: res.bot }) : t("imx.checkOk") } : { ok: false, msg: res.error ?? "" });
-    } catch (e: any) {
-      setCheck({ ok: false, msg: e?.message ?? String(e) });
+    } catch (e) {
+      setCheck({ ok: false, msg: errMsg(e) });
     }
   };
   const save = async () => {
@@ -490,8 +494,8 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
       });
       toast(editing ? t("imx.savedEdit") : t("imx.saved", { name: brand }));
       onSaved();
-    } catch (e: any) {
-      setErr(e?.message ?? String(e));
+    } catch (e) {
+      setErr(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -580,8 +584,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
   const stepsKey = `imx.how.${p.id}` as Key;
   return (
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal imdlg" role="dialog" aria-modal="true" aria-labelledby="imTitle">
+      <Dialog onClose={onClose} className="imdlg" labelledBy="imTitle">
         <div className="mhd">
           <ImMark platform={p.id} label={brand} size={24} />
           <h3 id="imTitle">{editing ? t("imx.editTitle", { name: brand }) : t("imx.connectTitle", { name: brand })}</h3>
@@ -848,7 +851,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
             )}
           </div>
         </div>
-      </div>
+      </Dialog>
     </>
   );
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -93,7 +94,7 @@ func ConvertResult(r *sdk.CallToolResult) tools.Result {
 			}
 		default:
 			b, _ := json.Marshal(c)
-			parts = append(parts, fmt.Sprintf("[unsupported content: %s]", truncate(string(b), 200)))
+			parts = append(parts, fmt.Sprintf("[unsupported content: %s]", textutil.TruncateBytes(string(b), 200)))
 		}
 	}
 	if len(parts) == 0 && r.StructuredContent != nil {
@@ -116,13 +117,6 @@ func orUnknown(s string) string {
 		return "unknown type"
 	}
 	return s
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }
 
 // pathWords are the property names (or description words) that clearly

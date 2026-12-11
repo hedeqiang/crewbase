@@ -21,12 +21,11 @@ a.lcard:hover, .lvideo .ltext:hover { background: var(--hover); }
 .lcard.lbanner .lthumb { width: 100%; height: auto; max-height: 220px; min-height: 0; aspect-ratio: auto; object-fit: cover; border-left: 0; border-bottom: 1px solid var(--border); }
 /* dark site icons (GitHub's) vanish on a dark card: give them a light tile */
 :root[data-theme="dark"] .lcard .lico { background: #fff; padding: 1px; box-sizing: border-box; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .lcard .lico { background: #fff; padding: 1px; box-sizing: border-box; } }
 .lvideo { flex-direction: column; }
 .lplayer { position: relative; width: 100%; background: #000; }
 .lplayer iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .lposter { position: absolute; inset: 0; padding: 0; border: 0; cursor: pointer; background: #111; display: block; width: 100%; }
-.lposter.blank { background: linear-gradient(135deg, #2a2a2e, #111); }
+.lposter.blank { background: linear-gradient(135deg, var(--poster-blank), #111); }
 .lposter img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .lplay { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: rgba(0, 0, 0, .55); box-shadow: 0 0 0 1px rgba(255, 255, 255, .25); transition: transform var(--dur-fast), background var(--dur-fast); }
 .lplay svg { margin-left: 3px; }

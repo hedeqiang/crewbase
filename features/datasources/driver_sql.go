@@ -22,52 +22,19 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// openSQLDB opens a private, unpooled *sql.DB (used for one-off connection tests).
+// Queries go through sqlPoolCache.acquire instead.
 func openSQLDB(ctx context.Context, conn ResolvedConn) (*sql.DB, string, error) {
-	cfg := conn.Config
-	switch cfg.Driver {
-	case DriverMySQL:
-		dsn, err := buildMySQLDSN(conn)
-		if err != nil {
-			return nil, "", err
-		}
-		db, err := sql.Open("mysql", dsn)
-		if err != nil {
-			return nil, "", err
-		}
-		db.SetMaxOpenConns(4)
-		db.SetMaxIdleConns(1)
-		db.SetConnMaxLifetime(2 * time.Minute)
-		return db, "mysql", nil
-
-	case DriverPostgres:
-		dsn, err := buildPostgresDSN(conn)
-		if err != nil {
-			return nil, "", err
-		}
-		db, err := sql.Open("pgx", dsn)
-		if err != nil {
-			return nil, "", err
-		}
-		db.SetMaxOpenConns(4)
-		db.SetMaxIdleConns(1)
-		db.SetConnMaxLifetime(2 * time.Minute)
-		return db, "pgx", nil
-
-	case DriverSQLite:
-		dbPath, err := resolveSQLitePath(ctx, conn)
-		if err != nil {
-			return nil, "", err
-		}
-		dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=query_only(ON)&_pragma=busy_timeout(5000)", dbPath)
-		db, err := sql.Open("sqlite", dsn)
-		if err != nil {
-			return nil, "", err
-		}
-		db.SetMaxOpenConns(2)
-		return db, "sqlite", nil
-	default:
-		return nil, "", fmt.Errorf("unsupported SQL driver %q", cfg.Driver)
+	spec, err := buildSQLOpenSpec(ctx, conn)
+	if err != nil {
+		return nil, "", err
 	}
+	db, err := spec.open()
+	if err != nil {
+		return nil, "", err
+	}
+	name := map[DriverKind]string{DriverMySQL: "mysql", DriverPostgres: "pgx", DriverSQLite: "sqlite"}[conn.Config.Driver]
+	return db, name, nil
 }
 
 func buildMySQLDSN(conn ResolvedConn) (string, error) {
@@ -150,6 +117,9 @@ func buildPostgresDSN(conn ResolvedConn) (string, error) {
 	q.Set("connect_timeout", "10")
 	// Session-level read-only lock & statement timeout enforced by PostgreSQL itself!
 	q.Set("default_transaction_read_only", "on")
+	// Pin standard string semantics: the read-only guard lexes '...' without backslash
+	// escapes for PostgreSQL, so the server must agree.
+	q.Set("standard_conforming_strings", "on")
 	q.Set("statement_timeout", strconv.Itoa(int(conn.Timeout.Milliseconds())))
 	if c.Schema != "" {
 		q.Set("search_path", c.Schema)
@@ -443,15 +413,15 @@ func checkPGPrivilege(ctx context.Context, db *sql.DB) string {
 	return "readonly"
 }
 
-func syncSQLSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapshot, error) {
+func syncSQLSchema(ctx context.Context, pools *sqlPoolCache, conn ResolvedConn) (*SchemaSnapshot, error) {
 	tctx, cancel := context.WithTimeout(ctx, maxDur(conn.Timeout, 30*time.Second))
 	defer cancel()
 
-	db, _, err := openSQLDB(tctx, conn)
+	db, release, err := pools.acquire(tctx, conn)
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer release()
 
 	var tables []TableSchema
 	switch conn.Config.Driver {
@@ -831,9 +801,9 @@ func buildSampleQuery(driver DriverKind, table, col string) string {
 	return fmt.Sprintf("SELECT DISTINCT CAST(%s AS %s) FROM %s WHERE %s IS NOT NULL LIMIT 13", qCol, castType, qTbl, qCol)
 }
 
-func querySQL(ctx context.Context, conn ResolvedConn, req QueryRequest) (*QueryResult, error) {
+func querySQL(ctx context.Context, pools *sqlPoolCache, conn ResolvedConn, req QueryRequest) (*QueryResult, error) {
 	maxRows := conn.Config.effectiveMaxRows(req.Limit)
-	check, err := ValidateReadOnlySQL(conn.Config.Driver, req.Query, conn.Config.AllowTables, conn.Config.DenyTables)
+	check, err := validateReadOnlySQLForConfig(conn.Config, conn.Config.Driver, req.Query)
 	if err != nil {
 		return nil, err
 	}
@@ -842,11 +812,13 @@ func querySQL(ctx context.Context, conn ResolvedConn, req QueryRequest) (*QueryR
 	qctx, cancel := context.WithTimeout(ctx, conn.Timeout)
 	defer cancel()
 
-	db, _, err := openSQLDB(qctx, conn)
+	// Pooled DB: connections are reused across queries; every statement below runs
+	// under qctx so the per-source timeout still bounds connect + query + scan.
+	db, release, err := pools.acquire(qctx, conn)
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer release()
 
 	// Session-level read-only enforcement for MySQL (PG sets it in DSN, SQLite sets mode=ro + query_only).
 	var tx *sql.Tx
@@ -964,7 +936,7 @@ func querySQL(ctx context.Context, conn ResolvedConn, req QueryRequest) (*QueryR
 		}
 	}
 
-	ApplyRowMasking(conn.Config, check.Tables, res)
+	ApplySQLRowMasking(conn.Config, check, res)
 	return res, nil
 }
 

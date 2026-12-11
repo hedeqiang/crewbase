@@ -3,8 +3,8 @@
 
 export const MAX_LINK_CARDS = 3; // cards shown
 const TRY_LINK_CARDS = 8; // links fetched to find them (dead links take no slot)
-const LINK = /\[[^\]\n]+\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()　-〿＀-￯]+[^\s<>().,;:!?'"　-〿＀-￯])/g;
-const BARE_URL = /^https?:\/\/[^\s<>()　-〿＀-￯]+[^\s<>().,;:!?'"　-〿＀-￯]$/i;
+const LINK = /\[[^\]\n]+\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+[^\s<>().,;:!?'"\u3000-\u303f\uff00-\uffef])/g;
+const BARE_URL = /^https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+[^\s<>().,;:!?'"\u3000-\u303f\uff00-\uffef]$/i;
 
 export function localHost(h: string): boolean {
   h = h.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 )
 
 func (s *Store) registerTools(reg *tools.Registry) {
@@ -16,10 +17,10 @@ func (s *Store) registerTools(reg *tools.Registry) {
 			"Save in the same turn (before finishing) whenever the user corrects you, steers your approach, or states a standing preference — include what, why, and how to apply — or when you discover a lasting environment/project constraint or external reference. " +
 			"Keep entries short, self-contained, and use absolute dates (YYYY-MM-DD) instead of relative words like 'tomorrow'. " +
 			"Do NOT save completed-work recaps, temporary task progress (use task_progress), session-only state, secrets/credentials, or code/repo facts derivable from workspace files or git.",
-		Category:    tools.CategoryWrite,
-		Params:      tools.Schema(map[string]any{"text": tools.Prop("string", "the fact to remember")}, "text"),
+		Category: tools.CategoryWrite,
+		Params:   tools.Schema(map[string]any{"text": tools.Prop("string", "the fact to remember")}, "text"),
 		Classify: func(c tools.Call) (string, string) {
-			return "", "remember: " + truncate(c.String("text"), 120)
+			return "", "remember: " + textutil.TruncateBytes(c.String("text"), 120)
 		},
 		Execute: func(_ context.Context, c tools.Call) (tools.Result, error) {
 			line, err := s.Add(c.Agent, c.String("text"))

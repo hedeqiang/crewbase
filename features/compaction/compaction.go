@@ -217,7 +217,7 @@ type Result struct {
 func (s *Service) compact(ctx context.Context, a *agent.Agent, ss *session.Session, model llm.ModelRef, reason string) (Result, error) {
 	defer s.lock(ss.ID())()
 	id := a.ID()
-	events := session.Visible(ss.Events(), id) // regenerated / edited history is not summarised
+	events := session.Visible(ss.View(), id) // regenerated / edited history is not summarised
 	win := s.window(ctx, model)
 	before := s.estimate(a, ss.Meta().Kind, model, events)
 
@@ -265,7 +265,7 @@ func (s *Service) compact(ctx context.Context, a *agent.Agent, ss *session.Sessi
 		}
 	}
 	if keptPruned > 0 {
-		events = session.Visible(ss.Events(), id)
+		events = session.Visible(ss.View(), id)
 	}
 
 	maxTok := s.cfg.SummaryMaxTokens

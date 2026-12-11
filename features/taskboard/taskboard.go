@@ -169,7 +169,7 @@ func (s *Service) Root(sessionID string) (*session.Session, error) {
 // load replays the board of a root session.
 func load(root *session.Session) map[string]Task {
 	out := map[string]Task{}
-	for _, e := range root.Events() {
+	for e := range root.All() {
 		if e.Type != TypeTask {
 			continue
 		}

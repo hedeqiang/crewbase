@@ -48,7 +48,7 @@ func NewOllama(c *kernel.Context, cfg ServerConfig) *Ollama {
 		id = "ollama"
 	}
 	return &Ollama{
-		id: id, baseURL: trimSlash(cfg.BaseURL), numCtx: cfg.NumCtx, http: &http.Client{},
+		id: id, baseURL: trimSlash(cfg.BaseURL), numCtx: cfg.NumCtx, http: newHTTPClient(id, cfg.TimeoutConfig.Resolve(localTimeouts)),
 		keys:     keySource{C: c, Literal: cfg.APIKey, Ref: cfg.APIKeyRef},
 		cacheTTL: 30 * time.Second, shown: map[string]showInfo{},
 	}
@@ -357,7 +357,7 @@ func (o *Ollama) body(req llm.Request) map[string]any {
 
 // Stream performs POST /api/chat with NDJSON streaming.
 func (o *Ollama) Stream(ctx context.Context, req llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
-	resp, key, err := o.do(ctx, http.MethodPost, "/api/chat", o.body(req))
+	resp, key, err := o.do(streaming(ctx), http.MethodPost, "/api/chat", o.body(req))
 	if err != nil {
 		return llm.Response{}, err
 	}

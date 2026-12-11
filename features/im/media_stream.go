@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -39,7 +40,24 @@ type streamCard struct {
 	buf       strings.Builder
 	lastFlush time.Time
 	closed    bool
+
+	// Serial "latest wins" editor (see queuePreview / finishCard): at most
+	// one edit of the card is in flight; a preview waiting to be sent is
+	// replaced by a newer one; the final edit is sent after the in-flight
+	// one and nothing is sent after it.
+	editing  bool       // a worker goroutine owns the card's edits
+	pending  *Message   // newest preview not yet sent
+	final    *cardFinal // final edit waiting to be sent
+	finished bool       // the final edit was handed to the transport
 }
+
+type cardFinal struct {
+	m   Message
+	res chan error
+}
+
+// cardEditTimeout bounds each edit of a streaming card.
+const cardEditTimeout = 30 * time.Second
 
 func (g *Gateway) supportsStreaming() bool {
 	if st, ok := g.t.(StreamingTransport); ok {
@@ -153,7 +171,6 @@ func (g *Gateway) onStreamChunk(e agentloop.StreamEvent) {
 		return
 	}
 	sc.lastFlush = now
-	ref := sc.ref
 	b := sc.binding
 	agentName := sc.agentName
 	sc.mu.Unlock()
@@ -161,21 +178,87 @@ func (g *Gateway) onStreamChunk(e agentloop.StreamEvent) {
 	if len([]rune(preview)) > MaxRelay-24 {
 		preview = string([]rune(preview)[:MaxRelay-24]) + "…"
 	}
-	g.later(func(ctx context.Context) {
-		sc.mu.Lock()
-		closed := sc.closed
+	g.queuePreview(sc, Message{
+		Chat:   b.chat,
+		Thread: b.anchor,
+		Agent:  agentName,
+		Body:   preview + " ▍",
+		Footer: "生成中…",
+	})
+}
+
+// queuePreview makes m the next preview edit of sc. A preview still waiting
+// (because an edit is in flight) is replaced: only the newest is sent.
+// Previews after the card was closed are dropped.
+func (g *Gateway) queuePreview(sc *streamCard, m Message) {
+	sc.mu.Lock()
+	if sc.closed || sc.final != nil || sc.finished {
 		sc.mu.Unlock()
-		if closed {
+		return
+	}
+	sc.pending = &m
+	start := !sc.editing
+	sc.editing = true
+	sc.mu.Unlock()
+	if start {
+		g.c.Go(func(ctx context.Context) { g.runCardEditor(ctx, sc) })
+	}
+}
+
+// finishCard sends the final edit of sc after any edit in flight, drops
+// pending previews and closes the card to further previews. It returns the
+// final edit's error (ctx's, if ctx ends first).
+func (g *Gateway) finishCard(ctx context.Context, sc *streamCard, m Message) error {
+	res := make(chan error, 1)
+	sc.mu.Lock()
+	if sc.finished || sc.final != nil {
+		sc.mu.Unlock()
+		return errors.New("im: stream card already finalized")
+	}
+	sc.closed = true
+	sc.pending = nil
+	sc.final = &cardFinal{m: m, res: res}
+	start := !sc.editing
+	sc.editing = true
+	sc.mu.Unlock()
+	if start {
+		g.c.Go(func(ctx context.Context) { g.runCardEditor(ctx, sc) })
+	}
+	select {
+	case err := <-res:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// runCardEditor is the card's single edit worker: it sends the newest
+// preview until none is waiting, or the final edit, after which it exits
+// and the card takes no more edits.
+func (g *Gateway) runCardEditor(ctx context.Context, sc *streamCard) {
+	for {
+		sc.mu.Lock()
+		if f := sc.final; f != nil {
+			sc.final, sc.pending = nil, nil
+			sc.editing, sc.finished = false, true
+			sc.mu.Unlock()
+			ectx, cancel := context.WithTimeout(ctx, cardEditTimeout)
+			f.res <- g.Edit(ectx, sc.ref, f.m)
+			cancel()
 			return
 		}
-		_ = g.Edit(ctx, ref, Message{
-			Chat:   b.chat,
-			Thread: b.anchor,
-			Agent:  agentName,
-			Body:   preview + " ▍",
-			Footer: "生成中…",
-		})
-	})
+		m := sc.pending
+		if m == nil || ctx.Err() != nil {
+			sc.editing = false
+			sc.mu.Unlock()
+			return
+		}
+		sc.pending = nil
+		sc.mu.Unlock()
+		ectx, cancel := context.WithTimeout(ctx, cardEditTimeout)
+		_ = g.Edit(ectx, sc.ref, *m)
+		cancel()
+	}
 }
 
 var safeFileRe = regexp.MustCompile(`[^a-zA-Z0-9._\-\p{Han}]+`)
@@ -297,7 +380,7 @@ func (g *Gateway) collectTurnAttachments(agentID, sessionID, _ string) []Attachm
 	if err != nil {
 		return nil
 	}
-	evs := ss.Events()
+	evs := ss.View() // read-only
 	// Walk back to the most recent TurnStart for this agent.
 	startIdx := 0
 	for i := len(evs) - 1; i >= 0; i-- {

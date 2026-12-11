@@ -37,6 +37,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/vcs"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/internal/ids"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -301,7 +302,7 @@ func (s *Service) Spawn(ctx context.Context, r SpawnRequest) (Worktree, error) {
 	if err != nil {
 		return Worktree{}, fmt.Errorf("base %s: %w", base, err)
 	}
-	id := newID("wt")
+	id := ids.New("wt", 5)
 	branch := strings.TrimSpace(r.Branch)
 	if branch == "" {
 		who := r.Child

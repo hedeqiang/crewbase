@@ -13,6 +13,7 @@ import { BadgeCrest } from "../BadgeCrest";
 import { ProviderMark } from "../ProviderMark";
 import { Head } from "../Settings";
 import { ArenaStats } from "./ArenaStats";
+import { errMsg } from "../../lib/errors";
 
 
 /** d moved by n calendar days (local; DST-safe, unlike adding 24h). */
@@ -37,7 +38,7 @@ export function Profile() {
   const profile = useStore((s) => s.profile);
   const connected = useStore((s) => s.connected);
   useEffect(() => {
-    API.usage().then(setU, (e) => setErr(e?.message ?? String(e)));
+    API.usage().then(setU, (e) => setErr(errMsg(e)));
     AchievementsAPI.list("global").then(setAch, () => {});
   }, []);
 

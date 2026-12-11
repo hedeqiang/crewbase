@@ -52,7 +52,7 @@ func key(o Opened) string {
 // app, one row per page.
 func (m *Manager) List(ss *session.Session) []Opened {
 	var all []Opened
-	for _, e := range ss.Events() {
+	for e := range ss.All() {
 		if e.Type != EventOpened {
 			continue
 		}

@@ -6,12 +6,13 @@ import {
   Pencil, RefreshCw, Rows3, Save, Undo2, WrapText, X,
 } from "lucide-react";
 import { API, rawURL, useRawURL, type AgentView, type ChangesView, type FileChange, type FileContent, type FileDiff, type FileEntry, type Hunk } from "../api";
-import { t } from "../i18n";
+import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { ago } from "../format";
-import { setState, toast, useStore } from "../store";
+import { setState, toast, toastError, useStore } from "../store";
 import { Markdown } from "./Markdown";
 import { PdfView } from "./PdfView";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { shortPath } from "./Conversation";
 import { confirmDialog } from "./Confirm";
 import { previewPath } from "./Preview";
@@ -20,6 +21,7 @@ import { FileBadge, kindName } from "../lib/fileicons";
 import { changedRanges, markRanges } from "../lib/worddiff";
 import { PublishBtn, refreshPublished, usePublished } from "./Publish";
 import type { LibFileLink } from "../api";
+import { errMsg } from "../lib/errors";
 
 function sizeFmt(n: number): string {
   if (n < 1024) return n + " B";
@@ -90,7 +92,8 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
     setTick((x) => x + 1);
   };
   // the conversation's events: changes are looked at again as the agent works
-  const evs = useStore((s) => (s.events[agent.session] ?? []).length);
+  // the changes are asked again every 3 events, not on each one
+  const evBucket = useStore((s) => Math.floor((s.events[agent.session] ?? []).length / 3));
 
   // a file opened from elsewhere (an attachment, 打开文件) shows it
   useEffect(() => {
@@ -108,7 +111,7 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
     return () => {
       live = false;
     };
-  }, [agent.id, tick, Math.floor(evs / 3)]);
+  }, [agent.id, tick, evBucket]);
 
   if (standaloneFile) {
     return (
@@ -181,7 +184,7 @@ function Dir({ agentId, path, depth, sel, onPick, changed }: { agentId: string; 
     let live = true;
     API.files(agentId, path)
       .then((r) => live && setEntries((r.entries ?? []).slice().sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))))
-      .catch((e) => live && setErr(e?.message ?? String(e)));
+      .catch((e) => live && setErr(errMsg(e)));
     return () => {
       live = false;
     };
@@ -226,7 +229,7 @@ function Dir({ agentId, path, depth, sel, onPick, changed }: { agentId: string; 
             <button className="fxn2 file" type="button" aria-current={sel === p} style={{ paddingLeft: 8 + depth * 14, "--d": depth } as CSSProperties} onClick={() => onPick(p)} title={`${p}\n${sizeFmt(e.size)} · ${ago(e.modified)}`}>
               <FileIcon name={e.name} />
               <span className={"g" + (st ? " st-" + st : "")}>{e.name}</span>
-              {st ? <span className={"fxst st-" + st} title={t(`fx.st.${st}` as any)}>{STATUS_MARK[st] ?? ""}</span> : <span className="fxsz">{sizeFmt(e.size)}</span>}
+              {st ? <span className={"fxst st-" + st} title={t(`fx.st.${st}` as Key)}>{STATUS_MARK[st] ?? ""}</span> : <span className="fxsz">{sizeFmt(e.size)}</span>}
             </button>
             {HTML_RE.test(e.name) && <PreviewBtn agentId={agentId} path={p} />}
           </div>
@@ -257,8 +260,8 @@ function RunPreviewBtn({ agentId, path }: { agentId: string; path: string }) {
     try {
       await API.send(agentId, { text: t("preview.runAsk", { dir: path }), session: agent.session });
       toast(t("preview.runSent", { name: agent.name }));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   return (
@@ -281,20 +284,22 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
   useEffect(() => write(WRAP_KEY, wrap ? "1" : "0"), [wrap]);
   // a changed file: which lines, for the gutter
   const [marks, setMarks] = useState<Map<number, string> | null>(null);
+  // the diff is asked again when the change's size moves, not on every new change object
+  const diffable = !!change && !change.binary && !change.large && change.status !== "deleted";
   useEffect(() => {
     setMarks(null);
-    if (!change || change.binary || change.large || change.status === "deleted") return;
+    if (!diffable) return;
     let live = true;
     API.fileDiff(agentId, path).then((d) => live && setMarks(lineMarks(d.hunks)), () => {});
     return () => {
       live = false;
     };
-  }, [agentId, path, change?.added, change?.removed]);
+  }, [agentId, path, diffable, change?.added, change?.removed]);
   useEffect(() => {
     let live = true;
     API.file(agentId, path)
       .then((res) => live && setF(res))
-      .catch((e) => live && setErr(e?.status === 404 ? t("files.missing") : e?.message ?? String(e)));
+      .catch((e) => live && setErr(e?.status === 404 ? t("files.missing") : errMsg(e)));
     return () => {
       live = false;
     };
@@ -319,8 +324,8 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
       setF({ path, size: new Blob([edit]).size, content: edit });
       setEdit(null);
       toast(t("files.saved", { name: path }));
-    } catch (e: any) {
-      toast(t("files.saveFailed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("files.saveFailed", { error: errMsg(e) }), "error");
     } finally {
       setSaving(false);
     }
@@ -344,7 +349,7 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
         </span>
         {change && (
           <button className={"fxchip st-" + change.status} type="button" onClick={onDiff} title={t("fx.seeDiff")}>
-            {t(`fx.st.${change.status}` as any)}
+            {t(`fx.st.${change.status}` as Key)}
             {!change.binary && !change.large && (
               <>
                 <span className="add">+{change.added}</span>
@@ -436,7 +441,9 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
           <RawVideo agent={agentId} path={path} />
         </div>
       ) : pdf ? (
-        <PdfView agent={agentId} path={path} />
+        <ErrorBoundary resetKey={path}>
+          <PdfView agent={agentId} path={path} />
+        </ErrorBoundary>
       ) : f.tooLarge ? (
         <div className="fxmsg small">{t("files.tooLarge")}</div>
       ) : f.binary || doc ? (
@@ -460,7 +467,8 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
   );
 }
 
-function useHighlightLang(lang: string): boolean {
+/** lang once its highlighter is loaded, "" (plain text) until then. */
+function useHighlightLang(lang: string): string {
   const [ready, setReady] = useState(() => isLangLoaded(lang));
   useEffect(() => {
     if (isLangLoaded(lang)) {
@@ -476,14 +484,14 @@ function useHighlightLang(lang: string): boolean {
       live = false;
     };
   }, [lang]);
-  return ready;
+  return ready ? lang : "";
 }
 
 /** A file's text, highlighted, with line numbers. */
 export function Code({ text, path, wrap = true, marks }: { text: string; path: string; wrap?: boolean; marks?: Map<number, string> | null }) {
   const lang = langOf(path);
-  const hlReady = useHighlightLang(lang);
-  const lines = useMemo(() => highlightLines(text.replace(/\n$/, ""), lang), [text, lang, hlReady]);
+  const hl = useHighlightLang(lang);
+  const lines = useMemo(() => highlightLines(text.replace(/\n$/, ""), hl), [text, hl]);
   return (
     <div className={"fxbody fxcode hljs" + (wrap ? " wrap" : "")}>
       <table>
@@ -492,7 +500,7 @@ export function Code({ text, path, wrap = true, marks }: { text: string; path: s
             const m = marks?.get(i + 1);
             return (
               <tr key={i} className={m ? "cm-" + m : undefined}>
-                <td className="ln" title={m ? t(`fx.mark.${m}` as any) : undefined}>{i + 1}</td>
+                <td className="ln" title={m ? t(`fx.mark.${m}` as Key) : undefined}>{i + 1}</td>
                 <td className="lc" dangerouslySetInnerHTML={{ __html: html || " " }} />
               </tr>
             );
@@ -516,7 +524,7 @@ function lineMarks(hunks: Hunk[]): Map<number, string> {
         continue;
       }
       let dels = 0;
-      while (i < ls.length && ls[i].t === "-") (dels++, i++);
+      while (i < ls.length && ls[i].t === "-") { dels++; i++; }
       let k = 0;
       while (i < ls.length && ls[i].t === "+") {
         if (ls[i].n) m.set(ls[i].n!, k < dels ? "mod" : "add");
@@ -575,8 +583,8 @@ function Changes({ agent, data, onChanged, onOpen }: { agent: AgentView; data: C
       if (e.metaKey || e.ctrlKey || e.altKey || !el || el.closest('input, textarea, select, [contenteditable=true], .menu, .modal, [role="dialog"], [role="alertdialog"]')) return;
       // arrows only in the list (elsewhere they scroll)
       const inList = !!el.closest(".fxclist");
-      if (e.key === "j" || (inList && e.key === "ArrowDown")) (e.preventDefault(), stepRef.current(1));
-      else if (e.key === "k" || (inList && e.key === "ArrowUp")) (e.preventDefault(), stepRef.current(-1));
+      if (e.key === "j" || (inList && e.key === "ArrowDown")) { e.preventDefault(); stepRef.current(1); }
+      else if (e.key === "k" || (inList && e.key === "ArrowUp")) { e.preventDefault(); stepRef.current(-1); }
     };
     window.addEventListener("keydown", on);
     return () => window.removeEventListener("keydown", on);
@@ -599,8 +607,8 @@ function Changes({ agent, data, onChanged, onOpen }: { agent: AgentView; data: C
     try {
       onChanged(await API.revertChange(agent.id, f.path));
       toast(t("fx.reverted", { name: f.path }));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -610,8 +618,8 @@ function Changes({ agent, data, onChanged, onOpen }: { agent: AgentView; data: C
     try {
       onChanged(await API.acceptChanges(agent.id));
       toast(t("fx.accepted"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -733,7 +741,7 @@ function CRow({ n, depth, cur, shut, toggle, pick, pub }: { n: CNode; depth: num
             {f.removed > 0 && <span className="del">−{f.removed}</span>}
           </span>
         )}
-        <span className={"fxst st-" + f.status} title={t(`fx.st.${f.status}` as any)}>
+        <span className={"fxst st-" + f.status} title={t(`fx.st.${f.status}` as Key)}>
           {STATUS_MARK[f.status]}
         </span>
       </button>
@@ -775,14 +783,14 @@ function DiffPane({ agentId, f, n, at, step, layout, setLayout, busy, onRevert, 
     let live = true;
     API.fileDiff(agentId, f.path).then(
       (res) => live && setD(res),
-      (e) => live && setErr(e?.message ?? String(e)),
+      (e) => live && setErr(errMsg(e)),
     );
     return () => {
       live = false;
     };
   }, [agentId, f.path, f.binary, f.large, rev]);
   // the file changed: how it stands against its document may have too
-  useEffect(() => refreshPublished(agentId), []);
+  useEffect(() => refreshPublished(agentId), [agentId]);
   const session = useStore((s) => s.current) ?? undefined;
   const name = f.path.split("/").pop() ?? f.path;
   const dirs = f.path.includes("/") ? f.path.slice(0, f.path.lastIndexOf("/")).split("/") : [];
@@ -806,7 +814,7 @@ function DiffPane({ agentId, f, n, at, step, layout, setLayout, busy, onRevert, 
             <b>{name}</b>
           </span>
           <span className="fxmeta">
-            <span className={"st-" + f.status}>{t(`fx.st.${f.status}` as any)}</span>
+            <span className={"st-" + f.status}>{t(`fx.st.${f.status}` as Key)}</span>
             {f.from && <> · {t("fx.from", { path: f.from })}</>}
             {!f.binary && !f.large && (
               <>
@@ -874,7 +882,7 @@ function DiffPane({ agentId, f, n, at, step, layout, setLayout, busy, onRevert, 
  *  (comments, strings) read right. */
 export function useHighlighted(hunks: Hunk[], path: string) {
   const lang = langOf(path);
-  const hlReady = useHighlightLang(lang);
+  const hl = useHighlightLang(lang);
   return useMemo(() => {
     const oldText: string[] = [];
     const newText: string[] = [];
@@ -883,8 +891,8 @@ export function useHighlighted(hunks: Hunk[], path: string) {
         if (l.t !== "+") oldText.push(l.s);
         if (l.t !== "-") newText.push(l.s);
       }
-    const o = highlightLines(oldText.join("\n"), lang);
-    const n = highlightLines(newText.join("\n"), lang);
+    const o = highlightLines(oldText.join("\n"), hl);
+    const n = highlightLines(newText.join("\n"), hl);
     // an edited line: mark the words that changed (a removed line paired
     // with the added line in the same place of its run)
     let oi = 0;
@@ -894,7 +902,9 @@ export function useHighlighted(hunks: Hunk[], path: string) {
       let i = 0;
       while (i < ls.length) {
         if (ls[i].t === " ") {
-          i++, oi++, ni++;
+          i++;
+          oi++;
+          ni++;
           continue;
         }
         const dels: { s: string; at: number }[] = [];
@@ -911,7 +921,7 @@ export function useHighlighted(hunks: Hunk[], path: string) {
       }
     }
     return { o, n };
-  }, [hunks, lang, hlReady]);
+  }, [hunks, hl]);
 }
 
 function HunkHead({ h, cols }: { h: Hunk; cols: number }) {

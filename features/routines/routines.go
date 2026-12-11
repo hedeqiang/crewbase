@@ -25,6 +25,8 @@ import (
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/schedule"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -235,7 +237,7 @@ func (s *Service) Runs(id string) ([]Run, error) {
 	}
 	byKey := map[string]Run{}
 	var order []string
-	for _, e := range ss.Events() {
+	for e := range ss.All() {
 		if e.Type != TypeRun {
 			continue
 		}
@@ -269,7 +271,7 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 		"This is a routine check (" + r.Name + "). If everything is normal, reply with exactly " + Sentinel +
 		" and nothing else. Otherwise, explain concisely what needs attention and why."
 	if len(f.Body) > 0 {
-		text += "\n\nTrigger payload:\n" + truncate(string(f.Body), 4000)
+		text += "\n\nTrigger payload:\n" + textutil.TruncateBytes(string(f.Body), 4000)
 	}
 	in, err := a.Enqueue(agent.Input{Session: r.Session, Text: text, From: "routine", Mode: r.Mode, Tag: "routine:" + r.ID + ":" + f.Key})
 	if err != nil {
@@ -297,7 +299,7 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 	case strings.TrimSpace(strings.Trim(e.Text, ".` \n")) == Sentinel:
 		run.Status = StatusQuiet
 	default:
-		run.Status, run.Summary = StatusAttention, truncate(e.Text, 2000)
+		run.Status, run.Summary = StatusAttention, textutil.TruncateBytes(e.Text, 2000)
 	}
 	if prev, err := s.Runs(id); err == nil {
 		for _, p := range prev {
@@ -319,7 +321,7 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 		if run.Status == StatusFailed {
 			kind = notify.KindFailed
 		}
-		n.Send(context.Background(), notify.Notification{Kind: kind, Title: r.Name, Body: truncate(run.Summary, 300), Agent: e.Agent, Session: e.Session})
+		n.Send(context.Background(), notify.Notification{Kind: kind, Title: r.Name, Body: textutil.TruncateBytes(run.Summary, 300), Agent: e.Agent, Session: e.Session})
 	}
 }
 
@@ -389,7 +391,9 @@ func (s *Service) saveBriefsLocked() {
 		return
 	}
 	b, _ := json.Marshal(s.briefs)
-	_ = os.WriteFile(filepath.Join(s.dir, "briefs.json"), b, 0o600)
+	if err := atomicfile.WriteFile(filepath.Join(s.dir, "briefs.json"), b, 0o600); err != nil && s.c != nil {
+		s.c.Log().Warn("routines: save briefs", "err", err)
+	}
 }
 
 func (s *Service) loadBriefs() {
@@ -404,13 +408,6 @@ func (s *Service) loadBriefs() {
 	if n := len(s.briefs); n > 0 {
 		s.lastBrief = s.briefs[n-1].Time
 	}
-}
-
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "…"
 }
 
 // Config of the routines plugin.

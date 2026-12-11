@@ -1,8 +1,6 @@
 package git
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -10,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
 // Worktree states.
@@ -254,11 +254,7 @@ func (s *store) save() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return atomicfile.WriteFile(s.path, b, 0o600)
 }
 
 func (s *store) settings() Settings {
@@ -271,12 +267,6 @@ func (s *store) settings() Settings {
 	x.Protected = slices.Clone(x.Protected)
 	x.Remotes = slices.Clone(x.Remotes)
 	return x
-}
-
-func newID(prefix string) string {
-	b := make([]byte, 5)
-	_, _ = rand.Read(b)
-	return prefix + hex.EncodeToString(b)
 }
 
 func clone[T any](p *T) T { return *p }

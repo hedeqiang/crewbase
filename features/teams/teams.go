@@ -16,8 +16,6 @@ package teams
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +32,8 @@ import (
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/features/members"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/ids"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -118,12 +118,6 @@ type Service struct {
 	memMu sync.Mutex // TEAM.md writes
 }
 
-func newID() string {
-	b := make([]byte, 4)
-	_, _ = rand.Read(b)
-	return "team-" + hex.EncodeToString(b)
-}
-
 func (s *Service) load() error {
 	b, err := os.ReadFile(s.path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -152,11 +146,7 @@ func (s *Service) saveLocked() error {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Created.Before(list[j].Created) })
 	b, _ := json.MarshalIndent(list, "", "  ")
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return atomicfile.WriteFile(s.path, b, 0o600)
 }
 
 // ensureDefault creates the default team on first start.
@@ -238,7 +228,7 @@ func (s *Service) Create(in Input, by string) (View, error) {
 		}
 		people = ps
 	}
-	t := &Team{ID: newID(), Name: name, Color: in.Color, Visibility: vis, People: people, Created: time.Now().UTC()}
+	t := &Team{ID: ids.New("team-", 4), Name: name, Color: in.Color, Visibility: vis, People: people, Created: time.Now().UTC()}
 	s.mu.Lock()
 	for _, x := range s.items {
 		if strings.EqualFold(x.Name, name) {

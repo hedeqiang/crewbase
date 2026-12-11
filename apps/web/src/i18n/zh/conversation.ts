@@ -1108,4 +1108,6 @@ export const zhConversation = {
   "todo.markDone": "标记为已完成",
   "todo.markTodo": "标记为待办",
   "todo.total": "共 {n} 项",
+  "br.prevStep": "上一步",
+  "br.nextStep": "下一步",
 } as const;

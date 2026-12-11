@@ -199,7 +199,7 @@ export type FeedItem = (
       time: string;
     }
   /** A plugin's event rendered by its conversation.node card. */
-  | { k: "plugin"; id: string; type: string; data: any; time: string }
+  | { k: "plugin"; id: string; type: string; data: unknown; time: string }
   /** 模型擂台: one task, several models side by side (features/arena). */
   | ArenaItem
 ) & {
@@ -316,7 +316,7 @@ function cleanJobBody(body: string): string {
 function parseBg(from: BgKind, text: string, tasks: Map<string, string>): Omit<Extract<FeedItem, { k: "bg" }>, "k" | "id" | "time"> {
   const nl = text.indexOf("\n");
   const first = (nl < 0 ? text : text.slice(0, nl)).trim();
-  let body = (nl < 0 ? "" : text.slice(nl + 1)).trim();
+  const body = (nl < 0 ? "" : text.slice(nl + 1)).trim();
   const head = first.replace(/^\[[^\]]*\]\s*/, "").replace(/[：:]\s*$/, "");
   if (from === "delegation") {
     // "<id> (<who>) <completed|failed>" or "<id>（<who>）<完成|没有完成>"
@@ -845,7 +845,7 @@ function advanceState(
           push({ k: "bg", id, time: e.time, ...bg, sub: bg.kind === "delegation" ? runForTask(bg.task)?.session : undefined }, e.time);
           break;
         }
-        push({ k: "user", id, seq: e.seq, text: d.text ?? "", from: d.from, time: e.time, to: d.to, attachments: d.attachments, reply: d.reply?.seq ? d.reply : undefined, use: Array.isArray(d.use) && d.use.length ? d.use.map((u: any) => ({ kind: String(u.kind), name: String(u.name) })) : undefined }, e.time);
+        push({ k: "user", id, seq: e.seq, text: d.text ?? "", from: d.from, time: e.time, to: d.to, attachments: d.attachments, reply: d.reply?.seq ? d.reply : undefined, use: Array.isArray(d.use) && d.use.length ? d.use.map((u: { kind?: unknown; name?: unknown }) => ({ kind: String(u.kind), name: String(u.name) })) : undefined }, e.time);
         for (const to of [d.to ?? "", ...((d.also as string[] | undefined) ?? [])]) st.askedBy.set(to, (st.askedBy.get(to) ?? "") + "\n" + (d.text ?? ""));
         break;
       case "message/assistant": {
@@ -982,11 +982,11 @@ function advanceState(
         const dm = /Delegated as (\S+?)\b/.exec(r.content ?? "");
         if (dm && name === "delegate") {
           const a = st.calls.get(r.callId)?.args;
-          const task = typeof a === "string" ? (() => { try { return JSON.parse(a).task; } catch { return ""; } })() : a?.task;
+          const task = typeof a === "string" ? (() => { try { return JSON.parse(a).task; } catch { return ""; } })() : (a as { task?: unknown } | null | undefined)?.task;
           if (task) st.delegated.set(dm[1], String(task));
         }
         if (name && cards?.has("tool:" + name)) {
-          let result: any;
+          let result: unknown;
           try {
             result = JSON.parse(r.content);
           } catch {
@@ -1515,26 +1515,30 @@ export function lastSnippet(events: SessionEvent[] | undefined): { text: string;
 }
 
 /** Best-effort one-line rendering of tool arguments. */
-export function argsPreview(args: any): string {
-  if (args == null) return "";
-  if (typeof args === "string") {
+export function argsPreview(raw: unknown): string {
+  if (raw == null) return "";
+  let args: unknown = raw;
+  if (typeof raw === "string") {
     try {
-      args = JSON.parse(args);
+      args = JSON.parse(raw);
     } catch {
-      return args;
+      return raw;
     }
   }
+  if (args == null) return "";
   if (typeof args !== "object") return String(args);
+  const o = args as Record<string, unknown>;
   for (const k of ["command", "cmd", "task", "prompt", "path", "url", "query", "queries", "file", "pattern", "title", "name", "emoji", "text", "note", "id"]) {
-    if (typeof args[k] === "string") return args[k];
-    if (Array.isArray(args[k])) return args[k].join(" ");
+    const v = o[k];
+    if (typeof v === "string") return v;
+    if (Array.isArray(v)) return v.join(" ");
   }
   // never the raw object: its first short text value, or nothing
-  for (const v of Object.values(args)) if (typeof v === "string" && v.length <= 120 && !/[<{]/.test(v)) return v;
+  for (const v of Object.values(o)) if (typeof v === "string" && v.length <= 120 && !/[<{]/.test(v)) return v;
   return "";
 }
 
-export function argsFull(args: any): string {
+export function argsFull(args: unknown): string {
   if (args == null) return "";
   if (typeof args === "string") {
     try {

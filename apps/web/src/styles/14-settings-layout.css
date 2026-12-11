@@ -238,11 +238,12 @@ button.foldw:hover { background: var(--hover); color: var(--text); }
 /* ---- 文件 panel, redesigned: badges, guides, a gutter that shows changes */
 .fbadge { flex: none; display: inline-grid; place-items: center; padding: 0 2px; border-radius: var(--r-4); font-family: var(--font); font-weight: 800; letter-spacing: -.02em; line-height: 1; box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .15); }
 .fbic { flex: none; color: var(--muted); }
-.fbic.dir { color: #d99a26; fill: #f5c451; fill-opacity: .35; }
-.fbic.img { color: #8b5cf6; }
-.fbic.vid { color: #e0457b; }
-:root[data-theme="dark"] .fbic.dir { color: #e8b04a; fill-opacity: .22; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .fbic.dir { color: #e8b04a; fill-opacity: .22; } }
+:root { --fb-dir: #d99a26; --fb-dir-fill: #f5c451; --fb-img: #8b5cf6; --fb-vid: #e0457b; }
+:root[data-theme="dark"] { --fb-dir: #e8b04a; }
+.fbic.dir { color: var(--fb-dir); fill: var(--fb-dir-fill); fill-opacity: .35; }
+.fbic.img { color: var(--fb-img); }
+.fbic.vid { color: var(--fb-vid); }
+:root[data-theme="dark"] .fbic.dir { fill-opacity: .22; }
 
 .fxtree { padding: 6px 0 12px; }
 .fxn2 { position: relative; height: 26px; border-radius: 0; }
@@ -252,7 +253,7 @@ button.foldw:hover { background: var(--hover); color: var(--text); }
 .fxn2[aria-current="true"] .g { font-weight: 500; }
 .fxtree .fxsz { opacity: 0; transition: opacity var(--dur-fast); }
 .fxrow:hover .fxsz { opacity: 1; }
-.fxst { min-width: 16px; height: 16px; border-radius: var(--r-4); display: inline-grid; place-items: center; font: 700 10px/1 var(--mono); }
+.fxst { min-width: 16px; height: 16px; border-radius: var(--r-4); display: inline-grid; place-items: center; font: 700 var(--fs-10)/1 var(--mono); }
 .fxst.st-added { background: color-mix(in srgb, var(--dfa-mark) 14%, transparent); }
 .fxst.st-modified { background: color-mix(in srgb, var(--amber) 18%, transparent); }
 .fxst.st-deleted { background: color-mix(in srgb, var(--dfd-mark) 14%, transparent); }
@@ -304,7 +305,6 @@ button.foldw:hover { background: var(--hover); color: var(--text); }
 .fxcrow { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 10px; font-size: var(--fs-13); text-align: left; color: var(--text); min-width: 0; position: relative; }
 .fxcrow:hover { background: var(--hover); }
 .fxcrow[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
-.fxcrow[aria-selected="true"] .g { font-weight: 500; }
 .fxcrow .g { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fxcrow .g.st-deleted { text-decoration: line-through; }
 .fxcn { flex: none; display: inline-flex; gap: 4px; font-size: var(--fs-11); }
@@ -343,7 +343,7 @@ button.foldw:hover { background: var(--hover); color: var(--text); }
 .pdfpage .textLayer > :not(.markedContent), .pdfpage .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
 .pdfpage .textLayer .markedContent { display: contents; }
 .pdfpage .textLayer span[role="img"] { user-select: none; -webkit-user-select: none; cursor: default; }
-.pdfpage .textLayer ::selection { background: color-mix(in srgb, #0a84ff 30%, transparent); color: transparent; }
+.pdfpage .textLayer ::selection { background: color-mix(in srgb, var(--pdf-selection) 30%, transparent); color: transparent; }
 .pdfpage .textLayer br::selection { background: transparent; }
 .pdfpage .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; -webkit-user-select: none; }
 .pdfpage .textLayer.selecting .endOfContent { top: 0; }

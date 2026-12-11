@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Globe, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { API, desktop, type BrowserDomainRule, type BrowserRulesConfig, type BrowserSettings } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
-import { toast } from "../../store";
+import { toast, toastError } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { Head } from "../Settings";
 import { Skeleton } from "../Skeleton";
+import { errMsg } from "../../lib/errors";
 
 /** Settings › 浏览器: dual-engine selector (MyGo 1.0 native Built-in Browser
  *  vs Chrome CDP), profile isolation, link handling, and Browser Actuation
@@ -20,22 +21,22 @@ export function BrowserSettingsPage() {
   const [err, setErr] = useState("");
   const dt = desktop();
 
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       const r = await API.browserSettings();
       setCfg(r);
       setErr("");
-    } catch (e: any) {
-      setErr(e?.message ?? String(e));
+    } catch (e) {
+      setErr(errMsg(e));
     }
     if (dt?.openLinksIn) {
       dt.openLinksIn().then((v) => setOpenLinksIn(v === "external" ? "external" : "builtin")).catch(() => {});
     }
-  };
+  }, [dt]);
 
   useEffect(() => {
     void load();
-  }, []);
+  }, [load]);
 
   const save = async (patch: { engine?: string; profileMode?: string; rules?: BrowserRulesConfig }, msg?: string) => {
     setBusy(true);
@@ -43,8 +44,8 @@ export function BrowserSettingsPage() {
       await API.saveBrowserSettings(patch);
       await load();
       if (msg) toast(msg);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -56,8 +57,8 @@ export function BrowserSettingsPage() {
       try {
         const res = await dt.setOpenLinksIn(v);
         setOpenLinksIn(res);
-      } catch (e: any) {
-        toast(e?.message ?? String(e));
+      } catch (e) {
+        toastError(e);
       }
     }
   };
@@ -91,8 +92,8 @@ export function BrowserSettingsPage() {
     try {
       await API.clearBrowserHistory();
       toast(t("brs.cleared"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -102,8 +103,8 @@ export function BrowserSettingsPage() {
     try {
       if (dt?.openInBuiltInBrowser) await dt.openInBuiltInBrowser("");
       else await API.openBuiltInBrowser("");
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
 

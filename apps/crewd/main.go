@@ -4,8 +4,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -23,40 +25,80 @@ type multi []string
 func (m *multi) String() string     { return fmt.Sprint(*m) }
 func (m *multi) Set(v string) error { *m = append(*m, v); return nil }
 
-func main() {
-	var o launch.Options
+// fixPath gives the process the login shell's PATH (a seam for tests,
+// which must not start a login shell).
+var fixPath = func() { loginpath.Fix() }
+
+// config is what the command line asks for.
+type config struct {
+	opts launch.Options
+	dump bool
+}
+
+// usageError is a command line that does not parse (the flag package has
+// already printed what is wrong and the usage).
+type usageError struct{ err error }
+
+func (e usageError) Error() string { return e.err.Error() }
+func (e usageError) Unwrap() error { return e.err }
+
+// parseFlags reads the command line (args without the program name).
+func parseFlags(name string, args []string, stderr io.Writer) (config, error) {
+	var cfg config
 	var patches multi
-	dump := flag.Bool("dump-config", false, "print the resolved plugin tree and exit")
-	flag.StringVar(&o.Profile, "profile", "desktop", "profile: desktop | server | sdk")
-	flag.StringVar(&o.Root, "root", "", "data directory (default ~/.crewbase)")
-	flag.StringVar(&o.Addr, "addr", "", "gateway listen address (default 127.0.0.1:7788)")
-	flag.Var(&patches, "patch", "extra patch file (repeatable)")
-	flag.Parse()
-	o.Patches = patches
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.BoolVar(&cfg.dump, "dump-config", false, "print the resolved plugin tree and exit")
+	fs.StringVar(&cfg.opts.Profile, "profile", "desktop", "profile: desktop | server | sdk")
+	fs.StringVar(&cfg.opts.Root, "root", "", "data directory (default ~/.crewbase)")
+	fs.StringVar(&cfg.opts.Addr, "addr", "", "gateway listen address (default 127.0.0.1:7788)")
+	fs.Var(&patches, "patch", "extra patch file (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return config{}, usageError{err}
+	}
+	cfg.opts.Patches = patches
+	return cfg, nil
+}
+
+// run is crewd with its command line (args[0] is the program name): it
+// prints the resolved configuration with -dump-config, or serves until
+// SIGINT / SIGTERM.
+func run(args []string, stdout, stderr io.Writer) error {
+	name := "crewd"
+	if len(args) > 0 {
+		name, args = args[0], args[1:]
+	}
+	cfg, err := parseFlags(name, args, stderr)
+	if err != nil {
+		return err
+	}
 	// started by launchd, systemd or a GUI, PATH may lack where the agent
 	// CLIs live; the login shell's PATH is added (a terminal's is kept)
-	loginpath.Fix()
+	fixPath()
 
-	if *dump {
-		entries, err := launch.Resolve(o)
+	if cfg.dump {
+		entries, err := launch.Resolve(cfg.opts)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+			return err
 		}
-		fmt.Print(kernel.DumpConfig(entries))
-		return
+		_, err = fmt.Fprint(stdout, kernel.DumpConfig(entries))
+		return err
 	}
+	return serve(cfg.opts, stderr)
+}
+
+// serve starts every plugin and blocks until a signal, then unloads them.
+func serve(o launch.Options, stderr io.Writer) error {
 	if web.Available() {
 		gateway.Static = web.Dist
 	}
 	h, err := launch.Start(o)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+		return err
 	}
 	for _, p := range h.Plugins() {
 		if p.State != kernel.StateActive {
-			fmt.Fprintf(os.Stderr, "plugin %s: %s %v %s\n", p.ID, p.State, p.Missing, p.Error)
+			fmt.Fprintf(stderr, "plugin %s: %s %v %s\n", p.ID, p.State, p.Missing, p.Error)
 		}
 	}
 	sig := make(chan os.Signal, 2)
@@ -72,10 +114,26 @@ func main() {
 	select {
 	case <-done:
 	case <-sig:
-		fmt.Fprintln(os.Stderr, "crewd: received second signal, forcing exit")
+		fmt.Fprintln(stderr, "crewd: received second signal, forcing exit")
 		os.Exit(1)
 	case <-time.After(15 * time.Second):
-		fmt.Fprintln(os.Stderr, "crewd: shutdown timed out after 15s, forcing exit")
+		fmt.Fprintln(stderr, "crewd: shutdown timed out after 15s, forcing exit")
+		os.Exit(1)
+	}
+	return nil
+}
+
+func main() {
+	err := run(os.Args, os.Stdout, os.Stderr)
+	var ue usageError
+	switch {
+	case err == nil:
+	case errors.Is(err, flag.ErrHelp):
+		os.Exit(0)
+	case errors.As(err, &ue):
+		os.Exit(2) // as flag.ExitOnError: the usage is already printed
+	default:
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	csession "github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -75,10 +76,10 @@ func (s *Service) AgentPrompts(ctx context.Context, agentID string) []PromptInfo
 			if err != nil || n >= maxListed {
 				break
 			}
-			pi := PromptInfo{Server: c.srv.Name, Name: p.Name, Title: p.Title, Description: truncate(p.Description, 300)}
+			pi := PromptInfo{Server: c.srv.Name, Name: p.Name, Title: p.Title, Description: textutil.TruncateBytes(p.Description, 300)}
 			for _, a := range p.Arguments {
 				if a != nil {
-					pi.Args = append(pi.Args, PromptArg{Name: a.Name, Description: truncate(a.Description, 200), Required: a.Required})
+					pi.Args = append(pi.Args, PromptArg{Name: a.Name, Description: textutil.TruncateBytes(a.Description, 200), Required: a.Required})
 				}
 			}
 			out = append(out, pi)

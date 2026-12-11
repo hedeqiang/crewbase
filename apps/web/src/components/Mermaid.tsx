@@ -15,6 +15,7 @@ import { t } from "../i18n";
 import { isComposing } from "../ime";
 import { toast } from "../store";
 import { Popover, useMenu } from "./Popover";
+import { errMsg, rawErr } from "../lib/errors";
 
 type MermaidAPI = typeof import("mermaid").default;
 let loading: Promise<MermaidAPI> | null = null;
@@ -141,9 +142,9 @@ export function MermaidBlock({ code }: { code: string }) {
             setSvg(safe);
             setErr(null);
           }
-        } catch (e: any) {
+        } catch (e) {
           if (live) {
-            setErr(String(e?.message ?? e).split("\n").slice(0, 3).join("\n"));
+            setErr(rawErr(e).split("\n").slice(0, 3).join("\n"));
             setSvg(null);
           }
         } finally {
@@ -156,7 +157,7 @@ export function MermaidBlock({ code }: { code: string }) {
       live = false;
       clearTimeout(h);
     };
-  }, [code, dark]);
+  }, [code, dark, id]);
 
   const showSource = source || (!svg && !err);
   return (
@@ -247,8 +248,8 @@ function DownloadMenu({ svg, code, big = false }: { svg: string; code: string; b
         saveBlob(await toPNG(doc), name);
       }
       toast(t("mmd.saved", { name }));
-    } catch (e: any) {
-      toast(t("mmd.saveFailed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("mmd.saveFailed", { error: errMsg(e) }), "error");
     }
   };
   return (
@@ -282,7 +283,9 @@ function standalone(svg: string): { text: string; width: number; height: number 
   const el = doc.documentElement;
   if (el.nodeName.toLowerCase() !== "svg") throw new Error("not an SVG");
   const vb = (el.getAttribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
-  let [x, y, width, height] = vb.length === 4 && vb.every((n) => Number.isFinite(n)) ? vb : [0, 0, 0, 0];
+  const box = vb.length === 4 && vb.every((n) => Number.isFinite(n)) ? vb : [0, 0, 0, 0];
+  const [x, y] = box;
+  let [, , width, height] = box;
   if (!width || !height) {
     width = parseFloat(el.getAttribute("width") ?? "") || 800;
     height = parseFloat(el.getAttribute("height") ?? "") || 600;

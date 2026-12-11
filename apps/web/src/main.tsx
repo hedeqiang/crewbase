@@ -5,9 +5,14 @@ import { getLang, loadLang, setLang } from "./i18n";
 import "./styles/index.css";
 import { openSession, setState } from "./store";
 import { initCompanion } from "./companion";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { installChunkRecovery } from "./lib/chunks";
+
+// a chunk that went missing after an upgrade reloads the page once
+installChunkRecovery();
 
 // Dev-only hook for the screenshot scripts.
-if (import.meta.env.DEV) (window as any).__cb = { setState, openSession };
+if (import.meta.env.DEV) (window as unknown as { __cb?: unknown }).__cb = { setState, openSession };
 
 
 // installable companion: service worker + notification taps open the conversation
@@ -23,7 +28,9 @@ void loadLang(lang)
     setLang(lang);
     createRoot(document.getElementById("root")!).render(
       <StrictMode>
-        <App />
+        <ErrorBoundary className="eroot">
+          <App />
+        </ErrorBoundary>
       </StrictMode>,
     );
   });

@@ -39,13 +39,13 @@ export function WaitingFor({ runs }: { runs: SubRun[] }) {
     return () => clearInterval(id);
   }, [running.length]);
   // when the last one answers: stay a moment, then go
+  const last = !running.length && wave.length ? Math.max(...wave.map((r) => new Date(r.finished!).getTime())) : 0;
   useEffect(() => {
     if (running.length || !wave.length) return;
-    const last = Math.max(...wave.map((r) => new Date(r.finished!).getTime()));
     setHideAfter(last + STAY_MS);
     const id = setTimeout(() => tick((n) => n + 1), Math.max(0, last + STAY_MS - Date.now()) + 50);
     return () => clearTimeout(id);
-  }, [running.length, wave.length]);
+  }, [running.length, wave.length, last]);
   if (!wave.length || (!running.length && hideAfter !== null && Date.now() > hideAfter)) return null;
 
   return (

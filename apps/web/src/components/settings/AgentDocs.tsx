@@ -13,6 +13,8 @@ import { isComposing } from "../../ime";
 import { docsEmbeddable, openSettings, refreshAgentDocs, setState, toast, useStore } from "../../store";
 import { Head } from "../Settings";
 import { confirmDialog } from "../Confirm";
+import { Dialog } from "../Dialog";
+import { errMsg } from "../../lib/errors";
 
 const REPO = "https://github.com/kadaliao/open-agent-artifacts";
 
@@ -59,8 +61,8 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
       const s = await fn();
       onChanged(s);
       if (ok) toast(ok);
-    } catch (e: any) {
-      setErr(e?.message ?? String(e));
+    } catch (e) {
+      setErr(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -70,8 +72,7 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
 
   return createPortal(
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal mkdlg addlg" role="dialog" aria-modal="true" aria-labelledby="adTitle">
+      <Dialog onClose={onClose} className="mkdlg addlg" labelledBy="adTitle">
         <div className="mhd">
           <AgentDocsIcon size={32} />
           <h3 id="adTitle">Open Agent Artifacts</h3>
@@ -209,7 +210,7 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
             </>
           )}
         </div>
-      </div>
+      </Dialog>
     </>,
     document.body,
   );

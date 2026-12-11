@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, Server, ShieldCheck, Trash2 } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
-import { chatTitle, isChat, openSession, refreshNudges, refreshSessions, sessionAgent, setState, toast, useStore } from "../store";
+import { agentOfSession, chatTitle, isChat, openSession, refreshNudges, refreshSessions, setState, toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
 import { Avatar, LookAvatar } from "./Avatar";
 import { usePreferredModel } from "./agentDraft";
@@ -10,6 +10,7 @@ import { ApprovalActions } from "./Approval";
 import { takeoverReason } from "../lib/takeover";
 import { Popover, useMenu } from "./Popover";
 import { API, desktop, mobile, type MobileState, type ModelRef, type Nudge } from "../api";
+import { errMsg } from "../lib/errors";
 
 /** Toggle for the session list; lives in the sidebar's title-bar area or, when
  *  the sidebar is hidden, at the left of the conversation header. */
@@ -87,8 +88,8 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
       } else if (action === "snooze") {
         toast(t("hb.snoozedToast"));
       }
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setNudgeBusy(null);
     }
@@ -96,7 +97,7 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
 
   const meta = current ? sessions[current] : undefined;
   const isChannel = meta?.kind === "channel";
-  const agent = useMemo(() => sessionAgent(current), [current, sessions, agents, channels]);
+  const agent = useMemo(() => agentOfSession(current, { sessions, agents, channels }), [current, sessions, agents, channels]);
   const ch = current ? channels[current] : undefined;
   const owner = ch ? agents[ch.owner] : undefined;
 
@@ -224,8 +225,8 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
                         }
                         await refreshSessions();
                         toast(t("fork.deleted"));
-                      } catch (e: any) {
-                        toast(t("fork.deleteFailed", { error: e?.message ?? String(e) }));
+                      } catch (e) {
+                        toast(t("fork.deleteFailed", { error: errMsg(e) }), "error");
                       } finally {
                         setDelBranch(null);
                       }

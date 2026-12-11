@@ -224,12 +224,6 @@ func (s *store) settings() Settings {
 	return x
 }
 
-func newID(prefix string) string {
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	return prefix + hex.EncodeToString(b)
-}
-
 func randToken() string {
 	b := make([]byte, 24)
 	_, _ = rand.Read(b)

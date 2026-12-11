@@ -62,7 +62,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		vcs.Forge.Listen(c, s.forgeEvent)
 		vcs.PreMerge.Use(c, s.preMerge)
 		// a worktree whose folder vanished (deleted by hand) is forgotten
-		c.Go(func(ctx context.Context) {
+		c.GoLoop("git/sweep", kernel.Supervised(func(ctx context.Context) {
 			t := time.NewTicker(10 * time.Minute)
 			defer t.Stop()
 			for {
@@ -73,7 +73,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				case <-t.C:
 				}
 			}
-		})
+		}))
 		return nil
 	},
 })

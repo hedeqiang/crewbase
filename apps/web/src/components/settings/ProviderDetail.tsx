@@ -40,6 +40,7 @@ import { isComposing } from "../../ime";
 import { openSession, refreshModels, toast } from "../../store";
 import { ProviderMark } from "../ProviderMark";
 import { QuotaAccounts } from "./QuotaAccounts";
+import { errMsg } from "../../lib/errors";
 
 const capName = (c: string) => (t(`set.cap.${c}` as Key) === `set.cap.${c}` ? c : t(`set.cap.${c}` as Key));
 const shortErr = (msg: string) => (msg.length > 72 ? msg.slice(0, 72) + "…" : msg);
@@ -138,8 +139,8 @@ export function ProviderDetail({
       } else {
         toast(t("pvd.pingToastFail", { model: r.probeModel || displayName, error: shortErr(r.error || t("pvd.diagFail")) }));
       }
-    } catch (e: any) {
-      const msg = e?.message ?? String(e);
+    } catch (e) {
+      const msg = errMsg(e);
       setChecks((prev) => ({
         ...prev,
         [provider.id]: {
@@ -175,8 +176,8 @@ export function ProviderDetail({
         setExpandedErr((prev) => ({ ...prev, [key]: true }));
         toast(t("pvd.pingToastFail", { model: m.name || m.id, error: shortErr(r.error || t("pvd.pingFail")) }));
       }
-    } catch (e: any) {
-      const msg = e?.message ?? String(e);
+    } catch (e) {
+      const msg = errMsg(e);
       setPings((prev) => ({
         ...prev,
         [key]: {

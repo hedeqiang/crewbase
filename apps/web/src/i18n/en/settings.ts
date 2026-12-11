@@ -685,4 +685,7 @@ export const enSettings: Partial<Record<Key, string>> = {
   "pvd.pingToastFail": "{model} failed: {error}",
   "pvd.noFilterMatch": "No models match the current filter",
   "pvd.clearFilter": "Clear filter",
+  "brs.ctxPage": "[Web page] {page}",
+  "brs.ctxSelection": "Selected text:",
+  "brs.ctxErrors": "Page errors:",
 };

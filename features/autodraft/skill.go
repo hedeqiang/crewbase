@@ -116,7 +116,7 @@ func (s *Service) MakeSkill(ctx context.Context, ss *session.Session, req Reques
 	if !ok {
 		return SkillDraft{}, fmt.Errorf("unknown agent %q", agentID)
 	}
-	text, from, upto := transcript(ss.Events(), a.ID(), req.Upto, req.Scope)
+	text, from, upto := transcript(ss.View(), a.ID(), req.Upto, req.Scope)
 	if strings.TrimSpace(text) == "" {
 		return SkillDraft{}, errors.New("nothing in this stretch of conversation to draft from")
 	}

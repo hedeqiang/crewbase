@@ -471,4 +471,5 @@ export const zhMarket = {
   "adx.openInPanel": "在右侧打开文档",
   "adx.notHere": "这个文档服务器不在这台电脑上，不能在 Crewbase 里直接打开，请在浏览器里打开。",
   "adx.notConnected": "还没有连接 Open Agent Artifacts。在「插件与技能 › 应用」里连接或一键启动。",
+  "lark.brand": "版本",
 } as const;

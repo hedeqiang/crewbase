@@ -15,11 +15,12 @@ import { t, type Key } from "../../i18n";
 import { toast } from "../../store";
 import { Head } from "../Settings";
 import { Skeleton } from "../Skeleton";
+import { errMsg } from "../../lib/errors";
 
 const TYPES: ProxyType[] = ["http", "https", "socks5"];
 const TYPE_LABEL: Record<ProxyType, string> = { http: "HTTP", https: "HTTPS", socks5: "SOCKS5" };
 const DEFAULT_BYPASS = ["localhost", "127.0.0.1", "::1", ".local", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"];
-const errOf = (e: any) => e?.message ?? String(e);
+const errOf = errMsg;
 
 type Draft = ProxySettings & { password: string; clearPassword: boolean; bypassText: string };
 

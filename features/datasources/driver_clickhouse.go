@@ -46,7 +46,7 @@ type chCompactResp struct {
 	Rows int     `json:"rows"`
 }
 
-func chDoJSON(ctx context.Context, conn ResolvedConn, sqlQuery string) (*chCompactResp, error) {
+func chDoJSON(ctx context.Context, clients *chClientCache, conn ResolvedConn, sqlQuery string) (*chCompactResp, error) {
 	base, err := chBaseURL(conn.Config)
 	if err != nil {
 		return nil, err
@@ -59,6 +59,12 @@ func chDoJSON(ctx context.Context, conn ResolvedConn, sqlQuery string) (*chCompa
 		q.Set("database", conn.Config.Database)
 	}
 	endpoint := base + "/?" + q.Encode()
+	if conn.Timeout > 0 {
+		// the per-request bound the old per-query client's Timeout gave
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, conn.Timeout)
+		defer cancel()
+	}
 	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewBufferString(sqlQuery))
 	if err != nil {
 		return nil, err
@@ -70,12 +76,8 @@ func chDoJSON(ctx context.Context, conn ResolvedConn, sqlQuery string) (*chCompa
 		req.Header.Set("X-ClickHouse-Key", conn.Password)
 	}
 
-	client := &http.Client{
-		Timeout: conn.Timeout,
-		Transport: &http.Transport{
-			TLSClientConfig: makeHTTPClient(conn.Timeout, conn.Config.TLSMode),
-		},
-	}
+	client, release := clients.acquire(conn)
+	defer release()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -99,12 +101,12 @@ func chDoJSON(ctx context.Context, conn ResolvedConn, sqlQuery string) (*chCompa
 	return &parsed, nil
 }
 
-func testClickHouse(ctx context.Context, conn ResolvedConn) TestResult {
+func testClickHouse(ctx context.Context, clients *chClientCache, conn ResolvedConn) TestResult {
 	start := time.Now()
 	tctx, cancel := context.WithTimeout(ctx, minDur(conn.Timeout, 10*time.Second))
 	defer cancel()
 
-	verResp, err := chDoJSON(tctx, conn, "SELECT version()")
+	verResp, err := chDoJSON(tctx, clients, conn, "SELECT version()")
 	if err != nil {
 		return TestResult{OK: false, LatencyMs: time.Since(start).Milliseconds(), Error: err.Error()}
 	}
@@ -117,7 +119,7 @@ func testClickHouse(ctx context.Context, conn ResolvedConn) TestResult {
 		dbName = "default"
 	}
 	tblCount := 0
-	if cResp, err := chDoJSON(tctx, conn, fmt.Sprintf("SELECT count() FROM system.tables WHERE database = '%s'", strings.ReplaceAll(dbName, "'", "''"))); err == nil && len(cResp.Data) > 0 && len(cResp.Data[0]) > 0 {
+	if cResp, err := chDoJSON(tctx, clients, conn, fmt.Sprintf("SELECT count() FROM system.tables WHERE database = '%s'", strings.ReplaceAll(dbName, "'", "''"))); err == nil && len(cResp.Data) > 0 && len(cResp.Data[0]) > 0 {
 		tblCount, _ = strconv.Atoi(fmt.Sprint(cResp.Data[0][0]))
 	}
 	return TestResult{
@@ -129,7 +131,7 @@ func testClickHouse(ctx context.Context, conn ResolvedConn) TestResult {
 	}
 }
 
-func syncClickHouseSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapshot, error) {
+func syncClickHouseSchema(ctx context.Context, clients *chClientCache, conn ResolvedConn) (*SchemaSnapshot, error) {
 	tctx, cancel := context.WithTimeout(ctx, maxDur(conn.Timeout, 30*time.Second))
 	defer cancel()
 
@@ -138,7 +140,7 @@ func syncClickHouseSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsh
 		dbName = "default"
 	}
 	escDB := strings.ReplaceAll(dbName, "'", "''")
-	tResp, err := chDoJSON(tctx, conn, fmt.Sprintf(`
+	tResp, err := chDoJSON(tctx, clients, conn, fmt.Sprintf(`
 		SELECT name, engine, comment, total_rows
 		FROM system.tables
 		WHERE database = '%s'
@@ -169,7 +171,7 @@ func syncClickHouseSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsh
 		tables = append(tables, TableSchema{Name: name, Kind: kind, Comment: comment, RowCount: rc})
 	}
 
-	cResp, err := chDoJSON(tctx, conn, fmt.Sprintf(`
+	cResp, err := chDoJSON(tctx, clients, conn, fmt.Sprintf(`
 		SELECT table, name, type, is_in_primary_key, is_in_sorting_key, comment
 		FROM system.columns
 		WHERE database = '%s'
@@ -215,9 +217,9 @@ func syncClickHouseSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsh
 	}, nil
 }
 
-func queryClickHouse(ctx context.Context, conn ResolvedConn, req QueryRequest) (*QueryResult, error) {
+func queryClickHouse(ctx context.Context, clients *chClientCache, conn ResolvedConn, req QueryRequest) (*QueryResult, error) {
 	maxRows := conn.Config.effectiveMaxRows(req.Limit)
-	check, err := ValidateReadOnlySQL(DriverClickHouse, req.Query, conn.Config.AllowTables, conn.Config.DenyTables)
+	check, err := validateReadOnlySQLForConfig(conn.Config, DriverClickHouse, req.Query)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +233,7 @@ func queryClickHouse(ctx context.Context, conn ResolvedConn, req QueryRequest) (
 		execSQL = WrapSQLLimit(DriverClickHouse, check.Cleaned, maxRows)
 	}
 
-	parsed, err := chDoJSON(qctx, conn, execSQL)
+	parsed, err := chDoJSON(qctx, clients, conn, execSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +277,7 @@ func queryClickHouse(ctx context.Context, conn ResolvedConn, req QueryRequest) (
 	if truncated {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("Result truncated at %d rows. Use SQL aggregation (SUM/COUNT/GROUP BY) instead of summing a truncated sample.", maxRows))
 	}
-	ApplyRowMasking(conn.Config, check.Tables, res)
+	ApplySQLRowMasking(conn.Config, check, res)
 	return res, nil
 }
 

@@ -33,8 +33,6 @@
 .supline[aria-expanded="true"] .ch { transform: rotate(90deg); }
 .supbody { align-self: stretch; display: flex; flex-direction: column; gap: 16px; margin-top: 10px; padding: 4px 0 4px 12px; border-left: 2px solid var(--border2); opacity: .6; }
 
-.cbtn.cdir .lbl { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cbtn.cdir.on { color: var(--text); }
 .mi .g .mono { font-family: var(--mono); font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dirbrowse { display: flex; flex-direction: column; min-height: 0; }
 .dirtype { display: flex; align-items: center; gap: 6px; padding: 6px 8px 4px; }
@@ -55,33 +53,11 @@
 .teamsw:hover { background: var(--hover); }
 .tdot { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: var(--r-6); color: #fff; font-size: var(--fs-11); font-weight: 600; flex: none; }
 .tdot.lg { width: 32px; height: 32px; border-radius: var(--r-8); font-size: var(--fs-14); }
-.teamnew { display: flex; gap: 8px; align-items: center; padding: 12px 14px 8px; flex-wrap: wrap; }
-.teamnew .fi { flex: 1; min-width: 200px; }
-.teamcard { margin-bottom: 10px; }
-.teamh { display: flex; align-items: center; gap: 10px; padding: 12px 14px; flex-wrap: wrap; }
-.teamh .g { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 160px; }
-.teamh .g b { display: flex; align-items: center; gap: 6px; }
-.teamh .pill.on { color: var(--accent-text); }
 .seg.sm button { font-size: var(--fs-12); padding: 3px 8px; }
 .seg button { display: inline-flex; align-items: center; gap: 4px; }
-.teamagents { border-top: 1px solid var(--border); padding: 6px 14px 10px; display: flex; flex-direction: column; }
-.teamagent { display: flex; align-items: center; gap: 10px; padding: 5px 0; }
-.teamagent .g { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: baseline; }
-.teamagent .ssel select { font-size: var(--fs-12); }
 
-.teampeople { border-top: 1px solid var(--border); padding: 8px 14px 10px; display: flex; flex-direction: column; gap: 2px; }
-.teampeople .tsub, .teamagents .tsub { margin-bottom: 4px; }
-.teamperson { display: flex; align-items: center; gap: 10px; padding: 3px 0; }
-.teamperson .g { flex: 1; min-width: 0; }
-.teamperson .ssel select, .addperson select { font-size: var(--fs-12); }
-.addperson { align-self: flex-start; margin-top: 4px; }
 .mi .ro { font-size: var(--fs-11); color: var(--muted); border: 1px solid var(--border); border-radius: var(--r-4); padding: 0 4px; }
 
-.teamopts { display: flex; align-items: center; gap: 10px; padding: 0 14px 10px; flex-wrap: wrap; }
-.teamopts .linkbtn { margin-left: auto; }
-.teammem { border-top: 1px solid var(--border); padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 6px; }
-.teammem textarea { width: 100%; font-size: var(--fs-12); line-height: 1.5; }
-.teammem .acts { display: flex; justify-content: flex-end; }
 
 .updnotes { padding: 8px 16px 12px; font-size: var(--fs-13); line-height: 1.6; border-top: 1px solid var(--border); }
 .updnotes ul, .updnotes ol { margin: 4px 0 8px; padding-left: 16px; }

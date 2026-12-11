@@ -225,7 +225,7 @@ var Plugin = kernel.Register(kernel.Spec{
 	Apply: func(c *kernel.Context) error {
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 		s := &Service{c: c, hub: g.Hub(), state: State{Items: []Item{}}}
-		c.Go(func(ctx context.Context) {
+		c.GoLoop("addonupdates/check", kernel.Supervised(func(ctx context.Context) {
 			// after start (the managed server is up by then), then twice a day
 			wait := time.Minute
 			for {
@@ -239,7 +239,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				cancel()
 				wait = 12 * time.Hour
 			}
-		})
+		}))
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/addons/updates",
 			Handle: func(context.Context, *gateway.Request) (any, error) { return s.State(), nil }})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/addons/updates/check",

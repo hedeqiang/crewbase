@@ -1,9 +1,4 @@
 /* 导入角色模板 */
-.ir-entry { width: 100%; display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 12px 14px; border: 1px dashed var(--border2); border-radius: var(--r-14); text-align: left; color: var(--muted); }
-.ir-entry:hover { border-color: var(--accent); color: var(--text); }
-.ir-entry .g { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ir-entry .g b { font-size: var(--fs-14); font-weight: 500; color: var(--text); }
-.ir-entry .g span { font-size: var(--fs-13); }
 .modal.ir { width: min(580px, calc(100% - 24px)); }
 .ir-note { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0 12px; padding: 9px 12px; border-radius: var(--r-8); background: var(--ok-soft, var(--active)); color: var(--ok-text, var(--text2)); font-size: var(--fs-13); line-height: 1.55; }
 .ir-note svg { flex: none; margin-top: 1px; }

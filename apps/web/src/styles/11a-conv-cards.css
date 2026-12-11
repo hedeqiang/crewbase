@@ -1,5 +1,4 @@
 /* Boot conversation cards, touch hit targets, panel badge, update dot, turn-files & page cards. */
-.ptabn { position: absolute; top: 2px; right: 1px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: var(--r-pill); background: var(--accent); color: #fff; font-size: 10px; font-weight: 600; line-height: 14px; text-align: center; box-shadow: 0 0 0 2px var(--surface); }
 .lfoot .ib { position: relative; }
 .updot { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--page); pointer-events: none; }
 .updot.static { position: static; display: inline-block; box-shadow: none; flex: none; }
@@ -9,7 +8,7 @@
 .doccard { border: 1px solid var(--border); border-radius: var(--r-12); background: var(--surface); overflow: hidden; }
 .doccard.bad { display: flex; align-items: center; gap: 8px; padding: 9px 12px; color: var(--muted); }
 .dch { display: flex; align-items: center; gap: 8px; padding: 9px 8px 9px 12px; border-bottom: 1px solid var(--border); }
-.dcic { width: 26px; height: 26px; border-radius: var(--r-6); display: grid; place-items: center; background: linear-gradient(135deg, #2a78d6, #6250d6); color: #fff; flex: none; }
+.dcic { width: 26px; height: 26px; border-radius: var(--r-6); display: grid; place-items: center; background: var(--grad-doc); color: #fff; flex: none; }
 .dcic .emoji { font-size: var(--fs-16); }
 .dct { flex: 1; min-width: 0; display: flex; flex-direction: column; text-align: left; gap: 1px; }
 .dct b { font-size: var(--fs-14); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
@@ -31,7 +30,6 @@
   .tg[aria-checked="true"]::after, .tg.on::after { transform: translateX(18px); }
 }
 
-.cbtn.qbtn { flex: none; }
 /* 撤销这一轮的改动 (TurnFiles.tsx): a reply action's panel */
 .menu.tfpop { padding: 0; overflow: hidden; display: flex; flex-direction: column; max-height: min(520px, 70vh); }
 .tfph { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: var(--fs-13); }

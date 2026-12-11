@@ -54,7 +54,7 @@
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 
 /* press feedback and calm hovers */
-.btn, .ix, .row-btn, .mact, .cbtn { transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease, opacity var(--dur-hover) ease, scale var(--dur-fast) var(--ease-out); }
+.btn, .ix, .mact, .cbtn { transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease, opacity var(--dur-hover) ease, scale var(--dur-fast) var(--ease-out); }
 .btn:active:not(:disabled), .ix:active:not(:disabled), .cbtn:active:not(:disabled) { scale: .96; }
 .menu .mi { transition: background-color var(--dur-hover) ease; }
 

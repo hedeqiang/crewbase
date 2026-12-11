@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/vcs"
+	"github.com/hedeqiang/crewbase/internal/ids"
 )
 
 // Codes.
@@ -316,7 +317,7 @@ func (s *Service) CheckoutPR(ctx context.Context, dir string, n int, holder, act
 		holder = s.agentOfDir(dir)
 	}
 	task := fmt.Sprintf("GitHub #%d: %s (by %s)", n, p.Title, p.User.Login)
-	w, err := s.Spawn(ctx, SpawnRequest{Dir: dir, Base: ref, Branch: fmt.Sprintf("pr/%d-%s", n, newID("")[:6]), Holder: holder, Parent: holder, Session: session,
+	w, err := s.Spawn(ctx, SpawnRequest{Dir: dir, Base: ref, Branch: fmt.Sprintf("pr/%d-%s", n, ids.New("", 5)[:6]), Holder: holder, Parent: holder, Session: session,
 		Task: task, Origin: "pr", Actor: actor})
 	if err != nil {
 		return Worktree{}, err

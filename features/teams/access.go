@@ -128,11 +128,11 @@ func (s *Service) agentAct(w Who, a *agent.Agent) bool {
 
 // SessionVisible reports whether w sees a session.
 func (s *Service) SessionVisible(w Who, id string) bool {
-	ss, err := s.agents.Sessions().Get(id)
+	// meta only: checking every session of a list must not load them all
+	m, err := s.agents.Sessions().Meta(id)
 	if err != nil {
 		return false
 	}
-	m := ss.Meta()
 	if m.Kind == "channel" {
 		return s.TeamVisible(w, m.Team)
 	}
@@ -275,41 +275,37 @@ func (s *Service) guard(r *gateway.Request, route string) error {
 	return nil
 }
 
-// eventVisible is the event stream filter.
-func (s *Service) eventVisible(deviceID string, m gateway.Message) bool {
+// eventVisible is the event stream filter. The hub reads the routing
+// keys of an event once (e.Keys); this runs per subscriber, on every
+// streamed token, so an event that names nothing is let through without
+// resolving who the subscriber is.
+func (s *Service) eventVisible(deviceID string, e *gateway.Event) bool {
+	adminOnly := e.Type == "devices.changed" || e.Type == "members.changed"
+	k := e.Keys
+	if !adminOnly && !e.Malformed && k.Team == "" && k.Agent == "" && k.Session == "" &&
+		k.Channel == "" && k.Root == "" && (e.Type != "agent.updated" || k.ID == "") {
+		return true
+	}
 	w := s.WhoIs(deviceID)
-	switch m.Type {
-	case "devices.changed", "members.changed":
+	if adminOnly || e.Malformed {
+		// fail closed: an event whose scope cannot be read is admins' only
 		return w.admin()
 	}
-	ref := map[string]any{}
-	switch d := m.Data.(type) {
-	case nil:
-		return true
-	case map[string]any:
-		ref = d
-	default:
-		b, err := json.Marshal(d)
-		if err != nil || json.Unmarshal(b, &ref) != nil {
-			return true
-		}
-	}
-	str := func(k string) string { v, _ := ref[k].(string); return v }
-	if team := str("team"); team != "" && !s.TeamVisible(w, team) {
+	if k.Team != "" && !s.TeamVisible(w, k.Team) {
 		return false
 	}
-	if id := str("agent"); id != "" {
-		if a, ok := s.agents.Get(id); ok && !s.AgentVisible(w, a) {
+	if k.Agent != "" {
+		if a, ok := s.agents.Get(k.Agent); ok && !s.AgentVisible(w, a) {
 			return false
 		}
 	}
-	if m.Type == "agent.updated" {
-		if a, ok := s.agents.Get(str("id")); ok && !s.AgentVisible(w, a) {
+	if e.Type == "agent.updated" {
+		if a, ok := s.agents.Get(k.ID); ok && !s.AgentVisible(w, a) {
 			return false
 		}
 	}
-	for _, k := range []string{"session", "channel", "root"} {
-		if id := str(k); id != "" && !s.SessionVisible(w, id) {
+	for _, id := range [...]string{k.Session, k.Channel, k.Root} {
+		if id != "" && !s.SessionVisible(w, id) {
 			if _, err := s.agents.Sessions().Get(id); err == nil {
 				return false
 			}

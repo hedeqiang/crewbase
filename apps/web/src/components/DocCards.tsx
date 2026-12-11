@@ -10,6 +10,7 @@ import { ago } from "../format";
 import { docsEmbeddable, getState, isDocsLink, openDocs } from "../store";
 import { FeedCtx } from "./MsgExtras";
 import { Markdown } from "./Markdown";
+import { errMsg } from "../lib/errors";
 
 const URL_RE = /https?:\/\/[^\s<>()`'"\]]+/g;
 const MAX = 3;
@@ -77,7 +78,7 @@ function DocCard({ url }: { url: string }) {
         if (live) setState(v);
       },
       (e) => {
-        const v = { at: Date.now(), card: null, err: e?.status === 404 ? t("dcard.gone") : (e?.message ?? String(e)) };
+        const v = { at: Date.now(), card: null, err: e?.status === 404 ? t("dcard.gone") : errMsg(e) };
         setDocCache(url, v);
         if (live) setState(v);
       },

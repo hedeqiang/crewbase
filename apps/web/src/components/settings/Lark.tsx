@@ -12,20 +12,19 @@ import feishuSvg from "../../assets/im/feishu.svg?raw";
 import { API, openExternal, type LarkStatus } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
-import { toast } from "../../store";
+import { toast, toastError } from "../../store";
 import { Row } from "../Settings";
+import { Dialog } from "../Dialog";
+import { usePolling } from "../../lib/usePolling";
 
-const fail = (e: any) => toast(e?.message ?? String(e));
+const fail = (e: unknown) => toastError(e);
 const REPO = "https://github.com/larksuite/cli";
 
 /** Live Lark CLI status, polled while shown. */
-export function useLark() {
+export function useLark(ms = 4000) {
   const [st, setSt] = useState<LarkStatus | null>(null);
-  useEffect(() => {
-    void API.lark().then(setSt, () => setSt(null));
-    const id = setInterval(() => void API.lark().then(setSt, () => {}), 4000);
-    return () => clearInterval(id);
-  }, []);
+  // paused while the window is hidden; backs off while the daemon is down
+  usePolling(async () => setSt(await API.lark()), ms);
   return { st, setSt };
 }
 
@@ -300,7 +299,7 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
                 <span className="ssel sm">
                   <select
                     value={brand}
-                    aria-label="Brand"
+                    aria-label={t("lark.brand")}
                     onChange={(e) => setBrand(e.target.value === "lark" ? "lark" : "feishu")}
                   >
                     <option value="feishu">{t("imx.feishu")} (feishu.cn)</option>
@@ -398,8 +397,7 @@ export function LarkDialog({ onClose, onChanged }: { onClose: () => void; onChan
 
   return createPortal(
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal mkdlg addlg larkdlg" role="dialog" aria-modal="true" aria-labelledby="larkTitle">
+      <Dialog onClose={onClose} className="mkdlg addlg larkdlg" labelledBy="larkTitle">
         <div className="mhd">
           <LarkIcon size={32} />
           <h3 id="larkTitle">{t("lark.title")}</h3>
@@ -416,7 +414,7 @@ export function LarkDialog({ onClose, onChanged }: { onClose: () => void; onChan
           </p>
           {st ? <Body st={st} setSt={update} /> : <Skeleton />}
         </div>
-      </div>
+      </Dialog>
     </>,
     document.body,
   );

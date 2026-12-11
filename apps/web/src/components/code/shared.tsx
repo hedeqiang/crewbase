@@ -5,10 +5,11 @@ import { useMemo, useState } from "react";
 import { User } from "lucide-react";
 import { API, type AgentView } from "../../api";
 import { t } from "../../i18n";
-import { toast, useStore } from "../../store";
+import { toast, toastError, useStore } from "../../store";
 import { Avatar } from "../Avatar";
+import { errMsg } from "../../lib/errors";
 
-export const errOf = (e: any): string => e?.message ?? String(e);
+export const errOf = errMsg;
 
 /** Runs an action, says what went wrong, and refreshes. */
 export function useAct(reload: () => void) {
@@ -18,8 +19,8 @@ export function useAct(reload: () => void) {
     try {
       await f();
       if (ok) toast(ok);
-    } catch (e: any) {
-      toast(errOf(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
       reload();
@@ -94,7 +95,7 @@ export async function tellAgent(agent: AgentView, session: string, text: string)
     toast(busy ? t("code.toldQueued", { name: agent.name }) : t("code.told", { name: agent.name }));
     return true;
   } catch (e) {
-    toast(t("chat.sendFailed", { error: errOf(e) }));
+    toast(t("chat.sendFailed", { error: errOf(e) }), "error");
     return false;
   }
 }

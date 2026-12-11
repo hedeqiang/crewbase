@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,7 +69,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				relay.HooksChanged.Emit(c, struct{}{})
 			}
 		})
-		c.Go(s.worker)
+		c.GoLoop("webhooks/outbound", kernel.Supervised(s.worker))
 		return nil
 	},
 })
@@ -192,7 +193,7 @@ func (s *Service) registerTools(c *kernel.Context, reg *tools.Registry) {
 			}
 			var sent []string
 			for _, x := range s.Subscriptions(team) {
-				if !x.Enabled || !(contains(x.Events, OutEmit) || contains(x.Events, "*")) {
+				if !x.Enabled || !(slices.Contains(x.Events, OutEmit) || slices.Contains(x.Events, "*")) {
 					continue
 				}
 				if a.Subscription != "" && a.Subscription != x.ID && !strings.EqualFold(a.Subscription, x.Name) {
@@ -215,15 +216,6 @@ func orDash(s string) string {
 		return "—"
 	}
 	return s
-}
-
-func contains(xs []string, x string) bool {
-	for _, y := range xs {
-		if y == x {
-			return true
-		}
-	}
-	return false
 }
 
 func ifName(n string) string {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/fs"
 	"github.com/hedeqiang/crewbase/capabilities/vcs"
+	"github.com/hedeqiang/crewbase/internal/ids"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -31,7 +32,7 @@ func (s *Service) AddLock(r LockRequest) (Lock, error) {
 	if r.Start < 0 || r.End < 0 || (r.End > 0 && r.Start == 0) || (r.Start > 0 && r.End < r.Start) {
 		return Lock{}, fmt.Errorf("lines %d-%d: give start ≤ end (both 0 for the whole file)", r.Start, r.End)
 	}
-	l := Lock{ID: newID("lk"), Repo: r.Repo, Path: p, Start: r.Start, End: r.End, Holder: r.Holder, Reason: trunc(strings.TrimSpace(r.Reason), 300), Created: time.Now().UTC()}
+	l := Lock{ID: ids.New("lk", 5), Repo: r.Repo, Path: p, Start: r.Start, End: r.End, Holder: r.Holder, Reason: trunc(strings.TrimSpace(r.Reason), 300), Created: time.Now().UTC()}
 	s.st.mu.Lock()
 	for _, x := range s.st.st.Locks {
 		if x.Repo == l.Repo && x.Path == l.Path && x.Holder != l.Holder && overlaps(*x, l.Start, l.End) {

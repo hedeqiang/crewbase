@@ -21,6 +21,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/routines"
 	"github.com/hedeqiang/crewbase/features/webhooks/verifiers"
 	"github.com/hedeqiang/crewbase/features/workflows"
+	"github.com/hedeqiang/crewbase/internal/ids"
 	"github.com/hedeqiang/crewbase/internal/netguard"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -103,7 +104,7 @@ func (s *Service) SaveSubscription(team, id, by string, in SubscriptionInput) (S
 		}
 		x = cur
 	} else {
-		x = Subscription{ID: newID("sb"), Team: team, Enabled: true, By: by, Created: s.now().UTC()}
+		x = Subscription{ID: ids.New("sb", 6), Team: team, Enabled: true, By: by, Created: s.now().UTC()}
 	}
 	if in.Name != nil {
 		x.Name = strings.TrimSpace(*in.Name)
@@ -239,7 +240,7 @@ func asJSON(v any) any {
 
 func (s *Service) enqueue(x Subscription, event string, data any, via string) Delivery {
 	now := s.now().UTC()
-	id := newID("dl")
+	id := ids.New("dl", 6)
 	env := Envelope{ID: id, Event: event, Time: now, Team: x.Team, Data: data}
 	body, _ := json.Marshal(env)
 	d := &Delivery{ID: id, Dir: "out", Team: x.Team, Sub: x.ID, Name: x.Name, Event: event, Key: id, Via: via, Status: StPending, Next: now, At: now, Body: body}

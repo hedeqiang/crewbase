@@ -19,6 +19,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/internal/netproxy"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -74,7 +75,9 @@ func newConn(s *Service, e *entry, srv Server, ctx *kernel.Context) *conn {
 
 func (c *conn) start() {
 	c.s.emit(c.srv.Name)
-	c.ctx.Go(c.run)
+	// supervised: a panic in the connection loop reconnects after a
+	// backoff instead of leaving the server dead until restart
+	c.ctx.GoLoop("mcp/"+c.srv.Name, kernel.Supervised(c.run))
 }
 
 func (c *conn) status() Status {
@@ -129,6 +132,20 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 // run supervises the connection: connect, install tools, serve until the
 // session ends, then reconnect with exponential backoff.
 func (c *conn) run(ctx context.Context) {
+	defer func() {
+		// a panic mid-session: close the live session so the restarted
+		// loop does not leak it, then let GoLoop log and restart
+		if p := recover(); p != nil {
+			c.mu.Lock()
+			cur := c.cur
+			c.cur = nil
+			c.mu.Unlock()
+			if cur != nil {
+				cur.close()
+			}
+			panic(p)
+		}
+	}()
 	backoff := c.s.t.backoffMin
 	grow := func() {
 		backoff *= 2
@@ -287,7 +304,7 @@ func (c *conn) install(list []*sdk.Tool, sess *session) {
 		}
 		c.s.tools.Register(tc, &tools.Tool{
 			Name:         info.Name,
-			Description:  truncate(fmt.Sprintf("[MCP %s] %s", c.srv.Name, desc), 2000),
+			Description:  textutil.TruncateBytes(fmt.Sprintf("[MCP %s] %s", c.srv.Name, desc), 2000),
 			Params:       params,
 			Category:     info.Category,
 			PathArgs:     PathArgs(params),
@@ -475,7 +492,7 @@ func (p *session) exitReason() string {
 	}
 	if p.stderr != nil {
 		if t := strings.TrimSpace(p.stderr.String()); t != "" {
-			b.WriteString("; stderr: " + truncate(t, 500))
+			b.WriteString("; stderr: " + textutil.TruncateBytes(t, 500))
 		}
 	}
 	return scrub(b.String(), p.secrets)

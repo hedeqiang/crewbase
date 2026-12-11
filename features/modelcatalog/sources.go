@@ -282,14 +282,14 @@ func ParseLiteLLM(b []byte) (map[string]Entry, error) {
 		return nil, fmt.Errorf("litellm: %w", err)
 	}
 	type raw struct {
-		Provider   string `json:"litellm_provider"`
-		Mode       string `json:"mode"`
-		MaxInput   num    `json:"max_input_tokens"`
-		MaxTokens  num    `json:"max_tokens"`
-		MaxOutput  num    `json:"max_output_tokens"`
-		Input      num    `json:"input_cost_per_token"`
-		Output     num    `json:"output_cost_per_token"`
-		CacheRead  num    `json:"cache_read_input_token_cost"`
+		Provider          string `json:"litellm_provider"`
+		Mode              string `json:"mode"`
+		MaxInput          num    `json:"max_input_tokens"`
+		MaxTokens         num    `json:"max_tokens"`
+		MaxOutput         num    `json:"max_output_tokens"`
+		Input             num    `json:"input_cost_per_token"`
+		Output            num    `json:"output_cost_per_token"`
+		CacheRead         num    `json:"cache_read_input_token_cost"`
 		CacheWrite        num    `json:"cache_creation_input_token_cost"`
 		Image             num    `json:"output_cost_per_image"`
 		SupportsVision    bool   `json:"supports_vision"`

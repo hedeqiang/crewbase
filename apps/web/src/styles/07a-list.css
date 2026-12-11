@@ -7,3 +7,6 @@
 .chown .av { border-radius: var(--r-4); box-shadow: 0 0 0 2px var(--raised); }
 .ci[aria-current="true"] .chown .av { box-shadow: 0 0 0 2px var(--raised); }
 
+/* long lists: rows out of view skip layout and paint (keyboard ↑ ↓ and
+   scrolling the current row into view still work: the rows stay in the DOM) */
+.lscroll.long .cirow { content-visibility: auto; contain-intrinsic-size: auto 52px; }

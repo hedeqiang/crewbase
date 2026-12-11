@@ -2,7 +2,7 @@
 // kind of task, which model wins how often, what it costs and how long it
 // takes on average.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Swords, Trophy } from "lucide-react";
 import { ArenaAPI, parseRef, type ArenaStats as Stats } from "../../api";
 import { t } from "../../i18n";
@@ -11,6 +11,7 @@ import { useStore } from "../../store";
 import { modelMark, VendorTile } from "../Avatar";
 import "../../styles/22b-arena.css";
 import { catName } from "../conversation/arenaUtil";
+import { useAsync } from "../../lib/useAsync";
 
 function secs(ms: number) {
   return ms >= 60_000 ? `${Math.round(ms / 60_000)}m` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
@@ -18,12 +19,8 @@ function secs(ms: number) {
 
 export function ArenaStats() {
   const models = useStore((s) => s.models);
-  const [st, setSt] = useState<Stats | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const { data: st, error: err } = useAsync<Stats>(() => ArenaAPI.stats(), []);
   const [cat, setCat] = useState<string | null>(null);
-  useEffect(() => {
-    ArenaAPI.stats().then(setSt, (e) => setErr(e?.message ?? String(e)));
-  }, []);
   if (err) return <p className="small errt">{err}</p>;
   if (!st) return null;
   if (!st.arenas)

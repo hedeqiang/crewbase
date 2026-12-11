@@ -1109,4 +1109,6 @@ export const enConversation: Partial<Record<Key, string>> = {
   "todo.markDone": "Mark as done",
   "todo.markTodo": "Mark as to-do",
   "todo.total": "{n} tasks",
+  "br.prevStep": "Previous step",
+  "br.nextStep": "Next step",
 };

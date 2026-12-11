@@ -2,7 +2,7 @@
 // its scope and access settings.
 
 import { Skeleton } from "../../Skeleton";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, ExternalLink, X } from "lucide-react";
 import { API, openExternal, type AgentView, type McpServer } from "../../../api";
@@ -10,9 +10,10 @@ import { canUse, connectorsFor, nextConnectors, useConnectors } from "../../Agen
 import { t } from "../../../i18n";
 import { isComposing } from "../../../ime";
 import { copyText } from "../../../clipboard";
-import { toast, useStore } from "../../../store";
+import { toast, toastError, useStore } from "../../../store";
 import { errMsg } from "../ExtParts";
 import { ItemIcon, catalogAPI, sleep, tx, type CatItem, type SignInView, type Target } from "./shared";
+import { Dialog } from "../../Dialog";
 
 // Brand icons from LobeHub Icons (@lobehub/icons-static-svg, MIT), as in
 // ProviderMark, where the package has the mark; the others are the
@@ -36,8 +37,7 @@ export function Modal({ item, title, onClose, children }: { item: CatItem; title
   useEsc(onClose);
   return createPortal(
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal mkdlg" role="dialog" aria-modal="true" aria-labelledby="mkTitle">
+      <Dialog onClose={onClose} className="mkdlg" labelledBy="mkTitle">
         <div className="mhd">
           <ItemIcon icon={item.icon} id={item.id} label={item.name} kind={item.kind} />
           <h3 id="mkTitle">{title}</h3>
@@ -46,7 +46,7 @@ export function Modal({ item, title, onClose, children }: { item: CatItem; title
           </button>
         </div>
         <div className="mbd">{children}</div>
-      </div>
+      </Dialog>
     </>,
     document.body,
   );
@@ -64,12 +64,14 @@ export function ConnectDialog({ item, target, servers, onClose, onChanged, onSig
   const inputs = item.inputs ?? [];
   const partOf = item.server && !item.installed ? item.server : null; // a further part of an existing server
   const ready = inputs.every((x) => x.optional || (vals[x.id] ?? "").trim());
+  const connected = useEffectEvent(() => {
+    toast(t("mk2.connectedToast", { name: item.name }));
+    onClose();
+  });
+  const state = st?.state;
   useEffect(() => {
-    if (st?.state === "ready") {
-      toast(t("mk2.connectedToast", { name: item.name }));
-      onClose();
-    }
-  }, [st?.state]);
+    if (state === "ready") connected();
+  }, [state]);
 
   const submit = async () => {
     setBusy(true);
@@ -163,12 +165,23 @@ export function GitHubDialog({ item, target, servers, onClose, onChanged }: { it
   const [copied, setCopied] = useState(false);
   const [n, setN] = useState(0); // restarts
   const done = useRef(false);
+  // the target as it is when a sign-in starts (an object rebuilt upstream)
+  const begin = useEffectEvent(() => catalogAPI.signIn(item.id, target));
+  const finished = useEffectEvent((cur: SignInView) => {
+    done.current = true;
+    onChanged();
+    if (!cur.noInstallation) {
+      toast(t("mk2.connectedToast", { name: item.name }));
+      onClose();
+    }
+  });
+  const itemId = item.id;
   useEffect(() => {
     if (pat) return;
     let live = true;
     setV(null);
     setErr(null);
-    catalogAPI.signIn(item.id, target).then(
+    begin().then(
       async (first) => {
         if (!live) return;
         setV(first);
@@ -177,27 +190,20 @@ export function GitHubDialog({ item, target, servers, onClose, onChanged }: { it
           await sleep(1500);
           if (!live) return;
           try {
-            cur = await catalogAPI.signInState(item.id);
+            cur = await catalogAPI.signInState(itemId);
           } catch {
             continue;
           }
           if (live) setV(cur);
         }
-        if (live && cur.state === "done") {
-          done.current = true;
-          onChanged();
-          if (!cur.noInstallation) {
-            toast(t("mk2.connectedToast", { name: item.name }));
-            onClose();
-          }
-        }
+        if (live && cur.state === "done") finished(cur);
       },
       (e) => live && setErr(errMsg(e)),
     );
     return () => {
       live = false;
     };
-  }, [n, pat]);
+  }, [n, pat, itemId]);
   const close = () => {
     if (!done.current) void catalogAPI.cancelSignIn(item.id).catch(() => {});
     onClose();
@@ -339,8 +345,7 @@ export function ScopeDialog({ server, label, onClose, onSaved }: { server: McpSe
   };
   return createPortal(
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal sm mkdlg" role="dialog" aria-modal="true" aria-labelledby="mkScope">
+      <Dialog onClose={onClose} className="sm mkdlg" labelledBy="mkScope">
         <div className="mhd">
           <h3 id="mkScope">{t("mk2.scopeTitle", { name: label })}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
@@ -359,7 +364,7 @@ export function ScopeDialog({ server, label, onClose, onSaved }: { server: McpSe
             </button>
           </div>
         </div>
-      </div>
+      </Dialog>
     </>,
     document.body,
   );
@@ -378,15 +383,14 @@ export function AccessDialog({ server, label, onClose }: { server: McpServer; la
     try {
       await API.patchAgent(a.id, { connectors: nextConnectors(a, connectorsFor(all ?? [], a), server.name, on) });
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(null);
     }
   };
   return createPortal(
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal sm mkdlg" role="dialog" aria-modal="true" aria-labelledby="mkAccess">
+      <Dialog onClose={onClose} className="sm mkdlg" labelledBy="mkAccess">
         <div className="mhd">
           <h3 id="mkAccess">{t("mk2.accessTitle", { name: label })}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
@@ -426,7 +430,7 @@ export function AccessDialog({ server, label, onClose }: { server: McpServer; la
             </button>
           </div>
         </div>
-      </div>
+      </Dialog>
     </>,
     document.body,
   );

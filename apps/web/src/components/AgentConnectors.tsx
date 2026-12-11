@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Plug } from "lucide-react";
 import { API, teamOf, type AgentView, type ConnectorInfo } from "../api";
 import { t } from "../i18n";
-import { openSettings, setState, toast, useStore } from "../store";
+import { openSettings, setState, toast, toastError, useStore } from "../store";
 
 /** Connectors whose scope reaches agent (global, its team or itself). */
 export function connectorsFor(all: ConnectorInfo[], agent: AgentView): ConnectorInfo[] {
@@ -45,8 +45,8 @@ export function AgentConnectors({ agent }: { agent: AgentView }) {
     try {
       await API.patchAgent(agent.id, { connectors });
       toast(t("panel.saved"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }

@@ -145,9 +145,10 @@ function askUserPreview(s: Step): string {
     return "";
   }
   const a = parsedArgs(s.call.args);
-  const first = Array.isArray(a.questions) ? a.questions[0] : null;
+  const qs: unknown[] = Array.isArray(a.questions) ? a.questions : [];
+  const first = qs[0] as { question?: unknown } | null | undefined;
   if (first && typeof first.question === "string") {
-    return a.questions.length > 1 ? `${first.question} (+${a.questions.length - 1})` : first.question;
+    return qs.length > 1 ? `${first.question} (+${qs.length - 1})` : first.question;
   }
   return "";
 }
@@ -413,7 +414,7 @@ export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: 
 
 /** A call's arguments, one per line: short values inline, long or
  *  multi-line text (a file's content, a script) as a block of its own. */
-function ArgsView({ args }: { args: any }) {
+function ArgsView({ args }: { args: unknown }) {
   const a = parsedArgs(args);
   const entries = Object.entries(a);
   if (!entries.length) {
@@ -500,15 +501,16 @@ function CuShot({ agent, path }: { agent: string; path: string }) {
   );
 }
 
-function parsedArgs(args: any): Record<string, any> {
+function parsedArgs(args: unknown): Record<string, unknown> {
   if (typeof args === "string") {
     try {
-      return JSON.parse(args) ?? {};
+      const v: unknown = JSON.parse(args);
+      return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
     } catch {
       return {};
     }
   }
-  return args && typeof args === "object" ? args : {};
+  return args && typeof args === "object" ? (args as Record<string, unknown>) : {};
 }
 
 type CuVars = { target: string; text: string; keys: string; path: string; app: string };
@@ -567,7 +569,7 @@ function computerLabel(s: Step): string | null {
       return t("tool.cu.shortcuts");
   }
   const l = logs[logs.length - 1];
-  const at = a.x != null && a.y != null ? `(${Math.round(a.x)}, ${Math.round(a.y)})` : "";
+  const at = a.x != null && a.y != null ? `(${Math.round(Number(a.x))}, ${Math.round(Number(a.y))})` : "";
   return cuActionLabel(String(a.action ?? ""), {
     target: l?.elementName || (a.element ? `[${a.element}]` : at),
     text: String(a.text ?? ""),

@@ -36,12 +36,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -355,7 +357,7 @@ func (s *Service) SetSettings(st Settings) (Status, error) {
 	s.mu.Lock()
 	s.settings = st
 	for u := range s.errs {
-		if !contains(st.Sources, u) {
+		if !slices.Contains(st.Sources, u) {
 			delete(s.errs, u)
 		}
 	}
@@ -366,21 +368,8 @@ func (s *Service) SetSettings(st Settings) (Status, error) {
 	return s.Status(), nil
 }
 
-func contains(xs []string, x string) bool {
-	for _, y := range xs {
-		if y == x {
-			return true
-		}
-	}
-	return false
-}
-
 func writeFile(path string, b []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.WriteFile(path, b, 0o600)
 }
 
 // Refresh fetches every configured source now. A source that fails
@@ -567,7 +556,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			return err
 		}
 		kernel.Use[*llm.Registry](c, llm.ServiceKey).SetCatalog(c, s)
-		c.Go(func(ctx context.Context) {
+		c.GoLoop("modelcatalog/refresh", kernel.Supervised(func(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
@@ -584,7 +573,7 @@ var Plugin = kernel.Register(kernel.Spec{
 					s.kick()
 				}
 			}
-		})
+		}))
 		return nil
 	},
 })

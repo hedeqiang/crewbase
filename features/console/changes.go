@@ -33,6 +33,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -126,11 +127,7 @@ func (c *changes) save(agentID, ws string, idx keptIndex) error {
 		return err
 	}
 	b, _ := json.MarshalIndent(idx, "", "  ")
-	tmp := filepath.Join(d, ".index.json.tmp")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(d, "index.json"))
+	return atomicfile.WriteFile(filepath.Join(d, "index.json"), b, 0o600)
 }
 
 // keep records rel's content in ws before an agent's file tool first
@@ -155,7 +152,7 @@ func (c *changes) keep(agentID, ws, rel string) {
 			if err := os.MkdirAll(bd, 0o700); err != nil {
 				return
 			}
-			if err := os.WriteFile(filepath.Join(bd, kf.Blob), b, 0o600); err != nil {
+			if err := atomicfile.WriteFile(filepath.Join(bd, kf.Blob), b, 0o600); err != nil {
 				return
 			}
 		}

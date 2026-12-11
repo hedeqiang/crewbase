@@ -213,7 +213,9 @@ func (u *updates) check(user bool) {
 		return
 	}
 	if !u.d.enabled() {
-		u.set(func(s *updateState) { *s = updateState{State: updDisabled, Current: u.d.current, AutoDownload: s.AutoDownload, LastCheck: s.LastCheck, User: user} })
+		u.set(func(s *updateState) {
+			*s = updateState{State: updDisabled, Current: u.d.current, AutoDownload: s.AutoDownload, LastCheck: s.LastCheck, User: user}
+		})
 		u.mu.Unlock()
 		return
 	}

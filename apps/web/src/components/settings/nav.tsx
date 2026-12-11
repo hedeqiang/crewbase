@@ -60,5 +60,5 @@ export const DESK: { id: DeskPage; icon: ReactNode; title: Key }[] = [
   { id: "achievements", icon: <Trophy size={16} />, title: "ach.title" },
 ];
 
-export const SECTION_ICONS: Record<SettingsSection, ReactNode> = Object.fromEntries(NAV.flatMap((g) => g.items.map((i) => [i.id, i.icon]))) as any;
+export const SECTION_ICONS: Record<SettingsSection, ReactNode> = Object.fromEntries(NAV.flatMap((g) => g.items.map((i) => [i.id, i.icon]))) as Record<SettingsSection, ReactNode>;
 export const SECTIONS: SettingsSection[] = NAV.flatMap((g) => g.items.map((i) => i.id));

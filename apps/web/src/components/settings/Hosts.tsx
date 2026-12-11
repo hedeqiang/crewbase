@@ -1,15 +1,18 @@
 import { EmptyState } from "../EmptyState";
 import { Cloud, Copy, Laptop, Loader2, Pencil, RefreshCw, ShieldCheck, Smartphone, Trash2, Wifi, X } from "lucide-react";
 import qrcode from "qrcode-generator";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { API, type DeviceView, type MemberView, type PairingCode, type RelayStatus } from "../../api";
 import { ago } from "../../format";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { copyText } from "../../clipboard";
-import { setState, toast, useStore } from "../../store";
+import { setState, toast, toastError, useStore } from "../../store";
 import { Head } from "../Settings";
 import { confirmDialog } from "../Confirm";
+import { Dialog } from "../Dialog";
+import { usePolling } from "../../lib/usePolling";
+import { errMsg } from "../../lib/errors";
 
 /** A QR code drawn as SVG rects (no HTML injection). */
 function QR({ text, size = 176 }: { text: string; size?: number }) {
@@ -55,7 +58,8 @@ export function Hosts() {
   const [devices, setDevices] = useState<DeviceView[] | null>(null);
   const [relay, setRelay] = useState<RelayStatus | null>(null);
   const [err, setErr] = useState("");
-  const [open, setOpen] = useState<{ p: PairingCode; link: string } | null>(null);
+  // had: how many devices there were when the code was shown
+  const [open, setOpen] = useState<{ p: PairingCode; link: string; had: number } | null>(null);
   // a phone cannot reach 127.0.0.1: without a relay, say how to set one up
   // instead of showing a code nothing can use
   const [need, setNeed] = useState<"mobile" | "desktop" | null>(null);
@@ -84,17 +88,14 @@ export function Hosts() {
     try {
       const [d, r] = await Promise.allSettled([API.devices(), API.relay()]);
       if (d.status === "fulfilled") setDevices(d.value.devices);
-      else setErr(d.reason?.status === 404 ? t("dev.old") : d.reason?.message ?? String(d.reason));
+      else setErr(d.reason?.status === 404 ? t("dev.old") : errMsg(d.reason));
       setRelay(r.status === "fulfilled" ? r.value : null);
-    } catch (e: any) {
-      setErr(e?.message ?? String(e));
+    } catch (e) {
+      setErr(errMsg(e));
     }
   };
-  useEffect(() => {
-    void load();
-    const i = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(i);
-  }, []);
+  // paused while the window is hidden
+  usePolling(load, 5000);
 
   const local = location.hostname === "127.0.0.1" || location.hostname === "localhost";
 
@@ -109,9 +110,9 @@ export function Hosts() {
       const p = await API.startPairing(tier, who);
       // through the relay when one is set up, else the address of this page
       const link = rs?.configured ? (await API.relayPairLink(p.code)).url : `${location.origin}/#/pair?code=${encodeURIComponent(p.code)}`;
-      setOpen({ p, link });
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+      setOpen({ p, link, had: devices?.length ?? 0 });
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy("");
     }
@@ -123,14 +124,17 @@ export function Hosts() {
     void load();
   };
 
+  const onEscape = useEffectEvent(() => {
+    if (open) void close();
+    else setNeed(null);
+  });
   useEffect(() => {
     if (!need && !open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isComposing(e)) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        if (open) void close();
-        else setNeed(null);
+        onEscape();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -142,13 +146,12 @@ export function Hosts() {
     if (!open) return;
     if (new Date(open.p.expires).getTime() <= now) setOpen(null);
   }, [now, open]);
-  const prevCount = useMemo(() => devices?.length ?? 0, [open]);
   useEffect(() => {
-    if (open && devices && devices.length > prevCount) {
+    if (open && devices && devices.length > open.had) {
       toast(t("dev.pairedToast", { name: devices[0]?.name ?? "" }));
       setOpen(null);
     }
-  }, [devices]);
+  }, [devices, open]);
 
   const revoke = async (d: DeviceView) => {
     if (!(await confirmDialog(t("dev.revokeConfirm", { name: d.name })))) return;
@@ -156,8 +159,8 @@ export function Hosts() {
       await API.revokeDevice(d.id);
       toast(t("dev.revoked", { name: d.name }));
       void load();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
 
@@ -169,8 +172,8 @@ export function Hosts() {
       await API.renameDevice(rename.id, rename.name);
       setRename(null);
       void load();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       savingName.current = false;
       setBusy("");
@@ -294,8 +297,7 @@ export function Hosts() {
 
       {need && (
         <>
-          <div className="ovscrim show" onMouseDown={() => setNeed(null)} />
-          <div className="modal pairdlg" role="dialog" aria-modal="true" aria-label={t("dev.pairTitle")}>
+          <Dialog onClose={() => setNeed(null)} scrim="overlay" className="pairdlg" label={t("dev.pairTitle")}>
             <div className="mhd">
               <h3>{need === "desktop" ? t("dev.pairComputer") : t("dev.pairPhone")}</h3>
               <button className="ix" type="button" aria-label={t("common.close")} onClick={() => setNeed(null)}>
@@ -341,8 +343,8 @@ export function Hosts() {
                     setRelay(rs);
                     if (rs?.configured) void start(need, rs);
                     else toast(t("dev.needStill"));
-                  } catch (e: any) {
-                    toast(e?.message ?? String(e));
+                  } catch (e) {
+                    toastError(e);
                   } finally {
                     setRechecking(false);
                   }
@@ -351,14 +353,13 @@ export function Hosts() {
                 {rechecking ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} {t("dev.needRecheck")}
               </button>
             </div>
-          </div>
+          </Dialog>
         </>
       )}
 
       {open && (
         <>
-          <div className="ovscrim show" onMouseDown={() => void close()} />
-          <div className="modal pairdlg" role="dialog" aria-modal="true" aria-label={t("dev.pairTitle")}>
+          <Dialog onClose={() => void close()} scrim="overlay" className="pairdlg" label={t("dev.pairTitle")}>
             <div className="mhd">
               <h3>{open.p.tier === "desktop" ? t("dev.pairComputer") : t("dev.pairPhone")}</h3>
               <button className="ix" type="button" aria-label={t("common.close")} onClick={() => void close()}>
@@ -387,7 +388,7 @@ export function Hosts() {
                 </p>
               </div>
             </div>
-          </div>
+          </Dialog>
         </>
       )}
     </>

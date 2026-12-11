@@ -1,6 +1,7 @@
 import { UndoTurnBtn } from "../TurnFiles";
 import { FeedCtx, ForkBtn, PinBtn, QuoteLine, ReactBtn, Reactions, ReplyBtn } from "../MsgExtras";
-import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazyRetry } from "../../lib/chunks";
 import { useCopy } from "../../clipboard";
 import { Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw, Share2 } from "lucide-react";
 import { MAC } from "../../shortcuts";
@@ -30,9 +31,9 @@ import { AutoDraftBtn, AutoDraftSlot } from "./autoDraft";
 import { SkillDraftBtn, SkillDraftSlot } from "./skillDraft";
 import { TurnTrace } from "./TurnTrace";
 
-const MediaCard = lazy(() => import("../Media").then((m) => ({ default: m.MediaCard })));
-const ArtifactCard = lazy(() => import("../ArtifactCard").then((m) => ({ default: m.ArtifactCard })));
-const PageCard = lazy(() => import("../PageCard").then((m) => ({ default: m.PageCard })));
+const MediaCard = lazyRetry(() => import("../Media").then((m) => ({ default: m.MediaCard })));
+const ArtifactCard = lazyRetry(() => import("../ArtifactCard").then((m) => ({ default: m.ArtifactCard })));
+const PageCard = lazyRetry(() => import("../PageCard").then((m) => ({ default: m.PageCard })));
 
 function CopyBtn({ text }: { text: string }) {
   const { copied, copy } = useCopy();

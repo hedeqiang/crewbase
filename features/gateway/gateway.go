@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/internal/spa"
 
 	"github.com/hedeqiang/crewbase/kernel"
@@ -171,6 +172,7 @@ const DefaultMaxBody = 8 << 20
 type Gateway struct {
 	mu        sync.RWMutex
 	routes    []*Route
+	idx       *routeIndex       // built from routes on demand; nil after a change
 	tokens    map[string]string // token → device class
 	verifiers []*Verifier
 	hub       *Hub
@@ -261,12 +263,14 @@ func (g *Gateway) Handle(c *kernel.Context, r Route) {
 	rp := &r
 	g.mu.Lock()
 	g.routes = append(g.routes, rp)
+	g.idx = nil
 	g.mu.Unlock()
 	c.Defer(func() {
 		g.mu.Lock()
 		for i, x := range g.routes {
 			if x == rp {
 				g.routes = append(g.routes[:i:i], g.routes[i+1:]...)
+				g.idx = nil
 				break
 			}
 		}
@@ -294,33 +298,6 @@ func (g *Gateway) AddToken(token, device string) {
 	g.mu.Lock()
 	g.tokens[token] = device
 	g.mu.Unlock()
-}
-
-// match matches the escaped request path against pattern, segment by
-// segment, so a parameter may contain an encoded "/" (%2F), as approval
-// call ids do ("acp/<session>/<tool>", "<run>/<step>").
-func match(pattern, escapedPath string) (map[string]string, bool) {
-	ps := strings.Split(strings.Trim(pattern, "/"), "/")
-	xs := strings.Split(strings.Trim(escapedPath, "/"), "/")
-	if len(ps) != len(xs) {
-		return nil, false
-	}
-	params := map[string]string{}
-	for i := range ps {
-		seg, err := url.PathUnescape(xs[i])
-		if err != nil {
-			return nil, false
-		}
-		if strings.HasPrefix(ps[i], "{") && strings.HasSuffix(ps[i], "}") {
-			if seg == "" {
-				return nil, false
-			}
-			params[ps[i][1:len(ps[i])-1]] = seg
-		} else if ps[i] != seg {
-			return nil, false
-		}
-	}
-	return params, true
 }
 
 func bearer(r *http.Request) string {
@@ -358,16 +335,7 @@ func (g *Gateway) Verify(tok string) (dev, id string, ok bool) {
 }
 
 func (g *Gateway) isPublic(r *http.Request) bool {
-	g.mu.RLock()
-	defer g.mu.RUnlock()
-	for _, rt := range g.routes {
-		if rt.Public && rt.Method == r.Method {
-			if _, ok := match(rt.Path, r.URL.EscapedPath()); ok {
-				return true
-			}
-		}
-	}
-	return false
+	return g.index().public(r.Method, r.URL.EscapedPath())
 }
 
 const gzipMinBytes = 1024
@@ -498,6 +466,8 @@ func formatLimit(n int64) string {
 
 // ServeHTTP implements the API.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	stream := w // the event stream sets a deadline per write itself
+	w = withWriteDeadline(w)
 	if !g.validHost(r) {
 		g.writeErr(w, r, &Error{Status: 403, Code: "forbidden", Message: "invalid host header"})
 		return
@@ -526,23 +496,10 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		g.hub.serve(w, r, devID)
+		g.hub.serve(stream, r, devID)
 		return
 	}
-	g.mu.RLock()
-	var route *Route
-	var params map[string]string
-	methodSeen := false
-	for _, rt := range g.routes {
-		if p, ok := match(rt.Path, r.URL.EscapedPath()); ok {
-			methodSeen = true
-			if rt.Method == r.Method {
-				route, params = rt, p
-				break
-			}
-		}
-	}
-	g.mu.RUnlock()
+	route, params, methodSeen := g.index().lookup(r.Method, r.URL.EscapedPath())
 	if route == nil {
 		if methodSeen {
 			g.writeErr(w, r, &Error{Status: 405, Code: "method_not_allowed", Message: "method not allowed"})
@@ -571,7 +528,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = DefaultMaxBody
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	body, err := readBody(w, r, limit)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		w.Header().Set("Connection", "close")
+		g.writeErr(w, r, &Error{Status: http.StatusRequestTimeout, Code: "timeout", Message: "request body took too long"})
+		return
+	}
 	if err != nil {
 		g.writeErr(w, r, BadRequest("read body: %v", err))
 		return
@@ -635,153 +597,6 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, r, 200, out)
 }
 
-// ---------------------------------------------------------------- SSE hub
-
-// Message is one pushed update.
-type Message struct {
-	Type string `json:"type"`
-	Data any    `json:"data"`
-}
-
-// Hub fans messages out to SSE subscribers.
-type Hub struct {
-	mu     sync.Mutex
-	subs   map[chan Message]string // → device id ("" = local)
-	gone   map[chan Message]chan struct{}
-	filter func(deviceID string, m Message) bool
-}
-
-// SetFilter decides per subscriber which messages it receives (e.g. only
-// what the person behind the device may see). nil = everything.
-func (h *Hub) SetFilter(f func(deviceID string, m Message) bool) {
-	h.mu.Lock()
-	h.filter = f
-	h.mu.Unlock()
-}
-
-func NewHub() *Hub {
-	return &Hub{subs: map[chan Message]string{}, gone: map[chan Message]chan struct{}{}}
-}
-
-func (h *Hub) kick(deviceID string) {
-	if deviceID == "" {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for ch, id := range h.subs {
-		if id == deviceID {
-			close(h.gone[ch])
-			delete(h.gone, ch)
-			delete(h.subs, ch)
-		}
-	}
-}
-
-func (h *Hub) dropSub(ch chan Message) {
-	h.mu.Lock()
-	if g, ok := h.gone[ch]; ok {
-		close(g)
-		delete(h.gone, ch)
-		delete(h.subs, ch)
-	}
-	h.mu.Unlock()
-}
-
-// Close ends every open SSE stream so http.Server.Shutdown returns immediately.
-func (h *Hub) Close() {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for ch, g := range h.gone {
-		close(g)
-		delete(h.gone, ch)
-		delete(h.subs, ch)
-	}
-}
-
-// Publish sends to every subscriber; slow subscribers whose buffer is full are
-// closed so EventSource reconnects and resyncs via the REST API.
-func (h *Hub) Publish(typ string, data any) {
-	m := Message{Type: typ, Data: data}
-	h.mu.Lock()
-	subs := make(map[chan Message]string, len(h.subs))
-	for ch, id := range h.subs {
-		subs[ch] = id
-	}
-	filter := h.filter
-	h.mu.Unlock()
-	// filtered outside the lock: the filter may look up agents and sessions
-	for ch, id := range subs {
-		if filter != nil && !filter(id, m) {
-			continue
-		}
-		select {
-		case ch <- m:
-		default:
-			h.dropSub(ch)
-		}
-	}
-}
-
-func (h *Hub) subscribe(deviceID string) (chan Message, chan struct{}) {
-	ch := make(chan Message, 256)
-	gone := make(chan struct{})
-	h.mu.Lock()
-	h.subs[ch] = deviceID
-	h.gone[ch] = gone
-	h.mu.Unlock()
-	return ch, gone
-}
-
-func (h *Hub) unsubscribe(ch chan Message) {
-	h.mu.Lock()
-	delete(h.subs, ch)
-	delete(h.gone, ch)
-	h.mu.Unlock()
-}
-
-func (h *Hub) serve(w http.ResponseWriter, r *http.Request, deviceID string) {
-	fl, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming unsupported", 500)
-		return
-	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("X-Accel-Buffering", "no")
-	ch, gone := h.subscribe(deviceID)
-	defer h.unsubscribe(ch)
-	if _, err := fmt.Fprintf(w, "event: hello\ndata: {}\n\n"); err != nil {
-		return
-	}
-	fl.Flush()
-	tick := time.NewTicker(20 * time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-gone:
-			return // the device was revoked or fell behind and needs to resync
-		case <-tick.C:
-			if _, err := fmt.Fprintf(w, ": ping\n\n"); err != nil {
-				return
-			}
-			fl.Flush()
-		case m := <-ch:
-			b, err := json.Marshal(m.Data)
-			if err != nil {
-				continue
-			}
-			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", m.Type, b); err != nil {
-				return
-			}
-			fl.Flush()
-		}
-	}
-}
-
 // ---------------------------------------------------------------- plugin
 
 // Config of the gateway.
@@ -808,7 +623,7 @@ func LoadOrCreateToken(path string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
-	return tok, os.WriteFile(path, []byte(tok+"\n"), 0o600)
+	return tok, atomicfile.WriteFile(path, []byte(tok+"\n"), 0o600)
 }
 
 // Plugin serves the API (and UI) on a local address.
@@ -864,7 +679,10 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 			mux.ServeHTTP(w, r)
 		})
-		srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
+		// No ReadTimeout/WriteTimeout: they would cut the event stream and
+		// big transfers; bodies and writes get deadlines per request (see
+		// timeouts.go).
+		srv := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second, MaxHeaderBytes: maxHeaderBytes}
 		c.Go(func(ctx context.Context) {
 			go func() {
 				<-ctx.Done()

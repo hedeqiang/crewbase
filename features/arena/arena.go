@@ -22,10 +22,9 @@ package arena
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +37,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/channel"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/features/usage"
+	"github.com/hedeqiang/crewbase/internal/ids"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -151,12 +151,6 @@ type Service struct {
 // ServiceKey is the arena service.
 const ServiceKey = "arena"
 
-func newID() string {
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	return "ar" + hex.EncodeToString(b[:])
-}
-
 // conversation resolves whose conversation ss is: the agent whose reply a
 // picked answer becomes, and in a channel its members.
 func (s *Service) conversation(ss *session.Session, want string) (*agent.Agent, []string, error) {
@@ -179,7 +173,7 @@ func (s *Service) conversation(ss *session.Session, want string) (*agent.Agent, 
 	if id == "" && len(m.Agents) > 0 {
 		id = m.Agents[0]
 	}
-	if !contains(m.Agents, id) {
+	if !slices.Contains(m.Agents, id) {
 		return nil, nil, fmt.Errorf("agent %q is not in this conversation", id)
 	}
 	a, ok := s.agents.Get(id)
@@ -234,7 +228,7 @@ func (s *Service) Start(sid string, req StartRequest) (StartedData, error) {
 		}
 	}
 
-	d := StartedData{ID: newID(), Task: task, Category: Categorize(task), Agent: conv.ID()}
+	d := StartedData{ID: ids.New("ar", 6), Task: task, Category: Categorize(task), Agent: conv.ID()}
 	for _, r := range refs {
 		d.Models = append(d.Models, r.Full())
 	}
@@ -355,7 +349,7 @@ func (s *Service) SweepInterrupted() int {
 
 // lastRun is the latest arena/run of model i of arena id.
 func lastRun(ss *session.Session, id string, i int) (RunData, bool) {
-	evs := ss.Events()
+	evs := ss.View() // read-only
 	for k := len(evs) - 1; k >= 0; k-- {
 		if evs[k].Type != TypeRun {
 			continue
@@ -479,7 +473,7 @@ func (s *Service) measure(res *ResultData, child, childSession string) {
 		return
 	}
 	pricer, _ := kernel.Lookup[*usage.Service](s.c, usage.ServiceKey)
-	for _, e := range css.Events() {
+	for e := range css.All() {
 		if e.Type != session.TypeAssistantMessage || (child != "" && e.Agent != child) {
 			continue
 		}
@@ -517,7 +511,7 @@ func (s *Service) Stop(id string) bool {
 // find reads arena id's events from ss.
 func find(ss *session.Session, id string) (st *StartedData, results map[int]ResultData, picked *PickedData) {
 	results = map[int]ResultData{}
-	for _, e := range ss.Events() {
+	for e := range ss.All() {
 		switch e.Type {
 		case TypeStarted:
 			var d StartedData
@@ -588,15 +582,6 @@ func (s *Service) Stats() Stats { return s.store.Stats() }
 
 // Suggest is the model usually picked for tasks like this one.
 func (s *Service) Suggest(task string) Suggestion { return s.store.Suggest(task) }
-
-func contains(xs []string, x string) bool {
-	for _, y := range xs {
-		if y == x {
-			return true
-		}
-	}
-	return false
-}
 
 // clip cuts s to at most n bytes on a rune boundary.
 func clip(s string, n int) string {

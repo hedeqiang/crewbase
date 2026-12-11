@@ -19,6 +19,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/redact"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -581,7 +582,7 @@ func (t *bt) actBatchTool(ctx context.Context, call tools.Call) (tools.Result, e
 
 func (t *bt) batchPartial(ctx context.Context, s *browser.Session, done []string, errMsg string, started time.Time) (tools.Result, error) {
 	prefix := fmt.Sprintf("Batch stopped early: %s\nCompleted before stop:\n%s\n\n", errMsg, strings.Join(done, "\n"))
-	res, err := t.snapWithStep(ctx, s, prefix, "batch", "批量操作中止: "+truncate(errMsg, 60), 0, 0, started)
+	res, err := t.snapWithStep(ctx, s, prefix, "batch", "批量操作中止: "+textutil.TruncateBytes(errMsg, 60), 0, 0, started)
 	res.IsError = true
 	return res, err
 }

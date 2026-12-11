@@ -64,6 +64,7 @@ export function ConfirmHost() {
     item.done(v);
   };
   useEffect(() => {
+    const settled = settledRef.current; // created once, never replaced
     show = (x) =>
       setQueue((q) => {
         if (q.length === 0 && document.activeElement instanceof HTMLElement) {
@@ -74,8 +75,8 @@ export function ConfirmHost() {
     return () => {
       show = null;
       for (const item of queueRef.current) {
-        if (!settledRef.current.has(item)) {
-          settledRef.current.add(item);
+        if (!settled.has(item)) {
+          settled.add(item);
           item.done(false);
         }
       }

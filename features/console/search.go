@@ -5,6 +5,8 @@ package console
 // snippet around the match.
 
 import (
+	"context"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,7 +14,11 @@ import (
 	"github.com/hedeqiang/crewbase/core/session"
 )
 
-const maxSearchHits = 30
+const (
+	maxSearchHits     = 30  // hits returned by default
+	maxSearchLimit    = 200 // the most a caller may ask for
+	maxHitsPerSession = 5
+)
 
 // mdPlain drops Markdown marks from a snippet (**bold**, `code`, # heads).
 var mdPlain = strings.NewReplacer("**", "", "__", "", "`", "", "### ", "", "## ", "", "# ", "", "> ", "")
@@ -50,59 +56,86 @@ func snippetAround(text, ql string, n int) string {
 	return out
 }
 
-// searchSessions finds q in the messages of sessions (visible decides).
-func searchSessions(list []*session.Session, q string, visible func(id string) bool) []SearchHit {
+// scanner streams a session's events (session.Store).
+type scanner interface {
+	Scan(id string, from int64, fn func(session.Event) bool) error
+}
+
+// searchSessions finds q in the messages of the sessions ids (visible
+// decides), streaming each log (never loading it into RAM): the newest
+// limit hits (0 = maxSearchHits), at most maxHitsPerSession per session.
+func searchSessions(ctx context.Context, st scanner, ids []string, q string, visible func(id string) bool, limit int) ([]SearchHit, error) {
 	ql := strings.ToLower(strings.TrimSpace(q))
 	hits := []SearchHit{}
 	if utf8.RuneCountInString(ql) < 2 {
-		return hits
+		return hits, nil
 	}
-	for _, ss := range list {
-		if !visible(ss.ID()) {
+	if limit <= 0 {
+		limit = maxSearchHits
+	}
+	limit = min(limit, maxSearchLimit)
+	// newest first; stable, so equal times keep session then log order
+	trim := func() {
+		sort.SliceStable(hits, func(i, j int) bool { return hits[i].Time.After(hits[j].Time) })
+		if len(hits) > limit {
+			hits = hits[:limit]
+		}
+	}
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !visible(id) {
 			continue
 		}
-		for _, e := range ss.Events() {
+		// a session's newest few: later matches push out earlier ones
+		type found struct {
+			hit  SearchHit
+			text string
+		}
+		var mine []found
+		n := 0
+		_ = st.Scan(id, 0, func(e session.Event) bool {
+			if n++; n%256 == 0 && ctx.Err() != nil {
+				return false
+			}
 			var text, from string
 			switch e.Type {
 			case session.TypeUserMessage:
 				var m session.UserMessage
 				if e.Decode(&m) != nil {
-					continue
+					return true
 				}
 				text, from = m.Text, m.From
 			case session.TypeAssistantMessage:
 				var m session.AssistantMessage
 				if e.Decode(&m) != nil {
-					continue
+					return true
 				}
 				text = m.Message.Text()
 			default:
-				continue
+				return true
 			}
 			if text == "" || !strings.Contains(strings.ToLower(mdPlain.Replace(text)), ql) {
-				continue
+				return true
 			}
-			hits = append(hits, SearchHit{Session: ss.ID(), Seq: e.Seq, Agent: e.Agent, From: from, Snippet: snippetAround(text, ql, 90), Time: e.Time})
+			if len(mine) == maxHitsPerSession {
+				mine = append(mine[:0], mine[1:]...)
+			}
+			mine = append(mine, found{SearchHit{Session: id, Seq: e.Seq, Agent: e.Agent, From: from, Time: e.Time}, text})
+			return true
+		})
+		for _, f := range mine {
+			f.hit.Snippet = snippetAround(f.text, ql, 90)
+			hits = append(hits, f.hit)
+		}
+		if len(hits) >= 4*limit {
+			trim()
 		}
 	}
-	// newest first, a few per conversation at most
-	sortHits(hits)
-	per := map[string]int{}
-	out := hits[:0]
-	for _, h := range hits {
-		if per[h.Session] >= 5 || len(out) >= maxSearchHits {
-			continue
-		}
-		per[h.Session]++
-		out = append(out, h)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return out
-}
-
-func sortHits(h []SearchHit) {
-	for i := 1; i < len(h); i++ {
-		for j := i; j > 0 && h[j].Time.After(h[j-1].Time); j-- {
-			h[j], h[j-1] = h[j-1], h[j]
-		}
-	}
+	trim()
+	return hits, nil
 }

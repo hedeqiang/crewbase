@@ -32,6 +32,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/goals"
 	"github.com/hedeqiang/crewbase/features/memory"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -526,7 +527,7 @@ func (s *Service) WakeSnoozed() []Nudge {
 			ns.Send(context.Background(), notify.Notification{
 				Kind:    notify.KindRoutine,
 				Title:   "稍后提醒：" + n.Title,
-				Body:    truncateRunes(n.Body, 300),
+				Body:    textutil.FitRunes(n.Body, 300),
 				Agent:   n.Agent,
 				Session: n.Session,
 			})
@@ -877,7 +878,7 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 		ns.Send(context.Background(), notify.Notification{
 			Kind:    notify.KindRoutine,
 			Title:   n.Title,
-			Body:    truncateRunes(n.Body, 300),
+			Body:    textutil.FitRunes(n.Body, 300),
 			Agent:   agentID,
 			Session: e.Session,
 		})
@@ -1018,7 +1019,7 @@ func nudgeTitle(body string) string {
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#>-* "))
 		if line != "" {
-			return truncateRunes(strings.Join(strings.Fields(line), " "), 80)
+			return textutil.FitRunes(strings.Join(strings.Fields(line), " "), 80)
 		}
 	}
 	return "主动提醒"
@@ -1026,21 +1027,7 @@ func nudgeTitle(body string) string {
 
 func clipOneLine(s string, maxRunes int) string {
 	s = strings.Join(strings.Fields(s), " ")
-	return truncateRunes(s, maxRunes)
-}
-
-func truncateRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	if maxRunes == 1 {
-		return "…"
-	}
-	return string(r[:maxRunes-1]) + "…"
+	return textutil.FitRunes(s, maxRunes)
 }
 
 func countUncheckedItems(body string) int {
@@ -1115,7 +1102,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			delete(s.runtime, id)
 			s.mu.Unlock()
 		})
-		c.Go(s.runLoop)
+		c.GoLoop("heartbeat", kernel.Supervised(s.runLoop))
 		return c.Provide(ServiceKey, s)
 	},
 })

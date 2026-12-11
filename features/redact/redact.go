@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -37,19 +38,145 @@ type SecretSource interface {
 	Secrets() []string
 }
 
+// patterns are common token shapes. need is a literal every match contains
+// (lower-cased and compared case-insensitively when fold is set): text
+// without it skips the regexp entirely, which is most streamed text.
 var patterns = []struct {
 	re   *regexp.Regexp
 	repl string
+	need string
+	fold bool
 }{
-	{regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{16,}`), Placeholder},
-	{regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}`), Placeholder},
-	{regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}`), Placeholder},
-	{regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9\-]{10,}`), Placeholder},
-	{regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), Placeholder},
-	{regexp.MustCompile(`\bcbd_[A-Za-z0-9_\-]{32,}`), Placeholder},
-	{regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}`), Placeholder},
-	{regexp.MustCompile(`-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----`), Placeholder},
-	{regexp.MustCompile(`(?i)\b(Bearer)\s+[A-Za-z0-9\-._~+/]{8,}=*`), "${1} " + Placeholder},
+	{regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{16,}`), Placeholder, "sk-", false},
+	{regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}`), Placeholder, "gh", false},
+	{regexp.MustCompile(`\bgithub_pat_[A-Za-z0-9_]{20,}`), Placeholder, "github_pat_", false},
+	{regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9\-]{10,}`), Placeholder, "xox", false},
+	{regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`), Placeholder, "IA", false},
+	{regexp.MustCompile(`\bcbd_[A-Za-z0-9_\-]{32,}`), Placeholder, "cbd_", false},
+	{regexp.MustCompile(`\bAIza[0-9A-Za-z_\-]{35}`), Placeholder, "AIza", false},
+	{regexp.MustCompile(`-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----`), Placeholder, "PRIVATE KEY-----", false},
+	{regexp.MustCompile(`(?i)\b(Bearer)\s+[A-Za-z0-9\-._~+/]{8,}=*`), "${1} " + Placeholder, "bearer", true},
+}
+
+// containsFoldASCII reports whether s contains the lower-case ASCII word w,
+// ignoring ASCII case, without allocating.
+func containsFoldASCII(s, w string) bool {
+	n := len(w)
+	for i := 0; i+n <= len(s); i++ {
+		j := 0
+		for j < n && s[i+j]|0x20 == w[j] {
+			j++
+		}
+		if j == n {
+			return true
+		}
+	}
+	return false
+}
+
+func redactPatterns(s string) string {
+	for _, p := range patterns {
+		if p.fold {
+			if !containsFoldASCII(s, p.need) {
+				continue
+			}
+		} else if !strings.Contains(s, p.need) {
+			continue
+		}
+		s = p.re.ReplaceAllString(s, p.repl)
+	}
+	return s
+}
+
+// secretSet is the redaction work that depends only on the secret values,
+// built once per change of the set rather than per call: raw holds the
+// values long enough to scrub (for stream holdback), vals those plus their
+// JSON-escaped forms, longest first so a secret containing another is
+// replaced whole.
+type secretSet struct {
+	raw  []string
+	vals []string
+}
+
+var emptySet = &secretSet{}
+
+func compile(secrets []string) *secretSet {
+	if len(secrets) == 0 {
+		return emptySet
+	}
+	seen := make(map[string]struct{}, len(secrets)*2)
+	ss := &secretSet{raw: make([]string, 0, len(secrets)), vals: make([]string, 0, len(secrets)*2)}
+	add := func(v string) {
+		if _, ok := seen[v]; !ok {
+			seen[v] = struct{}{}
+			ss.vals = append(ss.vals, v)
+		}
+	}
+	for _, v := range secrets {
+		if len(v) < MinSecretLen {
+			continue
+		}
+		if _, ok := seen[v]; !ok {
+			ss.raw = append(ss.raw, v)
+		}
+		add(v)
+		// also the JSON-escaped form, for structured payloads
+		if b, err := json.Marshal(v); err == nil {
+			if esc := string(b[1 : len(b)-1]); esc != v {
+				add(esc)
+			}
+		}
+	}
+	sort.SliceStable(ss.vals, func(i, j int) bool { return len(ss.vals[i]) > len(ss.vals[j]) })
+	return ss
+}
+
+// redact scrubs s with the set's values and the token patterns.
+func (ss *secretSet) redact(s string) string {
+	if s == "" {
+		return s
+	}
+	for _, v := range ss.vals {
+		if strings.Contains(s, v) {
+			s = strings.ReplaceAll(s, v, Placeholder)
+		}
+	}
+	return redactPatterns(s)
+}
+
+// versionedSource is implemented by secret sources (the credentials
+// service) that can say cheaply whether their set changed.
+type versionedSource interface {
+	SecretsVersion() uint64
+}
+
+type cachedSet struct {
+	src SecretSource
+	ver uint64
+	set *secretSet
+}
+
+// setCache memoises the compiled secret set of one source, keyed on the
+// source's version; readers are lock-free.
+type setCache struct{ p atomic.Pointer[cachedSet] }
+
+func (c *setCache) get(src SecretSource) *secretSet {
+	if src == nil {
+		return emptySet
+	}
+	vs, ok := src.(versionedSource)
+	if !ok || !reflect.TypeOf(src).Comparable() {
+		return compile(src.Secrets())
+	}
+	// read the version first: if the set changes while compiling, the entry
+	// is labelled with the older version and recompiled on the next call
+	ver := vs.SecretsVersion()
+	if cur := c.p.Load(); cur != nil && cur.src == src && cur.ver == ver {
+		return cur.set
+	}
+	set := compile(src.Secrets())
+	c.p.Store(&cachedSet{src: src, ver: ver, set: set})
+	return set
 }
 
 // streamTailRe matches an incomplete secret token prefix at the very end of a
@@ -78,9 +205,9 @@ func newStreamRedactor() *streamRedactor {
 	return &streamRedactor{streams: map[any]*streamState{}}
 }
 
-func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets []string) llm.Chunk {
+func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets *secretSet) llm.Chunk {
 	if ctx == nil || !reflect.TypeOf(ctx).Comparable() {
-		ch.Text = With(ch.Text, secrets)
+		ch.Text = secrets.redact(ch.Text)
 		return ch
 	}
 	now := time.Now()
@@ -98,7 +225,7 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets []s
 	}
 	if ch.Type != "text" && ch.Type != "thinking" {
 		delete(sr.streams, ctx)
-		ch.Text = With(ch.Text, secrets)
+		ch.Text = secrets.redact(ch.Text)
 		return ch
 	}
 	st, ok := sr.streams[ctx]
@@ -129,13 +256,13 @@ func (sr *streamRedactor) process(ctx context.Context, ch llm.Chunk, secrets []s
 
 	combined := st.pending + text
 	st.pending = ""
-	redacted := With(combined, secrets)
+	redacted := secrets.redact(combined)
 	if strings.HasSuffix(redacted, Placeholder) && !strings.HasSuffix(combined, Placeholder) && len(combined) > 0 && isTokenChar(combined[len(combined)-1]) {
 		st.inToken = true
 		ch.Text = redacted
 		return ch
 	}
-	hold := holdbackLen(redacted, secrets)
+	hold := holdbackLen(redacted, secrets.raw)
 	if hold > maxStreamHold {
 		hold = maxStreamHold
 	}
@@ -168,9 +295,6 @@ func holdbackLen(s string, secrets []string) int {
 		}
 	}
 	for _, v := range secrets {
-		if len(v) < MinSecretLen {
-			continue
-		}
 		maxN := len(v) - 1
 		if maxN > len(s) {
 			maxN = len(s)
@@ -189,12 +313,12 @@ func holdbackLen(s string, secrets []string) int {
 }
 
 var (
-	sourcesMu sync.Mutex
-	sources   = map[*kernel.Context]func() []string{}
+	sourcesMu sync.RWMutex
+	sources   = map[*kernel.Context]func() *secretSet{}
 )
 
 // addSource registers a lazily evaluated source for ctx's lifetime.
-func addSource(c *kernel.Context, fn func() []string) {
+func addSource(c *kernel.Context, fn func() *secretSet) {
 	sourcesMu.Lock()
 	sources[c] = fn
 	sourcesMu.Unlock()
@@ -205,18 +329,25 @@ func addSource(c *kernel.Context, fn func() []string) {
 	})
 }
 
-func globalSecrets() []string {
-	sourcesMu.Lock()
-	fns := make([]func() []string, 0, len(sources))
+// globalSet is the union of every registered source's (cached) set.
+func globalSet() *secretSet {
+	sourcesMu.RLock()
+	fns := make([]func() *secretSet, 0, len(sources))
 	for _, fn := range sources {
 		fns = append(fns, fn)
 	}
-	sourcesMu.Unlock()
-	var out []string
-	for _, fn := range fns {
-		out = append(out, fn()...)
+	sourcesMu.RUnlock()
+	switch len(fns) {
+	case 0:
+		return emptySet
+	case 1:
+		return fns[0]()
 	}
-	return out
+	var raw []string
+	for _, fn := range fns {
+		raw = append(raw, fn().raw...)
+	}
+	return compile(raw)
 }
 
 // With redacts s using the given secret values plus the token patterns.
@@ -224,36 +355,18 @@ func With(s string, secrets []string) string {
 	if s == "" {
 		return s
 	}
-	vals := make([]string, 0, len(secrets)*2)
-	for _, v := range secrets {
-		if len(v) < MinSecretLen {
-			continue
-		}
-		vals = append(vals, v)
-		// also the JSON-escaped form, for structured payloads
-		if b, err := json.Marshal(v); err == nil {
-			if esc := string(b[1 : len(b)-1]); esc != v {
-				vals = append(vals, esc)
-			}
-		}
-	}
-	// longest first, so a secret containing another is replaced whole
-	sort.Slice(vals, func(i, j int) bool { return len(vals[i]) > len(vals[j]) })
-	for _, v := range vals {
-		if strings.Contains(s, v) {
-			s = strings.ReplaceAll(s, v, Placeholder)
-		}
-	}
-	for _, p := range patterns {
-		s = p.re.ReplaceAllString(s, p.repl)
-	}
-	return s
+	return compile(secrets).redact(s)
 }
 
 // Redact scrubs s with every secret known to loaded redact plugins (via
 // the credentials service) and the token patterns. Safe for logs and
 // memory files; usable without a loaded plugin (patterns only).
-func Redact(s string) string { return With(s, globalSecrets()) }
+func Redact(s string) string {
+	if s == "" {
+		return s
+	}
+	return globalSet().redact(s)
+}
 
 // Diagnostic redacts s and caps it at MaxDiagnostic bytes (on a UTF-8
 // boundary), for sub-agent and plugin diagnostics.
@@ -271,11 +384,13 @@ func Diagnostic(s string) string {
 }
 
 // Result redacts a tool result's content and structured data.
-func Result(r tools.Result, secrets []string) tools.Result {
-	r.Content = With(r.Content, secrets)
+func Result(r tools.Result, secrets []string) tools.Result { return redactResult(r, compile(secrets)) }
+
+func redactResult(r tools.Result, secrets *secretSet) tools.Result {
+	r.Content = secrets.redact(r.Content)
 	if r.Data != nil {
 		if b, err := json.Marshal(r.Data); err == nil {
-			if red := With(string(b), secrets); red != string(b) {
+			if red := secrets.redact(string(b)); red != string(b) {
 				r.Data = json.RawMessage(red)
 			}
 		}
@@ -290,6 +405,10 @@ func Result(r tools.Result, secrets []string) tools.Result {
 // Meta: the signature would no longer verify, and unsigned thinking is not
 // sent back to models.
 func Response(r llm.Response, secrets []string) llm.Response {
+	return redactResponse(r, compile(secrets))
+}
+
+func redactResponse(r llm.Response, secrets *secretSet) llm.Response {
 	parts := make([]llm.Part, 0, len(r.Message.Parts))
 	for _, p := range r.Message.Parts {
 		if n := len(parts); n > 0 && p.Type == "text" && parts[n-1].Type == "text" && p.Meta == nil && parts[n-1].Meta == nil {
@@ -302,15 +421,15 @@ func Response(r llm.Response, secrets []string) llm.Response {
 		p := &parts[i]
 		switch {
 		case p.Type == "text":
-			p.Text = With(p.Text, secrets)
+			p.Text = secrets.redact(p.Text)
 		case p.Type == "thinking":
-			if red := With(p.Text, secrets); red != p.Text {
+			if red := secrets.redact(p.Text); red != p.Text {
 				p.Text = red
 				p.Meta = nil
 			}
 		case p.ToolCall != nil:
 			tc := *p.ToolCall
-			tc.Args = JSON(tc.Args, secrets)
+			tc.Args = redactJSON(tc.Args, secrets)
 			p.ToolCall = &tc
 		}
 	}
@@ -321,6 +440,10 @@ func Response(r llm.Response, secrets []string) llm.Response {
 // JSON redacts every string value (and object key) inside a JSON document,
 // keeping it valid JSON. Invalid input is redacted as plain text.
 func JSON(raw json.RawMessage, secrets []string) json.RawMessage {
+	return redactJSON(raw, compile(secrets))
+}
+
+func redactJSON(raw json.RawMessage, secrets *secretSet) json.RawMessage {
 	if len(raw) == 0 {
 		return raw
 	}
@@ -328,14 +451,14 @@ func JSON(raw json.RawMessage, secrets []string) json.RawMessage {
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.UseNumber()
 	if err := dec.Decode(&v); err != nil {
-		return json.RawMessage(With(string(raw), secrets))
+		return json.RawMessage(secrets.redact(string(raw)))
 	}
 	changed := false
 	var walk func(any) any
 	walk = func(x any) any {
 		switch t := x.(type) {
 		case string:
-			if red := With(t, secrets); red != t {
+			if red := secrets.redact(t); red != t {
 				changed = true
 				return red
 			}
@@ -348,7 +471,7 @@ func JSON(raw json.RawMessage, secrets []string) json.RawMessage {
 		case map[string]any:
 			out := make(map[string]any, len(t))
 			for k, val := range t {
-				nk := With(k, secrets)
+				nk := secrets.redact(k)
 				if nk != k {
 					changed = true
 				}
@@ -379,11 +502,12 @@ var Plugin = kernel.Register(kernel.Spec{
 	Optional:    []string{"credentials"},
 	Description: "Redacts secrets from tool results, streams and logs.",
 	Apply: func(c *kernel.Context) error {
-		secrets := func() []string {
+		var cache setCache
+		secrets := func() *secretSet {
 			if src, ok := kernel.Lookup[SecretSource](c, "credentials"); ok {
-				return src.Secrets()
+				return cache.get(src)
 			}
-			return nil
+			return emptySet
 		}
 		addSource(c, secrets)
 		tools.PostExecute.Prepend(c, func(ctx context.Context, e tools.Execution, next kernel.Next[tools.Execution, tools.Result]) (tools.Result, error) {
@@ -392,23 +516,27 @@ var Plugin = kernel.Register(kernel.Spec{
 				// The registry would fall back to the unredacted
 				// e.Result on error: return a redacted copy instead.
 				c.Log().Warn("post-execute failed; redacting original result", "err", Diagnostic(err.Error()))
-				return Result(e.Result, secrets()), nil
+				return redactResult(e.Result, secrets()), nil
 			}
-			return Result(r, secrets()), nil
+			return redactResult(r, secrets()), nil
 		})
 		agentloop.Response.Prepend(c, func(ctx context.Context, r llm.Response, next kernel.Next[llm.Response, llm.Response]) (llm.Response, error) {
 			out, err := next(ctx, r)
 			if err != nil {
-				return Response(r, secrets()), err
+				return redactResponse(r, secrets()), err
 			}
-			return Response(out, secrets()), nil
+			return redactResponse(out, secrets()), nil
 		})
 		sr := newStreamRedactor()
 		llm.StreamChunk.Prepend(c, func(ctx context.Context, ch llm.Chunk, next kernel.Next[llm.Chunk, llm.Chunk]) (llm.Chunk, error) {
 			s := secrets()
 			ch = sr.process(ctx, ch, s)
+			in := ch.Text
 			out, err := next(ctx, ch)
-			out.Text = With(out.Text, s)
+			// text no later listener changed is already redacted
+			if out.Text != in {
+				out.Text = s.redact(out.Text)
+			}
 			return out, err
 		})
 		return nil

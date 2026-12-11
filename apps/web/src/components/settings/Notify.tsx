@@ -1,5 +1,5 @@
 import { MessagesSquare, Moon, Send } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { API, type ImGateway, type ImPlatform, type NotifyPrefs, type NotifyState, type QuietHours } from "../../api";
 import { hhmm, nextMorning } from "../../format";
 import { t, type Key } from "../../i18n";
@@ -7,6 +7,7 @@ import { dndActive, patchProfile, setState, toast, useStore } from "../../store"
 import { Head, Row } from "../Settings";
 import { imGatewayName } from "./Im";
 import { Skeleton } from "../Skeleton";
+import { errMsg } from "../../lib/errors";
 
 const DEFAULT_QUIET: QuietHours = { on: false, start: "22:00", end: "08:00" };
 
@@ -44,7 +45,7 @@ export function Notify() {
         setPrefs({ matrix: s.notify?.matrix ?? {}, quiet: s.notify?.quiet?.start ? s.notify.quiet : DEFAULT_QUIET });
       })
       .catch((e) => {
-        const msg = t("nt.failed", { error: e?.message ?? String(e) });
+        const msg = t("nt.failed", { error: errMsg(e) });
         setLoadErr(msg);
         toast(msg);
       });
@@ -60,8 +61,8 @@ export function Notify() {
       await API.patchSettings({ notify: p });
       const latest = await API.notify();
       if (seq === saveSeq.current) setSt(latest);
-    } catch (e: any) {
-      toast(t("nt.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("nt.failed", { error: errMsg(e) }), "error");
       const latest = await API.notify().catch(() => null);
       if (seq === saveSeq.current && latest) setSt(latest);
     }
@@ -91,8 +92,8 @@ export function Notify() {
     try {
       await API.testNotify(ch);
       toast(t("nt.testSent", { channel: channelName(ch, im) }));
-    } catch (e: any) {
-      toast(t("nt.failed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("nt.failed", { error: errMsg(e) }), "error");
     } finally {
       setTesting("");
     }
@@ -135,7 +136,7 @@ export function Notify() {
             <Skeleton kind="rows" n={5} />
           )
         ) : (
-          <div className="sbox ntbl" style={{ ["--n" as any]: channels.length }}>
+          <div className="sbox ntbl" style={{ "--n": channels.length } as CSSProperties}>
             <div className="ntr nth">
               <span className="g">
                 <b>{t("nt.event")}</b>

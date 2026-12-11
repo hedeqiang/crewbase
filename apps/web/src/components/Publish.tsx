@@ -7,8 +7,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, BookCheck, BookUp, ChevronDown, GitCompareArrows, Library } from "lucide-react";
 import { API, teamOf, type LibFileLink, type LibLink } from "../api";
-import { t } from "../i18n";
-import { getState, openLibrary, toast, useStore } from "../store";
+import { t, type Key } from "../i18n";
+import { getState, openLibrary, toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
 import { Popover, useMenu } from "./Popover";
 
@@ -64,8 +64,8 @@ export async function publishFile(agent: string, path: string, from?: { session?
     const r = await API.publishToLibrary(team, { agent, path, session: from?.session, seq: from?.seq });
     refreshPublished(agent);
     return r.link;
-  } catch (e: any) {
-    toast(e?.message ?? String(e));
+  } catch (e) {
+    toastError(e);
     return null;
   }
 }
@@ -75,8 +75,8 @@ export async function sync(team: string, l: LibLink) {
   try {
     await API.syncLibrary(team, l.item);
     toast(t("pub.synced"));
-  } catch (e: any) {
-    toast(e?.message ?? String(e));
+  } catch (e) {
+    toastError(e);
   }
   refreshPublished(l.agent);
 }
@@ -89,8 +89,8 @@ export async function pull(team: string, l: LibLink, name: string): Promise<bool
     toast(t("pub.pulled"));
     refreshPublished(l.agent);
     return true;
-  } catch (e: any) {
-    toast(e?.message ?? String(e));
+  } catch (e) {
+    toastError(e);
     refreshPublished(l.agent);
     return false;
   }
@@ -171,7 +171,7 @@ export function PublishBtn({ agent, path, from, compact, onPulled }: { agent: st
           <b title={l.title || l.name}>{l.title || l.name}</b>
           <span className="small muted">{t("pub.since", { at: new Date(l.at).toLocaleString() })}</span>
         </div>
-        <p className={"pubst small pub-" + (st || "same")}>{t(`pub.hint.${st || "same"}` as any)}</p>
+        <p className={"pubst small pub-" + (st || "same")}>{t(`pub.hint.${st || "same"}` as Key)}</p>
         {(st === "file" || st === "both") && (
           <button type="button" className="mi" onClick={() => void run(() => sync(team, l))}>
             <ArrowUpFromLine size={14} />

@@ -17,13 +17,13 @@ type recordedLarkCall struct {
 }
 
 type mockLarkRunner struct {
-	mu       sync.Mutex
-	enabled  bool
+	mu        sync.Mutex
+	enabled   bool
 	installed bool
-	brand    string
-	identity string
-	calls    []recordedLarkCall
-	handler  func(args []string, stdin string) (stdout, stderr string, exitCode int, err error)
+	brand     string
+	identity  string
+	calls     []recordedLarkCall
+	handler   func(args []string, stdin string) (stdout, stderr string, exitCode int, err error)
 }
 
 func (m *mockLarkRunner) Ready() (bool, bool, string, string) {
@@ -212,11 +212,11 @@ func TestLarkBridgeEndToEnd(t *testing.T) {
 	batchUpdateSizes = nil
 	createdFields = nil
 	btUpsert, err := svc.SendToLark(ctx, LarkSendRequest{
-		Target:       "bitable",
-		ResultID:     qr.ResultID,
-		BitableMode:  "upsert",
-		BitableApp:   "https://acme.feishu.cn/base/bascnExist99?table=tblMain",
-		KeyColumn:    "order_no",
+		Target:      "bitable",
+		ResultID:    qr.ResultID,
+		BitableMode: "upsert",
+		BitableApp:  "https://acme.feishu.cn/base/bascnExist99?table=tblMain",
+		KeyColumn:   "order_no",
 	}, "agent:analyst", "analyst", "s1")
 	if err != nil || btUpsert.Updated != 2 || btUpsert.Created != 1 {
 		t.Fatalf("Bitable upsert failed: err=%v res=%+v", err, btUpsert)
@@ -253,10 +253,10 @@ func TestLarkBridgeEndToEnd(t *testing.T) {
 	svc.cacheResult(bigQR)
 	batchCreateSizes = nil
 	if _, err := svc.SendToLark(ctx, LarkSendRequest{
-		Target:      "bitable",
-		ResultID:    bigQR.ResultID,
-		BitableMode: "append",
-		BitableApp:  "bascnExist99",
+		Target:       "bitable",
+		ResultID:     bigQR.ResultID,
+		BitableMode:  "append",
+		BitableApp:   "bascnExist99",
 		BitableTable: "tblMain",
 	}, "user:desktop", "", ""); err != nil {
 		t.Fatalf("big append failed: %v", err)

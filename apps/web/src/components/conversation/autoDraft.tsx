@@ -4,14 +4,15 @@
 // the draft opens right under the turn as an editable card, and 创建 /
 // 先试跑一次 go through the routines and workflows APIs, as in 自动化.
 
-import { lazy, Suspense, useEffect, useSyncExternalStore } from "react";
+import { Suspense, useEffect, useSyncExternalStore } from "react";
+import { lazyRetry } from "../../lib/chunks";
 import { Repeat } from "lucide-react";
 import { t } from "../../i18n";
 import { type FeedItem } from "../../projection";
 import { lastMsg } from "./feedUtil";
 import type { AutoDraftAnchor } from "./autoDraftCard";
 
-const AutoDraftCard = lazy(() => import("./autoDraftCard").then((m) => ({ default: m.AutoDraftCard })));
+const AutoDraftCard = lazyRetry(() => import("./autoDraftCard").then((m) => ({ default: m.AutoDraftCard })));
 
 // ---------------------------------------------------------------- where a draft is open
 

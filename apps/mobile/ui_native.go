@@ -181,149 +181,149 @@ func (a *mobileApp) openHostSheet(startWithScanner bool) {
 				ui.Column().Style(mFill).Children(func() {
 					ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 						ui.Column().Style(mPage).Children(func() {
-						// Header
-						ui.Row().Style(mRow).Children(func() {
-							ui.Column().Style(mGrow).Children(func() {
-								ui.Text("连接 Crewbase 主机").Style(mTitle)
-								ui.Text("扫描桌面端「设置 › 设备 › 配对手机」二维码，或粘贴配对链接").Style(mSub)
+							// Header
+							ui.Row().Style(mRow).Children(func() {
+								ui.Column().Style(mGrow).Children(func() {
+									ui.Text("连接 Crewbase 主机").Style(mTitle)
+									ui.Text("扫描桌面端「设置 › 设备 › 配对手机」二维码，或粘贴配对链接").Style(mSub)
+								})
+								ui.Show(func() bool { return activeSig.Get() != "" }, func() {
+									ui.Button("完成").OnClick(closeSheet)
+								})
 							})
-							ui.Show(func() bool { return activeSig.Get() != "" }, func() {
-								ui.Button("完成").OnClick(closeSheet)
-							})
-						})
 
-						// Saved hosts card
-						ui.Dynamic(func() {
-							_ = hostsRev.Get()
-							hosts := a.store.List()
-							if len(hosts) == 0 {
-								return
-							}
-							ui.Text("已配对主机").Style(mSecLbl)
-							ui.Column().Style(mCard).Children(func() {
-								for _, h := range hosts {
-									host := h
-									isCur := host.ID == activeSig.Get()
-									modeLbl := "局域网直连"
-									if host.Mode == "relay" {
-										modeLbl = "端到端加密中继"
-									}
-									ui.Row().Style(mRow).Children(func() {
-										ui.Column().Style(mGrow).Children(func() {
-											ui.Text(host.Name).Style(s.FontWeight(s.Semibold))
-											ui.Text(modeLbl + " · " + host.URL).Style(mSub)
-										})
-										if isCur {
-											ui.Text("当前").Style(mBadgeOn)
-										} else {
-											ui.Button("切换").OnClick(func() {
-												a.store.SetActive(host.ID)
-												mygo.Haptics.Selection()
+							// Saved hosts card
+							ui.Dynamic(func() {
+								_ = hostsRev.Get()
+								hosts := a.store.List()
+								if len(hosts) == 0 {
+									return
+								}
+								ui.Text("已配对主机").Style(mSecLbl)
+								ui.Column().Style(mCard).Children(func() {
+									for _, h := range hosts {
+										host := h
+										isCur := host.ID == activeSig.Get()
+										modeLbl := "局域网直连"
+										if host.Mode == "relay" {
+											modeLbl = "端到端加密中继"
+										}
+										ui.Row().Style(mRow).Children(func() {
+											ui.Column().Style(mGrow).Children(func() {
+												ui.Text(host.Name).Style(s.FontWeight(s.Semibold))
+												ui.Text(modeLbl + " · " + host.URL).Style(mSub)
+											})
+											if isCur {
+												ui.Text("当前").Style(mBadgeOn)
+											} else {
+												ui.Button("切换").OnClick(func() {
+													a.store.SetActive(host.ID)
+													mygo.Haptics.Selection()
+													refreshLocal()
+													a.applyActiveHost(true)
+													closeSheet()
+												})
+											}
+											ui.Button("移除").OnClick(func() {
+												_ = a.store.Remove(host.ID)
 												refreshLocal()
 												a.applyActiveHost(true)
-												closeSheet()
 											})
-										}
-										ui.Button("移除").OnClick(func() {
-											_ = a.store.Remove(host.ID)
-											refreshLocal()
-											a.applyActiveHost(true)
 										})
-									})
-								}
+									}
+								})
 							})
-						})
 
-						// QR Scan + Paste Pair Link card
-						ui.Text("扫码或链接配对").Style(mSecLbl)
-						ui.Column().Style(mCard).Children(func() {
-							ui.PrimaryButton("打开相机扫描配对二维码").Style(s.Width(s.Fill)).OnClick(openQRScanner)
-							ui.TextInput(pairInput).
-								Placeholder("粘贴配对链接（http://.../#/pair?code=... 或 crewbase://pair?...）").
-								Keyboard(ui.KeyboardURL).
-								Capitalize(ui.CapitalizeNone).
-								Autocorrect(false)
-							ui.PrimaryButton(func() string {
-								if busySig.Get() {
-									return "正在配对连接…"
-								}
-								return "通过配对链接连接"
-							}).Style(s.Width(s.Fill)).OnClick(func() {
-								if !busySig.Get() {
-									submitPairLink(pairInput.Get())
-								}
-							})
-						})
-
-						// Manual URL + Token fallback
-						ui.Row().Style(mRow).Children(func() {
-							ui.Text("手动直连（地址 + Token）").Style(mSecLbl)
-							ui.Button(func() string {
-								if showManual.Get() {
-									return "收起"
-								}
-								return "展开"
-							}).OnClick(func() { showManual.Set(!showManual.Get()) })
-						})
-						ui.Show(showManual.Get, func() {
+							// QR Scan + Paste Pair Link card
+							ui.Text("扫码或链接配对").Style(mSecLbl)
 							ui.Column().Style(mCard).Children(func() {
-								ui.TextInput(directName).Placeholder("主机名称（如：公司 Mac）")
-								ui.TextInput(directURL).
-									Placeholder("主机地址（如：http://192.168.1.10:7788）").
+								ui.PrimaryButton("打开相机扫描配对二维码").Style(s.Width(s.Fill)).OnClick(openQRScanner)
+								ui.TextInput(pairInput).
+									Placeholder("粘贴配对链接（http://.../#/pair?code=... 或 crewbase://pair?...）").
 									Keyboard(ui.KeyboardURL).
 									Capitalize(ui.CapitalizeNone).
 									Autocorrect(false)
-								ui.TextInput(directTok).
-									Placeholder("访问令牌（~/.crewbase/token）").
-									Password(true).
-									Capitalize(ui.CapitalizeNone).
-									Autocorrect(false)
-								ui.PrimaryButton("验证并保存直连").Style(s.Width(s.Fill)).OnClick(func() {
+								ui.PrimaryButton(func() string {
+									if busySig.Get() {
+										return "正在配对连接…"
+									}
+									return "通过配对链接连接"
+								}).Style(s.Width(s.Fill)).OnClick(func() {
 									if !busySig.Get() {
-										submitDirect()
+										submitPairLink(pairInput.Get())
 									}
 								})
 							})
-						})
 
-						// Biometrics lock toggle (shown when Face ID / Touch ID is available)
-						ui.Show(func() bool { return a.biometricKind() != "" }, func() {
-							ui.Text("设备安全").Style(mSecLbl)
-							ui.Row().Style(mCard).Children(func() {
-								ui.Row().Style(mRow).Children(func() {
-									ui.Column().Style(mGrow).Children(func() {
-										ui.Text("面容 ID / 触控 ID 应用锁").Style(s.FontWeight(s.Semibold))
-										ui.Text("从后台返回 Crewbase 时要求生物识别解锁").Style(mSub)
-									})
-									ui.Switch(bioOn, "").OnClick(func() {
-										want := bioOn.Get()
-										go func() {
-											if want {
-												ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-												err := biometrics.Authenticate(ctx, "开启 Crewbase 生物识别应用锁")
-												cancel()
-												if err != nil {
-													sheetWin.Update(func() {
-														bioOn.Set(false)
-														errSig.Set("生物识别验证未通过")
-													})
-													return
-												}
-											}
-											_ = a.store.SetBiometricLock(want)
-											a.emitState()
-										}()
+							// Manual URL + Token fallback
+							ui.Row().Style(mRow).Children(func() {
+								ui.Text("手动直连（地址 + Token）").Style(mSecLbl)
+								ui.Button(func() string {
+									if showManual.Get() {
+										return "收起"
+									}
+									return "展开"
+								}).OnClick(func() { showManual.Set(!showManual.Get()) })
+							})
+							ui.Show(showManual.Get, func() {
+								ui.Column().Style(mCard).Children(func() {
+									ui.TextInput(directName).Placeholder("主机名称（如：公司 Mac）")
+									ui.TextInput(directURL).
+										Placeholder("主机地址（如：http://192.168.1.10:7788）").
+										Keyboard(ui.KeyboardURL).
+										Capitalize(ui.CapitalizeNone).
+										Autocorrect(false)
+									ui.TextInput(directTok).
+										Placeholder("访问令牌（~/.crewbase/token）").
+										Password(true).
+										Capitalize(ui.CapitalizeNone).
+										Autocorrect(false)
+									ui.PrimaryButton("验证并保存直连").Style(s.Width(s.Fill)).OnClick(func() {
+										if !busySig.Get() {
+											submitDirect()
+										}
 									})
 								})
 							})
-						})
 
-						ui.Show(func() bool { return errSig.Get() != "" }, func() {
-							ui.Text(errSig.Get).Style(mErrTxt)
-						})
-						ui.Show(func() bool { return okSig.Get() != "" }, func() {
-							ui.Text(okSig.Get).Style(mOkTxt)
-						})
+							// Biometrics lock toggle (shown when Face ID / Touch ID is available)
+							ui.Show(func() bool { return a.biometricKind() != "" }, func() {
+								ui.Text("设备安全").Style(mSecLbl)
+								ui.Row().Style(mCard).Children(func() {
+									ui.Row().Style(mRow).Children(func() {
+										ui.Column().Style(mGrow).Children(func() {
+											ui.Text("面容 ID / 触控 ID 应用锁").Style(s.FontWeight(s.Semibold))
+											ui.Text("从后台返回 Crewbase 时要求生物识别解锁").Style(mSub)
+										})
+										ui.Switch(bioOn, "").OnClick(func() {
+											want := bioOn.Get()
+											go func() {
+												if want {
+													ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+													err := biometrics.Authenticate(ctx, "开启 Crewbase 生物识别应用锁")
+													cancel()
+													if err != nil {
+														sheetWin.Update(func() {
+															bioOn.Set(false)
+															errSig.Set("生物识别验证未通过")
+														})
+														return
+													}
+												}
+												_ = a.store.SetBiometricLock(want)
+												a.emitState()
+											}()
+										})
+									})
+								})
+							})
+
+							ui.Show(func() bool { return errSig.Get() != "" }, func() {
+								ui.Text(errSig.Get).Style(mErrTxt)
+							})
+							ui.Show(func() bool { return okSig.Get() != "" }, func() {
+								ui.Text(okSig.Get).Style(mOkTxt)
+							})
 						})
 					})
 				})

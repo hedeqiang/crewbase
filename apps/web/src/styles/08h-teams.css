@@ -16,7 +16,7 @@
 .tstack .pdot:first-child { margin-left: 0; }
 .pdot { display: inline-grid; place-items: center; border-radius: 50%; color: #fff; font-weight: 600; flex: none; line-height: 1; }
 .pdot.more { width: 22px; height: 22px; background: var(--active); color: var(--text2); font-size: var(--fs-11); }
-.pdot.owner { background: #f2b33d; color: #1a1000; }
+.pdot.owner { background: var(--owner); color: var(--on-amber); }
 .tbody { border-top: 1px solid var(--border); padding: 12px 14px 14px; animation: tin .18s ease-out; }
 .ttabs { margin-bottom: 10px; }
 .ttabs .cnt { margin-left: 4px; font-size: var(--fs-11); color: var(--muted); }
@@ -41,8 +41,6 @@
 .tset textarea { width: 100%; font-size: var(--fs-12); line-height: 1.5; }
 .tsave { display: flex; justify-content: flex-end; gap: 8px; }
 .tnote { margin-top: 14px; }
-.tempty-big { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; padding: 26px 16px; border: 1px dashed var(--border2); border-radius: var(--r-14); margin-top: 10px; color: var(--text2); }
-.tempty-big .btn { margin-top: 6px; }
 .tcats { display: flex; flex-wrap: wrap; gap: 6px; }
 .tcat { display: inline-flex; align-items: center; gap: 4px; }
 .tdot.xl { width: 56px; height: 56px; border-radius: var(--r-16); font-size: var(--fs-24); }

@@ -1,6 +1,6 @@
 /* approval answer on a tool step */
 .dtag { display: inline-flex; align-items: center; gap: 4px; flex: none; margin-left: 6px; padding: 1px 8px; border-radius: var(--r-pill); font-size: var(--fs-11); line-height: 16px; white-space: nowrap; }
-.dtag.ok { color: var(--ok-text, #1a7f4b); background: color-mix(in srgb, var(--ok-text, #1a7f4b) 10%, transparent); }
+.dtag.ok { color: var(--ok-text); background: color-mix(in srgb, var(--ok-text) 10%, transparent); }
 .dtag.no { color: var(--danger-text); background: color-mix(in srgb, var(--danger-text) 10%, transparent); }
 .stepnote { margin: 0 0 6px; color: var(--text2); }
 

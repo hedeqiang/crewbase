@@ -67,13 +67,13 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn;
 }
 
-export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   const tok = getToken();
   if (tok) headers.Authorization = `Bearer ${tok}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await apiFetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  let data: any = null;
+  let data: unknown = null;
   const text = await res.text();
   if (text) {
     try {
@@ -83,7 +83,7 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
     }
   }
   if (!res.ok) {
-    const e = data?.error ?? {};
+    const e = (data as { error?: { code?: string; message?: string } } | null)?.error ?? {};
     if (res.status === 401) onUnauthorized();
     throw new ApiError(res.status, e.code ?? "http_" + res.status, e.message ?? res.statusText);
   }
@@ -134,7 +134,7 @@ export function useRawURL(agent: string | undefined, path: string): string | und
       live = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [agent, path]);
+  }, [agent, path, direct]);
   return url;
 }
 

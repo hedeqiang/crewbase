@@ -11,8 +11,15 @@
     <meta name="apple-mobile-web-app-title" content="Crewbase" />
     <meta name="theme-color" content="#7FD8B4" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%237FD8B4'/%3E%3Ccircle cx='10.6' cy='15' r='5.1' fill='%23fff'/%3E%3Ccircle cx='21.4' cy='15' r='5.1' fill='%23fff'/%3E%3Ccircle cx='11.9' cy='15.7' r='2.5' fill='%231A1A1E'/%3E%3Ccircle cx='22.7' cy='15.7' r='2.5' fill='%231A1A1E'/%3E%3Ccircle cx='12.7' cy='14.8' r='.8' fill='%23fff'/%3E%3Ccircle cx='23.5' cy='14.8' r='.8' fill='%23fff'/%3E%3Crect x='11' y='23.2' width='10' height='2.4' rx='1.2' fill='%231A1A1E'/%3E%3C/svg%3E" />
+    <!-- Resolve the theme before any stylesheet applies (no flash): data-theme is
+         always "light" or "dark"; applyTheme (src/store.ts) keeps it in sync and
+         follows the system scheme live while the preference is "system". -->
     <script>
-      try { var t = localStorage.getItem("crewbase.theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}
+      (function (d, t) {
+        try { t = localStorage.getItem("crewbase.theme"); } catch (e) {}
+        if (t !== "light" && t !== "dark") try { t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"; } catch (e) { t = "light"; }
+        d.dataset.theme = t;
+      })(document.documentElement);
     </script>
   </head>
   <body>

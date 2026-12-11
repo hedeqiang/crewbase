@@ -25,7 +25,7 @@ export const API = {
   steer: (agent: string, input: string) => api<AgentView>("POST", `/api/agents/${enc(agent)}/queue/${enc(input)}/steer`),
   addonUpdates: () => api<AddonUpdates>("GET", "/api/addons/updates"),
   checkAddonUpdates: () => api<AddonUpdates>("POST", "/api/addons/updates/check"),
-  applyAddonUpdate: (b: { kind: string; id: string; agent?: string }) => api<{ result: any; state: AddonUpdates }>("POST", "/api/addons/update", b),
+  applyAddonUpdate: (b: { kind: string; id: string; agent?: string }) => api<{ result: unknown; state: AddonUpdates }>("POST", "/api/addons/update", b),
   agentDocs: () => api<AgentDocsStatus>("GET", "/api/agentdocs"),
   /** a new admin token: the docs password (a server Crewbase runs) or a pasted one */
   repairAgentDocs: (b: { password?: string; token?: string }) => api<AgentDocsStatus>("POST", "/api/agentdocs/repair", b),
@@ -945,7 +945,7 @@ export interface DataSourceQueryResult {
   query: string;
   index?: string;
   columns: { name: string; type?: string; masked?: MaskMode }[];
-  rows: any[][];
+  rows: unknown[][];
   rowCount: number;
   totalHits?: number;
   truncated?: boolean;
@@ -1025,7 +1025,7 @@ export const DataSourcesAPI = {
   query: (id: string, req: DataSourceQueryReq) => api<DataSourceQueryResult>("POST", `/api/datasources/${enc(id)}/query`, req),
   addVerified: (id: string, vq: { question: string; query: string; index?: string; note?: string }) =>
     api<{ datasource: DataSourceView }>("POST", `/api/datasources/${enc(id)}/verified`, vq),
-  parseUri: (uri: string) => api<Record<string, any>>("POST", "/api/datasources/parse-uri", { uri }),
+  parseUri: (uri: string) => api<Record<string, unknown>>("POST", "/api/datasources/parse-uri", { uri }),
   larkStatus: () => api<LarkStatusInfo>("GET", "/api/datasources/lark/status"),
   larkChats: (q = "", as = "") => {
     const p = new URLSearchParams();

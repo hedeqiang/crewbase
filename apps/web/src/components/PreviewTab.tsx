@@ -5,6 +5,7 @@ import { API, type PreviewInfo } from "../api";
 import { t } from "../i18n";
 import { setState, useStore } from "../store";
 import { addrOf, isSafeFrameURL } from "../lib/previewUrl";
+import { errMsg } from "../lib/errors";
 
 // 预览 (docs/previews.md): pages an agent made, framed from their own origin
 // (a per-root static server on 127.0.0.1 or the dev server's address), never
@@ -171,15 +172,15 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
   useEffect(() => {
     let live = true;
     setSt("loading");
-    (async () => {
+    void (async () => {
       let u = item.url;
       if (item.kind === "path" && item.agent && item.path) {
         // the static server may have stopped (idle, restart): reopen the path
         try {
           u = (await API.openPreview(item.agent, item.path)).url;
-        } catch (e: any) {
+        } catch (e) {
           if (!live) return;
-          setErr(e?.message ?? String(e));
+          setErr(errMsg(e));
           setSt("failed");
           return;
         }
@@ -198,7 +199,6 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.kind, item.url, item.agent, item.path, item.time, tick]);
 
   // keep checking while it is on screen: a dev server that stopped turns the

@@ -1,5 +1,5 @@
 // Concurrent production build: runs CSS token check, i18n check, TypeScript
-// typecheck, and Vite production bundle in parallel, failing fast with clear
+// typecheck, ESLint, and Vite production bundle in parallel, failing fast with clear
 // diagnostics if any step fails.
 
 import { spawn } from "node:child_process";
@@ -13,6 +13,7 @@ const steps = [
   { name: "check-css", cmd: process.execPath, args: ["scripts/check-css-tokens.mjs"] },
   { name: "check-i18n", cmd: process.execPath, args: ["scripts/check-i18n.mjs"] },
   { name: "typecheck", cmd: bin("tsc"), args: ["-p", "."] },
+  { name: "lint", cmd: bin("eslint"), args: ["--max-warnings=0", "src"] },
   { name: "vite-build", cmd: bin("vite"), args: ["build"] },
 ];
 

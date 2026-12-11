@@ -36,6 +36,7 @@ package process
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -378,6 +379,17 @@ type generation struct {
 	waitErr  error
 	tail     []string // last stderr lines (diagnostics)
 	killSB   func()
+
+	scrubSet atomic.Pointer[scrubSet] // secrets cached by SecretsVersion
+}
+
+// scrubSet is the filtered secret list of one credentials service at one
+// SecretsVersion, longest first so a secret containing another is replaced
+// whole.
+type scrubSet struct {
+	src  *credentials.Service
+	ver  uint64
+	vals []string
 }
 
 func (g *generation) exitReason() string {
@@ -999,12 +1011,31 @@ func (g *generation) scrub(s string) string {
 	if !ok {
 		return s
 	}
-	for _, v := range cs.Secrets() {
-		if len(v) >= 4 {
-			s = strings.ReplaceAll(s, v, "[REDACTED]")
-		}
+	for _, v := range g.secrets(cs) {
+		s = strings.ReplaceAll(s, v, "[REDACTED]")
 	}
 	return s
+}
+
+// secrets returns cs's scrubbable values (at least 4 bytes), recomputed only
+// when its SecretsVersion changed.
+func (g *generation) secrets(cs *credentials.Service) []string {
+	// read the version first: a change while copying labels the entry with
+	// the older version, so it is rebuilt on the next call
+	ver := cs.SecretsVersion()
+	if cur := g.scrubSet.Load(); cur != nil && cur.src == cs && cur.ver == ver {
+		return cur.vals
+	}
+	all := cs.Secrets()
+	vals := make([]string, 0, len(all))
+	for _, v := range all {
+		if len(v) >= 4 {
+			vals = append(vals, v)
+		}
+	}
+	slices.SortFunc(vals, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	g.scrubSet.Store(&scrubSet{src: cs, ver: ver, vals: vals})
+	return vals
 }
 
 func (g *generation) postExecute(ctx context.Context, exe tools.Execution, next kernel.Next[tools.Execution, tools.Result]) (tools.Result, error) {

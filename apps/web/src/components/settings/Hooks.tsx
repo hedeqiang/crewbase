@@ -3,7 +3,7 @@ import { Check, Pencil, Play, Plus, ShieldAlert, Sparkles, Terminal, Trash2, X, 
 import { API, type HookEvent, type HookRunResult, type LifecycleHook, type LifecycleHookInput } from "../../api";
 import { ago } from "../../format";
 import { t, type Key } from "../../i18n";
-import { toast, useStore } from "../../store";
+import { toast, toastError, useStore } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { Skeleton } from "../Skeleton";
 import { Head } from "./Head";
@@ -98,8 +98,8 @@ export function HooksPage() {
     try {
       const r = await API.lifecycleHooks();
       setHooks(r.hooks ?? []);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
       setHooks([]);
     }
   };
@@ -156,8 +156,8 @@ export function HooksPage() {
       toast(t("hk.saved"));
       setDraft(null);
       await load();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setSaving(false);
     }
@@ -176,8 +176,8 @@ export function HooksPage() {
       });
       toast(t("hk.saved"));
       await load();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
 
@@ -185,8 +185,8 @@ export function HooksPage() {
     try {
       const r = await API.updateLifecycleHook(h.id, { enabled: !h.enabled });
       setHooks((prev) => (prev ?? []).map((x) => (x.id === h.id ? r.hook : x)));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
 
@@ -206,8 +206,8 @@ export function HooksPage() {
         return next;
       });
       await load();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
 
@@ -220,8 +220,8 @@ export function HooksPage() {
       });
       setTestResults((prev) => ({ ...prev, [h.id]: res }));
       await load();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setTestingId(null);
     }
@@ -507,6 +507,8 @@ export function HooksPage() {
                             <button
                               type="button"
                               className="ix hk-result-close"
+                              aria-label={t("common.close")}
+                              title={t("common.close")}
                               onClick={() =>
                                 setTestResults((prev) => {
                                   const next = { ...prev };

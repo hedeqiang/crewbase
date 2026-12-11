@@ -68,9 +68,6 @@
 .panel[data-resizing] { transition: none; }
 body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 body.col-resizing iframe { pointer-events: none; }
-.ptab { position: relative; flex: none; width: 32px; height: 30px; padding: 0; border-radius: var(--r-8); color: var(--muted); display: inline-grid; place-items: center; transition: background var(--dur-hover), color var(--dur-hover); }
-.ptab:hover { background: var(--hover); color: var(--text); }
-.ptab[aria-selected="true"] { background: var(--active); color: var(--text); }
 .pbody { flex: 1; overflow: auto; padding: 14px 16px; min-height: 0; }
 .pbody > * { min-width: 0; }
 .psec { font-size: var(--fs-12); font-weight: 600; color: var(--muted); margin: 18px 0 8px; letter-spacing: .02em; }
@@ -127,10 +124,6 @@ body.col-resizing iframe { pointer-events: none; }
 
 /* new agent */
 .na { flex: 1; overflow: auto; padding: 26px max(24px, calc((100% - 860px) / 2)) 32px; }
-.na-col { max-width: 520px; margin: 0 auto; display: flex; flex-direction: column; }
-.na-hero { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-bottom: 18px; }
-.na-hero .av { filter: drop-shadow(0 8px 18px rgba(0, 0, 0, .14)); }
-.na-prev { font-size: var(--fs-18); font-weight: 600; }
 .na-colors { display: grid; grid-template-columns: repeat(9, 26px); gap: 10px; justify-content: center; margin-bottom: 14px; }
 .dotc { width: 26px; height: 26px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08); }
 .dotc[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--c); }
@@ -143,20 +136,10 @@ body.col-resizing iframe { pointer-events: none; }
 .rowsel:hover { background: var(--hover); }
 .rowsel .v { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; min-width: 0; }
 .rowsel .v i { font-style: normal; color: var(--muted); font-weight: 400; }
-.rowsel .inl { border: 0; background: transparent; outline: none; text-align: right; font-weight: 500; min-width: 0; width: 200px; }
-.rowsel .inl::placeholder { color: var(--muted); font-weight: 400; }
 .rowhint { font-size: var(--fs-12); color: var(--muted); display: flex; align-items: center; gap: 4px; padding: 0 4px 4px; flex-wrap: wrap; }
 .na-acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
-.na-sug { max-width: 520px; margin: 30px auto 0; }
 .vsec { font-size: var(--fs-12); font-weight: 600; color: var(--muted); margin: 20px 0 8px; }
 .vsec:first-child { margin-top: 0; }
-.sugs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.sug { display: flex; gap: 12px; align-items: flex-start; text-align: left; border: 1px solid var(--border); border-radius: var(--r-14); padding: 14px; background: var(--surface); }
-.sug:hover { border-color: var(--border2); background: var(--hover); }
-.sug > span { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.sug b { font-size: var(--fs-14); }
-.sug span span { font-size: var(--fs-13); color: var(--text2); line-height: 1.5; }
-.sug .meta { display: flex; align-items: center; gap: 4px; font-size: var(--fs-12); color: var(--muted); }
 
 
 /* Panel.tsx: what were inline styles. Last in this file so they follow

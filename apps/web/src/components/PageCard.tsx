@@ -3,6 +3,7 @@ import { ExternalLink, Maximize2, PanelRight, RotateCw } from "lucide-react";
 import { API, type PageShown } from "../api";
 import { t } from "../i18n";
 import { openPreview } from "../store";
+import { errMsg } from "../lib/errors";
 
 /* A visual reply (show_page, features/preview/page.go): the page in the
  * conversation, sandboxed on its own origin like every preview. The
@@ -51,7 +52,7 @@ export function PageCard({ p, session }: { p: PageShown; session: string }) {
         setUrl(o.url);
       },
       (e) => {
-        if (live) setErr(e?.message ?? String(e));
+        if (live) setErr(errMsg(e));
       },
     );
     return () => {

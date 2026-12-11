@@ -17,11 +17,8 @@
 .btn.dngfill { background: var(--danger); color: #fff; border-color: transparent; }
 .btn.dngfill:hover:not(:disabled) { opacity: .9; background: var(--danger); }
 
-.na-sugh, .wtplh { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.na-sugh .vsec { margin: 0; }
+.wtplh { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .wtplh { width: 100%; margin: 14px 0 -4px; font-size: var(--fs-12); color: var(--muted); letter-spacing: .04em; }
 .btn.sm { height: 26px; padding: 0 10px; font-size: var(--fs-12); }
 .shuffle .muted { color: var(--muted); }
-.sugs { grid-template-columns: 1fr; }
-.sug { align-items: center; }
 

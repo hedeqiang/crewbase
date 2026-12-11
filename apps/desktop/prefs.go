@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+
 	"github.com/egoist/mygo"
 )
 
@@ -135,7 +137,7 @@ func (p *prefs) change(fn func()) {
 	if path == "" {
 		return
 	}
-	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
+	if err := atomicfile.WriteFile(path, append(b, '\n'), 0o600); err != nil {
 		slog.Warn("desktop prefs: save", "err", err)
 	}
 }

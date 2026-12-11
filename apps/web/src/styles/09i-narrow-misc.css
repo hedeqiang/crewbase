@@ -28,6 +28,5 @@
 .feed[data-bubbles="solid"] .m-user .bubble .mchip { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .feed[data-bubbles="solid"] .m-user .bubble a { color: inherit; text-decoration: underline; }
 .bubseg .sw { display: inline-block; width: 10px; height: 10px; border-radius: var(--r-4); margin-right: 6px; vertical-align: -1px; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .feed[data-bubbles="tint"] .m-user .bubble { background: color-mix(in srgb, var(--ac) 28%, var(--page)); } }
 :root[data-theme="dark"] .feed[data-bubbles="tint"] .m-user .bubble { background: color-mix(in srgb, var(--ac) 28%, var(--page)); }
 

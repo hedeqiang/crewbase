@@ -23,7 +23,7 @@ export function addrOf(u: string): string {
   }
 }
 
-const LOCAL_RE = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?(?:\/[^\s<>()`'"　-〿＀-￯]*)?/g;
+const LOCAL_RE = /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::\d{1,5})?(?:\/[^\s<>()`'"\u3000-\u303f\uff00-\uffef]*)?/g;
 
 /** localhost addresses in an answer (outside code), at most three. */
 export function localLinks(text: string): string[] {

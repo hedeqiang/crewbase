@@ -3,6 +3,7 @@ import react from "@vitejs/plugin-react";
 import { createHash } from "node:crypto";
 import { cpSync, createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // dist/.keep must survive builds: apps/web/embed.go embeds dist and needs
 // at least one file to compile before the first build.
@@ -22,6 +23,27 @@ const keepAndSwHash = (): Plugin => ({
     }
   },
 });
+
+// Bundle budget (scripts/check-bundle.mjs) once the files are written: the
+// build fails if the entry chunk or the boot CSS outgrow their gzip budgets,
+// and warns about big lazy chunks that are not known on-demand vendors (it
+// replaces Vite's blanket "Some chunks are larger than ..." warning, see
+// rolldownOptions.onLog below).
+const bundleBudget = (): Plugin => {
+  const modules = new Map<string, string[]>();
+  return {
+    name: "crewbase-bundle-budget",
+    apply: "build",
+    generateBundle(_, bundle) {
+      modules.clear();
+      for (const c of Object.values(bundle)) if (c.type === "chunk") modules.set(c.fileName, Object.keys(c.modules));
+    },
+    async closeBundle() {
+      const { printBundleCheck } = await import("./scripts/check-bundle.mjs");
+      if (!printBundleCheck(fileURLToPath(new URL("./dist/", import.meta.url)), modules)) throw new Error("bundle budget exceeded (scripts/check-bundle.mjs)");
+    },
+  };
+};
 
 // pdf.js's fonts, CJK character maps and image decoders: served from
 // /pdfjs/ (copied into dist; read from node_modules by the dev server).
@@ -123,7 +145,19 @@ const lucideDirectImports = (): Plugin => {
 const daemon = process.env.CREWD_ADDR ?? "http://127.0.0.1:7788";
 
 export default defineConfig({
-  plugins: [lucideDirectImports(), react(), keepAndSwHash(), pdfjsAssets()],
-  build: { outDir: "dist", emptyOutDir: true, chunkSizeWarningLimit: 1200 },
+  plugins: [lucideDirectImports(), react(), keepAndSwHash(), pdfjsAssets(), bundleBudget()],
+  build: {
+    outDir: "dist",
+    emptyOutDir: true,
+    // kept in step with CHUNK_WARN_KB in scripts/check-bundle.mjs, which reports
+    // each oversized chunk and lets only known on-demand vendors through
+    chunkSizeWarningLimit: 600,
+    rolldownOptions: {
+      onLog(level, log, handler) {
+        if (level === "warn" && /Some chunks are larger than/.test(log.message)) return;
+        handler(level, log);
+      },
+    },
+  },
   server: { proxy: { "/api": { target: daemon, changeOrigin: false } } },
 });

@@ -1,13 +1,14 @@
 import { BookOpen, ClipboardList, FilePlus2, Megaphone, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { API, type AgentView, type Working as WorkingData } from "../api";
 import { ago } from "../format";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { canManage, toast, useStore } from "../store";
+import { canManage, toast, toastError, useStore } from "../store";
 import { Markdown } from "./Markdown";
 import { confirmDialog } from "./Confirm";
+import { Dialog } from "./Dialog";
 
 /** An agent's working memory: tasks in progress, reference notes, and what
  *  it already told you. Reloaded when a turn ends (that is when it changes). */
@@ -15,17 +16,18 @@ export function useWorking(agent: AgentView) {
   const [w, setW] = useState<WorkingData | null>(null);
   const seq = useRef(0);
   // only the newest answer counts (switching agents, a turn ending)
-  const load = () => {
+  const load = useCallback(() => {
     const n = ++seq.current;
     return API.working(agent.id).then(
       (r) => n === seq.current && setW(r),
       () => n === seq.current && setW(null),
     );
-  };
+  }, [agent.id]);
+  // agent.status: a turn starting or ending changes what it is working on
   useEffect(() => {
     if (agent.kind === "chat") return;
     void load();
-  }, [agent.id, agent.status]);
+  }, [load, agent.kind, agent.status]);
   return { w, reload: load };
 }
 
@@ -42,8 +44,8 @@ export function WorkTasks({ agent }: { agent: AgentView }) {
     try {
       const r = await API.taskProgress(agent.id, name);
       setView({ kind: "task", name, text: r.text });
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   return (
@@ -85,8 +87,8 @@ export function WorkNotes({ agent }: { agent: AgentView }) {
       try {
         const r = await API.putNote(agent.id, f.name, await f.text());
         toast(t("work.added", { name: r.name }));
-      } catch (e: any) {
-        toast(e?.message ?? String(e));
+      } catch (e) {
+        toastError(e);
       }
     }
     if (file.current) file.current.value = "";
@@ -96,8 +98,8 @@ export function WorkNotes({ agent }: { agent: AgentView }) {
     try {
       const r = await API.note(agent.id, name);
       setView({ kind: "note", name: r.name, text: r.text });
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
 
@@ -163,8 +165,8 @@ export function WorkNotes({ agent }: { agent: AgentView }) {
                     await API.deleteNote(agent.id, view.name);
                     setView(null);
                     void reload();
-                  } catch (e: any) {
-                    toast(e?.message ?? String(e));
+                  } catch (e) {
+                    toastError(e);
                   }
                 }
               : undefined
@@ -192,8 +194,7 @@ function Viewer({ agent, view, onClose, onDelete }: { agent: AgentView; view: No
   }, [onClose]);
   return createPortal(
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal wide" role="dialog" aria-modal="true" aria-labelledby="wvTitle">
+      <Dialog onClose={onClose} className="wide" labelledBy="wvTitle">
         <div className="mhd">
           <h3 id="wvTitle">
             {view.name}
@@ -214,7 +215,7 @@ function Viewer({ agent, view, onClose, onDelete }: { agent: AgentView; view: No
             </button>
           </div>
         )}
-      </div>
+      </Dialog>
     </>,
     document.body,
   );

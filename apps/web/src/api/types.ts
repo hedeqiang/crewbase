@@ -147,13 +147,15 @@ export interface SessionEvent {
   session: string;
   type: string;
   agent?: string;
+  // the daemon's per-type JSON payload; projection.ts reads it by event type
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untyped per-type payload, narrowed by projection.ts
   data?: any;
 }
 
 export interface ToolCall {
   id: string;
   name: string;
-  args: any;
+  args: unknown;
 }
 export interface ToolResult {
   callId: string;
@@ -1027,6 +1029,10 @@ export interface WfStep {
   agent?: string;
   prompt?: string;
   mode?: string;
+  /** how long an agent step may run, a Go duration ("45m", "2h"); empty: the
+   *  default (30m). On a parallel step: the default of its sub-steps.
+   *  Approval steps take none. */
+  timeout?: string;
   parallel?: WfStep[];
   approval?: { summary?: string };
 }

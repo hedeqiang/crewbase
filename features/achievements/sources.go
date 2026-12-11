@@ -25,7 +25,7 @@ func (s *Service) listenSources(c *kernel.Context) {
 	hooks.Changed.Listen(c, func(struct{}) {
 		s.enqueueApply(func() []UnlockEvent { return s.syncHooksLocked(c) })
 	})
-	c.Go(func(ctx context.Context) { s.pollDevices(ctx, c) })
+	c.GoLoop("achievements/devices", kernel.Supervised(func(ctx context.Context) { s.pollDevices(ctx, c) }))
 }
 
 func (s *Service) syncHooksLocked(c *kernel.Context) []UnlockEvent {

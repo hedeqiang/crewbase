@@ -2,14 +2,16 @@
 // (Extensions.tsx): plugin permission review, the hand-entry MCP form and
 // an MCP server's tool list.
 import { Skeleton } from "../Skeleton";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Plus, RefreshCw, X } from "lucide-react";
 import { API, desktop, openExternal, type McpServer, type McpSkill, type McpTool, type McpToolFilter, type Permissions, type PluginView } from "../../api";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
-import { toast } from "../../store";
+import { toast, toastError } from "../../store";
 import { catLabel } from "./labels";
 import { PanelView, SlotIcon, useSlot } from "../UISlots";
+import { Dialog } from "../Dialog";
+import { errMsg } from "../../lib/errors";
 
 /** settings.card contributions from enabled plugins. */
 export function PluginCards() {
@@ -35,9 +37,7 @@ export function PluginCards() {
   );
 }
 
-export function errMsg(e: any) {
-  return e?.message ?? String(e);
-}
+export { errMsg };
 
 // ---------------------------------------------------------------- plugins
 
@@ -86,15 +86,14 @@ export function ApproveDialog({ p, onClose, onDone }: { p: PluginView; onClose: 
       toast(t("ext.approved", { name: p.name }));
       onDone();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(false);
     }
   };
   return (
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="apTitle">
+      <Dialog onClose={onClose} labelledBy="apTitle">
         <div className="mhd">
           <h3 id="apTitle">{pending ? t("ext.approveTitle", { name: p.name }) : t("ext.permsTitle", { name: p.name })}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
@@ -139,7 +138,7 @@ export function ApproveDialog({ p, onClose, onDone }: { p: PluginView; onClose: 
             )}
           </div>
         </div>
-      </div>
+      </Dialog>
     </>
   );
 }
@@ -170,10 +169,13 @@ export function McpTools({ name, server, onProbed }: { name: string; server?: Mc
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const filter = server?.tools;
-  const load = () => API.mcpTools(name).then((r) => setTools(r.tools ?? []), () => setTools([]));
+  const load = useCallback(() => API.mcpTools(name).then((r) => setTools(r.tools ?? []), () => setTools([])), [name]);
+  // asked again when the filter (by value) or the probed tool count changes
+  const filterKey = JSON.stringify(filter ?? null);
+  const probed = server?.status?.tools;
   useEffect(() => {
     void load();
-  }, [name, JSON.stringify(filter ?? null), server?.status?.tools]);
+  }, [load, filterKey, probed]);
   const toggle = async (x: McpTool, on: boolean) => {
     setBusy(true);
     try {
@@ -181,7 +183,7 @@ export function McpTools({ name, server, onProbed }: { name: string; server?: Mc
       setTools((ts) => ts?.map((y) => (y.name === x.name ? { ...y, enabled: on } : y)) ?? ts);
       onProbed();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(false);
     }

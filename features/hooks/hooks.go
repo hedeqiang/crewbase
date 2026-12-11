@@ -10,8 +10,6 @@ package hooks
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +25,8 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/ids"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -210,11 +210,7 @@ func (s *Service) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return atomicfile.WriteFile(s.path, b, 0o600)
 }
 
 func (s *Service) emitChanged() {
@@ -275,7 +271,7 @@ func (s *Service) Save(id string, in HookInput) (Hook, error) {
 		}
 	} else {
 		h = Hook{
-			ID:         newID(),
+			ID:         ids.New("hk_", 6),
 			Event:      EventPostToolUse,
 			TimeoutSec: defaultTimeoutSec,
 			Enabled:    true,
@@ -779,12 +775,6 @@ func trimRunes(s string, max int) string {
 		return s
 	}
 	return string(r[:max]) + "…"
-}
-
-func newID() string {
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	return "hk_" + hex.EncodeToString(b[:])
 }
 
 // Plugin registers @crewbase/hooks, wiring PreToolUse, PostToolUse and Stop.

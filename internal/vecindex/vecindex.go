@@ -16,6 +16,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -648,6 +649,18 @@ func (r *Resolver) EmbedderProviders() []string {
 	return out
 }
 
+// EmbeddingsURL is the embeddings URL of an OpenAI-compatible base URL.
+// A bare origin ("http://127.0.0.1:3425", no path) means the server's
+// standard /v1 API, as with OpenAI's own SDKs; a base URL with any path
+// ("…/v1", "…/v1-openai", "…/api/v3") is used as given.
+func EmbeddingsURL(endpoint string) string {
+	base := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	if u, err := url.Parse(base); err == nil && u.Scheme != "" && u.Host != "" && u.Path == "" && u.RawQuery == "" {
+		base += "/v1"
+	}
+	return base + "/embeddings"
+}
+
 func (r *Resolver) embedEndpoint(ctx context.Context, cfg ResolverConfig, endpoint, model string, texts []string) ([][]float32, error) {
 	payload, err := json.Marshal(map[string]any{
 		"model": model,
@@ -656,7 +669,7 @@ func (r *Resolver) embedEndpoint(ctx context.Context, cfg ResolverConfig, endpoi
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/embeddings", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, EmbeddingsURL(endpoint), bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -730,10 +743,61 @@ CREATE INDEX IF NOT EXISTS vectors_scope_kind ON vectors(scope, kind);
 CREATE INDEX IF NOT EXISTS vectors_model ON vectors(model);
 `
 
-// EnsureSchema creates the vectors table and indexes if they do not exist.
+// versionSchema keeps a per (model, scope) change counter maintained by
+// triggers, so every writer (including raw SQL elsewhere) invalidates the
+// in-memory search cache. The BEFORE INSERT trigger catches rows that
+// INSERT OR REPLACE removes (REPLACE does not fire delete triggers).
+const versionSchema = `
+CREATE TABLE IF NOT EXISTS vectors_ver (
+  model TEXT NOT NULL,
+  scope TEXT NOT NULL,
+  ver INTEGER NOT NULL,
+  PRIMARY KEY (model, scope)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS vectors_ver_bi BEFORE INSERT ON vectors BEGIN
+  UPDATE vectors_ver SET ver = ver + 1
+   WHERE (model, scope) IN (SELECT model, scope FROM vectors WHERE doc_id = NEW.doc_id);
+END;
+CREATE TRIGGER IF NOT EXISTS vectors_ver_ai AFTER INSERT ON vectors BEGIN
+  INSERT INTO vectors_ver(model, scope, ver) VALUES (NEW.model, NEW.scope, 1)
+    ON CONFLICT(model, scope) DO UPDATE SET ver = ver + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS vectors_ver_au AFTER UPDATE ON vectors BEGIN
+  UPDATE vectors_ver SET ver = ver + 1 WHERE model = OLD.model AND scope = OLD.scope;
+  INSERT INTO vectors_ver(model, scope, ver) VALUES (NEW.model, NEW.scope, 1)
+    ON CONFLICT(model, scope) DO UPDATE SET ver = ver + 1;
+END;
+CREATE TRIGGER IF NOT EXISTS vectors_ver_ad AFTER DELETE ON vectors BEGIN
+  UPDATE vectors_ver SET ver = ver + 1 WHERE model = OLD.model AND scope = OLD.scope;
+END;
+`
+
+// EnsureSchema creates the vectors table, indexes and change-tracking
+// triggers if they do not exist. The first time the triggers are added to
+// an existing table, every (model, scope) present is registered.
 func EnsureSchema(db *sql.DB) error {
-	_, err := db.Exec(vectorSchema)
-	return err
+	if _, err := db.Exec(vectorSchema); err != nil {
+		return err
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name = 'vectors_ver_ad'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(versionSchema); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO vectors_ver(model, scope, ver) SELECT model, scope, 1 FROM vectors GROUP BY model, scope`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Upsert stores or replaces a vector for docID.
@@ -817,85 +881,6 @@ func Search(db DBTX, scope, kind, model string, queryVec []float32, limit int, m
 		scopes = []string{scope}
 	}
 	return SearchScopes(db, scopes, kind, model, queryVec, limit, minScore)
-}
-
-// SearchScopes scans vectors restricted to scopes (empty = all scopes), optional
-// kind, and model, returning top limit matches with cosine similarity >= minScore.
-func SearchScopes(db DBTX, scopes []string, kind, model string, queryVec []float32, limit int, minScore float32) ([]VecHit, error) {
-	if len(queryVec) == 0 {
-		return nil, nil
-	}
-	if limit <= 0 {
-		limit = 20
-	}
-	qNorm := Normalize(queryVec)
-	dim := len(qNorm)
-
-	var conds []string
-	var args []any
-	conds = append(conds, "dim = ?")
-	args = append(args, dim)
-	if model != "" {
-		conds = append(conds, "model = ?")
-		args = append(args, model)
-	}
-	if kind != "" {
-		conds = append(conds, "kind = ?")
-		args = append(args, kind)
-	}
-	if len(scopes) == 1 {
-		conds = append(conds, "scope = ?")
-		args = append(args, scopes[0])
-	} else if len(scopes) > 1 {
-		ph := make([]string, len(scopes))
-		for i, s := range scopes {
-			ph[i] = "?"
-			args = append(args, s)
-		}
-		conds = append(conds, "scope IN ("+strings.Join(ph, ",")+")")
-	}
-
-	q := `SELECT doc_id, scope, kind, vec FROM vectors WHERE ` + strings.Join(conds, " AND ")
-	rows, err := db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var hits []VecHit
-	for rows.Next() {
-		var docID, sc, kd string
-		var blob []byte
-		if err := rows.Scan(&docID, &sc, &kd, &blob); err != nil {
-			return nil, err
-		}
-		v := DecodeVec(blob)
-		if len(v) != dim {
-			continue
-		}
-		score := Dot(qNorm, v)
-		if score >= minScore {
-			hits = append(hits, VecHit{
-				DocID: docID,
-				Scope: sc,
-				Kind:  kd,
-				Score: score,
-			})
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	sort.Slice(hits, func(i, j int) bool {
-		if hits[i].Score != hits[j].Score {
-			return hits[i].Score > hits[j].Score
-		}
-		return hits[i].DocID < hits[j].DocID
-	})
-	if len(hits) > limit {
-		hits = hits[:limit]
-	}
-	return hits, nil
 }
 
 // ---------------------------------------------------------------- RRF merge

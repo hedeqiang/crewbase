@@ -321,7 +321,7 @@ func (r *Registry) restoreQueueWith(a *Agent, extraSessions []string) {
 		all := map[string]Input{}
 		var order []string
 		running := "" // input whose turn started and has not ended
-		for _, e := range ss.Events() {
+		for e := range ss.All() {
 			if e.Agent != a.id {
 				continue
 			}
@@ -384,7 +384,7 @@ func (r *Registry) restoreQueueWith(a *Agent, extraSessions []string) {
 
 func writeIfMissing(path, content string) {
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		_ = os.WriteFile(path, []byte(content), 0o644)
+		_ = atomicfile.WriteFile(path, []byte(content), 0o644)
 	}
 }
 
@@ -515,6 +515,10 @@ func (r *Registry) Delete(id string) error {
 	if a.Spec().Ephemeral {
 		_ = os.RemoveAll(ws)
 		_ = os.Remove(r.ephemeralPath(id))
+		// Its own session is never used when the task ran in a session of
+		// its own (delegate): drop it rather than list an empty
+		// conversation per delegation.
+		r.dropUnusedSession(a.Spec().Session)
 	} else {
 		// the spec is archived with the workspace (nothing loads it there)
 		archive := filepath.Join(filepath.Dir(ws), fmt.Sprintf(".deleted-%s-%d", id, time.Now().Unix()))
@@ -525,6 +529,20 @@ func (r *Registry) Delete(id string) error {
 	}
 	Deleted.Emit(r.c, id)
 	return nil
+}
+
+// dropUnusedSession marks session id deleted if nothing happened in it
+// beyond its creation.
+func (r *Registry) dropUnusedSession(id string) {
+	if id == "" || r.sessions == nil {
+		return
+	}
+	if last, err := r.sessions.LastSeq(id); err != nil || last > 1 {
+		return
+	}
+	if ss, err := r.sessions.Get(id); err == nil {
+		_ = ss.UpdateMeta(func(m *session.Meta) { m.Deleted = true })
+	}
 }
 
 func (r *Registry) loadAll() {

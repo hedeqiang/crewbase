@@ -684,4 +684,7 @@ export const zhSettings = {
   "pvd.pingToastFail": "{model} 连通失败：{error}",
   "pvd.noFilterMatch": "没有匹配当前筛选条件的模型",
   "pvd.clearFilter": "清除筛选",
+  "brs.ctxPage": "[网页上下文] {page}",
+  "brs.ctxSelection": "选中内容：",
+  "brs.ctxErrors": "页面报错：",
 } as const;

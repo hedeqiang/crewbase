@@ -3,7 +3,7 @@ import "../styles/09k-context-map.css";
 // treemap (or a sorted list) of prompt sections, tools, tool calls and
 // messages, with the content of any block one click away.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, LayoutGrid, List, Minimize2, Plus, X } from "lucide-react";
 import { API, type AgentView, type ContextBreakdown, type ContextItem, type ContextItemContent, type ModelRef } from "../api";
@@ -11,10 +11,12 @@ import { useCopy } from "../clipboard";
 import { kfmt, modelLabel } from "../format";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { openSession, refreshAgents, refreshSessions, toast, useStore } from "../store";
+import { openSession, refreshAgents, refreshSessions, toast, toastError, useStore } from "../store";
 import { squarify, type Rect } from "../treemap";
 import { Markdown } from "./Markdown";
 import { ProviderMark } from "./ProviderMark";
+import { Dialog } from "./Dialog";
+import { errMsg } from "../lib/errors";
 
 export const SEG_COLORS: Record<string, string> = {
   system: "var(--seg-system)",
@@ -164,16 +166,20 @@ export function ContextMap({
   const [showFree, setShowFree] = useState<boolean | null>(null);
   const [sel, setSel] = useState<Block | null>(null);
 
-  const load = () =>
-    API.context(agent.id, sessionId)
-      .then((b) => {
-        setBd(b);
-        setErr(null);
-      })
-      .catch((e) => setErr(e?.message ?? String(e)));
+  const load = useCallback(
+    () =>
+      API.context(agent.id, sessionId)
+        .then((b) => {
+          setBd(b);
+          setErr(null);
+        })
+        .catch((e) => setErr(errMsg(e))),
+    [agent.id, sessionId],
+  );
+  // evCount: the context changes with every event, so ask again
   useEffect(() => {
     void load();
-  }, [agent.id, sessionId, evCount]);
+  }, [load, evCount]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isComposing(e)) return;
@@ -201,8 +207,8 @@ export function ContextMap({
       toast(t("ctx.compacted", { name: agent.name }));
       setSel(null);
       await load();
-    } catch (e: any) {
-      toast(t("ctx.compactFailed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("ctx.compactFailed", { error: errMsg(e) }), "error");
     } finally {
       setBusy("");
     }
@@ -215,8 +221,8 @@ export function ContextMap({
       onClose();
       openSession(m.id);
       toast(t("ctx.newChatDone", { name: agent.name }));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy("");
     }
@@ -235,8 +241,18 @@ export function ContextMap({
 
   return createPortal(
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className={"modal ctxmap" + (detail ? "" : " brief")} role="dialog" aria-modal="true" aria-labelledby="cmapTitle">
+      <Dialog
+        onClose={onClose}
+        className={"ctxmap" + (detail ? "" : " brief")}
+        labelledBy="cmapTitle"
+        onKeyDown={(e) => {
+          // Esc first closes the open item, then the map
+          if (e.key === "Escape" && sel && !isComposing(e)) {
+            e.preventDefault();
+            setSel(null);
+          }
+        }}
+      >
         <div className="mhd">
           <h3 id="cmapTitle">{t("cmap.title")}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
@@ -382,7 +398,7 @@ export function ContextMap({
             </button>
           )}
         </div>
-      </div>
+      </Dialog>
     </>,
     document.body,
   );
@@ -507,18 +523,19 @@ function Detail({
   const [err, setErr] = useState<string | null>(null);
   const { copied, copy } = useCopy();
   const opaque = block.kind === "other" || block.id.startsWith("seg:");
+  const group = !!block.members;
   useEffect(() => {
     setC(null);
     setErr(null);
-    if (block.members || opaque) return;
+    if (group || opaque) return;
     let live = true;
     API.contextItem(agent.id, block.id, sessionId)
       .then((x) => live && setC(x))
-      .catch((e) => live && setErr(e?.message ?? String(e)));
+      .catch((e) => live && setErr(errMsg(e)));
     return () => {
       live = false;
     };
-  }, [agent.id, sessionId, block.id]);
+  }, [agent.id, sessionId, block.id, group, opaque]);
   const total = Math.max(bd.window, bd.used);
   const text = c ? c.parts.map((p) => p.text).join("\n\n") : "";
   return (

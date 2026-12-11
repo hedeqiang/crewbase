@@ -181,7 +181,6 @@
 .memrow-del { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; padding: 8px 8px 8px 12px; border-radius: var(--r-8); background: var(--danger-soft); font-size: var(--fs-13); color: var(--danger-text); animation: memrow-in var(--dur-normal) var(--ease-out); }
 .memrow-del > span { margin-right: auto; font-weight: 500; }
 .memrow-del .btn.ghost { color: var(--text2); }
-.btn.dngfill { background: var(--danger); color: #fff; border-color: transparent; }
 .btn.dngfill:hover:not(:disabled) { background: var(--danger); opacity: .9; }
 @keyframes memrow-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 
@@ -222,7 +221,6 @@
 .apf-chips .small { line-height: 22px; }
 .apf-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12); font-weight: 500; line-height: 22px; padding: 0 8px; border-radius: var(--r-pill); background: var(--active); color: var(--text); }
 .apf-chip em { font-style: normal; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
-.apf-badge { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12); font-weight: 500; line-height: 22px; padding: 0 8px 0 6px; border-radius: var(--r-pill); background: var(--amber-soft); color: var(--amber-text); }
 .apf-more { display: flex; align-items: center; gap: 4px; margin-top: 10px; font-size: var(--fs-12); font-weight: 500; color: var(--text2); }
 .apf-more:hover { color: var(--text); }
 .apf-chev { transition: transform var(--dur-normal) var(--ease-out); }
@@ -242,9 +240,7 @@
 .apf-mc { flex: none; font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
 .apf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
 .apf-cell { position: relative; display: flex; align-items: flex-start; gap: 8px; padding: 8px 8px 10px; border-radius: var(--r-8); border: 1px solid var(--border); min-width: 0; overflow: hidden; }
-.apf-ci { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--active); color: var(--muted); }
 .apf-cell.got { border-color: color-mix(in srgb, var(--amber) 30%, transparent); background: color-mix(in srgb, var(--amber) 6%, var(--surface)); }
-.apf-cell.got .apf-ci { background: var(--amber-soft); color: var(--amber-text); }
 .apf-ct { display: flex; flex-direction: column; min-width: 0; line-height: 1.35; }
 .apf-ct b { font-size: var(--fs-12); font-weight: 600; }
 .apf-cell:not(.got) .apf-ct b { color: var(--text2); }

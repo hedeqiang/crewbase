@@ -1,8 +1,10 @@
 import { installExitGhosts } from "./lib/motion";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazyRetry } from "./lib/chunks";
+import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { API, type AgentView, desktop, initToken, mobile, openExternal, setUnauthorizedHandler, setToken } from "./api";
 import { t } from "./i18n";
-import { applyTheme, connectEvents, disconnectEvents, docsEmbeddable, getState, isDocsLink, openDocs, resync, sessionAgent, setState, useStore } from "./store";
+import { applyTheme, connectEvents, disconnectEvents, dismissToast, docsEmbeddable, getState, isDocsLink, openDocs, resync, sessionAgent, setState, type Toast, useStore } from "./store";
 import { leaveTo, setOverlayCloser, startRouter } from "./router";
 import { actionOf } from "./shortcuts";
 import { isComposing } from "./ime";
@@ -12,24 +14,25 @@ import { SessionList } from "./components/SessionList";
 import { Conversation } from "./components/Conversation";
 import { emptyDraft, type Draft } from "./components/agentDraft";
 import { pairParams } from "./lib/pairParams";
-import { savedRelay, useRelay } from "./tunnel";
+import { savedRelay, enableRelay } from "./tunnel";
 import { ConfirmHost } from "./components/Confirm";
 import { AchievementToastHost } from "./components/AchievementToast";
 import { Logo } from "./components/Logo";
 import { Skeleton } from "./components/Skeleton";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { useUpdateNotesOpen } from "./updates";
 
 // Loaded when first opened: most sessions never visit these screens/modals.
-const Panel = lazy(() => import("./components/Panel").then((m) => ({ default: m.Panel })));
-const Settings = lazy(() => import("./components/Settings").then((m) => ({ default: m.Settings })));
-const Desk = lazy(() => import("./components/Desk").then((m) => ({ default: m.Desk })));
-const AddProviderDialog = lazy(() => import("./components/settings/AddProvider").then((m) => ({ default: m.AddProviderDialog })));
-const NewAgent = lazy(() => import("./components/NewAgent").then((m) => ({ default: m.NewAgent })));
-const Palette = lazy(() => import("./components/Palette").then((m) => ({ default: m.Palette })));
-const NewChannel = lazy(() => import("./components/NewChannel").then((m) => ({ default: m.NewChannel })));
-const UpdateNotes = lazy(() => import("./components/Update").then((m) => ({ default: m.UpdateNotes })));
-const TokenScreen = lazy(() => import("./components/TokenScreen").then((m) => ({ default: m.TokenScreen })));
-const PairScreen = lazy(() => import("./components/PairScreen").then((m) => ({ default: m.PairScreen })));
+const Panel = lazyRetry(() => import("./components/Panel").then((m) => ({ default: m.Panel })));
+const Settings = lazyRetry(() => import("./components/Settings").then((m) => ({ default: m.Settings })));
+const Desk = lazyRetry(() => import("./components/Desk").then((m) => ({ default: m.Desk })));
+const AddProviderDialog = lazyRetry(() => import("./components/settings/AddProvider").then((m) => ({ default: m.AddProviderDialog })));
+const NewAgent = lazyRetry(() => import("./components/NewAgent").then((m) => ({ default: m.NewAgent })));
+const Palette = lazyRetry(() => import("./components/Palette").then((m) => ({ default: m.Palette })));
+const NewChannel = lazyRetry(() => import("./components/NewChannel").then((m) => ({ default: m.NewChannel })));
+const UpdateNotes = lazyRetry(() => import("./components/Update").then((m) => ({ default: m.UpdateNotes })));
+const TokenScreen = lazyRetry(() => import("./components/TokenScreen").then((m) => ({ default: m.TokenScreen })));
+const PairScreen = lazyRetry(() => import("./components/PairScreen").then((m) => ({ default: m.PairScreen })));
 
 export function App() {
   const authed = useStore((s) => s.authed);
@@ -45,7 +48,7 @@ export function App() {
     });
     // opened from a relay before: every call goes through the tunnel
     const rl = savedRelay();
-    if (rl && !desktop()) useRelay(rl);
+    if (rl && !desktop()) enableRelay(rl);
     if (pairParams()) return; // the pairing screen takes over
     const tok = initToken();
     if (!tok) {
@@ -111,11 +114,10 @@ function Shell() {
   const panelOpen = useStore((s) => s.panelOpen);
   const connected = useStore((s) => s.connected);
   const current = useStore((s) => s.current);
-  const agents = useStore((s) => s.agents);
-  const sessions = useStore((s) => s.sessions);
-  const channels = useStore((s) => s.channels);
+  // a boolean, so the shell does not re-render on every agent/session change
+  const hasAgent = useStore((s) => !!sessionAgent(s.current));
   const [draft, setDraft] = useState<Draft>(emptyDraft);
-  const hasAgent = !!sessionAgent(current) && (agents || sessions || channels);
+  const onTemplate = useCallback((d: Partial<Draft>) => setDraft({ ...emptyDraft(), ...d }), []);
   const showPanel = view === "chat" && panelOpen && hasAgent;
   const showList = listOpen && view !== "settings";
   const { n: needs } = useNeedsYou();
@@ -171,6 +173,8 @@ function Shell() {
       // while a shortcut is being recorded in settings, keys belong to it
       if (el?.closest?.("[data-recording]")) return;
       if (e.key === "Tab") {
+        // a <Dialog> keeps Tab inside itself (Dialog.tsx): not trapped twice
+        if (el?.closest?.("[data-focus-trap]")) return;
         // focus stays in the topmost dialog
         const dlgs = Array.from(document.querySelectorAll<HTMLElement>(".modal, [role=alertdialog], [role=dialog][aria-modal=true]"));
         const dlg = dlgs[dlgs.length - 1];
@@ -235,33 +239,41 @@ function Shell() {
       {!connected && <div className="offline">{t("conn.offline")}</div>}
       <div className={cls}>
         {view === "settings" ? (
-          <Suspense fallback={<div className="center"><div className="vb"><Skeleton /></div></div>}>
-            <Settings />
-          </Suspense>
+          <ErrorBoundary>
+            <Suspense fallback={<div className="center"><div className="vb"><Skeleton /></div></div>}>
+              <Settings />
+            </Suspense>
+          </ErrorBoundary>
         ) : (
           <>
             {showList && <SessionList />}
             {showList && <div className="ovscrim list-scrim" onClick={() => setState({ listOpen: false })} />}
             {view === "desk" ? (
-              <Suspense fallback={<div className="center"><div className="vb"><Skeleton /></div></div>}>
-                <Desk />
-              </Suspense>
+              <ErrorBoundary>
+                <Suspense fallback={<div className="center"><div className="vb"><Skeleton /></div></div>}>
+                  <Desk />
+                </Suspense>
+              </ErrorBoundary>
             ) : (
               <div className="center">
                 <ConvHeader draftColor={draft.color} draftShape={draft.shape} draftFace={draft.face} draftLook={draft} />
-                {view === "newAgent" ? (
-                  <Suspense fallback={<div className="main"><div className="vb"><Skeleton /></div></div>}>
-                    <NewAgent draft={draft} setDraft={setDraft} />
-                  </Suspense>
-                ) : (
-                  <Conversation onTemplate={(d) => setDraft({ ...emptyDraft(), ...d })} />
-                )}
+                <ErrorBoundary resetKey={view === "newAgent" ? view : current}>
+                  {view === "newAgent" ? (
+                    <Suspense fallback={<div className="main"><div className="vb"><Skeleton /></div></div>}>
+                      <NewAgent draft={draft} setDraft={setDraft} />
+                    </Suspense>
+                  ) : (
+                    <Conversation onTemplate={onTemplate} />
+                  )}
+                </ErrorBoundary>
               </div>
             )}
             {showPanel && (
-              <Suspense fallback={<aside className="panel"><div className="pbody"><Skeleton /></div></aside>}>
-                <Panel />
-              </Suspense>
+              <ErrorBoundary className="panel" resetKey={current}>
+                <Suspense fallback={<aside className="panel"><div className="pbody"><Skeleton /></div></aside>}>
+                  <Panel />
+                </Suspense>
+              </ErrorBoundary>
             )}
             {showPanel && <div className="ovscrim panel-scrim" onClick={() => setState({ panelOpen: false })} />}
           </>
@@ -313,10 +325,41 @@ function Toasts() {
   return (
     <div className="toasts" aria-live="polite">
       {toasts.map((x) => (
-        <div key={x.id} className="toast">
-          {x.text}
-        </div>
+        <ToastItem key={x.id} toast={x} />
       ))}
+    </div>
+  );
+}
+
+/** One toast: goes after its time, paused while the pointer or focus is on
+ *  it; errors are announced at once (role=alert). */
+function ToastItem({ toast: x }: { toast: Toast }) {
+  const [paused, setPaused] = useState(false);
+  const left = useRef(x.ms);
+  useEffect(() => {
+    if (paused) return;
+    const started = Date.now();
+    const id = window.setTimeout(() => dismissToast(x.id), left.current);
+    return () => {
+      window.clearTimeout(id);
+      left.current = Math.max(1200, left.current - (Date.now() - started));
+    };
+  }, [paused, x.id]);
+  return (
+    <div
+      className={"toast t-" + x.kind}
+      role={x.kind === "error" ? "alert" : undefined}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+    >
+      {x.kind === "error" && <CircleAlert size={14} aria-hidden />}
+      {x.kind === "success" && <CircleCheck size={14} aria-hidden />}
+      <span className="toast-text">{x.text}</span>
+      <button type="button" className="toast-x" aria-label={t("toast.dismiss")} title={t("toast.dismiss")} onClick={() => dismissToast(x.id)}>
+        <X size={13} />
+      </button>
     </div>
   );
 }

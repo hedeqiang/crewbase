@@ -32,8 +32,8 @@ func (s *Service) sessLocked(id string) *sessState {
 	}
 	st = &sessState{errTools: map[string]bool{}}
 	if s.sessions != nil {
-		if ss, err := s.sessions.Get(id); err == nil {
-			st.kind = ss.Meta().Kind
+		if m, err := s.sessions.Meta(id); err == nil {
+			st.kind = m.Kind
 		}
 	}
 	s.sess[id] = st

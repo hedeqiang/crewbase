@@ -19,6 +19,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -39,7 +40,7 @@ func (c *conn) installExtras(tc *kernel.Context, sess *session, f *ToolFilter) i
 	if ir.Capabilities.Resources != nil && f.Allows(resourcesSuffix, ToolName(c.srv.Name, resourcesSuffix)) {
 		c.s.tools.Register(tc, &tools.Tool{
 			Name: ToolName(c.srv.Name, resourcesSuffix),
-			Description: truncate(fmt.Sprintf("[MCP %s] Resources the server exposes (files, records, documents). "+
+			Description: textutil.TruncateBytes(fmt.Sprintf("[MCP %s] Resources the server exposes (files, records, documents). "+
 				"action=list shows them; action=read with a uri returns its content.", c.srv.Name), 2000),
 			Params: tools.Schema(map[string]any{
 				"action": map[string]any{"type": "string", "enum": []string{"list", "read"}},
@@ -57,7 +58,7 @@ func (c *conn) installExtras(tc *kernel.Context, sess *session, f *ToolFilter) i
 	if ir.Capabilities.Prompts != nil && f.Allows(promptSuffix, ToolName(c.srv.Name, promptSuffix)) {
 		c.s.tools.Register(tc, &tools.Tool{
 			Name: ToolName(c.srv.Name, promptSuffix),
-			Description: truncate(fmt.Sprintf("[MCP %s] Prompt templates the server offers. action=list shows them with their "+
+			Description: textutil.TruncateBytes(fmt.Sprintf("[MCP %s] Prompt templates the server offers. action=list shows them with their "+
 				"arguments; action=get with name (and arguments) returns the filled-in messages for you to follow.", c.srv.Name), 2000),
 			Params: tools.Schema(map[string]any{
 				"action":    map[string]any{"type": "string", "enum": []string{"list", "get"}},
@@ -128,7 +129,7 @@ func (c *conn) resources(ctx context.Context, call tools.Call) (tools.Result, er
 				fmt.Fprintf(&b, " (%s)", r.MIMEType)
 			}
 			if r.Description != "" {
-				fmt.Fprintf(&b, ": %s", truncate(r.Description, 200))
+				fmt.Fprintf(&b, ": %s", textutil.TruncateBytes(r.Description, 200))
 			}
 			b.WriteByte('\n')
 			n++
@@ -188,7 +189,7 @@ func (c *conn) prompts(ctx context.Context, call tools.Call) (tools.Result, erro
 			}
 			fmt.Fprintf(&b, "- %s", p.Name)
 			if p.Description != "" {
-				fmt.Fprintf(&b, ": %s", truncate(p.Description, 200))
+				fmt.Fprintf(&b, ": %s", textutil.TruncateBytes(p.Description, 200))
 			}
 			var args []string
 			for _, x := range p.Arguments {

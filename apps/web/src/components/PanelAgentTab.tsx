@@ -1,12 +1,13 @@
 import "../styles/25-autonomy.css";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { lazyRetry } from "../lib/chunks";
 import { ArrowDown, ArrowUp, Globe, GripVertical, HeartPulse, Link2, Minimize2, Plus, Trash, X } from "lucide-react";
 import { API, refString, type AgentView, type ContextBreakdown, type HeartbeatSnapshot, type ModelRef } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { activeModel, ago, allModels, effortLabel, exhaustedHint, exhaustedLabel, isExhausted, kfmt, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
 import { project } from "../projection";
-import { refreshSessions, setState, toast, useStore } from "../store";
+import { chatTitle, isChat, refreshSessions, setState, toast, toastError, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { LookPicker } from "./AvatarEditor";
 import { Popover, useMenu } from "./Popover";
@@ -16,8 +17,9 @@ import { BadgeMarks, ProfileSection } from "./Profile";
 import { AgentConnectors } from "./AgentConnectors";
 import { WorkNotes } from "./Working";
 import { openAutomation } from "./scheduleUtil";
+import { errMsg } from "../lib/errors";
 
-const AgentMemories = lazy(() => import("./Memory").then((m) => ({ default: m.AgentMemories })));
+const AgentMemories = lazyRetry(() => import("./Memory").then((m) => ({ default: m.AgentMemories })));
 
 /** Models that can use provider-hosted web search / URL reading. */
 export function supportsNative(r: ModelRef | null | undefined): boolean {
@@ -33,7 +35,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
   const [bd, setBd] = useState<ContextBreakdown | null>(null);
   const [compacting, setCompacting] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const evCount = events?.length ?? 0;
+  // refetch the breakdown every 5 events, not on each one
+  const evBucket = Math.floor((events?.length ?? 0) / 5);
   useEffect(() => {
     let live = true;
     API.context(agent.id, sessionId)
@@ -42,7 +45,7 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
     return () => {
       live = false;
     };
-  }, [agent.id, sessionId, Math.floor(evCount / 5)]);
+  }, [agent.id, sessionId, evBucket]);
   const [role, setRole] = useState(agent.role ?? "");
   const [order, setOrder] = useState<ModelRef[]>(agent.models ?? []);
   const [drag, setDrag] = useState<number | null>(null);
@@ -62,8 +65,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
     try {
       await API.patchAgent(agent.id, { nativeTools: [...next] });
       toast(t("panel.saved"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   const compact = async () => {
@@ -72,8 +75,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
       await API.compact(agent.id, sessionId);
       toast(t("ctx.compacted", { name: agent.name }));
       setBd(await API.context(agent.id, sessionId));
-    } catch (e: any) {
-      toast(t("ctx.compactFailed", { error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("ctx.compactFailed", { error: errMsg(e) }), "error");
     } finally {
       setCompacting(false);
     }
@@ -84,8 +87,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
     try {
       await API.patchAgent(agent.id, { modelRefs: next.map((r) => refString(r)) });
       toast(t("panel.modelsSaved", { name: agent.name }));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
       setOrder(agent.models ?? []);
     }
   };
@@ -101,8 +104,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
     try {
       await API.patchAgent(agent.id, { role });
       toast(t("panel.saved"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   const setMode = async (m: string) => {
@@ -112,8 +115,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
     }
     try {
       await API.patchAgent(agent.id, { mode: m });
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   const del = async () => {
@@ -130,8 +133,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
       });
       void refreshSessions();
       toast(t("panel.deleted", { name: agent.name }));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setDeleting(false);
     }
@@ -150,11 +153,11 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
           </button>
         )}
         <Popover anchor={lookM.anchor} open={lookM.open} onClose={lookM.close} width={300}>
-          <LookPicker agent={agent} onChange={(p) => void API.patchAgent(agent.id, p).catch((e) => toast(e?.message ?? String(e)))} />
+          <LookPicker agent={agent} onChange={(p) => void API.patchAgent(agent.id, p).catch((e) => toastError(e))} />
         </Popover>
         <div className="pn-agname">
           <b>
-            {agent.name}
+            {isChat(agent) ? chatTitle(agent) : agent.name}
             <BadgeMarks agent={agent} />
           </b>
           <div className="small mono pn-agid">
@@ -466,8 +469,8 @@ function ToolLoading({ agent }: { agent: AgentView }) {
     try {
       await API.patchAgent(agent.id, p);
       toast(t("panel.saved"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   return (
@@ -563,8 +566,8 @@ function AgentHeartbeat({ agent }: { agent: AgentView }) {
       nextAgents[agent.id] = { ...(nextAgents[agent.id] ?? {}), enabled: !st.enabled };
       await API.setHeartbeat({ ...snap.config, agents: nextAgents });
       toast(t("panel.saved"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy("");
     }
@@ -577,8 +580,8 @@ function AgentHeartbeat({ agent }: { agent: AgentView }) {
       const r = await API.pulseHeartbeat(agent.id);
       const rk = `hb.out.${r.outcome}` as Key;
       toast(t("hb.pulsedToast", { outcome: t(rk) === rk ? r.outcome : t(rk) }));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy("");
     }

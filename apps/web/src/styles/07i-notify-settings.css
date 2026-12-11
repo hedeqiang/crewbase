@@ -10,11 +10,6 @@
 .nth { padding-top: 10px; padding-bottom: 10px; background: var(--raised); border-radius: var(--r-14) var(--r-14) 0 0; }
 .nth .ntc b { font-size: var(--fs-13); font-weight: 600; }
 .nth .linkbtn { font-size: var(--fs-12); }
-.ntmore { width: 100%; display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 12px 16px; border: 1px dashed var(--border2); border-radius: var(--r-14); text-align: left; color: var(--muted); }
-.ntmore:hover { border-color: var(--accent); color: var(--text); }
-.ntmore .g { flex: 1; display: flex; flex-direction: column; gap: 2px; }
-.ntmore .g b { font-size: var(--fs-13); font-weight: 500; color: var(--text); }
-.ntmore .g span { font-size: var(--fs-13); }
 .ntq { display: inline-flex; align-items: center; gap: 6px; }
 .ntq.off { opacity: .5; }
 .ntq input[type="time"] { width: 92px; }

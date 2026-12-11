@@ -63,6 +63,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/media"
 	"github.com/hedeqiang/crewbase/features/rules"
 	"github.com/hedeqiang/crewbase/features/toolsbasic"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -280,11 +281,7 @@ func (s *Service) saveLocked() error {
 		return nil
 	}
 	b, _ := json.MarshalIndent(s.st, "", "  ")
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, s.path)
+	return atomicfile.WriteFile(s.path, append(b, '\n'), 0o600)
 }
 
 // ---------------------------------------------------------------- switch

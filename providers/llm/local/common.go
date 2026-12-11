@@ -11,9 +11,16 @@ type (
 	ModelSpec    = common.ModelSpec
 	keySource    = common.KeySource
 	apiErrorBody = common.APIErrorBody
+	// TimeoutConfig (headerTimeout, idleTimeout, requestTimeout) bounds a
+	// provider's HTTP calls; see common.Timeouts.
+	TimeoutConfig = common.TimeoutConfig
 )
 
 var (
+	newHTTPClient    = common.NewHTTPClient
+	streaming        = common.Streaming
+	defaultTimeouts  = common.DefaultTimeouts
+	localTimeouts    = common.LocalTimeouts
 	parseErrorBody   = common.ParseErrorBody
 	nilToEmpty       = common.NilToEmpty
 	httpError        = common.HTTPError

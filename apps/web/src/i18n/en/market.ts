@@ -472,4 +472,5 @@ export const enMarket: Partial<Record<Key, string>> = {
   "adx.openInPanel": "Open the doc on the right",
   "adx.notHere": "This docs server is not on this computer, so it cannot open inside Crewbase; open it in your browser.",
   "adx.notConnected": "Open Agent Artifacts is not connected yet. Connect it or start it in Plugins & skills › Apps.",
+  "lark.brand": "Edition",
 };

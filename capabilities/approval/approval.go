@@ -206,7 +206,14 @@ func (s *Service) Ask(ctx context.Context, ss *session.Session, req Request) Dec
 		}
 		return d
 	}
+	// Responders that take answers from elsewhere (the inbox) are ready
+	// before the question is announced: a client that answers the moment it
+	// sees approval/asked must not find nothing pending.
+	prepared := s.prepare(req)
 	if _, err := ss.Append(session.TypeApprovalAsked, req.Agent, req); err != nil {
+		for _, p := range prepared {
+			p.unprepare(req.CallID)
+		}
 		return Decision{Outcome: OutcomeUnavailable, Message: errAudit.Error()}
 	}
 	Asked.Emit(kernel.For(s.host, req.Agent), req)
@@ -234,6 +241,28 @@ func (s *Service) Ask(ctx context.Context, ss *session.Session, req Request) Dec
 	}
 	Decided.Emit(kernel.For(s.host, req.Agent), dd)
 	return d
+}
+
+// preparer is a responder that registers a request before it is announced
+// (see Ask); Respond then picks up what prepare set up, and unprepare
+// drops it when the request is never dispatched.
+type preparer interface {
+	prepare(req Request)
+	unprepare(callID string)
+}
+
+func (s *Service) prepare(req Request) []preparer {
+	s.mu.Lock()
+	rs := append([]Responder(nil), s.responders...)
+	s.mu.Unlock()
+	var out []preparer
+	for _, r := range rs {
+		if p, ok := r.(preparer); ok {
+			p.prepare(req)
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func (s *Service) dispatch(ctx context.Context, req Request) Decision {
@@ -310,12 +339,35 @@ func (b *Inbox) notify() {
 	}
 }
 
-func (b *Inbox) Respond(ctx context.Context, req Request) (Decision, bool) {
-	it := &pendingItem{req: req, ch: make(chan Decision, 1)}
+func (b *Inbox) prepare(req Request) {
 	b.mu.Lock()
-	b.pending[req.CallID] = it
+	if _, ok := b.pending[req.CallID]; !ok {
+		b.pending[req.CallID] = &pendingItem{req: req, ch: make(chan Decision, 1)}
+	}
 	b.mu.Unlock()
 	b.notify()
+}
+
+func (b *Inbox) unprepare(callID string) {
+	b.mu.Lock()
+	delete(b.pending, callID)
+	b.mu.Unlock()
+	b.notify()
+}
+
+func (b *Inbox) Respond(ctx context.Context, req Request) (Decision, bool) {
+	// Ask normally prepared the item already (a decision may even be
+	// waiting in it); a direct caller gets a fresh one.
+	b.mu.Lock()
+	it, ok := b.pending[req.CallID]
+	if !ok {
+		it = &pendingItem{req: req, ch: make(chan Decision, 1)}
+		b.pending[req.CallID] = it
+	}
+	b.mu.Unlock()
+	if !ok {
+		b.notify()
+	}
 	defer func() {
 		b.mu.Lock()
 		delete(b.pending, req.CallID)

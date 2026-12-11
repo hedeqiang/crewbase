@@ -122,7 +122,7 @@ function Viewer({ agent, files, at, setAt }: { agent: string; files: MediaFile[]
     };
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
-  }, [at, n]);
+  }, [at, n, setAt]);
   return createPortal(
     <div className="mviewer" role="dialog" aria-modal="true" aria-label={t("media.viewer")} onMouseDown={(e) => e.target === e.currentTarget && setAt(null)}>
       <div className="mvbar">

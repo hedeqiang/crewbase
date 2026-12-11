@@ -38,10 +38,10 @@ import {
   Tag,
 } from "lucide-react";
 import { API, desktop, libRawText, libRawURL, uploadLibrary, useLibRawURL, type LibFolder, type LibItem, type LibLink, type LibSource, type LibStats, type LibVersion } from "../api";
-import { t } from "../i18n";
+import { t, type Key } from "../i18n";
 import { ago, modelLabel } from "../format";
 import { parseRef } from "../api";
-import { openLibrary, openSession, sessionAgent, setState, toast, useStore } from "../store";
+import { agentOfSession, openLibrary, openSession, setState, toast, toastError, useStore } from "../store";
 import { addLibraryFile, fmtSize, LIB_DRAG, type LibDrag } from "./Attachments";
 import { confirmDialog } from "./Confirm";
 import { pull as pullLink, sync as syncLink } from "./Publish";
@@ -49,6 +49,8 @@ import { ListToggle } from "./Header";
 import { Head } from "./Settings";
 import { Markdown } from "./Markdown";
 import { Code } from "./Files";
+import { usePolling } from "../lib/usePolling";
+import { errMsg } from "../lib/errors";
 
 const FOLDERS: LibFolder[] = ["inbox", "docs", "media", "pages"];
 const SOURCES: LibSource[] = ["upload", "person", "agent", "generated"];
@@ -128,7 +130,7 @@ function useLibrary(team: string, f: Filter) {
             if (r.stats) setStats(r.stats);
             setErr(null);
           })
-          .catch((e) => live && setErr(e?.message ?? String(e)));
+          .catch((e) => live && setErr(errMsg(e)));
       },
       f.q ? 180 : 0,
     );
@@ -137,10 +139,7 @@ function useLibrary(team: string, f: Filter) {
       clearTimeout(h);
     };
   }, [team, f.q, f.folder, f.source, f.tag, tick]);
-  useEffect(() => {
-    const h = setInterval(() => document.visibilityState === "visible" && reload(), 15_000);
-    return () => clearInterval(h);
-  }, [reload]);
+  usePolling(reload, 15_000, { immediate: false });
   return { items, stats, err, reload };
 }
 
@@ -162,7 +161,7 @@ function useTarget() {
   const channels = useStore((s) => s.channels);
   return useMemo(() => {
     if (!current || channels[current]) return null;
-    const a = sessionAgent(current);
+    const a = agentOfSession(current, { agents, sessions, channels });
     if (!a || a.kind === "chat") return null;
     return { session: current, agent: a };
   }, [current, agents, sessions, channels]);
@@ -178,8 +177,8 @@ async function addFilesTo(team: string, files: File[], folder?: string): Promise
   for (const f of files) {
     try {
       out.push(await uploadLibrary(team, f, f.name, folder));
-    } catch (e: any) {
-      toast(t("lib.addFailed", { name: f.name, error: e?.message ?? String(e) }));
+    } catch (e) {
+      toast(t("lib.addFailed", { name: f.name, error: errMsg(e) }), "error");
     }
   }
   if (out.length) toast(t("lib.added", { n: out.length }));
@@ -306,7 +305,7 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
             return (
               <button key={x} type="button" className="lnv" aria-current={f.folder === x} onClick={() => setF({ ...f, folder: f.folder === x ? "" : x })}>
                 <Ic size={15} />
-                <span>{t(`lib.folder.${x}` as any)}</span>
+                <span>{t(`lib.folder.${x}` as Key)}</span>
                 <span className="cnt">{stats?.folders[x] ?? 0}</span>
               </button>
             );
@@ -322,7 +321,7 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
                   return (
                     <button key={x} type="button" className="lnv" aria-current={f.source === x} onClick={() => setF({ ...f, source: f.source === x ? "" : x })}>
                       <Ic size={15} />
-                      <span>{t(`lib.source.${x}` as any)}</span>
+                      <span>{t(`lib.source.${x}` as Key)}</span>
                       <span className="cnt">{stats?.sources[x] ?? 0}</span>
                     </button>
                   );
@@ -505,7 +504,7 @@ function Detail({ team, id, onChanged }: { team: string; id: number; onChanged: 
   useEffect(() => {
     API.libraryItem(team, id)
       .then(setData)
-      .catch((e) => setErr(e?.status === 404 ? t("lib.gone") : e?.message ?? String(e)));
+      .catch((e) => setErr(e?.status === 404 ? t("lib.gone") : errMsg(e)));
   }, [team, id, tick]);
   const close = () => setState({ libOpen: null });
   const changed = (it?: LibItem) => {
@@ -534,8 +533,8 @@ function Detail({ team, id, onChanged }: { team: string; id: number; onChanged: 
       await API.deleteLibrary(team, it.id);
       close();
       onChanged();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   const useIn = () => {
@@ -554,7 +553,7 @@ function Detail({ team, id, onChanged }: { team: string; id: number; onChanged: 
         <span className="g">
           <b title={it.name}>{it.title || it.name}</b>
           <span>
-            {t(`lib.folder.${it.folder}` as any)} · {fmtSize(it.size)}
+            {t(`lib.folder.${it.folder}` as Key)} · {fmtSize(it.size)}
           </span>
         </span>
         <a className="ix" href={libRawURL(team, it.id)} download={it.name} aria-label={t("files.download")} title={t("files.download")}>
@@ -662,7 +661,7 @@ function WorkspaceLink({ team, it, tick, agentName, onChanged }: { team: string;
   };
   const unlink = async () => {
     if (!(await confirmDialog({ text: t("lib.unlinkQ"), ok: t("lib.unlink") }))) return;
-    await act(() => API.unlinkLibrary(team, it.id).catch((e) => toast(e?.message ?? String(e))));
+    await act(() => API.unlinkLibrary(team, it.id).catch((e) => toastError(e)));
   };
   const jump = () => {
     if (!l.session) return;
@@ -677,7 +676,7 @@ function WorkspaceLink({ team, it, tick, agentName, onChanged }: { team: string;
         <span className="mono small">{t("lib.linkFrom", { agent: agentName(l.agent), path: l.path })}</span>
         {st && (
           <span className={"pubst small pub-" + st}>
-            {t(`pub.hint.${st}` as any)}
+            {t(`pub.hint.${st}` as Key)}
           </span>
         )}
         <span className="liblinkacts">
@@ -713,18 +712,20 @@ function ItemPreview({ team, it }: { team: string; it: LibItem }) {
   const [extracted, setExtracted] = useState<string | null>(null);
   const [rendered, setRendered] = useState(true);
   const plain = isPlain(it) || isMarkdown(it) || isHTML(it);
+  const media = isImage(it) || isVideo(it);
+  const hasText = !!it.text;
   useEffect(() => {
-    if (isImage(it) || isVideo(it)) return;
+    if (media) return;
     if (plain) {
       libRawText(team, it.id)
         .then(setText)
         .catch(() => setText(""));
-    } else if (it.text) {
+    } else if (hasText) {
       API.libraryText(team, it.id)
         .then((r) => setExtracted(r.text))
         .catch(() => setExtracted(""));
     }
-  }, [team, it.id, it.sha256]);
+  }, [team, it.id, it.sha256, media, plain, hasText]);
 
   if (isImage(it)) return <div className="libpv img">{src && <img src={src} alt={it.note || it.name} />}</div>;
   if (isVideo(it)) return <div className="libpv img">{src && <video src={src} controls preload="metadata" playsInline />}</div>;
@@ -786,8 +787,8 @@ function Edits({ team, it, onSaved }: { team: string; it: LibItem; onSaved: (it:
   const patch = async (b: { title?: string; tags?: string[]; private?: boolean }) => {
     try {
       onSaved(await API.patchLibrary(team, it.id, b));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   const tags = it.tags ?? [];
@@ -855,8 +856,8 @@ function Versions({ team, it, versions, onRestored }: { team: string; it: LibIte
     try {
       onRestored(await API.restoreLibrary(team, it.id, v.id));
       toast(t("lib.restored"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   return (
@@ -912,7 +913,7 @@ export function LibraryTab() {
         </button>
         {FOLDERS.map((x) => (
           <button key={x} type="button" className="libtag" aria-pressed={f.folder === x} onClick={() => setF({ ...f, folder: f.folder === x ? "" : x })}>
-            {t(`lib.folder.${x}` as any)}
+            {t(`lib.folder.${x}` as Key)}
           </button>
         ))}
       </div>
@@ -977,8 +978,8 @@ function SummariesSwitch() {
       const x = await API.setLibrarySettings({ summaries: v });
       setOn(x.summaries);
       toast(x.summaries ? t("lsum.onToast") : t("lsum.offToast"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }

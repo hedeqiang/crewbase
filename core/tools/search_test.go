@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/hedeqiang/crewbase/internal/textutil"
 )
 
 // fixtureTools loads testdata/mcp_tools.json: 150 deferred tools from a
@@ -145,7 +147,7 @@ func TestSplitAndShouldDefer(t *testing.T) {
 
 func TestUTF8SafeTruncateAndFirstLine(t *testing.T) {
 	in := strings.Repeat("你好", 150) // 300 runes, 900 bytes
-	got := truncate(in, 200)
+	got := textutil.TruncateRunes(in, 200)
 	if !strings.HasSuffix(got, "…") {
 		t.Fatalf("expected ellipsis, got %q", got)
 	}

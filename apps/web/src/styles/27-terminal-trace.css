@@ -88,12 +88,7 @@
 }
 
 :root[data-theme="dark"] .term-stage {
-  background: #14161a;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .term-stage {
-    background: #14161a;
-  }
+  background: var(--term-dk);
 }
 
 .term-xterm {

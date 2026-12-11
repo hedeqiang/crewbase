@@ -19,7 +19,7 @@
 .whovc:hover { border-color: var(--muted); background: var(--raised); }
 .whovc .l { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--text2); }
 .whovc .l i { width: 6px; height: 6px; border-radius: 50%; background: var(--tone); }
-.whovc b { font-size: 22px; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.whovc b { font-size: var(--fs-22); font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; }
 .whovc.t-bad b { color: var(--danger-text); }
 .whovc .s { font-size: var(--fs-12); color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -43,7 +43,7 @@
 /* empty state */
 .whempty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 40px 20px 34px; border: 1px dashed var(--border2); border-radius: var(--r-12); background: var(--raised); }
 .whempty.sm { padding: 26px 16px; }
-.whempty > b { font-size: var(--fs-15, 15px); font-weight: 600; }
+.whempty > b { font-size: var(--fs-15); font-weight: 600; }
 .whempty > .small { max-width: 420px; line-height: 1.55; margin-bottom: 6px; }
 .whemptyic { width: 44px; height: 44px; border-radius: var(--r-12); display: grid; place-items: center; background: var(--accent-soft); color: var(--accent-text); margin-bottom: 4px; }
 .whquick { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
@@ -76,9 +76,8 @@
 .whcond { font-size: var(--fs-11); padding: 0 7px; line-height: 20px; border-radius: var(--r-6); border: 1px dashed var(--border2); color: var(--text2); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .whtgt { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12); padding: 0 8px; line-height: 20px; border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); white-space: nowrap; }
 .whtgt.k-routine { background: var(--ok-soft); color: var(--ok-text); }
-.whtgt.k-workflow { background: color-mix(in srgb, #8250df 13%, transparent); color: #8250df; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .whtgt.k-workflow { background: color-mix(in srgb, #b38bfa 20%, transparent); color: #c4a7ff; } }
-:root[data-theme="dark"] .whtgt.k-workflow { background: color-mix(in srgb, #b38bfa 20%, transparent); color: #c4a7ff; }
+.whtgt.k-workflow { background: color-mix(in srgb, var(--violet) 13%, transparent); color: var(--violet); }
+:root[data-theme="dark"] .whtgt.k-workflow { background: color-mix(in srgb, var(--violet-dk) 20%, transparent); color: var(--violet-dk-text); }
 .whtgt .m { opacity: .8; }
 .whwarn { color: var(--amber-text); margin: 0; font-size: var(--fs-12); }
 .whcfoot { display: flex; align-items: center; gap: 10px; min-width: 0; margin-top: 2px; }

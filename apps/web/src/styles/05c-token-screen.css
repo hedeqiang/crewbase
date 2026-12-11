@@ -6,3 +6,4 @@
 .tokcard p { margin: 0; color: var(--text2); font-size: var(--fs-13); text-align: center; }
 .tokcard .cmd { margin: 4px 0; text-align: center; }
 .tokcard .btn { justify-content: center; }
+.tokcard p.tknote { font-size: var(--fs-12); color: var(--muted); margin-top: -4px; }

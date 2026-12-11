@@ -9,7 +9,7 @@ import { catLabel } from "./labels";
 import { API, type ApprovalHistoryItem, type RememberedChoice } from "../../api";
 import { t } from "../../i18n";
 import { ago } from "../../format";
-import { openSession, toast, useStore } from "../../store";
+import { openSession, toast, toastError, useStore } from "../../store";
 import { toolLabel } from "../Conversation";
 import { Avatar } from "../Avatar";
 import { ApprovalActions } from "../Approval";
@@ -84,8 +84,8 @@ function Remembered() {
       await API.forget(c.agent, c.category);
       toast(t("set.revoked", { agent: name, category: c.category }));
       void load();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   return (

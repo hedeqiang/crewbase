@@ -32,6 +32,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/bridge/process"
 	"github.com/hedeqiang/crewbase/bridge/wasm"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/sdk"
 )
@@ -179,11 +180,7 @@ func writeJSON(path string, v any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return atomicfile.WriteFile(path, append(b, '\n'), 0o600)
 }
 
 func (m *Manager) enabledSet() map[string]bool {
@@ -243,7 +240,9 @@ func (m *Manager) read(name string) (installed, error) {
 type Record = record
 
 // ApprovalFor is approval, for tests and tools outside the package.
-func ApprovalFor(man process.Manifest, rec Record, g *Grant) (bool, []string) { return approval(man, rec, g) }
+func ApprovalFor(man process.Manifest, rec Record, g *Grant) (bool, []string) {
+	return approval(man, rec, g)
+}
 
 // approval decides whether grant covers the manifest; needs lists the gaps.
 func approval(man process.Manifest, rec record, g *Grant) (bool, []string) {
@@ -503,7 +502,7 @@ func (m *Manager) installLocked(ctx context.Context, src string, enable, keepEna
 			_ = os.Rename(old, dest)
 		}
 		if prevRec != nil {
-			_ = os.WriteFile(filepath.Join(m.pdir(name), "installed.json"), prevRec, 0o600)
+			_ = atomicfile.WriteFile(filepath.Join(m.pdir(name), "installed.json"), prevRec, 0o600)
 		}
 		_ = m.syncLocked(name, true)
 	}

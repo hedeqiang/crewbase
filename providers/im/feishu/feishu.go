@@ -37,6 +37,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/features/im"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -285,7 +286,7 @@ func Card(m im.Message) string {
 		body = m.Text()
 	}
 	if body != "" {
-		els = append(els, map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": trunc(body, 3000)}})
+		els = append(els, map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": textutil.FitRunes(body, 3000)}})
 	}
 	if len(m.Buttons) > 0 {
 		var acts []any
@@ -318,17 +319,10 @@ func Card(m im.Message) string {
 		if len(m.Buttons) > 0 {
 			tpl = "orange"
 		}
-		card["header"] = map[string]any{"title": map[string]any{"tag": "plain_text", "content": trunc(m.Title, 100)}, "template": tpl}
+		card["header"] = map[string]any{"title": map[string]any{"tag": "plain_text", "content": textutil.FitRunes(m.Title, 100)}, "template": tpl}
 	}
 	b, _ := json.Marshal(card)
 	return string(b)
-}
-
-func trunc(s string, n int) string {
-	if r := []rune(s); len(r) > n {
-		return string(r[:n-1]) + "…"
-	}
-	return s
 }
 
 // Post implements im.Transport. Everything is sent as an interactive card

@@ -2,19 +2,20 @@
 // permissions, keeping running in the background, updates, and the
 // defaults new agents get (run mode, models, workspace).
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Head, Row } from "./Head";
 import { API, desktop, type DesktopPermission, type DesktopUpdateState, type UpdateInfo, type Settings as SettingsData } from "../../api";
 import { getLang, t, type Key, type Lang } from "../../i18n";
 import { isComposing } from "../../ime";
 import { ago, modeLabel } from "../../format";
-import { setBubbles, setLang, setLinkCards, setState, toast, useStore, type Bubbles } from "../../store";
+import { type Bubbles, setBubbles, setLang, setLinkCards, setState, toast, toastError, useStore } from "../../store";
 import { shortPath } from "../Conversation";
 import { askNotify, notifyPermission, notifySupported } from "../../companion";
 import { Markdown } from "../Markdown";
 import { UpdateRing } from "../Update";
 import { checkForUpdates, downloadUpdate, inPlaceUpdates, openUpdateNotes, percent, restartToUpdate, useDesktopUpdate } from "../../updates";
 import { ThemeSeg } from "../SessionList";
+import { errCode, errMsg } from "../../lib/errors";
 
 /** 关闭窗口后继续运行: the desktop app's setting (the tray menu has it too);
  *  shown only where it applies. */
@@ -23,10 +24,10 @@ function KeepRunning() {
   const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => {
     d?.keepRunning?.().then(setOn, () => setOn(null));
-  }, []);
+  }, [d]);
   if (!d?.keepRunning || on === null) return null;
   const flip = () =>
-    d.setKeepRunning?.(!on).then(setOn, (e: any) => toast(e?.message ?? String(e)));
+    d.setKeepRunning?.(!on).then(setOn, (e: unknown) => toastError(e));
   return (
     <Row title={t("set.keepRunning")} desc={t("set.keepRunningDesc")}>
       <button className="tg" type="button" role="switch" aria-checked={on} aria-label={t("set.keepRunning")} onClick={() => void flip()} />
@@ -71,7 +72,7 @@ function SystemPermissions() {
   const d = desktop();
   const [rows, setRows] = useState<DesktopPermission[] | null>(null);
   const [busy, setBusy] = useState("");
-  const load = () => d?.permissions?.().then(setRows, () => setRows(null));
+  const load = useCallback(() => d?.permissions?.().then(setRows, () => setRows(null)), [d]);
   useEffect(() => {
     void load();
     const back = () => document.visibilityState === "visible" && void load();
@@ -81,15 +82,15 @@ function SystemPermissions() {
       window.removeEventListener("focus", back);
       document.removeEventListener("visibilitychange", back);
     };
-  }, []);
+  }, [load]);
   if (!rows || rows.length === 0) return null;
   const ask = async (id: string) => {
     setBusy(id);
     try {
       const r = await d?.requestPermission?.(id);
       if (r) setRows(r);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy("");
     }
@@ -215,8 +216,8 @@ function Updates() {
   const inPlace = inPlaceUpdates();
   useEffect(() => {
     if (!inPlace) API.updates().then(setInfo, () => setInfo(null));
-  }, []);
-  if (inPlace) return du ? <DesktopUpdates st={du} setAuto={(on) => void d!.setAutoUpdate?.(on)?.catch((e: any) => toast(e?.message ?? String(e)))} /> : null;
+  }, [inPlace]);
+  if (inPlace) return du ? <DesktopUpdates st={du} setAuto={(on) => void d!.setAutoUpdate?.(on)?.catch((e: unknown) => toastError(e))} /> : null;
   if (!info) return null;
   const check = async () => {
     setBusy(true);
@@ -224,8 +225,8 @@ function Updates() {
       const i = await API.checkUpdates();
       setInfo(i);
       toast(i.error ? t("upd.failed", { error: i.error }) : i.available ? t("upd.found", { v: i.latest ?? "" }) : t("upd.upToDate"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
@@ -372,8 +373,8 @@ export function useSettingsData() {
       const r = await API.patchSettings(b);
       setSt(r);
       toast(t("panel.saved"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   return [st, patch] as const;
@@ -419,9 +420,9 @@ function WorkspaceDir() {
       setV(r);
       setEdit(null);
       toast(r.isDefault ? t("set.wsReset") : t("set.wsSaved", { dir: shortPath(r.dir) }));
-    } catch (e: any) {
-      const k = `set.ws.${String(e?.code ?? "").replace(/^workspace_/, "")}` as Key;
-      toast(t(k) !== k ? t(k, { dir: shortPath(dir) }) : e?.message ?? String(e));
+    } catch (e) {
+      const k = `set.ws.${errCode(e).replace(/^workspace_/, "")}` as Key;
+      toast(t(k) !== k ? t(k, { dir: shortPath(dir) }) : errMsg(e));
     } finally {
       setBusy(false);
     }

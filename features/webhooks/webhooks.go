@@ -40,6 +40,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/routines"
 	"github.com/hedeqiang/crewbase/features/webhooks/verifiers"
 	"github.com/hedeqiang/crewbase/features/workflows"
+	"github.com/hedeqiang/crewbase/internal/ids"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -191,7 +192,7 @@ func (s *Service) SaveEndpoint(team, id, by string, in EndpointInput) (Endpoint,
 		}
 		e = cur
 	} else {
-		e = Endpoint{ID: newID("ep"), Team: team, Enabled: true, Provider: verifiers.GitHub, Mode: agent.ModeSandbox, By: by, Created: s.now().UTC()}
+		e = Endpoint{ID: ids.New("ep", 6), Team: team, Enabled: true, Provider: verifiers.GitHub, Mode: agent.ModeSandbox, By: by, Created: s.now().UTC()}
 	}
 	set := func(dst *string, v *string) {
 		if v != nil {
@@ -465,7 +466,7 @@ func (s *Service) Ingest(ctx context.Context, e Endpoint, h http.Header, body []
 	now := s.now().UTC()
 	rateKey := e.ID + "\x00" + via
 	viaLabel, _, _ := strings.Cut(via, ":")
-	d := &Delivery{ID: newID("dl"), Dir: "in", Team: e.Team, Endpoint: e.ID, Name: e.Name, Via: viaLabel, At: now, Updated: now, Headers: keepHeaders(e.Provider, h)}
+	d := &Delivery{ID: ids.New("dl", 6), Dir: "in", Team: e.Team, Endpoint: e.ID, Name: e.Name, Via: viaLabel, At: now, Updated: now, Headers: keepHeaders(e.Provider, h)}
 	sec, err := s.secret(ctx, e.Secret)
 	if err != nil {
 		d.Status, d.Error = StRejected, "the endpoint's secret is not available"
@@ -903,7 +904,7 @@ func (s *Service) Replay(ctx context.Context, team, id, by string, dry bool) (De
 	}
 	body := old.rawBody()
 	now := s.now().UTC()
-	d := &Delivery{ID: newID("dl"), Dir: "in", Team: e.Team, Endpoint: e.ID, Name: e.Name, Event: old.Event, Key: old.Key, Via: "replay", At: now, Headers: old.Headers}
+	d := &Delivery{ID: ids.New("dl", 6), Dir: "in", Team: e.Team, Endpoint: e.ID, Name: e.Name, Event: old.Event, Key: old.Key, Via: "replay", At: now, Headers: old.Headers}
 	d.keepBody(body)
 	s.handle(ctx, e, decode(old.Event, h, body), d, dry, true)
 	if !dry {

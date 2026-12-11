@@ -1,6 +1,6 @@
 import "../../styles/22a-chat-to-routine.css";
 import "../../styles/07e-settings-extras.css";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, CalendarClock, Check, Hand, MessageSquare, Play, RefreshCw, Trash, Workflow as WorkflowIcon, X } from "lucide-react";
 import { API, parseRef, type AutoDraft, type Routine, type WfRun, type WfStep, type Workflow } from "../../api";
 import { t } from "../../i18n";
@@ -8,6 +8,8 @@ import { modeLabel, shortModel } from "../../format";
 import { openSession, useStore } from "../../store";
 import { AgentSelect, ModeSeg, RoutineRuns, runPill, ScheduleField } from "../settings/Automation";
 import { openAutomation, scheduleLabel } from "../scheduleUtil";
+import { usePolling } from "../../lib/usePolling";
+import { errMsg } from "../../lib/errors";
 
 export interface AutoDraftAnchor {
   item: string;
@@ -19,7 +21,6 @@ type Scope = "turn" | "all";
 type Kind = "routine" | "workflow";
 type Made = { kind: "routine"; r: Routine; trial: boolean } | { kind: "workflow"; w: Workflow; run?: string };
 
-const errMsg = (e: any) => e?.message ?? String(e);
 const PRESETS = ["daily 09:00", "weekly fri 17:00", "every 1h"];
 
 /** The routine prompt: what each run does, then what counts as quiet. */
@@ -355,25 +356,17 @@ function MadeCard({ made, anchor, onClose }: { made: Made; anchor: string; onClo
 /** The trial run of a new workflow, step by step, until it ends. */
 function WfTrial({ run, steps }: { run: string; steps: WfStep[] }) {
   const [rv, setRv] = useState<WfRun | null>(null);
-  useEffect(() => {
-    let stop = false;
-    let iv = 0;
-    const load = () =>
-      API.workflowRun(run).then(
-        (x) => {
-          if (stop) return;
-          setRv(x);
-          if (x.status !== "running" && x.status !== "waiting") window.clearInterval(iv);
-        },
-        () => {},
-      );
-    void load();
-    iv = window.setInterval(load, 3000);
-    return () => {
-      stop = true;
-      window.clearInterval(iv);
-    };
-  }, [run]);
+  const ended = !!rv && rv.id === run && rv.status !== "running" && rv.status !== "waiting";
+  const runRef = useRef(run);
+  runRef.current = run;
+  usePolling(
+    async () => {
+      const x = await API.workflowRun(run);
+      if (runRef.current === run) setRv(x);
+    },
+    3000,
+    { enabled: !ended },
+  );
   return (
     <div className="c2r-trial">
       <span className="small">

@@ -5,9 +5,9 @@ import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, LogIn, MoreHorizontal, Plus, ShieldAlert, Timer } from "lucide-react";
 import { API, type McpServer } from "../../../api";
 import { t, type Key } from "../../../i18n";
-import { toast, useStore } from "../../../store";
+import { toast, toastError, useStore } from "../../../store";
 import { Popover, useMenu } from "../../Popover";
-import { errMsg, MCP_TONE, McpForm, McpSkills, McpTools, PluginCards, stateLabel } from "../ExtParts";
+import { MCP_TONE, McpForm, McpSkills, McpTools, PluginCards, stateLabel } from "../ExtParts";
 
 // Brand icons from LobeHub Icons (@lobehub/icons-static-svg, MIT), as in
 // ProviderMark, where the package has the mark; the others are the
@@ -103,7 +103,7 @@ export function InstalledView({ d, q, reload, reloadMarket, onApprove, onSignIn,
       if (ok) toast(ok);
       reload();
     } catch (e) {
-      toast(errMsg(e));
+      toastError(e);
     } finally {
       setBusy(null);
     }

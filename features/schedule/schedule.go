@@ -8,9 +8,7 @@ package schedule
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +21,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/ids"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -43,10 +42,10 @@ type Job struct {
 	Secret    string    `json:"secret,omitempty"`
 	SecretRef string    `json:"secretRef,omitempty"`
 	LastFire  time.Time `json:"lastFire,omitzero"`
-	LastKey  string    `json:"lastKey,omitempty"`
-	NextFire time.Time `json:"nextFire,omitzero"`
-	Fires    int       `json:"fires"`
-	LastErr  string    `json:"lastError,omitempty"`
+	LastKey   string    `json:"lastKey,omitempty"`
+	NextFire  time.Time `json:"nextFire,omitzero"`
+	Fires     int       `json:"fires"`
+	LastErr   string    `json:"lastError,omitempty"`
 }
 
 // IsWebhook reports whether the job is triggered by HTTP.
@@ -180,23 +179,17 @@ func (s *Service) listLocked() []Job {
 	return out
 }
 
-func randID(prefix string, n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return prefix + hex.EncodeToString(b)
-}
-
 // Add creates a job. Webhook jobs get a random secret.
 func (s *Service) Add(j Job) (Job, error) {
 	if j.Owner == "" {
 		return j, errors.New("job owner is required")
 	}
 	if j.ID == "" {
-		j.ID = randID("job_", 6)
+		j.ID = ids.New("job_", 6)
 	}
 	var plainSecret string
 	if j.IsWebhook() {
-		plainSecret = randID("", 16)
+		plainSecret = ids.New("", 16)
 		if ref, ok := s.storeSecret(j.ID, plainSecret); ok {
 			j.SecretRef = ref
 			j.Secret = ""
@@ -379,7 +372,7 @@ func (s *Service) Trigger(ctx context.Context, id, key string, body json.RawMess
 		return errors.New("job is disabled")
 	}
 	if key == "" {
-		key = randID("", 8)
+		key = ids.New("", 8)
 	}
 	key = j.ID + "#" + key
 	for k, t := range s.seen {
@@ -436,7 +429,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		if err != nil {
 			return err
 		}
-		c.Go(func(ctx context.Context) {
+		c.GoLoop("schedule/tick", kernel.Supervised(func(ctx context.Context) {
 			t := time.NewTicker(time.Second)
 			defer t.Stop()
 			for {
@@ -447,7 +440,7 @@ var Plugin = kernel.Register(kernel.Spec{
 					s.Tick(ctx)
 				}
 			}
-		})
+		}))
 		return c.Provide(ServiceKey, s)
 	},
 })

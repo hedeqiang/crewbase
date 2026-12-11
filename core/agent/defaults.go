@@ -143,21 +143,36 @@ func (r *Registry) triggerAdoptDefaults() {
 	if !r.adopting.CompareAndSwap(false, true) {
 		return
 	}
-	r.c.Go(func(ctx context.Context) {
+	// Supervised: a panicking pass re-marks the work pending and keeps the
+	// adopting flag, so GoLoop retries it after a backoff instead of leaving
+	// the flag stuck (which would disable adoption for the whole process).
+	r.c.GoLoop("agent/adopt-defaults", kernel.Supervised(func(ctx context.Context) {
 		for {
 			for r.adoptPending.Swap(false) {
 				if ctx.Err() != nil {
 					r.adopting.Store(false)
 					return
 				}
-				r.adoptDefaults(ctx)
+				r.adoptDefaultsGuarded(ctx)
 			}
 			r.adopting.Store(false)
 			if !r.adoptPending.Load() || !r.adopting.CompareAndSwap(false, true) {
 				return
 			}
 		}
-	})
+	}))
+}
+
+// adoptDefaultsGuarded runs adoptDefaults, re-marking the work pending if it
+// panics so the supervised retry picks it up again.
+func (r *Registry) adoptDefaultsGuarded(ctx context.Context) {
+	defer func() {
+		if p := recover(); p != nil {
+			r.adoptPending.Store(true)
+			panic(p)
+		}
+	}()
+	r.adoptDefaults(ctx)
 }
 
 // adoptDefaults moves agents that still have the built-in model order,

@@ -11,7 +11,7 @@ import {
 import { API, type AgentView, type GitCheck, type GitPRView, type GitRepoView, type GitReview, type GitWorktree } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago } from "../../format";
-import { toast, useStore } from "../../store";
+import { toast, toastError, useStore } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { Markdown } from "../Markdown";
 import { Skeleton } from "../Skeleton";
@@ -53,7 +53,7 @@ function usePRView(agent: string, pr: ThePR) {
     (async () => {
       if (rid && n > 0) await API.gitPRSync(agent, rid, pr.number).catch(() => undefined);
       const x = await API.gitPR(agent, pr.number);
-      if (live) (setV(x), setErr(""));
+      if (live) { setV(x); setErr(""); }
     })()
       .catch((e) => live && setErr(errOf(e)))
       .finally(() => live && setLoading(false));
@@ -166,7 +166,7 @@ function PushUpdate({ agent, worktree, branch, ahead, onDone }: { agent: AgentVi
             toast(t("git.pushed", { branch }));
             onDone();
           } catch (e) {
-            toast(errOf(e));
+            toastError(e);
           } finally {
             setBusy(false);
           }
@@ -485,7 +485,7 @@ export function Done({ agent, pr, worktree, compact, reload }: { agent: AgentVie
       await API.gitRemoveWorktree(agent.id, worktree.id, dirty);
       toast(t("git.removed"));
     } catch (e) {
-      toast(errOf(e));
+      toastError(e);
     } finally {
       setBusy(false);
       reload();

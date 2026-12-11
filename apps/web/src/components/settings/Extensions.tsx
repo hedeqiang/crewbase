@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { UpdatesSection, useAddonUpdates } from "./Updates";
 import { Search, X } from "lucide-react";
 import { API, DEFAULT_TEAM, type McpServer, type PluginView } from "../../api";
@@ -64,7 +64,7 @@ export function Extensions() {
   // events can trigger reloads in quick succession: only the newest answer
   // counts, and a failed reload keeps what is shown (empty only at first)
   const seq = useRef(0);
-  const reload = () => {
+  const reload = useCallback(() => {
     const n = ++seq.current;
     const ok = () => n === seq.current;
     catalogAPI.list().then(
@@ -83,18 +83,22 @@ export function Extensions() {
       (r) => ok() && setD((x) => ({ ...x, plugins: r.plugins ?? [] })),
       () => ok() && setD((x) => ({ ...x, plugins: x.plugins ?? [] })),
     );
-  };
-  const reloadMarket = () =>
-    API.market().then(
-      (r) => setD((x) => ({ ...x, market: r.plugins ?? [], marketErr: null })),
-      (e) => setD((x) => ({ ...x, market: [], marketErr: errMsg(e) })),
-    );
+  }, []);
+  const reloadMarket = useCallback(
+    () =>
+      API.market().then(
+        (r) => setD((x) => ({ ...x, market: r.plugins ?? [], marketErr: null })),
+        (e) => setD((x) => ({ ...x, market: [], marketErr: errMsg(e) })),
+      ),
+    [],
+  );
+  // tick: an extension changed somewhere (an event)
   useEffect(() => {
     reload();
-  }, [tick]);
+  }, [reload, tick]);
   useEffect(() => {
     void reloadMarket();
-  }, []);
+  }, [reloadMarket]);
 
   const shared: Shared = {
     d,

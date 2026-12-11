@@ -19,7 +19,7 @@ import { Check, Copy, FolderGit2, GitBranch, RefreshCw, Send, Settings2, ShieldC
 import { API, type AgentView, type GitCommit, type GitPRSummary, type GitRepoView } from "../api";
 import { t } from "../i18n";
 import { copyText } from "../clipboard";
-import { openSettings, toast, useStore } from "../store";
+import { openSettings, toast, toastError, useStore } from "../store";
 import "../styles/10-preview-files.css";
 import "../styles/15-code.css";
 import "../styles/20-code-pr.css";
@@ -67,7 +67,7 @@ function Repo({ agent, session, view, n, reload, review, setReview, showAll, set
   const github = !!view.origin?.github;
   const diffs = useDiffs(agent.id, undefined, n);
   const notes = useNotes(agent.id);
-  const reviews = view.reviews ?? [];
+  const reviews = useMemo(() => view.reviews ?? [], [view.reviews]);
   // this conversation's pull request: a review with one, of the folder's
   // branch or opened in this conversation (a sub-agent's, in its worktree);
   // an open one first, else the newest
@@ -225,7 +225,7 @@ function NoRepo({ agent, reason, onDone }: { agent: AgentView; reason?: string; 
               toast(t("code.inited"));
               onDone();
             } catch (e) {
-              toast(errOf(e));
+              toastError(e);
             } finally {
               setBusy(false);
             }

@@ -4,11 +4,13 @@ import { useEffect, useState } from "react";
 import { API, type MemberView } from "../../api";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
-import { openSettings, setState, toast, useStore } from "../../store";
+import { openSettings, setState, toast, toastError, useStore } from "../../store";
 import { Popover, useMenu } from "../Popover";
 import { Head } from "../Settings";
 import { PersonDot } from "./Teams";
 import { confirmDialog } from "../Confirm";
+import { Dialog } from "../Dialog";
+import { errMsg, errStatus } from "../../lib/errors";
 
 const ROLES = ["admin", "member", "viewer"] as const;
 type Role = (typeof ROLES)[number];
@@ -30,8 +32,8 @@ export function Team() {
       setList(r.members);
       setApprovable(r.approvable);
       setOwnerDevices(r.ownerDevices);
-    } catch (e: any) {
-      setErr(e?.status === 404 ? t("dev.old") : e?.message ?? String(e));
+    } catch (e) {
+      setErr(errStatus(e) === 404 ? t("dev.old") : errMsg(e));
     }
   };
   useEffect(() => {
@@ -42,8 +44,8 @@ export function Team() {
     try {
       const r = await API.updateMember(m.id, b);
       setList((xs) => xs?.map((x) => (x.id === m.id ? { ...x, ...r } : x)) ?? null);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   const remove = async (m: MemberView) => {
@@ -52,8 +54,8 @@ export function Team() {
       await API.removeMember(m.id);
       toast(t("team.removed", { name: m.name }));
       void load();
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   const pairFor = (m: MemberView) => {
@@ -303,16 +305,15 @@ function AddMemberDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (
       const m = await API.addTeamMember({ name: name.trim(), role });
       toast(t("team.added", { name: m.name }));
       onAdded(m, pair);
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(false);
     }
   };
   return (
     <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="amTitle">
+      <Dialog onClose={onClose} labelledBy="amTitle">
         <div className="mhd">
           <h3 id="amTitle">{t("team.add")}</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
@@ -357,7 +358,7 @@ function AddMemberDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (
             </button>
           </div>
         </form>
-      </div>
+      </Dialog>
     </>
   );
 }

@@ -6,6 +6,7 @@ import { AlertCircle, File, FileImage, FileSpreadsheet, FileText, Presentation, 
 import { API, uploadFile, useRawURL, type Attachment } from "../api";
 import { t } from "../i18n";
 import { getState, setState, toast, useStore, type PendingFile } from "../store";
+import { errMsg } from "../lib/errors";
 
 export const MAX_FILES = 10;
 const MAX_BYTES = 30 << 20;
@@ -52,7 +53,7 @@ export function addFiles(session: string, agent: string, files: File[]) {
     setState((s) => ({ attach: { ...s.attach, [session]: [...(s.attach[session] ?? []), p] } }));
     uploadFile(agent, f, name).then(
       (att) => update(session, id, { state: "ok", att, mime: att.mime }),
-      (e) => update(session, id, { state: "err", error: e?.message ?? String(e) }),
+      (e) => update(session, id, { state: "err", error: errMsg(e) }),
     );
   }
 }
@@ -81,7 +82,7 @@ export function addLibraryFile(session: string, agent: string, d: LibDrag) {
   setState((s) => ({ attach: { ...s.attach, [session]: [...(s.attach[session] ?? []), p] } }));
   API.attachLibrary(d.team, d.id, agent).then(
     (att) => update(session, id, { state: "ok", att, mime: att.mime }),
-    (e) => update(session, id, { state: "err", error: e?.message ?? String(e) }),
+    (e) => update(session, id, { state: "err", error: errMsg(e) }),
   );
 }
 

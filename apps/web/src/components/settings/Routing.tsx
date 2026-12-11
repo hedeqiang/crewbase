@@ -4,10 +4,11 @@ import { ArrowDown, ArrowUp, Plus, RefreshCw, X } from "lucide-react";
 import { API, parseRef, refString, type ModelKind, type TaskRoute } from "../../api";
 import { t, type Key } from "../../i18n";
 import { allModels, effortLabel, findModel, findProvider, modelLabel, modelMeta, modelOff, providerName, until } from "../../format";
-import { refreshModels, toast, useStore } from "../../store";
+import { refreshModels, toast, toastError, useStore } from "../../store";
 import { effortsFor } from "../ModelPicker";
 import { ProviderMark } from "../ProviderMark";
 import { useSettingsData } from "../Settings";
+import { errMsg } from "../../lib/errors";
 
 /** 模型 › 路由与切换. */
 export function Routing() {
@@ -103,8 +104,8 @@ function Background() {
       await load();
       toast(t("panel.saved"));
       window.dispatchEvent(new Event("crewbase:task-routes"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     }
   };
   return (
@@ -209,8 +210,8 @@ function Exhausted() {
       await API.resetModel(m);
       await refreshModels();
       toast(t("rt.resetDone", { model: m }));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
     } finally {
       setBusy(null);
     }
@@ -327,7 +328,7 @@ function Routes() {
         setTasks(r.tasks ?? []);
         setDirty(false);
       },
-      (e) => setErr(e?.message ?? String(e)),
+      (e) => setErr(errMsg(e)),
     );
   const pending = useRef(false);
   pending.current = dirty;
@@ -375,8 +376,8 @@ function Routes() {
       }
       toast(t("panel.saved"));
       window.dispatchEvent(new Event("crewbase:routes"));
-    } catch (e: any) {
-      toast(e?.message ?? String(e));
+    } catch (e) {
+      toastError(e);
       // what is on screen was not saved: show what is
       if (n === edits.current) void load();
     }

@@ -50,13 +50,13 @@ func TestSecretNameAndRef(t *testing.T) {
 	}
 
 	cases := map[string]string{
-		"STRIPE_API_KEY":             "stripe_api_key",
-		"My GitHub Token!":           "my_github_token",
-		"openai":                     "openai_secret",
-		"provider-custom":            "user_provider-custom",
-		"slack-bot":                  "slack-bot_secret",
-		"vault:crewbase/my_key":      "my_key",
-		"   ":                        "secret",
+		"STRIPE_API_KEY":        "stripe_api_key",
+		"My GitHub Token!":      "my_github_token",
+		"openai":                "openai_secret",
+		"provider-custom":       "user_provider-custom",
+		"slack-bot":             "slack-bot_secret",
+		"vault:crewbase/my_key": "my_key",
+		"   ":                   "secret",
 	}
 	for in, want := range cases {
 		got := NormalizeSecretName(in)
