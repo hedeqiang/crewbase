@@ -61,7 +61,7 @@ const WORK_KINDS: { key: Key; tools: string[] }[] = [
   { key: "work.ran", tools: ["bash", "computer_script", "computer_shortcut"] },
   { key: "work.read", tools: ["read_file", "list_dir", "library_read", "note_read"] },
   { key: "work.searched", tools: ["web_search", "library_search", "search_tools", "grep_search", "glob_files"] },
-  { key: "work.queried", tools: ["ds_list", "ds_search_schema", "ds_describe", "ds_query", "ds_save_verified"] },
+  { key: "work.queried", tools: ["ds_list", "ds_search_schema", "ds_describe", "ds_query", "ds_save_verified", "ds_send_lark"] },
   { key: "work.opened", tools: ["web_fetch", "browser_open", "browser_navigate"] },
   { key: "work.made", tools: ["show_page", "image_generate", "video_generate", "preview_open"] },
   { key: "work.handed", tools: ["delegate"] },
@@ -642,6 +642,7 @@ const TOOL_LABELS: Record<string, Key> = {
   ds_describe: "ds.tool.describe",
   ds_query: "ds.tool.query",
   ds_save_verified: "ds.tool.saveVerified",
+  ds_send_lark: "ds.tool.sendLark",
 };
 export const toolLabel = (name: string) => (TOOL_LABELS[name] ? t(TOOL_LABELS[name]) : "");
 /** tools whose main argument is prose (a task, a prompt), not code */

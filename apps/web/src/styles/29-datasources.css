@@ -1412,6 +1412,79 @@
 .ds-testbanner.ok { background: var(--ok-soft); color: var(--ok-text); }
 .ds-testbanner.err { background: var(--danger-soft); color: var(--danger-text); }
 
+/* ---- Send to Feishu / Lark Modal ---- */
+.modal.ds-modal.ds-lark-modal {
+  width: min(580px, calc(100vw - 32px));
+}
+.ds-lark-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--r-10);
+  background: var(--sunken);
+}
+.ds-lark-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--r-8);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ds-lark-tabs button:hover {
+  color: var(--text);
+}
+.ds-lark-tabs button.on {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(20, 20, 20, .06);
+}
+.ds-btmodes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.ds-btmode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 11px;
+  border-radius: var(--r-10);
+  border: 1px solid var(--border);
+  background: var(--raised);
+  text-align: left;
+  transition: border-color var(--dur-hover) ease, background var(--dur-hover) ease;
+}
+.ds-btmode:hover {
+  border-color: var(--border2);
+  background: var(--surface);
+}
+.ds-btmode.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ds-btmode b {
+  font-size: var(--fs-12);
+  font-weight: 650;
+  color: var(--text);
+}
+.ds-btmode.on b {
+  color: var(--accent-text);
+}
+.ds-btmode span {
+  font-size: var(--fs-11);
+  color: var(--muted);
+  line-height: 1.4;
+}
+
 @container (max-width: 780px) {
   .ds-schema-split {
     grid-template-columns: minmax(0, 1fr);

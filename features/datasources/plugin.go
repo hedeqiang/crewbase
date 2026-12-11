@@ -11,6 +11,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/audit"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/features/lark"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -21,8 +22,8 @@ type Config struct {
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/datasources",
 	Inject:      []string{tools.ServiceKey},
-	Optional:    []string{gateway.ServiceKey, credentials.ServiceKey, audit.ServiceKey, prompt.ServiceKey},
-	Description: "Enterprise read-only data sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, SQLite/CSV) with PII masking, schema indexing, business glossary, verified queries, and NL2SQL/NL2DSL tools.",
+	Optional:    []string{gateway.ServiceKey, credentials.ServiceKey, audit.ServiceKey, prompt.ServiceKey, lark.ServiceKey},
+	Description: "Enterprise read-only data sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, Aliyun SLS, SQLite/CSV) with PII masking, schema indexing, business glossary, verified queries, NL2SQL/NL2DSL tools, and Feishu/Lark export.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
@@ -33,6 +34,9 @@ var Plugin = kernel.Register(kernel.Spec{
 		svc, err := NewService(cfg.Dir, creds, aud)
 		if err != nil {
 			return err
+		}
+		if larkSvc, ok := kernel.Lookup[*lark.Service](c, lark.ServiceKey); ok {
+			svc.SetLarkRunner(larkSvc)
 		}
 		if err := c.Provide(ServiceKey, svc); err != nil {
 			return err
@@ -207,6 +211,54 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 				return nil, gateway.BadRequest("%s", err.Error())
 			}
 			return map[string]any{"datasource": v}, nil
+		},
+	})
+	gw.Handle(c, gateway.Route{
+		Method: "GET",
+		Path:   "/api/datasources/lark/status",
+		Handle: func(_ context.Context, _ *gateway.Request) (any, error) {
+			return s.LarkStatus(), nil
+		},
+	})
+	gw.Handle(c, gateway.Route{
+		Method: "GET",
+		Path:   "/api/datasources/lark/chats",
+		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+			q := r.HTTP.URL.Query().Get("q")
+			as := r.HTTP.URL.Query().Get("as")
+			chats, err := s.ListLarkChats(ctx, q, as)
+			if err != nil {
+				return nil, gateway.BadRequest("%s", err.Error())
+			}
+			return map[string]any{"chats": chats}, nil
+		},
+	})
+	gw.Handle(c, gateway.Route{
+		Method: "GET",
+		Path:   "/api/datasources/lark/bitable/tables",
+		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+			appRef := r.HTTP.URL.Query().Get("app")
+			as := r.HTTP.URL.Query().Get("as")
+			tok, tables, err := s.ListLarkBitableTables(ctx, appRef, as)
+			if err != nil {
+				return nil, gateway.BadRequest("%s", err.Error())
+			}
+			return map[string]any{"appToken": tok, "tables": tables}, nil
+		},
+	})
+	gw.Handle(c, gateway.Route{
+		Method: "POST",
+		Path:   "/api/datasources/lark/send",
+		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+			var req LarkSendRequest
+			if err := r.Decode(&req); err != nil {
+				return nil, gateway.BadRequest("%s", err.Error())
+			}
+			res, err := s.SendToLark(ctx, req, "user:desktop", "", "")
+			if err != nil {
+				return nil, gateway.BadRequest("%s", err.Error())
+			}
+			return res, nil
 		},
 	})
 }
@@ -488,6 +540,89 @@ func (s *Service) agentTools() []*tools.Tool {
 					return tools.Errorf("%v", err), nil
 				}
 				return tools.Text(fmt.Sprintf("Saved verified query to %q.", cfg.Name)), nil
+			},
+		},
+		{
+			Name:        "ds_send_lark",
+			Description: "Deliver masked data source query results directly to Feishu / Lark via host lark-cli: send an interactive IM card to a group/user (`target='im'`), export/append/idempotent-upsert into a Bitable (`target='bitable'`), or create a Cloud Doc report (`target='doc'`). Pass `result_id` from a recent `ds_query` to avoid re-querying, or pass `datasource` + `query` directly.",
+			Params: tools.Schema(map[string]any{
+				"target":        tools.Prop("string", "Delivery target: 'im' (group/DM interactive card), 'bitable' (multi-dimensional table), or 'doc' (cloud document)."),
+				"result_id":     tools.Prop("string", "Optional resultId (qr_...) from a recent ds_query call in this session."),
+				"datasource":    tools.Prop("string", "Data source ID or name (required if result_id is omitted)."),
+				"query":         tools.Prop("string", "Read-only SQL, ES DSL, or SLS query (required if result_id is omitted)."),
+				"index":         tools.Prop("string", "Optional ES index or Aliyun SLS Logstore name."),
+				"from":          tools.Prop("string", "Optional start time for Aliyun SLS (e.g. '-24h')."),
+				"to":            tools.Prop("string", "Optional end time for Aliyun SLS (e.g. 'now')."),
+				"title":         tools.Prop("string", "Title for the IM card, Bitable app, or Cloud Doc."),
+				"summary":       tools.Prop("string", "Concise analytical conclusion / key takeaways shown above the table."),
+				"receive_id":    tools.Prop("string", "For target='im': Feishu chat_id (oc_...), open_id (ou_...), or email."),
+				"bitable_mode":  tools.Prop("string", "For target='bitable': 'create_app' (new Bitable), 'create_table' (new snapshot sub-table), 'append' (add rows), or 'upsert' (idempotent update-or-insert by key_column; never clears existing rows)."),
+				"bitable_app":   tools.Prop("string", "For create_table/append/upsert: existing Feishu Bitable URL or app_token."),
+				"bitable_table": tools.Prop("string", "For append/upsert: target table_id (tbl...); for create_app/create_table: new table name."),
+				"key_column":    tools.Prop("string", "Required for bitable_mode='upsert': primary key column name used to match existing records."),
+				"as":            tools.Prop("string", "Optional lark-cli identity override: 'user' or 'bot'."),
+			}, "target"),
+			Category: tools.CategoryWrite,
+			Classify: func(call tools.Call) (string, string) {
+				target := strings.TrimSpace(call.String("target"))
+				title := strings.TrimSpace(call.String("title"))
+				mode := strings.TrimSpace(call.String("bitable_mode"))
+				desc := fmt.Sprintf("ds_send_lark target=%s", target)
+				if mode != "" {
+					desc += " mode=" + mode
+				}
+				if title != "" {
+					desc += " " + title
+				}
+				return tools.CategoryWrite, desc
+			},
+			Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
+				var a struct {
+					Target       string `json:"target"`
+					ResultID     string `json:"result_id"`
+					Datasource   string `json:"datasource"`
+					Query        string `json:"query"`
+					Index        string `json:"index"`
+					From         string `json:"from"`
+					To           string `json:"to"`
+					Title        string `json:"title"`
+					Summary      string `json:"summary"`
+					ReceiveID    string `json:"receive_id"`
+					BitableMode  string `json:"bitable_mode"`
+					BitableApp   string `json:"bitable_app"`
+					BitableTable string `json:"bitable_table"`
+					KeyColumn    string `json:"key_column"`
+					As           string `json:"as"`
+				}
+				if err := call.Decode(&a); err != nil {
+					return tools.Errorf("invalid args: %v", err), nil
+				}
+				sid := ""
+				if call.Session != nil {
+					sid = call.Session.ID()
+				}
+				res, err := s.SendToLark(ctx, LarkSendRequest{
+					Target:       a.Target,
+					ResultID:     a.ResultID,
+					Datasource:   a.Datasource,
+					Query:        a.Query,
+					Index:        a.Index,
+					From:         a.From,
+					To:           a.To,
+					Title:        a.Title,
+					Summary:      a.Summary,
+					ReceiveID:    a.ReceiveID,
+					BitableMode:  a.BitableMode,
+					BitableApp:   a.BitableApp,
+					BitableTable: a.BitableTable,
+					KeyColumn:    a.KeyColumn,
+					As:           a.As,
+				}, "agent:"+call.Agent, call.Agent, sid)
+				if err != nil {
+					return tools.Errorf("%v", err), nil
+				}
+				raw, _ := json.MarshalIndent(res, "", "  ")
+				return tools.Result{Content: string(raw), Data: res}, nil
 			},
 		},
 	}

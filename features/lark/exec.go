@@ -78,6 +78,39 @@ func (s *Service) run(ctx context.Context, args []string, cwd, stdin string) (ex
 	return s.execBin(ctx, s.resolveBinary(), args, cwd, stdin)
 }
 
+// Ready reports whether lark-cli is installed and enabled along with cached brand/identity.
+func (s *Service) Ready() (enabled, installed bool, brand, identity string) {
+	bin := s.resolveBinary()
+	installed = bin != ""
+	s.mu.Lock()
+	enabled = s.st.Enabled && installed
+	brand = s.cachedAuth.Brand
+	identity = s.cachedAuth.Identity
+	s.mu.Unlock()
+	return enabled, installed, brand, identity
+}
+
+// Exec runs a host-managed lark-cli command (auto-injecting `--format json` where appropriate)
+// so sibling Crewbase plugins (such as @crewbase/datasources) can reuse credentials and proxy settings.
+func (s *Service) Exec(ctx context.Context, args []string, stdin string) (stdout, stderr string, exitCode int, err error) {
+	bin := s.resolveBinary()
+	if bin == "" {
+		return "", "", -1, errors.New("lark-cli is not installed")
+	}
+	s.mu.Lock()
+	enabled := s.st.Enabled
+	s.mu.Unlock()
+	if !enabled {
+		return "", "", -1, errors.New("lark-cli plugin is disabled")
+	}
+	argv := append([]string(nil), args...)
+	if shouldInjectFormatJSON(argv) {
+		argv = append(argv, "--format", "json")
+	}
+	res, err := s.execBin(ctx, bin, argv, "", stdin)
+	return res.Stdout, res.Stderr, res.ExitCode, err
+}
+
 func clipOutput(s string) string {
 	if len(s) <= maxOutputBytes {
 		return s

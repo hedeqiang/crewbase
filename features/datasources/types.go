@@ -65,11 +65,12 @@ type DataSourceConfig struct {
 	// Guardrails & access control.
 	MaxRows     int                 `json:"maxRows,omitempty"`    // default 500
 	TimeoutSec  int                 `json:"timeoutSec,omitempty"` // default 15
-	AllowTables []string            `json:"allowTables,omitempty"`
-	DenyTables  []string            `json:"denyTables,omitempty"`
-	Agents      []string            `json:"agents,omitempty"` // empty = all agents allowed
-	AutoMaskPII bool                `json:"autoMaskPii"`
-	MaskRules   map[string]MaskMode `json:"maskRules,omitempty"` // "table.col" or "col" -> mode
+	AllowTables         []string            `json:"allowTables,omitempty"`
+	DenyTables          []string            `json:"denyTables,omitempty"`
+	Agents              []string            `json:"agents,omitempty"` // empty = all agents allowed
+	AutoMaskPII         bool                `json:"autoMaskPii"`
+	MaskRules           map[string]MaskMode `json:"maskRules,omitempty"` // "table.col" or "col" -> mode
+	BlockExternalExport bool                `json:"blockExternalExport,omitempty"`
 
 	// Semantic layer for NL2SQL / NL2DSL accuracy.
 	Glossary []GlossaryTerm  `json:"glossary,omitempty"`
@@ -155,6 +156,7 @@ type QueryRequest struct {
 }
 
 type QueryResult struct {
+	ResultID       string       `json:"resultId,omitempty"`
 	DatasourceID   string       `json:"datasourceId"`
 	DatasourceName string       `json:"datasourceName"`
 	Driver         DriverKind   `json:"driver"`

@@ -864,6 +864,7 @@ export interface DataSourceConfig {
   agents?: string[];
   autoMaskPii: boolean;
   maskRules?: Record<string, MaskMode>;
+  blockExternalExport?: boolean;
   glossary?: GlossaryTerm[];
   verified?: VerifiedQuery[];
   createdAt?: string;
@@ -937,6 +938,7 @@ export interface DataSourceQueryReq {
 }
 
 export interface DataSourceQueryResult {
+  resultId?: string;
   datasourceId: string;
   datasourceName: string;
   driver: DataSourceDriver;
@@ -954,6 +956,64 @@ export interface DataSourceQueryResult {
   explain?: string;
 }
 
+export interface LarkStatusInfo {
+  ready: boolean;
+  installed: boolean;
+  enabled: boolean;
+  brand?: string;
+  identity?: string;
+}
+
+export interface LarkChatItem {
+  chatId: string;
+  name: string;
+  description?: string;
+  chatMode?: string;
+}
+
+export interface LarkBitableTable {
+  tableId: string;
+  name: string;
+  revision?: number;
+}
+
+export type LarkTarget = "im" | "bitable" | "doc";
+export type LarkBitableMode = "create_app" | "create_table" | "append" | "upsert";
+
+export interface LarkSendReq {
+  target: LarkTarget;
+  resultId?: string;
+  datasourceId?: string;
+  query?: string;
+  index?: string;
+  from?: string;
+  to?: string;
+  title?: string;
+  summary?: string;
+  receiveId?: string;
+  bitableMode?: LarkBitableMode;
+  bitableApp?: string;
+  bitableTable?: string;
+  keyColumn?: string;
+  as?: "" | "user" | "bot";
+}
+
+export interface LarkSendResult {
+  ok: boolean;
+  target: string;
+  url?: string;
+  messageId?: string;
+  appToken?: string;
+  tableId?: string;
+  tableName?: string;
+  docId?: string;
+  rowsTotal: number;
+  created?: number;
+  updated?: number;
+  maskedColumns?: string[];
+  datasourceName?: string;
+}
+
 export const DataSourcesAPI = {
   list: () => api<{ datasources: DataSourceView[] }>("GET", "/api/datasources"),
   get: (id: string) => api<{ datasource: DataSourceView; schema?: SchemaSnapshot | null }>("GET", `/api/datasources/${enc(id)}`),
@@ -966,6 +1026,20 @@ export const DataSourcesAPI = {
   addVerified: (id: string, vq: { question: string; query: string; index?: string; note?: string }) =>
     api<{ datasource: DataSourceView }>("POST", `/api/datasources/${enc(id)}/verified`, vq),
   parseUri: (uri: string) => api<Record<string, any>>("POST", "/api/datasources/parse-uri", { uri }),
+  larkStatus: () => api<LarkStatusInfo>("GET", "/api/datasources/lark/status"),
+  larkChats: (q = "", as = "") => {
+    const p = new URLSearchParams();
+    if (q) p.set("q", q);
+    if (as) p.set("as", as);
+    const qs = p.toString();
+    return api<{ chats: LarkChatItem[] }>("GET", `/api/datasources/lark/chats${qs ? "?" + qs : ""}`);
+  },
+  larkBitableTables: (app: string, as = "") => {
+    const p = new URLSearchParams({ app });
+    if (as) p.set("as", as);
+    return api<{ appToken: string; tables: LarkBitableTable[] }>("GET", `/api/datasources/lark/bitable/tables?${p.toString()}`);
+  },
+  sendToLark: (req: LarkSendReq) => api<LarkSendResult>("POST", "/api/datasources/lark/send", req),
   uploadFile: async (file: File): Promise<{ path: string; name: string }> => {
     const fd = new FormData();
     fd.append("file", file);

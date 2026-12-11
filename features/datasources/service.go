@@ -24,10 +24,13 @@ type Service struct {
 	root  string
 	creds *credentials.Service
 	audit *audit.Service
+	lark  LarkRunner
 
-	mu      sync.RWMutex
-	sources map[string]DataSourceConfig
-	schemas map[string]*SchemaSnapshot
+	mu            sync.RWMutex
+	sources       map[string]DataSourceConfig
+	schemas       map[string]*SchemaSnapshot
+	recentResults map[string]*QueryResult
+	recentOrder   []string
 }
 
 func NewService(root string, creds *credentials.Service, aud *audit.Service) (*Service, error) {
@@ -39,17 +42,53 @@ func NewService(root string, creds *credentials.Service, aud *audit.Service) (*S
 		}
 	}
 	s := &Service{
-		root:    root,
-		creds:   creds,
-		audit:   aud,
-		sources: map[string]DataSourceConfig{},
-		schemas: map[string]*SchemaSnapshot{},
+		root:          root,
+		creds:         creds,
+		audit:         aud,
+		sources:       map[string]DataSourceConfig{},
+		schemas:       map[string]*SchemaSnapshot{},
+		recentResults: map[string]*QueryResult{},
 	}
 	if err := os.MkdirAll(s.dir(), 0o700); err != nil {
 		return nil, err
 	}
 	_ = s.loadAll()
 	return s, nil
+}
+
+// SetLarkRunner attaches the optional @crewbase/lark host runner so query results
+// can be delivered directly to Feishu/Lark IM cards, Bitable, or Cloud Docs.
+func (s *Service) SetLarkRunner(r LarkRunner) {
+	s.mu.Lock()
+	s.lark = r
+	s.mu.Unlock()
+}
+
+func (s *Service) cacheResult(res *QueryResult) {
+	if res == nil {
+		return
+	}
+	if res.ResultID == "" {
+		res.ResultID = newID("qr")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.recentResults[res.ResultID]; !exists {
+		s.recentOrder = append(s.recentOrder, res.ResultID)
+	}
+	s.recentResults[res.ResultID] = res
+	for len(s.recentOrder) > 32 {
+		oldest := s.recentOrder[0]
+		s.recentOrder = s.recentOrder[1:]
+		delete(s.recentResults, oldest)
+	}
+}
+
+func (s *Service) cachedResult(id string) (*QueryResult, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	r, ok := s.recentResults[strings.TrimSpace(id)]
+	return r, ok
 }
 
 func (s *Service) dir() string           { return filepath.Join(s.root, "datasources") }
@@ -536,6 +575,7 @@ func (s *Service) ExecuteQuery(ctx context.Context, id string, req QueryRequest,
 	if err != nil {
 		return nil, err
 	}
+	s.cacheResult(res)
 
 	// Optional CSV export into agent's workspace for downstream Python/charting analysis
 	if exp := strings.TrimSpace(req.ExportFile); exp != "" && workspace != "" {
@@ -718,5 +758,8 @@ func (s *Service) RenderPrompt(agentID string) string {
 	b.WriteString("4. **Elasticsearch & Aliyun SLS**: For ES, always use `.keyword` subfields for `terms`/sorting aggregations on text fields and set `size: 0` for aggregate-only queries. For Aliyun SLS (`aliyun_sls`), pass the Logstore name in `index`, optional `from`/`to` time range (e.g. `from: \"-1h\"`, `\"-24h\"`, default last 1 hour), and use SLS search + SQL analytics (`* | SELECT ...`) for aggregations.\n")
 	b.WriteString("5. **Privacy & read-only**: All queries are strictly read-only and PII columns are masked automatically. Cite exact figures, time window, and source name clearly.\n")
 	b.WriteString("6. **Concise narrative (avoid repeating full raw tables)**: The chat UI automatically renders an interactive table/chart/CSV-export card directly below your reply for every successful `ds_query`. Do NOT duplicate an entire raw result table in Markdown unless the user explicitly asks for a Markdown table — focus your reply on key findings, rankings, ratios/comparisons, anomalies, and the exact business definition used.\n")
+	if st := s.LarkStatus(); st.Ready {
+		b.WriteString("7. **Feishu / Lark delivery (`ds_send_lark`)**: When the user asks to send query results to a Feishu/Lark group chat (IM card), Bitable (create new / append / idempotent upsert by key), or Cloud Doc, ALWAYS use `ds_send_lark` (pass the `result_id` returned by `ds_query`, or pass `datasource` + `query` directly in scheduled jobs). Never copy large row batches into `lark_cli` arguments by hand; `ds_send_lark` preserves PII masking and handles schema typing + 500-row batching automatically.\n")
+	}
 	return b.String()
 }

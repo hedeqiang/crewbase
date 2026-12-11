@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Check,
+  Clock,
   Database,
   Eye,
   EyeOff,
@@ -1368,6 +1369,19 @@ function SemanticsTab({
                       <Play size={11} />
                       {t("ds.runInPlay")}
                     </button>
+                    <button
+                      type="button"
+                      className="btn sm ghost"
+                      title={t("ds.lark.scheduleBtn")}
+                      onClick={() => {
+                        const cmd = t("ds.lark.schedulePrompt", { ds: ds.name, q: vq.question });
+                        void navigator.clipboard?.writeText(cmd);
+                        toast(t("ds.lark.scheduleCopied"));
+                      }}
+                    >
+                      <Clock size={11} />
+                      {t("ds.lark.scheduleBtn")}
+                    </button>
                     <button type="button" className="ix" title={t("ds.verifiedEdit")} onClick={() => startEditVerified(vq)}>
                       <Pencil size={13} />
                     </button>
@@ -1399,6 +1413,7 @@ function SecurityTab({
   const [maxRows, setMaxRows] = useState(ds.maxRows ?? 500);
   const [timeoutSec, setTimeoutSec] = useState(ds.timeoutSec ?? 15);
   const [autoMaskPii, setAutoMaskPii] = useState(ds.autoMaskPii);
+  const [blockExport, setBlockExport] = useState(!!ds.blockExternalExport);
   const [allowStr, setAllowStr] = useState((ds.allowTables ?? []).join(", "));
   const [denyStr, setDenyStr] = useState((ds.denyTables ?? []).join(", "));
   const [selAgents, setSelAgents] = useState<string[]>(ds.agents ?? []);
@@ -1408,6 +1423,7 @@ function SecurityTab({
     setMaxRows(ds.maxRows ?? 500);
     setTimeoutSec(ds.timeoutSec ?? 15);
     setAutoMaskPii(ds.autoMaskPii);
+    setBlockExport(!!ds.blockExternalExport);
     setAllowStr((ds.allowTables ?? []).join(", "));
     setDenyStr((ds.denyTables ?? []).join(", "));
     setSelAgents(ds.agents ?? []);
@@ -1424,6 +1440,7 @@ function SecurityTab({
         maxRows: Math.max(10, Math.min(5000, Number(maxRows) || 500)),
         timeoutSec: Math.max(3, Math.min(120, Number(timeoutSec) || 15)),
         autoMaskPii,
+        blockExternalExport: blockExport,
         allowTables: allowStr.split(",").map((x) => x.trim()).filter(Boolean),
         denyTables: denyStr.split(",").map((x) => x.trim()).filter(Boolean),
         agents: selAgents,
@@ -1454,6 +1471,10 @@ function SecurityTab({
         <label className="small" style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
           <input type="checkbox" checked={autoMaskPii} onChange={(e) => setAutoMaskPii(e.target.checked)} />
           {t("ds.sec.autoMask")}
+        </label>
+        <label className="small" style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+          <input type="checkbox" checked={blockExport} onChange={(e) => setBlockExport(e.target.checked)} />
+          {t("ds.sec.blockExport")}
         </label>
         <div className="ds-field">
           <label>{t("ds.sec.allowTables")}</label>

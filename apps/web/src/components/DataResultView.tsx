@@ -1,9 +1,10 @@
 import "../styles/29-datasources.css";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, BarChart3, BookmarkPlus, Check, Code2, Copy, Download, FileJson, ShieldAlert, Table2 } from "lucide-react";
+import { ArrowDown, ArrowUp, BarChart3, BookmarkPlus, Check, Code2, Copy, Download, FileJson, Send, ShieldAlert, Table2 } from "lucide-react";
 import { DataSourcesAPI, type DataSourceDriver, type DataSourceQueryResult } from "../api";
 import { t } from "../i18n";
 import { toast } from "../store";
+import { LarkSendModal } from "./LarkSendModal";
 
 const DRIVER_BADGE: Record<DataSourceDriver, string> = {
   mysql: "MY",
@@ -95,6 +96,7 @@ export function DataResultView({
   const [savingVq, setSavingVq] = useState(false);
   const [vqQuestion, setVqQuestion] = useState("");
   const [vqOpen, setVqOpen] = useState(false);
+  const [larkOpen, setLarkOpen] = useState(false);
 
   // Reset transient per-result UI whenever a fresh query result arrives
   useEffect(() => {
@@ -249,6 +251,17 @@ export function DataResultView({
             <button type="button" className="btn sm ghost" title={t("ds.res.exportCsv")} onClick={() => downloadCSV(res)}>
               <Download size={12} />
               {t("ds.res.exportShort")}
+            </button>
+          )}
+          {res.datasourceId && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              title={t("ds.lark.modalTitle")}
+              onClick={() => setLarkOpen(true)}
+            >
+              <Send size={12} />
+              {t("ds.lark.btn")}
             </button>
           )}
           {res.datasourceId && (
@@ -431,6 +444,7 @@ export function DataResultView({
       )}
 
       {(res.warnings?.length ?? 0) > 0 && <div className="ds-warnbox">{res.warnings!.join(" · ")}</div>}
+      {larkOpen && <LarkSendModal res={res} defaultTitle={defaultQuestion} onClose={() => setLarkOpen(false)} />}
     </div>
   );
 }
