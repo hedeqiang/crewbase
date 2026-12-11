@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -158,6 +159,24 @@ func TestRealDocker(t *testing.T) {
 	d := New(Config{Image: "alpine:3"})
 	if err := exec.Command(d.cfg.Binary, "info").Run(); err != nil {
 		t.Skip("docker daemon not available:", err)
+	}
+	// Ensure the base image is pulled locally with retries so transient Docker Hub
+	// CloudFront connection resets do not flake CI.
+	if exec.Command(d.cfg.Binary, "image", "inspect", d.cfg.Image).Run() != nil {
+		var pullErr error
+		var pullOut []byte
+		for attempt := range 3 {
+			if attempt > 0 {
+				time.Sleep(time.Duration(attempt*2) * time.Second)
+			}
+			pullOut, pullErr = exec.Command(d.cfg.Binary, "pull", d.cfg.Image).CombinedOutput()
+			if pullErr == nil {
+				break
+			}
+		}
+		if pullErr != nil {
+			t.Skipf("docker pull %s unavailable after retries: %v %s", d.cfg.Image, pullErr, pullOut)
+		}
 	}
 	wd, _ := os.Getwd()
 	base, _ := os.MkdirTemp(wd, ".dktest-")
