@@ -1,22 +1,26 @@
 package datasources
 
 import (
+	"bytes"
+	"compress/gzip"
+	"compress/zlib"
 	"context"
 	"crypto/hmac"
+	"crypto/md5"
 	"crypto/sha1"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"net/http"
 	"net/url"
-	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -120,23 +124,36 @@ func signSLSRequest(method, path string, query map[string]string, headers map[st
 	return "LOG " + accessKeyID + ":" + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func slsDo(ctx context.Context, conn ResolvedConn, method, path string, query map[string]string) ([]byte, http.Header, int, error) {
+// slsDo sends one signed SLS API request. A non-nil body is sent as JSON
+// with Content-MD5 and x-log-bodyrawsize, as the V1 signature requires.
+// Responses SLS compresses (x-log-compresstype gzip/deflate, asked for with
+// Accept-Encoding: gzip; the body is a zlib stream either way) come back
+// decompressed.
+func slsDo(ctx context.Context, conn ResolvedConn, method, path string, query map[string]string, body []byte) ([]byte, http.Header, int, error) {
 	baseURL, hostHeader, err := slsEndpoint(conn.Config)
 	if err != nil {
 		return nil, nil, 0, err
 	}
+	return slsDoAt(ctx, conn, baseURL, hostHeader, method, path, query, body)
+}
+
+// slsDoAt is slsDo against an explicit base URL and Host.
+func slsDoAt(ctx context.Context, conn ResolvedConn, baseURL, hostHeader, method, path string, query map[string]string, body []byte) ([]byte, http.Header, int, error) {
 	ak := strings.TrimSpace(conn.Config.Username)
 	sk := conn.Password
 	if ak == "" || sk == "" {
 		return nil, nil, 0, errors.New("Aliyun SLS AccessKey ID and AccessKey Secret are required")
 	}
 
-	dateStr := time.Now().UTC().Format(http.TimeFormat)
 	hdrs := map[string]string{
-		"Date":                  dateStr,
+		"Date":                  time.Now().UTC().Format(http.TimeFormat),
 		"x-log-apiversion":      "0.6.0",
 		"x-log-signaturemethod": "hmac-sha1",
-		"x-log-bodyrawsize":     "0",
+		"x-log-bodyrawsize":     strconv.Itoa(len(body)),
+	}
+	if body != nil {
+		hdrs["Content-Type"] = "application/json"
+		hdrs["Content-MD5"] = fmt.Sprintf("%X", md5.Sum(body))
 	}
 	// Optional STS SecurityToken stored via Schema field if provided
 	if sts := strings.TrimSpace(conn.Config.Schema); sts != "" {
@@ -153,7 +170,11 @@ func slsDo(ctx context.Context, conn ResolvedConn, method, path string, query ma
 		fullURL += "?" + qv.Encode()
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, fullURL, nil)
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, fullURL, rd)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -163,6 +184,7 @@ func slsDo(ctx context.Context, conn ResolvedConn, method, path string, query ma
 	}
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept-Encoding", "gzip")
 
 	tr := &http.Transport{
 		Proxy:           http.ProxyFromEnvironment,
@@ -175,11 +197,60 @@ func slsDo(ctx context.Context, conn ResolvedConn, method, path string, query ma
 		return nil, nil, 0, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, slsMaxResponse))
 	if err != nil {
 		return nil, resp.Header, resp.StatusCode, err
 	}
-	return body, resp.Header, resp.StatusCode, nil
+	out, err := slsDecompress(raw, resp.Header)
+	if err != nil {
+		return nil, resp.Header, resp.StatusCode, err
+	}
+	return out, resp.Header, resp.StatusCode, nil
+}
+
+// slsMaxResponse bounds a response body, compressed or not.
+const slsMaxResponse = 8 << 20
+
+// slsDecompress undoes the compression SLS names in x-log-compresstype (or
+// Content-Encoding); x-log-bodyrawsize, when sent, is the expected size.
+func slsDecompress(body []byte, h http.Header) ([]byte, error) {
+	kind := strings.ToLower(strings.TrimSpace(h.Get("x-log-compresstype")))
+	if kind == "" {
+		kind = strings.ToLower(strings.TrimSpace(h.Get("Content-Encoding")))
+	}
+	var r io.Reader
+	switch kind {
+	case "", "identity", "none":
+		return body, nil
+	case "gzip", "deflate":
+		// SLS sends a zlib stream (78 9c…) under both names, even "gzip";
+		// a real gzip stream (1f 8b…) is accepted too.
+		var zr io.ReadCloser
+		var err error
+		if len(body) >= 2 && body[0] == 0x1f && body[1] == 0x8b {
+			zr, err = gzip.NewReader(bytes.NewReader(body))
+		} else {
+			zr, err = zlib.NewReader(bytes.NewReader(body))
+		}
+		if err != nil {
+			return nil, fmt.Errorf("SLS %s response: %w", kind, err)
+		}
+		defer zr.Close()
+		r = zr
+	default:
+		return nil, fmt.Errorf("SLS response compressed with unsupported %q", kind)
+	}
+	out, err := io.ReadAll(io.LimitReader(r, slsMaxResponse+1))
+	if err != nil {
+		return nil, fmt.Errorf("SLS %s response: %w", kind, err)
+	}
+	if len(out) > slsMaxResponse {
+		return nil, fmt.Errorf("SLS response larger than %d bytes", slsMaxResponse)
+	}
+	if n, err := strconv.Atoi(h.Get("x-log-bodyrawsize")); err == nil && n != len(out) {
+		return nil, fmt.Errorf("SLS %s response: %d bytes, x-log-bodyrawsize says %d", kind, len(out), n)
+	}
+	return out, nil
 }
 
 func compactSLSError(body []byte) string {
@@ -211,7 +282,7 @@ func testAliyunSLS(ctx context.Context, conn ResolvedConn) TestResult {
 	body, _, code, err := slsDo(tctx, conn, "GET", "/logstores", map[string]string{
 		"offset": "0",
 		"size":   "200",
-	})
+	}, nil)
 	if err != nil {
 		return TestResult{OK: false, LatencyMs: time.Since(start).Milliseconds(), Error: err.Error()}
 	}
@@ -244,7 +315,7 @@ func syncAliyunSLSSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsho
 	body, _, code, err := slsDo(tctx, conn, "GET", "/logstores", map[string]string{
 		"offset": "0",
 		"size":   "200",
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -259,21 +330,28 @@ func syncAliyunSLSSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsho
 	}
 	sort.Strings(listResp.Logstores)
 
-	var tables []TableSchema
-	for _, ls := range listResp.Logstores {
-		cols := fetchSLSIndexCols(tctx, conn, ls)
-		for i := range cols {
-			cols[i].AutoMask = ResolveMaskMode(conn.Config, ls, cols[i].Name)
-		}
-		tables = append(tables, TableSchema{
-			Name:    ls,
-			Kind:    "logstore",
-			Columns: cols,
-		})
-		if len(tables) >= 200 {
-			break
-		}
+	if len(listResp.Logstores) > 200 {
+		listResp.Logstores = listResp.Logstores[:200]
 	}
+	// One GetIndex per logstore, a few at a time: one after another, a
+	// project with ~80 logstores used up the whole sync timeout and the
+	// rest silently lost their indexed fields.
+	tables := make([]TableSchema, len(listResp.Logstores))
+	sem := make(chan struct{}, slsIndexConcurrency)
+	var wg sync.WaitGroup
+	for i, ls := range listResp.Logstores {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			cols := fetchSLSIndexCols(tctx, conn, ls)
+			for c := range cols {
+				cols[c].AutoMask = ResolveMaskMode(conn.Config, ls, cols[c].Name)
+			}
+			tables[i] = TableSchema{Name: ls, Kind: "logstore", Columns: cols}
+		}()
+	}
+	wg.Wait()
 	return &SchemaSnapshot{
 		DatasourceID: conn.Config.ID,
 		SyncedAt:     time.Now().UTC().Format(time.RFC3339),
@@ -288,7 +366,7 @@ func fetchSLSIndexCols(ctx context.Context, conn ResolvedConn, logstore string) 
 		{Name: "__source__", Type: "text", Indexed: true, Comment: "Log source IP / host"},
 		{Name: "__topic__", Type: "text", Indexed: true, Comment: "Log topic"},
 	}
-	body, _, code, err := slsDo(ctx, conn, "GET", "/logstores/"+url.PathEscape(logstore)+"/index", nil)
+	body, _, code, err := slsDo(ctx, conn, "GET", "/logstores/"+url.PathEscape(logstore)+"/index", nil, nil)
 	if err != nil || code >= 400 {
 		return cols
 	}
@@ -442,40 +520,42 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	qctx, cancel := context.WithTimeout(ctx, conn.Timeout)
 	defer cancel()
 
-	base := map[string]string{
-		"type":  "log",
-		"from":  strconv.FormatInt(fromUnix, 10),
-		"to":    strconv.FormatInt(toUnix, 10),
-		"query": slsQuery,
-	}
+	reqBody := slsGetLogsRequest{From: fromUnix, To: toUnix, Query: slsQuery}
 	var rawLogs []map[string]any
 	incomplete := false
+	sqlLimited := int64(0) // rows SLS caps an analytic statement without LIMIT at
+	var sqlCols []string   // an analytic statement's selected columns, in order
 	if isAnalytic {
 		// line, offset and reverse do not apply to analytic statements
-		// (the SQL's LIMIT and ORDER BY do), so none is sent.
-		page, done, err := slsGetLogs(qctx, conn, logstore, base)
+		// (the SQL's LIMIT and ORDER BY do); GetLogsV2 says to leave them 0.
+		page, err := slsGetLogs(qctx, conn, logstore, reqBody)
 		if err != nil {
 			return nil, err
 		}
-		rawLogs, incomplete = page, !done
+		rawLogs, incomplete = page.Data, !page.complete()
+		if page.Meta.HasSQL || page.Meta.Limited > 0 {
+			sqlLimited = page.Meta.Limited
+		}
+		if page.Meta.HasSQL {
+			sqlCols = page.Meta.Keys
+		}
 	} else {
-		// GetLogs returns at most 100 logs per call (line: 0–100): page
+		// GetLogsV2 returns at most 100 logs per call (line: 0–100): page
 		// with offset until maxRows logs or a short page.
 		for offset := 0; offset < maxRows; offset += slsMaxLine {
-			line := min(slsMaxLine, maxRows-offset)
-			params := maps.Clone(base)
-			params["line"] = strconv.Itoa(line)
-			params["offset"] = strconv.Itoa(offset)
-			params["reverse"] = "true"
-			page, done, err := slsGetLogs(qctx, conn, logstore, params)
+			b := reqBody
+			b.Line = min(slsMaxLine, maxRows-offset)
+			b.Offset = offset
+			b.Reverse = true
+			page, err := slsGetLogs(qctx, conn, logstore, b)
 			if err != nil {
 				return nil, err
 			}
-			rawLogs = append(rawLogs, page...)
-			if !done {
+			rawLogs = append(rawLogs, page.Data...)
+			if !page.complete() {
 				incomplete = true
 			}
-			if len(page) < line {
+			if len(page.Data) < b.Line {
 				break
 			}
 		}
@@ -502,6 +582,11 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	sort.Strings(midCols)
 	sort.Strings(tailCols)
 	colNames := append(append(headCols, midCols...), tailCols...)
+	if len(sqlCols) > 0 {
+		// SQL results: the selected columns in SELECT order, without the
+		// __time__/__source__ SLS adds to every row unless selected.
+		colNames = slices.Compact(slices.Clone(sqlCols))
+	}
 
 	cols := make([]ColumnMeta, len(colNames))
 	for i, name := range colNames {
@@ -531,18 +616,18 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 		RowCount:       len(rows),
 		DurationMs:     time.Since(start).Milliseconds(),
 	}
-	// x-log-count is the number of logs in one response, not the number
-	// of matches, so it is not reported as TotalHits.
+	// meta.count is the number of logs in one response, not the number of
+	// matches, so it is not reported as TotalHits.
 	switch {
 	case incomplete:
 		res.Truncated = true
-		res.Warnings = append(res.Warnings, "SLS returned x-log-progress: Incomplete (partial shard scan). Narrow the time window or re-run for complete results.")
+		res.Warnings = append(res.Warnings, "SLS reported progress Incomplete (partial shard scan). Narrow the time window or re-run for complete results.")
 	case !isAnalytic && len(rows) >= maxRows:
 		res.Truncated = true
 		res.Warnings = append(res.Warnings, fmt.Sprintf("Showing latest %d logs. Append '| SELECT ...' for exact SLS SQL aggregation.", maxRows))
-	case isAnalytic && len(rows) >= slsDefaultSQLRows && !slsSQLHasLimit(sqlPart):
+	case isAnalytic && sqlLimited > 0 && int64(len(rows)) >= sqlLimited:
 		res.Truncated = true
-		res.Warnings = append(res.Warnings, fmt.Sprintf("SLS returns at most %d rows for SQL without a LIMIT clause; add LIMIT n to get more.", slsDefaultSQLRows))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("SLS returns at most %d rows for SQL without a LIMIT clause; add LIMIT n to get more.", sqlLimited))
 	}
 
 	ApplyRowMasking(conn.Config, []string{logstore}, res)
@@ -550,47 +635,78 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 }
 
 const (
-	// slsMaxLine is GetLogs' maximum line (logs per call) for query statements.
+	// slsMaxLine is GetLogsV2's maximum line (logs per call) for query statements.
 	slsMaxLine = 100
-	// slsDefaultSQLRows is how many rows SLS returns for an analytic
-	// statement that has no LIMIT clause.
-	slsDefaultSQLRows = 100
-	// slsIncompleteRetries bounds repeated calls while x-log-progress is
+	// slsIndexConcurrency is how many GetIndex calls schema sync runs at once.
+	slsIndexConcurrency = 8
+	// slsIncompleteRetries bounds repeated calls while meta.progress is
 	// Incomplete (each repeat costs query CUs).
 	slsIncompleteRetries = 3
 )
 
-// slsGetLogs calls GetLogs (GET /logstores/{logstore}?type=log…) and
-// repeats it while SLS reports x-log-progress: Incomplete. done is false
-// when the last answer was still incomplete.
-func slsGetLogs(ctx context.Context, conn ResolvedConn, logstore string, params map[string]string) (logs []map[string]any, done bool, err error) {
-	var body []byte
+// slsGetLogsRequest is the GetLogsV2 request body.
+type slsGetLogsRequest struct {
+	From     int64  `json:"from"`
+	To       int64  `json:"to"`
+	Query    string `json:"query"`
+	Line     int    `json:"line"`
+	Offset   int    `json:"offset"`
+	Reverse  bool   `json:"reverse"`
+	PowerSQL bool   `json:"powerSql"`
+	Topic    string `json:"topic"`
+}
+
+// slsGetLogsResponse is the GetLogsV2 response.
+type slsGetLogsResponse struct {
+	Meta struct {
+		Progress string `json:"progress"` // Complete | Incomplete
+		HasSQL   bool   `json:"hasSQL"`
+		Count    int64  `json:"count"`
+		// Limited is the row cap SLS applied to an analytic statement
+		// without a LIMIT clause.
+		Limited int64 `json:"limited"`
+		// Keys are the result's columns in order; for an analytic statement
+		// exactly the selected ones (data rows also carry __time__ and
+		// __source__, which SLS adds).
+		Keys []string `json:"keys"`
+	} `json:"meta"`
+	Data []map[string]any `json:"data"`
+}
+
+func (r *slsGetLogsResponse) complete() bool {
+	return !strings.EqualFold(r.Meta.Progress, "Incomplete")
+}
+
+// slsGetLogs calls GetLogsV2 (POST /logstores/{logstore}/logs) and repeats
+// it while SLS reports meta.progress Incomplete, keeping the last answer
+// (still incomplete when retries or time run out).
+func slsGetLogs(ctx context.Context, conn ResolvedConn, logstore string, reqBody slsGetLogsRequest) (*slsGetLogsResponse, error) {
+	payload, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, err
+	}
+	var res slsGetLogsResponse
 	for attempt := 0; ; attempt++ {
-		var hdr http.Header
-		var code int
-		body, hdr, code, err = slsDo(ctx, conn, "GET", "/logstores/"+url.PathEscape(logstore), params)
+		body, _, code, err := slsDo(ctx, conn, "POST", "/logstores/"+url.PathEscape(logstore)+"/logs", nil, payload)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		if code >= 400 {
-			return nil, false, fmt.Errorf("SLS GetLogs HTTP %d: %s", code, compactSLSError(body))
+			return nil, fmt.Errorf("SLS GetLogsV2 HTTP %d: %s", code, compactSLSError(body))
 		}
-		done = !strings.EqualFold(hdr.Get("x-log-progress"), "Incomplete")
-		if done || attempt+1 >= slsIncompleteRetries {
-			break
+		res = slsGetLogsResponse{}
+		if err := json.Unmarshal(body, &res); err != nil {
+			return nil, fmt.Errorf("decode SLS GetLogsV2 response: %w", err)
+		}
+		if res.complete() || attempt+1 >= slsIncompleteRetries {
+			return &res, nil
 		}
 		select {
 		case <-ctx.Done():
-			// out of time: keep the partial answer we have
+			return &res, nil // out of time: keep the partial answer
 		case <-time.After(350 * time.Millisecond):
-			continue
 		}
-		break
 	}
-	if err := json.Unmarshal(body, &logs); err != nil {
-		return nil, false, fmt.Errorf("decode SLS logs: %w", err)
-	}
-	return logs, done, nil
 }
 
 // splitSLSQuery splits "search | sql" at the first '|' outside a quoted
@@ -614,11 +730,6 @@ func splitSLSQuery(q string) (search, sql string, analytic bool) {
 	}
 	return strings.TrimSpace(q), "", false
 }
-
-var slsLimitRe = regexp.MustCompile(`(?i)\blimit\s+\d`)
-
-// slsSQLHasLimit reports whether an analytic statement has a LIMIT clause.
-func slsSQLHasLimit(sql string) bool { return slsLimitRe.MatchString(sql) }
 
 func normalizeSLSValue(col string, v any, isAnalytic bool) any {
 	if v == nil {

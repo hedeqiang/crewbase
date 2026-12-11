@@ -1,11 +1,17 @@
 package datasources
 
 import (
+	"bytes"
+	"compress/gzip"
+	"compress/zlib"
 	"context"
+	"crypto/md5"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,51 +86,96 @@ func TestSplitSLSQuery(t *testing.T) {
 	}
 }
 
-// fakeSLS serves GetLogs like SLS: it rejects line outside 0–100 (GetLogs
-// "Maximum value: 100"), pages with offset, and for analytic statements
-// returns at most 100 rows unless the SQL has a LIMIT.
+// fakeSLS serves GetLogsV2 (POST /logstores/{logstore}/logs) like SLS:
+// it checks Content-MD5 against the JSON body, rejects line outside 0–100
+// ("Maximum value: 100"), pages with offset, wants line and offset 0 for
+// analytic statements, and caps SQL without LIMIT at 100 rows (meta.limited).
+// gzip, when set, answers compressed (x-log-compresstype: gzip).
 type fakeSLS struct {
 	mu    sync.Mutex
 	total int // matching logs for search queries
-	calls []map[string]string
+	gzip  bool
+	calls []slsGetLogsRequest
 }
 
+var fakeSQLLimit = regexp.MustCompile(`(?i)\blimit\s+\d`)
+
 func (f *fakeSLS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	q := map[string]string{}
-	for k, v := range r.URL.Query() {
-		q[k] = v[0]
+	fail := func(code int, msg string) {
+		w.WriteHeader(code)
+		_ = json.NewEncoder(w).Encode(map[string]string{"errorCode": "ParameterInvalid", "errorMessage": msg})
+	}
+	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/logs") {
+		fail(http.StatusNotFound, "want POST /logstores/{logstore}/logs, got "+r.Method+" "+r.URL.Path)
+		return
+	}
+	body, _ := io.ReadAll(r.Body)
+	if r.Header.Get("Content-Type") != "application/json" ||
+		r.Header.Get("Content-MD5") != fmt.Sprintf("%X", md5.Sum(body)) ||
+		r.Header.Get("x-log-bodyrawsize") != strconv.Itoa(len(body)) {
+		fail(http.StatusBadRequest, "body headers do not match the body")
+		return
+	}
+	var req slsGetLogsRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		fail(http.StatusBadRequest, "bad JSON body")
+		return
 	}
 	f.mu.Lock()
-	f.calls = append(f.calls, q)
+	f.calls = append(f.calls, req)
 	f.mu.Unlock()
-	w.Header().Set("Content-Type", "application/json")
-	if _, sql, analytic := splitSLSQuery(q["query"]); analytic {
+
+	type meta struct {
+		Progress string   `json:"progress"`
+		HasSQL   bool     `json:"hasSQL"`
+		Count    int      `json:"count"`
+		Limited  int      `json:"limited"`
+		Keys     []string `json:"keys"`
+	}
+	var out struct {
+		Meta meta                `json:"meta"`
+		Data []map[string]string `json:"data"`
+	}
+	out.Meta.Progress = "Complete"
+	if _, sql, analytic := splitSLSQuery(req.Query); analytic {
+		if req.Line != 0 || req.Offset != 0 {
+			fail(http.StatusBadRequest, "set line and offset to 0 for analytic statements")
+			return
+		}
 		n := 300
-		if !slsSQLHasLimit(sql) {
-			n = 100
+		out.Meta.HasSQL = true
+		out.Meta.Keys = []string{"k"}
+		if !fakeSQLLimit.MatchString(sql) {
+			n, out.Meta.Limited = 100, 100
 		}
-		rows := make([]map[string]string, n)
-		for i := range rows {
-			rows[i] = map[string]string{"k": strconv.Itoa(i)}
+		for i := range n {
+			// as real SLS does, every SQL row also carries __time__ and __source__
+			out.Data = append(out.Data, map[string]string{"k": strconv.Itoa(i), "__time__": "1765353600", "__source__": ""})
 		}
-		w.Header().Set("x-log-progress", "Complete")
-		_ = json.NewEncoder(w).Encode(rows)
+	} else {
+		if req.Line < 0 || req.Line > 100 {
+			fail(http.StatusBadRequest, "line must be in [0, 100]")
+			return
+		}
+		for i := req.Offset; i < f.total && len(out.Data) < req.Line; i++ {
+			out.Data = append(out.Data, map[string]string{"__time__": strconv.Itoa(1765353600 + i), "n": strconv.Itoa(i)})
+		}
+	}
+	out.Meta.Count = len(out.Data)
+	raw, _ := json.Marshal(out)
+	w.Header().Set("Content-Type", "application/json")
+	if f.gzip && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		// as real SLS does: labelled gzip, but a zlib stream (78 9c…)
+		var buf bytes.Buffer
+		zw := zlib.NewWriter(&buf)
+		_, _ = zw.Write(raw)
+		_ = zw.Close()
+		w.Header().Set("x-log-compresstype", "gzip")
+		w.Header().Set("x-log-bodyrawsize", strconv.Itoa(len(raw)))
+		_, _ = w.Write(buf.Bytes())
 		return
 	}
-	line, err := strconv.Atoi(q["line"])
-	if err != nil || line < 0 || line > 100 {
-		w.WriteHeader(http.StatusBadRequest)
-		_ = json.NewEncoder(w).Encode(map[string]string{"errorCode": "ParameterInvalid", "errorMessage": "line must be in [0, 100]"})
-		return
-	}
-	off, _ := strconv.Atoi(q["offset"])
-	var out []map[string]string
-	for i := off; i < f.total && len(out) < line; i++ {
-		out = append(out, map[string]string{"__time__": strconv.Itoa(1765353600 + i), "n": strconv.Itoa(i)})
-	}
-	w.Header().Set("x-log-progress", "Complete")
-	w.Header().Set("x-log-count", strconv.Itoa(len(out)))
-	_ = json.NewEncoder(w).Encode(out)
+	_, _ = w.Write(raw)
 }
 
 func slsTestConn(url string) ResolvedConn {
@@ -150,16 +201,16 @@ func TestSLSGetLogsPagesWithinLineLimit(t *testing.T) {
 	}
 	var pages []string
 	for _, c := range f.calls {
-		pages = append(pages, c["offset"]+"+"+c["line"])
-		if c["reverse"] != "true" || c["type"] != "log" {
-			t.Fatalf("search call params: %v", c)
+		pages = append(pages, fmt.Sprintf("%d+%d", c.Offset, c.Line))
+		if !c.Reverse || c.Query != "status >= 500" || c.To <= c.From {
+			t.Fatalf("search call body: %+v", c)
 		}
 	}
 	if got := strings.Join(pages, ","); got != "0+100,100+100,200+50" {
 		t.Fatalf("pages = %s", got)
 	}
 	if res.TotalHits != 0 {
-		t.Fatalf("x-log-count is a page size, not a hit count: TotalHits=%d", res.TotalHits)
+		t.Fatalf("meta.count is a page size, not a hit count: TotalHits=%d", res.TotalHits)
 	}
 
 	// a short page ends the paging
@@ -182,11 +233,11 @@ func TestSLSAnalyticQueryParamsAndDefaultLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := f.calls[0]
-	for _, k := range []string{"line", "offset", "reverse"} {
-		if _, ok := c[k]; ok {
-			t.Fatalf("analytic statement sent %s=%s (it does not apply to SQL)", k, c[k])
-		}
+	if c := f.calls[0]; c.Line != 0 || c.Offset != 0 || c.Reverse {
+		t.Fatalf("analytic statement body %+v: line, offset and reverse do not apply to SQL", c)
+	}
+	if len(res.Columns) != 1 || res.Columns[0].Name != "k" || res.Rows[0][0] != int64(0) {
+		t.Fatalf("SQL result columns must be meta.keys, without the added __time__/__source__: %+v %v", res.Columns, res.Rows[0])
 	}
 	if res.RowCount != 100 || !res.Truncated || len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "LIMIT") {
 		t.Fatalf("SQL without LIMIT: rows=%d truncated=%v warnings=%v", res.RowCount, res.Truncated, res.Warnings)
@@ -207,8 +258,7 @@ func TestSLSIncompleteRetriesAreBounded(t *testing.T) {
 		mu.Lock()
 		calls++
 		mu.Unlock()
-		w.Header().Set("x-log-progress", "Incomplete")
-		fmt.Fprint(w, `[{"__time__":"1765353600","msg":"partial"}]`)
+		fmt.Fprint(w, `{"meta":{"progress":"Incomplete","hasSQL":true,"count":1},"data":[{"__time__":"1765353600","msg":"partial"}]}`)
 	}))
 	defer srv.Close()
 	res, err := queryAliyunSLS(context.Background(), slsTestConn(srv.URL), QueryRequest{Index: "app", Query: "* | SELECT 1"})
@@ -225,5 +275,37 @@ func TestSLSIncompleteRetriesAreBounded(t *testing.T) {
 	res, err = queryAliyunSLS(context.Background(), conn, QueryRequest{Index: "app", Query: "* | SELECT 1"})
 	if err != nil || calls != 1 || !res.Truncated {
 		t.Fatalf("out of time: err=%v calls=%d res=%+v", err, calls, res)
+	}
+}
+
+// Responses SLS compresses with gzip (asked for with Accept-Encoding) are
+// decompressed, and x-log-bodyrawsize is checked.
+func TestSLSGzipResponse(t *testing.T) {
+	f := &fakeSLS{total: 30, gzip: true}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	res, err := queryAliyunSLS(context.Background(), slsTestConn(srv.URL), QueryRequest{Index: "app", Query: "*", Limit: 50})
+	if err != nil || res.RowCount != 30 {
+		t.Fatalf("gzip response: err=%v res=%+v", err, res)
+	}
+
+	h := http.Header{}
+	h.Set("x-log-compresstype", "gzip")
+	h.Set("x-log-bodyrawsize", "999")
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, _ = zw.Write([]byte(`{"meta":{},"data":[]}`))
+	_ = zw.Close()
+	if _, err := slsDecompress(buf.Bytes(), h); err == nil {
+		t.Fatal("a body whose size differs from x-log-bodyrawsize must be rejected")
+	}
+	// a true gzip stream under the gzip label is read too
+	h.Set("x-log-bodyrawsize", strconv.Itoa(len(`{"meta":{},"data":[]}`)))
+	if out, err := slsDecompress(buf.Bytes(), h); err != nil || string(out) != `{"meta":{},"data":[]}` {
+		t.Fatalf("real gzip stream: %q %v", out, err)
+	}
+	h.Set("x-log-compresstype", "lz4")
+	if _, err := slsDecompress([]byte("x"), h); err == nil {
+		t.Fatal("lz4 (never asked for) must be reported, not parsed")
 	}
 }

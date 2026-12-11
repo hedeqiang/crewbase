@@ -2,7 +2,10 @@ package datasources
 
 import (
 	"context"
+	"crypto/md5"
 	"encoding/json"
+	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -71,32 +74,40 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 					},
 				},
 			})
-		case "/logstores/app-gateway":
-			q := r.URL.Query().Get("query")
-			if strings.Contains(q, "|") {
+		case "/logstores/app-gateway/logs":
+			body, _ := io.ReadAll(r.Body)
+			if r.Method != http.MethodPost || r.Header.Get("Content-MD5") != fmt.Sprintf("%X", md5.Sum(body)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			var req struct {
+				Query string `json:"query"`
+			}
+			_ = json.Unmarshal(body, &req)
+			if strings.Contains(req.Query, "|") {
 				// Simulate 1 Incomplete poll followed by Complete
+				progress := "Complete"
 				if incompleteCount.Add(1) == 1 {
-					w.Header().Set("x-log-progress", "Incomplete")
-				} else {
-					w.Header().Set("x-log-progress", "Complete")
+					progress = "Incomplete"
 				}
-				w.Header().Set("x-log-count", "2")
-				_ = json.NewEncoder(w).Encode([]map[string]any{
-					{"service": "checkout", "cnt": "42", "err_rate": "0.15", "avg_ms": "128.5"},
-					{"service": "search", "cnt": "100", "err_rate": "0", "avg_ms": "18.2"},
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"meta": map[string]any{"progress": progress, "hasSQL": true, "count": 2},
+					"data": []map[string]any{
+						{"service": "checkout", "cnt": "42", "err_rate": "0.15", "avg_ms": "128.5"},
+						{"service": "search", "cnt": "100", "err_rate": "0", "avg_ms": "18.2"},
+					},
 				})
 				return
 			}
-			w.Header().Set("x-log-progress", "Complete")
-			w.Header().Set("x-log-count", "1")
-			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"meta": map[string]any{"progress": "Complete", "count": 1},
+				"data": []map[string]any{{
 					"__time__":   "1765353600",
 					"__source__": "10.0.1.12",
 					"service":    "checkout",
 					"status":     "502",
 					"user_phone": "13812345678",
-				},
+				}},
 			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
