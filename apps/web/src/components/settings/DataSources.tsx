@@ -248,6 +248,21 @@ export function DataSourcesPage() {
 
   const selected = useMemo(() => list.find((x) => x.id === selectedId) ?? null, [list, selectedId]);
 
+  const presentDrivers = useMemo(
+    () => DRIVERS.filter((d) => list.some((x) => x.driver === d)),
+    [list],
+  );
+
+  // If the currently selected engine filter no longer matches any datasource, reset to "all".
+  useEffect(() => {
+    if (engFilter !== "all" && !presentDrivers.includes(engFilter)) {
+      setEngFilter("all");
+    }
+  }, [engFilter, presentDrivers]);
+
+  const showSearch = list.length >= 4 || search.trim().length > 0;
+  const showEngineFilters = (list.length >= 6 && presentDrivers.length >= 2) || engFilter !== "all";
+
   const filteredList = useMemo(() => {
     const q = search.trim().toLowerCase();
     return list.filter((d) => {
@@ -292,7 +307,7 @@ export function DataSourcesPage() {
       const r = await DataSourcesAPI.sync(ds.id);
       setSchema(r.schema);
       setList((prev) => prev.map((x) => (x.id === ds.id ? r.datasource : x)));
-      toast(t("ds.syncedOk", { n: r.schema.tables.length }));
+      toast(t("ds.syncedOk", { n: r.schema?.tables?.length ?? 0 }));
     } catch (e: any) {
       toast(e?.message ?? String(e));
     } finally {
@@ -357,7 +372,7 @@ export function DataSourcesPage() {
       <div className="ds-layout">
         {/* Left rail */}
         <aside className="ds-rail">
-          <div className="ds-rail-head">
+          <div className={"ds-rail-head" + (!showSearch && !showEngineFilters ? " bordered" : "")}>
             <span className="ds-rail-ttl">
               <Database size={16} />
               {t("ds.title")}
@@ -369,19 +384,25 @@ export function DataSourcesPage() {
             </button>
           </div>
 
-          <div className="ds-rail-tools">
-            <label className="ds-search">
-              <Search size={13} aria-hidden />
-              <input value={search} placeholder={t("ds.searchPh")} onChange={(e) => setSearch(e.target.value)} />
-            </label>
-            <div className="ds-engbar">
-              {(["all", ...DRIVERS] as const).map((d) => (
-                <button key={d} type="button" className={"ds-engpill" + (engFilter === d ? " on" : "")} onClick={() => setEngFilter(d)}>
-                  {d === "all" ? t("ds.allEngines") : t(`ds.driver.${d}` as Key)}
-                </button>
-              ))}
+          {(showSearch || showEngineFilters) && (
+            <div className="ds-rail-tools">
+              {showSearch && (
+                <label className="ds-search">
+                  <Search size={13} aria-hidden />
+                  <input value={search} placeholder={t("ds.searchPh")} onChange={(e) => setSearch(e.target.value)} />
+                </label>
+              )}
+              {showEngineFilters && (
+                <div className="ds-engbar">
+                  {(["all", ...presentDrivers] as const).map((d) => (
+                    <button key={d} type="button" className={"ds-engpill" + (engFilter === d ? " on" : "")} onClick={() => setEngFilter(d)}>
+                      {d === "all" ? t("ds.allEngines") : t(`ds.driver.${d}` as Key)}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
+          )}
 
           <div className="ds-list">
             {filteredList.map((ds) => (
@@ -425,7 +446,7 @@ export function DataSourcesPage() {
               <div className="ds-quickstart">
                 {DRIVERS.map((d) => (
                   <button key={d} type="button" className="ds-qcard" onClick={() => openAdd(d)}>
-                    <DriverBadge driver={d} />
+                    <DriverBadge driver={d} size="lg" />
                     <b>{t(`ds.driver.${d}` as Key)}</b>
                     <span>{t(`ds.driverDesc.${d}` as Key)}</span>
                   </button>
@@ -491,9 +512,10 @@ export function DataSourcesPage() {
                   {t("ds.tab.schema")}
                   <span className="n">
                     {(() => {
-                      const total = schema?.tables?.length ?? 0;
+                      const tbls = schema?.tables ?? [];
+                      const total = tbls.length;
                       if (total === 0) return selected.tableCount ?? 0;
-                      const activeCnt = schema!.tables.filter((tb) => !getTableBlockState(tb.name, selected.allowTables, selected.denyTables).blocked).length;
+                      const activeCnt = tbls.filter((tb) => !getTableBlockState(tb.name, selected.allowTables, selected.denyTables).blocked).length;
                       return activeCnt < total ? `${activeCnt}/${total}` : total;
                     })()}
                   </span>
@@ -875,7 +897,7 @@ function SchemaTab({
     }
   };
 
-  if (!schema || schema.tables.length === 0) {
+  if (!schema || (schema.tables?.length ?? 0) === 0) {
     return (
       <div className="ds-secbox" style={{ alignItems: "center", textAlign: "center", padding: 32 }}>
         <Table2 size={22} className="muted" />
@@ -970,7 +992,7 @@ function SchemaTab({
                   <span className="ds-tbl-name" title={tb.name}>
                     {tb.name}
                   </span>
-                  <em>{t("ds.colsCount", { n: tb.columns.length })}</em>
+                  <em>{t("ds.colsCount", { n: tb.columns?.length ?? 0 })}</em>
                 </button>
                 {!batchMode && (
                   <button

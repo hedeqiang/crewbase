@@ -6,17 +6,121 @@ import { t } from "../i18n";
 import { toast } from "../store";
 import { LarkSendModal } from "./LarkSendModal";
 
-const DRIVER_BADGE: Record<DataSourceDriver, string> = {
-  mysql: "MY",
-  postgres: "PG",
-  elasticsearch: "ES",
-  clickhouse: "CH",
-  sqlite: "SQ",
-  aliyun_sls: "SLS",
-};
+function DriverGlyph({ driver }: { driver: DataSourceDriver }) {
+  switch (driver) {
+    case "mysql":
+      // Iconic leaping dolphin silhouette (MySQL blue + warm orange wave)
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M4.2 16.4c1.2-4.8 4.4-8.8 9.2-9.6 2.1-.35 4.1.25 5.4 1.5.7.65 1.15 1.4 1.35 2.1-1.15-.15-2.1.2-2.75.75-.35.3-.55.7-.6 1.15.65-.1 1.3.05 1.85.45-1.15.55-2.45.6-3.7.25-1.25-.35-2.3-.15-3.1.55-.9.75-1.35 1.95-1.4 3.35-.7-.95-1.15-2.1-1.25-3.3-.95.95-1.7 2.15-2.15 3.45-.85-.15-1.9-.35-2.85-.65Z"
+            fill="currentColor"
+          />
+          <path
+            d="M11.6 6.8c.55-1.45 1.65-2.5 3.05-2.95-.3 1.15-.1 2.25.4 3.1"
+            stroke="#F29111"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="16.1" cy="9.7" r="0.9" fill="#FFFFFF" />
+          <path
+            d="M5.5 19.2c2.2-1.1 4.4-1.1 6.6 0 2.1 1.05 4.2 1.05 6.4 0"
+            stroke="#F29111"
+            strokeWidth="1.7"
+            strokeLinecap="round"
+          />
+        </svg>
+      );
+    case "postgres":
+      // Iconic geometric elephant head ("Slonik") silhouette
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path
+            d="M7.2 14.5c-2.1-.2-3.4-2.1-3.4-4.7 0-3 1.8-5.3 4.5-5.3 1.2 0 2.2.45 2.95 1.2.7-.35 1.5-.55 2.35-.55 3.1 0 5.5 2.35 5.5 5.65 0 2.15-.9 4.05-2.45 5.15-.5.35-.8.95-.8 1.6v1.15c0 1.2-.95 2.15-2.15 2.15-.95 0-1.75-.6-2.02-1.5"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M9.6 8.3c-.95 1.05-1.45 2.6-1.45 4.4 0 2.6 1.2 4.65 2.8 4.65 1.45 0 2.3-1.4 2.45-3.45"
+            stroke="currentColor"
+            strokeWidth="1.85"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <circle cx="14.3" cy="10.2" r="1.1" fill="currentColor" />
+        </svg>
+      );
+    case "elasticsearch":
+      // Iconic Elastic multi-color layered pill emblem
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M6.2 7.2C7.6 5.2 10 4 12.7 4c3.2 0 5.9 1.8 7 4.4H8.6c-1.1 0-2-.5-2.4-1.2Z" fill="#FEC514" />
+          <rect x="4" y="9.8" width="14.2" height="4.4" rx="2.2" fill="#00BFB3" />
+          <path d="M8.6 15.6h11.1c-1.1 2.6-3.8 4.4-7 4.4-2.7 0-5.1-1.2-6.5-3.2.4-.7 1.3-1.2 2.4-1.2Z" fill="#0077CC" />
+          <circle cx="19.1" cy="12" r="1.7" fill="#F04E98" />
+        </svg>
+      );
+    case "clickhouse":
+      // Iconic ClickHouse 5 vertical columns (yellow bars + red foot on bar 1)
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="3.5" y="4.5" width="2.5" height="10.5" rx="1.1" fill="#F5B800" />
+          <rect x="3.5" y="16.2" width="2.5" height="3.3" rx="1.1" fill="#EF4444" />
+          <rect x="7.5" y="4.5" width="2.5" height="15" rx="1.1" fill="#F5B800" />
+          <rect x="11.5" y="4.5" width="2.5" height="15" rx="1.1" fill="#F5B800" />
+          <rect x="15.5" y="4.5" width="2.5" height="15" rx="1.1" fill="#F5B800" />
+          <rect x="19.3" y="9.8" width="2.2" height="4.4" rx="1.1" fill="#F5B800" />
+        </svg>
+      );
+    case "aliyun_sls":
+      // Iconic Alibaba Cloud orange angled brackets enclosing live log stream bars
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M6.4 6.5 3.5 9.4v5.2l2.9 2.9" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M17.6 6.5 20.5 9.4v5.2l-2.9 2.9" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+          <rect x="8.2" y="8.2" width="7.6" height="2" rx="1" fill="currentColor" />
+          <rect x="8.2" y="11.2" width="5.2" height="2" rx="1" fill="currentColor" opacity="0.82" />
+          <rect x="8.2" y="14.2" width="7.6" height="2" rx="1" fill="currentColor" opacity="0.65" />
+          <circle cx="15.1" cy="12.2" r="1.2" fill="currentColor" />
+        </svg>
+      );
+    case "sqlite":
+      // Iconic SQLite database cylinder + diagonal feather quill
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <ellipse cx="10" cy="6.8" rx="5.5" ry="2.3" stroke="currentColor" strokeWidth="1.75" />
+          <path d="M4.5 6.8v10.2c0 1.27 2.46 2.3 5.5 2.3 1.25 0 2.4-.18 3.3-.48" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+          <path d="M4.5 11.9c0 1.27 2.46 2.3 5.5 2.3.7 0 1.38-.06 2-.17" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" />
+          <path
+            d="M19.8 5.2c-3.2.5-5.7 2.8-6.6 6.2-.5 1.8-.4 3.5-.3 5.1 1.7-.3 3.6-1.2 5-2.8 1.5-1.7 2.2-4.6 1.9-8.5Z"
+            fill="#38BDF8"
+            fillOpacity="0.28"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            strokeLinejoin="round"
+          />
+          <path d="M12.2 19.6c1.2-3.4 3.3-6.7 6.3-10.2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      );
+    default:
+      return (
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <ellipse cx="12" cy="6.5" rx="6.5" ry="2.5" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M5.5 6.5v11c0 1.38 2.9 2.5 6.5 2.5s6.5-1.12 6.5-2.5v-11" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      );
+  }
+}
 
-export function DriverBadge({ driver, size = "md" }: { driver: DataSourceDriver; size?: "sm" | "md" }) {
-  return <span className={`ds-badge d-${driver}` + (size === "sm" ? " sm" : "")}>{DRIVER_BADGE[driver] ?? "DB"}</span>;
+export function DriverBadge({ driver, size = "md" }: { driver: DataSourceDriver; size?: "sm" | "md" | "lg" }) {
+  return (
+    <span className={`ds-badge d-${driver}` + (size === "sm" ? " sm" : size === "lg" ? " lg" : "")} aria-hidden="true">
+      <DriverGlyph driver={driver} />
+    </span>
+  );
 }
 
 function isNumVal(v: any): v is number {
