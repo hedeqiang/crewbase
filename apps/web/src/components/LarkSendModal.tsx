@@ -440,7 +440,7 @@ export function LarkSendModal({
           {status?.ready ? (
             <label className="small" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
               <span className="muted">{t("ds.lark.identity")}</span>
-              <select className="fi" style={{ height: 28, padding: "0 8px", fontSize: 12, width: "auto" }} value={asMode} onChange={(e) => setAsMode(e.target.value as "" | "user" | "bot")}>
+              <select className="fi sm" style={{ height: 28, fontSize: 12, width: "auto" }} value={asMode} onChange={(e) => setAsMode(e.target.value as "" | "user" | "bot")}>
                 <option value="">{t("ds.lark.asDefault")}</option>
                 <option value="user">{t("ds.lark.asUser")}</option>
                 <option value="bot">{t("ds.lark.asBot")}</option>

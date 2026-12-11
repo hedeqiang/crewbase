@@ -909,18 +909,20 @@
 }
 .ds-masksel {
   height: 26px;
-  min-width: 104px;
-  padding: 0 8px;
+  min-width: 108px;
+  padding: 0 24px 0 8px;
   border-radius: var(--r-6);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background-color: var(--surface);
+  background-position: right 6px center;
+  background-size: 12px 12px;
   color: var(--text);
   font-size: var(--fs-11);
   white-space: nowrap;
 }
 .ds-masksel.active {
   border-color: var(--amber-text);
-  background: var(--amber-soft);
+  background-color: var(--amber-soft);
   color: var(--amber-text);
   font-weight: 600;
 }
@@ -1289,11 +1291,13 @@
   color: var(--muted);
 }
 .ds-chart-ctrl select {
-  height: 26px;
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 26px 0 9px;
   border-radius: var(--r-6);
-  border: 1px solid var(--border);
-  background: var(--raised);
+  border: 1px solid var(--border2);
+  background-color: var(--raised);
+  background-position: right 7px center;
+  background-size: 12px 12px;
   color: var(--text);
   font-size: var(--fs-12);
 }

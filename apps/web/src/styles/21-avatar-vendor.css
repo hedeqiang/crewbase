@@ -82,10 +82,10 @@
 .rtpick .rtname:hover { background: var(--hover); }
 .rtpick .rtname:focus { outline: none; background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent); }
 .rtpick .rtmodel, .rtpick .rtmodel1 {
-  font: inherit; font-size: var(--fs-12); color: var(--muted); background: transparent; border: 0; padding: 0 2px 0 0;
+  font: inherit; font-size: var(--fs-12); color: var(--muted); background-color: transparent; border: 0; padding: 1px 18px 1px 2px;
   margin-left: -1px; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
 }
-.rtpick .rtmodel { cursor: pointer; }
+.rtpick .rtmodel { cursor: pointer; background-position: right 2px center; background-size: 12px 12px; }
 .rtpick .rtmodel:hover { color: var(--text2); }
 .rtpick .rtmodel:focus-visible { outline: 1px solid var(--accent); border-radius: var(--r-4); }
 .rtpick .rtadd { width: 22px; flex: none; }

@@ -80,7 +80,7 @@
   .ap-meta { order: 5; flex-basis: calc(100% - 26px); margin-left: 26px; }
 }
 .mcat-note { margin: 10px 0 0; color: var(--muted); max-width: 720px; line-height: 1.6; }
-.ap-kind { font: inherit; font-size: var(--fs-12); padding: 1px 4px; border: 1px solid var(--border); border-radius: var(--r-6); background: var(--surface); color: var(--text2); }
+.ap-kind { font: inherit; font-size: var(--fs-12); padding: 2px 24px 2px 7px; border: 1px solid var(--border2); border-radius: var(--r-6); background-color: var(--surface); background-position: right 6px center; background-size: 12px 12px; color: var(--text2); }
 .dngt { color: var(--danger-text); }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

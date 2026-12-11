@@ -116,7 +116,7 @@ body.col-resizing iframe { pointer-events: none; }
 .meter .th { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--text2); border-radius: var(--r-4); }
 
 /* forms */
-.fi { width: 100%; border: 1px solid var(--border2); border-radius: var(--r-8); padding: 10px 12px; background: var(--surface); font: inherit; font-size: var(--fs-14); color: var(--text); resize: vertical; }
+.fi { width: 100%; border: 1px solid var(--border2); border-radius: var(--r-8); padding: 10px 12px; background-color: var(--surface); font: inherit; font-size: var(--fs-14); color: var(--text); resize: vertical; }
 .fi.sm { padding: 7px 10px; font-size: var(--fs-13); border-radius: var(--r-8); }
 .fi:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .fi.bad { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }

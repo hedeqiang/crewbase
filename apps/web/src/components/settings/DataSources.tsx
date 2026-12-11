@@ -693,7 +693,7 @@ export function DataSourcesPage() {
                       {selected.driver === "aliyun_sls" && (
                         <label className="small" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                           <span className="muted">{t("ds.playRange")}</span>
-                          <select className="fi" style={{ height: 30, fontSize: 12 }} value={pgFrom} onChange={(e) => setPgFrom(e.target.value)}>
+                          <select className="fi sm" style={{ height: 30, fontSize: 12, width: "auto" }} value={pgFrom} onChange={(e) => setPgFrom(e.target.value)}>
                             <option value="-15m">{t("ds.range.15m")}</option>
                             <option value="-1h">{t("ds.range.1h")}</option>
                             <option value="-6h">{t("ds.range.6h")}</option>

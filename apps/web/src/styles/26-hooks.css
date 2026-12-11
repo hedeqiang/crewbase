@@ -128,9 +128,10 @@
 .hk-field select,
 .hk-field textarea {
   width: 100%; padding: 8px 10px; border-radius: var(--r-8);
-  background: var(--raised); border: 1px solid var(--border2);
+  background-color: var(--raised); border: 1px solid var(--border2);
   font-size: var(--fs-13); color: var(--text);
 }
+.hk-field select { padding-right: 32px; }
 .hk-field input:focus,
 .hk-field select:focus,
 .hk-field textarea:focus { outline: none; border-color: var(--accent); }
