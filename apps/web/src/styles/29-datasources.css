@@ -265,20 +265,41 @@
   width: 26px;
   height: 26px;
 }
+.ds-badge .ds-ic-dark {
+  display: none;
+}
 .ds-badge.d-clickhouse img {
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 :root[data-theme="dark"] .ds-badge {
-  background: rgba(255, 255, 255, .92);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14);
+  background: rgba(255, 255, 255, .06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1);
 }
+:root[data-theme="dark"] .ds-badge .ds-ic-light { display: none; }
+:root[data-theme="dark"] .ds-badge .ds-ic-dark { display: block; }
+:root[data-theme="dark"] .ds-badge.d-mysql { background: rgba(56, 189, 248, .1); box-shadow: inset 0 0 0 1px rgba(56, 189, 248, .18); }
+:root[data-theme="dark"] .ds-badge.d-postgres { background: rgba(96, 165, 250, .1); box-shadow: inset 0 0 0 1px rgba(96, 165, 250, .18); }
+:root[data-theme="dark"] .ds-badge.d-postgres img { filter: brightness(1.38) saturate(1.12); }
+:root[data-theme="dark"] .ds-badge.d-sqlite { background: rgba(56, 189, 248, .1); box-shadow: inset 0 0 0 1px rgba(56, 189, 248, .18); }
+:root[data-theme="dark"] .ds-badge.d-sqlite img { filter: brightness(1.22) saturate(1.08); }
+:root[data-theme="dark"] .ds-badge.d-aliyun_sls { background: rgba(255, 106, 0, .1); box-shadow: inset 0 0 0 1px rgba(255, 106, 0, .2); }
+:root[data-theme="dark"] .ds-badge.d-clickhouse img { filter: brightness(.92); }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .ds-badge {
-    background: rgba(255, 255, 255, .92);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14);
+    background: rgba(255, 255, 255, .06);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1);
   }
+  :root:not([data-theme="light"]) .ds-badge .ds-ic-light { display: none; }
+  :root:not([data-theme="light"]) .ds-badge .ds-ic-dark { display: block; }
+  :root:not([data-theme="light"]) .ds-badge.d-mysql { background: rgba(56, 189, 248, .1); box-shadow: inset 0 0 0 1px rgba(56, 189, 248, .18); }
+  :root:not([data-theme="light"]) .ds-badge.d-postgres { background: rgba(96, 165, 250, .1); box-shadow: inset 0 0 0 1px rgba(96, 165, 250, .18); }
+  :root:not([data-theme="light"]) .ds-badge.d-postgres img { filter: brightness(1.38) saturate(1.12); }
+  :root:not([data-theme="light"]) .ds-badge.d-sqlite { background: rgba(56, 189, 248, .1); box-shadow: inset 0 0 0 1px rgba(56, 189, 248, .18); }
+  :root:not([data-theme="light"]) .ds-badge.d-sqlite img { filter: brightness(1.22) saturate(1.08); }
+  :root:not([data-theme="light"]) .ds-badge.d-aliyun_sls { background: rgba(255, 106, 0, .1); box-shadow: inset 0 0 0 1px rgba(255, 106, 0, .2); }
+  :root:not([data-theme="light"]) .ds-badge.d-clickhouse img { filter: brightness(.92); }
 }
 
 .ds-item-g {
