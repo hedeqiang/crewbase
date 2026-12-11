@@ -3,6 +3,23 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.50
+
+全新原生 iOS 客户端（`apps/mobile`）上线，全面重构数据源结构页的树形表浏览器与可折叠侧栏，替换六大引擎官方品牌矢量图标并适配暗黑模式，同时统一全站下拉框与弹层视觉体验。
+
+原生 iOS 客户端（基于 MyGo）
+- 轻量原生壳层 + 本地安全代理：离线内嵌 Web UI 实现 0ms 冷启动，真实 Bearer Token 仅存于 iOS Keychain（`mygo.Secrets`）并由本地 Go 代理注入上游请求，WebKit 永不接触真实令牌；同时支持局域网直连零延迟 SSE 与 `relay.Client.DoStream` 端到端加密中继流式 SSE
+- 完整 iOS 原生能力：支持原生 UIKit 多主机管理 Sheet、相机扫描桌面端配对二维码、`crewbase://pair` Deep Link 一键配对、Face ID / Touch ID 后台返回应用锁、触觉反馈（Haptics）、系统分享表单、状态栏明暗同步、安全区避让与待审批角标/本地通知提醒
+- 新增 `make ios-sim` / `make ios-dev` / `make ios-ipa` 构建命令与 [docs/ios.md](docs/ios.md) 指南（支持免费 Apple ID / SideStore / 模拟器免账号运行）
+
+数据源交互与视觉打磨
+- 左侧数据源列表一键折叠为 56px 图标条（记忆折叠状态），折叠后仍可一键切换数据源并把横向空间让给右侧结构工作台；数据源少于 6 个时自动隐藏引擎分类筛选条，多源跨引擎时以紧凑单行横向条按需展示
+- 表结构浏览器升级为「左侧垂直树形结构 + 右侧全高字段面板」：按 Schema（`schema.table`）或表名前缀（`prefix_*`）自动分组并支持折叠/展开，彻底告别中屏下表名堆叠在上方看不到完整字段的问题；顺手修复空结构（`tables: null`）前端空指针隐患
+- 六大引擎（MySQL、PostgreSQL、Elasticsearch、ClickHouse、阿里云 SLS、SQLite）全部换用官方真实品牌矢量 SVG 图标，去除暗黑模式纯白底块并补充 MySQL / Elasticsearch 暗黑专属变体
+
+全站下拉框样式统一
+- 为全站 40+ 处 `<select>` 统一 `appearance: none`、隐藏原生 `::picker-icon` 并配置明/暗自适应矢量下拉箭头；在支持 `appearance: base-select` 的现代浏览器下同步美化展开后的 `::picker(select)` 弹层（圆角、阴影、等宽对齐与选中项高亮对勾）
+
 ## 0.9.49
 
 全新企业级「数据源」与自然语言问数分析上线（覆盖 MySQL、PostgreSQL、Elasticsearch、ClickHouse、阿里云 SLS 日志服务与本地 SQLite / CSV），全面打通基于 `lark-cli` 的飞书多维表格、群卡片与云文档安全同步，并精修成就殿堂与对话交互细节。

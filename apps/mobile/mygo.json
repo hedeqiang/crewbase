@@ -3,7 +3,7 @@
   "slug": "crewbase-mobile",
   "displayName": "Crewbase",
   "identifier": "app.crewbase.mobile",
-  "version": "0.9.49",
+  "version": "0.9.50",
   "copyright": "© 2026 Crewbase",
   "license": "MIT",
   "icon": "../desktop/resources/icon.png",
