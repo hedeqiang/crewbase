@@ -3,11 +3,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Database,
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Folder,
+  FolderOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Play,
   Plus,
@@ -169,6 +175,25 @@ export function DataSourcesPage() {
   const [tab, setTab] = useState<StudioTab>("schema");
   const [search, setSearch] = useState("");
   const [engFilter, setEngFilter] = useState<"all" | DataSourceDriver>("all");
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("crewbase.ds.railCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleRail = () => {
+    setRailCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("crewbase.ds.railCollapsed", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
 
   // Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -369,69 +394,122 @@ export function DataSourcesPage() {
 
   return (
     <div className="ds-page">
-      <div className="ds-layout">
-        {/* Left rail */}
-        <aside className="ds-rail">
-          <div className={"ds-rail-head" + (!showSearch && !showEngineFilters ? " bordered" : "")}>
-            <span className="ds-rail-ttl">
-              <Database size={16} />
-              {t("ds.title")}
-              <span className="ds-rail-cnt">{list.length}</span>
-            </span>
-            <button type="button" className="btn sm pri" onClick={() => openAdd("mysql")}>
-              <Plus size={13} />
-              {t("ds.addShort")}
-            </button>
-          </div>
+      <div className={"ds-layout" + (railCollapsed ? " rail-collapsed" : "")}>
+        {/* Left rail (collapsible to compact 56px icon strip) */}
+        <aside className={"ds-rail" + (railCollapsed ? " collapsed" : "")}>
+          {railCollapsed ? (
+            <>
+              <div className="ds-rail-mini-head">
+                <button
+                  type="button"
+                  className="ib"
+                  aria-label={t("ds.rail.expand")}
+                  title={t("ds.rail.expand")}
+                  onClick={toggleRail}
+                >
+                  <PanelLeftOpen size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="ib ds-mini-add"
+                  aria-label={t("ds.add")}
+                  title={t("ds.add")}
+                  onClick={() => openAdd("mysql")}
+                >
+                  <Plus size={15} />
+                </button>
+              </div>
+              <div className="ds-list mini">
+                {list.map((ds) => (
+                  <button
+                    key={ds.id}
+                    type="button"
+                    className={"ds-mini-item" + (ds.id === selectedId ? " sel" : "") + (!ds.enabled ? " off" : "")}
+                    title={`${ds.name} · ${t(`ds.driver.${ds.driver}` as Key)}`}
+                    aria-label={ds.name}
+                    onClick={() => setSelectedId(ds.id)}
+                  >
+                    <DriverBadge driver={ds.driver} />
+                    <span className={"ds-dot" + (ds.lastStatus === "ok" ? " ok" : ds.lastStatus === "error" ? " error" : "")} />
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className={"ds-rail-head" + (!showSearch && !showEngineFilters ? " bordered" : "")}>
+                <span className="ds-rail-ttl">
+                  <Database size={16} />
+                  {t("ds.title")}
+                  <span className="ds-rail-cnt">{list.length}</span>
+                </span>
+                <div className="ds-rail-hacts">
+                  <button type="button" className="btn sm pri" onClick={() => openAdd("mysql")}>
+                    <Plus size={13} />
+                    {t("ds.addShort")}
+                  </button>
+                  <button
+                    type="button"
+                    className="ib"
+                    aria-label={t("ds.rail.collapse")}
+                    title={t("ds.rail.collapse")}
+                    onClick={toggleRail}
+                  >
+                    <PanelLeftClose size={15} />
+                  </button>
+                </div>
+              </div>
 
-          {(showSearch || showEngineFilters) && (
-            <div className="ds-rail-tools">
-              {showSearch && (
-                <label className="ds-search">
-                  <Search size={13} aria-hidden />
-                  <input value={search} placeholder={t("ds.searchPh")} onChange={(e) => setSearch(e.target.value)} />
-                </label>
-              )}
-              {showEngineFilters && (
-                <div className="ds-engbar">
-                  {(["all", ...presentDrivers] as const).map((d) => (
-                    <button key={d} type="button" className={"ds-engpill" + (engFilter === d ? " on" : "")} onClick={() => setEngFilter(d)}>
-                      {d === "all" ? t("ds.allEngines") : t(`ds.driver.${d}` as Key)}
-                    </button>
-                  ))}
+              {(showSearch || showEngineFilters) && (
+                <div className="ds-rail-tools">
+                  {showSearch && (
+                    <label className="ds-search">
+                      <Search size={13} aria-hidden />
+                      <input value={search} placeholder={t("ds.searchPh")} onChange={(e) => setSearch(e.target.value)} />
+                    </label>
+                  )}
+                  {showEngineFilters && (
+                    <div className="ds-engbar">
+                      {(["all", ...presentDrivers] as const).map((d) => (
+                        <button key={d} type="button" className={"ds-engpill" + (engFilter === d ? " on" : "")} onClick={() => setEngFilter(d)}>
+                          {d === "all" ? t("ds.allEngines") : t(`ds.driver.${d}` as Key)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
 
-          <div className="ds-list">
-            {filteredList.map((ds) => (
-              <button
-                key={ds.id}
-                type="button"
-                className={"ds-item" + (ds.id === selectedId ? " sel" : "") + (!ds.enabled ? " off" : "")}
-                onClick={() => setSelectedId(ds.id)}
-              >
-                <DriverBadge driver={ds.driver} />
-                <span className="ds-item-g">
-                  <span className="ds-item-top">
-                    <b>{ds.name}</b>
-                    <span className={"ds-dot" + (ds.lastStatus === "ok" ? " ok" : ds.lastStatus === "error" ? " error" : "")} />
-                  </span>
-                  <span className="ds-item-meta">
-                    <span className={`ds-env e-${ds.env || "prod"}`}>{t(`ds.env.${ds.env || "prod"}` as Key)}</span>
-                    <span>
-                      {ds.totalTableCount && ds.totalTableCount > (ds.tableCount ?? 0)
-                        ? t("ds.tablesRatio", { active: ds.tableCount ?? 0, total: ds.totalTableCount })
-                        : ds.tableCount
-                          ? t("ds.tablesCount", { n: ds.tableCount })
-                          : t(`ds.driver.${ds.driver}` as Key)}
+              <div className="ds-list">
+                {filteredList.map((ds) => (
+                  <button
+                    key={ds.id}
+                    type="button"
+                    className={"ds-item" + (ds.id === selectedId ? " sel" : "") + (!ds.enabled ? " off" : "")}
+                    onClick={() => setSelectedId(ds.id)}
+                  >
+                    <DriverBadge driver={ds.driver} />
+                    <span className="ds-item-g">
+                      <span className="ds-item-top">
+                        <b>{ds.name}</b>
+                        <span className={"ds-dot" + (ds.lastStatus === "ok" ? " ok" : ds.lastStatus === "error" ? " error" : "")} />
+                      </span>
+                      <span className="ds-item-meta">
+                        <span className={`ds-env e-${ds.env || "prod"}`}>{t(`ds.env.${ds.env || "prod"}` as Key)}</span>
+                        <span>
+                          {ds.totalTableCount && ds.totalTableCount > (ds.tableCount ?? 0)
+                            ? t("ds.tablesRatio", { active: ds.tableCount ?? 0, total: ds.totalTableCount })
+                            : ds.tableCount
+                              ? t("ds.tablesCount", { n: ds.tableCount })
+                              : t(`ds.driver.${ds.driver}` as Key)}
+                        </span>
+                      </span>
                     </span>
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </aside>
 
         {/* Right studio */}
@@ -547,7 +625,7 @@ export function DataSourcesPage() {
                 </button>
               </div>
 
-              <div className="ds-body">
+              <div className={"ds-body" + (tab === "schema" && (schema?.tables?.length ?? 0) > 0 ? " schema-mode" : "")}>
                 {tab === "schema" && (
                   <SchemaTab
                     ds={selected}
@@ -832,6 +910,11 @@ function SchemaTab({
   const [batchMode, setBatchMode] = useState(false);
   const [checkedTbls, setCheckedTbls] = useState<string[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setCollapsedGroups({});
+  }, [ds.id]);
 
   const annotated = useMemo(() => {
     const list = schema?.tables ?? [];
@@ -864,6 +947,86 @@ function SchemaTab({
   const activeEntry = tables.find((x) => x.table.name === selTbl) ?? tables[0] ?? null;
   const active = activeEntry?.table ?? null;
   const activeBlock = activeEntry?.block ?? { blocked: false };
+
+  // Organize tables into a collapsible vertical tree:
+  // 1) Schema-qualified names (e.g. public.users, shop.orders) group by schema.
+  // 2) Flat lists with >= 8 tables and shared prefix_ group by prefix.
+  // 3) Otherwise wrap cleanly under a single database/root node.
+  const treeGroups = useMemo(() => {
+    type Entry = (typeof tables)[number];
+    type Group = { key: string; label: string; kind: "db" | "folder"; items: { entry: Entry; shortName: string }[] };
+    if (tables.length === 0) return [] as Group[];
+
+    const hasSchemaDot = tables.some((x) => x.table.name.includes("."));
+    if (hasSchemaDot) {
+      const map = new Map<string, { entry: Entry; shortName: string }[]>();
+      for (const entry of tables) {
+        const dot = entry.table.name.indexOf(".");
+        const grp = dot > 0 ? entry.table.name.slice(0, dot) : ds.database || t("ds.tree.otherGroup");
+        const shortName = dot > 0 ? entry.table.name.slice(dot + 1) : entry.table.name;
+        const arr = map.get(grp) ?? [];
+        arr.push({ entry, shortName });
+        map.set(grp, arr);
+      }
+      return Array.from(map.entries()).map(([label, items]) => ({
+        key: "s:" + label,
+        label,
+        kind: "folder" as const,
+        items,
+      }));
+    }
+
+    if (tables.length >= 8) {
+      const countsByPrefix = new Map<string, number>();
+      for (const entry of tables) {
+        const idx = entry.table.name.indexOf("_");
+        if (idx >= 2 && idx < entry.table.name.length - 1) {
+          const pfx = entry.table.name.slice(0, idx);
+          countsByPrefix.set(pfx, (countsByPrefix.get(pfx) ?? 0) + 1);
+        }
+      }
+      const validPrefixes = new Set(Array.from(countsByPrefix.entries()).filter(([, c]) => c >= 2).map(([k]) => k));
+      if (validPrefixes.size >= 2) {
+        const grouped = new Map<string, { entry: Entry; shortName: string }[]>();
+        const ungrouped: { entry: Entry; shortName: string }[] = [];
+        for (const entry of tables) {
+          const idx = entry.table.name.indexOf("_");
+          const pfx = idx >= 2 ? entry.table.name.slice(0, idx) : "";
+          if (pfx && validPrefixes.has(pfx)) {
+            const arr = grouped.get(pfx) ?? [];
+            arr.push({ entry, shortName: entry.table.name });
+            grouped.set(pfx, arr);
+          } else {
+            ungrouped.push({ entry, shortName: entry.table.name });
+          }
+        }
+        const out: Group[] = Array.from(grouped.entries()).map(([pfx, items]) => ({
+          key: "p:" + pfx,
+          label: `${pfx}_*`,
+          kind: "folder" as const,
+          items,
+        }));
+        if (ungrouped.length > 0) {
+          out.push({ key: "p:__other", label: t("ds.tree.otherGroup"), kind: "folder", items: ungrouped });
+        }
+        return out;
+      }
+    }
+
+    const rootLabel = ds.database || ds.name || t("ds.tree.allTables");
+    return [
+      {
+        key: "root",
+        label: rootLabel,
+        kind: "db" as const,
+        items: tables.map((entry) => ({ entry, shortName: entry.table.name })),
+      },
+    ];
+  }, [tables, ds.database, ds.name]);
+
+  const toggleGroup = (key: string) => {
+    setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const triggerToggle = async (tableName: string, enable: boolean) => {
     setTogglingTbl(tableName);
@@ -969,45 +1132,74 @@ function SchemaTab({
             </div>
           </div>
         )}
-        <div className="ds-tbl-list">
-          {tables.length === 0 ? (
+        <div className="ds-tbl-list" role="tree">
+          {treeGroups.length === 0 ? (
             <div className="small muted" style={{ padding: "14px 8px", textAlign: "center" }}>
               {t("ds.tbl.emptyFilter")}
             </div>
           ) : (
-            tables.map(({ table: tb, block }) => (
-              <div
-                key={tb.name}
-                className={"ds-tbl-row" + (active?.name === tb.name ? " on" : "") + (block.blocked ? " off" : "")}
-              >
-                {batchMode && (
-                  <input
-                    type="checkbox"
-                    className="ds-tbl-chk"
-                    checked={checkedTbls.includes(tb.name)}
-                    onChange={() => toggleChecked(tb.name)}
-                  />
-                )}
-                <button type="button" className="ds-tbl-pick" onClick={() => setSelTbl(tb.name)}>
-                  <span className="ds-tbl-name" title={tb.name}>
-                    {tb.name}
-                  </span>
-                  <em>{t("ds.colsCount", { n: tb.columns?.length ?? 0 })}</em>
-                </button>
-                {!batchMode && (
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={!block.blocked}
-                    aria-label={block.blocked ? t("ds.tbl.enableAction") : t("ds.tbl.disableAction")}
-                    title={block.blocked ? t("ds.tbl.enableTip") : t("ds.tbl.disableTip")}
-                    disabled={togglingTbl === tb.name}
-                    className="ds-tbl-sw"
-                    onClick={() => void triggerToggle(tb.name, block.blocked)}
-                  />
-                )}
-              </div>
-            ))
+            treeGroups.map((grp) => {
+              const isOpen = q.trim().length > 0 || !collapsedGroups[grp.key];
+              const activeInGrp = grp.items.filter((x) => !x.entry.block.blocked).length;
+              return (
+                <div key={grp.key} className="ds-tree-node" role="treeitem" aria-expanded={isOpen}>
+                  <button type="button" className="ds-tree-grp" onClick={() => toggleGroup(grp.key)}>
+                    {isOpen ? <ChevronDown size={13} className="ds-tree-chv" /> : <ChevronRight size={13} className="ds-tree-chv" />}
+                    {grp.kind === "db" ? (
+                      <Database size={13} className="ds-tree-ic" />
+                    ) : isOpen ? (
+                      <FolderOpen size={13} className="ds-tree-ic" />
+                    ) : (
+                      <Folder size={13} className="ds-tree-ic" />
+                    )}
+                    <span className="ds-tree-lbl" title={grp.label}>
+                      {grp.label}
+                    </span>
+                    <span className="ds-tree-cnt">
+                      {activeInGrp < grp.items.length ? `${activeInGrp}/${grp.items.length}` : grp.items.length}
+                    </span>
+                  </button>
+                  {isOpen && (
+                    <div className="ds-tree-children" role="group">
+                      {grp.items.map(({ entry: { table: tb, block }, shortName }) => (
+                        <div
+                          key={tb.name}
+                          className={"ds-tbl-row" + (active?.name === tb.name ? " on" : "") + (block.blocked ? " off" : "")}
+                        >
+                          {batchMode && (
+                            <input
+                              type="checkbox"
+                              className="ds-tbl-chk"
+                              checked={checkedTbls.includes(tb.name)}
+                              onChange={() => toggleChecked(tb.name)}
+                            />
+                          )}
+                          <button type="button" className="ds-tbl-pick" onClick={() => setSelTbl(tb.name)}>
+                            <Table2 size={12} className="ds-tbl-ic" />
+                            <span className="ds-tbl-name" title={tb.name}>
+                              {shortName}
+                            </span>
+                            <em>{tb.columns?.length ?? 0}</em>
+                          </button>
+                          {!batchMode && (
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={!block.blocked}
+                              aria-label={block.blocked ? t("ds.tbl.enableAction") : t("ds.tbl.disableAction")}
+                              title={block.blocked ? t("ds.tbl.enableTip") : t("ds.tbl.disableTip")}
+                              disabled={togglingTbl === tb.name}
+                              className="ds-tbl-sw"
+                              onClick={() => void triggerToggle(tb.name, block.blocked)}
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
       </div>
