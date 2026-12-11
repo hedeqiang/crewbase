@@ -395,7 +395,10 @@ func (c *Chrome) launch(ctx context.Context, agentID string, headless bool) (*in
 		return fail(fmt.Errorf("browser-chrome: %w\n%s", err, tail.String()))
 	}
 	in.wsURL = wsURL
-	allocCtx, allocCancel := remote.NewAllocator(context.Background(), wsURL, remote.NoModifyURL)
+	// wsURL is ws://127.0.0.1:<port>/devtools/browser/<id>: the allocator dials
+	// a browser websocket with an IP host as it is (chromedp >= 0.24.8 dropped
+	// remote.NoModifyURL for that reason).
+	allocCtx, allocCancel := remote.NewAllocator(context.Background(), wsURL)
 	in.allocCancel = allocCancel
 	in.browserCtx, in.browserCancel = chromedp.NewContext(allocCtx)
 	id, err := firstPage(ctx, in.browserCtx, c.start)

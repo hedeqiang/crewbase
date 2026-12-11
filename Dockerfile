@@ -9,7 +9,8 @@
 #   RUNTIME          distroless (default) | chromium
 #   REGISTRY         base image registry prefix (default docker.io/), e.g. docker.m.daocloud.io/
 #   DISTROLESS       runtime base image, e.g. m.daocloud.io/gcr.io/distroless/static-debian12:nonroot
-#   GO_VERSION       Go toolchain image tag (go.mod requires 1.27)
+#   GO_VERSION       Go toolchain image tag (must be >= the go directive in go.mod, 1.27.5;
+#                    golang images set GOTOOLCHAIN=local)
 #   NODE_VERSION     Node image tag for the web UI build
 #   GOPROXY          e.g. https://goproxy.cn,direct in mainland China
 #   NPM_REGISTRY     e.g. https://registry.npmmirror.com
@@ -22,7 +23,7 @@
 ARG REGISTRY=docker.io/
 # DISTROLESS is the runtime base (gcr.io), mirrorable the same way.
 ARG DISTROLESS=gcr.io/distroless/static-debian12:nonroot
-ARG GO_VERSION=1.27
+ARG GO_VERSION=1.27.5
 ARG NODE_VERSION=22
 ARG RUNTIME=distroless
 

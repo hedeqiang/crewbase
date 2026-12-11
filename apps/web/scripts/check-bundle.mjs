@@ -1,7 +1,12 @@
 // Bundle budget, checked after every `vite build` (the crewbase-budget plugin
 // in vite.config.ts) or by hand: `node scripts/check-bundle.mjs`.
 //
-//  - entry chunk (the index-*.js that index.html loads): fails above ENTRY_GZIP_KB gzip
+//  - boot JS (the index-*.js that index.html loads plus every chunk it
+//    modulepreloads): fails above BOOT_JS_GZIP_KB gzip, summed per file as the
+//    browser fetches them. Counting only the entry file would let the budget
+//    swing with the bundler's chunking: Rolldown >= 1.4 merges shared chunks
+//    into the entry (chunkOptimization.mergeCommonChunks), older versions
+//    preloaded them as separate files.
 //  - boot CSS (every stylesheet index.html links): fails above BOOT_CSS_GZIP_KB gzip
 //  - a lazy chunk above CHUNK_WARN_KB minified (Vite's chunkSizeWarningLimit)
 //    warns, unless it is a known lazily loaded vendor (KNOWN_LAZY_VENDORS);
@@ -14,7 +19,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
-export const ENTRY_GZIP_KB = 200;
+// The boot JS was 256.7 KB gzip (entry 153 KB + 52 preloaded chunks) under
+// Vite 8.3 / Rolldown 1.2, and 236.7 KB in one entry file under Vite 8.4.
+export const BOOT_JS_GZIP_KB = 260;
 export const BOOT_CSS_GZIP_KB = 45;
 export const CHUNK_WARN_KB = 600;
 export const LAZY_GZIP_WARN_KB = 600;
@@ -22,9 +29,12 @@ export const LAZY_GZIP_WARN_KB = 600;
 // Packages whose big chunks only load on demand: Mermaid and its parser
 // (a ```mermaid block on screen), elkjs (Mermaid's ELK layout; any diagram can
 // ask for it in its own config, so it stays), the pdf.js worker (PDF preview).
-export const KNOWN_LAZY_VENDORS = ["mermaid", "@mermaid-js/parser", "elkjs", "pdfjs-dist"];
+// Mermaid's own dependencies (none imported by the app) share its lazy chunk
+// once Rolldown merges common chunks.
+const MERMAID_DEPS = ["dayjs", "khroma", "d3-selection", "d3-path", "d3-shape", "@iconify/utils", "@braintree/sanitize-url", "es-toolkit", "marked", "ts-dedent", "roughjs", "stylis"];
+export const KNOWN_LAZY_VENDORS = ["mermaid", "@mermaid-js/parser", "elkjs", "pdfjs-dist", ...MERMAID_DEPS];
 // Without module info (run by hand, or a worker emitted as an asset), by file name.
-const KNOWN_LAZY_FILES = [/^elk-/, /^pdf\.worker/];
+const KNOWN_LAZY_FILES = [/^elk-/, /^pdf\.worker/, /^mermaid(-parser)?\.core-/];
 
 const kb = (n) => n / 1000; // kB as Vite prints them
 const fmt = (n) => `${kb(n).toFixed(1)} KB`;
@@ -55,9 +65,12 @@ export function checkBundle(dist, modules) {
   const preloaded = new Set([entry, ...[...html.matchAll(/rel="modulepreload"[^>]*href="\/([^"]+)"/g)].map((m) => m[1])]);
   const bootCss = [...html.matchAll(/rel="stylesheet"[^>]*href="\/([^"]+)"/g)].map((m) => m[1]);
 
-  const entryGz = gz(readFileSync(join(dist, entry)));
-  report.push(`entry ${entry}: ${fmt(readFileSync(join(dist, entry)).length)}, gzip ${fmt(entryGz)} (budget ${ENTRY_GZIP_KB} KB)`);
-  if (kb(entryGz) > ENTRY_GZIP_KB) errors.push(`entry chunk ${entry} is ${fmt(entryGz)} gzip, over the ${ENTRY_GZIP_KB} KB budget`);
+  const bootJs = [...preloaded].filter((f) => /\.m?js$/.test(f)).map((f) => readFileSync(join(dist, f)));
+  const bootRaw = bootJs.reduce((n, b) => n + b.length, 0);
+  const bootGz = bootJs.reduce((n, b) => n + gz(b), 0);
+  const files = preloaded.size > 1 ? ` + ${preloaded.size - 1} preloaded` : "";
+  report.push(`boot JS (${entry}${files}): ${fmt(bootRaw)}, gzip ${fmt(bootGz)} (budget ${BOOT_JS_GZIP_KB} KB)`);
+  if (kb(bootGz) > BOOT_JS_GZIP_KB) errors.push(`boot JS (${entry}${files}) is ${fmt(bootGz)} gzip, over the ${BOOT_JS_GZIP_KB} KB budget`);
 
   // gzip the boot sheets together: what the browser fetches before first paint
   const css = Buffer.concat(bootCss.map((f) => readFileSync(join(dist, f))));
