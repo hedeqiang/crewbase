@@ -1,6 +1,6 @@
 import { installExitGhosts } from "./lib/motion";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { API, type AgentView, desktop, initToken, openExternal, setUnauthorizedHandler, setToken } from "./api";
+import { API, type AgentView, desktop, initToken, mobile, openExternal, setUnauthorizedHandler, setToken } from "./api";
 import { t } from "./i18n";
 import { applyTheme, connectEvents, disconnectEvents, docsEmbeddable, getState, isDocsLink, openDocs, resync, sessionAgent, setState, useStore } from "./store";
 import { leaveTo, setOverlayCloser, startRouter } from "./router";
@@ -126,10 +126,11 @@ function Shell() {
     setOverlayCloser(closeTopOverlay);
   }, []);
 
-  // Desktop shell: dock / taskbar badge = things waiting for the person.
+  // Desktop / mobile shell: dock / app icon badge = things waiting for the person.
   useEffect(() => {
     try {
       desktop()?.setBadge?.(needs);
+      mobile()?.setBadge?.(needs);
     } catch {
       /* shell without badge support */
     }
@@ -148,9 +149,9 @@ function Shell() {
     return () => document.removeEventListener("click", click, true);
   }, []);
 
-  // Desktop shell: open external links in the system browser.
+  // Desktop / mobile shell: open external links in the system browser.
   useEffect(() => {
-    if (!desktop()?.openExternal) return;
+    if (!desktop()?.openExternal && !mobile()?.openExternal) return;
     const click = (e: MouseEvent) => {
       if (e.defaultPrevented) return;
       const a = (e.target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;

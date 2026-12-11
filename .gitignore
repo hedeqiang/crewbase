@@ -8,6 +8,8 @@ apps/web/dist/*
 coverage.out
 apps/desktop/build/
 apps/desktop/.mygo/
+apps/mobile/build/
+apps/mobile/.mygo/
 
 # stray go build outputs at the repo root
 /desktop

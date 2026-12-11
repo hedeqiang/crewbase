@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from "react";
-import { API, type ApprovalRequest } from "../api";
+import { API, mobile, type ApprovalRequest } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
 import { refreshApprovals, toast, useStore, canApprove } from "../store";
@@ -22,9 +22,11 @@ export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRe
     setBusy(true);
     try {
       await API.decide(req.callId, { outcome, ...opts });
+      mobile()?.haptic(outcome === "rejected" ? "warning" : "success");
       toast(outcome === "rejected" ? t("appr.toastNo", { agent: name }) : t("appr.toastOk", { agent: name }));
       setMode("idle");
     } catch (e: any) {
+      mobile()?.haptic("error");
       toast(t("appr.failed", { error: e?.message ?? String(e) }));
     } finally {
       setBusy(false);

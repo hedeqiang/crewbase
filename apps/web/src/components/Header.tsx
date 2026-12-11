@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, Server, ShieldCheck, Trash2 } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
 import { chatTitle, isChat, openSession, refreshNudges, refreshSessions, sessionAgent, setState, toast, useStore } from "../store";
@@ -9,7 +9,7 @@ import { usePreferredModel } from "./agentDraft";
 import { ApprovalActions } from "./Approval";
 import { takeoverReason } from "../lib/takeover";
 import { Popover, useMenu } from "./Popover";
-import { API, desktop, type ModelRef, type Nudge } from "../api";
+import { API, desktop, mobile, type MobileState, type ModelRef, type Nudge } from "../api";
 
 /** Toggle for the session list; lives in the sidebar's title-bar area or, when
  *  the sidebar is hidden, at the left of the conversation header. */
@@ -57,6 +57,23 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   const branchMenu = useMenu();
   const [nudgeBusy, setNudgeBusy] = useState<string | null>(null);
   const [delBranch, setDelBranch] = useState<string | null>(null);
+  const mob = mobile();
+  const [mobState, setMobState] = useState<MobileState | null>(null);
+
+  useEffect(() => {
+    if (!mob) return;
+    let alive = true;
+    mob.state().then((st) => {
+      if (alive) setMobState(st);
+    }).catch(() => {});
+    const off = mob.onState((st) => {
+      if (alive) setMobState(st);
+    });
+    return () => {
+      alive = false;
+      off?.();
+    };
+  }, [mob]);
 
   const actNudge = async (x: Nudge, action: "acted" | "snooze" | "dismiss", snoozeMinutes?: number) => {
     if (nudgeBusy) return;
@@ -256,6 +273,22 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
         )}
       </div>
       <div className="tr">
+        {mob && (
+          <button
+            className={"mhostchip nodrag" + (mobState?.online === false ? " off" : "")}
+            type="button"
+            aria-label={t("mobile.hostSwitch")}
+            title={mobState?.activeHost ? `${mobState.activeHost.name} (${mobState.activeHost.url})` : t("mobile.hostSwitch")}
+            onClick={() => {
+              mob.haptic("selection");
+              void mob.openHosts();
+            }}
+          >
+            <i className="mdot" />
+            <Server size={12} />
+            <span>{mobState?.activeHost?.name || t("mobile.hostLabel")}</span>
+          </button>
+        )}
         {n > 0 && (
           <button className="inboxbtn nodrag" type="button" ref={inbox.ref} onClick={inbox.toggle} aria-haspopup="menu">
             {t("tb.needsYou")} <b>{n}</b>

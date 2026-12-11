@@ -52,3 +52,89 @@
   .srow { flex-direction: column; align-items: flex-start; }
   .vh, .vb, .pvd { padding-inline: 16px; }
 }
+
+/* ===== mobile native shell (iOS / Android MyGo) ===== */
+.mhostchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 150px;
+  padding: 0 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border2);
+  background: var(--raised);
+  color: var(--text2);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  white-space: nowrap;
+  flex: none;
+}
+.mhostchip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mhostchip .mdot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex: none;
+}
+.mhostchip.off .mdot {
+  background: var(--amber);
+}
+.mhostchip:active {
+  background: var(--active);
+  color: var(--text);
+}
+
+html[data-crewbase-mobile],
+html[data-crewbase-mobile] body,
+html[data-crewbase-mobile] #root {
+  height: 100dvh;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+html[data-crewbase-mobile] .chead,
+html[data-crewbase-mobile] .lbar,
+html[data-crewbase-mobile] .ptabs,
+html[data-crewbase-mobile] .snav {
+  height: calc(var(--tbh) + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+}
+html[data-crewbase-mobile] .list.web {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 10px);
+}
+html[data-crewbase-mobile] .mhostbtn {
+  position: relative;
+}
+html[data-crewbase-mobile] .mhostbtn::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+html[data-crewbase-mobile] .tokscreen {
+  padding-top: max(16px, env(safe-area-inset-top, 0px));
+  padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+}
+html[data-crewbase-mobile] .lscroll,
+html[data-crewbase-mobile] .sbody,
+html[data-crewbase-mobile] .feed {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+html[data-crewbase-mobile] .lscroll {
+  padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+}
+html[data-crewbase-mobile="ios"] textarea,
+html[data-crewbase-mobile="ios"] input[type="text"],
+html[data-crewbase-mobile="ios"] input[type="search"],
+html[data-crewbase-mobile="ios"] input[type="url"] {
+  font-size: var(--fs-16);
+}

@@ -1,0 +1,42 @@
+{
+  "name": "Crewbase",
+  "slug": "crewbase-mobile",
+  "displayName": "Crewbase",
+  "identifier": "app.crewbase.mobile",
+  "version": "0.9.49",
+  "copyright": "© 2026 Crewbase",
+  "license": "MIT",
+  "icon": "../desktop/resources/icon.png",
+  "out": "build",
+  "urlSchemes": [
+    "crewbase"
+  ],
+  "ios": {
+    "minimumSystemVersion": "17.0",
+    "multipleWindows": true,
+    "orientations": [
+      "portrait",
+      "landscape"
+    ],
+    "launchScreen": {
+      "background": "#f5f5f6",
+      "image": "../desktop/resources/icon.png"
+    },
+    "infoPlist": {
+      "NSCameraUsageDescription": "使用相机扫描 Crewbase 桌面端的配对二维码，或拍摄图片发送给智能体。",
+      "NSMicrophoneUsageDescription": "Crewbase 用麦克风把你说的话转成文字，发给智能体。",
+      "NSSpeechRecognitionUsageDescription": "Crewbase 把你说的话转成文字，发给智能体。",
+      "NSFaceIDUsageDescription": "使用面容 ID 解锁 Crewbase，保护你的智能体对话与企业数据审批。",
+      "NSLocalNetworkUsageDescription": "用于在同一局域网内直连你电脑上运行的 Crewbase 主机。"
+    }
+  },
+  "android": {
+    "permissions": [
+      "INTERNET",
+      "CAMERA",
+      "RECORD_AUDIO",
+      "POST_NOTIFICATIONS",
+      "USE_BIOMETRIC"
+    ]
+  }
+}

@@ -579,6 +579,11 @@ export function toast(text: string) {
 export function applyTheme(t: Theme) {
   if (t === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = t;
+  try {
+    window.crewbaseMobile?.setTheme?.(t);
+  } catch {
+    /* ignore outside mobile shell */
+  }
 }
 
 export type Bubbles = "neutral" | "tint" | "solid";

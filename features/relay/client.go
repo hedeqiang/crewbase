@@ -103,11 +103,37 @@ func (cl *Client) read() {
 
 // Do performs one request and collects the whole response.
 func (cl *Client) Do(ctx context.Context, method, path string, header map[string]string, body []byte) (Response, error) {
+	var out Response
+	err := cl.DoStream(ctx, method, path, header, body, func(status int, h map[string]string) {
+		out.Status, out.Header = status, h
+	}, func(chunk []byte) error {
+		out.Body = append(out.Body, chunk...)
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	if out.Status == 0 {
+		return out, fmt.Errorf("no response")
+	}
+	return out, nil
+}
+
+// DoStream performs one tunnelled request and streams response headers and body
+// chunks (such as SSE /api/events) as they arrive without buffering the full body.
+func (cl *Client) DoStream(
+	ctx context.Context,
+	method, path string,
+	header map[string]string,
+	body []byte,
+	onHead func(status int, header map[string]string),
+	onChunk func(chunk []byte) error,
+) error {
 	cl.mu.Lock()
 	if cl.err != nil {
 		err := cl.err
 		cl.mu.Unlock()
-		return Response{}, err
+		return err
 	}
 	cl.next++
 	id := cl.next
@@ -127,29 +153,40 @@ func (cl *Client) Do(ctx context.Context, method, path string, header map[string
 	err := cl.c.Write(ctx, websocket.MessageBinary, frame)
 	cl.writeMu.Unlock()
 	if err != nil {
-		return Response{}, err
+		return err
 	}
-	var out Response
+	sentHead := false
 	for {
 		select {
 		case <-ctx.Done():
-			return out, ctx.Err()
+			return ctx.Err()
 		case r, ok := <-w:
 			if !ok {
-				return out, errors.New("connection closed")
+				return errors.New("connection closed")
 			}
-			if r.S != 0 {
-				out.Status, out.Header = r.S, r.H
-			}
-			out.Body = append(out.Body, r.B...)
-			if r.End {
-				if out.Status == 0 {
-					return out, fmt.Errorf("no response")
+			if r.S != 0 && !sentHead {
+				sentHead = true
+				if onHead != nil {
+					onHead(r.S, r.H)
 				}
-				return out, nil
+			}
+			if len(r.B) > 0 && onChunk != nil {
+				if err := onChunk(r.B); err != nil {
+					return err
+				}
+			}
+			if r.End {
+				return nil
 			}
 		}
 	}
+}
+
+// Closed reports whether the underlying tunnel connection has terminated.
+func (cl *Client) Closed() bool {
+	cl.mu.Lock()
+	defer cl.mu.Unlock()
+	return cl.err != nil
 }
 
 // Close ends the tunnel.

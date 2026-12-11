@@ -1,9 +1,9 @@
 import { toolLabel } from "./Conversation";
 import { Skeleton } from "./Skeleton";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Bot, Check, ChevronDown, ChevronRight, FolderInput, Lock, Users, Workflow, FolderPlus, Hash, LifeBuoy, LogOut, Moon, Plus, Power, Search, Settings, Keyboard, MessageSquare, X } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronRight, FolderInput, Lock, Users, Workflow, FolderPlus, Hash, LifeBuoy, LogOut, Moon, Plus, Power, Search, Server, Settings, Keyboard, MessageSquare, X } from "lucide-react";
 import type { AgentView, SessionMeta, UsageStats } from "../api";
-import { API, desktop, openExternal, setToken, teamOf, type TeamView } from "../api";
+import { API, desktop, mobile, openExternal, setToken, teamOf, type TeamView } from "../api";
 import { getLang, t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { hhmm, kfmt, listTime, nextMorning, plainPreview, sinceLabel } from "../format";
@@ -310,6 +310,20 @@ export function SessionList() {
             </button>
           )}
         </label>
+        {mobile() && (
+          <button
+            className="ib bordered mhostbtn"
+            type="button"
+            aria-label={t("mobile.hostSwitch")}
+            title={t("mobile.hostSwitch")}
+            onClick={() => {
+              mobile()?.haptic("selection");
+              void mobile()?.openHosts();
+            }}
+          >
+            <Server size={15} />
+          </button>
+        )}
         {manage && (
           <button className="ib bordered" type="button" ref={plus.ref} onClick={plus.toggle} aria-label={t("list.new")} title={t("list.new")} aria-haspopup="menu">
             <Plus size={16} />

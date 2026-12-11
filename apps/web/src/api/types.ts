@@ -883,9 +883,56 @@ export interface UpdateInfo {
   enabled: boolean;
 }
 
+export interface MobileHostProfile {
+  id: string;
+  name: string;
+  mode: "lan" | "relay";
+  url: string;
+  hostId?: string;
+  deviceId?: string;
+  deviceName?: string;
+  tier?: string;
+  addedAt: string;
+  lastConnectedAt?: string;
+}
+
+export interface MobileState {
+  connected: boolean;
+  online: boolean;
+  metered: boolean;
+  activeHost?: MobileHostProfile;
+  hosts: MobileHostProfile[];
+  biometricLock: boolean;
+  biometricAvailable?: string;
+  latencyMs?: number;
+  platform: string;
+  version: string;
+}
+
+export interface CrewbaseMobile {
+  version: string;
+  platform: string;
+  isMobileApp: boolean;
+  state: () => Promise<MobileState>;
+  openHosts: () => Promise<void>;
+  openScanner: () => Promise<void>;
+  switchHost: (id: string) => Promise<MobileState>;
+  removeHost: (id: string) => Promise<MobileState>;
+  pair: (link: string, deviceName?: string) => Promise<MobileState>;
+  connectDirect: (name: string, url: string, token: string) => Promise<MobileState>;
+  haptic: (kind?: "light" | "medium" | "heavy" | "selection" | "success" | "warning" | "error") => void;
+  share: (text: string, url?: string) => Promise<void>;
+  openExternal: (url: string) => Promise<void>;
+  setTheme: (mode: "light" | "dark" | "system") => void;
+  setBadge: (n: number) => void;
+  setBiometricLock: (on: boolean) => Promise<MobileState>;
+  onState: (fn: (st: MobileState) => void) => () => void;
+}
+
 declare global {
   interface Window {
     crewbaseDesktop?: CrewbaseDesktop;
+    crewbaseMobile?: CrewbaseMobile;
   }
 }
 
@@ -893,11 +940,23 @@ export function desktop(): CrewbaseDesktop | undefined {
   return typeof window !== "undefined" ? window.crewbaseDesktop : undefined;
 }
 
-/** Open a URL outside the app: the desktop shell's browser, or a new tab. */
+export function mobile(): CrewbaseMobile | undefined {
+  return typeof window !== "undefined" ? window.crewbaseMobile : undefined;
+}
+
+/** Open a URL outside the app: desktop or mobile native browser, or a new tab. */
 export function openExternal(url: string) {
   const d = desktop();
-  if (d?.openExternal) d.openExternal(url);
-  else window.open(url, "_blank", "noopener,noreferrer");
+  if (d?.openExternal) {
+    d.openExternal(url);
+    return;
+  }
+  const m = mobile();
+  if (m?.openExternal) {
+    void m.openExternal(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 export interface TaskRoute {
   task: string;

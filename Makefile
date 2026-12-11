@@ -1,4 +1,4 @@
-.PHONY: build test vet check web desktop bin/crewd bin/crew
+.PHONY: build test vet check web desktop ios-sim ios-dev ios-ipa bin/crewd bin/crew
 
 apps/web/node_modules/.modules.yaml: apps/web/package.json apps/web/pnpm-lock.yaml
 	cd apps/web && (pnpm install --frozen-lockfile || pnpm install)
@@ -31,3 +31,16 @@ web: apps/web/node_modules/.modules.yaml
 # cgo; pass PLATFORM=darwin/universal,windows/amd64,linux/amd64 to cross-build.
 desktop: web
 	CGO_ENABLED=0 go tool mygo build $(if $(PLATFORM),-platform $(PLATFORM)) apps/desktop
+
+# Native iOS client (apps/mobile) built with MyGo:
+#   make ios-sim  — builds apps/mobile/build/ios-simulator/Crewbase.app (no Apple ID needed)
+#   make ios-dev  — builds and boots on a connected iOS Simulator or iPhone
+#   make ios-ipa  — builds a device .app / .ipa (requires Xcode signing identity or SideStore)
+ios-sim: web
+	go tool mygo build -platform ios/simulator apps/mobile
+
+ios-dev: web
+	go tool mygo dev -platform ios apps/mobile
+
+ios-ipa: web
+	go tool mygo build -platform ios apps/mobile

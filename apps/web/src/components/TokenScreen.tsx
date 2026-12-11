@@ -1,16 +1,52 @@
 import "../styles/05c-token-screen.css";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, QrCode, Server } from "lucide-react";
 import { useState } from "react";
-import { API, setToken } from "../api";
+import { API, mobile, setToken } from "../api";
 import { t } from "../i18n";
 import { copyText } from "../clipboard";
 import { toast } from "../store";
 import { Logo } from "./Logo";
 
 export function TokenScreen({ onAuthed }: { onAuthed: () => void }) {
+  const mob = mobile();
   const [v, setV] = useState("");
   const [err, setErr] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  if (mob) {
+    return (
+      <div className="tokscreen">
+        <div className="tokcard">
+          <Logo size={48} title="Crewbase" />
+          <h1>{t("mobile.connectTitle")}</h1>
+          <p>{t("mobile.connectDesc")}</p>
+          <button
+            className="btn pri big"
+            type="button"
+            onClick={() => {
+              mob.haptic("light");
+              void mob.openScanner();
+            }}
+          >
+            <QrCode size={16} />
+            {t("mobile.scanQR")}
+          </button>
+          <button
+            className="btn ghost big"
+            type="button"
+            onClick={() => {
+              mob.haptic("selection");
+              void mob.openHosts();
+            }}
+          >
+            <Server size={16} />
+            {t("mobile.manageHosts")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const submit = async () => {
     const tok = v.trim();
     if (!tok) return;

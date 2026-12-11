@@ -2,10 +2,10 @@ import { UndoTurnBtn } from "../TurnFiles";
 import { FeedCtx, ForkBtn, PinBtn, QuoteLine, ReactBtn, Reactions, ReplyBtn } from "../MsgExtras";
 import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../clipboard";
-import { Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw } from "lucide-react";
+import { Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw, Share2 } from "lucide-react";
 import { MAC } from "../../shortcuts";
 import { isComposing } from "../../ime";
-import { type AgentView } from "../../api";
+import { mobile, type AgentView } from "../../api";
 import { UsedCmds } from "../SlashMenu";
 import { t } from "../../i18n";
 import { type AgentItem, type FeedItem, type TurnPart, type TurnStats } from "../../projection";
@@ -38,8 +38,38 @@ function CopyBtn({ text }: { text: string }) {
   const { copied, copy } = useCopy();
   const label = copied ? t("msg.copied") : t("msg.copy");
   return (
-    <button type="button" className={"ix mact" + (copied ? " on" : "")} aria-label={label} title={label} onClick={() => void copy(text).then((ok) => ok || toast(t("msg.copyFailed")))}>
+    <button
+      type="button"
+      className={"ix mact" + (copied ? " on" : "")}
+      aria-label={label}
+      title={label}
+      onClick={() =>
+        void copy(text).then((ok) => {
+          if (ok) mobile()?.haptic("light");
+          else toast(t("msg.copyFailed"));
+        })
+      }
+    >
       {copied ? <Check size={14} /> : <Copy size={14} />}
+    </button>
+  );
+}
+
+function ShareBtn({ text }: { text: string }) {
+  const mob = mobile();
+  if (!mob) return null;
+  return (
+    <button
+      type="button"
+      className="ix mact"
+      aria-label={t("mobile.share")}
+      title={t("mobile.share")}
+      onClick={() => {
+        mob.haptic("light");
+        void mob.share(text).catch(() => {});
+      }}
+    >
+      <Share2 size={14} />
     </button>
   );
 }
@@ -340,6 +370,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
         {hasActs && (
           <div className="msgacts">
             {it.text && <CopyBtn text={it.text} />}
+            {it.text && <ShareBtn text={it.text} />}
             {it.text && <ReactBtn target={it.id} />}
             {it.text && <ReplyBtn q={{ seq: Number(it.id), who: agent?.name ?? it.agent, text: it.text }} />}
             {it.text && <PinBtn target={Number(it.id)} />}
