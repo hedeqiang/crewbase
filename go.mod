@@ -11,7 +11,7 @@ require (
 	github.com/coder/websocket v1.8.16
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.3
-	github.com/egoist/mygo v1.0.0-beta.11
+	github.com/egoist/mygo v1.0.0-beta.12
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/jackc/pgx/v5 v5.13.0
