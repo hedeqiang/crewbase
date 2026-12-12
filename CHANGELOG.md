@@ -3,6 +3,14 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.53
+
+升级 MyGo 至 `v1.0.0-beta.12`，修复 Go 1.27 桌面三端发版与多架构 Docker 镜像构建（包含未正式发布的 `0.9.51` 全栈架构审计加固、阿里云 SLS `GetLogsV2` 升级与全量依赖升级）。
+
+构建与发版修复
+- 升级 `github.com/egoist/mygo` 至 `v1.0.0-beta.12`，并将 `apps/desktop/mygo.json` 的 `macos.minimumSystemVersion` 调整为 `13.0` 以匹配 Go 1.27
+- 重构多架构 `Dockerfile`：前端 `web` 与 `build` 阶段改为 `FROM --platform=$BUILDPLATFORM` 原生执行并通过 `GOOS/GOARCH` 交叉编译，彻底消除 `linux/arm64` QEMU 模拟运行 Vite 8 导致的构建失败并显著加速镜像发版
+
 ## 0.9.52
 
 升级 MyGo 至 `v1.0.0-beta.12` 并修复 Go 1.27 下 macOS 最低系统版本校验导致的桌面三端发版失败（包含未正式发布的 `0.9.51` 全栈审计加固、阿里云 SLS `GetLogsV2` 升级与全量依赖升级）。
