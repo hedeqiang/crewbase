@@ -28,7 +28,7 @@ ARG NODE_VERSION=22
 ARG RUNTIME=distroless
 
 # ---------------------------------------------------------------- web UI
-FROM ${REGISTRY}library/node:${NODE_VERSION}-alpine AS web
+FROM --platform=$BUILDPLATFORM ${REGISTRY}library/node:${NODE_VERSION}-alpine AS web
 ARG NPM_REGISTRY=
 WORKDIR /src/apps/web
 RUN corepack enable
@@ -39,7 +39,9 @@ COPY apps/web/ ./
 RUN pnpm build
 
 # ---------------------------------------------------------------- Go binaries
-FROM ${REGISTRY}library/golang:${GO_VERSION}-alpine AS build
+FROM --platform=$BUILDPLATFORM ${REGISTRY}library/golang:${GO_VERSION}-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
 ARG GOPROXY=https://proxy.golang.org,direct
 # set by the release workflow (e.g. 0.3.0); dev builds keep the default
 ARG VERSION=
@@ -53,8 +55,8 @@ RUN rm -rf apps/web/dist && mkdir -p apps/web/dist && touch apps/web/dist/.keep
 COPY --from=web /src/apps/web/dist/ apps/web/dist/
 RUN --mount=type=cache,target=/root/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     LD="-s -w${VERSION:+ -X github.com/hedeqiang/crewbase/kernel.Version=$VERSION}" \
- && go build -ldflags="$LD" -o /out/crewd ./apps/crewd \
- && go build -ldflags="$LD" -o /out/crew ./apps/cli \
+ && GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -ldflags="$LD" -o /out/crewd ./apps/crewd \
+ && GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -ldflags="$LD" -o /out/crew ./apps/cli \
  && mkdir -p /out/data/home && chown -R 65532:65532 /out/data && chmod 700 /out/data
 
 # ---------------------------------------------------------------- runtimes
