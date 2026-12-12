@@ -3,6 +3,14 @@
 Each `## <version>` section becomes the release notes of that version,
 shown in the desktop app's update window.
 
+## 0.9.52
+
+升级 MyGo 至 `v1.0.0-beta.12` 并修复 Go 1.27 下 macOS 最低系统版本校验导致的桌面三端发版失败（包含未正式发布的 `0.9.51` 全栈审计加固、阿里云 SLS `GetLogsV2` 升级与全量依赖升级）。
+
+桌面端与构建发版
+- 升级 `github.com/egoist/mygo` 至 `v1.0.0-beta.12`（原生模块构建跨运行缓存、UI 主题与布局性能优化、零拷贝 Fetch IPC 及 iOS 打包修复）
+- 将 `apps/desktop/mygo.json` 中 `macos.minimumSystemVersion` 从 `12.0` 提升至 `13.0`，匹配 Go 1.27 对 macOS 最低运行版本的要求，修复 Release CI 桌面三端（macOS / Windows / Linux）打包失败
+
 ## 0.9.51
 
 全栈架构深度审计与稳定性加固，升级阿里云 SLS 至官方 `GetLogsV2` 接口，并同步升级 Go 1.27.5、MyGo `beta.11` 与全量前后端依赖。
