@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,7 +31,7 @@ import (
 
 const tok = "test-token-library-xxxxxxxxxxxxxxxxxxxxx"
 
-func start(t *testing.T) (string, string) {
+func start(t *testing.T) (string, string, *kernel.Host) {
 	t.Helper()
 	h := kernel.NewHost(nil)
 	t.Cleanup(h.Close)
@@ -54,7 +55,7 @@ func start(t *testing.T) (string, string) {
 			t.Fatal(err)
 		}
 	}
-	return "http://" + addr, root
+	return "http://" + addr, root, h
 }
 
 func call(t *testing.T, method, u string, body []byte, out any) int {
@@ -88,7 +89,7 @@ type listOut struct {
 }
 
 func TestLibraryAPI(t *testing.T) {
-	base, root := start(t)
+	base, root, _ := start(t)
 	if c := call(t, "POST", base+"/api/agents", []byte(`{"name":"Kai"}`), nil); c != 200 {
 		t.Fatal(c)
 	}
@@ -156,5 +157,70 @@ func TestLibraryAPI(t *testing.T) {
 	}
 	if c := call(t, "GET", fmt.Sprintf("%s/api/library/%d?team=default", base, up.ID), nil, nil); c != 404 {
 		t.Fatalf("deleted: %d", c)
+	}
+}
+
+func TestReadEvidenceAndCopy(t *testing.T) {
+	base, _, h := start(t)
+	a, err := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Create(agent.Spec{Name: "Kai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, err := a.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := kernel.Use[*library.Service](h.Root(), library.ServiceKey)
+	body := "# Handoff\nORBIT42"
+	it, err := svc.Add(t.Context(), library.AddRequest{Name: "plan.md", Data: []byte(body)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := kernel.Use[*tools.Registry](h.Root(), tools.ServiceKey)
+	ws := t.TempDir()
+	run := func(dst, mode string) tools.Execution {
+		args, _ := json.Marshal(map[string]any{"id": it.ID, "copy_to": dst})
+		return reg.Run(t.Context(), h.Root(), tools.Call{Agent: a.ID(), Session: ss, ID: session.NewID("call"), Mode: mode, Name: "library_read", Workspace: ws, Args: args})
+	}
+	r := run("", agent.ModeReadOnly)
+	if r.Result.IsError || !strings.Contains(r.Result.Content, body) {
+		t.Fatal(r)
+	}
+	ev, ok := ss.Last(session.TypeToolResult)
+	var record struct{ Data library.Reference }
+	if !ok || ev.Decode(&record) != nil || record.Data.ID != it.ID {
+		t.Fatal(record)
+	}
+	ref := record.Data
+	path := fmt.Sprintf("%s/api/library/%d/evidence?created=%s&sha256=%s&digest=%s&from=%d&to=%d", base, it.ID, url.QueryEscape(ref.Created), ref.SHA256, ref.Digest, ref.From, ref.To)
+	var e library.Evidence
+	if c := call(t, "GET", path+"&team=default", nil, &e); c != 200 || e.Text != body || e.Archived {
+		t.Fatal(c, e)
+	}
+	if c := call(t, "GET", path+"&team=other", nil, nil); c != 404 {
+		t.Fatal(c)
+	}
+	if c := call(t, "GET", strings.Replace(path, ref.Digest, "bad", 1), nil, nil); c != 404 {
+		t.Fatal(c)
+	}
+	if r := run("read-only.txt", agent.ModeReadOnly); !r.Result.IsError || r.Category != tools.CategoryWrite {
+		t.Fatal(r)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(ws, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	for _, dst := range []string{"../outside", "alias/file", ".git/hooks/test", ".CODEX/config.toml"} {
+		if r := run(dst, agent.ModeSandbox); !r.Result.IsError {
+			t.Fatal(dst, r)
+		}
+	}
+	if r := run("docs/test.md", agent.ModeSandbox); r.Result.IsError {
+		t.Fatal(r)
+	}
+	if r := run("docs/test.md", agent.ModeSandbox); !r.Result.IsError {
+		t.Fatal("overwrote a file")
+	}
+	if b, err := os.ReadFile(filepath.Join(ws, "docs/test.md")); err != nil || string(b) != body {
+		t.Fatal(err, string(b))
 	}
 }

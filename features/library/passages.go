@@ -368,7 +368,7 @@ func (s *Service) summaryWorker(ctx context.Context) {
 
 func (s *Service) writeSummary(ctx context.Context, id int64) {
 	it, err := s.get(id)
-	if err != nil {
+	if err != nil || !it.Text {
 		return
 	}
 	text := s.Body(id)
@@ -392,6 +392,10 @@ func (s *Service) writeSummary(ctx context.Context, id int64) {
 		}
 	}
 	s.mu.Lock()
+	if cur, err := s.get(id); err != nil || !cur.Created.Equal(it.Created) || it.SHA256 != cur.SHA256 || !cur.Text {
+		s.mu.Unlock()
+		return
+	}
 	_, _ = s.db.Exec(`INSERT OR REPLACE INTO summaries(id, summary, keywords, state, at) VALUES (?, ?, ?, ?, ?)`, id, sum, kw, state, time.Now().UTC().Format(time.RFC3339Nano))
 	s.mu.Unlock()
 	if state == "ok" {
@@ -410,6 +414,10 @@ func (s *Service) rewriteHead(id int64) {
 	head := s.headOf(it)
 	full := head + "\n\n" + body
 	s.mu.Lock()
+	if cur, err := s.get(id); err != nil || !cur.Created.Equal(it.Created) || cur.SHA256 != it.SHA256 || !cur.Text {
+		s.mu.Unlock()
+		return
+	}
 	var old string
 	if s.db.QueryRow(`SELECT body FROM texts WHERE id = ?`, id).Scan(&old) != nil {
 		s.mu.Unlock()

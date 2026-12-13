@@ -87,6 +87,9 @@ type Result struct {
 	Content string `json:"content"`
 	IsError bool   `json:"isError,omitempty"`
 	Data    any    `json:"data,omitempty"` // structured, for UI cards
+	// PersistData opts a compact, non-sensitive UI payload into the session
+	// after post-processing. Other tools' Data may contain raw command output.
+	PersistData bool `json:"-"`
 	// StopTurn ends the agent's turn after this step without another
 	// model call (e.g. after handing the task over).
 	StopTurn bool `json:"stopTurn,omitempty"`
@@ -571,10 +574,19 @@ func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Executio
 	OnResult.Emit(d, exe)
 	if recordResult {
 		if ss := exe.Call.Session; ss != nil {
-			if _, err := ss.Append(session.TypeToolResult, exe.Call.Agent, llm.ToolResult{
+			record := struct {
+				llm.ToolResult
+				Data json.RawMessage `json:"data,omitempty"`
+			}{ToolResult: llm.ToolResult{
 				CallID: exe.Call.ID, Name: exe.Call.Name, Content: exe.Result.Content, IsError: exe.Result.IsError,
 				Attachments: exe.Result.Attachments,
-			}); err != nil && r.host != nil {
+			}}
+			if exe.Result.PersistData && !exe.Result.IsError && exe.Result.Data != nil {
+				if data, err := json.Marshal(exe.Result.Data); err == nil && len(data) <= 16<<10 {
+					record.Data = data
+				}
+			}
+			if _, err := ss.Append(session.TypeToolResult, exe.Call.Agent, record); err != nil && r.host != nil {
 				r.host.Log().Warn("tools: failed to append tool result", "agent", exe.Call.Agent, "callId", exe.Call.ID, "err", err)
 			}
 		}

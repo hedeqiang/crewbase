@@ -282,6 +282,14 @@ func (s *Service) LinksOfFile(v Viewer, agent, rel string, ws func(agent string)
 func (s *Service) replaceContent(it Item, data []byte, by string) (Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	cur, err := s.get(it.ID)
+	if err != nil || !cur.Created.Equal(it.Created) || cur.SHA256 != it.SHA256 || cur.Private != it.Private || cur.Agent != it.Agent {
+		return Item{}, ErrNotFound
+	}
+	it = cur
+	if it.Private {
+		by = it.Agent
+	}
 	if err := s.keepVersion(it); err != nil {
 		return Item{}, err
 	}
@@ -294,6 +302,7 @@ func (s *Service) replaceContent(it Item, data []byte, by string) (Item, error) 
 		len(data), sha, ts(now), by, by, it.ID); err != nil {
 		return Item{}, err
 	}
+	s.invalidateContent(it.ID)
 	s.queue(it.ID)
 	return s.get(it.ID)
 }

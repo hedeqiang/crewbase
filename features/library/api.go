@@ -22,6 +22,7 @@ import (
 //	POST   /api/library?name=&folder=                          raw body → item (the person adds a file)
 //	GET    /api/library/{id}                                   {item, versions}
 //	GET    /api/library/{id}/raw?version=                      the file (or an earlier version)
+//	GET    /api/library/{id}/evidence                         recheck source version and text range
 //	GET    /api/library/{id}/text                              {text} extracted from it
 //	PATCH  /api/library/{id}                                   {title?, tags?, private?}
 //	DELETE /api/library/{id}
@@ -189,6 +190,26 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				return &gateway.Blob{Name: it.Name, Mime: attachments.MimeOf(it.Name, head[:n]), Content: f, ModTime: it.Updated}, nil
 			}})
 
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/library/{id}/evidence", Devices: viewers,
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				n, err := id(r)
+				if err != nil {
+					return nil, err
+				}
+				q := r.HTTP.URL.Query()
+				from, e1 := strconv.Atoi(q.Get("from"))
+				to, e2 := strconv.Atoi(q.Get("to"))
+				if e1 != nil || e2 != nil {
+					return nil, gateway.BadRequest("invalid range")
+				}
+				v := viewer(r)
+				ref := Reference{Team: agent.TeamOf(v.Team), ID: n, Created: q.Get("created"), SHA256: q.Get("sha256"), Digest: q.Get("digest"), From: from, To: to}
+				evidence, err := s.Evidence(v, ref)
+				if err != nil {
+					return nil, notFound(err)
+				}
+				return evidence, nil
+			}})
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/library/{id}/text", Devices: viewers,
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				it, err := item(r)
@@ -196,7 +217,11 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					return nil, err
 				}
 				s.drain(ctx, 5*time.Second)
-				return map[string]any{"text": s.Body(it.ID)}, nil
+				_, text, err := s.readText(viewer(r), it.ID)
+				if err != nil {
+					return nil, notFound(err)
+				}
+				return map[string]any{"text": text}, nil
 			}})
 
 		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/library/{id}", Devices: viewers,

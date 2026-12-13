@@ -231,6 +231,9 @@ CREATE TABLE IF NOT EXISTS versions (
   agent TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS versions_item ON versions(item, id);
+CREATE TABLE IF NOT EXISTS source_text (
+  item INTEGER NOT NULL, sha TEXT NOT NULL, text TEXT NOT NULL, PRIMARY KEY(item,sha)
+);
 CREATE TABLE IF NOT EXISTS texts (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS texts_fts USING fts5(body, content='texts', content_rowid='id', tokenize='unicode61 remove_diacritics 2');
 CREATE VIRTUAL TABLE IF NOT EXISTS texts_tri USING fts5(body, content='texts', content_rowid='id', tokenize='trigram');
@@ -370,6 +373,7 @@ func (s *Service) Add(ctx context.Context, r AddRequest) (Item, error) {
 				it.Mime, it.Size, it.SHA256, ts(now), it.Title, strings.Join(it.Tags, ","), r.Agent, r.Source, it.ID); err != nil {
 				return Item{}, err
 			}
+			s.invalidateContent(it.ID)
 			s.queue(it.ID)
 			return s.get(it.ID)
 		}
@@ -415,6 +419,11 @@ func (s *Service) keepVersion(it Item) error {
 	}
 	sum := sha256.Sum256(b)
 	blob := hex.EncodeToString(sum[:])
+	if it.Text && blob == it.SHA256 {
+		if _, err := s.db.Exec(`INSERT OR IGNORE INTO source_text(item,sha,text) VALUES(?,?,?)`, it.ID, blob, s.Body(it.ID)); err != nil {
+			return err
+		}
+	}
 	vd := filepath.Join(s.root, ".versions")
 	if err := os.MkdirAll(vd, 0o700); err != nil {
 		return err
@@ -815,7 +824,11 @@ func (s *Service) VersionData(v Viewer, id, vid int64) ([]byte, error) {
 	if err := s.db.QueryRow(`SELECT blob FROM versions WHERE id = ? AND item = ?`, vid, id).Scan(&blob); err != nil {
 		return nil, ErrNotFound
 	}
-	return os.ReadFile(filepath.Join(s.root, ".versions", blob))
+	data, err := os.ReadFile(filepath.Join(s.root, ".versions", blob))
+	if err != nil || shaOf(data) != blob {
+		return nil, ErrNotFound
+	}
+	return data, nil
 }
 
 // Restore puts version vid back as the item's content (the current
@@ -829,18 +842,21 @@ func (s *Service) Restore(ctx context.Context, v Viewer, id, vid int64, by strin
 	if err != nil {
 		return Item{}, err
 	}
-	return s.Add(ctx, AddRequest{Team: it.Team, Folder: it.Folder, Name: it.Name, Data: b, Source: SourcePerson, Agent: by, Replace: true})
+	if err := ctx.Err(); err != nil {
+		return Item{}, err
+	}
+	return s.replaceContent(it, b, by)
 }
 
 // Delete removes an item, its file and its versions.
 func (s *Service) Delete(v Viewer, id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	it, err := s.Get(v, id)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, err := s.db.Exec(`DELETE FROM items WHERE id = ?; DELETE FROM versions WHERE item = ?; DELETE FROM summaries WHERE id = ?; DELETE FROM links WHERE item = ?`, id, id, id, id); err != nil {
+	if _, err := s.db.Exec(`DELETE FROM items WHERE id = ?; DELETE FROM versions WHERE item = ?; DELETE FROM summaries WHERE id = ?; DELETE FROM links WHERE item = ?; DELETE FROM source_text WHERE item=?`, id, id, id, id, id); err != nil {
 		return err
 	}
 	s.unindex(id)
@@ -849,12 +865,12 @@ func (s *Service) Delete(v Viewer, id int64) error {
 
 // Update changes an item's title, tags or privacy.
 func (s *Service) Update(v Viewer, id int64, title *string, tags *[]string, private *bool) (Item, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	it, err := s.Get(v, id)
 	if err != nil {
 		return Item{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if title != nil {
 		it.Title = strings.TrimSpace(*title)
 	}
@@ -930,7 +946,12 @@ func (s *Service) index(ctx context.Context, id int64) {
 	if err != nil {
 		return
 	}
-	data, _ := os.ReadFile(s.File(it))
+	data, err := os.ReadFile(s.File(it))
+	if err != nil || shaOf(data) != it.SHA256 {
+		// A missing or externally changed file must not stall every drain.
+		_, _ = s.db.Exec(`UPDATE items SET text_state='none' WHERE id=? AND created=? AND sha256=? AND text_state='pending'`, id, ts(it.Created), it.SHA256)
+		return
+	}
 	body, ok := s.extract(ctx, it, data)
 	// the head (name, title, note, tags, summary: one line each, never
 	// blank) is searchable too; Body strips it again
@@ -940,6 +961,10 @@ func (s *Service) index(ctx context.Context, id int64) {
 		full = string(r[:maxTextChars])
 	}
 	s.mu.Lock()
+	if cur, err := s.get(id); err != nil || !cur.Created.Equal(it.Created) || cur.SHA256 != it.SHA256 {
+		s.mu.Unlock()
+		return
+	}
 	s.unindex(id)
 	tx, err := s.db.Begin()
 	if err != nil {
