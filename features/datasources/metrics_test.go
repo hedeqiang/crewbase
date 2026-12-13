@@ -82,3 +82,20 @@ func TestMixShiftReconcilesWithoutRateChange(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestMetricAlertBoundaries(t *testing.T) {
+	r := MetricReport{Points: []MetricPoint{{Numerator: 89, Denominator: 100}, {Numerator: 88, Denominator: 100}}}
+	for _, tc := range []struct {
+		rule  string
+		limit float64
+		min   int64
+		want  string
+	}{
+		{"drop", 1, 0, "active"}, {"drop", 1.001, 0, "normal"}, {"rise", 1, 0, "normal"}, {"below", 88, 0, "normal"}, {"below", 89, 100, "active"}, {"above", 87, 101, "insufficient"}, {"above", 87, 100, "active"},
+	} {
+		a := MetricAlert{Rule: tc.rule, Threshold: tc.limit, MinSamples: tc.min}
+		if got := a.evaluate(r); got != tc.want {
+			t.Fatalf("%+v got %s", tc, got)
+		}
+	}
+}

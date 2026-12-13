@@ -41,6 +41,14 @@ func (s *Service) AskMetric(ctx context.Context, c *kernel.Context, id, agentID,
 	if err != nil {
 		return MetricReport{}, err
 	}
+	suggestMetric(ctx, c, a, &report)
+	if !s.currentSource(cfg) {
+		return MetricReport{}, errMetric
+	}
+	return report, nil
+}
+
+func suggestMetric(ctx context.Context, c *kernel.Context, a *agent.Agent, report *MetricReport) {
 	if registry, ok := kernel.Lookup[*llm.Registry](c, llm.ServiceKey); ok {
 		mctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		defer cancel()
@@ -57,13 +65,30 @@ func (s *Service) AskMetric(ctx context.Context, c *kernel.Context, id, agentID,
 			}
 		}
 	}
-	if !s.currentSource(cfg) {
-		return MetricReport{}, errMetric
-	}
-	return report, nil
 }
 
 func (s *Service) registerMetricRoute(c *kernel.Context, gw *gateway.Gateway) {
+	gw.Handle(c, gateway.Route{Method: "GET", Path: "/api/datasources/{id}/metric-alerts", Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+		v, _, ok := s.Get(r.Params["id"])
+		if !ok {
+			return nil, gateway.NotFound()
+		}
+		states := map[string]MetricAlertState{}
+		for _, q := range v.Verified {
+			if q.Alert == nil || q.Metric == nil {
+				continue
+			}
+			state, err := s.alertState(v.DataSourceConfig, q)
+			if err != nil {
+				state.Status = "error"
+			}
+			if !s.CanAgentAccess(q.Alert.Agent, v.DataSourceConfig) {
+				state = MetricAlertState{Status: "paused"}
+			}
+			states[q.ID] = state
+		}
+		return states, nil
+	}})
 	gw.Handle(c, gateway.Route{Method: "POST", Path: "/api/datasources/{id}/ask", Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 		var req struct {
 			Agent    string `json:"agent"`

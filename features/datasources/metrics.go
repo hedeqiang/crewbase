@@ -40,6 +40,9 @@ func (c DataSourceConfig) validateMetrics() error {
 	names := map[string]bool{}
 	for _, q := range c.Verified {
 		m := q.Metric
+		if q.Alert != nil && !q.Alert.valid(q) {
+			return errors.New("invalid metric alert rule or schedule")
+		}
 		if m == nil {
 			continue
 		}

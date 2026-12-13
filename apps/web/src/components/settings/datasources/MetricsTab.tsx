@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { ArrowRight, ChartLine } from "lucide-react";
-import { DataSourcesAPI, type AgentView, type BusinessMetric, type DataSourceView, type MetricReport } from "../../../api";
-import { t } from "../../../i18n";
-import { toastError } from "../../../store";
+import { DataSourcesAPI, type AgentView, type BusinessMetric, type DataSourceView, type MetricReport, type MetricAlert, type MetricAlertStates } from "../../../api";
+import { t, type Key } from "../../../i18n";
+import { usePolling } from "../../../lib/usePolling";
+import { useStore, toastError } from "../../../store";
 
 export function MetricFields({ metric: m, change }: { metric?: BusinessMetric; change: (value?: BusinessMetric) => void }) {
   return (
@@ -116,6 +117,9 @@ function Results({ report: r }: { report: MetricReport }) {
 export function MetricsTab({ ds, agents, manage }: { ds: DataSourceView; agents: AgentView[]; manage: () => void }) {
   const metrics = (ds.verified ?? []).flatMap((q) => q.metric ? [q.metric] : []);
   const eligible = agents.filter((a) => a.kind !== "chat" && (!ds.agents?.length || ds.agents.includes(a.id)));
+  const watches = (ds.verified ?? []).filter((q) => q.alert && q.metric);
+  const [states, setStates] = useState<MetricAlertStates>({});
+  usePolling(async () => setStates(await DataSourcesAPI.metricAlerts(ds.id)), 15000, { enabled: watches.length > 0 });
   const [agent, setAgent] = useState("");
   const selected = eligible.find((a) => a.id === agent)?.id ?? eligible[0]?.id;
   const [question, setQuestion] = useState(metrics[0]?.name ?? "");
@@ -151,8 +155,56 @@ export function MetricsTab({ ds, agents, manage }: { ds: DataSourceView; agents:
         <div className="ds-metric-options">{metrics.map((m) => <button type="button" className="btn sm" key={m.name} disabled={busy} title={m.definition}
           onClick={() => { setQuestion(m.name); setReport(undefined); }}>{m.name}</button>)}</div>
         <div className="small muted">{t(ready ? "ds.metric.hint" : "ds.metric.noAgent")}</div>
+        {watches.map(({ id, alert, metric }) => {
+          if (!alert || !metric) return null;
+          const row = states[id];
+          return <div className="ds-metric-row ds-metric-alert" key={id}>
+            <span>{metric.name} · {t(`ds.metric.${alert.rule}`)} {alert.threshold} {alertUnit(alert, metric)} · {alert.at} UTC+8</span>
+            <b>{row?.day} {t(`ds.metric.${row?.status || "waiting"}` as Key)}</b>
+          </div>;
+        })}
         {ready && report && <Results key={report.evidence} report={report} />}
       </>}
     </section>
   );
+}
+
+function alertUnit(a: MetricAlert, m: BusinessMetric) {
+  return m.kind === "rate" && (a.rule === "drop" || a.rule === "rise") ? t("ds.metric.pp") : m.unit;
+}
+
+export function AlertFields({ ds, metric, alert: a, change }: { ds: DataSourceView; metric: BusinessMetric; alert?: MetricAlert; change: (v?: MetricAlert) => void }) {
+  const agents = useStore((s) => s.agents);
+  const eligible = Object.values(agents).filter((agent) => agent.kind !== "chat" && (!ds.agents?.length || ds.agents.includes(agent.id)));
+  return <>
+    <label className="small">
+      <input type="checkbox" checked={!!a} onChange={(e) => change(e.target.checked ? { agent: eligible[0]?.id ?? "", at: "09:00", rule: "drop", threshold: 5 } : undefined)} />
+      {" "}{t("ds.metric.watch")}
+    </label>
+    {a && <>
+      <div className="ds-inlineform-row">
+        <label className="small">{t("ds.metric.agent")}
+          <select className="fi" value={a.agent} onChange={(e) => change({ ...a, agent: e.target.value })}>
+            {!eligible.some((v) => v.id === a.agent) && <option value={a.agent}>{t("ds.metric.noAgent")}</option>}
+            {eligible.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </select>
+        </label>
+        <label className="small">{t("ds.metric.time")}
+          <input className="fi" type="time" value={a.at} onChange={(e) => change({ ...a, at: e.target.value })} />
+        </label>
+        <label className="small">{t("ds.metric.rule")}
+          <select className="fi" value={a.rule} onChange={(e) => change({ ...a, rule: e.target.value as MetricAlert["rule"] })}>
+            {(["below", "above", "drop", "rise"] as const).map((k) => <option key={k} value={k}>{t(`ds.metric.${k}`)}</option>)}
+          </select>
+        </label>
+        <label className="small">{t("ds.metric.threshold")} · {alertUnit(a, metric)}
+          <input className="fi" type="number" step="any" value={Number.isFinite(a.threshold) ? a.threshold : ""} onChange={(e) => change({ ...a, threshold: e.target.valueAsNumber })} />
+        </label>
+        {metric.kind === "rate" && <label className="small">{t("ds.metric.min")}
+          <input className="fi" type="number" min="0" step="1" value={a.minSamples ?? ""} onChange={(e) => change({ ...a, minSamples: Number(e.target.value) })} />
+        </label>}
+      </div>
+      <span className="small muted">{t("ds.metric.watchHelp")}</span>
+    </>}
+  </>;
 }

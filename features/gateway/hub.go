@@ -65,6 +65,7 @@ var (
 )
 
 type subscriber struct {
+	desktop  bool
 	deviceID string
 	q        chan []byte   // pre-encoded SSE frames
 	gone     chan struct{} // closed when the hub drops the subscriber
@@ -98,7 +99,10 @@ func (h *Hub) list() []*subscriber {
 }
 
 func (h *Hub) subscribe(deviceID string) *subscriber {
-	s := &subscriber{deviceID: deviceID, q: make(chan []byte, subQueue), gone: make(chan struct{})}
+	return h.subscribeDevice(deviceID, false)
+}
+func (h *Hub) subscribeDevice(deviceID string, desktop bool) *subscriber {
+	s := &subscriber{desktop: desktop, deviceID: deviceID, q: make(chan []byte, subQueue), gone: make(chan struct{})}
 	h.mu.Lock()
 	old := h.list()
 	next := make([]*subscriber, len(old), len(old)+1)
@@ -147,7 +151,13 @@ func (h *Hub) Close() { h.dropWhere(func(*subscriber) bool { return true }) }
 
 // Publish sends to every subscriber; slow subscribers whose buffer is full are
 // closed so EventSource reconnects and resyncs via the REST API.
-func (h *Hub) Publish(typ string, data any) {
+func (h *Hub) Publish(typ string, data any) { h.publish(typ, data, false) }
+
+// PublishDesktop excludes mobile and viewer streams even if they share
+// an empty device ID with a local desktop token.
+func (h *Hub) PublishDesktop(typ string, data any) { h.publish(typ, data, true) }
+
+func (h *Hub) publish(typ string, data any, desktopOnly bool) {
 	subs := h.list()
 	if len(subs) == 0 || strings.ContainsAny(typ, "\r\n") {
 		return
@@ -178,6 +188,9 @@ func (h *Hub) Publish(typ string, data any) {
 	var buf [8]verdict
 	seen := buf[:0]
 	for _, s := range subs {
+		if desktopOnly && !s.desktop {
+			continue
+		}
 		if fp != nil {
 			ok, known := false, false
 			for _, v := range seen {
@@ -202,7 +215,7 @@ func (h *Hub) Publish(typ string, data any) {
 	}
 }
 
-func (h *Hub) serve(w http.ResponseWriter, r *http.Request, deviceID string) {
+func (h *Hub) serve(w http.ResponseWriter, r *http.Request, deviceID string, desktop bool) {
 	if _, ok := w.(http.Flusher); !ok {
 		http.Error(w, "streaming unsupported", 500)
 		return
@@ -216,7 +229,7 @@ func (h *Hub) serve(w http.ResponseWriter, r *http.Request, deviceID string) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
-	s := h.subscribe(deviceID)
+	s := h.subscribeDevice(deviceID, desktop)
 	defer h.drop(s)
 	write := func(b []byte) bool {
 		_ = rc.SetWriteDeadline(time.Now().Add(sseWriteTimeout))

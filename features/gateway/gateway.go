@@ -496,7 +496,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		g.hub.serve(stream, r, devID)
+		g.hub.serve(stream, r, devID, dev == "desktop")
 		return
 	}
 	route, params, methodSeen := g.index().lookup(r.Method, r.URL.EscapedPath())

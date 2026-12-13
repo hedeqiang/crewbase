@@ -53,6 +53,7 @@ export const enIm: Partial<Record<Key, string>> = {
   "imx.delivery.scope": "Destination, access or reporting date changed. Request a fresh draft.",
   "imx.delivery.timeout": "Timed out. Check the original chat before retrying.",
   "imx.delivery.unconfirmed": "No confirmed receipt. Check the original chat before retrying.",
+  "imx.run.quiet": "Alert condition not met",
   "imx.run.failed": "Failed, check configuration",
   "imx.run.interrupted": "Interrupted, request again manually",
   "imx.waiting": "Brief from {agent} to {chat} is queued. Access will be checked again on reconnect.",

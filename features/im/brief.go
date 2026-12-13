@@ -98,6 +98,10 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 		}
 		draft, err := ds.ReadBrief(ctx, scope, b.session, g.now())
 		if err != nil {
+			if scheduled && errors.Is(err, brief.ErrQuiet) {
+				g.recordRun(scope, "quiet")
+				return
+			}
 			switch err {
 			case brief.ErrScope, brief.ErrData:
 				reply(err.Error())

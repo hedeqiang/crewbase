@@ -63,6 +63,13 @@ func (s *Service) ReadBrief(ctx context.Context, scope brief.Scope, session stri
 	scope.Version = version
 	if q.Metric != nil {
 		days := scope.Window
+		gated := scope.Day != "" && q.Alert != nil && q.Alert.BriefOnBreach
+		if gated {
+			if q.Alert.Agent != scope.Agent {
+				return brief.Draft{}, brief.ErrScope
+			}
+			days = 2
+		}
 		if days == 0 {
 			days = 7
 		}
@@ -76,7 +83,14 @@ func (s *Service) ReadBrief(ctx context.Context, scope brief.Scope, session stri
 		if !s.BriefAllowed(scope) {
 			return brief.Draft{}, brief.ErrScope
 		}
-		return brief.Draft{Scope: scope, Governed: true, Facts: r.BriefText(), Evidence: r.Evidence}, nil
+		text := r.BriefText()
+		if gated {
+			if q.Alert.evaluate(r) != "active" {
+				return brief.Draft{}, brief.ErrQuiet
+			}
+			text = "指标预警 · " + q.Alert.label(r.Metric) + "\n" + text
+		}
+		return brief.Draft{Scope: scope, Governed: true, Facts: text, Evidence: r.Evidence}, nil
 	}
 	if scope.Window != 0 {
 		return brief.Draft{}, brief.ErrScope

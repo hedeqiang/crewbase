@@ -4,7 +4,7 @@ import { API, type DataSourceView, type GlossaryTerm, type ImGateway, type Schem
 import { t } from "../../../i18n";
 import { toast, toastError } from "../../../store";
 import { confirmDialog } from "../../Confirm";
-import { MetricFields } from "./MetricsTab";
+import { AlertFields, MetricFields } from "./MetricsTab";
 import { getTableBlockState, usesIndex } from "./util";
 
 const splitList = (s: string) =>
@@ -194,6 +194,7 @@ function VerifiedSection({
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState("");
   const [note, setNote] = useState("");
+  const [alert, setAlert] = useState<VerifiedQuery["alert"]>();
   const [metric, setMetric] = useState<VerifiedQuery["metric"]>();
   const [plan, setPlan] = useState<VerifiedQuery["briefSchedule"]>();
   const [brief, setBrief] = useState<VerifiedQuery["brief"]>();
@@ -217,6 +218,7 @@ function VerifiedSection({
     setQuery("");
     setIndex("");
     setNote("");
+    setAlert(undefined);
     setMetric(undefined);
     setPlan(undefined);
     setBrief(undefined);
@@ -229,6 +231,7 @@ function VerifiedSection({
     setQuery(vq.query);
     setIndex(vq.index ?? "");
     setNote(vq.note ?? "");
+    setAlert(vq.alert);
     setMetric(vq.metric);
     setPlan(vq.briefSchedule);
     setBrief(vq.brief);
@@ -243,6 +246,7 @@ function VerifiedSection({
       query: query.trim(),
       index: index.trim() || undefined,
       note: note.trim() || undefined,
+      alert: metric && alert ? { ...alert, minSamples: metric.kind === "rate" ? alert.minSamples : undefined, briefOnBreach: !!(brief && plan && alert.briefOnBreach) } : undefined,
       metric: metric && { ...metric, aliases: splitList(metric.aliases?.join(",") ?? "") },
       brief,
       briefSchedule: brief ? plan : undefined,
@@ -280,10 +284,12 @@ function VerifiedSection({
           <input className="fi" value={note} placeholder={t("ds.verifiedNotePh")} aria-label={t("ds.verifiedNotePh")} onChange={(e) => setNote(e.target.value)} />
           {(["mysql", "postgres", "sqlite"].includes(ds.driver) || metric) && (
             <MetricFields metric={metric} change={(m) => {
+              if (!m) setAlert(undefined);
               setMetric(m);
               if (m && brief) setBrief({ ...brief, metric: m.name });
             }} />
           )}
+          {metric && <AlertFields ds={ds} metric={metric} alert={alert} change={setAlert} />}
           {(canBind || brief) && (
             <label className="small">
               <input type="checkbox" checked={!!brief} onChange={(e) => { setPlan(undefined); setBrief(e.target.checked ? { metric: metric?.name ?? "", chat: "", gateway: "" } : undefined); }} />
@@ -319,6 +325,10 @@ function VerifiedSection({
                     <option value="weekdays">{t("ds.weekdayBrief")}</option>
                   </select>
                 </div>
+                {alert && <label className="small">
+                  <input type="checkbox" checked={!!alert.briefOnBreach} onChange={(e) => setAlert({ ...alert, briefOnBreach: e.target.checked })} />
+                  {" "}{t("ds.metric.gate")}
+                </label>}
                 <div className="small muted">{t("ds.planHelp")}</div>
               </>}
               {(!canBind || !gateway?.enabled || !gateway.relayReplies || !gateway.defaultAgent) && <div className="small muted">{t("ds.briefSetup")}</div>}
@@ -329,7 +339,7 @@ function VerifiedSection({
             <button type="button" className="btn sm ghost" onClick={reset}>
               {t("common.cancel")}
             </button>
-            <button type="button" className="btn sm pri" disabled={!question.trim() || !query.trim() || !validBrief} onClick={() => void submit()}>
+            <button type="button" className="btn sm pri" disabled={!!alert && (!alert.agent || !alert.at || !Number.isFinite(alert.threshold)) || !question.trim() || !query.trim() || !validBrief} onClick={() => void submit()}>
               {t("common.save")}
             </button>
           </div>

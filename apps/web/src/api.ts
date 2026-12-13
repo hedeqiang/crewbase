@@ -854,7 +854,18 @@ export interface MetricReport {
   model?: string;
 }
 
+export interface MetricAlert {
+  agent: string;
+  at: string;
+  rule: "drop" | "rise" | "below" | "above";
+  threshold: number;
+  minSamples?: number;
+  briefOnBreach?: boolean;
+}
+export type MetricAlertStates = Record<string, { day?: string; status?: string; model?: string; evidence?: string }>;
+
 export interface VerifiedQuery {
+  alert?: MetricAlert;
   metric?: BusinessMetric;
   briefSchedule?: { at: string; weekdays?: boolean };
   brief?: { metric: string; gateway: string; chat: string };
@@ -1041,6 +1052,7 @@ export interface LarkSendResult {
 }
 
 export const DataSourcesAPI = {
+  metricAlerts: (id: string) => api<MetricAlertStates>("GET", `/api/datasources/${enc(id)}/metric-alerts`),
   ask: (id: string, agent: string, question: string) => api<MetricReport>("POST", `/api/datasources/${enc(id)}/ask`, { agent, question }),
   list: () => api<{ datasources: DataSourceView[] }>("GET", "/api/datasources"),
   get: (id: string) => api<{ datasource: DataSourceView; schema?: SchemaSnapshot | null }>("GET", `/api/datasources/${enc(id)}`),

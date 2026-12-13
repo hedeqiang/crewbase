@@ -52,6 +52,7 @@ export const zhIm = {
   "imx.delivery.scope": "目标、授权或报表日期已变化，请重新生成草稿。",
   "imx.delivery.timeout": "发送超时，请先核对原群再补发。",
   "imx.delivery.unconfirmed": "未取得有效回执，请先核对原群再补发。",
+  "imx.run.quiet": "未触发预警",
   "imx.run.failed": "生成或交付失败，请检查配置",
   "imx.run.interrupted": "上次运行中断，请手动重新请求",
   "imx.waiting": "{agent} 发往 {chat} 的简报尚未发送，联网后将自动核对权限并投递",

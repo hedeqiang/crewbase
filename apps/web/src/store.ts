@@ -1504,6 +1504,9 @@ export function connectEvents() {
     setState({ connected: true });
     void resync();
   });
+  on("notify", (n: { kind: string; desktopOnly?: boolean; title: string }) => {
+    if (n.desktopOnly && n.kind === "routine" && n.title) toast(n.title);
+  });
   on("session.event", (d: SessionEvent) => applySessionEvent(d));
   on("agent.status", (d: { agent: string; status: AgentView["status"]; detail?: string }) => {
     const before = state.agents[d.agent];

@@ -21,10 +21,11 @@ import (
 )
 
 type Service struct {
-	root  string
-	creds *credentials.Service
-	audit *audit.Service
-	lark  LarkRunner
+	watchMu sync.Mutex
+	root    string
+	creds   *credentials.Service
+	audit   *audit.Service
+	lark    LarkRunner
 
 	mu            sync.RWMutex
 	sources       map[string]DataSourceConfig

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/features/brief"
@@ -94,4 +95,77 @@ func TestLocalMetricAsk(t *testing.T) {
 	if len(obs.prompts) != 2 || strings.Contains(obs.prompts[0], "private-owner") || strings.Contains(obs.prompts[0], "SELECT") {
 		t.Fatal("unexpected prompt")
 	}
+}
+
+func TestLocalMetricWatch(t *testing.T) {
+	e, a, obs := localAgent(t)
+	root := e.Host.Root()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "watch.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE demo(day TEXT,segment TEXT,numerator INT,denominator INT);
+ INSERT INTO demo VALUES ('2026-12-10','mobile',90,100),('2026-12-11','mobile',75,100),('2026-12-12','mobile',70,100),('2026-12-13','mobile',95,100)`); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *datasources.Service {
+		s, err := datasources.NewService(dir, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s := open()
+	defer func() { s.Close() }()
+	q := datasources.VerifiedQuery{Question: "成功率", Query: "SELECT day,segment,numerator,denominator FROM demo", Metric: &datasources.Metric{Name: "成功率", Owner: "ops", Definition: "成功笔数除以总笔数", Kind: "rate", Unit: "%", Dimension: "渠道"},
+		Alert: &datasources.MetricAlert{Rule: "below", Threshold: 80, Agent: a.ID(), At: "09:00", MinSamples: 100, BriefOnBreach: true},
+		Brief: &brief.Target{Metric: "成功率", Gateway: "feishu", Chat: "oc_a"}, BriefSchedule: &brief.Schedule{At: "09:00"}}
+	_, err = s.Create(datasources.SaveRequest{DataSourceConfig: datasources.DataSourceConfig{Name: "watch", Driver: datasources.DriverSQLite, URL: path, Agents: []string{a.ID()}, Verified: []datasources.VerifiedQuery{q}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tick := func(day, hour, want int) {
+		now := time.Date(2026, 12, day, hour, 0, 0, 0, time.FixedZone("CST", 8*3600))
+		if err := s.CheckMetricAlerts(t.Context(), root, now); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(e.Notify.Recent()); got != want {
+			t.Fatalf("day %d notifications %d want %d", day, got, want)
+		}
+	}
+	tick(12, 8, 0)
+	tick(12, 9, 1)
+	notice := e.Notify.Recent()[0]
+	if !notice.DesktopOnly || !strings.Contains(notice.Body, "75.00%") || !strings.Contains(notice.Body, "mobile") || !strings.Contains(notice.Title, "预警") {
+		t.Fatal(notice)
+	}
+	s.Close()
+	s = open()
+	tick(12, 15, 1)
+	tick(13, 9, 1)
+	tick(14, 9, 2)
+	tick(14, 11, 2)
+	if !strings.Contains(e.Notify.Recent()[1].Title, "恢复") {
+		t.Fatal("missing recovery")
+	}
+	for _, day := range []int{12, 14} {
+		now := time.Date(2026, 12, day, 2, 0, 0, 0, time.UTC)
+		scopes := s.DueBriefs("feishu", a.ID(), now)
+		if len(scopes) != 1 {
+			t.Fatal("missing schedule")
+		}
+		draft, err := s.ReadBrief(t.Context(), scopes[0], "synthetic", now)
+		if day == 12 && (err != nil || !strings.Contains(draft.Facts, "指标预警")) || day == 14 && err != brief.ErrQuiet {
+			t.Fatal("incorrect conditional approval", err)
+		}
+	}
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if len(obs.prompts) != 1 {
+		t.Fatal("duplicate inference")
+	}
+	t.Log("one private breach, restart deduplicated, recovery and gated Feishu draft verified")
 }

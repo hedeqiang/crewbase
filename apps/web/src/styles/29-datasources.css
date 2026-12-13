@@ -504,3 +504,4 @@
   .ds-metric-form { grid-template-columns: minmax(0, 1fr) auto; }
   .ds-metric-form input { grid-row: 1; grid-column: span 2; }
 }
+.ds-metric-alert { border: 1px solid var(--border); border-radius: var(--r-8); background: var(--raised); padding: 10px 12px; }

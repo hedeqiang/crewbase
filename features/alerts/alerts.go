@@ -61,9 +61,17 @@ var Plugin = kernel.Register(kernel.Spec{
 					Title: fmt.Sprintf("%s 把任务交给了 %s", name(e.Prev), name(e.Owner))})
 			}
 		})
-		if g, ok := kernel.Lookup[*gateway.Gateway](c, gateway.ServiceKey); ok {
-			notify.Sent.Listen(c, func(x notify.Notification) { g.Hub().Publish("notify", x) })
-		}
+		// The standard bundle loads alerts before the gateway. Resolve it
+		// at dispatch time, including after a gateway reload.
+		notify.Sent.Listen(c, func(x notify.Notification) {
+			if g, ok := kernel.Lookup[*gateway.Gateway](c, gateway.ServiceKey); ok {
+				if x.DesktopOnly {
+					g.Hub().PublishDesktop("notify", x)
+					return
+				}
+				g.Hub().Publish("notify", x)
+			}
+		})
 		return nil
 	},
 })

@@ -297,7 +297,7 @@ func TestSSEWriteDeadlineFreesDeadClient(t *testing.T) {
 	h := NewHub()
 	served := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.serve(w, r, "")
+		h.serve(w, r, "", true)
 		close(served)
 	}))
 	defer srv.Close()
@@ -336,7 +336,7 @@ func TestSSEWriteDeadlineFreesDeadClient(t *testing.T) {
 
 func TestSSEStreamsQueuedFrames(t *testing.T) {
 	h := NewHub()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.serve(w, r, "") }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.serve(w, r, "", true) }))
 	defer srv.Close()
 	resp, err := http.Get(srv.URL)
 	if err != nil {
@@ -448,5 +448,21 @@ func BenchmarkPublish(b *testing.B) {
 	for _, n := range []int{8, 32} {
 		b.Run(fmt.Sprintf("token/subs=%d", n), func(b *testing.B) { benchPublish(b, n, token) })
 		b.Run(fmt.Sprintf("tool60KB/subs=%d", n), func(b *testing.B) { benchPublish(b, n, tool) })
+	}
+}
+
+func TestDesktopNotificationsRespectDeviceAndFilter(t *testing.T) {
+	h := NewHub()
+	local := h.subscribeDevice("", true)
+	remote := h.subscribeDevice("", false)
+	other := h.subscribeDevice("other", true)
+	h.SetFilter(func(id string, _ *Event) bool { return id != "other" })
+	h.PublishDesktop("notify", "private")
+	if len(local.q) != 1 || len(remote.q) != 0 || len(other.q) != 0 {
+		t.Fatal("desktop event escaped scope")
+	}
+	h.Publish("notify", "public")
+	if len(local.q) != 2 || len(remote.q) != 1 || len(other.q) != 0 {
+		t.Fatal("ordinary event routing changed")
 	}
 }

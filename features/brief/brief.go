@@ -47,6 +47,7 @@ type Source interface {
 }
 
 var (
+	ErrQuiet = errors.New("未触发预警")
 	ErrScope = errors.New("本群没有可用的同名简报，请核对指标名称和授权。")
 	ErrData  = errors.New("数据不足或口径不符，请检查前天和昨天的数据是否完整、分母是否大于零。")
 	ErrQuery = errors.New("只读查询未完成，请在桌面检查数据源和已验证的查询。")

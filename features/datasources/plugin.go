@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
+	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/audit"
@@ -22,7 +23,7 @@ type Config struct {
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/datasources",
 	Inject:      []string{tools.ServiceKey},
-	Optional:    []string{gateway.ServiceKey, credentials.ServiceKey, audit.ServiceKey, prompt.ServiceKey, lark.ServiceKey},
+	Optional:    []string{notify.ServiceKey, gateway.ServiceKey, credentials.ServiceKey, audit.ServiceKey, prompt.ServiceKey, lark.ServiceKey},
 	Description: "Enterprise read-only data sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, Aliyun SLS, SQLite/CSV) with PII masking, schema indexing, business glossary, verified queries, NL2SQL/NL2DSL tools, and Feishu/Lark export.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
@@ -43,6 +44,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			return err
 		}
 
+		c.Go(func(ctx context.Context) { svc.watchMetrics(ctx, c) })
 		// Register dynamic prompt fragment (emits nothing unless agent has enabled data sources).
 		if pa, ok := kernel.Lookup[*prompt.Assembler](c, prompt.ServiceKey); ok {
 			pa.Register(c, &prompt.Fragment{
