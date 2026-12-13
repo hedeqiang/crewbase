@@ -260,3 +260,35 @@ func TestSDKAPI(t *testing.T) {
 		}
 	}
 }
+
+func TestSDKBriefRequestIDs(t *testing.T) {
+	ids := make(chan string, 5)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "tenant_access_token") {
+			json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "test", "expire": 7200})
+			return
+		}
+		var body struct {
+			UUID string `json:"uuid"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		ids <- body.UUID
+		json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"message_id": "om_one"}})
+	}))
+	defer srv.Close()
+	e := imtest.New(t)
+	g := im.New(e.Host.Root(), "feishu", im.Config{})
+	tr := feishu.New(g, feishu.Config{})
+	tr.SetAPI(feishu.NewAPI(g, lark.NewClient("cli_ids", "fake", lark.WithOpenBaseUrl(srv.URL))))
+	for _, tc := range []struct{ parent, id string }{{"", "daily"}, {"om_parent", "requested"}, {"", "daily"}, {"om_parent", "requested"}, {"", ""}} {
+		if _, err := tr.Post(t.Context(), im.Message{Chat: "oc_one", ReplyTo: tc.parent, RequestID: tc.id, Body: "sample"}); err != nil {
+			t.Fatal(err)
+		}
+		if got := imtest.Recv(t, (<-chan string)(ids)); got != tc.id {
+			t.Fatalf("got %q want %q", got, tc.id)
+		}
+	}
+}

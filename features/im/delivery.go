@@ -22,6 +22,7 @@ import (
 // DeliveryIssue is safe for the desktop settings page. Message contents,
 // file paths, credentials and transport errors stay out of the response.
 type DeliveryIssue struct {
+	Reason    string    `json:"reason,omitempty"`
 	Waiting   bool      `json:"waiting,omitempty"`
 	ID        string    `json:"id"`
 	Agent     string    `json:"agent"`
@@ -31,6 +32,7 @@ type DeliveryIssue struct {
 }
 
 type delivery struct {
+	Reason                                             string       `json:"reason,omitempty"`
 	Unsent                                             bool         `json:"unsent,omitempty"`
 	Brief                                              *brief.Scope `json:"brief,omitempty"`
 	ID, Agent, Chat, Thread, ReplyTo, Binding, Session string
@@ -110,6 +112,9 @@ func (g *Gateway) DismissDelivery(id string) error {
 		g.out.jobs[id] = j
 		return err
 	}
+	if j.Brief != nil {
+		g.recordRun(*j.Brief, "dismissed")
+	}
 	return nil
 }
 
@@ -119,7 +124,7 @@ func (g *Gateway) DeliveryIssues() []DeliveryIssue {
 	var issues []DeliveryIssue
 	for _, j := range g.out.jobs {
 		if !g.out.sending[j.ID] {
-			issues = append(issues, DeliveryIssue{Waiting: j.Unsent, ID: j.ID, Agent: j.Agent, Chat: j.Chat, Created: j.Created, Remaining: len(j.Parts) + len(j.Files)})
+			issues = append(issues, DeliveryIssue{Reason: j.Reason, Waiting: j.Unsent, ID: j.ID, Agent: j.Agent, Chat: j.Chat, Created: j.Created, Remaining: len(j.Parts) + len(j.Files)})
 		}
 	}
 	sort.Slice(issues, func(i, j int) bool { return issues[i].Created.After(issues[j].Created) })
@@ -288,7 +293,27 @@ func (g *Gateway) retryDelivery(ctx context.Context, id string, automatic bool) 
 	if b == nil || b.agent != j.Agent || b.session != j.Session || b.chat != j.Chat || b.anchor != j.Thread {
 		return errors.New("reply destination changed")
 	}
-	return g.sendDelivery(ctx, j, b, nil)
+	err := g.sendDelivery(ctx, j, b, nil)
+	if err != nil && j.Brief != nil {
+		// Never expose raw transport errors, destinations or credentials.
+		reason := "unconfirmed"
+		var network net.Error
+		switch {
+		case errors.Is(err, brief.ErrScope), errors.Is(err, errScopeChanged):
+			reason = "scope"
+		case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded), errors.As(err, &network) && network.Timeout():
+			reason = "timeout"
+		}
+		g.out.mu.Lock()
+		if current, exists := g.out.jobs[id]; exists {
+			current.Reason = reason
+			if saveErr := g.checkpointLocked(current); saveErr != nil {
+				g.log.Warn("saving delivery status", "err", saveErr)
+			}
+		}
+		g.out.mu.Unlock()
+	}
+	return err
 }
 
 // Only retry connection setup failures. Timeouts after a write need a human
@@ -307,10 +332,12 @@ func retryDial(ctx context.Context, send func() (Ref, error)) (Ref, error) {
 	}
 }
 
+var errScopeChanged = errors.New("IM scope changed")
+
 func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card *streamCard) error {
 	a, ok := g.findAgent(j.Agent)
 	if !ok || (b.owner != "" && !g.member(j.Chat, b.owner)) || !g.cfg.RelayReplies || !g.allowsChat(j.Chat) || (g.cfg.BriefOnly && j.Brief == nil) || j.Scope != g.deliveryScope() {
-		return errors.New("IM scope changed")
+		return errScopeChanged
 	}
 	meta, err := kernel.Use[*session.Store](g.c, session.ServiceKey).Meta(j.Session)
 	if err != nil || meta.Deleted || meta.Kind != "im" || meta.Team != a.Spec().TeamID() || len(meta.Agents) != 1 || meta.Agents[0] != j.Agent {
@@ -327,6 +354,9 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 	}
 	for len(j.Parts) > 0 {
 		m := Message{Chat: j.Chat, Thread: j.Thread, ReplyTo: j.ReplyTo, Agent: a.Spec().Name, Body: j.Parts[0]}
+		if j.Brief != nil {
+			m.RequestID = j.ID
+		}
 		if card != nil {
 			// The platform may have applied the edit even if we lost its
 			// receipt. A new post must wait for an operator's decision.

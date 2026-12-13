@@ -76,7 +76,9 @@ type Attachment struct {
 
 // Message is a platform-neutral outgoing message.
 type Message struct {
-	Chat string // conversation id; "" = the gateway's configured channel
+	// RequestID stays fixed across retries of the same reviewed brief.
+	RequestID string
+	Chat      string // conversation id; "" = the gateway's configured channel
 	// Thread is the root anchor of a conversation thread (Slack thread_ts).
 	// ReplyTo is the specific message to reply to (Telegram, Discord,
 	// Feishu); transports fall back to Thread when it is empty.

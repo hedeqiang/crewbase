@@ -333,6 +333,12 @@ func (t *Transport) Post(ctx context.Context, m im.Message) (im.Ref, error) {
 	if err != nil {
 		return im.Ref{}, err
 	}
+	// Copy the SDK wrapper per request. Concurrent approvals must never
+	// overwrite each other's request IDs on the shared transport.
+	if sdk, ok := api.(sdkAPI); ok && m.RequestID != "" {
+		sdk.uuid = m.RequestID
+		api = sdk
+	}
 	reply := m.ReplyTo
 	if reply == "" {
 		reply = m.Thread
@@ -361,8 +367,9 @@ func (t *Transport) Edit(ctx context.Context, ref im.Ref, m im.Message) error {
 // ---------------------------------------------------------------- SDK API
 
 type sdkAPI struct {
-	g *im.Gateway
-	c *lark.Client
+	uuid string
+	g    *im.Gateway
+	c    *lark.Client
 }
 
 // NewAPI wraps an SDK client.
@@ -383,8 +390,11 @@ func (a sdkAPI) Create(ctx context.Context, chat, msgType, content string) (stri
 	case strings.HasPrefix(chat, "on_"):
 		idType = "union_id"
 	}
-	resp, err := a.c.Im.Message.Create(ctx, larkim.NewCreateMessageReqBuilder().ReceiveIdType(idType).
-		Body(larkim.NewCreateMessageReqBodyBuilder().ReceiveId(chat).MsgType(msgType).Content(content).Build()).Build())
+	body := larkim.NewCreateMessageReqBodyBuilder().ReceiveId(chat).MsgType(msgType).Content(content)
+	if a.uuid != "" {
+		body.Uuid(a.uuid)
+	}
+	resp, err := a.c.Im.Message.Create(ctx, larkim.NewCreateMessageReqBuilder().ReceiveIdType(idType).Body(body.Build()).Build())
 	if err != nil || !resp.Success() {
 		if resp != nil {
 			return "", a.fail("create message", err, resp.Code, resp.Msg)
@@ -398,8 +408,11 @@ func (a sdkAPI) Create(ctx context.Context, chat, msgType, content string) (stri
 }
 
 func (a sdkAPI) Reply(ctx context.Context, msgID, msgType, content string) (string, error) {
-	resp, err := a.c.Im.Message.Reply(ctx, larkim.NewReplyMessageReqBuilder().MessageId(msgID).
-		Body(larkim.NewReplyMessageReqBodyBuilder().MsgType(msgType).Content(content).Build()).Build())
+	body := larkim.NewReplyMessageReqBodyBuilder().MsgType(msgType).Content(content)
+	if a.uuid != "" {
+		body.Uuid(a.uuid)
+	}
+	resp, err := a.c.Im.Message.Reply(ctx, larkim.NewReplyMessageReqBuilder().MessageId(msgID).Body(body.Build()).Build())
 	if err != nil || !resp.Success() {
 		if resp != nil {
 			return "", a.fail("reply message", err, resp.Code, resp.Msg)

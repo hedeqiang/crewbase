@@ -119,7 +119,7 @@ func testBriefRecovery(t *testing.T, offline bool) {
 	// The first attempted write loses its response. Subsequent reconnects
 	// must leave that ambiguous job alone.
 	wait(false)
-	if tr.attempts.Load() != 1 {
+	if tr.attempts.Load() != 1 || g.DeliveryIssues()[0].Reason != "unconfirmed" {
 		t.Fatal("expected exactly one write attempt")
 	}
 	g.Connected(false, errors.New("offline"))
@@ -134,7 +134,7 @@ func testBriefRecovery(t *testing.T, offline bool) {
 		t.Fatal(err)
 	}
 	posts := tr.Posts()
-	if len(posts) != 2 || posts[1].Msg.Body != req.Preview || posts[1].Msg.ReplyTo != msg.MessageID || db.queries.Load() != 1 || len(g.DeliveryIssues()) != 0 {
+	if len(posts) != 2 || posts[1].Msg.RequestID != req.CallID || posts[1].Msg.Body != req.Preview || posts[1].Msg.ReplyTo != msg.MessageID || db.queries.Load() != 1 || len(g.DeliveryIssues()) != 0 {
 		t.Fatal("did not resume only the approved draft")
 	}
 }
