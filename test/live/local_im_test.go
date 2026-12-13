@@ -1,0 +1,116 @@
+//go:build live
+
+package live
+
+import (
+	"context"
+	"net"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
+	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/features/im"
+	"github.com/hedeqiang/crewbase/features/im/imtest"
+	"github.com/hedeqiang/crewbase/features/router"
+	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/openai"
+)
+
+// Observe the actual requests sent through the local adapter. Session IDs
+// alone would not catch accidental injection of another room's history.
+type observedLocal struct {
+	llm.Adapter
+	mu      sync.Mutex
+	prompts []string
+}
+
+func (o *observedLocal) Stream(ctx context.Context, req llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
+	var prompt strings.Builder
+	prompt.WriteString(req.System)
+	for _, m := range req.Messages {
+		prompt.WriteString(m.Text())
+	}
+	o.mu.Lock()
+	o.prompts = append(o.prompts, prompt.String())
+	o.mu.Unlock()
+	return o.Adapter.Stream(ctx, req, onChunk)
+}
+
+// Run against a local OpenAI-compatible model with CREWBASE_LOCAL_MODEL
+// and CREWBASE_LOCAL_URL (including /v1). Only the IM transport is simulated.
+func TestLocalIM(t *testing.T) {
+	model, base := os.Getenv("CREWBASE_LOCAL_MODEL"), os.Getenv("CREWBASE_LOCAL_URL")
+	if model == "" || base == "" {
+		t.Skip("set CREWBASE_LOCAL_MODEL and CREWBASE_LOCAL_URL")
+	}
+	u, err := url.Parse(base)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !(u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()) {
+		t.Fatal("CREWBASE_LOCAL_URL must point at a loopback model server")
+	}
+	e := imtest.New(t)
+	for _, s := range []kernel.Spec{llm.Plugin, router.Plugin, agentloop.Plugin} {
+		if _, err := e.Host.Load(s, kernel.LoadOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const provider = "local-im"
+	ad, err := openai.New(e.Host.Root(), openai.ProviderConfig{ID: provider, Kind: "local", BaseURL: base, Models: []openai.ModelSpec{{ID: model}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs := &observedLocal{Adapter: ad}
+	if err := kernel.Use[*llm.Registry](e.Host.Root(), llm.ServiceKey).Register(e.Host.Root(), obs); err != nil {
+		t.Fatal(err)
+	}
+	a, err := e.Agents.Create(agent.Spec{Name: "Kai", Mode: agent.ModeReadOnly, Models: []llm.ModelRef{{Provider: provider, Model: model}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := imtest.NewFake()
+	g, err := im.Start(e.Host.Root(), "test", im.Config{DefaultAgent: a.ID(), AllowUsers: []string{"tester"}, RelayReplies: true, RatePerMinute: 6000, StateDir: t.TempDir()}, func(*im.Gateway) (im.Transport, error) { return f, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessions []string
+	agentloop.TurnStarted.Listen(e.Host.Root(), func(ev agentloop.TurnStartEvent) { sessions = append(sessions, ev.Session.ID()) })
+	cases := []struct{ room, question, answer string }{
+		{"one", "19 and 23", "42"},
+		{"two", "16 and 15", "31"},
+	}
+	for i, tc := range cases {
+		room := tc.room
+		msg := im.Inbound{Chat: room, User: im.User{ID: "tester"}, Direct: true, MessageID: "101", Text: "/no_think Reply only with the sum of " + tc.question + " in digits."}
+		g.Message(context.Background(), msg)
+		// Duplicate the platform event with the same ID in the same room.
+		g.Message(context.Background(), msg)
+		if !agentloop.WaitIdle(a, 90*time.Second) {
+			t.Fatal("model timeout")
+		}
+		imtest.Eventually(t, func() bool { return len(f.Posts()) >= 2*(i+1) })
+		p := f.Posts()[2*i+1].Msg
+		t.Logf("%s room %s: %s", model, room, p.Body)
+		if p.Chat != room || !regexp.MustCompile(`\b`+tc.answer+`\b`).MatchString(p.Body) {
+			t.Fatalf("unexpected result %+v", p)
+		}
+	}
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if len(obs.prompts) != len(cases) {
+		t.Fatalf("got %d model calls", len(obs.prompts))
+	}
+	for i, tc := range cases {
+		if !strings.Contains(obs.prompts[i], tc.question) || strings.Contains(obs.prompts[i], cases[1-i].question) {
+			t.Fatalf("incorrect context for %s", tc.room)
+		}
+	}
+	if len(f.Posts()) != 4 || len(sessions) != 2 || sessions[0] == sessions[1] || sessions[0] == a.Spec().Session {
+		t.Fatalf("sessions %v", sessions)
+	}
+}
