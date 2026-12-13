@@ -18,8 +18,9 @@ const ElicitHead = lazyRetry(() => import("../Elicit").then((m) => ({ default: m
 /** Why a request asks, in the UI's language: the category ("删除文件"),
  *  and whether a rule or the default asked; the engine's own wording
  *  ("rules: delete requires approval (default)") is only a tooltip. */
-function approvalWhy(req: { category?: string; reason?: string; asked?: string }, time: string): string {
-  const cat = req.category ? catLabel(req.category) : "";
+function approvalWhy(req: { tool?: string; category?: string; reason?: string; asked?: string }, time: string): string {
+  const writeTool = req.category === "write" && req.tool && (req.tool.startsWith("browser_") || req.tool === "ds_send_lark");
+  const cat = (writeTool && toolLabel(req.tool!)) || (req.category ? catLabel(req.category) : "");
   const byRule = !!req.reason && !/\(default\)\s*$/.test(req.reason) && /^rules:/.test(req.reason);
   const when = ago(req.asked || time);
   const waited = when === t("time.justNow") ? t("appr.justAsked") : t("appr.waited", { wait: when });
@@ -58,14 +59,16 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
     return <RoutineAsk it={it} name={name} pending={pending} req={req} />;
   }
   const cmd = it.call ? argsPreview(it.call.args) : "";
+  const personal = agent?.kind === "assistant";
+  const action = toolLabel(it.req.tool);
   return (
-    <div className={"qcard" + (pending ? " wait" : "")}>
+    <div className={"qcard" + (pending ? " wait" : "") + (personal ? " personal-approval" : "")}>
       {/* the title says what kind of action; the command itself shows once, below */}
-      <h4>{t("appr.wants", { agent: name, summary: cmd && toolLabel(it.req.tool) ? toolLabel(it.req.tool) : summary })}</h4>
+      <h4>{t("appr.wants", { agent: name, summary: !personal && cmd && action ? action : summary })}</h4>
       <div className="qs">{approvalWhy(it.req, it.time)}</div>
       {cmd && <code className="cmd">{cmd}</code>}
       {req.preview && (
-        <details className="apreview">
+        <details className="apreview" open={personal && pending}>
           <summary>{t("appr.preview")}</summary>
           <div className="mt">
             <Markdown text={req.preview} />
@@ -73,7 +76,7 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
         </details>
       )}
       {/* the friendly tool name (when the title did not already use it); ids only in the tooltip */}
-      {toolLabel(it.req.tool) && !cmd && (
+      {action && !cmd && !personal && (
         <div className="small" title={[it.req.tool, it.req.category].filter(Boolean).join(" · ")}>
           {toolLabel(it.req.tool)}
         </div>

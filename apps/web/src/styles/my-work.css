@@ -93,3 +93,6 @@
   .work-row { padding: 16px 0; }
   .work-row footer { gap: 6px; }
 }
+.more-notices { width: 100%; display: flex; gap: 6px; align-items: center; border-top: 1px solid var(--border); padding: 9px 0; color: var(--text2); font-size: var(--fs-12); }
+.more-notices[aria-expanded=true] svg { transform: rotate(180deg); }
+.more-notices:hover { color: var(--text); }

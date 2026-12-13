@@ -389,7 +389,8 @@ export function SessionList() {
       </div>}
       <nav className="work-entry ldesk" aria-label={t("jobs.title")}>
         <button type="button" className="dk" aria-current={view === "desk" && deskPage === "work"} onClick={() => openDesk("work")}>
-          <LayoutDashboard size={17}/><span className="nm">{t("jobs.title")}</span><UnreadCount n={inboxCount} />
+          <LayoutDashboard size={17}/><span className="nm">{t("jobs.title")}</span>
+          {inboxCount > 0 && <span className="work-unread" aria-label={t("hb.inboxTitle") + " · " + inboxCount}>{inboxCount}</span>}
         </button>
       </nav>
       <div
@@ -454,10 +455,10 @@ export function SessionList() {
                       to say no is written there) */}
                   {/* a server's question is answered in the conversation (a
                       form or a link), never with a bare yes here */}
-                  {r.elicit ? (
+                  {r.elicit || (a?.kind === "assistant" && r.preview) ? (
                     <span className="aprq">
                       <button type="button" className="btn sm pri" onClick={() => openSession(r.session)}>
-                        {t("el.answer")}
+                        {t(r.elicit ? "el.answer" : "jobs.reviewAtSource")}
                       </button>
                     </span>
                   ) : canApprove(myself, r.category) && (

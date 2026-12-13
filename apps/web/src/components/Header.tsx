@@ -2,14 +2,15 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, Server, ShieldCheck, Trash2 } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
-import { agentOfSession, chatTitle, isChat, openSession, refreshNudges, refreshSessions, setState, toast, toastError, useStore } from "../store";
+import { agentOfSession, chatTitle, isChat, openSession, refreshSessions, setState, toast, useStore } from "../store";
+import { ReminderMenu } from "./Reminders";
 import { confirmDialog } from "./Confirm";
 import { Avatar, LookAvatar } from "./Avatar";
 import { usePreferredModel } from "./agentDraft";
 import { ApprovalActions } from "./Approval";
 import { takeoverReason } from "../lib/takeover";
 import { Popover, useMenu } from "./Popover";
-import { API, desktop, mobile, type MobileState, type ModelRef, type Nudge } from "../api";
+import { API, desktop, mobile, type MobileState, type ModelRef } from "../api";
 import { errMsg } from "../lib/errors";
 
 /** Toggle for the session list; lives in the sidebar's title-bar area or, when
@@ -53,10 +54,10 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   const panelOpen = useStore((s) => s.panelOpen);
   const tier = useStore((s) => s.tier);
   const approvals = useStore((s) => s.approvals);
-  const { takeovers, nudges: unreadNudges, n } = useNeedsYou();
+  const { takeovers } = useNeedsYou();
+  const n = takeovers.length + approvals.length;
   const inbox = useMenu();
   const branchMenu = useMenu();
-  const [nudgeBusy, setNudgeBusy] = useState<string | null>(null);
   const [delBranch, setDelBranch] = useState<string | null>(null);
   const mob = mobile();
   const [mobState, setMobState] = useState<MobileState | null>(null);
@@ -75,25 +76,6 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
       off?.();
     };
   }, [mob]);
-
-  const actNudge = async (x: Nudge, action: "acted" | "snooze" | "dismiss", snoozeMinutes?: number) => {
-    if (nudgeBusy) return;
-    setNudgeBusy(x.id);
-    try {
-      await API.ackNudge(x.id, action, snoozeMinutes);
-      void refreshNudges();
-      if (action === "acted") {
-        inbox.close();
-        if (x.session) openSession(x.session);
-      } else if (action === "snooze") {
-        toast(t("hb.snoozedToast"));
-      }
-    } catch (e) {
-      toastError(e);
-    } finally {
-      setNudgeBusy(null);
-    }
-  };
 
   const meta = current ? sessions[current] : undefined;
   const isChannel = meta?.kind === "channel";
@@ -291,6 +273,7 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
             <span>{mobState?.activeHost?.name || t("mobile.hostLabel")}</span>
           </button>
         )}
+        <ReminderMenu />
         {n > 0 && (
           <button className="inboxbtn nodrag" type="button" ref={inbox.ref} onClick={inbox.toggle} aria-haspopup="menu">
             {t("tb.needsYou")} <b>{n}</b>
@@ -343,7 +326,13 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
                 <span>
                   {getLang() === "zh" ? `「${r.reason || r.category}」` : `“${r.reason || r.category}”`} · {ago(r.asked)}
                 </span>
-                <ApprovalActions
+                {a?.kind === "assistant" && r.preview ? (
+                  <span className="acts sm">
+                    <button className="btn pri" type="button" onClick={() => { inbox.close(); openSession(r.session); }}>
+                      {t("jobs.reviewAtSource")}
+                    </button>
+                  </span>
+                ) : <ApprovalActions
                   req={r}
                   small
                   extra={
@@ -358,45 +347,11 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
                       {t("appr.open")}
                     </button>
                   }
-                />
+                />}
               </span>
             </div>
           );
         })}
-        {unreadNudges.length > 0 && (
-          <>
-            {(takeovers.length > 0 || approvals.length > 0) && <hr />}
-            <div className="mlbl">
-              {t("hb.inboxTitle")} · {unreadNudges.length}
-            </div>
-            {unreadNudges.map((x) => {
-              const a = agents[x.agent];
-              const busy = nudgeBusy === x.id;
-              return (
-                <div key={"nd" + x.id} className="mi top">
-                  <Avatar agent={a} size={26} status />
-                  <span className="g">
-                    <b>{x.title || a?.name || x.agent}</b>
-                    <span>
-                      {(a?.name ?? x.agent) + " · " + ago(x.time)}
-                    </span>
-                    <span className="acts sm">
-                      <button className="btn pri" type="button" disabled={busy} onClick={() => void actNudge(x, "acted")}>
-                        {t("hb.open")}
-                      </button>
-                      <button className="btn ghost" type="button" disabled={busy} onClick={() => void actNudge(x, "snooze", 60)}>
-                        {t("hb.snooze1h")}
-                      </button>
-                      <button className="btn ghost" type="button" disabled={busy} onClick={() => void actNudge(x, "dismiss")}>
-                        {t("hb.dismiss")}
-                      </button>
-                    </span>
-                  </span>
-                </div>
-              );
-            })}
-          </>
-        )}
       </Popover>
     </header>
   );

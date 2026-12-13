@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlarmClock, ArrowUpRight, Bell, CalendarClock, CheckCircle2, Circle, CircleAlert, CircleDashed, CircleDot, ChevronRight, Clock3, FileText, LayoutDashboard, ListChecks, MessageSquarePlus, RefreshCw, Search, ShieldCheck, X } from "lucide-react";
+import { ArrowUpRight, CalendarClock, CheckCircle2, Circle, CircleAlert, CircleDashed, CircleDot, ChevronRight, Clock3, FileText, LayoutDashboard, ListChecks, MessageSquarePlus, RefreshCw, Search, ShieldCheck } from "lucide-react";
 import { API, desktop, teamOf, type AgentView, type WorkItem } from "../api";
 import { getLang, t, type Key } from "../i18n";
 import { dayLabel, hhmm, plainPreview } from "../format";
 import { groups, overview, workTone, type Group } from "../lib/workbench";
 import { usePolling } from "../lib/usePolling";
 import { errMsg } from "../lib/errors";
-import { getState, setDraftState, setState, newChat, refreshNudges, openAssistant, openSession, openSubRun, toastError, useStore } from "../store";
+import { getState, setDraftState, setState, newChat, openAssistant, openSession, openSubRun, toastError, useStore } from "../store";
 import { ListToggle } from "./Header";
+import { WorkNotices } from "./Reminders";
 import { Avatar } from "./Avatar";
 import "../styles/my-work.css";
 
@@ -132,16 +133,6 @@ function WorkList({ agent, canAct }: { agent: AgentView; canAct: boolean }) {
   const boardTick = useStore((s) => s.boardTick);
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(25);
-  const nudges = useStore((s) => s.nudges);
-  const inbox = nudges.filter((n) => n.agent === id && n.status === "unread");
-  const ack = async (key: string, action: "seen" | "snooze" | "dismiss") => {
-    try {
-      await API.ackNudge(key, action);
-      await refreshNudges();
-    } catch (e) {
-      toastError(e);
-    }
-  };
   const [items, setItems] = useState<WorkItem[]>();
   const [error, setError] = useState("");
   const [tab, setTab] = useState<typeof groups[number]>();
@@ -192,16 +183,7 @@ function WorkList({ agent, canAct }: { agent: AgentView; canAct: boolean }) {
         <span>{date}</span>
         <button type="button" className="ib" title={t("jobs.refresh")} aria-label={t("jobs.refresh")} onClick={refresh}><RefreshCw size={15}/></button>
       </div>
-      {!!inbox.length && <section className="work-notices" aria-label={t("hb.inboxTitle")}>
-        {inbox.map((n) => <div key={n.id} className="work-notice">
-          <Bell size={16}/><div><b>{n.title}</b><p>{n.body}</p></div>
-          <div className="notice-actions">
-            {!n.source?.startsWith("daily:") && <button className="btn sm" onClick={() => { void ack(n.id, "seen"); openSession(n.session); }}>{t("hb.open")}</button>}
-            <button className="btn ghost sm" onClick={() => void ack(n.id, "snooze")}><AlarmClock size={14}/>{t("hb.snooze1h")}</button>
-            <button className="ib" title={t("hb.dismiss")} aria-label={t("hb.dismiss")} onClick={() => void ack(n.id, "dismiss")}><X size={15}/></button>
-          </div>
-        </div>)}
-      </section>}
+      <WorkNotices agent={id} />
       {error && <p role="alert">{error} <button className="btn sm" onClick={refresh}>{t("common.retry")}</button></p>}
       <div className="work-layout">
         <div className="work-main">

@@ -190,6 +190,8 @@ export const enCore: Partial<Record<Key, string>> = {
   "jobs.viewPlan": "Open task board",
   "jobs.taskNote": "Only tasks marked done count toward progress.",
   "jobs.confirm": "Confirmation needed",
+  "jobs.otherNudges": "{n} more reminders",
+  "jobs.seen": "Mark as read",
   "jobs.title": "Workbench",
   "jobs.note": "Private work in this team. Reviews record your decision without retrying or authorizing actions.",
   "jobs.start": "Open assistant",
