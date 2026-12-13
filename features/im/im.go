@@ -1056,6 +1056,13 @@ func (g *Gateway) Action(_ context.Context, a Action) string {
 		g.mu.Unlock()
 		return "这个审批已经处理过了"
 	}
+	// Feishu includes both IDs in card.action.trigger. A forwarded card
+	// must not claim the original request, even for an allowed user.
+	if g.provider == "feishu" && (a.Ref.Chat == "" || a.Ref.ID == "" ||
+		a.Ref.Chat != p.ref.Chat || a.Ref.ID != p.ref.ID) {
+		g.mu.Unlock()
+		return "请在原审批卡片中操作"
+	}
 	if verb == VerbAllow && p.noApprove {
 		g.mu.Unlock()
 		return "这类操作只能在桌面批准"

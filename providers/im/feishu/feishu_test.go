@@ -64,7 +64,7 @@ func TestCardAndConversions(t *testing.T) {
 	a, ok := feishu.CardAction(&callback.CardActionTriggerEvent{Event: &callback.CardActionTriggerRequest{
 		Operator: &callback.Operator{OpenID: "ou_7"}, Action: &callback.CallBackAction{Value: map[string]any{"v": "ap:t:deny"}},
 		Context: &callback.Context{OpenChatID: "oc_1", OpenMessageID: "om_9"}}})
-	if !ok || a.Value != "ap:t:deny" || a.User.ID != "ou_7" || a.Ref.ID != "om_9" {
+	if !ok || a.Value != "ap:t:deny" || a.User.ID != "ou_7" || a.Ref.Chat != "oc_1" || a.Ref.ID != "om_9" {
 		t.Fatalf("%+v", a)
 	}
 }
@@ -161,7 +161,23 @@ func TestFeishuApprovalAndChat(t *testing.T) {
 	if toast := ev.Action(context.Background(), im.Action{User: im.User{ID: "ou_x"}, Value: deny}); !strings.Contains(toast, "没有权限") {
 		t.Fatal(toast)
 	}
-	ev.Action(context.Background(), im.Action{User: im.User{ID: "ou_7"}, Value: deny})
+	press := func(ref im.Ref) string {
+		return ev.Action(context.Background(), im.Action{User: im.User{ID: "ou_7"}, Value: deny, Ref: ref})
+	}
+	for _, ref := range []im.Ref{
+		{}, {Chat: "oc_1"}, {ID: "om_c1"},
+		{Chat: "oc_2", ID: "om_c1"}, {Chat: "oc_1", ID: "om_c2"},
+	} {
+		if toast := press(ref); !strings.Contains(toast, "原审批卡片") {
+			t.Fatalf("unexpected result for %+v: %q", ref, toast)
+		}
+	}
+	original := im.Ref{Chat: "oc_1", ID: "om_c1"}
+	// The fake API records the card just before Post returns its ID.
+	imtest.Eventually(t, func() bool { return press(original) == "已拒绝" })
+	if toast := press(original); !strings.Contains(toast, "已经处理过") {
+		t.Fatalf("replayed action: %q", toast)
+	}
 	if exe := imtest.Recv(t, done); exe.Outcome != approval.OutcomeRejected {
 		t.Fatal(exe.Outcome)
 	}
