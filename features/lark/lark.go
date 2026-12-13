@@ -91,6 +91,7 @@ type PendingFlow struct {
 
 // Status is returned by GET /api/lark for the Settings UI.
 type Status struct {
+	EventChecks *EventChecks      `json:"eventChecks,omitempty"` // only on explicit verification
 	Enabled     bool              `json:"enabled"`
 	Installed   bool              `json:"installed"`
 	Managed     bool              `json:"managed"` // true if installed inside <dir>/apps/lark

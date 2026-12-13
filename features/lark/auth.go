@@ -431,10 +431,15 @@ func (s *Service) Logout(ctx context.Context) (Status, error) {
 
 // Verify refreshes auth status with live server verification (`--verify`).
 func (s *Service) Verify(ctx context.Context) (Status, error) {
-	if _, err := s.refreshAuth(ctx, true); err != nil {
+	auth, err := s.refreshAuth(ctx, true)
+	if err != nil {
 		return s.Status(ctx), err
 	}
-	return s.Status(ctx), nil
+	st := s.Status(ctx)
+	if auth.Configured && auth.AppID != "" && st.Auth.AppID == auth.AppID {
+		st.EventChecks = s.checkEvents(ctx)
+	}
+	return st, nil
 }
 
 func parseLoginInit(stdout, stderr string) (verificationURL, deviceCode, userCode string) {

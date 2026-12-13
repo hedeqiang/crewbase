@@ -147,10 +147,16 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
     }
   };
 
+  // The regular status poll never runs event probes. Keep the last
+  // manual result only for the app that was actually checked.
+  const [verified, setVerified] = useState<LarkStatus | null>(null);
+  const checks = verified?.auth.appId === st.auth.appId && verified?.auth.openId === st.auth.openId ? verified?.eventChecks : undefined;
   const verify = async () => {
+    setVerified(null);
     setBusy(true);
     try {
       const s = await API.refreshLark();
+      setVerified(s);
       setSt(s);
     } catch (e) {
       fail(e);
@@ -244,19 +250,30 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
                 {t("lark.login")}
               </button>
             )}
+            {st.auth.configured && (
+              <button className="btn sm" type="button" disabled={installing} onClick={() => void verify()}>
+                <Check size={13} />
+                {t("lark.verify")}
+              </button>
+            )}
             {st.auth.loggedIn && (
-              <>
-                <button className="btn sm" type="button" disabled={installing} onClick={() => void verify()}>
-                  <Check size={13} />
-                  {t("lark.verify")}
-                </button>
-                <button className="btn sm" type="button" disabled={installing} onClick={() => void logout()}>
-                  <LogOut size={13} />
-                  {t("lark.logout")}
-                </button>
-              </>
+              <button className="btn sm" type="button" disabled={installing} onClick={() => void logout()}>
+                <LogOut size={13} />
+                {t("lark.logout")}
+              </button>
             )}
           </Row>
+        )}
+
+        {has && checks && (
+          <div className="larkrow" role="status">
+            <div className="g">
+              <b>{t("lark.events")}</b>
+              <span>im.message.receive_v1 · {t(`lark.event.${checks.messages}`)}</span>
+              <span>card.action.trigger · {t(`lark.event.${checks.cards}`)}</span>
+              {[checks.messages, checks.cards].includes("missing") && <span>{t("lark.eventsFix")}</span>}
+            </div>
+          </div>
         )}
 
         {has && (

@@ -805,7 +805,10 @@ export interface LarkPendingFlow {
   startedAt?: number;
 }
 
+type LarkEventState = "ready" | "missing" | "blocked" | "unknown";
+
 export interface LarkStatus {
+  eventChecks?: { messages: LarkEventState; cards: LarkEventState };
   enabled: boolean;
   installed: boolean;
   managed: boolean;
