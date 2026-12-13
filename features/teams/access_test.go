@@ -27,6 +27,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/router"
 	"github.com/hedeqiang/crewbase/features/routines"
 	"github.com/hedeqiang/crewbase/features/schedule"
+	"github.com/hedeqiang/crewbase/features/taskboard"
 	"github.com/hedeqiang/crewbase/features/teams"
 	"github.com/hedeqiang/crewbase/features/workflows"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -404,4 +405,61 @@ func TestRoutineCannotFollowAgentBetweenTeams(t *testing.T) {
 	if err := svc.RunNow(t.Context(), rt.ID); err == nil {
 		t.Fatal("moved routine was allowed")
 	}
+}
+
+func TestBoardChecksConversationAndRootOnEveryRequest(t *testing.T) {
+	e := astart(t, t.TempDir())
+	for _, spec := range []kernel.Spec{taskboard.Plugin, taskboard.APIPlugin} {
+		if _, err := e.h.Load(spec, kernel.LoadOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id, token := e.member(t, "Reader", "member")
+	_, team := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Restricted", "visibility": "private"})
+	_, lead := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "Lead", "team": team["id"]})
+	_, helper := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "Helper"})
+	root := lead["session"].(string)
+	st := kernel.Use[*session.Store](e.h.Root(), session.ServiceKey)
+	child, err := st.Create(session.Meta{Parent: root, Kind: "subagent", Agents: []string{helper["id"].(string)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	role := func(r string) {
+		people := []map[string]string{{"id": "owner", "role": "lead"}}
+		if r != "" {
+			people = append(people, map[string]string{"id": id, "role": r})
+		}
+		if code, data := e.do(t, tok, "PATCH", "/api/teams/"+team["id"].(string), map[string]any{"people": people}); code != 200 {
+			t.Fatal(code, data)
+		}
+	}
+	check := func(sid, method, path string, want int) {
+		t.Helper()
+		code, data := e.do(t, token, method, "/api/board"+path+"?session="+sid, map[string]string{"title": "Private checklist"})
+		if code != want {
+			t.Fatalf("%s %s: %d %+v", method, path, code, data)
+		}
+	}
+	role("member")
+	check(root, "POST", "/tasks", 200)
+	check(child.ID(), "GET", "", 200)
+	for _, r := range []string{"viewer", ""} {
+		role(r)
+		read, write := 200, 403
+		if r == "" {
+			read, write = 404, 404
+		}
+		for _, sid := range []string{root, child.ID()} {
+			check(sid, "GET", "", read)
+			check(sid, "POST", "/tasks", write)
+			check(sid, "PATCH", "/tasks/1", write)
+			check(sid, "DELETE", "/tasks/1", write)
+		}
+	}
+	privateChild, err := st.Create(session.Meta{Parent: helper["session"].(string), Kind: "subagent", Agents: []string{lead["id"].(string)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(privateChild.ID(), "GET", "", 404)
+	check(privateChild.ID(), "POST", "/tasks", 404)
 }

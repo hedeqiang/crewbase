@@ -338,7 +338,31 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			}
 			return Actor{Person: name}, nil
 		}
-		sid := func(r *gateway.Request) string { return r.HTTP.URL.Query().Get("session") }
+		// A child can belong to a different visible agent. Authorize both
+		// sessions on every request and operate on the checked root.
+		boardRoot := func(r *gateway.Request, write bool) (string, error) {
+			sid := r.HTTP.URL.Query().Get("session")
+			ss, err := s.sessions.Get(sid)
+			if err != nil || ss.Meta().Deleted {
+				return "", gateway.NotFound()
+			}
+			root, err := s.Root(sid)
+			if err != nil || root.Meta().Deleted {
+				return "", gateway.NotFound()
+			}
+			if service, ok := kernel.Lookup[any](c, "access"); ok {
+				access, ok := service.(interface {
+					SessionAccess(string, string, bool) bool
+				})
+				if !ok || !access.SessionAccess(r.DeviceID, sid, false) || !access.SessionAccess(r.DeviceID, root.ID(), false) {
+					return "", gateway.NotFound()
+				}
+				if write && (!access.SessionAccess(r.DeviceID, sid, true) || !access.SessionAccess(r.DeviceID, root.ID(), true)) {
+					return "", &gateway.Error{Status: 403, Code: "forbidden", Message: "read-only task board"}
+				}
+			}
+			return root.ID(), nil
+		}
 		wrap := func(err error) error {
 			switch {
 			case err == nil:
@@ -355,7 +379,11 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		}
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/board", Devices: viewers,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-				b, err := s.Get(sid(r))
+				id, err := boardRoot(r, false)
+				if err != nil {
+					return nil, err
+				}
+				b, err := s.Get(id)
 				if err != nil {
 					return nil, gateway.NotFound()
 				}
@@ -363,6 +391,10 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/board/tasks", Devices: editors,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				id, err := boardRoot(r, true)
+				if err != nil {
+					return nil, err
+				}
 				a, err := actor(r)
 				if err != nil {
 					return nil, err
@@ -371,11 +403,15 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				if err := r.Decode(&ch); err != nil {
 					return nil, err
 				}
-				v, err := s.Add(sid(r), a, ch)
+				v, err := s.Add(id, a, ch)
 				return v, wrap(err)
 			}})
 		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/board/tasks/{id}", Devices: editors,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				id, err := boardRoot(r, true)
+				if err != nil {
+					return nil, err
+				}
 				a, err := actor(r)
 				if err != nil {
 					return nil, err
@@ -384,16 +420,20 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				if err := r.Decode(&ch); err != nil {
 					return nil, err
 				}
-				v, err := s.Update(sid(r), r.Params["id"], a, ch)
+				v, err := s.Update(id, r.Params["id"], a, ch)
 				return v, wrap(err)
 			}})
 		g.Handle(c, gateway.Route{Method: "DELETE", Path: "/api/board/tasks/{id}", Devices: editors,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				id, err := boardRoot(r, true)
+				if err != nil {
+					return nil, err
+				}
 				a, err := actor(r)
 				if err != nil {
 					return nil, err
 				}
-				return nil, wrap(s.Remove(sid(r), r.Params["id"], a))
+				return nil, wrap(s.Remove(id, r.Params["id"], a))
 			}})
 		return nil
 	},
