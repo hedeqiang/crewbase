@@ -50,3 +50,12 @@ ios-dev: web
 
 ios-ipa: web
 	go tool mygo build -platform ios apps/mobile
+
+# General assistant regression. Only the explicitly listed tests may call
+# the loopback model. Real IM gateways and desktop actions stay opt-in.
+.PHONY: test-assistant
+test-assistant:
+	@test -n "$$CREWBASE_LOCAL_URL" && test -n "$$CREWBASE_LOCAL_MODEL" || { echo "Set CREWBASE_LOCAL_URL and CREWBASE_LOCAL_MODEL (see docs/10-assistant-validation.md)" >&2; exit 1; }
+	go test -race -count=1 ./capabilities/approval ./core/tools ./features/schedule ./features/followups ./features/routines ./features/workflows ./features/memory ./features/library ./features/taskboard ./features/subagent ./features/computertools ./features/teams ./features/webhooks ./features/im
+	cd apps/web && pnpm test
+	go test -race -count=1 -tags live ./test/live -run '^TestLocal(Code|IM|FeishuMembers|Library|Memory|ProjectLabel|Recovery|RoutineRevision)$$' -v
