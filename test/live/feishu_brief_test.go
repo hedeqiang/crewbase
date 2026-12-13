@@ -104,8 +104,19 @@ func TestLocalFeishuBrief(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		if id == "approve" {
+			g.Connected(false, context.DeadlineExceeded)
+		}
 		if !e.Inbox.Decide(req.CallID, approval.Decision{By: "desktop", Outcome: outcome}) {
 			t.Fatal("missing approval")
+		}
+		if id == "approve" {
+			imtest.Eventually(t, func() bool { issues := g.DeliveryIssues(); return len(issues) == 1 && issues[0].Waiting })
+			if len(f.Posts()) != 2+i*2 {
+				t.Fatal("offline publication")
+			}
+			g.Connected(true, nil)
+			g.Connected(true, nil)
 		}
 		imtest.Eventually(t, func() bool { return len(f.Posts()) == 3+i*2 })
 		got := f.Posts()[2+i*2]

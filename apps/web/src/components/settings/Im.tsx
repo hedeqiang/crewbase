@@ -304,8 +304,8 @@ function GatewayRow({ p, g, onEdit, onChanged }: { p: ImPlatform; g: ImGateway; 
         {g.enabled && g.error ? <span className="small errt imerr">{state}</span> : <span className="small muted">{meta.join(" · ")}</span>}
         {g.deliveryIssues?.map((j) => (
           <span className="imissue small" key={j.id}>
-            <span>{new Date(j.created).toLocaleString()} · {t("imx.issue", { agent: agents[j.agent]?.name ?? j.agent, chat: j.chat, n: j.remaining })}</span>
-            <button type="button" className="btn sm" disabled={busy} onClick={() => void resolve(j.id, j.chat, true)}>{t("imx.retry")}</button>
+            <span>{new Date(j.created).toLocaleString()} · {t(j.waiting ? "imx.waiting" : "imx.issue", { agent: agents[j.agent]?.name ?? j.agent, chat: j.chat, n: j.remaining })}</span>
+            {!j.waiting && <button type="button" className="btn sm" disabled={busy} onClick={() => void resolve(j.id, j.chat, true)}>{t("imx.retry")}</button>}
             <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void resolve(j.id, j.chat, false)}>{t("imx.dismiss")}</button>
           </span>
         ))}

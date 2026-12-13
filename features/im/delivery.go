@@ -22,6 +22,7 @@ import (
 // DeliveryIssue is safe for the desktop settings page. Message contents,
 // file paths, credentials and transport errors stay out of the response.
 type DeliveryIssue struct {
+	Waiting   bool      `json:"waiting,omitempty"`
 	ID        string    `json:"id"`
 	Agent     string    `json:"agent"`
 	Chat      string    `json:"chat"`
@@ -30,6 +31,7 @@ type DeliveryIssue struct {
 }
 
 type delivery struct {
+	Unsent                                             bool         `json:"unsent,omitempty"`
 	Brief                                              *brief.Scope `json:"brief,omitempty"`
 	ID, Agent, Chat, Thread, ReplyTo, Binding, Session string
 	Scope                                              [32]byte
@@ -117,7 +119,7 @@ func (g *Gateway) DeliveryIssues() []DeliveryIssue {
 	var issues []DeliveryIssue
 	for _, j := range g.out.jobs {
 		if !g.out.sending[j.ID] {
-			issues = append(issues, DeliveryIssue{j.ID, j.Agent, j.Chat, j.Created, len(j.Parts) + len(j.Files)})
+			issues = append(issues, DeliveryIssue{Waiting: j.Unsent, ID: j.ID, Agent: j.Agent, Chat: j.Chat, Created: j.Created, Remaining: len(j.Parts) + len(j.Files)})
 		}
 	}
 	sort.Slice(issues, func(i, j int) bool { return issues[i].Created.After(issues[j].Created) })
@@ -183,6 +185,18 @@ func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts [
 }
 
 func (g *Gateway) queueDelivery(j delivery, b *binding, card *streamCard) {
+	if j.Brief != nil {
+		j.Unsent = true
+		if err := g.checkpoint(j); err != nil {
+			g.log.Warn("saving brief delivery", "err", err)
+			return
+		}
+		// Check after persisting so a concurrent ready event cannot miss us.
+		if g.Status().Connected {
+			g.resumeBrief(j.ID)
+		}
+		return
+	}
 	g.out.mu.Lock()
 	g.out.sending[j.ID] = true
 	g.out.mu.Unlock()
@@ -205,12 +219,56 @@ func (g *Gateway) endDelivery(id string) {
 	g.out.mu.Unlock()
 }
 
+// Only jobs with proof that no platform write has started are replayable.
+func (g *Gateway) resumeBriefs() {
+	g.out.mu.Lock()
+	var ids []string
+	for _, j := range g.out.jobs {
+		if j.Brief != nil && j.Unsent {
+			ids = append(ids, j.ID)
+		}
+	}
+	g.out.mu.Unlock()
+	for _, id := range ids {
+		g.resumeBrief(id)
+	}
+}
+
+func (g *Gateway) resumeBrief(id string) {
+	g.later(func(ctx context.Context) {
+		if err := g.retryDelivery(ctx, id, true); err != nil {
+			g.log.Warn("brief delivery needs attention", "id", id, "err", g.ScrubErr(err))
+		}
+	})
+}
+
 func (g *Gateway) RetryDelivery(ctx context.Context, id string) error {
+	return g.retryDelivery(ctx, id, false)
+}
+
+func (g *Gateway) retryDelivery(ctx context.Context, id string, automatic bool) error {
 	g.out.mu.Lock()
 	j, ok := g.out.jobs[id]
+	if automatic && (!ok || !j.Unsent || j.Brief == nil || g.out.sending[id]) {
+		g.out.mu.Unlock()
+		return nil
+	}
 	if !ok || g.out.sending[id] {
 		g.out.mu.Unlock()
 		return errors.New("delivery unavailable")
+	}
+	if j.Unsent {
+		if !g.Status().Connected {
+			g.out.mu.Unlock()
+			return errors.New("waiting for IM connection")
+		}
+		// Commit the transition BEFORE trying the write. A lost response or
+		// crash afterwards requires checking the original chat before retry.
+		j.Unsent = false
+		if err := g.checkpointLocked(j); err != nil {
+			g.out.mu.Unlock()
+			return err
+		}
 	}
 	g.out.sending[id] = true
 	g.out.mu.Unlock()

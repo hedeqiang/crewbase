@@ -43,6 +43,7 @@ export const zhIm = {
   "imx.introTitle": "在常用的聊天应用里找到你的 Agent",
   "imx.intro": "连接后，可以在群里 @Agent 派活、直接在聊天里批准 Agent 的请求，通知也会发到群里。令牌只存在本机的保管库里。",
   "imx.pending": "{n} 条回复待核对",
+  "imx.waiting": "{agent} 发往 {chat} 的简报尚未发送，联网后将自动核对权限并投递",
   "imx.issue": "{agent} 发往 {chat} 的 {n} 项内容尚未确认送达",
   "imx.retry": "补发",
   "imx.dismiss": "移除记录",

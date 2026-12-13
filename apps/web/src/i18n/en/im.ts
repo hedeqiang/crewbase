@@ -44,6 +44,7 @@ export const enIm: Partial<Record<Key, string>> = {
   "imx.introTitle": "Reach your agents from the chat app you already use",
   "imx.intro": "Once connected you can @ an agent in the group to hand it work, approve its requests right in the chat, and get notifications there. Tokens stay in this computer's vault.",
   "imx.pending": "{n} replies to review",
+  "imx.waiting": "Brief from {agent} to {chat} is queued. Access will be checked again on reconnect.",
   "imx.issue": "{n} items from {agent} to {chat} remain unconfirmed",
   "imx.retry": "Resend",
   "imx.dismiss": "Dismiss",

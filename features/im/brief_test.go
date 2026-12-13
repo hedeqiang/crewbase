@@ -52,6 +52,12 @@ func (f *briefFailure) Post(ctx context.Context, m im.Message) (im.Ref, error) {
 }
 
 func TestBriefRetryRechecksAccessAfterRestart(t *testing.T) {
+	testBriefRecovery(t, false)
+}
+func TestOfflineBriefResumesOnceAfterRestart(t *testing.T) {
+	testBriefRecovery(t, true)
+}
+func testBriefRecovery(t *testing.T, offline bool) {
 	e := imtest.New(t)
 	root := e.Host.Root()
 	if _, err := e.Host.Load(llm.Plugin, kernel.LoadOptions{}); err != nil {
@@ -82,13 +88,26 @@ func TestBriefRetryRechecksAccessAfterRestart(t *testing.T) {
 		return kernel.Use[*im.Gateway](root, im.ServicePrefix+"feishu")
 	}
 	g := load()
+	imtest.Eventually(t, func() bool { return g.Status().Connected })
 	msg := im.Inbound{User: im.User{ID: "ada"}, Chat: "oc_here", MessageID: "question", Direct: true, Text: "/brief success"}
 	g.Message(t.Context(), msg)
 	req := e.WaitPending(1)[0]
+	if offline {
+		g.Connected(false, errors.New("offline"))
+	}
 	if !e.Inbox.Decide(req.CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce, By: "desktop"}) {
 		t.Fatal("no approval")
 	}
-	imtest.Eventually(t, func() bool { return len(g.DeliveryIssues()) == 1 })
+	wait := func(waiting bool) {
+		imtest.Eventually(t, func() bool {
+			issues := g.DeliveryIssues()
+			return len(issues) == 1 && issues[0].Waiting == waiting
+		})
+	}
+	wait(offline)
+	if offline && tr.attempts.Load() != 0 {
+		t.Fatal("wrote while disconnected")
+	}
 	if len(tr.Posts()) != 1 || tr.Posts()[0].Msg.Chat != msg.Chat {
 		t.Fatal("unexpected public preview")
 	}
@@ -96,6 +115,15 @@ func TestBriefRetryRechecksAccessAfterRestart(t *testing.T) {
 		t.Fatal("unload")
 	}
 	g = load()
+	imtest.Eventually(t, func() bool { return g.Status().Connected })
+	// The first attempted write loses its response. Subsequent reconnects
+	// must leave that ambiguous job alone.
+	wait(false)
+	if tr.attempts.Load() != 1 {
+		t.Fatal("expected exactly one write attempt")
+	}
+	g.Connected(false, errors.New("offline"))
+	g.Connected(true, nil)
 	g.Message(t.Context(), msg)
 	db.revoked.Store(true)
 	if !errors.Is(g.RetryDelivery(t.Context(), req.CallID), brief.ErrScope) || tr.attempts.Load() != 1 {

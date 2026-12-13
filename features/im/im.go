@@ -685,7 +685,7 @@ func (g *Gateway) setNow(f func() time.Time) { g.clock.Store(&f) }
 // Connected implements Events.
 func (g *Gateway) Connected(ok bool, err error) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	becameReady := ok && !g.connected
 	if ok != g.connected {
 		g.since = g.now().UTC()
 	}
@@ -696,6 +696,10 @@ func (g *Gateway) Connected(ok bool, err error) {
 	}
 	for _, v := range g.secrets {
 		g.lastErr = strings.ReplaceAll(g.lastErr, v, "***")
+	}
+	g.mu.Unlock()
+	if becameReady && g.provider == "feishu" {
+		g.resumeBriefs()
 	}
 }
 
