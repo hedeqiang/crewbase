@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,17 @@ import (
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/magpie"
 )
+
+var northPercent = regexp.MustCompile(`(^|[^0-9.+-])50(\.0+)?\s*%`)
+var northScalar = regexp.MustCompile(`^50(\.0+)?$`)
+
+func TestAssistantRateFormat(t *testing.T) {
+	for answer, want := range map[string]bool{"50": true, "50.00": true, "17/34 = 50%": true, "50.000 %": true, "150%": false, "50.01%": false, "-50%": false, "50.0 orders": false, "0.50%": false} {
+		if got := northPercent.MatchString(answer) || northScalar.MatchString(answer); got != want {
+			t.Fatal(answer)
+		}
+	}
+}
 
 // TestMagpieAssistantWork runs an actual model-driven query and delegation.
 // Only synthetic data, isolated configuration and simulated reviewers.
@@ -91,7 +103,7 @@ finished:
 			}
 		case ev := <-done:
 			t.Logf("parent %s elapsed %v: %s", models[0], time.Since(start), ev.Text)
-			if ev.Status != "completed" || !strings.Contains(ev.Text, "50%") || !strings.Contains(ev.Text, "SalesFixture") {
+			if ev.Status != "completed" || !northPercent.MatchString(ev.Text) || !strings.Contains(ev.Text, "SalesFixture") {
 				t.Fatal(ev.Error, "missing verified answer or source")
 			}
 			break finished
@@ -161,7 +173,9 @@ finished:
 			checkDouble(t, output)
 			reviews[i.Child] = "accepted"
 		case "magpie/" + models[0]:
-			if !strings.Contains(output, "50%") && !strings.Contains(output, "50.0") {
+			// A numeric-only answer is valid for a percentage subtask.
+			// The parent must still supply the unit and cite the source.
+			if !northScalar.MatchString(output) && !northPercent.MatchString(output) {
 				t.Fatal(output)
 			}
 			reviews[i.Child] = "returned"

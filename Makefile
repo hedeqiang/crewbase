@@ -56,7 +56,7 @@ ios-ipa: web
 .PHONY: test-assistant
 test-assistant:
 	@test -n "$$CREWBASE_LOCAL_URL" && test -n "$$CREWBASE_LOCAL_MODEL" || { echo "Set CREWBASE_LOCAL_URL and CREWBASE_LOCAL_MODEL (see docs/10-assistant-validation.md)" >&2; exit 1; }
-	go test -race -count=1 ./capabilities/approval ./core/tools ./features/schedule ./features/followups ./features/routines ./features/workflows ./features/memory ./features/library ./features/taskboard ./features/subagent ./features/computertools ./features/teams ./features/webhooks ./features/im
+	go test -race -count=1 ./capabilities/approval ./core/tools ./features/schedule ./features/followups ./features/routines ./features/workflows ./features/memory ./features/library ./features/taskboard ./features/subagent ./features/computertools ./features/teams ./features/webhooks ./features/im ./features/workitems ./features/heartbeat
 	cd apps/web && pnpm test
 	go test -race -count=1 -tags live ./test/live -run '^TestLocal(Code|IM|IMParked|FeishuMembers|FeishuReconnect|Library|Memory|ProjectLabel|Recovery|RoutineRevision)$$' -v
 
@@ -65,3 +65,12 @@ test-assistant:
 measure-assistant:
 	@test -n "$$CREWBASE_LOCAL_URL" && test -n "$$CREWBASE_LOCAL_MODEL" || { echo "Set CREWBASE_LOCAL_URL and CREWBASE_LOCAL_MODEL" >&2; exit 1; }
 	go test -race -count=1 -timeout 25m -tags live ./test/live -run '^Test(LocalPaired|LocalScenarios|ScalarAnswer|ValidFixtureRead)$$' -v
+
+# Opt-in only. Magpie can forward these synthetic requests to paid providers.
+.PHONY: test-magpie-assistant test-assistant-ui
+test-magpie-assistant:
+	@case "$$CREWBASE_MAGPIE_TEST_MODELS" in ?*,?*) ;; *) echo "Set CREWBASE_MAGPIE_TEST_MODELS=primary,coding (see docs/11-personal-assistant.md)" >&2; exit 1 ;; esac
+	go test -race -tags live ./test/live -run '^TestAssistantRateFormat$$|^TestMagpieAssistant(Browser|Work)?$$' -count=1 -timeout=12m -v
+
+test-assistant-ui: web
+	CREWBASE_TEST_ASSISTANT_UI=1 go test -tags live ./test/live -run '^TestAssistantUI$$' -count=1 -v

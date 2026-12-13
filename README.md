@@ -33,7 +33,7 @@ Crewbase runs a team of agents on your own machine or server. Each agent has its
 ## Highlights
 
 - **Any model.** Native Anthropic, OpenAI, Gemini, DeepSeek, xAI, Kimi, Zhipu, MiniMax, Qwen and Volcengine providers; aggregators such as OpenRouter, SiliconFlow and Groq; any OpenAI-compatible endpoint, the [magpie](https://github.com/yetone/magpie) gateway, and local models (Ollama, LM Studio). Routes by task type and fails over to the next model.
-- **A crew, not a chatbot.** Channels with a single owner and explicit handover, sub-agent delegation, workflows on a visual canvas, and a shared task board (dependency graph) per delegation tree. **New chat** (⌘N) is for conversation without tools. Choose an agent to work with files or run commands.
+- **A crew, not a chatbot.** Channels with a single owner and explicit handover, sub-agent delegation, workflows on a visual canvas, and a shared task board (dependency graph) per delegation tree. **New chat** (⌘N) starts a fresh conversation with your personal assistant. **Temporary chat** opens a conversation without assistant tools or memory. **My work** brings together pending decisions, follow-ups and delivery receipts.
 - **Code that is reviewed before it lands.** In a Git project, every sub-agent that writes gets its own worktree and branch, so parallel agents never overwrite each other. Agents review each other's branches with line comments and bounded fix rounds; nobody approves their own work, merges are previewed without touching a working tree, frozen lines stay frozen, and pushes ask first. With GitHub: open pull requests from reviewed branches, publish reviews on them, merge when CI is green, get a fix round when it is red — and review pull requests from forks without ever running their code ([details](docs/git.md)).
 - **Webhooks in and out.** GitHub, GitLab, Sentry, Linear and Stripe events are verified, filtered and handed to channels, routines or workflows (even on a laptop behind NAT, through the relay); what happens here — a workflow finished, a routine found something, an approval is waiting — goes out signed, with retries ([details](docs/webhooks.md)).
 - **Safe by default.** Three run modes — read-only, sandbox (Seatbelt on macOS, bubblewrap on Linux, Docker elsewhere) and host. A rules engine and approvals gate pushes, deletes, publishing and payments; secrets live in an encrypted vault in the data folder and are redacted from logs; a hash-chained audit log records who approved what.
@@ -83,7 +83,7 @@ Standalone `crewd`, `crew` and `crew-relay` binaries for macOS, Linux and Window
 ## Getting started
 
 1. Open Crewbase. A running magpie, Ollama or LM Studio is picked up automatically; otherwise add a provider in **Settings › Models** (keys go to the vault).
-2. Press **⌘N** for a blank chat, or **⇧⌘N** to create an agent from a template with its own instructions, workspace and run mode.
+2. Press **⌘N** for a new thread with your assistant, or **⇧⌘N** to create an agent from a template with its own instructions, workspace and run mode.
 3. Give it work. Risky steps show up as approval cards; the right panel shows its task board and files.
 
 The `crew` CLI talks to the same daemon:
