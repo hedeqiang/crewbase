@@ -303,7 +303,7 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		}
 	} else {
 		a, ok := r.agents.Get(req.Agent)
-		if !ok || a.IsChat() {
+		if !ok || a.Spec().Personal() {
 			return subagent.Result{}, fmt.Errorf("unknown agent %q", req.Agent)
 		}
 		if parent != nil && (a.Spec().Ephemeral || a.Spec().TeamID() != parent.Spec().TeamID()) {
@@ -788,7 +788,7 @@ func Team(agents *agent.Registry, self string) string {
 	var lines []string
 	for _, a := range agents.List() {
 		s := a.Spec()
-		if s.ID == self || s.Kind == agent.KindChat || s.Ephemeral || s.TeamID() != team {
+		if s.ID == self || s.Personal() || s.Ephemeral || s.TeamID() != team {
 			continue
 		}
 		line := fmt.Sprintf("- %s (id %s)", s.Name, s.ID)

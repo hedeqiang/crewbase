@@ -97,7 +97,8 @@ type handlers struct {
 	sessions *session.Store
 	llms     *llm.Registry
 	// resendMu serialises resends so two cannot both pass the idle check.
-	resendMu sync.Mutex
+	resendMu    sync.Mutex
+	assistantMu sync.Mutex
 }
 
 // getAgent is the agent named by the {id} path parameter.
@@ -120,6 +121,7 @@ func (h *handlers) routes() []gateway.Route {
 		{Method: "GET", Path: "/api/plugins", Handle: h.listPlugins},
 
 		// ---- agents
+		{Method: "POST", Path: "/api/assistant", Devices: []string{"mobile"}, Handle: h.assistant},
 		{Method: "GET", Path: "/api/agents", Devices: mobile, Handle: h.listAgents},
 		// phones too: the access layer decides (a team member creates agents
 		// in teams they act in, and anyone their own chats)

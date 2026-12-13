@@ -102,12 +102,12 @@ func (s *Service) CanManage(w Who, team string) bool {
 // AgentVisible reports whether w sees agent a.
 func (s *Service) AgentVisible(w Who, a *agent.Agent) bool {
 	sp := a.Spec()
-	if sp.Kind == agent.KindChat {
+	if sp.Personal() {
 		owner := sp.Owner
 		if owner == "" {
 			owner = "owner"
 		}
-		return owner == w.ID
+		return owner == w.ID && (sp.Kind == agent.KindChat || s.CanAct(w, sp.TeamID()))
 	}
 	if sp.Ephemeral && sp.Parent != "" {
 		if p, ok := s.agents.Get(sp.Parent); ok {
@@ -120,7 +120,7 @@ func (s *Service) AgentVisible(w Who, a *agent.Agent) bool {
 // agentAct reports whether w may act on agent a.
 func (s *Service) agentAct(w Who, a *agent.Agent) bool {
 	sp := a.Spec()
-	if sp.Kind == agent.KindChat {
+	if sp.Personal() {
 		return s.AgentVisible(w, a)
 	}
 	return s.CanAct(w, sp.TeamID())
@@ -199,15 +199,6 @@ var (
 // guard is the gateway guard.
 func (s *Service) guard(r *gateway.Request, route string) error {
 	w := s.WhoIs(r.DeviceID)
-	if w.HostRole == "owner" {
-		// the owner reaches everything except other people's chats
-		if strings.HasPrefix(route, "/api/agents/{id}") {
-			if a, ok := s.agents.Get(r.Params["id"]); ok && !s.AgentVisible(w, a) {
-				return errHidden
-			}
-		}
-		return nil
-	}
 	write := r.HTTP.Method != "GET"
 	switch {
 	case strings.HasPrefix(route, "/api/agents/{id}"):
@@ -374,11 +365,11 @@ func (v Visible) Agents(deviceID string, ids []string, act bool) bool {
 	return v.s.allAgents(v.s.WhoIs(deviceID), ids, act)
 }
 func (s *Service) allAgents(w Who, ids []string, act bool) bool {
-	if w.HostRole == "owner" {
-		return true
-	}
 	for _, id := range ids {
 		a, ok := s.agents.Get(id)
+		if !ok && w.HostRole == "owner" {
+			continue
+		}
 		if !ok || !s.AgentVisible(w, a) || (act && !s.agentAct(w, a)) {
 			return false
 		}

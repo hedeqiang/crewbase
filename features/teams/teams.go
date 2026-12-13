@@ -391,6 +391,9 @@ func (s *Service) Move(agentID, team string) (*agent.Agent, error) {
 	if !ok {
 		return nil, os.ErrNotExist
 	}
+	if a.Spec().Kind == agent.KindAssistant {
+		return nil, errors.New("个人助理不能跨团队移动")
+	}
 	if a.Spec().Ephemeral {
 		return nil, errors.New("子 Agent 跟随它的上级所在的团队")
 	}

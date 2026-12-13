@@ -130,7 +130,7 @@ func (s *Service) Create(name string, members []string, folder, by string) (View
 		a, ok := s.agents.Get(m)
 		if !ok {
 			return View{}, fmt.Errorf("unknown agent %q", m)
-		} else if a.IsChat() {
+		} else if a.Spec().Personal() {
 			return View{}, fmt.Errorf("%q is a chat, not an agent; chats cannot join channels", m)
 		}
 		// a channel lives in one team: its members' team
@@ -595,7 +595,7 @@ func (s *Service) AddMember(id, agentID string) error {
 	}
 	if a, ok := s.agents.Get(agentID); !ok {
 		return fmt.Errorf("unknown agent %q", agentID)
-	} else if a.IsChat() {
+	} else if a.Spec().Personal() {
 		return fmt.Errorf("%q is a chat, not an agent; chats cannot join channels", agentID)
 	} else if a.Spec().TeamID() != agent.TeamOf(ss.Meta().Team) {
 		return fmt.Errorf("%s 在另一个团队，先把它移到这个频道所在的团队", a.Spec().Name)

@@ -265,7 +265,7 @@ func (s *Service) checkAgentStep(st *Step) error {
 	if st.Agent == "" {
 		return fmt.Errorf("step %s: agent is required", st.ID)
 	}
-	if a, ok := s.agents.Get(st.Agent); !ok || a.IsChat() || a.Spec().Ephemeral {
+	if a, ok := s.agents.Get(st.Agent); !ok || a.Spec().Personal() || a.Spec().Ephemeral {
 		return fmt.Errorf("step %s: unknown agent %q", st.ID, st.Agent)
 	}
 	if strings.TrimSpace(st.Prompt) == "" {
@@ -820,7 +820,7 @@ func (s *Service) current(wf Workflow, source string) error {
 			return fmt.Errorf("workflow agent %s unavailable; review workflow", id)
 		}
 		sp := a.Spec()
-		if sp.Ephemeral || a.IsChat() || who.Team != sp.TeamID() || !who.Created.Equal(sp.Created) {
+		if sp.Ephemeral || a.Spec().Personal() || who.Team != sp.TeamID() || !who.Created.Equal(sp.Created) {
 			return fmt.Errorf("workflow agent %s changed; review workflow", id)
 		}
 	}

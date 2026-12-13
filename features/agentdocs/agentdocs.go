@@ -481,7 +481,7 @@ func docsName(a *agent.Agent) string {
 }
 
 func (s *Service) wanted(a *agent.Agent) bool {
-	if a.Spec().Kind == agent.KindChat {
+	if a.Spec().Personal() {
 		return false // plain chats have no tools
 	}
 	s.mu.Lock()

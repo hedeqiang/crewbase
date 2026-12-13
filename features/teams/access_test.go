@@ -485,3 +485,41 @@ func TestBoardChecksConversationAndRootOnEveryRequest(t *testing.T) {
 	check(privateChild.ID(), "GET", "", 404)
 	check(privateChild.ID(), "POST", "/tasks", 404)
 }
+
+func TestPrivateAssistant(t *testing.T) {
+	e := astart(t, t.TempDir())
+	bob, bt := e.member(t, "Bob", "member")
+	_, ct := e.member(t, "Cat", "member")
+	get := func(fresh bool) (string, string) {
+		code, out := e.do(t, bt, "POST", "/api/assistant", map[string]any{"fresh": fresh, "owner": "owner"})
+		if code != 200 {
+			t.Fatal(code, out)
+		}
+		a := out["agent"].(map[string]any)
+		if a["owner"] != bob || a["mode"] != "ask" || a["kind"] != "assistant" {
+			t.Fatal(a)
+		}
+		return a["id"].(string), out["meta"].(map[string]any)["id"].(string)
+	}
+	id, home := get(false)
+	if a, s := get(false); a != id || s != home {
+		t.Fatal(a, s)
+	}
+	a, s := get(true)
+	if a != id || s == home {
+		t.Fatal(a, s)
+	}
+	for _, token := range []string{tok, ct} {
+		for _, path := range []string{"/api/agents/" + id, "/api/sessions/" + s + "/events", "/api/sessions/" + home + "/events"} {
+			if code, _ := e.do(t, token, "GET", path, nil); code != 404 {
+				t.Fatal(path, code)
+			}
+		}
+	}
+	if code, _ := e.do(t, bt, "POST", "/api/agents", map[string]string{"kind": "assistant", "name": "fake"}); code == 200 {
+		t.Fatal("forged")
+	}
+	if code, _ := e.do(t, tok, "POST", "/api/channels", map[string]any{"name": "leak", "members": []string{id}}); code == 200 {
+		t.Fatal("shared")
+	}
+}

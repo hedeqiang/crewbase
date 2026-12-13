@@ -443,7 +443,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
   const editing = !!g;
   const agents = useStore((s) => s.agents);
   const teams = useStore((s) => s.teams);
-  const team = Object.values(agents).filter((a) => a.kind !== "chat");
+  const team = Object.values(agents).filter((a) => !a.kind);
   const [step, setStep] = useState(editing ? 2 : 0);
   const [region, setRegion] = useState(g?.region ?? p.regions?.[0]?.id);
   const [appId, setAppId] = useState(g?.appId ?? "");

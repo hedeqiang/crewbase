@@ -56,7 +56,7 @@ type Spec struct {
 	Folder string `json:"folder,omitempty"`
 	// Team the agent belongs to ("" = the default team, DefaultTeam).
 	Team string `json:"team,omitempty"`
-	// Owner is the person who created a blank chat ("" = the host's owner):
+	// Owner is the person who owns a private chat or assistant ("" = host):
 	// chats are personal, only their owner sees them.
 	Owner   string    `json:"owner,omitempty"`
 	Host    string    `json:"host,omitempty"`
@@ -101,6 +101,11 @@ type Spec struct {
 
 // KindChat marks a blank chat (Spec.Kind).
 const KindChat = "chat"
+
+// KindAssistant is a persistent, tool-capable private agent per person and team.
+const KindAssistant = "assistant"
+
+func (s Spec) Personal() bool { return s.Kind == KindAssistant || s.Kind == KindChat }
 
 // ChatDefaultName is a chat's name until its first message names it.
 const ChatDefaultName = "新对话"
@@ -444,6 +449,10 @@ func (a *Agent) Update(fn func(*Spec)) error {
 	s := base
 	fn(&s)
 	s.ID, s.Session, s.Created, s.Kind = a.id, base.Session, base.Created, base.Kind
+	s.Owner = base.Owner
+	if s.Kind == KindAssistant {
+		s.Team = base.Team
+	}
 	if s.Kind == KindChat {
 		s.Role = "" // a chat stays a chat
 	}

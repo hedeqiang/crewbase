@@ -435,7 +435,7 @@ func (s *Service) post(ctx context.Context, x Subscription, d Delivery) (int, er
 // bridge turns kernel events into outbound events.
 func (s *Service) bridge(c *kernel.Context) {
 	teamOf := func(agentID string) string {
-		if a, ok := s.agents.Get(agentID); ok {
+		if a, ok := s.agents.Get(agentID); ok && !s.agents.PrivateContext(agentID, "") {
 			return a.Spec().TeamID()
 		}
 		return ""
@@ -462,7 +462,7 @@ func (s *Service) bridge(c *kernel.Context) {
 			return false
 		}
 		m, err := s.agents.Sessions().Meta(id)
-		return err != nil || m.Deleted || m.Kind == "im"
+		return err != nil || m.Deleted || m.Kind == "im" || s.agents.PrivateContext("", id)
 	}
 	type askedEntry struct {
 		req approval.Request

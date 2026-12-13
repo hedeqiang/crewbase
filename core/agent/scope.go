@@ -37,3 +37,37 @@ func (r *Registry) ConversationScope(actor, id string) string {
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
+
+// PrivateContext also covers child sessions run by a named teammate.
+func (r *Registry) PrivateContext(actor, id string) bool {
+	for actor != "" {
+		a, ok := r.Get(actor)
+		if !ok {
+			break
+		}
+		sp := a.Spec()
+		if sp.Personal() {
+			return true
+		}
+		if !sp.Ephemeral || sp.Parent == actor {
+			break
+		}
+		actor = sp.Parent
+	}
+	for id != "" {
+		m, err := r.sessions.Meta(id)
+		if err != nil {
+			break
+		}
+		for _, aid := range m.Agents {
+			if a, ok := r.Get(aid); ok && a.Spec().Personal() {
+				return true
+			}
+		}
+		if m.Parent == id {
+			break
+		}
+		id = m.Parent
+	}
+	return false
+}

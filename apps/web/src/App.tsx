@@ -4,7 +4,7 @@ import { lazyRetry } from "./lib/chunks";
 import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { API, type AgentView, desktop, initToken, mobile, openExternal, setUnauthorizedHandler, setToken } from "./api";
 import { t } from "./i18n";
-import { applyTheme, connectEvents, disconnectEvents, dismissToast, docsEmbeddable, getState, isDocsLink, openDocs, resync, sessionAgent, setState, type Toast, useStore } from "./store";
+import { openAssistant, hasModels, applyTheme, connectEvents, disconnectEvents, dismissToast, docsEmbeddable, getState, isDocsLink, openDocs, resync, sessionAgent, setState, type Toast, useStore } from "./store";
 import { leaveTo, setOverlayCloser, startRouter } from "./router";
 import { actionOf } from "./shortcuts";
 import { isComposing } from "./ime";
@@ -116,6 +116,13 @@ function Shell() {
   const current = useStore((s) => s.current);
   // a boolean, so the shell does not re-render on every agent/session change
   const hasAgent = useStore((s) => !!sessionAgent(s.current));
+  const homeTeam = useStore((s) => s.routed && hasModels(s) && s.teams.find((x) => x.id === s.team)?.canAct ? s.team : "");
+  const [startedTeam, setStartedTeam] = useState("");
+  useEffect(() => {
+    if (!homeTeam || homeTeam === startedTeam) return;
+    setStartedTeam(homeTeam);
+    if (view === "chat" && !current) void openAssistant();
+  }, [homeTeam, startedTeam, current, view]);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const onTemplate = useCallback((d: Partial<Draft>) => setDraft({ ...emptyDraft(), ...d }), []);
   const showPanel = view === "chat" && panelOpen && hasAgent;

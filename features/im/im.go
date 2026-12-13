@@ -827,6 +827,9 @@ func (ch channel) Name() string { return ch.g.name }
 
 func (ch channel) Send(ctx context.Context, n notify.Notification) error {
 	g := ch.g
+	if agents, ok := kernel.Lookup[*agent.Registry](g.c, agent.ServiceKey); ok && agents.PrivateContext(n.Agent, n.Session) {
+		return nil
+	}
 	if !n.Urgent && g.cfg.QuietHours.Active(g.now()) {
 		return nil
 	}
@@ -1246,7 +1249,7 @@ func (g *Gateway) Bound(chat, msg string) bool {
 // bound team's when there is one.
 func (g *Gateway) reachable(a *agent.Agent) bool {
 	sp := a.Spec()
-	if sp.Kind == agent.KindChat || sp.Ephemeral {
+	if sp.Personal() || sp.Ephemeral {
 		return false
 	}
 	return g.cfg.Team == "" || sp.TeamID() == agent.TeamOf(g.cfg.Team)

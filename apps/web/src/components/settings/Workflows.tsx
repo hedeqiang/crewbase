@@ -1179,7 +1179,7 @@ function AgentFields({ s, steps, stage, onChange }: { s: WfStep; steps: WfStep[]
 function AgentPick({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const agents = useStore((s) => s.agents);
   const list = Object.values(agents)
-    .filter((a) => a.kind !== "chat")
+    .filter((a) => !a.kind)
     .sort((a, b) => a.name.localeCompare(b.name));
   const m = useMenu();
   const a = agents[value];

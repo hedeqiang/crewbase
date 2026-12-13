@@ -22,6 +22,7 @@ import {
   isChat,
   chatTitle,
   newChat,
+  temporaryChat,
   openDesk,
   openNewChannel,
   openSession,
@@ -96,6 +97,7 @@ function useSnippet(sid: string, sm: SessionSummary | undefined): Snip {
 /** An agent's row. Its own component (memoised) so what one agent is doing
  *  right now re-renders that row only, not the whole list. */
 const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting }: { a: AgentView; summary?: SessionSummary; unread: number; selected: boolean; waiting: boolean }) {
+  const thread = useStore((s) => a.kind === "assistant" && s.agents[a.id]?.session !== a.session);
   const snip = useSnippet(a.session, summary);
   const doing = useAgentDoing(a.status === "running" ? a.id : undefined);
   const topic = summary?.topic;
@@ -116,12 +118,12 @@ const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting 
         type="button"
         aria-current={selected}
         onClick={() => openSession(a.session)}
-        onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: a })}
+        onContextMenu={thread ? undefined : (e) => openRowMenu(e, { kind: "agent", agent: a })}
       >
         <Avatar agent={a} size={32} status={!isChat(a)} />
         <span className="ct">
           <span className="l1">
-            <b>{isChat(a) ? chatTitle(a, topic) : a.name}</b>
+            <b>{thread ? topic || snip?.text || t("chat.newTitle") : isChat(a) ? chatTitle(a, topic) : a.name}</b>
             {waiting && <span className="waitchip">{t("list.wait")}</span>}
             <span className="tm">{snip?.time ? listTime(snip.time) : ""}</span>
           </span>
@@ -131,7 +133,7 @@ const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting 
           </span>
         </span>
       </button>
-      <RowMenuButton target={{ kind: "agent", agent: a }} />
+      {!thread && <RowMenuButton target={{ kind: "agent", agent: a }} />}
     </div>
   );
 });
@@ -215,7 +217,14 @@ export function SessionList() {
     };
     // Most recently active first; fall back to creation order.
     const upd = (sid: string, created: string) => summaries[sid]?.updated ?? created;
-    const list = Object.values(agents).sort((a, b) => upd(b.session, b.created).localeCompare(upd(a.session, a.created)));
+    const list = Object.values(agents);
+    for (const m of Object.values(sessions)) {
+      const a = agents[m.agents?.[0] ?? ""];
+      if (a?.kind === "assistant" && m.kind === "agent" && !m.parent && m.id !== a.session)
+        list.push({ ...a, session: m.id, created: m.created, folder: m.folder });
+    }
+    const pinned = (a: AgentView) => Number(a.kind === "assistant" && a.session === agents[a.id].session);
+    list.sort((a, b) => pinned(b) - pinned(a) || upd(b.session, b.created).localeCompare(upd(a.session, a.created)));
     // sub-agents live in their parent's task panel, not in the list
     for (const a of list) if (!a.ephemeral && teamOf(a) === team && match(a.name, a.role, a.folder, summaries[a.session]?.topic)) get(a.folder ?? "").agents.push(a);
     const chs = Object.values(sessions)
@@ -295,11 +304,11 @@ export function SessionList() {
   };
   const agentRow = (a: AgentView) => (
     <AgentRow
-      key={a.id}
+      key={a.session}
       a={a}
       summary={summaries[a.session]}
       unread={unreadN(a.session)}
-      selected={sel(a.session) || (view === "chat" && !!current && sessions[current]?.kind === "agent" && sessions[current]?.agents?.[0] === a.id)}
+      selected={sel(a.session) || (a.kind !== "assistant" && view === "chat" && !!current && sessions[current]?.kind === "agent" && sessions[current]?.agents?.[0] === a.id)}
       // the 需要你 section already lists what it waits for: no second chip here
       waiting={needs === 0 && ((pendingBy[a.id] ?? 0) > 0 || !!takeoverReason(a))}
     />
@@ -634,6 +643,10 @@ export function SessionList() {
           </span>
           <kbd>{keyLabel("newChat")}</kbd>
         </button>
+        <button className="mi" type="button" onClick={() => { plus.close(); void temporaryChat(); }}>
+          <MessageSquare size={16} />
+          <span className="g">{t("list.temporary")}<span>{t("list.temporaryDesc")}</span></span>
+        </button>
         <button
           className="mi"
           type="button"
@@ -652,7 +665,7 @@ export function SessionList() {
         <button
           className="mi"
           type="button"
-          disabled={!Object.values(agents).some((a) => !isChat(a))}
+          disabled={!Object.values(agents).some((a) => !a.kind && !a.ephemeral)}
           onClick={() => {
             plus.close();
             openNewChannel();

@@ -811,7 +811,6 @@ export async function refreshTeams() {
   }
 }
 
-/** 新对话: a blank chat on the default model, opened right away. */
 /** Shows a page in the right panel's 预览 tab (the panel opens too). */
 export function openPreview(session: string, item: PreviewInfo) {
   setState((s) => ({ panelOpen: true, panelTab: "preview", previewOpen: { session, item, n: (s.previewOpen?.n ?? 0) + 1 } }));
@@ -829,19 +828,33 @@ let creatingChat: Promise<void> | null = null;
 
 export async function newChat(folder?: string, draft?: string) {
   if (creatingChat) return creatingChat;
-  creatingChat = newChatOnce(folder, draft).finally(() => {
+  creatingChat = openAssistant(true, folder, draft).finally(() => {
     creatingChat = null;
   });
   return creatingChat;
 }
 
-async function newChatOnce(folder?: string, draft?: string) {
+export async function openAssistant(fresh = false, folder?: string, draft?: string) {
+  const team = state.team;
+  const before = state.current;
+  try {
+    const { agent, meta } = await API.assistant(currentTeam(), fresh, folder);
+    setState((s) => ({ agents: { ...s.agents, [agent.id]: agent }, sessions: { ...s.sessions, [meta.id]: meta } }));
+    if (team !== state.team || state.current !== before || (!fresh && state.view !== "chat")) return;
+    if (draft) setDraftState(meta.id, draft);
+    openSession(meta.id);
+  } catch (e) {
+    toast(t("chat.newFailed", { error: errMsg(e) }), "error");
+  }
+}
+
+export async function temporaryChat(folder?: string, draft?: string) {
   // an untouched new chat in the same place is reused: ⌘N twice does not
   // leave a row of empty "新对话"s behind
   const blank = Object.values(state.agents).find(
     (a) =>
       a.kind === "chat" &&
-      teamOf(a) === currentTeam() &&
+      teamOf(a) === state.team &&
       (a.folder ?? "") === (folder ?? "") &&
       a.status !== "running" &&
       a.queue.length === 0 &&

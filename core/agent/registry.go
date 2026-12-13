@@ -129,7 +129,7 @@ func isASCII(s string) bool {
 // Create makes, persists and publishes an agent.
 func (r *Registry) Create(spec Spec) (*Agent, error) {
 	switch spec.Kind {
-	case "":
+	case "", KindAssistant:
 	case KindChat:
 		// a blank chat: no role, instructions or memory file
 		if strings.TrimSpace(spec.Name) == "" {
@@ -675,6 +675,9 @@ func (r *Registry) loadSpec(id string) (Spec, bool) {
 // its id.
 func (r *Registry) distrustLegacy(id string, s Spec) Spec {
 	s.ID = id
+	if s.Kind == KindAssistant {
+		s.Kind, s.Owner = "", ""
+	}
 	s.Ephemeral, s.Parent = false, ""
 	if s.Mode == ModeHost {
 		r.c.Log().Warn("agent spec migrated: host mode reset to sandbox, grant it again if needed", "agent", id)
