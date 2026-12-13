@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Clock, Pencil, Play, Plus, Trash2 } from "lucide-react";
-import type { DataSourceView, GlossaryTerm, SchemaSnapshot, VerifiedQuery } from "../../../api";
+import { API, type DataSourceView, type GlossaryTerm, type ImGateway, type SchemaSnapshot, type VerifiedQuery } from "../../../api";
 import { t } from "../../../i18n";
 import { toast, toastError } from "../../../store";
 import { confirmDialog } from "../../Confirm";
@@ -193,6 +193,20 @@ function VerifiedSection({
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState("");
   const [note, setNote] = useState("");
+  const [brief, setBrief] = useState<VerifiedQuery["brief"]>();
+  const [gateways, setGateways] = useState<ImGateway[]>([]);
+  const showBrief = open && !!brief;
+  const canBind = ["mysql", "postgres", "sqlite"].includes(ds.driver) && !ds.blockExternalExport;
+  const validBrief = !brief || (!!brief.gateway && /^oc_[A-Za-z0-9_-]+$/.test(brief.chat) && /^[\p{L}\p{N}_-]{1,40}$/u.test(brief.metric));
+  useEffect(() => {
+    if (!showBrief) return;
+    let active = true;
+    API.imConfig().then(({ gateways }) => {
+      if (active) setGateways((gateways ?? []).filter((g) => g.platform === "feishu"));
+    }, (err) => { if (active) toastError(err); });
+    return () => { active = false; };
+  }, [showBrief]);
+  const gateway = gateways.find((g) => g.id === brief?.gateway);
 
   const reset = () => {
     setEditId("");
@@ -200,6 +214,7 @@ function VerifiedSection({
     setQuery("");
     setIndex("");
     setNote("");
+    setBrief(undefined);
     setOpen(false);
   };
 
@@ -209,17 +224,19 @@ function VerifiedSection({
     setQuery(vq.query);
     setIndex(vq.index ?? "");
     setNote(vq.note ?? "");
+    setBrief(vq.brief);
     setOpen(true);
   };
 
   const submit = async () => {
-    if (!question.trim() || !query.trim()) return;
+    if (!question.trim() || !query.trim() || !validBrief) return;
     const item: VerifiedQuery = {
       id: editId,
       question: question.trim(),
       query: query.trim(),
       index: index.trim() || undefined,
       note: note.trim() || undefined,
+      brief,
     };
     const next = editId ? (ds.verified ?? []).map((x) => (x.id === editId ? item : x)) : [item, ...(ds.verified ?? [])];
     if (await save(onSave, { verified: next })) reset();
@@ -252,11 +269,38 @@ function VerifiedSection({
           {usesIndex(ds.driver) && <input className="fi mono" value={index} placeholder={indexPh} aria-label={indexPh} onChange={(e) => setIndex(e.target.value)} />}
           <textarea className="fi mono" rows={3} value={query} placeholder={t("ds.verifiedSqlPh")} aria-label={t("ds.verifiedSqlPh")} onChange={(e) => setQuery(e.target.value)} />
           <input className="fi" value={note} placeholder={t("ds.verifiedNotePh")} aria-label={t("ds.verifiedNotePh")} onChange={(e) => setNote(e.target.value)} />
+          {(canBind || brief) && (
+            <label className="small">
+              <input type="checkbox" checked={!!brief} onChange={(e) => setBrief(e.target.checked ? { metric: "", chat: "", gateway: "" } : undefined)} />
+              {" "}{t("ds.briefToggle")}
+            </label>
+          )}
+          {brief && (
+            <>
+              <div className="small muted">{t("ds.briefHelp")}</div>
+              <input className="fi" aria-label={t("ds.briefMetric")} placeholder={t("ds.briefMetric")} value={brief.metric} onChange={(e) => setBrief({ ...brief, metric: e.target.value.trim() })} />
+              <div className="ds-inlineform-row">
+                <select className="fi" aria-label={t("ds.briefGateway")} value={brief.gateway} onChange={(e) => setBrief({ ...brief, gateway: e.target.value, chat: "" })}>
+                  <option value="">{t("ds.briefGateway")}</option>
+                  {brief.gateway && !gateway && <option value={brief.gateway}>{brief.gateway}</option>}
+                  {gateways.map((g) => <option key={g.id} value={g.id}>{g.id}</option>)}
+                </select>
+                <input className="fi mono" value={brief.chat} placeholder={t("ds.briefChat")} aria-label={t("ds.briefChat")} onChange={(e) => setBrief({ ...brief, chat: e.target.value.trim() })} />
+              </div>
+              {gateway?.channel.startsWith("oc_") && gateway.channel !== brief.chat && (
+                <button type="button" className="btn sm ghost" onClick={() => setBrief({ ...brief, chat: gateway.channel })}>
+                  {t("ds.briefUseChannel", { chat: gateway.channel })}
+                </button>
+              )}
+              {(!canBind || !gateway?.enabled || !gateway.relayReplies || !gateway.defaultAgent) && <div className="small muted">{t("ds.briefSetup")}</div>}
+              {!!brief.metric && validBrief && <div className="small">{t("ds.briefCommand", { metric: brief.metric })}</div>}
+            </>
+          )}
           <div className="ds-form-acts">
             <button type="button" className="btn sm ghost" onClick={reset}>
               {t("common.cancel")}
             </button>
-            <button type="button" className="btn sm pri" disabled={!question.trim() || !query.trim()} onClick={() => void submit()}>
+            <button type="button" className="btn sm pri" disabled={!question.trim() || !query.trim() || !validBrief} onClick={() => void submit()}>
               {t("common.save")}
             </button>
           </div>
@@ -296,6 +340,7 @@ function VerifiedSection({
                   </button>
                 </div>
               </div>
+              {vq.brief && <div className="small">{t("ds.briefCommand", { metric: vq.brief.metric })} · {vq.brief.gateway} · {vq.brief.chat}</div>}
               {vq.note && <div className="small muted">{vq.note}</div>}
               <pre className="ds-vq-code">{vq.index ? `[${vq.index}]\n${vq.query}` : vq.query}</pre>
             </div>
