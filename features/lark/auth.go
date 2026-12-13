@@ -67,11 +67,7 @@ func parseAuthStatus(stdout, stderr string) AuthInfo {
 	if v, ok := raw["verified"].(bool); ok {
 		info.Verified = &v
 	}
-	if scopes, ok := raw["scopes"].([]any); ok {
-		info.ScopesCount = len(scopes)
-	} else if sstr := strField(raw, "scope"); sstr != "" {
-		info.ScopesCount = len(strings.Fields(sstr))
-	}
+	info.ScopesCount = scopeCount(raw)
 	if info.AppID != "" {
 		info.Configured = true
 	}
@@ -81,6 +77,11 @@ func parseAuthStatus(stdout, stderr string) AuthInfo {
 			if avail, _ := u["available"].(bool); avail {
 				info.LoggedIn = true
 				info.Configured = true
+			}
+			// lark-cli 1.0.101 reports user grants under identities.user.
+			// Bot permissions are independent and should not be added.
+			if info.ScopesCount == 0 {
+				info.ScopesCount = scopeCount(u)
 			}
 			if info.UserName == "" {
 				info.UserName = strField(u, "userName", "user_name", "name")
@@ -105,6 +106,13 @@ func parseAuthStatus(stdout, stderr string) AuthInfo {
 		info.Brand = "feishu"
 	}
 	return info
+}
+
+func scopeCount(fields map[string]any) int {
+	if scopes, ok := fields["scopes"].([]any); ok {
+		return len(scopes)
+	}
+	return len(strings.Fields(strField(fields, "scope", "scopes")))
 }
 
 func strField(m map[string]any, keys ...string) string {
