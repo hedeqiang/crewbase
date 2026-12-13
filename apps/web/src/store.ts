@@ -828,7 +828,7 @@ let creatingChat: Promise<void> | null = null;
 
 export async function newChat(folder?: string, draft?: string) {
   if (creatingChat) return creatingChat;
-  creatingChat = openAssistant(true, folder, draft).finally(() => {
+  creatingChat = newChatOnce(folder, draft).finally(() => {
     creatingChat = null;
   });
   return creatingChat;
@@ -844,15 +844,14 @@ export async function openAssistant(fresh = false, folder?: string, draft?: stri
     // A slow response must not pull someone away from another page.
     if (team !== state.team || state.current !== before || state.view !== view || (view === "desk" && desk !== state.desk)) return;
     if (draft) setDraftState(meta.id, draft);
-    // An unconfigured first launch should not open the instruction editor.
-    if (!before && LS.get("panel") === null && state.panelOpen) setState({ panelOpen: false });
     openSession(meta.id);
   } catch (e) {
     toast(t("chat.newFailed", { error: errMsg(e) }), "error");
   }
 }
 
-export async function temporaryChat(folder?: string, draft?: string) {
+async function newChatOnce(folder?: string, draft?: string) {
+  const { team, current, view, desk } = state;
   // an untouched new chat in the same place is reused: ⌘N twice does not
   // leave a row of empty "新对话"s behind
   const blank = Object.values(state.agents).find(
@@ -877,7 +876,7 @@ export async function temporaryChat(folder?: string, draft?: string) {
     setState((s) => ({ agents: { ...s.agents, [a.id]: a }, palette: false }));
     if (draft) setDraftState(a.session, draft);
     await refreshSessions();
-    openSession(a.session);
+    if (team === state.team && current === state.current && view === state.view && (view !== "desk" || desk === state.desk)) openSession(a.session);
   } catch (e) {
     toast(t("chat.newFailed", { error: errMsg(e) }), "error");
   }

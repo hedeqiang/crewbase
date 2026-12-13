@@ -1,4 +1,3 @@
-import { AssistantHome, AssistantPrompts } from "./AssistantHome";
 import { WaitingFor } from "./WaitingFor";
 import { TodoBar } from "./TodoBar";
 import { FeedCtx, PinnedBar, SelectionActions } from "./MsgExtras";
@@ -113,18 +112,15 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
     }
     return out;
   }, [proj.pins, proj.items]);
-  // Activity in a different conversation should not hide this thread's shortcuts.
-  const opening = oneToOne && agent.kind === "assistant" && !!events && !err && !proj.items.length &&
-    !proj.openTurns.size && !pendingApprovalAgents.has(agent.id) && !agent.queue.some((x) => x.session === sessionId);
   return (
-    <section className={opening ? "main assistant-start" : "main"}>
+    <section className="main">
       <MsgCtx.Provider value={actions}>
         <FeedCtx.Provider value={feedCtx}>
           <PinnedBar items={pinned} />
           <Suspense fallback={null}>
             <GoalBanner sessionId={sessionId} agentId={agent.id} />
           </Suspense>
-          {opening ? <AssistantHome agent={agent} /> : <Feed sessionId={sessionId} agent={agent} channel={channel} items={proj.items} working={proj.openTurns} loading={!events} error={err} />}
+          <Feed sessionId={sessionId} agent={agent} channel={channel} items={proj.items} working={proj.openTurns} loading={!events} error={err} />
           <SelectionActions />
           <AutoDraftResolver session={sessionId} items={proj.items} />
         </FeedCtx.Provider>
@@ -132,7 +128,6 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
       <WaitingFor runs={proj.subruns} />
       <TodoBar sessionId={sessionId} />
       <Composer sessionId={sessionId} agent={agent} channel={channel} ctx={ctx} lastModel={proj.lastModel[agent.id]} stuck={proj.stuck[agent.id]} />
-      {opening && <AssistantPrompts session={sessionId} />}
     </section>
   );
 }

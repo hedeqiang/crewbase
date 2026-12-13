@@ -530,7 +530,7 @@ export function Feed({
       )}
       {loading && items.length === 0 && <Skeleton kind="chat" />}
       {!loading && !channel && agent.kind === "chat" && hidden === 0 && <ChatOpening agent={agent} empty={items.length === 0} />}
-      {!loading && items.length === 0 && !channel && agent.kind !== "chat" && agent.kind !== "assistant" && (
+      {!loading && items.length === 0 && !channel && agent.kind !== "chat" && (
         <div className="feedintro">
           <Avatar agent={agent} size={56} />
           <b>{agent.kind === "chat" ? t("chat.plainEmpty") : t("chat.empty", { name: agent.name })}</b>

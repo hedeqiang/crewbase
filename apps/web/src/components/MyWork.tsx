@@ -6,7 +6,7 @@ import { dayLabel, hhmm, plainPreview } from "../format";
 import { groups, overview, workTone, type Group } from "../lib/workbench";
 import { usePolling } from "../lib/usePolling";
 import { errMsg, errStatus } from "../lib/errors";
-import { getState, setDraftState, setState, newChat, openAssistant, openSession, openSubRun, toastError, useStore } from "../store";
+import { getState, setDraftState, setState, openAssistant, openSession, openSubRun, toastError, useStore } from "../store";
 import { ListToggle } from "./Header";
 import { WorkNotices } from "./Reminders";
 import { Avatar } from "./Avatar";
@@ -75,7 +75,7 @@ export function MyWork() {
     <header className={"chead work-head" + (desktop() ? "" : " web")}>
       <ListToggle className="lt" />
       <div className="who"><LayoutDashboard size={16} /><b className="nm">{t("jobs.title")}</b></div>
-      {agent && canAct && <button className="btn sm" onClick={() => void newChat()}><MessageSquarePlus size={14}/>{t("list.newChat")}</button>}
+      {agent && canAct && <button className="btn sm" onClick={() => void openAssistant(true)}><MessageSquarePlus size={14}/>{t("list.newChat")}</button>}
     </header>
     {agent ? <WorkList key={agent.id} agent={agent} canAct={canAct} /> :
       <div className="feedintro">{canAct ? <button className="btn" onClick={() => void openAssistant()}>{t("jobs.start")}</button> : t("jobs.noAccess")}</div>}

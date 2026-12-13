@@ -827,8 +827,8 @@ export function Composer({
           rows={1}
           value={draft}
           disabled={archived}
-          placeholder={archived ? t("ch.archivedPh") : goalMode ? t("goal.composerPh") : planMode ? t("plan.composerPh") : arena ? t("arena.ph", { n: arena.length }) : channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t(agent.kind === "assistant" ? "companion.prompt" : "chat.placeholder", { name: agent.name })}
-          aria-label={channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t(agent.kind === "assistant" ? "companion.prompt" : "chat.placeholder", { name: agent.name })}
+          placeholder={archived ? t("ch.archivedPh") : goalMode ? t("goal.composerPh") : planMode ? t("plan.composerPh") : arena ? t("arena.ph", { n: arena.length }) : channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t("chat.placeholder", { name: agent.name })}
+          aria-label={channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t("chat.placeholder", { name: agent.name })}
           onChange={(e) => {
             setDraft(e.target.value);
             {

@@ -59,16 +59,15 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
     return <RoutineAsk it={it} name={name} pending={pending} req={req} />;
   }
   const cmd = it.call ? argsPreview(it.call.args) : "";
-  const personal = agent?.kind === "assistant";
   const action = toolLabel(it.req.tool);
   return (
-    <div className={"qcard" + (pending ? " wait" : "") + (personal ? " personal-approval" : "")}>
+    <div className={"qcard" + (pending ? " wait" : "")}>
       {/* the title says what kind of action; the command itself shows once, below */}
-      <h4>{t("appr.wants", { agent: name, summary: !personal && cmd && action ? action : summary })}</h4>
+      <h4>{t("appr.wants", { agent: name, summary: !req.preview && cmd && action ? action : summary })}</h4>
       <div className="qs">{approvalWhy(it.req, it.time)}</div>
       {cmd && <code className="cmd">{cmd}</code>}
       {req.preview && (
-        <details className="apreview" open={personal && pending}>
+        <details className="apreview" open={pending}>
           <summary>{t("appr.preview")}</summary>
           <div className="mt">
             <Markdown text={req.preview} />
@@ -76,7 +75,7 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
         </details>
       )}
       {/* the friendly tool name (when the title did not already use it); ids only in the tooltip */}
-      {action && !cmd && !personal && (
+      {action && !cmd && !req.preview && (
         <div className="small" title={[it.req.tool, it.req.category].filter(Boolean).join(" · ")}>
           {toolLabel(it.req.tool)}
         </div>

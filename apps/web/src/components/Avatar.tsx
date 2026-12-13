@@ -1,4 +1,3 @@
-import { LOGO_TILE } from "./Logo";
 import { MessageSquare, RefreshCw } from "lucide-react";
 import { useEffect, type CSSProperties, type ReactNode } from "react";
 import type { AgentView, ModelRef } from "../api";
@@ -72,7 +71,7 @@ const STROKED: Partial<Record<Shape, number>> = { star: 4.5 };
 /** The colour your bubbles (and the send button) take in a conversation:
  *  a channel's own colour, a chat's, else the agent's. */
 export function bubbleColor(agent: { id: string; kind?: string; color?: string }, channel?: { id: string } | null): string {
-  return channel ? channelColor(channel.id) : agent.kind === "chat" ? channelColor(agent.id) : agent.color || (agent.kind === "assistant" ? LOGO_TILE : colorFor(agent.id));
+  return channel ? channelColor(channel.id) : agent.kind === "chat" ? channelColor(agent.id) : agent.color || colorFor(agent.id);
 }
 
 /** CSS variables for the bubble colour, unless bubbles are neutral grey. */
@@ -362,7 +361,7 @@ export function Avatar({ agent, size = 30, status = false }: { agent?: AgentView
       </span>
     );
   } else {
-    const color = agent ? bubbleColor(agent) : colorFor("?");
+    const color = agent?.color || colorFor(agent?.id ?? "?");
     raw = <AvatarRaw color={color} shape={agent?.shape} face={agent?.face} size={size} name={agent?.name} />;
   }
   if (!status || !agent) return raw;

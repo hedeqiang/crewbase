@@ -109,7 +109,7 @@ const KindChat = "chat"
 const KindAssistant = "assistant"
 
 // AssistantDefaultName is the initial name of a private assistant.
-const AssistantDefaultName = "小舟"
+const AssistantDefaultName = "主理人"
 
 func (s Spec) Personal() bool { return s.Kind == KindAssistant || s.Kind == KindChat }
 

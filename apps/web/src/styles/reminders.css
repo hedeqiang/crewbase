@@ -1,0 +1,19 @@
+/* Blue dots/counts are informational. Reserve amber for requests to act. */
+.reminder-bell, .work-unread { display: inline-flex; align-items: center; color: var(--text2); font-size: var(--fs-12); }
+.reminder-bell { gap: 5px; padding: 5px 7px; border-radius: var(--r-8); }
+.reminder-bell:hover, .reminder-bell[aria-expanded=true] { background: var(--hover); }
+.reminder-bell span, .work-unread {
+  color: var(--accent-text); background: var(--accent-soft); font-weight: 600;
+  padding: 0 6px; line-height: 18px; border-radius: var(--r-pill);
+}
+.notice-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; }
+.notice-title time { color: var(--muted); font-size: var(--fs-12); }
+.reminder-menu .work-notice { display: grid; grid-template-columns: 28px minmax(0,1fr); gap: 6px 10px; padding: 11px 9px; overflow-wrap: anywhere; }
+.reminder-menu .work-notice + .work-notice { border-top: 1px solid var(--border); }
+.reminder-menu .notice-title b { font-size: var(--fs-14); font-weight: 600; }
+.reminder-menu .work-notice p {
+  white-space: pre-line; margin: 5px 0; color: var(--text2); font-size: var(--fs-13);
+  display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden;
+}
+.reminder-menu .notice-actions { grid-column: 2; display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.reminder-menu .notice-actions .ib { margin-left: auto; }

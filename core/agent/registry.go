@@ -594,12 +594,16 @@ func (r *Registry) loadAll() {
 		}
 		// Only rename the old built-in identity. Keep personal names, topic
 		// titles, workspace, memory, and all independent threads intact.
-		if s.Kind == KindAssistant && s.Name == "我的助理" {
+		if s.Kind == KindAssistant && (s.Name == "我的助理" || s.Name == "小舟") {
+			oldName := s.Name
 			s.Name = AssistantDefaultName
+			if s.Color == "" && s.Shape == "" && s.Face == "" && s.Avatar == "" {
+				s.Color, s.Shape, s.Face = "#3b32c4", "hex", "smile"
+			}
 			if err := r.persist(s); err != nil {
 				r.c.Log().Warn("rename assistant", "agent", id, "err", err)
 			}
-			if ss, err := r.sessions.Get(s.Session); err == nil && ss.Meta().Title == "我的助理" {
+			if ss, err := r.sessions.Get(s.Session); err == nil && ss.Meta().Title == oldName {
 				if err := ss.UpdateMeta(func(m *session.Meta) { m.Title = AssistantDefaultName }); err != nil {
 					r.c.Log().Warn("rename assistant conversation", "agent", id, "err", err)
 				}

@@ -90,7 +90,7 @@ func TestAssistantUI(t *testing.T) {
 		_ = page.Eval(ctx, `location.hash + " " + document.body.innerText.slice(0,500)`, &body)
 		t.Fatal(expr, body)
 	}
-	wait(`document.body.innerText.includes("小舟")`)
+	wait(`document.querySelector(".chead .nm")?.innerText === "主理人"`)
 	agents := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
 	if len(agents.List()) != 1 || agents.List()[0].Spec().Kind != agent.KindAssistant {
 		t.Fatal("missing home")
@@ -101,21 +101,14 @@ func TestAssistantUI(t *testing.T) {
 		t.Helper()
 		wait("(()=>{const b=" + expr + ";if(!b)return false;b.click();return true})()")
 	}
-	wait(`document.querySelectorAll('.assistant-pin').length === 1 && document.querySelectorAll('.assistant-prompts button').length === 3`)
-	click(`document.querySelector('.assistant-prompts button')`)
-	wait(`document.querySelector('.composer textarea')?.value.length > 0`)
-	click(`document.querySelectorAll('.assistant-prompts button')[1]`)
-	wait(`document.querySelector('.composer textarea')?.value.includes("\n")`)
-	if ss, err := a.Session(); err != nil {
-		t.Fatal(err)
-	} else if _, sent := ss.Last(session.TypeInputQueued); sent {
-		t.Fatal("assistant shortcut sent a message")
-	}
+	leadRow := `document.querySelector('.lscroll .cirow button.ci[data-session="` + a.Spec().Session + `"]')`
+	wait(leadRow + `?.innerText.includes('主理人') && !!document.querySelector('.main .feed .feedintro') && document.querySelector('.composer textarea')?.placeholder.includes('主理人')`)
+	wait(`!document.querySelector('.assistant-dock,.assistant-start,.assistant-prompts') && !!document.querySelector('.ldesk .dk')`)
 	click(`document.querySelector('.ib.bordered[aria-haspopup=menu]')`)
 	click(`[...document.querySelectorAll('button.mi')].find(x=>/新对话|New chat/.test(x.innerText))`)
 	wait(`location.hash.startsWith("#/c/") && !location.hash.includes("` + a.Spec().Session + `")`)
-	if len(agents.List()) != 1 || len(agents.Sessions().List()) < 2 {
-		t.Fatal("no fresh conversation")
+	if len(agents.List()) != 2 || !agents.List()[1].IsChat() {
+		t.Fatal("New chat must create a blank chat, not another agent thread")
 	}
 	click(`[...document.querySelectorAll('button.dk')].find(x=>/工作台|Workbench/.test(x.innerText))`)
 	wait(`!!document.querySelector('.my-work .seg') && !document.querySelector('.my-work [role=alert]')`)
@@ -123,12 +116,10 @@ func TestAssistantUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(`document.querySelector('.my-work')?.innerText.includes("DEMO81")`)
-	// A navigation issued while the fresh conversation request is on
-	// the wire must win. Both clicks are in the same browser event loop.
-	click(`document.querySelector('button[data-session="` + a.Spec().Session + `"]')`)
-	wait(`location.hash.startsWith("#/c/` + a.Spec().Session + `")`)
-	click(`document.querySelector('.ib.bordered[aria-haspopup=menu]')`)
-	wait(`(()=>{const b=[...document.querySelectorAll('button.mi')].find(x=>/新对话|New chat/.test(x.innerText));const w=[...document.querySelectorAll('button.dk')].find(x=>/工作台|Workbench/.test(x.innerText));if(!b||!w)return false;b.click();w.click();return true})()`)
+	// A navigation issued while the workbench creates a fresh thread wins.
+	wait(`(()=>{const b=document.querySelector('.work-head .btn');const w=[...document.querySelectorAll('button.dk')].find(x=>/记忆|Memory/.test(x.innerText));if(!b||!w)return false;b.click();w.click();return true})()`)
+	wait(`location.hash.startsWith("#/desk/memory") && document.querySelectorAll("button.ci[data-session]").length>=3`)
+	click(`[...document.querySelectorAll('button.dk')].find(x=>/工作台|Workbench/.test(x.innerText))`)
 	wait(`location.hash.startsWith("#/desk/work") && document.querySelectorAll("button.ci[data-session]").length>=3 && !!document.querySelector(".my-work")`)
 
 	// Use a real task projection, receipt and daily brief on the local server.
@@ -151,7 +142,7 @@ func TestAssistantUI(t *testing.T) {
 	now := time.Now()
 	hb.SetClock(func() time.Time { return time.Date(now.Year(), now.Month(), now.Day(), 11, 0, 0, 0, now.Location()) })
 	hb.CheckBrief(ctx, a)
-	click(`document.querySelector('.assistant-pin')`)
+	click(leadRow)
 	click(`document.querySelector('.reminder-bell')`)
 	click(`document.querySelector('.reminder-menu .notice-actions .btn')`)
 	wait(`document.querySelector(".work-notices")?.innerText.includes("今日工作简报")`)
@@ -186,6 +177,6 @@ func TestAssistantUI(t *testing.T) {
 	go inbox.Ask(child, ss, approval.Request{CallID: "preview", Agent: a.ID(), Tool: "ds_send_lark", Category: "write", Summary: "Synthetic", Preview: "PREVIEW81"})
 	wait(`document.querySelectorAll('.ciapr .aprq button').length===1`)
 	click(`document.querySelector('.ciapr .aprq button')`)
-	wait(`document.querySelector('.personal-approval.wait .apreview[open]')?.innerText.includes("PREVIEW81") && /发送到飞书|Send to Feishu/.test(document.querySelector('.personal-approval .qs').innerText)`)
+	wait(`document.querySelector('.qcard.wait .apreview[open]')?.innerText.includes("PREVIEW81") && /发送到飞书|Send to Feishu/.test(document.querySelector('.qcard .qs').innerText)`)
 	t.Log("assistant navigation, reminders, evidence, review, search, responsive progress and approval preview verified")
 }

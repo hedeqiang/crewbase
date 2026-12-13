@@ -1,15 +1,14 @@
-import "../styles/companion.css";
 import { useMissedCount } from "./useMissedCount";
 import { toolLabel } from "./Conversation";
 import { Skeleton } from "./Skeleton";
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { lazyRetry } from "../lib/chunks";
-import { LayoutDashboard, Bot, Check, ChevronDown, ChevronRight, FolderInput, Lock, Users, Workflow, FolderPlus, Hash, LifeBuoy, LogOut, Moon, Plus, Power, Search, Server, Settings, Keyboard, MessageSquare, X } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronRight, FolderInput, Lock, Users, Workflow, FolderPlus, Hash, LifeBuoy, LogOut, Moon, Plus, Power, Search, Server, Settings, Keyboard, MessageSquare, X } from "lucide-react";
 import type { AgentView, ChannelView, SessionMeta, SessionSummary, UsageStats } from "../api";
 import { API, desktop, mobile, openExternal, setToken, teamOf, type TeamView } from "../api";
 import { getLang, t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { statusLabel, hhmm, kfmt, listTime, nextMorning, plainPreview, sinceLabel } from "../format";
+import { hhmm, kfmt, listTime, nextMorning, plainPreview, sinceLabel } from "../format";
 import { takeoverReason } from "../lib/takeover";
 import { lastSnippet } from "../projection";
 import { leaveTo } from "../router";
@@ -23,7 +22,6 @@ import {
   isChat,
   chatTitle,
   newChat,
-  temporaryChat,
   openDesk,
   openNewChannel,
   openSession,
@@ -122,7 +120,7 @@ const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting 
         onClick={() => openSession(a.session)}
         onContextMenu={thread ? undefined : (e) => openRowMenu(e, { kind: "agent", agent: a })}
       >
-        {thread ? <span className="thread-icon"><MessageSquare size={17} /></span> : <Avatar agent={a} size={32} status={!isChat(a)} />}
+        {thread ? <MessageSquare size={17} aria-hidden /> : <Avatar agent={a} size={32} status={!isChat(a)} />}
         <span className="ct">
           <span className="l1">
             <b>{thread ? topic || snip?.text || t("chat.newTitle") : isChat(a) ? chatTitle(a, topic) : a.name}</b>
@@ -209,8 +207,6 @@ export function SessionList() {
   const savedFolders = useStore((s) => s.savedFolders);
   const team = useStore((s) => s.team);
   const teams = useStore((s) => s.teams);
-  const companion = Object.values(agents).find((a) => a.kind === "assistant" && !a.ephemeral && teamOf(a) === team);
-  const pinned = q.trim() ? undefined : companion;
   const groups = useMemo(() => {
     const ql = q.trim().toLowerCase();
     const match = (...xs: (string | undefined)[]) => !ql || xs.some((x) => x?.toLowerCase().includes(ql));
@@ -229,7 +225,7 @@ export function SessionList() {
     }
     list.sort((a, b) => upd(b.session, b.created).localeCompare(upd(a.session, a.created)));
     // sub-agents live in their parent's task panel, not in the list
-    for (const a of list) if (!a.ephemeral && a.session !== pinned?.session && teamOf(a) === team && match(a.name, a.role, a.folder, summaries[a.session]?.topic, summaries[a.session]?.last?.text)) get(a.folder ?? "").agents.push(a);
+    for (const a of list) if (!a.ephemeral && teamOf(a) === team && match(a.name, a.role, a.folder, summaries[a.session]?.topic, summaries[a.session]?.last?.text)) get(a.folder ?? "").agents.push(a);
     const chs = Object.values(sessions)
       .filter((m) => m.kind === "channel" && teamOf(m) === team)
       .sort((a, b) => {
@@ -242,7 +238,7 @@ export function SessionList() {
     if (!ql) for (const f of savedFolders) get(f);
     // ungrouped first, then folders alphabetically
     return [...g.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
-  }, [agents, sessions, summaries, channels, savedFolders, q, team, pinned]);
+  }, [agents, sessions, summaries, channels, savedFolders, q, team]);
 
   const takeovers = useMemo(() => Object.values(agents).filter((a) => !!takeoverReason(a)), [agents]);
   const pendingBy = useMemo(() => {
@@ -370,29 +366,6 @@ export function SessionList() {
           </button>
         )}
       </div>
-      {pinned && <div className="assistant-dock">
-        <div className="cirow">
-          <button type="button" className="ci assistant-pin" data-session={pinned.session} aria-current={sel(pinned.session)}
-            onClick={() => openSession(pinned.session)} onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: pinned })}>
-            <Avatar agent={pinned} size={32} />
-            <span className="ct">
-              <span className="l1"><b>{pinned.name}</b></span>
-              <span className="l2">
-                <i data-state={!connected || pinned.paused ? "off" : pendingBy[pinned.id] ? "waiting" : pinned.status} />
-                {!connected ? t("companion.offline") : pinned.paused ? t("status.paused") : pendingBy[pinned.id] ? t("status.waiting") : pinned.status === "idle" ? t("companion.ready") : statusLabel(pinned.status)}
-              </span>
-            </span>
-            <UnreadCount n={unreadN(pinned.session)} />
-          </button>
-          <RowMenuButton target={{ kind: "agent", agent: pinned }} />
-        </div>
-      </div>}
-      <nav className="work-entry ldesk" aria-label={t("jobs.title")}>
-        <button type="button" className="dk" aria-current={view === "desk" && deskPage === "work"} onClick={() => openDesk("work")}>
-          <LayoutDashboard size={17}/><span className="nm">{t("jobs.title")}</span>
-          {inboxCount > 0 && <span className="work-unread" aria-label={t("hb.inboxTitle") + " · " + inboxCount}>{inboxCount}</span>}
-        </button>
-      </nav>
       <div
         className={"lscroll" + (rowCount > 60 ? " long" : "")}
         onKeyDown={(e) => {
@@ -455,7 +428,7 @@ export function SessionList() {
                       to say no is written there) */}
                   {/* a server's question is answered in the conversation (a
                       form or a link), never with a bare yes here */}
-                  {r.elicit || (a?.kind === "assistant" && r.preview) ? (
+                  {r.elicit || r.preview ? (
                     <span className="aprq">
                       <button type="button" className="btn sm pri" onClick={() => openSession(r.session)}>
                         {t(r.elicit ? "el.answer" : "jobs.reviewAtSource")}
@@ -489,9 +462,11 @@ export function SessionList() {
           // rows in 未读 are shown there, not twice
           const g = unreadSet.size ? { agents: g0.agents.filter((a) => !unreadSet.has(a.session)), channels: g0.channels.filter((m) => !unreadSet.has(m.id)) } : g0;
           if (unreadSet.size && !folder && g.agents.length + g.channels.length === 0) return null;
-          // blank chats are conversations, not team members: their own section
-          const crew = g.agents.filter((a) => !isChat(a) && a.kind !== "assistant");
-          const chats = g.agents.filter((a) => isChat(a) || a.kind === "assistant");
+          // Only a secondary conversation belongs in Chats. The agent itself
+          // uses the same row, menu, sorting and folders as the rest of the crew.
+          const isConversation = (a: AgentView) => isChat(a) || agents[a.id]?.session !== a.session;
+          const crew = g.agents.filter((a) => !isConversation(a));
+          const chats = g.agents.filter(isConversation);
           const both = !folder && [g.channels.length, crew.length, chats.length].filter((n) => n > 0).length > 1;
           return (
             <div key={folder || "_"} className="lgrp">
@@ -525,9 +500,9 @@ export function SessionList() {
                 </div>
               )}
               {!folded[folder] && (folder ? g.agents : crew).map(agentRow)}
-              {!folder && (both || !!pinned) && chats.length > 0 && (
+              {!folder && both && chats.length > 0 && (
                 <div className="lsec">
-                  <span>{t(pinned ? "companion.recent" : "list.chats")}</span>
+                  <span>{t("list.chats")}</span>
                   <span className="cnt">{chats.length}</span>
                 </div>
               )}
@@ -612,15 +587,16 @@ export function SessionList() {
         {noMatch && <p className="small lempty">{t("list.noMatch")}</p>}
       </div>
       <UpdatePillSlot />
-      {manage && <nav className="ldesk" aria-label={t("desk.title")}>
-        {DESK.filter((d) => d.id !== "work").map((d) => (
+      <nav className="ldesk" aria-label={t("desk.title")}>
+        {DESK.filter((d) => manage || d.id === "work").map((d) => (
           <button key={d.id} type="button" className="dk" aria-current={view === "desk" && deskPage === d.id} onClick={() => openDesk(d.id)}>
             {d.icon}
             <span className="nm">{t(d.title)}</span>
+            {d.id === "work" && inboxCount > 0 && <span className="work-unread" aria-label={t("hb.inboxTitle") + " · " + inboxCount}>{inboxCount}</span>}
             {d.id === "achievements" && achUnread > 0 && <span className="ach-dot" aria-hidden />}
           </button>
         ))}
-      </nav>}
+      </nav>
       <div className="lfoot">
         <button className="mebtn" type="button" ref={me.ref} onClick={me.toggle} aria-haspopup="menu" aria-expanded={me.open}>
           <span className="mewrap">
@@ -667,10 +643,6 @@ export function SessionList() {
             <span>{t("list.newChatDesc")}</span>
           </span>
           <kbd>{keyLabel("newChat")}</kbd>
-        </button>
-        <button className="mi" type="button" onClick={() => { plus.close(); void temporaryChat(); }}>
-          <MessageSquare size={16} />
-          <span className="g">{t("list.temporary")}<span>{t("list.temporaryDesc")}</span></span>
         </button>
         <button
           className="mi"

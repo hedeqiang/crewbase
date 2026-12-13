@@ -1,3 +1,4 @@
+import "../styles/reminders.css";
 import { useState } from "react";
 import { AlarmClock, Bell, ChevronDown, X } from "lucide-react";
 import { API, teamOf, type Nudge } from "../api";
