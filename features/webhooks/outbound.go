@@ -456,6 +456,14 @@ func (s *Service) bridge(c *kernel.Context) {
 				"summary": r.Summary, "session": r.Session})
 		}
 	})
+	// A team subscription is not permission to forward a private IM thread.
+	private := func(id string) bool {
+		if id == "" {
+			return false
+		}
+		m, err := s.agents.Sessions().Meta(id)
+		return err != nil || m.Deleted || m.Kind == "im"
+	}
 	type askedEntry struct {
 		req approval.Request
 		at  time.Time
@@ -467,7 +475,7 @@ func (s *Service) bridge(c *kernel.Context) {
 	var mu sync.Mutex
 	asked := map[string]askedEntry{} // callId → request (decided carries no agent)
 	approval.Asked.Listen(c, func(r approval.Request) {
-		if r.DesktopOnly {
+		if r.DesktopOnly || private(r.Session) {
 			return
 		}
 		now := s.now()
@@ -511,6 +519,9 @@ func (s *Service) bridge(c *kernel.Context) {
 		}
 	})
 	agentloop.TurnEnded.Listen(c, func(e agentloop.TurnEndEvent) {
+		if strings.HasPrefix(e.Input.Tag, "im:") || private(e.Session) {
+			return
+		}
 		// Generic turn subscriptions must honor the same boundaries as
 		// dedicated routine delivery, including moves during inference.
 		if e.Input.Scope != "" && e.Input.Scope != s.agents.ConversationScope(e.Agent, e.Session) {

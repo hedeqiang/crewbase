@@ -486,7 +486,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 		if ok && ss != nil {
 			key := grantKey(call, tool, dec)
 			req := approval.Request{
-				CallID: call.ID, Session: ss.ID(), Agent: call.Agent, Tool: call.Name,
+				OriginInput: call.OriginInput, CallID: call.ID, Session: ss.ID(), Agent: call.Agent, Tool: call.Name,
 				Category: dec.Category, Summary: dec.Summary, Reason: dec.Reason, Preview: dec.Preview,
 				Rememberable: dec.Rememberable, ConfirmRemember: dec.ConfirmRemember,
 			}

@@ -46,7 +46,11 @@ var Plugin = kernel.Register(kernel.Spec{
 			if a, ok := agents.Get(r.Agent); ok {
 				a.SetStatusIn(agent.StatusWaiting, "approval:"+r.CallID, r.Session)
 			}
-			send(notify.Notification{DesktopOnly: r.DesktopOnly, Kind: notify.KindNeedsYou, Urgent: true, Agent: r.Agent, Session: r.Session,
+			// The originating gateway handles its own approval card. Generic
+			// reminders must not copy its summary into other chats.
+			meta, err := agents.Sessions().Meta(r.Session)
+			private := r.DesktopOnly || (r.Session != "" && (err != nil || meta.Deleted || meta.Kind == "im"))
+			send(notify.Notification{DesktopOnly: private, Kind: notify.KindNeedsYou, Urgent: true, Agent: r.Agent, Session: r.Session,
 				Title: name(r.Agent) + " 等你批准", Body: r.Summary})
 		})
 		agentloop.TurnEnded.Listen(c, func(e agentloop.TurnEndEvent) {

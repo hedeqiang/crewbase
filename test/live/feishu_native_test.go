@@ -15,6 +15,9 @@ import (
 	ws "github.com/larksuite/oapi-sdk-go/v3/ws"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/core/agentloop"
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/im"
 	"github.com/hedeqiang/crewbase/features/im/imtest"
 	"github.com/hedeqiang/crewbase/providers/im/feishu"
@@ -128,13 +131,19 @@ func TestLocalFeishuReconnect(t *testing.T) {
 		payload := fmt.Sprintf(`{"schema":"2.0","header":{"event_id":"%s","event_type":"im.message.receive_v1"},"event":{"sender":{"sender_id":{"open_id":"ou_test"},"sender_type":"user"},"message":{"message_id":"om_question","chat_id":"oc_room","chat_type":"group","message_type":"text","content":"{\"text\":\"@_user_1 /no_think Reply only with the sum of 19 and 23 in digits.\"}","mentions":[{"key":"@_user_1","mentioned_type":"bot"}]}}}`, id)
 		exchange(c, id, payload)
 	}
+	started := make(chan agentloop.TurnStartEvent, 4)
+	agentloop.TurnStarted.Listen(e.Host.Root(), func(ev agentloop.TurnStartEvent) { started <- ev })
 	c := connect()
 	send(c, "first")
 	if path := imtest.Recv(t, (<-chan string)(replies)); path != "/open-apis/im/v1/messages/om_question/reply" {
 		t.Fatal(path)
 	}
-	// This mock tool records its outcome without executing a command.
-	done := e.RunTool(a, "deploy")
+	// Bind the synthetic review to the actual SDK message and IM session.
+	// The fixture invokes a mock tool without executing a command.
+	turn := imtest.Recv(t, (<-chan agentloop.TurnStartEvent)(started))
+	call := tools.Call{Agent: a.ID(), Session: turn.Session, OriginInput: turn.Input.ID, ID: session.NewID("call"), Name: "deploy", Args: []byte("{}")}
+	done := make(chan tools.Execution, 1)
+	go func() { done <- e.Tools.Run(t.Context(), e.Host.Root(), call) }()
 	pending := e.WaitPending(1)[0]
 	t.Cleanup(func() { e.Inbox.DecidePending(pending, approval.Decision{Outcome: approval.OutcomeRejected}) })
 	var card struct {
@@ -174,7 +183,7 @@ func TestLocalFeishuReconnect(t *testing.T) {
 		t.Fatal("unauthorized callback claimed request")
 	}
 	click("original", "ou_test", "oc_room", "om_review", "已提交批准")
-	if result := imtest.Recv(t, done); result.Outcome != approval.OutcomeAllowedOnce || result.Result.Content != "deploy done" {
+	if result := imtest.Recv(t, (<-chan tools.Execution)(done)); result.Outcome != approval.OutcomeAllowedOnce || result.Result.Content != "deploy done" {
 		t.Fatal("approval not recorded")
 	}
 	click("duplicate", "ou_test", "oc_room", "om_review", "已经处理过")

@@ -176,3 +176,22 @@ func (g *Gateway) authorizedBinding(in agent.Input) *binding {
 	}
 	return b
 }
+
+// A parked review may outlive its turn. Use the original queue entry,
+// even if a different user has since spoken in the same thread.
+func (g *Gateway) reviewInOriginalRoom(ss *session.Session, agentID, origin string) bool {
+	if origin == "" || g.cfg.Channel == "" {
+		return false
+	}
+	for ev := range ss.Backward() {
+		if ev.Agent != agentID || ev.Type != session.TypeInputQueued {
+			continue
+		}
+		var in agent.Input
+		if ev.Decode(&in) == nil && in.ID == origin {
+			b := g.authorizedBinding(in)
+			return b != nil && b.agent == agentID && b.session == ss.ID() && b.chat == g.cfg.Channel
+		}
+	}
+	return false
+}

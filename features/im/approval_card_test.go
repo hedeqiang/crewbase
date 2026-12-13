@@ -8,8 +8,12 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/alerts"
 	"github.com/hedeqiang/crewbase/features/im"
 	"github.com/hedeqiang/crewbase/features/im/imtest"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 // Hold the interim edit until the desktop has already decided.
@@ -158,5 +162,55 @@ func TestRetiredCardCannotDecidePendingDesktopRequest(t *testing.T) {
 	}
 	if !e.Inbox.DecidePending(req, approval.Decision{Outcome: approval.OutcomeRejected, By: "desktop"}) || imtest.Recv(t, done).Outcome != approval.OutcomeRejected {
 		t.Fatal("desktop lost request")
+	}
+}
+
+func TestIMReviewsStayInOriginRoom(t *testing.T) {
+	e := imtest.New(t)
+	a := e.Agent("Kai")
+	if _, err := e.Host.Load(alerts.Plugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f, g := start(t, e, map[string]any{"defaultAgent": a.ID(), "channel": "A", "ratePerMinute": 6000})
+	other := imtest.NewFake()
+	if _, err := im.Start(e.Host.Root(), "another", im.Config{Channel: "A", AllowUsers: []string{"u-ada"}}, func(*im.Gateway) (im.Transport, error) { return other, nil }); err != nil {
+		t.Fatal(err)
+	}
+	for i, room := range []string{"A", "B"} {
+		g.Message(t.Context(), im.Inbound{User: im.User{ID: "u-ada"}, Chat: room, Direct: true, MessageID: "question", Text: "synthetic"})
+		in, ok := a.Claim()
+		if !ok {
+			t.Fatal("input missing")
+		}
+		ss, err := e.Agents.Sessions().Get(in.Session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := tools.Call{Agent: a.ID(), Session: ss, OriginInput: in.ID, Name: "deploy", ID: session.NewID("call"), Args: []byte("{}")}
+		done := make(chan tools.Execution, 1)
+		go func() { done <- e.Tools.Run(t.Context(), e.Host.Root(), call) }()
+		req := e.WaitPending(1)[0]
+		imtest.Eventually(t, func() bool { return len(e.Notify.Recent()) == i+1 })
+		if !e.Notify.Recent()[i].DesktopOnly {
+			t.Fatal("generic alert can escape the room")
+		}
+		if room == "A" {
+			imtest.Eventually(t, func() bool { return len(f.Posts()) == 2 })
+			card := f.Posts()[1]
+			if card.Ref.Chat != "A" || len(card.Msg.Buttons) == 0 {
+				t.Fatal("wrong card destination")
+			}
+			g.Action(t.Context(), im.Action{User: im.User{ID: "u-ada"}, Ref: card.Ref, Value: card.Msg.Buttons[0].Value})
+			if imtest.Recv(t, (<-chan tools.Execution)(done)).Outcome != approval.OutcomeAllowedOnce {
+				t.Fatal("allowed origin failed")
+			}
+		} else {
+			if !e.Inbox.DecidePending(req, approval.Decision{Outcome: approval.OutcomeRejected}) || imtest.Recv(t, (<-chan tools.Execution)(done)).Outcome != approval.OutcomeRejected {
+				t.Fatal("desktop fallback failed")
+			}
+		}
+	}
+	if len(other.Posts()) != 0 || len(f.Posts()) != 3 {
+		t.Fatal("cross-room approval")
 	}
 }

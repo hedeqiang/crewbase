@@ -445,3 +445,28 @@ func TestScheduledTurnDoesNotFollowAgentToNewTeam(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestTeamWebhookDoesNotReceiveIMReviewsOrReplies(t *testing.T) {
+	r := setup(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {}))
+	defer srv.Close()
+	r.s.SetSettings(webhooks.Settings{AllowPrivate: []string{"127.0.0.1/32"}}, "")
+	sub, _, err := r.s.SaveSubscription("ops", "", "", webhooks.SubscriptionInput{URL: ptr(srv.URL), Events: &[]string{webhooks.OutApprovalAsked, webhooks.OutApprovalDecided, webhooks.OutTurnEnded}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := r.agents.Get("other")
+	ss, err := r.agents.Sessions().Create(session.Meta{Kind: "im", Agents: []string{a.ID()}, Team: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, sid := range []string{ss.ID(), a.Spec().Session} {
+		req := approval.Request{Agent: a.ID(), Session: sid, CallID: session.NewID("call"), Summary: "review details"}
+		approval.Asked.Emit(a.Ctx(), req)
+		approval.Decided.Emit(a.Ctx(), approval.DecidedData{CallID: req.CallID, Agent: a.ID(), Session: sid})
+		agentloop.TurnEnded.Emit(a.Ctx(), agentloop.TurnEndEvent{Agent: a.ID(), Session: sid, Text: "synthetic result"})
+		if got := len(r.s.Deliveries("ops", sub.ID, 10)); got != 3*i {
+			t.Fatalf("case %d: %d deliveries", i, got)
+		}
+	}
+}

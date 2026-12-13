@@ -936,7 +936,18 @@ func (g *Gateway) approvable(req approval.Request) bool {
 		ids = append(ids, req.Agent)
 	}
 	if ss, err := r.Sessions().Get(req.Session); err == nil {
-		ids = append(ids, ss.Meta().Agents...)
+		meta := ss.Meta()
+		if meta.Deleted {
+			return false
+		}
+		if meta.Kind == "im" {
+			// An IM turn's review must never fan out to another gateway or
+			// its default notification room. The desktop remains available.
+			return g.reviewInOriginalRoom(ss, req.Agent, req.OriginInput)
+		}
+		ids = append(ids, meta.Agents...)
+	} else if req.Session != "" {
+		return false
 	}
 	seen := false
 	for _, id := range ids {
@@ -998,7 +1009,7 @@ func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.D
 	defer func() { g.awaitOutcome(p, cc) }()
 	select {
 	case v := <-p.ch:
-		if g.c.Context().Err() != nil {
+		if g.c.Context().Err() != nil || !g.approvable(req) {
 			return approval.Decision{}, false
 		}
 		cc.user = v.user
