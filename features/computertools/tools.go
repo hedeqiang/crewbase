@@ -166,6 +166,12 @@ func describeCons(a computer.Action, c Consequence) string {
 	case computer.Menu:
 		return "选择菜单「" + strings.Join(a.Path, " › ") + "」"
 	case computer.Key:
+		if c.Category == tools.CategoryDelete {
+			return "按 " + a.Keys + "（可能删除内容）"
+		}
+		if c.Category == tools.CategoryPayment {
+			return "按 " + a.Keys + "（可能触发付款）"
+		}
 		return "按 " + a.Keys + "（会发送）"
 	case computer.Type:
 		return "输入带换行的文字（会发送）"
@@ -428,6 +434,12 @@ func (s *Service) one(ctx context.Context, call tools.Call, app computer.App, a 
 			return "", &r
 		}
 	}
+	if refusal := s.recheckAction(ctx, call, app, &a, obs); refusal != nil {
+		l.Error = refusal.Content
+		l.Text = ""
+		s.log(call, l)
+		return "", refusal
+	}
 	res, err := s.comp.Act(ctx, a)
 	if err == nil {
 		err = s.checkStop(ctx, call.Agent)
@@ -455,6 +467,64 @@ func (s *Service) one(ctx context.Context, call tools.Call, app computer.App, a 
 		msg += " " + res.Note
 	}
 	return msg, nil
+}
+
+// Recheck after the idle wait and between batch steps. A coordinate,
+// key or element can now mean something else, including a payment.
+func (s *Service) recheckAction(ctx context.Context, call tools.Call, app computer.App, a *computer.Action, before *computer.Observation) *tools.Result {
+	refuse := func(reason string) *tools.Result { r := tools.Errorf("%s", reason); return &r }
+	if err := s.checkStop(ctx, call.Agent); err != nil {
+		return refuse(err.Error())
+	}
+	if s.permission(call.Agent, app) == PermBlock {
+		return refuse("app permission revoked")
+	}
+	if !a.Clicks() && a.Element == 0 && a.Kind != computer.Type && a.Kind != computer.Key {
+		return nil
+	}
+	now, err := s.comp.Observe(ctx, app.ID, s.maxNodes)
+	if err != nil {
+		r := errResult(err)
+		return &r
+	}
+	if before != nil && (before.Window.ID != now.Window.ID || before.App.PID != now.App.PID) {
+		s.forget(call.Agent, app.ID)
+		return refuse("target window changed; observe again")
+	}
+	if a.Element > 0 {
+		if before == nil {
+			return refuse("observe again before acting on an element")
+		}
+		old, cur := findElement(&before.Root, a.Element), findElement(&now.Root, a.Element)
+		if old == nil || cur == nil || old.Name != cur.Name || old.Role != cur.Role || old.Secure != cur.Secure {
+			s.forget(call.Agent, app.ID)
+			return refuse("target element changed; observe again")
+		}
+		if r := secureRefusal(*a, cur, focused(&now)); r != nil {
+			return r
+		}
+	}
+	if r := secureRefusal(*a, nil, focused(&now)); r != nil {
+		return r
+	}
+	msg := isMessaging(app.ID, app.Name)
+	previous, _ := consequence(*a, before, msg)
+	current, _ := consequence(*a, &now, msg)
+	if current.Category == tools.CategoryPayment || previous != current || (current.Category != "" && (before == nil || before.Version != now.Version)) {
+		s.forget(call.Agent, app.ID)
+		return refuse("action target changed; observe again and request fresh confirmation")
+	}
+	if a.Kind == computer.Key && len(strings.Fields(a.Keys)) > 1 {
+		for _, chord := range strings.Fields(a.Keys) {
+			if keyCategory(chord, nil, true) != "" || strings.HasSuffix(strings.ToLower(chord), "space") || strings.HasSuffix(strings.ToLower(chord), "spacebar") {
+				return refuse("use separate steps for activation and deletion keys so focus can be checked")
+			}
+		}
+	}
+	if a.Version == 0 {
+		a.Version = now.Version
+	}
+	return nil
 }
 
 // secureRefusal refuses typing into a password field.

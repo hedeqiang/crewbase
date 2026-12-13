@@ -83,11 +83,42 @@ func textInput(role string) bool {
 	return strings.Contains(r, "text") || strings.Contains(r, "search") || strings.Contains(r, "combo")
 }
 
-// sendKey reports whether keys is return / enter with any modifiers.
-func sendKey(keys string) bool {
-	parts := strings.Split(strings.ToLower(strings.ReplaceAll(keys, " ", "")), "+")
-	last := parts[len(parts)-1]
-	return last == "return" || last == "enter" || last == "kp_enter"
+// Match the provider's aliases and space-separated key sequences. A
+// sequence can move focus before activation, so it cannot rely on the
+// focus seen before the sequence.
+func keyCategory(keys string, obs *computer.Observation, messaging bool) string {
+	chords := strings.Fields(strings.ToLower(keys))
+	best := ""
+	f := focused(obs)
+	for _, chord := range chords {
+		parts := strings.Split(chord, "+")
+		key := parts[len(parts)-1]
+		cmd := false
+		for _, m := range parts[:len(parts)-1] {
+			switch m {
+			case "cmd", "command", "⌘", "meta", "super", "win":
+				cmd = true
+			}
+		}
+		cat := ""
+		switch key {
+		case "delete", "backspace", "bksp", "⌫", "forwarddelete", "del", "⌦":
+			if cmd || f == nil || !textInput(f.Role) || len(chords) > 1 {
+				cat = tools.CategoryDelete
+			}
+		case "return", "enter", "kp_enter", "keypadenter", "ret", "cr", "⏎", "↩", "space", "spacebar":
+			if f != nil && actionable(f.Role) {
+				cat = nameCategory(f.Name)
+			}
+			if cat == "" && messaging && key != "space" && key != "spacebar" && (f == nil || textInput(f.Role) || len(chords) > 1) {
+				cat = tools.CategoryPublish
+			}
+		}
+		if rank(cat) > rank(best) {
+			best = cat
+		}
+	}
+	return best
 }
 
 // Consequence is why an action needs the person's confirmation.
@@ -122,11 +153,8 @@ func consequence(a computer.Action, obs *computer.Observation, messaging bool) (
 			}
 		}
 	case computer.Key:
-		if messaging && sendKey(a.Keys) {
-			// unknown focus counts as a text field: better one card too many
-			if f := focused(obs); f == nil || textInput(f.Role) {
-				return Consequence{tools.CategoryPublish, a.Keys}, true
-			}
+		if cat := keyCategory(a.Keys, obs, messaging); cat != "" {
+			return Consequence{cat, a.Keys}, true
 		}
 	case computer.Type:
 		if messaging && strings.ContainsAny(a.Text, "\r\n") {

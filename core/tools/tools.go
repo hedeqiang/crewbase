@@ -201,6 +201,12 @@ const (
 
 // Decision flows through tools/pre-execute.
 type Decision struct {
+	// ReviewScope distinguishes dynamic targets with identical arguments.
+	ReviewScope string
+	// OnApproved handles grants scoped more narrowly than the tool category.
+	OnApproved func(remember bool) `json:"-"`
+	// Recheck verifies a dynamic target immediately before execution.
+	Recheck  func(context.Context) error `json:"-"`
 	Call     *Call
 	Tool     *Tool
 	Category string
@@ -478,7 +484,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 					func(late approval.Decision) {
 						if late.Outcome == approval.OutcomeAllowedOnce {
 							r.park.grant(key, call.ID)
-							if late.Remember {
+							if late.Remember && dec.OnApproved == nil {
 								OnRemember.Emit(d, Remembered{Agent: call.Agent, Category: dec.Category, Confirmed: late.Confirmed || !dec.ConfirmRemember})
 							}
 						}
@@ -508,7 +514,15 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 			exe.Result, exe.Denied = Errorf("denied: %s", reason), true
 			return r.finish(ctx, d, exe, true)
 		}
-		if dd.Remember {
+		if dec.Recheck != nil {
+			if err := dec.Recheck(ctx); err != nil {
+				exe.Result, exe.Denied = Errorf("denied: %v", err), true
+				return r.finish(ctx, d, exe, true)
+			}
+		}
+		if dec.OnApproved != nil {
+			dec.OnApproved(dd.Remember)
+		} else if dd.Remember {
 			OnRemember.Emit(d, Remembered{Agent: call.Agent, Category: dec.Category, Confirmed: dd.Confirmed || !dec.ConfirmRemember})
 		}
 	}

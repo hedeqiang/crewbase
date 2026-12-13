@@ -366,7 +366,15 @@ func (s *Service) runScript(ctx context.Context, call tools.Call) (tools.Result,
 	}
 	ctx, done := s.track(ctx, call.Agent)
 	defer done()
-	apps, _ := s.scriptTargets(ctx, a)
+	apps, err := s.scriptTargets(ctx, a)
+	if err != nil {
+		return tools.Errorf("%v", err), nil
+	}
+	for _, app := range apps {
+		if s.permission(call.Agent, app) == PermBlock {
+			return tools.Errorf("script target %s is blocked", app.Name), nil
+		}
+	}
 	l := ActionLog{Action: "script", Text: textutil.TruncateRunes(a.Source, 200)}
 	live := Live{Agent: call.Agent, Action: "script"}
 	if len(apps) > 0 {

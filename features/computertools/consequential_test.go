@@ -82,3 +82,20 @@ func TestKnownApps(t *testing.T) {
 		}
 	}
 }
+
+func TestKeySequenceAndFocusedControl(t *testing.T) {
+	for _, keys := range []string{"cmd+ret", "keypadenter", "↩", "ctrl+cr", "tab return tab"} {
+		if keyCategory(keys, nil, true) != tools.CategoryPublish {
+			t.Error(keys)
+		}
+	}
+	for _, keys := range []string{"cmd+delete", "⌘+⌫", "shift+command+backspace"} {
+		if keyCategory(keys, nil, false) != tools.CategoryDelete {
+			t.Error(keys)
+		}
+	}
+	obs := &computer.Observation{Root: computer.Element{Role: "button", Name: "Pay now", Focused: true}}
+	if keyCategory("space", obs, false) != tools.CategoryPayment || keyCategory("return", obs, false) != tools.CategoryPayment {
+		t.Fatal("missed payment")
+	}
+}

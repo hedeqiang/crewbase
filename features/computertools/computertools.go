@@ -184,11 +184,6 @@ type persisted struct {
 	Names map[string]string `json:"names,omitempty"`
 }
 
-type pendingAsk struct {
-	agent, session, cat string
-	remember            bool // a remembered "以后都允许" turns into the app's allow
-}
-
 // Service is the computer-tools service: the policy and the tools.
 type Service struct {
 	c     *kernel.Context
@@ -216,8 +211,8 @@ type Service struct {
 	inflight map[string]map[int]context.CancelFunc // agent → running calls
 	seq      int
 	live     map[string]Live // agent → what it does now
-	pending  map[string]pendingAsk
-	native   map[string]*nativeState // agent → the native computer tool's target
+
+	native map[string]*nativeState // agent → the native computer tool's target
 }
 
 // errors of the tool layer
@@ -231,7 +226,7 @@ func newService(c *kernel.Context, comp computer.Computer, reg *tools.Registry, 
 		maxChars: cfg.MaxOutlineChars, maxNodes: cfg.MaxNodes, edge: cfg.ScreenshotEdge,
 		timeout: 60 * time.Second, idleNeed: 2 * time.Second, idleWait: 15 * time.Second, poll: 200 * time.Millisecond,
 		obs: map[string]map[string]*computer.Observation{}, stopped: map[string]bool{},
-		inflight: map[string]map[int]context.CancelFunc{}, live: map[string]Live{}, pending: map[string]pendingAsk{},
+		inflight: map[string]map[int]context.CancelFunc{}, live: map[string]Live{},
 		st: persisted{Version: 1, Names: map[string]string{}},
 	}
 	if s.maxChars <= 0 {
@@ -758,34 +753,97 @@ func (s *Service) middleware(ctx context.Context, d *tools.Decision, next kernel
 		}
 		out.RequireApproval(fmt.Sprintf("computer: first time %s %s in this conversation", verb, app.Name))
 		out.Rememberable = true
-	}
-	if out.Verdict == tools.Ask {
-		s.mu.Lock()
-		if len(s.pending) > 1024 {
-			s.pending = map[string]pendingAsk{}
+		// Only an app permission card may grant the conversation access.
+		// A send/delete or provider safety card is for one operation.
+		out.OnApproved = func(remember bool) {
+			s.rules.GrantSession(call.Agent, sid, cat)
+			if remember {
+				if _, err := s.rules.Remember(call.Agent, cat); err != nil {
+					s.c.Log().Warn("computer-tools: remembering app permission failed", "err", err)
+				}
+			}
 		}
-		s.pending[call.ID] = pendingAsk{agent: call.Agent, session: sid, cat: cat, remember: !cons}
-		s.mu.Unlock()
+	}
+	// Bind the actual bundle and the reviewed action to this call.
+	// The guard checks them again if the card outlives the initial check.
+	out.ReviewScope = fmt.Sprintf("%s/%d", app.ID, app.PID)
+	reviewed := s.latest(call.Agent, app.ID)
+	if o := reviewed; o != nil && acts(name) {
+		out.ReviewScope += fmt.Sprintf("/%d/%d", o.Window.ID, o.Version)
+	}
+	out.Recheck = func(ctx context.Context) error {
+		if err := s.checkStop(ctx, call.Agent); err != nil {
+			return err
+		}
+		target := app
+		if name == ToolNative {
+			target, _ = s.targetApp(ctx, call.Agent)
+		} else {
+			target, _ = s.resolve(ctx, call.String("app"))
+		}
+		if target.ID != app.ID || target.PID != app.PID || s.permission(call.Agent, app) == PermBlock {
+			return errors.New("computer target or permission changed")
+		}
+		if name == ToolAct || name == ToolBatch || name == ToolNative {
+			if reviewed != s.latest(call.Agent, app.ID) {
+				return errors.New("computer observation changed; observe again")
+			}
+			category, summary := d.Tool.Classify(*call)
+			if category != out.Category || summary != out.Summary {
+				return errors.New("computer action changed; observe again")
+			}
+		}
+		return nil
+	}
+	if out.Verdict == tools.Ask && cons {
+		var actions []computer.Action
+		if name == ToolNative {
+			c, err := decodeNative(*call)
+			if err != nil {
+				return out.DenyWith(err.Error()), nil
+			}
+			steps, err := translate(c, app.ID, s.geometryOf(call.Agent, app.ID))
+			if err != nil {
+				return out.DenyWith(err.Error()), nil
+			}
+			for _, step := range steps {
+				if step.act != nil {
+					actions = append(actions, *step.act)
+				}
+			}
+		} else {
+			steps, err := decodeSteps(*call)
+			if err != nil {
+				return out.DenyWith(err.Error()), nil
+			}
+			for _, st := range steps {
+				a, err := st.action(app.ID)
+				if err != nil {
+					return out.DenyWith(err.Error()), nil
+				}
+				actions = append(actions, a)
+			}
+		}
+		var lines []string
+		effects := 0
+		for i, a := range actions {
+			if _, ok := consequence(a, reviewed, isMessaging(app.ID, app.Name)); ok {
+				effects++
+			}
+			if effects > 1 {
+				return out.DenyWith("submit each consequential action separately for review"), nil
+			}
+			desc := describe(a, nil)
+			if a.Text != "" {
+				desc = fmt.Sprintf("%s [%d] %q", a.Kind, a.Element, a.Text)
+			}
+			lines = append(lines, fmt.Sprintf("%d. %s", i+1, desc))
+		}
+		if len(lines) > 0 {
+			out.Preview = fenced("", strings.Join(lines, "\n"))
+		}
 	}
 	return out, nil
-}
-
-// onDecided turns an approved card into the app's conversation grant, and
-// "以后都允许" into its remembered allow.
-func (s *Service) onDecided(d approval.DecidedData) {
-	s.mu.Lock()
-	p, ok := s.pending[d.CallID]
-	delete(s.pending, d.CallID)
-	s.mu.Unlock()
-	if !ok || d.Outcome != approval.OutcomeAllowedOnce {
-		return
-	}
-	s.rules.GrantSession(p.agent, p.session, p.cat)
-	if d.Remember && p.remember {
-		if _, err := s.rules.Remember(p.agent, p.cat); err != nil {
-			s.c.Log().Warn("computer-tools: remembering app permission failed", "err", err)
-		}
-	}
 }
 
 // SetPermission sets agent's permission for app (a bundle id).
@@ -990,7 +1048,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			return err
 		}
 		tools.PreExecute.Prepend(c, s.middleware)
-		approval.Decided.Listen(c, s.onDecided)
+
 		session.OnEvent.Listen(c, s.onUserMessage)
 		agentloop.Request.Use(c, s.offerNative)
 		s.syncTools()

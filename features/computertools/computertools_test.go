@@ -604,6 +604,9 @@ func TestConsequentialAlwaysConfirmed(t *testing.T) {
 	if req.Category != tools.CategoryPublish || req.Rememberable {
 		t.Fatalf("batch card: %+v", req)
 	}
+	if !strings.Contains(req.Preview, "晚上见") {
+		t.Fatal(req.Preview)
+	}
 	// nothing was remembered for publish or delete
 	for _, ch := range e.eng.Remembered() {
 		if ch.Category == tools.CategoryPublish || ch.Category == tools.CategoryDelete {
@@ -849,5 +852,89 @@ func TestAPI(t *testing.T) {
 	}
 	if code, st := do("POST", "/api/computer/resume", nil); code != 200 || st["stoppedAll"] != false || e.svc.Stopped(e.a.ID()) {
 		t.Fatalf("%d %v", code, st)
+	}
+}
+
+func TestPermissionRevokedWhileCardOpen(t *testing.T) {
+	e := setup(t)
+	e.on(t)
+	approval.Asked.Listen(e.h.Root(), func(r approval.Request) {
+		if err := e.svc.SetPermission(e.a.ID(), "com.apple.Notes", computertools.PermBlock); err != nil {
+			t.Error(err)
+		}
+		e.inbox.Decide(r.CallID, allowAlways)
+	})
+	exe := e.run(t, e.call(e.a, e.ss, computertools.ToolAct, act("备忘录", "key", map[string]any{"keys": "cmd+n"})))
+	if !exe.Denied || len(e.fake.actions()) != 0 || e.eng.SessionGranted(e.a.ID(), e.ss.ID(), "computer:com.apple.Notes") {
+		t.Fatal(exe)
+	}
+}
+
+func TestNoActionOnChangedTarget(t *testing.T) {
+	for _, which := range []string{"payment", "password", "revoke"} {
+		t.Run(which, func(t *testing.T) {
+			e := setup(t)
+			e.on(t)
+			allowNotes(t, e, e.a)
+			must(t, e.run(t, e.call(e.a, e.ss, computertools.ToolObserve, map[string]any{"app": "备忘录"})), "")
+			e.fake.hook = func(context.Context, computer.Action) error {
+				if which == "revoke" {
+					return e.svc.SetPermission(e.a.ID(), "com.apple.Notes", computertools.PermBlock)
+				}
+				e.fake.mu.Lock()
+				defer e.fake.mu.Unlock()
+				o := e.fake.obs["com.apple.Notes"]
+				o.Root.Children = append([]computer.Element(nil), o.Root.Children...)
+				o.Version++
+				if which == "password" {
+					o.Root.Children[3].Secure = true
+				} else {
+					o.Root.Children[0].Name = "Buy Now"
+				}
+				e.fake.obs["com.apple.Notes"] = o
+				return nil
+			}
+			next := map[string]any{"action": "click", "x": 20, "y": 15}
+			if which == "password" {
+				next = map[string]any{"action": "type", "text": "never"}
+			}
+			exe := e.run(t, e.call(e.a, e.ss, computertools.ToolBatch, map[string]any{"app": "备忘录", "actions": []any{
+				map[string]any{"action": "key", "keys": "tab"}, next, map[string]any{"action": "key", "keys": "a"},
+			}}))
+			refused(t, exe, "step 2:")
+			if len(e.fake.actions()) != 1 {
+				t.Fatal(e.fake.actions())
+			}
+		})
+	}
+}
+
+func TestConsequentialCardDoesNotGrantApp(t *testing.T) {
+	e := setup(t)
+	e.on(t)
+	allowNotes(t, e, e.a)
+	must(t, e.run(t, e.call(e.a, e.ss, computertools.ToolObserve, map[string]any{"app": "微信"})), "")
+	if err := e.svc.SetPermission(e.a.ID(), "com.tencent.xinWeChat", computertools.PermAsk); err != nil {
+		t.Fatal(err)
+	}
+	_, exe := e.ask(t, e.call(e.a, e.ss, computertools.ToolAct, act("微信", "key", map[string]any{"keys": "keypadenter"})), allowAlways)
+	must(t, exe, "keypadenter")
+	_, exe = e.ask(t, e.call(e.a, e.ss, computertools.ToolObserve, map[string]any{"app": "微信"}), approval.Decision{Outcome: approval.OutcomeRejected})
+	if !exe.Denied {
+		t.Fatal(exe)
+	}
+}
+
+func TestTwoSendsMustBeReviewedSeparately(t *testing.T) {
+	e := setup(t)
+	e.on(t)
+	allowNotes(t, e, e.a)
+	must(t, e.run(t, e.call(e.a, e.ss, computertools.ToolObserve, map[string]any{"app": "微信"})), "")
+	exe := e.run(t, e.call(e.a, e.ss, computertools.ToolBatch, map[string]any{"app": "微信", "actions": []any{
+		map[string]any{"action": "press", "element": 2}, map[string]any{"action": "key", "keys": "return"},
+	}}))
+	refused(t, exe, "separately")
+	if len(e.fake.actions()) != 0 {
+		t.Fatal(e.fake.actions())
 	}
 }
