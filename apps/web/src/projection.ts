@@ -1081,6 +1081,13 @@ function advanceState(
         }
         break;
       }
+      case "im/brief_delivered": {
+        const approval = st.approvals.get(d.callId);
+        if (approval?.req.tool === "feishu_brief" && approval.decided?.outcome === "allowed-once" && d.messageId && d.chat) {
+          push({ k: "sys", id, tone: "info", text: "", key: "appr.briefReceipt", vars: { chat: d.chat, message: d.messageId } }, e.time);
+        }
+        break;
+      }
       case "model/chosen": {
         // choices in a row (nothing said in between): only the last counts
         let k = st.rawItems.length - 1;

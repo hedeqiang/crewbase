@@ -1,4 +1,5 @@
 import { Suspense, useState } from "react";
+import { confirmDialog } from "./Confirm";
 import { lazyRetry } from "../lib/chunks";
 import { API, mobile, type ApprovalRequest } from "../api";
 import { t } from "../i18n";
@@ -17,15 +18,24 @@ export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRe
   const [busy, setBusy] = useState(false);
   const me = useStore((s) => s.me);
   const tier = useStore((s) => s.tier);
+  const brief = req.tool === "feishu_brief";
   const mayApprove = canApprove(me, req.category);
 
   const decide = async (outcome: "allowed-once" | "rejected", opts: { message?: string; remember?: boolean; confirmed?: boolean } = {}) => {
     if (busy) return;
     setBusy(true);
     try {
+      if (brief && outcome === "allowed-once") {
+        if (!req.preview) return;
+        const reviewed = await confirmDialog({
+          text: [req.summary, req.preview.replace(/^\*\*(.+)\*\*/, "$1"), req.reason].join("\n\n"),
+          ok: t("appr.briefSend"),
+        });
+        if (!reviewed) return;
+      }
       await API.decide(req.callId, { outcome, ...opts });
       mobile()?.haptic(outcome === "rejected" ? "warning" : "success");
-      toast(outcome === "rejected" ? t("appr.toastNo", { agent: name }) : t("appr.toastOk", { agent: name }));
+      toast(outcome === "rejected" ? t("appr.toastNo", { agent: name }) : brief ? t("appr.briefApproved") : t("appr.toastOk", { agent: name }));
       setMode("idle");
     } catch (e) {
       mobile()?.haptic("error");
@@ -97,8 +107,8 @@ export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRe
   return (
     <div className={"acts" + (small ? " sm" : "")}>
       {mayApprove ? (
-        <button className="btn pri" type="button" disabled={busy} onClick={() => decide("allowed-once")}>
-          {t("appr.approve")}
+        <button className="btn pri" type="button" disabled={busy || (brief && !req.preview)} onClick={() => decide("allowed-once")}>
+          {brief ? t("appr.briefReview") : t("appr.approve")}
         </button>
       ) : (
         <span className="small apprro" title={t("team.cannotApproveTitle", { category: req.category })}>

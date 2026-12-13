@@ -380,3 +380,16 @@ test("parseBg strips agent-only steering prompts from job and heartbeat cards", 
   // lastSnippet skips internal bg wakeups
   assert.equal(lastSnippet(evs)?.text, "Run build in background");
 });
+
+test("a brief approval is distinct from a matching Feishu delivery receipt", () => {
+  const asked = ev(1, "approval/asked", { callId: "brief", tool: "feishu_brief", preview: "draft" });
+  const decided = ev(2, "approval/decided", { callId: "brief", outcome: "allowed-once" });
+  const receipt = ev(3, "im/brief_delivered", { callId: "brief", chat: "oc_a", messageId: "om_a" });
+  const delivered = (events: SessionEvent[]) => project(events).items.filter((x) => x.k === "sys" && x.key === "appr.briefReceipt");
+  assert.equal(delivered([asked, decided]).length, 0);
+  assert.equal(delivered([asked, receipt]).length, 0);
+  assert.equal(delivered([asked, ev(2, "approval/decided", { callId: "brief", outcome: "rejected" }), receipt]).length, 0);
+  const [item] = delivered([asked, decided, receipt]);
+  assert.ok(item && item.k === "sys");
+  assert.deepEqual(item.vars, { chat: "oc_a", message: "om_a" });
+});
