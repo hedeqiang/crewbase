@@ -1,3 +1,4 @@
+import { AssistantHome, AssistantPrompts } from "./AssistantHome";
 import { WaitingFor } from "./WaitingFor";
 import { TodoBar } from "./TodoBar";
 import { FeedCtx, PinnedBar, SelectionActions } from "./MsgExtras";
@@ -112,15 +113,16 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
     }
     return out;
   }, [proj.pins, proj.items]);
+  const opening = oneToOne && agent.kind === "assistant" && !!events && !err && !proj.items.length && idle;
   return (
-    <section className="main">
+    <section className={opening ? "main assistant-start" : "main"}>
       <MsgCtx.Provider value={actions}>
         <FeedCtx.Provider value={feedCtx}>
           <PinnedBar items={pinned} />
           <Suspense fallback={null}>
             <GoalBanner sessionId={sessionId} agentId={agent.id} />
           </Suspense>
-          <Feed sessionId={sessionId} agent={agent} channel={channel} items={proj.items} working={proj.openTurns} loading={!events} error={err} />
+          {opening ? <AssistantHome agent={agent} /> : <Feed sessionId={sessionId} agent={agent} channel={channel} items={proj.items} working={proj.openTurns} loading={!events} error={err} />}
           <SelectionActions />
           <AutoDraftResolver session={sessionId} items={proj.items} />
         </FeedCtx.Provider>
@@ -128,6 +130,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
       <WaitingFor runs={proj.subruns} />
       <TodoBar sessionId={sessionId} />
       <Composer sessionId={sessionId} agent={agent} channel={channel} ctx={ctx} lastModel={proj.lastModel[agent.id]} stuck={proj.stuck[agent.id]} />
+      {opening && <AssistantPrompts session={sessionId} />}
     </section>
   );
 }

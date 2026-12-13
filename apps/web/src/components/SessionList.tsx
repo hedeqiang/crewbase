@@ -1,3 +1,4 @@
+import "../styles/companion.css";
 import { useMissedCount } from "./useMissedCount";
 import { toolLabel } from "./Conversation";
 import { Skeleton } from "./Skeleton";
@@ -373,7 +374,7 @@ export function SessionList() {
         <div className="cirow">
           <button type="button" className="ci assistant-pin" data-session={pinned.session} aria-current={sel(pinned.session)}
             onClick={() => openSession(pinned.session)} onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: pinned })}>
-            <Avatar agent={pinned} size={40} />
+            <Avatar agent={pinned} size={32} />
             <span className="ct">
               <span className="l1"><b>{pinned.name}</b></span>
               <span className="l2">

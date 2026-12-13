@@ -1,4 +1,4 @@
-import "../styles/companion.css";
+import { LOGO_TILE } from "./Logo";
 import { MessageSquare, RefreshCw } from "lucide-react";
 import { useEffect, type CSSProperties, type ReactNode } from "react";
 import type { AgentView, ModelRef } from "../api";
@@ -72,7 +72,7 @@ const STROKED: Partial<Record<Shape, number>> = { star: 4.5 };
 /** The colour your bubbles (and the send button) take in a conversation:
  *  a channel's own colour, a chat's, else the agent's. */
 export function bubbleColor(agent: { id: string; kind?: string; color?: string }, channel?: { id: string } | null): string {
-  return channel ? channelColor(channel.id) : agent.kind === "chat" ? channelColor(agent.id) : agent.color || colorFor(agent.id);
+  return channel ? channelColor(channel.id) : agent.kind === "chat" ? channelColor(agent.id) : agent.color || (agent.kind === "assistant" ? LOGO_TILE : colorFor(agent.id));
 }
 
 /** CSS variables for the bubble colour, unless bubbles are neutral grey. */
@@ -350,18 +350,7 @@ export function Avatar({ agent, size = 30, status = false }: { agent?: AgentView
   const vendorStyle = agent?.avatar === "vendor" && agent.kind !== "chat";
   if (vendorStyle && agent) return <VendorAvatar agent={agent} size={size} status={status} />;
   let raw: ReactNode;
-  if (agent?.kind === "assistant" && !agent.color && !agent.shape && !agent.face) {
-    // A consistent identity across the launch surface, messages and reminders.
-    // Any appearance set by the user takes precedence.
-    raw = <svg className="sail-avatar" width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
-      <rect className="sail-tile" x="1" y="1" width="62" height="62" rx="18" fill="var(--sail-blue)" />
-      <path d="M31 9L13 36L31 32Z" fill="white"/>
-      <path d="M35 16L51 34L35 32Z" fill="var(--sail-sky)"/>
-      <path d="M35 8L49 11L35 15Z" fill="var(--owner)"/>
-      <path d="M8 40Q30 36 56 38L49 49Q45 55 32 55Q18 55 14 49Z" fill="white"/>
-      <path d="M26 43V46 M38 43V46" stroke="var(--sail-blue)" strokeLinecap="round" strokeWidth="3.3"/>
-    </svg>;
-  } else if (agent?.kind === "chat") {
+  if (agent?.kind === "chat") {
     // blank chats have no persona: a neutral speech-bubble tile
     raw = (
       <span
@@ -373,7 +362,7 @@ export function Avatar({ agent, size = 30, status = false }: { agent?: AgentView
       </span>
     );
   } else {
-    const color = agent?.color || colorFor(agent?.id ?? "?");
+    const color = agent ? bubbleColor(agent) : colorFor("?");
     raw = <AvatarRaw color={color} shape={agent?.shape} face={agent?.face} size={size} name={agent?.name} />;
   }
   if (!status || !agent) return raw;
