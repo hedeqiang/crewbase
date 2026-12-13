@@ -59,3 +59,9 @@ test-assistant:
 	go test -race -count=1 ./capabilities/approval ./core/tools ./features/schedule ./features/followups ./features/routines ./features/workflows ./features/memory ./features/library ./features/taskboard ./features/subagent ./features/computertools ./features/teams ./features/webhooks ./features/im
 	cd apps/web && pnpm test
 	go test -race -count=1 -tags live ./test/live -run '^TestLocal(Code|IM|FeishuMembers|Library|Memory|ProjectLabel|Recovery|RoutineRevision)$$' -v
+
+# A benchmark, not a pass/fail smoke test. MISS lines identify wrong answers.
+.PHONY: measure-assistant
+measure-assistant:
+	@test -n "$$CREWBASE_LOCAL_URL" && test -n "$$CREWBASE_LOCAL_MODEL" || { echo "Set CREWBASE_LOCAL_URL and CREWBASE_LOCAL_MODEL" >&2; exit 1; }
+	go test -race -count=1 -timeout 25m -tags live ./test/live -run '^Test(LocalPaired|LocalScenarios|ScalarAnswer|ValidFixtureRead)$$' -v
