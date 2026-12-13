@@ -928,25 +928,24 @@ func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.D
 	g.cardWait.Broadcast()
 	g.mu.Unlock()
 
-	done := func(footer string) Message {
-		m := card
-		m.Buttons, m.Footer = nil, footer
-		return m
-	}
 	select {
 	case v := <-p.ch:
 		by := "im:" + g.name + ":" + v.user.ID
 		switch v.verb {
 		case VerbAllow:
-			g.later(func(ctx context.Context) { g.editLog(ctx, ref, done("✅ 已批准 · "+v.user.display())) })
+			g.later(func(ctx context.Context) {
+				g.editLog(ctx, ref, resolvedCard(card, "已批准", "✅ 已批准 · "+v.user.display()))
+			})
 			return approval.Decision{Outcome: approval.OutcomeAllowedOnce, By: by}, true
 		case VerbDeny:
-			g.later(func(ctx context.Context) { g.editLog(ctx, ref, done("❌ 已拒绝 · "+v.user.display())) })
+			g.later(func(ctx context.Context) {
+				g.editLog(ctx, ref, resolvedCard(card, "已拒绝", "❌ 已拒绝 · "+v.user.display()))
+			})
 			return approval.Decision{Outcome: approval.OutcomeRejected, Message: "rejected in " + g.name + " by " + v.user.display(), By: by}, true
 		default: // later: leave it to the desktop inbox
 			g.awaitOutcome(req.CallID, ref, card)
 			g.later(func(ctx context.Context) {
-				g.editLog(ctx, ref, done("🖥 稍后在桌面处理 · "+v.user.display()))
+				g.editLog(ctx, ref, resolvedCard(card, "待桌面处理", "🖥 稍后在桌面处理 · "+v.user.display()))
 			})
 			return approval.Decision{}, false
 		}
@@ -956,6 +955,14 @@ func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.D
 		g.awaitOutcome(req.CallID, ref, card)
 		return approval.Decision{}, false
 	}
+}
+
+// Chat lists often show only the header. Keep it in sync with the
+// decision even when the original body and the footer are collapsed.
+func resolvedCard(card Message, status, footer string) Message {
+	card.Title = status + " · " + card.Agent
+	card.Buttons, card.Footer = nil, footer
+	return card
 }
 
 func (g *Gateway) editLog(ctx context.Context, ref Ref, m Message) {
@@ -1015,21 +1022,21 @@ func (g *Gateway) onDecided(d approval.DecidedData) {
 
 func (g *Gateway) applyOutcome(cc closedCard, d approval.DecidedData) {
 	ref, card := cc.ref, cc.card
-	var footer string
+	var status, footer string
 	switch d.Outcome {
 	case approval.OutcomeAllowedOnce:
-		footer = "✅ 已在其他端批准"
+		status, footer = "已批准", "✅ 已在其他端批准"
 	case approval.OutcomeRejected:
-		footer = "❌ 已在其他端拒绝"
+		status, footer = "已拒绝", "❌ 已在其他端拒绝"
 	case approval.OutcomeCancelled:
-		footer = "⏹ 已取消"
+		status, footer = "已取消", "⏹ 已取消"
 	default:
-		footer = "⌛ 已失效（" + string(d.Outcome) + "）"
+		status, footer = "已失效", "⌛ 已失效（"+string(d.Outcome)+"）"
 	}
 	if d.By != "" {
 		footer += " · " + d.By
 	}
-	card.Buttons, card.Footer = nil, footer
+	card = resolvedCard(card, status, footer)
 	g.later(func(ctx context.Context) { g.editLog(ctx, ref, card) })
 }
 

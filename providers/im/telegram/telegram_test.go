@@ -264,7 +264,7 @@ func TestApprovalAllowedFromTelegram(t *testing.T) {
 	}
 	imtest.Eventually(t, func() bool {
 		ed := bot.Edits()
-		return len(ed) == 1 && strings.Contains(ed[0]["text"].(string), "已批准") && len(keyboard(ed[0])) == 0
+		return len(ed) == 1 && strings.Contains(ed[0]["text"].(string), "已批准 · Kai") && len(keyboard(ed[0])) == 0
 	})
 	// the desktop card is withdrawn once the decision has gone through
 	imtest.Eventually(t, func() bool { return len(e.Inbox.Pending()) == 0 })
@@ -300,7 +300,7 @@ func TestPushHasNoApproveAndLaterLeavesDesktop(t *testing.T) {
 	imtest.Eventually(t, func() bool { return len(bot.Answers()) == 2 })
 	imtest.Eventually(t, func() bool {
 		for _, ed := range bot.Edits() {
-			if strings.Contains(ed["text"].(string), "稍后在桌面处理") {
+			if text := ed["text"].(string); strings.Contains(text, "稍后在桌面处理") && strings.Contains(text, "待桌面处理 · Kai") {
 				return true
 			}
 		}
@@ -319,7 +319,7 @@ func TestPushHasNoApproveAndLaterLeavesDesktop(t *testing.T) {
 	// the card shows the final outcome
 	imtest.Eventually(t, func() bool {
 		for _, ed := range bot.Edits() {
-			if strings.Contains(ed["text"].(string), "已在其他端批准") {
+			if text := ed["text"].(string); strings.Contains(text, "已在其他端批准") && strings.Contains(text, "已批准 · Kai") {
 				return true
 			}
 		}

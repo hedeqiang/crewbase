@@ -165,7 +165,10 @@ func TestFeishuApprovalAndChat(t *testing.T) {
 	if exe := imtest.Recv(t, done); exe.Outcome != approval.OutcomeRejected {
 		t.Fatal(exe.Outcome)
 	}
-	imtest.Eventually(t, func() bool { _, _, p := api.snap(); return len(p) == 1 && strings.Contains(p[0][1], "已拒绝") })
+	imtest.Eventually(t, func() bool {
+		_, _, p := api.snap()
+		return len(p) == 1 && strings.Contains(p[0][1], "已拒绝 · Kai") && !strings.Contains(p[0][1], "等你批准") && !strings.Contains(p[0][1], "ap:")
+	})
 
 	queued := make(chan agent.Input, 2)
 	agent.QueueChanged.Listen(e.Host.Root(), func(string) {
