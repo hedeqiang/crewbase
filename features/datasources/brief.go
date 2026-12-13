@@ -61,7 +61,27 @@ func (s *Service) ReadBrief(ctx context.Context, scope brief.Scope, session stri
 		return brief.Draft{}, brief.ErrScope
 	}
 	scope.Version = version
-	res, err := s.ExecuteQuery(ctx, cfg.ID, QueryRequest{Query: q.Query, Limit: 3}, "feishu-brief", scope.Agent, session, "")
+	if q.Metric != nil {
+		days := scope.Window
+		if days == 0 {
+			days = 7
+		}
+		r, err := s.metricReport(ctx, cfg, q, days, scope.Agent, session, now)
+		if err == errSeries {
+			return brief.Draft{}, brief.ErrData
+		}
+		if err != nil {
+			return brief.Draft{}, err
+		}
+		if !s.BriefAllowed(scope) {
+			return brief.Draft{}, brief.ErrScope
+		}
+		return brief.Draft{Scope: scope, Governed: true, Facts: r.BriefText(), Evidence: r.Evidence}, nil
+	}
+	if scope.Window != 0 {
+		return brief.Draft{}, brief.ErrScope
+	}
+	res, err := s.executeSnapshot(ctx, cfg, QueryRequest{Query: q.Query, Limit: 3}, "feishu-brief", scope.Agent, session, "")
 	if err != nil {
 		return brief.Draft{}, brief.ErrQuery
 	}
@@ -124,4 +144,34 @@ func (s *Service) DueBriefs(gateway, agent string, now time.Time) []brief.Scope 
 		}
 	}
 	return scopes
+}
+
+// ResolveQuestion only searches metrics explicitly published to this chat.
+// Never fall back to an agent's general SQL tools on a miss.
+func (s *Service) ResolveQuestion(scope brief.Scope, question string) (brief.Scope, error) {
+	s.mu.RLock()
+	var candidates []VerifiedQuery
+	for _, cfg := range s.sources {
+		if cfg.BlockExternalExport || !s.CanAgentAccess(scope.Agent, cfg) {
+			continue
+		}
+		for _, q := range cfg.Verified {
+			if q.Metric != nil && q.Brief != nil && q.Brief.Gateway == scope.Gateway && q.Brief.Chat == scope.Chat {
+				candidates = append(candidates, q)
+			}
+		}
+	}
+	s.mu.RUnlock()
+	q, days, err := metricQuestion(candidates, question)
+	if err != nil {
+		return brief.Scope{}, brief.ErrScope
+	}
+	scope.Target = *q.Brief
+	scope.Window = days
+	_, bound, v, ok := s.briefQuery(scope)
+	if !ok || bound.revision() != q.revision() {
+		return brief.Scope{}, brief.ErrScope
+	}
+	scope.Version = v
+	return scope, nil
 }

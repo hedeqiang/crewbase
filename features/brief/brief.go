@@ -23,6 +23,7 @@ func (b Target) Valid() bool {
 }
 
 type Scope struct {
+	Window int `json:"window,omitempty"`
 	Target
 	Agent   string
 	Version string
@@ -30,9 +31,14 @@ type Scope struct {
 }
 
 type Draft struct {
+	Governed bool
 	Scope
 	Facts    string
 	Evidence string
+}
+
+type QuestionResolver interface {
+	ResolveQuestion(Scope, string) (Scope, error)
 }
 
 type Source interface {

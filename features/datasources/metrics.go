@@ -1,11 +1,13 @@
 package datasources
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -112,13 +114,14 @@ type MetricPoint struct {
 	Denominator int64   `json:"denominator,omitempty"`
 }
 type MetricReport struct {
-	Metric   Metric        `json:"metric"`
-	Revision string        `json:"revision"`
-	Evidence string        `json:"evidence"`
-	Points   []MetricPoint `json:"points"`
-	Delta    float64       `json:"delta"`
-	Advice   string        `json:"advice,omitempty"`
-	Model    string        `json:"model,omitempty"`
+	Contributions []Contribution `json:"contributions"`
+	Metric        Metric         `json:"metric"`
+	Revision      string         `json:"revision"`
+	Evidence      string         `json:"evidence"`
+	Points        []MetricPoint  `json:"points"`
+	Delta         float64        `json:"delta"`
+	Advice        string         `json:"advice,omitempty"`
+	Model         string         `json:"model,omitempty"`
 }
 
 type counts struct{ n, d int64 }
@@ -208,6 +211,7 @@ func buildSeries(q VerifiedQuery, res *QueryResult, days int, now time.Time) (Me
 		}
 		r.Points = append(r.Points, MetricPoint{Day: day, Value: sum.value(), Numerator: sum.n, Denominator: sum.d})
 	}
+	r.decompose(segments, groups)
 	r.Delta = r.Points[days-1].Value - r.Points[days-2].Value
 	return r, nil
 }
@@ -245,4 +249,58 @@ func (s *Service) currentSource(cfg DataSourceConfig) bool {
 	a, _ := json.Marshal(cfg)
 	b, _ := json.Marshal(current)
 	return ok && string(a) == string(b)
+}
+
+// For a rate, weighted mean B minus weighted mean A is the sum of
+// (mean weight * change in rate) and (mean rate * change in weight).
+// This splits their interaction evenly and reconciles to the observed delta.
+type Contribution struct {
+	Segment  string  `json:"segment"`
+	Previous float64 `json:"previous"`
+	Current  float64 `json:"current"`
+	Within   float64 `json:"within"`
+	Mix      float64 `json:"mix"`
+	Impact   float64 `json:"impact"`
+}
+
+func (r *MetricReport) decompose(segments []string, groups map[string]map[string]counts) {
+	p, c := r.Points[len(r.Points)-2], r.Points[len(r.Points)-1]
+	for _, name := range segments {
+		x, y := groups[p.Day][name], groups[c.Day][name]
+		v := Contribution{Segment: name, Previous: x.value(), Current: y.value()}
+		v.Within = v.Current - v.Previous
+		if r.Metric.Kind == "rate" {
+			a, b := float64(x.d)/float64(p.Denominator), float64(y.d)/float64(c.Denominator)
+			v.Within *= (a + b) / 2
+			v.Mix = (v.Current + v.Previous) * (b - a) / 2
+		}
+		v.Impact = v.Within + v.Mix
+		r.Contributions = append(r.Contributions, v)
+	}
+	slices.SortStableFunc(r.Contributions, func(a, b Contribution) int { return cmp.Compare(math.Abs(b.Impact), math.Abs(a.Impact)) })
+}
+
+func (r MetricReport) Explanation() string {
+	change := r.Contributions[0]
+	unit := r.Metric.Unit
+	if r.Metric.Kind == "rate" {
+		return fmt.Sprintf("按%s拆分，%s 的变动贡献最大（%+.2f 个百分点），其中组内变化 %+.2f，结构变化 %+.2f。仅表示数值贡献，业务原因待核查。", r.Metric.Dimension, change.Segment, change.Impact, change.Within, change.Mix)
+	}
+	return fmt.Sprintf("按%s拆分，%s 的变动贡献最大（%+.2f %s）。业务原因待核查。", r.Metric.Dimension, change.Segment, change.Impact, unit)
+}
+
+func (r MetricReport) BriefText() string {
+	var trend strings.Builder
+	for i, p := range r.Points {
+		if i > 0 {
+			trend.WriteString(" → ")
+		}
+		fmt.Fprintf(&trend, "%.2f", p.Value)
+	}
+	last := r.Points[len(r.Points)-1]
+	summary := r.Summary()
+	if r.Metric.Kind == "rate" {
+		summary += fmt.Sprintf("\n昨日样本 %d/%d", last.Numerator, last.Denominator)
+	}
+	return fmt.Sprintf("%s\n近 %d 天趋势（%s） %s\n%s\n口径版本 %s", summary, len(r.Points), r.Metric.Unit, trend.String(), r.Explanation(), r.Revision)
 }

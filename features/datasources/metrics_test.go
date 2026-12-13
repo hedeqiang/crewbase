@@ -64,3 +64,21 @@ func TestMetricSeriesIntegrity(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+func TestMixShiftReconcilesWithoutRateChange(t *testing.T) {
+	res := QueryResult{Columns: []ColumnMeta{{Name: "day"}, {Name: "segment"}, {Name: "numerator"}, {Name: "denominator"}}, Rows: [][]any{{"2026-12-11", "A", 90, 90}, {"2026-12-11", "B", 5, 10}, {"2026-12-12", "A", 10, 10}, {"2026-12-12", "B", 45, 90}}}
+	r, err := buildSeries(rateQuery(), &res, 2, time.Date(2026, 12, 13, 1, 0, 0, 0, time.UTC))
+	if err != nil || len(r.Contributions) != 2 || r.Delta != -40 {
+		t.Fatal(r, err)
+	}
+	sum := 0.0
+	for _, v := range r.Contributions {
+		if v.Within != 0 || v.Mix != v.Impact {
+			t.Fatal(v)
+		}
+		sum += v.Impact
+	}
+	if math.Abs(sum-r.Delta) > 1e-8 || r.Contributions[0].Segment != "A" {
+		t.Fatal(r)
+	}
+}

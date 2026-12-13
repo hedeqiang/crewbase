@@ -17,15 +17,18 @@ import (
 
 const briefTool = "feishu_brief"
 
-func briefCommand(text string) (string, bool) {
+func briefCommand(text string) (string, string, bool) {
 	fields := strings.Fields(text)
+	if len(fields) > 0 && (fields[0] == "问数" || fields[0] == "/ask") {
+		return "", strings.Join(fields[1:], " "), true
+	}
 	if len(fields) == 0 || (fields[0] != "简报" && fields[0] != "/brief") {
-		return "", false
+		return "", "", false
 	}
 	if len(fields) != 2 {
-		return "", true
+		return "", "", true
 	}
-	return fields[1], true
+	return fields[1], "", true
 }
 
 // A brief does not enqueue a general agent turn. Persist its platform ID
@@ -44,7 +47,7 @@ func (g *Gateway) reserveBrief(b *binding, id string) error {
 	return g.saveBindings()
 }
 
-func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief.Scope) {
+func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief.Scope, question string) {
 	g.c.Go(func(ctx context.Context) {
 		scheduled := scope.Day != ""
 		timeout := 10 * time.Minute
@@ -62,6 +65,19 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 				return
 			}
 			g.postLog(ctx, Message{Chat: b.chat, ReplyTo: in.MessageID, Body: text})
+		}
+		if question != "" && !in.Private && len(in.Attachments) == 0 && g.cfg.RelayReplies {
+			resolver, ok := kernel.Lookup[brief.QuestionResolver](g.c, "datasources")
+			if !ok {
+				reply(brief.ErrScope.Error())
+				return
+			}
+			resolved, err := resolver.ResolveQuestion(scope, question)
+			if err != nil {
+				reply(brief.ErrScope.Error())
+				return
+			}
+			scope = resolved
 		}
 		metric := scope.Metric
 		if !g.cfg.RelayReplies || in.Private || len(in.Attachments) > 0 || !scope.Valid() {
@@ -99,7 +115,11 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 					continue
 				}
 				mctx, stop := context.WithTimeout(ctx, 90*time.Second)
-				advice, err = brief.Suggest(mctx, adapter, ref.Model, draft.Facts)
+				suggest := brief.Suggest
+				if draft.Governed {
+					suggest = brief.SuggestMetric
+				}
+				advice, err = suggest(mctx, adapter, ref.Model, draft.Facts)
 				stop()
 				if err == nil {
 					break

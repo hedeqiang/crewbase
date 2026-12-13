@@ -133,6 +133,6 @@ func (g *Gateway) runDueBriefs() {
 			g.recordRun(s, "failed")
 			continue
 		}
-		g.startBrief(in, a, b, s)
+		g.startBrief(in, a, b, s, "")
 	}
 }

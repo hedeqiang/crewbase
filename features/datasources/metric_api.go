@@ -49,7 +49,7 @@ func (s *Service) AskMetric(ctx context.Context, c *kernel.Context, id, agentID,
 			if !found || adapter.Kind() != "local" || registry.ModelOff(ref) {
 				continue
 			}
-			advice, err := brief.SuggestMetric(mctx, adapter, ref.Model, report.Summary())
+			advice, err := brief.SuggestMetric(mctx, adapter, ref.Model, report.Summary()+"\n"+report.Explanation())
 			if err == nil {
 				report.Advice = advice
 				report.Model = ref.Model

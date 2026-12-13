@@ -1261,7 +1261,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		return
 	}
 	if g.cfg.BriefOnly {
-		_, command := briefCommand(in.Text)
+		_, _, command := briefCommand(in.Text)
 		if g.provider != "feishu" || !command || !in.Direct || in.Private || len(in.Attachments) > 0 || !g.member(in.Chat, in.User.ID) {
 			return
 		}
@@ -1339,12 +1339,12 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	if g.cfg.BriefOnly {
 		rest = strings.TrimSpace(in.Text)
 	}
-	if metric, ok := briefCommand(rest); ok && g.provider == "feishu" {
+	if metric, question, ok := briefCommand(rest); ok && g.provider == "feishu" {
 		if err := g.reserveBrief(b, in.MessageID); err != nil {
 			g.log.Warn("brief receipt unavailable", "err", err)
 			return
 		}
-		g.startBrief(in, a, b, brief.Scope{Target: brief.Target{Metric: metric, Gateway: g.name, Chat: b.chat}, Agent: a.ID()})
+		g.startBrief(in, a, b, brief.Scope{Target: brief.Target{Metric: metric, Gateway: g.name, Chat: b.chat}, Agent: a.ID()}, question)
 		return
 	}
 	if g.cfg.BriefOnly {
