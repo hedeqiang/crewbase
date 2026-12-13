@@ -130,7 +130,7 @@ func (r *runner) sessions() *session.Store { return r.agents.Sessions() }
 // parent's model order.
 func (r *runner) createEphemeral(parent *agent.Agent, mode string, fork bool, req subagent.Request) (*agent.Agent, error) {
 	base := "sub"
-	spec := agent.Spec{Ephemeral: true, Role: "sub-agent"}
+	spec := agent.Spec{Ephemeral: true, Role: "sub-agent", AnalysisOnly: req.AnalysisOnly}
 	if parent != nil {
 		ps := parent.Spec()
 		base = ps.ID + "-sub"
@@ -237,6 +237,15 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 	if fork && pss == nil {
 		return subagent.Result{}, errors.New("fork needs a parent session")
 	}
+	if parent != nil && parent.Spec().Kind == agent.KindAssistant && req.Agent != "" {
+		return subagent.Result{}, errors.New("private work requires a temporary sub-agent, omit agent")
+	}
+	if req.AnalysisOnly {
+		if req.Agent != "" || fork || req.Worktree != "" || parent == nil || pss == nil {
+			return subagent.Result{}, errors.New("analysis requires a fresh temporary child")
+		}
+		req.Mode = agent.ModeReadOnly
+	}
 	var boardRoot string
 	if req.TaskID != "" {
 		board, ok := kernel.Lookup[interface {
@@ -268,7 +277,13 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		defer r.deleteAgent(a.ID())
 		// where it works: a worktree of its own when the parent's folder
 		// is a repository (the git feature), else its own folder
-		if parent != nil {
+		if req.AnalysisOnly {
+			reg, ok := kernel.Lookup[*tools.Registry](r.c, tools.ServiceKey)
+			if !ok {
+				return subagent.Result{}, errors.New("cannot isolate worker tools")
+			}
+			reg.Restrict(child.Ctx(), func(string) bool { return false })
+		} else if parent != nil {
 			al, ok := vcs.AllocateWorkspace.Run(r.c, ctx, vcs.AllocateRequest{
 				Parent: parent.ID(), ParentSession: req.ParentSession, Child: a.ID(), Workspace: parent.Workspace(),
 				Mode: a.Mode(), Task: req.Task, Worktree: req.Worktree,
@@ -352,12 +367,14 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 	if req.OnStart != nil {
 		req.OnStart(child.ID(), css.ID())
 	}
+	start := time.Now()
 	res := r.run(ctx, child, css, req, mode)
 	res.Child, res.ChildSession = child.ID(), css.ID()
 	if pss != nil {
 		finished = &subagent.FinishedData{Receipt: r.receipt(css, after, child.ID()),
 			Child: child.ID(), ChildSession: css.ID(), StopReason: res.StopReason, Diagnostic: subagent.Truncate(res.Diagnostic, 500),
 		}
+		finished.Receipt.ElapsedMS = time.Since(start).Milliseconds()
 	}
 	return res, nil
 }
@@ -382,6 +399,11 @@ func (r *runner) receipt(ss *session.Session, after int64, child string) *subage
 			if e.Decode(&am) != nil {
 				totals.Unpriced++
 				continue
+			}
+			if totals.Calls == 0 {
+				totals.Model = am.Model.String()
+			} else if am.Model.String() != totals.Model {
+				totals.Model = "multiple"
 			}
 			totals.Calls++
 			tokens := am.Usage.InputTokens + am.Usage.OutputTokens
@@ -783,6 +805,12 @@ func clipText(s string, n int) string {
 func Team(agents *agent.Registry, self string) string {
 	team := agent.DefaultTeam
 	if me, ok := agents.Get(self); ok {
+		if me.Spec().Kind == agent.KindAssistant {
+			if me.Spec().Ephemeral {
+				return ""
+			}
+			return "Private assistant. Keep named teammates out of private conversations. Use temporary workers only. For complex work, record steps with task_plan, preserve unrelated work (replace=false), and define acceptance checks. Use work_parallel for independent self-contained analysis or code drafts. Use delegate without agent for work that needs tools. Never pass secrets. Inspect receipts and validate results before marking tasks done. A child reply is not human acceptance. Report partial results and blockers, cite sources, and leave consequential actions for user approval."
+		}
 		team = me.Spec().TeamID()
 	}
 	var lines []string

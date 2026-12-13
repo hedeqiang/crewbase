@@ -510,3 +510,32 @@ func TestDelegateBoardLinkAndPartialOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestAssistantPrivateWorkers(t *testing.T) {
+	e := newEnv(t, nil)
+	a, err := e.agents.Create(agent.Spec{Kind: agent.KindAssistant, Name: "Mine", Mode: agent.ModeAsk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := e.agents.Create(agent.Spec{Name: "Shared"})
+	ss, _ := a.Session()
+	req := capsub.Request{Agent: other.ID(), Parent: a.ID(), ParentSession: ss.ID(), Task: "internal only", Depth: 1}
+	if _, err := e.svc.Spawn(t.Context(), "local", req); err == nil {
+		t.Fatal("personal conversation reached a shared teammate")
+	}
+	req.Agent = ""
+	req.AnalysisOnly = true
+	req.Instructions = "isolated"
+	kernel.Use[*prompt.Assembler](e.h.Root(), prompt.ServiceKey).Register(e.h.Root(), prompt.Static("secret", 1, "SECRET"))
+	if _, err := e.svc.Spawn(t.Context(), "fork", req); err == nil {
+		t.Fatal("inherited transcript")
+	}
+	out, err := e.svc.Spawn(t.Context(), "local", req)
+	if err != nil || out.StopReason != capsub.StopCompleted {
+		t.Fatal(out, err)
+	}
+	calls := e.mock.Requests()
+	if len(calls) != 1 || len(calls[0].Tools) != 0 || len(calls[0].NativeTools) != 0 || calls[0].Mode != agent.ModeReadOnly || calls[0].System != "isolated" {
+		t.Fatal(calls)
+	}
+}

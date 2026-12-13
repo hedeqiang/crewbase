@@ -34,13 +34,13 @@ export interface WorkItem {
   owner?: string;
   seq?: number;
   child?: string;
-  receipt?: { calls: number; tokens: number; usd: number; unpriced: number };
+  receipt?: { model?: string; elapsedMs?: number; calls: number; tokens: number; usd: number; unpriced: number };
   evidence?: { name: string; seq: number; failed?: boolean }[];
 }
 
 export const API = {
   work: (id: string) => api<{ items: WorkItem[] }>("GET", `/api/agents/${enc(id)}/work`),
-  reviewWork: (id: string, { session, id: item, seq }: WorkItem, decision: "accepted" | "returned") =>
+  reviewWork: (id: string, { session, id: item, seq }: WorkItem, decision: "accepted" | "returned" | "resolved") =>
     api("POST", `/api/agents/${enc(id)}/work`, { id: item, session, seq, decision }),
   steer: (agent: string, input: string) => api<AgentView>("POST", `/api/agents/${enc(agent)}/queue/${enc(input)}/steer`),
   addonUpdates: () => api<AddonUpdates>("GET", "/api/addons/updates"),

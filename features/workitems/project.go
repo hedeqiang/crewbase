@@ -109,6 +109,7 @@ func project(id, sid string, events []session.Event) []Item {
 			var n struct{ Text string }
 			if ev.Agent == id && turn != nil && ev.Decode(&n) == nil && strings.HasPrefix(n.Text, "input rejected:") {
 				turn.Status = "failed"
+				turn.Seq = ev.Seq
 				turn.Detail = short(n.Text)
 				turn.Updated = ev.Time
 				turn = nil
@@ -136,7 +137,9 @@ func project(id, sid string, events []session.Event) []Item {
 				if len(turn.Evidence) > 0 && !(len(turn.Evidence) == 1 && turn.Evidence[0].Name == "my_work") {
 					turn.Status = "review"
 				}
-				if turn.Detail == "" || end.Error != "" {
+				// An error receipt cannot be treated as a successful delivery
+				// just because the model finished speaking.
+				if turn.Detail == "" || end.Error != "" || len(turn.Evidence) > 0 && turn.Evidence[len(turn.Evidence)-1].Failed {
 					turn.Status = "blocked"
 				}
 			case "cancelled":
@@ -155,7 +158,7 @@ func project(id, sid string, events []session.Event) []Item {
 			if ev.Agent != id || ev.Decode(&r) != nil {
 				continue
 			}
-			if i := items[r.ID]; i != nil && i.Seq == r.Seq && reviewable(*i) {
+			if i := items[r.ID]; i != nil && i.Seq == r.Seq && reviewable(*i, r.Decision) {
 				i.Status = r.Decision
 				i.Updated = ev.Time
 			}
@@ -209,6 +212,12 @@ func project(id, sid string, events []session.Event) []Item {
 	}
 	return out
 }
-func reviewable(i Item) bool {
+func reviewable(i Item, decision string) bool {
+	if decision == "resolved" {
+		return i.Seq > 0 && (i.Kind == "request" || i.Kind == "followup" || i.Kind == "delegation") && (i.Status == "failed" || i.Status == "blocked" || i.Status == "returned")
+	}
+	if decision != "accepted" && decision != "returned" {
+		return false
+	}
 	return (i.Kind == "request" || i.Kind == "followup") && i.Seq > 0 && (i.Status == "review" || i.Status == "replied")
 }

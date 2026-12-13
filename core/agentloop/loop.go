@@ -744,6 +744,9 @@ func SystemSectionsFor(p *prompt.Assembler, a *agent.Agent, kind string) []promp
 	if a.IsChat() {
 		return nil
 	}
+	if sp := a.Spec(); sp.Ephemeral && sp.AnalysisOnly {
+		return []prompt.Section{{Name: "analysis", Text: sp.Instructions}}
+	}
 	secs := p.Sections(a.ID())
 	if kind == "im" {
 		// An agent can serve multiple rooms. Its private notes, task titles

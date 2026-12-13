@@ -75,6 +75,8 @@ type SpawnedData struct {
 // Receipt summarizes recorded model calls since the child session was
 // created. Excludes inherited fork history and nested delegations.
 type Receipt struct {
+	Model     string  `json:"model,omitempty"`
+	ElapsedMS int64   `json:"elapsedMs,omitempty"`
 	Calls     int     `json:"calls"`
 	Tokens    int     `json:"tokens"`
 	ToolCalls int     `json:"toolCalls"`
@@ -105,8 +107,10 @@ type ReviewData struct {
 
 // Request asks a provider to run one task.
 type Request struct {
-	CallID string `json:"callId,omitempty"` // exact delegate tool call, even for parallel background runs
-	TaskID string `json:"taskId,omitempty"` // optional task on the shared board
+	// AnalysisOnly runs an isolated reasoning job with no tools or repository.
+	AnalysisOnly bool   `json:"-"`
+	CallID       string `json:"callId,omitempty"` // exact delegate tool call, even for parallel background runs
+	TaskID       string `json:"taskId,omitempty"` // optional task on the shared board
 
 	// Parent is the delegating agent id (may be empty for non-agent callers).
 	Parent string `json:"parent"`

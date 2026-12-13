@@ -3,7 +3,7 @@ import { API, teamOf, type WorkItem } from "../api";
 import { t, type Key } from "../i18n";
 import { usePolling } from "../lib/usePolling";
 import { errMsg } from "../lib/errors";
-import { refreshNudges, openAssistant, openSession, openSubRun, toastError, useStore } from "../store";
+import { getState, setDraftState, refreshNudges, openAssistant, openSession, openSubRun, toastError, useStore } from "../store";
 import { Head } from "./settings/Head";
 import "../styles/my-work.css";
 
@@ -11,7 +11,7 @@ const label = (key: string) => t(`jobs.${key}` as Key);
 const groups = ["focus", "open", "history"] as const;
 function group(item: WorkItem) {
   if (["failed", "blocked", "approval", "review", "attention", "authorize", "returned", "reported"].includes(item.status)) return "focus";
-  if (["replied", "accepted", "cancelled", "done", "complete"].includes(item.status)) return "history";
+  if (["resolved", "replied", "accepted", "cancelled", "done", "complete"].includes(item.status)) return "history";
   return "open";
 }
 
@@ -46,10 +46,15 @@ function WorkList({ id }: { id: string }) {
   }, 10000);
   const selected = tab ?? groups.find((g) => items?.some((i) => group(i) === g)) ?? "focus";
   const rows = items?.filter((i) => group(i) === selected);
-  const review = async (i: WorkItem, decision: "accepted" | "returned") => {
+  const retry = (i: WorkItem) => {
+    // Opening a draft never schedules work or overwrites an unsent edit.
+    if (!getState().drafts[i.session]) setDraftState(i.session, t("jobs.retryDraft", { seq: String(i.seq) }));
+    openSession(i.session);
+  };
+  const review = async (i: WorkItem, decision: "accepted" | "returned" | "resolved") => {
     setBusy(true);
     try {
-      if (i.child) await API.reviewDelivery(i.session, i.child, decision);
+      if (i.child && decision !== "resolved") await API.reviewDelivery(i.session, i.child, decision);
       else await API.reviewWork(id, i, decision);
     } catch (e) {
       toastError(e);
@@ -84,13 +89,17 @@ function WorkList({ id }: { id: string }) {
         {i.detail && <p>{i.detail}</p>}
         {i.criteria?.map((x) => <div key={x}>• {x}</div>)}
         {i.due && <p>{t("jobs.due")} · {new Date(i.due).toLocaleString()}</p>}
-        {i.receipt && <p>{t("jobs.calls")} · {i.receipt.calls} · {i.receipt.tokens} tokens {i.receipt.unpriced ? "" : " · $" + i.receipt.usd.toFixed(4)}</p>}
+        {i.receipt && <p>{i.receipt.model && i.receipt.model + " · "}{!!i.receipt.elapsedMs && (i.receipt.elapsedMs / 1000).toFixed(1) + " s · "}{t("jobs.calls")} · {i.receipt.calls} · {i.receipt.tokens} tokens {i.receipt.unpriced ? "" : " · $" + i.receipt.usd.toFixed(4)}</p>}
         {!!i.evidence?.length && <details><summary>{t("jobs.proof")} · {i.evidence.length}</summary>
           {i.evidence.map((x) => <div key={x.seq}>#{x.seq} · {x.name} {x.failed && label("failed")}</div>)}
         </details>}
         <footer>
           <button className="btn sm" onClick={() => openSession(i.session)}>{t("jobs.source")}</button>
           {i.child && <button className="btn sm" onClick={() => { openSession(i.session); openSubRun(i.child!); }}>{t("jobs.child")}</button>}
+          {!!i.seq && ["failed", "blocked", "returned"].includes(i.status) && ["followup", "request", "delegation"].includes(i.kind) && <>
+            <button className="btn sm" disabled={busy} onClick={() => retry(i)}>{t("jobs.retry")}</button>
+            <button className="btn sm" disabled={busy} onClick={() => void review(i, "resolved")}>{t("jobs.resolve")}</button>
+          </>}
           {["review", "replied"].includes(i.status) && <>
             <button className="btn sm" disabled={busy} onClick={() => void review(i, "returned")}>{t("jobs.return")}</button>
             <button className="btn sm pri" disabled={busy} onClick={() => void review(i, "accepted")}>{t("jobs.accept")}</button>

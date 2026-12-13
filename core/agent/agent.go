@@ -81,6 +81,9 @@ type Spec struct {
 	// Ephemeral agents (subagents) are never persisted; their workspace is
 	// removed on delete and leftovers are swept at startup.
 	Ephemeral bool `json:"ephemeral,omitempty"`
+	// AnalysisOnly is internal to temporary workers. Their prompt is only
+	// the fixed worker instructions, without memory or ambient plugins.
+	AnalysisOnly bool `json:"-"`
 	// Parent is the agent that spawned an ephemeral agent (lineage data).
 	Parent string `json:"parent,omitempty"`
 	// SharedWorkspace makes an ephemeral agent work in another agent's

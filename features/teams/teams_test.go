@@ -24,6 +24,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/router"
 	"github.com/hedeqiang/crewbase/features/subagent"
 	"github.com/hedeqiang/crewbase/features/teams"
+	"github.com/hedeqiang/crewbase/features/workitems"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/mock"
 )
@@ -240,5 +241,50 @@ func TestConcurrentTeamAdditions(t *testing.T) {
 	wg.Wait()
 	if n := strings.Count(svc.Memory(agent.DefaultTeam), "entry-"); n != 12 {
 		t.Fatal(n)
+	}
+}
+
+func TestPrivateWorkBatch(t *testing.T) {
+	e := start(t, t.TempDir())
+	if _, err := e.h.Load(workitems.Plugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	code, out := e.do(t, "POST", "/api/assistant", map[string]any{})
+	if code != 200 {
+		t.Fatal(code, out)
+	}
+	a, _ := e.agents.Get(out["agent"].(map[string]any)["id"].(string))
+	ss, _ := a.Session()
+	reg := kernel.Use[*tools.Registry](e.h.Root(), tools.ServiceKey)
+	call := func(name, args string) tools.Result {
+		return reg.Run(t.Context(), e.h.Root(), tools.Call{ID: session.NewID("call"), Name: name, Agent: a.ID(), Session: ss, Mode: a.Mode(), Args: json.RawMessage(args)}).Result
+	}
+	if !call("team_memory_add", `{"note":"secret"}`).IsError {
+		t.Fatal("shared private note")
+	}
+	if !call("work_parallel", `{"jobs":[{"brief":"ok","criteria":"x"},{"brief":"ok","criteria":"y"}]}`).IsError {
+		t.Fatal("duplicate work")
+	}
+	if !call("work_parallel", `{"jobs":[{"brief":"one","criteria":"x"},{"brief":"two","criteria":"y","task_id":"999"}]}`).IsError {
+		t.Fatal("invalid batch")
+	}
+	if _, ok := ss.Last(capsub.TypeSpawned); ok {
+		t.Fatal("charged for invalid batch")
+	}
+	r := call("work_parallel", `{"jobs":[{"brief":"one","criteria":"x"},{"brief":"two","criteria":"y"}]}`)
+	if r.IsError {
+		t.Fatal(r.Content)
+	}
+	rows := r.Data.([]capsub.Result)
+	if len(rows) != 2 || !strings.Contains(rows[0].Output, "criteria: x") || !strings.Contains(rows[1].Output, "criteria: y") || rows[0].ChildSession == rows[1].ChildSession {
+		t.Fatal(rows)
+	}
+	for _, x := range rows {
+		if _, ok := e.agents.Get(x.Child); ok {
+			t.Fatal("leaked worker")
+		}
+		if status, _ := e.do(t, "GET", "/api/sessions/"+x.ChildSession+"/events", nil); status != 200 {
+			t.Fatal("missing child session", status)
+		}
 	}
 }

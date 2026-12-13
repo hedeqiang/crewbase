@@ -67,6 +67,17 @@ func TestLocalCode(t *testing.T) {
 	if _, body, ok := strings.Cut(code, "```go"); ok {
 		code, _, _ = strings.Cut(body, "```")
 	}
+	checkDouble(t, code)
+	ev, ok := ss.Last(capsub.TypeFinished)
+	var record capsub.FinishedData
+	if !ok || ev.Decode(&record) != nil || record.ChildSession != res.ChildSession || record.Receipt == nil || record.Receipt.Calls != 1 || record.Receipt.Tokens < 1 || record.Receipt.Unpriced != 0 || record.Receipt.USD != 0 {
+		t.Fatalf("bad local receipt %+v", record.Receipt)
+	}
+	t.Logf("%s generated %s, receipt %+v", child.Spec().Models[0].Model, code, record.Receipt)
+}
+
+func checkDouble(t *testing.T, code string) {
+	t.Helper()
 	fs := token.NewFileSet()
 	f, err := parser.ParseFile(fs, "answer.go", "package sample\n"+code, 0)
 	if err != nil {
@@ -98,10 +109,4 @@ func TestLocalCode(t *testing.T) {
 	if !(isArg(product.X) && isTwo(product.Y) || isArg(product.Y) && isTwo(product.X)) {
 		t.Fatal(code)
 	}
-	ev, ok := ss.Last(capsub.TypeFinished)
-	var record capsub.FinishedData
-	if !ok || ev.Decode(&record) != nil || record.ChildSession != res.ChildSession || record.Receipt == nil || record.Receipt.Calls != 1 || record.Receipt.Tokens < 1 || record.Receipt.Unpriced != 0 || record.Receipt.USD != 0 {
-		t.Fatalf("bad local receipt %+v", record.Receipt)
-	}
-	t.Logf("%s generated %s, receipt %+v", child.Spec().Models[0].Model, code, record.Receipt)
 }
