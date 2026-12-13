@@ -730,11 +730,43 @@ func TestPersonalBriefAndFollowup(t *testing.T) {
 	check(2, 10, 0, 1)
 	ss.MustAppend("board/task", a.ID(), map[string]string{"id": "2", "title": "private2", "status": "blocked"})
 	check(2, 10, 6, 2)
-	ev := agentloop.TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: agent.Input{Tag: "followup:x", Scope: e.agents.ConversationScope(a.ID(), ss.ID())}, TurnEnd: agentloop.TurnEnd{Status: "completed"}, Text: "checked"}
+	ss.MustAppend(session.TypeToolResult, a.ID(), llm.ToolResult{Name: "old_tool"})
+	ss.MustAppend(session.TypeTurnStart, a.ID(), agentloop.TurnStart{Input: "current"})
+	ss.MustAppend(session.TypeToolResult, a.ID(), llm.ToolResult{Name: "my_work", Content: "private-output"})
+	ss.MustAppend(session.TypeToolResult, a.ID(), llm.ToolResult{Name: "read_file", IsError: true})
+	ss.MustAppend(session.TypeToolResult, "other", llm.ToolResult{Name: "other_tool"})
+	ev := agentloop.TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: agent.Input{ID: "current", Tag: "followup:x", Scope: e.agents.ConversationScope(a.ID(), ss.ID())}, TurnEnd: agentloop.TurnEnd{Status: "completed"}, Text: "checked"}
 	for range 2 {
 		agentloop.TurnEnded.Emit(kernel.For(e.h, a.ID()), ev)
 	}
 	if ns := e.svc.Nudges(); len(ns) != 3 {
 		t.Fatal(ns)
+	}
+	got := e.svc.Nudges()[0].Body
+	if e.svc.Nudges()[0].Title != "跟进待核实" || strings.Contains(got, "checked") {
+		t.Fatal("unverified answer in notification", got)
+	}
+	if !strings.HasPrefix(got, "本轮工具回执 · read_file #") || !strings.Contains(got, "（失败）、my_work #") || strings.Contains(got, "_tool") || strings.Contains(got, "private-output") {
+		t.Fatal(got)
+	}
+	// An earlier failure must not be hidden by the three-entry preview.
+	for range 3 {
+		ss.MustAppend(session.TypeToolResult, a.ID(), llm.ToolResult{Name: "my_work"})
+	}
+	ev.Input.Tag = "followup:more"
+	agentloop.TurnEnded.Emit(kernel.For(e.h, a.ID()), ev)
+	if n := e.svc.Nudges()[0]; n.Title != "跟进待核实" || !strings.Contains(n.Body, "共 5 条，失败 1 条") {
+		t.Fatal(n)
+	}
+	ev.Input.ID, ev.Input.Tag = "empty", "followup:y"
+	ss.MustAppend(session.TypeTurnStart, a.ID(), agentloop.TurnStart{Input: ev.Input.ID})
+	agentloop.TurnEnded.Emit(kernel.For(e.h, a.ID()), ev)
+	if got := e.svc.Nudges()[0].Body; got != "本轮工具回执 · 无，未取得新的工具证据\nchecked" {
+		t.Fatal(got)
+	}
+	ev.Input.ID, ev.Input.Tag = "no-log", "followup:z"
+	agentloop.TurnEnded.Emit(kernel.For(e.h, a.ID()), ev)
+	if got := e.svc.Nudges()[0].Body; !strings.Contains(got, "无法核对") {
+		t.Fatal(got)
 	}
 }

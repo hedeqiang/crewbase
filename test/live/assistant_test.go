@@ -5,6 +5,7 @@ package live
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -162,10 +163,52 @@ func TestMagpieAssistant(t *testing.T) {
 				}
 			}
 			hb := kernel.Use[*heartbeat.Service](root, heartbeat.ServiceKey)
+			// A slow provider can overlap a regular heartbeat and a daily brief.
+			// Count this scheduled job separately from unrelated notifications.
+			var body string
 			imtest.Eventually(t, func() bool {
-				ns := hb.Nudges()
-				return len(ns) == 1 && ns[0].Session == home.Meta.ID && ns[0].Source == "followup:"+jobs[0].ID && len(kernel.Use[*followups.Service](root, followups.ServiceKey).List(a.ID())) == 0
+				count := 0
+				for _, n := range hb.Nudges() {
+					if n.Source != "followup:"+jobs[0].ID {
+						continue
+					}
+					if n.Session != home.Meta.ID || n.Agent != a.ID() {
+						t.Fatal("wrong follow-up recipient", n)
+					}
+					count++
+					body = n.Body
+				}
+				return count == 1 && len(kernel.Use[*followups.Service](root, followups.ServiceKey).List(a.ID())) == 0
 			})
+			header := strings.SplitN(body, "\n", 2)[0]
+			t.Logf("follow-up receipts %q", header)
+			original, err := e.Agents.Sessions().Get(home.Meta.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "无，未取得新的工具证据"
+			for event := range original.Backward() {
+				if event.Agent != a.ID() {
+					continue
+				}
+				if event.Type == session.TypeTurnStart {
+					break
+				}
+				if event.Type == session.TypeToolResult {
+					var result llm.ToolResult
+					if err := event.Decode(&result); err != nil {
+						t.Fatal(err)
+					}
+					want = fmt.Sprintf("%s #%d", result.Name, event.Seq)
+					if result.IsError {
+						want += "（失败）"
+					}
+					break
+				}
+			}
+			if !strings.HasPrefix(header, "本轮工具回执 · ") || !strings.Contains(header, want) {
+				t.Fatalf("%q missing %q", header, want)
+			}
 		})
 	}
 }

@@ -229,6 +229,10 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 		"If the user needs to know or decide something, report concisely (in the user's language). "+
 		"If it is still pending, you may set another follow-up; if nothing is needed, state that in one sentence without fabricating progress.",
 		p.Set.In(s.clock().Location()).Format("01-02 15:04"), p.Note)
+	if a.Spec().Kind == agent.KindAssistant {
+		text += "\nCite the specific source and scope of any status check. Only report checks backed by tool results from this turn. " +
+			"If you cannot verify progress, say it is unknown and identify the missing evidence. An empty work list says nothing about files or external systems."
+	}
 	_, err := a.Enqueue(agent.Input{Scope: p.Scope, Session: p.Session, Text: text, From: "followup", Mode: agent.ModeReadOnly, Tag: "followup:" + id})
 	if err == nil {
 		s.c.Go(func(context.Context) { _ = s.sched.Remove(id) })

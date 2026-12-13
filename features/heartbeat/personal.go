@@ -68,14 +68,72 @@ func (s *Service) followup(e agentloop.TurnEndEvent) {
 	if !ok || a.Spec().Kind != agent.KindAssistant || a.Spec().Ephemeral || !a.AssistantActive() || e.Status == "interrupted" || e.Status == "cancelled" {
 		return
 	}
+	receipts, failed := s.followupReceipts(e)
 	title, body := "跟进结果", strings.TrimSpace(e.Text)
 	if e.Status != "completed" {
 		title, body = "跟进未完成", e.Error
+	} else if failed {
+		title = "跟进待核实"
+		body = "本轮有工具调用失败或回执无法核对。请查看原对话中的记录和助理回复。"
 	}
 	if body == "" {
 		body = "请查看原对话中的执行记录。"
 	}
+	body = "本轮工具回执 · " + receipts + "\n" + body
 	s.recordPersonal(s.c.Context(), a, e.Session, e.Input.Tag, title, textutil.FitRunes(body, 600), "")
+}
+
+// Summarize the actual log independently of the model's claims. Never
+// attribute tools from an earlier input or include arguments or output.
+func (s *Service) followupReceipts(e agentloop.TurnEndEvent) (string, bool) {
+	const unknown = "无法核对，请查看原对话"
+	ss, err := s.agents.Sessions().Get(e.Session)
+	if err != nil || e.Input.ID == "" {
+		return unknown, true
+	}
+	var receipts []string
+	count, failures := 0, 0
+	for ev := range ss.Backward() {
+		if ev.Agent != e.Agent {
+			continue
+		}
+		switch ev.Type {
+		case session.TypeTurnStart:
+			var start agentloop.TurnStart
+			if ev.Decode(&start) != nil || start.Input != e.Input.ID {
+				return unknown, true
+			}
+			if count == 0 {
+				return "无，未取得新的工具证据", false
+			}
+			summary := strings.Join(receipts, "、")
+			if count > len(receipts) {
+				summary = fmt.Sprintf("共 %d 条，失败 %d 条，最近三条为 %s", count, failures, summary)
+			}
+			return summary, failures > 0
+		case session.TypeToolResult:
+			count++
+			var result struct {
+				Name    string
+				IsError bool
+			}
+			if ev.Decode(&result) != nil || result.Name == "" {
+				return unknown, true
+			}
+			if result.IsError {
+				failures++
+			}
+			if len(receipts) == 3 {
+				continue
+			}
+			label := fmt.Sprintf("%s #%d", textutil.FitRunes(result.Name, 48), ev.Seq)
+			if result.IsError {
+				label += "（失败）"
+			}
+			receipts = append(receipts, label)
+		}
+	}
+	return unknown, true
 }
 
 func (s *Service) recordPersonal(ctx context.Context, a *agent.Agent, sid, key, title, body, digest string) {
