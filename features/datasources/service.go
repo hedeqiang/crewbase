@@ -314,6 +314,9 @@ func normalizeConfig(c *DataSourceConfig, isNew bool) error {
 		}
 	}
 	for i := range c.Verified {
+		if b := c.Verified[i].Brief; b != nil && !b.Valid() {
+			return errors.New("invalid brief target")
+		}
 		if c.Verified[i].ID == "" {
 			c.Verified[i].ID = ids.New("vq_", 6)
 		}
@@ -668,6 +671,9 @@ func exportResultCSV(workspace, rel string, res *QueryResult) (string, error) {
 }
 
 func (s *Service) AddVerified(id string, vq VerifiedQuery) (DataSourceView, error) {
+	if vq.Brief != nil && !vq.Brief.Valid() {
+		return DataSourceView{}, errors.New("invalid brief target")
+	}
 	s.mu.Lock()
 	cfg, ok := s.sources[id]
 	if !ok {

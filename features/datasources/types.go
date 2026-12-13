@@ -1,6 +1,10 @@
 package datasources
 
-import "time"
+import (
+	"time"
+
+	"github.com/hedeqiang/crewbase/features/brief"
+)
 
 const ServiceKey = "datasources"
 
@@ -33,12 +37,13 @@ type GlossaryTerm struct {
 }
 
 type VerifiedQuery struct {
-	ID        string `json:"id"`
-	Question  string `json:"question"`
-	Query     string `json:"query"`
-	Index     string `json:"index,omitempty"`
-	Note      string `json:"note,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
+	Brief     *brief.Target `json:"brief,omitempty"`
+	ID        string        `json:"id"`
+	Question  string        `json:"question"`
+	Query     string        `json:"query"`
+	Index     string        `json:"index,omitempty"`
+	Note      string        `json:"note,omitempty"`
+	UpdatedAt string        `json:"updatedAt,omitempty"`
 }
 
 // DataSourceConfig persists one enterprise data source without plaintext secrets.
