@@ -13,6 +13,13 @@ import (
 
 // Enqueue records and queues an input. Front=true jumps the queue.
 func (a *Agent) Enqueue(in Input) (Input, error) {
+	return a.EnqueueWithReceipt(in, nil)
+}
+
+// EnqueueWithReceipt runs receipt after the durable append, before the
+// driver can claim the input. This lets a gateway install a reply card even
+// when a local model finishes immediately. No agent lock is held.
+func (a *Agent) EnqueueWithReceipt(in Input, receipt func()) (Input, error) {
 	if in.ID == "" {
 		in.ID = session.NewID("in")
 	}
@@ -27,6 +34,9 @@ func (a *Agent) Enqueue(in Input) (Input, error) {
 	}
 	if _, err := ss.Append(session.TypeInputQueued, a.id, in); err != nil {
 		return in, err
+	}
+	if receipt != nil {
+		receipt()
 	}
 	a.mu.Lock()
 	if in.Front {

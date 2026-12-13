@@ -332,12 +332,13 @@ type verdict struct {
 }
 
 type binding struct {
-	id      string
-	agent   string
-	session string
-	chat    string
-	anchor  string
-	listen  string // listened-in message id: its thread is bound only once the agent replies
+	receipts []receipt // guarded by Gateway.mu
+	id       string
+	agent    string
+	session  string
+	chat     string
+	anchor   string
+	listen   string // listened-in message id: its thread is bound only once the agent replies
 }
 
 // Status is the public state of a gateway (never contains tokens).
@@ -377,7 +378,9 @@ type Gateway struct {
 	pending   map[string]*pendingCard         // token → card
 	closed    map[string]closedCard           // callID → card awaiting final outcome
 	early     map[string]approval.DecidedData // outcome that arrived before the card was closed
-	bindings  map[string]*binding             // chat\x00msgID → binding
+	received  map[string]*binding
+	inflight  map[string]bool
+	bindings  map[string]*binding // chat\x00msgID → binding
 	byID      map[string]*binding
 	order     []string // binding ids, oldest first (bounded)
 	saveTimer *time.Timer
@@ -408,6 +411,8 @@ func New(c *kernel.Context, provider string, cfg Config) *Gateway {
 		pending:  map[string]*pendingCard{},
 		closed:   map[string]closedCard{},
 		bindings: map[string]*binding{},
+		received: map[string]*binding{},
+		inflight: map[string]bool{},
 		byID:     map[string]*binding{},
 		refused:  map[string]time.Time{},
 	}
@@ -420,13 +425,14 @@ func New(c *kernel.Context, provider string, cfg Config) *Gateway {
 // ---- binding persistence
 
 type savedBinding struct {
-	ID      string   `json:"id"`
-	Agent   string   `json:"agent"`
-	Session string   `json:"session"`
-	Chat    string   `json:"chat"`
-	Anchor  string   `json:"anchor,omitempty"`
-	Msgs    []string `json:"msgs"`
-	Listen  string   `json:"listen,omitempty"`
+	Receipts []receipt `json:"receipts,omitempty"`
+	ID       string    `json:"id"`
+	Agent    string    `json:"agent"`
+	Session  string    `json:"session"`
+	Chat     string    `json:"chat"`
+	Anchor   string    `json:"anchor,omitempty"`
+	Msgs     []string  `json:"msgs"`
+	Listen   string    `json:"listen,omitempty"`
 }
 
 func (g *Gateway) statePath() string {
@@ -460,6 +466,7 @@ func (g *Gateway) loadBindings() {
 	}
 	for _, x := range list {
 		bd := &binding{id: x.ID, agent: x.Agent, session: x.Session, chat: x.Chat, anchor: x.Anchor, listen: x.Listen}
+		g.restoreReceipts(bd, x.Receipts)
 		g.byID[bd.id] = bd
 		g.order = append(g.order, bd.id)
 		for _, m := range x.Msgs {
@@ -479,6 +486,22 @@ func (g *Gateway) saveSoon() {
 func (g *Gateway) flushBindings() {
 	g.mu.Lock()
 	g.saveTimer = nil
+	g.mu.Unlock()
+	if err := g.saveBindings(); err != nil {
+		g.log.Warn("saving IM bindings", "err", err)
+	}
+}
+
+func (g *Gateway) saveBindings() error {
+	p := g.statePath()
+	if p == "" {
+		return nil
+	}
+	// Serialize snapshots as well as writes: a delayed timer must not
+	// overwrite a newer receipt with an earlier snapshot.
+	g.saveMu.Lock()
+	defer g.saveMu.Unlock()
+	g.mu.Lock()
 	list := make([]savedBinding, 0, len(g.order))
 	msgs := map[string][]string{}
 	for k, b := range g.bindings {
@@ -492,20 +515,14 @@ func (g *Gateway) flushBindings() {
 			continue
 		}
 		sort.Strings(msgs[id])
-		list = append(list, savedBinding{ID: b.id, Agent: b.agent, Session: b.session, Chat: b.chat, Anchor: b.anchor, Msgs: msgs[id], Listen: b.listen})
+		list = append(list, savedBinding{ID: b.id, Agent: b.agent, Session: b.session, Chat: b.chat, Anchor: b.anchor, Msgs: msgs[id], Listen: b.listen, Receipts: slices.Clone(b.receipts)})
 	}
 	g.mu.Unlock()
-	p := g.statePath()
-	if p == "" {
-		return
-	}
 	data, err := json.Marshal(list)
 	if err != nil {
-		return
+		return err
 	}
-	g.saveMu.Lock()
-	defer g.saveMu.Unlock()
-	_ = atomicfile.WriteFile(p, data, 0o600)
+	return atomicfile.WriteFile(p, data, 0600)
 }
 
 // Name returns the gateway name.
@@ -1063,6 +1080,10 @@ func (g *Gateway) bind(b *binding, chat string, msgIDs ...string) {
 		if len(g.order) > maxBindings {
 			old := g.order[0]
 			g.order = g.order[1:]
+			prev := g.byID[old]
+			for _, r := range prev.receipts {
+				delete(g.received, bkey(prev.chat, r.Message))
+			}
 			delete(g.byID, old)
 			for k, x := range g.bindings {
 				if x.id == old {
@@ -1143,6 +1164,10 @@ func ParseMention(text string) (name, rest string, ok bool) {
 
 // Message implements Events.
 func (g *Gateway) Message(ctx context.Context, in Inbound) {
+	if in.Chat == "" || !g.claimMessage(in) {
+		return
+	}
+	defer g.releaseMessage(in)
 	name, rest, mention := ParseMention(in.Text)
 	var target *agent.Agent
 	var b *binding
@@ -1199,7 +1224,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		return
 	}
 	a := target
-	if a == nil || in.Chat == "" || (rest == "" && len(in.Attachments) == 0) {
+	if a == nil || (rest == "" && len(in.Attachments) == 0) {
 		return
 	}
 	b, err := g.conversation(in, a, false)
@@ -1239,13 +1264,17 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 			reply.Body += "（回复请在桌面查看）"
 		}
 	}
-	if ref, err := g.Post(ctx, reply); err == nil {
-		g.bind(b, in.Chat, ref.ID)
-		if streaming {
-			g.registerStreamCard(id, b, a.Spec().Name, ref)
+	ack := func() {
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if ref, err := g.Post(cctx, reply); err == nil {
+			g.bind(b, in.Chat, ref.ID)
+			if streaming {
+				g.registerStreamCard(id, b, a.Spec().Name, ref)
+			}
 		}
 	}
-	if _, err := a.Enqueue(agent.Input{ID: id, Session: b.session, Text: rest, From: from, Attachments: llmAtts, Tag: g.tag(b.id, in.MessageID)}); err != nil {
+	if err := g.enqueue(a, b, in.MessageID, agent.Input{ID: id, Session: b.session, Text: rest, From: from, Attachments: llmAtts, Tag: g.tag(b.id, in.MessageID)}, ack); err != nil {
 		g.forgetChatInput(id)
 		g.dropStreamCard(id)
 		g.log.Warn("im enqueue failed", "agent", b.agent, "err", err.Error())
@@ -1554,8 +1583,8 @@ func (g *Gateway) listen(in Inbound) {
 	from := in.User.display()
 	id := session.NewID("in") // noted first: see the mention path
 	g.noteChatInput(id)
-	if _, err := a.Enqueue(agent.Input{ID: id, Session: b.session, Text: fmt.Sprintf(ListenPrompt, from, text), From: from,
-		Tag: g.tag(b.id, in.MessageID), Mode: agent.ModeReadOnly}); err != nil {
+	if err := g.enqueue(a, b, in.MessageID, agent.Input{ID: id, Session: b.session, Text: fmt.Sprintf(ListenPrompt, from, text), From: from,
+		Tag: g.tag(b.id, in.MessageID), Mode: agent.ModeReadOnly}, nil); err != nil {
 		g.forgetChatInput(id)
 		g.log.Warn("im listen enqueue failed", "agent", a.ID(), "err", err.Error())
 	}

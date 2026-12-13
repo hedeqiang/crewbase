@@ -1,0 +1,102 @@
+package im_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/hedeqiang/crewbase/features/im"
+	"github.com/hedeqiang/crewbase/features/im/imtest"
+)
+
+func TestInboxConcurrentRedeliveryAndRestart(t *testing.T) {
+	e := imtest.New(t)
+	a := e.Agent("Kai")
+	dir := t.TempDir()
+	cfg := map[string]any{"stateDir": dir, "defaultAgent": a.ID(), "ratePerMinute": 6000}
+	f, g := start(t, e, cfg)
+	msg := im.Inbound{User: im.User{ID: "u-ada"}, Chat: "room", MessageID: "same", Text: "hello", Direct: true}
+	var wg sync.WaitGroup
+	for range 24 {
+		wg.Go(func() { g.Message(context.Background(), msg) })
+	}
+	wg.Wait()
+	if len(a.Queue()) != 1 || len(f.Posts()) != 1 {
+		t.Fatalf("queued %d acked %d", len(a.Queue()), len(f.Posts()))
+	}
+	// Simulate the crash window with only the pre-append reservation on disk.
+	p := filepath.Join(dir, "im-fake-threads.json")
+	snapshot, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !e.Host.Unload("imtest-fake") {
+		t.Fatal("unload")
+	}
+	if err = os.WriteFile(p, snapshot, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, g = start(t, e, cfg)
+	g.Message(context.Background(), msg)
+	if len(a.Queue()) != 1 || len(f.Posts()) != 0 {
+		t.Fatal("replayed after restart")
+	}
+	msg.Chat = "elsewhere"
+	g.Message(context.Background(), msg)
+	if len(a.Queue()) != 2 || len(f.Posts()) != 1 {
+		t.Fatal("suppressed a different room")
+	}
+	if !e.Host.Unload("imtest-fake") {
+		t.Fatal("unload")
+	}
+	_, g = start(t, e, cfg)
+	g.Message(context.Background(), msg)
+	if len(a.Queue()) != 2 {
+		t.Fatal("replayed after clean restart")
+	}
+}
+
+func TestInboxUnloggedReservationMayRetry(t *testing.T) {
+	e := imtest.New(t)
+	a := e.Agent("Kai")
+	dir := t.TempDir()
+	b, err := json.Marshal([]any{map[string]any{"id": "old", "agent": a.ID(), "session": a.Spec().Session, "chat": "room", "receipts": []any{map[string]string{"message": "m1", "input": "never-queued"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "im-fake-threads.json"), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, g := start(t, e, map[string]any{"stateDir": dir})
+	in := im.Inbound{User: im.User{ID: "u-ada"}, Chat: "room", MessageID: "m1", Text: "@kai hi", Direct: true}
+	g.Message(context.Background(), in)
+	g.Message(context.Background(), in)
+	if len(a.Queue()) != 1 {
+		t.Fatal(a.Queue())
+	}
+}
+
+func TestInboxUnavailableStateDoesNotAcknowledgeSuccess(t *testing.T) {
+	e := imtest.New(t)
+	a := e.Agent("Kai")
+	path := filepath.Join(t.TempDir(), "state")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, g := start(t, e, map[string]any{"stateDir": path})
+	in := im.Inbound{User: im.User{ID: "u-ada"}, Chat: "room", MessageID: "m1", Text: "@kai test"}
+	g.Message(context.Background(), in)
+	if len(a.Queue()) != 0 || len(f.Posts()) != 1 || f.Posts()[0].Msg.Body != "没能把消息交给 Kai，请稍后再试。" {
+		t.Fatal("acknowledged without persistent state")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	g.Message(context.Background(), in)
+	if len(a.Queue()) != 1 {
+		t.Fatal("failed acceptance suppressed retry")
+	}
+}
