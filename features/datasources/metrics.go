@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hedeqiang/crewbase/features/audit"
 	"github.com/hedeqiang/crewbase/features/brief"
 )
 
@@ -30,10 +31,11 @@ type Metric struct {
 }
 
 var (
-	metricLabel = regexp.MustCompile(`^[\p{L}\p{N}_-]{1,40}$`)
-	windowRE    = regexp.MustCompile(`(?i)([0-9]+)\s*(?:天|日|days?|d\b)`)
-	errMetric   = errors.New("请指定一个已授权的指标名或别名，支持最近 2 至 30 个完整自然日")
-	errSeries   = errors.New("指标结果不完整，请核对日期、分组、列名、脱敏和行数上限")
+	metricLabel       = regexp.MustCompile(`^[\p{L}\p{N}_-]{1,40}$`)
+	unsupportedPeriod = regexp.MustCompile(`(?i)今天|今日|上个?月|上周|本周|本月|今年|去年|季度|同比|前天|[0-9]+年|[0-9]+月|[0-9]+周|[0-9]{4}[-/][0-9]|today|last (month|year)|this (week|month)|[0-9]+ *weeks?`)
+	windowRE          = regexp.MustCompile(`(?i)([0-9]+)\s*(?:天|日|days?|d\b)`)
+	errMetric         = errors.New("请指定一个已授权的指标名或别名，支持最近 2 至 30 个完整自然日")
+	errSeries         = errors.New("指标结果不完整，请核对日期、分组、列名、脱敏和行数上限")
 )
 
 func (c DataSourceConfig) validateMetrics() error {
@@ -76,6 +78,10 @@ func metricQuestion(queries []VerifiedQuery, question string) (VerifiedQuery, in
 	if len(question) > 512 || strings.ContainsAny(question, ";；") {
 		return VerifiedQuery{}, 0, errMetric
 	}
+	if unsupportedPeriod.MatchString(question) {
+		return VerifiedQuery{}, 0, errMetric
+	}
+	question = strings.NewReplacer("一周", "7天", "两周", "14天", "七天", "7天", "十四天", "14天", "三十天", "30天", "两天", "2天").Replace(question)
 	days := 7
 	matches := windowRE.FindAllStringSubmatch(question, -1)
 	if len(matches) > 1 {
@@ -86,7 +92,7 @@ func metricQuestion(queries []VerifiedQuery, question string) (VerifiedQuery, in
 	} else if strings.Contains(question, "昨天") || strings.Contains(question, "昨日") || strings.Contains(question, "yesterday") {
 		days = 2
 	}
-	if days < 2 || days > 30 || strings.Contains(question, "今天") || strings.Contains(question, "上月") || strings.Contains(question, "上周") || strings.Contains(question, "today") {
+	if days < 2 || days > 30 {
 		return VerifiedQuery{}, 0, errMetric
 	}
 	var match VerifiedQuery
@@ -242,7 +248,20 @@ func (s *Service) metricReport(ctx context.Context, cfg DataSourceConfig, q Veri
 	if !s.currentSource(cfg) {
 		return MetricReport{}, errMetric
 	}
-	return buildSeries(q, res, days, now)
+	r, err := buildSeries(q, res, days, now)
+	if err != nil {
+		return MetricReport{}, err
+	}
+	if s.audit != nil {
+		_, err = s.audit.Record(audit.Entry{Type: "datasource/metric", Actor: "metric", Agent: agentID, Session: sessionID, Data: map[string]any{
+			"resultId": r.Evidence, "datasourceId": cfg.ID, "queryId": q.ID, "revision": r.Revision,
+			"from": r.Points[0].Day, "to": r.Points[len(r.Points)-1].Day, "groups": len(r.Contributions),
+		}})
+		if err != nil {
+			return MetricReport{}, errors.New("指标审计记录写入失败，请检查本机存储")
+		}
+	}
+	return r, nil
 }
 
 func (s *Service) currentSource(cfg DataSourceConfig) bool {
@@ -287,9 +306,9 @@ func (r MetricReport) Explanation() string {
 	change := r.Contributions[0]
 	unit := r.Metric.Unit
 	if r.Metric.Kind == "rate" {
-		return fmt.Sprintf("按%s拆分，%s 的变动贡献最大（%+.2f 个百分点），其中组内变化 %+.2f，结构变化 %+.2f。仅表示数值贡献，业务原因待核查。", r.Metric.Dimension, change.Segment, change.Impact, change.Within, change.Mix)
+		return fmt.Sprintf("按%s拆分，%s的变动贡献最大（%+.2f 个百分点），其中组内变化 %+.2f，结构变化 %+.2f。仅表示数值贡献，业务原因待核查。", r.Metric.Dimension, change.Segment, change.Impact, change.Within, change.Mix)
 	}
-	return fmt.Sprintf("按%s拆分，%s 的变动贡献最大（%+.2f %s）。业务原因待核查。", r.Metric.Dimension, change.Segment, change.Impact, unit)
+	return fmt.Sprintf("按%s拆分，%s的变动贡献最大（%+.2f %s）。业务原因待核查。", r.Metric.Dimension, change.Segment, change.Impact, unit)
 }
 
 func (r MetricReport) BriefText() string {

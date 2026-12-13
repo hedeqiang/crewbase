@@ -581,6 +581,9 @@ func (s *Service) executeSnapshot(ctx context.Context, cfg DataSourceConfig, req
 		return nil, fmt.Errorf("unsupported driver %q", cfg.Driver)
 	}
 
+	if err == nil && res != nil && res.ResultID == "" {
+		res.ResultID = ids.New("qr_", 6)
+	}
 	s.recordAudit(actor, agentID, sessionID, cfg, req, res, err)
 	if err != nil {
 		return nil, err
@@ -619,6 +622,7 @@ func (s *Service) recordAudit(actor, agentID, sessionID string, cfg DataSourceCo
 		data["ok"] = false
 	} else if res != nil {
 		data["ok"] = true
+		data["resultId"] = res.ResultID
 		data["rowCount"] = res.RowCount
 		data["durationMs"] = res.DurationMs
 		data["truncated"] = res.Truncated

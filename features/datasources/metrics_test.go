@@ -22,10 +22,13 @@ func TestMetricCatalog(t *testing.T) {
 	if _, _, err := metricQuestion(cfg.Verified, "支付率"); err == nil {
 		t.Fatal("ambiguous")
 	}
-	for _, ask := range []string{"未知", "近0天支付率", "支付率上周", "今天支付率", "近7天和14天支付率", "近90天支付率"} {
+	for _, ask := range []string{"未知", "近0天支付率", "支付率上周", "今天支付率", "近7天和14天支付率", "近90天支付率", "上个月支付率", "2026-12-11支付率", "支付率同比"} {
 		if _, _, err := metricQuestion([]VerifiedQuery{q}, ask); err == nil {
 			t.Fatal(ask)
 		}
+	}
+	if _, days, err := metricQuestion([]VerifiedQuery{q}, "近两周支付率"); err != nil || days != 14 {
+		t.Fatal(days, err)
 	}
 	q.Query = "DELETE FROM rates"
 	cfg.Verified = []VerifiedQuery{q}

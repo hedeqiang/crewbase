@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/features/audit"
 	"github.com/hedeqiang/crewbase/features/brief"
 	"github.com/hedeqiang/crewbase/features/datasources"
 	"github.com/hedeqiang/crewbase/features/im"
 	"github.com/hedeqiang/crewbase/features/im/imtest"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 func TestLocalMetricAsk(t *testing.T) {
@@ -33,7 +35,11 @@ func TestLocalMetricAsk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := datasources.NewService(dir, nil, nil)
+	if _, err := e.Host.Load(audit.Plugin, kernel.LoadOptions{Config: map[string]any{"dir": dir}}); err != nil {
+		t.Fatal(err)
+	}
+	log := kernel.Use[*audit.Service](e.Host.Root(), audit.ServiceKey)
+	s, err := datasources.NewService(dir, nil, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +56,15 @@ func TestLocalMetricAsk(t *testing.T) {
 	r, err := ask("近14天支付率为什么下降？")
 	if err != nil || r.Evidence == "" || r.Revision == "" || len(r.Points) != 14 || r.Points[13].Value != 75 || r.Delta != -10 || r.Model == "" || r.Advice == "" {
 		t.Fatalf("%+v %v", r, err)
+	}
+	for _, prefix := range []string{"datasource/query", "datasource/metric"} {
+		records, err := log.Log().Query(time.Time{}, time.Time{}, prefix, 0)
+		if err != nil || len(records) != 1 || !strings.Contains(string(records[0].Data), r.Evidence) {
+			t.Fatal("missing evidence", prefix, err)
+		}
+		if prefix == "datasource/metric" && (!strings.Contains(string(records[0].Data), r.Revision) || strings.Contains(string(records[0].Data), "mobile")) {
+			t.Fatal("invalid metric audit")
+		}
 	}
 	t.Logf("%s days=%d latest=%.2f delta=%.2f %s", r.Model, len(r.Points), r.Points[13].Value, r.Delta, r.Advice)
 	if len(r.Contributions) != 2 || r.Contributions[0].Segment != "mobile" || math.Abs(r.Contributions[0].Impact+10) > 1e-8 {
