@@ -32,12 +32,13 @@ const GrantTTL = time.Hour
 
 // ParkedDecision is a person's answer to an approval whose call was parked.
 type ParkedDecision struct {
-	Agent    string
-	Session  string
-	CallID   string
-	Tool     string
-	Summary  string
-	Decision approval.Decision
+	OriginInput string
+	Agent       string
+	Session     string
+	CallID      string
+	Tool        string
+	Summary     string
+	Decision    approval.Decision
 }
 
 // ParkedDecided is emitted (scoped to the agent) when a parked call's
@@ -69,7 +70,7 @@ type grant struct {
 func grantKey(call Call, tool *Tool, dec *Decision) grantScope {
 	policy, _ := call.Session.Last(session.TypeApprovalPolicy)
 	mode, _ := call.Session.Last(session.TypeModeChanged)
-	review, _ := json.Marshal([]any{call.Name, []byte(call.Args), call.Mode, call.Workspace, call.Roots, call.ReadRoots, call.Offline, dec.ReviewScope, dec.Category, dec.Summary, dec.Preview, dec.Reason, dec.Rememberable, dec.ConfirmRemember})
+	review, _ := json.Marshal([]any{call.OriginInput, call.Name, []byte(call.Args), call.Mode, call.Workspace, call.Roots, call.ReadRoots, call.Offline, dec.ReviewScope, dec.Category, dec.Summary, dec.Preview, dec.Reason, dec.Rememberable, dec.ConfirmRemember})
 	return grantScope{call.Agent, call.Session.ID(), tool, sha256.Sum256(review), policy.Seq, mode.Seq}
 }
 

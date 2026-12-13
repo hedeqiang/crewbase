@@ -128,6 +128,11 @@ func (g *Gateway) trimReceipts(b *binding) {
 	}
 }
 
+// AllowsInput is the last check before a tool, including after approval.
+func (g *Gateway) AllowsInput(in agent.Input) bool {
+	return g.authorizedBinding(in) != nil
+}
+
 // AuthorizeInput rechecks the platform identity and original route after a
 // queue delay or restart. A running turn is cancelled on gateway disposal.
 func (g *Gateway) AuthorizeInput(in agent.Input) (context.Context, bool) {

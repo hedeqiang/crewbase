@@ -58,7 +58,7 @@ test-assistant:
 	@test -n "$$CREWBASE_LOCAL_URL" && test -n "$$CREWBASE_LOCAL_MODEL" || { echo "Set CREWBASE_LOCAL_URL and CREWBASE_LOCAL_MODEL (see docs/10-assistant-validation.md)" >&2; exit 1; }
 	go test -race -count=1 ./capabilities/approval ./core/tools ./features/schedule ./features/followups ./features/routines ./features/workflows ./features/memory ./features/library ./features/taskboard ./features/subagent ./features/computertools ./features/teams ./features/webhooks ./features/im
 	cd apps/web && pnpm test
-	go test -race -count=1 -tags live ./test/live -run '^TestLocal(Code|IM|FeishuMembers|FeishuReconnect|Library|Memory|ProjectLabel|Recovery|RoutineRevision)$$' -v
+	go test -race -count=1 -tags live ./test/live -run '^TestLocal(Code|IM|IMParked|FeishuMembers|FeishuReconnect|Library|Memory|ProjectLabel|Recovery|RoutineRevision)$$' -v
 
 # A benchmark, not a pass/fail smoke test. MISS lines identify wrong answers.
 .PHONY: measure-assistant

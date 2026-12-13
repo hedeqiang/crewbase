@@ -126,6 +126,8 @@ type Input struct {
 	Session string `json:"session"`
 	Text    string `json:"text"`
 	From    string `json:"from,omitempty"`
+	// OriginInput binds an IM approval continuation to the original queue entry.
+	OriginInput string `json:"originInput,omitempty"`
 	// SenderID is the original IM identity, independent of the display name.
 	SenderID string        `json:"senderId,omitempty"`
 	Model    *llm.ModelRef `json:"model,omitempty"` // composer override for this input

@@ -51,6 +51,9 @@ type Call struct {
 	Args    json.RawMessage  `json:"args"`
 	Agent   string           `json:"agent"`
 	Session *session.Session `json:"-"`
+	// OriginInput prevents an unrelated turn from consuming an IM approval.
+	OriginInput string      `json:"-"`
+	CheckAccess func() bool `json:"-"`
 	// Mode is the effective run mode preset for this call (read-only,
 	// sandbox, host), carried per call, never fixed on providers.
 	Mode string `json:"mode,omitempty"`
@@ -468,7 +471,16 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 		exe.Result, exe.Denied = Errorf("denied: %s", reason), true
 		return r.finish(ctx, d, exe, true)
 	}
+	checkAccess := func() bool { return call.CheckAccess == nil || call.CheckAccess() }
+	if !checkAccess() {
+		exe.Result, exe.Denied = Errorf("denied: original request is no longer authorized"), true
+		return r.finish(ctx, d, exe, true)
+	}
 	if dec.Verdict == Ask {
+		if call.OriginInput != "" {
+			// A chat approval must not create an agent-wide grant.
+			dec.Rememberable = false
+		}
 		svc, ok := kernel.Lookup[*approval.Service](c, approval.ServiceKey)
 		dd := approval.Decision{Outcome: approval.OutcomeUnavailable, Message: "approval service unavailable"}
 		if ok && ss != nil {
@@ -491,7 +503,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 								OnRemember.Emit(d, Remembered{Agent: call.Agent, Category: dec.Category, Confirmed: late.Confirmed || !dec.ConfirmRemember})
 							}
 						}
-						ParkedDecided.Emit(d, ParkedDecision{Agent: call.Agent, Session: ss.ID(), CallID: call.ID, Tool: call.Name, Summary: dec.Summary, Decision: late})
+						ParkedDecided.Emit(d, ParkedDecision{OriginInput: call.OriginInput, Agent: call.Agent, Session: ss.ID(), CallID: call.ID, Tool: call.Name, Summary: dec.Summary, Decision: late})
 					})
 				if parked {
 					exe.Result, exe.Parked = Text(ParkedResult), true
@@ -509,7 +521,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 			return r.finish(ctx, d, exe, true)
 		}
 		current, visible := r.Get(call.Agent, call.Name)
-		if !visible || current != tool || ctx.Err() != nil || ss.Meta().Deleted || approval.Policy(ss) == approval.PolicyNever {
+		if !visible || current != tool || ctx.Err() != nil || !checkAccess() || ss.Meta().Deleted || approval.Policy(ss) == approval.PolicyNever {
 			exe.Result, exe.Denied = Errorf("denied: the tool or session changed during approval"), true
 			return r.finish(ctx, d, exe, true)
 		}
@@ -535,6 +547,10 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 				res, err = Errorf("tool %s crashed: %v", cl.Name, rec), nil
 			}
 		}()
+		if !checkAccess() {
+			exe.Denied = true
+			return Errorf("denied: original request is no longer authorized"), nil
+		}
 		return tool.Execute(ctx, cl)
 	})
 	if err != nil {

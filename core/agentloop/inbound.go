@@ -13,6 +13,13 @@ import (
 // alone would disappear precisely when a disabled gateway must deny access.
 type inboundGateway interface {
 	AuthorizeInput(agent.Input) (context.Context, bool)
+	AllowsInput(agent.Input) bool
+}
+
+func (l *loop) authorizedIM(a *agent.Agent, in agent.Input) bool {
+	name, _, _ := strings.Cut(strings.TrimPrefix(in.Tag, "im:"), ":")
+	gateway, ok := kernel.Lookup[inboundGateway](l.c, "im."+name)
+	return ok && in.Agent == a.ID() && gateway.AllowsInput(in)
 }
 
 func (l *loop) inboundContext(a *agent.Agent, in agent.Input) (context.Context, error) {

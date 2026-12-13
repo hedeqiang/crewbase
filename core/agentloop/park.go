@@ -19,11 +19,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -47,10 +49,11 @@ const (
 const ApprovalTag = "approval:"
 
 type parkedCall struct {
-	Agent   string `json:"agent"`
-	Session string `json:"session"`
-	CallID  string `json:"callId"`
-	Tool    string `json:"tool"`
+	OriginInput string `json:"originInput,omitempty"`
+	Agent       string `json:"agent"`
+	Session     string `json:"session"`
+	CallID      string `json:"callId"`
+	Tool        string `json:"tool"`
 }
 
 const (
@@ -155,7 +158,7 @@ func (l *loop) startParking() {
 	l.parked.path = filepath.Join(l.agents.Root(), "parked.json")
 	for _, p := range l.parked.load() { // left over from before a restart
 		if a, ok := l.agents.Get(p.Agent); ok {
-			_, _ = a.Enqueue(agent.Input{Session: p.Session, Tag: ApprovalTag + p.CallID, Text: sprintf(LostNote, p.Tool)})
+			l.continueApproval(a, p, sprintf(LostNote, p.Tool))
 		}
 	}
 	l.parked.mu.Lock()
@@ -190,13 +193,45 @@ func (l *loop) startParking() {
 			}
 			text = sprintf(ExpiredNote, reason)
 		}
-		_, _ = a.Enqueue(agent.Input{Session: pd.Session, Tag: ApprovalTag + pd.CallID, Text: text})
+		l.continueApproval(a, parkedCall{Agent: pd.Agent, Session: pd.Session, CallID: pd.CallID, OriginInput: pd.OriginInput}, text)
 	})
+}
+
+// Recover identity from the durable queue, never from an approval summary.
+// Keep the IM tag so the driver rechecks the gateway before continuing.
+func (l *loop) continueApproval(a *agent.Agent, p parkedCall, text string) {
+	ss, err := l.agents.Sessions().Get(p.Session)
+	if err != nil || ss.Meta().Deleted {
+		return
+	}
+	in := agent.Input{Session: p.Session, Tag: ApprovalTag + p.CallID, Text: text}
+	if p.OriginInput != "" || ss.Meta().Kind == "im" {
+		for ev := range ss.Backward() {
+			if ev.Agent != a.ID() || ev.Type != session.TypeInputQueued {
+				continue
+			}
+			var src agent.Input
+			if ev.Decode(&src) != nil || src.ID != p.OriginInput || src.ID == "" {
+				continue
+			}
+			if src.Session == p.Session && src.Agent == a.ID() && strings.HasPrefix(src.Tag, "im:") && src.Scope != "" && src.SenderID != "" {
+				in.Tag, in.Mode, in.SenderID, in.Scope, in.OriginInput = src.Tag, src.Mode, src.SenderID, src.Scope, src.ID
+			}
+			break
+		}
+		if in.OriginInput == "" {
+			_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"text": "审批无法关联到原即时通讯请求，已停止"})
+			return
+		}
+	}
+	if _, err := a.Enqueue(in); err != nil {
+		_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"text": "审批后无法恢复原任务，已停止"})
+	}
 }
 
 // parkedNow records a call that stopped waiting for its approval.
 func (l *loop) parkedNow(agentID, session string, exe tools.Execution) {
-	l.parked.add(parkedCall{Agent: agentID, Session: session, CallID: exe.Call.ID, Tool: exe.Call.Name})
+	l.parked.add(parkedCall{OriginInput: exe.Call.OriginInput, Agent: agentID, Session: session, CallID: exe.Call.ID, Tool: exe.Call.Name})
 }
 
 // replyInsteadOfApproval runs whenever an agent's queue changes. While a

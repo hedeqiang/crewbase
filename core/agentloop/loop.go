@@ -547,6 +547,15 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 			ID: tc.ID, Name: name, Args: args, Agent: agentID, Session: ss,
 			Mode: effMode, Workspace: ws, Roots: rw, ReadRoots: ro,
 		}
+		if strings.HasPrefix(in.Tag, "im:") {
+			c.OriginInput = in.OriginInput
+			if c.OriginInput == "" {
+				c.OriginInput = in.ID
+			}
+			c.CheckAccess = func() bool {
+				return ctx.Err() == nil && l.authorizedIM(a, in)
+			}
+		}
 		par := len(calls) > 1 && l.canRunParallel(agentID, ss, ssKind, c)
 		prep[i] = preparedCall{call: c, parallel: par}
 	}

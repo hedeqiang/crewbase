@@ -13,9 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/im"
 	"github.com/hedeqiang/crewbase/features/im/imtest"
 	"github.com/hedeqiang/crewbase/features/router"
@@ -189,5 +192,69 @@ func TestLocalFeishuMembers(t *testing.T) {
 	}
 	if !strings.Contains(p[0], "18 and 27") || !strings.Contains(p[1], "13 and 21") || strings.Contains(p[1], "18 and 27") || !strings.Contains(p[2], "18 and 27") || strings.Contains(p[2], "13 and 21") {
 		t.Fatal("unexpected cross-member context or lost history")
+	}
+}
+
+// The fixture selects a harmless test tool and parks the real approval.
+// Only an authorized continuation may reach the local model after reload.
+func TestLocalIMParked(t *testing.T) {
+	state := t.TempDir()
+	e, a, obs := localAgent(t)
+	root := e.Host.Root()
+	f := imtest.NewFake()
+	cfg := map[string]any{"defaultAgent": a.ID(), "stateDir": state, "allowUsers": []string{"one", "two"}, "approvals": false, "relayReplies": true}
+	load := func() *im.Gateway {
+		if _, err := e.Host.Load(imtest.Plugin("feishu", f), kernel.LoadOptions{Config: cfg}); err != nil {
+			t.Fatal(err)
+		}
+		return kernel.Use[*im.Gateway](root, im.ServicePrefix+"feishu")
+	}
+	g := load()
+	a.Pause()
+	for _, user := range []string{"two", "one"} {
+		g.Message(t.Context(), im.Inbound{User: im.User{ID: user, Name: "Sam"}, Chat: "room", Direct: true, MessageID: user, Text: "synthetic request"})
+	}
+	q := a.Queue()
+	if len(q) != 2 {
+		t.Fatal("expected two queued inputs")
+	}
+	for i, in := range q {
+		if !a.Cancel(in.ID) {
+			t.Fatal("fixture failed to take input")
+		}
+		ss, err := e.Agents.Sessions().Get(in.Session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := tools.Call{Agent: a.ID(), Session: ss, ID: session.NewID("call"), OriginInput: in.ID, Name: "deploy", Args: []byte("{}")}
+		done := make(chan tools.Execution, 1)
+		go func() { done <- e.Tools.Run(t.Context(), root, call) }()
+		req := e.WaitPending(1)[0]
+		if req.Rememberable || !e.Tools.Park(a.ID()) || !imtest.Recv(t, (<-chan tools.Execution)(done)).Parked {
+			t.Fatal("not parked")
+		}
+		e.Tools.Unpark(a.ID())
+		if !e.Inbox.DecidePending(req, approval.Decision{Outcome: approval.OutcomeRejected, Message: "/no_think Say only OK."}) {
+			t.Fatal("missing approval")
+		}
+		imtest.Eventually(t, func() bool { return len(a.Queue()) == 2 })
+		if a.Queue()[1].OriginInput != q[i].ID {
+			t.Fatal("wrong request")
+		}
+	}
+	if !e.Host.Unload("imtest-feishu") {
+		t.Fatal("unload")
+	}
+	cfg["allowUsers"] = []string{"one"}
+	g = load()
+	a.Resume()
+	if !agentloop.WaitIdle(a, 90*time.Second) {
+		t.Fatal("model timeout")
+	}
+	imtest.Eventually(t, func() bool { return len(f.Posts()) >= 3 })
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if len(obs.prompts) != 1 || !strings.Contains(obs.prompts[0], "[Not approved]") || len(f.Posts()) != 3 || f.Posts()[2].Msg.ReplyTo != "one" || len(g.DeliveryIssues()) != 0 {
+		t.Fatal("unexpected model invocation or destination")
 	}
 }

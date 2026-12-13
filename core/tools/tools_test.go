@@ -362,13 +362,16 @@ func TestPostExecuteRunsOnCancelledCtxAndSkipsResultOnCallAppendFailure(t *testi
 }
 
 func TestParkedGrantRechecksScope(t *testing.T) {
-	for _, change := range []string{"unchanged", "workspace", "policy", "mode", "deleted", "unloaded", "audit"} {
+	for _, change := range []string{"unchanged", "workspace", "policy", "mode", "deleted", "unloaded", "audit", "other input"} {
 		t.Run(change, func(t *testing.T) {
 			h, reg, ss := setup(t)
 			h.Load(greetTool, kernel.LoadOptions{})
 			askAll(h)
 			inbox := kernel.Use[*approval.Inbox](h.Root(), approval.InboxKey)
 			c := call(ss, "kai", "greet", map[string]string{"name": "Al"})
+			if change == "other input" {
+				c.OriginInput = "first-input"
+			}
 			first := c.ID
 			late := make(chan struct{}, 1)
 			tools.ParkedDecided.Listen(h.Root(), func(tools.ParkedDecision) { late <- struct{}{} })
@@ -393,6 +396,8 @@ func TestParkedGrantRechecksScope(t *testing.T) {
 			}
 			c.ID = session.NewID("retry")
 			switch change {
+			case "other input":
+				c.OriginInput = "another-input"
 			case "workspace":
 				c.Workspace = "a different directory"
 			case "mode":
@@ -411,7 +416,7 @@ func TestParkedGrantRechecksScope(t *testing.T) {
 			}
 			done = run(c)
 			switch change {
-			case "workspace", "mode", "unloaded":
+			case "workspace", "mode", "unloaded", "other input":
 				waitPending(t, inbox, 1)
 				inbox.Decide(c.ID, approval.Decision{Outcome: approval.OutcomeRejected})
 			}
@@ -432,5 +437,37 @@ func TestParkedGrantRechecksScope(t *testing.T) {
 				t.Fatal("retry stalled")
 			}
 		})
+	}
+}
+
+func TestAccessRevokedDuringApproval(t *testing.T) {
+	h, reg, ss := setup(t)
+	h.Load(greetTool, kernel.LoadOptions{})
+	askAll(h)
+	inbox := kernel.Use[*approval.Inbox](h.Root(), approval.InboxKey)
+	c := call(ss, "kai", "greet", map[string]string{"name": "Al"})
+	access := make(chan struct{})
+	c.CheckAccess = func() bool {
+		select {
+		case <-access:
+			return false
+		default:
+			return true
+		}
+	}
+	done := make(chan tools.Execution, 1)
+	go func() { done <- reg.Run(t.Context(), h.Root(), c) }()
+	waitPending(t, inbox, 1)
+	close(access)
+	if !inbox.Decide(c.ID, approval.Decision{Outcome: approval.OutcomeAllowedOnce}) {
+		t.Fatal("missing approval")
+	}
+	select {
+	case result := <-done:
+		if !result.Denied || !result.Result.IsError {
+			t.Fatal("ran after revocation", result)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stalled after approval")
 	}
 }
