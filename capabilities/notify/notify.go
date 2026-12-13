@@ -151,6 +151,9 @@ func (n Notification) allows(ch Channel) bool {
 type Service struct {
 	mu       sync.Mutex
 	channels []Channel
+	// Private conversations may reach only the event stream, where the
+	// gateway checks the subscriber. Native and shared channels lack that identity.
+	private func(string, string) bool
 	// enabled[kind][channel] set by channel config; missing = default policy
 	enabled map[string]map[string]bool
 	prefs   Prefs // the person's choices, override enabled
@@ -308,6 +311,7 @@ func defaultOn(kind string) bool { return kind != KindModelSwitch }
 
 // Send delivers n to every enabled channel; errors are joined.
 func (s *Service) Send(ctx context.Context, n Notification) []error {
+	private := s.private != nil && s.private(n.Agent, n.Session)
 	s.mu.Lock()
 	s.seq++
 	if n.ID == "" {
@@ -321,6 +325,9 @@ func (s *Service) Send(ctx context.Context, n Notification) []error {
 	for _, ch := range s.channels {
 		if quiet {
 			break
+		}
+		if _, local := ch.(desktop); private && !local {
+			continue
 		}
 		if n.allows(ch) && s.enabledLocked(n.Kind, settingsName(ch)) {
 			targets = append(targets, ch)
@@ -395,6 +402,13 @@ var Plugin = kernel.Register(kernel.Spec{
 	Description: "Notification service with the desktop channel.",
 	Apply: func(c *kernel.Context) error {
 		s := NewService()
+		s.private = func(id, sid string) bool {
+			if id == "" && sid == "" {
+				return false
+			}
+			reg, ok := kernel.Lookup[interface{ PrivateContext(string, string) bool }](c, "agents")
+			return ok && reg.PrivateContext(id, sid)
+		}
 		s.AddChannel(c, desktop{h: c.Host()})
 		return c.Provide(ServiceKey, s)
 	},

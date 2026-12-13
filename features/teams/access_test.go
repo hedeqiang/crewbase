@@ -526,6 +526,36 @@ func TestPrivateAssistant(t *testing.T) {
 	if code, _ := e.do(t, tok, "POST", "/api/channels", map[string]any{"name": "leak", "members": []string{id}}); code == 200 {
 		t.Fatal("shared")
 	}
+	reg := kernel.Use[*agent.Registry](e.h.Root(), agent.ServiceKey)
+	mine, _ := reg.Get(id)
+	mine.Pause()
+	done := make(chan agentloop.TurnEndEvent, 1)
+	agentloop.TurnEnded.Listen(e.h.Root(), func(ev agentloop.TurnEndEvent) {
+		if ev.Agent == id {
+			done <- ev
+		}
+	})
+	if _, err := mine.Enqueue(agent.Input{Session: s, Text: "queued while authorized"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := kernel.Use[*members.Service](e.h.Root(), members.ServiceKey).Remove(bob); err != nil {
+		t.Fatal(err)
+	}
+	mine.Resume()
+	select {
+	case ev := <-done:
+		if ev.Status != "rejected" || !strings.Contains(ev.Error, "owner") {
+			t.Fatal(ev)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("queue stalled")
+	}
+	if err := reg.Delete(id); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := e.do(t, tok, "GET", "/api/sessions/"+s+"/events", nil); code != 404 {
+		t.Fatal("orphan", code)
+	}
 }
 
 func TestAssistantWorkRecovery(t *testing.T) {

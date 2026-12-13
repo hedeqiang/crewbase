@@ -19,9 +19,11 @@ import (
 	"github.com/hedeqiang/crewbase/features/api"
 	"github.com/hedeqiang/crewbase/features/followups"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/features/heartbeat"
 	"github.com/hedeqiang/crewbase/features/im/imtest"
 	"github.com/hedeqiang/crewbase/features/memory"
 	"github.com/hedeqiang/crewbase/features/router"
+	"github.com/hedeqiang/crewbase/features/runmode"
 	"github.com/hedeqiang/crewbase/features/schedule"
 	"github.com/hedeqiang/crewbase/features/workitems"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -38,7 +40,13 @@ func TestMagpieAssistant(t *testing.T) {
 	for _, model := range strings.Split(models, ",") {
 		t.Run(model, func(t *testing.T) {
 			e := imtest.New(t)
-			for _, s := range []kernel.Spec{llm.Plugin, magpie.Plugin, router.Plugin, agentloop.Plugin, gateway.Plugin, api.Plugin, schedule.Plugin, followups.Plugin, workitems.Plugin, memory.Plugin, memory.WorkingPlugin} {
+			now := time.Now()
+			sc, err := schedule.New(e.Host.Root(), t.TempDir(), func() time.Time { return now })
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.Host.Root().MustProvide(schedule.ServiceKey, sc)
+			for _, s := range []kernel.Spec{llm.Plugin, magpie.Plugin, router.Plugin, agentloop.Plugin, gateway.Plugin, api.Plugin, runmode.Plugin, heartbeat.Plugin, followups.Plugin, workitems.Plugin, memory.Plugin, memory.WorkingPlugin} {
 				cfg := map[string]any{"root": t.TempDir(), "dir": t.TempDir(), "addr": "127.0.0.1:0", "token": "test", "rescanInterval": "0"}
 				if _, err := e.Host.Load(s, kernel.LoadOptions{Config: cfg}); err != nil {
 					t.Fatal(err)
@@ -124,6 +132,40 @@ func TestMagpieAssistant(t *testing.T) {
 			if !ok || last.Decode(&hit) != nil || hit.Name != "my_work" || hit.IsError || !strings.Contains(hit.Content, "LIME73") {
 				t.Fatal("missing my_work receipt")
 			}
+			// Advance only the scheduler. The actual follow-up still goes through
+			// the queue, model, read-only tool policy and notification store.
+			e.Tools.Restrict(a.Ctx(), func(name string) bool { return name == "my_work" })
+			now = jobs[0].Due.Add(time.Second)
+			sc.Tick(t.Context())
+			sc.Tick(t.Context())
+			tick := time.NewTicker(50 * time.Millisecond)
+			defer tick.Stop()
+			deadline := time.After(90 * time.Second)
+		waitFollowup:
+			for {
+				select {
+				case <-tick.C:
+					for _, p := range e.Inbox.Pending() {
+						if p.Tool != "my_work" || p.Session != home.Meta.ID || p.Agent != a.ID() {
+							t.Fatal(p.Tool)
+						}
+						e.Inbox.Decide(p.CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce})
+					}
+				case ev := <-done:
+					t.Logf("follow-up %s %s: %q", ev.Session, ev.Status, ev.Text)
+					if ev.Session != home.Meta.ID || ev.Input.Tag != "followup:"+jobs[0].ID || ev.Input.Mode != agent.ModeReadOnly || ev.Status != "completed" || ev.Text == "" {
+						t.Fatal(ev.Error, ev.Input)
+					}
+					break waitFollowup
+				case <-deadline:
+					t.Fatal("follow-up timeout")
+				}
+			}
+			hb := kernel.Use[*heartbeat.Service](root, heartbeat.ServiceKey)
+			imtest.Eventually(t, func() bool {
+				ns := hb.Nudges()
+				return len(ns) == 1 && ns[0].Session == home.Meta.ID && ns[0].Source == "followup:"+jobs[0].ID && len(kernel.Use[*followups.Service](root, followups.ServiceKey).List(a.ID())) == 0
+			})
 		})
 	}
 }

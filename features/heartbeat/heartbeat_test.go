@@ -27,6 +27,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/heartbeat"
 	"github.com/hedeqiang/crewbase/features/memory"
 	"github.com/hedeqiang/crewbase/features/router"
+	"github.com/hedeqiang/crewbase/features/workitems"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/mock"
 )
@@ -689,5 +690,51 @@ func TestTickSchedulePendingApprovalAndReload(t *testing.T) {
 	}
 	if got := svc2.Nudges(); len(got) != 1 || got[0].ID != nudges[0].ID {
 		t.Fatalf("reloaded nudges mismatch: %+v", got)
+	}
+}
+
+func TestPersonalBriefAndFollowup(t *testing.T) {
+	e := newTestEnv(t, true)
+	if _, err := e.h.Load(workitems.Plugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	a, err := e.agents.Create(agent.Spec{Name: "Mine", Kind: agent.KindAssistant})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	ss.MustAppend("board/task", a.ID(), map[string]string{"id": "1", "title": "private", "status": "blocked"})
+	check := func(day, hour, min, want int) {
+		t.Helper()
+		now := time.Date(2026, 12, day, hour, min, 0, 0, time.Local)
+		e.svc.SetClock(func() time.Time { return now })
+		e.svc.CheckBrief(t.Context(), a)
+		if ns := e.svc.Nudges(); len(ns) != want {
+			t.Fatalf("%v got %+v want %d", now, ns, want)
+		}
+	}
+	check(1, 8, 55, 0)
+	e.notify.SetDoNotDisturb(time.Now().Add(time.Hour))
+	check(1, 9, 0, 0)
+	e.notify.SetDoNotDisturb(time.Time{})
+	check(1, 9, 6, 1)
+	if n := e.svc.Nudges()[0]; n.Source != "daily:2026-12-01" || n.Body != "异常或受阻 1 项" {
+		t.Fatal(n)
+	}
+	e.h.Unload(heartbeat.Plugin.Name)
+	if _, err := e.h.Load(heartbeat.Plugin, kernel.LoadOptions{Config: map[string]any{"dir": e.root}}); err != nil {
+		t.Fatal(err)
+	}
+	e.svc = kernel.Use[*heartbeat.Service](e.h.Root(), heartbeat.ServiceKey)
+	check(1, 10, 0, 1)
+	check(2, 10, 0, 1)
+	ss.MustAppend("board/task", a.ID(), map[string]string{"id": "2", "title": "private2", "status": "blocked"})
+	check(2, 10, 6, 2)
+	ev := agentloop.TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: agent.Input{Tag: "followup:x", Scope: e.agents.ConversationScope(a.ID(), ss.ID())}, TurnEnd: agentloop.TurnEnd{Status: "completed"}, Text: "checked"}
+	for range 2 {
+		agentloop.TurnEnded.Emit(kernel.For(e.h, a.ID()), ev)
+	}
+	if ns := e.svc.Nudges(); len(ns) != 3 {
+		t.Fatal(ns)
 	}
 }

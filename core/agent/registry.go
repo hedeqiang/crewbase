@@ -217,7 +217,11 @@ func (r *Registry) Create(spec Spec) (*Agent, error) {
 	}
 
 	spec.Created = time.Now().UTC()
-	ss, err := r.sessions.Create(session.Meta{Kind: "agent", Title: spec.Name, Agents: []string{spec.ID}, Folder: spec.Folder})
+	meta := session.Meta{Kind: "agent", Title: spec.Name, Agents: []string{spec.ID}, Folder: spec.Folder}
+	if spec.Kind == KindAssistant {
+		meta.PrivateAgent = spec.ID
+	}
+	ss, err := r.sessions.Create(meta)
 	if err != nil {
 		r.unreserve(spec.ID)
 		return nil, err

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 // ConversationScope binds delayed work to the conversation, its participants
@@ -59,6 +61,9 @@ func (r *Registry) PrivateContext(actor, id string) bool {
 		if err != nil {
 			break
 		}
+		if m.PrivateAgent != "" {
+			return true
+		}
 		for _, aid := range m.Agents {
 			if a, ok := r.Get(aid); ok && a.Spec().Personal() {
 				return true
@@ -70,4 +75,17 @@ func (r *Registry) PrivateContext(actor, id string) bool {
 		id = m.Parent
 	}
 	return false
+}
+
+// AssistantActive also guards queued work and approvals that outlive the
+// device connection. A member cannot run before access services are ready.
+func (a *Agent) AssistantActive() bool {
+	sp := a.Spec()
+	if sp.Kind != KindAssistant {
+		return true
+	}
+	if access, ok := kernel.Lookup[interface{ AssistantActive(Spec) bool }](a.Ctx(), "access"); ok {
+		return access.AssistantActive(sp)
+	}
+	return sp.Owner == "" && sp.TeamID() == DefaultTeam
 }

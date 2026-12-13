@@ -3,7 +3,7 @@ import { API, teamOf, type WorkItem } from "../api";
 import { t, type Key } from "../i18n";
 import { usePolling } from "../lib/usePolling";
 import { errMsg } from "../lib/errors";
-import { openAssistant, openSession, openSubRun, toastError, useStore } from "../store";
+import { refreshNudges, openAssistant, openSession, openSubRun, toastError, useStore } from "../store";
 import { Head } from "./settings/Head";
 import "../styles/my-work.css";
 
@@ -21,6 +21,16 @@ export function MyWork() {
 }
 
 function WorkList({ id }: { id: string }) {
+  const nudges = useStore((s) => s.nudges);
+  const inbox = nudges.filter((n) => n.agent === id && n.status === "unread");
+  const ack = async (key: string, action: "seen" | "snooze" | "dismiss") => {
+    try {
+      await API.ackNudge(key, action);
+      await refreshNudges();
+    } catch (e) {
+      toastError(e);
+    }
+  };
   const [items, setItems] = useState<WorkItem[]>();
   const [error, setError] = useState("");
   const [tab, setTab] = useState<typeof groups[number]>();
@@ -51,6 +61,15 @@ function WorkList({ id }: { id: string }) {
   return <>
     <Head title={t("jobs.title")} sub={t("jobs.note")} />
     <div className="my-work">
+      {inbox.map((n) => <article key={n.id}>
+        <strong>{n.title}</strong>
+        <p>{n.body}</p>
+        <footer>
+          {!n.source?.startsWith("daily:") && <button className="btn sm" onClick={() => { void ack(n.id, "seen"); openSession(n.session); }}>{t("hb.open")}</button>}
+          <button className="btn sm" onClick={() => void ack(n.id, "snooze")}>{t("hb.snooze1h")}</button>
+          <button className="btn sm" onClick={() => void ack(n.id, "dismiss")}>{t("hb.dismiss")}</button>
+        </footer>
+      </article>)}
       <div className="seg">
         {groups.map((g) => <button key={g} type="button" aria-pressed={g === selected} onClick={() => setTab(g)}>{label(g)} · {items?.filter((i) => group(i) === g).length ?? 0}</button>)}
       </div>

@@ -141,6 +141,12 @@ func (s *Service) SessionVisible(w Who, id string) bool {
 			return false
 		}
 	}
+	if m.PrivateAgent != "" {
+		a, ok := s.agents.Get(m.PrivateAgent)
+		if !ok || a.Spec().Kind != agent.KindAssistant || !s.AgentVisible(w, a) {
+			return false
+		}
+	}
 	child := m.Kind == "subagent" && m.Parent != "" && m.Parent != id
 	if child && !s.SessionVisible(w, m.Parent) {
 		return false

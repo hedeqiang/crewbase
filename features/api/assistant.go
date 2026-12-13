@@ -59,7 +59,7 @@ func (h *handlers) assistant(_ context.Context, r *gateway.Request) (any, error)
 		return nil, err
 	}
 	if b.Fresh {
-		ss, err = h.sessions.Create(session.Meta{Kind: "agent", Title: agent.ChatDefaultName, Agents: []string{a.ID()}, Folder: b.Folder, Team: b.Team})
+		ss, err = h.sessions.Create(session.Meta{Kind: "agent", PrivateAgent: a.ID(), Title: agent.ChatDefaultName, Agents: []string{a.ID()}, Folder: b.Folder, Team: b.Team})
 		if err != nil {
 			return nil, err
 		}

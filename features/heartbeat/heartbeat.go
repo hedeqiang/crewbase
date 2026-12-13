@@ -164,6 +164,8 @@ func cloneConfig(cfg Config) Config {
 
 // Nudge is a proactive contextual message surfaced to the user.
 type Nudge struct {
+	Source      string     `json:"source,omitempty"`
+	Digest      string     `json:"digest,omitempty"`
 	ID          string     `json:"id"`
 	Agent       string     `json:"agent"`
 	Session     string     `json:"session"`
@@ -204,6 +206,7 @@ type PulseResult struct {
 }
 
 type agentRuntime struct {
+	nextBrief   time.Time
 	lastPulse   *time.Time
 	lastOutcome string
 	lastSignals []string
@@ -593,6 +596,14 @@ func (s *Service) pulse(ctx context.Context, agentID string, manual bool) (Pulse
 
 	signals := s.collectSignals(a, checklist, now)
 
+	if !manual && a.Spec().Kind == agent.KindAssistant && checklist == "" && len(signals) > 0 {
+		// Do not re-query a model for the same unresolved personal reminder.
+		for _, n := range s.Nudges() {
+			if n.Agent == agentID && n.Source == "" && slices.Equal(n.Signals, signals) && (n.Status == NudgeUnread || n.Status == NudgeSnoozed || now.Sub(n.Time) < 24*time.Hour) {
+				return recordSkip(OutcomeSkippedIdle), nil
+			}
+		}
+	}
 	if !manual && len(signals) == 0 && strings.TrimSpace(checklist) == "" {
 		return recordSkip(OutcomeSkippedIdle), nil
 	}
@@ -645,7 +656,9 @@ func (s *Service) pulse(ctx context.Context, agentID string, manual bool) (Pulse
 	lp := now.UTC()
 	np := now.Add(time.Duration(intervalMin) * time.Minute).UTC()
 	rt.lastPulse = &lp
-	rt.lastOutcome = OutcomeTriggered
+	if _, pending := s.inFlight[pulseID]; pending {
+		rt.lastOutcome = OutcomeTriggered
+	}
 	rt.lastSignals = slices.Clone(signals)
 	rt.nextPulse = &np
 	s.mu.Unlock()
@@ -910,6 +923,12 @@ func (s *Service) Tick(ctx context.Context) {
 	}
 	s.mu.Unlock()
 
+	for _, a := range all {
+		if ctx.Err() != nil {
+			return
+		}
+		s.CheckBrief(ctx, a)
+	}
 	for _, id := range due {
 		if ctx.Err() != nil {
 			return
@@ -1097,6 +1116,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		s.load()
 		agentloop.TurnEnded.Listen(c, s.onTurnEnd)
+		agentloop.TurnEnded.Listen(c, s.followup)
 		agent.Deleted.Listen(c, func(id string) {
 			s.mu.Lock()
 			delete(s.runtime, id)

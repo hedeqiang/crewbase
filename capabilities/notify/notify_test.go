@@ -136,3 +136,20 @@ func TestFollowerChannel(t *testing.T) {
 		t.Fatalf("test: %v %v", err, f.got)
 	}
 }
+
+func TestPrivateContextSkipsUnscopedChannels(t *testing.T) {
+	s := NewService()
+	s.private = func(id, sid string) bool { return id == "mine" || sid == "private" }
+	native := &follower{}
+	external := &rec{}
+	s.channels = []Channel{native, external}
+	for _, x := range []Notification{{Agent: "mine"}, {Session: "private"}, {Title: "shared"}} {
+		x.Kind = KindNeedsYou
+		s.Send(t.Context(), x)
+	}
+	for _, got := range [][]string{native.got, external.got} {
+		if len(got) != 1 || got[0] != "shared" {
+			t.Fatal(got)
+		}
+	}
+}

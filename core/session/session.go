@@ -85,11 +85,14 @@ func (e Event) Decode(v any) error {
 
 // Meta describes a session.
 type Meta struct {
-	ID     string   `json:"id"`
-	Title  string   `json:"title,omitempty"`
-	Kind   string   `json:"kind"` // agent | channel
-	Agents []string `json:"agents,omitempty"`
-	Folder string   `json:"folder,omitempty"`
+	// PrivateAgent is preserved in forks and after agent deletion. Never
+	// fall back to the shared orphan-session rule for these conversations.
+	PrivateAgent string   `json:"privateAgent,omitempty"`
+	ID           string   `json:"id"`
+	Title        string   `json:"title,omitempty"`
+	Kind         string   `json:"kind"` // agent | channel
+	Agents       []string `json:"agents,omitempty"`
+	Folder       string   `json:"folder,omitempty"`
 	// Team of a channel ("" = the default team).
 	Team string `json:"team,omitempty"`
 	// Teams that supplied the original workflow context, including in forks.
@@ -1062,6 +1065,7 @@ func (s *Store) Fork(src *Session, uptoSeq int64, meta Meta) (*Session, error) {
 	meta.SourceTeams = append(meta.SourceTeams, sm.SourceTeams...)
 	meta.Parent = src.ID()
 	meta.ParentSeq = uptoSeq
+	meta.PrivateAgent = sm.PrivateAgent
 	if meta.Kind == "" {
 		meta.Kind = sm.Kind
 		meta.Agents = append([]string(nil), sm.Agents...)

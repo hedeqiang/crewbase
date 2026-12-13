@@ -38,6 +38,13 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			return a == nil || a.Agents(r.DeviceID, []string{agentID}, act)
 		}
 
+		visible := func(r *gateway.Request, n Nudge) bool {
+			if !sees(r, n.Agent, false) {
+				return false
+			}
+			a := acc()
+			return a == nil || n.Session == "" || a.Session(r.DeviceID, n.Session)
+		}
 		// GET /api/heartbeat (mobile allowed)
 		g.Handle(c, gateway.Route{
 			Method:  "GET",
@@ -65,7 +72,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				nudges := []Nudge{}
 				unread := 0
 				for _, n := range s.Nudges() {
-					if sees(r, n.Agent, false) {
+					if visible(r, n) {
 						nudges = append(nudges, n)
 						if n.Status == NudgeUnread {
 							unread++
@@ -101,7 +108,25 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var cfg Config
 				_ = r.Decode(&cfg)
+				if cfg.Agents == nil {
+					cfg.Agents = map[string]AgentConfig{}
+				}
+				for id := range cfg.Agents {
+					if !sees(r, id, true) {
+						return nil, gateway.NotFound()
+					}
+				}
+				for id, ac := range s.Config().Agents {
+					if !sees(r, id, true) {
+						cfg.Agents[id] = ac
+					}
+				}
 				out, err := s.SetConfig(cfg)
+				for id := range out.Agents {
+					if !sees(r, id, false) {
+						delete(out.Agents, id)
+					}
+				}
 				if err != nil {
 					if errors.Is(err, ErrInvalidConfig) {
 						return nil, gateway.BadRequest("%v", err)
@@ -148,7 +173,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				nudges := []Nudge{}
 				unread := 0
 				for _, n := range s.Nudges() {
-					if sees(r, n.Agent, false) {
+					if visible(r, n) {
 						nudges = append(nudges, n)
 						if n.Status == NudgeUnread {
 							unread++
@@ -188,7 +213,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				id := r.Params["id"]
 				existing, ok := s.GetNudge(id)
-				if !ok || !sees(r, existing.Agent, false) {
+				if !ok || !visible(r, existing) {
 					return nil, gateway.NotFound()
 				}
 				if !sees(r, existing.Agent, true) {

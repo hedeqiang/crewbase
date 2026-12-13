@@ -279,6 +279,7 @@ export function SessionList() {
   const rowCount = groups.reduce((n, [, g]) => n + g.agents.length + g.channels.length, 0);
   const noMatch = !empty && groups.length === 0;
   const missed = useMissedCount(manage && connected);
+  const inboxCount = useStore((s) => s.nudges.filter((n) => n.status === "unread" && s.agents[n.agent]?.kind === "assistant" && teamOf(s.agents[n.agent]) === s.team).length);
   const needs = approvals.length + takeovers.length + missed;
   const sel = (sid: string) => view === "chat" && current === sid;
   const dnd = dndActive(profile);
@@ -590,6 +591,7 @@ export function SessionList() {
           <button key={d.id} type="button" className="dk" aria-current={view === "desk" && deskPage === d.id} onClick={() => openDesk(d.id)}>
             {d.icon}
             <span className="nm">{t(d.title)}</span>
+            {d.id === "work" && <UnreadCount n={inboxCount} />}
             {d.id === "achievements" && achUnread > 0 && <span className="ach-dot" aria-hidden />}
           </button>
         ))}

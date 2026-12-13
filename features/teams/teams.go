@@ -28,7 +28,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/core/agent"
-	"github.com/hedeqiang/crewbase/core/agentloop"
+
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/gateway"
@@ -560,23 +560,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		s.seed()
 		members.Changed.Listen(c, s.onMember)
-		// Recheck the principal on delayed and restored inputs, not just HTTP.
-		agentloop.PreStep.Use(c, func(ctx context.Context, in *agent.Input, next kernel.Next[*agent.Input, *agent.Input]) (*agent.Input, error) {
-			if a, ok := s.agents.Get(in.Agent); ok {
-				sp := a.Spec()
-				if sp.Kind == agent.KindAssistant && sp.Owner != "" {
-					ms, ok := kernel.Lookup[*members.Service](c, members.ServiceKey)
-					if !ok {
-						return nil, errors.New("assistant owner unavailable")
-					}
-					m, ok := ms.Get(sp.Owner)
-					if !ok || m.Role == members.RoleViewer || !s.CanAct(Who{ID: m.ID, HostRole: m.Role}, sp.TeamID()) {
-						return nil, errors.New("assistant owner no longer authorized")
-					}
-				}
-			}
-			return next(ctx, in)
-		})
+
 		if tr, ok := kernel.Lookup[*tools.Registry](c, tools.ServiceKey); ok {
 			tr.SetTeamOf(func(id string) string {
 				if a, ok := s.agents.Get(id); ok {
@@ -719,4 +703,18 @@ func personOf(c *kernel.Context, r *gateway.Request) string {
 		}
 	}
 	return "owner"
+}
+
+// AssistantActive resolves membership again for background work with no
+// connected device. A stale schedule is not a grant.
+func (v Visible) AssistantActive(sp agent.Spec) bool {
+	if sp.Owner == "" {
+		return v.s.Exists(sp.Team)
+	}
+	ms, ok := kernel.Lookup[*members.Service](v.s.c, members.ServiceKey)
+	if !ok {
+		return false
+	}
+	m, ok := ms.Get(sp.Owner)
+	return ok && v.s.Exists(sp.Team) && v.s.CanAct(Who{ID: m.ID, HostRole: m.Role}, sp.TeamID())
 }

@@ -330,6 +330,9 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		stop := context.AfterFunc(lifetime, cancel)
 		defer stop()
 	}
+	if err == nil && !a.AssistantActive() {
+		err = errors.New("assistant owner no longer authorized")
+	}
 	if err == nil && in.Scope != "" && in.Scope != l.agents.ConversationScope(a.ID(), in.Session) {
 		err = errors.New("scheduled conversation changed before execution")
 	}
@@ -553,8 +556,10 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 				c.OriginInput = in.ID
 			}
 			c.CheckAccess = func() bool {
-				return ctx.Err() == nil && l.authorizedIM(a, in)
+				return ctx.Err() == nil && l.authorizedIM(a, in) && a.AssistantActive()
 			}
+		} else if a.Spec().Kind == agent.KindAssistant {
+			c.CheckAccess = a.AssistantActive
 		}
 		par := len(calls) > 1 && l.canRunParallel(agentID, ss, ssKind, c)
 		prep[i] = preparedCall{call: c, parallel: par}

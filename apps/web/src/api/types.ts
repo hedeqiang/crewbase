@@ -1523,6 +1523,7 @@ export interface HeartbeatAgentStatus {
 }
 
 export interface Nudge {
+  source?: string;
   id: string;
   agent: string;
   session: string;
