@@ -25,7 +25,7 @@ func (g *Gateway) conversation(in Inbound, a *agent.Agent, listen bool) (*bindin
 		key = "dm:" + a.ID() + ":" + in.User.ID
 	}
 	if !listen {
-		if b := g.lookupBinding(in.Chat, key); b != nil && b.agent == a.ID() {
+		if b := g.lookupBinding(in, key); b != nil && b.agent == a.ID() {
 			meta, err := st.Meta(b.session)
 			if err == nil && !meta.Deleted && meta.Kind == "im" && meta.Team == sp.TeamID() && len(meta.Agents) == 1 && meta.Agents[0] == a.ID() {
 				g.bind(b, in.Chat, in.MessageID)
@@ -37,7 +37,7 @@ func (g *Gateway) conversation(in Inbound, a *agent.Agent, listen bool) (*bindin
 	if err != nil {
 		return nil, err
 	}
-	b := &binding{id: newToken(), agent: a.ID(), session: ss.ID(), chat: in.Chat, anchor: anchor}
+	b := &binding{owner: g.owner(in), id: newToken(), agent: a.ID(), session: ss.ID(), chat: in.Chat, anchor: anchor}
 	if listen {
 		b.listen = in.MessageID
 		g.bind(b, in.Chat)

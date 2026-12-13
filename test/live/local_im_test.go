@@ -121,3 +121,44 @@ func TestLocalIM(t *testing.T) {
 		t.Fatalf("sessions %v", sessions)
 	}
 }
+
+// Two synthetic Feishu users with identical display names share a thread.
+// Inspect actual model input, including the first follow-up after a restart.
+func TestLocalFeishuMembers(t *testing.T) {
+	e, a, obs := localAgent(t)
+	f := imtest.NewFake()
+	cfg := im.Config{DefaultAgent: a.ID(), AllowUsers: []string{"one", "two", "other"}, ChatUsers: map[string][]string{"oc_a": {"one", "two"}, "oc_b": {"other"}}, RelayReplies: true, RatePerMinute: 6000, StateDir: t.TempDir()}
+	load := func() *im.Gateway {
+		_, err := e.Host.Load(kernel.Spec{Name: "members", Apply: func(c *kernel.Context) error {
+			_, err := im.Start(c, "feishu", cfg, func(*im.Gateway) (im.Transport, error) { return f, nil })
+			return err
+		}}, kernel.LoadOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return kernel.Use[*im.Gateway](e.Host.Root(), im.ServicePrefix+"feishu")
+	}
+	g := load()
+	ask := func(id, user, q string) {
+		g.Message(t.Context(), im.Inbound{Chat: "oc_a", Thread: "same", Direct: true, MessageID: id, User: im.User{ID: user, Name: "Sam"}, Text: "/no_think Sum in digits: " + q})
+		if !agentloop.WaitIdle(a, 90*time.Second) {
+			t.Fatal("model timeout")
+		}
+	}
+	ask("denied", "other", "77 and 11")
+	ask("first", "one", "18 and 27")
+	ask("second", "two", "13 and 21")
+	imtest.Eventually(t, func() bool { return len(f.Posts()) >= 4 })
+	if !e.Host.Unload("members") {
+		t.Fatal("unload")
+	}
+	g = load()
+	ask("third", "one", "32 and 15")
+	imtest.Eventually(t, func() bool { return len(f.Posts()) >= 6 })
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	p := obs.prompts
+	if len(p) != 3 || !strings.Contains(p[0], "18 and 27") || !strings.Contains(p[1], "13 and 21") || strings.Contains(p[1], "18 and 27") || !strings.Contains(p[2], "18 and 27") || strings.Contains(p[2], "13 and 21") {
+		t.Fatal("unexpected cross-member context or lost history")
+	}
+}

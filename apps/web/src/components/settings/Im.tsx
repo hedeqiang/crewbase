@@ -446,6 +446,10 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
   const [check, setCheck] = useState<{ busy?: boolean; ok?: boolean; msg?: string } | null>(null);
   const [channel, setChannel] = useState(g?.channel ?? "");
   const [users, setUsers] = useState((g?.allowUsers ?? []).join(", "));
+  const [chats, setChats] = useState((g?.allowChats ?? []).join(", "));
+  const [members, setMembers] = useState(Object.entries(g?.chatUsers ?? {}).map(([chat, ids]) => chat + "=" + ids.join(", ")).join("\n"));
+  const [approvers, setApprovers] = useState((g?.approvers ?? g?.allowUsers ?? []).join(", "));
+  const [briefOnly, setBriefOnly] = useState(g?.briefOnly ?? false);
   const [teamId, setTeamId] = useState(g?.team ?? "");
   const [listen, setListen] = useState(g?.listen?.agent ?? "");
   const [dflt, setDflt] = useState(g?.defaultAgent ?? "");
@@ -501,6 +505,12 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
     setErr("");
     try {
       const id = g?.id ?? newId(p, region, taken);
+      const chatUsers: Record<string, string[]> = Object.create(null);
+      for (const line of members.split("\n").filter((s) => s.trim())) {
+        const [chat, ids, extra] = line.split("=").map((s) => s.trim());
+        if (!chat || ids === undefined || extra !== undefined || chat in chatUsers) throw new Error(t("imx.membersHint"));
+        chatUsers[chat] = [ids];
+      }
       await API.saveIm(id, {
         platform: p.id,
         region: p.regions?.length ? region : undefined,
@@ -509,6 +519,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
         appToken: (p.app && app.trim()) || undefined,
         channel: channel.trim(),
         allowUsers: [users],
+        ...(p.id === "feishu" ? { allowChats: [chats], chatUsers, approvers: [approvers], briefOnly } : {}),
         team: teamId,
         defaultAgent: dflt,
         listen: { ...(g?.listen ?? {}), agent: listen, keywords: listen ? [keywords] : [] },
@@ -762,6 +773,22 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
               <input id="im-users" className="fi sm mono" value={users} placeholder={t("imx.usersPh")} onChange={(e) => setUsers(e.target.value)} />
               <div className="small muted imhint">{t("imx.usersHint")}</div>
 
+              {p.id === "feishu" && <>
+                <label className="fl" htmlFor="im-chats">{t("imx.chats")}</label>
+                <input id="im-chats" className="fi sm mono" value={chats} onChange={(e) => setChats(e.target.value)} />
+                <label className="fl" htmlFor="im-members">{t("imx.members")}</label>
+                <textarea id="im-members" className="fi sm mono" rows={2} value={members} onChange={(e) => setMembers(e.target.value)} />
+                <div className="small muted imhint">{t("imx.membersHint")}</div>
+                <label className="imtg">
+                  <span className="g"><b>{t("imx.briefOnly")}</b><span>{t("imx.briefOnlyHint")}</span></span>
+                  <button type="button" className="tg" role="switch" aria-checked={briefOnly} aria-label={t("imx.briefOnly")} onClick={() => { setBriefOnly(!briefOnly); if (!briefOnly) { setRelay(true); setApprovals(false); } }} />
+                </label>
+                {!briefOnly && approvals && <>
+                  <label className="fl" htmlFor="im-approvers">{t("imx.approvers")}</label>
+                  <input id="im-approvers" className="fi sm mono" value={approvers} onChange={(e) => setApprovers(e.target.value)} />
+                </>}
+              </>}
+
               <label className="fl" htmlFor="im-default">
                 {t("imx.default")}
               </label>
@@ -838,14 +865,14 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
                     <b>{t("imx.relay")}</b>
                     <span>{t("imx.relayDesc")}</span>
                   </span>
-                  <button type="button" className="tg" role="switch" aria-checked={relay} aria-label={t("imx.relay")} onClick={() => setRelay(!relay)} />
+                  <button type="button" className="tg" role="switch" disabled={briefOnly} aria-checked={relay} aria-label={t("imx.relay")} onClick={() => setRelay(!relay)} />
                 </label>
                 <label className="imtg">
                   <span className="g">
                     <b>{t("imx.approvals")}</b>
                     <span>{t("imx.approvalsDesc")}</span>
                   </span>
-                  <button type="button" className="tg" role="switch" aria-checked={approvals} aria-label={t("imx.approvals")} onClick={() => setApprovals(!approvals)} />
+                  <button type="button" className="tg" role="switch" disabled={briefOnly} aria-checked={approvals} aria-label={t("imx.approvals")} onClick={() => setApprovals(!approvals)} />
                 </label>
               </div>
               {err && <div className="ferr">{err}</div>}

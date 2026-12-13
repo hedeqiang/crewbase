@@ -250,6 +250,10 @@ export interface ImGateway {
   platform: string;
   channel: string;
   allowUsers: string[];
+  approvers?: string[] | null;
+  chatUsers?: Record<string, string[]>;
+  allowChats?: string[];
+  briefOnly?: boolean;
   appId?: string;
   region?: string;
   relayReplies: boolean;

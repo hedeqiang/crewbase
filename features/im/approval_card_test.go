@@ -108,3 +108,31 @@ func TestApprovalCardUsesRecordedWinner(t *testing.T) {
 		t.Fatalf("expected desktop decision, got %+v", got)
 	}
 }
+
+func TestFeishuMembersCannotClaimApproverCard(t *testing.T) {
+	e := imtest.New(t)
+	f := imtest.NewFake()
+	_, err := im.Start(e.Host.Root(), "feishu", im.Config{
+		Channel: "one", AllowUsers: []string{"reader", "reviewer", "other"},
+		ChatUsers: map[string][]string{"one": {"reader", "reviewer"}, "two": {"other"}},
+		Approvers: []string{"reviewer", "other", "outsider"},
+	}, func(*im.Gateway) (im.Transport, error) { return f, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := f.Events(t)
+	done := e.RunTool(e.Agent("Kai"), "deploy")
+	imtest.Eventually(t, func() bool { return len(f.Posts()) == 1 })
+	card := f.Posts()[0]
+	click := im.Action{Ref: card.Ref, Value: card.Msg.Buttons[0].Value}
+	for _, id := range []string{"reader", "other", "outsider"} {
+		click.User.ID = id
+		if !strings.Contains(ev.Action(t.Context(), click), "没有权限") {
+			t.Fatal(id)
+		}
+	}
+	click.User.ID = "reviewer"
+	if !strings.Contains(ev.Action(t.Context(), click), "已提交批准") || imtest.Recv(t, done).Outcome != approval.OutcomeAllowedOnce {
+		t.Fatal("approver blocked")
+	}
+}

@@ -133,18 +133,20 @@ func platform(id string) (Platform, bool) {
 
 // Gateway is one configured gateway (no token values).
 type Gateway struct {
-	AllowChats   []string  `json:"allowChats,omitempty"`
-	BriefOnly    bool      `json:"briefOnly,omitempty"`
-	ID           string    `json:"id"`
-	Platform     string    `json:"platform"`
-	Channel      string    `json:"channel"`
-	AllowUsers   []string  `json:"allowUsers"`
-	AppID        string    `json:"appId,omitempty"`
-	Region       string    `json:"region,omitempty"` // platforms with regions (飞书 / Lark)
-	RelayReplies bool      `json:"relayReplies"`
-	Approvals    bool      `json:"approvals"`
-	Enabled      bool      `json:"enabled"`
-	Created      time.Time `json:"created"`
+	Approvers    []string            `json:"approvers"`
+	ChatUsers    map[string][]string `json:"chatUsers,omitempty"`
+	AllowChats   []string            `json:"allowChats,omitempty"`
+	BriefOnly    bool                `json:"briefOnly,omitempty"`
+	ID           string              `json:"id"`
+	Platform     string              `json:"platform"`
+	Channel      string              `json:"channel"`
+	AllowUsers   []string            `json:"allowUsers"`
+	AppID        string              `json:"appId,omitempty"`
+	Region       string              `json:"region,omitempty"` // platforms with regions (飞书 / Lark)
+	RelayReplies bool                `json:"relayReplies"`
+	Approvals    bool                `json:"approvals"`
+	Enabled      bool                `json:"enabled"`
+	Created      time.Time           `json:"created"`
 	// Listen: an agent follows the channel without being @'d.
 	Listen *im.Listen `json:"listen,omitempty"`
 	// Team: only this team's agents can be addressed from the chat.
@@ -155,18 +157,20 @@ type Gateway struct {
 
 // Input creates or edits a gateway; tokens are write-only.
 type Input struct {
-	AllowChats   []string `json:"allowChats"`
-	BriefOnly    *bool    `json:"briefOnly"`
-	Platform     string   `json:"platform"`
-	Channel      string   `json:"channel"`
-	AllowUsers   []string `json:"allowUsers"`
-	AppID        string   `json:"appId"`
-	Region       string   `json:"region"` // "" = unchanged (new gateway: the default)
-	RelayReplies *bool    `json:"relayReplies"`
-	Approvals    *bool    `json:"approvals"`
-	Enabled      *bool    `json:"enabled"`
-	BotToken     string   `json:"botToken"`
-	AppToken     string   `json:"appToken"`
+	Approvers    []string            `json:"approvers"`
+	ChatUsers    map[string][]string `json:"chatUsers,omitempty"`
+	AllowChats   []string            `json:"allowChats"`
+	BriefOnly    *bool               `json:"briefOnly"`
+	Platform     string              `json:"platform"`
+	Channel      string              `json:"channel"`
+	AllowUsers   []string            `json:"allowUsers"`
+	AppID        string              `json:"appId"`
+	Region       string              `json:"region"` // "" = unchanged (new gateway: the default)
+	RelayReplies *bool               `json:"relayReplies"`
+	Approvals    *bool               `json:"approvals"`
+	Enabled      *bool               `json:"enabled"`
+	BotToken     string              `json:"botToken"`
+	AppToken     string              `json:"appToken"`
 	// Listen sets listening in; an empty agent turns it off. nil = unchanged.
 	Listen *im.Listen `json:"listen"`
 	// Team binds the chat to a team ("" = any agent). nil = unchanged.
@@ -270,7 +274,7 @@ func (s *Service) mount(g Gateway) {
 		return
 	}
 	cfg := map[string]any{
-		"allowChats": g.AllowChats, "briefOnly": g.BriefOnly,
+		"approvers": g.Approvers, "chatUsers": g.ChatUsers, "allowChats": g.AllowChats, "briefOnly": g.BriefOnly,
 		"name": g.ID, "channel": g.Channel, "allowUsers": g.AllowUsers, "relayReplies": g.RelayReplies,
 		"approvals": g.Approvals, "botTokenRef": botRef(g.ID), "stateDir": filepath.Dir(s.path),
 	}
@@ -354,6 +358,18 @@ func (s *Service) Save(id string, in Input) (View, error) {
 	}
 	if in.AllowUsers != nil {
 		g.AllowUsers = cleanUsers(in.AllowUsers)
+	}
+	if in.Approvers != nil {
+		g.Approvers = cleanUsers(in.Approvers)
+	}
+	if in.ChatUsers != nil {
+		g.ChatUsers = make(map[string][]string, len(in.ChatUsers))
+		for chat, users := range in.ChatUsers {
+			if chat == "" || strings.TrimSpace(chat) != chat {
+				return View{}, errors.New("invalid chat for member list")
+			}
+			g.ChatUsers[chat] = cleanUsers(users)
+		}
 	}
 	if g.AllowUsers == nil {
 		g.AllowUsers = []string{}

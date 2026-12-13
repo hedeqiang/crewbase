@@ -127,7 +127,11 @@ func (g *Gateway) DeliveryIssues() []DeliveryIssue {
 }
 
 func (g *Gateway) deliveryScope() [32]byte {
-	b, _ := json.Marshal([]any{g.provider, g.name, g.cfg.Channel, g.cfg.Team, g.cfg.BotTokenRef, g.cfg.AllowUsers})
+	fields := []any{g.provider, g.name, g.cfg.Channel, g.cfg.Team, g.cfg.BotTokenRef, g.cfg.AllowUsers}
+	if len(g.cfg.ChatUsers) > 0 || g.cfg.Approvers != nil {
+		fields = append(fields, g.cfg.ChatUsers, g.cfg.Approvers)
+	}
+	b, _ := json.Marshal(fields)
 	return sha256.Sum256(b)
 }
 
@@ -300,7 +304,7 @@ func retryDial(ctx context.Context, send func() (Ref, error)) (Ref, error) {
 
 func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card *streamCard) error {
 	a, ok := g.findAgent(j.Agent)
-	if !ok || !g.cfg.RelayReplies || !g.allowsChat(j.Chat) || (g.cfg.BriefOnly && j.Brief == nil) || j.Scope != g.deliveryScope() {
+	if !ok || (b.owner != "" && !g.member(j.Chat, b.owner)) || !g.cfg.RelayReplies || !g.allowsChat(j.Chat) || (g.cfg.BriefOnly && j.Brief == nil) || j.Scope != g.deliveryScope() {
 		return errors.New("IM scope changed")
 	}
 	meta, err := kernel.Use[*session.Store](g.c, session.ServiceKey).Meta(j.Session)

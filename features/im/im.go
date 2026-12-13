@@ -246,7 +246,11 @@ type Config struct {
 	AppTokenRef string `json:"appTokenRef,omitempty"`
 	// Channel is the chat/channel id notifications and approval cards go to.
 	Channel string `json:"channel"`
-	// AllowUsers are platform user ids allowed to approve and to talk to
+	// Approvers narrows AllowUsers for card actions (nil inherits, [] denies).
+	// A nonempty ChatUsers map requires explicit membership in each chat.
+	Approvers []string            `json:"approvers"`
+	ChatUsers map[string][]string `json:"chatUsers,omitempty"`
+	// AllowUsers are platform user ids allowed to talk to
 	// agents. Empty = nobody (fail closed).
 	AllowUsers []string `json:"allowUsers"`
 	// AllowChats limits inbound events and outbound messages. With no list
@@ -337,7 +341,10 @@ type verdict struct {
 	user User
 }
 
+type threadKey struct{ chat, owner, message string }
+
 type binding struct {
+	owner    string
 	receipts []receipt // guarded by Gateway.mu
 	id       string
 	agent    string
@@ -386,7 +393,7 @@ type Gateway struct {
 	closed    map[string]closedCard   // callID → card awaiting final outcome
 	received  map[string]*binding
 	inflight  map[string]bool
-	bindings  map[string]*binding // chat\x00msgID → binding
+	bindings  map[threadKey]*binding
 	byID      map[string]*binding
 	order     []string // binding ids, oldest first (bounded)
 	saveTimer *time.Timer
@@ -416,7 +423,7 @@ func New(c *kernel.Context, provider string, cfg Config) *Gateway {
 		limiter:  rate.NewLimiter(rate.Every(time.Minute/time.Duration(rpm)), 5),
 		pending:  map[string]*pendingCard{},
 		closed:   map[string]closedCard{},
-		bindings: map[string]*binding{},
+		bindings: map[threadKey]*binding{},
 		received: map[string]*binding{},
 		inflight: map[string]bool{},
 		byID:     map[string]*binding{},
@@ -431,6 +438,7 @@ func New(c *kernel.Context, provider string, cfg Config) *Gateway {
 // ---- binding persistence
 
 type savedBinding struct {
+	Owner    string    `json:"owner,omitempty"`
 	Receipts []receipt `json:"receipts,omitempty"`
 	ID       string    `json:"id"`
 	Agent    string    `json:"agent"`
@@ -471,12 +479,12 @@ func (g *Gateway) loadBindings() {
 		return
 	}
 	for _, x := range list {
-		bd := &binding{id: x.ID, agent: x.Agent, session: x.Session, chat: x.Chat, anchor: x.Anchor, listen: x.Listen}
+		bd := &binding{owner: x.Owner, id: x.ID, agent: x.Agent, session: x.Session, chat: x.Chat, anchor: x.Anchor, listen: x.Listen}
 		g.restoreReceipts(bd, x.Receipts)
 		g.byID[bd.id] = bd
 		g.order = append(g.order, bd.id)
 		for _, m := range x.Msgs {
-			g.bindings[bkey(x.Chat, m)] = bd
+			g.bindings[threadKey{x.Chat, x.Owner, m}] = bd
 		}
 	}
 }
@@ -511,9 +519,7 @@ func (g *Gateway) saveBindings() error {
 	list := make([]savedBinding, 0, len(g.order))
 	msgs := map[string][]string{}
 	for k, b := range g.bindings {
-		if _, m, ok := strings.Cut(k, "\x00"); ok {
-			msgs[b.id] = append(msgs[b.id], m)
-		}
+		msgs[b.id] = append(msgs[b.id], k.message)
 	}
 	for _, id := range g.order {
 		b := g.byID[id]
@@ -521,7 +527,7 @@ func (g *Gateway) saveBindings() error {
 			continue
 		}
 		sort.Strings(msgs[id])
-		list = append(list, savedBinding{ID: b.id, Agent: b.agent, Session: b.session, Chat: b.chat, Anchor: b.anchor, Msgs: msgs[id], Listen: b.listen, Receipts: slices.Clone(b.receipts)})
+		list = append(list, savedBinding{Owner: b.owner, ID: b.id, Agent: b.agent, Session: b.session, Chat: b.chat, Anchor: b.anchor, Msgs: msgs[id], Listen: b.listen, Receipts: slices.Clone(b.receipts)})
 	}
 	g.mu.Unlock()
 	data, err := json.Marshal(list)
@@ -1080,7 +1086,7 @@ func (g *Gateway) Action(_ context.Context, a Action) string {
 	if !ok {
 		return ""
 	}
-	if !g.Allowed(a.User.ID) {
+	if !g.member(g.cfg.Channel, a.User.ID) || (g.cfg.Approvers != nil && !slices.Contains(g.cfg.Approvers, a.User.ID)) {
 		g.log.Info("im approval press from non-allowed user ignored", "user", a.User.ID)
 		return "你没有权限处理这个审批"
 	}
@@ -1146,19 +1152,30 @@ func (g *Gateway) bind(b *binding, chat string, msgIDs ...string) {
 	}
 	for _, id := range msgIDs {
 		if id != "" {
-			g.bindings[bkey(chat, id)] = b
+			g.bindings[threadKey{chat, b.owner, id}] = b
 		}
 	}
 	g.saveSoon()
 }
 
-func (g *Gateway) lookupBinding(chat, msg string) *binding {
+func (g *Gateway) member(chat, user string) bool {
+	return g.Allowed(user) && (len(g.cfg.ChatUsers) == 0 || slices.Contains(g.cfg.ChatUsers[chat], user))
+}
+
+func (g *Gateway) owner(in Inbound) string {
+	if g.provider == "feishu" {
+		return in.User.ID
+	}
+	return ""
+}
+
+func (g *Gateway) lookupBinding(in Inbound, msg string) *binding {
 	if msg == "" {
 		return nil
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	b := g.bindings[bkey(chat, msg)]
+	b := g.bindings[threadKey{in.Chat, g.owner(in), msg}]
 	if b != nil && g.byID[b.id] == nil {
 		return nil
 	}
@@ -1168,7 +1185,16 @@ func (g *Gateway) lookupBinding(chat, msg string) *binding {
 // Bound reports whether a reply to message msg in chat reaches a
 // conversation. A relayed reply is bound once the platform has answered
 // with its id, a moment after it shows up in the chat.
-func (g *Gateway) Bound(chat, msg string) bool { return g.lookupBinding(chat, msg) != nil }
+func (g *Gateway) Bound(chat, msg string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for key := range g.bindings {
+		if key.chat == chat && key.message == msg {
+			return true
+		}
+	}
+	return false
+}
 
 // reachable: agents a chat may address — not personal chats, and only the
 // bound team's when there is one.
@@ -1219,9 +1245,12 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	if in.Chat == "" || !g.allowsChat(in.Chat) {
 		return
 	}
+	if len(g.cfg.ChatUsers) > 0 && !g.member(in.Chat, in.User.ID) {
+		return
+	}
 	if g.cfg.BriefOnly {
 		_, command := briefCommand(in.Text)
-		if g.provider != "feishu" || !command || !in.Direct || in.Private || len(in.Attachments) > 0 || !g.Allowed(in.User.ID) {
+		if g.provider != "feishu" || !command || !in.Direct || in.Private || len(in.Attachments) > 0 || !g.member(in.Chat, in.User.ID) {
 			return
 		}
 	}
@@ -1236,14 +1265,14 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		target, _ = g.findAgent(name)
 	}
 	if target == nil {
-		b = g.lookupBinding(in.Chat, in.Thread)
+		b = g.lookupBinding(in, in.Thread)
 	}
 	addressed := in.Direct || target != nil || b != nil
 	if !addressed {
 		g.listen(in)
 		return
 	}
-	if !g.Allowed(in.User.ID) {
+	if !g.member(in.Chat, in.User.ID) {
 		g.refuse(ctx, in)
 		return
 	}
@@ -1591,7 +1620,7 @@ func quiet(text string) bool {
 // the program filter (fast path); the agent decides whether to speak.
 func (g *Gateway) listen(in Inbound) {
 	l := g.cfg.Listen
-	if l == nil || l.Agent == "" || in.Chat != g.cfg.Channel || !g.Allowed(in.User.ID) {
+	if l == nil || l.Agent == "" || in.Chat != g.cfg.Channel || !g.member(in.Chat, in.User.ID) {
 		return
 	}
 	text := strings.TrimSpace(in.Text)
