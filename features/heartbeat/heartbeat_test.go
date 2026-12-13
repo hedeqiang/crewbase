@@ -47,9 +47,9 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T, withAPI bool) *testEnv {
 	t.Helper()
+	root := t.TempDir() // Close the session writers before removing their directory.
 	h := kernel.NewHost(nil)
 	t.Cleanup(h.Close)
-	root := t.TempDir()
 	const desktopTok = "desktop-token-0123456789abcdef0123456789"
 	const mobileTok = "mobile-token-0123456789abcdef01234567890"
 
