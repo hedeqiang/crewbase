@@ -88,7 +88,7 @@ func TestLocalFeishuBrief(t *testing.T) {
 	for i, id := range []string{"reject", "approve", "revoke"} {
 		ask("oc_a", id)
 		req := e.WaitPending(1)[0]
-		if req.Tool != "feishu_brief" || !strings.Contains(req.Preview, "下降 5.00 个百分点") || !strings.Contains(req.Preview, "170/200") || !strings.Contains(req.Preview, "建议核查") || strings.Contains(req.Preview, "private") || req.Rememberable {
+		if !req.DesktopOnly || req.Tool != "feishu_brief" || !strings.Contains(req.Preview, "下降 5.00 个百分点") || !strings.Contains(req.Preview, "170/200") || !strings.Contains(req.Preview, "建议核查") || strings.Contains(req.Preview, "private") || req.Rememberable {
 			t.Fatal("invalid preview")
 		}
 		if len(f.Posts()) != 2+i*2 || strings.Contains(f.Posts()[1+i*2].Msg.Body, "170/200") {
@@ -172,7 +172,7 @@ func TestLocalFeishuScheduled(t *testing.T) {
 	}
 	g := load()
 	req := e.WaitPending(1)[0]
-	if len(f.Posts()) != 0 || !strings.Contains(req.Summary, "定时简报") || !strings.Contains(req.Preview, "170/200") || req.Rememberable {
+	if !req.DesktopOnly || len(f.Posts()) != 0 || !strings.Contains(req.Summary, "定时简报") || !strings.Contains(req.Preview, "170/200") || req.Rememberable {
 		t.Fatal("invalid pending draft")
 	}
 	if !e.Inbox.Decide(req.CallID, approval.Decision{By: "desktop", Outcome: approval.OutcomeAllowedOnce}) {

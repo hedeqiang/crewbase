@@ -916,7 +916,7 @@ func (g *Gateway) approvable(req approval.Request) bool {
 	// an MCP server's question (a form, a link to open) needs the app:
 	// a chat card has only yes and no. Briefs need the private desktop
 	// preview and must never fan out to other approval channels.
-	if req.Elicit != nil || req.Tool == briefTool {
+	if req.DesktopOnly || req.Elicit != nil || req.Tool == briefTool {
 		return false
 	}
 	r, ok := kernel.Lookup[*agent.Registry](g.c, agent.ServiceKey)

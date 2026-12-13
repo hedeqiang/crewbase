@@ -107,13 +107,14 @@ func (p Prefs) Validate() error {
 
 // Notification is one message to a person.
 type Notification struct {
-	ID      string    `json:"id"`
-	Kind    string    `json:"kind"`
-	Title   string    `json:"title"`
-	Body    string    `json:"body,omitempty"`
-	Agent   string    `json:"agent,omitempty"`
-	Session string    `json:"session,omitempty"`
-	Time    time.Time `json:"time"`
+	DesktopOnly bool      `json:"desktopOnly,omitempty"`
+	ID          string    `json:"id"`
+	Kind        string    `json:"kind"`
+	Title       string    `json:"title"`
+	Body        string    `json:"body,omitempty"`
+	Agent       string    `json:"agent,omitempty"`
+	Session     string    `json:"session,omitempty"`
+	Time        time.Time `json:"time"`
 	// Urgent ignores quiet hours (approvals are urgent by default).
 	Urgent bool `json:"urgent,omitempty"`
 }
@@ -137,6 +138,13 @@ func settingsName(ch Channel) string {
 		return f.Follows()
 	}
 	return ch.Name()
+}
+
+// A configurable IM gateway may itself be named "desktop". A private
+// approval must only go to the built-in desktop event stream.
+func (n Notification) allows(ch Channel) bool {
+	_, local := ch.(desktop)
+	return !n.DesktopOnly || local
 }
 
 // Service is the `notify` service.
@@ -245,7 +253,7 @@ func (s *Service) SendTo(ctx context.Context, channel string, n Notification) er
 	s.mu.Lock()
 	var targets []Channel
 	for _, ch := range s.channels {
-		if settingsName(ch) == channel {
+		if n.allows(ch) && settingsName(ch) == channel {
 			targets = append(targets, ch)
 		}
 	}
@@ -314,7 +322,7 @@ func (s *Service) Send(ctx context.Context, n Notification) []error {
 		if quiet {
 			break
 		}
-		if s.enabledLocked(n.Kind, settingsName(ch)) {
+		if n.allows(ch) && s.enabledLocked(n.Kind, settingsName(ch)) {
 			targets = append(targets, ch)
 		}
 	}

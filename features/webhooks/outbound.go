@@ -467,6 +467,9 @@ func (s *Service) bridge(c *kernel.Context) {
 	var mu sync.Mutex
 	asked := map[string]askedEntry{} // callId → request (decided carries no agent)
 	approval.Asked.Listen(c, func(r approval.Request) {
+		if r.DesktopOnly {
+			return
+		}
 		now := s.now()
 		mu.Lock()
 		for k, e := range asked {

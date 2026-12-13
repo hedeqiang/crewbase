@@ -130,7 +130,7 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 		} else {
 			reply("已生成简报草稿，请在 Crewbase 桌面端核对并批准后发送。")
 		}
-		decision := svc.Ask(ctx, ss, approval.Request{CallID: call, Session: b.session, Agent: a.ID(), Tool: briefTool, Category: "publish",
+		decision := svc.Ask(ctx, ss, approval.Request{DesktopOnly: true, CallID: call, Session: b.session, Agent: a.ID(), Tool: briefTool, Category: "publish",
 			Summary: summary, Reason: "仅本次发送 · 查询结果 " + draft.Evidence, Preview: body})
 		if decision.Outcome != approval.OutcomeAllowedOnce || ctx.Err() != nil {
 			if scheduled {

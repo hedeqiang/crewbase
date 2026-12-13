@@ -38,13 +38,15 @@ func (o Outcome) Valid() bool {
 // Request references an already-recorded tool call by id; it does not copy
 // the arguments (the card attaches to the streamed call).
 type Request struct {
-	CallID   string `json:"callId"`
-	Session  string `json:"session"`
-	Agent    string `json:"agent"`
-	Tool     string `json:"tool"`
-	Category string `json:"category"`
-	Summary  string `json:"summary"` // human-readable "what it wants to do"
-	Reason   string `json:"reason"`  // matched rule
+	// DesktopOnly keeps the review summary out of chat and webhook fan-out.
+	DesktopOnly bool   `json:"desktopOnly,omitempty"`
+	CallID      string `json:"callId"`
+	Session     string `json:"session"`
+	Agent       string `json:"agent"`
+	Tool        string `json:"tool"`
+	Category    string `json:"category"`
+	Summary     string `json:"summary"` // human-readable "what it wants to do"
+	Reason      string `json:"reason"`  // matched rule
 	// Preview is longer optional context shown on demand (e.g. the output
 	// a workflow gate is about to pass on); Summary stays one line.
 	Preview string    `json:"preview,omitempty"`
