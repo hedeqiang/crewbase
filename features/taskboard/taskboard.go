@@ -234,6 +234,26 @@ func view(tasks map[string]Task) []View {
 	return out
 }
 
+// DelegationRoot checks that a reference names an actionable task on this
+// conversation's board. Linking a run never changes task ownership or status.
+func (s *Service) DelegationRoot(sessionID, id, parent, child string) (string, error) {
+	b, err := s.Get(sessionID)
+	if err != nil {
+		return "", err
+	}
+	v := find(b.Tasks, id)
+	if v.ID == "" {
+		return "", ErrNotFound
+	}
+	if v.Status == StatusDone || len(v.Waiting) != 0 {
+		return "", fmt.Errorf("task #%s is done or waiting for dependencies", id)
+	}
+	if v.Owner != "" && v.Owner != parent && v.Owner != child {
+		return "", fmt.Errorf("task #%s is assigned to someone else", id)
+	}
+	return b.Root, nil
+}
+
 // Get returns the board of sessionID's tree.
 func (s *Service) Get(sessionID string) (Board, error) {
 	root, err := s.Root(sessionID)

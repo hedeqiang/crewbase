@@ -52,11 +52,16 @@ const (
 const (
 	TypeSpawned  = "subagent/spawned"
 	TypeFinished = "subagent/finished"
+	TypeReviewed = "subagent/reviewed"
 )
 
 // SpawnedData is the payload of subagent/spawned (written to the parent
 // session). Child is the agent that ran the task, ChildSession its session.
 type SpawnedData struct {
+	BoardRoot string `json:"boardRoot,omitempty"`
+	CallID    string `json:"callId,omitempty"` // exact delegate tool call, even for parallel background runs
+	TaskID    string `json:"taskId,omitempty"` // optional task on the shared board
+
 	Provider      string `json:"provider"`
 	Parent        string `json:"parent"` // parent agent id ("" for non-agent callers, e.g. workflows)
 	ParentSession string `json:"parentSession"`
@@ -89,8 +94,20 @@ type FinishedData struct {
 	Diagnostic   string   `json:"diagnostic,omitempty"`
 }
 
+// ReviewData records an explicit human decision about a single result.
+// The latest decision by each member supersedes their previous one.
+type ReviewData struct {
+	ChildSession string `json:"childSession"`
+	Member       string `json:"member"`
+	Name         string `json:"name"`
+	Decision     string `json:"decision"`
+}
+
 // Request asks a provider to run one task.
 type Request struct {
+	CallID string `json:"callId,omitempty"` // exact delegate tool call, even for parallel background runs
+	TaskID string `json:"taskId,omitempty"` // optional task on the shared board
+
 	// Parent is the delegating agent id (may be empty for non-agent callers).
 	Parent string `json:"parent"`
 	// ParentSession is the session the delegation happens in; the child's

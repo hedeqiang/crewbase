@@ -19,6 +19,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/router"
 	"github.com/hedeqiang/crewbase/features/subagent"
+	"github.com/hedeqiang/crewbase/features/taskboard"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/mock"
 )
@@ -459,5 +460,53 @@ func TestReceiptAfterWorktreeRelease(t *testing.T) {
 	}
 	if _, err = e.svc.Spawn(t.Context(), "local", capsub.Request{Parent: parent.ID(), ParentSession: ss.ID(), Agent: other.ID(), Task: "review"}); err == nil {
 		t.Fatal("cross-team delegation")
+	}
+}
+
+func TestDelegateBoardLinkAndPartialOutput(t *testing.T) {
+	e := newEnv(t, nil, taskboard.Plugin)
+	lead, _ := e.agents.Create(agent.Spec{Name: "Lead"})
+	ss, _ := lead.Session()
+	board := kernel.Use[*taskboard.Service](e.h.Root(), taskboard.ServiceKey)
+	actor := taskboard.Actor{Agent: lead.ID()}
+	title := "Review"
+	first, err := board.Add(ss.ID(), actor, taskboard.Change{Title: &title})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = board.Add(ss.ID(), actor, taskboard.Change{Title: &title, Deps: &[]string{first.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(id string) tools.Result {
+		b, _ := json.Marshal(map[string]any{"task": "review", "task_id": id})
+		return e.tools.Run(t.Context(), e.h.Root(), tools.Call{ID: "delegate-" + id, Name: "delegate", Session: ss, Agent: lead.ID(), Args: b}).Result
+	}
+	if !call("2").IsError || !call("99").IsError || len(spawned(t, ss)) != 0 {
+		t.Fatal("unexpected child")
+	}
+	if res := call("#1"); res.IsError {
+		t.Fatal(res)
+	}
+	sp := spawned(t, ss)
+	if len(sp) != 1 || sp[0].CallID != "delegate-#1" || sp[0].TaskID != "1" || sp[0].BoardRoot != ss.ID() {
+		t.Fatal(sp)
+	}
+	if b, _ := board.Get(ss.ID()); b.Tasks[0].Status != "todo" || b.Tasks[1].Ready {
+		t.Fatal(b)
+	}
+	for _, tc := range []struct{ text, stop, reason string }{{"unfinished", "max_tokens", "truncated"}, {" ", "end", "no answer"}} {
+		e.mock.Script = func(llm.Request) (llm.Response, error) {
+			return llm.Response{StopReason: tc.stop, Message: llm.TextMessage(llm.RoleAssistant, tc.text)}, nil
+		}
+		res := call("1")
+		if !res.IsError || !strings.Contains(res.Content, tc.reason) {
+			t.Fatal(res)
+		}
+		ev, _ := ss.Last(capsub.TypeFinished)
+		var finish capsub.FinishedData
+		if ev.Decode(&finish) != nil || finish.StopReason != capsub.StopFailed {
+			t.Fatal(finish)
+		}
 	}
 }

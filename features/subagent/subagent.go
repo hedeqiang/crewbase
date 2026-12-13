@@ -140,6 +140,7 @@ func (r *runner) createEphemeral(parent *agent.Agent, mode string, fork bool, re
 		spec.Team = ps.Team
 		// a blank chat's child is a blank chat too (no tools, as its parent)
 		spec.Kind = ps.Kind
+		spec.Owner = ps.Owner
 		if l, ok := ps.ConnectorList(); ok {
 			spec.Connectors = &l // a sub-agent may use no more connectors than its parent
 		}
@@ -236,6 +237,20 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 	if fork && pss == nil {
 		return subagent.Result{}, errors.New("fork needs a parent session")
 	}
+	var boardRoot string
+	if req.TaskID != "" {
+		board, ok := kernel.Lookup[interface {
+			DelegationRoot(string, string, string, string) (string, error)
+		}](r.c, "taskboard")
+		if !ok || pss == nil || parent == nil {
+			return subagent.Result{}, errors.New("task_id requires a conversation with a task board")
+		}
+		root, err := board.DelegationRoot(pss.ID(), req.TaskID, parent.ID(), req.Agent)
+		if err != nil {
+			return subagent.Result{}, fmt.Errorf("task_id: %w", err)
+		}
+		boardRoot = root
+	}
 	mode := req.Mode
 	if parent != nil {
 		mode = agent.Stricter(parent.Mode(), mode)
@@ -306,12 +321,18 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 	// Create the child session, with lineage.
 	title := "Sub-agent: " + subagent.Truncate(firstLine(req.Task), 60)
 	meta := session.Meta{Kind: SessionKind, Title: title, Agents: []string{child.ID()}, Folder: child.Spec().Folder}
+	if parent != nil {
+		meta.SourceTeams = []string{parent.Spec().TeamID()}
+	}
 	var css *session.Session
 	var err error
 	if fork {
 		css, err = r.sessions().Fork(pss, latestTurnBoundary(pss), meta)
 	} else {
 		meta.Parent = req.ParentSession
+		if pss != nil {
+			meta.SourceTeams = append(meta.SourceTeams, pss.Meta().SourceTeams...)
+		}
 		css, err = r.sessions().Create(meta)
 	}
 	if err != nil {
@@ -319,6 +340,7 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 	}
 	if pss != nil {
 		if _, err := pss.Append(subagent.TypeSpawned, req.Parent, subagent.SpawnedData{
+			CallID: req.CallID, TaskID: req.TaskID, BoardRoot: boardRoot,
 			Provider: provName, Parent: req.Parent, ParentSession: pss.ID(), Child: child.ID(), ChildSession: css.ID(),
 			Ephemeral: ephemeral, Depth: req.Depth, Task: subagent.Truncate(req.Task, 500),
 		}); err != nil {
@@ -392,12 +414,18 @@ func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Sessi
 	}
 	select {
 	case e := <-ch:
-		out := TurnOutput(css, e.Agent, in.ID)
+		out, stop := turnAnswer(css, e.Agent, in.ID)
 		if out == "" {
 			out = e.Text
 		}
 		switch e.Status {
 		case "completed":
+			if stop == "max_tokens" {
+				return subagent.Result{Output: out, StopReason: subagent.StopFailed, Diagnostic: "child answer truncated at the model output limit"}
+			}
+			if strings.TrimSpace(out) == "" {
+				return subagent.Result{StopReason: subagent.StopFailed, Diagnostic: "child returned no answer"}
+			}
 			return subagent.Result{Output: out, StopReason: subagent.StopCompleted, Diagnostic: e.Error}
 		case "cancelled":
 			return subagent.Result{Output: out, StopReason: subagent.StopCancelled, Diagnostic: "child turn cancelled"}
@@ -420,8 +448,12 @@ func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Sessi
 // TurnOutput returns the final assistant text agentID produced for input
 // inputID in ss (robust when several agents share the session).
 func TurnOutput(ss *session.Session, agentID, inputID string) string {
+	text, _ := turnAnswer(ss, agentID, inputID)
+	return text
+}
+
+func turnAnswer(ss *session.Session, agentID, inputID string) (text, stop string) {
 	in := false
-	text := ""
 	for e := range ss.All() {
 		if e.Agent != agentID {
 			continue
@@ -438,17 +470,15 @@ func TurnOutput(ss *session.Session, agentID, inputID string) string {
 			}
 			var m session.AssistantMessage
 			if e.Decode(&m) == nil {
-				if t := m.Message.Text(); t != "" {
-					text = t
-				}
+				text, stop = m.Message.Text(), m.Stop
 			}
 		case session.TypeTurnEnd:
 			if in {
-				return text
+				return text, stop
 			}
 		}
 	}
-	return text
+	return text, stop
 }
 
 // lineage returns the spawn record that created ss (from its parent session).
@@ -564,6 +594,7 @@ var ForkPlugin = kernel.Register(kernel.Spec{
 
 // DelegateArgs are the `delegate` tool arguments.
 type DelegateArgs struct {
+	TaskID     string `json:"task_id,omitempty"`
 	Task       string `json:"task"`
 	Agent      string `json:"agent,omitempty"`
 	Mode       string `json:"mode,omitempty"`
@@ -611,6 +642,7 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 				"For investigations, hand over the question rather than rigid step-by-step commands. " +
 				"With background: true it returns at once and the result arrives later as a message — use it to run independent tracks in parallel without polling.",
 			Params: tools.Schema(map[string]any{
+				"task_id":    tools.Prop("string", "When delegating an existing board task, supply its id (e.g. 2) from task_list. Review the result before marking the task done."),
 				"task":       tools.Prop("string", "self-contained brief for the sub-agent: goal, context/why, relevant paths, what is already known or ruled out, constraints, and expected output"),
 				"agent":      tools.Prop("string", "optional id of an existing agent to delegate to (default: a temporary sub-agent)"),
 				"mode":       tools.Prop("string", "optional run mode: read-only or sandbox (never wider than yours)"),
@@ -651,12 +683,16 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 					return tools.Errorf("worktree is for a temporary sub-agent; leave agent out"), nil
 				}
 				req := subagent.Request{
+					CallID: call.ID, TaskID: strings.TrimPrefix(strings.TrimSpace(a.TaskID), "#"),
 					Parent: call.Agent, Task: a.Task, Agent: a.Agent, Worktree: a.Worktree,
 					Mode: agent.Stricter(call.Mode, a.Mode), Depth: 1,
 				}
 				if call.Session != nil {
 					req.ParentSession = call.Session.ID()
 					req.Depth = Depth(agents.Sessions(), call.Session) + 1
+				}
+				if a.TaskID != "" && req.TaskID == "" {
+					return tools.Errorf("invalid task_id"), nil
 				}
 				if a.Background {
 					return bg.start(call, a, req), nil

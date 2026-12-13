@@ -12,6 +12,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
+	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -441,6 +442,26 @@ func TestBoardChecksConversationAndRootOnEveryRequest(t *testing.T) {
 		}
 	}
 	role("member")
+	parent, _ := st.Get(root)
+	parent.MustAppend(subagent.TypeSpawned, "lead", subagent.SpawnedData{ParentSession: root, ChildSession: child.ID(), Child: "dev", CallID: "call"})
+	review := func(sid, decision string, want int) {
+		t.Helper()
+		code, out := e.do(t, token, "POST", "/api/board/reviews?session="+sid, map[string]string{"childSession": child.ID(), "member": "owner", "decision": decision})
+		if code != want || code == 200 && (out["member"] != id || out["decision"] != decision) {
+			t.Fatal(code, out)
+		}
+	}
+	review(root, "accepted", 400)
+	parent.MustAppend(subagent.TypeFinished, "lead", subagent.FinishedData{Child: "dev", ChildSession: child.ID(), StopReason: "completed"})
+	review(root, "unknown", 400)
+	review(root, "accepted", 200)
+	seq := parent.LastSeq()
+	review(root, "accepted", 200)
+	if parent.LastSeq() != seq {
+		t.Fatal("duplicate review")
+	}
+	review(root, "returned", 200)
+	review(helper["session"].(string), "accepted", 404)
 	check(root, "POST", "/tasks", 200)
 	check(child.ID(), "GET", "", 200)
 	for _, r := range []string{"viewer", ""} {
@@ -449,6 +470,7 @@ func TestBoardChecksConversationAndRootOnEveryRequest(t *testing.T) {
 		if r == "" {
 			read, write = 404, 404
 		}
+		review(root, "accepted", write)
 		for _, sid := range []string{root, child.ID()} {
 			check(sid, "GET", "", read)
 			check(sid, "POST", "/tasks", write)

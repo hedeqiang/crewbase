@@ -4,6 +4,7 @@ package live
 
 import (
 	"context"
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -12,9 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hedeqiang/crewbase/capabilities/approval"
 	capsub "github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/subagent"
+	"github.com/hedeqiang/crewbase/features/taskboard"
 	"github.com/hedeqiang/crewbase/features/usage"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -23,7 +27,7 @@ import (
 // executes on the host, and no network access or third-party package is needed.
 func TestLocalCode(t *testing.T) {
 	e, parent, _ := localAgent(t)
-	for _, s := range []kernel.Spec{usage.Plugin, capsub.Plugin, subagent.RunnerPlugin, subagent.LocalPlugin} {
+	for _, s := range []kernel.Spec{usage.Plugin, capsub.Plugin, subagent.RunnerPlugin, subagent.LocalPlugin, subagent.DelegatePlugin, taskboard.Plugin} {
 		if _, err := e.Host.Load(s, kernel.LoadOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -33,12 +37,31 @@ func TestLocalCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	ss, _ := parent.Session()
-	svc := kernel.Use[*capsub.Service](e.Host.Root(), capsub.ServiceKey)
+	e.Tools.Restrict(child.Ctx(), func(string) bool { return false })
+	title := "Implement a Go helper"
+	board := kernel.Use[*taskboard.Service](e.Host.Root(), taskboard.ServiceKey)
+	item, err := board.Add(ss.ID(), taskboard.Actor{Agent: parent.ID()}, taskboard.Change{Title: &title})
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	res, err := svc.Spawn(ctx, "local", capsub.Request{Parent: parent.ID(), ParentSession: ss.ID(), Agent: child.ID(), Task: "/no_think Write a single Go function named Double that takes an int x and returns x multiplied by 2 as an int. Output only the function, without package, comments or examples."})
-	if err != nil || res.StopReason != capsub.StopCompleted {
-		t.Fatal(res, err)
+	args, _ := json.Marshal(subagent.DelegateArgs{TaskID: item.ID, Agent: child.ID(), Task: "/no_think Write a single Go function named Double that takes an int x and returns x multiplied by 2 as an int. Output only the function, without package, comments or examples."})
+	call := tools.Call{ID: "local-code", Name: "delegate", Args: args, Agent: parent.ID(), Session: ss, Mode: agent.ModeReadOnly}
+	ch := make(chan tools.Execution, 1)
+	go func() { ch <- e.Tools.Run(ctx, e.Host.Root(), call) }()
+	if req := e.WaitPending(1)[0]; req.CallID != call.ID || !e.Inbox.Decide(call.ID, approval.Decision{Outcome: approval.OutcomeAllowedOnce}) {
+		t.Fatal(req)
+	}
+	result := (<-ch).Result
+	res, ok := result.Data.(capsub.Result)
+	if result.IsError || !ok || res.StopReason != capsub.StopCompleted {
+		t.Fatal(result)
+	}
+	started, ok := ss.Last(capsub.TypeSpawned)
+	var spawn capsub.SpawnedData
+	if !ok || started.Decode(&spawn) != nil || spawn.CallID != call.ID || spawn.TaskID != item.ID || spawn.BoardRoot != ss.ID() || spawn.ChildSession != res.ChildSession {
+		t.Fatal(spawn)
 	}
 	code := strings.TrimSpace(res.Output)
 	if _, body, ok := strings.Cut(code, "```go"); ok {

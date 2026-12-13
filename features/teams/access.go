@@ -138,6 +138,10 @@ func (s *Service) SessionVisible(w Who, id string) bool {
 			return false
 		}
 	}
+	child := m.Kind == "subagent" && m.Parent != "" && m.Parent != id
+	if child && !s.SessionVisible(w, m.Parent) {
+		return false
+	}
 	if m.Kind == "channel" {
 		return s.TeamVisible(w, m.Team)
 	}
@@ -149,6 +153,9 @@ func (s *Service) SessionVisible(w Who, id string) bool {
 			return s.AgentVisible(w, a)
 		}
 	}
+	if child {
+		return true
+	} // parent visibility was already checked
 	if m.Parent != "" && m.Parent != id {
 		return s.SessionVisible(w, m.Parent)
 	}

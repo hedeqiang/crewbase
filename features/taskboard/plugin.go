@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -388,6 +389,36 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					return nil, gateway.NotFound()
 				}
 				return b, nil
+			}})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/board/reviews", Devices: editors,
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if _, err := boardRoot(r, true); err != nil {
+					return nil, err
+				}
+				a, err := actor(r)
+				if err != nil {
+					return nil, err
+				}
+				var b struct {
+					ChildSession string `json:"childSession"`
+					Decision     string `json:"decision"`
+				}
+				if err := r.Decode(&b); err != nil {
+					return nil, err
+				}
+				if access, ok := kernel.Lookup[interface {
+					SessionAccess(string, string, bool) bool
+				}](c, "access"); ok && !access.SessionAccess(r.DeviceID, b.ChildSession, false) {
+					return nil, gateway.NotFound()
+				}
+				member := "owner"
+				if m, ok := kernel.Lookup[interface{ MemberIDOf(string) string }](c, MembersKey); ok {
+					if id := m.MemberIDOf(r.DeviceID); id != "" {
+						member = id
+					}
+				}
+				d, err := s.review(r.HTTP.URL.Query().Get("session"), subagent.ReviewData{ChildSession: b.ChildSession, Decision: b.Decision, Member: member, Name: a.Person})
+				return d, wrap(err)
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/board/tasks", Devices: editors,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
