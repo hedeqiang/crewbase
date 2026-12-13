@@ -346,6 +346,12 @@ func (v Visible) Session(deviceID, id string) bool {
 	return v.s.SessionVisible(v.s.WhoIs(deviceID), id)
 }
 
+// SessionAccess also checks write access to all source teams when acting.
+func (v Visible) SessionAccess(deviceID, id string, act bool) bool {
+	w := v.s.WhoIs(deviceID)
+	return v.s.SessionVisible(w, id) && (!act || v.s.sessionAct(w, id))
+}
+
 // Team checks original sources independently of where an agent works today.
 func (v Visible) Team(deviceID, team string, act bool) bool {
 	w := v.s.WhoIs(deviceID)

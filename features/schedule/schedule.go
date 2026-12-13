@@ -510,3 +510,30 @@ var WebhookPlugin = kernel.Register(kernel.Spec{
 		return nil
 	},
 })
+
+// MigratePayload upgrades an owner's persisted jobs before installing its
+// handler. Unlike a user edit this preserves deadlines and pending decisions.
+func (s *Service) MigratePayload(owner string, upgrade func(json.RawMessage) json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := map[*Job]json.RawMessage{}
+	for _, j := range s.jobs {
+		if j.Owner != owner {
+			continue
+		}
+		if next := upgrade(bytes.Clone(j.Payload)); len(next) > 0 && !bytes.Equal(next, j.Payload) {
+			old[j] = j.Payload
+			j.Payload = next
+		}
+	}
+	if len(old) == 0 {
+		return nil
+	}
+	if err := s.saveLocked(); err != nil {
+		for j, b := range old {
+			j.Payload = b
+		}
+		return err
+	}
+	return nil
+}

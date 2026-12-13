@@ -38,6 +38,13 @@ type AgentView struct {
 func view(a *agent.Agent) AgentView {
 	st, d := a.Status()
 	q := a.Queue()
+	// Agent updates reach people who can see the agent but might not have
+	// access to the conversation that scheduled the work.
+	for i := range q {
+		if q[i].Scope != "" {
+			q[i].Text, q[i].Scope = "", ""
+		}
+	}
 	if q == nil {
 		q = []agent.Input{}
 	}

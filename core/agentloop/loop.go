@@ -317,7 +317,12 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	}
 	// a session is in use while a turn runs: its events stay in RAM
 	defer ss.Pin()()
-	inp, err := PreStep.Run(d, ctx, &in, func(_ context.Context, x *agent.Input) (*agent.Input, error) { return x, nil })
+	var inp *agent.Input
+	if in.Scope != "" && in.Scope != l.agents.ConversationScope(a.ID(), in.Session) {
+		err = errors.New("scheduled conversation changed before execution")
+	} else {
+		inp, err = PreStep.Run(d, ctx, &in, func(_ context.Context, x *agent.Input) (*agent.Input, error) { return x, nil })
+	}
 	if err != nil || inp == nil {
 		_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"text": fmt.Sprintf("input rejected: %v", err)})
 		// a resumed turn rejected now is over: not resumed on every restart

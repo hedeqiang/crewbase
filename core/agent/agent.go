@@ -140,6 +140,9 @@ type Input struct {
 	// Mode tightens the run mode for this input only (e.g. routines run
 	// read-only). It can never widen the agent's mode.
 	Mode string `json:"mode,omitempty"`
+	// Scope is the original ConversationScope for delayed work. Persist it
+	// with the input so a pause or restart cannot drop the check.
+	Scope string `json:"scope,omitempty"`
 	// Tag lets the producer recognise its own turns (e.g. "routine:<id>").
 	Tag    string    `json:"tag,omitempty"`
 	Queued time.Time `json:"queued"`

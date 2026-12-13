@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -125,5 +126,40 @@ func TestMissDecisionFailures(t *testing.T) {
 	s.Update(j.ID, func(x *Job) { x.Enabled = false })
 	if s.Resolve(t.Context(), j.ID, got.Miss.Token, true) == nil {
 		t.Fatal("disabled")
+	}
+}
+
+func TestPayloadUpgradePreservesPendingDecision(t *testing.T) {
+	h := kernel.NewHost(nil)
+	defer h.Close()
+	clk := &clock{t: time.Now().Truncate(time.Second)}
+	dir := t.TempDir()
+	s, err := New(h.Root(), dir, clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Handle(h.Root(), "test", func(context.Context, Firing) error { return nil })
+	j, err := s.Add(Job{Owner: "test", Spec: "every 5m", MissPolicy: Ask, Payload: json.RawMessage("{}")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.add(time.Hour)
+	s.Tick(t.Context())
+	before, _ := s.Get(j.ID)
+	if before.Miss == nil || before.Miss.Token == "" {
+		t.Fatal(before)
+	}
+	upgrade := func(json.RawMessage) json.RawMessage { return json.RawMessage(`{"bound":true}`) }
+	if err := s.MigratePayload("test", upgrade); err != nil {
+		t.Fatal(err)
+	}
+	s, err = New(h.Root(), dir, clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, _ := s.Get(j.ID)
+	var v struct{ Bound bool }
+	if json.Unmarshal(after.Payload, &v) != nil || !v.Bound || !before.NextFire.Equal(after.NextFire) || after.Miss == nil || before.Miss.Token != after.Miss.Token {
+		t.Fatal(after)
 	}
 }

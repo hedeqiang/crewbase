@@ -214,7 +214,13 @@ func TestMissedFollowupStaysInOriginalSession(t *testing.T) {
 		t.Fatal(q)
 	}
 	_, err = e.s.Set(a.ID(), "missing", clk.now().Add(time.Hour), "private check")
-	if err != nil {
+	if err == nil {
+		t.Fatal("scheduled in a missing conversation")
+	}
+	if _, err = e.s.Set(a.ID(), ss.ID(), clk.now().Add(time.Hour), "private check"); err != nil {
+		t.Fatal(err)
+	}
+	if err = ss.UpdateMeta(func(m *session.Meta) { m.Deleted = true }); err != nil {
 		t.Fatal(err)
 	}
 	clk.add(time.Hour)
@@ -222,5 +228,71 @@ func TestMissedFollowupStaysInOriginalSession(t *testing.T) {
 	fs = e.s.List(a.ID())
 	if len(fs) != 1 || fs[0].ScheduleError == "" || len(a.Queue()) != 1 {
 		t.Fatal(fs)
+	}
+}
+
+func TestDelayedFollowupChecksAudienceAfterQueueAndAtDelivery(t *testing.T) {
+	clk := &clock{t: time.Now().Truncate(time.Second)}
+	e := newEnv(t, t.TempDir(), clk)
+	a, _ := e.agents.Create(agent.Spec{Name: "Kai"})
+	b, _ := e.agents.Create(agent.Spec{Name: "Jo"})
+	ss, err := e.agents.Sessions().Create(session.Meta{Kind: "channel", Agents: []string{a.ID(), b.ID()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Pause()
+	for i := 1; i <= 2; i++ {
+		if _, err := e.s.Set(a.ID(), ss.ID(), clk.now().Add(time.Duration(i)*time.Hour), "private check"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clk.add(time.Hour)
+	e.sched.Tick(t.Context())
+	if len(a.Queue()) != 1 || a.Queue()[0].Scope == "" {
+		t.Fatal(a.Queue())
+	}
+	if err := ss.UpdateMeta(func(m *session.Meta) { m.Agents = []string{a.ID()} }); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.call(t, a, ss, "followup_list", "{}"); strings.Contains(r.Content, "private check") {
+		t.Fatal(r)
+	}
+	clk.add(time.Hour)
+	e.sched.Tick(t.Context())
+	if f := e.s.List(a.ID()); len(f) != 1 || f[0].ScheduleError == "" || len(a.Queue()) != 1 {
+		t.Fatal(f, a.Queue())
+	}
+	a.Resume()
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("not idle")
+	}
+	if _, ok := ss.Last(session.TypeUserMessage); ok {
+		t.Fatal("queued note entered the changed conversation")
+	}
+	if _, ok := ss.Last(session.TypeNotice); !ok {
+		t.Fatal("missing rejection notice")
+	}
+}
+
+func TestMissedFollowupRejectsAgentTeamMove(t *testing.T) {
+	clk := &clock{t: time.Now().Truncate(time.Second)}
+	e := newEnv(t, t.TempDir(), clk)
+	a, _ := e.agents.Create(agent.Spec{Name: "Kai", Team: "private"})
+	a.Pause()
+	f, err := e.s.Set(a.ID(), "", clk.now().Add(time.Hour), "internal")
+	if err != nil || f.Session != a.Spec().Session {
+		t.Fatal(f, err)
+	}
+	clk.add(2 * time.Hour)
+	e.sched.Tick(t.Context())
+	j, _ := e.sched.Get(f.ID)
+	if j.Miss == nil {
+		t.Fatal(j)
+	}
+	if err := a.Update(func(sp *agent.Spec) { sp.Team = "public" }); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.Resolve(t.Context(), j.ID, j.Miss.Token, true); err == nil || len(a.Queue()) != 0 {
+		t.Fatal(err, a.Queue())
 	}
 }

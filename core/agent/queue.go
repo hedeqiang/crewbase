@@ -4,6 +4,7 @@ package agent
 // next input, join or steer the running turn, reorder, and stop.
 
 import (
+	"errors"
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/session"
@@ -25,6 +26,9 @@ func (a *Agent) EnqueueWithReceipt(in Input, receipt func()) (Input, error) {
 	}
 	if in.Session == "" {
 		in.Session = a.Spec().Session
+	}
+	if in.Scope != "" && in.Scope != a.reg.ConversationScope(a.ID(), in.Session) {
+		return in, errors.New("scheduled conversation changed")
 	}
 	in.Queued = time.Now().UTC()
 	in.Agent = a.id
@@ -155,7 +159,7 @@ func (a *Agent) Claim() (Input, bool) {
 // the same conversation, run mode and model. Several results arriving
 // together become one turn, and one update.
 func Joinable(cur, next Input) bool {
-	if next.Queue || !plain(cur) || !plain(next) || cur.Session != next.Session || cur.Mode != next.Mode {
+	if next.Scope != "" || cur.Scope != "" || next.Queue || !plain(cur) || !plain(next) || cur.Session != next.Session || cur.Mode != next.Mode {
 		return false
 	}
 	if next.Model != nil && (cur.Model == nil || *cur.Model != *next.Model) {
