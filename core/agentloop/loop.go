@@ -955,19 +955,13 @@ func (l *loop) modelListed(ctx context.Context, ref llm.ModelRef) bool {
 // or the timeout passes. Useful for tests and the CLI.
 func WaitIdle(a *agent.Agent, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		st, _ := a.Status()
-		if (st == agent.StatusIdle || st == agent.StatusFailed || st == agent.StatusPaused) && len(a.Queue()) == 0 {
-			// settle: a claim might be in flight
-			time.Sleep(20 * time.Millisecond)
-			st2, _ := a.Status()
-			if st2 == st && len(a.Queue()) == 0 {
-				return true
-			}
+	for !a.Idle() {
+		if !time.Now().Before(deadline) {
+			return false
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return false
+	return true
 }
 
 // ---------------------------------------------------------------- stuck

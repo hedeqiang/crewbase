@@ -271,6 +271,16 @@ func (a *Agent) SetCurrent(inputID string, stop func()) {
 	}
 }
 
+// Idle takes one snapshot of queued and claimed work. Claim sets curInput
+// before removing the input becomes observable, and the driver clears it
+// only after the turn-end listeners return.
+func (a *Agent) Idle() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.queue) == 0 && a.curInput == "" &&
+		(a.status == StatusIdle || a.status == StatusFailed || a.status == StatusPaused)
+}
+
 // CurrentInput returns the id of the input being worked on ("" = idle).
 func (a *Agent) CurrentInput() string {
 	a.mu.Lock()

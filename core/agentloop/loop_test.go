@@ -945,13 +945,24 @@ func TestParallelReadOnlyToolExecution(t *testing.T) {
 		}
 	}
 
+	// Release the batch only when all four calls have started. No wall-clock
+	// performance assumption about the machine running the race detector.
+	allReading := make(chan struct{})
+	var started atomic.Int32
 	reg.Register(e.h.Root(), &tools.Tool{
 		Name:     "slow_read",
 		Category: tools.CategoryRead,
 		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
 			recordPeak(&readActive, &readPeak)
 			defer readActive.Add(-1)
-			time.Sleep(80 * time.Millisecond)
+			if started.Add(1) == 4 {
+				close(allReading)
+			}
+			select {
+			case <-allReading:
+			case <-time.After(2 * time.Second):
+				t.Error("read calls did not overlap")
+			}
 			return tools.Text("read:" + call.String("id")), nil
 		},
 	})
@@ -977,14 +988,11 @@ func TestParallelReadOnlyToolExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Part 1: 4 parallel CategoryRead tools (80ms each) must finish in <180ms.
+	// Part 1: all four CategoryRead calls can overlap.
 	var step int
-	var readDone time.Duration
-	var batchStart time.Time
 	m.Script = func(req llm.Request) (llm.Response, error) {
 		step++
 		if step == 1 {
-			batchStart = time.Now()
 			return llm.Response{
 				StopReason: "tool_use",
 				Message: llm.Message{
@@ -998,7 +1006,6 @@ func TestParallelReadOnlyToolExecution(t *testing.T) {
 				},
 			}, nil
 		}
-		readDone = time.Since(batchStart)
 		// Verify deterministic tool result ordering in the next request.
 		var gotIDs []string
 		for _, msg := range req.Messages {
@@ -1017,11 +1024,8 @@ func TestParallelReadOnlyToolExecution(t *testing.T) {
 	if !agentloop.WaitIdle(a, 3*time.Second) {
 		t.Fatal("not idle after parallel reads")
 	}
-	if readDone >= 180*time.Millisecond {
-		t.Fatalf("4x80ms parallel reads took %v, want <180ms", readDone)
-	}
-	if readPeak.Load() < 2 {
-		t.Fatalf("read peak concurrency = %d, want >= 2", readPeak.Load())
+	if readPeak.Load() != 4 {
+		t.Fatalf("read peak concurrency = %d, want 4", readPeak.Load())
 	}
 
 	// Part 2: CategoryWrite tools must execute strictly serially in exact order.
@@ -1055,5 +1059,36 @@ func TestParallelReadOnlyToolExecution(t *testing.T) {
 	mu.Unlock()
 	if gotOrder != "w1,w2,w3" {
 		t.Fatalf("write order = %q, want w1,w2,w3", gotOrder)
+	}
+}
+
+func TestWaitIdleIncludesTurnEndListeners(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	a, err := e.agents.Create(agent.Spec{Name: "Listener"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(release) }) }
+	defer unblock()
+	agentloop.TurnEnded.Listen(e.h.Root(), func(ev agentloop.TurnEndEvent) {
+		if ev.Agent == a.ID() {
+			close(entered)
+			<-release
+		}
+	})
+	send(t, a, "hello")
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing turn end")
+	}
+	if agentloop.WaitIdle(a, 50*time.Millisecond) {
+		t.Fatal("idle before listener completed")
+	}
+	unblock()
+	if !agentloop.WaitIdle(a, time.Second) {
+		t.Fatal("still busy after listener completed")
 	}
 }

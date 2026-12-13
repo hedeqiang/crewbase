@@ -209,7 +209,11 @@ func TestPythonExampleLifecycle(t *testing.T) {
 	if exe := run(h, "py_hello", `{}`); !exe.Result.IsError {
 		t.Fatalf("revoked tool ran: %+v", exe.Result)
 	}
-	waitFor(t, "tool re-registered", 10*time.Second, func() bool { return hasTool(h, "py_hello") })
+	// Registration precedes publication of the new PID and restart counter.
+	waitFor(t, "plugin restarted", 10*time.Second, func() bool {
+		s, ok := process.Lookup(h, "hello")
+		return ok && s.State == "running" && s.Restarts > 0 && hasTool(h, "py_hello")
+	})
 	st, _ = process.Lookup(h, "hello")
 	if st.Restarts != 1 || st.PID == pid1 || st.PID == 0 {
 		t.Fatalf("status after restart %+v", st)
