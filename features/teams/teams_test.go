@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
@@ -221,5 +223,22 @@ func TestTeamShared(t *testing.T) {
 	}
 	if _, ok := reg.Get(other["id"].(string), "shop_db"); ok {
 		t.Fatal("team tool visible to another team")
+	}
+}
+
+func TestConcurrentTeamAdditions(t *testing.T) {
+	e := start(t, t.TempDir())
+	svc := kernel.Use[*teams.Service](e.h.Root(), teams.ServiceKey)
+	var wg sync.WaitGroup
+	for i := range 12 {
+		wg.Go(func() {
+			if err := svc.AddMemory(agent.DefaultTeam, fmt.Sprintf("entry-%d", i), "test"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if n := strings.Count(svc.Memory(agent.DefaultTeam), "entry-"); n != 12 {
+		t.Fatal(n)
 	}
 }

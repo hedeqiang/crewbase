@@ -802,10 +802,11 @@ export const AchievementsAPI = {
 const memRef = (r: MemRef) => ({ kind: r.kind, agent: r.agent, team: r.team, line: r.line, raw: r.raw, name: r.name });
 export const MemAPI = {
   list: () => api<MemList>("GET", "/api/memories"),
-  update: (r: MemRef, text: string) => api<{ text: string }>("PUT", "/api/memories", { ...memRef(r), text }),
+  versions: (r: MemRef) => api<{ text: string; time: string }[]>("POST", "/api/memories/versions", memRef(r)),
+  update: (r: MemRef, text: string) => api<{ text: string; raw?: string; line?: number }>("PUT", "/api/memories", { ...memRef(r), text }),
   remove: (r: MemRef) => api<{ ok: boolean }>("POST", "/api/memories/delete", memRef(r)),
   /** 这条不对: removed, or replaced by the correction; tell = the agent hears of it */
-  wrong: (r: MemRef, correction: string, tell: boolean) => api<{ ok: boolean; told: boolean }>("POST", "/api/memories/wrong", { ...memRef(r), correction, tell }),
+  wrong: (r: MemRef, correction: string, tell: boolean) => api<{ ok: boolean; told: boolean; text: string; raw: string; line: number }>("POST", "/api/memories/wrong", { ...memRef(r), correction, tell }),
   profile: (agent: string) => api<AgentProfile>("GET", `/api/agents/${encodeURIComponent(agent)}/profile`),
   search: (q: string, opts?: { agent?: string; kind?: string; mode?: "hybrid" | "semantic" | "lexical"; limit?: number }) => {
     const p = new URLSearchParams({ q });

@@ -50,6 +50,27 @@ func (s *Service) Memory(id string) string {
 
 // SetMemory replaces TEAM.md.
 func (s *Service) SetMemory(id, text string) error {
+	s.memMu.Lock()
+	defer s.memMu.Unlock()
+	return s.setMemoryLocked(id, text)
+}
+
+// EditMemory serializes reading, checking and updating a shared note with
+// concurrent team additions and other panel edits.
+func (s *Service) EditMemory(id string, edit func(string) (string, error)) error {
+	s.memMu.Lock()
+	defer s.memMu.Unlock()
+	if !s.Exists(id) {
+		return os.ErrNotExist
+	}
+	next, err := edit(s.Memory(id))
+	if err != nil {
+		return err
+	}
+	return s.setMemoryLocked(id, next)
+}
+
+func (s *Service) setMemoryLocked(id, text string) error {
 	if !s.Exists(id) {
 		return os.ErrNotExist
 	}
@@ -60,8 +81,6 @@ func (s *Service) SetMemory(id, text string) error {
 	if p == "" {
 		return errors.New("team memory needs a data directory")
 	}
-	s.memMu.Lock()
-	defer s.memMu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
@@ -74,6 +93,11 @@ func (s *Service) AddMemory(id, note, by string) error {
 	if note == "" {
 		return errors.New("note is empty")
 	}
+	s.memMu.Lock()
+	defer s.memMu.Unlock()
+	if !s.Exists(id) {
+		return os.ErrNotExist
+	}
 	cur := strings.TrimRight(s.Memory(id), "\n")
 	if cur == "" {
 		cur = "# Team memory"
@@ -82,7 +106,7 @@ func (s *Service) AddMemory(id, note, by string) error {
 	if by != "" {
 		line += " (" + by + ")"
 	}
-	return s.SetMemory(id, cur+"\n"+line+"\n")
+	return s.setMemoryLocked(id, cur+"\n"+line+"\n")
 }
 
 // TeamMemoryPrompt is the prompt fragment of an agent's team memory.

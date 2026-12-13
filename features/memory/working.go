@@ -134,16 +134,29 @@ func (w *Working) Told(a *agent.Agent) []ToldEntry {
 	for sc.Scan() {
 		var e ToldEntry
 		if json.Unmarshal(sc.Bytes(), &e) == nil && e.Text != "" {
-			out = append(out, e)
+			if w.privateReport(e.Session) {
+				out = append(out, e)
+			}
 		}
 	}
 	return out
+}
+
+func (w *Working) privateReport(sessionID string) bool {
+	if sessionID == "" {
+		return true
+	}
+	m, err := w.agents.Sessions().Meta(sessionID)
+	return err == nil && !m.Deleted && m.Kind != "im" && m.Kind != "channel"
 }
 
 func (w *Working) recordTold(e agentloop.TurnEndEvent) {
 	via := viaOf(e.Input.Tag)
 	text := strings.TrimSpace(e.Text)
 	if via == "" || e.Status != "completed" || text == "" || strings.EqualFold(text, "NO_REPLY") {
+		return
+	}
+	if !w.privateReport(e.Session) {
 		return
 	}
 	a, ok := w.agents.Get(e.Agent)

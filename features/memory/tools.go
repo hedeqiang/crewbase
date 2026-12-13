@@ -13,9 +13,9 @@ import (
 func (s *Store) registerTools(reg *tools.Registry) {
 	reg.Register(s.c, &tools.Tool{
 		Name:                "memory_add",
-		ExcludeSessionKinds: []string{"im"},
-		Description: "Save an applicable, durable memory to MEMORY.md (shown in every future conversation). " +
-			"Save in the same turn (before finishing) whenever the user corrects you, steers your approach, or states a standing preference — include what, why, and how to apply — or when you discover a lasting environment/project constraint or external reference. " +
+		ExcludeSessionKinds: []string{"im", "channel", "workflow", "routine"},
+		Description: "Save an applicable, durable memory to MEMORY.md (for this agent outside IM). " +
+			"Only save explicitly lasting preferences, durable corrections or verified long-term constraints. Do not generalize a request about the current task or infer preferences from one example. " +
 			"Keep entries short, self-contained, and use absolute dates (YYYY-MM-DD) instead of relative words like 'tomorrow'. " +
 			"Do NOT save completed-work recaps, temporary task progress (use task_progress), session-only state, secrets/credentials, or code/repo facts derivable from workspace files or git.",
 		Category: tools.CategoryWrite,

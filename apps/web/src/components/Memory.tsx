@@ -7,6 +7,7 @@ import { ago } from "../format";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { openDesk, openLibrary, openSession, setState, toast, toastError, useStore } from "../store";
+import { confirmDialog } from "./Confirm";
 import { Avatar } from "./Avatar";
 import { EmptyState } from "./EmptyState";
 import { ListToggle } from "./Header";
@@ -1077,7 +1078,9 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
   const sessions = useStore((s) => s.sessions);
   const [mode, setMode] = useState<Mode>("view");
   const [draft, setDraft] = useState("");
-  const [tell, setTell] = useState(true);
+  const [tell, setTell] = useState(false);
+  const [versions, setVersions] = useState<Awaited<ReturnType<typeof MemAPI.versions>> | null>(null);
+  useEffect(() => setVersions(null), [r.raw, r.line, r.agent, r.team]);
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -1117,8 +1120,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
       if (r.kind === "doc") return;
       const res = await MemAPI.update(r, draft);
       const text = r.kind === "task" || r.kind === "note" ? draft.replace(/\s+/g, " ").trim().slice(0, 600) : res.text;
-      const raw = r.raw && r.text ? r.raw.replace(r.text, res.text) : r.raw;
-      onPatch({ text, raw });
+      onPatch({ text, raw: res.raw ?? r.raw, line: res.line ?? r.line });
       toast(t("memp.saved"));
     });
   };
@@ -1134,7 +1136,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
       if (r.kind === "doc") return;
       const corr = draft.trim();
       const res = await MemAPI.wrong(r, corr, tell && r.kind === "memory");
-      if (corr) onPatch({ text: corr.replace(/\s+/g, " "), raw: r.raw?.replace(r.text, corr.replace(/\s+/g, " ")) });
+      if (corr) onPatch({ text: res.text, raw: res.raw, line: res.line });
       else onPatch(null);
       toast(res.told ? t("memp.flaggedTold", { name: agentName }) : t("memp.flagged"));
     });
@@ -1144,6 +1146,16 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); ok(); }
   };
 
+  const restore = async (text: string) => {
+    if (r.kind !== "memory" && r.kind !== "team") return;
+    if (!(await confirmDialog(t("memp.restoreAsk", { text })))) return;
+    await run(async () => {
+      const res = await MemAPI.wrong(r, text, r.kind === "memory" && tell);
+      onPatch({ text: res.text, raw: res.raw, line: res.line });
+      setVersions(null);
+      toast(t("memp.saved"));
+    });
+  };
   const when = whenLabel(r.saved);
   const meta = r.session ? sessions[r.session] : undefined;
   const title = meta?.topic || meta?.title;
@@ -1154,6 +1166,9 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
         {KIND_ICON[r.kind]}
       </span>
       <div className="memrow-main">
+        {flaggable && (mode === "edit" || mode === "wrong" || versions) && (
+          <p className="small muted">{r.kind === "team" ? t("memp.teamEffect") : t("memp.agentEffect", { name: agentName })}</p>
+        )}
         {mode === "edit" ? (
           <div className="memrow-edit">
             <textarea
@@ -1200,12 +1215,27 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
             {when && <span title={r.saved}>{t("memp.savedAt", { when })}</span>}
             {r.used && <span title={r.used}>{t("memp.usedAt", { when: agoLabel(r.used) })}</span>}
             {r.by && <span>{t("memp.by", { name: r.by })}</span>}
+            {r.kind !== "doc" && flaggable && <button type="button" className="memrow-src" disabled={busy}
+              onClick={() => versions ? setVersions(null) : void run(async () => setVersions(await MemAPI.versions(r)))}
+              aria-expanded={!!versions}>{t("memp.versions")}</button>}
             {r.session && (
               <button className="memrow-src" type="button" onClick={() => openSession(r.session!)} title={(title ? title + " · " : "") + t("memp.openSrc")}>
                 <MessageSquare size={11} />
                 <span>{compact ? t("memp.srcShort") : title || t("memp.srcConv")}</span>
               </button>
             )}
+          </div>
+        )}
+        {mode === "view" && versions && (
+          <div className="memrow-wrong">
+            {!versions.length && <span className="small muted">{t("memp.noVersions")}</span>}
+            {versions.map((v) => (
+              <div key={v.time}>
+                <span className="small muted">{t("memp.replaced", { time: new Date(v.time).toLocaleString() })}</span>
+                <p>{v.text}</p>
+                <button type="button" className="btn sm" disabled={busy || v.text === r.text} onClick={() => void restore(v.text)}>{t("memp.restore")}</button>
+              </div>
+            ))}
           </div>
         )}
         {mode === "wrong" && (
@@ -1299,6 +1329,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
 /** The agent panel's 记忆: its long-term memory, editable in place, and a
  *  way to the 记忆 page for everything else. */
 export function AgentMemories({ agent }: { agent: AgentView }) {
+  const memoryTick = useStore((s) => s.memoryTick);
   const [list, setList] = useState<MemEntry[] | null>(null);
   const [all, setAll] = useState(false);
   const seq = useRef(0);
@@ -1309,7 +1340,7 @@ export function AgentMemories({ agent }: { agent: AgentView }) {
       (r) => n === seq.current && setList(r.entries.filter((e) => e.agent === agent.id && e.kind === "memory")),
       () => n === seq.current && setList(null),
     );
-  }, [agent.id, agent.kind, agent.status]);
+  }, [agent.id, agent.kind, agent.status, memoryTick]);
   if (agent.kind === "chat" || list === null) return null;
   const SHOW = 4;
   const newest = [...list].reverse();

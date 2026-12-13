@@ -350,14 +350,19 @@ func listable(a *agent.Agent) bool {
 	return !a.IsChat() && !sp.Ephemeral
 }
 
-func (p *panel) list() map[string]any {
+func (p *panel) list(r *gateway.Request) map[string]any {
+	ts := p.teams()
+	var who teams.Who
+	if ts != nil {
+		who = ts.WhoIs(r.DeviceID)
+	}
 	mem, teamOrigin := p.st.origins()
 	w := p.working()
 	var entries []PanelEntry
 	var ags []PanelAgent
 	teamSet := map[string]bool{}
 	for _, a := range p.agents.List() {
-		if !listable(a) {
+		if !listable(a) || (ts != nil && !ts.AgentVisible(who, a)) {
 			continue
 		}
 		sp := a.Spec()
@@ -396,6 +401,9 @@ func (p *panel) list() map[string]any {
 	var tvs []teamView
 	if ts := p.teams(); ts != nil {
 		for _, t := range ts.List() {
+			if !ts.TeamVisible(who, t.ID) {
+				continue
+			}
 			tvs = append(tvs, teamView{ID: t.ID, Name: t.Name})
 			teamSet[t.ID] = true
 		}
@@ -405,12 +413,22 @@ func (p *panel) list() map[string]any {
 		}
 		sort.Strings(ids)
 		for _, id := range ids {
+			if !ts.TeamVisible(who, id) {
+				continue
+			}
 			for _, m := range parseLines(ts.Memory(id), true) {
 				e := PanelEntry{Kind: KindTeam, Team: id, Text: m.text, Section: m.sec, Line: m.line, Raw: m.raw, By: m.by, Saved: m.date}
 				if o, ok := teamOrigin[normText(m.text)]; ok {
 					e.Session, e.Saved = o.session, o.time
 				}
 				entries = append(entries, e)
+			}
+		}
+	}
+	if ts != nil {
+		for i, e := range entries {
+			if e.Session != "" && !ts.SessionVisible(who, e.Session) {
+				entries[i].Session = ""
 			}
 		}
 	}
@@ -539,11 +557,13 @@ func (p *panel) rewriteTeam(team string, line int, raw string, fn func(m memLine
 	if ts == nil {
 		return memLine{}, gateway.NotFound()
 	}
-	next, m, err := edit(ts.Memory(team), line, raw, true, fn)
-	if err != nil {
-		return memLine{}, err
-	}
-	return m, ts.SetMemory(team, next)
+	var m memLine
+	err := ts.EditMemory(team, func(cur string) (string, error) {
+		next, old, err := edit(cur, line, raw, true, fn)
+		m = old
+		return next, err
+	})
+	return m, err
 }
 
 func checkText(t string) (string, error) {
@@ -581,9 +601,9 @@ func (p *panel) update(r *gateway.Request, x change) (any, error) {
 				return nil, err
 			}
 		}
-		p.audit(r, AuditEdited, e, map[string]any{"before": m.text, "after": text})
+		p.audit(r, AuditEdited, e, revision(m, text, x.Kind == KindTeam))
 		p.emitChanged("updated")
-		return map[string]any{"text": text}, nil
+		return map[string]any{"text": text, "raw": replaceText(m, text, x.Kind == KindTeam), "line": m.line}, nil
 	case KindTask, KindNote:
 		a, err := p.agent(x.Agent)
 		if err != nil {
@@ -628,13 +648,13 @@ func (p *panel) remove(r *gateway.Request, x change) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		p.audit(r, AuditDeleted, e, map[string]any{"text": m.text})
+		p.audit(r, AuditDeleted, e, map[string]any{"text": m.text, "oldKey": fingerprint(m.line, m.raw)})
 	case KindTeam:
 		m, err := p.rewriteTeam(x.Team, x.Line, x.Raw, drop)
 		if err != nil {
 			return nil, err
 		}
-		p.audit(r, AuditDeleted, e, map[string]any{"text": m.text})
+		p.audit(r, AuditDeleted, e, map[string]any{"text": m.text, "oldKey": fingerprint(m.line, m.raw)})
 	case KindTask, KindNote:
 		a, err := p.agent(x.Agent)
 		if err != nil {
@@ -707,9 +727,11 @@ func (p *panel) wrong(r *gateway.Request, x change) (any, error) {
 			told = a.Inject(sess, note, "memory-panel") == nil
 		}
 	}
-	p.audit(r, AuditFlagged, e, map[string]any{"text": m.text, "correction": corr, "told": told})
+	data := revision(m, corr, x.Kind == KindTeam)
+	data["told"] = told
+	p.audit(r, AuditFlagged, e, data)
 	p.emitChanged("flagged")
-	return map[string]any{"ok": true, "told": told}, nil
+	return map[string]any{"ok": true, "told": told, "text": corr, "raw": replaceText(m, corr, x.Kind == KindTeam), "line": m.line}, nil
 }
 
 // DeleteTask removes a task progress file (without archiving it).
@@ -873,7 +895,7 @@ var PanelAPIPlugin = kernel.Register(kernel.Spec{
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 		p := &panel{c: c, gw: g, st: kernel.Use[*Store](c, ServiceKey), agents: kernel.Use[*agent.Registry](c, agent.ServiceKey)}
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/memories",
-			Handle: func(context.Context, *gateway.Request) (any, error) { return p.list(), nil }})
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) { return p.list(r), nil }})
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/memories/search", Devices: []string{"mobile"},
 			Handle: p.search})
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/memory/semantic",
@@ -887,11 +909,32 @@ var PanelAPIPlugin = kernel.Register(kernel.Spec{
 				if err := r.Decode(&x); err != nil {
 					return nil, err
 				}
+				// Derive owner and team server-side on every write or history read.
+				ts := p.teams()
+				if x.Kind == KindTeam {
+					x.Agent = ""
+					if ts == nil || !ts.Exists(x.Team) || !ts.CanManage(ts.WhoIs(r.DeviceID), x.Team) {
+						return nil, gateway.NotFound()
+					}
+				} else {
+					a, err := p.agent(x.Agent)
+					if err != nil {
+						return nil, err
+					}
+					x.Team = a.Spec().TeamID()
+					if ts != nil {
+						who := ts.WhoIs(r.DeviceID)
+						if !ts.AgentVisible(who, a) || !ts.CanAct(who, x.Team) {
+							return nil, gateway.NotFound()
+						}
+					}
+				}
 				return f(r, x)
 			}
 		}
 		g.Handle(c, gateway.Route{Method: "PUT", Path: "/api/memories", MaxBody: NoteMaxBytes + 4096, Handle: body(p.update)})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/memories/delete", Handle: body(p.remove)})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/memories/versions", Handle: body(p.versions)})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/memories/wrong", Handle: body(p.wrong)})
 		return nil
 	},

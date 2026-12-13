@@ -12,6 +12,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/prompt"
+	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/memory"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -181,5 +182,23 @@ func TestNotesWithAnyName(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(a.Home(), "secret.md"), []byte("x"), 0o600)
 	if _, err := w.ReadNote(a, "../secret.md", 0); err == nil {
 		t.Fatal("read outside notes/")
+	}
+}
+
+func TestSharedRemindersStayOutOfPersonalMemory(t *testing.T) {
+	e, w, pa := workingEnv(t)
+	a, _ := e.agents.Create(agent.Spec{Name: "Watcher"})
+	for _, kind := range []string{"im", "channel"} {
+		ss, err := e.agents.Sessions().Create(session.Meta{Kind: kind, Agents: []string{a.ID()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = a.Enqueue(agent.Input{Session: ss.ID(), Tag: "followup:demo", From: "followup", Text: "room-only-detail"})
+		if err != nil || !agentloop.WaitIdle(a, 3*time.Second) {
+			t.Fatal(err)
+		}
+		if len(w.Told(a)) != 0 || strings.Contains(pa.Assemble(a.ID()), "room-only-detail") {
+			t.Fatal("shared report copied to personal memory")
+		}
 	}
 }
