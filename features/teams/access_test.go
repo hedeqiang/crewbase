@@ -375,3 +375,33 @@ func TestWorkflowRetainsSourceTeamAfterAgentMoves(t *testing.T) {
 		t.Fatal("scheduled work inherited by new team")
 	}
 }
+
+func TestRoutineCannotFollowAgentBetweenTeams(t *testing.T) {
+	e := astart(t, t.TempDir())
+	_, bob := e.member(t, "Bob", "member")
+	_, priv := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Original", "visibility": "private"})
+	reg := kernel.Use[*agent.Registry](e.h.Root(), agent.ServiceKey)
+	a, err := reg.Create(agent.Spec{Name: "Writer", Team: priv["id"].(string)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := kernel.Use[*routines.Service](e.h.Root(), routines.ServiceKey)
+	rt, err := svc.Create(routines.Routine{Name: "Internal", Agent: a.ID(), Schedule: "daily 10:00", Prompt: "private note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Update(func(sp *agent.Spec) { sp.Team = "" }); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := e.do(t, bob, "GET", "/api/routines", nil); code != 200 || len(out["routines"].([]any)) != 0 {
+		t.Fatal(out)
+	}
+	for _, path := range []string{"/api/routines/" + rt.ID + "/runs", "/api/sessions/" + rt.Session + "/events"} {
+		if code, _ := e.do(t, bob, "GET", path, nil); code != 404 {
+			t.Fatal(path, code)
+		}
+	}
+	if err := svc.RunNow(t.Context(), rt.ID); err == nil {
+		t.Fatal("moved routine was allowed")
+	}
+}

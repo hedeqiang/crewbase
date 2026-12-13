@@ -37,6 +37,25 @@ type routineArgs struct {
 	Enabled  *bool  `json:"enabled"`
 }
 
+// Use the same normalization for the approval preview and the change.
+func (a routineArgs) apply(r *Routine) {
+	if v := strings.TrimSpace(a.Name); v != "" {
+		r.Name = v
+	}
+	if v := strings.TrimSpace(a.Prompt); v != "" {
+		r.Prompt = v
+	}
+	if v := strings.TrimSpace(a.Schedule); v != "" {
+		r.Schedule = v
+	}
+	if a.Mode != "" {
+		r.Mode = a.Mode
+	}
+	if a.Enabled != nil {
+		r.Enabled = *a.Enabled
+	}
+}
+
 // checkAgentSchedule: a real schedule (no webhook), at most hourly.
 func checkAgentSchedule(spec string) error {
 	spec = strings.TrimSpace(spec)
@@ -75,10 +94,22 @@ func modeOf(m string) (string, error) {
 	return "", fmt.Errorf("mode must be sandbox or ask")
 }
 
-// own returns routine id when it belongs to agentID.
-func (s *Service) own(agentID, id string) (Routine, error) {
+// A shared agent is not a shared mailbox. Only the conversation that
+// created this routine can manage it via tools. Settings remains available.
+func (s *Service) manages(call tools.Call, r Routine) bool {
+	if call.Session == nil || call.Agent != r.Agent || !s.current(r) {
+		return false
+	}
+	if r.Origin != "" {
+		return call.Session.ID() == r.Origin
+	}
+	a, ok := s.agents.Get(r.Agent)
+	return ok && call.Session.ID() == a.Spec().Session && call.Session.Meta().Kind == "agent"
+}
+
+func (s *Service) own(call tools.Call, id string) (Routine, error) {
 	r, ok := s.Get(strings.TrimSpace(id))
-	if !ok || r.Agent != agentID {
+	if !ok || !s.manages(call, r) {
 		return Routine{}, fmt.Errorf("you have no routine %q (routine_list shows yours)", id)
 	}
 	return r, nil
@@ -189,14 +220,14 @@ func (s *Service) registerTools(c *kernel.Context) {
 	reg.Register(c, &tools.Tool{
 		Name:        ToolList,
 		Load:        tools.LoadDeferred,
-		Description: "List your routines (scheduled recurring tasks): id, name, schedule, mode, on/off, next run, prompt.",
+		Description: "List routines managed from this conversation: id, name, schedule, mode, on/off, next run, prompt.",
 		Params:      tools.Schema(map[string]any{}),
 		Category:    tools.CategoryNone,
 		Group:       "routines",
 		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
 			var b strings.Builder
 			for _, r := range s.List() {
-				if r.Agent == call.Agent {
+				if s.manages(call, r) {
 					b.WriteString(describeRoutine(r) + "\n")
 				}
 			}
@@ -226,7 +257,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 			if err := call.Decode(&a); err != nil {
 				return tools.Errorf("invalid arguments: %v", err), nil
 			}
-			if _, err := s.own(call.Agent, a.ID); err != nil {
+			if _, err := s.own(call, a.ID); err != nil {
 				return tools.Errorf("%v", err), nil
 			}
 			if a.Schedule != "" {
@@ -234,31 +265,10 @@ func (s *Service) registerTools(c *kernel.Context) {
 					return tools.Errorf("%v", err), nil
 				}
 			}
-			mode := ""
-			if a.Mode != "" {
-				m, err := modeOf(a.Mode)
-				if err != nil {
-					return tools.Errorf("%v", err), nil
-				}
-				mode = m
+			if _, err := modeOf(a.Mode); err != nil {
+				return tools.Errorf("%v", err), nil
 			}
-			r, err := s.Update(strings.TrimSpace(a.ID), func(r *Routine) {
-				if v := strings.TrimSpace(a.Name); v != "" {
-					r.Name = v
-				}
-				if v := strings.TrimSpace(a.Prompt); v != "" {
-					r.Prompt = v
-				}
-				if v := strings.TrimSpace(a.Schedule); v != "" {
-					r.Schedule = v
-				}
-				if mode != "" {
-					r.Mode = mode
-				}
-				if a.Enabled != nil {
-					r.Enabled = *a.Enabled
-				}
-			})
+			r, err := s.Update(strings.TrimSpace(a.ID), a.apply)
 			if err != nil {
 				return tools.Errorf("%v", err), nil
 			}
@@ -268,12 +278,12 @@ func (s *Service) registerTools(c *kernel.Context) {
 	reg.Register(c, &tools.Tool{
 		Name:        ToolCancel,
 		Load:        tools.LoadDeferred,
-		Description: "Delete one of your routines for good (when the person no longer wants it). To pause it instead, use routine_update with enabled: false.",
+		Description: "Ask the person to confirm permanent deletion of one of your routines (when the person no longer wants it). To pause it instead, use routine_update with enabled: false.",
 		Params:      tools.Schema(map[string]any{"id": tools.Prop("string", "Routine id (routine_list).")}, "id"),
 		Category:    tools.CategoryNone,
 		Group:       "routines",
 		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
-			r, err := s.own(call.Agent, call.String("id"))
+			r, err := s.own(call, call.String("id"))
 			if err != nil {
 				return tools.Errorf("%v", err), nil
 			}
@@ -291,7 +301,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 		if d.Call != nil {
 			name = d.Call.Name
 		}
-		if name != ToolCreate && name != ToolUpdate {
+		if name != ToolCreate && name != ToolUpdate && name != ToolCancel {
 			return next(ctx, d)
 		}
 		out, err := next(ctx, d)
@@ -300,36 +310,39 @@ func (s *Service) registerTools(c *kernel.Context) {
 		}
 		var a routineArgs
 		_ = json.Unmarshal(d.Call.Args, &a)
-		if name == ToolUpdate {
-			r, err := s.own(d.Call.Agent, a.ID)
+		if d.Call.Session == nil {
+			return out.DenyWith("routine needs an active conversation"), nil
+		}
+		scope := s.agents.ConversationScope(d.Call.Agent, d.Call.Session.ID())
+		if scope == "" {
+			return out.DenyWith("conversation unavailable"), nil
+		}
+		revision := ""
+		if name == ToolUpdate || name == ToolCancel {
+			r, err := s.own(*d.Call, a.ID)
 			if err != nil {
-				return out, nil // the tool answers
+				return out.DenyWith(err.Error()), nil
 			}
-			pauseOnly := a.Name == "" && a.Prompt == "" && a.Schedule == "" && a.Mode == "" && a.Enabled != nil && !*a.Enabled
-			if pauseOnly {
-				return out, nil
+			revision = r.revision()
+			if name == ToolCancel {
+				out.Summary = fmt.Sprintf("Delete routine “%s” · %s", r.Name, scheduleWords(r.Schedule))
+				out.Preview = r.Prompt
+			} else {
+				pauseOnly := a.Name == "" && a.Prompt == "" && a.Schedule == "" && a.Mode == "" && a.Enabled != nil && !*a.Enabled
+				if pauseOnly {
+					return out, nil
+				}
+				if a.Schedule != "" && checkAgentSchedule(a.Schedule) != nil {
+					return out, nil
+				}
+				if _, err := modeOf(a.Mode); err != nil {
+					return out, nil
+				}
+				merged := r
+				a.apply(&merged)
+				out.Summary = fmt.Sprintf("Change routine “%s”: %s · %s · enabled=%t", merged.Name, scheduleWords(merged.Schedule), modeWords(merged.Mode), merged.Enabled)
+				out.Preview = "**What it does**\n\n" + merged.Prompt
 			}
-			if a.Schedule != "" && checkAgentSchedule(a.Schedule) != nil {
-				return out, nil
-			}
-			if _, err := modeOf(a.Mode); err != nil {
-				return out, nil
-			}
-			merged := r
-			if a.Name != "" {
-				merged.Name = a.Name
-			}
-			if a.Prompt != "" {
-				merged.Prompt = a.Prompt
-			}
-			if a.Schedule != "" {
-				merged.Schedule = a.Schedule
-			}
-			if a.Mode != "" {
-				merged.Mode = a.Mode
-			}
-			out.Summary = fmt.Sprintf("Change routine “%s”: %s · %s", merged.Name, scheduleWords(merged.Schedule), modeWords(merged.Mode))
-			out.Preview = "**What it does**\n\n" + merged.Prompt
 		} else {
 			// what the tool would refuse anyway is not asked about
 			mode, err := modeOf(a.Mode)
@@ -339,7 +352,26 @@ func (s *Service) registerTools(c *kernel.Context) {
 			out.Summary = fmt.Sprintf("Set up routine “%s”: %s · %s", strings.TrimSpace(a.Name), scheduleWords(a.Schedule), modeWords(mode))
 			out.Preview = "**What each run does**\n\n" + strings.TrimSpace(a.Prompt)
 		}
-		out.RequireApproval("routines: the person confirms every routine an agent sets up or changes")
+		previous := out.Recheck
+		out.ReviewScope += "|routine:" + scope + ":" + revision
+		out.Recheck = func(ctx context.Context) error {
+			if previous != nil {
+				if err := previous(ctx); err != nil {
+					return err
+				}
+			}
+			if s.agents.ConversationScope(d.Call.Agent, d.Call.Session.ID()) != scope {
+				return fmt.Errorf("the conversation changed during review")
+			}
+			if revision != "" {
+				latest, err := s.own(*d.Call, a.ID)
+				if err != nil || latest.revision() != revision {
+					return fmt.Errorf("the routine changed during review")
+				}
+			}
+			return nil
+		}
+		out.RequireApproval("routines: confirm creation, changes and deletion")
 		out.Rememberable, out.ConfirmRemember = false, false
 		return out, nil
 	})

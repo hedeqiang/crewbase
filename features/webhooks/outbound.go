@@ -511,6 +511,16 @@ func (s *Service) bridge(c *kernel.Context) {
 		}
 	})
 	agentloop.TurnEnded.Listen(c, func(e agentloop.TurnEndEvent) {
+		// Generic turn subscriptions must honor the same boundaries as
+		// dedicated routine delivery, including moves during inference.
+		if e.Input.Scope != "" && e.Input.Scope != s.agents.ConversationScope(e.Agent, e.Session) {
+			return
+		}
+		if strings.HasPrefix(e.Input.Tag, "routine:") {
+			if rt := s.routines(); rt == nil || !rt.AcceptsInput(e.Input) {
+				return
+			}
+		}
 		if a, ok := s.agents.Get(e.Agent); ok && !a.Spec().Ephemeral {
 			s.Publish(a.Spec().TeamID(), OutTurnEnded, map[string]any{"agent": e.Agent, "session": e.Session, "status": e.Status,
 				"error": e.Error, "steps": e.Steps, "from": e.Input.From, "text": clip(e.Text, 2000)})

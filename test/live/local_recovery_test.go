@@ -10,6 +10,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/features/routines"
 	"github.com/hedeqiang/crewbase/features/schedule"
 	"github.com/hedeqiang/crewbase/features/workflows"
@@ -106,4 +107,51 @@ func TestLocalRecovery(t *testing.T) {
 	if len(rs.Briefs()) != 1 {
 		t.Fatal("brief stalled")
 	}
+}
+
+// Queue an old definition while paused. Only the replacement may reach
+// inference, and the failed attempt must remain visible in run history.
+func TestLocalRoutineRevision(t *testing.T) {
+	e, a, obs := localAgent(t)
+	root := e.Host.Root()
+	for _, spec := range []kernel.Spec{schedule.Plugin, routines.Plugin} {
+		if _, err := e.Host.Load(spec, kernel.LoadOptions{Config: map[string]any{"dir": t.TempDir(), "brief": "off"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.Tools.Restrict(a.Ctx(), func(string) bool { return false })
+	svc := kernel.Use[*routines.Service](root, routines.ServiceKey)
+	r, err := svc.Create(routines.Routine{Name: "Test", Schedule: "every 24h", Prompt: "STALE_JOB_72", Agent: a.ID(), Mode: agent.ModeReadOnly, Origin: a.Spec().Session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Pause()
+	if err := svc.RunNow(t.Context(), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Update(r.ID, func(rt *routines.Routine) {
+		rt.Prompt = "/no_think A required file is missing. Alert the user with this exact code: MISSING48."
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.Resume()
+	if !agentloop.WaitIdle(a, 90*time.Second) {
+		t.Fatal("timeout")
+	}
+	if err := svc.RunNow(t.Context(), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !agentloop.WaitIdle(a, 90*time.Second) {
+		t.Fatal("timeout")
+	}
+	runs, err := svc.Runs(r.ID)
+	if err != nil || len(runs) != 2 || runs[1].Status != routines.StatusFailed || runs[0].Status != routines.StatusAttention || !strings.Contains(runs[0].Summary, "MISSING48") {
+		t.Fatal(runs, err)
+	}
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if len(obs.prompts) != 1 || strings.Contains(obs.prompts[0], "STALE_JOB_72") {
+		t.Fatal("stale routine reached the model")
+	}
+	t.Logf("%s rejected old prompt, one call: %s", a.Spec().Models[0].Model, runs[0].Summary)
 }

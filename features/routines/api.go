@@ -14,6 +14,7 @@ import (
 // person, everything is theirs).
 type access interface {
 	Session(deviceID, id string) bool
+	SessionAccess(deviceID, id string, act bool) bool
 	Agents(deviceID string, ids []string, act bool) bool
 }
 
@@ -30,16 +31,25 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		// a routine runs its agent: who cannot see the agent cannot see the
 		// routine, who cannot work with it cannot run or change it
 		acc := func() access { a, _ := kernel.Lookup[access](c, "access"); return a }
-		sees := func(r *gateway.Request, agent string, act bool) bool {
+		sees := func(r *gateway.Request, rt Routine, act bool) bool {
+			if r.DeviceID == "" {
+				return true
+			}
 			a := acc()
-			return a == nil || a.Agents(r.DeviceID, []string{agent}, act)
+			if a == nil {
+				_, configured := kernel.Lookup[any](c, "access")
+				return !configured
+			}
+			return a.Agents(r.DeviceID, []string{rt.Agent}, act) &&
+				(rt.Session == "" || (s.current(rt) && a.SessionAccess(r.DeviceID, rt.Session, act))) &&
+				(rt.Origin == "" || a.SessionAccess(r.DeviceID, rt.Origin, act))
 		}
 		mine := func(r *gateway.Request, act bool) error {
 			rt, ok := s.Get(r.Params["id"])
-			if !ok || !sees(r, rt.Agent, false) {
+			if !ok || !sees(r, rt, false) {
 				return gateway.NotFound()
 			}
-			if act && !sees(r, rt.Agent, true) {
+			if act && !sees(r, rt, true) {
 				return &gateway.Error{Status: 403, Code: "forbidden", Message: "you cannot run or change this routine"}
 			}
 			return nil
@@ -58,7 +68,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				l := []Routine{}
 				for _, x := range s.List() {
-					if sees(r, x.Agent, false) {
+					if sees(r, x, false) {
 						l = append(l, x)
 					}
 				}
@@ -68,7 +78,8 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var b Routine
 				_ = r.Decode(&b)
-				if !sees(r, b.Agent, true) {
+				b.Session = ""
+				if !sees(r, b, true) {
 					return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: "you cannot give this agent a routine"}
 				}
 				out, err := s.Create(b)
@@ -177,7 +188,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 							}
 						}
 						for _, x := range b.Attention {
-							if rt, ok := s.Get(x.Routine); ok && a.Agents(r.DeviceID, []string{rt.Agent}, false) {
+							if rt, ok := s.Get(x.Routine); ok && sees(r, rt, false) {
 								out.Attention = append(out.Attention, x)
 							}
 						}

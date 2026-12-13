@@ -162,8 +162,41 @@ func TestAgentSetsUpRoutines(t *testing.T) {
 		t.Fatal("another agent deleted it")
 	}
 
-	// cancel
+	// Another conversation of the same agent cannot list, pause or delete.
+	other, err := agents.Sessions().Create(session.Meta{Kind: "im", Agents: []string{kai.ID()}, Team: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := kernel.Use[*tools.Registry](r, tools.ServiceKey)
+	for _, name := range []string{routines.ToolList, routines.ToolUpdate, routines.ToolCancel} {
+		b, _ := json.Marshal(map[string]any{"id": id, "enabled": false})
+		ex := reg.Run(t.Context(), r, tools.Call{Session: other, ID: session.NewID("call"), Name: name, Agent: kai.ID(), Args: b})
+		if strings.Contains(ex.Result.Content, "竞品") || (name != routines.ToolList && !ex.Result.IsError) {
+			t.Fatal(ex)
+		}
+	}
+	// An open approval must not authorize a changed routine.
+	call(kai, routines.ToolUpdate, map[string]any{"id": id, "schedule": "weekly mon 09:00"})
+	deadline := time.Now().Add(3 * time.Second)
+	for len(inbox.Pending()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := svc.Update(id, func(r *routines.Routine) { r.Prompt = "new instructions" }); err != nil {
+		t.Fatal(err)
+	}
+	approve(true)
+	agentloop.WaitIdle(kai, 3*time.Second)
+	if rt, _ := svc.Get(id); rt.Schedule != "weekly fri 17:00" || rt.Prompt != "new instructions" {
+		t.Fatal(rt)
+	}
 	call(kai, routines.ToolCancel, map[string]any{"id": id})
+	approve(false)
+	agentloop.WaitIdle(kai, 3*time.Second)
+	if _, ok := svc.Get(id); !ok {
+		t.Fatal("deleted after denial")
+	}
+	call(kai, routines.ToolCancel, map[string]any{"id": id})
+	approve(true)
 	agentloop.WaitIdle(kai, 3*time.Second)
 	if _, ok := svc.Get(id); ok {
 		t.Fatalf("not deleted: %q", last())

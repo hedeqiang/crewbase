@@ -413,3 +413,35 @@ func TestConcurrentDedupeAndReplaySkipsCooldown(t *testing.T) {
 		t.Fatalf("manual replay was blocked by cooldown: %+v", replayed)
 	}
 }
+
+func TestScheduledTurnDoesNotFollowAgentToNewTeam(t *testing.T) {
+	r := setup(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {}))
+	defer srv.Close()
+	r.s.SetSettings(webhooks.Settings{AllowPrivate: []string{"127.0.0.0/8"}}, "")
+	sub, _, err := r.s.SaveSubscription("ops", "", "", webhooks.SubscriptionInput{URL: ptr(srv.URL), Events: &[]string{webhooks.OutTurnEnded}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := r.agents.Get("dev")
+	sid := a.Spec().Session
+	in := agent.Input{Agent: a.ID(), Session: sid, Tag: "followup:test", Scope: r.agents.ConversationScope(a.ID(), sid)}
+	if in.Scope == "" {
+		t.Fatal("empty scope")
+	}
+	if err := a.Update(func(sp *agent.Spec) { sp.Team = "ops" }); err != nil {
+		t.Fatal(err)
+	}
+	emit := func() {
+		agentloop.TurnEnded.Emit(a.Ctx(), agentloop.TurnEndEvent{Agent: a.ID(), Session: sid, Input: in, Text: "synthetic result"})
+	}
+	emit()
+	if got := r.s.Deliveries("ops", sub.ID, 10); len(got) != 0 {
+		t.Fatal(got)
+	}
+	in.Scope = r.agents.ConversationScope(a.ID(), sid)
+	emit()
+	if got := r.s.Deliveries("ops", sub.ID, 10); len(got) != 1 {
+		t.Fatal(got)
+	}
+}

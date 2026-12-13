@@ -100,4 +100,20 @@ func TestQuietAttentionAndBrief(t *testing.T) {
 	if _, err := svc.Create(routines.Routine{Name: "x", Agent: otto.ID(), Prompt: "p", Schedule: "daily 09:00", Mode: agent.ModeHost}); err == nil {
 		t.Fatal("host mode routine must fail")
 	}
+	// A paused agent must not start an old task when the definition changes.
+	otto.Pause()
+	if err := svc.RunNow(t.Context(), rt.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Update(rt.ID, func(r *routines.Routine) { r.Enabled = false }); err != nil {
+		t.Fatal(err)
+	}
+	otto.Resume()
+	if !agentloop.WaitIdle(otto, 3*time.Second) {
+		t.Fatal("timed out")
+	}
+	runs, err = svc.Runs(rt.ID)
+	if err != nil || len(runs) != 3 || runs[0].Status != routines.StatusFailed || len(sent) != 1 {
+		t.Fatal(runs, sent, err)
+	}
 }

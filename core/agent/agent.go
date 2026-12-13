@@ -143,6 +143,8 @@ type Input struct {
 	// Scope is the original ConversationScope for delayed work. Persist it
 	// with the input so a pause or restart cannot drop the check.
 	Scope string `json:"scope,omitempty"`
+	// Revision identifies the approved definition when a scheduled input waits in the queue.
+	Revision string `json:"revision,omitempty"`
 	// Tag lets the producer recognise its own turns (e.g. "routine:<id>").
 	Tag    string    `json:"tag,omitempty"`
 	Queued time.Time `json:"queued"`
