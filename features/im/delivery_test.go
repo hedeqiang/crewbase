@@ -104,3 +104,54 @@ func TestDeliveryResumesOnlyUnconfirmedFiles(t *testing.T) {
 		t.Fatalf("sent %v posts %v edits %v", tr.sentAtt, tr.posts, tr.edits)
 	}
 }
+
+type lostCardReceipt struct{ streamMediaTransport }
+
+func (tr *lostCardReceipt) Edit(ctx context.Context, ref im.Ref, m im.Message) error {
+	_ = tr.streamMediaTransport.Edit(ctx, ref, m)
+	return context.DeadlineExceeded
+}
+
+func TestFinalCardUnknownOutcomeRequiresDecision(t *testing.T) {
+	for _, action := range []string{"retry", "dismiss"} {
+		t.Run(action, func(t *testing.T) {
+			e := imtest.New(t)
+			a := e.Agent("Kai")
+			tr := &lostCardReceipt{}
+			g, err := im.Start(e.Host.Root(), "test", im.Config{Channel: "room", DefaultAgent: a.ID(), AllowUsers: []string{"ada"}, RelayReplies: true, StateDir: t.TempDir(), RatePerMinute: 6000}, func(*im.Gateway) (im.Transport, error) { return tr, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.Message(context.Background(), im.Inbound{User: im.User{ID: "ada"}, Chat: "room", MessageID: "m", Direct: true, Text: "report"})
+			in, ok := a.Claim()
+			if !ok {
+				t.Fatal("no input")
+			}
+			e.EndTurn(a, in, "final report")
+			imtest.Eventually(t, func() bool { return len(g.DeliveryIssues()) == 1 })
+			id := g.DeliveryIssues()[0].ID
+			tr.mu.Lock()
+			posted := len(tr.posts)
+			tr.mu.Unlock()
+			if posted != 1 {
+				t.Fatalf("posted %d messages before confirmation", posted)
+			}
+			if action == "retry" {
+				err = g.RetryDelivery(context.Background(), id)
+			} else {
+				err = g.DismissDelivery(id)
+			}
+			if err != nil || len(g.DeliveryIssues()) != 0 || g.RetryDelivery(context.Background(), id) == nil {
+				t.Fatal("resolution failed or replayed", err)
+			}
+			tr.mu.Lock()
+			defer tr.mu.Unlock()
+			if action == "retry" && (len(tr.posts) != 2 || tr.posts[1].Body != "final report" || tr.posts[1].ReplyTo != "m") {
+				t.Fatal(tr.posts)
+			}
+			if action == "dismiss" && len(tr.posts) != 1 {
+				t.Fatal("dismissal sent a message")
+			}
+		})
+	}
+}

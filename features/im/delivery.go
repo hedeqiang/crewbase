@@ -241,9 +241,14 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 	}
 	for len(j.Parts) > 0 {
 		m := Message{Chat: j.Chat, Thread: j.Thread, ReplyTo: j.ReplyTo, Agent: a.Spec().Name, Body: j.Parts[0]}
-		edited := card != nil && g.finishCard(ctx, card, m) == nil
-		card = nil
-		if !edited {
+		if card != nil {
+			// The platform may have applied the edit even if we lost its
+			// receipt. A new post must wait for an operator's decision.
+			if err := g.finishCard(ctx, card, m); err != nil {
+				return err
+			}
+			card = nil
+		} else {
 			ref, err := retryDial(ctx, func() (Ref, error) { return g.Post(ctx, m) })
 			if err != nil {
 				return err
