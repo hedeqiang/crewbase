@@ -99,11 +99,12 @@ function useSnippet(sid: string, sm: SessionSummary | undefined): Snip {
 const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting }: { a: AgentView; summary?: SessionSummary; unread: number; selected: boolean; waiting: boolean }) {
   const thread = useStore((s) => a.kind === "assistant" && s.agents[a.id]?.session !== a.session);
   const snip = useSnippet(a.session, summary);
-  const doing = useAgentDoing(a.status === "running" ? a.id : undefined);
+  const running = a.status === "running" && (a.kind !== "assistant" || (a.statusSession ? a.statusSession === a.session : !thread));
+  const doing = useAgentDoing(running ? a.id : undefined);
   const topic = summary?.topic;
   // while it works: what it is doing now (写入 summary.md…), not its old topic
   let working = "";
-  if (a.status === "running") {
+  if (running) {
     if (!doing) working = t("list.working");
     else {
       const verb = toolLabel(doing.tool) || t("list.working");
@@ -120,7 +121,7 @@ const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting 
         onClick={() => openSession(a.session)}
         onContextMenu={thread ? undefined : (e) => openRowMenu(e, { kind: "agent", agent: a })}
       >
-        <Avatar agent={a} size={32} status={!isChat(a)} />
+        <Avatar agent={a} size={32} status={!isChat(a) && (a.kind !== "assistant" || (a.statusSession ? a.statusSession === a.session : !thread))} />
         <span className="ct">
           <span className="l1">
             <b>{thread ? topic || snip?.text || t("chat.newTitle") : isChat(a) ? chatTitle(a, topic) : a.name}</b>

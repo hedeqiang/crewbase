@@ -837,10 +837,12 @@ export async function newChat(folder?: string, draft?: string) {
 export async function openAssistant(fresh = false, folder?: string, draft?: string) {
   const team = state.team;
   const before = state.current;
+  const { view, desk } = state;
   try {
     const { agent, meta } = await API.assistant(currentTeam(), fresh, folder);
     setState((s) => ({ agents: { ...s.agents, [agent.id]: agent }, sessions: { ...s.sessions, [meta.id]: meta } }));
-    if (team !== state.team || state.current !== before || (!fresh && state.view !== "chat" && !(state.view === "desk" && state.desk === "work"))) return;
+    // A slow response must not pull someone away from another page.
+    if (team !== state.team || state.current !== before || state.view !== view || (view === "desk" && desk !== state.desk)) return;
     if (draft) setDraftState(meta.id, draft);
     openSession(meta.id);
   } catch (e) {
@@ -1523,12 +1525,12 @@ export function connectEvents() {
     if (n.desktopOnly && n.kind === "routine" && n.title) toast(n.title);
   });
   on("session.event", (d: SessionEvent) => applySessionEvent(d));
-  on("agent.status", (d: { agent: string; status: AgentView["status"]; detail?: string }) => {
+  on("agent.status", (d: { agent: string; status: AgentView["status"]; detail?: string; session?: string }) => {
     const before = state.agents[d.agent];
     setState((s) => {
       const a = s.agents[d.agent];
       if (!a) return {};
-      return { agents: { ...s.agents, [d.agent]: { ...a, status: d.status, detail: d.detail } } };
+      return { agents: { ...s.agents, [d.agent]: { ...a, status: d.status, detail: d.detail, statusSession: d.session } } };
     });
     // the daemon drops events for a client that falls behind (a long
     // streamed reply): when an agent settles, read it again so its queue

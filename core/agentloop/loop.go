@@ -283,7 +283,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	l.cur.Store(a.ID(), in)
 	defer l.cur.Delete(a.ID())
 	a.SetCurrent(in.ID, cancel)
-	a.SetStatus(agent.StatusRunning, "")
+	a.SetStatusIn(agent.StatusRunning, "", in.Session)
 	defer func() {
 		a.SetCurrent("", nil)
 		cancel()

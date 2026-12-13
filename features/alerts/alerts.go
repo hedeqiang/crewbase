@@ -38,7 +38,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		approval.Decided.Listen(c, func(d approval.DecidedData) {
 			for _, a := range agents.List() {
 				if st, detail := a.Status(); st == agent.StatusWaiting && detail == "approval:"+d.CallID {
-					a.SetStatus(agent.StatusRunning, "")
+					a.SetStatusIn(agent.StatusRunning, "", a.StatusSession())
 				}
 			}
 		})

@@ -15,6 +15,40 @@ function group(item: WorkItem) {
   return "open";
 }
 
+function Evidence({ item }: { item: WorkItem }) {
+  const [details, setDetails] = useState<Record<number, string>>();
+  const [pending, setPending] = useState(false);
+  const entries = item.evidence ?? [];
+  if (!entries.length) return null;
+  const read = async () => {
+    if (pending || details) return;
+    setPending(true);
+    try {
+      const { events } = await API.events(item.session, entries[0].seq - 1);
+      const bySeq = new Map(events.map((e) => [e.seq, e]));
+      const results: Record<number, string> = {};
+      for (const x of entries) {
+        const ev = bySeq.get(x.seq);
+        if (ev?.type !== "tool/result" || ev.data?.name !== x.name || typeof ev.data.content !== "string") continue;
+        const value: string = ev.data.content;
+        results[x.seq] = value.length > 2000 ? value.slice(0, 2000) + "…" : value;
+      }
+      setDetails(results);
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setPending(false);
+    }
+  };
+  return <details onToggle={(e) => { if (e.currentTarget.open) void read(); }}>
+    <summary>{t("jobs.proof")} · {entries.length}</summary>
+    {pending && <p>{t("jobs.load")}</p>}
+    {entries.map((x) => <div key={x.seq}>#{x.seq} · {x.name} {x.failed && label("failed")}
+      {details?.[x.seq] && <p>{details[x.seq]}</p>}
+    </div>)}
+  </details>;
+}
+
 export function MyWork() {
   const id = useStore((s) => Object.values(s.agents).find((a) => a.kind === "assistant" && !a.ephemeral && teamOf(a) === s.team)?.id);
   return id ? <WorkList key={id} id={id} /> : <div className="empty"><button className="btn" onClick={() => void openAssistant()}>{t("jobs.start")}</button></div>;
@@ -90,9 +124,7 @@ function WorkList({ id }: { id: string }) {
         {i.criteria?.map((x) => <div key={x}>• {x}</div>)}
         {i.due && <p>{t("jobs.due")} · {new Date(i.due).toLocaleString()}</p>}
         {i.receipt && <p>{i.receipt.model && i.receipt.model + " · "}{!!i.receipt.elapsedMs && (i.receipt.elapsedMs / 1000).toFixed(1) + " s · "}{t("jobs.calls")} · {i.receipt.calls} · {i.receipt.tokens} tokens {i.receipt.unpriced ? "" : " · $" + i.receipt.usd.toFixed(4)}</p>}
-        {!!i.evidence?.length && <details><summary>{t("jobs.proof")} · {i.evidence.length}</summary>
-          {i.evidence.map((x) => <div key={x.seq}>#{x.seq} · {x.name} {x.failed && label("failed")}</div>)}
-        </details>}
+        <Evidence key={i.seq} item={i} />
         <footer>
           <button className="btn sm" onClick={() => openSession(i.session)}>{t("jobs.source")}</button>
           {i.child && <button className="btn sm" onClick={() => { openSession(i.session); openSubRun(i.child!); }}>{t("jobs.child")}</button>}
