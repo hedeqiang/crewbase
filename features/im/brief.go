@@ -1,0 +1,123 @@
+package im
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/features/brief"
+	"github.com/hedeqiang/crewbase/kernel"
+)
+
+const briefTool = "feishu_brief"
+
+func briefCommand(text string) (string, bool) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 || (fields[0] != "简报" && fields[0] != "/brief") {
+		return "", false
+	}
+	if len(fields) != 2 {
+		return "", true
+	}
+	return fields[1], true
+}
+
+// A brief does not enqueue a general agent turn. Persist its platform ID
+// before reading data or opening an approval. A redelivery must never start
+// a second approval, including after a gateway restart.
+func (g *Gateway) reserveBrief(b *binding, id string) error {
+	g.mu.Lock()
+	if g.byID[b.id] != b || id == "" {
+		g.mu.Unlock()
+		return errors.New("missing brief message binding")
+	}
+	b.receipts = append(b.receipts, receipt{Message: id})
+	g.received[bkey(b.chat, id)] = b
+	g.trimReceipts(b)
+	g.mu.Unlock()
+	return g.saveBindings()
+}
+
+func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, metric string) {
+	g.c.Go(func(ctx context.Context) {
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		reply := func(text string) { g.postLog(ctx, Message{Chat: b.chat, ReplyTo: in.MessageID, Body: text}) }
+		scope := brief.Scope{Target: brief.Target{Metric: metric, Chat: b.chat, Gateway: g.name}, Agent: a.ID()}
+		if !g.cfg.RelayReplies || in.Private || len(in.Attachments) > 0 || !scope.Valid() {
+			reply("请在已开启回复的飞书群发送「简报 指标名」，例如「简报 支付成功率」。")
+			return
+		}
+		ds, ok := kernel.Lookup[brief.Source](g.c, "datasources")
+		if !ok {
+			reply(brief.ErrScope.Error())
+			return
+		}
+		ss, err := kernel.Use[*session.Store](g.c, session.ServiceKey).Get(b.session)
+		if err != nil {
+			return
+		}
+		draft, err := ds.ReadBrief(ctx, scope, b.session, g.now())
+		if err != nil {
+			switch err {
+			case brief.ErrScope, brief.ErrData:
+				reply(err.Error())
+			default:
+				reply(brief.ErrQuery.Error())
+			}
+			return
+		}
+		registry, ok := kernel.Lookup[*llm.Registry](g.c, llm.ServiceKey)
+		var advice string
+		if ok {
+			for _, ref := range a.Spec().Models {
+				adapter, ok := registry.Get(ref.Provider)
+				if !ok || adapter.Kind() != "local" || registry.ModelOff(ref) {
+					continue
+				}
+				mctx, stop := context.WithTimeout(ctx, 90*time.Second)
+				advice, err = brief.Suggest(mctx, adapter, ref.Model, draft.Facts)
+				stop()
+				if err == nil {
+					break
+				}
+			}
+		}
+		if advice == "" {
+			reply("本机模型未能生成核查建议，请检查智能体的本地模型后重试。")
+			return
+		}
+		if !ds.BriefAllowed(draft.Scope) {
+			reply(brief.ErrScope.Error())
+			return
+		}
+		svc, ok := kernel.Lookup[*approval.Service](g.c, approval.ServiceKey)
+		if !ok {
+			reply("审批服务不可用，简报未发送。")
+			return
+		}
+		body := draft.Facts + "\n\n建议核查：" + advice
+		call := session.NewID("brief")
+		reply("已生成简报草稿，请在 Crewbase 桌面端核对并批准后发送。")
+		decision := svc.Ask(ctx, ss, approval.Request{CallID: call, Session: b.session, Agent: a.ID(), Tool: briefTool, Category: "publish",
+			Summary: fmt.Sprintf("将「%s」简报发回飞书群 %s", metric, b.chat), Reason: "仅本次发送 · 查询结果 " + draft.Evidence, Preview: body})
+		if decision.Outcome != approval.OutcomeAllowedOnce || ctx.Err() != nil {
+			reply("简报未获批准，未发送数据。")
+			return
+		}
+		if !ds.BriefAllowed(draft.Scope) {
+			reply("数据源或授权已变更，简报未发送。")
+			return
+		}
+		job := g.newDelivery(b, in.MessageID, []string{body})
+		job.Brief = &draft.Scope
+		job.ID = call
+		g.queueDelivery(job, b, nil)
+	})
+}

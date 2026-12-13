@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/features/brief"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -29,6 +30,7 @@ type DeliveryIssue struct {
 }
 
 type delivery struct {
+	Brief                                              *brief.Scope `json:"brief,omitempty"`
 	ID, Agent, Chat, Thread, ReplyTo, Binding, Session string
 	Scope                                              [32]byte
 	Created                                            time.Time
@@ -151,8 +153,12 @@ func readDeliveryFile(workspace, path string) ([]byte, error) {
 	return b, nil
 }
 
+func (g *Gateway) newDelivery(b *binding, reply string, parts []string) delivery {
+	return delivery{ID: session.NewID("im"), Agent: b.agent, Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Binding: b.id, Session: b.session, Scope: g.deliveryScope(), Created: g.now(), Parts: parts}
+}
+
 func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts []Attachment, card *streamCard) {
-	j := delivery{ID: session.NewID("im"), Agent: b.agent, Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Binding: b.id, Session: b.session, Scope: g.deliveryScope(), Created: g.now(), Parts: parts}
+	j := g.newDelivery(b, reply, parts)
 	a, ok := g.findAgent(j.Agent)
 	if !ok {
 		return
@@ -173,6 +179,10 @@ func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts [
 	if len(j.Files) < len(atts) {
 		j.Parts = append(j.Parts, "部分附件不可用或超出发送限制，请在桌面查看。")
 	}
+	g.queueDelivery(j, b, card)
+}
+
+func (g *Gateway) queueDelivery(j delivery, b *binding, card *streamCard) {
 	g.out.mu.Lock()
 	g.out.sending[j.ID] = true
 	g.out.mu.Unlock()
@@ -239,6 +249,12 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 	if err != nil || meta.Deleted || meta.Kind != "im" || meta.Team != a.Spec().TeamID() || len(meta.Agents) != 1 || meta.Agents[0] != j.Agent {
 		return errors.New("IM conversation unavailable")
 	}
+	if j.Brief != nil {
+		ds, ok := kernel.Lookup[brief.Source](g.c, "datasources")
+		if !ok || g.provider != "feishu" || j.Brief.Chat != j.Chat || j.Brief.Agent != j.Agent || j.Brief.Gateway != g.name || !ds.BriefAllowed(*j.Brief) {
+			return brief.ErrScope
+		}
+	}
 	for len(j.Parts) > 0 {
 		m := Message{Chat: j.Chat, Thread: j.Thread, ReplyTo: j.ReplyTo, Agent: a.Spec().Name, Body: j.Parts[0]}
 		if card != nil {
@@ -252,6 +268,18 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 			ref, err := retryDial(ctx, func() (Ref, error) { return g.Post(ctx, m) })
 			if err != nil {
 				return err
+			}
+			if j.Brief != nil {
+				if ref.ID == "" || ref.Chat != j.Chat {
+					return errors.New("invalid brief receipt")
+				}
+				ss, err := kernel.Use[*session.Store](g.c, session.ServiceKey).Get(j.Session)
+				if err != nil {
+					return err
+				}
+				if _, err = ss.Append("im/brief_delivered", j.Agent, map[string]string{"callId": j.ID, "chat": j.Chat, "messageId": ref.ID}); err != nil {
+					return err
+				}
 			}
 			g.bind(b, b.chat, ref.ID)
 		}

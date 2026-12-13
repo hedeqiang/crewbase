@@ -102,10 +102,15 @@ func (g *Gateway) enqueue(a *agent.Agent, b *binding, msg string, in agent.Input
 		}
 		break
 	}
+	g.trimReceipts(b)
+	g.saveSoon()
+	return err
+}
+
+// Caller holds g.mu.
+func (g *Gateway) trimReceipts(b *binding) {
 	for len(b.receipts) > maxReceiptsPerBinding && b.receipts[0].Input == "" {
 		delete(g.received, bkey(b.chat, b.receipts[0].Message))
 		b.receipts = b.receipts[1:]
 	}
-	g.saveSoon()
-	return err
 }

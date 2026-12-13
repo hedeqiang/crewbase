@@ -878,8 +878,9 @@ func ApprovalCard(req approval.Request, agentName, token string) Message {
 // a sub-agent or a workflow is judged by its session's agents.
 func (g *Gateway) approvable(req approval.Request) bool {
 	// an MCP server's question (a form, a link to open) needs the app:
-	// a chat card has only yes and no
-	if req.Elicit != nil {
+	// a chat card has only yes and no. Briefs need the private desktop
+	// preview and must never fan out to other approval channels.
+	if req.Elicit != nil || req.Tool == briefTool {
 		return false
 	}
 	r, ok := kernel.Lookup[*agent.Registry](g.c, agent.ServiceKey)
@@ -1265,6 +1266,14 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		g.log.Warn("im conversation failed", "err", err)
 		reply.Body = "没能创建会话，请稍后再试。"
 		g.postLog(ctx, reply)
+		return
+	}
+	if metric, ok := briefCommand(rest); ok && g.provider == "feishu" {
+		if err := g.reserveBrief(b, in.MessageID); err != nil {
+			g.log.Warn("brief receipt unavailable", "err", err)
+			return
+		}
+		g.startBrief(in, a, b, metric)
 		return
 	}
 	var llmAtts []llm.Attachment
