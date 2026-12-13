@@ -133,6 +133,11 @@ func (s *Service) SessionVisible(w Who, id string) bool {
 	if err != nil {
 		return false
 	}
+	for _, team := range m.SourceTeams {
+		if !s.TeamVisible(w, team) {
+			return false
+		}
+	}
 	if m.Kind == "channel" {
 		return s.TeamVisible(w, m.Team)
 	}
@@ -157,6 +162,14 @@ func (s *Service) sessionAct(w Who, id string) bool {
 		return false
 	}
 	m := ss.Meta()
+	if m.Deleted {
+		return false
+	}
+	for _, team := range m.SourceTeams {
+		if !s.CanAct(w, team) {
+			return false
+		}
+	}
 	if m.Kind == "workflow" && len(m.Agents) > 0 {
 		return s.allAgents(w, m.Agents, true)
 	}
@@ -331,6 +344,12 @@ func (v Visible) Agent(deviceID string, a *agent.Agent) bool {
 // Session reports whether the person behind deviceID sees a session.
 func (v Visible) Session(deviceID, id string) bool {
 	return v.s.SessionVisible(v.s.WhoIs(deviceID), id)
+}
+
+// Team checks original sources independently of where an agent works today.
+func (v Visible) Team(deviceID, team string, act bool) bool {
+	w := v.s.WhoIs(deviceID)
+	return v.s.TeamVisible(w, team) && (!act || v.s.CanAct(w, team))
 }
 
 // Agents reports whether the person behind deviceID may see (act=false)

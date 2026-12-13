@@ -198,6 +198,7 @@ export const zhAutomation = {
   "auto.inputPh": "输入（模板里的 {{input}}，可不填）",
   "auto.input": "输入",
   "auto.fromStep": "从 {step} 重跑",
+  "auto.truncated": "这一步只保存了部分输出。重跑请从「{step}」或更早的步骤开始。",
   "auto.reused": "沿用上次输出",
   "auto.rerunFrom": "从该步重跑",
   "auto.rerunStarted": "已从 {step} 重跑",

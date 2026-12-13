@@ -91,9 +91,11 @@ type Meta struct {
 	Agents []string `json:"agents,omitempty"`
 	Folder string   `json:"folder,omitempty"`
 	// Team of a channel ("" = the default team).
-	Team      string `json:"team,omitempty"`
-	Parent    string `json:"parent,omitempty"`    // forked from session id
-	ParentSeq int64  `json:"parentSeq,omitempty"` // source event seq the branch forked at
+	Team string `json:"team,omitempty"`
+	// Teams that supplied the original workflow context, including in forks.
+	SourceTeams []string `json:"sourceTeams,omitempty"`
+	Parent      string   `json:"parent,omitempty"`    // forked from session id
+	ParentSeq   int64    `json:"parentSeq,omitempty"` // source event seq the branch forked at
 	// Topic is a short generated description of what the session is about.
 	Topic   string    `json:"topic,omitempty"`
 	Created time.Time `json:"created"`
@@ -683,6 +685,7 @@ func (ss *Session) Meta() Meta {
 	defer ss.mu.Unlock()
 	m := ss.meta
 	m.Agents = append([]string(nil), m.Agents...)
+	m.SourceTeams = append([]string(nil), m.SourceTeams...)
 	return m
 }
 
@@ -692,6 +695,7 @@ func (ss *Session) Info() Info {
 	defer ss.mu.Unlock()
 	m := ss.meta
 	m.Agents = append([]string(nil), m.Agents...)
+	m.SourceTeams = append([]string(nil), m.SourceTeams...)
 	return Info{Meta: m, LastSeq: ss.count, LastTime: ss.lastTime}
 }
 
@@ -1055,6 +1059,7 @@ func (s *Store) Fork(src *Session, uptoSeq int64, meta Meta) (*Session, error) {
 		}
 		break
 	}
+	meta.SourceTeams = append(meta.SourceTeams, sm.SourceTeams...)
 	meta.Parent = src.ID()
 	meta.ParentSeq = uptoSeq
 	if meta.Kind == "" {

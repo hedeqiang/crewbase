@@ -111,6 +111,7 @@ export const enAutomation: Partial<Record<Key, string>> = {
   "auto.quietNote": "All clear, tucked away",
   "auto.required": "Name, agent, content and trigger are all required",
   "auto.rerunStarted": "Rerunning from {step}",
+  "auto.truncated": "Only part of this output was saved. Restart at “{step}” or earlier.",
   "auto.reused": "Reused last output",
   "auto.routinesDesc": "Triggered on a schedule or by webhook and handed to an agent to check; quietly filed when all is fine, and only items needing attention go into the morning brief. Read-only by default.",
   "auto.runIt": "Run",

@@ -1268,6 +1268,11 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
   const live = detail.status === "running" || detail.status === "waiting";
   const top = detail.steps.filter((s) => !s.group);
   const segs = Math.max(top.length, steps);
+  const canReuseBefore = (id: string) => {
+    const order = detail.definition?.steps ?? top;
+    const start = order.findIndex((s) => s.id === id);
+    return !detail.steps.some((s) => s.truncated && s.kind !== "approval" && order.findIndex((p) => p.id === (s.group || s.id)) < start);
+  };
   return (
     <div className={"wrun" + (open ? " open" : "")}>
       <button className="wrh" type="button" aria-expanded={open} onClick={toggle}>
@@ -1310,12 +1315,13 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
                   {s.reused && <span className="tag">{t("auto.reused")}</span>}
                   <span className="sp" />
                   {!s.group && !live && (
-                    <button className="btn ghost sm" type="button" disabled={busy} onClick={() => rerun(s.id)} title={t("auto.rerunFrom")}>
+                    <button className="btn ghost sm" type="button" disabled={busy || !canReuseBefore(s.id)} onClick={() => rerun(s.id)} title={t("auto.rerunFrom")}>
                       <RotateCcw size={12} />
                       {t("auto.rerunFrom")}
                     </button>
                   )}
                 </div>
+                {s.truncated && s.kind !== "approval" && <div className="small errt">{t("auto.truncated", { step: s.group || s.id })}</div>}
                 {s.error && <div className="small errt">{s.error}</div>}
                 {s.output && (
                   <div className="wout mt">
@@ -1332,7 +1338,7 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
             return <div className="box" key={s.id}>
               <b>{t("catch.blocked", { step: s.name || s.id })}</b>
               {after.length > 0 && <p className="small">{t("catch.after", { steps: after.join(", ") })}</p>}
-              <button className="btn sm" type="button" disabled={busy} onClick={() => void rerun(s.id)}>{t("auto.rerunFrom")}</button>
+              <button className="btn sm" type="button" disabled={busy || !canReuseBefore(s.id)} onClick={() => void rerun(s.id)}>{t("auto.rerunFrom")}</button>
             </div>;
           })}
           {live && (

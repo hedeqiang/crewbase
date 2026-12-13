@@ -1086,6 +1086,7 @@ export interface AutoDraft {
 }
 
 export interface WfStepView {
+  truncated?: boolean;
   id: string;
   group?: string;
   kind: string;

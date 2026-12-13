@@ -52,7 +52,19 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		acc := func() access { a, _ := kernel.Lookup[access](c, "access"); return a }
 		sees := func(r *gateway.Request, wf Workflow, act bool) bool {
 			a := acc()
-			return a == nil || a.Agents(r.DeviceID, stepAgents(wf.Steps), act)
+			if a == nil {
+				return true
+			}
+			if teams, ok := a.(interface {
+				Team(string, string, bool) bool
+			}); ok {
+				for _, who := range wf.Participants {
+					if !teams.Team(r.DeviceID, who.Team, act) {
+						return false
+					}
+				}
+			}
+			return a.Agents(r.DeviceID, stepAgents(wf.Steps), act)
 		}
 		forbid := &gateway.Error{Status: 403, Code: "forbidden", Message: "you cannot run or change this workflow"}
 		def := func(r *gateway.Request, act bool) (View, error) {
@@ -160,14 +172,15 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				return r.Decode(&b)
 			},
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-				if _, err := def(r, true); err != nil {
+				checked, err := def(r, true)
+				if err != nil {
 					return nil, err
 				}
 				var b struct {
 					Input string `json:"input"`
 				}
 				_ = r.Decode(&b)
-				rv, err := s.Start(r.Params["id"], b.Input)
+				rv, err := s.start(checked.Workflow, b.Input, RunEvent{Trigger: TriggerManual}, 0, nil, nil)
 				if err != nil {
 					return nil, gateway.Conflict("%v", err)
 				}

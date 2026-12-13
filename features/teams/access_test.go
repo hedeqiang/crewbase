@@ -336,3 +336,42 @@ func TestWorkflowHistoryRequiresAllParticipants(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestWorkflowRetainsSourceTeamAfterAgentMoves(t *testing.T) {
+	e := astart(t, t.TempDir())
+	_, bob := e.member(t, "Bob", "member")
+	_, priv := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Original", "visibility": "private"})
+	reg := kernel.Use[*agent.Registry](e.h.Root(), agent.ServiceKey)
+	a, err := reg.Create(agent.Spec{Name: "Writer", Team: priv["id"].(string)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := kernel.Use[*workflows.Service](e.h.Root(), workflows.ServiceKey)
+	wf, err := svc.Create(workflows.Workflow{Name: "Private workflow", Steps: []workflows.Step{{ID: "draft", Agent: a.ID(), Prompt: "draft"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := svc.Start(wf.ID, "private input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.Wait(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := reg.Sessions().Get(run.ID)
+	fork, err := reg.Sessions().Fork(ss, ss.LastSeq(), session.Meta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Update(func(sp *agent.Spec) { sp.Team = "" }); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/workflows/" + wf.ID, "/api/workflow-runs/" + run.ID, "/api/sessions/" + run.ID + "/events", "/api/sessions/" + fork.ID() + "/events"} {
+		if code, _ := e.do(t, bob, "GET", path, nil); code != 404 {
+			t.Fatal(path, code)
+		}
+	}
+	if _, err = svc.Start(wf.ID, "again"); err == nil {
+		t.Fatal("scheduled work inherited by new team")
+	}
+}

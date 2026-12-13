@@ -567,3 +567,97 @@ func TestRerunRefusesChangedDefinition(t *testing.T) {
 		t.Fatal("reused stale work")
 	}
 }
+
+func TestGateRechecksOriginalRunDefinitionAndParticipants(t *testing.T) {
+	for _, change := range []string{"source", "edit", "delete", "team", "replace", "read-only"} {
+		t.Run(change, func(t *testing.T) {
+			e := newEnv(t, t.TempDir())
+			wf, err := e.svc.Create(pipeline())
+			if err != nil {
+				t.Fatal(err)
+			}
+			wf.Steps[1].Approval.Summary = "mutated"
+			wf.Steps[2].Parallel[0].Agent = "kai"
+			delete(wf.Participants, "ana")
+			first, err := e.svc.Start(wf.ID, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			gate := e.waitPending(t, first.ID+"/gate")
+			if gate.Summary == "mutated" {
+				t.Fatal("mutable snapshot")
+			}
+			e.inbox.Decide(gate.CallID, approval.Decision{Outcome: approval.OutcomeRejected})
+			e.wait(t, first.ID)
+			retry, err := e.svc.Rerun(first.ID, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			gate = e.waitPending(t, retry.ID+"/gate")
+			a, _ := e.agents.Get("ana")
+			var readOnly atomic.Bool
+			agentloop.TurnStarted.Listen(e.h.Root(), func(ev agentloop.TurnStartEvent) {
+				if ev.Agent.ID() == "ana" {
+					readOnly.Store(ev.Input.Mode == agent.ModeReadOnly)
+				}
+			})
+			switch change {
+			case "source":
+				ss, _ := e.agents.Sessions().Get(first.ID)
+				err = ss.UpdateMeta(func(m *session.Meta) { m.Deleted = true })
+				if _, err := e.svc.Rerun(first.ID, ""); err == nil {
+					t.Fatal("deleted run reused")
+				}
+			case "edit":
+				w := pipeline()
+				w.Steps[3].Prompt = "revised"
+				_, err = e.svc.Update(wf.ID, w)
+			case "delete":
+				err = e.svc.Delete(wf.ID)
+			case "team":
+				err = a.Update(func(sp *agent.Spec) { sp.Team = "elsewhere" })
+			case "replace":
+				if err = e.agents.Delete("ana"); err == nil {
+					_, err = e.agents.Create(agent.Spec{Name: "Ana"})
+				}
+			case "read-only":
+				err = a.Update(func(sp *agent.Spec) { sp.Mode = agent.ModeReadOnly })
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.inbox.Decide(gate.CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce})
+			d := e.wait(t, retry.ID)
+			if change == "read-only" {
+				if d.Status != workflows.StatusCompleted || !readOnly.Load() {
+					t.Fatal(d)
+				}
+			} else if d.Status != workflows.StatusFailed || e.calls["ana"].Load()+e.calls["ben"].Load()+e.calls["wes"].Load() != 0 {
+				t.Fatal(d)
+			}
+		})
+	}
+}
+
+func TestCannotReuseTruncatedPreview(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	e.mock.Script = func(llm.Request) (llm.Response, error) {
+		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, strings.Repeat("字", 6000))}, nil
+	}
+	wf, err := e.svc.Create(pipeline())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := e.svc.Start(wf.ID, "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.inbox.Decide(e.waitPending(t, r.ID+"/gate").CallID, approval.Decision{Outcome: approval.OutcomeRejected})
+	done := e.wait(t, r.ID)
+	if step, _ := done.Step("plan"); !step.Truncated {
+		t.Fatal("truncation not recorded")
+	}
+	if _, err = e.svc.Rerun(r.ID, ""); err == nil || !strings.Contains(err.Error(), "truncated") {
+		t.Fatal(err)
+	}
+}

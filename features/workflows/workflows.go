@@ -16,10 +16,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -105,9 +107,17 @@ type ApprovalGate struct {
 	Summary string `json:"summary,omitempty"` // template, shown on the approval card
 }
 
+// Participant pins the identity behind an agent name. Recreating the
+// same name or moving teams requires reviewing and saving the workflow.
+type Participant struct {
+	Team    string    `json:"team"`
+	Created time.Time `json:"created"`
+}
+
 // Workflow is a persisted definition.
 type Workflow struct {
-	MissPolicy schedule.MissPolicy `json:"missPolicy,omitempty"`
+	Participants map[string]Participant `json:"participants,omitempty"`
+	MissPolicy   schedule.MissPolicy    `json:"missPolicy,omitempty"`
 
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
@@ -148,29 +158,31 @@ type RunEvent struct {
 
 // StepEvent is the payload of workflow/step.
 type StepEvent struct {
-	Step   string `json:"step"`
-	Group  string `json:"group,omitempty"` // parent parallel step
-	Kind   string `json:"kind"`
-	Agent  string `json:"agent,omitempty"`
-	Status string `json:"status"`
-	Input  string `json:"input,omitempty"` // queued input id (agent steps)
-	Output string `json:"output,omitempty"`
-	Error  string `json:"error,omitempty"`
-	Reused bool   `json:"reused,omitempty"` // output reused from RerunOf
+	Truncated bool   `json:"truncated,omitempty"`
+	Step      string `json:"step"`
+	Group     string `json:"group,omitempty"` // parent parallel step
+	Kind      string `json:"kind"`
+	Agent     string `json:"agent,omitempty"`
+	Status    string `json:"status"`
+	Input     string `json:"input,omitempty"` // queued input id (agent steps)
+	Output    string `json:"output,omitempty"`
+	Error     string `json:"error,omitempty"`
+	Reused    bool   `json:"reused,omitempty"` // output reused from RerunOf
 }
 
 // StepView is the folded state of one step.
 type StepView struct {
-	ID      string    `json:"id"`
-	Group   string    `json:"group,omitempty"`
-	Kind    string    `json:"kind"`
-	Agent   string    `json:"agent,omitempty"`
-	Status  string    `json:"status"`
-	Output  string    `json:"output,omitempty"`
-	Error   string    `json:"error,omitempty"`
-	Reused  bool      `json:"reused,omitempty"`
-	Started time.Time `json:"started,omitzero"`
-	Ended   time.Time `json:"ended,omitzero"`
+	Truncated bool      `json:"truncated,omitempty"`
+	ID        string    `json:"id"`
+	Group     string    `json:"group,omitempty"`
+	Kind      string    `json:"kind"`
+	Agent     string    `json:"agent,omitempty"`
+	Status    string    `json:"status"`
+	Output    string    `json:"output,omitempty"`
+	Error     string    `json:"error,omitempty"`
+	Reused    bool      `json:"reused,omitempty"`
+	Started   time.Time `json:"started,omitzero"`
+	Ended     time.Time `json:"ended,omitzero"`
 }
 
 // RunView is the folded state of one run (run id = session id).
@@ -253,7 +265,7 @@ func (s *Service) checkAgentStep(st *Step) error {
 	if st.Agent == "" {
 		return fmt.Errorf("step %s: agent is required", st.ID)
 	}
-	if a, ok := s.agents.Get(st.Agent); !ok || a.IsChat() {
+	if a, ok := s.agents.Get(st.Agent); !ok || a.IsChat() || a.Spec().Ephemeral {
 		return fmt.Errorf("step %s: unknown agent %q", st.ID, st.Agent)
 	}
 	if strings.TrimSpace(st.Prompt) == "" {
@@ -429,7 +441,20 @@ func (s *Service) Check(wf Workflow) (Workflow, error) {
 		}
 	}
 	wf.Steps = steps
-	return wf, nil
+	// Never trust participant information supplied by an API client.
+	wf.Participants = nil
+	for _, id := range agentIDs(wf) {
+		a, ok := s.agents.Get(id)
+		if !ok {
+			return wf, fmt.Errorf("unknown agent %q", id)
+		}
+		sp := a.Spec()
+		if wf.Participants == nil {
+			wf.Participants = map[string]Participant{}
+		}
+		wf.Participants[id] = Participant{sp.TeamID(), sp.Created}
+	}
+	return cloneWorkflow(wf), nil
 }
 
 func agentIDs(wf Workflow) []string {
@@ -454,6 +479,7 @@ func agentIDs(wf Workflow) []string {
 
 type liveRun struct {
 	id     string
+	source string
 	wf     Workflow
 	ss     *session.Session
 	input  string
@@ -515,12 +541,37 @@ func (s *Service) load() error {
 			s.c.Log().Warn("skipping invalid workflow file", "file", e.Name())
 			continue
 		}
+		// Older definitions did not persist identities. Bind them once
+		// on upgrade, and leave invalid ones inert until edited.
+		if len(wf.Participants) == 0 && len(agentIDs(wf)) > 0 && wf.ID+".json" == e.Name() {
+			if bound, err := s.Check(wf); err == nil {
+				if err := s.persist(bound); err != nil {
+					return err
+				}
+				wf = bound
+			}
+		}
 		s.defs[wf.ID] = wf
 	}
 	return nil
 }
 
+func cloneWorkflow(wf Workflow) Workflow {
+	wf.Participants = maps.Clone(wf.Participants)
+	wf.Steps = slices.Clone(wf.Steps)
+	for i := range wf.Steps {
+		st := &wf.Steps[i]
+		st.Parallel = slices.Clone(st.Parallel)
+		if st.Approval != nil {
+			g := *st.Approval
+			st.Approval = &g
+		}
+	}
+	return wf
+}
+
 func (s *Service) view(wf Workflow) View {
+	wf = cloneWorkflow(wf)
 	v := View{Workflow: wf}
 	if j, ok := s.sched.Get(jobID(wf.ID)); ok && j.Owner == Owner {
 		v.Miss, v.ScheduleError = j.Miss, j.LastErr
@@ -748,13 +799,48 @@ func inputFromBody(b json.RawMessage) string {
 	return string(b)
 }
 
-// start creates the run session and launches execution from step index
-// from, with reused outputs prefilled (rerun).
+// current rechecks the saved definition and identities before dispatch.
+func (s *Service) current(wf Workflow, source string) error {
+	s.mu.Lock()
+	cur, ok := s.defs[wf.ID]
+	s.mu.Unlock()
+	if !ok || !cur.Created.Equal(wf.Created) || !cur.Updated.Equal(wf.Updated) {
+		return errors.New("workflow changed or removed; start a new run")
+	}
+	if source != "" {
+		m, err := s.sessions.Meta(source)
+		if err != nil || m.Deleted || m.Kind != SessionKind {
+			return errors.New("original run no longer available")
+		}
+	}
+	for _, id := range agentIDs(wf) {
+		a, exists := s.agents.Get(id)
+		who, known := wf.Participants[id]
+		if !exists || !known {
+			return fmt.Errorf("workflow agent %s unavailable; review workflow", id)
+		}
+		sp := a.Spec()
+		if sp.Ephemeral || a.IsChat() || who.Team != sp.TeamID() || !who.Created.Equal(sp.Created) {
+			return fmt.Errorf("workflow agent %s changed; review workflow", id)
+		}
+	}
+	return nil
+}
+
 func (s *Service) start(wf Workflow, input string, head RunEvent, from int, reused []StepEvent, outputs map[string]string) (RunView, error) {
 	if s.c.Disposed() {
 		return RunView{}, errors.New("workflows service stopped")
 	}
-	ss, err := s.sessions.Create(session.Meta{Kind: SessionKind, Title: wf.Name, Agents: agentIDs(wf)})
+	if err := s.current(wf, head.RerunOf); err != nil {
+		return RunView{}, err
+	}
+	var teams []string
+	for _, id := range agentIDs(wf) {
+		if team := wf.Participants[id].Team; !slices.Contains(teams, team) {
+			teams = append(teams, team)
+		}
+	}
+	ss, err := s.sessions.Create(session.Meta{Kind: SessionKind, Title: wf.Name, Agents: agentIDs(wf), SourceTeams: teams})
 	if err != nil {
 		return RunView{}, err
 	}
@@ -769,7 +855,7 @@ func (s *Service) start(wf Workflow, input string, head RunEvent, from int, reus
 		outputs = map[string]string{}
 	}
 	ctx, cancel := context.WithCancel(s.c.Context())
-	lr := &liveRun{id: ss.ID(), wf: wf, ss: ss, input: input, cancel: cancel, done: make(chan struct{})}
+	lr := &liveRun{id: ss.ID(), source: head.RerunOf, wf: wf, ss: ss, input: input, cancel: cancel, done: make(chan struct{})}
 	s.mu.Lock()
 	s.live[lr.id] = lr
 	s.index[wf.ID] = append(s.index[wf.ID], lr.id)
@@ -884,6 +970,7 @@ func (s *Service) StartTriggered(id, input, trigger string) (RunView, error) {
 }
 
 func (s *Service) record(lr *liveRun, ev StepEvent) {
+	ev.Truncated = len(ev.Output) > MaxRecordedOutput
 	ev.Output = textutil.TruncateBytes(ev.Output, MaxRecordedOutput)
 	_, _ = lr.ss.Append(TypeStep, ev.Agent, ev)
 }
@@ -989,6 +1076,10 @@ func (s *Service) runApproval(ctx context.Context, lr *liveRun, st Step, prev st
 		})
 	}
 	if d.Outcome == approval.OutcomeAllowedOnce {
+		if err := s.current(lr.wf, lr.source); err != nil {
+			s.record(lr, StepEvent{Step: st.ID, Kind: KindApproval, Status: StatusFailed, Error: err.Error()})
+			return "", err
+		}
 		s.record(lr, StepEvent{Step: st.ID, Kind: KindApproval, Status: StatusCompleted, Output: prev})
 		return prev, nil // the gate passes the previous output through
 	}
@@ -1007,7 +1098,16 @@ func (s *Service) runApproval(ctx context.Context, lr *liveRun, st Step, prev st
 // runAgentStep queues text for st's agent and waits for the turn, at most
 // limit (then the turn is stopped and the step fails as timed out).
 func (s *Service) runAgentStep(ctx context.Context, lr *liveRun, st Step, group string, limit time.Duration, text string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if lr.ss.Meta().Deleted {
+		return "", errors.New("run deleted")
+	}
 	a, ok := s.agents.Get(st.Agent)
+	if err := s.current(lr.wf, lr.source); err != nil {
+		return "", err
+	}
 	if !ok {
 		msg := fmt.Sprintf("agent %s not found", st.Agent)
 		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: st.Agent, Status: StatusFailed, Error: msg})
@@ -1020,7 +1120,7 @@ func (s *Service) runAgentStep(ctx context.Context, lr *liveRun, st Step, group 
 	tag := "workflow:" + lr.id + ":" + st.ID
 	ch := s.w.expect(tag)
 	defer s.w.done(tag)
-	in, err := a.Enqueue(agent.Input{Session: lr.id, Text: text, From: "workflow", Mode: mode, Tag: tag})
+	in, err := a.Enqueue(agent.Input{Session: lr.id, Text: text, From: "workflow", Mode: agent.Stricter(mode, a.Mode()), Tag: tag})
 	if err != nil {
 		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusFailed, Error: err.Error()})
 		return "", failWith(StatusFailed, "enqueue: %v", err)
@@ -1115,7 +1215,7 @@ func (s *Service) Wait(ctx context.Context, runID string) (RunView, error) {
 // Run returns a run's state, folded from its session events.
 func (s *Service) Run(runID string) (RunView, error) {
 	ss, err := s.sessions.Get(runID)
-	if err != nil || ss.Meta().Kind != SessionKind {
+	if err != nil || ss.Meta().Deleted || ss.Meta().Kind != SessionKind {
 		return RunView{}, fmt.Errorf("run %s not found", runID)
 	}
 	rv := buildRun(ss)
@@ -1161,7 +1261,7 @@ func (s *Service) Rerun(runID, fromStep string) (RunView, error) {
 	if !ok {
 		return RunView{}, fmt.Errorf("workflow %s no longer exists", src.Workflow)
 	}
-	if src.Definition == nil || !reflect.DeepEqual(src.Definition.Steps, wf.Steps) || !src.Definition.Created.Equal(wf.Created) {
+	if src.Definition == nil || !maps.Equal(src.Definition.Participants, wf.Participants) || !reflect.DeepEqual(src.Definition.Steps, wf.Steps) || !src.Definition.Created.Equal(wf.Created) {
 		return RunView{}, errors.New("workflow steps changed since this run; start a new run")
 	}
 	if fromStep == "" {
@@ -1193,6 +1293,11 @@ func (s *Service) Rerun(runID, fromStep string) (RunView, error) {
 		}
 		if st.Kind == KindApproval {
 			return nil
+		}
+		// The log stores a bounded preview. Never feed a partial result
+		// back into an agent as if it were the complete input.
+		if sv.Truncated {
+			return fmt.Errorf("step %s output was truncated; rerun from that step", st.ID)
 		}
 		outputs[st.ID] = sv.Output
 		reused = append(reused, StepEvent{Step: st.ID, Group: group, Kind: st.Kind, Agent: sv.Agent, Status: StatusCompleted, Output: sv.Output, Reused: true})
@@ -1248,6 +1353,7 @@ func buildRun(ss *session.Session) RunView {
 				v.Agent = st.Agent
 			}
 			v.Output, v.Error = st.Output, st.Error
+			v.Truncated = st.Truncated || (len(st.Output) >= MaxRecordedOutput && strings.HasSuffix(st.Output, textutil.Ellipsis))
 			if st.Status != StatusRunning && st.Status != StatusWaiting {
 				v.Ended = e.Time
 			}
@@ -1294,7 +1400,7 @@ func turnOutput(ss *session.Session, agentID, inputID string) string {
 // left "running" by a previous process.
 func (s *Service) recoverRuns() {
 	for _, m := range s.sessions.List() {
-		if m.Kind != SessionKind {
+		if m.Deleted || m.Kind != SessionKind {
 			continue
 		}
 		ss, err := s.sessions.Get(m.ID)
