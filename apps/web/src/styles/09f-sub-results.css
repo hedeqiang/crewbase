@@ -45,3 +45,16 @@
 .wcat:hover { background: var(--hover); }
 .wcat.on { background: var(--text); color: var(--surface); border-color: var(--text); }
 
+
+.delivery-progress, .delivery-review {
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--raised);
+}
+.delivery-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.delivery-progress b { margin-right: auto; }
+.delivery-review, .delivery-diff, .subrun .g { overflow-wrap: anywhere; }
+.delivery-review > *, .delivery-diff > * { margin: 4px 6px 4px 0; }
+.delivery-diff summary { cursor: pointer; }
+.delivery-diff pre { overflow: auto; max-height: 300px; background: var(--surface); padding: 8px; }

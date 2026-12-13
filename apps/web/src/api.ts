@@ -144,6 +144,8 @@ export const API = {
   addTeamMember: (b: { name: string; role: string }) => api<MemberView>("POST", "/api/members", b),
   updateMember: (id: string, b: { name?: string; role?: string; approve?: string[] }) => api<MemberView>("PATCH", `/api/members/${enc(id)}`, b),
   removeMember: (id: string) => api<{ devices: number }>("DELETE", `/api/members/${enc(id)}`),
+  reviewDelivery: (session: string, childSession: string, decision: "accepted" | "returned") =>
+    api("POST", `/api/board/reviews?session=${enc(session)}`, { childSession, decision }),
   board: (session: string) => api<BoardView>("GET", `/api/board?session=${encodeURIComponent(session)}`),
   addTask: (session: string, b: TaskChange) => api<TaskView>("POST", `/api/board/tasks?session=${encodeURIComponent(session)}`, b),
   updateTask: (session: string, id: string, b: TaskChange) => api<TaskView>("PATCH", `/api/board/tasks/${enc(id)}?session=${encodeURIComponent(session)}`, b),

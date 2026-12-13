@@ -19,7 +19,7 @@ const ICON: Record<string, React.ReactNode> = {
   done: <Check size={14} />,
 };
 
-export function TaskBoard({ session }: { session: string }) {
+export function TaskBoard({ session, children }: { session: string; children?: (board: BoardView | null) => React.ReactNode }) {
   const [board, setBoard] = useState<BoardView | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -45,7 +45,7 @@ export function TaskBoard({ session }: { session: string }) {
   const owners = useMemo(() => Object.values(agents).filter((a) => a.kind !== "chat"), [agents]);
   const byId = useMemo(() => Object.fromEntries((board?.tasks ?? []).map((x) => [x.id, x])), [board]);
 
-  if (!board) return null;
+  if (!board) return children?.(null) ?? null;
   const done = board.tasks.filter((x) => x.status === "done").length;
 
   const change = async (task: TaskView, b: Record<string, unknown>) => {
@@ -102,6 +102,7 @@ export function TaskBoard({ session }: { session: string }) {
 
   return (
     <>
+      {children?.(board)}
       <div className="psec boardhead">
         <span>{board.tasks.length ? t("board.title", { done, n: board.tasks.length }) : t("board.titleEmpty")}</span>
         {edit && (

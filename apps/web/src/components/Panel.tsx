@@ -1,8 +1,10 @@
+import { BoardProgress, DeliveryDiff, DeliverySummary, ReviewDelivery } from "./Delivery";
+import { elapsedRun } from "../lib/delivery";
 import { WorkTasks } from "./Working";
 import { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { lazyRetry } from "../lib/chunks";
 import { Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, PanelRightClose, Plus, Puzzle, Settings2, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, TerminalSquare, UserPlus, X, CornerDownRight } from "lucide-react";
-import { API, type AgentView, type ChannelView } from "../api";
+import { API, type AgentView, type BoardView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { activeModel, detailLabel, effortLabel, hhmm, modeLabel, modelLabel, pillTone, statusLabel, until } from "../format";
 import { project, type SubRun } from "../projection";
@@ -435,10 +437,12 @@ export function Panel() {
           <>
             {/* siblings: keys must differ (in a channel current is the channel id) */}
             {activeView === "task" && (channel ? <ChannelTask key={"ch:" + channel.id} channel={channel} /> : <TaskTab agent={agent} />)}
-            {activeView === "task" && <SubRuns session={current ?? agent.session} />}
+            {activeView === "task" && agent.kind === "chat" && <SubRuns session={current ?? agent.session} board={null} />}
             {activeView === "task" && agent.kind !== "chat" && (
               <Suspense fallback={null}>
-                <TaskBoard key={"board:" + (current ?? agent.session)} session={current ?? agent.session} />
+                <TaskBoard key={"board:" + (current ?? agent.session)} session={current ?? agent.session}>
+                  {(board) => <><BoardProgress board={board} /><SubRuns session={current ?? agent.session} board={board} /></>}
+                </TaskBoard>
               </Suspense>
             )}
           </>
@@ -659,7 +663,7 @@ function ChannelTask({ channel }: { channel: ChannelView }) {
 
 /** The sub-agents this conversation started: what each was asked, how it
  *  went; click one to see its whole run. */
-function SubRuns({ session }: { session: string }) {
+function SubRuns({ session, board }: { session: string; board: BoardView | null }) {
   const events = useStore((s) => s.events[session]);
   const runs = useMemo(() => project(events ?? []).subruns.slice().reverse(), [events]);
   if (runs.length === 0) return null;
@@ -680,6 +684,7 @@ function SubRuns({ session }: { session: string }) {
                 {r.child} · {runState(r)} · {hhmm(r.started)}
                 {r.provider && r.provider !== "local" ? " · " + r.provider : ""}
               </span>
+              <DeliverySummary run={r} board={board} />
             </span>
             <ChevronRight size={14} className="muted" />
           </button>
@@ -709,7 +714,7 @@ function SubRunView({ session, parentSession }: { session: string; parentSession
           <b>{t("sub.run")}</b>
           {run && (
             <span className="small muted">
-              {runState(run)} · {hhmm(run.started)}
+              {run.taskId && "#" + run.taskId + " · "}{runState(run)} · {hhmm(run.started)} {elapsedRun(run)}
             </span>
           )}
         </span>
@@ -720,7 +725,9 @@ function SubRunView({ session, parentSession }: { session: string; parentSession
         <div>{run.receipt.estimated && "≈ "}{run.receipt.tokens} tokens · {run.receipt.unpriced ? t("sub.partial") : "$" + run.receipt.usd.toFixed(5)}</div>
         {run.receipt.worktree && <div>{t("sub.worktree")} · <code>{run.receipt.worktree}</code> · <code>{run.receipt.branch}</code></div>}
       </div>}
+      {run?.receipt?.worktree && run.parent && <DeliveryDiff agent={run.parent} worktree={run.receipt.worktree} />}
       {run?.diagnostic && run.stop !== "completed" && <p className="small errt">{run.diagnostic}</p>}
+      {run && <ReviewDelivery run={run} parent={parentSession} />}
       <SubFeed sessionId={session} child={run?.child ?? ""} parent={parent} />
     </div>
   );

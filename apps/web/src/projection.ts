@@ -46,6 +46,12 @@ export interface ComputerAction {
 
 /** A sub-agent run started from this conversation (subagent/spawned). */
 export interface SubRun {
+  callId?: string;
+  taskId?: string;
+  boardRoot?: string;
+  parent?: string;
+  parentSession?: string;
+  reviews?: { member: string; name: string; decision: "accepted" | "returned"; time: string }[];
   receipt?: { calls: number; tokens: number; toolCalls: number; usd: number; unpriced: number; estimated?: boolean; branch?: string; worktree?: string };
   session: string;
   child: string;
@@ -314,7 +320,7 @@ function cleanJobBody(body: string): string {
 
 /** Splits a background result's text ("[Delegation result] d1 (researcher) completed:\n\n…")
  *  into what the card shows, stripping agent-only instructions. */
-function parseBg(from: BgKind, text: string, tasks: Map<string, string>): Omit<Extract<FeedItem, { k: "bg" }>, "k" | "id" | "time"> {
+function parseBg(from: BgKind, text: string, tasks: Map<string, { task: string; callId: string }>): Omit<Extract<FeedItem, { k: "bg" }>, "k" | "id" | "time"> {
   const nl = text.indexOf("\n");
   const first = (nl < 0 ? text : text.slice(0, nl)).trim();
   const body = (nl < 0 ? "" : text.slice(nl + 1)).trim();
@@ -324,7 +330,7 @@ function parseBg(from: BgKind, text: string, tasks: Map<string, string>): Omit<E
     const m = /^(\S+?)\s*[（(]([^）)]*)[）)]\s*(.*)$/.exec(head);
     const id = m?.[1] ?? "";
     const who = m && m[2] !== "a sub-agent" ? m[2] : undefined;
-    return { kind: from, ok: !/没有完成|failed|not/i.test(m?.[3] ?? head), who, task: tasks.get(id), title: head, body };
+    return { kind: from, ok: !/没有完成|failed|not/i.test(m?.[3] ?? head), who, task: tasks.get(id)?.task, title: head, body };
   }
   if (from === "followup") {
     // the note is the paragraph after the header; the instructions that follow are for the agent
@@ -368,7 +374,7 @@ interface IncrementalState {
   steps: Map<string, Step>;
   stepMeta: Map<string, { turnId: string; partId: string }>;
   calls: Map<string, ToolCall>;
-  delegated: Map<string, string>;
+  delegated: Map<string, { task: string; callId: string }>;
   subOf: Map<string, SubRun>;
   pendingDelegate: string[];
   approvals: Map<string, ApprovalItem>;
@@ -640,11 +646,15 @@ function advanceState(
     return next;
   };
 
-  const runForTask = (task?: string) => {
+  const runForTask = (title: string, task?: string) => {
+    const call = st.delegated.get(title.split(/[（(\s]/, 1)[0]);
+    const exact = call && st.steps.get(call.callId)?.sub;
+    if (exact) return st.subOf.get(exact);
     if (!task) return undefined;
     const k = task.trim().slice(0, 60);
-    for (let i = st.subruns.length - 1; i >= 0; i--) if (st.subruns[i].task.trim().slice(0, 60) === k) return st.subruns[i];
-    return undefined;
+    // Only link legacy events when the match is unambiguous.
+    const matches = st.subruns.filter((r) => !r.callId && r.task.trim().slice(0, 60) === k);
+    return matches.length === 1 ? matches[0] : undefined;
   };
 
   // something else came into the conversation: an agent's later output
@@ -843,7 +853,7 @@ function advanceState(
         breakTurns();
         if (BG_FROM.has(d.from ?? "") && /^\[[^\]]+\]/.test(d.text ?? "")) {
           const bg = parseBg(d.from as BgKind, d.text ?? "", st.delegated);
-          push({ k: "bg", id, time: e.time, ...bg, sub: bg.kind === "delegation" ? runForTask(bg.task)?.session : undefined }, e.time);
+          push({ k: "bg", id, time: e.time, ...bg, sub: bg.kind === "delegation" ? runForTask(bg.title, bg.task)?.session : undefined }, e.time);
           break;
         }
         push({ k: "user", id, seq: e.seq, text: d.text ?? "", from: d.from, time: e.time, to: d.to, attachments: d.attachments, reply: d.reply?.seq ? d.reply : undefined, use: Array.isArray(d.use) && d.use.length ? d.use.map((u: { kind?: unknown; name?: unknown }) => ({ kind: String(u.kind), name: String(u.name) })) : undefined }, e.time);
@@ -909,13 +919,17 @@ function advanceState(
         break;
       }
       case "subagent/spawned": {
-        const r: SubRun = { session: d.childSession, child: d.child, task: d.task ?? "", provider: d.provider ?? "", started: e.time };
+        const r: SubRun = {
+          callId: d.callId, taskId: d.taskId, boardRoot: d.boardRoot, parent: d.parent, parentSession: d.parentSession,
+          session: d.childSession, child: d.child, task: d.task ?? "", provider: d.provider ?? "", started: e.time,
+        };
         if (r.session) {
           owned.add(r);
           cowSubruns().push(r);
           st.subOf.set(r.session, r);
-          // the delegate call that started it: the oldest one not matched yet
-          const cid = st.pendingDelegate.shift();
+          // Background runs may start out of order. Only old logs lack call IDs.
+          const i = r.callId ? st.pendingDelegate.indexOf(r.callId) : 0;
+          const cid = i >= 0 ? st.pendingDelegate.splice(i, 1)[0] : undefined;
           if (cid) {
             const step = cowStep(cid);
             if (step) step.sub = r.session;
@@ -923,6 +937,7 @@ function advanceState(
         }
         break;
       }
+      case "subagent/reviewed":
       case "subagent/finished": {
         let r = st.subOf.get(d.childSession);
         if (r) {
@@ -935,6 +950,12 @@ function advanceState(
             st.subOf.set(d.childSession, r);
           } else {
             subrunsDirty = true;
+          }
+          if (e.type === "subagent/reviewed") {
+            if (r.stop === "completed" && d.member && ["accepted", "returned"].includes(d.decision)) {
+              r.reviews = [...(r.reviews ?? []).filter((v) => v.member !== d.member), { member: d.member, name: d.name, decision: d.decision, time: e.time }];
+            }
+            break;
           }
           Object.assign(r, { finished: e.time, stop: d.stopReason, diagnostic: d.diagnostic, receipt: d.receipt });
         }
@@ -979,12 +1000,13 @@ function advanceState(
           step.doneAt = e.time;
         }
         const name = r.name ?? st.calls.get(r.callId)?.name;
+        if (name === "delegate" && r.isError) st.pendingDelegate = st.pendingDelegate.filter((id) => id !== r.callId);
         // a background delegation: remember its task for the result card
         const dm = /Delegated as (\S+?)\b/.exec(r.content ?? "");
         if (dm && name === "delegate") {
           const a = st.calls.get(r.callId)?.args;
           const task = typeof a === "string" ? (() => { try { return JSON.parse(a).task; } catch { return ""; } })() : (a as { task?: unknown } | null | undefined)?.task;
-          if (task) st.delegated.set(dm[1], String(task));
+          if (task) st.delegated.set(dm[1], { task: String(task), callId: r.callId });
         }
         if (name && cards?.has("tool:" + name)) {
           let result: unknown;

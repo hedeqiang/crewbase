@@ -68,7 +68,7 @@ export function WaitingFor({ runs }: { runs: SubRun[] }) {
               <button key={r.session} type="button" className={"wfr" + (r.finished ? " fin" : "")} onClick={() => openSubRun(r.session)} title={r.task}>
                 {a && !a.ephemeral ? <Avatar agent={a} size={18} /> : <span className="wfdot"><Bot size={12} /></span>}
                 <span className="wfname">{a && !a.ephemeral ? a.name : t("wf.helper")}</span>
-                <span className="wftask">{r.task}</span>
+                <span className="wftask">{r.taskId && "#" + r.taskId + " "}{r.task}</span>
                 <span className="wfst">
                   {!r.finished ? (
                     <>
