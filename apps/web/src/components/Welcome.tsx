@@ -26,12 +26,12 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
   const sources = useMemo(() => {
     const ps = models?.providers ?? [];
     return ps
-      .map((p) => ({ p, chat: (p.models ?? []).filter((m) => modelKind(m) === "chat") }))
+      .map((p) => ({ p, chat: (p.models ?? []).filter((m) => m.enabled !== false && modelKind(m) === "chat") }))
       .filter(({ p, chat }) => p.id !== "mock" && chat.length > 0)
       .map(({ p, chat }) => ({ id: p.id, kind: p.kind, n: chat.length, model: chat[0]?.id }));
   }, [models]);
 
-  const ready = sources.length > 0 || (models?.providers ?? []).some((p) => (p.models?.length ?? 0) > 0);
+  const ready = sources.length > 0;
 
   // keep the steps up until a model is connected, even after a first chat
   if (!first && (ready || models === null)) {
@@ -103,6 +103,20 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
           </div>
         )}
       </div>
+
+      <details className="wsample">
+        <summary>{t("wel.sample")}</summary>
+        <p>{t("wel.figures")}</p>
+        <p><b>{t("wel.finding")}</b></p>
+        <p className="small muted">{t("wel.preview")}</p>
+        {ready ? (
+          <button type="button" className="btn sm" onClick={() => void newChat(undefined, [t("wel.figures"), t("wel.finding"), t("wel.prompt")].join("\n"))}>
+            <MessageSquare size={14} /> {t("wel.try")}
+          </button>
+        ) : (
+          <button type="button" className="linkbtn" onClick={() => openSettings("models")}>{t("wel.seeModels")}</button>
+        )}
+      </details>
 
       {/* a heading for the templates below, not a box of its own */}
       <div className={"wstep head" + (ready ? "" : " later")}>

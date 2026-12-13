@@ -175,7 +175,7 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
         {t("panel.roleTag")} <span className="pn-sech">{t("panel.roleTagHint")}</span>
       </div>
       <input hidden={agent.kind === "chat"} className="fi sm" value={role} placeholder={t("panel.rolePh")} onChange={(e) => setRole(e.target.value)} onBlur={saveRole} onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
-      <ProfileSection agent={agent} />
+      {agent.kind !== "chat" && <ProfileSection agent={agent} />}
 
       <div className="psec">
         {t("panel.modelOrder")} <span className="pn-sech">{t("panel.modelOrderHint")}</span>
@@ -263,44 +263,48 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
         ))}
       </Popover>
 
-      <div className="psec">{t("na.mode")}</div>
-      <div className="modes">
-        {(["ask", "sandbox", "host"] as const).map((m) => (
-          <button key={m} className={"mode" + (m === "host" ? " c" : "")} type="button" aria-pressed={agent.effectiveMode === m || (agent.effectiveMode === "read-only" && m === "ask")} onClick={() => setMode(m)}>
-            <b>
-              {modeLabel(m)}
-              {m === "sandbox" && <span className="pill blue">{t("mode.recommended")}</span>}
-            </b>
-            <span>{t(`mode.${m}.desc` as Key)}</span>
-          </button>
-        ))}
-      </div>
-
-      {nativeOk && (
+      {agent.kind !== "chat" && (
         <>
-          <div className="psec">{t("panel.native")}</div>
-          <div className="tglist">
-            {(["web_search", "read_url"] as const).map((k) => (
-              <div className="tgrow" key={k}>
-                <Globe size={14} className="muted" />
-                <span className="g">
-                  <b>{t(`panel.native.${k}` as Key)}</b>
-                  <span>{t(`panel.native.${k}.desc` as Key)}</span>
-                </span>
-                <button className="tg" type="button" role="switch" aria-checked={native.has(k)} aria-label={t(`panel.native.${k}` as Key)} onClick={() => setNative(k, !native.has(k))} />
-              </div>
+          <div className="psec">{t("na.mode")}</div>
+          <div className="modes">
+            {(["ask", "sandbox", "host"] as const).map((m) => (
+              <button key={m} className={"mode" + (m === "host" ? " c" : "")} type="button" aria-pressed={agent.effectiveMode === m || (agent.effectiveMode === "read-only" && m === "ask")} onClick={() => setMode(m)}>
+                <b>
+                  {modeLabel(m)}
+                  {m === "sandbox" && <span className="pill blue">{t("mode.recommended")}</span>}
+                </b>
+                <span>{t(`mode.${m}.desc` as Key)}</span>
+              </button>
             ))}
           </div>
-          <div className="small pn-mt6">
-            {t("panel.nativeNote")}
-          </div>
+
+          {nativeOk && (
+            <>
+              <div className="psec">{t("panel.native")}</div>
+              <div className="tglist">
+                {(["web_search", "read_url"] as const).map((k) => (
+                  <div className="tgrow" key={k}>
+                    <Globe size={14} className="muted" />
+                    <span className="g">
+                      <b>{t(`panel.native.${k}` as Key)}</b>
+                      <span>{t(`panel.native.${k}.desc` as Key)}</span>
+                    </span>
+                    <button className="tg" type="button" role="switch" aria-checked={native.has(k)} aria-label={t(`panel.native.${k}` as Key)} onClick={() => setNative(k, !native.has(k))} />
+                  </div>
+                ))}
+              </div>
+              <div className="small pn-mt6">
+                {t("panel.nativeNote")}
+              </div>
+            </>
+          )}
+
+          <AgentConnectors agent={agent} />
+
+          <ToolLoading agent={agent} />
+
         </>
       )}
-
-      <AgentConnectors agent={agent} />
-
-      <ToolLoading agent={agent} />
-
       {agent.kind !== "chat" && <AgentHeartbeat agent={agent} />}
 
       <div className="psec">{t("panel.context")}</div>

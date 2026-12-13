@@ -378,7 +378,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
                     <span className="ml">{t("na.backup", { model: backups.map((b) => shortModel(models, b)).join(" → ") })}</span>
                   </>
                 ) : (
-                  t("na.noBackup")
+                  t(primary ? "na.noBackup" : "na.needsModel")
                 )}
               </div>
               <button type="button" className="rowsel" ref={modeM.ref} onClick={modeM.toggle} aria-haspopup="menu">

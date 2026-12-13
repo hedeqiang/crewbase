@@ -1,7 +1,7 @@
 import { useContext, useState } from "react";
 import { API, type AgentView } from "../../api";
 import { t } from "../../i18n";
-import { toast } from "../../store";
+import { openNewAgent, toast } from "../../store";
 import { Avatar } from "../Avatar";
 import { MsgCtx, SessionCtx } from "./context";
 import { speaker } from "./util";
@@ -76,7 +76,7 @@ export function Starters({ agent, items, session }: { agent: AgentView; items: s
 }
 
 /** A new chat's opening: a fixed greeting, no model call. */
-export function ChatOpening({ agent }: { agent: AgentView }) {
+export function ChatOpening({ agent, empty }: { agent: AgentView; empty: boolean }) {
   return (
     <div className="m-agent turn opening">
       <Avatar agent={agent} size={28} />
@@ -86,6 +86,11 @@ export function ChatOpening({ agent }: { agent: AgentView }) {
         </div>
         <div className="mt">
           <p>{t("chat.opening")}</p>
+          {empty && (
+            <button type="button" className="linkbtn" onClick={() => openNewAgent()}>
+              {t("wel.blank")}
+            </button>
+          )}
         </div>
       </div>
     </div>

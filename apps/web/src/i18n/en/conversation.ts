@@ -365,7 +365,7 @@ export const enConversation: Partial<Record<Key, string>> = {
   "chat.compacted": "Context compacted · {before} → {after} tokens",
   "chat.plainEmpty": "Talk to the model directly",
   "chat.plainEmptyDesc": "No role or tools here: it won't read or write files or run commands. Create an agent when you want it to do the work.",
-  "chat.opening": "Hi! How can I help you?",
+  "chat.opening": "Ask questions or draft text here. This chat has no tools. Choose an agent to work with files or run commands.",
   "chat.empty": "This is the start of your chat with {name}",
   "chat.emptyDesc": "Send a message to start.",
   "chat.emptyInDir": "Works in {dir}. Send a message to start.",

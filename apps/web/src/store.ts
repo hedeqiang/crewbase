@@ -825,15 +825,15 @@ export function openSubRun(session: string) {
 // it instead of creating another
 let creatingChat: Promise<void> | null = null;
 
-export async function newChat(folder?: string) {
+export async function newChat(folder?: string, draft?: string) {
   if (creatingChat) return creatingChat;
-  creatingChat = newChatOnce(folder).finally(() => {
+  creatingChat = newChatOnce(folder, draft).finally(() => {
     creatingChat = null;
   });
   return creatingChat;
 }
 
-async function newChatOnce(folder?: string) {
+async function newChatOnce(folder?: string, draft?: string) {
   // an untouched new chat in the same place is reused: ⌘N twice does not
   // leave a row of empty "新对话"s behind
   const blank = Object.values(state.agents).find(
@@ -844,16 +844,19 @@ async function newChatOnce(folder?: string) {
       a.status !== "running" &&
       a.queue.length === 0 &&
       // no summary yet means nothing was said in it
+      (!draft || !state.drafts[a.session]) &&
       !state.summaries[a.session]?.last,
   );
   if (blank) {
     setState({ palette: false });
+    if (draft) setDraftState(blank.session, draft);
     openSession(blank.session);
     return;
   }
   try {
     const a = await API.createAgent({ kind: "chat", team: currentTeam(), folder: folder || undefined });
     setState((s) => ({ agents: { ...s.agents, [a.id]: a }, palette: false }));
+    if (draft) setDraftState(a.session, draft);
     await refreshSessions();
     openSession(a.session);
   } catch (e) {
