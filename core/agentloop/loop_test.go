@@ -1092,3 +1092,30 @@ func TestWaitIdleIncludesTurnEndListeners(t *testing.T) {
 		t.Fatal("still busy after listener completed")
 	}
 }
+
+func TestOutputLimitWithoutAnswerFailsTurn(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, t.TempDir())
+	ad, _ := e.llms.Get("claude-code")
+	ad.(*mock.Adapter).Script = func(llm.Request) (llm.Response, error) {
+		return llm.Response{StopReason: "max_tokens", Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "thinking", Text: "internal"}, {Type: "text", Text: "  "}}}}, nil
+	}
+	a, err := e.agents.Create(agent.Spec{Name: "Kai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var end agentloop.TurnEndEvent
+	agentloop.TurnEnded.Listen(e.h.Root(), func(ev agentloop.TurnEndEvent) { end = ev })
+	send(t, a, "summarize")
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("timeout")
+	}
+	if end.Status != "failed" || !strings.Contains(end.Error, "输出上限") || end.Steps != 1 || strings.TrimSpace(end.Text) != "" {
+		t.Fatalf("unexpected turn end %+v", end)
+	}
+	ss, _ := a.Session()
+	last, _ := lastAssistant(t, ss)
+	if last.Stop != "max_tokens" || last.Usage.InputTokens == 0 {
+		t.Fatal("missing stop reason or usage")
+	}
+}

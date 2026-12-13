@@ -416,6 +416,13 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		if len(calls) > 0 {
 			continue
 		}
+		// Some reasoning models spend the entire output budget before
+		// producing any visible answer. Keep usage, but do not tell a
+		// workflow, IM gateway or the user that the task succeeded.
+		if resp.StopReason == "max_tokens" && strings.TrimSpace(resp.Message.Text()) == "" {
+			finish(TurnEnd{Status: "failed", Error: "模型达到输出上限，未生成正文。请提高输出上限、降低推理强度或更换模型后重试。", Steps: steps})
+			return
+		}
 		// a message that arrived during the final reply is answered in
 		// this turn rather than queued behind it
 		if l.join(ctx, a, ss, in) > 0 {
