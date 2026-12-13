@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { BookOpen, Check, Pencil, RefreshCw, Shield, ShieldAlert, ShieldCheck, Table2, Terminal, Trash2 } from "lucide-react";
+import { ChartLine, BookOpen, Check, Pencil, RefreshCw, Shield, ShieldAlert, ShieldCheck, Table2, Terminal, Trash2 } from "lucide-react";
 import type { DataSourceView, SchemaSnapshot } from "../../../api";
 import { getLang, t, type Key } from "../../../i18n";
 import { DriverBadge } from "../../DataResultView";
@@ -109,6 +109,7 @@ export function StudioTabs({
   return (
     <div className="ds-tabs" role="tablist">
       {item("schema", <Table2 size={14} />, t("ds.tab.schema"), tableCountLabel(ds, schema))}
+      {item("metrics", <ChartLine size={14} />, t("ds.metric.tab"), ds.verified?.filter((q) => q.metric).length ?? 0)}
       {item("semantics", <BookOpen size={14} />, t("ds.tab.semantics"), (ds.glossary?.length ?? 0) + (ds.verified?.length ?? 0))}
       {item("playground", <Terminal size={14} />, t("ds.tab.playground"))}
       {item("security", <Shield size={14} />, t("ds.tab.security"))}

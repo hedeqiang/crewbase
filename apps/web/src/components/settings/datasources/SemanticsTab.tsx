@@ -4,6 +4,7 @@ import { API, type DataSourceView, type GlossaryTerm, type ImGateway, type Schem
 import { t } from "../../../i18n";
 import { toast, toastError } from "../../../store";
 import { confirmDialog } from "../../Confirm";
+import { MetricFields } from "./MetricsTab";
 import { getTableBlockState, usesIndex } from "./util";
 
 const splitList = (s: string) =>
@@ -193,6 +194,7 @@ function VerifiedSection({
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState("");
   const [note, setNote] = useState("");
+  const [metric, setMetric] = useState<VerifiedQuery["metric"]>();
   const [plan, setPlan] = useState<VerifiedQuery["briefSchedule"]>();
   const [brief, setBrief] = useState<VerifiedQuery["brief"]>();
   const [gateways, setGateways] = useState<ImGateway[]>([]);
@@ -215,6 +217,7 @@ function VerifiedSection({
     setQuery("");
     setIndex("");
     setNote("");
+    setMetric(undefined);
     setPlan(undefined);
     setBrief(undefined);
     setOpen(false);
@@ -226,6 +229,7 @@ function VerifiedSection({
     setQuery(vq.query);
     setIndex(vq.index ?? "");
     setNote(vq.note ?? "");
+    setMetric(vq.metric);
     setPlan(vq.briefSchedule);
     setBrief(vq.brief);
     setOpen(true);
@@ -239,6 +243,7 @@ function VerifiedSection({
       query: query.trim(),
       index: index.trim() || undefined,
       note: note.trim() || undefined,
+      metric: metric && { ...metric, aliases: splitList(metric.aliases?.join(",") ?? "") },
       brief,
       briefSchedule: brief ? plan : undefined,
     };
@@ -273,16 +278,22 @@ function VerifiedSection({
           {usesIndex(ds.driver) && <input className="fi mono" value={index} placeholder={indexPh} aria-label={indexPh} onChange={(e) => setIndex(e.target.value)} />}
           <textarea className="fi mono" rows={3} value={query} placeholder={t("ds.verifiedSqlPh")} aria-label={t("ds.verifiedSqlPh")} onChange={(e) => setQuery(e.target.value)} />
           <input className="fi" value={note} placeholder={t("ds.verifiedNotePh")} aria-label={t("ds.verifiedNotePh")} onChange={(e) => setNote(e.target.value)} />
+          {(["mysql", "postgres", "sqlite"].includes(ds.driver) || metric) && (
+            <MetricFields metric={metric} change={(m) => {
+              setMetric(m);
+              if (m && brief) setBrief({ ...brief, metric: m.name });
+            }} />
+          )}
           {(canBind || brief) && (
             <label className="small">
-              <input type="checkbox" checked={!!brief} onChange={(e) => { setPlan(undefined); setBrief(e.target.checked ? { metric: "", chat: "", gateway: "" } : undefined); }} />
-              {" "}{t("ds.briefToggle")}
+              <input type="checkbox" checked={!!brief} onChange={(e) => { setPlan(undefined); setBrief(e.target.checked ? { metric: metric?.name ?? "", chat: "", gateway: "" } : undefined); }} />
+              {" "}{t(metric ? "ds.metric.bind" : "ds.briefToggle")}
             </label>
           )}
           {brief && (
             <>
-              <div className="small muted">{t("ds.briefHelp")}</div>
-              <input className="fi" aria-label={t("ds.briefMetric")} placeholder={t("ds.briefMetric")} value={brief.metric} onChange={(e) => setBrief({ ...brief, metric: e.target.value.trim() })} />
+              {!metric && <div className="small muted">{t("ds.briefHelp")}</div>}
+              <input className="fi" aria-label={t("ds.briefMetric")} placeholder={t("ds.briefMetric")} readOnly={!!metric} value={brief.metric} onChange={(e) => setBrief({ ...brief, metric: e.target.value.trim() })} />
               <div className="ds-inlineform-row">
                 <select className="fi" aria-label={t("ds.briefGateway")} value={brief.gateway} onChange={(e) => setBrief({ ...brief, gateway: e.target.value, chat: "" })}>
                   <option value="">{t("ds.briefGateway")}</option>
@@ -311,7 +322,7 @@ function VerifiedSection({
                 <div className="small muted">{t("ds.planHelp")}</div>
               </>}
               {(!canBind || !gateway?.enabled || !gateway.relayReplies || !gateway.defaultAgent) && <div className="small muted">{t("ds.briefSetup")}</div>}
-              {!!brief.metric && validBrief && <div className="small">{t("ds.briefCommand", { metric: brief.metric })}</div>}
+              {!!brief.metric && validBrief && <div className="small">{t(metric ? "ds.metric.command" : "ds.briefCommand", { metric: brief.metric })}</div>}
             </>
           )}
           <div className="ds-form-acts">
@@ -358,8 +369,9 @@ function VerifiedSection({
                   </button>
                 </div>
               </div>
+              {vq.metric && <div className="small">{vq.metric.name} · {vq.metric.owner} · {vq.metric.definition}</div>}
               {vq.briefSchedule && <div className="small">{t("ds.plan")} · {t(vq.briefSchedule.weekdays ? "ds.weekdayBrief" : "ds.dailyBrief")} {vq.briefSchedule.at}</div>}
-              {vq.brief && <div className="small">{t("ds.briefCommand", { metric: vq.brief.metric })} · {vq.brief.gateway} · {vq.brief.chat}</div>}
+              {vq.brief && <div className="small">{t(vq.metric ? "ds.metric.command" : "ds.briefCommand", { metric: vq.brief.metric })} · {vq.brief.gateway} · {vq.brief.chat}</div>}
               {vq.note && <div className="small muted">{vq.note}</div>}
               <pre className="ds-vq-code">{vq.index ? `[${vq.index}]\n${vq.query}` : vq.query}</pre>
             </div>

@@ -833,7 +833,29 @@ export interface GlossaryTerm {
   example?: string;
 }
 
+export interface BusinessMetric {
+  name: string;
+  aliases?: string[];
+  kind: "rate" | "sum";
+  owner: string;
+  dimension: string;
+  definition: string;
+  unit: string;
+}
+
+export interface MetricReport {
+  metric: BusinessMetric;
+  revision: string;
+  evidence: string;
+  points: { day: string; value: number; numerator: number; denominator?: number }[];
+  delta: number;
+  contributions: { segment: string; previous: number; current: number; within: number; mix: number; impact: number }[];
+  advice?: string;
+  model?: string;
+}
+
 export interface VerifiedQuery {
+  metric?: BusinessMetric;
   briefSchedule?: { at: string; weekdays?: boolean };
   brief?: { metric: string; gateway: string; chat: string };
   id: string;
@@ -1019,6 +1041,7 @@ export interface LarkSendResult {
 }
 
 export const DataSourcesAPI = {
+  ask: (id: string, agent: string, question: string) => api<MetricReport>("POST", `/api/datasources/${enc(id)}/ask`, { agent, question }),
   list: () => api<{ datasources: DataSourceView[] }>("GET", "/api/datasources"),
   get: (id: string) => api<{ datasource: DataSourceView; schema?: SchemaSnapshot | null }>("GET", `/api/datasources/${enc(id)}`),
   create: (req: DataSourceSaveReq) => api<{ datasource: DataSourceView }>("POST", "/api/datasources", req),

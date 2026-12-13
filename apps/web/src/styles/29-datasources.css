@@ -477,3 +477,30 @@
 @media (max-width: 480px) {
   .ds-engpick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Reviewed business metrics */
+.ds-metrics { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); font-size: var(--fs-13); font-variant-numeric: tabular-nums; container: metrics / inline-size; }
+.ds-metric-row, .ds-metric-score, .ds-metric-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ds-metric-row { justify-content: space-between; }
+.ds-metric-row svg { vertical-align: middle; }
+.ds-metric-form { display: grid; grid-template-columns: minmax(100px, 25%) minmax(0, 1fr) auto; gap: 8px; }
+.ds-metric-form .fi { min-width: 0; }
+.ds-metric-score strong { font-size: var(--fs-28); letter-spacing: -.03em; }
+.ds-metric-score { margin: 6px 0; }
+.ds-metric-score span { color: var(--muted); }
+.ds-metric-trend { padding: 14px; background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-10); }
+.ds-metric-trend > svg { display: block; width: 100%; max-height: 320px; margin: 8px 0; overflow: visible; }
+.ds-metric-trend text { fill: var(--muted); font-size: var(--fs-12); }
+.ds-metric-trend summary { color: var(--muted); cursor: pointer; }
+.ds-metric-trend details .ds-metric-row { padding-top: 6px; }
+.ds-metric-table { overflow-x: auto; margin: 8px 0; }
+.ds-metric-table table { width: 100%; border-collapse: collapse; white-space: nowrap; text-align: right; }
+.ds-metric-table :is(th, td) { padding: 8px; border-bottom: 1px solid var(--border); }
+.ds-metric-table th { font-weight: 500; color: var(--muted); }
+.ds-metric-table :is(th, td):first-child { text-align: left; }
+.ds-impact { display: inline-block; margin-right: 6px; height: 6px; border-radius: var(--r-pill); background: var(--accent); }
+.ds-metric-advice { border-left: 3px solid var(--accent); padding: 10px 14px; background: var(--accent-soft); overflow-wrap: anywhere; }
+@container metrics (max-width: 520px) {
+  .ds-metric-form { grid-template-columns: minmax(0, 1fr) auto; }
+  .ds-metric-form input { grid-row: 1; grid-column: span 2; }
+}

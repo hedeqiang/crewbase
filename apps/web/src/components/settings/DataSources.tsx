@@ -9,6 +9,7 @@ import { confirmDialog } from "../Confirm";
 import { DriverBadge } from "../DataResultView";
 import { EmptyState } from "../EmptyState";
 import { ConnectionModal } from "./datasources/ConnectionModal";
+import { MetricsTab } from "./datasources/MetricsTab";
 import { Playground } from "./datasources/Playground";
 import { Rail, useRailCollapsed } from "./datasources/Rail";
 import { SchemaTab } from "./datasources/SchemaTab";
@@ -230,6 +231,7 @@ export function DataSourcesPage() {
                       onInspectTable={(name) => jumpToPlayground(selected, inspectQueryFor(selected, name))}
                     />
                   )}
+                  {tab === "metrics" && <MetricsTab key={selected.id + selected.updatedAt} ds={selected} agents={agents} manage={() => setTab("semantics")} />}
                   {tab === "semantics" && (
                     <SemanticsTab
                       key={selected.id}

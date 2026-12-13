@@ -12,7 +12,7 @@ export const DEFAULT_PORT: Record<DataSourceDriver, number> = {
   sqlite: 0,
 };
 
-export type StudioTab = "schema" | "semantics" | "playground" | "security";
+export type StudioTab = "metrics" | "schema" | "semantics" | "playground" | "security";
 
 /** ES and SLS address an index / logstore instead of a SQL table. */
 export const usesIndex = (d: DataSourceDriver) => d === "elasticsearch" || d === "aliyun_sls";
