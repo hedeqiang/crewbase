@@ -48,6 +48,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/features/brief"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -372,6 +373,7 @@ type Status struct {
 
 // Gateway is one running IM gateway.
 type Gateway struct {
+	daily          briefLedger
 	name, provider string
 	cfg            Config
 	c              *kernel.Context
@@ -557,6 +559,11 @@ func Start(c *kernel.Context, provider string, cfg Config, mk func(g *Gateway) (
 		return nil, fmt.Errorf("load IM outbox: %w", err)
 	}
 	g.t = t
+	if provider == "feishu" && cfg.StateDir != "" {
+		if err := g.loadRuns(); err != nil {
+			return nil, err
+		}
+	}
 	if len(cfg.AllowUsers) == 0 {
 		g.log.Warn("im gateway has no allowUsers: nobody can approve or talk to agents")
 	}
@@ -595,6 +602,9 @@ func Start(c *kernel.Context, provider string, cfg Config, mk func(g *Gateway) (
 			g.flushBindings()
 		}
 	})
+	if provider == "feishu" && cfg.StateDir != "" && cfg.DefaultAgent != "" && cfg.RelayReplies {
+		c.Go(g.watchBriefs)
+	}
 	// run reconnects on its own; GoLoop also restarts it after a panic in
 	// the transport instead of leaving the gateway dead
 	c.GoLoop("im/"+g.name, func(ctx context.Context) error {
@@ -1332,7 +1342,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 			g.log.Warn("brief receipt unavailable", "err", err)
 			return
 		}
-		g.startBrief(in, a, b, metric)
+		g.startBrief(in, a, b, brief.Scope{Target: brief.Target{Metric: metric, Gateway: g.name, Chat: b.chat}, Agent: a.ID()})
 		return
 	}
 	if g.cfg.BriefOnly {

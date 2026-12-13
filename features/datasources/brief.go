@@ -90,3 +90,38 @@ func (s *Service) ReadBrief(ctx context.Context, scope brief.Scope, session stri
 	}
 	return brief.Draft{Scope: scope, Facts: facts, Evidence: res.ResultID}, nil
 }
+
+func (q VerifiedQuery) validBrief() bool {
+	if q.Brief == nil {
+		return q.BriefSchedule == nil
+	}
+	return q.Brief.Valid() && (q.BriefSchedule == nil || q.BriefSchedule.Valid())
+}
+
+// Snapshot candidates first. Resolve each through the same authorization
+// and ambiguity checks as a chat command, pinning the reviewed version.
+func (s *Service) DueBriefs(gateway, agent string, now time.Time) []brief.Scope {
+	s.mu.RLock()
+	var candidates []brief.Target
+	for _, cfg := range s.sources {
+		if cfg.BlockExternalExport || !s.CanAgentAccess(agent, cfg) {
+			continue
+		}
+		for _, q := range cfg.Verified {
+			if q.Brief != nil && q.Brief.Gateway == gateway && q.BriefSchedule != nil && q.BriefSchedule.Due(now) {
+				candidates = append(candidates, *q.Brief)
+			}
+		}
+	}
+	s.mu.RUnlock()
+	var scopes []brief.Scope
+	for _, target := range candidates {
+		scope := brief.Scope{Target: target, Agent: agent, Day: brief.Date(now)}
+		_, q, v, ok := s.briefQuery(scope)
+		if ok && q.BriefSchedule != nil && q.BriefSchedule.Due(now) {
+			scope.Version = v
+			scopes = append(scopes, scope)
+		}
+	}
+	return scopes
+}

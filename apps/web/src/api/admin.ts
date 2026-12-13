@@ -245,6 +245,7 @@ export interface ImRegion {
 }
 
 export interface ImGateway {
+  briefRuns?: { day: string; metric: string; chat: string; state: string }[];
   deliveryIssues?: { waiting?: boolean; id: string; agent: string; chat: string; created: string; remaining: number }[];
   id: string;
   platform: string;

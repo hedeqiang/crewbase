@@ -33,3 +33,20 @@ func TestFacts(t *testing.T) {
 		}
 	}
 }
+
+func TestBeijingSchedule(t *testing.T) {
+	monday := time.Date(2026, 12, 14, 1, 0, 0, 0, time.UTC)
+	s := Schedule{At: "09:00", Weekdays: true}
+	if s.Due(monday.Add(-time.Second)) || !s.Due(monday) || !s.Due(monday.Add(14*time.Hour)) || s.Due(monday.Add(15*time.Hour)) || s.Due(monday.Add(-24*time.Hour)) {
+		t.Fatal("incorrect Beijing cutoff or weekday")
+	}
+	s.Weekdays = false
+	if !s.Due(monday.Add(-24 * time.Hour)) {
+		t.Fatal("Sunday omitted")
+	}
+	for _, bad := range []string{"", "9:00", "24:00", "23:60", "09:00:00"} {
+		if (Schedule{At: bad}).Valid() {
+			t.Fatal(bad)
+		}
+	}
+}

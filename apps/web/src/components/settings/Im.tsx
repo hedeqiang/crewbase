@@ -302,6 +302,11 @@ function GatewayRow({ p, g, onEdit, onChanged }: { p: ImPlatform; g: ImGateway; 
           {!g.enabled && <span className="pill sm amber">{t("imx.paused")}</span>}
         </b>
         {g.enabled && g.error ? <span className="small errt imerr">{state}</span> : <span className="small muted">{meta.join(" · ")}</span>}
+        {g.briefRuns?.map((r) => (
+          <span className="small" key={r.chat + ":" + r.metric}>
+            {r.day} · {r.metric} · {r.chat} · {t((`imx.run.${r.state}`) as Key)}
+          </span>
+        ))}
         {g.deliveryIssues?.map((j) => (
           <span className="imissue small" key={j.id}>
             <span>{new Date(j.created).toLocaleString()} · {t(j.waiting ? "imx.waiting" : "imx.issue", { agent: agents[j.agent]?.name ?? j.agent, chat: j.chat, n: j.remaining })}</span>

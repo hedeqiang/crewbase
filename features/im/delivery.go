@@ -192,6 +192,7 @@ func (g *Gateway) queueDelivery(j delivery, b *binding, card *streamCard) {
 	if j.Brief != nil {
 		j.Unsent = true
 		if err := g.checkpoint(j); err != nil {
+			g.recordRun(*j.Brief, "failed")
 			g.log.Warn("saving brief delivery", "err", err)
 			return
 		}
@@ -262,6 +263,10 @@ func (g *Gateway) retryDelivery(ctx context.Context, id string, automatic bool) 
 		return errors.New("delivery unavailable")
 	}
 	if j.Unsent {
+		if _, ready := kernel.Lookup[brief.Source](g.c, "datasources"); !ready {
+			g.out.mu.Unlock()
+			return errors.New("waiting for data sources")
+		}
 		if !g.Status().Connected {
 			g.out.mu.Unlock()
 			return errors.New("waiting for IM connection")
@@ -313,6 +318,9 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 	}
 	if j.Brief != nil {
 		ds, ok := kernel.Lookup[brief.Source](g.c, "datasources")
+		if j.Brief.Day != "" && (j.Brief.Day != brief.Date(g.now()) || g.cfg.DefaultAgent != j.Agent) {
+			return brief.ErrScope
+		}
 		if !ok || g.provider != "feishu" || j.Brief.Chat != j.Chat || j.Brief.Agent != j.Agent || j.Brief.Gateway != g.name || !ds.BriefAllowed(*j.Brief) {
 			return brief.ErrScope
 		}
@@ -342,6 +350,7 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 				if _, err = ss.Append("im/brief_delivered", j.Agent, map[string]string{"callId": j.ID, "chat": j.Chat, "messageId": ref.ID}); err != nil {
 					return err
 				}
+				g.recordRun(*j.Brief, "delivered")
 			}
 			g.bind(b, b.chat, ref.ID)
 		}

@@ -834,6 +834,7 @@ export interface GlossaryTerm {
 }
 
 export interface VerifiedQuery {
+  briefSchedule?: { at: string; weekdays?: boolean };
   brief?: { metric: string; gateway: string; chat: string };
   id: string;
   question: string;

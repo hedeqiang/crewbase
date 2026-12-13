@@ -193,11 +193,12 @@ function VerifiedSection({
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState("");
   const [note, setNote] = useState("");
+  const [plan, setPlan] = useState<VerifiedQuery["briefSchedule"]>();
   const [brief, setBrief] = useState<VerifiedQuery["brief"]>();
   const [gateways, setGateways] = useState<ImGateway[]>([]);
   const showBrief = open && !!brief;
   const canBind = ["mysql", "postgres", "sqlite"].includes(ds.driver) && !ds.blockExternalExport;
-  const validBrief = !brief || (!!brief.gateway && /^oc_[A-Za-z0-9_-]+$/.test(brief.chat) && /^[\p{L}\p{N}_-]{1,40}$/u.test(brief.metric));
+  const validBrief = !brief || ((!plan || !!plan.at) && !!brief.gateway && /^oc_[A-Za-z0-9_-]+$/.test(brief.chat) && /^[\p{L}\p{N}_-]{1,40}$/u.test(brief.metric));
   useEffect(() => {
     if (!showBrief) return;
     let active = true;
@@ -214,6 +215,7 @@ function VerifiedSection({
     setQuery("");
     setIndex("");
     setNote("");
+    setPlan(undefined);
     setBrief(undefined);
     setOpen(false);
   };
@@ -224,6 +226,7 @@ function VerifiedSection({
     setQuery(vq.query);
     setIndex(vq.index ?? "");
     setNote(vq.note ?? "");
+    setPlan(vq.briefSchedule);
     setBrief(vq.brief);
     setOpen(true);
   };
@@ -237,6 +240,7 @@ function VerifiedSection({
       index: index.trim() || undefined,
       note: note.trim() || undefined,
       brief,
+      briefSchedule: brief ? plan : undefined,
     };
     const next = editId ? (ds.verified ?? []).map((x) => (x.id === editId ? item : x)) : [item, ...(ds.verified ?? [])];
     if (await save(onSave, { verified: next })) reset();
@@ -271,7 +275,7 @@ function VerifiedSection({
           <input className="fi" value={note} placeholder={t("ds.verifiedNotePh")} aria-label={t("ds.verifiedNotePh")} onChange={(e) => setNote(e.target.value)} />
           {(canBind || brief) && (
             <label className="small">
-              <input type="checkbox" checked={!!brief} onChange={(e) => setBrief(e.target.checked ? { metric: "", chat: "", gateway: "" } : undefined)} />
+              <input type="checkbox" checked={!!brief} onChange={(e) => { setPlan(undefined); setBrief(e.target.checked ? { metric: "", chat: "", gateway: "" } : undefined); }} />
               {" "}{t("ds.briefToggle")}
             </label>
           )}
@@ -292,6 +296,20 @@ function VerifiedSection({
                   {t("ds.briefUseChannel", { chat: gateway.channel })}
                 </button>
               )}
+              <label className="small">
+                <input type="checkbox" checked={!!plan} onChange={(e) => setPlan(e.target.checked ? { at: "09:00" } : undefined)} />
+                {" "}{t("ds.plan")}
+              </label>
+              {plan && <>
+                <div className="row">
+                  <input className="fi" type="time" required aria-label={t("ds.plan")} value={plan.at} onChange={(e) => setPlan({ ...plan, at: e.target.value })} />
+                  <select className="fi" aria-label={t("ds.frequency")} value={plan.weekdays ? "weekdays" : "daily"} onChange={(e) => setPlan({ ...plan, weekdays: e.target.value === "weekdays" })}>
+                    <option value="daily">{t("ds.dailyBrief")}</option>
+                    <option value="weekdays">{t("ds.weekdayBrief")}</option>
+                  </select>
+                </div>
+                <div className="small muted">{t("ds.planHelp")}</div>
+              </>}
               {(!canBind || !gateway?.enabled || !gateway.relayReplies || !gateway.defaultAgent) && <div className="small muted">{t("ds.briefSetup")}</div>}
               {!!brief.metric && validBrief && <div className="small">{t("ds.briefCommand", { metric: brief.metric })}</div>}
             </>
@@ -340,6 +358,7 @@ function VerifiedSection({
                   </button>
                 </div>
               </div>
+              {vq.briefSchedule && <div className="small">{t("ds.plan")} · {t(vq.briefSchedule.weekdays ? "ds.weekdayBrief" : "ds.dailyBrief")} {vq.briefSchedule.at}</div>}
               {vq.brief && <div className="small">{t("ds.briefCommand", { metric: vq.brief.metric })} · {vq.brief.gateway} · {vq.brief.chat}</div>}
               {vq.note && <div className="small muted">{vq.note}</div>}
               <pre className="ds-vq-code">{vq.index ? `[${vq.index}]\n${vq.query}` : vq.query}</pre>

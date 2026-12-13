@@ -26,6 +26,7 @@ type Scope struct {
 	Target
 	Agent   string
 	Version string
+	Day     string `json:"day,omitempty"` // scheduled reporting date, empty for inbound requests
 }
 
 type Draft struct {
@@ -60,7 +61,7 @@ func Facts(metric string, days []Day, now time.Time) (string, error) {
 	if a.Date > b.Date {
 		a, b = b, a
 	}
-	today := now.In(time.FixedZone("CST", 8*3600))
+	today := now.In(beijing)
 	if a.Date != today.AddDate(0, 0, -2).Format(time.DateOnly) || b.Date != today.AddDate(0, 0, -1).Format(time.DateOnly) {
 		return "", ErrData
 	}

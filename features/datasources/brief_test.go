@@ -81,3 +81,34 @@ func TestBriefQueryBoundaries(t *testing.T) {
 	create(query)
 	read(scope, brief.ErrScope)
 }
+
+func TestDailyScopeRevokedByDisablingSchedule(t *testing.T) {
+	s, err := NewService(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	q := VerifiedQuery{Brief: &brief.Target{Gateway: "daily", Chat: "oc_one", Metric: "合成支付成功率"}, Question: "rate", Query: "SELECT 1", BriefSchedule: &brief.Schedule{At: "09:00"}}
+	cfg := DataSourceConfig{Name: "sample", Driver: DriverSQLite, URL: filepath.Join(t.TempDir(), "daily.db"), Agents: []string{"kai"}, Verified: []VerifiedQuery{q}}
+	v, err := s.Create(SaveRequest{DataSourceConfig: cfg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 14, 1, 0, 0, 0, time.UTC)
+	scopes := s.DueBriefs("daily", "kai", now)
+	if len(scopes) != 1 || !s.BriefAllowed(scopes[0]) || len(s.DueBriefs("daily", "other", now))+len(s.DueBriefs("wrong", "kai", now))+len(s.DueBriefs("daily", "kai", now.Add(-time.Minute))) != 0 {
+		t.Fatal("invalid schedule scope")
+	}
+	q.BriefSchedule = nil
+	cfg.Verified = []VerifiedQuery{q}
+	if _, err = s.Update(v.ID, SaveRequest{DataSourceConfig: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if s.BriefAllowed(scopes[0]) || len(s.DueBriefs("daily", "kai", now)) != 0 {
+		t.Fatal("old schedule authorized")
+	}
+	q.BriefSchedule = &brief.Schedule{At: "24:00"}
+	if _, err = s.AddVerified(v.ID, q); err == nil {
+		t.Fatal("invalid time")
+	}
+}

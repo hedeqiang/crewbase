@@ -44,12 +44,26 @@ func (g *Gateway) reserveBrief(b *binding, id string) error {
 	return g.saveBindings()
 }
 
-func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, metric string) {
+func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief.Scope) {
 	g.c.Go(func(ctx context.Context) {
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		scheduled := scope.Day != ""
+		timeout := 10 * time.Minute
+		if scheduled {
+			now := g.now()
+			midnight, _ := time.Parse(time.RFC3339, scope.Day+"T00:00:00+08:00")
+			timeout = midnight.Add(24 * time.Hour).Sub(now)
+		}
+		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		reply := func(text string) { g.postLog(ctx, Message{Chat: b.chat, ReplyTo: in.MessageID, Body: text}) }
-		scope := brief.Scope{Target: brief.Target{Metric: metric, Chat: b.chat, Gateway: g.name}, Agent: a.ID()}
+		reply := func(text string) {
+			if scheduled {
+				g.recordRun(scope, "failed")
+				g.log.Warn("scheduled brief stopped", "reason", text)
+				return
+			}
+			g.postLog(ctx, Message{Chat: b.chat, ReplyTo: in.MessageID, Body: text})
+		}
+		metric := scope.Metric
 		if !g.cfg.RelayReplies || in.Private || len(in.Attachments) > 0 || !scope.Valid() {
 			reply("请在已开启回复的飞书群发送「简报 指标名」，例如「简报 支付成功率」。")
 			return
@@ -61,6 +75,9 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, metric stri
 		}
 		ss, err := kernel.Use[*session.Store](g.c, session.ServiceKey).Get(b.session)
 		if err != nil {
+			if scheduled {
+				g.recordRun(scope, "failed")
+			}
 			return
 		}
 		draft, err := ds.ReadBrief(ctx, scope, b.session, g.now())
@@ -104,15 +121,30 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, metric stri
 		}
 		body := draft.Facts + "\n\n建议核查：" + advice
 		call := session.NewID("brief")
-		reply("已生成简报草稿，请在 Crewbase 桌面端核对并批准后发送。")
+		summary := fmt.Sprintf("将「%s」简报发回飞书群 %s", metric, b.chat)
+		if scheduled {
+			if ctx.Err() != nil || !g.recordRun(scope, "pending") {
+				return
+			}
+			summary = fmt.Sprintf("定时简报 · %s · 将「%s」发到飞书群 %s", scope.Day, metric, b.chat)
+		} else {
+			reply("已生成简报草稿，请在 Crewbase 桌面端核对并批准后发送。")
+		}
 		decision := svc.Ask(ctx, ss, approval.Request{CallID: call, Session: b.session, Agent: a.ID(), Tool: briefTool, Category: "publish",
-			Summary: fmt.Sprintf("将「%s」简报发回飞书群 %s", metric, b.chat), Reason: "仅本次发送 · 查询结果 " + draft.Evidence, Preview: body})
+			Summary: summary, Reason: "仅本次发送 · 查询结果 " + draft.Evidence, Preview: body})
 		if decision.Outcome != approval.OutcomeAllowedOnce || ctx.Err() != nil {
-			reply("简报未获批准，未发送数据。")
+			if scheduled {
+				g.recordRun(scope, "withheld")
+			} else {
+				reply("简报未获批准，未发送数据。")
+			}
 			return
 		}
 		if !ds.BriefAllowed(draft.Scope) {
 			reply("数据源或授权已变更，简报未发送。")
+			return
+		}
+		if scheduled && !g.recordRun(scope, "approved") {
 			return
 		}
 		job := g.newDelivery(b, in.MessageID, []string{body})

@@ -182,6 +182,7 @@ type Input struct {
 // View is a gateway with whether its tokens are stored.
 type View struct {
 	Gateway
+	BriefRuns      []im.BriefRun      `json:"briefRuns,omitempty"`
 	DeliveryIssues []im.DeliveryIssue `json:"deliveryIssues,omitempty"`
 	HasToken       bool               `json:"hasToken"`
 	HasAppToken    bool               `json:"hasAppToken"`
@@ -499,6 +500,7 @@ func (s *Service) view(g Gateway) View {
 		if gw, ok := kernel.Lookup[*im.Gateway](s.c, im.ServicePrefix+g.ID); ok {
 			st := gw.Status()
 			v.Connected, v.Error = st.Connected, st.Error
+			v.BriefRuns = gw.BriefRuns()
 			v.DeliveryIssues = gw.DeliveryIssues()
 		}
 	}

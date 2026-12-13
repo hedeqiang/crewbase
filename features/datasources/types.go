@@ -37,13 +37,14 @@ type GlossaryTerm struct {
 }
 
 type VerifiedQuery struct {
-	Brief     *brief.Target `json:"brief,omitempty"`
-	ID        string        `json:"id"`
-	Question  string        `json:"question"`
-	Query     string        `json:"query"`
-	Index     string        `json:"index,omitempty"`
-	Note      string        `json:"note,omitempty"`
-	UpdatedAt string        `json:"updatedAt,omitempty"`
+	BriefSchedule *brief.Schedule `json:"briefSchedule,omitempty"`
+	Brief         *brief.Target   `json:"brief,omitempty"`
+	ID            string          `json:"id"`
+	Question      string          `json:"question"`
+	Query         string          `json:"query"`
+	Index         string          `json:"index,omitempty"`
+	Note          string          `json:"note,omitempty"`
+	UpdatedAt     string          `json:"updatedAt,omitempty"`
 }
 
 // DataSourceConfig persists one enterprise data source without plaintext secrets.

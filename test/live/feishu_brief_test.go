@@ -150,3 +150,50 @@ func TestLocalFeishuBrief(t *testing.T) {
 		t.Fatal("invalid model inputs")
 	}
 }
+
+func TestLocalFeishuScheduled(t *testing.T) {
+	e, a, obs := localAgent(t)
+	ds, v := dailySource(t, e, a.ID(), "oc_daily")
+	v.Verified[0].BriefSchedule = &brief.Schedule{At: "00:00"}
+	if _, err := ds.Update(v.ID, datasources.SaveRequest{DataSourceConfig: v.DataSourceConfig}); err != nil {
+		t.Fatal(err)
+	}
+	f := imtest.NewFake()
+	cfg := im.Config{DefaultAgent: a.ID(), Channel: "oc_daily", BriefOnly: true, AllowUsers: []string{"one"}, RelayReplies: true, StateDir: t.TempDir()}
+	load := func() *im.Gateway {
+		_, err := e.Host.Load(kernel.Spec{Name: "daily", Apply: func(c *kernel.Context) error {
+			_, err := im.Start(c, "feishu", cfg, func(*im.Gateway) (im.Transport, error) { return f, nil })
+			return err
+		}}, kernel.LoadOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return kernel.Use[*im.Gateway](e.Host.Root(), im.ServicePrefix+"feishu")
+	}
+	g := load()
+	req := e.WaitPending(1)[0]
+	if len(f.Posts()) != 0 || !strings.Contains(req.Summary, "定时简报") || !strings.Contains(req.Preview, "170/200") || req.Rememberable {
+		t.Fatal("invalid pending draft")
+	}
+	if !e.Inbox.Decide(req.CallID, approval.Decision{By: "desktop", Outcome: approval.OutcomeAllowedOnce}) {
+		t.Fatal("missing approval")
+	}
+	imtest.Eventually(t, func() bool {
+		return len(g.BriefRuns()) == 1 && g.BriefRuns()[0].State == "delivered" && len(g.DeliveryIssues()) == 0
+	})
+	post := f.Posts()[0].Msg
+	if post.Chat != "oc_daily" || post.ReplyTo != "" || post.Thread != "" || post.Body != req.Preview {
+		t.Fatal("wrong scheduled delivery")
+	}
+	if !e.Host.Unload("daily") {
+		t.Fatal("unload")
+	}
+	g = load()
+	imtest.Eventually(t, func() bool { return g.Status().Connected })
+	runs := g.BriefRuns()
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if len(runs) != 1 || runs[0].State != "delivered" || len(obs.prompts) != 1 || len(f.Posts()) != 1 {
+		t.Fatal("duplicate firing or missing receipt on restart")
+	}
+}
