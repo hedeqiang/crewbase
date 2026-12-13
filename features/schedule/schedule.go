@@ -7,6 +7,7 @@
 package schedule
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -29,13 +30,16 @@ const ServiceKey = "schedule"
 
 // Job is a persisted trigger.
 type Job struct {
-	ID      string          `json:"id"`
-	Name    string          `json:"name"`
-	Owner   string          `json:"owner"` // handler kind, e.g. "routine"
-	Spec    string          `json:"spec"`  // trigger spec, or "webhook"
-	Payload json.RawMessage `json:"payload,omitempty"`
-	Enabled bool            `json:"enabled"`
-	Created time.Time       `json:"created"`
+	MissPolicy MissPolicy `json:"missPolicy,omitempty"`
+	Miss       *Miss      `json:"miss,omitempty"`
+	overdue    bool
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	Owner      string          `json:"owner"` // handler kind, e.g. "routine"
+	Spec       string          `json:"spec"`  // trigger spec, or "webhook"
+	Payload    json.RawMessage `json:"payload,omitempty"`
+	Enabled    bool            `json:"enabled"`
+	Created    time.Time       `json:"created"`
 	// Webhook jobs: secret required on POST /api/hooks/{id}.
 	// When the vault is available, the secret is kept there and only SecretRef
 	// is persisted to schedule.json.
@@ -115,10 +119,14 @@ func New(c *kernel.Context, dir string, now func() time.Time) (*Service, error) 
 	if migrated {
 		_ = s.saveLocked()
 	}
-	// Missed firings while the daemon was off are skipped, not replayed.
+	// Keep persisted deadlines until the owner has registered its handler.
 	t := s.now()
 	for _, j := range s.jobs {
-		s.plan(j, t)
+		if j.Enabled && !j.IsWebhook() && !j.NextFire.IsZero() {
+			j.overdue = j.NextFire.Before(t)
+		} else {
+			s.plan(j, t)
+		}
 	}
 	return s, nil
 }
@@ -166,7 +174,10 @@ func (s *Service) saveLocked() error {
 		return nil
 	}
 	list := s.listLocked()
-	b, _ := json.MarshalIndent(list, "", "  ")
+	b, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
 	return atomicfile.WriteFile(s.path, b, 0o600)
 }
 
@@ -181,6 +192,10 @@ func (s *Service) listLocked() []Job {
 
 // Add creates a job. Webhook jobs get a random secret.
 func (s *Service) Add(j Job) (Job, error) {
+	if err := j.MissPolicy.Validate(); err != nil {
+		return j, err
+	}
+	j.Miss = nil
 	if j.Owner == "" {
 		return j, errors.New("job owner is required")
 	}
@@ -210,6 +225,9 @@ func (s *Service) Add(j Job) (Job, error) {
 	s.plan(&jj, s.now())
 	s.jobs[j.ID] = &jj
 	err := s.saveLocked()
+	if err != nil {
+		delete(s.jobs, j.ID)
+	}
 	out := jj
 	if plainSecret != "" {
 		out.Secret = plainSecret
@@ -230,15 +248,27 @@ func (s *Service) Update(id string, fn func(*Job)) (Job, error) {
 	cp := *j
 	fn(&cp)
 	cp.ID, cp.Owner, cp.Created, cp.Secret, cp.SecretRef = j.ID, j.Owner, j.Created, j.Secret, j.SecretRef
+	if err := cp.MissPolicy.Validate(); err != nil {
+		s.mu.Unlock()
+		return Job{}, err
+	}
 	if !cp.IsWebhook() {
 		if _, err := Parse(cp.Spec); err != nil {
 			s.mu.Unlock()
-			return *j, err
+			return Job{}, err
 		}
 	}
-	s.plan(&cp, s.now())
+	old := *j
+	if cp.Enabled != j.Enabled || cp.Spec != j.Spec || cp.MissPolicy != j.MissPolicy || cp.Name != j.Name || !bytes.Equal(cp.Payload, j.Payload) {
+		cp.Miss = nil
+		cp.overdue = false
+		s.plan(&cp, s.now())
+	}
 	*j = cp
 	err := s.saveLocked()
+	if err != nil {
+		*j = old
+	}
 	s.mu.Unlock()
 	Changed.Emit(s.c, struct{}{})
 	return cp, err
@@ -255,6 +285,11 @@ func (s *Service) Remove(id string) error {
 	ref := j.SecretRef
 	delete(s.jobs, id)
 	err := s.saveLocked()
+	if err != nil {
+		s.jobs[id] = j
+		s.mu.Unlock()
+		return err
+	}
 	s.mu.Unlock()
 	if ref != "" {
 		if cs, ok := s.creds(); ok && cs != nil {
@@ -308,15 +343,13 @@ func (s *Service) Tick(ctx context.Context) {
 	s.mu.Lock()
 	var due []*Job
 	for _, j := range s.jobs {
-		if j.Enabled && !j.NextFire.IsZero() && !now.Before(j.NextFire) {
+		if j.Enabled && !j.NextFire.IsZero() && !now.Before(j.NextFire) && s.handlers[j.Owner] != nil {
 			due = append(due, j)
 		}
 	}
 	sort.Slice(due, func(i, k int) bool { return due[i].NextFire.Before(due[k].NextFire) })
 	for _, j := range due {
-		f := Firing{Scheduled: j.NextFire, Key: fmt.Sprintf("%s@%d", j.ID, j.NextFire.Unix())}
-		s.deliverLocked(ctx, j, f, now)
-		s.plan(j, now)
+		s.dueLocked(ctx, j, now)
 	}
 	if len(due) > 0 {
 		_ = s.saveLocked()
@@ -328,20 +361,20 @@ func (s *Service) Tick(ctx context.Context) {
 }
 
 // deliverLocked records the key durably, then calls the handler.
-func (s *Service) deliverLocked(ctx context.Context, j *Job, f Firing, now time.Time) {
+func (s *Service) deliverLocked(ctx context.Context, j *Job, f Firing, now time.Time) error {
 	if j.LastKey == f.Key {
-		return // already delivered
+		return nil // already delivered
 	}
 	j.LastKey, j.LastFire = f.Key, now
 	j.Fires++
+	j.LastErr = "delivery interrupted before confirmation"
 	if err := s.saveLocked(); err != nil {
-		j.LastErr = "persist: " + err.Error()
-		return
+		return fmt.Errorf("persist: %w", err)
 	}
 	h := s.handlers[j.Owner]
 	if h == nil {
 		j.LastErr = "no handler for " + j.Owner
-		return
+		return nil
 	}
 	f.Job = *j
 	err := func() (err error) {
@@ -357,6 +390,7 @@ func (s *Service) deliverLocked(ctx context.Context, j *Job, f Firing, now time.
 	} else {
 		j.LastErr = ""
 	}
+	return nil
 }
 
 // Trigger fires a job now (manual "run now" or webhook). key may be empty.
@@ -383,8 +417,12 @@ func (s *Service) Trigger(ctx context.Context, id, key string, body json.RawMess
 	if _, dup := s.seen[key]; dup {
 		return nil // idempotent replay
 	}
+	before := *j
+	if err := s.deliverLocked(ctx, j, Firing{Key: key, Scheduled: now, Body: body}, now); err != nil {
+		*j = before
+		return err
+	}
 	s.seen[key] = now
-	s.deliverLocked(ctx, j, Firing{Key: key, Scheduled: now, Body: body}, now)
 	_ = s.saveLocked()
 	go Changed.Emit(s.c, struct{}{})
 	if j.LastErr != "" {

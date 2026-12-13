@@ -65,7 +65,7 @@ func Parse(raw string) (Spec, error) {
 		s.cron = c
 		return s, nil
 	case "weekly":
-		if len(fields) != 3 {
+		if len(fields) != 3 || len(fields[1]) < 3 {
 			return s, fmt.Errorf("want: weekly <mon|tue|...> HH:MM")
 		}
 		wd, ok := weekdays[strings.ToLower(fields[1])[:3]]
@@ -182,6 +182,9 @@ func field(s string, lo, hi int) (uint64, error) {
 		}
 		for i := a; i <= b; i += step {
 			bits |= 1 << uint(i)
+			if step > b-i {
+				break
+			}
 		}
 	}
 	return bits, nil
@@ -216,7 +219,7 @@ func (c *cron) next(t time.Time) time.Time {
 			continue
 		}
 		if !has(c.hour, t.Hour()) {
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
+			t = t.Add(time.Duration(60-t.Minute()) * time.Minute)
 			continue
 		}
 		if !has(c.min, t.Minute()) {
