@@ -362,7 +362,7 @@ func TestMessagesInARowJoinOneTurn(t *testing.T) {
 	send(t, a, "fix the login bug")
 	send(t, a, "it's in auth.go")
 	send(t, a, "and add a test")
-	tagged, _ := a.Enqueue(agent.Input{Text: "from slack", Tag: "im:x"})
+	tagged, _ := a.Enqueue(agent.Input{Text: "from slack", Tag: "workflow:x"})
 	a.Resume()
 	agentloop.WaitIdle(a, 3*time.Second)
 	if got := count(ss, session.TypeTurnStart); got != 2 {

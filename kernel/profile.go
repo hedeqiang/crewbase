@@ -261,10 +261,34 @@ func specFor(e Entry) (Spec, error) {
 	return s, nil
 }
 
+// EntriesApplied returns a channel closed when the current profile load
+// finishes, or nil outside ApplyEntries. Background drivers use it before
+// claiming restored work that needs services registered later in the profile.
+func (h *Host) EntriesApplied() <-chan struct{} {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.applied
+}
+
 // ApplyEntries reconciles the loaded tree with entries: unchanged entries
 // (same id, deep-equal) stay mounted; changed ones remount; removed or
 // disabled ones unload. Unknown plugins are reported as FAILED.
 func (h *Host) ApplyEntries(entries []Entry) error {
+	h.mu.Lock()
+	if h.applying == 0 {
+		h.applied = make(chan struct{})
+	}
+	h.applying++
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		h.applying--
+		if h.applying == 0 {
+			close(h.applied)
+			h.applied = nil
+		}
+		h.mu.Unlock()
+	}()
 	want := map[string]Entry{}
 	for _, e := range entries {
 		if e.ID == "" {

@@ -404,7 +404,7 @@ type Gateway struct {
 	refused     map[string]time.Time
 	cardWait    *sync.Cond
 	listenLim   *rate.Limiter
-	// inputs enqueued from chat (input id → queued), for the chat norm
+	// active chat turns (input id → start), for the chat norm
 	chatInputs map[string]time.Time
 	// progressive streaming cards keyed by input ID and active agent+session
 	streamsByInput  map[string]*streamCard
@@ -1393,10 +1393,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		}
 	}
 	from := in.User.display()
-	// noted before it is queued: the agent may claim it and build the
-	// request (chatNorm) before Enqueue even returns
 	id := session.NewID("in")
-	g.noteChatInput(id)
 	streaming := g.cfg.RelayReplies && g.supportsStreaming()
 	reply.Thread = b.anchor
 	if streaming {
@@ -1419,8 +1416,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 			}
 		}
 	}
-	if err := g.enqueue(a, b, in.MessageID, agent.Input{ID: id, Session: b.session, Text: rest, From: from, Attachments: llmAtts, Tag: g.tag(b.id, in.MessageID)}, ack); err != nil {
-		g.forgetChatInput(id)
+	if err := g.enqueue(a, b, in.MessageID, agent.Input{ID: id, Session: b.session, Text: rest, From: from, SenderID: in.User.ID, Attachments: llmAtts, Tag: g.tag(b.id, in.MessageID)}, ack); err != nil {
 		g.dropStreamCard(id)
 		g.log.Warn("im enqueue failed", "agent", b.agent, "err", err.Error())
 		reply.Body = "没能把消息交给 " + a.Spec().Name + "，请稍后再试。"
@@ -1553,11 +1549,11 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 	if !ok || !g.cfg.RelayReplies {
 		return
 	}
-	bid, msgID, _ := strings.Cut(rest, ":")
-	g.mu.Lock()
-	b := g.byID[bid]
-	g.mu.Unlock()
-	if b == nil {
+	sc := g.takeStreamCard(e.Input.ID, e.Agent, e.Session)
+	g.forgetChatInput(e.Input.ID)
+	_, msgID, _ := strings.Cut(rest, ":")
+	b := g.authorizedBinding(e.Input)
+	if b == nil || b.agent != e.Agent || b.session != e.Session {
 		return
 	}
 	text := strings.TrimSpace(e.Text)
@@ -1567,8 +1563,6 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 	case e.Status == "cancelled" && text == "":
 		text = "已停止。"
 	}
-	sc := g.takeStreamCard(e.Input.ID, e.Agent, e.Session)
-	g.forgetChatInput(e.Input.ID)
 	if e.Status == "interrupted" {
 		return
 	}
@@ -1708,11 +1702,9 @@ func (g *Gateway) listen(in Inbound) {
 		return
 	}
 	from := in.User.display()
-	id := session.NewID("in") // noted first: see the mention path
-	g.noteChatInput(id)
-	if err := g.enqueue(a, b, in.MessageID, agent.Input{ID: id, Session: b.session, Text: fmt.Sprintf(ListenPrompt, from, text), From: from,
+	id := session.NewID("in")
+	if err := g.enqueue(a, b, in.MessageID, agent.Input{ID: id, Session: b.session, Text: fmt.Sprintf(ListenPrompt, from, text), From: from, SenderID: in.User.ID,
 		Tag: g.tag(b.id, in.MessageID), Mode: agent.ModeReadOnly}, nil); err != nil {
-		g.forgetChatInput(id)
 		g.log.Warn("im listen enqueue failed", "agent", a.ID(), "err", err.Error())
 	}
 }

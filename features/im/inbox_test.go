@@ -8,6 +8,16 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
+	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/prompt"
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/mock"
 
 	"github.com/hedeqiang/crewbase/features/im"
 	"github.com/hedeqiang/crewbase/features/im/imtest"
@@ -147,4 +157,92 @@ func (w *waitingInbound) Message(ctx context.Context, _ im.Inbound) {
 	close(w.started)
 	<-ctx.Done()
 	close(w.stopped)
+}
+
+// Load the driver before the gateway, just as the desktop does. Both the
+// queue and the gateway bindings must survive reconstruction from disk.
+func TestRestoredIMQueueRechecksGatewayBeforeModel(t *testing.T) {
+	for _, tc := range []struct{ name, user string }{
+		{"authorized", "ada"}, {"revoked", "different"}, {"disabled", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			load := func() (*kernel.Host, *agent.Registry) {
+				h := kernel.NewHost(nil)
+				for _, item := range []struct {
+					spec kernel.Spec
+					cfg  map[string]any
+				}{
+					{session.Plugin, map[string]any{"dir": filepath.Join(root, "sessions")}},
+					{prompt.Plugin, nil}, {tools.Plugin, nil}, {llm.Plugin, nil},
+					{mock.Plugin, map[string]any{"ids": []string{"local"}}},
+					{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"local/default"}}},
+				} {
+					if _, err := h.Load(item.spec, kernel.LoadOptions{Config: item.cfg}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return h, kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
+			}
+			h, r := load()
+			a, err := r.Create(agent.Spec{Name: "Kai"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := im.Config{AllowUsers: []string{"ada"}, DefaultAgent: a.ID(), StateDir: root, RelayReplies: true}
+			g, err := im.Start(h.Root(), "feishu", cfg, func(*im.Gateway) (im.Transport, error) { return imtest.NewFake(), nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.Message(t.Context(), im.Inbound{User: im.User{ID: "ada", Name: "Sam"}, Direct: true, Chat: "room", MessageID: "first", Text: "from the queue"})
+			q := a.Queue()
+			if len(q) != 1 {
+				t.Fatal(q)
+			}
+			h.Close()
+
+			h, r = load()
+			defer h.Close()
+			a, ok := r.Get(a.ID())
+			if !ok || len(a.Queue()) != 1 {
+				t.Fatal("lost restored input")
+			}
+			transport := imtest.NewFake()
+			cfg.AllowUsers = []string{tc.user}
+			if tc.user != "" {
+				// A pending plugin activates during profile load after the loop.
+				_, err = h.Load(kernel.Spec{Name: "late-im", Inject: []string{agentloop.SentRequestsKey}, Apply: func(c *kernel.Context) error {
+					_, err := im.Start(c, "feishu", cfg, func(*im.Gateway) (im.Transport, error) { return transport, nil })
+					return err
+				}}, kernel.LoadOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := h.ApplyEntries([]kernel.Entry{{Name: agentloop.Plugin.Name}}); err != nil {
+				t.Fatal(err)
+			}
+			if !agentloop.WaitIdle(a, 3*time.Second) {
+				t.Fatal("queue stuck")
+			}
+			ad, _ := kernel.Use[*llm.Registry](h.Root(), llm.ServiceKey).Get("local")
+			reqs := ad.(*mock.Adapter).Requests()
+			ss, err := r.Sessions().Get(q[0].Session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.user == "ada" {
+				imtest.Eventually(t, func() bool { return len(transport.Posts()) == 1 })
+				if len(reqs) != 1 || !strings.Contains(reqs[0].System, "team chat (Feishu / Lark)") {
+					t.Fatal("lost authorized request")
+				}
+			} else {
+				_, notice := ss.Last(session.TypeNotice)
+				_, message := ss.Last(session.TypeUserMessage)
+				if len(reqs) != 0 || !notice || message {
+					t.Fatal("unauthorized restored input was not rejected before model history")
+				}
+			}
+		})
+	}
 }

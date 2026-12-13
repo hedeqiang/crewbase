@@ -252,16 +252,23 @@ var Plugin = kernel.Register(kernel.Spec{
 })
 
 func (l *loop) drive(ctx context.Context, a *agent.Agent) {
+	if ready := l.c.Host().EntriesApplied(); ready != nil {
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return
+		}
+	}
 	for {
-		for {
+		for ctx.Err() == nil {
+			if l.c.Host().Closing() {
+				return
+			}
 			in, ok := a.Claim()
 			if !ok {
 				break
 			}
 			l.turn(ctx, a, in)
-			if ctx.Err() != nil {
-				return
-			}
 		}
 		select {
 		case <-ctx.Done():
@@ -318,9 +325,15 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	// a session is in use while a turn runs: its events stay in RAM
 	defer ss.Pin()()
 	var inp *agent.Input
-	if in.Scope != "" && in.Scope != l.agents.ConversationScope(a.ID(), in.Session) {
+	lifetime, err := l.inboundContext(a, in)
+	if lifetime != nil {
+		stop := context.AfterFunc(lifetime, cancel)
+		defer stop()
+	}
+	if err == nil && in.Scope != "" && in.Scope != l.agents.ConversationScope(a.ID(), in.Session) {
 		err = errors.New("scheduled conversation changed before execution")
-	} else {
+	}
+	if err == nil {
 		inp, err = PreStep.Run(d, ctx, &in, func(_ context.Context, x *agent.Input) (*agent.Input, error) { return x, nil })
 	}
 	if err != nil || inp == nil {
@@ -381,7 +394,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	finished := false
 	for steps < l.cfg.MaxSteps {
 		if ctx.Err() != nil {
-			finish(TurnEnd{Status: stopStatus(parent), Steps: steps})
+			finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
 			return
 		}
 		if steps > 0 {
@@ -393,10 +406,14 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		ref, resp, err = l.step(ctx, a, ss, ref, steps, agent.Stricter(a.Mode(), in.Mode))
 		if err != nil {
 			if ctx.Err() != nil {
-				finish(TurnEnd{Status: stopStatus(parent), Steps: steps})
+				finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
 				return
 			}
 			finish(TurnEnd{Status: "failed", Error: err.Error(), Steps: steps})
+			return
+		}
+		if lifetime != nil && lifetime.Err() != nil {
+			finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
 			return
 		}
 		calls := resp.Message.ToolCalls()
@@ -411,7 +428,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 		_, _ = ss.Append(session.TypeStepEnd, a.ID(), map[string]int{"step": steps})
 		if ctx.Err() != nil {
-			finish(TurnEnd{Status: stopStatus(parent), Steps: steps})
+			finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
 			return
 		}
 		if stop {
@@ -447,7 +464,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	errMsg := ""
 	if !finished {
 		if ctx.Err() != nil {
-			status = stopStatus(parent)
+			status = l.stopStatus(parent)
 		} else {
 			status = "failed"
 			errMsg = fmt.Sprintf("stopped after %d steps", steps)
@@ -1069,8 +1086,9 @@ func (w *stuckWatch) verdict() stuckVerdict {
 // stopStatus is how a cancelled turn ends: "interrupted" when the host is
 // shutting down (picked up again after the restart), "cancelled" when a
 // person stopped it.
-func stopStatus(parent context.Context) string {
-	if parent.Err() != nil {
+func (l *loop) stopStatus(parent context.Context) string {
+	// The gateway can close before the driver in the shutdown sequence.
+	if parent.Err() != nil || l.c.Host().Closing() {
 		return StatusInterrupted
 	}
 	return "cancelled"

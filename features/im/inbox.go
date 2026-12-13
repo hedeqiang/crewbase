@@ -1,8 +1,10 @@
 package im
 
 import (
+	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/session"
@@ -74,6 +76,11 @@ func (g *Gateway) enqueue(a *agent.Agent, b *binding, msg string, in agent.Input
 	if err := g.c.Context().Err(); err != nil {
 		return err
 	}
+	reg := kernel.Use[*agent.Registry](g.c, agent.ServiceKey)
+	in.Scope = reg.ConversationScope(a.ID(), b.session)
+	if in.Scope == "" {
+		return errors.New("IM conversation unavailable")
+	}
 	if msg == "" {
 		_, err := a.EnqueueWithReceipt(in, ack)
 		return err
@@ -119,4 +126,48 @@ func (g *Gateway) trimReceipts(b *binding) {
 		delete(g.received, bkey(b.chat, b.receipts[0].Message))
 		b.receipts = b.receipts[1:]
 	}
+}
+
+// AuthorizeInput rechecks the platform identity and original route after a
+// queue delay or restart. A running turn is cancelled on gateway disposal.
+func (g *Gateway) AuthorizeInput(in agent.Input) (context.Context, bool) {
+	if g.authorizedBinding(in) == nil {
+		return nil, false
+	}
+	if g.cfg.RelayReplies {
+		g.noteChatInput(in.ID) // restored inputs lost the in-memory chat marker
+	}
+	return g.c.Context(), true
+}
+
+func (g *Gateway) authorizedBinding(in agent.Input) *binding {
+	tag, ok := strings.CutPrefix(in.Tag, "im:"+g.name+":")
+	id, msg, valid := strings.Cut(tag, ":")
+	if !ok || !valid || g.c.Context().Err() != nil || g.cfg.BriefOnly || in.Scope == "" {
+		return nil
+	}
+	g.mu.Lock()
+	b := g.byID[id]
+	g.mu.Unlock()
+	if b == nil || b.agent != in.Agent || b.session != in.Session || !g.allowsChat(b.chat) ||
+		!g.member(b.chat, in.SenderID) || b.owner != g.owner(Inbound{User: User{ID: in.SenderID}}) {
+		return nil
+	}
+	reg, ok := kernel.Lookup[*agent.Registry](g.c, agent.ServiceKey)
+	if !ok || reg.ConversationScope(in.Agent, in.Session) != in.Scope {
+		return nil
+	}
+	a, ok := reg.Get(in.Agent)
+	if !ok || !g.reachable(a) {
+		return nil
+	}
+	if b.listen != "" && b.listen == msg {
+		if g.cfg.Listen == nil || g.cfg.Channel != b.chat || in.Mode != agent.ModeReadOnly {
+			return nil
+		}
+		if listener, found := g.findAgent(g.cfg.Listen.Agent); !found || listener != a {
+			return nil
+		}
+	}
+	return b
 }

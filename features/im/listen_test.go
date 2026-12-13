@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/hedeqiang/crewbase/core/agent"
-	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/features/im"
 	"github.com/hedeqiang/crewbase/features/im/imtest"
 )
@@ -65,7 +64,9 @@ func TestListenInOnTheChannel(t *testing.T) {
 	if last := a.Queue()[len(a.Queue())-1]; last.Mode != "" || last.Text != "好的，帮我加" {
 		t.Fatalf("thread reply: %+v", last)
 	}
-	_ = agentloop.TurnEndEvent{}
+	if _, ok := g.AuthorizeInput(a.Queue()[before]); !ok {
+		t.Fatal("direct follow-up was treated as passive listening")
+	}
 }
 
 // A chat bound to a team only reaches that team's agents; personal chats

@@ -121,12 +121,14 @@ const (
 
 // Input is one queued unit of work.
 type Input struct {
-	ID      string        `json:"id"`
-	Agent   string        `json:"agent,omitempty"` // set by Enqueue
-	Session string        `json:"session"`
-	Text    string        `json:"text"`
-	From    string        `json:"from,omitempty"`
-	Model   *llm.ModelRef `json:"model,omitempty"` // composer override for this input
+	ID      string `json:"id"`
+	Agent   string `json:"agent,omitempty"` // set by Enqueue
+	Session string `json:"session"`
+	Text    string `json:"text"`
+	From    string `json:"from,omitempty"`
+	// SenderID is the original IM identity, independent of the display name.
+	SenderID string        `json:"senderId,omitempty"`
+	Model    *llm.ModelRef `json:"model,omitempty"` // composer override for this input
 	// Attachments are files already saved in the agent workspace.
 	Attachments []llm.Attachment `json:"attachments,omitempty"`
 	// Reply quotes the message this one answers (回复).

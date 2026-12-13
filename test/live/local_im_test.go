@@ -151,25 +151,43 @@ func TestLocalFeishuMembers(t *testing.T) {
 	ask("first", "one", "18 and 27")
 	ask("second", "two", "13 and 21")
 	imtest.Eventually(t, func() bool { return len(f.Posts()) >= 4 })
+	a.Pause()
+	for _, user := range []string{"two", "one"} {
+		g.Message(t.Context(), im.Inbound{Chat: "oc_a", Thread: "same", Direct: true, MessageID: "queued-" + user, User: im.User{ID: user, Name: "Sam"}, Text: "/no_think Sum in digits: 32 and 15 for " + user})
+	}
+	if len(a.Queue()) != 2 || len(f.Posts()) != 6 {
+		t.Fatal("both messages must be accepted before revocation")
+	}
 	if !e.Host.Unload("members") {
 		t.Fatal("unload")
 	}
 	// Retire one member while keeping them authorized in another room.
 	cfg.ChatUsers = map[string][]string{"oc_a": {"one"}, "oc_b": {"other", "two"}}
 	g = load()
+	a.Resume()
+	if !agentloop.WaitIdle(a, 90*time.Second) {
+		t.Fatal("model timeout after reload")
+	}
+	imtest.Eventually(t, func() bool { return len(f.Posts()) >= 7 })
 	ask("revoked", "two", "66 and 12")
 	obs.mu.Lock()
 	n := len(obs.prompts)
 	obs.mu.Unlock()
-	if n != 2 || len(f.Posts()) != 4 {
+	if n != 3 || len(f.Posts()) != 7 || len(g.DeliveryIssues()) != 0 {
 		t.Fatal("revoked member reached the model or received a reply")
 	}
-	ask("third", "one", "32 and 15")
-	imtest.Eventually(t, func() bool { return len(f.Posts()) >= 6 })
+	ask("third", "one", "24 and 12")
+	imtest.Eventually(t, func() bool { return len(f.Posts()) >= 9 })
 	obs.mu.Lock()
 	defer obs.mu.Unlock()
 	p := obs.prompts
-	if len(p) != 3 || !strings.Contains(p[0], "18 and 27") || !strings.Contains(p[1], "13 and 21") || strings.Contains(p[1], "18 and 27") || !strings.Contains(p[2], "18 and 27") || strings.Contains(p[2], "13 and 21") {
+	if len(p) != 4 || strings.Contains(strings.Join(p, "\n"), "32 and 15 for two") {
+		t.Fatal("revoked input reached a model request")
+	}
+	if !strings.Contains(p[2], "32 and 15 for one") || !strings.Contains(p[2], "team chat (Feishu / Lark)") || !strings.Contains(p[3], "32 and 15 for one") {
+		t.Fatal("authorized queued input lost its chat context")
+	}
+	if !strings.Contains(p[0], "18 and 27") || !strings.Contains(p[1], "13 and 21") || strings.Contains(p[1], "18 and 27") || !strings.Contains(p[2], "18 and 27") || strings.Contains(p[2], "13 and 21") {
 		t.Fatal("unexpected cross-member context or lost history")
 	}
 }

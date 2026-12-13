@@ -70,6 +70,9 @@ type Host struct {
 
 	reconciling bool
 	dirty       bool
+	closing     bool
+	applying    int
+	applied     chan struct{}
 }
 
 // NewHost creates an empty host. logger may be nil.
@@ -168,9 +171,17 @@ func (h *Host) Unload(id string) bool {
 	return true
 }
 
+// Closing distinguishes host shutdown from individual plugin reloads.
+func (h *Host) Closing() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.closing
+}
+
 // Close unloads every plugin in reverse load order, then disposes the root.
 func (h *Host) Close() {
 	h.mu.Lock()
+	h.closing = true
 	ps := append([]*Plugin(nil), h.plugins...)
 	h.plugins = nil
 	h.byID = map[string]*Plugin{}
