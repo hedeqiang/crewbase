@@ -37,6 +37,7 @@ type GlossaryTerm struct {
 }
 
 type VerifiedQuery struct {
+	Metric        *Metric         `json:"metric,omitempty"`
 	BriefSchedule *brief.Schedule `json:"briefSchedule,omitempty"`
 	Brief         *brief.Target   `json:"brief,omitempty"`
 	ID            string          `json:"id"`

@@ -324,7 +324,7 @@ func normalizeConfig(c *DataSourceConfig, isNew bool) error {
 			c.Verified[i].UpdatedAt = now
 		}
 	}
-	return nil
+	return c.validateMetrics()
 }
 
 func (s *Service) Create(req SaveRequest) (DataSourceView, error) {
@@ -559,6 +559,10 @@ func (s *Service) ExecuteQuery(ctx context.Context, id string, req QueryRequest,
 	if agentID != "" && !s.CanAgentAccess(agentID, cfg) {
 		return nil, fmt.Errorf("agent %q is not authorized to query %q", agentID, cfg.Name)
 	}
+	return s.executeSnapshot(ctx, cfg, req, actor, agentID, sessionID, workspace)
+}
+
+func (s *Service) executeSnapshot(ctx context.Context, cfg DataSourceConfig, req QueryRequest, actor, agentID, sessionID, workspace string) (*QueryResult, error) {
 	conn := s.resolveConn(ctx, cfg, "")
 
 	var res *QueryResult
@@ -691,6 +695,10 @@ func (s *Service) AddVerified(id string, vq VerifiedQuery) (DataSourceView, erro
 	}
 	vq.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	cfg.Verified = append([]VerifiedQuery{vq}, cfg.Verified...)
+	if err := cfg.validateMetrics(); err != nil {
+		s.mu.Unlock()
+		return DataSourceView{}, err
+	}
 	cfg.UpdatedAt = vq.UpdatedAt
 	s.sources[id] = cfg
 	err := s.saveLocked()

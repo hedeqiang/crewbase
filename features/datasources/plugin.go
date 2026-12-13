@@ -61,6 +61,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		// Register Gateway REST API for Settings › Connect › Data Sources.
 		if gw, ok := kernel.Lookup[*gateway.Gateway](c, gateway.ServiceKey); ok {
 			svc.registerRoutes(c, gw)
+			svc.registerMetricRoute(c, gw)
 		}
 		return nil
 	},
@@ -285,18 +286,24 @@ func (s *Service) agentTools() []*tools.Tool {
 					TableCount  int        `json:"tableCount"`
 					Glossary    int        `json:"glossaryTerms"`
 					Verified    int        `json:"verifiedQueries"`
+					Metrics     []string   `json:"metrics,omitempty"`
 				}
 				out := make([]item, 0, len(list))
 				for _, ds := range list {
 					out = append(out, item{
 						ID: ds.ID, Name: ds.Name, Driver: ds.Driver, Env: ds.Env,
 						Description: ds.Description, TableCount: ds.TableCount,
-						Glossary: len(ds.Glossary), Verified: len(ds.Verified),
+						Glossary: len(ds.Glossary), Verified: len(ds.Verified), Metrics: metricNames(ds),
 					})
 				}
 				b, _ := json.MarshalIndent(out, "", "  ")
 				return tools.Text(string(b)), nil
 			},
+		},
+		{
+			Name: "ds_metric", Description: "Prefer for business metrics listed by ds_list. Uses the reviewed definition and returns complete Beijing calendar days, daily change and evidence. No SQL input.",
+			Params:   tools.Schema(map[string]any{"datasource": tools.Prop("string", "Exact source ID"), "question": tools.Prop("string", "Exact metric name or alias and optional window, e.g. 近7天支付成功率")}, "datasource", "question"),
+			Category: tools.CategoryRead, Execute: s.metricTool,
 		},
 		{
 			Name:        "ds_search_schema",

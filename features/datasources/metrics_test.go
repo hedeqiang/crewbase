@@ -1,0 +1,66 @@
+package datasources
+
+import (
+	"math"
+	"testing"
+	"time"
+)
+
+func rateQuery() VerifiedQuery {
+	return VerifiedQuery{Query: "SELECT * FROM rates", Question: "支付成功率", Metric: &Metric{Name: "支付成功率", Kind: "rate", Unit: "%", Owner: "ops", Definition: "成功笔数 / 总笔数", Dimension: "渠道", Aliases: []string{"支付率"}}}
+}
+func TestMetricCatalog(t *testing.T) {
+	q := rateQuery()
+	cfg := DataSourceConfig{Driver: DriverSQLite, Verified: []VerifiedQuery{q}}
+	if err := cfg.validateMetrics(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Verified = append(cfg.Verified, q)
+	if cfg.validateMetrics() == nil {
+		t.Fatal("duplicate alias")
+	}
+	if _, _, err := metricQuestion(cfg.Verified, "支付率"); err == nil {
+		t.Fatal("ambiguous")
+	}
+	for _, ask := range []string{"未知", "近0天支付率", "支付率上周", "今天支付率", "近7天和14天支付率", "近90天支付率"} {
+		if _, _, err := metricQuestion([]VerifiedQuery{q}, ask); err == nil {
+			t.Fatal(ask)
+		}
+	}
+	q.Query = "DELETE FROM rates"
+	cfg.Verified = []VerifiedQuery{q}
+	if cfg.validateMetrics() == nil {
+		t.Fatal("write accepted")
+	}
+}
+func TestMetricSeriesIntegrity(t *testing.T) {
+	now := time.Date(2026, 12, 12, 16, 0, 0, 0, time.UTC)
+	q := rateQuery()
+	res := QueryResult{Columns: []ColumnMeta{{Name: "day"}, {Name: "segment"}, {Name: "numerator"}, {Name: "denominator"}}, Rows: [][]any{{"2026-12-11", "A", 9, 10}, {"2026-12-11", "B", 81, 90}, {"2026-12-12", "A", 1, 10}, {"2026-12-12", "B", 81, 90}}}
+	r, err := buildSeries(q, &res, 2, now)
+	if err != nil || r.Delta != -8 || r.Points[1].Value != 82 {
+		t.Fatal(r, err)
+	}
+	for _, change := range []func(*QueryResult){
+		func(v *QueryResult) { v.Truncated = true }, func(v *QueryResult) { v.MaskedColumns = []string{"segment"} },
+		func(v *QueryResult) { v.Rows = v.Rows[:2] }, func(v *QueryResult) { v.Rows = v.Rows[1:] },
+		func(v *QueryResult) { v.Rows = append(v.Rows, v.Rows[0]) },
+		func(v *QueryResult) { v.Rows = [][]any{{"2026-12-11", "A", 0, 0}, {"2026-12-12", "A", 1, 1}} },
+		func(v *QueryResult) {
+			v.Rows = [][]any{{"2026-12-11", "A", 1, math.MaxInt64}, {"2026-12-12", "A", 1, 1}}
+		},
+	} {
+		v := res
+		change(&v)
+		if _, err := buildSeries(q, &v, 2, now); err == nil {
+			t.Fatal("unsafe result accepted")
+		}
+	}
+	q.Metric.Kind = "sum"
+	q.Metric.Unit = "笔"
+	res.Columns = []ColumnMeta{{Name: "day"}, {Name: "segment"}, {Name: "value"}}
+	res.Rows = [][]any{{"2026-12-11", "A", 12}, {"2026-12-12", "A", 25}}
+	if r, err := buildSeries(q, &res, 2, now); err != nil || r.Delta != 13 {
+		t.Fatal(r, err)
+	}
+}
