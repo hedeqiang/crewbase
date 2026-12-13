@@ -3,6 +3,7 @@ package memory_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,11 +18,21 @@ import (
 // briefly down.
 type flakyEmbedder struct {
 	bilingualNeuralEmbedder
-	failN int32
-	calls atomic.Int32
+	failN    int32
+	calls    atomic.Int32
+	mu       sync.Mutex
+	attempts map[string]int
 }
 
 func (f *flakyEmbedder) Embed(ctx context.Context, req llm.EmbedRequest) (llm.EmbedResponse, error) {
+	f.mu.Lock()
+	if f.attempts == nil {
+		f.attempts = map[string]int{}
+	}
+	for _, text := range req.Input {
+		f.attempts[text]++
+	}
+	f.mu.Unlock()
 	if f.calls.Add(1) <= f.failN {
 		return llm.EmbedResponse{}, errors.New("provider unavailable")
 	}
@@ -83,8 +94,17 @@ func TestNeuralEmbeddingGivesUpAfterMaxAttempts(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	time.Sleep(200 * time.Millisecond) // longer than any further backoff
-	if c := emb.calls.Load(); c != 3 {
-		t.Fatalf("embedder called %d times, want exactly 3 attempts", c)
+	// The worker can batch the Markdown header and the note together
+	// or separately. Retry limits belong to individual documents.
+	emb.mu.Lock()
+	defer emb.mu.Unlock()
+	if len(emb.attempts) == 0 {
+		t.Fatal("no embedding attempts")
+	}
+	for text, n := range emb.attempts {
+		if n != 3 {
+			t.Fatalf("document %q got %d attempts, want exactly 3", text, n)
+		}
 	}
 	if n := e.mem.SemanticStatus(context.Background()).ByModel[model]; n != 0 {
 		t.Fatal("no neural vector expected", n)
