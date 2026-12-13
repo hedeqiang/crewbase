@@ -67,12 +67,26 @@ type SpawnedData struct {
 	Task          string `json:"task,omitempty"` // truncated
 }
 
+// Receipt summarizes recorded model calls since the child session was
+// created. Excludes inherited fork history and nested delegations.
+type Receipt struct {
+	Calls     int     `json:"calls"`
+	Tokens    int     `json:"tokens"`
+	ToolCalls int     `json:"toolCalls"`
+	Estimated bool    `json:"estimated,omitempty"`
+	USD       float64 `json:"usd"`
+	Unpriced  int     `json:"unpriced"`
+	Worktree  string  `json:"worktree,omitempty"`
+	Branch    string  `json:"branch,omitempty"`
+}
+
 // FinishedData is the payload of subagent/finished (parent session).
 type FinishedData struct {
-	Child        string `json:"child"`
-	ChildSession string `json:"childSession"`
-	StopReason   string `json:"stopReason"`
-	Diagnostic   string `json:"diagnostic,omitempty"`
+	Receipt      *Receipt `json:"receipt,omitempty"`
+	Child        string   `json:"child"`
+	ChildSession string   `json:"childSession"`
+	StopReason   string   `json:"stopReason"`
+	Diagnostic   string   `json:"diagnostic,omitempty"`
 }
 
 // Request asks a provider to run one task.

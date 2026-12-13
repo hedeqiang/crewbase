@@ -75,6 +75,8 @@ type View struct {
 	Ready bool `json:"ready"`
 	// Waiting lists dependencies that are not done.
 	Waiting []string `json:"waiting,omitempty"`
+	// Affected lists unfinished direct and indirect dependants of a blocker.
+	Affected []string `json:"affected,omitempty"`
 }
 
 // Board is a snapshot of one board.
@@ -202,6 +204,33 @@ func view(tasks map[string]Task) []View {
 		out = append(out, v)
 	}
 	sort.Slice(out, func(i, j int) bool { return numID(out[i].ID) < numID(out[j].ID) })
+	dependants := map[string][]string{}
+	for _, v := range out {
+		if v.Status == StatusDone {
+			continue
+		}
+		for _, id := range v.Waiting {
+			dependants[id] = append(dependants[id], v.ID)
+		}
+	}
+	for i, v := range out {
+		if v.Status != StatusBlocked {
+			continue
+		}
+		seen := map[string]bool{v.ID: true}
+		queue := []string{v.ID}
+		for len(queue) > 0 {
+			id := queue[0]
+			queue = queue[1:]
+			for _, next := range dependants[id] {
+				if !seen[next] {
+					seen[next] = true
+					queue = append(queue, next)
+					out[i].Affected = append(out[i].Affected, next)
+				}
+			}
+		}
+	}
 	return out
 }
 

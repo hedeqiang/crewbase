@@ -191,6 +191,7 @@ export interface TaskView {
   updated: string;
   ready: boolean;
   waiting?: string[];
+  affected?: string[];
 }
 
 export interface BoardView {

@@ -176,6 +176,7 @@ export function TaskBoard({ session }: { session: string }) {
                 <div className="bdet">
                   {x.detail && <p className="small">{x.detail}</p>}
                   {x.note && <p className={"small bnote" + (x.status === "blocked" ? " blk" : "")}>{x.note}</p>}
+                  {!!x.affected?.length && <p className="small errt">{t("sub.affected", { tasks: x.affected.map((id) => "#" + id + " " + (byId[id]?.title ?? "")).join(", ") })}</p>}
                   {x.deps?.length ? (
                     <p className="small">
                       {t("board.after")}{" "}

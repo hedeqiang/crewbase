@@ -45,6 +45,13 @@ func TestDAG(t *testing.T) {
 	if b.Ready || len(b.Waiting) != 1 || c.Ready {
 		t.Fatalf("deps not waiting: %+v %+v", b, c)
 	}
+	if _, err := s.Update(root.ID(), "1", lead, taskboard.Change{Status: str("blocked"), Note: str("awaiting review")}); err != nil {
+		t.Fatal(err)
+	}
+	blocked, _ := s.Get(root.ID())
+	if got := strings.Join(blocked.Tasks[0].Affected, ","); got != "2,3" {
+		t.Fatal(got)
+	}
 	// a sub-agent session shares the root's board
 	child, _ := st.Create(session.Meta{Kind: "agent", Parent: root.ID(), Agents: []string{"dev"}})
 	board, _ := s.Get(child.ID())

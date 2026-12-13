@@ -46,6 +46,7 @@ export interface ComputerAction {
 
 /** A sub-agent run started from this conversation (subagent/spawned). */
 export interface SubRun {
+  receipt?: { calls: number; tokens: number; toolCalls: number; usd: number; unpriced: number; estimated?: boolean; branch?: string; worktree?: string };
   session: string;
   child: string;
   task: string;
@@ -935,7 +936,7 @@ function advanceState(
           } else {
             subrunsDirty = true;
           }
-          Object.assign(r, { finished: e.time, stop: d.stopReason, diagnostic: d.diagnostic });
+          Object.assign(r, { finished: e.time, stop: d.stopReason, diagnostic: d.diagnostic, receipt: d.receipt });
         }
         break;
       }

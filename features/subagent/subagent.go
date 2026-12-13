@@ -201,10 +201,21 @@ func latestTurnBoundary(ss *session.Session) int64 {
 
 func (r *runner) spawn(ctx context.Context, provName string, fork bool, req subagent.Request) (out subagent.Result, outErr error) {
 	// released is what became of the sub-agent's worktree (told to the parent)
-	var released string
+	var released, worktree, branch string
+	var finished *subagent.FinishedData
+	var pss *session.Session
 	defer func() {
 		if released != "" && outErr == nil {
 			out.Output = strings.TrimSpace(out.Output + "\n\n" + released)
+			if finished != nil {
+				finished.Receipt.Worktree, finished.Receipt.Branch = worktree, branch
+			}
+		}
+		if finished != nil {
+			if _, err := pss.Append(subagent.TypeFinished, req.Parent, *finished); err != nil {
+				r.c.Log().Error("record delegated result", "session", pss.ID(), "err", err)
+				outErr = fmt.Errorf("child finished but its receipt could not be saved: %w", err)
+			}
 		}
 	}()
 	var parent *agent.Agent
@@ -215,7 +226,6 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		}
 		parent = a
 	}
-	var pss *session.Session
 	if req.ParentSession != "" {
 		ss, err := r.sessions().Get(req.ParentSession)
 		if err != nil {
@@ -250,6 +260,7 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 			})
 			switch {
 			case ok && al.Dir != "":
+				worktree, branch = al.Worktree, al.Branch
 				if al.ReadOnly {
 					mode = agent.ModeReadOnly // an untrusted worktree: read only
 				}
@@ -279,6 +290,9 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		a, ok := r.agents.Get(req.Agent)
 		if !ok || a.IsChat() {
 			return subagent.Result{}, fmt.Errorf("unknown agent %q", req.Agent)
+		}
+		if parent != nil && (a.Spec().Ephemeral || a.Spec().TeamID() != parent.Spec().TeamID()) {
+			return subagent.Result{}, errors.New("delegate requires a permanent teammate")
 		}
 		if req.Agent == req.Parent {
 			return subagent.Result{}, errors.New("an agent cannot delegate to itself")
@@ -312,17 +326,55 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		}
 	}
 
+	after := css.LastSeq()
 	if req.OnStart != nil {
 		req.OnStart(child.ID(), css.ID())
 	}
 	res := r.run(ctx, child, css, req, mode)
 	res.Child, res.ChildSession = child.ID(), css.ID()
 	if pss != nil {
-		_, _ = pss.Append(subagent.TypeFinished, req.Parent, subagent.FinishedData{
+		finished = &subagent.FinishedData{Receipt: r.receipt(css, after, child.ID()),
 			Child: child.ID(), ChildSession: css.ID(), StopReason: res.StopReason, Diagnostic: subagent.Truncate(res.Diagnostic, 500),
-		})
+		}
 	}
 	return res, nil
+}
+
+func (r *runner) receipt(ss *session.Session, after int64, child string) *subagent.Receipt {
+	totals := &subagent.Receipt{}
+	prices, _ := kernel.Lookup[interface {
+		Cost(llm.ModelRef, llm.Usage) (float64, bool)
+	}](r.c, "usage")
+	for e := range ss.Backward() {
+		if e.Seq <= after {
+			break
+		}
+		if e.Agent != child {
+			continue
+		}
+		switch e.Type {
+		case session.TypeToolCall:
+			totals.ToolCalls++
+		case session.TypeAssistantMessage:
+			var am session.AssistantMessage
+			if e.Decode(&am) != nil {
+				totals.Unpriced++
+				continue
+			}
+			totals.Calls++
+			tokens := am.Usage.InputTokens + am.Usage.OutputTokens
+			totals.Tokens += tokens
+			totals.Estimated = totals.Estimated || am.Usage.Estimated
+			if prices != nil && tokens > 0 {
+				if usd, ok := prices.Cost(am.Model, am.Usage); ok {
+					totals.USD += usd
+					continue
+				}
+			}
+			totals.Unpriced++
+		}
+	}
+	return totals
 }
 
 // run enqueues the task for child in css and waits for the turn.

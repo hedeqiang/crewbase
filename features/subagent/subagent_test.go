@@ -10,6 +10,7 @@ import (
 	"time"
 
 	capsub "github.com/hedeqiang/crewbase/capabilities/subagent"
+	"github.com/hedeqiang/crewbase/capabilities/vcs"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -136,8 +137,10 @@ func TestLocalDelegationLineageAndCleanup(t *testing.T) {
 	if subagent.Depth(e.agents.Sessions(), css) != 1 || subagent.Depth(e.agents.Sessions(), ss) != 0 {
 		t.Fatal("depth from lineage")
 	}
-	if _, ok := ss.Last(capsub.TypeFinished); !ok {
-		t.Fatal("no subagent/finished")
+	event, ok := ss.Last(capsub.TypeFinished)
+	var finish capsub.FinishedData
+	if !ok || event.Decode(&finish) != nil || finish.Receipt == nil || finish.Receipt.Calls != 1 || finish.Receipt.Unpriced != 1 {
+		t.Fatalf("missing or incorrect receipt: %+v", finish.Receipt)
 	}
 
 	// Delegation to a named existing agent keeps it.
@@ -430,5 +433,31 @@ func TestBackgroundDelegation(t *testing.T) {
 	}
 	if !strings.Contains(res, "[Delegation result] d1") || !strings.Contains(res, "check prices") {
 		t.Fatalf("result message: %q", res)
+	}
+}
+
+func TestReceiptAfterWorktreeRelease(t *testing.T) {
+	e := newEnv(t, nil)
+	parent, _ := e.agents.Create(agent.Spec{Name: "Lead"})
+	ss, _ := parent.Session()
+	dir := t.TempDir()
+	vcs.AllocateWorkspace.Listen(e.h.Root(), func(context.Context, vcs.AllocateRequest) (vcs.Allocation, bool) {
+		return vcs.Allocation{Dir: dir, Branch: "feature", Worktree: "work-1", Release: func(context.Context) string { return "retained" }}, true
+	})
+	res, err := e.svc.Spawn(t.Context(), "local", capsub.Request{Parent: parent.ID(), ParentSession: ss.ID(), Task: "review"})
+	if err != nil || !strings.Contains(res.Output, "retained") {
+		t.Fatal(res, err)
+	}
+	ev, ok := ss.Last(capsub.TypeFinished)
+	var f capsub.FinishedData
+	if !ok || ev.Decode(&f) != nil || f.Receipt == nil || f.Receipt.Worktree != "work-1" || f.Receipt.Branch != "feature" {
+		t.Fatal(f)
+	}
+	other, err := e.agents.Create(agent.Spec{Name: "Other", Team: "elsewhere"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.svc.Spawn(t.Context(), "local", capsub.Request{Parent: parent.ID(), ParentSession: ss.ID(), Agent: other.ID(), Task: "review"}); err == nil {
+		t.Fatal("cross-team delegation")
 	}
 }

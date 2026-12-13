@@ -663,9 +663,13 @@ function SubRuns({ session }: { session: string }) {
   const events = useStore((s) => s.events[session]);
   const runs = useMemo(() => project(events ?? []).subruns.slice().reverse(), [events]);
   if (runs.length === 0) return null;
+  const receipts = runs.flatMap((r) => r.receipt ? [r.receipt] : []);
+  const total = receipts.reduce((s, r) => s + r.usd, 0);
+  const partial = receipts.length !== runs.length || receipts.some((r) => r.unpriced > 0);
   return (
     <>
       <div className="psec">{t("sub.title", { n: runs.length })}</div>
+      {!!receipts.length && <p className="small muted">{t("sub.spend", { cost: "$" + total.toFixed(5) })}{partial && " · " + t("sub.partial")}</p>}
       <div className="subruns">
         {runs.map((r) => (
           <button key={r.session} className="subrun" type="button" onClick={() => openSubRun(r.session)}>
@@ -673,7 +677,7 @@ function SubRuns({ session }: { session: string }) {
             <span className="g">
               <span className="srtask">{r.task || t("sub.noTask")}</span>
               <span className="small muted">
-                {runState(r)} · {hhmm(r.started)}
+                {r.child} · {runState(r)} · {hhmm(r.started)}
                 {r.provider && r.provider !== "local" ? " · " + r.provider : ""}
               </span>
             </span>
@@ -711,6 +715,11 @@ function SubRunView({ session, parentSession }: { session: string; parentSession
         </span>
         {run && <span className="srst">{runIcon(run)}</span>}
       </div>
+      {run?.receipt && <div className="small muted" style={{ padding: "8px 12px", overflowWrap: "anywhere" }}>
+        <b>{run.child}</b> · {t("sub.calls", { calls: run.receipt.calls, tools: run.receipt.toolCalls })}
+        <div>{run.receipt.estimated && "≈ "}{run.receipt.tokens} tokens · {run.receipt.unpriced ? t("sub.partial") : "$" + run.receipt.usd.toFixed(5)}</div>
+        {run.receipt.worktree && <div>{t("sub.worktree")} · <code>{run.receipt.worktree}</code> · <code>{run.receipt.branch}</code></div>}
+      </div>}
       {run?.diagnostic && run.stop !== "completed" && <p className="small errt">{run.diagnostic}</p>}
       <SubFeed sessionId={session} child={run?.child ?? ""} parent={parent} />
     </div>
