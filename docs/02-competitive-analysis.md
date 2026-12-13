@@ -1,5 +1,7 @@
 # 竞品与参考分析
 
+> 历史设计记录。现行许可证为 [MIT](../LICENSE)，v0.5.12 起已[移除 CLI 订阅复用](07-roadmap.md)。下文沿用最初的产品设想。最新对照和实测见 [2026 年 12 月产品评审](08-product-review-2026-12.md)。
+
 本文对比主要竞品与参考产品，说明我们从每一家吸收什么、在哪里超越。DeepSeek Harness 的技术细节较多，单独整理在 [参考笔记](references/deepseek-harness.md)。
 
 ## 1. 能力对标
