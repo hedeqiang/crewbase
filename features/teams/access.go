@@ -90,6 +90,9 @@ func (s *Service) CanAct(w Who, team string) bool {
 	if w.admin() {
 		return true
 	}
+	if w.HostRole == "viewer" {
+		return false
+	}
 	r := s.RoleIn(w, team)
 	return r == RoleLead || r == RoleMember
 }

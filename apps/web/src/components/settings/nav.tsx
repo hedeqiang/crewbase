@@ -54,6 +54,7 @@ export const NAV: { group: Key; items: { id: SettingsSection; icon: ReactNode }[
 /** The 工作台 at the foot of the conversation list: what is used every day
  *  (approvals stay in settings; the 需要你 pill brings what waits). */
 export const DESK: { id: DeskPage; icon: ReactNode; title: Key }[] = [
+  { id: "work", icon: <ListChecks size={16} />, title: "jobs.title" },
   { id: "library", icon: <Library size={16} />, title: "lib.title" },
   { id: "auto", icon: <Workflow size={16} />, title: "set.auto" },
   { id: "memory", icon: <Brain size={16} />, title: "memp.title" },

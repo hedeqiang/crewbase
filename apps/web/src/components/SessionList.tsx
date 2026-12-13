@@ -585,9 +585,8 @@ export function SessionList() {
         {noMatch && <p className="small lempty">{t("list.noMatch")}</p>}
       </div>
       <UpdatePillSlot />
-      {manage && (
       <nav className="ldesk" aria-label={t("desk.title")}>
-        {DESK.map((d) => (
+        {DESK.filter((d) => manage || d.id === "work").map((d) => (
           <button key={d.id} type="button" className="dk" aria-current={view === "desk" && deskPage === d.id} onClick={() => openDesk(d.id)}>
             {d.icon}
             <span className="nm">{t(d.title)}</span>
@@ -595,7 +594,6 @@ export function SessionList() {
           </button>
         ))}
       </nav>
-      )}
       <div className="lfoot">
         <button className="mebtn" type="button" ref={me.ref} onClick={me.toggle} aria-haspopup="menu" aria-expanded={me.open}>
           <span className="mewrap">

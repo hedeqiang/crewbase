@@ -41,7 +41,7 @@ import { errMsg } from "./lib/errors";
 export type View = "chat" | "newAgent" | "settings" | "desk";
 /** The pages of the 工作台 (the list's foot): used every day, so not in settings.
  *  Approvals stay in settings: the 需要你 pill and ⌘⇧A reach what waits. */
-export type DeskPage = "library" | "auto" | "memory" | "achievements";
+export type DeskPage = "work" | "library" | "auto" | "memory" | "achievements";
 /** Built-in tabs, or `ui:<key>` for a plugin's sidebar-right.tab. */
 export type PanelTab = "new" | "task" | "schedule" | "files" | "code" | "terminal" | "preview" | "library" | "docs" | "agent" | `ui:${string}`;
 export type Theme = "system" | "light" | "dark";
@@ -411,7 +411,7 @@ let state: State = {
     const m = typeof location !== "undefined" ? /^#\/settings\/([\w-]+)/.exec(location.hash)?.[1] : undefined;
     return isSettingsSection(m) ? m : "general";
   })(),
-  desk: ((typeof location !== "undefined" && /^#\/desk\/(library|auto|memory|achievements)\b/.exec(location.hash)?.[1]) || "library") as DeskPage,
+  desk: ((typeof location !== "undefined" && /^#\/desk\/(work|library|auto|memory|achievements)\b/.exec(location.hash)?.[1]) || "library") as DeskPage,
   listOpen: !narrow() || !LS.get("current"),
   panelOpen: !midWidth() && LS.get("panel") !== "0",
   panelTab: "agent",
@@ -840,7 +840,7 @@ export async function openAssistant(fresh = false, folder?: string, draft?: stri
   try {
     const { agent, meta } = await API.assistant(currentTeam(), fresh, folder);
     setState((s) => ({ agents: { ...s.agents, [agent.id]: agent }, sessions: { ...s.sessions, [meta.id]: meta } }));
-    if (team !== state.team || state.current !== before || (!fresh && state.view !== "chat")) return;
+    if (team !== state.team || state.current !== before || (!fresh && state.view !== "chat" && !(state.view === "desk" && state.desk === "work"))) return;
     if (draft) setDraftState(meta.id, draft);
     openSession(meta.id);
   } catch (e) {

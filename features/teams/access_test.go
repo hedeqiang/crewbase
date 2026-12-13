@@ -31,6 +31,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/taskboard"
 	"github.com/hedeqiang/crewbase/features/teams"
 	"github.com/hedeqiang/crewbase/features/workflows"
+	"github.com/hedeqiang/crewbase/features/workitems"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/mock"
 )
@@ -488,6 +489,9 @@ func TestBoardChecksConversationAndRootOnEveryRequest(t *testing.T) {
 
 func TestPrivateAssistant(t *testing.T) {
 	e := astart(t, t.TempDir())
+	if _, err := e.h.Load(workitems.Plugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	bob, bt := e.member(t, "Bob", "member")
 	_, ct := e.member(t, "Cat", "member")
 	get := func(fresh bool) (string, string) {
@@ -510,7 +514,7 @@ func TestPrivateAssistant(t *testing.T) {
 		t.Fatal(a, s)
 	}
 	for _, token := range []string{tok, ct} {
-		for _, path := range []string{"/api/agents/" + id, "/api/sessions/" + s + "/events", "/api/sessions/" + home + "/events"} {
+		for _, path := range []string{"/api/agents/" + id, "/api/agents/" + id + "/work", "/api/sessions/" + s + "/events", "/api/sessions/" + home + "/events"} {
 			if code, _ := e.do(t, token, "GET", path, nil); code != 404 {
 				t.Fatal(path, code)
 			}
@@ -521,5 +525,52 @@ func TestPrivateAssistant(t *testing.T) {
 	}
 	if code, _ := e.do(t, tok, "POST", "/api/channels", map[string]any{"name": "leak", "members": []string{id}}); code == 200 {
 		t.Fatal("shared")
+	}
+}
+
+func TestAssistantWorkRecovery(t *testing.T) {
+	root := t.TempDir()
+	start := func() *aenv {
+		e := astart(t, root)
+		if _, err := e.h.Load(workitems.Plugin, kernel.LoadOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	e := start()
+	_, home := e.do(t, tok, "POST", "/api/assistant", map[string]bool{})
+	id := home["agent"].(map[string]any)["id"].(string)
+	reg := kernel.Use[*agent.Registry](e.h.Root(), agent.ServiceKey)
+	a, _ := reg.Get(id)
+	ss, _ := a.Session()
+	ss.MustAppend(session.TypeInputQueued, id, agent.Input{ID: "in1", Text: "sample", Session: ss.ID()})
+	ss.MustAppend(session.TypeInputClaimed, id, map[string]string{"id": "in1"})
+	ss.MustAppend(session.TypeTurnStart, id, agentloop.TurnStart{Input: "in1"})
+	ss.MustAppend(session.TypeToolResult, id, llm.ToolResult{Name: "check"})
+	ss.MustAppend(session.TypeAssistantMessage, id, session.AssistantMessage{Message: llm.TextMessage("assistant", "answer")})
+	ev := ss.MustAppend(session.TypeTurnEnd, id, agentloop.TurnEnd{Status: "completed"})
+	path := "/api/agents/" + id + "/work"
+	check := func(want string) {
+		t.Helper()
+		code, out := e.do(t, tok, "GET", path, nil)
+		if code != 200 || names(out, "items", "status") != want {
+			t.Fatal(code, out)
+		}
+	}
+	check("review")
+	review := map[string]any{"session": ss.ID(), "id": "in1", "seq": ev.Seq, "decision": "accepted"}
+	if code, out := e.do(t, tok, "POST", path, review); code != 200 {
+		t.Fatal(code, out)
+	}
+	if code, _ := e.do(t, tok, "POST", path, review); code != 409 {
+		t.Fatal(code)
+	}
+	check("accepted")
+	e.h.Close()
+	e = start()
+	check("accepted")
+	_, same := e.do(t, tok, "POST", "/api/assistant", map[string]bool{})
+	if same["agent"].(map[string]any)["id"] != id {
+		t.Fatal(same)
 	}
 }

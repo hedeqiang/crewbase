@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import { LibraryPage } from "./Library";
 import { Automation } from "./settings/Automation";
 import { ListToggle } from "./Header";
+import { MyWork } from "./MyWork";
 import { MemoryPage } from "./Memory";
 import { AchievementsPage } from "./Achievements";
 
@@ -31,8 +32,9 @@ export function Desk() {
         </div>
       )}
       <div className="vw">
+        {page === "work" && <MyWork />}
         {page === "auto" && manage && <Automation />}
-        {!manage && <p className="tiernote">{t("tier.mobileNote")}</p>}
+        {!manage && page !== "work" && <p className="tiernote">{t("tier.mobileNote")}</p>}
       </div>
     </div>
   );

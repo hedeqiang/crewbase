@@ -419,7 +419,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		s := kernel.Use[*Service](c, ServiceKey)
 		mobile := []string{"mobile"}
 		allowed := func(r *gateway.Request, f Followup, act bool) bool {
-			if r.DeviceID == "" {
+			if r.DeviceID == "" && !s.agents.PrivateContext(f.Agent, f.Session) {
 				return true
 			} // host can inspect and remove stale jobs
 			if !s.current(f) {
@@ -489,3 +489,6 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		return nil
 	},
 })
+
+// Current reports whether the original conversation scope is still valid.
+func (s *Service) Current(f Followup) bool { return s.current(f) }

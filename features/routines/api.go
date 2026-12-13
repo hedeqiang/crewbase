@@ -32,7 +32,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		// routine, who cannot work with it cannot run or change it
 		acc := func() access { a, _ := kernel.Lookup[access](c, "access"); return a }
 		sees := func(r *gateway.Request, rt Routine, act bool) bool {
-			if r.DeviceID == "" {
+			if r.DeviceID == "" && !s.agents.PrivateContext(rt.Agent, rt.Session) {
 				return true
 			}
 			a := acc()

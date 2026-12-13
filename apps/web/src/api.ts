@@ -21,7 +21,27 @@ export { type GitCheck, type GitComment, type GitCommentInput, type GitCommit, t
 export { type AddonUpdate, type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type ImRegion, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxySettings, type ProxyType, type ProxyView, type RelayStatus, type TaskChange, type TaskView, type ToldEntry, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhSubscriptionInput, type WhTarget, type WhTargetKind, type WorkNote, type WorkTask, type Working } from "./api/admin";
 
 
+export interface WorkItem {
+  id: string;
+  kind: string;
+  session: string;
+  title: string;
+  status: string;
+  updated: string;
+  due?: string;
+  detail?: string;
+  criteria?: string[];
+  owner?: string;
+  seq?: number;
+  child?: string;
+  receipt?: { calls: number; tokens: number; usd: number; unpriced: number };
+  evidence?: { name: string; seq: number; failed?: boolean }[];
+}
+
 export const API = {
+  work: (id: string) => api<{ items: WorkItem[] }>("GET", `/api/agents/${enc(id)}/work`),
+  reviewWork: (id: string, { session, id: item, seq }: WorkItem, decision: "accepted" | "returned") =>
+    api("POST", `/api/agents/${enc(id)}/work`, { id: item, session, seq, decision }),
   steer: (agent: string, input: string) => api<AgentView>("POST", `/api/agents/${enc(agent)}/queue/${enc(input)}/steer`),
   addonUpdates: () => api<AddonUpdates>("GET", "/api/addons/updates"),
   checkAddonUpdates: () => api<AddonUpdates>("POST", "/api/addons/updates/check"),

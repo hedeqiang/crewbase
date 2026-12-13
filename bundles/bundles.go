@@ -81,6 +81,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/vaultapi"
 	_ "github.com/hedeqiang/crewbase/features/webhooks"
 	_ "github.com/hedeqiang/crewbase/features/workflows"
+	_ "github.com/hedeqiang/crewbase/features/workitems"
 	_ "github.com/hedeqiang/crewbase/providers/browser/chrome"
 	_ "github.com/hedeqiang/crewbase/providers/computer/macos"
 	_ "github.com/hedeqiang/crewbase/providers/fs/local"
@@ -211,6 +212,7 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "approval-desktop", Name: "@crewbase/approval-desktop"},
 	{ID: "gateway", Name: "@crewbase/gateway", Config: map[string]any{"addr": "127.0.0.1:7788", "tokenFile": "${root}/token"}},
 	{ID: "api", Name: "@crewbase/api"},
+	{ID: "workitems", Name: "@crewbase/workitems"},
 	{ID: "channel-api", Name: "@crewbase/channel-api"},
 	{ID: "webhook", Name: "@crewbase/webhook"},
 	{ID: "routines-api", Name: "@crewbase/routines-api"},
@@ -291,6 +293,7 @@ var Server = kernel.Bundle{Name: "server", Entries: []kernel.Entry{
 	{ID: "approval-desktop", Name: "@crewbase/approval-desktop"},
 	{ID: "gateway", Name: "@crewbase/gateway", Config: map[string]any{"addr": "127.0.0.1:7788", "tokenFile": "${root}/token"}},
 	{ID: "api", Name: "@crewbase/api"},
+	{ID: "workitems", Name: "@crewbase/workitems"},
 	{ID: "channel-api", Name: "@crewbase/channel-api"},
 	{ID: "linkpreview", Name: "@crewbase/linkpreview"},
 	{ID: "devices", Name: "@crewbase/devices", Config: map[string]any{"dir": "${root}"}},

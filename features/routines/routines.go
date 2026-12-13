@@ -555,3 +555,6 @@ var Plugin = kernel.Register(kernel.Spec{
 		return c.Provide(ServiceKey, s)
 	},
 })
+
+// Current reports whether the original conversation scope is still valid.
+func (s *Service) Current(r Routine) bool { return s.current(r) }
