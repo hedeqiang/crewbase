@@ -157,6 +157,7 @@ export interface State {
   /** Bumped on SSE "goals.changed" */
   goalsTick: number;
   /** Bumped on SSE "memory.changed" */
+  scheduleTick: number;
   memoryTick: number;
   /** Bumped on SSE "achievement.unlocked" */
   achTick: number;
@@ -353,6 +354,7 @@ let state: State = {
   gitTick: 0,
   webhookTick: 0,
   goalsTick: 0,
+  scheduleTick: 0,
   memoryTick: 0,
   achTick: 0,
   achUnread: 0,
@@ -1627,6 +1629,7 @@ export function connectEvents() {
   on("git.changed", () => setState((s) => ({ gitTick: s.gitTick + 1 })));
   on("webhooks.changed", () => setState((s) => ({ webhookTick: s.webhookTick + 1 })));
   on("goals.changed", () => setState((s) => ({ goalsTick: s.goalsTick + 1 })));
+  on("schedule.changed", () => setState((s) => ({ scheduleTick: s.scheduleTick + 1 })));
   on("memory.changed", () => setState((s) => ({ memoryTick: s.memoryTick + 1 })));
   on("achievement.unlocked", (d: AchievementUnlockEvent) => {
     setState((s) => {

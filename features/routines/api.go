@@ -25,6 +25,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 	Apply: func(c *kernel.Context) error {
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 		s := kernel.Use[*Service](c, ServiceKey)
+		schedule.Changed.Listen(c, func(struct{}) { g.Hub().Publish("schedule.changed", struct{}{}) })
 		mobile := []string{"mobile", "im"}
 		// a routine runs its agent: who cannot see the agent cannot see the
 		// routine, who cannot work with it cannot run or change it

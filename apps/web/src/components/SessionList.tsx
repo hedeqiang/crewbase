@@ -1,3 +1,4 @@
+import { useMissedCount } from "./useMissedCount";
 import { toolLabel } from "./Conversation";
 import { Skeleton } from "./Skeleton";
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -268,7 +269,8 @@ export function SessionList() {
   // a long list lets the rows out of view skip layout and paint (07a-list.css)
   const rowCount = groups.reduce((n, [, g]) => n + g.agents.length + g.channels.length, 0);
   const noMatch = !empty && groups.length === 0;
-  const needs = approvals.length + takeovers.length;
+  const missed = useMissedCount(manage && connected);
+  const needs = approvals.length + takeovers.length + missed;
   const sel = (sid: string) => view === "chat" && current === sid;
   const dnd = dndActive(profile);
   const host = profile.system?.hostname;
@@ -373,6 +375,12 @@ export function SessionList() {
               <span>{t("list.needsYou")}</span>
               <span className="cnt amber">{needs}</span>
             </div>
+            {missed > 0 && (
+              <button className="ci" type="button" onClick={() => openDesk("auto")}>
+                <span className="chav"><Workflow size={16} /></span>
+                <span className="ct"><span className="l1"><b>{t("catch.title", { n: missed })}</b></span><span className="l2">{t("catch.open")}</span></span>
+              </button>
+            )}
             {takeovers.map((a) => (
               <button key={"tk" + a.id} className="ci" type="button" aria-current={false} onClick={() => openSession(a.session)}>
                 <Avatar agent={a} size={32} status />

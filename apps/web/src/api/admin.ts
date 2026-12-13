@@ -271,7 +271,7 @@ export interface ImGateway {
   defaultAgent?: string;
 }
 
-export type Followup = { id: string; agent: string; session: string; note: string; due: string; set: string };
+export type Followup = import("./types").TriggerState & { id: string; agent: string; session: string; note: string; due: string; set: string };
 export type WorkTask = { name: string; title: string; updated: string };
 export type WorkNote = { name: string; title: string; size: number; updated: string };
 export type ToldEntry = { time: string; session: string; via: string; text: string };

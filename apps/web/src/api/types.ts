@@ -977,7 +977,13 @@ export interface HostView {
   local?: boolean;
 }
 
-export interface Routine {
+export type MissPolicy = "skip" | "ask" | "latest";
+export interface TriggerState {
+  missPolicy?: MissPolicy;
+  miss?: { at: string; state: "skipped" | "expired" | "pending" | "replayed"; token?: string };
+  scheduleError?: string;
+}
+export interface Routine extends TriggerState {
   id: string;
   name: string;
   agent: string;
@@ -1039,7 +1045,7 @@ export interface WfStep {
   parallel?: WfStep[];
   approval?: { summary?: string };
 }
-export interface Workflow {
+export interface Workflow extends TriggerState {
   id: string;
   name: string;
   description?: string;
@@ -1092,6 +1098,7 @@ export interface WfStepView {
   ended?: string;
 }
 export interface WfRun {
+  definition?: Workflow;
   id: string;
   workflow: string;
   name: string;

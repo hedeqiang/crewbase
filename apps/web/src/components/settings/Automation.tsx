@@ -1,4 +1,5 @@
 import "../../styles/22a-chat-to-routine.css";
+import { CatchUp, PolicyPicker, TriggerNote } from "./CatchUp";
 import { EmptyState } from "../EmptyState";
 import { Skeleton } from "../Skeleton";
 import { Suspense, useEffect, useRef, useState } from "react";
@@ -52,6 +53,7 @@ export function Automation() {
           </div>
         }
       />
+      <CatchUp />
       {tab === "routines" ? (
         <Routines focus={focus?.tab === "routines" ? focus.id : undefined} />
       ) : tab === "workflows" ? (
@@ -140,9 +142,8 @@ function Routines({ focus }: { focus?: string }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const load = () => API.routines().then((r) => setList(r.routines ?? []), (e) => setErr(errMsg(e)));
-  useEffect(() => {
-    void load();
-  }, []);
+  const scheduleTick = useStore((s) => s.scheduleTick);
+  useEffect(() => { void load(); }, [scheduleTick]);
   useEffect(() => {
     if (focus && list?.some((r) => r.id === focus)) document.querySelector(`[data-routine="${CSS.escape(focus)}"]`)?.scrollIntoView({ block: "center" });
   }, [focus, list]);
@@ -240,6 +241,7 @@ function Routines({ focus }: { focus?: string }) {
                 <button className="tg" type="button" role="switch" aria-checked={r.enabled} aria-label={t("auto.enabled")} disabled={isBusy} onClick={() => void toggle(r)} />
               </div>
               <p className="rprompt">{r.prompt}</p>
+              <TriggerNote job={r} />
               <div className="rmeta small">
                 {r.enabled && r.nextRun && <span>{t("auto.nextRun", { time: until(r.nextRun) })}</span>}
                 {r.lastRun && <span>{t("auto.lastRun", { time: ago(r.lastRun) })}</span>}
@@ -285,8 +287,8 @@ export function RoutineForm({ init, onCancel, onSaved }: { init: Partial<Routine
     setBusy(true);
     try {
       const r = isNew
-        ? await API.createRoutine({ name: f.name.trim(), agent: f.agent, prompt: f.prompt, schedule: f.schedule.trim(), mode: f.mode })
-        : await API.patchRoutine(init.id!, { name: f.name.trim(), prompt: f.prompt, schedule: f.schedule.trim(), mode: f.mode });
+        ? await API.createRoutine({ name: f.name.trim(), agent: f.agent, prompt: f.prompt, schedule: f.schedule.trim(), mode: f.mode, missPolicy: f.schedule === "webhook" ? "skip" : f.missPolicy })
+        : await API.patchRoutine(init.id!, { name: f.name.trim(), prompt: f.prompt, schedule: f.schedule.trim(), mode: f.mode, missPolicy: f.schedule === "webhook" ? "skip" : f.missPolicy });
       onSaved(r, isNew);
     } catch (e) {
       setErr(errMsg(e));
@@ -306,6 +308,7 @@ export function RoutineForm({ init, onCancel, onSaved }: { init: Partial<Routine
         <textarea className="fi sm" rows={3} value={f.prompt ?? ""} placeholder={t("auto.promptPh")} onChange={(e) => set({ prompt: e.target.value })} />
         <label className="fl">{t("auto.schedule")}</label>
         <ScheduleField value={f.schedule ?? ""} onChange={(v) => set({ schedule: v })} />
+        {f.schedule !== "webhook" && <><span /><PolicyPicker value={f.missPolicy} change={(missPolicy) => set({ missPolicy })} /></>}
         <label className="fl">{t("na.mode")}</label>
         <div>
           <ModeSeg value={f.mode || "sandbox"} onChange={(v) => set({ mode: v })} />

@@ -43,6 +43,7 @@ import { Popover, useMenu } from "../Popover";
 import { confirmDialog } from "../Confirm";
 import { addBranch, insertStep, moveNode, nodeAt, removeNode, type NodeRef } from "./wfsteps";
 import { ModeSeg, runPill, scheduleLabel } from "./Automation";
+import { PolicyPicker, TriggerNote } from "./CatchUp";
 import { workflowTemplates } from "./workflowTemplates";
 import { usePolling } from "../../lib/usePolling";
 import { errMsg } from "../../lib/errors";
@@ -74,7 +75,7 @@ function clean(w: Workflow): Workflow {
     ),
   };
 }
-const sig = (w: Workflow) => JSON.stringify({ n: w.name.trim(), d: w.description?.trim() || "", t: w.trigger, s: clean(w).steps });
+const sig = (w: Workflow) => JSON.stringify({ n: w.name.trim(), d: w.description?.trim() || "", t: w.trigger, p: w.missPolicy, s: clean(w).steps });
 
 /** The first thing that keeps a draft from being saved, said plainly, and where. */
 function problem(w: Workflow): { msg: string; at?: NodeRef } | null {
@@ -101,6 +102,7 @@ export function Workflows({ focus }: { focus?: string } = {}) {
   const [from, setFrom] = useState<Workflow | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const dirty = useRef(false);
+  const scheduleTick = useStore((s) => s.scheduleTick);
   const load = useCallback(
     () =>
       API.workflows().then(
@@ -123,7 +125,7 @@ export function Workflows({ focus }: { focus?: string } = {}) {
   });
   useEffect(() => {
     void load().then(pickInitial);
-  }, [load]);
+  }, [load, scheduleTick]);
   const pick = async (id: string | null) => {
     if (id === sel) return;
     if (dirty.current && !(await confirmDialog(t("wf.discardConfirm")))) return;
@@ -372,6 +374,7 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
   // keyed on the saved id, not on isNew: right after the first save base.id is
   // set while init (and so isNew) may still be the unsaved draft
   const runsOf = base.id;
+  const scheduleTick = useStore((s) => s.scheduleTick);
   const loadRuns = useCallback(
     () => (!runsOf ? Promise.resolve() : API.workflowRuns(runsOf).then((r) => setRuns(r.runs ?? []), () => setRuns([]))),
     [runsOf],
@@ -379,7 +382,7 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
   const live = runs?.find((r) => r.status === "running" || r.status === "waiting");
   useEffect(() => {
     void loadRuns();
-  }, [loadRuns]);
+  }, [loadRuns, scheduleTick]);
   usePolling(loadRuns, 2000, { enabled: !!live, immediate: false });
   // the run drawn onto the cards: the one going, else the one opened below
   const shown = live ?? runs?.find((r) => r.id === openRun) ?? null;
@@ -449,7 +452,9 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
           <Zap size={13} />
           {t("wf.when")}
         </span>
-        <TriggerPicker value={w.trigger} onChange={(v) => setW({ ...w, trigger: v })} />
+        <TriggerPicker value={w.trigger} onChange={(v) => setW({ ...w, trigger: v, missPolicy: v === "manual" || v === "webhook" ? undefined : w.missPolicy })} />
+        {w.trigger !== "manual" && w.trigger !== "webhook" && <PolicyPicker value={w.missPolicy} change={(missPolicy) => setW({ ...w, missPolicy })} />}
+        {!dirty && <TriggerNote job={base} />}
         {!dirty && base.nextRun && <span className="small muted">{t("auto.nextRun", { time: until(base.nextRun) })}</span>}
       </div>
       {hook && (
@@ -1240,6 +1245,7 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
     if (open) void API.workflowRun(r.id).then(setDetail, () => {});
   }, [open, r.id, r.status]);
   const rerun = async (from: string) => {
+    if (busy || !(await confirmDialog(t("catch.retry", { name: detail.name, step: from })))) return;
     setBusy(true);
     try {
       const x = await API.rerun(r.id, from);
@@ -1320,6 +1326,15 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
             );
           })}
           {detail.error && <div className="small errt">{detail.error}</div>}
+          {!live && detail.status === "failed" && detail.definition?.steps.map((s, i, stages) => {
+            if (stages.slice(0, i).some((p) => !top.some((v) => v.id === p.id && v.status === "completed")) || top.some((v) => v.id === s.id && v.status === "completed")) return null;
+            const after = stages.slice(i + 1).map((p) => p.name || p.id);
+            return <div className="box" key={s.id}>
+              <b>{t("catch.blocked", { step: s.name || s.id })}</b>
+              {after.length > 0 && <p className="small">{t("catch.after", { steps: after.join(", ") })}</p>}
+              <button className="btn sm" type="button" disabled={busy} onClick={() => void rerun(s.id)}>{t("auto.rerunFrom")}</button>
+            </div>;
+          })}
           {live && (
             <div className="acts sm">
               <button className="btn dng sm" type="button" onClick={cancel}>

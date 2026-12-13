@@ -291,9 +291,12 @@ export const API = {
 
   routines: () => api<{ routines: Routine[] }>("GET", "/api/routines"),
   createRoutine: (b: Partial<Routine>) => api<Routine>("POST", "/api/routines", b),
-  patchRoutine: (id: string, b: Partial<Pick<Routine, "name" | "prompt" | "schedule" | "enabled" | "mode">>) =>
+  patchRoutine: (id: string, b: Partial<Pick<Routine, "name" | "prompt" | "schedule" | "enabled" | "mode" | "missPolicy">>) =>
     api<Routine>("PATCH", `/api/routines/${enc(id)}`, b),
   deleteRoutine: (id: string) => api("DELETE", `/api/routines/${enc(id)}`),
+  missedFollowups: () => api<{ followups: Followup[] }>("GET", "/api/followups/missed"),
+  decideMiss: (kind: "routines" | "workflows" | "followups", id: string, agent: string, token: string, run: boolean) =>
+    api("POST", kind === "followups" ? `/api/agents/${enc(agent)}/followups/${enc(id)}/miss` : `/api/${kind}/${enc(id)}/miss`, { token, run }),
   runRoutine: (id: string) => api("POST", `/api/routines/${enc(id)}/run`),
   routineRuns: (id: string) => api<{ runs: RoutineRun[] }>("GET", `/api/routines/${enc(id)}/runs`),
   brief: () => api<{ preview: Brief; history: Brief[] }>("GET", "/api/brief"),
