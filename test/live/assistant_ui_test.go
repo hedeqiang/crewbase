@@ -12,9 +12,13 @@ import (
 
 	"github.com/hedeqiang/crewbase/apps/launch"
 	"github.com/hedeqiang/crewbase/apps/web"
+	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
+	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/features/heartbeat"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/browser/chrome"
 )
@@ -126,5 +130,62 @@ func TestAssistantUI(t *testing.T) {
 	click(`document.querySelector('.ib.bordered[aria-haspopup=menu]')`)
 	wait(`(()=>{const b=[...document.querySelectorAll('button.mi')].find(x=>/新对话|New chat/.test(x.innerText));const w=[...document.querySelectorAll('button.dk')].find(x=>/工作台|Workbench/.test(x.innerText));if(!b||!w)return false;b.click();w.click();return true})()`)
 	wait(`location.hash.startsWith("#/desk/work") && document.querySelectorAll("button.ci[data-session]").length>=3 && !!document.querySelector(".my-work")`)
-	t.Log("assistant, fresh conversation, work list and pending navigation verified")
+
+	// Use a real task projection, receipt and daily brief on the local server.
+	ss, err := a.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss.MustAppend(session.TypeInputQueued, a.ID(), agent.Input{ID: "read", Session: ss.ID(), Text: "QUERY81"})
+	ss.MustAppend(session.TypeInputClaimed, a.ID(), map[string]string{"id": "read"})
+	ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{Text: "QUERY81"})
+	ss.MustAppend(session.TypeTurnStart, a.ID(), agentloop.TurnStart{Input: "read"})
+	ss.MustAppend(session.TypeToolCall, a.ID(), session.ToolCallData{Call: llm.ToolCall{ID: "query", Name: "ds_query", Args: []byte("{}")}})
+	ss.MustAppend(session.TypeToolResult, a.ID(), llm.ToolResult{CallID: "query", Name: "ds_query", Content: "RECEIPT81"})
+	ss.MustAppend(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Message: llm.TextMessage("assistant", "RESULT81")})
+	ss.MustAppend(session.TypeTurnEnd, a.ID(), agentloop.TurnEnd{Status: "completed"})
+	for _, step := range [][3]string{{"1", "FIRST", "done"}, {"2", "SECOND", "doing"}, {"3", "THIRD", "blocked"}} {
+		ss.MustAppend("board/task", a.ID(), map[string]string{"id": step[0], "title": step[1], "status": step[2]})
+	}
+	hb := kernel.Use[*heartbeat.Service](h.Root(), heartbeat.ServiceKey)
+	now := time.Now()
+	hb.SetClock(func() time.Time { return time.Date(now.Year(), now.Month(), now.Day(), 11, 0, 0, 0, now.Location()) })
+	hb.CheckBrief(ctx, a)
+	click(`document.querySelector('.assistant-pin')`)
+	click(`document.querySelector('.reminder-bell')`)
+	click(`document.querySelector('.reminder-menu .notice-actions .btn')`)
+	wait(`document.querySelector(".work-notices")?.innerText.includes("今日工作简报")`)
+	click(`document.querySelector('.work-notices .notice-actions .btn')`)
+	wait(`!document.querySelector(".work-notices, .work-unread")`)
+	wait(`document.querySelector('.work-plan progress')?.value === 1 && document.querySelector('.work-plan progress')?.max === 3`)
+	click(`document.querySelector('.work-evidence summary')`)
+	wait(`document.querySelector(".work-evidence")?.innerText.includes("RECEIPT81")`)
+	click(`document.querySelector('.work-row:has(.work-evidence) footer .pri')`)
+	wait(`!document.querySelector(".work-main")?.innerText.includes("QUERY81")`)
+	click(`document.querySelectorAll('.work-tools .seg button')[2]`)
+	wait(`document.querySelector(".work-main")?.innerText.includes("QUERY81")`)
+	wait(`(()=>{const el=document.querySelector('.work-tools input'); if(!el)return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'SECOND');el.dispatchEvent(new Event('input',{bubbles:true}));return true})()`)
+	wait(`document.querySelector(".work-main")?.innerText.includes("SECOND") && !document.querySelector(".work-main").innerText.includes("THIRD") && document.querySelector(".work-plan progress").max===3`)
+
+	// Narrow layouts surface progress before the list and retain the full plan.
+	if err := page.SetViewport(ctx, 390, 844); err != nil {
+		t.Fatal(err)
+	}
+	wait(`document.querySelector(".agenda-toggle")?.offsetWidth>0 && !document.querySelector(".work-plan").offsetWidth`)
+	click(`document.querySelector('.agenda-toggle')`)
+	wait(`(()=>{const w=document.querySelector(".my-work");return w.scrollWidth<=w.clientWidth && document.querySelector(".work-plan").offsetWidth>0})()`)
+	if err := page.SetViewport(ctx, 1400, 900); err != nil {
+		t.Fatal(err)
+	}
+
+	// The inbox must route a send request back to its full preview, leaving
+	// the decision pending. Never connect a data source or send a message.
+	inbox := kernel.Use[*approval.Service](h.Root(), approval.ServiceKey)
+	child, done := context.WithCancel(ctx)
+	defer done()
+	go inbox.Ask(child, ss, approval.Request{CallID: "preview", Agent: a.ID(), Tool: "ds_send_lark", Category: "write", Summary: "Synthetic", Preview: "PREVIEW81"})
+	wait(`document.querySelectorAll('.ciapr .aprq button').length===1`)
+	click(`document.querySelector('.ciapr .aprq button')`)
+	wait(`document.querySelector('.personal-approval.wait .apreview[open]')?.innerText.includes("PREVIEW81") && /发送到飞书|Send to Feishu/.test(document.querySelector('.personal-approval .qs').innerText)`)
+	t.Log("assistant navigation, reminders, evidence, review, search, responsive progress and approval preview verified")
 }

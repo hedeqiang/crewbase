@@ -113,7 +113,9 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
     }
     return out;
   }, [proj.pins, proj.items]);
-  const opening = oneToOne && agent.kind === "assistant" && !!events && !err && !proj.items.length && idle;
+  // Activity in a different conversation should not hide this thread's shortcuts.
+  const opening = oneToOne && agent.kind === "assistant" && !!events && !err && !proj.items.length &&
+    !proj.openTurns.size && !pendingApprovalAgents.has(agent.id) && !agent.queue.some((x) => x.session === sessionId);
   return (
     <section className={opening ? "main assistant-start" : "main"}>
       <MsgCtx.Provider value={actions}>

@@ -5,7 +5,7 @@ import { getLang, t, type Key } from "../i18n";
 import { dayLabel, hhmm, plainPreview } from "../format";
 import { groups, overview, workTone, type Group } from "../lib/workbench";
 import { usePolling } from "../lib/usePolling";
-import { errMsg } from "../lib/errors";
+import { errMsg, errStatus } from "../lib/errors";
 import { getState, setDraftState, setState, newChat, openAssistant, openSession, openSubRun, toastError, useStore } from "../store";
 import { ListToggle } from "./Header";
 import { WorkNotices } from "./Reminders";
@@ -86,8 +86,18 @@ function Agenda({ active, schedule }: ReturnType<typeof overview>) {
   const summaries = useStore((s) => s.summaries);
   const [allPlans, setAllPlans] = useState(false);
   const [allDue, setAllDue] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   if (!active.length && !schedule.length) return null;
+  const plan = active.length === 1 ? active[0].progress : undefined;
   return <aside className="work-agenda">
+    <button type="button" className="agenda-toggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {active.length ? <><ListChecks size={16}/>{t("jobs.progressTitle")}</> : <><CalendarClock size={16}/>{t("jobs.schedule")}</>}
+      {!expanded && (plan ? <span className="plan-count">
+        <progress value={plan.done} max={plan.total} aria-label={t("jobs.progressTitle")}/>
+        {t("jobs.progressCount", plan)}
+      </span> : !active.length && <time dateTime={schedule[0].due}>{dueText(schedule[0].due!)}</time>)}
+      <ChevronRight size={15}/>
+    </button>
     {!!active.length && <section>
       <h2 title={t("jobs.taskNote")}><ListChecks size={17} />{t("jobs.progressTitle")}</h2>
       {active.slice(0, allPlans ? undefined : 3).map(({ session, rows, progress }) => {
@@ -142,6 +152,8 @@ function WorkList({ agent, canAct }: { agent: AgentView; canAct: boolean }) {
       setItems((await API.work(id)).items);
       setError("");
     } catch (e) {
+      const status = errStatus(e);
+      if (status === 401 || status === 403 || status === 404) setItems(undefined);
       setError(errMsg(e));
       throw e;
     }
@@ -186,6 +198,7 @@ function WorkList({ agent, canAct }: { agent: AgentView; canAct: boolean }) {
       <WorkNotices agent={id} />
       {error && <p role="alert">{error} <button className="btn sm" onClick={refresh}>{t("common.retry")}</button></p>}
       <div className="work-layout">
+        <Agenda {...data}/>
         <div className="work-main">
           <div className="work-tools">
             <div className="seg">
@@ -242,7 +255,6 @@ function WorkList({ agent, canAct }: { agent: AgentView; canAct: boolean }) {
           {rows.length > limit && <button className="btn sm" onClick={() => setLimit(limit + 25)}>{t("jobs.more")}</button>}
           {!!rows.length && <p className="work-footnote">{t("jobs.note")}</p>}
         </div>
-        <Agenda {...data}/>
       </div>
     </div>
   </div>;

@@ -52,7 +52,8 @@
 .work-empty { display: grid; justify-items: center; gap: 10px; padding: 60px 0; color: var(--muted); }
 .work-empty p { margin: 0; }
 .work-empty strong { font-weight: 500; color: var(--text2); font-size: var(--fs-14); }
-.work-agenda { border-left: 1px solid var(--border); padding-left: clamp(18px,2.8cqi,36px); min-width: 0; }
+.agenda-toggle { display: none; }
+.work-agenda { grid-area: 1 / 2; border-left: 1px solid var(--border); padding-left: clamp(18px,2.8cqi,36px); min-width: 0; }
 .work-agenda h2 { margin: 0 0 14px; font-weight: 600; font-size: var(--fs-14); min-height: 32px; }
 .work-agenda section + section { border-top: 1px solid var(--border); margin-top: 24px; padding-top: 18px; }
 .work-plan + .work-plan, .upcoming + .upcoming { margin-top: 18px; }
@@ -75,9 +76,18 @@
 .upcoming time span { color: var(--danger-text); }
 .work-agenda .linkbtn { margin-top: 12px; }
 @container (max-width: 820px) {
-  .work-layout:has(.work-agenda) { grid-template-columns: minmax(0,1fr); }
-  .work-agenda { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,240px),1fr)); gap: 22px; padding-left: 0; border-left: 0; }
+  .work-layout:has(.work-agenda) { grid-template-columns: minmax(0,1fr); gap: 16px; }
+  .work-agenda { grid-area: auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,240px),1fr)); gap: 22px; padding-left: 0; border-left: 0; }
   .work-agenda section + section { border-top: 0; margin: 0; padding-top: 0; }
+  .agenda-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding-block: 8px; font-weight: 550; }
+  .agenda-toggle .plan-count { margin: 0; flex: 1; justify-content: flex-end; font-weight: 400; }
+  .agenda-toggle progress { max-width: 130px; }
+  .agenda-toggle time { margin-left: auto; font-size: var(--fs-12); color: var(--text2); }
+  .agenda-toggle svg:last-child { margin-left: auto; color: var(--muted); }
+  .agenda-toggle[aria-expanded=false] ~ section { display: none; }
+  .agenda-toggle[aria-expanded=true] svg:last-child { transform: rotate(90deg); }
+  .agenda-toggle[aria-expanded=true] + section h2 { display: none; }
+  .work-agenda:has(.agenda-toggle[aria-expanded=true]) { row-gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--border); }
 }
 @container (max-width: 600px) {
   .work-page { padding: 18px 16px 42px; }
