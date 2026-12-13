@@ -218,6 +218,10 @@ func TestSDKAPI(t *testing.T) {
 		switch {
 		case strings.Contains(r.URL.Path, "tenant_access_token"):
 			json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "t-abc", "expire": 7200})
+		case r.URL.Path == "/open-apis/im/v1/messages/om_empty/reply":
+			json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{}})
+		case r.URL.Query().Get("receive_id_type") == "open_id":
+			json.NewEncoder(w).Encode(map[string]any{"code": 0})
 		case r.URL.Path == "/open-apis/im/v1/messages/om_bad":
 			json.NewEncoder(w).Encode(map[string]any{"code": 230001, "msg": "bad message"})
 		default:
@@ -237,6 +241,12 @@ func TestSDKAPI(t *testing.T) {
 	}
 	if id, err := api.Reply(context.Background(), "om_1", "interactive", "{}"); err != nil || id != "om_new" {
 		t.Fatal(id, err)
+	}
+	if _, err := api.Create(context.Background(), "ou_empty", "interactive", "{}"); err == nil {
+		t.Fatal("missing create receipt treated as delivery")
+	}
+	if _, err := api.Reply(context.Background(), "om_empty", "interactive", "{}"); err == nil {
+		t.Fatal("missing reply receipt treated as delivery")
 	}
 	if err := api.Patch(context.Background(), "om_bad", "{}"); err == nil || !strings.Contains(err.Error(), "230001") {
 		t.Fatal(err)

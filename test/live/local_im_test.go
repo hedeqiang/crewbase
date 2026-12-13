@@ -43,9 +43,8 @@ func (o *observedLocal) Stream(ctx context.Context, req llm.Request, onChunk fun
 	return o.Adapter.Stream(ctx, req, onChunk)
 }
 
-// Run against a local OpenAI-compatible model with CREWBASE_LOCAL_MODEL
-// and CREWBASE_LOCAL_URL (including /v1). Only the IM transport is simulated.
-func TestLocalIM(t *testing.T) {
+func localAgent(t *testing.T) (*imtest.Env, *agent.Agent, *observedLocal) {
+	t.Helper()
 	model, base := os.Getenv("CREWBASE_LOCAL_MODEL"), os.Getenv("CREWBASE_LOCAL_URL")
 	if model == "" || base == "" {
 		t.Skip("set CREWBASE_LOCAL_MODEL and CREWBASE_LOCAL_URL")
@@ -73,6 +72,14 @@ func TestLocalIM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return e, a, obs
+}
+
+// Run against a local OpenAI-compatible model with CREWBASE_LOCAL_MODEL
+// and CREWBASE_LOCAL_URL (including /v1). Only the IM transport is simulated.
+func TestLocalIM(t *testing.T) {
+	e, a, obs := localAgent(t)
+	model := a.Spec().Models[0].Model
 	f := imtest.NewFake()
 	g, err := im.Start(e.Host.Root(), "test", im.Config{DefaultAgent: a.ID(), AllowUsers: []string{"tester"}, RelayReplies: true, RatePerMinute: 6000, StateDir: t.TempDir()}, func(*im.Gateway) (im.Transport, error) { return f, nil })
 	if err != nil {

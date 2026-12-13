@@ -391,7 +391,10 @@ func (a sdkAPI) Create(ctx context.Context, chat, msgType, content string) (stri
 		}
 		return "", a.fail("create message", err, 0, "")
 	}
-	return str(resp.Data.MessageId), nil
+	if resp.Data == nil || strings.TrimSpace(str(resp.Data.MessageId)) == "" {
+		return "", errors.New("feishu create message: missing message ID")
+	}
+	return *resp.Data.MessageId, nil
 }
 
 func (a sdkAPI) Reply(ctx context.Context, msgID, msgType, content string) (string, error) {
@@ -403,7 +406,10 @@ func (a sdkAPI) Reply(ctx context.Context, msgID, msgType, content string) (stri
 		}
 		return "", a.fail("reply message", err, 0, "")
 	}
-	return str(resp.Data.MessageId), nil
+	if resp.Data == nil || strings.TrimSpace(str(resp.Data.MessageId)) == "" {
+		return "", errors.New("feishu reply message: missing message ID")
+	}
+	return *resp.Data.MessageId, nil
 }
 
 func (a sdkAPI) Patch(ctx context.Context, msgID, content string) error {
