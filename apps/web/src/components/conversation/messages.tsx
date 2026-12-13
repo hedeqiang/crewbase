@@ -29,6 +29,7 @@ import { LiveThought, Segment, ThoughtRow, thoughtMs, timeline } from "./timelin
 import { splitStarters, Starters } from "./other";
 import { AutoDraftBtn, AutoDraftSlot } from "./autoDraft";
 import { SkillDraftBtn, SkillDraftSlot } from "./skillDraft";
+import { LibrarySources } from "./LibrarySources";
 import { TurnTrace } from "./TurnTrace";
 
 const MediaCard = lazyRetry(() => import("../Media").then((m) => ({ default: m.MediaCard })));
@@ -566,6 +567,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
             </div>
           </div>
         )}
+        {!it.open && agent && <LibrarySources parts={it.parts} agent={agent} />}
         {!it.open && <TurnTrace parts={it.parts} stats={answer?.stats} turnStart={it.time} />}
       </div>
     </div>

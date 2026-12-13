@@ -83,3 +83,8 @@ button.tlrow:focus-visible { outline: 2px solid var(--accent); outline-offset: -
   .thinkpulse, .tlitem.think.live .tll, .tlitem .stepbody, .tl .thinkmd.mt { animation: none !important; }
   .tlitem.think.live .tll { color: var(--text2); background: none; }
 }
+
+.library-sources { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--border2); }
+.library-sources .tlrow { flex-wrap: wrap; }
+.library-sources .source-name { flex: 1 1 160px; overflow-wrap: anywhere; }
+.library-sources code { font-size: var(--fs-12); color: var(--muted); }

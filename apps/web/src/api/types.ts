@@ -157,7 +157,25 @@ export interface ToolCall {
   name: string;
   args: unknown;
 }
+export interface LibraryReference {
+  team: string;
+  id: number;
+  created: string;
+  name: string;
+  sha256: string;
+  digest: string;
+  from: number;
+  to: number;
+  heading?: string;
+}
+
+export interface LibraryEvidence extends LibraryReference {
+  text: string;
+  archived: boolean;
+}
+
 export interface ToolResult {
+  data?: unknown;
   callId: string;
   name?: string;
   content: string;
