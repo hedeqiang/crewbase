@@ -166,6 +166,8 @@ func toFollowup(j schedule.Job) (Followup, error) {
 	if due.IsZero() {
 		if j.Miss != nil {
 			due = j.Miss.At
+		} else if at, err := time.Parse(time.RFC3339, strings.TrimPrefix(j.Spec, "at ")); err == nil {
+			due = at
 		} else {
 			due = j.LastFire
 		}

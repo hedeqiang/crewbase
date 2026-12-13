@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { missedItems } from "../src/components/missed.ts";
+import { missedItems, triggerTime, needsRemoval } from "../src/components/missed.ts";
 
 test("missed decisions exclude handled or disabled jobs and retain original scope", () => {
   const miss = { at: "2026-12-01T10:00:00Z", state: "pending", token: "t" } as const;
@@ -19,4 +19,13 @@ test("parallel owners and approval text stay visible in the review", () => {
   const [item] = missedItems([], [w], []);
   assert.deepEqual(item.agents, ["a", "b"]);
   assert.deepEqual(item.instructions, ["s · a · build", "t · b · test", "g · publish?"]);
+});
+
+test("failed follow-ups keep their due date and can only be removed after a decision", () => {
+  const f = { id: "f", agent: "a", session: "s", note: "check", due: "2026-12-01T10:00:00Z", set: "", scheduleError: "interrupted" };
+  const [item] = missedItems([], [], [f]);
+  assert.equal(triggerTime(item), f.due);
+  assert.equal(needsRemoval(item), true);
+  assert.equal(needsRemoval({ ...item, kind: "routines" }), false);
+  assert.equal(needsRemoval({ ...item, miss: { at: f.due, state: "pending", token: "pending" } }), false);
 });

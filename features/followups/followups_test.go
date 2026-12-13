@@ -296,3 +296,27 @@ func TestMissedFollowupRejectsAgentTeamMove(t *testing.T) {
 		t.Fatal(err, a.Queue())
 	}
 }
+
+func TestFailedFollowupShowsOriginalDeadlineUntilRemoved(t *testing.T) {
+	clk := &clock{t: time.Now().Truncate(time.Second)}
+	e := newEnv(t, t.TempDir(), clk)
+	a, _ := e.agents.Create(agent.Spec{Name: "Kai"})
+	a.Pause()
+	due := clk.now().Add(time.Hour)
+	f, err := e.s.Set(a.ID(), "", due, "check status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Update(func(sp *agent.Spec) { sp.Team = "elsewhere" }); err != nil {
+		t.Fatal(err)
+	}
+	clk.add(time.Hour + 20*time.Second)
+	e.sched.Tick(t.Context())
+	got := e.s.List(a.ID())
+	if len(got) != 1 || got[0].ScheduleError == "" || got[0].Miss != nil || !got[0].Due.Equal(due) {
+		t.Fatal(got)
+	}
+	if err := e.s.Cancel(a.ID(), f.ID); err != nil || len(e.s.List(a.ID())) != 0 || len(a.Queue()) != 0 {
+		t.Fatal(err)
+	}
+}

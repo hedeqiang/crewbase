@@ -6,9 +6,17 @@ export type MissedItem = TriggerState & {
   id: string;
   name: string;
   session?: string;
+  due?: string;
+  lastRun?: string;
   agents: string[];
   instructions: string[];
 };
+
+export function needsRemoval(x: MissedItem): boolean {
+  return x.kind === "followups" && !!x.scheduleError && !x.miss?.token;
+}
+
+export const triggerTime = (x: MissedItem) => x.miss?.at ?? x.due ?? x.lastRun;
 
 export function missedItems(routines: Routine[], workflows: Workflow[], followups: Followup[]): MissedItem[] {
   const out: MissedItem[] = [];
@@ -25,5 +33,5 @@ export function missedItems(routines: Routine[], workflows: Workflow[], followup
   for (const f of followups) {
     if (needs(f)) out.push({ ...f, kind: "followups", name: f.note, agents: [f.agent], instructions: [] });
   }
-  return out.sort((a, b) => Date.parse(b.miss?.at ?? "1970-01-01") - Date.parse(a.miss?.at ?? "1970-01-01"));
+  return out.sort((a, b) => Date.parse(triggerTime(b) ?? "1970-01-01") - Date.parse(triggerTime(a) ?? "1970-01-01"));
 }
