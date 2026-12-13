@@ -84,7 +84,9 @@ func lineOf(e session.Event) *LastLine {
 		}
 	case session.TypeApprovalAsked:
 		var r approval.Request
-		_ = e.Decode(&r)
+		if e.Decode(&r) != nil || r.DesktopOnly {
+			return nil
+		}
 		text = r.Summary
 	default:
 		return nil

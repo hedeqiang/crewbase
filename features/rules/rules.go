@@ -689,6 +689,17 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		log := c.Log()
 		tools.PreExecute.Use(c, e.Middleware)
+		// Guards are run again after a person answers. A block added
+		// while the card was open must still win.
+		tools.Guard.Listen(c, func(_ context.Context, d *tools.Decision) (string, bool) {
+			if d.Call == nil || d.Verdict != tools.Ask {
+				return "", false
+			}
+			e.mu.Lock()
+			r := e.evalForModeLocked(d.Call.Agent, d.Category, d.Call.Mode)
+			e.mu.Unlock()
+			return r.reason, r.verdict == Block
+		})
 		tools.OnRemember.Listen(c, func(r tools.Remembered) { e.onRemember(log, r) })
 		approval.Asked.Listen(c, e.onAsked)
 		approval.Decided.Listen(c, e.onDecided)

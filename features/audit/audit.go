@@ -156,8 +156,8 @@ var Plugin = kernel.Register(kernel.Spec{
 			if actor == "" {
 				actor = "unknown"
 			}
-			rec(Entry{Type: TypeApprovalDecided, Actor: actor, Data: map[string]any{
-				"callId": d.CallID, "outcome": string(d.Outcome), "remember": d.Remember, "confirmed": d.Confirmed, "message": d.Message,
+			rec(Entry{Type: TypeApprovalDecided, Actor: actor, Agent: d.Agent, Session: d.Session, Data: map[string]any{
+				"callId": d.CallID, "tool": d.Tool, "category": d.Category, "grantedByCall": d.GrantedByCall, "outcome": string(d.Outcome), "remember": d.Remember, "confirmed": d.Confirmed, "message": d.Message,
 			}})
 		})
 		rules.Changed.Listen(c, func(struct{}) {

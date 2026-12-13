@@ -63,7 +63,7 @@ func (h *handlers) approvalHistory(_ context.Context, r *gateway.Request) (any, 
 			switch e.Type {
 			case session.TypeApprovalAsked:
 				var req approval.Request
-				if e.Decode(&req) == nil {
+				if e.Decode(&req) == nil && (!req.DesktopOnly || (r.Device == "desktop" && r.DeviceID == "")) {
 					asked[req.CallID] = len(items)
 					items = append(items, historyItem{Request: req})
 				}

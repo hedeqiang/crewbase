@@ -140,8 +140,25 @@ type PolicyData struct {
 	Policy string `json:"policy"`
 }
 
+// DesktopEvent reports whether an approval event is for the local desktop only.
+func DesktopEvent(e session.Event) bool {
+	if e.Type != session.TypeApprovalAsked && e.Type != session.TypeApprovalDecided {
+		return false
+	}
+	var flag struct {
+		DesktopOnly bool `json:"desktopOnly"`
+	}
+	return e.Decode(&flag) != nil || flag.DesktopOnly
+}
+
 type DecidedData struct {
-	CallID string `json:"callId"`
+	DesktopOnly   bool   `json:"desktopOnly,omitempty"`
+	Session       string `json:"session,omitempty"`
+	Agent         string `json:"agent,omitempty"`
+	Tool          string `json:"tool,omitempty"`
+	Category      string `json:"category,omitempty"`
+	GrantedByCall string `json:"grantedByCall,omitempty"`
+	CallID        string `json:"callId"`
 	Decision
 }
 
@@ -157,6 +174,7 @@ type Service struct {
 	timeout    time.Duration
 	mu         sync.Mutex
 	responders []Responder
+	active     map[string]bool
 }
 
 func NewService(h *kernel.Host, timeout time.Duration) *Service {
@@ -198,15 +216,28 @@ var errAudit = errors.New("approval: audit write failed")
 // question and the answer are written to the session log; if either write
 // fails the result is unavailable.
 func (s *Service) Ask(ctx context.Context, ss *session.Session, req Request) Decision {
+	if ss == nil || req.CallID == "" {
+		return Decision{Outcome: OutcomeUnavailable, Message: "missing session or call ID"}
+	}
+	// Responders route by call ID. Two simultaneous requests with that
+	// ID must never race to receive the same person's answer.
+	s.mu.Lock()
+	if s.active[req.CallID] {
+		s.mu.Unlock()
+		return Decision{Outcome: OutcomeUnavailable, Message: "approval already pending"}
+	}
+	if s.active == nil {
+		s.active = map[string]bool{}
+	}
+	s.active[req.CallID] = true
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); delete(s.active, req.CallID); s.mu.Unlock() }()
+	req.Session = ss.ID()
 	if req.Asked.IsZero() {
 		req.Asked = time.Now().UTC()
 	}
-	if Policy(ss) == PolicyNever {
-		d := Decision{Outcome: OutcomeRejected, Message: "approval policy is never", By: "policy"}
-		if _, err := ss.Append(session.TypeApprovalDecided, req.Agent, DecidedData{CallID: req.CallID, Decision: d}); err != nil && s.host != nil {
-			s.host.Log().Warn("approval: failed to append policy decision", "callId", req.CallID, "err", err)
-		}
-		return d
+	if d, blocked := blockedDecision(ctx, ss); blocked {
+		return s.record(ss, req, d, "")
 	}
 	// Responders that take answers from elsewhere (the inbox) are ready
 	// before the question is announced: a client that answers the moment it
@@ -221,6 +252,12 @@ func (s *Service) Ask(ctx context.Context, ss *session.Session, req Request) Dec
 	Asked.Emit(kernel.For(s.host, req.Agent), req)
 
 	d := s.dispatch(ctx, req)
+	for _, p := range prepared {
+		p.unprepare(req.CallID)
+	}
+	if changed, blocked := blockedDecision(ctx, ss); blocked {
+		d = changed
+	}
 	if !d.Outcome.Valid() {
 		d = Decision{Outcome: OutcomeUnavailable, Message: "invalid responder answer"}
 	}
@@ -233,7 +270,31 @@ func (s *Service) Ask(ctx context.Context, ss *session.Session, req Request) Dec
 	if req.Elicit == nil || d.Outcome != OutcomeAllowedOnce {
 		d.Values = nil
 	}
-	dd := DecidedData{CallID: req.CallID, Decision: d}
+	return s.record(ss, req, d, "")
+}
+
+func blockedDecision(ctx context.Context, ss *session.Session) (Decision, bool) {
+	switch {
+	case ctx.Err() != nil:
+		return Decision{Outcome: OutcomeCancelled, By: "system", Message: "tool call cancelled"}, true
+	case ss.Meta().Deleted:
+		return Decision{Outcome: OutcomeCancelled, By: "system", Message: "session deleted"}, true
+	case Policy(ss) == PolicyNever:
+		return Decision{Outcome: OutcomeRejected, By: "policy", Message: "approval policy is never"}, true
+	}
+	return Decision{}, false
+}
+
+// RecordGrant records consumption of an already matched, single-use parked grant.
+func (s *Service) RecordGrant(ctx context.Context, ss *session.Session, req Request, original string) Decision {
+	if d, blocked := blockedDecision(ctx, ss); blocked {
+		return s.record(ss, req, d, original)
+	}
+	return s.record(ss, req, Decision{Outcome: OutcomeAllowedOnce, By: "earlier approval"}, original)
+}
+
+func (s *Service) record(ss *session.Session, req Request, d Decision, original string) Decision {
+	dd := DecidedData{DesktopOnly: req.DesktopOnly, CallID: req.CallID, Decision: d, Agent: req.Agent, Session: ss.ID(), Tool: req.Tool, Category: req.Category, GrantedByCall: original}
 	if req.Elicit != nil && req.Elicit.Mode == "secret" {
 		// Never write submitted secret values into session logs or broadcast events.
 		dd.Values = nil
@@ -303,6 +364,9 @@ func (s *Service) dispatch(ctx context.Context, req Request) Decision {
 	for range rs {
 		select {
 		case x := <-ch:
+			if cctx.Err() != nil {
+				return Decision{Outcome: OutcomeUnavailable, Message: "approval timed out"}
+			}
 			if x.ok {
 				return x.d // first responder to answer claims it
 			}
@@ -325,8 +389,9 @@ type Inbox struct {
 }
 
 type pendingItem struct {
-	req Request
-	ch  chan Decision
+	req     Request
+	ch      chan Decision
+	decided bool
 }
 
 func NewInbox(onChange func()) *Inbox {
@@ -352,9 +417,12 @@ func (b *Inbox) prepare(req Request) {
 
 func (b *Inbox) unprepare(callID string) {
 	b.mu.Lock()
+	_, ok := b.pending[callID]
 	delete(b.pending, callID)
 	b.mu.Unlock()
-	b.notify()
+	if ok {
+		b.notify()
+	}
 }
 
 func (b *Inbox) Respond(ctx context.Context, req Request) (Decision, bool) {
@@ -362,6 +430,10 @@ func (b *Inbox) Respond(ctx context.Context, req Request) (Decision, bool) {
 	// waiting in it); a direct caller gets a fresh one.
 	b.mu.Lock()
 	it, ok := b.pending[req.CallID]
+	if ctx.Err() != nil || (ok && !it.req.Asked.Equal(req.Asked)) {
+		b.mu.Unlock()
+		return Decision{}, false
+	}
 	if !ok {
 		it = &pendingItem{req: req, ch: make(chan Decision, 1)}
 		b.pending[req.CallID] = it
@@ -372,7 +444,9 @@ func (b *Inbox) Respond(ctx context.Context, req Request) (Decision, bool) {
 	}
 	defer func() {
 		b.mu.Lock()
-		delete(b.pending, req.CallID)
+		if b.pending[req.CallID] == it {
+			delete(b.pending, req.CallID)
+		}
 		b.mu.Unlock()
 		b.notify()
 	}()
@@ -390,7 +464,9 @@ func (b *Inbox) Pending() []Request {
 	defer b.mu.Unlock()
 	out := make([]Request, 0, len(b.pending))
 	for _, it := range b.pending {
-		out = append(out, it.req)
+		if !it.decided {
+			out = append(out, it.req)
+		}
 	}
 	for i := 1; i < len(out); i++ {
 		for j := i; j > 0 && out[j].Asked.Before(out[j-1].Asked); j-- {
@@ -402,18 +478,24 @@ func (b *Inbox) Pending() []Request {
 
 // Decide answers a pending request. Returns false if it is not pending.
 func (b *Inbox) Decide(callID string, d Decision) bool {
+	return b.decide(callID, time.Time{}, d)
+}
+
+// DecidePending binds the answer to the request checked by the API.
+func (b *Inbox) DecidePending(req Request, d Decision) bool {
+	return b.decide(req.CallID, req.Asked, d)
+}
+
+func (b *Inbox) decide(id string, asked time.Time, d Decision) bool {
 	b.mu.Lock()
-	it, ok := b.pending[callID]
-	b.mu.Unlock()
-	if !ok {
+	defer b.mu.Unlock()
+	it := b.pending[id]
+	if it == nil || it.decided || (!asked.IsZero() && !it.req.Asked.Equal(asked)) {
 		return false
 	}
-	select {
-	case it.ch <- d:
-		return true
-	default:
-		return false
-	}
+	it.decided = true
+	it.ch <- d
+	return true
 }
 
 // InboxKey is the service key of the desktop inbox.

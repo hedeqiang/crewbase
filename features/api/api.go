@@ -175,7 +175,13 @@ var Plugin = kernel.Register(kernel.Spec{
 
 // bridgeEvents forwards kernel events to the gateway's SSE stream.
 func bridgeEvents(c *kernel.Context, hub *gateway.Hub, agents *agent.Registry) {
-	session.OnEvent.Listen(c, func(a session.Appended) { hub.Publish("session.event", a.Event) })
+	session.OnEvent.Listen(c, func(a session.Appended) {
+		if approval.DesktopEvent(a.Event) {
+			hub.PublishDesktop("session.event", a.Event)
+			return
+		}
+		hub.Publish("session.event", a.Event)
+	})
 	agent.StatusChanged.Listen(c, func(e agent.StatusEvent) { hub.Publish("agent.status", e) })
 	// the agent's view is read and sent under one lock: changes made
 	// at once from different goroutines (a message queued, the loop

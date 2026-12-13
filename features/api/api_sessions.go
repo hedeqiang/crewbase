@@ -2,8 +2,11 @@ package api
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/hedeqiang/crewbase/capabilities/approval"
 
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/gateway"
@@ -50,6 +53,9 @@ func (h *handlers) sessionEvents(_ context.Context, r *gateway.Request) (any, er
 	}
 	since, _ := strconv.ParseInt(r.HTTP.URL.Query().Get("since"), 10, 64)
 	evs := ss.Since(since)
+	if r.Device != "desktop" || r.DeviceID != "" {
+		evs = slices.DeleteFunc(evs, approval.DesktopEvent)
+	}
 	if evs == nil {
 		evs = []session.Event{}
 	}

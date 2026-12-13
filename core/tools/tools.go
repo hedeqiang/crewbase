@@ -463,25 +463,21 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 		svc, ok := kernel.Lookup[*approval.Service](c, approval.ServiceKey)
 		dd := approval.Decision{Outcome: approval.OutcomeUnavailable, Message: "approval service unavailable"}
 		if ok && ss != nil {
-			key := grantKey(call.Agent, ss.ID(), call.Name, call.Args)
-			if r.park.take(key) {
-				// the person approved this exact call while it was parked
-				dd = approval.Decision{Outcome: approval.OutcomeAllowedOnce, By: "earlier approval"}
-				if _, err := ss.Append(session.TypeApprovalDecided, call.Agent, approval.DecidedData{CallID: call.ID, Decision: dd}); err != nil && r.host != nil {
-					r.host.Log().Warn("tools: failed to append approval decision", "agent", call.Agent, "callId", call.ID, "err", err)
-				}
+			key := grantKey(call, tool, dec)
+			req := approval.Request{
+				CallID: call.ID, Session: ss.ID(), Agent: call.Agent, Tool: call.Name,
+				Category: dec.Category, Summary: dec.Summary, Reason: dec.Reason, Preview: dec.Preview,
+				Rememberable: dec.Rememberable, ConfirmRemember: dec.ConfirmRemember,
+			}
+			if original := r.park.take(key); original != "" {
+				dd = svc.RecordGrant(ctx, ss, req, original)
 			} else {
-				req := approval.Request{
-					CallID: call.ID, Session: ss.ID(), Agent: call.Agent, Tool: call.Name,
-					Category: dec.Category, Summary: dec.Summary, Reason: dec.Reason, Preview: dec.Preview,
-					Rememberable: dec.Rememberable, ConfirmRemember: dec.ConfirmRemember,
-				}
 				var parked bool
 				dd, parked = r.ask(ctx, call.Agent, call.ID,
 					func(actx context.Context) approval.Decision { return svc.Ask(actx, ss, req) },
 					func(late approval.Decision) {
 						if late.Outcome == approval.OutcomeAllowedOnce {
-							r.park.grant(key)
+							r.park.grant(key, call.ID)
 							if late.Remember {
 								OnRemember.Emit(d, Remembered{Agent: call.Agent, Category: dec.Category, Confirmed: late.Confirmed || !dec.ConfirmRemember})
 							}
@@ -501,6 +497,15 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 				msg += ": " + dd.Message
 			}
 			exe.Result, exe.Denied = Errorf("not approved (%s). Re-plan without this action or ask the user.", msg), true
+			return r.finish(ctx, d, exe, true)
+		}
+		current, visible := r.Get(call.Agent, call.Name)
+		if !visible || current != tool || ctx.Err() != nil || ss.Meta().Deleted || approval.Policy(ss) == approval.PolicyNever {
+			exe.Result, exe.Denied = Errorf("denied: the tool or session changed during approval"), true
+			return r.finish(ctx, d, exe, true)
+		}
+		if reason, denied := Guard.Run(d, ctx, dec); denied {
+			exe.Result, exe.Denied = Errorf("denied: %s", reason), true
 			return r.finish(ctx, d, exe, true)
 		}
 		if dd.Remember {

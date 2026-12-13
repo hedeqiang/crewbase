@@ -12,12 +12,13 @@ package tools
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -47,14 +48,29 @@ type parking struct {
 	mu      sync.Mutex
 	waiting map[string]map[chan struct{}]string // agent → park signal → id of the call waiting for approval
 	sticky  map[string]bool                     // agent parked: later waits in the same turn park at once
-	grants  map[string]time.Time                // grantKey → expiry
+	grants  map[grantScope]grant
 	lateSeq uint64
 	late    map[string]map[uint64]context.CancelFunc // agent → late-waiter cancels
 }
 
-func grantKey(agent, session, tool string, args []byte) string {
-	h := sha256.Sum256(args)
-	return agent + "\x00" + session + "\x00" + tool + "\x00" + hex.EncodeToString(h[:])
+type grantScope struct {
+	agent, session string
+	tool           *Tool
+	review         [32]byte
+	policy, mode   int64
+}
+type grant struct {
+	expires  time.Time
+	original string
+}
+
+// Bind a parked answer to the reviewed execution context, including the
+// registration and the policy revision. A new call ID alone may differ.
+func grantKey(call Call, tool *Tool, dec *Decision) grantScope {
+	policy, _ := call.Session.Last(session.TypeApprovalPolicy)
+	mode, _ := call.Session.Last(session.TypeModeChanged)
+	review, _ := json.Marshal([]any{call.Name, []byte(call.Args), call.Mode, call.Workspace, call.Roots, call.ReadRoots, call.Offline, dec.Category, dec.Summary, dec.Preview, dec.Reason, dec.Rememberable, dec.ConfirmRemember})
+	return grantScope{call.Agent, call.Session.ID(), tool, sha256.Sum256(review), policy.Seq, mode.Seq}
 }
 
 func (p *parking) wait(agent, callID string) chan struct{} {
@@ -137,31 +153,31 @@ func (r *Registry) WaitingCalls(agent string) []string {
 	return out
 }
 
-func (p *parking) grant(key string) {
+func (p *parking) grant(key grantScope, original string) {
 	p.mu.Lock()
 	if p.grants == nil {
-		p.grants = map[string]time.Time{}
+		p.grants = map[grantScope]grant{}
 	}
 	now := time.Now()
 	for k, exp := range p.grants {
-		if now.After(exp) {
+		if now.After(exp.expires) {
 			delete(p.grants, k)
 		}
 	}
-	p.grants[key] = now.Add(GrantTTL)
+	p.grants[key] = grant{now.Add(GrantTTL), original}
 	p.mu.Unlock()
 }
 
 // take consumes a live grant for key.
-func (p *parking) take(key string) bool {
+func (p *parking) take(key grantScope) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	exp, ok := p.grants[key]
-	if !ok {
-		return false
-	}
+	g := p.grants[key]
 	delete(p.grants, key)
-	return time.Now().Before(exp)
+	if time.Now().Before(g.expires) {
+		return g.original
+	}
+	return ""
 }
 
 func (p *parking) trackLate(agent string, cancel context.CancelFunc) uint64 {
@@ -195,6 +211,11 @@ func (r *Registry) CancelParked(agent string) {
 	r.park.mu.Lock()
 	m := r.park.late[agent]
 	delete(r.park.late, agent)
+	for k := range r.park.grants {
+		if k.agent == agent {
+			delete(r.park.grants, k)
+		}
+	}
 	delete(r.park.sticky, agent)
 	r.park.mu.Unlock()
 	for _, cancel := range m {
@@ -207,6 +228,7 @@ func (r *Registry) CancelAllParked() {
 	r.park.mu.Lock()
 	all := r.park.late
 	r.park.late = nil
+	r.park.grants = nil
 	r.park.sticky = nil
 	r.park.mu.Unlock()
 	for _, m := range all {

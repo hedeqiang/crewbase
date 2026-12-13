@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -474,5 +475,43 @@ func TestRepickTheFirstModelEndsTheFallback(t *testing.T) {
 	do(t, base, tok, "PATCH", "/api/agents/"+id, map[string]any{"modelRefs": []string{"mock/default", "mock/second"}, "session": ss.ID()})
 	if len(ss.Events()) != n {
 		t.Fatal("an unchanged pick wrote an event")
+	}
+}
+
+func TestDesktopOnlyApproval(t *testing.T) {
+	base, h := start(t)
+	svc := kernel.Use[*approval.Service](h.Root(), approval.ServiceKey)
+	ss, _ := kernel.Use[*session.Store](h.Root(), session.ServiceKey).Create(session.Meta{})
+	const mobile = "mobile-token-xxxxxxxxxxxxxxxxxxxxxxxx"
+	asked := make(chan struct{}, 1)
+	approval.Asked.Listen(h.Root(), func(approval.Request) { asked <- struct{}{} })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan approval.Decision, 1)
+	go func() { done <- svc.Ask(ctx, ss, approval.Request{CallID: "private", DesktopOnly: true}) }()
+	select {
+	case <-asked:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if code, out := do(t, base, mobile, "GET", "/api/approvals", nil); code != 200 || len(out["pending"].([]any)) != 0 {
+		t.Fatal(code, out)
+	}
+	if code, out := do(t, base, mobile, "GET", "/api/sessions/"+ss.ID()+"/events", nil); code != 200 || strings.Contains(fmt.Sprint(out), "private") {
+		t.Fatal(code, out)
+	}
+	if code, _ := do(t, base, tok, "POST", "/api/approvals/private", map[string]string{"asked": "2025-01-01T00:00:00Z", "outcome": "allowed-once"}); code != 404 {
+		t.Fatal(code)
+	}
+	for _, outcome := range []string{"allowed-once", "rejected"} {
+		if code, _ := do(t, base, mobile, "POST", "/api/approvals/private", map[string]string{"outcome": outcome}); code != 404 {
+			t.Fatal(code)
+		}
+	}
+	if code, _ := do(t, base, tok, "POST", "/api/approvals/private", map[string]string{"outcome": "rejected"}); code != 200 {
+		t.Fatal(code)
+	}
+	if d := <-done; d.Outcome != approval.OutcomeRejected {
+		t.Fatal(d)
 	}
 }

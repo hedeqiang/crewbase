@@ -46,3 +46,50 @@ func TestInboxDecideOnAskedEvent(t *testing.T) {
 		t.Fatalf("inbox not emptied: %+v", p)
 	}
 }
+
+func TestOneAnswerAndRecheckWhileWaiting(t *testing.T) {
+	for _, action := range []string{"delete", "policy", "approve", "disk"} {
+		t.Run(action, func(t *testing.T) {
+			h := kernel.NewHost(nil)
+			defer h.Close()
+			svc := NewService(h, time.Second)
+			in := NewInbox(nil)
+			svc.AddResponder(h.Root(), in)
+			store, _ := session.NewStore(h, "")
+			ss, _ := store.Create(session.Meta{})
+			other, _ := store.Create(session.Meta{})
+			req := Request{CallID: "same", Agent: "kai", Tool: "send", Rememberable: true}
+			Asked.Listen(h.Root(), func(r Request) {
+				if r.Session != ss.ID() {
+					t.Error("wrong scope")
+					return
+				}
+				if svc.Ask(t.Context(), other, req).Outcome != OutcomeUnavailable {
+					t.Error("duplicate request accepted")
+				}
+				stale := r
+				stale.Asked = r.Asked.Add(-time.Second)
+				if in.DecidePending(stale, Decision{Outcome: OutcomeAllowedOnce}) {
+					t.Error("stale response accepted")
+				}
+				switch action {
+				case "delete":
+					if err := ss.UpdateMeta(func(m *session.Meta) { m.Deleted = true }); err != nil {
+						t.Error(err)
+					}
+				case "policy":
+					ss.MustAppend(session.TypeApprovalPolicy, "", PolicyData{Policy: PolicyNever})
+				case "disk":
+					ss.SetFailAppend(context.Canceled)
+				}
+				if !in.DecidePending(r, Decision{Outcome: OutcomeAllowedOnce, Remember: true}) || in.Decide(r.CallID, Decision{Outcome: OutcomeRejected}) || len(in.Pending()) != 0 {
+					t.Error("answer was not claimed exactly once")
+				}
+			})
+			d := svc.Ask(t.Context(), ss, req)
+			if (d.Outcome == OutcomeAllowedOnce) != (action == "approve") || d.Remember != (action == "approve") {
+				t.Fatalf("%+v", d)
+			}
+		})
+	}
+}

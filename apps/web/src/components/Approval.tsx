@@ -33,7 +33,7 @@ export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRe
         });
         if (!reviewed) return;
       }
-      await API.decide(req.callId, { outcome, ...opts });
+      await API.decide(req.callId, { asked: req.asked, outcome, ...opts });
       mobile()?.haptic(outcome === "rejected" ? "warning" : "success");
       toast(outcome === "rejected" ? t("appr.toastNo", { agent: name }) : brief ? t("appr.briefApproved") : t("appr.toastOk", { agent: name }));
       setMode("idle");

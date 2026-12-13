@@ -360,3 +360,77 @@ func TestPostExecuteRunsOnCancelledCtxAndSkipsResultOnCallAppendFailure(t *testi
 		t.Fatalf("expected denied with no new events, got denied=%v events=%d->%d", exe.Denied, before, len(ss.Events()))
 	}
 }
+
+func TestParkedGrantRechecksScope(t *testing.T) {
+	for _, change := range []string{"unchanged", "workspace", "policy", "mode", "deleted", "unloaded", "audit"} {
+		t.Run(change, func(t *testing.T) {
+			h, reg, ss := setup(t)
+			h.Load(greetTool, kernel.LoadOptions{})
+			askAll(h)
+			inbox := kernel.Use[*approval.Inbox](h.Root(), approval.InboxKey)
+			c := call(ss, "kai", "greet", map[string]string{"name": "Al"})
+			first := c.ID
+			late := make(chan struct{}, 1)
+			tools.ParkedDecided.Listen(h.Root(), func(tools.ParkedDecision) { late <- struct{}{} })
+			run := func(c tools.Call) <-chan tools.Execution {
+				done := make(chan tools.Execution, 1)
+				go func() { done <- reg.Run(t.Context(), h.Root(), c) }()
+				return done
+			}
+			done := run(c)
+			waitPending(t, inbox, 1)
+			if !reg.Park(c.Agent) || !(<-done).Parked {
+				t.Fatal("not parked")
+			}
+			reg.Unpark(c.Agent)
+			if !inbox.Decide(c.ID, approval.Decision{Outcome: approval.OutcomeAllowedOnce}) {
+				t.Fatal("not pending")
+			}
+			select {
+			case <-late:
+			case <-time.After(time.Second):
+				t.Fatal("late decision missing")
+			}
+			c.ID = session.NewID("retry")
+			switch change {
+			case "workspace":
+				c.Workspace = "a different directory"
+			case "mode":
+				c.Mode = "host"
+			case "policy":
+				ss.MustAppend(session.TypeApprovalPolicy, "", approval.PolicyData{Policy: approval.PolicyNever})
+			case "deleted":
+				if err := ss.UpdateMeta(func(m *session.Meta) { m.Deleted = true }); err != nil {
+					t.Fatal(err)
+				}
+			case "unloaded":
+				h.Unload("greet-tool")
+				h.Load(greetTool, kernel.LoadOptions{})
+			case "audit":
+				tools.OnCall.Listen(h.Root(), func(tools.Call) { ss.SetFailAppend(errors.New("disk full")) })
+			}
+			done = run(c)
+			switch change {
+			case "workspace", "mode", "unloaded":
+				waitPending(t, inbox, 1)
+				inbox.Decide(c.ID, approval.Decision{Outcome: approval.OutcomeRejected})
+			}
+			select {
+			case result := <-done:
+				if change != "unchanged" {
+					if !result.Denied {
+						t.Fatal(result)
+					}
+					return
+				}
+				ev, _ := ss.Last(session.TypeApprovalDecided)
+				var dd approval.DecidedData
+				if result.Denied || ev.Decode(&dd) != nil || dd.GrantedByCall != first || dd.Session != ss.ID() || dd.CallID != c.ID {
+					t.Fatal(result, dd)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("retry stalled")
+			}
+		})
+	}
+}

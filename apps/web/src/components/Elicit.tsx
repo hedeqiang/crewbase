@@ -117,7 +117,7 @@ function SecretAnswer({ req }: { req: ApprovalRequest }) {
     try {
       const cleanName = normalizeSecretName(name || initialName);
       const ref = `vault:crewbase/${cleanName}`;
-      await API.decide(req.callId, { outcome, values: vals });
+      await API.decide(req.callId, { asked: req.asked, outcome, values: vals });
       toast(
         outcome === "allowed-once"
           ? t(reused ? "el.secToastReused" : "el.secToastSaved", { ref })
@@ -357,7 +357,7 @@ function QuestionAnswer({ req }: { req: ApprovalRequest }) {
           answers[item.id] = note ? { selected: sel, custom: note } : { selected: sel };
         }
       }
-      await API.decide(req.callId, { outcome: "allowed-once", values: { answers } });
+      await API.decide(req.callId, { asked: req.asked, outcome: "allowed-once", values: { answers } });
       questionDrafts.delete(req.callId);
       toast(t("el.qToastSent", { agent: agentName }));
     } catch (e) {
@@ -372,7 +372,7 @@ function QuestionAnswer({ req }: { req: ApprovalRequest }) {
     if (busy) return;
     setBusy(true);
     try {
-      await API.decide(req.callId, { outcome: "cancelled" });
+      await API.decide(req.callId, { asked: req.asked, outcome: "cancelled" });
       questionDrafts.delete(req.callId);
       toast(t("el.qToastSkipped"));
     } catch (e) {
@@ -512,7 +512,7 @@ function PlanAnswer({ req }: { req: ApprovalRequest }) {
   const decide = async (outcome: "allowed-once" | "rejected" | "cancelled", message?: string) => {
     setBusy(true);
     try {
-      await API.decide(req.callId, { outcome, message: message?.trim() || undefined });
+      await API.decide(req.callId, { asked: req.asked, outcome, message: message?.trim() || undefined });
       toast(
         outcome === "allowed-once"
           ? t("el.planToastApproved")
@@ -657,7 +657,7 @@ function FormAnswer({ req }: { req: ApprovalRequest }) {
   const answer = async (outcome: "allowed-once" | "rejected" | "cancelled", vals?: Values) => {
     setBusy(true);
     try {
-      await API.decide(req.callId, { outcome, values: vals });
+      await API.decide(req.callId, { asked: req.asked, outcome, values: vals });
       toast(outcome === "allowed-once" ? t(el.mode === "url" ? "el.toastOpened" : "el.toastSent", { server: el.server }) : outcome === "rejected" ? t("el.toastDeclined") : t("el.toastDismissed"));
     } catch (e) {
       toast(t("appr.failed", { error: errMsg(e) }), "error");

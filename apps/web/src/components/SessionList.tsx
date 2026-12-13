@@ -280,7 +280,7 @@ export function SessionList() {
     setDeciding((prev) => new Set(prev).add(r.callId));
     const name = agents[r.agent]?.name ?? r.agent;
     try {
-      await API.decide(r.callId, { outcome });
+      await API.decide(r.callId, { asked: r.asked, outcome });
       toast(outcome === "rejected" ? t("appr.toastNo", { agent: name }) : t("appr.toastOk", { agent: name }));
     } catch (e) {
       toast(t("appr.failed", { error: errMsg(e) }), "error");

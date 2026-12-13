@@ -156,6 +156,9 @@ func TestPluginRecordsSecurityEvents(t *testing.T) {
 			decisions++
 		case audit.TypeApprovalDecided:
 			decided++
+			if rc.Agent != a.ID() || rc.Session != ss.ID() || !strings.Contains(string(rc.Data), "do_push") {
+				t.Fatalf("unscoped audit record: %+v", rc)
+			}
 			if rc.Actor != "alice" {
 				t.Errorf("actor %q", rc.Actor)
 			}
