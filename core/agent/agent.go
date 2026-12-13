@@ -108,6 +108,9 @@ const KindChat = "chat"
 // KindAssistant is a persistent, tool-capable private agent per person and team.
 const KindAssistant = "assistant"
 
+// AssistantDefaultName is the initial name of a private assistant.
+const AssistantDefaultName = "小舟"
+
 func (s Spec) Personal() bool { return s.Kind == KindAssistant || s.Kind == KindChat }
 
 // ChatDefaultName is a chat's name until its first message names it.

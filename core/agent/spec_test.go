@@ -237,3 +237,28 @@ func TestEphemeralDeleteDropsUnusedSession(t *testing.T) {
 		t.Fatalf("used session dropped: %+v %v", m, err)
 	}
 }
+
+func TestAssistantDefaultNameOnRestore(t *testing.T) {
+	root := t.TempDir()
+	r := startAgents(t, root)
+	for _, sp := range []agent.Spec{
+		{ID: "personal", Kind: agent.KindAssistant, Name: "我的助理"},
+		{ID: "custom", Kind: agent.KindAssistant, Name: "阿青"},
+		{ID: "ordinary", Name: "我的助理"},
+	} {
+		if _, err := r.Create(sp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restored := startAgents(t, root)
+	for id, want := range map[string]string{"personal": agent.AssistantDefaultName, "custom": "阿青", "ordinary": "我的助理"} {
+		a, ok := restored.Get(id)
+		if !ok || a.Spec().Name != want {
+			t.Fatal(id, want)
+		}
+		ss, err := a.Session()
+		if err != nil || ss.Meta().Title != want {
+			t.Fatal("session title", id, want, err)
+		}
+	}
+}

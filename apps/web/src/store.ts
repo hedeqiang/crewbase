@@ -844,6 +844,8 @@ export async function openAssistant(fresh = false, folder?: string, draft?: stri
     // A slow response must not pull someone away from another page.
     if (team !== state.team || state.current !== before || state.view !== view || (view === "desk" && desk !== state.desk)) return;
     if (draft) setDraftState(meta.id, draft);
+    // An unconfigured first launch should not open the instruction editor.
+    if (!before && LS.get("panel") === null && state.panelOpen) setState({ panelOpen: false });
     openSession(meta.id);
   } catch (e) {
     toast(t("chat.newFailed", { error: errMsg(e) }), "error");

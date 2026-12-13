@@ -13,6 +13,7 @@ import (
 	"github.com/hedeqiang/crewbase/apps/launch"
 	"github.com/hedeqiang/crewbase/apps/web"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/browser/chrome"
@@ -85,7 +86,7 @@ func TestAssistantUI(t *testing.T) {
 		_ = page.Eval(ctx, `location.hash + " " + document.body.innerText.slice(0,500)`, &body)
 		t.Fatal(expr, body)
 	}
-	wait(`document.body.innerText.includes("我的助理")`)
+	wait(`document.body.innerText.includes("小舟")`)
 	agents := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
 	if len(agents.List()) != 1 || agents.List()[0].Spec().Kind != agent.KindAssistant {
 		t.Fatal("missing home")
@@ -96,13 +97,23 @@ func TestAssistantUI(t *testing.T) {
 		t.Helper()
 		wait("(()=>{const b=" + expr + ";if(!b)return false;b.click();return true})()")
 	}
+	wait(`document.querySelectorAll('.assistant-pin').length === 1 && document.querySelectorAll('.assistant-prompts button').length === 3`)
+	click(`document.querySelector('.assistant-prompts button')`)
+	wait(`document.querySelector('.composer textarea')?.value.length > 0`)
+	click(`document.querySelectorAll('.assistant-prompts button')[1]`)
+	wait(`document.querySelector('.composer textarea')?.value.includes("\n")`)
+	if ss, err := a.Session(); err != nil {
+		t.Fatal(err)
+	} else if _, sent := ss.Last(session.TypeInputQueued); sent {
+		t.Fatal("assistant shortcut sent a message")
+	}
 	click(`document.querySelector('.ib.bordered[aria-haspopup=menu]')`)
 	click(`[...document.querySelectorAll('button.mi')].find(x=>/新对话|New chat/.test(x.innerText))`)
 	wait(`location.hash.startsWith("#/c/") && !location.hash.includes("` + a.Spec().Session + `")`)
 	if len(agents.List()) != 1 || len(agents.Sessions().List()) < 2 {
 		t.Fatal("no fresh conversation")
 	}
-	click(`[...document.querySelectorAll('button.dk')].find(x=>/我的工作|My work/.test(x.innerText))`)
+	click(`[...document.querySelectorAll('button.dk')].find(x=>/工作台|Workbench/.test(x.innerText))`)
 	wait(`!!document.querySelector('.my-work .seg') && !document.querySelector('.my-work [role=alert]')`)
 	if _, err := a.Enqueue(agent.Input{Text: "DEMO81"}); err != nil {
 		t.Fatal(err)
@@ -113,7 +124,7 @@ func TestAssistantUI(t *testing.T) {
 	click(`document.querySelector('button[data-session="` + a.Spec().Session + `"]')`)
 	wait(`location.hash.startsWith("#/c/` + a.Spec().Session + `")`)
 	click(`document.querySelector('.ib.bordered[aria-haspopup=menu]')`)
-	wait(`(()=>{const b=[...document.querySelectorAll('button.mi')].find(x=>/新对话|New chat/.test(x.innerText));const w=[...document.querySelectorAll('button.dk')].find(x=>/我的工作|My work/.test(x.innerText));if(!b||!w)return false;b.click();w.click();return true})()`)
+	wait(`(()=>{const b=[...document.querySelectorAll('button.mi')].find(x=>/新对话|New chat/.test(x.innerText));const w=[...document.querySelectorAll('button.dk')].find(x=>/工作台|Workbench/.test(x.innerText));if(!b||!w)return false;b.click();w.click();return true})()`)
 	wait(`location.hash.startsWith("#/desk/work") && document.querySelectorAll("button.ci[data-session]").length>=3 && !!document.querySelector(".my-work")`)
 	t.Log("assistant, fresh conversation, work list and pending navigation verified")
 }

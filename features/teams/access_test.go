@@ -500,7 +500,7 @@ func TestPrivateAssistant(t *testing.T) {
 			t.Fatal(code, out)
 		}
 		a := out["agent"].(map[string]any)
-		if a["owner"] != bob || a["mode"] != "ask" || a["kind"] != "assistant" {
+		if a["owner"] != bob || a["mode"] != "ask" || a["kind"] != "assistant" || a["name"] != agent.AssistantDefaultName {
 			t.Fatal(a)
 		}
 		return a["id"].(string), out["meta"].(map[string]any)["id"].(string)

@@ -125,18 +125,19 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   let state: { cls: string; text: string } | null = null;
   if (view === "chat" && agent && !isChannel) {
     const tk = takeoverReason(agent);
-    const pend = approvals.filter((r) => r.agent === agent.id);
+    const pend = approvals.filter((r) => r.agent === agent.id && (agent.kind !== "assistant" || r.session === current));
+    const here = agent.kind !== "assistant" || (agent.statusSession || agent.session) === current;
     // only questions from servers: 等你回答
     if (pend.length) state = { cls: "amber", text: t(pend.every((r) => r.elicit) ? "el.waiting" : "hd.waitApprove") };
     else if (tk) state = { cls: "amber", text: t("hd.waitTakeover") };
-    else if (agent.status === "running") state = { cls: "blue", text: t("hd.running") };
+    else if (here && agent.status === "running") state = { cls: "blue", text: t("hd.running") };
     else if (agent.paused) state = { cls: "muted", text: t("hd.paused") };
-    else if (agent.status === "failed") state = { cls: "red", text: t("hd.failed") };
-    else if (!isChat(agent)) state = { cls: "idle", text: t("status.idle") };
+    else if (here && agent.status === "failed") state = { cls: "red", text: t("hd.failed") };
+    else if (!isChat(agent)) state = { cls: "idle", text: t(agent.kind === "assistant" ? "companion.ready" : "status.idle") };
   }
 
   return (
-    <header className={"chead" + (view === "chat" && !agent ? " bare" : "") + (desktop() ? "" : " web")}>
+    <header className={"chead" + (agent?.kind === "assistant" && view === "chat" ? " companion-head" : "") + (view === "chat" && !agent ? " bare" : "") + (desktop() ? "" : " web")}>
       <ListToggle className="lt" />
       <div className="who">
         {view === "chat" && isChannel && (
@@ -161,7 +162,7 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
           <>
             <Avatar agent={agent} size={24} />
             <b className="nm">{isChat(agent) ? chatTitle(agent, summaries[agent.session]?.topic) : agent.name}</b>
-            {isChat(agent) ? <span className="role">{t("chat.blankTag")}</span> : agent.role && <span className="role">{agent.role}</span>}
+            {isChat(agent) ? <span className="role">{t("chat.blankTag")}</span> : (agent.role || agent.kind === "assistant") && <span className="role">{agent.role || t("companion.role")}</span>}
             {state && (
               <span className={"hst " + state.cls}>
                 <i />

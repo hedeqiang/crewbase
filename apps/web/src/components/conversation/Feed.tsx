@@ -19,6 +19,7 @@ import { MsgCtx, SessionCtx } from "./context";
 import { speaker, shortPath } from "./util";
 import { scrollMemo, FEED_WINDOW, blocks, groupFeed } from "./feedUtil";
 import { FeedRow, rowAgents } from "./FeedRow";
+import { AssistantHome } from "../AssistantHome";
 import { ChatOpening } from "./other";
 import { ErrorBoundary } from "../ErrorBoundary";
 
@@ -530,7 +531,8 @@ export function Feed({
       )}
       {loading && items.length === 0 && <Skeleton kind="chat" />}
       {!loading && !channel && agent.kind === "chat" && hidden === 0 && <ChatOpening agent={agent} empty={items.length === 0} />}
-      {!loading && items.length === 0 && !channel && agent.kind !== "chat" && (
+      {!loading && !error && items.length === 0 && !channel && agent.kind === "assistant" && <AssistantHome agent={agent} session={sessionId} />}
+      {!loading && items.length === 0 && !channel && agent.kind !== "chat" && agent.kind !== "assistant" && (
         <div className="feedintro">
           <Avatar agent={agent} size={56} />
           <b>{agent.kind === "chat" ? t("chat.plainEmpty") : t("chat.empty", { name: agent.name })}</b>

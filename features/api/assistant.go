@@ -53,7 +53,7 @@ func (h *handlers) assistant(_ context.Context, r *gateway.Request) (any, error)
 	}
 	var err error
 	if a == nil {
-		a, err = h.agents.Create(agent.Spec{Kind: agent.KindAssistant, Owner: owner, Team: b.Team, Name: "我的助理", ID: session.NewID("assistant"), Mode: mode, Instructions: assistantInstructions})
+		a, err = h.agents.Create(agent.Spec{Kind: agent.KindAssistant, Owner: owner, Team: b.Team, Name: agent.AssistantDefaultName, ID: session.NewID("assistant"), Mode: mode, Instructions: assistantInstructions})
 		if err != nil {
 			return nil, err
 		}
