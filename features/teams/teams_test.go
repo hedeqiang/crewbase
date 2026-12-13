@@ -187,6 +187,9 @@ func TestTeamShared(t *testing.T) {
 	if code, out := e.do(t, "PATCH", "/api/teams/"+shopID, map[string]any{"defaultMode": "read-only"}); code != 200 || out["defaultMode"] != "read-only" {
 		t.Fatalf("default mode: %d %v", code, out)
 	}
+	if code, home := e.do(t, "POST", "/api/assistant", map[string]string{"team": shopID}); code != 200 || home["agent"].(map[string]any)["mode"] != "read-only" {
+		t.Fatal(code, home)
+	}
 	if code, _ := e.do(t, "PATCH", "/api/teams/"+shopID, map[string]any{"defaultMode": "host"}); code != 400 {
 		t.Fatal("host accepted as a team default")
 	}

@@ -595,11 +595,8 @@ func (t *bt) tools() []*tools.Tool {
 		{Name: ToolClick, Category: tools.CategoryRead,
 			Description: "Click element [n] from the latest snapshot; returns the new snapshot.",
 			Params:      tools.Schema(map[string]any{"ref": refProp}, "ref"),
-			Classify: func(c tools.Call) (string, string) {
-				n, _ := refArg(c)
-				return "", fmt.Sprintf("click [%d] in the browser", n)
-			},
-			Execute: t.click},
+			Classify:    t.clickSummary,
+			Execute:     t.click},
 		{Name: ToolType, Category: tools.CategoryWrite,
 			Description: "Type text into input [n] (replacing its content); submit=true presses Enter. Refused for password, one-time-code and card fields: use browser_request_takeover for those.",
 			Params: tools.Schema(map[string]any{"ref": refProp, "text": tools.Prop("string", "text to type"),
@@ -659,6 +656,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 		}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
+		tools.PreExecute.Use(c, t.reviewClick)
 		for _, tool := range t.allTools() {
 			tool.Load, tool.Group = tools.LoadDeferred, "browser"
 			reg.Register(c, tool)

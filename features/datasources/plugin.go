@@ -466,6 +466,9 @@ func (s *Service) agentTools() []*tools.Tool {
 				"export_file": tools.Prop("string", "Optional relative CSV file path inside workspace (e.g. 'analysis/orders.csv') to save query results for Python/chart analysis."),
 			}, "datasource", "query"),
 			Category: tools.CategoryRead,
+			// Export also writes a workspace file. Respect read-only schedules
+			// and ask-mode approval for that side effect.
+			Classify: classifyQuery,
 			Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
 				var a struct {
 					Datasource string `json:"datasource"`
@@ -636,4 +639,17 @@ func (s *Service) agentTools() []*tools.Tool {
 			},
 		},
 	}
+}
+
+func classifyQuery(c tools.Call) (string, string) {
+	var args struct {
+		Export string `json:"export_file"`
+	}
+	if c.Decode(&args) != nil {
+		return tools.CategoryWrite, "invalid data export options"
+	}
+	if args.Export != "" {
+		return tools.CategoryWrite, fmt.Sprintf("Export masked data from %q to %q", c.String("datasource"), args.Export)
+	}
+	return tools.CategoryRead, ""
 }

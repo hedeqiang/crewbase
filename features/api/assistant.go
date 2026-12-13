@@ -36,8 +36,12 @@ func (h *handlers) assistant(_ context.Context, r *gateway.Request) (any, error)
 	} else if r.Device != "desktop" || r.DeviceID != "" || agent.TeamOf(b.Team) != agent.DefaultTeam {
 		return nil, gateway.NotFound()
 	}
-	if ts, ok := kernel.Lookup[TeamChecker](h.c, "teams"); ok && !ts.Exists(b.Team) {
-		return nil, gateway.NotFound()
+	mode := agent.ModeAsk
+	if ts, ok := kernel.Lookup[TeamChecker](h.c, "teams"); ok {
+		if !ts.Exists(b.Team) {
+			return nil, gateway.NotFound()
+		}
+		mode = agent.Stricter(mode, ts.DefaultMode(b.Team))
 	}
 	var a *agent.Agent
 	for _, candidate := range h.agents.List() {
@@ -49,7 +53,7 @@ func (h *handlers) assistant(_ context.Context, r *gateway.Request) (any, error)
 	}
 	var err error
 	if a == nil {
-		a, err = h.agents.Create(agent.Spec{Kind: agent.KindAssistant, Owner: owner, Team: b.Team, Name: "我的助理", ID: session.NewID("assistant"), Mode: agent.ModeAsk, Instructions: assistantInstructions})
+		a, err = h.agents.Create(agent.Spec{Kind: agent.KindAssistant, Owner: owner, Team: b.Team, Name: "我的助理", ID: session.NewID("assistant"), Mode: mode, Instructions: assistantInstructions})
 		if err != nil {
 			return nil, err
 		}

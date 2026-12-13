@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/hedeqiang/crewbase/capabilities/browser"
+	"github.com/hedeqiang/crewbase/core/session"
 )
 
 const (
@@ -26,8 +27,9 @@ const (
 
 // ref is what a page-wide element number [n] stands for.
 type ref struct {
-	frame string // "" = main frame
-	local int    // number inside the frame
+	origin, label string
+	frame         string // "" = main frame
+	local         int    // number inside the frame
 }
 
 // frameLink is how a frame is reached from its parent.
@@ -38,8 +40,9 @@ type frameLink struct {
 
 // pageRefs are the element numbers of an agent's latest snapshot.
 type pageRefs struct {
-	refs   []ref
-	frames map[string]frameLink
+	id, url string
+	refs    []ref
+	frames  map[string]frameLink
 }
 
 func (t *bt) setRefs(agent string, pr *pageRefs) {
@@ -67,7 +70,7 @@ func fullSnapshot(ctx context.Context, s *browser.Session) (snapshot, *pageRefs,
 	if err := s.EvalFrame(ctx, "", snapshotJS, &top); err != nil {
 		return snapshot{}, nil, err
 	}
-	pr := &pageRefs{frames: map[string]frameLink{}}
+	pr := &pageRefs{id: session.NewID("snapshot"), url: top.URL, frames: map[string]frameLink{}}
 	out := top
 	lines, err := splice(ctx, s, "", top, "", 0, pr, &out)
 	if err != nil {
@@ -89,7 +92,7 @@ func splice(ctx context.Context, s *browser.Session, frame string, sn snapshot, 
 		}
 		switch {
 		case m > 0:
-			pr.refs = append(pr.refs, ref{frame: frame, local: m})
+			pr.refs = append(pr.refs, ref{frame: frame, local: m, origin: origin(sn.URL), label: strings.TrimPrefix(l, fmt.Sprintf("[%d]", m))})
 			out = append(out, fmt.Sprintf("%s[%d]%s", indent, len(pr.refs), strings.TrimPrefix(l, fmt.Sprintf("[%d]", m))))
 		case m < 0:
 			k := -m - 1
