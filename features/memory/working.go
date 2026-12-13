@@ -444,7 +444,8 @@ func (w *Working) registerTools(c *kernel.Context, reg *tools.Registry) {
 		return a, nil
 	}
 	reg.Register(c, &tools.Tool{
-		Name: "task_progress",
+		Name:                "task_progress",
+		ExcludeSessionKinds: []string{"im"},
 		Description: "Write the progress file of a task you are working on across turns or days: where it stands, what is done, what is next, open questions. " +
 			"It replaces the previous text. Set done=true when the task is finished (the file is archived). " +
 			"Use it for multi-step or long-running work, not for one-off answers.",
@@ -479,10 +480,11 @@ func (w *Working) registerTools(c *kernel.Context, reg *tools.Registry) {
 		},
 	})
 	reg.Register(c, &tools.Tool{
-		Name:        "task_progress_read",
-		Description: "Read the progress file of one of your tasks in progress (listed in your instructions).",
-		Category:    tools.CategoryRead,
-		Params:      tools.Schema(map[string]any{"task": tools.Prop("string", "task name")}, "task"),
+		Name:                "task_progress_read",
+		ExcludeSessionKinds: []string{"im"},
+		Description:         "Read the progress file of one of your tasks in progress (listed in your instructions).",
+		Category:            tools.CategoryRead,
+		Params:              tools.Schema(map[string]any{"task": tools.Prop("string", "task name")}, "task"),
 		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
 			a, err := agentOf(call)
 			if err != nil {
@@ -497,8 +499,9 @@ func (w *Working) registerTools(c *kernel.Context, reg *tools.Registry) {
 	})
 	reg.Register(c, &tools.Tool{
 		Name: "note_read", Load: tools.LoadDeferred, Group: "notes",
-		Description: "Read one of the reference notes you were given (listed in your instructions). Long notes come in parts; continue with from.",
-		Category:    tools.CategoryRead,
+		ExcludeSessionKinds: []string{"im"},
+		Description:         "Read one of the reference notes you were given (listed in your instructions). Long notes come in parts; continue with from.",
+		Category:            tools.CategoryRead,
 		Params: tools.Schema(map[string]any{
 			"name": tools.Prop("string", "note file name, e.g. pricing.md"),
 			"from": tools.Prop("integer", "character offset to continue from"),

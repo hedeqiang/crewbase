@@ -258,6 +258,7 @@ func Inbound(e *larkim.P2MessageReceiveV1) (im.Inbound, bool) {
 		Thread:      thread,
 		Text:        strings.TrimSpace(text),
 		Direct:      direct || thread != "",
+		Private:     str(m.ChatType) == "p2p",
 		Attachments: atts,
 	}, true
 }

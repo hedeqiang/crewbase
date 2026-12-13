@@ -250,7 +250,7 @@ func Inbound(data any, botID string) (im.Inbound, bool) {
 			return im.Inbound{}, false
 		}
 		return im.Inbound{User: im.User{ID: e.User}, Chat: e.Channel, MessageID: e.TimeStamp,
-			Thread: e.ThreadTimeStamp, Text: strip(e.Text), Direct: direct}, true
+			Thread: e.ThreadTimeStamp, Text: strip(e.Text), Direct: direct, Private: direct}, true
 	}
 	return im.Inbound{}, false
 }

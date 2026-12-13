@@ -140,6 +140,8 @@ type Tool struct {
 	// "channel"); elsewhere it is invisible and indistinguishable from
 	// absent. Empty = every session.
 	SessionKinds []string
+	// ExcludeSessionKinds suppresses both discovery and execution.
+	ExcludeSessionKinds []string
 	// Teams limits the tool to agents of these teams (e.g. an MCP server a
 	// team shares); elsewhere it is invisible. Empty = every agent.
 	Teams []string
@@ -355,7 +357,11 @@ func (r *Registry) Visible(agent string) []*Tool {
 // Schemas returns tool schemas for prompt assembly (all session kinds).
 func (r *Registry) Schemas(agent string) []llm.ToolSchema { return r.SchemasFor(agent, "") }
 
-func availableIn(t *Tool, kind string) bool {
+// AvailableIn reports whether this tool may be offered or run in kind.
+func (t *Tool) AvailableIn(kind string) bool {
+	if kind != "" && slices.Contains(t.ExcludeSessionKinds, kind) {
+		return false
+	}
 	return kind == "" || len(t.SessionKinds) == 0 || slices.Contains(t.SessionKinds, kind)
 }
 
@@ -363,7 +369,7 @@ func availableIn(t *Tool, kind string) bool {
 func (r *Registry) SchemasFor(agent, kind string) []llm.ToolSchema {
 	var out []llm.ToolSchema
 	for _, t := range r.Visible(agent) {
-		if t.Native || t.Load == LoadMeta || !availableIn(t, kind) {
+		if t.Native || t.Load == LoadMeta || !t.AvailableIn(kind) {
 			continue
 		}
 		out = append(out, t.Schema())
@@ -377,7 +383,7 @@ func (r *Registry) SchemasFor(agent, kind string) []llm.ToolSchema {
 func (r *Registry) Offerable(agent, kind string) []*Tool {
 	var out []*Tool
 	for _, t := range r.Visible(agent) {
-		if !t.Native && availableIn(t, kind) {
+		if !t.Native && t.AvailableIn(kind) {
 			out = append(out, t)
 		}
 	}
@@ -407,7 +413,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 	OnCall.Emit(d, call)
 
 	tool, ok := r.Get(call.Agent, call.Name)
-	if ok && ss != nil && !availableIn(tool, ss.Meta().Kind) {
+	if ok && ss != nil && !tool.AvailableIn(ss.Meta().Kind) {
 		ok = false
 	}
 	if g := r.gate.Load(); g != nil && *g != nil {

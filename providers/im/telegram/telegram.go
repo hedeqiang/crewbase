@@ -293,6 +293,7 @@ func (t *Transport) inbound(m *tgMessage) (im.Inbound, bool) {
 		MessageID: strconv.FormatInt(m.MessageID, 10),
 		Text:      strings.TrimSpace(text),
 		Direct:    direct,
+		Private:   m.Chat.Type == "private",
 	}
 	if m.ReplyTo != nil {
 		in.Thread = strconv.FormatInt(m.ReplyTo.MessageID, 10)

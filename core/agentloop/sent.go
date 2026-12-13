@@ -109,7 +109,7 @@ func (l *loop) LastSent(agentID, sess string) (*RecordedRequest, int64, bool) {
 		return nil, 0, false
 	}
 	rec := &RecordedRequest{Tools: n.Tools}
-	for _, sec := range SystemSections(l.prompts, a) {
+	for _, sec := range SystemSectionsFor(l.prompts, a, ss.Meta().Kind) {
 		rec.System = append(rec.System, RecordedBlock{Name: sec.Name, Text: sec.Text})
 	}
 	if n.Additions != "" {

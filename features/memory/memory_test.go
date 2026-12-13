@@ -349,3 +349,32 @@ func TestAsyncIndexingNeverBlocksAppends(t *testing.T) {
 		}
 	}
 }
+
+func TestIMHistoryIsLocalToConversation(t *testing.T) {
+	e := newEnv(t, t.TempDir(), true)
+	a, err := e.agents.Create(agent.Spec{Name: "Ada"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(t, a, "quokka desktop")
+	ss, err := e.agents.Sessions().Create(session.Meta{Kind: "im", Agents: []string{a.ID()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Enqueue(agent.Input{Session: ss.ID(), Text: "quokka room"}); err != nil || !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatalf("turn: %v", err)
+	}
+	run := func(tool string, args any) tools.Result {
+		b, _ := json.Marshal(args)
+		return e.tools.Run(context.Background(), e.h.Root(), tools.Call{ID: "im", Name: tool, Agent: a.ID(), Session: ss, Args: b}).Result
+	}
+	got := run("history_search", map[string]string{"query": "quokka"})
+	if !strings.Contains(got.Content, "room") || strings.Contains(got.Content, "desktop") {
+		t.Fatal(got.Content)
+	}
+	for _, name := range []string{"history_search", "history_read", "memory_add", "memory_search"} {
+		if !run(name, map[string]any{"session": a.Spec().Session, "from": 1, "query": "quokka", "text": "test"}).IsError {
+			t.Errorf("%s should be unavailable outside this conversation", name)
+		}
+	}
+}

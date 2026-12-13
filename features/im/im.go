@@ -156,6 +156,7 @@ type Inbound struct {
 	Text   string // bot mention already stripped
 	// Direct: the bot is addressed (DM, @bot, reply to the bot).
 	Direct      bool
+	Private     bool // only a one-to-one chat, never a group mention
 	Attachments []Attachment
 }
 
@@ -368,6 +369,7 @@ type Gateway struct {
 
 	mu        sync.Mutex
 	saveMu    sync.Mutex
+	routeMu   sync.Mutex
 	secrets   []string
 	connected bool
 	lastErr   string
@@ -1172,7 +1174,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 			if rest == "" && len(in.Attachments) == 0 {
 				return
 			}
-			b = g.dmBinding(in, d)
+			target = d
 		}
 	}
 	switch {
@@ -1182,17 +1184,11 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 			g.postLog(ctx, reply)
 			return
 		}
-		anchor := in.Thread
-		if anchor == "" {
-			anchor = in.MessageID
-		}
-		b = &binding{id: newToken(), agent: target.ID(), session: target.Spec().Session, chat: in.Chat, anchor: anchor}
-		g.bind(b, in.Chat, anchor, in.MessageID)
 	case b != nil:
+		target, _ = g.findAgent(b.agent)
 		if rest == "" {
 			rest = strings.TrimSpace(in.Text)
 		}
-		g.bind(b, in.Chat, in.MessageID)
 	default:
 		if mention {
 			reply.Body = "找不到 Agent「" + name + "」。" + g.agentHelp()
@@ -1202,8 +1198,15 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		g.postLog(ctx, reply)
 		return
 	}
-	a, ok := g.findAgent(b.agent)
-	if !ok || (rest == "" && len(in.Attachments) == 0) {
+	a := target
+	if a == nil || in.Chat == "" || (rest == "" && len(in.Attachments) == 0) {
+		return
+	}
+	b, err := g.conversation(in, a, false)
+	if err != nil {
+		g.log.Warn("im conversation failed", "err", err)
+		reply.Body = "没能创建会话，请稍后再试。"
+		g.postLog(ctx, reply)
 		return
 	}
 	var llmAtts []llm.Attachment
@@ -1260,29 +1263,6 @@ func (g *Gateway) defaultAgent() (*agent.Agent, bool) {
 		return nil, false
 	}
 	return g.findAgent(g.cfg.DefaultAgent)
-}
-
-// dmBinding is the conversation a message for the default agent goes to.
-// A direct message (no thread) keeps one binding per chat, so the chat
-// reads as one conversation; in a group, or in a thread, the message
-// starts a binding of its own anchored on itself, as an @agent does.
-func (g *Gateway) dmBinding(in Inbound, a *agent.Agent) *binding {
-	anchor := in.Thread
-	if anchor == "" {
-		anchor = in.MessageID
-	}
-	if in.Direct && in.Thread == "" {
-		key := "dm:" + a.ID()
-		if b := g.lookupBinding(in.Chat, key); b != nil && b.agent == a.ID() {
-			return b
-		}
-		b := &binding{id: newToken(), agent: a.ID(), session: a.Spec().Session, chat: in.Chat, anchor: anchor}
-		g.bind(b, in.Chat, key, anchor)
-		return b
-	}
-	b := &binding{id: newToken(), agent: a.ID(), session: a.Spec().Session, chat: in.Chat, anchor: anchor}
-	g.bind(b, in.Chat, anchor)
-	return b
 }
 
 func (g *Gateway) agentHelp() string {
@@ -1566,12 +1546,11 @@ func (g *Gateway) listen(in Inbound) {
 	if !found {
 		return
 	}
-	anchor := in.Thread
-	if anchor == "" {
-		anchor = in.MessageID
+	b, err := g.conversation(in, a, true)
+	if err != nil {
+		g.log.Warn("im listen conversation failed", "err", err)
+		return
 	}
-	b := &binding{id: newToken(), agent: a.ID(), session: a.Spec().Session, chat: in.Chat, anchor: anchor, listen: in.MessageID}
-	g.bind(b, in.Chat) // known by id (for the reply), not bound to the thread yet
 	from := in.User.display()
 	id := session.NewID("in") // noted first: see the mention path
 	g.noteChatInput(id)

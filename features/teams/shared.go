@@ -101,6 +101,7 @@ func (s *Service) TeamMemoryPrompt(agentID string) string {
 func (s *Service) memoryTool() *tools.Tool {
 	return &tools.Tool{
 		Name: "team_memory_add", Load: tools.LoadDeferred, Group: "team",
+		ExcludeSessionKinds: []string{"im"},
 		Description: "Add a lasting fact to your team's shared memory (TEAM.md), which every agent in your team sees: " +
 			"conventions, decisions (with why), who owns what, and important links. Use absolute dates (YYYY-MM-DD) and only add what is new — never repeat existing entries, " +
 			"personal notes (use memory_add), temporary task state, or secrets.",

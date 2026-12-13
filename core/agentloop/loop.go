@@ -483,7 +483,7 @@ func (l *loop) canRunParallel(agentID string, ss *session.Session, ssKind string
 	if !ok || t == nil {
 		return false
 	}
-	if ssKind != "" && len(t.SessionKinds) > 0 && !slices.Contains(t.SessionKinds, ssKind) {
+	if !t.AvailableIn(ssKind) {
 		return false
 	}
 	if offered, gated := l.offers.get(agentID, ss.ID()); gated && !offered[call.Name] {
@@ -693,10 +693,23 @@ func nameChat(a *agent.Agent, text string) {
 // model: no system prompt, no tools; compacted history still arrives as
 // a summary message).
 func SystemSections(p *prompt.Assembler, a *agent.Agent) []prompt.Section {
+	return SystemSectionsFor(p, a, "")
+}
+
+// SystemSectionsFor is shared by the driver, request reconstruction and context meter.
+func SystemSectionsFor(p *prompt.Assembler, a *agent.Agent, kind string) []prompt.Section {
 	if a.IsChat() {
 		return nil
 	}
-	return p.Sections(a.ID())
+	secs := p.Sections(a.ID())
+	if kind == "im" {
+		// An agent can serve multiple rooms. Its private notes, task titles
+		// and previous reports do not belong in group prompts.
+		secs = slices.DeleteFunc(secs, func(s prompt.Section) bool {
+			return s.Name == "agent-memory" || s.Name == "working-memory" || s.Name == "team-memory"
+		})
+	}
+	return secs
 }
 
 func joinSections(secs []prompt.Section) string {
@@ -710,6 +723,11 @@ func joinSections(secs []prompt.Section) string {
 // System renders a's system prompt (as prompt.Assembler.Assemble does).
 func System(p *prompt.Assembler, a *agent.Agent) string {
 	return joinSections(SystemSections(p, a))
+}
+
+// SystemFor renders the system prompt for the given conversation kind.
+func SystemFor(p *prompt.Assembler, a *agent.Agent, kind string) string {
+	return joinSections(SystemSectionsFor(p, a, kind))
 }
 
 func (l *loop) system(a *agent.Agent) string { return System(l.prompts, a) }
@@ -787,7 +805,7 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			compacted = false
 		}
 		prevWin = win
-		secs := SystemSections(l.prompts, a)
+		secs := SystemSectionsFor(l.prompts, a, ss.Meta().Kind)
 		req, section := l.buildWith(a, ss, ad, ref, mode, win, secs)
 		req.Tools = ChatTools(a, req.Tools)
 		plannedTools := req.Tools[:len(req.Tools):len(req.Tools)]

@@ -149,7 +149,7 @@ func Inbound(m *discordgo.Message, botID string) (im.Inbound, bool) {
 			}
 		}
 	}
-	in := im.Inbound{User: user(m.Author), Chat: m.ChannelID, MessageID: m.ID, Text: strings.TrimSpace(text), Direct: direct}
+	in := im.Inbound{User: user(m.Author), Chat: m.ChannelID, MessageID: m.ID, Text: strings.TrimSpace(text), Direct: direct, Private: m.GuildID == ""}
 	if m.MessageReference != nil && m.MessageReference.MessageID != "" {
 		in.Thread = m.MessageReference.MessageID
 		if m.ReferencedMessage != nil && m.ReferencedMessage.Author != nil && m.ReferencedMessage.Author.ID == botID {

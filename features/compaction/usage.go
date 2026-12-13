@@ -125,10 +125,10 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	// System prompt: split by section. Sections are joined with "\n\n" in
 	// Assemble; the separators are attributed to the system segment so that
 	// the segments add up to EstimateTokens(system) exactly.
-	system := agentloop.System(s.prompts, a)
+	system := agentloop.SystemFor(s.prompts, a, kind)
 	total := llm.EstimateTokens(system)
 	var sysItems []*Item
-	for _, sec := range agentloop.SystemSections(s.prompts, a) {
+	for _, sec := range agentloop.SystemSectionsFor(s.prompts, a, kind) {
 		n := llm.EstimateTokens(sec.Text)
 		it := &Item{ID: "sys:" + sec.Name, Kind: SegSystem, Label: sec.Name, Tokens: n, content: one("text", "markdown", sec.Text)}
 		switch {
@@ -437,7 +437,7 @@ func (s *Service) window(ctx context.Context, ref llm.ModelRef) int {
 // (agentloop.EstimateContext) for a in a session of kind on model.
 func (s *Service) estimate(a *agent.Agent, kind string, _ llm.ModelRef, events []session.Event) int {
 	return agentloop.EstimateContext(llm.Request{
-		System:   agentloop.System(s.prompts, a),
+		System:   agentloop.SystemFor(s.prompts, a, kind),
 		Messages: session.DeriveMessages(events, a.ID(), s.agents.Names()),
 		Tools:    agentloop.ToolSchemas(s.toolsR, a, kind),
 	})

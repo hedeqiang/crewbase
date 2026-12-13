@@ -12,7 +12,8 @@ import (
 
 func (s *Store) registerTools(reg *tools.Registry) {
 	reg.Register(s.c, &tools.Tool{
-		Name: "memory_add",
+		Name:                "memory_add",
+		ExcludeSessionKinds: []string{"im"},
 		Description: "Save an applicable, durable memory to MEMORY.md (shown in every future conversation). " +
 			"Save in the same turn (before finishing) whenever the user corrects you, steers your approach, or states a standing preference — include what, why, and how to apply — or when you discover a lasting environment/project constraint or external reference. " +
 			"Keep entries short, self-contained, and use absolute dates (YYYY-MM-DD) instead of relative words like 'tomorrow'. " +
@@ -32,9 +33,10 @@ func (s *Store) registerTools(reg *tools.Registry) {
 		},
 	})
 	reg.Register(s.c, &tools.Tool{
-		Name:        "memory_search",
-		Description: "Search your long-term memory (MEMORY.md entries).",
-		Category:    tools.CategoryRead,
+		Name:                "memory_search",
+		ExcludeSessionKinds: []string{"im"},
+		Description:         "Search your long-term memory (MEMORY.md entries).",
+		Category:            tools.CategoryRead,
 		Params: tools.Schema(map[string]any{
 			"query": tools.Prop("string", "words to look for"),
 			"limit": tools.Prop("integer", "max results (default 10)"),
@@ -81,6 +83,12 @@ func (s *Store) registerTools(reg *tools.Registry) {
 				Limit   int    `json:"limit"`
 			}
 			_ = c.Decode(&a)
+			if c.Session != nil && c.Session.Meta().Kind == "im" {
+				if a.Session != "" && a.Session != c.Session.ID() {
+					return tools.Errorf("history_search: only the current IM conversation is available"), nil
+				}
+				a.Session = c.Session.ID()
+			}
 			hits, err := s.SearchHistory(c.Agent, a.Query, a.Session, a.Limit)
 			if err != nil {
 				return tools.Errorf("history_search: %v", err), nil
@@ -121,6 +129,9 @@ func (s *Store) registerTools(reg *tools.Registry) {
 			}
 			if a.Session == "" && c.Session != nil {
 				a.Session = c.Session.ID()
+			}
+			if c.Session != nil && c.Session.Meta().Kind == "im" && a.Session != c.Session.ID() {
+				return tools.Errorf("history_read: only the current IM conversation is available"), nil
 			}
 			from, _ := a.From.Int64()
 			to, _ := a.To.Int64()

@@ -68,7 +68,11 @@ var BriefPlugin = kernel.Register(kernel.Spec{
 				writing.wait(ctx, x.Agent.ID(), 40*time.Second)
 				// the prompt was built before the brief landed: rebuild it
 				if x.Request != nil {
-					x.Request.System = agentloop.System(kernel.Use[*coreprompt.Assembler](c, coreprompt.ServiceKey), x.Agent)
+					kind := ""
+					if x.Session != nil {
+						kind = x.Session.Meta().Kind
+					}
+					x.Request.System = agentloop.SystemFor(kernel.Use[*coreprompt.Assembler](c, coreprompt.ServiceKey), x.Agent, kind)
 				}
 			}
 			return next(ctx, x)

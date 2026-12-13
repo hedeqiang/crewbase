@@ -2,7 +2,6 @@ package im_test
 
 import (
 	"context"
-	"github.com/hedeqiang/crewbase/core/session"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -14,6 +13,8 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
+	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/features/im"
 	"github.com/hedeqiang/crewbase/features/im/imtest"
@@ -268,7 +269,7 @@ func TestBindingsPersist(t *testing.T) {
 	// a new gateway on the same state (a restart) loads the binding: a reply
 	// in the old thread goes to the same agent and conversation
 	saved, _ := os.ReadFile(filepath.Join(dir, "im-fake-threads.json"))
-	if !strings.Contains(string(saved), a.Spec().Session) || !strings.Contains(string(saved), `"agent":"`+a.ID()+`"`) {
+	if strings.Contains(string(saved), a.Spec().Session) || !strings.Contains(string(saved), a.Queue()[0].Session) || !strings.Contains(string(saved), `"agent":"`+a.ID()+`"`) {
 		t.Fatalf("saved %s", saved)
 	}
 	if !e.Host.Unload("imtest-fake") {
@@ -277,7 +278,7 @@ func TestBindingsPersist(t *testing.T) {
 	_ = g
 	_, g2 := start(t, e, map[string]any{"stateDir": dir, "relayReplies": true})
 	g2.Message(context.Background(), im.Inbound{User: im.User{ID: "u-ada"}, Chat: "C1", MessageID: "m2", Thread: "m1", Text: "接着说"})
-	ss, _ := a.Session()
+	ss, _ := e.Agents.Sessions().Get(a.Queue()[0].Session)
 	imtest.Eventually(t, func() bool {
 		for _, ev := range ss.Events() {
 			if ev.Type == session.TypeInputQueued && strings.Contains(string(ev.Data), "接着说") {
@@ -299,13 +300,10 @@ func TestDefaultAgent(t *testing.T) {
 	ivy := e.Agent("Ivy")
 	f, g := start(t, e, map[string]any{"defaultAgent": kai.ID(), "relayReplies": true})
 	ctx := context.Background()
-	queued := func(a interface {
-		Session() (*session.Session, error)
-	}, text string) func() bool {
+	queued := func(a *agent.Agent, text string) func() bool {
 		return func() bool {
-			ss, _ := a.Session()
-			for _, ev := range ss.Events() {
-				if ev.Type == session.TypeInputQueued && strings.Contains(string(ev.Data), text) {
+			for _, in := range a.Queue() {
+				if in.Text == text {
 					return true
 				}
 			}
@@ -321,19 +319,22 @@ func TestDefaultAgent(t *testing.T) {
 	}
 
 	// a direct message, no @
-	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", MessageID: "d1", Text: "帮我看看今天的提交", Direct: true})
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", Private: true, MessageID: "d1", Text: "帮我看看今天的提交", Direct: true})
 	imtest.Eventually(t, queued(kai, "帮我看看今天的提交"))
 	// the next direct message in the same chat: same agent, same conversation
-	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", MessageID: "d2", Text: "再看看昨天的", Direct: true})
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", Private: true, MessageID: "d2", Text: "再看看昨天的", Direct: true})
 	imtest.Eventually(t, queued(kai, "再看看昨天的"))
+	if kai.Queue()[0].Session != kai.Queue()[1].Session {
+		t.Fatal("private conversation split")
+	}
 	// "@bot …" in a group (the transport strips the bot mention)
 	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "C1", MessageID: "g1", Text: "整理一下会议记录", Direct: true})
 	imtest.Eventually(t, queued(kai, "整理一下会议记录"))
 	// naming another agent still reaches it
-	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", MessageID: "d3", Text: "@ivy 你来看看", Direct: true})
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", Private: true, MessageID: "d3", Text: "@ivy 你来看看", Direct: true})
 	imtest.Eventually(t, queued(ivy, "你来看看"))
 	// an @name that is no agent: said, not given to the default agent
-	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", MessageID: "d4", Text: "@nobody 在吗", Direct: true})
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", Private: true, MessageID: "d4", Text: "@nobody 在吗", Direct: true})
 	imtest.Eventually(t, func() bool { return strings.Contains(lastPost(), "找不到 Agent「nobody」") })
 	if queued(kai, "在吗")() {
 		t.Fatal("an unknown @name went to the default agent")
@@ -349,9 +350,25 @@ func TestNoDefaultAgentAsksForAName(t *testing.T) {
 	e := imtest.New(t)
 	e.Agent("Kai")
 	f, g := start(t, e, nil)
-	g.Message(context.Background(), im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", MessageID: "d1", Text: "你好", Direct: true})
+	g.Message(context.Background(), im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", Private: true, MessageID: "d1", Text: "你好", Direct: true})
 	imtest.Eventually(t, func() bool {
 		ps := f.Posts()
 		return len(ps) > 0 && strings.Contains(ps[len(ps)-1].Msg.Body, "用「@agent 消息」")
 	})
+}
+
+func TestLegacyThreadStartsClean(t *testing.T) {
+	e := imtest.New(t)
+	a := e.Agent("Kai")
+	dir := t.TempDir()
+	state := `[{"id":"old","agent":"kai","chat":"C1","session":"` + a.Spec().Session + `","msgs":["m1"]}]`
+	if err := os.WriteFile(filepath.Join(dir, "im-fake-threads.json"), []byte(state), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, g := start(t, e, map[string]any{"stateDir": dir})
+	g.Message(context.Background(), im.Inbound{Chat: "C1", MessageID: "m2", Thread: "m1", User: im.User{ID: "u-ada"}, Text: "hello"})
+	q := a.Queue()
+	if len(q) != 1 || q[0].Session == a.Spec().Session {
+		t.Fatalf("unexpected queue: %+v", q)
+	}
 }
