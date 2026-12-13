@@ -71,6 +71,9 @@ func (g *Gateway) restoreReceipts(b *binding, rs []receipt) {
 // The reservation and thread mapping must reach disk before the session
 // input, or a crash can turn a redelivery into a second model invocation.
 func (g *Gateway) enqueue(a *agent.Agent, b *binding, msg string, in agent.Input, ack func()) error {
+	if err := g.c.Context().Err(); err != nil {
+		return err
+	}
 	if msg == "" {
 		_, err := a.EnqueueWithReceipt(in, ack)
 		return err
@@ -85,6 +88,9 @@ func (g *Gateway) enqueue(a *agent.Agent, b *binding, msg string, in agent.Input
 	g.received[key] = b
 	g.mu.Unlock()
 	err := g.saveBindings()
+	if err == nil {
+		err = g.c.Context().Err()
+	}
 	if err == nil {
 		_, err = a.EnqueueWithReceipt(in, ack)
 	}

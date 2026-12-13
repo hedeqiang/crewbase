@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -99,4 +100,51 @@ func TestInboxUnavailableStateDoesNotAcknowledgeSuccess(t *testing.T) {
 	if len(a.Queue()) != 1 {
 		t.Fatal("failed acceptance suppressed retry")
 	}
+}
+
+func TestGatewayRetiresInboundHandlersBeforeReload(t *testing.T) {
+	dir := t.TempDir()
+	e := imtest.New(t)
+	a := e.Agent("Kai")
+	cfg := map[string]any{"stateDir": dir, "defaultAgent": a.ID()}
+	_, old := start(t, e, cfg)
+	in := im.Inbound{Chat: "room", MessageID: "first", Direct: true, Text: "hello", User: im.User{ID: "u-ada"}}
+	old.Message(t.Context(), in)
+	handler := &waitingInbound{Events: old, started: make(chan struct{}), stopped: make(chan struct{})}
+	old.DispatchMessage(handler, in)
+	imtest.Recv(t, (<-chan struct{})(handler.started))
+	if !e.Host.Unload("imtest-fake") {
+		t.Fatal("unload")
+	}
+	select {
+	case <-handler.stopped:
+	default:
+		t.Fatal("dispatch outlived gateway")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "im-fake-threads.json"))
+	if err != nil || strings.Contains(string(data), `"input":`) || !strings.Contains(string(data), `"message":"first"`) {
+		t.Fatal("incomplete shutdown snapshot", err)
+	}
+	cfg["allowUsers"] = []string{"new-user"}
+	_, current := start(t, e, cfg)
+	in.MessageID = "second"
+	old.Message(t.Context(), in)
+	current.Message(t.Context(), in)
+	if len(a.Queue()) != 1 {
+		t.Fatal("retired user queued after reload")
+	}
+	if toast := old.Action(t.Context(), im.Action{User: in.User, Value: im.ActionValue("token", im.VerbAllow)}); !strings.Contains(toast, "停用") {
+		t.Fatal(toast)
+	}
+}
+
+type waitingInbound struct {
+	im.Events
+	started, stopped chan struct{}
+}
+
+func (w *waitingInbound) Message(ctx context.Context, _ im.Inbound) {
+	close(w.started)
+	<-ctx.Done()
+	close(w.stopped)
 }

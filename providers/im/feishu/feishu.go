@@ -119,9 +119,9 @@ func (t *Transport) Run(ctx context.Context, ev im.Events) error {
 	defer t.SetAPI(nil)
 
 	d := dispatcher.NewEventDispatcher("", "").
-		OnP2MessageReceiveV1(func(ctx context.Context, e *larkim.P2MessageReceiveV1) error {
+		OnP2MessageReceiveV1(func(_ context.Context, e *larkim.P2MessageReceiveV1) error {
 			if in, ok := Inbound(e); ok {
-				go ev.Message(ctx, in) // ack fast; Feishu redelivers slow events
+				t.g.DispatchMessage(ev, in)
 			}
 			return nil
 		}).

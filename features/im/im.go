@@ -385,25 +385,25 @@ type Gateway struct {
 	// clock is swappable in tests while the gateway runs; read via now().
 	clock atomic.Pointer[func() time.Time]
 
-	mu        sync.Mutex
-	saveMu    sync.Mutex
-	routeMu   sync.Mutex
-	out       outbox
-	secrets   []string
-	connected bool
-	lastErr   string
-	since     time.Time
-	pending   map[string]*pendingCard // token → card
-	closed    map[string]closedCard   // callID → card awaiting final outcome
-	received  map[string]*binding
-	inflight  map[string]bool
-	bindings  map[threadKey]*binding
-	byID      map[string]*binding
-	order     []string // binding ids, oldest first (bounded)
-	saveTimer *time.Timer
-	refused   map[string]time.Time
-	cardWait  *sync.Cond
-	listenLim *rate.Limiter
+	mu          sync.Mutex
+	saveMu      sync.Mutex
+	routeMu     sync.Mutex
+	out         outbox
+	secrets     []string
+	connected   bool
+	lastErr     string
+	since       time.Time
+	pending     map[string]*pendingCard // token → card
+	closed      map[string]closedCard   // callID → card awaiting final outcome
+	received    map[string]*binding
+	inflight    map[string]bool
+	bindings    map[threadKey]*binding
+	byID        map[string]*binding
+	order       []string // binding ids, oldest first (bounded)
+	savePending bool
+	refused     map[string]time.Time
+	cardWait    *sync.Cond
+	listenLim   *rate.Limiter
 	// inputs enqueued from chat (input id → queued), for the chat norm
 	chatInputs map[string]time.Time
 	// progressive streaming cards keyed by input ID and active agent+session
@@ -495,15 +495,27 @@ func (g *Gateway) loadBindings() {
 
 // saveSoon writes the bindings at most every two seconds. Caller holds g.mu.
 func (g *Gateway) saveSoon() {
-	if g.statePath() == "" || g.saveTimer != nil {
+	if g.statePath() == "" || g.savePending {
 		return
 	}
-	g.saveTimer = time.AfterFunc(2*time.Second, g.flushBindings)
+	g.savePending = true
+	// Dispose waits for this writer. A timer outside the plugin lifetime
+	// could overwrite the next gateway's newer snapshot after a reload.
+	g.c.Go(func(ctx context.Context) {
+		timer := time.NewTimer(2 * time.Second)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return // final flush runs after all handlers exit
+		case <-timer.C:
+			g.flushBindings()
+		}
+	})
 }
 
 func (g *Gateway) flushBindings() {
 	g.mu.Lock()
-	g.saveTimer = nil
+	g.savePending = false
 	g.mu.Unlock()
 	if err := g.saveBindings(); err != nil {
 		g.log.Warn("saving IM bindings", "err", err)
@@ -594,11 +606,7 @@ func Start(c *kernel.Context, provider string, cfg Config, mk func(g *Gateway) (
 	}
 	c.Defer(func() {
 		g.mu.Lock()
-		pending := g.saveTimer != nil
-		if g.saveTimer != nil {
-			g.saveTimer.Stop()
-			g.saveTimer = nil
-		}
+		pending := g.savePending
 		g.mu.Unlock()
 		if pending {
 			g.flushBindings()
@@ -951,9 +959,15 @@ func (g *Gateway) approvable(req approval.Request) bool {
 }
 
 func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.Decision, bool) {
-	if !g.approvable(req) {
+	if g.c.Context().Err() != nil || !g.approvable(req) {
 		return approval.Decision{}, false
 	}
+	// The approval service owns the request, which may remain pending on
+	// desktop after this gateway (and its list of approvers) is replaced.
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(g.c.Context(), cancel)
+	defer stop()
+	defer cancel()
 	tok := newToken()
 	p := &pendingCard{req: req, noApprove: NoApprove(req.Category), ch: make(chan verdict, 1)}
 	g.mu.Lock()
@@ -984,6 +998,9 @@ func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.D
 	defer func() { g.awaitOutcome(p, cc) }()
 	select {
 	case v := <-p.ch:
+		if g.c.Context().Err() != nil {
+			return approval.Decision{}, false
+		}
 		cc.user = v.user
 		by := "im:" + g.name + ":" + v.user.ID
 		switch v.verb {
@@ -1027,6 +1044,9 @@ type closedCard struct {
 }
 
 func (g *Gateway) awaitOutcome(p *pendingCard, cc closedCard) {
+	if g.c.Context().Err() != nil {
+		return
+	}
 	g.mu.Lock()
 	p.claimed = true
 	if p.decided != nil {
@@ -1094,6 +1114,9 @@ func (g *Gateway) applyOutcome(cc closedCard, d approval.DecidedData) {
 
 // Action implements Events: an approval button press.
 func (g *Gateway) Action(_ context.Context, a Action) string {
+	if g.c.Context().Err() != nil {
+		return "这个网关已停用"
+	}
 	tok, verb, ok := parseAction(a.Value)
 	if !ok {
 		return ""
@@ -1252,9 +1275,15 @@ func ParseMention(text string) (name, rest string, ok bool) {
 	return name, strings.TrimSpace(rest), name != ""
 }
 
+// DispatchMessage acknowledges the transport promptly while keeping the
+// handler bound to this gateway through reconnects and configuration reloads.
+func (g *Gateway) DispatchMessage(ev Events, in Inbound) {
+	g.c.Go(func(ctx context.Context) { ev.Message(ctx, in) })
+}
+
 // Message implements Events.
 func (g *Gateway) Message(ctx context.Context, in Inbound) {
-	if in.Chat == "" || !g.allowsChat(in.Chat) {
+	if g.c.Context().Err() != nil || in.Chat == "" || !g.allowsChat(in.Chat) {
 		return
 	}
 	if len(g.cfg.ChatUsers) > 0 && !g.member(in.Chat, in.User.ID) {

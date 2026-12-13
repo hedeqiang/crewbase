@@ -136,3 +136,27 @@ func TestFeishuMembersCannotClaimApproverCard(t *testing.T) {
 		t.Fatal("approver blocked")
 	}
 }
+
+func TestRetiredCardCannotDecidePendingDesktopRequest(t *testing.T) {
+	e := imtest.New(t)
+	f, g := start(t, e, nil)
+	done := e.RunTool(e.Agent("Kai"), "deploy")
+	req := e.WaitPending(1)[0]
+	imtest.Eventually(t, func() bool { return len(f.Posts()) == 1 })
+	card := f.Posts()[0]
+	if !e.Host.Unload("imtest-fake") {
+		t.Fatal("unload")
+	}
+	imtest.Eventually(t, func() bool { return g.Status().Pending == 0 })
+	click := im.Action{User: im.User{ID: "u-ada"}, Ref: card.Ref, Value: card.Msg.Buttons[0].Value}
+	if !strings.Contains(g.Action(t.Context(), click), "停用") {
+		t.Fatal("old card still enabled")
+	}
+	_, next := start(t, e, map[string]any{"allowUsers": []string{"u-ada"}})
+	if !strings.Contains(next.Action(t.Context(), click), "已经处理过") {
+		t.Fatal("old card claimed on new gateway")
+	}
+	if !e.Inbox.DecidePending(req, approval.Decision{Outcome: approval.OutcomeRejected, By: "desktop"}) || imtest.Recv(t, done).Outcome != approval.OutcomeRejected {
+		t.Fatal("desktop lost request")
+	}
+}

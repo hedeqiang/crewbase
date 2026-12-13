@@ -78,10 +78,11 @@ func localAgent(t *testing.T) (*imtest.Env, *agent.Agent, *observedLocal) {
 // Run against a local OpenAI-compatible model with CREWBASE_LOCAL_MODEL
 // and CREWBASE_LOCAL_URL (including /v1). Only the IM transport is simulated.
 func TestLocalIM(t *testing.T) {
+	state := t.TempDir()
 	e, a, obs := localAgent(t)
 	model := a.Spec().Models[0].Model
 	f := imtest.NewFake()
-	g, err := im.Start(e.Host.Root(), "test", im.Config{DefaultAgent: a.ID(), AllowUsers: []string{"tester"}, RelayReplies: true, RatePerMinute: 6000, StateDir: t.TempDir()}, func(*im.Gateway) (im.Transport, error) { return f, nil })
+	g, err := im.Start(e.Host.Root(), "test", im.Config{DefaultAgent: a.ID(), AllowUsers: []string{"tester"}, RelayReplies: true, RatePerMinute: 6000, StateDir: state}, func(*im.Gateway) (im.Transport, error) { return f, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,9 +126,10 @@ func TestLocalIM(t *testing.T) {
 // Two synthetic Feishu users with identical display names share a thread.
 // Inspect actual model input, including the first follow-up after a restart.
 func TestLocalFeishuMembers(t *testing.T) {
+	state := t.TempDir()
 	e, a, obs := localAgent(t)
 	f := imtest.NewFake()
-	cfg := im.Config{DefaultAgent: a.ID(), AllowUsers: []string{"one", "two", "other"}, ChatUsers: map[string][]string{"oc_a": {"one", "two"}, "oc_b": {"other"}}, RelayReplies: true, RatePerMinute: 6000, StateDir: t.TempDir()}
+	cfg := im.Config{DefaultAgent: a.ID(), AllowUsers: []string{"one", "two", "other"}, ChatUsers: map[string][]string{"oc_a": {"one", "two"}, "oc_b": {"other"}}, RelayReplies: true, RatePerMinute: 6000, StateDir: state}
 	load := func() *im.Gateway {
 		_, err := e.Host.Load(kernel.Spec{Name: "members", Apply: func(c *kernel.Context) error {
 			_, err := im.Start(c, "feishu", cfg, func(*im.Gateway) (im.Transport, error) { return f, nil })
@@ -152,7 +154,16 @@ func TestLocalFeishuMembers(t *testing.T) {
 	if !e.Host.Unload("members") {
 		t.Fatal("unload")
 	}
+	// Retire one member while keeping them authorized in another room.
+	cfg.ChatUsers = map[string][]string{"oc_a": {"one"}, "oc_b": {"other", "two"}}
 	g = load()
+	ask("revoked", "two", "66 and 12")
+	obs.mu.Lock()
+	n := len(obs.prompts)
+	obs.mu.Unlock()
+	if n != 2 || len(f.Posts()) != 4 {
+		t.Fatal("revoked member reached the model or received a reply")
+	}
 	ask("third", "one", "32 and 15")
 	imtest.Eventually(t, func() bool { return len(f.Posts()) >= 6 })
 	obs.mu.Lock()
