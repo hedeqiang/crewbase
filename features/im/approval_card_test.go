@@ -1,0 +1,110 @@
+package im_test
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/features/im"
+	"github.com/hedeqiang/crewbase/features/im/imtest"
+)
+
+// Hold the interim edit until the desktop has already decided.
+type delayedApproval struct {
+	*imtest.Fake
+	started, release, final chan struct{}
+}
+
+func (f *delayedApproval) Edit(ctx context.Context, ref im.Ref, m im.Message) error {
+	if strings.HasPrefix(m.Title, "待桌面处理") {
+		close(f.started)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-f.release:
+		}
+	} else {
+		close(f.final)
+	}
+	return f.Fake.Edit(ctx, ref, m)
+}
+
+func TestApprovalDesktopDecisionOutlastsSlowDeferEdit(t *testing.T) {
+	e := imtest.New(t)
+	f := &delayedApproval{imtest.NewFake(), make(chan struct{}), make(chan struct{}), make(chan struct{})}
+	_, err := im.Start(e.Host.Root(), "fake", im.Config{Channel: "C1", AllowUsers: []string{"u-ada"}}, func(*im.Gateway) (im.Transport, error) { return f, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := f.Events(t)
+	done := e.RunTool(e.Agent("Kai"), "deploy")
+	req := e.WaitPending(1)[0]
+	imtest.Eventually(t, func() bool { return len(f.Posts()) == 1 })
+	card := f.Posts()[0]
+	for _, b := range card.Msg.Buttons {
+		if b.Label == im.LabelLater {
+			ev.Action(context.Background(), im.Action{User: im.User{ID: "u-ada"}, Ref: card.Ref, Value: b.Value})
+		}
+	}
+	imtest.Recv(t, (<-chan struct{})(f.started))
+	e.Inbox.Decide(req.CallID, approval.Decision{Outcome: approval.OutcomeRejected, By: "desktop"})
+	if exe := imtest.Recv(t, done); exe.Outcome != approval.OutcomeRejected {
+		t.Fatal(exe.Outcome)
+	}
+	select {
+	case <-f.final:
+		t.Error("final edit raced the interim edit")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(f.release)
+	imtest.Eventually(t, func() bool { return len(f.Edits()) == 2 })
+	got := f.Edits()[1].Msg
+	if got.Title != "已拒绝 · Kai" || len(got.Buttons) != 0 || !strings.Contains(got.Footer, "desktop") {
+		t.Fatalf("last edit: %+v", got)
+	}
+}
+
+// Simulate an IM post whose receipt comes back after both the user's
+// button press and the desktop decision.
+type delayedReceipt struct {
+	*imtest.Fake
+	release chan struct{}
+}
+
+func (f *delayedReceipt) Post(ctx context.Context, m im.Message) (im.Ref, error) {
+	ref, err := f.Fake.Post(ctx, m)
+	<-f.release
+	return ref, err
+}
+
+func TestApprovalCardUsesRecordedWinner(t *testing.T) {
+	e := imtest.New(t)
+	f := &delayedReceipt{imtest.NewFake(), make(chan struct{})}
+	release := sync.OnceFunc(func() { close(f.release) })
+	defer release()
+	_, err := im.Start(e.Host.Root(), "fake", im.Config{Channel: "C1", AllowUsers: []string{"u-ada"}}, func(*im.Gateway) (im.Transport, error) { return f, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := f.Events(t)
+	done := e.RunTool(e.Agent("Kai"), "deploy")
+	req := e.WaitPending(1)[0]
+	imtest.Eventually(t, func() bool { return len(f.Posts()) == 1 })
+	card := f.Posts()[0]
+	press := im.Action{User: im.User{ID: "u-ada"}, Ref: card.Ref, Value: card.Msg.Buttons[0].Value}
+	if card.Msg.Buttons[0].Label != im.LabelAllow || !strings.Contains(ev.Action(context.Background(), press), "已提交批准") {
+		t.Fatal("expected the IM click to reach the responder")
+	}
+	e.Inbox.Decide(req.CallID, approval.Decision{Outcome: approval.OutcomeRejected, By: "desktop"})
+	if exe := imtest.Recv(t, done); exe.Outcome != approval.OutcomeRejected {
+		t.Fatal(exe.Outcome)
+	}
+	release()
+	imtest.Eventually(t, func() bool { return len(f.Edits()) == 1 })
+	if got := f.Edits()[0].Msg; got.Title != "已拒绝 · Kai" || !strings.Contains(got.Footer, "desktop") || len(got.Buttons) != 0 {
+		t.Fatalf("expected desktop decision, got %+v", got)
+	}
+}

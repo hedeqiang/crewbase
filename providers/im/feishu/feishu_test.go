@@ -174,7 +174,7 @@ func TestFeishuApprovalAndChat(t *testing.T) {
 	}
 	original := im.Ref{Chat: "oc_1", ID: "om_c1"}
 	// The fake API records the card just before Post returns its ID.
-	imtest.Eventually(t, func() bool { return press(original) == "已拒绝" })
+	imtest.Eventually(t, func() bool { return strings.Contains(press(original), "已提交拒绝") })
 	if toast := press(original); !strings.Contains(toast, "已经处理过") {
 		t.Fatalf("replayed action: %q", toast)
 	}

@@ -323,6 +323,8 @@ type pendingCard struct {
 	ref       Ref
 	posted    time.Time
 	noApprove bool
+	claimed   bool
+	decided   *approval.DecidedData // decision received before respond returned
 	ch        chan verdict
 }
 
@@ -376,9 +378,8 @@ type Gateway struct {
 	connected bool
 	lastErr   string
 	since     time.Time
-	pending   map[string]*pendingCard         // token → card
-	closed    map[string]closedCard           // callID → card awaiting final outcome
-	early     map[string]approval.DecidedData // outcome that arrived before the card was closed
+	pending   map[string]*pendingCard // token → card
+	closed    map[string]closedCard   // callID → card awaiting final outcome
 	received  map[string]*binding
 	inflight  map[string]bool
 	bindings  map[string]*binding // chat\x00msgID → binding
@@ -755,7 +756,19 @@ func (g *Gateway) agentName(id string) string {
 // later runs fn in the gateway's lifetime (async side effects of
 // synchronous events must not block the emitter).
 func (g *Gateway) later(fn func(ctx context.Context)) {
+	g.afterEdit(nil, fn)
+}
+
+// Wait for any earlier edit before starting the new request's timeout.
+func (g *Gateway) afterEdit(previous <-chan struct{}, fn func(ctx context.Context)) {
 	g.c.Go(func(ctx context.Context) {
+		if previous != nil {
+			select {
+			case <-previous:
+			case <-ctx.Done():
+				return
+			}
+		}
 		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
 		fn(cctx)
@@ -928,31 +941,29 @@ func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.D
 	g.cardWait.Broadcast()
 	g.mu.Unlock()
 
+	// The first responder wins. Even after a local click, only the
+	// approval service knows which decision was actually recorded.
+	cc := closedCard{ref: ref, card: card}
+	defer func() { g.awaitOutcome(p, cc) }()
 	select {
 	case v := <-p.ch:
+		cc.user = v.user
 		by := "im:" + g.name + ":" + v.user.ID
 		switch v.verb {
 		case VerbAllow:
-			g.later(func(ctx context.Context) {
-				g.editLog(ctx, ref, resolvedCard(card, "已批准", "✅ 已批准 · "+v.user.display()))
-			})
 			return approval.Decision{Outcome: approval.OutcomeAllowedOnce, By: by}, true
 		case VerbDeny:
-			g.later(func(ctx context.Context) {
-				g.editLog(ctx, ref, resolvedCard(card, "已拒绝", "❌ 已拒绝 · "+v.user.display()))
-			})
 			return approval.Decision{Outcome: approval.OutcomeRejected, Message: "rejected in " + g.name + " by " + v.user.display(), By: by}, true
 		default: // later: leave it to the desktop inbox
-			g.awaitOutcome(req.CallID, ref, card)
+			done := make(chan struct{})
+			cc.interim = done
 			g.later(func(ctx context.Context) {
+				defer close(done)
 				g.editLog(ctx, ref, resolvedCard(card, "待桌面处理", "🖥 稍后在桌面处理 · "+v.user.display()))
 			})
 			return approval.Decision{}, false
 		}
 	case <-ctx.Done():
-		// Decided elsewhere (or cancelled / timed out): approval.Decided
-		// tells us the outcome and we update the card then.
-		g.awaitOutcome(req.CallID, ref, card)
 		return approval.Decision{}, false
 	}
 }
@@ -972,25 +983,26 @@ func (g *Gateway) editLog(ctx context.Context, ref Ref, m Message) {
 }
 
 type closedCard struct {
-	ref  Ref
-	card Message
+	ref     Ref
+	card    Message
+	user    User
+	interim <-chan struct{}
 }
 
-func (g *Gateway) awaitOutcome(callID string, ref Ref, card Message) {
+func (g *Gateway) awaitOutcome(p *pendingCard, cc closedCard) {
 	g.mu.Lock()
-	if d, ok := g.early[callID]; ok {
-		// The decision was announced before this responder noticed it
-		// lost the race: apply it now.
-		delete(g.early, callID)
+	p.claimed = true
+	if p.decided != nil {
+		d := *p.decided
 		g.mu.Unlock()
-		g.applyOutcome(closedCard{ref: ref, card: card}, d)
+		g.applyOutcome(cc, d)
 		return
 	}
-	defer g.mu.Unlock()
 	if len(g.closed) > 500 {
 		clear(g.closed)
 	}
-	g.closed[callID] = closedCard{ref: ref, card: card}
+	g.closed[p.req.CallID] = cc
+	g.mu.Unlock()
 }
 
 func (g *Gateway) onDecided(d approval.DecidedData) {
@@ -998,46 +1010,49 @@ func (g *Gateway) onDecided(d approval.DecidedData) {
 	cc, ok := g.closed[d.CallID]
 	delete(g.closed, d.CallID)
 	if !ok {
-		// Our card may still be open (the responder has not seen its
-		// context end yet): remember the outcome for awaitOutcome.
+		// A desktop or another gateway can decide while Post or the
+		// callback is still in progress. Keep the result with the request.
 		for _, p := range g.pending {
 			if p.req.CallID == d.CallID {
-				if g.early == nil {
-					g.early = map[string]approval.DecidedData{}
-				}
-				if len(g.early) > 500 {
-					clear(g.early)
-				}
-				g.early[d.CallID] = d
+				p.decided = &d
 				break
 			}
 		}
 	}
 	g.mu.Unlock()
-	if !ok {
-		return
+	if ok {
+		g.applyOutcome(cc, d)
 	}
-	g.applyOutcome(cc, d)
 }
 
 func (g *Gateway) applyOutcome(cc closedCard, d approval.DecidedData) {
-	ref, card := cc.ref, cc.card
+	local := cc.user.ID != "" && d.By == "im:"+g.name+":"+cc.user.ID
+	by := d.By
+	if local {
+		by = cc.user.display()
+	}
 	var status, footer string
 	switch d.Outcome {
 	case approval.OutcomeAllowedOnce:
 		status, footer = "已批准", "✅ 已在其他端批准"
+		if local {
+			footer = "✅ 已批准"
+		}
 	case approval.OutcomeRejected:
 		status, footer = "已拒绝", "❌ 已在其他端拒绝"
+		if local {
+			footer = "❌ 已拒绝"
+		}
 	case approval.OutcomeCancelled:
 		status, footer = "已取消", "⏹ 已取消"
 	default:
 		status, footer = "已失效", "⌛ 已失效（"+string(d.Outcome)+"）"
 	}
-	if d.By != "" {
-		footer += " · " + d.By
+	if by != "" {
+		footer += " · " + by
 	}
-	card = resolvedCard(card, status, footer)
-	g.later(func(ctx context.Context) { g.editLog(ctx, ref, card) })
+	card := resolvedCard(cc.card, status, footer)
+	g.afterEdit(cc.interim, func(ctx context.Context) { g.editLog(ctx, cc.ref, card) })
 }
 
 // Action implements Events: an approval button press.
@@ -1052,7 +1067,7 @@ func (g *Gateway) Action(_ context.Context, a Action) string {
 	}
 	g.mu.Lock()
 	p, ok := g.pending[tok]
-	if !ok {
+	if !ok || p.claimed || p.decided != nil {
 		g.mu.Unlock()
 		return "这个审批已经处理过了"
 	}
@@ -1071,14 +1086,14 @@ func (g *Gateway) Action(_ context.Context, a Action) string {
 		g.mu.Unlock()
 		return ""
 	}
-	delete(g.pending, tok) // first press claims
+	p.claimed = true // keep tracking the request until respond registers the card
 	g.mu.Unlock()
 	p.ch <- verdict{verb: verb, user: a.User}
 	switch verb {
 	case VerbAllow:
-		return "已批准"
+		return "已提交批准，最终结果请看卡片"
 	case VerbDeny:
-		return "已拒绝"
+		return "已提交拒绝，最终结果请看卡片"
 	}
 	return "好的，稍后在桌面处理"
 }
