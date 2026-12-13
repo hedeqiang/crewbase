@@ -21,6 +21,7 @@ export function Desk() {
   const listOpen = useStore((s) => s.listOpen);
   const manage = useStore((s) => s.tier === "desktop");
   // the library, memory, and achievements pages bring their own headers and full-height shells
+  if (page === "work") return <div className="center desk" data-desk="work"><MyWork /></div>;
   if (page === "library" && manage) return <LibraryPage />;
   if (page === "memory" && manage) return <MemoryPage />;
   if (page === "achievements" && manage) return <AchievementsPage />;
@@ -32,9 +33,8 @@ export function Desk() {
         </div>
       )}
       <div className="vw">
-        {page === "work" && <MyWork />}
         {page === "auto" && manage && <Automation />}
-        {!manage && page !== "work" && <p className="tiernote">{t("tier.mobileNote")}</p>}
+        {!manage && <p className="tiernote">{t("tier.mobileNote")}</p>}
       </div>
     </div>
   );

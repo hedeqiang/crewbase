@@ -1,8 +1,8 @@
-import type { BoardView, TaskView } from "../api";
+import type { BoardView } from "../api";
 import type { SubRun } from "../projection";
 
 // Never count model replies or reviews as completed tasks.
-export function boardProgress(tasks: TaskView[]) {
+export function boardProgress(tasks: readonly { status: string }[]) {
   if (!tasks.length) return null;
   const done = tasks.filter((x) => x.status === "done").length;
   const blocked = tasks.filter((x) => x.status === "blocked").length;
