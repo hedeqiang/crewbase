@@ -311,11 +311,16 @@ func TestFailThenRerunFromFailedStep(t *testing.T) {
 	if re.ID == rv.ID || re.RerunOf != rv.ID || re.FromStep != "write" || re.Trigger != "rerun" {
 		t.Fatalf("%+v", re)
 	}
+	req := e.waitPending(t, re.ID+"/gate")
+	if req.Summary != "Approve plan: PLAN-1" || e.calls["wes"].Load() != 1 {
+		t.Fatal("rerun crossed gate")
+	}
+	e.inbox.Decide(req.CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce})
 	done := e.wait(t, re.ID)
 	if done.Status != workflows.StatusCompleted || done.Output != "REPORT" {
 		t.Fatalf("%+v", done)
 	}
-	for _, id := range []string{"plan", "gate", "ra", "rb", "research"} {
+	for _, id := range []string{"plan", "ra", "rb", "research"} {
 		if s, _ := done.Step(id); !s.Reused || s.Status != workflows.StatusCompleted {
 			t.Fatalf("step %s not reused: %+v", id, s)
 		}
@@ -541,5 +546,24 @@ func TestAPI(t *testing.T) {
 	}
 	if code, _ = call(t, e.gw, "DELETE", "/api/workflows/api-flow", nil); code != 404 {
 		t.Fatalf("delete twice %d", code)
+	}
+}
+
+func TestRerunRefusesChangedDefinition(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	w := pipeline()
+	wf, err := e.svc.Create(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rv, _ := e.svc.Start(wf.ID, "test")
+	e.inbox.Decide(e.waitPending(t, rv.ID+"/gate").CallID, approval.Decision{Outcome: approval.OutcomeRejected})
+	e.wait(t, rv.ID)
+	w.Steps[0].Prompt = "changed"
+	if _, err = e.svc.Update(wf.ID, w); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.svc.Rerun(rv.ID, ""); err == nil {
+		t.Fatal("reused stale work")
 	}
 }

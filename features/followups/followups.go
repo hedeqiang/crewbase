@@ -51,12 +51,14 @@ type Payload struct {
 
 // Followup is a pending follow-up as tools and the UI see it.
 type Followup struct {
-	ID      string    `json:"id"`
-	Agent   string    `json:"agent"`
-	Session string    `json:"session"`
-	Note    string    `json:"note"`
-	Due     time.Time `json:"due"`
-	Set     time.Time `json:"set"`
+	Miss          *schedule.Miss `json:"miss,omitempty"`
+	ScheduleError string         `json:"scheduleError,omitempty"`
+	ID            string         `json:"id"`
+	Agent         string         `json:"agent"`
+	Session       string         `json:"session"`
+	Note          string         `json:"note"`
+	Due           time.Time      `json:"due"`
+	Set           time.Time      `json:"set"`
 }
 
 // Service manages follow-ups.
@@ -137,7 +139,7 @@ func (s *Service) Set(agentID, sessionID string, due time.Time, note string) (Fo
 	}
 	p := Payload{Agent: agentID, Session: sessionID, Note: note, Set: now.UTC()}
 	b, _ := json.Marshal(p)
-	j, err := s.sched.Add(schedule.Job{Owner: Owner, Name: "跟进：" + clip(note, 40), Spec: "at " + due.UTC().Format(time.RFC3339), Payload: b})
+	j, err := s.sched.Add(schedule.Job{Owner: Owner, MissPolicy: schedule.Ask, Name: "跟进：" + clip(note, 40), Spec: "at " + due.UTC().Format(time.RFC3339), Payload: b})
 	if err != nil {
 		return Followup{}, err
 	}
@@ -149,14 +151,22 @@ func toFollowup(j schedule.Job) (Followup, error) {
 	if err := json.Unmarshal(j.Payload, &p); err != nil {
 		return Followup{}, err
 	}
-	return Followup{ID: j.ID, Agent: p.Agent, Session: p.Session, Note: p.Note, Due: j.NextFire, Set: p.Set}, nil
+	due := j.NextFire
+	if due.IsZero() {
+		if j.Miss != nil {
+			due = j.Miss.At
+		} else {
+			due = j.LastFire
+		}
+	}
+	return Followup{Miss: j.Miss, ScheduleError: j.LastErr, ID: j.ID, Agent: p.Agent, Session: p.Session, Note: p.Note, Due: due, Set: p.Set}, nil
 }
 
 // List returns the agent's pending follow-ups, soonest first ("" = all).
 func (s *Service) List(agentID string) []Followup {
 	var out []Followup
 	for _, j := range s.sched.List(Owner) {
-		if j.NextFire.IsZero() {
+		if j.NextFire.IsZero() && j.LastErr == "" && (j.Miss == nil || j.Miss.Token == "") {
 			continue // fired
 		}
 		f, err := toFollowup(j)
@@ -189,20 +199,25 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 		return err
 	}
 	id := f.Job.ID
-	defer s.c.Go(func(context.Context) { _ = s.sched.Remove(id) })
+
 	a, ok := s.agents.Get(p.Agent)
 	if !ok {
-		return nil // the agent is gone
+		return errors.New("original agent unavailable")
 	}
-	if ss, err := s.agents.Sessions().Get(p.Session); err != nil || ss == nil {
-		p.Session = "" // its conversation is gone: the agent's own
+	if p.Session != "" {
+		if ss, err := s.agents.Sessions().Get(p.Session); err != nil || ss == nil {
+			return errors.New("original conversation unavailable")
+		}
 	}
 	text := fmt.Sprintf("[Follow-up reminder] Scheduled at %s and due now:\n\n%s\n\n"+
 		"Check only the current status of this item; do not take on unrelated work. "+
 		"If the user needs to know or decide something, report concisely (in the user's language). "+
 		"If it is still pending, you may set another follow-up; if nothing is needed, state that in one sentence without fabricating progress.",
 		p.Set.In(s.clock().Location()).Format("01-02 15:04"), p.Note)
-	_, err := a.Enqueue(agent.Input{Session: p.Session, Text: text, From: "followup", Tag: "followup:" + id})
+	_, err := a.Enqueue(agent.Input{Session: p.Session, Text: text, From: "followup", Mode: agent.ModeReadOnly, Tag: "followup:" + id})
+	if err == nil {
+		s.c.Go(func(context.Context) { _ = s.sched.Remove(id) })
+	}
 	return err
 }
 
@@ -285,6 +300,17 @@ func (s *Service) tools() []*tools.Tool {
 			Category:    tools.CategoryNone,
 			Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
 				fs := s.List(call.Agent)
+				sess := ""
+				if call.Session != nil {
+					sess = call.Session.ID()
+				}
+				filtered := fs[:0]
+				for _, f := range fs {
+					if f.Session == sess {
+						filtered = append(filtered, f)
+					}
+				}
+				fs = filtered
 				if len(fs) == 0 {
 					return tools.Text("No pending follow-ups."), nil
 				}
@@ -302,6 +328,15 @@ func (s *Service) tools() []*tools.Tool {
 			Params:      tools.Schema(map[string]any{"id": tools.Prop("string", "Follow-up id from followup_set or followup_list.")}, "id"),
 			Category:    tools.CategoryNone,
 			Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
+				j, ok := s.sched.Get(call.String("id"))
+				f, err := toFollowup(j)
+				sess := ""
+				if call.Session != nil {
+					sess = call.Session.ID()
+				}
+				if !ok || err != nil || f.Session != sess {
+					return tools.Errorf("no such follow-up in this conversation"), nil
+				}
 				if err := s.Cancel(call.Agent, call.String("id")); err != nil {
 					return tools.Errorf("%v", err), nil
 				}
@@ -336,7 +371,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		})
 		// fired jobs left by a crash before their removal
 		for _, j := range s.sched.List(Owner) {
-			if j.NextFire.IsZero() && j.Fires > 0 {
+			if j.NextFire.IsZero() && j.Fires > 0 && j.LastErr == "" {
 				_ = s.sched.Remove(j.ID)
 			}
 		}
@@ -353,19 +388,59 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 		s := kernel.Use[*Service](c, ServiceKey)
 		mobile := []string{"mobile"}
+		allowed := func(r *gateway.Request, f Followup, act bool) bool {
+			a, _ := kernel.Lookup[interface {
+				Session(string, string) bool
+				Agents(string, []string, bool) bool
+			}](c, "access")
+			return a == nil || (a.Agents(r.DeviceID, []string{f.Agent}, act) && (f.Session == "" || a.Session(r.DeviceID, f.Session)))
+		}
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/followups/missed", Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+			out := []Followup{}
+			for _, f := range s.List("") {
+				if (f.Miss != nil || f.ScheduleError != "") && allowed(r, f, false) {
+					out = append(out, f)
+				}
+			}
+			return map[string]any{"followups": out}, nil
+		}})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agents/{id}/followups/{fid}/miss", Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+			j, ok := s.sched.Get(r.Params["fid"])
+			f, err := toFollowup(j)
+			if !ok || err != nil || j.Owner != Owner || f.Agent != r.Params["id"] || !allowed(r, f, true) {
+				return nil, gateway.NotFound()
+			}
+			run, err := s.sched.ResolveRequest(ctx, r, f.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !run {
+				if err := s.sched.Remove(f.ID); err != nil {
+					return nil, gateway.Conflict("%v", err)
+				}
+			}
+			return nil, nil
+		}})
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/followups", Devices: mobile,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				if _, ok := s.agents.Get(r.Params["id"]); !ok {
 					return nil, gateway.NotFound()
 				}
-				fs := s.List(r.Params["id"])
-				if fs == nil {
-					fs = []Followup{}
+				fs := []Followup{}
+				for _, f := range s.List(r.Params["id"]) {
+					if allowed(r, f, false) {
+						fs = append(fs, f)
+					}
 				}
 				return map[string]any{"followups": fs}, nil
 			}})
 		g.Handle(c, gateway.Route{Method: "DELETE", Path: "/api/agents/{id}/followups/{fid}", Devices: mobile,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				j, ok := s.sched.Get(r.Params["fid"])
+				f, err := toFollowup(j)
+				if !ok || err != nil || j.Owner != Owner || !allowed(r, f, true) {
+					return nil, gateway.NotFound()
+				}
 				if err := s.Cancel(r.Params["id"], r.Params["fid"]); err != nil {
 					return nil, gateway.NotFound()
 				}

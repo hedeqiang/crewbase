@@ -321,3 +321,18 @@ func TestRoutinesAndWorkflowsFollowTheirAgents(t *testing.T) {
 		t.Fatalf("owner's routines: %v", out)
 	}
 }
+
+func TestWorkflowHistoryRequiresAllParticipants(t *testing.T) {
+	e := astart(t, t.TempDir())
+	_, bob := e.member(t, "Bob", "member")
+	_, priv := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Sec", "visibility": "private"})
+	_, home := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "Home"})
+	_, sec := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "Hidden", "team": priv["id"]})
+	ss, err := kernel.Use[*session.Store](e.h.Root(), session.ServiceKey).Create(session.Meta{Kind: workflows.SessionKind, Agents: []string{home["id"].(string), sec["id"].(string)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := e.do(t, bob, "GET", "/api/sessions/"+ss.ID()+"/events", nil); code != 404 {
+		t.Fatal(code)
+	}
+}

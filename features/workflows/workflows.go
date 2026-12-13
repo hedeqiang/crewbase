@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -106,6 +107,8 @@ type ApprovalGate struct {
 
 // Workflow is a persisted definition.
 type Workflow struct {
+	MissPolicy schedule.MissPolicy `json:"missPolicy,omitempty"`
+
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
 	Description string    `json:"description,omitempty"`
@@ -117,6 +120,9 @@ type Workflow struct {
 
 // View is a workflow with its trigger state.
 type View struct {
+	Miss          *schedule.Miss `json:"miss,omitempty"`
+	ScheduleError string         `json:"scheduleError,omitempty"`
+
 	Workflow
 	Job     string    `json:"job,omitempty"`  // schedule job id
 	Hook    string    `json:"hook,omitempty"` // webhook path
@@ -313,6 +319,9 @@ func (s *Service) Check(wf Workflow) (Workflow, error) {
 	}
 	if wf.ID != "" && !idRe.MatchString(wf.ID) {
 		return wf, fmt.Errorf("invalid workflow id %q", wf.ID)
+	}
+	if err := wf.MissPolicy.Validate(); err != nil {
+		return wf, err
 	}
 	switch wf.Trigger {
 	case "", TriggerManual:
@@ -514,6 +523,7 @@ func (s *Service) load() error {
 func (s *Service) view(wf Workflow) View {
 	v := View{Workflow: wf}
 	if j, ok := s.sched.Get(jobID(wf.ID)); ok && j.Owner == Owner {
+		v.Miss, v.ScheduleError = j.Miss, j.LastErr
 		v.Job, v.NextRun, v.LastRun = j.ID, j.NextFire, j.LastFire
 		if j.IsWebhook() {
 			v.Hook = "/api/hooks/" + j.ID
@@ -533,9 +543,12 @@ func (s *Service) syncJob(wf Workflow) (string, error) {
 		}
 		return "", nil
 	}
+	payload, _ := json.Marshal(map[string]string{"workflow": wf.ID, "version": wf.Updated.Format(time.RFC3339Nano)})
 	if exists && j.Owner == Owner && j.Spec == wf.Trigger {
-		if j.Name != wf.Name {
-			_, err := s.sched.Update(id, func(x *schedule.Job) { x.Name = wf.Name })
+		var previous map[string]string
+		_ = json.Unmarshal(j.Payload, &previous)
+		if j.Name != wf.Name || j.MissPolicy != wf.MissPolicy || previous["version"] != wf.Updated.Format(time.RFC3339Nano) || previous["workflow"] != wf.ID {
+			_, err := s.sched.Update(id, func(x *schedule.Job) { x.Name = wf.Name; x.MissPolicy = wf.MissPolicy; x.Payload = payload })
 			return "", err
 		}
 		return "", nil
@@ -545,8 +558,8 @@ func (s *Service) syncJob(wf Workflow) (string, error) {
 			return "", err
 		}
 	}
-	payload, _ := json.Marshal(map[string]string{"workflow": wf.ID})
-	nj, err := s.sched.Add(schedule.Job{ID: id, Owner: Owner, Name: wf.Name, Spec: wf.Trigger, Payload: payload})
+
+	nj, err := s.sched.Add(schedule.Job{ID: id, Owner: Owner, MissPolicy: wf.MissPolicy, Name: wf.Name, Spec: wf.Trigger, Payload: payload})
 	if err != nil {
 		return "", err
 	}
@@ -699,13 +712,20 @@ func (s *Service) startTrigger(id, input, trigger string) (RunView, error) {
 func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 	var p struct {
 		Workflow string `json:"workflow"`
+		Version  string `json:"version"`
 	}
 	_ = json.Unmarshal(f.Job.Payload, &p)
 	trig := "schedule"
 	if f.Job.IsWebhook() {
 		trig = TriggerWebhook
 	}
-	_, err := s.startTrigger(p.Workflow, inputFromBody(f.Body), trig)
+	s.mu.Lock()
+	wf, ok := s.defs[p.Workflow]
+	s.mu.Unlock()
+	if !ok || (p.Version != "" && p.Version != wf.Updated.Format(time.RFC3339Nano)) {
+		return errors.New("scheduled workflow changed")
+	}
+	_, err := s.start(wf, inputFromBody(f.Body), RunEvent{Trigger: trig}, 0, nil, nil)
 	return err
 }
 
@@ -744,11 +764,7 @@ func (s *Service) start(wf Workflow, input string, head RunEvent, from int, reus
 	if _, err := ss.Append(TypeRun, "", head); err != nil {
 		return RunView{}, err
 	}
-	for _, r := range reused {
-		if _, err := ss.Append(TypeStep, r.Agent, r); err != nil {
-			return RunView{}, err
-		}
-	}
+
 	if outputs == nil {
 		outputs = map[string]string{}
 	}
@@ -767,7 +783,7 @@ func (s *Service) start(wf Workflow, input string, head RunEvent, from int, reus
 			s.mu.Unlock()
 			close(lr.done)
 		}()
-		s.execute(ctx, lr, from, outputs)
+		s.execute(ctx, lr, from, outputs, reused)
 	})
 	return view, nil
 }
@@ -797,10 +813,31 @@ func statusOf(ctx context.Context, err error) (string, string) {
 	return StatusFailed, err.Error()
 }
 
-func (s *Service) execute(ctx context.Context, lr *liveRun, from int, outputs map[string]string) {
+func (s *Service) execute(ctx context.Context, lr *liveRun, from int, outputs map[string]string, reused []StepEvent) {
 	prev := lr.input
-	if from > 0 {
-		prev = outputs[lr.wf.Steps[from-1].ID]
+	// A one-time decision belongs to its original run. Recheck each gate
+	// before importing the next block of completed work.
+	for _, st := range lr.wf.Steps[:from] {
+		if ctx.Err() != nil {
+			s.finish(lr, StatusCancelled, "", "cancelled")
+			return
+		}
+		if st.Kind == KindApproval {
+			out, err := s.runApproval(ctx, lr, st, prev, outputs)
+			if err != nil {
+				status, msg := statusOf(ctx, err)
+				s.finish(lr, status, "", fmt.Sprintf("step %s: %s", st.ID, msg))
+				return
+			}
+			outputs[st.ID] = out
+		} else {
+			for _, ev := range reused {
+				if ev.Step == st.ID || ev.Group == st.ID {
+					s.record(lr, ev)
+				}
+			}
+		}
+		prev = outputs[st.ID]
 	}
 	var mu sync.Mutex // guards outputs during parallel steps
 	for i := from; i < len(lr.wf.Steps); i++ {
@@ -1124,6 +1161,9 @@ func (s *Service) Rerun(runID, fromStep string) (RunView, error) {
 	if !ok {
 		return RunView{}, fmt.Errorf("workflow %s no longer exists", src.Workflow)
 	}
+	if src.Definition == nil || !reflect.DeepEqual(src.Definition.Steps, wf.Steps) || !src.Definition.Created.Equal(wf.Created) {
+		return RunView{}, errors.New("workflow steps changed since this run; start a new run")
+	}
 	if fromStep == "" {
 		for _, st := range wf.Steps {
 			if sv, ok := src.Step(st.ID); !ok || sv.Status != StatusCompleted {
@@ -1150,6 +1190,9 @@ func (s *Service) Rerun(runID, fromStep string) (RunView, error) {
 		sv, ok := src.Step(st.ID)
 		if !ok || sv.Status != StatusCompleted {
 			return fmt.Errorf("step %s has no completed output in run %s", st.ID, runID)
+		}
+		if st.Kind == KindApproval {
+			return nil
 		}
 		outputs[st.ID] = sv.Output
 		reused = append(reused, StepEvent{Step: st.ID, Group: group, Kind: st.Kind, Agent: sv.Agent, Status: StatusCompleted, Output: sv.Output, Reused: true})
@@ -1376,8 +1419,8 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		s.w = newWaiter(c)
 		s.recoverRuns()
-		s.sched.Handle(c, Owner, s.fire)
 		s.reconcileJobs()
+		s.sched.Handle(c, Owner, s.fire)
 		return c.Provide(ServiceKey, s)
 	},
 })

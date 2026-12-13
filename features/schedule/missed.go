@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/internal/ids"
 )
 
@@ -125,4 +126,23 @@ func (s *Service) Resolve(ctx context.Context, id, token string, run bool) error
 	s.mu.Unlock()
 	Changed.Emit(s.c, struct{}{})
 	return err
+}
+
+// ResolveRequest is called only after the owning feature's visibility and
+// write checks. A missing decision must not silently dismiss a reminder.
+func (s *Service) ResolveRequest(ctx context.Context, r *gateway.Request, id string) (bool, error) {
+	var b struct {
+		Token string
+		Run   *bool
+	}
+	if err := r.Decode(&b); err != nil {
+		return false, err
+	}
+	if b.Run == nil || b.Token == "" {
+		return false, gateway.BadRequest("token and run required")
+	}
+	if err := s.Resolve(context.WithoutCancel(ctx), id, b.Token, *b.Run); err != nil {
+		return false, gateway.Conflict("%v", err)
+	}
+	return *b.Run, nil
 }

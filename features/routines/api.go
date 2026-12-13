@@ -6,6 +6,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/features/schedule"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -81,11 +82,12 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					return nil, err
 				}
 				var b struct {
-					Name     *string `json:"name"`
-					Prompt   *string `json:"prompt"`
-					Schedule *string `json:"schedule"`
-					Enabled  *bool   `json:"enabled"`
-					Mode     *string `json:"mode"`
+					Name       *string              `json:"name"`
+					Prompt     *string              `json:"prompt"`
+					Schedule   *string              `json:"schedule"`
+					Enabled    *bool                `json:"enabled"`
+					MissPolicy *schedule.MissPolicy `json:"missPolicy"`
+					Mode       *string              `json:"mode"`
 				}
 				if err := r.Decode(&b); err != nil {
 					return nil, err
@@ -102,6 +104,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					}
 					if b.Enabled != nil {
 						x.Enabled = *b.Enabled
+					}
+					if b.MissPolicy != nil {
+						x.MissPolicy = *b.MissPolicy
 					}
 					if b.Mode != nil {
 						x.Mode = *b.Mode
@@ -122,6 +127,13 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				}
 				return nil, nil
 			}})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/routines/{id}/miss", Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+			if err := mine(r, true); err != nil {
+				return nil, err
+			}
+			_, err := s.sched.ResolveRequest(ctx, r, r.Params["id"])
+			return nil, err
+		}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/routines/{id}/run", Devices: mobile,
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				if err := mine(r, true); err != nil {

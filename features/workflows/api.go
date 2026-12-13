@@ -71,7 +71,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				return RunView{}, gateway.NotFound()
 			}
 			if a := acc(); a != nil {
-				if !a.Session(r.DeviceID, rv.ID) {
+				if !a.Session(r.DeviceID, rv.ID) || (rv.Definition != nil && !sees(r, *rv.Definition, act)) {
 					return RunView{}, gateway.NotFound()
 				}
 				if v, ok := s.Get(rv.Workflow); ok && !sees(r, v.Workflow, act) {
@@ -145,6 +145,13 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				}
 				return nil, nil
 			}})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/workflows/{id}/miss", Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+			if _, err := def(r, true); err != nil {
+				return nil, err
+			}
+			_, err := s.sched.ResolveRequest(ctx, r, jobID(r.Params["id"]))
+			return nil, err
+		}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/workflows/{id}/run", Devices: mobile,
 			Validate: func(r *gateway.Request) error {
 				var b struct {
@@ -174,6 +181,15 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				runs, err := s.Runs(r.Params["id"])
 				if err != nil {
 					return nil, gateway.NotFound()
+				}
+				if a := acc(); a != nil {
+					visible := runs[:0]
+					for _, rv := range runs {
+						if a.Session(r.DeviceID, rv.ID) && (rv.Definition == nil || sees(r, *rv.Definition, false)) {
+							visible = append(visible, rv)
+						}
+					}
+					runs = visible
 				}
 				return map[string]any{"runs": runs}, nil
 			}})

@@ -183,3 +183,44 @@ func TestParse(t *testing.T) {
 		t.Errorf("later today: %v", at)
 	}
 }
+
+func TestMissedFollowupStaysInOriginalSession(t *testing.T) {
+	root := t.TempDir()
+	clk := &clock{t: time.Now()}
+	e := newEnv(t, root, clk)
+	a, _ := e.agents.Create(agent.Spec{Name: "Ops"})
+	a.Pause()
+	ss, _ := a.Session()
+	f, err := e.s.Set(a.ID(), ss.ID(), clk.now().Add(time.Hour), "private check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := e.call(t, a, nil, "followup_list", "{}"); strings.Contains(r.Content, "private check") {
+		t.Fatal("cross-session read")
+	}
+	if r := e.call(t, a, nil, "followup_cancel", `{"id":"`+f.ID+`"}`); !r.IsError {
+		t.Fatal("cross-session cancellation")
+	}
+	clk.add(3 * time.Hour)
+	e.sched.Tick(t.Context())
+	fs := e.s.List(a.ID())
+	if len(fs) != 1 || fs[0].Miss == nil || len(a.Queue()) != 0 {
+		t.Fatal(fs)
+	}
+	if err := e.sched.Resolve(t.Context(), f.ID, fs[0].Miss.Token, true); err != nil {
+		t.Fatal(err)
+	}
+	if q := a.Queue(); len(q) != 1 || q[0].Mode != agent.ModeReadOnly || q[0].Session != ss.ID() {
+		t.Fatal(q)
+	}
+	_, err = e.s.Set(a.ID(), "missing", clk.now().Add(time.Hour), "private check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.add(time.Hour)
+	e.sched.Tick(t.Context())
+	fs = e.s.List(a.ID())
+	if len(fs) != 1 || fs[0].ScheduleError == "" || len(a.Queue()) != 1 {
+		t.Fatal(fs)
+	}
+}

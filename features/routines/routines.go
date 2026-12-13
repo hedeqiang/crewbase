@@ -48,6 +48,10 @@ const TypeRun = "routine/run"
 
 // Routine is the payload stored on the schedule job.
 type Routine struct {
+	MissPolicy    schedule.MissPolicy `json:"missPolicy,omitempty"`
+	Miss          *schedule.Miss      `json:"miss,omitempty"`
+	ScheduleError string              `json:"scheduleError,omitempty"`
+
 	ID       string    `json:"id"` // = job id
 	Name     string    `json:"name"`
 	Agent    string    `json:"agent"`
@@ -113,6 +117,7 @@ func (s *Service) toRoutine(j schedule.Job) Routine {
 	r.ID, r.Name, r.Schedule, r.Enabled = j.ID, j.Name, j.Spec, j.Enabled
 	r.NextRun, r.LastRun = j.NextFire, j.LastFire
 	r.Secret = ""
+	r.Miss, r.MissPolicy, r.ScheduleError = j.Miss, j.MissPolicy, j.LastErr
 	return r
 }
 
@@ -128,7 +133,10 @@ func (s *Service) Create(r Routine) (Routine, error) {
 	if r.Mode == "" {
 		r.Mode = agent.ModeSandbox
 	}
-	if r.Mode == agent.ModeHost {
+	if err := r.MissPolicy.Validate(); err != nil {
+		return r, err
+	}
+	if _, err := modeOf(r.Mode); err != nil {
 		return r, errors.New("routines cannot run in host mode")
 	}
 	if r.Schedule != "webhook" {
@@ -141,8 +149,11 @@ func (s *Service) Create(r Routine) (Routine, error) {
 		return r, err
 	}
 	r.Session = ss.ID()
+	r.Miss = nil
+	r.Secret = ""
+	r.ScheduleError = ""
 	payload, _ := json.Marshal(r)
-	j, err := s.sched.Add(schedule.Job{Owner: "routine", Name: r.Name, Spec: r.Schedule, Payload: payload})
+	j, err := s.sched.Add(schedule.Job{Owner: "routine", MissPolicy: r.MissPolicy, Name: r.Name, Spec: r.Schedule, Payload: payload})
 	if err != nil {
 		return r, err
 	}
@@ -176,11 +187,16 @@ func (s *Service) Update(id string, fn func(*Routine)) (Routine, error) {
 		return cur, fmt.Errorf("routine %s not found", id)
 	}
 	fn(&cur)
-	if cur.Mode == agent.ModeHost {
+	if _, err := modeOf(cur.Mode); err != nil {
 		return cur, errors.New("routines cannot run in host mode")
 	}
+	cur.Miss = nil
+	cur.ScheduleError = ""
+	cur.NextRun = time.Time{}
+	cur.LastRun = time.Time{}
 	payload, _ := json.Marshal(cur)
 	j, err := s.sched.Update(id, func(j *schedule.Job) {
+		j.MissPolicy = cur.MissPolicy
 		j.Name, j.Spec, j.Enabled, j.Payload = cur.Name, cur.Schedule, cur.Enabled, payload
 	})
 	if err != nil {
@@ -359,6 +375,12 @@ func (s *Service) ComposeBrief() Brief {
 }
 
 func (s *Service) deliverBrief(context.Context, schedule.Firing) error {
+	// ComposeBrief reads scheduled jobs. Do not re-enter the lock held by Tick.
+	s.c.Go(s.publishBrief)
+	return nil
+}
+
+func (s *Service) publishBrief(ctx context.Context) {
 	b := s.ComposeBrief()
 	s.mu.Lock()
 	s.lastBrief = b.Time
@@ -369,14 +391,13 @@ func (s *Service) deliverBrief(context.Context, schedule.Firing) error {
 	s.saveBriefsLocked()
 	s.mu.Unlock()
 	if b.Empty() {
-		return nil // nothing for a person: no notification
+		return // nothing for a person: no notification
 	}
 	if n, ok := kernel.Lookup[*notify.Service](s.c, notify.ServiceKey); ok {
 		body := fmt.Sprintf("%d 项待批准 · %d 项巡检需关注 · %d 个 Agent 失败 · %d 项正常已折叠",
 			len(b.NeedsYou), len(b.Attention), len(b.Failed), b.Folded)
-		n.Send(context.Background(), notify.Notification{Kind: notify.KindBrief, Title: "晨报", Body: body})
+		n.Send(ctx, notify.Notification{Kind: notify.KindBrief, Title: "晨报", Body: body})
 	}
-	return nil
 }
 
 // Briefs returns stored briefs, newest last.
