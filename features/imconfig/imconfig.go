@@ -133,6 +133,8 @@ func platform(id string) (Platform, bool) {
 
 // Gateway is one configured gateway (no token values).
 type Gateway struct {
+	AllowChats   []string  `json:"allowChats,omitempty"`
+	BriefOnly    bool      `json:"briefOnly,omitempty"`
 	ID           string    `json:"id"`
 	Platform     string    `json:"platform"`
 	Channel      string    `json:"channel"`
@@ -153,6 +155,8 @@ type Gateway struct {
 
 // Input creates or edits a gateway; tokens are write-only.
 type Input struct {
+	AllowChats   []string `json:"allowChats"`
+	BriefOnly    *bool    `json:"briefOnly"`
 	Platform     string   `json:"platform"`
 	Channel      string   `json:"channel"`
 	AllowUsers   []string `json:"allowUsers"`
@@ -266,6 +270,7 @@ func (s *Service) mount(g Gateway) {
 		return
 	}
 	cfg := map[string]any{
+		"allowChats": g.AllowChats, "briefOnly": g.BriefOnly,
 		"name": g.ID, "channel": g.Channel, "allowUsers": g.AllowUsers, "relayReplies": g.RelayReplies,
 		"approvals": g.Approvals, "botTokenRef": botRef(g.ID), "stateDir": filepath.Dir(s.path),
 	}
@@ -341,6 +346,12 @@ func (s *Service) Save(id string, in Input) (View, error) {
 	if in.Channel != "" || !exists {
 		g.Channel = strings.TrimSpace(in.Channel)
 	}
+	if in.AllowChats != nil {
+		g.AllowChats = cleanUsers(in.AllowChats)
+	}
+	if in.BriefOnly != nil {
+		g.BriefOnly = *in.BriefOnly
+	}
 	if in.AllowUsers != nil {
 		g.AllowUsers = cleanUsers(in.AllowUsers)
 	}
@@ -381,6 +392,15 @@ func (s *Service) Save(id string, in Input) (View, error) {
 			l.Keywords = cleanUsers(l.Keywords) // same splitting: commas, spaces
 			g.Listen = &l
 		}
+	}
+	if g.BriefOnly {
+		if g.Platform != "feishu" || g.DefaultAgent == "" || !g.RelayReplies {
+			return View{}, errors.New("brief-only mode requires Feishu, a default agent and replies")
+		}
+		g.Approvals = false
+	}
+	if len(g.AllowChats) > 0 && !slices.Contains(g.AllowChats, g.Channel) {
+		return View{}, errors.New("channel must be in allowed chats")
 	}
 	if g.Channel == "" {
 		return View{}, errors.New("a channel is required")

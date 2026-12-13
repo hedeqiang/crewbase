@@ -110,3 +110,24 @@ func TestBriefRetryRechecksAccessAfterRestart(t *testing.T) {
 		t.Fatal("did not resume only the approved draft")
 	}
 }
+
+func TestBriefOnlyGatewayLimitsTraffic(t *testing.T) {
+	e := imtest.New(t)
+	f, g := start(t, e, map[string]any{"allowChats": []string{"C1", "C2"}, "briefOnly": true, "defaultAgent": "kai"})
+	kai := e.Agent("Kai")
+	for _, room := range []string{"C1", "C2", "C3"} {
+		g.Message(t.Context(), im.Inbound{Chat: room, User: im.User{ID: "u-ada"}, MessageID: "m", Text: "@kai ordinary message", Direct: true})
+	}
+	if len(kai.Queue()) != 0 || len(f.Posts()) != 0 || g.Status().Approvals {
+		t.Fatal("unexpected agent turn, post or approval")
+	}
+	if _, err := g.Post(t.Context(), im.Message{Chat: "C3", Body: "out of scope"}); err == nil {
+		t.Fatal("unlisted destination")
+	}
+	if err := g.Edit(t.Context(), im.Ref{Chat: "C3", ID: "m"}, im.Message{Body: "out of scope"}); err == nil {
+		t.Fatal("unlisted edit")
+	}
+	if _, err := g.Post(t.Context(), im.Message{Chat: "C2", Body: "allowed"}); err != nil {
+		t.Fatal(err)
+	}
+}

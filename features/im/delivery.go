@@ -242,7 +242,7 @@ func retryDial(ctx context.Context, send func() (Ref, error)) (Ref, error) {
 
 func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card *streamCard) error {
 	a, ok := g.findAgent(j.Agent)
-	if !ok || !g.cfg.RelayReplies || j.Scope != g.deliveryScope() {
+	if !ok || !g.cfg.RelayReplies || !g.allowsChat(j.Chat) || (g.cfg.BriefOnly && j.Brief == nil) || j.Scope != g.deliveryScope() {
 		return errors.New("IM scope changed")
 	}
 	meta, err := kernel.Use[*session.Store](g.c, session.ServiceKey).Meta(j.Session)

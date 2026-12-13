@@ -249,6 +249,10 @@ type Config struct {
 	// AllowUsers are platform user ids allowed to approve and to talk to
 	// agents. Empty = nobody (fail closed).
 	AllowUsers []string `json:"allowUsers"`
+	// AllowChats limits inbound events and outbound messages. With no list
+	// a brief-only gateway falls back to its notification channel.
+	AllowChats []string `json:"allowChats,omitempty"`
+	BriefOnly  bool     `json:"briefOnly,omitempty"`
 	// RelayReplies posts agent replies back into the thread they came from.
 	RelayReplies bool        `json:"relayReplies"`
 	QuietHours   *QuietHours `json:"quietHours,omitempty"`
@@ -295,7 +299,7 @@ const ListenPrompt = "[Listening in on the team chat — you were not addressed]
 	"or offer something useful you have. Your reply goes under that message in the chat. Otherwise reply with exactly " + NoReply +
 	" and nothing else. When unsure, stay quiet."
 
-func (c Config) approvals() bool { return c.Approvals == nil || *c.Approvals }
+func (c Config) approvals() bool { return !c.BriefOnly && (c.Approvals == nil || *c.Approvals) }
 
 // ---------------------------------------------------------------- gateway
 
@@ -550,7 +554,7 @@ func Start(c *kernel.Context, provider string, cfg Config, mk func(g *Gateway) (
 	if len(cfg.AllowUsers) == 0 {
 		g.log.Warn("im gateway has no allowUsers: nobody can approve or talk to agents")
 	}
-	if n, ok := kernel.Lookup[*notify.Service](c, notify.ServiceKey); ok {
+	if n, ok := kernel.Lookup[*notify.Service](c, notify.ServiceKey); ok && !cfg.BriefOnly {
 		n.AddChannel(c, channel{g})
 		if len(cfg.NotifyKinds) > 0 {
 			for _, k := range notify.Kinds {
@@ -713,13 +717,20 @@ func (g *Gateway) Allowed(userID string) bool {
 	return userID != "" && slices.Contains(g.cfg.AllowUsers, userID)
 }
 
+func (g *Gateway) allowsChat(chat string) bool {
+	if len(g.cfg.AllowChats) > 0 {
+		return slices.Contains(g.cfg.AllowChats, chat)
+	}
+	return !g.cfg.BriefOnly || chat != "" && chat == g.cfg.Channel
+}
+
 // Post sends a rate-limited message.
 func (g *Gateway) Post(ctx context.Context, m Message) (Ref, error) {
 	if m.Chat == "" {
 		m.Chat = g.cfg.Channel
 	}
-	if m.Chat == "" {
-		return Ref{}, errors.New("im: no channel configured")
+	if m.Chat == "" || !g.allowsChat(m.Chat) {
+		return Ref{}, errors.New("im: no authorized channel configured")
 	}
 	if err := g.limiter.Wait(ctx); err != nil {
 		return Ref{}, err
@@ -730,6 +741,9 @@ func (g *Gateway) Post(ctx context.Context, m Message) (Ref, error) {
 
 // Edit updates a posted message (rate-limited).
 func (g *Gateway) Edit(ctx context.Context, ref Ref, m Message) error {
+	if !g.allowsChat(ref.Chat) {
+		return errors.New("im: channel not authorized")
+	}
 	if err := g.limiter.Wait(ctx); err != nil {
 		return err
 	}
@@ -1198,7 +1212,16 @@ func ParseMention(text string) (name, rest string, ok bool) {
 
 // Message implements Events.
 func (g *Gateway) Message(ctx context.Context, in Inbound) {
-	if in.Chat == "" || !g.claimMessage(in) {
+	if in.Chat == "" || !g.allowsChat(in.Chat) {
+		return
+	}
+	if g.cfg.BriefOnly {
+		_, command := briefCommand(in.Text)
+		if g.provider != "feishu" || !command || !in.Direct || in.Private || len(in.Attachments) > 0 || !g.Allowed(in.User.ID) {
+			return
+		}
+	}
+	if !g.claimMessage(in) {
 		return
 	}
 	defer g.releaseMessage(in)
@@ -1268,12 +1291,18 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		g.postLog(ctx, reply)
 		return
 	}
+	if g.cfg.BriefOnly {
+		rest = strings.TrimSpace(in.Text)
+	}
 	if metric, ok := briefCommand(rest); ok && g.provider == "feishu" {
 		if err := g.reserveBrief(b, in.MessageID); err != nil {
 			g.log.Warn("brief receipt unavailable", "err", err)
 			return
 		}
 		g.startBrief(in, a, b, metric)
+		return
+	}
+	if g.cfg.BriefOnly {
 		return
 	}
 	var llmAtts []llm.Attachment
