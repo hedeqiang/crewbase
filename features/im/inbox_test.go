@@ -83,10 +83,10 @@ func TestInboxUnavailableStateDoesNotAcknowledgeSuccess(t *testing.T) {
 	e := imtest.New(t)
 	a := e.Agent("Kai")
 	path := filepath.Join(t.TempDir(), "state")
+	f, g := start(t, e, map[string]any{"stateDir": path})
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	f, g := start(t, e, map[string]any{"stateDir": path})
 	in := im.Inbound{User: im.User{ID: "u-ada"}, Chat: "room", MessageID: "m1", Text: "@kai test"}
 	g.Message(context.Background(), in)
 	if len(a.Queue()) != 0 || len(f.Posts()) != 1 || f.Posts()[0].Msg.Body != "没能把消息交给 Kai，请稍后再试。" {

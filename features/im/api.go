@@ -59,6 +59,30 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				}
 				return map[string]any{"ok": true, "ref": ref}, nil
 			}})
+		gw.Handle(c, gateway.Route{Method: "POST", Path: "/api/im/{name}/deliveries/{id}/retry",
+			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+				g, ok := kernel.Lookup[*Gateway](c, ServicePrefix+r.Params["name"])
+				if !ok {
+					return nil, gateway.NotFound()
+				}
+				cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+				defer cancel()
+				if err := g.RetryDelivery(cctx, r.Params["id"]); err != nil {
+					return nil, gateway.Conflict("IM delivery could not be confirmed")
+				}
+				return map[string]bool{"ok": true}, nil
+			}})
+		gw.Handle(c, gateway.Route{Method: "DELETE", Path: "/api/im/{name}/deliveries/{id}",
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				g, ok := kernel.Lookup[*Gateway](c, ServicePrefix+r.Params["name"])
+				if !ok {
+					return nil, gateway.NotFound()
+				}
+				if err := g.DismissDelivery(r.Params["id"]); err != nil {
+					return nil, gateway.Conflict("IM delivery unavailable")
+				}
+				return map[string]bool{"ok": true}, nil
+			}})
 		return nil
 	},
 })

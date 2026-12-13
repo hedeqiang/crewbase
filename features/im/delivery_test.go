@@ -1,0 +1,106 @@
+package im_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/features/im"
+	"github.com/hedeqiang/crewbase/features/im/imtest"
+	"github.com/hedeqiang/crewbase/kernel"
+)
+
+type failedUpload struct{ streamMediaTransport }
+
+func (s *failedUpload) SendAttachment(_ context.Context, chat, _ string, att im.Attachment) (im.Ref, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sentAtt = append(s.sentAtt, att)
+	if len(s.sentAtt) == 1 {
+		return im.Ref{}, errors.New("receipt lost")
+	}
+	return im.Ref{Chat: chat, ID: "sent"}, nil
+}
+
+func TestDeliveryResumesOnlyUnconfirmedFiles(t *testing.T) {
+	e := imtest.New(t)
+	a := e.Agent("Kai")
+	tr := &failedUpload{}
+	cfg := im.Config{Channel: "room", DefaultAgent: a.ID(), AllowUsers: []string{"ada"}, RelayReplies: true, StateDir: t.TempDir(), RatePerMinute: 6000}
+	reload := func() *im.Gateway {
+		t.Helper()
+		p := kernel.Spec{Name: "test-delivery", Apply: func(c *kernel.Context) error {
+			_, err := im.Start(c, "fake", cfg, func(*im.Gateway) (im.Transport, error) { return tr, nil })
+			return err
+		}}
+		if _, err := e.Host.Load(p, kernel.LoadOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		return kernel.Use[*im.Gateway](e.Host.Root(), im.ServicePrefix+"fake")
+	}
+	g := reload()
+	ctx := context.Background()
+	g.Message(ctx, im.Inbound{User: im.User{ID: "ada"}, Chat: "room", MessageID: "m", Direct: true, Text: "report"})
+	in, ok := a.Claim()
+	if !ok {
+		t.Fatal("no input")
+	}
+	ss, err := kernel.Use[*session.Store](e.Host.Root(), session.ServiceKey).Get(in.Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(body string) {
+		if err := os.WriteFile(filepath.Join(a.Workspace(), "report.csv"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("original")
+	if _, err = ss.Append(session.TypeTurnStart, a.ID(), map[string]string{"input": in.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ss.Append(session.TypeToolResult, a.ID(), llm.ToolResult{Attachments: []llm.Attachment{{Path: "report.csv"}}}); err != nil {
+		t.Fatal(err)
+	}
+	e.EndTurn(a, in, "")
+	imtest.Eventually(t, func() bool { return len(g.DeliveryIssues()) == 1 })
+	issue := g.DeliveryIssues()[0]
+	if issue.Remaining != 1 || issue.Chat != "room" {
+		t.Fatal(issue)
+	}
+	if !e.Host.Unload("test-delivery") {
+		t.Fatal("unload")
+	}
+	cfg.AllowUsers = []string{"other"}
+	g = reload()
+	if err := g.RetryDelivery(ctx, issue.ID); err == nil {
+		t.Fatal("allowed after permissions changed")
+	}
+	if !e.Host.Unload("test-delivery") {
+		t.Fatal("unload")
+	}
+	cfg.AllowUsers = []string{"ada"}
+	g = reload()
+	if len(g.DeliveryIssues()) != 1 {
+		t.Fatal("lost delivery after restart")
+	}
+	write("different")
+	if err := g.RetryDelivery(ctx, issue.ID); err == nil {
+		t.Fatal("sent a changed file")
+	}
+	write("original")
+	if err := g.RetryDelivery(ctx, issue.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.DeliveryIssues()) != 0 || g.RetryDelivery(ctx, issue.ID) == nil {
+		t.Fatal("sent twice")
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if len(tr.sentAtt) != 2 || string(tr.sentAtt[1].Data) != "original" || len(tr.posts) != 1 || len(tr.edits) != 1 || tr.edits[0].Body != "附件已生成。" {
+		t.Fatalf("sent %v posts %v edits %v", tr.sentAtt, tr.posts, tr.edits)
+	}
+}

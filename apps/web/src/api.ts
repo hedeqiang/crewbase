@@ -127,6 +127,8 @@ export const API = {
   imConfig: () => api<{ platforms: ImPlatform[]; gateways: ImGateway[] }>("GET", "/api/im/config"),
   saveIm: (id: string, b: Record<string, unknown>) => api<ImGateway>("PUT", `/api/im/config/${enc(id)}`, b),
   removeIm: (id: string) => api("DELETE", `/api/im/config/${enc(id)}`),
+  retryIm: (id: string, job: string) => api<{ ok: boolean }>("POST", `/api/im/${enc(id)}/deliveries/${enc(job)}/retry`),
+  dismissIm: (id: string, job: string) => api<{ ok: boolean }>("DELETE", `/api/im/${enc(id)}/deliveries/${enc(job)}`),
   testIm: (id: string) => api<{ ok: boolean; error?: string }>("POST", `/api/im/${enc(id)}/test`),
   verifyIm: (b: { platform?: string; region?: string; appId?: string; botToken?: string; appToken?: string; id?: string }) =>
     api<{ ok: boolean; bot?: string; error?: string }>("POST", "/api/im/config/verify", b),

@@ -1,0 +1,285 @@
+package im
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/kernel"
+)
+
+// DeliveryIssue is safe for the desktop settings page. Message contents,
+// file paths, credentials and transport errors stay out of the response.
+type DeliveryIssue struct {
+	ID        string    `json:"id"`
+	Agent     string    `json:"agent"`
+	Chat      string    `json:"chat"`
+	Created   time.Time `json:"created"`
+	Remaining int       `json:"remaining"`
+}
+
+type delivery struct {
+	ID, Agent, Chat, Thread, ReplyTo, Binding, Session string
+	Scope                                              [32]byte
+	Created                                            time.Time
+	Parts                                              []string
+	Files                                              []deliveryFile
+}
+
+type deliveryFile struct {
+	Name, Kind, Mime, Path string
+	Hash                   [32]byte
+}
+
+type outbox struct {
+	mu      sync.Mutex
+	jobs    map[string]delivery
+	sending map[string]bool
+}
+
+func (g *Gateway) outboxPath() string {
+	return filepath.Join(g.cfg.StateDir, "im-"+safeFile(g.name)+"-outbox.json")
+}
+
+func (g *Gateway) loadOutbox() error {
+	g.out.jobs = make(map[string]delivery)
+	g.out.sending = make(map[string]bool)
+	if g.cfg.StateDir == "" {
+		return nil
+	}
+	b, err := os.ReadFile(g.outboxPath())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err = json.Unmarshal(b, &g.out.jobs); err != nil || g.out.jobs == nil {
+		return errors.New("invalid IM outbox")
+	}
+	return nil
+}
+
+// checkpoint replaces the remaining work after each platform receipt. Never
+// automatically replay a write whose outcome is unknown, including on boot.
+func (g *Gateway) checkpoint(j delivery) error {
+	g.out.mu.Lock()
+	defer g.out.mu.Unlock()
+	return g.checkpointLocked(j)
+}
+
+func (g *Gateway) checkpointLocked(j delivery) error {
+	if len(j.Parts)+len(j.Files) == 0 {
+		delete(g.out.jobs, j.ID)
+	} else {
+		g.out.jobs[j.ID] = j
+	}
+	if g.cfg.StateDir == "" {
+		return nil
+	}
+	b, err := json.Marshal(g.out.jobs)
+	if err != nil {
+		return err
+	}
+	return atomicfile.WriteFile(g.outboxPath(), b, 0600)
+}
+
+// DismissDelivery removes a pending receipt without contacting the platform.
+func (g *Gateway) DismissDelivery(id string) error {
+	g.out.mu.Lock()
+	defer g.out.mu.Unlock()
+	j, ok := g.out.jobs[id]
+	if !ok || g.out.sending[id] {
+		return errors.New("delivery unavailable")
+	}
+	if err := g.checkpointLocked(delivery{ID: id}); err != nil {
+		g.out.jobs[id] = j
+		return err
+	}
+	return nil
+}
+
+func (g *Gateway) DeliveryIssues() []DeliveryIssue {
+	g.out.mu.Lock()
+	defer g.out.mu.Unlock()
+	var issues []DeliveryIssue
+	for _, j := range g.out.jobs {
+		if !g.out.sending[j.ID] {
+			issues = append(issues, DeliveryIssue{j.ID, j.Agent, j.Chat, j.Created, len(j.Parts) + len(j.Files)})
+		}
+	}
+	sort.Slice(issues, func(i, j int) bool { return issues[i].Created.After(issues[j].Created) })
+	return issues
+}
+
+func (g *Gateway) deliveryScope() [32]byte {
+	b, _ := json.Marshal([]any{g.provider, g.name, g.cfg.Channel, g.cfg.Team, g.cfg.BotTokenRef, g.cfg.AllowUsers})
+	return sha256.Sum256(b)
+}
+
+// Read once per attempt and pass the verified bytes to the transport. A
+// replaced file must never be sent when someone retries an earlier result.
+func readDeliveryFile(workspace, path string) ([]byte, error) {
+	root, err := os.OpenRoot(workspace)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, errors.New("invalid IM file")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxInboundAttachmentBytes+1))
+	if err != nil || len(b) == 0 || len(b) > maxInboundAttachmentBytes {
+		return nil, errors.New("IM file unreadable or too large")
+	}
+	return b, nil
+}
+
+func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts []Attachment, card *streamCard) {
+	j := delivery{ID: session.NewID("im"), Agent: b.agent, Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Binding: b.id, Session: b.session, Scope: g.deliveryScope(), Created: g.now(), Parts: parts}
+	a, ok := g.findAgent(j.Agent)
+	if !ok {
+		return
+	}
+	for _, att := range atts {
+		rel, err := filepath.Rel(a.Workspace(), att.Path)
+		if err != nil || !filepath.IsLocal(rel) {
+			g.log.Warn("IM attachment outside workspace")
+			continue
+		}
+		data, err := readDeliveryFile(a.Workspace(), rel)
+		if err != nil {
+			g.log.Warn("IM attachment unavailable")
+			continue
+		}
+		j.Files = append(j.Files, deliveryFile{att.Name, att.Kind, att.Mime, rel, sha256.Sum256(data)})
+	}
+	if len(j.Files) < len(atts) {
+		j.Parts = append(j.Parts, "部分附件不可用或超出发送限制，请在桌面查看。")
+	}
+	g.out.mu.Lock()
+	g.out.sending[j.ID] = true
+	g.out.mu.Unlock()
+	if err := g.checkpoint(j); err != nil {
+		g.endDelivery(j.ID)
+		g.log.Warn("saving IM delivery", "err", err)
+		return
+	}
+	g.later(func(ctx context.Context) {
+		defer g.endDelivery(j.ID)
+		if err := g.sendDelivery(ctx, j, b, card); err != nil {
+			g.log.Warn("IM delivery waiting for confirmation", "id", j.ID, "err", g.ScrubErr(err))
+		}
+	})
+}
+
+func (g *Gateway) endDelivery(id string) {
+	g.out.mu.Lock()
+	delete(g.out.sending, id)
+	g.out.mu.Unlock()
+}
+
+func (g *Gateway) RetryDelivery(ctx context.Context, id string) error {
+	g.out.mu.Lock()
+	j, ok := g.out.jobs[id]
+	if !ok || g.out.sending[id] {
+		g.out.mu.Unlock()
+		return errors.New("delivery unavailable")
+	}
+	g.out.sending[id] = true
+	g.out.mu.Unlock()
+	defer g.endDelivery(id)
+	g.mu.Lock()
+	b := g.byID[j.Binding]
+	g.mu.Unlock()
+	if b == nil || b.agent != j.Agent || b.session != j.Session || b.chat != j.Chat || b.anchor != j.Thread {
+		return errors.New("reply destination changed")
+	}
+	return g.sendDelivery(ctx, j, b, nil)
+}
+
+// Only retry connection setup failures. Timeouts after a write need a human
+// to check the original chat before resending.
+func retryDial(ctx context.Context, send func() (Ref, error)) (Ref, error) {
+	ref, err := send()
+	var op *net.OpError
+	if !errors.As(err, &op) || op.Op != "dial" {
+		return ref, err
+	}
+	select {
+	case <-ctx.Done():
+		return Ref{}, ctx.Err()
+	case <-time.After(400 * time.Millisecond):
+		return send()
+	}
+}
+
+func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card *streamCard) error {
+	a, ok := g.findAgent(j.Agent)
+	if !ok || !g.cfg.RelayReplies || j.Scope != g.deliveryScope() {
+		return errors.New("IM scope changed")
+	}
+	meta, err := kernel.Use[*session.Store](g.c, session.ServiceKey).Meta(j.Session)
+	if err != nil || meta.Deleted || meta.Kind != "im" || meta.Team != a.Spec().TeamID() || len(meta.Agents) != 1 || meta.Agents[0] != j.Agent {
+		return errors.New("IM conversation unavailable")
+	}
+	for len(j.Parts) > 0 {
+		m := Message{Chat: j.Chat, Thread: j.Thread, ReplyTo: j.ReplyTo, Agent: a.Spec().Name, Body: j.Parts[0]}
+		edited := card != nil && g.finishCard(ctx, card, m) == nil
+		card = nil
+		if !edited {
+			ref, err := retryDial(ctx, func() (Ref, error) { return g.Post(ctx, m) })
+			if err != nil {
+				return err
+			}
+			g.bind(b, b.chat, ref.ID)
+		}
+		j.Parts = j.Parts[1:]
+		if err := g.checkpoint(j); err != nil {
+			return err
+		}
+	}
+	for len(j.Files) > 0 {
+		f := j.Files[0]
+		mt, ok := g.t.(MediaTransport)
+		if !ok {
+			return errors.New("IM file transport unavailable")
+		}
+		data, err := readDeliveryFile(a.Workspace(), f.Path)
+		if err != nil || sha256.Sum256(data) != f.Hash {
+			return errors.New("IM file missing or changed")
+		}
+		att := Attachment{Name: f.Name, Kind: f.Kind, Mime: f.Mime, Data: data}
+		ref, err := retryDial(ctx, func() (Ref, error) {
+			if err := g.limiter.Wait(ctx); err != nil {
+				return Ref{}, err
+			}
+			return mt.SendAttachment(ctx, j.Chat, j.ReplyTo, att)
+		})
+		if err != nil {
+			return err
+		}
+		g.bind(b, b.chat, ref.ID)
+		j.Files = j.Files[1:]
+		if err := g.checkpoint(j); err != nil {
+			return err
+		}
+	}
+	return nil
+}

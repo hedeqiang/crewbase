@@ -11,6 +11,8 @@
 .imst.ok { color: var(--ok-text); } .imst.red { color: var(--danger-text); } .imst.amber { color: var(--amber-text); }
 .imst .sdot.amber { background: var(--amber); }
 .imcard .tcardh .btn { flex: none; }
+.imgw .imissue { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--amber-text); white-space: normal; overflow-wrap: anywhere; margin-top: 6px; }
+.imgw .imissue > span { flex: 1 1 180px; }
 .imgw .sd { width: 8px; height: 8px; border-radius: 50%; flex: none; margin: 0 2px 0 6px; }
 .imgw .g b { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .imgw.off .imch { color: var(--muted); }

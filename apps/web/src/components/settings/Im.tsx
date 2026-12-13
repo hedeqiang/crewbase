@@ -99,7 +99,7 @@ export function Im() {
     const stop = window.setTimeout(() => setGaveUp(true), 60_000);
     return () => window.clearTimeout(stop);
   }, [pending]);
-  usePolling(load, 3000, { enabled: pending && !gaveUp, immediate: false });
+  usePolling(load, pending && !gaveUp ? 3000 : 15000, { enabled: !!data?.gateways.some((g) => g.running), immediate: false });
 
   const gateways = data?.gateways ?? [];
   return (
@@ -167,6 +167,8 @@ function platformStatus(p: ImPlatform, list: ImGateway[]): { text: string; tone:
   if (!list.length) return { text: t("imx.st.none"), tone: "" };
   const bad = list.find((g) => g.enabled && g.error);
   if (bad) return { text: t("imx.st.error", { error: errText(bad.error) }), tone: "red" };
+  const n = list.reduce((sum, g) => sum + (g.deliveryIssues?.length ?? 0), 0);
+  if (n) return { text: t("imx.pending", { n }), tone: "amber" };
   const on = list.filter((g) => g.enabled);
   if (!on.length) return { text: t("imx.st.paused"), tone: "amber" };
   const up = on.filter((g) => g.connected).length;
@@ -235,6 +237,21 @@ function PlatformCard({
 
 function GatewayRow({ p, g, onEdit, onChanged }: { p: ImPlatform; g: ImGateway; onEdit: () => void; onChanged: () => Promise<void> }) {
   const more = useMenu();
+  const [busy, setBusy] = useState(false);
+  const resolve = async (job: string, chat: string, retry: boolean) => {
+    if (busy || !(await confirmDialog(t(retry ? "imx.retryConfirm" : "imx.dismissConfirm", { chat })))) return;
+    setBusy(true);
+    try {
+      await (retry ? API.retryIm : API.dismissIm)(g.id, job);
+      toast(t(retry ? "imx.resent" : "imx.dismissed"));
+    } catch (e) {
+      if (retry) toast(t("imx.retryFailed"), "error");
+      else toastError(e);
+    } finally {
+      await onChanged();
+      setBusy(false);
+    }
+  };
   const agents = useStore((s) => s.agents);
   const teams = useStore((s) => s.teams);
   const r = p.regions?.length ? regionOf(p, g.region) : undefined;
@@ -285,6 +302,13 @@ function GatewayRow({ p, g, onEdit, onChanged }: { p: ImPlatform; g: ImGateway; 
           {!g.enabled && <span className="pill sm amber">{t("imx.paused")}</span>}
         </b>
         {g.enabled && g.error ? <span className="small errt imerr">{state}</span> : <span className="small muted">{meta.join(" · ")}</span>}
+        {g.deliveryIssues?.map((j) => (
+          <span className="imissue small" key={j.id}>
+            <span>{new Date(j.created).toLocaleString()} · {t("imx.issue", { agent: agents[j.agent]?.name ?? j.agent, chat: j.chat, n: j.remaining })}</span>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => void resolve(j.id, j.chat, true)}>{t("imx.retry")}</button>
+            <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void resolve(j.id, j.chat, false)}>{t("imx.dismiss")}</button>
+          </span>
+        ))}
       </span>
       <button className="ix" type="button" ref={more.ref} aria-label={t("rm.more")} title={t("rm.more")} onClick={more.toggle}>
         <MoreHorizontal size={15} />

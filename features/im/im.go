@@ -371,6 +371,7 @@ type Gateway struct {
 	mu        sync.Mutex
 	saveMu    sync.Mutex
 	routeMu   sync.Mutex
+	out       outbox
 	secrets   []string
 	connected bool
 	lastErr   string
@@ -540,6 +541,9 @@ func Start(c *kernel.Context, provider string, cfg Config, mk func(g *Gateway) (
 	t, err := mk(g)
 	if err != nil {
 		return nil, g.ScrubErr(err)
+	}
+	if err := g.loadOutbox(); err != nil {
+		return nil, fmt.Errorf("load IM outbox: %w", err)
 	}
 	g.t = t
 	if len(cfg.AllowUsers) == 0 {
@@ -1422,47 +1426,29 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 	case e.Status == "cancelled" && text == "":
 		text = "已停止。"
 	}
-	if text == "" {
+	sc := g.takeStreamCard(e.Input.ID, e.Agent, e.Session)
+	g.forgetChatInput(e.Input.ID)
+	if e.Status == "interrupted" {
 		return
 	}
 	if b.listen != "" {
-		if quiet(text) {
-			return // the listening agent had nothing to add
+		if quiet(text) || text == "" {
+			return
 		}
-		g.bind(b, b.chat, b.listen) // replies to that message now reach it
+		g.bind(b, b.chat, b.listen)
 	}
-	parts := SplitReply(text, MaxRelay, MaxRelayParts)
-	sc := g.takeStreamCard(e.Input.ID, e.Agent, e.Session)
-	outAtts := g.collectTurnAttachments(e.Agent, e.Session, e.Input.ID)
-	g.later(func(ctx context.Context) {
-		reply := msgID
-		agentName := g.agentName(b.agent)
-		startIdx := 0
-		if sc != nil && len(parts) > 0 {
-			finalMsg := Message{Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Agent: agentName, Body: parts[0]}
-			// sent by the card's editor after any preview in flight, so a
-			// slow preview can never land on top of the final text
-			if err := g.finishCard(ctx, sc, finalMsg); err == nil {
-				startIdx = 1
-			} else if ctx.Err() == nil {
-				g.log.Warn("im stream card finalize failed; falling back to post", "err", err.Error())
-			}
+	var atts []Attachment
+	if e.Status == "completed" {
+		atts = g.collectTurnAttachments(e.Agent, e.Session, e.Input.ID)
+	}
+	if text == "" {
+		if len(atts) > 0 {
+			text = "附件已生成。"
+		} else {
+			text = "本次任务没有返回可发送的内容，请在桌面查看。"
 		}
-		for _, p := range parts[startIdx:] {
-			m := Message{Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Agent: agentName, Body: p}
-			ref, err := g.Post(ctx, m)
-			if err != nil {
-				if ctx.Err() == nil {
-					g.log.Warn("im relay reply", "err", err.Error())
-				}
-				return
-			}
-			g.bind(b, b.chat, ref.ID)
-		}
-		if len(outAtts) > 0 {
-			g.sendOutboundAttachments(ctx, b, reply, outAtts)
-		}
-	})
+	}
+	g.stageDelivery(b, msgID, SplitReply(text, MaxRelay, MaxRelayParts), atts, sc)
 }
 
 // ChatNorm is added to the system prompt of turns that answer a chat
