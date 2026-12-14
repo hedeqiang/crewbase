@@ -70,6 +70,9 @@ type DataSourceConfig struct {
 	AuthType    string `json:"authType,omitempty"` // none | basic | apikey | bearer
 	CSVPath     string `json:"csvPath,omitempty"`  // local CSV/TSV file auto-imported into SQLite
 
+	// Optional SLS query target. An explicit index still wins.
+	DefaultLogstore string `json:"defaultLogstore,omitempty"`
+
 	// Guardrails & access control.
 	MaxRows             int                 `json:"maxRows,omitempty"`    // default 500
 	TimeoutSec          int                 `json:"timeoutSec,omitempty"` // default 15

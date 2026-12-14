@@ -8,6 +8,7 @@ import { confirmDialog } from "../../Confirm";
 import { DriverBadge } from "../../DriverBadge";
 import { Dialog, DialogTitle } from "../../Dialog";
 import { DEFAULT_PORT, DRIVERS, ENVS } from "./util";
+import { SLSField } from "./SLSField";
 import { errMsg } from "../../../lib/errors";
 
 /** The connection fields that belong to one engine. */
@@ -15,6 +16,7 @@ interface DriverDraft {
   host: string;
   port: number;
   database: string;
+  defaultLogstore: string;
   schema: string;
   username: string;
   password: string;
@@ -37,6 +39,7 @@ function emptyDriverDraft(d: DataSourceDriver): DriverDraft {
     host: d === "mysql" || d === "postgres" || d === "clickhouse" ? "127.0.0.1" : "",
     port: DEFAULT_PORT[d],
     database: "",
+    defaultLogstore: "",
     schema: "",
     username: "",
     password: "",
@@ -51,6 +54,7 @@ const driverPart = (f: ConnForm): DriverDraft => ({
   host: f.host,
   port: f.port,
   database: f.database,
+  defaultLogstore: f.defaultLogstore,
   schema: f.schema,
   username: f.username,
   password: f.password,
@@ -72,8 +76,9 @@ function initialForm(initial: DataSourceView | null, presetDriver: DataSourceDri
     host: initial?.host ?? base.host,
     port: initial?.port ?? base.port,
     database: initial?.database ?? "",
+    defaultLogstore: initial?.defaultLogstore ?? "",
     schema: initial?.schema ?? "",
-    username: initial?.username ?? "",
+    username: driver === "aliyun_sls" ? "" : initial?.username ?? "",
     password: "",
     tlsMode: initial?.tlsMode ?? base.tlsMode,
     url: initial?.url ?? "",
@@ -103,7 +108,13 @@ export function ConnectionModal({
   const firstFieldRef = useRef<HTMLInputElement>(null);
   const draftsRef = useRef<Partial<Record<DataSourceDriver, DriverDraft>>>({});
   const uid = useId();
-  const set = (patch: Partial<ConnForm>) => setF((prev) => ({ ...prev, ...patch }));
+  const testSequence = useRef(0);
+  const set = (patch: Partial<ConnForm>) => {
+    testSequence.current++;
+    setTesting(false);
+    setTestRes(null);
+    setF((prev) => ({ ...prev, ...patch }));
+  };
   const { driver } = f;
 
   const dirty = JSON.stringify(f) !== pristine;
@@ -114,25 +125,29 @@ export function ConnectionModal({
 
   const pickDriver = (d: DataSourceDriver) => {
     if (d === driver) return;
-    if (!initial) {
-      // keep each engine's draft apart, so credentials never leak across engines
-      draftsRef.current[driver] = driverPart(f);
-      const env = d === "sqlite" ? "local" : f.env === "local" ? "prod" : f.env;
-      set({ ...(draftsRef.current[d] ?? emptyDriverDraft(d)), driver: d, env });
-    } else {
-      set({ driver: d, port: DEFAULT_PORT[d] });
-    }
-    setTestRes(null);
+    // Switching engines must never send another engine's credentials to discovery.
+    draftsRef.current[driver] = driverPart(f);
+    const env = d === "sqlite" ? "local" : f.env === "local" ? "prod" : f.env;
+    set({ ...(draftsRef.current[d] ?? emptyDriverDraft(d)), driver: d, env });
   };
+
+  const savedSLS = initial?.driver === "aliyun_sls" ? initial : null;
+  const endpoint = (f.url || f.host).trim();
+  const slsAuth = useMemo(() => {
+    if (driver !== "aliyun_sls" || !endpoint || !(f.username.trim() || savedSLS?.username)
+      || !(f.password.trim() || savedSLS?.hasPassword)) return null;
+    return { id: savedSLS?.id, endpoint, username: f.username.trim() || undefined,
+      password: f.password || undefined, securityToken: f.schema.trim() || undefined };
+  }, [driver, endpoint, f.username, f.password, f.schema, savedSLS]);
+  const slsProject = useMemo(() => slsAuth && f.database.trim()
+    ? { ...slsAuth, project: f.database.trim() } : null, [slsAuth, f.database]);
 
   const hasRequiredConn = useMemo(() => {
     if (driver === "sqlite") return Boolean(f.url.trim() || f.csvPath.trim());
     if (driver === "elasticsearch") return Boolean(f.url.trim());
-    if (driver === "aliyun_sls") {
-      return Boolean((f.url.trim() || f.host.trim()) && f.database.trim() && f.username.trim() && (f.password.trim() || initial?.hasPassword));
-    }
+    if (driver === "aliyun_sls") return !!slsProject;
     return Boolean(f.host.trim());
-  }, [driver, f.url, f.csvPath, f.host, f.database, f.username, f.password, initial?.hasPassword]);
+  }, [driver, f.url, f.csvPath, f.host, slsProject]);
 
   const buildPayload = (): DataSourceSaveReq => ({
     ...(initial ?? {}),
@@ -146,9 +161,10 @@ export function ConnectionModal({
     port: Number(f.port) || DEFAULT_PORT[driver],
     database: f.database.trim(),
     schema: f.schema.trim(),
-    username: f.username.trim(),
+    username: f.username.trim() || (driver === "aliyun_sls" ? savedSLS?.username : ""),
+    defaultLogstore: driver === "aliyun_sls" ? f.defaultLogstore.trim() : undefined,
     password: f.password || undefined,
-    tlsMode: f.tlsMode,
+    tlsMode: driver === "aliyun_sls" ? "require" : f.tlsMode,
     url: f.url.trim(),
     csvPath: f.csvPath.trim(),
     authType: f.authType,
@@ -203,14 +219,16 @@ export function ConnectionModal({
   };
 
   const doTest = async () => {
+    const seq = ++testSequence.current;
     setTesting(true);
     setTestRes(null);
     try {
-      setTestRes(await DataSourcesAPI.test(buildPayload()));
+      const result = await DataSourcesAPI.test(buildPayload());
+      if (seq === testSequence.current) setTestRes(result);
     } catch (e) {
-      setTestRes({ ok: false, latencyMs: 0, error: errMsg(e) });
+      if (seq === testSequence.current) setTestRes({ ok: false, latencyMs: 0, error: errMsg(e) });
     } finally {
-      setTesting(false);
+      if (seq === testSequence.current) setTesting(false);
     }
   };
 
@@ -227,7 +245,7 @@ export function ConnectionModal({
     }
   };
 
-  const pwPh = initial?.hasPassword ? t("ds.form.passwordKeep") : "••••••••";
+  const pwPh = initial?.driver === driver && initial.hasPassword ? t("ds.form.passwordKeep") : "••••••••";
   const passwordField = (cls = "ds-field") => (
     <label className={cls}>
       <span className="ds-flabel">{driver === "aliyun_sls" ? t("ds.form.slsSk") : t("ds.form.password")}</span>
@@ -236,7 +254,7 @@ export function ConnectionModal({
   );
 
   return (
-    <Dialog className="ds-modal" onClose={onClose} canClose={canClose} initialFocus={firstFieldRef}>
+    <Dialog className={driver === "aliyun_sls" ? "ds-modal ds-sls-modal" : "ds-modal"} onClose={onClose} canClose={canClose} initialFocus={firstFieldRef}>
       <div className="ds-mhead">
         <DialogTitle as="b">{initial ? t("ds.edit") : t("ds.add")}</DialogTitle>
         <button type="button" className="ix" aria-label={t("common.close")} title={t("common.close")} onClick={onClose}>
@@ -282,6 +300,30 @@ export function ConnectionModal({
             <span className="ds-flabel">{t("ds.form.name")}</span>
             <input ref={firstFieldRef} className="fi" value={f.name} placeholder={t("ds.form.namePh")} onChange={(e) => set({ name: e.target.value })} />
           </label>
+          {driver === "aliyun_sls" && (
+            <>
+              <label className="ds-field">
+                <span className="ds-flabel">{t("ds.form.slsEndpoint")}</span>
+                <input className="fi" value={f.url || f.host} placeholder="cn-hongkong.log.aliyuncs.com"
+                  onChange={(e) => set({ url: e.target.value, host: e.target.value, database: "", defaultLogstore: "" })} />
+              </label>
+              <label className="ds-field">
+                <span className="ds-flabel">{t("ds.form.slsAk")}</span>
+                <input className="fi" autoComplete="off" value={f.username}
+                  placeholder={savedSLS?.username ? t("ds.sls.keepId") : "LTAI5t..."} onChange={(e) => set({ username: e.target.value })} />
+              </label>
+              {passwordField()}
+              <SLSField kind="project" request={slsAuth} value={f.database}
+                onChange={(database) => set({ database, defaultLogstore: database.trim() === f.database.trim() ? f.defaultLogstore : "" })} />
+              <SLSField kind="logstore" request={slsProject} value={f.defaultLogstore}
+                onChange={(defaultLogstore) => set({ defaultLogstore })} />
+              <label className="ds-field">
+                <span className="ds-flabel">{t("ds.form.slsSts")}</span>
+                <input type="password" autoComplete="new-password" className="fi" value={f.schema}
+                  placeholder={t("ds.form.slsStsPh")} onChange={(e) => set({ schema: e.target.value })} />
+              </label>
+            </>
+          )}
           <label className="ds-field">
             <span className="ds-flabel">{t("ds.form.env")}</span>
             <select className="fi" value={f.env} onChange={(e) => set({ env: e.target.value })}>
@@ -369,28 +411,6 @@ export function ConnectionModal({
                 </label>
               )}
               {f.authType !== "none" && passwordField("ds-field" + (f.authType !== "basic" ? " span2" : ""))}
-            </>
-          )}
-
-          {driver === "aliyun_sls" && (
-            <>
-              <label className="ds-field">
-                <span className="ds-flabel">{t("ds.form.slsEndpoint")}</span>
-                <input className="fi mono" value={f.url || f.host} placeholder="cn-hangzhou.log.aliyuncs.com" onChange={(e) => set({ url: e.target.value, host: e.target.value })} />
-              </label>
-              <label className="ds-field">
-                <span className="ds-flabel">{t("ds.form.slsProject")}</span>
-                <input className="fi mono" value={f.database} placeholder="prod-app-logs" onChange={(e) => set({ database: e.target.value })} />
-              </label>
-              <label className="ds-field">
-                <span className="ds-flabel">{t("ds.form.slsAk")}</span>
-                <input className="fi mono" value={f.username} placeholder="LTAI5t..." onChange={(e) => set({ username: e.target.value })} />
-              </label>
-              {passwordField()}
-              <label className="ds-field span2">
-                <span className="ds-flabel">{t("ds.form.slsSts")}</span>
-                <input className="fi mono" value={f.schema} placeholder={t("ds.form.slsStsPh")} onChange={(e) => set({ schema: e.target.value })} />
-              </label>
             </>
           )}
 

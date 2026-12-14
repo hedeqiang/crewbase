@@ -279,6 +279,16 @@ func normalizeConfig(c *DataSourceConfig, isNew bool) error {
 	default:
 		return fmt.Errorf("unsupported driver %q", c.Driver)
 	}
+	if c.Driver == DriverAliyunSLS {
+		c.Database = strings.TrimSpace(c.Database)
+		c.DefaultLogstore = strings.TrimSpace(c.DefaultLogstore)
+		if c.DefaultLogstore != "" && !validSLSLogstore(c.DefaultLogstore) {
+			return errors.New("invalid SLS logstore name")
+		}
+		if _, _, err := slsEndpoint(*c); err != nil {
+			return err
+		}
+	}
 	if c.Env == "" {
 		if c.Driver == DriverSQLite {
 			c.Env = "local"
@@ -355,6 +365,13 @@ func (s *Service) Create(req SaveRequest) (DataSourceView, error) {
 	return s.viewOf(cfg), nil
 }
 
+func slsScopeChanged(a, b DataSourceConfig) bool {
+	if a.Driver != DriverAliyunSLS && b.Driver != DriverAliyunSLS {
+		return false
+	}
+	return a.Driver != b.Driver || a.Database != b.Database || a.Username != b.Username || a.URL != b.URL || a.Host != b.Host
+}
+
 func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	s.mu.Lock()
 	existing, ok := s.sources[id]
@@ -394,6 +411,12 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	}
 
 	s.mu.Lock()
+	if slsScopeChanged(existing, cfg) {
+		delete(s.schemas, id)
+		_ = os.Remove(s.schemaPath(id))
+		cfg.SchemaSyncedAt, cfg.TableCount, cfg.TotalTableCount = "", 0, 0
+		cfg.LastStatus, cfg.LastTestedAt, cfg.LastError, cfg.Version, cfg.PrivilegeNote = "", "", "", "", ""
+	}
 	if snap := s.schemas[id]; snap != nil {
 		cfg.TableCount = countEnabledTables(cfg, snap)
 		cfg.TotalTableCount = len(snap.Tables)
@@ -479,7 +502,7 @@ func (s *Service) Test(ctx context.Context, req SaveRequest) TestResult {
 	// Persist latest health status if this is a saved data source
 	if cfg.ID != "" {
 		s.mu.Lock()
-		if cur, ok := s.sources[cfg.ID]; ok {
+		if cur, ok := s.sources[cfg.ID]; ok && !slsScopeChanged(cur, cfg) && cur.DefaultLogstore == cfg.DefaultLogstore {
 			cur.LastTestedAt = time.Now().UTC().Format(time.RFC3339)
 			if res.OK {
 				cur.LastStatus = "ok"
@@ -528,9 +551,19 @@ func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, e
 		return nil, err
 	}
 
-	_ = s.saveSchemaFile(snap)
+	if cfg.Driver != DriverAliyunSLS {
+		_ = s.saveSchemaFile(snap)
+	}
 	s.mu.Lock()
 	if cur, ok := s.sources[id]; ok {
+		if slsScopeChanged(cfg, cur) || cfg.Driver == DriverAliyunSLS && cfg.DefaultLogstore != cur.DefaultLogstore {
+			s.mu.Unlock()
+			return nil, errors.New("SLS project changed during schema sync")
+		}
+		if cfg.Driver == DriverAliyunSLS {
+			// Serialize this write with project changes and removal of the previous schema.
+			_ = s.saveSchemaFile(snap)
+		}
 		// A rule may have changed while the driver was reading the schema.
 		snap = schemaWithMasks(cur, snap)
 		s.schemas[id] = snap
@@ -573,6 +606,9 @@ func (s *Service) ExecuteQuery(ctx context.Context, id string, req QueryRequest,
 }
 
 func (s *Service) executeSnapshot(ctx context.Context, cfg DataSourceConfig, req QueryRequest, actor, agentID, sessionID, workspace string) (*QueryResult, error) {
+	if cfg.Driver == DriverAliyunSLS && strings.TrimSpace(req.Index) == "" {
+		req.Index = cfg.DefaultLogstore
+	}
 	conn := s.resolveConn(ctx, cfg, "")
 
 	var res *QueryResult
@@ -762,6 +798,9 @@ func (s *Service) RenderPrompt(agentID string) string {
 	b.WriteString("You have read-only access to the following enterprise data sources via `ds_list`, `ds_search_schema`, `ds_describe`, `ds_query`, and `ds_save_verified`:\n")
 	for _, ds := range list {
 		fmt.Fprintf(&b, "- `%s` (%s, engine: %s, env: %s", ds.Name, ds.ID, ds.Driver, ds.Env)
+		if ds.Driver == DriverAliyunSLS && ds.DefaultLogstore != "" && CheckTableAccess(ds.DefaultLogstore, ds.AllowTables, ds.DenyTables) == nil {
+			fmt.Fprintf(&b, ", default Logstore: %q", ds.DefaultLogstore)
+		}
 		if ds.TableCount > 0 {
 			fmt.Fprintf(&b, ", %d tables/indices", ds.TableCount)
 		}

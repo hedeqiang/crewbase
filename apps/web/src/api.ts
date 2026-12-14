@@ -925,7 +925,22 @@ export interface VerifiedQuery {
   updatedAt?: string;
 }
 
+export interface SLSDiscoveryRequest {
+  id?: string;
+  endpoint: string;
+  project?: string;
+  username?: string;
+  password?: string;
+  securityToken?: string;
+}
+
+export interface SLSOptions {
+  names: string[] | null;
+  issue?: "endpoint" | "credentials" | "denied" | "failed" | "partial";
+}
+
 export interface DataSourceConfig {
+  defaultLogstore?: string;
   id: string;
   name: string;
   driver: DataSourceDriver;
@@ -1100,6 +1115,7 @@ export interface LarkSendResult {
 }
 
 export const DataSourcesAPI = {
+  discoverSLS: (req: SLSDiscoveryRequest, signal: AbortSignal) => api<SLSOptions>("POST", "/api/datasources/sls/discover", req, signal),
   metricAlerts: (id: string) => api<MetricAlertStates>("GET", `/api/datasources/${enc(id)}/metric-alerts`),
   ask: (id: string, agent: string, question: string) => api<MetricReport>("POST", `/api/datasources/${enc(id)}/ask`, { agent, question }),
   list: () => api<{ datasources: DataSourceView[] }>("GET", "/api/datasources"),

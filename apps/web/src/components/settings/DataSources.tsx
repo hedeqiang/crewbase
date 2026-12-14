@@ -16,7 +16,7 @@ import { SchemaTab } from "./datasources/SchemaTab";
 import { SecurityTab } from "./datasources/SecurityTab";
 import { SemanticsTab } from "./datasources/SemanticsTab";
 import { PANEL_ID, StudioHeader, StudioTabs, tabId } from "./datasources/StudioHeader";
-import { getDraft, patchDraft, runPlayground } from "./datasources/usePlayground";
+import { getDraft, patchDraft, resetPlayground, runPlayground } from "./datasources/usePlayground";
 import { DRIVERS, getTableBlockState, inspectQueryFor, sampleQueryFor, sqlTablePick, usesIndex, type StudioTab } from "./datasources/util";
 
 type ModalState = { initial: DataSourceView | null; preset: DataSourceDriver };
@@ -269,12 +269,21 @@ export function DataSourcesPage() {
           presetDriver={modal.preset}
           onClose={() => setModal(null)}
           onSaved={async (saved) => {
-            const isNew = !modal.initial;
+            const prev = modal.initial;
+            const scopeChanged = prev && (prev.driver === "aliyun_sls" || saved.driver === "aliyun_sls")
+              && (prev.driver !== saved.driver || prev.database !== saved.database || prev.url !== saved.url
+                || prev.host !== saved.host || prev.username !== saved.username);
+            if (scopeChanged) {
+              detailSeq.current++;
+              setSchemaFor(null);
+              resetPlayground(saved);
+            } else if (saved.driver === "aliyun_sls" && prev?.defaultLogstore !== saved.defaultLogstore) {
+              patchDraft(saved.id, { index: saved.defaultLogstore ?? "" });
+            }
             setModal(null);
             await loadList(saved.id);
             await loadDetail(saved.id);
-            // a brand-new source: load its schema right away
-            if (isNew) void handleSync(saved);
+            if (!prev || scopeChanged) void handleSync(saved);
           }}
         />
       )}

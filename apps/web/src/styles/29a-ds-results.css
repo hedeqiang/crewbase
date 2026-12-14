@@ -141,3 +141,24 @@
 @media (max-width: 480px) {
   .ds-mhead, .ds-mbody, .ds-mfoot { padding-left: 14px; padding-right: 14px; }
 }
+
+/* SLS project and default Logstore are editable even without list permission. */
+.modal.ds-sls-modal { width: min(768px, calc(100vw - 32px)); }
+.ds-sls-modal .ds-field, .ds-sls-modal .fi { min-width: 0; }
+.ds-sls-field > label { display: flex; align-items: center; justify-content: space-between; }
+.ds-sls-field > label span { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400; }
+.ds-sls-row { display: flex; gap: 6px; }
+.ds-sls-box { flex: 1; min-width: 0; position: relative; }
+.ds-sls-box .fi { font-size: var(--fs-13); width: 100%; padding-right: 32px; text-overflow: ellipsis; }
+.ds-sls-toggle { position: absolute; inset: 1px 1px 1px auto; width: 30px; display: grid; place-items: center; color: var(--muted); }
+.ds-sls-toggle:hover { color: var(--text); }
+.ds-sls-refresh.btn { flex: none; width: 34px; padding: 0; height: auto; justify-content: center; color: var(--text2); border-radius: var(--r-8); }
+.ds-sls-refresh:disabled { opacity: .5; }
+.ds-sls-refresh .is-loading { animation: spin 1s linear infinite; }
+.ds-sls-hint { color: var(--muted); font-size: var(--fs-12); line-height: 1.4; }
+.ds-sls-menu { position: absolute; z-index: 2; left: 0; right: -40px; top: calc(100% + 4px); overflow-y: auto; overscroll-behavior: contain; background: var(--surface); padding: 4px; border-radius: var(--r-8); border: 1px solid var(--border); box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+.ds-sls-menu.up { top: auto; bottom: calc(100% + 4px); }
+.ds-sls-menu [role="option"] { display: flex; gap: 6px; justify-content: space-between; align-items: center; padding: 7px 9px; font-size: var(--fs-13); line-height: 1.35; overflow-wrap: anywhere; border-radius: var(--r-6); cursor: pointer; }
+.ds-sls-menu [role="option"] svg { flex: none; }
+.ds-sls-menu [role="option"][aria-selected="true"] { color: var(--accent-text); font-weight: 550; }
+.ds-sls-menu [role="option"]:is(.active, :hover) { background: var(--hover); }

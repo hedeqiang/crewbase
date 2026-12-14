@@ -141,6 +141,17 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 	})
 	gw.Handle(c, gateway.Route{
 		Method: "POST",
+		Path:   "/api/datasources/sls/discover",
+		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+			var req SLSDiscoveryRequest
+			if err := r.Decode(&req); err != nil {
+				return nil, gateway.BadRequest("invalid SLS discovery request")
+			}
+			return s.DiscoverSLS(ctx, req), nil
+		},
+	})
+	gw.Handle(c, gateway.Route{
+		Method: "POST",
 		Path:   "/api/datasources/parse-uri",
 		Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 			var req struct {
@@ -459,7 +470,7 @@ func (s *Service) agentTools() []*tools.Tool {
 				"datasource":  tools.Prop("string", "Data source ID or name."),
 				"title":       tools.Prop("string", "Short user-facing title for this result in the user's language. Describe the metric or records and what distinguishes this query. Omit sensitive values. Display only, never part of the query."),
 				"query":       tools.Prop("string", "Read-only SQL statement, Elasticsearch JSON Query DSL, or Aliyun SLS query (e.g. 'status >= 500 | SELECT service, count(*) AS cnt GROUP BY service')."),
-				"index":       tools.Prop("string", "Elasticsearch index/pattern OR Aliyun SLS Logstore name (required for elasticsearch and aliyun_sls)."),
+				"index":       tools.Prop("string", "Elasticsearch index/pattern OR Aliyun SLS Logstore name (required for Elasticsearch and for SLS without a default Logstore)."),
 				"from":        tools.Prop("string", "Optional start time for Aliyun SLS (e.g. '-15m', '-1h', '-24h', '-7d', RFC3339, or Unix seconds; defaults to '-1h')."),
 				"to":          tools.Prop("string", "Optional end time for Aliyun SLS (e.g. 'now', RFC3339, or Unix seconds; defaults to 'now')."),
 				"limit":       tools.Prop("integer", "Optional row cap (default 500)."),

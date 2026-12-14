@@ -117,7 +117,11 @@ export function sampleQueryFor(ds: DataSourceView, schema?: SchemaSnapshot | nul
   const firstEnabled = all.find((tb) => !getTableBlockState(tb.name, ds.allowTables, ds.denyTables).blocked);
   const firstTbl = firstEnabled?.name ?? "";
   if (ds.driver === "elasticsearch") return { index: firstTbl || "*", query: ES_SAMPLE };
-  if (ds.driver === "aliyun_sls") return { index: firstEnabled?.name ?? "", query: "*" };
+  if (ds.driver === "aliyun_sls") {
+    const store = ds.defaultLogstore;
+    const allowed = store && !getTableBlockState(store, ds.allowTables, ds.denyTables).blocked;
+    return { index: allowed ? store : firstTbl, query: "*" };
+  }
   if (firstTbl) return inspectQueryFor(ds, firstTbl);
   return { query: ds.driver === "mysql" ? "SHOW TABLES" : "SELECT 1 AS ok", index: "" };
 }

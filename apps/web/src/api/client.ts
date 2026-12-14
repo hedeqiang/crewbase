@@ -67,12 +67,12 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn;
 }
 
-export async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = {};
   const tok = getToken();
   if (tok) headers.Authorization = `Bearer ${tok}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await apiFetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await apiFetch(path, { method, headers, signal, body: body === undefined ? undefined : JSON.stringify(body) });
   let data: unknown = null;
   const text = await res.text();
   if (text) {

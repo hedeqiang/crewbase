@@ -264,6 +264,9 @@ test("playground compares the executed inputs for each driver and starts SLS on 
   const ds = { driver: "aliyun_sls", denyTables: ["blocked"] };
   const schema = { tables: [{ name: "blocked" }, { name: "selected" }] };
   assert.deepEqual(sampleQueryFor(ds, schema), inspectQueryFor(ds, "selected"));
+  assert.equal(sampleQueryFor({ ...ds, defaultLogstore: "app" }, schema).index, "app");
+  assert.equal(sampleQueryFor({ ...ds, defaultLogstore: "manual" }, null).index, "manual");
+  assert.equal(sampleQueryFor({ ...ds, defaultLogstore: "blocked" }, schema).index, "selected");
   assert.deepEqual(sampleQueryFor(ds, { tables: [schema.tables[0]] }), { index: "", query: "*" });
 });
 

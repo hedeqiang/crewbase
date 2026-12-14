@@ -40,6 +40,14 @@ export function patchDraft(id: string, patch: Partial<PlaygroundDraft>) {
   for (const fn of listeners) fn();
 }
 
+/** A new project can have identically named stores. Invalidate pending runs
+ * and results before displaying a different scope under the same source id. */
+export function resetPlayground(ds: DataSourceView) {
+  runSeq.set(ds.id, (runSeq.get(ds.id) ?? 0) + 1);
+  drafts.set(ds.id, { ...EMPTY, index: ds.defaultLogstore ?? "" });
+  for (const fn of listeners) fn();
+}
+
 /** Runs a query against `ds`. The source id and driver are captured before
  *  the request, and the answer is filed under that id only, so a source
  *  picked while it runs never shows another source's rows. */

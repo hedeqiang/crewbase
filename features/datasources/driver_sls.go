@@ -40,6 +40,14 @@ func slsEndpoint(cfg DataSourceConfig) (baseURL, hostHeader string, err error) {
 		return "", "", errors.New("Aliyun SLS project name is required")
 	}
 
+	if !slsProjectName.MatchString(project) {
+		return "", "", errors.New("invalid SLS project name")
+	}
+	if region := slsRegionHost(raw); region != "" {
+		host := project + "." + region
+		return "https://" + host, host, nil
+	}
+
 	if strings.HasPrefix(raw, "http://") || strings.HasPrefix(raw, "https://") {
 		u, perr := url.Parse(raw)
 		if perr != nil {
@@ -191,7 +199,9 @@ func slsDoAt(ctx context.Context, conn ResolvedConn, baseURL, hostHeader, method
 		TLSClientConfig: makeHTTPClient(conn.Timeout, conn.Config.TLSMode),
 	}
 	defer tr.CloseIdleConnections() // a transport per call: never leave its connections behind
-	client := &http.Client{Timeout: conn.Timeout, Transport: tr}
+	client := &http.Client{Timeout: conn.Timeout, Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse // SLS signatures and STS tokens are scoped to this host.
+	}}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, nil, 0, err
@@ -274,6 +284,16 @@ func compactSLSError(body []byte) string {
 	return s
 }
 
+func validSLSLogstore(name string) bool {
+	return name != "" && name != "." && !strings.ContainsAny(name, " \t\r\n/?&#\\") && !strings.Contains(name, "..")
+}
+
+// A key authorized for a single Logstore need not be allowed to list it.
+func slsManualTarget(cfg DataSourceConfig, code int, body []byte) bool {
+	return slsListIssue(code, body) == "denied" && validSLSLogstore(cfg.DefaultLogstore) &&
+		CheckTableAccess(cfg.DefaultLogstore, cfg.AllowTables, cfg.DenyTables) == nil
+}
+
 func testAliyunSLS(ctx context.Context, conn ResolvedConn) TestResult {
 	start := time.Now()
 	tctx, cancel := context.WithTimeout(ctx, minDur(conn.Timeout, 10*time.Second))
@@ -286,7 +306,16 @@ func testAliyunSLS(ctx context.Context, conn ResolvedConn) TestResult {
 	if err != nil {
 		return TestResult{OK: false, LatencyMs: time.Since(start).Milliseconds(), Error: err.Error()}
 	}
-	if code >= 400 {
+	if slsManualTarget(conn.Config, code, body) {
+		// Only an explicit connection test probes query permission. Return no log contents.
+		now := time.Now().Unix()
+		_, err := slsGetLogs(tctx, conn, conn.Config.DefaultLogstore, slsGetLogsRequest{From: now - 1, To: now, Query: "* | SELECT count(*) AS n"})
+		if err != nil {
+			return TestResult{LatencyMs: time.Since(start).Milliseconds(), Error: err.Error()}
+		}
+		return TestResult{OK: true, LatencyMs: time.Since(start).Milliseconds(), Version: "SLS 0.6.0 (" + conn.Config.DefaultLogstore + ")", TableCount: 1, PrivilegeNote: "readonly"}
+	}
+	if code >= 300 {
 		return TestResult{OK: false, LatencyMs: time.Since(start).Milliseconds(), Error: fmt.Sprintf("SLS HTTP %d: %s", code, compactSLSError(body))}
 	}
 	var resp struct {
@@ -294,7 +323,9 @@ func testAliyunSLS(ctx context.Context, conn ResolvedConn) TestResult {
 		Total     int      `json:"total"`
 		Logstores []string `json:"logstores"`
 	}
-	_ = json.Unmarshal(body, &resp)
+	if json.Unmarshal(body, &resp) != nil {
+		return TestResult{LatencyMs: time.Since(start).Milliseconds(), Error: "invalid SLS ListLogStores response"}
+	}
 	cnt := resp.Total
 	if cnt == 0 {
 		cnt = len(resp.Logstores)
@@ -319,14 +350,18 @@ func syncAliyunSLSSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsho
 	if err != nil {
 		return nil, err
 	}
-	if code >= 400 {
-		return nil, fmt.Errorf("SLS ListLogStores HTTP %d: %s", code, compactSLSError(body))
-	}
 	var listResp struct {
 		Logstores []string `json:"logstores"`
 	}
-	if err := json.Unmarshal(body, &listResp); err != nil {
-		return nil, fmt.Errorf("decode SLS logstores: %w", err)
+	switch {
+	case slsManualTarget(conn.Config, code, body):
+		listResp.Logstores = []string{conn.Config.DefaultLogstore}
+	case code >= 300:
+		return nil, fmt.Errorf("SLS ListLogStores HTTP %d: %s", code, compactSLSError(body))
+	default:
+		if err := json.Unmarshal(body, &listResp); err != nil {
+			return nil, fmt.Errorf("decode SLS logstores: %w", err)
+		}
 	}
 	sort.Strings(listResp.Logstores)
 
@@ -367,7 +402,7 @@ func fetchSLSIndexCols(ctx context.Context, conn ResolvedConn, logstore string) 
 		{Name: "__topic__", Type: "text", Indexed: true, Comment: "Log topic"},
 	}
 	body, _, code, err := slsDo(ctx, conn, "GET", "/logstores/"+url.PathEscape(logstore)+"/index", nil, nil)
-	if err != nil || code >= 400 {
+	if err != nil || code >= 300 {
 		return cols
 	}
 	var idx struct {
@@ -482,7 +517,7 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	if logstore == "" {
 		return nil, errors.New("SLS logstore name is required in the index field")
 	}
-	if strings.ContainsAny(logstore, "/?&#\\") || strings.Contains(logstore, "..") {
+	if !validSLSLogstore(logstore) {
 		return nil, fmt.Errorf("invalid SLS logstore name %q", logstore)
 	}
 	if err := CheckTableAccess(logstore, conn.Config.AllowTables, conn.Config.DenyTables); err != nil {
@@ -692,7 +727,7 @@ func slsGetLogs(ctx context.Context, conn ResolvedConn, logstore string, reqBody
 		if err != nil {
 			return nil, err
 		}
-		if code >= 400 {
+		if code >= 300 {
 			return nil, fmt.Errorf("SLS GetLogsV2 HTTP %d: %s", code, compactSLSError(body))
 		}
 		res = slsGetLogsResponse{}

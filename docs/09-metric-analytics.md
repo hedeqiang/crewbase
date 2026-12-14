@@ -27,6 +27,14 @@ GROUP BY business_day, channel
 - 比率指标将变化分成两部分。组内变化等于两天平均样本占比乘以该组比率变化。结构变化等于该组两天平均比率乘以样本占比变化。各组两项贡献之和等于总体变化，显示时可能有舍入差异。
 - 数值贡献不能证明实际业务原因。用分组定位排查范围，并核对采集延迟、口径变更和真实业务事件。
 
+## 连接阿里云 SLS
+
+在「设置 → 数据源」选择阿里云 SLS，填写地域 Endpoint（如 `cn-hongkong.log.aliyuncs.com`）和凭证。编辑已有连接时，AccessKey ID 和 Secret 留空会分别沿用已保存的值。
+
+- **Project 必填**。连接表单自动获取[当前地域的 Project](https://help.aliyun.com/zh/sls/developer-reference/list-projects)，选中或输入项目名后再获取[该项目的 Logstore](https://help.aliyun.com/zh/sls/developer-reference/api-sls-2020-12-30-listlogstores)。切换项目会清空之前的 Logstore。
+- **默认 Logstore 可选**。即时查询台优先使用它，`ds_query` 也可以省略 `index`。显式指定的 Logstore 优先。未设置默认值时，查询需要指定 Logstore。
+- 两个列表可以分别刷新和输入筛选。没有列举权限或使用自定义接入点时，可手动输入完整名称。只知道 Project 时可以先保存。没有列举 Logstore 的权限时，填入有查询权限的 Logstore 再点「测试连接」，会执行最近一秒的只读计数查询。
+
 ## 查看查询结果图表
 
 在「即时查询台」运行查询，或在聊天中展开本轮查询结果，选择「图表」。同一轮的每组结果独立保留视图、图型、维度和指标。切换图型不会重新执行查询。
