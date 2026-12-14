@@ -36,7 +36,9 @@
 
 :root[data-theme="dark"] .ds-badge.d-clickhouse img { filter: brightness(.92); }
 
-.ds-shield { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: var(--r-pill); font-size: var(--fs-11); font-weight: 600; white-space: nowrap; background: var(--ok-soft); color: var(--ok-text); }
+.ds-head-row .ds-env, .ds-shield { height: 20px; padding: 0 7px; }
+
+.ds-shield { display: inline-flex; align-items: center; gap: 4px; border-radius: var(--r-pill); font-size: var(--fs-11); font-weight: 600; white-space: nowrap; background: var(--ok-soft); color: var(--ok-text); }
 
 .ds-shield.warn { background: var(--amber-soft); color: var(--amber-text); }
 

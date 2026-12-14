@@ -262,7 +262,7 @@ export function ConnectionModal({
         </button>
       </div>
 
-      <div className="ds-mbody">
+      <div className="ds-mbody ds-connection">
         <div className="ds-engpick" role="radiogroup" aria-label={t("ds.form.engine")}>
           {DRIVERS.map((d) => (
             <button key={d} type="button" role="radio" aria-checked={driver === d} className={"ds-engopt" + (driver === d ? " on" : "")} onClick={() => pickDriver(d)}>
