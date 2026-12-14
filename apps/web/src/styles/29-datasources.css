@@ -536,6 +536,9 @@
 
 /* A query changes only the current target, never the saved connection. */
 .ds-play-targets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@container ds-main (min-width: 740px) {
+  .ds-play-targets.pg { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
 .ds-play-targets .ds-target-field { min-width: 0; }
 .ds-play-targets .ds-target-field:only-child { grid-column: 1 / -1; max-width: 480px; }
 .ds-play-targets .ds-target-box .fi { height: 34px; min-width: 0; padding-block: 0; }

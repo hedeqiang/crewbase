@@ -66,6 +66,11 @@ func (s *Service) QueryTargets(ctx context.Context, id string) TargetOptions {
 	if !ok || (!cfg.Driver.usesDatabase() && cfg.Driver != DriverElasticsearch) {
 		return failed
 	}
+	return s.readTargets(ctx, cfg)
+}
+
+func (s *Service) readTargets(ctx context.Context, cfg DataSourceConfig) TargetOptions {
+	failed := TargetOptions{Issue: "failed"}
 	ctx, cancel := context.WithTimeout(ctx, minDur(cfg.effectiveTimeout(), 10*time.Second))
 	defer cancel()
 	conn := s.resolveConn(ctx, cfg, "")

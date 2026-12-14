@@ -145,8 +145,13 @@
 /* Query targets stay editable even without permission to list them. */
 .modal.ds-sls-modal { width: min(768px, calc(100vw - 32px)); }
 .ds-sls-modal .ds-field, .ds-sls-modal .fi { min-width: 0; }
-.ds-target-field > label { display: flex; align-items: center; justify-content: space-between; }
-.ds-target-field > label span { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400; }
+.ds-target-label { display: flex; gap: 6px; align-items: center; min-height: 18px; }
+.ds-target-star { display: inline-flex; padding: 2px; color: var(--muted); cursor: pointer; }
+.ds-target-star[aria-pressed="true"], .ds-target-star:hover { color: var(--accent-text); }
+.ds-target-menu [role="option"] > span { flex: 1; min-width: 0; }
+.ds-target-menu small { color: var(--muted); }
+.ds-target-label > label { flex: 1; display: flex; align-items: center; justify-content: space-between; }
+.ds-target-label > label span { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400; }
 .ds-target-row { display: flex; gap: 6px; }
 .ds-target-box { flex: 1; min-width: 0; position: relative; }
 .ds-target-box .fi { font-size: var(--fs-13); width: 100%; padding-right: 32px; text-overflow: ellipsis; }

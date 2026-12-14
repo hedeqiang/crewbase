@@ -395,6 +395,13 @@ func syncAliyunSLSSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsho
 }
 
 func fetchSLSIndexCols(ctx context.Context, conn ResolvedConn, logstore string) []ColumnSchema {
+	cols, _ := readSLSIndexCols(ctx, conn, logstore)
+	return cols
+}
+
+// Background sync tolerates unavailable indexes. Interactive discovery must
+// distinguish built-in defaults from verified field metadata.
+func readSLSIndexCols(ctx context.Context, conn ResolvedConn, logstore string) ([]ColumnSchema, bool) {
 	// Standard built-in SLS metadata fields always exist on every logstore.
 	cols := []ColumnSchema{
 		{Name: "__time__", Type: "timestamp", Indexed: true, Comment: "Log timestamp (Unix seconds)"},
@@ -403,7 +410,7 @@ func fetchSLSIndexCols(ctx context.Context, conn ResolvedConn, logstore string) 
 	}
 	body, _, code, err := slsDo(ctx, conn, "GET", "/logstores/"+url.PathEscape(logstore)+"/index", nil, nil)
 	if err != nil || code >= 300 {
-		return cols
+		return cols, false
 	}
 	var idx struct {
 		Keys map[string]struct {
@@ -418,7 +425,7 @@ func fetchSLSIndexCols(ctx context.Context, conn ResolvedConn, logstore string) 
 		} `json:"keys"`
 	}
 	if json.Unmarshal(body, &idx) != nil {
-		return cols
+		return cols, false
 	}
 
 	var keys []string
@@ -473,7 +480,7 @@ func fetchSLSIndexCols(ctx context.Context, conn ResolvedConn, logstore string) 
 			}
 		}
 	}
-	return cols
+	return cols, true
 }
 
 // parseSLSTime accepts relative shortcuts ("-15m", "-1h", "-24h", "-7d", "now"),

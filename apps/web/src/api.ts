@@ -936,7 +936,19 @@ export interface SLSDiscoveryRequest {
   securityToken?: string;
 }
 
+export interface CatalogRequest {
+  query?: string;
+  kind: "databases" | "schemas" | "tables" | "indices" | "aliases" | "projects" | "logstores";
+  database?: string;
+  project?: string;
+  schema?: string;
+  limit?: number;
+  offset?: number;
+  refresh?: boolean;
+}
+
 export interface TargetOptions {
+  keywords?: Record<string, string[]>;
   names: string[] | null;
   issue?: "endpoint" | "credentials" | "denied" | "failed" | "partial";
 }
@@ -1124,7 +1136,8 @@ export interface LarkSendResult {
 }
 
 export const DataSourcesAPI = {
-  queryTargets: (id: string, signal?: AbortSignal) => api<TargetOptions>("GET", `/api/datasources/${enc(id)}/targets`, undefined, signal),
+  catalog: (id: string, req: CatalogRequest, signal?: AbortSignal) =>
+    api<TargetOptions & { nextOffset?: number; total: number }>("POST", `/api/datasources/${enc(id)}/catalog`, req, signal),
   discoverSLS: (req: SLSDiscoveryRequest, signal: AbortSignal) => api<TargetOptions>("POST", "/api/datasources/sls/discover", req, signal),
   metricAlerts: (id: string) => api<MetricAlertStates>("GET", `/api/datasources/${enc(id)}/metric-alerts`),
   ask: (id: string, agent: string, question: string) => api<MetricReport>("POST", `/api/datasources/${enc(id)}/ask`, { agent, question }),

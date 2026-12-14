@@ -76,6 +76,26 @@ func checkDatabaseSwitch(t *testing.T, svc *Service, ds DataSourceView, other, q
 	}
 }
 
+func checkCatalogTable(t *testing.T, svc *Service, ds DataSourceView, name, column string) {
+	t.Helper()
+	q := CatalogRequest{Datasource: ds.ID, Kind: "tables", Query: name}
+	if ds.Driver == DriverPostgres {
+		p, err := svc.ListTargets(t.Context(), "reader", CatalogRequest{Datasource: ds.ID, Kind: "schemas"})
+		if err != nil || !slices.Contains(p.Names, "billing") || !slices.Contains(p.Names, "support") {
+			t.Fatal(p, err)
+		}
+		q.Schema = "billing"
+	}
+	p, err := svc.ListTargets(t.Context(), "reader", q)
+	if err != nil || p.Total != 1 || p.Names[0] != name {
+		t.Fatal(p, err)
+	}
+	res := catalogCall(t, svc, "ds_describe", "reader", map[string]any{"datasource": ds.ID, "targets": []string{name}})
+	if res.IsError || !strings.Contains(res.Content, column) {
+		t.Fatalf("missing column %s in %s", column, res.Content)
+	}
+}
+
 func TestDockerMySQL84(t *testing.T) {
 	requireDockerTests(t)
 	ctx := context.Background()
@@ -192,6 +212,7 @@ func TestDockerMySQL84(t *testing.T) {
 		t.Fatalf("create mysql ds failed: %v", err)
 	}
 
+	checkCatalogTable(t, svc, ds, "orders", "pay_amount")
 	checkDatabaseSwitch(t, svc, ds, "information_schema", "SELECT DATABASE() AS db_name")
 	roTest := svc.Test(ctx, SaveRequest{DataSourceConfig: ds.DataSourceConfig})
 	if !roTest.OK || roTest.PrivilegeNote != "readonly" || roTest.TableCount != 3 {
@@ -365,6 +386,7 @@ func TestDockerPostgres17(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	checkCatalogTable(t, svc, ds, "billing.subscriptions", "plan_tier")
 	checkDatabaseSwitch(t, svc, ds, "postgres", "SELECT current_database() AS db_name")
 	snap, err := svc.SyncSchema(ctx, ds.ID)
 	if err != nil || len(snap.Tables) != 2 {
@@ -499,6 +521,7 @@ func TestDockerElasticsearch717(t *testing.T) {
 	ds, err := svc.Create(SaveRequest{
 		DataSourceConfig: DataSourceConfig{
 			Name:        "线上接口日志 ES",
+			DenyTables:  []string{"internal-*"},
 			Driver:      DriverElasticsearch,
 			Env:         "prod",
 			URL:         esURL,
@@ -510,6 +533,15 @@ func TestDockerElasticsearch717(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	esReq("POST", "/_aliases", `{"actions":[{"add":{"index":"api-logs-2026.12","alias":"payment-live"}}]}`)
+	page, err := svc.ListTargets(ctx, "reader", CatalogRequest{Datasource: ds.ID, Kind: "aliases", Query: "payment"})
+	if err != nil || !slices.Contains(page.Names, "payment-live") {
+		t.Fatalf("missing ES alias: %+v %v", page, err)
+	}
+	aliasResult, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{Index: "payment-live", Query: `{"size":1}`}, "agent", "reader", "", "")
+	if err != nil || aliasResult.RowCount != 1 {
+		t.Fatalf("expected one result through a permitted ES alias: %v", err)
+	}
 	if opts := svc.QueryTargets(t.Context(), ds.ID); !slices.Contains(opts.Names, "api-logs-2026.12") {
 		t.Fatalf("missing live index: %+v", opts)
 	}
@@ -649,6 +681,7 @@ func TestDockerClickHouse24(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	checkCatalogTable(t, svc, ds, "page_views", "revenue")
 	checkDatabaseSwitch(t, svc, ds, "system", "SELECT currentDatabase() AS db_name")
 	tr := svc.Test(ctx, SaveRequest{DataSourceConfig: ds.DataSourceConfig})
 	if !tr.OK || tr.TableCount != 1 {

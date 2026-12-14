@@ -9,6 +9,7 @@ import { normalizeRows } from "../../../lib/dataResults";
  *  switching sources and back keeps each one's work. */
 export interface PlaygroundDraft extends QueryInputs {
   table?: string;
+  schemaFilter?: string;
   lastRun?: { inputs: QueryInputs; startedAt: number; issues: boolean };
   result: DataSourceQueryResult | null;
   err: string;
@@ -52,23 +53,23 @@ function withTarget(ds: DataSourceView, draft: PlaygroundDraft): PlaygroundDraft
   return { ...draft, project: draft.project ?? ds.database, index: draft === EMPTY ? sampleQueryFor(ds).index : draft.index };
 }
 
-type QueryTarget = Partial<Pick<QueryInputs, "database" | "project" | "index">>;
+type QueryTarget = Partial<Pick<PlaygroundDraft, "database" | "project" | "index" | "schemaFilter">>;
 
 /** Cancel stale responses even when the new scope has a table or store with the same name. */
 export function switchQueryTarget(ds: DataSourceView, target: QueryTarget, schema?: SchemaSnapshot | null) {
   runSeq.set(ds.id, (runSeq.get(ds.id) ?? 0) + 1);
   const draft = withTarget(ds, getDraft(ds.id));
   let query = draft.query;
-  if (usesDatabase(ds.driver) && target.database !== draft.database) {
+  if (usesDatabase(ds.driver) && (target.database !== draft.database || target.schemaFilter !== draft.schemaFilter)) {
     // Generated previews belong to the old database. Never rewrite user SQL.
     const previous = draft.table ? inspectQueryFor(ds, draft.table)
       : sampleQueryFor(ds, draft.database === ds.database ? schema : null);
     if (query.trim() === previous.query) {
-      query = sampleQueryFor(ds, target.database === ds.database ? schema : null).query;
+      query = sampleQueryFor(ds, target.database === ds.database && (target.schemaFilter ?? ds.schema) === ds.schema ? schema : null).query;
     }
   }
   patchDraft(ds.id, {
-    ...draft, query, index: "", table: undefined, ...target,
+    ...draft, query, index: "", table: undefined, schemaFilter: undefined, ...target,
     running: false, result: null, lastRun: undefined, err: "",
   });
 }

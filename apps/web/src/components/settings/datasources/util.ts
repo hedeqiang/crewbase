@@ -107,8 +107,11 @@ export function applyTableToggle(
   return { allowTables: allow, denyTables: deny, wildSkipped };
 }
 
-const sqlIdent = (driver: DataSourceDriver, tbl: string) =>
-  driver === "mysql" ? `\`${tbl}\`` : tbl.includes(".") ? tbl : `"${tbl}"`;
+function sqlIdent(driver: DataSourceDriver, tbl: string) {
+  const quote = driver === "mysql" ? "`" : '"';
+  const parts = driver === "postgres" ? tbl.split(".") : [tbl];
+  return parts.map((part) => quote + part.replaceAll(quote, quote + quote) + quote).join(".");
+}
 
 const ES_SAMPLE = JSON.stringify({ size: 10, query: { match_all: {} } }, null, 2);
 

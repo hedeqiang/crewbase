@@ -5,7 +5,7 @@ import { getLang, t, type Key } from "../../../i18n";
 import { DataResultView } from "../../DataResultView";
 import { TargetField } from "./TargetField";
 import { runPlayground, switchQueryTarget, usePlayground } from "./usePlayground";
-import { formatQueryError, getTableBlockState, inputsChanged, inspectQueryFor, queryInputs, sampleQueryFor, usesDatabase, usesIndex, type StudioTab } from "./util";
+import { formatQueryError, getTableBlockState, inputsChanged, inspectQueryFor, queryInputs, sampleQueryFor, sqlTablePick, usesDatabase, usesIndex, type StudioTab } from "./util";
 
 export function Playground({
   ds,
@@ -22,14 +22,21 @@ export function Playground({
   const listId = useId();
   const isSls = ds.driver === "aliyun_sls";
   const project = draft.project?.trim() ?? "";
-  const source = useMemo(() => ({ id: ds.id }), [ds.id]);
-  const stores = useMemo(() => project ? { ...source, project } : null, [source, project]);
+  const source = useMemo(() => ({ sourceId: ds.id, kind: "projects" as const }), [ds.id]);
+  const stores = useMemo(() => project ? { sourceId: ds.id, kind: "logstores" as const, project } : null, [ds.id, project]);
   const isSQL = usesDatabase(ds.driver);
   const isES = ds.driver === "elasticsearch";
   const database = draft.database?.trim() ?? "";
   const defaultDB = ds.database ?? "";
   const atDefaultDB = !isSQL || database === defaultDB;
-  const catalog = useMemo(() => ({ sourceId: ds.id }), [ds.id]);
+  const [aliases, setAliases] = useState(false);
+  const databaseList = useMemo(() => ({ sourceId: ds.id, kind: "databases" as const }), [ds.id]);
+  const schemas = useMemo(() => ({ sourceId: ds.id, kind: "schemas" as const, database }), [ds.id, database]);
+  const schemaFilter = ds.driver === "postgres" ? (draft.schemaFilter ?? ds.schema ?? "") : "";
+  const tables = useMemo(() => (defaultDB && !database && isSQL) ? null : ({
+    sourceId: ds.id, kind: "tables" as const, database: isSQL ? database : undefined, schema: schemaFilter || undefined,
+  }), [ds.id, defaultDB, database, schemaFilter, isSQL]);
+  const indexList = useMemo(() => ({ sourceId: ds.id, kind: aliases ? "aliases" as const : "indices" as const }), [ds.id, aliases]);
   const cachedIndices = useMemo(() => isES ? schema?.tables
     .filter((tb) => !getTableBlockState(tb.name, ds.allowTables, ds.denyTables).blocked)
     .map((tb) => tb.name) : undefined, [isES, schema, ds.allowTables, ds.denyTables]);
@@ -47,9 +54,12 @@ export function Playground({
   const disabled = draft.running || blocked || (usesIndex(ds.driver) && !target)
     || (isSls && !project) || (isSQL && !!defaultDB && !database);
   const changedTarget = isSls ? project !== defaultDB || target !== defaultTarget
-    : isES ? !!defaultTarget && target !== defaultTarget : !atDefaultDB;
-  const resetTarget = () => switchQueryTarget(ds, isSls ? { project: defaultDB, index: defaultTarget }
-    : isES ? { index: defaultTarget } : { database: defaultDB }, schema);
+    : isES ? !!defaultTarget && target !== defaultTarget : !atDefaultDB || (ds.driver === "postgres" && schemaFilter !== (ds.schema ?? ""));
+  const resetTarget = () => {
+    setAliases(false);
+    switchQueryTarget(ds, isSls ? { project: defaultDB, index: defaultTarget }
+      : isES ? { index: defaultTarget } : { database: defaultDB }, schema);
+  };
   const runLogs = (issues: boolean) => void runPlayground(ds, { query: "*", issues });
   const runLabel = lastRun ? [
     isSls && t(`ds.range.${lastRun.inputs.from.slice(1)}` as Key),
@@ -65,8 +75,7 @@ export function Playground({
   return (
     <>
       <div ref={form} id={listId + "-form"} className={"ds-play-form" + (collapsed ? " is-collapsed" : "")}>
-        {(isSls || isSQL || isES) && (
-          <div className="ds-play-targets">
+        <div className={"ds-play-targets" + (ds.driver === "postgres" ? " pg" : "")}>
             {isSls && <>
               <TargetField query kind="project" request={source} value={draft.project ?? ""}
                 onChange={(value) => {
@@ -76,13 +85,26 @@ export function Playground({
               <TargetField query kind="logstore" request={stores} value={draft.index}
                 onChange={(index) => switchQueryTarget(ds, { index })} />
             </>}
-            {isSQL && <TargetField query kind="database" request={catalog} value={draft.database ?? ""}
+            {isSQL && <TargetField query kind="database" request={databaseList} value={draft.database ?? ""}
               onChange={(database) => switchQueryTarget(ds, { database }, schema)} />}
-            {isES && <TargetField query kind="index" request={catalog} fallback={cachedIndices} value={draft.index}
+            {ds.driver === "postgres" && <TargetField query kind="schema" request={schemas} value={schemaFilter}
+              onChange={(schemaFilter) => switchQueryTarget(ds, { database, schemaFilter }, schema)} />}
+            {!usesIndex(ds.driver) && <TargetField query kind="table" request={tables} value={draft.table ?? ""}
+              onChange={(name) => {
+                if (!name) set({ table: undefined });
+                else if (!getTableBlockState(name, ds.allowTables, ds.denyTables).blocked) {
+                  set(sqlTablePick(ds, draft, name, atDefaultDB ? schema : null));
+                }
+              }} />}
+            {isES && <TargetField query kind={aliases ? "alias" : "index"} request={indexList}
+              fallback={aliases ? undefined : cachedIndices} value={draft.index}
               onChange={(index) => switchQueryTarget(ds, { index })} />}
-          </div>
-        )}
+        </div>
         <div className="ds-play-bar">
+          {isES && <button className="btn sm ghost" type="button" onClick={() => {
+            setAliases(!aliases);
+            switchQueryTarget(ds, { index: "" });
+          }}>{t(aliases ? "ds.catalog.indices" : "ds.catalog.aliases")}</button>}
           {isSls && (
             <label className="small ds-inline">
               <span className="muted">{t("ds.playRange")}</span>

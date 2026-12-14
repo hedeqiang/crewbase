@@ -212,6 +212,11 @@ func fetchESMappingCols(ctx context.Context, conn ResolvedConn, index string) []
 	if json.Unmarshal(body, &raw) != nil {
 		return nil
 	}
+	for name := range raw {
+		if CheckTableAccess(name, conn.Config.AllowTables, conn.Config.DenyTables) != nil {
+			return nil
+		}
+	}
 	var cols []ColumnSchema
 	for _, idxObj := range raw {
 		flattenESProps("", idxObj.Mappings.Properties, &cols)
@@ -311,6 +316,27 @@ func sampleESTerms(ctx context.Context, conn ResolvedConn, index string, cols []
 	}
 }
 
+// A name can be an alias or pattern. Recheck all concrete indices when a
+// policy exists, including targets entered manually or changed since listing.
+// Keep the original alias in _search so Elasticsearch still applies its filter.
+func checkESBackingIndices(ctx context.Context, conn ResolvedConn, idx string) error {
+	cfg := conn.Config
+	if len(cfg.AllowTables)+len(cfg.DenyTables) == 0 {
+		return nil
+	}
+	raw, status, err := esDo(ctx, conn, http.MethodGet, "/"+url.PathEscape(idx)+"/_alias", nil)
+	var resolved map[string]json.RawMessage
+	if err != nil || status != http.StatusOK || json.Unmarshal(raw, &resolved) != nil || len(resolved) == 0 {
+		return errors.New("cannot verify Elasticsearch backing indices for this access policy")
+	}
+	for name := range resolved {
+		if name == "" || CheckTableAccess(name, cfg.AllowTables, cfg.DenyTables) != nil {
+			return errors.New("Elasticsearch target includes an index denied by data source policy")
+		}
+	}
+	return nil
+}
+
 func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest) (*QueryResult, error) {
 	maxRows := conn.Config.effectiveMaxRows(req.Limit)
 	idx, cleanBody, err := ValidateESRequest(req.Index, req.Query, maxRows, conn.Config.AllowTables, conn.Config.DenyTables)
@@ -325,6 +351,9 @@ func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest
 	sec := int(conn.Timeout.Seconds())
 	if sec <= 0 {
 		sec = 15
+	}
+	if err := checkESBackingIndices(qctx, conn, idx); err != nil {
+		return nil, err
 	}
 	endpoint := fmt.Sprintf("/%s/_search?timeout=%ds", url.PathEscape(idx), sec)
 	body, code, err := esDo(qctx, conn, "POST", endpoint, cleanBody)

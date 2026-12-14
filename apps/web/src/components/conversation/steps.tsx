@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, CircleX, CircleMinus, Hand, ShieldCheck, ShieldX, ChevronUp } from "lucide-react";
 import { useRawURL } from "../../api";
 import { extractDsResult, queryCard } from "../../lib/dataResults";
+import { catalogStep } from "../../lib/catalogStep";
 import { ChatQueryResults } from "./ChatQueryResults";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
@@ -62,7 +63,7 @@ const WORK_KINDS: { key: Key; tools: string[] }[] = [
   { key: "work.ran", tools: ["bash", "computer_script", "computer_shortcut"] },
   { key: "work.read", tools: ["read_file", "list_dir", "library_read", "note_read"] },
   { key: "work.searched", tools: ["web_search", "library_search", "search_tools", "grep_search", "glob_files"] },
-  { key: "work.queried", tools: ["ds_list", "ds_search_schema", "ds_describe", "ds_query", "ds_save_verified", "ds_send_lark"] },
+  { key: "work.queried", tools: ["ds_list", "ds_list_targets", "ds_search_schema", "ds_describe", "ds_query", "ds_save_verified", "ds_send_lark"] },
   { key: "work.opened", tools: ["web_fetch", "browser_open", "browser_navigate"] },
   { key: "work.made", tools: ["show_page", "image_generate", "video_generate", "preview_open"] },
   { key: "work.handed", tools: ["delegate"] },
@@ -228,12 +229,14 @@ export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: 
   const running = !s.result && !s.awaiting && live;
   useTick(running);
   const cu = computerLabel(s);
+  const catalog = s.call.name.startsWith("ds_") ? catalogStep(s.call.name, parsedArgs(s.call.args), s.result?.content) : undefined;
+  const label = catalog ? t(catalog.key) : toolLabel(s.call.name);
   const isAsk = s.call.name === "ask_user";
   const isPlan = s.call.name === "task_plan";
   const isPlanPropose = s.call.name === "plan_propose";
   const isSearch = s.call.name === "grep_search" || s.call.name === "glob_files";
   // a command that starts by going to the agent's own folder: that part says nothing
-  const pv = cu
+  const pv = catalog ? catalog.preview : cu
     ? ""
     : isAsk
       ? askUserPreview(s)
@@ -269,7 +272,7 @@ export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: 
             <CircleMinus size={13} className="muted" />
           )}
         </span>
-        {cu ? <b className="cul">{cu}</b> : toolLabel(s.call.name) ? <b>{toolLabel(s.call.name)}</b> : <b className="mono">{s.call.name}</b>}
+        {cu ? <b className="cul">{cu}</b> : label ? <b>{label}</b> : <b className="mono">{s.call.name}</b>}
         {cu && (s.computer ?? []).some((c) => c.foreground) && <span className="pill sm">{t("tool.cu.fg")}</span>}
         <span className={"pv" + (PROSE_ARGS.has(s.call.name) ? "" : " mono")}>{pv}</span>
         {running && s.progress && (
@@ -631,6 +634,7 @@ const TOOL_LABELS: Record<string, Key> = {
   lark_cli: "tool.larkCli",
   lark_skill: "tool.larkSkill",
   ds_list: "ds.tool.list",
+  ds_list_targets: "ds.tool.catalog",
   ds_search_schema: "ds.tool.search",
   ds_describe: "ds.tool.describe",
   ds_query: "ds.tool.query",

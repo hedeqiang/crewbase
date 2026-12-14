@@ -438,3 +438,51 @@ test("database and index switches invalidate pending runs without overwriting ha
   await runPlayground(es);
   assert.equal(query.mock.calls.at(-1).arguments[1].index, "logs-*");
 });
+
+test("catalog suggestions only rank currently visible targets and keep per-scope preferences isolated", async () => {
+  const { catalogKey, rankTargets, updateTargets } = await import("../src/components/settings/datasources/catalog.ts");
+  const req = { sourceId: "sql", kind: "tables", database: "orders" };
+  assert.notEqual(catalogKey(req), catalogKey({ ...req, database: "ledger" }));
+  assert.notEqual(catalogKey(req), catalogKey({ ...req, schema: "other" }));
+  const favorite = updateTargets({ favorites: [], recent: [] }, "transfers", "favorite");
+  const prefs = updateTargets(updateTargets(favorite, "other", "recent"), "deposits", "recent");
+  assert.deepEqual(rankTargets(["archives", "deposits", "transfers", "other"], prefs), ["transfers", "deposits", "other", "archives"]);
+  assert.deepEqual(rankTargets(["deposits"], prefs), ["deposits"]);
+  assert.deepEqual(updateTargets(favorite, "transfers", "favorite").favorites, []);
+});
+
+test("a table picked from the catalog is quoted as an identifier and keeps custom statements intact", async () => {
+  const { inspectQueryFor, sqlTablePick } = await import("../src/components/settings/datasources/util.ts");
+  assert.match(inspectQueryFor({driver:"postgres"}, 'sales.order"history').query, /FROM "sales"\."order""history"/);
+  assert.match(inspectQueryFor({driver:"mysql"}, 'ab`cd').query, /FROM `ab``cd`/);
+  assert.equal(sqlTablePick({driver:"mysql"}, {query:"SELECT 42"}, "orders").query, "SELECT 42");
+});
+
+test("catalog search matches business terms, preserves literal names and hides missing targets", async () => {
+  const { filterTargets } = await import("../src/components/settings/datasources/catalog.ts");
+  const glossary = { "pay-api": ["支付"], hidden: ["支付"], order_deposit: ["充值", "充币"] };
+  const names = ["pay-api", "order_deposit", "支付回调"];
+  assert.deepEqual(filterTargets(names, "支付", glossary), ["支付回调", "pay-api"]);
+  assert.deepEqual(filterTargets(names, "充币", glossary), ["order_deposit"]);
+  assert.deepEqual(filterTargets(names, "PAY", glossary), ["pay-api"]);
+});
+
+test("catalog step identifies each Logstore or index without showing connection IDs", async () => {
+  const { catalogStep } = await import("../src/lib/catalogStep.ts");
+  const args = { datasource: "opaque", targets: ["pay-api"] };
+  assert.deepEqual(catalogStep("ds_describe", args, '[{"kind":"logstore"}]'), { key: "ds.tool.logFields", preview: "pay-api" });
+  assert.equal(catalogStep("ds_describe", args, '[{"kind":"index"}]').key, "ds.tool.indexFields");
+  assert.equal(catalogStep("ds_list_targets", { kind:"databases", query:"pay" }).preview, "pay");
+  assert.equal(catalogStep("ds_search_schema", { project:"logs", query:"pay" }).key, "ds.tool.logs");
+  assert.equal(catalogStep("ds_describe", args, "unavailable").key, "ds.tool.describe");
+});
+
+test("switching a PostgreSQL schema never keeps a stale generated preview", async () => {
+  const { inspectQueryFor } = await import("../src/components/settings/datasources/util.ts");
+  const { getDraft, patchDraft, switchQueryTarget } = await import("../src/components/settings/datasources/usePlayground.ts");
+  const ds = { id: "pg-scope", driver: "postgres", database: "db" };
+  const table = "sales.orders";
+  patchDraft(ds.id, { table, query: inspectQueryFor(ds, table).query, schemaFilter: "sales" });
+  switchQueryTarget(ds, { database: "db", schemaFilter: "support" });
+  assert(!getDraft(ds.id).query.includes("sales"));
+});

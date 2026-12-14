@@ -151,6 +151,21 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 		},
 	})
 	gw.Handle(c, gateway.Route{
+		Method: "POST", Path: "/api/datasources/{id}/catalog",
+		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+			var q CatalogRequest
+			if r.Decode(&q) != nil {
+				return nil, gateway.BadRequest("invalid catalog request")
+			}
+			q.Datasource = r.Params["id"]
+			page, err := s.ListTargets(ctx, "", q)
+			if err != nil {
+				return nil, gateway.BadRequest("%s", err.Error())
+			}
+			return page, nil
+		},
+	})
+	gw.Handle(c, gateway.Route{
 		Method: "GET", Path: "/api/datasources/{id}/targets",
 		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 			return s.QueryTargets(ctx, r.Params["id"]), nil
@@ -286,6 +301,7 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 
 func (s *Service) agentTools() []*tools.Tool {
 	return []*tools.Tool{
+		s.catalogTool(),
 		{
 			Name:        "ds_list",
 			Description: "List enterprise data sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, Aliyun SLS, SQLite/CSV) available to you, with engine type, environment, description, table count, and glossary summary.",
@@ -323,7 +339,7 @@ func (s *Service) agentTools() []*tools.Tool {
 						Database: database, Project: project, AllowAgentTargetSwitch: ds.AllowAgentTargetSwitch,
 						ID: ds.ID, Name: ds.Name, Driver: ds.Driver, Env: ds.Env,
 						Description: ds.Description, TableCount: ds.TableCount,
-						Glossary: len(ds.Glossary), Verified: len(ds.Verified), Metrics: metricNames(ds),
+						Glossary: len(visibleGlossary(ds)), Verified: len(ds.Verified), Metrics: metricNames(ds),
 					})
 				}
 				b, _ := json.MarshalIndent(out, "", "  ")
@@ -335,163 +351,8 @@ func (s *Service) agentTools() []*tools.Tool {
 			Params:   tools.Schema(map[string]any{"datasource": tools.Prop("string", "Exact source ID"), "question": tools.Prop("string", "Exact metric name or alias and optional window, e.g. 近7天支付成功率")}, "datasource", "question"),
 			Category: tools.CategoryRead, Execute: s.metricTool,
 		},
-		{
-			Name:        "ds_search_schema",
-			Description: "Search a data source's tables/indices, columns, comments, business glossary definitions, and verified reference queries by keyword or business intent. Always call this before writing SQL or Elasticsearch DSL.",
-			Params: tools.Schema(map[string]any{
-				"datasource": tools.Prop("string", "Data source ID or name (from ds_list)."),
-				"query":      tools.Prop("string", "Keywords or business question (e.g. 'GMV orders refund', 'api latency 5xx'). Leave empty to list top tables & glossary."),
-			}, "datasource"),
-			Category: tools.CategoryRead,
-			Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
-				var a struct {
-					Datasource string `json:"datasource"`
-					Query      string `json:"query"`
-				}
-				if err := call.Decode(&a); err != nil {
-					return tools.Errorf("invalid args: %v", err), nil
-				}
-				cfg, err := s.resolveByIDOrName(call.Agent, a.Datasource)
-				if err != nil {
-					return tools.Errorf("%v", err), nil
-				}
-				_, snap, _ := s.Get(cfg.ID)
-				if snap == nil {
-					if synced, syncErr := s.SyncSchema(ctx, cfg.ID); syncErr == nil {
-						snap = synced
-					}
-				}
-				hit := SearchSchema(cfg, snap, a.Query, 8)
-				// Compact view for LLM context efficiency
-				var b strings.Builder
-				fmt.Fprintf(&b, "Data source: %s (%s)\n", cfg.Name, cfg.Driver)
-				if cfg.Driver.usesDatabase() && cfg.Database != "" {
-					fmt.Fprintf(&b, "Schema database: %s\n", cfg.Database)
-				}
-				if cfg.Driver == DriverAliyunSLS {
-					fmt.Fprintf(&b, "Schema project: %s\n", cfg.Database)
-				}
-				if len(hit.Glossary) > 0 {
-					b.WriteString("\n[Business Glossary / Definitions]\n")
-					for _, g := range hit.Glossary {
-						fmt.Fprintf(&b, "- %s: %s", g.Term, g.Definition)
-						if len(g.Tables) > 0 {
-							fmt.Fprintf(&b, " (tables: %s)", strings.Join(g.Tables, ", "))
-						}
-						b.WriteByte('\n')
-					}
-				}
-				if len(hit.Verified) > 0 {
-					b.WriteString("\n[Verified Reference Queries]\n")
-					for _, v := range hit.Verified {
-						fmt.Fprintf(&b, "- Q: %s\n", v.Question)
-						if v.Database != "" {
-							fmt.Fprintf(&b, "  Database: %s\n", v.Database)
-						}
-						if v.Project != "" {
-							fmt.Fprintf(&b, "  Project: %s\n", v.Project)
-						}
-						if v.Index != "" {
-							fmt.Fprintf(&b, "  Index: %s\n", v.Index)
-						}
-						fmt.Fprintf(&b, "  Query: %s\n", v.Query)
-						if v.Note != "" {
-							fmt.Fprintf(&b, "  Note: %s\n", v.Note)
-						}
-					}
-				}
-				b.WriteString("\n[Matching Tables / Indices]\n")
-				if len(hit.Tables) == 0 {
-					b.WriteString("(no schema cached; check connection or sync schema)\n")
-				}
-				for _, t := range hit.Tables {
-					fmt.Fprintf(&b, "- %s (%s, ~%d rows)", t.Name, t.Kind, t.RowCount)
-					if t.Comment != "" {
-						fmt.Fprintf(&b, " — %s", t.Comment)
-					}
-					b.WriteByte('\n')
-					cols := make([]string, 0, len(t.Columns))
-					for _, c := range t.Columns {
-						sCol := c.Name + ":" + c.Type
-						if c.PrimaryKey {
-							sCol += "[PK]"
-						}
-						if c.ForeignKey != "" {
-							sCol += "[FK->" + c.ForeignKey + "]"
-						}
-						if c.KeywordPath != "" && c.KeywordPath != c.Name {
-							sCol += "[agg:" + c.KeywordPath + "]"
-						}
-						if len(c.Samples) > 0 {
-							sCol += "{" + strings.Join(c.Samples, "|") + "}"
-						}
-						if c.AutoMask != MaskNone {
-							sCol += "[masked:" + string(c.AutoMask) + "]"
-						}
-						cols = append(cols, sCol)
-					}
-					b.WriteString("  columns: " + strings.Join(cols, ", ") + "\n")
-				}
-				return tools.Text(b.String()), nil
-			},
-		},
-		{
-			Name:        "ds_describe",
-			Description: "Inspect full column types, comments, foreign keys, low-cardinality enum sample values, and PII masking rules for specific tables or Elasticsearch indices.",
-			Params: tools.Schema(map[string]any{
-				"datasource": tools.Prop("string", "Data source ID or name."),
-				"targets": map[string]any{
-					"type":        "array",
-					"items":       map[string]any{"type": "string"},
-					"description": "Table or index names to describe (1 to 6).",
-				},
-			}, "datasource", "targets"),
-			Category: tools.CategoryRead,
-			Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
-				var a struct {
-					Datasource string   `json:"datasource"`
-					Targets    []string `json:"targets"`
-				}
-				if err := call.Decode(&a); err != nil {
-					return tools.Errorf("invalid args: %v", err), nil
-				}
-				cfg, err := s.resolveByIDOrName(call.Agent, a.Datasource)
-				if err != nil {
-					return tools.Errorf("%v", err), nil
-				}
-				_, snap, _ := s.Get(cfg.ID)
-				if snap == nil {
-					if synced, syncErr := s.SyncSchema(ctx, cfg.ID); syncErr == nil {
-						snap = synced
-					}
-				}
-				if snap == nil {
-					return tools.Errorf("schema unavailable for %q", cfg.Name), nil
-				}
-				want := map[string]bool{}
-				for _, t := range a.Targets {
-					want[strings.ToLower(strings.TrimSpace(t))] = true
-				}
-				var matched []TableSchema
-				for _, t := range snap.Tables {
-					low := strings.ToLower(t.Name)
-					short := low
-					if dot := strings.LastIndex(low, "."); dot >= 0 {
-						short = low[dot+1:]
-					}
-					if want[low] || want[short] {
-						if CheckTableAccess(t.Name, cfg.AllowTables, cfg.DenyTables) == nil {
-							matched = append(matched, t)
-						}
-					}
-				}
-				if len(matched) == 0 {
-					return tools.Errorf("none of %v found in %q", a.Targets, cfg.Name), nil
-				}
-				raw, _ := json.MarshalIndent(matched, "", "  ")
-				return tools.Text(string(raw)), nil
-			},
-		},
+		s.searchTool(),
+		s.describeTool(),
 		{
 			Name:        "ds_query",
 			Description: "Execute a strictly read-only SQL query (MySQL, PostgreSQL, ClickHouse, SQLite/CSV), Elasticsearch JSON Query DSL, or Aliyun SLS log search / SQL analytics (`* | SELECT ...`). PII columns are automatically masked. Optionally set export_file to save the full masked result as a CSV in your workspace.",

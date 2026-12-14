@@ -97,6 +97,7 @@ func ParseConnectionURI(raw string) (map[string]any, error) {
 // SearchSchema ranks tables/indices, business glossary terms, and verified queries
 // against natural-language or keyword queries so NL2SQL gets high-signal context without bloat.
 func SearchSchema(cfg DataSourceConfig, snap *SchemaSnapshot, query string, maxTables int) SearchHit {
+	cfg.Glossary = visibleGlossary(cfg)
 	if maxTables <= 0 {
 		maxTables = 8
 	}
@@ -114,40 +115,7 @@ func SearchSchema(cfg DataSourceConfig, snap *SchemaSnapshot, query string, maxT
 			if err := CheckTableAccess(tbl.Name, cfg.AllowTables, cfg.DenyTables); err != nil {
 				continue
 			}
-			sc := 0
-			if len(terms) == 0 {
-				sc = 1
-			} else {
-				nameLow := strings.ToLower(tbl.Name)
-				commLow := strings.ToLower(tbl.Comment)
-				for _, term := range terms {
-					if nameLow == term {
-						sc += 20
-					} else if strings.Contains(nameLow, term) {
-						sc += 10
-					}
-					if strings.Contains(commLow, term) {
-						sc += 8
-					}
-					for _, c := range tbl.Columns {
-						cLow := strings.ToLower(c.Name)
-						if cLow == term {
-							sc += 8
-						} else if strings.Contains(cLow, term) {
-							sc += 4
-						}
-						if strings.Contains(strings.ToLower(c.Comment), term) {
-							sc += 4
-						}
-						for _, sv := range c.Samples {
-							if strings.Contains(strings.ToLower(sv), term) {
-								sc += 3
-								break
-							}
-						}
-					}
-				}
-			}
+			sc := tableScore(tbl, terms)
 			if sc > 0 {
 				list = append(list, scoredTbl{t: tbl, score: sc})
 			}
@@ -191,7 +159,7 @@ func SearchSchema(cfg DataSourceConfig, snap *SchemaSnapshot, query string, maxT
 	}
 	var vqs []scoredVQ
 	for _, v := range cfg.Verified {
-		if !cfg.agentTargetAllowed(v.Project, v.Database) {
+		if !cfg.agentTargetAllowed(v.Project, v.Database) || !visibleReference(cfg, v) {
 			continue
 		}
 		sc := 0
@@ -215,6 +183,44 @@ func SearchSchema(cfg DataSourceConfig, snap *SchemaSnapshot, query string, maxT
 	}
 
 	return hit
+}
+
+func tableScore(tbl TableSchema, terms []string) int {
+	sc := 0
+	if len(terms) == 0 {
+		sc = 1
+	} else {
+		nameLow := strings.ToLower(tbl.Name)
+		commLow := strings.ToLower(tbl.Comment)
+		for _, term := range terms {
+			if nameLow == term {
+				sc += 20
+			} else if strings.Contains(nameLow, term) {
+				sc += 10
+			}
+			if strings.Contains(commLow, term) {
+				sc += 8
+			}
+			for _, c := range tbl.Columns {
+				cLow := strings.ToLower(c.Name)
+				if cLow == term {
+					sc += 8
+				} else if strings.Contains(cLow, term) {
+					sc += 4
+				}
+				if strings.Contains(strings.ToLower(c.Comment), term) {
+					sc += 4
+				}
+				for _, sv := range c.Samples {
+					if strings.Contains(strings.ToLower(sv), term) {
+						sc += 3
+						break
+					}
+				}
+			}
+		}
+	}
+	return sc
 }
 
 func tokenizeQuery(q string) []string {
@@ -276,4 +282,38 @@ func matchesAnyTerm(terms []string, fields ...string) bool {
 		}
 	}
 	return false
+}
+
+func visibleGlossary(cfg DataSourceConfig) []GlossaryTerm {
+	var out []GlossaryTerm
+outer:
+	for _, item := range cfg.Glossary {
+		for _, t := range item.Tables {
+			if CheckTableAccess(t, cfg.AllowTables, cfg.DenyTables) != nil {
+				continue outer
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func visibleReference(cfg DataSourceConfig, v VerifiedQuery) bool {
+	if len(cfg.AllowTables)+len(cfg.DenyTables) == 0 {
+		return true
+	}
+	if cfg.Driver == DriverElasticsearch || cfg.Driver == DriverAliyunSLS {
+		index := v.Index
+		if index == "" && cfg.Driver == DriverAliyunSLS {
+			index = cfg.DefaultLogstore
+		}
+		for _, name := range strings.Split(index, ",") {
+			if name == "" || CheckTableAccess(name, cfg.AllowTables, cfg.DenyTables) != nil {
+				return false
+			}
+		}
+		return true
+	}
+	_, err := validateReadOnlySQLForConfig(cfg, cfg.Driver, v.Query)
+	return err == nil
 }
