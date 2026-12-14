@@ -32,6 +32,7 @@ type Item struct {
 	Kind   string `json:"kind"`
 	Label  string `json:"label"`
 	Group  string `json:"group,omitempty"`
+	MCP    bool   `json:"mcp,omitempty"`
 	Tokens int    `json:"tokens"`
 	// Count is the number of items a roll-up ("N more") stands for.
 	Count int `json:"count,omitempty"`
@@ -146,7 +147,7 @@ func (s *Service) toolGroup(agentID string, t llm.ToolSchema) string {
 }
 
 func toolItem(t llm.ToolSchema, group string, tokens int) *Item {
-	return &Item{ID: "tool:" + t.Name, Kind: SegTools, Label: t.Name, Group: group, Tokens: tokens, content: func() []ContentPart {
+	return &Item{ID: "tool:" + t.Name, Kind: SegTools, MCP: strings.Index(t.Name, "__") > 0, Label: t.Name, Group: group, Tokens: tokens, content: func() []ContentPart {
 		ps := []ContentPart{{Title: "description", Format: "markdown", Text: t.Description}}
 		if t.Parameters != nil {
 			ps = append(ps, ContentPart{Title: "parameters", Format: "json", Text: prettyJSON(t.Parameters)})
@@ -166,14 +167,10 @@ func messageItems(msgs []llm.Message) []*Item {
 		var text *Item
 		var texts []string
 		for _, p := range m.Parts {
-			n := llm.EstimateTokens(p.Text) + 4
-			if p.Attachment != nil {
-				n += llm.EstimateAttachment(p.Attachment)
-			}
+			n := partTokens(p)
 			switch {
 			case p.ToolCall != nil:
 				tc := *p.ToolCall
-				n += llm.EstimateTokens(string(tc.Args)) + 8
 				id := "call:" + tc.ID
 				if seen[id] > 0 { // call ids are not unique everywhere (e.g. after a restart)
 					id = fmt.Sprintf("%s#%d", id, seen[id])
@@ -188,7 +185,6 @@ func messageItems(msgs []llm.Message) []*Item {
 				out = append(out, it)
 			case p.ToolResult != nil:
 				tr := *p.ToolResult
-				n += llm.EstimateTokens(tr.Content) + 8
 				it, ok := calls[tr.CallID]
 				if !ok {
 					name := cmp.Or(tr.Name, "tool")
@@ -241,6 +237,15 @@ func sentGroup(t llm.ToolSchema) string {
 // kindOrder is the display order of item kinds.
 var kindOrder = map[string]int{SegSystem: 0, SegMemory: 1, SegSkills: 2, SegTools: 3, SegToolIO: 4, SegMessages: 5, SegOther: 6}
 
+// Keep MCP and built-in rows separate even when the item limit is reached.
+// The context map still sees the original segment kinds.
+func rollKey(it *Item) string {
+	if it.MCP {
+		return "mcp:" + it.Kind
+	}
+	return it.Kind
+}
+
 // rollUp keeps the largest max items and folds the rest into one
 // "more:<kind>" item per kind. The result is in kind order, largest first.
 func rollUp(items []*Item, max int) []*Item {
@@ -251,7 +256,7 @@ func rollUp(items []*Item, max int) []*Item {
 		for {
 			kinds = map[string]bool{}
 			for _, it := range items[keep:] {
-				kinds[it.Kind] = true
+				kinds[rollKey(it)] = true
 			}
 			if keep+len(kinds) <= max || keep == 0 {
 				break
@@ -263,11 +268,12 @@ func rollUp(items []*Item, max int) []*Item {
 		more := map[string]*Item{}
 		var order []string
 		for _, it := range rest {
-			m, ok := more[it.Kind]
+			key := rollKey(it)
+			m, ok := more[key]
 			if !ok {
-				m = &Item{ID: "more:" + it.Kind, Kind: it.Kind}
-				more[it.Kind] = m
-				order = append(order, it.Kind)
+				m = &Item{ID: "more:" + key, Kind: it.Kind, MCP: it.MCP}
+				more[key] = m
+				order = append(order, key)
 			}
 			m.Tokens += it.Tokens
 			m.Count++
@@ -277,7 +283,7 @@ func rollUp(items []*Item, max int) []*Item {
 			m.Label = fmt.Sprintf("%d more", m.Count)
 			var lines []string
 			for _, it := range rest {
-				if it.Kind == k {
+				if rollKey(it) == k {
 					lines = append(lines, fmt.Sprintf("- %s · %d", it.Label, it.Tokens))
 				}
 			}

@@ -63,6 +63,26 @@ func TestUsageLeavesOutDeferredTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var mcpCount int
+	for _, it := range b.Deferred {
+		if it.MCP && it.Group == "bulky" && it.Tokens > 0 {
+			mcpCount++
+		}
+	}
+	if mcpCount != 60 {
+		t.Fatalf("deferred definitions missing: %d", mcpCount)
+	}
+	item, err := e.comp.Item(a.ID(), b.Session, b.Deferred[0].ID)
+	if err != nil || len(item.Parts) == 0 {
+		t.Fatal("cannot inspect deferred tool", err)
+	}
+	if err := a.Update(func(s *agent.Spec) { s.ToolSearch = tools.DeferNever }); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := e.comp.Usage(a.ID(), b.Session)
+	if err != nil || len(loaded.Deferred) != 0 || loaded.Estimated <= b.Estimated {
+		t.Fatal("tool counted in wrong bucket")
+	}
 	for _, s := range b.Segments {
 		// 60 × ~1400 chars would be ~21k tokens if they were all counted
 		if s.Key == "tools" && s.Tokens > 8000 {

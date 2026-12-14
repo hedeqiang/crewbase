@@ -71,6 +71,9 @@ type Spec struct {
 	// scope allows; a list = only those (empty = none). Built-in tools are
 	// never limited by it.
 	Connectors *[]string `json:"connectors,omitempty"`
+	// CompactAt overrides automatic compaction for this agent's conversations.
+	// A whole percentage of the model window, or zero for the loop default.
+	CompactAt int `json:"compactAt,omitempty"`
 	// ToolSearch overrides when the agent's deferred tools are held back
 	// for tool search: "auto" (default, the loop's thresholds), "always"
 	// or "never" (send every tool every step).
@@ -436,6 +439,19 @@ func (a *Agent) StatusSession() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.statusSession
+}
+
+// ValidCompactAt leaves headroom for the next request and its response.
+func ValidCompactAt(percent int) bool {
+	return percent == 0 || (percent >= 50 && percent <= 95)
+}
+
+// CompactRatio is shared by the agent loop and the context inspector.
+func (s Spec) CompactRatio(fallback float64) float64 {
+	if s.CompactAt != 0 && ValidCompactAt(s.CompactAt) {
+		return float64(s.CompactAt) / 100
+	}
+	return fallback
 }
 
 // Update changes the spec and persists it.

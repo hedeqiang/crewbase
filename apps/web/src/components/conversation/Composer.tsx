@@ -204,6 +204,7 @@ export function Composer({
   // (while that one holds), as the router does
   const kept = target === agent && stuck && !isExhausted(models, stuck) ? stuck : null;
   const shown = overrideRef ?? kept ?? activeModel(models, target) ?? (target === agent ? lastModel : undefined) ?? null;
+  const compactAt = agent.compactAt || 80;
   const pct = ctx && ctx.window > 0 ? Math.min(100, Math.round((ctx.tokens / ctx.window) * 100)) : null;
 
   const archived = channel?.state === "archived";
@@ -1070,7 +1071,7 @@ export function Composer({
           })()}
           {/* how full the context is: a ring; the number shows once it is getting full */}
           <button
-            className={"cbtn round ctxbtn" + (pct !== null && pct >= 80 ? " hi" : "")}
+            className={"cbtn round ctxbtn" + (pct !== null && pct >= compactAt ? " hi" : "")}
             type="button"
             ref={ctxM.ref}
             onClick={ctxM.toggle}
@@ -1078,8 +1079,8 @@ export function Composer({
             title={pct === null ? t("comp.contextNone") : t("comp.context", { pct })}
             aria-label={pct === null ? t("comp.contextNone") : t("comp.context", { pct })}
           >
-            <i className={"ring" + (pct !== null && pct >= 80 ? " hi" : "")} style={{ "--p": pct ?? 0 } as CSSProperties} />
-            {pct !== null && pct >= 80 ? <span className="lbl">{pct}%</span> : null}
+            <i className={"ring" + (pct !== null && pct >= compactAt ? " hi" : "")} style={{ "--p": pct ?? 0 } as CSSProperties} />
+            {pct !== null && pct >= compactAt ? <span className="lbl">{pct}%</span> : null}
           </button>
           <button
             className={"cbtn round ghost" + (listening ? " rec" : "")}

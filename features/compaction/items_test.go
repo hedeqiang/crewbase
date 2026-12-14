@@ -93,6 +93,29 @@ func TestItemsAddUpToSegments(t *testing.T) {
 	}
 }
 
+func TestMessagePreviewRedactedInListAndDetail(t *testing.T) {
+	e := newEnv(t, t.TempDir(), nil)
+	a, _ := e.agents.Create(agent.Spec{Name: "Preview"})
+	ss, _ := a.Session()
+	secret := "ghp_" + strings.Repeat("Z", 30)
+	send(t, a, ss.ID(), "token="+secret)
+	b, err := e.comp.Usage(a.ID(), ss.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range b.Items {
+		if it.Kind != "messages" || it.Group != "user" {
+			continue
+		}
+		detail, err := e.comp.Item(a.ID(), ss.ID(), it.ID)
+		if err != nil || !strings.Contains(it.Label, "[redacted]") || it.Label != detail.Label || strings.Contains(detail.Parts[0].Text, secret) {
+			t.Fatal("preview and detail must both be redacted", err)
+		}
+		return
+	}
+	t.Fatal("message missing")
+}
+
 // A planted secret in a tool result is redacted in the item content.
 func TestItemContentIsRedacted(t *testing.T) {
 	secret := "ghp_" + strings.Repeat("Z", 30)
@@ -170,14 +193,14 @@ func TestItemsRollUpAtTheCap(t *testing.T) {
 	checkSums(t, b)
 	var more *compaction.Item
 	for i, it := range b.Items {
-		if it.ID == "more:tools" {
+		if it.Kind == "tools" && it.MCP && it.Count > 0 {
 			more = &b.Items[i]
 		}
 	}
 	if more == nil || more.Count < 100 || !strings.HasSuffix(more.Label, "more") {
 		t.Fatalf("no roll-up: %+v", more)
 	}
-	c, err := e.comp.Item(a.ID(), "", "more:tools")
+	c, err := e.comp.Item(a.ID(), "", more.ID)
 	if err != nil || strings.Count(c.Parts[0].Text, "\n")+1 != more.Count {
 		t.Fatalf("roll-up content %+v %v", c, err)
 	}

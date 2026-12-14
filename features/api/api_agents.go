@@ -139,6 +139,9 @@ func (h *handlers) validateCreateAgent(r *gateway.Request) error {
 	if b.Mode == agent.ModeHost {
 		return gateway.BadRequest("host mode cannot be enabled at creation")
 	}
+	if !agent.ValidCompactAt(b.CompactAt) {
+		return gateway.BadRequest("compactAt must be 0 (automatic) or 50 to 95 percent")
+	}
 	if err := agent.ValidAvatar(b.Avatar, b.Vendor); err != nil {
 		return gateway.BadRequest("%v", err)
 	}
@@ -298,11 +301,15 @@ func (h *handlers) patchAgent(_ context.Context, r *gateway.Request) (any, error
 		ProjectDir *string `json:"projectDir"`
 		// ToolSearch: "" (auto) | always | never; AlwaysLoad: tool
 		// names or groups loaded from the start.
+		CompactAt  *int      `json:"compactAt"`
 		ToolSearch *string   `json:"toolSearch"`
 		AlwaysLoad *[]string `json:"alwaysLoad"`
 	}
 	if err := r.Decode(&b); err != nil {
 		return nil, err
+	}
+	if b.CompactAt != nil && !agent.ValidCompactAt(*b.CompactAt) {
+		return nil, gateway.BadRequest("compactAt must be 0 (automatic) or 50 to 95 percent")
 	}
 	if b.ToolSearch != nil && *b.ToolSearch != "" && *b.ToolSearch != tools.DeferAuto && *b.ToolSearch != tools.DeferAlways && *b.ToolSearch != tools.DeferNever {
 		return nil, gateway.BadRequest("toolSearch is auto, always or never")
@@ -347,6 +354,9 @@ func (h *handlers) patchAgent(_ context.Context, r *gateway.Request) (any, error
 		}
 		if setConns {
 			s.Connectors = conns
+		}
+		if b.CompactAt != nil {
+			s.CompactAt = *b.CompactAt
 		}
 		if b.ToolSearch != nil {
 			s.ToolSearch = *b.ToolSearch

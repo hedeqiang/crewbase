@@ -64,9 +64,6 @@
 .ring { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--text2) calc(var(--p) * 1%), var(--border2) 0); position: relative; display: inline-block; flex: none; }
 .ring.hi { background: conic-gradient(var(--amber) calc(var(--p) * 1%), var(--border2) 0); }
 .ring::after { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--surface); }
-.cbar { display: flex; gap: 2px; height: 8px; position: relative; margin-bottom: 6px; }
-.cbar i { border-radius: var(--r-4); min-width: 3px; }
-.cbar .thr { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text); border-radius: var(--r-4); }
 
 /* menus */
 .menu { position: fixed; z-index: var(--z-menu); min-width: 220px; max-width: calc(100vw - 16px); background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-12); box-shadow: var(--menu-shadow); padding: 5px; font-size: var(--fs-13); overflow: auto; overscroll-behavior: contain; }

@@ -29,6 +29,15 @@ func ToolSchemas(r *tools.Registry, a *agent.Agent, kind string) []llm.ToolSchem
 // EstimateContext estimates the context req takes (llm.EstimateRequest).
 func EstimateContext(req llm.Request) int { return llm.EstimateRequest(req) }
 
+// ContextDefaultsKey publishes the active loop's sizing defaults so usage
+// displays the same policy even when a deployment customizes the loop.
+const ContextDefaultsKey = "agentloop-context-defaults"
+
+type ContextDefaults struct {
+	CompactThreshold float64
+	Window           int
+}
+
 // ToolPlannerKey is the service key of the ToolPlanner (the agent loop).
 const ToolPlannerKey = "agentloop-tools"
 

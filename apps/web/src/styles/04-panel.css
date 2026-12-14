@@ -154,9 +154,6 @@ body.col-resizing iframe { pointer-events: none; }
 .pn-agname { flex: 1; min-width: 0; }
 .pn-agid { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-sech { font-weight: 400; }
-.pn-ctx { display: flex; justify-content: space-between; font-size: var(--fs-13); }
-.pn-cbar { margin: 7px 0 6px; }
-.pn-th80 { left: 80%; }
 .pn-del { margin-top: 20px; }
 .pn-tlh { margin: 10px 0 6px; }
 

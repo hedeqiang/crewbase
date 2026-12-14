@@ -672,3 +672,47 @@ func TestSummaryUsesSummarizeRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestPerAgentCompactionTrigger(t *testing.T) {
+	e := newEnv(t, t.TempDir(), nil)
+	a, err := e.agents.Create(agent.Spec{Name: "Early", CompactAt: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	b, err := e.comp.Usage(a.ID(), ss.ID())
+	if err != nil || b.Threshold != .5 || b.CompactAt != 50 {
+		t.Fatal(err, b.Threshold, b.CompactAt)
+	}
+	// Keep each turn small so the very next request will cross 50% but
+	// remain well below the default 80% of the same model window.
+	for i := 0; i < 20 && !b.OverThreshold; i++ {
+		send(t, a, ss.ID(), strings.Repeat("sample ", 60))
+		b, err = e.comp.Usage(a.ID(), ss.ID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(compactions(ss.Events())) > 0 {
+			break
+		}
+	}
+	if b.Estimated >= int(.8*window) {
+		t.Fatal("overshot default")
+	}
+	if len(compactions(ss.Events())) == 0 {
+		if !b.OverThreshold {
+			t.Fatal("threshold not reported")
+		}
+		send(t, a, ss.ID(), "continue")
+	}
+	if len(compactions(ss.Events())) == 0 {
+		t.Fatal("agent loop ignored the override")
+	}
+	if err := a.Update(func(s *agent.Spec) { s.CompactAt = 0 }); err != nil {
+		t.Fatal(err)
+	}
+	b, err = e.comp.Usage(a.ID(), ss.ID())
+	if err != nil || b.Threshold != .8 || b.CompactAt != 0 {
+		t.Fatal("automatic default not restored")
+	}
+}

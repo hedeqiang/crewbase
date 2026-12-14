@@ -221,6 +221,9 @@ var Plugin = kernel.Register(kernel.Spec{
 		l.toolsReg.Register(c, l.callTool())
 		l.toolsReg.SetGate(l.gate)
 		c.Defer(func() { l.toolsReg.SetGate(nil) })
+		if err := c.Provide(ContextDefaultsKey, ContextDefaults{CompactThreshold: cfg.CompactThreshold, Window: cfg.DefaultWindow}); err != nil {
+			return err
+		}
 		if err := c.Provide(ToolPlannerKey, ToolPlanner(l)); err != nil {
 			return err
 		}
@@ -867,7 +870,8 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			h.Hydrate(ctx, a.Workspace(), ad, ref.Model, &req)
 		}
 		est := EstimateContext(req)
-		if !compacted && compactions < maxCompactionsPerStep && float64(est) > l.cfg.CompactThreshold*float64(win) {
+		threshold := a.Spec().CompactRatio(l.cfg.CompactThreshold) * float64(win)
+		if !compacted && compactions < maxCompactionsPerStep && float64(est) > threshold {
 			if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
 				compacted = true
 				compactions++
@@ -904,7 +908,7 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		// Re-estimate after Request middleware only if it altered the request.
 		if req.System != preSys || len(req.Messages) != preMsgs || len(req.Tools) != preTools {
 			est = EstimateContext(req)
-			if !compacted && compactions < maxCompactionsPerStep && float64(est) > l.cfg.CompactThreshold*float64(win) {
+			if !compacted && compactions < maxCompactionsPerStep && float64(est) > threshold {
 				if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
 					compacted = true
 					compactions++

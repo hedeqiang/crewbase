@@ -2,7 +2,6 @@ package compaction
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -50,6 +49,7 @@ type Breakdown struct {
 	Model     llm.ModelRef `json:"model"`
 	Window    int          `json:"window"`
 	Threshold float64      `json:"threshold"`
+	CompactAt int          `json:"compactAt"` // explicit percent, 0 when automatic
 	Used      int          `json:"used"`
 	Estimated int          `json:"estimated"`
 	Free      int          `json:"free"`
@@ -76,6 +76,9 @@ type Breakdown struct {
 	Headroom int `json:"headroom,omitempty"`
 	// Items are the blocks of the context map (see Item), at most MaxItems.
 	Items []Item `json:"items"`
+	// Deferred definitions are available on demand, outside the current
+	// budget. Their counts must never be added to Items or Segments.
+	Deferred []Item `json:"deferred,omitempty"`
 }
 
 // Cache is the prompt-cache use of one request. Input counts every input
@@ -132,13 +135,14 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 		n := llm.EstimateTokens(sec.Text)
 		it := &Item{ID: "sys:" + sec.Name, Kind: SegSystem, Label: sec.Name, Tokens: n, content: one("text", "markdown", sec.Text)}
 		switch {
-		case sec.Name == MemoryFragment:
+		case sec.Name == MemoryFragment || sec.Name == "team-memory" || sec.Name == "working-memory":
 			it.Kind = SegMemory
 			segs[SegMemory] += n
 		case isSkillSection(sec.Name):
 			it.Kind = SegSkills
 			segs[SegSkills] += n
 		default:
+			it.MCP = strings.HasPrefix(sec.Name, "mcp-")
 			sysItems = append(sysItems, it)
 		}
 		items = append(items, it)
@@ -167,7 +171,8 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	// Tool definitions as the loop sends them for this session kind: what
 	// the next request would carry. Deferred tools held back by tool search
 	// are left out (the planner is the agent loop's own choice).
-	ts := agentloop.ToolSchemas(s.toolsR, a, kind)
+	allTools := agentloop.ToolSchemas(s.toolsR, a, kind)
+	ts := allTools
 	if p, ok := kernel.Lookup[agentloop.ToolPlanner](s.c, agentloop.ToolPlannerKey); ok && ad != nil {
 		ts = p.PlannedTools(a, ss, ad, ref.Model, win)
 	}
@@ -175,15 +180,19 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 		if t.Deferred {
 			continue // native tool search: outside the context until loaded
 		}
-		b, _ := json.Marshal(t)
-		n := llm.EstimateTokens(string(b))
+		n := schemaTokens(t)
 		segs[SegTools] += n
 		items = append(items, toolItem(t, s.toolGroup(agentID, t), n))
 	}
 	msgs := session.DeriveMessages(events, agentID, s.agents.Names())
 	countParts(segs, msgs)
 	items = append(items, messageItems(msgs)...)
-	b := Breakdown{Agent: agentID, Session: sessionID, Model: ref, Window: win, Threshold: s.cfg.Threshold}
+	spec := a.Spec()
+	defaultThreshold := s.cfg.Threshold
+	if defaults, ok := kernel.Lookup[agentloop.ContextDefaults](s.c, agentloop.ContextDefaultsKey); ok {
+		defaultThreshold = defaults.CompactThreshold
+	}
+	b := Breakdown{Agent: agentID, Session: sessionID, Model: ref, Window: win, CompactAt: spec.CompactAt, Threshold: spec.CompactRatio(defaultThreshold)}
 	labels := map[string]string{
 		SegSystem: "System prompt", SegMemory: "Memory", SegTools: "Tool definitions",
 		SegSkills: "Skills & sub-agents", SegToolIO: "Tool calls & results", SegMessages: "Messages",
@@ -212,7 +221,7 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 				items = append(items, &Item{ID: "other", Kind: SegOther, Label: labels[SegOther], Tokens: extra})
 			}
 			if c.growth > 0 && win > 0 {
-				if left := int(s.cfg.Threshold*float64(win)) - b.Used; left > 0 {
+				if left := int(b.Threshold*float64(win)) - b.Used; left > 0 {
 					b.Headroom = int(float64(left) / c.growth)
 				}
 			}
@@ -222,7 +231,7 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	b.Segments = append(b.Segments, Segment{Key: SegFree, Label: labels[SegFree], Tokens: b.Free})
 	if win > 0 {
 		b.Percent = float64(b.Used) * 100 / float64(win)
-		b.OverThreshold = float64(b.Estimated) > s.cfg.Threshold*float64(win)
+		b.OverThreshold = float64(b.Estimated) > b.Threshold*float64(win)
 	}
 	for _, e := range events {
 		if e.Type == session.TypeCompaction && (e.Agent == agentID || e.Agent == "") {
@@ -233,14 +242,45 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 			}
 		}
 	}
-	items = rollUp(items, MaxItems)
-	b.Items = make([]Item, len(items))
-	for i, it := range items {
-		// labels preview messages and arguments: no secrets in them
-		it.Label, it.Group = redact.Redact(it.Label), redact.Redact(it.Group)
-		b.Items[i] = *it
+	// Generic search omits unloaded tools and native search marks them.
+	// Subtract active definitions before roll-up so both paths agree.
+	active := make(map[string]bool, len(ts))
+	for _, it := range items {
+		if it.Kind == SegTools {
+			active[it.Label] = true
+		}
 	}
-	return b, items, nil
+	var deferred []*Item
+	for _, tool := range allTools {
+		if active[tool.Name] {
+			continue
+		}
+		deferred = append(deferred, toolItem(tool, s.toolGroup(agentID, tool), schemaTokens(tool)))
+	}
+	items = rollUp(items, MaxItems)
+	deferred = rollUp(deferred, MaxItems)
+	for _, it := range deferred {
+		it.ID = "deferred:" + it.ID
+	}
+	b.Items, b.Deferred = publicItems(items), publicItems(deferred)
+	return b, append(items, deferred...), nil
+}
+
+// Reuse the loop's cached schema estimate. The deferred list passes the
+// original (unmarked) schema to show what loading it would cost.
+func schemaTokens(tool llm.ToolSchema) int {
+	return llm.EstimateRequest(llm.Request{Tools: []llm.ToolSchema{tool}})
+}
+
+func publicItems(items []*Item) []Item {
+	out := make([]Item, len(items))
+	for i, it := range items {
+		// Item() also returns the original metadata alongside its parts.
+		it.Label, it.Group = redact.Redact(it.Label), redact.Redact(it.Group)
+		out[i] = *it
+		out[i].content = nil
+	}
+	return out
 }
 
 // countMessages adds the estimated message segments of agentID's history
@@ -249,23 +289,20 @@ func (s *Service) countMessages(segs map[string]int, events []session.Event, age
 	countParts(segs, session.DeriveMessages(events, agentID, s.agents.Names()))
 }
 
+// Use the same estimator for both the individual items and the totals,
+// including tool result attachments and provider-specific part costs.
+func partTokens(p llm.Part) int {
+	return llm.EstimateRequest(llm.Request{Messages: []llm.Message{{Parts: []llm.Part{p}}}})
+}
+
 func countParts(segs map[string]int, msgs []llm.Message) {
 	for _, m := range msgs {
 		for _, p := range m.Parts {
-			n := llm.EstimateTokens(p.Text) + 4
-			if p.Attachment != nil {
-				n += llm.EstimateAttachment(p.Attachment)
-			}
 			key := SegMessages
-			if p.ToolCall != nil {
-				n += llm.EstimateTokens(string(p.ToolCall.Args)) + 8
+			if p.ToolCall != nil || p.ToolResult != nil {
 				key = SegToolIO
 			}
-			if p.ToolResult != nil {
-				n += llm.EstimateTokens(p.ToolResult.Content) + 8
-				key = SegToolIO
-			}
-			segs[key] += n
+			segs[key] += partTokens(p)
 		}
 	}
 }
@@ -430,6 +467,9 @@ func (s *Service) window(ctx context.Context, ref llm.ModelRef) int {
 			}
 		}
 	}
+	if defaults, ok := kernel.Lookup[agentloop.ContextDefaults](s.c, agentloop.ContextDefaultsKey); ok {
+		return defaults.Window
+	}
 	return s.cfg.DefaultWindow
 }
 
@@ -473,8 +513,7 @@ func (s *Service) withSent(q *agentloop.RecordedRequest, items []*Item, segs map
 		if t.Deferred || have[t.Name] {
 			continue
 		}
-		raw, _ := json.Marshal(t)
-		n := llm.EstimateTokens(string(raw))
+		n := schemaTokens(t)
 		segs[SegTools] += n
 		items = append(items, toolItem(t, sentGroup(t), n))
 	}

@@ -1,12 +1,12 @@
 import "../styles/25-autonomy.css";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { lazyRetry } from "../lib/chunks";
-import { ArrowDown, ArrowUp, Globe, GripVertical, HeartPulse, Link2, Minimize2, Plus, Trash, X } from "lucide-react";
-import { API, refString, type AgentView, type ContextBreakdown, type HeartbeatSnapshot, type ModelRef } from "../api";
+import { ArrowDown, ArrowUp, Globe, GripVertical, HeartPulse, Link2, Plus, Trash, X } from "lucide-react";
+import { API, refString, type AgentView, type HeartbeatSnapshot, type ModelRef } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { activeModel, ago, allModels, effortLabel, exhaustedHint, exhaustedLabel, isExhausted, kfmt, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
-import { project } from "../projection";
+import { PanelContext } from "./PanelContext";
 import { chatTitle, isChat, refreshSessions, setState, toast, toastError, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { LookPicker } from "./AvatarEditor";
@@ -17,7 +17,6 @@ import { BadgeMarks, ProfileSection } from "./Profile";
 import { AgentConnectors } from "./AgentConnectors";
 import { WorkNotes } from "./Working";
 import { openAutomation } from "./scheduleUtil";
-import { errMsg } from "../lib/errors";
 
 const AgentMemories = lazyRetry(() => import("./Memory").then((m) => ({ default: m.AgentMemories })));
 
@@ -30,22 +29,7 @@ export function supportsNative(r: ModelRef | null | undefined): boolean {
 export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: string }) {
   const models = useStore((s) => s.models);
   const desktopTier = useStore((s) => s.tier === "desktop");
-  const events = useStore((s) => s.events[sessionId]);
-  const ctx = useMemo(() => project(events ?? []).context[agent.id], [events, agent.id]);
-  const [bd, setBd] = useState<ContextBreakdown | null>(null);
-  const [compacting, setCompacting] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  // refetch the breakdown every 5 events, not on each one
-  const evBucket = Math.floor((events?.length ?? 0) / 5);
-  useEffect(() => {
-    let live = true;
-    API.context(agent.id, sessionId)
-      .then((b) => live && setBd(b))
-      .catch(() => live && setBd(null));
-    return () => {
-      live = false;
-    };
-  }, [agent.id, sessionId, evBucket]);
   const [role, setRole] = useState(agent.role ?? "");
   const [order, setOrder] = useState<ModelRef[]>(agent.models ?? []);
   const [drag, setDrag] = useState<number | null>(null);
@@ -53,9 +37,6 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
   useEffect(() => setRole(agent.role ?? ""), [agent.role]);
   useEffect(() => setOrder(agent.models ?? []), [agent.models]);
   const active = activeModel(models, agent);
-  const used = bd?.used ?? ctx?.tokens ?? 0;
-  const win = bd?.window || ctx?.window || 0;
-  const pct = win ? Math.min(100, Math.round((used / win) * 100)) : null;
   const native = new Set(agent.nativeTools ?? []);
   const nativeOk = order.some((r) => supportsNative(r));
   const setNative = async (tool: string, on: boolean) => {
@@ -69,19 +50,6 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
       toastError(e);
     }
   };
-  const compact = async () => {
-    setCompacting(true);
-    try {
-      await API.compact(agent.id, sessionId);
-      toast(t("ctx.compacted", { name: agent.name }));
-      setBd(await API.context(agent.id, sessionId));
-    } catch (e) {
-      toast(t("ctx.compactFailed", { error: errMsg(e) }), "error");
-    } finally {
-      setCompacting(false);
-    }
-  };
-
   const saveOrder = async (next: ModelRef[]) => {
     setOrder(next);
     try {
@@ -307,33 +275,7 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
       )}
       {agent.kind !== "chat" && <AgentHeartbeat agent={agent} />}
 
-      <div className="psec">{t("panel.context")}</div>
-      <div className="pn-ctx">
-        <span>{win ? `${kfmt(used)} / ${kfmt(win)}` : "—"}</span>
-        <b>{pct === null ? "—" : pct + "%"}</b>
-      </div>
-      {bd ? (
-        <div className="cbar pn-cbar">
-          {bd.segments
-            .filter((g) => g.tokens > 0)
-            .map((g) => (
-              <i key={g.key} title={`${g.label} · ${kfmt(g.tokens)}`} style={{ flex: Math.max(g.tokens, win * 0.004), background: `var(--seg-${g.key === "free" ? "free" : g.key})` }} />
-            ))}
-          <span className="thr" style={{ left: Math.round((bd.threshold || 0.8) * 100) + "%" }} />
-        </div>
-      ) : (
-        <div className="meter">
-          <i className={pct !== null && pct >= 80 ? "amber" : ""} style={{ width: (pct ?? 0) + "%" }} />
-          <span className="th pn-th80" />
-        </div>
-      )}
-      <div className="small">{t("panel.contextNote")}</div>
-      <div className="acts sm">
-        <button className="btn" type="button" disabled={compacting || !bd} onClick={compact}>
-          {compacting ? <span className="spin sm" /> : <Minimize2 size={12} />}
-          {t("ctx.compact")}
-        </button>
-      </div>
+      <PanelContext key={sessionId} agent={agent} sessionId={sessionId} />
 
       {agent.kind !== "chat" && desktopTier && (
         <>

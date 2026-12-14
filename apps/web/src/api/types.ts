@@ -66,6 +66,8 @@ export interface AgentView {
   nativeTools?: string[] | null;
   /** when deferred tools are held back: "" auto | "always" | "never" */
   toolSearch?: string;
+  /** Per-agent auto-compaction percentage, absent for automatic. */
+  compactAt?: number;
   /** deferred tools or groups loaded from the start */
   alwaysLoad?: string[] | null;
   /** connectors (by name) the agent may use; unset/null = every connector its scope allows */
@@ -403,6 +405,9 @@ export interface ContextBreakdown {
   model: ModelRef;
   window: number;
   threshold: number;
+  /** Zero follows the loop setting. Older daemons omit this field. */
+  compactAt?: number;
+  deferred?: ContextItem[];
   /** the provider's count when known (see counted), else estimated */
   used: number;
   /** sum of the estimated segments (what auto-compaction acts on) */
@@ -435,6 +440,7 @@ export interface ContextItem {
   /** a segment key: system | memory | skills | tools | toolio | messages | other */
   kind: string;
   label: string;
+  mcp?: boolean;
   /** tools: MCP server / tool group; tool calls: an argument preview; messages: the role */
   group?: string;
   tokens: number;

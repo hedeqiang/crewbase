@@ -124,12 +124,14 @@ export function ContextMap({
   agent,
   sessionId,
   channel,
+  startDetailed = false,
   ctx,
   onClose,
 }: {
   agent: AgentView;
   sessionId: string;
   channel: boolean;
+  startDetailed?: boolean;
   ctx?: { tokens: number; window: number; model?: ModelRef };
   onClose: () => void;
 }) {
@@ -140,6 +142,7 @@ export function ContextMap({
   const [busy, setBusy] = useState<"" | "compact" | "new">("");
   // the map and its parts: for whoever wants to look closer
   const [detail, setDetail] = useState(() => {
+    if (startDetailed) return true;
     try {
       return localStorage.getItem("crewbase.ctxDetail") === "1";
     } catch {
@@ -147,12 +150,13 @@ export function ContextMap({
     }
   });
   useEffect(() => {
+    if (startDetailed) return;
     try {
       localStorage.setItem("crewbase.ctxDetail", detail ? "1" : "0");
     } catch {
       /* private mode */
     }
-  }, [detail]);
+  }, [detail, startDetailed]);
   const [view, setView] = useState<"map" | "list">(() => {
     try {
       return localStorage.getItem("crewbase.ctxView") === "list" ? "list" : "map";
@@ -179,7 +183,7 @@ export function ContextMap({
   // evCount: the context changes with every event, so ask again
   useEffect(() => {
     void load();
-  }, [load, evCount]);
+  }, [load, evCount, agent.compactAt]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isComposing(e)) return;
@@ -378,7 +382,7 @@ export function ContextMap({
 
               {bd.recorded && <p className="small cxnote">{t("cmap.recorded")}</p>}
               <p className="small cxnote">
-                {t("ctx.note")}
+                {t("ctx.note", { pct: Math.round(bd.threshold * 100) })}
                 {bd.compactions > 0 ? " " + t("ctx.compactions", { n: bd.compactions }) : ""}
               </p>
               </>)}
@@ -504,6 +508,21 @@ function ItemList({ bd, kind, sel, onPick }: { bd: ContextBreakdown; kind: strin
   );
 }
 
+/** A sidebar item uses the same lazy, redacted detail request as the map. */
+export function ContextItemDialog({ agent, bd, item, onClose }: {
+  agent: AgentView;
+  bd: ContextBreakdown;
+  item: ContextItem;
+  onClose: () => void;
+}) {
+  const [block, setBlock] = useState<Block>(item);
+  return (
+    <Dialog portal className="cxitem-dialog" label={t("cmap.detail")} onClose={onClose}>
+      <Detail agent={agent} sessionId={bd.session} bd={bd} block={block} onPick={setBlock} onClose={onClose} />
+    </Dialog>
+  );
+}
+
 function Detail({
   agent,
   sessionId,
@@ -558,7 +577,9 @@ function Detail({
           <X size={14} />
         </button>
       </div>
-      <div className="cxdm">{t("cmap.pctOf", { tokens: block.tokens.toLocaleString(), pct: pctOf(block.tokens, total) })}</div>
+      <div className="cxdm">{block.id.startsWith("deferred:")
+        ? t("ctx.deferredItem", { tokens: block.tokens.toLocaleString() })
+        : t("cmap.pctOf", { tokens: block.tokens.toLocaleString(), pct: pctOf(block.tokens, total) })}</div>
       <div className="cxdb">
         {block.kind === "other" && <p className="small">{t(bd.used > 0 && block.tokens > bd.used * 0.3 ? "cmap.otherNoteBig" : "cmap.otherNote")}</p>}
         {block.members && (

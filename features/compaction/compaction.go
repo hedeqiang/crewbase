@@ -84,8 +84,7 @@ type Config struct {
 	// SummaryMaxTokens caps the summary (model max tokens and the
 	// extractive fallback budget). 0 = 10% of the window, at most 4000.
 	SummaryMaxTokens int `json:"summaryMaxTokens"`
-	// Threshold is the usage ratio shown on the context popover (the
-	// agent loop owns the actual trigger; keep them equal).
+	// Fallback sizing when there is no agent loop providing live defaults.
 	Threshold     float64 `json:"threshold"`
 	DefaultWindow int     `json:"defaultWindow"`
 	// TimeoutSeconds bounds the summarisation request.

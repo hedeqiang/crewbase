@@ -515,3 +515,29 @@ func TestDesktopOnlyApproval(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestCompactAtPatch(t *testing.T) {
+	base, _ := start(t)
+	code, a := do(t, base, tok, "POST", "/api/agents", map[string]any{"name": "Ada"})
+	if code != 200 {
+		t.Fatal(code, a)
+	}
+	path := "/api/agents/" + a["id"].(string)
+	for _, pct := range []int{65, -1, 49, 96, 101, 0} {
+		code, out := do(t, base, tok, "PATCH", path, map[string]any{"compactAt": pct})
+		if pct != 65 && pct != 0 {
+			if code != 400 {
+				t.Fatalf("accepted invalid compactAt %d: %d %v", pct, code, out)
+			}
+			continue
+		}
+		if code != 200 {
+			t.Fatal(code, out)
+		}
+		_, got := do(t, base, tok, "GET", path, nil)
+		n, _ := got["compactAt"].(float64)
+		if n != float64(pct) {
+			t.Fatalf("expected %d, got %v", pct, got)
+		}
+	}
+}

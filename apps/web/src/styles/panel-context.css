@@ -1,0 +1,44 @@
+/* The agent panel can be resized independently of the window. */
+.pc { margin-top: 18px; font-size: var(--fs-13); line-height: 1.4; font-variant-numeric: tabular-nums; container-type: inline-size; }
+.pc-heading, .pc-summary, .pc-auto, .pc-fold, .pc-child { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.pc-heading { min-height: 26px; font-weight: 500; text-align: left; }
+.pc-heading svg, .pc-summary > :last-child, .pc-line, .pc-note, .pc-child { color: var(--muted); }
+.pc-meter { display: block; width: 100%; padding: 8px 0; }
+.pc-summary { font-size: var(--fs-14); }
+.pc-summary > :last-child { font-size: var(--fs-13); }
+.pc-track { display: flex; width: 100%; height: 5px; overflow: hidden; border-radius: var(--r-pill); margin-top: 5px; }
+.pc-track i { min-width: 2px; }
+.pc-track i + i { box-shadow: inset 1px 0 var(--surface); }
+.pc-heading:hover, .pc-heading:hover svg, .pc-meter:hover .pc-summary > span { color: var(--accent-text); }
+.pc-auto { min-height: 30px; }
+.pc-auto select { width: auto; max-width: 50%; padding: 4px 26px 4px 8px; background-position: right 6px center; background-color: transparent; border-color: transparent; text-align: right; }
+.pc-auto select:hover { background-color: var(--hover); }
+.pc-note { margin: 2px 0 9px; font-size: var(--fs-12); line-height: 1.5; overflow-wrap: anywhere; }
+.pc-line { display: grid; align-items: center; grid-template-columns: 12px minmax(0, 1fr) max-content 48px; gap: 8px; width: 100%; min-height: 26px; text-align: left; border-radius: var(--r-6); padding: 3px 1px; }
+.pc-line i { width: 10px; height: 10px; border-radius: var(--r-4); }
+.pc-name { overflow-wrap: anywhere; }
+button.pc-line .pc-name { text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-color: var(--border2); }
+.pc-line[aria-expanded="true"], .pc-fold { color: var(--text); }
+.pc-pct, .pc-num { text-align: right; }
+.pc-pct { color: var(--text); }
+.pc-space { margin-top: 14px; }
+.pc-deferred { margin: 5px 0 10px; }
+.pc-children { margin: 8px 0 12px; }
+.pc-child, .pc-fold { min-height: 26px; border-radius: var(--r-6); padding: 3px 2px; text-align: left; }
+.pc-fold { gap: 6px; }
+.pc-fold span:first-of-type { flex: 1; }
+.pc-child { padding-left: 21px; padding-right: 57px; }
+.pc-child span:first-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pc-child span:last-child { flex: none; }
+.pc-more { padding: 5px 0 5px 21px; color: var(--accent-text); font-size: var(--fs-12); }
+.pc-child:hover, .pc-fold:hover, button.pc-line:hover { background: var(--hover); color: var(--text); }
+.pc .acts { flex-wrap: wrap; }
+.modal.cxitem-dialog { width: min(640px, calc(100% - 32px)); }
+.cxitem-dialog .cxdetail { max-height: min(72dvh, 740px); border: none; background: var(--surface); }
+@container (max-width: 260px) {
+  .pc-child { padding-right: 47px; }
+  .pc-line { gap: 5px; font-size: var(--fs-12); grid-template-columns: 11px minmax(0, 1fr) max-content 41px; }
+}
+@media (pointer: coarse) {
+  .pc-heading, button.pc-line, .pc-child, .pc-fold, .pc-auto select { min-height: 36px; }
+}
