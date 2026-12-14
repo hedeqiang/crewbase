@@ -50,6 +50,7 @@ export interface ResultOptions {
   pinned: boolean;
   dimension?: number;
   metric?: number;
+  chartKind?: "auto" | "line" | "column" | "bar" | "pie";
   chartPage: number;
   jsonPage: number;
   includeMetadata?: boolean;
@@ -125,7 +126,7 @@ export function resultCSV(columns: Columns, rows: unknown[][]): string {
 }
 
 /** Page after filtering. A page boundary must never affect a CSV download. */
-export function resultPage(rows: unknown[][], index: number, size: number) {
+export function resultPage<T>(rows: T[], index: number, size: number) {
   const page = Math.max(0, Math.min(index, Math.ceil(rows.length / size) - 1));
   const start = page * size;
   return { page, start, rows: rows.slice(start, start + size) };
@@ -133,7 +134,7 @@ export function resultPage(rows: unknown[][], index: number, size: number) {
 
 export function numericColumns(res: DataSourceQueryResult): number[] {
   return res.columns.flatMap((column, col) => {
-    const exact = exactType.test(column.type ?? "") && !column.masked;
+    const exact = exactType.test(column.type ?? "") && (!column.masked || column.masked === "none");
     let found = false;
     for (const row of res.rows) {
       if (row[col] == null) continue;

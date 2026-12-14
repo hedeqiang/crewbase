@@ -22,14 +22,16 @@ export function useResultState(id: string, result?: DataSourceQueryResult, issue
   const options = byCall.get(id) ?? defaults;
 
   function change(patch: Partial<ResultOptions>) {
+    const chartChanged = "chartKind" in patch || "dimension" in patch || "metric" in patch;
     const reset = patch.filter !== undefined || patch.level !== undefined || patch.httpClass !== undefined
       || patch.sortCol !== undefined || patch.issuesOnly !== undefined || "trace" in patch;
     if (reset) scroll.current.delete(id);
-    else if (patch.expanded !== undefined || patch.jsonPage !== undefined || patch.chartPage !== undefined || patch.includeMetadata !== undefined)
+    else if (chartChanged || patch.expanded !== undefined || patch.jsonPage !== undefined || patch.chartPage !== undefined || patch.includeMetadata !== undefined)
       scroll.current.get(id)?.delete(options.view);
     setByCall((prev) => {
       const current = prev.get(id) ?? defaults;
-      const next = reset ? { ...current, chartPage: 0, jsonPage: 0 } : current;
+      const next = reset ? { ...current, chartPage: 0, jsonPage: 0 }
+        : chartChanged ? { ...current, chartPage: 0 } : current;
       return new Map(prev).set(id, { ...next, ...patch });
     });
   }

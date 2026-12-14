@@ -1,0 +1,71 @@
+.ds-chart { padding: 12px; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; }
+.ds-chart > :not(.ds-xy) { flex: none; }
+.ds-chart-ctrl { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; color: var(--text2); }
+.ds-chart-ctrl label { min-width: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ds-chart-ctrl select:not([multiple]) { min-width: 0; max-width: 155px; height: 30px; text-overflow: ellipsis; padding: 0 28px 0 9px; font-size: inherit; }
+.ds-bars { display: flex; flex-direction: column; gap: 7px; }
+.ds-barrow { display: grid; grid-template-columns: minmax(0, min(30%, 190px)) minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.ds-barlbl { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text2); }
+.ds-bartrk { height: 13px; border-radius: var(--r-4); background: var(--sunken); overflow: hidden; }
+.ds-bartrk i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+.ds-bartrk i.negative { background: var(--amber); }
+.ds-barval { font-weight: 600; max-width: 42cqw; overflow-wrap: anywhere; text-align: right; }
+.ds-plot-modes { display: flex; gap: 2px; flex-wrap: wrap; align-items: center; padding: 3px; border-radius: var(--r-8); background: var(--sunken); }
+.ds-plot-modes button { display: inline-flex; align-items: center; justify-content: center; height: 26px; font-size: var(--fs-12); gap: 4px; padding: 0 7px; color: var(--text2); border-radius: var(--r-6); white-space: nowrap; }
+.ds-plot-modes button:disabled { opacity: .42; cursor: not-allowed; }
+.ds-plot-modes button:not(:disabled):hover { color: var(--text); background: var(--hover); }
+.ds-plot-modes button[aria-pressed="true"] { background: var(--surface); color: var(--accent-text); font-weight: 550; box-shadow: 0 1px 3px var(--border); }
+.ds-plot-fields { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
+.ds-plot-note { color: var(--muted); font-size: var(--fs-12); margin: 4px 0 8px; }
+.ds-plot-number { display: grid; text-align: center; gap: 7px; padding: 22px 10px; overflow-wrap: anywhere; color: var(--muted); }
+.ds-plot-number b { font-size: var(--fs-24); color: var(--text); font-weight: 600; }
+.ds-xy { position: relative; min-width: 0; height: 196px; min-height: 112px; max-height: 380px; flex: 1 1 auto; }
+.ds-xy-value { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; color: var(--text2); overflow-wrap: anywhere; margin: 2px 0 4px; }
+.ds-xy-value b { font-size: var(--fs-16); color: var(--text); }
+.ds-xy svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: pan-y; }
+.ds-xy text { font-family: inherit; fill: var(--muted); font-size: var(--fs-11); }
+.ds-pie { display: flex; justify-content: center; align-items: center; gap: clamp(16px, 5cqw, 54px); padding: 7px 0; }
+.ds-ring { position: relative; width: min(32%, 186px); flex: none; }
+.ds-ring svg { width: 100%; display: block; }
+.ds-ring > div { position: absolute; inset: 21%; display: flex; justify-content: center; align-items: center; flex-direction: column; gap: 3px; text-align: center; pointer-events: none; }
+.ds-ring span, .ds-ring b { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ds-ring span { color: var(--muted); font-size: var(--fs-12); }
+.ds-ring b { font-size: var(--fs-16); }
+.ds-pie-labels { display: grid; gap: 2px; flex: 1; max-width: 400px; min-width: 0; }
+.ds-pie-labels button { display: grid; grid-template-columns: 9px minmax(0, 1fr) minmax(0, auto) 66px; min-width: 0; gap: 8px; align-items: center; padding: 8px; color: var(--text2); font-size: var(--fs-13); border-radius: var(--r-6); text-align: right; }
+.ds-pie-labels button:is(:hover, [aria-pressed="true"]) { background: var(--raised); color: var(--text); }
+.ds-pie-labels i { height: 9px; border-radius: 50%; }
+.ds-pie-labels span:first-of-type { text-align: left; overflow-wrap: anywhere; }
+.ds-pie-labels b { color: var(--text); font-weight: 550; overflow-wrap: anywhere; }
+/* Fit the chart inside the bounded multi-result chat preview. */
+.ds-turn-cards.multi .ds-chart { padding: 8px 12px; }
+.ds-turn-cards.multi .ds-chart-ctrl { margin-bottom: 6px; }
+.ds-turn-cards.multi .ds-pie { padding: 0; }
+.ds-turn-cards.multi .ds-ring { width: min(30%, 160px); }
+
+@container ds-panel (max-width: 780px) {
+  .ds-chart-ctrl select:not([multiple]) { max-width: 110px; }
+  .ds-plot-modes button { padding-inline: 5px; }
+}
+@container ds-panel (max-width: 680px) {
+  .ds-plot-modes button { min-width: 30px; }
+  .ds-plot-modes button:not(:first-child)[aria-pressed="false"] span { display: none; }
+}
+@container ds-panel (max-width: 530px) {
+  .ds-chart-ctrl select:not([multiple]) { max-width: 100%; }
+  .ds-plot-fields { margin-left: 0; width: 100%; flex-wrap: nowrap; }
+  .ds-plot-fields label { flex: 1; }
+  .ds-plot-fields select { flex: 1; }
+}
+@container ds-panel (max-width: 460px) {
+  .ds-chart, .ds-turn-cards.multi .ds-chart { padding: 8px; }
+  .ds-plot-modes { width: 100%; flex-wrap: nowrap; }
+  .ds-plot-modes button { min-height: 32px; flex: 1 0 auto; }
+  .ds-pie { flex-direction: column; gap: 8px; padding-top: 0; }
+  .ds-ring { width: 128px; }
+  .ds-turn-cards.multi .ds-ring { width: 106px; }
+  .ds-turn-cards.multi .ds-pie { gap: 2px; }
+  .ds-turn-cards.multi .ds-pie-labels button { min-height: 29px; padding-block: 3px; }
+  .ds-pie-labels { width: 100%; }
+  .ds-pie-labels button { min-height: 32px; padding-block: 5px; }
+}

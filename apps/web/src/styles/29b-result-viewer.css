@@ -104,17 +104,6 @@
 .ds-text-dialog pre { margin: 0; }
 .ds-text-dialog .ds-mhead b { overflow-wrap: anywhere; }
 .ds-text-dialog .ds-mfoot { justify-content: flex-end; }
-.ds-chart { padding: 12px; }
-.ds-chart-ctrl { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; color: var(--text2); }
-.ds-chart-ctrl label { min-width: 0; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-.ds-chart-ctrl select:not([multiple]) { min-width: 0; height: 30px; padding: 0 28px 0 9px; font-size: inherit; }
-.ds-bars { display: flex; flex-direction: column; gap: 7px; }
-.ds-barrow { display: grid; grid-template-columns: minmax(0, min(30%, 190px)) minmax(0, 1fr) auto; align-items: center; gap: 10px; }
-.ds-barlbl { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text2); }
-.ds-bartrk { height: 13px; border-radius: var(--r-4); background: var(--sunken); overflow: hidden; }
-.ds-bartrk i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
-.ds-bartrk i.negative { margin-left: auto; background: var(--amber); }
-.ds-barval { font-weight: 600; max-width: 42cqw; overflow-wrap: anywhere; text-align: right; }
 .ds-res-acts .ds-compact { display: none; }
 @container ds-panel (max-width: 510px) {
   .ds-res-acts .btn > span:not(.ds-compact) { display: none; }

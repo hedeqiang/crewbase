@@ -5,6 +5,7 @@ import type { DataSourceQueryResult } from "../api";
 import { t } from "../i18n";
 import { isLogResult, resultRowsLabel, resultWarning } from "../lib/dataResults";
 import { filterLogs, projectLogs } from "../lib/logEntries";
+import { chartMetrics } from "../lib/resultCharts";
 import { clearFilters, hasResultFilters, numericColumns, selectRows } from "../lib/resultRows";
 import { Dialog, DialogTitle } from "./Dialog";
 import { DriverBadge } from "./DriverBadge";
@@ -76,6 +77,7 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
   const { options, change } = state;
   const { view, filter, level, httpClass, issuesOnly, trace, sortCol, ascending, expanded } = options;
   const numeric = useMemo(() => numericColumns(res), [res]);
+  const metrics = useMemo(() => chartMetrics(res, numeric), [res, numeric]);
   const logs = useMemo(() => isLogResult(res) ? projectLogs(res.columns, res.rows) : null, [res]);
   const errors = logs?.levels.find((item) => item.level === "ERROR")?.count;
   const rows = useMemo(() => {
@@ -87,7 +89,7 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
   const visible = limit && !expanded ? rows.slice(0, PREVIEW_ROWS) : rows;
   const available = views.filter(({ name }) => {
     if (name === "logs") return logs;
-    if (name === "chart") return numeric.length > 0;
+    if (name === "chart") return metrics.length > 0;
     if (name === "explain") return res.explain;
     return true;
   });
@@ -188,7 +190,7 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
       ) : view === "table" ? (
         <ResultTable res={res} rows={visible} numeric={numeric} state={state} />
       ) : (
-        <ResultPages res={res} rows={rows} numeric={numeric} state={state} logs={logs} />
+        <ResultPages res={res} rows={rows} metrics={metrics} state={state} logs={logs} />
       )}
       {limit && (
         <div className="ds-res-more">
