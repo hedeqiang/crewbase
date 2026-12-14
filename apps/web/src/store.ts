@@ -4,6 +4,7 @@
 // the REST API or applied from SSE pushes; the conversation is a projection
 // of the session events.
 
+import { LEAD_TEMPLATE, workAgent } from "./lib/lead";
 import { useMemo, useRef, useSyncExternalStore } from "react";
 import {
   API,
@@ -834,16 +835,38 @@ export async function newChat(folder?: string, draft?: string) {
   return creatingChat;
 }
 
-export async function openAssistant(fresh = false, folder?: string, draft?: string) {
+/** Keep pre-existing private assistants and their history private. New leads
+ *  come from the exact template used by the standard Agent form. */
+export async function openLead(select = true) {
+  const { team, current, view, desk } = state;
+  const existing = workAgent(state);
+  if (existing) {
+    if (select) openSession(existing.session);
+    return;
+  }
+  try {
+    const a = await API.createAgent({
+      template: LEAD_TEMPLATE.key, ensureLead: true, team: currentTeam(),
+      name: t("tpl.lead.name"), role: t("tpl.lead.role"), instructions: t("tpl.lead.instr"),
+      color: LEAD_TEMPLATE.color, shape: LEAD_TEMPLATE.shape, face: LEAD_TEMPLATE.face, mode: "ask",
+    });
+    setState((s) => ({ agents: { ...s.agents, [a.id]: a } }));
+    await refreshSessions();
+    if (select && team === state.team && current === state.current && view === state.view && (view !== "desk" || desk === state.desk)) openSession(a.session);
+  } catch (e) {
+    toastError(e);
+  }
+}
+
+export async function newPrivateThread() {
   const team = state.team;
   const before = state.current;
   const { view, desk } = state;
   try {
-    const { agent, meta } = await API.assistant(currentTeam(), fresh, folder);
+    const { agent, meta } = await API.assistant(currentTeam(), true);
     setState((s) => ({ agents: { ...s.agents, [agent.id]: agent }, sessions: { ...s.sessions, [meta.id]: meta } }));
     // A slow response must not pull someone away from another page.
     if (team !== state.team || state.current !== before || state.view !== view || (view === "desk" && desk !== state.desk)) return;
-    if (draft) setDraftState(meta.id, draft);
     openSession(meta.id);
   } catch (e) {
     toast(t("chat.newFailed", { error: errMsg(e) }), "error");

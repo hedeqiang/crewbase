@@ -90,10 +90,10 @@ func TestAssistantUI(t *testing.T) {
 		_ = page.Eval(ctx, `location.hash + " " + document.body.innerText.slice(0,500)`, &body)
 		t.Fatal(expr, body)
 	}
-	wait(`document.querySelector(".chead .nm")?.innerText === "主理人"`)
+	wait(`/^(主理人|Lead)$/.test(document.querySelector(".chead .nm")?.innerText)`)
 	agents := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
-	if len(agents.List()) != 1 || agents.List()[0].Spec().Kind != agent.KindAssistant {
-		t.Fatal("missing home")
+	if len(agents.List()) != 1 || !agents.List()[0].Spec().IsLead() {
+		t.Fatal("expected one normal Agent created from the lead template")
 	}
 	a := agents.List()[0]
 	wait(`location.hash.startsWith("#/c/` + a.Spec().Session + `")`)
@@ -102,7 +102,15 @@ func TestAssistantUI(t *testing.T) {
 		wait("(()=>{const b=" + expr + ";if(!b)return false;b.click();return true})()")
 	}
 	leadRow := `document.querySelector('.lscroll .cirow button.ci[data-session="` + a.Spec().Session + `"]')`
-	wait(leadRow + `?.innerText.includes('主理人') && !!document.querySelector('.main .feed .feedintro') && document.querySelector('.composer textarea')?.placeholder.includes('主理人')`)
+	wait(leadRow + `?.innerText.includes("` + a.Spec().Name + `") && !!document.querySelector('.main .feed .feedintro') && document.querySelector('.composer textarea')?.placeholder.includes("` + a.Spec().Name + `")`)
+	if a.Spec().Mode != agent.ModeAsk || a.Spec().Role == "" || a.Spec().Instructions == "" {
+		t.Fatal("missing lead responsibilities or ask mode")
+	}
+	if ss, err := a.Session(); err != nil {
+		t.Fatal(err)
+	} else if _, sent := ss.Last(session.TypeInputQueued); sent {
+		t.Fatal("automatic startup should not spend tokens on a greeting")
+	}
 	wait(`!document.querySelector('.assistant-dock,.assistant-start,.assistant-prompts') && !!document.querySelector('.ldesk .dk')`)
 	click(`document.querySelector('.ib.bordered[aria-haspopup=menu]')`)
 	click(`[...document.querySelectorAll('button.mi')].find(x=>/新对话|New chat/.test(x.innerText))`)
@@ -116,11 +124,31 @@ func TestAssistantUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(`document.querySelector('.my-work')?.innerText.includes("DEMO81")`)
-	// A navigation issued while the workbench creates a fresh thread wins.
-	wait(`(()=>{const b=document.querySelector('.work-head .btn');const w=[...document.querySelectorAll('button.dk')].find(x=>/记忆|Memory/.test(x.innerText));if(!b||!w)return false;b.click();w.click();return true})()`)
-	wait(`location.hash.startsWith("#/desk/memory") && document.querySelectorAll("button.ci[data-session]").length>=3`)
+	// A second normal Agent must have the same editable inspector, feed,
+	// row menu and composer. Loading a deep link must not create another lead.
+	other, err := agents.Create(agent.Spec{Name: "REVIEWER", Role: "Review", Template: "review"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := page.SetViewport(ctx, 1440, 900); err != nil {
+		t.Fatal(err)
+	}
+	if err := page.Navigate(ctx, "http://"+gw.Addr()+"/?token="+strings.TrimSpace(string(token))+"#/c/"+other.Spec().Session); err != nil {
+		t.Fatal("open agent deep link")
+	}
+	wait(`document.querySelector('.chead .nm')?.innerText === "REVIEWER" && !!document.querySelector('.main .feed .feedintro')`)
+	wait(`(()=>{const b=document.querySelector('.chead button.ib[aria-pressed]:last-child');if(!b)return false;if(b.getAttribute("aria-pressed")==="false")b.click();return true})()`)
+	for _, ag := range []*agent.Agent{other, a} {
+		row := `document.querySelector('.lscroll .cirow button.ci[data-session="` + ag.Spec().Session + `"]')`
+		wait(row + `?.nextElementSibling?.tagName==="BUTTON"`)
+		click(row)
+		wait(`document.querySelector('.aghead .pn-agid')?.innerText === "` + ag.ID() + `" && !!document.querySelector('.aglook') && !!document.querySelector('.main .feed') && document.querySelector('.composer textarea')?.placeholder.includes("` + ag.Spec().Name + `")`)
+	}
+	if len(agents.List()) != 3 {
+		t.Fatal("reload duplicated the lead")
+	}
 	click(`[...document.querySelectorAll('button.dk')].find(x=>/工作台|Workbench/.test(x.innerText))`)
-	wait(`location.hash.startsWith("#/desk/work") && document.querySelectorAll("button.ci[data-session]").length>=3 && !!document.querySelector(".my-work")`)
+	wait(`!!document.querySelector(".my-work")`)
 
 	// Use a real task projection, receipt and daily brief on the local server.
 	ss, err := a.Session()

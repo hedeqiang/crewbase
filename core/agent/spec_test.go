@@ -263,3 +263,22 @@ func TestAssistantDefaultNameOnRestore(t *testing.T) {
 		}
 	}
 }
+
+func TestLeadTemplateUpgrade(t *testing.T) {
+	root := t.TempDir()
+	reg := startAgents(t, root)
+	for _, sp := range []agent.Spec{
+		{ID: "lead", Name: "主理人", Role: "主理人", Color: "#3b32c4", Shape: "hex", Face: "smile"},
+		{ID: "other", Name: "主理人"},
+	} {
+		if _, err := reg.Create(sp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restored := startAgents(t, root)
+	for _, a := range restored.List() {
+		if a.Spec().IsLead() != (a.ID() == "lead") || a.Spec().Personal() {
+			t.Fatal("wrong template or visibility", a.ID())
+		}
+	}
+}

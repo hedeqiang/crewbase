@@ -169,7 +169,7 @@ func (r *Registry) Create(spec Spec) (*Agent, error) {
 	if spec.ID == "" || (spec.Kind == KindChat && spec.ID == "chat") {
 		base := Slug(spec.Name)
 		// a template's key reads better than pinyin (researcher, not diao-yan-yuan)
-		if h := Slug(spec.IDHint); spec.IDHint != "" && h != "agent" && !isASCII(spec.Name) {
+		if h := Slug(spec.Template); spec.Template != "" && h != "agent" && !isASCII(spec.Name) {
 			base = h
 		}
 		if spec.Kind == KindChat {
@@ -664,6 +664,12 @@ func (r *Registry) loadSpec(id string) (Spec, bool) {
 			return Spec{}, false
 		}
 		s.Ephemeral = false // ephemeral agents are never persisted
+		// Before templates were persisted, the lead template supplied the
+		// ID, role and avatar. Never select a bot solely by its display name.
+		if s.Template == "" && s.Kind == "" && id == "lead" && (s.Role == "主理人" || s.Role == "Lead") &&
+			s.Color == "#3b32c4" && s.Shape == "hex" && s.Face == "smile" {
+			s.Template = "lead"
+		}
 		return s, true
 	}
 	ws := filepath.Join(r.root, "workspaces", id)
@@ -696,6 +702,7 @@ func (r *Registry) loadSpec(id string) (Spec, bool) {
 // its id.
 func (r *Registry) distrustLegacy(id string, s Spec) Spec {
 	s.ID = id
+	s.Template = ""
 	if s.Kind == KindAssistant {
 		s.Kind, s.Owner = "", ""
 	}

@@ -70,6 +70,7 @@ export interface AgentView {
   alwaysLoad?: string[] | null;
   /** connectors (by name) the agent may use; unset/null = every connector its scope allows */
   connectors?: string[] | null;
+  template?: string;
   /** "chat" for a blank chat (no persona, instructions or memory) */
   kind?: string;
   /** a sub-agent made for one delegated task (lives in its parent's task panel, not in the list) */

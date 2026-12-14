@@ -31,9 +31,8 @@ const (
 // Spec is the persisted definition of an agent.
 type Spec struct {
 	ID string `json:"id"`
-	// IDHint, when set at creation, names the id instead of the name (a
-	// template's key); not stored.
-	IDHint       string         `json:"-"`
+	// The original template remains stable when the display name or avatar changes.
+	Template     string         `json:"template,omitempty"`
 	Name         string         `json:"name"`
 	Role         string         `json:"role,omitempty"` // one-line responsibility
 	Instructions string         `json:"instructions,omitempty"`
@@ -110,6 +109,9 @@ const KindAssistant = "assistant"
 
 // AssistantDefaultName is the initial name of a private assistant.
 const AssistantDefaultName = "主理人"
+
+// IsLead identifies the standard lead template, never a private identity.
+func (s Spec) IsLead() bool { return s.Kind == "" && !s.Ephemeral && s.Template == "lead" }
 
 func (s Spec) Personal() bool { return s.Kind == KindAssistant || s.Kind == KindChat }
 
@@ -455,7 +457,7 @@ func (a *Agent) Update(fn func(*Spec)) error {
 	s := base
 	fn(&s)
 	s.ID, s.Session, s.Created, s.Kind = a.id, base.Session, base.Created, base.Kind
-	s.Owner = base.Owner
+	s.Owner, s.Template = base.Owner, base.Template
 	if s.Kind == KindAssistant {
 		s.Team = base.Team
 	}

@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowUpRight, CalendarClock, CheckCircle2, Circle, CircleAlert, CircleDashed, CircleDot, ChevronRight, Clock3, FileText, LayoutDashboard, ListChecks, MessageSquarePlus, RefreshCw, Search, ShieldCheck } from "lucide-react";
-import { API, desktop, teamOf, type AgentView, type WorkItem } from "../api";
+import { API, desktop, type AgentView, type WorkItem } from "../api";
 import { getLang, t, type Key } from "../i18n";
 import { dayLabel, hhmm, plainPreview } from "../format";
 import { groups, overview, workTone, type Group } from "../lib/workbench";
+import { workAgent } from "../lib/lead";
 import { usePolling } from "../lib/usePolling";
 import { errMsg, errStatus } from "../lib/errors";
-import { getState, setDraftState, setState, openAssistant, openSession, openSubRun, toastError, useStore } from "../store";
+import { getState, setDraftState, setState, newPrivateThread, openLead, openSession, openSubRun, toastError, useStore } from "../store";
 import { ListToggle } from "./Header";
 import { WorkNotices } from "./Reminders";
 import { Avatar } from "./Avatar";
@@ -69,16 +70,16 @@ function Evidence({ item }: { item: WorkItem }) {
 }
 
 export function MyWork() {
-  const agent = useStore((s) => Object.values(s.agents).find((a) => a.kind === "assistant" && !a.ephemeral && teamOf(a) === s.team));
+  const agent = useStore(workAgent);
   const canAct = useStore((s) => s.tier !== "viewer" && !!s.teams.find((x) => x.id === s.team)?.canAct);
   return <>
     <header className={"chead work-head" + (desktop() ? "" : " web")}>
       <ListToggle className="lt" />
       <div className="who"><LayoutDashboard size={16} /><b className="nm">{t("jobs.title")}</b></div>
-      {agent && canAct && <button className="btn sm" onClick={() => void openAssistant(true)}><MessageSquarePlus size={14}/>{t("list.newChat")}</button>}
+      {agent?.kind === "assistant" && canAct && <button className="btn sm" onClick={() => void newPrivateThread()}><MessageSquarePlus size={14}/>{t("list.newChat")}</button>}
     </header>
     {agent ? <WorkList key={agent.id} agent={agent} canAct={canAct} /> :
-      <div className="feedintro">{canAct ? <button className="btn" onClick={() => void openAssistant()}>{t("jobs.start")}</button> : t("jobs.noAccess")}</div>}
+      <div className="feedintro">{canAct ? <button className="btn" onClick={() => void openLead()}>{t("jobs.start")}</button> : t("jobs.noAccess")}</div>}
   </>;
 }
 

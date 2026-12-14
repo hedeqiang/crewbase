@@ -604,3 +604,61 @@ func TestAssistantWorkRecovery(t *testing.T) {
 		t.Fatal(same)
 	}
 }
+
+// A lead is an ordinary team bot. Its workbench may read its direct session,
+// never a private assistant, channel or unrelated session with the same actor.
+func TestTeamLeadTemplate(t *testing.T) {
+	root := t.TempDir()
+	e := astart(t, root)
+	if _, err := e.h.Load(workitems.Plugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ensure := func() string {
+		t.Helper()
+		code, out := e.do(t, tok, "POST", "/api/agents", map[string]any{
+			"template": "lead", "name": "主理人", "role": "主理人", "ensureLead": true, "greet": true, "mode": "sandbox",
+		})
+		if code != 200 || out["template"] != "lead" || out["kind"] != nil || out["mode"] != "ask" {
+			t.Fatal(code, out)
+		}
+		return out["id"].(string)
+	}
+	id := ensure()
+	reg := kernel.Use[*agent.Registry](e.h.Root(), agent.ServiceKey)
+	a, _ := reg.Get(id)
+	ss, err := a.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := ss.Last(session.TypeInputQueued); exists || ss.Meta().PrivateAgent != "" {
+		t.Fatal("default lead must be a normal idle bot")
+	}
+	if err := a.Update(func(sp *agent.Spec) { sp.Name = "Studio" }); err != nil {
+		t.Fatal(err)
+	}
+	if ensure() != id || a.Spec().Name != "Studio" {
+		t.Fatal("a changed name must survive startup")
+	}
+	other, err := reg.Sessions().Create(session.Meta{Kind: "agent", Agents: []string{id}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []*session.Session{ss, other} {
+		s.MustAppend(session.TypeInputQueued, id, agent.Input{ID: s.ID(), Session: s.ID(), Text: s.ID()})
+	}
+	path := "/api/agents/" + id + "/work"
+	if code, out := e.do(t, tok, "GET", path, nil); code != 200 || names(out, "items", "title") != ss.ID() {
+		t.Fatal(code, out)
+	}
+	if code, _ := e.do(t, tok, "POST", path, map[string]any{"session": other.ID(), "decision": "resolved"}); code != 404 {
+		t.Fatal("unrelated session can be reviewed", code)
+	}
+	if code, out := e.do(t, tok, "POST", "/api/channels", map[string]any{"name": "Project", "members": []string{id}}); code != 200 {
+		t.Fatal("normal lead must be eligible for channels", code, out)
+	}
+	e.h.Close()
+	e = astart(t, root)
+	if ensure() != id {
+		t.Fatal("lead not reused on restart")
+	}
+}

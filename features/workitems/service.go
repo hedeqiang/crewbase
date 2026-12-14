@@ -33,12 +33,12 @@ type Service struct {
 	reviews sync.Mutex
 }
 
-func personal(a *agent.Agent) bool {
+func tracked(a *agent.Agent) bool {
 	if a == nil {
 		return false
 	}
 	s := a.Spec()
-	return s.Kind == agent.KindAssistant && !s.Ephemeral
+	return s.IsLead() || (s.Kind == agent.KindAssistant && !s.Ephemeral)
 }
 func direct(m session.Meta, id string) bool {
 	return !m.Deleted && m.Kind == "agent" && len(m.Agents) == 1 && m.Agents[0] == id
@@ -70,17 +70,20 @@ func (s *Service) snapshot(id, sid string) (snapshot, error) {
 	return v, nil
 }
 
-// List never joins conversations on display name, team or model. Only the
-// caller's own assistant ID may contribute private work.
+// The team lead contributes only its own direct thread. Never include
+// channels, delegated sessions or another person's private threads.
+func inScope(sp agent.Spec, sid string) bool {
+	return !sp.IsLead() || sid == sp.Session
+}
 func (s *Service) List(a *agent.Agent) ([]Item, error) {
-	if !personal(a) {
+	if !tracked(a) {
 		return nil, gateway.NotFound()
 	}
-	id := a.ID()
+	id, sp := a.ID(), a.Spec()
 	out := []Item{}
 	gs, _ := kernel.Lookup[*goals.Service](s.c, goals.ServiceKey)
 	for _, m := range s.agents.Sessions().List() {
-		if !direct(m, id) {
+		if !direct(m, id) || !inScope(sp, m.ID) {
 			continue
 		}
 		v, err := s.snapshot(id, m.ID)
@@ -112,7 +115,7 @@ func (s *Service) List(a *agent.Agent) ([]Item, error) {
 	}
 	if fs, ok := kernel.Lookup[*followups.Service](s.c, followups.ServiceKey); ok {
 		for _, f := range fs.List(id) {
-			if !fs.Current(f) {
+			if !inScope(sp, f.Session) || !fs.Current(f) {
 				continue
 			}
 			status := "scheduled"
@@ -124,7 +127,7 @@ func (s *Service) List(a *agent.Agent) ([]Item, error) {
 	}
 	if rs, ok := kernel.Lookup[*routines.Service](s.c, routines.ServiceKey); ok {
 		for _, r := range rs.List() {
-			if r.Agent != id || !rs.Current(r) {
+			if r.Agent != id || !inScope(sp, r.Session) || !rs.Current(r) {
 				continue
 			}
 			item := Item{ID: "routine:" + r.ID, Kind: "routine", Session: r.Session, Title: r.Name, Status: "scheduled", Due: r.NextRun, Updated: r.LastRun}
@@ -148,7 +151,7 @@ func (s *Service) List(a *agent.Agent) ([]Item, error) {
 	}
 	if in, ok := kernel.Lookup[*approval.Inbox](s.c, approval.InboxKey); ok {
 		for _, p := range in.Pending() {
-			if p.Agent != id || p.DesktopOnly {
+			if p.Agent != id || p.DesktopOnly || !inScope(sp, p.Session) {
 				continue
 			}
 			out = append(out, Item{ID: "approval:" + p.CallID, Kind: "approval", Title: p.Tool, Status: "approval", Session: p.Session, Updated: p.Asked})
@@ -165,13 +168,13 @@ func (s *Service) List(a *agent.Agent) ([]Item, error) {
 }
 
 func (s *Service) review(a *agent.Agent, sid string, r Review) error {
-	if !personal(a) || (r.Decision != "accepted" && r.Decision != "returned" && r.Decision != "resolved") {
+	if !tracked(a) || (r.Decision != "accepted" && r.Decision != "returned" && r.Decision != "resolved") {
 		return gateway.BadRequest("invalid review")
 	}
 	s.reviews.Lock()
 	defer s.reviews.Unlock()
 	ss, err := s.agents.Sessions().Get(sid)
-	if err != nil || !direct(ss.Meta(), a.ID()) {
+	if err != nil || !inScope(a.Spec(), sid) || !direct(ss.Meta(), a.ID()) {
 		return gateway.NotFound()
 	}
 	for _, i := range project(a.ID(), sid, ss.View()) {
@@ -195,18 +198,26 @@ var Plugin = kernel.Register(kernel.Spec{
 		for _, method := range []string{"GET", "POST"} {
 			gw.Handle(c, gateway.Route{Method: method, Path: "/api/agents/{id}/work", Devices: []string{"mobile"}, Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				a, ok := s.agents.Get(r.Params["id"])
-				if !ok || !personal(a) {
+				if !ok || !tracked(a) {
 					return nil, gateway.NotFound()
 				}
 				if acc, ok := kernel.Lookup[interface {
 					ChatOwner(string) string
 					Agent(string, *agent.Agent) bool
 				}](c, "access"); ok {
-					if !acc.Agent(r.DeviceID, a) || a.Spec().Owner != acc.ChatOwner(r.DeviceID) {
+					sp := a.Spec()
+					if !acc.Agent(r.DeviceID, a) || (sp.Personal() && sp.Owner != acc.ChatOwner(r.DeviceID)) {
 						return nil, gateway.NotFound()
 					}
 				} else if r.DeviceID != "" || a.Spec().Owner != "" {
 					return nil, gateway.NotFound()
+				}
+				if sp := a.Spec(); sp.IsLead() {
+					if acc, ok := kernel.Lookup[interface {
+						SessionAccess(string, string, bool) bool
+					}](c, "access"); ok && !acc.SessionAccess(r.DeviceID, sp.Session, method == "POST") {
+						return nil, gateway.NotFound()
+					}
 				}
 				if method == "POST" {
 					var b struct {
@@ -226,7 +237,9 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
 		install := func(a *agent.Agent) {
-			if !personal(a) {
+			// A regular lead uses the same tools and delegation rules as other
+			// agents. Only a private assistant has cross-thread tools.
+			if !tracked(a) || !a.Spec().Personal() {
 				return
 			}
 			scoped := c.Fork(a.ID())

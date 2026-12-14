@@ -13,6 +13,7 @@ import { AvatarEditor } from "./AvatarEditor";
 import { Popover, useMenu } from "./Popover";
 import { ProviderMark } from "./ProviderMark";
 import { effortsFor } from "./ModelPicker";
+import { LEAD_TEMPLATE } from "../lib/lead";
 import { emptyDraft, usePreferredModel, type Draft } from "./agentDraft";
 import { DirBrowser } from "./conversation/composerParts";
 import { dirName, recentDirs, rememberDir, shortPath } from "./conversation/util";
@@ -31,7 +32,7 @@ export const TEMPLATE_CATS: TemplateCat[] = ["general", "dev", "design", "produc
  *  the welcome page shows three at a time and can shuffle. */
 export const TEMPLATES: { key: TemplateKey; cat: TemplateCat; color: string; shape: string; face: string; mode: Draft["mode"]; instr?: boolean }[] = [
   // General
-  { key: "lead", cat: "general", color: "#3b32c4", shape: "hex", face: "smile", mode: "sandbox", instr: true },
+  LEAD_TEMPLATE,
   { key: "researcher", cat: "general", color: "#6c6cf0", shape: "blob", face: "glasses", mode: "sandbox", instr: true },
   { key: "translator", cat: "general", color: "#1fb5a8", shape: "cloud", face: "dots", mode: "sandbox", instr: true },
   { key: "weekly", cat: "general", color: "#f2b33d", shape: "ticket", face: "eyes", mode: "sandbox", instr: true },

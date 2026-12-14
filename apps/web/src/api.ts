@@ -180,7 +180,7 @@ export const API = {
   agents: () => api<{ agents: AgentView[] }>("GET", "/api/agents"),
   agent: (id: string) => api<AgentView>("GET", `/api/agents/${enc(id)}`),
   assistant: (team?: string, fresh = false, folder?: string) => api<{ agent: AgentView; meta: SessionMeta }>("POST", "/api/assistant", { team, fresh, folder }),
-  createAgent: (b: Partial<AgentView> & { modelRefs?: string[]; template?: string; greet?: boolean }) => api<AgentView>("POST", "/api/agents", b),
+  createAgent: (b: Partial<AgentView> & { modelRefs?: string[]; ensureLead?: boolean; greet?: boolean }) => api<AgentView>("POST", "/api/agents", b),
   ui: () => api<{ slots: string[]; contributions: UIContribution[] }>("GET", "/api/ui"),
   uiPanel: (slot: string, key: string, session = "") => api<UIPanel>("POST", "/api/ui/panel", { slot, key, session, lang: getLang() }),
   uiRun: (slot: string, key: string, session = "") => api<{ toast?: string; open?: string }>("POST", "/api/ui/run", { slot, key, session, lang: getLang() }),

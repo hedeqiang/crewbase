@@ -23,7 +23,7 @@ type attentionSource interface {
 // The persisted day key also prevents double delivery across restarts.
 func (s *Service) CheckBrief(ctx context.Context, a *agent.Agent) {
 	sp := a.Spec()
-	if sp.Kind != agent.KindAssistant || sp.Ephemeral || a.Paused() {
+	if (sp.Kind != agent.KindAssistant && !sp.IsLead()) || sp.Ephemeral || a.Paused() {
 		return
 	}
 	source, ok := kernel.Lookup[attentionSource](s.c, "workitems")
@@ -65,7 +65,11 @@ func (s *Service) followup(e agentloop.TurnEndEvent) {
 		return
 	}
 	a, ok := s.agents.Get(e.Agent)
-	if !ok || a.Spec().Kind != agent.KindAssistant || a.Spec().Ephemeral || !a.AssistantActive() || e.Status == "interrupted" || e.Status == "cancelled" {
+	if !ok || !a.AssistantActive() || e.Status == "interrupted" || e.Status == "cancelled" {
+		return
+	}
+	sp := a.Spec()
+	if sp.Ephemeral || (sp.Kind != agent.KindAssistant && !(sp.IsLead() && sp.Session == e.Session)) {
 		return
 	}
 	receipts, failed := s.followupReceipts(e)
@@ -166,6 +170,11 @@ func (s *Service) recordPersonal(ctx context.Context, a *agent.Agent, sid, key, 
 	}
 	s.mu.Unlock()
 	s.emitChanged(a.ID())
+	// Keep lead summaries in the permission-filtered inbox. Never forward
+	// conversation content to an external notification channel.
+	if a.Spec().IsLead() {
+		return
+	}
 	if ns, ok := kernel.Lookup[*notify.Service](s.c, notify.ServiceKey); ok {
 		ns.Send(ctx, notify.Notification{Kind: notify.KindRoutine, Agent: a.ID(), Session: sid, Title: title, Body: body})
 	}

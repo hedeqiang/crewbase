@@ -5,6 +5,7 @@ import { API, teamOf, type Nudge } from "../api";
 import { t } from "../i18n";
 import { ago, dayLabel } from "../format";
 import { openDesk, openSession, refreshNudges, toast, toastError, useStore } from "../store";
+import { workAgent } from "../lib/lead";
 import { Avatar } from "./Avatar";
 import { Popover, useMenu } from "./Popover";
 
@@ -12,7 +13,8 @@ function Reminder({ item, close }: { item: Nudge; close?: () => void }) {
   const agent = useStore((s) => s.agents[item.agent]);
   const canAct = useStore((s) => s.tier !== "viewer" && !!s.teams.find((x) => x.id === teamOf(agent))?.canAct);
   const [busy, setBusy] = useState(false);
-  const daily = agent?.kind === "assistant" && item.source?.startsWith("daily:");
+  const lead = useStore(workAgent);
+  const daily = lead?.id === item.agent && item.source?.startsWith("daily:");
   const handle = async (action: "seen" | "acted" | "dismiss" | "snooze") => {
     if (busy) return;
     setBusy(true);

@@ -22,9 +22,9 @@ import (
 type createBody struct {
 	agent.Spec
 	Models []string `json:"modelRefs,omitempty"`
-	// Template is the key of the template the form started from; it names
-	// the id when the agent's name is not ASCII.
-	Template string `json:"template,omitempty"`
+	// EnsureLead makes automatic template creation idempotent across windows.
+	// Manual creation still permits multiple agents from the same template.
+	EnsureLead bool `json:"ensureLead,omitempty"`
 	// Greet: the new agent introduces itself in its conversation (a model
 	// turn), before the person says anything.
 	Greet bool `json:"greet,omitempty"`
@@ -161,7 +161,26 @@ func (h *handlers) createAgent(_ context.Context, r *gateway.Request) (any, erro
 		return nil, err
 	}
 	spec := b.Spec
-	spec.ID, spec.IDHint = "", b.Template
+	spec.ID = ""
+	if spec.Template == "lead" && spec.Kind == "" {
+		h.assistantMu.Lock()
+		defer h.assistantMu.Unlock()
+		if b.EnsureLead {
+			for _, existing := range h.agents.List() {
+				sp := existing.Spec()
+				if sp.IsLead() && sp.TeamID() == spec.TeamID() {
+					return view(existing), nil
+				}
+			}
+			// An automatic first run should neither invoke a model nor
+			// weaken a team's read-only default.
+			b.Greet = false
+			spec.Mode = agent.ModeAsk
+			if ts, ok := kernel.Lookup[TeamChecker](h.c, "teams"); ok {
+				spec.Mode = agent.Stricter(spec.Mode, ts.DefaultMode(spec.Team))
+			}
+		}
+	}
 	// what the server decides, never the client: where the agent
 	// lives, which host and conversation it has, when it was made
 	spec.Home, spec.Host, spec.Session, spec.Created = "", "", "", time.Time{}

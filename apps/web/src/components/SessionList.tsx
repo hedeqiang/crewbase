@@ -1,3 +1,4 @@
+import { workAgent } from "../lib/lead";
 import { useMissedCount } from "./useMissedCount";
 import { toolLabel } from "./Conversation";
 import { Skeleton } from "./Skeleton";
@@ -278,7 +279,8 @@ export function SessionList() {
   const rowCount = groups.reduce((n, [, g]) => n + g.agents.length + g.channels.length, 0);
   const noMatch = !empty && !!q.trim() && groups.length === 0;
   const missed = useMissedCount(manage && connected);
-  const inboxCount = useStore((s) => s.nudges.filter((n) => n.status === "unread" && s.agents[n.agent]?.kind === "assistant" && teamOf(s.agents[n.agent]) === s.team).length);
+  const lead = useStore(workAgent);
+  const inboxCount = useStore((s) => s.nudges.filter((n) => n.status === "unread" && n.agent === lead?.id).length);
   const needs = approvals.length + takeovers.length + missed;
   const sel = (sid: string) => view === "chat" && current === sid;
   const dnd = dndActive(profile);
