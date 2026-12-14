@@ -144,8 +144,10 @@ export const API = {
   addTeamMember: (b: { name: string; role: string }) => api<MemberView>("POST", "/api/members", b),
   updateMember: (id: string, b: { name?: string; role?: string; approve?: string[] }) => api<MemberView>("PATCH", `/api/members/${enc(id)}`, b),
   removeMember: (id: string) => api<{ devices: number }>("DELETE", `/api/members/${enc(id)}`),
-  reviewDelivery: (session: string, childSession: string, decision: "accepted" | "returned") =>
-    api("POST", `/api/board/reviews?session=${enc(session)}`, { childSession, decision }),
+  reviewDelivery: (session: string, childSession: string, decision: "accepted" | "returned", note?: string) =>
+    api("POST", `/api/board/reviews?session=${enc(session)}`, { childSession, decision, note }),
+  reviseDelivery: (session: string, childSession: string, reviewSeq: number) =>
+    api<{ childSession: string }>("POST", `/api/board/revisions?session=${enc(session)}`, { childSession, reviewSeq }),
   board: (session: string) => api<BoardView>("GET", `/api/board?session=${encodeURIComponent(session)}`),
   addTask: (session: string, b: TaskChange) => api<TaskView>("POST", `/api/board/tasks?session=${encodeURIComponent(session)}`, b),
   updateTask: (session: string, id: string, b: TaskChange) => api<TaskView>("PATCH", `/api/board/tasks/${enc(id)}?session=${encodeURIComponent(session)}`, b),

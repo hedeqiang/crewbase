@@ -51,8 +51,10 @@ export interface SubRun {
   boardRoot?: string;
   parent?: string;
   parentSession?: string;
-  reviews?: { member: string; name: string; decision: "accepted" | "returned"; time: string }[];
-  receipt?: { calls: number; tokens: number; toolCalls: number; usd: number; unpriced: number; estimated?: boolean; branch?: string; worktree?: string };
+  revision?: { previous?: string; reviewSeq?: number; mode: string; briefSeq: number };
+  ephemeral?: boolean;
+  reviews?: { seq: number; note?: string; member: string; name: string; decision: "accepted" | "returned"; time: string }[];
+  receipt?: { answerSeq?: number; calls: number; tokens: number; toolCalls: number; usd: number; unpriced: number; estimated?: boolean; branch?: string; worktree?: string };
   session: string;
   child: string;
   task: string;
@@ -160,7 +162,7 @@ export type FeedItem = (
   /** A result that came back to the agent on its own (a sub-agent's work,
    *  a background command, a follow-up): shown as a compact card, not as
    *  a message from the person. */
-  | { k: "bg"; id: string; kind: BgKind; ok: boolean; who?: string; task?: string; title: string; body: string; time: string; sub?: string }
+  | { k: "bg"; id: string; kind: BgKind; ok: boolean; revision?: SubRun; who?: string; task?: string; title: string; body: string; time: string; sub?: string }
   | { k: "approval"; id: string; req: ApprovalRequest; decided?: Decision; call?: ToolCall; time: string }
   | { k: "switch"; id: string; agent: string; from: ModelRef; to: ModelRef; reason: string; detail?: string }
   | { k: "mode"; id: string; agent: string; to: string; until?: string }
@@ -979,6 +981,7 @@ function advanceState(
       }
       case "subagent/spawned": {
         const r: SubRun = {
+          revision: d.revision, ephemeral: d.ephemeral,
           callId: d.callId, taskId: d.taskId, boardRoot: d.boardRoot, parent: d.parent, parentSession: d.parentSession,
           session: d.childSession, child: d.child, task: d.task ?? "", provider: d.provider ?? "", started: e.time,
         };
@@ -1012,11 +1015,26 @@ function advanceState(
           }
           if (e.type === "subagent/reviewed") {
             if (r.stop === "completed" && d.member && ["accepted", "returned"].includes(d.decision)) {
-              r.reviews = [...(r.reviews ?? []).filter((v) => v.member !== d.member), { member: d.member, name: d.name, decision: d.decision, time: e.time }];
+              r.reviews = [...(r.reviews ?? []).filter((v) => v.member !== d.member), { seq: e.seq, note: d.note, member: d.member, name: d.name, decision: d.decision, time: e.time }];
+              if (r.revision?.previous) {
+                for (let i = st.rawItems.length - 1; i >= 0; i--) {
+                  const it = st.rawItems[i];
+                  if (it.k === "bg" && it.revision && it.sub === r.session) {
+                    cowItems()[i] = { ...it, revision: r };
+                    break;
+                  }
+                }
+              }
             }
             break;
           }
           Object.assign(r, { finished: e.time, stop: d.stopReason, diagnostic: d.diagnostic, receipt: d.receipt });
+          // A human-requested revision doesn't generate a new model turn
+          // for the parent. Link to its result without copying the answer.
+          if (r.revision?.previous && r.parentSession === e.session) {
+            push({ k: "bg", id, kind: "delegation", revision: r, ok: r.stop === "completed",
+              title: "", task: r.task, body: "", sub: r.session, time: e.time }, e.time);
+          }
         }
         break;
       }

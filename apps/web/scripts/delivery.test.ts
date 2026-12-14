@@ -5,7 +5,7 @@ import type { TaskView, SessionEvent } from "../src/api.ts";
 
 enableTsResolve();
 const { project } = await import("../src/projection.ts");
-const { boardProgress, affectedTasks, reviewState, elapsedRun } = await import("../src/lib/delivery.ts");
+const { boardProgress, affectedTasks, reviewState, elapsedRun, deliveryBrief, deliveryChains, deliveryTotals } = await import("../src/lib/delivery.ts");
 
 const ev = (seq: number, type: string, data: object): SessionEvent => ({
   v: 1, seq, session: "root", agent: "lead", type, data, time: new Date(seq * 1000).toISOString(),
@@ -58,4 +58,49 @@ test("board progress separates partial results, blockers, and completion", () =>
   assert.deepEqual(boardProgress(tasks), { state: "partial", blocked: 1, done: 1, total: 2 });
   tasks[1].status = "done";
   assert.equal(boardProgress(tasks)?.state, "complete");
+});
+
+const version = (seq: number, childSession: string, previous?: string, overrides = {}) => ev(seq, "subagent/spawned", {
+  ...spawn(seq, 1).data, childSession, revision: { briefSeq: 1, mode: "read-only", previous, reviewSeq: previous ? 4 : undefined }, ...overrides,
+});
+const finish = (seq: number, childSession: string, stopReason = "completed") => ev(seq, "subagent/finished", {
+  childSession, stopReason, receipt: { calls: 1, tokens: 12, toolCalls: 0, usd: 0.25, unpriced: 0 },
+});
+
+test("revisions preserve the original review and count active time separately from elapsed time", () => {
+  const base = [call(1), version(2, "v1"), finish(3, "v1"),
+    ev(4, "subagent/reviewed", { childSession: "v1", member: "A", name: "Lead", decision: "returned", note: "check date" })];
+  const original = project(base).subruns[0];
+  const revised = [...base, version(7, "v2", "v1"), finish(9, "v2")];
+  const p = project(revised);
+  assert.equal(reviewState(p.subruns[1]), "pending");
+  const notice = p.items.find((it) => it.k === "bg" && it.revision);
+  assert.ok(notice?.k === "bg" && notice.ok && notice.sub === "v2" && !notice.body);
+  const done = project([...revised, ev(12, "subagent/reviewed", { childSession: "v2", member: "A", decision: "accepted" })]);
+  const [chain] = deliveryChains(done.subruns);
+  assert.equal(chain.length, 2);
+  const run = { ...chain[1], task: "Truncated" };
+  assert.equal(deliveryBrief(base, run), "Same brief");
+  assert.equal(deliveryBrief(base, { ...run, parentSession: "unrelated" }), "Truncated");
+  assert.deepEqual(chain[0], original);
+  assert.equal(chain[0].reviews?.[0]?.note, "check date");
+  assert.equal(chain[0].reviews?.[0]?.seq, chain[1].revision?.reviewSeq);
+  assert.equal(reviewState(chain[1]), "accepted");
+  const updated = done.items.find((it) => it.k === "bg" && it.revision);
+  assert.ok(updated?.k === "bg" && updated.revision && reviewState(updated.revision) === "accepted");
+  assert.ok(notice.revision && reviewState(notice.revision) === "pending");
+  assert.deepEqual(deliveryTotals(chain), { active: "3.0s", elapsed: "10.0s", tokens: 24, usd: 0.5, partial: false });
+});
+
+test("independent attempts, foreign sessions and mismatched boards do not join a revision chain", () => {
+  const p = project([version(1, "a"), version(2, "b"), version(3, "c", "a", { boardRoot: "foreign" }),
+    version(4, "d", "a", { parentSession: "foreign" }), finish(5, "d"),
+    version(6, "e", "a"), finish(7, "e", "failed")]);
+  const chains = deliveryChains(p.subruns);
+  assert.deepEqual(chains.map((runs) => runs.map((r) => r.session)), [["a", "e"], ["b"], ["c"], ["d"]]);
+  assert.equal(deliveryTotals(chains[0]).partial, true);
+  const notices = p.items.filter((it) => it.k === "bg");
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].sub, "e");
+  assert.equal(notices[0].ok, false);
 });

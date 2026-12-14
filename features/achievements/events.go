@@ -182,7 +182,7 @@ func (s *Service) applySessionEvent(sessID string, e session.Event, silent bool)
 		var m session.Meta
 		if e.Decode(&m) == nil {
 			st.kind = m.Kind
-			if m.Parent != "" {
+			if m.IsBranch() {
 				incG("session_forks", 1)
 			} else if m.Kind == "" || m.Kind == "agent" || m.Kind == "channel" {
 				agent := ag

@@ -8,7 +8,9 @@ import { useEffect, useMemo, useState } from "react";
 import { API, type BoardView, type TaskView } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { toastError, useStore } from "../store";
+import { project } from "../projection";
+import { deliveryChains, reviewState } from "../lib/delivery";
+import { openSubRun, toastError, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { confirmDialog } from "./Confirm";
 
@@ -27,6 +29,10 @@ export function TaskBoard({ session, children }: { session: string; children?: (
   const [busy, setBusy] = useState(false);
   const [blocking, setBlocking] = useState<{ id: string; note: string } | null>(null);
   const agents = useStore((s) => s.agents);
+  const events = useStore((s) => s.events[session]);
+  const deliveries = useMemo(() => deliveryChains(project(events ?? []).subruns)
+    .map((chain) => chain[chain.length - 1])
+    .filter((run) => run.taskId && run.parentSession === session && run.boardRoot === board?.root), [events, session, board?.root]);
   const tier = useStore((s) => s.tier);
   const tick = useStore((s) => (board ? s.boardTick[board.root] ?? 0 : 0));
   const edit = tier !== "viewer";
@@ -175,6 +181,11 @@ export function TaskBoard({ session, children }: { session: string; children?: (
               </button>
               {open === x.id && (
                 <div className="bdet">
+                  {deliveries.filter((run) => run.taskId === x.id).map((run) => (
+                    <button className="linkbtn small board-delivery" key={run.session} type="button" onClick={() => openSubRun(run.session)}>
+                      {t("sub.viewDelivery")} · {agents[run.child]?.name ?? run.child} · {run.stop === "completed" ? t(`sub.review.${reviewState(run)}`) : t(run.finished ? "sub.failed" : "sub.running")}
+                    </button>
+                  ))}
                   {x.detail && <p className="small">{x.detail}</p>}
                   {x.note && <p className={"small bnote" + (x.status === "blocked" ? " blk" : "")}>{x.note}</p>}
                   {!!x.affected?.length && <p className="small errt">{t("sub.affected", { tasks: x.affected.map((id) => "#" + id + " " + (byId[id]?.title ?? "")).join(", ") })}</p>}

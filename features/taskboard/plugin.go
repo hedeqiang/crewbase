@@ -314,6 +314,8 @@ type PersonFunc interface {
 // APIPlugin exposes the board to people:
 //
 //	GET    /api/board?session=<id>
+//	POST   /api/board/reviews?session=<id>     childSession, decision, note
+//	POST   /api/board/revisions?session=<id>   childSession, reviewSeq
 //	POST   /api/board/tasks?session=<id>          Change
 //	PATCH  /api/board/tasks/{id}?session=<id>     Change
 //	DELETE /api/board/tasks/{id}?session=<id>
@@ -368,6 +370,8 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			switch {
 			case err == nil:
 				return nil
+			case err == errNewRevision || err == errStaleReview:
+				return gateway.Conflict("%v", err)
 			case err == ErrNotFound || strings.Contains(err.Error(), "not found"):
 				return gateway.NotFound()
 			}
@@ -390,35 +394,74 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				}
 				return b, nil
 			}})
+		reviewer := func(r *gateway.Request, child string) (subagent.ReviewData, error) {
+			var review subagent.ReviewData
+			if _, err := boardRoot(r, true); err != nil {
+				return review, err
+			}
+			a, err := actor(r)
+			if err != nil {
+				return review, err
+			}
+			if access, ok := kernel.Lookup[interface {
+				SessionAccess(string, string, bool) bool
+			}](c, "access"); ok && !access.SessionAccess(r.DeviceID, child, false) {
+				return review, gateway.NotFound()
+			}
+			member := "owner"
+			if m, ok := kernel.Lookup[interface{ MemberIDOf(string) string }](c, MembersKey); ok {
+				if id := m.MemberIDOf(r.DeviceID); id != "" {
+					member = id
+				}
+			}
+			return subagent.ReviewData{ChildSession: child, Member: member, Name: a.Person}, nil
+		}
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/board/reviews", Devices: editors,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-				if _, err := boardRoot(r, true); err != nil {
-					return nil, err
-				}
-				a, err := actor(r)
-				if err != nil {
-					return nil, err
-				}
 				var b struct {
 					ChildSession string `json:"childSession"`
 					Decision     string `json:"decision"`
+					Note         string `json:"note"`
 				}
 				if err := r.Decode(&b); err != nil {
 					return nil, err
 				}
-				if access, ok := kernel.Lookup[interface {
-					SessionAccess(string, string, bool) bool
-				}](c, "access"); ok && !access.SessionAccess(r.DeviceID, b.ChildSession, false) {
-					return nil, gateway.NotFound()
+				d, err := reviewer(r, b.ChildSession)
+				if err != nil {
+					return nil, err
 				}
-				member := "owner"
-				if m, ok := kernel.Lookup[interface{ MemberIDOf(string) string }](c, MembersKey); ok {
-					if id := m.MemberIDOf(r.DeviceID); id != "" {
-						member = id
-					}
-				}
-				d, err := s.review(r.HTTP.URL.Query().Get("session"), subagent.ReviewData{ChildSession: b.ChildSession, Decision: b.Decision, Member: member, Name: a.Person})
+				d.Decision, d.Note = b.Decision, b.Note
+				d, err = s.review(r.HTTP.URL.Query().Get("session"), d)
 				return d, wrap(err)
+			}})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/board/revisions", Devices: editors,
+			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+				var b struct {
+					ChildSession string `json:"childSession"`
+					ReviewSeq    int64  `json:"reviewSeq"`
+				}
+				if err := r.Decode(&b); err != nil {
+					return nil, err
+				}
+				d, err := reviewer(r, b.ChildSession)
+				if err != nil {
+					return nil, err
+				}
+				res, err := s.revise(ctx, c, r.HTTP.URL.Query().Get("session"), d.ChildSession, d.Member, b.ReviewSeq, func(run subagent.SpawnedData) bool {
+					service, ok := kernel.Lookup[any](c, "access")
+					if !ok {
+						return true
+					}
+					access, ok := service.(interface {
+						Agents(string, []string, bool) bool
+					})
+					ids := []string{run.Parent}
+					if !run.Ephemeral {
+						ids = append(ids, run.Child)
+					}
+					return ok && access.Agents(r.DeviceID, ids, true)
+				})
+				return res, wrap(err)
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/board/tasks", Devices: editors,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

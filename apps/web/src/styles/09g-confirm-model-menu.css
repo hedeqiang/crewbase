@@ -3,7 +3,7 @@
 .modal.cfm { width: min(380px, calc(100% - 24px)); padding: 20px 20px 16px; overflow: hidden; z-index: var(--z-confirm); }
 .modal.cfm .mhd { padding: 0; }
 .modal.cfm .mhd b { font-size: var(--fs-16); font-weight: 600; line-height: 1.45; word-break: break-word; }
-.modal.cfm .mbd { padding: 8px 0 0; }
+.modal.cfm .mbd { padding: 8px 0 0; overflow-wrap: anywhere; overflow: auto; max-height: 45vh; }
 .modal.cfm .mft { margin-top: 20px; padding: 0; }
 .modal.cfm .mft .btn { min-width: 72px; justify-content: center; }
 

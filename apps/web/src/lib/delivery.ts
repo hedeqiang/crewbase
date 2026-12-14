@@ -1,4 +1,4 @@
-import type { BoardView, TaskView } from "../api";
+import type { BoardView, SessionEvent, TaskView } from "../api";
 import type { SubRun } from "../projection";
 
 // Never count model replies or reviews as completed tasks.
@@ -37,8 +37,62 @@ export function affectedTasks(board: BoardView | null, run: SubRun) {
 
 export function elapsedRun(r: SubRun) {
   const ms = r.finished ? Date.parse(r.finished) - Date.parse(r.started) : NaN;
+  return duration(ms);
+}
+
+function duration(ms: number) {
   if (!Number.isFinite(ms) || ms < 0) return "";
   if (ms < 1000) return ms + "ms";
   if (ms < 60000) return (ms / 1000).toFixed(1) + "s";
   return Math.floor(ms / 60000) + "m " + Math.floor((ms % 60000) / 1000) + "s";
+}
+
+// The displayed spawn summary may be truncated. Only expand the exact
+// delegate call bound to this delivery, never a same-named board task.
+export function deliveryBrief(events: SessionEvent[], run: SubRun) {
+  if (!run.revision) return run.task;
+  const event = events.find((e) => e.seq === run.revision?.briefSeq && e.session === run.parentSession &&
+    e.agent === run.parent && e.type === "tool/call");
+  const call = event?.data?.call;
+  return call?.name === "delegate" && typeof call.args?.task === "string" ? call.args.task as string : run.task;
+}
+
+// Only an explicit previous-child link can join two versions. Different
+// agents can independently investigate the same board task in parallel.
+export function deliveryChains(runs: SubRun[]) {
+  const bySession = new Map<string, SubRun[]>();
+  const groups: SubRun[][] = [];
+  for (const run of runs) {
+    const prior = run.revision?.previous;
+    const group = prior ? bySession.get(prior) : undefined;
+    const last = group?.at(-1);
+    if (group && last && last.session === prior && last.parentSession === run.parentSession &&
+        last.parent === run.parent && last.boardRoot === run.boardRoot && last.taskId === run.taskId &&
+        last.revision?.briefSeq === run.revision?.briefSeq) {
+      group.push(run);
+      bySession.set(run.session, group);
+    } else {
+      const chain = [run];
+      bySession.set(run.session, chain);
+      groups.push(chain);
+    }
+  }
+  return groups;
+}
+
+export function deliveryTotals(chain: SubRun[]) {
+  let tokens = 0, usd = 0, active = 0;
+  let partial = false;
+  for (const run of chain) {
+    const ms = run.finished ? Date.parse(run.finished) - Date.parse(run.started) : NaN;
+    if (Number.isFinite(ms) && ms >= 0) active += ms;
+    else partial = true;
+    if (!run.receipt || run.receipt.unpriced) partial = true;
+    tokens += run.receipt?.tokens ?? 0;
+    usd += run.receipt?.usd ?? 0;
+  }
+  const last = chain.at(-1);
+  const end = last && reviewState(last) === "accepted" ? last.reviews?.at(-1)?.time : last?.finished;
+  const elapsed = end && chain.length ? duration(Date.parse(end) - Date.parse(chain[0].started)) : "";
+  return { tokens, usd, active: duration(active), elapsed, partial };
 }

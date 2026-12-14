@@ -471,6 +471,7 @@ func TestBoardChecksConversationAndRootOnEveryRequest(t *testing.T) {
 			read, write = 404, 404
 		}
 		review(root, "accepted", write)
+		check(root, "POST", "/revisions", write)
 		for _, sid := range []string{root, child.ID()} {
 			check(sid, "GET", "", read)
 			check(sid, "POST", "/tasks", write)

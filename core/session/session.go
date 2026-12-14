@@ -94,7 +94,7 @@ type Meta struct {
 	Team string `json:"team,omitempty"`
 	// Teams that supplied the original workflow context, including in forks.
 	SourceTeams []string `json:"sourceTeams,omitempty"`
-	Parent      string   `json:"parent,omitempty"`    // forked from session id
+	Parent      string   `json:"parent,omitempty"`    // parent conversation or delegating session
 	ParentSeq   int64    `json:"parentSeq,omitempty"` // source event seq the branch forked at
 	// Topic is a short generated description of what the session is about.
 	Topic   string    `json:"topic,omitempty"`
@@ -102,6 +102,12 @@ type Meta struct {
 	// Deleted: a deleted channel. Its log is kept for auditing, but it is
 	// gone for people: lists, counts and lookups leave it out.
 	Deleted bool `json:"deleted,omitempty"`
+}
+
+// IsBranch excludes a delegated execution even when it inherited history
+// through Fork. Its parent is part of the delivery record, not navigation.
+func (m Meta) IsBranch() bool {
+	return m.Parent != "" && m.Kind != "subagent"
 }
 
 // Appended is emitted after every successful append (scoped to the agent).
@@ -1106,7 +1112,7 @@ func (s *Store) Fork(src *Session, uptoSeq int64, meta Meta) (*Session, error) {
 
 // DeleteFork marks a forked branch session as deleted and reparents any
 // non-deleted child branches to its parent so the branch tree stays intact.
-// Non-forked sessions (Parent == "") cannot be deleted with this method.
+// A main conversation or delegated execution cannot be deleted here.
 func (s *Store) DeleteFork(id string) error {
 	ss, err := s.Get(id)
 	if err != nil {
@@ -1116,7 +1122,7 @@ func (s *Store) DeleteFork(id string) error {
 	if m.Deleted {
 		return nil
 	}
-	if m.Parent == "" {
+	if !m.IsBranch() {
 		return fmt.Errorf("session %s is not a forked branch", id)
 	}
 	if err := ss.UpdateMeta(func(mm *Meta) { mm.Deleted = true }); err != nil {
@@ -1124,7 +1130,7 @@ func (s *Store) DeleteFork(id string) error {
 	}
 	// Reparent any direct child branches so they remain reachable.
 	for _, other := range s.List() {
-		if other.Deleted || other.Parent != id {
+		if other.Deleted || !other.IsBranch() || other.Parent != id {
 			continue
 		}
 		if child, err := s.Get(other.ID); err == nil {

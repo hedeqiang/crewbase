@@ -1,5 +1,5 @@
-import { BoardProgress, DeliveryDiff, DeliverySummary, ReviewDelivery } from "./Delivery";
-import { elapsedRun } from "../lib/delivery";
+import { BoardProgress, DeliveryAnswer, DeliveryDiff, DeliveryHistory, DeliverySummary, ReviewDelivery } from "./Delivery";
+import { deliveryChains, elapsedRun } from "../lib/delivery";
 import { WorkTasks } from "./Working";
 import { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { lazyRetry } from "../lib/chunks";
@@ -665,30 +665,36 @@ function ChannelTask({ channel }: { channel: ChannelView }) {
  *  went; click one to see its whole run. */
 function SubRuns({ session, board }: { session: string; board: BoardView | null }) {
   const events = useStore((s) => s.events[session]);
-  const runs = useMemo(() => project(events ?? []).subruns.slice().reverse(), [events]);
+  const runs = useMemo(() => project(events ?? []).subruns, [events]);
+  const agents = useStore((s) => s.agents);
+  const chains = useMemo(() => deliveryChains(runs).reverse(), [runs]);
   if (runs.length === 0) return null;
   const receipts = runs.flatMap((r) => r.receipt ? [r.receipt] : []);
   const total = receipts.reduce((s, r) => s + r.usd, 0);
   const partial = receipts.length !== runs.length || receipts.some((r) => r.unpriced > 0);
   return (
     <>
-      <div className="psec">{t("sub.title", { n: runs.length })}</div>
+      <div className="psec">{t("sub.title", { n: chains.length })}</div>
       {!!receipts.length && <p className="small muted">{t("sub.spend", { cost: "$" + total.toFixed(5) })}{partial && " · " + t("sub.partial")}</p>}
       <div className="subruns">
-        {runs.map((r) => (
-          <button key={r.session} className="subrun" type="button" onClick={() => openSubRun(r.session)}>
-            <span className="srst">{runIcon(r)}</span>
-            <span className="g">
-              <span className="srtask">{r.task || t("sub.noTask")}</span>
-              <span className="small muted">
-                {r.child} · {runState(r)} · {hhmm(r.started)}
-                {r.provider && r.provider !== "local" ? " · " + r.provider : ""}
+        {chains.map((versions) => {
+          const r = versions[versions.length - 1];
+          return (
+            <button key={r.session} className="subrun" type="button" onClick={() => openSubRun(r.session)}>
+              <span className="srst">{runIcon(r)}</span>
+              <span className="g">
+                <span className="srtask">{r.task || t("sub.noTask")}</span>
+                <span className="small muted">
+                  {versions.length > 1 && t("sub.version", { n: versions.length }) + " · "}
+                  {agents[r.child]?.name ?? r.child} · {runState(r)} · {hhmm(r.started)}
+                  {r.provider && r.provider !== "local" ? " · " + r.provider : ""}
+                </span>
+                <DeliverySummary run={r} board={board} />
               </span>
-              <DeliverySummary run={r} board={board} />
-            </span>
-            <ChevronRight size={14} className="muted" />
-          </button>
-        ))}
+              <ChevronRight size={14} className="muted" />
+            </button>
+          );
+        })}
       </div>
     </>
   );
@@ -701,8 +707,9 @@ const runState = (r: SubRun) => t(!r.finished ? "sub.running" : r.stop === "comp
 /** One sub-agent run, in the panel: what it was asked and everything it did. */
 function SubRunView({ session, parentSession }: { session: string; parentSession: string }) {
   const parentEvents = useStore((s) => s.events[parentSession]);
-  const run = useMemo(() => project(parentEvents ?? []).subruns.find((r) => r.session === session), [parentEvents, session]);
-  useStore((s) => s.agents); // re-render when agents change
+  const chain = useMemo(() => deliveryChains(project(parentEvents ?? []).subruns).find((group) => group.some((r) => r.session === session)) ?? [], [parentEvents, session]);
+  const run = chain.find((r) => r.session === session);
+  const agents = useStore((s) => s.agents);
   const parent = sessionAgent(parentSession);
   return (
     <div className="subview">
@@ -711,7 +718,7 @@ function SubRunView({ session, parentSession }: { session: string; parentSession
           <ChevronLeft size={15} />
         </button>
         <span className="g">
-          <b>{t("sub.run")}</b>
+          <b>{t(run?.revision ? "sub.delivery" : "sub.run")}</b>
           {run && (
             <span className="small muted">
               {run.taskId && "#" + run.taskId + " · "}{runState(run)} · {hhmm(run.started)} {elapsedRun(run)}
@@ -720,15 +727,22 @@ function SubRunView({ session, parentSession }: { session: string; parentSession
         </span>
         {run && <span className="srst">{runIcon(run)}</span>}
       </div>
-      {run?.receipt && <div className="small muted" style={{ padding: "8px 12px", overflowWrap: "anywhere" }}>
-        <b>{run.child}</b> · {t("sub.calls", { calls: run.receipt.calls, tools: run.receipt.toolCalls })}
+      {run && <DeliveryHistory run={run} chain={chain} />}
+      {run?.revision && <DeliveryAnswer run={run} />}
+      {run?.receipt && <div className="small muted" style={{ overflowWrap: "anywhere" }}>
+        <b>{agents[run.child]?.name ?? run.child}</b> · {t("sub.calls", { calls: run.receipt.calls, tools: run.receipt.toolCalls })}
         <div>{run.receipt.estimated && "≈ "}{run.receipt.tokens} tokens · {run.receipt.unpriced ? t("sub.partial") : "$" + run.receipt.usd.toFixed(5)}</div>
         {run.receipt.worktree && <div>{t("sub.worktree")} · <code>{run.receipt.worktree}</code> · <code>{run.receipt.branch}</code></div>}
       </div>}
       {run?.receipt?.worktree && run.parent && <DeliveryDiff agent={run.parent} worktree={run.receipt.worktree} />}
       {run?.diagnostic && run.stop !== "completed" && <p className="small errt">{run.diagnostic}</p>}
-      {run && <ReviewDelivery run={run} parent={parentSession} />}
-      <SubFeed sessionId={session} child={run?.child ?? ""} parent={parent} />
+      {run && <ReviewDelivery run={run} parent={parentSession} latest={chain[chain.length - 1]} />}
+      {run?.revision && (run.revision.previous || run.receipt?.answerSeq) ? (
+        <details className="delivery-trace">
+          <summary>{t("sub.viewRun")}</summary>
+          <SubFeed sessionId={session} child={run.child} parent={parent} />
+        </details>
+      ) : <SubFeed sessionId={session} child={run?.child ?? ""} parent={parent} />}
     </div>
   );
 }

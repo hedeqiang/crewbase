@@ -104,7 +104,7 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   // Compute branch tree rooted at the original conversation so the user can
   // hop cleanly between the main thread and any forked branches.
   const branchTree = useMemo(() => {
-    if (!current || !meta) return null;
+    if (!current || !meta || meta.kind === "subagent") return null;
     const rootOf = (id: string) => {
       let cur = id;
       const seen = new Set<string>();
@@ -116,7 +116,7 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
     };
     const rootId = rootOf(current);
     const list = Object.values(sessions)
-      .filter((s) => s.id === rootId || (s.parent && rootOf(s.id) === rootId))
+      .filter((s) => s.id === rootId || (s.kind !== "subagent" && s.parent && rootOf(s.id) === rootId))
       .sort((a, b) => (a.id === rootId ? -1 : b.id === rootId ? 1 : b.created.localeCompare(a.created)));
     if (list.length <= 1 && !meta.parent) return null;
     return { rootId, parent: meta.parent ? sessions[meta.parent] : undefined, list };

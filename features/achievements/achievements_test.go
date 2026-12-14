@@ -232,6 +232,8 @@ func TestFixedMetricsAndSets(t *testing.T) {
 		seq++
 		return svc.applySessionEvent("s1", ev(seq, typ, agent, at, data), false)
 	}
+	next(session.TypeCreated, "nova", session.Meta{Parent: "main", Kind: "subagent"})
+	next(session.TypeCreated, "nova", session.Meta{Parent: "main", Kind: "agent"})
 	next(session.TypeRewind, "nova", session.RewindData{From: 1})
 	next("goal/status", "nova", map[string]string{"status": "complete"})
 	next("routine/run", "nova", map[string]string{"routine": "r1", "key": "job@1", "status": "running"})
@@ -245,7 +247,7 @@ func TestFixedMetricsAndSets(t *testing.T) {
 	svc.mu.Unlock()
 
 	want := map[string]float64{
-		"rewinds": 1, "goals_completed": 1, "routine_runs": 1, "routine_quiet_runs": 1,
+		"session_forks": 1, "rewinds": 1, "goals_completed": 1, "routine_runs": 1, "routine_quiet_runs": 1,
 		"schedule_triggers": 1, "plans_approved": 0, "friday_pushes": 1, "heartbeat_runs": 1,
 		"tasks_completed": 1, "commit_streak_days": 1,
 	}

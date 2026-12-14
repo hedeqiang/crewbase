@@ -140,7 +140,8 @@ type Service struct {
 	// nil accepts any non-empty id.
 	owners func(owner string) bool
 
-	mu sync.Mutex // serialises edits of all boards
+	mu       sync.Mutex      // serialises edits of all boards
+	revising map[string]bool // source child IDs awaiting revision admission
 }
 
 // New makes the service.

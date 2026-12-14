@@ -91,11 +91,21 @@ func TestStoreForkAtSeq(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	execution, err := st.Fork(forked, 0, Meta{Kind: "subagent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteFork(execution.ID()); err == nil {
+		t.Fatal("deleted a delegated execution through the branch API")
+	}
 	if err := st.DeleteFork(forked.ID()); err != nil {
 		t.Fatalf("DeleteFork failed: %v", err)
 	}
 	if !forked.Meta().Deleted {
 		t.Fatal("expected forked session marked deleted")
+	}
+	if execution.Meta().Parent != forked.ID() || execution.Meta().Deleted {
+		t.Fatal("changed the original lineage of a delegated execution")
 	}
 	if nested.Meta().Parent != src.ID() {
 		t.Fatalf("expected nested child reparented to %s, got %s", src.ID(), nested.Meta().Parent)

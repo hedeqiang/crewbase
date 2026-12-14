@@ -55,6 +55,22 @@
 .delivery-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .delivery-progress b { margin-right: auto; }
 .delivery-review, .delivery-diff, .subrun .g { overflow-wrap: anywhere; }
-.delivery-review > *, .delivery-diff > * { margin: 4px 6px 4px 0; }
+.delivery-diff > * { margin: 4px 6px 4px 0; }
 .delivery-diff summary { cursor: pointer; }
 .delivery-diff pre { overflow: auto; max-height: 300px; background: var(--surface); padding: 8px; }
+
+.delivery-history, .delivery-review { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.delivery-history .srtask, .delivery-review b, .delivery-note { color: var(--text); }
+.delivery-brief summary { cursor: pointer; font-size: var(--fs-13); color: var(--text); }
+.delivery-versions, .delivery-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.delivery-versions button { padding: 5px 8px; border-radius: var(--r-6); background: var(--surface); color: var(--text2); }
+.delivery-versions button:hover { background: var(--hover); }
+.delivery-versions button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+.delivery-note { white-space: pre-wrap; overflow: auto; max-height: 160px; padding: 6px 9px; background: var(--surface); border-left: 2px solid var(--accent); }
+.delivery-review textarea.fi { min-height: 80px; resize: vertical; }
+.delivery-review .linkbtn { justify-self: start; }
+.delivery-answer { font-size: var(--fs-13); overflow-wrap: anywhere; min-width: 0; }
+.delivery-answer > :first-child { margin-top: 0; }
+.delivery-answer > :last-child { margin-bottom: 0; }
+.delivery-trace summary { cursor: pointer; margin-bottom: 8px; font-size: var(--fs-12); color: var(--text2); }
+.board-delivery { display: block; overflow-wrap: anywhere; text-align: left; }

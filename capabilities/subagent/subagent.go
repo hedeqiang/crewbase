@@ -55,12 +55,24 @@ const (
 	TypeReviewed = "subagent/reviewed"
 )
 
+// RevisionContext binds a reviewable delegation to the exact original tool
+// call, audience and run mode. Subsequent versions also name the immediately
+// preceding child and the return decision in the parent's log.
+type RevisionContext struct {
+	BriefSeq  int64  `json:"briefSeq"`
+	Scope     string `json:"scope"`
+	Mode      string `json:"mode"`
+	Previous  string `json:"previous,omitempty"`
+	ReviewSeq int64  `json:"reviewSeq,omitempty"`
+}
+
 // SpawnedData is the payload of subagent/spawned (written to the parent
 // session). Child is the agent that ran the task, ChildSession its session.
 type SpawnedData struct {
-	BoardRoot string `json:"boardRoot,omitempty"`
-	CallID    string `json:"callId,omitempty"` // exact delegate tool call, even for parallel background runs
-	TaskID    string `json:"taskId,omitempty"` // optional task on the shared board
+	Revision  *RevisionContext `json:"revision,omitempty"`
+	BoardRoot string           `json:"boardRoot,omitempty"`
+	CallID    string           `json:"callId,omitempty"` // exact delegate tool call, even for parallel background runs
+	TaskID    string           `json:"taskId,omitempty"` // optional task on the shared board
 
 	Provider      string `json:"provider"`
 	Parent        string `json:"parent"` // parent agent id ("" for non-agent callers, e.g. workflows)
@@ -75,6 +87,7 @@ type SpawnedData struct {
 // Receipt summarizes recorded model calls since the child session was
 // created. Excludes inherited fork history and nested delegations.
 type Receipt struct {
+	AnswerSeq int64   `json:"answerSeq,omitempty"` // final answer in the child log, never the text itself
 	Calls     int     `json:"calls"`
 	Tokens    int     `json:"tokens"`
 	ToolCalls int     `json:"toolCalls"`
@@ -97,6 +110,7 @@ type FinishedData struct {
 // ReviewData records an explicit human decision about a single result.
 // The latest decision by each member supersedes their previous one.
 type ReviewData struct {
+	Note         string `json:"note,omitempty"`
 	ChildSession string `json:"childSession"`
 	Member       string `json:"member"`
 	Name         string `json:"name"`
@@ -105,6 +119,10 @@ type ReviewData struct {
 
 // Request asks a provider to run one task.
 type Request struct {
+	// Internal linkage, never accepted from model arguments or client JSON.
+	Revision            *RevisionContext `json:"-"`
+	RevisionContextText string           `json:"-"`
+
 	CallID string `json:"callId,omitempty"` // exact delegate tool call, even for parallel background runs
 	TaskID string `json:"taskId,omitempty"` // optional task on the shared board
 
@@ -138,6 +156,7 @@ type Request struct {
 
 // Result is the uniform outcome of every provider.
 type Result struct {
+	AnswerSeq  int64  `json:"-"` // set by local providers for the delivery receipt
 	Output     string `json:"output"`
 	Structured any    `json:"structured,omitempty"`
 	Diagnostic string `json:"diagnostic,omitempty"` // ≤ MaxDiagnostic bytes, no credentials or raw payloads

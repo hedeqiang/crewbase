@@ -1,4 +1,5 @@
 import { memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { reviewState } from "../../lib/delivery";
 import { lazyRetry } from "../../lib/chunks";
 import { ChevronRight, Terminal, AlarmClock, Users, Minimize2, Monitor, Shield, ArrowRightLeft, Link2, UserRound, Pause, Archive, Play, HeartPulse, Target, CheckCircle2, AlertTriangle, Flag } from "lucide-react";
 import { parseRef, type AgentView } from "../../api";
@@ -225,8 +226,9 @@ function WorkingTurn({ agent, id, steps }: { agent?: AgentView; id: string; step
 function BgCard({ it, agent }: { it: Extract<FeedItem, { k: "bg" }>; agent?: AgentView }) {
   const [open, setOpen] = useState(false);
   const who = it.who ? (agent?.name ?? it.who) : "";
-  const label =
-    it.kind === "delegation"
+  const label = it.revision
+    ? it.ok ? t("sub.revision.ready", { state: t(`sub.review.${reviewState(it.revision)}`) }) : t("sub.revision.failed")
+    : it.kind === "delegation"
       ? t(it.ok ? "bg.delegationDone" : "bg.delegationFailed", { who: who || t("bg.subAgent") })
       : it.kind === "followup"
         ? t("bg.followup")
@@ -236,18 +238,19 @@ function BgCard({ it, agent }: { it: Extract<FeedItem, { k: "bg" }>; agent?: Age
   const what = it.kind === "delegation" ? it.task || "" : it.title;
   const Icon = it.kind === "delegation" ? Users : it.kind === "followup" ? AlarmClock : it.kind === "heartbeat" ? HeartPulse : Terminal;
   const canOpen = !!it.body;
+  const direct = it.revision && it.sub;
   return (
     <div className={"bgcard" + (it.ok ? "" : " bad") + (open ? " open" : "")}>
-      <button className="bghead" type="button" aria-expanded={canOpen ? open : undefined} disabled={!canOpen} onClick={() => setOpen(!open)}>
+      <button className="bghead" type="button" aria-expanded={canOpen ? open : undefined} disabled={!canOpen && !direct} onClick={() => direct ? openSubRun(direct) : setOpen(!open)}>
         <span className="bgic">
           <Icon size={13} />
         </span>
         <span className="bglabel">{label}</span>
         {what && <span className="bgwhat">{what}</span>}
         <span className="t">{hhmm(it.time)}</span>
-        {canOpen && <ChevronRight size={14} className="ch" />}
+        {(canOpen || direct) && <ChevronRight size={14} className="ch" />}
       </button>
-      {it.sub && (
+      {it.sub && !direct && (
         <button className="bgsub linkbtn" type="button" onClick={() => openSubRun(it.sub!)}>
           {t("sub.viewRun")}
         </button>

@@ -251,11 +251,20 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		}
 		boardRoot = root
 	}
+	if req.Revision != nil {
+		if parent == nil || pss == nil || req.Revision.Scope == "" || req.Revision.Scope != revisionScope(r.agents, parent, pss, req.Agent) {
+			return subagent.Result{}, errors.New("delegation participants or workspace changed")
+		}
+	}
+	brief := req.Task
 	mode := req.Mode
 	if parent != nil {
 		mode = agent.Stricter(parent.Mode(), mode)
 	}
 
+	if req.Revision != nil && req.Revision.Previous != "" {
+		mode = agent.Stricter(mode, agent.Stricter(req.Revision.Mode, agent.ModeSandbox))
+	}
 	// Pick the child agent.
 	var child *agent.Agent
 	ephemeral := req.Agent == ""
@@ -309,6 +318,9 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		if parent != nil && (a.Spec().Ephemeral || a.Spec().TeamID() != parent.Spec().TeamID()) {
 			return subagent.Result{}, errors.New("delegate requires a permanent teammate")
 		}
+		if req.Revision != nil && req.Revision.Previous != "" && a.Paused() {
+			return subagent.Result{}, errors.New("resume the assigned agent before requesting a revision")
+		}
 		if req.Agent == req.Parent {
 			return subagent.Result{}, errors.New("an agent cannot delegate to itself")
 		}
@@ -339,10 +351,16 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		return subagent.Result{}, fmt.Errorf("child session: %w", err)
 	}
 	if pss != nil {
+		if req.Revision != nil {
+			binding := *req.Revision
+			binding.Mode = agent.Stricter(agent.ModeSandbox, agent.Stricter(mode, child.Mode()))
+			req.Revision = &binding
+		}
 		if _, err := pss.Append(subagent.TypeSpawned, req.Parent, subagent.SpawnedData{
-			CallID: req.CallID, TaskID: req.TaskID, BoardRoot: boardRoot,
+			Revision: req.Revision,
+			CallID:   req.CallID, TaskID: req.TaskID, BoardRoot: boardRoot,
 			Provider: provName, Parent: req.Parent, ParentSession: pss.ID(), Child: child.ID(), ChildSession: css.ID(),
-			Ephemeral: ephemeral, Depth: req.Depth, Task: subagent.Truncate(req.Task, 500),
+			Ephemeral: ephemeral, Depth: req.Depth, Task: subagent.Truncate(brief, 500),
 		}); err != nil {
 			return subagent.Result{}, fmt.Errorf("record lineage: %w", err)
 		}
@@ -352,10 +370,16 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 	if req.OnStart != nil {
 		req.OnStart(child.ID(), css.ID())
 	}
+	// Keep prior answers and reviewer feedback out of task titles and workspace metadata.
+	if req.RevisionContextText != "" {
+		req.Task += "\n\n" + req.RevisionContextText
+	}
 	res := r.run(ctx, child, css, req, mode)
 	res.Child, res.ChildSession = child.ID(), css.ID()
 	if pss != nil {
-		finished = &subagent.FinishedData{Receipt: r.receipt(css, after, child.ID()),
+		receipt := r.receipt(css, after, child.ID())
+		receipt.AnswerSeq = res.AnswerSeq
+		finished = &subagent.FinishedData{Receipt: receipt,
 			Child: child.ID(), ChildSession: css.ID(), StopReason: res.StopReason, Diagnostic: subagent.Truncate(res.Diagnostic, 500),
 		}
 	}
@@ -414,7 +438,7 @@ func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Sessi
 	}
 	select {
 	case e := <-ch:
-		out, stop := turnAnswer(css, e.Agent, in.ID)
+		out, stop, answerSeq := turnAnswer(css, e.Agent, in.ID)
 		if out == "" {
 			out = e.Text
 		}
@@ -426,7 +450,7 @@ func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Sessi
 			if strings.TrimSpace(out) == "" {
 				return subagent.Result{StopReason: subagent.StopFailed, Diagnostic: "child returned no answer"}
 			}
-			return subagent.Result{Output: out, StopReason: subagent.StopCompleted, Diagnostic: e.Error}
+			return subagent.Result{Output: out, AnswerSeq: answerSeq, StopReason: subagent.StopCompleted, Diagnostic: e.Error}
 		case "cancelled":
 			return subagent.Result{Output: out, StopReason: subagent.StopCancelled, Diagnostic: "child turn cancelled"}
 		default:
@@ -448,11 +472,11 @@ func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Sessi
 // TurnOutput returns the final assistant text agentID produced for input
 // inputID in ss (robust when several agents share the session).
 func TurnOutput(ss *session.Session, agentID, inputID string) string {
-	text, _ := turnAnswer(ss, agentID, inputID)
+	text, _, _ := turnAnswer(ss, agentID, inputID)
 	return text
 }
 
-func turnAnswer(ss *session.Session, agentID, inputID string) (text, stop string) {
+func turnAnswer(ss *session.Session, agentID, inputID string) (text, stop string, seq int64) {
 	in := false
 	for e := range ss.All() {
 		if e.Agent != agentID {
@@ -470,15 +494,15 @@ func turnAnswer(ss *session.Session, agentID, inputID string) (text, stop string
 			}
 			var m session.AssistantMessage
 			if e.Decode(&m) == nil {
-				text, stop = m.Message.Text(), m.Stop
+				text, stop, seq = m.Message.Text(), m.Stop, e.Seq
 			}
 		case session.TypeTurnEnd:
 			if in {
-				return text, stop
+				return text, stop, seq
 			}
 		}
 	}
-	return text, stop
+	return text, stop, seq
 }
 
 // lineage returns the spawn record that created ss (from its parent session).
@@ -690,6 +714,7 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 				if call.Session != nil {
 					req.ParentSession = call.Session.ID()
 					req.Depth = Depth(agents.Sessions(), call.Session) + 1
+					req.Revision = reviewBinding(agents, call, a.Agent)
 				}
 				if a.TaskID != "" && req.TaskID == "" {
 					return tools.Errorf("invalid task_id"), nil
