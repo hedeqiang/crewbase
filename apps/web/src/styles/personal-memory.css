@@ -9,11 +9,11 @@
 .pm-privacy svg { color: var(--seg-memory); }
 .pm-filter, .pm-settings, .pm-actions, .pm-by { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .pm-filter { margin: 16px 0 12px; }
-.pm-filter select, .pm-filter label, .pm-row textarea { border-radius: var(--r-8); border: 1px solid var(--border); background: var(--raised); color: var(--text); min-height: 36px; min-width: 0; padding: 0 10px; font: inherit; font-size: var(--fs-13); }
-.pm-filter select { appearance: auto; cursor: pointer; max-width: min(220px, 45%); text-overflow: ellipsis; }
-.pm-filter label { flex: 1; display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.pm-filter select, .pm-filter label, .pm-row textarea { border-radius: var(--r-8); border: 1px solid var(--border); background-color: var(--raised); color: var(--text); min-height: 36px; min-width: 0; font-size: var(--fs-13); }
+.pm-filter select { width: min(176px, 40%); text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.pm-filter label { flex: 1; display: flex; align-items: center; gap: 6px; color: var(--muted); padding: 0 10px; }
 .pm-filter input { min-width: 0; width: 100%; outline: none; background: transparent; border: none; color: var(--text); }
-.pm-filter label:focus-within, .pm-row textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); outline: none; }
+.pm-filter select:focus, .pm-filter label:focus-within, .pm-row textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); outline: none; }
 .pm-settings { font-size: var(--fs-12); padding: 8px 0; }
 .pm-settings b { font-size: var(--fs-13); overflow-wrap: anywhere; }
 .pm-settings span.muted { margin-right: auto; }
