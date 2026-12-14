@@ -2,7 +2,7 @@ import { useState } from "react";
 import { API } from "../../api";
 import type { MissPolicy, TriggerState } from "../../api/types";
 import { t } from "../../i18n";
-import { openSession, toast, toastError, useStore } from "../../store";
+import { openSession, toast, toastError, useStore, refreshSchedules } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { needsRemoval, triggerTime, type MissedItem } from "../missed";
 import { useMissed } from "../useMissedCount";
@@ -63,9 +63,9 @@ export function CatchUp() {
   };
   if (!items.length && !failed) return null;
   return (
-    <section aria-live="polite">
-      <div className="vsec">{t("catch.title", { n: items.length })}</div>
-      {failed && <p className="small errt">{t("catch.loadError")} <button type="button" className="linkbtn" onClick={refresh}>{t("catch.refresh")}</button></p>}
+    <section aria-live="polite" className="schedule-attention">
+      {items.length > 0 && <div className="vsec">{t("catch.title", { n: items.length })}</div>}
+      {failed && <p className="small errt">{t("catch.loadError")} <button type="button" className="linkbtn" onClick={refreshSchedules}>{t("catch.refresh")}</button></p>}
       {items.map((x) => (
         <div key={x.kind + x.id} className="box form" style={{ overflowWrap: "anywhere" }}>
           <b>{x.name}</b>

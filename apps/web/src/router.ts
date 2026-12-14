@@ -21,6 +21,7 @@
 // Older links keep working: #/session/<id>, #/settings/<section>[/<tab>],
 // #/library, and #/settings/library|auto (now in the 工作台).
 
+import { canLeaveEditor, hasUnsavedSettings, leaveEditor } from "./lib/editorGuard";
 import { getState, isSettingsSection, loadSession, setState, subscribe, toast, type DeskPage, type PanelTab, type SettingsSection, type State } from "./store";
 import { t } from "./i18n";
 
@@ -226,7 +227,10 @@ export function setOverlayCloser(f: OverlayCloser) {
   closeOverlay = f;
 }
 
-function onPop(e: Event) {
+let checkingLeave = false;
+
+async function onPop() {
+  if (checkingLeave) return;
   const l = parse(location.hash);
   if (!l) return;
   if (location.hash === shown) return;
@@ -241,7 +245,23 @@ function onPop(e: Event) {
     history.pushState({ crewbase: idx }, "", here() + shown);
     return;
   }
-  void e;
+  // A history traversal can emit both popstate and hashchange. Ask once,
+  // before applying either, and restore the old entry on cancellation.
+  if (hasUnsavedSettings() && (l.view !== "settings" || (l.section && l.section !== getState().settings))) {
+    checkingLeave = true;
+    const target = location.hash;
+    try {
+      const accepted = await canLeaveEditor();
+      if (target !== location.hash || !accepted) {
+        const current = history.state?.crewbase;
+        if (typeof current === "number" && current !== idx) history.go(idx - current);
+        else history.replaceState({ crewbase: idx }, "", here() + shown);
+        return;
+      }
+    } finally {
+      checkingLeave = false;
+    }
+  }
   if (typeof at === "number") idx = at;
   else {
     // a hash set from outside (tray, notification): a new entry
@@ -306,6 +326,6 @@ export function go(dir: -1 | 1) {
 export function leaveTo(view: Loc["view"]) {
   backTo(
     (l) => l.view === view,
-    () => setState({ view }),
+    () => leaveEditor(() => setState({ view })),
   );
 }

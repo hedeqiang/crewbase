@@ -1,3 +1,4 @@
+import { useUnsavedSettings } from "../unsaved";
 import { useState } from "react";
 import { Check, RotateCcw } from "lucide-react";
 import type { AgentView, DataSourceView } from "../../../api";
@@ -7,8 +8,8 @@ import { usesDatabase } from "./util";
 import { Avatar } from "../../Avatar";
 
 interface SecForm {
-  maxRows: number;
-  timeoutSec: number;
+  maxRows: string;
+  timeoutSec: string;
   autoMaskPii: boolean;
   blockExport: boolean;
   allowAgentTargetSwitch: boolean;
@@ -25,8 +26,8 @@ const splitList = (s: string) =>
 
 function formFrom(ds: DataSourceView): SecForm {
   return {
-    maxRows: ds.maxRows ?? 500,
-    timeoutSec: ds.timeoutSec ?? 15,
+    maxRows: String(ds.maxRows ?? 500),
+    timeoutSec: String(ds.timeoutSec ?? 15),
     autoMaskPii: !!ds.autoMaskPii,
     blockExport: !!ds.blockExternalExport,
     allowAgentTargetSwitch: !!ds.allowAgentTargetSwitch,
@@ -36,11 +37,11 @@ function formFrom(ds: DataSourceView): SecForm {
   };
 }
 
-/** What would be saved: limits clamped, lists trimmed. */
+/** What would be saved: validated limits and trimmed lists. */
 function normalize(f: SecForm) {
   return {
-    maxRows: Math.max(10, Math.min(5000, Number(f.maxRows) || 500)),
-    timeoutSec: Math.max(3, Math.min(120, Number(f.timeoutSec) || 15)),
+    maxRows: Number(f.maxRows),
+    timeoutSec: Number(f.timeoutSec),
     autoMaskPii: f.autoMaskPii,
     blockExternalExport: f.blockExport,
     allowAgentTargetSwitch: f.allowAgentTargetSwitch,
@@ -82,16 +83,28 @@ export function SecurityTab({
   const set = (patch: Partial<SecForm>) => setForm((f) => ({ ...f, ...patch }));
   const dirty = !sameForm(form, formFrom(ds));
 
+  useUnsavedSettings(dirty);
+  const limits = [
+    { key: "maxRows", label: t("ds.sec.maxRows"), min: 10, max: 5000 },
+    { key: "timeoutSec", label: t("ds.sec.timeout"), min: 3, max: 120 },
+  ] as const;
+  const fields = limits.map((field) => {
+    const value = Number(form[field.key]);
+    return { ...field, invalid: !Number.isInteger(value) || value < field.min || value > field.max };
+  });
+  const canSave = dirty && !saving && !fields.some((f) => f.invalid);
+
   const toggleAgent = (id: string) => set({ agents: form.agents.includes(id) ? form.agents.filter((x) => x !== id) : [...form.agents, id] });
 
   const save = async () => {
+    if (!canSave) return;
     const patch = normalize(form);
     setSaving(true);
     try {
       await onSave(patch);
-      setForm({
-        maxRows: patch.maxRows,
-        timeoutSec: patch.timeoutSec,
+      setForm((latest) => latest !== form ? latest : {
+        maxRows: String(patch.maxRows),
+        timeoutSec: String(patch.timeoutSec),
         autoMaskPii: patch.autoMaskPii,
         blockExport: patch.blockExternalExport,
         allowAgentTargetSwitch: patch.allowAgentTargetSwitch,
@@ -116,14 +129,14 @@ export function SecurityTab({
           </div>
         </div>
         <div className="ds-secgrid">
-          <label className="ds-field">
-            <span className="ds-flabel">{t("ds.sec.maxRows")}</span>
-            <input className="fi" type="number" min={10} max={5000} value={form.maxRows} onChange={(e) => set({ maxRows: Number(e.target.value) })} />
-          </label>
-          <label className="ds-field">
-            <span className="ds-flabel">{t("ds.sec.timeout")}</span>
-            <input className="fi" type="number" min={3} max={120} value={form.timeoutSec} onChange={(e) => set({ timeoutSec: Number(e.target.value) })} />
-          </label>
+          {fields.map(({ key, label, min, max, invalid }) => (
+            <label key={key} className="ds-field">
+              <span className="ds-flabel">{label}</span>
+              <input className="fi" type="number" min={min} max={max} required value={form[key]} aria-invalid={invalid}
+                aria-describedby={invalid ? "ds-limit-" + key : undefined} onChange={(e) => set({ [key]: e.target.value })} />
+              {invalid && <span id={"ds-limit-" + key} className="small errt" role="alert">{t("common.integerRange", { min, max })}</span>}
+            </label>
+          ))}
         </div>
         <label className="small ds-inline ds-check">
           <input type="checkbox" checked={form.autoMaskPii} onChange={(e) => set({ autoMaskPii: e.target.checked })} />
@@ -182,7 +195,7 @@ export function SecurityTab({
           <RotateCcw size={13} />
           {t("ds.sec.reset")}
         </button>
-        <button type="button" className="btn pri" disabled={!dirty || saving} onClick={() => void save()}>
+        <button type="button" className="btn pri" disabled={!canSave} onClick={() => void save()}>
           {t("ds.sec.save")}
         </button>
       </div>

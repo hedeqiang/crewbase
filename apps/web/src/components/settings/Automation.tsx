@@ -2,13 +2,13 @@ import "../../styles/22a-chat-to-routine.css";
 import { CatchUp, PolicyPicker, TriggerNote } from "./CatchUp";
 import { EmptyState } from "../EmptyState";
 import { Skeleton } from "../Skeleton";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Activity, Suspense, useEffect, useRef, useState } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { CalendarClock, ChevronRight, Pencil, Play, Plus, Trash, X } from "lucide-react";
 import { API, type Routine, type RoutineRun } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago, modeLabel, until } from "../../format";
-import { openSession, toast, toastError, useStore } from "../../store";
+import { openSession, toast, toastError, useStore, refreshSchedules } from "../../store";
 import { Avatar } from "../Avatar";
 import { Head } from "./Head";
 import { confirmDialog } from "../Confirm";
@@ -28,7 +28,14 @@ type Tab = AutomationTab;
 /** 设置 › 自动化: 例行巡检、工作流、长程目标、主动脉搏与晨报. */
 export function Automation() {
   const [focus] = useState(() => consumeAutomationFocus());
-  const [tab, setTab] = useState<Tab>(focus?.tab ?? "routines");
+  const [tab, selectTab] = useState<Tab>(focus?.tab ?? "routines");
+  // Keep an opened editor's draft across tabs. Activity disconnects polling
+  // and other effects while hidden. Unvisited tabs still load on demand.
+  const [visited, setVisited] = useState(() => new Set([tab]));
+  const setTab = (next: Tab) => {
+    if (!visited.has(next)) setVisited((prev) => new Set(prev).add(next));
+    selectTab(next);
+  };
   const unreadNudges = useStore((s) => s.unreadNudges);
   return (
     <>
@@ -54,17 +61,24 @@ export function Automation() {
         }
       />
       <CatchUp />
-      {tab === "routines" ? (
-        <Routines focus={focus?.tab === "routines" ? focus.id : undefined} />
-      ) : tab === "workflows" ? (
-        <Suspense fallback={<Skeleton kind="rows" />}>
-          <Workflows focus={focus?.tab === "workflows" ? focus.id : undefined} />
-        </Suspense>
-      ) : tab === "goals" ? (
+      {visited.has("routines") && (
+        <Activity mode={tab === "routines" ? "visible" : "hidden"}>
+          <Routines focus={focus?.tab === "routines" ? focus.id : undefined} />
+        </Activity>
+      )}
+      {visited.has("workflows") && (
+        <Activity mode={tab === "workflows" ? "visible" : "hidden"}>
+          <Suspense fallback={<Skeleton kind="rows" />}>
+            <Workflows focus={focus?.tab === "workflows" ? focus.id : undefined} />
+          </Suspense>
+        </Activity>
+      )}
+      {tab === "goals" && (
         <Suspense fallback={<Skeleton kind="rows" />}>
           <GoalsDash focus={focus?.tab === "goals" ? focus.id : undefined} />
         </Suspense>
-      ) : (
+      )}
+      {tab === "heartbeat" && (
         <Suspense fallback={<Skeleton kind="rows" />}>
           <HeartbeatDash focus={focus?.tab === "heartbeat" ? focus.id : undefined} />
         </Suspense>
@@ -141,7 +155,10 @@ function Routines({ focus }: { focus?: string }) {
   const [open, setOpen] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
-  const load = () => API.routines().then((r) => setList(r.routines ?? []), (e) => setErr(errMsg(e)));
+  const load = () => API.routines().then((r) => {
+    setErr(null);
+    setList(r.routines ?? []);
+  }, (e) => setErr(errMsg(e)));
   const scheduleTick = useStore((s) => s.scheduleTick);
   useEffect(() => { void load(); }, [scheduleTick]);
   useEffect(() => {
@@ -221,9 +238,10 @@ function Routines({ focus }: { focus?: string }) {
           </button>
         </div>
       )}
-      {edit && <RoutineForm init={edit} onCancel={() => setEdit(null)} onSaved={saved} />}
-      {err && <p className="small errt">{err}</p>}
-      {list && list.length === 0 && !edit && <EmptyState icon={<CalendarClock size={22} />} title={t("auto.noRoutines")} desc={t("es.routinesDesc")} />}
+      {edit && <RoutineForm key={edit.id ?? "new"} init={edit} onCancel={() => setEdit(null)} onSaved={saved} />}
+      {err && <p className="small errt" role="alert">{err} <button type="button" className="btn sm" onClick={refreshSchedules}>{t("common.retry")}</button></p>}
+      {!list && !err && <Skeleton kind="rows" />}
+      {!err && list && list.length === 0 && !edit && <EmptyState icon={<CalendarClock size={22} />} title={t("auto.noRoutines")} desc={t("es.routinesDesc")} />}
       <div className="cards">
         {list?.map((r) => {
           const a = agents[r.agent];
@@ -256,7 +274,7 @@ function Routines({ focus }: { focus?: string }) {
                   {t("auto.runs")}
                 </button>
                 <span className="sp" />
-                <button className="ix" type="button" aria-label={t("auto.edit")} title={t("auto.edit")} disabled={isBusy} onClick={() => setEdit(r)}>
+                <button className="ix" type="button" aria-label={t("auto.edit")} title={t("auto.edit")} disabled={isBusy || !!edit} onClick={() => setEdit(r)}>
                   <Pencil size={13} />
                 </button>
                 <button className="ix" type="button" aria-label={t("common.delete")} title={t("common.delete")} disabled={isBusy} onClick={() => void del(r)}>
@@ -276,7 +294,13 @@ export function RoutineForm({ init, onCancel, onSaved }: { init: Partial<Routine
   const [f, setF] = useState<Partial<Routine>>(init);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const set = (p: Partial<Routine>) => setF((x) => ({ ...x, ...p }));
+  const set = (p: Partial<Routine>) => {
+    setErr(null);
+    setF((x) => ({ ...x, ...p }));
+  };
+  const cancel = async () => {
+    if (JSON.stringify(f) === JSON.stringify(init) || await confirmDialog(t("files.discard"))) onCancel();
+  };
   const isNew = !init.id;
   const save = async () => {
     if (busy) return;
@@ -301,11 +325,11 @@ export function RoutineForm({ init, onCancel, onSaved }: { init: Partial<Routine
       <b>{isNew ? t("auto.newRoutine") : t("auto.editRoutine", { name: init.name ?? "" })}</b>
       <div className="fgrid">
         <label className="fl">{t("auto.name")}</label>
-        <input className="fi sm" value={f.name ?? ""} placeholder={t("auto.namePh")} onChange={(e) => set({ name: e.target.value })} />
+        <input className="fi sm" aria-label={t("auto.name")} value={f.name ?? ""} placeholder={t("auto.namePh")} onChange={(e) => set({ name: e.target.value })} />
         <label className="fl">{t("auto.agent")}</label>
         {isNew && !init.agent ? <AgentSelect value={f.agent ?? ""} onChange={(v) => set({ agent: v })} /> : <AgentName id={f.agent ?? ""} />}
         <label className="fl">{t("auto.prompt")}</label>
-        <textarea className="fi sm" rows={3} value={f.prompt ?? ""} placeholder={t("auto.promptPh")} onChange={(e) => set({ prompt: e.target.value })} />
+        <textarea className="fi sm" aria-label={t("auto.prompt")} rows={3} value={f.prompt ?? ""} placeholder={t("auto.promptPh")} onChange={(e) => set({ prompt: e.target.value })} />
         <label className="fl">{t("auto.schedule")}</label>
         <ScheduleField value={f.schedule ?? ""} onChange={(v) => set({ schedule: v })} />
         {f.schedule !== "webhook" && <><span /><PolicyPicker value={f.missPolicy} change={(missPolicy) => set({ missPolicy })} /></>}
@@ -322,7 +346,7 @@ export function RoutineForm({ init, onCancel, onSaved }: { init: Partial<Routine
         <button className="btn pri" type="button" disabled={busy} onClick={save}>
           {isNew ? t("auto.create") : t("common.save")}
         </button>
-        <button className="btn ghost" type="button" onClick={onCancel}>
+        <button className="btn ghost" type="button" disabled={busy} onClick={() => void cancel()}>
           {t("common.cancel")}
         </button>
       </div>

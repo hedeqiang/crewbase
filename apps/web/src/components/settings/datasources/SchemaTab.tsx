@@ -1,5 +1,6 @@
+import { FilterSearch } from "../../FilterSearch";
 import { useLayoutEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Database, Eye, EyeOff, Folder, FolderOpen, Play, RefreshCw, Search, Shield, Table2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Database, Eye, EyeOff, Folder, FolderOpen, Play, RefreshCw, Shield, Table2 } from "lucide-react";
 import type { DataSourceView, MaskMode, SchemaSnapshot } from "../../../api";
 import { t } from "../../../i18n";
 import { toast, toastError } from "../../../store";
@@ -200,10 +201,9 @@ export function SchemaTab({
   return (
     <div className="ds-schema-split">
       <div className="ds-tbl-rail">
-        <label className="ds-search">
-          <Search size={12} aria-hidden />
-          <input value={q} placeholder={t("ds.schemaSearch")} aria-label={t("ds.schemaSearch")} onChange={(e) => setQ(e.target.value)} />
-        </label>
+        <FilterSearch className="ds-search" value={q} label={t("ds.schemaSearch")} onChange={setQ} onSubmit={() => {
+          if (active) setSelTbl(active.name);
+        }} />
         <div className="ds-tbl-filters">
           <div className="ds-tbl-fgrp" role="group">
             <button type="button" className={statusFilter === "all" ? "on" : ""} aria-pressed={statusFilter === "all"} onClick={() => setStatusFilter("all")}>

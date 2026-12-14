@@ -1,3 +1,5 @@
+import { leaveEditor } from "../../lib/editorGuard";
+import { useUnsavedSettings } from "./unsaved";
 // 设置 › Git (features/git): push credentials per host (optional, vault
 // references only), GitHub (through the local gh), protected branches,
 // where sub-agents work, and how local reviews go. Every box is made of
@@ -39,7 +41,19 @@ export function GitPage() {
     );
   };
   useEffect(load, []);
-  if (!s || !saved) {
+  const parseProtected = (text: string) =>
+    text
+      .split(",")
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const normalizedDraft = s && {
+    ...s,
+    protected: parseProtected(protectedText),
+    remotes: s.remotes.map((r) => ({ ...r, host: r.host.trim(), credential: r.credential.trim() })),
+  };
+  const dirty = !!saved && !!normalizedDraft && JSON.stringify(normalizedDraft) !== JSON.stringify(saved);
+  useUnsavedSettings(dirty);
+  if (!s || !saved || !normalizedDraft) {
     return (
       <>
         <Head title={t("set.git")} sub={t("gitset.sub")} />
@@ -64,17 +78,6 @@ export function GitPage() {
       </>
     );
   }
-  const parseProtected = (text: string) =>
-    text
-      .split(",")
-      .map((x) => x.trim())
-      .filter(Boolean);
-  const normalizedDraft: GitSettings = {
-    ...s,
-    protected: parseProtected(protectedText),
-    remotes: s.remotes.map((r) => ({ ...r, host: r.host.trim(), credential: r.credential.trim() })),
-  };
-  const dirty = JSON.stringify(normalizedDraft) !== JSON.stringify(saved);
   const save = async () => {
     setBusy(true);
     try {
@@ -136,7 +139,7 @@ export function GitPage() {
           ))}
           {s.remotes.length > 0 && (
             <div className="srow gsfoot">
-              <button type="button" className="linkbtn small" onClick={() => setState({ settings: "vault" })}>{t("gitset.toVault")}</button>
+              <button type="button" className="linkbtn small" onClick={() => leaveEditor(() => setState({ settings: "vault" }))}>{t("gitset.toVault")}</button>
             </div>
           )}
         </div>

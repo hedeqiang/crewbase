@@ -5,7 +5,8 @@ import "../../styles/26-provider-detail.css";
 import { AddProviderDialog } from "./AddProvider";
 import { MagpieModelsDialog, ModelCatalog } from "./ModelSources";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { FilterSearch } from "../FilterSearch";
+import { Plus } from "lucide-react";
 import { Head } from "./Head";
 import { API, type ModelInfo, type ProviderView, type UserProvider } from "../../api";
 import { t, type Key } from "../../i18n";
@@ -179,10 +180,11 @@ export function Models() {
       ) : (
         <div className="pvwrap">
           <div className="pvlist">
-            <label className="search">
-              <Search size={14} />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("set.searchProviders")} />
-            </label>
+            <FilterSearch className="search" value={q} onChange={setQ} label={t("set.searchProviders")} onSubmit={() => {
+              const first = groups[0]?.[1][0];
+              if (first) setSel(first.id);
+            }} />
+            {q.trim() && !groups.length && <p className="small muted" role="status">{t("pal.empty")}</p>}
             {groups.map(([kind, ps]) => (
               <div key={kind}>
                 <div className="pvg">{t(`kind.${kind}` as Key)}</div>

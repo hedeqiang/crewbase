@@ -195,7 +195,11 @@ export function SessionList() {
   const connected = useStore((s) => s.connected);
   const profile = useStore((s) => s.profile);
   const [q, setQ] = useState("");
-  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const [folderState, setFolderState] = useState<Record<string, boolean>>({});
+  const [searchFolders, setSearchFolders] = useState<Record<string, boolean>>({});
+  // Search inside folded folders without changing the normal sidebar layout.
+  const folded = q.trim() ? searchFolders : folderState;
+  const setFolded = q.trim() ? setSearchFolders : setFolderState;
   const [deciding, setDeciding] = useState<Set<string>>(() => new Set());
   const plus = useMenu();
   const me = useMenu();
@@ -322,7 +326,7 @@ export function SessionList() {
           <Search size={14} />
           <input
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => { setQ(e.target.value); setSearchFolders({}); }}
             onKeyDown={(e) => {
               if (!isComposing(e) && e.key === "Escape" && q) {
                 e.preventDefault();

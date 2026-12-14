@@ -1,3 +1,4 @@
+import { leaveEditor } from "../lib/editorGuard";
 import "../styles/05-settings.css";
 import "../styles/07e-settings-extras.css";
 import "../styles/07h-add-provider.css";
@@ -16,8 +17,9 @@ import "../styles/23-quota-accounts.css";
 import "../styles/24-add-provider-page.css";
 import "../styles/26-hooks.css";
 import { useState } from "react";
-import { ChevronLeft, Search } from "lucide-react";
-import { NAV, SECTION_ICONS } from "./settings/nav";
+import { ChevronLeft } from "lucide-react";
+import { FilterSearch } from "./FilterSearch";
+import { availableSections, sectionKeywords, NAV, SECTION_ICONS } from "./settings/nav";
 import { Head, Row } from "./settings/Head";
 import { catLabel } from "./settings/labels";
 import { t, type Key } from "../i18n";
@@ -51,9 +53,6 @@ import { HooksPage } from "./settings/Hooks";
 
 
 
-/** What a phone may open in settings. */
-const MOBILE_SECTIONS = new Set<string>(["general", "keys", "approvals"]);
-
 export function Settings() {
   const sec = useStore((s) => s.settings);
   const list = useStore((s) => s.settingsList);
@@ -63,10 +62,21 @@ export function Settings() {
   const oaOn = useStore((s) => s.openArtifact);
   const adkOn = useStore((s) => s.artideck);
   // apps set up under 插件与技能 get a section once they are there
-  const shown = (id: string) => (id !== "docs" || docsOn) && (id !== "artifacts" || oaOn) && (id !== "artideck" || adkOn);
   const manage = useStore((s) => s.tier === "desktop");
   const [q, setQ] = useState("");
   const ql = q.trim().toLowerCase();
+  const sections = availableSections(manage, docsOn, oaOn, adkOn);
+  const matches = sections.filter((id) =>
+    !ql || [t(`set.${id}` as Key), ...sectionKeywords(id)].some((word) => word.toLowerCase().includes(ql)));
+  const select = (id: SettingsSection) => {
+    const open = () => setState({ settings: id, settingsList: false });
+    if (id === sec) open();
+    else leaveEditor(open);
+  };
+  const submit = () => {
+    const first = matches.find((id) => id === ql || t(`set.${id}` as Key).toLowerCase() === ql) ?? matches[0];
+    if (first) select(first);
+  };
   return (
     <div className={"setwrap" + (list ? " slist" : " spage")}>
       <nav className="snav" aria-label={t("tb.settings")}>
@@ -75,19 +85,16 @@ export function Settings() {
             <ChevronLeft size={16} />
             {t("set.back")}
           </button>
-          <label className="search sset">
-            <Search size={14} />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("set.search")} />
-          </label>
+          <FilterSearch className="search sset" label={t("set.search")} value={q} onChange={setQ} onSubmit={submit} />
         </div>
         {NAV.map((g) => {
-          const items = g.items.filter((i) => shown(i.id) && (manage || MOBILE_SECTIONS.has(i.id)) && (!ql || matchesSection(i.id, ql)));
+          const items = g.items.filter((i) => matches.includes(i.id));
           if (!items.length) return null;
           return (
             <div key={g.group} className="sgrp">
               <div className="sh">{t(g.group)}</div>
               {items.map((i) => (
-                <button key={i.id} type="button" aria-current={sec === i.id && !list} onClick={() => setState({ settings: i.id, settingsList: false })}>
+                <button key={i.id} type="button" aria-current={sec === i.id && !list} onClick={() => select(i.id)}>
                   {i.icon}
                   {t(`set.${i.id}` as Key)}
                   {i.id === "approvals" && n > 0 && <span className="sn">{n}</span>}
@@ -97,7 +104,7 @@ export function Settings() {
             </div>
           );
         })}
-        {ql && !NAV.some((g) => g.items.some((i) => shown(i.id) && (manage || MOBILE_SECTIONS.has(i.id)) && matchesSection(i.id, ql))) && (
+        {ql && !matches.length && (
           <p className="small muted snomatch">{t("set.searchNone")}</p>
         )}
       </nav>
@@ -108,7 +115,7 @@ export function Settings() {
       </button>
       <div className="vw" data-sec={sec} data-width={FULL_SECTIONS.has(sec) ? "full" : WIDE_SECTIONS.has(sec) ? "wide" : undefined}>
         {!manage && <p className="tiernote">{t("tier.mobileNote")}</p>}
-        {(sec === "general" || (!manage && !MOBILE_SECTIONS.has(sec))) && <General />}
+        {(sec === "general" || (!manage && !sections.includes(sec))) && <General />}
         {manage && sec === "models" && <Models />}
         {sec === "approvals" && <Approvals />}
         {manage && sec === "hooks" && <HooksPage />}
@@ -142,13 +149,6 @@ const WIDE_SECTIONS = new Set<string>(["market", "profile"]);
 /** pages with their own panes (a list beside details, a file browser) */
 const FULL_SECTIONS = new Set<string>(["models", "docs", "artifacts", "artideck", "datasources"]);
 
-
-/** A settings section matches its title or what is on the page (set.kw.*,
- *  comma-separated, in the current language). */
-function matchesSection(id: string, ql: string): boolean {
-  const kw = t(`set.kw.${id}` as Key);
-  return [t(`set.${id}` as Key), ...(kw.startsWith("set.kw.") ? [] : kw.split(","))].some((x) => x.trim().toLowerCase().includes(ql));
-}
 
 function Soon({ sec }: { sec: SettingsSection }) {
   return (

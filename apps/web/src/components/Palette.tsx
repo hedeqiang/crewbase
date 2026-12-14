@@ -1,7 +1,8 @@
 import "../styles/05b-palette.css";
+import { leaveEditor } from "../lib/editorGuard";
 import { keyLabel } from "../shortcuts";
 import { isComposing } from "../ime";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Bot, Hash, ListChecks, Monitor, PanelRight, Search, Shield, Square, SunMoon, MessageSquare } from "lucide-react";
 import { API, type SearchHit } from "../api";
 import { t, type Key } from "../i18n";
@@ -9,13 +10,15 @@ import { ago, modeLabel } from "../format";
 import { newChat, openDesk, openNewAgent, openSession, openSettings, sessionAgent, setState, setTheme, toast, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { SlotIcon, runCommand, useSlot } from "./UISlots";
-import { DESK, SECTIONS, SECTION_ICONS } from "./settings/nav";
+import { DESK, availableSections, sectionKeywords, SECTION_ICONS } from "./settings/nav";
 
 interface Item {
   group: string;
   icon: ReactNode;
   title: string;
   sub?: string;
+  keywords?: string[];
+  staysInView?: boolean;
   /** highlight this in the title (a message found) */
   mark?: string;
   run: () => void;
@@ -54,24 +57,39 @@ function PaletteInner() {
   const close = () => setState({ palette: false });
   const paletteCmds = useSlot("palette.command");
 
-  useEffect(() => inp.current?.focus(), []);
+  const manage = useStore((s) => s.tier === "desktop");
+  const docs = useStore((s) => !!s.agentDocs);
+  const artifacts = useStore((s) => s.openArtifact);
+  const artideck = useStore((s) => s.artideck);
+  useLayoutEffect(() => {
+    const previous = document.activeElement;
+    inp.current?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected && document.activeElement?.closest(".palette")) previous.focus({ preventScroll: true });
+    };
+  }, []);
 
   // messages: asked from the daemon as the person types (a moment after)
-  const [hits, setHits] = useState<{ q: string; list: SearchHit[] }>({ q: "", list: [] });
+  const [hits, setHits] = useState<{ q: string; list: SearchHit[]; failed?: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const query = q.trim();
+  const searchable = [...query].length >= 2;
+  const pending = searchable && hits?.q !== query;
+  const failed = hits?.q === query && hits.failed;
   useEffect(() => {
-    const ql = q.trim();
-    if ([...ql].length < 2) {
-      setHits({ q: "", list: [] });
-      return;
-    }
+    if (!searchable) return;
+    let active = true;
     const id = setTimeout(() => {
-      API.search(ql).then(
-        (r) => setHits({ q: ql, list: r.hits ?? [] }),
-        () => setHits({ q: ql, list: [] }),
+      API.search(query).then(
+        (r) => { if (active) setHits({ q: query, list: r.hits ?? [] }); },
+        () => { if (active) setHits({ q: query, list: [], failed: true }); },
       );
     }, 180);
-    return () => clearTimeout(id);
-  }, [q]);
+    return () => {
+      active = false;
+      clearTimeout(id);
+    };
+  }, [query, searchable, attempt]);
 
   const items = useMemo(() => {
     const it: Item[] = [];
@@ -89,17 +107,18 @@ function PaletteInner() {
         run: () => openSession(r.session),
       });
     for (const d of DESK) it.push({ group: t("desk.title"), icon: d.icon, title: t(d.title), run: () => openDesk(d.id) });
-    for (const s of SECTIONS) it.push({ group: t("pal.settings"), icon: SECTION_ICONS[s], title: t(`set.${s}` as Key), run: () => openSettings(s) });
+    for (const s of availableSections(manage, docs, artifacts, artideck)) it.push({ keywords: sectionKeywords(s), group: t("pal.settings"), icon: SECTION_ICONS[s], title: t(`set.${s}` as Key), run: () => openSettings(s) });
     it.push({ group: t("pal.commands"), icon: <MessageSquare size={16} />, title: t("list.newChat"), sub: keyLabel("newChat"), run: () => void newChat() });
     it.push({ group: t("pal.commands"), icon: <Bot size={16} />, title: t("pal.cmd.newAgent"), sub: keyLabel("newAgent"), run: () => openNewAgent() });
     const nextTheme = theme === "system" ? "light" : theme === "light" ? "dark" : "system";
-    it.push({ group: t("pal.commands"), icon: <SunMoon size={16} />, title: t("pal.cmd.theme", { theme: t(`theme.${nextTheme}`) }), run: () => setTheme(nextTheme) });
+    it.push({ group: t("pal.commands"), staysInView: true, icon: <SunMoon size={16} />, title: t("pal.cmd.theme", { theme: t(`theme.${nextTheme}`) }), run: () => setTheme(nextTheme) });
     it.push({ group: t("pal.commands"), icon: <PanelRight size={16} />, title: t("pal.cmd.panel"), run: () => setState((s) => ({ panelOpen: !s.panelOpen, view: "chat" })) });
     if (cur) {
       for (const m of ["ask", "sandbox", "host"] as const)
         if (m !== cur.effectiveMode)
           it.push({
             group: t("pal.commands"),
+            staysInView: m !== "host",
             icon: m === "host" ? <Monitor size={16} /> : <Shield size={16} />,
             title: t("pal.cmd.mode", { mode: modeLabel(m) }),
             sub: cur.name,
@@ -109,15 +128,15 @@ function PaletteInner() {
             },
           });
       if (cur.status === "running" || cur.status === "waiting")
-        it.push({ group: t("pal.commands"), icon: <Square size={16} />, title: t("pal.cmd.stop", { name: cur.name }), run: () => void API.action(cur.id, "stop") });
+        it.push({ group: t("pal.commands"), staysInView: true, icon: <Square size={16} />, title: t("pal.cmd.stop", { name: cur.name }), run: () => void API.action(cur.id, "stop") });
     }
     for (const c of paletteCmds)
       it.push({ group: t("ui.pluginCmd"), icon: <SlotIcon name={c.icon} size={16} />, title: c.title || c.key, sub: c.desc || c.owner, run: () => void runCommand(c, current ?? "") });
     const ql = q.trim().toLowerCase();
     if (!ql) return it;
-    const found = it.filter((x) => x.title.toLowerCase().includes(ql) || x.sub?.toLowerCase().includes(ql) || x.group.toLowerCase().includes(ql));
+    const found = it.filter((x) => x.keywords?.some((word) => word.toLowerCase().includes(ql)) || x.title.toLowerCase().includes(ql) || x.sub?.toLowerCase().includes(ql) || x.group.toLowerCase().includes(ql));
     // then the messages that say it
-    if (hits.q && hits.q.toLowerCase() === ql)
+    if (hits?.q === q.trim())
       for (const h of hits.list) {
         const where = sessions[h.session];
         const owner = sessionAgent(h.session);
@@ -136,44 +155,55 @@ function PaletteInner() {
         });
       }
     return found;
-  }, [agents, sessions, approvals, current, theme, q, paletteCmds, hits]);
+  }, [agents, sessions, approvals, current, theme, q, paletteCmds, hits, manage, docs, artifacts, artideck]);
 
-  useEffect(() => setSel(0), [q]);
+  const selected = Math.max(0, Math.min(sel, items.length - 1));
   useEffect(() => {
     listRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [sel]);
+  }, [selected, items.length, q]);
 
   const runAt = (i: number) => {
     const x = items[i];
     if (!x) return;
     close();
-    x.run();
+    if (x.staysInView) x.run();
+    else leaveEditor(x.run);
   };
 
   let lastGroup = "";
   return (
     <>
-      <div className="scrim" onClick={close} />
+      <div className="scrim" onMouseDown={(e) => e.preventDefault()} onClick={close} />
       <div className="palette" role="dialog" aria-modal="true" aria-label={t("keys.palette")}>
         <label className="pin">
           <Search size={16} />
           <input
             ref={inp}
             value={q}
+            role="combobox"
+            aria-expanded="true"
+            aria-label={t("pal.placeholder")}
+            aria-controls="palette-options"
+            aria-activedescendant={items.length ? `palette-option-${selected}` : undefined}
             placeholder={t("pal.placeholder")}
             autoComplete="off"
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (next.trim() !== query) setHits(null);
+              setQ(next);
+              setSel(0);
+            }}
             onKeyDown={(e) => {
               if (isComposing(e)) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSel((s) => Math.min(items.length - 1, s + 1));
+                if (items.length) setSel(Math.min(items.length - 1, selected + 1));
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setSel((s) => Math.max(0, s - 1));
+                setSel(Math.max(0, selected - 1));
               } else if (e.key === "Enter") {
                 e.preventDefault();
-                runAt(sel);
+                runAt(selected);
               } else if (e.key === "Escape") {
                 e.preventDefault();
                 close();
@@ -181,15 +211,15 @@ function PaletteInner() {
             }}
           />
         </label>
-        <div className="plist" role="listbox" ref={listRef}>
-          {items.length === 0 && <p className="small" style={{ padding: "10px 12px", margin: 0 }}>{t("pal.empty")}</p>}
+        <div className="plist" role="listbox" id="palette-options" ref={listRef} aria-busy={pending}>
+          {!pending && !failed && items.length === 0 && <p className="small" style={{ padding: "10px 12px", margin: 0 }}>{t("pal.empty")}</p>}
           {items.map((x, i) => {
             const head = x.group !== lastGroup ? <div className="pg">{x.group}</div> : null;
             lastGroup = x.group;
             return (
               <div key={i}>
                 {head}
-                <button className="pi" type="button" role="option" aria-selected={i === sel} onMouseMove={() => setSel(i)} onClick={() => runAt(i)}>
+                <button className="pi" type="button" role="option" id={`palette-option-${i}`} tabIndex={-1} aria-selected={i === selected} onMouseMove={() => setSel(i)} onClick={() => runAt(i)}>
                   {x.icon}
                   {x.mark ? (
                     <span className="g msg">
@@ -209,6 +239,15 @@ function PaletteInner() {
             );
           })}
         </div>
+        {(failed || pending) && (
+          <div className="pfoot" role="status">
+            {failed ? <>{t("pal.failed")}<button type="button" className="btn sm" onClick={() => {
+              inp.current?.focus();
+              setHits(null);
+              setAttempt((x) => x + 1);
+            }}>{t("common.retry")}</button></> : t("pal.searching")}
+          </div>
+        )}
         <div className="pfoot">
           <span>{t("pal.select")}</span>
           <span>{t("pal.open")}</span>

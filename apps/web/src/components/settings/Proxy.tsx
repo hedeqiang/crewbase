@@ -1,3 +1,4 @@
+import { useUnsavedSettings } from "./unsaved";
 // 设置 › 网络代理 (features/proxy): an HTTP, HTTPS or SOCKS5 proxy for every
 // outbound connection Crewbase makes, local addresses direct.
 //
@@ -108,6 +109,7 @@ export function ProxyPage() {
       a.bypass.join(",") !== saved.bypass.join(",")
     );
   }, [d, saved]);
+  useUnsavedSettings(dirty);
 
   if (!d || !saved)
     return (

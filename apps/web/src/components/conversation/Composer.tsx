@@ -1,3 +1,4 @@
+import { acknowledgeComposer, emptyComposer, updatePicks, type ComposerDraft } from "../../lib/composerDraft";
 import { ReplyChip } from "../MsgExtras";
 import { runShortcut } from "../../actions";
 import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
@@ -9,9 +10,9 @@ import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type Chann
 import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
-import { getState, hasModels, newChat, openConnect, openSettings, setDraftState, setModelOverride, setReply, setState, toast, toastError, useDraft, useStore } from "../../store";
+import { getState, hasModels, newChat, openConnect, openSettings, setDraftState, updateComposer, setModelOverride, setReply, setState, toast, toastError, useDraft, useStore } from "../../store";
 import { cloudVoice, dictate, dictationSupported, primeVoice } from "../../voice";
-import { addFiles, addLibraryFile, clearFiles, filesFrom, LIB_DRAG, libraryFrom, PendingChips } from "../Attachments";
+import { addFiles, addLibraryFile, removeFiles, filesFrom, LIB_DRAG, libraryFrom, PendingChips } from "../Attachments";
 import { activeModel, exhaustedHint, exhaustedLabel, modeLabel, shortModelEffort, isExhausted } from "../../format";
 import { Avatar, bubbleColor, bubbleVars } from "../Avatar";
 import { Popover, useMenu } from "../Popover";
@@ -95,17 +96,16 @@ export function Composer({
   // the skills / tool families picked for the next message
   const [slash, setSlash] = useState<string | null>(null);
   const [ssel, setSsel] = useState(0);
-  const [picks, setPicks] = useState<SlashPick[]>([]);
-  // a picked prompt template's arguments (for the fields on its chip), and
-  // the one a send found empty
-  const argDefs = useRef(new Map<string, SlashItem["args"]>());
+  const options = useStore((s) => s.composers[sessionId] ?? emptyComposer);
+  const { picks, args, sending } = options;
   const [missing, setMissing] = useState<string | null>(null);
-  // 模型擂台: the models the next message goes to (null: arena mode off)
-  const [arena, setArena] = useState<string[] | null>(null);
-  // 长程目标模式: sending starts an autonomous multi-round goal directly
-  const [goalMode, setGoalMode] = useState(false);
-  // 计划模式 (/plan): agent explores read-only first and submits an interactive Plan Review Card
-  const [planMode, setPlanMode] = useState(false);
+  const arena = Array.isArray(options.mode) ? options.mode : null;
+  const goalMode = options.mode === "goal";
+  const planMode = options.mode === "plan";
+  const setDraftMode = (mode: ComposerDraft["mode"]) => updateComposer(sessionId, (o) => ({ ...o, mode }));
+  const setSending = (value: boolean) => updateComposer(sessionId, (o) => ({ ...o, sending: value }));
+  const setPicks = (change: (list: SlashPick[]) => SlashPick[], defs?: SlashItem["args"]) =>
+    updateComposer(sessionId, (o) => updatePicks(o, change(o.picks), defs));
   // Secret paste/send guard: pauses sending when plaintext API keys are detected
   // so the user can encrypt them into the vault and send safe references instead.
   const [secretGuard, setSecretGuard] = useState<{
@@ -122,7 +122,6 @@ export function Composer({
   const plain = !channel && agent.kind === "chat";
   const viewer = useStore((s) => s.tier === "viewer");
   const bubbles = useStore((s) => s.bubbles);
-  const [sending, setSending] = useState(false);
   const [hostBusy, setHostBusy] = useState(false);
   const pending = useStore((s) => s.attach[sessionId]) ?? NO_FILES;
   const [dragging, setDragging] = useState(false);
@@ -143,11 +142,8 @@ export function Composer({
 
   useEffect(() => {
     ta.current?.focus();
-    setPicks([]);
     setSlash(null);
     setMention(null);
-    setArena(null);
-    setGoalMode(false);
     setSecretGuard(null);
   }, [sessionId]);
 
@@ -238,8 +234,7 @@ export function Composer({
       const next = before && after && !/\s$/.test(before) ? before + " " + after : before + after;
       setDraft(next);
       setMention(null);
-      setArena(null);
-      setGoalMode(true);
+      setDraftMode("goal");
       caretAfter.current = before.length;
       return;
     }
@@ -304,21 +299,17 @@ export function Composer({
   const sendKey = comboLabel(enterSends() ? "enter" : "mod+enter");
   const canSend = arena ? !!draft.trim() && arena.length >= ARENA_MIN : (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")) && !pending.some((f) => f.state === "up");
   const openArena = () => {
-    setGoalMode(false);
-    setPlanMode(false);
-    void import("./Arena").then((m) => setArena(m.defaultArena(models, shown, channel, agents)));
+    void import("./Arena").then((m) => {
+      if (ta.current && (getState().composers[sessionId] ?? emptyComposer) === options) setDraftMode(m.defaultArena(models, shown, channel, agents));
+    });
     setTimeout(() => ta.current?.focus(), 0);
   };
   const toggleGoalMode = () => {
-    setArena(null);
-    setPlanMode(false);
-    setGoalMode((v) => !v);
+    setDraftMode(goalMode ? null : "goal");
     setTimeout(() => ta.current?.focus(), 0);
   };
   const togglePlanMode = () => {
-    setArena(null);
-    setGoalMode(false);
-    setPlanMode((v) => !v);
+    setDraftMode(planMode ? null : "plan");
     setTimeout(() => ta.current?.focus(), 0);
   };
   const roundtable = isRoundtable(channel, agents);
@@ -339,6 +330,22 @@ export function Composer({
     const queue = !steer;
     const text = (opts?.overrideText ?? draft).trim();
     const ready = pending.filter((f) => f.state === "ok" && f.att);
+    const reply = getState().replyTo[sessionId];
+    const acknowledge = () => {
+      const state = getState();
+      if ((state.drafts[sessionId] ?? "") === draft) {
+        setDraft("");
+        setMention(null);
+        setSlash(null);
+      }
+      if (reply && state.replyTo[sessionId] === reply) setReply(sessionId, null);
+      removeFiles(sessionId, ready.map((file) => file.id));
+      updateComposer(sessionId, (current) => acknowledgeComposer(current, options));
+    };
+    const finish = () => {
+      setSending(false);
+      if (document.activeElement === document.body && !document.querySelector('[aria-modal="true"]')) ta.current?.focus();
+    };
     if (arena) {
       // the same task to each picked model, side by side
       if (!text || sending || archived) return;
@@ -354,14 +361,11 @@ export function Composer({
       try {
         await ArenaAPI.start(sessionId, { text, models: arena, agent: channel ? undefined : agent.id });
         rememberArena(arena);
-        setDraft("");
-        setReply(sessionId, null);
-        setArena(null);
+        acknowledge();
       } catch (e) {
         toast(t("arena.startFailed", { error: errMsg(e) }), "error");
       } finally {
-        setSending(false);
-        ta.current?.focus();
+        finish();
       }
       return;
     }
@@ -376,6 +380,7 @@ export function Composer({
         } catch {
           /* fall back to local uniqueness only */
         }
+        if (getState().drafts[sessionId] !== draft) return;
         const used = new Set(existing);
         const items = detected.map((d) => {
           const name = uniqueName(d.suggestedName, used);
@@ -387,7 +392,7 @@ export function Composer({
       }
     }
     for (const p of picks) {
-      const need = p.kind === "prompt" ? (argDefs.current.get(p.name) ?? []).find((a) => a.required && !p.args?.[a.name]?.trim()) : undefined;
+      const need = p.kind === "prompt" ? (args[p.name] ?? []).find((a) => a.required && !p.args?.[a.name]?.trim()) : undefined;
       if (need) {
         setMissing(p.name + "/" + need.name);
         toast(t("slash.needArg", { arg: need.name, name: p.name.slice(p.name.indexOf("/") + 1) }));
@@ -411,7 +416,7 @@ export function Composer({
         : text;
     if (asGoal && !sendText) {
       if (inlineGoal) {
-        setGoalMode(true);
+        setDraftMode("goal");
         setDraft("");
         setMention(null);
         ta.current?.focus();
@@ -422,7 +427,7 @@ export function Composer({
     }
     if (asPlan && !sendText) {
       if (inlinePlan) {
-        setPlanMode(true);
+        setDraftMode("plan");
         setDraft("");
         setSlash(null);
         ta.current?.focus();
@@ -434,18 +439,14 @@ export function Composer({
     setSending(true);
     if (channel) {
       try {
-        const r = await API.postChannel(sessionId, text, getState().replyTo[sessionId], picks.length ? picks : undefined);
-        setDraft("");
-        setReply(sessionId, null);
-        setMention(null);
-        setPicks([]);
+        const r = await API.postChannel(sessionId, text, reply, picks.length ? picks : undefined);
+        acknowledge();
         const who = agents[r.agent]?.name ?? r.agent;
         toast(r.position > 0 ? t("ch.queued", { name: who, n: r.position }) : t("ch.sentTo", { name: who }));
       } catch (e) {
         toast(t("chat.sendFailed", { error: errMsg(e) }), "error");
       } finally {
-        setSending(false);
-        ta.current?.focus();
+        finish();
       }
       return;
     }
@@ -466,18 +467,11 @@ export function Composer({
         model: override ?? undefined,
         session: sessionId === agent.session ? undefined : sessionId,
         attachments: ready.length ? ready.map((f) => ({ path: f.att!.path, name: f.att!.name })) : undefined,
-        reply: getState().replyTo[sessionId],
+        reply,
         use: effectivePicks.length ? effectivePicks : undefined,
       });
-      setDraft("");
-      setReply(sessionId, null);
-      clearFiles(sessionId);
-      setPicks([]);
-      if (asPlan) {
-        setPlanMode(false);
-      }
+      acknowledge();
       if (asGoal) {
-        setGoalMode(false);
         toast(t("goal.startedToast"));
       } else if (wasBusy && busy && !queue) {
         // a queued message shows above the composer; say only what is not seen there
@@ -486,8 +480,7 @@ export function Composer({
     } catch (e) {
       toast(t("chat.sendFailed", { error: errMsg(e) }), "error");
     } finally {
-      setSending(false);
-      ta.current?.focus();
+      finish();
     }
   };
 
@@ -528,6 +521,7 @@ export function Composer({
       const steer = secretGuard.steer;
       setSecretGuard(null);
       toast(t("sec.guardSavedToast", { n: entries.length }));
+      if (getState().drafts[sessionId] !== draft) return;
       await send(steer, { overrideText: sanitized, bypassSecretCheck: true });
     } catch (e) {
       toast(t("sec.guardStoreFailed", { error: errMsg(e) }), "error");
@@ -597,8 +591,7 @@ export function Composer({
     else {
       const p = pickOf(it);
       if (!p) return;
-      if (it.kind === "prompt") argDefs.current.set(p.name, it.args);
-      setPicks((l) => (l.some((x) => x.kind === p.kind && x.name === p.name) ? l : [...l, p]));
+      setPicks((l) => (l.some((x) => x.kind === p.kind && x.name === p.name) ? l : [...l, p]), it.args);
       // a template with arguments: its first field
       if (it.args?.length) setTimeout(() => document.querySelector<HTMLInputElement>(".pickchip.withargs:last-child .pkarg input")?.focus(), 30);
     }
@@ -740,7 +733,7 @@ export function Composer({
         <PickChips
           picks={picks}
           missing={missing}
-          argsOf={(p) => argDefs.current.get(p.name)}
+          argsOf={(p) => args[p.name]}
           onRemove={(p) => setPicks((l) => l.filter((x) => x !== p))}
           onArgs={(p, args) => {
             setMissing(null);
@@ -749,7 +742,7 @@ export function Composer({
         />
         {arena && (
           <Suspense fallback={null}>
-            <ArenaBar picked={arena} setPicked={setArena} draft={draft} onClose={() => setArena(null)} />
+            <ArenaBar picked={arena} setPicked={setDraftMode} draft={draft} onClose={() => setDraftMode(null)} />
           </Suspense>
         )}
         {slashOpen && (
@@ -893,12 +886,12 @@ export function Composer({
               }
               if (goalMode) {
                 e.preventDefault();
-                setGoalMode(false);
+                setDraftMode(null);
                 return;
               }
               if (planMode) {
                 e.preventDefault();
-                setPlanMode(false);
+                setDraftMode(null);
                 return;
               }
             }
@@ -929,19 +922,19 @@ export function Composer({
             if (e.key === "Escape" && goalMode) {
               e.preventDefault();
               e.stopPropagation();
-              setGoalMode(false);
+              setDraftMode(null);
               return;
             }
             if (e.key === "Escape" && planMode) {
               e.preventDefault();
               e.stopPropagation();
-              setPlanMode(false);
+              setDraftMode(null);
               return;
             }
             if (e.key === "Escape" && arena) {
               e.preventDefault();
               e.stopPropagation();
-              setArena(null);
+              setDraftMode(null);
               return;
             }
             // ⌘Enter sends; with 「Enter 发送」 on, plain Enter sends and
@@ -1030,7 +1023,7 @@ export function Composer({
           )}
           {/* a 模型圆桌 puts the same question to its members' models */}
           {roundtable && !archived && (
-            <button className={"cbtn arbtn" + (arena ? " on" : "")} type="button" aria-pressed={!!arena} title={t("slash.cmd.arena")} onClick={() => (arena ? setArena(null) : openArena())}>
+            <button className={"cbtn arbtn" + (arena ? " on" : "")} type="button" aria-pressed={!!arena} title={t("slash.cmd.arena")} onClick={() => (arena ? setDraftMode(null) : openArena())}>
               <Swords size={15} />
               <span className="lbl">{t("arena.short")}</span>
             </button>

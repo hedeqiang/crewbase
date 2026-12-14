@@ -104,7 +104,7 @@ export function StudioTabs({
     active.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [tab, ds.id]);
   const item = (k: StudioTab, icon: ReactNode, label: string, n?: ReactNode) => (
-    <button type="button" ref={tab === k ? active : undefined} role="tab" id={tabId(k)} aria-label={label} title={label} aria-selected={tab === k} aria-controls={PANEL_ID} onClick={() => onTab(k)}>
+    <button type="button" ref={tab === k ? active : undefined} role="tab" tabIndex={tab === k ? 0 : -1} id={tabId(k)} aria-label={label} title={label} aria-selected={tab === k} aria-controls={PANEL_ID} onClick={() => onTab(k)}>
       {icon}
       <span className="ds-tab-label">{label}</span>
       <span className="ds-tab-short">{k === "metrics" ? label : t(`ds.tab.short.${k}`)}</span>

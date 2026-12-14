@@ -6,6 +6,7 @@ import { API, MemAPI, type AgentView, desktop, initToken, mobile, openExternal, 
 import { t } from "./i18n";
 import { applyTheme, connectEvents, disconnectEvents, dismissToast, docsEmbeddable, getState, isDocsLink, openDesk, openDocs, resync, sessionAgent, setState, type Toast, useStore } from "./store";
 import { leaveTo, setOverlayCloser, startRouter } from "./router";
+import { navigateTabs } from "./lib/tabNavigation";
 import { actionOf } from "./shortcuts";
 import { isComposing } from "./ime";
 import { runShortcut } from "./actions";
@@ -33,6 +34,8 @@ const NewChannel = lazyRetry(() => import("./components/NewChannel").then((m) =>
 const UpdateNotes = lazyRetry(() => import("./components/Update").then((m) => ({ default: m.UpdateNotes })));
 const TokenScreen = lazyRetry(() => import("./components/TokenScreen").then((m) => ({ default: m.TokenScreen })));
 const PairScreen = lazyRetry(() => import("./components/PairScreen").then((m) => ({ default: m.PairScreen })));
+
+const MODAL_SELECTOR = ".modal, [role=alertdialog], [role=dialog][aria-modal=true]";
 
 export function App() {
   const authed = useStore((s) => s.authed);
@@ -171,15 +174,15 @@ function Shell() {
       const el = e.target as HTMLElement | null;
       const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
       // while a shortcut is being recorded in settings, keys belong to it
-      if (el?.closest?.("[data-recording]")) return;
+      if (el?.closest?.("[data-recording]") || navigateTabs(e, el)) return;
       if (e.key === "Tab") {
         // a <Dialog> keeps Tab inside itself (Dialog.tsx): not trapped twice
         if (el?.closest?.("[data-focus-trap]")) return;
         // focus stays in the topmost dialog
-        const dlgs = Array.from(document.querySelectorAll<HTMLElement>(".modal, [role=alertdialog], [role=dialog][aria-modal=true]"));
+        const dlgs = Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR));
         const dlg = dlgs[dlgs.length - 1];
         if (!dlg) return;
-        const f = Array.from(dlg.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter((x) => x.offsetParent !== null);
+        const f = Array.from(dlg.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter((x) => x.tabIndex >= 0 && x.offsetParent !== null);
         if (f.length === 0) return;
         const i = f.indexOf(document.activeElement as HTMLElement);
         if (i === -1 || (e.shiftKey && i === 0) || (!e.shiftKey && i === f.length - 1)) {
@@ -197,6 +200,8 @@ function Shell() {
       const id = actionOf(e, typing);
       if (!id) return;
       e.preventDefault();
+      // Global navigation would unmount the open editor and discard its form.
+      if (document.querySelector(MODAL_SELECTOR) && !(id === "palette" && getState().palette)) return;
       runShortcut(id);
     };
     window.addEventListener("keydown", key);

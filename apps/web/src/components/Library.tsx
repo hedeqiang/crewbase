@@ -1,3 +1,4 @@
+import { FilterSearch } from "./FilterSearch";
 import "../styles/11-library.css";
 // 文档库: the team's documents — what people uploaded, what agents saved and
 // the images and videos they generated (features/library). A full page for
@@ -25,7 +26,6 @@ import {
   Lock,
   Paperclip,
   RotateCcw,
-  Search,
   Sparkles,
   Trash2,
   Upload,
@@ -346,15 +346,7 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
 
         <section className="libmain">
           <div className="libbar">
-            <label className="search">
-              <Search size={14} />
-              <input value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder={t("lib.search")} />
-              {f.q && (
-                <button className="ix" type="button" aria-label={t("lib.clear")} onClick={() => setF({ ...f, q: "" })}>
-                  <X size={12} />
-                </button>
-              )}
-            </label>
+            <FilterSearch className="search" value={f.q} onChange={(q) => setF({ ...f, q })} label={t("lib.search")} />
             <span className="seg">
               <button type="button" aria-pressed={!showGrid} aria-label={t("lib.viewList")} title={t("lib.viewList")} onClick={() => setView(false)}>
                 <List size={14} />
@@ -375,7 +367,7 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
           )}
           <div className="libscroll">
             {err ? (
-              <p className="small libmsg">{err}</p>
+              <p className="small libmsg" role="alert">{err} <button type="button" className="btn sm" onClick={reload}>{t("common.retry")}</button></p>
             ) : items === null ? (
               <Skeleton kind="rows" />
             ) : items.length === 0 ? (
@@ -893,16 +885,13 @@ function Versions({ team, it, versions, onRestored }: { team: string; it: LibIte
 export function LibraryTab() {
   const team = useStore((s) => s.team);
   const [f, setF] = useState<Filter>({ q: "", folder: "", source: "", tag: "" });
-  const { items, err } = useLibrary(team, f);
+  const { items, err, reload } = useLibrary(team, f);
   const target = useTarget();
   const agentName = useAgentName();
   return (
     <div className="libtab">
       <div className="libtabbar">
-        <label className="search">
-          <Search size={13} />
-          <input value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} placeholder={t("lib.search")} />
-        </label>
+        <FilterSearch className="search" value={f.q} onChange={(q) => setF({ ...f, q })} label={t("lib.search")} />
         <button className="ix" type="button" title={t("lib.openPage")} aria-label={t("lib.openPage")} onClick={() => openLibrary()}>
           <ExternalLink size={14} />
         </button>
@@ -919,7 +908,7 @@ export function LibraryTab() {
       </div>
       <div className="libtabl">
         {err ? (
-          <p className="small libmsg">{err}</p>
+          <p className="small libmsg" role="alert">{err} <button type="button" className="btn sm" onClick={reload}>{t("common.retry")}</button></p>
         ) : items === null ? (
           <Skeleton kind="rows" />
         ) : items.length === 0 ? (

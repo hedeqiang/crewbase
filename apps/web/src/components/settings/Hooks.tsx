@@ -6,6 +6,9 @@ import { t, type Key } from "../../i18n";
 import { toast, toastError, useStore } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { Skeleton } from "../Skeleton";
+import { errMsg } from "../../lib/errors";
+import { leaveEditor } from "../../lib/editorGuard";
+import { useUnsavedSettings } from "./unsaved";
 import { Head } from "./Head";
 
 const EVENTS: HookEvent[] = ["PreToolUse", "PostToolUse", "Stop"];
@@ -89,6 +92,10 @@ export function HooksPage() {
   const [hooks, setHooks] = useState<LifecycleHook[] | null>(null);
   const [filter, setFilter] = useState<"all" | HookEvent>("all");
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [original, setOriginal] = useState<Draft | null>(null);
+  const [loadError, setLoadError] = useState("");
+  useUnsavedSettings(!!draft && JSON.stringify(original) !== JSON.stringify(draft));
+  const invalidTimeout = !!draft && (!Number.isInteger(draft.timeoutSec) || draft.timeoutSec < 1 || draft.timeoutSec > 120);
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, HookRunResult>>({});
@@ -98,9 +105,9 @@ export function HooksPage() {
     try {
       const r = await API.lifecycleHooks();
       setHooks(r.hooks ?? []);
+      setLoadError("");
     } catch (e) {
-      toastError(e);
-      setHooks([]);
+      setLoadError(errMsg(e));
     }
   };
 
@@ -120,9 +127,13 @@ export function HooksPage() {
     return agents.find((a) => a.id === id)?.name || id;
   };
 
-  const openCreate = () => setDraft({ ...EMPTY_DRAFT });
+  const openDraft = (next: Draft | null) => leaveEditor(() => {
+    setOriginal(next);
+    setDraft(next);
+  });
+  const openCreate = () => openDraft({ ...EMPTY_DRAFT });
   const openEdit = (h: LifecycleHook) =>
-    setDraft({
+    openDraft({
       id: h.id,
       name: h.name,
       description: h.description ?? "",
@@ -135,7 +146,7 @@ export function HooksPage() {
     });
 
   const saveDraft = async () => {
-    if (!draft) return;
+    if (!draft || invalidTimeout || saving) return;
     setSaving(true);
     try {
       const body: LifecycleHookInput = {
@@ -145,7 +156,7 @@ export function HooksPage() {
         matcher: draft.event === "Stop" ? "" : draft.matcher.trim(),
         agent: draft.agent,
         command: draft.command.trim(),
-        timeoutSec: Math.max(1, Math.min(120, Number(draft.timeoutSec) || 15)),
+        timeoutSec: draft.timeoutSec,
         enabled: draft.enabled,
       };
       if (draft.id) {
@@ -250,7 +261,7 @@ export function HooksPage() {
         title={t("set.hooks")}
         sub={t("hk.sub")}
         right={
-          <button type="button" className="btn pri" onClick={openCreate}>
+          <button type="button" className="btn pri" disabled={saving} onClick={openCreate}>
             <Plus size={14} />
             {t("hk.new")}
           </button>
@@ -259,10 +270,10 @@ export function HooksPage() {
 
       <div className="vb hk-wrap">
         {draft && (
-          <div className="hk-editor">
+          <div className="hk-editor" inert={saving}>
             <div className="hk-ed-head">
               <b>{draft.id ? t("hk.form.edit") : t("hk.form.create")}</b>
-              <button type="button" className="ix" onClick={() => setDraft(null)} aria-label={t("hk.form.cancel")}>
+              <button type="button" className="ix" onClick={() => openDraft(null)} aria-label={t("hk.form.cancel")}>
                 <X size={15} />
               </button>
             </div>
@@ -346,9 +357,12 @@ export function HooksPage() {
                     type="number"
                     min={1}
                     max={120}
-                    value={draft.timeoutSec}
-                    onChange={(e) => setDraft({ ...draft, timeoutSec: Number(e.target.value) })}
+                    required
+                    aria-invalid={invalidTimeout}
+                    value={Number.isNaN(draft.timeoutSec) ? "" : draft.timeoutSec}
+                    onChange={(e) => setDraft({ ...draft, timeoutSec: e.target.valueAsNumber })}
                   />
+                  {invalidTimeout && <span role="alert" className="small errt">{t("common.integerRange", { min: 1, max: 120 })}</span>}
                 </label>
               </div>
             </div>
@@ -378,13 +392,13 @@ export function HooksPage() {
             </div>
 
             <div className="hk-ed-foot">
-              <button type="button" className="btn" onClick={() => setDraft(null)}>
+              <button type="button" className="btn" onClick={() => openDraft(null)}>
                 {t("hk.form.cancel")}
               </button>
               <button
                 type="button"
                 className="btn pri"
-                disabled={saving || !draft.name.trim() || !draft.command.trim()}
+                disabled={saving || invalidTimeout || !draft.name.trim() || !draft.command.trim()}
                 onClick={saveDraft}
               >
                 <Check size={14} />
@@ -394,7 +408,8 @@ export function HooksPage() {
           </div>
         )}
 
-        {hooks === null ? (
+        {loadError && <p role="alert" className="small errt">{loadError} <button type="button" className="btn sm" onClick={() => void load()}>{t("common.retry")}</button></p>}
+        {hooks === null ? !loadError && (
           <Skeleton kind="rows" n={3} />
         ) : (
           <>
@@ -468,7 +483,7 @@ export function HooksPage() {
                             <Play size={13} />
                             {running ? t("hk.testing") : t("hk.test")}
                           </button>
-                          <button type="button" className="ix" onClick={() => openEdit(h)} title={t("hk.edit")} aria-label={t("hk.edit")}>
+                          <button type="button" className="ix" disabled={saving} onClick={() => openEdit(h)} title={t("hk.edit")} aria-label={t("hk.edit")}>
                             <Pencil size={14} />
                           </button>
                           <button type="button" className="ix" onClick={() => void removeHook(h)} title={t("hk.delete")} aria-label={t("hk.delete")}>

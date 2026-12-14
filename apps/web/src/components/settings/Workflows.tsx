@@ -34,7 +34,7 @@ import {
 import { API, type AgentView, type WfRun, type WfStep, type Workflow } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago, hhmm, modeLabel, until } from "../../format";
-import { getState, toast, toastError, useStore } from "../../store";
+import { getState, toast, toastError, useStore, refreshSchedules } from "../../store";
 import { Avatar } from "../Avatar";
 import { Markdown } from "../Markdown";
 import { EmptyState } from "../EmptyState";
@@ -107,6 +107,7 @@ export function Workflows({ focus }: { focus?: string } = {}) {
     () =>
       API.workflows().then(
       (r) => {
+        setErr(null);
         setList(r.workflows ?? []);
         return r.workflows ?? [];
       },
@@ -150,8 +151,8 @@ export function Workflows({ focus }: { focus?: string } = {}) {
             <span>{t("wft.sub")}</span>
           </span>
         </button>
-        {err && <p className="small errt">{err}</p>}
-        {!list && <Skeleton />}
+        {err && <p className="small errt" role="alert">{err} <button type="button" className="btn sm" onClick={refreshSchedules}>{t("common.retry")}</button></p>}
+        {!list && !err && <Skeleton />}
         {sel === "new" && (
           <button type="button" className="pvi" aria-current>
             <span className="wfi">

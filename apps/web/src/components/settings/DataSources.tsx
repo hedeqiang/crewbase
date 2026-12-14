@@ -5,6 +5,8 @@ import { Database } from "lucide-react";
 import { DataSourcesAPI, type DataSourceDriver, type DataSourceView, type SchemaSnapshot } from "../../api";
 import { t, type Key } from "../../i18n";
 import { toast, toastError, useStore } from "../../store";
+import { leaveEditor } from "../../lib/editorGuard";
+import { errMsg } from "../../lib/errors";
 import { confirmDialog } from "../Confirm";
 import { DriverBadge } from "../DriverBadge";
 import { EmptyState } from "../EmptyState";
@@ -40,7 +42,10 @@ export function DataSourcesPage() {
   const agents = useMemo(() => Object.values(liveAgents), [liveAgents]);
   const [list, setList] = useState<DataSourceView[]>([]);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState("");
+  const [detailError, setDetailError] = useState<{ id: string; error: string } | null>(null);
   const [selectedId, setSelectedId] = useState("");
+  const [railRevision, setRailRevision] = useState(0);
   /** the schema with the source it belongs to: never shown for another one */
   const [schemaFor, setSchemaFor] = useState<{ id: string; snap: SchemaSnapshot | null } | null>(null);
   const [tab, setTab] = useState<StudioTab>("schema");
@@ -58,6 +63,8 @@ export function DataSourcesPage() {
   const replaceInList = useCallback((ds: DataSourceView) => setList((prev) => prev.map((x) => (x.id === ds.id ? ds : x))), []);
 
   const loadList = useCallback(async (keepId?: string) => {
+    setLoading(true);
+    setListError("");
     try {
       const r = await DataSourcesAPI.list();
       const items = r.datasources ?? [];
@@ -68,7 +75,7 @@ export function DataSourcesPage() {
         return items[0]?.id ?? "";
       });
     } catch (e) {
-      toastError(e);
+      setListError(errMsg(e));
     } finally {
       setLoading(false);
     }
@@ -78,14 +85,17 @@ export function DataSourcesPage() {
    *  and only while that source is still the selected one. */
   const loadDetail = useCallback(
     async (id: string) => {
+      if (selectedRef.current !== id) return;
+      setDetailError(null);
       const seq = ++detailSeq.current;
       const current = () => seq === detailSeq.current && selectedRef.current === id;
       try {
         const r = await DataSourcesAPI.get(id);
+        if (!current()) return;
         replaceInList(r.datasource);
-        if (current()) setSchemaFor({ id, snap: r.schema ?? null });
-      } catch {
-        if (current()) setSchemaFor({ id, snap: null });
+        setSchemaFor({ id, snap: r.schema ?? null });
+      } catch (e) {
+        if (current()) setDetailError({ id, error: errMsg(e) });
       }
     },
     [replaceInList],
@@ -129,6 +139,7 @@ export function DataSourcesPage() {
       replaceInList(r.datasource);
       if (selectedRef.current === ds.id) {
         detailSeq.current++; // an older detail load in flight must not undo this
+        setDetailError(null);
         setSchemaFor({ id: ds.id, snap: r.schema });
       }
       toast(t("ds.syncedOk", { n: r.schema?.tables?.length ?? 0 }));
@@ -208,18 +219,24 @@ export function DataSourcesPage() {
       <div className="ds-page">
         <div className={"ds-layout" + (railCollapsed ? " rail-collapsed" : "")}>
           <Rail
+            key={railRevision}
             list={list}
             selectedId={selectedId}
             collapsed={railCollapsed}
             onToggleCollapsed={toggleRail}
-            onSelect={setSelectedId}
-            onAdd={() => setModal({ initial: null, preset: "mysql" })}
+            onSelect={(id) => { if (id !== selectedId) leaveEditor(() => setSelectedId(id)); }}
+            onAdd={() => leaveEditor(() => setModal({ initial: null, preset: "mysql" }))}
           />
 
           <section className={"ds-main" + (tab === "playground" ? " is-playground" : "")}>
-            {!selected ? (
+            {!selected && (loading || listError) ? (
+              <div className="ds-empty" role="status">
+                <EmptyState icon={<Database size={22} />} title={loading ? t("common.loading") : t("ds.loadFailed")}
+                  desc={listError} action={listError && <button type="button" className="btn sm" onClick={() => void loadList()}>{t("common.retry")}</button>} />
+              </div>
+            ) : !selected ? (
               <div className="ds-empty">
-                <EmptyState icon={<Database size={22} />} title={loading ? t("common.loading") : t("ds.emptyTitle")} desc={t("ds.emptyDesc")} />
+                <EmptyState icon={<Database size={22} />} title={t("ds.emptyTitle")} desc={t("ds.emptyDesc")} />
                 <div className="ds-quickstart">
                   {DRIVERS.map((d) => (
                     <button key={d} type="button" className="ds-qcard" onClick={() => setModal({ initial: null, preset: d })}>
@@ -242,7 +259,15 @@ export function DataSourcesPage() {
                   onToggleEnabled={() => void handleToggleEnabled(selected)}
                   onDelete={() => void handleDelete(selected)}
                 />
-                <StudioTabs ds={selected} schema={schema} tab={tab} onTab={openTab} />
+                <StudioTabs ds={selected} schema={schema} tab={tab} onTab={(next) => {
+                  if (next !== tab) leaveEditor(() => openTab(next));
+                }} />
+                {(listError || detailError?.id === selected.id) && (
+                  <div className="ds-load-error" role="alert">
+                    <span>{listError ? t("ds.loadFailed") : t("ds.detailFailed")} · {listError || detailError?.error}</span>
+                    <button type="button" className="btn sm" onClick={() => void (listError ? loadList() : loadDetail(selected.id))}>{t("common.retry")}</button>
+                  </div>
+                )}
 
                 <div
                   id={PANEL_ID}
@@ -250,7 +275,7 @@ export function DataSourcesPage() {
                   aria-labelledby={tabId(tab)}
                   className={"ds-body" + (tab === "schema" && (schema?.tables?.length ?? 0) > 0 ? " schema-mode" : "")}
                 >
-                  {tab === "schema" && (
+                  {tab === "schema" && detailError?.id !== selected.id && (
                     <SchemaTab
                       key={selected.id}
                       ds={selected}
@@ -304,6 +329,7 @@ export function DataSourcesPage() {
             }
             setModal(null);
             await loadList(saved.id);
+            if (!prev || prev.name !== saved.name || prev.driver !== saved.driver) setRailRevision((n) => n + 1);
             await loadDetail(saved.id);
             if (!prev || scopeChanged) void handleSync(saved);
           }}

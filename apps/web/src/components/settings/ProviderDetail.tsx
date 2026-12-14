@@ -18,7 +18,6 @@ import {
   Loader2,
   Pencil,
   RefreshCw,
-  Search,
   Trash2,
   Wrench,
   XCircle,
@@ -36,7 +35,7 @@ import {
 import { copyText } from "../../clipboard";
 import { kfmt, modelKind, priceLong, priceShort, until } from "../../format";
 import { t, type Key } from "../../i18n";
-import { isComposing } from "../../ime";
+import { FilterSearch } from "../FilterSearch";
 import { openSession, refreshModels, toast } from "../../store";
 import { ProviderMark } from "../ProviderMark";
 import { QuotaAccounts } from "./QuotaAccounts";
@@ -489,18 +488,7 @@ export function ProviderDetail({
           )}
           <div className="pvd-mtools">
             {listed.length > 5 && (
-              <label className="pvd-search">
-                <Search size={13} />
-                <input
-                  value={modelQ}
-                  onChange={(e) => setModelQ(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (!isComposing(e) && e.key === "Escape") setModelQ("");
-                  }}
-                  aria-label={t("pvd.searchModels")}
-                  placeholder={t("pvd.searchModels")}
-                />
-              </label>
+              <FilterSearch className="pvd-search" value={modelQ} onChange={setModelQ} label={t("pvd.searchModels")} />
             )}
             {provider.id === "magpie" ? (
               <button className="btn sm" type="button" onClick={onChooseMagpie}>

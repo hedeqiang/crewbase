@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
-import { Database, PanelLeftClose, PanelLeftOpen, Plus, Search } from "lucide-react";
+import { FilterSearch } from "../../FilterSearch";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Database, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
 import type { DataSourceDriver, DataSourceView } from "../../../api";
 import { t, type Key } from "../../../i18n";
 import { DriverBadge } from "../../DriverBadge";
@@ -54,6 +55,11 @@ export function Rail({
   const [search, setSearch] = useState("");
   const [engFilter, setEngFilter] = useState<"all" | DataSourceDriver>("all");
 
+  const currentItem = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    currentItem.current?.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }, [selectedId, collapsed, search, engFilter]);
+
   const presentDrivers = useMemo(() => DRIVERS.filter((d) => list.some((x) => x.driver === d)), [list]);
 
   // the picked engine filter matches nothing any more: back to "all"
@@ -68,8 +74,10 @@ export function Rail({
     const q = search.trim().toLowerCase();
     return list.filter((d) => {
       if (engFilter !== "all" && d.driver !== engFilter) return false;
-      if (q && !`${d.name} ${d.database ?? ""} ${d.host ?? ""} ${d.url ?? ""} ${d.description ?? ""}`.toLowerCase().includes(q)) return false;
-      return true;
+      if (!q) return true;
+      const fields = [d.name, d.database, d.host, d.url, d.description, d.schema, d.defaultLogstore,
+        d.driver, t(`ds.driver.${d.driver}` as Key), d.env || "prod", t(`ds.env.${d.env || "prod"}` as Key)];
+      return fields.some((value) => value?.toLowerCase().includes(q));
     });
   }, [list, search, engFilter]);
 
@@ -89,6 +97,7 @@ export function Rail({
             <button
               key={ds.id}
               type="button"
+              ref={ds.id === selectedId ? currentItem : undefined}
               className={"ds-mini-item" + (ds.id === selectedId ? " sel" : "") + (!ds.enabled ? " off" : "")}
               title={`${ds.name} · ${t(`ds.driver.${ds.driver}` as Key)}`}
               aria-label={ds.name}
@@ -126,10 +135,10 @@ export function Rail({
       {(showSearch || showEngineFilters) && (
         <div className="ds-rail-tools">
           {showSearch && (
-            <label className="ds-search">
-              <Search size={13} aria-hidden />
-              <input value={search} placeholder={t("ds.searchPh")} aria-label={t("ds.searchPh")} onChange={(e) => setSearch(e.target.value)} />
-            </label>
+            <FilterSearch className="ds-search" label={t("ds.searchPh")} value={search} onChange={setSearch} onSubmit={() => {
+              const match = filtered.find((ds) => ds.name.toLowerCase() === search.trim().toLowerCase()) ?? filtered[0];
+              if (match) onSelect(match.id);
+            }} />
           )}
           {showEngineFilters && (
             <div className="ds-engbar">
@@ -144,10 +153,17 @@ export function Rail({
       )}
 
       <div className="ds-list">
+        {list.length > 0 && filtered.length === 0 && (
+          <div className="ds-no-matches" role="status">
+            <span className="small">{t("ds.noMatches")}</span>
+            <button type="button" className="btn sm" onClick={() => { setSearch(""); setEngFilter("all"); }}>{t("ds.resetFilters")}</button>
+          </div>
+        )}
         {filtered.map((ds) => (
           <button
             key={ds.id}
             type="button"
+            ref={ds.id === selectedId ? currentItem : undefined}
             className={"ds-item" + (ds.id === selectedId ? " sel" : "") + (!ds.enabled ? " off" : "")}
             aria-current={ds.id === selectedId || undefined}
             onClick={() => onSelect(ds.id)}

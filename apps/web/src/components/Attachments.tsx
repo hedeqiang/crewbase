@@ -97,19 +97,18 @@ export function libraryFrom(dt: DataTransfer | null): LibDrag | null {
   }
 }
 
-export function removeFile(session: string, id: number) {
+/** Remove only the files explicitly dismissed or acknowledged by the server. */
+export function removeFiles(session: string, ids: number[]) {
+  if (!ids.length) return;
+  const removed = new Set(ids);
   setState((s) => {
-    const list = s.attach[session] ?? [];
-    const f = list.find((x) => x.id === id);
-    if (f?.preview) URL.revokeObjectURL(f.preview);
-    return { attach: { ...s.attach, [session]: list.filter((x) => x.id !== id) } };
-  });
-}
-
-export function clearFiles(session: string) {
-  setState((s) => {
-    for (const f of s.attach[session] ?? []) if (f.preview) URL.revokeObjectURL(f.preview);
-    const { [session]: _, ...attach } = s.attach;
+    const { [session]: list, ...attach } = s.attach;
+    if (!list) return {};
+    const keep = list.filter((file) => !removed.has(file.id));
+    for (const file of list) {
+      if (removed.has(file.id) && file.preview) URL.revokeObjectURL(file.preview);
+    }
+    if (keep.length) attach[session] = keep;
     return { attach };
   });
 }
@@ -140,7 +139,7 @@ export function PendingChips({ session, files }: { session: string; files: Pendi
             <span>{f.state === "up" ? t("att.uploading") : f.state === "err" ? t("att.failed", { error: f.error ?? "" }) : fmtSize(f.size)}</span>
           </span>
           {f.state === "up" && <span className="spin sm" />}
-          <button type="button" className="ax" aria-label={t("att.remove", { name: f.name })} onClick={() => removeFile(session, f.id)}>
+          <button type="button" className="ax" aria-label={t("att.remove", { name: f.name })} onClick={() => removeFiles(session, [f.id])}>
             <X size={12} />
           </button>
         </div>

@@ -17,7 +17,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownToLine, ArrowRight, ArrowUpFromLine, Check, ChevronDown, CircleAlert, Copy, Globe, Hash, KeyRound, ListTree, Pencil, Play, Plus, RadioTower, RefreshCw,
-  RotateCcw, Search, Send, Trash2, Workflow as WorkflowIcon, X,
+  RotateCcw, Send, Trash2, Workflow as WorkflowIcon, X,
 } from "lucide-react";
 import {
   API, teamOf, type Routine, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhTarget, type Workflow,
@@ -33,6 +33,7 @@ const since = (iso: string) => {
   return a === t("time.justNow") ? a : t("wh.ago", { t: a });
 };
 import { toast, toastError, useStore } from "../../store";
+import { FilterSearch } from "../FilterSearch";
 import { Head } from "../Settings";
 import { confirmDialog } from "../Confirm";
 import { Skeleton } from "../Skeleton";
@@ -424,15 +425,7 @@ function Inbound({ team, data, log, reload, openLog }: { team: string; data: Dat
     <div className="whlist">
       {data.endpoints.length > 0 && (
         <div className="whbar">
-          <label className="search whsearch">
-            <Search size={14} />
-            <input value={q} placeholder={t("wh.searchIn")} onChange={(e) => setQ(e.target.value)} />
-            {q && (
-              <button type="button" className="ix" aria-label={t("wh.clearSearch")} onClick={() => setQ("")}>
-                <X size={13} />
-              </button>
-            )}
-          </label>
+          <FilterSearch className="search whsearch" value={q} onChange={setQ} label={t("wh.searchIn")} />
           <span className="sp" />
           {adding === null && (
             <button type="button" className="btn pri" onClick={() => setAdding("github")}>
@@ -1276,10 +1269,7 @@ function Log({ log, data, filter, setFilter }: { log: WhDelivery[]; data: Data; 
               ))}
           </select>
         </span>
-        <label className="search whsearch">
-          <Search size={14} />
-          <input value={filter.q} placeholder={t("wh.searchLog")} onChange={(e) => set({ q: e.target.value })} />
-        </label>
+        <FilterSearch className="search whsearch" value={filter.q} onChange={(q) => set({ q })} label={t("wh.searchLog")} />
         {any && (
           <button type="button" className="linkbtn small" onClick={() => setFilter(NO_FILTER)}>
             {t("wh.clearFilters")}

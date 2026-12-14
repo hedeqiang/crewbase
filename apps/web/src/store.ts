@@ -1,3 +1,4 @@
+import { emptyComposer, type ComposerDraft } from "./lib/composerDraft";
 // Global client state: a tiny external store (useSyncExternalStore) holding
 // server data (agents, sessions, approvals, models, session event logs,
 // live stream buffers) and UI state. Server data is only ever refreshed from
@@ -257,6 +258,7 @@ export interface State {
   lang: Lang;
   palette: boolean;
   overrides: Record<string, string | null>; // agentId → model ref for next messages
+  composers: Record<string, ComposerDraft>;
   drafts: Record<string, string>; // session → unsent text
   attach: Record<string, PendingFile[]>; // session → files picked for the next message
   replyTo: Record<string, Quote | undefined>; // session → the message the next one answers (回复)
@@ -429,6 +431,7 @@ let state: State = {
   lang: getLang(),
   palette: false,
   overrides: loadOverrides(),
+  composers: {},
   drafts: loadDrafts(),
   attach: {},
   replyTo: {},
@@ -563,6 +566,22 @@ export function useLiveModelState(agentId?: string): LiveModel | undefined {
 
 export function useDraft(sessionId: string): string {
   return useSyncExternalStore(subscribeDrafts, () => state.drafts[sessionId] ?? "");
+}
+
+const omit = <T,>(m: Record<string, T>, k: string): Record<string, T> => {
+  if (!(k in m)) return m;
+  const { [k]: _, ...rest } = m;
+  return rest;
+};
+
+export function updateComposer(session: string, change: (prev: ComposerDraft) => ComposerDraft) {
+  setState((s) => {
+    const next = change(s.composers[session] ?? emptyComposer);
+    const composers = !next.sending && !next.mode && !next.picks.length
+      ? omit(s.composers, session)
+      : { ...s.composers, [session]: next };
+    return { composers };
+  });
 }
 
 export function setDraftState(sessionId: string, value: string) {
@@ -736,6 +755,11 @@ export function currentTeam(): string | undefined {
   return state.team === DEFAULT_TEAM ? undefined : state.team;
 }
 
+/** Refresh the active list and missed-task counts together after an error. */
+export function refreshSchedules() {
+  setState((s) => ({ scheduleTick: s.scheduleTick + 1 }));
+}
+
 export async function refreshOpenArtifact() {
   try {
     const d = await API.openArtifact();
@@ -842,12 +866,15 @@ async function newChatOnce(folder?: string, draft?: string) {
   const blank = Object.values(state.agents).find(
     (a) =>
       a.kind === "chat" &&
-      teamOf(a) === currentTeam() &&
+      teamOf(a) === state.team &&
       (a.folder ?? "") === (folder ?? "") &&
       a.status !== "running" &&
       a.queue.length === 0 &&
       // no summary yet means nothing was said in it
-      (!draft || !state.drafts[a.session]) &&
+      !state.drafts[a.session]?.trim() &&
+      !state.composers[a.session] &&
+      !state.attach[a.session]?.length &&
+      !state.replyTo[a.session] &&
       !state.summaries[a.session]?.last,
   );
   if (blank) {
@@ -1543,11 +1570,6 @@ export function connectEvents() {
       const { [d.id]: _do, ...doing } = s.doing;
       const { [d.id]: _lm, ...liveModel } = s.liveModel;
 
-      const omit = <T,>(m: Record<string, T>, k: string): Record<string, T> => {
-        if (!(k in m)) return m;
-        const { [k]: _, ...rest } = m;
-        return rest;
-      };
       let events = s.events;
       let sessions = s.sessions;
       let summaries = s.summaries;
@@ -1598,6 +1620,7 @@ export function connectEvents() {
         sessions,
         summaries,
         drafts,
+        composers: sid ? omit(s.composers, sid) : s.composers,
         replyTo,
         loadErr,
         attach,
@@ -1630,7 +1653,7 @@ export function connectEvents() {
   on("git.changed", () => setState((s) => ({ gitTick: s.gitTick + 1 })));
   on("webhooks.changed", () => setState((s) => ({ webhookTick: s.webhookTick + 1 })));
   on("goals.changed", () => setState((s) => ({ goalsTick: s.goalsTick + 1 })));
-  on("schedule.changed", () => setState((s) => ({ scheduleTick: s.scheduleTick + 1 })));
+  on("schedule.changed", refreshSchedules);
   on("memory.changed", () => setState((s) => ({ memoryTick: s.memoryTick + 1 })));
   on("achievement.unlocked", (d: AchievementUnlockEvent) => {
     setState((s) => {

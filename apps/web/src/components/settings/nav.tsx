@@ -1,6 +1,6 @@
 import { Bell, Boxes, Brain, Database, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, ListChecks, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, Trophy, User, Webhook, Workflow, Users, Zap } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Key } from "../../i18n";
+import { t, type Key } from "../../i18n";
 import type { DeskPage, SettingsSection } from "../../store";
 
 // The settings sections, apart from the pages so the palette can list them
@@ -62,3 +62,15 @@ export const DESK: { id: DeskPage; icon: ReactNode; title: Key }[] = [
 
 export const SECTION_ICONS: Record<SettingsSection, ReactNode> = Object.fromEntries(NAV.flatMap((g) => g.items.map((i) => [i.id, i.icon]))) as Record<SettingsSection, ReactNode>;
 export const SECTIONS: SettingsSection[] = NAV.flatMap((g) => g.items.map((i) => i.id));
+
+const MOBILE_SECTIONS = new Set(["general", "keys", "approvals"]);
+export function availableSections(manage: boolean, docs: boolean, artifacts: boolean, artideck: boolean) {
+  return SECTIONS.filter((id) => (manage || MOBILE_SECTIONS.has(id)) &&
+    (id !== "docs" || docs) && (id !== "artifacts" || artifacts) && (id !== "artideck" || artideck));
+}
+
+export function sectionKeywords(id: SettingsSection) {
+  const key = `set.kw.${id}` as Key;
+  const words = t(key);
+  return words === key ? [id] : [id, ...words.split(",")];
+}

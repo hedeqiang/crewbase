@@ -1,5 +1,6 @@
 // What each shortcut does (shortcuts.ts holds the bindings).
 
+import { leaveEditor } from "./lib/editorGuard";
 import { leaveTo } from "./router";
 import { API } from "./api";
 import type { ActionId } from "./shortcuts";
@@ -15,7 +16,7 @@ function focusSel(sel: string) {
   const el = document.querySelector<HTMLElement>(sel);
   if (el) {
     el.focus();
-    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) el.select?.();
+    if (el instanceof HTMLInputElement) el.select?.();
   }
   return !!el;
 }
@@ -27,22 +28,22 @@ export function runShortcut(id: ActionId) {
       setState({ palette: !s.palette });
       break;
     case "newChat":
-      void newChat();
+      leaveEditor(() => void newChat());
       break;
     case "newAgent":
-      openNewAgent();
+      leaveEditor(() => openNewAgent());
       break;
     case "newChannel":
       openNewChannel();
       break;
     case "settings":
-      openSettings();
+      leaveEditor(() => openSettings());
       break;
     case "shortcuts":
-      openSettings("keys");
+      leaveEditor(() => openSettings("keys"));
       break;
     case "approvals":
-      openSettings("approvals");
+      leaveEditor(() => openSettings("approvals"));
       break;
     case "theme": {
       const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -75,7 +76,7 @@ export function runShortcut(id: ActionId) {
       if (!list.length) break;
       const i = s.current ? list.indexOf(s.current) : -1;
       const j = id === "nextChat" ? Math.min(list.length - 1, i + 1) : i < 0 ? 0 : Math.max(0, i - 1);
-      openSession(list[j]);
+      leaveEditor(() => openSession(list[j]));
       break;
     }
     case "stop": {
