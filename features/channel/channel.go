@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -272,36 +271,6 @@ func (s *Service) setOwner(ss *session.Session, owner, by, reason string) error 
 	return nil
 }
 
-var mentionRe = regexp.MustCompile(`@([\p{L}\p{N}_-]+)`)
-
-// resolveMention finds the first member agent mentioned by id or display
-// name.
-func (s *Service) resolveMention(ss *session.Session, text string) string {
-	if ids := s.resolveMentions(ss, text); len(ids) > 0 {
-		return ids[0]
-	}
-	return ""
-}
-
-// resolveMentions finds every member agent mentioned, in order, once each.
-func (s *Service) resolveMentions(ss *session.Session, text string) []string {
-	members := ss.Meta().Agents
-	var out []string
-	for _, m := range mentionRe.FindAllStringSubmatch(text, -1) {
-		want := strings.ToLower(m[1])
-		for _, id := range members {
-			a, ok := s.agents.Get(id)
-			if !ok || slices.Contains(out, id) {
-				continue
-			}
-			if strings.ToLower(id) == want || strings.ToLower(a.Spec().Name) == want {
-				out = append(out, id)
-			}
-		}
-	}
-	return out
-}
-
 // PostResult tells the caller who got the message and their queue position.
 type PostResult struct {
 	Agent    string `json:"agent"`
@@ -309,6 +278,8 @@ type PostResult struct {
 	Position int    `json:"position"` // 0 = being worked on next
 	// Agents are all the members the message went to (several @mentions).
 	Agents []string `json:"agents,omitempty"`
+	// Failed is set on partial dispatch; never retry the whole group.
+	Failed []string `json:"failed,omitempty"`
 }
 
 // Post sends a human message. "@agent" gives this one task to that member
@@ -321,16 +292,16 @@ func (s *Service) Post(id, text, from string) (PostResult, error) {
 // PostReply is Post answering an earlier message (回复), quoted, with the
 // skills / tool families / prompt templates picked with / (use).
 func (s *Service) PostReply(id, text, from string, reply *session.Quote, use ...session.Invoke) (PostResult, error) {
-	return s.post(id, text, from, "", reply, use)
+	return s.post(id, text, from, "", reply, use, nil)
 }
 
 // PostCapped is Post for messages from outside (a webhook event): the
 // turns it starts run no wider than mode (sandbox, read-only).
 func (s *Service) PostCapped(id, text, from, mode string) (PostResult, error) {
-	return s.post(id, text, from, mode, nil, nil)
+	return s.post(id, text, from, mode, nil, nil, nil)
 }
 
-func (s *Service) post(id, text, from, mode string, reply *session.Quote, use []session.Invoke) (PostResult, error) {
+func (s *Service) post(id, text, from, mode string, reply *session.Quote, use []session.Invoke, expected []string) (PostResult, error) {
 	ss, err := s.channel(id)
 	if err != nil {
 		return PostResult{}, err
@@ -339,20 +310,20 @@ func (s *Service) post(id, text, from, mode string, reply *session.Quote, use []
 	case StateArchived:
 		return PostResult{}, errors.New("channel is archived")
 	}
-	targets := s.resolveMentions(ss, text)
+	targets, err := s.recipients(ss, text)
+	if err != nil {
+		return PostResult{}, err
+	}
+	if expected != nil && !slices.Equal(expected, targets) {
+		return PostResult{}, errors.New("channel recipients changed; check the recipients and send again")
+	}
 	if len(targets) > 1 {
 		return s.postMany(ss, id, text, from, mode, targets, reply, use)
 	}
-	target := ""
-	if len(targets) == 1 {
-		target = targets[0]
-	}
-	if target == "" {
-		target = Owner(ss)
-	}
+	target := targets[0]
 	a, ok := s.agents.Get(target)
 	if !ok {
-		return PostResult{}, fmt.Errorf("owner %q is not available", target)
+		return PostResult{}, fmt.Errorf("channel member %q is not available", target)
 	}
 	if State(ss) == StatePaused {
 		_ = s.setState(ss, StateActive, from)
@@ -388,27 +359,41 @@ func (s *Service) postMany(ss *session.Session, id, text, from, mode string, tar
 			text, use = r.Text, r.Use
 		}
 	}
+	inputs := make(map[string]string, len(targets))
+	for _, target := range targets {
+		if _, ok := s.agents.Get(target); !ok {
+			return PostResult{}, fmt.Errorf("channel member %q is not available", target)
+		}
+		inputs[target] = session.NewID("in")
+	}
 	if State(ss) == StatePaused {
 		_ = s.setState(ss, StateActive, from)
 	}
-	if _, err := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: text, From: from, To: targets[0], Also: targets[1:], Reply: reply, Use: use}); err != nil {
+	msg := session.UserMessage{Text: text, From: from, To: targets[0], Also: targets[1:], Reply: reply, Use: use, Inputs: inputs}
+	if _, err := ss.Append(session.TypeUserMessage, "", msg); err != nil {
 		return PostResult{}, err
 	}
-	res := PostResult{Agents: targets}
-	for i, t := range targets {
-		a, ok := s.agents.Get(t)
+	var res PostResult
+	var failures []error
+	for _, target := range targets {
+		a, ok := s.agents.Get(target)
+		var err error
 		if !ok {
+			err = errors.New("member unavailable")
+		} else {
+			_, err = a.Enqueue(agent.Input{ID: inputs[target], Session: id, Text: text, From: from, Logged: true, Mode: mode})
+		}
+		if err != nil {
+			res.Failed = append(res.Failed, target)
+			failures = append(failures, fmt.Errorf("%s: %w", target, err))
 			continue
 		}
-		in, err := a.Enqueue(agent.Input{Session: id, Text: text, From: from, Logged: true, Mode: mode})
-		if err != nil {
-			return res, err
+		if len(res.Agents) == 0 {
+			res.Agent, res.Input = target, inputs[target]
 		}
-		if i == 0 {
-			res.Agent, res.Input = t, in.ID
-		}
+		res.Agents = append(res.Agents, target)
 	}
-	return res, nil
+	return res, errors.Join(failures...)
 }
 
 // HandOver moves ownership from the current owner to `to`, recording the
@@ -426,27 +411,31 @@ func (s *Service) HandOver(ctx context.Context, h Handover) (Handover, error) {
 	if owner := Owner(ss); owner != h.From {
 		return h, fmt.Errorf("only the current owner (%s) can hand over", owner)
 	}
+	if !slices.Contains(ss.Meta().Agents, h.To) {
+		// Resolve the entire display name, then validate the canonical ID.
+		id := s.memberHandles(ss)[strings.ToLower(strings.TrimSpace(h.To))]
+		if id == "" {
+			return h, fmt.Errorf("%s is not a unique member of this channel", h.To)
+		}
+		h.To = id
+	}
 	if h.To == h.From {
 		return h, errors.New("cannot hand over to yourself")
-	}
-	member := false
-	for _, m := range ss.Meta().Agents {
-		member = member || m == h.To
-	}
-	if !member {
-		// accept display names too
-		if id := s.resolveMention(ss, "@"+h.To); id != "" {
-			h.To, member = id, true
-		}
-	}
-	if !member {
-		return h, fmt.Errorf("%s is not a member of this channel", h.To)
 	}
 	h, err = HandoverCheck.Run(kernel.For(s.c, h.From), ctx, h, func(_ context.Context, x Handover) (Handover, error) { return x, nil })
 	if err != nil {
 		return h, err
 	}
-	if ChannelSettings(ss).HandoverConfirm {
+	if h.From != Owner(ss) || h.To == h.From || h.Channel != ss.ID() || !slices.Contains(ss.Meta().Agents, h.To) {
+		return h, errors.New("invalid handover after check")
+	}
+	confirm := ChannelSettings(ss).HandoverConfirm
+	reason := "this channel requires confirming handovers"
+	if !confirm && repeatedHandover(ss, h) {
+		confirm = true
+		reason = "repeated handover between the same members"
+	}
+	if confirm {
 		svc, ok := kernel.Lookup[*approval.Service](s.c, approval.ServiceKey)
 		if !ok {
 			return h, errors.New("handover needs confirmation but no approver is available")
@@ -455,8 +444,8 @@ func (s *Service) HandOver(ctx context.Context, h Handover) (Handover, error) {
 		s.mu.Unlock()
 		d := svc.Ask(ctx, ss, approval.Request{
 			CallID: fmt.Sprintf("handover/%s/%d", ss.ID(), ss.LastSeq()), Session: ss.ID(), Agent: h.From,
-			Tool: "handover", Category: "handover", Reason: "this channel requires confirming handovers",
-			Summary: fmt.Sprintf("hand the task to %s: %s", h.To, h.Note),
+			Tool: "handover", Category: "handover", Reason: reason,
+			Summary: fmt.Sprintf("@%s → @%s · %s", h.From, h.To, h.Note),
 		})
 		if d.Outcome != approval.OutcomeAllowedOnce {
 			msg := string(d.Outcome)
@@ -470,8 +459,8 @@ func (s *Service) HandOver(ctx context.Context, h Handover) (Handover, error) {
 		if owner := Owner(ss); owner != h.From {
 			return h, fmt.Errorf("ownership changed while waiting for confirmation (now %s)", owner)
 		}
-		if State(ss) == StateArchived {
-			return h, errors.New("channel was archived while waiting for confirmation")
+		if State(ss) != StateActive {
+			return h, errors.New("channel is no longer active")
 		}
 		if !slices.Contains(ss.Meta().Agents, h.To) {
 			return h, fmt.Errorf("%s is no longer a member of this channel", h.To)
@@ -491,7 +480,7 @@ func (s *Service) HandOver(ctx context.Context, h Handover) (Handover, error) {
 	if a, ok := s.agents.Get(h.From); ok {
 		fromName = a.Spec().Name
 	}
-	text := fmt.Sprintf("[handover] %s handed this task to you. You are now the task owner.\n%s", fromName, h.Note)
+	text := fmt.Sprintf(handoverPrefix+"%s handed this task to you. You are now the task owner.\n%s", fromName, h.Note)
 	if len(h.Files) > 0 {
 		text += "\nFiles: " + strings.Join(h.Files, ", ")
 	}

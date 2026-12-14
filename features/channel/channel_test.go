@@ -268,10 +268,17 @@ func TestMessageToTwoMembers(t *testing.T) {
 	waitAll(a, b, c)
 	ss, _ := reg.Sessions().Get(ch.ID)
 	n := 0
+	var message session.UserMessage
 	for _, e := range ss.Events() {
 		if e.Type == session.TypeUserMessage {
+			if err := e.Decode(&message); err != nil {
+				t.Fatal(err)
+			}
 			n++
 		}
+	}
+	if len(message.Inputs) != 2 || message.Inputs[a.ID()] != res.Input || message.Inputs[b.ID()] == "" || message.Inputs[b.ID()] == res.Input {
+		t.Fatalf("missing or shared input IDs: %+v", message.Inputs)
 	}
 	if n != 1 {
 		t.Fatalf("message recorded %d times", n)
@@ -279,6 +286,10 @@ func TestMessageToTwoMembers(t *testing.T) {
 	turns := map[string]int{}
 	for _, e := range ss.Events() {
 		if e.Type == session.TypeTurnEnd {
+			var end agentloop.TurnEnd
+			if err := e.Decode(&end); err != nil || end.InputID != message.Inputs[e.Agent] {
+				t.Fatalf("turn receipt for %q: %+v (%v)", e.Agent, end, err)
+			}
 			turns[e.Agent]++
 		}
 	}
@@ -297,5 +308,90 @@ func TestMessageToTwoMembers(t *testing.T) {
 			(strings.Contains(m.Text(), "not you") || !strings.Contains(m.Text(), "also sent to Ana")) {
 			t.Fatalf("Ben should see the request as shared with Ana: %q", m.Text())
 		}
+	}
+}
+
+func TestRepeatHandoverNeedsConfirmation(t *testing.T) {
+	svc, reg := setup(t)
+	a, _ := reg.Create(agent.Spec{Name: "Ana"})
+	b, _ := reg.Create(agent.Spec{Name: "Ben"})
+	ch, err := svc.Create("handoff", []string{a.ID(), b.ID()}, "", "lin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pass := func(from, to, note string) error {
+		_, err := svc.HandOver(t.Context(), channel.Handover{Channel: ch.ID, From: from, To: to, Note: note, Files: []string{"notes.md"}})
+		waitAll(a, b)
+		return err
+	}
+	for range 2 {
+		if err := pass(a.ID(), b.ID(), "review"); err != nil {
+			t.Fatal(err)
+		}
+		if err := pass(b.ID(), a.ID(), "revise"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No approver is registered. The exact same third round trip must
+	// request confirmation and leave ownership and the receiving queue alone.
+	if err := pass(a.ID(), b.ID(), "review"); err == nil || !strings.Contains(err.Error(), "not confirmed") {
+		t.Fatalf("loop did not ask: %v", err)
+	}
+	if v, _ := svc.Get(ch.ID); v.Owner != a.ID() {
+		t.Fatalf("changed owner: %+v", v)
+	}
+	if _, err := svc.Post(ch.ID, "Continue the review", "lin"); err != nil {
+		t.Fatal(err)
+	}
+	waitAll(a, b)
+	if err := pass(a.ID(), b.ID(), "review"); err != nil {
+		t.Fatalf("person resumed: %v", err)
+	}
+	if err := pass(b.ID(), a.ID(), "revise"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pass(a.ID(), b.ID(), "review"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pass(b.ID(), a.ID(), "revise"); err != nil {
+		t.Fatal(err)
+	}
+	if err := pass(a.ID(), b.ID(), "review new changes"); err != nil {
+		t.Fatalf("different work: %v", err)
+	}
+}
+
+func TestHandoverToOwnDisplayNameIsRejected(t *testing.T) {
+	svc, reg := setup(t)
+	a, _ := reg.Create(agent.Spec{ID: "reviewer", Name: "文档 复核"})
+	ch, err := svc.Create("review", []string{a.ID()}, "", "lin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.HandOver(t.Context(), channel.Handover{Channel: ch.ID, From: a.ID(), To: a.Spec().Name}); err == nil {
+		t.Fatal("self handover by display name")
+	}
+}
+
+func TestFanoutReportsPartialQueueFailure(t *testing.T) {
+	svc, reg, h := setupHost(t)
+	a, _ := reg.Create(agent.Spec{Name: "A"})
+	b, _ := reg.Create(agent.Spec{Name: "B"})
+	a.Pause()
+	b.Pause()
+	ch, err := svc.Create("partial", []string{a.ID(), b.ID()}, "", "lin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := reg.Sessions().Get(ch.ID)
+	session.OnEvent.Listen(h.Root(), func(ap session.Appended) {
+		if ap.Session == ch.ID && ap.Event.Type == session.TypeInputQueued && ap.Event.Agent == a.ID() {
+			ss.SetFailAppend(fmt.Errorf("out of space"))
+		}
+	})
+	res, err := svc.Post(ch.ID, "@A @B test", "lin")
+	ss.SetFailAppend(nil)
+	if err == nil || strings.Join(res.Agents, ",") != a.ID() || strings.Join(res.Failed, ",") != b.ID() || len(a.Queue()) != 1 || len(b.Queue()) != 0 {
+		t.Fatalf("result=%+v err=%v", res, err)
 	}
 }

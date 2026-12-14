@@ -113,7 +113,7 @@ export type MediaItem = Extract<FeedItem, { k: "media" }>;
 
 export type FeedItem = (
   | { k: "time"; id: string; time: string }
-  | { k: "user"; id: string; seq: number; text: string; from?: string; time: string; to?: string; attachments?: Attachment[]; reply?: Quote; use?: { kind: string; name: string }[] }
+  | { k: "user"; id: string; seq: number; text: string; from?: string; time: string; to?: string; receipts?: ChannelReceipt[]; attachments?: Attachment[]; reply?: Quote; use?: { kind: string; name: string }[] }
   | {
       k: "agent";
       id: string;
@@ -345,9 +345,14 @@ function parseBg(from: BgKind, text: string, tasks: Map<string, { task: string; 
   return { kind: from, ok: !/失败|failed|timed out|exited\s+[1-9]/i.test(first), title: head, body: cleanJobBody(body) };
 }
 
+export type ReceiptState = "unconfirmed" | "queued" | "accepted" | "running" | "waiting" | "completed" | "failed" | "cancelled" | "interrupted" | "rejected";
+export type ChannelReceipt = { agent: string; status: ReceiptState };
+type ReceiptRow = { agent: string; input: string; seq: number; index: number };
+
 type TurnItem = Extract<FeedItem, { k: "turn" }>;
 type ApprovalItem = Extract<FeedItem, { k: "approval" }>;
 type OpenTurn = {
+  waiting?: Set<string>;
   from?: number;
   input?: string;
   steps: TurnStep[];
@@ -388,6 +393,7 @@ interface IncrementalState {
   turns: Map<string, OpenTurn>;
   askedBy: Map<string, string>;
   pendingFrom: Map<string, number>;
+  receiptRows: Map<string, ReceiptRow[]>;
   cur: Map<string, string>;
   turnById: Map<string, TurnItem>;
   greeting: Set<string>;
@@ -439,6 +445,7 @@ function createState(events: SessionEvent[]): IncrementalState {
     turns: new Map(),
     askedBy: new Map(),
     pendingFrom: new Map(),
+    receiptRows: new Map(),
     cur: new Map(),
     turnById: new Map(),
     greeting: new Set(),
@@ -725,6 +732,30 @@ function advanceState(
     return t;
   };
 
+  // Only link events by a recorded input ID. One turn may absorb several
+  // channel posts. Keep the original ID for an individual pre-step rejection.
+  const track = (input: string, row: ReceiptRow) => {
+    const rows = st.receiptRows.get(input);
+    if (rows) rows.push(row);
+    else st.receiptRows.set(input, [row]);
+  };
+  const receipt = (agent: string, input: string, status: ReceiptState, joined?: string) => {
+    const rows = st.receiptRows.get(input);
+    if (!rows || rows[0].agent !== agent) return;
+    const done = status === "completed" || status === "failed" || status === "cancelled" || status === "rejected";
+    for (const row of rows) {
+      // Removing a finished approval card may have shifted the user's row.
+      if (st.rawItems[row.index]?.id !== String(row.seq)) row.index = st.rawItems.findIndex((it) => it.id === String(row.seq));
+      const it = st.rawItems[row.index];
+      if (it?.k !== "user" || !it.receipts || !st.receiptRows.has(row.input)) continue;
+      const receipts = it.receipts.map((r) => r.agent === agent ? { ...r, status } : r);
+      cowItems()[row.index] = { ...it, receipts };
+      if (joined && joined !== input) track(joined, row);
+      if (done && row.input !== input) st.receiptRows.delete(row.input);
+    }
+    if (done) st.receiptRows.delete(input);
+  };
+
   for (let i = startIdx; i < events.length; i++) {
     const e = events[i];
     const d = e.data ?? {};
@@ -832,7 +863,19 @@ function advanceState(
         owned.add(nextPins);
         break;
       }
-      case "message/user":
+      case "input/queued":
+        receipt(e.agent ?? "", d.id, "queued");
+        break;
+      case "input/claimed": {
+        const ag = e.agent ?? "";
+        const running = d.joined && st.turns.get(ag)?.input === d.joined;
+        receipt(ag, d.id, running ? "running" : "accepted", d.joined);
+        break;
+      }
+      case "input/cancelled":
+        receipt(e.agent ?? "", d.id, "cancelled");
+        break;
+      case "message/user": {
         if (Object.keys(st.lastTurn).length > 0) {
           st.lastTurn = {};
           owned.add(st.lastTurn);
@@ -856,9 +899,25 @@ function advanceState(
           push({ k: "bg", id, time: e.time, ...bg, sub: bg.kind === "delegation" ? runForTask(bg.title, bg.task)?.session : undefined }, e.time);
           break;
         }
-        push({ k: "user", id, seq: e.seq, text: d.text ?? "", from: d.from, time: e.time, to: d.to, attachments: d.attachments, reply: d.reply?.seq ? d.reply : undefined, use: Array.isArray(d.use) && d.use.length ? d.use.map((u: { kind?: unknown; name?: unknown }) => ({ kind: String(u.kind), name: String(u.name) })) : undefined }, e.time);
+        const receipts: ChannelReceipt[] = [];
+        if (d.inputs) {
+          for (const agent of [d.to, ...(d.also ?? [])]) {
+            const input = d.inputs[agent];
+            if (typeof input !== "string" || !input) continue;
+            // Single-recipient posts are logged at claim time. Fan-out posts
+            // appear before the individual queue writes, which can still fail.
+            const running = st.turns.get(agent)?.input === input;
+            receipts.push({ agent, status: running ? "running" : d.also?.length ? "unconfirmed" : "accepted" });
+          }
+        }
+        push({ k: "user", id, seq: e.seq, receipts: receipts.length ? receipts : undefined, text: d.text ?? "", from: d.from, time: e.time, to: d.to, attachments: d.attachments, reply: d.reply?.seq ? d.reply : undefined, use: Array.isArray(d.use) && d.use.length ? d.use.map((u: { kind?: unknown; name?: unknown }) => ({ kind: String(u.kind), name: String(u.name) })) : undefined }, e.time);
+        for (const { agent } of receipts) {
+          const input = d.inputs[agent];
+          track(input, { agent, input, seq: e.seq, index: st.rawItems.length - 1 });
+        }
         for (const to of [d.to ?? "", ...((d.also as string[] | undefined) ?? [])]) st.askedBy.set(to, (st.askedBy.get(to) ?? "") + "\n" + (d.text ?? ""));
         break;
+      }
       case "message/assistant": {
         // an arena's picked answer: its card shows it
         if (d.arena) break;
@@ -1024,6 +1083,11 @@ function advanceState(
         const it: ApprovalItem = { k: "approval", id, req, call: st.calls.get(req.callId), time: e.time };
         owned.add(it);
         st.approvals.set(req.callId, it);
+        const turn = st.turns.get(req.agent);
+        if (turn?.input && st.receiptRows.has(turn.input)) {
+          (turn.waiting ??= new Set()).add(req.callId);
+          receipt(req.agent, turn.input, "waiting");
+        }
         // a server's question waits on the call it belongs to
         const step = cowStep(req.parent || req.callId);
         if (step) {
@@ -1035,6 +1099,9 @@ function advanceState(
       }
       case "approval/decided": {
         const oldIt = st.approvals.get(d.callId);
+        const ag = oldIt?.req.agent ?? e.agent ?? "";
+        const turn = st.turns.get(ag);
+        if (turn?.input && turn.waiting?.delete(d.callId) && !turn.waiting.size) receipt(ag, turn.input, "running");
         const dec: Decision = { outcome: d.outcome, message: d.message, remember: d.remember, by: d.by, values: d.values };
         // a question stays in the feed, saying how it was answered; the
         // call it belongs to carries on (no decision of its own)
@@ -1147,6 +1214,7 @@ function advanceState(
         break;
       case "turn/start": {
         const ag = e.agent ?? "";
+        receipt(ag, d.input, "running");
         breakTurns(ag);
         if (!st.openTurns.has(ag)) cowOpenTurns().add(ag);
         if (ag in st.lastTurn) delete cowLastTurn()[ag];
@@ -1164,6 +1232,8 @@ function advanceState(
         const answered = st.askedBy.get(ag);
         breakTurns(ag);
         const turn = st.turns.get(ag);
+        const input = d.input ?? turn?.input;
+        if (input && ["completed", "failed", "cancelled", "interrupted", "rejected"].includes(d.status)) receipt(ag, input, d.status);
         st.turns.delete(ag);
         if (turn?.lastRef) {
           const tu = cowTurnById(turn.lastRef.turnId);
@@ -1373,6 +1443,7 @@ function advanceState(
         break;
       }
       case "notice":
+        if (d.rejectedInput) receipt(e.agent ?? "", d.rejectedInput, "rejected");
         push({ k: "sys", id, tone: "info", text: d.text ?? "" }, e.time);
         break;
       case "queue/paused":

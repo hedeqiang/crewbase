@@ -258,8 +258,8 @@ export const API = {
   channel: (id: string) => api<ChannelView>("GET", `/api/channels/${enc(id)}`),
   createChannel: (b: { name: string; members: string[]; folder?: string; handoverConfirm?: boolean }) => api<ChannelView>("POST", "/api/channels", b),
   patchChannel: (id: string, b: { handoverConfirm: boolean }) => api<ChannelView>("PATCH", `/api/channels/${enc(id)}`, b),
-  postChannel: (id: string, text: string, reply?: Quote, use?: SlashPick[]) =>
-    api<{ agent: string; input: string; position: number }>("POST", `/api/channels/${enc(id)}/messages`, { text, reply, use }),
+  postChannel: (id: string, text: string, reply?: Quote, use?: SlashPick[], expectedRecipients?: string[]) =>
+    api<{ agent: string; input: string; position: number; agents?: string[]; failed?: string[] }>("POST", `/api/channels/${enc(id)}/messages`, { text, reply, use, expectedRecipients }),
   /** pin a message to the top of its conversation (remove: unpin) */
   pin: (session: string, target: number, remove?: boolean) => api<null>("POST", `/api/sessions/${enc(session)}/pins`, { target, remove: remove || undefined }),
   /** messages containing q in every conversation the caller sees */

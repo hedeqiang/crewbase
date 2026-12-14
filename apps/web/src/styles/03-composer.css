@@ -26,6 +26,8 @@
 .composer textarea { width: 100%; border: 0; background: transparent; outline: none; font-size: var(--fs-14); padding: 2px 8px 8px 0; min-height: 44px; resize: none; line-height: 22px; max-height: 178px; display: block; }
 .composer textarea::placeholder { color: var(--muted); }
 /* one box: what you type, then one quiet row of controls (no divider) */
+.channel-plan { margin-bottom: 6px; max-height: 4.5em; overflow: auto; overflow-wrap: anywhere; color: var(--text2); line-height: 1.5; font-size: var(--fs-12); }
+.channel-plan .issue { color: var(--amber-text); }
 .crow { display: flex; align-items: center; gap: 2px; min-width: 0; margin-left: -8px; }
 .crow .sp { flex: 1; }
 .cfoot:empty { display: none; }

@@ -374,7 +374,7 @@ export const zhAgents = {
   "nc.handover": "交接",
   "nc.handoverAuto": "自动接收",
   "nc.handoverConfirm": "需人确认",
-  "nc.handoverAutoHint": "Agent 之间交接立即生效，适合日常协作。",
+  "nc.handoverAutoHint": "助理自动交接。同一任务反复往返时会请你确认。",
   "nc.handoverConfirmHint": "每次交接先出现审批卡，你批准后才生效，适合发布、财务等关键频道。之后可在频道设置里改。",
   "rt.defaultOrder": "新 Agent 的默认模型顺序",
   "rt.defaultOrderDesc": "额度用完或限流时按顺序切换；每个 Agent 可以在右侧面板里覆盖。",

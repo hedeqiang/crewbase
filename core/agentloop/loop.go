@@ -92,9 +92,11 @@ const GreetingPrompt = `The person has just created you and opened this conversa
 Keep it short (under 120 words), plain and friendly. Do not use any tools and do not start working on anything yet.`
 
 type TurnEnd struct {
-	Status string `json:"status"` // completed | failed | cancelled | interrupted (shutdown)
-	Error  string `json:"error,omitempty"`
-	Steps  int    `json:"steps"`
+	// A failed turn may never have emitted turn/start.
+	InputID string `json:"input,omitempty"`
+	Status  string `json:"status"` // completed | failed | cancelled | interrupted (shutdown)
+	Error   string `json:"error,omitempty"`
+	Steps   int    `json:"steps"`
 }
 
 type StepStart struct {
@@ -352,10 +354,10 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		inp, err = PreStep.Run(d, ctx, &in, func(_ context.Context, x *agent.Input) (*agent.Input, error) { return x, nil })
 	}
 	if err != nil || inp == nil {
-		_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"text": fmt.Sprintf("input rejected: %v", err)})
+		_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"rejectedInput": in.ID, "text": fmt.Sprintf("input rejected: %v", err)})
 		// a resumed turn rejected now is over: not resumed on every restart
 		if in.Resumed {
-			_, _ = ss.Append(session.TypeTurnEnd, a.ID(), TurnEnd{Status: "rejected"})
+			_, _ = ss.Append(session.TypeTurnEnd, a.ID(), TurnEnd{InputID: in.ID, Status: "rejected"})
 		}
 		a.SetStatus(agent.StatusIdle, "")
 		ended = true
@@ -366,7 +368,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	in = *inp
 	if !in.Resumed && !in.Logged {
 		if err := ResolveInput(d, ctx, &in); err != nil {
-			_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"text": fmt.Sprintf("input rejected: %v", err)})
+			_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"rejectedInput": in.ID, "text": fmt.Sprintf("input rejected: %v", err)})
 			a.SetStatus(agent.StatusIdle, "")
 			ended = true
 			TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, TurnEnd: TurnEnd{Status: "rejected", Error: err.Error()}})
@@ -386,7 +388,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, TurnEnd: TurnEnd{Status: "failed", Error: "could not record input: " + err.Error()}})
 			return
 		}
-	} else if _, err := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: in.Text, From: in.From, To: a.ID(), Attachments: in.Attachments, Reply: in.Reply, Use: in.Use}); err != nil {
+	} else if _, err := recordUserMessage(ss, a.ID(), in, in.ID); err != nil {
 		a.SetStatus(agent.StatusFailed, err.Error())
 		ended = true
 		TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, TurnEnd: TurnEnd{Status: "failed", Error: "could not record input: " + err.Error()}})
@@ -640,18 +642,18 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 	for _, x := range a.Absorb(in) {
 		xp, err := PreStep.Run(d, ctx, &x, func(_ context.Context, y *agent.Input) (*agent.Input, error) { return y, nil })
 		if err != nil || xp == nil {
-			_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"text": fmt.Sprintf("input rejected: %v", err)})
+			_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"rejectedInput": x.ID, "text": fmt.Sprintf("input rejected: %v", err)})
 			continue
 		}
 		if !xp.Logged {
 			if err := ResolveInput(d, ctx, xp); err != nil {
-				_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"text": fmt.Sprintf("input rejected: %v", err)})
+				_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"rejectedInput": x.ID, "text": fmt.Sprintf("input rejected: %v", err)})
 				continue
 			}
 		}
 		if xp.Logged {
 			n++
-		} else if _, err := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: xp.Text, From: xp.From, To: a.ID(), Attachments: xp.Attachments, Reply: xp.Reply, Use: xp.Use}); err != nil {
+		} else if _, err := recordUserMessage(ss, a.ID(), *xp, in.ID); err != nil {
 			l.c.Log().Warn("join: failed to record user message", "agent", a.ID(), "session", ss.ID(), "input", xp.ID, "err", err)
 		} else {
 			if xp.Personal != "" {
@@ -663,8 +665,17 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 	return n
 }
 
+func recordUserMessage(ss *session.Session, to string, in agent.Input, turn string) (session.Event, error) {
+	msg := session.UserMessage{Text: in.Text, From: in.From, To: to, Attachments: in.Attachments, Reply: in.Reply, Use: in.Use}
+	if ss.Meta().Kind == "channel" && in.Tag == "" {
+		msg.Inputs = map[string]string{to: turn}
+	}
+	return ss.Append(session.TypeUserMessage, "", msg)
+}
+
 func (l *loop) endTurn(a *agent.Agent, ss *session.Session, in agent.Input, joined []agent.Input, te TurnEnd) {
 	l.toolsReg.Unpark(a.ID())
+	te.InputID = in.ID
 	_, _ = ss.Append(session.TypeTurnEnd, a.ID(), te)
 	if te.Status == "failed" {
 		a.SetStatus(agent.StatusFailed, te.Error)

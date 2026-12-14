@@ -1,0 +1,20 @@
+[
+ {"text":"请@阿岚 核实，转给@Kai 。","targets":["lan","kai"]},
+ {"text":"检查 support@Kai.com、https://example.org/@kai 和 @kai/sdk","targets":["owner"]},
+ {"text":"`@Kai` 不执行，@阿岚 核实","targets":["lan"]},
+ {"text":"@kAi，@阿岚、@Kai 和 @lan","targets":["kai","lan"]},
+ {"text":"请看\n```json\n{\"notify\":\"@Kai\"}\n```\n@阿岚 看一下","targets":["lan"]},
+ {"text":"~~~text\n@Kai\n~~~\n@lan","targets":["lan"]},
+ {"text":"````\n```\n@Kai\n````\n@lan","targets":["lan"]},
+ {"text":"这里是示例\n   ```go\n@Kai\n@lan","targets":["owner"]},
+ {"text":"> @Kai 上一条消息\n@lan ：查日志","targets":["lan"]},
+ {"text":"转述“请找 @Kai 帮忙”，@lan 确认","targets":["lan"]},
+ {"text":"\"@Kai\" \\@Kai 「@lan」","targets":["owner"]},
+ {"text":"未匹配的 @Nobody","targets":["owner"]},
+ {"text":"(@Kai) @unknown @lan。","targets":["kai","lan"]},
+ {"text":"@审计 核对","targets":[],"ambiguous":true},
+ {"text":"@review-b 核对","targets":["review-b"]},
+ {"text":"@kai 处理","targets":["kai"]},
+ {"text":"请查：@lan；@Kai.","targets":["lan","kai"]},
+ {"text":"构建 @Kai.dev 和 foo+bar@lan.test","targets":["owner"]}
+]

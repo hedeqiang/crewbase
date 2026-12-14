@@ -220,7 +220,7 @@ export const enAgents: Partial<Record<Key, string>> = {
   "nc.handover": "Handovers",
   "nc.handoverAuto": "Automatic",
   "nc.handoverConfirm": "Need my OK",
-  "nc.handoverAutoHint": "Handovers between agents take effect at once: good for day-to-day work.",
+  "nc.handoverAutoHint": "Agents hand over automatically. Repeated identical handovers need your confirmation.",
   "nc.handoverConfirmHint": "Each handover shows an approval card first and takes effect once you approve: for key channels like releases or finance. Change it later in the channel settings.",
   "prof.tokens": "Tokens",
   "prof.activeDaysL": "Active days",

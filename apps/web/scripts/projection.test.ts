@@ -393,3 +393,62 @@ test("a brief approval is distinct from a matching Feishu delivery receipt", () 
   assert.ok(item && item.k === "sys");
   assert.deepEqual(item.vars, { chat: "oc_a", message: "om_a" });
 });
+
+test("channel receipts follow actual inputs across overlap, cancellation, reload, and restart", () => {
+  const first = ev(1, "message/user", { text: "@A @B", to: "a", also: ["b"], inputs: { a: "in1", b: "in2" } }, "");
+  const events = [
+    first, ev(2, "input/queued", { id: "in1" }, "a"), ev(3, "input/queued", { id: "in2" }, "b"),
+    ev(4, "input/claimed", { id: "in1" }, "a"), ev(5, "turn/start", { input: "in1" }, "a"),
+    ev(6, "message/user", { text: "@A @B", to: "a", also: ["b"], inputs: { a: "in3", b: "in4" } }, ""),
+    ev(7, "input/queued", { id: "in3" }, "a"), ev(8, "input/queued", { id: "in4" }, "b"),
+    ev(9, "input/claimed", { id: "in3", joined: "in1" }, "a"), ev(10, "input/cancelled", { id: "in2" }, "b"),
+    ev(11, "turn/end", { input: "in1", status: "interrupted" }, "a"),
+    ev(12, "turn/end", { input: "in4", status: "failed" }, "b"),
+    ev(13, "turn/start", { input: "in1" }, "a"), ev(14, "turn/end", { input: "in1", status: "completed" }, "a"),
+  ];
+  function states(result: ReturnType<typeof project>) {
+    return result.items.flatMap((it) => it.k === "user" ? [it.receipts?.map((r) => r.status)] : []);
+  }
+  const before = project(events.slice(0, 3));
+  assert.deepEqual(states(before), [["queued", "queued"]]);
+  assert.deepEqual(states(project(events.slice(0, 8))), [["running", "queued"], ["queued", "queued"]]);
+  assert.deepEqual(states(project(events.slice(0, 10))), [["running", "cancelled"], ["running", "queued"]]);
+  assert.deepEqual(states(project(events.slice(0, 12))), [["interrupted", "cancelled"], ["interrupted", "failed"]]);
+  const expected = [["completed", "cancelled"], ["completed", "failed"]];
+  assert.deepEqual(states(project(events)), expected);
+  assert.deepEqual(states(project(structuredClone(events))), expected);
+  assert.deepEqual(states(before), [["queued", "queued"]]);
+});
+
+test("no receipt from a legacy post, another agent, or a rejected joined input", () => {
+  const events = [
+    ev(1, "message/user", { text: "old", to: "a", also: ["b"] }, ""),
+    ev(2, "message/user", { text: "single", to: "a", inputs: { a: "one" } }, ""),
+    ev(3, "turn/start", { input: "one" }, "a"),
+    ev(4, "message/user", { text: "second", to: "a", also: ["b"], inputs: { a: "two", b: "three" } }, ""),
+    ev(5, "input/claimed", { id: "two", joined: "one" }, "a"),
+    ev(6, "notice", { rejectedInput: "two", text: "rejected" }, "a"),
+    ev(7, "turn/end", { input: "one", status: "completed" }, "a"),
+    ev(8, "turn/end", { input: "three", status: "completed" }, "a"),
+  ];
+  const receipts = project(events).items.flatMap((it) => it.k === "user" ? [it.receipts?.map((r) => r.status)] : []);
+  assert.deepEqual(receipts, [undefined, ["completed"], ["rejected", "unconfirmed"]]);
+});
+
+test("a channel turn waits for all outstanding decisions", () => {
+  const events = [
+    ev(1, "message/user", { to: "a", text: "review", inputs: { a: "one" } }, ""),
+    ev(2, "turn/start", { input: "one" }, "a"),
+    ev(3, "approval/asked", { callId: "first" }, "a"),
+    ev(4, "approval/asked", { callId: "second" }, "a"),
+    ev(5, "approval/decided", { callId: "second", outcome: "allowed-once" }, "a"),
+    ev(6, "approval/decided", { callId: "first", outcome: "rejected" }, "a"),
+  ];
+  function status(n: number) {
+    const it = project(events.slice(0, n)).items.find((row) => row.k === "user");
+    return it?.receipts?.[0].status;
+  }
+  assert.equal(status(3), "waiting");
+  assert.equal(status(5), "waiting");
+  assert.equal(status(6), "running");
+});

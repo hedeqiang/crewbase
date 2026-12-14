@@ -19,6 +19,9 @@ type UserMessage struct {
 	// Also are the other agents the same message was given to (several
 	// @mentions in one channel message).
 	Also []string `json:"also,omitempty"`
+	// Inputs links each channel recipient to its queue entry (or the turn
+	// already processing it). Older messages have no delivery evidence.
+	Inputs map[string]string `json:"inputs,omitempty"`
 	// Attachments are files in the receiving agent's workspace.
 	Attachments []llm.Attachment `json:"attachments,omitempty"`
 	// Reply: the message this one answers (回复), quoted.

@@ -13,6 +13,12 @@
 .tmark { align-self: center; font-size: var(--fs-12); color: var(--muted); padding: 4px 0 0; }
 .m-user, .m-agent { content-visibility: auto; contain-intrinsic-size: auto 120px; }
 .m-user { display: flex; flex-direction: column; align-items: flex-end; }
+.channel-receipts, .channel-group { margin-top: 5px; max-width: 100%; color: var(--muted); font-size: var(--fs-12); }
+.channel-group summary { cursor: pointer; text-align: end; }
+.channel-receipts { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 3px 14px; overflow-wrap: anywhere; }
+.channel-receipts [data-status="running"] span { color: var(--accent-text); }
+.channel-receipts :is([data-status="paused"], [data-status="waiting"], [data-status="unconfirmed"], [data-status="interrupted"]) span { color: var(--amber-text); }
+.channel-receipts :is([data-status="rejected"], [data-status="failed"]) span { color: var(--danger-text); }
 .bubble { background: var(--bubble); padding: 8px 14px; border-radius: var(--r-16) var(--r-16) var(--r-6) var(--r-16); max-width: min(560px, 85%); overflow-wrap: anywhere; white-space: pre-wrap; }
 .bubble .from { display: block; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
 .m-agent { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; }

@@ -1,4 +1,5 @@
 import { acknowledgeComposer, emptyComposer, updatePicks, type ComposerDraft } from "../../lib/composerDraft";
+import { channelMentionAt, channelPlan, memberHandles, mentionHandle } from "../../lib/channelRouting";
 import { ReplyChip } from "../MsgExtras";
 import { runShortcut } from "../../actions";
 import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
@@ -54,6 +55,7 @@ const fmtKB = (text: string) => {
 
 interface Mention {
   start: number;
+  end?: number;
   q: string;
 }
 
@@ -185,17 +187,23 @@ export function Composer({
     setDraftState(sessionId, v);
   };
   const overrideRef = override && !channel ? parseRef(override) : null;
-  // in a channel the button is about the agent the draft is for: the
-  // first member it @mentions, else the owner (who gets unaddressed messages)
-  const target = useMemo(() => {
-    if (!channel) return agent;
-    for (const m of draft.matchAll(/(?:^|\s)@([\p{L}\p{N}_-]+)/gu)) {
-      const want = m[1].toLowerCase();
-      const hit = channel.members.map((id) => agents[id]).find((a) => a && (a.id.toLowerCase() === want || a.name.toLowerCase() === want));
-      if (hit) return hit;
-    }
-    return agent;
-  }, [channel, draft, agents, agent]);
+  const handles = useMemo(() => memberHandles(channel?.members.map((id) => agents[id] ?? { id, name: id }) ?? []), [channel, agents]);
+  const plan = useMemo(() => channel && channelPlan(draft.trim(), handles, channel.owner), [channel, draft, handles]);
+  // Skills and model controls concern the first assignee only.
+  const target = (plan?.targets[0] && agents[plan.targets[0]]) || agent;
+  const recipientNames = (ids: string[]) => ids.map((id) => {
+    const a = agents[id];
+    if (!a) return id;
+    return handles.get(a.name.toLowerCase()) === id ? a.name : a.name + " (@" + id + ")";
+  }).join(" · ");
+  // Single-recipient posts appear in history only when claimed. Include
+  // them here while waiting, without repeating already logged fan-out posts.
+  const waiting = channel?.members.flatMap((id) => {
+    const a = agents[id];
+    const n = a?.queue.filter((q) => q.session === sessionId && !q.logged && !q.resumed).length;
+    if (!n) return [];
+    return [t(a.paused ? "ch.waitPaused" : "ch.waitQueued", { name: recipientNames([id]), n })];
+  });
   // after a failover the conversation stays on the model it switched to
   // (while that one holds), as the router does
   const kept = target === agent && stuck && !isExhausted(models, stuck) ? stuck : null;
@@ -239,9 +247,8 @@ export function Composer({
       return;
     }
     const a = item.agent;
-    // The daemon matches names made of letters, digits, _ and -.
-    const handle = /^[\p{L}\p{N}_-]+$/u.test(a.name) ? a.name : a.id;
-    const next = draft.slice(0, mention.start) + "@" + handle + " " + draft.slice(caret);
+    const handle = mentionHandle(a, handles);
+    const next = draft.slice(0, mention.start) + "@" + handle + " " + draft.slice(mention.end ?? caret);
     setDraft(next);
     setMention(null);
     // placed when the new text is rendered, before any further keystroke:
@@ -297,7 +304,7 @@ export function Composer({
   }, [sessionId]);
 
   const sendKey = comboLabel(enterSends() ? "enter" : "mod+enter");
-  const canSend = arena ? !!draft.trim() && arena.length >= ARENA_MIN : (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")) && !pending.some((f) => f.state === "up");
+  const canSend = arena ? !!draft.trim() && arena.length >= ARENA_MIN : !plan?.ambiguous && (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")) && !pending.some((f) => f.state === "up");
   const openArena = () => {
     void import("./Arena").then((m) => {
       if (ta.current && (getState().composers[sessionId] ?? emptyComposer) === options) setDraftMode(m.defaultArena(models, shown, channel, agents));
@@ -370,6 +377,10 @@ export function Composer({
       return;
     }
     if ((!text && !ready.length && !picks.length) || sending || archived) return;
+    if (plan?.ambiguous) {
+      toast(t("ch.ambiguous", { handle: plan.ambiguous }), "error");
+      return;
+    }
     if (manage && !opts?.bypassSecretCheck && text) {
       const detected = detectSecrets(text);
       if (detected.length > 0) {
@@ -439,12 +450,17 @@ export function Composer({
     setSending(true);
     if (channel) {
       try {
-        const r = await API.postChannel(sessionId, text, reply, picks.length ? picks : undefined);
+        const r = await API.postChannel(sessionId, text, reply, picks.length ? picks : undefined, plan?.targets);
         acknowledge();
-        const who = agents[r.agent]?.name ?? r.agent;
-        toast(r.position > 0 ? t("ch.queued", { name: who, n: r.position }) : t("ch.sentTo", { name: who }));
+        // The channel shows successful deliveries inline. A toast here
+        // would cover the next approval card after a fast handoff.
+        if (r.failed?.length) {
+          const sent = recipientNames(r.agents ?? [r.agent]);
+          toast(t("ch.partial", { sent, failed: recipientNames(r.failed) }), "error");
+        }
       } catch (e) {
-        toast(t("chat.sendFailed", { error: errMsg(e) }), "error");
+        const error = errMsg(e);
+        toast(error.startsWith("channel recipients changed") ? t("ch.changed") : t("chat.sendFailed", { error }), "error");
       } finally {
         finish();
       }
@@ -696,6 +712,7 @@ export function Composer({
           </button>
         </div>
       )}
+      {waiting && waiting.length > 0 && <div className="channel-plan" role="status">{waiting.join(" · ")}</div>}
       {!channel && <QueueStack agent={agent} session={sessionId} busy={busy} />}
       <form
         className={"composer" + (dragging ? " drop" : "") + (goalMode ? " goal-on" : "") + (planMode ? " plan-on" : "")}
@@ -806,7 +823,7 @@ export function Composer({
                   <span className="g">
                     <b>{item.agent.name}</b>
                     <span>
-                      {item.agent.role || item.agent.id}
+                      {[item.agent.role, "@" + item.agent.id].filter(Boolean).join(" · ")}
                       {item.agent.id === channel?.owner ? ` · ${t("ch.owner")}` : ""}
                       {item.agent.queue.length ? ` · ${t("ch.queueLen", { n: item.agent.queue.length })}` : ""}
                     </span>
@@ -831,7 +848,7 @@ export function Composer({
               if (q !== slash) setSsel(0);
             }
             if (channel || canGoal) {
-              const m = mentionAt(e.target.value, e.target.selectionStart ?? e.target.value.length);
+              const m = (channel ? channelMentionAt : mentionAt)(e.target.value, e.target.selectionStart ?? e.target.value.length);
               setMention(m);
               setMsel(0);
             }
@@ -951,6 +968,16 @@ export function Composer({
             }
           }}
         />
+        {plan && !arena && !archived && (draft.trim() || picks.length > 0) && (
+          <div className="channel-plan" role="status">
+            {plan.ambiguous ? <span className="issue">{t("ch.ambiguous", { handle: plan.ambiguous })}</span> : (
+              <>
+                {t(plan.fallback ? "ch.toOwner" : "ch.toMembers", { names: recipientNames(plan.targets) })}
+                {plan.unknown.length > 0 && <span className="issue"> · {t("ch.unknown", { handles: "@" + plan.unknown.join(" @") })}</span>}
+              </>
+            )}
+          </div>
+        )}
         <div className="crow">
           <button
             className="cbtn round"

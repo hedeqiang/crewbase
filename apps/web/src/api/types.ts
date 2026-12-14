@@ -27,6 +27,8 @@ export interface Input {
   from?: string;
   model?: ModelRef;
   front?: boolean;
+  logged?: boolean;
+  resumed?: boolean;
   /** 排队: waits for the running turn to end (else it joins it at the next step) */
   queue?: boolean;
   queued: string;

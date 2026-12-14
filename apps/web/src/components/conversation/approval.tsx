@@ -19,6 +19,7 @@ const ElicitHead = lazyRetry(() => import("../Elicit").then((m) => ({ default: m
  *  and whether a rule or the default asked; the engine's own wording
  *  ("rules: delete requires approval (default)") is only a tooltip. */
 function approvalWhy(req: { category?: string; reason?: string; asked?: string }, time: string): string {
+  if (req.category === "handover" && req.reason === "repeated handover between the same members") return t("ch.repeatedHandover");
   const cat = req.category ? catLabel(req.category) : "";
   const byRule = !!req.reason && !/\(default\)\s*$/.test(req.reason) && /^rules:/.test(req.reason);
   const when = ago(req.asked || time);

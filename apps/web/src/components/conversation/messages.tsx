@@ -9,7 +9,8 @@ import { isComposing } from "../../ime";
 import { mobile, type AgentView } from "../../api";
 import { UsedCmds } from "../SlashMenu";
 import { t } from "../../i18n";
-import { type AgentItem, type FeedItem, type TurnPart, type TurnStats } from "../../projection";
+import { channelMentions, memberHandles } from "../../lib/channelRouting";
+import { type AgentItem, type ChannelReceipt, type FeedItem, type TurnPart, type TurnStats } from "../../projection";
 import { getState, openDesk, toast, useStore, useStream } from "../../store";
 import { speak, speaking, speakSupported } from "../../voice";
 import { MsgAttachments } from "../Attachments";
@@ -127,43 +128,49 @@ function ReplyStats({ stats }: { stats: TurnStats }) {
   );
 }
 
-/** A user message: copy, and edit and resend in a one-to-one conversation. */
-/** Text with "@Name" / "@id" of known agents shown as mention chips. */
-function WithMentions({ text }: { text: string }) {
-  if (!text.includes("@")) return <>{text}</>;
-  return <WithMentionsInner text={text} />;
-}
-
-function WithMentionsInner({ text }: { text: string }) {
+function MentionText({ text, receipts }: { text: string; receipts?: ChannelReceipt[] }) {
   const agents = useStore((s) => s.agents);
   const parts = useMemo(() => {
-    if (!text.includes("@")) return null;
-    const handles = new Set<string>();
-    for (const a of Object.values(agents)) {
-      handles.add(a.name);
-      handles.add(a.id);
-    }
-    const list = [...handles].filter(Boolean).sort((a, b) => b.length - a.length);
-    if (!list.length) return null;
-    const esc = list.map((h) => h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    const re = new RegExp("(^|[\\s(（，,。])@(" + esc.join("|") + ")(?=$|[\\s,，。.!！?？:：)）])", "g");
-    const out: (string | { h: string })[] = [];
+    if (!text.includes("@")) return text;
+    const members = receipts ? receipts.map((r) => agents[r.agent] ?? { id: r.agent, name: r.agent }) : Object.values(agents);
+    const handles = memberHandles(members);
+    const out: ReactNode[] = [];
     let last = 0;
-    for (const m of text.matchAll(re)) {
-      const at = m.index! + m[1].length;
-      if (at > last) out.push(text.slice(last, at));
-      out.push({ h: m[2] });
-      last = at + 1 + m[2].length;
+    for (const m of channelMentions(text)) {
+      if (!m.handle || !handles.get(m.handle.toLowerCase())) continue;
+      out.push(text.slice(last, m.start), <span key={m.start} className="mchip">@{m.handle}</span>);
+      last = m.end;
     }
-    if (!out.length) return null;
-    if (last < text.length) out.push(text.slice(last));
+    out.push(text.slice(last));
     return out;
-  }, [text, agents]);
-  if (!parts) return <>{text}</>;
+  }, [text, agents, receipts]);
+  return <>{parts}</>;
+}
+
+function ChannelReceipts({ receipts }: { receipts: ChannelReceipt[] }) {
+  const agents = useStore((s) => s.agents);
+  const list = (
+    <div className="channel-receipts">
+      {receipts.map(({ agent, status }) => {
+        const a = agents[agent];
+        const duplicate = a && receipts.some((r) => r.agent !== agent && agents[r.agent]?.name === a.name);
+        const state = status === "queued" && a?.paused ? "paused" : status;
+        return (
+          <span key={agent} title={"@" + agent} data-status={state}>
+            {duplicate ? "@" + agent : a?.name ?? agent} <span>{t(`ch.receipt.${state}`)}</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+  if (receipts.length <= 4) return list;
+  const done = receipts.filter((r) => r.status === "completed").length;
+  const failed = receipts.filter((r) => ["failed", "rejected", "cancelled", "interrupted", "unconfirmed"].includes(r.status)).length;
   return (
-    <>
-      {parts.map((x, i) => (typeof x === "string" ? x : <span key={i} className="mchip">@{x.h}</span>))}
-    </>
+    <details className="channel-group">
+      <summary>{t("ch.receiptSummary", { done, n: receipts.length })}{failed > 0 && " · " + t("ch.checkReceipts", { n: failed })}</summary>
+      {list}
+    </details>
   );
 }
 
@@ -239,12 +246,13 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
         </div>
       </div>
     );
+  const visibleText = long && !expanded ? it.text.slice(0, LONG_MSG) + "…" : it.text;
   const showBubble = !!(it.text || it.use?.length || !it.attachments?.length);
   const bubble = showBubble ? (
     <div className={"bubble" + (long && !expanded ? " clipped" : "")}>
       {it.from && <span className="from">{it.from}</span>}
       <UsedCmds use={it.use} />
-      <WithMentions text={long && !expanded ? it.text.slice(0, LONG_MSG) + "…" : it.text} />
+      {visibleText.includes("@") ? <MentionText receipts={it.receipts} text={visibleText} /> : visibleText}
       {long && (
         <button type="button" className="bubmore" onClick={() => setExpanded(!expanded)}>
           {expanded ? t("msg.collapse") : t("msg.expand", { n: it.text.length.toLocaleString() })}
@@ -259,6 +267,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
       {it.attachments?.length ? <MsgAttachments agent={it.to} items={it.attachments} /> : null}
       {!bareLinks && bubble}
       {it.text && <LinkCards text={it.text} mine replace={bareLinks ? bubble : undefined} />}
+      {it.receipts && <ChannelReceipts receipts={it.receipts} />}
       <Reactions target={String(it.seq)} />
       {it.text && (
         <div className="msgacts">
