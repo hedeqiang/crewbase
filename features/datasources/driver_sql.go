@@ -105,8 +105,8 @@ func buildPostgresDSN(conn ResolvedConn) (string, error) {
 	q := url.Values{}
 	ssl := strings.ToLower(strings.TrimSpace(c.TLSMode))
 	switch ssl {
-	case "require":
-		q.Set("sslmode", "require")
+	case "require", "verify-ca", "verify-full":
+		q.Set("sslmode", ssl)
 	case "skip-verify":
 		q.Set("sslmode", "require")
 	case "prefer":

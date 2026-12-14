@@ -67,7 +67,7 @@ type DataSourceConfig struct {
 	Schema      string `json:"schema,omitempty"` // default schema for Postgres
 	Username    string `json:"username,omitempty"`
 	PasswordRef string `json:"passwordRef,omitempty"`
-	TLSMode     string `json:"tlsMode,omitempty"`  // disable | prefer | require | skip-verify
+	TLSMode     string `json:"tlsMode,omitempty"`  // disable | prefer | require | skip-verify | verify-ca / verify-full (PostgreSQL)
 	URL         string `json:"url,omitempty"`      // ES / ClickHouse base URL, or SQLite file path
 	AuthType    string `json:"authType,omitempty"` // none | basic | apikey | bearer
 	CSVPath     string `json:"csvPath,omitempty"`  // local CSV/TSV file auto-imported into SQLite

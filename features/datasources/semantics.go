@@ -1,98 +1,9 @@
 package datasources
 
 import (
-	"fmt"
-	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 )
-
-// ParseConnectionURI splits a pasted connection URI (mysql://, postgres://, https://, sqlite://)
-// into structured connection fields for the UI wizard.
-func ParseConnectionURI(raw string) (map[string]any, error) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return nil, fmt.Errorf("empty URI")
-	}
-	u, err := url.Parse(s)
-	if err != nil {
-		return nil, err
-	}
-	scheme := strings.ToLower(u.Scheme)
-	out := map[string]any{}
-	switch scheme {
-	case "mysql", "mariadb":
-		out["driver"] = DriverMySQL
-		out["port"] = 3306
-	case "postgres", "postgresql":
-		out["driver"] = DriverPostgres
-		out["port"] = 5432
-	case "clickhouse":
-		out["driver"] = DriverClickHouse
-		out["port"] = 8123
-	case "sqlite", "sqlite3", "file":
-		out["driver"] = DriverSQLite
-		p := u.Path
-		if u.Host != "" {
-			p = u.Host + p
-		}
-		out["url"] = p
-		return out, nil
-	case "http", "https":
-		// Could be Elasticsearch (9200) or ClickHouse (8123)
-		portStr := u.Port()
-		if portStr == "8123" || portStr == "8443" {
-			out["driver"] = DriverClickHouse
-		} else {
-			out["driver"] = DriverElasticsearch
-		}
-		clean := *u
-		clean.User = nil
-		out["url"] = clean.String()
-		if u.User != nil {
-			out["username"] = u.User.Username()
-			if pw, ok := u.User.Password(); ok {
-				out["password"] = pw
-				out["authType"] = "basic"
-			}
-		}
-		if scheme == "https" {
-			out["tlsMode"] = "require"
-		}
-		return out, nil
-	default:
-		return nil, fmt.Errorf("unsupported URI scheme %q", scheme)
-	}
-
-	if host := u.Hostname(); host != "" {
-		out["host"] = host
-	}
-	if p := u.Port(); p != "" {
-		if pn, err := strconv.Atoi(p); err == nil && pn > 0 {
-			out["port"] = pn
-		}
-	}
-	if db := strings.TrimPrefix(u.Path, "/"); db != "" {
-		out["database"] = db
-	}
-	if u.User != nil {
-		out["username"] = u.User.Username()
-		if pw, ok := u.User.Password(); ok {
-			out["password"] = pw
-		}
-	}
-	q := u.Query()
-	if ssl := q.Get("sslmode"); ssl != "" {
-		out["tlsMode"] = ssl
-	} else if tls := q.Get("tls"); tls == "true" || tls == "skip-verify" {
-		out["tlsMode"] = tls
-	}
-	if sp := q.Get("search_path"); sp != "" {
-		out["schema"] = sp
-	}
-	return out, nil
-}
 
 // SearchSchema ranks tables/indices, business glossary terms, and verified queries
 // against natural-language or keyword queries so NL2SQL gets high-signal context without bloat.

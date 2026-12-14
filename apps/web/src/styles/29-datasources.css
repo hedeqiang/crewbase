@@ -409,9 +409,17 @@
 
 .ds-mfoot-r { display: flex; gap: 8px; margin-left: auto; }
 
-.ds-connection :is(input, select).fi { min-height: 44px; padding-block: 0; }
-
-.ds-connection .ds-uribar { align-items: center; }
+.ds-connection :is(input, select).fi, .ds-connection .ds-uribar > .btn { min-height: 44px; padding-block: 0; }
+.ds-connection .ds-uribar > .btn { padding-inline: 14px; font-size: var(--fs-13); border-radius: var(--r-8); }
+.ds-uri-input { position: relative; display: flex; flex: 1; min-width: 0; }
+.ds-uri-input input { padding-right: 40px; }
+.ds-uri-input .ix { position: absolute; right: 4px; align-self: center; width: 32px; height: 32px; }
+.ds-uri-note { font-size: var(--fs-12); color: var(--text2); overflow-wrap: anywhere; }
+.ds-uri-note[role="alert"] { color: var(--danger-text); }
+.ds-connection .fi[aria-invalid="true"] { border-color: var(--danger); }
+@media (max-width: 560px) {
+  .ds-connection .ds-fgrid .ds-uribar { flex-direction: column; }
+}
 
 .ds-engpick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 

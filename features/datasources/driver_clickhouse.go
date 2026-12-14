@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -26,7 +27,7 @@ func chBaseURL(cfg DataSourceConfig) (string, error) {
 		if port <= 0 {
 			port = 8123
 		}
-		raw = fmt.Sprintf("%s://%s:%d", scheme, cfg.Host, port)
+		raw = scheme + "://" + net.JoinHostPort(strings.Trim(cfg.Host, "[]"), strconv.Itoa(port))
 	}
 	if raw == "" {
 		return "", errors.New("ClickHouse HTTP URL or host is required")

@@ -179,11 +179,22 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 				URI string `json:"uri"`
 			}
 			if err := r.Decode(&req); err != nil {
-				return nil, gateway.BadRequest("%s", err.Error())
+				return nil, gateway.BadRequest("invalid connection URI request")
 			}
 			parsed, err := ParseConnectionURI(req.URI)
 			if err != nil {
-				return nil, gateway.BadRequest("%s", err.Error())
+				code := "invalid_uri"
+				switch err {
+				case errURIScheme:
+					code = "uri_scheme"
+				case errURIHost:
+					code = "uri_host"
+				case errURIPort:
+					code = "uri_port"
+				case errURITLS:
+					code = "uri_tls"
+				}
+				return nil, &gateway.Error{Status: 400, Code: code, Message: err.Error()}
 			}
 			return parsed, nil
 		},

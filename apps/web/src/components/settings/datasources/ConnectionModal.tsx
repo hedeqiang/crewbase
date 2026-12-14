@@ -1,5 +1,5 @@
 import { useId, useMemo, useRef, useState } from "react";
-import { Check, FileSpreadsheet, ShieldAlert, ShieldCheck, Upload, X } from "lucide-react";
+import { Check, Eye, EyeOff, FileSpreadsheet, ShieldAlert, ShieldCheck, Upload, X } from "lucide-react";
 import { DataSourcesAPI, type DataSourceDriver, type DataSourceSaveReq, type DataSourceTestResult, type DataSourceView } from "../../../api";
 import { t, type Key } from "../../../i18n";
 import { isComposing } from "../../../ime";
@@ -9,83 +9,8 @@ import { DriverBadge } from "../../DriverBadge";
 import { Dialog, DialogTitle } from "../../Dialog";
 import { DEFAULT_PORT, DRIVERS, ENVS } from "./util";
 import { TargetField } from "./TargetField";
-import { errMsg } from "../../../lib/errors";
-
-/** The connection fields that belong to one engine. */
-interface DriverDraft {
-  host: string;
-  port: number;
-  database: string;
-  defaultLogstore: string;
-  schema: string;
-  username: string;
-  password: string;
-  tlsMode: string;
-  url: string;
-  csvPath: string;
-  authType: string;
-}
-
-interface ConnForm extends DriverDraft {
-  driver: DataSourceDriver;
-  uri: string;
-  name: string;
-  env: string;
-  description: string;
-}
-
-function emptyDriverDraft(d: DataSourceDriver): DriverDraft {
-  return {
-    host: d === "mysql" || d === "postgres" || d === "clickhouse" ? "127.0.0.1" : "",
-    port: DEFAULT_PORT[d],
-    database: "",
-    defaultLogstore: "",
-    schema: "",
-    username: "",
-    password: "",
-    tlsMode: d === "postgres" ? "prefer" : "disable",
-    url: "",
-    csvPath: "",
-    authType: "basic",
-  };
-}
-
-const driverPart = (f: ConnForm): DriverDraft => ({
-  host: f.host,
-  port: f.port,
-  database: f.database,
-  defaultLogstore: f.defaultLogstore,
-  schema: f.schema,
-  username: f.username,
-  password: f.password,
-  tlsMode: f.tlsMode,
-  url: f.url,
-  csvPath: f.csvPath,
-  authType: f.authType,
-});
-
-function initialForm(initial: DataSourceView | null, presetDriver: DataSourceDriver): ConnForm {
-  const driver = initial?.driver ?? presetDriver;
-  const base = emptyDriverDraft(driver);
-  return {
-    driver,
-    uri: "",
-    name: initial?.name ?? "",
-    env: initial?.env ?? (driver === "sqlite" ? "local" : "prod"),
-    description: initial?.description ?? "",
-    host: initial?.host ?? base.host,
-    port: initial?.port ?? base.port,
-    database: initial?.database ?? "",
-    defaultLogstore: initial?.defaultLogstore ?? "",
-    schema: initial?.schema ?? "",
-    username: driver === "aliyun_sls" ? "" : initial?.username ?? "",
-    password: "",
-    tlsMode: initial?.tlsMode ?? base.tlsMode,
-    url: initial?.url ?? "",
-    csvPath: initial?.csvPath ?? "",
-    authType: initial?.authType ?? "basic",
-  };
-}
+import { errCode, errMsg, errStatus } from "../../../lib/errors";
+import { driverPart, emptyDriverDraft, initialForm, parsedDraft, type ConnForm, type DriverDraft } from "./connectionDraft";
 
 export function ConnectionModal({
   initial,
@@ -100,6 +25,11 @@ export function ConnectionModal({
 }) {
   const [f, setF] = useState<ConnForm>(() => initialForm(initial, presetDriver));
   const [pristine] = useState(() => JSON.stringify(initialForm(initial, presetDriver)));
+  const [uriState, setUriState] = useState<"idle" | "parsing" | "parsed" | Key>("idle");
+  const parsing = uriState === "parsing";
+  const uriError = uriState === "idle" || uriState === "parsed" || uriState === "parsing" ? "" : t(uriState);
+  const customName = useRef(false);
+  const [showUri, setShowUri] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testRes, setTestRes] = useState<DataSourceTestResult | null>(null);
   const [saving, setSaving] = useState(false);
@@ -108,27 +38,34 @@ export function ConnectionModal({
   const firstFieldRef = useRef<HTMLInputElement>(null);
   const draftsRef = useRef<Partial<Record<DataSourceDriver, DriverDraft>>>({});
   const uid = useId();
-  const testSequence = useRef(0);
+  const requestSequence = useRef(0);
   const set = (patch: Partial<ConnForm>) => {
-    testSequence.current++;
+    requestSequence.current++;
+    setUriState("idle");
+    setUploading(false);
+    if (patch.uri === "") setShowUri(false);
     setTesting(false);
     setTestRes(null);
     setF((prev) => ({ ...prev, ...patch }));
   };
   const { driver } = f;
 
+  const pendingURI = !!f.uri.trim();
+  const validPort = Number.isInteger(f.port) && f.port > 0 && f.port <= 65535;
   const dirty = JSON.stringify(f) !== pristine;
 
-  /** Esc and the scrim close the form, after asking if something was typed
-   *  (Dialog ignores further presses while the question is up). */
   const canClose = () => (dirty ? confirmDialog({ text: t("ds.form.discardConfirm"), danger: true }) : true);
+
+  const requestClose = async () => {
+    if (await canClose()) onClose();
+  };
 
   const pickDriver = (d: DataSourceDriver) => {
     if (d === driver) return;
     // Switching engines must never send another engine's credentials to discovery.
     draftsRef.current[driver] = driverPart(f);
     const env = d === "sqlite" ? "local" : f.env === "local" ? "prod" : f.env;
-    set({ ...(draftsRef.current[d] ?? emptyDriverDraft(d)), driver: d, env });
+    set({ ...(draftsRef.current[d] ?? emptyDriverDraft(d)), driver: d, env, uri: "" });
   };
 
   const savedSLS = initial?.driver === "aliyun_sls" ? initial : null;
@@ -146,8 +83,8 @@ export function ConnectionModal({
     if (driver === "sqlite") return Boolean(f.url.trim() || f.csvPath.trim());
     if (driver === "elasticsearch") return Boolean(f.url.trim());
     if (driver === "aliyun_sls") return !!slsProject;
-    return Boolean(f.host.trim());
-  }, [driver, f.url, f.csvPath, f.host, slsProject]);
+    return Boolean(f.host.trim()) && validPort;
+  }, [driver, f.url, f.csvPath, f.host, validPort, slsProject]);
 
   const buildPayload = (): DataSourceSaveReq => ({
     ...(initial ?? {}),
@@ -171,64 +108,66 @@ export function ConnectionModal({
   });
 
   const parseUri = async () => {
-    if (!f.uri.trim()) return;
+    if (!pendingURI || parsing || saving) return;
+    const seq = ++requestSequence.current;
+    setUriState("parsing");
+    setTesting(false);
+    setTestRes(null);
     try {
-      const p = await DataSourcesAPI.parseUri(f.uri.trim());
-      const nextDriver = (p.driver as DataSourceDriver | undefined) ?? driver;
-      const base = emptyDriverDraft(nextDriver);
-      setF((prev) => ({
-        ...prev,
-        driver: nextDriver,
-        host: p.host ? String(p.host) : base.host,
-        port: p.port ? Number(p.port) : base.port,
-        database: p.database ? String(p.database) : "",
-        schema: p.schema ? String(p.schema) : "",
-        username: p.username ? String(p.username) : "",
-        password: p.password ? String(p.password) : "",
-        tlsMode: p.tlsMode ? String(p.tlsMode) : base.tlsMode,
-        url: p.url ? String(p.url) : "",
-        csvPath: "",
-        authType: p.authType ? String(p.authType) : base.authType,
-        name: !prev.name && (p.database || p.host) ? String(p.database || p.host) : prev.name,
-        uri: "",
-      }));
-      setTestRes(null);
+      const result = await DataSourcesAPI.parseUri(f.uri.trim());
+      if (seq !== requestSequence.current) return;
+      if (driver !== result.driver) draftsRef.current[driver] = driverPart(f);
+      set(parsedDraft(result, customName.current ? f.name : "", f.env));
+      setUriState("parsed");
     } catch (e) {
-      toastError(e);
+      if (seq !== requestSequence.current) return;
+      // Older daemons may include the raw URI in a parser error.
+      if (errStatus(e) === 400) {
+        const hints: Record<string, Key> = {
+          uri_host: "ds.form.uriHost", uri_port: "ds.form.uriPort",
+          uri_scheme: "ds.form.uriScheme", uri_tls: "ds.form.uriTls",
+        };
+        setUriState(hints[errCode(e)] ?? "ds.form.uriInvalid");
+      } else {
+        setUriState("ds.form.uriFailed");
+      }
     }
   };
 
   const handleUpload = async (file: File) => {
+    const seq = ++requestSequence.current;
+    setTesting(false);
+    setTestRes(null);
     setUploading(true);
     try {
       const r = await DataSourcesAPI.uploadFile(file);
+      if (seq !== requestSequence.current) return;
       const ext = file.name.toLowerCase();
       const isCsv = ext.endsWith(".csv") || ext.endsWith(".tsv");
-      setF((prev) => ({
-        ...prev,
+      set({
         csvPath: isCsv ? r.path : "",
         url: isCsv ? "" : r.path,
-        name: prev.name.trim() ? prev.name : file.name.replace(/\.[^.]+$/, ""),
-      }));
+        name: f.name.trim() ? f.name : file.name.replace(/\.[^.]+$/, ""),
+      });
       toast(t("ds.form.uploaded", { name: r.name }));
     } catch (e) {
-      toastError(e);
+      if (seq === requestSequence.current) toastError(e);
     } finally {
-      setUploading(false);
+      if (seq === requestSequence.current) setUploading(false);
     }
   };
 
   const doTest = async () => {
-    const seq = ++testSequence.current;
+    const seq = ++requestSequence.current;
     setTesting(true);
     setTestRes(null);
     try {
       const result = await DataSourcesAPI.test(buildPayload());
-      if (seq === testSequence.current) setTestRes(result);
+      if (seq === requestSequence.current) setTestRes(result);
     } catch (e) {
-      if (seq === testSequence.current) setTestRes({ ok: false, latencyMs: 0, error: errMsg(e) });
+      if (seq === requestSequence.current) setTestRes({ ok: false, latencyMs: 0, error: errMsg(e) });
     } finally {
-      if (seq === testSequence.current) setTesting(false);
+      if (seq === requestSequence.current) setTesting(false);
     }
   };
 
@@ -257,7 +196,7 @@ export function ConnectionModal({
     <Dialog className={driver === "aliyun_sls" ? "ds-modal ds-sls-modal" : "ds-modal"} onClose={onClose} canClose={canClose} initialFocus={firstFieldRef}>
       <div className="ds-mhead">
         <DialogTitle as="b">{initial ? t("ds.edit") : t("ds.add")}</DialogTitle>
-        <button type="button" className="ix" aria-label={t("common.close")} title={t("common.close")} onClick={onClose}>
+        <button type="button" className="ix" aria-label={t("common.close")} title={t("common.close")} onClick={requestClose}>
           <X size={14} />
         </button>
       </div>
@@ -274,31 +213,52 @@ export function ConnectionModal({
 
         {!initial && driver !== "sqlite" && driver !== "aliyun_sls" && (
           <div className="ds-field">
-            <label className="ds-flabel" htmlFor={uid + "uri"}>
-              {t("ds.form.uriLabel")}
-            </label>
+            <label className="ds-flabel" htmlFor={uid + "uri"}>{t("ds.form.uriLabel")}</label>
             <div className="ds-uribar">
-              <input
-                id={uid + "uri"}
-                className="fi"
-                value={f.uri}
-                placeholder={t("ds.form.uriPh")}
-                onChange={(e) => set({ uri: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !isComposing(e)) void parseUri();
-                }}
-              />
-              <button type="button" className="btn sm" onClick={() => void parseUri()}>
-                {t("ds.form.uriParse")}
+              <div className="ds-uri-input">
+                <input
+                  id={uid + "uri"}
+                  className="fi"
+                  type={showUri ? "text" : "password"}
+                  autoComplete="new-password"
+                  spellCheck={false}
+                  value={f.uri}
+                  placeholder={t("ds.form.uriPh")}
+                  aria-invalid={!!uriError}
+                  aria-describedby={pendingURI ? uid + "hint" : undefined}
+                  onChange={(e) => set({ uri: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !isComposing(e)) {
+                      e.preventDefault();
+                      void parseUri();
+                    }
+                  }}
+                />
+                {pendingURI && (
+                  <button type="button" className="ix" aria-label={t(showUri ? "ds.form.uriHide" : "ds.form.uriShow")}
+                    onClick={() => setShowUri(!showUri)}>
+                    {showUri ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                )}
+              </div>
+              <button type="button" className="btn sm" disabled={!pendingURI || parsing || saving} onClick={() => void parseUri()}>
+                {parsing ? t("ds.form.uriParsing") : t("ds.form.uriParse")}
               </button>
             </div>
+            {pendingURI && <span id={uid + "hint"} className="ds-uri-note" role={uriError ? "alert" : "status"}>
+              {uriError || t("ds.form.uriHint")}
+            </span>}
           </div>
         )}
+        {uriState === "parsed" && <span className="ds-uri-note" role="status">{t("ds.form.uriParsed", { driver: t(`ds.driver.${driver}` as Key) })}</span>}
 
         <div className="ds-fgrid">
           <label className="ds-field">
             <span className="ds-flabel">{t("ds.form.name")}</span>
-            <input ref={firstFieldRef} className="fi" value={f.name} placeholder={t("ds.form.namePh")} onChange={(e) => set({ name: e.target.value })} />
+            <input ref={firstFieldRef} className="fi" value={f.name} placeholder={t("ds.form.namePh")} onChange={(e) => {
+              customName.current = !!e.target.value.trim();
+              set({ name: e.target.value });
+            }} />
           </label>
           {driver === "aliyun_sls" && (
             <>
@@ -347,7 +307,8 @@ export function ConnectionModal({
               </label>
               <label className="ds-field">
                 <span className="ds-flabel">{t("ds.form.port")}</span>
-                <input className="fi mono" type="number" value={f.port} onChange={(e) => set({ port: Number(e.target.value) })} />
+                <input className="fi mono" type="number" min={1} max={65535} value={f.port || ""} aria-invalid={!validPort} onChange={(e) => set({ port: Number(e.target.value) })} />
+                {!validPort && <span className="ds-uri-note" role="alert">{t("ds.form.uriPort")}</span>}
               </label>
               <label className="ds-field">
                 <span className="ds-flabel">{t("ds.form.database")}</span>
@@ -368,7 +329,11 @@ export function ConnectionModal({
                 <span className="ds-flabel">{t("ds.form.tls")}</span>
                 <select className="fi" value={f.tlsMode} onChange={(e) => set({ tlsMode: e.target.value })}>
                   <option value="disable">disable</option>
-                  <option value="prefer">prefer</option>
+                  {driver !== "clickhouse" && <option value="prefer">prefer</option>}
+                  {driver === "postgres" && <>
+                    <option value="verify-ca">verify-ca</option>
+                    <option value="verify-full">verify-full</option>
+                  </>}
                   <option value="require">require</option>
                   <option value="skip-verify">skip-verify</option>
                 </select>
@@ -473,15 +438,15 @@ export function ConnectionModal({
       </div>
 
       <div className="ds-mfoot">
-        <button type="button" className="btn sm" disabled={testing || !hasRequiredConn} onClick={() => void doTest()}>
+        <button type="button" className="btn sm" disabled={pendingURI || uploading || saving || testing || !hasRequiredConn} onClick={() => void doTest()}>
           <Check size={13} />
           {testing ? t("ds.testing") : t("ds.test")}
         </button>
         <div className="ds-mfoot-r">
-          <button type="button" className="btn sm ghost" onClick={onClose}>
+          <button type="button" className="btn sm ghost" onClick={requestClose}>
             {t("common.cancel")}
           </button>
-          <button type="button" className="btn sm pri" disabled={saving || !f.name.trim() || !hasRequiredConn} onClick={() => void doSave()}>
+          <button type="button" className="btn sm pri" disabled={pendingURI || uploading || saving || !f.name.trim() || !hasRequiredConn} onClick={() => void doSave()}>
             {t("common.save")}
           </button>
         </div>

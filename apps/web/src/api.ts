@@ -1005,6 +1005,10 @@ export interface DataSourceSaveReq extends Partial<DataSourceConfig> {
   clearPassword?: boolean;
 }
 
+export type ParsedConnectionURI = Pick<DataSourceConfig, "driver" | "host" | "port" | "url" | "database" | "schema" | "username" | "authType" | "tlsMode"> & {
+  password?: string;
+};
+
 export interface ColumnSchema {
   name: string;
   type: string;
@@ -1151,7 +1155,7 @@ export const DataSourcesAPI = {
   query: (id: string, req: DataSourceQueryReq) => api<DataSourceQueryResult>("POST", `/api/datasources/${enc(id)}/query`, req),
   addVerified: (id: string, vq: { question: string; query: string; database?: string; project?: string; index?: string; note?: string }) =>
     api<{ datasource: DataSourceView }>("POST", `/api/datasources/${enc(id)}/verified`, vq),
-  parseUri: (uri: string) => api<Record<string, unknown>>("POST", "/api/datasources/parse-uri", { uri }),
+  parseUri: (uri: string) => api<ParsedConnectionURI>("POST", "/api/datasources/parse-uri", { uri }),
   larkStatus: () => api<LarkStatusInfo>("GET", "/api/datasources/lark/status"),
   larkChats: (q = "", as = "") => {
     const p = new URLSearchParams();

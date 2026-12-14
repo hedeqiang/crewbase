@@ -27,6 +27,15 @@ GROUP BY business_day, channel
 - 比率指标将变化分成两部分。组内变化等于两天平均样本占比乘以该组比率变化。结构变化等于该组两天平均比率乘以样本占比变化。各组两项贡献之和等于总体变化，显示时可能有舍入差异。
 - 数值贡献不能证明实际业务原因。用分组定位排查范围，并核对采集延迟、口径变更和真实业务事件。
 
+## 用连接串添加数据源
+
+在「设置 → 数据源」新增连接时，选择 MySQL、PostgreSQL、ClickHouse 或 Elasticsearch，粘贴连接串，按 Enter 或点击「解析」。连接串默认隐藏，可点右侧眼睛图标核对。解析只填充表单，检查目标地址、数据库、环境和 TLS 后，再点「测试连接」和「保存」。手动填写时请清空连接串。
+
+- 支持 `mysql://reader@db:3306/orders?tls=true`、`postgresql://reader@db/finance?sslmode=verify-full&search_path=ledger` 等格式。密码中的特殊字符需要 URL 编码，也可以在解析后单独填入密码。
+- ClickHouse 使用 HTTP 接口。可粘贴 `clickhouse://db:8123/orders` 或 `https://db:8443/?database=orders`。HTTP(S) 地址按端口识别，8123 和 8443 对应 ClickHouse，其他端口对应 Elasticsearch。若端口用途不同，请手动填写。
+- Elasticsearch 使用不带查询参数的服务地址，如 `https://search:9200`。API Key 或 Bearer Token 在认证方式中单独填写。
+- 解析会替换原有连接字段和凭证，保留手动填写的名称和业务简介。解析失败时可以修正后重试，已填好的连接字段保持不变。
+
 ## 连接阿里云 SLS
 
 在「设置 → 数据源」选择阿里云 SLS，填写地域 Endpoint（如 `cn-hongkong.log.aliyuncs.com`）和凭证。编辑已有连接时，AccessKey ID 和 Secret 留空会分别沿用已保存的值。
