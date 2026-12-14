@@ -37,6 +37,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 // ToolSearchName is the generic tool-search meta-tool.
@@ -353,6 +354,15 @@ func (l *loop) gate(call tools.Call, t *tools.Tool, found bool) (tools.Result, b
 	ss := call.Session
 	if ss == nil {
 		return tools.Result{}, false
+	}
+	// The adapter can also call unadvertised tools through call_tool.
+	if cur, ok := l.cur.Load(call.Agent); ok {
+		in := cur.(agent.Input)
+		if in.Personal != "" && (in.Session == "" || in.Session == ss.ID()) {
+			if source, ok := kernel.Lookup[PrivateContext](l.c, PrivateContextKey); ok && source.HideTool(in, call.Name) {
+				return tools.Errorf("%s is unavailable for this private conversation. Personal memory is managed separately.", call.Name), true
+			}
+		}
 	}
 	offered, ok := l.offers.get(call.Agent, ss.ID())
 	if !ok || offered[call.Name] {

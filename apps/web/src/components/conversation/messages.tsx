@@ -3,14 +3,14 @@ import { FeedCtx, ForkBtn, PinBtn, QuoteLine, ReactBtn, Reactions, ReplyBtn } fr
 import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { useCopy } from "../../clipboard";
-import { Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw, Share2, Table2 } from "lucide-react";
+import { Brain, Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw, Share2, Table2 } from "lucide-react";
 import { MAC } from "../../shortcuts";
 import { isComposing } from "../../ime";
 import { mobile, type AgentView } from "../../api";
 import { UsedCmds } from "../SlashMenu";
 import { t } from "../../i18n";
 import { type AgentItem, type FeedItem, type TurnPart, type TurnStats } from "../../projection";
-import { getState, toast, useStore, useStream } from "../../store";
+import { getState, openDesk, toast, useStore, useStream } from "../../store";
 import { speak, speaking, speakSupported } from "../../voice";
 import { MsgAttachments } from "../Attachments";
 import { LocalPreviewCards, PreviewLine } from "../Preview";
@@ -300,6 +300,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
   const sm = it.model ? shortModelEffort(models, it.model) : null;
   // regenerate: the last finished turn of a one-to-one conversation
   const canRegen = !!acts && !it.superseded && acts.lastTurn?.item === it.id && acts.lastTurn.from > acts.compactedUpto;
+  const saved = it.turnInput && !it.superseded && feedCtx?.receipts?.[it.turnInput];
   const hasActs = !!it.text || canRegen || !!(it.stats && it.turnInput);
   return (
     <Wrap bare={bare} final={!!it.stats} agent={agent} seq={it.id}>
@@ -368,6 +369,11 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
         {/* the answer, once the turn is over (never narration or a stream) */}
         {it.stats && it.text && <LinkCards text={it.text} exclude={it.asked} />}
         {extra}
+        {!!saved && (
+          <button type="button" className="linkbtn pm-receipt" onClick={() => openDesk("memory", { agent: it.agent, input: it.turnInput })}>
+            <Brain size={13} aria-hidden />{t("pm.savedTurn", { n: saved })}
+          </button>
+        )}
         {it.stats && <ReplyStats stats={it.stats} />}
         <Reactions target={it.id} />
         {hasActs && (

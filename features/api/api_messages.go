@@ -81,6 +81,26 @@ func (h *handlers) validateSend(r *gateway.Request) error {
 	return nil
 }
 
+// Bind only one-to-one messages. The sender name in the body is cosmetic.
+func (h *handlers) personalAudience(a *agent.Agent, r *gateway.Request, sid string) string {
+	if sid == "" {
+		sid = a.Spec().Session
+	}
+	meta, err := h.sessions.Meta(sid)
+	if err != nil || meta.Kind != "agent" || len(meta.Agents) != 1 || meta.Agents[0] != a.ID() || len(meta.SourceTeams) > 0 {
+		return ""
+	}
+	owner := "owner"
+	if acc, ok := kernel.Lookup[Access](h.c, "access"); ok {
+		if id := acc.ChatOwner(r.DeviceID); id != "" {
+			owner = id
+		}
+	} else if r.DeviceID != "" {
+		return ""
+	}
+	return a.PersonalAudience("desktop", owner)
+}
+
 // sendMessage queues a message for an agent.
 func (h *handlers) sendMessage(_ context.Context, r *gateway.Request) (any, error) {
 	a, err := h.getAgent(r)
@@ -92,6 +112,7 @@ func (h *handlers) sendMessage(_ context.Context, r *gateway.Request) (any, erro
 		return nil, err
 	}
 	in := agent.Input{Text: b.Text, From: b.From, Session: b.Session, Front: b.Front, Queue: b.Queue, Reply: quote(b.Reply)}
+	in.Personal = h.personalAudience(a, r, b.Session)
 	in.Use, _ = session.CleanUse(b.Use)
 	// a team member's messages carry their name, whatever the client says
 	if who, ok := kernel.Lookup[Approver](h.c, "members"); ok && r.DeviceID != "" {
@@ -205,6 +226,7 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 	if b.Text != nil {
 		reason = session.RewindEdit
 		ins[0].Text = *b.Text
+		ins[0].Personal = h.personalAudience(a, r, b.Session)
 		if who, ok := kernel.Lookup[Approver](h.c, "members"); ok && r.DeviceID != "" {
 			ins[0].From = who.SenderName(r.DeviceID)
 		}

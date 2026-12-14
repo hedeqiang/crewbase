@@ -13,6 +13,8 @@ import { EmptyState } from "./EmptyState";
 import { ListToggle } from "./Header";
 import { Popover, useMenu } from "./Popover";
 import { Skeleton } from "./Skeleton";
+import { usePersonalSummary } from "./usePersonalSummary";
+import { PersonalMemory } from "./PersonalMemory";
 import { errMsg } from "../lib/errors";
 
 // 记忆: what agents know across conversations, in one place — every
@@ -108,6 +110,33 @@ const plain = (s: string) =>
 
 /** The 记忆 page of the 工作台 — two-column index + memory stream layout. */
 export function MemoryPage() {
+  const target = useStore((s) => s.memoryTarget);
+  const [personal, setPersonal] = useState(() => !!target || !preset);
+  const listOpen = useStore((s) => s.listOpen);
+  const tabs = (
+    <div className="pm-tabs" role="group" aria-label={t("memp.title")}>
+      <button type="button" aria-pressed={personal} onClick={() => setPersonal(true)}>{t("pm.personal")}</button>
+      <button type="button" aria-pressed={!personal} onClick={() => setPersonal(false)}>{t("pm.workspace")}</button>
+    </div>
+  );
+  if (!personal) return <WorkspaceMemory tabs={tabs} />;
+  return (
+    <div className="center memshell">
+      <div className={"chead memhead" + (desktop() ? "" : " web")}>
+        {(!listOpen || !desktop()) && <ListToggle />}
+        <span className="who"><Brain size={16} /><span className="nm">{t("memp.title")}</span></span>
+      </div>
+      <div className="memmain">
+        <div className="memp-inner">
+          {tabs}
+          <PersonalMemory />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function WorkspaceMemory({ tabs }: { tabs: ReactNode }) {
   const team = useStore((s) => s.team);
   const live = useStore((s) => s.agents);
   const listOpen = useStore((s) => s.listOpen);
@@ -459,6 +488,7 @@ export function MemoryPage() {
 
       <div className="memmain">
         <div className="memp-inner">
+          {tabs}
           {semOpen && semInfo && desktopTier && (
             <SemanticEngineDrawer info={semInfo} onChange={setSemInfo} onClose={() => setSemOpen(false)} />
           )}
@@ -1330,6 +1360,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
  *  way to the 记忆 page for everything else. */
 export function AgentMemories({ agent }: { agent: AgentView }) {
   const memoryTick = useStore((s) => s.memoryTick);
+  const personal = usePersonalSummary(agent.kind === "chat" ? undefined : agent.id);
   const [list, setList] = useState<MemEntry[] | null>(null);
   const [all, setAll] = useState(false);
   const seq = useRef(0);
@@ -1348,6 +1379,16 @@ export function AgentMemories({ agent }: { agent: AgentView }) {
   const patch = (r: MemEntry, next: Partial<MemEntry> | null) => setList((l) => (l ? (next === null ? l.filter((x) => x !== r) : l.map((x) => (x === r ? { ...x, ...next } : x))) : l));
   return (
     <>
+      {personal && (
+        <div className="psec apf-sech">
+          <span>{t("pm.personal")} <span className="pn-sech">{t("memp.n", { n: personal.count })}</span>
+            {personal.shared ? " · " + t("pm.shared") : personal.paused ? " · " + t("pm.paused") : ""}
+          </span>
+          <button className="linkbtn" type="button" onClick={() => openDesk("memory", { agent: agent.id })}>
+            {t("memp.openAll")}
+          </button>
+        </div>
+      )}
       <div className="psec apf-sech">
         <span>
           {t("memp.agentSec")} <span className="pn-sech">{list.length ? t("memp.n", { n: list.length }) : ""}</span>

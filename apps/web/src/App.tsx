@@ -1,10 +1,10 @@
 import { installExitGhosts } from "./lib/motion";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { lazyRetry } from "./lib/chunks";
-import { CircleAlert, CircleCheck, X } from "lucide-react";
-import { API, type AgentView, desktop, initToken, mobile, openExternal, setUnauthorizedHandler, setToken } from "./api";
+import { Bell, CircleAlert, CircleCheck, X } from "lucide-react";
+import { API, MemAPI, type AgentView, desktop, initToken, mobile, openExternal, setUnauthorizedHandler, setToken } from "./api";
 import { t } from "./i18n";
-import { applyTheme, connectEvents, disconnectEvents, dismissToast, docsEmbeddable, getState, isDocsLink, openDocs, resync, sessionAgent, setState, type Toast, useStore } from "./store";
+import { applyTheme, connectEvents, disconnectEvents, dismissToast, docsEmbeddable, getState, isDocsLink, openDesk, openDocs, resync, sessionAgent, setState, type Toast, useStore } from "./store";
 import { leaveTo, setOverlayCloser, startRouter } from "./router";
 import { actionOf } from "./shortcuts";
 import { isComposing } from "./ime";
@@ -320,10 +320,61 @@ function LazyUpdateNotes() {
   );
 }
 
+// Never put private text in a toast or browser storage. A snooze or new
+// development changes the delivery key and can be surfaced again.
+function PersonalReminders() {
+  const connected = useStore((s) => s.connected && s.tier === "desktop");
+  const tick = useStore((s) => s.memoryTick);
+  const team = useStore((s) => s.team);
+  const viewing = useStore((s) => s.view === "desk" && s.desk === "memory");
+  const dismissed = useRef(new Set<string>());
+  const [due, setDue] = useState<string[]>([]);
+  useEffect(() => {
+    if (!connected || viewing) return;
+    let live = true;
+    let fetching = false;
+    const poll = async () => {
+      if (fetching || document.hidden) return;
+      fetching = true;
+      try {
+        const keys = await MemAPI.due(team);
+        if (live) {
+          dismissed.current = new Set(keys.filter((k) => dismissed.current.has(k)));
+          setDue(keys.filter((k) => !dismissed.current.has(k)));
+        }
+      } catch {
+        if (live) setDue([]);
+      } finally { fetching = false; }
+    };
+    void poll();
+    const id = window.setInterval(poll, 30000);
+    window.addEventListener("focus", poll);
+    return () => {
+      live = false;
+      window.clearInterval(id);
+      window.removeEventListener("focus", poll);
+    };
+  }, [connected, team, tick, viewing]);
+  if (!connected || viewing || !due.length) return null;
+  const dismiss = () => {
+    due.forEach((k) => dismissed.current.add(k));
+    setDue([]);
+  };
+  return (
+    <div className="toast t-info">
+      <Bell size={14} aria-hidden />
+      <span className="toast-text">{t("pm.reminder", { n: due.length })}</span>
+      <button type="button" className="linkbtn" onClick={() => { dismiss(); openDesk("memory", { pending: true }); }}>{t("pm.open")}</button>
+      <button type="button" className="toast-x" aria-label={t("pm.dismiss")} onClick={dismiss}><X size={13} /></button>
+    </div>
+  );
+}
+
 function Toasts() {
   const toasts = useStore((s) => s.toasts);
   return (
     <div className="toasts" aria-live="polite">
+      <PersonalReminders />
       {toasts.map((x) => (
         <ToastItem key={x.id} toast={x} />
       ))}

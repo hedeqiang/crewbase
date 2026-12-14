@@ -19,6 +19,7 @@ export interface FeedCtxValue {
   tier: State["tier"];
   linkCards: boolean;
   agentDocs: State["agentDocs"];
+  receipts?: Record<string, number>;
   pendingApprovalAgents: ReadonlySet<string>;
 }
 

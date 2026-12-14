@@ -14,6 +14,7 @@ Crewbase（暂定名）是一个 Local-First、模型无关、插件优先的开
 | [06 安全模型](06-security-model.md) | 威胁模型、三档运行模式、规则引擎、审批、凭证、插件安全、远程 | 工程、安全 |
 | [07 路线图](07-roadmap.md) | Phase 0–3 交付与出口标准、待决问题 | 全员 |
 | [10 通用助理验收记录](10-assistant-validation.md) | 本机推理回归、权限边界、实机验收与剩余条件 | 产品、工程、测试 |
+| [个人记忆](personal-memory.md) | 私聊作用域、自动学习与召回、待办复查、纠正与遗忘 | 用户、工程、测试 |
 | [术语表](glossary.md) | 统一用词 | 全员 |
 | [参考笔记：DeepSeek Harness](references/deepseek-harness.md) | Harness 的设计要点、子系统摘要、我们不照搬的部分 | 工程 |
 | [参考笔记：常驻 Agent 与 Super-agent](references/always-on-agents.md) | Anthropic 常驻 Agent 五个基础件、DeepSeek Super-agent 架构，对照 Crewbase 的差距与吸纳计划 | 产品、工程 |

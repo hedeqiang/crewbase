@@ -804,7 +804,47 @@ export const AchievementsAPI = {
   setTitle: (title: string) => api<{ title: string }>("PUT", "/api/achievements/title", { title }),
 };
 const memRef = (r: MemRef) => ({ kind: r.kind, agent: r.agent, team: r.team, line: r.line, raw: r.raw, name: r.name });
+export interface PersonalSummary {
+  agent: string;
+  session: string;
+  count: number;
+  shared: boolean;
+  paused: boolean;
+  turns: Record<string, number>;
+}
+
+export interface PersonalItem {
+  input: string;
+  id: string;
+  kind: "preference" | "profile" | "decision" | "fact" | "pending";
+  text: string;
+  session: string;
+  saved: string;
+  source: "automatic" | "edited" | "assisted";
+  due?: string;
+  progress?: string;
+}
+
+export interface PersonalShelf {
+  shared: boolean;
+  agent: string;
+  team: string;
+  name: string;
+  paused: boolean;
+  assist: boolean;
+  revision: number;
+  items: PersonalItem[];
+}
+
+export type PersonalAction = "enable-assist" | "disable-assist" | "pause" | "resume" | "clear" | "forget" | "done" | "snooze" | "edit";
+
 export const MemAPI = {
+  personalSummary: (agent: string, session: string) =>
+    api<PersonalSummary>("GET", `/api/memory/personal/summary?agent=${enc(agent)}&session=${enc(session)}`),
+  personal: () => api<PersonalShelf[]>("GET", "/api/memory/personal"),
+  due: (team: string) => api<string[]>("GET", `/api/memory/personal/due?team=${enc(team)}`),
+  changePersonal: (shelf: PersonalShelf, action: PersonalAction, id?: string, text?: string, due?: string) =>
+    api<PersonalShelf[]>("POST", "/api/memory/personal", { agent: shelf.agent, revision: shelf.revision, action, id, text, due }),
   list: () => api<MemList>("GET", "/api/memories"),
   versions: (r: MemRef) => api<{ text: string; time: string }[]>("POST", "/api/memories/versions", memRef(r)),
   update: (r: MemRef, text: string) => api<{ text: string; raw?: string; line?: number }>("PUT", "/api/memories", { ...memRef(r), text }),

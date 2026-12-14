@@ -1369,6 +1369,19 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	if a == nil || (rest == "" && len(in.Attachments) == 0) {
 		return
 	}
+	var personal string
+	if in.Private && in.User.ID != "" && !g.cfg.BriefOnly {
+		personal = a.PersonalAudience("dm", g.name, in.Chat, in.User.ID)
+		if personal != "" && (rest == "/memory" || strings.HasPrefix(rest, "/memory ")) {
+			if svc, ok := kernel.Lookup[interface {
+				DirectCommand(*agent.Agent, string, string) string
+			}](g.c, agentloop.PrivateContextKey); ok {
+				reply.Body = svc.DirectCommand(a, personal, rest)
+				g.postLog(ctx, reply)
+				return
+			}
+		}
+	}
 	b, err := g.conversation(in, a, false)
 	if err != nil {
 		g.log.Warn("im conversation failed", "err", err)
@@ -1427,7 +1440,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 			}
 		}
 	}
-	if err := g.enqueue(a, b, in.MessageID, agent.Input{ID: id, Session: b.session, Text: rest, From: from, SenderID: in.User.ID, Attachments: llmAtts, Tag: g.tag(b.id, in.MessageID)}, ack); err != nil {
+	if err := g.enqueue(a, b, in.MessageID, agent.Input{ID: id, Personal: personal, Session: b.session, Text: rest, From: from, SenderID: in.User.ID, Attachments: llmAtts, Tag: g.tag(b.id, in.MessageID)}, ack); err != nil {
 		g.dropStreamCard(id)
 		g.log.Warn("im enqueue failed", "agent", b.agent, "err", err.Error())
 		reply.Body = "没能把消息交给 " + a.Spec().Name + "，请稍后再试。"

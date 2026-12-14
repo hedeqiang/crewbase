@@ -243,6 +243,7 @@ export interface State {
   settings: SettingsSection;
   /** the 工作台 page shown while view is "desk" */
   desk: DeskPage;
+  memoryTarget?: { agent?: string; input?: string; pending?: boolean };
   listOpen: boolean;
   panelOpen: boolean;
   panelTab: PanelTab;
@@ -679,8 +680,8 @@ export function openSettings(sec?: SettingsSection) {
 
 /** Opens a page of the 工作台 (文档库, 自动化) in the main column,
  *  beside the conversation list. */
-export function openDesk(page: DeskPage) {
-  setState({ view: "desk", desk: page, palette: false, listOpen: narrow() ? false : state.listOpen });
+export function openDesk(page: DeskPage, memoryTarget?: State["memoryTarget"]) {
+  setState({ view: "desk", desk: page, memoryTarget, palette: false, listOpen: narrow() ? false : state.listOpen });
 }
 
 export const isChat = (a?: AgentView) => a?.kind === "chat";

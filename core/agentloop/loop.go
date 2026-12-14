@@ -42,6 +42,15 @@ type InputSelector interface {
 	SelectFor(a *agent.Agent, in agent.Input) (llm.ModelRef, bool)
 }
 
+// PrivateContext supplies request-only context. It is not part of the
+// shared session transcript or the inspectable last-request snapshot.
+type PrivateContext interface {
+	Recall(agent.Input) string
+	HideTool(agent.Input, string) bool
+}
+
+const PrivateContextKey = "memory.personal"
+
 // Compactor shrinks a session's model context (the `compaction` service).
 type Compactor interface {
 	Compact(ctx context.Context, a *agent.Agent, ss *session.Session, model llm.ModelRef, reason string) error
@@ -146,6 +155,8 @@ type TurnEndEvent struct {
 	Agent   string
 	Session string
 	Input   agent.Input
+	// Joined contains subsequent inputs recorded in this turn.
+	Joined []agent.Input `json:"-"`
 	// Text is the final assistant text of the turn.
 	Text string
 	TurnEnd
@@ -290,13 +301,14 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	}()
 	d := kernel.For(l.c, a.ID())
 	var (
-		ss    *session.Session
-		steps int
-		ended bool
+		ss     *session.Session
+		steps  int
+		ended  bool
+		joined []agent.Input
 	)
 	finish := func(te TurnEnd) {
 		ended = true
-		l.endTurn(a, ss, in, te)
+		l.endTurn(a, ss, in, joined, te)
 	}
 	defer func() {
 		l.toolsReg.Unpark(a.ID())
@@ -305,7 +317,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			if !ended {
 				errText := fmt.Sprintf("internal error: %v", rec)
 				if ss != nil {
-					l.endTurn(a, ss, in, TurnEnd{Status: "failed", Error: errText, Steps: steps})
+					l.endTurn(a, ss, in, joined, TurnEnd{Status: "failed", Error: errText, Steps: steps})
 				} else {
 					a.SetStatus(agent.StatusFailed, errText)
 					TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: in.Session, Input: in, TurnEnd: TurnEnd{Status: "failed", Error: errText, Steps: steps}})
@@ -378,7 +390,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		return
 	}
 	// messages sent in a row join this turn: one reply, not one per message
-	l.join(ctx, a, ss, in)
+	l.join(ctx, a, ss, in, &joined)
 
 	nameChat(a, in.Text)
 
@@ -399,11 +411,11 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 		if steps > 0 {
 			// a message sent while the agent works is seen at the next step
-			l.join(ctx, a, ss, in)
+			l.join(ctx, a, ss, in, &joined)
 		}
 		steps++
 		var resp llm.Response
-		ref, resp, err = l.step(ctx, a, ss, ref, steps, agent.Stricter(a.Mode(), in.Mode))
+		ref, resp, err = l.step(ctx, a, ss, ref, steps, in)
 		if err != nil {
 			if ctx.Err() != nil {
 				finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
@@ -447,7 +459,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 		// a message that arrived during the final reply is answered in
 		// this turn rather than queued behind it
-		if l.join(ctx, a, ss, in) > 0 {
+		if l.join(ctx, a, ss, in, &joined) > 0 {
 			continue
 		}
 		more, _ := TurnStopping.Run(d, ctx, a)
@@ -619,7 +631,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 
 // join records the queued messages that can join the turn of in
 // (agent.Absorb) as user messages of this turn; it returns how many.
-func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in agent.Input) int {
+func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in agent.Input, joined *[]agent.Input) int {
 	d := kernel.For(l.c, a.ID())
 	n := 0
 	for _, x := range a.Absorb(in) {
@@ -639,13 +651,16 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 		} else if _, err := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: xp.Text, From: xp.From, To: a.ID(), Attachments: xp.Attachments, Reply: xp.Reply, Use: xp.Use}); err != nil {
 			l.c.Log().Warn("join: failed to record user message", "agent", a.ID(), "session", ss.ID(), "input", xp.ID, "err", err)
 		} else {
+			if xp.Personal != "" {
+				*joined = append(*joined, *xp)
+			}
 			n++
 		}
 	}
 	return n
 }
 
-func (l *loop) endTurn(a *agent.Agent, ss *session.Session, in agent.Input, te TurnEnd) {
+func (l *loop) endTurn(a *agent.Agent, ss *session.Session, in agent.Input, joined []agent.Input, te TurnEnd) {
 	l.toolsReg.Unpark(a.ID())
 	_, _ = ss.Append(session.TypeTurnEnd, a.ID(), te)
 	if te.Status == "failed" {
@@ -653,7 +668,7 @@ func (l *loop) endTurn(a *agent.Agent, ss *session.Session, in agent.Input, te T
 	} else {
 		a.SetStatus(agent.StatusIdle, "")
 	}
-	TurnEnded.Emit(kernel.For(l.c, a.ID()), TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, Text: turnText(ss, a.ID()), TurnEnd: te})
+	TurnEnded.Emit(kernel.For(l.c, a.ID()), TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, Joined: joined, Text: turnText(ss, a.ID()), TurnEnd: te})
 }
 
 // turnText is the text of the agent's last reply in the turn that just
@@ -815,7 +830,8 @@ func transientRetryDelay(err error, attempt int) (time.Duration, bool) {
 
 // step performs one model request with failover; returns the model that
 // finally answered.
-func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, ref llm.ModelRef, n int, mode string) (llm.ModelRef, llm.Response, error) {
+func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, ref llm.ModelRef, n int, in agent.Input) (llm.ModelRef, llm.Response, error) {
+	mode := agent.Stricter(a.Mode(), in.Mode)
 	d := kernel.For(l.c, a.ID())
 	tried := map[string]bool{}
 	const (
@@ -874,6 +890,17 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			// a plain chat stays plain whatever a Request listener added
 			req.System, req.Tools, req.NativeTools = "", nil, nil
 		}
+		// Only the adapter receives private notes. Include them in sizing and
+		// prefix validation, but don't persist them in sent.json or the log.
+		publicSystem := req.System
+		if in.Personal != "" && !a.IsChat() {
+			if source, ok := kernel.Lookup[PrivateContext](l.c, PrivateContextKey); ok {
+				req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), func(t llm.ToolSchema) bool { return source.HideTool(in, t.Name) })
+				if extra := source.Recall(in); extra != "" {
+					req.System += "\n\n" + extra
+				}
+			}
+		}
 		// Re-estimate after Request middleware only if it altered the request.
 		if req.System != preSys || len(req.Messages) != preMsgs || len(req.Tools) != preTools {
 			est = EstimateContext(req)
@@ -894,7 +921,9 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			req.SystemParts = systemParts(secs, section, req.System)
 			req.Store = sessionStore{ss: ss, agent: a.ID()}
 		}
-		l.recordWith(a, ss, req, secs, plannedTools)
+		snapshot := req
+		snapshot.System = publicSystem
+		l.recordWith(a, ss, snapshot, secs, plannedTools)
 		_, _ = ss.Append(session.TypeStepStart, a.ID(), StepStart{Step: n, Model: ref, ContextTokens: est, ContextWindow: win})
 
 		resp, err := ad.Stream(ctx, req, func(ch llm.Chunk) error {

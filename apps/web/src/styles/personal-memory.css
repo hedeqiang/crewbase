@@ -1,0 +1,57 @@
+.pm-tabs, .pm-kinds { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.pm-tabs { width: fit-content; padding: 3px; margin-bottom: 18px; background: var(--sunken); border-radius: var(--r-12); }
+.pm-tabs button, .pm-kinds button { display: inline-flex; gap: 6px; align-items: center; min-height: 30px; padding: 0 12px; font-size: var(--fs-13); font-weight: 500; border-radius: var(--r-8); color: var(--muted); }
+.pm-tabs button:hover, .pm-kinds button:hover { color: var(--text); }
+.pm-tabs button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .1); }
+.pm-privacy, .pm-foot, .pm-empty, .pm-time { color: var(--muted); font-size: var(--fs-12); line-height: 1.65; }
+.pm-privacy, .pm-time { display: flex; align-items: flex-start; gap: 6px; }
+.pm-privacy svg, .pm-time svg { margin-top: 2px; flex: none; }
+.pm-privacy svg { color: var(--seg-memory); }
+.pm-filter, .pm-settings, .pm-actions, .pm-by { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.pm-filter { margin: 16px 0 12px; }
+.pm-filter select, .pm-filter label, .pm-row textarea { border-radius: var(--r-8); border: 1px solid var(--border); background: var(--raised); color: var(--text); min-height: 36px; min-width: 0; padding: 0 10px; font: inherit; font-size: var(--fs-13); }
+.pm-filter select { appearance: auto; cursor: pointer; max-width: min(220px, 45%); text-overflow: ellipsis; }
+.pm-filter label { flex: 1; display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.pm-filter input { min-width: 0; width: 100%; outline: none; background: transparent; border: none; color: var(--text); }
+.pm-filter label:focus-within, .pm-row textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); outline: none; }
+.pm-settings { font-size: var(--fs-12); padding: 8px 0; }
+.pm-settings b { font-size: var(--fs-13); overflow-wrap: anywhere; }
+.pm-settings span.muted { margin-right: auto; }
+.pm-kinds { margin: 14px 0 10px; }
+.pm-kinds button { padding: 0 9px; }
+.pm-kinds button[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.pm-kinds span { font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.pm-list, .pm-empty { border: 1px solid var(--border); border-radius: var(--r-12); }
+.pm-empty { text-align: center; padding: 40px 16px; }
+.pm-empty b { font-size: var(--fs-14); color: var(--text); }
+.pm-empty p, .pm-row p { margin: 8px 0; line-height: 1.65; overflow-wrap: anywhere; }
+.pm-row { padding: 15px 18px 12px; min-width: 0; font-size: var(--fs-14); }
+.pm-row + .pm-row { border-top: 1px solid var(--border); }
+.pm-by, .pm-actions, .pm-progress { font-size: var(--fs-12); color: var(--muted); }
+.pm-tag { background: var(--sunken); color: var(--text2); padding: 3px 7px; border-radius: var(--r-6); font-weight: 500; }
+.pm-tag.due { background: var(--accent-soft); color: var(--accent); }
+.pm-by button { color: var(--text2); font-weight: 500; overflow-wrap: anywhere; }
+.pm-by time { margin-left: auto; font-size: var(--fs-11); }
+.pm-time { margin-bottom: 6px; align-items: center; }
+.pm-row textarea { resize: vertical; width: 100%; box-sizing: border-box; line-height: 1.6; margin: 10px 0 6px; padding: 8px 10px; }
+.pm-actions { gap: 4px; margin: 0 -5px; }
+.pm-actions button:not(.btn) { display: inline-flex; align-items: center; gap: 5px; padding: 5px; border-radius: var(--r-6); color: inherit; }
+.pm-actions button:first-child:not(.btn) { margin-right: auto; }
+.pm-actions button:hover:not(.btn), .pm-by button:hover { color: var(--accent); background: var(--accent-soft); }
+.pm-foot { margin: 12px 0; }
+@media (max-width: 640px) {
+  .pm-row { padding: 12px; }
+  .pm-review { display: grid; grid-template-columns: repeat(3, max-content); justify-content: space-between; }
+  .pm-review button:nth-child(4) { grid-column: 2; }
+  .pm-settings .btn { min-height: 34px; }
+  .pm-by { gap: 6px; }
+  .pm-by time { margin-left: 0; }
+  .pm-actions button:not(.btn), .pm-by button, .pm-kinds button, .pm-tabs button { min-height: 36px; }
+}
+
+.pm-assist { display: flex; flex-basis: 100%; align-items: baseline; gap: 6px; line-height: 1.5; flex-wrap: wrap; cursor: pointer; }
+.pm-assist input { align-self: center; accent-color: var(--accent); }
+.pm-assist .muted { flex: 1 0 240px; overflow-wrap: anywhere; }
+
+.pm-scope { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: var(--fs-12); color: var(--muted); padding: 6px 0 12px; }
+.pm-scope input { color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: var(--r-6); padding: 6px; }

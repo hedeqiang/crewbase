@@ -136,3 +136,6 @@ select.fi.sm {
 @keyframes recpulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .cbtn.rec { animation: none; } }
 .mact.c2r-btn.on { color: var(--accent-text); background: var(--accent-soft); }
+
+.linkbtn.pm-receipt { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: var(--fs-12); padding: 6px 0; }
+.linkbtn.pm-receipt:hover { color: var(--accent); }

@@ -156,3 +156,12 @@ func TestDiscordApprovalAndChat(t *testing.T) {
 		return strings.Contains(last.Embeds[0].Description, "all green") && last.Reference != nil && last.Reference.MessageID == "x1"
 	})
 }
+
+// GuildID is empty for both DMs and group DMs. The channel type is only
+// available to the connected transport, never inferred from this event.
+func TestUnknownDiscordChannelCannotAuthorizeMemory(t *testing.T) {
+	in, ok := discord.Inbound(&discordgo.Message{ID: "7", ChannelID: "d", Content: "hello", Author: &discordgo.User{ID: "u"}}, "bot")
+	if !ok || !in.Direct || in.Private {
+		t.Fatal("unknown channel classified as a verified DM")
+	}
+}

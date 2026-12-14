@@ -12,6 +12,7 @@ import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { project } from "../projection";
 import { loadSession, toast, useStore, agentOfSession } from "../store";
+import { usePersonalSummary } from "./usePersonalSummary";
 import { useSlot } from "./UISlots";
 import { type MsgActions, MsgCtx } from "./conversation/context";
 import { findMsg } from "./conversation/util";
@@ -99,9 +100,10 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
     for (const a of approvals) if (a.session === sessionId) set.add(a.agent);
     return set;
   }, [approvals, sessionId]);
+  const receipts = usePersonalSummary(oneToOne && agent.kind !== "chat" ? agent.id : undefined, sessionId)?.turns;
   const feedCtx = useMemo(
-    () => ({ session: sessionId, reactions: proj.reactions, pins: proj.pins, models, tier, linkCards, agentDocs, pendingApprovalAgents }),
-    [sessionId, proj.reactions, proj.pins, models, tier, linkCards, agentDocs, pendingApprovalAgents],
+    () => ({ session: sessionId, reactions: proj.reactions, pins: proj.pins, models, tier, linkCards, agentDocs, pendingApprovalAgents, receipts }),
+    [sessionId, proj.reactions, proj.pins, models, tier, linkCards, agentDocs, pendingApprovalAgents, receipts],
   );
   // the pinned messages, as they read
   const pinned = useMemo(() => {

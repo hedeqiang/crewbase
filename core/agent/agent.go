@@ -126,6 +126,9 @@ type Input struct {
 	Session string `json:"session"`
 	Text    string `json:"text"`
 	From    string `json:"from,omitempty"`
+	// Personal identifies the authenticated audience of a direct user input.
+	// Empty for shared, automated and unverified inputs.
+	Personal string `json:"personal,omitempty"`
 	// OriginInput binds an IM approval continuation to the original queue entry.
 	OriginInput string `json:"originInput,omitempty"`
 	// SenderID is the original IM identity, independent of the display name.

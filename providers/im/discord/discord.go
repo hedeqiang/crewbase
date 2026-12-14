@@ -126,9 +126,20 @@ func (t *Transport) Run(ctx context.Context, ev im.Events) error {
 // OnMessage handles MESSAGE_CREATE.
 func (t *Transport) OnMessage(ctx context.Context, ev im.Events, m *discordgo.MessageCreate) {
 	t.mu.Lock()
-	botID := t.botID
+	botID, api := t.botID, t.api
 	t.mu.Unlock()
 	if in, ok := Inbound(m.Message, botID); ok {
+		// A missing guild ID also occurs in group DMs. Do not expose private
+		// context unless Discord confirms the one-to-one channel type.
+		if m.GuildID == "" {
+			if client, ok := api.(*discordgo.Session); ok {
+				ch, err := client.State.Channel(m.ChannelID)
+				if err != nil {
+					ch, err = client.Channel(m.ChannelID, discordgo.WithContext(ctx))
+				}
+				in.Private = err == nil && ch != nil && ch.Type == discordgo.ChannelTypeDM
+			}
+		}
 		ev.Message(ctx, in)
 	}
 }
@@ -149,7 +160,7 @@ func Inbound(m *discordgo.Message, botID string) (im.Inbound, bool) {
 			}
 		}
 	}
-	in := im.Inbound{User: user(m.Author), Chat: m.ChannelID, MessageID: m.ID, Text: strings.TrimSpace(text), Direct: direct, Private: m.GuildID == ""}
+	in := im.Inbound{User: user(m.Author), Chat: m.ChannelID, MessageID: m.ID, Text: strings.TrimSpace(text), Direct: direct}
 	if m.MessageReference != nil && m.MessageReference.MessageID != "" {
 		in.Thread = m.MessageReference.MessageID
 		if m.ReferencedMessage != nil && m.ReferencedMessage.Author != nil && m.ReferencedMessage.Author.ID == botID {

@@ -204,6 +204,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	// Nightly: agents curate an overgrown MEMORY.md (backed up first).
 	{ID: "memory-tidy", Name: "@crewbase/memory-tidy"},
 	{ID: "memory-working", Name: "@crewbase/memory-working"},
+	{ID: "memory-agent", Name: "@crewbase/memory-agent"},
 }}
 
 // Desktop adds the local gateway, API and desktop approval cards.
@@ -215,6 +216,7 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "webhook", Name: "@crewbase/webhook"},
 	{ID: "routines-api", Name: "@crewbase/routines-api"},
 	{ID: "heartbeat-api", Name: "@crewbase/heartbeat-api"},
+	{ID: "memory-agent-api", Name: "@crewbase/memory-agent-api"},
 	{ID: "agentdocs-api", Name: "@crewbase/agentdocs-api"},
 	// 插件与技能 › 更新: plugins, skills from GitHub, apps Crewbase runs.
 	{ID: "addon-updates", Name: "@crewbase/addon-updates"},
@@ -298,6 +300,7 @@ var Server = kernel.Bundle{Name: "server", Entries: []kernel.Entry{
 	{ID: "teams", Name: "@crewbase/teams", Config: map[string]any{"dir": "${root}"}},
 	{ID: "taskboard-api", Name: "@crewbase/taskboard-api"},
 	{ID: "heartbeat-api", Name: "@crewbase/heartbeat-api"},
+	{ID: "memory-agent-api", Name: "@crewbase/memory-agent-api"},
 	{ID: "proxy-api", Name: "@crewbase/proxy-api"},
 	{ID: "relay", Name: "@crewbase/relay", Config: map[string]any{"dir": "${root}"}, Disabled: true},
 }}
