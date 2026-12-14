@@ -13,10 +13,9 @@
 // watches those fields, records a history entry when the place changes
 // (and only replaces the entry when the right panel merely opens or
 // closes), and on back / forward puts the store back where the address
-// says. So back, forward, ⌘[ ⌘], the mouse's side buttons, a trackpad
-// swipe, the phone's back gesture, reloading and deep links all work the
-// same way. Back first closes a dialog or an overlay that is open, like a
-// native app.
+// says. Back, forward, ⌘[ ⌘], the mouse's side buttons, the phone's back
+// gesture, reloading and deep links all use the same history. Back first
+// closes an open dialog or overlay.
 //
 // Older links keep working: #/session/<id>, #/settings/<section>[/<tab>],
 // #/library, and #/settings/library|auto (now in the 工作台).
@@ -140,8 +139,8 @@ const here = () => location.pathname + location.search;
  *  the same place with the panel opened or closed. */
 function isNewPlace(a: Loc | null, b: Loc): boolean {
   if (!a) return false;
-  // one settings section to another is a menu, not a place: back / a
-  // trackpad swipe leaves 设置 instead of stepping through the sections
+  // Switching settings sections replaces the current entry so Back leaves
+  // settings directly.
   // (on a phone, the list → a section is still a step: back is the list)
   if (a.view === "settings" && b.view === "settings" && a.section && b.section) return false;
   if (a.view !== b.view || a.session !== b.session || a.section !== b.section || a.desk !== b.desk || a.item !== b.item) return true;

@@ -388,6 +388,11 @@ func TestBuiltinBrowserOAuthPopupAndHumanControl(t *testing.T) {
 	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
 	defer sb.closeListeners()
 
+	login := sb.makeWindowOpenHandler("user", "", nil)(mygo.WindowOpenRequest{URL: "about:blank", UserInitiated: true})
+	if login == nil || login.Page.SwipeNavigation {
+		t.Fatal("login popups must open without swipe navigation")
+	}
+
 	if sb.isHumanAllowed("nova") {
 		t.Fatal("expected autonomous agent tab not to bypass host filter initially")
 	}

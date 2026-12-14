@@ -97,6 +97,10 @@
 [hidden] { display: none !important; }
 html, body, #root { height: 100%; height: 100dvh; }
 html, body { background: var(--chrome); color: var(--text); }
+/* Keep desktop trackpad scrolling inside the page at either horizontal edge. */
+@media (any-pointer: fine) {
+  html { overscroll-behavior-x: none; }
+}
 body { margin: 0; font-family: var(--font); font-size: var(--fs-14); line-height: 1.55; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; overflow: hidden; }
 button { font: inherit; color: inherit; cursor: pointer; background: none; border: 0; padding: 0; }
 button:disabled { cursor: not-allowed; }

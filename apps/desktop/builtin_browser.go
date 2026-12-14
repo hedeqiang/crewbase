@@ -398,7 +398,7 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 			UserAgent:            builtinBrowserUserAgent(),
 			PreloadScript:        builtinPreloadJS,
 			BackgroundThrottling: mygo.ThrottlingOff,
-			SwipeNavigation:      true,
+			SwipeNavigation:      false,
 		},
 	})
 	if err != nil {
@@ -613,7 +613,7 @@ func (b *builtinBrowser) makeWindowOpenHandler(owner, agentID string, sess *mygo
 					Untrusted:       true,
 					Session:         sess,
 					UserAgent:       builtinBrowserUserAgent(),
-					SwipeNavigation: true,
+					SwipeNavigation: false,
 				},
 			}
 		}

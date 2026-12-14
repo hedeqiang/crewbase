@@ -326,9 +326,9 @@ func (s *shell) newWindow() {
 			PreloadScript:  preloadScript(origin, mygo.App.Version()),
 			// SSE and timers keep running while the window is hidden.
 			BackgroundThrottling: mygo.ThrottlingOff,
-			// a trackpad (or Magic Mouse) swipe goes back and forward through
-			// the places the web UI recorded (apps/web/src/router.ts)
-			SwipeNavigation: true,
+			// Scrolling past a wide table must not leave the current page.
+			// Explicit Back/Forward actions still use the web UI's history.
+			SwipeNavigation: false,
 		},
 	})
 	if err != nil {
