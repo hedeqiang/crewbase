@@ -32,10 +32,12 @@
 .prvscale { flex: none; }
 .mkirow .mknosb { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 /* Settings › 保管库 */
-.vltrow .c { flex-wrap: wrap; justify-content: flex-end; }
+.vltrow .c { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+.vltrow .g, .vltadd .g { max-width: 100%; overflow-wrap: anywhere; }
 .vltedit .fi { width: min(220px, 100%); flex: 1 1 160px; }
-.vltform { flex-wrap: wrap; gap: 8px; }
+.srow.vltform { flex-flow: row wrap; gap: 8px; }
 .vltform .fi { flex: 1 1 180px; min-width: 0; }
+.vltform .warnline { flex-basis: 100%; margin: 0; }
 .vltadd { margin-bottom: 18px; }
 .vltnote { margin-top: 20px; line-height: 1.6; }
 /* 粘贴安装 */
@@ -146,10 +148,14 @@
   .mkcards { grid-template-columns: 1fr; }
 }
 .mkkinds .sp { flex: 1; }
-.search.mksearch.inline { margin: 0; height: 32px; width: 240px; max-width: 100%; border-radius: var(--r-pill); background: var(--surface); border: 1px solid var(--border2); }
+.search.mksearch.inline { flex: 0 1 240px; margin: 0; height: 32px; max-width: 100%; border-radius: var(--r-pill); background: var(--surface); border: 1px solid var(--border2); }
 .search.mksearch.inline input { font-size: var(--fs-13); }
 .mkctop > .g:only-child, .mkctop > .g:not(:has(.mkbadge)) { justify-content: center; min-height: 38px; }
-@container (max-width: 560px) { .search.mksearch.inline { width: 100%; } }
+@container (max-width: 560px) { .search.mksearch.inline { flex-basis: 100%; } }
+@media (max-width: 640px) {
+  .mkkinds .sp { display: none; }
+  .search.mksearch.inline { flex-basis: 100%; }
+}
 .mkcount { font-size: var(--fs-12); font-weight: 500; color: var(--muted); margin-left: 4px; }
 .mkrow > .g > span.mkmeta { font-size: var(--fs-12); }
 .mkrow > .g > span.mkmeta .mono { font-size: var(--fs-12); }
@@ -172,10 +178,15 @@
 .pstall { display: flex; align-items: center; gap: 12px; }
 .pstall .muted { margin-right: auto; }
 /* 默认工作区 */
-.wsrow .g { gap: 4px; }
-.wspath { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; max-width: 100%; margin-top: 4px; padding: 4px 8px; border-radius: var(--r-6); background: var(--sunken); font-size: var(--fs-12); color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wsedit { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.wsrow .g { gap: 4px; max-width: 100%; }
+.wspath { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; max-width: 100%; margin-top: 4px; padding: 4px 8px; border-radius: var(--r-6); background: var(--sunken); font-size: var(--fs-12); color: var(--text2); overflow-wrap: anywhere; }
+.wspath .pill { flex: none; }
+.wsedit { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
 .wsedit .fi { flex: 1 1 260px; min-width: 0; }
+:is(.vltform, .vltedit, .wsedit) :is(.fi, .btn) { min-height: 38px; padding-block: 0; border-radius: var(--r-8); }
+@media (max-width: 640px) {
+  :is(.vltform, .vltedit, .wsedit) .fi { flex-basis: 100%; }
+}
 
 /* ---- 文件 / 改动 (Files.tsx) ---- */
 :root {

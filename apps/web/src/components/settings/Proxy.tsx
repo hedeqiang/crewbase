@@ -319,7 +319,7 @@ export function ProxyPage() {
               </button>
             )}
           </h4>
-          <textarea className="fi mono pxbypass" rows={4} spellCheck={false} value={d.bypassText} onChange={(e) => set({ bypassText: e.target.value })} />
+          <textarea className="fi mono pxbypass" aria-label={t("px.bypass")} rows={4} spellCheck={false} value={d.bypassText} onChange={(e) => set({ bypassText: e.target.value })} />
           <span className="small muted">{t("px.bypassHint")}</span>
         </section>
 

@@ -1,6 +1,6 @@
 import { EmptyState } from "../EmptyState";
 import { Skeleton } from "../Skeleton";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useId, useState } from "react";
 import { Copy, FileText, KeyRound, MessagesSquare, Plug, Plus } from "lucide-react";
 import { ProviderMark } from "../ProviderMark";
 import { API, type VaultItem } from "../../api";
@@ -163,6 +163,8 @@ function SecretRow({ it, onChange }: { it: VaultItem; onChange: () => void }) {
             type="password"
             autoFocus
             value={value}
+            autoComplete="new-password"
+            aria-label={t("vlt.newValue")}
             placeholder={t("vlt.newValue")}
             onChange={(e) => setValue(e.target.value)}
             onKeyDown={(e) => {
@@ -207,7 +209,9 @@ function AddSecret({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
   const [name, setName] = useState("");
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
-  const ok = /^[A-Za-z0-9._@-]{1,64}$/.test(name) && value.trim() !== "";
+  const hintId = useId();
+  const invalidName = name !== "" && !/^[A-Za-z0-9._@-]{1,64}$/.test(name);
+  const ok = !!name && !invalidName && value.trim() !== "";
   const save = async () => {
     if (!ok) return;
     setBusy(true);
@@ -229,11 +233,20 @@ function AddSecret({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
           <span>{t("vlt.addDesc", { ref: "vault:crewbase/" + (name || "…") })}</span>
         </span>
       </div>
-      <div className="srow vltform">
-        <input className="fi sm mono" value={name} placeholder={t("vlt.namePh")} autoFocus onChange={(e) => setName(e.target.value.trim())} />
+      <div className="srow vltform" onKeyDown={(e) => {
+        if (!busy && !isComposing(e) && e.key === "Escape") {
+          e.stopPropagation();
+          onCancel();
+        }
+      }}>
+        <input className="fi sm mono" value={name} aria-label={t("vlt.namePh")} placeholder={t("vlt.namePh")} autoFocus
+          aria-invalid={invalidName} aria-describedby={invalidName ? hintId : undefined}
+          onChange={(e) => setName(e.target.value.trim())} />
         <input
           className="fi sm mono"
           type="password"
+          autoComplete="new-password"
+          aria-label={t("vlt.valuePh")}
           value={value}
           placeholder={t("vlt.valuePh")}
           onChange={(e) => setValue(e.target.value)}
@@ -242,9 +255,10 @@ function AddSecret({ onDone, onCancel }: { onDone: () => void; onCancel: () => v
         <button className="btn sm pri" type="button" disabled={!ok || busy} onClick={() => void save()}>
           {t("vlt.save")}
         </button>
-        <button className="btn sm ghost" type="button" onClick={onCancel}>
+        <button className="btn sm ghost" type="button" disabled={busy} onClick={onCancel}>
           {t("common.cancel")}
         </button>
+        {invalidName && <span id={hintId} className="warnline" role="alert">{t("vlt.invalidName")}</span>}
       </div>
     </div>
   );

@@ -166,7 +166,7 @@ export function GitPage() {
         <div className="vsec">{t("git.set.protected")}</div>
         <div className="sbox">
           <Row title={t("gitset.protectedTitle")} desc={t("git.set.protectedHint")}>
-            <input className="fi sm mono gsw" value={protectedText} placeholder="main, release/*" onChange={(e) => setProtectedText(e.target.value)} />
+            <input className="fi sm mono gsw" aria-label={t("gitset.protectedTitle")} value={protectedText} placeholder="main, release/*" onChange={(e) => setProtectedText(e.target.value)} />
           </Row>
         </div>
 
@@ -188,10 +188,10 @@ export function GitPage() {
         <div className="vsec">{t("git.set.review")}</div>
         <div className="sbox">
           <Row title={t("git.set.rounds")} desc={t("gitset.roundsHint")}>
-            <input className="fi sm gsnum" type="number" min={0} max={10} value={s.maxAutoRounds} onChange={(e) => setS({ ...s, maxAutoRounds: Number(e.target.value) })} />
+            <input className="fi sm gsnum" aria-label={t("git.set.rounds")} type="number" min={0} max={10} value={s.maxAutoRounds} onChange={(e) => setS({ ...s, maxAutoRounds: Number(e.target.value) })} />
           </Row>
           <Row title={t("git.set.approvals")} desc={t("gitset.approvalsHint")}>
-            <input className="fi sm gsnum" type="number" min={1} max={5} value={s.approvals} onChange={(e) => setS({ ...s, approvals: Number(e.target.value) })} />
+            <input className="fi sm gsnum" aria-label={t("git.set.approvals")} type="number" min={1} max={5} value={s.approvals} onChange={(e) => setS({ ...s, approvals: Number(e.target.value) })} />
           </Row>
           <Row title={t("git.set.autoReview")} desc={t("gitset.autoReviewHint")}>
             <button type="button" className="tg" role="switch" aria-checked={s.autoReview} aria-label={t("git.set.autoReview")} onClick={() => setS({ ...s, autoReview: !s.autoReview })} />

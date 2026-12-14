@@ -289,11 +289,12 @@ export function HooksPage() {
 
             <div className="hk-field">
               <span>{t("hk.form.event")}</span>
-              <div className="hk-ev-seg" role="radiogroup">
+              <div className="hk-ev-seg" role="group" aria-label={t("hk.form.event")}>
                 {EVENTS.map((ev) => (
                   <button
                     key={ev}
                     type="button"
+                    aria-pressed={draft.event === ev}
                     className={"hk-ev-opt" + (draft.event === ev ? " on" : "")}
                     data-tone={eventTone(ev)}
                     onClick={() => setDraft({ ...draft, event: ev })}
@@ -311,6 +312,7 @@ export function HooksPage() {
                   <span>{t("hk.form.matcher")}</span>
                   <input
                     className="mono"
+                    aria-label={t("hk.form.matcher")}
                     value={draft.matcher}
                     onChange={(e) => setDraft({ ...draft, matcher: e.target.value })}
                     placeholder={t("hk.form.matcherPh")}
@@ -356,6 +358,7 @@ export function HooksPage() {
               <textarea
                 ref={cmdRef}
                 className="mono hk-cmd"
+                aria-label={t("hk.form.cmd")}
                 rows={3}
                 value={draft.command}
                 onChange={(e) => setDraft({ ...draft, command: e.target.value })}

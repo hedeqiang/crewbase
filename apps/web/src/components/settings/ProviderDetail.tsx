@@ -497,6 +497,7 @@ export function ProviderDetail({
                   onKeyDown={(e) => {
                     if (!isComposing(e) && e.key === "Escape") setModelQ("");
                   }}
+                  aria-label={t("pvd.searchModels")}
                   placeholder={t("pvd.searchModels")}
                 />
               </label>

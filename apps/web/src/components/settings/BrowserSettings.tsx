@@ -248,6 +248,7 @@ export function BrowserSettingsPage() {
                 <input
                   className="fi mono"
                   value={pattern}
+                  aria-label={t("brs.patternPh")}
                   placeholder={t("brs.patternPh")}
                   onChange={(e) => setPattern(e.target.value)}
                   onKeyDown={(e) => {
@@ -259,7 +260,7 @@ export function BrowserSettingsPage() {
                   }}
                 />
                 <span className="ssel">
-                  <select value={action} onChange={(e) => setAction(e.target.value as "allow" | "ask" | "deny")}>
+                  <select aria-label={t("brs.ruleAction")} value={action} onChange={(e) => setAction(e.target.value as "allow" | "ask" | "deny")}>
                     <option value="allow">{t("brs.actAllow")}</option>
                     <option value="ask">{t("brs.actAsk")}</option>
                     <option value="deny">{t("brs.actDeny")}</option>
@@ -282,13 +283,13 @@ export function BrowserSettingsPage() {
                     <code className="brs-pat">{r.pattern}</code>
                     <div className="brs-row-acts">
                       <span className="ssel">
-                        <select value={r.action} disabled={busy} onChange={(e) => updateRule(r.pattern, e.target.value as "allow" | "ask" | "deny")}>
+                        <select aria-label={t("brs.ruleAction") + " · " + r.pattern} value={r.action} disabled={busy} onChange={(e) => updateRule(r.pattern, e.target.value as "allow" | "ask" | "deny")}>
                           <option value="allow">{t("brs.actAllow")}</option>
                           <option value="ask">{t("brs.actAsk")}</option>
                           <option value="deny">{t("brs.actDeny")}</option>
                         </select>
                       </span>
-                      <button className="ix" type="button" aria-label={t("vlt.delete")} disabled={busy} onClick={() => removeRule(r.pattern)}>
+                      <button className="ix" type="button" aria-label={t("vlt.delete") + " · " + r.pattern} disabled={busy} onClick={() => removeRule(r.pattern)}>
                         <Trash2 size={14} />
                       </button>
                     </div>

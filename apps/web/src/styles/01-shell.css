@@ -172,6 +172,12 @@ input.mename { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px
 .desk .vh .r .btn.pri { background: var(--surface); color: var(--text); border-color: var(--border2); }
 .desk .vh .r .btn.pri:hover:not(:disabled) { background: var(--hover); opacity: 1; }
 .desk .vb { padding: 22px 28px 48px; }
+@media (max-width: 640px) {
+  .desk .vh, .desk .vb { padding-inline: 16px; }
+  .desk[data-desk="auto"] .vh .r { flex-basis: 100%; min-width: 0; }
+  .desk[data-desk="auto"] .vh .seg { width: 100%; flex-wrap: wrap; }
+  .desk[data-desk="auto"] .vh .seg button { flex: 1 1 auto; justify-content: center; padding-inline: 7px; min-height: 34px; }
+}
 .desk .vw .vsec, .desk .vw .psec2 { font-size: var(--fs-13); font-weight: 600; color: var(--text); margin: 28px 0 10px; letter-spacing: 0; }
 .desk .vw .vb > .vsec:first-child, .desk .vw .vb > .psec2:first-child, .desk .vw .vb > :first-child .vsec:first-child { margin-top: 0; }
 .desk .vw .sbox, .desk .vw .box, .desk .vw .empty { border: 1px solid var(--border); border-radius: var(--r-12); background: var(--surface); }

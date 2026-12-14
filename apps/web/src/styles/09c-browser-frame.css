@@ -20,6 +20,13 @@
 .srow-t > b { font-size: var(--fs-13); font-weight: 500; color: var(--text); }
 .brs-add { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 0; border-top: 1px solid var(--border); }
 .brs-add .fi { flex: 1; min-width: 180px; }
+.brs-add :is(.fi, .ssel select, .btn) { min-height: 40px; padding-block: 0; }
+.brs-add .ssel select { min-width: 110px; width: 100%; }
+.brs-add .btn { border-radius: var(--r-8); padding-inline: 14px; }
+@media (max-width: 620px) {
+  .brs-add .fi { flex-basis: 100%; }
+  .brs-add .ssel, .brs-add .btn { flex: 1; }
+}
 .brs-empty { display: flex; align-items: center; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border); }
 .brs-pat { flex: 1; min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--fs-13); color: var(--text); }
 .brs-row-acts { flex: none; display: flex; align-items: center; gap: 6px; }

@@ -288,6 +288,7 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.pvd-mtools .btn.sm { height: 30px; border-radius: var(--r-8); }
 .pvd-search {
   display: inline-flex;
   align-items: center;

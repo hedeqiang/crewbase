@@ -455,6 +455,7 @@ function WorkspaceDir() {
               className="fi sm mono"
               autoFocus
               value={edit}
+              aria-label={t("set.wsTitle")}
               placeholder="~/Crewbase"
               spellCheck={false}
               onChange={(e) => setEdit(e.target.value)}

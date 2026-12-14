@@ -115,13 +115,10 @@
 }
 .hk-ed-head { display: flex; align-items: center; justify-content: space-between; }
 .hk-ed-head b { font-size: var(--fs-15); }
-.hk-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.hk-grid-sub { display: grid; grid-template-columns: 1fr 110px; gap: 10px; }
-@media (max-width: 680px) {
-  .hk-grid, .hk-grid-sub, .hk-ev-seg, .hk-preset-grid { grid-template-columns: 1fr; }
-}
+.hk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.hk-grid-sub { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 10px; }
 
-.hk-field { display: flex; flex-direction: column; gap: 6px; }
+.hk-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .hk-field > span { font-size: var(--fs-12); font-weight: 500; color: var(--text2); }
 .hk-field input,
 .hk-field select,
@@ -130,13 +127,14 @@
   background-color: var(--raised); border: 1px solid var(--border2);
   font-size: var(--fs-13); color: var(--text);
 }
+.hk-field :is(input, select) { min-height: 38px; padding-block: 0; }
 .hk-field select { padding-right: 32px; }
 .hk-field input:focus,
 .hk-field select:focus,
 .hk-field textarea:focus { outline: none; border-color: var(--accent); }
 .hk-cmd { resize: vertical; min-height: 74px; line-height: 1.5; }
 
-.hk-ev-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.hk-ev-seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 8px; }
 .hk-ev-opt {
   display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left;
   padding: 10px 12px; border-radius: var(--r-10);
@@ -169,11 +167,18 @@
   display: flex; align-items: center; gap: 6px;
   font-size: var(--fs-12); font-weight: 600; color: var(--text2);
 }
-.hk-preset-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.hk-preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 224px), 1fr)); gap: 10px; }
 .hk-preset-card {
   display: flex; flex-direction: column; gap: 6px;
   padding: 12px 14px; border-radius: var(--r-12);
   background: var(--surface); border: 1px solid var(--border);
 }
-.hk-preset-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hk-preset-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .hk-preset-name { font-size: var(--fs-13); font-weight: 600; color: var(--text); }
+@media (max-width: 680px) {
+  .hk-grid, .hk-grid-sub, .hk-ev-seg { grid-template-columns: minmax(0, 1fr); }
+  .hk-card-top { flex-direction: column; }
+  .hk-card-main { width: 100%; }
+  .hk-tabs { flex-wrap: wrap; }
+  .hk-title, .hk-meta, .hk-desc { overflow-wrap: anywhere; }
+}
