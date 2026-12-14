@@ -13,7 +13,8 @@ export function enableTsResolve() {
   installed = true;
   registerHooks({
     resolve(specifier, context, nextResolve) {
-      if ((specifier.startsWith("./") || specifier.startsWith("../")) && !/\.[a-z0-9]+$/i.test(specifier) && context.parentURL?.startsWith("file:")) {
+      // Names like ./i18n.zh still need their TypeScript extension.
+      if ((specifier.startsWith("./") || specifier.startsWith("../")) && !/\.[cm]?[jt]sx?$/i.test(specifier) && context.parentURL?.startsWith("file:")) {
         const base = dirname(fileURLToPath(context.parentURL));
         for (const ext of [".ts", ".tsx", "/index.ts", "/index.tsx"]) {
           const candidate = resolve(base, specifier + ext);

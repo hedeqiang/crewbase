@@ -561,7 +561,8 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 		}
 	}
 
-	// Build stable column order: __time__ first (if present), then non-internal fields sorted, then __source__/__topic__.
+	// Raw results and CSV: put event time and application fields before
+	// collection metadata. Never reorder an explicit SQL projection below.
 	colSet := map[string]bool{}
 	for _, doc := range rawLogs {
 		for k := range doc {
@@ -570,10 +571,10 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	}
 	var headCols, midCols, tailCols []string
 	for k := range colSet {
-		switch k {
-		case "__time__":
+		switch {
+		case k == "__time__":
 			headCols = append(headCols, k)
-		case "__source__", "__topic__":
+		case k == "__source__", k == "__topic__", strings.HasPrefix(k, "__tag__:"):
 			tailCols = append(tailCols, k)
 		default:
 			midCols = append(midCols, k)

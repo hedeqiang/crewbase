@@ -5,7 +5,7 @@ import { t, type Key } from "../../../i18n";
 import { isComposing } from "../../../ime";
 import { toast, toastError } from "../../../store";
 import { confirmDialog } from "../../Confirm";
-import { DriverBadge } from "../../DataResultView";
+import { DriverBadge } from "../../DriverBadge";
 import { Dialog, DialogTitle } from "../../Dialog";
 import { DEFAULT_PORT, DRIVERS, ENVS } from "./util";
 import { errMsg } from "../../../lib/errors";

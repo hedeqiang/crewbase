@@ -166,7 +166,7 @@ export function LarkSendModal({
   };
 
   return (
-    <Dialog onClose={onClose} className="ds-modal ds-lark-modal">
+    <Dialog portal scrimClassName="ds-dialog-scrim" onClose={onClose} className="ds-modal ds-lark-modal">
       <div className="ds-mhead">
         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           <Send size={15} />
@@ -201,6 +201,7 @@ export function LarkSendModal({
           </div>
         ) : (
           <>
+            <div className="ds-warnbox">{t("ds.res.larkScope")}</div>
             <div className="ds-lark-tabs" role="tablist">
               <button
                 type="button"

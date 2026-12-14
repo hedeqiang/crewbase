@@ -115,10 +115,10 @@ const ES_SAMPLE = JSON.stringify({ size: 10, query: { match_all: {} } }, null, 2
 export function sampleQueryFor(ds: DataSourceView, schema?: SchemaSnapshot | null): { query: string; index: string } {
   const all = schema?.tables ?? [];
   const firstEnabled = all.find((tb) => !getTableBlockState(tb.name, ds.allowTables, ds.denyTables).blocked);
-  const firstTbl = (firstEnabled ?? all[0])?.name ?? "";
+  const firstTbl = firstEnabled?.name ?? "";
   if (ds.driver === "elasticsearch") return { index: firstTbl || "*", query: ES_SAMPLE };
-  if (ds.driver === "aliyun_sls") return { index: firstTbl, query: "* | SELECT count(*) AS total_logs LIMIT 20" };
-  if (firstTbl) return { query: `SELECT *\nFROM ${sqlIdent(ds.driver, firstTbl)}\nLIMIT 20`, index: "" };
+  if (ds.driver === "aliyun_sls") return { index: firstEnabled?.name ?? "", query: "*" };
+  if (firstTbl) return inspectQueryFor(ds, firstTbl);
   return { query: ds.driver === "mysql" ? "SHOW TABLES" : "SELECT 1 AS ok", index: "" };
 }
 
@@ -129,5 +129,36 @@ export function inspectQueryFor(ds: DataSourceView, tbl: string): { query: strin
   return { query: `SELECT *\nFROM ${sqlIdent(ds.driver, tbl)}\nLIMIT 20`, index: "" };
 }
 
+/** Schema picks replace generated previews only. Keep a hand-written query
+ *  intact and offer the selected table as an explicit insert action. */
+export function sqlTablePick(ds: DataSourceView, draft: { query: string; table?: string }, name: string, schema?: SchemaSnapshot | null) {
+  const current = draft.query.trim();
+  const previous = draft.table ? inspectQueryFor(ds, draft.table) : sampleQueryFor(ds, schema);
+  const generated = !current || current === previous.query;
+  return { table: name, query: generated ? inspectQueryFor(ds, name).query : draft.query };
+}
+
 export const statusDotClass = (ds: DataSourceView) =>
   "ds-dot" + (ds.lastStatus === "ok" ? " ok" : ds.lastStatus === "error" ? " error" : "");
+
+export interface QueryInputs {
+  query: string;
+  index: string;
+  from: string;
+  explain: boolean;
+}
+
+/** Compare only the inputs actually sent to this driver, including the
+ *  time window selected when a request starts, not when it finishes. */
+export function queryInputs(driver: DataSourceDriver, draft: QueryInputs): QueryInputs {
+  return {
+    query: draft.query.trim(),
+    index: usesIndex(driver) ? draft.index.trim() : "",
+    from: driver === "aliyun_sls" ? draft.from : "",
+    explain: !usesIndex(driver) && draft.explain,
+  };
+}
+
+export function inputsChanged(a: QueryInputs, b: QueryInputs) {
+  return a.query !== b.query || a.index !== b.index || a.from !== b.from || a.explain !== b.explain;
+}

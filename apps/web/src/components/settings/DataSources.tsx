@@ -6,7 +6,7 @@ import { DataSourcesAPI, type DataSourceDriver, type DataSourceView, type Schema
 import { t, type Key } from "../../i18n";
 import { toast, toastError, useStore } from "../../store";
 import { confirmDialog } from "../Confirm";
-import { DriverBadge } from "../DataResultView";
+import { DriverBadge } from "../DriverBadge";
 import { EmptyState } from "../EmptyState";
 import { ConnectionModal } from "./datasources/ConnectionModal";
 import { MetricsTab } from "./datasources/MetricsTab";
@@ -17,7 +17,7 @@ import { SecurityTab } from "./datasources/SecurityTab";
 import { SemanticsTab } from "./datasources/SemanticsTab";
 import { PANEL_ID, StudioHeader, StudioTabs, tabId } from "./datasources/StudioHeader";
 import { getDraft, patchDraft, runPlayground } from "./datasources/usePlayground";
-import { DRIVERS, inspectQueryFor, sampleQueryFor, type StudioTab } from "./datasources/util";
+import { DRIVERS, getTableBlockState, inspectQueryFor, sampleQueryFor, sqlTablePick, usesIndex, type StudioTab } from "./datasources/util";
 
 type ModalState = { initial: DataSourceView | null; preset: DataSourceDriver };
 
@@ -157,8 +157,17 @@ export function DataSourcesPage() {
     }
   };
 
+  const pickTarget = useCallback((name: string) => {
+    if (!selected) return;
+    const draft = getDraft(selected.id);
+    if (usesIndex(selected.driver)) {
+      if (draft.index !== name) patchDraft(selected.id, { index: name });
+    } else if (draft.table !== name && !getTableBlockState(name, selected.allowTables, selected.denyTables).blocked) {
+      patchDraft(selected.id, sqlTablePick(selected, draft, name, schema));
+    }
+  }, [selected, schema]);
+
   const jumpToPlayground = (ds: DataSourceView, q: { query: string; index: string }) => {
-    patchDraft(ds.id, q);
     setTab("playground");
     void runPlayground(ds, q);
   };
@@ -168,7 +177,7 @@ export function DataSourcesPage() {
     if (next !== "playground" || !selected) return;
     const draft = getDraft(selected.id);
     if (draft.query.trim()) return;
-    const s = sampleQueryFor(selected, schema);
+    const s = draft.table ? inspectQueryFor(selected, draft.table) : sampleQueryFor(selected, schema);
     patchDraft(selected.id, s.index && !draft.index ? { query: s.query, index: s.index } : { query: s.query });
   };
 
@@ -185,7 +194,7 @@ export function DataSourcesPage() {
             onAdd={() => setModal({ initial: null, preset: "mysql" })}
           />
 
-          <section className="ds-main">
+          <section className={"ds-main" + (tab === "playground" ? " is-playground" : "")}>
             {!selected ? (
               <div className="ds-empty">
                 <EmptyState icon={<Database size={22} />} title={loading ? t("common.loading") : t("ds.emptyTitle")} desc={t("ds.emptyDesc")} />
@@ -228,6 +237,8 @@ export function DataSourcesPage() {
                       onSync={() => void handleSync(selected)}
                       onPatch={(patch) => patchSource(selected, patch)}
                       onOpenSecurity={() => setTab("security")}
+                      initialTarget={getDraft(selected.id).table ?? getDraft(selected.id).index}
+                      onTarget={pickTarget}
                       onInspectTable={(name) => jumpToPlayground(selected, inspectQueryFor(selected, name))}
                     />
                   )}

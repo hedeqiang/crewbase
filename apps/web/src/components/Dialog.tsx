@@ -20,7 +20,7 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]):not([ty
 
 /** The focusable elements inside el that are shown, in tab order. */
 export function focusables(el: HTMLElement): HTMLElement[] {
-  return Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((x) => x.offsetParent !== null || x === document.activeElement);
+  return Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((x) => (x.tabIndex >= 0 && x.offsetParent !== null) || x === document.activeElement);
 }
 
 export type DialogProps = {

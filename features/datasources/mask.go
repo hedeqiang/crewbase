@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -122,14 +123,50 @@ func isAllDigits(r []rune) bool {
 	return true
 }
 
-// nameMaskMode resolves a mode from an output column name alone (strictest match
-// across the referenced tables, then column-wide rules / auto-detection).
+// Resolve the policy once per possible source, taking the strictest result
+// when ownership is ambiguous. ResolveMaskMode already falls back to the
+// column-wide rule and auto-detection. Applying either again here would
+// override an explicit table rule such as assets.token = none.
 func nameMaskMode(cfg DataSourceConfig, tables []string, col string) MaskMode {
+	if len(tables) == 0 {
+		return ResolveMaskMode(cfg, "", col)
+	}
 	mode := MaskNone
 	for _, tbl := range tables {
 		mode = maxMode(mode, ResolveMaskMode(cfg, tbl, col))
 	}
-	return maxMode(mode, ResolveMaskMode(cfg, "", col))
+	return mode
+}
+
+// Schema snapshots outlive rule changes and are shared with readers.
+// Recompute derived masks without changing a previously returned snapshot
+// or keeping enum samples visible after a column becomes protected.
+func schemaWithMasks(cfg DataSourceConfig, snap *SchemaSnapshot) *SchemaSnapshot {
+	out := snap
+	for i, table := range snap.Tables {
+		copied := false
+		for j, col := range table.Columns {
+			mode := ResolveMaskMode(cfg, table.Name, col.Name)
+			if mode == col.AutoMask && (mode == MaskNone || len(col.Samples) == 0) {
+				continue
+			}
+			if out == snap {
+				clone := *snap
+				clone.Tables = slices.Clone(snap.Tables)
+				out = &clone
+			}
+			if !copied {
+				out.Tables[i].Columns = slices.Clone(table.Columns)
+				copied = true
+			}
+			col.AutoMask = mode
+			if mode != MaskNone {
+				col.Samples = nil
+			}
+			out.Tables[i].Columns[j] = col
+		}
+	}
+	return out
 }
 
 // isAggregateColumnName matches default output names of cardinality aggregates such as

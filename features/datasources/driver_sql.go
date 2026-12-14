@@ -874,7 +874,8 @@ func querySQL(ctx context.Context, pools *sqlPoolCache, conn ResolvedConn, req Q
 		cols[i] = ColumnMeta{Name: name, Type: dbType}
 	}
 
-	var outRows [][]any
+	// An empty result is still a table. Keep the JSON rows field an array.
+	outRows := make([][]any, 0)
 	truncated := false
 	for rows.Next() {
 		if len(outRows) >= maxRows {
@@ -945,8 +946,41 @@ func shouldRetryUnwrapped(err error) bool {
 	return strings.Contains(s, "duplicate column") || strings.Contains(s, "specified more than once")
 }
 
-// normalizeSQLValue converts database/sql driver values into clean JSON-native values
-// (preserving exact numeric types for DECIMAL/NUMERIC/INT instead of base64/strings).
+// Above this limit a JSON number cannot reliably survive a browser round trip.
+const maxJSONInteger = 1<<53 - 1
+
+// Keep ordinary quantities numeric. For exact SQL numbers, use text if the
+// shortest float representation would change any significant decimal digit.
+// The original column type still distinguishes these from strings in the UI.
+func normalizeSQLText(s, dbType string) any {
+	if !isNumericDBType(dbType) {
+		return s
+	}
+	if iv, err := strconv.ParseInt(s, 10, 64); err == nil {
+		if iv < -maxJSONInteger || iv > maxJSONInteger {
+			return s
+		}
+		return iv
+	}
+	fv, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(fv) || math.IsInf(fv, 0) {
+		return s
+	}
+	if containsAny(dbType, "DECIMAL", "NUMERIC", "INT", "MONEY") {
+		if math.Abs(fv) > maxJSONInteger {
+			return s
+		}
+		canonical := s
+		if strings.Contains(canonical, ".") && !strings.ContainsAny(canonical, "eE") {
+			canonical = strings.TrimSuffix(strings.TrimRight(canonical, "0"), ".")
+		}
+		if canonical != strconv.FormatFloat(fv, 'f', -1, 64) {
+			return s
+		}
+	}
+	return fv
+}
+
 func normalizeSQLValue(v any, dbType string) any {
 	if v == nil {
 		return nil
@@ -954,16 +988,19 @@ func normalizeSQLValue(v any, dbType string) any {
 	upType := strings.ToUpper(dbType)
 	switch x := v.(type) {
 	case []byte:
-		s := string(x)
-		if isNumericDBType(upType) {
-			if iv, err := strconv.ParseInt(s, 10, 64); err == nil {
-				return iv
-			}
-			if fv, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
-				return fv
-			}
+		return normalizeSQLText(string(x), upType)
+	case string:
+		return normalizeSQLText(x, upType)
+	case int64:
+		if x < -maxJSONInteger || x > maxJSONInteger {
+			return strconv.FormatInt(x, 10)
 		}
-		return s
+		return x
+	case uint64:
+		if x > maxJSONInteger {
+			return strconv.FormatUint(x, 10)
+		}
+		return x
 	case time.Time:
 		if x.Hour() == 0 && x.Minute() == 0 && x.Second() == 0 && x.Nanosecond() == 0 && strings.Contains(upType, "DATE") && !strings.Contains(upType, "TIME") {
 			return x.Format("2006-01-02")
@@ -971,16 +1008,6 @@ func normalizeSQLValue(v any, dbType string) any {
 		return x.Format("2006-01-02 15:04:05")
 	case [16]byte:
 		return fmt.Sprintf("%x-%x-%x-%x-%x", x[0:4], x[4:6], x[6:8], x[8:10], x[10:16])
-	case string:
-		if isNumericDBType(upType) {
-			if iv, err := strconv.ParseInt(x, 10, 64); err == nil {
-				return iv
-			}
-			if fv, err := strconv.ParseFloat(x, 64); err == nil && !math.IsNaN(fv) && !math.IsInf(fv, 0) {
-				return fv
-			}
-		}
-		return x
 	case float64:
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return nil

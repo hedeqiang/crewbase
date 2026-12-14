@@ -566,7 +566,7 @@ func validateReadOnlySQLForConfig(cfg DataSourceConfig, driver DriverKind, rawSQ
 
 func hasTableScopedMaskRules(cfg DataSourceConfig) bool {
 	for k, m := range cfg.MaskRules {
-		if m != MaskNone && strings.Contains(k, ".") {
+		if (cfg.AutoMaskPII || m != MaskNone) && strings.Contains(k, ".") {
 			return true
 		}
 	}

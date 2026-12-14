@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Database, Eye, EyeOff, Folder, FolderOpen, Play, RefreshCw, Search, Shield, Table2 } from "lucide-react";
 import type { DataSourceView, MaskMode, SchemaSnapshot } from "../../../api";
 import { t } from "../../../i18n";
@@ -69,6 +69,8 @@ export function SchemaTab({
   onPatch,
   onOpenSecurity,
   onInspectTable,
+  initialTarget,
+  onTarget,
 }: {
   ds: DataSourceView;
   schema: SchemaSnapshot | null;
@@ -77,10 +79,12 @@ export function SchemaTab({
   onPatch: (patch: Partial<DataSourceView>) => Promise<unknown>;
   onOpenSecurity: () => void;
   onInspectTable: (name: string) => void;
+  initialTarget: string;
+  onTarget: (name: string) => void;
 }) {
   const [q, setQ] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "disabled">("all");
-  const [selTbl, setSelTbl] = useState("");
+  const [selTbl, setSelTbl] = useState(initialTarget);
   const [togglingTbl, setTogglingTbl] = useState("");
   const [batchMode, setBatchMode] = useState(false);
   const [checkedTbls, setCheckedTbls] = useState<string[]>([]);
@@ -115,6 +119,13 @@ export function SchemaTab({
   const activeEntry = tables.find((x) => x.table.name === selTbl) ?? tables[0] ?? null;
   const active = activeEntry?.table ?? null;
   const activeBlock: TableBlockState = activeEntry?.block ?? { blocked: false };
+
+  // Carry a deliberate pick (including a search with a single hit) to the
+  // playground. Merely visiting Schema must not overwrite a custom index.
+  const target = active?.name;
+  useLayoutEffect(() => {
+    if (target && (selTbl === target || (q.trim() && tables.length === 1))) onTarget(target);
+  }, [target, q, tables.length, selTbl, onTarget]);
 
   const treeGroups = useMemo(() => buildTree(tables, ds), [tables, ds]);
 

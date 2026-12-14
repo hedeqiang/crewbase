@@ -102,11 +102,13 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"meta": map[string]any{"progress": "Complete", "count": 1},
 				"data": []map[string]any{{
-					"__time__":   "1765353600",
-					"__source__": "10.0.1.12",
-					"service":    "checkout",
-					"status":     "502",
-					"user_phone": "13812345678",
+					"__time__":         "1765353600",
+					"__source__":       "10.0.1.12",
+					"__tag__:__path__": "/var/log/service.log",
+					"content":          "upstream timeout",
+					"service":          "checkout",
+					"status":           "502",
+					"user_phone":       "13812345678",
 				}},
 			})
 		default:
@@ -185,6 +187,10 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 	idx := map[string]int{}
 	for i, c := range rawRes.Columns {
 		idx[c.Name] = i
+	}
+	if idx["__time__"] != 0 || idx["content"] != 1 || idx["__tag__:__path__"] <= idx["user_phone"] ||
+		rawRes.Rows[0][idx["content"]] != "upstream timeout" || rawRes.Rows[0][idx["__tag__:__path__"]] != "/var/log/service.log" {
+		t.Fatalf("expected log time and application fields before collection metadata: %+v", rawRes.Columns)
 	}
 	if rawRes.Rows[0][idx["user_phone"]] != "138****5678" {
 		t.Fatalf("expected masked SLS phone, got %v", rawRes.Rows[0][idx["user_phone"]])

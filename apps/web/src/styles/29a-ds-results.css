@@ -1,4 +1,4 @@
-/* Data query result cards & Lark send modal (chat; loaded at boot). Page styles: 29-datasources.css */
+/* Data source badges, chat summary and shared dialogs. Result views load on demand. */
 
 .ds-badge { width: 32px; height: 32px; border-radius: var(--r-8); display: inline-grid; place-items: center; flex: none; overflow: hidden; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border2); }
 
@@ -42,87 +42,35 @@
 
 .ds-secbox { border: 1px solid var(--border); border-radius: var(--r-12); background: var(--surface); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
 
-.ds-res { border: 1px solid var(--border); border-radius: var(--r-12); background: var(--surface); overflow: hidden; display: flex; flex-direction: column; }
-
-.ds-res.inchat { margin-top: 6px; }
-
-.ds-turn-cards .ds-res.inchat { margin-top: 0; }
-
-.ds-vq-savebar { display: flex; align-items: center; gap: 6px; }
-
-.ds-vq-savebar .fi { flex: 1 1 auto; width: auto; min-width: 0; height: 30px; padding: 0 10px; font-size: var(--fs-12); }
-
-.ds-vq-savebar .btn { flex: 0 0 auto; width: auto; }
-
-.ds-res-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 12px; background: var(--raised); border-bottom: 1px solid var(--border); }
-
-.ds-res-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: var(--fs-12); color: var(--text2); }
-
-.ds-res-meta b { font-weight: 650; color: var(--text); }
-
 .ds-res-pill { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: var(--r-pill); font-size: var(--fs-11); font-variant-numeric: tabular-nums; background: var(--sunken); color: var(--text2); }
 
 .ds-res-pill.warn { background: var(--amber-soft); color: var(--amber-text); }
 
 .ds-res-pill.ok { background: var(--ok-soft); color: var(--ok-text); }
 
-.ds-res-acts { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-
-.ds-vseg { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-8); background: var(--sunken); }
-
-.ds-vseg button { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px; border-radius: var(--r-6); font-size: var(--fs-11); font-weight: 500; color: var(--muted); }
-
-.ds-vseg button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(20, 20, 20, .06); }
-
-.ds-qdrawer { padding: 8px 12px; background: var(--surface); border-bottom: 1px solid var(--border); }
-
-.ds-qdrawer pre { margin: 0; font-family: var(--mono); font-size: var(--fs-11); line-height: 1.5; color: var(--text2); white-space: pre-wrap; word-break: break-word; max-height: 180px; overflow: auto; }
-
-.ds-res-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
-
-.ds-res-filter input { width: min(240px, 100%); height: 26px; padding: 0 8px; border-radius: var(--r-6); border: 1px solid var(--border); background: var(--raised); color: var(--text); font-size: var(--fs-12); }
-
-.ds-tblwrap { max-height: 360px; overflow: auto; }
-
-.ds-dtbl { width: 100%; border-collapse: collapse; font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
-
-.ds-dtbl th { position: sticky; top: 0; z-index: 1; background: var(--raised); border-bottom: 1px solid var(--border); padding: 7px 10px; text-align: left; font-weight: 600; color: var(--text2); white-space: nowrap; cursor: pointer; user-select: none; }
-
-.ds-dtbl th:hover { color: var(--text); }
-
-.ds-dtbl td { padding: 6px 10px; border-bottom: 1px solid var(--border); color: var(--text); max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.ds-dtbl tr:last-child td { border-bottom: 0; }
-
-.ds-dtbl tr:hover td { background: var(--hover); }
-
-.ds-dtbl td.num, .ds-dtbl th.num { text-align: right; }
-
-.ds-dtbl td.masked { font-family: var(--mono); color: var(--amber-text); }
-
-.ds-dtbl td.null { color: var(--muted); font-style: italic; }
-
-.ds-res-more { display: flex; justify-content: center; padding: 6px; border-top: 1px solid var(--border); background: var(--raised); }
-
-.ds-chart { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-
-.ds-chart-ctrl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: var(--fs-12); color: var(--muted); }
-
-.ds-chart-ctrl select { height: 28px; padding: 0 26px 0 9px; border-radius: var(--r-6); border: 1px solid var(--border2); background-color: var(--raised); background-position: right 7px center; background-size: 12px 12px; color: var(--text); font-size: var(--fs-12); }
-
-.ds-bars { display: flex; flex-direction: column; gap: 7px; }
-
-.ds-barrow { display: grid; grid-template-columns: minmax(90px, 160px) 1fr auto; align-items: center; gap: 10px; font-size: var(--fs-12); }
-
-.ds-barlbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text2); }
-
-.ds-bartrk { height: 16px; border-radius: var(--r-6); background: var(--sunken); overflow: hidden; }
-
-.ds-bartrk i { display: block; height: 100%; border-radius: var(--r-6); background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 68%, var(--sky))); transition: width var(--dur-normal) var(--ease-out); }
-
-.ds-barval { font-weight: 650; font-variant-numeric: tabular-nums; color: var(--text); }
-
-.ds-warnbox { padding: 7px 12px; background: var(--amber-soft); color: var(--amber-text); font-size: var(--fs-11); border-top: 1px solid var(--border); }
+/* Only the summary is mounted until a result is opened. */
+.ds-turn-link { display: inline-flex; align-items: center; gap: 5px; border-radius: var(--r-6); color: var(--accent-text); font-size: var(--fs-12); padding: 1px 6px; }
+.ds-turn-link:hover { background: var(--accent-soft); }
+.ds-turn-cards { container: ds-results / inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; margin-top: 10px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); scroll-margin-block: 12px 56px; }
+.tlitem .ds-turn-cards { margin: 4px 0 6px 28px; }
+.ds-turn-toggle { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 8px 12px; border-radius: inherit; color: var(--text2); font-size: var(--fs-12); text-align: left; }
+.ds-turn-toggle[aria-expanded="false"] { grid-column: 1 / -1; }
+.ds-turn-toggle:hover { background: var(--hover); }
+.ds-turn-toggle b { font-size: var(--fs-13); font-weight: 600; color: var(--text); white-space: nowrap; }
+.ds-turn-source { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+.ds-turn-toggle .ds-res-pill { flex: none; }
+.ds-turn-chevron { margin-left: auto; color: var(--muted); }
+.ds-turn-toggle[aria-expanded="true"] .ds-turn-chevron { transform: rotate(180deg); }
+.ds-turn-body:not([hidden]) { display: contents; }
+.ds-loading { grid-column: 1 / -1; min-height: 120px; display: grid; place-items: center; font-size: var(--fs-13); color: var(--muted); }
+/* Reserve the same extent for every preview in a group. Even the last
+   reply in a bottom-aligned feed keeps its navigation in place. */
+.ds-turn-cards.multi .ds-turn-body > :is(.ds-res, .ds-loading) { height: clamp(292px, 44dvh, 354px); }
+@container ds-results (max-width: 520px) {
+  .ds-turn-toggle { flex-wrap: wrap; gap: 4px 6px; padding: 8px 10px; grid-column: 1 / -1; }
+  .ds-turn-source { order: 1; width: 100%; padding-left: 30px; }
+  .ds-turn-cards.multi .ds-turn-body > :is(.ds-res, .ds-loading) { height: clamp(308px, 51dvh, 430px); }
+}
 
 .modal.ds-modal { width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 48px - var(--modal-top, 0px)); display: flex; flex-direction: column; overflow: hidden; }
 

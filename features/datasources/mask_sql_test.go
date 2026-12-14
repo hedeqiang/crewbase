@@ -158,3 +158,62 @@ func TestNameBasedMaskingAggregateExemption(t *testing.T) {
 		}
 	}
 }
+
+func TestTableMaskOverridesRespectSourceAndAliases(t *testing.T) {
+	cfg := DataSourceConfig{AutoMaskPII: true, MaskRules: map[string]MaskMode{
+		"assets.token":        MaskNone,
+		"assets.native_token": MaskNone,
+		"assets.email":        MaskHash,
+		"assets.phone":        MaskRedact,
+	}}
+	for _, tc := range []struct {
+		query string
+		name  string
+		want  MaskMode
+	}{
+		{"SELECT token FROM assets", "token", MaskNone},
+		{"SELECT * FROM assets", "token", MaskNone},
+		{"SELECT native_token FROM assets", "native_token", MaskNone},
+		{"SELECT UPPER(a.token) AS symbol FROM app.assets a", "symbol", MaskNone},
+		{"SELECT a.token FROM assets a JOIN prices p ON p.id = a.id", "token", MaskNone},
+		{"SELECT a.token AS symbol FROM assets a JOIN sessions s ON s.id = a.id", "symbol", MaskNone},
+		{"SELECT s.token AS symbol FROM assets a JOIN sessions s ON s.id = a.id", "symbol", MaskRedact},
+		{"SELECT token FROM sessions", "token", MaskRedact},
+		{"SELECT token FROM assets UNION ALL SELECT token FROM sessions", "token", MaskRedact},
+		{"SELECT a.token AS symbol FROM assets a UNION ALL SELECT a.token FROM sessions a", "symbol", MaskRedact},
+		{"WITH coins AS (SELECT token FROM assets) SELECT c.token FROM coins c", "token", MaskNone},
+		{"SELECT token FROM assets JOIN sessions ON sessions.id = assets.id", "token", MaskRedact},
+		{"SELECT access_token AS token FROM assets", "token", MaskRedact},
+		{"SELECT CONCAT(token, api_token) AS symbol FROM assets", "symbol", MaskRedact},
+		{"SELECT token AS session_token FROM assets", "session_token", MaskRedact},
+		{"SELECT token FROM (SELECT refresh_token AS token FROM assets) a", "token", MaskRedact},
+		{"SELECT email FROM assets", "email", MaskHash},
+		{"SELECT phone FROM assets", "phone", MaskRedact},
+		{"SELECT 'value' AS token", "token", MaskRedact},
+	} {
+		if mode := maskSQL(t, cfg, DriverMySQL, tc.query, tc.name)[0]; mode != tc.want {
+			t.Errorf("%s: mask = %q, want %q", tc.query, mode, tc.want)
+		}
+	}
+}
+
+func TestTableMaskOverrideDoesNotDisableValueChecks(t *testing.T) {
+	cfg := DataSourceConfig{AutoMaskPII: true, MaskRules: map[string]MaskMode{"assets.token": MaskNone}}
+	for _, tables := range [][]string{{"assets"}, {"sessions"}, {"assets", "sessions"}, nil} {
+		res := &QueryResult{
+			Columns: []ColumnMeta{{Name: "token"}, {Name: "auth_token"}},
+			Rows:    [][]any{{"USDC", "credential"}, {"alice@example.com", nil}},
+		}
+		ApplyRowMasking(cfg, tables, res)
+		want := "[REDACTED]"
+		if len(tables) == 1 && tables[0] == "assets" {
+			want = "USDC"
+			if res.Rows[1][0] != "a***@example.com" {
+				t.Errorf("value masking lost: %v", res.Rows)
+			}
+		}
+		if res.Rows[0][0] != want || res.Rows[0][1] != "[REDACTED]" {
+			t.Errorf("tables %v: unexpected row %v", tables, res.Rows[0])
+		}
+	}
+}

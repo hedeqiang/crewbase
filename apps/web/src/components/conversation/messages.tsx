@@ -3,7 +3,7 @@ import { FeedCtx, ForkBtn, PinBtn, QuoteLine, ReactBtn, Reactions, ReplyBtn } fr
 import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { useCopy } from "../../clipboard";
-import { Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw, Share2 } from "lucide-react";
+import { Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw, Share2, Table2 } from "lucide-react";
 import { MAC } from "../../shortcuts";
 import { isComposing } from "../../ime";
 import { mobile, type AgentView } from "../../api";
@@ -23,8 +23,9 @@ import { DocCards } from "../DocCards";
 import { MsgCtx, SessionCtx } from "./context";
 import { siteOf, speaker } from "./util";
 import { lastMsg } from "./feedUtil";
-import { extractDsResult, FoldedWords, withoutMediaSteps } from "./steps";
-import { DataResultView } from "../DataResultView";
+import { FoldedWords, withoutMediaSteps } from "./steps";
+import { turnDataResults } from "../../lib/dataResults";
+import { ChatQueryResults, type QueryResultsHandle } from "./ChatQueryResults";
 import { LiveThought, Segment, ThoughtRow, thoughtMs, timeline } from "./timeline";
 import { splitStarters, Starters } from "./other";
 import { AutoDraftBtn, AutoDraftSlot } from "./autoDraft";
@@ -449,18 +450,10 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
   const opened = it.parts.flatMap((p) => (p.k === "preview" ? [p.p.url] : []));
   const last = lastMsg(it);
   const answer = msgs.find((p) => !p.narration && p.it.stats)?.it;
-  const dsCards = useMemo(() => {
-    const out: { id: string; res: NonNullable<ReturnType<typeof extractDsResult>> }[] = [];
-    for (const p of it.parts) {
-      if (p.k !== "steps") continue;
-      for (const st of p.steps) {
-        const r = extractDsResult(st);
-        if (r) out.push({ id: st.call.id, res: r });
-      }
-    }
-    return out;
-  }, [it.parts]);
-  const hoistDsCards = !it.open && !!answer && dsCards.length > 0;
+  const showResults = !it.open && !!answer;
+  const dsCards = useMemo(() => showResults ? turnDataResults(it.parts) : [], [showResults, it.parts]);
+  const hoistDsCards = dsCards.length > 0;
+  const results = useRef<QueryResultsHandle>(null);
   const sm = last?.model ? shortModelEffort(models, last.model) : null;
   const pieces = timeline(withoutMediaSteps(it.parts), !!it.open);
   const lastPiece = pieces[pieces.length - 1];
@@ -478,6 +471,11 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
         <div className="mh">
           <b>{agent ? speaker(agent) : it.agent}</b>
           <span className="t">{hhmm(it.time)}</span>
+          {hoistDsCards && (
+            <button className="ds-turn-link" type="button" aria-haspopup="dialog" onClick={() => results.current?.inspect()}>
+              <Table2 size={13} />{t("ds.res.inspect", { n: dsCards.length })}
+            </button>
+          )}
           {/* while it works, which model; a finished turn names it in its footer */}
           {sm && last?.model && !answer && (
             <span className="via" title={modelLabel(models, last.model)}>
@@ -549,11 +547,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
               fold={!it.open && all.slice(0, i).some((x) => x.k === "media")}
               extra={
                 hoistDsCards && p.it.id === answer?.id ? (
-                  <div className="ds-turn-cards">
-                    {dsCards.map((c) => (
-                      <DataResultView key={c.id} res={c.res} compact defaultQuestion={p.it.asked} />
-                    ))}
-                  </div>
+                  <ChatQueryResults ref={results} cards={dsCards} defaultQuestion={p.it.asked} />
                 ) : null
               }
             />

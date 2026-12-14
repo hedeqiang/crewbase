@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Database, PanelLeftClose, PanelLeftOpen, Plus, Search } from "lucide-react";
 import type { DataSourceDriver, DataSourceView } from "../../../api";
 import { t, type Key } from "../../../i18n";
-import { DriverBadge } from "../../DataResultView";
+import { DriverBadge } from "../../DriverBadge";
 import { DRIVERS, statusDotClass } from "./util";
 
 const RAIL_KEY = "crewbase.ds.railCollapsed";

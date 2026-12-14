@@ -162,7 +162,7 @@
 
 .ds-tabs { flex: none; display: flex; align-items: center; gap: 2px; padding: 0 18px; border-bottom: 1px solid var(--border); background: var(--surface); overflow-x: auto; scrollbar-width: none; }
 
-.ds-tabs::-webkit-scrollbar { display: none; }
+.ds-tabs::-webkit-scrollbar, .ds-tab-short { display: none; }
 
 .ds-tabs button { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 10px; font-size: var(--fs-13); font-weight: 500; color: var(--muted); white-space: nowrap; flex: none; }
 
@@ -177,6 +177,9 @@
 .ds-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 20px 32px; display: flex; flex-direction: column; gap: 14px; }
 
 .ds-body > * { flex: none; }
+
+/* Keep the query controls reachable when the last row scrolls into view. */
+.ds-body > .ds-res { max-height: max(300px, 100%); }
 
 .ds-body.schema-mode { overflow: hidden; padding: 12px 16px 14px; }
 
@@ -362,6 +365,14 @@
 
 /* ---- Tab 3: Playground ---- */
 
+.ds-play-insert { max-width: 54cqw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.ds-play-form { display: flex; flex-direction: column; gap: 10px; }
+
+.ds-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-right: auto; }
+
+.ds-run .ds-edit-conditions { display: none; }
+
 .ds-play-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .ds-play-idx { display: flex; align-items: center; gap: 6px; flex: 1; min-width: min(200px, 100%); }
@@ -373,6 +384,8 @@
 .ds-play-bar .fi.ds-play-sel { width: auto; }
 
 .ds-play-editor { width: 100%; min-height: 128px; padding: 12px; border-radius: var(--r-10); border: 1px solid var(--border2); background: var(--raised); color: var(--text); font-family: var(--mono); font-size: var(--fs-12); line-height: 1.55; resize: vertical; box-sizing: border-box; }
+
+.ds-play-form:has(.ds-presets) .ds-play-editor { min-height: 74px; }
 
 .ds-play-editor:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: var(--surface); }
 
@@ -393,10 +406,6 @@
 .ds-dirty { display: inline-flex; align-items: center; gap: 6px; margin-right: auto; font-size: var(--fs-12); font-weight: 500; color: var(--amber-text); }
 
 .ds-dirty i { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
-
-/* ---- Shared Interactive Result View (Playground + Chat Inline Card) ---- */
-
-.ds-turn-cards { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
 
 /* ---- Add / Edit Connection Modal ---- */
 
@@ -464,8 +473,30 @@
   .ds-tabs { padding: 0 8px; }
   .ds-body { padding: 12px 14px 24px; }
   .ds-body.schema-mode { padding: 10px 12px 12px; }
+  .ds-main.is-playground .ds-head { padding: 7px 12px; }
+  .ds-main.is-playground .ds-head-sub, .ds-main.is-playground .ds-head-acts { display: none; }
+  .ds-main.is-playground .ds-body { padding: 8px 10px; gap: 6px; }
+  .ds-main.is-playground .ds-body > .ds-res { flex: 1; min-height: 300px; }
+
   .ds-secbox-h { flex-wrap: wrap; }
   .ds-secgrid, .ds-inlineform-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Keep the query entry discoverable even before the first run. */
+@container ds-main (max-width: 680px) {
+  .ds-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: 0 4px; }
+  .ds-tabs button { justify-content: center; padding: 0; height: 42px; }
+  .ds-tabs :is(svg, .n, .ds-tab-label) { display: none; }
+  .ds-tab-short { display: inline; }
+}
+@container ds-main (max-width: 560px) {
+  .ds-play-form { gap: 8px; }
+  .ds-play-bar .ds-play-idx { flex: 1 1 100%; }
+  .ds-play-bar .fi.ds-play-input { height: 36px; }
+  .ds-play-editor { min-height: 74px; padding: 8px; }
+  .ds-play-foot .muted, .ds-play-form.is-collapsed { display: none; }
+  .ds-run .ds-edit-conditions { display: inline-flex; }
+  .ds-run .btn, .ds-play-form .btn { padding-inline: 7px; min-height: 36px; }
 }
 
 /* the connection dialog sits outside the page container: viewport sized */

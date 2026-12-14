@@ -264,6 +264,10 @@ func TestCSVAndSQLiteEndToEnd(t *testing.T) {
 	if err != nil || sqRes.Rows[0][0] != int64(2) || sqRes.Rows[0][1] != 249.75 {
 		t.Fatalf("unexpected SQLite query result: err=%v res=%+v", err, sqRes)
 	}
+	empty, err := svc.ExecuteQuery(ctx, sqDS.ID, QueryRequest{Query: "SELECT id FROM tickets WHERE 1 = 0"}, "agent:a", "", "", "")
+	if err != nil || empty.Rows == nil || len(empty.Rows) != 0 || empty.RowCount != 0 || len(empty.Columns) != 1 {
+		t.Fatalf("expected a table with an empty row array: err=%v res=%+v", err, empty)
+	}
 }
 
 func TestPerTableDisableToggle(t *testing.T) {
@@ -371,5 +375,90 @@ func TestPerTableDisableToggle(t *testing.T) {
 	}
 	if _, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{Query: "SELECT base FROM salaries"}, "agent:a", "", "", ""); err != nil {
 		t.Fatalf("expected re-enabled table 'salaries' to be queryable, got %v", err)
+	}
+}
+
+func TestMaskPolicyUpdatesCachedSchemaAndQueries(t *testing.T) {
+	svc, ds, path := newSQLiteFixture(t)
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec("CREATE TABLE assets(token TEXT, currency TEXT, access_token TEXT); INSERT INTO assets VALUES ('USDC','USD','private')"); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	original, err := svc.SyncSchema(ctx, ds.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	column := func(snap *SchemaSnapshot, name string) ColumnSchema {
+		t.Helper()
+		for _, table := range snap.Tables {
+			if table.Name == "assets" {
+				for _, col := range table.Columns {
+					if col.Name == name {
+						return col
+					}
+				}
+			}
+		}
+		t.Fatalf("missing column %s", name)
+		return ColumnSchema{}
+	}
+	if column(original, "token").AutoMask != MaskRedact || len(column(original, "currency").Samples) == 0 {
+		t.Fatal("expected default token protection and an unmasked currency sample")
+	}
+	cfg := ds.DataSourceConfig
+	cfg.MaskRules = map[string]MaskMode{"assets.token": MaskNone, "assets.currency": MaskRedact}
+	if _, err = svc.Update(ds.ID, SaveRequest{DataSourceConfig: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	if column(original, "token").AutoMask != MaskRedact || len(column(original, "currency").Samples) == 0 {
+		t.Fatal("changed a previously published schema")
+	}
+	verify := func(s *Service) {
+		t.Helper()
+		_, snap, ok := s.Get(ds.ID)
+		if !ok || snap == nil || column(snap, "token").AutoMask != MaskNone || column(snap, "currency").AutoMask != MaskRedact || len(column(snap, "currency").Samples) > 0 {
+			t.Fatal("cached schema does not match the current mask policy")
+		}
+		res, err := s.ExecuteQuery(ctx, ds.ID, QueryRequest{Query: "SELECT token, currency, access_token AS value FROM assets"}, "user:test", "", "", "")
+		if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != "USDC" || res.Rows[0][1] != "[REDACTED]" || res.Rows[0][2] != "[REDACTED]" || len(res.MaskedColumns) != 2 {
+			t.Fatalf("query does not match the current mask policy, err=%v", err)
+		}
+	}
+	verify(svc)
+	reloaded, err := NewService(svc.root, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reloaded.Close()
+	verify(reloaded)
+}
+
+func TestSQLBrowserPrecision(t *testing.T) {
+	for _, tt := range []struct {
+		typ      string
+		in, want any
+	}{
+		{"DECIMAL", []byte("123.450000000000000000"), 123.45},
+		{"NUMERIC", "0.000000000000000001", 1e-18},
+		{"DECIMAL", []byte("0.123456789012345678"), "0.123456789012345678"},
+		{"NUMERIC", "-1.000000000000000001", "-1.000000000000000001"},
+		{"DECIMAL", "9007199254740993.00", "9007199254740993.00"},
+		{"BIGINT", int64(9007199254740991), int64(9007199254740991)},
+		{"INT8", int64(-9007199254740993), "-9007199254740993"},
+		{"BIGINT UNSIGNED", uint64(18446744073709551615), "18446744073709551615"},
+		{"UNSIGNED BIGINT", []byte("18446744073709551615"), "18446744073709551615"},
+		{"VARCHAR", []byte("000123"), "000123"},
+		{"DOUBLE", "1.5e-4", 0.00015},
+		{"NUMERIC", nil, nil},
+	} {
+		if got := normalizeSQLValue(tt.in, tt.typ); got != tt.want {
+			t.Errorf("%s %v: got %T %v, want %T %v", tt.typ, tt.in, got, got, tt.want, tt.want)
+		}
 	}
 }

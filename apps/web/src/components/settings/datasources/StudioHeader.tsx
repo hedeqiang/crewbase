@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChartLine, BookOpen, Check, Pencil, RefreshCw, Shield, ShieldAlert, ShieldCheck, Table2, Terminal, Trash2 } from "lucide-react";
 import type { DataSourceView, SchemaSnapshot } from "../../../api";
 import { getLang, t, type Key } from "../../../i18n";
-import { DriverBadge } from "../../DataResultView";
+import { DriverBadge } from "../../DriverBadge";
 import { getTableBlockState, type StudioTab } from "./util";
 
 export const tabId = (k: StudioTab) => `ds-tab-${k}`;
@@ -99,10 +99,15 @@ export function StudioTabs({
   tab: StudioTab;
   onTab: (tab: StudioTab) => void;
 }) {
+  const active = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    active.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tab, ds.id]);
   const item = (k: StudioTab, icon: ReactNode, label: string, n?: ReactNode) => (
-    <button type="button" role="tab" id={tabId(k)} aria-selected={tab === k} aria-controls={PANEL_ID} onClick={() => onTab(k)}>
+    <button type="button" ref={tab === k ? active : undefined} role="tab" id={tabId(k)} aria-label={label} title={label} aria-selected={tab === k} aria-controls={PANEL_ID} onClick={() => onTab(k)}>
       {icon}
-      {label}
+      <span className="ds-tab-label">{label}</span>
+      <span className="ds-tab-short">{k === "metrics" ? label : t(`ds.tab.short.${k}`)}</span>
       {n !== undefined && <span className="n">{n}</span>}
     </button>
   );

@@ -269,50 +269,44 @@ func (m *sqlMasker) setTaint(name string, mode MaskMode) bool {
 	return false
 }
 
-// qualifierTable maps a qualifier (alias or table name) to a physical table; ok is
-// false when the qualifier names a CTE / derived table or is unknown.
+// qualifierTable only narrows the candidate set when the qualifier
+// unambiguously refers to a physical table. Different SELECT scopes (e.g.
+// UNION branches) may reuse an alias for unrelated tables.
 func (m *sqlMasker) qualifierTable(q string) (string, bool) {
-	for _, r := range m.a.refs {
-		if r.alias != "" && strings.EqualFold(r.alias, q) {
-			if !strings.Contains(r.name, ".") && m.a.isCTERef(r.name, r.pos) {
-				return "", false
-			}
-			return r.name, true
-		}
-	}
 	for _, d := range m.a.derived {
 		if strings.EqualFold(d.alias, q) {
 			return "", false
 		}
 	}
+	var table string
 	for _, r := range m.a.refs {
 		short := r.name
 		if dot := strings.LastIndex(short, "."); dot >= 0 {
 			short = short[dot+1:]
 		}
-		if strings.EqualFold(r.name, q) || strings.EqualFold(short, q) {
-			if !strings.Contains(r.name, ".") && m.a.isCTERef(r.name, r.pos) {
-				return "", false
-			}
-			return r.name, true
+		if !strings.EqualFold(r.alias, q) && !strings.EqualFold(r.name, q) && !strings.EqualFold(short, q) {
+			continue
 		}
+		if !strings.Contains(r.name, ".") && m.a.isCTERef(r.name, r.pos) {
+			return "", false
+		}
+		if table != "" && !strings.EqualFold(table, r.name) {
+			return "", false
+		}
+		table = r.name
 	}
-	return q, true
+	return table, table != ""
 }
 
 func (m *sqlMasker) columnMode(qual, col string) MaskMode {
 	mode := maxMode(MaskNone, m.taint[strings.ToLower(col)])
 	cands := m.tables
 	if qual != "" {
-		cands = nil
 		if t, ok := m.qualifierTable(qual); ok {
 			cands = []string{t}
 		}
 	}
-	for _, t := range cands {
-		mode = maxMode(mode, ResolveMaskMode(m.cfg, t, col))
-	}
-	return maxMode(mode, ResolveMaskMode(m.cfg, "", col))
+	return maxMode(mode, nameMaskMode(m.cfg, cands, col))
 }
 
 // tableRowMode is the mode for a whole-row reference (u, to_json(u), u.* inside a function).
@@ -612,8 +606,10 @@ func (m *sqlMasker) outputModes(cols []ColumnMeta, firstKW string) ([]MaskMode, 
 	itemModes := make([]MaskMode, n)
 	mapped := make([]int, n)
 	allExempt := make([]bool, n)
+	qualified := make([]bool, n)
 	for i := range allExempt {
 		allExempt[i] = true
+		qualified[i] = true
 	}
 	unmappable := false
 	for _, core := range top {
@@ -649,6 +645,7 @@ func (m *sqlMasker) outputModes(cols []ColumnMeta, firstKW string) ([]MaskMode, 
 				continue
 			}
 			mapped[c]++
+			qualified[c] = qualified[c] && it.bareCol != "" && m.a.isSym(it.start+1, ".") && strings.EqualFold(it.bareCol, cols[c].Name)
 			if it.exemptAgg {
 				continue
 			}
@@ -664,7 +661,10 @@ func (m *sqlMasker) outputModes(cols []ColumnMeta, firstKW string) ([]MaskMode, 
 		fullyMapped := mapped[c] == len(top)
 		ex := allExempt[c] && fullyMapped && !unmappable
 		mode := maxMode(MaskNone, itemModes[c])
-		if !ex {
+		// A direct projection (a.token) has already been resolved against
+		// its source. Looking up "token" across unrelated joined tables
+		// would lose the qualifier. Still check aliases and star outputs.
+		if !ex && (!fullyMapped || !qualified[c] || unmappable) {
 			mode = maxMode(mode, m.nameMode(cols[c].Name))
 		}
 		if !fullyMapped {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -142,7 +143,9 @@ func (s *Service) loadAll() error {
 		}
 		var snap SchemaSnapshot
 		if json.Unmarshal(b, &snap) == nil && snap.DatasourceID != "" {
-			s.schemas[snap.DatasourceID] = &snap
+			if cfg, ok := s.sources[snap.DatasourceID]; ok {
+				s.schemas[snap.DatasourceID] = schemaWithMasks(cfg, &snap)
+			}
 		}
 	}
 	return nil
@@ -394,9 +397,13 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	if snap := s.schemas[id]; snap != nil {
 		cfg.TableCount = countEnabledTables(cfg, snap)
 		cfg.TotalTableCount = len(snap.Tables)
+		if prev := s.sources[id]; prev.AutoMaskPII != cfg.AutoMaskPII || !maps.Equal(prev.MaskRules, cfg.MaskRules) {
+			s.schemas[id] = schemaWithMasks(cfg, snap)
+		}
 	}
 	s.sources[id] = cfg
 	err := s.saveLocked()
+	view := s.viewOf(cfg)
 	s.mu.Unlock()
 	// Connection settings, credentials or guardrails may have changed: drop pooled connections.
 	s.pools.invalidate(id)
@@ -404,7 +411,7 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	if err != nil {
 		return DataSourceView{}, err
 	}
-	return s.viewOf(cfg), nil
+	return view, nil
 }
 
 func (s *Service) Delete(id string) error {
@@ -523,8 +530,10 @@ func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, e
 
 	_ = s.saveSchemaFile(snap)
 	s.mu.Lock()
-	s.schemas[id] = snap
 	if cur, ok := s.sources[id]; ok {
+		// A rule may have changed while the driver was reading the schema.
+		snap = schemaWithMasks(cur, snap)
+		s.schemas[id] = snap
 		cur.SchemaSyncedAt = snap.SyncedAt
 		cur.TableCount = countEnabledTables(cur, snap)
 		cur.TotalTableCount = len(snap.Tables)
@@ -778,7 +787,7 @@ func (s *Service) RenderPrompt(agentID string) string {
 	b.WriteString("3. **Never approximate or compute aggregates in your head**: Compute sums, rates, YoY/MoM ratios, and percentiles via SQL/Elasticsearch aggregations or by exporting via `export_file` to the workspace and running Python. If a result is truncated, never sum the truncated sample.\n")
 	b.WriteString("4. **Elasticsearch & Aliyun SLS**: For ES, always use `.keyword` subfields for `terms`/sorting aggregations on text fields and set `size: 0` for aggregate-only queries. For Aliyun SLS (`aliyun_sls`), pass the Logstore name in `index`, optional `from`/`to` time range (e.g. `from: \"-1h\"`, `\"-24h\"`, default last 1 hour), and use SLS search + SQL analytics (`* | SELECT ...`) for aggregations.\n")
 	b.WriteString("5. **Privacy & read-only**: All queries are strictly read-only and PII columns are masked automatically. Cite exact figures, time window, and source name clearly.\n")
-	b.WriteString("6. **Concise narrative (avoid repeating full raw tables)**: The chat UI automatically renders an interactive table/chart/CSV-export card directly below your reply for every successful `ds_query`. Do NOT duplicate an entire raw result table in Markdown unless the user explicitly asks for a Markdown table — focus your reply on key findings, rankings, ratios/comparisons, anomalies, and the exact business definition used.\n")
+	b.WriteString("6. **Concise narrative (avoid repeating full raw tables)**: The chat UI groups successful `ds_query` results below your reply. Users can expand the group to inspect each table, chart, or CSV export. Do NOT duplicate an entire raw result table in Markdown unless the user explicitly asks for a Markdown table — focus your reply on key findings, rankings, ratios/comparisons, anomalies, and the exact business definition used.\n")
 	if st := s.LarkStatus(); st.Ready {
 		b.WriteString("7. **Feishu / Lark delivery (`ds_send_lark`)**: When the user asks to send query results to a Feishu/Lark group chat (IM card), Bitable (create new / append / idempotent upsert by key), or Cloud Doc, ALWAYS use `ds_send_lark` (pass the `result_id` returned by `ds_query`, or pass `datasource` + `query` directly in scheduled jobs). Never copy large row batches into `lark_cli` arguments by hand; `ds_send_lark` preserves PII masking and handles schema typing + 500-row batching automatically.\n")
 	}

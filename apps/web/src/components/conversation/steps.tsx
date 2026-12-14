@@ -1,8 +1,9 @@
 import { excerpt } from "../MsgExtras";
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, CircleX, CircleMinus, Hand, ShieldCheck, ShieldX, ChevronUp } from "lucide-react";
-import { useRawURL, type DataSourceQueryResult } from "../../api";
-import { DataResultView } from "../DataResultView";
+import { useRawURL } from "../../api";
+import { extractDsResult, queryCard } from "../../lib/dataResults";
+import { ChatQueryResults } from "./ChatQueryResults";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { argsFull, argsPreview, type Decision, type Step, type TurnPart } from "../../projection";
@@ -218,16 +219,6 @@ function codeSearchPreview(s: Step): string {
   return parts.filter(Boolean).join(" · ");
 }
 
-export function extractDsResult(s: Step): DataSourceQueryResult | null {
-  if (s.call.name !== "ds_query" || !s.result || s.result.isError) return null;
-  try {
-    const p = JSON.parse(s.result.content) as DataSourceQueryResult;
-    return p && Array.isArray(p.columns) && Array.isArray(p.rows) ? p : null;
-  } catch {
-    return null;
-  }
-}
-
 /** One tool call as one line: how it went, what it is, its main argument,
  *  how long it took (a clock while it runs). Its arguments and result open
  *  in place below it. live: the turn is still going (a step with no result
@@ -322,7 +313,7 @@ export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: 
           ))}
         </div>
       )}
-      {dsResult && <DataResultView res={dsResult} compact />}
+      {dsResult && <ChatQueryResults cards={[queryCard(s, dsResult)]} />}
       {open && (
         <div className="stepbody">
           {isAsk && s.elicit?.mode === "question" && s.decision ? (
