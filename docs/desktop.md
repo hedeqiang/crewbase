@@ -9,9 +9,9 @@ make desktop                      # 先 make web，再 go tool mygo build apps/d
 make desktop PLATFORM=darwin/universal,windows/amd64,linux/amd64   # 交叉构建
 ```
 
-产物在 `apps/desktop/build/<os>-<arch>/`：macOS 为 `Crewbase.app` 与 `crewbase-0.1.0-arm64.dmg`（默认 ad hoc 签名；正式分发需在 `mygo.json` 的 `macos.signingIdentity` / `macos.notarize` 中配置 Developer ID 与公证），Windows 为 exe 与 NSIS 安装包，Linux 为可执行文件、tar.gz + install.sh、deb / rpm / PKGBUILD。MyGo CLI 以 Go tool 形式固定在 `go.mod`（`go tool mygo`），不需要 Bun。
+构建产物位于 `apps/desktop/build/<os>-<arch>/`。macOS 生成 `Crewbase.app` 和 `crewbase-<版本>-<架构>.dmg`，默认使用 ad hoc 签名。Windows 生成 exe 和 NSIS 安装包，Linux 生成可执行文件、tar.gz、安装脚本和发行版安装包。MyGo 框架和 CLI 共用 [go.mod](../go.mod) 指定的版本，运行 `go tool mygo version` 即可核对。
 
-- 配置：`apps/desktop/mygo.json`（名称 Crewbase、标识 `app.crewbase.desktop`、版本 0.1.0）。
+- [apps/desktop/mygo.json](../apps/desktop/mygo.json) 定义应用名称、标识、版本和打包选项。
 - 图标：`resources/icon.png`（1024×1024）与 `assets/tray.png`（32×32 模板图）以及网页的 `icon-{180,192,512}.png` 都由 `go generate ./apps/desktop` 从 [`docs/brand/crewbase-mark.svg`](brand/crewbase-mark.svg) 渲染，SVG 是唯一真源；改了标识后重新生成即可。
 - 无 CGO：`CGO_ENABLED=0 GOOS=windows go build ./apps/desktop` 与 `GOOS=linux` 都可编译。Linux 运行时需要 GTK 4.14 与 WebKitGTK 6.0（托盘已由 MyGo 通过 D-Bus StatusNotifierItem 原生实现，不再依赖 AppIndicator）；Windows 需要 WebView2 Runtime。
 
@@ -25,7 +25,7 @@ make desktop PLATFORM=darwin/universal,windows/amd64,linux/amd64   # 交叉构�
 2. **附着（attach）**：若 `127.0.0.1:7788` 上的 `crewd` 用 `${CREWBASE_HOME:-~/.crewbase}/token` 能通过 `GET /api/health`，桌面壳直接使用它，不再启动第二个宿主。待处理数量与通知来自 SSE 流 `/api/events`（`approvals.changed`、`agent.status`、`notify`），断线自动重连。退出 Crewbase.app 不影响这个 `crewd`。
 3. **进程内（in-process）**：否则在同一进程内启动宿主（等同 `crewd --profile desktop --addr 127.0.0.1:7788`，`gateway.Static = web.Dist`）。若 7788 被其他程序占用（token 不匹配），改用 `127.0.0.1:0`，实际地址取自 `gateway/listening` 事件。退出时先隐藏窗口，再 `Host.Close()`：插件逆序卸载，MCP 等子进程树被清理，会话落盘，然后进程退出（最多等 15 秒）。
 
-窗口加载 `http://<addr>/?token=<token>`。该地址加入 MyGo 的 `PageOptions.TrustedOrigins`，页面才能调用桌面接口；页面在窗口隐藏时不被节流（SSE 保持连接）。`target=_blank`、`window.open` 和跳到其他源的链接一律用系统浏览器打开。
+窗口加载 `http://<addr>/?token=<token>`。该地址加入 MyGo 的 `PageOptions.TrustedOrigins`，主页面才能调用桌面接口。窗口隐藏时 SSE 保持连接。通过 `target=_blank`、`window.open` 或跨源跳转打开的 HTTP(S) 链接默认进入内置浏览器，也可以在设置中改用系统浏览器。内置浏览器的网页不具备主页面的桌面接口权限。
 
 环境变量：`CREWBASE_HOME` 选择数据目录；`CREWBASE_ADDR` 覆盖默认地址 `127.0.0.1:7788`（开发、测试或多套环境并存时使用）。日志写到 `~/Library/Logs/Crewbase/desktop.log`（其他平台为用户数据目录下的 `logs/`）。
 
@@ -34,6 +34,17 @@ make desktop PLATFORM=darwin/universal,windows/amd64,linux/amd64   # 交叉构�
 - 标题栏隐藏（`TitleBarHidden`），高 44px，与 Web UI 的拖拽标题条一致；红绿灯位于 (16, 15)，在 44px 内垂直居中。页面通过 CSS 变量 `--mygo-titlebar-height`（44px）、`--mygo-titlebar-inset-left`（76px）、`--mygo-titlebar-controls-bottom`（29px）避开系统按钮，用 `--app-region: drag` 拖动窗口。
 - 最小 820×560，位置与大小按 `StateKey "main"` 记忆；背景色 `light-dark(#F5F5F6, #1A1A1A)`，页面就绪后再显示，避免白屏闪烁。开机自启动时窗口保持隐藏。
 - 关闭窗口（红灯、⌘W、「窗口 › 关闭窗口」）只隐藏；点 Dock 图标、菜单栏「打开 Crewbase」或再次启动应用即可恢复。真正退出只能通过「Crewbase › 退出 Crewbase」（⌘Q）或菜单栏「退出 Crewbase」。
+
+### 内置浏览器
+
+主页面与内置浏览器使用 MyGo 的 `ui.Split` 分栏。右侧控件在首次展开时创建，收起时由 `Collapsed` 隐藏右栏和分隔线。主页面恢复全宽，当前标签页和页面内输入仍保留。拖动分隔线可以调整宽度，双击恢复默认宽度 520。标签标题显示不全时，悬停可查看完整标题。
+
+回归测试覆盖焦点释放、最小窗口下的按钮边界、宽度恢复和标签提示。基准测试以打开再收起一次为一轮，只测原生布局和内存分配，不含网页加载与渲染。
+
+```sh
+go test ./apps/desktop -run '^TestBrowser(PanelCollapse|TabTitleTooltip)$'
+go test ./apps/desktop -run '^$' -bench '^BenchmarkBrowserPanelToggle$' -benchmem
+```
 
 ## 菜单
 
@@ -70,6 +81,9 @@ window.crewbaseDesktop = {
   platform: "darwin" | "windows" | "linux",
   quit(): void,                 // 等同菜单「退出」
   openExternal(url: string): void, // 仅 http / https / mailto，用系统默认程序打开
+  openInBuiltInBrowser(url: string): Promise<void>,
+  toggleBuiltInBrowser(): Promise<boolean>,
+  builtInBrowserOpen(): Promise<boolean>,
   setBadge(n: number): void,    // Dock 角标；实际显示 max(n, 壳自己统计的待处理数)
 }
 ```
@@ -78,18 +92,9 @@ window.crewbaseDesktop = {
 
 ## 自动更新
 
-MyGo 的更新需要 Ed25519 签名密钥，`mygo.json` 的 `updates.publicKey` 不能留空，因此目前**未开启**。开启步骤：
+[桌面更新逻辑](../apps/desktop/updates.go) 用 `mygo.Updater.Enabled` 判断当前构建是否支持自更新。支持时，客户端通过 `mygo.Updater.Check` 查询新版本，由 `Update.Install` 校验并安装更新。重启只影响桌面壳与进程内宿主。附着模式下的外部 `crewd` 需要单独升级。
 
-1. `go tool mygo keygen` 生成 `mygo-update.key`（私钥，存入密码管理器与 CI secrets，绝不入库）和 `mygo-update.pub`。
-2. 在 `apps/desktop/mygo.json` 中加入：
-
-   ```json
-   "updates": { "publicKey": "<mygo-update.pub 的内容>", "github": "hedeqiang/crewbase", "tagPrefix": "desktop-v" }
-   ```
-
-   用 `desktop-v` 前缀避免与 CLI / 服务端的 release 混在一起。
-3. 发布：`MYGO_UPDATER_PRIVATE_KEY="$(cat mygo-update.key)" go tool mygo build -upload -platform …`，生成签名的更新包、增量包和 `update-<platform>.json`，上传为草稿 release，发布时 `gh release edit desktop-v0.2.0 --draft=false --latest=false`。
-4. 应用内：用 `mygo.Updater.Check` / `Install` 驱动 [交互设计 §5.1](03-ux-design.md) 的更新胶囊（新版本 → 下载中 → 重启更新），`App.Relaunch()` 完成重启。重启只影响桌面壳与进程内宿主：Agent 从检查点恢复，待批准请求保留在会话日志中；附着模式下外部 `crewd` 需自行升级。
+`apps/desktop/mygo.json` 已配置更新公钥和 GitHub 仓库。发布标签、签名和更新清单的生成流程见[发版说明](release.md)。
 
 ## 端到端检查
 

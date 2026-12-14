@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -142,6 +143,122 @@ func TestBuiltinBrowserChromeRender(t *testing.T) {
 				_ = f.Close()
 			}
 		})
+	}
+}
+
+func TestBrowserPanelCollapse(t *testing.T) {
+	const width, drag = 1200, 80
+	const openWidth = width - defaultBrowserWidth - 1 // split divider
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+	builds := 0
+	tt := ui.NewTester(func() {
+		sb.workspaceView(func() {
+			builds++
+			ui.Box().Label("Workspace").Style(style.Width(style.Fill), style.Height(style.Fill))
+		})
+	}, width, 780)
+	defer tt.Close()
+	checkWidth := func(want float32) {
+		t.Helper()
+		tt.Frame()
+		if r, ok := tt.Find("Workspace"); !ok || r.W != want {
+			t.Fatalf("workspace bounds = %+v, want width %v", r, want)
+		}
+	}
+	checkWidth(width)
+	sb.panelOpen.Set(true)
+	checkWidth(openWidth)
+	divider, ok := tt.Find("Divider")
+	if !ok {
+		t.Fatal("no divider in open workspace")
+	}
+	from := divider.Center()
+	tt.Drag(from, ui.Point{X: from.X + drag, Y: from.Y})
+	checkWidth(openWidth + drag)
+	if err := tt.Focus("输入网址…"); err != nil {
+		t.Fatal(err)
+	}
+	sb.panelOpen.Set(false)
+	checkWidth(width)
+	if _, ok := tt.Find("输入网址…"); ok || tt.Focused("输入网址…") || tt.Focused("Divider") {
+		t.Fatal("collapsed browser still visible or focused")
+	}
+	tt.Type("x")
+	if got := sb.urlText.Peek(); got != "" {
+		t.Fatalf("hidden address bar accepted input %q", got)
+	}
+	tt.Resize(minWindowWidth, 780)
+	sb.panelOpen.Set(true)
+	checkWidth(480) // minimum main pane width
+	for _, label := range []string{"收起内置浏览器", "开发者工具"} {
+		if r, ok := tt.Find(label); !ok || r.X+r.W > minWindowWidth {
+			t.Errorf("%s clipped at minimum window width: %+v", label, r)
+		}
+	}
+	tt.Resize(width, 780)
+	checkWidth(openWidth + drag)
+	if err := tt.Click("收起内置浏览器"); err != nil {
+		t.Fatal(err)
+	}
+	checkWidth(width)
+	if builds != 1 {
+		t.Fatalf("workspace built %d times, want once", builds)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reactive reads in workspace: %v", u)
+	}
+}
+
+func TestBrowserTabTitleTooltip(t *testing.T) {
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+	const long = "Documentation for managing agents and tools in the workspace"
+	sb.tabsSig.Set([]browser.TabInfo{
+		{ID: "one", Title: long, Owner: "user"},
+		{ID: "two", Title: "Go", Owner: "user"},
+	})
+	sb.activeID.Set("one")
+	tt := ui.NewTester(sb.sideBrowserView, defaultBrowserWidth, 420)
+	defer tt.Close()
+	tt.Frame()
+	hover := func(title string, want int) {
+		t.Helper()
+		r, ok := tt.Find(title)
+		if !ok {
+			t.Fatalf("missing tab %q", title)
+		}
+		tt.MoveTo(r.Center())
+		tt.Advance(time.Second)
+		if n := strings.Count(strings.Join(tt.Texts(), "\n"), title); n != want {
+			t.Fatalf("title %q appears %d times on hover, want %d", title, n, want)
+		}
+	}
+	hover(long, 2) // tab and tooltip
+	hover("Go", 1)
+}
+
+func BenchmarkBrowserPanelToggle(b *testing.B) {
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+	sb.tabsSig.Set([]browser.TabInfo{
+		{ID: "one", Title: "Workspace", Owner: "user"},
+		{ID: "two", Title: "Documentation for agents and tools", Owner: "agent"},
+	})
+	sb.activeID.Set("one")
+	tt := ui.NewTester(func() {
+		sb.workspaceView(func() {
+			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+		})
+	}, 1200, 780)
+	defer tt.Close()
+	tt.Frame()
+	b.ReportAllocs()
+	for b.Loop() {
+		sb.panelOpen.Set(true)
+		tt.Frame()
+		sb.panelOpen.Set(false)
+		tt.Frame()
 	}
 }
 

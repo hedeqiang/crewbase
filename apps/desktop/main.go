@@ -41,8 +41,9 @@ import (
 var trayIcon []byte
 
 const (
-	appName    = "Crewbase"
-	devVersion = "0.1.0-dev"
+	appName        = "Crewbase"
+	devVersion     = "0.1.0-dev"
+	minWindowWidth = 820
 	// titleBarHeight is the web UI's draggable title strip (docs/03).
 	titleBarHeight = 44
 	// The traffic lights are 14 pt tall: their top at (44-14)/2 centres them.
@@ -273,7 +274,7 @@ func (s *shell) newWindow() {
 		Title:                appName,
 		Width:                1200,
 		Height:               780,
-		MinWidth:             820,
+		MinWidth:             minWindowWidth,
 		MinHeight:            560,
 		StateKey:             "main",
 		Hidden:               true,
@@ -307,21 +308,12 @@ func (s *shell) newWindow() {
 					applyInsets(v.Page(), tb, right)
 				}
 			})
-			appPane := func() {
+			sb.workspaceView(func() {
 				ui.Dynamic(func() {
 					if v := appSig.Get(); v != nil {
 						ui.WebView(v).Style(style.Width(style.Fill), style.Height(style.Fill))
 					}
 				})
-			}
-			ui.Show(sb.panelOpen, func() {
-				ui.Split(sb.panelWidth, appPane, sb.sideBrowserView).
-					Second().
-					Limits(ui.SplitLimits{FirstMin: 480, SecondMin: 360}).
-					Reset(520).
-					Style(style.Width(style.Fill), style.Height(style.Fill))
-			}, func() {
-				appPane()
 			})
 		}),
 	})

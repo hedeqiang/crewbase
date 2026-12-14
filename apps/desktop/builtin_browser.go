@@ -269,7 +269,7 @@ func newBuiltinBrowser(s *shell, d kernel.Dispatcher, changed func(browser.State
 		ctl:        browser.NewControl(d),
 		changed:    changed,
 		panelOpen:  ui.NewSignal(false),
-		panelWidth: ui.NewSignal[float32](520),
+		panelWidth: ui.NewSignal[float32](defaultBrowserWidth),
 		urlText:    ui.NewSignal(""),
 		tabsSig:    ui.NewSignalFunc([]browser.TabInfo(nil), slices.Equal),
 		activeID:   ui.NewSignal(""),
@@ -1279,14 +1279,38 @@ func (b *builtinBrowser) sendActivePageToChat() {
 
 // ---- Native GPU Side-Panel UI (mygo/ui) ----
 
+const (
+	defaultBrowserWidth = 520
+	minAppPaneWidth     = 480
+	// Split honors both minima even if they overflow. Leave room for its
+	// one-point divider so the rightmost controls stay inside the window.
+	minBrowserWidth = minWindowWidth - minAppPaneWidth - 1
+)
+
+// Keep the main WebView mounted when the side panel opens or closes. Defer
+// building the browser controls until the first open, then let Split hide
+// them and its divider together without discarding the user's layout.
+func (b *builtinBrowser) workspaceView(appPane func()) {
+	mounted := false
+	ui.Split(b.panelWidth, appPane, func() {
+		ui.Show(func() bool { return mounted || b.panelOpen.Get() }, func() {
+			mounted = true
+			b.sideBrowserView()
+		})
+	}).
+		Second().
+		Limits(ui.SplitLimits{FirstMin: minAppPaneWidth, SecondMin: minBrowserWidth}).
+		Reset(defaultBrowserWidth).
+		Collapsed(func() bool { return !b.panelOpen.Get() }).
+		Style(style.Width(style.Fill), style.Height(style.Fill))
+}
+
 func (b *builtinBrowser) sideBrowserView() {
 	tbSig := ui.Current().TitleBar()
 	ui.Column().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
 		style.Background(cbSurface),
-		style.BorderWidth(0, 0, 0, 1),
-		style.BorderColor(cbBorder),
 	).Children(func() {
 		// 1. Native Tab Strip — exact 44px height aligning seamlessly with
 		// Crewbase's 44px conversation header (.chead), keeping clear of
@@ -1399,7 +1423,8 @@ func (b *builtinBrowser) sideBrowserView() {
 							style.Ellipsis("…"),
 							style.MinWidth(0),
 							style.Shrink(1),
-						)
+						).TooltipTruncated().
+							TooltipPlacement(ui.Placement{Side: ui.SideBottom, Align: style.Start, Offset: 4})
 						ui.ButtonBase().
 							Label("关闭标签页").
 							Style(
