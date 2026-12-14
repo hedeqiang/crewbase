@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,6 +54,26 @@ func waitUntil(t *testing.T, name string, timeout time.Duration, fn func() error
 		time.Sleep(1 * time.Second)
 	}
 	t.Fatalf("%s did not become ready within %s: %v", name, timeout, lastErr)
+}
+
+// Verify the active database on the server, including after a round trip
+// through the pool. A matching label on the response alone is insufficient.
+func checkDatabaseSwitch(t *testing.T, svc *Service, ds DataSourceView, other, query string) {
+	t.Helper()
+	opts := svc.QueryTargets(t.Context(), ds.ID)
+	if !slices.Contains(opts.Names, other) || !slices.Contains(opts.Names, ds.Database) {
+		t.Fatalf("missing database options: %+v", opts)
+	}
+	for _, target := range []string{"", other, ""} {
+		want := target
+		if want == "" {
+			want = ds.Database
+		}
+		result, err := svc.ExecuteQuery(t.Context(), ds.ID, QueryRequest{Database: target, Query: query}, "user", "", "", "")
+		if err != nil || result.Database != want || len(result.Rows) != 1 || result.Rows[0][0] != want {
+			t.Fatalf("expected database %q, got %+v, %v", want, result, err)
+		}
+	}
 }
 
 func TestDockerMySQL84(t *testing.T) {
@@ -171,6 +192,7 @@ func TestDockerMySQL84(t *testing.T) {
 		t.Fatalf("create mysql ds failed: %v", err)
 	}
 
+	checkDatabaseSwitch(t, svc, ds, "information_schema", "SELECT DATABASE() AS db_name")
 	roTest := svc.Test(ctx, SaveRequest{DataSourceConfig: ds.DataSourceConfig})
 	if !roTest.OK || roTest.PrivilegeNote != "readonly" || roTest.TableCount != 3 {
 		t.Fatalf("expected ro_analyst OK + readonly + 3 tables, got %+v", roTest)
@@ -343,6 +365,7 @@ func TestDockerPostgres17(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	checkDatabaseSwitch(t, svc, ds, "postgres", "SELECT current_database() AS db_name")
 	snap, err := svc.SyncSchema(ctx, ds.ID)
 	if err != nil || len(snap.Tables) != 2 {
 		t.Fatalf("PG sync failed: err=%v tables=%+v", err, snap)
@@ -487,6 +510,9 @@ func TestDockerElasticsearch717(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if opts := svc.QueryTargets(t.Context(), ds.ID); !slices.Contains(opts.Names, "api-logs-2026.12") {
+		t.Fatalf("missing live index: %+v", opts)
+	}
 	tr := svc.Test(ctx, SaveRequest{DataSourceConfig: ds.DataSourceConfig})
 	if !tr.OK || tr.TableCount < 1 {
 		t.Fatalf("ES test failed: %+v", tr)
@@ -623,6 +649,7 @@ func TestDockerClickHouse24(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	checkDatabaseSwitch(t, svc, ds, "system", "SELECT currentDatabase() AS db_name")
 	tr := svc.Test(ctx, SaveRequest{DataSourceConfig: ds.DataSourceConfig})
 	if !tr.OK || tr.TableCount != 1 {
 		t.Fatalf("ClickHouse test failed: %+v", tr)

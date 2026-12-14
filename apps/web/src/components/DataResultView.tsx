@@ -99,6 +99,7 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
       <div className="ds-res-meta">
         {!preview && <DriverBadge driver={res.driver} size="sm" />}
         <b title={res.datasourceName}>{res.datasourceName}</b>
+        {(res.project || res.database) && <span className="mono ds-res-target" title={res.project || res.database}>{res.project || res.database}</span>}
         {res.index && <span className="mono" title={res.index}>{res.index}</span>}
         {view === "logs" && logs?.day && <span>{logs.day} UTC</span>}
         {(view !== "logs" || res.rows.length < res.rowCount) && <span>{resultRowsLabel(res)}</span>}

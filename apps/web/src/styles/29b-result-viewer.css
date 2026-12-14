@@ -185,3 +185,4 @@
 .ds-focus-filter > span { min-width: 0; overflow-wrap: anywhere; }
 .ds-focus-filter code { display: inline-block; vertical-align: bottom; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ds-focus-filter .btn, .ds-stale .btn, .ds-run .btn { flex: none; color: inherit; }
+.ds-res-meta .ds-res-target { max-width: min(45cqw, 360px); }

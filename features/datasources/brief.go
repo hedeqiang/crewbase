@@ -95,7 +95,7 @@ func (s *Service) ReadBrief(ctx context.Context, scope brief.Scope, session stri
 	if scope.Window != 0 {
 		return brief.Draft{}, brief.ErrScope
 	}
-	res, err := s.executeSnapshot(ctx, cfg, QueryRequest{Query: q.Query, Limit: 3}, "feishu-brief", scope.Agent, session, "")
+	res, err := s.executeSnapshot(ctx, cfg, QueryRequest{Query: q.Query, Database: q.Database, Limit: 3}, "feishu-brief", scope.Agent, session, "")
 	if err != nil {
 		return brief.Draft{}, brief.ErrQuery
 	}

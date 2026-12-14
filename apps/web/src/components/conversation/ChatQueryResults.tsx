@@ -47,10 +47,11 @@ export function ChatQueryResults({ cards, defaultQuestion, ref }: {
   const truncated = cards.filter(({ res }) => res.truncated).length;
   const masked = cards.some(({ res }) => res.maskedColumns?.length);
   const first = cards[0].res;
-  const sameIndex = cards.every(({ res }) => res.index === first.index);
+  const sameScope = cards.every(({ res }) => res.project === first.project && res.database === first.database);
+  const sameIndex = sameScope && cards.every(({ res }) => res.index === first.index);
   const source = sourceCount > 1
     ? t("ds.res.sources", { n: sourceCount })
-    : [first.datasourceName, sameIndex && first.index].filter(Boolean).join(" · ");
+    : [first.datasourceName, sameScope && (first.project || first.database), sameIndex && first.index].filter(Boolean).join(" · ");
   const title = count > 1 ? t("ds.res.group", { n: count }) : t("ds.res.single");
 
   return (

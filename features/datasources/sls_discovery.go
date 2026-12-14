@@ -22,10 +22,7 @@ type SLSDiscoveryRequest struct {
 	SecurityToken string `json:"securityToken,omitempty"`
 }
 
-type SLSOptions struct {
-	Names []string `json:"names"`
-	Issue string   `json:"issue,omitempty"`
-}
+type SLSOptions = TargetOptions
 
 var (
 	slsRegion      = regexp.MustCompile(`^(?:[a-z0-9][a-z0-9-]*\.)?([a-z0-9][a-z0-9-]*\.log\.aliyuncs\.com)$`)
@@ -40,13 +37,16 @@ func slsRegionHost(endpoint string) string {
 	return ""
 }
 
-func (s *Service) DiscoverSLS(ctx context.Context, req SLSDiscoveryRequest) SLSOptions {
-	host := slsRegionHost(req.Endpoint)
-	project := strings.TrimSpace(req.Project)
-	if host == "" || (project != "" && !slsProjectName.MatchString(project)) {
-		return SLSOptions{Issue: "endpoint"}
+func slsConfigRegion(cfg DataSourceConfig) string {
+	if strings.TrimSpace(cfg.URL) != "" {
+		return slsRegionHost(cfg.URL)
 	}
-	cfg := DataSourceConfig{Driver: DriverAliyunSLS, URL: host, Database: project, Username: strings.TrimSpace(req.Username), Schema: req.SecurityToken}
+	return slsRegionHost(cfg.Host)
+}
+
+func (s *Service) DiscoverSLS(ctx context.Context, req SLSDiscoveryRequest) SLSOptions {
+	project := strings.TrimSpace(req.Project)
+	cfg := DataSourceConfig{Driver: DriverAliyunSLS, URL: req.Endpoint, Database: project, Username: strings.TrimSpace(req.Username), Schema: req.SecurityToken}
 	if req.ID != "" {
 		s.mu.RLock()
 		saved, ok := s.sources[req.ID]
@@ -54,11 +54,20 @@ func (s *Service) DiscoverSLS(ctx context.Context, req SLSDiscoveryRequest) SLSO
 		if !ok || saved.Driver != DriverAliyunSLS {
 			return SLSOptions{Issue: "credentials"}
 		}
+		// The query console only needs a saved source ID. Keep the connection
+		// and its temporary token on the server, separate from edit-form drafts.
+		if req.Endpoint == "" {
+			cfg.URL, cfg.Host, cfg.Schema = saved.URL, saved.Host, saved.Schema
+		}
 		if cfg.Username == "" {
 			cfg.Username = saved.Username
 		}
 		cfg.PasswordRef = saved.PasswordRef
 		cfg.AllowTables, cfg.DenyTables = saved.AllowTables, saved.DenyTables
+	}
+	host := slsConfigRegion(cfg)
+	if host == "" || (project != "" && !slsProjectName.MatchString(project)) {
+		return SLSOptions{Issue: "endpoint"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

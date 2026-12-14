@@ -42,7 +42,7 @@ function BookmarkDialog({ res, defaultQuestion, onSavedVerified, close }: Pick<A
     if (!question.trim() || saving) return;
     setSaving(true);
     try {
-      await DataSourcesAPI.addVerified(res.datasourceId, { question: question.trim(), query: res.query, index: res.index });
+      await DataSourcesAPI.addVerified(res.datasourceId, { question: question.trim(), query: res.query, database: res.database, project: res.project, index: res.index });
       toast(t("ds.savedVerified"));
       close();
       onSavedVerified?.();

@@ -375,11 +375,9 @@
 
 .ds-play-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-.ds-play-idx { display: flex; align-items: center; gap: 6px; flex: 1; min-width: min(200px, 100%); }
 
 .ds-play-bar .fi.ds-play-input { height: 30px; padding-top: 0; padding-bottom: 0; font-size: var(--fs-12); }
 
-.ds-play-idx .fi.ds-play-input { flex: 1; min-width: 0; font-family: var(--mono); }
 
 .ds-play-bar .fi.ds-play-sel { width: auto; }
 
@@ -491,7 +489,6 @@
 }
 @container ds-main (max-width: 560px) {
   .ds-play-form { gap: 8px; }
-  .ds-play-bar .ds-play-idx { flex: 1 1 100%; }
   .ds-play-bar .fi.ds-play-input { height: 36px; }
   .ds-play-editor { min-height: 74px; padding: 8px; }
   .ds-play-foot .muted, .ds-play-form.is-collapsed { display: none; }
@@ -536,3 +533,15 @@
   .ds-metric-form input { grid-row: 1; grid-column: span 2; }
 }
 .ds-metric-alert { border: 1px solid var(--border); border-radius: var(--r-8); background: var(--raised); padding: 10px 12px; }
+
+/* A query changes only the current target, never the saved connection. */
+.ds-play-targets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.ds-play-targets .ds-target-field { min-width: 0; }
+.ds-play-targets .ds-target-field:only-child { grid-column: 1 / -1; max-width: 480px; }
+.ds-play-targets .ds-target-box .fi { height: 34px; min-width: 0; padding-block: 0; }
+.ds-play-bar .ds-reset-target { margin-left: auto; color: var(--accent-text); }
+@container ds-main (max-width: 560px) {
+  .ds-play-targets { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .ds-play-targets .ds-target-box .fi { height: 36px; }
+  .ds-play-bar .ds-reset-target { margin-left: 0; }
+}

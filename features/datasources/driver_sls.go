@@ -512,6 +512,33 @@ func parseSLSTime(raw string, fallback time.Time) (int64, error) {
 	return 0, fmt.Errorf("invalid SLS time %q (use e.g. '-1h', '-24h', '-7d', RFC3339, or Unix seconds)", raw)
 }
 
+// A saved connection is the default target. Switching projects must never
+// inherit its Logstore, change the saved schema or redirect the credentials.
+func slsQueryTarget(cfg DataSourceConfig, req QueryRequest, agentID string) (QueryRequest, error) {
+	req.Project = strings.TrimSpace(req.Project)
+	req.Index = strings.TrimSpace(req.Index)
+	if req.Project == "" {
+		req.Project = cfg.Database
+	}
+	if !slsProjectName.MatchString(req.Project) {
+		return req, errors.New("invalid SLS project name")
+	}
+	if req.Project != cfg.Database {
+		if agentID != "" && !cfg.AllowAgentTargetSwitch {
+			return req, errors.New("agent is not authorized to switch SLS projects on this connection")
+		}
+		if slsConfigRegion(cfg) == "" {
+			return req, errors.New("switching SLS projects requires a regional Aliyun endpoint")
+		}
+		if req.Index == "" {
+			return req, errors.New("select a logstore for the chosen SLS project")
+		}
+	} else if req.Index == "" {
+		req.Index = cfg.DefaultLogstore
+	}
+	return req, nil
+}
+
 func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*QueryResult, error) {
 	logstore := strings.TrimSpace(req.Index)
 	if logstore == "" {
@@ -646,6 +673,7 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 		DatasourceName: conn.Config.Name,
 		Driver:         DriverAliyunSLS,
 		Query:          slsQuery,
+		Project:        conn.Config.Database,
 		Index:          logstore,
 		Columns:        cols,
 		Rows:           rows,

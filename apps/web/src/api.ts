@@ -920,6 +920,8 @@ export interface VerifiedQuery {
   id: string;
   question: string;
   query: string;
+  database?: string;
+  project?: string;
   index?: string;
   note?: string;
   updatedAt?: string;
@@ -927,20 +929,21 @@ export interface VerifiedQuery {
 
 export interface SLSDiscoveryRequest {
   id?: string;
-  endpoint: string;
+  endpoint?: string;
   project?: string;
   username?: string;
   password?: string;
   securityToken?: string;
 }
 
-export interface SLSOptions {
+export interface TargetOptions {
   names: string[] | null;
   issue?: "endpoint" | "credentials" | "denied" | "failed" | "partial";
 }
 
 export interface DataSourceConfig {
   defaultLogstore?: string;
+  allowAgentTargetSwitch?: boolean;
   id: string;
   name: string;
   driver: DataSourceDriver;
@@ -1029,6 +1032,8 @@ export interface DataSourceTestResult {
 
 export interface DataSourceQueryReq {
   query: string;
+  database?: string;
+  project?: string;
   index?: string;
   from?: string;
   to?: string;
@@ -1043,6 +1048,8 @@ export interface DataSourceQueryResult {
   datasourceName: string;
   driver: DataSourceDriver;
   query: string;
+  database?: string;
+  project?: string;
   index?: string;
   columns: { name: string; type?: string; masked?: MaskMode }[];
   rows: unknown[][];
@@ -1085,6 +1092,8 @@ export interface LarkSendReq {
   resultId?: string;
   datasourceId?: string;
   query?: string;
+  database?: string;
+  project?: string;
   index?: string;
   from?: string;
   to?: string;
@@ -1115,7 +1124,8 @@ export interface LarkSendResult {
 }
 
 export const DataSourcesAPI = {
-  discoverSLS: (req: SLSDiscoveryRequest, signal: AbortSignal) => api<SLSOptions>("POST", "/api/datasources/sls/discover", req, signal),
+  queryTargets: (id: string, signal?: AbortSignal) => api<TargetOptions>("GET", `/api/datasources/${enc(id)}/targets`, undefined, signal),
+  discoverSLS: (req: SLSDiscoveryRequest, signal: AbortSignal) => api<TargetOptions>("POST", "/api/datasources/sls/discover", req, signal),
   metricAlerts: (id: string) => api<MetricAlertStates>("GET", `/api/datasources/${enc(id)}/metric-alerts`),
   ask: (id: string, agent: string, question: string) => api<MetricReport>("POST", `/api/datasources/${enc(id)}/ask`, { agent, question }),
   list: () => api<{ datasources: DataSourceView[] }>("GET", "/api/datasources"),
@@ -1126,7 +1136,7 @@ export const DataSourcesAPI = {
   test: (req: DataSourceSaveReq) => api<DataSourceTestResult>("POST", "/api/datasources/test", req),
   sync: (id: string) => api<{ datasource: DataSourceView; schema: SchemaSnapshot }>("POST", `/api/datasources/${enc(id)}/sync`, {}),
   query: (id: string, req: DataSourceQueryReq) => api<DataSourceQueryResult>("POST", `/api/datasources/${enc(id)}/query`, req),
-  addVerified: (id: string, vq: { question: string; query: string; index?: string; note?: string }) =>
+  addVerified: (id: string, vq: { question: string; query: string; database?: string; project?: string; index?: string; note?: string }) =>
     api<{ datasource: DataSourceView }>("POST", `/api/datasources/${enc(id)}/verified`, vq),
   parseUri: (uri: string) => api<Record<string, unknown>>("POST", "/api/datasources/parse-uri", { uri }),
   larkStatus: () => api<LarkStatusInfo>("GET", "/api/datasources/lark/status"),

@@ -5,7 +5,7 @@ import { t } from "../../../i18n";
 import { toast, toastError } from "../../../store";
 import { confirmDialog } from "../../Confirm";
 import { AlertFields, MetricFields } from "./MetricsTab";
-import { getTableBlockState, usesIndex } from "./util";
+import { getTableBlockState, usesDatabase, usesIndex } from "./util";
 
 const splitList = (s: string) =>
   s
@@ -193,6 +193,8 @@ function VerifiedSection({
   const [question, setQuestion] = useState("");
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState("");
+  const [database, setDatabase] = useState("");
+  const [project, setProject] = useState("");
   const [note, setNote] = useState("");
   const [alert, setAlert] = useState<VerifiedQuery["alert"]>();
   const [metric, setMetric] = useState<VerifiedQuery["metric"]>();
@@ -217,6 +219,8 @@ function VerifiedSection({
     setQuestion("");
     setQuery("");
     setIndex("");
+    setDatabase("");
+    setProject("");
     setNote("");
     setAlert(undefined);
     setMetric(undefined);
@@ -230,6 +234,8 @@ function VerifiedSection({
     setQuestion(vq.question);
     setQuery(vq.query);
     setIndex(vq.index ?? "");
+    setDatabase(vq.database ?? "");
+    setProject(vq.project ?? "");
     setNote(vq.note ?? "");
     setAlert(vq.alert);
     setMetric(vq.metric);
@@ -244,6 +250,8 @@ function VerifiedSection({
       id: editId,
       question: question.trim(),
       query: query.trim(),
+      database: usesDatabase(ds.driver) ? database.trim() || undefined : undefined,
+      project: ds.driver === "aliyun_sls" ? project.trim() || undefined : undefined,
       index: index.trim() || undefined,
       note: note.trim() || undefined,
       alert: metric && alert ? { ...alert, minSamples: metric.kind === "rate" ? alert.minSamples : undefined, briefOnBreach: !!(brief && plan && alert.briefOnBreach) } : undefined,
@@ -279,6 +287,8 @@ function VerifiedSection({
         <div className="ds-inlineform">
           {editId && <span className="small muted">{t("ds.verifiedEdit")}</span>}
           <input className="fi" value={question} placeholder={t("ds.verifiedQPh")} aria-label={t("ds.verifiedQPh")} onChange={(e) => setQuestion(e.target.value)} />
+          {usesDatabase(ds.driver) && <input className="fi" value={database} placeholder={t("ds.target.editDatabase")} aria-label={t("ds.form.database")} onChange={(e) => setDatabase(e.target.value)} />}
+          {ds.driver === "aliyun_sls" && <input className="fi" value={project} placeholder={t("ds.sls.editProject")} aria-label="Project" onChange={(e) => setProject(e.target.value)} />}
           {usesIndex(ds.driver) && <input className="fi mono" value={index} placeholder={indexPh} aria-label={indexPh} onChange={(e) => setIndex(e.target.value)} />}
           <textarea className="fi mono" rows={3} value={query} placeholder={t("ds.verifiedSqlPh")} aria-label={t("ds.verifiedSqlPh")} onChange={(e) => setQuery(e.target.value)} />
           <input className="fi" value={note} placeholder={t("ds.verifiedNotePh")} aria-label={t("ds.verifiedNotePh")} onChange={(e) => setNote(e.target.value)} />
@@ -383,7 +393,7 @@ function VerifiedSection({
               {vq.briefSchedule && <div className="small">{t("ds.plan")} · {t(vq.briefSchedule.weekdays ? "ds.weekdayBrief" : "ds.dailyBrief")} {vq.briefSchedule.at}</div>}
               {vq.brief && <div className="small">{t(vq.metric ? "ds.metric.command" : "ds.briefCommand", { metric: vq.brief.metric })} · {vq.brief.gateway} · {vq.brief.chat}</div>}
               {vq.note && <div className="small muted">{vq.note}</div>}
-              <pre className="ds-vq-code">{vq.index ? `[${vq.index}]\n${vq.query}` : vq.query}</pre>
+              <pre className="ds-vq-code">{vq.index || vq.project || vq.database ? `[${[vq.database, vq.project, vq.index].filter(Boolean).join(" / ")}]\n${vq.query}` : vq.query}</pre>
             </div>
           ))}
         </div>

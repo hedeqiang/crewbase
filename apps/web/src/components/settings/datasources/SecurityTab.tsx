@@ -3,6 +3,7 @@ import { Check, RotateCcw } from "lucide-react";
 import type { AgentView, DataSourceView } from "../../../api";
 import { t } from "../../../i18n";
 import { toast, toastError } from "../../../store";
+import { usesDatabase } from "./util";
 import { Avatar } from "../../Avatar";
 
 interface SecForm {
@@ -10,6 +11,7 @@ interface SecForm {
   timeoutSec: number;
   autoMaskPii: boolean;
   blockExport: boolean;
+  allowAgentTargetSwitch: boolean;
   allowStr: string;
   denyStr: string;
   agents: string[];
@@ -27,6 +29,7 @@ function formFrom(ds: DataSourceView): SecForm {
     timeoutSec: ds.timeoutSec ?? 15,
     autoMaskPii: !!ds.autoMaskPii,
     blockExport: !!ds.blockExternalExport,
+    allowAgentTargetSwitch: !!ds.allowAgentTargetSwitch,
     allowStr: (ds.allowTables ?? []).join(", "),
     denyStr: (ds.denyTables ?? []).join(", "),
     agents: ds.agents ?? [],
@@ -40,6 +43,7 @@ function normalize(f: SecForm) {
     timeoutSec: Math.max(3, Math.min(120, Number(f.timeoutSec) || 15)),
     autoMaskPii: f.autoMaskPii,
     blockExternalExport: f.blockExport,
+    allowAgentTargetSwitch: f.allowAgentTargetSwitch,
     allowTables: splitList(f.allowStr),
     denyTables: splitList(f.denyStr),
     agents: f.agents,
@@ -54,6 +58,7 @@ function sameForm(a: SecForm, b: SecForm): boolean {
     x.timeoutSec === y.timeoutSec &&
     x.autoMaskPii === y.autoMaskPii &&
     x.blockExternalExport === y.blockExternalExport &&
+    x.allowAgentTargetSwitch === y.allowAgentTargetSwitch &&
     x.allowTables.join("\n") === y.allowTables.join("\n") &&
     x.denyTables.join("\n") === y.denyTables.join("\n") &&
     [...x.agents].sort().join("\n") === [...y.agents].sort().join("\n")
@@ -89,6 +94,7 @@ export function SecurityTab({
         timeoutSec: patch.timeoutSec,
         autoMaskPii: patch.autoMaskPii,
         blockExport: patch.blockExternalExport,
+        allowAgentTargetSwitch: patch.allowAgentTargetSwitch,
         allowStr: patch.allowTables.join(", "),
         denyStr: patch.denyTables.join(", "),
         agents: patch.agents,
@@ -127,6 +133,12 @@ export function SecurityTab({
           <input type="checkbox" checked={form.blockExport} onChange={(e) => set({ blockExport: e.target.checked })} />
           {t("ds.sec.blockExport")}
         </label>
+        {(ds.driver === "aliyun_sls" || usesDatabase(ds.driver)) && (
+          <label className="small ds-inline ds-check">
+            <input type="checkbox" checked={form.allowAgentTargetSwitch} onChange={(e) => set({ allowAgentTargetSwitch: e.target.checked })} />
+            {t(ds.driver === "aliyun_sls" ? "ds.sls.agentProjects" : "ds.target.agentDatabases")}
+          </label>
+        )}
         <label className="ds-field">
           <span className="ds-flabel">{t("ds.sec.allowTables")}</span>
           <input className="fi mono" value={form.allowStr} placeholder="orders, users, app-events-*" onChange={(e) => set({ allowStr: e.target.value })} />

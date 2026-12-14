@@ -191,11 +191,14 @@ func SearchSchema(cfg DataSourceConfig, snap *SchemaSnapshot, query string, maxT
 	}
 	var vqs []scoredVQ
 	for _, v := range cfg.Verified {
+		if !cfg.agentTargetAllowed(v.Project, v.Database) {
+			continue
+		}
 		sc := 0
 		if len(terms) == 0 {
 			sc = 1
 		} else {
-			hay := strings.ToLower(v.Question + " " + v.Note + " " + v.Query + " " + v.Index)
+			hay := strings.ToLower(v.Question + " " + v.Note + " " + v.Query + " " + v.Project + " " + v.Database + " " + v.Index)
 			for _, term := range terms {
 				if strings.Contains(hay, term) {
 					sc += 5

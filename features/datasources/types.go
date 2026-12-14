@@ -44,6 +44,8 @@ type VerifiedQuery struct {
 	ID            string          `json:"id"`
 	Question      string          `json:"question"`
 	Query         string          `json:"query"`
+	Database      string          `json:"database,omitempty"`
+	Project       string          `json:"project,omitempty"` // SLS only
 	Index         string          `json:"index,omitempty"`
 	Note          string          `json:"note,omitempty"`
 	UpdatedAt     string          `json:"updatedAt,omitempty"`
@@ -71,7 +73,8 @@ type DataSourceConfig struct {
 	CSVPath     string `json:"csvPath,omitempty"`  // local CSV/TSV file auto-imported into SQLite
 
 	// Optional SLS query target. An explicit index still wins.
-	DefaultLogstore string `json:"defaultLogstore,omitempty"`
+	DefaultLogstore        string `json:"defaultLogstore,omitempty"`
+	AllowAgentTargetSwitch bool   `json:"allowAgentTargetSwitch,omitempty"`
 
 	// Guardrails & access control.
 	MaxRows             int                 `json:"maxRows,omitempty"`    // default 500
@@ -158,9 +161,11 @@ type ColumnMeta struct {
 
 type QueryRequest struct {
 	Query      string `json:"query"`
-	Index      string `json:"index,omitempty"` // Elasticsearch index or Aliyun SLS logstore
-	From       string `json:"from,omitempty"`  // Optional time window start (e.g. "-1h", "-24h", RFC3339, Unix)
-	To         string `json:"to,omitempty"`    // Optional time window end (e.g. "now", RFC3339, Unix)
+	Database   string `json:"database,omitempty"`
+	Project    string `json:"project,omitempty"` // SLS only
+	Index      string `json:"index,omitempty"`   // Elasticsearch index or Aliyun SLS logstore
+	From       string `json:"from,omitempty"`    // Optional time window start (e.g. "-1h", "-24h", RFC3339, Unix)
+	To         string `json:"to,omitempty"`      // Optional time window end (e.g. "now", RFC3339, Unix)
 	Limit      int    `json:"limit,omitempty"`
 	Explain    bool   `json:"explain,omitempty"`
 	ExportFile string `json:"exportFile,omitempty"`
@@ -172,6 +177,8 @@ type QueryResult struct {
 	DatasourceName string       `json:"datasourceName"`
 	Driver         DriverKind   `json:"driver"`
 	Query          string       `json:"query"`
+	Database       string       `json:"database,omitempty"`
+	Project        string       `json:"project,omitempty"` // SLS only
 	Index          string       `json:"index,omitempty"`
 	Columns        []ColumnMeta `json:"columns"`
 	Rows           [][]any      `json:"rows"`

@@ -151,6 +151,12 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 		},
 	})
 	gw.Handle(c, gateway.Route{
+		Method: "GET", Path: "/api/datasources/{id}/targets",
+		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+			return s.QueryTargets(ctx, r.Params["id"]), nil
+		},
+	})
+	gw.Handle(c, gateway.Route{
 		Method: "POST",
 		Path:   "/api/datasources/parse-uri",
 		Handle: func(_ context.Context, r *gateway.Request) (any, error) {
@@ -282,7 +288,7 @@ func (s *Service) agentTools() []*tools.Tool {
 	return []*tools.Tool{
 		{
 			Name:        "ds_list",
-			Description: "List enterprise data sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, SQLite/CSV) available to you, with engine type, environment, description, table count, and glossary summary.",
+			Description: "List enterprise data sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, Aliyun SLS, SQLite/CSV) available to you, with engine type, environment, description, table count, and glossary summary.",
 			Params:      tools.Schema(map[string]any{}),
 			Category:    tools.CategoryRead,
 			Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
@@ -291,19 +297,30 @@ func (s *Service) agentTools() []*tools.Tool {
 					return tools.Text("No enterprise data sources are configured or authorized for this agent. Ask the user to add one in Settings › Connect › Data Sources."), nil
 				}
 				type item struct {
-					ID          string     `json:"id"`
-					Name        string     `json:"name"`
-					Driver      DriverKind `json:"driver"`
-					Env         string     `json:"env"`
-					Description string     `json:"description,omitempty"`
-					TableCount  int        `json:"tableCount"`
-					Glossary    int        `json:"glossaryTerms"`
-					Verified    int        `json:"verifiedQueries"`
-					Metrics     []string   `json:"metrics,omitempty"`
+					Database               string     `json:"database,omitempty"`
+					Project                string     `json:"project,omitempty"`
+					AllowAgentTargetSwitch bool       `json:"allowAgentTargetSwitch,omitempty"`
+					ID                     string     `json:"id"`
+					Name                   string     `json:"name"`
+					Driver                 DriverKind `json:"driver"`
+					Env                    string     `json:"env"`
+					Description            string     `json:"description,omitempty"`
+					TableCount             int        `json:"tableCount"`
+					Glossary               int        `json:"glossaryTerms"`
+					Verified               int        `json:"verifiedQueries"`
+					Metrics                []string   `json:"metrics,omitempty"`
 				}
 				out := make([]item, 0, len(list))
 				for _, ds := range list {
+					var project, database string
+					if ds.Driver.usesDatabase() {
+						database = ds.Database
+					}
+					if ds.Driver == DriverAliyunSLS {
+						project = ds.Database
+					}
 					out = append(out, item{
+						Database: database, Project: project, AllowAgentTargetSwitch: ds.AllowAgentTargetSwitch,
 						ID: ds.ID, Name: ds.Name, Driver: ds.Driver, Env: ds.Env,
 						Description: ds.Description, TableCount: ds.TableCount,
 						Glossary: len(ds.Glossary), Verified: len(ds.Verified), Metrics: metricNames(ds),
@@ -348,6 +365,12 @@ func (s *Service) agentTools() []*tools.Tool {
 				// Compact view for LLM context efficiency
 				var b strings.Builder
 				fmt.Fprintf(&b, "Data source: %s (%s)\n", cfg.Name, cfg.Driver)
+				if cfg.Driver.usesDatabase() && cfg.Database != "" {
+					fmt.Fprintf(&b, "Schema database: %s\n", cfg.Database)
+				}
+				if cfg.Driver == DriverAliyunSLS {
+					fmt.Fprintf(&b, "Schema project: %s\n", cfg.Database)
+				}
 				if len(hit.Glossary) > 0 {
 					b.WriteString("\n[Business Glossary / Definitions]\n")
 					for _, g := range hit.Glossary {
@@ -362,6 +385,12 @@ func (s *Service) agentTools() []*tools.Tool {
 					b.WriteString("\n[Verified Reference Queries]\n")
 					for _, v := range hit.Verified {
 						fmt.Fprintf(&b, "- Q: %s\n", v.Question)
+						if v.Database != "" {
+							fmt.Fprintf(&b, "  Database: %s\n", v.Database)
+						}
+						if v.Project != "" {
+							fmt.Fprintf(&b, "  Project: %s\n", v.Project)
+						}
 						if v.Index != "" {
 							fmt.Fprintf(&b, "  Index: %s\n", v.Index)
 						}
@@ -467,9 +496,12 @@ func (s *Service) agentTools() []*tools.Tool {
 			Name:        "ds_query",
 			Description: "Execute a strictly read-only SQL query (MySQL, PostgreSQL, ClickHouse, SQLite/CSV), Elasticsearch JSON Query DSL, or Aliyun SLS log search / SQL analytics (`* | SELECT ...`). PII columns are automatically masked. Optionally set export_file to save the full masked result as a CSV in your workspace.",
 			Params: tools.Schema(map[string]any{
-				"datasource":  tools.Prop("string", "Data source ID or name."),
-				"title":       tools.Prop("string", "Short user-facing title for this result in the user's language. Describe the metric or records and what distinguishes this query. Omit sensitive values. Display only, never part of the query."),
-				"query":       tools.Prop("string", "Read-only SQL statement, Elasticsearch JSON Query DSL, or Aliyun SLS query (e.g. 'status >= 500 | SELECT service, count(*) AS cnt GROUP BY service')."),
+				"datasource": tools.Prop("string", "Data source ID or name."),
+				"title":      tools.Prop("string", "Short user-facing title for this result in the user's language. Describe the metric or records and what distinguishes this query. Omit sensitive values. Display only, never part of the query."),
+				"query":      tools.Prop("string", "Read-only SQL statement, Elasticsearch JSON Query DSL, or Aliyun SLS query (e.g. 'status >= 500 | SELECT service, count(*) AS cnt GROUP BY service')."),
+
+				"database":    tools.Prop("string", "MySQL, PostgreSQL and ClickHouse only. Defaults to the saved database. Switching requires allowAgentTargetSwitch."),
+				"project":     tools.Prop("string", "SLS only. Defaults to the configured Project. Another project requires allowAgentTargetSwitch and an explicit Logstore in index."),
 				"index":       tools.Prop("string", "Elasticsearch index/pattern OR Aliyun SLS Logstore name (required for Elasticsearch and for SLS without a default Logstore)."),
 				"from":        tools.Prop("string", "Optional start time for Aliyun SLS (e.g. '-15m', '-1h', '-24h', '-7d', RFC3339, or Unix seconds; defaults to '-1h')."),
 				"to":          tools.Prop("string", "Optional end time for Aliyun SLS (e.g. 'now', RFC3339, or Unix seconds; defaults to 'now')."),
@@ -482,6 +514,8 @@ func (s *Service) agentTools() []*tools.Tool {
 				var a struct {
 					Datasource string `json:"datasource"`
 					Query      string `json:"query"`
+					Database   string `json:"database"`
+					Project    string `json:"project"`
 					Index      string `json:"index"`
 					From       string `json:"from"`
 					To         string `json:"to"`
@@ -502,6 +536,8 @@ func (s *Service) agentTools() []*tools.Tool {
 				}
 				res, err := s.ExecuteQuery(ctx, cfg.ID, QueryRequest{
 					Query:      a.Query,
+					Database:   a.Database,
+					Project:    a.Project,
 					Index:      a.Index,
 					From:       a.From,
 					To:         a.To,
@@ -534,8 +570,11 @@ func (s *Service) agentTools() []*tools.Tool {
 				"datasource": tools.Prop("string", "Data source ID or name."),
 				"question":   tools.Prop("string", "Clear natural-language business question this query answers."),
 				"query":      tools.Prop("string", "Verified read-only SQL or Elasticsearch JSON DSL."),
-				"index":      tools.Prop("string", "Elasticsearch index name (for ES queries)."),
-				"note":       tools.Prop("string", "Short explanation of metric definition or filter caveats."),
+
+				"database": tools.Prop("string", "MySQL, PostgreSQL and ClickHouse only. Defaults to the saved database. Switching requires allowAgentTargetSwitch."),
+				"project":  tools.Prop("string", "SLS only. Defaults to the configured Project. Another project requires allowAgentTargetSwitch and an explicit Logstore in index."),
+				"index":    tools.Prop("string", "Elasticsearch index name or SLS Logstore."),
+				"note":     tools.Prop("string", "Short explanation of metric definition or filter caveats."),
 			}, "datasource", "question", "query"),
 			Category: tools.CategoryWrite,
 			Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
@@ -543,6 +582,8 @@ func (s *Service) agentTools() []*tools.Tool {
 					Datasource string `json:"datasource"`
 					Question   string `json:"question"`
 					Query      string `json:"query"`
+					Database   string `json:"database"`
+					Project    string `json:"project"`
 					Index      string `json:"index"`
 					Note       string `json:"note"`
 				}
@@ -553,9 +594,16 @@ func (s *Service) agentTools() []*tools.Tool {
 				if err != nil {
 					return tools.Errorf("%v", err), nil
 				}
+				target, err := resolveQueryTarget(cfg, QueryRequest{Project: a.Project, Database: a.Database, Index: a.Index}, call.Agent)
+				if err != nil {
+					return tools.Errorf("%v", err), nil
+				}
+				a.Database, a.Project, a.Index = target.Database, target.Project, target.Index
 				if _, err := s.AddVerified(cfg.ID, VerifiedQuery{
 					Question: a.Question,
 					Query:    a.Query,
+					Database: a.Database,
+					Project:  a.Project,
 					Index:    a.Index,
 					Note:     a.Note,
 				}); err != nil {
@@ -568,10 +616,13 @@ func (s *Service) agentTools() []*tools.Tool {
 			Name:        "ds_send_lark",
 			Description: "Deliver masked data source query results directly to Feishu / Lark via host lark-cli: send an interactive IM card to a group/user (`target='im'`), export/append/idempotent-upsert into a Bitable (`target='bitable'`), or create a Cloud Doc report (`target='doc'`). Pass `result_id` from a recent `ds_query` to avoid re-querying, or pass `datasource` + `query` directly.",
 			Params: tools.Schema(map[string]any{
-				"target":        tools.Prop("string", "Delivery target: 'im' (group/DM interactive card), 'bitable' (multi-dimensional table), or 'doc' (cloud document)."),
-				"result_id":     tools.Prop("string", "Optional resultId (qr_...) from a recent ds_query call in this session."),
-				"datasource":    tools.Prop("string", "Data source ID or name (required if result_id is omitted)."),
-				"query":         tools.Prop("string", "Read-only SQL, ES DSL, or SLS query (required if result_id is omitted)."),
+				"target":     tools.Prop("string", "Delivery target: 'im' (group/DM interactive card), 'bitable' (multi-dimensional table), or 'doc' (cloud document)."),
+				"result_id":  tools.Prop("string", "Optional resultId (qr_...) from a recent ds_query call in this session."),
+				"datasource": tools.Prop("string", "Data source ID or name (required if result_id is omitted)."),
+				"query":      tools.Prop("string", "Read-only SQL, ES DSL, or SLS query (required if result_id is omitted)."),
+
+				"database":      tools.Prop("string", "MySQL, PostgreSQL and ClickHouse only. Defaults to the saved database. Switching requires allowAgentTargetSwitch."),
+				"project":       tools.Prop("string", "SLS only. Defaults to the configured Project. Another project requires allowAgentTargetSwitch and an explicit Logstore in index."),
 				"index":         tools.Prop("string", "Optional ES index or Aliyun SLS Logstore name."),
 				"from":          tools.Prop("string", "Optional start time for Aliyun SLS (e.g. '-24h')."),
 				"to":            tools.Prop("string", "Optional end time for Aliyun SLS (e.g. 'now')."),
@@ -604,6 +655,8 @@ func (s *Service) agentTools() []*tools.Tool {
 					ResultID     string `json:"result_id"`
 					Datasource   string `json:"datasource"`
 					Query        string `json:"query"`
+					Database     string `json:"database"`
+					Project      string `json:"project"`
 					Index        string `json:"index"`
 					From         string `json:"from"`
 					To           string `json:"to"`
@@ -628,6 +681,8 @@ func (s *Service) agentTools() []*tools.Tool {
 					ResultID:     a.ResultID,
 					Datasource:   a.Datasource,
 					Query:        a.Query,
+					Database:     a.Database,
+					Project:      a.Project,
 					Index:        a.Index,
 					From:         a.From,
 					To:           a.To,

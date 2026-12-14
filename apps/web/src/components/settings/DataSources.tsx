@@ -16,8 +16,8 @@ import { SchemaTab } from "./datasources/SchemaTab";
 import { SecurityTab } from "./datasources/SecurityTab";
 import { SemanticsTab } from "./datasources/SemanticsTab";
 import { PANEL_ID, StudioHeader, StudioTabs, tabId } from "./datasources/StudioHeader";
-import { getDraft, patchDraft, resetPlayground, runPlayground } from "./datasources/usePlayground";
-import { DRIVERS, getTableBlockState, inspectQueryFor, sampleQueryFor, sqlTablePick, usesIndex, type StudioTab } from "./datasources/util";
+import { getDraft, patchDraft, resetPlayground, runPlayground, switchQueryTarget } from "./datasources/usePlayground";
+import { DRIVERS, getTableBlockState, inspectQueryFor, sampleQueryFor, sqlTablePick, usesDatabase, usesIndex, type StudioTab } from "./datasources/util";
 
 type ModalState = { initial: DataSourceView | null; preset: DataSourceDriver };
 
@@ -159,25 +159,47 @@ export function DataSourcesPage() {
 
   const pickTarget = useCallback((name: string) => {
     if (!selected) return;
+    if (usesDatabase(selected.driver) && (getDraft(selected.id).database ?? selected.database) !== selected.database) {
+      switchQueryTarget(selected, { database: selected.database });
+    }
     const draft = getDraft(selected.id);
-    if (usesIndex(selected.driver)) {
-      if (draft.index !== name) patchDraft(selected.id, { index: name });
+    if (selected.driver === "aliyun_sls" && draft.project !== undefined && draft.project !== selected.database) {
+      switchQueryTarget(selected, { project: selected.database ?? "", index: name });
+    } else if (usesIndex(selected.driver)) {
+      if (draft.index !== name) switchQueryTarget(selected, { index: name });
     } else if (draft.table !== name && !getTableBlockState(name, selected.allowTables, selected.denyTables).blocked) {
       patchDraft(selected.id, sqlTablePick(selected, draft, name, schema));
     }
   }, [selected, schema]);
 
-  const jumpToPlayground = (ds: DataSourceView, q: { query: string; index: string }) => {
+  const jumpToPlayground = (ds: DataSourceView, q: { query: string; project?: string; database?: string; index: string }) => {
     setTab("playground");
-    void runPlayground(ds, q);
+    if (ds.driver === "aliyun_sls") {
+      const project = q.project || ds.database || "";
+      const index = q.index || (project === ds.database ? ds.defaultLogstore : "") || "";
+      switchQueryTarget(ds, { project, index });
+    } else if (usesDatabase(ds.driver)) {
+      switchQueryTarget(ds, { database: q.database || ds.database });
+    } else if (ds.driver === "elasticsearch") {
+      switchQueryTarget(ds, { index: q.index });
+    }
+    patchDraft(ds.id, { query: q.query });
+    void runPlayground(ds);
   };
+
+  const activeDraft = getDraft(selectedId);
+  const outsideSchema = selected && (activeDraft.project ?? activeDraft.database ?? selected.database) !== selected.database;
 
   const openTab = (next: StudioTab) => {
     setTab(next);
     if (next !== "playground" || !selected) return;
     const draft = getDraft(selected.id);
     if (draft.query.trim()) return;
-    const s = draft.table ? inspectQueryFor(selected, draft.table) : sampleQueryFor(selected, schema);
+    if (selected.driver === "aliyun_sls" && draft.project !== undefined) {
+      patchDraft(selected.id, { query: "*" });
+      return;
+    }
+    const s = draft.table ? inspectQueryFor(selected, draft.table) : sampleQueryFor(selected, outsideSchema ? null : schema);
     patchDraft(selected.id, s.index && !draft.index ? { query: s.query, index: s.index } : { query: s.query });
   };
 
@@ -237,7 +259,7 @@ export function DataSourcesPage() {
                       onSync={() => void handleSync(selected)}
                       onPatch={(patch) => patchSource(selected, patch)}
                       onOpenSecurity={() => setTab("security")}
-                      initialTarget={getDraft(selected.id).table ?? getDraft(selected.id).index}
+                      initialTarget={outsideSchema ? "" : activeDraft.table ?? activeDraft.index}
                       onTarget={pickTarget}
                       onInspectTable={(name) => jumpToPlayground(selected, inspectQueryFor(selected, name))}
                     />
@@ -249,7 +271,7 @@ export function DataSourcesPage() {
                       ds={selected}
                       schema={schema}
                       onSave={(patch) => patchSource(selected, patch)}
-                      onRunVerified={(vq) => jumpToPlayground(selected, { query: vq.query, index: vq.index ?? "" })}
+                      onRunVerified={(vq) => jumpToPlayground(selected, { query: vq.query, database: vq.database, project: vq.project, index: vq.index ?? "" })}
                     />
                   )}
                   {tab === "playground" && (
@@ -270,15 +292,15 @@ export function DataSourcesPage() {
           onClose={() => setModal(null)}
           onSaved={async (saved) => {
             const prev = modal.initial;
-            const scopeChanged = prev && (prev.driver === "aliyun_sls" || saved.driver === "aliyun_sls")
-              && (prev.driver !== saved.driver || prev.database !== saved.database || prev.url !== saved.url
-                || prev.host !== saved.host || prev.username !== saved.username);
+            const scopeChanged = prev && (prev.driver !== saved.driver || prev.database !== saved.database
+              || prev.url !== saved.url || prev.host !== saved.host || prev.port !== saved.port || prev.username !== saved.username
+              || (saved.driver === "postgres" && prev.schema !== saved.schema));
             if (scopeChanged) {
               detailSeq.current++;
               setSchemaFor(null);
               resetPlayground(saved);
             } else if (saved.driver === "aliyun_sls" && prev?.defaultLogstore !== saved.defaultLogstore) {
-              patchDraft(saved.id, { index: saved.defaultLogstore ?? "" });
+              switchQueryTarget(saved, { project: saved.database ?? "", index: saved.defaultLogstore ?? "" });
             }
             setModal(null);
             await loadList(saved.id);

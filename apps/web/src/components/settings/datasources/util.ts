@@ -15,6 +15,7 @@ export const DEFAULT_PORT: Record<DataSourceDriver, number> = {
 export type StudioTab = "metrics" | "schema" | "semantics" | "playground" | "security";
 
 /** ES and SLS address an index / logstore instead of a SQL table. */
+export const usesDatabase = (d: DataSourceDriver) => d === "mysql" || d === "postgres" || d === "clickhouse";
 export const usesIndex = (d: DataSourceDriver) => d === "elasticsearch" || d === "aliyun_sls";
 
 export function formatQueryError(raw: string): { message: string; action?: "schema" | "security" } {
@@ -116,7 +117,7 @@ export function sampleQueryFor(ds: DataSourceView, schema?: SchemaSnapshot | nul
   const all = schema?.tables ?? [];
   const firstEnabled = all.find((tb) => !getTableBlockState(tb.name, ds.allowTables, ds.denyTables).blocked);
   const firstTbl = firstEnabled?.name ?? "";
-  if (ds.driver === "elasticsearch") return { index: firstTbl || "*", query: ES_SAMPLE };
+  if (ds.driver === "elasticsearch") return { index: firstTbl, query: ES_SAMPLE };
   if (ds.driver === "aliyun_sls") {
     const store = ds.defaultLogstore;
     const allowed = store && !getTableBlockState(store, ds.allowTables, ds.denyTables).blocked;
@@ -146,6 +147,8 @@ export const statusDotClass = (ds: DataSourceView) =>
   "ds-dot" + (ds.lastStatus === "ok" ? " ok" : ds.lastStatus === "error" ? " error" : "");
 
 export interface QueryInputs {
+  database?: string;
+  project?: string;
   query: string;
   index: string;
   from: string;
@@ -156,6 +159,8 @@ export interface QueryInputs {
  *  time window selected when a request starts, not when it finishes. */
 export function queryInputs(driver: DataSourceDriver, draft: QueryInputs): QueryInputs {
   return {
+    ...(usesDatabase(driver) && draft.database !== undefined ? { database: draft.database.trim() } : {}),
+    ...(driver === "aliyun_sls" && draft.project !== undefined ? { project: draft.project.trim() } : {}),
     query: draft.query.trim(),
     index: usesIndex(driver) ? draft.index.trim() : "",
     from: driver === "aliyun_sls" ? draft.from : "",
@@ -164,5 +169,5 @@ export function queryInputs(driver: DataSourceDriver, draft: QueryInputs): Query
 }
 
 export function inputsChanged(a: QueryInputs, b: QueryInputs) {
-  return a.query !== b.query || a.index !== b.index || a.from !== b.from || a.explain !== b.explain;
+  return a.query !== b.query || a.database !== b.database || a.project !== b.project || a.index !== b.index || a.from !== b.from || a.explain !== b.explain;
 }

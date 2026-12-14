@@ -365,11 +365,9 @@ func (s *Service) Create(req SaveRequest) (DataSourceView, error) {
 	return s.viewOf(cfg), nil
 }
 
-func slsScopeChanged(a, b DataSourceConfig) bool {
-	if a.Driver != DriverAliyunSLS && b.Driver != DriverAliyunSLS {
-		return false
-	}
-	return a.Driver != b.Driver || a.Database != b.Database || a.Username != b.Username || a.URL != b.URL || a.Host != b.Host
+func connectionScopeChanged(a, b DataSourceConfig) bool {
+	return a.Driver != b.Driver || a.Database != b.Database || a.Username != b.Username ||
+		a.URL != b.URL || a.Host != b.Host || a.Port != b.Port || a.Driver == DriverPostgres && a.Schema != b.Schema
 }
 
 func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
@@ -411,7 +409,7 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	}
 
 	s.mu.Lock()
-	if slsScopeChanged(existing, cfg) {
+	if connectionScopeChanged(existing, cfg) {
 		delete(s.schemas, id)
 		_ = os.Remove(s.schemaPath(id))
 		cfg.SchemaSyncedAt, cfg.TableCount, cfg.TotalTableCount = "", 0, 0
@@ -502,7 +500,7 @@ func (s *Service) Test(ctx context.Context, req SaveRequest) TestResult {
 	// Persist latest health status if this is a saved data source
 	if cfg.ID != "" {
 		s.mu.Lock()
-		if cur, ok := s.sources[cfg.ID]; ok && !slsScopeChanged(cur, cfg) && cur.DefaultLogstore == cfg.DefaultLogstore {
+		if cur, ok := s.sources[cfg.ID]; ok && !connectionScopeChanged(cur, cfg) && cur.DefaultLogstore == cfg.DefaultLogstore {
 			cur.LastTestedAt = time.Now().UTC().Format(time.RFC3339)
 			if res.OK {
 				cur.LastStatus = "ok"
@@ -551,21 +549,16 @@ func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, e
 		return nil, err
 	}
 
-	if cfg.Driver != DriverAliyunSLS {
-		_ = s.saveSchemaFile(snap)
-	}
 	s.mu.Lock()
 	if cur, ok := s.sources[id]; ok {
-		if slsScopeChanged(cfg, cur) || cfg.Driver == DriverAliyunSLS && cfg.DefaultLogstore != cur.DefaultLogstore {
+		if connectionScopeChanged(cfg, cur) || cfg.Driver == DriverAliyunSLS && cfg.DefaultLogstore != cur.DefaultLogstore {
 			s.mu.Unlock()
-			return nil, errors.New("SLS project changed during schema sync")
+			return nil, errors.New("data source target changed during schema sync")
 		}
-		if cfg.Driver == DriverAliyunSLS {
-			// Serialize this write with project changes and removal of the previous schema.
-			_ = s.saveSchemaFile(snap)
-		}
-		// A rule may have changed while the driver was reading the schema.
+		// Publish only after checking the saved target, including on disk. A
+		// connection edit or mask rule change may have raced with introspection.
 		snap = schemaWithMasks(cur, snap)
+		_ = s.saveSchemaFile(snap)
 		s.schemas[id] = snap
 		cur.SchemaSyncedAt = snap.SyncedAt
 		cur.TableCount = countEnabledTables(cur, snap)
@@ -606,13 +599,18 @@ func (s *Service) ExecuteQuery(ctx context.Context, id string, req QueryRequest,
 }
 
 func (s *Service) executeSnapshot(ctx context.Context, cfg DataSourceConfig, req QueryRequest, actor, agentID, sessionID, workspace string) (*QueryResult, error) {
-	if cfg.Driver == DriverAliyunSLS && strings.TrimSpace(req.Index) == "" {
-		req.Index = cfg.DefaultLogstore
+	req, err := resolveQueryTarget(cfg, req, agentID)
+	if err != nil {
+		s.recordAudit(actor, agentID, sessionID, cfg, req, nil, err)
+		return nil, err
+	}
+	if cfg.Driver == DriverAliyunSLS {
+		cfg.Database = req.Project
+	} else if cfg.Driver.usesDatabase() {
+		cfg.Database = req.Database
 	}
 	conn := s.resolveConn(ctx, cfg, "")
-
 	var res *QueryResult
-	var err error
 	switch cfg.Driver {
 	case DriverMySQL, DriverPostgres, DriverSQLite:
 		res, err = querySQL(ctx, s.pools, conn, req)
@@ -626,8 +624,11 @@ func (s *Service) executeSnapshot(ctx context.Context, cfg DataSourceConfig, req
 		return nil, fmt.Errorf("unsupported driver %q", cfg.Driver)
 	}
 
-	if err == nil && res != nil && res.ResultID == "" {
-		res.ResultID = ids.New("qr_", 6)
+	if err == nil && res != nil {
+		if res.ResultID == "" {
+			res.ResultID = ids.New("qr_", 6)
+		}
+		res.Database = req.Database
 	}
 	s.recordAudit(actor, agentID, sessionID, cfg, req, res, err)
 	if err != nil {
@@ -659,6 +660,8 @@ func (s *Service) recordAudit(actor, agentID, sessionID string, cfg DataSourceCo
 		"datasourceId":   cfg.ID,
 		"datasourceName": cfg.Name,
 		"driver":         cfg.Driver,
+		"database":       req.Database,
+		"project":        req.Project,
 		"index":          req.Index,
 		"query":          qPreview,
 	}
@@ -798,6 +801,20 @@ func (s *Service) RenderPrompt(agentID string) string {
 	b.WriteString("You have read-only access to the following enterprise data sources via `ds_list`, `ds_search_schema`, `ds_describe`, `ds_query`, and `ds_save_verified`:\n")
 	for _, ds := range list {
 		fmt.Fprintf(&b, "- `%s` (%s, engine: %s, env: %s", ds.Name, ds.ID, ds.Driver, ds.Env)
+		if ds.Driver == DriverAliyunSLS {
+			fmt.Fprintf(&b, ", default SLS project: %q", ds.Database)
+			if ds.AllowAgentTargetSwitch {
+				b.WriteString(", other projects allowed with explicit project and index")
+			}
+		}
+		if ds.Driver.usesDatabase() {
+			if ds.Database != "" {
+				fmt.Fprintf(&b, ", default database: %q", ds.Database)
+			}
+			if ds.AllowAgentTargetSwitch {
+				b.WriteString(", other databases allowed with explicit database")
+			}
+		}
 		if ds.Driver == DriverAliyunSLS && ds.DefaultLogstore != "" && CheckTableAccess(ds.DefaultLogstore, ds.AllowTables, ds.DenyTables) == nil {
 			fmt.Fprintf(&b, ", default Logstore: %q", ds.DefaultLogstore)
 		}

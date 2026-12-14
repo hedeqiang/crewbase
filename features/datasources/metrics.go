@@ -69,7 +69,11 @@ func (c DataSourceConfig) validateMetrics() error {
 }
 
 func (q VerifiedQuery) revision() string {
-	data, _ := json.Marshal([]any{q.Query, q.Metric})
+	parts := []any{q.Query, q.Metric}
+	if q.Database != "" {
+		parts = append(parts, q.Database)
+	}
+	data, _ := json.Marshal(parts)
 	return fmt.Sprintf("%x", sha256.Sum256(data))[:16]
 }
 
@@ -241,7 +245,7 @@ func (s *Service) metricReport(ctx context.Context, cfg DataSourceConfig, q Veri
 	if agentID == "" || !s.CanAgentAccess(agentID, cfg) {
 		return MetricReport{}, errMetric
 	}
-	res, err := s.executeSnapshot(ctx, cfg, QueryRequest{Query: q.Query, Limit: 5000}, "metric", agentID, sessionID, "")
+	res, err := s.executeSnapshot(ctx, cfg, QueryRequest{Query: q.Query, Database: q.Database, Limit: 5000}, "metric", agentID, sessionID, "")
 	if err != nil {
 		return MetricReport{}, brief.ErrQuery
 	}

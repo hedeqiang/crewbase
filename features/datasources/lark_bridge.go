@@ -52,6 +52,8 @@ type LarkSendRequest struct {
 	DatasourceID string `json:"datasourceId,omitempty"`
 	Datasource   string `json:"datasource,omitempty"`
 	Query        string `json:"query,omitempty"`
+	Database     string `json:"database,omitempty"`
+	Project      string `json:"project,omitempty"`
 	Index        string `json:"index,omitempty"`
 	From         string `json:"from,omitempty"`
 	To           string `json:"to,omitempty"`
@@ -226,6 +228,9 @@ func (s *Service) SendToLark(ctx context.Context, req LarkSendRequest, actor, ag
 				cfg = c
 			}
 			s.mu.RUnlock()
+			if agentID != "" && !cfg.agentTargetAllowed(qr.Project, qr.Database) {
+				return nil, errors.New("agent is not authorized to export this query target")
+			}
 			if cfg.ID != "" && agentID != "" && !s.CanAgentAccess(agentID, cfg) {
 				return nil, fmt.Errorf("agent %q is not authorized to access data source %q", agentID, cfg.Name)
 			}
@@ -251,11 +256,13 @@ func (s *Service) SendToLark(ctx context.Context, req LarkSendRequest, actor, ag
 			return nil, fmt.Errorf("external export to Lark/Feishu is disabled by security policy for data source %q", cfg.Name)
 		}
 		qr, err = s.ExecuteQuery(ctx, cfg.ID, QueryRequest{
-			Query: req.Query,
-			Index: req.Index,
-			From:  req.From,
-			To:    req.To,
-			Limit: req.Limit,
+			Query:    req.Query,
+			Database: req.Database,
+			Project:  req.Project,
+			Index:    req.Index,
+			From:     req.From,
+			To:       req.To,
+			Limit:    req.Limit,
 		}, actor, agentID, sessionID, "")
 		if err != nil {
 			return nil, err
@@ -298,6 +305,9 @@ func (s *Service) recordLarkAudit(actor, agentID, sessionID string, cfg DataSour
 	data := map[string]any{
 		"datasourceId":   qr.DatasourceID,
 		"datasourceName": qr.DatasourceName,
+		"database":       qr.Database,
+		"project":        qr.Project,
+		"index":          qr.Index,
 		"driver":         qr.Driver,
 		"target":         req.Target,
 		"bitableMode":    req.BitableMode,

@@ -34,6 +34,8 @@ test("one answer keeps ordered, distinct query results across separate runs of s
 test("legacy zero-row queries remain inspectable without treating missing data as an empty result", () => {
   const empty = { ...count, rows: null, rowCount: 0 };
   assert.deepEqual(extractDsResult(step("empty", empty)), { ...empty, rows: [] });
+  const noHits = { ...empty, driver: "elasticsearch", columns: null, index: "events" };
+  assert.deepEqual(extractDsResult(step("es", noHits)), { ...noHits, columns: [], rows: [] });
   assert.equal(extractDsResult(step("bad", { ...count, rows: null })), null);
   assert.equal(extractDsResult(step("incomplete", { rows: [] })), null);
 });
@@ -357,4 +359,82 @@ test("timestamped Java logs surface severity and business text while retaining t
   assert.equal(logs.byRow.get(rows[4])?.level, "");
   assert.deepEqual(filterLogs(rows, logs, "", null, true), [rows[1]]);
   assert.deepEqual(filterLogs(rows, logs, "", null, false, { key: "traceId", value: "tx-13" }), [rows[0], rows[1], rows[3]]);
+});
+
+test("SLS scopes are per query and a project switch invalidates the old store and pending response", async (ctx) => {
+  const { DataSourcesAPI } = await import("../src/api.ts");
+  const { getDraft, patchDraft, runPlayground, switchQueryTarget } = await import("../src/components/settings/datasources/usePlayground.ts");
+  const { queryInputs, inputsChanged } = await import("../src/components/settings/datasources/util.ts");
+  const ds = { id: "scoped-sls", driver: "aliyun_sls", database: "alpha", defaultLogstore: "logs" };
+  const pending = Promise.withResolvers();
+  const query = ctx.mock.method(DataSourcesAPI, "query", () => pending.promise);
+  patchDraft(ds.id, { query: "ERROR", from: "-15m", index: "logs" });
+  const first = runPlayground(ds);
+  assert.equal(query.mock.calls[0].arguments[1].project, "alpha");
+  switchQueryTarget(ds, { project: "beta" });
+  const changed = getDraft(ds.id);
+  assert.equal(changed.index, "");
+  assert.equal(changed.query, "ERROR");
+  assert.equal(changed.from, "-15m");
+  assert.equal(changed.running, false);
+  await runPlayground(ds);
+  assert.equal(query.mock.callCount(), 1);
+  pending.resolve({ ...count, resultId: "old", project: "alpha" });
+  await first;
+  assert.equal(getDraft(ds.id).result, null);
+  patchDraft(ds.id, { index: "logs" });
+  const b = queryInputs("aliyun_sls", getDraft(ds.id));
+  assert.equal(b.project, "beta");
+  assert(inputsChanged(b, { ...b, project: "alpha" }));
+  assert.equal(queryInputs("elasticsearch", b).project, undefined);
+  await runPlayground(ds, { query: "*", issues: true });
+  assert.equal(query.mock.calls[1].arguments[1].project, "beta");
+  assert.equal(getDraft(ds.id).lastRun?.inputs.project, "beta");
+  await runPlayground(ds, { project: "alpha" });
+  assert.equal(query.mock.callCount(), 2);
+  await runPlayground(ds, { project: "alpha", index: "saved", query: "*" });
+  assert.equal(getDraft(ds.id).project, "alpha");
+  assert.equal(query.mock.calls[2].arguments[1].index, "saved");
+});
+
+test("database and index switches invalidate pending runs without overwriting hand-written SQL", async (ctx) => {
+  const { DataSourcesAPI } = await import("../src/api.ts");
+  const { getDraft, patchDraft, runPlayground, switchQueryTarget } = await import("../src/components/settings/datasources/usePlayground.ts");
+  const { queryInputs, inputsChanged } = await import("../src/components/settings/datasources/util.ts");
+  const pending = Promise.withResolvers();
+  const query = ctx.mock.method(DataSourcesAPI, "query", () => pending.promise);
+  for (const driver of ["mysql", "postgres", "clickhouse"]) {
+    const ds = { id: "db-" + driver, driver, database: "orders" };
+    patchDraft(ds.id, { query: "SELECT 42", table: "users", explain: true });
+    const first = runPlayground(ds);
+    assert.equal(query.mock.calls.at(-1).arguments[1].database, "orders");
+    switchQueryTarget(ds, { database: "ledger" });
+    pending.resolve({ ...count, database: "orders" });
+    await first;
+    const draft = getDraft(ds.id);
+    assert.equal(draft.table, undefined);
+    assert.equal(draft.result, null);
+    assert.equal(draft.query, "SELECT 42");
+    assert.equal(draft.explain, true);
+    const next = queryInputs(driver, draft);
+    assert(inputsChanged(next, { ...next, database: "orders" }));
+    assert.equal(queryInputs("sqlite", draft).database, undefined);
+    await runPlayground(ds);
+    assert.equal(query.mock.calls.at(-1).arguments[1].database, "ledger");
+    assert.equal(ds.database, "orders");
+    const { inspectQueryFor } = await import("../src/components/settings/datasources/util.ts");
+    patchDraft(ds.id, { database: "orders", query: inspectQueryFor(ds, "old_table").query, table: "old_table" });
+    switchQueryTarget(ds, { database: "ledger" });
+    assert(!getDraft(ds.id).query.includes("old_table"));
+    assert.equal(getDraft(ds.id).table, undefined);
+  }
+  const es = { id: "es-target", driver: "elasticsearch" };
+  patchDraft(es.id, { query: "{}", index: "logs" });
+  switchQueryTarget(es, { index: "" });
+  const before = query.mock.callCount();
+  await runPlayground(es);
+  assert.equal(query.mock.callCount(), before);
+  switchQueryTarget(es, { index: "logs-*" });
+  await runPlayground(es);
+  assert.equal(query.mock.calls.at(-1).arguments[1].index, "logs-*");
 });

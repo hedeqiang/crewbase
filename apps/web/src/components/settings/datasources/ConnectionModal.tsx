@@ -8,7 +8,7 @@ import { confirmDialog } from "../../Confirm";
 import { DriverBadge } from "../../DriverBadge";
 import { Dialog, DialogTitle } from "../../Dialog";
 import { DEFAULT_PORT, DRIVERS, ENVS } from "./util";
-import { SLSField } from "./SLSField";
+import { TargetField } from "./TargetField";
 import { errMsg } from "../../../lib/errors";
 
 /** The connection fields that belong to one engine. */
@@ -313,9 +313,9 @@ export function ConnectionModal({
                   placeholder={savedSLS?.username ? t("ds.sls.keepId") : "LTAI5t..."} onChange={(e) => set({ username: e.target.value })} />
               </label>
               {passwordField()}
-              <SLSField kind="project" request={slsAuth} value={f.database}
+              <TargetField kind="project" request={slsAuth} value={f.database}
                 onChange={(database) => set({ database, defaultLogstore: database.trim() === f.database.trim() ? f.defaultLogstore : "" })} />
-              <SLSField kind="logstore" request={slsProject} value={f.defaultLogstore}
+              <TargetField kind="logstore" request={slsProject} value={f.defaultLogstore}
                 onChange={(defaultLogstore) => set({ defaultLogstore })} />
               <label className="ds-field">
                 <span className="ds-flabel">{t("ds.form.slsSts")}</span>

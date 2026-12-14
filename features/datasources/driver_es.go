@@ -378,6 +378,14 @@ func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest
 		}
 	}
 
+	// Empty hits and empty aggregations have no inferred columns. Keep the
+	// JSON contract consistent with the tabular drivers, even on zero hits.
+	if res.Columns == nil {
+		res.Columns = []ColumnMeta{}
+	}
+	if res.Rows == nil {
+		res.Rows = [][]any{}
+	}
 	ApplyRowMasking(conn.Config, strings.Split(idx, ","), res)
 	return res, nil
 }

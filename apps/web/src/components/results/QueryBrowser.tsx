@@ -53,7 +53,7 @@ function QueryList({ selection, term, search, select }: Selection) {
               <span className="ds-order">{index + 1}</span>
               <span>
                 <b>{queryTitle(card)}</b>
-                <small>{[res.datasourceName, res.index, resultRowsLabel(res), res.truncated && t("ds.res.truncated")].filter(Boolean).join(" · ")}</small>
+                <small>{[res.datasourceName, res.database, res.project, res.index, resultRowsLabel(res), res.truncated && t("ds.res.truncated")].filter(Boolean).join(" · ")}</small>
               </span>
             </button>
           );

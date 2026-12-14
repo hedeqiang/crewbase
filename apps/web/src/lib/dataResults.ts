@@ -63,14 +63,17 @@ export function queryTitle({ title, res }: QueryCard): string {
 export function matchesQuery(card: QueryCard, term: string): boolean {
   const q = term.trim().toLowerCase();
   const { res } = card;
-  return !q || [queryTitle(card), res.datasourceName, res.index, res.query, ...res.columns.map((c) => c.name)]
+  return !q || [queryTitle(card), res.datasourceName, res.database, res.project, res.index, res.query, ...res.columns.map((c) => c.name)]
     .some((value) => value?.toLowerCase().includes(q));
 }
 
-// Older SQL drivers wrote rows: null for a successful empty query. Both live
-// responses and previously saved tool calls can still have that shape.
+// Older empty SQL results used null rows. An ES query with no documents
+// may also have no inferred columns, including in saved chat history.
 export function normalizeRows(res: DataSourceQueryResult): DataSourceQueryResult {
-  return res.rows === null && res.rowCount === 0 ? { ...res, rows: [] } : res;
+  if (res.rowCount !== 0) return res;
+  const rows = res.rows === null ? [] : res.rows;
+  if (res.driver === "elasticsearch" && res.columns === null) return { ...res, columns: [], rows };
+  return rows === res.rows ? res : { ...res, rows };
 }
 
 export function extractDsResult(s: Step): DataSourceQueryResult | null {

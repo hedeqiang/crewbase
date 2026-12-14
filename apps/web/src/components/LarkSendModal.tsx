@@ -141,6 +141,8 @@ export function LarkSendModal({
         resultId: res.resultId,
         datasourceId: res.datasourceId,
         query: res.query,
+        database: res.database,
+        project: res.project,
         index: res.index,
         title: title.trim() || undefined,
         summary: summary.trim() || undefined,
