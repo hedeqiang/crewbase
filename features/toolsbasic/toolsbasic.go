@@ -228,12 +228,18 @@ func (b *basic) bash(ctx context.Context, call tools.Call) (tools.Result, error)
 		return tools.Errorf("no workspace is set for this agent; commands are not allowed in %s mode", mode), nil
 	}
 	env := cacheEnv(mode, call.Workspace)
+	var secretVals []string
 	if len(args.Secrets) > 0 {
 		secretEnv, err := b.resolveBashSecrets(ctx, args.Secrets)
 		if err != nil {
 			return tools.Errorf("%v", err), nil
 		}
 		env = append(env, secretEnv...)
+		for _, kv := range secretEnv {
+			if _, v, ok := strings.Cut(kv, "="); ok && v != "" {
+				secretVals = append(secretVals, v)
+			}
+		}
 	}
 	if args.Background {
 		timeout := DefaultJobTimeout
@@ -242,7 +248,7 @@ func (b *basic) bash(ctx context.Context, call tools.Call) (tools.Result, error)
 		}
 		return b.jobs.start(call, args.Command, shell.ExecRequest{
 			Command: args.Command, Cwd: cwd, Timeout: timeout, Policy: PolicyFor(call, b.hosts), Env: env,
-		})
+		}, secretVals)
 	}
 	timeout := b.timeout
 	if args.Timeout > 0 {

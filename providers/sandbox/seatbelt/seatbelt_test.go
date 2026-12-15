@@ -281,3 +281,29 @@ func TestSandboxProtectsCLIConfig(t *testing.T) {
 		t.Fatalf("ordinary writes must work: %v %s", err, out)
 	}
 }
+
+// Rules match paths: moving a folder above a protected path would carry
+// .git/config out from under its rule, to be rewritten (a filter driver
+// that Crewbase's own git then runs on the host) and moved back. Ordinary
+// work inside .git, a commit, still goes through.
+func TestFoldersAboveProtectedPathsKeepTheirNames(t *testing.T) {
+	sb := darwin(t)
+	ws, _ := filepath.EvalSymlinks(t.TempDir())
+	git := exec.Command("git", "init", "-q", ws)
+	if out, err := git.CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	p := sandbox.PolicyFor("sandbox", ws, nil)
+	commit := "echo a > a.txt && git add a.txt && git -c user.name=t -c user.email=t@t commit -qm a && git log --oneline | wc -l"
+	if out, err, _ := run(t, sb, ws, commit, p); err != nil || strings.TrimSpace(out) != "1" {
+		t.Fatalf("commit inside the sandbox: %v %s", err, out)
+	}
+	for _, mv := range []string{"mv .git .gx", "mv .git/hooks .git/h2"} {
+		if out, err, _ := run(t, sb, ws, mv, p); err == nil {
+			t.Fatalf("%s went through: %s", mv, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(ws, ".git", "config")); err != nil {
+		t.Fatal(err)
+	}
+}

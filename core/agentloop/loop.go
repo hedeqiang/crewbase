@@ -103,6 +103,10 @@ type TurnEnd struct {
 	Steps        int           `json:"steps"`
 }
 
+// StopMaxSteps is a TurnEnd's StopReason when the step cap ended the turn
+// (Status "failed") before the model finished.
+const StopMaxSteps = "max_steps"
+
 // Unsuccessful reports terminal errors that must not advance dependent work.
 func (te TurnEnd) Unsuccessful() bool {
 	switch te.Status {
@@ -573,6 +577,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		} else {
 			status = "failed"
 			errMsg = fmt.Sprintf("stopped after %d steps", steps)
+			reason = StopMaxSteps
 		}
 	}
 	finish(TurnEnd{Status: status, Error: errMsg, Steps: steps, StopReason: reason, Verification: verification})
@@ -705,6 +710,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 			continue
 		}
 		if len(state.successes) > 0 || !prep[i].parallel || i+1 == len(prep) || !prep[i+1].parallel {
+			state.successes = nil // a call runs: results from before the restart may be stale now
 			exe := run(prep[i].call)
 			fold(prep[i].call, exe)
 			i++

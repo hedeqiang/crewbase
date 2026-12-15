@@ -209,7 +209,49 @@ func (c *cron) dayMatches(t time.Time) bool {
 	}
 }
 
+// allHours: a spec for every hour follows real time, as cron runs it.
+const allHours = 1<<24 - 1
+
+// next returns the first firing after t. A spec for fixed hours walks the
+// wall clock, not the instants: each local time it names fires once, at
+// its first instant when the clock is set back (the hour that happens
+// twice), and when the clock skips it (spring forward), at the instant the
+// skip ends, as cron does. A spec for every hour walks the instants.
 func (c *cron) next(t time.Time) time.Time {
+	if c.hour&allHours == allHours {
+		return c.nextInstant(t)
+	}
+	loc := t.Location()
+	lt := t.In(loc)
+	// wall times are held in UTC so stepping them never meets a clock change
+	wall := time.Date(lt.Year(), lt.Month(), lt.Day(), lt.Hour(), lt.Minute(), 0, 0, time.UTC).Add(time.Minute)
+	limit := wall.AddDate(5, 0, 0)
+	for wall.Before(limit) {
+		if !has(c.mon, int(wall.Month())) {
+			wall = time.Date(wall.Year(), wall.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+			continue
+		}
+		if !c.dayMatches(wall) {
+			wall = time.Date(wall.Year(), wall.Month(), wall.Day()+1, 0, 0, 0, 0, time.UTC)
+			continue
+		}
+		if !has(c.hour, wall.Hour()) {
+			wall = wall.Truncate(time.Hour).Add(time.Hour)
+			continue
+		}
+		if !has(c.min, wall.Minute()) {
+			wall = wall.Add(time.Minute)
+			continue
+		}
+		if at := atWall(wall, loc); at.After(t) {
+			return at
+		}
+		wall = wall.Add(time.Minute)
+	}
+	return time.Time{}
+}
+
+func (c *cron) nextInstant(t time.Time) time.Time {
 	t = t.Truncate(time.Minute).Add(time.Minute)
 	limit := t.AddDate(5, 0, 0)
 	for t.Before(limit) {
@@ -221,10 +263,6 @@ func (c *cron) next(t time.Time) time.Time {
 			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location())
 			continue
 		}
-		if !has(c.hour, t.Hour()) {
-			t = t.Add(time.Duration(60-t.Minute()) * time.Minute)
-			continue
-		}
 		if !has(c.min, t.Minute()) {
 			t = t.Add(time.Minute)
 			continue
@@ -232,4 +270,32 @@ func (c *cron) next(t time.Time) time.Time {
 		return t
 	}
 	return time.Time{}
+}
+
+// wallOf is the local clock reading of t in loc, as a UTC time.
+func wallOf(t time.Time, loc *time.Location) time.Time {
+	l := t.In(loc)
+	return time.Date(l.Year(), l.Month(), l.Day(), l.Hour(), l.Minute(), l.Second(), 0, time.UTC)
+}
+
+// atWall is the first instant at which loc's clock reads wall or, when a
+// clock change skips that reading, the instant the change ends.
+func atWall(wall time.Time, loc *time.Location) time.Time {
+	at := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), 0, 0, loc)
+	if wallOf(at, loc).Equal(wall) {
+		for _, back := range []time.Duration{time.Hour, 30 * time.Minute} {
+			if e := at.Add(-back); wallOf(e, loc).Equal(wall) {
+				return e // the clock was set back: the first of the two
+			}
+		}
+		return at
+	}
+	for range 180 { // skipped: back to where the clock jumped
+		p := at.Add(-time.Minute)
+		if wallOf(p, loc).Before(wall) {
+			break
+		}
+		at = p
+	}
+	return at
 }

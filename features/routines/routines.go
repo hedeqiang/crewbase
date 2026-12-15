@@ -113,6 +113,24 @@ type Service struct {
 	mu        sync.Mutex
 	briefs    []Brief
 	lastBrief time.Time
+	// inflight: each routine's last queued input, by routine id
+	inflight map[string]string
+}
+
+// busy reports whether routine id's last run is still queued or being
+// worked on by a: a check slower than its interval must not stack a new
+// run (all of them answered in turn, each staler) at every firing.
+func (s *Service) busy(id string, a *agent.Agent) bool {
+	s.mu.Lock()
+	in := s.inflight[id]
+	s.mu.Unlock()
+	if in == "" {
+		return false
+	}
+	if a.CurrentInput() == in {
+		return true
+	}
+	return slices.ContainsFunc(a.Queue(), func(q agent.Input) bool { return q.ID == in })
 }
 
 func (s *Service) toRoutine(j schedule.Job) Routine {
@@ -356,6 +374,11 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 	if !s.current(r) {
 		return errors.New("original routine conversation or team changed")
 	}
+	// a webhook brings a new event each time; only the schedule repeats
+	if !f.Job.IsWebhook() && s.busy(r.ID, a) {
+		s.c.Log().Info("routine still running: firing skipped", "routine", r.ID)
+		return nil
+	}
 	ss, err := s.agents.Sessions().Get(r.Session)
 	if err != nil {
 		return err
@@ -373,6 +396,12 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 	if _, err := ss.Append(TypeRun, a.ID(), run); err != nil {
 		return err
 	}
+	s.mu.Lock()
+	if s.inflight == nil {
+		s.inflight = map[string]string{}
+	}
+	s.inflight[r.ID] = in.ID
+	s.mu.Unlock()
 	_, err = a.Enqueue(in)
 	if err != nil {
 		run.Status, run.Summary, run.Ended = StatusFailed, err.Error(), time.Now().UTC()

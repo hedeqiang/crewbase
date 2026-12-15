@@ -22,6 +22,7 @@ package webhooks
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -160,7 +161,7 @@ func (s *Service) endpointByRelay(token string) (Endpoint, bool) {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	for _, e := range s.st.st.Endpoints {
-		if e.Relay && e.RelayToken == token {
+		if e.Relay && e.RelayToken != "" && subtle.ConstantTimeCompare([]byte(e.RelayToken), []byte(token)) == 1 {
 			return *e, true
 		}
 	}
@@ -484,15 +485,15 @@ func (s *Service) Ingest(ctx context.Context, e Endpoint, h http.Header, body []
 		s.record("webhook/rejected", "webhook:"+e.ID, map[string]any{"endpoint": e.ID, "team": e.Team, "via": viaLabel, "error": err.Error()})
 		return *d, http.StatusUnauthorized
 	}
-	d.Event, d.Key = res.Event, res.Delivery
+	d.Event, d.Key, d.Digest = res.Event, res.Delivery, res.Digest
 	d.keepBody(body)
-	if res.Delivery != "" {
-		if !s.claimDelivery(e.ID, res.Delivery, now) {
+	if res.Delivery != "" || res.Digest != "" {
+		if !s.claimDelivery(e.ID, res.Delivery, res.Digest, now) {
 			d.Status = StDuplicate
 			s.save(d)
 			return *d, http.StatusOK
 		}
-		defer s.releaseDelivery(e.ID, res.Delivery)
+		defer s.releaseDelivery(e.ID, res.Delivery, res.Digest)
 	}
 	ev := decode(res.Event, h, body)
 	// a code host's event keeps pull requests and local reviews in step
@@ -560,7 +561,9 @@ func keepHeaders(provider string, h http.Header) map[string]string {
 
 // claimDelivery atomically checks whether (ep, key) was already seen or is
 // currently in flight; if not, it records it in flight and returns true.
-func (s *Service) claimDelivery(ep, key string, now time.Time) bool {
+// claimDelivery takes delivery key (or, when set, body digest) of endpoint
+// ep, unless either was seen within DedupeWindow.
+func (s *Service) claimDelivery(ep, key, digest string, now time.Time) bool {
 	s.st.mu.Lock()
 	defer s.st.mu.Unlock()
 	if s.inflight == nil {
@@ -571,27 +574,47 @@ func (s *Service) claimDelivery(ep, key string, now time.Time) bool {
 			delete(s.inflight, k)
 		}
 	}
-	fk := ep + "\x00" + key
-	if _, busy := s.inflight[fk]; busy {
-		return false
+	fks := inflightKeys(ep, key, digest)
+	for _, fk := range fks {
+		if _, busy := s.inflight[fk]; busy {
+			return false
+		}
 	}
 	for i := len(s.st.dels) - 1; i >= 0; i-- {
 		d := s.st.dels[i]
 		if now.Sub(d.At) > DedupeWindow {
 			break
 		}
-		if d.Dir == "in" && d.Endpoint == ep && d.Key == key && d.Status != StRejected && d.Status != StDryRun {
+		if d.Dir != "in" || d.Endpoint != ep || d.Status == StRejected || d.Status == StDryRun {
+			continue
+		}
+		if (key != "" && d.Key == key) || (digest != "" && d.Digest == digest) {
 			return false
 		}
 	}
-	s.inflight[fk] = now
+	for _, fk := range fks {
+		s.inflight[fk] = now
+	}
 	return true
 }
 
-func (s *Service) releaseDelivery(ep, key string) {
+func (s *Service) releaseDelivery(ep, key, digest string) {
 	s.st.mu.Lock()
-	delete(s.inflight, ep+"\x00"+key)
+	for _, fk := range inflightKeys(ep, key, digest) {
+		delete(s.inflight, fk)
+	}
 	s.st.mu.Unlock()
+}
+
+func inflightKeys(ep, key, digest string) []string {
+	var ks []string
+	if key != "" {
+		ks = append(ks, ep+"\x00"+key)
+	}
+	if digest != "" {
+		ks = append(ks, ep+"\x00#"+digest)
+	}
+	return ks
 }
 
 // handle filters, holds back and dispatches one verified event; d gets

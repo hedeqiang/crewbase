@@ -546,8 +546,26 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 	if !ok || (p.Version != "" && p.Version != wf.Updated.Format(time.RFC3339Nano)) {
 		return errors.New("scheduled workflow changed")
 	}
+	// A run slower than its schedule must not have another started beside
+	// it at every firing; a webhook brings a new event each time.
+	if !f.Job.IsWebhook() && s.running(wf.ID) {
+		s.c.Log().Info("workflow still running: scheduled firing skipped", "workflow", wf.ID)
+		return nil
+	}
 	_, err := s.start(wf, inputFromBody(f.Body), RunEvent{Trigger: trig}, 0, nil, nil)
 	return err
+}
+
+// running reports whether a run of workflow id is live.
+func (s *Service) running(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, lr := range s.live {
+		if lr.wf.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // inputFromBody turns a trigger payload into {{input}}: a JSON string is

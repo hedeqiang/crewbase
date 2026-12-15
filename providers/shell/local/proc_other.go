@@ -26,3 +26,6 @@ func killGroup(pid int) {
 		_ = p.Kill()
 	}
 }
+
+// killTree is killGroup: the job object holds the whole tree.
+func killTree(pid int) { killGroup(pid) }

@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
@@ -69,6 +70,10 @@ type Transport struct {
 	token string
 	botID int64
 	bot   string // username, without @
+
+	// offset is the next update to fetch. It outlives a dropped poll, so a
+	// reconnect does not fetch and handle again what was handled already.
+	offset atomic.Int64
 }
 
 // New creates the transport.
@@ -225,12 +230,11 @@ func (t *Transport) Run(ctx context.Context, ev im.Events) error {
 	}()
 	ev.Connected(true, nil)
 
-	var offset int64
 	for ctx.Err() == nil {
 		var ups []tgUpdate
 		pctx, cancel := context.WithTimeout(ctx, time.Duration(t.timeout+10)*time.Second)
 		err := t.call(pctx, tok, "getUpdates", map[string]any{
-			"offset": offset, "timeout": t.timeout, "allowed_updates": []string{"message", "callback_query"},
+			"offset": t.offset.Load(), "timeout": t.timeout, "allowed_updates": []string{"message", "callback_query"},
 		}, &ups)
 		cancel()
 		if ctx.Err() != nil {
@@ -240,8 +244,8 @@ func (t *Transport) Run(ctx context.Context, ev im.Events) error {
 			return err
 		}
 		for _, u := range ups {
-			if u.UpdateID >= offset {
-				offset = u.UpdateID + 1
+			if u.UpdateID >= t.offset.Load() {
+				t.offset.Store(u.UpdateID + 1)
 			}
 			t.handle(ctx, tok, ev, u)
 		}

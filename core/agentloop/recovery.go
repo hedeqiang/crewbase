@@ -64,11 +64,16 @@ type turnState struct {
 	replans      int
 }
 
+// previous is the result a call had before a restart, when the resumed
+// model asks for it again. Each serves once (a repeated call is a new
+// call), and none after any call really ran: the world may have changed.
 func (s *turnState) previous(c tools.Call) (llm.ToolResult, bool) {
 	if len(s.successes) == 0 {
 		return llm.ToolResult{}, false
 	}
-	r, ok := s.successes[callKey(c.Name, c.Args)]
+	k := callKey(c.Name, c.Args)
+	r, ok := s.successes[k]
+	delete(s.successes, k)
 	return r, ok
 }
 

@@ -9,6 +9,7 @@ package local
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	iofs "io/fs"
@@ -165,6 +166,55 @@ func protect(a fs.Access, p, real string) error {
 	return nil
 }
 
+// confined is a checked path opened through the root that holds it:
+// every step of its resolution stays inside that root, whatever is
+// swapped in (a directory renamed for a link) after the check.
+type confined struct {
+	root *os.Root
+	rel  string
+}
+
+func (c confined) Close() { _ = c.root.Close() }
+
+// confine opens the innermost root that holds real (resolve checked that
+// real is inside every list of roots; roots holding one path are nested),
+// or the file system's root when none is set.
+func (l *Local) confine(a fs.Access, real string) (confined, error) {
+	base := ""
+	consider := func(r string) {
+		if within(real, r) && len(r) > len(base) {
+			base = r
+		}
+	}
+	for _, r := range l.roots {
+		consider(r)
+	}
+	for _, r := range a.Roots {
+		consider(realPath(filepath.Clean(r)))
+	}
+	if base == "" {
+		base = filepath.VolumeName(real) + string(filepath.Separator)
+	}
+	rel, err := filepath.Rel(base, real)
+	if err != nil {
+		return confined{}, err
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return confined{}, err
+	}
+	return confined{root: root, rel: rel}, nil
+}
+
+func (c confined) readDir() ([]iofs.DirEntry, error) {
+	f, err := c.root.Open(c.rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.ReadDir(-1)
+}
+
 func (l *Local) isRoot(a fs.Access, real string) bool {
 	for _, r := range append(append([]string(nil), l.roots...), a.Roots...) {
 		if realPath(filepath.Clean(r)) == real {
@@ -195,7 +245,12 @@ func (l *Local) Read(_ context.Context, a fs.Access, p string) (fs.File, error) 
 	if err != nil {
 		return fs.File{}, err
 	}
-	st, err := os.Stat(real)
+	c, err := l.confine(a, real)
+	if err != nil {
+		return fs.File{}, err
+	}
+	defer c.Close()
+	st, err := c.root.Stat(c.rel)
 	if err != nil {
 		return fs.File{}, notFound(err, p)
 	}
@@ -205,12 +260,12 @@ func (l *Local) Read(_ context.Context, a fs.Access, p string) (fs.File, error) 
 	if st.Size() > l.maxRead {
 		return fs.File{}, fmt.Errorf("%w: %s is %d bytes (limit %d)", fs.ErrTooLarge, p, st.Size(), l.maxRead)
 	}
-	b, err := os.ReadFile(real)
+	b, err := c.root.ReadFile(c.rel)
 	if err != nil {
 		return fs.File{}, notFound(err, p)
 	}
 	// Stat again after reading: the stamp must describe what we returned.
-	if st2, err := os.Stat(real); err == nil {
+	if st2, err := c.root.Stat(c.rel); err == nil {
 		st = st2
 	}
 	l.mu.Lock()
@@ -254,21 +309,21 @@ func (l *Local) intent(ctx context.Context, in *fs.Intent) error {
 }
 
 // writeFile writes atomically, keeping the existing file mode.
-func writeFile(real string, content []byte, existing iofs.FileInfo) error {
-	dir := filepath.Dir(real)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+func writeFile(c confined, content []byte, existing iofs.FileInfo) error {
+	dir := filepath.Dir(c.rel)
+	if err := c.root.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
 	mode := iofs.FileMode(0o644)
 	if existing != nil {
 		mode = existing.Mode().Perm()
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(real)+".crewbase-*")
+	name := filepath.Join(dir, "."+filepath.Base(c.rel)+".crewbase-"+rand.Text()[:10])
+	tmp, err := c.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	name := tmp.Name()
-	defer os.Remove(name)
+	defer c.root.Remove(name)
 	if _, err := tmp.Write(content); err != nil {
 		tmp.Close()
 		return err
@@ -276,10 +331,10 @@ func writeFile(real string, content []byte, existing iofs.FileInfo) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(name, mode); err != nil {
+	if err := c.root.Chmod(name, mode); err != nil {
 		return err
 	}
-	return os.Rename(name, real)
+	return c.root.Rename(name, c.rel)
 }
 
 func (l *Local) Write(ctx context.Context, a fs.Access, p string, content []byte) (fs.WriteResult, error) {
@@ -293,9 +348,14 @@ func (l *Local) Write(ctx context.Context, a fs.Access, p string, content []byte
 	if err := protect(a, p, real); err != nil {
 		return fs.WriteResult{}, err
 	}
+	c, err := l.confine(a, real)
+	if err != nil {
+		return fs.WriteResult{}, err
+	}
+	defer c.Close()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	st, err := os.Stat(real)
+	st, err := c.root.Stat(c.rel)
 	exists := err == nil
 	if exists && st.IsDir() {
 		return fs.WriteResult{}, fmt.Errorf("%w: %s", fs.ErrIsDir, p)
@@ -307,7 +367,7 @@ func (l *Local) Write(ctx context.Context, a fs.Access, p string, content []byte
 	}
 	in := &fs.Intent{Agent: a.Agent, Op: fs.OpWrite, Path: real, Exists: exists, Size: len(content)}
 	if exists && st.Size() <= l.maxRead {
-		if old, err := os.ReadFile(real); err == nil {
+		if old, err := c.root.ReadFile(c.rel); err == nil {
 			in.Lines = fs.ChangedLines(old, content)
 		}
 	}
@@ -318,10 +378,10 @@ func (l *Local) Write(ctx context.Context, a fs.Access, p string, content []byte
 	if exists {
 		prev = st
 	}
-	if err := writeFile(real, content, prev); err != nil {
+	if err := writeFile(c, content, prev); err != nil {
 		return fs.WriteResult{}, err
 	}
-	if st, err := os.Stat(real); err == nil {
+	if st, err := c.root.Stat(c.rel); err == nil {
 		l.remember(a.Agent, real, st)
 	}
 	return fs.WriteResult{Path: real, Created: !exists, Bytes: len(content)}, nil
@@ -344,9 +404,14 @@ func (l *Local) Edit(ctx context.Context, a fs.Access, p, old, new string) (fs.W
 	if err := protect(a, p, real); err != nil {
 		return fs.WriteResult{}, err
 	}
+	c, err := l.confine(a, real)
+	if err != nil {
+		return fs.WriteResult{}, err
+	}
+	defer c.Close()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	st, err := os.Stat(real)
+	st, err := c.root.Stat(c.rel)
 	if err != nil {
 		return fs.WriteResult{}, notFound(err, p)
 	}
@@ -356,7 +421,7 @@ func (l *Local) Edit(ctx context.Context, a fs.Access, p, old, new string) (fs.W
 	if err := l.fresh(a.Agent, real, p, st); err != nil {
 		return fs.WriteResult{}, err
 	}
-	b, err := os.ReadFile(real)
+	b, err := c.root.ReadFile(c.rel)
 	if err != nil {
 		return fs.WriteResult{}, err
 	}
@@ -371,10 +436,10 @@ func (l *Local) Edit(ctx context.Context, a fs.Access, p, old, new string) (fs.W
 	if err := l.intent(ctx, in); err != nil {
 		return fs.WriteResult{}, err
 	}
-	if err := writeFile(real, out, st); err != nil {
+	if err := writeFile(c, out, st); err != nil {
 		return fs.WriteResult{}, err
 	}
-	if st, err := os.Stat(real); err == nil {
+	if st, err := c.root.Stat(c.rel); err == nil {
 		l.remember(a.Agent, real, st)
 	}
 	return fs.WriteResult{Path: real, Bytes: len(out), Replacements: 1}, nil
@@ -385,7 +450,12 @@ func (l *Local) List(_ context.Context, a fs.Access, p string) ([]fs.Info, error
 	if err != nil {
 		return nil, err
 	}
-	ents, err := os.ReadDir(real)
+	c, err := l.confine(a, real)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	ents, err := c.readDir()
 	if err != nil {
 		return nil, notFound(err, p)
 	}
@@ -427,14 +497,19 @@ func (l *Local) Delete(ctx context.Context, a fs.Access, p string, recursive boo
 			}
 		}
 	}
+	c, err := l.confine(a, real)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	st, err := os.Lstat(real)
+	st, err := c.root.Lstat(c.rel)
 	if err != nil {
 		return notFound(err, p)
 	}
 	if st.IsDir() && !recursive {
-		ents, _ := os.ReadDir(real)
+		ents, _ := c.readDir()
 		if len(ents) > 0 {
 			return fmt.Errorf("%s is a non-empty directory; pass recursive to delete it", p)
 		}
@@ -443,9 +518,9 @@ func (l *Local) Delete(ctx context.Context, a fs.Access, p string, recursive boo
 		return err
 	}
 	if st.IsDir() && recursive {
-		err = os.RemoveAll(real)
+		err = c.root.RemoveAll(c.rel)
 	} else {
-		err = os.Remove(real)
+		err = c.root.Remove(c.rel)
 	}
 	if err != nil {
 		return err
@@ -463,7 +538,12 @@ func (l *Local) Stat(_ context.Context, a fs.Access, p string) (fs.Info, error) 
 	if err != nil {
 		return fs.Info{}, err
 	}
-	st, err := os.Stat(real)
+	c, err := l.confine(a, real)
+	if err != nil {
+		return fs.Info{}, err
+	}
+	defer c.Close()
+	st, err := c.root.Stat(c.rel)
 	if err != nil {
 		return fs.Info{}, notFound(err, p)
 	}

@@ -2,6 +2,7 @@ package toolsbasic
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/hedeqiang/crewbase/core/tools"
@@ -36,7 +37,19 @@ func classifyCommand(cmd string, sandboxed bool) string {
 	// Two views: quotes as separators (sees `sh -c 'git push'`) and quotes
 	// removed (keeps `find . -name '*.o' -delete` in one piece).
 	unquoted := strings.NewReplacer("'", "", "\"", "").Replace(cmd)
-	for _, seg := range append(segments(cmd, true), segments(unquoted, false)...) {
+	var segs [][]string
+	for _, view := range [][][]string{segments(cmd, true), segments(unquoted, false)} {
+		vars := assignments(view)
+		for i, seg := range view {
+			seg = expand(seg, vars)
+			segs = append(segs, seg)
+			// `... | xargs git`: the subcommand comes from the input
+			if i > 0 && fedByXargs(seg) {
+				segs = append(segs, append(slices.Clone(seg), view[i-1][1:]...))
+			}
+		}
+	}
+	for _, seg := range segs {
 		c := classifySegment(seg)
 		if c == localDelete {
 			c = tools.CategoryDelete
@@ -72,6 +85,81 @@ func segments(cmd string, quotes bool) [][]string {
 		}
 	}
 	return out
+}
+
+// assignments collects NAME=value words of a command line, so that a
+// program run as $NAME (G=git; $G push) is still seen.
+func assignments(segs [][]string) map[string]string {
+	vars := map[string]string{}
+	for _, f := range segs {
+		for _, w := range f {
+			name, val, ok := strings.Cut(w, "=")
+			if ok && validName(name) && val != "" {
+				vars[name] = val
+			}
+		}
+	}
+	return vars
+}
+
+func validName(s string) bool {
+	if s == "" || (s[0] >= '0' && s[0] <= '9') {
+		return false
+	}
+	for _, r := range s {
+		if r != '_' && !(r >= 'a' && r <= 'z') && !(r >= 'A' && r <= 'Z') && !(r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// expand undoes backslash escapes (g\it is git) and substitutes known
+// variables used as words.
+func expand(f []string, vars map[string]string) []string {
+	out := make([]string, 0, len(f))
+	for _, w := range f {
+		w = strings.ReplaceAll(w, "\\", "")
+		if v, ok := strings.CutPrefix(w, "$"); ok {
+			v = strings.TrimSuffix(strings.TrimPrefix(v, "{"), "}")
+			if val, ok := vars[v]; ok {
+				out = append(out, strings.Fields(val)...)
+				continue
+			}
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+func fedByXargs(f []string) bool {
+	for _, w := range f {
+		if w == "xargs" {
+			return true
+		}
+		if !strings.Contains(w, "=") && w != "sudo" && w != "env" && w != "nohup" && w != "time" && w != "doas" && !strings.HasPrefix(w, "-") {
+			return false
+		}
+	}
+	return false
+}
+
+// gitAlias resolves `git -c alias.NAME=VALUE NAME args` to what runs.
+func gitAlias(f []string, name string, rest []string) []string {
+	for i := 1; i+1 < len(f); i++ {
+		if f[i] != "-c" {
+			continue
+		}
+		k, v, ok := strings.Cut(f[i+1], "=")
+		if !ok || !strings.EqualFold(k, "alias."+name) {
+			continue
+		}
+		if sh, ok := strings.CutPrefix(v, "!"); ok { // a shell command
+			return append(strings.Fields(sh), rest...)
+		}
+		return append(append([]string{"git"}, strings.Fields(v)...), rest...)
+	}
+	return nil
 }
 
 // strip drops env assignments and wrappers (sudo, env, command, nohup,
@@ -132,8 +220,14 @@ func classifySegment(f []string) string {
 	switch prog {
 	case "git":
 		s, rest := sub(f, "-C", "-c", "--git-dir", "--work-tree", "--namespace")
+		if alias := gitAlias(f, s, rest); alias != nil {
+			if filepath.Base(alias[0]) == "git" {
+				return classifySegment(alias)
+			}
+			return classifyCommand(strings.Join(alias, " "), false)
+		}
 		switch s {
-		case "push":
+		case "push", "send-pack", "http-push":
 			return tools.CategoryPush
 		case "clean", "rm":
 			return localDelete
@@ -157,6 +251,8 @@ func classifySegment(f []string) string {
 			s == "release" && r == "create",
 			s == "gist" && r == "create":
 			return tools.CategoryPublish
+		case s == "api":
+			return ghAPI(rest)
 		}
 	case "rm", "rmdir", "unlink", "shred", "srm", "trash":
 		return localDelete
@@ -171,6 +267,10 @@ func classifySegment(f []string) string {
 			return tools.CategoryInstall
 		case "publish":
 			return tools.CategoryPublish
+		case "npm": // yarn npm publish (berry)
+			if r, _ := sub(append([]string{"npm"}, f[2:]...)); r == "publish" {
+				return tools.CategoryPublish
+			}
 		case "":
 			if prog == "yarn" {
 				return tools.CategoryInstall // bare `yarn` installs
@@ -187,6 +287,9 @@ func classifySegment(f []string) string {
 	case "python", "python3":
 		if has(f, "pip") && has(f, "install") {
 			return tools.CategoryInstall
+		}
+		if has(f, "twine") && has(f, "upload") {
+			return tools.CategoryPublish
 		}
 	case "go":
 		s, _ := sub(f)
@@ -209,8 +312,21 @@ func classifySegment(f []string) string {
 			return tools.CategoryPublish
 		}
 	case "docker", "podman":
-		if s, _ := sub(f); s == "push" {
+		// push, image / manifest / compose push; build, buildx … --push
+		s, rest := sub(f, "-H", "--host", "--context", "--config", "-c", "-l", "--log-level")
+		r, rest2 := sub(append([]string{s}, rest...))
+		switch {
+		case s == "push", r == "push" && (s == "image" || s == "manifest" || s == "compose"):
 			return tools.CategoryPush
+		case s == "build" || s == "buildx" || s == "compose" && r == "build":
+			if s == "buildx" {
+				rest = rest2
+			}
+			if slices.ContainsFunc(rest, func(a string) bool {
+				return a == "--push" || strings.HasPrefix(a, "--push=") || strings.Contains(a, "push=true")
+			}) {
+				return tools.CategoryPush
+			}
 		}
 	case "curl":
 		if curlSends(f) {
@@ -232,8 +348,65 @@ func classifySegment(f []string) string {
 	return tools.CategoryExec
 }
 
+// ghAPI classifies `gh api` arguments by the method they send.
+func ghAPI(rest []string) string {
+	method := ""
+	fields := false
+	for i, a := range rest {
+		switch {
+		case (a == "-X" || a == "--method") && i+1 < len(rest):
+			method = rest[i+1]
+		case strings.HasPrefix(a, "--method="):
+			method = strings.TrimPrefix(a, "--method=")
+		case strings.HasPrefix(a, "-X") && len(a) > 2:
+			method = a[2:]
+		case a == "-f" || a == "-F" || a == "--field" || a == "--raw-field" || a == "--input" ||
+			strings.HasPrefix(a, "--field=") || strings.HasPrefix(a, "--raw-field=") || strings.HasPrefix(a, "--input="):
+			fields = true // gh sends POST when given fields
+		}
+	}
+	switch strings.ToUpper(method) {
+	case "DELETE":
+		return tools.CategoryDelete
+	case "GET", "HEAD":
+		return tools.CategoryExec
+	case "":
+		if !fields {
+			return tools.CategoryExec
+		}
+	}
+	if slices.ContainsFunc(rest, func(a string) bool { return strings.HasSuffix(a, "/merge") || strings.HasSuffix(a, "/merges") }) {
+		return tools.CategoryPush
+	}
+	return tools.CategoryPublish
+}
+
+// curlValued are curl's short options that take a value: in a cluster
+// (-sSo out) the rest of the word is that value.
+const curlValued = "ACDEHKPQUYbcehmorTuwxyzdFX"
+
 func curlSends(f []string) bool {
 	for i, a := range f {
+		if len(a) > 2 && a[0] == '-' && a[1] != '-' {
+			for j := 1; j < len(a); j++ {
+				c := a[j]
+				switch {
+				case c == 'd' || c == 'F' || c == 'T':
+					return true
+				case c == 'X':
+					m := a[j+1:]
+					if m == "" && i+1 < len(f) {
+						m = f[i+1]
+					}
+					if m = strings.ToUpper(m); m != "" && m != "GET" && m != "HEAD" {
+						return true
+					}
+				}
+				if strings.IndexByte(curlValued, c) >= 0 {
+					break
+				}
+			}
+		}
 		switch {
 		case a == "-X" || a == "--request":
 			if i+1 < len(f) && strings.ToUpper(f[i+1]) != "GET" && strings.ToUpper(f[i+1]) != "HEAD" {

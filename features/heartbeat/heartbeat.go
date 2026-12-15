@@ -370,6 +370,17 @@ func (s *Service) NudgesToday() int {
 	return s.nudgesTodayLocked(now)
 }
 
+// autoInFlightLocked counts the automatic pulses not answered yet.
+func (s *Service) autoInFlightLocked() int {
+	n := 0
+	for _, p := range s.inFlight {
+		if !p.manual {
+			n++
+		}
+	}
+	return n
+}
+
 func (s *Service) nudgesTodayLocked(now time.Time) int {
 	loc := now.Location()
 	y, m, d := now.Date()
@@ -561,7 +572,8 @@ func (s *Service) pulse(ctx context.Context, agentID string, manual bool) (Pulse
 	s.mu.Lock()
 	cfg := cloneConfig(s.cfg)
 	_, intervalMin, checklist := s.agentSettingsLocked(agentID)
-	nudgesToday := s.nudgesTodayLocked(now)
+	// pulses still being answered may each become a nudge: they count
+	nudgesToday := s.nudgesTodayLocked(now) + s.autoInFlightLocked()
 	dismissed := s.recentDismissedLocked(agentID, now)
 	s.mu.Unlock()
 
@@ -862,6 +874,15 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 	}
 
 	s.mu.Lock()
+	// Pulses started together all passed the budget check before any
+	// ended: the budget holds here, where a nudge is made.
+	if (!hasFP || !fp.manual) && s.nudgesTodayLocked(now) >= s.cfg.MaxNudgesPerDay {
+		rt := s.runtimeLocked(agentID)
+		rt.lastOutcome = OutcomeSkippedBudget
+		s.mu.Unlock()
+		s.emitChanged(agentID)
+		return
+	}
 	s.nudges = append(s.nudges, n)
 	if len(s.nudges) > MaxNudges {
 		s.nudges = s.nudges[len(s.nudges)-MaxNudges:]

@@ -204,9 +204,15 @@ func TestInboundFanOut(t *testing.T) {
 	if _, out := post(t, u, body, h); out["status"] != webhooks.StDuplicate {
 		t.Fatal(out)
 	}
-	// a new delivery for the same repository within the cooldown: held
-	h2 := map[string]string{"X-Hub-Signature-256": ghSig(secret, body), "X-GitHub-Event": "check_run", "X-GitHub-Delivery": "d-2"}
-	if _, out := post(t, u, body, h2); out["status"] != webhooks.StCooldown {
+	// the same signed request under a new (unsigned) delivery id: a replay
+	replay := map[string]string{"X-Hub-Signature-256": ghSig(secret, body), "X-GitHub-Event": "check_run", "X-GitHub-Delivery": "d-forged"}
+	if _, out := post(t, u, body, replay); out["status"] != webhooks.StDuplicate {
+		t.Fatal(out)
+	}
+	// a new event for the same repository within the cooldown: held
+	body2 := []byte(`{"action":"completed","check_run":{"name":"lint","conclusion":"failure"},"repository":{"full_name":"acme/api"}}`)
+	h2 := map[string]string{"X-Hub-Signature-256": ghSig(secret, body2), "X-GitHub-Event": "check_run", "X-GitHub-Delivery": "d-2"}
+	if _, out := post(t, u, body2, h2); out["status"] != webhooks.StCooldown {
 		t.Fatal(out)
 	}
 	// a passing run: filtered by the condition
@@ -215,7 +221,8 @@ func TestInboundFanOut(t *testing.T) {
 		t.Fatal(out)
 	}
 	// an event type not listed: filtered
-	if _, out := post(t, u, okBody, map[string]string{"X-Hub-Signature-256": ghSig(secret, okBody), "X-GitHub-Event": "push", "X-GitHub-Delivery": "d-4"}); out["status"] != webhooks.StFiltered {
+	pushBody := []byte(`{"ref":"refs/heads/main","repository":{"full_name":"acme/web"}}`)
+	if _, out := post(t, u, pushBody, map[string]string{"X-Hub-Signature-256": ghSig(secret, pushBody), "X-GitHub-Event": "push", "X-GitHub-Delivery": "d-4"}); out["status"] != webhooks.StFiltered {
 		t.Fatal(out)
 	}
 	// replay: dry shows the targets without running them

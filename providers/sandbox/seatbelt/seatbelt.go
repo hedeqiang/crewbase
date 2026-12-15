@@ -138,6 +138,7 @@ func (s *Seatbelt) Profile(p sandbox.Policy, env []string) (string, []string) {
 	}
 	// Protected roots come last: in seatbelt the last matching rule wins,
 	// so they stay read-only even inside an allowed temp dir.
+	held := map[string]bool{}
 	for i, r := range p.ProtectedRoots {
 		r = resolve(r)
 		if r == "" || r == "/" {
@@ -146,6 +147,20 @@ func (s *Seatbelt) Profile(p sandbox.Policy, env []string) (string, []string) {
 		key := fmt.Sprintf("PROTECTED_ROOT_%d", i)
 		params = append(params, "-D", key+"="+r)
 		fmt.Fprintf(&b, "(deny file-write* (subpath (param %q)))\n", key)
+		// Rules match paths, not files: renaming a folder above a protected
+		// path (mv .git .gx) would move it out from under its rule, to be
+		// rewritten and moved back. The folders between it and the
+		// writable root it is in keep their names (what is inside them is
+		// still writable).
+		for d := filepath.Dir(r); d != r && insideAny(d, seen); r, d = d, filepath.Dir(d) {
+			if held[d] {
+				continue
+			}
+			held[d] = true
+			key := fmt.Sprintf("PROTECTED_DIR_%d", len(held)-1)
+			params = append(params, "-D", key+"="+d)
+			fmt.Fprintf(&b, "(deny file-write* (literal (param %q)))\n", key)
+		}
 	}
 	// Deny reading Crewbase's own secret files (vault, token, relay key).
 	for i, r := range sensitiveReadPaths(env) {
@@ -296,3 +311,13 @@ var Plugin = kernel.Register(kernel.Spec{
 		return c.Provide(sandbox.ServiceKey, New(cfg))
 	},
 })
+
+// insideAny reports whether dir is strictly inside one of roots.
+func insideAny(dir string, roots map[string]bool) bool {
+	for r := range roots {
+		if strings.HasPrefix(dir, r+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
+}

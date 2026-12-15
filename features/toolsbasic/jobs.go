@@ -21,6 +21,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/shell"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -40,7 +41,8 @@ type job struct {
 	Command string
 	Started time.Time
 
-	cancel context.CancelFunc
+	cancel  context.CancelFunc
+	secrets []string // values given through bash's secrets, kept out of reports
 
 	mu       sync.Mutex
 	log      []byte // latest output, interleaved, at most jobLogBytes
@@ -132,7 +134,7 @@ func (js *jobs) get(agentID, id string) (*job, bool) {
 }
 
 // start runs req in the background for call.
-func (js *jobs) start(call tools.Call, command string, req shell.ExecRequest) (tools.Result, error) {
+func (js *jobs) start(call tools.Call, command string, req shell.ExecRequest, secrets []string) (tools.Result, error) {
 	running := 0
 	for _, j := range js.forAgent(call.Agent) {
 		j.mu.Lock()
@@ -149,7 +151,7 @@ func (js *jobs) start(call tools.Call, command string, req shell.ExecRequest) (t
 	id := fmt.Sprintf("job%d", js.seq)
 	js.mu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
-	j := &job{ID: id, Agent: call.Agent, Command: command, Started: time.Now(), cancel: cancel}
+	j := &job{ID: id, Agent: call.Agent, Command: command, Started: time.Now(), cancel: cancel, secrets: secrets}
 	if call.Session != nil {
 		j.Session = call.Session.ID()
 	}
@@ -222,7 +224,10 @@ func (js *jobs) report(j *job) {
 		b.WriteString("The sandbox blocked an operation of this command; do not retry it unchanged.\n")
 	}
 	b.WriteString("If this is part of your active plan, proceed to the next step; if it failed, diagnose from the output. Otherwise report the result concisely to the user without inventing extra work.")
-	_, _ = a.Enqueue(agent.Input{Session: j.Session, Text: b.String(), From: "job", Tag: "job:" + j.ID})
+	// A report is a message, not a tool result: the redaction of tool
+	// results does not see it, and it is saved and sent to the model as is.
+	text := redact.With(redact.Redact(b.String()), j.secrets)
+	_, _ = a.Enqueue(agent.Input{Session: j.Session, Text: text, From: "job", Tag: "job:" + j.ID})
 }
 
 func (js *jobs) tools() []*tools.Tool {

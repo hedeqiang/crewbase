@@ -745,7 +745,13 @@ func (a *Adapter) streamChat(ctx context.Context, req llm.Request, onChunk func(
 			if c.Index != 0 {
 				continue
 			}
-			if r := extraString(c.Delta.JSON.ExtraFields, "reasoning_content") + extraString(c.Delta.JSON.ExtraFields, "reasoning"); r != "" {
+			// the two names are aliases: servers that send both (vLLM keeps
+			// the old one for compatibility) send the same text twice
+			r := extraString(c.Delta.JSON.ExtraFields, "reasoning_content")
+			if r == "" {
+				r = extraString(c.Delta.JSON.ExtraFields, "reasoning")
+			}
+			if r != "" {
 				thinking.WriteString(r)
 				if err := onChunk(llm.Chunk{Type: "thinking", Text: r}); err != nil {
 					return llm.Response{}, err
@@ -885,14 +891,19 @@ var Plugin = kernel.Register(kernel.Spec{
 //   - every chunk carries the stream's first id (some gateways give each
 //     chunk its own, or end with a usage chunk of id ""; the accumulator
 //     refuses a stream whose id changes);
-//   - a tool call sent without an index gets one (a missing index reads as
-//     0, which merged whole calls sent one after another into one): a new
-//     id is the next call, no id continues the last.
+//   - every tool call gets its own index, whatever the server sent: some
+//     send none (which reads as 0 and merged whole calls sent one after
+//     another), some restart at 0 for each whole call, some interleave
+//     calls by id. A new id that comes with a function name is a new call
+//     (one at an index already used included); an id seen before is its
+//     own call again; a delta with no id continues the call at its index,
+//     or with no index the last call.
 type chunkNorm struct {
-	id     string
-	last   int // index of the last tool call of choice 0
-	lastID string
-	next   int // the index a new call gets
+	id    string
+	byID  map[string]int // call id → our index
+	byIdx map[int64]int  // the server's index → our index of its latest call
+	last  int            // our index of the last call
+	next  int            // the index a new call gets
 }
 
 func (n *chunkNorm) fix(ch *sdk.ChatCompletionChunk) {
@@ -902,6 +913,9 @@ func (n *chunkNorm) fix(ch *sdk.ChatCompletionChunk) {
 	if n.id != "" {
 		ch.ID = n.id
 	}
+	if n.byID == nil {
+		n.byID, n.byIdx = map[string]int{}, map[int64]int{}
+	}
 	for i := range ch.Choices {
 		if ch.Choices[i].Index != 0 {
 			continue
@@ -909,18 +923,31 @@ func (n *chunkNorm) fix(ch *sdk.ChatCompletionChunk) {
 		tcs := ch.Choices[i].Delta.ToolCalls
 		for j := range tcs {
 			tc := &tcs[j]
-			if tc.JSON.Index.Valid() {
-				n.last, n.lastID = int(tc.Index), tc.ID
-				if int(tc.Index) >= n.next {
-					n.next = int(tc.Index) + 1
-				}
-				continue
+			hasIdx := tc.JSON.Index.Valid()
+			idx, known := -1, false
+			if tc.ID != "" {
+				idx, known = n.byID[tc.ID]
 			}
-			if tc.ID != "" && (n.next == 0 || tc.ID != n.lastID) {
-				n.last, n.lastID = n.next, tc.ID
+			if !known && hasIdx {
+				if at, ok := n.byIdx[tc.Index]; ok && (tc.ID == "" || tc.Function.Name == "") {
+					idx, known = at, true // more of the call at this index
+				}
+			}
+			if !known && !hasIdx && tc.ID == "" && n.next > 0 {
+				idx, known = n.last, true
+			}
+			if !known {
+				idx = n.next
 				n.next++
 			}
-			tc.Index = int64(n.last)
+			if tc.ID != "" {
+				n.byID[tc.ID] = idx
+			}
+			if hasIdx {
+				n.byIdx[tc.Index] = idx
+			}
+			n.last = idx
+			tc.Index = int64(idx)
 		}
 	}
 }

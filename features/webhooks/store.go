@@ -115,8 +115,9 @@ type Delivery struct {
 	Sub      string            `json:"subscription,omitempty"` // out
 	Name     string            `json:"name"`                   // the endpoint's / subscription's
 	Event    string            `json:"event,omitempty"`
-	Key      string            `json:"key,omitempty"` // provider delivery id (in) / the id we sent (out)
-	Via      string            `json:"via,omitempty"` // direct | relay | replay | tool
+	Key      string            `json:"key,omitempty"`    // provider delivery id (in) / the id we sent (out)
+	Digest   string            `json:"digest,omitempty"` // the signed body's, when Key is not signed (in)
+	Via      string            `json:"via,omitempty"`    // direct | relay | replay | tool
 	Status   string            `json:"status"`
 	Error    string            `json:"error,omitempty"`
 	Code     int               `json:"code,omitempty"` // the response status (out)

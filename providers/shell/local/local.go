@@ -251,7 +251,7 @@ func (l *Local) run(ctx context.Context, conf sandbox.Confined, cwd string, time
 		res.Cancelled = true
 	}
 	if res.TimedOut || res.Cancelled {
-		killGroup(pid)
+		killTree(pid)
 		if conf.Kill != nil {
 			conf.Kill()
 		}

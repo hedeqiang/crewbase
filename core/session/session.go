@@ -1115,6 +1115,8 @@ func (s *Store) Fork(src *Session, uptoSeq int64, meta Meta) (*Session, error) {
 		data := renumber(e, at)
 		ne, err := ns.Append(e.Type, e.Agent, data)
 		if err != nil {
+			// a half-copied branch would read as a cut-short conversation
+			_ = ns.UpdateMeta(func(m *Meta) { m.Deleted = true })
 			return nil, err
 		}
 		olds, news = append(olds, e.Seq), append(news, ne.Seq)

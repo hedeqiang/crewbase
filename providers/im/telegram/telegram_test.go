@@ -37,6 +37,8 @@ type fakeBot struct {
 	edits   []map[string]any
 	answers []map[string]any
 	badAuth int
+	offsets []int // of each getUpdates call
+	failGet int   // getUpdates calls left to fail
 }
 
 func newFakeBot(t *testing.T) (*fakeBot, *httptest.Server) {
@@ -67,6 +69,18 @@ func (f *fakeBot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(map[string]any{"id": 999, "is_bot": true, "first_name": "Crew", "username": "crew_bot"})
 	case "getUpdates":
 		offset := int(body["offset"].(float64))
+		f.mu.Lock()
+		f.offsets = append(f.offsets, offset)
+		fail := f.failGet > 0
+		if fail {
+			f.failGet--
+		}
+		f.mu.Unlock()
+		if fail {
+			w.WriteHeader(502)
+			io.WriteString(w, `{"ok":false,"error_code":502,"description":"Bad Gateway"}`)
+			return
+		}
 		deadline := time.After(time.Duration(body["timeout"].(float64)) * time.Second)
 		for {
 			f.mu.Lock()
@@ -473,5 +487,34 @@ func TestApprovalCardsFollowTheBoundTeam(t *testing.T) {
 	card := lastSent(t, bot, 1)
 	if !strings.Contains(card["text"].(string), "Opsy 等你批准") {
 		t.Fatalf("the bound team's card: %v", card)
+	}
+}
+
+// A dropped poll reconnects where it left off: updates already handled are
+// not fetched and handled again (a help text or button answered twice).
+func TestReconnectResumesAfterHandledUpdates(t *testing.T) {
+	_, bot := setup(t, false)
+	bot.say(7, 1, "hello", 0)
+	polledPast := func(n int) bool {
+		bot.mu.Lock()
+		defer bot.mu.Unlock()
+		return len(bot.offsets) > 0 && bot.offsets[len(bot.offsets)-1] > n
+	}
+	imtest.Eventually(t, func() bool { return polledPast(1) })
+	bot.mu.Lock()
+	bot.failGet = 1
+	before := len(bot.offsets)
+	bot.mu.Unlock()
+	bot.say(7, 2, "again", 0) // wakes the poll, which fails
+	imtest.Eventually(t, func() bool {
+		bot.mu.Lock()
+		defer bot.mu.Unlock()
+		return len(bot.offsets) >= before+2
+	})
+	bot.mu.Lock()
+	after := bot.offsets[before+1]
+	bot.mu.Unlock()
+	if after < 2 {
+		t.Fatalf("poll after reconnect asked from offset %d: handled updates are fetched again", after)
 	}
 }

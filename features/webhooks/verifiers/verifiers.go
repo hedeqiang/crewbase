@@ -53,6 +53,10 @@ var (
 type Result struct {
 	Delivery string // the provider's delivery id ("" = none)
 	Event    string // the event type (github: pull_request, stripe: invoice.paid…)
+	// Digest names the signed body when Delivery is not signed and nothing
+	// else bounds a replay: a captured request sent again under a new
+	// delivery id is still the same delivery.
+	Digest string
 }
 
 // Verify checks req against secret for provider.
@@ -69,7 +73,8 @@ func Verify(provider, secret string, h http.Header, body []byte, now time.Time) 
 		if !equalHex(strings.TrimPrefix(sig, "sha256="), mac(secret, body)) {
 			return Result{}, ErrMismatch
 		}
-		return Result{Delivery: h.Get("X-GitHub-Delivery"), Event: h.Get("X-GitHub-Event")}, nil
+		sum := sha256.Sum256(body)
+		return Result{Delivery: h.Get("X-GitHub-Delivery"), Event: h.Get("X-GitHub-Event"), Digest: hex.EncodeToString(sum[:])}, nil
 	case GitLab:
 		tok := h.Get("X-Gitlab-Token")
 		if tok == "" {

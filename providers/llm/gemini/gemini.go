@@ -137,7 +137,7 @@ func (a *Adapter) client(ctx context.Context) (*genai.Client, string, error) {
 	cl, err := genai.NewClient(ctx, &genai.ClientConfig{
 		APIKey:     key,
 		Backend:    genai.BackendGeminiAPI,
-		HTTPClient: a.httpClient,
+		HTTPClient: withoutSSEComments(a.httpClient),
 		HTTPOptions: genai.HTTPOptions{
 			BaseURL:    a.baseURL,
 			APIVersion: a.apiVersion,

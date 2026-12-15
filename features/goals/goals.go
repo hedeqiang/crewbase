@@ -1005,16 +1005,16 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 		changedStatus string
 	)
 	switch {
-	case e.Unsuccessful():
+	case e.Unsuccessful() && (e.StopReason != agentloop.StopMaxSteps || !g.Authorized):
 		blockedCode, blockedDetail = CodeError, e.Error
 		s.blockLocked(ss, g, blockedCode, blockedDetail)
 	case e.Status == "cancelled":
 		if s.status(ss, g, StatusData{Status: StatusPaused, By: "stop"}) == nil {
 			changedStatus = StatusPaused
 		}
-	case e.Status == "completed" && e.Error != "" && g.Authorized:
-		// The loop's step cap ended the turn while the goal is still open:
-		// continue in a new turn, counting it as a round.
+	case e.StopReason == agentloop.StopMaxSteps && g.Authorized:
+		// The loop's step cap ended the turn (reported as failed) while the
+		// goal is still open: continue in a new turn, counting it as a round.
 		if code, detail, exceeded := s.checkBudget(g); exceeded {
 			blockedCode, blockedDetail = code, detail
 			s.blockLocked(ss, g, blockedCode, blockedDetail)
