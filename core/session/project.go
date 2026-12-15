@@ -2,8 +2,8 @@ package session
 
 import (
 	"fmt"
+	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -304,7 +304,7 @@ type DeriveOptions struct {
 
 // DeriveMessagesWith is DeriveMessages with options.
 func DeriveMessagesWith(events []Event, agent string, names map[string]string, opt DeriveOptions) []llm.Message {
-	return buildProjCache(events, agent, names, "", opt).msgs
+	return buildProjCache(events, agent, names, opt).msgs
 }
 
 type projKey struct {
@@ -314,7 +314,9 @@ type projKey struct {
 
 type projCache struct {
 	n              int // raw event count incorporated from the log
-	namesKey       string
+	names          map[string]string
+	attachmentMsgs []int // messages that need private copies for hydration
+	checked        int   // number of messages already checked for attachments
 	isolated       bool
 	compSeq        int64
 	compUpto       int64
@@ -333,82 +335,50 @@ type projCache struct {
 // in O(Δ) rather than re-scanning and re-unmarshaling the full session log.
 func (ss *Session) DeriveMessages(agent string, names map[string]string, opt DeriveOptions) []llm.Message {
 	key := projKey{agent: agent, appendOnly: opt.AppendOnly}
-	nk := namesKey(names)
 
 	ss.projMu.Lock()
 	defer ss.projMu.Unlock()
 
 	c := ss.projs[key]
-	// events are append-only and never modified: the shared view needs no copy
 	all := ss.view()
-	n := len(all)
-	if c != nil && c.namesKey == nk && c.n == n {
-		return cloneProjected(c.msgs)
-	}
-	if c != nil && c.namesKey == nk && n > c.n {
-		if c.advance(all[c.n:n], agent, names, opt) {
-			c.n = n
-			return cloneProjected(c.msgs)
+	if c == nil || !maps.Equal(c.names, names) || len(all) < c.n ||
+		(len(all) > c.n && !c.advance(all[c.n:], agent, names, opt)) {
+		c = buildProjCache(all, agent, names, opt)
+		c.names = maps.Clone(names)
+		if ss.projs == nil {
+			ss.projs = map[projKey]*projCache{}
 		}
-		// Fallback to full rebuild.
+		ss.projs[key] = c
 	}
-
-	c = buildProjCache(all, agent, names, nk, opt)
-	c.n = n
-	if ss.projs == nil {
-		ss.projs = map[projKey]*projCache{}
-	}
-	ss.projs[key] = c
-	return cloneProjected(c.msgs)
+	c.n = len(all)
+	return c.snapshot()
 }
 
-func namesKey(names map[string]string) string {
-	if len(names) == 0 {
-		return ""
-	}
-	keys := make([]string, 0, len(names))
-	for k := range names {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	var b strings.Builder
-	for _, k := range keys {
-		v := names[k]
-		b.WriteString(strconv.Itoa(len(k)))
-		b.WriteByte(':')
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(strconv.Itoa(len(v)))
-		b.WriteByte(':')
-		b.WriteString(v)
-		b.WriteByte(';')
-	}
-	return b.String()
-}
-
-// cloneProjected returns a caller-safe copy of msgs so in-place mutations
-// (such as Hydrator.Hydrate populating Attachment.Data/Text or ToolResult.Attachments)
-// never mutate cached slices or structs.
-func cloneProjected(msgs []llm.Message) []llm.Message {
-	if len(msgs) == 0 {
+// snapshot copies the message headers and only the parts hydration can
+// mutate. Earlier messages are sealed. Only the last user message can grow.
+func (c *projCache) snapshot() []llm.Message {
+	if len(c.msgs) == 0 {
 		return nil
 	}
-	out := make([]llm.Message, len(msgs))
-	copy(out, msgs)
-	for i := range out {
-		needsClone := false
-		for j := range out[i].Parts {
-			p := &out[i].Parts[j]
+	last := len(c.msgs) - 1
+	for c.checked < len(c.msgs) {
+		i := c.checked
+		for _, p := range c.msgs[i].Parts {
 			if p.Attachment != nil || (p.ToolResult != nil && len(p.ToolResult.Attachments) > 0) {
-				needsClone = true
+				c.attachmentMsgs = append(c.attachmentMsgs, i)
 				break
 			}
 		}
-		if !needsClone {
-			continue
-		}
-		parts := make([]llm.Part, len(out[i].Parts))
-		copy(parts, out[i].Parts)
+		c.checked++
+	}
+	// Seal the published tail. The first merge in the next batch must
+	// detach from this snapshot, but later merges can reuse the new slice.
+	if c.msgs[last].Role == llm.RoleUser {
+		c.msgs[last].Parts = slices.Clip(c.msgs[last].Parts)
+	}
+	out := slices.Clone(c.msgs)
+	for _, i := range c.attachmentMsgs {
+		parts := slices.Clone(out[i].Parts)
 		for j := range parts {
 			if parts[j].Attachment != nil {
 				at := *parts[j].Attachment
@@ -425,9 +395,8 @@ func cloneProjected(msgs []llm.Message) []llm.Message {
 	return out
 }
 
-func buildProjCache(events []Event, agent string, names map[string]string, nk string, opt DeriveOptions) *projCache {
+func buildProjCache(events []Event, agent string, names map[string]string, opt DeriveOptions) *projCache {
 	c := &projCache{
-		namesKey:     nk,
 		results:      map[string]llm.ToolResult{},
 		images:       map[string]bool{},
 		emittedCalls: map[string]bool{},
@@ -448,7 +417,7 @@ func buildProjCache(events []Event, agent string, names map[string]string, nk st
 		events = kept
 	}
 	if opt.AppendOnly {
-		events, c.lateOpen, c.hasPendingLate = lateAfterStepsState(events, agent)
+		events, c.lateOpen, c.hasPendingLate = lateAfterStepsState(events, agent, false)
 	}
 	// find the latest compaction for this agent
 	var comp *CompactionData
@@ -475,11 +444,15 @@ func buildProjCache(events []Event, agent string, names map[string]string, nk st
 	if comp != nil && !opt.AppendOnly {
 		c.msgs = append(c.msgs, llm.TextMessage(llm.RoleUser, SummaryHeader+"\n"+comp.Summary))
 	}
+	var resultIDs []string
 	for _, e := range events {
 		if e.Type == TypeToolResult && e.Agent == agent {
 			var r llm.ToolResult
 			if e.Decode(&r) == nil {
 				c.results[r.CallID] = r
+				if comp == nil || e.Seq > comp.UptoSeq {
+					resultIDs = append(resultIDs, r.CallID)
+				}
 			}
 		}
 	}
@@ -497,14 +470,12 @@ func buildProjCache(events []Event, agent string, names map[string]string, nk st
 	}
 	// only the latest few tool images reach the model (screenshots are
 	// large; older ones stay in the workspace, named in their result text)
-	for i := len(events) - 1; i >= 0 && (opt.AppendOnly || len(c.images) < MaxToolImages); i-- {
-		e := events[i]
-		if e.Type != TypeToolResult || e.Agent != agent || (comp != nil && e.Seq <= comp.UptoSeq) {
-			continue
-		}
-		var r llm.ToolResult
-		if e.Decode(&r) == nil && len(c.results[r.CallID].Attachments) > 0 {
-			c.images[r.CallID] = true
+	for _, id := range slices.Backward(resultIDs) {
+		if len(c.results[id].Attachments) > 0 {
+			c.images[id] = true
+			if !opt.AppendOnly && len(c.images) == MaxToolImages {
+				break
+			}
 		}
 	}
 	stopped := stoppedRequests(events, agent)
@@ -523,23 +494,15 @@ func buildProjCache(events []Event, agent string, names map[string]string, nk st
 }
 
 // advance incorporates delta events into c in O(Δ). It returns false when any
-// delta event retroactively changes earlier history and requires a full rebuild.
+// delta event changes earlier history. The caller discards the entire cache
+// on false, so new results can be indexed directly, including duplicate checks.
 func (c *projCache) advance(delta []Event, agent string, names map[string]string, opt DeriveOptions) bool {
 	if c.n == 0 || c.hasPendingLate {
 		return false
 	}
-	gOpen := c.greetingOpen
-	var deltaResults []llm.ToolResult
-	var deltaResultIDs map[string]struct{}
-	var newImages []string
-
 	for _, e := range delta {
 		switch e.Type {
-		case TypeRewind:
-			if e.Agent == agent || e.Agent == "" {
-				return false
-			}
-		case TypeCompaction:
+		case TypeRewind, TypeCompaction:
 			if e.Agent == agent || e.Agent == "" {
 				return false
 			}
@@ -552,10 +515,10 @@ func (c *projCache) advance(delta []Event, agent string, names map[string]string
 				var m struct {
 					Tag string `json:"tag"`
 				}
-				gOpen = e.Decode(&m) == nil && m.Tag == greetingTag
+				c.greetingOpen = e.Decode(&m) == nil && m.Tag == greetingTag
 			}
 		case TypeTurnEnd:
-			if e.Agent == agent && gOpen {
+			if e.Agent == agent && c.greetingOpen {
 				return false
 			}
 			if agent == "" || e.Agent == agent {
@@ -567,73 +530,29 @@ func (c *projCache) advance(delta []Event, agent string, names map[string]string
 				}
 			}
 			if e.Agent == agent {
-				gOpen = false
+				c.greetingOpen = false
 			}
 		case TypeToolResult:
-			if e.Agent == agent {
-				var r llm.ToolResult
-				if e.Decode(&r) == nil {
-					if c.emittedCalls[r.CallID] {
-						return false
-					}
-					if _, exists := c.results[r.CallID]; exists {
-						return false
-					}
-					if deltaResultIDs == nil {
-						deltaResultIDs = map[string]struct{}{}
-					}
-					if _, dup := deltaResultIDs[r.CallID]; dup {
-						return false
-					}
-					deltaResultIDs[r.CallID] = struct{}{}
-					deltaResults = append(deltaResults, r)
-					if len(r.Attachments) > 0 && (c.compSeq == 0 || e.Seq > c.compUpto) {
-						newImages = append(newImages, r.CallID)
-					}
+			var r llm.ToolResult
+			if e.Agent != agent || e.Decode(&r) != nil {
+				continue
+			}
+			if _, exists := c.results[r.CallID]; exists || c.emittedCalls[r.CallID] {
+				return false
+			}
+			c.results[r.CallID] = r
+			if len(r.Attachments) > 0 && (c.compSeq == 0 || e.Seq > c.compUpto) {
+				c.images[r.CallID] = true
+				if !opt.AppendOnly && len(c.images) > MaxToolImages {
+					return false
 				}
 			}
 		}
 	}
-	if !opt.AppendOnly && len(newImages) > 0 && len(c.images)+len(newImages) > MaxToolImages {
-		return false
-	}
-
-	// Commit incremental state updates.
-	c.greetingOpen = gOpen
-	for _, r := range deltaResults {
-		c.results[r.CallID] = r
-	}
-	for _, id := range newImages {
-		c.images[id] = true
-	}
-
 	ordered := delta
 	if opt.AppendOnly {
-		ordered = make([]Event, 0, len(delta))
-		var late []Event
-		open := c.lateOpen
-		for _, e := range delta {
-			mine := e.Agent == agent
-			switch {
-			case e.Type == TypeStepStart && mine, e.Type == TypeTurnEnd && mine:
-				ordered = append(append(ordered, late...), e)
-				late, open = nil, e.Type == TypeStepStart
-			case e.Type == TypeAssistantMessage && mine:
-				ordered = append(append(ordered, e), late...)
-				late, open = nil, false
-			case open && (e.Type == TypeUserMessage || e.Type == TypeInject || e.Type == TypeAssistantMessage):
-				late = append(late, e)
-			default:
-				ordered = append(ordered, e)
-			}
-		}
-		if len(late) > 0 {
-			ordered = append(ordered, late...)
-			c.hasPendingLate = true
-		}
-		c.lateOpen = open
+		ordered, c.lateOpen, c.hasPendingLate = lateAfterStepsState(delta, agent, c.lateOpen)
 	}
-
 	for _, e := range ordered {
 		if c.compSeq != 0 && e.Seq <= c.compUpto {
 			continue
@@ -645,13 +564,8 @@ func (c *projCache) advance(delta []Event, agent string, names map[string]string
 
 func (c *projCache) appendUser(text string) {
 	if n := len(c.msgs); n > c.sealed && c.msgs[n-1].Role == llm.RoleUser && len(c.msgs[n-1].Parts) > 0 && c.msgs[n-1].Parts[0].Type == "text" {
-		// Allocate a fresh Parts slice so previously returned shallow copies
-		// never alias or race with newly appended parts.
-		old := c.msgs[n-1].Parts
-		parts := make([]llm.Part, len(old)+1)
-		copy(parts, old)
-		parts[len(old)] = llm.Part{Type: "text", Text: "\n\n" + text}
-		c.msgs[n-1].Parts = parts
+		last := &c.msgs[n-1]
+		last.Parts = append(last.Parts, llm.Part{Type: "text", Text: "\n\n" + text})
 		return
 	}
 	c.msgs = append(c.msgs, llm.TextMessage(llm.RoleUser, text))
@@ -706,14 +620,15 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 		// the addressed agent gets them (they live in its workspace).
 		if len(m.Attachments) > 0 && (m.To == "" || m.To == agent) {
 			last := &c.msgs[len(c.msgs)-1]
-			old := last.Parts
-			parts := make([]llm.Part, len(old), len(old)+len(m.Attachments))
-			copy(parts, old)
-			for _, at := range m.Attachments {
-				at := at
-				parts = append(parts, llm.Part{Type: llm.PartAttachment, Attachment: &at})
+			// A merged user message can acquire its first attachment
+			// after an earlier snapshot already checked it.
+			i := len(c.msgs) - 1
+			if i < c.checked && (len(c.attachmentMsgs) == 0 || c.attachmentMsgs[len(c.attachmentMsgs)-1] != i) {
+				c.attachmentMsgs = append(c.attachmentMsgs, i)
 			}
-			last.Parts = parts
+			for j := range m.Attachments {
+				last.Parts = append(last.Parts, llm.Part{Type: llm.PartAttachment, Attachment: &m.Attachments[j]})
+			}
 		}
 	case TypeInject:
 		if e.Agent != "" && e.Agent != agent {
@@ -741,7 +656,8 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 			}
 			return
 		}
-		msg := llm.Message{Role: llm.RoleAssistant}
+		// The decoded parts belong to this projection. Filter in place.
+		msg := llm.Message{Role: llm.RoleAssistant, Parts: m.Message.Parts[:0]}
 		for _, p := range m.Message.Parts {
 			// Plain thinking text is not sent back; thinking that carries
 			// provider data (signatures) must round-trip to that provider,
@@ -754,6 +670,7 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 			}
 			msg.Parts = append(msg.Parts, p)
 		}
+		clear(m.Message.Parts[len(msg.Parts):])
 		if len(msg.Parts) == 0 {
 			return
 		}
@@ -761,7 +678,11 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 		// Results follow in call order; calls that never got a result
 		// are closed as interrupted.
 		var seen []llm.Part
-		for _, tc := range msg.ToolCalls() {
+		for _, part := range msg.Parts {
+			tc := part.ToolCall
+			if part.Type != "tool_call" || tc == nil {
+				continue
+			}
 			c.emittedCalls[tc.ID] = true
 			r, ok := c.results[tc.ID]
 			if !ok {
@@ -792,31 +713,42 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 	}
 }
 
-// lateAfterSteps moves what arrived while a step of agent was being
+// lateAfterStepsState moves what arrived while a step of agent was being
 // answered (a person's message, an injection, another agent's reply in a
 // channel) after that step's reply: the step's request did not have it,
 // so in front of the reply it would change the history before it (and
 // a message would merge into the one the request ended with). What
 // arrived during a step that never got a reply goes before the next step
 // (or the end of the turn).
-func lateAfterStepsState(events []Event, agent string) ([]Event, bool, bool) {
-	out := make([]Event, 0, len(events))
-	var late []Event
-	open := false
-	for _, e := range events {
+func lateAfterStepsState(events []Event, agent string, open bool) ([]Event, bool, bool) {
+	var out, late []Event
+	for i, e := range events {
 		mine := e.Agent == agent
 		switch {
-		case e.Type == TypeStepStart && mine, e.Type == TypeTurnEnd && mine:
-			out = append(append(out, late...), e)
+		case mine && (e.Type == TypeStepStart || e.Type == TypeTurnEnd):
+			out = append(out, late...)
 			late, open = nil, e.Type == TypeStepStart
-		case e.Type == TypeAssistantMessage && mine:
-			out = append(append(out, e), late...)
+		case mine && e.Type == TypeAssistantMessage:
+			if out != nil {
+				out = append(append(out, e), late...)
+			}
 			late, open = nil, false
+			continue
 		case open && (e.Type == TypeUserMessage || e.Type == TypeInject || e.Type == TypeAssistantMessage):
+			// The usual case has no late arrivals and needs no copy.
+			if out == nil {
+				out = make([]Event, i, len(events))
+				copy(out, events[:i])
+			}
 			late = append(late, e)
-		default:
+			continue
+		}
+		if out != nil {
 			out = append(out, e)
 		}
+	}
+	if out == nil {
+		return events, open, false
 	}
 	hasPending := len(late) > 0
 	return append(out, late...), open, hasPending
@@ -850,34 +782,37 @@ const turnCancelled = "cancelled"
 // assistant message, when its turn then ended as cancelled. Messages the
 // agent already answered (partial output, tool calls) stay as they are.
 func stoppedRequests(events []Event, agent string) map[int64]bool {
-	pending := map[string][]int64{} // agent -> unanswered user messages
-	out := map[int64]bool{}
-	for _, e := range events {
+	// Walk backwards from cancelled turns to the preceding reply or turn
+	// boundary. Ordinary sessions need no second decode of user messages.
+	cancelled := map[string]bool{}
+	var out map[int64]bool
+	for _, e := range slices.Backward(events) {
 		switch e.Type {
-		case TypeUserMessage:
-			var m UserMessage
-			if e.Decode(&m) == nil {
-				if m.To != "" {
-					pending[m.To] = append(pending[m.To], e.Seq)
-				}
-				for _, a := range m.Also {
-					if a != "" && a != m.To {
-						pending[a] = append(pending[a], e.Seq)
-					}
-				}
-			}
-		case TypeAssistantMessage:
-			delete(pending, e.Agent)
 		case TypeTurnEnd:
+			if e.Agent == "" || (agent != "" && e.Agent != agent) {
+				continue
+			}
 			var te struct {
 				Status string `json:"status"`
 			}
-			if e.Decode(&te) == nil && te.Status == turnCancelled && (agent == "" || e.Agent == agent) {
-				for _, seq := range pending[e.Agent] {
-					out[seq] = true
-				}
+			if e.Decode(&te) == nil && te.Status == turnCancelled {
+				cancelled[e.Agent] = true
+			} else {
+				delete(cancelled, e.Agent)
 			}
-			delete(pending, e.Agent)
+		case TypeAssistantMessage:
+			delete(cancelled, e.Agent)
+		case TypeUserMessage:
+			if len(cancelled) == 0 {
+				continue
+			}
+			var m UserMessage
+			if e.Decode(&m) == nil && (cancelled[m.To] || slices.ContainsFunc(m.Also, func(id string) bool { return cancelled[id] })) {
+				if out == nil {
+					out = map[int64]bool{}
+				}
+				out[e.Seq] = true
+			}
 		}
 	}
 	return out

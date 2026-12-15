@@ -168,6 +168,9 @@ type Tool struct {
 	// but is not offered as a function schema; adapters declare the
 	// provider tool when the request asks for it (Request.NativeTools).
 	Native bool
+	// Relevant optionally skips an inapplicable core schema in auto mode.
+	// This is a prompt hint only. Visibility and execution policy still apply.
+	Relevant func(*session.Session) bool
 	// Load is the tool's load tier: "" / LoadCore is always offered to the
 	// model; LoadDeferred is offered on demand (tool search) once the
 	// agent's deferred tools are too many or too large to send every step
@@ -360,11 +363,22 @@ func (r *Registry) Get(agent, name string) (*Tool, bool) {
 
 // Visible lists tools for agent.
 func (r *Registry) Visible(agent string) []*Tool {
+	return r.visible(agent, "", false)
+}
+
+// Apply scoping and connector restrictions before any session filtering.
+func (r *Registry) visible(agent, kind string, offer bool) []*Tool {
+	visible := r.reg.Visible(agent)
 	var out []*Tool
-	for _, n := range r.reg.Visible(agent) {
-		if r.visibleTo(agent, n.Value) {
-			out = append(out, n.Value)
+	for _, n := range visible {
+		t := n.Value
+		if !r.visibleTo(agent, t) || (offer && (t.Native || !t.AvailableIn(kind))) {
+			continue
 		}
+		if out == nil {
+			out = make([]*Tool, 0, len(visible))
+		}
+		out = append(out, t)
 	}
 	return out
 }
@@ -382,12 +396,15 @@ func (t *Tool) AvailableIn(kind string) bool {
 
 // SchemasFor returns the schemas visible to agent in a session of kind.
 func (r *Registry) SchemasFor(agent, kind string) []llm.ToolSchema {
+	offer := r.Offerable(agent, kind)
 	var out []llm.ToolSchema
-	for _, t := range r.Visible(agent) {
-		if t.Native || t.Load == LoadMeta || !t.AvailableIn(kind) {
-			continue
+	for _, t := range offer {
+		if t.Load != LoadMeta {
+			if out == nil {
+				out = make([]llm.ToolSchema, 0, len(offer))
+			}
+			out = append(out, t.Schema())
 		}
-		out = append(out, t.Schema())
 	}
 	return out
 }
@@ -396,13 +413,7 @@ func (r *Registry) SchemasFor(agent, kind string) []llm.ToolSchema {
 // a session of kind (not native, available in kind), meta-tools included,
 // in registration order.
 func (r *Registry) Offerable(agent, kind string) []*Tool {
-	var out []*Tool
-	for _, t := range r.Visible(agent) {
-		if !t.Native && t.AvailableIn(kind) {
-			out = append(out, t)
-		}
-	}
-	return out
+	return r.visible(agent, kind, true)
 }
 
 // Schema is the tool's function schema.

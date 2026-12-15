@@ -15,36 +15,32 @@ const CategoryQuestion = "question"
 
 func (b *basic) askUserTool() *tools.Tool {
 	return &tools.Tool{
-		Name: "ask_user",
-		Description: "Ask the user 1 to 4 structured clarifying questions via interactive clickable option cards before proceeding. " +
-			"Use this whenever the result depends on user preferences, requirements, or design choices with 2-5 concrete options, instead of dumping numbered text option lists in chat. " +
-			"The UI automatically provides an inline custom/freeform supplement input for every question, so do NOT include a generic 'Other' or 'Custom' option yourself. " +
-			"Put your recommended choice first with recommended: true when you have a clear pick. " +
-			"Do not use this for information you can look up directly in the workspace, or for trivial yes/no confirmations.",
+		Name:        "ask_user",
+		Description: "Ask 1–4 clickable questions when user preferences, requirements or design decisions matter. Use cards instead of numbered chat lists. Skip trivial confirmations and facts available in the workspace. The UI adds free text automatically. Put a clear recommendation first and mark it recommended.",
 		Params: tools.Schema(map[string]any{
 			"questions": map[string]any{
 				"type":        "array",
 				"minItems":    1,
 				"maxItems":    4,
-				"description": "1 to 4 concise questions to present to the user.",
+				"description": "Concise questions.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"id":           tools.Prop("string", "Optional short identifier for this question (defaults to q1, q2, ...)."),
-						"header":       tools.Prop("string", "Optional short 1-3 word pill label shown on the question tab (e.g. 'Visual style', 'Storage', 'Scope')."),
-						"question":     tools.Prop("string", "Clear, specific question text in the user's language (do not append '(multi-select)' — the UI shows that automatically)."),
-						"multi_select": tools.Prop("boolean", "Allow selecting multiple options (default false: single-select)."),
+						"id":           tools.Prop("string", "Defaults to q1, q2, …"),
+						"header":       tools.Prop("string", "Tab label, 1–3 words."),
+						"question":     tools.Prop("string", "Ask in the user’s language. UI indicates multi-select."),
+						"multi_select": tools.Prop("boolean", "Allow multiple answers (default false)."),
 						"options": map[string]any{
 							"type":        "array",
 							"minItems":    2,
 							"maxItems":    5,
-							"description": "2 to 5 concrete selectable choices (do not add an 'Other' option; the UI adds custom input automatically).",
+							"description": "2–5 concrete choices. Omit Other and Custom.",
 							"items": map[string]any{
 								"type": "object",
 								"properties": map[string]any{
 									"label":       tools.Prop("string", "Short, scannable option title."),
-									"description": tools.Prop("string", "Optional concise explanation of tradeoffs or what this choice implies."),
-									"recommended": tools.Prop("boolean", "Mark true on your recommended option (put it first)."),
+									"description": tools.Prop("string", "Brief tradeoffs."),
+									"recommended": tools.Prop("boolean", "Recommended choice."),
 								},
 								"required": []string{"label"},
 							},

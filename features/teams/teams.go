@@ -607,7 +607,7 @@ var Plugin = kernel.Register(kernel.Spec{
 					Text string `json:"text"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				err := s.SetMemory(r.Params["id"], b.Text)
 				if errors.Is(err, os.ErrNotExist) {
@@ -633,19 +633,15 @@ var Plugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var in Input
 				if err := r.Decode(&in); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
-				v, err := s.Create(in, personOf(c, r))
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return v, nil
+				return gateway.ClientResult(s.Create(in, personOf(c, r)))
 			}})
 		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/teams/{id}", Devices: mobile,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var in Input
 				if err := r.Decode(&in); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				v, err := s.Update(r.Params["id"], in)
 				if errors.Is(err, os.ErrNotExist) {
@@ -673,7 +669,7 @@ var Plugin = kernel.Register(kernel.Spec{
 					Agent string `json:"agent"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				a, err := s.Move(b.Agent, r.Params["id"])
 				if errors.Is(err, os.ErrNotExist) {

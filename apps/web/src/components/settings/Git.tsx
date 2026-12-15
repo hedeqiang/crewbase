@@ -12,7 +12,7 @@ import { API, type GitSettings } from "../../api";
 import { t, type Key } from "../../i18n";
 import { setState, toast, toastError, useStore } from "../../store";
 import { Head, Row } from "../Settings";
-import { Skeleton } from "../Skeleton";
+import { SettingsLoading } from "./SettingsLoading";
 import { errMsg } from "../../lib/errors";
 
 const errOf = errMsg;
@@ -58,22 +58,7 @@ export function GitPage() {
       <>
         <Head title={t("set.git")} sub={t("gitset.sub")} />
         <div className="vb">
-          {loadErr ? (
-            <div className="sbox">
-              <div className="srow">
-                <span className="g">
-                  <span className="small errt">{loadErr}</span>
-                </span>
-                <span className="c">
-                  <button type="button" className="btn sm" onClick={load}>
-                    {t("common.retry")}
-                  </button>
-                </span>
-              </div>
-            </div>
-          ) : (
-            <Skeleton kind="rows" n={5} />
-          )}
+          <SettingsLoading error={loadErr} retry={load} n={5} />
         </div>
       </>
     );

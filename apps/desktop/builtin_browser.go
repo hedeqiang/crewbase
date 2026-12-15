@@ -1713,137 +1713,74 @@ func (b *builtinBrowser) sideBrowserView() {
 					style.SingleLine(true),
 					style.Ellipsis("…"),
 				)
-				switch mode {
-				case "waiting":
-					if b.chromeAvailable() {
-						ui.ButtonBase().
-							Label("用 Chrome 登录").
-							Tooltip("切换到真实 Chrome 窗口继续（完整支持 Google / 第三方 OAuth 登录）").
-							Style(
-								style.Height(26),
-								style.Padding(0, 9),
-								style.Gap(4),
-								style.Radius(7),
-								style.NoShrink(true),
-								style.Align(style.Center),
-								style.Justify(style.Center),
-								style.Background(cbSurface),
-								style.TextColor(cbText),
-								style.BorderWidth(1),
-								style.BorderColor(cbBorder),
-								style.Cursor(style.CursorPointer),
-								style.Hover(style.Background(cbHover)),
-							).
-							OnClick(func() {
-								go b.triggerChromeHandoff()
-							}).
-							Children(func() {
-								ui.Icon(icoExternal).Style(style.Width(12), style.Height(12))
-								ui.Text("Chrome 登录").Style(style.FontSize(11.5), style.FontWeight(style.Medium), style.SingleLine(true))
-							})
-					}
+				if (mode == "waiting" || mode == "takeover") && b.chromeAvailable() {
 					ui.ButtonBase().
-						Label("接管浏览器").
+						Label("用 Chrome 登录").
+						Tooltip("切换到真实 Chrome 窗口继续（完整支持 Google / 第三方 OAuth 登录）").
 						Style(
 							style.Height(26),
-							style.Padding(0, 11),
-							style.Gap(5),
+							style.Padding(0, 9),
+							style.Gap(4),
 							style.Radius(7),
 							style.NoShrink(true),
 							style.Align(style.Center),
 							style.Justify(style.Center),
-							style.Background(cbAccent),
-							style.TextColor(style.Hex("#FFFFFF")),
+							style.Background(cbSurface),
+							style.TextColor(cbText),
+							style.BorderWidth(1),
+							style.BorderColor(cbBorder),
 							style.Cursor(style.CursorPointer),
-							style.Hover(style.Background(cbAccentHover)),
+							style.Hover(style.Background(cbHover)),
 						).
 						OnClick(func() {
-							if ag != "" {
-								go func() { _ = b.Takeover(ag, "desktop") }()
-							}
+							go b.triggerChromeHandoff()
 						}).
 						Children(func() {
-							ui.Icon(icoHand).Style(style.Width(13), style.Height(13))
-							ui.Text("接管浏览器").Style(style.FontSize(12), style.FontWeight(style.Medium), style.SingleLine(true))
-						})
-				case "takeover":
-					if b.chromeAvailable() {
-						ui.ButtonBase().
-							Label("用 Chrome 登录").
-							Tooltip("切换到真实 Chrome 窗口继续（完整支持 Google / 第三方 OAuth 登录）").
-							Style(
-								style.Height(26),
-								style.Padding(0, 9),
-								style.Gap(4),
-								style.Radius(7),
-								style.NoShrink(true),
-								style.Align(style.Center),
-								style.Justify(style.Center),
-								style.Background(cbSurface),
-								style.TextColor(cbText),
-								style.BorderWidth(1),
-								style.BorderColor(cbBorder),
-								style.Cursor(style.CursorPointer),
-								style.Hover(style.Background(cbHover)),
-							).
-							OnClick(func() {
-								go b.triggerChromeHandoff()
-							}).
-							Children(func() {
-								ui.Icon(icoExternal).Style(style.Width(12), style.Height(12))
-								ui.Text("Chrome 登录").Style(style.FontSize(11.5), style.FontWeight(style.Medium), style.SingleLine(true))
-							})
-					}
-					ui.ButtonBase().
-						Label("还给 Agent").
-						Style(
-							style.Height(26),
-							style.Padding(0, 11),
-							style.Gap(5),
-							style.Radius(7),
-							style.NoShrink(true),
-							style.Align(style.Center),
-							style.Justify(style.Center),
-							style.Background(cbOk),
-							style.TextColor(style.Hex("#FFFFFF")),
-							style.Cursor(style.CursorPointer),
-							style.Hover(style.Background(cbOkHover)),
-						).
-						OnClick(func() {
-							if ag != "" {
-								go func() { _ = b.Handback(ag) }()
-							}
-						}).
-						Children(func() {
-							ui.Icon(icoPlay).Style(style.Width(12), style.Height(12))
-							ui.Text("还给 Agent").Style(style.FontSize(12), style.FontWeight(style.Medium), style.SingleLine(true))
-						})
-				default:
-					ui.ButtonBase().
-						Label("停止并接管").
-						Style(
-							style.Height(26),
-							style.Padding(0, 10),
-							style.Gap(5),
-							style.Radius(7),
-							style.NoShrink(true),
-							style.Align(style.Center),
-							style.Justify(style.Center),
-							style.Background(cbDangerSoft),
-							style.TextColor(cbDangerText),
-							style.Cursor(style.CursorPointer),
-							style.Hover(style.Background(cbDangerSoftHover)),
-						).
-						OnClick(func() {
-							if ag != "" {
-								go func() { _ = b.Takeover(ag, "desktop") }()
-							}
-						}).
-						Children(func() {
-							ui.Icon(icoHand).Style(style.Width(13), style.Height(13))
-							ui.Text("停止并接管").Style(style.FontSize(12), style.FontWeight(style.Medium), style.SingleLine(true))
+							ui.Icon(icoExternal).Style(style.Width(12), style.Height(12))
+							ui.Text("Chrome 登录").Style(style.FontSize(11.5), style.FontWeight(style.Medium), style.SingleLine(true))
 						})
 				}
+				label, icon, size := "停止并接管", icoHand, float32(13)
+				fill, hover, text := cbDangerSoft, cbDangerSoftHover, cbDangerText
+				padding := float32(10)
+				switch mode {
+				case "waiting":
+					label, padding = "接管浏览器", 11
+					fill, hover, text = cbAccent, cbAccentHover, style.Hex("#FFFFFF")
+				case "takeover":
+					label, padding = "还给 Agent", 11
+					icon, size = icoPlay, 12
+					fill, hover, text = cbOk, cbOkHover, style.Hex("#FFFFFF")
+				}
+				ui.ButtonBase().
+					Label(label).
+					Style(
+						style.Height(26),
+						style.Padding(0, padding),
+						style.Gap(5),
+						style.Radius(7),
+						style.NoShrink(true),
+						style.Align(style.Center),
+						style.Justify(style.Center),
+						style.Background(fill),
+						style.TextColor(text),
+						style.Cursor(style.CursorPointer),
+						style.Hover(style.Background(hover)),
+					).
+					OnClick(func() {
+						if ag == "" {
+							return
+						}
+						if mode == "takeover" {
+							go b.Handback(ag)
+						} else {
+							go b.Takeover(ag, "desktop")
+						}
+					}).
+					Children(func() {
+						ui.Icon(icon).Style(style.Width(size), style.Height(size))
+						ui.Text(label).Style(style.FontSize(12), style.FontWeight(style.Medium), style.SingleLine(true))
+					})
 			})
 		})
 	})

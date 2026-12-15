@@ -3,7 +3,7 @@
 // Backed by features/computertools (GET /api/computer); without a computer
 // provider (server, web, non-macOS) the API is absent and the page says so.
 
-import { Skeleton } from "../Skeleton";
+import { SettingsLoading } from "./SettingsLoading";
 import { Hand, MonitorOff, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { API, ApiError, desktop, type ComputerOverview, type DesktopPermission } from "../../api";
@@ -73,22 +73,7 @@ export function Computer() {
       <>
         <Head title={t("set.computer")} sub={t("cu.sub")} />
         <div className="vb">
-          {loadErr ? (
-            <div className="sbox">
-              <div className="srow">
-                <span className="g">
-                  <span className="small errt">{loadErr}</span>
-                </span>
-                <span className="c">
-                  <button type="button" className="btn sm" onClick={() => void load()}>
-                    {t("common.retry")}
-                  </button>
-                </span>
-              </div>
-            </div>
-          ) : (
-            <Skeleton />
-          )}
+          <SettingsLoading error={loadErr} retry={() => void load()} kind="lines" />
         </div>
       </>
     );

@@ -57,7 +57,7 @@ var VoiceAPIPlugin = kernel.Register(kernel.Spec{
 					Voice string `json:"voice"`
 				}
 				if err := r.Decode(&in); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				if strings.TrimSpace(in.Text) == "" {
 					return nil, gateway.BadRequest("text is required")

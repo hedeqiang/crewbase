@@ -276,6 +276,9 @@ func Dot(a, b []float32) float32 {
 	var s0, s1, s2, s3 float32
 	i := 0
 	for ; i+3 < n; i += 4 {
+		// Check the whole block before loading any lane.
+		_ = a[i+3]
+		_ = b[i+3]
 		s0 += a[i] * b[i]
 		s1 += a[i+1] * b[i+1]
 		s2 += a[i+2] * b[i+2]
@@ -302,12 +305,15 @@ func DecodeVec(b []byte) []float32 {
 	if len(b) == 0 || len(b)%4 != 0 {
 		return nil
 	}
-	n := len(b) / 4
-	v := make([]float32, n)
-	for i := 0; i < n; i++ {
+	v := make([]float32, len(b)/4)
+	decodeInto(v, b)
+	return v
+}
+
+func decodeInto(v []float32, b []byte) {
+	for i := range v {
 		v[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[i*4:]))
 	}
-	return v
 }
 
 // ContentHash returns a compact deterministic 16-char SHA-256 hex digest of s.

@@ -971,3 +971,40 @@ func TestSetGoalNoKickoffInjectsFirstTurnContext(t *testing.T) {
 		t.Fatalf("unexpected goal summary: %+v", g)
 	}
 }
+
+func TestGoalToolsFollowSession(t *testing.T) {
+	e := start(t, t.TempDir())
+	t.Cleanup(e.h.Close)
+	a, _ := e.agents.Create(agent.Spec{Name: "Ada"})
+	ss, _ := a.Session()
+	planner := kernel.Use[agentloop.ToolPlanner](e.h.Root(), agentloop.ToolPlannerKey)
+	check := func(want int) {
+		t.Helper()
+		n := 0
+		for _, schema := range planner.PlannedTools(a, ss, e.mock, "default", 128000) {
+			if strings.HasPrefix(schema.Name, "goal_") {
+				n++
+			}
+		}
+		if n != want {
+			t.Fatalf("offered %d goal tools, want %d", n, want)
+		}
+	}
+	check(0)
+	if _, err := e.goals.Set(ss.ID(), goals.SetOptions{Objective: "ship report"}); err != nil {
+		t.Fatal(err)
+	}
+	check(3)
+	if err := e.goals.Clear(ss.ID(), "test"); err != nil {
+		t.Fatal(err)
+	}
+	check(0)
+	if err := a.Update(func(spec *agent.Spec) { spec.AlwaysLoad = []string{"goal_complete"} }); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	if err := a.Update(func(spec *agent.Spec) { spec.ToolSearch = tools.DeferNever }); err != nil {
+		t.Fatal(err)
+	}
+	check(3)
+}

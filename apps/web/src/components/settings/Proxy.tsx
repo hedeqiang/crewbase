@@ -15,7 +15,7 @@ import { API, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxySetti
 import { t, type Key } from "../../i18n";
 import { toast } from "../../store";
 import { Head } from "../Settings";
-import { Skeleton } from "../Skeleton";
+import { SettingsLoading } from "./SettingsLoading";
 import { errMsg } from "../../lib/errors";
 
 const TYPES: ProxyType[] = ["http", "https", "socks5"];
@@ -116,22 +116,7 @@ export function ProxyPage() {
       <>
         <Head title={t("set.proxy")} sub={t("sub.proxy")} />
         <div className="vb">
-          {loadErr ? (
-            <div className="sbox">
-              <div className="srow">
-                <span className="g">
-                  <span className="small errt">{loadErr}</span>
-                </span>
-                <span className="c">
-                  <button type="button" className="btn sm" onClick={load}>
-                    {t("common.retry")}
-                  </button>
-                </span>
-              </div>
-            </div>
-          ) : (
-            <Skeleton kind="rows" />
-          )}
+          <SettingsLoading error={loadErr} retry={load} />
         </div>
       </>
     );

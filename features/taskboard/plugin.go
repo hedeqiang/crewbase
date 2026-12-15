@@ -142,12 +142,9 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		registerPlanPropose(c, reg, s)
 		reg.Register(c, &tools.Tool{
-			Name:     "task_plan",
-			Category: tools.CategoryNone,
-			Description: "Create or update your live step-by-step checklist for this conversation in a single call. " +
-				"Shown to the user above the composer and synced with the task board. " +
-				"Pass the full ordered list of tasks (each with title and status: todo, doing, blocked, or done; include id when renaming an existing task). " +
-				"Existing tasks are matched by id or title and updated in place; set replace=false to merge without removing omitted tasks.",
+			Name:        "task_plan",
+			Category:    tools.CategoryNone,
+			Description: "Set the live checklist shown above the composer and synced to the task board. Send the full list in order. Matches by id or title, so include the id when renaming. Set replace=false to merge.",
 			Params: tools.Schema(map[string]any{
 				"tasks": map[string]any{
 					"type":        "array",
@@ -163,7 +160,7 @@ var Plugin = kernel.Register(kernel.Spec{
 						"required": []string{"title", "status"},
 					},
 				},
-				"replace": tools.Prop("boolean", "when true (default), remove your own omitted tasks; other agents' and users' tasks are preserved"),
+				"replace": tools.Prop("boolean", "Default true removes only your omitted tasks."),
 			}, "tasks"),
 			Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
 				sid, err := sessionOf(call)

@@ -121,7 +121,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var b Settings
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				if err := s.SetSettings(b); err != nil {
 					return nil, err
@@ -140,11 +140,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			},
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				q := r.HTTP.URL.Query()
-				it, err := s.Add(ctx, AddRequest{Team: q.Get("team"), Folder: q.Get("folder"), Name: q.Get("name"), Data: r.Body, Source: SourcePerson})
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return it, nil
+				return gateway.ClientResult(s.Add(ctx, AddRequest{Team: q.Get("team"), Folder: q.Get("folder"), Name: q.Get("name"), Data: r.Body, Source: SourcePerson}))
 			}})
 
 		// before /api/library/{id}: /api/library/links and /publish are routes of their own
@@ -297,11 +293,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				if err != nil {
 					return nil, notFound(err)
 				}
-				at, err := attachments.Save(a.Workspace(), it.Name, data, time.Now())
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return at, nil
+				return gateway.ClientResult(attachments.Save(a.Workspace(), it.Name, data, time.Now()))
 			}})
 		return nil
 	},
@@ -361,7 +353,7 @@ func links(c *kernel.Context, g *gateway.Gateway, s *Service, agents *agent.Regi
 				Title   string `json:"title"`
 			}
 			if err := r.Decode(&b); err != nil {
-				return nil, gateway.BadRequest("%v", err)
+				return nil, err
 			}
 			a, ok := reach(r, b.Agent, true)
 			if !ok {

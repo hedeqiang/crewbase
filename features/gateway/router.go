@@ -74,22 +74,6 @@ func buildIndex(routes []*Route) *routeIndex {
 	return ix
 }
 
-// splitPath splits and unescapes an escaped request path once.
-func splitPath(escapedPath string) ([]string, bool) {
-	xs := strings.Split(strings.Trim(escapedPath, "/"), "/")
-	for i, x := range xs {
-		if strings.IndexByte(x, '%') < 0 {
-			continue
-		}
-		s, err := url.PathUnescape(x)
-		if err != nil {
-			return nil, false
-		}
-		xs[i] = s
-	}
-	return xs, true
-}
-
 func (c *compiledRoute) matches(xs []string) bool {
 	for i, s := range c.segs {
 		if c.param[i] {
@@ -113,13 +97,35 @@ func (c *compiledRoute) params(xs []string) map[string]string {
 	return m
 }
 
-// each calls f with the routes that may match xs, in registration order,
-// until f returns false.
-func (ix *routeIndex) each(xs []string, f func(c *compiledRoute) bool) {
+// lookup reports matches for other methods too, so the caller can return 405.
+func (ix *routeIndex) lookup(method, escapedPath string) (*Route, map[string]string, bool) {
+	return ix.match(method, escapedPath, false)
+}
+
+// public must consider all public routes, even if a private one matches first.
+func (ix *routeIndex) public(method, escapedPath string) bool {
+	rt, _, _ := ix.match(method, escapedPath, true)
+	return rt != nil
+}
+
+func (ix *routeIndex) match(method, escapedPath string, publicOnly bool) (*Route, map[string]string, bool) {
+	// Most paths fit on the stack. Longer plugin routes grow normally.
+	xs := make([]string, 0, 8)
+	for x := range strings.SplitSeq(strings.Trim(escapedPath, "/"), "/") {
+		if strings.IndexByte(x, '%') >= 0 {
+			var err error
+			if x, err = url.PathUnescape(x); err != nil {
+				return nil, nil, false
+			}
+		}
+		xs = append(xs, x)
+	}
 	b := ix.byLen[len(xs)]
 	if b == nil {
-		return
+		return nil, nil, false
 	}
+	// Merge both candidate lists in registration order.
+	pathSeen := false
 	st, wd := b.static[xs[b.pos]], b.wild
 	for len(st) > 0 || len(wd) > 0 {
 		var c *compiledRoute
@@ -128,47 +134,21 @@ func (ix *routeIndex) each(xs []string, f func(c *compiledRoute) bool) {
 		} else {
 			c, wd = wd[0], wd[1:]
 		}
-		if !f(c) {
-			return
+		if publicOnly && (!c.rt.Public || c.rt.Method != method) {
+			continue
 		}
-	}
-}
-
-// lookup finds the route for method and path, and whether any route
-// matches the path at all (for 405).
-func (ix *routeIndex) lookup(method, escapedPath string) (rt *Route, params map[string]string, pathSeen bool) {
-	xs, ok := splitPath(escapedPath)
-	if !ok {
-		return nil, nil, false
-	}
-	ix.each(xs, func(c *compiledRoute) bool {
 		if !c.matches(xs) {
-			return true
+			continue
+		}
+		if publicOnly {
+			return c.rt, nil, true
+		}
+		if c.rt.Method == method {
+			return c.rt, c.params(xs), true
 		}
 		pathSeen = true
-		if c.rt.Method == method {
-			rt, params = c.rt, c.params(xs)
-			return false
-		}
-		return true
-	})
-	return rt, params, pathSeen
-}
-
-// public reports whether a public route serves method and path.
-func (ix *routeIndex) public(method, escapedPath string) bool {
-	xs, ok := splitPath(escapedPath)
-	if !ok {
-		return false
 	}
-	found := false
-	ix.each(xs, func(c *compiledRoute) bool {
-		if c.rt.Public && c.rt.Method == method && c.matches(xs) {
-			found = true
-		}
-		return !found
-	})
-	return found
+	return nil, nil, pathSeen
 }
 
 // index returns the current route index, building it after a change.

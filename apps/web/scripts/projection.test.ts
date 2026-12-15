@@ -452,3 +452,55 @@ test("a channel turn waits for all outstanding decisions", () => {
   assert.equal(status(5), "waiting");
   assert.equal(status(6), "running");
 });
+
+test("batch appends preserve existing steps and reactions across card sets and branches", () => {
+  const prefix = [
+    ev(1, "tool/call", { call: { id: "first", name: "read" } }),
+    ev(2, "message/reaction", { target: 1, emoji: "👍" }),
+    ev(3, "ext:note", { title: "Note" }),
+  ];
+  const delta = [
+    ev(4, "tool/call", { call: { id: "second", name: "read" } }),
+    ev(5, "tool/result", { callId: "first", content: "done" }),
+    ev(6, "message/reaction", { target: 1, emoji: "👍" }, "a2"),
+    ev(7, "message/reaction", { target: 1, emoji: "👍", remove: true }),
+  ];
+  const cards = new Set(["ext:note"]);
+  const snapshots = [project(prefix), project(prefix, cards)];
+  for (const keys of [cards, undefined]) {
+    for (const extra of [delta, [...delta, ev(8, "history/rewind", { from: 2 })]]) {
+      const events = [...prefix, ...extra];
+      assert.deepEqual(project(events, keys), project(structuredClone(events), keys));
+    }
+  }
+  assert.deepEqual(snapshots, [project(structuredClone(prefix)), project(structuredClone(prefix), cards)]);
+});
+
+test("turn timeline hides successful image calls, keeps failures and folds narration only after completion", async () => {
+  const { turnView } = await import("../src/components/conversation/turnView.ts");
+  const feed = project([
+    ev(1, "turn/start", {}),
+    ev(2, "tool/call", { call: { id: "ok", name: "image_generate" } }),
+    ev(3, "tool/result", { callId: "ok", content: "done" }),
+    ev(4, "tool/call", { call: { id: "bad", name: "image_generate" } }),
+    ev(5, "tool/result", { callId: "bad", isError: true, content: "failed" }),
+    ev(6, "media/generated", { kind: "image", call: "ok", path: "1.png" }),
+    ev(7, "media/generated", { kind: "image", call: "bad", path: "2.png" }),
+    ev(8, "message/assistant", { message: { parts: [{ type: "text", text: "Next" }, { type: "tool_call" }] } }),
+    ev(9, "preview/opened", { url: "https://example.com" }),
+    ev(10, "message/assistant", { message: { parts: [{ type: "text", text: "Done" }] } }),
+    ev(11, "turn/end", { status: "completed" }),
+  ]);
+  const turn = feed.items.find((item) => item.k === "turn");
+  assert.ok(turn?.k === "turn");
+  const view = turnView(turn.parts, false);
+  assert.deepEqual(view.pieces.map((p) => p.k), ["seg", "media", "msg", "preview", "msg"]);
+  const first = view.pieces[0];
+  assert.ok(first.k === "seg");
+  assert.deepEqual(first.items.map((item) => item.id), ["bad"]);
+  assert.equal(view.firstMedia, 1);
+  assert.deepEqual(view.opened, ["https://example.com"]);
+  assert.equal(view.answer?.text, "Done");
+  assert.equal(view.answer, view.last);
+  assert.equal(turnView(turn.parts, true).pieces[2].k, "seg");
+});

@@ -86,13 +86,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				var b ConnectRequest
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
-				st, err := s.Connect(ctx, b)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.Connect(ctx, b))
 			}})
 		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/agentdocs",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
@@ -101,27 +97,19 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Wake   *bool     `json:"wake"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
-				st, err := s.UpdateSettings(ctx, b.Agents, b.Wake)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.UpdateSettings(ctx, b.Agents, b.Wake))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agentdocs/local",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				var b StartLocalRequest
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Minute)
 				defer cancel()
-				st, err := s.StartLocal(ctx, b)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.StartLocal(ctx, b))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agentdocs/repair",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
@@ -130,23 +118,15 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Token    string `json:"token"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
-				st, err := s.Repair(ctx, b.Password, b.Token)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.Repair(ctx, b.Password, b.Token))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agentdocs/local/update",
 			Handle: func(ctx context.Context, _ *gateway.Request) (any, error) {
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Minute)
 				defer cancel()
-				st, err := s.UpdateLocal(ctx)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.UpdateLocal(ctx))
 			}})
 		// desktop only: the session goes to the browser of the computer the docs run on
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agentdocs/embed",

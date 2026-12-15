@@ -108,11 +108,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				if who := memberOf(r); who != "" && b.Member == "" {
 					b.Member = who
 				}
-				p, err := s.StartPairingFor(b.Tier, b.Member)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return p, nil
+				return gateway.ClientResult(s.StartPairingFor(b.Tier, b.Member))
 			}})
 		g.Handle(c, gateway.Route{Method: "DELETE", Path: "/api/devices/pairing/{code}",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

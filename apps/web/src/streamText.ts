@@ -21,16 +21,19 @@ const graphemeSegmenter: Intl.Segmenter | null =
     ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
     : null;
 
+// Plain punctuation and common Han characters each form one grapheme.
+// Leave combining marks, CRLF, emoji and other scripts to the segmenter.
+const SIMPLE_RUN = /^[\x20-\x7e\u4e00-\u9fff，。！？、：；]+$/;
+
 function pushGraphemes(s: string, out: string[], limit: number): number {
-  let consumed = 0;
-  if (graphemeSegmenter) {
+  if (graphemeSegmenter && s.length > 1 && !SIMPLE_RUN.test(s)) {
     for (const seg of graphemeSegmenter.segment(s)) {
-      if (out.length >= limit) return consumed;
+      if (out.length >= limit) return seg.index;
       out.push(seg.segment);
-      consumed += seg.segment.length;
     }
     return s.length;
   }
+  let consumed = 0;
   for (const ch of s) {
     if (out.length >= limit) return consumed;
     out.push(ch);
@@ -44,7 +47,9 @@ function pushGraphemes(s: string, out: string[], limit: number): number {
  *  kerning and line breaks stay natural; CJK characters and emoji become
  *  individual graphemes so streaming produces a continuous blur-in wave. */
 export function tokenizeStreamText(text: string): string[] {
-  if (!text) return [];
+  // For plain words, adjacent tokens need a separator. Even with a
+  // leading space the shortest input producing 601 tokens is 1200 chars.
+  if (text.length < 2 * MAX_ANIM_TOKENS && /^[a-zA-Z0-9 \t]+$/.test(text)) return text.match(WORD_OR_SPACE_RE) ?? [];
   const out: string[] = [];
   WORD_OR_SPACE_RE.lastIndex = 0;
   let last = 0;
@@ -92,25 +97,18 @@ interface OpenMark {
   at: number;
 }
 
-function findLastMark(stack: OpenMark[], delim: OpenMark["delim"]): number {
-  for (let i = stack.length - 1; i >= 0; i--) {
-    if (stack[i].delim === delim) return i;
-  }
-  return -1;
-}
-
 /** Temporarily repairs unterminated inline Markdown on the actively streaming
  *  last line of a block. Leaves fenced code blocks, tables, and completed
  *  lines completely untouched. */
 export function healStreamingMarkdown(block: string): string {
   if (!block) return block;
   const normalized = block.includes("\r") ? block.replace(/\r\n/g, "\n") : block;
-  const lines = normalized.split("\n");
-  if (insideOpenFence(lines)) return block;
-
-  const lastIdx = lines.length - 1;
-  const lastLine = lines[lastIdx];
-  if (!lastLine || FENCE_START_RE.test(lastLine) || /^\s*\|/.test(lastLine)) return block;
+  const start = normalized.lastIndexOf("\n") + 1;
+  const lastLine = normalized.slice(start);
+  if (!/[`*~[]/.test(lastLine) || /^\s*\|/.test(lastLine)) return block;
+  if (/`{3}|~{3}/.test(normalized)) {
+    if (FENCE_START_RE.test(lastLine) || insideOpenFence(normalized.split("\n"))) return block;
+  }
 
   const pm = LINE_PREFIX_RE.exec(lastLine);
   const prefix = pm ? pm[1] : "";
@@ -118,55 +116,29 @@ export function healStreamingMarkdown(block: string): string {
   if (!body) return block;
 
   // Walk the line to find unclosed inline code or emphasis markers.
-  let inCode = false;
   let codeStart = -1;
   const stack: OpenMark[] = [];
-
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i];
-    if (inCode) {
-      if (ch === "`") {
-        inCode = false;
-        codeStart = -1;
-      }
+  const marks = /`|\*\*?|~~/g;
+  let match: RegExpExecArray | null;
+  while ((match = marks.exec(body))) {
+    const i = match.index;
+    if (match[0] === "`") {
+      codeStart = codeStart < 0 ? i : -1;
       continue;
     }
-    if (ch === "`") {
-      inCode = true;
-      codeStart = i;
-      continue;
-    }
-    const two = body.slice(i, i + 2);
-    if (two === "**" || two === "~~") {
-      const idx = findLastMark(stack, two);
-      if (idx >= 0) {
-        stack.splice(idx, 1);
-      } else {
-        stack.push({ delim: two, at: i });
-      }
-      i++;
-      continue;
-    }
-    if (ch === "*") {
-      const idx = findLastMark(stack, "*");
-      if (idx >= 0) {
-        // Close italic when preceded by non-space
-        if (i > 0 && !/\s/.test(body[i - 1])) {
-          stack.splice(idx, 1);
-        }
-      } else {
-        // Open italic only when followed by non-space (avoids `2 * 3`),
-        // or at the very end where a lone `*` may be the first char of `**`.
-        const next = body[i + 1];
-        if (next === undefined || (!/\s/.test(next) && next !== "*")) {
-          stack.push({ delim: "*", at: i });
-        }
-      }
+    if (codeStart >= 0) continue;
+    const delim = match[0] as OpenMark["delim"];
+    const idx = stack.findIndex((mark) => mark.delim === delim);
+    if (idx >= 0) {
+      if (delim !== "*" || !/\s/.test(body[i - 1])) stack.splice(idx, 1);
+    } else if (delim !== "*" || i + 1 === body.length || !/\s/.test(body[i + 1])) {
+      // A lone trailing star may become bold. Leave "2 * 3" untouched.
+      stack.push({ delim, at: i });
     }
   }
 
   // Handle unclosed inline code first: strip dangling bare `, otherwise close it.
-  if (inCode) {
+  if (codeStart >= 0) {
     if (codeStart === body.length - 1) {
       body = body.slice(0, codeStart);
     } else {
@@ -208,6 +180,5 @@ export function healStreamingMarkdown(block: string): string {
 
   const healedLine = prefix + body;
   if (healedLine === lastLine) return block;
-  lines[lastIdx] = healedLine;
-  return lines.join("\n");
+  return normalized.slice(0, start) + healedLine;
 }

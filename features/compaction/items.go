@@ -157,9 +157,8 @@ func toolItem(t llm.ToolSchema, group string, tokens int) *Item {
 	}}
 }
 
-// messageItems lists agentID's history as items, counted as countMessages
-// counts it: one item per message's text parts, one per tool call with its
-// result.
+// messageItems groups text by message and tool results by call.
+// Each item's token count contributes to its segment total.
 func messageItems(msgs []llm.Message) []*Item {
 	var out []*Item
 	calls := map[string]*Item{}
@@ -168,15 +167,15 @@ func messageItems(msgs []llm.Message) []*Item {
 		var text *Item
 		var texts []string
 		for _, p := range m.Parts {
-			n := partTokens(p)
+			n := llm.EstimatePart(p)
 			switch {
 			case p.ToolCall != nil:
-				tc := *p.ToolCall
+				tc := p.ToolCall
 				id := "call:" + tc.ID
-				if seen[id] > 0 { // call ids are not unique everywhere (e.g. after a restart)
-					id = fmt.Sprintf("%s#%d", id, seen[id])
+				if count := seen[tc.ID]; count > 0 { // call ids are not unique everywhere (e.g. after a restart)
+					id = fmt.Sprintf("%s#%d", id, count)
 				}
-				seen["call:"+tc.ID]++
+				seen[tc.ID]++
 				it := &Item{ID: id, Kind: SegToolIO, Label: tc.Name, Group: preview(string(tc.Args), 60), Tokens: n}
 				calls[tc.ID] = it
 				args := tc.Args
@@ -185,7 +184,7 @@ func messageItems(msgs []llm.Message) []*Item {
 				}
 				out = append(out, it)
 			case p.ToolResult != nil:
-				tr := *p.ToolResult
+				tr := p.ToolResult
 				it, ok := calls[tr.CallID]
 				if !ok {
 					name := cmp.Or(tr.Name, "tool")
@@ -194,9 +193,9 @@ func messageItems(msgs []llm.Message) []*Item {
 					it.content = func() []ContentPart { return nil }
 				}
 				it.Tokens += n
-				prev := it.content
+				prev, content := it.content, tr.Content
 				it.content = func() []ContentPart {
-					return append(prev(), ContentPart{Title: "result", Format: "text", Text: tr.Content})
+					return append(prev(), ContentPart{Title: "result", Format: "text", Text: content})
 				}
 			default:
 				if text == nil {
@@ -250,8 +249,8 @@ func rollKey(it *Item) string {
 // rollUp keeps the largest max items and folds the rest into one
 // "more:<kind>" item per kind. The result is in kind order, largest first.
 func rollUp(items []*Item, max int) []*Item {
-	slices.SortStableFunc(items, func(a, b *Item) int { return b.Tokens - a.Tokens })
 	if len(items) > max {
+		slices.SortStableFunc(items, func(a, b *Item) int { return b.Tokens - a.Tokens })
 		kinds := map[string]bool{}
 		for _, it := range items[max:] {
 			kinds[rollKey(it)] = true
@@ -279,13 +278,21 @@ func rollUp(items []*Item, max int) []*Item {
 		for _, k := range order {
 			m := more[k]
 			m.Label = fmt.Sprintf("%d more", m.Count)
-			var lines []string
-			for _, it := range rest {
-				if rollKey(it) == k {
-					lines = append(lines, fmt.Sprintf("- %s · %d", it.Label, it.Tokens))
+			// The overview needs only totals. Format a group's markdown
+			// when its detail is actually requested.
+			m.content = func() []ContentPart {
+				var body strings.Builder
+				for _, it := range rest {
+					if rollKey(it) != k {
+						continue
+					}
+					if body.Len() > 0 {
+						body.WriteByte('\n')
+					}
+					fmt.Fprintf(&body, "- %s · %d", it.Label, it.Tokens)
 				}
+				return []ContentPart{{Title: "items", Format: "markdown", Text: body.String()}}
 			}
-			m.content = one("items", "markdown", strings.Join(lines, "\n"))
 			items = append(items, m)
 		}
 	}

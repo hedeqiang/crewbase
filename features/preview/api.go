@@ -123,7 +123,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var b openBody
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				if strings.TrimSpace(b.Path) == "" {
 					return nil, gateway.BadRequest("path is required")
@@ -134,7 +134,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var b openBody
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				if strings.TrimSpace(b.HTML) == "" {
 					return nil, gateway.BadRequest("html is required")

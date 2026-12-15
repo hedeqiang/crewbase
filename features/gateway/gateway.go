@@ -56,6 +56,15 @@ func (r *Request) Decode(v any) error {
 	return nil
 }
 
+// ClientResult forwards a service result or reports its error as a 400.
+// Use only for errors whose messages are intended for the caller.
+func ClientResult(value any, err error) (any, error) {
+	if err != nil {
+		return nil, BadRequest("%v", err)
+	}
+	return value, nil
+}
+
 // Error is an API error with a status.
 type Error struct {
 	Status  int    `json:"-"`

@@ -67,7 +67,7 @@ func (e *env) script(req llm.Request) (llm.Response, error) {
 	return text("ack: " + t), nil
 }
 
-func newEnv(t *testing.T, root string, compCfg map[string]any, pre ...func(load func(kernel.Spec, map[string]any))) *env {
+func newEnv(t testing.TB, root string, compCfg map[string]any, pre ...func(load func(kernel.Spec, map[string]any))) *env {
 	t.Helper()
 	e := &env{h: kernel.NewHost(nil)}
 	t.Cleanup(e.h.Close)
@@ -714,5 +714,23 @@ func TestPerAgentCompactionTrigger(t *testing.T) {
 	b, err = e.comp.Usage(a.ID(), ss.ID())
 	if err != nil || b.Threshold != .8 || b.CompactAt != 0 {
 		t.Fatal("automatic default not restored")
+	}
+}
+
+func TestCutsAccountForPruningAfterTheLastBoundary(t *testing.T) {
+	st, _ := session.NewStore(nil, "")
+	ss, _ := st.Create(session.Meta{Kind: "agent", Agents: []string{"kai"}})
+	ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{Text: "Start"})
+	call := llm.ToolCall{ID: "read", Name: "read", Args: json.RawMessage(`{}`)}
+	first := ss.MustAppend(session.TypeAssistantMessage, "kai", session.AssistantMessage{Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "tool_call", ToolCall: &call}}}})
+	follow := ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{Text: "More"})
+	ss.MustAppend(session.TypeToolResult, "kai", llm.ToolResult{CallID: call.ID, Content: strings.Repeat("text", 500)})
+	last := ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{Text: "End"})
+	ss.MustAppend(session.TypeToolPruned, "kai", session.PrunedData{CallID: call.ID, Content: "short"})
+	cuts := compaction.Cuts(ss.View(), "kai", 0)
+	end := compaction.EventTokens(last, "kai")
+	want := compaction.EventTokens(first, "kai") + compaction.EventTokens(follow, "kai") + llm.EstimateTokens("short") + 12 + end
+	if len(cuts) != 2 || cuts[0] != (compaction.Cut{Upto: first.Seq - 1, Kept: want}) || cuts[1] != (compaction.Cut{Upto: last.Seq - 1, Kept: end, Turn: true}) {
+		t.Fatalf("cuts = %+v, want retained costs %d and %d", cuts, want, end)
 	}
 }

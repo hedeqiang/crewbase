@@ -9,7 +9,7 @@
     "typecheck": "tsc -p .",
     "preview": "vite preview",
     "check-css": "node scripts/check-css-tokens.mjs",
-    "check-i18n": "node scripts/check-i18n.mjs",
+    "check-i18n": "node --experimental-strip-types scripts/check-i18n.mjs",
     "test": "node --test --experimental-strip-types scripts/*.test.ts",
     "lint": "eslint --max-warnings=0 src"
   },

@@ -1,29 +1,15 @@
-// UI strings. zh is the default and complete; en is partial and falls back
-// to zh. Use t("key", {var}) with {var} placeholders.
-//
-// The strings live by feature in i18n/zh/*.ts and i18n/en/*.ts (the same
-// files in both): add a key next to its kind, in both languages.
+// UI strings. Use t("key", {var}) with {var} placeholders.
+import type { Key } from "./i18n.catalog";
+export type { Key } from "./i18n.catalog";
 
-import type { zh as ZhCatalog } from "./i18n.zh";
+type Catalog = Partial<Record<Key, string>>;
+let zh: Catalog | undefined;
+let en: Catalog | undefined;
 
-export type Key = keyof typeof ZhCatalog;
-
-let zh: Partial<Record<Key, string>> = {};
-let en: Partial<Record<Key, string>> = {};
-let zhLoaded = false;
-let enLoaded = false;
-
-/** Loads the catalog for l (each language is its own chunk); call before setLang. */
+/** Load only the selected language before setLang. */
 export async function loadLang(l: Lang): Promise<void> {
-  if (l === "en") {
-    if (!enLoaded) {
-      en = (await import("./i18n.en")).en;
-      enLoaded = true;
-    }
-  } else if (!zhLoaded) {
-    zh = (await import("./i18n.zh")).zh;
-    zhLoaded = true;
-  }
+  if (l === "en") en ??= (await import("./i18n.en")).en;
+  else zh ??= (await import("./i18n.zh")).zh;
 }
 
 export type Lang = "zh" | "en";
@@ -63,7 +49,7 @@ export function setLang(l: Lang) {
 }
 
 export function t(key: Key, vars?: Record<string, string | number>): string {
-  let s: string = (lang === "en" ? en[key] || zh[key] : zh[key]) || key;
+  let s: string = (lang === "en" && en?.[key]) || zh?.[key] || key;
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
   return s;
 }

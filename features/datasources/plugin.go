@@ -83,7 +83,7 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 		Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 			var req SaveRequest
 			if err := r.Decode(&req); err != nil {
-				return nil, gateway.BadRequest("%s", err.Error())
+				return nil, err
 			}
 			v, err := s.Create(req)
 			if err != nil {
@@ -109,7 +109,7 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 		Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 			var req SaveRequest
 			if err := r.Decode(&req); err != nil {
-				return nil, gateway.BadRequest("%s", err.Error())
+				return nil, err
 			}
 			v, err := s.Update(r.Params["id"], req)
 			if err != nil {
@@ -134,7 +134,7 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 			var req SaveRequest
 			if err := r.Decode(&req); err != nil {
-				return nil, gateway.BadRequest("%s", err.Error())
+				return nil, err
 			}
 			return s.Test(ctx, req), nil
 		},
@@ -236,7 +236,7 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 			var req QueryRequest
 			if err := r.Decode(&req); err != nil {
-				return nil, gateway.BadRequest("%s", err.Error())
+				return nil, err
 			}
 			res, err := s.ExecuteQuery(ctx, r.Params["id"], req, "user:desktop", "", "", "")
 			if err != nil {
@@ -251,7 +251,7 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 		Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 			var vq VerifiedQuery
 			if err := r.Decode(&vq); err != nil {
-				return nil, gateway.BadRequest("%s", err.Error())
+				return nil, err
 			}
 			v, err := s.AddVerified(r.Params["id"], vq)
 			if err != nil {
@@ -299,7 +299,7 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 		Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 			var req LarkSendRequest
 			if err := r.Decode(&req); err != nil {
-				return nil, gateway.BadRequest("%s", err.Error())
+				return nil, err
 			}
 			res, err := s.SendToLark(ctx, req, "user:desktop", "", "")
 			if err != nil {

@@ -73,16 +73,11 @@ func registerTools(c *kernel.Context, s *Service, agents *agent.Registry) {
 	}
 
 	reg.Register(c, &tools.Tool{
-		Name: "library_search",
-		Description: "Search the team's document library: files the person uploaded, images and videos agents generated, and documents agents saved. " +
-			"It matches names, titles, tags, summaries and the text inside PDFs, Word, Excel, PowerPoint and text files, and says where in each document " +
-			"the best match is (section / page) and the offset to read it from. The search is by words, not meaning: give several phrasings at once in " +
-			"queries — synonyms and bilingual terms when relevant (e.g. [\"churn\", \"cancellation\", \"attrition\"]) — rather than searching again and again. " +
-			"Use it when the person refers to a document, a file they sent before, or earlier work you cannot see in this conversation. " +
-			"No query lists the newest documents.",
+		Name:        "library_search",
+		Description: "Find previous uploads, generated media and saved work in the team library. Keyword search covers metadata and PDF, Office and text contents. Batch synonyms and translations in queries. Returns matching sections or pages and read offsets. Omit query to list newest.",
 		Params: tools.Schema(map[string]any{
 			"query":   tools.Prop("string", "words to find (any language)"),
-			"queries": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "several phrasings of what you look for (synonyms, both languages); documents found by more of them come first"},
+			"queries": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Alternate phrasings. More matches rank higher."},
 			"folder":  tools.Prop("string", "only inbox (uploads), media (images, videos), docs or pages"),
 			"limit":   tools.Prop("integer", "how many results (default 10, at most 50)"),
 		}),

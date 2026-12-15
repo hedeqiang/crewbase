@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"path/filepath"
+	"slices"
 	"sort"
 	"testing"
 )
@@ -137,8 +138,8 @@ func TestSearchCachedMatchesScanAndBoundedTopK(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fmt.Sprint(ids(cached)) != fmt.Sprint(ids(scanned)) {
-			t.Fatalf("%+v: cached %v != scanned %v", tc, ids(cached), ids(scanned))
+		if !slices.Equal(cached, scanned) {
+			t.Fatalf("%+v: cached %v != scanned %v", tc, cached, scanned)
 		}
 		if len(cached) > tc.limit || !sort.SliceIsSorted(cached, func(i, j int) bool { return cached[i].Score > cached[j].Score }) {
 			t.Fatalf("not a sorted top-k: %v", cached)

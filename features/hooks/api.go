@@ -42,7 +42,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var in HookInput
 				if err := r.Decode(&in); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				h, err := s.Save("", in)
 				if err != nil {
@@ -59,7 +59,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var in HookInput
 				if err := r.Decode(&in); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				h, err := s.Save(r.Params["id"], in)
 				if err != nil {

@@ -1,11 +1,14 @@
 package browsertools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -96,12 +99,14 @@ type mockVisualBrowser struct {
 }
 
 type mockVisualPage struct {
-	url       string
-	title     string
-	png       []byte
-	evalLog   []string
-	diag      browser.Diagnostics
-	lastLabel string
+	shots      atomic.Int32
+	failAction string
+	url        string
+	title      string
+	png        []byte
+	evalLog    []string
+	diag       browser.Diagnostics
+	lastLabel  string
 }
 
 func (p *mockVisualPage) Navigate(_ context.Context, u string) error { p.url = u; return nil }
@@ -112,6 +117,9 @@ func (p *mockVisualPage) Click(_ context.Context, _, _ float64) error {
 }
 func (p *mockVisualPage) Hover(_ context.Context, _, _ float64) error {
 	p.evalLog = append(p.evalLog, "hover")
+	if p.failAction == "hover" {
+		return errors.New("hover interrupted")
+	}
 	return nil
 }
 func (p *mockVisualPage) DoubleClick(_ context.Context, _, _ float64) error { return nil }
@@ -123,13 +131,19 @@ func (p *mockVisualPage) InsertText(_ context.Context, s string) error {
 }
 func (p *mockVisualPage) Key(_ context.Context, k string) error {
 	p.evalLog = append(p.evalLog, "key:"+k)
+	if p.failAction == "submit" {
+		return errors.New("submit interrupted")
+	}
 	return nil
 }
 func (p *mockVisualPage) Scroll(_ context.Context, _, _, _ float64) error {
 	p.evalLog = append(p.evalLog, "scroll")
 	return nil
 }
-func (p *mockVisualPage) Screenshot(_ context.Context) ([]byte, error) { return p.png, nil }
+func (p *mockVisualPage) Screenshot(_ context.Context) ([]byte, error) {
+	p.shots.Add(1)
+	return p.png, nil
+}
 func (p *mockVisualPage) Location(_ context.Context) (string, string, error) {
 	return p.url, p.title, nil
 }
@@ -294,10 +308,37 @@ func TestBrowserTools2BatchScreenshotVaultFillAndStream(t *testing.T) {
 	}
 
 	// 2. browser_screenshot captures PNG attachment!
+	before := mb.page.shots.Load()
 	exShot := run(ToolScreenshot, map[string]any{})
 	if exShot.Result.IsError || len(exShot.Result.Attachments) != 1 || exShot.Result.Attachments[0].Mime != "image/png" {
 		t.Fatalf("screenshot failed: %+v", exShot.Result)
 	}
+
+	if n := mb.page.shots.Load() - before; n != 1 {
+		t.Fatalf("screenshot captured %d times", n)
+	}
+	ts := kernel.Use[*timelineStore](r, TimelineServiceKey)
+	steps := ts.List("kai")
+	if len(steps) != 2 || steps[1].Action != "screenshot" {
+		t.Fatalf("timeline: %+v", steps)
+	}
+	if frame, _, ok := ts.Frame("kai", steps[1].ID); !ok || !bytes.Equal(frame, pngBytes) {
+		t.Fatal("missing screenshot on timeline")
+	}
+
+	for _, action := range []string{"hover", "submit"} {
+		mb.page.failAction = action
+		step := map[string]any{"action": "hover", "ref": 1}
+		if action == "submit" {
+			step = map[string]any{"action": "type", "ref": 1, "text": "demo", "submit": true}
+		}
+		n := len(mb.page.evalLog)
+		res := run(ToolActBatch, map[string]any{"steps": []map[string]any{step, {"action": "click", "ref": 3}}}).Result
+		if !res.IsError || !strings.Contains(res.Content, action+" interrupted") || strings.Contains(strings.Join(mb.page.evalLog[n:], ","), "click") {
+			t.Fatalf("batch continued after %s: %s %v", action, res.Content, mb.page.evalLog[n:])
+		}
+	}
+	mb.page.failAction = ""
 
 	// 3. browser_act_batch runs multi-step sequence and refuses password field [2]!
 	exBatch := run(ToolActBatch, map[string]any{
@@ -335,7 +376,6 @@ func TestBrowserTools2BatchScreenshotVaultFillAndStream(t *testing.T) {
 	}
 
 	// 5. Step timeline recorded multiple steps!
-	ts := kernel.Use[*timelineStore](r, TimelineServiceKey)
 	if steps := ts.List("kai"); len(steps) < 3 {
 		t.Fatalf("expected >= 3 recorded timeline steps, got %d", len(steps))
 	}

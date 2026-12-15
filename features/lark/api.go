@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/features/internal/addonapi"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -28,42 +29,14 @@ var APIPlugin = kernel.Register(kernel.Spec{
 	Apply: func(c *kernel.Context) error {
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 		s := kernel.Use[*Service](c, ServiceKey)
-
-		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/lark",
-			Handle: func(ctx context.Context, _ *gateway.Request) (any, error) {
-				return s.Status(ctx), nil
-			}})
-		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/lark/latest",
-			Handle: func(ctx context.Context, _ *gateway.Request) (any, error) {
-				v, err := s.Latest(ctx)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return map[string]string{"version": v}, nil
-			}})
-		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/lark/install",
-			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
-				var b struct {
-					Version string `json:"version"`
-				}
-				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-				defer cancel()
-				st, err := s.Install(tctx, b.Version)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
-			}})
+		addonapi.Register(c, g, "/api/lark", 5*time.Minute, s)
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/lark/enabled",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				var b struct {
 					Enabled bool `json:"enabled"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				if err := s.SetEnabled(ctx, b.Enabled); err != nil {
 					return nil, gateway.BadRequest("%v", err)
@@ -78,13 +51,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					AppSecret string `json:"appSecret"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
-				st, err := s.Configure(ctx, b.Brand, b.AppID, b.AppSecret)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.Configure(ctx, b.Brand, b.AppID, b.AppSecret))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/lark/config/from-im",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
@@ -92,13 +61,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					GatewayID string `json:"gatewayId"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
-				st, err := s.ConfigureFromIM(ctx, b.GatewayID)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.ConfigureFromIM(ctx, b.GatewayID))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/lark/config/new",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
@@ -106,11 +71,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Brand string `json:"brand"`
 				}
 				_ = r.Decode(&b)
-				st, err := s.StartNewApp(ctx, b.Brand)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.StartNewApp(ctx, b.Brand))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/lark/login",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
@@ -118,27 +79,15 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Domains []string `json:"domains"`
 				}
 				_ = r.Decode(&b)
-				st, err := s.StartLogin(ctx, b.Domains)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.StartLogin(ctx, b.Domains))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/lark/logout",
 			Handle: func(ctx context.Context, _ *gateway.Request) (any, error) {
-				st, err := s.Logout(ctx)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.Logout(ctx))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/lark/refresh",
 			Handle: func(ctx context.Context, _ *gateway.Request) (any, error) {
-				st, err := s.Verify(ctx)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.Verify(ctx))
 			}})
 		return nil
 	},

@@ -580,24 +580,30 @@ func EstimateAttachment(at *Attachment) int {
 	return EstimateTokens(at.Fallback())
 }
 
+// EstimatePart counts one message part, including any attachments.
+func EstimatePart(p Part) int {
+	n := EstimateTokens(p.Text) + 4
+	if p.ToolCall != nil {
+		n += EstimateTokens(string(p.ToolCall.Args)) + 8
+	}
+	if p.ToolResult != nil {
+		n += EstimateTokens(p.ToolResult.Content) + 8
+		for i := range p.ToolResult.Attachments {
+			n += EstimateAttachment(&p.ToolResult.Attachments[i])
+		}
+	}
+	if at := p.Attachment; at != nil {
+		n += EstimateAttachment(at)
+	}
+	return n
+}
+
 // EstimateRequest estimates tokens of a request.
 func EstimateRequest(req Request) int {
 	n := EstimateTokens(req.System)
 	for _, m := range req.Messages {
 		for _, p := range m.Parts {
-			n += EstimateTokens(p.Text) + 4
-			if p.ToolCall != nil {
-				n += EstimateTokens(string(p.ToolCall.Args)) + 8
-			}
-			if p.ToolResult != nil {
-				n += EstimateTokens(p.ToolResult.Content) + 8
-				for i := range p.ToolResult.Attachments {
-					n += EstimateAttachment(&p.ToolResult.Attachments[i])
-				}
-			}
-			if at := p.Attachment; at != nil {
-				n += EstimateAttachment(at)
-			}
+			n += EstimatePart(p)
 		}
 	}
 	for _, t := range req.Tools {

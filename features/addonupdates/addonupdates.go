@@ -252,7 +252,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				var b UpdateRequest
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 6*time.Minute)
 				defer cancel()

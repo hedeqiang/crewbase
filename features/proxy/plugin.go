@@ -76,7 +76,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				var in Input
 				if err := r.Decode(&in); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				st, err := s.Set(ctx, in)
 				if err != nil {
@@ -96,7 +96,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				var in Input
 				if err := r.Decode(&in); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				out, err := s.Test(ctx, in)
 				if err != nil {

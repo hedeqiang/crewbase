@@ -195,6 +195,7 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	if ss.LastSeq() != seq {
 		msgs = session.DeriveMessages(events, agentID, names)
 	}
+	derived := msgs
 	spec := a.Spec()
 	defaultThreshold := s.cfg.Threshold
 	if defaults, ok := kernel.Lookup[agentloop.ContextDefaults](s.c, agentloop.ContextDefaultsKey); ok {
@@ -219,15 +220,20 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 			}
 		}
 	}
-	countParts(segs, msgs)
-	items = append(items, messageItems(msgs)...)
+	// Message items already include each part exactly once, including
+	// results attached to a call and results with no matching call.
+	history := messageItems(msgs)
+	for _, it := range history {
+		segs[it.Kind] += it.Tokens
+	}
+	items = append(items, history...)
 	for _, k := range segKeys {
 		b.Segments = append(b.Segments, Segment{Key: k, Label: labels[k], Tokens: segs[k]})
 		b.Estimated += segs[k]
 	}
 	b.Used = b.Estimated
 	{
-		if c := s.cachedCount(events, agentID, sessionID, seq, ref, names); c.used > 0 {
+		if c := s.cachedCount(events, agentID, sessionID, seq, ref, names, derived); c.used > 0 {
 			b.Used, b.Counted, b.Cache = c.used, true, c.cache
 			if extra := c.used - b.Estimated; extra > 0 {
 				b.Segments = append(b.Segments, Segment{Key: SegOther, Label: labels[SegOther], Tokens: extra})
@@ -296,30 +302,6 @@ func publicItems(items []*Item) []Item {
 	return out
 }
 
-// countMessages adds the estimated message segments of agentID's history
-// in events to segs (as llm.EstimateRequest counts them).
-func (s *Service) countMessages(segs map[string]int, events []session.Event, agentID string) {
-	countParts(segs, session.DeriveMessages(events, agentID, s.agents.Names()))
-}
-
-// Use the same estimator for both the individual items and the totals,
-// including tool result attachments and provider-specific part costs.
-func partTokens(p llm.Part) int {
-	return llm.EstimateRequest(llm.Request{Messages: []llm.Message{{Parts: []llm.Part{p}}}})
-}
-
-func countParts(segs map[string]int, msgs []llm.Message) {
-	for _, m := range msgs {
-		for _, p := range m.Parts {
-			key := SegMessages
-			if p.ToolCall != nil || p.ToolResult != nil {
-				key = SegToolIO
-			}
-			segs[key] += partTokens(p)
-		}
-	}
-}
-
 // growthSamples is how many recent requests the headroom growth averages.
 const growthSamples = 10
 
@@ -336,7 +318,7 @@ type countedUsage struct {
 // carries no count or one the adapter estimated, or a compaction followed
 // it. growth averages the input growth over the counted requests since the
 // last compaction (at least three, at most growthSamples).
-func (s *Service) counted(events []session.Event, agentID string, ref llm.ModelRef) countedUsage {
+func counted(events []session.Event, agentID string, ref llm.ModelRef, names map[string]string, derived []llm.Message) countedUsage {
 	var out countedUsage
 	var inputs []int // newest first
 	last := -1
@@ -361,10 +343,10 @@ func (s *Service) counted(events []session.Event, agentID string, ref llm.ModelR
 	if last < 0 {
 		return out
 	}
-	before, all := map[string]int{}, map[string]int{}
-	s.countMessages(before, events[:last], agentID)
-	s.countMessages(all, events, agentID)
-	added := all[SegMessages] + all[SegToolIO] - before[SegMessages] - before[SegToolIO]
+	// Compare like-for-like history, before applying the sent request's
+	// hydrated attachments and middleware changes to the display.
+	before := session.DeriveMessages(events[:last], agentID, names)
+	added := llm.EstimateRequest(llm.Request{Messages: derived}) - llm.EstimateRequest(llm.Request{Messages: before})
 	out.used = u.InputTokens + max(0, added)
 	out.cache = cacheOf(u)
 	if n := len(inputs); n >= 3 {
@@ -542,13 +524,13 @@ type countEntry struct {
 	usage countedUsage
 }
 
-func (s *Service) cachedCount(events []session.Event, id, sid string, seq int64, ref llm.ModelRef, names map[string]string) countedUsage {
+func (s *Service) cachedCount(events []session.Event, id, sid string, seq int64, ref llm.ModelRef, names map[string]string, derived []llm.Message) countedUsage {
 	key := [2]string{id, sid}
 	s.mu.Lock()
 	entry, ok := s.counts[key]
 	s.mu.Unlock()
 	if !ok || entry.seq != seq || entry.model != ref || !maps.Equal(entry.names, names) {
-		entry = countEntry{seq, ref, names, s.counted(events, id, ref)}
+		entry = countEntry{seq, ref, names, counted(events, id, ref, names, derived)}
 		s.mu.Lock()
 		if s.counts == nil || len(s.counts) >= 64 {
 			s.counts = make(map[[2]string]countEntry)

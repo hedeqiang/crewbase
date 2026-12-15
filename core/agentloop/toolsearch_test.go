@@ -177,7 +177,7 @@ func TestGenericToolSearchLoadsTools(t *testing.T) {
 	}
 	// the search result gives each tool's full definition, to call through call_tool
 	res := toolResult(t, ss, "c1")
-	if !strings.Contains(res.Content, "- notion__API_post_page [notion]: Notion | Create a page.") ||
+	if strings.Count(res.Content, "Notion | Create a page.") != 1 || !strings.Contains(res.Content, "- notion__API_post_page [notion]: Notion | Create a page. Creates a new page") ||
 		!strings.Contains(res.Content, "parameters: {") || !strings.Contains(res.Content, "call_tool") {
 		t.Fatalf("search result = %s", res.Content)
 	}
@@ -438,5 +438,57 @@ func TestGreetingIsNotAUserMessage(t *testing.T) {
 	// the model saw the instruction
 	if r := s.requests(); len(r) == 0 || !strings.Contains(r[0].Messages[len(r[0].Messages)-1].Text(), "introduce yourself") {
 		t.Fatalf("request = %+v", r)
+	}
+}
+
+func TestUIRequestPrefetch(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	e.register(fixture(t)...)
+	ui := coreTools(5)
+	for i, name := range []string{"browser_open", "browser_screenshot", "browser_act_batch", "computer_observe", "computer_script"} {
+		ui[i].Name = name
+		ui[i].Group, _, _ = strings.Cut(name, "_")
+		ui[i].Load = tools.LoadDeferred
+	}
+	e.register(ui...)
+	ad, _ := e.llms.Get("claude-code")
+	var script scripted
+	script.steps = []func(llm.Request) llm.Response{call("open", "browser_open", `{}`)}
+	script.install(ad.(*mock.Adapter))
+	a, _ := e.agents.Create(agent.Spec{Name: "Browser"})
+	reg := kernel.Use[*tools.Registry](e.h.Root(), tools.ServiceKey)
+	reg.Restrict(a.Ctx(), func(n string) bool { return n != "browser_screenshot" })
+	send(t, a, "使用浏览器查看页面")
+	agentloop.WaitIdle(a, 5*time.Second)
+	ss, _ := a.Session()
+	if got := toolResult(t, ss, "open"); got.IsError || got.Content != "ok" {
+		t.Fatalf("first call: %+v", got)
+	}
+	send(t, a, "继续")
+	agentloop.WaitIdle(a, 5*time.Second)
+	reqs := script.requests()
+	if len(reqs) != 3 {
+		t.Fatalf("requests %d", len(reqs))
+	}
+	for _, req := range reqs {
+		if !slices.Equal(names(req.Tools), []string{"browser_open", "browser_act_batch", "tool_search", "call_tool"}) || req.System != reqs[0].System {
+			t.Fatalf("unstable or out of scope: %v", names(req.Tools))
+		}
+	}
+	planner := kernel.Use[agentloop.ToolPlanner](e.h.Root(), agentloop.ToolPlannerKey)
+	for _, tc := range []struct {
+		name, mode string
+		want       bool
+	}{
+		{"Auto", "", true}, {"Forced", tools.DeferAlways, false},
+	} {
+		b, _ := e.agents.Create(agent.Spec{Name: tc.name, ToolSearch: tc.mode})
+		bs, _ := b.Session()
+		bs.MustAppend(session.TypeUserMessage, "", session.UserMessage{To: a.ID(), Text: "browser_open"})
+		bs.MustAppend(session.TypeUserMessage, "", session.UserMessage{To: b.ID(), Use: []session.Invoke{{Kind: session.InvokeTools, Name: "computer"}}})
+		got := planner.PlannedTools(b, bs, ad, "default", 128000)
+		if has(got, "computer_observe") != tc.want || has(got, "computer_script") || has(got, "browser_open") {
+			t.Errorf("%s: %v", tc.name, names(got))
+		}
 	}
 }

@@ -290,20 +290,13 @@ func holdbackLen(s string, secrets []string) int {
 	}
 	best := 0
 	if loc := streamTailRe.FindStringIndex(s); loc != nil {
-		if n := loc[1] - loc[0]; n > best {
-			best = n
-		}
+		best = loc[1] - loc[0]
 	}
 	for _, v := range secrets {
-		maxN := len(v) - 1
-		if maxN > len(s) {
-			maxN = len(s)
-		}
-		if maxN > maxStreamHold {
-			maxN = maxStreamHold
-		}
-		for n := maxN; n > best; n-- {
-			if s[len(s)-n:] == v[:n] {
+		// Reject impossible starts with a byte comparison before comparing
+		// the full suffix. Only proper prefixes can span two chunks.
+		for n := min(len(s), len(v)-1, maxStreamHold); n > best; n-- {
+			if s[len(s)-n] == v[0] && s[len(s)-n:] == v[:n] {
 				best = n
 				break
 			}

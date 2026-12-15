@@ -63,36 +63,9 @@ func (o *Ollama) Kind() string    { return "local" }
 func (o *Ollama) BaseURL() string { return o.baseURL }
 
 func (o *Ollama) do(ctx context.Context, method, path string, body any) (*http.Response, string, error) {
-	key, err := o.keys.Key(ctx, o.id)
+	resp, key, err := o.doRaw(ctx, method, path, body)
 	if err != nil {
-		return nil, "", err
-	}
-	var rd *bytes.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return nil, "", &llm.Error{Kind: llm.ErrBadRequest, Provider: o.id, Message: "cannot encode request"}
-		}
-		rd = bytes.NewReader(b)
-	}
-	var req *http.Request
-	if rd != nil {
-		req, err = http.NewRequestWithContext(ctx, method, o.baseURL+path, rd)
-	} else {
-		req, err = http.NewRequestWithContext(ctx, method, o.baseURL+path, nil)
-	}
-	if err != nil {
-		return nil, "", &llm.Error{Kind: llm.ErrBadRequest, Provider: o.id, Message: "bad base URL"}
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	if key != "" {
-		req.Header.Set("Authorization", "Bearer "+key)
-	}
-	resp, err := o.http.Do(req)
-	if err != nil {
-		return nil, key, common.TransportError(ctx, o.id, err, key)
+		return nil, key, err
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
@@ -535,7 +508,7 @@ func (o *Ollama) doRaw(ctx context.Context, method, path string, body any) (*htt
 	if err != nil {
 		return nil, "", err
 	}
-	var rd *bytes.Reader
+	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
@@ -543,12 +516,7 @@ func (o *Ollama) doRaw(ctx context.Context, method, path string, body any) (*htt
 		}
 		rd = bytes.NewReader(b)
 	}
-	var req *http.Request
-	if rd != nil {
-		req, err = http.NewRequestWithContext(ctx, method, o.baseURL+path, rd)
-	} else {
-		req, err = http.NewRequestWithContext(ctx, method, o.baseURL+path, nil)
-	}
+	req, err := http.NewRequestWithContext(ctx, method, o.baseURL+path, rd)
 	if err != nil {
 		return nil, "", &llm.Error{Kind: llm.ErrBadRequest, Provider: o.id, Message: "bad base URL"}
 	}

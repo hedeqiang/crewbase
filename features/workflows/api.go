@@ -122,11 +122,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				if !sees(r, wf, true) {
 					return nil, forbid
 				}
-				out, err := s.Create(wf)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return out, nil
+				return gateway.ClientResult(s.Create(wf))
 			}})
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/workflows/{id}", Devices: mobile,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

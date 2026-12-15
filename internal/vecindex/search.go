@@ -137,9 +137,9 @@ func loadEntry(db *sql.DB, k cacheKey, ver int64) (*cacheEntry, error) {
 	}
 	defer rows.Close()
 	e := &cacheEntry{key: k, ver: ver}
+	var id, kind string
+	var blob sql.RawBytes
 	for rows.Next() {
-		var id, kind string
-		var blob []byte
 		if err := rows.Scan(&id, &kind, &blob); err != nil {
 			return nil, err
 		}
@@ -281,8 +281,8 @@ func searchCached(db *sql.DB, scopes []string, kind, model string, qNorm []float
 		ver   int64
 	}
 	var vers []sv
+	var x sv
 	for rows.Next() {
-		var x sv
 		if err := rows.Scan(&x.scope, &x.ver); err != nil {
 			rows.Close()
 			return nil, true, err
@@ -350,16 +350,19 @@ func searchScan(db DBTX, scopes []string, kind, model string, qNorm []float32, l
 	}
 	defer rows.Close()
 	top := topK{limit: limit}
+	// Scan into borrowed storage and reuse one vector for this query.
+	// Only the strings and score of retained hits survive rows.Next.
+	var docID, sc, kd string
+	var blob sql.RawBytes
+	v := make([]float32, dim)
 	for rows.Next() {
-		var docID, sc, kd string
-		var blob []byte
 		if err := rows.Scan(&docID, &sc, &kd, &blob); err != nil {
 			return nil, err
 		}
-		v := DecodeVec(blob)
-		if len(v) != dim {
+		if len(blob) != dim*4 {
 			continue
 		}
+		decodeInto(v, blob)
 		if score := Dot(qNorm, v); score >= minScore {
 			top.offer(VecHit{DocID: docID, Scope: sc, Kind: kd, Score: score})
 		}

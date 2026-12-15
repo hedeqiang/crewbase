@@ -138,8 +138,8 @@ func TestSessionDeriveMessagesEquivalence(t *testing.T) {
 			ss.MustAppend(TypeInject, "kai", InjectData{Text: "system note"})
 			check("other-agent-and-inject")
 
-			// Rename an agent -> namesKey changes
-			names = map[string]string{"kai": "Kai", "ada": "Ada Lovelace"}
+			// Editing the caller-owned map must invalidate cached names.
+			names["ada"] = "Ada Lovelace"
 			check("renamed-agent")
 
 			// Compaction
@@ -376,5 +376,51 @@ func BenchmarkSessionDeriveMessages_Incremental(b *testing.B) {
 		b.StartTimer()
 
 		_ = ss.DeriveMessages("kai", names, opt)
+	}
+}
+
+// Adjacent messages share one model message. Growing that message should
+// not require copying the entire prefix after each event.
+func BenchmarkDeriveAdjacent(b *testing.B) {
+	events := make([]Event, 512)
+	for i := range events {
+		events[i] = Event{Seq: int64(i + 1), Type: TypeUserMessage, Data: json.RawMessage(`{"to":"kai","text":"follow-up"}`)}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := DeriveMessages(events, "kai", nil); len(got) != 1 || len(got[0].Parts) != len(events) {
+			b.Fatal("unexpected projection")
+		}
+	}
+}
+
+func BenchmarkDeriveCached(b *testing.B) {
+	ss := makeBenchSession(b, 4000)
+	names := map[string]string{"kai": "Kai"}
+	opt := DeriveOptions{AppendOnly: true}
+	ss.DeriveMessages("kai", names, opt)
+	b.ReportAllocs()
+	for b.Loop() {
+		ss.DeriveMessages("kai", names, opt)
+	}
+}
+
+func TestSnapshotMergedAttachments(t *testing.T) {
+	st, _ := NewStore(nil, "")
+	ss, _ := st.Create(Meta{Kind: "agent", Agents: []string{"kai"}})
+	project := func() []llm.Message { return ss.DeriveMessages("kai", nil, DeriveOptions{}) }
+	for range 3 {
+		ss.MustAppend(TypeUserMessage, "", UserMessage{Text: "first", To: "kai"})
+	}
+	before := project()
+	ss.MustAppend(TypeUserMessage, "", UserMessage{Text: "file", To: "kai", Attachments: []llm.Attachment{{Path: "file.png"}}})
+	after := project()
+	if len(before[0].Parts) != 3 || len(after[0].Parts) != 5 {
+		t.Fatal("unexpected merged message")
+	}
+	before[0].Parts[0].Text = "stale snapshot"
+	after[0].Parts[4].Attachment.Text = "hydrated"
+	if got := project()[0].Parts; got[0].Text != "first" || got[4].Attachment.Text != "" {
+		t.Fatal("snapshot mutation reached cache")
 	}
 }

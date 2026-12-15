@@ -6,7 +6,7 @@ import { t, type Key } from "../../i18n";
 import { dndActive, patchProfile, setState, toast, useStore } from "../../store";
 import { Head, Row } from "../Settings";
 import { imGatewayName } from "./Im";
-import { Skeleton } from "../Skeleton";
+import { SettingsLoading } from "./SettingsLoading";
 import { errMsg } from "../../lib/errors";
 
 const DEFAULT_QUIET: QuietHours = { on: false, start: "22:00", end: "08:00" };
@@ -119,22 +119,7 @@ export function Notify() {
 
         <div className="vsec">{t("nt.what")}</div>
         {!st ? (
-          loadErr ? (
-            <div className="sbox">
-              <div className="srow">
-                <span className="g">
-                  <span className="small errt">{loadErr}</span>
-                </span>
-                <span className="c">
-                  <button type="button" className="btn sm" onClick={load}>
-                    {t("common.retry")}
-                  </button>
-                </span>
-              </div>
-            </div>
-          ) : (
-            <Skeleton kind="rows" n={5} />
-          )
+          <SettingsLoading error={loadErr} retry={load} n={5} />
         ) : (
           <div className="sbox ntbl" style={{ "--n": channels.length } as CSSProperties}>
             <div className="ntr nth">

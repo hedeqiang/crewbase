@@ -47,11 +47,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 						return nil, gateway.BadRequest("%v", err)
 					}
 				}
-				st, err := s.Start(r.Params["id"], "", b.Cols, b.Rows, b.Restart)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return st, nil
+				return gateway.ClientResult(s.Start(r.Params["id"], "", b.Cols, b.Rows, b.Restart))
 			},
 		})
 
@@ -64,7 +60,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Data string `json:"data"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				if err := s.Write(r.Params["id"], []byte(b.Data)); err != nil {
 					if errors.Is(err, ErrNotRunning) {
@@ -86,7 +82,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Rows int `json:"rows"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				_ = s.Resize(r.Params["id"], b.Cols, b.Rows)
 				return map[string]any{"ok": true}, nil

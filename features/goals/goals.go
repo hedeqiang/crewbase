@@ -530,7 +530,23 @@ func (s *Service) Get(sessionID string) (*Goal, error) {
 	return s.get(ss), nil
 }
 
+// Most conversations never set a goal. Check only new events on the
+// budget, prompt and tool planning paths, without projecting the whole log.
+func hasGoal(ss *session.Session) bool {
+	return session.Fold(ss, "goals/present", func(set *bool, e session.Event) {
+		switch e.Type {
+		case TypeSet:
+			*set = true
+		case TypeCleared:
+			*set = false
+		}
+	}, func(set *bool) bool { return *set })
+}
+
 func (s *Service) get(ss *session.Session) *Goal {
+	if !hasGoal(ss) {
+		return nil
+	}
 	events := ss.View() // read-only
 	g := Project(events)
 	if g == nil {
@@ -1239,6 +1255,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
 		for _, t := range s.tools() {
+			t.Relevant = hasGoal
 			reg.Register(c, t)
 		}
 		agentloop.Request.Use(c, func(ctx context.Context, x agentloop.RequestArgs, next kernel.Next[agentloop.RequestArgs, *llm.Request]) (*llm.Request, error) {

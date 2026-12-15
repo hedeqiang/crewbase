@@ -220,6 +220,7 @@ func TestRouteIndexMatchesLinearScan(t *testing.T) {
 		{Method: "GET", Path: "/{any}/y/z"}, {Method: "GET", Path: "/"}, {Method: "GET", Path: "/api/{}"},
 		{Method: "GET", Path: "/api/{a}/{a}"}, {Method: "GET", Path: "/api/{x"}, {Method: "PUT", Path: "api/noslash/"},
 		{Method: "GET", Path: "/api/x/static", Public: true},
+		{Method: "GET", Path: "/api/a/b/c/d/e/f/g/h/{id}", Public: true},
 	}
 	all := append(append([]*Route{}, routes...), extra...)
 	var paths []string

@@ -98,11 +98,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/plugins/{name}/update",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
-				v, err := m.Update(ctx, r.Params["name"])
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return v, nil
+				return gateway.ClientResult(m.Update(ctx, r.Params["name"]))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/plugins/{name}/reload",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {

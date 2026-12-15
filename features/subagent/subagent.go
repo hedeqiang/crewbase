@@ -623,22 +623,18 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 			pa.Register(c, &prompt.Fragment{Name: "team", Order: 15, Render: func(id string) string { return Team(agents, id) }})
 		}
 		kernel.Use[*tools.Registry](c, tools.ServiceKey).Register(c, &tools.Tool{
-			Name: "delegate",
-			Description: "Delegate a genuinely independent, sizeable, or naturally parallel task to a sub-agent (or a teammate via agent = their id) and receive its result. " +
-				"Do small, bounded work (a few reads, one search, a short edit, inline verification) yourself instead of spawning a sub-agent; keep spawn counts low and do not duplicate work you delegated. " +
-				"Unless provider is \"fork\", the sub-agent starts with zero conversation context and does not see your private tools — write a self-contained brief explaining the goal and why it matters, relevant file paths, what you already know or ruled out, constraints, and desired output format. " +
-				"For investigations, hand over the question rather than rigid step-by-step commands. " +
-				"With background: true it returns at once and the result arrives later as a message — use it to run independent tracks in parallel without polling.",
+			Name:        "delegate",
+			Description: "Delegate sizeable independent or parallel work to a sub-agent or teammate. Keep small reads, searches, edits and checks local. Minimize spawns and never duplicate delegated work. Except for fork, children start without conversation context or private tools. For investigations give the question and constraints, leaving the method open.",
 			Params: tools.Schema(map[string]any{
 				"acceptance_criteria": checkSchema("Optional. Omit unless the task requires machine-checkable evidence. Use only tool:name, test:exact command, file:relative-path, answer:literal substring, or json:top-level-key. Never use prose or a guessed answer."),
 				"deliverables":        checkSchema("Optional. Omit for ordinary text replies. Use file:relative-path for a file written by write_file/edit_file, json:top-level-key or answer:literal substring. Never use prose."),
-				"task_id":             tools.Prop("string", "When delegating an existing board task, supply its id (e.g. 2) from task_list. Review the result before marking the task done."),
+				"task_id":             tools.Prop("string", "Existing board task id from task_list. Review before marking done."),
 				"task":                tools.Prop("string", "self-contained brief for the sub-agent: goal, context/why, relevant paths, what is already known or ruled out, constraints, and expected output"),
-				"agent":               tools.Prop("string", "optional id of an existing agent to delegate to (default: a temporary sub-agent)"),
+				"agent":               tools.Prop("string", "Teammate id (default temporary sub-agent)."),
 				"mode":                tools.Prop("string", "optional run mode: read-only or sandbox (never wider than yours)"),
 				"provider":            tools.Prop("string", "local (default) or fork"),
-				"background":          tools.Prop("boolean", "return at once; the result arrives later as a message (default false)"),
-				"worktree":            tools.Prop("string", "optional: continue in this git worktree (an id like wt…, from an earlier delegation or a review) instead of a new one"),
+				"background":          tools.Prop("boolean", "Return immediately, receive result by message without polling (default false)."),
+				"worktree":            tools.Prop("string", "Reuse a worktree id from a prior delegation or review."),
 			}, "task"),
 			Category: tools.CategoryNone,
 			Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {

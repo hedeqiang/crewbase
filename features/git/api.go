@@ -164,17 +164,13 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Agent string `json:"agent"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				a, err := reach(r, b.Agent, true)
 				if err != nil {
 					return nil, err
 				}
-				info, err := s.Init(ctx, a.Workspace(), person(r))
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return info, nil
+				return gateway.ClientResult(s.Init(ctx, a.Workspace(), person(r)))
 			}})
 
 		// a new branch from where the folder (or a worktree) is, the changes with it
@@ -230,7 +226,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Action string `json:"action"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				d, _, _, err := dirOf(ctx, r, b.Agent, b.Worktree, true)
 				if err != nil {
@@ -258,7 +254,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Action string   `json:"action"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				d, _, _, err := dirOf(ctx, r, b.Agent, b.Worktree, true)
 				if err != nil {
@@ -292,7 +288,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					All     bool   `json:"all"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				d, w, info, err := dirOf(ctx, r, b.Agent, b.Worktree, true)
 				if err != nil {
@@ -327,7 +323,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Force  bool   `json:"force"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				d, _, _, err := dirOf(ctx, r, b.Agent, b.Worktree, true)
 				if err != nil {
@@ -349,7 +345,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Task   string `json:"task"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				a, _, err := repoOf(ctx, r, b.Agent, true)
 				if err != nil {
@@ -404,7 +400,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Draft     bool     `json:"draft"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				a, info, err := repoOf(ctx, r, b.Agent, true)
 				if err != nil {
@@ -463,7 +459,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Comments []CommentInput `json:"comments"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				rv, err := reviewOf(ctx, r, b.Agent, true)
 				if err != nil {
@@ -483,7 +479,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Resolved *bool  `json:"resolved"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				rv, err := reviewOf(ctx, r, b.Agent, true)
 				if err != nil {
@@ -529,7 +525,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Message  string `json:"message"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				rv, err := reviewOf(ctx, r, b.Agent, true)
 				if err != nil {
@@ -552,7 +548,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Reason string `json:"reason"`
 				}
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				_, info, err := repoOf(ctx, r, b.Agent, true)
 				if err != nil {
@@ -756,13 +752,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var b Settings
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
-				out, err := s.SetSettings(b)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return out, nil
+				return gateway.ClientResult(s.SetSettings(b))
 			}})
 
 		// live updates: the panel asks again when its repository changes

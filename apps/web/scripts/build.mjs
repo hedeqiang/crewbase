@@ -11,7 +11,7 @@ const bin = (name) => join(root, "node_modules", ".bin", process.platform === "w
 
 const steps = [
   { name: "check-css", cmd: process.execPath, args: ["scripts/check-css-tokens.mjs"] },
-  { name: "check-i18n", cmd: process.execPath, args: ["scripts/check-i18n.mjs"] },
+  { name: "check-i18n", cmd: process.execPath, args: ["--experimental-strip-types", "scripts/check-i18n.mjs"] },
   { name: "typecheck", cmd: bin("tsc"), args: ["-p", "."] },
   { name: "lint", cmd: bin("eslint"), args: ["--max-warnings=0", "src"] },
   { name: "vite-build", cmd: bin("vite"), args: ["build"] },

@@ -10,7 +10,7 @@ import { mobile, type AgentView } from "../../api";
 import { UsedCmds } from "../SlashMenu";
 import { t } from "../../i18n";
 import { channelMentions, memberHandles } from "../../lib/channelRouting";
-import { type AgentItem, type ChannelReceipt, type FeedItem, type TurnPart, type TurnStats } from "../../projection";
+import { type AgentItem, type ChannelReceipt, type FeedItem, type TurnStats } from "../../projection";
 import { getState, openDesk, toast, useStore, useStream } from "../../store";
 import { speak, speaking, speakSupported } from "../../voice";
 import { MsgAttachments } from "../Attachments";
@@ -23,11 +23,11 @@ import { bareCardLinks, LinkCards } from "../LinkCards";
 import { DocCards } from "../DocCards";
 import { MsgCtx, SessionCtx } from "./context";
 import { siteOf, speaker } from "./util";
-import { lastMsg } from "./feedUtil";
-import { FoldedWords, withoutMediaSteps } from "./steps";
+import { turnView } from "./turnView";
+import { FoldedWords } from "./steps";
 import { turnDataResults } from "../../lib/dataResults";
 import { ChatQueryResults, type QueryResultsHandle } from "./ChatQueryResults";
-import { LiveThought, Segment, ThoughtRow, thoughtMs, timeline } from "./timeline";
+import { LiveThought, Segment, ThoughtRow, thoughtMs } from "./timeline";
 import { splitStarters, Starters } from "./other";
 import { AutoDraftBtn, AutoDraftSlot } from "./autoDraft";
 import { SkillDraftBtn, SkillDraftSlot } from "./skillDraft";
@@ -460,17 +460,14 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
   const lastPart = it.parts[it.parts.length - 1];
   const stepRunning = lastPart?.k === "steps" && lastPart.steps.some((x) => !x.result);
   const working = it.open && agent?.status === "running" && !waiting && !stepRunning && !live?.text;
-  const msgs = it.parts.filter((p): p is Extract<TurnPart, { k: "msg" }> => p.k === "msg");
-  // previews this turn already opened: no 在右侧预览 card again for them
-  const opened = it.parts.flatMap((p) => (p.k === "preview" ? [p.p.url] : []));
-  const last = lastMsg(it);
-  const answer = msgs.find((p) => !p.narration && p.it.stats)?.it;
+  // Stream updates do not change the already recorded parts of a turn.
+  const { pieces, opened, last, answer, firstMedia } = useMemo(() => turnView(it.parts, !!it.open), [it.parts, it.open]);
+  const foldAfter = !it.open && firstMedia >= 0 ? firstMedia : pieces.length;
   const showResults = !it.open && !!answer;
   const dsCards = useMemo(() => showResults ? turnDataResults(it.parts) : [], [showResults, it.parts]);
   const hoistDsCards = dsCards.length > 0;
   const results = useRef<QueryResultsHandle>(null);
   const sm = last?.model ? shortModelEffort(models, last.model) : null;
-  const pieces = timeline(withoutMediaSteps(it.parts), !!it.open);
   const lastPiece = pieces[pieces.length - 1];
   // what it is doing now, at the end of the timeline: thinking (rolling),
   // or 思考中 between steps before anything streams
@@ -503,7 +500,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
           p.k === "seg" ? (
             <Segment key={p.id} items={p.items} live={!!it.open} active={!!it.open && i === all.length - 1 && !live?.text} agent={it.agent} tail={i === all.length - 1 ? liveNode : null} after={i < all.length - 1} suppressDsCard={hoistDsCards} />
           ) : // after the pictures they made, the words are a click away
-          p.k === "msg" && p.narration && p.it.text && !it.open && all.slice(0, i).some((x) => x.k === "media") ? (
+          p.k === "msg" && p.narration && p.it.text && i > foldAfter ? (
             <FoldedWords key={p.it.id} text={p.it.text}>
               <div className="narr">
                 <div className="mt">
@@ -559,7 +556,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
               showModel={false}
               bare
               opened={opened}
-              fold={!it.open && all.slice(0, i).some((x) => x.k === "media")}
+              fold={i > foldAfter}
               extra={
                 hoistDsCards && p.it.id === answer?.id ? (
                   <ChatQueryResults ref={results} cards={dsCards} defaultQuestion={p.it.asked} />

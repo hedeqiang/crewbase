@@ -588,11 +588,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				if err := r.Decode(&in); err != nil {
 					return nil, err
 				}
-				res, err := s.Verify(ctx, in)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return res, nil
+				return gateway.ClientResult(s.Verify(ctx, in))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/im/config/chats",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
@@ -600,11 +596,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				if err := r.Decode(&in); err != nil {
 					return nil, err
 				}
-				res, err := s.Chats(ctx, in)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return res, nil
+				return gateway.ClientResult(s.Chats(ctx, in))
 			}})
 		g.Handle(c, gateway.Route{Method: "PUT", Path: "/api/im/config/{id}",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
@@ -612,11 +604,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				if err := r.Decode(&in); err != nil {
 					return nil, err
 				}
-				v, err := s.Save(r.Params["id"], in)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return v, nil
+				return gateway.ClientResult(s.Save(r.Params["id"], in))
 			}})
 		g.Handle(c, gateway.Route{Method: "DELETE", Path: "/api/im/config/{id}",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

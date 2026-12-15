@@ -302,13 +302,6 @@ export interface Projection {
 
 const GAP_MS = 15 * 60 * 1000;
 
-function textOf(parts: Part[] | null | undefined, type: string): string {
-  return (parts ?? [])
-    .filter((p) => p.type === type && p.text)
-    .map((p) => p.text)
-    .join("");
-}
-
 export type BgKind = "delegation" | "job" | "followup" | "heartbeat";
 const BG_FROM = new Set<string>(["delegation", "job", "followup", "heartbeat"]);
 const QUIET_HEARTBEAT = /^NO_NUDGE[\s.。!！]*$/i;
@@ -380,9 +373,7 @@ interface IncrementalState {
   lastTurn: Projection["lastTurn"];
   reactions: Reactions;
   pins: number[];
-  steps: Map<string, Step>;
-  stepMeta: Map<string, { turnId: string; partId: string }>;
-  calls: Map<string, ToolCall>;
+  steps: Map<string, { step: Step; turnId: string; partId: string }>;
   delegated: Map<string, { task: string; callId: string }>;
   subOf: Map<string, SubRun>;
   pendingDelegate: string[];
@@ -433,8 +424,6 @@ function createState(events: SessionEvent[]): IncrementalState {
     reactions: {},
     pins: [],
     steps: new Map(),
-    stepMeta: new Map(),
-    calls: new Map(),
     delegated: new Map(),
     subOf: new Map(),
     pendingDelegate: [],
@@ -462,152 +451,89 @@ function createState(events: SessionEvent[]): IncrementalState {
 function advanceState(
   st: IncrementalState,
   events: SessionEvent[],
-  startIdx: number,
   cards: ReadonlySet<string> | undefined,
-  fresh: boolean,
 ): Projection {
-  // Objects allocated during this delta (or during a fresh full projection) can be
-  // mutated in place without cloning; anything from an earlier snapshot is COW-cloned first.
-  const owned = new Set<object>();
-  if (fresh) {
-    owned.add(st.rawItems);
-    owned.add(st.context);
-    owned.add(st.lastModel);
-    owned.add(st.stuck);
-    owned.add(st.openTurns);
-    owned.add(st.subruns);
-    owned.add(st.compactedUpto);
-    owned.add(st.lastTurn);
-    owned.add(st.reactions);
-    owned.add(st.pins);
-  }
+  // A full replay owns every object it builds. For an append, copy each
+  // published object only on its first write in this batch.
+  const fresh = st.len === 0;
+  const owned = fresh ? undefined : new Set<object>();
+  const shared = (v: object) => owned && !owned.has(v);
+  const own = <T extends object>(v: T): T => {
+    owned?.add(v);
+    return v;
+  };
   let itemsMutated = fresh;
   let subrunsDirty = fresh;
 
+  const cowRecord = <K extends "context" | "lastModel" | "stuck" | "compactedUpto" | "lastTurn" | "reactions">(key: K) => {
+    if (shared(st[key])) st[key] = own({ ...st[key] });
+    return st[key];
+  };
   const cowItems = () => {
     itemsMutated = true;
-    if (!owned.has(st.rawItems)) {
-      st.rawItems = st.rawItems.slice();
-      owned.add(st.rawItems);
-    }
+    if (shared(st.rawItems)) st.rawItems = own(st.rawItems.slice());
     return st.rawItems;
   };
-  const cowContext = () => {
-    if (!owned.has(st.context)) {
-      st.context = { ...st.context };
-      owned.add(st.context);
-    }
-    return st.context;
-  };
-  const cowLastModel = () => {
-    if (!owned.has(st.lastModel)) {
-      st.lastModel = { ...st.lastModel };
-      owned.add(st.lastModel);
-    }
-    return st.lastModel;
-  };
-  const cowStuck = () => {
-    if (!owned.has(st.stuck)) {
-      st.stuck = { ...st.stuck };
-      owned.add(st.stuck);
-    }
-    return st.stuck;
-  };
   const cowOpenTurns = () => {
-    if (!owned.has(st.openTurns)) {
-      st.openTurns = new Set(st.openTurns);
-      owned.add(st.openTurns);
-    }
+    if (shared(st.openTurns)) st.openTurns = own(new Set(st.openTurns));
     return st.openTurns;
   };
   const cowSubruns = () => {
     subrunsDirty = true;
-    if (!owned.has(st.subruns)) {
-      st.subruns = st.subruns.slice();
-      owned.add(st.subruns);
-    }
+    if (shared(st.subruns)) st.subruns = own(st.subruns.slice());
     return st.subruns;
-  };
-  const cowCompactedUpto = () => {
-    if (!owned.has(st.compactedUpto)) {
-      st.compactedUpto = { ...st.compactedUpto };
-      owned.add(st.compactedUpto);
-    }
-    return st.compactedUpto;
-  };
-  const cowLastTurn = () => {
-    if (!owned.has(st.lastTurn)) {
-      st.lastTurn = { ...st.lastTurn };
-      owned.add(st.lastTurn);
-    }
-    return st.lastTurn;
-  };
-  const cowReactions = () => {
-    if (!owned.has(st.reactions)) {
-      st.reactions = { ...st.reactions };
-      owned.add(st.reactions);
-    }
-    return st.reactions;
   };
 
   const cowTurnById = (turnId: string): TurnItem | undefined => {
     const old = st.turnById.get(turnId);
     if (!old) return undefined;
-    if (owned.has(old)) return old;
+    if (!shared(old)) return old;
     const arr = cowItems();
     const idx = arr.lastIndexOf(old);
     const parts = old.parts.slice();
     const next: TurnItem = { ...old, parts };
-    owned.add(next);
-    owned.add(parts);
+    own(next);
     if (idx >= 0) arr[idx] = next;
     st.turnById.set(turnId, next);
     return next;
   };
 
+  const cowSteps = (turn: TurnItem, index: number) => {
+    const part = turn.parts[index];
+    if (part?.k !== "steps") return;
+    if (!shared(part)) return part;
+    const copy = own({ ...part, steps: part.steps.slice() });
+    turn.parts[index] = copy;
+    return copy;
+  };
+
   const cowStep = (callId: string): Step | undefined => {
-    const old = st.steps.get(callId);
-    if (!old) return undefined;
-    if (owned.has(old)) return old;
-    const meta = st.stepMeta.get(callId);
-    if (!meta) return undefined;
-    const turn = cowTurnById(meta.turnId);
-    if (!turn) return undefined;
-    let pIdx = -1;
+    const entry = st.steps.get(callId);
+    if (!entry) return;
+    const old = entry.step;
+    if (!shared(old)) return old;
+    const turn = cowTurnById(entry.turnId);
+    if (!turn) return;
     for (let i = turn.parts.length - 1; i >= 0; i--) {
       const p = turn.parts[i];
-      if (p.k === "steps" && p.id === meta.partId) {
-        pIdx = i;
-        break;
-      }
+      if (p.k !== "steps" || p.id !== entry.partId) continue;
+      const { steps } = cowSteps(turn, i)!;
+      const index = steps.lastIndexOf(old);
+      entry.step = own({ ...old });
+      if (index >= 0) steps[index] = entry.step;
+      return entry.step;
     }
-    if (pIdx < 0) return undefined;
-    let part = turn.parts[pIdx] as Extract<TurnPart, { k: "steps" }>;
-    if (!owned.has(part)) {
-      const stepsCopy = part.steps.slice();
-      part = { ...part, steps: stepsCopy };
-      owned.add(part);
-      owned.add(stepsCopy);
-      turn.parts[pIdx] = part;
-    }
-    const sIdx = part.steps.lastIndexOf(old);
-    const next: Step = { ...old };
-    owned.add(next);
-    if (sIdx >= 0) part.steps[sIdx] = next;
-    st.steps.set(callId, next);
-    return next;
   };
 
   const cowArena = (arenaId: string): ArenaItem | undefined => {
     const old = st.arenas.get(arenaId);
     if (!old) return undefined;
-    if (owned.has(old)) return old;
+    if (!shared(old)) return old;
     const arr = cowItems();
     const idx = arr.lastIndexOf(old);
     const runs = old.runs.slice();
     const next: ArenaItem = { ...old, runs };
-    owned.add(next);
-    owned.add(runs);
+    own(next);
     if (idx >= 0) arr[idx] = next;
     st.arenas.set(arenaId, next);
     return next;
@@ -617,9 +543,9 @@ function advanceState(
     const a = cowArena(arenaId);
     const old = a?.runs[index];
     if (!a || !old) return undefined;
-    if (owned.has(old)) return old;
+    if (!shared(old)) return old;
     const next: ArenaRun = { ...old };
-    owned.add(next);
+    own(next);
     a.runs[index] = next;
     return next;
   };
@@ -627,13 +553,11 @@ function advanceState(
   const cowMedia = (mediaId: string): MediaItem | undefined => {
     const old = st.mediaById.get(mediaId);
     if (!old) return undefined;
-    if (owned.has(old)) return old;
+    if (!shared(old)) return old;
     const files = old.files.slice();
     const calls = old.calls ? old.calls.slice() : undefined;
     const next: MediaItem = calls ? { ...old, files, calls } : { ...old, files };
-    owned.add(next);
-    owned.add(files);
-    if (calls) owned.add(calls);
+    own(next);
     st.mediaById.set(mediaId, next);
     const turnId = st.mediaOwner.get(mediaId);
     if (turnId) {
@@ -643,7 +567,6 @@ function advanceState(
           const p = turn.parts[i];
           if (p.k === "media" && p.m === old) {
             const np: TurnPart = { ...p, m: next };
-            owned.add(np);
             turn.parts[i] = np;
             break;
           }
@@ -659,7 +582,7 @@ function advanceState(
 
   const runForTask = (title: string, task?: string) => {
     const call = st.delegated.get(title.split(/[（(\s]/, 1)[0]);
-    const exact = call && st.steps.get(call.callId)?.sub;
+    const exact = call && st.steps.get(call.callId)?.step.sub;
     if (exact) return st.subOf.get(exact);
     if (!task) return undefined;
     const k = task.trim().slice(0, 60);
@@ -672,24 +595,17 @@ function advanceState(
   // starts a new item below it rather than growing one above it
   // an item left behind is closed: the agent's live output (its stream)
   // shows in the newest one only
+  const closeTurn = (tid: string) => {
+    if (st.turnById.get(tid)?.open) cowTurnById(tid)!.open = false;
+  };
   const breakTurns = (agent?: string) => {
     if (agent === undefined) {
-      for (const tid of st.cur.values()) {
-        const curTurn = st.turnById.get(tid);
-        if (curTurn && curTurn.open) {
-          const nt = cowTurnById(tid);
-          if (nt) nt.open = false;
-        }
-      }
+      for (const tid of st.cur.values()) closeTurn(tid);
       st.cur.clear();
     } else {
       const tid = st.cur.get(agent);
       if (tid) {
-        const curTurn = st.turnById.get(tid);
-        if (curTurn && curTurn.open) {
-          const nt = cowTurnById(tid);
-          if (nt) nt.open = false;
-        }
+        closeTurn(tid);
         st.cur.delete(agent);
       }
     }
@@ -724,8 +640,7 @@ function advanceState(
     if (existingId) return cowTurnById(existingId)!;
     const parts: TurnPart[] = [];
     const t: TurnItem = { k: "turn", id, agent, time, parts, open: true };
-    owned.add(t);
-    owned.add(parts);
+    own(t);
     if (st.greeting.has(agent)) {
       t.greeting = t.starters = true;
       st.greetedIds.push(id);
@@ -760,7 +675,7 @@ function advanceState(
     if (done) st.receiptRows.delete(input);
   };
 
-  for (let i = startIdx; i < events.length; i++) {
+  for (let i = st.len; i < events.length; i++) {
     const e = events[i];
     const d = e.data ?? {};
     const id = String(e.seq);
@@ -768,12 +683,11 @@ function advanceState(
       case "arena/started": {
         const runs: ArenaRun[] = (d.models ?? []).map((m: string) => {
           const r: ArenaRun = { model: parseRef(m) ?? { provider: "", model: m } };
-          owned.add(r);
+          own(r);
           return r;
         });
         const it: ArenaItem = { k: "arena", id, arena: d.id, task: d.task ?? "", category: d.category ?? "other", agent: d.agent ?? "", members: d.members, runs, time: e.time };
-        owned.add(it);
-        owned.add(runs);
+        own(it);
         st.arenas.set(d.id, it);
         push(it, e.time);
         break;
@@ -802,60 +716,31 @@ function advanceState(
         const key = String(d.target ?? "");
         const who = e.agent || d.from || "";
         if (!key || !d.emoji) break;
-        const reactions = cowReactions();
+        const reactions = cowRecord("reactions");
         let list = reactions[key];
-        if (!list) {
-          list = [];
-          owned.add(list);
-          reactions[key] = list;
-        } else if (!owned.has(list)) {
-          list = list.slice();
-          owned.add(list);
+        if (!list || shared(list)) {
+          list = own(list?.slice() ?? []);
           reactions[key] = list;
         }
-        const rIdx = list.findIndex((x) => x.emoji === d.emoji);
-        if (d.remove) {
-          if (rIdx >= 0) {
-            let r = list[rIdx];
-            const nextWho = r.who.filter((w) => w !== who);
-            owned.add(nextWho);
-            if (!owned.has(r)) {
-              r = { emoji: r.emoji, who: nextWho };
-              owned.add(r);
-              list[rIdx] = r;
-            } else {
-              r.who = nextWho;
-            }
-          }
-          const filtered = list.filter((x) => x.who.length > 0);
-          owned.add(filtered);
-          reactions[key] = filtered;
-        } else {
-          if (rIdx < 0) {
-            const whoArr = [who];
-            const r = { emoji: d.emoji, who: whoArr };
-            owned.add(whoArr);
-            owned.add(r);
-            list.push(r);
-          } else {
-            let r = list[rIdx];
-            if (!r.who.includes(who)) {
-              if (!owned.has(r)) {
-                const whoArr = [...r.who, who];
-                r = { emoji: r.emoji, who: whoArr };
-                owned.add(whoArr);
-                owned.add(r);
-                list[rIdx] = r;
-              } else {
-                if (!owned.has(r.who)) {
-                  r.who = [...r.who];
-                  owned.add(r.who);
-                }
-                r.who.push(who);
-              }
-            }
-          }
+        const index = list.findIndex((x) => x.emoji === d.emoji);
+        if (index < 0) {
+          if (!d.remove) list.push(own({ emoji: d.emoji, who: [who] }));
+          break;
         }
+        // A reaction and its list of people always change together.
+        let reaction = list[index];
+        const at = reaction.who.indexOf(who);
+        if (d.remove ? at < 0 : at >= 0) break;
+        if (d.remove && reaction.who.length === 1) {
+          list.splice(index, 1);
+          break;
+        }
+        if (shared(reaction)) {
+          reaction = own({ ...reaction, who: reaction.who.slice() });
+          list[index] = reaction;
+        }
+        if (d.remove) reaction.who.splice(at, 1);
+        else reaction.who.push(who);
         break;
       }
       case "message/pin": {
@@ -864,7 +749,6 @@ function advanceState(
         const nextPins = st.pins.filter((x) => x !== n);
         if (!d.remove) nextPins.unshift(n);
         st.pins = nextPins;
-        owned.add(nextPins);
         break;
       }
       case "input/queued":
@@ -882,7 +766,7 @@ function advanceState(
       case "message/user": {
         if (Object.keys(st.lastTurn).length > 0) {
           st.lastTurn = {};
-          owned.add(st.lastTurn);
+          own(st.lastTurn);
         }
         if (st.greetedIds.length > 0) {
           for (const gid of st.greetedIds) {
@@ -895,7 +779,8 @@ function advanceState(
           st.greetedIds.length = 0;
         }
         // a message joined into a running turn belongs to that turn
-        for (const to of [d.to ?? "", ...((d.also as string[] | undefined) ?? [])]) if (!st.pendingFrom.has(to) && !st.turns.has(to)) st.pendingFrom.set(to, e.seq);
+        const recipients = [d.to ?? "", ...(d.also ?? [])];
+        for (const to of recipients) if (!st.pendingFrom.has(to) && !st.turns.has(to)) st.pendingFrom.set(to, e.seq);
         if (INJECTED.test(d.text ?? "")) break;
         breakTurns();
         if (BG_FROM.has(d.from ?? "") && /^\[[^\]]+\]/.test(d.text ?? "")) {
@@ -919,26 +804,30 @@ function advanceState(
           const input = d.inputs[agent];
           track(input, { agent, input, seq: e.seq, index: st.rawItems.length - 1 });
         }
-        for (const to of [d.to ?? "", ...((d.also as string[] | undefined) ?? [])]) st.askedBy.set(to, (st.askedBy.get(to) ?? "") + "\n" + (d.text ?? ""));
+        for (const to of recipients) st.askedBy.set(to, (st.askedBy.get(to) ?? "") + "\n" + (d.text ?? ""));
         break;
       }
       case "message/assistant": {
         // an arena's picked answer: its card shows it
         if (d.arena) break;
         const parts: Part[] = d.message?.parts ?? [];
-        if (d.model?.provider) cowLastModel()[e.agent ?? ""] = d.model;
-        const text = textOf(parts, "text");
-        const thinking = textOf(parts, "thinking");
+        if (d.model?.provider) cowRecord("lastModel")[e.agent ?? ""] = d.model;
+        let text = "", thinking = "", narration = false;
+        const searches: string[] = [];
         const citations: Citation[] = [];
-        const seen = new Set<string>();
+        let seen: Set<string> | undefined;
         for (const p of parts) {
-          const url = p.meta?.url;
-          if (p.type === "citation" && typeof url === "string" && /^https?:\/\//i.test(url) && !seen.has(url)) {
-            seen.add(url);
+          if (p.type === "text" && p.text) text += p.text;
+          else if (p.type === "thinking" && p.text) thinking += p.text;
+          else if (p.type === "tool_call") narration = true;
+          else if (p.type === "server_tool" && p.text) searches.push(p.text);
+          else if (p.type === "citation") {
+            const url = p.meta?.url;
+            if (typeof url !== "string" || !/^https?:\/\//i.test(url) || seen?.has(url)) continue;
+            (seen ??= new Set()).add(url);
             citations.push({ title: p.text || url, url });
           }
         }
-        const searches = parts.filter((p) => p.type === "server_tool" && p.text).map((p) => p.text as string);
         const refusal = d.stop === "refusal";
         const turn = st.turns.get(e.agent ?? "");
         if (turn) {
@@ -951,7 +840,7 @@ function advanceState(
           });
           turn.stepAt = undefined;
         }
-        if (QUIET_HEARTBEAT.test(text.trim()) && !parts.some((p) => p.type === "tool_call") && !citations.length && !searches.length && !refusal) {
+        if (QUIET_HEARTBEAT.test(text.trim()) && !narration && !citations.length && !searches.length && !refusal) {
           // Silent proactive heartbeat check: suppress both the NO_NUDGE sentinel
           // and its immediately preceding heartbeat trigger card so quiet checks
           // never clutter the conversation feed.
@@ -971,11 +860,9 @@ function advanceState(
         if (text || thinking || citations.length || searches.length || refusal) {
           const it: AgentItem = { k: "agent", id, agent: e.agent ?? "", text, thinking, model: d.model, time: e.time, citations, searches, refusal, // the call's whole time: only thinking time when it wrote no reply text
             tookMs: text ? undefined : turn?.steps[turn.steps.length - 1]?.ms };
-          owned.add(it);
-          const narration = parts.some((p) => p.type === "tool_call");
+          own(it);
           const tu = turnFor(e.agent ?? "", id, e.time);
           const msgPart: TurnPart = { k: "msg", it, narration };
-          owned.add(msgPart);
           tu.parts.push(msgPart);
           if (turn) turn.lastRef = { turnId: tu.id, msgId: id };
         }
@@ -988,7 +875,7 @@ function advanceState(
           session: d.childSession, child: d.child, task: d.task ?? "", provider: d.provider ?? "", started: e.time,
         };
         if (r.session) {
-          owned.add(r);
+          own(r);
           cowSubruns().push(r);
           st.subOf.set(r.session, r);
           // Background runs may start out of order. Only old logs lack call IDs.
@@ -1005,11 +892,11 @@ function advanceState(
       case "subagent/finished": {
         let r = st.subOf.get(d.childSession);
         if (r) {
-          if (!owned.has(r)) {
+          if (shared(r)) {
             const arr = cowSubruns();
             const idx = arr.lastIndexOf(r);
             r = { ...r };
-            owned.add(r);
+            own(r);
             if (idx >= 0) arr[idx] = r;
             st.subOf.set(d.childSession, r);
           } else {
@@ -1042,33 +929,16 @@ function advanceState(
       }
       case "tool/call": {
         const call: ToolCall = d.call ?? { id: id, name: "?", args: null };
-        st.calls.set(call.id, call);
-        const step: Step = { call, time: e.time };
-        owned.add(step);
-        st.steps.set(call.id, step);
+        const step = own<Step>({ call, time: e.time });
         if (call.name === "delegate") st.pendingDelegate.push(call.id);
-        const tt = turnFor(e.agent ?? "", id, e.time);
-        const lastPart = tt.parts[tt.parts.length - 1];
-        if (lastPart?.k === "steps") {
-          if (!owned.has(lastPart)) {
-            const stepsCopy = [...lastPart.steps, step];
-            const np: TurnPart = { ...lastPart, steps: stepsCopy };
-            owned.add(np);
-            owned.add(stepsCopy);
-            tt.parts[tt.parts.length - 1] = np;
-            st.stepMeta.set(call.id, { turnId: tt.id, partId: np.id });
-          } else {
-            lastPart.steps.push(step);
-            st.stepMeta.set(call.id, { turnId: tt.id, partId: lastPart.id });
-          }
-        } else {
-          const stepsArr = [step];
-          const np: TurnPart = { k: "steps", id, steps: stepsArr };
-          owned.add(np);
-          owned.add(stepsArr);
-          tt.parts.push(np);
-          st.stepMeta.set(call.id, { turnId: tt.id, partId: id });
+        const turn = turnFor(e.agent ?? "", id, e.time);
+        let part = cowSteps(turn, turn.parts.length - 1);
+        if (!part) {
+          part = own({ k: "steps" as const, id, steps: [] });
+          turn.parts.push(part);
         }
+        part.steps.push(step);
+        st.steps.set(call.id, { step, turnId: turn.id, partId: part.id });
         break;
       }
       case "tool/result": {
@@ -1078,12 +948,13 @@ function advanceState(
           step.result = r;
           step.doneAt = e.time;
         }
-        const name = r.name ?? st.calls.get(r.callId)?.name;
+        const call = step?.call ?? st.steps.get(r.callId)?.step.call;
+        const name = r.name ?? call?.name;
         if (name === "delegate" && r.isError) st.pendingDelegate = st.pendingDelegate.filter((id) => id !== r.callId);
         // a background delegation: remember its task for the result card
-        const dm = /Delegated as (\S+?)\b/.exec(r.content ?? "");
-        if (dm && name === "delegate") {
-          const a = st.calls.get(r.callId)?.args;
+        const dm = name === "delegate" && /Delegated as (\S+?)\b/.exec(r.content ?? "");
+        if (dm) {
+          const a = call?.args;
           const task = typeof a === "string" ? (() => { try { return JSON.parse(a).task; } catch { return ""; } })() : (a as { task?: unknown } | null | undefined)?.task;
           if (task) st.delegated.set(dm[1], { task: String(task), callId: r.callId });
         }
@@ -1094,13 +965,13 @@ function advanceState(
           } catch {
             result = { text: r.content };
           }
-          push({ k: "plugin", id, type: "tool:" + name, data: { args: st.calls.get(r.callId)?.args ?? {}, result, isError: !!r.isError }, time: e.time }, e.time);
+          push({ k: "plugin", id, type: "tool:" + name, data: { args: call?.args ?? {}, result, isError: !!r.isError }, time: e.time }, e.time);
         }
         break;
       }
       case "approval/asked": {
         const req: ApprovalRequest = { ...d, session: d.session ?? e.session, agent: d.agent ?? e.agent ?? "" };
-        const it: ApprovalItem = { k: "approval", id, req, call: st.calls.get(req.callId), time: e.time };
+        const it: ApprovalItem = { k: "approval", id, req, call: st.steps.get(req.callId)?.step.call, time: e.time };
         st.approvals.set(req.callId, it);
         const turn = st.turns.get(req.agent);
         if (turn?.input && st.receiptRows.has(turn.input)) {
@@ -1161,37 +1032,37 @@ function advanceState(
           cowItems().splice(k, 1);
         }
         push({ k: "sys", id, tone: "muted", text: "", key: "chat.modelChosen", vars: { agent: e.agent ?? "", to: d.to ? `${d.to.provider}/${d.to.model}` : "" } }, e.time);
-        if (d.to) cowLastModel()[e.agent ?? ""] = d.to;
-        if ((e.agent ?? "") in st.stuck) delete cowStuck()[e.agent ?? ""];
+        if (d.to) cowRecord("lastModel")[e.agent ?? ""] = d.to;
+        if ((e.agent ?? "") in st.stuck) delete cowRecord("stuck")[e.agent ?? ""];
         break;
       }
       case "model/switched":
         push({ k: "switch", id, agent: e.agent ?? "", from: d.from, to: d.to, reason: d.reason ?? "", detail: d.detail }, e.time);
-        if (d.to) cowLastModel()[e.agent ?? ""] = d.to;
+        if (d.to) cowRecord("lastModel")[e.agent ?? ""] = d.to;
         // the conversation keeps it until a new task (features/router stuck)
-        if (d.to) cowStuck()[e.agent ?? ""] = d.to;
+        if (d.to) cowRecord("stuck")[e.agent ?? ""] = d.to;
         break;
       case "mode/changed":
         push({ k: "mode", id, agent: e.agent ?? "", to: d.to, until: d.until && !String(d.until).startsWith("0001") ? d.until : undefined }, e.time);
         break;
       case "compaction/summary":
         if (e.agent) {
-          if (e.agent in st.stuck) delete cowStuck()[e.agent];
+          if (e.agent in st.stuck) delete cowRecord("stuck")[e.agent];
         } else if (Object.keys(st.stuck).length > 0) {
           st.stuck = {};
-          owned.add(st.stuck);
+          own(st.stuck);
         }
         push({ k: "compact", id, summary: d.summary ?? "", before: d.tokensBefore ?? 0, after: d.tokensAfter ?? 0 }, e.time);
         // the footer's context figure follows the compaction until the next step
-        if (d.tokensAfter && st.context[e.agent ?? ""]) cowContext()[e.agent ?? ""] = { ...st.context[e.agent ?? ""], tokens: d.tokensAfter };
-        if (d.uptoSeq) cowCompactedUpto()[e.agent ?? ""] = d.uptoSeq;
+        if (d.tokensAfter && st.context[e.agent ?? ""]) cowRecord("context")[e.agent ?? ""] = { ...st.context[e.agent ?? ""], tokens: d.tokensAfter };
+        if (d.uptoSeq) cowRecord("compactedUpto")[e.agent ?? ""] = d.uptoSeq;
         break;
       case "turn/start": {
         const ag = e.agent ?? "";
         receipt(ag, d.input, "running");
         breakTurns(ag);
         if (!st.openTurns.has(ag)) cowOpenTurns().add(ag);
-        if (ag in st.lastTurn) delete cowLastTurn()[ag];
+        if (ag in st.lastTurn) delete cowRecord("lastTurn")[ag];
         if (d.tag === "greeting") st.greeting.add(ag);
         else st.greeting.delete(ag);
         st.turns.set(ag, { from: st.pendingFrom.get(ag) ?? st.pendingFrom.get(""), input: d.input, steps: [] });
@@ -1218,11 +1089,10 @@ function advanceState(
               const p = tu.parts[pi];
               if (p.k === "msg" && p.it.id === turn.lastRef.msgId) {
                 let it = p.it;
-                if (!owned.has(it)) {
+                if (shared(it)) {
                   it = { ...it };
-                  owned.add(it);
+                  own(it);
                   const np: TurnPart = { ...p, it };
-                  owned.add(np);
                   tu.parts[pi] = np;
                 }
                 it.asked = (answered ?? "") + (st.askedBy.get("") ?? "");
@@ -1232,7 +1102,7 @@ function advanceState(
                 it.turnFrom = turn.from;
                 it.turnInput = turn.input;
                 it.turnEnded = e.time;
-                if (turn.from !== undefined) cowLastTurn()[ag] = { item: it.id, from: turn.from };
+                if (turn.from !== undefined) cowRecord("lastTurn")[ag] = { item: it.id, from: turn.from };
                 break;
               }
             }
@@ -1242,7 +1112,7 @@ function advanceState(
           push({ k: "sys", id, tone: "error", text: d.error ?? "", key: "chat.turnFailed", vars: { error: d.error ?? "" } }, e.time);
           // a failed turn can be retried from its first message (when it has
           // no reply to regenerate, the error row offers it)
-          if (turn?.from !== undefined && !turn.lastRef) cowLastTurn()[ag] = { item: id, from: turn.from };
+          if (turn?.from !== undefined && !turn.lastRef) cowRecord("lastTurn")[ag] = { item: id, from: turn.from };
         }
         else if (d.status === "cancelled") push({ k: "sys", id, tone: "muted", text: "", key: "chat.turnCancelled" }, e.time);
         break;
@@ -1251,8 +1121,8 @@ function advanceState(
         push({ k: "sys", id, tone: "error", text: d.error ?? d.text ?? JSON.stringify(d) }, e.time);
         break;
       case "step/start":
-        cowContext()[e.agent ?? ""] = { tokens: d.contextTokens ?? 0, window: d.contextWindow ?? 0, model: d.model };
-        if (d.model?.provider) cowLastModel()[e.agent ?? ""] = d.model;
+        cowRecord("context")[e.agent ?? ""] = { tokens: d.contextTokens ?? 0, window: d.contextWindow ?? 0, model: d.model };
+        if (d.model?.provider) cowRecord("lastModel")[e.agent ?? ""] = d.model;
         {
           const turn = st.turns.get(e.agent ?? "");
           if (turn) turn.stepAt = new Date(e.time).getTime();
@@ -1282,7 +1152,6 @@ function advanceState(
         // a new version of the same page replaces the one shown before
         const nextParts = tu.parts.filter((x) => !(x.k === "page" && x.p.path === d.path));
         nextParts.push({ k: "page", id, p: { ...d, agent: d.agent || e.agent, time: d.time || e.time } });
-        owned.add(nextParts);
         tu.parts = nextParts;
         break;
       }
@@ -1293,7 +1162,6 @@ function advanceState(
         // one card per artifact in a turn, where it was last changed
         const nextParts = tu.parts.filter((x) => !(x.k === "artifact" && x.a.url === d.url));
         nextParts.push({ k: "artifact", id, a: { ...d, agent: d.agent || e.agent } });
-        owned.add(nextParts);
         tu.parts = nextParts;
         break;
       }
@@ -1308,15 +1176,8 @@ function advanceState(
       case "computer/action": {
         const step = d.call ? cowStep(d.call) : undefined;
         if (step) {
-          if (!step.computer) {
-            step.computer = [d as ComputerAction];
-            owned.add(step.computer);
-          } else if (owned.has(step.computer)) {
-            step.computer.push(d as ComputerAction);
-          } else {
-            step.computer = [...step.computer, d as ComputerAction];
-            owned.add(step.computer);
-          }
+          if (!step.computer || shared(step.computer)) step.computer = own(step.computer?.slice() ?? []);
+          step.computer.push(d as ComputerAction);
         }
         break;
       }
@@ -1327,7 +1188,6 @@ function advanceState(
           const job = cowMedia(jobId);
           if (job) {
             job.files = [f];
-            owned.add(job.files);
             job.status = "done";
           }
           break;
@@ -1346,14 +1206,7 @@ function advanceState(
           const lm = cowMedia(st.lastMediaId);
           if (lm) {
             lm.files.push(f);
-            if (d.call && !lm.calls?.includes(d.call)) {
-              if (!lm.calls) {
-                lm.calls = [d.call];
-                owned.add(lm.calls);
-              } else {
-                lm.calls.push(d.call);
-              }
-            }
+            if (d.call && !lm.calls?.includes(d.call)) (lm.calls ??= []).push(d.call);
           }
           // keep the pictures where the first ones are: the steps after them stay below
           break;
@@ -1361,9 +1214,7 @@ function advanceState(
         const files = [f];
         const callsArr = d.call ? [d.call] : [];
         const m: MediaItem = { k: "media", id, agent: ag, kind: d.kind === "video" ? "video" : "image", files, prompt: d.prompt ?? "", model: d.model ?? "", call: d.call, calls: callsArr, job: d.job, status: "done", time: e.time };
-        owned.add(m);
-        owned.add(files);
-        owned.add(callsArr);
+        own(m);
         st.mediaById.set(id, m);
         st.lastMediaId = id;
         // in the turn that made them, where the call ran (its step line is
@@ -1372,7 +1223,6 @@ function advanceState(
           const tu = cowTurnById(tu0Id)!;
           st.mediaOwner.set(id, tu.id);
           const mp: TurnPart = { k: "media", id, m };
-          owned.add(mp);
           tu.parts.push(mp);
         } else {
           st.mediaOwner.set(id, null);
@@ -1397,8 +1247,7 @@ function advanceState(
             spec: { seconds: d.seconds, aspect: d.aspect, resolution: d.resolution },
             time: e.time,
           };
-          owned.add(m);
-          owned.add(files);
+          own(m);
           st.mediaById.set(id, m);
           st.mediaOwner.set(id, null);
           st.videoJobs.set(d.job, id);
@@ -1525,48 +1374,35 @@ export function project(events: SessionEvent[], cards?: ReadonlySet<string>): Pr
   if (hit) return hit;
 
   let state: IncrementalState | undefined;
-  let startIdx = 0;
-  let fresh = true;
+  const tail = events[events.length - 1];
+  let tailMap = incCache.get(tail);
+  // Look back at most 64 events for a reusable prefix. A rewind anywhere
+  // in the new batch invalidates all earlier prefixes.
+  const minIdx = Math.max(0, events.length - 65);
+  for (let i = events.length - 2; i >= minIdx; i--) {
+    if (events[i + 1].type === "history/rewind") break;
+    const prev = incCache.get(events[i]);
+    if (!prev) continue;
+    const candidate = prev.get(cacheKey);
+    if (!candidate || candidate.len !== i + 1 || candidate.first !== events[0] || candidate.last !== events[i]) continue;
 
-  if (events.length > 1) {
-    // Check recent tail positions (index len-2 first for single-event SSE append,
-    // up to 64 events back for batched appends).
-    const minIdx = Math.max(0, events.length - 65);
-    for (let idx = events.length - 2; idx >= minIdx; idx--) {
-      const prevMap = incCache.get(events[idx]);
-      const cand = prevMap?.get(cacheKey);
-      if (cand && cand.len === idx + 1 && cand.first === events[0] && cand.last === events[idx]) {
-        let hasRewind = false;
-        for (let j = cand.len; j < events.length; j++) {
-          if (events[j].type === "history/rewind") {
-            hasRewind = true;
-            break;
-          }
-        }
-        if (!hasRewind) {
-          // Move ownership of IncrementalState forward to the new tail event
-          // so any future branch from events[idx] never mutates shared state.
-          prevMap!.delete(cacheKey);
-          state = cand;
-          startIdx = cand.len;
-          fresh = false;
-        }
-        break;
-      }
+    // Transfer the mutable state to the new tail. A branch from the old
+    // tail must never mutate this projection.
+    state = candidate;
+    if (prev.size === 1) {
+      incCache.delete(events[i]);
+      tailMap ??= prev;
+    } else {
+      prev.delete(cacheKey);
     }
+    break;
   }
-
-  if (!state) state = createState(events);
-  const result = advanceState(state, events, startIdx, cards, fresh);
-
-  if (events.length > 0) {
-    const tail = events[events.length - 1];
-    let tailMap = incCache.get(tail);
-    if (!tailMap) {
-      tailMap = new Map();
-      incCache.set(tail, tailMap);
-    }
+  state ??= createState(events);
+  const result = advanceState(state, events, cards);
+  if (tail) {
+    tailMap ??= new Map();
     tailMap.set(cacheKey, state);
+    incCache.set(tail, tailMap);
   }
 
   if (!byKey) {
@@ -1584,7 +1420,10 @@ export function lastSnippet(events: SessionEvent[] | undefined): { text: string;
     const e = events[i];
     if (e.type === "message/user" && !BG_FROM.has(e.data?.from ?? "") && !INJECTED.test(e.data?.text ?? "")) return { text: e.data?.text ?? "", time: e.time };
     if (e.type === "message/assistant") {
-      const t = textOf(e.data?.message?.parts, "text");
+      let t = "";
+      for (const p of e.data?.message?.parts ?? []) {
+        if (p.type === "text" && p.text) t += p.text;
+      }
       if (t && !QUIET_HEARTBEAT.test(t.trim())) return { text: t, time: e.time };
     }
   }

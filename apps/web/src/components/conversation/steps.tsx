@@ -7,7 +7,7 @@ import { catalogStep } from "../../lib/catalogStep";
 import { ChatQueryResults } from "./ChatQueryResults";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
-import { argsFull, argsPreview, type ComputerAction, type Decision, type Step, type TurnPart } from "../../projection";
+import { argsFull, argsPreview, type ComputerAction, type Decision, type Step } from "../../projection";
 import { openSubRun } from "../../store";
 
 /** How a finished step went: a declined approval or a command's non-zero
@@ -48,18 +48,6 @@ export function FoldedWords({ text, children }: { text: string; children: ReactN
       <ChevronDown size={13} className="foldc" />
     </button>
   );
-}
-
-/** The image calls whose pictures are shown in the turn need no step line
- *  of their own (a failed one keeps its line: it says why). */
-export function withoutMediaSteps(parts: TurnPart[]): TurnPart[] {
-  const shown = new Set(parts.flatMap((p) => (p.k === "media" ? [...(p.m.calls ?? []), ...(p.m.call ? [p.m.call] : [])] : [])));
-  if (!shown.size) return parts;
-  return parts.flatMap((p): TurnPart[] => {
-    if (p.k !== "steps") return [p];
-    const steps = p.steps.filter((st) => !(shown.has(st.call.id) && st.result && !st.result.isError));
-    return steps.length ? [{ ...p, steps }] : [];
-  });
 }
 
 /** What a run of steps did, in words: 写了 3 个文件 · 跑了 2 条命令 · 搜了 1 次

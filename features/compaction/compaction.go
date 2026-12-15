@@ -363,9 +363,9 @@ func (s *Service) summarise(ctx context.Context, model llm.ModelRef, msgs []llm.
 	if llm.EstimateRequest(req) > budget {
 		req.Messages, _ = Prune(req.Messages, 300, "", nil)
 		req.Messages = truncateTexts(req.Messages, 1500)
-	}
-	if llm.EstimateRequest(req) > budget {
-		return "", fmt.Errorf("summarisation request too large (%d tokens)", llm.EstimateRequest(req))
+		if n := llm.EstimateRequest(req); n > budget {
+			return "", fmt.Errorf("summarisation request too large (%d tokens)", n)
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(s.cfg.TimeoutSeconds)*time.Second)
 	defer cancel()
@@ -425,6 +425,12 @@ func visible(e session.Event, agentID string) bool {
 // EventTokens estimates the model-context cost of one event for agentID,
 // consistent with llm.EstimateRequest over DeriveMessages.
 func EventTokens(e session.Event, agentID string) int {
+	return eventTokens(e, agentID, nil, nil)
+}
+
+// During cut selection, account for the visible result and update the
+// set of open tool calls from the same decoded event.
+func eventTokens(e session.Event, agentID string, open map[string]bool, pruned map[string]string) int {
 	switch e.Type {
 	case session.TypeUserMessage:
 		var m session.UserMessage
@@ -448,6 +454,9 @@ func EventTokens(e session.Event, agentID string) int {
 		}
 		n := 0
 		for _, p := range m.Message.Parts {
+			if open != nil && p.Type == "tool_call" && p.ToolCall != nil {
+				open[p.ToolCall.ID] = true
+			}
 			if p.Type == "thinking" && len(p.Meta) == 0 {
 				continue // plain thinking is not sent back (DeriveMessages)
 			}
@@ -460,6 +469,10 @@ func EventTokens(e session.Event, agentID string) int {
 	case session.TypeToolResult:
 		var r llm.ToolResult
 		if e.Decode(&r) == nil {
+			delete(open, r.CallID)
+			if content, ok := pruned[r.CallID]; ok {
+				r.Content = content
+			}
 			return llm.EstimateTokens(r.Content) + 12
 		}
 	}
@@ -480,12 +493,6 @@ type Cut struct {
 // agent's assistant messages (step boundary), and where at least one
 // visible event remains after it.
 func Cuts(events []session.Event, agentID string, afterSeq int64) []Cut {
-	var vis []session.Event
-	for _, e := range events {
-		if e.Seq > afterSeq && visible(e, agentID) {
-			vis = append(vis, e)
-		}
-	}
 	// pruned tool results cost what the model sees
 	pruned := map[string]string{}
 	for _, e := range events {
@@ -496,49 +503,26 @@ func Cuts(events []session.Event, agentID string, afterSeq int64) []Cut {
 			}
 		}
 	}
-	tokens := func(e session.Event) int {
-		if e.Type == session.TypeToolResult && len(pruned) > 0 {
-			var r llm.ToolResult
-			if e.Decode(&r) == nil {
-				if c, ok := pruned[r.CallID]; ok {
-					return llm.EstimateTokens(c) + 12
-				}
-			}
-		}
-		return EventTokens(e, agentID)
-	}
-	// suffix token sums
-	suffix := make([]int, len(vis)+1)
-	for i := len(vis) - 1; i >= 0; i-- {
-		suffix[i] = suffix[i+1] + tokens(vis[i])
-	}
 	open := map[string]bool{}
 	var out []Cut
-	for i, e := range vis {
-		if i > 0 && len(open) == 0 {
+	total := 0
+	seen := false
+	for _, e := range events {
+		if e.Seq <= afterSeq || !visible(e, agentID) {
+			continue
+		}
+		if seen && len(open) == 0 {
 			turn := e.Type == session.TypeUserMessage || e.Type == session.TypeInject
-			step := e.Type == session.TypeAssistantMessage && e.Agent == agentID
-			if turn || step {
-				out = append(out, Cut{Upto: e.Seq - 1, Kept: suffix[i], Turn: turn})
+			if turn || (e.Type == session.TypeAssistantMessage && e.Agent == agentID) {
+				// Save the prefix cost until the final total is known.
+				out = append(out, Cut{Upto: e.Seq - 1, Kept: total, Turn: turn})
 			}
 		}
-		switch e.Type {
-		case session.TypeAssistantMessage:
-			if e.Agent != agentID {
-				continue
-			}
-			var m session.AssistantMessage
-			if e.Decode(&m) == nil {
-				for _, tc := range m.Message.ToolCalls() {
-					open[tc.ID] = true
-				}
-			}
-		case session.TypeToolResult:
-			var r llm.ToolResult
-			if e.Decode(&r) == nil {
-				delete(open, r.CallID)
-			}
-		}
+		total += eventTokens(e, agentID, open, pruned)
+		seen = true
+	}
+	for i := range out {
+		out[i].Kept = total - out[i].Kept
 	}
 	return out
 }
@@ -579,15 +563,7 @@ func ChooseCut(events []session.Event, agentID string, afterSeq int64, keep, max
 // with a pointer to the original event. It returns the new messages and
 // the number of pruned results.
 func Prune(msgs []llm.Message, maxChars int, sessionID string, events []session.Event) ([]llm.Message, int) {
-	seqOf := map[string]int64{}
-	for _, e := range events {
-		if e.Type == session.TypeToolResult {
-			var r llm.ToolResult
-			if e.Decode(&r) == nil {
-				seqOf[r.CallID] = e.Seq
-			}
-		}
-	}
+	var seqOf map[string]int64
 	n := 0
 	out := make([]llm.Message, len(msgs))
 	for i, m := range msgs {
@@ -600,6 +576,20 @@ func Prune(msgs []llm.Message, maxChars int, sessionID string, events []session.
 		for j, p := range parts {
 			if p.ToolResult == nil || len(p.ToolResult.Content) <= maxChars {
 				continue
+			}
+			// Most summaries need no excerpts. Decode the history only
+			// if a shortened result actually needs a history_read link.
+			if seqOf == nil && sessionID != "" {
+				seqOf = map[string]int64{}
+				for _, e := range events {
+					if e.Type != session.TypeToolResult {
+						continue
+					}
+					var result llm.ToolResult
+					if e.Decode(&result) == nil {
+						seqOf[result.CallID] = e.Seq
+					}
+				}
 			}
 			r := *p.ToolResult
 			r.Content = excerpt(r.Content, maxChars, sessionID, seqOf[r.CallID])
@@ -719,8 +709,7 @@ func Extractive(msgs []llm.Message, maxTokens int) string {
 	if maxTokens <= 0 {
 		maxTokens = 2000
 	}
-	var lines []string
-	toolName := map[string]string{}
+	lines := make([]string, 0, len(msgs))
 	for _, m := range msgs {
 		for _, p := range m.Parts {
 			switch {
@@ -738,7 +727,6 @@ func Extractive(msgs []llm.Message, maxTokens int) string {
 					lines = append(lines, "Assistant: "+oneLine(t, 300))
 				}
 			case p.ToolCall != nil:
-				toolName[p.ToolCall.ID] = p.ToolCall.Name
 				lines = append(lines, fmt.Sprintf("Tool call %s(%s)", p.ToolCall.Name, oneLine(string(p.ToolCall.Args), 120)))
 			case p.ToolResult != nil:
 				st := "→"
@@ -752,28 +740,29 @@ func Extractive(msgs []llm.Message, maxTokens int) string {
 	}
 	header := "[Extractive summary: the model summary was unavailable. Earlier messages, abbreviated; use history_search / history_read for details.]"
 	budget := maxTokens - llm.EstimateTokens(header)
-	cost := func(ls []string) int {
-		n := 0
-		for _, l := range ls {
-			n += llm.EstimateTokens(l) + 1
-		}
-		return n
+	// Charge the head once. Walk the tail backwards, keeping a slice
+	// of the original lines instead of copying the tail on every prepend.
+	head := min(3, len(lines))
+	total := 0
+	for _, line := range lines[:head] {
+		total += llm.EstimateTokens(line) + 1
 	}
-	if cost(lines) > budget {
-		headN := min(3, len(lines))
-		head := lines[:headN]
-		rest := budget - cost(head) - 20
-		var tail []string
-		for i := len(lines) - 1; i >= headN; i-- {
-			c := llm.EstimateTokens(lines[i]) + 1
-			if rest-c < 0 {
-				break
-			}
-			rest -= c
-			tail = append([]string{lines[i]}, tail...)
+	start := len(lines)
+	for i := len(lines) - 1; i >= head; i-- {
+		total += llm.EstimateTokens(lines[i]) + 1
+		if total > budget {
+			break
 		}
-		omitted := len(lines) - headN - len(tail)
-		lines = append(append(append([]string(nil), head...), fmt.Sprintf("… (%d items omitted)", omitted)), tail...)
+		if total <= budget-20 {
+			start = i
+		}
+	}
+	if total > budget {
+		omitted := fmt.Sprintf("… (%d items omitted)", start-head)
+		// An omitted line leaves room for the notice before the tail.
+		tail := lines[start:]
+		lines = append(lines[:head], omitted)
+		lines = append(lines, tail...)
 	}
 	return header + "\n" + strings.Join(lines, "\n")
 }

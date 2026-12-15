@@ -55,9 +55,9 @@ and `CREWBASE_LOCAL_MODEL` before running `make test-assistant` or
 - **Go**: `gofmt`, and only on the files you change. Keep packages small and
   doc comments in plain sentences. Add tests next to the code.
 - **Web UI**: React and TypeScript. Icons come from `lucide-react`; don't use
-  emoji as icons. Every string the user sees goes through `t()`, with the key
-  in both `src/i18n/zh/<feature>.ts` (Chinese) and the same file under
-  `src/i18n/en/`. The build fails if a key is missing from either. Check
+  emoji as icons. Every string the user sees goes through `t()`, with a row
+  `[key, Chinese, English]` in `src/i18n/<feature>.ts`. Register new feature
+  files in `src/i18n.catalog.ts`. The build checks both languages. Check
   light and dark themes and a phone-width window (about 390px).
 - **Dependencies**: prefer the official SDK of a service, at its newest
   version. Pin exact versions in `apps/web/package.json`.

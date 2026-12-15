@@ -595,11 +595,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				if err := r.Decode(&src); err != nil {
 					return nil, err
 				}
-				t, err := Parse(src)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return t, nil
+				return gateway.ClientResult(Parse(src))
 			}})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agents/import", MaxBody: MaxTotalBytes*4/3 + 1<<20,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
@@ -614,11 +610,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				if err != nil {
 					return nil, gateway.BadRequest("%v", err)
 				}
-				res, err := Import(agents, t, b.Options)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return res, nil
+				return gateway.ClientResult(Import(agents, t, b.Options))
 			}})
 		return nil
 	},

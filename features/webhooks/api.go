@@ -83,30 +83,19 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				}, nil
 			}})
 
-		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/webhooks/endpoints",
-			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-				var b EndpointInput
-				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				e, secret, err := s.SaveEndpoint(team(r), "", by(r), b)
-				if err != nil {
-					return nil, apiErr(err)
-				}
-				return map[string]any{"endpoint": e, "secret": secret}, nil
-			}})
-		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/webhooks/endpoints/{id}",
-			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-				var b EndpointInput
-				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				e, secret, err := s.SaveEndpoint(team(r), r.Params["id"], by(r), b)
-				if err != nil {
-					return nil, apiErr(err)
-				}
-				return map[string]any{"endpoint": e, "secret": secret}, nil
-			}})
+		saveEndpoint := func(_ context.Context, r *gateway.Request) (any, error) {
+			var b EndpointInput
+			if err := r.Decode(&b); err != nil {
+				return nil, err
+			}
+			e, secret, err := s.SaveEndpoint(team(r), r.Params["id"], by(r), b)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			return map[string]any{"endpoint": e, "secret": secret}, nil
+		}
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/webhooks/endpoints", Handle: saveEndpoint})
+		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/webhooks/endpoints/{id}", Handle: saveEndpoint})
 		g.Handle(c, gateway.Route{Method: "DELETE", Path: "/api/webhooks/endpoints/{id}",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				if err := s.DeleteEndpoint(team(r), r.Params["id"], by(r)); err != nil {
@@ -123,30 +112,19 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				return e, nil
 			}})
 
-		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/webhooks/subscriptions",
-			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-				var b SubscriptionInput
-				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				x, secret, err := s.SaveSubscription(team(r), "", by(r), b)
-				if err != nil {
-					return nil, apiErr(err)
-				}
-				return map[string]any{"subscription": x, "secret": secret}, nil
-			}})
-		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/webhooks/subscriptions/{id}",
-			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-				var b SubscriptionInput
-				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				x, secret, err := s.SaveSubscription(team(r), r.Params["id"], by(r), b)
-				if err != nil {
-					return nil, apiErr(err)
-				}
-				return map[string]any{"subscription": x, "secret": secret}, nil
-			}})
+		saveSubscription := func(_ context.Context, r *gateway.Request) (any, error) {
+			var b SubscriptionInput
+			if err := r.Decode(&b); err != nil {
+				return nil, err
+			}
+			x, secret, err := s.SaveSubscription(team(r), r.Params["id"], by(r), b)
+			if err != nil {
+				return nil, apiErr(err)
+			}
+			return map[string]any{"subscription": x, "secret": secret}, nil
+		}
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/webhooks/subscriptions", Handle: saveSubscription})
+		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/webhooks/subscriptions/{id}", Handle: saveSubscription})
 		g.Handle(c, gateway.Route{Method: "DELETE", Path: "/api/webhooks/subscriptions/{id}",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				if err := s.DeleteSubscription(team(r), r.Params["id"], by(r)); err != nil {
@@ -199,7 +177,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				var b Settings
 				if err := r.Decode(&b); err != nil {
-					return nil, gateway.BadRequest("%v", err)
+					return nil, err
 				}
 				out, err := s.SetSettings(b, by(r))
 				if err != nil {

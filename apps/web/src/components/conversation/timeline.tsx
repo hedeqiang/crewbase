@@ -14,63 +14,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Brain, Check, ChevronRight, CircleMinus, CircleX, Hand, Search as SearchIcon } from "lucide-react";
 import { t } from "../../i18n";
-import { type AgentItem, type Step, type TurnPart } from "../../projection";
+import type { Step } from "../../projection";
+import type { TlItem } from "./turnView";
 import { Markdown } from "../Markdown";
 import { StreamMarkdown, reducedMotion, usePacedLength } from "../StreamMarkdown";
 import { durLabel, outcome, StepRow, useTick, workSummary } from "./steps";
-
-export type TlItem =
-  | { k: "think"; id: string; text: string; agent: string; ms?: number }
-  | { k: "narr"; id: string; it: AgentItem }
-  | { k: "step"; id: string; s: Step };
-
-export type Piece = TurnPart | { k: "seg"; id: string; items: TlItem[] };
-
-/** Narration shorter than this is part of the work; longer, it is said
- *  to the person and stays in view. */
-const SHORT_NARR = 240;
-
-/** A turn's parts as rendered: runs of thinking, short narration and steps
- *  become segments; answers, long narration and cards stay as they are. */
-export function timeline(parts: TurnPart[], open: boolean): Piece[] {
-  const out: Piece[] = [];
-  const g: { seg: TlItem[] | null } = { seg: null };
-  const add = (x: TlItem) => {
-    if (!g.seg) {
-      g.seg = [];
-      out.push({ k: "seg", id: x.id, items: g.seg });
-    }
-    g.seg.push(x);
-  };
-  const keep = (p: TurnPart) => {
-    g.seg = null;
-    out.push(p);
-  };
-  let afterMedia = false;
-  for (const p of parts) {
-    if (p.k === "steps") {
-      for (const s of p.steps) add({ k: "step", id: s.call.id, s });
-      continue;
-    }
-    if (p.k !== "msg") {
-      if (p.k === "media") afterMedia = true;
-      keep(p);
-      continue;
-    }
-    const it = p.it;
-    if (it.thinking) add({ k: "think", id: it.id + ":t", text: it.thinking, agent: it.agent, ms: it.tookMs });
-    if (!p.narration) {
-      keep(p);
-      continue;
-    }
-    if (!it.text && !it.searches.length) continue;
-    // after the pictures they made, the words fold on their own (as before)
-    if (afterMedia && !open && it.text) keep(p);
-    else if ((it.text ?? "").length < SHORT_NARR) add({ k: "narr", id: it.id, it });
-    else keep(p);
-  }
-  return out;
-}
 
 // ------------------------------------------------------------- thinking
 
@@ -247,8 +195,7 @@ function Item({ x, live, agent, suppressDsCard }: { x: TlItem; live: boolean; ag
 }
 
 /** What a segment did, in words: the work first, then the thinking. */
-function segSummary(items: TlItem[]): string {
-  const steps = items.flatMap((x) => (x.k === "step" ? [x.s] : []));
+function segSummary(items: TlItem[], steps: Step[]): string {
   const thoughts = items.filter((x): x is Extract<TlItem, { k: "think" }> => x.k === "think");
   const parts: string[] = [];
   const work = workSummary(steps);
@@ -281,13 +228,14 @@ export function Segment({ items, live, active, agent, tail, after, suppressDsCar
       </div>
     );
   const steps = items.flatMap((x) => (x.k === "step" ? [x.s] : []));
-  const running = live && steps.some((s) => !s.result && !s.awaiting);
+  const unfinished = steps.some((s) => !s.result && !s.awaiting);
+  const running = live && unfinished;
   const awaiting = steps.some((s) => s.awaiting);
   const outcomes = steps.filter((s) => s.result).map(outcome);
   const errors = outcomes.filter((o) => o === "error").length;
   const allFailed = steps.length > 0 && errors === steps.length;
   const unconfirmed = outcomes.includes("unconfirmed");
-  const cut = !live && steps.some((s) => !s.result && !s.awaiting);
+  const cut = !live && unfinished;
   const shown = mode === "closed" ? [] : mode === "tail" && items.length > TAIL + 1 ? items.slice(-TAIL) : items;
   const hidden = mode === "closed" ? 0 : items.length - shown.length;
   return (
@@ -306,7 +254,7 @@ export function Segment({ items, live, active, agent, tail, after, suppressDsCar
             <Check size={13} className="okc" />
           )}
         </span>
-        <span className="tll segsum">{segSummary(items)}</span>
+        <span className="tll segsum">{segSummary(items, steps)}</span>
         {awaiting && <span className="pill sm amber">{t(steps.some((s) => s.awaiting && s.asking) ? "el.waiting" : "appr.waiting")}</span>}
         {outcomes.includes("declined") && <span className="pill sm">{t("chat.toolDeclined")}</span>}
         {unconfirmed && <span className="pill sm amber">{t("tool.cu.unconfirmed")}</span>}

@@ -5,6 +5,7 @@
 package scope
 
 import (
+	"slices"
 	"sort"
 	"sync"
 
@@ -15,12 +16,9 @@ import (
 type Filter func(name string) bool
 
 type entry[T any] struct {
-	value T
+	Named[T]
 	order uint64
-	// stack holds every live registration of this name in this scope,
-	// newest last; the newest wins. Disposing any of them removes exactly
-	// that one, in any order.
-	stack []*entry[T]
+	prev  *entry[T] // previous live registration shadowed by this one
 }
 
 type restriction struct {
@@ -56,7 +54,7 @@ func (r *Registry[T]) Register(c *kernel.Context, name string, v T) {
 	scope := c.Scope()
 	r.mu.Lock()
 	r.seq++
-	e := &entry[T]{value: v, order: r.seq}
+	e := &entry[T]{Named: Named[T]{Name: name, Value: v}, order: r.seq}
 	m := r.global
 	if scope != "" {
 		if r.agents[scope] == nil {
@@ -64,37 +62,31 @@ func (r *Registry[T]) Register(c *kernel.Context, name string, v T) {
 		}
 		m = r.agents[scope]
 	}
-	var stack []*entry[T]
-	if cur := m[name]; cur != nil {
-		stack = cur.stack
-	}
-	stack = append(stack, e)
-	e.stack = stack
+	e.prev = m[name]
 	m[name] = e
 	r.mu.Unlock()
 	r.changed()
 	c.Defer(func() {
 		r.mu.Lock()
-		cur := m[name]
-		if cur != nil {
-			st := cur.stack
-			for i, x := range st {
-				if x == e {
-					st = append(st[:i:i], st[i+1:]...)
+		// Unlink only this registration, even when disposed out of order.
+		if top := m[name]; top == e {
+			if e.prev != nil {
+				m[name] = e.prev
+			} else {
+				delete(m, name)
+				if scope != "" && len(m) == 0 {
+					delete(r.agents, scope)
+				}
+			}
+		} else {
+			for cur := top; cur != nil; cur = cur.prev {
+				if cur.prev == e {
+					cur.prev = e.prev
 					break
 				}
 			}
-			if len(st) == 0 {
-				delete(m, name)
-				if scope != "" && len(m) == 0 && len(r.agents[scope]) == 0 {
-					delete(r.agents, scope)
-				}
-			} else {
-				top := st[len(st)-1]
-				top.stack = st
-				m[name] = top
-			}
 		}
+		e.prev = nil
 		r.mu.Unlock()
 		r.changed()
 	})
@@ -109,11 +101,8 @@ func (r *Registry[T]) Restrict(c *kernel.Context, f Filter) {
 	r.changed()
 	c.Defer(func() {
 		r.mu.Lock()
-		for i, y := range r.restrictions {
-			if y == x {
-				r.restrictions = append(r.restrictions[:i:i], r.restrictions[i+1:]...)
-				break
-			}
+		if i := slices.Index(r.restrictions, x); i >= 0 {
+			r.restrictions = slices.Delete(r.restrictions, i, i+1)
 		}
 		r.mu.Unlock()
 		r.changed()
@@ -139,11 +128,11 @@ func (r *Registry[T]) Get(agent, name string) (T, bool) {
 	}
 	if agent != "" {
 		if e, ok := r.agents[agent][name]; ok {
-			return e.value, true
+			return e.Value, true
 		}
 	}
 	if e, ok := r.global[name]; ok {
-		return e.value, true
+		return e.Value, true
 	}
 	return zero, false
 }
@@ -158,23 +147,23 @@ type Named[T any] struct {
 func (r *Registry[T]) Visible(agent string) []Named[T] {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	merged := map[string]*entry[T]{}
-	for k, e := range r.global {
-		merged[k] = e
-	}
-	if agent != "" {
-		for k, e := range r.agents[agent] {
-			merged[k] = e
+	local := r.agents[agent]
+	entries := make([]*entry[T], 0, len(r.global)+len(local))
+	for name, e := range r.global {
+		if local[name] == nil && r.allowed(agent, name) {
+			entries = append(entries, e)
 		}
 	}
-	out := make([]Named[T], 0, len(merged))
-	orders := map[string]uint64{}
-	for k, e := range merged {
-		if r.allowed(agent, k) {
-			out = append(out, Named[T]{Name: k, Value: e.value})
-			orders[k] = e.order
+	for name, e := range local {
+		if r.allowed(agent, name) {
+			entries = append(entries, e)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return orders[out[i].Name] < orders[out[j].Name] })
+	// Sort pointers, keeping the registration order next to the value.
+	sort.Slice(entries, func(i, j int) bool { return entries[i].order < entries[j].order })
+	out := make([]Named[T], len(entries))
+	for i, e := range entries {
+		out[i] = e.Named
+	}
 	return out
 }

@@ -157,36 +157,50 @@ func (h *Hub) Publish(typ string, data any) { h.publish(typ, data, false) }
 // an empty device ID with a local desktop token.
 func (h *Hub) PublishDesktop(typ string, data any) { h.publish(typ, data, true) }
 
+// frameWriter sizes the frame when the encoder hands us the JSON, so
+// even a large tool result needs just one buffer for all subscribers.
+type frameWriter struct {
+	typ   string
+	frame []byte
+	start int // byte offset of the JSON payload
+}
+
+func (w *frameWriter) Write(p []byte) (int, error) {
+	if w.frame == nil {
+		w.frame = make([]byte, 0, len(w.typ)+len(p)+16)
+		w.frame = append(w.frame, "event: "...)
+		w.frame = append(w.frame, w.typ...)
+		w.frame = append(w.frame, "\ndata: "...)
+		w.start = len(w.frame)
+	}
+	w.frame = append(w.frame, p...)
+	return len(p), nil
+}
+
 func (h *Hub) publish(typ string, data any, desktopOnly bool) {
 	subs := h.list()
 	if len(subs) == 0 || strings.ContainsAny(typ, "\r\n") {
 		return
 	}
-	payload, err := json.Marshal(data)
-	if err != nil {
-		return // undeliverable to anyone
+	// Encode directly into the frame. Encoder supplies the first newline
+	// after the JSON value, and SSE needs one more to dispatch the event.
+	writer := frameWriter{typ: typ}
+	if err := json.NewEncoder(&writer).Encode(data); err != nil {
+		return
 	}
-	frame := make([]byte, 0, len(typ)+len(payload)+17)
-	frame = append(frame, "event: "...)
-	frame = append(frame, typ...)
-	frame = append(frame, "\ndata: "...)
-	frame = append(frame, payload...)
-	frame = append(frame, "\n\n"...)
-
+	frame := append(writer.frame, '\n')
 	var ev *Event
 	fp := h.filter.Load()
 	if fp != nil {
-		ev = &Event{Type: typ, Data: data}
-		ev.Keys, err = routingKeys(data, payload)
-		ev.Malformed = err != nil
+		keys, err := routingKeys(data, frame[writer.start:len(frame)-2])
+		ev = &Event{Type: typ, Data: data, Keys: keys, Malformed: err != nil}
 	}
 	// several streams of one device (tabs) share one verdict
 	type verdict struct {
 		dev string
 		ok  bool
 	}
-	var buf [8]verdict
-	seen := buf[:0]
+	seen := make([]verdict, 0, 32)
 	for _, s := range subs {
 		if desktopOnly && !s.desktop {
 			continue

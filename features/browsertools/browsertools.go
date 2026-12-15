@@ -668,7 +668,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				Name:  "browser",
 				Order: 14,
 				Render: func(string) string {
-					return "Built-in Browser: For multi-step web testing, visual checks, or interactive browsing, prefer `browser_task` (isolated Browser Subagent) or `browser_open` + `browser_act_batch` + `browser_screenshot`. Always inspect Diagnostics (console errors & failed network requests) after interactions."
+					return "Built-in Browser: browser_open returns numbered controls. Use browser_screenshot only for missing visual evidence. Batch known form fills and clicks in browser_act_batch up to the next page change or decision. Check the returned page and Diagnostics before claiming success. For long workflows consider browser_task."
 				},
 			})
 		}

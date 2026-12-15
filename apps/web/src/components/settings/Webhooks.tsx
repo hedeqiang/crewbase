@@ -37,6 +37,7 @@ import { FilterSearch } from "../FilterSearch";
 import { Head } from "../Settings";
 import { confirmDialog } from "../Confirm";
 import { Skeleton } from "../Skeleton";
+import { SettingsLoading } from "./SettingsLoading";
 // brand marks: simple-icons (CC0), filled with currentColor
 import githubIcon from "../../assets/webhooks/github.svg?raw";
 import gitlabIcon from "../../assets/webhooks/gitlab.svg?raw";
@@ -252,22 +253,7 @@ export function Webhooks() {
               <Log log={log} data={data} filter={filter} setFilter={setFilter} />
             )}
           </>
-        ) : loadErr ? (
-          <div className="sbox">
-            <div className="srow">
-              <span className="g">
-                <span className="small errt">{loadErr}</span>
-              </span>
-              <span className="c">
-                <button type="button" className="btn sm" onClick={reload}>
-                  {t("common.retry")}
-                </button>
-              </span>
-            </div>
-          </div>
-        ) : (
-          <Skeleton kind="rows" />
-        )}
+        ) : <SettingsLoading error={loadErr} retry={reload} />}
       </div>
     </>
   );

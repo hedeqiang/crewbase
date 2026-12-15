@@ -65,3 +65,23 @@ test("healStreamingMarkdown leaves math multiplication, lists, tables, and open 
   assert.equal(healStreamingMarkdown("| col1 | **unclosed"), "| col1 | **unclosed");
   assert.equal(healStreamingMarkdown("```ts\nconst x = **not bold"), "```ts\nconst x = **not bold");
 });
+
+test("stream token limits preserve the complete tail and grapheme boundaries", () => {
+  assert.deepEqual(tokenizeStreamText(" 汉字，👩🏾‍💻🇨🇳\r\n漢\u{e0101}"), [" ", "汉", "字", "，", "👩🏾‍💻", "🇨🇳", "\r\n", "漢\u{e0101}"]);
+  const prefix = " " + "a ".repeat(599);
+  assert.deepEqual(tokenizeStreamText(prefix), [" ", ...Array(599).fill("a ")]);
+  for (const suffix of ["b c", "文字", "👩🏾‍💻🇨🇳"]) {
+    const tokens = tokenizeStreamText(prefix + suffix);
+    assert.equal(tokens.length, 601);
+    assert.equal(tokens.at(-1), suffix);
+    assert.equal(tokens.join(""), prefix + suffix);
+  }
+});
+
+test("streaming markdown preserves untouched CRLF and honors nested fences", () => {
+  for (const text of ["line\r\nplain", "~~~~txt\r\n~~~\r\n**inside", "~~~\n```\n**inside"]) {
+    assert.equal(healStreamingMarkdown(text), text);
+  }
+  assert.equal(healStreamingMarkdown("~~~\r\nx\r\n~~~\r\n**after"), "~~~\nx\n~~~\n**after**");
+  assert.equal(healStreamingMarkdown("~~text **more `*code"), "~~text **more `*code`**~~");
+});

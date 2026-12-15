@@ -82,11 +82,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				if !sees(r, b, true) {
 					return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: "you cannot give this agent a routine"}
 				}
-				out, err := s.Create(b)
-				if err != nil {
-					return nil, gateway.BadRequest("%v", err)
-				}
-				return out, nil
+				return gateway.ClientResult(s.Create(b))
 			}})
 		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/routines/{id}",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

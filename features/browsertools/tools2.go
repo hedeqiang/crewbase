@@ -92,15 +92,17 @@ func formatDiagnostics(d browser.Diagnostics) (string, []string) {
 	return sb.String(), flat
 }
 
-func (t *bt) recordStep(ctx context.Context, s *browser.Session, action, summary, pageURL, title string, x, y float64, errs []string, started time.Time) {
+func (t *bt) recordStep(ctx context.Context, s *browser.Session, action, summary, pageURL, title string, x, y float64, errs []string, started time.Time, shot []byte) {
 	if t.timeline == nil {
 		return
 	}
-	var shot []byte
-	// Best-effort lightweight capture for timeline filmstrip (fails silently on takeover/headless error).
-	shotCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	shot, _ = s.Screenshot(shotCtx)
-	cancel()
+	// The screenshot tool already captured this frame. Other actions
+	// capture one best-effort frame for the timeline.
+	if shot == nil {
+		shotCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		shot, _ = s.Screenshot(shotCtx)
+		cancel()
+	}
 	t.timeline.Record(StepRecord{
 		Agent:      s.Agent(),
 		Action:     action,
@@ -132,7 +134,7 @@ func (t *bt) screenshotTool(ctx context.Context, call tools.Call) (tools.Result,
 	u, title, _ := s.Location(ctx)
 	diag, _ := s.Diagnostics(ctx)
 	diagText, errs := formatDiagnostics(diag)
-	t.recordStep(ctx, s, "screenshot", "截取视口画面", u, title, 0, 0, errs, started)
+	t.recordStep(ctx, s, "screenshot", "截取视口画面", u, title, 0, 0, errs, started, img)
 
 	sum := sha256.Sum256(img)
 	name := fmt.Sprintf("browser-%d.png", time.Now().UnixMilli())
@@ -511,7 +513,9 @@ func (t *bt) actBatchTool(ctx context.Context, call tools.Call) (tools.Result, e
 			}
 			lastX, lastY = x, y
 			if act == "hover" {
-				_ = s.Hover(ctx, x, y)
+				if err := s.Hover(ctx, x, y); err != nil {
+					return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d hover failed: %v", i+1, err), started)
+				}
 			} else if !r.Clicked {
 				if !vis {
 					err = s.EvalFrame(ctx, rf.frame, fmt.Sprintf(scriptClickJS, rf.local), nil)
@@ -547,7 +551,9 @@ func (t *bt) actBatchTool(ctx context.Context, call tools.Call) (tools.Result, e
 				}
 			}
 			if st.Submit {
-				_ = s.Key(ctx, "Enter")
+				if err := s.Key(ctx, "Enter"); err != nil {
+					return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d typed into [%d] but submit failed: %v", i+1, st.Ref, err), started)
+				}
 			}
 			logLines = append(logLines, fmt.Sprintf("%d. type into [%d]", i+1, st.Ref))
 		case "select":
@@ -568,7 +574,15 @@ func (t *bt) actBatchTool(ctx context.Context, call tools.Call) (tools.Result, e
 		default:
 			return t.batchPartial(ctx, s, logLines, fmt.Sprintf("step %d: unknown action %q", i+1, st.Action), started)
 		}
-		time.Sleep(60 * time.Millisecond)
+		// Give the page time between actions. The final settle below
+		// already waits for the last action's navigation.
+		if i+1 < len(a.Steps) {
+			select {
+			case <-ctx.Done():
+				return fail(ctx.Err())
+			case <-time.After(60 * time.Millisecond):
+			}
+		}
 	}
 	if err := settle(ctx, s); err != nil {
 		return fail(err)
@@ -732,7 +746,7 @@ func (t *bt) snapWithStep(ctx context.Context, s *browser.Session, prefix, actio
 	if t.rules != nil && u != "" {
 		t.rules.RecordVisited(s.Agent(), u)
 	}
-	t.recordStep(ctx, s, action, stepSummary, u, title, x, y, errs, started)
+	t.recordStep(ctx, s, action, stepSummary, u, title, x, y, errs, started, nil)
 	return res, nil
 }
 
