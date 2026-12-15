@@ -98,7 +98,8 @@ func TestMessagePreviewRedactedInListAndDetail(t *testing.T) {
 	a, _ := e.agents.Create(agent.Spec{Name: "Preview"})
 	ss, _ := a.Session()
 	secret := "ghp_" + strings.Repeat("Z", 30)
-	send(t, a, ss.ID(), "token="+secret)
+	// The 60-rune preview cuts through the second token.
+	send(t, a, ss.ID(), "token="+secret+" next="+secret)
 	b, err := e.comp.Usage(a.ID(), ss.ID())
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +109,7 @@ func TestMessagePreviewRedactedInListAndDetail(t *testing.T) {
 			continue
 		}
 		detail, err := e.comp.Item(a.ID(), ss.ID(), it.ID)
-		if err != nil || !strings.Contains(it.Label, "[redacted]") || it.Label != detail.Label || strings.Contains(detail.Parts[0].Text, secret) {
+		if err != nil || it.Label != "token=[redacted] next=[redacted]" || it.Label != detail.Label || strings.Contains(detail.Parts[0].Text, secret) {
 			t.Fatal("preview and detail must both be redacted", err)
 		}
 		return

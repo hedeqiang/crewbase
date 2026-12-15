@@ -125,7 +125,8 @@ func prettyJSON(v any) string {
 
 // preview is a one-line, at most n-rune excerpt of s.
 func preview(s string, n int) string {
-	s = strings.Join(strings.Fields(s), " ")
+	// Truncation can leave a token prefix too short for the redactor.
+	s = strings.Join(strings.Fields(redact.Redact(s)), " ")
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}
