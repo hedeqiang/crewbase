@@ -369,7 +369,7 @@ func (s *Service) Create(req SaveRequest) (DataSourceView, error) {
 
 func connectionScopeChanged(a, b DataSourceConfig) bool {
 	return a.Driver != b.Driver || a.Database != b.Database || a.Username != b.Username ||
-		a.URL != b.URL || a.Host != b.Host || a.Port != b.Port || a.Driver == DriverPostgres && a.Schema != b.Schema
+		a.URL != b.URL || a.csvFile() != b.csvFile() || a.Host != b.Host || a.Port != b.Port || a.Driver == DriverPostgres && a.Schema != b.Schema
 }
 
 func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
@@ -435,6 +435,9 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	if err != nil {
 		return DataSourceView{}, err
 	}
+	if old := existing.csvFile(); old != "" && old != cfg.csvFile() {
+		_ = os.Remove(csvCachePath(s.root, id, old))
+	}
 	return view, nil
 }
 
@@ -456,6 +459,10 @@ func (s *Service) Delete(id string) error {
 		_ = s.creds.Delete(c.PasswordRef)
 	}
 	_ = os.Remove(s.schemaPath(id))
+	if path := c.csvFile(); path != "" {
+		_ = os.Remove(csvCachePath(s.root, id, path))
+	}
+	// Also clean up the legacy ID-only cache.
 	_ = os.Remove(filepath.Join(s.dir(), "csv", sanitizeIdent(id)+".sqlite"))
 	return err
 }
@@ -486,6 +493,16 @@ func (s *Service) Test(ctx context.Context, req SaveRequest) TestResult {
 		s.mu.RUnlock()
 	}
 	conn := s.resolveConn(ctx, cfg, req.Password)
+	// A connection test can be cancelled without saving the draft. Never
+	// publish its import to the saved source's cache.
+	if cfg.csvFile() != "" {
+		dir, err := os.MkdirTemp("", "crewbase-csv-test-*")
+		if err != nil {
+			return TestResult{Error: err.Error()}
+		}
+		defer os.RemoveAll(dir)
+		conn.DataRoot = dir
+	}
 
 	var res TestResult
 	switch cfg.Driver {

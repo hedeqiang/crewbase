@@ -318,7 +318,8 @@ export function DataSourcesPage() {
           onSaved={async (saved) => {
             const prev = modal.initial;
             const scopeChanged = prev && (prev.driver !== saved.driver || prev.database !== saved.database
-              || prev.url !== saved.url || prev.host !== saved.host || prev.port !== saved.port || prev.username !== saved.username
+              || prev.url !== saved.url || prev.csvPath !== saved.csvPath
+              || prev.host !== saved.host || prev.port !== saved.port || prev.username !== saved.username
               || (saved.driver === "postgres" && prev.schema !== saved.schema));
             if (scopeChanged) {
               detailSeq.current++;

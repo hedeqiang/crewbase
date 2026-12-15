@@ -2,6 +2,7 @@ package datasources
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"database/sql"
 	"encoding/csv"
@@ -128,8 +129,10 @@ func buildPostgresDSN(conn ResolvedConn) (string, error) {
 	return u.String(), nil
 }
 
-func resolveSQLitePath(ctx context.Context, conn ResolvedConn) (string, error) {
-	c := conn.Config
+func (c DataSourceConfig) csvFile() string {
+	if c.Driver != DriverSQLite {
+		return ""
+	}
 	// If CSVPath is set (or URL ends with .csv/.tsv), auto-import into a cached SQLite DB.
 	srcCSV := strings.TrimSpace(c.CSVPath)
 	if srcCSV == "" {
@@ -138,7 +141,12 @@ func resolveSQLitePath(ctx context.Context, conn ResolvedConn) (string, error) {
 			srcCSV = strings.TrimSpace(c.URL)
 		}
 	}
-	if srcCSV != "" {
+	return srcCSV
+}
+
+func resolveSQLitePath(ctx context.Context, conn ResolvedConn) (string, error) {
+	c := conn.Config
+	if srcCSV := c.csvFile(); srcCSV != "" {
 		return ensureCSVSQLite(ctx, conn.DataRoot, c.ID, srcCSV)
 	}
 	p := strings.TrimSpace(c.URL)
@@ -154,6 +162,13 @@ func resolveSQLitePath(ctx context.Context, conn ResolvedConn) (string, error) {
 	return p, nil
 }
 
+// A connection can switch between files with identical names and timestamps.
+// Keep separate paths so in-flight queries cannot open another file's cache.
+func csvCachePath(root, id, path string) string {
+	key := sha256.Sum256([]byte(id + "\x00" + path))
+	return filepath.Join(root, "datasources", "csv", fmt.Sprintf("%x.sqlite", key))
+}
+
 // ensureCSVSQLite imports a CSV/TSV file into a cached SQLite database with accurate
 // INTEGER/REAL/TEXT type inference, rebuilding automatically when the CSV mtime changes.
 func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string, error) {
@@ -161,15 +176,12 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 	if err != nil {
 		return "", fmt.Errorf("CSV file not accessible: %w", err)
 	}
-	cacheDir := filepath.Join(dataRoot, "datasources", "csv")
+	dbPath := csvCachePath(dataRoot, id, csvPath)
+	cacheDir := filepath.Dir(dbPath)
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
 		return "", err
 	}
-	if id == "" {
-		id = "preview"
-	}
-	dbPath := filepath.Join(cacheDir, sanitizeIdent(id)+".sqlite")
-	if dbSt, err := os.Stat(dbPath); err == nil && !dbSt.ModTime().Before(st.ModTime()) {
+	if dbSt, err := os.Stat(dbPath); err == nil && dbSt.ModTime().Equal(st.ModTime()) {
 		return dbPath, nil
 	}
 
@@ -254,8 +266,15 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 		}
 	}
 
-	tmpPath := dbPath + ".tmp"
-	_ = os.Remove(tmpPath)
+	tmp, err := os.CreateTemp(cacheDir, "import-*.sqlite")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
 	db, err := sql.Open("sqlite", tmpPath)
 	if err != nil {
 		return "", err
@@ -294,7 +313,9 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 				continue
 			}
 			v := strings.TrimSpace(row[i])
-			if v == "" || strings.EqualFold(v, "null") {
+			// Preserve literal NA in text (e.g. a region code). Numeric
+			// inference skipped it, so it must not turn into a zero here.
+			if v == "" || strings.EqualFold(v, "null") || (colTypes[i] != "TEXT" && strings.EqualFold(v, "na")) {
 				args[i] = nil
 				continue
 			}
@@ -319,7 +340,12 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	_ = db.Close()
+	if err := db.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Chtimes(tmpPath, st.ModTime(), st.ModTime()); err != nil {
+		return "", err
+	}
 	if err := os.Rename(tmpPath, dbPath); err != nil {
 		return "", err
 	}
