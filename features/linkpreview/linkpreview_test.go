@@ -14,23 +14,25 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hedeqiang/crewbase/internal/netguard"
 )
 
-var lo = netip.MustParseAddr("127.0.0.1")
-
-// testService resolves every *.test name to the httptest server and lets
-// 127.0.0.1 (only) through the address check.
-func testService(t *testing.T, names map[string]string) *Service {
-	t.Helper()
-	s := New()
-	t.Cleanup(s.client.CloseIdleConnections)
-	s.blocked = func(ip netip.Addr) bool { return ip != lo && Blocked(ip) }
-	s.lookup = func(_ context.Context, host string) ([]netip.Addr, error) {
+func testGuard(names map[string]string) netguard.Guard {
+	return netguard.Guard{Lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
 		if a, ok := names[host]; ok {
 			return []netip.Addr{netip.MustParseAddr(a)}, nil
 		}
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
-	}
+	}}
+}
+
+func testService(t *testing.T, names map[string]string) *Service {
+	t.Helper()
+	guard := testGuard(names)
+	guard.Allow = []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}
+	s := newService(guard)
+	t.Cleanup(s.client.CloseIdleConnections)
 	return s
 }
 
@@ -266,21 +268,6 @@ func TestVideoMetadata(t *testing.T) {
 	}
 }
 
-func TestBlocked(t *testing.T) {
-	for _, a := range []string{"127.0.0.1", "127.8.9.10", "10.1.2.3", "172.16.0.1", "172.31.255.255", "192.168.1.1", "169.254.169.254", "0.0.0.0",
-		"100.64.0.1", "224.0.0.1", "255.255.255.255", "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "ff02::1", "::ffff:127.0.0.1", "::ffff:10.0.0.1", "64:ff9b::a00:1"} {
-		if !Blocked(netip.MustParseAddr(a)) {
-			t.Errorf("%s should be blocked", a)
-		}
-	}
-	// 198.18.x: a fake-IP proxy's answers (see nonPublic)
-	for _, a := range []string{"8.8.8.8", "1.1.1.1", "172.32.0.1", "198.18.0.183", "2606:4700:4700::1111", "::ffff:8.8.8.8"} {
-		if Blocked(netip.MustParseAddr(a)) {
-			t.Errorf("%s should be allowed", a)
-		}
-	}
-}
-
 func TestRefusedURLs(t *testing.T) {
 	for _, raw := range []string{"http://127.0.0.1:7788/api/agents", "http://localhost:5173/", "http://app.localhost/", "http://[::1]/", "http://10.0.0.1/",
 		"http://169.254.169.254/latest/meta-data/", "http://192.168.0.1/", "http://[fe80::1]/", "http://[fc00::1]/", "http://[::ffff:127.0.0.1]/",
@@ -303,8 +290,8 @@ func TestDNSToLoopback(t *testing.T) {
 		fmt.Fprint(w, "<title>secret</title>")
 	}))
 	defer srv.Close()
-	s := testService(t, map[string]string{"evil.test": "127.0.0.1", "evil6.test": "::1", "meta.test": "169.254.169.254"})
-	s.blocked = Blocked // the real check
+	s := newService(testGuard(map[string]string{"evil.test": "127.0.0.1", "evil6.test": "::1", "meta.test": "169.254.169.254"}))
+	t.Cleanup(s.client.CloseIdleConnections)
 	for _, name := range []string{"evil.test", "evil6.test", "meta.test"} {
 		_, err := s.Unfurl(context.Background(), at(srv, name, "/"))
 		if !errors.Is(err, ErrBlocked) {

@@ -6,9 +6,6 @@
 package linkpreview
 
 import (
-	"github.com/hedeqiang/crewbase/internal/netguard"
-	"github.com/hedeqiang/crewbase/internal/netproxy"
-
 	"container/list"
 	"context"
 	"encoding/json"
@@ -16,9 +13,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"path"
 	"strings"
@@ -26,6 +21,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/internal/netguard"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -53,18 +49,13 @@ const (
 )
 
 // ErrBlocked: the address is not a public one.
-var ErrBlocked = errors.New("address is not public")
+var ErrBlocked = netguard.ErrBlocked
 
 // Service fetches and caches cards.
 type Service struct {
 	client  *http.Client
 	timeout time.Duration
-	maxBody int64
 	now     func() time.Time
-	// lookup resolves a host name (tests swap it); blocked decides which
-	// addresses may not be dialled.
-	lookup  func(ctx context.Context, host string) ([]netip.Addr, error)
-	blocked func(netip.Addr) bool
 
 	mu     sync.Mutex
 	cache  map[string]*list.Element
@@ -85,157 +76,27 @@ type call struct {
 	err  error
 }
 
-type proxyAuthKey struct{}
-
-type proxyAuth struct {
-	mu   sync.Mutex
-	addr string
-}
-
-func (p *proxyAuth) allow(u *url.URL) {
-	if u == nil {
-		return
-	}
-	addr := u.Host
-	if _, _, err := net.SplitHostPort(addr); err != nil {
-		switch u.Scheme {
-		case "https":
-			addr = net.JoinHostPort(u.Hostname(), "443")
-		case "socks5", "socks5h":
-			addr = net.JoinHostPort(u.Hostname(), "1080")
-		default:
-			addr = net.JoinHostPort(u.Hostname(), "80")
-		}
-	}
-	p.mu.Lock()
-	p.addr = addr
-	p.mu.Unlock()
-}
-
-func (p *proxyAuth) allowed(addr string) bool {
-	p.mu.Lock()
-	want := p.addr
-	p.mu.Unlock()
-	return want != "" && addr == want
-}
-
-type proxyAuthTransport struct {
-	base *http.Transport
-}
-
-func (t *proxyAuthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	pa := &proxyAuth{}
-	return t.base.RoundTrip(req.WithContext(context.WithValue(req.Context(), proxyAuthKey{}, pa)))
-}
-
-func (t *proxyAuthTransport) CloseIdleConnections() {
-	t.base.CloseIdleConnections()
-}
-
 // New returns a service with the default limits.
-func New() *Service {
-	s := &Service{
+func New() *Service { return newService(netguard.Guard{}) }
+
+func newService(guard netguard.Guard) *Service {
+	client := guard.Client(fetchTimeout, maxRedirects)
+	redirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := redirect(req, via); err != nil {
+			return err
+		}
+		return checkURL(req.URL)
+	}
+	return &Service{
+		client:  client,
 		timeout: fetchTimeout,
-		maxBody: maxBody,
 		now:     time.Now,
-		blocked: Blocked,
 		cache:   map[string]*list.Element{},
 		order:   list.New(),
 		flight:  map[string]*call{},
 	}
-	s.lookup = func(ctx context.Context, host string) ([]netip.Addr, error) {
-		return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	}
-	dialer := &net.Dialer{Timeout: fetchTimeout, KeepAlive: 30 * time.Second}
-	tr := &http.Transport{
-		// with a proxy set (Settings › 网络代理) the site is checked before
-		// the request goes to the proxy, whose own address is not the site's
-		Proxy: func(req *http.Request) (*url.URL, error) {
-			p, err := netproxy.Configured(req)
-			if err != nil || p == nil {
-				return nil, err
-			}
-			if _, err := s.resolve(req.Context(), req.URL.Hostname()); err != nil {
-				return nil, err
-			}
-			if pa, ok := req.Context().Value(proxyAuthKey{}).(*proxyAuth); ok {
-				pa.allow(p)
-			}
-			return p, nil
-		},
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if pa, ok := ctx.Value(proxyAuthKey{}).(*proxyAuth); ok && pa.allowed(addr) {
-				return dialer.DialContext(ctx, network, addr)
-			}
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			ips, err := s.resolve(ctx, host)
-			if err != nil {
-				return nil, err
-			}
-			var last error
-			for _, ip := range ips {
-				// dial the very address that was checked
-				c, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-				if err == nil {
-					return c, nil
-				}
-				last = err
-			}
-			return nil, last
-		},
-		TLSHandshakeTimeout:   fetchTimeout,
-		ResponseHeaderTimeout: fetchTimeout,
-		MaxIdleConns:          20,
-		IdleConnTimeout:       60 * time.Second,
-		ForceAttemptHTTP2:     true,
-	}
-	s.client = &http.Client{
-		Transport: &proxyAuthTransport{base: tr},
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) > maxRedirects {
-				return fmt.Errorf("more than %d redirects", maxRedirects)
-			}
-			return checkURL(req.URL)
-		},
-	}
-	return s
 }
-
-// resolve returns the host's addresses, refusing the lot when any one of
-// them is not public.
-func (s *Service) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
-	if localHost(host) {
-		return nil, ErrBlocked
-	}
-	var ips []netip.Addr
-	if ip, err := netip.ParseAddr(host); err == nil {
-		ips = []netip.Addr{ip}
-	} else {
-		ips, err = s.lookup(ctx, host)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if len(ips) == 0 {
-		return nil, fmt.Errorf("no address for %s", host)
-	}
-	for _, ip := range ips {
-		if s.blocked(ip) {
-			return nil, fmt.Errorf("%s: %w", host, ErrBlocked)
-		}
-	}
-	return ips, nil
-}
-
-// Blocked reports whether ip is not a public unicast address (netguard).
-func Blocked(ip netip.Addr) bool { return netguard.Blocked(ip) }
-
-// localHost: names that mean this machine or the LAN, refused before any
-// lookup (the 预览 panel handles localhost links).
-func localHost(h string) bool { return netguard.LocalName(h) }
 
 func checkURL(u *url.URL) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
@@ -247,7 +108,7 @@ func checkURL(u *url.URL) error {
 	if u.User != nil {
 		return errors.New("links with credentials are not fetched")
 	}
-	if localHost(u.Hostname()) {
+	if netguard.LocalName(u.Hostname()) {
 		return ErrBlocked
 	}
 	return nil
@@ -270,6 +131,9 @@ func Parse(raw string) (*url.URL, error) {
 // Unfurl returns the card for raw, from the cache when it is fresh. The
 // same address is fetched once however many ask at the same time.
 func (s *Service) Unfurl(ctx context.Context, raw string) (*Card, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	u, err := Parse(raw)
 	if err != nil {
 		return nil, err
@@ -417,21 +281,12 @@ func (s *Service) getJSON(ctx context.Context, q string, v any) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "application/json")
-	res, err := s.client.Do(req)
+	res, err := s.request(ctx, u, "application/json")
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
-	if res.StatusCode >= 400 {
-		return fmt.Errorf("%s: HTTP %d", u.Host, res.StatusCode)
-	}
-	return json.NewDecoder(io.LimitReader(res.Body, s.maxBody)).Decode(v)
+	return json.NewDecoder(io.LimitReader(res.Body, maxBody)).Decode(v)
 }
 
 func siteName(provider string) string {
@@ -446,22 +301,31 @@ func siteName(provider string) string {
 	return provider
 }
 
-func (s *Service) get(ctx context.Context, u *url.URL) (*Card, error) {
+func (s *Service) request(ctx context.Context, u *url.URL, accept string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("Accept", accept)
 	req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 	res, err := s.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
 	if res.StatusCode >= 400 {
+		res.Body.Close()
 		return nil, fmt.Errorf("%s: HTTP %d", u.Host, res.StatusCode)
 	}
+	return res, nil
+}
+
+func (s *Service) get(ctx context.Context, u *url.URL) (*Card, error) {
+	res, err := s.request(ctx, u, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
 	final := res.Request.URL
 	card := &Card{URL: final.String(), Kind: "page"}
 	ct := res.Header.Get("Content-Type")
@@ -480,7 +344,7 @@ func (s *Service) get(ctx context.Context, u *url.URL) (*Card, error) {
 	default:
 		return nil, fmt.Errorf("unsupported content type %q", mt)
 	}
-	body := io.LimitReader(res.Body, s.maxBody)
+	body := io.LimitReader(res.Body, maxBody)
 	m := parseHTML(body, ct, final)
 	if err := ctx.Err(); err != nil {
 		return nil, err

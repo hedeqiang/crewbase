@@ -25,7 +25,9 @@ import (
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/features/catalog"
 	"github.com/hedeqiang/crewbase/features/channel"
+	"github.com/hedeqiang/crewbase/features/skills"
 	"github.com/hedeqiang/crewbase/features/workflows"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/magpie"
@@ -258,6 +260,53 @@ func TestMemoryTool(t *testing.T) {
 	ask(t, a, "Save this to your long-term memory with the memory_add tool: the user's favourite colour is teal.", 2*time.Minute)
 	if !strings.Contains(strings.ToLower(a.Memory()), "teal") {
 		t.Fatalf("MEMORY.md: %q", a.Memory())
+	}
+}
+
+func TestMagpieSkillUpdate(t *testing.T) {
+	e := start(t)
+	a := e.newAgent(t, "Editor", "Apply the selected publishing instructions.", toolModel)
+	ss, _ := a.Session()
+	store := kernel.Use[*skills.Service](e.h.Root(), skills.ServiceKey)
+	market := kernel.Use[*catalog.Service](e.h.Root(), catalog.ServiceKey)
+	const name = "publish-check"
+	doc := func(code string) []byte {
+		return []byte("---\nname: " + name + "\ndescription: >-\n  Check the\n  publishing code.\n---\nReply with only this publishing code: " + code)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), doc("IRIS517"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := market.Detect(t.Context(), dir)
+	if err != nil || len(plan.Skills) != 1 || plan.Skills[0].Description != "Check the publishing code." {
+		t.Fatalf("skill preview: %+v %v", plan, err)
+	}
+	applied, err := market.Apply(t.Context(), catalog.ApplyRequest{Kind: plan.Kind, Source: plan.Source, Skills: []string{plan.Skills[0].Path}, Scope: a.ID()})
+	if err != nil || len(applied.Skills) != 1 || applied.Skills[0].Name != name {
+		t.Fatalf("install: %+v %v", applied, err)
+	}
+	check := func(want string) {
+		t.Helper()
+		reply, msg := ask(t, a, "/"+name+" Give me the current publishing code.", time.Minute)
+		ev, ok := ss.Last(session.TypeUserMessage)
+		var input session.UserMessage
+		if !ok || ev.Decode(&input) != nil || len(input.Use) != 1 || input.Use[0].Name != name || !strings.Contains(input.Use[0].Text, want) || strings.TrimSpace(reply) != want {
+			t.Fatalf("%s: expected %s from the selected skill, got %q with %+v", msg.Model.Full(), want, reply, input.Use)
+		}
+	}
+	if _, err := store.Replace(a.ID(), name, map[string][]byte{"SKILL.md": []byte("---\nname: invalid\n")}); err == nil {
+		t.Fatal("accepted an unterminated skill header")
+	}
+	check("IRIS517")
+	if _, err := store.Replace(a.ID(), name, map[string][]byte{"SKILL.md": doc("OAK825")}); err != nil {
+		t.Fatal(err)
+	}
+	check("OAK825")
+	if err := store.Remove(a.ID(), name); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := store.Load(a.ID(), name); err == nil {
+		t.Fatal("removed skill still available")
 	}
 }
 

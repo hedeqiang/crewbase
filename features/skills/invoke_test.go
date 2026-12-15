@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
@@ -32,11 +33,11 @@ func TestResolvePicksAndSlash(t *testing.T) {
 	}
 	r := h.Root()
 	a, _ := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Kai"})
-	s := kernel.Use[*skills.Service](r, skills.ServiceKey)
+	d := kernel.For(r, a.ID())
 
 	// a pick from the / menu gets the instructions and the skill's files
-	in := agent.Input{Text: "for 0.9.7", Use: []session.Invoke{{Kind: session.InvokeSkill, Name: "release-notes"}, {Kind: session.InvokeTools, Name: "github"}}}
-	if err := s.Resolve(&in, a.ID()); err != nil {
+	in := agent.Input{Agent: a.ID(), Text: "for 0.9.7", Use: []session.Invoke{{Kind: session.InvokeSkill, Name: "release-notes"}, {Kind: session.InvokeTools, Name: "github"}}}
+	if err := agentloop.ResolveInput(d, t.Context(), &in); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(in.Use[0].Text, "Group changes by area.") || !strings.Contains(in.Use[0].Text, "template.md") || in.Use[1].Text != "" || in.Text != "for 0.9.7" {
@@ -44,8 +45,8 @@ func TestResolvePicksAndSlash(t *testing.T) {
 	}
 
 	// "/name" typed where there is no menu (IM) becomes the same pick
-	in = agent.Input{Text: "/release-notes for 0.9.7"}
-	if err := s.Resolve(&in, a.ID()); err != nil {
+	in = agent.Input{Agent: a.ID(), Text: "/release-notes for 0.9.7"}
+	if err := agentloop.ResolveInput(d, t.Context(), &in); err != nil {
 		t.Fatal(err)
 	}
 	if len(in.Use) != 1 || in.Use[0].Name != "release-notes" || in.Text != "for 0.9.7" {
@@ -54,15 +55,15 @@ func TestResolvePicksAndSlash(t *testing.T) {
 
 	// text that only looks like one is left alone
 	for _, txt := range []string{"/tmp/x is full", "/unknown do it", "see /release-notes"} {
-		in = agent.Input{Text: txt}
-		if err := s.Resolve(&in, a.ID()); err != nil || len(in.Use) != 0 || in.Text != txt {
+		in = agent.Input{Agent: a.ID(), Text: txt}
+		if err := agentloop.ResolveInput(d, t.Context(), &in); err != nil || len(in.Use) != 0 || in.Text != txt {
 			t.Fatalf("%q: %+v %v", txt, in, err)
 		}
 	}
 
 	// a picked skill the agent cannot see is refused, by name
-	in = agent.Input{Use: []session.Invoke{{Kind: session.InvokeSkill, Name: "nope"}}}
-	if err := s.Resolve(&in, a.ID()); err == nil || !strings.Contains(err.Error(), "nope") {
+	in = agent.Input{Agent: a.ID(), Use: []session.Invoke{{Kind: session.InvokeSkill, Name: "nope"}}}
+	if err := agentloop.ResolveInput(d, t.Context(), &in); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("unknown skill: %v", err)
 	}
 }

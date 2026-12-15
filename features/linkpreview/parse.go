@@ -126,7 +126,7 @@ func resolve(base *url.URL, ref string) string {
 		return ""
 	}
 	u, err := base.Parse(ref)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || localHost(u.Hostname()) {
+	if err != nil || checkURL(u) != nil {
 		return ""
 	}
 	return u.String()

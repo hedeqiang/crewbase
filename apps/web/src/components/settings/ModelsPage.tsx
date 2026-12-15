@@ -4,13 +4,13 @@
 import "../../styles/26-provider-detail.css";
 import { AddProviderDialog } from "./AddProvider";
 import { MagpieModelsDialog, ModelCatalog } from "./ModelSources";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { FilterSearch } from "../FilterSearch";
 import { Plus } from "lucide-react";
 import { Head } from "./Head";
 import { API, type ModelInfo, type ProviderView, type UserProvider } from "../../api";
 import { t, type Key } from "../../i18n";
-import { providerName } from "../../format";
+import { providerName, userProvider } from "../../format";
 import { refreshModels, resync, setState, toast, toastError, useStore } from "../../store";
 import { Routing } from "./Routing";
 import { ProviderMark } from "../ProviderMark";
@@ -18,11 +18,6 @@ import { confirmDialog } from "../Confirm";
 import { ProviderDetail } from "./ProviderDetail";
 import { usePolling } from "../../lib/usePolling";
 import { errMsg } from "../../lib/errors";
-
-function providerState(p: ProviderView, exhausted: boolean): "ok" | "err" | "" {
-  if (p.error || exhausted) return "err";
-  return "ok";
-}
 
 export function Models() {
   const models = useStore((s) => s.models);
@@ -39,16 +34,6 @@ export function Models() {
   // before a gateway had it): fresh on opening, then every minute
   usePolling(refreshModels, 60_000);
 
-  const [userProv, setUserProv] = useState<UserProvider[]>([]);
-  const pname = useCallback((id: string) => userProv.find((u) => u.id === id)?.name || providerName(id), [userProv]);
-  const loadUser = () =>
-    API.providers()
-      .then((r) => setUserProv(r.providers))
-      .catch(() => setUserProv([]));
-  useEffect(() => {
-    void loadUser();
-  }, [models]);
-
   const providers = useMemo(() => models?.providers ?? [], [models]);
   const exhaustedOf = (p: ProviderView) =>
     (models?.exhausted ?? []).filter((x) => x.model === p.id || x.model.startsWith(p.id + "/"));
@@ -59,13 +44,13 @@ export function Models() {
     for (const kind of ["api", "local"]) {
       const ps = providers.filter(
         (p) =>
-          (p.kind === kind || (kind === "api" && p.kind !== "local")) &&
-          (!ql || p.id.toLowerCase().includes(ql) || pname(p.id).toLowerCase().includes(ql)),
+          (p.kind === "local" ? "local" : "api") === kind &&
+          (!ql || p.id.toLowerCase().includes(ql) || providerName(p.id).toLowerCase().includes(ql)),
       );
       if (ps.length) out.push([kind, ps]);
     }
     return out;
-  }, [providers, q, pname]);
+  }, [providers, q]);
 
   const cur = providers.find((p) => p.id === sel) ?? groups[0]?.[1][0];
 
@@ -116,14 +101,12 @@ export function Models() {
       await API.removeProvider(up.id);
       toast(t("ap.removed", { name: up.name || up.id }));
       await resync();
-      void loadUser();
     } catch (e) {
       toast(t("ap.failed", { error: errMsg(e) }), "error");
     }
   };
 
   const users = cur ? Object.values(agents).filter((a) => (a.models ?? []).some((r) => r.provider === cur.id)) : [];
-  const curUser = cur ? userProv.find((u) => u.id === cur.id) : undefined;
 
   if (adding || editing) {
     return (
@@ -137,7 +120,6 @@ export function Models() {
           setEditing(null);
           if (savedId) setSel(savedId);
           else if (prevEdit) setSel(prevEdit);
-          void loadUser();
         }}
       />
     );
@@ -189,17 +171,17 @@ export function Models() {
               <div key={kind}>
                 <div className="pvg">{t(`kind.${kind}` as Key)}</div>
                 {ps.map((p) => {
-                  const st = providerState(p, isEx(p));
+                  const exhausted = isEx(p);
                   const enabledCount = p.models.filter((m) => m.enabled !== false).length;
                   return (
                     <button key={p.id} type="button" className="pvi" aria-current={cur?.id === p.id} onClick={() => setSel(p.id)}>
                       <ProviderMark provider={p.id} size={22} />
                       <span className="g">
-                        <b>{pname(p.id)}</b>
-                        <span>{p.error ? t("set.errorState") : isEx(p) ? t("set.exhaustedState") : t("set.connectedState")}</span>
+                        <b>{providerName(p.id)}</b>
+                        <span>{p.error ? t("set.errorState") : exhausted ? t("set.exhaustedState") : t("set.connectedState")}</span>
                       </span>
                       <span className="pv-cnt">{enabledCount}</span>
-                      {st && <span className={"sdot " + st} />}
+                      <span className={"sdot " + (p.error || exhausted ? "err" : "ok")} />
                     </button>
                   );
                 })}
@@ -209,8 +191,8 @@ export function Models() {
           {cur && (
             <ProviderDetail
               provider={cur}
-              displayName={pname(cur.id)}
-              userProvider={curUser}
+              displayName={providerName(cur.id)}
+              userProvider={userProvider(cur.id)}
               agents={users}
               exhausted={exhaustedOf(cur)}
               isExhausted={isEx(cur)}
@@ -222,7 +204,6 @@ export function Models() {
               onChooseMagpie={() => setChoosingMagpie(true)}
               onEditUser={(u) => setEditing(u)}
               onRemoveUser={(u) => void removeUser(u)}
-              onReloadUser={() => void loadUser()}
             />
           )}
         </div>

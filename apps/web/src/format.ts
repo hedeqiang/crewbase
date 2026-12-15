@@ -1,4 +1,4 @@
-import type { AgentView, ModelInfo, ModelKind, ModelPricing, ModelRef, ModelsResponse, ProviderView } from "./api";
+import type { AgentView, ModelInfo, ModelKind, ModelPricing, ModelRef, ModelsResponse, ProviderView, UserProvider } from "./api";
 import { t, type Key } from "./i18n";
 import type { TurnStats, Usage } from "./projection";
 
@@ -172,19 +172,19 @@ const PROVIDER_NAMES: Record<string, string> = {
 };
 
 // Providers added from the UI: their chosen name and icon (GET /api/providers).
-const USER_PROV: Record<string, { icon?: string; name?: string }> = {};
+const userProviders = new Map<string, UserProvider>();
 
-export function setUserProviders(list: { id: string; icon?: string; name?: string }[]) {
-  for (const k of Object.keys(USER_PROV)) delete USER_PROV[k];
-  for (const p of list) USER_PROV[p.id] = { icon: p.icon, name: p.name };
+export function setUserProviders(list: UserProvider[]) {
+  userProviders.clear();
+  for (const p of list) userProviders.set(p.id, p);
 }
 
-export function userProvider(id: string): { icon?: string; name?: string } | undefined {
-  return USER_PROV[id];
+export function userProvider(id: string) {
+  return userProviders.get(id);
 }
 
 export function providerName(id: string): string {
-  return USER_PROV[id]?.name || PROVIDER_NAMES[id] || id.replace(/(^|-)(\w)/g, (_, a, b) => (a ? " " : "") + b.toUpperCase());
+  return userProvider(id)?.name || PROVIDER_NAMES[id] || id.replace(/(^|-)(\w)/g, (_, a, b) => (a ? " " : "") + b.toUpperCase());
 }
 
 export function modelLabel(models: ModelsResponse | null, r: ModelRef): string {

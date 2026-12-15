@@ -50,7 +50,6 @@ import (
 	"github.com/hedeqiang/crewbase/features/mcp"
 	"github.com/hedeqiang/crewbase/features/skills"
 	"github.com/hedeqiang/crewbase/internal/netproxy"
-	"gopkg.in/yaml.v3"
 )
 
 // Plan is what pasted input installs.
@@ -447,6 +446,10 @@ func probeMCP(ctx context.Context, u string) (int, error) {
 type ghTarget struct{ owner, repo, ref, dir string }
 
 func parseGitHub(u *url.URL) (ghTarget, bool) {
+	host := strings.ToLower(u.Hostname())
+	if (u.Scheme != "https" && u.Scheme != "http") || (host != "github.com" && host != "www.github.com") {
+		return ghTarget{}, false
+	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
 		return ghTarget{}, false
@@ -598,46 +601,17 @@ func skillsIn(files map[string][]byte) []PlanSkill {
 		if dir == "." {
 			dir = ""
 		}
-		m := frontmatter(b)
-		n := m["name"]
+		sk, _, err := skills.Parse(bytes.NewReader(b))
+		if err != nil {
+			continue
+		}
+		n := sk.Name
 		if n == "" {
 			n = path.Base(dir)
 		}
-		out = append(out, PlanSkill{Name: n, Description: m["description"], Path: dir})
+		out = append(out, PlanSkill{Name: n, Description: sk.Description, Path: dir})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
-	return out
-}
-
-// frontmatter reads the simple key: value lines of a SKILL.md header.
-func frontmatter(b []byte) map[string]string {
-	out := map[string]string{}
-	s := strings.ReplaceAll(string(b), "\r\n", "\n")
-	if !strings.HasPrefix(s, "---\n") {
-		return out
-	}
-	end := strings.Index(s[4:], "\n---")
-	if end < 0 {
-		return out
-	}
-	// real YAML first: block scalars ("description: >-" and the indented
-	// lines under it) are common in SKILL.md headers
-	var y map[string]any
-	if yaml.Unmarshal([]byte(s[4:4+end]), &y) == nil && len(y) > 0 {
-		for k, v := range y {
-			if str, ok := v.(string); ok {
-				out[k] = strings.Join(strings.Fields(str), " ")
-			}
-		}
-		return out
-	}
-	for _, line := range strings.Split(s[4:4+end], "\n") {
-		k, v, ok := strings.Cut(line, ":")
-		if !ok || strings.HasPrefix(line, " ") {
-			continue
-		}
-		out[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
-	}
 	return out
 }
 
@@ -798,7 +772,7 @@ func (s *Service) applyServers(list []PlanServer, scope string) (Applied, error)
 					return nil, fmt.Errorf("%w: fill in %s for %s", ErrInput, k, name)
 				}
 				if v.Secret {
-					ref := mcp.SecretRef(name, strings.ToLower(regexp.MustCompile(`[^A-Za-z0-9]+`).ReplaceAllString(k, "-")))
+					ref := mcp.SecretRef(name, slugSeparator.ReplaceAllString(strings.ToLower(k), "-"))
 					if header {
 						// keep a scheme word outside the secret: "Bearer ${ref}"
 						if scheme, tok, ok := strings.Cut(val, " "); ok && strings.EqualFold(scheme, "bearer") {
@@ -863,59 +837,43 @@ func (s *Service) applySkills(ctx context.Context, source string, paths []string
 	if agentID == mcp.ScopeGlobal {
 		agentID = ""
 	}
-	var all map[string][]byte
-	var err error
-	if u, perr := url.Parse(source); perr == nil && (u.Scheme == "https" || u.Scheme == "http") {
-		t, ok := parseGitHub(u)
-		if !ok {
-			return Applied{}, fmt.Errorf("%w: skills come from GitHub links or local folders", ErrInput)
+	byPath := map[string]map[string][]byte{}
+	remote := !isLocalPath(source)
+	if remote {
+		var err error
+		byPath, err = fetchSkills(ctx, source, paths)
+		if err != nil {
+			return Applied{}, err
 		}
-		all, err = fetchArchive(ctx, t.archive(), t.dir, false, paths...)
 	} else {
-		// only the picked folders: a big library as a whole is larger than one skill may be
 		root := expandHome(source)
-		all = map[string][]byte{}
 		for _, dir := range paths {
-			if slices.Contains(strings.Split(dir, "/"), "..") {
+			local, err := filepath.Localize(firstNonEmpty(dir, "."))
+			if err != nil {
 				return Applied{}, fmt.Errorf("%w: %s is outside the folder", ErrInput, dir)
 			}
-			var files map[string][]byte
-			if files, err = readDir(filepath.Join(root, filepath.FromSlash(dir)), false); err != nil {
-				break
+			files, err := readDir(filepath.Join(root, local), false)
+			if err != nil {
+				return Applied{}, err
 			}
-			for name, b := range files {
-				all[path.Join(dir, name)] = b
-			}
+			byPath[dir] = files
 		}
-	}
-	if err != nil {
-		return Applied{}, err
 	}
 	var out Applied
 	for _, dir := range paths {
-		files := map[string][]byte{}
-		for name, b := range all {
-			rel := name
-			if dir != "" {
-				r, ok := strings.CutPrefix(name, dir+"/")
-				if !ok {
-					continue
-				}
-				rel = r
-			}
-			files[rel] = b
+		files := byPath[dir]
+		if files == nil {
+			return out, fmt.Errorf("%w: missing skill folder %q", ErrInput, dir)
 		}
-		if _, ok := files["SKILL.md"]; !ok {
-			return out, fmt.Errorf("%w: %s has no SKILL.md", ErrInput, firstNonEmpty(dir, "the folder"))
-		}
-		name := skillFolder(frontmatter(files["SKILL.md"])["name"], dir, source)
-		if isGitHub(source) {
-			// remembered so the skill can be checked for updates
+		if remote {
 			files[skills.OriginFile] = originJSON(source, dir, files)
 		}
-		v, err := ss.Install(agentID, name, files)
+		v, err := ss.InstallAs(agentID, files, func(name string) string { return skillFolder(name, dir, source) })
 		if errors.Is(err, skills.ErrExists) {
-			return out, fmt.Errorf("%w: a skill named %s is already installed", ErrInstalled, name)
+			return out, fmt.Errorf("%w: %s", ErrInstalled, firstNonEmpty(dir, source))
+		}
+		if errors.Is(err, skills.ErrInvalid) {
+			return out, fmt.Errorf("%w: %w", ErrInput, err)
 		}
 		if err != nil {
 			return out, err
@@ -925,14 +883,15 @@ func (s *Service) applySkills(ctx context.Context, source string, paths []string
 	return out, nil
 }
 
-// skillFolder is the folder name a skill is installed under.
+var slugSeparator = regexp.MustCompile(`[^a-z0-9]+`)
+
 func skillFolder(name, dir, source string) string {
 	for _, c := range []string{name, path.Base(dir), path.Base(strings.TrimRight(filepath.ToSlash(source), "/"))} {
-		n := strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(c), "-"), "-")
+		n := strings.Trim(slugSeparator.ReplaceAllString(strings.ToLower(c), "-"), "-")
 		if len(n) > 64 {
 			n = strings.Trim(n[:64], "-")
 		}
-		if n != "" && n != "." {
+		if n != "" {
 			return n
 		}
 	}
@@ -1074,7 +1033,7 @@ func nameFromCommand(cmd []string) string {
 		for _, suf := range []string{"-mcp-server", "-mcp", "_mcp"} {
 			n = strings.TrimSuffix(n, suf)
 		}
-		if n != "" && n != "." {
+		if n != "" {
 			return n
 		}
 	}

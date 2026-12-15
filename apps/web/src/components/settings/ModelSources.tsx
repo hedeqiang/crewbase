@@ -1,9 +1,8 @@
 import { Loader2, RefreshCw, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { API, type CatalogStatus, type MagpieChoice } from "../../api";
 import { ago } from "../../format";
 import { t } from "../../i18n";
-import { isComposing } from "../../ime";
 import { resync, toast } from "../../store";
 import { Row } from "../Settings";
 import { ModelChecklist } from "./ModelChecklist";
@@ -25,18 +24,11 @@ export function MagpieModelsDialog({ onClose }: { onClose: () => void }) {
       (e: unknown) => setErr(errMsg(e)),
     );
   }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isComposing(e)) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  const extra = (ch?.enabled ?? []).filter((id) => !ch?.models.some((m) => m.id === id));
+  const extra = useMemo(() => {
+    if (!ch?.enabled) return [];
+    const listed = new Set(ch.models.map((m) => m.id));
+    return ch.enabled.filter((id) => !listed.has(id));
+  }, [ch]);
   const save = async (all: boolean) => {
     if (!ch || busy) return;
     setBusy(true);

@@ -1099,7 +1099,6 @@ function advanceState(
       case "approval/asked": {
         const req: ApprovalRequest = { ...d, session: d.session ?? e.session, agent: d.agent ?? e.agent ?? "" };
         const it: ApprovalItem = { k: "approval", id, req, call: st.calls.get(req.callId), time: e.time };
-        owned.add(it);
         st.approvals.set(req.callId, it);
         const turn = st.turns.get(req.agent);
         if (turn?.input && st.receiptRows.has(turn.input)) {
@@ -1121,70 +1120,25 @@ function advanceState(
         const turn = st.turns.get(ag);
         if (turn?.input && turn.waiting?.delete(d.callId) && !turn.waiting.size) receipt(ag, turn.input, "running");
         const dec: Decision = { outcome: d.outcome, message: d.message, remember: d.remember, by: d.by, values: d.values };
-        // a question stays in the feed, saying how it was answered; the
-        // call it belongs to carries on (no decision of its own)
-        if (oldIt?.req.elicit) {
-          const ps = oldIt.req.parent ? cowStep(oldIt.req.parent) : undefined;
-          // ask_user and plan_propose fold inline into their own timeline step once answered so they
-          // never linger below the agent's follow-up reply in the same turn.
-          if ((oldIt.req.elicit.mode === "question" || oldIt.req.elicit.mode === "plan") && ps) {
-            ps.awaiting = ps.asking = false;
-            ps.elicit = oldIt.req.elicit;
-            ps.decision = dec;
-            const arr = cowItems();
-            const at = arr.lastIndexOf(oldIt);
-            if (at >= 0) arr.splice(at, 1);
-            if (!owned.has(oldIt)) {
-              const nextIt: ApprovalItem = { ...oldIt, decided: dec };
-              owned.add(nextIt);
-              st.approvals.set(d.callId, nextIt);
-            } else {
-              oldIt.decided = dec;
-            }
-            break;
-          }
-          let it = oldIt;
-          if (!owned.has(it)) {
-            const arr = cowItems();
-            const idx = arr.lastIndexOf(it);
-            it = { ...it, decided: dec };
-            owned.add(it);
-            if (idx >= 0) arr[idx] = it;
-            st.approvals.set(d.callId, it);
-          } else {
-            it.decided = dec;
-          }
-          if (ps) ps.awaiting = ps.asking = false;
-          break;
-        }
-        const step = cowStep(d.callId);
+        const elicit = oldIt?.req.elicit;
+        const step = cowStep(oldIt?.req.parent || d.callId);
+        // Questions and plans fold into their tool step. Other server
+        // prompts keep their answer on a separate card in the feed.
+        const inline = !elicit || elicit.mode === "question" || elicit.mode === "plan";
         if (step) {
-          step.awaiting = false;
-          step.decision = dec;
-          // the answer shows on the tool step itself; the card leaves the feed
-          if (oldIt) {
-            const arr = cowItems();
-            const at = arr.lastIndexOf(oldIt);
-            if (at >= 0) arr.splice(at, 1);
-            if (!owned.has(oldIt)) {
-              const nextIt: ApprovalItem = { ...oldIt, decided: dec };
-              owned.add(nextIt);
-              st.approvals.set(d.callId, nextIt);
-            } else {
-              oldIt.decided = dec;
-            }
+          step.awaiting = step.asking = false;
+          if (inline) {
+            if (elicit) step.elicit = elicit;
+            step.decision = dec;
           }
-        } else if (oldIt) {
-          let it = oldIt;
-          if (!owned.has(it)) {
-            const arr = cowItems();
-            const idx = arr.lastIndexOf(it);
-            it = { ...it, decided: dec };
-            owned.add(it);
-            if (idx >= 0) arr[idx] = it;
-            st.approvals.set(d.callId, it);
-          } else {
-            it.decided = dec;
+        }
+        if (oldIt) {
+          const item = { ...oldIt, decided: dec };
+          st.approvals.set(d.callId, item);
+          const at = st.rawItems.lastIndexOf(oldIt);
+          if (at >= 0) {
+            if (step && inline) cowItems().splice(at, 1);
+            else cowItems()[at] = item;
           }
         }
         break;

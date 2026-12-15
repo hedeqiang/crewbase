@@ -332,13 +332,11 @@ func TestApplyLocalPicksFromABigFolder(t *testing.T) {
 }
 
 func TestFrontmatterBlockScalars(t *testing.T) {
-	m := frontmatter([]byte("---\nname: advisor\ndescription: >-\n  Reviews a plan\n  before it runs.\nlicense: MIT\n---\nbody"))
-	if m["name"] != "advisor" || m["description"] != "Reviews a plan before it runs." {
-		t.Fatalf("got %q", m)
-	}
-	// not valid YAML: the simple key: value reading still works
-	m = frontmatter([]byte("---\nname: x\ndescription: a: b: [c\n---\n"))
-	if m["name"] != "x" || m["description"] != "a: b: [c" {
-		t.Fatalf("fallback got %q", m)
+	items := skillsIn(map[string][]byte{
+		"advisor/SKILL.md": []byte("---\nname: advisor\ndescription: >-\n  Reviews a plan\n  before it runs.\nlicense: MIT\n---\nbody"),
+		"broken/SKILL.md":  []byte("---\nname: x\ndescription: a: b: [c\n---\n"),
+	})
+	if len(items) != 1 || items[0].Name != "advisor" || items[0].Description != "Reviews a plan before it runs." {
+		t.Fatalf("detected skills: %+v", items)
 	}
 }

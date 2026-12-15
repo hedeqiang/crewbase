@@ -1,32 +1,13 @@
-import { Brain, Eye, Image as ImageIcon, Layers, Plus, Search, Wrench, X } from "lucide-react";
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { Plus, Search, X } from "lucide-react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { ModelInfo, ModelKind } from "../../api";
-import { classifyModelId, kfmt, modelKind, priceLong, priceShort } from "../../format";
+import { classifyModelId, priceLong, priceShort } from "../../format";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 
-const KINDS: ModelKind[] = ["chat", "image", "video", "embedding"];
-const CAP_ORDER = ["vision", "tools", "reasoning", "image-edit", "embedding"] as const;
+import { ModelBadges, useModelList } from "./ModelList";
+
 const idRe = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,159}$/;
-
-const capName = (c: string) => (t(`set.cap.${c}` as Key) === `set.cap.${c}` ? c : t(`set.cap.${c}` as Key));
-
-function CapIcon({ cap }: { cap: string }) {
-  switch (cap) {
-    case "vision":
-      return <Eye size={13} />;
-    case "tools":
-      return <Wrench size={13} />;
-    case "reasoning":
-      return <Brain size={13} />;
-    case "image-edit":
-      return <ImageIcon size={13} />;
-    case "embedding":
-      return <Layers size={13} />;
-    default:
-      return null;
-  }
-}
 
 /** Model ids typed by hand: one per line or separated by commas / spaces. */
 export function parseIds(s: string): string[] {
@@ -39,7 +20,7 @@ export function parseIds(s: string): string[] {
  *  full-height split workspace in AddProvider. */
 export function ModelChecklist({
   models,
-  extra = [],
+  extra,
   picked,
   setPicked,
   kindOf,
@@ -66,44 +47,21 @@ export function ModelChecklist({
   /** fill the parent flex column cleanly instead of capping list height at 320px */
   full?: boolean;
 }) {
-  const [q, setQ] = useState("");
-  const [kindFilter, setKindFilter] = useState<"all" | ModelKind>("all");
   const [typed, setTyped] = useState("");
   const listRef = useRef<HTMLDivElement>(null);
-  const info = useMemo(() => new Map(models.map((m) => [m.id, m])), [models]);
-  const ids = useMemo(() => [...models.map((m) => m.id), ...extra.filter((x) => !info.has(x))], [models, extra, info]);
-  const kind = useCallback((id: string): ModelKind => kindOf?.(id) ?? (info.has(id) ? modelKind(info.get(id)) : classifyModelId(id)), [kindOf, info]);
-
-  const kindCounts = useMemo(() => {
-    const c: Record<ModelKind, number> = { chat: 0, image: 0, video: 0, embedding: 0 };
-    for (const id of ids) {
-      const k = kind(id);
-      c[k] = (c[k] ?? 0) + 1;
-    }
-    return c;
-  }, [ids, kind]);
-
-  const presentKinds = useMemo(() => KINDS.filter((k) => kindCounts[k] > 0), [kindCounts]);
-  const activeFilter = kindFilter === "all" || kindCounts[kindFilter] > 0 ? kindFilter : "all";
-
-  const ql = q.trim().toLowerCase();
-  const shown = ids.filter((id) => {
-    if (activeFilter !== "all" && kind(id) !== activeFilter) return false;
-    if (!ql) return true;
-    const m = info.get(id);
-    return (
-      id.toLowerCase().includes(ql) ||
-      (m?.name ?? "").toLowerCase().includes(ql) ||
-      (m?.capabilities ?? []).some((c) => c.toLowerCase().includes(ql))
-    );
-  });
-  const shownKinds = KINDS.filter((k) => shown.some((id) => kind(id) === k));
-  const nPicked = ids.filter((id) => picked.has(id)).length;
-  const allShownOn = shown.length > 0 && shown.every((id) => picked.has(id));
+  const rows = useMemo(() => {
+    const byId = new Map<string, ModelInfo | { id: string; kind: ModelKind }>(models.map((m) => [m.id, m]));
+    for (const id of extra ?? []) if (!byId.has(id)) byId.set(id, { id, kind: classifyModelId(id) });
+    return [...byId.values()];
+  }, [models, extra]);
+  const { q, setQ, clear, groups, pills, filtered } = useModelList(rows, kindOf);
+  const shown = groups.flatMap(({ list }) => list);
+  const nPicked = rows.filter(({ id }) => picked.has(id)).length;
+  const allShownOn = shown.length > 0 && shown.every(({ id }) => picked.has(id));
 
   const setShown = (on: boolean) => {
     const n = new Set(picked);
-    for (const id of shown) {
+    for (const { id } of shown) {
       if (on) n.add(id);
       else n.delete(id);
     }
@@ -121,18 +79,15 @@ export function ModelChecklist({
     if (!onAdd || !typedIds.length || typedBad.length) return;
     onAdd(typedIds);
     setTyped("");
-    setQ("");
-    setKindFilter("all");
+    clear();
     requestAnimationFrame(() => listRef.current?.scrollTo({ top: listRef.current.scrollHeight }));
   };
 
-  const row = (id: string) => {
-    const m = info.get(id);
-    const k = kind(id);
+  const row = (item: (typeof rows)[number], k: ModelKind) => {
+    const { id } = item;
+    const m = "provider" in item ? item : undefined;
     const on = picked.has(id);
     const named = m?.name && m.name !== id;
-    const caps = m?.capabilities ?? [];
-    const iconCaps = CAP_ORDER.filter((c) => caps.includes(c));
     const price = priceShort(m?.pricing);
     return (
       <label key={id} className={"ap-m" + (on ? " on" : "")}>
@@ -140,7 +95,7 @@ export function ModelChecklist({
         <span className="ap-mn">
           {named ? (
             <>
-              <b>{m!.name}</b>
+              <b>{m.name}</b>
               <span className="mono">{id}</span>
             </>
           ) : (
@@ -148,27 +103,7 @@ export function ModelChecklist({
           )}
         </span>
         {!m && <span className="ap-tag">{t("mc.manual")}</span>}
-        <span className="pvd-badges">
-          {iconCaps.map((c) => {
-            const tip =
-              c === "reasoning" && (m?.efforts ?? []).length > 1
-                ? `${capName(c)} (${(m?.efforts ?? []).join(" / ")})`
-                : capName(c);
-            return (
-              <span key={c} className={"pvd-ibadge c-" + c.split("-")[0]} title={tip} aria-label={tip}>
-                <CapIcon cap={c} />
-              </span>
-            );
-          })}
-          {k === "chat" && m?.contextWindow ? (
-            <span
-              className="pvd-ctx-pill"
-              title={[m.maxOutput ? t("mc.maxOut", { n: kfmt(m.maxOutput) }) : "", priceLong(m.pricing) || ""].filter(Boolean).join(" · ") || undefined}
-            >
-              {kfmt(m.contextWindow)}
-            </span>
-          ) : null}
-        </span>
+        <ModelBadges model={m} kind={k} />
         {k === "chat" && price && (
           <span className="ap-meta" title={priceLong(m?.pricing) || undefined}>
             {price}
@@ -206,48 +141,29 @@ export function ModelChecklist({
             )}
           </label>
           <span className="small mcl-n">
-            {t("mc.count", { n: nPicked, m: ids.length })}
-            {ql || activeFilter !== "all" ? ` · ${t("mc.matching", { k: shown.length })}` : ""}
+            {t("mc.count", { n: nPicked, m: rows.length })}
+            {filtered ? ` · ${t("mc.matching", { k: shown.length })}` : ""}
           </span>
           <button type="button" className="btn sm ghost" disabled={!shown.length} onClick={() => setShown(!allShownOn)}>
-            {allShownOn ? (ql || activeFilter !== "all" ? t("mc.noneShown") : t("ap.none")) : ql || activeFilter !== "all" ? t("mc.allShown") : t("ap.all")}
+            {allShownOn ? (filtered ? t("mc.noneShown") : t("ap.none")) : filtered ? t("mc.allShown") : t("ap.all")}
           </button>
         </div>
-        {presentKinds.length > 1 && (
-          <div className="pvd-pills mcl-pills" role="group">
-            <button type="button" className="pvd-pill" aria-pressed={activeFilter === "all"} onClick={() => setKindFilter("all")}>
-              {t("pvd.filterAll")}
-              <span className="n">{ids.length}</span>
-            </button>
-            {presentKinds.map((k) => (
-              <button key={k} type="button" className="pvd-pill" aria-pressed={activeFilter === k} onClick={() => setKindFilter(k)}>
-                {t(`set.kind.${k}` as Key)}
-                <span className="n">{kindCounts[k]}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        {pills}
       </div>
 
       <div className="ap-ml" ref={listRef}>
-        {shown.length === 0 && <div className="small mcl-empty">{ids.length ? t("mc.noMatch") : t("mc.empty")}</div>}
-        {shownKinds.length > 1 && activeFilter === "all"
-          ? shownKinds.map((k) => {
-              const list = shown.filter((id) => kind(id) === k);
-              if (!list.length) return null;
-              return (
-                <div key={k} className="mcl-g">
-                  <div className="mcl-gh">
-                    <span className={"mkind sm k-" + k}>{t(`set.kind.${k}` as Key)}</span>
-                    <span className="small">
-                      {list.filter((id) => picked.has(id)).length} / {list.length}
-                    </span>
-                  </div>
-                  {list.map(row)}
-                </div>
-              );
-            })
-          : shown.map(row)}
+        {shown.length === 0 && <div className="small mcl-empty">{rows.length ? t("mc.noMatch") : t("mc.empty")}</div>}
+        {groups.map(({kind, list}) => (
+          <div key={kind} className="mcl-g">
+            {groups.length > 1 && (
+              <div className="mcl-gh">
+                <span className={"mkind sm k-" + kind}>{t(`set.kind.${kind}` as Key)}</span>
+                <span className="small">{list.filter(({id}) => picked.has(id)).length} / {list.length}</span>
+              </div>
+            )}
+            {list.map((item) => row(item,kind))}
+          </div>
+        ))}
       </div>
 
       {onAdd && (

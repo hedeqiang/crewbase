@@ -1,17 +1,11 @@
-// Redesigned Model Provider Detail pane with live Connectivity Check
-// (provider-level + per-model TTFT/embedding probes), KPI summary, and model search/filtering.
-
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Activity,
   Bot,
-  Brain,
   Check,
   CheckCircle2,
   Copy,
-  Eye,
   Globe,
-  Image as ImageIcon,
   KeyRound,
   Layers,
   ListChecks,
@@ -19,7 +13,6 @@ import {
   Pencil,
   RefreshCw,
   Trash2,
-  Wrench,
   XCircle,
   Zap,
 } from "lucide-react";
@@ -33,7 +26,7 @@ import {
   type UserProvider,
 } from "../../api";
 import { copyText } from "../../clipboard";
-import { kfmt, modelKind, priceLong, priceShort, until } from "../../format";
+import { modelKind, priceLong, priceShort, until } from "../../format";
 import { t, type Key } from "../../i18n";
 import { FilterSearch } from "../FilterSearch";
 import { openSession, refreshModels, toast } from "../../store";
@@ -41,27 +34,9 @@ import { ProviderMark } from "../ProviderMark";
 import { QuotaAccounts } from "./QuotaAccounts";
 import { errMsg } from "../../lib/errors";
 
-const capName = (c: string) => (t(`set.cap.${c}` as Key) === `set.cap.${c}` ? c : t(`set.cap.${c}` as Key));
+import { ModelBadges, useModelList, type ModelGroup } from "./ModelList";
+
 const shortErr = (msg: string) => (msg.length > 72 ? msg.slice(0, 72) + "…" : msg);
-
-const CAP_ICON_ORDER = ["vision", "tools", "reasoning", "image-edit", "embedding"] as const;
-
-function CapIcon({ cap }: { cap: string }) {
-  switch (cap) {
-    case "vision":
-      return <Eye size={13} />;
-    case "tools":
-      return <Wrench size={13} />;
-    case "reasoning":
-      return <Brain size={13} />;
-    case "image-edit":
-      return <ImageIcon size={13} />;
-    case "embedding":
-      return <Layers size={13} />;
-    default:
-      return null;
-  }
-}
 
 export interface ProviderDetailProps {
   provider: ProviderView;
@@ -78,7 +53,6 @@ export interface ProviderDetailProps {
   onChooseMagpie: () => void;
   onEditUser: (u: UserProvider) => void;
   onRemoveUser: (u: UserProvider) => void;
-  onReloadUser: () => void;
 }
 
 export function ProviderDetail({
@@ -96,151 +70,58 @@ export function ProviderDetail({
   onChooseMagpie,
   onEditUser,
   onRemoveUser,
-  onReloadUser,
 }: ProviderDetailProps) {
-  const [modelQ, setModelQ] = useState("");
-  const [kindFilter, setKindFilter] = useState<"all" | "chat" | "image" | "video" | "embedding">("all");
+  const { q: modelQ, setQ: setModelQ, clear, groups, pills } = useModelList(listed);
+  useEffect(clear, [provider.id, clear]);
   const [refreshing, setRefreshing] = useState(false);
-
-  // Provider-level connectivity check cache keyed by provider ID
   const [checks, setChecks] = useState<Record<string, ProviderCheckResult>>({});
-  const [checkingId, setCheckingId] = useState<string | null>(null);
-
-  // Per-model quick ping cache keyed by `${provider.id}:${model.id}`
-  const [pings, setPings] = useState<Record<string, ProviderCheckResult>>({});
-  const [pingingKey, setPingingKey] = useState<string | null>(null);
+  const [pending, setPending] = useState<Set<string>>(new Set());
   const [expandedErr, setExpandedErr] = useState<Record<string, boolean>>({});
-
-  // Reset local filters when switching provider
-  useEffect(() => {
-    setModelQ("");
-    setKindFilter("all");
-  }, [provider.id]);
-
   const checkRes = checks[provider.id];
-  const isChecking = checkingId === provider.id;
+  const isChecking = pending.has(provider.id);
 
-  const runProviderCheck = async () => {
-    setCheckingId(provider.id);
+  const runCheck = async (model?: ModelInfo) => {
+    const key = model ? `${provider.id}:${model.id}` : provider.id;
+    if (pending.has(key)) return;
+    setPending((prev) => new Set(prev).add(key));
+    let result: ProviderCheckResult;
     try {
-      const r = await API.checkProvider(provider.id, { probe: "auto" });
-      setChecks((prev) => ({ ...prev, [provider.id]: r }));
-      if (r.ok) {
-        if (r.probeModel) {
-          setPings((prev) => ({ ...prev, [`${provider.id}:${r.probeModel}`]: r }));
-        }
-        toast(
-          r.probeModel
-            ? t("pvd.pingToastOk", { model: r.probeModel, ms: r.ttftMs || r.latencyMs })
-            : t("pvd.diagOkList"),
-        );
-        void refreshModels();
-      } else {
-        toast(t("pvd.pingToastFail", { model: r.probeModel || displayName, error: shortErr(r.error || t("pvd.diagFail")) }));
-      }
+      result = await API.checkProvider(provider.id, model
+        ? { model: model.id, probe: modelKind(model) === "embedding" ? "embed" : "chat" }
+        : { probe: "auto" });
     } catch (e) {
-      const msg = errMsg(e);
-      setChecks((prev) => ({
-        ...prev,
-        [provider.id]: {
-          ok: false,
-          provider: provider.id,
-          listOk: false,
-          modelCount: provider.models.length,
-          latencyMs: 0,
-          error: msg,
-          checkedAt: new Date().toISOString(),
-        },
-      }));
-      toast(t("pvd.pingToastFail", { model: displayName, error: shortErr(msg) }));
+      result = { ok: false, provider: provider.id, listOk: false, modelCount: provider.models.length,
+        probeModel: model?.id, latencyMs: 0, error: errMsg(e), checkedAt: new Date().toISOString() };
     } finally {
-      setCheckingId((cur) => (cur === provider.id ? null : cur));
-    }
-  };
-
-  const runModelPing = async (m: ModelInfo) => {
-    const key = `${provider.id}:${m.id}`;
-    setPingingKey(key);
-    try {
-      const kind = modelKind(m);
-      const r = await API.checkProvider(provider.id, {
-        model: m.id,
-        probe: kind === "embedding" ? "embed" : "chat",
+      setPending((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
       });
-      setPings((prev) => ({ ...prev, [key]: r }));
-      if (r.ok) {
-        setExpandedErr((prev) => ({ ...prev, [key]: false }));
-        toast(t("pvd.pingToastOk", { model: m.name || m.id, ms: r.ttftMs || r.latencyMs }));
-      } else {
-        setExpandedErr((prev) => ({ ...prev, [key]: true }));
-        toast(t("pvd.pingToastFail", { model: m.name || m.id, error: shortErr(r.error || t("pvd.pingFail")) }));
-      }
-    } catch (e) {
-      const msg = errMsg(e);
-      setPings((prev) => ({
-        ...prev,
-        [key]: {
-          ok: false,
-          provider: provider.id,
-          listOk: true,
-          modelCount: provider.models.length,
-          probeModel: m.id,
-          latencyMs: 0,
-          error: msg,
-          checkedAt: new Date().toISOString(),
-        },
-      }));
-      setExpandedErr((prev) => ({ ...prev, [key]: true }));
-      toast(t("pvd.pingToastFail", { model: m.name || m.id, error: shortErr(msg) }));
-    } finally {
-      setPingingKey((cur) => (cur === key ? null : cur));
     }
+    const modelKey = result.probeModel ? `${provider.id}:${result.probeModel}` : undefined;
+    setChecks((prev) => ({ ...prev, [key]: result, ...(!model && modelKey && { [modelKey]: result }) }));
+    if (modelKey) setExpandedErr((prev) => ({ ...prev, [modelKey]: !result.ok }));
+    const name = model?.name || model?.id || result.probeModel || displayName;
+    if (!result.ok) {
+      toast(t("pvd.pingToastFail", { model: name, error: shortErr(result.error || t(model ? "pvd.pingFail" : "pvd.diagFail")) }));
+      return;
+    }
+    toast(result.probeOk ? t("pvd.pingToastOk", { model: name, ms: result.ttftMs || result.latencyMs }) : t("pvd.diagOkList"));
+    if (!model) void refreshModels();
   };
 
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
       await refreshModels();
-      onReloadUser();
     } finally {
       setRefreshing(false);
     }
   };
 
-  // Counts by model kind across the currently displayed list
-  const kindCounts = useMemo(() => {
-    const c: Record<"chat" | "image" | "video" | "embedding", number> = {
-      chat: 0,
-      image: 0,
-      video: 0,
-      embedding: 0,
-    };
-    for (const m of listed) {
-      const k = modelKind(m);
-      c[k] = (c[k] ?? 0) + 1;
-    }
-    return c;
-  }, [listed]);
-
-  const presentKinds = useMemo(
-    () => (["chat", "image", "video", "embedding"] as const).filter((k) => kindCounts[k] > 0),
-    [kindCounts],
-  );
-
-  // Filtered models by search query + kind tab
-  const filteredModels = useMemo(() => {
-    const ql = modelQ.trim().toLowerCase();
-    return listed.filter((m) => {
-      if (kindFilter !== "all" && modelKind(m) !== kindFilter) return false;
-      if (!ql) return true;
-      return (
-        m.id.toLowerCase().includes(ql) ||
-        (m.name || "").toLowerCase().includes(ql) ||
-        (m.capabilities ?? []).some((c) => c.toLowerCase().includes(ql))
-      );
-    });
-  }, [listed, modelQ, kindFilter]);
-
+  const filteredCount = groups.reduce((sum, group) => sum + group.list.length, 0);
+  const disabledCount = listed.filter((m) => m.enabled === false).length;
   const endpoint = provider.endpoint || userProvider?.baseURL || "";
   const statusKind = isChecking
     ? "checking"
@@ -288,7 +169,7 @@ export function ProviderDetail({
                 className="btn sm pri"
                 type="button"
                 disabled={isChecking}
-                onClick={() => void runProviderCheck()}
+                onClick={() => void runCheck()}
               >
                 {isChecking ? <Loader2 size={13} className="pvd-spin" /> : <Activity size={13} />}
                 {isChecking ? t("pvd.checking") : t("pvd.check")}
@@ -401,7 +282,7 @@ export function ProviderDetail({
                   className="btn sm"
                   type="button"
                   disabled={isChecking}
-                  onClick={() => void runProviderCheck()}
+                  onClick={() => void runCheck()}
                 >
                   {t("pvd.recheck")}
                 </button>
@@ -454,38 +335,14 @@ export function ProviderDetail({
         {/* ---- Model Directory Header & Filters ---- */}
         <div className="pvd-mhead">
           <span className="pvd-mhead-title">
-            {t("set.availableModels", { n: filteredModels.length })}
-            {listed.some((m) => m.enabled === false) && (
+            {t("set.availableModels", { n: filteredCount })}
+            {disabledCount > 0 && (
               <span className="small">
-                · {t("set.modelsOff", { n: listed.filter((m) => m.enabled === false).length })}
+                · {t("set.modelsOff", { n: disabledCount })}
               </span>
             )}
           </span>
-          {presentKinds.length > 1 && (
-            <div className="pvd-pills" role="group">
-              <button
-                type="button"
-                className="pvd-pill"
-                aria-pressed={kindFilter === "all"}
-                onClick={() => setKindFilter("all")}
-              >
-                {t("pvd.filterAll")}
-                <span className="n">{listed.length}</span>
-              </button>
-              {presentKinds.map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  className="pvd-pill"
-                  aria-pressed={kindFilter === k}
-                  onClick={() => setKindFilter(k)}
-                >
-                  {t(`set.kind.${k}` as Key)}
-                  <span className="n">{kindCounts[k]}</span>
-                </button>
-              ))}
-            </div>
-          )}
+          {pills}
           <div className="pvd-mtools">
             {listed.length > 5 && (
               <FilterSearch className="pvd-search" value={modelQ} onChange={setModelQ} label={t("pvd.searchModels")} />
@@ -513,16 +370,13 @@ export function ProviderDetail({
 
         {listed.length === 0 ? (
           <div className="empty">{t("set.noModels")}</div>
-        ) : filteredModels.length === 0 ? (
+        ) : filteredCount === 0 ? (
           <div className="empty">
             {t("pvd.noFilterMatch")}{" "}
             <button
               type="button"
               className="pvd-kpi-link"
-              onClick={() => {
-                setModelQ("");
-                setKindFilter("all");
-              }}
+              onClick={clear}
             >
               {t("pvd.clearFilter")}
             </button>
@@ -530,14 +384,14 @@ export function ProviderDetail({
         ) : (
           <ModelDirectory
             provider={provider}
-            models={filteredModels}
+            groups={groups}
             busy={swBusy}
             onFlip={onFlipModel}
             switches={editingList}
-            pings={pings}
-            pingingKey={pingingKey}
+            pings={checks}
+            pending={pending}
             expandedErr={expandedErr}
-            onPing={(m) => void runModelPing(m)}
+            onPing={(m) => void runCheck(m)}
             onToggleErr={(k) => setExpandedErr((prev) => ({ ...prev, [k]: !prev[k] }))}
           />
         )}
@@ -548,37 +402,33 @@ export function ProviderDetail({
 
 function ModelDirectory({
   provider,
-  models,
+  groups,
   busy,
   onFlip,
   switches,
   pings,
-  pingingKey,
+  pending,
   expandedErr,
   onPing,
   onToggleErr,
 }: {
   provider: ProviderView;
-  models: ModelInfo[];
+  groups: ModelGroup<ModelInfo>[];
   busy: string | null;
   onFlip: (m: ModelInfo) => void;
   switches: boolean;
   pings: Record<string, ProviderCheckResult>;
-  pingingKey: string | null;
+  pending: Set<string>;
   expandedErr: Record<string, boolean>;
   onPing: (m: ModelInfo) => void;
   onToggleErr: (key: string) => void;
 }) {
-  const kinds = (["chat", "image", "video", "embedding"] as const).filter((k) =>
-    models.some((m) => modelKind(m) === k),
-  );
   return (
     <>
-      {kinds.map((kind) => {
-        const list = models.filter((m) => modelKind(m) === kind);
+      {groups.map(({ kind, list }) => {
         return (
           <div key={kind} className="mkgroup">
-            {kinds.length > 1 && (
+            {groups.length > 1 && (
               <div className="mkh">
                 <span className={"mkind k-" + kind}>{t(`set.kind.${kind}` as Key)}</span>
                 <span className="small">
@@ -589,11 +439,9 @@ function ModelDirectory({
             <div className="mtable">
               {list.map((m) => {
                 const on = m.enabled !== false;
-                const caps = m.capabilities ?? [];
-                const iconCaps = CAP_ICON_ORDER.filter((c) => caps.includes(c));
                 const key = `${provider.id}:${m.id}`;
                 const ping = pings[key];
-                const pinging = pingingKey === key;
+                const pinging = pending.has(key);
                 const canPing = kind === "chat" || kind === "embedding";
                 const showErr = !!ping && !ping.ok && !!ping.error && !!expandedErr[key];
                 const price = priceShort(m.pricing);
@@ -605,44 +453,7 @@ function ModelDirectory({
                         <span className="mono">{m.id}</span>
                       </span>
 
-                      <span className="pvd-badges">
-                        {iconCaps.map((c) => {
-                          const tip =
-                            c === "reasoning" && (m.efforts ?? []).length > 1
-                              ? `${capName(c)} (${(m.efforts ?? []).join(" / ")})`
-                              : capName(c);
-                          return (
-                            <span
-                              key={c}
-                              className={"pvd-ibadge c-" + c.split("-")[0]}
-                              title={tip}
-                              aria-label={tip}
-                            >
-                              <CapIcon cap={c} />
-                            </span>
-                          );
-                        })}
-                        {kind === "chat" ? (
-                          m.contextWindow ? (
-                            <span
-                              className="pvd-ctx-pill"
-                              title={
-                                [
-                                  m.maxOutput ? t("mc.maxOut", { n: kfmt(m.maxOutput) }) : "",
-                                  priceLong(m.pricing) || "",
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ") || undefined
-                              }
-                            >
-                              {kfmt(m.contextWindow)}
-                            </span>
-                          ) : null
-                        ) : (
-                          <span className={"mkind sm k-" + kind}>{t(`set.kind.${kind}` as Key)}</span>
-                        )}
-                      </span>
-
+                      <ModelBadges model={m} kind={kind} showKind />
                       <span className="pvd-price" title={priceLong(m.pricing) || t("mc.noPrice")}>
                         {kind === "chat" ? price || "—" : ""}
                       </span>

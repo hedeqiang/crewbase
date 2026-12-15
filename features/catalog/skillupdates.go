@@ -25,15 +25,6 @@ type Origin struct {
 	Installed time.Time `json:"installed"`
 }
 
-func isGitHub(source string) bool {
-	u, err := url.Parse(source)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
-		return false
-	}
-	_, ok := parseGitHub(u)
-	return ok
-}
-
 // skillHash is a hash of a skill's files (the origin file aside).
 func skillHash(files map[string][]byte) string {
 	names := make([]string, 0, len(files))
@@ -101,7 +92,7 @@ func fetchSkills(ctx context.Context, source string, paths []string) (map[string
 	}
 	t, ok := parseGitHub(u)
 	if !ok {
-		return nil, errors.New("not a GitHub link")
+		return nil, fmt.Errorf("%w: expected a GitHub repository or folder", ErrInput)
 	}
 	all, err := fetchArchive(ctx, t.archive(), t.dir, false, paths...)
 	if err != nil {

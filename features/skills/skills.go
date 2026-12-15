@@ -8,13 +8,16 @@ package skills
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +27,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 	"gopkg.in/yaml.v3"
 )
@@ -59,166 +63,168 @@ type cached struct {
 	skills []Skill
 }
 
-// stamp is a cheap change detector: names + mtimes of SKILL.md files.
-func stamp(dir string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		if fi, err := os.Stat(filepath.Join(dir, e.Name(), "SKILL.md")); err == nil {
-			fmt.Fprintf(&b, "%s:%d;", e.Name(), fi.ModTime().UnixNano())
-		}
-	}
-	return b.String()
-}
-
 func (s *Service) scan(dir, source string) []Skill {
-	st := stamp(dir)
 	s.mu.Lock()
-	if c, ok := s.cache[dir]; ok && c.stamp == st {
-		s.mu.Unlock()
-		return c.skills
-	}
+	list, changed := s.scanLocked(dir, source)
 	s.mu.Unlock()
-	var out []Skill
-	entries, _ := os.ReadDir(dir)
-	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") { // .install-*, .old-* while being swapped
-			continue
-		}
-		sd := filepath.Join(dir, e.Name())
-		meta, _, err := parse(filepath.Join(sd, "SKILL.md"))
-		if err != nil {
-			continue
-		}
-		if meta.Name == "" {
-			meta.Name = e.Name()
-		}
-		out = append(out, Skill{Name: meta.Name, Description: meta.Description, Version: meta.version(), Dir: sd, Source: source})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	s.mu.Lock()
-	prev, had := s.cache[dir]
-	s.cache[dir] = cached{stamp: st, skills: out}
-	s.mu.Unlock()
-	if had && prev.stamp != st {
+	if changed {
 		Changed.Emit(s.c, struct{}{})
 	}
-	return out
+	return list
 }
 
-type frontMatter struct {
-	Name        string `yaml:"name"`
-	Description string `yaml:"description"`
-	// Version: optional; also accepted under metadata (as Anthropic's
-	// skills put it).
-	Version  string            `yaml:"version"`
-	Metadata map[string]string `yaml:"metadata"`
-}
-
-func (f frontMatter) version() string {
-	if v := strings.TrimSpace(f.Version); v != "" {
-		return v
+// Use the same directory snapshot for the cache key and the catalog. Staged
+// installs are hidden and must not invalidate it or trigger change events.
+func (s *Service) scanLocked(dir, source string) ([]Skill, bool) {
+	entries, _ := os.ReadDir(dir)
+	var stamp strings.Builder
+	var folders []string
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		folder := filepath.Join(dir, e.Name())
+		if fi, err := os.Stat(filepath.Join(folder, "SKILL.md")); err == nil {
+			fmt.Fprintf(&stamp, "%s:%d:%d;", e.Name(), fi.ModTime().UnixNano(), fi.Size())
+			folders = append(folders, folder)
+		}
 	}
-	return strings.TrimSpace(f.Metadata["version"])
+	prev, had := s.cache[dir]
+	if had && prev.stamp == stamp.String() {
+		return prev.skills, false
+	}
+	var out []Skill
+	for _, folder := range folders {
+		if sk, _, err := readSkill(folder, source); err == nil {
+			out = append(out, sk)
+		}
+	}
+	slices.SortFunc(out, byName)
+	s.cache[dir] = cached{stamp: stamp.String(), skills: out}
+	return out, had
 }
 
-// parse reads SKILL.md: optional `---` YAML front matter, then the body.
-func parse(path string) (frontMatter, string, error) {
-	f, err := os.Open(path)
+func readSkill(dir, source string) (Skill, string, error) {
+	f, err := os.Open(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
-		return frontMatter{}, "", err
+		return Skill{}, "", err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 4<<20)
-	var fm frontMatter
+	sk, body, err := Parse(f)
+	if sk.Name == "" {
+		sk.Name = filepath.Base(dir)
+	}
+	sk.Dir, sk.Source = dir, source
+	return sk, body, err
+}
+
+// Parse reads the same SKILL.md metadata and instructions for catalog previews,
+// installs and agent invocations.
+func Parse(r io.Reader) (Skill, string, error) {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(nil, 4<<20)
+	var fm struct {
+		Name, Description, Version string
+		Metadata                   struct{ Version string }
+	}
 	var head, body []string
-	state := 0 // 0 start, 1 in front matter, 2 body
-	for sc.Scan() {
-		line := sc.Text()
-		switch {
-		case state == 0 && strings.TrimSpace(line) == "---":
-			state = 1
-		case state == 0:
-			state = 2
-			body = append(body, line)
-		case state == 1 && strings.TrimSpace(line) == "---":
-			state = 2
-		case state == 1:
-			head = append(head, line)
-		default:
-			body = append(body, line)
+	inHeader := false
+	for line := 0; sc.Scan(); line++ {
+		text := sc.Text()
+		if line == 0 && strings.TrimSpace(text) == "---" {
+			inHeader = true
+		} else if !inHeader {
+			body = append(body, text)
+		} else if strings.TrimSpace(text) == "---" {
+			inHeader = false
+			if err := yaml.Unmarshal([]byte(strings.Join(head, "\n")), &fm); err != nil {
+				return Skill{}, "", fmt.Errorf("SKILL.md front matter: %w", err)
+			}
+		} else {
+			head = append(head, text)
 		}
 	}
-	if len(head) > 0 {
-		if err := yaml.Unmarshal([]byte(strings.Join(head, "\n")), &fm); err != nil {
-			return fm, "", fmt.Errorf("%s: front matter: %w", path, err)
-		}
+	if err := sc.Err(); err != nil {
+		return Skill{}, "", err
+	}
+	if inHeader {
+		return Skill{}, "", errors.New("unterminated SKILL.md front matter")
 	}
 	if fm.Description == "" {
-		// fall back to the first non-heading line
-		for _, l := range body {
-			if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "#") {
+		for _, line := range body {
+			if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "#") {
 				fm.Description = t
 				break
 			}
 		}
 	}
-	return fm, strings.TrimSpace(strings.Join(body, "\n")), sc.Err()
+	version := strings.TrimSpace(fm.Version)
+	if version == "" {
+		version = strings.TrimSpace(fm.Metadata.Version)
+	}
+	sk := Skill{Name: strings.TrimSpace(fm.Name), Description: strings.Join(strings.Fields(fm.Description), " "), Version: version}
+	return sk, strings.TrimSpace(strings.Join(body, "\n")), nil
 }
 
-// List returns the skills visible to agent ("" = global only), ranked.
-func (s *Service) List(agentID string) []Skill {
-	var sources [][]Skill
-	if a, ok := s.agents.Get(agentID); ok {
-		sources = append(sources, s.scan(filepath.Join(a.Workspace(), "skills"), "workspace"))
-	}
-	for _, d := range s.dirs {
-		sources = append(sources, s.scan(d, d))
-	}
-	seen := map[string]bool{}
-	var out []Skill
-	for _, src := range sources {
-		for _, sk := range src {
-			if !seen[sk.Name] {
-				seen[sk.Name] = true
-				out = append(out, sk)
+func byName(a, b Skill) int { return strings.Compare(a.Name, b.Name) }
+
+// Resolve name clashes once, in priority order. Only listing needs a sort.
+func (s *Service) visible(agentID string) map[string]Skill {
+	out := make(map[string]Skill)
+	add := func(skills []Skill) {
+		for _, sk := range skills {
+			if _, exists := out[sk.Name]; !exists {
+				out[sk.Name] = sk
 			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	if a, ok := s.agents.Get(agentID); ok {
+		add(s.scan(filepath.Join(a.Workspace(), "skills"), "workspace"))
+	}
+	for _, d := range s.dirs {
+		add(s.scan(d, d))
+	}
 	return out
+}
+
+// List returns skills visible to the agent ("" = global only), sorted by name.
+func (s *Service) List(agentID string) []Skill {
+	return slices.SortedFunc(maps.Values(s.visible(agentID)), byName)
 }
 
 // Load returns a skill's full text and its other files.
 func (s *Service) Load(agentID, name string) (Skill, string, []string, error) {
-	for _, sk := range s.List(agentID) {
-		if sk.Name != name {
-			continue
-		}
-		_, body, err := parse(filepath.Join(sk.Dir, "SKILL.md"))
-		if err != nil {
-			return sk, "", nil, err
-		}
-		var files []string
-		_ = filepath.WalkDir(sk.Dir, func(p string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || len(files) >= 100 {
-				return nil
-			}
-			if rel, _ := filepath.Rel(sk.Dir, p); rel != "SKILL.md" && rel != OriginFile {
-				files = append(files, rel)
-			}
-			return nil
-		})
-		return sk, body, files, nil
+	sk, ok := s.visible(agentID)[name]
+	if !ok {
+		return Skill{}, "", nil, fmt.Errorf("%w: %q", ErrNotFound, name)
 	}
-	return Skill{}, "", nil, fmt.Errorf("unknown skill %q", name)
+	return s.load(sk)
+}
+
+func (s *Service) load(sk Skill) (Skill, string, []string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, body, err := readSkill(sk.Dir, sk.Source)
+	if err != nil {
+		return sk, "", nil, err
+	}
+	if current.Name != sk.Name {
+		return Skill{}, "", nil, ErrNotFound
+	}
+	var files []string
+	_ = filepath.WalkDir(sk.Dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if rel, _ := filepath.Rel(sk.Dir, p); rel != "SKILL.md" && rel != OriginFile {
+			files = append(files, rel)
+			if len(files) == 100 {
+				return filepath.SkipAll
+			}
+		}
+		return nil
+	})
+	return current, body, files, nil
 }
 
 // All returns every installed skill: the configured directories (shared by
@@ -240,6 +246,7 @@ func (s *Service) All() []Skill {
 
 // Errors of Install and Remove.
 var (
+	ErrInvalid  = errors.New("invalid skill")
 	ErrExists   = errors.New("skill already installed")
 	ErrNotFound = errors.New("skill not found")
 )
@@ -268,27 +275,58 @@ var folderRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 // relative paths, at least SKILL.md) for agentID ("" = every agent). It
 // never overwrites: a skill of that name already there is ErrExists.
 func (s *Service) Install(agentID, name string, files map[string][]byte) (Skill, error) {
-	if !folderRe.MatchString(name) {
-		return Skill{}, fmt.Errorf("bad skill name %q", name)
+	return s.InstallAs(agentID, files, func(string) string { return name })
+}
+
+// InstallAs lets an importer derive a folder from the parsed SKILL.md name.
+func (s *Service) InstallAs(agentID string, files map[string][]byte, folder func(string) string) (Skill, error) {
+	return s.write(agentID, files, folder, false)
+}
+
+// OriginFile records where a skill was installed from for catalog updates.
+const OriginFile = ".crewbase-origin.json"
+
+// Replace publishes an update only after the new skill has been parsed.
+func (s *Service) Replace(agentID, name string, files map[string][]byte) (Skill, error) {
+	return s.write(agentID, files, func(string) string { return name }, true)
+}
+
+// Serialize publication with catalog scans. Notify once, outside the lock,
+// so a listener can immediately read the new catalog.
+func (s *Service) edit(root, source string, apply func([]Skill) error) error {
+	s.mu.Lock()
+	list, changed := s.scanLocked(root, source)
+	err := apply(list)
+	if err == nil {
+		delete(s.cache, root)
 	}
-	if _, ok := files["SKILL.md"]; !ok {
-		return Skill{}, errors.New("a skill needs a SKILL.md")
+	s.mu.Unlock()
+	if err == nil || changed {
+		Changed.Emit(s.c, struct{}{})
+	}
+	return err
+}
+
+func (s *Service) write(agentID string, files map[string][]byte, folder func(string) string, replace bool) (Skill, error) {
+	content, ok := files["SKILL.md"]
+	if !ok {
+		return Skill{}, fmt.Errorf("%w: missing SKILL.md", ErrInvalid)
+	}
+	sk, _, err := Parse(bytes.NewReader(content))
+	if err != nil {
+		return Skill{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	name := folder(sk.Name)
+	if !folderRe.MatchString(name) {
+		return Skill{}, fmt.Errorf("%w: bad skill name %q", ErrInvalid, name)
+	}
+	if sk.Name == "" {
+		sk.Name = name
 	}
 	root, source, err := s.installDir(agentID)
 	if err != nil {
 		return Skill{}, err
 	}
-	for _, sk := range s.scan(root, source) {
-		if sk.Name == name {
-			return Skill{}, ErrExists
-		}
-	}
-	dir := filepath.Join(root, name)
-	if _, err := os.Stat(dir); err == nil {
-		return Skill{}, ErrExists
-	}
-	// Write a temp folder and rename it, so the poll (and the prompt
-	// catalog) never sees a half-written skill.
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return Skill{}, err
 	}
@@ -298,108 +336,78 @@ func (s *Service) Install(agentID, name string, files map[string][]byte) (Skill,
 	}
 	defer os.RemoveAll(tmp)
 	for rel, b := range files {
-		p := filepath.Join(tmp, filepath.FromSlash(rel))
-		if !strings.HasPrefix(p, tmp+string(filepath.Separator)) {
-			return Skill{}, fmt.Errorf("bad file path %q", rel)
+		local, err := filepath.Localize(rel)
+		if err != nil {
+			return Skill{}, fmt.Errorf("%w: bad file path %q", ErrInvalid, rel)
 		}
+		p := filepath.Join(tmp, local)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			return Skill{}, err
 		}
-		if err := os.WriteFile(p, b, 0o644); err != nil {
+		// Two distinct archive names can refer to one file on this volume.
+		f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			return Skill{}, fmt.Errorf("%w: duplicate path %q", ErrInvalid, rel)
+		}
+		if err != nil {
 			return Skill{}, err
 		}
-	}
-	if err := os.Rename(tmp, dir); err != nil {
-		return Skill{}, err
-	}
-	Changed.Emit(s.c, struct{}{})
-	meta, _, err := parse(filepath.Join(dir, "SKILL.md"))
-	if err != nil {
-		return Skill{}, err
-	}
-	if meta.Name == "" {
-		meta.Name = name
-	}
-	return Skill{Name: meta.Name, Description: meta.Description, Version: meta.version(), Dir: dir, Source: source, Agent: agentID}, nil
-}
-
-// OriginFile records where a skill was installed from (written by the
-// catalog, which checks it for updates); it is not shown to agents.
-const OriginFile = ".crewbase-origin.json"
-
-// Replace swaps the files of an installed skill (an update): the new
-// files are written aside and renamed in, so the skill is never half there.
-func (s *Service) Replace(agentID, name string, files map[string][]byte) (Skill, error) {
-	if _, ok := files["SKILL.md"]; !ok {
-		return Skill{}, errors.New("a skill needs a SKILL.md")
-	}
-	root, source, err := s.installDir(agentID)
-	if err != nil {
-		return Skill{}, err
+		_, err = f.Write(b)
+		if err := errors.Join(err, f.Close()); err != nil {
+			return Skill{}, err
+		}
 	}
 	dir := filepath.Join(root, name)
-	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() || filepath.Dir(dir) != filepath.Clean(root) {
-		return Skill{}, ErrNotFound
-	}
-	tmp, err := os.MkdirTemp(root, ".install-")
+	sk.Dir, sk.Source, sk.Agent = dir, source, agentID
+	err = s.edit(root, source, func(list []Skill) error {
+		for _, existing := range list {
+			if existing.Name == sk.Name && existing.Dir != dir {
+				return ErrExists
+			}
+		}
+		fi, err := os.Lstat(dir)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if !replace {
+			if fi != nil {
+				return ErrExists
+			}
+			return os.Rename(tmp, dir)
+		}
+		if fi == nil || !fi.IsDir() {
+			return ErrNotFound
+		}
+		old := tmp + "-previous"
+		if err := os.Rename(dir, old); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, dir); err != nil {
+			return errors.Join(err, os.Rename(old, dir))
+		}
+		_ = os.RemoveAll(old)
+		return nil
+	})
 	if err != nil {
 		return Skill{}, err
 	}
-	defer os.RemoveAll(tmp)
-	for rel, b := range files {
-		p := filepath.Join(tmp, filepath.FromSlash(rel))
-		if !strings.HasPrefix(p, tmp+string(filepath.Separator)) {
-			return Skill{}, fmt.Errorf("bad file path %q", rel)
-		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			return Skill{}, err
-		}
-		if err := os.WriteFile(p, b, 0o644); err != nil {
-			return Skill{}, err
-		}
-	}
-	old := filepath.Join(root, ".old-"+name)
-	_ = os.RemoveAll(old)
-	if err := os.Rename(dir, old); err != nil {
-		return Skill{}, err
-	}
-	if err := os.Rename(tmp, dir); err != nil {
-		_ = os.Rename(old, dir)
-		return Skill{}, err
-	}
-	_ = os.RemoveAll(old)
-	Changed.Emit(s.c, struct{}{})
-	meta, _, err := parse(filepath.Join(dir, "SKILL.md"))
-	if err != nil {
-		return Skill{}, err
-	}
-	if meta.Name == "" {
-		meta.Name = name
-	}
-	return Skill{Name: meta.Name, Description: meta.Description, Version: meta.version(), Dir: dir, Source: source, Agent: agentID}, nil
+	return sk, nil
 }
 
-// Remove deletes the skill named name from agentID's workspace or, for "",
-// from the first configured directory.
+// Remove deletes a skill from its writable directory.
 func (s *Service) Remove(agentID, name string) error {
 	root, source, err := s.installDir(agentID)
 	if err != nil {
 		return err
 	}
-	for _, sk := range s.scan(root, source) {
-		if sk.Name != name {
-			continue
+	return s.edit(root, source, func(list []Skill) error {
+		for _, sk := range list {
+			if sk.Name == name {
+				return os.RemoveAll(sk.Dir)
+			}
 		}
-		if filepath.Dir(sk.Dir) != filepath.Clean(root) {
-			return ErrNotFound
-		}
-		if err := os.RemoveAll(sk.Dir); err != nil {
-			return err
-		}
-		Changed.Emit(s.c, struct{}{})
-		return nil
-	}
-	return ErrNotFound
+		return ErrNotFound
+	})
 }
 
 func catalog(list []Skill) string {
@@ -421,45 +429,46 @@ const maxInvokeBytes = 64 << 10
 // there is no menu, such as Telegram or Feishu).
 var slashRe = regexp.MustCompile(`^/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:\s+|$)`)
 
-// Resolve fills in the instructions of the skills picked for in, and turns
-// a message that opens with "/<skill>" into that pick. A skill the agent
-// cannot see is an error: the person asked for it by name.
-func (s *Service) Resolve(in *agent.Input, agentID string) error {
-	r := &agentloop.UseRequest{Agent: agentID, Text: in.Text, Use: in.Use}
-	if err := s.resolve(r); err != nil {
-		return err
+func instructions(sk Skill, body string, files []string) string {
+	text := fmt.Sprintf("Folder: %s\n\n%s", sk.Dir, body)
+	if len(files) > 0 {
+		text += "\n\nOther files in this skill (read them with read_file if needed):\n- " + strings.Join(files, "\n- ")
 	}
-	in.Text, in.Use = r.Text, r.Use
-	return nil
+	return text
 }
 
 func (s *Service) resolve(in *agentloop.UseRequest) error {
-	agentID := in.Agent
+	var index map[string]Skill
 	if len(in.Use) == 0 {
-		if m := slashRe.FindStringSubmatch(in.Text); m != nil {
-			for _, sk := range s.List(agentID) {
-				if sk.Name == m[1] {
-					in.Use = []session.Invoke{{Kind: session.InvokeSkill, Name: sk.Name}}
-					in.Text = strings.TrimSpace(in.Text[len(m[0]):])
-					break
-				}
-			}
+		m := slashRe.FindStringSubmatch(in.Text)
+		if m == nil {
+			return nil
 		}
+		index = s.visible(in.Agent)
+		if _, ok := index[m[1]]; !ok {
+			return nil
+		}
+		in.Use = []session.Invoke{{Kind: session.InvokeSkill, Name: m[1]}}
+		in.Text = strings.TrimSpace(in.Text[len(m[0]):])
 	}
 	for i, u := range in.Use {
 		if u.Kind != session.InvokeSkill || u.Text != "" {
 			continue
 		}
-		sk, body, files, err := s.Load(agentID, u.Name)
-		if err != nil {
+		if index == nil {
+			index = s.visible(in.Agent)
+		}
+		sk, ok := index[u.Name]
+		if !ok {
 			return fmt.Errorf("skill %q is not available to this agent", u.Name)
 		}
-		text := fmt.Sprintf("Folder: %s\n\n%s", sk.Dir, body)
-		if len(files) > 0 {
-			text += "\n\nOther files in this skill (read them with read_file if needed):\n- " + strings.Join(files, "\n- ")
+		_, body, files, err := s.load(sk)
+		if err != nil {
+			return err
 		}
+		text := instructions(sk, body, files)
 		if len(text) > maxInvokeBytes {
-			text = text[:maxInvokeBytes] + "\n… [truncated; read SKILL.md in the folder for the rest]"
+			text = textutil.TruncateBytes(text, maxInvokeBytes) + " [truncated; read SKILL.md in the folder for the rest]"
 		}
 		in.Use[i].Text = text
 	}
@@ -507,10 +516,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				if err != nil {
 					return tools.Errorf("%v", err), nil
 				}
-				out := fmt.Sprintf("# Skill: %s\nFolder: %s\n\n%s", sk.Name, sk.Dir, body)
-				if len(files) > 0 {
-					out += "\n\nOther files in this skill (read them with read_file if needed):\n- " + strings.Join(files, "\n- ")
-				}
+				out := "# Skill: " + sk.Name + "\n" + instructions(sk, body, files)
 				return tools.Result{Content: out, Data: sk}, nil
 			},
 		})
