@@ -268,5 +268,3 @@ func (s *store) settings() Settings {
 	x.Remotes = slices.Clone(x.Remotes)
 	return x
 }
-
-func clone[T any](p *T) T { return *p }

@@ -27,7 +27,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/capabilities/vcs"
@@ -48,67 +47,12 @@ const SessionKind = "subagent"
 // loop (its driver map is unsynchronized; see the package report).
 var lifecycleMu sync.Mutex
 
-// ---------------------------------------------------------------- waiter
-
-// waiter matches TurnEnded events to tagged inputs.
-type waiter struct {
-	mu      sync.Mutex
-	ends    map[string]chan agentloop.TurnEndEvent
-	running map[string]bool
-}
-
-func newWaiter(c *kernel.Context) *waiter {
-	w := &waiter{ends: map[string]chan agentloop.TurnEndEvent{}, running: map[string]bool{}}
-	agentloop.TurnStarted.Listen(c, func(e agentloop.TurnStartEvent) {
-		w.mu.Lock()
-		if _, ok := w.ends[e.Input.Tag]; ok {
-			w.running[e.Input.Tag] = true
-		}
-		w.mu.Unlock()
-	})
-	agentloop.TurnEnded.Listen(c, func(e agentloop.TurnEndEvent) {
-		w.mu.Lock()
-		ch, ok := w.ends[e.Input.Tag]
-		delete(w.running, e.Input.Tag)
-		w.mu.Unlock()
-		if ok {
-			select {
-			case ch <- e:
-			default:
-			}
-		}
-	})
-	return w
-}
-
-func (w *waiter) expect(tag string) <-chan agentloop.TurnEndEvent {
-	ch := make(chan agentloop.TurnEndEvent, 1)
-	w.mu.Lock()
-	w.ends[tag] = ch
-	w.mu.Unlock()
-	return ch
-}
-
-func (w *waiter) done(tag string) {
-	w.mu.Lock()
-	delete(w.ends, tag)
-	delete(w.running, tag)
-	w.mu.Unlock()
-}
-
-func (w *waiter) isRunning(tag string) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.running[tag]
-}
-
 // ---------------------------------------------------------------- runner
 
 // runner implements both built-in providers.
 type runner struct {
 	c      *kernel.Context
 	agents *agent.Registry
-	w      *waiter
 	seq    sync.Mutex
 	n      map[string]int
 }
@@ -442,65 +386,51 @@ func (r *runner) receipt(ss *session.Session, after int64, child string) *subage
 // run enqueues the task for child in css and waits for the turn.
 func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Session, req subagent.Request, mode string) subagent.Result {
 	tag := "subagent:" + css.ID()
-	ch := r.w.expect(tag)
-	defer r.w.done(tag)
 	from := req.Parent
 	if from == "" {
 		from = "delegator"
 	}
-	in, err := child.Enqueue(agent.Input{Session: css.ID(), Text: req.Task, AcceptanceCriteria: req.AcceptanceCriteria, Deliverables: req.Deliverables, From: from, Mode: mode, Tag: tag})
+	e, err := agentloop.RunInput(ctx, r.c, child, agent.Input{
+		Session: css.ID(), Text: req.Task, AcceptanceCriteria: req.AcceptanceCriteria,
+		Deliverables: req.Deliverables, From: from, Mode: mode, Tag: tag,
+	}, nil)
 	if err != nil {
+		if ctx.Err() != nil {
+			return subagent.Result{StopReason: subagent.StopCancelled, Diagnostic: "parent cancelled"}
+		}
+		if errors.Is(err, context.Canceled) {
+			return subagent.Result{StopReason: subagent.StopCancelled, Diagnostic: "child input cancelled"}
+		}
 		return subagent.Result{StopReason: subagent.StopFailed, Diagnostic: "enqueue: " + err.Error()}
 	}
-	select {
-	case e := <-ch:
-		out, stop, answerSeq := turnAnswer(css, e.Agent, in.ID)
-		if out == "" {
-			out = e.Text
+	res := subagent.Result{Output: e.Text, StopReason: subagent.StopFailed, Diagnostic: e.Error}
+	if len(req.AcceptanceCriteria)+len(req.Deliverables) > 0 || e.Verification != nil {
+		h := &subagent.Handoff{AcceptanceCriteria: req.AcceptanceCriteria, Deliverables: req.Deliverables, Outcome: e.Status}
+		if v := e.Verification; v != nil {
+			h.Evidence = v.Evidence
+			h.RemainingIssues = v.Missing
+		} else if e.Status != "completed" {
+			h.RemainingIssues = []string{e.Status}
 		}
-		res := subagent.Result{Output: out, StopReason: subagent.StopFailed, Diagnostic: e.Error}
-		if len(req.AcceptanceCriteria)+len(req.Deliverables) > 0 || e.Verification != nil {
-			h := &subagent.Handoff{AcceptanceCriteria: req.AcceptanceCriteria, Deliverables: req.Deliverables, Outcome: e.Status}
-			if v := e.Verification; v != nil {
-				h.Evidence = v.Evidence
-				h.RemainingIssues = v.Missing
-			} else if e.Status != "completed" {
-				h.RemainingIssues = []string{e.Status}
-			}
-			res.Handoff = h
-		}
-		switch {
-		case e.Status == "cancelled":
-			res.StopReason, res.Diagnostic = subagent.StopCancelled, "child turn cancelled"
-		case stop == "max_tokens":
-			res.Diagnostic = "child answer truncated at the model output limit"
-		case e.Status == "completed" && strings.TrimSpace(out) != "":
-			res.StopReason, res.AnswerSeq = subagent.StopCompleted, answerSeq
-		case e.Status == "completed" || e.Status == "incomplete":
-			res.Diagnostic = "child returned no answer"
-		}
-		return res
-	case <-ctx.Done():
-		// Propagate cancellation to the child's turn (only this input's:
-		// a named child may be busy with other work later).
-		if !child.Cancel(in.ID) && child.StopInput(in.ID) { // queued: removed; claimed or running: stopped
-			select {
-			case <-ch:
-			case <-time.After(5 * time.Second):
-			}
-		}
-		return subagent.Result{StopReason: subagent.StopCancelled, Diagnostic: "parent cancelled"}
+		res.Handoff = h
 	}
+	switch {
+	case e.Status == "cancelled":
+		res.StopReason, res.Diagnostic = subagent.StopCancelled, "child turn cancelled"
+	case e.StopReason == "max_tokens":
+		res.Diagnostic = "child answer truncated at the model output limit"
+	case e.Status == "completed" && strings.TrimSpace(e.Text) != "":
+		res.StopReason, res.AnswerSeq = subagent.StopCompleted, e.AnswerSeq
+	case e.Status == "completed" || e.Status == "incomplete":
+		res.Diagnostic = "child returned no answer"
+	}
+	return res
 }
 
 // TurnOutput returns the final assistant text agentID produced for input
 // inputID in ss (robust when several agents share the session).
 func TurnOutput(ss *session.Session, agentID, inputID string) string {
-	text, _, _ := turnAnswer(ss, agentID, inputID)
-	return text
-}
-
-func turnAnswer(ss *session.Session, agentID, inputID string) (text, stop string, seq int64) {
+	var text string
 	in := false
 	for e := range ss.All() {
 		if e.Agent != agentID {
@@ -518,15 +448,15 @@ func turnAnswer(ss *session.Session, agentID, inputID string) (text, stop string
 			}
 			var m session.AssistantMessage
 			if e.Decode(&m) == nil {
-				text, stop, seq = m.Message.Text(), m.Stop, e.Seq
+				text = m.Message.Text()
 			}
 		case session.TypeTurnEnd:
 			if in {
-				return text, stop, seq
+				return text
 			}
 		}
 	}
-	return text, stop, seq
+	return text
 }
 
 // lineage returns the spawn record that created ss (from its parent session).
@@ -603,7 +533,7 @@ func firstLine(s string) string {
 // runnerKey is an internal service shared by the provider plugins.
 const runnerKey = "subagent.runner"
 
-// RunnerPlugin owns the turn waiter and ephemeral-agent bookkeeping used by
+// RunnerPlugin owns the ephemeral-agent bookkeeping used by
 // the local and fork providers. Ephemeral leftovers of a crash are
 // swept by the agent registry itself.
 var RunnerPlugin = kernel.Register(kernel.Spec{
@@ -613,7 +543,6 @@ var RunnerPlugin = kernel.Register(kernel.Spec{
 	Description: "Runs delegated tasks as agent turns (shared by subagent-local and subagent-fork).",
 	Apply: func(c *kernel.Context) error {
 		r := &runner{c: c, agents: kernel.Use[*agent.Registry](c, agent.ServiceKey), n: map[string]int{}}
-		r.w = newWaiter(c)
 		return c.Provide(runnerKey, r)
 	},
 })
@@ -701,8 +630,8 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 				"For investigations, hand over the question rather than rigid step-by-step commands. " +
 				"With background: true it returns at once and the result arrives later as a message — use it to run independent tracks in parallel without polling.",
 			Params: tools.Schema(map[string]any{
-				"acceptance_criteria": checkSchema("Required evidence, e.g. tool:read_file, test:go test ./..., answer:literal, json:key. Use only checks authorized by the user."),
-				"deliverables":        checkSchema("Outputs to verify, e.g. file:report.md (write_file/edit_file), json:key or answer:literal."),
+				"acceptance_criteria": checkSchema("Optional. Omit unless the task requires machine-checkable evidence. Use only tool:name, test:exact command, file:relative-path, answer:literal substring, or json:top-level-key. Never use prose or a guessed answer."),
+				"deliverables":        checkSchema("Optional. Omit for ordinary text replies. Use file:relative-path for a file written by write_file/edit_file, json:top-level-key or answer:literal substring. Never use prose."),
 				"task_id":             tools.Prop("string", "When delegating an existing board task, supply its id (e.g. 2) from task_list. Review the result before marking the task done."),
 				"task":                tools.Prop("string", "self-contained brief for the sub-agent: goal, context/why, relevant paths, what is already known or ruled out, constraints, and expected output"),
 				"agent":               tools.Prop("string", "optional id of an existing agent to delegate to (default: a temporary sub-agent)"),
@@ -719,6 +648,9 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 				}
 				if strings.TrimSpace(a.Task) == "" {
 					return tools.Errorf("task is required"), nil
+				}
+				if err := agentloop.ValidateChecks(a.AcceptanceCriteria, a.Deliverables); err != nil {
+					return tools.Errorf("delegate: %v", err), nil
 				}
 				switch a.Mode {
 				case "", agent.ModeReadOnly, agent.ModeAsk, agent.ModeSandbox:

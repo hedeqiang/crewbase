@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 var deepseekModel = regexp.MustCompile(`(?i)(^|/)deepseek`)
@@ -61,7 +62,7 @@ func (a *Adapter) deepseekTools(req llm.Request) []any {
 	}
 	var out []any
 	for _, t := range req.Tools {
-		fn := map[string]any{"name": t.Name, "parameters": schemaOrEmpty(t.Parameters)}
+		fn := map[string]any{"name": t.Name, "parameters": common.SchemaOrEmpty(t.Parameters)}
 		if t.Description != "" {
 			fn["description"] = t.Description
 		}

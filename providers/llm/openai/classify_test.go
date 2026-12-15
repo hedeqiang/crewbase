@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 // A model the account or plan cannot use is its own kind, whatever status
@@ -28,7 +29,7 @@ func TestClassifyModelUnavailableOnAccount(t *testing.T) {
 		{400, "Function tools with reasoning_effort are not supported for gpt-6.1-sol in /v1/chat/completions.", "", llm.ErrBadRequest},
 	}
 	for _, c := range cases {
-		if got := classify("magpie", c.status, nil, c.msg, c.code, "").Kind; got != c.want {
+		if got := common.Classify("magpie", c.status, nil, c.msg, c.code, "").Kind; got != c.want {
 			t.Errorf("%d %q: got %s want %s", c.status, c.msg, got, c.want)
 		}
 	}

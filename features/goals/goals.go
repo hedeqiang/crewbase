@@ -456,10 +456,6 @@ func (s *Service) session(id string) (*session.Session, error) {
 	return s.agents.Sessions().Get(id)
 }
 
-func (s *Service) metrics(ss *session.Session, g *Goal) (tokens int, usd float64, elapsedSec int) {
-	return s.metricsFromEvents(ss.View(), g)
-}
-
 func (s *Service) metricsFromEvents(events []session.Event, g *Goal) (tokens int, usd float64, elapsedSec int) {
 	if g == nil {
 		return 0, 0, 0

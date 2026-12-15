@@ -3,7 +3,6 @@ package relay
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -443,6 +442,3 @@ func (w *tunnelWriter) finish() {
 	}
 	w.s.send(tResp{ID: w.id, End: true})
 }
-
-// keyFromB64 parses a base64url public key.
-func keyFromB64(s string) ([]byte, error) { return base64.RawURLEncoding.DecodeString(s) }

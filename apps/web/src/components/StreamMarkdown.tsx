@@ -61,11 +61,6 @@ function splitBlocksWithSettled(raw: string): { blocks: string[]; settledCount: 
   return { blocks: out, settledCount, settledRawLen };
 }
 
-/** Where text can be cut: at a blank line, outside a code fence. */
-export function splitBlocks(text: string): string[] {
-  return splitBlocksWithSettled(text).blocks;
-}
-
 const Block = memo(function Block({ text, fresh, last, animate }: { text: string; fresh: boolean; last: boolean; animate: boolean }) {
   return (
     <div className={"smblk" + (fresh ? " smnew" : "") + (last ? " smlast" : "")}>

@@ -3,7 +3,7 @@
 
 // ---------------------------------------------------------------- webhooks (features/webhooks)
 
-export type WhTargetKind = "workflow" | "routine" | "channel";
+type WhTargetKind = "workflow" | "routine" | "channel";
 export interface WhTarget {
   kind: WhTargetKind;
   id: string;
@@ -273,7 +273,7 @@ export interface ImGateway {
 }
 
 export type Followup = import("./types").TriggerState & { id: string; agent: string; session: string; note: string; due: string; set: string };
-export type WorkTask = { name: string; title: string; updated: string };
-export type WorkNote = { name: string; title: string; size: number; updated: string };
-export type ToldEntry = { time: string; session: string; via: string; text: string };
+type WorkTask = { name: string; title: string; updated: string };
+type WorkNote = { name: string; title: string; size: number; updated: string };
+type ToldEntry = { time: string; session: string; via: string; text: string };
 export type Working = { tasks: WorkTask[]; notes: WorkNote[]; told: ToldEntry[] };

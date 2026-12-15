@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { API, type AgentView, type SessionMeta } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
-import { chatTitle, isChat, newChat, openNewAgent, openNewChannel, openSession, refreshSessions, resync, setState, toast, useFolders, useStore } from "../store";
+import { chatTitle, isChat, newChat, openNewAgent, openNewChannel, openSession, forgetAgent, forgetSession, resync, toast, useFolders, useStore } from "../store";
 import { requestAutoDraft } from "./conversation/autoDraft";
 import { teamOf } from "../api";
 import { Avatar } from "./Avatar";
@@ -328,25 +328,12 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
       // delete
       if (tg.kind === "agent") {
         await API.deleteAgent(tg.agent.id);
-        const gone = tg.agent;
-        setState((s) => {
-          const { [gone.id]: _a, ...agents } = s.agents;
-          const hist = s.hist.filter((x) => x !== gone.session);
-          return { agents, hist, histPos: Math.min(s.histPos, hist.length - 1), current: s.current === gone.session ? null : s.current };
-        });
-        void refreshSessions();
+        forgetAgent(tg.agent.id);
         return isChat(tg.agent) ? t("rm.deletedChat") : t("rm.deletedAgent", { name: tg.agent.name });
       }
       if (tg.kind === "channel") {
         await API.deleteChannel(tg.meta.id);
-        // gone from the list now, not only when the daemon's event arrives
-        const id = tg.meta.id;
-        setState((s) => {
-          const { [id]: _gone, ...sessions } = s.sessions;
-          const hist = s.hist.filter((x) => x !== id);
-          return { sessions, hist, histPos: Math.min(s.histPos, hist.length - 1), current: s.current === id ? null : s.current };
-        });
-        void refreshSessions();
+        forgetSession(tg.meta.id);
         return t("rm.deletedChannel", { name: nameOf(tg) });
       }
       await API.dissolveFolder(tg.name);

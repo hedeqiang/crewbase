@@ -39,12 +39,16 @@ root and port:
 
 ```sh
 make check                        # go vet + go test -race ./...
-cd apps/web && pnpm build         # i18n check, type check, build
-cd apps/web && pnpm test
+(cd apps/web && pnpm test && pnpm build)
 ```
 
-CI runs the same checks on Linux, macOS and Windows, and cross-compiles for
-Windows. Please run them before you push.
+CI runs Go checks on Linux and macOS and cross-compiles for Windows.
+Please run the checks before pushing.
+
+Run [`make test-magpie`](docs/agent-reliability.md#使用-magpie-验收) with a local
+Magpie gateway. For a separate loopback server, set `CREWBASE_LOCAL_URL`
+and `CREWBASE_LOCAL_MODEL` before running `make test-assistant` or
+`make measure-assistant`. These commands consume real model tokens.
 
 ## Conventions
 

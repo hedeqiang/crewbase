@@ -122,6 +122,27 @@ func TestWebhookSecret(t *testing.T) {
 	if !s.CheckSecret(j.ID, j.Secret) || s.CheckSecret(j.ID, "nope") || s.CheckSecret("other", j.Secret) {
 		t.Fatal("secret check")
 	}
+	if view, ok := s.Get(j.ID); !ok || view.Secret != "" || s.List("routine")[0].Secret != "" {
+		t.Fatal("stored webhook secret exposed in read API")
+	}
+	key, ok := s.authenticate(t.Context(), j.ID, j.Secret)
+	if !ok {
+		t.Fatal("initial authentication failed")
+	}
+	if _, err := s.Update(j.ID, func(j *Job) { j.Spec = "every 1h" }); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := s.Update(j.ID, func(j *Job) { j.Spec = "webhook" })
+	if err != nil || !s.CheckSecret(j.ID, replaced.Secret) || s.CheckSecret(j.ID, j.Secret) {
+		t.Fatal("failed to rotate webhook", err)
+	}
+	s.Handle(h.Root(), "routine", func(ctx context.Context, f Firing) error {
+		t.Fatal("stale request reached new hook")
+		return nil
+	})
+	if err := s.trigger(t.Context(), j.ID, "stale", nil, &key); err == nil {
+		t.Fatal("accepted a request authenticated before rotation")
+	}
 }
 
 func TestWebhookDedupAfterRestart(t *testing.T) {

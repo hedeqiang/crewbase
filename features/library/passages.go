@@ -25,6 +25,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/vecindex"
 )
 
 const passageChars = 600
@@ -130,8 +131,8 @@ func passagesOf(text string) []chunk {
 }
 
 // indexPassages writes item id's passages and their vectors (callers hold s.mu, in tx).
-func (s *Service) indexPassages(tx *sql.Tx, id int64, team, body string) ([]libEmbedJob, error) {
-	var jobs []libEmbedJob
+func (s *Service) indexPassages(tx *sql.Tx, id int64, team, body string) ([]vecindex.Document, error) {
+	var jobs []vecindex.Document
 	for i, c := range passagesOf(body) {
 		// the stored body is exactly what is indexed (the heading is searched
 		// too): the FTS tables read it back for snippets
@@ -452,7 +453,7 @@ func (s *Service) rewriteHead(id int64) {
 	committed := tx.Commit() == nil
 	s.mu.Unlock()
 	if committed && hJob != nil {
-		s.enqueueEmbed(*hJob)
+		s.embedQueue.Enqueue(*hJob)
 	}
 }
 

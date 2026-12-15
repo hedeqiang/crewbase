@@ -105,7 +105,6 @@ export const zhWebhooks = {
   "wh.none.routine": "这个团队还没有巡检",
   "wh.none.workflow": "这个团队还没有工作流",
   "wh.ago": "{t}前",
-  "wh.clearSearch": "清除搜索",
   "wh.allDeliveries": "全部 {n} 条",
   "wh.allSources": "全部来源",
   "wh.clearFilters": "清除筛选",

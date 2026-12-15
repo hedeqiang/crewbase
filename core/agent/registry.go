@@ -48,6 +48,9 @@ var (
 	Updated       = kernel.NewEmit[Spec]("agent/updated")
 	StatusChanged = kernel.NewEmit[StatusEvent]("agent/status")
 	QueueChanged  = kernel.NewEmit[string]("agent/queue-changed")
+	// InputCancelled fires only after a queued cancellation is durable.
+	// No turn/end event is written for an input that never started.
+	InputCancelled = kernel.NewEmit[Input]("agent/input-cancelled")
 )
 
 // Registry is the `agents` service.

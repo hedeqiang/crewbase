@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, Server, ShieldCheck, Trash2 } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
-import { agentOfSession, chatTitle, isChat, openSession, refreshNudges, refreshSessions, setState, toast, toastError, useStore } from "../store";
+import { agentOfSession, chatTitle, forgetSession, isChat, openSession, refreshNudges, refreshSessions, setState, toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
 import { Avatar, LookAvatar } from "./Avatar";
 import { usePreferredModel } from "./agentDraft";
@@ -223,6 +223,7 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
                           const next = (s.parent && sessions[s.parent]?.id) || branchTree.rootId;
                           openSession(next);
                         }
+                        forgetSession(s.id);
                         await refreshSessions();
                         toast(t("fork.deleted"));
                       } catch (e) {

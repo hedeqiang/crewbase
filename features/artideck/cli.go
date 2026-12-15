@@ -46,17 +46,13 @@ func (e *cliEnvelope) errText() string {
 // runCLI executes `node <script> <args...> --format json` and parses the
 // trailing ryugi.cli/v1 JSON envelope.
 func (s *Service) runCLI(ctx context.Context, workdir string, args ...string) (*cliEnvelope, string, error) {
-	node := findNode(ctx, s.cfg.Node)
+	node := s.runtime.Node(ctx)
 	if !node.OK {
 		return nil, "", errors.New(node.Problem)
 	}
-	dir := s.runtimeDir()
-	if dir == "" {
+	script := s.runtimeScript()
+	if script == "" {
 		return nil, "", errors.New("Artideck runtime is not installed (Settings › Plugins & skills › Apps › Artideck)")
-	}
-	script, err := runtimeScript(dir)
-	if err != nil {
-		return nil, "", fmt.Errorf("Artideck runtime: %w", err)
 	}
 	fullArgs := append([]string{script}, args...)
 	hasFormat := false

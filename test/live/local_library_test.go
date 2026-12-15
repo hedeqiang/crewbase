@@ -72,14 +72,14 @@ func TestLocalLibrary(t *testing.T) {
 		}
 		prev = log.Data
 		model := a.Spec().Models[0].Model
-		resp, err := ad.Stream(ctx, llm.Request{Model: model, MaxTokens: 128, Messages: []llm.Message{
+		resp, err := ad.Stream(ctx, llm.Request{Model: model, MaxTokens: 1024, Messages: []llm.Message{
 			llm.TextMessage(llm.RoleUser, "/no_think What is the project label? Reply with the label followed by the document number in square brackets."),
 			{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "tool_call", ToolCall: &llm.ToolCall{ID: call.ID, Name: call.Name, Args: args}}}},
 			{Role: llm.RoleTool, Parts: []llm.Part{{Type: "tool_result", ToolResult: &log.ToolResult}}},
 		}}, func(llm.Chunk) error { return nil })
 		answer := resp.Message.Text()
-		t.Logf("%s %.12s %q", model, proof.SHA256, answer)
-		if err != nil || !strings.Contains(answer, label) || !strings.Contains(answer, fmt.Sprintf("[%d]", it.ID)) {
+		t.Logf("%s %.12s stop=%s usage=%+v answer=%q", model, proof.SHA256, resp.StopReason, resp.Usage, answer)
+		if err != nil || resp.StopReason == "max_tokens" || !strings.Contains(answer, label) || !strings.Contains(answer, fmt.Sprintf("[%d]", it.ID)) {
 			t.Fatal(answer, err)
 		}
 	}

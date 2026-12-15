@@ -46,7 +46,9 @@ import (
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/attachments"
+	"github.com/hedeqiang/crewbase/features/internal/semantic"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/internal/vecindex"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -156,18 +158,21 @@ type Service struct {
 	summarize Summarizer    // nil: no summaries
 	sumKick   chan struct{} // a summary may be due
 
-	semMu       sync.RWMutex
+	semMu       sync.Mutex
 	semCtx      *kernel.Context
-	semCfg      sharedSemanticConfig
+	semCfg      semantic.Config
 	semCfgPath  string
 	semCfgMtime time.Time
-	semCustom   bool
 	resolver    *vecindex.Resolver
-	embedQueue  chan libEmbedJob
+	embedQueue  vecindex.Queue
 }
 
 // Open opens (creating) the library under root.
 func Open(root string) (*Service, error) {
+	return openLibrary(root, nil)
+}
+
+func openLibrary(root string, c *kernel.Context) (*Service, error) {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return nil, err
 	}
@@ -199,7 +204,11 @@ func Open(root string) (*Service, error) {
 		db.Close()
 		return nil, fmt.Errorf("library index: %w", err)
 	}
-	s.initSemantic()
+	s.semCtx = c
+	s.semCfg = semantic.Default()
+	s.semCfgPath = filepath.Join(filepath.Dir(root), semantic.File)
+	s.resolver = semantic.NewResolver(c, vecindex.ResolverConfig{})
+	s.embedQueue = make(vecindex.Queue, libEmbedQueueSize)
 	if err := s.linksInit(); err != nil {
 		return fail(err)
 	}
@@ -669,7 +678,7 @@ func (s *Service) Search(ctx context.Context, v Viewer, q string, limit int) ([]
 		return out, rows.Err()
 	}
 	var lexHits []Hit
-	cjk := hasCJK(q)
+	cjk := textutil.HasCJK(q)
 	try := func(table, passages, m string) (bool, error) {
 		if m == "" || len(lexHits) > 0 {
 			return len(lexHits) > 0, nil
@@ -685,14 +694,14 @@ func (s *Service) Search(ctx context.Context, v Viewer, q string, limit int) ([]
 	}
 	for _, op := range []string{"AND", "OR"} {
 		if cjk {
-			if done, err := try("texts_tri", "passages_tri", trigramQuery(q, op)); err != nil || done {
+			if done, err := try("texts_tri", "passages_tri", textutil.TrigramQuery(q, op)); err != nil || done {
 				if err != nil {
 					return nil, err
 				}
 				break
 			}
 		}
-		if done, err := try("texts_fts", "passages_fts", ftsQuery(q, op)); err != nil || done {
+		if done, err := try("texts_fts", "passages_fts", textutil.FTSQuery(q, op)); err != nil || done {
 			if err != nil {
 				return nil, err
 			}
@@ -701,7 +710,7 @@ func (s *Service) Search(ctx context.Context, v Viewer, q string, limit int) ([]
 	}
 	if !cjk {
 		// part of a word ("migrat"): the trigram index still has it
-		if _, err := try("texts_tri", "passages_tri", trigramQuery(q, "AND")); err != nil {
+		if _, err := try("texts_tri", "passages_tri", textutil.TrigramQuery(q, "AND")); err != nil {
 			return nil, err
 		}
 	}
@@ -721,7 +730,7 @@ func (s *Service) Search(ctx context.Context, v Viewer, q string, limit int) ([]
 // query that the indexes did not match has no match, so the costly LIKE scan
 // is skipped.
 func needsSubstringScan(q string) bool {
-	return hasCJK(q) && trigramQuery(q, "AND") == ""
+	return textutil.HasCJK(q) && textutil.TrigramQuery(q, "AND") == ""
 }
 
 // substringScanLimit caps how many text bodies the LIKE fallback examines.
@@ -1009,7 +1018,7 @@ func (s *Service) index(ctx context.Context, id int64) {
 	s.mu.Unlock()
 	if committed {
 		for _, j := range pJobs {
-			s.enqueueEmbed(j)
+			s.embedQueue.Enqueue(j)
 		}
 		if ok {
 			s.kickSummaries()
@@ -1091,43 +1100,6 @@ func removeFile(p string) error {
 	return nil
 }
 
-// ftsQuery quotes every word and joins them with op.
-func ftsQuery(q, op string) string {
-	words := strings.FieldsFunc(q, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' })
-	terms := make([]string, 0, len(words))
-	for _, w := range words {
-		terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
-	}
-	return strings.Join(terms, " "+op+" ")
-}
-
-func hasCJK(s string) bool {
-	for _, r := range s {
-		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
-			return true
-		}
-	}
-	return false
-}
-
-// trigramQuery is "" when a term is shorter than three characters.
-func trigramQuery(q, op string) string {
-	words := strings.FieldsFunc(q, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsPunct(r) && r != '_' && r != '-' || unicode.IsSymbol(r)
-	})
-	if len(words) == 0 {
-		return ""
-	}
-	terms := make([]string, 0, len(words))
-	for _, w := range words {
-		if utf8.RuneCountInString(w) < 3 {
-			return ""
-		}
-		terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
-	}
-	return strings.Join(terms, " "+op+" ")
-}
-
 // ---------------------------------------------------------------- plugin
 
 // Config of the plugin.
@@ -1154,25 +1126,19 @@ var Plugin = kernel.Register(kernel.Spec{
 				return err
 			}
 		}
-		s, err := Open(filepath.Join(root, "library"))
+		s, err := openLibrary(filepath.Join(root, "library"), c)
 		if err != nil {
 			return err
 		}
 		c.Defer(func() { _ = s.Close() })
-		s.attachSemantic(c, root)
 		s.ocr = func() attachments.OCR {
 			o, _ := kernel.Lookup[attachments.OCR](c, attachments.OCRKey)
 			return o
 		}
-		// supervised: a panic restarts the loop (with backoff) instead of
-		// silently ending indexing for the rest of the session
-		loop := func(fn func(context.Context)) func(context.Context) error {
-			return func(ctx context.Context) error { fn(ctx); return nil }
-		}
-		c.GoLoop("library/index", loop(s.worker))
-		c.GoLoop("library/embed", loop(s.embedWorker))
+		c.GoLoop("library/index", kernel.Supervised(s.worker))
+		c.GoLoop("library/embed", kernel.Supervised(s.embedWorker))
 		s.summarize = summarizer(c)
-		c.GoLoop("library/summaries", loop(s.summaryWorker))
+		c.GoLoop("library/summaries", kernel.Supervised(s.summaryWorker))
 		agents := kernel.Use[*agent.Registry](c, agent.ServiceKey)
 		teamOf := func(id string) string {
 			if a, ok := agents.Get(id); ok {

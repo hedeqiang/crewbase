@@ -1,47 +1,24 @@
-// Package schedule provides the `schedule` capability: timed (cron, every,
-// daily, weekly, at) and webhook triggers that deliver firings to owner
-// handlers (routines, workflows…). Management and delivery are serialized;
-// timed jobs fire at most once a minute; every firing carries an idempotency
-// key that is persisted before delivery (at-most-once — a crash between the
-// two loses that firing rather than repeating it).
+// Package schedule delivers timed and webhook triggers to owner handlers.
+// It persists a claim before calling the handler outside the lock. Deliveries
+// for one job are serialized. A crash after the claim can lose that firing,
+// but cannot replay it.
 package schedule
 
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/hedeqiang/crewbase/capabilities/credentials"
-	"github.com/hedeqiang/crewbase/features/gateway"
-	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/internal/ids"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
 const ServiceKey = "schedule"
-
-const replayWindow = 24 * time.Hour
-
-// Keep the schedule.json array compatible with older jobs. Key history
-// belongs only on disk, never in public job views or handler payloads.
-type storedJob struct {
-	Job
-	Seen map[string]time.Time `json:"seen,omitempty"`
-}
-
-func keyDigest(key string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
-}
 
 // Job is a persisted trigger.
 type Job struct {
@@ -90,86 +67,11 @@ type Service struct {
 	path string
 	now  func() time.Time
 
-	mu       sync.Mutex // serializes management and delivery
+	mu       sync.Mutex // protects all state below, including writes to disk
 	jobs     map[string]*Job
-	handlers map[string]Handler
+	handlers map[string]*Handler
+	running  map[*Job]chan struct{}
 	seen     map[string]map[string]time.Time // job ID -> recent idempotency key digests
-}
-
-// New creates a service persisting to dir ("" = memory).
-func New(c *kernel.Context, dir string, now func() time.Time) (*Service, error) {
-	if now == nil {
-		now = time.Now
-	}
-	s := &Service{c: c, now: now, jobs: map[string]*Job{}, handlers: map[string]Handler{}, seen: map[string]map[string]time.Time{}}
-	if dir != "" {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return nil, err
-		}
-		s.path = filepath.Join(dir, "schedule.json")
-		b, err := os.ReadFile(s.path)
-		if err == nil {
-			var jobs []storedJob
-			if err := json.Unmarshal(b, &jobs); err != nil {
-				return nil, fmt.Errorf("schedule.json: %w", err)
-			}
-			for _, j := range jobs {
-				s.jobs[j.ID] = &j.Job
-				// Legacy files only recorded the most recent key.
-				if j.Seen == nil && strings.HasPrefix(j.LastKey, j.ID+"#") {
-					j.Seen = map[string]time.Time{keyDigest(j.LastKey): j.LastFire}
-				}
-				s.seen[j.ID] = j.Seen
-			}
-		} else if !os.IsNotExist(err) {
-			return nil, err
-		}
-	}
-	// Migrate any legacy plaintext webhook secrets into the vault.
-	migrated := false
-	for _, j := range s.jobs {
-		if j.IsWebhook() && j.Secret != "" && j.SecretRef == "" {
-			if ref, ok := s.storeSecret(j.ID, j.Secret); ok {
-				j.SecretRef = ref
-				j.Secret = ""
-				migrated = true
-			}
-		}
-	}
-	if migrated {
-		_ = s.saveLocked()
-	}
-	// Keep persisted deadlines until the owner has registered its handler.
-	t := s.now()
-	for _, j := range s.jobs {
-		if j.Enabled && !j.IsWebhook() && !j.NextFire.IsZero() {
-			j.overdue = j.NextFire.Before(t)
-		} else {
-			s.plan(j, t)
-		}
-	}
-	return s, nil
-}
-
-func secretRef(id string) string { return "vault:crewbase/schedule-" + id }
-
-func (s *Service) creds() (*credentials.Service, bool) {
-	if s.c == nil {
-		return nil, false
-	}
-	return kernel.Lookup[*credentials.Service](s.c, credentials.ServiceKey)
-}
-
-func (s *Service) storeSecret(id, secret string) (string, bool) {
-	cs, ok := s.creds()
-	if !ok || cs == nil {
-		return "", false
-	}
-	ref := secretRef(id)
-	if err := cs.Set(ref, secret); err != nil {
-		return "", false
-	}
-	return ref, true
 }
 
 func (s *Service) plan(j *Job, after time.Time) {
@@ -189,112 +91,167 @@ func (s *Service) plan(j *Job, after time.Time) {
 	j.NextFire = next
 }
 
-func (s *Service) saveLocked() error {
-	if s.path == "" {
-		return nil
+// A public snapshot must never alias a mutable payload or a pending decision.
+func (j Job) snapshot() Job {
+	j.Secret = ""
+	j.Payload = bytes.Clone(j.Payload)
+	if j.Miss != nil {
+		m := *j.Miss
+		j.Miss = &m
 	}
-	list := make([]storedJob, 0, len(s.jobs))
-	for _, j := range s.listLocked() {
-		list = append(list, storedJob{Job: j, Seen: s.seen[j.ID]})
-	}
-	b, err := json.MarshalIndent(list, "", "  ")
+	return j
+}
+
+func (s *Service) issueSecret(j *Job) (string, error) {
+	secret := ids.New("", 16)
+	ref, err := s.storeSecret(j.ID, secret)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return atomicfile.WriteFile(s.path, b, 0o600)
+	j.SecretRef = ref
+	if ref == "" {
+		j.Secret = secret
+	}
+	return secret, nil
 }
 
-func (s *Service) listLocked() []Job {
-	out := make([]Job, 0, len(s.jobs))
-	for _, j := range s.jobs {
-		out = append(out, *j)
+func (s *Service) changed() {
+	if s.c != nil {
+		Changed.Emit(s.c, struct{}{})
 	}
-	sort.Slice(out, func(i, k int) bool { return out[i].Created.Before(out[k].Created) })
-	return out
 }
 
-// Add creates a job. Webhook jobs get a random secret.
+// Add creates a job. Only the creator receives the webhook secret.
 func (s *Service) Add(j Job) (Job, error) {
 	if err := j.MissPolicy.Validate(); err != nil {
-		return j, err
+		return Job{}, err
 	}
-	j.Miss = nil
 	if j.Owner == "" {
-		return j, errors.New("job owner is required")
+		return Job{}, errors.New("job owner is required")
 	}
 	if j.ID == "" {
 		j.ID = ids.New("job_", 6)
 	}
-	var plainSecret string
+	j = Job{ID: j.ID, Owner: j.Owner, Name: j.Name, Spec: j.Spec, Payload: bytes.Clone(j.Payload), MissPolicy: j.MissPolicy, Enabled: true, Created: s.now().UTC()}
+	var secret string
 	if j.IsWebhook() {
-		plainSecret = ids.New("", 16)
-		if ref, ok := s.storeSecret(j.ID, plainSecret); ok {
-			j.SecretRef = ref
-			j.Secret = ""
-		} else {
-			j.Secret = plainSecret
+		if _, ok := s.Get(j.ID); ok {
+			return Job{}, fmt.Errorf("job %s exists", j.ID)
+		}
+		var err error
+		secret, err = s.issueSecret(&j)
+		if err != nil {
+			return Job{}, err
 		}
 	} else if _, err := Parse(j.Spec); err != nil {
-		return j, err
+		return Job{}, err
 	}
-	j.Created = s.now().UTC()
-	j.Enabled = true
+	s.plan(&j, s.now())
 	s.mu.Lock()
 	if _, ok := s.jobs[j.ID]; ok {
 		s.mu.Unlock()
-		return j, fmt.Errorf("job %s exists", j.ID)
+		s.discardSecret(j.SecretRef)
+		return Job{}, fmt.Errorf("job %s exists", j.ID)
 	}
-	jj := j
-	s.plan(&jj, s.now())
-	s.jobs[j.ID] = &jj
+	s.jobs[j.ID] = &j
+	out := j.snapshot()
 	err := s.saveLocked()
 	if err != nil {
 		delete(s.jobs, j.ID)
 	}
-	out := jj
-	if plainSecret != "" {
-		out.Secret = plainSecret
-	}
 	s.mu.Unlock()
-	Changed.Emit(s.c, struct{}{})
-	return out, err
+	if err != nil {
+		s.discardSecret(out.SecretRef)
+		return Job{}, err
+	}
+	out.Secret = secret
+	s.changed()
+	return out, nil
 }
 
-// Update changes spec/name/payload/enabled of a job.
+// Update edits a detached definition.
 func (s *Service) Update(id string, fn func(*Job)) (Job, error) {
+	return s.UpdateChecked(id, func(j *Job) error { fn(j); return nil })
+}
+
+// UpdateChecked validates an owner's edit against the same snapshot it
+// read. Callbacks run outside the mutex and may abort the change.
+func (s *Service) UpdateChecked(id string, fn func(*Job) error) (Job, error) {
 	s.mu.Lock()
-	j, ok := s.jobs[id]
-	if !ok {
+	j := s.jobs[id]
+	if j == nil {
 		s.mu.Unlock()
 		return Job{}, fmt.Errorf("job %s not found", id)
 	}
-	cp := *j
-	fn(&cp)
-	cp.ID, cp.Owner, cp.Created, cp.Secret, cp.SecretRef = j.ID, j.Owner, j.Created, j.Secret, j.SecretRef
-	if err := cp.MissPolicy.Validate(); err != nil {
-		s.mu.Unlock()
+	original := *j
+	s.mu.Unlock()
+	edit := original.snapshot()
+	if err := fn(&edit); err != nil {
 		return Job{}, err
 	}
-	if !cp.IsWebhook() {
-		if _, err := Parse(cp.Spec); err != nil {
-			s.mu.Unlock()
+	if err := edit.MissPolicy.Validate(); err != nil {
+		return Job{}, err
+	}
+	var secret, ref string
+	if !edit.IsWebhook() {
+		if _, err := Parse(edit.Spec); err != nil {
 			return Job{}, err
 		}
+	} else if !original.IsWebhook() {
+		hook := Job{ID: id}
+		var err error
+		secret, err = s.issueSecret(&hook)
+		if err != nil {
+			return Job{}, err
+		}
+		ref = hook.SecretRef
 	}
-	old := *j
-	if cp.Enabled != j.Enabled || cp.Spec != j.Spec || cp.MissPolicy != j.MissPolicy || cp.Name != j.Name || !bytes.Equal(cp.Payload, j.Payload) {
-		cp.Miss = nil
-		cp.overdue = false
-		s.plan(&cp, s.now())
+	s.mu.Lock()
+	if s.jobs[id] != j || !sameDefinition(*j, original) {
+		s.mu.Unlock()
+		s.discardSecret(ref)
+		return Job{}, fmt.Errorf("job %s changed during update", id)
 	}
-	*j = cp
+	if sameDefinition(*j, edit) {
+		out := j.snapshot()
+		s.mu.Unlock()
+		return out, nil
+	}
+	before := *j
+	j.Spec, j.Enabled, j.Name, j.MissPolicy, j.Payload = edit.Spec, edit.Enabled, edit.Name, edit.MissPolicy, bytes.Clone(edit.Payload)
+	if j.IsWebhook() != before.IsWebhook() {
+		j.Secret, j.SecretRef = "", ref
+		if ref == "" {
+			j.Secret = secret
+		}
+	}
+	// Edits invalidate a pending approval but must not push a recurring
+	// deadline forward just because the owner changed the prompt or name.
+	j.Miss = nil
+	if before.Spec != j.Spec || before.Enabled != j.Enabled {
+		j.overdue = false
+		s.plan(j, s.now())
+	}
 	err := s.saveLocked()
 	if err != nil {
-		*j = old
+		*j = before
 	}
+	out := j.snapshot()
 	s.mu.Unlock()
-	Changed.Emit(s.c, struct{}{})
-	return cp, err
+	if err != nil {
+		s.discardSecret(ref)
+		return Job{}, err
+	}
+	if before.SecretRef != out.SecretRef {
+		s.discardSecret(before.SecretRef)
+	}
+	out.Secret = secret
+	s.changed()
+	return out, nil
+}
+
+func sameDefinition(a, b Job) bool {
+	return a.Spec == b.Spec && a.Enabled == b.Enabled && a.Name == b.Name && a.MissPolicy == b.MissPolicy && bytes.Equal(a.Payload, b.Payload)
 }
 
 // Remove deletes a job.
@@ -315,13 +272,9 @@ func (s *Service) Remove(id string) error {
 	}
 	delete(s.seen, id)
 	s.mu.Unlock()
-	if ref != "" {
-		if cs, ok := s.creds(); ok && cs != nil {
-			_ = cs.Delete(ref)
-		}
-	}
-	Changed.Emit(s.c, struct{}{})
-	return err
+	s.discardSecret(ref)
+	s.changed()
+	return nil
 }
 
 // Get returns a job.
@@ -332,7 +285,7 @@ func (s *Service) Get(id string) (Job, bool) {
 	if !ok {
 		return Job{}, false
 	}
-	return *j, true
+	return j.snapshot(), true
 }
 
 // List returns jobs, optionally filtered by owner.
@@ -342,7 +295,7 @@ func (s *Service) List(owner string) []Job {
 	var out []Job
 	for _, j := range s.listLocked() {
 		if owner == "" || j.Owner == owner {
-			out = append(out, j)
+			out = append(out, j.snapshot())
 		}
 	}
 	return out
@@ -351,229 +304,51 @@ func (s *Service) List(owner string) []Job {
 // Handle registers the handler for an owner kind (bound to ctx).
 func (s *Service) Handle(c *kernel.Context, owner string, h Handler) {
 	s.mu.Lock()
-	s.handlers[owner] = h
+	s.handlers[owner] = &h
 	s.mu.Unlock()
 	c.Defer(func() {
 		s.mu.Lock()
-		delete(s.handlers, owner)
+		if s.handlers[owner] == &h {
+			delete(s.handlers, owner)
+		}
 		s.mu.Unlock()
 	})
 }
 
-// Tick fires every due job (called each second by the plugin; tests call
-// it directly with a fake clock).
-func (s *Service) Tick(ctx context.Context) {
+// A webhook can be removed and recreated between authentication and
+// delivery. Bind the request to the key it actually authenticated with.
+type hookKey struct {
+	ref, secret string
+}
+
+func (j *Job) hookKey() hookKey { return hookKey{j.SecretRef, j.Secret} }
+
+func (s *Service) authenticate(ctx context.Context, id, secret string) (hookKey, bool) {
 	s.mu.Lock()
-	now := s.now()
-	var due []*Job
-	for _, j := range s.jobs {
-		if j.Enabled && !j.NextFire.IsZero() && !now.Before(j.NextFire) && s.handlers[j.Owner] != nil {
-			// A late tick or a replay can be just seconds before the next
-			// cron boundary. Keep the scheduled time for its delivery key.
-			if !j.LastFire.IsZero() && now.Sub(j.LastFire) < MinInterval {
-				continue
-			}
-			due = append(due, j)
-		}
+	j := s.jobs[id]
+	if j == nil || !j.IsWebhook() || secret == "" {
+		s.mu.Unlock()
+		return hookKey{}, false
 	}
-	sort.Slice(due, func(i, k int) bool { return due[i].NextFire.Before(due[k].NextFire) })
-	for _, j := range due {
-		s.dueLocked(ctx, j, now)
-	}
-	if len(due) > 0 {
-		_ = s.saveLocked()
-	}
+	key := j.hookKey()
 	s.mu.Unlock()
-	if len(due) > 0 {
-		Changed.Emit(s.c, struct{}{})
-	}
-}
-
-// deliverLocked records the key durably, then calls the handler.
-func (s *Service) deliverLocked(ctx context.Context, j *Job, f Firing, now time.Time) error {
-	if j.LastKey == f.Key && strings.HasPrefix(f.Key, j.ID+"@") {
-		return nil // already delivered
-	}
-	j.LastKey, j.LastFire = f.Key, now
-	j.Fires++
-	j.LastErr = "delivery interrupted before confirmation"
-	if err := s.saveLocked(); err != nil {
-		return fmt.Errorf("persist: %w", err)
-	}
-	h := s.handlers[j.Owner]
-	if h == nil {
-		j.LastErr = "no handler for " + j.Owner
-		return nil
-	}
-	f.Job = *j
-	err := func() (err error) {
-		defer func() {
-			if r := recover(); r != nil {
-				err = fmt.Errorf("handler panic: %v", r)
-			}
-		}()
-		return h(ctx, f)
-	}()
-	if err != nil {
-		j.LastErr = err.Error()
-	} else {
-		j.LastErr = ""
-	}
-	return nil
-}
-
-// Trigger fires a job now (manual "run now" or webhook). key may be empty.
-func (s *Service) Trigger(ctx context.Context, id, key string, body json.RawMessage) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := s.now()
-	j, ok := s.jobs[id]
-	if !ok {
-		return fmt.Errorf("job %s not found", id)
-	}
-	if !j.Enabled {
-		return errors.New("job is disabled")
-	}
-	seen := s.seen[id]
-	for k, t := range seen {
-		if now.Sub(t) > replayWindow {
-			delete(seen, k)
+	expected := key.secret
+	if key.ref != "" {
+		cs, ok := s.creds()
+		if !ok || cs == nil {
+			return hookKey{}, false
 		}
-	}
-	var digest string
-	if key == "" {
-		key = ids.New("", 8)
-	} else {
-		digest = keyDigest(j.ID + "#" + key)
-		if _, dup := seen[digest]; dup {
-			return nil
+		v, err := cs.Resolve(ctx, key.ref)
+		if err != nil {
+			return hookKey{}, false
 		}
-		if seen == nil {
-			seen = make(map[string]time.Time)
-			s.seen[id] = seen
-		}
-		// Persist the claim in the same atomic write as LastKey, before
-		// the handler runs. A failed write must allow the caller to retry.
-		seen[digest] = now
+		expected = v
 	}
-	key = j.ID + "#" + key
-	before := *j
-	if err := s.deliverLocked(ctx, j, Firing{Key: key, Scheduled: now, Body: body}, now); err != nil {
-		delete(seen, digest)
-		*j = before
-		return err
-	}
-	_ = s.saveLocked()
-	go Changed.Emit(s.c, struct{}{})
-	if j.LastErr != "" {
-		return errors.New(j.LastErr)
-	}
-	return nil
+	return key, subtle.ConstantTimeCompare([]byte(expected), []byte(secret)) == 1
 }
 
 // CheckSecret validates a webhook secret in constant time.
 func (s *Service) CheckSecret(id, secret string) bool {
-	j, ok := s.Get(id)
-	if !ok || !j.IsWebhook() {
-		return false
-	}
-	expected := j.Secret
-	if j.SecretRef != "" {
-		if cs, ok := s.creds(); ok && cs != nil {
-			if v, err := cs.Resolve(context.Background(), j.SecretRef); err == nil && v != "" {
-				expected = v
-			}
-		}
-	}
-	if expected == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(expected), []byte(secret)) == 1
-}
-
-// Plugin provides the schedule service. Config: {"dir": "${root}"}.
-var Plugin = kernel.Register(kernel.Spec{
-	Name:        "@crewbase/schedule",
-	Optional:    []string{credentials.ServiceKey},
-	Description: "Cron / interval / webhook triggers with idempotent delivery.",
-	Apply: func(c *kernel.Context) error {
-		cfg, err := kernel.Decode[struct {
-			Dir string `json:"dir"`
-		}](c)
-		if err != nil {
-			return err
-		}
-		s, err := New(c, cfg.Dir, nil)
-		if err != nil {
-			return err
-		}
-		c.GoLoop("schedule/tick", kernel.Supervised(func(ctx context.Context) {
-			t := time.NewTicker(time.Second)
-			defer t.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-t.C:
-					s.Tick(ctx)
-				}
-			}
-		}))
-		return c.Provide(ServiceKey, s)
-	},
-})
-
-// WebhookPlugin exposes POST /api/hooks/{id} (authenticated by the hook's
-// own secret via the X-Crewbase-Secret header, never the desktop token).
-var WebhookPlugin = kernel.Register(kernel.Spec{
-	Name:        "@crewbase/webhook",
-	Inject:      []string{gateway.ServiceKey, ServiceKey},
-	Description: "Webhook triggers on the gateway.",
-	Apply: func(c *kernel.Context) error {
-		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
-		s := kernel.Use[*Service](c, ServiceKey)
-		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/hooks/{id}", Public: true,
-			Validate: func(r *gateway.Request) error {
-				if !s.CheckSecret(r.Params["id"], r.HTTP.Header.Get("X-Crewbase-Secret")) {
-					return &gateway.Error{Status: 401, Code: "unauthorized", Message: "missing or invalid token"}
-				}
-				return nil
-			},
-			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
-				// Detach from the HTTP request: the handler only enqueues.
-				err := s.Trigger(context.WithoutCancel(ctx), r.Params["id"], r.HTTP.Header.Get("Idempotency-Key"), r.Body)
-				if err != nil {
-					return nil, gateway.Conflict("%v", err)
-				}
-				return map[string]bool{"accepted": true}, nil
-			}})
-		return nil
-	},
-})
-
-// MigratePayload upgrades an owner's persisted jobs before installing its
-// handler. Unlike a user edit this preserves deadlines and pending decisions.
-func (s *Service) MigratePayload(owner string, upgrade func(json.RawMessage) json.RawMessage) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	old := map[*Job]json.RawMessage{}
-	for _, j := range s.jobs {
-		if j.Owner != owner {
-			continue
-		}
-		if next := upgrade(bytes.Clone(j.Payload)); len(next) > 0 && !bytes.Equal(next, j.Payload) {
-			old[j] = j.Payload
-			j.Payload = next
-		}
-	}
-	if len(old) == 0 {
-		return nil
-	}
-	if err := s.saveLocked(); err != nil {
-		for j, b := range old {
-			j.Payload = b
-		}
-		return err
-	}
-	return nil
+	_, ok := s.authenticate(context.Background(), id, secret)
+	return ok
 }

@@ -41,13 +41,13 @@ func (s *Store) registerTools(reg *tools.Registry) {
 			"query": tools.Prop("string", "words to look for"),
 			"limit": tools.Prop("integer", "max results (default 10)"),
 		}, "query"),
-		Execute: func(_ context.Context, c tools.Call) (tools.Result, error) {
+		Execute: func(ctx context.Context, c tools.Call) (tools.Result, error) {
 			var a struct {
 				Query string `json:"query"`
 				Limit int    `json:"limit"`
 			}
 			_ = c.Decode(&a)
-			hits, err := s.SearchMemory(c.Agent, a.Query, a.Limit)
+			hits, err := s.searchAgent(ctx, SearchRequest{Kind: "memory", Agent: c.Agent, Query: a.Query, Limit: a.Limit})
 			if err != nil {
 				return tools.Errorf("memory_search: %v", err), nil
 			}
@@ -76,7 +76,7 @@ func (s *Store) registerTools(reg *tools.Registry) {
 			"session": tools.Prop("string", "restrict to one session id (optional)"),
 			"limit":   tools.Prop("integer", "max results (default 10, max 50)"),
 		}, "query"),
-		Execute: func(_ context.Context, c tools.Call) (tools.Result, error) {
+		Execute: func(ctx context.Context, c tools.Call) (tools.Result, error) {
 			var a struct {
 				Query   string `json:"query"`
 				Session string `json:"session"`
@@ -89,7 +89,7 @@ func (s *Store) registerTools(reg *tools.Registry) {
 				}
 				a.Session = c.Session.ID()
 			}
-			hits, err := s.SearchHistory(c.Agent, a.Query, a.Session, a.Limit)
+			hits, err := s.searchAgent(ctx, SearchRequest{Kind: "message", Agent: c.Agent, Query: a.Query, Limit: a.Limit, Session: a.Session})
 			if err != nil {
 				return tools.Errorf("history_search: %v", err), nil
 			}

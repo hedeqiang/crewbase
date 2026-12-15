@@ -594,11 +594,3 @@ func (s *Service) protectedBranch(branch string) bool {
 	}
 	return false
 }
-
-// teamOf is an agent's team ("" for one that is gone).
-func (s *Service) teamOf(id string) string {
-	if a, ok := s.agents.Get(id); ok {
-		return a.Spec().TeamID()
-	}
-	return ""
-}

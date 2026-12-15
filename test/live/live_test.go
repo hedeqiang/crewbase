@@ -3,7 +3,7 @@
 // Package live runs Crewbase end to end against real models served by a
 // local magpie gateway. It costs real tokens, so it only runs with
 //
-//	go test -tags live ./test/live -v
+//	make test-magpie
 //
 // CREWBASE_LIVE_MODELS overrides the chat matrix (comma separated refs).
 package live
@@ -12,7 +12,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/apps/launch"
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -34,12 +34,9 @@ import (
 const toolModel = "magpie/auto/claude-haiku-5-5"
 
 var chatModels = []string{
-	"magpie/auto/claude-haiku-5-5",
-	"magpie/linkrouter/claude-sonnet-5-5@low",
+	toolModel,
 	"magpie/deepseek/deepseek-flash",
-	"magpie/openai/gpt-6-luna",
-	"magpie/codex/gpt-5.6-luna",
-	"magpie/cursor/composer-2.5",
+	"magpie/codex/gpt-6-luna",
 }
 
 type env struct {
@@ -52,18 +49,14 @@ type env struct {
 func start(t *testing.T) *env { return startAt(t, t.TempDir(), "") }
 func startAt(t *testing.T, root, extra string) *env {
 	t.Helper()
-	req, _ := http.NewRequest("GET", magpie.DiscoverBaseURL()+"/api/hello", nil)
-	if resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req); err != nil {
-		t.Skip("magpie is not running")
-	} else {
-		resp.Body.Close()
+	// The live suite counts agent calls independently of background summaries.
+	if os.Getenv("CREWBASE_TEST_MAGPIE") == "1" {
+		extra += "\n- id: agent-brief\n  disabled: true\n"
 	}
 	patch := filepath.Join(root, "live.patch.yml")
-	os.WriteFile(patch, []byte(`
+	if err := os.WriteFile(patch, []byte(`
 - id: approval-desktop
   name: '@crewbase/approval-desktop'
-- id: llm-acp
-  disabled: true
 - id: llm-local
   disabled: true
 - id: agents
@@ -71,7 +64,9 @@ func startAt(t *testing.T, root, extra string) *env {
   config:
     root: `+root+`
     defaultModels: ['`+toolModel+`']
-`+extra), 0o600)
+`+extra), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	h, err := launch.Start(launch.Options{Profile: "sdk", Root: root, Patches: []string{patch}})
 	if err != nil {
 		t.Fatal(err)
@@ -83,8 +78,8 @@ func startAt(t *testing.T, root, extra string) *env {
 		}
 	}
 	r := h.Root()
-	if _, ok := kernel.Use[*llm.Registry](r, llm.ServiceKey).Get("magpie"); !ok {
-		t.Fatal("magpie adapter not registered")
+	if _, ok := kernel.Use[*llm.Registry](r, llm.ServiceKey).Get(magpie.ProviderID); !ok {
+		t.Fatalf("magpie adapter not registered at %s", magpie.DiscoverBaseURL())
 	}
 	return &env{h: h, root: root,
 		agents: kernel.Use[*agent.Registry](r, agent.ServiceKey),
@@ -122,23 +117,33 @@ func waitTurn(t *testing.T, a *agent.Agent, ss *session.Session, inputID string,
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		var started bool
-		for _, e := range ss.Events() {
-			if e.Type == session.TypeTurnStart && e.Agent == a.ID() {
-				var ts agentloop.TurnStart
-				e.Decode(&ts)
-				started = started || ts.Input == inputID
+		var msg session.AssistantMessage
+		var started, answered bool
+		for ev := range ss.All() {
+			if ev.Agent != a.ID() {
+				continue
 			}
-			if started && e.Type == session.TypeTurnEnd && e.Agent == a.ID() {
-				var te agentloop.TurnEnd
-				e.Decode(&te)
-				if te.Status != "completed" {
-					t.Fatalf("turn %s: %s", te.Status, te.Error)
+			switch ev.Type {
+			case session.TypeTurnStart:
+				var start agentloop.TurnStart
+				started = ev.Decode(&start) == nil && start.Input == inputID
+			case session.TypeAssistantMessage:
+				if started {
+					msg = session.AssistantMessage{}
+					answered = ev.Decode(&msg) == nil
 				}
-				last, _ := ss.Last(session.TypeAssistantMessage)
-				var m session.AssistantMessage
-				last.Decode(&m)
-				return m.Message.Text(), m
+			case session.TypeTurnEnd:
+				var end agentloop.TurnEnd
+				if ev.Decode(&end) != nil || end.InputID != inputID {
+					continue
+				}
+				if end.Status != "completed" {
+					t.Fatalf("turn %s: %s", end.Status, end.Error)
+				}
+				if !answered || msg.Model.Provider != magpie.ProviderID {
+					t.Fatalf("input %s has no Magpie reply (model %s)", inputID, msg.Model.Full())
+				}
+				return msg.Message.Text(), msg
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -169,7 +174,7 @@ func TestChatAcrossVendors(t *testing.T) {
 			a := e.newAgent(t, fmt.Sprintf("Echo%d", i), "test", m)
 			t0 := time.Now()
 			text, msg := ask(t, a, "Reply with exactly the word PONG and nothing else.", 2*time.Minute)
-			if !strings.Contains(strings.ToUpper(text), "PONG") {
+			if !strings.EqualFold(strings.TrimSpace(text), "PONG") {
 				t.Fatalf("reply %q", text)
 			}
 			if msg.Model.Full() != m {
@@ -289,14 +294,13 @@ func TestChannelHandoverWithRealModels(t *testing.T) {
 	}
 	b, _ := json.MarshalIndent(ss.Events(), "", " ")
 	t.Fatalf("no handover to Kai: %s", b[:min(len(b), 4000)])
-	_ = context.Background
 }
 
 func TestWorkflowWithApprovalGateAndParallelSteps(t *testing.T) {
 	e := start(t)
 	writer := e.newAgent(t, "Writer", "writes short copy", toolModel)
 	critic := e.newAgent(t, "Critic", "reviews copy", "magpie/deepseek/deepseek-flash")
-	editor := e.newAgent(t, "Editor", "finalises copy", "magpie/openai/gpt-6-luna")
+	editor := e.newAgent(t, "Editor", "finalises copy", "magpie/codex/gpt-6-luna")
 	wfs := kernel.Use[*workflows.Service](e.h.Root(), workflows.ServiceKey)
 	v, err := wfs.Create(workflows.Workflow{Name: "slogan", Trigger: "manual", Steps: []workflows.Step{
 		{ID: "draft", Kind: "agent", Agent: writer.ID(), Prompt: "Write one short slogan (max 8 words) for: {{input}}. Output only the slogan."},
@@ -316,6 +320,9 @@ func TestWorkflowWithApprovalGateAndParallelSteps(t *testing.T) {
 	}
 	deadline := time.Now().Add(3 * time.Minute)
 	for len(e.inbox.Pending()) == 0 && time.Now().Before(deadline) {
+		if current, err := wfs.Run(run.ID); err != nil || current.Done() {
+			t.Fatalf("run ended before reaching gate: %v %+v", err, current)
+		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	p := e.inbox.Pending()
@@ -323,7 +330,9 @@ func TestWorkflowWithApprovalGateAndParallelSteps(t *testing.T) {
 		t.Fatal("workflow gate did not ask for approval")
 	}
 	t.Logf("gate: %s", p[0].Summary)
-	e.inbox.Decide(p[0].CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce})
+	if !e.inbox.Decide(p[0].CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce}) {
+		t.Fatal("approval was not applied")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	done, err := wfs.Wait(ctx, run.ID)
@@ -333,8 +342,14 @@ func TestWorkflowWithApprovalGateAndParallelSteps(t *testing.T) {
 	for _, s := range done.Steps {
 		t.Logf("step %-7s %-9s %s", s.ID, s.Status, strings.ReplaceAll(s.Output, "\n", " "))
 	}
-	if strings.TrimSpace(done.Output) == "" {
-		t.Fatal("empty final output")
+	for id, a := range map[string]*agent.Agent{"draft": writer, "r1": critic, "r2": editor, "final": writer} {
+		s, ok := done.Step(id)
+		if !ok || s.Agent != a.ID() || s.Status != workflows.StatusCompleted || s.Truncated || strings.TrimSpace(s.Output) == "" {
+			t.Fatalf("missing or incomplete %s: %+v", id, s)
+		}
+		if id == "final" && done.Output != s.Output {
+			t.Fatal("workflow result differs from final step")
+		}
 	}
 }
 
@@ -343,12 +358,21 @@ func TestDelegateToSubagent(t *testing.T) {
 	lead := e.newAgent(t, "Lead", "team lead", toolModel)
 	text, _ := ask(t, lead, "Use the delegate tool to have a subagent compute 17*23 and reply with just the number. Then tell me the number it returned.", 3*time.Minute)
 	ss, _ := lead.Session()
-	if count(ss, "subagent/spawned") == 0 {
-		t.Fatal("no subagent was spawned")
+	ev, ok := ss.Last(subagent.TypeFinished)
+	var finished subagent.FinishedData
+	if !ok || ev.Decode(&finished) != nil || finished.StopReason != subagent.StopCompleted || finished.Receipt == nil || finished.Receipt.Calls < 1 || finished.Receipt.AnswerSeq <= 0 {
+		t.Fatalf("no completed child with a model receipt: %+v, lead replied %q", finished, text)
 	}
-	if !strings.Contains(text, "391") {
-		t.Fatalf("reply %q", text)
+	child, err := e.agents.Sessions().Get(finished.ChildSession)
+	if err != nil {
+		t.Fatal(err)
 	}
+	answer, ok := child.Last(session.TypeAssistantMessage)
+	var msg session.AssistantMessage
+	if !ok || answer.Agent != finished.Child || answer.Seq != finished.Receipt.AnswerSeq || answer.Decode(&msg) != nil || msg.Model.Provider != magpie.ProviderID || strings.TrimSpace(msg.Message.Text()) != "391" || !strings.Contains(text, "391") {
+		t.Fatalf("mismatched child receipt: %+v, child %q, lead %q", finished.Receipt, msg.Message.Text(), text)
+	}
+	t.Logf("child %s, reply #%d, %d model calls, %d tokens", msg.Model.Full(), answer.Seq, finished.Receipt.Calls, finished.Receipt.Tokens)
 	for _, a := range e.agents.List() {
 		if strings.Contains(a.ID(), "-sub-") {
 			t.Fatalf("ephemeral subagent %s not cleaned up", a.ID())

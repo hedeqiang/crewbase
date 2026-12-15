@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 const (
@@ -137,11 +138,11 @@ func (a *Adapter) fetchBalance(ctx context.Context, endpoint string) (llm.Quota,
 	}
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return llm.Quota{}, transportError(ctx, a.id, err, key)
+		return llm.Quota{}, common.TransportError(ctx, a.id, err, key)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return llm.Quota{}, httpError(a.id, resp, key)
+		return llm.Quota{}, common.HTTPError(a.id, resp, key)
 	}
 	var b deepseekBalance
 	if err := json.NewDecoder(resp.Body).Decode(&b); err != nil {

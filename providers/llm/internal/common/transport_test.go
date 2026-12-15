@@ -1,13 +1,16 @@
 package common
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -98,29 +101,49 @@ func TestNoHeadersNonStreamingUsesRequestTimeout(t *testing.T) {
 }
 
 func TestSlowButSteadyStreamIsNotCut(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		flushWrite(w, ": ping\n\n")
-		for range 8 {
-			time.Sleep(100 * time.Millisecond)
-			flushWrite(w, "data: x\n\n")
+	// Use the real HTTP transport over a pipe. With the clock controlled,
+	// scheduler delays on a busy host cannot turn a 100ms gap into a stall.
+	synctest.Test(t, func(t *testing.T) {
+		client, server := net.Pipe()
+		defer client.Close()
+		go func() {
+			defer server.Close()
+			req, err := http.ReadRequest(bufio.NewReader(server))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer req.Body.Close()
+			if _, err := io.WriteString(server, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: ping\n\n"); err != nil {
+				t.Error(err)
+				return
+			}
+			for range 8 {
+				time.Sleep(100 * time.Millisecond)
+				if _, err := io.WriteString(server, "data: x\n\n"); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+		c := NewHTTPClient("p", Timeouts{Header: 300 * time.Millisecond, Idle: 300 * time.Millisecond})
+		c.Transport.(*Transport).Base = &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) { return client, nil },
 		}
-	}))
-	defer srv.Close()
-	// the whole stream (~800ms) is longer than both limits; no single gap is
-	c := NewHTTPClient("p", Timeouts{Header: 300 * time.Millisecond, Idle: 300 * time.Millisecond})
-	resp, err := get(t, Streaming(context.Background()), c, srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("steady stream cut: %v", err)
-	}
-	if strings.Count(string(b), "data: x") != 8 {
-		t.Fatalf("body = %q", b)
-	}
+		start := time.Now()
+		resp, err := get(t, Streaming(t.Context()), c, "http://localhost/events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("steady stream cut: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed != 800*time.Millisecond || string(b) != ": ping\n\n"+strings.Repeat("data: x\n\n", 8) {
+			t.Fatalf("elapsed %s, body = %q", elapsed, b)
+		}
+	})
 }
 
 func TestSlowConsumerIsNotAStall(t *testing.T) {

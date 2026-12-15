@@ -71,10 +71,6 @@ func (f *fakeMagpie) handler() http.Handler {
 		}
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	})
-	mux.HandleFunc("/v1/embeddings", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"object":"list","data":[{"index":0,"embedding":[0.6,0.8]}],"usage":{"prompt_tokens":3}}`)
-	})
 	return mux
 }
 
@@ -110,11 +106,6 @@ func TestDiscoveryModelsStreamAndDisappear(t *testing.T) {
 	}
 	if emb := ms[3]; emb.ID != "x/embed" || emb.Kind != llm.KindEmbedding {
 		t.Fatalf("embedding model: %+v", emb)
-	}
-	if em, ok := ad.(llm.Embedder); !ok {
-		t.Fatal("magpie adapter must implement llm.Embedder")
-	} else if er, err := em.Embed(context.Background(), llm.EmbedRequest{Model: "x/embed", Input: []string{"hi"}}); err != nil || len(er.Vectors) != 1 || er.Vectors[0][0] != 0.6 {
-		t.Fatalf("magpie embed: %+v %v", er, err)
 	}
 	ms = []llm.ModelInfo{ms[0], ms[2]}
 	opus := ms[0]

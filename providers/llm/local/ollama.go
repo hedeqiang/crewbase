@@ -17,6 +17,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 var _ llm.Embedder = (*Ollama)(nil)
@@ -24,7 +25,7 @@ var _ llm.Embedder = (*Ollama)(nil)
 // Ollama is a native Ollama adapter (/api/chat, /api/tags, /api/show).
 type Ollama struct {
 	id, baseURL string
-	keys        keySource
+	keys        common.KeySource
 	numCtx      int
 	http        *http.Client
 
@@ -48,8 +49,8 @@ func NewOllama(c *kernel.Context, cfg ServerConfig) *Ollama {
 		id = "ollama"
 	}
 	return &Ollama{
-		id: id, baseURL: trimSlash(cfg.BaseURL), numCtx: cfg.NumCtx, http: newHTTPClient(id, cfg.TimeoutConfig.Resolve(localTimeouts)),
-		keys:     keySource{C: c, Literal: cfg.APIKey, Ref: cfg.APIKeyRef},
+		id: id, baseURL: common.TrimSlash(cfg.BaseURL), numCtx: cfg.NumCtx, http: common.NewHTTPClient(id, cfg.TimeoutConfig.Resolve(common.LocalTimeouts)),
+		keys:     common.KeySource{C: c, Literal: cfg.APIKey, Ref: cfg.APIKeyRef},
 		cacheTTL: 30 * time.Second, shown: map[string]showInfo{},
 	}
 }
@@ -91,11 +92,11 @@ func (o *Ollama) do(ctx context.Context, method, path string, body any) (*http.R
 	}
 	resp, err := o.http.Do(req)
 	if err != nil {
-		return nil, key, transportError(ctx, o.id, err, key)
+		return nil, key, common.TransportError(ctx, o.id, err, key)
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, key, httpError(o.id, resp, key)
+		return nil, key, common.HTTPError(o.id, resp, key)
 	}
 	return resp, key, nil
 }
@@ -240,7 +241,7 @@ type ollamaMessage struct {
 }
 
 func mapOllama(system string, msgs []llm.Message) []ollamaMessage {
-	names := toolNames(msgs)
+	names := common.ToolNames(msgs)
 	var out []ollamaMessage
 	if system != "" {
 		out = append(out, ollamaMessage{Role: "system", Content: system})
@@ -268,7 +269,7 @@ func mapOllama(system string, msgs []llm.Message) []ollamaMessage {
 				if tc := p.ToolCall; tc != nil {
 					var oc ollamaToolCall
 					oc.Function.Name = tc.Name
-					oc.Function.Arguments = argsObject(tc.Args)
+					oc.Function.Arguments = common.ArgsObject(tc.Args)
 					calls = append(calls, oc)
 				}
 			case "tool_result":
@@ -338,7 +339,7 @@ func (o *Ollama) body(req llm.Request) map[string]any {
 		tools := make([]map[string]any, 0, len(req.Tools))
 		for _, t := range req.Tools {
 			tools = append(tools, map[string]any{"type": "function", "function": map[string]any{
-				"name": t.Name, "description": t.Description, "parameters": schemaOrEmpty(t.Parameters),
+				"name": t.Name, "description": t.Description, "parameters": common.SchemaOrEmpty(t.Parameters),
 			}})
 		}
 		b["tools"] = tools
@@ -357,7 +358,7 @@ func (o *Ollama) body(req llm.Request) map[string]any {
 
 // Stream performs POST /api/chat with NDJSON streaming.
 func (o *Ollama) Stream(ctx context.Context, req llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
-	resp, key, err := o.do(streaming(ctx), http.MethodPost, "/api/chat", o.body(req))
+	resp, key, err := o.do(common.Streaming(ctx), http.MethodPost, "/api/chat", o.body(req))
 	if err != nil {
 		return llm.Response{}, err
 	}
@@ -379,7 +380,7 @@ func (o *Ollama) Stream(ctx context.Context, req llm.Request, onChunk func(llm.C
 			continue
 		}
 		if cl.Error != "" {
-			return llm.Response{}, classify(o.id, 0, nil, cl.Error, "", key)
+			return llm.Response{}, common.Classify(o.id, 0, nil, cl.Error, "", key)
 		}
 		if t := cl.Message.Thinking; t != "" {
 			thinking.WriteString(t)
@@ -398,7 +399,7 @@ func (o *Ollama) Stream(ctx context.Context, req llm.Request, onChunk func(llm.C
 			if id == "" {
 				id = fmt.Sprintf("call_%s_%d", o.id, o.seq.Add(1))
 			}
-			c := &llm.ToolCall{ID: id, Name: tc.Function.Name, Args: normalizeArgs(string(tc.Function.Arguments))}
+			c := &llm.ToolCall{ID: id, Name: tc.Function.Name, Args: common.NormalizeArgs(string(tc.Function.Arguments))}
 			calls = append(calls, c)
 			if err := onChunk(llm.Chunk{Type: "tool_call", ToolCall: c}); err != nil {
 				return llm.Response{}, err
@@ -411,7 +412,7 @@ func (o *Ollama) Stream(ctx context.Context, req llm.Request, onChunk func(llm.C
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return llm.Response{}, streamReadError(ctx, o.id, err)
+		return llm.Response{}, common.StreamReadError(ctx, o.id, err)
 	}
 	if !done {
 		if ctx.Err() != nil {
@@ -436,7 +437,7 @@ func (o *Ollama) Stream(ctx context.Context, req llm.Request, onChunk func(llm.C
 	case reason == "length":
 		stop = "max_tokens"
 	}
-	return llm.Response{Message: msg, Usage: estimateUsage(usage, req, msg), StopReason: stop}, nil
+	return llm.Response{Message: msg, Usage: common.EstimateUsage(usage, req, msg), StopReason: stop}, nil
 }
 
 // ---- embeddings ----
@@ -473,12 +474,12 @@ func (o *Ollama) Embed(ctx context.Context, req llm.EmbedRequest) (llm.EmbedResp
 		if !strings.Contains(lower, "model") {
 			return o.embedLegacy(ctx, req)
 		}
-		msg, code, _ := parseErrorBody(raw)
-		return llm.EmbedResponse{}, classify(o.id, resp.StatusCode, resp.Header, msg, code, key)
+		msg, code, _ := common.ParseErrorBody(raw)
+		return llm.EmbedResponse{}, common.Classify(o.id, resp.StatusCode, resp.Header, msg, code, key)
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return llm.EmbedResponse{}, httpError(o.id, resp, key)
+		return llm.EmbedResponse{}, common.HTTPError(o.id, resp, key)
 	}
 	defer resp.Body.Close()
 	var er struct {
@@ -559,7 +560,7 @@ func (o *Ollama) doRaw(ctx context.Context, method, path string, body any) (*htt
 	}
 	resp, err := o.http.Do(req)
 	if err != nil {
-		return nil, key, transportError(ctx, o.id, err, key)
+		return nil, key, common.TransportError(ctx, o.id, err, key)
 	}
 	return resp, key, nil
 }

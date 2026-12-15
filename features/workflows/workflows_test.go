@@ -378,7 +378,7 @@ func TestScheduledAndWebhookTriggers(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 
-	// switching to a webhook replaces the job and returns the secret once
+	// Switching to a webhook keeps the job and returns the secret once.
 	wh := wf.Workflow
 	wh.Trigger = workflows.TriggerWebhook
 	v, err := e.svc.Update(wf.ID, wh)
@@ -389,6 +389,7 @@ func TestScheduledAndWebhookTriggers(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	// back to manual removes the job
+	wh = v.Workflow
 	wh.Trigger = ""
 	if v, _ = e.svc.Update(wf.ID, wh); v.Job != "" || len(e.sched.List(workflows.Owner)) != 0 {
 		t.Fatalf("%+v", v)

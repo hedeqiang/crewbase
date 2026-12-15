@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 // Media limits.
@@ -72,11 +73,11 @@ func (a *Adapter) do(ctx context.Context, method, path string, body io.Reader, c
 	}
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return nil, key, transportError(ctx, a.id, err, key)
+		return nil, key, common.TransportError(ctx, a.id, err, key)
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, key, httpError(a.id, resp, key)
+		return nil, key, common.HTTPError(a.id, resp, key)
 	}
 	return resp, key, nil
 }
@@ -102,13 +103,13 @@ func (a *Adapter) doJSON(ctx context.Context, method, path string, in, out any, 
 func (a *Adapter) decode(ctx context.Context, resp *http.Response, out any, limit int64, key string) error {
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return streamReadError(ctx, a.id, err)
+		return common.StreamReadError(ctx, a.id, err)
 	}
 	if int64(len(b)) > limit {
 		return &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "response too large"}
 	}
 	if err := json.Unmarshal(b, out); err != nil {
-		return &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: sanitize("unexpected response: "+err.Error(), key)}
+		return &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: common.Sanitize("unexpected response: "+err.Error(), key)}
 	}
 	return nil
 }
@@ -264,7 +265,7 @@ func (a *Adapter) fetchURL(ctx context.Context, raw string, limit int64) ([]byte
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return nil, transportError(ctx, a.id, err, "")
+		return nil, common.TransportError(ctx, a.id, err, "")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
@@ -272,7 +273,7 @@ func (a *Adapter) fetchURL(ctx context.Context, raw string, limit int64) ([]byte
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, streamReadError(ctx, a.id, err)
+		return nil, common.StreamReadError(ctx, a.id, err)
 	}
 	if int64(len(b)) > limit {
 		return nil, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "the result is too large"}

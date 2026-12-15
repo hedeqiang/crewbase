@@ -2,36 +2,16 @@ package agentloop_test
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
-	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/llm/mock"
 )
-
-type recCompactor struct {
-	mu      sync.Mutex
-	reasons []string
-}
-
-func (r *recCompactor) Compact(_ context.Context, _ *agent.Agent, _ *session.Session, _ llm.ModelRef, reason string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.reasons = append(r.reasons, reason)
-	return nil
-}
-
-func (r *recCompactor) count() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return len(r.reasons)
-}
 
 func noop(context.Context, tools.Call) (tools.Result, error) { return tools.Result{Content: "ok"}, nil }
 

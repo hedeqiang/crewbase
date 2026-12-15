@@ -29,18 +29,25 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/hedeqiang/crewbase/features/internal/npmruntime"
+
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
+
+// Package is the npm package of the runtime.
+const Package = "@openartifactsai/cli"
+
+// MinNode is the oldest Node the runtime runs on.
+var MinNode = [3]int{22, 18, 0}
 
 // ServiceKey is the key of the service (*Service).
 const ServiceKey = "open-artifact"
@@ -67,19 +74,19 @@ type state struct {
 
 // Status is what the settings page shows.
 type Status struct {
-	Enabled   bool     `json:"enabled"`
-	Installed []string `json:"installed"`
-	Version   string   `json:"version,omitempty"` // in use
-	Latest    string   `json:"latest,omitempty"`
-	Node      NodeInfo `json:"node"`
-	Running   bool     `json:"running"`
-	Daemon    string   `json:"daemon,omitempty"` // the daemon's version
-	Error     string   `json:"error,omitempty"`
-	Home      string   `json:"home"`
-	HomeURL   string   `json:"homeUrl,omitempty"` // the daemon's home page (the library)
-	Tools     []string `json:"tools,omitempty"`
-	Sessions  int      `json:"sessions"`
-	Busy      string   `json:"busy,omitempty"` // installing | updating
+	Enabled   bool                `json:"enabled"`
+	Installed []string            `json:"installed"`
+	Version   string              `json:"version,omitempty"` // in use
+	Latest    string              `json:"latest,omitempty"`
+	Node      npmruntime.NodeInfo `json:"node"`
+	Running   bool                `json:"running"`
+	Daemon    string              `json:"daemon,omitempty"` // the daemon's version
+	Error     string              `json:"error,omitempty"`
+	Home      string              `json:"home"`
+	HomeURL   string              `json:"homeUrl,omitempty"` // the daemon's home page (the library)
+	Tools     []string            `json:"tools,omitempty"`
+	Sessions  int                 `json:"sessions"`
+	Busy      string              `json:"busy,omitempty"` // installing | updating
 }
 
 // toolDef is a tool as tools.list gives it.
@@ -102,12 +109,11 @@ type att struct {
 
 // Service is the Open Artifact integration.
 type Service struct {
-	c      *kernel.Context
-	cfg    Config
-	apps   string
-	agents *agent.Registry
-	reg    *tools.Registry
-	client *http.Client
+	c       *kernel.Context
+	cfg     Config
+	runtime *npmruntime.Runtime
+	agents  *agent.Registry
+	reg     *tools.Registry
 
 	mu       sync.Mutex
 	st       state
@@ -121,15 +127,18 @@ type Service struct {
 }
 
 func newService(c *kernel.Context, cfg Config, agents *agent.Registry, reg *tools.Registry) (*Service, error) {
-	if cfg.Registry == "" {
-		cfg.Registry = "https://registry.npmjs.org"
+	s := &Service{
+		c: c, cfg: cfg, agents: agents, reg: reg, kick: make(chan struct{}, 1),
+		runtime: &npmruntime.Runtime{
+			Package: Package, MinNode: MinNode, Registry: cfg.Registry, NodePath: cfg.Node,
+			Dir: filepath.Join(cfg.Dir, "apps", "open-artifact"), Entry: "scripts/open-artifacts.mjs",
+		},
+		attached: map[string]att{}, roots: map[string]string{},
 	}
-	s := &Service{c: c, cfg: cfg, apps: filepath.Join(cfg.Dir, "apps", "open-artifact"), agents: agents, reg: reg,
-		client: &http.Client{Timeout: 10 * time.Minute}, attached: map[string]att{}, roots: map[string]string{}, kick: make(chan struct{}, 1)}
-	if err := os.MkdirAll(s.apps, 0o755); err != nil {
+	if err := os.MkdirAll(s.runtime.Dir, 0o755); err != nil {
 		return nil, err
 	}
-	if b, err := os.ReadFile(filepath.Join(s.apps, "state.json")); err == nil {
+	if b, err := os.ReadFile(filepath.Join(s.runtime.Dir, "state.json")); err == nil {
 		_ = json.Unmarshal(b, &s.st)
 	}
 	return s, nil
@@ -137,7 +146,7 @@ func newService(c *kernel.Context, cfg Config, agents *agent.Registry, reg *tool
 
 func (s *Service) saveLocked() error {
 	b, _ := json.MarshalIndent(s.st, "", "  ")
-	return atomicfile.WriteFile(filepath.Join(s.apps, "state.json"), b, 0o600)
+	return atomicfile.WriteFile(filepath.Join(s.runtime.Dir, "state.json"), b, 0o600)
 }
 
 func (s *Service) wake() {
@@ -182,11 +191,8 @@ func (s *Service) Status(ctx context.Context) Status {
 	st.Enabled, st.Version = s.st.Enabled, s.st.Version
 	st.Sessions = len(s.attached)
 	s.mu.Unlock()
-	st.Installed = installed(s.apps)
-	if st.Installed == nil {
-		st.Installed = []string{}
-	}
-	st.Node = findNode(ctx, s.cfg.Node)
+	st.Installed = s.runtime.Installed()
+	st.Node = s.runtime.Node(ctx)
 	st.Home = s.home()
 	if st.Running {
 		st.HomeURL = s.homeURL()
@@ -196,14 +202,14 @@ func (s *Service) Status(ctx context.Context) Status {
 
 // Latest asks the registry for the newest version.
 func (s *Service) Latest(ctx context.Context) (string, error) {
-	rel, err := latest(ctx, s.client, s.cfg.Registry, "")
+	version, err := s.runtime.Latest(ctx)
 	if err != nil {
 		return "", err
 	}
 	s.mu.Lock()
-	s.status.Latest = rel.Version
+	s.status.Latest = version
 	s.mu.Unlock()
-	return rel.Version, nil
+	return version, nil
 }
 
 // Install downloads a version ("" = the latest), switches to it and turns
@@ -216,59 +222,27 @@ func (s *Service) Install(ctx context.Context, version string) (Status, error) {
 	}
 	s.status.Busy = "installing"
 	s.mu.Unlock()
-	err := s.install(ctx, version)
+
+	selected, err := s.runtime.Install(ctx, version)
+	s.mu.Lock()
+	if err == nil {
+		prev := s.st
+		s.st.Version, s.st.Enabled = selected, true
+		if err = s.saveLocked(); err != nil {
+			s.st = prev
+		} else {
+			s.status.Latest, s.status.Error = "", ""
+		}
+	}
+	s.mu.Unlock()
+	if err == nil {
+		s.runtime.Prune(selected)
+		s.restart()
+	}
 	s.mu.Lock()
 	s.status.Busy = ""
 	s.mu.Unlock()
 	return s.Status(ctx), err
-}
-
-func (s *Service) install(ctx context.Context, version string) error {
-	if n := findNode(ctx, s.cfg.Node); !n.OK {
-		return errors.New(n.Problem)
-	}
-	rel, err := latest(ctx, s.client, s.cfg.Registry, version)
-	if err != nil {
-		return err
-	}
-	_, err = install(ctx, s.client, s.apps, rel)
-	// the latest was published moments ago and is not downloadable yet: the
-	// version before it now (it is offered as an update once it is there)
-	for _, o := range rel.Older {
-		if version != "" || !errors.Is(err, errNotYet) {
-			break
-		}
-		if _, err = install(ctx, s.client, s.apps, o); err == nil {
-			rel.Version = o.Version
-		}
-	}
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.st.Version, s.st.Enabled = rel.Version, true
-	s.status.Latest = ""
-	err = s.saveLocked()
-	s.mu.Unlock()
-	s.prune(rel.Version)
-	s.restart()
-	return err
-}
-
-// prune keeps the version in use and the one before it.
-func (s *Service) prune(keep string) {
-	vs := installed(s.apps)
-	kept := 0
-	for _, v := range vs {
-		if v == keep {
-			continue
-		}
-		if kept < 1 {
-			kept++
-			continue
-		}
-		_ = os.RemoveAll(filepath.Join(s.apps, v))
-	}
 }
 
 // SetEnabled turns the integration on or off.
@@ -294,36 +268,24 @@ func (s *Service) restart() {
 
 // ---------------------------------------------------------------- the loop
 
-func (s *Service) runtimeDir() string {
-	s.mu.Lock()
-	v := s.st.Version
-	s.mu.Unlock()
-	if v == "" {
-		return ""
-	}
-	d := filepath.Join(s.apps, v)
-	if ok, _ := runtimeAt(d); !ok {
-		return ""
-	}
-	return d
-}
-
 func (s *Service) loop(ctx context.Context) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		s.mu.Lock()
-		on := s.st.Enabled
+		on, version := s.st.Enabled, s.st.Version
 		s.mu.Unlock()
-		dir := s.runtimeDir()
-		node := findNode(ctx, s.cfg.Node)
-		if !on || dir == "" || !node.OK {
-			if !on {
-				s.dropTools()
+		var mod npmruntime.Module
+		var node npmruntime.NodeInfo
+		if on {
+			mod = s.runtime.Resolve(version)
+			if mod.Script != "" {
+				node = s.runtime.Node(ctx)
 			}
-			s.setDown("")
-			if on && dir != "" && !node.OK {
-				s.setDown(node.Problem)
-			}
+		} else {
+			s.dropTools()
+		}
+		if !node.OK {
+			s.setDown(node.Problem)
 			select {
 			case <-ctx.Done():
 				return
@@ -333,7 +295,7 @@ func (s *Service) loop(ctx context.Context) {
 			continue
 		}
 		start := time.Now()
-		err := s.session(ctx, node.Path, dir)
+		err := s.session(ctx, node.Path, mod)
 		s.setDown(errText(err))
 		if ctx.Err() != nil {
 			return
@@ -367,16 +329,12 @@ func (s *Service) setDown(why string) {
 }
 
 // session runs one bridge until it ends.
-func (s *Service) session(ctx context.Context, node, dir string) error {
-	script, err := runtimeScript(dir)
-	if err != nil {
-		return err
-	}
+func (s *Service) session(ctx context.Context, node string, mod npmruntime.Module) error {
 	env := os.Environ()
 	if s.cfg.Home != "" {
 		env = append(env, "OPEN_ARTIFACTS_HOME="+s.cfg.Home)
 	}
-	logf, _ := os.OpenFile(filepath.Join(s.apps, "bridge.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	logf, _ := os.OpenFile(filepath.Join(s.runtime.Dir, "bridge.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	var errw io.Writer = io.Discard
 	if logf != nil {
 		defer logf.Close()
@@ -384,15 +342,15 @@ func (s *Service) session(ctx context.Context, node, dir string) error {
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	c, err := startConn(cctx, []string{node, script, "harness", "--stdio", "--harness", Harness},
-		env, s.apps, s.handle, s.notify, errw)
+	c, err := startConn(cctx, []string{node, mod.Script, "harness", "--stdio", "--harness", Harness},
+		env, s.runtime.Dir, s.handle, s.notify, errw)
 	if err != nil {
 		return err
 	}
 	defer c.close()
 	hctx, hcancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer hcancel()
-	hello, err := c.call(hctx, "hello", s.helloParams(dir))
+	hello, err := c.call(hctx, "hello", s.helloParams(mod))
 	if err != nil {
 		return fmt.Errorf("hello: %w", err)
 	}
@@ -426,15 +384,7 @@ func (s *Service) session(ctx context.Context, node, dir string) error {
 	}
 }
 
-func (s *Service) helloParams(dir string) map[string]any {
-	ver := ""
-	if b, err := os.ReadFile(filepath.Join(dir, "package.json")); err == nil {
-		var p struct {
-			Version string `json:"version"`
-		}
-		_ = json.Unmarshal(b, &p)
-		ver = p.Version
-	}
+func (s *Service) helloParams(mod npmruntime.Module) map[string]any {
 	// no origins declared: the page works in the 预览 frame as it is, and
 	// declaring some would make the daemon refuse other apps' frames
 	open := map[string]any{"embed": "frame", "remote": "deny"}
@@ -453,7 +403,7 @@ func (s *Service) helloParams(dir string) map[string]any {
 			"rules": "In Crewbase the Artifact, ArtifactData and ArtifactComments tools load on demand: if they are not in your tools yet, find them with tool_search (query \"artifact\") first. " +
 				"Keep artifacts inside your workspace (the default folder is). Pages open in the person's 预览 panel.",
 		},
-		"runtime": map[string]any{"dir": dir, "version": ver},
+		"runtime": map[string]any{"dir": mod.Dir, "version": mod.Version},
 		"kit":     map[string]any{"name": "crewbase", "version": "1"},
 	}
 }

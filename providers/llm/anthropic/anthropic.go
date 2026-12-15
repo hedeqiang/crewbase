@@ -38,6 +38,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 // DefaultModel is used when a request names no model.
@@ -80,7 +81,7 @@ type modelMeta struct {
 // Adapter is one Anthropic provider instance.
 type Adapter struct {
 	id, baseURL, defModel string
-	keys                  keySource
+	keys                  common.KeySource
 	headers               map[string]string
 	static                []ModelSpec
 	maxTokens             int
@@ -101,9 +102,9 @@ func New(c *kernel.Context, pc ProviderConfig) *Adapter {
 		pc.ID = "anthropic"
 	}
 	a := &Adapter{
-		id: pc.ID, baseURL: trimSlash(pc.BaseURL), defModel: pc.DefaultModel, headers: pc.Headers, static: pc.Models,
+		id: pc.ID, baseURL: common.TrimSlash(pc.BaseURL), defModel: pc.DefaultModel, headers: pc.Headers, static: pc.Models,
 		maxTokens: pc.MaxTokens, thinking: true, cache: true, toolSearch: pc.ToolSearch,
-		httpClient: newHTTPClient(pc.ID, pc.TimeoutConfig.Resolve(defaultTimeouts)),
+		httpClient: common.NewHTTPClient(pc.ID, pc.TimeoutConfig.Resolve(common.DefaultTimeouts)),
 		cacheTTL:   5 * time.Minute, meta: map[string]modelMeta{},
 	}
 	if a.baseURL == "" {
@@ -126,7 +127,7 @@ func New(c *kernel.Context, pc ProviderConfig) *Adapter {
 	if env == "" && pc.ID == "anthropic" {
 		env = "ANTHROPIC_API_KEY"
 	}
-	a.keys = keySource{C: c, Literal: pc.APIKey, Ref: pc.APIKeyRef, Env: env}
+	a.keys = common.KeySource{C: c, Literal: pc.APIKey, Ref: pc.APIKeyRef, Env: env}
 	if pc.APIKey == "" && pc.APIKeyRef == "" {
 		a.keys.DefRef = "vault:crewbase/" + pc.ID
 	}
@@ -300,7 +301,7 @@ func (a *Adapter) mapMessages(msgs []llm.Message) []sdk.MessageParam {
 						blocks = append(blocks, b)
 						continue
 					}
-					blocks = append(blocks, sdk.NewToolUseBlock(p.ToolCall.ID, argsObject(p.ToolCall.Args), p.ToolCall.Name))
+					blocks = append(blocks, sdk.NewToolUseBlock(p.ToolCall.ID, common.ArgsObject(p.ToolCall.Args), p.ToolCall.Name))
 				}
 			case "tool_result":
 				if r := p.ToolResult; r != nil {
@@ -428,7 +429,7 @@ func (a *Adapter) params(req llm.Request) sdk.MessageNewParams {
 			searching = true
 			p.Tools = append(p.Tools, toolSearchEntry())
 		}
-		schema := schemaOrEmpty(t.Parameters)
+		schema := common.SchemaOrEmpty(t.Parameters)
 		is := sdk.ToolInputSchemaParam{Properties: schema["properties"], ExtraFields: map[string]any{}}
 		if r, ok := schema["required"].([]string); ok {
 			is.Required = r
@@ -484,7 +485,7 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	if err != nil {
 		return llm.Response{}, err
 	}
-	stream := cl.Messages.NewStreaming(streaming(ctx), a.params(req))
+	stream := cl.Messages.NewStreaming(common.Streaming(ctx), a.params(req))
 	defer stream.Close()
 
 	var acc sdk.Message
@@ -492,7 +493,7 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	for stream.Next() {
 		ev := stream.Current()
 		if err := acc.Accumulate(ev); err != nil {
-			return llm.Response{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "malformed stream: " + sanitize(err.Error(), key)}
+			return llm.Response{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "malformed stream: " + common.Sanitize(err.Error(), key)}
 		}
 		var ch *llm.Chunk
 		switch ev.Type {
@@ -506,7 +507,7 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 		case "content_block_stop":
 			if i := int(ev.Index); i < len(acc.Content) && acc.Content[i].Type == "tool_use" {
 				b := acc.Content[i]
-				tc := llm.ToolCall{ID: b.ID, Name: b.Name, Args: normalizeArgs(string(b.Input))}
+				tc := llm.ToolCall{ID: b.ID, Name: b.Name, Args: common.NormalizeArgs(string(b.Input))}
 				if b.ToolsetName == toolsetName {
 					tc = nativeCall(b.ID, b.Name, b.Input, acc.ID)
 				}
@@ -552,7 +553,7 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 				msg.Parts = append(msg.Parts, llm.Part{Type: "text", Text: b.Text})
 			}
 		case "tool_use":
-			tc := llm.ToolCall{ID: b.ID, Name: b.Name, Args: normalizeArgs(string(b.Input))}
+			tc := llm.ToolCall{ID: b.ID, Name: b.Name, Args: common.NormalizeArgs(string(b.Input))}
 			if b.ToolsetName == toolsetName {
 				// several members per turn: one batch, run in order
 				tc = nativeCall(b.ID, b.Name, b.Input, acc.ID)
@@ -575,7 +576,7 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	if len(msg.ToolCalls()) > 0 {
 		stop = "tool_use"
 	}
-	return llm.Response{Message: msg, Usage: estimateUsage(usage, req, msg), StopReason: stop}, nil
+	return llm.Response{Message: msg, Usage: common.EstimateUsage(usage, req, msg), StopReason: stop}, nil
 }
 
 // streamStatus maps Anthropic error types to HTTP statuses for errors that
@@ -606,24 +607,24 @@ func (a *Adapter) classifyErr(ctx context.Context, err error, key string) error 
 		if ae.Response != nil {
 			h = ae.Response.Header
 		}
-		return classify(a.id, status, h, msg, typ, key)
+		return common.Classify(a.id, status, h, msg, typ, key)
 	}
 	var le *llm.Error
 	if errors.As(err, &le) {
 		return le
 	}
 	if strings.Contains(err.Error(), "received error while streaming") {
-		msg, code, _ := parseErrorBody([]byte(strings.TrimSpace(strings.TrimPrefix(err.Error(), "received error while streaming:"))))
-		return classify(a.id, 0, nil, msg, code, key)
+		msg, code, _ := common.ParseErrorBody([]byte(strings.TrimSpace(strings.TrimPrefix(err.Error(), "received error while streaming:"))))
+		return common.Classify(a.id, 0, nil, msg, code, key)
 	}
-	return transportError(ctx, a.id, err, key)
+	return common.TransportError(ctx, a.id, err, key)
 }
 
 func extractMessage(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	msg, _, _ := parseErrorBody([]byte(raw))
+	msg, _, _ := common.ParseErrorBody([]byte(raw))
 	if json.Valid([]byte(msg)) {
 		return ""
 	}

@@ -3,11 +3,10 @@
 import { Skeleton } from "../../Skeleton";
 import { Fragment, useState, type ReactNode } from "react";
 import { AgentDocsDialog, AgentDocsIcon, useAgentDocs } from "../AgentDocs";
-import { OpenArtifactDialog, OpenArtifactIcon, oaInstalled, useOpenArtifact } from "../OpenArtifact";
-import { ArtideckDialog, ArtideckIcon, adkInstalled, useArtideck } from "../Artideck";
+import { ArtifactDialog, ArtifactIcon, useArtifactApp } from "../ArtifactApps";
 import { LarkDialog, LarkIcon, useLark } from "../Lark";
 import { Check, ClipboardPaste, ExternalLink, LogIn } from "lucide-react";
-import { API, openExternal, type MarketEntry } from "../../../api";
+import { API, installedVersion, openExternal, type MarketEntry } from "../../../api";
 import { t } from "../../../i18n";
 import { isComposing } from "../../../ime";
 import { refreshAgentDocs, toast, toastError, useStore } from "../../../store";
@@ -73,10 +72,9 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
   const [dialog, setDialog] = useState<CatItem | null>(null);
   const docs = useAgentDocs();
   const [docsOpen, setDocsOpen] = useState(false);
-  const oa = useOpenArtifact(15_000);
-  const [oaOpen, setOaOpen] = useState(false);
-  const adk = useArtideck(15_000);
-  const [adkOpen, setAdkOpen] = useState(false);
+  const [appOpen, setAppOpen] = useState<"oa" | "adk" | null>(null);
+  const oa = useArtifactApp("openArtifact", appOpen === "oa" ? 4000 : 15_000);
+  const adk = useArtifactApp("artideck", appOpen === "adk" ? 4000 : 15_000);
   const lark = useLark(15_000);
   const [larkOpen, setLarkOpen] = useState(false);
   const servers = d.servers ?? [];
@@ -240,34 +238,23 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
     onAct: () => setDocsOpen(true),
     manage: true,
   };
-  const oaShown = (kind === "all" || kind === "mcp") && matches(q, "Open Artifact", t("oa.short"), "幻灯片 slides 设计 design 白板 whiteboard 表格 sheet ppt");
-  const oaRow: Row = {
-    key: "app:open-artifact",
-    name: "Open Artifact",
-    desc: t("oa.short"),
-    icon: <OpenArtifactIcon />,
-    badge: { label: t("oa.badge"), tone: "" as const },
-    verb: "add",
-    version: oaInstalled(oa.st) ? oa.st!.version : undefined,
-    state: oa.st?.busy ? "busy" : oaInstalled(oa.st) ? (oa.st!.enabled && oa.st!.error ? "error" : "added") : "idle",
-    error: oa.st?.enabled && oa.st.error ? oa.st.error : undefined,
-    onAct: () => setOaOpen(true),
-    manage: true,
-  };
-  const adkShown = (kind === "all" || kind === "mcp") && matches(q, "Artideck", t("adk.short"), "artboard 画板 原型 document 评审 whiteboard 白板 html slides report storyboard verify 验收 ryugi workflow 工作流");
-  const adkRow: Row = {
-    key: "app:artideck",
-    name: "Artideck",
-    desc: t("adk.short"),
-    icon: <ArtideckIcon />,
-    badge: { label: t("adk.badge"), tone: "" as const },
-    verb: "add",
-    version: adkInstalled(adk.st) ? adk.st!.version : undefined,
-    state: adk.st?.busy ? "busy" : adkInstalled(adk.st) ? (adk.st!.enabled && adk.st!.error ? "error" : "added") : "idle",
-    error: adk.st?.enabled && adk.st.error ? adk.st.error : undefined,
-    onAct: () => setAdkOpen(true),
-    manage: true,
-  };
+  const artifactRows: Row[] = [];
+  for (const app of [oa, adk]) {
+    const { st, key, name } = app;
+    const desc = t(`${key}.short`);
+    const terms = key === "oa" ? "幻灯片 slides 设计 design 白板 whiteboard 表格 sheet ppt" : "artboard 画板 原型 document 评审 whiteboard 白板 html slides report storyboard verify 验收 ryugi workflow 工作流";
+    if ((kind !== "all" && kind !== "mcp") || !matches(q, name, desc, terms)) continue;
+    const version = installedVersion(st);
+    const error = st?.enabled ? st.error : undefined;
+    artifactRows.push({
+      key: key === "oa" ? "app:open-artifact" : "app:artideck",
+      name, desc, icon: <ArtifactIcon app={app} />,
+      badge: { label: t(`${key}.badge`), tone: "" },
+      verb: "add", version, error, manage: true,
+      state: st?.busy ? "busy" : !version ? "idle" : error ? "error" : "added",
+      onAct: () => setAppOpen(key),
+    });
+  }
   const larkShown = (kind === "all" || kind === "mcp") && matches(q, t("lark.title"), "Lark CLI", "Feishu CLI", "飞书", t("lark.short"), "lark feishu calendar doc docs base bitable sheets slides drive mail task wiki meeting approval okr im");
   const larkRow: Row = {
     key: "app:lark",
@@ -282,7 +269,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
     onAct: () => setLarkOpen(true),
     manage: true,
   };
-  const apps = [...(docsShown ? [docsRow] : []), ...(oaShown ? [oaRow] : []), ...(adkShown ? [adkRow] : []), ...(larkShown ? [larkRow] : [])];
+  const apps = [...(docsShown ? [docsRow] : []), ...artifactRows, ...(larkShown ? [larkRow] : [])];
   return (
     <>
       {!q && <PasteHero onPaste={onPaste} />}
@@ -320,8 +307,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
             docs.setSt(x);
             void refreshAgentDocs();
           }} />}
-      {oaOpen && <OpenArtifactDialog onClose={() => setOaOpen(false)} />}
-      {adkOpen && <ArtideckDialog onClose={() => setAdkOpen(false)} />}
+      {appOpen && <ArtifactDialog app={appOpen === "oa" ? oa : adk} onClose={() => setAppOpen(null)} />}
       {larkOpen && <LarkDialog onClose={() => setLarkOpen(false)} onChanged={lark.setSt} />}
       {dialog && <ConnectDialog item={dialog} target={target} servers={servers} onClose={() => setDialog(null)} onChanged={reload} onSignIn={onSignIn} />}
     </>

@@ -3,6 +3,7 @@ package vecindex
 import (
 	"container/heap"
 	"container/list"
+	"context"
 	"database/sql"
 	"sort"
 	"strings"
@@ -201,6 +202,38 @@ func (t *topK) sorted() []VecHit {
 }
 
 // ---------------------------------------------------------------- search
+
+// QueryVector uses the immediate local index until the selected model has
+// searchable rows. Never send the query to a model with no corresponding index.
+func (r *Resolver) QueryVector(ctx context.Context, db *sql.DB, q, scope, kind string) ([]float32, Info, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, Info{}, err
+	}
+	info := r.ActiveInfo(ctx)
+	if info.Mode == "neural" {
+		where, args := "model = ?", []any{info.Model}
+		if scope != "" {
+			where += " AND scope = ?"
+			args = append(args, scope)
+		}
+		if kind != "" {
+			where += " AND kind = ?"
+			args = append(args, kind)
+		}
+		var indexed bool
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM vectors WHERE "+where+")", args...).Scan(&indexed); err != nil {
+			return nil, info, err
+		}
+		if indexed {
+			vectors, active, err := r.EmbedStrict(ctx, []string{q})
+			if err != nil {
+				return nil, active, err
+			}
+			return vectors[0], active, nil
+		}
+	}
+	return r.local.EmbedOne(q), r.local.Info(), nil
+}
 
 // SearchScopes scans vectors restricted to scopes (empty = all scopes), optional
 // kind, and model, returning top limit matches with cosine similarity >= minScore.

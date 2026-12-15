@@ -35,8 +35,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 	"github.com/hedeqiang/crewbase/core/agent"
@@ -90,11 +88,12 @@ type Store struct {
 	queue chan queued
 	dirty atomic.Bool // events were dropped: the worker catches up from the logs
 
-	semMu      sync.RWMutex
-	semCfg     SemanticConfig
-	resolver   *vecindex.Resolver
-	embedQueue chan embedJob
-	reindexing atomic.Bool
+	semMu         sync.RWMutex
+	semCfg        SemanticConfig
+	resolver      *vecindex.Resolver
+	embedQueue    vecindex.Queue
+	reindexing    atomic.Bool
+	reindexFailed atomic.Bool
 }
 
 // QueueSize bounds the indexing queue.
@@ -388,12 +387,6 @@ func (s *Store) lastSeq(tx *sql.Tx, sessionID string) (int64, bool, error) {
 	return n, err == nil, err
 }
 
-// indexEvent indexes one appended event, catching up first if earlier
-// events of the session were missed.
-func (s *Store) indexEvent(e session.Event) error {
-	return s.indexBatch([]session.Event{e})
-}
-
 // indexBatch indexes a batch of appended events in a single SQLite transaction,
 // catching up per-session gaps when earlier events were missed.
 func (s *Store) indexBatch(evs []session.Event) error {
@@ -451,7 +444,7 @@ func (s *Store) indexBatch(evs []session.Event) error {
 			}
 		}
 	}
-	var pendingEmbeds []embedJob
+	var pendingEmbeds []vecindex.Document
 	for _, sessID := range order {
 		if st := states[sessID]; len(st.evs) > 0 {
 			jobs, err := s.insert(tx, sessID, st.evs)
@@ -465,7 +458,7 @@ func (s *Store) indexBatch(evs []session.Event) error {
 		return err
 	}
 	for _, j := range pendingEmbeds {
-		s.enqueueEmbed(j)
+		s.embedQueue.Enqueue(j)
 	}
 	return nil
 }
@@ -480,12 +473,12 @@ func insertTri(tx *sql.Tx, res sql.Result, text string) error {
 	return err
 }
 
-func (s *Store) insert(tx *sql.Tx, sessionID string, evs []session.Event) ([]embedJob, error) {
+func (s *Store) insert(tx *sql.Tx, sessionID string, evs []session.Event) ([]vecindex.Document, error) {
 	if len(evs) == 0 {
 		return nil, nil
 	}
 	agents := map[string]bool{}
-	var jobs []embedJob
+	var jobs []vecindex.Document
 	for _, e := range evs {
 		if e.Type == session.TypeCreated || e.Type == "session/meta" {
 			var m session.Meta
@@ -585,7 +578,7 @@ func (s *Store) IndexSession(sessionID string) error {
 		return err
 	}
 	for _, j := range jobs {
-		s.enqueueEmbed(j)
+		s.embedQueue.Enqueue(j)
 	}
 	return nil
 }
@@ -625,11 +618,19 @@ func (s *Store) Reindex(ctx context.Context) error {
 // refreshMemory re-indexes an agent's MEMORY.md when it changed (or always
 // when force). MEMORY.md is edited by people too, so it is checked lazily.
 func (s *Store) refreshMemory(a *agent.Agent, force bool) error {
+	return s.syncMemoryFile(a, force, true)
+}
+
+// A manual vector rebuild refreshes the same rows without also scheduling
+// automatic embeddings for them or replacing existing vectors before success.
+func (s *Store) syncMemoryFile(a *agent.Agent, force, indexVectors bool) error {
 	path := filepath.Join(a.Home(), "MEMORY.md")
 	fi, err := os.Stat(path)
 	var mt time.Time
 	if err == nil {
 		mt = fi.ModTime()
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -646,6 +647,10 @@ func (s *Store) refreshMemory(a *agent.Agent, force bool) error {
 			return nil
 		}
 	}
+	raw, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -658,14 +663,11 @@ func (s *Store) refreshMemory(a *agent.Agent, force bool) error {
 		return err
 	}
 	liveVecs := map[string]bool{}
-	var pendingEmbeds []embedJob
-	for i, line := range strings.Split(a.Memory(), "\n") {
-		t := strings.TrimSpace(line)
-		if t == "" || strings.HasPrefix(t, "#") && !strings.Contains(t, " ") {
-			continue
-		}
+	var pendingEmbeds []vecindex.Document
+	for _, line := range parseLines(string(raw), false) {
+		t := strings.TrimSpace(line.raw)
 		res, err := tx.Exec(`INSERT INTO docs(text, kind, agent, session, seq, role, time) VALUES (?, 'memory', ?, '', ?, 'memory', '')`,
-			t, a.ID(), i+1)
+			t, a.ID(), line.line)
 		if err != nil {
 			return err
 		}
@@ -674,8 +676,10 @@ func (s *Store) refreshMemory(a *agent.Agent, force bool) error {
 		}
 		docID := memDocID(a.ID(), t)
 		liveVecs[docID] = true
-		if job := s.indexLocalVecTx(tx, docID, a.ID(), "memory", t); job != nil {
-			pendingEmbeds = append(pendingEmbeds, *job)
+		if indexVectors {
+			if job := s.indexLocalVecTx(tx, docID, a.ID(), "memory", t); job != nil {
+				pendingEmbeds = append(pendingEmbeds, *job)
+			}
 		}
 	}
 	// Remove vectors for deleted/edited MEMORY.md lines.
@@ -700,156 +704,28 @@ func (s *Store) refreshMemory(a *agent.Agent, force bool) error {
 	}
 	s.memMtime[a.ID()] = mt
 	for _, j := range pendingEmbeds {
-		s.enqueueEmbed(j)
+		s.embedQueue.Enqueue(j)
 	}
 	return nil
 }
 
 // ---------------------------------------------------------------- search
 
-// ftsQuery turns free text into a safe FTS5 query: every word becomes a
-// quoted term, joined with AND (or OR).
-func ftsQuery(q, op string) string {
-	words := strings.FieldsFunc(q, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) && r != '_' })
-	var terms []string
-	for _, w := range words {
-		terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
-	}
-	return strings.Join(terms, " "+op+" ")
-}
-
-// hasCJK reports whether s contains Han, Hiragana, Katakana or Hangul.
-func hasCJK(s string) bool {
-	for _, r := range s {
-		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul) {
-			return true
-		}
-	}
-	return false
-}
-
-// trigramQuery turns q into a trigram FTS5 query (quoted substrings joined
-// with op), or "" when a term is shorter than three characters (trigrams
-// cannot match it; the substring fallback does).
-func trigramQuery(q, op string) string {
-	words := strings.FieldsFunc(q, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsPunct(r) && r != '_' && r != '-' || unicode.IsSymbol(r)
-	})
-	if len(words) == 0 {
-		return ""
-	}
-	terms := make([]string, 0, len(words))
-	for _, w := range words {
-		if utf8.RuneCountInString(w) < 3 {
-			return ""
-		}
-		terms = append(terms, `"`+strings.ReplaceAll(w, `"`, `""`)+`"`)
-	}
-	return strings.Join(terms, " "+op+" ")
-}
-
-func (s *Store) query(where string, args []any, q string, limit int) ([]Hit, error) {
-	if limit <= 0 {
-		limit = 10
-	}
-	limit = min(limit, 50)
-	if hasCJK(q) {
-		for _, op := range []string{"AND", "OR"} {
-			fts := trigramQuery(q, op)
-			if fts == "" {
-				break
-			}
-			rows, err := s.db.Query(`SELECT kind, agent, session, seq, role, time, snippet(docs_tri, 0, '«', '»', '…', 16)
-				FROM docs_tri JOIN docs ON docs.rowid = docs_tri.rowid WHERE docs_tri MATCH ? AND `+where+` ORDER BY docs_tri.rank LIMIT ?`,
-				append(append([]any{fts}, args...), limit)...)
-			if err != nil {
-				return nil, err
-			}
-			h, err := scanHits(rows)
-			if err != nil {
-				return nil, err
-			}
-			if len(h) > 0 {
-				return h, nil
-			}
-		}
-	}
-	run := func(fts string) ([]Hit, error) {
-		rows, err := s.db.Query(`SELECT kind, agent, session, seq, role, time, snippet(docs, 0, '«', '»', '…', 16)
-			FROM docs WHERE docs MATCH ? AND `+where+` ORDER BY rank LIMIT ?`, append(append([]any{fts}, args...), limit)...)
-		if err != nil {
-			return nil, err
-		}
-		return scanHits(rows)
-	}
-	var hits []Hit
-	for _, op := range []string{"AND", "OR"} {
-		fts := ftsQuery(q, op)
-		if fts == "" {
-			break
-		}
-		h, err := run(fts)
-		if err != nil {
-			return nil, err
-		}
-		if len(h) > 0 {
-			hits = h
-			break
-		}
-	}
-	if len(hits) == 0 && strings.TrimSpace(q) != "" {
-		// Substring fallback: unicode61 keeps CJK runs as single tokens, so
-		// a word inside a CJK sentence is only found this way.
-		like := "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(strings.TrimSpace(q)) + "%"
-		rows, err := s.db.Query(`SELECT kind, agent, session, seq, role, time, substr(text, 1, 240)
-			FROM docs WHERE text LIKE ? ESCAPE '\' AND `+where+` ORDER BY rowid DESC LIMIT ?`, append(append([]any{like}, args...), limit)...)
-		if err != nil {
-			return nil, err
-		}
-		return scanHits(rows)
-	}
-	return hits, nil
-}
-
-func scanHits(rows *sql.Rows) ([]Hit, error) {
-	defer rows.Close()
-	var out []Hit
-	for rows.Next() {
-		var h Hit
-		if err := rows.Scan(&h.Kind, &h.Agent, &h.Session, &h.Seq, &h.Role, &h.Time, &h.Snippet); err != nil {
-			return nil, err
-		}
-		h.Snippet = strings.Join(strings.Fields(h.Snippet), " ")
-		out = append(out, h)
-	}
-	return out, rows.Err()
-}
-
-// SearchHistory searches messages in sessions agentID took part in
-// (optionally one session), fusing FTS5 lexical hits with semantic vector hits
-// when semantic search is enabled.
+// SearchHistory searches sessions this agent participated in, optionally one session.
 func (s *Store) SearchHistory(agentID, q, sessionID string, limit int) ([]Hit, error) {
-	s.syncBrief()
-	ctx := context.Background()
-	if s.c != nil {
-		ctx = s.c.Context()
-	}
-	return s.searchHistoryHybrid(ctx, agentID, q, sessionID, limit)
+	return s.searchAgent(s.context(), SearchRequest{Kind: "message", Agent: agentID, Query: q, Session: sessionID, Limit: limit})
 }
 
-// SearchMemory searches agentID's MEMORY.md entries, fusing FTS5 lexical hits
-// with semantic vector hits when semantic search is enabled.
+// SearchMemory searches the agent's MEMORY.md entries.
 func (s *Store) SearchMemory(agentID, q string, limit int) ([]Hit, error) {
-	if a, ok := s.agents.Get(agentID); ok {
-		if err := s.refreshMemory(a, false); err != nil {
-			return nil, err
-		}
-	}
-	ctx := context.Background()
+	return s.searchAgent(s.context(), SearchRequest{Kind: "memory", Agent: agentID, Query: q, Limit: limit})
+}
+
+func (s *Store) context() context.Context {
 	if s.c != nil {
-		ctx = s.c.Context()
+		return s.c.Context()
 	}
-	return s.searchMemoryHybrid(ctx, agentID, q, limit)
+	return context.Background()
 }
 
 // Add appends a dated bullet to agentID's MEMORY.md.

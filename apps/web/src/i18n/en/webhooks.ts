@@ -106,7 +106,6 @@ export const enWebhooks: Partial<Record<Key, string>> = {
   "wh.none.routine": "No routines in this team",
   "wh.none.workflow": "No workflows in this team",
   "wh.ago": "{t} ago",
-  "wh.clearSearch": "Clear search",
   "wh.allDeliveries": "All {n}",
   "wh.allSources": "All sources",
   "wh.clearFilters": "Clear filters",

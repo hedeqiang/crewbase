@@ -319,18 +319,6 @@ func (p *planState) native() []string {
 	return out
 }
 
-// promotedGeneric is planState.generic over events.
-func promotedGeneric(events []session.Event, agentID string, now time.Time) []string {
-	p := foldPlan(events, agentID)
-	return p.generic(now)
-}
-
-// promotedForNative is planState.native over events.
-func promotedForNative(events []session.Event, agentID string) []string {
-	p := foldPlan(events, agentID)
-	return p.native()
-}
-
 // searchSection is the prompt section about the deferred tools not loaded
 // yet: one line per group.
 func searchSection(rest []*tools.Tool) string {

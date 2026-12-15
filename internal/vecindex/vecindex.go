@@ -11,7 +11,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -346,10 +345,9 @@ type Resolver struct {
 }
 
 type autoTarget struct {
-	adapter llm.Adapter
-	embed   llm.Embedder
-	model   string
-	ref     string
+	embed llm.Embedder
+	model string
+	ref   string
 }
 
 // NewResolver builds a Resolver backed by llms (may be nil) and cfg.
@@ -370,9 +368,6 @@ func (r *Resolver) SetConfig(cfg ResolverConfig) {
 	r.autoAt = time.Time{}
 	r.mu.Unlock()
 }
-
-// Local returns the built-in LocalEmbedder.
-func (r *Resolver) Local() *LocalEmbedder { return r.local }
 
 func (r *Resolver) getConfig() ResolverConfig {
 	r.mu.RLock()
@@ -428,21 +423,6 @@ func (r *Resolver) ActiveInfo(ctx context.Context) Info {
 	return r.local.Info()
 }
 
-// Embed computes L2-normalized vectors for texts using the resolved model.
-// If a remote/neural provider returns an error, it gracefully falls back to
-// LocalEmbedder so search never breaks.
-func (r *Resolver) Embed(ctx context.Context, texts []string) ([][]float32, Info, error) {
-	if len(texts) == 0 {
-		return nil, r.ActiveInfo(ctx), nil
-	}
-	vecs, info, err := r.EmbedStrict(ctx, texts)
-	if err == nil {
-		return vecs, info, nil
-	}
-	// Graceful fallback to local hash embedder so search stays operational.
-	return r.local.Embed(texts), r.local.Info(), nil
-}
-
 // EmbedStrict computes L2-normalized vectors using the resolved model without
 // falling back on provider errors (useful for connection tests and background
 // neural indexing).
@@ -456,13 +436,7 @@ func (r *Resolver) EmbedStrict(ctx context.Context, texts []string) ([][]float32
 
 	if endpoint != "" && modelRef != "" && modelRef != "local" {
 		vecs, err := r.embedEndpoint(ctx, cfg, endpoint, modelRef, texts)
-		if err != nil {
-			return nil, Info{Mode: "neural", Model: "custom/" + modelRef}, err
-		}
-		dim := len(vecs[0])
-		ref := "custom/" + modelRef
-		r.recordDim(ref, dim)
-		return vecs, Info{Mode: "neural", Model: ref, Dim: dim}, nil
+		return r.neuralBatch("custom/"+modelRef, len(texts), vecs, err)
 	}
 	if modelRef == "local" {
 		return r.local.Embed(texts), r.local.Info(), nil
@@ -484,41 +458,41 @@ func (r *Resolver) EmbedStrict(ctx context.Context, texts []string) ([][]float32
 			return nil, Info{Mode: "neural", Model: modelRef}, fmt.Errorf("provider %q does not support embeddings", ref.Provider)
 		}
 		resp, err := emb.Embed(ctx, llm.EmbedRequest{Model: ref.Model, Input: texts})
-		if err != nil {
-			return nil, Info{Mode: "neural", Model: ref.String()}, err
-		}
-		vecs := normalizeBatch(resp.Vectors)
-		if len(vecs) != len(texts) || len(vecs[0]) == 0 {
-			return nil, Info{Mode: "neural", Model: ref.String()}, errors.New("empty embedding response")
-		}
-		dim := len(vecs[0])
-		r.recordDim(ref.String(), dim)
-		return vecs, Info{Mode: "neural", Model: ref.String(), Dim: dim}, nil
+		return r.neuralBatch(ref.String(), len(texts), resp.Vectors, err)
 	}
 
 	// Auto mode
 	if tgt := r.discoverAuto(ctx); tgt != nil {
 		resp, err := tgt.embed.Embed(ctx, llm.EmbedRequest{Model: tgt.model, Input: texts})
-		if err != nil {
-			return nil, Info{Mode: "neural", Model: tgt.ref}, err
-		}
-		vecs := normalizeBatch(resp.Vectors)
-		if len(vecs) != len(texts) || len(vecs[0]) == 0 {
-			return nil, Info{Mode: "neural", Model: tgt.ref}, errors.New("empty embedding response")
-		}
-		dim := len(vecs[0])
-		r.recordDim(tgt.ref, dim)
-		return vecs, Info{Mode: "neural", Model: tgt.ref, Dim: dim}, nil
+		return r.neuralBatch(tgt.ref, len(texts), resp.Vectors, err)
 	}
 	return r.local.Embed(texts), r.local.Info(), nil
 }
 
-func normalizeBatch(vs [][]float32) [][]float32 {
-	out := make([][]float32, len(vs))
-	for i, v := range vs {
-		out[i] = Normalize(v)
+// Validate the entire response before publishing its dimensions or storing
+// any vector. An invalid later row must not turn into a successful partial index.
+func (r *Resolver) neuralBatch(model string, count int, vectors [][]float32, err error) ([][]float32, Info, error) {
+	info := Info{Mode: "neural", Model: model}
+	if err != nil {
+		return nil, info, err
 	}
-	return out
+	if len(vectors) != count || len(vectors) == 0 {
+		return nil, info, fmt.Errorf("expected %d embeddings, received %d", count, len(vectors))
+	}
+	dim := len(vectors[0])
+	out := make([][]float32, len(vectors))
+	for i, v := range vectors {
+		if len(v) == 0 || len(v) != dim {
+			return nil, info, fmt.Errorf("embedding %d has invalid dimension %d (expected %d)", i, len(v), dim)
+		}
+		out[i] = Normalize(v)
+		if size := float64(Dot(out[i], out[i])); !(size > 0) || math.IsInf(size, 0) {
+			return nil, info, fmt.Errorf("embedding %d is zero or non-finite", i)
+		}
+	}
+	info.Dim = dim
+	r.recordDim(model, dim)
+	return out, info, nil
 }
 
 func (r *Resolver) discoverAuto(ctx context.Context) *autoTarget {
@@ -567,10 +541,9 @@ func (r *Resolver) discoverAuto(ctx context.Context) *autoTarget {
 			}
 			if isEmbedModelInfo(m) {
 				found = &autoTarget{
-					adapter: a,
-					embed:   emb,
-					model:   m.ID,
-					ref:     a.ID() + "/" + m.ID,
+					embed: emb,
+					model: m.ID,
+					ref:   a.ID() + "/" + m.ID,
 				}
 				break
 			}
@@ -705,16 +678,10 @@ func (r *Resolver) embedEndpoint(ctx context.Context, cfg ResolverConfig, endpoi
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&er); err != nil {
 		return nil, fmt.Errorf("decode embeddings response: %w", err)
 	}
-	if len(er.Data) != len(texts) {
-		return nil, fmt.Errorf("embeddings count mismatch: got %d, want %d", len(er.Data), len(texts))
-	}
 	sort.SliceStable(er.Data, func(i, j int) bool { return er.Data[i].Index < er.Data[j].Index })
 	out := make([][]float32, len(er.Data))
 	for i, d := range er.Data {
-		if len(d.Embedding) == 0 {
-			return nil, errors.New("empty embedding vector in response")
-		}
-		out[i] = Normalize(d.Embedding)
+		out[i] = d.Embedding
 	}
 	return out, nil
 }

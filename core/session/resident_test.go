@@ -348,8 +348,11 @@ func TestBackwardAndFold(t *testing.T) {
 	count := func() int {
 		return Fold(ss, "n", func(n *int, _ Event) { steps++; *n++ }, func(n *int) int { return *n })
 	}
-	if count() != 6 || count() != 6 || steps != 6 {
-		t.Fatalf("fold not incremental: steps %d", steps)
+	if n := count(); n != 6 || steps != 6 {
+		t.Fatalf("initial fold: count %d, steps %d", n, steps)
+	}
+	if n := count(); n != 6 || steps != 6 {
+		t.Fatalf("cached fold: count %d, steps %d", n, steps)
 	}
 	ss.Append(TypeUserMessage, "", UserMessage{Text: "x"})
 	if count() != 7 || steps != 7 {

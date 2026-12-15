@@ -1,16 +1,14 @@
 package vecindex
 
 import (
-	"context"
 	"database/sql"
-	"errors"
 	"math"
+	"slices"
 	"testing"
 
 	_ "modernc.org/sqlite"
 
 	"github.com/hedeqiang/crewbase/core/llm"
-	"github.com/hedeqiang/crewbase/kernel"
 )
 
 func TestLocalEmbedderBilingualAndDeterministic(t *testing.T) {
@@ -145,81 +143,14 @@ func TestRRFMerge(t *testing.T) {
 	}
 }
 
-type mockEmbedAdapter struct {
-	id     string
-	kind   string
-	models []llm.ModelInfo
-	fail   bool
-}
-
-func (m *mockEmbedAdapter) ID() string                                      { return m.id }
-func (m *mockEmbedAdapter) Kind() string                                    { return m.kind }
-func (m *mockEmbedAdapter) Models(context.Context) ([]llm.ModelInfo, error) { return m.models, nil }
-func (m *mockEmbedAdapter) Stream(context.Context, llm.Request, func(llm.Chunk) error) (llm.Response, error) {
-	return llm.Response{}, nil
-}
-func (m *mockEmbedAdapter) Embed(_ context.Context, req llm.EmbedRequest) (llm.EmbedResponse, error) {
-	if m.fail {
-		return llm.EmbedResponse{}, errors.New("upstream down")
+func TestResolverUnavailableProvider(t *testing.T) {
+	r := NewResolver(llm.NewRegistry(), ResolverConfig{ModelRef: "missing/embedding"})
+	input := []string{"database migration"}
+	if _, _, err := r.EmbedStrict(t.Context(), input); err == nil {
+		t.Fatal("explicit indexing must fail when the provider is unavailable")
 	}
-	vecs := make([][]float32, len(req.Input))
-	for i := range req.Input {
-		vecs[i] = []float32{0.6, 0.8, 0.0, 0.0}
-	}
-	return llm.EmbedResponse{Vectors: vecs}, nil
-}
-
-func TestResolverAutoPreferenceAndFallback(t *testing.T) {
-	h := kernel.NewHost(nil)
-	defer h.Close()
-	reg := llm.NewRegistry()
-
-	apiAd := &mockEmbedAdapter{
-		id:   "openai",
-		kind: "api",
-		models: []llm.ModelInfo{
-			{ID: "text-embedding-3-small", Provider: "openai", Kind: llm.KindEmbedding, Enabled: true},
-		},
-	}
-	localAd := &mockEmbedAdapter{
-		id:   "ollama",
-		kind: "local",
-		models: []llm.ModelInfo{
-			{ID: "bge-m3", Provider: "ollama", Kind: llm.KindEmbedding, Enabled: true},
-		},
-	}
-	_ = reg.Register(h.Root(), apiAd)
-	_ = reg.Register(h.Root(), localAd)
-
-	ctx := context.Background()
-
-	// Auto prefers local embedder over API embedder
-	r := NewResolver(reg, ResolverConfig{})
-	vecs, info, err := r.Embed(ctx, []string{"hello"})
-	if err != nil || info.Mode != "neural" || info.Model != "ollama/bge-m3" || info.Dim != 4 || len(vecs) != 1 {
-		t.Fatalf("auto: info=%+v len=%d err=%v", info, len(vecs), err)
-	}
-
-	// Explicit provider/model
-	r.SetConfig(ResolverConfig{ModelRef: "openai/text-embedding-3-small"})
-	_, info, err = r.Embed(ctx, []string{"hello"})
-	if err != nil || info.Model != "openai/text-embedding-3-small" {
-		t.Fatalf("explicit: info=%+v err=%v", info, err)
-	}
-
-	// Transient error falls back cleanly to LocalEmbedder on Embed(), fails on EmbedStrict()
-	apiAd.fail = true
-	vecs, info, err = r.Embed(ctx, []string{"hello"})
-	if err != nil || info.Mode != "local" || info.Model != LocalModelID || len(vecs[0]) != LocalDim {
-		t.Fatalf("fallback: info=%+v err=%v", info, err)
-	}
-	if _, _, err := r.EmbedStrict(ctx, []string{"hello"}); err == nil {
-		t.Fatal("EmbedStrict should surface provider error")
-	}
-
-	// Explicit local mode
-	r.SetConfig(ResolverConfig{ModelRef: "local"})
-	if ai := r.ActiveInfo(ctx); ai.Mode != "local" || ai.Model != LocalModelID {
-		t.Fatalf("local mode: %+v", ai)
+	v, info, err := r.QueryVector(t.Context(), openTestDB(t), input[0], "", "")
+	if err != nil || info.Model != LocalModelID || !slices.Equal(v, r.local.EmbedOne(input[0])) {
+		t.Fatalf("offline search: info=%+v err=%v", info, err)
 	}
 }

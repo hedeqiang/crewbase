@@ -20,12 +20,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/hedeqiang/crewbase/features/internal/npmruntime"
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/prompt"
@@ -33,6 +33,12 @@ import (
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
 )
+
+// Package is the npm package of the Artideck runtime.
+const Package = "artideck"
+
+// MinNode is the oldest Node.js version Artideck supports.
+var MinNode = [3]int{20, 12, 0}
 
 // ServiceKey is the kernel service key (*Service).
 const ServiceKey = "artideck"
@@ -69,34 +75,33 @@ func (st state) workflowEnabled() bool {
 
 // Status is returned by GET /api/artideck for the Settings UI.
 type Status struct {
-	Enabled       bool     `json:"enabled"`
-	Workflow      bool     `json:"workflow"`
-	Installed     []string `json:"installed"`
-	Version       string   `json:"version,omitempty"`
-	Latest        string   `json:"latest,omitempty"`
-	Node          NodeInfo `json:"node"`
-	Running       bool     `json:"running"`
-	ServerVersion string   `json:"serverVersion,omitempty"`
-	Error         string   `json:"error,omitempty"`
-	Home          string   `json:"home"`
-	HomeURL       string   `json:"homeUrl,omitempty"`     // iframe-embeddable loopback proxy URL
-	ExternalURL   string   `json:"externalUrl,omitempty"` // direct Artideck URL for external browser
-	Tools         []string `json:"tools,omitempty"`
-	Sessions      int      `json:"sessions"`
-	Artifacts     int      `json:"artifacts"`
-	Busy          string   `json:"busy,omitempty"`
+	Enabled       bool                `json:"enabled"`
+	Workflow      bool                `json:"workflow"`
+	Installed     []string            `json:"installed"`
+	Version       string              `json:"version,omitempty"`
+	Latest        string              `json:"latest,omitempty"`
+	Node          npmruntime.NodeInfo `json:"node"`
+	Running       bool                `json:"running"`
+	ServerVersion string              `json:"serverVersion,omitempty"`
+	Error         string              `json:"error,omitempty"`
+	Home          string              `json:"home"`
+	HomeURL       string              `json:"homeUrl,omitempty"`     // iframe-embeddable loopback proxy URL
+	ExternalURL   string              `json:"externalUrl,omitempty"` // direct Artideck URL for external browser
+	Tools         []string            `json:"tools,omitempty"`
+	Sessions      int                 `json:"sessions"`
+	Artifacts     int                 `json:"artifacts"`
+	Busy          string              `json:"busy,omitempty"`
 }
 
 // Service manages the Artideck runtime, local server, iframe proxy, tools,
 // full workflow skills, and comment watcher.
 type Service struct {
-	c      *kernel.Context
-	cfg    Config
-	apps   string
-	agents *agent.Registry
-	reg    *tools.Registry
-	prompt *prompt.Assembler
-	client *http.Client
+	c       *kernel.Context
+	cfg     Config
+	runtime *npmruntime.Runtime
+	agents  *agent.Registry
+	reg     *tools.Registry
+	prompt  *prompt.Assembler
 
 	mu      sync.Mutex
 	st      state
@@ -108,24 +113,19 @@ type Service struct {
 }
 
 func newService(c *kernel.Context, cfg Config, agents *agent.Registry, reg *tools.Registry, pr *prompt.Assembler) (*Service, error) {
-	if cfg.Registry == "" {
-		cfg.Registry = "https://registry.npmjs.org"
-	}
 	s := &Service{
-		c:      c,
-		cfg:    cfg,
-		apps:   filepath.Join(cfg.Dir, "apps", "artideck"),
-		agents: agents,
-		reg:    reg,
-		prompt: pr,
-		client: &http.Client{Timeout: 10 * time.Minute},
-		subs:   map[string]*subscription{},
-		kick:   make(chan struct{}, 1),
+		c: c, cfg: cfg, agents: agents, reg: reg, kick: make(chan struct{}, 1),
+		runtime: &npmruntime.Runtime{
+			Package: Package, MinNode: MinNode, Registry: cfg.Registry, NodePath: cfg.Node,
+			Dir: filepath.Join(cfg.Dir, "apps", "artideck"), Entry: "bin/ryugi.cjs",
+			Bins: []string{"adeck", "artideck", "ryugi"},
+		},
+		prompt: pr, subs: map[string]*subscription{},
 	}
-	if err := os.MkdirAll(s.apps, 0o755); err != nil {
+	if err := os.MkdirAll(s.runtime.Dir, 0o755); err != nil {
 		return nil, err
 	}
-	if b, err := os.ReadFile(filepath.Join(s.apps, "state.json")); err == nil {
+	if b, err := os.ReadFile(filepath.Join(s.runtime.Dir, "state.json")); err == nil {
 		_ = json.Unmarshal(b, &s.st)
 	}
 	s.loadSubscriptions()
@@ -134,7 +134,7 @@ func newService(c *kernel.Context, cfg Config, agents *agent.Registry, reg *tool
 
 func (s *Service) saveLocked() error {
 	b, _ := json.MarshalIndent(s.st, "", "  ")
-	return atomicfile.WriteFile(filepath.Join(s.apps, "state.json"), b, 0o600)
+	return atomicfile.WriteFile(filepath.Join(s.runtime.Dir, "state.json"), b, 0o600)
 }
 
 func (s *Service) wake() {
@@ -165,18 +165,11 @@ func (s *Service) serverHome() string {
 	return newDir
 }
 
-func (s *Service) runtimeDir() string {
+func (s *Service) runtimeScript() string {
 	s.mu.Lock()
-	v := s.st.Version
+	version := s.st.Version
 	s.mu.Unlock()
-	if v == "" {
-		return ""
-	}
-	dir := filepath.Join(s.apps, v)
-	if ok, _ := runtimeAt(dir); ok {
-		return dir
-	}
-	return ""
+	return s.runtime.Resolve(version).Script
 }
 
 // Status returns the current Artideck state for Settings and discovery UI.
@@ -198,11 +191,8 @@ func (s *Service) Status(ctx context.Context) Status {
 	p := s.proxy
 	s.mu.Unlock()
 
-	st.Installed = installed(s.apps)
-	if st.Installed == nil {
-		st.Installed = []string{}
-	}
-	st.Node = findNode(ctx, s.cfg.Node)
+	st.Installed = s.runtime.Installed()
+	st.Node = s.runtime.Node(ctx)
 	st.Home = s.serverHome()
 	st.Running = running
 	if running {
@@ -220,14 +210,14 @@ func (s *Service) Status(ctx context.Context) Status {
 
 // Latest queries npm for the newest published artideck release.
 func (s *Service) Latest(ctx context.Context) (string, error) {
-	rel, err := latest(ctx, s.client, s.cfg.Registry, "")
+	version, err := s.runtime.Latest(ctx)
 	if err != nil {
 		return "", err
 	}
 	s.mu.Lock()
-	s.status.Latest = rel.Version
+	s.status.Latest = version
 	s.mu.Unlock()
-	return rel.Version, nil
+	return version, nil
 }
 
 // Install downloads version ("" = latest), verifies sha512, enables Artideck,
@@ -240,73 +230,35 @@ func (s *Service) Install(ctx context.Context, version string) (Status, error) {
 	}
 	s.status.Busy = "installing"
 	s.mu.Unlock()
-	err := s.install(ctx, version)
+
+	selected, err := s.runtime.Install(ctx, version)
+	s.mu.Lock()
+	if err == nil {
+		prev := s.st
+		s.st.Version, s.st.Enabled = selected, true
+		if err = s.saveLocked(); err != nil {
+			s.st = prev
+		} else {
+			s.status.Latest, s.status.Error = "", ""
+		}
+	}
+	s.mu.Unlock()
+	if err == nil {
+		s.runtime.Prune(selected)
+		s.syncActiveState(ctx)
+		s.wake()
+	}
 	s.mu.Lock()
 	s.status.Busy = ""
 	s.mu.Unlock()
 	return s.Status(ctx), err
 }
 
-func (s *Service) install(ctx context.Context, version string) error {
-	if n := findNode(ctx, s.cfg.Node); !n.OK {
-		return errors.New(n.Problem)
-	}
-	rel, err := latest(ctx, s.client, s.cfg.Registry, version)
-	if err != nil {
-		return err
-	}
-	_, err = install(ctx, s.client, s.apps, rel)
-	for _, o := range rel.Older {
-		if version != "" || !errors.Is(err, errNotYet) {
-			break
-		}
-		if _, err = install(ctx, s.client, s.apps, o); err == nil {
-			rel.Version = o.Version
-		}
-	}
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.st.Version = rel.Version
-	s.st.Enabled = true
-	if s.st.Workflow == nil {
-		on := true
-		s.st.Workflow = &on
-	}
-	s.status.Latest = ""
-	s.status.Error = ""
-	err = s.saveLocked()
-	s.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	s.prune(rel.Version)
-	s.syncActiveState(ctx)
-	s.wake()
-	return nil
-}
-
-func (s *Service) prune(keep string) {
-	vs := installed(s.apps)
-	kept := 0
-	for _, v := range vs {
-		if v == keep {
-			continue
-		}
-		if kept < 1 {
-			kept++
-			continue
-		}
-		_ = os.RemoveAll(filepath.Join(s.apps, v))
-	}
-}
-
 // SetEnabled turns the Artideck integration on or off.
 func (s *Service) SetEnabled(ctx context.Context, on bool) error {
 	s.mu.Lock()
 	if on && s.st.Version == "" {
-		if vs := installed(s.apps); len(vs) > 0 {
+		if vs := s.runtime.Installed(); len(vs) > 0 {
 			s.st.Version = vs[0]
 		}
 	}
@@ -350,7 +302,7 @@ func (s *Service) SetWorkflow(on bool) error {
 // project directory (the Artideck home or Crewbase dir) so the Library UI is
 // immediately ready in Settings › Artideck.
 func (s *Service) StartServer(ctx context.Context) error {
-	if s.runtimeDir() == "" {
+	if s.runtimeScript() == "" {
 		return errors.New("Artideck runtime is not installed")
 	}
 	if _, ok := readServerInfo(s.serverHome()); ok {
@@ -359,7 +311,7 @@ func (s *Service) StartServer(ctx context.Context) error {
 		s.mu.Unlock()
 		return nil
 	}
-	proj := filepath.Join(s.apps, "default-project")
+	proj := filepath.Join(s.runtime.Dir, "default-project")
 	_ = os.MkdirAll(proj, 0o755)
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
@@ -413,7 +365,7 @@ func (s *Service) syncActiveState(ctx context.Context) {
 	on := s.st.Enabled && s.st.Version != ""
 	wf := s.st.workflowEnabled()
 	s.mu.Unlock()
-	if on && s.runtimeDir() != "" {
+	if on && s.runtimeScript() != "" {
 		_ = s.ensureProxy()
 		s.registerTools()
 		s.syncSkills(true, wf)
@@ -447,7 +399,7 @@ func (s *Service) loop(ctx context.Context) {
 			s.mu.Lock()
 			on := s.st.Enabled && s.st.Version != ""
 			s.mu.Unlock()
-			if on && s.runtimeDir() != "" {
+			if on && s.runtimeScript() != "" {
 				if _, ok := readServerInfo(s.serverHome()); !ok {
 					_ = s.StartServer(ctx)
 				}
@@ -517,7 +469,3 @@ var Plugin = kernel.Register(kernel.Spec{
 		return nil
 	},
 })
-
-func cleanStr(s string) string {
-	return strings.TrimSpace(s)
-}

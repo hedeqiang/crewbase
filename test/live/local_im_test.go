@@ -23,6 +23,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/im/imtest"
 	"github.com/hedeqiang/crewbase/features/router"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/magpie"
 	"github.com/hedeqiang/crewbase/providers/llm/openai"
 )
 
@@ -49,6 +50,11 @@ func (o *observedLocal) Stream(ctx context.Context, req llm.Request, onChunk fun
 func localAgent(t *testing.T) (*imtest.Env, *agent.Agent, *observedLocal) {
 	t.Helper()
 	model, base := os.Getenv("CREWBASE_LOCAL_MODEL"), os.Getenv("CREWBASE_LOCAL_URL")
+	var key string
+	if os.Getenv("CREWBASE_TEST_MAGPIE") == "1" {
+		model = strings.TrimPrefix(toolModel, magpie.ProviderID+"/")
+		base, key = magpie.DiscoverBaseURL()+"/v1", magpie.AppKey
+	}
 	if model == "" || base == "" {
 		t.Skip("set CREWBASE_LOCAL_MODEL and CREWBASE_LOCAL_URL")
 	}
@@ -63,7 +69,7 @@ func localAgent(t *testing.T) (*imtest.Env, *agent.Agent, *observedLocal) {
 		}
 	}
 	const provider = "local-im"
-	ad, err := openai.New(e.Host.Root(), openai.ProviderConfig{ID: provider, Kind: "local", BaseURL: base, Models: []openai.ModelSpec{{ID: model}}})
+	ad, err := openai.New(e.Host.Root(), openai.ProviderConfig{ID: provider, Kind: "local", BaseURL: base, APIKey: key, Models: []openai.ModelSpec{{ID: model}}})
 	if err != nil {
 		t.Fatal(err)
 	}

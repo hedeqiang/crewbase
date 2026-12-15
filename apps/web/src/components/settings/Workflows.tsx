@@ -5,7 +5,7 @@
 // and a bar at the bottom saves them (⌘S). The latest run is drawn onto
 // the cards while it is going.
 
-import { Fragment, useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useEffectEvent, useId, useMemo, useReducer, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { isComposing } from "../../ime";
 import { validTimeout } from "../../lib/duration";
 import { copyText } from "../../clipboard";
@@ -41,7 +41,7 @@ import { EmptyState } from "../EmptyState";
 import { Skeleton } from "../Skeleton";
 import { Popover, useMenu } from "../Popover";
 import { confirmDialog } from "../Confirm";
-import { addBranch, insertStep, moveNode, nodeAt, removeNode, type NodeRef } from "./wfsteps";
+import { addBranch, insertStep, moveNode, nodeAt, removeNode, workflowDefinition, type NodeRef } from "./wfsteps";
 import { ModeSeg, runPill, scheduleLabel } from "./Automation";
 import { PolicyPicker, TriggerNote } from "./CatchUp";
 import { workflowTemplates } from "./workflowTemplates";
@@ -52,30 +52,7 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 const blank = (): Workflow => ({ id: "", name: "", trigger: "manual", steps: [{ id: "step1", kind: "agent", agent: "", prompt: "{{input}}" }] });
 const same = (a: NodeRef | null, b: NodeRef | null) => !!a && !!b && a.stage === b.stage && a.branch === b.branch;
 
-/** What is sent to the server: only the fields each kind of step has. */
-const timeoutOf = (s: WfStep) => s.timeout?.trim() || undefined;
-
-function clean(w: Workflow): Workflow {
-  return {
-    ...w,
-    name: w.name.trim(),
-    description: w.description?.trim() || undefined,
-    steps: w.steps.map((s) =>
-      s.kind === "approval"
-        ? { id: s.id, name: s.name, kind: s.kind, approval: s.approval }
-        : s.kind === "parallel"
-          ? {
-              id: s.id,
-              name: s.name,
-              kind: s.kind,
-              timeout: timeoutOf(s),
-              parallel: (s.parallel ?? []).map((p) => ({ id: p.id, kind: "agent", agent: p.agent, prompt: p.prompt, mode: p.mode || undefined, timeout: timeoutOf(p) })),
-            }
-          : { id: s.id, name: s.name, kind: "agent", agent: s.agent, prompt: s.prompt, mode: s.mode || undefined, timeout: timeoutOf(s) },
-    ),
-  };
-}
-const sig = (w: Workflow) => JSON.stringify({ n: w.name.trim(), d: w.description?.trim() || "", t: w.trigger, p: w.missPolicy, s: clean(w).steps });
+const sig = (w: Workflow) => JSON.stringify(workflowDefinition(w));
 
 /** The first thing that keeps a draft from being saved, said plainly, and where. */
 function problem(w: Workflow): { msg: string; at?: NodeRef } | null {
@@ -95,54 +72,80 @@ function problem(w: Workflow): { msg: string; at?: NodeRef } | null {
 
 // ---------------------------------------------------------------- list
 
+type Selection =
+  | { kind: "templates" }
+  | { kind: "new"; draft: Workflow }
+  | { kind: "saved"; id: string };
+
+function saved(id: string): Selection {
+  return { kind: "saved", id };
+}
+
 export function Workflows({ focus }: { focus?: string } = {}) {
   const [list, setList] = useState<Workflow[] | null>(null);
-  const [sel, setSel] = useState<string | null>(null); // a workflow id, "new", or "tpl" (the templates)
-  // the template the new workflow starts from (null: blank)
-  const [from, setFrom] = useState<Workflow | null>(null);
+  const [sel, setSel] = useState<Selection | null>(null);
+  // Remount on explicit navigation only. The first save must preserve
+  // the one-time secret and any in-flight save-and-run in the editor.
+  const [editorKey, resetEditor] = useReducer((key: number) => key + 1, 0);
+  const loadId = useRef(0);
   const [err, setErr] = useState<string | null>(null);
   const dirty = useRef(false);
   const scheduleTick = useStore((s) => s.scheduleTick);
-  const load = useCallback(
-    () =>
-      API.workflows().then(
-      (r) => {
-        setErr(null);
-        setList(r.workflows ?? []);
-        return r.workflows ?? [];
-      },
-      (e) => {
-        setErr(errMsg(e));
-        return [] as Workflow[];
-      },
-    ),
-    [],
-  );
+  const load = useCallback(async () => {
+    const id = ++loadId.current;
+    try {
+      const { workflows } = await API.workflows();
+      if (id !== loadId.current) return [];
+      setErr(null);
+      setList(workflows ?? []);
+      return workflows ?? [];
+    } catch (e) {
+      if (id === loadId.current) setErr(errMsg(e));
+      return [];
+    }
+  }, []);
   // the first list picks the focused workflow (or the first one); a later
   // focus change does not steal the selection
   const pickInitial = useEffectEvent((l: Workflow[]) => {
     const f = focus && l.find((w) => w.id === focus);
-    if (f || l[0]) setSel((s) => s ?? (f || l[0]).id);
+    if (f || l[0]) setSel((s) => s ?? saved((f || l[0]).id));
   });
   useEffect(() => {
     void load().then(pickInitial);
   }, [load, scheduleTick]);
-  const pick = async (id: string | null) => {
-    if (id === sel) return;
+  const pick = async (next: Selection) => {
+    if (next.kind === "saved" && sel?.kind === "saved" && next.id === sel.id) return;
+    if (next.kind === "new" && sel?.kind === "new") return;
     if (dirty.current && !(await confirmDialog(t("wf.discardConfirm")))) return;
     dirty.current = false;
-    setSel(id);
+    resetEditor();
+    setSel(next);
   };
-  const cur = list?.find((w) => w.id === sel) ?? null;
+  const cur = sel?.kind === "new" ? sel.draft : sel?.kind === "saved" && list?.find((w) => w.id === sel.id);
+  const onSaved = (w: Workflow) => {
+    ++loadId.current;
+    setList((prev) => prev?.some((v) => v.id === w.id)
+      ? prev.map((v) => v.id === w.id ? w : v)
+      : [...(prev ?? []), w]);
+    setSel((current) => current === sel ? saved(w.id) : current);
+  };
+  const onClose = () => {
+    dirty.current = false;
+    const rest = list?.filter((w) => !cur || w.id !== cur.id) ?? [];
+    setList(rest);
+    resetEditor();
+    setSel(rest.length ? saved(rest[0].id) : null);
+    void load();
+  };
 
   return (
     <div className="pvwrap wfwrap">
       <div className="pvlist">
-        <button className="btn addwf" type="button" onClick={() => (setFrom(null), void pick("new"))}>
+        <button className="btn addwf" type="button" onClick={() => void pick({ kind: "new", draft: blank() })}>
           <Plus size={13} />
           {t("auto.newWorkflow")}
         </button>
-        <button type="button" className="pvi wftplbtn" aria-current={sel === "tpl"} onClick={() => void pick("tpl")}>
+        <button type="button" className="pvi wftplbtn" aria-current={sel?.kind === "templates"} onClick={() => void pick({ kind: "templates" })}>
           <span className="wfi">
             <LayoutTemplate size={14} />
           </span>
@@ -153,19 +156,19 @@ export function Workflows({ focus }: { focus?: string } = {}) {
         </button>
         {err && <p className="small errt" role="alert">{err} <button type="button" className="btn sm" onClick={refreshSchedules}>{t("common.retry")}</button></p>}
         {!list && !err && <Skeleton />}
-        {sel === "new" && (
+        {sel?.kind === "new" && (
           <button type="button" className="pvi" aria-current>
             <span className="wfi">
               <WorkflowIcon size={14} />
             </span>
             <span className="g">
-              <b>{from?.name || t("wf.untitled")}</b>
+              <b>{sel.draft.name || t("wf.untitled")}</b>
               <span>{t("wf.notSaved")}</span>
             </span>
           </button>
         )}
         {list?.map((w) => (
-          <button key={w.id} type="button" className="pvi" aria-current={sel === w.id} onClick={() => void pick(w.id)}>
+          <button key={w.id} type="button" className="pvi" aria-current={sel?.kind === "saved" && sel.id === w.id} onClick={() => void pick(saved(w.id))}>
             <span className="wfi">
               <WorkflowIcon size={14} />
             </span>
@@ -179,39 +182,10 @@ export function Workflows({ focus }: { focus?: string } = {}) {
         ))}
       </div>
       <div className="pvd wfpane">
-        {sel === "tpl" ? (
-          <Templates
-            onUse={(w) => {
-              setFrom(w);
-              setSel("new");
-            }}
-          />
-        ) : sel === "new" ? (
-          <WorkflowView
-            key={"new" + (from?.name ?? "")}
-            init={from ? clone(from) : blank()}
-            dirtyRef={dirty}
-            onSaved={(w) => {
-              setFrom(null);
-              void load().then(() => setSel(w.id));
-            }}
-            onClose={() => {
-              dirty.current = false;
-              setFrom(null);
-              setSel(list?.[0]?.id ?? null);
-            }}
-          />
+        {sel?.kind === "templates" ? (
+          <Templates onUse={(draft) => setSel({ kind: "new", draft })} />
         ) : cur ? (
-          <WorkflowView
-            key={cur.id}
-            init={cur}
-            dirtyRef={dirty}
-            onSaved={() => void load()}
-            onClose={() => {
-              dirty.current = false;
-              void load().then((l) => setSel(l[0]?.id ?? null));
-            }}
-          />
+          <WorkflowView key={editorKey} init={cur} dirtyRef={dirty} onSaved={onSaved} onClose={onClose} />
         ) : (
           list && (
             <EmptyState
@@ -220,11 +194,11 @@ export function Workflows({ focus }: { focus?: string } = {}) {
               desc={t("wf.emptyDesc")}
               action={
                 <div className="acts">
-                  <button className="btn" type="button" onClick={() => (setFrom(null), void pick("new"))}>
+                  <button className="btn" type="button" onClick={() => void pick({ kind: "new", draft: blank() })}>
                     <Plus size={13} />
                     {t("auto.newWorkflow")}
                   </button>
-                  <button className="btn ghost" type="button" onClick={() => void pick("tpl")}>
+                  <button className="btn ghost" type="button" onClick={() => void pick({ kind: "templates" })}>
                     <LayoutTemplate size={13} />
                     {t("wft.title")}
                   </button>
@@ -316,6 +290,7 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
 
   const save = async (quiet = false): Promise<Workflow | null> => {
     if (busy) return null;
+    if (!dirty) return base;
     const p = problem(w);
     if (p) {
       setErr(p);
@@ -325,9 +300,10 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
     setBusy(true);
     setErr(null);
     try {
-      const out = isNew ? await API.createWorkflow(clean(w)) : await API.putWorkflow(init.id, clean(w));
+      const draft = workflowDefinition(w);
+      const { secret: issued, ...out } = isNew ? await API.createWorkflow(draft) : await API.putWorkflow(init.id, draft);
       if (!quiet) toast(isNew ? t("auto.created", { name: out.name }) : t("panel.saved"));
-      if (out.secret) setSecret(out.secret);
+      if (issued || !out.hook) setSecret(issued ?? null);
       setBase(out);
       setW(clone(out));
       dirtyRef.current = false;
@@ -342,7 +318,8 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
   };
   const discard = () => {
     if (isNew) return onClose();
-    setW(clone(base));
+    setBase(init);
+    setW(clone(init));
     setErr(null);
   };
   // ⌘S saves
@@ -466,7 +443,7 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
           </button>
         </div>
       )}
-      {secret && (
+      {secret && hook && (
         <div className="box rulenote warnbox">
           <div style={{ minWidth: 0, flex: 1 }}>
             <b>{t("auto.secretTitle", { name: base.name })}</b>

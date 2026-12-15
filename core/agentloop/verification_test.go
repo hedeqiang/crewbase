@@ -75,7 +75,12 @@ func TestPlanningAndProgress(t *testing.T) {
 		}
 	}
 	var b retryBudget
-	if !b.take(5*time.Second) || !b.take(5*time.Second) || b.take(time.Nanosecond) {
+	for i := range 2 {
+		if !b.take(5 * time.Second) {
+			t.Fatalf("budget refused wait %d", i+1)
+		}
+	}
+	if b.take(time.Nanosecond) {
 		t.Fatal("wait budget")
 	}
 	for range 4 {

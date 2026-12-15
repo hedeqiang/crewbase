@@ -57,10 +57,4 @@
 
 ## 使用 Magpie 验收
 
-启动本机 Magpie，并确认 `auto/claude-haiku-5-5` 可用。以下测试使用临时工作区，会消耗模型额度。
-
-```sh
-go test -tags live -count=1 -timeout=12m -v ./test/live -run '^TestLive|^Test(ToolUseInSandbox|DelegateToSubagent|FailoverToNextModel|ChannelHandoverWithRealModels)$'
-```
-
-测试用真实模型生成回答和工具调用。在指定边界注入限流、异常停止原因、重复调用或日志写入失败，并用真实调用日志截取不同阶段来复现重启。IM 使用内存传输，不会把测试消息发到外部群组。网关不可用时测试会跳过，核验时请检查输出中没有 `SKIP`。
+在仓库根目录运行 `make test-magpie`。本机 Magpie 需要启用对话和向量模型，Web 依赖需已安装。测试使用临时目录，消耗真实模型额度。测试范围见 [Makefile](../Makefile)，不向真实群组发送消息。

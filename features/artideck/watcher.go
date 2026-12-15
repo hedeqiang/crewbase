@@ -35,7 +35,7 @@ func subKey(projectDir, artifact string) string {
 }
 
 func (s *Service) subsFile() string {
-	return filepath.Join(s.apps, "subscriptions.json")
+	return filepath.Join(s.runtime.Dir, "subscriptions.json")
 }
 
 func (s *Service) loadSubscriptions() {

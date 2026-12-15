@@ -45,9 +45,6 @@ type Spec struct {
 	Description string
 }
 
-// Define is a readability helper mirroring the docs: kernel.Define(kernel.Spec{...}).
-func Define(s Spec) Spec { return s }
-
 // ErrServiceTaken is returned when a second provider registers a key that is
 // already provided in the same namespace (extension rule 1).
 var ErrServiceTaken = errors.New("service key already provided")

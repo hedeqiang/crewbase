@@ -20,7 +20,7 @@ export interface GitFileStatus {
   staged?: boolean;
   unstaged?: boolean;
 }
-export interface GitStatus {
+interface GitStatus {
   branch?: string;
   head?: string;
   upstream?: string;
@@ -30,7 +30,7 @@ export interface GitStatus {
   clean: boolean;
   merging?: boolean;
 }
-export interface GitLine {
+interface GitLine {
   k: " " | "+" | "-";
   t: string;
   o?: number;
@@ -103,7 +103,7 @@ export interface GitComment {
   resolved?: boolean;
   created: string;
 }
-export interface GitVerdict {
+interface GitVerdict {
   reviewer: string;
   decision: "approve" | "request_changes" | "comment";
   body?: string;
@@ -172,7 +172,7 @@ export interface GitRepoView {
   /** where origin points; null: no origin remote */
   origin?: GitOrigin | null;
 }
-export interface GitOrigin {
+interface GitOrigin {
   host: string;
   /** owner/name */
   repo?: string;
@@ -181,7 +181,7 @@ export interface GitOrigin {
    *  installed), login (not signed in to it); GitHub repositories only */
   gh?: "ok" | "missing" | "login";
 }
-export interface GitPRLink {
+interface GitPRLink {
   number: number;
   url: string;
   host: string;

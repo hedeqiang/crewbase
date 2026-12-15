@@ -362,8 +362,8 @@ function WorkspaceMemory({ tabs }: { tabs: ReactNode }) {
     : !semEnabled
       ? t("memp.enginePillOff")
       : isNeural
-        ? t("memp.enginePillNeural", { n: semInfo.status.indexed })
-        : t("memp.enginePillLocal", { n: semInfo.status.indexed });
+        ? t("memp.enginePillNeural", { n: activeVectorCount(semInfo) })
+        : t("memp.enginePillLocal", { n: activeVectorCount(semInfo) });
 
   const headerRight = semInfo ? (
     <button
@@ -833,12 +833,24 @@ function MemoryEmptyGuide() {
   );
 }
 
+// An older model's vectors cannot be searched with the current model.
+function activeVectorCount(info: SemanticInfo) {
+  return info.status.byModel[info.status.model] ?? 0;
+}
+
+function semanticSourceFields({ config, availableModels }: SemanticInfo) {
+  const model = config.model ?? "";
+  const known = !model || model === "local" || availableModels?.some((m) => m.ref === model);
+  const choice = !config.endpoint && known ? model : "__custom__";
+  return { choice, custom: choice === "local" ? "" : model };
+}
+
 /** Semantic Vector Engine configuration drawer, toggled from the header pill. */
 function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo; onChange: (next: SemanticInfo) => void; onClose: () => void }) {
   const [enabled, setEnabled] = useState(info.config.enabled);
   const [autoIndex, setAutoIndex] = useState(info.config.autoIndex);
-  const [sourceChoice, setSourceChoice] = useState("");
-  const [customModel, setCustomModel] = useState("");
+  const [sourceChoice, setSourceChoice] = useState(() => semanticSourceFields(info).choice);
+  const [customModel, setCustomModel] = useState(() => semanticSourceFields(info).custom);
   const [endpoint, setEndpoint] = useState(info.config.endpoint ?? "");
   const [apiKey, setApiKey] = useState("");
   const [alpha, setAlpha] = useState(typeof info.config.alpha === "number" ? info.config.alpha : 0.5);
@@ -851,15 +863,9 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
     setAutoIndex(si.config.autoIndex);
     setAlpha(typeof si.config.alpha === "number" ? si.config.alpha : 0.5);
     setEndpoint(si.config.endpoint ?? "");
-    const m = si.config.model ?? "";
-    const known = (si.availableModels ?? []).some((x) => x.ref === m);
-    if ((m === "" || m === "local" || known) && !si.config.endpoint) {
-      setSourceChoice(m);
-      setCustomModel(m === "local" ? "" : m);
-    } else {
-      setSourceChoice("__custom__");
-      setCustomModel(m);
-    }
+    const { choice, custom } = semanticSourceFields(si);
+    setSourceChoice(choice);
+    setCustomModel(custom);
   };
 
   useEffect(() => {
@@ -869,6 +875,13 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
   const isCustom = sourceChoice === "__custom__";
   const effectiveModel = isCustom ? customModel.trim() : sourceChoice;
   const effectiveEndpoint = isCustom ? endpoint.trim() : "";
+  // Both save and probe must send empty strings when leaving a custom
+  // endpoint or selecting auto. Omission means "keep the saved value".
+  const source = {
+    model: effectiveModel,
+    endpoint: effectiveEndpoint,
+    ...(isCustom && apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+  };
   const neuralModels = (info.availableModels ?? []).filter((m) => m.ref !== "local");
   const isNeural = info.status.mode === "neural";
   const badgeLabel = isNeural
@@ -880,11 +893,7 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
     setBusy("test");
     setTestRes(null);
     try {
-      const r = await MemAPI.testSemantic({
-        model: effectiveModel || undefined,
-        endpoint: effectiveEndpoint || undefined,
-        apiKey: apiKey.trim() || undefined,
-      });
+      const r = await MemAPI.testSemantic(source);
       setTestRes(r);
     } catch (e) {
       setTestRes({ ok: false, mode: "", model: effectiveModel, dim: 0, ms: 0, error: errMsg(e) });
@@ -897,14 +906,7 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
     if (busy) return;
     setBusy("save");
     try {
-      const next = await MemAPI.setSemantic({
-        enabled,
-        autoIndex,
-        model: effectiveModel,
-        alpha,
-        endpoint: effectiveEndpoint,
-        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-      });
+      const next = await MemAPI.setSemantic({ enabled, autoIndex, alpha, ...source });
       dirtyRef.current = false;
       setApiKey("");
       onChange(next);
@@ -922,7 +924,8 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
     setBusy("reindex");
     try {
       const r = await MemAPI.reindexSemantic();
-      onChange({ ...info, status: { ...info.status, reindexing: r.reindexing } });
+      if (r.reindexing) onChange({ ...info, status: { ...info.status, reindexing: true, reindexFailed: false } });
+      else onChange(await MemAPI.semantic());
       toast(r.started ? t("sem.reindexStarted") : t("sem.reindexing"));
     } catch (e) {
       toastError(e);
@@ -939,7 +942,7 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
         <span className={"sem-badge " + (isNeural ? "neural" : "local")} title={badgeLabel}>
           {badgeLabel}
         </span>
-        <span className="small muted">{t("sem.indexedCount", { n: info.status.indexed })}</span>
+        <span className="small muted">{t("sem.indexedCount", { n: activeVectorCount(info) })}</span>
         <span className="sp" />
         <button type="button" className="ix" aria-label={t("common.close")} onClick={onClose}>
           <X size={14} />
@@ -989,10 +992,12 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
           <span className="ssel sm">
             <select
               id="sem-source"
+              disabled={!!busy}
               value={sourceChoice}
               onChange={(e) => {
                 dirtyRef.current = true;
                 setSourceChoice(e.target.value);
+                setApiKey("");
                 setTestRes(null);
               }}
             >
@@ -1012,36 +1017,42 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
               <label htmlFor="sem-model">{t("sem.customModelLabel")}</label>
               <input
                 id="sem-model"
+                disabled={!!busy}
                 className="fi sm mono"
                 value={customModel}
                 placeholder="ollama/bge-m3 · openai/text-embedding-3-small"
                 onChange={(e) => {
                   dirtyRef.current = true;
                   setCustomModel(e.target.value);
+                  setTestRes(null);
                 }}
               />
               <label htmlFor="sem-ep">{t("sem.endpointLabel")}</label>
               <input
                 id="sem-ep"
+                disabled={!!busy}
                 className="fi sm mono"
                 value={endpoint}
                 placeholder={t("sem.endpointPh")}
                 onChange={(e) => {
                   dirtyRef.current = true;
                   setEndpoint(e.target.value);
+                  setTestRes(null);
                 }}
               />
               <label htmlFor="sem-key">{t("sem.apiKeyLabel")}</label>
               <input
                 id="sem-key"
+                disabled={!!busy}
                 className="fi sm mono"
                 type="password"
                 autoComplete="off"
                 value={apiKey}
-                placeholder={info.config.apiKeyRef ? t("sem.apiKeyStoredPh") : t("sem.apiKeyPh")}
+                placeholder={info.config.apiKeyRef && effectiveEndpoint === info.config.endpoint ? t("sem.apiKeyStoredPh") : t("sem.apiKeyPh")}
                 onChange={(e) => {
                   dirtyRef.current = true;
                   setApiKey(e.target.value);
+                  setTestRes(null);
                 }}
               />
             </>
@@ -1067,6 +1078,9 @@ function SemanticEngineDrawer({ info, onChange, onClose }: { info: SemanticInfo;
           </div>
         </div>
 
+        {info.status.reindexFailed && !info.status.reindexing && (
+          <div role="alert" className="sem-test err">{t("sem.reindexFailed")}</div>
+        )}
         {testRes && (
           <div className={"sem-test " + (testRes.ok ? "ok" : "err")}>
             {testRes.ok ? (

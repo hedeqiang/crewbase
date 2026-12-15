@@ -107,7 +107,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
             onCancel={() => setEdit(null)}
             onSaved={(r, created) => {
               setEdit(null);
-              if (created && r.secret) setSecret({ name: r.name, secret: r.secret });
+              if (r.secret) setSecret({ name: r.name, secret: r.secret });
               toast(created ? t("auto.created", { name: r.name }) : t("panel.saved"));
               reload();
             }}

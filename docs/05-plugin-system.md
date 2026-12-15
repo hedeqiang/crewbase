@@ -1,8 +1,6 @@
 # 插件系统设计
 
-> **2026-11-17 更新**：0.5.12 起移除了「订阅复用」（经 ACP 驱动 Claude Code / Codex / Antigravity / Cursor 等 CLI），原因是复用 CLI 登录有封号风险。模型只来自 API 提供方和 magpie 网关（订阅类额度由 magpie 自己处理）。本文中关于订阅 CLI、ACP 适配器和给 CLI 的 MCP 桥的内容保留为历史设计，已不再适用。
-
-> 本文是 Crewbase 技术设计的核心。它借鉴 DeepSeek Harness（MIT）基于 Cordis 的「一切皆插件」架构，并按我们的 Go 技术栈和多 Agent 场景重新设计。Harness 原始概念与出处见 [参考笔记](references/deepseek-harness.md)；关键取舍记录在 [ADR-0001](decisions/0001-plugin-first-kernel.md) 与 [ADR-0002](decisions/0002-plugin-runtime-tiers.md)。
+插件宿主的设计取舍见 [ADR-0001](decisions/0001-plugin-first-kernel.md)。
 
 ## 1. 目标
 
@@ -13,62 +11,19 @@
 
 ## 2. 七个核心概念
 
-| 概念 | 一句话 | Harness 对应 |
-|---|---|---|
-| 插件（Plugin） | 声明依赖，然后向上下文注册服务、事件监听和副作用的单元 | Cordis plugin：`inject` + `apply(ctx)` |
-| 上下文（Context） | 服务的容器；每个服务占据一个稳定的键，如 `tools`、`llm`、`sessions` | `ctx.<key>` |
-| 依赖注入（Inject） | 插件声明需要哪些服务，全部就绪后才启动；缺失时保持 PENDING | `inject` 与 PENDING 状态 |
-| 类型化事件（Event） | 插件之间通过事件通信，每个事件有固定的分发模式 | `emit` / `waterfall` / `parallel` / `serial` / `bail` |
-| 副作用（Effect） | 所有注册都返回一个撤销函数，插件卸载时按逆序执行 | `ctx.effect()` 与 disposer |
-| 作用域（Scope） | 注册要么全局可见，要么只属于某一个 Agent | agent scope、shadowing、restriction |
-| 能力（Capability） | 一项可替换能力由「定义 + 提供方 + 消费方」三种角色组成 | capability seam |
+| 概念 | 一句话 |
+|---|---|
+| 插件（Plugin） | 声明依赖，然后向上下文注册服务、事件监听和副作用的单元 |
+| 上下文（Context） | 服务的容器；每个服务占据一个稳定的键，如 `tools`、`llm`、`sessions` |
+| 依赖注入（Inject） | 插件声明需要哪些服务，全部就绪后才启动；缺失时保持 PENDING |
+| 类型化事件（Event） | 插件之间通过事件通信，每个事件有固定的分发模式 |
+| 副作用（Effect） | 所有注册都返回一个撤销函数，插件卸载时按逆序执行 |
+| 作用域（Scope） | 注册要么全局可见，要么只属于某一个 Agent |
+| 能力（Capability） | 一项可替换能力由「定义 + 提供方 + 消费方」三种角色组成 |
 
 ### 2.1 插件
 
-Go 中的最小插件：
-
-```go
-package greet
-
-import (
-    "context"
-    "github.com/hedeqiang/crewbase/kernel"
-    "github.com/hedeqiang/crewbase/core/tools"
-)
-
-var Plugin = kernel.Define(kernel.Spec{
-    Name:   "greet-tool",
-    Inject: []string{"tools"},            // 等待 tools 服务就绪
-    Apply: func(ctx *kernel.Context) error {
-        reg := kernel.Use[*tools.Registry](ctx, "tools")
-        // Register 返回的撤销函数自动挂到 ctx，插件卸载时注销工具
-        reg.Register(ctx, tools.Define(tools.Spec{
-            Name:        "greet",
-            Description: "Greet the named person.",
-            Params:      tools.Object{"name": tools.String().Required()},
-            Execute: func(c context.Context, call tools.Call) (tools.Result, error) {
-                return tools.Text("Hello, " + call.String("name") + "!"), nil
-            },
-        }))
-        return nil
-    },
-})
-```
-
-一个独立的观察插件，不需要知道 `greet-tool` 存在：
-
-```go
-var Logger = kernel.Define(kernel.Spec{
-    Name:   "tool-logger",
-    Inject: []string{"tools"},
-    Apply: func(ctx *kernel.Context) error {
-        tools.OnResult.Listen(ctx, func(exec tools.Execution, r tools.Result) {
-            ctx.Log().Info("tool done", "name", exec.Name, "error", r.IsError)
-        })
-        return nil
-    },
-})
-```
+[插件声明](../kernel/kernel.go)通过 `kernel.Register` 注册。可对照[调度插件](../features/schedule/plugin.go)查看服务声明、依赖和生命周期，对照[审计插件](../features/audit/audit.go)查看事件监听。
 
 ### 2.2 上下文与服务
 
@@ -100,18 +55,7 @@ var Logger = kernel.Define(kernel.Spec{
 - 只做标注或观察的监听器必须调用 `next()`。
 - 只有必须先于普通注册运行时才使用 `Prepend`。
 
-```go
-// 规则引擎：命中 Block 时短路，不调用 next
-tools.PreExecute.Use(ctx, func(c context.Context, d *tools.Decision, next tools.Next) (*tools.Decision, error) {
-    switch rules.Match(d.Call) {
-    case rules.Block:
-        return d.Deny("blocked by rule: " + d.Call.Name), nil
-    case rules.Ask:
-        d.RequireApproval(rules.Reason(d.Call))
-    }
-    return next(c, d)
-})
-```
+[规则引擎](../features/rules/rules.go)通过 `tools.PreExecute.Use` 注册中间件。[审计插件](../features/audit/audit.go)使用 `Prepend` 记录执行前的决定，并监听 `tools.OnResult` 获取执行结果。
 
 ### 2.5 副作用与撤销
 
@@ -146,7 +90,7 @@ tools.PreExecute.Use(ctx, func(c context.Context, d *tools.Decision, next tools.
 
 | 能力键 | 定义 | 提供方（计划） | 主要消费方 |
 |---|---|---|---|
-| `llm` | 消息、流式块、适配器约定 | `llm-anthropic`、`llm-openai`、`llm-gemini`、`llm-deepseek`、`llm-ollama`、`llm-acp`（桥接 Claude Code / Codex / Gemini CLI） | Agent 循环 |
+| `llm` | 消息、流式块、适配器约定 | [模型提供方](../providers/llm) | Agent 循环 |
 | `router` | 每个 Agent 的模型顺序、配额状态、切换决策 | `router-default`、`router-cost`（按任务分流） | Agent 循环、模型选择器 |
 | `shell` / `subprocess` | 命令执行与进程管理 | 本地、Docker Rootless、SSH、云端容器 | `tool-bash`、MCP、CLI 桥接 |
 | `fs` | 读写编辑、先读后改检查 | 本地、容器挂载、SSH | 文件工具、右侧面板「文件」 |
@@ -154,15 +98,13 @@ tools.PreExecute.Use(ctx, func(c context.Context, d *tools.Decision, next tools.
 | `approval` | 一次性审批请求与结果 | 桌面弹卡、移动端推送、IM 网关 | 工具执行流水线 |
 | `credentials` | 凭证引用解析，值不出服务 | Crewbase 保管库（加密文件）、环境变量 | 适配器、MCP、插件 |
 | `browser` | 浏览器操作与接管 | Playwright/CDP 本地池、远程浏览器 | `tool-browser`、浏览器接管卡 |
-| `subagent` | 启动子 Agent 并等待结果 | `subagent-local`（新建 Agent）、`subagent-acp`（把一个轮次交给外部 CLI） | 负责人 Agent、工作流 |
+| `subagent` | 启动子 Agent 并等待结果 | [本地委派与会话分支](../features/subagent) | 负责人 Agent、工作流 |
 | `channel` | 频道、成员、负责人、交接 | `channel-local`、`channel-team`（多人同步） | 交接工具、对话界面 |
 | `memory` | 长期记忆写入与检索 | `memory-markdown-sqlite` | `history_search`、提示词组装 |
 | `compaction` | 上下文压缩 | `compaction-summary`、`compaction-local-model` | Agent 循环 |
 | `schedule` / `webhook` | 定时与外部触发 | Cron、Webhook、IM 事件 | Routines、Workflows |
 | `notify` | 把事件送到人 | 桌面通知、移动推送、Slack、Telegram、飞书 | 审批、晨报 |
 | `persistence` | 会话日志存储 | JSONL、SQLite、S3 兼容（团队版） | 会话、审计 |
-
-> 例子：`subagent-acp` 让「把一个轮次委派给 Claude Code」与「新建一个本地子 Agent」走同一个接口。Harness 文档明确提到其子 Agent 提供方「从新建子 agent 到把一个轮次委派给另一个产品」差异很大，但都在同一接口之后。这与我们的订阅复用目标完全契合。
 
 ## 3. 会话日志是唯一真源
 
@@ -209,7 +151,7 @@ turn/end
 | `channel/owner-changed` | Emit | 更新界面与通知 |
 | `agent/queue-changed` | Emit | 队列插队、取消、暂停 |
 
-Agent 循环本身是 `agent-loop` 插件提供的默认驱动器，可以整体替换，例如替换成「计划模式」驱动器或外部 ACP 驱动器。
+[Agent 循环](../core/agentloop)提供默认驱动器。
 
 ## 5. 工具执行流水线
 
@@ -253,8 +195,8 @@ flowchart TD
 
 | 层 | 说明 |
 |---|---|
-| 组合包（Bundle） | 一组插件条目及其配置的分发单位，例如 `base`（模型适配器、工具、持久化、沙箱、审批、凭证）、`desktop`、`server`、`acp`、`team` |
-| Profile | 一个具名组装：列出叠加哪些组合包、安装了哪些第三方插件、用户自己的补丁。内置 `desktop`、`server`、`sdk`、`acp` |
+| 组合包（Bundle） | 一组插件条目及其配置的分发单位，例如 `base`（模型适配器、工具、持久化、沙箱、审批、凭证）、`desktop`、`server` |
+| Profile | 一个具名组装：列出叠加哪些组合包、安装了哪些第三方插件、用户自己的补丁。内置 `desktop`、`server`、`sdk` |
 | 补丁（Patch） | 按条目 `id` 修改：不写 `name` 时把 `config` 的键合并进原配置并设置 `disabled`；写了 `name` 则替换整个条目；未知 `id` 插入新条目 |
 
 叠加顺序：Profile 中的组合包（按序）→ Profile 补丁 → 用户主目录补丁 → 命令行 `--patch`。
@@ -277,7 +219,7 @@ flowchart TD
 
 - 每个条目都应带稳定的 `id`，否则每次编辑配置都会被当成「先删再加」而重新挂载。
 - `crew --profile desktop --dump-config` 打印完整插件树，其中每一项都可以被补丁替换。
-- 桌面端、无头服务器、SDK、ACP 服务器共用同一套插件，只是 Profile 不同。
+- 桌面端、无头服务器、SDK共用同一套插件，只是 Profile 不同。
 
 ## 7. 插件运行形态
 
@@ -367,7 +309,6 @@ credentials = ["feishu-bot"]
 - 每个能力和事件的类型签名由代码生成文档，CI 检查文档与代码一致（借鉴 Harness 的 `verify-type-equiv`）。
 - 为插件仓库添加 `crewbase-plugin` GitHub topic，市场生成器会自动收录。
 
-
 ## 附：包完整性与发布者签名
 
 市场条目可以带：
@@ -384,7 +325,6 @@ credentials = ["feishu-bot"]
 - `signed` 是发布者对 `crewbase-plugin-v1\n<name>\n<version>\n<sha256>` 的 ed25519 签名，只有公钥在 plugin-manager 配置 `publishers` 里的发布者才会被认作「已验证」；签名不符或发布者不受信时拒装，不会降级为未验证。
 - `requireSigned: true` 时只装已验证发布者的包。
 - 发布者用 `crew plugin keygen` 生成密钥对，用 `crew plugin sign <包.tgz> --publisher <id> --key-file <私钥>` 产出上面的字段。
-
 
 ## 附：WASM 插件
 

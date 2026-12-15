@@ -32,6 +32,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 // visionModel guesses image input for models whose capabilities are unknown.
@@ -62,8 +63,8 @@ func dsDocument(mime string) bool {
 func (a *Adapter) directDeepSeek() bool { return a.effortStyle == "deepseek" }
 
 func (a *Adapter) modelCap(model, c string) (has, known bool) {
-	if s, ok := findSpec(a.static, model); ok && len(s.Capabilities) > 0 {
-		return hasCap(s.Capabilities, c), true
+	if s, ok := common.FindSpec(a.static, model); ok && len(s.Capabilities) > 0 {
+		return common.HasCap(s.Capabilities, c), true
 	}
 	return false, false
 }

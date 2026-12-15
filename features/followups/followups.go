@@ -208,8 +208,7 @@ func (s *Service) Cancel(agentID, id string) error {
 	return s.sched.Remove(id)
 }
 
-// fire delivers a due follow-up. It runs under the scheduler's lock: the
-// fired job is removed afterwards, outside it.
+// Keep failures visible. Remove the one-shot job only after enqueue succeeds.
 func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 	var p Payload
 	if err := json.Unmarshal(f.Job.Payload, &p); err != nil {
@@ -231,7 +230,7 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 		p.Set.In(s.clock().Location()).Format("01-02 15:04"), p.Note)
 	_, err := a.Enqueue(agent.Input{Scope: p.Scope, Session: p.Session, Text: text, From: "followup", Mode: agent.ModeReadOnly, Tag: "followup:" + id})
 	if err == nil {
-		s.c.Go(func(context.Context) { _ = s.sched.Remove(id) })
+		return s.sched.Remove(id)
 	}
 	return err
 }

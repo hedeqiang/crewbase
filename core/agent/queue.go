@@ -105,6 +105,7 @@ func (a *Agent) Cancel(inputID string) bool {
 		a.requeue([]Input{*found})
 		return false
 	}
+	InputCancelled.Emit(a.ctx, *found)
 	QueueChanged.Emit(a.ctx, a.id)
 	return true
 }

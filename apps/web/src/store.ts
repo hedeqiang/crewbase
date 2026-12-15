@@ -9,6 +9,9 @@ import { useMemo, useRef, useSyncExternalStore } from "react";
 import {
   API,
   DEFAULT_TEAM,
+  installedVersion,
+  type ArtideckStatus,
+  type OpenArtifactStatus,
   teamOf,
   type TeamView,
   type AgentView,
@@ -38,6 +41,8 @@ import { getLang, loadLang, setLang as setLangRaw, t, type Lang } from "./i18n";
 import { modelKind, setUserProviders } from "./format";
 import { argsPreview } from "./projection";
 import { errMsg } from "./lib/errors";
+import { createSessionSync } from "./lib/sessionSync";
+import { createStreamBuffer, type StreamBuf } from "./lib/streamBuffer";
 
 export type View = "chat" | "newAgent" | "settings" | "desk";
 /** The pages of the 工作台 (the list's foot): used every day, so not in settings.
@@ -97,11 +102,6 @@ const SETTINGS_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
 
 export function isSettingsSection(v: string | undefined): v is SettingsSection {
   return !!v && SETTINGS_SECTIONS.has(v);
-}
-
-export interface StreamBuf {
-  text: string;
-  thinking: string;
 }
 
 /** A file picked in the composer, uploading or ready to send. */
@@ -236,9 +236,8 @@ export interface State {
   streams: Record<string, StreamBuf>; // key `${session}|${agent}`
   view: View;
   current: string | null; // session id
-  /** Recently opened conversations (MRU, oldest first) for ⌘[ / ⌘]. */
-  hist: string[];
-  histPos: number;
+  /** Fallback when the active conversation is deleted. Most recent last. */
+  recentSessions: string[];
   /** Profile bits from GET /api/settings and /api/system (may be absent on older daemons). */
   profile: Profile;
   settings: SettingsSection;
@@ -403,8 +402,7 @@ let state: State = {
   // (and loading) at once, not a conversation's
   view: typeof location !== "undefined" && location.hash.startsWith("#/settings") ? "settings" : typeof location !== "undefined" && location.hash.startsWith("#/new-agent") ? "newAgent" : typeof location !== "undefined" && location.hash.startsWith("#/desk") ? "desk" : "chat",
   current: LS.get("current"),
-  hist: LS.get("current") ? [LS.get("current")!] : [],
-  histPos: LS.get("current") ? 0 : -1,
+  recentSessions: LS.get("current") ? [LS.get("current")!] : [],
   profile: { displayName: "", dndUntil: "", system: null },
   savedFolders: [],
   teams: [],
@@ -518,10 +516,6 @@ export function useStream(key: string): StreamBuf | undefined {
   return useSyncExternalStore(key ? subscribeStreams : noopSub, () => (key ? state.streams[key] : undefined));
 }
 
-export function useAllStreams(): Record<string, StreamBuf> {
-  return useSyncExternalStore(subscribeStreams, () => state.streams);
-}
-
 const EMPTY_STREAMS: [string, StreamBuf][] = [];
 
 export function useSessionStreams(sessionId: string): [string, StreamBuf][] {
@@ -550,10 +544,6 @@ export function useSessionStreams(sessionId: string): [string, StreamBuf][] {
     cache.current = { src: state.streams, sid: sessionId, val: out };
     return out;
   });
-}
-
-export function useDoing(): State["doing"] {
-  return useSyncExternalStore(subscribeDoing, () => state.doing);
 }
 
 export function useAgentDoing(agentId?: string): State["doing"][string] {
@@ -667,28 +657,20 @@ export async function setLang(l: Lang) {
 }
 
 export function openSession(id: string) {
-  touchEventLRU(id);
-  setState((s) => {
-    let hist = s.hist;
-    let histPos = s.histPos;
-    if (hist[histPos] !== id) {
-      hist = [...hist.slice(0, histPos + 1).filter((x) => x !== id), id].slice(-HIST_MAX);
-      histPos = hist.length - 1;
-    }
-    return { view: "chat", current: id, hist, histPos, listOpen: narrow() ? false : s.listOpen, palette: false, subView: id === s.current ? s.subView : null, fileOpen: id === s.current ? s.fileOpen : null };
-  });
-  void loadSession(id);
+  setState((s) => ({
+    view: "chat",
+    current: id,
+    recentSessions: [...s.recentSessions.filter((x) => x !== id), id].slice(-HIST_MAX),
+    listOpen: narrow() ? false : s.listOpen,
+    palette: false,
+    subView: id === s.current ? s.subView : null,
+    fileOpen: id === s.current ? s.fileOpen : null,
+  }));
 }
 
-/** ⌘[ / ⌘]: step through recently opened conversations. */
 /** ⌘[ / ⌘]: back and forward through the places shown (router.ts). */
 export function goHistory(dir: -1 | 1) {
   history.go(dir);
-}
-
-export function openAgent(agentId: string) {
-  const a = state.agents[agentId];
-  if (a?.session) openSession(a.session);
 }
 
 /** Opens settings at sec; with no section, a phone shows the list of
@@ -760,21 +742,18 @@ export function refreshSchedules() {
   setState((s) => ({ scheduleTick: s.scheduleTick + 1 }));
 }
 
-export async function refreshOpenArtifact() {
-  try {
-    const d = await API.openArtifact();
-    setState({ openArtifact: d.enabled && !!d.version && d.installed.includes(d.version) });
-  } catch {
-    /* not this daemon (a phone, an older server) */
-  }
+export type ArtifactApp = "artideck" | "openArtifact";
+
+export function updateArtifactApp(app: ArtifactApp, status: ArtideckStatus | OpenArtifactStatus) {
+  const on = status.enabled && !!installedVersion(status);
+  if (state[app] !== on) setState({ [app]: on });
 }
 
-export async function refreshArtideck() {
+async function refreshArtifactApp(app: ArtifactApp) {
   try {
-    const d = await API.artideck();
-    setState({ artideck: d.enabled && !!d.version && d.installed.includes(d.version) });
+    updateArtifactApp(app, await API[app]());
   } catch {
-    /* not this daemon (a phone, an older server) */
+    // This daemon may not serve desktop apps.
   }
 }
 
@@ -836,7 +815,6 @@ export async function refreshTeams() {
   }
 }
 
-/** 新对话: a blank chat on the default model, opened right away. */
 /** Shows a page in the right panel's 预览 tab (the panel opens too). */
 export function openPreview(session: string, item: PreviewInfo) {
   setState((s) => ({ panelOpen: true, panelTab: "preview", previewOpen: { session, item, n: (s.previewOpen?.n ?? 0) + 1 } }));
@@ -937,17 +915,12 @@ export async function refreshSessions() {
   if (gen !== sessionsGen) return;
   const sessions: Record<string, SessionMeta> = {};
   for (const m of r.sessions) sessions[m.id] = m;
-  setState((s) => {
-    const hist = s.hist.filter((t) => sessions[t]);
-    return {
-      sessions,
-      sessionsLoaded: true,
-      // forget history entries for sessions that no longer exist
-      hist,
-      histPos: Math.min(s.histPos, hist.length - 1),
-      current: s.current && sessions[s.current] ? s.current : null,
-    };
-  });
+  setState((s) => ({
+    sessions,
+    sessionsLoaded: true,
+    recentSessions: s.recentSessions.filter((id) => sessions[id]),
+    current: s.current && sessions[s.current] ? s.current : null,
+  }));
 }
 
 export async function refreshSummaries() {
@@ -1084,122 +1057,68 @@ export async function refreshModels() {
   }
 }
 
-const MAX_INACTIVE_EVENTS = 15;
-const eventLRU: string[] = [];
+const streamBuffer = createStreamBuffer((update) => setState((s) => ({ streams: update(s.streams) })));
 
-function touchEventLRU(id: string) {
-  const idx = eventLRU.indexOf(id);
-  if (idx >= 0) eventLRU.splice(idx, 1);
-  eventLRU.push(id);
+const sessionSync = createSessionSync({
+  read: (id) => state.events[id],
+  fetch: (id, since) => API.events(id, since),
+  fail: (id, error) => setState((s) => ({ loadErr: { ...s.loadErr, [id]: errMsg(error) } })),
+  append(id, added, meta) {
+    setState((s) => {
+      const cur = s.events[id];
+      const logs = added.length || !cur ? { ...s.events, [id]: [...(cur ?? []), ...added] } : s.events;
+      if (!meta) return { events: logs };
+      const streams = streamBuffer.settle(s.streams, id, added);
+      return {
+        events: sessionSync.prune(logs, s.current, s.subView),
+        sessions: { ...s.sessions, [id]: meta },
+        loadErr: omit(s.loadErr, id),
+        ...(streams !== s.streams ? { streams } : {}),
+      };
+    });
+    if (meta && added.length) noteLiveModels(added);
+  },
+});
+
+export const loadSession = sessionSync.load;
+
+// A delete response and its event can arrive in either order.
+export function forgetAgent(id: string) {
+  const agent = state.agents[id];
+  if (agent) forgetSession(agent.session, id);
 }
 
-function dropEventLRU(id: string) {
-  const idx = eventLRU.indexOf(id);
-  if (idx >= 0) eventLRU.splice(idx, 1);
-}
-
-function pruneEvents(events: Record<string, SessionEvent[]>, keepA: string | null, keepB: string | null): Record<string, SessionEvent[]> {
-  let inactive = 0;
-  for (const k of Object.keys(events)) {
-    if (k !== keepA && k !== keepB) inactive++;
+export function forgetSession(id: string, agent?: string) {
+  sessionSync.forget(id);
+  const timer = readTimers.get(id);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    readTimers.delete(id);
   }
-  if (inactive <= MAX_INACTIVE_EVENTS) return events;
-  const next = { ...events };
-  for (let i = 0; i < eventLRU.length && inactive > MAX_INACTIVE_EVENTS; ) {
-    const k = eventLRU[i];
-    if (k === keepA || k === keepB || !(k in next)) {
-      if (!(k in next)) eventLRU.splice(i, 1);
-      else i++;
-      continue;
-    }
-    delete next[k];
-    eventLRU.splice(i, 1);
-    inactive--;
-  }
-  if (inactive > MAX_INACTIVE_EVENTS) {
-    for (const k of Object.keys(next)) {
-      if (inactive <= MAX_INACTIVE_EVENTS) break;
-      if (k === keepA || k === keepB) continue;
-      delete next[k];
-      inactive--;
-    }
-  }
-  return next;
-}
-
-const inflight = new Map<string, Promise<void>>();
-const needsReload = new Set<string>();
-
-export function loadSession(id: string): Promise<void> {
-  const p = inflight.get(id);
-  if (p) {
-    needsReload.add(id);
-    return p;
-  }
-  return loadSessionNow(id);
-}
-
-function loadSessionNow(id: string): Promise<void> {
-  const run = (async () => {
-    const have = state.events[id] ?? [];
-    const since = have.length ? have[have.length - 1].seq : 0;
-    try {
-      const r = await API.events(id, since);
-      touchEventLRU(id);
-      setState((s) => {
-        const cur = s.events[id] ?? [];
-        const last = cur.length ? cur[cur.length - 1].seq : 0;
-        const add = r.events.filter((e) => e.seq > last);
-        queueMicrotask(() => noteLiveModels(add));
-        const { [id]: _, ...loadErr } = s.loadErr;
-        // Clear any stale streams superseded by terminal events we just loaded
-        const endedAgents = new Set<string>();
-        let clearAll = false;
-        for (const ev of add) {
-          if (ev.type === "message/assistant" || ev.type === "turn/end" || ev.type === "tool/call") {
-            if (ev.agent) endedAgents.add(ev.agent);
-            else clearAll = true;
-          }
-        }
-        let nextStreams = s.streams;
-        if (clearAll || endedAgents.size > 0) {
-          const prefix = id + "|";
-          for (const k of Array.from(pendingStreams.keys())) {
-            if (k.startsWith(prefix) && (clearAll || endedAgents.has(k.slice(prefix.length)))) pendingStreams.delete(k);
-          }
-          if (pendingStreams.size === 0 && streamRaf) {
-            cancelAnimationFrame(streamRaf);
-            streamRaf = 0;
-          }
-          let streamChanged = false;
-          const copy = { ...s.streams };
-          for (const k of Object.keys(copy)) {
-            if (k.startsWith(prefix) && (clearAll || endedAgents.has(k.slice(prefix.length)))) {
-              delete copy[k];
-              streamChanged = true;
-            }
-          }
-          if (streamChanged) nextStreams = copy;
-        }
-        const rawEvents = add.length || !s.events[id] ? { ...s.events, [id]: [...cur, ...add] } : s.events;
-        const events = pruneEvents(rawEvents, s.current, s.subView);
-        return {
-          events,
-          sessions: { ...s.sessions, [id]: r.meta },
-          loadErr,
-          ...(nextStreams !== s.streams ? { streams: nextStreams } : {}),
-        };
-      });
-    } catch (e) {
-      setState((s) => ({ loadErr: { ...s.loadErr, [id]: errMsg(e) } }));
-    }
-  })();
-  inflight.set(id, run);
-  return run.finally(() => {
-    if (inflight.get(id) === run) {
-      inflight.delete(id);
-      if (needsReload.delete(id)) void loadSessionNow(id);
-    }
+  for (const file of state.attach[id] ?? []) if (file.preview) URL.revokeObjectURL(file.preview);
+  setState((s) => {
+    const recentSessions = s.recentSessions.filter((x) => x !== id);
+    return {
+      ...(agent && {
+        agents: omit(s.agents, agent),
+        browser: omit(s.browser, agent),
+        doing: omit(s.doing, agent),
+        liveModel: omit(s.liveModel, agent),
+      }),
+      recentSessions,
+      current: s.current === id ? recentSessions.at(-1) ?? null : s.current,
+      subView: s.subView === id || s.current === id ? null : s.subView,
+      channels: omit(s.channels, id),
+      events: omit(s.events, id),
+      sessions: omit(s.sessions, id),
+      summaries: omit(s.summaries, id),
+      drafts: omit(s.drafts, id),
+      composers: omit(s.composers, id),
+      replyTo: omit(s.replyTo, id),
+      loadErr: omit(s.loadErr, id),
+      attach: omit(s.attach, id),
+      streams: streamBuffer.discard(s.streams, (key) => key.startsWith(id + "|") || (!!agent && key.endsWith("|" + agent))),
+    };
   });
 }
 
@@ -1312,80 +1231,19 @@ async function resyncNow() {
     refreshTeams(),
     refreshAddonUpdates(),
     refreshAgentDocs(),
-    refreshOpenArtifact(),
-    refreshArtideck(),
+    refreshArtifactApp("openArtifact"),
+    refreshArtifactApp("artideck"),
     refreshNudges(),
   ]);
   // first run on a phone: the list is empty, the welcome steps matter
   if (narrow() && state.listOpen && Object.keys(state.agents).length === 0) setState({ listOpen: false });
-  // Drop stale live streams for agents that are no longer running after reconnect
+  // Pending chunks may not have reached the screen before disconnect.
   setState((s) => {
-    let changed = false;
-    const streams = { ...s.streams };
-    for (const k of Object.keys(streams)) {
-      const agId = k.slice(k.indexOf("|") + 1);
-      const ag = s.agents[agId];
-      if (!ag || ag.status !== "running") {
-        delete streams[k];
-        pendingStreams.delete(k);
-        changed = true;
-      }
-    }
-    return changed ? { streams } : {};
+    const streams = streamBuffer.discard(s.streams, (key) => s.agents[key.slice(key.indexOf("|") + 1)]?.status !== "running");
+    return streams === s.streams ? {} : { streams };
   });
   if (state.current) void loadSession(state.current);
   if (state.subView && state.subView !== state.current) void loadSession(state.subView);
-}
-
-function streamKey(session: string, agent: string) {
-  return `${session}|${agent}`;
-}
-
-const pendingStreams = new Map<string, StreamBuf>();
-let streamRaf = 0;
-
-function flushStreams() {
-  if (streamRaf) {
-    cancelAnimationFrame(streamRaf);
-    streamRaf = 0;
-  }
-  if (pendingStreams.size === 0) return;
-  const batch = Array.from(pendingStreams.entries());
-  pendingStreams.clear();
-  setState((s) => {
-    const streams = { ...s.streams };
-    for (const [k, delta] of batch) {
-      const prev = streams[k] ?? { text: "", thinking: "" };
-      streams[k] = {
-        text: delta.text ? prev.text + delta.text : prev.text,
-        thinking: delta.thinking ? prev.thinking + delta.thinking : prev.thinking,
-      };
-    }
-    return { streams };
-  });
-}
-
-function clearStream(session: string, agent?: string) {
-  const exact = streamKey(session, agent ?? "");
-  const prefix = session + "|";
-  for (const k of Array.from(pendingStreams.keys())) {
-    if (k === exact || (!agent && k.startsWith(prefix))) pendingStreams.delete(k);
-  }
-  if (pendingStreams.size === 0 && streamRaf) {
-    cancelAnimationFrame(streamRaf);
-    streamRaf = 0;
-  }
-  setState((s) => {
-    const streams = { ...s.streams };
-    let changed = false;
-    for (const k of Object.keys(streams)) {
-      if (k === exact || (!agent && k.startsWith(prefix))) {
-        delete streams[k];
-        changed = true;
-      }
-    }
-    return changed ? { streams } : {};
-  });
 }
 
 export interface LiveModel {
@@ -1429,8 +1287,12 @@ function applySessionEvent(ev: SessionEvent) {
   if (LIVE_TYPES.has(ev.type)) noteLiveModels([ev]);
   if (ev.type.startsWith("channel/")) void refreshChannel(ev.session);
   if (ev.type === "session/meta") void refreshSessions();
-  if (ev.type === "message/assistant" || ev.type === "turn/end") clearStream(ev.session, ev.agent);
-  if (ev.type === "tool/call" && ev.agent) clearStream(ev.session, ev.agent);
+  if (ev.type === "turn/end" || ev.type === "message/assistant" || ev.type === "tool/call") {
+    setState((s) => {
+      const streams = streamBuffer.settle(s.streams, ev.session, [ev]);
+      return streams === s.streams ? {} : { streams };
+    });
+  }
   if (ev.agent && (ev.type === "tool/call" || ev.type === "turn/end" || ev.type === "message/assistant")) {
     const call = ev.data?.call;
     const next = ev.type === "tool/call" && call ? { tool: call.name as string, arg: argsPreview(call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, ""), time: ev.time } : undefined;
@@ -1439,12 +1301,7 @@ function applySessionEvent(ev: SessionEvent) {
   }
   // an agent opened a preview in the conversation on screen: show it
   if (ev.type === "preview/opened" && ev.data?.url && ev.session === state.current) openPreview(ev.session, { ...ev.data, agent: ev.data.agent || ev.agent });
-  const cur = state.events[ev.session];
-  if (!cur) return; // not loaded; will be fetched when opened
-  touchEventLRU(ev.session);
-  const last = cur.length ? cur[cur.length - 1].seq : 0;
-  if (ev.seq === last + 1) setState((s) => ({ events: { ...s.events, [ev.session]: [...(s.events[ev.session] ?? []), ev] } }));
-  else if (ev.seq > last + 1) void loadSession(ev.session); // gap: refetch
+  sessionSync.receive(ev);
 }
 
 /** Takes an input out of an agent's queue as shown. */
@@ -1463,31 +1320,6 @@ export async function refreshAgent(id: string) {
     setState((s) => ({ agents: { ...s.agents, [a.id]: a } }));
   } catch {
     /* gone: agent.deleted says so */
-  }
-}
-
-function applyStream(e: StreamChunk) {
-  const c = e.chunk;
-  if (c.type !== "text" && c.type !== "thinking") return;
-  const k = streamKey(e.session, e.agent);
-  const piece = c.text ?? "";
-  if (!piece) return;
-  const cur = pendingStreams.get(k);
-  if (cur) {
-    if (c.type === "text") cur.text += piece;
-    else cur.thinking += piece;
-  } else {
-    pendingStreams.set(k, c.type === "text" ? { text: piece, thinking: "" } : { text: "", thinking: piece });
-  }
-  if (!streamRaf) {
-    if (typeof requestAnimationFrame === "function") {
-      streamRaf = requestAnimationFrame(() => {
-        streamRaf = 0;
-        flushStreams();
-      });
-    } else {
-      flushStreams();
-    }
   }
 }
 
@@ -1559,76 +1391,8 @@ export function connectEvents() {
     setState((s) => ({ agents: { ...s.agents, [d.id]: d } }));
     if (isNew || !state.sessions[d.session]) void refreshSessions();
   });
-  on("agent.deleted", (d: { id: string }) => {
-    setState((s) => {
-      const { [d.id]: gone, ...agents } = s.agents;
-      const sid = gone?.session;
-      const hist = sid ? s.hist.filter((t) => t !== sid) : s.hist;
-      const current = sid && s.current === sid ? hist[hist.length - 1] ?? null : s.current;
-      const subView = sid && s.subView === sid ? null : s.subView;
-      const { [d.id]: _br, ...browser } = s.browser;
-      const { [d.id]: _do, ...doing } = s.doing;
-      const { [d.id]: _lm, ...liveModel } = s.liveModel;
-
-      let events = s.events;
-      let sessions = s.sessions;
-      let summaries = s.summaries;
-      let drafts = s.drafts;
-      let replyTo = s.replyTo;
-      let loadErr = s.loadErr;
-      let attach = s.attach;
-      if (sid) {
-        dropEventLRU(sid);
-        const rt = readTimers.get(sid);
-        if (rt !== undefined) {
-          window.clearTimeout(rt);
-          readTimers.delete(sid);
-        }
-        const pendingAtt = s.attach[sid];
-        if (pendingAtt) {
-          for (const f of pendingAtt) if (f.preview) URL.revokeObjectURL(f.preview);
-        }
-        events = omit(s.events, sid);
-        sessions = omit(s.sessions, sid);
-        summaries = omit(s.summaries, sid);
-        drafts = omit(s.drafts, sid);
-        replyTo = omit(s.replyTo, sid);
-        loadErr = omit(s.loadErr, sid);
-        attach = omit(s.attach, sid);
-      }
-      const streams = { ...s.streams };
-      let streamChanged = false;
-      for (const k of Array.from(pendingStreams.keys())) {
-        if ((sid && k.startsWith(sid + "|")) || k.endsWith("|" + d.id)) pendingStreams.delete(k);
-      }
-      for (const k of Object.keys(streams)) {
-        if ((sid && k.startsWith(sid + "|")) || k.endsWith("|" + d.id)) {
-          delete streams[k];
-          streamChanged = true;
-        }
-      }
-      return {
-        agents,
-        hist,
-        histPos: Math.min(s.histPos, hist.length - 1),
-        current,
-        subView,
-        browser,
-        doing,
-        liveModel,
-        events,
-        sessions,
-        summaries,
-        drafts,
-        composers: sid ? omit(s.composers, sid) : s.composers,
-        replyTo,
-        loadErr,
-        attach,
-        ...(streamChanged ? { streams } : {}),
-      };
-    });
-  });
-  on("agent.stream", (d: StreamChunk) => applyStream(d));
+  on("agent.deleted", (d: { id: string }) => forgetAgent(d.id));
+  on<StreamChunk>("agent.stream", streamBuffer.push);
   on("approvals.changed", () => void refreshApprovals());
   on("channel.owner", (d: { channel: string }) => void refreshChannel(d.channel));
   on("browser.state", (d: BrowserState) =>
@@ -1701,11 +1465,8 @@ export function disconnectEvents() {
   es = null;
   window.clearTimeout(retryTimer);
   stopModelsTick();
-  if (streamRaf) {
-    cancelAnimationFrame(streamRaf);
-    streamRaf = 0;
-  }
-  pendingStreams.clear();
+  sessionSync.disconnect();
+  setState((s) => ({ streams: streamBuffer.discard(s.streams, () => true) }));
   for (const tm of readTimers.values()) window.clearTimeout(tm);
   readTimers.clear();
 }

@@ -36,6 +36,7 @@ import (
 	sdk "github.com/openai/openai-go/v3"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 // ResponsesMode is the "responses" provider option.
@@ -198,8 +199,8 @@ func (a *Adapter) responsesModel(model string) bool {
 	if !OpenAIFamily(model) {
 		return false
 	}
-	if s, ok := findSpec(a.static, model); ok && len(s.Capabilities) > 0 {
-		return hasCap(s.Capabilities, "reasoning")
+	if s, ok := common.FindSpec(a.static, model); ok && len(s.Capabilities) > 0 {
+		return common.HasCap(s.Capabilities, "reasoning")
 	}
 	base := strings.ToLower(model)
 	if i := strings.LastIndex(base, "/"); i >= 0 {
@@ -228,7 +229,7 @@ func missingEndpoint(err error) bool {
 	case http.StatusMethodNotAllowed:
 		return true
 	case http.StatusNotFound:
-		msg, code, _ := parseErrorBody([]byte(ae.RawJSON()))
+		msg, code, _ := common.ParseErrorBody([]byte(ae.RawJSON()))
 		if ae.Message != "" {
 			msg = ae.Message
 		}

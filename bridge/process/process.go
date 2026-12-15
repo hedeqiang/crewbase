@@ -240,7 +240,6 @@ type proxy struct {
 
 	mu      sync.Mutex
 	st      Status
-	gen     *generation
 	crashes []time.Time
 }
 

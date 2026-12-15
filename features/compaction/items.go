@@ -253,16 +253,13 @@ func rollUp(items []*Item, max int) []*Item {
 	slices.SortStableFunc(items, func(a, b *Item) int { return b.Tokens - a.Tokens })
 	if len(items) > max {
 		kinds := map[string]bool{}
+		for _, it := range items[max:] {
+			kinds[rollKey(it)] = true
+		}
 		keep := max
-		for {
-			kinds = map[string]bool{}
-			for _, it := range items[keep:] {
-				kinds[rollKey(it)] = true
-			}
-			if keep+len(kinds) <= max || keep == 0 {
-				break
-			}
+		for keep > 0 && keep+len(kinds) > max {
 			keep--
+			kinds[rollKey(items[keep])] = true
 		}
 		rest := items[keep:]
 		items = slices.Clone(items[:keep])

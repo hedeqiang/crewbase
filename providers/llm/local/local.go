@@ -41,6 +41,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 	"github.com/hedeqiang/crewbase/providers/llm/openai"
 )
 
@@ -88,7 +89,7 @@ func DefaultServers() []ServerConfig {
 		if !strings.Contains(h, "://") {
 			h = "http://" + h
 		}
-		h = trimSlash(h)
+		h = common.TrimSlash(h)
 		if !strings.HasSuffix(h, "/v1-openai") && !strings.HasSuffix(h, "/v1") {
 			h += "/v1-openai"
 		}
@@ -143,9 +144,9 @@ func NewDiscovery(c *kernel.Context, reg *llm.Registry, servers []ServerConfig, 
 	if dropAfter <= 0 {
 		dropAfter = 2
 	}
-	d := &Discovery{c: c, reg: reg, http: newHTTPClient("local", localTimeouts), timeout: probeTimeout, dropAfter: dropAfter}
+	d := &Discovery{c: c, reg: reg, http: common.NewHTTPClient("local", common.LocalTimeouts), timeout: probeTimeout, dropAfter: dropAfter}
 	for _, s := range servers {
-		s.BaseURL = trimSlash(s.BaseURL)
+		s.BaseURL = common.TrimSlash(s.BaseURL)
 		if s.Type == "" {
 			s.Type = "openai"
 		}
@@ -334,7 +335,7 @@ func (d *Discovery) matchServer(ctx context.Context, cfg ServerConfig, rawData j
 }
 
 func (d *Discovery) hasLlamaProps(ctx context.Context, baseURL string) bool {
-	root := strings.TrimSuffix(trimSlash(baseURL), "/v1")
+	root := strings.TrimSuffix(common.TrimSlash(baseURL), "/v1")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, root+"/props", nil)
 	if err != nil {
 		return false

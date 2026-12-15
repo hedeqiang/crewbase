@@ -362,10 +362,9 @@ func TestPRCreateReviewMerge(t *testing.T) {
 		t.Fatalf("posted again: %+v", r.gh.reviews[1])
 	}
 	// failing checks keep it from merging
-	sha := r.gh.prs[101].Head.SHA
+	sha := strings.TrimSpace(run(t, w.Path, "rev-parse", "HEAD"))
 	r.gh.mu.Lock()
-	r.gh.prs[101].Head.SHA = strings.TrimSpace(run(t, w.Path, "rev-parse", "HEAD"))
-	sha = r.gh.prs[101].Head.SHA
+	r.gh.prs[101].Head.SHA = sha
 	r.gh.prs[101].Mergeable = ptr(true)
 	r.gh.checks[sha] = []ghCheckRun{{ID: 9, Name: "test", Status: "completed", Conclusion: "failure"}}
 	r.gh.checks[sha][0].Output.Annotations = 1

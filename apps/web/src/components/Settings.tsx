@@ -39,8 +39,7 @@ import { BrowserSettingsPage } from "./settings/BrowserSettings";
 import { Notify } from "./settings/Notify";
 import { Im } from "./settings/Im";
 import { DocsPage } from "./settings/AgentDocs";
-import { OpenArtifactPage } from "./settings/OpenArtifact";
-import { ArtideckPage } from "./settings/Artideck";
+import { ArtifactPage } from "./settings/ArtifactApps";
 import { leaveTo } from "../router";
 export { Head, Row, catLabel };
 // moved to settings/GeneralPage (still importable from here)
@@ -125,8 +124,8 @@ export function Settings() {
         {manage && sec === "git" && <GitPage />}
         {manage && sec === "market" && <Extensions />}
         {manage && sec === "docs" && <DocsPage />}
-        {manage && sec === "artifacts" && <OpenArtifactPage />}
-        {manage && sec === "artideck" && <ArtideckPage />}
+        {manage && sec === "artifacts" && <ArtifactPage key="openArtifact" id="openArtifact" />}
+        {manage && sec === "artideck" && <ArtifactPage key="artideck" id="artideck" />}
         {manage && sec === "profile" && <Profile />}
         {manage && sec === "vault" && <Vault />}
         {sec === "keys" && <Keys />}

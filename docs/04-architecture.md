@@ -1,7 +1,5 @@
 # 技术架构
 
-> **2026-11-17 更新**：0.5.12 起移除了「订阅复用」（经 ACP 驱动 Claude Code / Codex / Antigravity / Cursor 等 CLI），原因是复用 CLI 登录有封号风险。模型只来自 API 提供方和 magpie 网关（订阅类额度由 magpie 自己处理）。本文中关于订阅 CLI、ACP 适配器和给 CLI 的 MCP 桥的内容保留为历史设计，已不再适用。
-
 本文描述系统分层、进程模型、存储与部署。插件内核的细节见 [插件系统](05-plugin-system.md)，安全机制见 [安全模型](06-security-model.md)。
 
 ## 1. 分层
@@ -34,7 +32,6 @@
 |---|---|---|
 | `crewd`（守护进程） | 插件宿主 + 所有内置插件；会话、Agent、调度、远程网关 | 桌面版：运行在 Crewbase.app 进程内，随菜单栏图标常驻；服务器上由 systemd 管理 |
 | 桌面壳（Crewbase.app，`apps/desktop`） | MyGo 原生窗口、菜单栏 / 托盘、Dock 角标、原生通知；窗口加载 `crewd` 网关提供的 Web UI | 启动时若本机已有 `crewd`（127.0.0.1:7788 且接受 `${CREWBASE_HOME}/token`）则**附着**，否则在**同一进程内**启动宿主（`launch.Start`，profile `desktop`）。关闭窗口只隐藏窗口，Agent 继续工作；只有「退出」才停止，进程内模式下退出时 `Host.Close()` 清理整棵子进程树，附着模式下退出不影响外部 `crewd` |
-| CLI / ACP 子进程 | Claude Code、Codex、Gemini CLI 等，由 `llm-acp` 和 `subagent-acp` 管理 | 按需启动，空闲超时退出 |
 | MCP 服务器 | 外部工具连接 | 由 MCP 管理插件按需启动，在沙箱中运行 |
 | 进程外插件 | 第三方插件 | 随插件启用 / 停用 |
 | 浏览器池 | 每个 Agent 独立的 Chromium Profile，通过 CDP 控制（含进程外 iframe：Target.setAutoAttach flatten） | 按需启动，空闲回收；接管时可在同一 Profile 上无头 ⇄ 窗口切换，带上标签页 |
@@ -51,17 +48,17 @@
 | 守护进程与插件宿主 | Go | 单一可执行文件、低内存、并发模型适合管理大量子进程与流 |
 | 桌面壳 | [MyGo](https://github.com/egoist/mygo) v0.9（纯 Go、无 CGO，系统 WebView）；备选 Wails | 与守护进程同语言、同一进程内运行宿主；`go tool mygo build` 产出 .app + .dmg / Windows 安装包 / Linux 包，`GOOS=windows/linux` 可交叉编译。macOS 上窗口、托盘、通知、单实例、开机启动已实测；自动更新需签名密钥（见 [desktop.md](desktop.md)） |
 | 前端 | TypeScript + React，组件来自插槽注册 | 插件可携带前端模块；与 Web 版、远程访问共用 |
-| 本地存储 | 会话日志：JSONL（带版本号、可选 zstd 压缩）；索引与队列：SQLite（WAL） | 日志是唯一真源，便于迁移与审计；SQLite 负责查询与全文检索 |
-| 进程外插件协议 | stdio 上的 JSON-RPC 2.0，描述符由代码生成 | 与 MCP / LSP / ACP 一致，任何语言都能写 |
+| 本地存储 | 带版本号的 JSONL、SQLite（WAL）、独立 JSON 状态文件 | 日志是唯一真源，便于迁移与审计；SQLite 负责查询与全文检索 |
+| 进程外插件协议 | stdio 上的 JSON-RPC 2.0，描述符由代码生成 | 与 MCP / LSP 一致，任何语言都能写 |
 | WASM 运行时 | wazero | 纯 Go、无 CGO |
 | 浏览器 | Chromium + CDP（Playwright 兼容） | 支持持久 Profile、远程帧流与接管 |
 | 沙箱 | Docker Rootless、bubblewrap / Landlock、Seatbelt | 见 [安全模型 · 沙箱后端](06-security-model.md#沙箱后端) |
 | 远程连接 | WebSocket Relay / Tailscale / WireGuard | 只出站，零入站端口 |
 | 可观测性 | OpenTelemetry（默认关闭） | 会话日志可导出为 OTLP |
 
-> 为什么不直接使用 DeepSeek Harness（TypeScript）？见 [ADR-0001](decisions/0001-plugin-first-kernel.md)。简要地说：我们需要单文件分发、常驻低内存、大量子进程管理，以及与 PRD 一致的 Go 技术栈；Harness 的设计思想可以移植，其代码不必照搬。同时，我们保留与 Harness 互通的可能：`subagent-acp` 可以把一个轮次委派给 Harness 的 ACP profile。
+Go 插件宿主的选型依据见 [ADR-0001](decisions/0001-plugin-first-kernel.md)。
 
-## 4. 目录结构（规划）
+## 4. 目录结构
 
 ```text
 crewbase/
@@ -77,9 +74,12 @@ crewbase/
 ├── capabilities/           每项能力的定义（shell、fs、sandbox、approval、credentials …）
 ├── providers/              能力提供方（llm-anthropic、sandbox-docker、credentials（保管库）…）
 ├── features/               产品插件（channel、router、rules、routines、workflows、memory …）
-├── bridge/                 进程外插件与 WASM 桥接、插件 SDK（Go / TS / Python）
-├── bundles/                组合包：base、desktop、server、acp、team
+├── bridge/                 JSON-RPC、进程管理和 WASM 桥接
+├── bundles/                组合包 base、desktop、server 与内置 Profile
 ├── apps/
+│   ├── launch/             共享启动流程、Profile 与补丁
+│   ├── mobile/             移动伴侣
+│   ├── relayd/             远程中继
 │   ├── crewd/              守护进程入口
 │   ├── desktop/            桌面壳 Crewbase.app（MyGo）：mygo.json、resources/icon.png、托盘图标由 docs/brand 生成
 │   ├── web/                前端
@@ -91,7 +91,7 @@ crewbase/
 
 ```text
 ~/.crewbase/
-├── profiles/<name>/            Profile：组合包列表、补丁、已安装的第三方插件
+├── profiles/<name>/            按 Profile 加载 crewbase.patch.yml
 ├── workspaces/<agent-id>/      Agent 工作目录（产物文件）
 │   ├── INSTRUCTIONS.md         角色指令
 │   ├── MEMORY.md               长期记忆（人类可读、可编辑）
@@ -100,17 +100,19 @@ crewbase/
 │   ├── .memory/told.jsonl      主动告诉过用户的内容（例行、跟进、后台结果等，避免重复）
 │   └── browser/                独立浏览器 Profile
 ├── sessions/<session-id>/
-│   └── session.v1.jsonl.zst    会话日志（唯一真源）
-├── index.sqlite                会话索引、全文检索、队列、定时任务、审批状态
+│   └── session.v1.jsonl        按序追加消息、入队、认领、工具和回合事件
+├── index.sqlite                记忆全文索引与向量
+├── library/index.sqlite        文档元数据、版本和检索索引
+├── semantic.json               记忆与资料库共用的向量配置
+├── schedule.json               定时任务、错过的触发、投递记录与去重键摘要
 ├── parked.json                 停靠中的审批调用（重启后告诉 Agent 重新发起）
 ├── model-catalog.json          模型资料缓存（上下文、价格；见 §6.5.2）及 model-catalog.settings.json
 ├── magpie.json                 启用的 magpie 模型（不存在 = 全部）
-└── audit/                      审计日志（Phase 3，哈希链）
+└── audit/                      审计日志
 ```
 
-- **会话日志**：仅追加；每次模型请求可从日志重建；格式升级按相邻版本迁移，已写入的文件不改写、不重命名。
-- **SQLite**：只存可以从日志重建的派生数据和调度状态；损坏时可以重建索引。
-- **凭证**不落盘到上述任何位置，只存引用。
+- 会话日志记录入队和认领事件。重启时，Agent 从参与过的会话恢复未完成的队列。资料库数据库还保存版本等业务数据，不能当作可随意删除的缓存。
+- Webhook 优先把密钥存入凭证库，仅在首次创建或从定时任务转为 Webhook 时返回明文。凭证库不可用且不支持存储时，调度器兼容旧版受文件权限保护的存储方式。可用后会迁移到凭证库。
 
 ## 6. 关键流程的实现
 
@@ -120,7 +122,7 @@ crewbase/
 2. `router` 插件监听该事件，发出 `router/quota-exhausted`（Bail），默认提供方按 Agent 的模型顺序返回下一个可用模型。
 3. 写入会话事件 `model/switched`（原因、前后模型），对话界面据此渲染说明行。
 4. Agent 循环用新适配器从同一份日志重建请求并重试；如新模型上下文窗口更小，先调用 `compaction`。
-5. 订阅 CLI（ACP）切换到 API 模型时，工作区文件不变，因为文件在 `fs` / `sandbox` 能力中，与模型无关。
+5. 切换模型时，工作区文件仍由 `fs` 和 `sandbox` 能力管理。
 
 ### 6.2 交接
 
@@ -133,11 +135,12 @@ crewbase/
 
 见 [插件系统 · 工具执行流水线](05-plugin-system.md#5-工具执行流水线) 与 [安全模型 · 审批](06-security-model.md#4-审批)。
 
-### 6.4 子 Agent 与订阅复用
+### 6.4 执行与同步
 
-- `subagent` 能力的提供方：`subagent-local`（新建本地 Agent）、`subagent-fork`（从当前会话 fork）、`subagent-acp`（把一个轮次交给 Claude Code / Codex / Gemini CLI）。
-- 所有提供方共用准入、容量、取消和释放机制；结果统一为 `output`、`structured`、`diagnostic`、`stopReason`。
-- 有最大委派深度；子 Agent 的父子关系以数据记录，不影响可见性。
+- [委派](../core/agentloop/runinput.go)和[工作流](../features/workflows/definitions.go)按助理和输入 ID 匹配回合结果与取消请求。保存工作流时校验 `updated`，版本冲突返回 HTTP 409。
+- [调度器](../features/schedule/schedule.go)按[错过任务策略](../features/schedule/missed.go)补跑。[投递](../features/schedule/delivery.go)先持久化执行记录再释放锁，同一任务串行执行。记录后进程崩溃可能丢失该次触发。带键的 Webhook 在 24 小时内去重。
+- [会话同步](../apps/web/src/lib/sessionSync.ts)合并同一会话的并发请求，按 SSE 序号补读缺失的事件。[流式缓冲](../apps/web/src/lib/streamBuffer.ts)在完整消息或回合结束时清空。
+- 记忆和资料库共用[语义配置](../features/internal/semantic/config.go)和[向量索引](../internal/vecindex/reindex.go)。空模型表示自动选择。Magpie 通过 `POST /v1/embeddings` 计算向量。重建按批提交，失败时保留已提交的批次并报告错误。
 
 ### 6.5 附件与多模态
 
@@ -147,12 +150,11 @@ crewbase/
   - 能：附带原始字节。例如图片给视觉模型；PDF 给 Anthropic、Gemini 和 OpenAI；DeepSeek 直连时，PDF / Word / PowerPoint 先上传到它的 Files API，再用 file_id 引用。file_id 缓存在 `uploads/.remote/`，每个文件只解析、计费一次。
   - 不能：用本地提取的文字（PDF、docx、pptx、xlsx、文本文件），附上工作区路径。超过 12 万字时截断，并提示模型用工具读取全文。看不了图片的模型只拿到一条说明。
   - 原生通道失败（例如上传出错）时，退回同样的文字。
-- ACP（CLI 订阅）：只给工作区路径，由 CLI 自己的读文件工具读取。
 - 下载：`GET /api/agents/{id}/raw?path=` 提供工作区文件。只有 png / jpeg / gif / webp 与 mp4 / webm 视频内联显示（类型按文件字节判断，视频从磁盘流式提供并支持 Range），其他类型一律作为附件下载（nosniff，CSP sandbox），所以上传的 HTML / SVG 不会在应用的源里执行。
 
 ### 6.5.1 模型分类与图片 / 视频生成（features/media）
 
-- **模型按产出分类**：`llm.ModelInfo.Kind` = `chat`（空值即对话）/ `image` / `video`。适配器为列出的模型归类：按官方模型 ID（2026-11 核对）——图片：`gpt-image-*`、`chatgpt-image-*`、`dall-e-*`（OpenAI Images API）、`imagen-*`、`gemini-*-image*`、`gemini-nano-banana*`；视频：`sora-*`、`veo-*`、`gemini-omni-*`；其余为对话。magpie 用 `GET /v1/models?kind=chat,image,video` 列出并标明 kind；自加提供方可在添加时手动标注（`Provider.Kinds`）。能编辑 / 参考输入图片的图片模型带能力 `image-edit`。
+- **模型按产出分类**：`llm.ModelInfo.Kind` = `chat`（空值即对话）/ `image` / `video` / `embedding`。适配器为列出的模型归类：按官方模型 ID（2026-11 核对）——图片：`gpt-image-*`、`chatgpt-image-*`、`dall-e-*`（OpenAI Images API）、`imagen-*`、`gemini-*-image*`、`gemini-nano-banana*`；视频：`sora-*`、`veo-*`、`gemini-omni-*`；其余为对话。magpie 用 `GET /v1/models?kind=chat,image,video,embedding` 列出并标明 kind；自加提供方可在添加时手动标注（`Provider.Kinds`）。能编辑 / 参考输入图片的图片模型带能力 `image-edit`。
 - **路由**：对话任务与 Agent 的模型顺序只用对话模型；新增任务 `image` / `video`，只接受对应类型的模型。所有对话模型选择器（新建 Agent、输入框、模型顺序、路由的对话任务）不列出图片 / 视频模型。
 - **适配器约定**：`llm.ImageGenerator`（`GenerateImages`）与 `llm.VideoGenerator`（`GenerateVideo`，内部轮询直到完成）。实现：OpenAI 兼容适配器（`POST /images/generations`、multipart `POST /images/edits`、`POST /videos` → `GET /videos/{id}` → `GET /videos/{id}/content`；GPT 图片模型只返回 base64，其他网关返回链接时下载，不带 Key）；magpie 委托给它；Gemini 适配器走 Interactions API（`POST /v1beta/interactions`，`Api-Revision: 2026-05-20`，`response_format` 指定 image / video、比例、尺寸、时长；同步返回 base64，1080p / 4k 视频按 URI 交付，轮询文件 ACTIVE 后下载，Key 只发往 API 自己的主机）。Imagen 与 Veo 3.1 预览已在 Gemini API 下线，OpenAI Videos API（Sora）已于 2026-09-24 下线，后者的形态保留给网关的视频模型。
 - **选模型**：工具参数 `model` → 路由 `image` / `video` → 第一个可用的同类模型；只用本地模型的 Agent 不会被送到云端模型。
@@ -196,7 +198,6 @@ crewbase/
 | 无头服务器 | `server` | `install-server.sh`（systemd）或 `docker-compose.yml` |
 | 阿里云 | `server` + `bundle-aliyun` | ECS（Ubuntu 24.04 + Docker Compose）与轻量应用服务器一键脚本；镜像加速；DeepSeek / Qwen / Kimi 直连预设；数据卷挂载 ESSD |
 | AWS | `server` + `bundle-aws` | EC2（Docker Compose）一键启动；ECS / Fargate + EFS 任务定义模板 |
-| ACP 服务器 | `acp` | 供编辑器或其他 Agent 产品调用 |
 | SDK | `sdk` | 嵌入到用户自己的程序 |
 
 加固版 `docker-compose.yml` 默认开启 `--security-opt no-new-privileges:true`、`--security-opt seccomp=seccomp.json`、`--shm-size 1g`，且不映射任何入站端口。

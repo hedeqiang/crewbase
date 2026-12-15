@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 // APIRevision is the Interactions API revision the requests are written for.
@@ -96,11 +97,11 @@ func (a *Adapter) send(ctx context.Context, method, u string, body []byte) (*htt
 	}
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return nil, key, transportError(ctx, a.id, err, key)
+		return nil, key, common.TransportError(ctx, a.id, err, key)
 	}
 	if resp.StatusCode/100 != 2 {
 		defer resp.Body.Close()
-		return nil, key, httpError(a.id, resp, key)
+		return nil, key, common.HTTPError(a.id, resp, key)
 	}
 	return resp, key, nil
 }
@@ -156,7 +157,7 @@ func (a *Adapter) interact(ctx context.Context, body map[string]any) (interactio
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxMediaJSON+1))
 	if err != nil {
-		return interaction{}, key, streamReadError(ctx, a.id, err)
+		return interaction{}, key, common.StreamReadError(ctx, a.id, err)
 	}
 	if len(raw) > maxMediaJSON {
 		return interaction{}, key, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "response too large"}
@@ -318,7 +319,7 @@ func (a *Adapter) downloadFile(ctx context.Context, uri, mime string, progress f
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		if json.Unmarshal(raw, &f) != nil {
-			return llm.Video{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: sanitize("unexpected file status", key)}
+			return llm.Video{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: common.Sanitize("unexpected file status", key)}
 		}
 		switch f.State {
 		case "ACTIVE":

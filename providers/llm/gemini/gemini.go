@@ -33,6 +33,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 // ProviderConfig configures one Gemini instance.
@@ -67,7 +68,7 @@ const skipSignature = "skip_thought_signature_validator"
 // Adapter is one Gemini provider instance.
 type Adapter struct {
 	id, baseURL, apiVersion, defModel string
-	keys                              keySource
+	keys                              common.KeySource
 	headers                           map[string]string
 	static                            []ModelSpec
 	budgets                           map[string]int
@@ -89,7 +90,7 @@ func New(c *kernel.Context, pc ProviderConfig) *Adapter {
 	a := &Adapter{
 		id: pc.ID, baseURL: strings.TrimSpace(pc.BaseURL), apiVersion: pc.APIVersion, defModel: pc.DefaultModel,
 		headers: pc.Headers, static: pc.Models, budgets: map[string]int{},
-		httpClient: newHTTPClient(pc.ID, pc.TimeoutConfig.Resolve(defaultTimeouts)),
+		httpClient: common.NewHTTPClient(pc.ID, pc.TimeoutConfig.Resolve(common.DefaultTimeouts)),
 		cacheTTL:   5 * time.Minute,
 	}
 	if a.baseURL != "" && !strings.HasSuffix(a.baseURL, "/") {
@@ -105,7 +106,7 @@ func New(c *kernel.Context, pc ProviderConfig) *Adapter {
 	if env == "" && pc.ID == "gemini" {
 		env = "GEMINI_API_KEY"
 	}
-	a.keys = keySource{C: c, Literal: pc.APIKey, Ref: pc.APIKeyRef, Env: env}
+	a.keys = common.KeySource{C: c, Literal: pc.APIKey, Ref: pc.APIKeyRef, Env: env}
 	if pc.APIKey == "" && pc.APIKeyRef == "" {
 		a.keys.DefRef = "vault:crewbase/" + pc.ID
 	}
@@ -198,7 +199,7 @@ func (a *Adapter) fetchModels(ctx context.Context) ([]llm.ModelInfo, error) {
 		if k := llm.ClassifyModel(id); k == llm.KindImage || k == llm.KindVideo {
 			// image / video models (generateContent, predict,
 			// predictLongRunning or the Interactions API alike)
-			out = append(out, mediaInfo(llm.ModelInfo{ID: id, Provider: a.id, Name: m.DisplayName, Kind: k, Enabled: true}))
+			out = append(out, common.MediaInfo(llm.ModelInfo{ID: id, Provider: a.id, Name: m.DisplayName, Kind: k, Enabled: true}))
 			continue
 		} else if k == llm.KindEmbedding {
 			out = append(out, llm.ModelInfo{
@@ -303,7 +304,7 @@ func (a *Adapter) AcceptsFile(model, mime string) bool {
 }
 
 func (a *Adapter) mapContents(model string, msgs []llm.Message) []*genai.Content {
-	names := toolNames(msgs)
+	names := common.ToolNames(msgs)
 	natives := map[string]string{} // native call id → predefined function
 	for _, m := range msgs {
 		for _, tc := range m.ToolCalls() {
@@ -341,7 +342,7 @@ func (a *Adapter) mapContents(model string, msgs []llm.Message) []*genai.Content
 					fc, native := nativeFunctionCall(tc)
 					if !native {
 						var args map[string]any
-						_ = json.Unmarshal(argsObject(tc.Args), &args)
+						_ = json.Unmarshal(common.ArgsObject(tc.Args), &args)
 						fc = &genai.FunctionCall{Name: tc.Name, Args: args}
 					}
 					if !strings.HasPrefix(tc.ID, genIDPrefix) {
@@ -409,7 +410,7 @@ func (a *Adapter) config(req llm.Request, model string) *genai.GenerateContentCo
 	if len(req.Tools) > 0 {
 		decls := make([]*genai.FunctionDeclaration, 0, len(req.Tools))
 		for _, t := range req.Tools {
-			decls = append(decls, &genai.FunctionDeclaration{Name: t.Name, Description: t.Description, ParametersJsonSchema: schemaOrEmpty(t.Parameters)})
+			decls = append(decls, &genai.FunctionDeclaration{Name: t.Name, Description: t.Description, ParametersJsonSchema: common.SchemaOrEmpty(t.Parameters)})
 		}
 		cfg.Tools = []*genai.Tool{{FunctionDeclarations: decls}}
 	}
@@ -469,7 +470,7 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	// one reply's computer actions run as a batch
 	batch := fmt.Sprintf("gemini_turn_%d_%d", time.Now().UnixNano(), a.seq.Add(1))
 	computer := a.computerTool(req, model) != nil
-	for resp, err := range cl.Models.GenerateContentStream(streaming(ctx), model, a.mapContents(model, req.Messages), a.config(req, model)) {
+	for resp, err := range cl.Models.GenerateContentStream(common.Streaming(ctx), model, a.mapContents(model, req.Messages), a.config(req, model)) {
 		if err != nil {
 			return llm.Response{}, a.classifyErr(ctx, err, key)
 		}
@@ -562,7 +563,7 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 	case finish == genai.FinishReasonMaxTokens:
 		stop = "max_tokens"
 	}
-	return llm.Response{Message: msg, Usage: estimateUsage(usage, req, msg), StopReason: stop}, nil
+	return llm.Response{Message: msg, Usage: common.EstimateUsage(usage, req, msg), StopReason: stop}, nil
 }
 
 // classifyErr maps genai.APIError (HTTP status + google.rpc details) to
@@ -582,7 +583,7 @@ func (a *Adapter) classifyErr(ctx context.Context, err error, key string) error 
 			if errors.As(err, &le) {
 				return le
 			}
-			return transportError(ctx, a.id, err, key)
+			return common.TransportError(ctx, a.id, err, key)
 		}
 	}
 	var retry time.Duration
@@ -614,14 +615,14 @@ func (a *Adapter) classifyErr(ctx context.Context, err error, key string) error 
 	if code == 0 {
 		code = statusFromRPC(ae.Status)
 	}
-	e := classify(a.id, code, nil, ae.Message, ae.Status, key)
+	e := common.Classify(a.id, code, nil, ae.Message, ae.Status, key)
 	if code == http.StatusTooManyRequests {
 		// Gemini words even per-minute limits as "exceeded your current quota",
 		// so only daily quotas or billing problems count as exhaustion.
 		switch {
 		case daily:
 			e.Kind = llm.ErrQuotaExhausted
-		case retry == 0 && containsAny(strings.ToLower(ae.Message), "billing", "credit", "prepayment"):
+		case retry == 0 && common.ContainsAny(strings.ToLower(ae.Message), "billing", "credit", "prepayment"):
 			e.Kind = llm.ErrQuotaExhausted
 		default:
 			e.Kind = llm.ErrRateLimited

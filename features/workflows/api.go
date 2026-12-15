@@ -142,6 +142,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					return nil, forbid
 				}
 				out, err := s.Update(r.Params["id"], wf)
+				if err == errStaleDefinition {
+					return nil, gateway.Conflict("%v", err)
+				}
 				if err != nil {
 					return nil, gateway.BadRequest("%v", err)
 				}

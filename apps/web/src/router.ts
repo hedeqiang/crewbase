@@ -21,7 +21,7 @@
 // #/library, and #/settings/library|auto (now in the 工作台).
 
 import { canLeaveEditor, hasUnsavedSettings, leaveEditor } from "./lib/editorGuard";
-import { getState, isSettingsSection, loadSession, setState, subscribe, toast, type DeskPage, type PanelTab, type SettingsSection, type State } from "./store";
+import { getState, isSettingsSection, setState, subscribe, toast, type DeskPage, type PanelTab, type SettingsSection, type State } from "./store";
 import { t } from "./i18n";
 
 export interface Loc {
@@ -206,7 +206,6 @@ export function apply(l: Loc) {
         docsOpen: l.doc ?? null,
         subView: l.sub ?? null,
       });
-      if (session && known && session !== s.current) void loadSession(session);
       // an old link or a deleted conversation: say so instead of a blank page
       if (session && !known && s.sessionsLoaded) toast(t("route.gone"));
     }

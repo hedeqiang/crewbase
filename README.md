@@ -130,7 +130,7 @@ make check          # go vet + race tests
 
 The design documents are written in Chinese; English versions will follow.
 
-- [Product requirements](docs/01-product-requirements.md) · [UX design](docs/03-ux-design.md) · [Roadmap](docs/07-roadmap.md)
+- [Product requirements](docs/01-product-requirements.md) · [UX design](docs/03-ux-design.md) · [Open tasks](TODO.md)
 - [Architecture](docs/04-architecture.md) · [Plugin system](docs/05-plugin-system.md) · [Security model](docs/06-security-model.md)
 - [Desktop app](docs/desktop.md) · [Deployment](docs/deploy.md) · [Releasing](docs/release.md)
 - Features: [Previews](docs/previews.md) · [Computer use](docs/computer-use.md) · [Open Agent Docs](docs/agentdocs.md) · [Open Artifact](docs/open-artifact.md)

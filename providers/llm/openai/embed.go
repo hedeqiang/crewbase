@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 const maxEmbedJSON = 64 << 20
@@ -77,7 +78,7 @@ func (a *Adapter) Embed(ctx context.Context, req llm.EmbedRequest) (llm.EmbedRes
 
 // withEmbeddingCap ensures embedding models carry the "embedding" capability.
 func withEmbeddingCap(mi llm.ModelInfo) llm.ModelInfo {
-	if mi.OutputKind() == llm.KindEmbedding && !hasCap(mi.Capabilities, "embedding") {
+	if mi.OutputKind() == llm.KindEmbedding && !common.HasCap(mi.Capabilities, "embedding") {
 		mi.Capabilities = append(append([]string(nil), mi.Capabilities...), "embedding")
 	}
 	return mi

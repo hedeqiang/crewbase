@@ -53,6 +53,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 // Preset holds defaults for a well-known OpenAI-compatible provider.
@@ -129,7 +130,7 @@ type Config struct {
 type Adapter struct {
 	id, kind     string
 	baseURL      string
-	keys         keySource
+	keys         common.KeySource
 	headers      map[string]string
 	static       []ModelSpec
 	effortStyle  string
@@ -169,18 +170,18 @@ func New(c *kernel.Context, pc ProviderConfig) (*Adapter, error) {
 		return nil, fmt.Errorf("llm-openai: unknown preset %q", pc.Preset)
 	}
 	a := &Adapter{
-		id: pc.ID, kind: pc.Kind, baseURL: trimSlash(pc.BaseURL), headers: pc.Headers, static: pc.Models,
+		id: pc.ID, kind: pc.Kind, baseURL: common.TrimSlash(pc.BaseURL), headers: pc.Headers, static: pc.Models,
 		effortStyle: pc.EffortStyle, maxField: pc.MaxTokensField, streamUsage: true, defWindow: pc.DefaultContextWindow,
 		cacheTTL: 5 * time.Minute, safety: pc.SafetyCheck,
 	}
 	if a.kind == "" {
 		a.kind = "api"
 	}
-	limits := defaultTimeouts
+	limits := common.DefaultTimeouts
 	if a.kind == "local" {
-		limits = localTimeouts
+		limits = common.LocalTimeouts
 	}
-	a.httpClient = newHTTPClient(pc.ID, pc.TimeoutConfig.Resolve(limits))
+	a.httpClient = common.NewHTTPClient(pc.ID, pc.TimeoutConfig.Resolve(limits))
 	env := pc.APIKeyEnv
 	if hasPreset {
 		if a.baseURL == "" {
@@ -228,7 +229,7 @@ func New(c *kernel.Context, pc ProviderConfig) (*Adapter, error) {
 	}
 	a.toolSearch = pc.ToolSearch
 	a.routes = &routeState{}
-	a.keys = keySource{C: c, Literal: pc.APIKey, Ref: pc.APIKeyRef, Env: env}
+	a.keys = common.KeySource{C: c, Literal: pc.APIKey, Ref: pc.APIKeyRef, Env: env}
 	if pc.APIKey == "" && pc.APIKeyRef == "" && a.kind != "local" {
 		a.keys.DefRef = "vault:crewbase/" + pc.ID
 	}
@@ -367,7 +368,7 @@ func (a *Adapter) FetchModels(ctx context.Context) ([]llm.ModelInfo, error) {
 				}
 			}
 		}
-		mi = a.withEfforts(withEmbeddingCap(mediaInfo(mi)))
+		mi = a.withEfforts(withEmbeddingCap(common.MediaInfo(mi)))
 		if mi.OutputKind() == llm.KindChat && len(mi.Capabilities) == 0 && (hasParams || hasInputMod) {
 			var caps []string
 			if hasParams {
@@ -460,7 +461,7 @@ func (a *Adapter) mapMessages(system string, msgs []llm.Message, files map[strin
 				if tc := p.ToolCall; tc != nil {
 					calls = append(calls, sdk.ChatCompletionMessageToolCallUnionParam{OfFunction: &sdk.ChatCompletionMessageFunctionToolCallParam{
 						ID:       a.toolID(tc.ID),
-						Function: sdk.ChatCompletionMessageFunctionToolCallFunctionParam{Name: tc.Name, Arguments: string(argsObject(tc.Args))},
+						Function: sdk.ChatCompletionMessageFunctionToolCallFunctionParam{Name: tc.Name, Arguments: string(common.ArgsObject(tc.Args))},
 					}})
 				}
 			case "tool_result":
@@ -557,8 +558,8 @@ func (a *Adapter) effortFor(model string) bool {
 	if a.isDeepSeek(model) {
 		return true
 	}
-	if s, ok := findSpec(a.static, model); ok && len(s.Capabilities) > 0 {
-		return hasCap(s.Capabilities, "reasoning")
+	if s, ok := common.FindSpec(a.static, model); ok && len(s.Capabilities) > 0 {
+		return common.HasCap(s.Capabilities, "reasoning")
 	}
 	if a.effortModels != nil {
 		m := strings.ToLower(model)
@@ -595,7 +596,7 @@ func (a *Adapter) paramsWith(req llm.Request, files map[string]string) (sdk.Chat
 		}
 	}
 	for _, t := range req.Tools {
-		fd := shared.FunctionDefinitionParam{Name: t.Name, Parameters: shared.FunctionParameters(schemaOrEmpty(t.Parameters))}
+		fd := shared.FunctionDefinitionParam{Name: t.Name, Parameters: shared.FunctionParameters(common.SchemaOrEmpty(t.Parameters))}
 		if t.Description != "" {
 			fd.Description = param.NewOpt(t.Description)
 		}
@@ -693,7 +694,7 @@ func (a *Adapter) streamChat(ctx context.Context, req llm.Request, onChunk func(
 	for k, v := range extra {
 		opts = append(opts, option.WithJSONSet(k, v))
 	}
-	stream := svc.NewStreaming(streaming(ctx), p, opts...)
+	stream := svc.NewStreaming(common.Streaming(ctx), p, opts...)
 	defer stream.Close()
 
 	var acc sdk.ChatCompletionAccumulator
@@ -713,7 +714,7 @@ func (a *Adapter) streamChat(ctx context.Context, req llm.Request, onChunk func(
 		if id == "" {
 			id = fmt.Sprintf("call_%d_%d", time.Now().UnixNano(), idx)
 		}
-		tc := &llm.ToolCall{ID: id, Name: name, Args: normalizeArgs(args)}
+		tc := &llm.ToolCall{ID: id, Name: name, Args: common.NormalizeArgs(args)}
 		calls = append(calls, tc)
 		return onChunk(llm.Chunk{Type: "tool_call", ToolCall: tc})
 	}
@@ -801,7 +802,7 @@ func (a *Adapter) streamChat(ctx context.Context, req llm.Request, onChunk func(
 	case finish == "length":
 		stop = "max_tokens"
 	}
-	u := estimateUsage(usage, req, msg)
+	u := common.EstimateUsage(usage, req, msg)
 	u.ServerTools = serverUse
 	return llm.Response{Message: msg, Usage: u, StopReason: stop}, nil
 }
@@ -825,24 +826,24 @@ func (a *Adapter) classifyErr(ctx context.Context, err error, key string) error 
 	if errors.As(err, &ae) {
 		msg := ae.Message
 		if msg == "" {
-			msg, _, _ = parseErrorBody([]byte(ae.RawJSON()))
+			msg, _, _ = common.ParseErrorBody([]byte(ae.RawJSON()))
 		}
 		var h http.Header
 		if ae.Response != nil {
 			h = ae.Response.Header
 		}
-		return classify(a.id, ae.StatusCode, h, msg, ae.Code+" "+ae.Type, key)
+		return common.Classify(a.id, ae.StatusCode, h, msg, ae.Code+" "+ae.Type, key)
 	}
 	var se *ssestream.StreamError
 	if errors.As(err, &se) {
-		msg, code, _ := parseErrorBody(se.Event.Data)
-		return classify(a.id, 0, nil, msg, code, key)
+		msg, code, _ := common.ParseErrorBody(se.Event.Data)
+		return common.Classify(a.id, 0, nil, msg, code, key)
 	}
 	var le *llm.Error
 	if errors.As(err, &le) {
 		return le
 	}
-	return transportError(ctx, a.id, err, key)
+	return common.TransportError(ctx, a.id, err, key)
 }
 
 // Plugin registers every configured provider instance.

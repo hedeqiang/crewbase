@@ -3,8 +3,8 @@
 
 const DURATION_RE = /^\d+(\.\d+)?(ms|s|m|h)(\d+(\.\d+)?(ms|s|m|h))*$/;
 
-/** True for "" (the default) or a well-formed Go duration. */
+/** True for "" or "0" (the default) or a well-formed Go duration. */
 export function validTimeout(v: string | undefined | null): boolean {
   const s = (v ?? "").trim();
-  return !s || DURATION_RE.test(s);
+  return !s || s === "0" || DURATION_RE.test(s);
 }

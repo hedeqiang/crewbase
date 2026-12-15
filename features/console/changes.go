@@ -500,13 +500,6 @@ func finish(v ChangesView) ChangesView {
 	return v
 }
 
-func removeFile(p string) error {
-	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
 // Writing back and removing files inside a workspace go through os.Root:
 // it refuses any path that leaves the workspace, by ".." or by a symlink
 // (an agent can turn a folder it was given into a link to anywhere, and

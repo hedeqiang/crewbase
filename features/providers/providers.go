@@ -670,7 +670,7 @@ func (s *Service) Remove(id string) error {
 	delete(s.items, id)
 	delete(s.errs, id)
 	s.mu.Unlock()
-	if cs, err := s.creds(); err == nil && (strings.HasPrefix(p.KeyRef, "vault:crewbase/provider-") || strings.HasPrefix(p.KeyRef, "vault:crewbase/provider-")) {
+	if cs, err := s.creds(); err == nil && (p.KeyRef == keyRef(id) || p.KeyRef == "keychain:crewbase/provider-"+id) {
 		_ = cs.Delete(p.KeyRef)
 	}
 	return s.save()

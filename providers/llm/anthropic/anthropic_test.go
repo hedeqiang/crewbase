@@ -15,6 +15,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 func sse(w http.ResponseWriter, events ...[2]string) {
@@ -313,7 +314,7 @@ func TestModels(t *testing.T) {
 	if err != nil || len(ms) != 2 {
 		t.Fatalf("ms=%v err=%v", ms, err)
 	}
-	if ms[1].ID != "claude-opus-5-5" || ms[1].ContextWindow != 1000000 || ms[1].Name != "Claude Opus 5.5" || !hasCap(ms[1].Capabilities, "reasoning") {
+	if ms[1].ID != "claude-opus-5-5" || ms[1].ContextWindow != 1000000 || ms[1].Name != "Claude Opus 5.5" || !common.HasCap(ms[1].Capabilities, "reasoning") {
 		t.Fatalf("ms = %+v", ms)
 	}
 	// model metadata drives max_tokens clamping and thinking support

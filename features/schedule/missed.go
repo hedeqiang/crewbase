@@ -52,16 +52,15 @@ func (sp Spec) latest(first, now time.Time) time.Time {
 	return first
 }
 
-func (s *Service) dueLocked(ctx context.Context, j *Job, now time.Time) {
-	before := *j
+func (s *Service) planDue(j Job, now time.Time) (Job, Firing) {
 	at := j.NextFire
 	late := j.overdue || now.Sub(at) > MinInterval
 	j.overdue = false
 	if late {
 		sp, err := Parse(j.Spec)
 		if err != nil {
-			s.plan(j, now)
-			return
+			s.plan(&j, now)
+			return j, Firing{}
 		}
 		at = sp.latest(at, now)
 		j.Miss = &Miss{At: at, State: "skipped"}
@@ -74,20 +73,11 @@ func (s *Service) dueLocked(ctx context.Context, j *Job, now time.Time) {
 	} else if j.Miss != nil && j.Miss.Token != "" {
 		j.Miss = &Miss{At: j.Miss.At, State: "expired"}
 	}
-	// Persist the next deadline in the same write as the claim. Never
-	// reclassify a claimed occurrence as missed after a crash.
-	s.plan(j, now)
+	s.plan(&j, now)
 	if late && j.MissPolicy != Latest {
-		if err := s.saveLocked(); err != nil {
-			*j = before
-			j.LastErr = err.Error()
-		}
-		return
+		return j, Firing{}
 	}
-	if err := s.deliverLocked(ctx, j, timedFiring(j, at), now); err != nil {
-		*j = before
-		j.LastErr = err.Error()
-	}
+	return j, timedFiring(&j, at)
 }
 
 func timedFiring(j *Job, at time.Time) Firing {
@@ -105,26 +95,24 @@ func (s *Service) Resolve(ctx context.Context, id, token string, run bool) error
 		s.mu.Unlock()
 		return errors.New("missed trigger decision has expired")
 	}
-	before := *j
-	at := j.Miss.At
-	j.Miss = &Miss{At: at, State: "skipped"}
-	var err error
+	if s.running[j] != nil {
+		s.mu.Unlock()
+		return errors.New("job is already running")
+	}
+	next := *j
+	next.Miss = &Miss{At: j.Miss.At, State: "skipped"}
+	var f Firing
 	if run {
-		j.Miss.State = "replayed"
-		err = s.deliverLocked(ctx, j, timedFiring(j, at), now)
-	} else {
-		err = s.saveLocked()
+		next.Miss.State = "replayed"
+		f = timedFiring(j, next.Miss.At)
 	}
-	if err != nil {
-		*j = before
-	} else if run {
-		err = s.saveLocked()
-		if j.LastErr != "" {
-			err = errors.New(j.LastErr)
-		}
-	}
+	d, err := s.commitLocked(j, next, f, now)
 	s.mu.Unlock()
-	Changed.Emit(s.c, struct{}{})
+	if err != nil {
+		return err
+	}
+	err = s.finish(ctx, d)
+	s.changed()
 	return err
 }
 

@@ -96,6 +96,31 @@ func (l *loop) verify(ctx context.Context, a *agent.Agent, ss *session.Session, 
 	return &v
 }
 
+// ValidateChecks rejects requirements the built-in verifier cannot
+// evaluate before a delegated task consumes a model call.
+func ValidateChecks(criteria, deliverables []string) error {
+	if err := agent.CheckRequirements(criteria, deliverables); err != nil {
+		return err
+	}
+	for _, group := range [][]string{criteria, deliverables} {
+		for _, key := range group {
+			kind, value, _ := strings.Cut(key, ":")
+			if strings.TrimSpace(value) != "" {
+				switch kind {
+				case "tool", "test", "answer", "json":
+					continue
+				case "file":
+					if filepath.IsLocal(value) {
+						continue
+					}
+				}
+			}
+			return fmt.Errorf("checks require tool:name, test:command, file:relative-path, answer:literal or json:key. Omit checks for ordinary prose")
+		}
+	}
+	return nil
+}
+
 // Only recorded successful tool outcomes count for actions. Answer checks
 // validate output shape or literal text, never the truth of model assertions.
 func checkEvidence(in agent.Input, answer string, events []session.Event, workspace string) Verification {

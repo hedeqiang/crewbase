@@ -129,10 +129,18 @@ func TestLocalRoutineRevision(t *testing.T) {
 	if err := svc.RunNow(t.Context(), r.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Update(r.ID, func(rt *routines.Routine) {
-		rt.Prompt = "/no_think A required file is missing. Alert the user with this exact code: MISSING48."
-	}); err != nil {
-		t.Fatal(err)
+	// Interleave an edit based on the old view with a completed write.
+	// Losing the new prompt here would resurrect the paused job.
+	var saved routines.Routine
+	var saveErr error
+	_, conflict := svc.Update(r.ID, func(old *routines.Routine) {
+		old.Name = "Stale edit"
+		saved, saveErr = svc.Update(r.ID, func(rt *routines.Routine) {
+			rt.Prompt = "The monitor confirmed an incident with code MISSING48. Report that incident to the user. Do not investigate or use tools. Reply with the code alone."
+		})
+	})
+	if saveErr != nil || conflict == nil || !saved.NextRun.Equal(r.NextRun) {
+		t.Fatalf("prompt edit: %v, conflicting edit: %v, deadline preserved: %t", saveErr, conflict, saved.NextRun.Equal(r.NextRun))
 	}
 	a.Resume()
 	if !agentloop.WaitIdle(a, 90*time.Second) {
@@ -145,13 +153,27 @@ func TestLocalRoutineRevision(t *testing.T) {
 		t.Fatal("timeout")
 	}
 	runs, err := svc.Runs(r.ID)
-	if err != nil || len(runs) != 2 || runs[1].Status != routines.StatusFailed || runs[0].Status != routines.StatusAttention || !strings.Contains(runs[0].Summary, "MISSING48") {
+	if err != nil || len(runs) != 2 || runs[1].Status != routines.StatusFailed || runs[0].Status != routines.StatusAttention || strings.TrimSpace(runs[0].Summary) != "MISSING48" {
 		t.Fatal(runs, err)
+	}
+	// Cancelling before claim writes no turn/end. The routine must still
+	// leave the running state without another call to the model.
+	a.Pause()
+	if err := svc.RunNow(t.Context(), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	q := a.Queue()
+	if len(q) != 1 || !a.Cancel(q[0].ID) {
+		t.Fatal("could not cancel queued routine")
+	}
+	history, err := svc.Runs(r.ID)
+	if err != nil || len(history) != 3 || history[0].Input != q[0].ID || history[0].Status != routines.StatusFailed || history[0].Ended.IsZero() {
+		t.Fatalf("cancelled routine not closed: %+v %v", history, err)
 	}
 	obs.mu.Lock()
 	defer obs.mu.Unlock()
-	if len(obs.prompts) != 1 || strings.Contains(obs.prompts[0], "STALE_JOB_72") {
-		t.Fatal("stale routine reached the model")
+	if len(obs.prompts) != 1 || strings.Contains(obs.prompts[0], "STALE_JOB_72") || !strings.Contains(obs.prompts[0], "MISSING48") {
+		t.Fatalf("expected only the current routine to reach the model, calls=%d", len(obs.prompts))
 	}
 	t.Logf("%s rejected old prompt, one call: %s", a.Spec().Models[0].Model, runs[0].Summary)
 }

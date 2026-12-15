@@ -36,6 +36,7 @@ import (
 	"github.com/openai/openai-go/v3/shared"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 // Part.Meta keys of Responses items.
@@ -60,7 +61,7 @@ func (a *Adapter) computerTool(req llm.Request) bool {
 		return false
 	}
 	var caps []string
-	if s, ok := findSpec(a.static, req.Model); ok {
+	if s, ok := common.FindSpec(a.static, req.Model); ok {
 		caps = s.Capabilities
 	}
 	if llm.ComputerTool(req.Model, caps) != "computer" {
@@ -102,12 +103,6 @@ func responsesEffort(e string) string {
 		return "none"
 	}
 	return e
-}
-
-// responsesBody is the Responses request (besides the model).
-func (a *Adapter) responsesBody(req llm.Request) map[string]any {
-	body, _ := a.responsesBodyPlan(req)
-	return body
 }
 
 // responsesBodyPlan is responsesBody with how it keeps the conversation's
@@ -173,7 +168,7 @@ func (a *Adapter) responsesTools(req llm.Request) ([]any, map[string]bool) {
 
 func functionTool(t llm.ToolSchema, deferred bool) map[string]any {
 	f := map[string]any{"type": "function", "name": t.Name, "description": t.Description,
-		"parameters": schemaOrEmpty(t.Parameters), "strict": false}
+		"parameters": common.SchemaOrEmpty(t.Parameters), "strict": false}
 	if deferred {
 		f["defer_loading"] = true
 	}
@@ -264,7 +259,7 @@ func (a *Adapter) responsesInputWith(req llm.Request, namespaces map[string]bool
 						out = append(out, item)
 						continue
 					}
-					item := map[string]any{"type": "function_call", "call_id": tc.ID, "name": tc.Name, "arguments": string(argsObject(tc.Args))}
+					item := map[string]any{"type": "function_call", "call_id": tc.ID, "name": tc.Name, "arguments": string(common.ArgsObject(tc.Args))}
 					if ns := p.Meta[MetaNamespace]; ns != "" && namespaces[ns] {
 						item["namespace"] = ns
 					}
@@ -453,7 +448,7 @@ func (a *Adapter) streamResponses(ctx context.Context, req llm.Request, onChunk 
 	for k, v := range body {
 		extra = append(extra, option.WithJSONSet(k, v))
 	}
-	stream := svc.NewStreaming(streaming(ctx), responses.ResponseNewParams{Model: shared.ResponsesModel(req.Model)}, extra...)
+	stream := svc.NewStreaming(common.Streaming(ctx), responses.ResponseNewParams{Model: shared.ResponsesModel(req.Model)}, extra...)
 	defer stream.Close()
 
 	var done *rEvent
@@ -510,7 +505,7 @@ func (a *Adapter) streamResponses(ctx context.Context, req llm.Request, onChunk 
 				}
 			}
 			if it.Type == "function_call" && it.CallID != "" {
-				if err := emitCall(&llm.ToolCall{ID: it.CallID, Name: it.Name, Args: normalizeArgs(it.args())}); err != nil {
+				if err := emitCall(&llm.ToolCall{ID: it.CallID, Name: it.Name, Args: common.NormalizeArgs(it.args())}); err != nil {
 					return llm.Response{}, err
 				}
 			}
@@ -522,7 +517,7 @@ func (a *Adapter) streamResponses(ctx context.Context, req llm.Request, onChunk 
 			if ev.Response != nil && ev.Response.Error != nil {
 				msg, code = ev.Response.Error.Message, ev.Response.Error.code()
 			}
-			return llm.Response{}, classify(a.id, 0, nil, msg, code, key)
+			return llm.Response{}, common.Classify(a.id, 0, nil, msg, code, key)
 		case "error":
 			msg, code := ev.Message, ""
 			if ev.Code != nil {
@@ -531,7 +526,7 @@ func (a *Adapter) streamResponses(ctx context.Context, req llm.Request, onChunk 
 			if ev.Error != nil {
 				msg, code = ev.Error.Message, ev.Error.code()
 			}
-			return llm.Response{}, classify(a.id, 0, nil, msg, code, key)
+			return llm.Response{}, common.Classify(a.id, 0, nil, msg, code, key)
 		}
 	}
 	if err := stream.Err(); err != nil {
@@ -594,7 +589,7 @@ func (a *Adapter) streamResponses(ctx context.Context, req llm.Request, onChunk 
 				}
 			}
 		case "function_call":
-			tc := &llm.ToolCall{ID: it.CallID, Name: it.Name, Args: normalizeArgs(it.args())}
+			tc := &llm.ToolCall{ID: it.CallID, Name: it.Name, Args: common.NormalizeArgs(it.args())}
 			p := llm.Part{Type: "tool_call", ToolCall: tc}
 			if it.Namespace != "" {
 				p.Meta = map[string]string{MetaNamespace: it.Namespace}
@@ -641,5 +636,5 @@ func (a *Adapter) streamResponses(ctx context.Context, req llm.Request, onChunk 
 		return llm.Response{}, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: fmt.Sprintf("response incomplete: %s", reason)}
 	}
 	plan.done(a, req)
-	return llm.Response{Message: msg, Usage: estimateUsage(usage, req, msg), StopReason: stop}, nil
+	return llm.Response{Message: msg, Usage: common.EstimateUsage(usage, req, msg), StopReason: stop}, nil
 }

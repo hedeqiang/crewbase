@@ -19,6 +19,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/compaction"
 	"github.com/hedeqiang/crewbase/features/workflows"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/magpie"
 )
 
 func endOf(t *testing.T, a *agent.Agent) agentloop.TurnEnd {
@@ -75,6 +76,48 @@ func TestLiveHandoff(t *testing.T) {
 		t.Fatal("missing receipt")
 	}
 	t.Log(res.Output, res.Handoff.Evidence)
+}
+
+// Two real calls share one agent, session and tag. The waiter registered
+// for the second input must ignore the first turn ending.
+func TestMagpieQueuedInputs(t *testing.T) {
+	e := start(t)
+	a := e.newAgent(t, "Queue", "echo the current code only", toolModel)
+	a.Pause()
+	first, err := a.Enqueue(agent.Input{Text: "Reply with only ALPHA17.", Tag: "shared", Queue: true, Mode: agent.ModeReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	var id string
+	end, err := agentloop.RunInput(ctx, e.h.Root(), a, agent.Input{Text: "Reply with only BETA28.", Tag: first.Tag, Mode: agent.ModeReadOnly}, func(in agent.Input) {
+		id = in.ID
+		a.Resume()
+	})
+	if err != nil || end.Input.ID != id || end.Status != "completed" || strings.TrimSpace(end.Text) != "BETA28" {
+		t.Fatalf("wrong turn: %+v %v", end, err)
+	}
+	ss, err := a.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var replies []string
+	var last int64
+	for ev := range ss.All() {
+		if ev.Agent == a.ID() && ev.Type == session.TypeAssistantMessage {
+			var msg session.AssistantMessage
+			if ev.Decode(&msg) != nil || msg.Model.Provider != magpie.ProviderID {
+				t.Fatal("missing Magpie response")
+			}
+			replies = append(replies, strings.TrimSpace(msg.Message.Text()))
+			last = ev.Seq
+		}
+	}
+	if len(replies) != 2 || replies[0] != "ALPHA17" || replies[1] != "BETA28" || last != end.AnswerSeq {
+		t.Fatalf("mismatched replies %q at #%d, waiter returned #%d", replies, last, end.AnswerSeq)
+	}
+	t.Logf("queued replies %q, matched #%d", replies, last)
 }
 
 func TestLiveLastStep(t *testing.T) {

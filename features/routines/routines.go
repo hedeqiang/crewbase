@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -146,6 +147,16 @@ func (r Routine) revision() string {
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
+// The schedule owns delivery state, the key and the active definition's
+// timing. Keep temporary and client-supplied fields out of its payload.
+func (r Routine) payload() (json.RawMessage, error) {
+	r.ID, r.Secret, r.ScheduleError = "", "", ""
+	r.NextRun, r.LastRun = time.Time{}, time.Time{}
+	r.Miss = nil
+	r.Enabled = false
+	return json.Marshal(r)
+}
+
 // Create adds a routine.
 func (s *Service) Create(r Routine) (Routine, error) {
 	if strings.TrimSpace(r.Name) == "" || strings.TrimSpace(r.Prompt) == "" {
@@ -186,16 +197,22 @@ func (s *Service) Create(r Routine) (Routine, error) {
 	}
 	r.Session = ss.ID()
 	r.Scope = s.agents.ConversationScope(r.Agent, r.Session)
-	if !s.current(r) || a.Spec().TeamID() != sp.TeamID() {
-		return r, errors.New("routine scope changed")
+	abort := func(err error) (Routine, error) {
+		// The session was allocated for this job only. Do not leave an
+		// orphan in the history if the schedule could not be committed.
+		cleanup := ss.UpdateMeta(func(m *session.Meta) { m.Deleted = true })
+		return Routine{}, errors.Join(err, cleanup)
 	}
-	r.Miss = nil
-	r.Secret = ""
-	r.ScheduleError = ""
-	payload, _ := json.Marshal(r)
+	if !s.current(r) || a.Spec().TeamID() != sp.TeamID() {
+		return abort(errors.New("routine scope changed"))
+	}
+	payload, err := r.payload()
+	if err != nil {
+		return abort(err)
+	}
 	j, err := s.sched.Add(schedule.Job{Owner: "routine", MissPolicy: r.MissPolicy, Name: r.Name, Spec: r.Schedule, Payload: payload})
 	if err != nil {
-		return r, err
+		return abort(err)
 	}
 	out := s.toRoutine(j)
 	out.Secret = j.Secret
@@ -222,31 +239,39 @@ func (s *Service) Get(id string) (Routine, bool) {
 
 // Update changes name/prompt/schedule/enabled.
 func (s *Service) Update(id string, fn func(*Routine)) (Routine, error) {
-	cur, ok := s.Get(id)
-	if !ok {
-		return cur, fmt.Errorf("routine %s not found", id)
-	}
-	before := cur
-	fn(&cur)
-	if cur.Agent != before.Agent || cur.Session != before.Session || cur.Origin != before.Origin || cur.Scope != before.Scope || cur.OriginScope != before.OriginScope || (cur.Enabled && !s.current(cur)) {
-		return before, errors.New("routine scope changed")
-	}
-	if _, err := modeOf(cur.Mode); err != nil {
-		return cur, errors.New("routines cannot run in host mode")
-	}
-	cur.Miss = nil
-	cur.ScheduleError = ""
-	cur.NextRun = time.Time{}
-	cur.LastRun = time.Time{}
-	payload, _ := json.Marshal(cur)
-	j, err := s.sched.Update(id, func(j *schedule.Job) {
+	j, err := s.sched.UpdateChecked(id, func(j *schedule.Job) error {
+		if j.Owner != "routine" {
+			return fmt.Errorf("routine %s not found", id)
+		}
+		before := s.toRoutine(*j)
+		cur := before
+		fn(&cur)
+		if cur.ID != before.ID || cur.By != before.By || cur.Agent != before.Agent || cur.Session != before.Session ||
+			cur.Origin != before.Origin || cur.Scope != before.Scope || cur.OriginScope != before.OriginScope || (cur.Enabled && !s.current(cur)) {
+			return errors.New("routine scope changed")
+		}
+		if strings.TrimSpace(cur.Name) == "" || strings.TrimSpace(cur.Prompt) == "" {
+			return errors.New("name and prompt are required")
+		}
+		mode, err := modeOf(cur.Mode)
+		if err != nil {
+			return errors.New("routines cannot run in host mode")
+		}
+		cur.Mode = mode
+		if cur.revision() == before.revision() {
+			return nil
+		}
 		j.MissPolicy = cur.MissPolicy
-		j.Name, j.Spec, j.Enabled, j.Payload = cur.Name, cur.Schedule, cur.Enabled, payload
+		j.Name, j.Spec, j.Enabled = cur.Name, cur.Schedule, cur.Enabled
+		j.Payload, err = cur.payload()
+		return err
 	})
 	if err != nil {
-		return cur, err
+		return Routine{}, err
 	}
-	return s.toRoutine(j), nil
+	out := s.toRoutine(j)
+	out.Secret = j.Secret
+	return out, nil
 }
 
 // Delete removes a routine (its session stays for history).
@@ -295,25 +320,30 @@ func (s *Service) Runs(id string) ([]Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	byKey := map[string]Run{}
-	var order []string
+	// Idempotency keys may be reused after their replay window. Each
+	// execution has a distinct input, even when the key is the same.
+	byInput := make(map[string]int)
+	out := make([]Run, 0)
 	for e := range ss.All() {
 		if e.Type != TypeRun {
 			continue
 		}
 		var run Run
-		if e.Decode(&run) != nil {
+		if e.Decode(&run) != nil || run.Routine != id {
 			continue
 		}
-		if _, ok := byKey[run.Key]; !ok {
-			order = append(order, run.Key)
+		key := run.Input
+		if key == "" {
+			key = run.Key
 		}
-		byKey[run.Key] = run // latest state wins
+		if idx, ok := byInput[key]; ok {
+			out[idx] = run
+		} else {
+			byInput[key] = len(out)
+			out = append(out, run)
+		}
 	}
-	out := make([]Run, 0, len(order))
-	for i := len(order) - 1; i >= 0; i-- {
-		out = append(out, byKey[order[i]])
-	}
+	slices.Reverse(out)
 	return out, nil
 }
 
@@ -351,18 +381,54 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 	return err
 }
 
-func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
-	tag := e.Input.Tag
-	if !strings.HasPrefix(tag, "routine:") {
-		return
+// pendingRun finds the original start in the tail of the log. Completing
+// one check does not need to decode and allocate the entire run history.
+func (s *Service) pendingRun(in agent.Input) (*session.Session, Run) {
+	tag, ok := strings.CutPrefix(in.Tag, "routine:")
+	if !ok {
+		return nil, Run{}
 	}
-	rest := strings.TrimPrefix(tag, "routine:")
-	id, key, _ := strings.Cut(rest, ":")
-	ss, err := s.agents.Sessions().Get(e.Session)
+	id, key, ok := strings.Cut(tag, ":")
+	if !ok {
+		return nil, Run{}
+	}
+	ss, err := s.agents.Sessions().Get(in.Session)
 	if err != nil {
+		return nil, Run{}
+	}
+	for e := range ss.Backward() {
+		if e.Type != TypeRun || e.Agent != in.Agent {
+			continue
+		}
+		var run Run
+		if e.Decode(&run) == nil && run.Input == in.ID && run.Routine == id && run.Key == key {
+			if run.Status != StatusRunning {
+				break
+			}
+			run.Ended = time.Now().UTC()
+			return ss, run
+		}
+	}
+	return nil, Run{}
+}
+
+func (s *Service) onInputCancelled(in agent.Input) {
+	ss, run := s.pendingRun(in)
+	if ss == nil {
 		return
 	}
-	run := Run{Routine: id, Key: key, Input: e.Input.ID, Ended: time.Now().UTC()}
+	// Nothing ran. Close the history entry without sending an alert.
+	run.Status, run.Summary = StatusFailed, "cancelled before execution"
+	if _, err := ss.Append(TypeRun, in.Agent, run); err != nil {
+		s.c.Log().Error("record cancelled routine", "input", in.ID, "err", err)
+	}
+}
+
+func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
+	ss, run := s.pendingRun(e.Input)
+	if ss == nil {
+		return
+	}
 	switch {
 	case e.Status != "completed":
 		run.Status, run.Summary = StatusFailed, e.Error
@@ -371,21 +437,19 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 	default:
 		run.Status, run.Summary = StatusAttention, textutil.TruncateBytes(e.Text, 2000)
 	}
-	if prev, err := s.Runs(id); err == nil {
-		for _, p := range prev {
-			if p.Key == key {
-				run.Started = p.Started
-			}
-		}
-	}
-	r, ok := s.Get(id)
-	if !ok || !s.current(r) || r.revision() != e.Input.Revision {
+	r, ok := s.Get(run.Routine)
+	current := ok && s.current(r) && r.revision() == e.Input.Revision
+	if !current {
 		// Do not send an old job's output to the agent's new audience.
 		run.Status, run.Summary = StatusFailed, "routine or conversation changed before completion"
-		_, _ = ss.Append(TypeRun, e.Agent, run)
+	}
+	if _, err := ss.Append(TypeRun, e.Agent, run); err != nil {
+		s.c.Log().Error("record routine result", "input", run.Input, "err", err)
 		return
 	}
-	_, _ = ss.Append(TypeRun, e.Agent, run)
+	if !current {
+		return
+	}
 	RunFinished.Emit(s.c, RunDone{Run: run, Name: r.Name, Agent: e.Agent, Session: e.Session})
 	if run.Status == StatusQuiet {
 		return // silent when nothing is wrong
@@ -433,7 +497,7 @@ func (s *Service) ComposeBrief() Brief {
 }
 
 func (s *Service) deliverBrief(context.Context, schedule.Firing) error {
-	// ComposeBrief reads scheduled jobs. Do not re-enter the lock held by Tick.
+	// Notification delivery may be slow. Keep it off the scheduler tick.
 	s.c.Go(s.publishBrief)
 	return nil
 }
@@ -537,6 +601,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		s.sched.Handle(c, "routine", s.fire)
 		s.sched.Handle(c, "brief", s.deliverBrief)
 		agentloop.TurnEnded.Listen(c, s.onTurnEnd)
+		agent.InputCancelled.Listen(c, s.onInputCancelled)
 		s.registerTools(c)
 		if cfg.Brief != "off" {
 			found := false

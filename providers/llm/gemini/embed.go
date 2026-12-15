@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
 const (
@@ -140,18 +141,18 @@ func (a *Adapter) doEmbedJSON(ctx context.Context, u string, in, out any) error 
 	}
 	resp, err := a.httpClient.Do(req)
 	if err != nil {
-		return transportError(ctx, a.id, err, key)
+		return common.TransportError(ctx, a.id, err, key)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return httpError(a.id, resp, key)
+		return common.HTTPError(a.id, resp, key)
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxGeminiEmbedJSON))
 	if err != nil {
-		return transportError(ctx, a.id, err, key)
+		return common.TransportError(ctx, a.id, err, key)
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: sanitize("bad embed response", key)}
+		return &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: common.Sanitize("bad embed response", key)}
 	}
 	return nil
 }

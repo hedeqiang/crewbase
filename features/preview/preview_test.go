@@ -127,15 +127,11 @@ func TestStaticServer(t *testing.T) {
 	if code, _, _ = get(t, base+"/assets/missing.js"); code != 404 {
 		t.Fatalf("missing asset: %d", code)
 	}
-	// a folder: its index.html (after a slash redirect), never a listing
-	if code, _, h = get(t, base+"/docs"); code != 404 && code != 200 {
-		t.Fatalf("docs: %d", code)
-	}
-	if code, body, _ = get(t, base+"/empty/"); code != 200 || strings.Contains(body, "readme.txt") {
-		t.Fatalf("listing: %d %q", code, body)
-	}
-	if code, body, _ = get(t, base+"/assets/"); strings.Contains(body, "app.js") {
-		t.Fatalf("listing: %d %q", code, body)
+	// A directory without an index falls back to the SPA, never a listing.
+	for _, path := range []string{"/docs", "/empty/", "/assets/"} {
+		if code, body, _ := get(t, base+path); code != http.StatusOK || body != "<h1>app</h1>" {
+			t.Fatalf("directory %s: %d %q", path, code, body)
+		}
 	}
 	// dotfiles
 	if code, _, _ = get(t, base+"/.env"); code != 404 {

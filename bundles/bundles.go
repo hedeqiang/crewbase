@@ -334,18 +334,9 @@ func defaultSandbox() string {
 	return "@crewbase/sandbox-docker"
 }
 
-// extra bundles are appended to profiles by later packages (AddToProfiles).
-var extraBase []kernel.Entry
-
-// AddToBase lets feature packages append entries to the base bundle before
-// Init runs (called from init functions).
-func AddToBase(e ...kernel.Entry) { extraBase = append(extraBase, e...) }
-
 // Init registers bundles and profiles. Call once at startup.
 func Init() {
-	b := Base
-	b.Entries = append(append([]kernel.Entry(nil), Base.Entries...), extraBase...)
-	kernel.RegisterBundle(b)
+	kernel.RegisterBundle(Base)
 	kernel.RegisterBundle(Desktop)
 	kernel.RegisterBundle(Server)
 	kernel.RegisterProfile(kernel.Profile{Name: "desktop", Bundles: []string{"base", "desktop"}})

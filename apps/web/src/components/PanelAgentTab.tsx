@@ -7,7 +7,7 @@ import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { activeModel, ago, allModels, effortLabel, exhaustedHint, exhaustedLabel, isExhausted, kfmt, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
 import { PanelContext } from "./PanelContext";
-import { chatTitle, isChat, refreshSessions, setState, toast, toastError, useStore } from "../store";
+import { chatTitle, forgetAgent, isChat, refreshSessions, setState, toast, toastError, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { LookPicker } from "./AvatarEditor";
 import { Popover, useMenu } from "./Popover";
@@ -93,12 +93,7 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
     setDeleting(true);
     try {
       await API.deleteAgent(agent.id);
-      setState((s) => {
-        const { [agent.id]: _a, ...agents } = s.agents;
-        const { [agent.session]: _s, ...sessions } = s.sessions;
-        const hist = s.hist.filter((x) => x !== agent.session);
-        return { agents, sessions, hist, histPos: Math.min(s.histPos, hist.length - 1), current: s.current === agent.session ? null : s.current };
-      });
+      forgetAgent(agent.id);
       void refreshSessions();
       toast(t("panel.deleted", { name: agent.name }));
     } catch (e) {

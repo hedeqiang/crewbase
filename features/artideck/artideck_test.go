@@ -23,6 +23,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/internal/npmruntime"
 	"github.com/hedeqiang/crewbase/features/openartifact"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -209,7 +210,7 @@ func TestCollectFeedbackAndDedup(t *testing.T) {
 }
 
 func TestInstallDigestCheckToolsSkillsAndCoexistence(t *testing.T) {
-	node := findNode(context.Background(), "")
+	node := (&npmruntime.Runtime{Package: Package, MinNode: MinNode}).Node(t.Context())
 	if !node.OK {
 		t.Skipf("Node >= 20.12 not available: %s", node.Problem)
 	}
@@ -264,8 +265,6 @@ if (cmd === "start") {
 `, serverHome, portStr)
 
 	tgz, digest := makeFakeTarball(t, Package, fakeCLI)
-	badTgz, _ := makeFakeTarball(t, Package, "corrupted")
-	_ = badTgz
 
 	var regURL string
 	reg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

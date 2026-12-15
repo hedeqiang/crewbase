@@ -554,12 +554,17 @@ func TestTaskPollInterval(t *testing.T) {
 func TestTaskOutlivesCallTimeout(t *testing.T) {
 	t.Parallel()
 	eachTransport(t, func(t *testing.T, tr string) {
-		e := newTaskEnv(t, tr, map[string]any{"callTimeout": "80ms", "taskTimeout": "5s"}, true)
-		if res := e.run(t, "slow", `{"ms":180}`); res.IsError || res.Content != "slow done" {
+		// Allow a loaded CI host time for the initial RPC. Still require
+		// the task itself to outlive that deadline on both transports.
+		const callTimeout = time.Second
+		e := newTaskEnv(t, tr, map[string]any{"callTimeout": callTimeout.String(), "taskTimeout": "5s"}, true)
+		start := time.Now()
+		args := fmt.Sprintf(`{"ms":%d}`, (callTimeout + 200*time.Millisecond).Milliseconds())
+		if res := e.run(t, "slow", args); res.IsError || res.Content != "slow done" || time.Since(start) <= callTimeout {
 			t.Fatalf("%+v", res)
 		}
 		// its ttlMs is shorter than taskTimeout
-		start := time.Now()
+		start = time.Now()
 		res := e.run(t, "forever", `{"ttl":100}`)
 		if !res.IsError || !strings.Contains(res.Content, "timed out") || time.Since(start) > 4*time.Second {
 			t.Fatalf("%+v after %v", res, time.Since(start))
@@ -569,11 +574,12 @@ func TestTaskOutlivesCallTimeout(t *testing.T) {
 	// taskTimeout caps a task without ttlMs
 	t.Run("taskTimeout", func(t *testing.T) {
 		t.Parallel()
-		e := newTaskEnv(t, "http", map[string]any{"callTimeout": "50ms", "taskTimeout": "120ms"}, true)
+		e := newTaskEnv(t, "http", map[string]any{"callTimeout": "1s", "taskTimeout": "120ms"}, true)
 		start := time.Now()
 		res := e.run(t, "forever", `{}`)
 		if !res.IsError || !strings.Contains(res.Content, "timed out") || time.Since(start) < 100*time.Millisecond {
 			t.Fatalf("%+v after %v", res, time.Since(start))
 		}
+		waitFor(t, "tasks/cancel", func() bool { return len(e.log.with("cancel task-")) == 1 })
 	})
 }

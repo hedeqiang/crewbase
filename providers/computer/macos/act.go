@@ -345,7 +345,6 @@ func findMenu(src nodeSource, bar ref, path []string) (ref, rawNode, error) {
 		} else {
 			kids = menuChildren(src, cur, 200)
 			src.Release(cur)
-			cur = 0
 		}
 		titles := make([]string, len(kids))
 		raws := make([]rawNode, len(kids))

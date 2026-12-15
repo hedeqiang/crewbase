@@ -10,11 +10,6 @@ import (
 	"time"
 )
 
-type rw struct {
-	io.Reader
-	io.Writer
-}
-
 // pair returns two connected peers (a <-> b), already serving.
 func pair(t *testing.T, ao, bo Options) (*Conn, *Conn) {
 	t.Helper()

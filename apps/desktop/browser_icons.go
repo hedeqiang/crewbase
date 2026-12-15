@@ -39,17 +39,16 @@ var (
 // so the native Built-in Browser chrome looks like a seamless extension of the app
 // in both Light and Dark mode.
 var (
-	cbPageBg       = style.LightDark(style.Hex("#F5F5F6"), style.Hex("#18181A"))
-	cbSurface      = style.LightDark(style.Hex("#FFFFFF"), style.Hex("#1E1E21"))
-	cbTabActiveBg  = style.LightDark(style.Hex("#FFFFFF"), style.Hex("#28282C"))
-	cbFieldBg      = style.LightDark(style.Hex("#EEEEF1"), style.Hex("#26262A"))
-	cbBorder       = style.LightDark(style.RGBA(20, 20, 20, 0.08), style.RGBA(255, 255, 255, 0.08))
-	cbBorderStrong = style.LightDark(style.RGBA(20, 20, 20, 0.14), style.RGBA(255, 255, 255, 0.14))
-	cbHover        = style.LightDark(style.RGBA(20, 20, 20, 0.055), style.RGBA(255, 255, 255, 0.075))
-	cbPressed      = style.LightDark(style.RGBA(20, 20, 20, 0.095), style.RGBA(255, 255, 255, 0.12))
-	cbText         = style.LightDark(style.Hex("#141414"), style.Hex("#ECECEE"))
-	cbText2        = style.LightDark(style.Hex("#55555B"), style.Hex("#A9A9AE"))
-	cbMuted        = style.LightDark(style.Hex("#6E6E75"), style.Hex("#8E8E95"))
+	cbPageBg      = style.LightDark(style.Hex("#F5F5F6"), style.Hex("#18181A"))
+	cbSurface     = style.LightDark(style.Hex("#FFFFFF"), style.Hex("#1E1E21"))
+	cbTabActiveBg = style.LightDark(style.Hex("#FFFFFF"), style.Hex("#28282C"))
+	cbFieldBg     = style.LightDark(style.Hex("#EEEEF1"), style.Hex("#26262A"))
+	cbBorder      = style.LightDark(style.RGBA(20, 20, 20, 0.08), style.RGBA(255, 255, 255, 0.08))
+	cbHover       = style.LightDark(style.RGBA(20, 20, 20, 0.055), style.RGBA(255, 255, 255, 0.075))
+	cbPressed     = style.LightDark(style.RGBA(20, 20, 20, 0.095), style.RGBA(255, 255, 255, 0.12))
+	cbText        = style.LightDark(style.Hex("#141414"), style.Hex("#ECECEE"))
+	cbText2       = style.LightDark(style.Hex("#55555B"), style.Hex("#A9A9AE"))
+	cbMuted       = style.LightDark(style.Hex("#6E6E75"), style.Hex("#8E8E95"))
 
 	cbAccent          = style.LightDark(style.Hex("#007CF7"), style.Hex("#1F8FFF"))
 	cbAccentHover     = style.LightDark(style.Hex("#006BE0"), style.Hex("#369CFF"))

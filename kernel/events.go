@@ -54,17 +54,6 @@ func registerEventName(name, mode string) {
 	eventNames[name] = mode
 }
 
-// EventNames returns every defined event and its dispatch mode.
-func EventNames() map[string]string {
-	eventNamesMu.Lock()
-	defer eventNamesMu.Unlock()
-	out := make(map[string]string, len(eventNames))
-	for k, v := range eventNames {
-		out[k] = v
-	}
-	return out
-}
-
 func addListener(c *Context, name string, fn any, prepend bool) {
 	if c.Disposed() {
 		return

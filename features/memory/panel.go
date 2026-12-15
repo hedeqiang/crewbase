@@ -213,9 +213,8 @@ func (s *Store) noteUsed(agentID string, hits []Hit) {
 	if !ok || len(hits) == 0 {
 		return
 	}
-	lines := strings.Split(a.Memory(), "\n")
 	byLine := map[int]memLine{}
-	for _, m := range parseLines(strings.Join(lines, "\n"), false) {
+	for _, m := range parseLines(a.Memory(), false) {
 		byLine[m.line] = m
 	}
 	usedMu.Lock()
@@ -816,73 +815,67 @@ func (p *panel) semanticView(ctx context.Context) map[string]any {
 	}
 }
 
+type semanticInput struct {
+	SemanticConfig
+	APIKey  string `json:"apiKey"` // write-only
+	Reindex *bool  `json:"reindex"`
+}
+
+// Decode over the saved settings. An omitted field keeps its current value,
+// whereas an explicit empty model selects auto and an empty endpoint clears
+// a previous custom base URL.
+func (p *panel) semanticInput(r *gateway.Request) (semanticInput, error) {
+	in := semanticInput{SemanticConfig: p.st.SemanticConfig()}
+	err := r.Decode(&in)
+	return in, err
+}
+
 func (p *panel) updateSemantic(ctx context.Context, r *gateway.Request) (any, error) {
-	var in struct {
-		Enabled   *bool    `json:"enabled"`
-		Model     *string  `json:"model"`
-		Alpha     *float64 `json:"alpha"`
-		AutoIndex *bool    `json:"autoIndex"`
-		Endpoint  *string  `json:"endpoint"`
-		APIKeyRef *string  `json:"apiKeyRef"`
-		APIKey    string   `json:"apiKey"` // write-only, persisted in vault only
-		Reindex   *bool    `json:"reindex"`
-	}
-	if err := r.Decode(&in); err != nil {
+	in, err := p.semanticInput(r)
+	if err != nil {
 		return nil, err
 	}
-	cfg := p.st.SemanticConfig()
-	if in.Enabled != nil {
-		cfg.Enabled = *in.Enabled
-	}
-	if in.Model != nil {
-		cfg.Model = *in.Model
-	}
-	if in.Alpha != nil {
-		cfg.Alpha = *in.Alpha
-	}
-	if in.AutoIndex != nil {
-		cfg.AutoIndex = *in.AutoIndex
-	}
-	if in.Endpoint != nil {
-		cfg.Endpoint = *in.Endpoint
-	}
-	if in.APIKeyRef != nil {
-		cfg.APIKeyRef = *in.APIKeyRef
-	}
-	modelChanged, err := p.st.SetSemanticConfig(cfg, in.APIKey)
+	modelChanged, err := p.st.SetSemanticConfig(in.SemanticConfig, in.APIKey)
 	if err != nil {
 		return nil, gateway.BadRequest("%v", err)
 	}
-	shouldReindex := modelChanged && cfg.AutoIndex
+	shouldReindex := modelChanged && in.AutoIndex
 	if in.Reindex != nil {
 		shouldReindex = *in.Reindex
 	}
 	if shouldReindex {
-		p.st.StartVectorReindex(func() { p.emitChanged("reindexed") })
+		p.st.StartVectorReindex(p.reindexDone)
 	}
 	p.emitChanged("semantic-config")
 	return p.semanticView(ctx), nil
 }
 
 func (p *panel) reindexSemantic(_ context.Context, _ *gateway.Request) (any, error) {
-	started := p.st.StartVectorReindex(func() { p.emitChanged("reindexed") })
+	started := p.st.StartVectorReindex(p.reindexDone)
 	return map[string]any{
 		"started":    started,
 		"reindexing": p.st.reindexing.Load(),
 	}, nil
 }
 
-func (p *panel) testSemantic(ctx context.Context, r *gateway.Request) (any, error) {
-	var in struct {
-		Model     string `json:"model"`
-		Endpoint  string `json:"endpoint"`
-		APIKey    string `json:"apiKey"`
-		APIKeyRef string `json:"apiKeyRef"`
+func (p *panel) reindexDone() {
+	if p.st.reindexFailed.Load() {
+		p.emitChanged("reindex-failed")
+		return
 	}
-	if err := r.Decode(&in); err != nil {
+	p.emitChanged("reindexed")
+}
+
+func (p *panel) testSemantic(ctx context.Context, r *gateway.Request) (any, error) {
+	in, err := p.semanticInput(r)
+	if err != nil {
 		return nil, err
 	}
-	return p.st.TestSemantic(ctx, in.Model, in.Endpoint, in.APIKey, in.APIKeyRef), nil
+	cfg, err := p.st.prepareSemanticConfig(in.SemanticConfig)
+	if err != nil {
+		return nil, gateway.BadRequest("%v", err)
+	}
+	return p.st.probeSemantic(ctx, cfg, in.APIKey), nil
 }
 
 // PanelAPIPlugin serves the memory panel.

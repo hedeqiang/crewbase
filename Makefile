@@ -1,3 +1,6 @@
+# Build this module independently of unrelated parent workspaces.
+export GOWORK ?= off
+
 .PHONY: build test vet fmt fmt-check check web desktop ios-sim ios-dev ios-ipa bin/crewd bin/crew
 
 apps/web/node_modules/.modules.yaml: apps/web/package.json apps/web/pnpm-lock.yaml
@@ -21,11 +24,13 @@ test:
 vet:
 	go vet ./...
 
+GOFILES = $(wildcard $(shell git ls-files --cached --others --exclude-standard -- '*.go'))
+
 fmt:
-	gofmt -w $$(git ls-files '*.go')
+	gofmt -w $(GOFILES)
 
 fmt-check:
-	@out=$$(gofmt -l $$(git ls-files '*.go')); if [ -n "$$out" ]; then echo "needs gofmt:"; echo "$$out"; exit 1; fi
+	@out=$$(gofmt -l $(GOFILES)) || exit 1; if [ -n "$$out" ]; then echo "needs gofmt:"; echo "$$out"; exit 1; fi
 
 check: fmt-check vet test
 
@@ -51,11 +56,17 @@ ios-dev: web
 ios-ipa: web
 	go tool mygo build -platform ios apps/mobile
 
+# Real calls through the local magpie gateway. Keep this list explicit:
+# other live tests can interact with external systems.
+.PHONY: test-magpie
+test-magpie:
+	CREWBASE_TEST_MAGPIE=1 go test -count=1 -timeout=12m -tags live ./test/live -run '^Test(ChatAcrossVendors|LiveHandoff|LiveAcceptance|WorkflowWithApprovalGateAndParallelSteps|DelegateToSubagent|MemoryTool|LocalRecovery|LocalRoutineRevision|LocalCode|LocalMemory|LocalLibrary|LocalIM|LiveRestartQueue|MagpieQueuedInputs|MagpieWebhookSession|MagpieWorkflowQueue|MagpieWorkflowEdit|MagpieEmbeddings)$$' -v
+
 # General assistant regression. Only the explicitly listed tests may call
 # the loopback model. Real IM gateways and desktop actions stay opt-in.
 .PHONY: test-assistant
 test-assistant:
-	@test -n "$$CREWBASE_LOCAL_URL" && test -n "$$CREWBASE_LOCAL_MODEL" || { echo "Set CREWBASE_LOCAL_URL and CREWBASE_LOCAL_MODEL (see docs/10-assistant-validation.md)" >&2; exit 1; }
+	@test -n "$$CREWBASE_LOCAL_URL" && test -n "$$CREWBASE_LOCAL_MODEL" || { echo "Set CREWBASE_LOCAL_URL and CREWBASE_LOCAL_MODEL" >&2; exit 1; }
 	go test -race -count=1 ./capabilities/approval ./core/tools ./features/schedule ./features/followups ./features/routines ./features/workflows ./features/memory ./features/library ./features/taskboard ./features/subagent ./features/computertools ./features/teams ./features/webhooks ./features/im
 	cd apps/web && pnpm test
 	go test -race -count=1 -tags live ./test/live -run '^TestLocal(Code|IM|IMParked|FeishuMembers|FeishuReconnect|Library|Memory|ProjectLabel|Recovery|RoutineRevision)$$' -v

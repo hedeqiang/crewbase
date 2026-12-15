@@ -174,6 +174,8 @@ type TurnEndEvent struct {
 	Joined []agent.Input `json:"-"`
 	// Text is the final assistant text of the turn.
 	Text string
+	// AnswerSeq points at the assistant message that supplied Text.
+	AnswerSeq int64 `json:"-"`
 	TurnEnd
 }
 
@@ -798,13 +800,14 @@ func (l *loop) endTurn(a *agent.Agent, ss *session.Session, in agent.Input, join
 	} else {
 		a.SetStatus(agent.StatusIdle, "")
 	}
-	TurnEnded.Emit(kernel.For(l.c, a.ID()), TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, Joined: joined, Text: turnText(ss, a.ID(), in.ID), TurnEnd: te})
+	text, seq := turnAnswer(ss, a.ID(), in.ID)
+	TurnEnded.Emit(kernel.For(l.c, a.ID()), TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, Joined: joined, Text: text, AnswerSeq: seq, TurnEnd: te})
 }
 
-// turnText is the text of the agent's last reply in the turn that just
+// turnAnswer finds the text and sequence of the agent's last reply in the turn that just
 // ended: none when the turn wrote no reply (stopped before the model
 // answered, failed on its first step), never an earlier turn's.
-func turnText(ss *session.Session, agentID, inputID string) string {
+func turnAnswer(ss *session.Session, agentID, inputID string) (string, int64) {
 	// back from the end: past this turn's own turn/end (just appended;
 	// other agents may have written after it in a channel), up to its start
 	own := false
@@ -822,18 +825,18 @@ func turnText(ss *session.Session, agentID, inputID string) string {
 			if e.Decode(&prev) == nil && prev.Status == StatusInterrupted && prev.InputID == inputID {
 				continue
 			}
-			return "" // the turn before: this one wrote nothing
+			return "", 0 // the turn before: this one wrote nothing
 		case session.TypeTurnStart:
-			return ""
+			return "", 0
 		case session.TypeAssistantMessage:
 			var m session.AssistantMessage
 			if e.Decode(&m) == nil {
-				return m.Message.Text()
+				return m.Message.Text(), e.Seq
 			}
-			return ""
+			return "", 0
 		}
 	}
-	return ""
+	return "", 0
 }
 
 func (l *loop) router() (Router, bool) {
@@ -917,8 +920,6 @@ func System(p *prompt.Assembler, a *agent.Agent) string {
 func SystemFor(p *prompt.Assembler, a *agent.Agent, kind string) string {
 	return JoinSections(SystemSectionsFor(p, a, kind))
 }
-
-func (l *loop) system(a *agent.Agent) string { return System(l.prompts, a) }
 
 // buildWith makes the request of a step using pre-snapshotted prompt sections
 // and the session's incremental message projection; section is the tool search

@@ -122,7 +122,7 @@ export const DEFAULT_TEAM = "default";
 /** The team an agent or channel belongs to. */
 export const teamOf = (x?: { team?: string }) => x?.team || DEFAULT_TEAM;
 
-export interface LastLine {
+interface LastLine {
   type: string;
   text: string;
   agent?: string;
@@ -195,11 +195,6 @@ export interface Part {
   toolCall?: ToolCall;
   toolResult?: ToolResult;
 }
-export interface Message {
-  role: string;
-  parts: Part[] | null;
-}
-
 export interface ApprovalRequest {
   callId: string;
   session: string;
@@ -219,7 +214,7 @@ export interface ApprovalRequest {
   parent?: string;
 }
 
-export interface ElicitQuestionOption {
+interface ElicitQuestionOption {
   label: string;
   description?: string;
   recommended?: boolean;
@@ -233,7 +228,7 @@ export interface ElicitQuestion {
   options: ElicitQuestionOption[];
 }
 
-export interface ElicitPlan {
+interface ElicitPlan {
   title: string;
   summary?: string;
   files?: string[];
@@ -397,7 +392,7 @@ export interface StreamChunk {
   chunk: { type: string; text?: string; toolCall?: ToolCall };
 }
 
-export interface ContextSegment {
+interface ContextSegment {
   key: "system" | "memory" | "tools" | "skills" | "toolio" | "messages" | "free" | string;
   label: string;
   tokens: number;
@@ -431,7 +426,7 @@ export interface ContextBreakdown {
   /** blocks of the context map; per kind they add up to the segment */
   items?: ContextItem[];
 }
-export interface ContextCache {
+interface ContextCache {
   /** every input token of the request, cache reads and writes included */
   input: number;
   read: number;
@@ -450,7 +445,7 @@ export interface ContextItem {
   /** a roll-up ("N more") of count items */
   count?: number;
 }
-export interface ContextItemPart {
+interface ContextItemPart {
   title: "text" | "description" | "parameters" | "arguments" | "result" | "items" | string;
   format: "markdown" | "json" | "text" | string;
   text: string;
@@ -532,7 +527,7 @@ export interface ChangesView {
   removed: number;
   more?: boolean;
 }
-export interface DiffLine {
+interface DiffLine {
   t: " " | "-" | "+";
   o?: number;
   n?: number;
@@ -687,7 +682,7 @@ export interface SystemInfo {
 }
 
 /** Injected by the Crewbase desktop shell (MyGo window). Absent in a browser. */
-export interface CrewbaseDesktop {
+interface CrewbaseDesktop {
   version?: string;
   platform?: "darwin" | "windows" | "linux";
   quit?: () => void;
@@ -722,7 +717,7 @@ export interface CrewbaseDesktop {
   onBrowserContext?: (fn: (ctx: BrowserContextPayload) => void) => () => void;
 }
 
-export interface BrowserContextPayload {
+interface BrowserContextPayload {
   url: string;
   title: string;
   selection?: string;
@@ -731,8 +726,8 @@ export interface BrowserContextPayload {
 }
 
 /** Computer use (features/computertools): GET /api/computer. */
-export type ComputerPerm = "allow" | "ask" | "block";
-export interface ComputerLive {
+type ComputerPerm = "allow" | "ask" | "block";
+interface ComputerLive {
   agent: string;
   app: string;
   appName?: string;
@@ -746,7 +741,7 @@ export interface ComputerState {
   stoppedAll: boolean;
   stopped: string[];
 }
-export interface ComputerApp {
+interface ComputerApp {
   id: string;
   name: string;
   running: boolean;
@@ -755,22 +750,20 @@ export interface ComputerApp {
   /** agent → allow | block ("ask" is the default and not listed) */
   perms: Record<string, ComputerPerm>;
 }
-export interface ComputerBlocked {
+interface ComputerBlocked {
   id: string;
   name: string;
   group: string;
   key: string;
   blocked: boolean;
 }
-/** Settings › Open Artifact (features/openartifact). */
-export interface OpenArtifactStatus {
+interface ArtifactRuntime {
   enabled: boolean;
   installed: string[];
   version?: string;
   latest?: string;
   node: { path?: string; version?: string; ok: boolean; problem?: string };
   running: boolean;
-  daemon?: string;
   error?: string;
   home: string;
   homeUrl?: string;
@@ -779,24 +772,19 @@ export interface OpenArtifactStatus {
   busy?: string;
 }
 
-/** Settings › Artideck (features/artideck). */
-export interface ArtideckStatus {
-  enabled: boolean;
+export interface OpenArtifactStatus extends ArtifactRuntime {
+  daemon?: string;
+}
+
+export interface ArtideckStatus extends ArtifactRuntime {
   workflow: boolean;
-  installed: string[];
-  version?: string;
-  latest?: string;
-  node: { path?: string; version?: string; ok: boolean; problem?: string };
-  running: boolean;
   serverVersion?: string;
-  error?: string;
-  home: string;
-  homeUrl?: string;
   externalUrl?: string;
-  tools?: string[];
-  sessions: number;
   artifacts: number;
-  busy?: string;
+}
+
+export function installedVersion(st: ArtifactRuntime | null) {
+  return st?.version && st.installed.includes(st.version) ? st.version : undefined;
 }
 
 /** Settings › Lark / Feishu CLI (features/lark). */
@@ -814,14 +802,14 @@ export interface LarkAuthInfo {
   note?: string;
 }
 
-export interface LarkIMGatewayOption {
+interface LarkIMGatewayOption {
   id: string;
   appId: string;
   region: string;
   brand: string;
 }
 
-export interface LarkPendingFlow {
+interface LarkPendingFlow {
   kind: string;
   verificationUrl?: string;
   userCode?: string;
@@ -915,7 +903,7 @@ export interface UpdateInfo {
   enabled: boolean;
 }
 
-export interface MobileHostProfile {
+interface MobileHostProfile {
   id: string;
   name: string;
   mode: "lan" | "relay";
@@ -941,7 +929,7 @@ export interface MobileState {
   version: string;
 }
 
-export interface CrewbaseMobile {
+interface CrewbaseMobile {
   version: string;
   platform: string;
   isMobileApp: boolean;
@@ -993,15 +981,6 @@ export function openExternal(url: string) {
 export interface TaskRoute {
   task: string;
   model: string;
-}
-
-export interface HostView {
-  id: string;
-  name: string;
-  online: boolean;
-  os: string;
-  arch: string;
-  local?: boolean;
 }
 
 export type MissPolicy = "skip" | "ask" | "latest";
@@ -1064,6 +1043,8 @@ export interface WfStep {
   kind: "agent" | "parallel" | "approval" | string;
   agent?: string;
   prompt?: string;
+  acceptanceCriteria?: string[];
+  deliverables?: string[];
   mode?: string;
   /** how long an agent step may run, a Go duration ("45m", "2h"); empty: the
    *  default (30m). On a parallel step: the default of its sub-steps.
@@ -1112,7 +1093,7 @@ export interface AutoDraft {
   upto: number;
 }
 
-export interface WfStepView {
+interface WfStepView {
   truncated?: boolean;
   id: string;
   group?: string;
@@ -1312,15 +1293,6 @@ export interface BrowserSettings {
   sidePanelOpen: boolean;
   rules: BrowserRulesConfig;
 }
-export interface BrowserTabInfo {
-  id: string;
-  url: string;
-  title: string;
-  active: boolean;
-  loading?: boolean;
-  agent?: string;
-  owner: "agent" | "user";
-}
 export interface BrowserStepRecord {
   id: string;
   seq: number;
@@ -1394,13 +1366,13 @@ export interface UsageStats {
 
 // ---- Long-Horizon Autonomous Execution (features/goals)
 
-export interface GoalBudget {
+interface GoalBudget {
   maxUsd?: number;
   maxTokens?: number;
   maxMinutes?: number;
 }
 
-export interface GoalCheckpoint {
+interface GoalCheckpoint {
   round: number;
   summary: string;
   completedCriteria?: string[];
@@ -1448,7 +1420,7 @@ export interface SetGoalInput {
 
 // ---- Semantic Hybrid Memory (features/memory/semantic.go)
 
-export interface SemanticConfig {
+interface SemanticConfig {
   enabled: boolean;
   model: string;
   alpha: number;
@@ -1457,17 +1429,18 @@ export interface SemanticConfig {
   apiKeyRef?: string;
 }
 
-export interface SemanticStatus {
+interface SemanticStatus {
   mode: "neural" | "local" | string;
   model: string;
   dim: number;
   indexed: number;
   byModel: Record<string, number>;
   reindexing: boolean;
+  reindexFailed?: boolean;
   providers?: string[];
 }
 
-export interface SemanticModelOption {
+interface SemanticModelOption {
   ref: string;
   provider: string;
   model: string;
@@ -1520,7 +1493,7 @@ export interface HeartbeatConfig {
   agents?: Record<string, HeartbeatAgentConfig>;
 }
 
-export interface HeartbeatAgentStatus {
+interface HeartbeatAgentStatus {
   agent: string;
   enabled: boolean;
   intervalMin: number;
@@ -1562,7 +1535,7 @@ export interface HeartbeatPulseResult {
 
 export type HookEvent = "PreToolUse" | "PostToolUse" | "Stop";
 
-export interface HookRunInfo {
+interface HookRunInfo {
   at: string;
   exitCode: number;
   blocked?: boolean;

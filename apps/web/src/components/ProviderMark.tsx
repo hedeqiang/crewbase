@@ -56,13 +56,6 @@ export function hasMark(key: string): boolean {
   return KNOWN_ICONS.has(key);
 }
 
-/** The raw SVG of an icon key (undefined when not yet loaded or unknown). */
-export function markSvg(key: string): string | undefined {
-  const svg = ICONS[key];
-  if (!svg && KNOWN_ICONS.has(key)) loadExtraIcons();
-  return svg;
-}
-
 /** Subscribes to an icon's raw SVG, loading the extra bundle lazily if needed. */
 export function useMarkSvg(key: string | undefined): string | undefined {
   const svg = useSyncExternalStore(subExtra, () => (key ? ICONS[key] : undefined));

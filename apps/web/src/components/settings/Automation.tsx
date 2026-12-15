@@ -206,7 +206,7 @@ function Routines({ focus }: { focus?: string }) {
   };
   const saved = (r: Routine, created: boolean) => {
     setEdit(null);
-    if (created && r.secret) setSecret({ name: r.name, secret: r.secret });
+    if (r.secret) setSecret({ name: r.name, secret: r.secret });
     toast(created ? t("auto.created", { name: r.name }) : t("panel.saved"));
     void load();
   };

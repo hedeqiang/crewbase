@@ -4,7 +4,7 @@ import { type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceVie
 import { ApiError, api, enc, getToken, tq, unauthorized } from "./api/client";
 import { gq, type GitCommentInput, type GitCommit, type GitFileDiff, type GitLock, type GitMergePreview, type GitPRSummary, type GitPRView, type GitRepoInfo, type GitRepoView, type GitReview, type GitSettings, type GitWorktree } from "./api/git";
 import { libQS, type LibFileLink, type LibItem, type LibLink, type LibQuery, type LibStats, type LibVersion } from "./api/library";
-import { type AgentView, type ApprovalHistoryItem, type ApprovalRequest, type ArtideckStatus, type Attachment, type AutoDraft, type Brief, type BrowserInput, type BrowserRulesConfig, type BrowserSettings, type BrowserState, type BrowserStepRecord, type BrowserTabInfo, type ChangesView, type ChannelView, type ComputerOverview, type ComputerPerm, type ComputerState, type ConnectorInfo, type ContextBreakdown, type ContextItemContent, type FileContent, type FileDiff, type FileEntry, type Goal, type HeartbeatConfig, type HeartbeatPulseResult, type HeartbeatSnapshot, type HookRunResult, type HostView, type HybridMemoryHit, type ImportOptions, type ImportSource, type Input, type LarkStatus, type LibraryEvidence, type LibraryReference, type LifecycleHook, type LifecycleHookInput, type MarketEntry, type McpServer, type McpSkill, type McpStatus, type McpTool, type ModelInfo, type ModelKind, type ModelRef, type ModelSwitches, type ModelsResponse, type NotifyState, type Nudge, type OpenArtifactStatus, type Permissions, type PluginView, type PreviewInfo, type PromptInfo, type ProviderCheckInput, type ProviderCheckResult, type Quote, type RememberedChoice, type RoleTemplate, type Routine, type RoutineRun, type Screenshot, type SearchHit, type SemanticInfo, type SemanticTestResult, type SessionEvent, type SessionMeta, type SessionSummary, type SetGoalInput, type Settings, type SkillDraft, type SlashPick, type SystemInfo, type TaskRoute, type TeamRole, type TeamView, type TeamVisibility, type TerminalStatus, type TurnChanges, type TurnSummary, type UIContribution, type UIPanel, type UpdateInfo, type UsageStats, type VaultItem, type WfRun, type Workflow } from "./api/types";
+import { type AgentView, type ApprovalHistoryItem, type ApprovalRequest, type ArtideckStatus, type Attachment, type AutoDraft, type Brief, type BrowserInput, type BrowserRulesConfig, type BrowserSettings, type BrowserState, type BrowserStepRecord, type ChangesView, type ChannelView, type ComputerOverview, type ComputerState, type ConnectorInfo, type ContextBreakdown, type ContextItemContent, type FileContent, type FileDiff, type FileEntry, type Goal, type HeartbeatConfig, type HeartbeatPulseResult, type HeartbeatSnapshot, type HookRunResult, type HybridMemoryHit, type ImportOptions, type ImportSource, type Input, type LarkStatus, type LibraryEvidence, type LibraryReference, type LifecycleHook, type LifecycleHookInput, type MarketEntry, type McpServer, type McpSkill, type McpStatus, type McpTool, type ModelInfo, type ModelKind, type ModelRef, type ModelSwitches, type ModelsResponse, type NotifyState, type Nudge, type OpenArtifactStatus, type Permissions, type PluginView, type PreviewInfo, type PromptInfo, type ProviderCheckInput, type ProviderCheckResult, type Quote, type RememberedChoice, type RoleTemplate, type Routine, type RoutineRun, type Screenshot, type SearchHit, type SemanticInfo, type SemanticTestResult, type SessionEvent, type SessionMeta, type SessionSummary, type SetGoalInput, type Settings, type SkillDraft, type SlashPick, type SystemInfo, type TaskRoute, type TeamRole, type TeamView, type TeamVisibility, type TurnChanges, type TurnSummary, type UIContribution, type UIPanel, type UpdateInfo, type UsageStats, type VaultItem, type WfRun, type Workflow } from "./api/types";
 // REST helpers and API types (mirrors features/api, core/session, core/agent,
 // capabilities/approval). The page is served by crewd on the same origin.
 
@@ -14,11 +14,11 @@ import { type AgentView, type ApprovalHistoryItem, type ApprovalRequest, type Ar
 // (token and requests), library.ts, git.ts, admin.ts; the API object and
 // the providers, arena and memory shapes stay in this file.
 
-export { DEFAULT_TEAM, desktop, mobile, openExternal, teamOf, type AgentView, type ApprovalHistoryItem, type ApprovalRequest, type ArtideckStatus, type ArtifactCardInfo, type Attachment, type AutoDraft, type Brief, type BrowserContextPayload, type BrowserDomainRule, type BrowserInput, type BrowserRulesConfig, type BrowserSettings, type BrowserState, type BrowserStepRecord, type BrowserTabInfo, type ChangesView, type ChannelView, type ComputerApp, type ComputerBlocked, type ComputerLive, type ComputerOverview, type ComputerPerm, type ComputerState, type ConnectorInfo, type ContextBreakdown, type ContextCache, type ContextItem, type ContextItemContent, type ContextItemPart, type ContextSegment, type CrewbaseDesktop, type CrewbaseMobile, type DesktopPermission, type DesktopUpdateState, type DiffLine, type ElicitField, type ElicitPlan, type ElicitQuestion, type ElicitQuestionOption, type ElicitSchema, type Elicitation, type FileChange, type FileContent, type FileDiff, type FileEntry, type Goal, type GoalBudget, type GoalCheckpoint, type HeartbeatAgentConfig, type HeartbeatAgentStatus, type HeartbeatConfig, type HeartbeatPulseResult, type HeartbeatSnapshot, type HookEvent, type HookRunInfo, type HookRunResult, type HostView, type Hunk, type HybridMemoryHit, type ImportOptions, type ImportSource, type Input, type LarkAuthInfo, type LarkIMGatewayOption, type LarkPendingFlow, type LarkStatus, type LastLine, type LibraryEvidence, type LibraryReference, type LifecycleHook, type LifecycleHookInput, type MarketEntry, type McpServer, type McpSkill, type McpStatus, type McpTool, type McpToolFilter, type Message, type MobileHostProfile, type MobileState, type Mode, type ModelInfo, type ModelKind, type ModelPricing, type ModelRef, type ModelState, type ModelSwitches, type ModelUse, type ModelsResponse, type NotifyPrefs, type NotifyState, type Nudge, type OpenArtifactStatus, type PageShown, type Part, type Permissions, type PluginView, type PreviewInfo, type PromptInfo, type ProviderCheckInput, type ProviderCheckResult, type ProviderView, type QuietHours, type Quota, type QuotaAccount, type QuotaAccountWindow, type Quote, type RememberedChoice, type RoleTemplate, type Routine, type RoutineRun, type Screenshot, type SearchHit, type SemanticConfig, type SemanticInfo, type SemanticModelOption, type SemanticStatus, type SemanticTestResult, type SessionEvent, type SessionMeta, type SessionSummary, type SetGoalInput, type Settings, type SkillDraft, type SlashPick, type Status, type StreamChunk, type SystemInfo, type TaskRoute, type TeamRole, type TeamView, type TeamVisibility, type TerminalStatus, type ToolCall, type ToolResult, type TurnChanges, type TurnSummary, type UIContribution, type UIField, type UIPanel, type UpdateInfo, type UsageStats, type VaultItem, type WfRun, type WfStep, type WfStepView, type Workflow } from "./api/types";
+export { DEFAULT_TEAM, installedVersion, desktop, mobile, openExternal, teamOf, type AgentView, type ApprovalHistoryItem, type ApprovalRequest, type ArtideckStatus, type ArtifactCardInfo, type Attachment, type AutoDraft, type Brief, type BrowserDomainRule, type BrowserRulesConfig, type BrowserSettings, type BrowserState, type BrowserStepRecord, type ChangesView, type ChannelView, type ComputerOverview, type ComputerState, type ConnectorInfo, type ContextBreakdown, type ContextItem, type ContextItemContent, type DesktopPermission, type DesktopUpdateState, type ElicitField, type ElicitQuestion, type ElicitSchema, type Elicitation, type FileChange, type FileContent, type FileDiff, type FileEntry, type Goal, type HeartbeatAgentConfig, type HeartbeatConfig, type HeartbeatSnapshot, type HookEvent, type HookRunResult, type Hunk, type HybridMemoryHit, type ImportOptions, type ImportSource, type LarkAuthInfo, type LarkStatus, type LibraryEvidence, type LibraryReference, type LifecycleHook, type LifecycleHookInput, type MarketEntry, type McpServer, type McpSkill, type McpTool, type McpToolFilter, type MobileState, type Mode, type ModelInfo, type ModelKind, type ModelPricing, type ModelRef, type ModelState, type ModelUse, type ModelsResponse, type NotifyPrefs, type NotifyState, type Nudge, type OpenArtifactStatus, type PageShown, type Part, type Permissions, type PluginView, type PreviewInfo, type PromptInfo, type ProviderCheckResult, type ProviderView, type QuietHours, type Quota, type QuotaAccount, type QuotaAccountWindow, type Quote, type RememberedChoice, type RoleTemplate, type Routine, type RoutineRun, type SearchHit, type SemanticInfo, type SemanticTestResult, type SessionEvent, type SessionMeta, type SessionSummary, type SetGoalInput, type Settings, type SkillDraft, type SlashPick, type Status, type StreamChunk, type SystemInfo, type TaskRoute, type TeamRole, type TeamView, type TeamVisibility, type TerminalStatus, type ToolCall, type ToolResult, type TurnChanges, type TurnSummary, type UIContribution, type UIField, type UIPanel, type UpdateInfo, type UsageStats, type VaultItem, type WfRun, type WfStep, type Workflow } from "./api/types";
 export { ApiError, api, getToken, initToken, rawURL, setToken, setUnauthorizedHandler, unauthorized, uploadFile, useRawURL } from "./api/client";
-export { libRawText, libRawURL, uploadLibrary, useLibRawURL, type LibFileLink, type LibFolder, type LibItem, type LibLink, type LibQuery, type LibSource, type LibStats, type LibVersion } from "./api/library";
-export { type GitCheck, type GitComment, type GitCommentInput, type GitCommit, type GitFileDiff, type GitFileStatus, type GitHunk, type GitLine, type GitLock, type GitMergePreview, type GitOrigin, type GitPRLink, type GitPRSummary, type GitPRView, type GitRepoInfo, type GitRepoView, type GitReview, type GitReviewState, type GitSettings, type GitSeverity, type GitStatus, type GitVerdict, type GitWorktree } from "./api/git";
-export { type AddonUpdate, type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type ImRegion, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxySettings, type ProxyType, type ProxyView, type RelayStatus, type TaskChange, type TaskView, type ToldEntry, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhSubscriptionInput, type WhTarget, type WhTargetKind, type WorkNote, type WorkTask, type Working } from "./api/admin";
+export { libRawText, libRawURL, uploadLibrary, useLibRawURL, type LibFileLink, type LibFolder, type LibItem, type LibLink, type LibSource, type LibStats, type LibVersion } from "./api/library";
+export { type GitCheck, type GitComment, type GitCommentInput, type GitCommit, type GitFileDiff, type GitFileStatus, type GitHunk, type GitLock, type GitPRSummary, type GitPRView, type GitRepoView, type GitReview, type GitReviewState, type GitSettings, type GitSeverity, type GitWorktree } from "./api/git";
+export { type AddonUpdate, type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type ImRegion, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxySettings, type ProxyType, type RelayStatus, type TaskView, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhTarget, type Working } from "./api/admin";
 
 
 export const API = {
@@ -71,7 +71,6 @@ export const API = {
   gitPRs: (agent: string, state?: string) => api<{ prs: GitPRSummary[] }>("GET", `/api/git/prs?${gq({ agent, state })}`),
   gitPR: (agent: string, n: number) => api<GitPRView>("GET", `/api/git/prs/${n}?${gq({ agent })}`),
   gitPRCheckout: (agent: string, n: number, holder?: string) => api<GitWorktree>("POST", `/api/git/prs/${n}/checkout`, { agent, holder }),
-  gitPRCreate: (agent: string, review: string, b: { title?: string; body?: string; draft?: boolean }) => api<GitReview>("POST", "/api/git/prs", { agent, review, ...b }),
   gitPRReview: (agent: string, review: string, n: number) => api<{ review: GitReview; event: string }>("POST", `/api/git/prs/${n}/review`, { agent, review }),
   gitPRSync: (agent: string, review: string, n: number) => api<GitReview>("POST", `/api/git/prs/${n}/sync`, { agent, review }),
   /** approve: the person's 合并 approves the review's head in the same step */
@@ -83,7 +82,6 @@ export const API = {
   saveEndpoint: (team: string, id: string | null, b: WhEndpointInput) =>
     api<{ endpoint: WhEndpoint; secret: string }>(id ? "PATCH" : "POST", `/api/webhooks/endpoints${id ? "/" + id : ""}?${tq(team)}`, b),
   deleteEndpoint: (team: string, id: string) => api("DELETE", `/api/webhooks/endpoints/${id}?${tq(team)}`),
-  rotateRelay: (team: string, id: string) => api<WhEndpoint>("POST", `/api/webhooks/endpoints/${id}/relay-token?${tq(team)}`),
   saveSubscription: (team: string, id: string | null, b: WhSubscriptionInput) =>
     api<{ subscription: WhSubscription; secret: string }>(id ? "PATCH" : "POST", `/api/webhooks/subscriptions${id ? "/" + id : ""}?${tq(team)}`, b),
   deleteSubscription: (team: string, id: string) => api("DELETE", `/api/webhooks/subscriptions/${id}?${tq(team)}`),
@@ -247,14 +245,10 @@ export const API = {
   refreshLark: () => api<LarkStatus>("POST", "/api/lark/refresh", {}),
   computer: () => api<ComputerOverview>("GET", "/api/computer"),
   setComputer: (enabled: boolean) => api<ComputerOverview>("PATCH", "/api/computer", { enabled }),
-  setComputerPermission: (agent: string, app: string, permission: ComputerPerm) =>
-    api<ComputerOverview>("PUT", "/api/computer/permissions", { agent, app, permission }),
-  setComputerBlocked: (key: string, blocked: boolean) => api<ComputerOverview>("PUT", "/api/computer/blocked", { key, blocked }),
   stopComputer: (agent?: string) =>
     api<ComputerState>("POST", agent ? `/api/agents/${enc(agent)}/computer/stop` : "/api/computer/stop"),
   resumeComputer: (agent?: string) => api<ComputerState>("POST", "/api/computer/resume", agent ? { agent } : {}),
   testNotify: (channel: string) => api<{ ok: boolean }>("POST", "/api/notify/test", { channel }),
-  hosts: () => api<{ hosts: HostView[] }>("GET", "/api/hosts"),
 
   channels: () => api<{ channels: ChannelView[] }>("GET", "/api/channels"),
   channel: (id: string) => api<ChannelView>("GET", `/api/channels/${enc(id)}`),
@@ -364,7 +358,6 @@ export const API = {
   browserWindow: (id: string, open: boolean) => api<BrowserState>("POST", `/api/agents/${enc(id)}/browser/window`, { open }),
   /** Hand off an active Built-in Browser session/takeover to a real desktop Chrome window. */
   browserHandoffChrome: (id: string, url?: string) => api<BrowserState>("POST", `/api/agents/${enc(id)}/browser/handoff-chrome`, { url: url ?? "" }),
-  screenshot: (id: string) => api<Screenshot>("GET", `/api/agents/${enc(id)}/browser/screenshot`),
   /** One frame as a PNG (an object URL the caller revokes); falls back to JSON on older daemons. */
   screenshotFrame: async (id: string): Promise<{ src: string; width: number; height: number; url: string; revoke: boolean }> => {
     const headers: Record<string, string> = {};
@@ -391,7 +384,6 @@ export const API = {
     api<{ ok: boolean }>("PATCH", "/api/browser/settings", body),
   openBuiltInBrowser: (url = "") => api<{ ok: boolean }>("POST", "/api/browser/open", { url }),
   clearBrowserHistory: () => api<{ ok: boolean }>("POST", "/api/browser/clear-history"),
-  browserTabs: (id: string) => api<{ tabs: BrowserTabInfo[] }>("GET", `/api/agents/${enc(id)}/browser/tabs`),
   browserTimeline: (id: string) => api<{ steps: BrowserStepRecord[] }>("GET", `/api/agents/${enc(id)}/browser/timeline`),
   clearBrowserTimeline: (id: string) => api<{ ok: boolean }>("DELETE", `/api/agents/${enc(id)}/browser/timeline`),
   browserTimelineFrameURL: (id: string, stepId: string) => {
@@ -421,14 +413,6 @@ export const API = {
   deleteLifecycleHook: (id: string) => api<{ ok: boolean }>("DELETE", `/api/lifecycle-hooks/${enc(id)}`),
   testLifecycleHook: (id: string, body?: { agent?: string; tool?: string; filePath?: string }) =>
     api<HookRunResult>("POST", `/api/lifecycle-hooks/${enc(id)}/test`, body ?? {}),
-  terminalStart: (agentId: string, body?: { cols?: number; rows?: number; restart?: boolean }) =>
-    api<TerminalStatus>("POST", `/api/agents/${enc(agentId)}/terminal/start`, body ?? {}),
-  terminalInput: (agentId: string, data: string) =>
-    api<{ ok: boolean }>("POST", `/api/agents/${enc(agentId)}/terminal/input`, { data }),
-  terminalResize: (agentId: string, cols: number, rows: number) =>
-    api<{ ok: boolean }>("POST", `/api/agents/${enc(agentId)}/terminal/resize`, { cols, rows }),
-  terminalStop: (agentId: string) =>
-    api<{ ok: boolean }>("POST", `/api/agents/${enc(agentId)}/terminal/stop`),
   terminalWSURL: (agentId: string, cols = 80, rows = 24, restart = false) => {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const tok = getToken();

@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -32,7 +31,6 @@ import (
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/schedule"
-	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -499,258 +497,16 @@ type Service struct {
 	agents   *agent.Registry
 	sessions *session.Store
 	dir      string // "" = definitions in memory only
-	w        *waiter
 	// defTimeout bounds agent steps without a timeout of their own
 	// (Config.StepTimeout; 0 = DefaultStepTimeout).
 	defTimeout time.Duration
 
-	mu    sync.Mutex
-	defs  map[string]Workflow
-	index map[string][]string // workflow id → run ids
-	live  map[string]*liveRun
-}
-
-func jobID(wfID string) string { return "wf-" + wfID }
-
-func (s *Service) path(id string) string { return filepath.Join(s.dir, id+".json") }
-
-func (s *Service) persist(wf Workflow) error {
-	if s.dir == "" {
-		return nil
-	}
-	b, _ := json.MarshalIndent(wf, "", "  ")
-	return atomicfile.WriteFile(s.path(wf.ID), b, 0o600)
-}
-
-func (s *Service) load() error {
-	if s.dir == "" {
-		return nil
-	}
-	if err := os.MkdirAll(s.dir, 0o700); err != nil {
-		return err
-	}
-	ents, err := os.ReadDir(s.dir)
-	if err != nil {
-		return err
-	}
-	for _, e := range ents {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(s.dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		var wf Workflow
-		if json.Unmarshal(b, &wf) != nil || wf.ID == "" {
-			s.c.Log().Warn("skipping invalid workflow file", "file", e.Name())
-			continue
-		}
-		// Older definitions did not persist identities. Bind them once
-		// on upgrade, and leave invalid ones inert until edited.
-		if len(wf.Participants) == 0 && len(agentIDs(wf)) > 0 && wf.ID+".json" == e.Name() {
-			if bound, err := s.Check(wf); err == nil {
-				if err := s.persist(bound); err != nil {
-					return err
-				}
-				wf = bound
-			}
-		}
-		s.defs[wf.ID] = wf
-	}
-	return nil
-}
-
-func cloneWorkflow(wf Workflow) Workflow {
-	wf.Participants = maps.Clone(wf.Participants)
-	wf.Steps = slices.Clone(wf.Steps)
-	for i := range wf.Steps {
-		st := &wf.Steps[i]
-		st.AcceptanceCriteria = slices.Clone(st.AcceptanceCriteria)
-		st.Deliverables = slices.Clone(st.Deliverables)
-		st.Parallel = slices.Clone(st.Parallel)
-		for j := range st.Parallel {
-			sub := &st.Parallel[j]
-			sub.AcceptanceCriteria = slices.Clone(sub.AcceptanceCriteria)
-			sub.Deliverables = slices.Clone(sub.Deliverables)
-		}
-		if st.Approval != nil {
-			g := *st.Approval
-			st.Approval = &g
-		}
-	}
-	return wf
-}
-
-func (s *Service) view(wf Workflow) View {
-	wf = cloneWorkflow(wf)
-	v := View{Workflow: wf}
-	if j, ok := s.sched.Get(jobID(wf.ID)); ok && j.Owner == Owner {
-		v.Miss, v.ScheduleError = j.Miss, j.LastErr
-		v.Job, v.NextRun, v.LastRun = j.ID, j.NextFire, j.LastFire
-		if j.IsWebhook() {
-			v.Hook = "/api/hooks/" + j.ID
-		}
-	}
-	return v
-}
-
-// syncJob makes the schedule job match wf.Trigger. It returns the webhook
-// secret when a webhook job was (re)created.
-func (s *Service) syncJob(wf Workflow) (string, error) {
-	id := jobID(wf.ID)
-	j, exists := s.sched.Get(id)
-	if wf.Trigger == TriggerManual {
-		if exists {
-			return "", s.sched.Remove(id)
-		}
-		return "", nil
-	}
-	payload, _ := json.Marshal(map[string]string{"workflow": wf.ID, "version": wf.Updated.Format(time.RFC3339Nano)})
-	if exists && j.Owner == Owner && j.Spec == wf.Trigger {
-		var previous map[string]string
-		_ = json.Unmarshal(j.Payload, &previous)
-		if j.Name != wf.Name || j.MissPolicy != wf.MissPolicy || previous["version"] != wf.Updated.Format(time.RFC3339Nano) || previous["workflow"] != wf.ID {
-			_, err := s.sched.Update(id, func(x *schedule.Job) { x.Name = wf.Name; x.MissPolicy = wf.MissPolicy; x.Payload = payload })
-			return "", err
-		}
-		return "", nil
-	}
-	if exists {
-		if err := s.sched.Remove(id); err != nil {
-			return "", err
-		}
-	}
-
-	nj, err := s.sched.Add(schedule.Job{ID: id, Owner: Owner, MissPolicy: wf.MissPolicy, Name: wf.Name, Spec: wf.Trigger, Payload: payload})
-	if err != nil {
-		return "", err
-	}
-	return nj.Secret, nil
-}
-
-// Create validates, persists and schedules a workflow.
-func (s *Service) Create(wf Workflow) (View, error) {
-	wf, err := s.Check(wf)
-	if err != nil {
-		return View{}, err
-	}
-	s.mu.Lock()
-	if wf.ID == "" {
-		base := strings.Trim(slugRe.ReplaceAllString(strings.ToLower(wf.Name), "-"), "-")
-		if base == "" || !idRe.MatchString(base) {
-			base = "workflow"
-		}
-		if len(base) > 50 {
-			base = strings.TrimRight(base[:50], "-")
-		}
-		wf.ID = base
-		for i := 2; s.defs[wf.ID].ID != ""; i++ {
-			wf.ID = fmt.Sprintf("%s-%d", base, i)
-		}
-	} else if _, ok := s.defs[wf.ID]; ok {
-		s.mu.Unlock()
-		return View{}, fmt.Errorf("workflow %s exists", wf.ID)
-	}
-	now := time.Now().UTC()
-	wf.Created, wf.Updated = now, now
-	s.defs[wf.ID] = wf
-	s.mu.Unlock()
-	if err := s.persist(wf); err != nil {
-		s.mu.Lock()
-		delete(s.defs, wf.ID)
-		s.mu.Unlock()
-		return View{}, err
-	}
-	secret, err := s.syncJob(wf)
-	if err != nil {
-		_ = s.Delete(wf.ID)
-		return View{}, err
-	}
-	v := s.view(wf)
-	v.Secret = secret
-	return v, nil
-}
-
-// Update replaces a definition (id, created are kept).
-func (s *Service) Update(id string, wf Workflow) (View, error) {
-	s.mu.Lock()
-	cur, ok := s.defs[id]
-	s.mu.Unlock()
-	if !ok {
-		return View{}, fmt.Errorf("workflow %s not found", id)
-	}
-	wf.ID = id
-	wf, err := s.Check(wf)
-	if err != nil {
-		return View{}, err
-	}
-	wf.Created, wf.Updated = cur.Created, time.Now().UTC()
-	if err := s.persist(wf); err != nil {
-		return View{}, err
-	}
-	s.mu.Lock()
-	s.defs[id] = wf
-	s.mu.Unlock()
-	secret, err := s.syncJob(wf)
-	if err != nil {
-		return View{}, err
-	}
-	v := s.view(wf)
-	v.Secret = secret
-	return v, nil
-}
-
-// Delete removes a definition and its trigger (run sessions stay).
-func (s *Service) Delete(id string) error {
-	s.mu.Lock()
-	_, ok := s.defs[id]
-	delete(s.defs, id)
-	s.mu.Unlock()
-	if !ok {
-		return fmt.Errorf("workflow %s not found", id)
-	}
-	if _, exists := s.sched.Get(jobID(id)); exists {
-		_ = s.sched.Remove(jobID(id))
-	}
-	if s.dir != "" {
-		if err := os.Remove(s.path(id)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	return nil
-}
-
-// Get returns a workflow.
-func (s *Service) Get(id string) (View, bool) {
-	s.mu.Lock()
-	wf, ok := s.defs[id]
-	s.mu.Unlock()
-	if !ok {
-		return View{}, false
-	}
-	return s.view(wf), true
-}
-
-// List returns all workflows ordered by creation.
-func (s *Service) List() []View {
-	s.mu.Lock()
-	wfs := make([]Workflow, 0, len(s.defs))
-	for _, wf := range s.defs {
-		wfs = append(wfs, wf)
-	}
-	s.mu.Unlock()
-	sort.Slice(wfs, func(i, j int) bool {
-		if wfs[i].Created.Equal(wfs[j].Created) {
-			return wfs[i].ID < wfs[j].ID
-		}
-		return wfs[i].Created.Before(wfs[j].Created)
-	})
-	out := make([]View, 0, len(wfs))
-	for _, wf := range wfs {
-		out = append(out, s.view(wf))
-	}
-	return out
+	// Serialise definition + trigger writes separately from live runs.
+	editMu sync.Mutex
+	mu     sync.Mutex
+	defs   map[string]Workflow
+	index  map[string][]string // workflow id → run ids
+	live   map[string]*liveRun
 }
 
 // ---------------------------------------------------------------- runs
@@ -770,21 +526,23 @@ func (s *Service) startTrigger(id, input, trigger string) (RunView, error) {
 	return s.start(wf, input, RunEvent{Trigger: trigger}, 0, nil, nil)
 }
 
-// fire is the schedule handler. It runs under the schedule lock, so it
-// only starts the run.
+// fire accepts a delivery only for the workflow version that was scheduled.
 func (s *Service) fire(_ context.Context, f schedule.Firing) error {
-	var p struct {
-		Workflow string `json:"workflow"`
-		Version  string `json:"version"`
+	var p triggerRef
+	if err := json.Unmarshal(f.Job.Payload, &p); err != nil {
+		return fmt.Errorf("invalid workflow trigger: %w", err)
 	}
-	_ = json.Unmarshal(f.Job.Payload, &p)
 	trig := "schedule"
 	if f.Job.IsWebhook() {
 		trig = TriggerWebhook
 	}
+	// A claim can arrive after the scheduler writes a new trigger but
+	// before the corresponding definition is published.
+	s.editMu.Lock()
 	s.mu.Lock()
 	wf, ok := s.defs[p.Workflow]
 	s.mu.Unlock()
+	s.editMu.Unlock()
 	if !ok || (p.Version != "" && p.Version != wf.Updated.Format(time.RFC3339Nano)) {
 		return errors.New("scheduled workflow changed")
 	}
@@ -937,22 +695,19 @@ func (s *Service) execute(ctx context.Context, lr *liveRun, from int, outputs ma
 		}
 		prev = outputs[st.ID]
 	}
-	var mu sync.Mutex // guards outputs during parallel steps
 	for i := from; i < len(lr.wf.Steps); i++ {
 		st := lr.wf.Steps[i]
 		if ctx.Err() != nil {
 			s.finish(lr, StatusCancelled, "", "cancelled")
 			return
 		}
-		out, err := s.runStep(ctx, lr, st, prev, outputs, &mu)
+		out, err := s.runStep(ctx, lr, st, prev, outputs)
 		if err != nil {
 			status, msg := statusOf(ctx, err)
 			s.finish(lr, status, "", fmt.Sprintf("step %s: %s", st.ID, msg))
 			return
 		}
-		mu.Lock()
 		outputs[st.ID] = out
-		mu.Unlock()
 		prev = out
 	}
 	s.finish(lr, StatusCompleted, prev, "")
@@ -987,24 +742,16 @@ func (s *Service) record(lr *liveRun, ev StepEvent) {
 	_, _ = lr.ss.Append(TypeStep, ev.Agent, ev)
 }
 
-func (s *Service) runStep(ctx context.Context, lr *liveRun, st Step, prev string, outputs map[string]string, mu *sync.Mutex) (string, error) {
-	snapshot := func() map[string]string {
-		mu.Lock()
-		defer mu.Unlock()
-		m := make(map[string]string, len(outputs))
-		for k, v := range outputs {
-			m[k] = v
-		}
-		return m
-	}
+// Only the run goroutine writes outputs. Parallel children read the
+// completed steps and publish their results together after the join.
+func (s *Service) runStep(ctx context.Context, lr *liveRun, st Step, prev string, outputs map[string]string) (string, error) {
 	switch st.Kind {
 	case KindAgent:
-		return s.runAgentStep(ctx, lr, st, "", s.stepTimeout(st, ""), Render(st.Prompt, lr.input, prev, snapshot()))
+		return s.runAgentStep(ctx, lr, st, "", s.stepTimeout(st, ""), Render(st.Prompt, lr.input, prev, outputs))
 	case KindApproval:
-		return s.runApproval(ctx, lr, st, prev, snapshot())
+		return s.runApproval(ctx, lr, st, prev, outputs)
 	case KindParallel:
 		s.record(lr, StepEvent{Step: st.ID, Kind: KindParallel, Status: StatusRunning})
-		outs := snapshot()
 		gctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		results := make([]string, len(st.Parallel))
@@ -1014,15 +761,11 @@ func (s *Service) runStep(ctx context.Context, lr *liveRun, st Step, prev string
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				out, err := s.runAgentStep(gctx, lr, sub, st.ID, s.stepTimeout(sub, st.Timeout), Render(sub.Prompt, lr.input, prev, outs))
+				out, err := s.runAgentStep(gctx, lr, sub, st.ID, s.stepTimeout(sub, st.Timeout), Render(sub.Prompt, lr.input, prev, outputs))
 				results[j], errs[j] = out, err
 				if err != nil {
 					cancel() // first failure stops the siblings
-					return
 				}
-				mu.Lock()
-				outputs[sub.ID] = out
-				mu.Unlock()
 			}()
 		}
 		wg.Wait()
@@ -1052,6 +795,7 @@ func (s *Service) runStep(ctx context.Context, lr *liveRun, st Step, prev string
 		}
 		var b strings.Builder
 		for j, sub := range st.Parallel {
+			outputs[sub.ID] = results[j]
 			if j > 0 {
 				b.WriteString("\n\n")
 			}
@@ -1107,6 +851,23 @@ func (s *Service) runApproval(ctx context.Context, lr *liveRun, st Step, prev st
 	return "", &stepErr{status: status, msg: msg}
 }
 
+// A workflow may be changed, cancelled or interrupted between enqueue
+// and claim. Validate again before recording the prompt or calling a model.
+func (s *Service) beforeStep(ctx context.Context, in *agent.Input, next kernel.Next[*agent.Input, *agent.Input]) (*agent.Input, error) {
+	if strings.HasPrefix(in.Tag, "workflow:") {
+		s.mu.Lock()
+		run := s.live[in.Session]
+		s.mu.Unlock()
+		if run == nil || run.ss.Meta().Deleted || !strings.HasPrefix(in.Tag, "workflow:"+run.id+":") {
+			return nil, errors.New("workflow run no longer active")
+		}
+		if err := s.current(run.wf, run.source); err != nil {
+			return nil, err
+		}
+	}
+	return next(ctx, in)
+}
+
 // runAgentStep queues text for st's agent and waits for the turn, at most
 // limit (then the turn is stopped and the step fails as timed out).
 func (s *Service) runAgentStep(ctx context.Context, lr *liveRun, st Step, group string, limit time.Duration, text string) (string, error) {
@@ -1130,61 +891,46 @@ func (s *Service) runAgentStep(ctx context.Context, lr *liveRun, st Step, group 
 		mode = agent.ModeSandbox
 	}
 	tag := "workflow:" + lr.id + ":" + st.ID
-	ch := s.w.expect(tag)
-	defer s.w.done(tag)
-	in, err := a.Enqueue(agent.Input{AcceptanceCriteria: st.AcceptanceCriteria, Deliverables: st.Deliverables, Session: lr.id, Text: text, From: "workflow", Mode: agent.Stricter(mode, a.Mode()), Tag: tag})
+	stepCtx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	e, err := agentloop.RunInput(stepCtx, s.c, a, agent.Input{
+		AcceptanceCriteria: st.AcceptanceCriteria, Deliverables: st.Deliverables,
+		Session: lr.id, Text: text, From: "workflow", Mode: agent.Stricter(mode, a.Mode()), Tag: tag,
+	}, func(in agent.Input) {
+		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusRunning, Input: in.ID})
+	})
 	if err != nil {
-		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusFailed, Error: err.Error()})
-		return "", failWith(StatusFailed, "enqueue: %v", err)
+		status, msg := StatusFailed, "enqueue: "+err.Error()
+		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			msg = fmt.Sprintf("timed out after %s", limit)
+		} else if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			status, msg = StatusCancelled, "cancelled"
+		}
+		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: status, Error: msg})
+		return "", failWith(status, "%s", msg)
 	}
-	s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusRunning, Input: in.ID})
-	timer := time.NewTimer(limit)
-	defer timer.Stop()
-	stop := func() { // queued: removed; claimed or running: stopped
-		if !a.Cancel(in.ID) && a.StopInput(in.ID) {
-			select {
-			case <-ch:
-			case <-time.After(5 * time.Second):
-			}
-		}
+	out := e.Text
+	if e.Status == "completed" && strings.TrimSpace(out) == "" {
+		e.Status, e.Error = "incomplete", "agent returned no output"
 	}
-	select {
-	case e := <-ch:
-		out := turnOutput(lr.ss, a.ID(), in.ID)
-		if out == "" {
-			out = e.Text
+	switch e.Status {
+	case "completed":
+		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusCompleted, Input: e.Input.ID, Output: out})
+		return out, nil
+	case "cancelled":
+		status := StatusCancelled
+		if ctx.Err() == nil {
+			status = StatusFailed // stopped from outside the workflow
 		}
-		if e.Status == "completed" && strings.TrimSpace(out) == "" {
-			e.Status, e.Error = "incomplete", "agent returned no output"
+		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: status, Input: e.Input.ID, Error: "agent turn cancelled"})
+		return "", failWith(status, "agent turn cancelled")
+	default:
+		msg := e.Error
+		if msg == "" {
+			msg = "agent turn " + e.Status
 		}
-		switch e.Status {
-		case "completed":
-			s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusCompleted, Input: in.ID, Output: out})
-			return out, nil
-		case "cancelled":
-			status := StatusCancelled
-			if ctx.Err() == nil {
-				status = StatusFailed // stopped from outside the workflow
-			}
-			s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: status, Input: in.ID, Error: "agent turn cancelled"})
-			return "", failWith(status, "agent turn cancelled")
-		default:
-			msg := e.Error
-			if msg == "" {
-				msg = "agent turn " + e.Status
-			}
-			s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusFailed, Input: in.ID, Error: msg})
-			return "", failWith(StatusFailed, "%s", msg)
-		}
-	case <-timer.C:
-		stop()
-		msg := fmt.Sprintf("timed out after %s", limit)
-		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusFailed, Input: in.ID, Error: msg})
+		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusFailed, Input: e.Input.ID, Error: msg})
 		return "", failWith(StatusFailed, "%s", msg)
-	case <-ctx.Done():
-		stop()
-		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusCancelled, Input: in.ID, Error: "cancelled"})
-		return "", failWith(StatusCancelled, "cancelled")
 	}
 }
 
@@ -1377,38 +1123,6 @@ func buildRun(ss *session.Session) RunView {
 	return rv
 }
 
-// turnOutput returns the final assistant text agentID produced for input
-// inputID in ss (robust when parallel agents share the run session).
-func turnOutput(ss *session.Session, agentID, inputID string) string {
-	in := false
-	text := ""
-	for e := range ss.All() {
-		if e.Agent != agentID {
-			continue
-		}
-		switch e.Type {
-		case session.TypeTurnStart:
-			var ts agentloop.TurnStart
-			if e.Decode(&ts) == nil {
-				in = ts.Input == inputID
-			}
-		case session.TypeAssistantMessage:
-			if !in {
-				continue
-			}
-			var m session.AssistantMessage
-			if e.Decode(&m) == nil {
-				text = m.Message.Text()
-			}
-		case session.TypeTurnEnd:
-			if in {
-				return text
-			}
-		}
-	}
-	return text
-}
-
 // recoverRuns folds every existing run session into the index and closes runs
 // left "running" by a previous process.
 func (s *Service) recoverRuns() {
@@ -1429,74 +1143,6 @@ func (s *Service) recoverRuns() {
 			_, _ = ss.Append(TypeRun, "", RunEvent{Run: rv.ID, Workflow: rv.Workflow, Status: StatusFailed, Error: "interrupted: the process stopped during the run; rerun from the failed step"})
 		}
 	}
-}
-
-// reconcileJobs makes schedule jobs match the loaded definitions.
-func (s *Service) reconcileJobs() {
-	for _, j := range s.sched.List(Owner) {
-		id := strings.TrimPrefix(j.ID, "wf-")
-		if _, ok := s.Get(id); !ok {
-			_ = s.sched.Remove(j.ID)
-		}
-	}
-	for _, v := range s.List() {
-		if _, err := s.syncJob(v.Workflow); err != nil {
-			s.c.Log().Warn("workflow trigger", "workflow", v.ID, "err", err)
-		}
-	}
-}
-
-// ---------------------------------------------------------------- waiter
-
-type waiter struct {
-	mu      sync.Mutex
-	ends    map[string]chan agentloop.TurnEndEvent
-	running map[string]bool
-}
-
-func newWaiter(c *kernel.Context) *waiter {
-	w := &waiter{ends: map[string]chan agentloop.TurnEndEvent{}, running: map[string]bool{}}
-	agentloop.TurnStarted.Listen(c, func(e agentloop.TurnStartEvent) {
-		w.mu.Lock()
-		if _, ok := w.ends[e.Input.Tag]; ok {
-			w.running[e.Input.Tag] = true
-		}
-		w.mu.Unlock()
-	})
-	agentloop.TurnEnded.Listen(c, func(e agentloop.TurnEndEvent) {
-		w.mu.Lock()
-		ch, ok := w.ends[e.Input.Tag]
-		delete(w.running, e.Input.Tag)
-		w.mu.Unlock()
-		if ok {
-			select {
-			case ch <- e:
-			default:
-			}
-		}
-	})
-	return w
-}
-
-func (w *waiter) expect(tag string) <-chan agentloop.TurnEndEvent {
-	ch := make(chan agentloop.TurnEndEvent, 1)
-	w.mu.Lock()
-	w.ends[tag] = ch
-	w.mu.Unlock()
-	return ch
-}
-
-func (w *waiter) done(tag string) {
-	w.mu.Lock()
-	delete(w.ends, tag)
-	delete(w.running, tag)
-	w.mu.Unlock()
-}
-
-func (w *waiter) isRunning(tag string) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.running[tag]
 }
 
 // ---------------------------------------------------------------- plugin
@@ -1536,10 +1182,10 @@ var Plugin = kernel.Register(kernel.Spec{
 		if err := s.load(); err != nil {
 			return err
 		}
-		s.w = newWaiter(c)
 		s.recoverRuns()
 		s.reconcileJobs()
 		s.sched.Handle(c, Owner, s.fire)
+		agentloop.PreStep.Use(c, s.beforeStep)
 		return c.Provide(ServiceKey, s)
 	},
 })
