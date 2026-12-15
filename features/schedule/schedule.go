@@ -9,6 +9,7 @@ package schedule
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +29,19 @@ import (
 )
 
 const ServiceKey = "schedule"
+
+const replayWindow = 24 * time.Hour
+
+// Keep the schedule.json array compatible with older jobs. Key history
+// belongs only on disk, never in public job views or handler payloads.
+type storedJob struct {
+	Job
+	Seen map[string]time.Time `json:"seen,omitempty"`
+}
+
+func keyDigest(key string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+}
 
 // Job is a persisted trigger.
 type Job struct {
@@ -78,7 +93,7 @@ type Service struct {
 	mu       sync.Mutex // serializes management and delivery
 	jobs     map[string]*Job
 	handlers map[string]Handler
-	seen     map[string]time.Time // recent webhook idempotency keys
+	seen     map[string]map[string]time.Time // job ID -> recent idempotency key digests
 }
 
 // New creates a service persisting to dir ("" = memory).
@@ -86,7 +101,7 @@ func New(c *kernel.Context, dir string, now func() time.Time) (*Service, error) 
 	if now == nil {
 		now = time.Now
 	}
-	s := &Service{c: c, now: now, jobs: map[string]*Job{}, handlers: map[string]Handler{}, seen: map[string]time.Time{}}
+	s := &Service{c: c, now: now, jobs: map[string]*Job{}, handlers: map[string]Handler{}, seen: map[string]map[string]time.Time{}}
 	if dir != "" {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, err
@@ -94,12 +109,17 @@ func New(c *kernel.Context, dir string, now func() time.Time) (*Service, error) 
 		s.path = filepath.Join(dir, "schedule.json")
 		b, err := os.ReadFile(s.path)
 		if err == nil {
-			var jobs []*Job
+			var jobs []storedJob
 			if err := json.Unmarshal(b, &jobs); err != nil {
 				return nil, fmt.Errorf("schedule.json: %w", err)
 			}
 			for _, j := range jobs {
-				s.jobs[j.ID] = j
+				s.jobs[j.ID] = &j.Job
+				// Legacy files only recorded the most recent key.
+				if j.Seen == nil && strings.HasPrefix(j.LastKey, j.ID+"#") {
+					j.Seen = map[string]time.Time{keyDigest(j.LastKey): j.LastFire}
+				}
+				s.seen[j.ID] = j.Seen
 			}
 		} else if !os.IsNotExist(err) {
 			return nil, err
@@ -173,7 +193,10 @@ func (s *Service) saveLocked() error {
 	if s.path == "" {
 		return nil
 	}
-	list := s.listLocked()
+	list := make([]storedJob, 0, len(s.jobs))
+	for _, j := range s.listLocked() {
+		list = append(list, storedJob{Job: j, Seen: s.seen[j.ID]})
+	}
 	b, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return err
@@ -290,6 +313,7 @@ func (s *Service) Remove(id string) error {
 		s.mu.Unlock()
 		return err
 	}
+	delete(s.seen, id)
 	s.mu.Unlock()
 	if ref != "" {
 		if cs, ok := s.creds(); ok && cs != nil {
@@ -339,11 +363,16 @@ func (s *Service) Handle(c *kernel.Context, owner string, h Handler) {
 // Tick fires every due job (called each second by the plugin; tests call
 // it directly with a fake clock).
 func (s *Service) Tick(ctx context.Context) {
-	now := s.now()
 	s.mu.Lock()
+	now := s.now()
 	var due []*Job
 	for _, j := range s.jobs {
 		if j.Enabled && !j.NextFire.IsZero() && !now.Before(j.NextFire) && s.handlers[j.Owner] != nil {
+			// A late tick or a replay can be just seconds before the next
+			// cron boundary. Keep the scheduled time for its delivery key.
+			if !j.LastFire.IsZero() && now.Sub(j.LastFire) < MinInterval {
+				continue
+			}
 			due = append(due, j)
 		}
 	}
@@ -362,7 +391,7 @@ func (s *Service) Tick(ctx context.Context) {
 
 // deliverLocked records the key durably, then calls the handler.
 func (s *Service) deliverLocked(ctx context.Context, j *Job, f Firing, now time.Time) error {
-	if j.LastKey == f.Key {
+	if j.LastKey == f.Key && strings.HasPrefix(f.Key, j.ID+"@") {
 		return nil // already delivered
 	}
 	j.LastKey, j.LastFire = f.Key, now
@@ -395,9 +424,9 @@ func (s *Service) deliverLocked(ctx context.Context, j *Job, f Firing, now time.
 
 // Trigger fires a job now (manual "run now" or webhook). key may be empty.
 func (s *Service) Trigger(ctx context.Context, id, key string, body json.RawMessage) error {
-	now := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := s.now()
 	j, ok := s.jobs[id]
 	if !ok {
 		return fmt.Errorf("job %s not found", id)
@@ -405,24 +434,35 @@ func (s *Service) Trigger(ctx context.Context, id, key string, body json.RawMess
 	if !j.Enabled {
 		return errors.New("job is disabled")
 	}
-	if key == "" {
-		key = ids.New("", 8)
-	}
-	key = j.ID + "#" + key
-	for k, t := range s.seen {
-		if now.Sub(t) > 24*time.Hour {
-			delete(s.seen, k)
+	seen := s.seen[id]
+	for k, t := range seen {
+		if now.Sub(t) > replayWindow {
+			delete(seen, k)
 		}
 	}
-	if _, dup := s.seen[key]; dup {
-		return nil // idempotent replay
+	var digest string
+	if key == "" {
+		key = ids.New("", 8)
+	} else {
+		digest = keyDigest(j.ID + "#" + key)
+		if _, dup := seen[digest]; dup {
+			return nil
+		}
+		if seen == nil {
+			seen = make(map[string]time.Time)
+			s.seen[id] = seen
+		}
+		// Persist the claim in the same atomic write as LastKey, before
+		// the handler runs. A failed write must allow the caller to retry.
+		seen[digest] = now
 	}
+	key = j.ID + "#" + key
 	before := *j
 	if err := s.deliverLocked(ctx, j, Firing{Key: key, Scheduled: now, Body: body}, now); err != nil {
+		delete(seen, digest)
 		*j = before
 		return err
 	}
-	s.seen[key] = now
 	_ = s.saveLocked()
 	go Changed.Emit(s.c, struct{}{})
 	if j.LastErr != "" {

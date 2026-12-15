@@ -142,11 +142,14 @@ func parseCron(expr string) (*cron, error) {
 	if c.mon, err = field(f[3], 1, 12); err != nil {
 		return nil, fmt.Errorf("month: %w", err)
 	}
-	if c.dow, err = field(strings.ReplaceAll(f[4], "7", "0"), 0, 6); err != nil {
+	if c.dow, err = field(f[4], 0, 7); err != nil {
 		return nil, fmt.Errorf("day of week: %w", err)
 	}
+	// Expand ranges and steps before folding Sunday (7) onto Sunday (0).
+	if has(c.dow, 7) {
+		c.dow = c.dow&^(1<<7) | 1
+	}
 	c.domStar, c.dowStar = f[2] == "*", f[4] == "*"
-	// A minute-level cron fires at most once a minute, so MinInterval holds.
 	return &c, nil
 }
 

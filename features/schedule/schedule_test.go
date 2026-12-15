@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"context"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -120,5 +121,98 @@ func TestWebhookSecret(t *testing.T) {
 	}
 	if !s.CheckSecret(j.ID, j.Secret) || s.CheckSecret(j.ID, "nope") || s.CheckSecret("other", j.Secret) {
 		t.Fatal("secret check")
+	}
+}
+
+func TestWebhookDedupAfterRestart(t *testing.T) {
+	h := kernel.NewHost(nil)
+	defer h.Close()
+	dir := t.TempDir()
+	clk := &clock{t: time.Now().UTC()}
+	var keys []string
+	load := func() *Service {
+		s, err := New(h.Root(), dir, clk.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Handle(h.Root(), "test", func(ctx context.Context, f Firing) error { keys = append(keys, f.Key); return nil })
+		return s
+	}
+	s := load()
+	j, err := s.Add(Job{Owner: "test", Spec: "webhook"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"A", "B", "A"} {
+		if err := s.Trigger(t.Context(), j.ID, k, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(keys) != 2 {
+		t.Fatal(keys)
+	}
+	s = load()
+	if err := s.Trigger(t.Context(), j.ID, "A", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 {
+		t.Errorf("redelivery after restart: %v", keys)
+	}
+	// A failed claim must not suppress the next attempt.
+	path := s.path
+	s.path = filepath.Join(path, "invalid")
+	if s.Trigger(t.Context(), j.ID, "C", nil) == nil || len(keys) != 2 {
+		t.Fatal("delivered without persisting the key")
+	}
+	s.path = path
+	if err := s.Trigger(t.Context(), j.ID, "C", nil); err != nil || len(keys) != 3 {
+		t.Fatal("failed to retry", err, keys)
+	}
+	clk.add(25 * time.Hour)
+	s = load()
+	if err := s.Trigger(t.Context(), j.ID, "C", nil); err != nil || len(keys) != 4 {
+		t.Fatal("expired key still blocked", err, keys)
+	}
+}
+
+func TestCronSundayRange(t *testing.T) {
+	sunday := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	for days, gap := range map[string]int{"5-7": 5, "1-7": 1, "5-7/2": 5, "7": 7, "0": 7, "*/7": 7} {
+		sp, err := Parse("0 9 * * " + days)
+		if err != nil {
+			t.Error(days, err)
+			continue
+		}
+		if !sp.Next(sunday.Add(-time.Minute)).Equal(sunday) || !sp.Next(sunday).Equal(sunday.AddDate(0, 0, gap)) {
+			t.Errorf("wrong Sunday or following occurrence for %s", days)
+		}
+	}
+	if _, err := Parse("0 9 * * 5-8"); err == nil {
+		t.Fatal("accepted invalid weekday")
+	}
+}
+
+func TestLateCronTickRespectsMinInterval(t *testing.T) {
+	h := kernel.NewHost(nil)
+	defer h.Close()
+	clk := &clock{t: time.Date(2026, 12, 15, 8, 59, 0, 0, time.UTC)}
+	s, _ := New(h.Root(), "", clk.now)
+	var times []time.Time
+	s.Handle(h.Root(), "test", func(context.Context, Firing) error { times = append(times, clk.now()); return nil })
+	_, err := s.Add(Job{Owner: "test", Spec: "* * * * *"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.add(119 * time.Second)
+	s.Tick(t.Context())
+	clk.add(time.Second)
+	s.Tick(t.Context())
+	if len(times) != 1 {
+		t.Fatalf("expected only the late delivery: %v", times)
+	}
+	clk.add(59 * time.Second)
+	s.Tick(t.Context())
+	if len(times) != 2 || times[1].Sub(times[0]) != MinInterval {
+		t.Fatalf("expected the next delivery after one minute: %v", times)
 	}
 }
