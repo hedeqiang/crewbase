@@ -216,6 +216,7 @@ func (r *Registry) Create(spec Spec) (*Agent, error) {
 		r.mu.Unlock()
 	}
 
+	spec.TeamRevision = 0
 	spec.Created = time.Now().UTC()
 	ss, err := r.sessions.Create(session.Meta{Kind: "agent", Title: spec.Name, Agents: []string{spec.ID}, Folder: spec.Folder})
 	if err != nil {
@@ -411,6 +412,11 @@ func (r *Registry) restoreQueueWith(a *Agent, extraSessions []string) {
 		}
 		for _, id := range order {
 			if in, ok := open[id]; ok {
+				// Delegated turns require a live parent waiter and its grants.
+				// Never start one unattended after that parent was interrupted.
+				if in.Tag == "subagent:"+ss.ID() && ss.Meta().Kind == "subagent" {
+					continue
+				}
 				pending = append(pending, in)
 			}
 		}
@@ -471,6 +477,13 @@ func (r *Registry) Get(id string) (*Agent, bool) {
 	defer r.mu.Unlock()
 	a := r.agents[id]
 	return a, a != nil
+}
+
+// HasFullAccess resolves the current mode for approval checks without
+// coupling the approval capability to the agent implementation.
+func (r *Registry) HasFullAccess(id string) bool {
+	a, ok := r.Get(id)
+	return ok && a.Mode() == ModeHost
 }
 
 // List returns published agents ordered by creation.

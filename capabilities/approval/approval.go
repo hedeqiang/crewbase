@@ -226,7 +226,15 @@ func (s *Service) Ask(ctx context.Context, ss *session.Session, req Request) Dec
 // Automatic decisions use the same audit and cancellation checks as Ask, but
 // never create an inbox entry, a session grant or a remembered choice.
 func (s *Service) Authorize(ctx context.Context, ss *session.Session, req Request, mode string) Decision {
-	return s.decide(ctx, ss, req, mode == "host")
+	full := mode == "host"
+	// A nested permission check may run long after the caller obtained
+	// its mode. SDK hosts without an agent registry supply their own mode.
+	if full {
+		if reg, ok := kernel.Lookup[interface{ HasFullAccess(string) bool }](s.host.Root(), "agents"); ok {
+			full = reg.HasFullAccess(req.Agent)
+		}
+	}
+	return s.decide(ctx, ss, req, full)
 }
 
 const ByFullAccess = "full-access"

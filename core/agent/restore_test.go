@@ -172,3 +172,34 @@ func TestFailedClaimDoesNotDropOrRunInput(t *testing.T) {
 		t.Fatal("could not retry")
 	}
 }
+
+func TestRestartSkipsOrphanedDelegation(t *testing.T) {
+	root := t.TempDir()
+	h, r := restartHost(t, root)
+	lead, err := r.Create(Spec{Name: "Lead", Primary: true, Owner: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker, err := r.Create(Spec{Name: "Worker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := r.Sessions().Create(session.Meta{Kind: "subagent", Parent: lead.Spec().Session, Agents: []string{worker.ID()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = worker.Enqueue(Input{Session: child.ID(), Tag: "subagent:" + child.ID(), From: lead.ID(), Mode: ModeSandbox, Text: "write"}); err != nil {
+		t.Fatal(err)
+	}
+	regular, err := worker.Enqueue(Input{Text: "still queued"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Close()
+	h, r = restartHost(t, root)
+	defer h.Close()
+	got, _ := r.Get(worker.ID())
+	if queue := got.Queue(); len(queue) != 1 || queue[0].ID != regular.ID {
+		t.Fatalf("expected only ordinary input after restart, got %d", len(queue))
+	}
+}

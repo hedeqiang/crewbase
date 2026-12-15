@@ -757,6 +757,12 @@ func (g *Gateway) allowsChat(chat string) bool {
 
 // Post sends a rate-limited message.
 func (g *Gateway) Post(ctx context.Context, m Message) (Ref, error) {
+	return g.postChecked(ctx, m, nil)
+}
+
+// A rate limit can outlive a pairing or a publishing grant. Revalidate
+// after waiting and immediately before handing content to the transport.
+func (g *Gateway) postChecked(ctx context.Context, m Message, check func() error) (Ref, error) {
 	if m.Chat == "" {
 		m.Chat = g.cfg.Channel
 	}
@@ -765,6 +771,11 @@ func (g *Gateway) Post(ctx context.Context, m Message) (Ref, error) {
 	}
 	if err := g.limiter.Wait(ctx); err != nil {
 		return Ref{}, err
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return Ref{}, err
+		}
 	}
 	ref, err := g.t.Post(ctx, m)
 	return ref, g.ScrubErr(err)

@@ -3,10 +3,14 @@ package im_test
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/im"
@@ -151,6 +155,72 @@ func TestFinalCardUnknownOutcomeRequiresDecision(t *testing.T) {
 			}
 			if action == "dismiss" && len(tr.posts) != 1 {
 				t.Fatal("dismissal sent a message")
+			}
+		})
+	}
+}
+
+type deliveryPair struct {
+	a       *agent.Agent
+	revoked atomic.Bool
+}
+
+func (p *deliveryPair) Assistant() *agent.Agent          { return p.a }
+func (p *deliveryPair) Linked(string) bool               { return !p.revoked.Load() }
+func (p *deliveryPair) Pair(string, string, string) bool { return false }
+
+type unpairOnPost struct {
+	*imtest.Fake
+	pair     *deliveryPair
+	dial     bool
+	attempts atomic.Int32
+}
+
+func (tr *unpairOnPost) Post(ctx context.Context, m im.Message) (im.Ref, error) {
+	if !strings.HasPrefix(m.Body, "x") { // ignore the routing acknowledgement
+		return tr.Fake.Post(ctx, m)
+	}
+	if tr.attempts.Add(1) == 1 {
+		tr.pair.revoked.Store(true)
+		if tr.dial {
+			return im.Ref{}, &net.OpError{Op: "dial", Err: errors.New("connection failed")}
+		}
+	}
+	return tr.Fake.Post(ctx, m)
+}
+
+func TestUnpairStopsPrimaryDelivery(t *testing.T) {
+	for _, phase := range []string{"next part", "dial retry"} {
+		t.Run(phase, func(t *testing.T) {
+			e := imtest.New(t)
+			a, err := e.Agents.Create(agent.Spec{Name: "Lead", Primary: true, Owner: "owner"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pair := &deliveryPair{a: a}
+			if err := e.Host.Root().Provide("primary", pair); err != nil {
+				t.Fatal(err)
+			}
+			tr := &unpairOnPost{Fake: imtest.NewFake(), pair: pair, dial: phase == "dial retry"}
+			cfg := im.Config{Channel: "room", AllowUsers: []string{"ada"}, RelayReplies: true, StateDir: t.TempDir(), RatePerMinute: 6000}
+			t.Cleanup(e.Host.Close)
+			g, err := im.Start(e.Host.Root(), "feishu", cfg, func(*im.Gateway) (im.Transport, error) { return tr, nil })
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.Message(t.Context(), im.Inbound{User: im.User{ID: "ada"}, Chat: "room", Private: true, Direct: true, MessageID: "m", Text: "report"})
+			in, ok := a.Claim()
+			if !ok {
+				t.Fatal("missing private input")
+			}
+			e.EndTurn(a, in, strings.Repeat("x", im.MaxRelay+2))
+			imtest.Eventually(t, func() bool { return tr.attempts.Load() > 1 || len(g.DeliveryIssues()) > 0 })
+			if tr.attempts.Load() != 1 {
+				t.Fatal("sent after unpairing")
+			}
+			issues := g.DeliveryIssues()
+			if len(issues) != 1 || g.RetryDelivery(t.Context(), issues[0].ID) == nil || tr.attempts.Load() != 1 {
+				t.Fatal("unexpected retry", issues)
 			}
 		})
 	}

@@ -368,33 +368,51 @@ func retryDial(ctx context.Context, send func() (Ref, error)) (Ref, error) {
 
 var errScopeChanged = errors.New("IM scope changed")
 
-func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card *streamCard) error {
+func (g *Gateway) validateDelivery(j delivery, b *binding) (*agent.Agent, error) {
 	a, ok := g.deliveryAgent(j)
 	if !ok || (b.owner != "" && !g.member(j.Chat, b.owner)) || !g.cfg.RelayReplies || !g.allowsChat(j.Chat) || (g.cfg.BriefOnly && j.Brief == nil && !j.PrimaryGroup) || (j.PrimaryGroup && (b.owner != j.PrimarySender || b.chat != j.Chat)) || j.Scope != g.deliveryScope() {
-		return errScopeChanged
+		return nil, errScopeChanged
 	}
 	meta, err := kernel.Use[*session.Store](g.c, session.ServiceKey).Meta(j.Session)
 	if err != nil || meta.Deleted || meta.Kind != "im" || meta.Team != a.Spec().TeamID() || len(meta.Agents) != 1 || meta.Agents[0] != j.Agent {
-		return errors.New("IM conversation unavailable")
+		return nil, errors.New("IM conversation unavailable")
 	}
 	if j.Brief != nil {
 		if j.AutoBrief {
 			if a.Mode() != agent.ModeHost || g.cfg.DefaultAgent != a.ID() {
-				return brief.ErrScope
+				return nil, brief.ErrScope
 			}
 			if rules, ok := kernel.Lookup[approval.FullAccessPolicy](g.c, "rules"); ok {
 				if deny, manual := rules.FullAccessPolicy(a.ID(), "publish"); deny || manual {
-					return brief.ErrScope
+					return nil, brief.ErrScope
 				}
 			}
 		}
 		ds, ok := kernel.Lookup[brief.Source](g.c, "datasources")
 		if j.Brief.Day != "" && (j.Brief.Day != brief.Date(g.now()) || g.cfg.DefaultAgent != j.Agent) {
-			return brief.ErrScope
+			return nil, brief.ErrScope
 		}
 		if !ok || g.provider != "feishu" || j.Brief.Chat != j.Chat || j.Brief.Agent != j.Agent || j.Brief.Gateway != g.name || !ds.BriefAllowed(*j.Brief) {
-			return brief.ErrScope
+			return nil, brief.ErrScope
 		}
+	}
+	return a, nil
+}
+
+func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card *streamCard) error {
+	a, err := g.validateDelivery(j, b)
+	if err != nil {
+		return err
+	}
+	check := func() error {
+		current, err := g.validateDelivery(j, b)
+		if err != nil {
+			return err
+		}
+		if current != a {
+			return errScopeChanged
+		}
+		return nil
 	}
 	for len(j.Parts) > 0 {
 		m := Message{Chat: j.Chat, Thread: j.Thread, ReplyTo: j.ReplyTo, Agent: a.Spec().Name, Body: j.Parts[0]}
@@ -409,7 +427,7 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 			}
 			card = nil
 		} else {
-			ref, err := retryDial(ctx, func() (Ref, error) { return g.Post(ctx, m) })
+			ref, err := retryDial(ctx, func() (Ref, error) { return g.postChecked(ctx, m, check) })
 			if err != nil {
 				return err
 			}
@@ -446,6 +464,9 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 		att := Attachment{Name: f.Name, Kind: f.Kind, Mime: f.Mime, Data: data}
 		ref, err := retryDial(ctx, func() (Ref, error) {
 			if err := g.limiter.Wait(ctx); err != nil {
+				return Ref{}, err
+			}
+			if err := check(); err != nil {
 				return Ref{}, err
 			}
 			return mt.SendAttachment(ctx, j.Chat, j.ReplyTo, att)

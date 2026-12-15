@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -157,7 +158,11 @@ func (s *Service) Pair(key, gateway, code string) bool {
 }
 
 func identity(sp agent.Spec) string {
-	return sp.TeamID() + "/" + sp.Created.UTC().Format(time.RFC3339Nano)
+	id := sp.TeamID() + "/" + sp.Created.UTC().Format(time.RFC3339Nano)
+	if sp.TeamRevision != 0 {
+		id += "/" + strconv.FormatUint(sp.TeamRevision, 10)
+	}
+	return id
 }
 func (s *Service) allowed(sp agent.Spec, d state) bool {
 	return !sp.Primary && !sp.Ephemeral && sp.Kind == "" && (sp.TeamID() == s.a.Spec().TeamID() || d.Grants[sp.ID] == identity(sp))

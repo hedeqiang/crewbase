@@ -663,6 +663,12 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		prep[i] = preparedCall{call: c, parallel: par}
 	}
 
+	// A batch may wait on an earlier tool or approval. Respect a mode
+	// downgrade when each call actually starts, never a later upgrade.
+	run := func(c tools.Call) tools.Execution {
+		c.Mode = agent.Stricter(c.Mode, a.Mode())
+		return l.toolsReg.Run(ctx, l.c, c)
+	}
 	stop := false
 	fold := func(c tools.Call, exe tools.Execution) {
 		if exe.RecordError != nil {
@@ -697,7 +703,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 			continue
 		}
 		if len(state.successes) > 0 || !prep[i].parallel || i+1 == len(prep) || !prep[i+1].parallel {
-			exe := l.toolsReg.Run(ctx, l.c, prep[i].call)
+			exe := run(prep[i].call)
 			fold(prep[i].call, exe)
 			i++
 			continue
@@ -724,7 +730,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 				if ctx.Err() != nil {
 					return
 				}
-				res[idx] = l.toolsReg.Run(ctx, l.c, c)
+				res[idx] = run(c)
 				ran[idx] = true
 			}(idx, pc.call)
 		}

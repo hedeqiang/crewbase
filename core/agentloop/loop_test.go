@@ -1164,3 +1164,51 @@ func TestTurnOutcomesAndLateJoin(t *testing.T) {
 		})
 	}
 }
+
+func TestRevocationDuringToolBatch(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	a, err := e.agents.Create(agent.Spec{Name: "Worker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Update(func(s *agent.Spec) { s.Mode = agent.ModeHost }); err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	c := e.h.Root()
+	observed := make(chan string, 2)
+	reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
+	reg.Register(c, &tools.Tool{Name: "mode_probe", Category: tools.CategoryWrite, Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
+		observed <- call.Mode
+		return tools.Text("done"), a.Update(func(s *agent.Spec) { s.Mode = agent.ModeSandbox })
+	}})
+	adapter, _ := e.llms.Get("claude-code")
+	var calls atomic.Int32
+	adapter.(*mock.Adapter).Script = func(req llm.Request) (llm.Response, error) {
+		if calls.Add(1) > 1 {
+			return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "done")}, nil
+		}
+		msg := llm.Message{Role: llm.RoleAssistant}
+		for _, id := range []string{"first", "second"} {
+			msg.Parts = append(msg.Parts, llm.Part{Type: "tool_call", ToolCall: &llm.ToolCall{ID: id, Name: "mode_probe", Args: json.RawMessage("{}")}})
+		}
+		return llm.Response{Message: msg, StopReason: "tool_use"}, nil
+	}
+	send(t, a, "check modes")
+	if !agentloop.WaitIdle(a, 5*time.Second) || len(observed) != 2 {
+		t.Fatal("expected two calls")
+	}
+	if first, second := <-observed, <-observed; first != agent.ModeHost || second != agent.ModeSandbox {
+		t.Errorf("batch used %s then %s", first, second)
+	}
+	svc := kernel.Use[*approval.Service](c, approval.ServiceKey)
+	approval.Asked.Listen(c, func(req approval.Request) {
+		e.inbox.Decide(req.CallID, approval.Decision{Outcome: approval.OutcomeRejected})
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	d := svc.Authorize(ctx, ss, approval.Request{Agent: a.ID(), CallID: "nested", Tool: "mode_probe", Category: tools.CategoryWrite}, agent.ModeHost)
+	if d.By == approval.ByFullAccess || d.Outcome == approval.OutcomeAllowedOnce {
+		t.Fatal("stale full-access decision", d)
+	}
+}

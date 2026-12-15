@@ -58,6 +58,9 @@ type Spec struct {
 	Folder string `json:"folder,omitempty"`
 	// Team the agent belongs to ("" = the default team, DefaultTeam).
 	Team string `json:"team,omitempty"`
+	// TeamRevision invalidates delegation grants even after a move back.
+	// Only Update can advance this persisted membership generation.
+	TeamRevision uint64 `json:"teamRevision,omitempty"`
 	// Owner is the person who created a blank chat ("" = the host's owner):
 	// chats are personal, only their owner sees them.
 	Owner   string    `json:"owner,omitempty"`
@@ -494,6 +497,10 @@ func (a *Agent) Update(fn func(*Spec)) error {
 	s := base
 	fn(&s)
 	s.Primary = base.Primary
+	s.TeamRevision = base.TeamRevision
+	if s.TeamID() != base.TeamID() {
+		s.TeamRevision++
+	}
 	if s.Primary && (s.Team != base.Team || s.Owner != base.Owner) {
 		a.persistMu.Unlock()
 		return fmt.Errorf("the primary assistant stays with its owner")

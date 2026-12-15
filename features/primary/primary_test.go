@@ -4,6 +4,13 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+
+	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/prompt"
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 func TestMatchRespectsAccessSkillLoadAndHistory(t *testing.T) {
@@ -84,5 +91,61 @@ func TestGroupChecksAndOverview(t *testing.T) {
 	}
 	if got := s.groupDigest("c"); got != "[]" {
 		t.Fatal(got)
+	}
+}
+
+func TestTeamRoundTripRequiresFreshGrant(t *testing.T) {
+	root := t.TempDir()
+	open := func() *Service {
+		h := kernel.NewHost(nil)
+		t.Cleanup(h.Close)
+		for _, spec := range []kernel.Spec{session.Plugin, prompt.Plugin, tools.Plugin, llm.Plugin, agent.Plugin} {
+			var opt kernel.LoadOptions
+			if spec.Name == agent.Plugin.Name {
+				opt.Config = map[string]any{"root": root}
+			}
+			if _, err := h.Load(spec, opt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reg := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
+		owner, ok := reg.Get("lead")
+		if !ok {
+			var err error
+			owner, err = reg.Create(agent.Spec{Name: "Lead", Primary: true, Owner: "owner"})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return &Service{reg: reg, a: owner, path: filepath.Join(root, "primary.json")}
+	}
+	s := open()
+	a, err := s.reg.Create(agent.Spec{Name: "Worker", Team: "billing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := action{Action: "grant", ID: a.ID(), Enabled: true}
+	if _, err := s.update(grant); err != nil {
+		t.Fatal(err)
+	}
+	original := s.snapshot()
+	if !s.allowed(a.Spec(), original) {
+		t.Fatal("missing initial grant")
+	}
+	for _, team := range []string{"ops", "billing"} {
+		if err := a.Update(func(sp *agent.Spec) { sp.Team = team }); err != nil {
+			t.Fatal(err)
+		}
+		if s.allowed(a.Spec(), original) {
+			t.Fatalf("stale grant in %s", team)
+		}
+	}
+	reloaded := open()
+	w, ok := reloaded.reg.Get(a.ID())
+	if !ok || reloaded.allowed(w.Spec(), original) {
+		t.Fatal("stale grant after restart")
+	}
+	if _, err := reloaded.update(grant); err != nil || !reloaded.allowed(w.Spec(), reloaded.snapshot()) {
+		t.Fatal("re-authorization failed", err)
 	}
 }
