@@ -66,6 +66,9 @@ type Registry struct {
 	// fallback caches availableDefaults until the adapter set changes.
 	fallback   []llm.ModelRef
 	fallbackAt time.Time
+	// fallbackGen counts resets of fallback: a result computed across one
+	// is stale and is not cached
+	fallbackGen uint64
 	// roots gives the folders besides its workspace an agent works in.
 	roots atomic.Pointer[func(agent string) (rw, ro []string)]
 	// singleflight guard for background adoptDefaults runs.
@@ -880,6 +883,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		llm.AdaptersChanged.Listen(c, func(struct{}) {
 			r.mu.Lock()
 			r.fallback = nil
+			r.fallbackGen++
 			r.mu.Unlock()
 			r.triggerAdoptDefaults()
 		})

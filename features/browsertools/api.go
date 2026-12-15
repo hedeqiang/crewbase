@@ -451,33 +451,48 @@ type browserStreamHandler struct {
 }
 
 func (h *browserStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if tok == "" {
-		tok = r.URL.Query().Get("token")
-	}
-	dev, _, ok := h.g.Verify(tok)
-	if !ok {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
+	// the same people the screenshot route serves (desktop tier, through
+	// the guard), and only while they still may
+	auth, err := h.g.AuthorizeMount(r, "/api/agents/{id}/browser/screenshot", http.MethodGet, map[string]string{"id": agentID})
+	if err != nil {
+		gateway.WriteMountError(w, err)
 		return
 	}
-	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
 	if agentID == "" {
 		http.Error(w, "missing agent query param", http.StatusBadRequest)
 		return
 	}
-	if _, err := h.agentFor(agentID); err != nil {
+	a, err := h.agentFor(agentID)
+	if err != nil {
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
-	sum := sha256.Sum256([]byte(tok))
-	callerID := dev + ":" + hex.EncodeToString(sum[:8])
+	callerID := Caller(auth.Request)
+	// Frames are the screenshot route's: for whoever took over, or for
+	// anyone while no one has and the agent is not working.
+	mayWatch := func() bool {
+		st := h.b.State(agentID)
+		if st.TakenOverBy != "" {
+			return st.TakenOverBy == callerID
+		}
+		if a == nil {
+			return false
+		}
+		s, _ := a.Status()
+		return s != agent.StatusRunning
+	}
+	if !mayWatch() {
+		http.Error(w, "take over the browser first", http.StatusConflict)
+		return
+	}
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "")
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := context.WithCancel(auth.Hold(r.Context()))
 	defer cancel()
 
 	// Reader goroutine: accepts low-latency human takeover inputs.
@@ -522,7 +537,7 @@ func (h *browserStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 				case <-ctx.Done():
 					return
 				case f, ok := <-ch:
-					if !ok {
+					if !ok || !mayWatch() {
 						return
 					}
 					if err := writeFrame(f); err != nil {
@@ -541,10 +556,10 @@ func (h *browserStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			st := h.b.State(agentID)
-			if st.TakenOverBy != "" && st.TakenOverBy != callerID {
+			if !mayWatch() {
 				return
 			}
+			st := h.b.State(agentID)
 			img, err := h.b.Screenshot(agentID)
 			if err != nil || len(img) == 0 {
 				continue

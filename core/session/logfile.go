@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -157,6 +158,44 @@ func (s *Store) statLog(id string) (Meta, logStat, error) {
 		_ = writeSidecarFile(dir, sidecar{Meta: m, Log: &st})
 	}
 	return m, st, nil
+}
+
+// repairTail makes the log at id end right after its last event, which
+// statLog found ending at st.Size: bytes past it are a line torn by a crash
+// and are cut, and a last line missing its '\n' gets one. Otherwise the
+// next append would join the fragment, or the last event, into one line
+// that no longer decodes, losing that event and then the whole log. Only
+// for a log no handle appends to (Store.Get, under its load stripe).
+func (s *Store) repairTail(id string, st logStat) error {
+	path := s.logPath(id)
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if fi.Size() > st.Size {
+		slog.Warn("session log: dropping a line torn by a crash", "session", id, "bytes", fi.Size()-st.Size)
+		if err := f.Truncate(st.Size); err != nil {
+			return err
+		}
+	}
+	if st.Size == 0 {
+		return nil
+	}
+	last := make([]byte, 1)
+	if _, err := f.ReadAt(last, st.Size-1); err != nil {
+		return err
+	}
+	if last[0] != '\n' {
+		if _, err := f.WriteAt([]byte{'\n'}, st.Size); err != nil {
+			return err
+		}
+	}
+	return f.Sync()
 }
 
 // readLine reads one line (without its '\n' or a trailing '\r') and the

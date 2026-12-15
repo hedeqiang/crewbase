@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -197,6 +198,8 @@ type Session struct {
 	store  *Store
 	id     string // immutable after creation/load
 	metaMu sync.Mutex
+	// loadFailed: an unreadable log was reported once already
+	loadFailed atomic.Bool
 
 	mu         sync.Mutex
 	meta       Meta
@@ -469,6 +472,9 @@ func (s *Store) Get(id string) (*Session, error) {
 	}
 	m, st, err := s.statLog(id)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.repairTail(id, st); err != nil {
 		return nil, err
 	}
 	ss := &Session{store: s, id: id, meta: m, count: st.Seq, lastTime: st.Time, persisted: st.Seq}
@@ -908,6 +914,9 @@ func (ss *Session) view() []Event {
 	evs := ss.events
 	ss.mu.Unlock()
 	if err != nil {
+		if ss.loadFailed.CompareAndSwap(false, true) {
+			slog.Error("session log unreadable: its history is left out", "session", ss.id, "err", err)
+		}
 		return nil
 	}
 	ss.store.touch(ss)

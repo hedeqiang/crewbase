@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -380,10 +381,25 @@ func TestBrowserTools2BatchScreenshotVaultFillAndStream(t *testing.T) {
 		t.Fatalf("expected >= 3 recorded timeline steps, got %d", len(steps))
 	}
 
-	// 6. WebSocket Screencast stream connects on live gateway, pushes frame, and forwards input!
+	// 6. WebSocket Screencast stream: frames are the screenshot route's, so
+	// it is refused until this caller takes over, then pushes frames and
+	// forwards input.
 	wsURL := "ws://" + gw.Addr() + "/ws/browser-stream?agent=kai&token=tok123"
 	wsCtx, wsCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer wsCancel()
+	if c, resp, err := websocket.Dial(wsCtx, wsURL, nil); err == nil {
+		c.CloseNow()
+		t.Fatal("stream opened before a takeover")
+	} else if resp == nil || resp.StatusCode != http.StatusConflict {
+		t.Fatalf("stream before takeover: %v, want 409", err)
+	}
+	tr, _ := http.NewRequest("POST", "http://"+gw.Addr()+"/api/agents/kai/browser/takeover", nil)
+	tr.Header.Set("Authorization", "Bearer tok123")
+	if resp, err := http.DefaultClient.Do(tr); err != nil || resp.StatusCode != 200 {
+		t.Fatalf("takeover: %v %v", err, resp)
+	} else {
+		resp.Body.Close()
+	}
 	conn, _, err := websocket.Dial(wsCtx, wsURL, nil)
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)

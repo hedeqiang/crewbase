@@ -111,18 +111,14 @@ type terminalWSHandler struct {
 }
 
 func (h *terminalWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	tok := strings.TrimSpace(r.URL.Query().Get("token"))
-	if tok == "" {
-		if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-			tok = strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
-		}
-	}
-	dev, _, ok := h.g.Verify(tok)
-	if !ok || dev != "desktop" {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
+	// a shell acts on the agent: judged as a write to its terminal, with the
+	// guard of the REST routes beside it, and closed once access is lost
+	auth, err := h.g.AuthorizeMount(r, "/api/agents/{id}/terminal/resize", http.MethodPost, map[string]string{"id": agentID})
+	if err != nil {
+		gateway.WriteMountError(w, err)
 		return
 	}
-	agentID := strings.TrimSpace(r.URL.Query().Get("agent"))
 	if agentID == "" {
 		http.Error(w, "agent required", http.StatusBadRequest)
 		return
@@ -138,7 +134,7 @@ func (h *terminalWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer conn.Close(websocket.StatusNormalClosure, "")
 	conn.SetReadLimit(256 * 1024)
 
-	ctx, cancel := context.WithCancel(r.Context())
+	ctx, cancel := context.WithCancel(auth.Hold(r.Context()))
 	defer cancel()
 
 	var writeMu sync.Mutex

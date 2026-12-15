@@ -81,8 +81,15 @@ func (g *Gateway) enqueue(a *agent.Agent, b *binding, msg string, in agent.Input
 	if in.Scope == "" {
 		return errors.New("IM conversation unavailable")
 	}
+	// marked before queueing: a quick turn may end before Enqueue returns
+	g.mu.Lock()
+	g.markInflightLocked(b, in.ID)
+	g.mu.Unlock()
 	if msg == "" {
 		_, err := a.EnqueueWithReceipt(in, ack)
+		if err != nil {
+			g.settle(b.id, in.ID)
+		}
 		return err
 	}
 	key := bkey(b.chat, msg)
@@ -110,6 +117,7 @@ func (g *Gateway) enqueue(a *agent.Agent, b *binding, msg string, in agent.Input
 		if err != nil {
 			delete(g.received, key)
 			b.receipts = slices.Delete(b.receipts, i, i+1)
+			delete(b.inflight, in.ID)
 		} else {
 			b.receipts[i].Input = ""
 		}

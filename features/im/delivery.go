@@ -170,7 +170,7 @@ func readDeliveryFile(workspace, path string) ([]byte, error) {
 }
 
 func (g *Gateway) newDelivery(b *binding, reply string, parts []string) delivery {
-	return delivery{ID: session.NewID("im"), Agent: b.agent, Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Binding: b.id, Session: b.session, Scope: g.deliveryScope(), Created: g.now(), Parts: parts}
+	return delivery{ID: session.NewID("im"), Agent: b.agent, Chat: b.chat, Thread: b.threadFor(reply), ReplyTo: reply, Binding: b.id, Session: b.session, Scope: g.deliveryScope(), Created: g.now(), Parts: parts}
 }
 
 // Primary replies are text-only. Revalidate the original sender even on
@@ -324,7 +324,7 @@ func (g *Gateway) retryDelivery(ctx context.Context, id string, automatic bool) 
 	g.mu.Lock()
 	b := g.byID[j.Binding]
 	g.mu.Unlock()
-	if b == nil || b.agent != j.Agent || b.session != j.Session || b.chat != j.Chat || b.anchor != j.Thread {
+	if b == nil || b.agent != j.Agent || b.session != j.Session || b.chat != j.Chat || b.threadFor(j.ReplyTo) != j.Thread {
 		return errors.New("reply destination changed")
 	}
 	err := g.sendDelivery(ctx, j, b, nil)

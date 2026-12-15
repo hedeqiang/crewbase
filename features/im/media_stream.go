@@ -36,6 +36,7 @@ type streamCard struct {
 	sessionID string
 	agentName string
 	binding   *binding
+	thread    string // the thread the card was posted into
 	ref       Ref
 	buf       strings.Builder
 	lastFlush time.Time
@@ -70,8 +71,9 @@ func streamActiveKey(agentID, sessionID string) string {
 	return agentID + "\x00" + sessionID
 }
 
-func (g *Gateway) registerStreamCard(inputID string, b *binding, agentName string, ref Ref) {
+func (g *Gateway) registerStreamCard(inputID string, b *binding, agentName string, ref Ref, thread string) {
 	sc := &streamCard{
+		thread:    thread,
 		inputID:   inputID,
 		agentID:   b.agent,
 		sessionID: b.session,
@@ -180,7 +182,7 @@ func (g *Gateway) onStreamChunk(e agentloop.StreamEvent) {
 	}
 	g.queuePreview(sc, Message{
 		Chat:   b.chat,
-		Thread: b.anchor,
+		Thread: sc.thread,
 		Agent:  agentName,
 		Body:   preview + " ▍",
 		Footer: "生成中…",

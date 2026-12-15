@@ -45,13 +45,21 @@ func (r *Registry) availableDefaultsCtx(parent context.Context) []llm.ModelRef {
 		r.mu.Unlock()
 		return out
 	}
+	gen := r.fallbackGen
 	r.mu.Unlock()
 	out := r.computeDefaults(parent, reg, defs)
 	if parent.Err() != nil {
 		return defs
 	}
 	r.mu.Lock()
-	r.fallback, r.fallbackAt = out, time.Now()
+	if r.fallbackGen == gen {
+		r.fallback, r.fallbackAt = out, time.Now()
+	} else {
+		// providers or the default order changed while this ran: compute
+		// again against what is there now rather than hand out the old set
+		r.mu.Unlock()
+		return r.availableDefaultsCtx(parent)
+	}
 	r.mu.Unlock()
 	return append([]llm.ModelRef(nil), out...)
 }
@@ -264,6 +272,7 @@ func (r *Registry) SetDefaultModels(ms []llm.ModelRef) {
 	r.mu.Lock()
 	r.defaults = append([]llm.ModelRef(nil), ms...)
 	r.fallback = nil
+	r.fallbackGen++
 	r.mu.Unlock()
 }
 

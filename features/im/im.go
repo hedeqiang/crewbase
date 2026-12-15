@@ -30,7 +30,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -356,6 +355,26 @@ type binding struct {
 	chat     string
 	anchor   string
 	listen   string // listened-in message id: its thread is bound only once the agent replies
+	// dm: the one conversation of a user with an agent in a direct chat.
+	// Each reply goes under the message it answers, not the first DM.
+	dm bool
+	// keys: the thread keys routed here, oldest first (guarded by Gateway.mu)
+	keys []threadKey
+	// inflight: inputs queued from here whose turn has not ended, by when
+	// they were queued (guarded by Gateway.mu, not saved)
+	inflight map[string]time.Time
+}
+
+// maxInflight is how long a queued input keeps its conversation from being
+// evicted when its turn's end is never seen (an input absorbed by another).
+const maxInflight = 6 * time.Hour
+
+// threadFor is the thread a reply to message msg goes into.
+func (b *binding) threadFor(msg string) string {
+	if b.dm && msg != "" {
+		return msg
+	}
+	return b.anchor
 }
 
 // Status is the public state of a gateway (never contains tokens).
@@ -452,6 +471,7 @@ type savedBinding struct {
 	Anchor   string    `json:"anchor,omitempty"`
 	Msgs     []string  `json:"msgs"`
 	Listen   string    `json:"listen,omitempty"`
+	DM       bool      `json:"dm,omitempty"`
 }
 
 func (g *Gateway) statePath() string {
@@ -484,13 +504,19 @@ func (g *Gateway) loadBindings() {
 		return
 	}
 	for _, x := range list {
-		bd := &binding{owner: x.Owner, id: x.ID, agent: x.Agent, session: x.Session, chat: x.Chat, anchor: x.Anchor, listen: x.Listen}
+		bd := &binding{owner: x.Owner, id: x.ID, agent: x.Agent, session: x.Session, chat: x.Chat, anchor: x.Anchor, listen: x.Listen, dm: x.DM}
 		g.restoreReceipts(bd, x.Receipts)
 		g.byID[bd.id] = bd
 		g.order = append(g.order, bd.id)
 		for _, m := range x.Msgs {
-			g.bindings[threadKey{x.Chat, x.Owner, m}] = bd
+			k := threadKey{x.Chat, x.Owner, m}
+			g.bindings[k] = bd
+			bd.keys = append(bd.keys, k)
+			if strings.HasPrefix(m, "dm:") {
+				bd.dm = true // saved before the flag existed
+			}
 		}
+		bd.trimKeysLocked(g.bindings)
 	}
 }
 
@@ -534,17 +560,18 @@ func (g *Gateway) saveBindings() error {
 	defer g.saveMu.Unlock()
 	g.mu.Lock()
 	list := make([]savedBinding, 0, len(g.order))
-	msgs := map[string][]string{}
-	for k, b := range g.bindings {
-		msgs[b.id] = append(msgs[b.id], k.message)
-	}
 	for _, id := range g.order {
 		b := g.byID[id]
 		if b == nil {
 			continue
 		}
-		sort.Strings(msgs[id])
-		list = append(list, savedBinding{Owner: b.owner, ID: b.id, Agent: b.agent, Session: b.session, Chat: b.chat, Anchor: b.anchor, Msgs: msgs[id], Listen: b.listen, Receipts: slices.Clone(b.receipts)})
+		msgs := make([]string, 0, len(b.keys))
+		for _, k := range b.keys {
+			if g.bindings[k] == b {
+				msgs = append(msgs, k.message)
+			}
+		}
+		list = append(list, savedBinding{Owner: b.owner, ID: b.id, Agent: b.agent, Session: b.session, Chat: b.chat, Anchor: b.anchor, Msgs: msgs, Listen: b.listen, DM: b.dm, Receipts: slices.Clone(b.receipts)})
 	}
 	g.mu.Unlock()
 	data, err := json.Marshal(list)
@@ -1183,7 +1210,13 @@ func (g *Gateway) Action(_ context.Context, a Action) string {
 
 // ---------------------------------------------------------------- inbound
 
-const maxBindings = 1000
+// maxBindings bounds the conversations kept; the least recently used one
+// goes first. maxBindingKeys bounds the messages that route into one (a
+// direct chat gains one or two with every message).
+const (
+	maxBindings    = 1000
+	maxBindingKeys = 256
+)
 
 func bkey(chat, msg string) string { return chat + "\x00" + msg }
 
@@ -1194,26 +1227,98 @@ func (g *Gateway) bind(b *binding, chat string, msgIDs ...string) {
 		g.byID[b.id] = b
 		g.order = append(g.order, b.id)
 		if len(g.order) > maxBindings {
-			old := g.order[0]
-			g.order = g.order[1:]
-			prev := g.byID[old]
-			for _, r := range prev.receipts {
-				delete(g.received, bkey(prev.chat, r.Message))
-			}
-			delete(g.byID, old)
-			for k, x := range g.bindings {
-				if x.id == old {
-					delete(g.bindings, k)
-				}
-			}
+			g.evictLocked()
 		}
+	} else if i := slices.Index(g.order, b.id); i >= 0 && i < len(g.order)-1 {
+		// used again: it is the most recent now, not the next to go
+		g.order = append(slices.Delete(g.order, i, i+1), b.id)
 	}
 	for _, id := range msgIDs {
-		if id != "" {
-			g.bindings[threadKey{chat, b.owner, id}] = b
+		if id == "" {
+			continue
+		}
+		k := threadKey{chat, b.owner, id}
+		if g.bindings[k] != b {
+			g.bindings[k] = b
+			b.keys = append(b.keys, k)
 		}
 	}
+	b.trimKeysLocked(g.bindings)
 	g.saveSoon()
+}
+
+// evictLocked forgets the least recently used conversation that owes no
+// reply: dropping one with a turn in flight would lose that reply. When
+// every one is busy the count may run over, up to twice the bound.
+func (g *Gateway) evictLocked() {
+	now := g.now()
+	i := slices.IndexFunc(g.order, func(id string) bool { b := g.byID[id]; return b == nil || !b.busy(now) })
+	if i < 0 {
+		if len(g.order) <= 2*maxBindings {
+			return
+		}
+		i = 0
+	}
+	prev := g.byID[g.order[i]]
+	g.order = slices.Delete(g.order, i, i+1)
+	if prev == nil {
+		return
+	}
+	for _, r := range prev.receipts {
+		delete(g.received, bkey(prev.chat, r.Message))
+	}
+	delete(g.byID, prev.id)
+	for _, k := range prev.keys {
+		if g.bindings[k] == prev {
+			delete(g.bindings, k)
+		}
+	}
+}
+
+// busy: a message to b is queued or being answered. Caller holds Gateway.mu.
+func (b *binding) busy(now time.Time) bool {
+	for id, at := range b.inflight {
+		if now.Sub(at) < maxInflight {
+			return true
+		}
+		delete(b.inflight, id)
+	}
+	return false
+}
+
+// settle notes that input id, queued from binding bid, has had its turn.
+func (g *Gateway) settle(bid, id string) {
+	g.mu.Lock()
+	if b := g.byID[bid]; b != nil {
+		delete(b.inflight, id)
+	}
+	g.mu.Unlock()
+}
+
+// Caller holds g.mu.
+func (g *Gateway) markInflightLocked(b *binding, id string) {
+	if b.inflight == nil {
+		b.inflight = map[string]time.Time{}
+	}
+	b.inflight[id] = g.now()
+}
+
+// trimKeysLocked forgets b's oldest message keys beyond maxBindingKeys,
+// keeping the ones that name the conversation itself (its anchor and a
+// direct chat's "dm:" key). Caller holds Gateway.mu.
+func (b *binding) trimKeysLocked(m map[threadKey]*binding) {
+	for len(b.keys) > maxBindingKeys {
+		i := slices.IndexFunc(b.keys, func(k threadKey) bool {
+			return k.message != b.anchor && !strings.HasPrefix(k.message, "dm:")
+		})
+		if i < 0 {
+			return
+		}
+		if k := b.keys[i]; m[k] == b {
+			delete(m, k)
+		}
+		b.keys = slices.Delete(b.keys, i, i+1)
+	}
 }
 
 // Restricted Feishu groups require all three explicit allowlists. This never
@@ -1503,7 +1608,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	from := in.User.display()
 	id := session.NewID("in")
 	streaming := !a.Spec().Primary && g.cfg.RelayReplies && g.supportsStreaming()
-	reply.Thread = b.anchor
+	reply.Thread = b.threadFor(in.MessageID)
 	if streaming {
 		reply.Agent = a.Spec().Name
 		reply.Body = "思考中…"
@@ -1520,7 +1625,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		if ref, err := g.Post(cctx, reply); err == nil {
 			g.bind(b, in.Chat, ref.ID)
 			if streaming {
-				g.registerStreamCard(id, b, a.Spec().Name, ref)
+				g.registerStreamCard(id, b, a.Spec().Name, ref, reply.Thread)
 			}
 		}
 	}
@@ -1595,9 +1700,11 @@ func (g *Gateway) tag(bindingID, msgID string) string {
 
 // MaxRelay is the length of one relayed message (runes); longer replies
 // are split at paragraph / line / sentence boundaries into at most
-// MaxRelayParts messages.
+// MaxRelayParts messages. It stays under the smallest body a transport
+// shows whole (3000: a Slack section, a Feishu card div) with room for what
+// SplitReply adds to a part: a reopened and a closed fence and "（i/n）".
 const (
-	MaxRelay      = 3500
+	MaxRelay      = 2950
 	MaxRelayParts = 4
 )
 
@@ -1658,7 +1765,13 @@ func bestCut(r []rune) int {
 
 func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 	rest, ok := strings.CutPrefix(e.Input.Tag, "im:"+g.name+":")
-	if !ok || !g.cfg.RelayReplies {
+	if !ok {
+		return
+	}
+	if bid, _, ok := strings.Cut(rest, ":"); ok {
+		g.settle(bid, e.Input.ID)
+	}
+	if !g.cfg.RelayReplies {
 		return
 	}
 	sc := g.takeStreamCard(e.Input.ID, e.Agent, e.Session)

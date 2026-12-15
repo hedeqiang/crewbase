@@ -372,3 +372,52 @@ func TestLegacyThreadStartsClean(t *testing.T) {
 		t.Fatalf("unexpected queue: %+v", q)
 	}
 }
+
+// Slack sections and Feishu card divs show at most 3000 runes and cut the
+// rest: every relayed part, fences and "（i/n）" included, must fit whole.
+func TestSplitReplyPartsFitTransportBody(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("```go\n")
+	for b.Len() < 40000 {
+		b.WriteString("fmt.Println(\"字字字字字字字字字字字字字字字字字字字字字字字字字字\")\n")
+	}
+	for _, text := range []string{b.String(), strings.Repeat("字", 3213), strings.Repeat("长段落没有换行", 2000)} {
+		parts := im.SplitReply(text, im.MaxRelay, im.MaxRelayParts)
+		for i, p := range parts {
+			if n := utf8.RuneCountInString(p); n > 3000 {
+				t.Fatalf("part %d/%d has %d runes, over 3000", i+1, len(parts), n)
+			}
+		}
+	}
+}
+
+// A conversation still owed a reply, or used recently, must outlive the
+// bound on kept conversations: its reply still arrives and a direct chat
+// goes on in the same session.
+func TestBindingEvictionKeepsActiveConversations(t *testing.T) {
+	e := imtest.New(t)
+	kai := e.Agent("Kai")
+	f, g := start(t, e, map[string]any{"defaultAgent": kai.ID(), "relayReplies": true, "ratePerMinute": 600000})
+	ctx := context.Background()
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", Private: true, MessageID: "d1", Text: "long task", Direct: true})
+	dm := kai.Queue()[0]
+	for i := range 1100 {
+		g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "C1", MessageID: "g" + strconv.Itoa(i), Text: "@kai hi", Direct: true})
+		q := kai.Queue()
+		e.EndTurn(kai, q[len(q)-1], "ok")
+	}
+	before := len(f.Posts())
+	e.EndTurn(kai, dm, "result of the long task")
+	deadline := time.Now().Add(3 * time.Second)
+	for len(f.Posts()) == before && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(f.Posts()) == before {
+		t.Fatal("reply to the busy direct chat was dropped")
+	}
+	g.Message(ctx, im.Inbound{User: im.User{ID: "u-ada"}, Chat: "D1", Private: true, MessageID: "d2", Text: "follow-up", Direct: true})
+	q := kai.Queue()
+	if last := q[len(q)-1]; last.Session != dm.Session {
+		t.Fatalf("direct chat restarted in a new session (%s -> %s)", dm.Session, last.Session)
+	}
+}

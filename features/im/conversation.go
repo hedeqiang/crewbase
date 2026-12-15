@@ -37,7 +37,7 @@ func (g *Gateway) conversation(in Inbound, a *agent.Agent, listen bool) (*bindin
 	if err != nil {
 		return nil, err
 	}
-	b := &binding{owner: g.owner(in), id: newToken(), agent: a.ID(), session: ss.ID(), chat: in.Chat, anchor: anchor}
+	b := &binding{owner: g.owner(in), id: newToken(), agent: a.ID(), session: ss.ID(), chat: in.Chat, anchor: anchor, dm: in.Private && in.Thread == ""}
 	if listen {
 		b.listen = in.MessageID
 		g.bind(b, in.Chat)

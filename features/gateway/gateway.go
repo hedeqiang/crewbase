@@ -190,6 +190,9 @@ type Gateway struct {
 	addr      string // bound address (host:port)
 	guard     Guard
 	mounts    map[string]http.Handler // exact path → handler (see Mount)
+
+	kickMu    sync.Mutex
+	kickWatch map[*kickWatch]struct{} // held mounted connections (see Mounted.Hold)
 }
 
 // Addr is the address the gateway listens on ("" before it is bound).
@@ -240,8 +243,10 @@ var AuthFailed = kernel.NewEmit[AuthFailure]("gateway/auth-failed")
 // Mount serves h at exactly path (outside /api/, e.g. "/mcp") for ctx's
 // lifetime. Mounted handlers skip the gateway entirely: no token check, no
 // device classes, no guard. They must authenticate every request
-// themselves, with credentials of their own: gateway tokens are not
-// accepted there, and their credentials never reach the /api/ routes.
+// themselves: with credentials of their own, which never reach the /api/
+// routes, or with a gateway token through AuthorizeMount, which applies
+// the device classes and guard of an /api/ route, and Mounted.Hold, which
+// ends a long-lived connection once that token loses its access.
 func (g *Gateway) Mount(c *kernel.Context, path string, h http.Handler) {
 	g.mu.Lock()
 	if g.mounts == nil {
@@ -264,8 +269,12 @@ func (g *Gateway) mounted(path string) http.Handler {
 	return g.mounts[path]
 }
 
-// Kick closes the event streams of a device (after it is revoked).
-func (g *Gateway) Kick(deviceID string) { g.hub.kick(deviceID) }
+// Kick closes the event streams and held mounted connections of a device
+// (after it is revoked or its member removed).
+func (g *Gateway) Kick(deviceID string) {
+	g.hub.kick(deviceID)
+	g.kickWatchers(deviceID)
+}
 
 // Handle registers a remote method bound to ctx.
 func (g *Gateway) Handle(c *kernel.Context, r Route) {
@@ -505,7 +514,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		g.hub.serve(stream, r, devID, dev == "desktop")
+		// desktop-only events (approvals awaiting this computer) go to the
+		// local token alone, as the REST routes that list them decide
+		g.hub.serve(stream, r, devID, dev == "desktop" && devID == "")
 		return
 	}
 	route, params, methodSeen := g.index().lookup(r.Method, r.URL.EscapedPath())
