@@ -43,18 +43,35 @@ const keepAndSwHash = (): Plugin => ({
 // and warns about big lazy chunks that are not known on-demand vendors (it
 // replaces Vite's blanket "Some chunks are larger than ..." warning, see
 // rolldownOptions.onLog below).
+// The CSS split check (scripts/check-css-split.mjs) runs on the same graph:
+// the build fails if a component uses a class only a sheet its own chunk does
+// not load styles (it would look different until that other feature opened).
 const bundleBudget = (): Plugin => {
   const modules = new Map<string, string[]>();
+  const chunks = new Map<string, { modules: string[]; css: string[]; imports: string[]; dynamicImports: string[]; isEntry: boolean }>();
   return {
     name: "crewbase-bundle-budget",
     apply: "build",
     generateBundle(_, bundle) {
       modules.clear();
-      for (const c of Object.values(bundle)) if (c.type === "chunk") modules.set(c.fileName, Object.keys(c.modules));
+      chunks.clear();
+      for (const c of Object.values(bundle)) {
+        if (c.type !== "chunk") continue;
+        modules.set(c.fileName, Object.keys(c.modules));
+        chunks.set(c.fileName, { modules: Object.keys(c.modules), css: [...(c.viteMetadata?.importedCss ?? [])], imports: c.imports, dynamicImports: c.dynamicImports, isEntry: c.isEntry });
+      }
     },
     async closeBundle() {
+      const dist = fileURLToPath(new URL("./dist/", import.meta.url));
       const { printBundleCheck } = await import("./scripts/check-bundle.mjs");
-      if (!printBundleCheck(fileURLToPath(new URL("./dist/", import.meta.url)), modules)) throw new Error("bundle budget exceeded (scripts/check-bundle.mjs)");
+      if (!printBundleCheck(dist, modules)) throw new Error("bundle budget exceeded (scripts/check-bundle.mjs)");
+      const { checkCssSplitAgainstBaseline } = await import("./scripts/check-css-split.mjs");
+      const split = checkCssSplitAgainstBaseline(dist, chunks);
+      for (const line of split.report) console.log("css-split: " + line);
+      if (split.added.length) {
+        for (const line of split.added) console.error("css-split: " + line);
+        throw new Error(`${split.added.length} rule(s) a component needs are only in a sheet its chunk does not load (scripts/check-css-split.mjs)`);
+      }
     },
   };
 };

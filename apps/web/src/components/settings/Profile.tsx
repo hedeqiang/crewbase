@@ -7,7 +7,7 @@ import { getLang, t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { kfmt, modelLabel, providerName, shortModelEffort } from "../../format";
 import { myName, patchProfile, useStore } from "../../store";
-import { openAchievements } from "../Achievements";
+import { openAchievements } from "../achievements/nav";
 import { Avatar, MeAvatar } from "../Avatar";
 import { BadgeCrest } from "../BadgeCrest";
 import { ProviderMark } from "../ProviderMark";

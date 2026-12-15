@@ -16,8 +16,9 @@ import {
 } from "../api";
 import { kfmt, usd } from "../format";
 import { getLang, t, type Key } from "../i18n";
-import { openDesk, setState, toast, toastError, useStore } from "../store";
+import { setState, toast, toastError, useStore } from "../store";
 import { CATEGORY_ART, FRAMES, SET_ART } from "./achievements/art";
+import { achievementsPreset, clearAchievementsPreset, rankTier } from "./achievements/nav";
 import { Avatar, FallbackAvatar } from "./Avatar";
 import { BadgeCrest } from "./BadgeCrest";
 import { EmptyState } from "./EmptyState";
@@ -35,16 +36,6 @@ const RARITY_ORDER = { common: 0, rare: 1, epic: 2, legendary: 3 } as const;
 type StatusFilter = "all" | "earned" | "close" | "locked";
 type SortBy = "default" | "closest" | "tier" | "recent" | "rarity";
 type Tab = "collection" | "sets" | "journal";
-
-let presetScope = "";
-let presetBadgeId = "";
-
-/** Navigate to the Achievements Hall, optionally scoped to one agent or opening one badge modal. */
-export function openAchievements(opts?: { agent?: string; badgeId?: string }) {
-  presetScope = opts?.agent ? `agent:${opts.agent}` : "";
-  presetBadgeId = opts?.badgeId ?? "";
-  openDesk("achievements");
-}
 
 export function fmtMetric(v: number, unit: AchievementBadge["unit"]): string {
   if (unit === "usd") return usd(v);
@@ -71,10 +62,6 @@ export function titleName(id: string): string {
   return "";
 }
 
-export function rankTier(level: number): number {
-  return Math.min(5, 1 + Math.floor((level - 1) / 4));
-}
-
 function progressRatio(b: AchievementBadge): number {
   if (b.hiddenLocked) return 0;
   if (b.tier >= b.maxTier) return 1;
@@ -97,7 +84,7 @@ export function AchievementsPage() {
   const liveAgents = useStore((s) => s.agents);
   const listOpen = useStore((s) => s.listOpen);
   const achTick = useStore((s) => s.achTick);
-  const [scope, setScope] = useState(() => presetScope || "global");
+  const [scope, setScope] = useState(() => achievementsPreset().scope || "global");
   const [data, setData] = useState<AchievementSnapshot | null>(null);
   const [err, setErr] = useState("");
   const [tab, setTab] = useState<Tab>("collection");
@@ -106,15 +93,12 @@ export function AchievementsPage() {
   const [status, setStatus] = useState<StatusFilter>("all");
   const [tierFilter, setTierFilter] = useState<number>(-1);
   const [sortBy, setSortBy] = useState<SortBy>("default");
-  const [detailId, setDetailId] = useState<string>(() => presetBadgeId);
+  const [detailId, setDetailId] = useState<string>(() => achievementsPreset().badgeId);
   const scopeMenu = useMenu();
   const titleMenu = useMenu();
   const seq = useRef(0);
 
-  useEffect(() => {
-    presetScope = "";
-    presetBadgeId = "";
-  }, []);
+  useEffect(clearAchievementsPreset, []);
 
   const load = useCallback(() => {
     const n = ++seq.current;

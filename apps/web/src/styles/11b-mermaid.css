@@ -1,9 +1,9 @@
 /* ```mermaid diagrams (components/Mermaid.tsx) */
-.mmd { margin: 6px 0 10px; border: 1px solid var(--border); border-radius: var(--r-12); background: var(--surface); overflow: hidden; }
+.mmdwrap { margin: 6px 0 10px; border: 1px solid var(--border); border-radius: var(--r-12); background: var(--surface); overflow: hidden; }
 .mmdbar { display: flex; align-items: center; gap: 4px; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--border); background: var(--raised); }
 .mmdbar .codelang { position: static; }
 .mmdbar .codecopy { position: static; opacity: 1; }
-.mmd .codeblk { margin: 0; border: 0; border-radius: 0; }
+.mmdwrap .codeblk { margin: 0; border: 0; border-radius: 0; }
 .mmdsvg { padding: 14px; overflow-x: auto; display: flex; justify-content: center; }
 .mmdsvg svg { max-width: 100%; height: auto; }
 .mmderr { padding: 8px 12px; border-top: 1px solid var(--border); color: var(--amber-text); background: var(--amber-soft); white-space: pre-wrap; }

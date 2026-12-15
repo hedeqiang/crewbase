@@ -152,26 +152,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
-.waitc { color: var(--amber); }
 
-.apreview { margin: 8px 0 0; font-size: var(--fs-13); }
-.apreview > summary { cursor: pointer; color: var(--accent-text); }
-.apreview > div { max-height: 240px; overflow: auto; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-8); background: var(--raised); }
-
-.mdtable { overflow-x: auto; margin: 6px 0 10px; border: 1px solid var(--border); border-radius: var(--r-12); }
-.mdtable table { border-collapse: collapse; width: 100%; font-size: var(--fs-13); }
-.mdtable th, .mdtable td { padding: 7px 12px; border-bottom: 1px solid var(--border); vertical-align: top; text-align: left; overflow-wrap: break-word; word-break: normal; }
-/* a long unbroken value (an address, a hash) sets the column's width and the table scrolls; prose still wraps */
-.mdtable td { min-width: 4em; max-width: 34em; }
-.mdtable th { font-weight: 600; background: var(--raised); white-space: nowrap; }
-.mdtable tr:last-child td { border-bottom: 0; }
-.mdtable td + td, .mdtable th + th { border-left: 1px solid var(--border); }
-
-.lbar > .ib:only-child { margin-left: auto; }
-.chead.bare { border-bottom-color: transparent; background: transparent; }
 /* web: no bar above the search row; the row itself lines up with the 44px header */
-.list.web { padding-top: 6px; }
-.list.web .lhead { align-items: center; }
 
 /* 路由与切换 › 按任务分流: the reasoning level beside a rule's model */
 .rteff select { min-width: 0; }

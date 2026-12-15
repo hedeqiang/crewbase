@@ -18,9 +18,15 @@ import { LiveThought } from "./timeline";
 import { MsgCtx, SessionCtx } from "./context";
 import { speaker, shortPath } from "./util";
 import { scrollMemo, FEED_WINDOW, blocks, groupFeed } from "./feedUtil";
+import { onOwnSend } from "../../lib/ownSend";
 import { FeedRow, rowAgents } from "./FeedRow";
 import { ChatOpening } from "./other";
 import { ErrorBoundary } from "../ErrorBoundary";
+
+
+/** How long after opening a conversation (or a new row) the end is followed
+ *  as rows take their real height. */
+const SETTLE_MS = 1500;
 
 /** Messages a regenerate / edit took back from the model: one line,
  *  opened on demand, shown dimmed. */
@@ -419,8 +425,14 @@ export function Feed({
     userScrolledUp.current = false;
     scrollMemo.delete(sessionId);
     setPinnedSafe(true);
-    scrollToEnd(true);
+    // glide over a short way; from far up, go at once
+    const el = ref.current;
+    scrollToEnd(!!el && el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight * 2);
   };
+  // the person sent here: follow to the end, wherever they were reading
+  const jumpBottomRef = useRef(jumpBottom);
+  jumpBottomRef.current = jumpBottom;
+  useEffect(() => onOwnSend((s) => s === sessionId && jumpBottomRef.current()), [sessionId]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -447,29 +459,38 @@ export function Feed({
       });
       return;
     }
-    if (stick.current) scrollToEnd(false);
+    if (stick.current) {
+      scrollToEnd(false);
+      settleUntil.current = performance.now() + SETTLE_MS;
+    }
   }, [sessionId, items, shownN, takeovers.length]);
 
-  // while someone works here, what grows between renders (the reply and the
-  // thinking window revealing at their pace, a row opening) keeps the end in
-  // view when the person is reading the end
+  // What grows between renders keeps the end in view when the person is
+  // reading the end: while someone works here (the reply and the thinking
+  // window revealing at their pace, a row opening), and for a moment after
+  // the conversation opens or gains a row. Rows start as content-visibility
+  // placeholders and take their real height once drawn, so the end measured
+  // at first is not the end (a long conversation opened at its top).
   const busy = useRef(false);
   busy.current = openTurns.size > 0;
+  const settleUntil = useRef(0);
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let raf = 0;
+    const follow = () => stick.current && (busy.current || performance.now() < settleUntil.current);
     const ro = new ResizeObserver(() => {
-      if (!stick.current || !busy.current || raf) return;
+      if (!follow() || raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        if (stick.current && busy.current) scrollToEnd(false);
+        if (follow()) scrollToEnd(false);
       });
     });
+    // every row (the feed renders a window of them): a row above the end
+    // drawn late moves the end too
     const watch = () => {
       ro.disconnect();
-      const kids = el.children;
-      for (let i = Math.max(0, kids.length - 3); i < kids.length; i++) ro.observe(kids[i]);
+      for (const kid of el.children) ro.observe(kid);
     };
     watch();
     const mo = new MutationObserver(watch);

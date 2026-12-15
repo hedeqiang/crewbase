@@ -160,11 +160,6 @@
 .schedhint svg { flex: none; margin-top: 3px; color: var(--accent-text); }
 .schedhint .ex { display: block; color: var(--muted); margin-top: 2px; }
 .schedhint.more { margin-top: 10px; }
-.routineask h4 { display: flex; align-items: center; gap: 8px; }
-.routineask h4 svg { color: var(--accent-text); flex: none; }
-.rawhen { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 8px; }
-.raprompt { max-height: 180px; overflow-y: auto; margin: 0 0 8px; padding: 8px 12px; border-left: 3px solid var(--accent-soft); background: var(--raised); border-radius: 0 var(--r-8) var(--r-8) 0; font-size: var(--fs-13); line-height: 1.6; color: var(--text); white-space: pre-wrap; }
-
 /* Open Agent Docs */
 .adicon { display: grid; place-items: center; border-radius: var(--r-8); background: var(--grad-doc); color: #fff; flex: none; }
 :root { --grad-oa: linear-gradient(135deg, #e0682b, #c43d7a); --grad-adk: linear-gradient(135deg, #0d9488, #2563eb); }

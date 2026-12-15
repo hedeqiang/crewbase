@@ -38,3 +38,39 @@
 .kbdrow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .keyb { height: 26px; padding: 0 8px; font-size: var(--fs-12); border: 1px solid var(--border2) !important; }
 
+
+/* Rules the conversation needs from the first paint. They used to sit in
+   sheets that load with Settings, Library or Files, so the chat looked
+   different until one of those had been opened. */
+/* an agent's words after the pictures it made: folded to one line */
+button.foldw { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: min(560px, 100%); margin: 4px 0 2px -8px; padding: 4px 8px; border-radius: var(--r-8); font-size: var(--fs-13); line-height: 1.5; color: var(--text2); text-align: left; min-width: 0; }
+button.foldw:hover { background: var(--hover); color: var(--text); }
+.foldc { flex: none; color: var(--muted); }
+.foldl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foldw.on { display: flex; flex-direction: column; align-items: flex-start; animation: rise-in var(--dur-fast) var(--ease-out) backwards; }
+.foldbtn { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12); color: var(--muted); padding: 2px 6px; border-radius: var(--r-6); }
+.foldbtn:hover { background: var(--hover); color: var(--text2); }
+.mimg.gone { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; cursor: default; color: var(--muted); font-size: var(--fs-12); border: 1px dashed var(--border2); background: var(--raised); min-height: 140px; }
+.mediaimgs.n1 .mimg.gone { width: min(360px, 100%); aspect-ratio: 3 / 2; }
+.waitc { color: var(--amber); }
+.apreview { margin: 8px 0 0; font-size: var(--fs-13); }
+.apreview > summary { cursor: pointer; color: var(--accent-text); }
+.apreview > div { max-height: 240px; overflow: auto; margin-top: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-8); background: var(--raised); }
+
+/* a schedule an agent asks to create or change, in the chat */
+.routineask h4 { display: flex; align-items: center; gap: 8px; }
+.routineask h4 svg { color: var(--accent-text); flex: none; }
+.rawhen { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 8px; }
+.raprompt { max-height: 180px; overflow-y: auto; margin: 0 0 8px; padding: 8px 12px; border-left: 3px solid var(--accent-soft); background: var(--raised); border-radius: 0 var(--r-8) var(--r-8) 0; font-size: var(--fs-13); line-height: 1.6; color: var(--text); white-space: pre-wrap; }
+
+/* the files a turn changed */
+.fxitem { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; font-size: var(--fs-13); text-align: left; }
+.fxitem + .fxitem { border-top: 1px solid var(--border); }
+.fxitem:hover, .fxitem.on { background: var(--hover); }
+.fxip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-12); }
+.fxic { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); }
+.fxtag { flex: none; font-size: var(--fs-11); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--r-4); background: var(--sunken); }
+.add { color: var(--dfa-mark); font-weight: 600; }
+.del { color: var(--dfd-mark); font-weight: 600; }
+.fxmd { padding: 14px 18px; font-size: var(--fs-13); }
+.fxmsg { padding: 14px; }

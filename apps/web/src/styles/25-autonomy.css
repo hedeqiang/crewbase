@@ -749,3 +749,6 @@
   .gbar-bar, .sem-pill, .sem-hit { transition: none; }
   .sem-box { animation: none; }
 }
+
+/* the agent tab's timeline mode switch (not the chat timeline's .tl.tlseg) */
+.seg.tlseg { display: flex; width: 100%; } .seg.tlseg button { flex: 1; }

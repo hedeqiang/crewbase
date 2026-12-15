@@ -5,6 +5,7 @@ import { Skeleton } from "./Skeleton";
 import type { Draft } from "./agentDraft";
 import { Suspense, useEffect, useMemo } from "react";
 import { lazyRetry } from "../lib/chunks";
+import { ownSend } from "../lib/ownSend";
 
 const Welcome = lazyRetry(() => import("./Welcome").then((m) => ({ default: m.Welcome })));
 const GoalBanner = lazyRetry(() => import("./GoalBanner").then((m) => ({ default: m.GoalBanner })));
@@ -79,6 +80,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
             lastTurn,
             resend: async (seq, text) => {
               try {
+                ownSend(sessionId);
                 await API.resend(agent.id, { session: sessionId, seq, text, model: override ?? undefined });
                 return true;
               } catch (e) {

@@ -300,6 +300,7 @@ export default [
   ["msg.copyFailed", "无法复制，浏览器不允许访问剪贴板", "Could not copy: the browser blocked clipboard access"],
   ["msg.taskDone", "已完成", "Done"],
   ["msg.taskOpen", "未完成", "Not done"],
+  ["msg.image", "图片", "Image"],
   ["msg.speed", "{n} tok/s", "{n} tok/s"],
   ["msg.speedTitle", "输出 token ÷ 模型生成用时（含等待首字的时间，不含工具运行）", "Output tokens ÷ model generation time (includes waiting for the first token, not tool runs)"],
   ["msg.tokensTitle", "本轮 {calls} 次模型调用 · 输入 {input}{cache} · 输出 {output} token", "{calls} model calls this turn · input {input}{cache} · output {output} tokens"],

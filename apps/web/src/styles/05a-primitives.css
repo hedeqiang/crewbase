@@ -139,3 +139,4 @@ select.fi.sm {
 
 .linkbtn.pm-receipt { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: var(--fs-12); padding: 6px 0; }
 .linkbtn.pm-receipt:hover { color: var(--accent); }
+.dngt { color: var(--danger-text); }

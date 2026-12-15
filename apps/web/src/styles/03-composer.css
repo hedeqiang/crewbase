@@ -134,3 +134,28 @@
 .cwrap[data-bubbles="solid"] .send.on:not(.stop):hover:not(:disabled) { background: color-mix(in srgb, var(--ac), #000 8%); }
 .cwrap[data-bubbles="tint"] .send.on:not(.stop) { background: color-mix(in srgb, var(--ac) 22%, var(--page)); color: color-mix(in srgb, var(--ac), var(--text) 35%); box-shadow: none; }
 .cwrap[data-bubbles="tint"] .send.on:not(.stop):hover:not(:disabled) { background: color-mix(in srgb, var(--ac) 32%, var(--page)); }
+
+/* the / menu's picks above the composer */
+.pickchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pickchips { padding: 6px 0 2px; }
+/* a command the message used, where it was typed: /open-artifact … */
+.bubcmd { font-weight: 600; color: inherit; background: color-mix(in srgb, currentColor 10%, transparent); border-radius: var(--r-6); padding: 1px 6px; margin-right: 2px; white-space: nowrap; }
+.pickchip { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-height: 26px; padding: 0 4px 0 8px; border: 1px solid var(--border); border-radius: var(--r-pill); font-size: var(--fs-12); font-weight: 500; background: var(--raised); color: var(--text); animation: rise-in var(--dur-fast) var(--ease-out) backwards; max-width: 100%; }
+.pickchip .pkh { display: inline-flex; align-items: center; gap: 4px; height: 26px; }
+.pickchip.skill .pkh > svg { color: var(--accent-text); }
+.pickchip.tools .pkh > svg { color: var(--amber-text); }
+.pickchip.prompt .pkh > svg { color: var(--ok-text); }
+.pickchip .pkh button { width: 18px; height: 18px; border-radius: var(--r-6); display: grid; place-items: center; color: inherit; opacity: .7; }
+.pickchip .pkh button:hover { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
+.pickchip.sm { min-height: 22px; padding: 0 8px; font-size: var(--fs-11); }
+.pickchip.sm .pkh { height: 22px; }
+.pickchip.withargs { padding: 2px 6px 6px 8px; flex-basis: 100%; }
+.pkarg { display: flex; align-items: center; gap: 6px; flex: 1 1 180px; min-width: 0; font-weight: 500; }
+.pkarg span { flex: none; font-family: var(--mono); font-size: var(--fs-11); }
+.pkarg input { flex: 1; min-width: 0; height: 24px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: var(--r-6); background: var(--surface); color: var(--text); font: inherit; font-weight: 400; font-size: var(--fs-12); padding: 0 8px; outline: none; }
+.pkarg input:focus { border-color: currentColor; }
+.pkarg input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pkarg.bad input { border-color: var(--danger); box-shadow: 0 0 0 2px var(--danger-soft); }
+@media (prefers-reduced-motion: reduce) { .pickchip { animation: none; } }
+/* the arena toggle among the composer buttons */
+.cbtn.arbtn.on { background: var(--accent-soft); color: var(--accent-text); }

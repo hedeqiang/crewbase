@@ -10,3 +10,5 @@
 /* long lists: rows out of view skip layout and paint (keyboard ↑ ↓ and
    scrolling the current row into view still work: the rows stay in the DOM) */
 .lscroll.long .cirow { content-visibility: auto; contain-intrinsic-size: auto 52px; }
+.list.web { padding-top: 6px; }
+.list.web .lhead { align-items: center; }

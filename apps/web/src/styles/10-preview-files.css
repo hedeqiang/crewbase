@@ -1,5 +1,4 @@
 /* ===== 预览 (components/Preview.tsx) ===== */
-.panel.wide .pbody { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
 .prview { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .prvempty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 48px 28px; text-align: center; color: var(--muted); }
 .prvempty p { margin: 0; max-width: 300px; line-height: 1.6; }
@@ -99,7 +98,6 @@
 .pstgn.on { background: var(--accent-soft); color: var(--accent-text); }
 .pstgb { padding: 0 0 4px 18px; }
 .pstneed.none { color: var(--muted); }
-.tlseg { display: flex; width: 100%; } .tlseg button { flex: 1; }
 
 /* ---- 插件与技能 (2026-11 redesign) ---- */
 .segn { margin-left: 6px; font-size: var(--fs-11); font-weight: 600; color: var(--muted); }
@@ -235,15 +233,11 @@
 .fxmeta { flex: none; font-size: var(--fs-11); color: var(--muted); }
 .fxchip { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-11); font-weight: 500; padding: 1px 8px; border-radius: var(--r-pill); background: var(--sunken); }
 .fxchip:hover { background: var(--active); }
-.add { color: var(--dfa-mark); font-weight: 600; }
-.del { color: var(--dfd-mark); font-weight: 600; }
 .fxmini button { height: 24px; padding: 0 8px; font-size: var(--fs-12); display: inline-grid; place-items: center; }
 .fxbody { flex: 1; overflow: auto; min-height: 0; }
-.fxmd { padding: 14px 18px; font-size: var(--fs-13); }
 .fximg { display: grid; place-items: center; padding: 16px; background:
   repeating-conic-gradient(var(--sunken) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .fximg img, .fximg video { max-width: 100%; max-height: 100%; border-radius: var(--r-8); box-shadow: 0 1px 6px rgba(0, 0, 0, .12); }
-.fxmsg { padding: 14px; }
 .fxbin { display: flex; align-items: center; gap: 12px; }
 .fxempty { display: grid; place-items: center; }
 .fxedit { flex: 1; min-height: 0; border: 0; resize: none; outline: none; padding: 12px 14px; font-size: var(--fs-12); line-height: 1.6; background: var(--surface); color: var(--text); tab-size: 2; }
@@ -259,12 +253,6 @@
 .fxbar5 i { width: 7px; height: 7px; border-radius: 1.5px; background: var(--border2); }
 .fxbar5 i.a { background: var(--dfa-mark); }
 .fxbar5 i.d { background: var(--dfd-mark); }
-.fxitem { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; font-size: var(--fs-13); text-align: left; }
-.fxitem + .fxitem { border-top: 1px solid var(--border); }
-.fxitem:hover, .fxitem.on { background: var(--hover); }
-.fxip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-12); }
-.fxic { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); }
-.fxtag { flex: none; font-size: var(--fs-11); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--r-4); background: var(--sunken); }
 .fxrevert { flex: none; color: var(--text2); }
 .fxrevert:hover:not(:disabled) { color: var(--dfd-mark); }
 .fxdiff { overflow-x: auto; }
@@ -293,3 +281,139 @@
   .fxpath { display: none; }
 }
 
+/* ---- 文件 panel, redesigned: badges, guides, a gutter that shows changes */
+.fbadge { flex: none; display: inline-grid; place-items: center; padding: 0 2px; border-radius: var(--r-4); font-family: var(--font); font-weight: 800; letter-spacing: -.02em; line-height: 1; box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .15); }
+.fbic { flex: none; color: var(--muted); }
+:root { --fb-dir: #d99a26; --fb-dir-fill: #f5c451; --fb-img: #8b5cf6; --fb-vid: #e0457b; }
+:root[data-theme="dark"] { --fb-dir: #e8b04a; }
+.fbic.dir { color: var(--fb-dir); fill: var(--fb-dir-fill); fill-opacity: .35; }
+.fbic.img { color: var(--fb-img); }
+.fbic.vid { color: var(--fb-vid); }
+:root[data-theme="dark"] .fbic.dir { fill-opacity: .22; }
+
+.fxtree { padding: 6px 0 12px; }
+.fxn2 { position: relative; height: 26px; border-radius: 0; }
+/* indent guides: a line under each open folder */
+.fxn2::before { content: ""; position: absolute; top: 0; bottom: 0; left: 8px; width: calc(var(--d, 0) * 14px); background: repeating-linear-gradient(to right, transparent 0 5px, var(--border) 5px 6px, transparent 6px 14px); pointer-events: none; }
+.fxn2[aria-current="true"] { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 2px 0 0 var(--accent); }
+.fxn2[aria-current="true"] .g { font-weight: 500; }
+.fxtree .fxsz { opacity: 0; transition: opacity var(--dur-fast); }
+.fxrow:hover .fxsz { opacity: 1; }
+.fxst { min-width: 16px; height: 16px; border-radius: var(--r-4); display: inline-grid; place-items: center; font: 700 var(--fs-10)/1 var(--mono); }
+.fxst.st-added { background: color-mix(in srgb, var(--dfa-mark) 14%, transparent); }
+.fxst.st-modified { background: color-mix(in srgb, var(--amber) 18%, transparent); }
+.fxst.st-deleted { background: color-mix(in srgb, var(--dfd-mark) 14%, transparent); }
+.fxst.st-renamed { background: var(--accent-soft); }
+.fxdot { width: 6px; height: 6px; margin-right: 4px; }
+
+/* one file */
+.fxhead { gap: 10px; padding: 8px 10px 8px 12px; min-height: 48px; }
+.fxtitle { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; gap: 1px; }
+.fxcrumb { display: flex; align-items: center; gap: 2px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: var(--fs-13); color: var(--muted); }
+.fxcrumb span { flex: 0 1 auto; min-width: 2.5em; overflow: hidden; text-overflow: ellipsis; }
+.fxcrumb .fxell { min-width: 0; flex: none; }
+.fxcrumb svg { flex: none; opacity: .6; }
+.fxcrumb b { flex: 0 0 auto; max-width: 100%; color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.fxtitle .fxmeta { font-size: var(--fs-11); color: var(--muted); }
+.fxhead .ix.on { background: var(--active); color: var(--text); }
+.fxcode table { width: max-content; min-width: 100%; }
+.fxcode .lc { white-space: pre; overflow-wrap: normal; }
+.fxcode.wrap table { width: 100%; }
+.fxcode.wrap .lc { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fxcode .ln { position: sticky; left: 0; z-index: var(--z-raised); background: var(--surface); border-right: 1px solid var(--border); }
+.fxcode tr:hover .lc { background: var(--hover); }
+.fxcode tr:first-child td { padding-top: 8px; }
+.fxcode tr:last-child td { padding-bottom: 12px; }
+/* the gutter tells which lines changed (改动 has the full diff) */
+.fxcode tr.cm-add .ln { box-shadow: inset -3px 0 0 var(--dfa-mark); color: var(--dfa-mark); opacity: 1; }
+.fxcode tr.cm-mod .ln { box-shadow: inset -3px 0 0 var(--accent); color: var(--accent-text); opacity: 1; }
+.fxcode tr.cm-add .lc { background: color-mix(in srgb, var(--dfa-bg) 60%, transparent); }
+.fxcode tr.cm-mod .lc { background: color-mix(in srgb, var(--accent-soft) 55%, transparent); }
+.fxcode tr.cm-del .ln::after { content: ""; position: absolute; right: -1px; top: -5px; border: 5px solid transparent; border-right-color: var(--dfd-mark); }
+
+/* diffs: the words that changed in an edited line */
+.fxdiff mark.wd { color: inherit; border-radius: var(--r-4); padding: 1px 0; }
+.fxdiff tr.rm mark.wd, .fxdiff td.rm mark.wd { background: color-mix(in srgb, var(--dfd-mark) 28%, transparent); }
+.fxdiff tr.ad mark.wd, .fxdiff td.ad mark.wd { background: color-mix(in srgb, var(--dfa-mark) 28%, transparent); }
+.fxdiff .mk { font-weight: 700; }
+.fxdiff tr.hh td { font-family: var(--mono); letter-spacing: -.01em; }
+.fxitem .fxst { margin-left: 2px; }
+
+/* 改动: changed files on the left, the picked one's diff on the right */
+.fxchg { display: grid; grid-template-columns: minmax(190px, 34%) minmax(0, 1fr); flex: 1; min-height: 0; outline: none; }
+.fxclist { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--raised); }
+.fxchead { padding: 10px 12px 9px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }
+.fxcsum { display: flex; align-items: center; gap: 8px; font-size: var(--fs-13); }
+.fxcsum b { font-weight: 600; }
+.fxcsrc { font-size: var(--fs-11); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fxcfiles { flex: 1; min-height: 0; overflow: auto; padding: 4px 0 10px; }
+.fxcrow { display: flex; align-items: center; gap: 8px; width: 100%; height: 28px; padding: 0 10px; font-size: var(--fs-13); text-align: left; color: var(--text); min-width: 0; position: relative; }
+.fxcrow:hover { background: var(--hover); }
+.fxcrow[aria-selected="true"] { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.fxcrow .g { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fxcrow .g.st-deleted { text-decoration: line-through; }
+.fxcn { flex: none; display: inline-flex; gap: 4px; font-size: var(--fs-11); }
+.fxcn .add, .fxcn .del { font-weight: 600; }
+.fxcfoot { padding: 8px 10px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; }
+.fxcview .fxbody { overflow: auto; }
+.fxcview .fxdiff { border-top: 0; }
+.fxcview .fxmeta .add, .fxcview .fxmeta .del { font-weight: 600; }
+.fxnav { display: inline-flex; align-items: center; gap: 0; }
+.fxnavn { font-size: var(--fs-11); color: var(--muted); min-width: 28px; text-align: center; }
+@container (max-width: 520px) {
+  .fxchg { grid-template-columns: 1fr; grid-template-rows: minmax(110px, 34%) minmax(0, 1fr); }
+  .fxclist { border-right: 0; border-bottom: 1px solid var(--border); }
+  .fxcview .fxmini { display: none; }
+  .fxcview .fxrevert { padding: 0 6px; font-size: 0; gap: 0; }
+  .fxcview .fxcrumb span, .fxcview .fxcrumb svg { display: none; }
+}
+
+/* a PDF in the 文件 panel (PdfView.tsx) */
+.pdfv { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--sunken); }
+.pdfbar { display: flex; align-items: center; gap: 2px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--border); background: var(--surface); flex: none; }
+.pdfbar .sp { flex: 1; }
+.pdfn { font-size: var(--fs-12); color: var(--muted); }
+.pdfz { min-width: 46px; height: 24px; border-radius: var(--r-6); font-size: var(--fs-12); color: var(--text2); }
+.pdfz:hover:not(:disabled) { background: var(--hover); }
+.pdfbar .ix.on { background: var(--active); color: var(--text); }
+.pdfpages { flex: 1; min-height: 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; outline: none; }
+/* centred while it fits; once wider than the panel it starts at the left edge (scrollable) */
+.pdfpages > * { margin-inline: auto; }
+.pdfpage { position: relative; flex: none; background: #fff; border-radius: 2px; box-shadow: 0 1px 3px rgba(0, 0, 0, .12), 0 4px 14px rgba(0, 0, 0, .08); overflow: hidden; }
+.pdfpage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.pdfph { width: min(100%, 560px); aspect-ratio: 1 / 1.414; background: #fff; border-radius: 2px; opacity: .5; animation: pulse 1.4s var(--ease-out) infinite; }
+/* pdf.js text layer: invisible text over the drawing, for selecting and copying */
+.pdfpage .textLayer { position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1; letter-spacing: normal; word-spacing: normal; text-size-adjust: none; -webkit-text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; z-index: 0; color-scheme: only light; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.pdfpage .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text; -webkit-user-select: text; }
+.pdfpage .textLayer > :not(.markedContent), .pdfpage .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.pdfpage .textLayer .markedContent { display: contents; }
+.pdfpage .textLayer span[role="img"] { user-select: none; -webkit-user-select: none; cursor: default; }
+.pdfpage .textLayer ::selection { background: color-mix(in srgb, var(--pdf-selection) 30%, transparent); color: transparent; }
+.pdfpage .textLayer br::selection { background: transparent; }
+.pdfpage .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; -webkit-user-select: none; }
+.pdfpage .textLayer.selecting .endOfContent { top: 0; }
+
+/* trees as in the reference: folders are a chevron and a name, files carry
+   their badge; a changed file is coloured by what happened to it, a folder
+   holding changes has a dot */
+.st-modified { color: var(--accent-text); }
+.fxst { background: none !important; min-width: 14px; font: 600 var(--fs-12)/1 var(--font); }
+.fxst.st-modified { color: var(--accent-text); }
+.fxst.st-added { color: var(--dfa-mark); }
+.fxst.st-deleted { color: var(--dfd-mark); }
+.fxst.st-renamed { color: var(--accent-text); }
+.fxdot { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 55%, transparent); margin-right: 4px; }
+.fxn2 .fxch, .fxcrow .fxch { color: var(--muted); }
+.fxcrow { position: relative; gap: 6px; height: 28px; padding-right: 10px; border-radius: var(--r-8); margin: 0 6px; width: calc(100% - 12px); }
+.fxcrow::before { content: ""; position: absolute; top: 0; bottom: 0; left: 16px; width: calc(var(--d, 0) * 14px); background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 14px); pointer-events: none; }
+.fxcrow.dir .g { color: var(--text); }
+.fxcrow.dir .fxch { flex: none; transition: transform var(--dur-fast); }
+.fxcrow.dir[aria-expanded="true"] .fxch { transform: rotate(90deg); }
+.fxcrow[aria-selected="true"] { background: var(--active); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
+.fxcrow[aria-selected="true"] .g { font-weight: 500; }
+.fxcfiles { padding: 6px 0 10px; }
+.fxn2 { border-radius: var(--r-8); margin: 0 6px; width: calc(100% - 12px); }
+.fxn2[aria-current="true"] { background: var(--active); color: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
+.fxn2::before { left: 14px; background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 14px); }
+.fxn2:not(.file) { padding-left: calc(8px + var(--d, 0) * 14px) !important; }
+.nchand { align-self: flex-start; }

@@ -1,4 +1,5 @@
 import { acknowledgeComposer, emptyComposer, updatePicks, type ComposerDraft } from "../../lib/composerDraft";
+import { ownSend } from "../../lib/ownSend";
 import { channelMentionAt, channelPlan, memberHandles, mentionHandle } from "../../lib/channelRouting";
 import { ReplyChip } from "../MsgExtras";
 import { runShortcut } from "../../actions";
@@ -448,6 +449,7 @@ export function Composer({
       return;
     }
     setSending(true);
+    ownSend(sessionId);
     if (channel) {
       try {
         const r = await API.postChannel(sessionId, text, reply, picks.length ? picks : undefined, plan?.targets);

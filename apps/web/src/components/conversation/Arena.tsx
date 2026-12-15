@@ -278,7 +278,7 @@ function Column({ it, run, i, badges, onPick, picking, onRerun }: { it: ArenaIte
   const elapsed = res ? res.ms : run.started ? Date.now() - new Date(run.started).getTime() : 0;
   return (
     <section className={"arcol" + (won ? " won" : decided ? " lost" : "") + (failed ? " bad" : "")} aria-label={shortModel(models, run.model)}>
-      <header className="arch">
+      <header className="arhead">
         <VendorTile icon={modelMark(run.model)} size={26} letter={providerName(run.model.provider).charAt(0)} />
         <span className="g">
           <b title={refString(run.model)}>{shortModel(models, run.model)}</b>

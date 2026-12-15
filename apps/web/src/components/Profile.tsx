@@ -6,7 +6,7 @@ import { MemAPI, type AgentProfile, type AgentView } from "../api";
 import { kfmt, usd } from "../format";
 import { t, type Key } from "../i18n";
 import { useStore } from "../store";
-import { openAchievements } from "./Achievements";
+import { openAchievements } from "./achievements/nav";
 import { BadgeCrest, badgeCenterIcon } from "./BadgeCrest";
 import { toolLabel } from "./Conversation";
 import { ProviderMark } from "./ProviderMark";

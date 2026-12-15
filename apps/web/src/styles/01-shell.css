@@ -188,3 +188,7 @@ input.mename { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px
 .desk .vw .imintro .g b { color: var(--text); }
 .desk .vw .vltnote, .desk .vw .tnote, .desk .vw .cxnote { margin: 12px 0 0; font-size: var(--fs-12); line-height: 1.6; color: var(--muted); max-width: 90ch; }
 
+
+.ownchip.confirm { color: var(--amber-text); background: var(--amber-soft); border-color: transparent; }
+.lbar > .ib:only-child { margin-left: auto; }
+.chead.bare { border-bottom-color: transparent; background: transparent; }

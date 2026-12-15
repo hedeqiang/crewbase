@@ -165,3 +165,4 @@ body.col-resizing iframe { pointer-events: none; }
   .panel, .pbrief-body { transition: none; }
   .pbody .bdet, .pbody .told, .pbody .runs { animation: none; }
 }
+.panel.wide .pbody { padding: 0; display: flex; flex-direction: column; overflow: hidden; }

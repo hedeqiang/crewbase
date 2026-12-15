@@ -161,7 +161,7 @@ export function MermaidBlock({ code }: { code: string }) {
 
   const showSource = source || (!svg && !err);
   return (
-    <div className="mmd">
+    <div className="mmdwrap">
       <div className="mmdbar">
         <span className="codelang">mermaid</span>
         <span className="sp" />

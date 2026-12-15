@@ -5,7 +5,11 @@
 .jumpbot { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: var(--z-sticky); width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); color: var(--text); border: 1px solid var(--border2); box-shadow: var(--menu-shadow); transition: background var(--dur-fast), transform var(--dur-fast); }
 .jumpbot:hover { background: var(--raised); transform: translateX(-50%) translateY(-1px); }
 .jumpbot:active { transform: translateX(-50%) scale(.96); }
-.feed > * { min-width: 0; }
+/* the feed scrolls; its rows keep their own height. With shrinking allowed,
+   a message skipped by content-visibility (its minimum height is 0 under size
+   containment) was squashed to nothing once the conversation outgrew the
+   window, and the latest replies never showed (Chromium, WebView2). */
+.feed > * { min-width: 0; flex-shrink: 0; }
 .feedintro { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; margin: auto 0; padding: 40px 0; }
 .feedintro b { font-size: var(--fs-16); }
 .chico { width: 72px; height: 72px; border-radius: var(--r-16); background: var(--active); display: grid; place-items: center; color: var(--text2); }
@@ -58,6 +62,10 @@
 .mt hr.mdhr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
 .mt li.task { list-style: none; margin-left: -18px; }
 .mt li.task input { margin: 0 6px 0 0; vertical-align: -2px; }
+/* a task list inside a task item: its boxes step in under the parent's (the
+   items' -18px pull, which lines the top level up with bullets, would
+   otherwise put every level in one column) */
+.mt li.task > :is(ul, ol):has(> li.task) { padding-left: 40px; }
 .codeblk.errblk { border-color: color-mix(in srgb, var(--danger) 40%, transparent); color: var(--danger-text); }
 .caret { display: inline-block; width: 7px; height: 15px; background: var(--text2); vertical-align: -2px; margin-left: 2px; border-radius: var(--r-4); animation: blink 1s steps(2) infinite; }
 /* a streaming reply: its blocks sit as one flow (the parts of a list or a
@@ -138,3 +146,24 @@
 .ix:disabled { opacity: .3; }
 kbd { font-family: var(--font); font-size: var(--fs-11); min-width: 22px; height: 20px; padding: 0 4px; border-radius: var(--r-4); border: 1px solid var(--border2); border-bottom-width: 2px; background: var(--surface); display: inline-grid; place-items: center; color: var(--muted); }
 
+
+/* Markdown tables, lists and image links in messages */
+.mdtable { overflow-x: auto; margin: 6px 0 10px; border: 1px solid var(--border); border-radius: var(--r-12); }
+.mdtable table { border-collapse: collapse; width: 100%; font-size: var(--fs-13); }
+.mdtable th, .mdtable td { padding: 7px 12px; border-bottom: 1px solid var(--border); vertical-align: top; text-align: left; overflow-wrap: break-word; word-break: normal; }
+/* a long unbroken value (an address, a hash) sets the column's width and the table scrolls; prose still wraps */
+.mdtable td { min-width: 4em; max-width: 34em; }
+.mdtable th { font-weight: 600; background: var(--raised); white-space: nowrap; }
+.mdtable tr:last-child td { border-bottom: 0; }
+.mdtable td + td, .mdtable th + th { border-left: 1px solid var(--border); }
+.mt li > ul, .mt li > ol { margin: 2px 0 4px; }
+.mt li > p { margin: 0 0 4px; }
+.mt li > :is(.codewrap, .mdtable, blockquote) { margin: 6px 0; }
+.mt :is(ul, ol).loose > li { margin: 6px 0; }
+.mt :is(ul, ol).loose > li > p:last-child { margin-bottom: 0; }
+.mt blockquote > :last-child { margin-bottom: 0; }
+.mt blockquote > :first-child { margin-top: 0; }
+.mdimg { display: inline-flex; align-items: center; gap: 4px; }
+.mdimg svg { flex: none; }
+.btn.okb:disabled, .btn.dng:disabled { opacity: .4; }
+.ix.dng:hover:not(:disabled) { color: var(--danger-text); background: var(--danger-soft); }

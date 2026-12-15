@@ -3,7 +3,8 @@ import { Crown, Sparkles, Star, Target, X } from "lucide-react";
 import { t, type Key } from "../i18n";
 import { dismissAchToast, useStore } from "../store";
 import { SET_ART } from "./achievements/art";
-import { openAchievements, rankTier } from "./Achievements";
+import "../styles/28-achievements.css";
+import { openAchievements, rankTier } from "./achievements/nav";
 import { BadgeCrest } from "./BadgeCrest";
 
 /** Non-intrusive top-right celebration toast for badge tiers, constellations, bounties and rank-ups. */

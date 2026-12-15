@@ -23,7 +23,6 @@
 .gxfdir { color: var(--muted); font-size: var(--fs-12); }
 .gxfacts { display: inline-flex; gap: 2px; padding-right: 4px; opacity: 0; transition: opacity var(--dur-hover, .12s) ease; }
 .gxfrow:hover .gxfacts, .gxfile.open .gxfacts, .gxfacts:focus-within { opacity: 1; }
-.ix.dng:hover:not(:disabled) { color: var(--danger-text); background: var(--danger-soft); }
 .gxfile .fxdiff { border-top: 1px solid var(--border); background: var(--surface); }
 .gxhh { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .gxhctx { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-family: var(--mono); }
@@ -99,7 +98,6 @@
 .gxself { display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: var(--r-8); background: var(--amber-soft); color: var(--amber-text); line-height: 1.45; }
 .btn.okb { background: var(--ok); color: #fff; border-color: transparent; }
 .btn.okb:hover:not(:disabled) { opacity: .92; background: var(--ok); }
-.btn.okb:disabled, .btn.dng:disabled { opacity: .4; }
 .gxpend { color: var(--accent-text); font-weight: 500; }
 .gxtl { display: flex; flex-direction: column; gap: 6px; }
 .gxtli { padding: 8px 12px; border-radius: var(--r-8); background: var(--raised); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; border-left: 3px solid var(--border2); }

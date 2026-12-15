@@ -5,6 +5,7 @@
 // and a bar at the bottom saves them (⌘S). The latest run is drawn onto
 // the cards while it is going.
 
+import "../../styles/16a-workflows.css";
 import { Fragment, useCallback, useEffect, useEffectEvent, useId, useMemo, useReducer, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { isComposing } from "../../ime";
 import { validTimeout } from "../../lib/duration";

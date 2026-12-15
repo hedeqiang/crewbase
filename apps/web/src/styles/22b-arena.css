@@ -21,11 +21,11 @@
 .arcol.won { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok) inset; }
 .arcol.lost { opacity: .66; }
 .arcol.lost:hover, .arcol.lost:focus-within { opacity: 1; }
-.arch { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 10px 10px 4px 10px; }
-.arch .g { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
-.arch .g b { font-size: var(--fs-13); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.arch .g > span { font-size: var(--fs-11); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.arch .pill { gap: 3px; }
+.arhead { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 10px 10px 4px 10px; }
+.arhead .g { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.arhead .g b { font-size: var(--fs-13); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arhead .g > span { font-size: var(--fs-11); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.arhead .pill { gap: 3px; }
 .arlive { display: inline-flex; align-items: center; gap: 5px; font-size: var(--fs-11); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .arlive i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .arbadges { display: flex; gap: 4px; padding: 0 10px 2px; }
@@ -93,7 +93,6 @@
 .arnone { padding: 8px; }
 .arsugg { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 8px; font-size: var(--fs-12); color: var(--text2); }
 .arsugg > svg { color: var(--amber); flex: none; }
-.cbtn.arbtn.on { background: var(--accent-soft); color: var(--accent-text); }
 
 /* ---- 个人资料 › 擂台 */
 .arscats { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }

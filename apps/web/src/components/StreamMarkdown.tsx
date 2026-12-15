@@ -1,8 +1,9 @@
 // A reply as it streams in, smoothly:
-//  - the text is cut into blocks at blank lines outside code fences; every
-//    finished block is rendered once (memoised) and never again, so a long
-//    answer does not re-parse hundreds of paragraphs at every chunk; only
-//    the block still being written renders as it grows
+//  - the text is cut into its top-level Markdown blocks (lib/markdown.ts:
+//    a numbered list across blank lines, a table, a fenced block each stay
+//    one); every finished block is rendered once (memoised) and never
+//    again, and only the text after the finished ones is parsed again, so
+//    a long answer stays cheap; only the block being written re-renders
 //  - the text shown advances at a steady pace each frame instead of in the
 //    lumps the network delivers, faster the further it is behind, so it
 //    never lags far; when the reply ends the rest shows at once
@@ -12,54 +13,9 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { reducedMotion } from "../lib/motion";
 import { Markdown } from "./Markdown";
+import { settleStreaming, topLevelBlocks } from "../lib/markdown";
 
 export { reducedMotion };
-
-const FENCE_START_RE = /^\s*(`{3,}|~{3,})/;
-const FENCE_END_RE = /^\s*(`{3,}|~{3,})\s*$/;
-
-/** Splits raw text (LF or CRLF) into blocks at blank lines outside code fences,
- *  also returning the raw character offset after the last settled blank line
- *  (one followed by a newline so further appended characters cannot alter it). */
-function splitBlocksWithSettled(raw: string): { blocks: string[]; settledCount: number; settledRawLen: number } {
-  const out: string[] = [];
-  let cur: string[] = [];
-  let fence: string | null = null;
-  let settledCount = 0;
-  let settledRawLen = 0;
-  let pos = 0;
-  const len = raw.length;
-  while (pos <= len) {
-    const nl = raw.indexOf("\n", pos);
-    const hasNl = nl >= 0;
-    const lineEnd = hasNl ? (nl > pos && raw.charCodeAt(nl - 1) === 13 ? nl - 1 : nl) : len;
-    const line = raw.slice(pos, lineEnd);
-    const nextPos = hasNl ? nl + 1 : len + 1;
-    const f = FENCE_START_RE.exec(line);
-    if (f) {
-      if (fence === null) fence = f[1];
-      else if (f[1][0] === fence[0] && f[1].length >= fence.length && FENCE_END_RE.test(line)) fence = null;
-    }
-    if (fence === null && !line.trim() && cur.length && cur.some((l) => l.trim())) {
-      out.push(cur.join("\n"));
-      cur = [];
-      if (hasNl) {
-        settledCount = out.length;
-        settledRawLen = nextPos;
-      }
-      pos = nextPos;
-      if (!hasNl) break;
-      continue;
-    }
-    cur.push(line);
-    pos = nextPos;
-    if (!hasNl) break;
-  }
-  if (cur.length) out.push(cur.join("\n"));
-  // a list or a table split by a blank line between its items stays one
-  // block's worth of look either way: each part is valid Markdown on its own
-  return { blocks: out, settledCount, settledRawLen };
-}
 
 const Block = memo(function Block({ text, fresh, last, animate }: { text: string; fresh: boolean; last: boolean; animate: boolean }) {
   return (
@@ -161,70 +117,65 @@ export function usePacedLength(text: string, catchUp = 3, on = true): number {
   return Math.min(shown, text.length);
 }
 
+interface Settled {
+  /** the text's start and the 64 characters before end, to tell it is the same text */
+  head: string;
+  edge: string;
+  /** where the blocks still open start */
+  end: number;
+  /** the finished blocks' sources */
+  blocks: string[];
+}
+
+const NONE: Settled = { head: "", edge: "", end: 0, blocks: [] };
+
+/** The blocks of a growing text: the finished ones from the last call are
+ *  kept, only the text after them is parsed. */
+function growBlocks(visible: string, prev: Settled, isNew: boolean): { blocks: string[]; settled: Settled } {
+  const reuse = !isNew && prev.end > 0 && visible.length >= prev.end && visible.startsWith(prev.head) && visible.slice(prev.end - prev.edge.length, prev.end) === prev.edge;
+  const base = reuse ? prev.end : 0;
+  const kept = reuse ? prev.blocks : [];
+  const fresh = topLevelBlocks(visible.slice(base));
+  // the blocks before one whose first line is complete are final
+  const last = fresh.length - 1;
+  const k = last < 1 ? 0 : fresh[last].sealed ? last : last - 1;
+  const settled =
+    k > 0
+      ? {
+          head: visible.slice(0, 64),
+          end: base + fresh[k].start,
+          edge: visible.slice(Math.max(0, base + fresh[k].start - 64), base + fresh[k].start),
+          blocks: [...kept, ...fresh.slice(0, k).map((b) => b.src)],
+        }
+      : reuse
+        ? prev
+        : NONE;
+  return { blocks: [...kept, ...fresh.map((b) => b.src)], settled };
+}
+
 /** tail: render only the last n blocks (a window that shows the end);
  *  catchUp: how fast a backlog drains (see step); paced false: the text
  *  is already paced by the caller (usePacedLength), show it as it is. */
 export function StreamMarkdown({ text, tail, catchUp, paced = true }: { text: string; tail?: number; catchUp?: number; paced?: boolean }) {
   const shown = usePacedLength(text, catchUp, paced);
-  const visible = text.slice(0, shown);
-  const settledRef = useRef<{ rawOffset: number; head: string; tail: string; blocks: string[] }>({ rawOffset: 0, head: "", tail: "", blocks: [] });
+  const cut = text.slice(0, shown);
+  // a marker line not yet saying what it starts ("-", "1.", "|") waits
+  const visible = settleStreaming(cut.includes("\r") ? cut.replace(/\r\n?/g, "\n") : cut);
+  const settledRef = useRef<Settled>(NONE);
   const prevPrefixRef = useRef(visible.slice(0, 64));
   const seen = useRef(0);
 
   const isNew = prevPrefixRef.current.length > 0 && !visible.startsWith(prevPrefixRef.current);
-
-  const { blocks, nextSettled } = useMemo(() => {
-    const cached = settledRef.current;
-    const canReuse =
-      !isNew &&
-      cached.rawOffset > 0 &&
-      visible.length >= cached.rawOffset &&
-      visible.startsWith(cached.head) &&
-      visible.slice(Math.max(0, cached.rawOffset - 64), cached.rawOffset) === cached.tail;
-    if (canReuse) {
-      const tailRes = splitBlocksWithSettled(visible.slice(cached.rawOffset));
-      const combined = tailRes.blocks.length ? [...cached.blocks, ...tailRes.blocks] : cached.blocks;
-      if (tailRes.settledRawLen > 0) {
-        const nextOff = cached.rawOffset + tailRes.settledRawLen;
-        return {
-          blocks: combined,
-          nextSettled: {
-            rawOffset: nextOff,
-            head: visible.slice(0, Math.min(64, nextOff)),
-            tail: visible.slice(Math.max(0, nextOff - 64), nextOff),
-            blocks: [...cached.blocks, ...tailRes.blocks.slice(0, tailRes.settledCount)],
-          },
-        };
-      }
-      return { blocks: combined, nextSettled: cached };
-    }
-    const res = splitBlocksWithSettled(visible);
-    const next =
-      res.settledRawLen > 0
-        ? {
-            rawOffset: res.settledRawLen,
-            head: visible.slice(0, Math.min(64, res.settledRawLen)),
-            tail: visible.slice(Math.max(0, res.settledRawLen - 64), res.settledRawLen),
-            blocks: res.blocks.slice(0, res.settledCount),
-          }
-        : { rawOffset: 0, head: "", tail: "", blocks: [] };
-    return { blocks: res.blocks, nextSettled: next };
-  }, [visible, isNew]);
+  const { blocks, settled } = useMemo(() => growBlocks(visible, settledRef.current, isNew), [visible, isNew]);
 
   const reduce = reducedMotion();
   const freshFrom = isNew ? 0 : seen.current;
 
   useEffect(() => {
-    settledRef.current = nextSettled;
-    const prev = prevPrefixRef.current;
-    const reset = prev.length > 0 && !visible.startsWith(prev);
+    settledRef.current = settled;
     prevPrefixRef.current = visible.slice(0, 64);
-    if (reset) {
-      seen.current = blocks.length;
-    } else if (blocks.length > seen.current) {
-      seen.current = blocks.length;
-    }
-  }, [visible, blocks.length, nextSettled]);
+    if (isNew || blocks.length > seen.current) seen.current = blocks.length;
+  }, [visible, blocks.length, settled, isNew]);
 
   const from = tail ? Math.max(0, blocks.length - tail) : 0;
   return (

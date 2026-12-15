@@ -1,6 +1,6 @@
 import { Fragment, memo, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { lazyRetry } from "../lib/chunks";
-import { AppWindow, Check, Copy } from "lucide-react";
+import { AppWindow, Check, Copy, Image as ImageIcon } from "lucide-react";
 import { previewSnippet } from "./Preview";
 import { useCopy } from "../clipboard";
 import { t } from "../i18n";
@@ -8,14 +8,15 @@ import { toast } from "../store";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { ensureHighlight, fenceLang, highlightLines, isLangLoaded } from "../lib/highlight";
 import { healStreamingMarkdown, tokenizeStreamText } from "../streamText";
+import { parseInline, parseMarkdown, settleStreaming, type Block, type Inline } from "../lib/markdown";
 
 const MermaidBlock = lazyRetry(() => import("./Mermaid").then((m) => ({ default: m.MermaidBlock })));
 
-// Markdown-lite: fenced code (with a copy button and the language),
-// headings, bullet / numbered / task lists, block quotes, rules, GFM
-// tables, paragraphs, and inline `code`, **bold**, *italic*, ~~strike~~,
-// [links](url).
-// Never uses innerHTML, except for highlight.js output (escaped code).
+// Renders the tree lib/markdown.ts parses (see there for what it reads):
+// fenced code with a copy button and the language, Mermaid diagrams,
+// headings, nested and numbered lists, task lists, quotes, rules, tables.
+// Images show as links (no remote fetch from a reply). Never uses
+// innerHTML, except for highlight.js output (escaped code).
 
 /** A fenced code block: the language (when given) and a copy button that
  *  copies the code exactly as written. */
@@ -62,20 +63,8 @@ function useHighlighted(code: string, lang: string | undefined, done: boolean): 
   return useMemo(() => (hl && ready && code.length <= 100_000 ? highlightLines(code, hl).join("\n") : null), [hl, ready, code]);
 }
 
-const INLINE_RE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\((https?:\/\/[^)\s]+)\))|(https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+[^\s<>().,;:!?'"\u3000-\u303f\uff00-\uffef])|(~~[^~\n]+~~)/g;
 const HTML_LANG_RE = /^html?$/i;
 const MERMAID_LANG_RE = /^mermaid$/i;
-const FENCE_RE = /^(\s*)(`{3,}|~{3,})\s*([\w+#.-]*)/;
-const HR_RE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
-const HEADING_RE = /^(#{1,6})\s+(.*?)(\s+#+)?\s*$/;
-const UL_RE = /^\s*[-*+]\s+/;
-const TASK_RE = /^\[([ xX])\]\s+/;
-const OL_RE = /^\s*\d+[.)]\s+/;
-const BQ_RE = /^\s*>/;
-const BQ_STRIP_RE = /^\s*>\s?/;
-const PARA_FENCE_RE = /^\s*(```|~~~)/;
-const PARA_HEAD_RE = /^(#{1,6})\s+/;
-const PARA_LIST_RE = /^\s*([-*+]|\d+[.)])\s+/;
 
 function streamSpan(s: string, key: string): ReactNode {
   const toks = tokenizeStreamText(s);
@@ -90,78 +79,44 @@ function streamSpan(s: string, key: string): ReactNode {
   );
 }
 
-function inline(s: string, key = "", streaming = false): ReactNode[] {
-  const out: ReactNode[] = [];
-  INLINE_RE.lastIndex = 0;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  let i = 0;
-  while ((m = INLINE_RE.exec(s))) {
-    if (m.index > last) {
-      const slice = s.slice(last, m.index);
-      out.push(streaming ? streamSpan(slice, `${key}-p${i}`) : slice);
+function renderInline(nodes: Inline[], key: string, streaming: boolean): ReactNode[] {
+  return nodes.map((n, i) => {
+    const k = `${key}-${i}`;
+    switch (n.t) {
+      case "text":
+        return streaming ? streamSpan(n.s, k) : <Fragment key={k}>{n.s}</Fragment>;
+      case "code":
+        return (
+          <code key={k} className={streaming ? "smtok" : undefined}>
+            {n.s}
+          </code>
+        );
+      case "b":
+        return <b key={k}>{renderInline(n.c, k, streaming)}</b>;
+      case "i":
+        return <i key={k}>{renderInline(n.c, k, streaming)}</i>;
+      case "s":
+        return <s key={k}>{renderInline(n.c, k, streaming)}</s>;
+      case "a":
+        return (
+          <a key={k} href={n.href} target="_blank" rel="noreferrer noopener">
+            {renderInline(n.c, k, streaming)}
+          </a>
+        );
+      case "img":
+        return (
+          <a key={k} className="mdimg" href={n.href} target="_blank" rel="noreferrer noopener" title={n.href}>
+            <ImageIcon size={13} aria-hidden />
+            {n.alt || t("msg.image")}
+          </a>
+        );
+      case "br":
+        return <br key={k} />;
     }
-    const k = `${key}-m${i++}`;
-    if (m[1]) {
-      out.push(
-        <code key={k} className={streaming ? "smtok" : undefined}>
-          {m[1].slice(1, -1)}
-        </code>,
-      );
-    } else if (m[2]) {
-      const inner = m[2].slice(2, -2);
-      out.push(<b key={k}>{streaming ? streamSpan(inner, `${k}-t`) : inner}</b>);
-    } else if (m[3]) {
-      const inner = m[3].slice(1, -1);
-      out.push(<i key={k}>{streaming ? streamSpan(inner, `${k}-t`) : inner}</i>);
-    } else if (m[7]) {
-      const inner = m[7].slice(2, -2);
-      out.push(<s key={k}>{streaming ? streamSpan(inner, `${k}-t`) : inner}</s>);
-    } else if (m[4]) {
-      const text = m[4].slice(1, m[4].indexOf("]"));
-      out.push(
-        <a key={k} href={m[5]} target="_blank" rel="noreferrer noopener">
-          {streaming ? streamSpan(text, `${k}-t`) : text}
-        </a>,
-      );
-    } else if (m[6]) {
-      out.push(
-        <a key={k} className={streaming ? "smtok" : undefined} href={m[6]} target="_blank" rel="noreferrer noopener">
-          {m[6]}
-        </a>,
-      );
-    }
-    last = m.index + m[0].length;
-  }
-  if (last < s.length) {
-    const tail = s.slice(last);
-    out.push(streaming ? streamSpan(tail, `${key}-p${i}`) : tail);
-  }
-  return out;
-}
-
-const isRow = (l: string) => /^\s*\|.*\|\s*$/.test(l);
-const isSep = (l: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
-
-function cells(l: string): string[] {
-  return l
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split("|")
-    .map((c) => c.trim());
-}
-
-function align(sep: string): ("left" | "center" | "right" | undefined)[] {
-  return cells(sep).map((c) => {
-    const l = c.startsWith(":"), r = c.endsWith(":");
-    return l && r ? "center" : r ? "right" : l ? "left" : undefined;
   });
 }
 
-function withBreaks(lines: string[], key: string, streaming = false): ReactNode[] {
-  return lines.flatMap((l, i) => (i ? [<br key={`${key}-br${i}`} />, ...inline(l, `${key}-${i}`, streaming)] : inline(l, `${key}-${i}`, streaming)));
-}
+const inline = (s: string, key: string, streaming: boolean) => renderInline(parseInline(s), key, streaming);
 
 /** Markdown text as React elements; a render error shows one line in its
  *  place instead of taking the message (or the feed) down with it. */
@@ -174,147 +129,98 @@ export const Markdown = memo(function Markdown({ text, streaming = false }: { te
 });
 
 function MarkdownBody({ text, streaming }: { text: string; streaming: boolean }) {
-  const src = streaming ? healStreamingMarkdown(text) : text;
-  const lines = (src.includes("\r") ? src.replace(/\r\n/g, "\n") : src).split("\n");
-  const blocks: ReactNode[] = [];
-  let i = 0;
-  let b = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    const key = "b" + b++;
-    const fence = line.match(FENCE_RE);
-    if (fence) {
-      const body: string[] = [];
-      const close = new RegExp("^\\s*" + fence[2][0] + "{" + fence[2].length + ",}\\s*$");
-      const indent = fence[1].length;
-      i++;
-      while (i < lines.length && !close.test(lines[i])) {
-        const l = lines[i++];
-        // a fence inside a list item is indented, and so is its body
-        body.push(indent && l.slice(0, indent).trim() === "" ? l.slice(indent) : l);
-      }
-      // the closing fence arrived (while streaming, an open block is still growing)
-      const closed = i < lines.length;
-      i++;
-      const codeStr = body.join("\n");
-      blocks.push(
-        MERMAID_LANG_RE.test(fence[3]) ? (
-          <ErrorBoundary key={key} variant="inline">
-            <Suspense fallback={<CodeBlock code={codeStr} lang="mermaid" />}>
-              <MermaidBlock code={codeStr} />
-            </Suspense>
-          </ErrorBoundary>
-        ) : (
-          <CodeBlock key={key} code={codeStr} lang={fence[3] || undefined} done={closed || !streaming} />
-        ),
+  const blocks = useMemo(() => parseMarkdown(streaming ? healStreamingMarkdown(settleStreaming(text)) : text), [text, streaming]);
+  return <Fragment>{renderBlocks(blocks, "b", streaming)}</Fragment>;
+}
+
+function renderBlocks(blocks: Block[], key: string, streaming: boolean): ReactNode[] {
+  return blocks.map((b, i) => renderBlock(b, `${key}${i}`, streaming));
+}
+
+function renderBlock(b: Block, key: string, streaming: boolean): ReactNode {
+  switch (b.t) {
+    case "code":
+      return MERMAID_LANG_RE.test(b.lang) ? (
+        <ErrorBoundary key={key} variant="inline">
+          <Suspense fallback={<CodeBlock code={b.code} lang="mermaid" />}>
+            <MermaidBlock code={b.code} />
+          </Suspense>
+        </ErrorBoundary>
+      ) : (
+        // while streaming, a block without its closing fence is still growing
+        <CodeBlock key={key} code={b.code} lang={b.lang || undefined} done={b.closed || !streaming} />
       );
-      continue;
+    case "hr":
+      return <hr key={key} className="mdhr" />;
+    case "heading": {
+      const Tag = `h${b.level}` as "h1" | "h2" | "h3" | "h4";
+      return (
+        <Tag key={key} className={`mdh mdh${b.level}`}>
+          {inline(b.text, key, streaming)}
+        </Tag>
+      );
     }
-    if (HR_RE.test(line)) {
-      blocks.push(<hr key={key} className="mdhr" />);
-      i++;
-      continue;
-    }
-    if (!line.trim()) {
-      i++;
-      continue;
-    }
-    if (isRow(line) && i + 1 < lines.length && isSep(lines[i + 1])) {
-      const head = cells(line);
-      const al = align(lines[i + 1]);
-      i += 2;
-      const rows: string[][] = [];
-      while (i < lines.length && isRow(lines[i])) rows.push(cells(lines[i++]));
-      blocks.push(
+    case "table":
+      return (
         <div key={key} className="mdtable">
           <table>
             <thead>
               <tr>
-                {head.map((c, j) => (
-                  <th key={j} style={{ textAlign: al[j] }}>
+                {b.head.map((c, j) => (
+                  <th key={j} style={{ textAlign: b.align[j] }}>
                     {inline(c, `${key}-h${j}`, streaming)}
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, ri) => (
+              {b.rows.map((r, ri) => (
                 <tr key={ri}>
-                  {head.map((_, j) => (
-                    <td key={j} style={{ textAlign: al[j] }}>
-                      {inline(r[j] ?? "", `${key}-${ri}-${j}`, streaming)}
+                  {r.map((c, j) => (
+                    <td key={j} style={{ textAlign: b.align[j] }}>
+                      {inline(c, `${key}-${ri}-${j}`, streaming)}
                     </td>
                   ))}
                 </tr>
               ))}
             </tbody>
           </table>
-        </div>,
+        </div>
       );
-      continue;
-    }
-    const h = line.match(HEADING_RE);
-    if (h) {
-      const level = Math.min(h[1].length, 4) as 1 | 2 | 3 | 4;
-      const Tag = `h${level}` as "h1" | "h2" | "h3" | "h4";
-      blocks.push(
-        <Tag key={key} className={`mdh mdh${level}`}>
-          {inline(h[2], key, streaming)}
-        </Tag>,
+    case "list": {
+      const items = b.items.map((it, j) => {
+        const k = `${key}-${j}`;
+        // a tight item's first paragraph sits on the marker's line, without a <p>
+        const [first, ...rest] = it.blocks;
+        const lead = first && first.t === "para" && !b.loose ? paraLines(first.lines, k, streaming) : null;
+        const content = lead ? [lead, ...renderBlocks(rest, `${k}-`, streaming)] : renderBlocks(it.blocks, `${k}-`, streaming);
+        if (it.task === null) return <li key={j}>{content}</li>;
+        return (
+          <li key={j} className="task">
+            <input type="checkbox" checked={it.task} readOnly disabled aria-label={it.task ? t("msg.taskDone") : t("msg.taskOpen")} />
+            {content}
+          </li>
+        );
+      });
+      const cls = b.loose ? "loose" : undefined;
+      return b.ordered ? (
+        <ol key={key} className={cls} start={b.start !== 1 ? b.start : undefined}>
+          {items}
+        </ol>
+      ) : (
+        <ul key={key} className={cls}>
+          {items}
+        </ul>
       );
-      i++;
-      continue;
     }
-    if (UL_RE.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && UL_RE.test(lines[i])) items.push(lines[i++].replace(UL_RE, ""));
-      blocks.push(
-        <ul key={key}>
-          {items.map((x, j) => {
-            const task = TASK_RE.exec(x);
-            if (!task) return <li key={j}>{inline(x, `${key}-${j}`, streaming)}</li>;
-            return (
-              <li key={j} className="task">
-                <input type="checkbox" checked={task[1] !== " "} readOnly disabled aria-label={task[1] !== " " ? t("msg.taskDone") : t("msg.taskOpen")} />
-                {inline(x.slice(task[0].length), `${key}-${j}`, streaming)}
-              </li>
-            );
-          })}
-        </ul>,
-      );
-      continue;
-    }
-    if (OL_RE.test(line)) {
-      const items: string[] = [];
-      while (i < lines.length && OL_RE.test(lines[i])) items.push(lines[i++].replace(OL_RE, ""));
-      blocks.push(
-        <ol key={key}>
-          {items.map((x, j) => (
-            <li key={j}>{inline(x, `${key}-${j}`, streaming)}</li>
-          ))}
-        </ol>,
-      );
-      continue;
-    }
-    if (BQ_RE.test(line)) {
-      const q: string[] = [];
-      while (i < lines.length && BQ_RE.test(lines[i])) q.push(lines[i++].replace(BQ_STRIP_RE, ""));
-      blocks.push(<blockquote key={key}>{withBreaks(q, key, streaming)}</blockquote>);
-      continue;
-    }
-    const para: string[] = [];
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !PARA_FENCE_RE.test(lines[i]) &&
-      !HR_RE.test(lines[i]) &&
-      !(isRow(lines[i]) && lines[i + 1] !== undefined && isSep(lines[i + 1])) &&
-      !PARA_HEAD_RE.test(lines[i]) &&
-      !PARA_LIST_RE.test(lines[i]) &&
-      !BQ_RE.test(lines[i])
-    )
-      para.push(lines[i++]);
-    blocks.push(<p key={key}>{withBreaks(para, key, streaming)}</p>);
+    case "quote":
+      return <blockquote key={key}>{renderBlocks(b.blocks, `${key}-`, streaming)}</blockquote>;
+    case "para":
+      return <p key={key}>{paraLines(b.lines, key, streaming)}</p>;
   }
-  return <Fragment>{blocks}</Fragment>;
+}
+
+/** A paragraph's lines, each newline a line break (chat style). */
+function paraLines(lines: string[], key: string, streaming: boolean): ReactNode {
+  return <Fragment key={key + "-l"}>{lines.flatMap((l, i) => (i ? [<br key={`${key}-br${i}`} />, ...inline(l, `${key}-${i}`, streaming)] : inline(l, `${key}-${i}`, streaming)))}</Fragment>;
 }
