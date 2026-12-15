@@ -1,0 +1,527 @@
+import "../styles/primary.css";
+import { useCallback, useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  Bell,
+  BookHeart,
+  CheckCheck,
+  ChevronRight,
+  CircleAlert,
+  GitBranch,
+  Link2,
+  NotebookText,
+  RefreshCw,
+  Settings2,
+  Sparkles,
+  Target,
+  ThumbsDown,
+  ThumbsUp,
+  X,
+} from "lucide-react";
+import { teamOf, type AgentView } from "../api";
+import { api } from "../api/client";
+import { kfmt } from "../format";
+import { t, type Key } from "../i18n";
+import { errMsg } from "../lib/errors";
+import { getState, openDesk, openSession, openSubRun, setDraftState, setState, toast, toastError, useStore } from "../store";
+import { Dialog, DialogTitle } from "./Dialog";
+import { GoalDialog, fmtUsd } from "./GoalBanner";
+import { Avatar } from "./Avatar";
+
+type Prefs = { parallel: number; tokenLimit: number; autoBrief: boolean; hour: number; review: boolean; economy: boolean };
+type Work = {
+  step: string;
+  after?: string[];
+  id: string;
+  agent?: string;
+  session: string;
+  title: string;
+  status: string;
+  reviewed: boolean;
+  attempts: number;
+  rating: number;
+  childSession?: string;
+  evidence?: string[];
+};
+type Overview = {
+  reminders: number;
+  settings: Prefs;
+  usage: { calls: number; tokens: number; usd: number; unpriced: number };
+  jobs: Work[];
+  signals: { agent: string; kind: string; title: string; status: string; session: string }[];
+  workers: {
+    id: string;
+    name: string;
+    team: string;
+    role: string;
+    skills?: string[];
+    allowed: boolean;
+    paused: boolean;
+    busy: boolean;
+    score: number;
+  }[];
+  links: { id: string; gateway: string; at: string }[];
+};
+const path = "/api/primary";
+const statusLabel = (value: string) => t(("pilot." + value) as Key);
+const waiting = (status: string) => ["blocked", "failed", "interrupted"].includes(status);
+const active = (job: Work) => ["running", "reviewing", "queued"].includes(job.status);
+
+export default function PrimaryPanel({ agent, initial, onClose }: { agent: AgentView; initial: "settings" | "overview"; onClose: () => void }) {
+  const session = agent.session;
+  const desktop = useStore((s) => s.tier === "desktop");
+  const agents = useStore((s) => s.agents);
+  const [data, setData] = useState<Overview>();
+  const [error, setError] = useState("");
+  const [dialog, setDialog] = useState<"settings" | "goal" | null>(initial === "settings" ? "settings" : null);
+  const [tab, setTab] = useState<"tasks" | "jobs" | "workers">("tasks");
+  const [all, setAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [tick, setTick] = useState(0);
+  const refresh = useCallback(() => setTick((n) => n + 1), []);
+  const running = agent.status === "running" || data?.jobs.some(active);
+  useEffect(() => {
+    const cancel = new AbortController();
+    const load = () => {
+      api<Overview>("GET", path, undefined, cancel.signal).then(
+        (v) => {
+          if (!cancel.signal.aborted) {
+            setData(v);
+            setError("");
+          }
+        },
+        (e) => {
+          if (!cancel.signal.aborted) setError(errMsg(e));
+        },
+      );
+    };
+    load();
+    const timer = window.setInterval(
+      () => {
+        if (!document.hidden) load();
+      },
+      running || dialog === "settings" ? 3000 : 60000,
+    );
+    return () => {
+      cancel.abort();
+      window.clearInterval(timer);
+    };
+  }, [tick, running, agent.status, dialog]);
+  const act = async (body: object) => {
+    setBusy(true);
+    try {
+      const result = await api<{ code?: string }>("POST", path, body);
+      refresh();
+      return result;
+    } catch (e) {
+      toastError(e);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+  const draft = (text: string) => {
+    const prev = getState().drafts[session];
+    setDraftState(session, prev ? prev + "\n" + text : text);
+    openSession(session);
+    onClose();
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>(".main textarea")?.focus());
+  };
+  const settings = desktop && (
+    <button
+      className="ib"
+      type="button"
+      disabled={!data}
+      title={t("pilot.manage")}
+      aria-label={t("pilot.manage")}
+      onClick={() => setDialog("settings")}
+    >
+      <Settings2 size={16} />
+    </button>
+  );
+  const workers = data?.workers.filter((w) => w.allowed) ?? [];
+  const prefs = data?.settings;
+  const usage = data?.usage;
+  const limit = prefs?.tokenLimit ?? 0;
+  const profile = () => {
+    openSession(session);
+    onClose();
+    setState({ panelOpen: true, panelTab: "agent" });
+  };
+  const max = all ? Infinity : 5;
+  if (dialog === "goal") return <GoalDialog agentId={agent.id} sessionId={session} onClose={onClose} />;
+  if (dialog === "settings" && data && desktop)
+    return <Preferences data={data} team={teamOf(agent)} act={act} busy={busy} close={onClose} session={session} />;
+  return (
+    <Dialog className="pilot-overview" portal onClose={onClose}>
+      <div className="pilot-tools">
+        <DialogTitle>{t("pilot.home")}</DialogTitle>
+        <button type="button" className="ib" aria-label={t("common.retry")} onClick={refresh}>
+          <RefreshCw size={14} />
+        </button>
+        {settings}
+        <button type="button" className="ib" aria-label={t("common.close")} onClick={onClose}>
+          <X size={16} />
+        </button>
+      </div>
+      {!data && !error && <p className="small">{t("common.loading")}</p>}
+      {desktop && !agent.models?.length && (
+        <button type="button" className="pilot-warning" onClick={profile}>
+          {t("pilot.noModel")} {t("pilot.setup")} <ArrowUpRight size={14} />
+        </button>
+      )}
+      <div className="pilot-actions">
+        <button type="button" onClick={() => draft(t("pilot.draft"))}>
+          <GitBranch />
+          {t("pilot.plan")}
+        </button>
+        {desktop && (
+          <>
+            <button
+              type="button"
+              disabled={busy || agent.paused || !agent.models?.length}
+              onClick={async () => {
+                if (await act({ action: "brief" })) {
+                  openSession(session);
+                  onClose();
+                  toast(t("pilot.briefQueued"));
+                }
+              }}
+            >
+              <NotebookText />
+              {t("pilot.brief")}
+            </button>
+            <button type="button" onClick={() => setDialog("goal")}>
+              <Target />
+              {t("pilot.goal")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                openDesk("memory", { agent: agent.id });
+              }}
+            >
+              <BookHeart />
+              {t("pilot.memory")}
+              {!!data?.reminders && <span className="pilot-count">{data.reminders}</span>}
+            </button>
+          </>
+        )}
+      </div>
+      {error && (
+        <p role="alert" className="pilot-warning">
+          {error}
+        </p>
+      )}
+      {data && (
+        <div className="pilot-board">
+          <div className="pilot-tabs">
+            {(["tasks", "jobs", "workers"] as const).map((k) => (
+              <button
+                type="button"
+                key={k}
+                aria-pressed={tab === k}
+                onClick={() => {
+                  setTab(k);
+                  setAll(false);
+                }}
+              >
+                {t(("pilot." + k) as Key)}
+                <span>{k === "tasks" ? data.signals.length : k === "jobs" ? data.jobs.length : workers.length}</span>
+              </button>
+            ))}
+          </div>
+          {tab === "tasks" &&
+            (data.signals.length ? (
+              data.signals.slice(0, max).map((v, i) => (
+                <button
+                  type="button"
+                  key={i}
+                  className="pilot-line"
+                  onClick={() => {
+                    onClose();
+                    openSession(v.session);
+                    setState({ panelTab: "task", panelOpen: true });
+                  }}
+                >
+                  {v.kind === "goal" ? <Target size={18} /> : <CheckCheck size={18} />}
+                  <span>
+                    <b>{v.title}</b>
+                    <small>{agents[v.agent]?.name ?? v.agent}</small>
+                  </span>
+                  <small className={waiting(v.status) ? "warn" : ""}>{statusLabel(v.status)}</small>
+                  <ChevronRight size={14} />
+                </button>
+              ))
+            ) : (
+              <div className="pilot-empty">
+                <CheckCheck size={21} />
+                <div>
+                  <b>{t("pilot.empty")}</b>
+                  <p>{t("pilot.emptyDesc")}</p>
+                </div>
+              </div>
+            ))}
+          {tab === "workers" && (
+            <>
+              {workers.slice(0, max).map((w) => (
+                <button
+                  type="button"
+                  key={w.id}
+                  className="pilot-line"
+                  disabled={!agents[w.id]}
+                  onClick={() => {
+                    onClose();
+                    openSession(agents[w.id].session);
+                  }}
+                >
+                  {agents[w.id] && <Avatar agent={agents[w.id]} size={30} />}
+                  <span>
+                    <b>{w.name}</b>
+                    <small>{[w.role, w.skills?.join(", "), w.team, t("pilot.score", { n: w.score })].filter(Boolean).join(" · ")}</small>
+                  </span>
+                  <small>{t(w.paused ? "pilot.paused" : w.busy ? "pilot.busy" : "pilot.ready")}</small>
+                  <ChevronRight size={14} />
+                </button>
+              ))}
+              <div className="pilot-line">
+                <Sparkles size={18} />
+                <span>
+                  <b>{t("pilot.temp")}</b>
+                  <small>{t("pilot.auto")}</small>
+                </span>
+              </div>
+            </>
+          )}
+          {tab === "jobs" &&
+            (data.jobs.length ? (
+              data.jobs.slice(0, max).map((j) => (
+                <div className="pilot-line pilot-job" key={j.id}>
+                  <button
+                    type="button"
+                    disabled={!j.childSession}
+                    onClick={() => {
+                      if (j.childSession) {
+                        onClose();
+                        openSession(j.session);
+                        openSubRun(j.childSession);
+                      }
+                    }}
+                  >
+                    <b>{j.title}</b>
+                    <small>
+                      {[
+                        j.after?.length ? j.after.join(" + ") + " → " + j.step : j.step,
+                        j.agent ? (agents[j.agent]?.name ?? j.agent) : t("pilot.temp"),
+                        statusLabel(j.status),
+                        j.reviewed && t("pilot.verified"),
+                        j.attempts > 1 && t("pilot.attempts", { n: j.attempts }),
+                        ...(j.evidence ?? []).map((item) => (item === "answer:matched" || item === "json:matched" ? t("pilot.checked") : item)),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  </button>
+                  {waiting(j.status) && (
+                    <button type="button" className="warn" onClick={() => draft(t("pilot.retryDraft") + "\n" + j.title)}>
+                      <CircleAlert size={14} />
+                      {t("pilot.recover")}
+                    </button>
+                  )}
+                  {desktop &&
+                    !active(j) &&
+                    [1, -1].map((rating) => (
+                      <button
+                        type="button"
+                        className="ib"
+                        key={rating}
+                        disabled={busy}
+                        aria-label={t(rating === 1 ? "pilot.good" : "pilot.bad")}
+                        aria-pressed={j.rating === rating}
+                        onClick={() => void act({ action: "rate", id: j.id, rating: j.rating === rating ? 0 : rating })}
+                      >
+                        {rating === 1 ? <ThumbsUp size={14} /> : <ThumbsDown size={14} />}
+                      </button>
+                    ))}
+                </div>
+              ))
+            ) : (
+              <div className="pilot-empty">
+                <GitBranch size={18} />
+                {t("pilot.noJobs")}
+              </div>
+            ))}
+          {(tab === "tasks" ? data.signals : tab === "workers" ? workers : data.jobs).length > 5 && (
+            <button type="button" className="linkbtn" onClick={() => setAll(!all)}>
+              {t(all ? "pilot.less" : "pilot.viewAll")}
+            </button>
+          )}
+        </div>
+      )}
+      {usage && (
+        <div className="pilot-usage">
+          <span>{t("pilot.usage")}</span>
+          <b>
+            {kfmt(usage.tokens)}
+            {limit > 0 && " / " + kfmt(limit)} tokens
+          </b>
+          <span>{t("pilot.calls", { n: usage.calls })}</span>
+          {usage.calls > usage.unpriced && (
+            <span>
+              {t("pilot.cost")} {fmtUsd(usage.usd)}
+            </span>
+          )}
+          {!!usage.unpriced && <span>{t("pilot.unpriced", { n: usage.unpriced })}</span>}
+          {limit > 0 && usage.tokens >= limit && <span className="warn">{t("pilot.limit")}</span>}
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+function Preferences({
+  data,
+  team,
+  act,
+  busy,
+  close,
+  session,
+}: {
+  session: string;
+  data: Overview;
+  team: string;
+  busy: boolean;
+  act: (body: object) => Promise<{ code?: string } | null>;
+  close: () => void;
+}) {
+  const [prefs, set] = useState(data.settings);
+  const [code, setCode] = useState("");
+  const external = data.workers.filter((w) => w.team !== team);
+  return (
+    <Dialog className="pilot-dialog" portal onClose={close}>
+      <div className="pilot-tools">
+        <DialogTitle>{t("pilot.manage")}</DialogTitle>
+        <button type="button" className="ib" aria-label={t("common.close")} onClick={close}>
+          <X size={16} />
+        </button>
+      </div>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (await act({ action: "settings", settings: prefs })) close();
+        }}
+      >
+        <div className="pilot-options">
+          <div className="pilot-actions">
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                openSession(session);
+                setState({ panelOpen: true, panelTab: "agent" });
+              }}
+            >
+              <Settings2 />
+              {t("pilot.profile")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                close();
+                openSession(session);
+                setState({ panelOpen: true, panelTab: "schedule" });
+              }}
+            >
+              <Bell />
+              {t("pilot.schedule")}
+            </button>
+          </div>
+          <h4>{t("pilot.resources")}</h4>
+          <label>
+            {t("pilot.parallel")}
+            <select value={prefs.parallel} onChange={(e) => set({ ...prefs, parallel: +e.target.value })}>
+              {[1, 2, 3].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("pilot.tokens")}
+            <input
+              required
+              type="number"
+              min={0}
+              max={1000000000}
+              value={prefs.tokenLimit}
+              onChange={(e) => set({ ...prefs, tokenLimit: +e.target.value })}
+            />
+          </label>
+          <p>{t("pilot.limitHint")}</p>
+          {(["economy", "review", "autoBrief"] as const).map((k) => (
+            <label key={k}>
+              {t(k === "economy" ? "pilot.economy" : k === "review" ? "pilot.review" : "pilot.daily")}
+              <input type="checkbox" checked={prefs[k]} onChange={(e) => set({ ...prefs, [k]: e.target.checked })} />
+            </label>
+          ))}
+          {prefs.autoBrief && (
+            <label>
+              {t("pilot.hour")}
+              <select value={prefs.hour} onChange={(e) => set({ ...prefs, hour: +e.target.value })}>
+                {Array.from({ length: 24 }, (_, n) => (
+                  <option value={n} key={n}>
+                    {String(n).padStart(2, "0")}:00
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {external.length > 0 && (
+            <>
+              <h4>{t("pilot.access")}</h4>
+              <p>{t("pilot.grantHint")}</p>
+              {external.map((w) => (
+                <label key={w.id}>
+                  {w.name} · {w.team}
+                  <input
+                    type="checkbox"
+                    checked={w.allowed}
+                    disabled={busy}
+                    onChange={() => void act({ action: "grant", id: w.id, enabled: !w.allowed })}
+                  />
+                </label>
+              ))}
+            </>
+          )}
+          <h4>{t("pilot.pair")}</h4>
+          <p>
+            {t("pilot.pairHint")} {t("pilot.immediate")}
+          </p>
+          <button type="button" className="btn sm" disabled={busy} onClick={async () => setCode((await act({ action: "pair" }))?.code ?? "")}>
+            <Link2 size={14} />
+            {t("pilot.code")}
+          </button>
+          {code && <code>/pair {code}</code>}
+          {data.links.map((link) => (
+            <div key={link.id} className="pilot-line">
+              <span>
+                {link.gateway} · {new Date(link.at).toLocaleString()}
+              </span>
+              <button type="button" className="warn" disabled={busy} onClick={() => void act({ action: "unlink", id: link.id })}>
+                {t("pilot.unlink")}
+              </button>
+            </div>
+          ))}
+        </div>
+        <footer>
+          <button type="button" className="btn" onClick={close}>
+            {t("common.cancel")}
+          </button>
+          <button type="submit" className="btn pri" disabled={busy}>
+            {t("common.save")}
+          </button>
+        </footer>
+      </form>
+    </Dialog>
+  );
+}

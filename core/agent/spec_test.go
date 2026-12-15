@@ -237,3 +237,23 @@ func TestEphemeralDeleteDropsUnusedSession(t *testing.T) {
 		t.Fatalf("used session dropped: %+v %v", m, err)
 	}
 }
+
+func TestPrimaryIdentitySurvivesEditsAndRestart(t *testing.T) {
+	root := t.TempDir()
+	r := startAgents(t, root)
+	a, err := r.Create(agent.Spec{Name: "Owner", Primary: true, Owner: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Update(func(s *agent.Spec) { s.Team = "another" }); err == nil {
+		t.Fatal("moved owner")
+	}
+	if err := a.Update(func(s *agent.Spec) { s.Name = "Assistant"; s.Primary = false }); err != nil {
+		t.Fatal(err)
+	}
+	r = startAgents(t, root)
+	got, ok := r.Get(a.ID())
+	if !ok || !got.Spec().Primary || got.Spec().Name != "Assistant" || r.Delete(got.ID()) == nil {
+		t.Fatal("lost or deleted primary")
+	}
+}

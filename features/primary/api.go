@@ -1,0 +1,108 @@
+package primary
+
+import (
+	"context"
+
+	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/kernel"
+)
+
+type action struct {
+	Action   string   `json:"action"`
+	ID       string   `json:"id"`
+	Enabled  bool     `json:"enabled"`
+	Settings Settings `json:"settings"`
+	Rating   int      `json:"rating"`
+}
+
+func (s *Service) update(b action) (any, error) {
+	switch b.Action {
+	case "pair":
+		return map[string]string{"code": s.issueCode()}, nil
+	case "brief":
+		in, err := s.brief(false)
+		if err != nil {
+			return nil, gateway.Conflict("%v", err)
+		}
+		return map[string]string{"input": in.ID}, nil
+	}
+	var grant string
+	if b.Action == "grant" {
+		a, ok := s.reg.Get(b.ID)
+		if !ok {
+			return nil, gateway.NotFound()
+		}
+		sp := a.Spec()
+		if sp.TeamID() == s.a.Spec().TeamID() || sp.Primary || sp.Ephemeral || sp.Kind != "" {
+			return nil, gateway.BadRequest("invalid specialist")
+		}
+		grant = identity(sp)
+	}
+	err := s.change(func(d *state) error {
+		switch b.Action {
+		case "settings":
+			v := b.Settings
+			if !v.valid() {
+				return gateway.BadRequest("invalid settings")
+			}
+			d.Settings = v
+		case "grant":
+			if b.Enabled {
+				d.Grants[b.ID] = grant
+			} else {
+				delete(d.Grants, b.ID)
+			}
+		case "unlink":
+			for key, l := range d.Links {
+				if l.ID == b.ID {
+					delete(d.Links, key)
+					return nil
+				}
+			}
+			return gateway.NotFound()
+		case "rate":
+			if b.Rating < -1 || b.Rating > 1 {
+				return gateway.BadRequest("invalid rating")
+			}
+			for i, j := range d.Jobs {
+				if j.ID == b.ID {
+					d.Jobs[i].Rating = b.Rating
+					return nil
+				}
+			}
+			return gateway.NotFound()
+		default:
+			return gateway.BadRequest("unknown action")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]bool{"ok": true}, nil
+}
+
+var APIPlugin = kernel.Register(kernel.Spec{Name: "@crewbase/primary-api", Inject: []string{Key, gateway.ServiceKey}, Apply: func(c *kernel.Context) error {
+	g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
+	s := kernel.Use[*Service](c, Key)
+	g.Handle(c, gateway.Route{Method: "GET", Path: "/api/primary", Devices: []string{"mobile"}, Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+		if r.DeviceID != "" {
+			acc, ok := kernel.Lookup[interface{ ChatOwner(string) string }](c, "access")
+			if !ok || acc.ChatOwner(r.DeviceID) != "" {
+				return nil, gateway.NotFound()
+			}
+		}
+		return s.Overview(r.DeviceID == ""), nil
+	}})
+	g.Handle(c, gateway.Route{Method: "POST", Path: "/api/primary", Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+		if r.DeviceID != "" {
+			return nil, gateway.NotFound()
+		}
+		var b action
+		if err := r.Decode(&b); err != nil {
+			return nil, err
+		}
+		return s.update(b)
+	}})
+	return nil
+}})

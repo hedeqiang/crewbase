@@ -148,7 +148,7 @@ func (g *Gateway) AuthorizeInput(in agent.Input) (context.Context, bool) {
 func (g *Gateway) authorizedBinding(in agent.Input) *binding {
 	tag, ok := strings.CutPrefix(in.Tag, "im:"+g.name+":")
 	id, msg, valid := strings.Cut(tag, ":")
-	if !ok || !valid || g.c.Context().Err() != nil || g.cfg.BriefOnly || in.Scope == "" {
+	if !ok || !valid || g.c.Context().Err() != nil || in.Scope == "" {
 		return nil
 	}
 	g.mu.Lock()
@@ -163,7 +163,19 @@ func (g *Gateway) authorizedBinding(in agent.Input) *binding {
 		return nil
 	}
 	a, ok := reg.Get(in.Agent)
-	if !ok || !g.reachable(a) {
+	if !ok {
+		return nil
+	}
+	if g.cfg.BriefOnly {
+		if !a.Spec().Primary || !g.primaryGroup(b.chat, in.SenderID) || in.Personal != "" || in.Mode != agent.ModeReadOnly || len(in.Attachments) > 0 || b.listen != "" || (g.cfg.Team != "" && agent.TeamOf(g.cfg.Team) != a.Spec().TeamID()) {
+			return nil
+		}
+	} else if a.Spec().Primary {
+		p, ok := kernel.Lookup[interface{ Linked(string) bool }](g.c, "primary")
+		if !ok || !g.cfg.RelayReplies || (g.cfg.Team != "" && agent.TeamOf(g.cfg.Team) != a.Spec().TeamID()) || in.Personal != a.PersonalAudience("dm", g.name, b.chat, in.SenderID) || !p.Linked(in.Personal) {
+			return nil
+		}
+	} else if !g.reachable(a) {
 		return nil
 	}
 	if b.listen != "" && b.listen == msg {

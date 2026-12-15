@@ -164,6 +164,7 @@ func (h *handlers) createAgent(_ context.Context, r *gateway.Request) (any, erro
 		return nil, err
 	}
 	spec := b.Spec
+	spec.Primary = false
 	spec.ID, spec.IDHint = "", b.Template
 	// what the server decides, never the client: where the agent
 	// lives, which host and conversation it has, when it was made
@@ -429,8 +430,12 @@ func (h *handlers) patchAgent(_ context.Context, r *gateway.Request) (any, error
 
 // deleteAgent removes an agent.
 func (h *handlers) deleteAgent(_ context.Context, r *gateway.Request) (any, error) {
-	if _, err := h.getAgent(r); err != nil {
+	a, err := h.getAgent(r)
+	if err != nil {
 		return nil, err
+	}
+	if a.Spec().Primary {
+		return nil, gateway.Conflict("the primary assistant cannot be deleted")
 	}
 	return nil, h.agents.Delete(r.Params["id"])
 }

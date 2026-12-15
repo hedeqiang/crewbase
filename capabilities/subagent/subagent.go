@@ -129,6 +129,7 @@ type ReviewData struct {
 
 // Request asks a provider to run one task.
 type Request struct {
+	Coordinated        bool     `json:"-"`
 	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
 	Deliverables       []string `json:"deliverables,omitempty"`
 
@@ -165,6 +166,9 @@ type Request struct {
 	// OnStart, when set, is told the child agent and session as soon as
 	// they exist, before the task runs (to follow it live).
 	OnStart func(child, childSession string) `json:"-"`
+	// OnFinish releases per-session policy in the runner, even if the
+	// caller already returned because its parent was cancelled.
+	OnFinish func(childSession string) `json:"-"`
 }
 
 // Result is the uniform outcome of every provider.

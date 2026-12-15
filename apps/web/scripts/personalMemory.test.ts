@@ -34,3 +34,10 @@ test("a chat receipt only opens entries from that reply", () => {
   assert.equal(result.total, 1);
   assert.equal(result.waiting, 0);
 });
+
+test("the owner's primary assistant follows team switches without bringing other shelves", () => {
+  const pilot = { ...fixture, primary: true, agent: "pilot" };
+  const { focus, available } = personalView([fixture, pilot], "b", "pilot", "", false, String);
+  assert.equal(focus, pilot);
+  assert.deepEqual(available, [pilot]);
+});

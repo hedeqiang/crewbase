@@ -25,6 +25,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/devices"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/features/members"
+	"github.com/hedeqiang/crewbase/features/primary"
 	"github.com/hedeqiang/crewbase/features/router"
 	"github.com/hedeqiang/crewbase/features/routines"
 	"github.com/hedeqiang/crewbase/features/schedule"
@@ -485,4 +486,50 @@ func TestBoardChecksConversationAndRootOnEveryRequest(t *testing.T) {
 	}
 	check(privateChild.ID(), "GET", "", 404)
 	check(privateChild.ID(), "POST", "/tasks", 404)
+}
+
+func TestPrimaryIsPrivateToHostOwner(t *testing.T) {
+	e := astart(t, t.TempDir())
+	for _, plugin := range []kernel.Spec{subagent.Plugin, primary.Plugin, primary.APIPlugin} {
+		if _, err := e.h.Load(plugin, kernel.LoadOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := kernel.Use[*primary.Service](e.h.Root(), primary.Key)
+	a := p.Assistant()
+	if code, out := e.do(t, tok, "GET", "/api/primary", nil); code != 200 || out["agent"] != a.ID() {
+		t.Fatal(code, out)
+	}
+	if code, _ := e.do(t, tok, "DELETE", "/api/agents/"+a.ID(), nil); code != 409 {
+		t.Fatal("deleted primary", code)
+	}
+	if code, out := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "Other", "primary": true}); code != 200 || out["primary"] == true {
+		t.Fatal("client-set primary", code, out)
+	}
+	for _, role := range []string{"member", "admin"} {
+		_, token := e.member(t, role, role)
+		for _, path := range []string{"/api/primary", "/api/agents/" + a.ID(), "/api/sessions/" + a.Spec().Session + "/events"} {
+			if code, _ := e.do(t, token, "GET", path, nil); code != 404 && code != 403 {
+				t.Errorf("access %s %s: %d", role, path, code)
+			}
+		}
+		_, out := e.do(t, token, "GET", "/api/agents", nil)
+		if got := names(out, "agents", "name"); strings.Contains(got, a.Spec().Name) {
+			t.Fatal("private agent visible", role)
+		}
+	}
+	pair, err := e.ds.StartPairing("mobile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	phone, err := e.ds.Redeem(pair.Code, "owner", "ios", "lan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := e.do(t, phone.Token, "GET", "/api/primary", nil); code != 200 {
+		t.Fatal("owner mobile", code)
+	}
+	if code, _ := e.do(t, phone.Token, "POST", "/api/primary", map[string]string{"action": "pair"}); code != 403 {
+		t.Fatal("mobile paired without desktop", code)
+	}
 }

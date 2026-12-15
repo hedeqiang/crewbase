@@ -605,7 +605,7 @@ func (t *bt) vaultFillTool(ctx context.Context, call tools.Call) (tools.Result, 
 	}
 	ap, ok := kernel.Lookup[*approval.Service](t.c, approval.ServiceKey)
 	if !ok || call.Session == nil {
-		return tools.Errorf("vault fill requires interactive user approval"), nil
+		return tools.Errorf("vault fill requires an active session and the approval service"), nil
 	}
 	s, ctx, cancel, err := t.session(ctx, call)
 	if err != nil {
@@ -617,7 +617,7 @@ func (t *bt) vaultFillTool(ctx context.Context, call tools.Call) (tools.Result, 
 		return tools.Errorf(staleMsg, n), nil
 	}
 	curURL, _, _ := s.Location(ctx)
-	d := ap.Ask(ctx, call.Session, approval.Request{
+	d := ap.Authorize(ctx, call.Session, approval.Request{
 		CallID:   call.ID + "~vfill-" + session.NewID("v"),
 		Parent:   call.ID,
 		Session:  call.Session.ID(),
@@ -626,7 +626,7 @@ func (t *bt) vaultFillTool(ctx context.Context, call tools.Call) (tools.Result, 
 		Category: "secret",
 		Summary:  fmt.Sprintf("向 %s 填入保管库密钥 %s", safeURL(curURL), secretRef),
 		Reason:   "Host-side vault fill (plaintext never enters model context)",
-	})
+	}, call.Mode)
 	if d.Outcome != approval.OutcomeAllowedOnce {
 		return tools.Errorf("user declined filling %s into the page", secretRef), nil
 	}
@@ -827,7 +827,7 @@ func (t *bt) tools2() []*tools.Tool {
 		{
 			Name:     ToolVaultFill,
 			Category: tools.CategoryNone,
-			Description: "Fill a password or token input [ref] directly from a user-managed vault secret (vault:crewbase/<name>) after explicit user approval. " +
+			Description: "Fill a password or token input [ref] directly from a user-managed vault secret (vault:crewbase/<name>) under the current authorization policy. " +
 				"The plaintext is injected host-side and NEVER enters model context or logs.",
 			Params: tools.Schema(map[string]any{
 				"ref":        refProp,

@@ -739,6 +739,7 @@ func (s *Service) middleware(ctx context.Context, d *tools.Decision, next kernel
 	case safety:
 		// the provider's own safety check: the person confirms every time,
 		// and only then is the acknowledgement sent back
+		out.HumanRequired = true
 		out.RequireApproval("computer: the model provider asks the user to confirm this action")
 		out.Rememberable, out.ConfirmRemember = false, false
 		cons = true

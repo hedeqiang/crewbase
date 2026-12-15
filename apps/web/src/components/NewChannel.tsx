@@ -36,7 +36,7 @@ function NewChannelDialog() {
   const [made, setMade] = useState(0);
   const nameRef = useRef<HTMLInputElement>(null);
   // a channel lives in one team: the team the sidebar shows
-  const list = useMemo(() => Object.values(agents).filter((a) => a.kind !== "chat" && !a.ephemeral && teamOf(a) === team).sort((a, b) => a.name.localeCompare(b.name)), [agents, team]);
+  const list = useMemo(() => Object.values(agents).filter((a) => a.kind !== "chat" && !a.primary && !a.ephemeral && teamOf(a) === team).sort((a, b) => a.name.localeCompare(b.name)), [agents, team]);
   const folders = useFolders();
   const busyRef = useRef(false);
   busyRef.current = busy;

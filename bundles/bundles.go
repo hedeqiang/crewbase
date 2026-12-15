@@ -58,6 +58,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/openartifact"
 	_ "github.com/hedeqiang/crewbase/features/plugins"
 	_ "github.com/hedeqiang/crewbase/features/preview"
+	_ "github.com/hedeqiang/crewbase/features/primary"
 	_ "github.com/hedeqiang/crewbase/features/providers"
 	_ "github.com/hedeqiang/crewbase/features/proxy"
 	_ "github.com/hedeqiang/crewbase/features/reactions"
@@ -217,6 +218,8 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "routines-api", Name: "@crewbase/routines-api"},
 	{ID: "heartbeat-api", Name: "@crewbase/heartbeat-api"},
 	{ID: "memory-agent-api", Name: "@crewbase/memory-agent-api"},
+	{ID: "primary", Name: "@crewbase/primary"},
+	{ID: "primary-api", Name: "@crewbase/primary-api"},
 	{ID: "agentdocs-api", Name: "@crewbase/agentdocs-api"},
 	// 插件与技能 › 更新: plugins, skills from GitHub, apps Crewbase runs.
 	{ID: "addon-updates", Name: "@crewbase/addon-updates"},
@@ -301,6 +304,8 @@ var Server = kernel.Bundle{Name: "server", Entries: []kernel.Entry{
 	{ID: "taskboard-api", Name: "@crewbase/taskboard-api"},
 	{ID: "heartbeat-api", Name: "@crewbase/heartbeat-api"},
 	{ID: "memory-agent-api", Name: "@crewbase/memory-agent-api"},
+	{ID: "primary", Name: "@crewbase/primary"},
+	{ID: "primary-api", Name: "@crewbase/primary-api"},
 	{ID: "proxy-api", Name: "@crewbase/proxy-api"},
 	{ID: "relay", Name: "@crewbase/relay", Config: map[string]any{"dir": "${root}"}, Disabled: true},
 }}

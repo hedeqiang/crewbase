@@ -218,6 +218,26 @@ var errAudit = errors.New("approval: audit write failed")
 // question and the answer are written to the session log; if either write
 // fails the result is unavailable.
 func (s *Service) Ask(ctx context.Context, ss *session.Session, req Request) Decision {
+	return s.decide(ctx, ss, req, false)
+}
+
+// Authorize handles permission checks, never questions requiring a person's
+// input. The effective mode comes from the caller, not a serialized request.
+// Automatic decisions use the same audit and cancellation checks as Ask, but
+// never create an inbox entry, a session grant or a remembered choice.
+func (s *Service) Authorize(ctx context.Context, ss *session.Session, req Request, mode string) Decision {
+	return s.decide(ctx, ss, req, mode == "host")
+}
+
+const ByFullAccess = "full-access"
+
+// FullAccessPolicy is implemented by the rules engine. Keep administrator
+// requirements and explicit blocks even for direct, non-tool requests.
+type FullAccessPolicy interface {
+	FullAccessPolicy(agent, category string) (blocked, manual bool)
+}
+
+func (s *Service) decide(ctx context.Context, ss *session.Session, req Request, full bool) Decision {
 	if ss == nil || req.CallID == "" {
 		return Decision{Outcome: OutcomeUnavailable, Message: "missing session or call ID"}
 	}
@@ -240,6 +260,20 @@ func (s *Service) Ask(ctx context.Context, ss *session.Session, req Request) Dec
 	}
 	if d, blocked := blockedDecision(ctx, ss); blocked {
 		return s.record(ss, req, d, "")
+	}
+	if full {
+		blocked, manual := req.Category == "payment", false
+		if rules, ok := kernel.Lookup[FullAccessPolicy](s.host.Root(), "rules"); ok {
+			deny, require := rules.FullAccessPolicy(req.Agent, req.Category)
+			blocked = blocked || deny
+			manual = require
+		}
+		if blocked {
+			return s.record(ss, req, Decision{Outcome: OutcomeRejected, By: "policy", Message: "action blocked by policy"}, "")
+		}
+		if !manual {
+			return s.record(ss, req, Decision{Outcome: OutcomeAllowedOnce, By: ByFullAccess}, "")
+		}
 	}
 	// Responders that take answers from elsewhere (the inbox) are ready
 	// before the question is announced: a client that answers the moment it

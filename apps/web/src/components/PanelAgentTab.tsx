@@ -317,12 +317,12 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
         <AgentMemories agent={agent} />
       </Suspense>
       <WorkNotes agent={agent} />
-      <div className="pn-del">
+      {!agent.primary && <div className="pn-del">
         <button className="btn dng" type="button" disabled={deleting} onClick={del}>
           <Trash size={13} />
           {agent.kind === "chat" ? t("chat.delete") : t("panel.deleteAgent")}
         </button>
-      </div>
+      </div>}
     </>
   );
 }

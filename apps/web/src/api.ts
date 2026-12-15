@@ -818,7 +818,7 @@ export interface PersonalSummary {
 export interface PersonalItem {
   input: string;
   id: string;
-  kind: "preference" | "profile" | "decision" | "fact" | "pending";
+  kind: "preference" | "profile" | "project" | "episode" | "experience" | "decision" | "fact" | "pending";
   text: string;
   session: string;
   saved: string;
@@ -828,6 +828,7 @@ export interface PersonalItem {
 }
 
 export interface PersonalShelf {
+  primary?: boolean;
   shared: boolean;
   agent: string;
   team: string;

@@ -313,10 +313,21 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		}
 	} else {
 		a, ok := r.agents.Get(req.Agent)
-		if !ok || a.IsChat() {
+		if !ok || a.IsChat() || a.Spec().Primary {
 			return subagent.Result{}, fmt.Errorf("unknown agent %q", req.Agent)
 		}
-		if parent != nil && (a.Spec().Ephemeral || a.Spec().TeamID() != parent.Spec().TeamID()) {
+		// Only the owner coordinator may bridge teams. Never fork a
+		// private conversation or pass a model-controlled grant.
+		allowed := false
+		if parent != nil && parent.Spec().Primary && !fork && pss != nil && req.Coordinated {
+			if grants, ok := kernel.Lookup[interface{ Allows(string, string) bool }](r.c, "primary"); ok {
+				allowed = grants.Allows(pss.ID(), a.ID())
+			}
+			if !allowed {
+				return subagent.Result{}, errors.New("coordination permission changed")
+			}
+		}
+		if parent != nil && (a.Spec().Ephemeral || (!allowed && a.Spec().TeamID() != parent.Spec().TeamID())) {
 			return subagent.Result{}, errors.New("delegate requires a permanent teammate")
 		}
 		if req.Revision != nil && req.Revision.Previous != "" && a.Paused() {
@@ -368,6 +379,9 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 	}
 
 	after := css.LastSeq()
+	if req.OnFinish != nil {
+		defer req.OnFinish(css.ID())
+	}
 	if req.OnStart != nil {
 		req.OnStart(child.ID(), css.ID())
 	}
@@ -831,12 +845,15 @@ func clipText(s string, n int) string {
 func Team(agents *agent.Registry, self string) string {
 	team := agent.DefaultTeam
 	if me, ok := agents.Get(self); ok {
+		if me.Spec().Primary {
+			return ""
+		} // its private coordinator supplies the authorized roster
 		team = me.Spec().TeamID()
 	}
 	var lines []string
 	for _, a := range agents.List() {
 		s := a.Spec()
-		if s.ID == self || s.Kind == agent.KindChat || s.Ephemeral || s.TeamID() != team {
+		if s.Primary || s.ID == self || s.Kind == agent.KindChat || s.Ephemeral || s.TeamID() != team {
 			continue
 		}
 		line := fmt.Sprintf("- %s (id %s)", s.Name, s.ID)

@@ -133,20 +133,21 @@ func platform(id string) (Platform, bool) {
 
 // Gateway is one configured gateway (no token values).
 type Gateway struct {
-	Approvers    []string            `json:"approvers"`
-	ChatUsers    map[string][]string `json:"chatUsers,omitempty"`
-	AllowChats   []string            `json:"allowChats,omitempty"`
-	BriefOnly    bool                `json:"briefOnly,omitempty"`
-	ID           string              `json:"id"`
-	Platform     string              `json:"platform"`
-	Channel      string              `json:"channel"`
-	AllowUsers   []string            `json:"allowUsers"`
-	AppID        string              `json:"appId,omitempty"`
-	Region       string              `json:"region,omitempty"` // platforms with regions (飞书 / Lark)
-	RelayReplies bool                `json:"relayReplies"`
-	Approvals    bool                `json:"approvals"`
-	Enabled      bool                `json:"enabled"`
-	Created      time.Time           `json:"created"`
+	Approvers     []string            `json:"approvers"`
+	ChatUsers     map[string][]string `json:"chatUsers,omitempty"`
+	AllowChats    []string            `json:"allowChats,omitempty"`
+	PrimaryGroups []string            `json:"primaryGroups,omitempty"`
+	BriefOnly     bool                `json:"briefOnly,omitempty"`
+	ID            string              `json:"id"`
+	Platform      string              `json:"platform"`
+	Channel       string              `json:"channel"`
+	AllowUsers    []string            `json:"allowUsers"`
+	AppID         string              `json:"appId,omitempty"`
+	Region        string              `json:"region,omitempty"` // platforms with regions (飞书 / Lark)
+	RelayReplies  bool                `json:"relayReplies"`
+	Approvals     bool                `json:"approvals"`
+	Enabled       bool                `json:"enabled"`
+	Created       time.Time           `json:"created"`
 	// Listen: an agent follows the channel without being @'d.
 	Listen *im.Listen `json:"listen,omitempty"`
 	// Team: only this team's agents can be addressed from the chat.
@@ -157,20 +158,21 @@ type Gateway struct {
 
 // Input creates or edits a gateway; tokens are write-only.
 type Input struct {
-	Approvers    []string            `json:"approvers"`
-	ChatUsers    map[string][]string `json:"chatUsers,omitempty"`
-	AllowChats   []string            `json:"allowChats"`
-	BriefOnly    *bool               `json:"briefOnly"`
-	Platform     string              `json:"platform"`
-	Channel      string              `json:"channel"`
-	AllowUsers   []string            `json:"allowUsers"`
-	AppID        string              `json:"appId"`
-	Region       string              `json:"region"` // "" = unchanged (new gateway: the default)
-	RelayReplies *bool               `json:"relayReplies"`
-	Approvals    *bool               `json:"approvals"`
-	Enabled      *bool               `json:"enabled"`
-	BotToken     string              `json:"botToken"`
-	AppToken     string              `json:"appToken"`
+	Approvers     []string            `json:"approvers"`
+	ChatUsers     map[string][]string `json:"chatUsers,omitempty"`
+	AllowChats    []string            `json:"allowChats"`
+	PrimaryGroups []string            `json:"primaryGroups,omitempty"`
+	BriefOnly     *bool               `json:"briefOnly"`
+	Platform      string              `json:"platform"`
+	Channel       string              `json:"channel"`
+	AllowUsers    []string            `json:"allowUsers"`
+	AppID         string              `json:"appId"`
+	Region        string              `json:"region"` // "" = unchanged (new gateway: the default)
+	RelayReplies  *bool               `json:"relayReplies"`
+	Approvals     *bool               `json:"approvals"`
+	Enabled       *bool               `json:"enabled"`
+	BotToken      string              `json:"botToken"`
+	AppToken      string              `json:"appToken"`
 	// Listen sets listening in; an empty agent turns it off. nil = unchanged.
 	Listen *im.Listen `json:"listen"`
 	// Team binds the chat to a team ("" = any agent). nil = unchanged.
@@ -275,7 +277,7 @@ func (s *Service) mount(g Gateway) {
 		return
 	}
 	cfg := map[string]any{
-		"approvers": g.Approvers, "chatUsers": g.ChatUsers, "allowChats": g.AllowChats, "briefOnly": g.BriefOnly,
+		"approvers": g.Approvers, "chatUsers": g.ChatUsers, "allowChats": g.AllowChats, "briefOnly": g.BriefOnly, "primaryGroups": g.PrimaryGroups,
 		"name": g.ID, "channel": g.Channel, "allowUsers": g.AllowUsers, "relayReplies": g.RelayReplies,
 		"approvals": g.Approvals, "botTokenRef": botRef(g.ID), "stateDir": filepath.Dir(s.path),
 	}
@@ -354,6 +356,9 @@ func (s *Service) Save(id string, in Input) (View, error) {
 	if in.AllowChats != nil {
 		g.AllowChats = cleanUsers(in.AllowChats)
 	}
+	if in.PrimaryGroups != nil {
+		g.PrimaryGroups = cleanUsers(in.PrimaryGroups)
+	}
 	if in.BriefOnly != nil {
 		g.BriefOnly = *in.BriefOnly
 	}
@@ -408,6 +413,11 @@ func (s *Service) Save(id string, in Input) (View, error) {
 			l.Agent = strings.TrimSpace(l.Agent)
 			l.Keywords = cleanUsers(l.Keywords) // same splitting: commas, spaces
 			g.Listen = &l
+		}
+	}
+	for _, chat := range g.PrimaryGroups {
+		if !g.BriefOnly || !slices.Contains(g.AllowChats, chat) || len(g.ChatUsers[chat]) == 0 || len(g.AllowUsers) == 0 {
+			return View{}, errors.New("primary groups require a restricted Feishu gateway, explicit chats and members")
 		}
 	}
 	if g.BriefOnly {

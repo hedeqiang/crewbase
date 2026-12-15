@@ -14,6 +14,10 @@ import (
 // The fast path deliberately recognizes statements, not quoted messages,
 // pasted logs, questions, completed actions or inferred preferences.
 var (
+	personalListOnly   = regexp.MustCompile(`(?i)^(?:请|帮我|请帮我)?(?:记在|记到|记入|加入|添加到|放到)(?:我的)?个人待办(?:里|中|清单)?(?:[，, ]*(?:不|不要|不用)联系任何人)?$`)
+	projectNote        = regexp.MustCompile(`(?i)^(本项目|当前项目|这个项目|项目约定|in this project[ ,]|this project )`)
+	episodeNote        = regexp.MustCompile(`(?i)^(上次我(?:们)?|我(?:们)?曾经|上次会议|last time (?:we|i) |we previously )`)
+	lessonNote         = regexp.MustCompile(`(?i)^(我(?:们)?的经验是|经验总结|复盘结论|上次的教训|lesson learned|in my experience[, ])`)
 	sharedRequest      = regexp.MustCompile(`(?i)^(?:(?:请|帮我|请帮我)?(?:将.{1,80})?(?:写入|写到|保存到|记入|记录到|加入|添加到|更新)|(?:please )?(?:save|write|add|update)(?: this)?(?: to| in)? (?:the )?)\s*(工作区记忆|团队记忆|workspace memory|team memory|memory\.md|team\.md)`)
 	personalQuestion   = regexp.MustCompile(`(?i)^(?:我叫(?:什么|啥|谁)|我的名字是(?:什么|啥)|我喜欢什么|我习惯什么|我负责什么|我是什么|我是谁|我从事什么|what(?:'s| is) my |who am i|do you remember)`)
 	statementPrefix    = regexp.MustCompile(`(?i)^(?:(?:请|帮我)?记住(?:一下)?|更正(?:一下)?|纠正一下|(?:please )?remember (?:that )?|actually)[，,：: ]*`)
@@ -39,6 +43,10 @@ func candidateInput(text string) bool {
 }
 
 func extractPersonal(text string, now time.Time) []personalItem {
+	return extractNotes(text, now, false)
+}
+
+func extractNotes(text string, now time.Time, primary bool) []personalItem {
 	text = strings.TrimSpace(text)
 	if !candidateInput(text) {
 		return nil
@@ -53,12 +61,21 @@ func extractPersonal(text string, now time.Time) []personalItem {
 		if statement == "" || personalQuestion.MatchString(statement) || ephemeral.MatchString(statement) {
 			continue
 		}
+		if personalListOnly.MatchString(line) {
+			continue
+		}
 		item := personalItem{Text: line}
 		switch {
 		case pendingIntent.MatchString(line) && !resolved.MatchString(line) && !newProgress.MatchString(line):
 			item.Kind = "pending"
 			at := reviewTime(line, now)
 			item.Due = &at
+		case primary && projectNote.MatchString(statement):
+			item.Kind = "project"
+		case primary && episodeNote.MatchString(statement):
+			item.Kind = "episode"
+		case primary && lessonNote.MatchString(statement):
+			item.Kind = "experience"
 		case personalProfile.MatchString(statement):
 			item.Kind = "profile"
 		case personalPreference.MatchString(statement):
@@ -202,4 +219,18 @@ func selectPersonal(items []personalItem, query string, now time.Time) []recallN
 	}
 	slices.SortStableFunc(out, func(a, b recallNote) int { return b.score - a.score })
 	return out[:min(5, len(out))]
+}
+
+// A standalone storage instruction is not a second commitment. Explicit
+// private-list requests must not create workspace files or automation.
+func privateListRequest(text string) bool {
+	if !strings.Contains(text, "个人待办") {
+		return false
+	}
+	for _, line := range sentenceSplit.Split(text, -1) {
+		if personalListOnly.MatchString(strings.TrimSpace(line)) {
+			return true
+		}
+	}
+	return false
 }

@@ -10,6 +10,7 @@ import { Skeleton } from "./Skeleton";
 import { Avatar } from "./Avatar";
 
 const labels: Record<PersonalItem["kind"], Key> = {
+  project: "pm.project", episode: "pm.episode", experience: "pm.experience",
   preference: "pm.preference", profile: "pm.profile", decision: "pm.decision", fact: "pm.fact", pending: "pm.pending",
 };
 

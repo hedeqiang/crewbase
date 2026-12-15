@@ -362,7 +362,7 @@ func TestPostExecuteRunsOnCancelledCtxAndSkipsResultOnCallAppendFailure(t *testi
 }
 
 func TestParkedGrantRechecksScope(t *testing.T) {
-	for _, change := range []string{"unchanged", "workspace", "policy", "mode", "deleted", "unloaded", "audit", "other input"} {
+	for _, change := range []string{"unchanged", "workspace", "policy", "mode", "full-access", "deleted", "unloaded", "audit", "other input"} {
 		t.Run(change, func(t *testing.T) {
 			h, reg, ss := setup(t)
 			h.Load(greetTool, kernel.LoadOptions{})
@@ -401,6 +401,8 @@ func TestParkedGrantRechecksScope(t *testing.T) {
 			case "workspace":
 				c.Workspace = "a different directory"
 			case "mode":
+				c.Mode = "ask"
+			case "full-access":
 				c.Mode = "host"
 			case "policy":
 				ss.MustAppend(session.TypeApprovalPolicy, "", approval.PolicyData{Policy: approval.PolicyNever})
@@ -422,6 +424,14 @@ func TestParkedGrantRechecksScope(t *testing.T) {
 			}
 			select {
 			case result := <-done:
+				if change == "full-access" {
+					ev, _ := ss.Last(session.TypeApprovalDecided)
+					var dd approval.DecidedData
+					if result.Denied || ev.Decode(&dd) != nil || dd.GrantedByCall != "" || dd.By != approval.ByFullAccess || dd.CallID != c.ID || len(inbox.Pending()) != 0 {
+						t.Fatal("must use current mode without consuming old grant", result, dd)
+					}
+					return
+				}
 				if change != "unchanged" {
 					if !result.Denied {
 						t.Fatal(result)

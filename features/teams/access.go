@@ -102,7 +102,7 @@ func (s *Service) CanManage(w Who, team string) bool {
 // AgentVisible reports whether w sees agent a.
 func (s *Service) AgentVisible(w Who, a *agent.Agent) bool {
 	sp := a.Spec()
-	if sp.Kind == agent.KindChat {
+	if sp.Primary || sp.Kind == agent.KindChat {
 		owner := sp.Owner
 		if owner == "" {
 			owner = "owner"
@@ -120,7 +120,7 @@ func (s *Service) AgentVisible(w Who, a *agent.Agent) bool {
 // agentAct reports whether w may act on agent a.
 func (s *Service) agentAct(w Who, a *agent.Agent) bool {
 	sp := a.Spec()
-	if sp.Kind == agent.KindChat {
+	if sp.Primary || sp.Kind == agent.KindChat {
 		return s.AgentVisible(w, a)
 	}
 	return s.CanAct(w, sp.TeamID())

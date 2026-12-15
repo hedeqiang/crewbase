@@ -48,6 +48,9 @@ func (g *Gateway) reserveBrief(b *binding, id string) error {
 }
 
 func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief.Scope, question string) {
+	// The publishing agent owns this grant. Group users and primary never
+	// convey their own mode to another agent. Upgrades do not apply retroactively.
+	initialMode := a.Mode()
 	g.c.Go(func(ctx context.Context) {
 		scheduled := scope.Day != ""
 		timeout := 10 * time.Minute
@@ -115,23 +118,35 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 		if ok {
 			for _, ref := range a.Spec().Models {
 				adapter, ok := registry.Get(ref.Provider)
-				if !ok || adapter.Kind() != "local" || registry.ModelOff(ref) {
+				if !ok || registry.ModelOff(ref) {
+					continue
+				}
+				checklist := ref.Provider == "magpie" && g.primaryChat(b.chat)
+				if !checklist && adapter.Kind() != "local" {
 					continue
 				}
 				mctx, stop := context.WithTimeout(ctx, 90*time.Second)
-				suggest := brief.Suggest
-				if draft.Governed {
-					suggest = brief.SuggestMetric
+				switch {
+				case checklist:
+					advice, err = brief.SuggestChecklist(mctx, adapter, ref.Model, draft.Governed)
+				case draft.Governed:
+					advice, err = brief.SuggestMetric(mctx, adapter, ref.Model, draft.Facts)
+				default:
+					advice, err = brief.Suggest(mctx, adapter, ref.Model, draft.Facts)
 				}
-				advice, err = suggest(mctx, adapter, ref.Model, draft.Facts)
 				stop()
 				if err == nil {
 					break
 				}
+				g.log.Warn("brief recommendation failed", "provider", ref.Provider, "model", ref.Model)
 			}
 		}
 		if advice == "" {
-			reply("本机模型未能生成核查建议，请检查智能体的本地模型后重试。")
+			if g.primaryChat(b.chat) {
+				reply("未能生成核查建议，请检查简报智能体的模型后重试。")
+			} else {
+				reply("本机模型未能生成核查建议，请检查智能体的本地模型后重试。")
+			}
 			return
 		}
 		if !ds.BriefAllowed(draft.Scope) {
@@ -146,16 +161,21 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 		body := draft.Facts + "\n\n建议核查：" + advice
 		call := session.NewID("brief")
 		summary := fmt.Sprintf("将「%s」简报发回飞书群 %s", metric, b.chat)
+		mode := agent.Stricter(initialMode, a.Mode())
+		// Merely mentioning another full-access agent must not authorize publishing.
+		if mode == agent.ModeHost && g.cfg.DefaultAgent != a.ID() {
+			mode = agent.ModeSandbox
+		}
 		if scheduled {
 			if ctx.Err() != nil || !g.recordRun(scope, "pending") {
 				return
 			}
 			summary = fmt.Sprintf("定时简报 · %s · 将「%s」发到飞书群 %s", scope.Day, metric, b.chat)
-		} else {
+		} else if mode != agent.ModeHost {
 			reply("已生成简报草稿，请在 Crewbase 桌面端核对并批准后发送。")
 		}
-		decision := svc.Ask(ctx, ss, approval.Request{DesktopOnly: true, CallID: call, Session: b.session, Agent: a.ID(), Tool: briefTool, Category: "publish",
-			Summary: summary, Reason: "仅本次发送 · 查询结果 " + draft.Evidence, Preview: body})
+		decision := svc.Authorize(ctx, ss, approval.Request{DesktopOnly: true, CallID: call, Session: b.session, Agent: a.ID(), Tool: briefTool, Category: "publish",
+			Summary: summary, Reason: "仅本次发送 · 查询结果 " + draft.Evidence, Preview: body}, mode)
 		if decision.Outcome != approval.OutcomeAllowedOnce || ctx.Err() != nil {
 			if scheduled {
 				g.recordRun(scope, "withheld")
@@ -173,6 +193,7 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 		}
 		job := g.newDelivery(b, in.MessageID, []string{body})
 		job.Brief = &draft.Scope
+		job.AutoBrief = decision.By == approval.ByFullAccess
 		job.ID = call
 		g.queueDelivery(job, b, nil)
 	})

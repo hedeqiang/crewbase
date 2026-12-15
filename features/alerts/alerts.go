@@ -36,15 +36,13 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		// Waiting on a person shows amber everywhere (docs/03 §7).
 		approval.Decided.Listen(c, func(d approval.DecidedData) {
-			for _, a := range agents.List() {
-				if st, detail := a.Status(); st == agent.StatusWaiting && detail == "approval:"+d.CallID {
-					a.SetStatus(agent.StatusRunning, "")
-				}
+			if a, ok := agents.Get(d.Agent); ok {
+				a.SetApprovalWaiting(d.Session, d.CallID, false)
 			}
 		})
 		approval.Asked.Listen(c, func(r approval.Request) {
 			if a, ok := agents.Get(r.Agent); ok {
-				a.SetStatusIn(agent.StatusWaiting, "approval:"+r.CallID, r.Session)
+				a.SetApprovalWaiting(r.Session, r.CallID, true)
 			}
 			// The originating gateway handles its own approval card. Generic
 			// reminders must not copy its summary into other chats.

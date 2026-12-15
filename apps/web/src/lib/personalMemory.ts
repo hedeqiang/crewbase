@@ -11,7 +11,7 @@ export function personalView(
   label: (kind: PersonalItem["kind"]) => string,
   turn?: string,
 ) {
-  const available = shelves.filter((s) => s.team === team)
+  const available = shelves.filter((s) => s.primary || s.team === team)
     .sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name));
   const focus = available.length === 1 ? available[0] : available.find((s) => s.agent === selected);
   const scope = focus ? [focus] : available;

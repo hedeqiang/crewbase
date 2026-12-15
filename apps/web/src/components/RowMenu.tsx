@@ -1,5 +1,5 @@
-import { Archive, ArrowUpToLine, Repeat, Bot, Check, Folder, FolderInput, FolderMinus, FolderPlus, Hash, MessageSquare, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { ListChecks, Settings2, Archive, ArrowUpToLine, Repeat, Bot, Check, Folder, FolderInput, FolderMinus, FolderPlus, Hash, MessageSquare, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { Suspense, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { API, type AgentView, type SessionMeta } from "../api";
 import { t } from "../i18n";
@@ -11,6 +11,10 @@ import { Avatar } from "./Avatar";
 import { confirmDialog } from "./Confirm";
 import { Dialog } from "./Dialog";
 import { errMsg } from "../lib/errors";
+
+import { lazyRetry } from "../lib/chunks";
+
+const PrimaryPanel = lazyRetry(() => import("./PrimaryPanel"));
 
 type Target = { kind: "agent"; agent: AgentView } | { kind: "channel"; meta: SessionMeta } | { kind: "folder"; name: string };
 
@@ -55,6 +59,9 @@ export function RowMenuButton({ target }: { target: Target }) {
 
 /** Mounted once (in the session list): the menu and its small dialogs. */
 export function RowMenuHost() {
+  const [panel, setPanel] = useState<"overview" | "settings" | null>(null);
+  const primary = useStore((s) => panel ? Object.values(s.agents).find((a) => a.primary) : undefined);
+  const desktopTier = useStore((s) => s.tier === "desktop");
   const [open, setOpen] = useState<Open | null>(null);
   const [dialog, setDialog] = useState<{ kind: DialogKind; target: Target } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -127,8 +134,13 @@ export function RowMenuHost() {
           </>
         ) : (
           <>
+            {tg.kind === "agent" && tg.agent.primary && <>
+              {item(<ListChecks size={15} />, t("pilot.home"), () => setPanel("overview"))}
+              {desktopTier && item(<Settings2 size={15} />, t("pilot.manage"), () => setPanel("settings"))}
+              <div className="msep" />
+            </>}
             {item(<Pencil size={15} />, t("rm.rename"), () => setDialog({ kind: "rename", target: tg }))}
-            {item(<FolderInput size={15} />, t("rm.move"), () => setDialog({ kind: "move", target: tg }))}
+            {!(tg.kind === "agent" && tg.agent.primary) && item(<FolderInput size={15} />, t("rm.move"), () => setDialog({ kind: "move", target: tg }))}
             {item(<Repeat size={15} />, t("c2r.menu"), () => {
               const sid = tg.kind === "agent" ? tg.agent.session : tg.meta.id;
               if (!sid) return;
@@ -145,14 +157,19 @@ export function RowMenuHost() {
                   });
                 });
               })}
-            <div className="msep" />
-            {item(<Trash2 size={15} />, tg.kind === "agent" ? (isChat(tg.agent) ? t("rm.deleteChat") : t("rm.deleteAgent")) : t("rm.deleteChannel"), () => setDialog({ kind: "delete", target: tg }), true)}
+            {!(tg.kind === "agent" && tg.agent.primary) && <div className="msep" />}
+            {!(tg.kind === "agent" && tg.agent.primary) && item(<Trash2 size={15} />, tg.kind === "agent" ? (isChat(tg.agent) ? t("rm.deleteChat") : t("rm.deleteAgent")) : t("rm.deleteChannel"), () => setDialog({ kind: "delete", target: tg }), true)}
           </>
         )}
       </div>
     );
   };
 
+  if (panel && primary) return (
+    <Suspense fallback={null}>
+      <PrimaryPanel agent={primary} initial={panel} onClose={() => setPanel(null)} />
+    </Suspense>
+  );
   if (!open && !dialog) return null;
   return createPortal(
     <>
@@ -197,7 +214,7 @@ function AddToFolder({ folder, onClose }: { folder: string; onClose: () => void 
   const [busy, setBusy] = useState(false);
   const rows = [
     ...Object.values(agents)
-      .filter((a) => teamOf(a) === team && (a.folder ?? "") !== folder)
+      .filter((a) => !a.primary && teamOf(a) === team && (a.folder ?? "") !== folder)
       .map((a) => ({ id: "a:" + a.id, name: a.kind === "chat" ? chatTitle(a, summaries[a.session]?.topic) : a.name, sub: a.folder || t("rm.topLevel"), agent: a })),
     ...Object.values(sessions)
       .filter((m) => m.kind === "channel" && teamOf(m) === team && (m.folder ?? "") !== folder)

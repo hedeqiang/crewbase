@@ -129,7 +129,7 @@ func (s *Service) Create(name string, members []string, folder, by string) (View
 		a, ok := s.agents.Get(m)
 		if !ok {
 			return View{}, fmt.Errorf("unknown agent %q", m)
-		} else if a.IsChat() {
+		} else if a.IsChat() || a.Spec().Primary {
 			return View{}, fmt.Errorf("%q is a chat, not an agent; chats cannot join channels", m)
 		}
 		// a channel lives in one team: its members' team
@@ -399,6 +399,10 @@ func (s *Service) postMany(ss *session.Session, id, text, from, mode string, tar
 // HandOver moves ownership from the current owner to `to`, recording the
 // note and file references, and queues the receiver to continue.
 func (s *Service) HandOver(ctx context.Context, h Handover) (Handover, error) {
+	return s.handOver(ctx, h, "")
+}
+
+func (s *Service) handOver(ctx context.Context, h Handover, mode string) (Handover, error) {
 	ss, err := s.channel(h.Channel)
 	if err != nil {
 		return h, err
@@ -442,11 +446,11 @@ func (s *Service) HandOver(ctx context.Context, h Handover) (Handover, error) {
 		}
 		// Do not hold the service lock while a person decides.
 		s.mu.Unlock()
-		d := svc.Ask(ctx, ss, approval.Request{
+		d := svc.Authorize(ctx, ss, approval.Request{
 			CallID: fmt.Sprintf("handover/%s/%d", ss.ID(), ss.LastSeq()), Session: ss.ID(), Agent: h.From,
 			Tool: "handover", Category: "handover", Reason: reason,
 			Summary: fmt.Sprintf("@%s → @%s · %s", h.From, h.To, h.Note),
-		})
+		}, mode)
 		if d.Outcome != approval.OutcomeAllowedOnce {
 			msg := string(d.Outcome)
 			if d.Message != "" {
@@ -584,7 +588,7 @@ func (s *Service) AddMember(id, agentID string) error {
 	}
 	if a, ok := s.agents.Get(agentID); !ok {
 		return fmt.Errorf("unknown agent %q", agentID)
-	} else if a.IsChat() {
+	} else if a.IsChat() || a.Spec().Primary {
 		return fmt.Errorf("%q is a chat, not an agent; chats cannot join channels", agentID)
 	} else if a.Spec().TeamID() != agent.TeamOf(ss.Meta().Team) {
 		return fmt.Errorf("%s 在另一个团队，先把它移到这个频道所在的团队", a.Spec().Name)
@@ -629,7 +633,7 @@ func (s *Service) handoverTool() *tools.Tool {
 			if err := call.Decode(&args); err != nil {
 				return tools.Errorf("bad arguments: %v", err), nil
 			}
-			h, err := s.HandOver(ctx, Handover{Channel: call.Session.ID(), From: call.Agent, To: args.To, Note: args.Note, Files: args.Files})
+			h, err := s.handOver(ctx, Handover{Channel: call.Session.ID(), From: call.Agent, To: args.To, Note: args.Note, Files: args.Files}, call.Mode)
 			if err != nil {
 				return tools.Errorf("handover failed: %v", err), nil
 			}

@@ -529,3 +529,35 @@ func TestAskAndFullAccessModesInPipeline(t *testing.T) {
 		t.Fatalf("host mode must still respect explicit block: %+v", exe)
 	}
 }
+
+func TestFullAccessDynamicChecksDoNotPersist(t *testing.T) {
+	h, reg, ss, inbox, _ := setup(t, nil)
+	checked, granted := 0, 0
+	tools.PreExecute.Use(h.Root(), func(ctx context.Context, d *tools.Decision, next kernel.Next[*tools.Decision, *tools.Decision]) (*tools.Decision, error) {
+		d.RequireApproval("site or app permission")
+		d.OnApproved = func(bool) { granted++ }
+		d.Recheck = func(context.Context) error { checked++; return nil }
+		return next(ctx, d)
+	})
+	c := mkcall(ss, "kai", "do-read")
+	c.Mode = "host"
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	result := reg.Run(ctx, h.Root(), c)
+	if result.Result.Content != "did read" || result.Parked || checked != 1 || granted != 0 || len(inbox.Pending()) != 0 {
+		t.Fatal(result, checked, granted)
+	}
+	if _, ok := ss.Last(session.TypeApprovalAsked); ok {
+		t.Fatal("posted a prompt")
+	}
+	ev, _ := ss.Last(session.TypeApprovalDecided)
+	var d approval.DecidedData
+	if ev.Decode(&d) != nil || d.By != approval.ByFullAccess || d.Remember {
+		t.Fatal(d)
+	}
+	ss.MustAppend(session.TypeApprovalPolicy, "", approval.PolicyData{Policy: approval.PolicyNever})
+	c.ID = session.NewID("blocked")
+	if got := reg.Run(ctx, h.Root(), c); !got.Denied || checked != 1 {
+		t.Fatal(got)
+	}
+}

@@ -30,7 +30,9 @@ const (
 
 // Spec is the persisted definition of an agent.
 type Spec struct {
-	ID string `json:"id"`
+	// Primary identifies the private, persistent assistant of the host owner.
+	Primary bool   `json:"primary,omitempty"`
+	ID      string `json:"id"`
 	// IDHint, when set at creation, names the id instead of the name (a
 	// template's key); not stored.
 	IDHint       string         `json:"-"`
@@ -207,6 +209,7 @@ type Agent struct {
 	// id and created never change (Update keeps them), so they are read
 	// without mu; spec is replaced as a whole by Update
 	id      string
+	primary bool
 	created time.Time
 
 	mu            sync.Mutex
@@ -436,6 +439,32 @@ func (a *Agent) SetStatusIn(s Status, detail, sessionID string) {
 	}
 }
 
+// SetApprovalWaiting only changes the active turn that owns the request.
+// Standalone reports and late decisions on parked calls have no running
+// turn to resume. Check and update together so a finished turn stays idle.
+func (a *Agent) SetApprovalWaiting(sid, callID string, waiting bool) {
+	a.mu.Lock()
+	if sid == "" || callID == "" || a.curInput == "" || a.curSession != sid {
+		a.mu.Unlock()
+		return
+	}
+	want := StatusWaiting
+	detail := "approval:" + callID
+	if !waiting {
+		if a.status != StatusWaiting || a.detail != detail || a.statusSession != sid {
+			a.mu.Unlock()
+			return
+		}
+		want, detail = StatusRunning, ""
+	} else if a.status != StatusRunning && a.status != StatusWaiting {
+		a.mu.Unlock()
+		return
+	}
+	a.status, a.detail, a.statusSession = want, detail, sid
+	a.mu.Unlock()
+	StatusChanged.Emit(a.ctx, StatusEvent{Agent: a.id, Status: want, Detail: detail, Session: sid})
+}
+
 // StatusSession returns the session the current status concerns.
 func (a *Agent) StatusSession() string {
 	a.mu.Lock()
@@ -464,6 +493,11 @@ func (a *Agent) Update(fn func(*Spec)) error {
 	a.mu.Unlock()
 	s := base
 	fn(&s)
+	s.Primary = base.Primary
+	if s.Primary && (s.Team != base.Team || s.Owner != base.Owner) {
+		a.persistMu.Unlock()
+		return fmt.Errorf("the primary assistant stays with its owner")
+	}
 	s.ID, s.Session, s.Created, s.Kind = a.id, base.Session, base.Created, base.Kind
 	if s.Kind == KindChat {
 		s.Role = "" // a chat stays a chat

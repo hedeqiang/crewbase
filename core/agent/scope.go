@@ -50,7 +50,12 @@ func (a *Agent) PersonalAudience(kind string, identity ...string) string {
 			return ""
 		}
 	}
-	b, _ := json.Marshal([]any{sp.ID, sp.Created, sp.TeamID(), a.ProjectDir()})
+	project := a.ProjectDir()
+	// Primary memory belongs to its owner across project switches.
+	if sp.Primary {
+		project = ""
+	}
+	b, _ := json.Marshal([]any{sp.ID, sp.Created, sp.TeamID(), project})
 	who, _ := json.Marshal(identity)
 	return fmt.Sprintf("%s:%x:%x", kind, sha256.Sum256(b), sha256.Sum256(who))
 }

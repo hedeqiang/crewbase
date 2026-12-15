@@ -9,6 +9,7 @@ package api
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,7 +42,11 @@ func view(a *agent.Agent) AgentView {
 	// Agent updates reach people who can see the agent but might not have
 	// access to the conversation that scheduled the work.
 	for i := range q {
-		if q[i].Scope != "" {
+		if strings.HasPrefix(q[i].Tag, "subagent:") {
+			// Named workers can be shared. Their queue is public to teammates,
+			// but the parent session and its task requirements may be private.
+			q[i] = agent.Input{ID: q[i].ID, Agent: q[i].Agent, Queued: q[i].Queued}
+		} else if q[i].Scope != "" {
 			q[i].Text, q[i].Scope = "", ""
 		}
 	}

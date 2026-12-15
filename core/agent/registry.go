@@ -260,7 +260,7 @@ func (r *Registry) publish(spec Spec) (*Agent, error) {
 }
 
 func (r *Registry) publishWith(spec Spec, sessionIDs []string, preloaded bool) (*Agent, error) {
-	a := &Agent{reg: r, id: spec.ID, created: spec.Created, spec: cloneSpec(spec), status: StatusIdle, wake: make(chan struct{}, 1)}
+	a := &Agent{reg: r, id: spec.ID, primary: spec.Primary, created: spec.Created, spec: cloneSpec(spec), status: StatusIdle, wake: make(chan struct{}, 1)}
 	a.ctx = r.c.Fork(spec.ID)
 	if _, err := Setup.Run(a.ctx, a.ctx.Context(), a); err != nil {
 		a.ctx.Dispose()
@@ -541,6 +541,10 @@ func (r *Registry) ProjectDir(dir string) (string, error) {
 func (r *Registry) Delete(id string) error {
 	r.mu.Lock()
 	a := r.agents[id]
+	if a != nil && a.primary {
+		r.mu.Unlock()
+		return errors.New("the primary assistant cannot be deleted")
+	}
 	delete(r.agents, id)
 	r.mu.Unlock()
 	if a == nil {
@@ -716,6 +720,7 @@ func (r *Registry) loadSpec(id string) (Spec, bool) {
 // its id.
 func (r *Registry) distrustLegacy(id string, s Spec) Spec {
 	s.ID = id
+	s.Primary = false
 	s.Ephemeral, s.Parent = false, ""
 	if s.Mode == ModeHost {
 		r.c.Log().Warn("agent spec migrated: host mode reset to sandbox, grant it again if needed", "agent", id)

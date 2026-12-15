@@ -221,7 +221,7 @@ export function SessionList() {
     const upd = (sid: string, created: string) => summaries[sid]?.updated ?? created;
     const list = Object.values(agents).sort((a, b) => upd(b.session, b.created).localeCompare(upd(a.session, a.created)));
     // sub-agents live in their parent's task panel, not in the list
-    for (const a of list) if (!a.ephemeral && teamOf(a) === team && match(a.name, a.role, a.folder, summaries[a.session]?.topic)) get(a.folder ?? "").agents.push(a);
+    for (const a of list) if (!a.primary && !a.ephemeral && teamOf(a) === team && match(a.name, a.role, a.folder, summaries[a.session]?.topic)) get(a.folder ?? "").agents.push(a);
     const chs = Object.values(sessions)
       .filter((m) => m.kind === "channel" && teamOf(m) === team)
       .sort((a, b) => {
@@ -272,7 +272,8 @@ export function SessionList() {
   const empty = Object.keys(agents).length === 0;
   // a long list lets the rows out of view skip layout and paint (07a-list.css)
   const rowCount = groups.reduce((n, [, g]) => n + g.agents.length + g.channels.length, 0);
-  const noMatch = !empty && groups.length === 0;
+  const primary = Object.values(agents).find((a) => a.primary && [a.name, a.role, t("pilot.title")].some((v) => v?.toLowerCase().includes(q.trim().toLowerCase())));
+  const noMatch = !primary && !empty && groups.length === 0;
   const missed = useMissedCount(manage && connected);
   const needs = approvals.length + takeovers.length + missed;
   const sel = (sid: string) => view === "chat" && current === sid;
@@ -373,6 +374,7 @@ export function SessionList() {
           rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]?.focus();
         }}
       >
+        {primary && agentRow(primary)}
         {needs > 0 && !q && (
           <>
             <div className="lsec">

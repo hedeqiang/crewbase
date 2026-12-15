@@ -207,6 +207,8 @@ const (
 
 // Decision flows through tools/pre-execute.
 type Decision struct {
+	// HumanRequired is reserved for an external provider's explicit human check.
+	HumanRequired bool `json:"-"`
 	// ReviewScope distinguishes dynamic targets with identical arguments.
 	ReviewScope string
 	// OnApproved handles grants scoped more narrowly than the tool category.
@@ -458,7 +460,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 		return r.finish(ctx, d, Execution{Call: call, Result: Errorf("denied: pre-execute failed: %v", err), Denied: true}, true)
 	}
 	exe := Execution{Call: call, Category: dec.Category}
-	if r.policy != "" && dec.Verdict == Allow && dec.Category != CategoryRead && dec.Category != CategoryNone {
+	if r.policy != "" && (dec.Verdict == Allow || call.Mode == "host" && dec.Verdict == Ask) && dec.Category != CategoryRead && dec.Category != CategoryNone {
 		if _, ok := kernel.Lookup[any](c, r.policy); !ok {
 			dec.DenyWith("policy engine unavailable (" + r.policy + "); only read-only tools may run")
 		}
@@ -491,7 +493,9 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 				Category: dec.Category, Summary: dec.Summary, Reason: dec.Reason, Preview: dec.Preview,
 				Rememberable: dec.Rememberable, ConfirmRemember: dec.ConfirmRemember,
 			}
-			if original := r.park.take(key); original != "" {
+			if call.Mode == "host" && !dec.HumanRequired {
+				dd = svc.Authorize(ctx, ss, req, call.Mode)
+			} else if original := r.park.take(key); original != "" {
 				dd = svc.RecordGrant(ctx, ss, req, original)
 			} else {
 				var parked bool
@@ -536,7 +540,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 				return r.finish(ctx, d, exe, true)
 			}
 		}
-		if dec.OnApproved != nil {
+		if dec.OnApproved != nil && dd.By != approval.ByFullAccess {
 			dec.OnApproved(dd.Remember)
 		} else if dd.Remember {
 			OnRemember.Emit(d, Remembered{Agent: call.Agent, Category: dec.Category, Confirmed: dd.Confirmed || !dec.ConfirmRemember})

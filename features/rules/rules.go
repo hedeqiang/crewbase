@@ -320,6 +320,14 @@ func (e *Engine) evalForModeLocked(agentID, cat, mode string) eval {
 	return r
 }
 
+// FullAccessPolicy also applies to approvals outside the tool pipeline.
+func (e *Engine) FullAccessPolicy(id, category string) (blocked, manual bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r := e.evalForModeLocked(id, category, agent.ModeHost)
+	return r.verdict == Block, r.verdict == tools.Ask
+}
+
 // Evaluate returns the effective verdict for agent and category, and the
 // matched rule as a human-readable reason.
 func (e *Engine) Evaluate(agent, category string) (tools.Verdict, string) {

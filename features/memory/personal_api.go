@@ -17,6 +17,7 @@ import (
 var personalChanged = kernel.NewEmit[struct{}]("memory/personal-changed")
 
 type personalShelf struct {
+	Primary  bool           `json:"primary,omitempty"`
 	Shared   bool           `json:"shared"`
 	Agent    string         `json:"agent"`
 	Team     string         `json:"team"`
@@ -87,7 +88,7 @@ var PersonalAPIPlugin = kernel.Register(kernel.Spec{
 			team := r.HTTP.URL.Query().Get("team")
 			now := time.Now()
 			for _, shelf := range shelves {
-				if shelf.Paused || shelf.Shared || (team != "" && shelf.Team != team) {
+				if shelf.Paused || shelf.Shared || (!shelf.Primary && team != "" && shelf.Team != team) {
 					continue
 				}
 				for _, item := range shelf.Items {
@@ -165,7 +166,7 @@ func (s *personalService) shelves(c *kernel.Context, device, onlyAgent string, c
 			f.Revision++
 			changed = true
 		}
-		result = append(result, personalShelf{Shared: s.sharedDesktop(a), Agent: sp.ID, Team: sp.TeamID(), Name: sp.Name, Paused: f.Paused, Assist: f.Assist, Revision: f.Revision, Items: f.Items})
+		result = append(result, personalShelf{Primary: sp.Primary, Shared: s.sharedDesktop(a), Agent: sp.ID, Team: sp.TeamID(), Name: sp.Name, Paused: f.Paused, Assist: f.Assist, Revision: f.Revision, Items: f.Items})
 	}
 	if change != nil && !changed {
 		return nil, gateway.NotFound()

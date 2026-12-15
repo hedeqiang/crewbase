@@ -35,6 +35,7 @@ export interface Input {
 }
 
 export interface AgentView {
+  primary?: boolean;
   id: string;
   /** session a waiting status concerns (approval / takeover) */
   statusSession?: string;

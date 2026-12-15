@@ -402,7 +402,7 @@ func (t *bt) checkDynamicRule(ctx context.Context, call tools.Call, rawURL strin
 				Schema:  schema,
 			},
 		}
-		d := ap.Ask(ctx, call.Session, req)
+		d := ap.Authorize(ctx, call.Session, req, call.Mode)
 		if d.Outcome != approval.OutcomeAllowedOnce {
 			t.rules.RecordBlocked(call.Agent, rawURL)
 			return fmt.Errorf("user declined browser access to %s", key)

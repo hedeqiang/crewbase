@@ -258,8 +258,9 @@ type Config struct {
 	AllowUsers []string `json:"allowUsers"`
 	// AllowChats limits inbound events and outbound messages. With no list
 	// a brief-only gateway falls back to its notification channel.
-	AllowChats []string `json:"allowChats,omitempty"`
-	BriefOnly  bool     `json:"briefOnly,omitempty"`
+	AllowChats    []string `json:"allowChats,omitempty"`
+	PrimaryGroups []string `json:"primaryGroups,omitempty"`
+	BriefOnly     bool     `json:"briefOnly,omitempty"`
 	// RelayReplies posts agent replies back into the thread they came from.
 	RelayReplies bool        `json:"relayReplies"`
 	QuietHours   *QuietHours `json:"quietHours,omitempty"`
@@ -1204,6 +1205,31 @@ func (g *Gateway) bind(b *binding, chat string, msgIDs ...string) {
 	g.saveSoon()
 }
 
+// Restricted Feishu groups require all three explicit allowlists. This never
+// authorizes the owner's DM audience or enables gateway approvals.
+func (g *Gateway) primaryChat(chat string) bool {
+	return g.provider == "feishu" && g.cfg.BriefOnly && g.cfg.RelayReplies && g.cfg.DefaultAgent != "" &&
+		chat != "" && slices.Contains(g.cfg.PrimaryGroups, chat) && slices.Contains(g.cfg.AllowChats, chat) &&
+		len(g.cfg.ChatUsers[chat]) > 0 && len(g.cfg.AllowUsers) > 0
+}
+
+func (g *Gateway) primaryGroup(chat, sender string) bool {
+	return g.primaryChat(chat) && g.member(chat, sender)
+}
+
+// PrimaryGroupWorker revalidates queued inputs and restricts named delegation
+// to this gateway's data agent. No desktop grants apply.
+func (g *Gateway) PrimaryGroupWorker(in agent.Input) (string, bool) {
+	if in.Personal != "" || in.Mode != agent.ModeReadOnly {
+		return "", false
+	}
+	b := g.authorizedBinding(in)
+	if b == nil || !g.primaryGroup(b.chat, in.SenderID) {
+		return "", false
+	}
+	return g.cfg.DefaultAgent, true
+}
+
 func (g *Gateway) member(chat, user string) bool {
 	return g.Allowed(user) && (len(g.cfg.ChatUsers) == 0 || slices.Contains(g.cfg.ChatUsers[chat], user))
 }
@@ -1246,7 +1272,7 @@ func (g *Gateway) Bound(chat, msg string) bool {
 // bound team's when there is one.
 func (g *Gateway) reachable(a *agent.Agent) bool {
 	sp := a.Spec()
-	if sp.Kind == agent.KindChat || sp.Ephemeral {
+	if sp.Primary || sp.Kind == agent.KindChat || sp.Ephemeral {
 		return false
 	}
 	return g.cfg.Team == "" || sp.TeamID() == agent.TeamOf(g.cfg.Team)
@@ -1300,9 +1326,11 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	if len(g.cfg.ChatUsers) > 0 && !g.member(in.Chat, in.User.ID) {
 		return
 	}
+	groupPrimary := false
 	if g.cfg.BriefOnly {
 		_, _, command := briefCommand(in.Text)
-		if g.provider != "feishu" || !command || !in.Direct || in.Private || len(in.Attachments) > 0 || !g.member(in.Chat, in.User.ID) {
+		groupPrimary = !command && g.primaryGroup(in.Chat, in.User.ID)
+		if g.provider != "feishu" || (!command && !groupPrimary) || !in.Direct || in.Private || len(in.Attachments) > 0 || !g.member(in.Chat, in.User.ID) || (groupPrimary && strings.HasPrefix(strings.TrimSpace(in.Text), "/")) {
 			return
 		}
 	}
@@ -1313,7 +1341,25 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	name, rest, mention := ParseMention(in.Text)
 	var target *agent.Agent
 	var b *binding
-	if mention {
+	if groupPrimary {
+		p, ok := kernel.Lookup[interface{ Assistant() *agent.Agent }](g.c, "primary")
+		if !ok {
+			return
+		}
+		target = p.Assistant()
+		if target == nil || g.cfg.Team != "" && agent.TeamOf(g.cfg.Team) != target.Spec().TeamID() {
+			return
+		}
+		rest = strings.TrimSpace(in.Text)
+	} else if g.cfg.BriefOnly {
+		// Always route a brief to the designated data agent, even in a primary thread.
+		var ok bool
+		target, ok = g.defaultAgent()
+		if !ok {
+			return
+		}
+		rest = strings.TrimSpace(in.Text)
+	} else if mention {
 		target, _ = g.findAgent(name)
 	}
 	if target == nil {
@@ -1331,6 +1377,33 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	reply := Message{Chat: in.Chat, Thread: in.Thread, ReplyTo: in.MessageID}
 	if reply.Thread == "" {
 		reply.Thread = in.MessageID
+	}
+	// Only an explicitly paired direct identity can use the owner assistant.
+	if in.Private && in.User.ID != "" && !g.cfg.BriefOnly && g.cfg.RelayReplies {
+		if p, ok := kernel.Lookup[interface {
+			Assistant() *agent.Agent
+			Linked(string) bool
+			Pair(string, string, string) bool
+		}](g.c, "primary"); ok {
+			a := p.Assistant()
+			if g.cfg.Team == "" || a.Spec().TeamID() == agent.TeamOf(g.cfg.Team) {
+				key := a.PersonalAudience("dm", g.name, in.Chat, in.User.ID)
+				if code, cmd := strings.CutPrefix(strings.TrimSpace(in.Text), "/pair "); cmd {
+					reply.Body = "配对码无效或已过期。"
+					if p.Pair(key, g.name, strings.TrimSpace(code)) {
+						reply.Body = "已连接主助理。此私聊将使用主人的个人记忆，可在桌面解除连接。"
+					}
+					g.postLog(ctx, reply)
+					return
+				}
+				if p.Linked(key) && (target == nil && b == nil && !mention || b != nil && b.agent == a.ID() || mention && (name == a.ID() || name == a.Spec().Name)) {
+					target = a
+					if !mention {
+						rest = strings.TrimSpace(in.Text)
+					}
+				}
+			}
+		}
 	}
 	// nothing named, not a reply in a known thread: the default agent
 	// takes it, when there is one and it may be reached from here. A name
@@ -1376,6 +1449,9 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 			if svc, ok := kernel.Lookup[interface {
 				DirectCommand(*agent.Agent, string, string) string
 			}](g.c, agentloop.PrivateContextKey); ok {
+				if a.Spec().Primary {
+					personal = a.PersonalAudience("desktop", "owner")
+				}
 				reply.Body = svc.DirectCommand(a, personal, rest)
 				g.postLog(ctx, reply)
 				return
@@ -1389,9 +1465,6 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		g.postLog(ctx, reply)
 		return
 	}
-	if g.cfg.BriefOnly {
-		rest = strings.TrimSpace(in.Text)
-	}
 	if metric, question, ok := briefCommand(rest); ok && g.provider == "feishu" {
 		if err := g.reserveBrief(b, in.MessageID); err != nil {
 			g.log.Warn("brief receipt unavailable", "err", err)
@@ -1400,7 +1473,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		g.startBrief(in, a, b, brief.Scope{Target: brief.Target{Metric: metric, Gateway: g.name, Chat: b.chat}, Agent: a.ID()}, question)
 		return
 	}
-	if g.cfg.BriefOnly {
+	if g.cfg.BriefOnly && !groupPrimary {
 		return
 	}
 	var llmAtts []llm.Attachment
@@ -1418,7 +1491,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	}
 	from := in.User.display()
 	id := session.NewID("in")
-	streaming := g.cfg.RelayReplies && g.supportsStreaming()
+	streaming := !a.Spec().Primary && g.cfg.RelayReplies && g.supportsStreaming()
 	reply.Thread = b.anchor
 	if streaming {
 		reply.Agent = a.Spec().Name
@@ -1440,7 +1513,11 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 			}
 		}
 	}
-	if err := g.enqueue(a, b, in.MessageID, agent.Input{ID: id, Personal: personal, Session: b.session, Text: rest, From: from, SenderID: in.User.ID, Attachments: llmAtts, Tag: g.tag(b.id, in.MessageID)}, ack); err != nil {
+	input := agent.Input{ID: id, Personal: personal, Session: b.session, Text: rest, From: from, SenderID: in.User.ID, Attachments: llmAtts, Tag: g.tag(b.id, in.MessageID)}
+	if groupPrimary {
+		input.Mode = agent.ModeReadOnly
+	}
+	if err := g.enqueue(a, b, in.MessageID, input, ack); err != nil {
 		g.dropStreamCard(id)
 		g.log.Warn("im enqueue failed", "agent", b.agent, "err", err.Error())
 		reply.Body = "没能把消息交给 " + a.Spec().Name + "，请稍后再试。"
@@ -1584,6 +1661,9 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 	switch {
 	case e.Unsuccessful():
 		text = "任务没有完成：" + e.Error
+		if g.cfg.BriefOnly {
+			text = "主助理未能完成任务，请稍后重试。"
+		}
 	case e.Status == "cancelled" && text == "":
 		text = "已停止。"
 	}
@@ -1597,7 +1677,7 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 		g.bind(b, b.chat, b.listen)
 	}
 	var atts []Attachment
-	if e.Status == "completed" {
+	if e.Status == "completed" && !g.cfg.BriefOnly {
 		atts = g.collectTurnAttachments(e.Agent, e.Session, e.Input.ID)
 	}
 	if text == "" {
@@ -1607,7 +1687,7 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 			text = "本次任务没有返回可发送的内容，请在桌面查看。"
 		}
 	}
-	g.stageDelivery(b, msgID, SplitReply(text, MaxRelay, MaxRelayParts), atts, sc)
+	g.stageDelivery(b, msgID, SplitReply(text, MaxRelay, MaxRelayParts), atts, sc, e.Input)
 }
 
 // ChatNorm is added to the system prompt of turns that answer a chat

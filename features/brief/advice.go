@@ -26,7 +26,25 @@ func choose(ctx context.Context, adapter llm.Adapter, model, facts string, metri
 	if metric {
 		prompt = "/no_think 根据指标日报选择一个后续核查步骤。只回复一个大写英文字母。\nA 复核变动最大的分组\nB 检查数据是否按时到齐\nC 检查各分组的样本结构变化\n" + facts
 	}
-	resp, err := adapter.Stream(ctx, llm.Request{Model: model, Messages: []llm.Message{llm.TextMessage(llm.RoleUser, prompt)}, MaxTokens: 128}, func(llm.Chunk) error { return nil })
+	return recommend(ctx, adapter, model, prompt, metric, 128)
+}
+
+// SuggestChecklist is a separate path for opted-in Magpie gateways. It has
+// no facts parameter: only a constant checklist can leave the machine.
+func SuggestChecklist(ctx context.Context, adapter llm.Adapter, model string, metric bool) (string, error) {
+	if adapter.ID() != "magpie" || adapter.Kind() != "gateway" {
+		return "", errors.New("checklist requires Magpie")
+	}
+	prompt := "为日常成功率报告选一项通用的首要核查步骤。只回复一个大写字母。A 对比失败原因分布 B 核对流量和样本量变化 C 检查渠道占比变化"
+	if metric {
+		prompt = "为分组指标日报选择一个通用核查步骤。只回复一个大写字母。A 复核变动最大的分组 B 检查数据是否按时到齐 C 检查样本结构变化"
+	}
+	// Reasoning models count hidden reasoning against the output budget.
+	return recommend(ctx, adapter, model, prompt, metric, 2048)
+}
+
+func recommend(ctx context.Context, adapter llm.Adapter, model, prompt string, metric bool, limit int) (string, error) {
+	resp, err := adapter.Stream(ctx, llm.Request{Model: model, Messages: []llm.Message{llm.TextMessage(llm.RoleUser, prompt)}, MaxTokens: limit}, func(llm.Chunk) error { return nil })
 	if err != nil {
 		return "", err
 	}

@@ -55,6 +55,13 @@ def manage(name, action):
         tmp.replace(path)
     if loaded and action in ("stop", "install", "restart", "uninstall"):
         launch("bootout", target)
+        # launchd can keep a SIGTERMed job registered until ExitTimeOut.
+        # Wait before returning to a backup script or starting its replacement.
+        deadline = time.monotonic() + 30
+        while launch("print", target, check=False).returncode == 0:
+            if time.monotonic() >= deadline:
+                sys.exit(f"Timed out waiting for {label} to stop")
+            time.sleep(0.25)
         loaded = False
     if action == "uninstall":
         path.unlink(missing_ok=True)

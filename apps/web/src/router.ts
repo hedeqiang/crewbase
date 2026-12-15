@@ -301,6 +301,11 @@ export function startRouter() {
     apply(l);
     history.replaceState({ crewbase: idx }, "", here() + shown); // this entry is ours
   } else {
+    const s = getState();
+    const pilot = Object.values(s.agents).find((a) => a.primary);
+    if (pilot && !s.current && s.view === "chat") {
+      setState({ current: pilot.session });
+    }
     shown = format(locOf(getState()));
     entries[idx] = shown;
     history.replaceState({ crewbase: idx }, "", here() + shown);

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/brief"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
@@ -32,6 +34,9 @@ type DeliveryIssue struct {
 }
 
 type delivery struct {
+	AutoBrief                                          bool         `json:"autoBrief,omitempty"`
+	PrimaryGroup                                       bool         `json:"primaryGroup,omitempty"`
+	PrimarySender                                      string       `json:"primarySender,omitempty"`
 	Reason                                             string       `json:"reason,omitempty"`
 	Unsent                                             bool         `json:"unsent,omitempty"`
 	Brief                                              *brief.Scope `json:"brief,omitempty"`
@@ -168,9 +173,38 @@ func (g *Gateway) newDelivery(b *binding, reply string, parts []string) delivery
 	return delivery{ID: session.NewID("im"), Agent: b.agent, Chat: b.chat, Thread: b.anchor, ReplyTo: reply, Binding: b.id, Session: b.session, Scope: g.deliveryScope(), Created: g.now(), Parts: parts}
 }
 
-func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts []Attachment, card *streamCard) {
+// Primary replies are text-only. Revalidate the original sender even on
+// delayed retries. Ordinary name lookup must never expose this assistant.
+func (g *Gateway) deliveryAgent(j delivery) (*agent.Agent, bool) {
+	if j.PrimarySender == "" {
+		if j.PrimaryGroup {
+			return nil, false
+		}
+		return g.findAgent(j.Agent)
+	}
+	p, ok := kernel.Lookup[interface {
+		Assistant() *agent.Agent
+		Linked(string) bool
+	}](g.c, "primary")
+	if !ok || !g.member(j.Chat, j.PrimarySender) {
+		return nil, false
+	}
+	a := p.Assistant()
+	if a.ID() != j.Agent || len(j.Files) > 0 || j.Brief != nil || g.cfg.Team != "" && agent.TeamOf(g.cfg.Team) != a.Spec().TeamID() {
+		return nil, false
+	}
+	if j.PrimaryGroup {
+		return a, g.primaryGroup(j.Chat, j.PrimarySender)
+	}
+	return a, !g.cfg.BriefOnly && p.Linked(a.PersonalAudience("dm", g.name, j.Chat, j.PrimarySender))
+}
+func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts []Attachment, card *streamCard, input agent.Input) {
 	j := g.newDelivery(b, reply, parts)
-	a, ok := g.findAgent(j.Agent)
+	if a, ok := kernel.Use[*agent.Registry](g.c, agent.ServiceKey).Get(j.Agent); ok && a.Spec().Primary {
+		j.PrimarySender = input.SenderID
+		j.PrimaryGroup = input.Personal == ""
+	}
+	a, ok := g.deliveryAgent(j)
 	if !ok {
 		return
 	}
@@ -335,8 +369,8 @@ func retryDial(ctx context.Context, send func() (Ref, error)) (Ref, error) {
 var errScopeChanged = errors.New("IM scope changed")
 
 func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card *streamCard) error {
-	a, ok := g.findAgent(j.Agent)
-	if !ok || (b.owner != "" && !g.member(j.Chat, b.owner)) || !g.cfg.RelayReplies || !g.allowsChat(j.Chat) || (g.cfg.BriefOnly && j.Brief == nil) || j.Scope != g.deliveryScope() {
+	a, ok := g.deliveryAgent(j)
+	if !ok || (b.owner != "" && !g.member(j.Chat, b.owner)) || !g.cfg.RelayReplies || !g.allowsChat(j.Chat) || (g.cfg.BriefOnly && j.Brief == nil && !j.PrimaryGroup) || (j.PrimaryGroup && (b.owner != j.PrimarySender || b.chat != j.Chat)) || j.Scope != g.deliveryScope() {
 		return errScopeChanged
 	}
 	meta, err := kernel.Use[*session.Store](g.c, session.ServiceKey).Meta(j.Session)
@@ -344,6 +378,16 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 		return errors.New("IM conversation unavailable")
 	}
 	if j.Brief != nil {
+		if j.AutoBrief {
+			if a.Mode() != agent.ModeHost || g.cfg.DefaultAgent != a.ID() {
+				return brief.ErrScope
+			}
+			if rules, ok := kernel.Lookup[approval.FullAccessPolicy](g.c, "rules"); ok {
+				if deny, manual := rules.FullAccessPolicy(a.ID(), "publish"); deny || manual {
+					return brief.ErrScope
+				}
+			}
+		}
 		ds, ok := kernel.Lookup[brief.Source](g.c, "datasources")
 		if j.Brief.Day != "" && (j.Brief.Day != brief.Date(g.now()) || g.cfg.DefaultAgent != j.Agent) {
 			return brief.ErrScope
