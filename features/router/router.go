@@ -36,9 +36,10 @@ var QuotaExhausted = kernel.NewBail[Exhausted, llm.ModelRef]("router/quota-exhau
 
 // ModelState is the router's view of one model.
 type ModelState struct {
-	Model  string    `json:"model"`
-	Until  time.Time `json:"until"`
-	Reason string    `json:"reason"`
+	retryAfter bool
+	Model      string    `json:"model"`
+	Until      time.Time `json:"until"`
+	Reason     string    `json:"reason"`
 	// Strikes counts back-to-back failures of a kind without its own reset
 	// time (timeouts, 5xx): each one backs the model off longer.
 	Strikes int `json:"strikes,omitempty"`
@@ -52,9 +53,11 @@ const strikeForget = 30 * time.Minute
 
 // Router implements agentloop.Router.
 type Router struct {
-	c    *kernel.Context
-	llms *llm.Registry
-	now  func() time.Time
+	adaptive bool
+	stats    map[string]performance
+	c        *kernel.Context
+	llms     *llm.Registry
+	now      func() time.Time
 
 	mu        sync.Mutex
 	saveMu    sync.Mutex
@@ -146,9 +149,17 @@ func (r *Router) Failover(ctx context.Context, a *agent.Agent, ref llm.ModelRef,
 	until, reason := backoff(cause, now)
 	r.mu.Lock()
 	st := ModelState{Model: ref.String(), Until: until, Reason: reason}
-	if !knownReset(cause) {
+	var le *llm.Error
+	if errors.As(cause, &le) && le.RetryAfter > 0 {
+		st.retryAfter = true
+		st.Until = now.Add(le.RetryAfter)
+	} else if !knownReset(cause) {
 		prev, had := r.exhausted[ref.String()]
 		st.Until, st.Strikes = strikesFor(prev, had, until, now)
+	}
+	// A second in-flight failure cannot shorten an explicit cooldown.
+	if prev, ok := r.exhausted[ref.String()]; ok && prev.retryAfter && prev.Until.After(st.Until) {
+		st = prev
 	}
 	r.exhausted[ref.String()] = st
 	r.mu.Unlock()
@@ -245,7 +256,8 @@ var Plugin = kernel.Register(kernel.Spec{
 		cfg, err := kernel.Decode[struct {
 			// Routes by task type, e.g. [{"task":"summarize","model":"ollama/qwen3"}]:
 			// the defaults, until the person sets their own (kept in StateDir).
-			Routes []Route `json:"routes"`
+			Routes   []Route `json:"routes"`
+			Adaptive bool    `json:"adaptive"`
 			// StateDir holds routes.json, the routes the person set.
 			StateDir string `json:"stateDir"`
 		}](c)
@@ -258,6 +270,10 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 		}
 		r := New(c, kernel.Use[*llm.Registry](c, llm.ServiceKey), nil)
+		r.adaptive = cfg.Adaptive
+		if r.adaptive {
+			r.observe(c)
+		}
 		r.SetRoutes(cfg.Routes)
 		if cfg.StateDir != "" {
 			r.routesPath = filepath.Join(cfg.StateDir, routesFile)

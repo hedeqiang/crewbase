@@ -21,6 +21,7 @@ package subagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -379,6 +380,7 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 	if pss != nil {
 		receipt := r.receipt(css, after, child.ID())
 		receipt.AnswerSeq = res.AnswerSeq
+		receipt.Handoff = res.Handoff
 		finished = &subagent.FinishedData{Receipt: receipt,
 			Child: child.ID(), ChildSession: css.ID(), StopReason: res.StopReason, Diagnostic: subagent.Truncate(res.Diagnostic, 500),
 		}
@@ -432,7 +434,7 @@ func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Sessi
 	if from == "" {
 		from = "delegator"
 	}
-	in, err := child.Enqueue(agent.Input{Session: css.ID(), Text: req.Task, From: from, Mode: mode, Tag: tag})
+	in, err := child.Enqueue(agent.Input{Session: css.ID(), Text: req.Task, AcceptanceCriteria: req.AcceptanceCriteria, Deliverables: req.Deliverables, From: from, Mode: mode, Tag: tag})
 	if err != nil {
 		return subagent.Result{StopReason: subagent.StopFailed, Diagnostic: "enqueue: " + err.Error()}
 	}
@@ -442,20 +444,28 @@ func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Sessi
 		if out == "" {
 			out = e.Text
 		}
-		switch e.Status {
-		case "completed":
-			if stop == "max_tokens" {
-				return subagent.Result{Output: out, StopReason: subagent.StopFailed, Diagnostic: "child answer truncated at the model output limit"}
+		res := subagent.Result{Output: out, StopReason: subagent.StopFailed, Diagnostic: e.Error}
+		if len(req.AcceptanceCriteria)+len(req.Deliverables) > 0 || e.Verification != nil {
+			h := &subagent.Handoff{AcceptanceCriteria: req.AcceptanceCriteria, Deliverables: req.Deliverables, Outcome: e.Status}
+			if v := e.Verification; v != nil {
+				h.Evidence = v.Evidence
+				h.RemainingIssues = v.Missing
+			} else if e.Status != "completed" {
+				h.RemainingIssues = []string{e.Status}
 			}
-			if strings.TrimSpace(out) == "" {
-				return subagent.Result{StopReason: subagent.StopFailed, Diagnostic: "child returned no answer"}
-			}
-			return subagent.Result{Output: out, AnswerSeq: answerSeq, StopReason: subagent.StopCompleted, Diagnostic: e.Error}
-		case "cancelled":
-			return subagent.Result{Output: out, StopReason: subagent.StopCancelled, Diagnostic: "child turn cancelled"}
-		default:
-			return subagent.Result{Output: out, StopReason: subagent.StopFailed, Diagnostic: e.Error}
+			res.Handoff = h
 		}
+		switch {
+		case e.Status == "cancelled":
+			res.StopReason, res.Diagnostic = subagent.StopCancelled, "child turn cancelled"
+		case stop == "max_tokens":
+			res.Diagnostic = "child answer truncated at the model output limit"
+		case e.Status == "completed" && strings.TrimSpace(out) != "":
+			res.StopReason, res.AnswerSeq = subagent.StopCompleted, answerSeq
+		case e.Status == "completed" || e.Status == "incomplete":
+			res.Diagnostic = "child returned no answer"
+		}
+		return res
 	case <-ctx.Done():
 		// Propagate cancellation to the child's turn (only this input's:
 		// a named child may be busy with other work later).
@@ -618,19 +628,26 @@ var ForkPlugin = kernel.Register(kernel.Spec{
 
 // DelegateArgs are the `delegate` tool arguments.
 type DelegateArgs struct {
-	TaskID     string `json:"task_id,omitempty"`
-	Task       string `json:"task"`
-	Agent      string `json:"agent,omitempty"`
-	Mode       string `json:"mode,omitempty"`
-	Provider   string `json:"provider,omitempty"`
-	Background bool   `json:"background,omitempty"`
-	Worktree   string `json:"worktree,omitempty"`
+	AcceptanceCriteria []string `json:"acceptance_criteria,omitempty"`
+	Deliverables       []string `json:"deliverables,omitempty"`
+	TaskID             string   `json:"task_id,omitempty"`
+	Task               string   `json:"task"`
+	Agent              string   `json:"agent,omitempty"`
+	Mode               string   `json:"mode,omitempty"`
+	Provider           string   `json:"provider,omitempty"`
+	Background         bool     `json:"background,omitempty"`
+	Worktree           string   `json:"worktree,omitempty"`
 }
 
 // formatResult renders a sub-agent's result for the model.
 func formatResult(res subagent.Result, err error) tools.Result {
 	if err != nil {
 		return tools.Result{Content: "delegation failed: " + err.Error(), IsError: true, Data: res}
+	}
+	suffix := ""
+	if res.Handoff != nil {
+		data, _ := json.Marshal(res.Handoff)
+		suffix = "\n[handoff] " + string(data)
 	}
 	if res.StopReason != subagent.StopCompleted {
 		msg := "sub-agent " + res.StopReason
@@ -640,9 +657,13 @@ func formatResult(res subagent.Result, err error) tools.Result {
 		if res.Output != "" {
 			msg += "\npartial output:\n" + res.Output
 		}
-		return tools.Result{Content: msg, IsError: true, Data: res}
+		return tools.Result{Content: msg + suffix, IsError: true, Data: res}
 	}
-	return tools.Result{Content: res.Output, Data: res}
+	return tools.Result{Content: res.Output + suffix, Data: res}
+}
+
+func checkSchema(description string) map[string]any {
+	return map[string]any{"type": "array", "description": description, "maxItems": 16, "items": map[string]any{"type": "string", "maxLength": 256}}
 }
 
 // DelegatePlugin registers the global `delegate` model tool.
@@ -666,13 +687,15 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 				"For investigations, hand over the question rather than rigid step-by-step commands. " +
 				"With background: true it returns at once and the result arrives later as a message — use it to run independent tracks in parallel without polling.",
 			Params: tools.Schema(map[string]any{
-				"task_id":    tools.Prop("string", "When delegating an existing board task, supply its id (e.g. 2) from task_list. Review the result before marking the task done."),
-				"task":       tools.Prop("string", "self-contained brief for the sub-agent: goal, context/why, relevant paths, what is already known or ruled out, constraints, and expected output"),
-				"agent":      tools.Prop("string", "optional id of an existing agent to delegate to (default: a temporary sub-agent)"),
-				"mode":       tools.Prop("string", "optional run mode: read-only or sandbox (never wider than yours)"),
-				"provider":   tools.Prop("string", "local (default) or fork"),
-				"background": tools.Prop("boolean", "return at once; the result arrives later as a message (default false)"),
-				"worktree":   tools.Prop("string", "optional: continue in this git worktree (an id like wt…, from an earlier delegation or a review) instead of a new one"),
+				"acceptance_criteria": checkSchema("Required evidence, e.g. tool:read_file, test:go test ./..., answer:literal, json:key. Use only checks authorized by the user."),
+				"deliverables":        checkSchema("Outputs to verify, e.g. file:report.md (write_file/edit_file), json:key or answer:literal."),
+				"task_id":             tools.Prop("string", "When delegating an existing board task, supply its id (e.g. 2) from task_list. Review the result before marking the task done."),
+				"task":                tools.Prop("string", "self-contained brief for the sub-agent: goal, context/why, relevant paths, what is already known or ruled out, constraints, and expected output"),
+				"agent":               tools.Prop("string", "optional id of an existing agent to delegate to (default: a temporary sub-agent)"),
+				"mode":                tools.Prop("string", "optional run mode: read-only or sandbox (never wider than yours)"),
+				"provider":            tools.Prop("string", "local (default) or fork"),
+				"background":          tools.Prop("boolean", "return at once; the result arrives later as a message (default false)"),
+				"worktree":            tools.Prop("string", "optional: continue in this git worktree (an id like wt…, from an earlier delegation or a review) instead of a new one"),
 			}, "task"),
 			Category: tools.CategoryNone,
 			Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
@@ -708,7 +731,7 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 				}
 				req := subagent.Request{
 					CallID: call.ID, TaskID: strings.TrimPrefix(strings.TrimSpace(a.TaskID), "#"),
-					Parent: call.Agent, Task: a.Task, Agent: a.Agent, Worktree: a.Worktree,
+					AcceptanceCriteria: a.AcceptanceCriteria, Deliverables: a.Deliverables, Parent: call.Agent, Task: a.Task, Agent: a.Agent, Worktree: a.Worktree,
 					Mode: agent.Stricter(call.Mode, a.Mode), Depth: 1,
 				}
 				if call.Session != nil {

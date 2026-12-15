@@ -29,11 +29,13 @@ func quote(q *session.Quote) *session.Quote {
 }
 
 type sendBody struct {
-	Text    string `json:"text"`
-	Model   string `json:"model,omitempty"` // provider/model[@effort]
-	Session string `json:"session,omitempty"`
-	From    string `json:"from,omitempty"`
-	Front   bool   `json:"front,omitempty"`
+	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
+	Deliverables       []string `json:"deliverables,omitempty"`
+	Text               string   `json:"text"`
+	Model              string   `json:"model,omitempty"` // provider/model[@effort]
+	Session            string   `json:"session,omitempty"`
+	From               string   `json:"from,omitempty"`
+	Front              bool     `json:"front,omitempty"`
 	// Queue: wait for the running turn to end instead of joining it.
 	Queue bool `json:"queue,omitempty"`
 	// Reply: the message this one answers (回复), quoted.
@@ -66,6 +68,9 @@ func (h *handlers) validateSend(r *gateway.Request) error {
 	}
 	if strings.TrimSpace(b.Text) == "" && len(b.Attachments) == 0 && len(b.Use) == 0 {
 		return gateway.BadRequest("text is required")
+	}
+	if err := agent.CheckRequirements(b.AcceptanceCriteria, b.Deliverables); err != nil {
+		return gateway.BadRequest("%v", err)
 	}
 	if _, err := session.CleanUse(b.Use); err != nil {
 		return gateway.BadRequest("%v", err)
@@ -111,7 +116,7 @@ func (h *handlers) sendMessage(_ context.Context, r *gateway.Request) (any, erro
 	if err := r.Decode(&b); err != nil {
 		return nil, err
 	}
-	in := agent.Input{Text: b.Text, From: b.From, Session: b.Session, Front: b.Front, Queue: b.Queue, Reply: quote(b.Reply)}
+	in := agent.Input{AcceptanceCriteria: b.AcceptanceCriteria, Deliverables: b.Deliverables, Text: b.Text, From: b.From, Session: b.Session, Front: b.Front, Queue: b.Queue, Reply: quote(b.Reply)}
 	in.Personal = h.personalAudience(a, r, b.Session)
 	in.Use, _ = session.CleanUse(b.Use)
 	// a team member's messages carry their name, whatever the client says

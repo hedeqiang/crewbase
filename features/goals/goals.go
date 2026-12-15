@@ -993,7 +993,7 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 		changedStatus string
 	)
 	switch {
-	case e.Status == "failed":
+	case e.Unsuccessful():
 		blockedCode, blockedDetail = CodeError, e.Error
 		s.blockLocked(ss, g, blockedCode, blockedDetail)
 	case e.Status == "cancelled":

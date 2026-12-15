@@ -84,18 +84,28 @@ type SpawnedData struct {
 	Task          string `json:"task,omitempty"` // truncated
 }
 
+// Handoff contains requirements and references to evidence, never raw tool results.
+type Handoff struct {
+	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
+	Deliverables       []string `json:"deliverables,omitempty"`
+	RemainingIssues    []string `json:"remainingIssues,omitempty"`
+	Evidence           []string `json:"evidence,omitempty"`
+	Outcome            string   `json:"outcome,omitempty"`
+}
+
 // Receipt summarizes recorded model calls since the child session was
 // created. Excludes inherited fork history and nested delegations.
 type Receipt struct {
-	AnswerSeq int64   `json:"answerSeq,omitempty"` // final answer in the child log, never the text itself
-	Calls     int     `json:"calls"`
-	Tokens    int     `json:"tokens"`
-	ToolCalls int     `json:"toolCalls"`
-	Estimated bool    `json:"estimated,omitempty"`
-	USD       float64 `json:"usd"`
-	Unpriced  int     `json:"unpriced"`
-	Worktree  string  `json:"worktree,omitempty"`
-	Branch    string  `json:"branch,omitempty"`
+	Handoff   *Handoff `json:"handoff,omitempty"`
+	AnswerSeq int64    `json:"answerSeq,omitempty"` // final answer in the child log, never the text itself
+	Calls     int      `json:"calls"`
+	Tokens    int      `json:"tokens"`
+	ToolCalls int      `json:"toolCalls"`
+	Estimated bool     `json:"estimated,omitempty"`
+	USD       float64  `json:"usd"`
+	Unpriced  int      `json:"unpriced"`
+	Worktree  string   `json:"worktree,omitempty"`
+	Branch    string   `json:"branch,omitempty"`
 }
 
 // FinishedData is the payload of subagent/finished (parent session).
@@ -119,6 +129,9 @@ type ReviewData struct {
 
 // Request asks a provider to run one task.
 type Request struct {
+	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
+	Deliverables       []string `json:"deliverables,omitempty"`
+
 	// Internal linkage, never accepted from model arguments or client JSON.
 	Revision            *RevisionContext `json:"-"`
 	RevisionContextText string           `json:"-"`
@@ -156,11 +169,12 @@ type Request struct {
 
 // Result is the uniform outcome of every provider.
 type Result struct {
-	AnswerSeq  int64  `json:"-"` // set by local providers for the delivery receipt
-	Output     string `json:"output"`
-	Structured any    `json:"structured,omitempty"`
-	Diagnostic string `json:"diagnostic,omitempty"` // ≤ MaxDiagnostic bytes, no credentials or raw payloads
-	StopReason string `json:"stopReason"`
+	Handoff    *Handoff `json:"handoff,omitempty"`
+	AnswerSeq  int64    `json:"-"` // set by local providers for the delivery receipt
+	Output     string   `json:"output"`
+	Structured any      `json:"structured,omitempty"`
+	Diagnostic string   `json:"diagnostic,omitempty"` // ≤ MaxDiagnostic bytes, no credentials or raw payloads
+	StopReason string   `json:"stopReason"`
 	// Child / ChildSession identify where the work happened (for UI links).
 	Child        string `json:"child,omitempty"`
 	ChildSession string `json:"childSession,omitempty"`

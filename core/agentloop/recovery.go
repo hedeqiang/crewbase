@@ -1,0 +1,150 @@
+package agentloop
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/kernel"
+)
+
+// AttemptMetric contains no prompt, arguments, or response data.
+type AttemptMetric struct {
+	Model          llm.ModelRef
+	Latency, First time.Duration
+	OK             bool
+}
+type ToolMetric struct {
+	Model llm.ModelRef
+	OK    bool
+}
+
+var AttemptMeasured = kernel.NewEmit[AttemptMetric]("agent/attempt-measured")
+var ToolMeasured = kernel.NewEmit[ToolMetric]("agent/tool-measured")
+
+type retryBudget struct {
+	count  int
+	waited time.Duration
+}
+
+func (b *retryBudget) take(delay time.Duration) bool {
+	if b.count >= 6 || b.waited+delay > 10*time.Second {
+		return false
+	}
+	b.count++
+	b.waited += delay
+	return true
+}
+
+// Preserve large numbers when canonicalizing JSON for recovery and loop detection.
+func callKey(name string, args json.RawMessage) string {
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.UseNumber()
+	if dec.Decode(&v) == nil {
+		if data, err := json.Marshal(v); err == nil {
+			args = data
+		}
+	}
+	return name + "\x00" + string(args)
+}
+
+type turnState struct {
+	watch        stuckWatch
+	recordErr    error
+	retry        retryBudget
+	answer       *llm.Response
+	successes    map[string]llm.ToolResult
+	stop, parked bool
+	replans      int
+}
+
+func (s *turnState) previous(c tools.Call) (llm.ToolResult, bool) {
+	if len(s.successes) == 0 {
+		return llm.ToolResult{}, false
+	}
+	r, ok := s.successes[callKey(c.Name, c.Args)]
+	return r, ok
+}
+
+// turnEvents includes earlier attempts of this same input after a restart.
+func turnEvents(ss *session.Session, id, input string) []session.Event {
+	events := ss.View()
+	start := len(events)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		if e.Agent != id || e.Type != session.TypeTurnStart {
+			continue
+		}
+		var ts TurnStart
+		if e.Decode(&ts) != nil || ts.Input != input {
+			break
+		}
+		start = i
+	}
+	return events[start:]
+}
+
+// Recover from the same durable events used for projection. A model request
+// alone never means a tool ran. A recorded call without a result may have
+// committed externally, so only known read-only operations can be retried.
+func (s *turnState) recover(l *loop, a *agent.Agent, ss *session.Session, in agent.Input) error {
+	pending := map[string]llm.ToolCall{}
+	s.successes = map[string]llm.ToolResult{}
+	for _, e := range turnEvents(ss, a.ID(), in.ID) {
+		if e.Agent != a.ID() {
+			if e.Type == session.TypeUserMessage {
+				var m session.UserMessage
+				if e.Decode(&m) == nil && m.To == a.ID() {
+					s.answer = nil
+				}
+			}
+			continue
+		}
+		switch e.Type {
+		case session.TypeStepStart, session.TypeInject:
+			s.answer = nil
+			if e.Type == session.TypeInject {
+				var d session.InjectData
+				if e.Decode(&d) == nil && d.Source == "verify" {
+					s.replans++
+				}
+			}
+		case session.TypeAssistantMessage:
+			var m session.AssistantMessage
+			s.answer = nil
+			if e.Decode(&m) == nil && len(m.Message.ToolCalls()) == 0 {
+				s.answer = &llm.Response{Message: m.Message, Usage: m.Usage, StopReason: m.Stop}
+			}
+		case session.TypeToolCall:
+			var d session.ToolCallData
+			if e.Decode(&d) != nil {
+				return fmt.Errorf("工具调用记录损坏，请核对执行结果。")
+			}
+			pending[d.Call.ID] = d.Call
+		case session.TypeToolResult:
+			var r session.ToolResultData
+			if e.Decode(&r) != nil {
+				continue
+			}
+			s.stop = s.stop || r.StopTurn
+			s.parked = s.parked || r.Parked
+			if c, ok := pending[r.CallID]; ok && c.Name == r.Name && !r.IsError && !r.Parked && !r.Denied {
+				s.successes[callKey(c.Name, c.Args)] = r.ToolResult
+			}
+			delete(pending, r.CallID)
+		}
+	}
+	for _, c := range pending {
+		t, ok := l.toolsReg.Get(a.ID(), c.Name)
+		if !ok || t.Category != tools.CategoryRead || t.Classify != nil {
+			return fmt.Errorf("重启前的工具 %s 缺少执行结果，请先核对是否已生效。", c.Name)
+		}
+	}
+	return nil
+}

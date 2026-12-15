@@ -54,7 +54,7 @@ var Plugin = kernel.Register(kernel.Spec{
 				Title: name(r.Agent) + " 等你批准", Body: r.Summary})
 		})
 		agentloop.TurnEnded.Listen(c, func(e agentloop.TurnEndEvent) {
-			if e.Status == "failed" && e.Input.Tag == "" {
+			if e.Unsuccessful() && e.Input.Tag == "" {
 				send(notify.Notification{Kind: notify.KindFailed, Agent: e.Agent, Session: e.Session,
 					Title: name(e.Agent) + " 的任务失败", Body: e.Error})
 			}

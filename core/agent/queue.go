@@ -4,13 +4,32 @@ package agent
 // next input, join or steer the running turn, reorder, and stop.
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"slices"
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
 // ---------------------------------------------------------------- queue
+
+// CheckRequirements bounds the additional model input and receipt size.
+func CheckRequirements(criteria, deliverables []string) error {
+	for _, group := range [][]string{criteria, deliverables} {
+		if len(group) > 16 {
+			return errors.New("at most 16 checks or deliverables")
+		}
+		for _, item := range group {
+			if len(item) == 0 || len(item) > 1024 {
+				return errors.New("each check must be between 1 and 1024 bytes")
+			}
+		}
+	}
+	return nil
+}
 
 // Enqueue records and queues an input. Front=true jumps the queue.
 func (a *Agent) Enqueue(in Input) (Input, error) {
@@ -21,6 +40,11 @@ func (a *Agent) Enqueue(in Input) (Input, error) {
 // driver can claim the input. This lets a gateway install a reply card even
 // when a local model finishes immediately. No agent lock is held.
 func (a *Agent) EnqueueWithReceipt(in Input, receipt func()) (Input, error) {
+	if err := CheckRequirements(in.AcceptanceCriteria, in.Deliverables); err != nil {
+		return in, err
+	}
+	in.AcceptanceCriteria = slices.Clone(in.AcceptanceCriteria)
+	in.Deliverables = slices.Clone(in.Deliverables)
 	if in.ID == "" {
 		in.ID = session.NewID("in")
 	}
@@ -72,10 +96,14 @@ func (a *Agent) Cancel(inputID string) bool {
 	if found == nil {
 		return false
 	}
-	if ss, err := a.reg.sessions.Get(found.Session); err == nil {
-		if _, err := ss.Append(session.TypeInputCancelled, a.id, map[string]string{"id": inputID}); err != nil {
-			a.logAppendErr("input/cancelled", err)
-		}
+	ss, err := a.reg.sessions.Get(found.Session)
+	if err == nil {
+		_, err = ss.Append(session.TypeInputCancelled, a.id, map[string]string{"id": inputID})
+	}
+	if err != nil {
+		a.logAppendErr("input/cancelled", err)
+		a.requeue([]Input{*found})
+		return false
 	}
 	QueueChanged.Emit(a.ctx, a.id)
 	return true
@@ -144,10 +172,10 @@ func (a *Agent) Claim() (Input, bool) {
 	a.queue = a.queue[1:]
 	a.curInput, a.curSession, a.stopCur = in.ID, in.Session, nil
 	a.mu.Unlock()
-	if ss, err := a.reg.sessions.Get(in.Session); err == nil {
-		if _, err := ss.Append(session.TypeInputClaimed, a.id, map[string]string{"id": in.ID}); err != nil {
-			a.logAppendErr("input/claimed", err)
-		}
+	if !a.recordClaim(in, "") {
+		a.SetCurrent("", nil)
+		a.requeue([]Input{in})
+		return Input{}, false
 	}
 	QueueChanged.Emit(a.ctx, a.id)
 	return in, true
@@ -159,7 +187,7 @@ func (a *Agent) Claim() (Input, bool) {
 // the same conversation, run mode and model. Several results arriving
 // together become one turn, and one update.
 func Joinable(cur, next Input) bool {
-	if cur.Personal != next.Personal || next.Scope != "" || cur.Scope != "" || next.Queue || !plain(cur) || !plain(next) || cur.Session != next.Session || cur.Mode != next.Mode {
+	if len(cur.AcceptanceCriteria)+len(next.AcceptanceCriteria)+len(cur.Deliverables)+len(next.Deliverables) > 0 || cur.Personal != next.Personal || next.Scope != "" || cur.Scope != "" || next.Queue || !plain(cur) || !plain(next) || cur.Session != next.Session || cur.Mode != next.Mode {
 		return false
 	}
 	if next.Model != nil && (cur.Model == nil || *cur.Model != *next.Model) {
@@ -191,65 +219,134 @@ func (a *Agent) Absorb(cur Input) []Input {
 	clear(a.queue[:n])
 	a.queue = a.queue[n:]
 	a.mu.Unlock()
-	if ss, err := a.reg.sessions.Get(cur.Session); err == nil {
-		for _, in := range got {
-			if _, err := ss.Append(session.TypeInputClaimed, a.id, map[string]string{"id": in.ID, "joined": cur.ID}); err != nil {
-				a.logAppendErr("input/claimed", err)
-			}
+	for i, in := range got {
+		if !a.recordClaim(in, cur.ID) {
+			a.requeue(got[i:])
+			got = got[:i]
+			break
 		}
 	}
 	QueueChanged.Emit(a.ctx, a.id)
 	return got
 }
 
-// Steer makes queued input id join the turn running now (at its next
-// step) instead of waiting for it to end; false when it is not queued.
-func (a *Agent) Steer(id string) bool {
-	a.mu.Lock()
-	idx := -1
-	for i, in := range a.queue {
-		if in.ID == id {
-			idx = i
+func (a *Agent) recordClaim(in Input, joined string) bool {
+	ss, err := a.reg.sessions.Get(in.Session)
+	if err == nil {
+		data := map[string]string{"id": in.ID}
+		if joined != "" {
+			data["joined"] = joined
 		}
+		_, err = ss.Append(session.TypeInputClaimed, a.id, data)
 	}
-	if idx < 0 {
-		a.mu.Unlock()
+	if err != nil {
+		a.logAppendErr(session.TypeInputClaimed, err)
 		return false
 	}
-	in := a.queue[idx]
-	in.Queue = false
-	// to the head of the queue, where the running turn takes it from
-	a.queue = append(a.queue[:idx], a.queue[idx+1:]...)
-	a.queue = append([]Input{in}, a.queue...)
-	a.mu.Unlock()
-	QueueChanged.Emit(a.ctx, a.id)
-	a.signal()
 	return true
 }
 
-// Move moves queued input id by places in the queue (negative = sooner),
-// within its ends; false when it is not queued.
-func (a *Agent) Move(id string, by int) bool {
+// Leave uncommitted inputs in the queue without spinning on a failed disk.
+// Resume or the next enqueue wakes the driver.
+func (a *Agent) requeue(inputs []Input) {
 	a.mu.Lock()
-	idx := -1
-	for i, in := range a.queue {
-		if in.ID == id {
-			idx = i
+	a.queue = append(slices.Clone(inputs), a.queue...)
+	a.mu.Unlock()
+	QueueChanged.Emit(a.ctx, a.id)
+}
+
+// ReturnJoined restores the unrecorded tail of an Absorb batch. The
+// claimed event will also restore these messages after a crash.
+func (a *Agent) ReturnJoined(inputs []Input) { a.requeue(inputs) }
+
+// Queue order spans sessions. Store only ids and join flags beside the
+// agent spec. Session logs remain authoritative for presence and scope.
+type position struct {
+	ID    string
+	Queue bool
+}
+
+func (a *Agent) restoreOrder(pending []Input) []Input {
+	var order []position
+	b, err := os.ReadFile(a.reg.specPath(a.id) + ".queue")
+	if err == nil && json.Unmarshal(b, &order) != nil {
+		order = nil
+	}
+	ranks := make(map[string]int, len(order))
+	for i, x := range order {
+		ranks[x.ID] = i
+	}
+	rank := func(in Input) int {
+		if in.Resumed {
+			return -2
+		}
+		if r, ok := ranks[in.ID]; ok {
+			return r
+		}
+		if in.Front {
+			return -1
+		}
+		return len(order)
+	}
+	for i, in := range pending {
+		if r, ok := ranks[in.ID]; ok {
+			pending[i].Queue = order[r].Queue
 		}
 	}
+	slices.SortStableFunc(pending, func(x, y Input) int {
+		rx, ry := rank(x), rank(y)
+		if rx != ry {
+			return rx - ry
+		}
+		if rx == -1 {
+			return y.Queued.Compare(x.Queued)
+		}
+		return x.Queued.Compare(y.Queued)
+	})
+	return pending
+}
+
+// Steer moves a message to the head and allows joining the current turn.
+func (a *Agent) Steer(id string) bool { return a.reorder(id, 0, true) }
+
+// Move shifts a waiting message by places, clamped to either end.
+func (a *Agent) Move(id string, by int) bool { return a.reorder(id, by, false) }
+
+func (a *Agent) reorder(id string, by int, steer bool) bool {
+	a.mu.Lock()
+	idx := slices.IndexFunc(a.queue, func(in Input) bool { return in.ID == id })
 	if idx < 0 {
 		a.mu.Unlock()
 		return false
 	}
-	to := min(max(idx+by, 0), len(a.queue)-1)
-	if to != idx {
-		in := a.queue[idx]
-		a.queue = append(a.queue[:idx], a.queue[idx+1:]...)
-		a.queue = append(a.queue[:to], append([]Input{in}, a.queue[to:]...)...)
+	q := slices.Clone(a.queue)
+	in := q[idx]
+	to := idx + min(max(by, -idx), len(q)-1-idx)
+	if steer {
+		to = 0
+		in.Queue = false
+	}
+	q = slices.Insert(slices.Delete(q, idx, idx+1), to, in)
+	order := make([]position, len(q))
+	for i, x := range q {
+		order[i] = position{x.ID, x.Queue}
+	}
+	b, _ := json.Marshal(order)
+	var err error
+	if a.reg != nil {
+		err = atomicfile.WriteFile(a.reg.specPath(a.id)+".queue", b, 0600)
+	}
+	if err == nil {
+		a.queue = q
 	}
 	a.mu.Unlock()
-	if to != idx {
-		QueueChanged.Emit(a.ctx, a.id)
+	if err != nil {
+		a.logAppendErr("queue/order", err)
+		return false
+	}
+	QueueChanged.Emit(a.ctx, a.id)
+	if steer {
+		a.signal()
 	}
 	return true
 }

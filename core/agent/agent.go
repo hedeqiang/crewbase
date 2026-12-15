@@ -124,11 +124,13 @@ const (
 
 // Input is one queued unit of work.
 type Input struct {
-	ID      string `json:"id"`
-	Agent   string `json:"agent,omitempty"` // set by Enqueue
-	Session string `json:"session"`
-	Text    string `json:"text"`
-	From    string `json:"from,omitempty"`
+	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
+	Deliverables       []string `json:"deliverables,omitempty"`
+	ID                 string   `json:"id"`
+	Agent              string   `json:"agent,omitempty"` // set by Enqueue
+	Session            string   `json:"session"`
+	Text               string   `json:"text"`
+	From               string   `json:"from,omitempty"`
 	// Personal identifies the authenticated audience of a direct user input.
 	// Empty for shared, automated and unverified inputs.
 	Personal string `json:"personal,omitempty"`

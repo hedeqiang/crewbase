@@ -125,8 +125,9 @@ type Service struct {
 	toolsR  *tools.Registry
 	prompts *prompt.Assembler
 
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex
+	mu     sync.Mutex
+	locks  map[string]*sync.Mutex
+	counts map[[2]string]countEntry
 }
 
 var _ agentloop.Compactor = (*Service)(nil)
@@ -614,8 +615,22 @@ func Prune(msgs []llm.Message, maxChars int, sessionID string, events []session.
 // history_read pointer to the original event (when seq and sessionID are
 // known).
 func excerpt(content string, maxChars int, sessionID string, seq int64) string {
-	head := clip(content, maxChars*3/4)
-	tail := clipTail(content, maxChars/4)
+	// Reserve some space for test outcomes or errors buried in long logs.
+	var evidence string
+	if maxChars >= 400 {
+		middle := content[len(clip(content, maxChars/2)) : len(content)-len(clipTail(content, maxChars/4))]
+		for line := range strings.SplitSeq(middle, "\n") {
+			if len(evidence) >= maxChars/4 {
+				break
+			}
+			t := strings.TrimSpace(line)
+			if strings.HasPrefix(t, "FAIL") || strings.HasPrefix(t, "--- FAIL") || strings.HasPrefix(t, "PASS") || strings.HasPrefix(t, "Exit code:") || strings.HasPrefix(t, "error:") {
+				evidence += clip(t, maxChars/4-len(evidence)) + "\n"
+			}
+		}
+	}
+	head := clip(content, maxChars*3/4-len(evidence))
+	tail := evidence + clipTail(content, maxChars/4)
 	ref := ""
 	if seq > 0 && sessionID != "" {
 		ref = fmt.Sprintf("; history_read session=%s from=%d", sessionID, seq)
@@ -654,11 +669,18 @@ func PruneKept(events []session.Event, agentID string, cut int64, maxChars int, 
 			continue
 		}
 		var r llm.ToolResult
-		if e.Decode(&r) != nil || done[r.CallID] || len(r.Content) <= maxChars {
+		if e.Decode(&r) != nil || done[r.CallID] {
+			continue
+		}
+		limit := maxChars
+		if !r.IsError && len(steps) > 2*KeepSteps && e.Seq < steps[len(steps)-2*KeepSteps] {
+			limit = maxChars / 2
+		}
+		if len(r.Content) <= limit {
 			continue
 		}
 		done[r.CallID] = true
-		out = append(out, session.PrunedData{CallID: r.CallID, Content: excerpt(r.Content, maxChars, sessionID, e.Seq)})
+		out = append(out, session.PrunedData{CallID: r.CallID, Content: excerpt(r.Content, limit, sessionID, e.Seq)})
 	}
 	return out
 }

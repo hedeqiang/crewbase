@@ -31,7 +31,8 @@ type env struct {
 	root   string
 }
 
-func newEnv(t *testing.T, root string) *env {
+func newEnv(t *testing.T, root string) *env { return configuredEnv(t, root, nil) }
+func configuredEnv(t *testing.T, root string, cfg map[string]any) *env {
 	t.Helper()
 	h := kernel.NewHost(nil)
 	t.Cleanup(h.Close)
@@ -49,7 +50,7 @@ func newEnv(t *testing.T, root string) *env {
 	load(mock.Plugin, map[string]any{"ids": []string{"claude-code", "codex"}})
 	load(router.Plugin, nil)
 	load(agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"claude-code/default", "codex/default"}})
-	load(agentloop.Plugin, nil)
+	load(agentloop.Plugin, cfg)
 	for _, p := range h.Plugins() {
 		if p.State != kernel.StateActive {
 			t.Fatalf("plugin not active: %+v", p)
@@ -1110,12 +1111,56 @@ func TestOutputLimitWithoutAnswerFailsTurn(t *testing.T) {
 	if !agentloop.WaitIdle(a, 3*time.Second) {
 		t.Fatal("timeout")
 	}
-	if end.Status != "failed" || !strings.Contains(end.Error, "输出上限") || end.Steps != 1 || strings.TrimSpace(end.Text) != "" {
+	if end.Status != "incomplete" || !strings.Contains(end.Error, "输出上限") || end.Steps != 1 || strings.TrimSpace(end.Text) != "" {
 		t.Fatalf("unexpected turn end %+v", end)
 	}
 	ss, _ := a.Session()
 	last, _ := lastAssistant(t, ss)
 	if last.Stop != "max_tokens" || last.Usage.InputTokens == 0 {
 		t.Fatal("missing stop reason or usage")
+	}
+}
+
+func TestTurnOutcomesAndLateJoin(t *testing.T) {
+	for _, tc := range []string{"truncated", "empty", "refusal", "lateJoin"} {
+		t.Run(tc, func(t *testing.T) {
+			e := configuredEnv(t, t.TempDir(), map[string]any{"maxSteps": 1})
+			a, err := e.agents.Create(agent.Spec{Name: "Probe"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ss, _ := a.Session()
+			ad, _ := e.llms.Get("claude-code")
+			m := ad.(*mock.Adapter)
+			m.Script = func(req llm.Request) (llm.Response, error) {
+				stop, text := "end", ""
+				switch tc {
+				case "truncated":
+					stop, text = "max_tokens", "partial"
+				case "refusal":
+					stop, text = llm.StopRefusal, "declined"
+				case "lateJoin":
+					if len(m.Requests()) == 1 {
+						if _, err := a.Enqueue(agent.Input{Text: "followup"}); err != nil {
+							return llm.Response{}, err
+						}
+					}
+					text = "hello"
+				}
+				return llm.Response{StopReason: stop, Message: llm.TextMessage(llm.RoleAssistant, text)}, nil
+			}
+			send(t, a, "first")
+			if !agentloop.WaitIdle(a, 3*time.Second) {
+				t.Fatal("busy")
+			}
+			end, ok := ss.Last(session.TypeTurnEnd)
+			var te agentloop.TurnEnd
+			if !ok || end.Decode(&te) != nil {
+				t.Fatal("missing end")
+			}
+			if (tc == "lateJoin" && len(m.Requests()) != 2) || (tc != "lateJoin" && te.Status == "completed") {
+				t.Errorf("requests=%d pending=%d status=%s error=%q", len(m.Requests()), len(a.Queue()), te.Status, te.Error)
+			}
+		})
 	}
 }

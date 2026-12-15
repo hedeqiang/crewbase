@@ -1251,7 +1251,9 @@ function advanceState(
         breakTurns(ag);
         const turn = st.turns.get(ag);
         const input = d.input ?? turn?.input;
-        if (input && ["completed", "failed", "cancelled", "interrupted", "rejected"].includes(d.status)) receipt(ag, input, d.status);
+        const failed = ["failed", "blocked", "incomplete", "refused"].includes(d.status);
+        const state = failed ? "failed" : ["waiting_user", "waiting_approval"].includes(d.status) ? "waiting" : d.status;
+        if (input && ["completed", "failed", "cancelled", "interrupted", "rejected", "waiting"].includes(state)) receipt(ag, input, state);
         st.turns.delete(ag);
         if (turn?.lastRef) {
           const tu = cowTurnById(turn.lastRef.turnId);
@@ -1280,7 +1282,7 @@ function advanceState(
             }
           }
         }
-        if (d.status === "failed") {
+        if (failed) {
           push({ k: "sys", id, tone: "error", text: d.error ?? "", key: "chat.turnFailed", vars: { error: d.error ?? "" } }, e.time);
           // a failed turn can be retried from its first message (when it has
           // no reply to regenerate, the error row offers it)

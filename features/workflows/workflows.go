@@ -83,7 +83,9 @@ type Step struct {
 	Name string `json:"name,omitempty"`
 	Kind string `json:"kind"` // agent | parallel | approval
 	// Agent steps.
-	Agent string `json:"agent,omitempty"`
+	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
+	Deliverables       []string `json:"deliverables,omitempty"`
+	Agent              string   `json:"agent,omitempty"`
 	// Prompt is a template: {{input}} (trigger payload / manual input),
 	// {{prev}} (previous step output), {{steps.<id>}} (a named step's output).
 	Prompt string `json:"prompt,omitempty"`
@@ -262,6 +264,9 @@ func checkMode(m string) error {
 }
 
 func (s *Service) checkAgentStep(st *Step) error {
+	if err := agent.CheckRequirements(st.AcceptanceCriteria, st.Deliverables); err != nil {
+		return err
+	}
 	if st.Agent == "" {
 		return fmt.Errorf("step %s: agent is required", st.ID)
 	}
@@ -561,7 +566,14 @@ func cloneWorkflow(wf Workflow) Workflow {
 	wf.Steps = slices.Clone(wf.Steps)
 	for i := range wf.Steps {
 		st := &wf.Steps[i]
+		st.AcceptanceCriteria = slices.Clone(st.AcceptanceCriteria)
+		st.Deliverables = slices.Clone(st.Deliverables)
 		st.Parallel = slices.Clone(st.Parallel)
+		for j := range st.Parallel {
+			sub := &st.Parallel[j]
+			sub.AcceptanceCriteria = slices.Clone(sub.AcceptanceCriteria)
+			sub.Deliverables = slices.Clone(sub.Deliverables)
+		}
 		if st.Approval != nil {
 			g := *st.Approval
 			st.Approval = &g
@@ -1120,7 +1132,7 @@ func (s *Service) runAgentStep(ctx context.Context, lr *liveRun, st Step, group 
 	tag := "workflow:" + lr.id + ":" + st.ID
 	ch := s.w.expect(tag)
 	defer s.w.done(tag)
-	in, err := a.Enqueue(agent.Input{Session: lr.id, Text: text, From: "workflow", Mode: agent.Stricter(mode, a.Mode()), Tag: tag})
+	in, err := a.Enqueue(agent.Input{AcceptanceCriteria: st.AcceptanceCriteria, Deliverables: st.Deliverables, Session: lr.id, Text: text, From: "workflow", Mode: agent.Stricter(mode, a.Mode()), Tag: tag})
 	if err != nil {
 		s.record(lr, StepEvent{Step: st.ID, Group: group, Kind: KindAgent, Agent: a.ID(), Status: StatusFailed, Error: err.Error()})
 		return "", failWith(StatusFailed, "enqueue: %v", err)
@@ -1141,6 +1153,9 @@ func (s *Service) runAgentStep(ctx context.Context, lr *liveRun, st Step, group 
 		out := turnOutput(lr.ss, a.ID(), in.ID)
 		if out == "" {
 			out = e.Text
+		}
+		if e.Status == "completed" && strings.TrimSpace(out) == "" {
+			e.Status, e.Error = "incomplete", "agent returned no output"
 		}
 		switch e.Status {
 		case "completed":
@@ -1383,9 +1398,7 @@ func turnOutput(ss *session.Session, agentID, inputID string) string {
 			}
 			var m session.AssistantMessage
 			if e.Decode(&m) == nil {
-				if t := m.Message.Text(); t != "" {
-					text = t
-				}
+				text = m.Message.Text()
 			}
 		case session.TypeTurnEnd:
 			if in {

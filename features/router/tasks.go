@@ -132,6 +132,9 @@ func (r *Router) SelectFor(a *agent.Agent, in agent.Input) (llm.ModelRef, bool) 
 	if task != TaskDefault {
 		ref, ok = r.RouteForAgent(task, a)
 	}
+	if !ok && r.adaptive && in.Model == nil && !r.manuallyChosen(a, in.Session) {
+		ref, ok = r.adaptiveModel(a, in, task)
+	}
 	if !ok {
 		ref, ok = r.Select(a)
 	}

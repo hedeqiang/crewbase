@@ -320,8 +320,20 @@ func (r *Registry) restoreQueueWith(a *Agent, extraSessions []string) {
 		open := map[string]Input{}
 		all := map[string]Input{}
 		var order []string
+		claims := map[string]string{}
+		logged := map[string]bool{}
 		running := "" // input whose turn started and has not ended
 		for e := range ss.All() {
+			if e.Type == session.TypeUserMessage {
+				var msg struct {
+					InputID string
+					To      string
+				}
+				if e.Decode(&msg) == nil && msg.To == a.id && msg.InputID != "" {
+					logged[msg.InputID] = true
+				}
+				continue
+			}
 			if e.Agent != a.id {
 				continue
 			}
@@ -337,10 +349,20 @@ func (r *Registry) restoreQueueWith(a *Agent, extraSessions []string) {
 				var m map[string]string
 				if e.Decode(&m) == nil {
 					delete(open, m["id"])
+					if e.Phase == "claimed" {
+						claims[m["id"]] = m["joined"]
+					} else {
+						delete(claims, m["id"])
+					}
 					// a resumed turn the person then removed is not resumed again
 					if e.Type == session.TypeInputCancelled && m["id"] == running {
 						running = ""
 					}
+				}
+			case session.TypeNotice:
+				var msg struct{ RejectedInput string }
+				if e.Decode(&msg) == nil {
+					delete(claims, msg.RejectedInput)
 				}
 			case session.TypeTurnStart:
 				var m struct {
@@ -348,14 +370,19 @@ func (r *Registry) restoreQueueWith(a *Agent, extraSessions []string) {
 				}
 				if e.Decode(&m) == nil {
 					running = m.Input
+					delete(claims, m.Input)
 				}
 			case session.TypeTurnEnd:
 				var m struct {
 					Status string `json:"status"`
+					Input  string
 				}
 				// a turn cut off by a shutdown is still unfinished
 				if e.Decode(&m) == nil && m.Status != "interrupted" {
-					running = ""
+					delete(claims, m.Input)
+					if m.Input == "" || running == m.Input {
+						running = ""
+					}
 				}
 			case session.TypeQueuePaused, session.TypeQueueResumed:
 				if !e.Time.Before(pausedAt) {
@@ -363,6 +390,19 @@ func (r *Registry) restoreQueueWith(a *Agent, extraSessions []string) {
 					paused = e.Type == session.TypeQueuePaused
 				}
 			}
+		}
+		for id, parent := range claims {
+			in, ok := all[id]
+			if !ok || id == running || !resumable(in) {
+				continue
+			}
+			// Joined messages already visible to the parent need no second reply.
+			if parent != "" && (logged[id] || in.Logged) {
+				continue
+			}
+			in.Logged = in.Logged || logged[id]
+			in.Front = true
+			open[id] = in
 		}
 		if in, ok := all[running]; ok && running != "" && resumable(in) {
 			in.Resumed, in.Front = true, true
@@ -375,7 +415,7 @@ func (r *Registry) restoreQueueWith(a *Agent, extraSessions []string) {
 			}
 		}
 	}
-	sort.SliceStable(pending, func(i, j int) bool { return pending[i].Queued.Before(pending[j].Queued) })
+	pending = a.restoreOrder(pending)
 	a.mu.Lock()
 	a.paused = paused
 	a.queue = pending
@@ -527,6 +567,7 @@ func (r *Registry) Delete(id string) error {
 		}
 		_ = os.Remove(r.specPath(id))
 	}
+	_ = os.Remove(r.specPath(id) + ".queue")
 	Deleted.Emit(r.c, id)
 	return nil
 }

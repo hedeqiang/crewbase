@@ -210,7 +210,7 @@ func (t *tracker) count(e session.Event) {
 			s.turns++
 			s.days[day]++
 			s.active[day] = true
-		case "failed":
+		case "failed", "incomplete", "blocked", "refused", "rejected":
 			s.failed++
 		}
 	case session.TypeToolResult:

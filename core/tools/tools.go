@@ -243,11 +243,12 @@ func (d *Decision) RequireApproval(reason string) {
 
 // Execution is the finalized record of one call.
 type Execution struct {
-	Call     Call
-	Category string
-	Result   Result
-	Denied   bool
-	Outcome  approval.Outcome `json:",omitempty"`
+	RecordError error `json:"-"`
+	Call        Call
+	Category    string
+	Result      Result
+	Denied      bool
+	Outcome     approval.Outcome `json:",omitempty"`
 	// Parked: the call stopped waiting for its approval (see Park).
 	Parked bool `json:",omitempty"`
 }
@@ -419,7 +420,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 	if ss != nil {
 		// Record before executing so a crash leaves a visible open call.
 		if _, err := ss.Append(session.TypeToolCall, call.Agent, session.ToolCallData{Call: llm.ToolCall{ID: call.ID, Name: call.Name, Args: call.Args}}); err != nil {
-			return r.finish(ctx, d, Execution{Call: call, Result: Errorf("tool call could not be recorded: %v", err), Denied: true}, false)
+			return r.finish(ctx, d, Execution{Call: call, RecordError: err, Result: Errorf("tool call could not be recorded: %v", err), Denied: true}, false)
 		}
 	}
 	OnCall.Emit(d, call)
@@ -591,18 +592,23 @@ func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Executio
 	if recordResult {
 		if ss := exe.Call.Session; ss != nil {
 			record := struct {
-				llm.ToolResult
+				session.ToolResultData
 				Data json.RawMessage `json:"data,omitempty"`
-			}{ToolResult: llm.ToolResult{
-				CallID: exe.Call.ID, Name: exe.Call.Name, Content: exe.Result.Content, IsError: exe.Result.IsError,
-				Attachments: exe.Result.Attachments,
-			}}
+			}{}
+			record.StopTurn, record.Parked, record.Denied = exe.Result.StopTurn, exe.Parked, exe.Denied
+			record.ToolResult = llm.ToolResult{
+				CallID: exe.Call.ID, Name: exe.Call.Name, Content: exe.Result.Content, IsError: exe.Result.IsError, Attachments: exe.Result.Attachments,
+			}
 			if exe.Result.PersistData && !exe.Result.IsError && exe.Result.Data != nil {
 				if data, err := json.Marshal(exe.Result.Data); err == nil && len(data) <= 16<<10 {
 					record.Data = data
 				}
 			}
-			if _, err := ss.Append(session.TypeToolResult, exe.Call.Agent, record); err != nil && r.host != nil {
+			if _, err := ss.Append(session.TypeToolResult, exe.Call.Agent, record); err != nil {
+				exe.RecordError = err
+				if r.host == nil {
+					return exe
+				}
 				r.host.Log().Warn("tools: failed to append tool result", "agent", exe.Call.Agent, "callId", exe.Call.ID, "err", err)
 			}
 		}

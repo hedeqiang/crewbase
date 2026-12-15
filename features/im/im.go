@@ -1582,7 +1582,7 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 	}
 	text := strings.TrimSpace(e.Text)
 	switch {
-	case e.Status == "failed" || e.Status == "rejected":
+	case e.Unsuccessful():
 		text = "任务没有完成：" + e.Error
 	case e.Status == "cancelled" && text == "":
 		text = "已停止。"

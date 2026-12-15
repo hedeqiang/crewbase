@@ -66,6 +66,7 @@ const (
 
 // Event is one log record.
 type Event struct {
+	Phase   string          `json:"phase,omitempty"`
 	V       int             `json:"v"`
 	Seq     int64           `json:"seq"`
 	Time    time.Time       `json:"time"`
@@ -733,6 +734,7 @@ func (ss *Session) Append(typ, agent string, data any) (Event, error) {
 		}
 		raw = b
 	}
+	phase := (Event{Type: typ, Data: raw}).TaskPhase()
 	var openedFile bool
 	ss.mu.Lock()
 	if ss.failAppend != nil {
@@ -740,7 +742,7 @@ func (ss *Session) Append(typ, agent string, data any) (Event, error) {
 		ss.mu.Unlock()
 		return Event{}, err
 	}
-	e := Event{V: Version, Seq: ss.count + 1, Time: time.Now().UTC(), Session: ss.id, Type: typ, Agent: agent, Data: raw}
+	e := Event{V: Version, Phase: phase, Seq: ss.count + 1, Time: time.Now().UTC(), Session: ss.id, Type: typ, Agent: agent, Data: raw}
 	if ss.store.dir != "" {
 		if ss.file == nil {
 			f, err := os.OpenFile(ss.store.logPath(ss.id), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -806,7 +808,8 @@ func needsFsync(typ string) bool {
 	switch typ {
 	case TypeCreated, "session/meta",
 		TypeApprovalAsked, TypeApprovalDecided, TypeApprovalPolicy,
-		TypeTurnEnd, TypeModelSwitched, "channel/handover":
+		TypeInputQueued, TypeInputClaimed, TypeInputCancelled, TypeQueuePaused, TypeQueueResumed,
+		TypeToolCall, TypeToolResult, TypeTurnStart, TypeAssistantMessage, TypeTurnEnd, TypeModelSwitched, "channel/handover":
 		return true
 	}
 	return false

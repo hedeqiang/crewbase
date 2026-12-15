@@ -12,8 +12,9 @@ import (
 // Payloads of well-known events.
 
 type UserMessage struct {
-	Text string `json:"text"`
-	From string `json:"from,omitempty"` // human member name
+	InputID string `json:"inputId,omitempty"`
+	Text    string `json:"text"`
+	From    string `json:"from,omitempty"` // human member name
 	// To addresses a specific agent in a channel (@mention); "" = owner.
 	To string `json:"to,omitempty"`
 	// Also are the other agents the same message was given to (several
@@ -115,6 +116,15 @@ type AssistantMessage struct {
 	Model   llm.ModelRef `json:"model"`
 	Usage   llm.Usage    `json:"usage"`
 	Stop    string       `json:"stop,omitempty"`
+}
+
+// ToolResultData records the finalized outcome alongside the provider-visible
+// result. It intentionally excludes raw tool data and approval details.
+type ToolResultData struct {
+	llm.ToolResult
+	StopTurn bool `json:"stopTurn,omitempty"`
+	Parked   bool `json:"parked,omitempty"`
+	Denied   bool `json:"denied,omitempty"`
 }
 
 type ToolCallData struct {

@@ -3,6 +3,7 @@ package compaction
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/hedeqiang/crewbase/core/agent"
@@ -128,10 +129,11 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	// System prompt: split by section. Sections are joined with "\n\n" in
 	// Assemble; the separators are attributed to the system segment so that
 	// the segments add up to EstimateTokens(system) exactly.
-	system := agentloop.SystemFor(s.prompts, a, kind)
+	sections := agentloop.SystemSectionsFor(s.prompts, a, kind)
+	system := agentloop.JoinSections(sections)
 	total := llm.EstimateTokens(system)
 	var sysItems []*Item
-	for _, sec := range agentloop.SystemSectionsFor(s.prompts, a, kind) {
+	for _, sec := range sections {
 		n := llm.EstimateTokens(sec.Text)
 		it := &Item{ID: "sys:" + sec.Name, Kind: SegSystem, Label: sec.Name, Tokens: n, content: one("text", "markdown", sec.Text)}
 		switch {
@@ -184,15 +186,21 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 		segs[SegTools] += n
 		items = append(items, toolItem(t, s.toolGroup(agentID, t), n))
 	}
-	msgs := session.DeriveMessages(events, agentID, s.agents.Names())
-	countParts(segs, msgs)
-	items = append(items, messageItems(msgs)...)
+	names := s.agents.Names()
+	seq := int64(0)
+	if len(events) > 0 {
+		seq = events[len(events)-1].Seq
+	}
+	msgs := ss.DeriveMessages(agentID, names, session.DeriveOptions{})
+	if ss.LastSeq() != seq {
+		msgs = session.DeriveMessages(events, agentID, names)
+	}
 	spec := a.Spec()
 	defaultThreshold := s.cfg.Threshold
 	if defaults, ok := kernel.Lookup[agentloop.ContextDefaults](s.c, agentloop.ContextDefaultsKey); ok {
 		defaultThreshold = defaults.CompactThreshold
 	}
-	b := Breakdown{Agent: agentID, Session: sessionID, Model: ref, Window: win, CompactAt: spec.CompactAt, Threshold: spec.CompactRatio(defaultThreshold)}
+	b := Breakdown{Agent: agentID, Session: sessionID, Model: ref, Window: win, CompactAt: spec.CompactAt, Threshold: agentloop.CompactRatio(events, agentID, ref, spec.CompactRatio(defaultThreshold))}
 	labels := map[string]string{
 		SegSystem: "System prompt", SegMemory: "Memory", SegTools: "Tool definitions",
 		SegSkills: "Skills & sub-agents", SegToolIO: "Tool calls & results", SegMessages: "Messages",
@@ -204,17 +212,22 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	// and what Request listeners added to the system prompt and tools. The
 	// prompt and tools themselves stay current.
 	if sr, ok := kernel.Lookup[agentloop.SentRequests](s.c, agentloop.SentRequestsKey); ok {
-		if q, seq, ok := sr.LastSent(agentID, sessionID); ok && !compactedSince(events, agentID, seq) {
-			items, b.Recorded = s.withSent(q, items, segs, ts, msgs), true
+		if q, sentSeq, ok := sr.LastSent(agentID, sessionID); ok && sentSeq <= seq && !compactedSince(events, agentID, sentSeq) {
+			items, b.Recorded = s.withSent(q, items, segs, ts), true
+			if len(msgs) >= len(q.Messages) {
+				msgs = append(append([]llm.Message(nil), q.Messages...), msgs[len(q.Messages):]...)
+			}
 		}
 	}
+	countParts(segs, msgs)
+	items = append(items, messageItems(msgs)...)
 	for _, k := range segKeys {
 		b.Segments = append(b.Segments, Segment{Key: k, Label: labels[k], Tokens: segs[k]})
 		b.Estimated += segs[k]
 	}
 	b.Used = b.Estimated
 	{
-		if c := s.counted(events, agentID, ref); c.used > 0 {
+		if c := s.cachedCount(events, agentID, sessionID, seq, ref, names); c.used > 0 {
 			b.Used, b.Counted, b.Cache = c.used, true, c.cache
 			if extra := c.used - b.Estimated; extra > 0 {
 				b.Segments = append(b.Segments, Segment{Key: SegOther, Label: labels[SegOther], Tokens: extra})
@@ -496,7 +509,7 @@ func compactedSince(events []session.Event, agentID string, seq int64) bool {
 // withSent merges the last sent request q into the derived breakdown: its
 // system additions and extra tools are added, and its messages (with the
 // attachments as loaded) replace the derived ones they cover.
-func (s *Service) withSent(q *agentloop.RecordedRequest, items []*Item, segs map[string]int, current []llm.ToolSchema, msgs []llm.Message) []*Item {
+func (s *Service) withSent(q *agentloop.RecordedRequest, items []*Item, segs map[string]int, current []llm.ToolSchema) []*Item {
 	for _, blk := range q.System {
 		if blk.Name != "additions" {
 			continue
@@ -517,17 +530,36 @@ func (s *Service) withSent(q *agentloop.RecordedRequest, items []*Item, segs map
 		segs[SegTools] += n
 		items = append(items, toolItem(t, sentGroup(t), n))
 	}
-	if len(msgs) < len(q.Messages) {
-		return items // the history changed under it; keep the derived view
-	}
-	kept := items[:0]
-	for _, it := range items {
-		if it.Kind != SegMessages && it.Kind != SegToolIO {
-			kept = append(kept, it)
+	return items
+}
+
+// Only numeric history totals are shared. Sections, tools and viewer-specific
+// previews must be rebuilt even when no event was appended.
+type countEntry struct {
+	seq   int64
+	model llm.ModelRef
+	names map[string]string
+	usage countedUsage
+}
+
+func (s *Service) cachedCount(events []session.Event, id, sid string, seq int64, ref llm.ModelRef, names map[string]string) countedUsage {
+	key := [2]string{id, sid}
+	s.mu.Lock()
+	entry, ok := s.counts[key]
+	s.mu.Unlock()
+	if !ok || entry.seq != seq || entry.model != ref || !maps.Equal(entry.names, names) {
+		entry = countEntry{seq, ref, names, s.counted(events, id, ref)}
+		s.mu.Lock()
+		if s.counts == nil || len(s.counts) >= 64 {
+			s.counts = make(map[[2]string]countEntry)
 		}
+		s.counts[key] = entry
+		s.mu.Unlock()
 	}
-	segs[SegMessages], segs[SegToolIO] = 0, 0
-	all := append(append([]llm.Message(nil), q.Messages...), msgs[len(q.Messages):]...)
-	countParts(segs, all)
-	return append(kept, messageItems(all)...)
+	out := entry.usage
+	if out.cache != nil {
+		c := *out.cache
+		out.cache = &c
+	}
+	return out
 }

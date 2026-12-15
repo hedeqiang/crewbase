@@ -2,6 +2,7 @@ package agentloop
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 
@@ -116,7 +117,19 @@ func (l *loop) LastSent(agentID, sess string) (*RecordedRequest, int64, bool) {
 		rec.System = append(rec.System, RecordedBlock{Name: "additions", Text: n.Additions})
 	}
 	for _, m := range ss.DeriveMessages(agentID, l.agents.Names(), session.DeriveOptions{}) {
+		m.Parts = slices.Clone(m.Parts)
 		for i, p := range m.Parts {
+			if p.ToolResult != nil && len(p.ToolResult.Attachments) > 0 {
+				r := *p.ToolResult
+				r.Attachments = slices.Clone(r.Attachments)
+				for j := range r.Attachments {
+					at := &r.Attachments[j]
+					if t := n.Attachments[at.Path]; t > 0 {
+						at.Tokens = t
+					}
+				}
+				m.Parts[i].ToolResult = &r
+			}
 			if p.Attachment != nil {
 				if t := n.Attachments[p.Attachment.Path]; t > 0 {
 					at := *p.Attachment
@@ -234,17 +247,34 @@ func buildSentNote(rec *RecordedRequest, seq int64, plannedTools []llm.ToolSchem
 			}
 		}
 	}
+	remember := func(at llm.Attachment) {
+		if at.Tokens == 0 || at.Path == "" {
+			return
+		}
+		if n.Attachments == nil {
+			n.Attachments = map[string]int{}
+		}
+		n.Attachments[at.Path] = at.Tokens
+	}
 	for _, m := range rec.Messages {
 		for _, p := range m.Parts {
-			if at := p.Attachment; at != nil && at.Tokens > 0 {
-				if n.Attachments == nil {
-					n.Attachments = map[string]int{}
+			if p.Attachment != nil {
+				remember(*p.Attachment)
+			}
+			if p.ToolResult != nil {
+				for _, at := range p.ToolResult.Attachments {
+					remember(at)
 				}
-				n.Attachments[at.Path] = at.Tokens
 			}
 		}
 	}
 	return n
+}
+
+func lightAttachment(at llm.Attachment) llm.Attachment {
+	at.Tokens = llm.EstimateAttachment(&at)
+	at.Data, at.Text, at.Alt = nil, "", ""
+	return at
 }
 
 // recordWith keeps a light copy of req as sent: attachment bytes are dropped
@@ -258,10 +288,16 @@ func (l *loop) recordWith(a *agent.Agent, ss *session.Session, req llm.Request, 
 		cm.Parts = make([]llm.Part, len(m.Parts))
 		for i, p := range m.Parts {
 			if p.Attachment != nil {
-				at := *p.Attachment
-				at.Tokens = llm.EstimateAttachment(&at)
-				at.Data = nil
+				at := lightAttachment(*p.Attachment)
 				p.Attachment = &at
+			}
+			if p.ToolResult != nil && len(p.ToolResult.Attachments) > 0 {
+				r := *p.ToolResult
+				r.Attachments = make([]llm.Attachment, len(p.ToolResult.Attachments))
+				for j, at := range p.ToolResult.Attachments {
+					r.Attachments[j] = lightAttachment(at)
+				}
+				p.ToolResult = &r
 			}
 			cm.Parts[i] = p
 		}

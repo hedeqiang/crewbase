@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -72,6 +73,7 @@ const (
 
 // Turn/step payloads (also session events).
 type TurnStart struct {
+	Plan  []string     `json:"plan,omitempty"`
 	Input string       `json:"input"`
 	Model llm.ModelRef `json:"model"`
 	// Tag is the input's tag (e.g. GreetingTag), for views.
@@ -93,10 +95,21 @@ Keep it short (under 120 words), plain and friendly. Do not use any tools and do
 
 type TurnEnd struct {
 	// A failed turn may never have emitted turn/start.
-	InputID string `json:"input,omitempty"`
-	Status  string `json:"status"` // completed | failed | cancelled | interrupted (shutdown)
-	Error   string `json:"error,omitempty"`
-	Steps   int    `json:"steps"`
+	InputID      string        `json:"input,omitempty"`
+	Status       string        `json:"status"`
+	StopReason   string        `json:"stopReason,omitempty"`
+	Verification *Verification `json:"verification,omitempty"`
+	Error        string        `json:"error,omitempty"`
+	Steps        int           `json:"steps"`
+}
+
+// Unsuccessful reports terminal errors that must not advance dependent work.
+func (te TurnEnd) Unsuccessful() bool {
+	switch te.Status {
+	case "failed", "rejected", "blocked", "refused", "incomplete":
+		return true
+	}
+	return false
 }
 
 type StepStart struct {
@@ -375,9 +388,18 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			return
 		}
 	}
+	state := turnState{}
 	if in.Resumed {
-		// the message is already in the log; say what happened
-		_, _ = ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "restart", Text: ResumeNote})
+		if err := state.recover(l, a, ss, in); err != nil {
+			finish(TurnEnd{Status: "blocked", Error: err.Error()})
+			return
+		}
+		if state.answer == nil && !state.stop {
+			if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "restart", Text: ResumeNote}); err != nil {
+				finish(TurnEnd{Status: "failed", Error: err.Error()})
+				return
+			}
+		}
 	} else if in.Logged {
 		// recorded when it was posted
 	} else if in.Tag == GreetingTag {
@@ -395,7 +417,9 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		return
 	}
 	// messages sent in a row join this turn: one reply, not one per message
-	l.join(ctx, a, ss, in, &joined)
+	if !in.Resumed {
+		l.join(ctx, a, ss, in, &joined)
+	}
 
 	nameChat(a, in.Text)
 
@@ -404,10 +428,36 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		finish(TurnEnd{Status: "failed", Error: "no model configured"})
 		return
 	}
-	_, _ = ss.Append(session.TypeTurnStart, a.ID(), TurnStart{Input: in.ID, Model: ref, Tag: in.Tag})
+	var plan []string
+	if !a.IsChat() && !in.Resumed {
+		plan = workingPlan(in)
+	}
+	if state.answer == nil && !state.stop {
+		if _, err := ss.Append(session.TypeTurnStart, a.ID(), TurnStart{Input: in.ID, Model: ref, Tag: in.Tag, Plan: plan}); err != nil {
+			finish(TurnEnd{Status: "failed", Error: "could not record turn start: " + err.Error()})
+			return
+		}
+	}
 	TurnStarted.Emit(d, TurnStartEvent{Agent: a, Session: ss, Input: in})
 
-	var watch stuckWatch
+	if state.stop {
+		v := l.verify(ctx, a, ss, in, "")
+		if v != nil && !v.Passed {
+			finish(TurnEnd{Status: "blocked", Verification: v, Error: "缺少验收证据，任务未完成。"})
+			return
+		}
+		finish(TurnEnd{Status: "completed", StopReason: "stop_turn", Verification: v})
+		return
+	}
+	if len(plan) > 0 {
+		if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "plan", Text: planPrompt(plan, in)}); err != nil {
+			finish(TurnEnd{Status: "failed", Error: err.Error()})
+			return
+		}
+	}
+
+	var verification *Verification
+	var reason string
 	finished := false
 	for steps < l.cfg.MaxSteps {
 		if ctx.Err() != nil {
@@ -420,7 +470,12 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 		steps++
 		var resp llm.Response
-		ref, resp, err = l.step(ctx, a, ss, ref, steps, in)
+		if state.answer != nil {
+			resp = *state.answer
+			state.answer = nil
+		} else {
+			ref, resp, err = l.step(ctx, a, ss, ref, steps, in, &state.retry)
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
@@ -433,9 +488,24 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
 			return
 		}
+		reason = resp.StopReason
 		calls := resp.Message.ToolCalls()
-		stop := l.runToolCalls(ctx, a, ss, in, calls, &watch)
-		switch v := watch.verdict(); v.action {
+		if reason == llm.StopRefusal || reason == "max_tokens" || len(calls) == 0 && strings.TrimSpace(resp.Message.Text()) == "" {
+			te := TurnEnd{Status: "incomplete", Steps: steps, StopReason: reason, Error: "模型未返回正文。"}
+			if reason == llm.StopRefusal {
+				te.Status, te.Error = "refused", "模型拒绝了本次请求。"
+			} else if reason == "max_tokens" {
+				te.Error = "模型达到输出上限，回答不完整。请提高输出上限或降低推理强度。"
+			}
+			finish(te)
+			return
+		}
+		stop := l.runToolCalls(ctx, a, ss, in, calls, ref, &state)
+		if state.recordErr != nil {
+			finish(TurnEnd{Status: "blocked", Steps: steps, Error: "工具日志写入失败，请核对执行结果后再继续。"})
+			return
+		}
+		switch v := state.watch.verdict(); v.action {
 		case stuckNudge:
 			_, _ = ss.Append(session.TypeInject, a.ID(), session.InjectData{Text: v.text, Source: "watchdog"})
 		case stuckStop:
@@ -443,29 +513,45 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			finish(TurnEnd{Status: "failed", Error: v.text, Steps: steps})
 			return
 		}
-		_, _ = ss.Append(session.TypeStepEnd, a.ID(), map[string]int{"step": steps})
+		if _, err := ss.Append(session.TypeStepEnd, a.ID(), map[string]int{"step": steps}); err != nil {
+			finish(TurnEnd{Status: "failed", Steps: steps, Error: err.Error()})
+			return
+		}
 		if ctx.Err() != nil {
 			finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
 			return
 		}
 		if stop {
+			verification = l.verify(ctx, a, ss, in, resp.Message.Text())
+			if verification != nil && !verification.Passed {
+				finish(TurnEnd{Status: "blocked", Steps: steps, StopReason: "stop_turn", Verification: verification, Error: "缺少验收证据，任务未完成。"})
+				return
+			}
+			reason = "stop_turn"
 			finished = true
 			break
 		}
 		if len(calls) > 0 {
 			continue
 		}
-		// Some reasoning models spend the entire output budget before
-		// producing any visible answer. Keep usage, but do not tell a
-		// workflow, IM gateway or the user that the task succeeded.
-		if resp.StopReason == "max_tokens" && strings.TrimSpace(resp.Message.Text()) == "" {
-			finish(TurnEnd{Status: "failed", Error: "模型达到输出上限，未生成正文。请提高输出上限、降低推理强度或更换模型后重试。", Steps: steps})
+		if state.parked {
+			finish(TurnEnd{Status: "waiting_approval", Steps: steps, StopReason: reason, Error: "等待审批。"})
 			return
 		}
-		// a message that arrived during the final reply is answered in
-		// this turn rather than queued behind it
-		if l.join(ctx, a, ss, in, &joined) > 0 {
+		// Do not absorb a message without a remaining step to answer it.
+		if steps < l.cfg.MaxSteps && l.join(ctx, a, ss, in, &joined) > 0 {
 			continue
+		}
+		verification = l.verify(ctx, a, ss, in, resp.Message.Text())
+		if verification != nil && !verification.Passed {
+			if verification.Retryable && state.replans < 2 && steps < l.cfg.MaxSteps {
+				state.replans++
+				if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "verify", Text: replan(verification)}); err == nil {
+					continue
+				}
+			}
+			finish(TurnEnd{Status: "blocked", Steps: steps, StopReason: reason, Verification: verification, Error: "缺少验收证据，任务未完成。"})
+			return
 		}
 		more, _ := TurnStopping.Run(d, ctx, a)
 		cont := false
@@ -487,7 +573,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			errMsg = fmt.Sprintf("stopped after %d steps", steps)
 		}
 	}
-	finish(TurnEnd{Status: status, Error: errMsg, Steps: steps})
+	finish(TurnEnd{Status: status, Error: errMsg, Steps: steps, StopReason: reason, Verification: verification})
 }
 
 const maxParallelTools = 8
@@ -546,7 +632,7 @@ func (l *loop) canRunParallel(agentID string, ss *session.Session, ssKind string
 // parallel-safe read-only calls concurrently (bounded by maxParallelTools) and
 // running mutating or stateful calls strictly sequentially. Results are folded
 // into stop, parkedNow, and watch in exact calls[i] order.
-func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Session, in agent.Input, calls []llm.ToolCall, watch *stuckWatch) bool {
+func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Session, in agent.Input, calls []llm.ToolCall, ref llm.ModelRef, state *turnState) bool {
 	if len(calls) == 0 {
 		return false
 	}
@@ -579,11 +665,19 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 
 	stop := false
 	fold := func(c tools.Call, exe tools.Execution) {
+		if exe.RecordError != nil {
+			state.recordErr = exe.RecordError
+			return
+		}
+		if !exe.Parked {
+			ToolMeasured.Emit(kernel.For(l.c, agentID), ToolMetric{Model: ref, OK: !exe.Result.IsError})
+		}
+		state.parked = state.parked || exe.Parked
 		stop = stop || exe.Result.StopTurn
 		if exe.Parked {
 			l.parkedNow(agentID, ss.ID(), exe)
 		} else {
-			watch.see(c.Name, c.Args, exe.Result)
+			state.watch.see(c.Name, c.Args, exe.Result)
 		}
 	}
 
@@ -591,7 +685,18 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		if ctx.Err() != nil {
 			break
 		}
-		if !prep[i].parallel || i+1 == len(prep) || !prep[i+1].parallel {
+		if state.recordErr != nil {
+			break
+		}
+		if prev, ok := state.previous(prep[i].call); ok {
+			c := prep[i].call
+			prev.CallID = c.ID
+			_, state.recordErr = ss.Append(session.TypeToolResult, agentID, prev)
+			state.watch.see(c.Name, c.Args, tools.Text(prev.Content))
+			i++
+			continue
+		}
+		if len(state.successes) > 0 || !prep[i].parallel || i+1 == len(prep) || !prep[i+1].parallel {
 			exe := l.toolsReg.Run(ctx, l.c, prep[i].call)
 			fold(prep[i].call, exe)
 			i++
@@ -639,7 +744,8 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in agent.Input, joined *[]agent.Input) int {
 	d := kernel.For(l.c, a.ID())
 	n := 0
-	for _, x := range a.Absorb(in) {
+	batch := a.Absorb(in)
+	for i, x := range batch {
 		xp, err := PreStep.Run(d, ctx, &x, func(_ context.Context, y *agent.Input) (*agent.Input, error) { return y, nil })
 		if err != nil || xp == nil {
 			_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"rejectedInput": x.ID, "text": fmt.Sprintf("input rejected: %v", err)})
@@ -655,6 +761,8 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 			n++
 		} else if _, err := recordUserMessage(ss, a.ID(), *xp, in.ID); err != nil {
 			l.c.Log().Warn("join: failed to record user message", "agent", a.ID(), "session", ss.ID(), "input", xp.ID, "err", err)
+			a.ReturnJoined(batch[i:])
+			break
 		} else {
 			if xp.Personal != "" {
 				*joined = append(*joined, *xp)
@@ -666,7 +774,7 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 }
 
 func recordUserMessage(ss *session.Session, to string, in agent.Input, turn string) (session.Event, error) {
-	msg := session.UserMessage{Text: in.Text, From: in.From, To: to, Attachments: in.Attachments, Reply: in.Reply, Use: in.Use}
+	msg := session.UserMessage{InputID: in.ID, Text: in.Text, From: in.From, To: to, Attachments: in.Attachments, Reply: in.Reply, Use: in.Use}
 	if ss.Meta().Kind == "channel" && in.Tag == "" {
 		msg.Inputs = map[string]string{to: turn}
 	}
@@ -676,19 +784,21 @@ func recordUserMessage(ss *session.Session, to string, in agent.Input, turn stri
 func (l *loop) endTurn(a *agent.Agent, ss *session.Session, in agent.Input, joined []agent.Input, te TurnEnd) {
 	l.toolsReg.Unpark(a.ID())
 	te.InputID = in.ID
-	_, _ = ss.Append(session.TypeTurnEnd, a.ID(), te)
+	if _, err := ss.Append(session.TypeTurnEnd, a.ID(), te); err != nil {
+		te.Status, te.Error = "failed", "could not record turn end: "+err.Error()
+	}
 	if te.Status == "failed" {
 		a.SetStatus(agent.StatusFailed, te.Error)
 	} else {
 		a.SetStatus(agent.StatusIdle, "")
 	}
-	TurnEnded.Emit(kernel.For(l.c, a.ID()), TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, Joined: joined, Text: turnText(ss, a.ID()), TurnEnd: te})
+	TurnEnded.Emit(kernel.For(l.c, a.ID()), TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, Joined: joined, Text: turnText(ss, a.ID(), in.ID), TurnEnd: te})
 }
 
 // turnText is the text of the agent's last reply in the turn that just
 // ended: none when the turn wrote no reply (stopped before the model
 // answered, failed on its first step), never an earlier turn's.
-func turnText(ss *session.Session, agentID string) string {
+func turnText(ss *session.Session, agentID, inputID string) string {
 	// back from the end: past this turn's own turn/end (just appended;
 	// other agents may have written after it in a channel), up to its start
 	own := false
@@ -700,6 +810,10 @@ func turnText(ss *session.Session, agentID string) string {
 		case session.TypeTurnEnd:
 			if !own {
 				own = true
+				continue
+			}
+			var prev TurnEnd
+			if e.Decode(&prev) == nil && prev.Status == StatusInterrupted && prev.InputID == inputID {
 				continue
 			}
 			return "" // the turn before: this one wrote nothing
@@ -779,7 +893,8 @@ func SystemSectionsFor(p *prompt.Assembler, a *agent.Agent, kind string) []promp
 	return secs
 }
 
-func joinSections(secs []prompt.Section) string {
+// JoinSections renders a single snapshot of the prompt.
+func JoinSections(secs []prompt.Section) string {
 	var parts []string
 	for _, s := range secs {
 		parts = append(parts, s.Text)
@@ -789,12 +904,12 @@ func joinSections(secs []prompt.Section) string {
 
 // System renders a's system prompt (as prompt.Assembler.Assemble does).
 func System(p *prompt.Assembler, a *agent.Agent) string {
-	return joinSections(SystemSections(p, a))
+	return JoinSections(SystemSections(p, a))
 }
 
 // SystemFor renders the system prompt for the given conversation kind.
 func SystemFor(p *prompt.Assembler, a *agent.Agent, kind string) string {
-	return joinSections(SystemSectionsFor(p, a, kind))
+	return JoinSections(SystemSectionsFor(p, a, kind))
 }
 
 func (l *loop) system(a *agent.Agent) string { return System(l.prompts, a) }
@@ -805,7 +920,7 @@ func (l *loop) system(a *agent.Agent) string { return System(l.prompts, a) }
 func (l *loop) buildWith(a *agent.Agent, ss *session.Session, ad llm.Adapter, ref llm.ModelRef, mode string, win int, secs []prompt.Section) (req llm.Request, section string) {
 	plan := l.planTools(a, ss, ad, ref.Model, win)
 	l.offers.set(a.ID(), ss.ID(), plan)
-	system := joinSections(secs)
+	system := JoinSections(secs)
 	if plan.Section != "" {
 		system = strings.TrimSpace(system + "\n\n" + plan.Section)
 	}
@@ -832,7 +947,11 @@ func transientRetryDelay(err error, attempt int) (time.Duration, bool) {
 		return 0, false
 	}
 	const maxBackoff = 5 * time.Second
+	if attempt < 0 || attempt >= 5 || le.RetryAfter > maxBackoff {
+		return 0, false
+	}
 	delay := 200 * time.Millisecond << attempt
+	delay += time.Duration(rand.Int64N(int64(delay / 2)))
 	if le.RetryAfter > 0 {
 		delay = le.RetryAfter
 	}
@@ -844,7 +963,7 @@ func transientRetryDelay(err error, attempt int) (time.Duration, bool) {
 
 // step performs one model request with failover; returns the model that
 // finally answered.
-func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, ref llm.ModelRef, n int, in agent.Input) (llm.ModelRef, llm.Response, error) {
+func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, ref llm.ModelRef, n int, in agent.Input, budget *retryBudget) (llm.ModelRef, llm.Response, error) {
 	mode := agent.Stricter(a.Mode(), in.Mode)
 	d := kernel.For(l.c, a.ID())
 	tried := map[string]bool{}
@@ -861,12 +980,21 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		if !ok {
 			err := &llm.Error{Kind: llm.ErrUnavailable, Provider: ref.Provider, Message: "provider not configured"}
 			next, ok2 := l.failover(ctx, a, ss, ref, err, tried)
-			if !ok2 {
+			if !ok2 || !budget.take(0) {
 				return ref, llm.Response{}, err
 			}
 			ref = next
 			retries = 0
 			continue
+		}
+		if r, ok := l.router(); ok {
+			if gate, ok := r.(interface {
+				RetryAllowed(llm.ModelRef) (time.Duration, bool)
+			}); ok {
+				if wait, ok := gate.RetryAllowed(ref); !ok {
+					return ref, llm.Response{}, &llm.Error{Provider: ref.Provider, Kind: llm.ErrRateLimited, RetryAfter: wait, Message: "model cooling down; retry after " + wait.Round(time.Second).String()}
+				}
+			}
 		}
 		win := l.window(ctx, ad, ref)
 		if prevWin > 0 && win < prevWin && compactions < maxCompactionsPerStep {
@@ -881,7 +1009,7 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			h.Hydrate(ctx, a.Workspace(), ad, ref.Model, &req)
 		}
 		est := EstimateContext(req)
-		threshold := a.Spec().CompactRatio(l.cfg.CompactThreshold) * float64(win)
+		threshold := CompactRatio(ss.View(), a.ID(), ref, a.Spec().CompactRatio(l.cfg.CompactThreshold)) * float64(win)
 		if !compacted && compactions < maxCompactionsPerStep && float64(est) > threshold {
 			if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
 				compacted = true
@@ -939,9 +1067,17 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		snapshot := req
 		snapshot.System = publicSystem
 		l.recordWith(a, ss, snapshot, secs, plannedTools)
-		_, _ = ss.Append(session.TypeStepStart, a.ID(), StepStart{Step: n, Model: ref, ContextTokens: est, ContextWindow: win})
+		if _, err := ss.Append(session.TypeStepStart, a.ID(), StepStart{Step: n, Model: ref, ContextTokens: est, ContextWindow: win}); err != nil {
+			return ref, llm.Response{}, err
+		}
+		started := time.Now()
+		var first time.Duration
+		var firstOnce sync.Once
 
 		resp, err := ad.Stream(ctx, req, func(ch llm.Chunk) error {
+			if ch.Text != "" || ch.ToolCall != nil {
+				firstOnce.Do(func() { first = time.Since(started) })
+			}
 			out, err := llm.StreamChunk.Run(d, ctx, ch, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
 			if err != nil {
 				return err
@@ -949,6 +1085,9 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			Stream.Emit(d, StreamEvent{Agent: a.ID(), Session: ss.ID(), Chunk: out})
 			return nil
 		})
+		if ctx.Err() == nil {
+			AttemptMeasured.Emit(d, AttemptMetric{Model: ref, Latency: time.Since(started), First: first, OK: err == nil && resp.StopReason != llm.StopRefusal && resp.StopReason != "max_tokens" && (strings.TrimSpace(resp.Message.Text()) != "" || len(resp.Message.ToolCalls()) > 0)})
+		}
 		if err == nil {
 			// Last chance to scrub the complete reply (and tool-call
 			// arguments) before it is recorded and executed.
@@ -984,7 +1123,7 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		next, ok := l.failover(ctx, a, ss, ref, err, tried)
 		if !ok {
 			if retries < maxTransientRetries {
-				if delay, retryable := transientRetryDelay(err, retries); retryable {
+				if delay, retryable := transientRetryDelay(err, retries); retryable && budget.take(delay) {
 					retries++
 					timer := time.NewTimer(delay)
 					select {
@@ -998,6 +1137,9 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			}
 			return ref, llm.Response{}, fmt.Errorf("no available model: %w", err)
 		}
+		if !budget.take(0) {
+			return ref, llm.Response{}, fmt.Errorf("turn retry budget exhausted: %w", err)
+		}
 		retries = 0
 		ref = next
 	}
@@ -1007,7 +1149,7 @@ func (l *loop) failover(ctx context.Context, a *agent.Agent, ss *session.Session
 	tried[ref.String()] = true
 	// A gateway answers a model it does not have with a generic error
 	// (magpie: 503 无可用渠道); the provider's own list says what it is.
-	if !l.modelListed(ctx, ref) {
+	if llm.KindOf(cause) != llm.ErrRateLimited && !l.modelListed(ctx, ref) {
 		cause = &llm.Error{Kind: llm.ErrModelNotFound, Provider: ref.Provider, Message: cause.Error()}
 	}
 	r, ok := l.router()
@@ -1071,6 +1213,8 @@ func WaitIdle(a *agent.Agent, timeout time.Duration) bool {
 // run of failing calls. It first nudges the model to change approach, and
 // stops the turn if that does not help, instead of burning the step budget.
 type stuckWatch struct {
+	window   []string
+	cycles   int
 	lastSig  string
 	repeats  int // consecutive identical call+result
 	failures int // consecutive failing calls
@@ -1099,8 +1243,21 @@ type stuckVerdict struct {
 }
 
 func (w *stuckWatch) see(name string, args json.RawMessage, r tools.Result) {
-	h := sha256.Sum256([]byte(name + "\x00" + string(args) + "\x00" + r.Content))
+	h := sha256.Sum256([]byte(callKey(name, args) + fmt.Sprint(r.IsError) + "\x00" + r.Content))
 	sig := hex.EncodeToString(h[:8])
+	w.window = append(w.window, sig)
+	if len(w.window) > 30 {
+		w.window = w.window[1:]
+	}
+	w.cycles = 0
+	for size := 2; size <= 6; size++ {
+		n := len(w.window)
+		count := 1
+		for end := n - size; end >= size && slices.Equal(w.window[end-size:end], w.window[n-size:]); end -= size {
+			count++
+		}
+		w.cycles = max(w.cycles, count)
+	}
 	if sig == w.lastSig {
 		w.repeats++
 	} else {
@@ -1113,7 +1270,7 @@ func (w *stuckWatch) see(name string, args json.RawMessage, r tools.Result) {
 	}
 	// Reset nudged once the agent makes progress (a non-repeated succeeding
 	// call), so a subsequent stall later in the turn gets nudged again.
-	if w.repeats < stuckRepeatNudge && w.failures == 0 {
+	if w.repeats < stuckRepeatNudge && w.cycles < stuckRepeatNudge && w.failures == 0 {
 		w.nudged = false
 	}
 }
@@ -1122,6 +1279,11 @@ func (w *stuckWatch) verdict() stuckVerdict {
 	switch {
 	case w.repeats >= stuckRepeatStop:
 		return stuckVerdict{stuckStop, fmt.Sprintf("已停止：连续 %d 次用相同参数调用同一个工具，结果都一样，Agent 在原地打转。请给它更具体的指示，或换个做法。", w.repeats)}
+	case w.cycles >= stuckRepeatStop:
+		return stuckVerdict{stuckStop, "已停止：多组工具调用反复返回相同结果，请检查任务条件。"}
+	case !w.nudged && w.cycles >= stuckRepeatNudge:
+		w.nudged = true
+		return stuckVerdict{stuckNudge, "[watchdog] A cycle of tool calls is returning unchanged results. Re-plan using existing evidence, try a different check, or report the blocker."}
 	case w.failures >= stuckFailStop:
 		return stuckVerdict{stuckStop, fmt.Sprintf("已停止：连续 %d 次工具调用失败。请查看最近的错误，给 Agent 更具体的指示或放宽权限后再继续。", w.failures)}
 	case !w.nudged && w.repeats >= stuckRepeatNudge:

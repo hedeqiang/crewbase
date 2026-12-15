@@ -49,7 +49,8 @@ type env struct {
 	root   string
 }
 
-func start(t *testing.T) *env {
+func start(t *testing.T) *env { return startAt(t, t.TempDir(), "") }
+func startAt(t *testing.T, root, extra string) *env {
 	t.Helper()
 	req, _ := http.NewRequest("GET", magpie.DiscoverBaseURL()+"/api/hello", nil)
 	if resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req); err != nil {
@@ -57,7 +58,6 @@ func start(t *testing.T) *env {
 	} else {
 		resp.Body.Close()
 	}
-	root := t.TempDir()
 	patch := filepath.Join(root, "live.patch.yml")
 	os.WriteFile(patch, []byte(`
 - id: approval-desktop
@@ -71,7 +71,7 @@ func start(t *testing.T) *env {
   config:
     root: `+root+`
     defaultModels: ['`+toolModel+`']
-`), 0o600)
+`+extra), 0o600)
 	h, err := launch.Start(launch.Options{Profile: "sdk", Root: root, Patches: []string{patch}})
 	if err != nil {
 		t.Fatal(err)
