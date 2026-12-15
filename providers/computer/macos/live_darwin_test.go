@@ -155,13 +155,6 @@ func logObservation(t *testing.T, obs computer.Observation) {
 		s = s[:4000] + "…"
 	}
 	t.Logf("window %+v version %d truncated %t menus %d", obs.Window, obs.Version, obs.Truncated, len(obs.Menus))
-	for _, m := range obs.Menus {
-		var items []string
-		for _, it := range m.Children {
-			items = append(items, it.Name+" "+it.Value)
-		}
-		t.Logf("menu %s: %s", m.Name, strings.Join(items, " | "))
-	}
 	t.Log(s)
 }
 

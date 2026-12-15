@@ -98,7 +98,7 @@ type Observation struct {
 	App     App       `json:"app"`
 	Window  Window    `json:"window"`
 	Root    Element   `json:"root"`
-	Menus   []Element `json:"menus,omitempty"` // the app's menu bar, top level and items
+	Menus   []Element `json:"menus,omitempty"` // top-level app menus; items are resolved when selected
 	Version int64     `json:"version"`         // changes when the outline changes; Act checks it
 	// Truncated: the outline was cut at the provider's limit.
 	Truncated bool      `json:"truncated,omitempty"`

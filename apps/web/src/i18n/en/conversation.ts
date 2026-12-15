@@ -554,6 +554,8 @@ export const enConversation: Partial<Record<Key, string>> = {
   "tool.cu.scroll": "Scroll {app}",
   "tool.cu.drag": "Drag in {app}",
   "tool.cu.act": "Operate {app}",
+  "tool.cu.stepFailed": "Step {n} failed · {error}",
+  "tool.cu.unconfirmed": "Effect unconfirmed",
   "tool.cu.fg": "Foreground",
   "tool.video": "Generate video",
   "tool.remember": "Remember",

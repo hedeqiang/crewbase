@@ -25,9 +25,6 @@ type rawNode struct {
 	Focused, Selected, Main                      bool
 	Settable                                     bool // AXValue can be set
 	Actions                                      []string
-	// menu items
-	CmdChar string
-	CmdMods int
 }
 
 // cgWindow is an on-screen window as the window server lists it.

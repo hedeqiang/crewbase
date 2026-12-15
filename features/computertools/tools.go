@@ -2,6 +2,7 @@ package computertools
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,21 +14,39 @@ import (
 	"github.com/hedeqiang/crewbase/internal/textutil"
 )
 
+// Some model routes quote structured arguments. Unwrap exactly one layer
+// for typed fields only. Text, app names and key sequences stay literal.
+type argument[T any] struct{ value T }
+
+func (a *argument[T]) UnmarshalJSON(b []byte) error {
+	if len(b) > 0 && b[0] == '"' {
+		var raw string
+		if err := json.Unmarshal(b, &raw); err != nil {
+			return err
+		}
+		b = []byte(strings.TrimSpace(raw))
+	}
+	if string(b) == "null" {
+		return errors.New("expected a value, got null")
+	}
+	return json.Unmarshal(b, &a.value)
+}
+
 // step is one action as the model writes it.
 type step struct {
-	Action  string   `json:"action"`
-	Element int      `json:"element,omitempty"`
-	Text    *string  `json:"text,omitempty"`
-	Keys    string   `json:"keys,omitempty"`
-	Menu    []string `json:"menu,omitempty"`
-	X       *float64 `json:"x,omitempty"`
-	Y       *float64 `json:"y,omitempty"`
-	ToX     *float64 `json:"to_x,omitempty"`
-	ToY     *float64 `json:"to_y,omitempty"`
-	DX      int      `json:"dx,omitempty"`
-	DY      int      `json:"dy,omitempty"`
-	Mods    string   `json:"mods,omitempty"`
-	Version int64    `json:"version,omitempty"`
+	Action  string             `json:"action"`
+	Element argument[int]      `json:"element,omitempty"`
+	Text    *string            `json:"text,omitempty"`
+	Keys    string             `json:"keys,omitempty"`
+	Menu    argument[[]string] `json:"menu,omitempty"`
+	X       *argument[float64] `json:"x,omitempty"`
+	Y       *argument[float64] `json:"y,omitempty"`
+	ToX     *argument[float64] `json:"to_x,omitempty"`
+	ToY     *argument[float64] `json:"to_y,omitempty"`
+	DX      argument[int]      `json:"dx,omitempty"`
+	DY      argument[int]      `json:"dy,omitempty"`
+	Mods    string             `json:"mods,omitempty"`
+	Version argument[int64]    `json:"version,omitempty"`
 }
 
 var stepKinds = map[string]computer.ActionKind{
@@ -38,11 +57,11 @@ var stepKinds = map[string]computer.ActionKind{
 	"scroll": computer.Scroll, "drag": computer.Drag,
 }
 
-func f(p *float64) float64 {
+func coord(p *argument[float64]) float64 {
 	if p == nil {
 		return 0
 	}
-	return *p
+	return p.value
 }
 
 // action validates a step and turns it into a computer.Action on app.
@@ -51,23 +70,23 @@ func (st step) action(app string) (computer.Action, error) {
 	if !ok {
 		return computer.Action{}, fmt.Errorf("unknown action %q (want press, set_value, focus, menu, type, key, click, double_click, triple_click, right_click, middle_click, move, scroll or drag)", st.Action)
 	}
-	a := computer.Action{Kind: kind, App: app, Element: st.Element, Keys: strings.TrimSpace(st.Keys), Path: st.Menu,
-		X: f(st.X), Y: f(st.Y), ToX: f(st.ToX), ToY: f(st.ToY), DX: st.DX, DY: st.DY, Version: st.Version, Mods: strings.TrimSpace(st.Mods)}
+	a := computer.Action{Kind: kind, App: app, Element: st.Element.value, Keys: strings.TrimSpace(st.Keys), Path: st.Menu.value,
+		X: coord(st.X), Y: coord(st.Y), ToX: coord(st.ToX), ToY: coord(st.ToY), DX: st.DX.value, DY: st.DY.value, Version: st.Version.value, Mods: strings.TrimSpace(st.Mods)}
 	if st.Text != nil {
 		a.Text = *st.Text
 	}
 	point := st.X != nil && st.Y != nil
 	switch kind {
 	case computer.Press, computer.Focus:
-		if st.Element <= 0 {
+		if a.Element <= 0 {
 			return a, fmt.Errorf("%s needs element: a number [n] from computer_observe", st.Action)
 		}
 	case computer.SetValue:
-		if st.Element <= 0 || st.Text == nil {
+		if a.Element <= 0 || st.Text == nil {
 			return a, errors.New("set_value needs element and text")
 		}
 	case computer.Menu:
-		if len(st.Menu) == 0 {
+		if len(a.Path) == 0 {
 			return a, errors.New(`menu needs menu: the path of titles, e.g. ["File", "New Note"]`)
 		}
 	case computer.Type:
@@ -79,14 +98,14 @@ func (st step) action(app string) (computer.Action, error) {
 			return a, errors.New(`key needs keys, e.g. "cmd+n", "return", "down"`)
 		}
 	case computer.Click, computer.DoubleClick, computer.TripleClick, computer.RightClick, computer.MiddleClick, computer.MouseMove:
-		if !point && st.Element <= 0 {
+		if !point && a.Element <= 0 {
 			return a, fmt.Errorf("%s needs x and y (window points) or element", st.Action)
 		}
 	case computer.Scroll:
-		if !point && st.Element <= 0 {
+		if !point && a.Element <= 0 {
 			return a, errors.New("scroll needs x and y (or element) and dx / dy")
 		}
-		if st.DX == 0 && st.DY == 0 {
+		if a.DX == 0 && a.DY == 0 {
 			return a, errors.New("scroll needs dx or dy (lines; positive dy scrolls down)")
 		}
 	case computer.Drag:
@@ -97,29 +116,36 @@ func (st step) action(app string) (computer.Action, error) {
 	return a, nil
 }
 
-// decodeSteps reads the call's steps: one for computer_act, several for
-// computer_act_batch.
-func decodeSteps(call tools.Call) ([]step, error) {
+// Validate the entire plan before approval or execution. A malformed
+// final step must never leave the earlier steps partially applied.
+func decodeActions(call tools.Call, app string) ([]computer.Action, error) {
+	var steps []step
 	if call.Name == ToolBatch {
-		var b struct {
-			Actions []step `json:"actions"`
+		var batch struct {
+			Actions argument[[]step] `json:"actions"`
 		}
-		if err := call.Decode(&b); err != nil {
+		if err := call.Decode(&batch); err != nil {
+			return nil, fmt.Errorf("invalid actions: %w", err)
+		}
+		steps = batch.Actions.value
+		if len(steps) == 0 || len(steps) > 30 {
+			return nil, errors.New("actions must contain 1 to 30 steps")
+		}
+	} else {
+		steps = make([]step, 1)
+		if err := call.Decode(&steps[0]); err != nil {
 			return nil, err
 		}
-		if len(b.Actions) == 0 {
-			return nil, errors.New("actions is empty")
-		}
-		if len(b.Actions) > 30 {
-			return nil, errors.New("at most 30 actions per batch")
-		}
-		return b.Actions, nil
 	}
-	var st step
-	if err := call.Decode(&st); err != nil {
-		return nil, err
+	actions := make([]computer.Action, len(steps))
+	for i, st := range steps {
+		a, err := st.action(app)
+		if err != nil {
+			return nil, fmt.Errorf("step %d: %w", i+1, err)
+		}
+		actions[i] = a
 	}
-	return []step{st}, nil
+	return actions, nil
 }
 
 // ---------------------------------------------------------------- classify
@@ -139,18 +165,17 @@ func (s *Service) classify(call tools.Call) (string, string) {
 	case ToolOpen:
 		return Category(app.ID), "打开 " + app.Name
 	}
-	steps, err := decodeSteps(call)
+	actions, err := decodeActions(call, app.ID)
 	if err != nil {
 		return Category(app.ID), "操作 " + app.Name
 	}
-	obs := s.latest(call.Agent, app.ID)
+	return classifyActions(app, s.latest(call.Agent, app.ID), actions, "操作 "+app.Name)
+}
+
+func classifyActions(app computer.App, obs *computer.Observation, actions []computer.Action, summary string) (string, string) {
 	msg := isMessaging(app.ID, app.Name)
 	best, what := "", ""
-	for _, st := range steps {
-		a, err := st.action(app.ID)
-		if err != nil {
-			continue
-		}
+	for _, a := range actions {
 		if c, ok := consequence(a, obs, msg); ok && rank(c.Category) > rank(best) {
 			best, what = c.Category, describeCons(a, c)
 		}
@@ -158,7 +183,7 @@ func (s *Service) classify(call tools.Call) (string, string) {
 	if best != "" {
 		return best, fmt.Sprintf("在 %s %s", app.Name, what)
 	}
-	return Category(app.ID), "操作 " + app.Name
+	return Category(app.ID), summary
 }
 
 func describeCons(a computer.Action, c Consequence) string {
@@ -271,52 +296,90 @@ func (s *Service) listApps(ctx context.Context, call tools.Call) (tools.Result, 
 	return tools.Text(b.String()), nil
 }
 
+type observeArgs struct {
+	App        string         `json:"app"`
+	Screenshot argument[bool] `json:"screenshot"`
+}
+
 func (s *Service) observe(ctx context.Context, call tools.Call) (tools.Result, error) {
-	var a struct {
-		App        string `json:"app"`
-		Screenshot bool   `json:"screenshot"`
-	}
+	var a observeArgs
 	if err := call.Decode(&a); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
 	ctx, done := s.track(ctx, call.Agent)
 	defer done()
 	app, _ := s.resolve(ctx, a.App)
-	s.setLive(Live{Agent: call.Agent, App: app.ID, AppName: app.Name, Action: "observe"})
 	defer s.clearLive(call.Agent)
-	o, err := s.comp.Observe(ctx, app.ID, s.maxNodes)
-	if err == nil {
-		err = s.checkStop(ctx, call.Agent)
-	}
+	res, err := s.capture(ctx, call, app, a.Screenshot.value)
 	if err != nil {
-		s.log(call, ActionLog{App: app.ID, AppName: app.Name, Action: "observe", Error: err.Error()})
 		return errResult(err), nil
 	}
-	if o.App.ID == "" {
-		o.App = app
+	return res, nil
+}
+
+// Both tool families bind the screenshot to the same window as the outline.
+// Screen Recording permits an explicitly requested image without AX access.
+// Such an image provides no element numbers or permission to send input.
+func (s *Service) capture(ctx context.Context, call tools.Call, app computer.App, image bool) (res tools.Result, err error) {
+	native := call.Name == ToolNative
+	l := ActionLog{App: app.ID, AppName: app.Name, Action: "observe"}
+	if native {
+		l.Action = "screenshot"
 	}
-	s.remember(call.Agent, &o)
-	s.setTarget(call.Agent, o.App.ID)
-	res := tools.Text(render(&o, s.maxChars))
-	l := ActionLog{App: o.App.ID, AppName: o.App.Name, Action: "observe", OK: true}
-	if a.Screenshot {
+	s.setLive(Live{Agent: call.Agent, App: app.ID, AppName: app.Name, Action: l.Action})
+	defer func() {
+		l.OK = err == nil
+		if err != nil {
+			s.forget(call.Agent, app.ID)
+			l.Error = err.Error()
+		}
+		s.log(call, l)
+	}()
+
+	var obs *computer.Observation
+	if !image || s.comp.Permissions().Accessibility {
+		o, err := s.comp.Observe(ctx, app.ID, s.maxNodes)
+		if err != nil {
+			return res, err
+		}
+		if o.App.ID == "" {
+			o.App = app
+		}
+		obs = &o
+		if !native {
+			res.Content = render(obs, s.maxChars)
+		}
+	} else {
+		res.Content = "Screenshot only. Accessibility permission is required for controls and input."
+	}
+	if err := s.checkStop(ctx, call.Agent); err != nil {
+		return res, err
+	}
+	var g geometry
+	if image {
 		shot, err := s.comp.Screenshot(ctx, app.ID, s.edge)
-		switch {
-		case err != nil:
-			res.Content += fmt.Sprintf("\nNo screenshot: %v.\n", err)
-		default:
-			at, err := saveShot(call.Workspace, o.App, shot)
-			if err != nil {
-				res.Content += fmt.Sprintf("\nThe screenshot could not be saved: %v.\n", err)
-				break
+		if stopped := s.checkStop(ctx, call.Agent); stopped != nil {
+			return res, stopped
+		}
+		var at llm.Attachment
+		if err == nil {
+			at, err = saveShot(call.Workspace, app, shot)
+		}
+		if err != nil {
+			if native || obs == nil || errors.Is(err, computer.ErrStale) {
+				return res, err
 			}
-			res.Attachments = []llm.Attachment{at}
+			res.Content += fmt.Sprintf("\nNo screenshot: %v.\n", err)
+		} else {
+			if shot.Scale > 0 {
+				g = geometry{scale: shot.Scale, winW: float64(shot.Width) / shot.Scale, winH: float64(shot.Height) / shot.Scale}
+			}
 			l.Screenshot = at.Path
-			res.Content += fmt.Sprintf("\nScreenshot of this window attached (%d×%d px, saved as %s). Image pixels = window points × %.2f; "+
-				"computer_act coordinates are window points.\n", shot.Width, shot.Height, at.Path, shot.Scale)
+			res.Attachments = []llm.Attachment{at}
+			res.Content += fmt.Sprintf("\nScreenshot of this window attached (%d×%d px, saved as %s). Image pixels = window points × %.2f; computer_act coordinates are window points.\n", shot.Width, shot.Height, at.Path, shot.Scale)
 		}
 	}
-	s.log(call, l)
+	s.remember(call.Agent, app, obs, g)
 	return res, nil
 }
 
@@ -341,8 +404,7 @@ func (s *Service) open(ctx context.Context, call tools.Call) (tools.Result, erro
 		return errResult(err), nil
 	}
 	s.log(call, l)
-	s.forget(call.Agent, app.ID)
-	s.setTarget(call.Agent, app.ID)
+	s.remember(call.Agent, app, nil, geometry{})
 	_, _ = s.runningApps(ctx, true)
 	msg := fmt.Sprintf("Opened %s. Call computer_observe to see its window.", app.Name)
 	if r.Note != "" {
@@ -354,37 +416,31 @@ func (s *Service) open(ctx context.Context, call tools.Call) (tools.Result, erro
 // act runs computer_act and computer_act_batch: in order, stopping at the
 // first error, with the idle wait before every foreground step.
 func (s *Service) act(ctx context.Context, call tools.Call) (tools.Result, error) {
-	steps, err := decodeSteps(call)
+	app, _ := s.resolve(ctx, call.String("app"))
+	actions, err := decodeActions(call, app.ID)
 	if err != nil {
-		return tools.Errorf("%v", err), nil
+		return tools.Errorf("%v. No actions were run.", err), nil
 	}
 	ctx, done := s.track(ctx, call.Agent)
 	defer done()
-	app, _ := s.resolve(ctx, call.String("app"))
 	defer s.clearLive(call.Agent)
 	batch := call.Name == ToolBatch
 	var lines []string
-	for i, st := range steps {
+	for i, a := range actions {
+		line, res := s.one(ctx, call, app, a, i, len(actions), batch)
 		prefix := ""
 		if batch {
 			prefix = fmt.Sprintf("step %d: ", i+1)
 		}
-		fail := func(r tools.Result) tools.Result {
-			if batch {
-				r.Content = strings.Join(append(lines, prefix+r.Content), "\n")
-				if i+1 < len(steps) {
-					r.Content += fmt.Sprintf("\nStopped at step %d; steps %d–%d were not run.", i+1, i+2, len(steps))
-				}
-			}
-			return r
-		}
-		a, err := st.action(app.ID)
-		if err != nil {
-			return fail(tools.Errorf("%v", err)), nil
-		}
-		line, res := s.one(ctx, call, app, a, i, len(steps), batch)
 		if res != nil {
-			return fail(*res), nil
+			res.Content = strings.Join(append(lines, prefix+res.Content), "\n")
+			if i+1 < len(actions) {
+				res.Content += fmt.Sprintf("\nStopped at step %d; steps %d–%d were not run.", i+1, i+2, len(actions))
+			}
+			if i > 0 {
+				res.Content += "\nDo not replay earlier steps. Observe the result before continuing."
+			}
+			return *res, nil
 		}
 		lines = append(lines, prefix+line)
 	}
@@ -456,14 +512,12 @@ func (s *Service) one(ctx context.Context, call tools.Call, app computer.App, a 
 		r := errResult(err)
 		return "", &r
 	}
-	msg := "Did " + describe(a, el) + " in " + app.Name + "."
+	action := describe(a, el) + " in " + app.Name
+	msg := "Did " + action + "."
 	if !res.Done {
-		msg += " Its effect could not be confirmed"
-		if res.Note != "" {
-			msg += ": " + res.Note
-		}
-		msg += "."
-	} else if res.Note != "" {
+		msg = "Requested " + action + ". Effect unconfirmed. Observe before continuing or retrying."
+	}
+	if res.Note != "" {
 		msg += " " + res.Note
 	}
 	return msg, nil
@@ -510,9 +564,13 @@ func (s *Service) recheckAction(ctx context.Context, call tools.Call, app comput
 	msg := isMessaging(app.ID, app.Name)
 	previous, _ := consequence(*a, before, msg)
 	current, _ := consequence(*a, &now, msg)
-	if current.Category == tools.CategoryPayment || previous != current || (current.Category != "" && (before == nil || before.Version != now.Version)) {
+	if current.Category == tools.CategoryPayment || previous != current {
 		s.forget(call.Agent, app.ID)
 		return refuse("action target changed; observe again and request fresh confirmation")
+	}
+	if current.Category != "" && (before == nil || before.Version != now.Version) {
+		s.forget(call.Agent, app.ID)
+		return refuse("window contents or focus changed since review. Action not performed. Observe again and request confirmation for this action alone")
 	}
 	if a.Kind == computer.Key && len(strings.Fields(a.Keys)) > 1 {
 		for _, chord := range strings.Fields(a.Keys) {
@@ -640,7 +698,7 @@ func (s *Service) tools() []*tools.Tool {
 			Classify:    s.classify, Execute: s.act},
 		{Name: ToolBatch, Category: tools.CategoryWrite, Unconfined: true,
 			Description: "Do several actions in one app in order, stopping at the first error (fewer round trips: e.g. menu new note, type the text). " +
-				"Use element numbers from one observation only for steps before the window changes. " + ladder,
+				"Use an array of objects. Stop before sending (including Return in chat) or deleting. Observe the draft or selection, then request the final action separately. " + ladder,
 			Params: tools.Schema(map[string]any{"app": appProp,
 				"actions": map[string]any{"type": "array", "description": "the actions, each like computer_act without app",
 					"items": map[string]any{"type": "object", "properties": stepProps(), "required": []string{"action"}}}}, "app", "actions"),

@@ -54,32 +54,24 @@ func screenOf(screens []computer.Rect, win computer.Rect) int {
 // centre of a rectangle.
 func centre(r computer.Rect) (float64, float64) { return r.X + r.W/2, r.Y + r.H/2 }
 
-// matchWindow picks the window-server window of the frame (an AX window's
-// frame), or the frontmost normal window when none matches.
-func matchWindow(wins []cgWindow, frame computer.Rect) (cgWindow, bool) {
+// The first normal window is only safe when no AX target was supplied.
+// A vanished or resized target must never yield another window's pixels.
+func matchWindow(wins []cgWindow, frame computer.Rect, id int) (cgWindow, bool) {
 	var best cgWindow
-	bestD := -1.0
+	limit := 8.0 // allow a few points of AX / window-server rounding
 	for _, w := range wins {
-		if w.Layer != 0 {
+		if w.Layer != 0 || (id != 0 && w.ID != id) {
 			continue
 		}
+		if frame.W <= 0 || frame.H <= 0 {
+			return w, true
+		}
 		d := abs(w.Frame.X-frame.X) + abs(w.Frame.Y-frame.Y) + abs(w.Frame.W-frame.W) + abs(w.Frame.H-frame.H)
-		if bestD < 0 || d < bestD {
-			best, bestD = w, d
+		if d <= limit && (best.ID == 0 || d < limit) {
+			best, limit = w, d
 		}
 	}
-	if bestD < 0 {
-		return cgWindow{}, false
-	}
-	if frame.W > 0 && bestD > 8 {
-		// nothing matches the frame: the frontmost normal window
-		for _, w := range wins {
-			if w.Layer == 0 {
-				return w, true
-			}
-		}
-	}
-	return best, true
+	return best, best.ID != 0
 }
 
 func abs(f float64) float64 {

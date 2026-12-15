@@ -17,8 +17,6 @@ const (
 	DefaultMaxNodes = 400
 	maxChildren     = 200 // per node, so one huge list cannot eat the outline
 	maxValueRunes   = 200
-	maxMenuItems    = 60 // per menu
-	maxMenuTotal    = 600
 )
 
 // roleNames turns AX roles into words; subroleNames win where they apply.
@@ -343,11 +341,12 @@ func toElement(n rawNode, origin computer.Rect) computer.Element {
 
 func round1(f float64) float64 { return math.Round(f*10) / 10 }
 
-// hashOutline is the Version of an outline: it changes when anything the
-// model sees changes. Never 0 (0 means "do not check").
-func hashOutline(title string, root computer.Element, menus []computer.Element) int64 {
+// Version binds actions to a window and its controls. App-wide menus
+// change independently of the window (e.g. when an approval takes focus).
+// A menu action resolves its path and checks the live item at execution.
+func hashOutline(id int, title string, root computer.Element) int64 {
 	h := fnv.New64a()
-	fmt.Fprintf(h, "%s\x00", title)
+	fmt.Fprintf(h, "%d|%s\x00", id, title)
 	var walk func(e computer.Element, depth int)
 	walk = func(e computer.Element, depth int) {
 		fmt.Fprintf(h, "%d|%d|%s|%s|%s|%g,%g,%g,%g|%t%t%t%t|%s\x00", depth, e.ID, e.Role, e.Name, e.Value,
@@ -357,40 +356,16 @@ func hashOutline(title string, root computer.Element, menus []computer.Element) 
 		}
 	}
 	walk(root, 0)
-	for _, m := range menus {
-		walk(m, 0)
-	}
-	v := int64(h.Sum64() & math.MaxInt64)
+	// JSON clients must be able to round-trip the version exactly.
+	v := int64(h.Sum64() & ((1 << 53) - 1))
 	if v == 0 {
 		v = 1
 	}
 	return v
 }
 
-// menuShortcut formats a menu item's key equivalent ("⇧⌘N").
-func menuShortcut(char string, mods int) string {
-	if char == "" {
-		return ""
-	}
-	var b strings.Builder
-	if mods&4 != 0 {
-		b.WriteString("⌃")
-	}
-	if mods&2 != 0 {
-		b.WriteString("⌥")
-	}
-	if mods&1 != 0 {
-		b.WriteString("⇧")
-	}
-	if mods&8 == 0 {
-		b.WriteString("⌘")
-	}
-	b.WriteString(strings.ToUpper(char))
-	return b.String()
-}
-
-// buildMenus reads the menu bar: top-level menus and their items, one
-// level deep. All refs are released.
+// Only the top-level names are shown to the model. Read submenu items
+// on demand in findMenu, not on every observation and action recheck.
 func buildMenus(src nodeSource, bar ref, deadline time.Time) []computer.Element {
 	tops, _, err := src.Children(bar, 40)
 	if err != nil {
@@ -402,7 +377,6 @@ func buildMenus(src nodeSource, bar ref, deadline time.Time) []computer.Element 
 		}
 	}()
 	var out []computer.Element
-	total := 0
 	for _, t := range tops {
 		if !deadline.IsZero() && time.Now().After(deadline) {
 			break
@@ -411,36 +385,7 @@ func buildMenus(src nodeSource, bar ref, deadline time.Time) []computer.Element 
 		if err != nil || strings.TrimSpace(raw.Title) == "" {
 			continue
 		}
-		m := computer.Element{Role: "menu", Name: raw.Title, Enabled: raw.Enabled || !raw.HasEnabled}
-		for _, it := range menuItems(src, t, maxMenuItems) {
-			if total < maxMenuTotal {
-				m.Children = append(m.Children, it)
-				total++
-			}
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
-// menuItems reads the items of a menu bar item or a menu item with a
-// submenu.
-func menuItems(src nodeSource, item ref, max int) []computer.Element {
-	refs := menuChildren(src, item, max)
-	defer func() {
-		for _, r := range refs {
-			src.Release(r)
-		}
-	}()
-	var out []computer.Element
-	for _, r := range refs {
-		raw, err := src.Read(r)
-		if err != nil || strings.TrimSpace(raw.Title) == "" {
-			continue // separators have no title
-		}
-		e := computer.Element{Role: "menu item", Name: raw.Title, Enabled: raw.Enabled || !raw.HasEnabled, Selected: raw.Selected}
-		e.Value = menuShortcut(raw.CmdChar, raw.CmdMods)
-		out = append(out, e)
+		out = append(out, computer.Element{Role: "menu", Name: raw.Title, Enabled: raw.Enabled || !raw.HasEnabled})
 	}
 	return out
 }

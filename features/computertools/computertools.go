@@ -633,15 +633,23 @@ func (s *Service) permission(agentID string, app computer.App) string {
 
 // ---------------------------------------------------------------- observations
 
-func (s *Service) remember(agentID string, o *computer.Observation) {
+// Publish the target, outline and screenshot scale as one observation.
+// A new window must never inherit the previous screenshot's coordinates.
+func (s *Service) remember(agentID string, app computer.App, o *computer.Observation, g geometry) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.obs[agentID] == nil {
-		s.obs[agentID] = map[string]*computer.Observation{}
+	st := s.nativeOf(agentID)
+	st.app, st.shot = app.ID, g
+	if o != nil {
+		if s.obs[agentID] == nil {
+			s.obs[agentID] = map[string]*computer.Observation{}
+		}
+		s.obs[agentID][app.ID] = o
+	} else {
+		delete(s.obs[agentID], app.ID)
 	}
-	s.obs[agentID][o.App.ID] = o
-	if o.App.Name != "" && s.st.Names[o.App.ID] != o.App.Name {
-		s.st.Names[o.App.ID] = o.App.Name
+	if app.Name != "" && s.st.Names[app.ID] != app.Name {
+		s.st.Names[app.ID] = app.Name
 		_ = s.saveLocked()
 	}
 }
@@ -656,6 +664,9 @@ func (s *Service) forget(agentID, app string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.obs[agentID], app)
+	if st := s.native[agentID]; st != nil && st.app == app {
+		st.shot = geometry{}
+	}
 }
 
 // ---------------------------------------------------------------- policy
@@ -725,6 +736,14 @@ func (s *Service) middleware(ctx context.Context, d *tools.Decision, next kernel
 	perm := s.permission(call.Agent, app)
 	if perm == PermBlock {
 		return d.DenyWith(fmt.Sprintf("you are not allowed to operate %s (the user blocked it for you in Settings › 电脑操作)", app.Name)), nil
+	}
+	var actions []computer.Action
+	if name == ToolAct || name == ToolBatch {
+		var err error
+		actions, err = decodeActions(*call, app.ID)
+		if err != nil {
+			return d.DenyWith(err.Error() + ". No actions were run."), nil
+		}
 	}
 	ask := perm == PermAsk && !(sid != "" && s.rules.SessionGranted(call.Agent, sid, cat))
 	cons := rank(d.Category) > 0
@@ -797,7 +816,6 @@ func (s *Service) middleware(ctx context.Context, d *tools.Decision, next kernel
 		return nil
 	}
 	if out.Verdict == tools.Ask && cons {
-		var actions []computer.Action
 		if name == ToolNative {
 			c, err := decodeNative(*call)
 			if err != nil {
@@ -807,23 +825,7 @@ func (s *Service) middleware(ctx context.Context, d *tools.Decision, next kernel
 			if err != nil {
 				return out.DenyWith(err.Error()), nil
 			}
-			for _, step := range steps {
-				if step.act != nil {
-					actions = append(actions, *step.act)
-				}
-			}
-		} else {
-			steps, err := decodeSteps(*call)
-			if err != nil {
-				return out.DenyWith(err.Error()), nil
-			}
-			for _, st := range steps {
-				a, err := st.action(app.ID)
-				if err != nil {
-					return out.DenyWith(err.Error()), nil
-				}
-				actions = append(actions, a)
-			}
+			actions = nativeActions(steps)
 		}
 		var lines []string
 		effects := 0

@@ -108,16 +108,19 @@ func TestMatchWindow(t *testing.T) {
 		{ID: 2, Layer: 0, Frame: computer.Rect{X: 10, Y: 10, W: 500, H: 400}},
 		{ID: 3, Layer: 0, Frame: computer.Rect{X: 100, Y: 50, W: 800, H: 600}},
 	}
-	if w, _ := matchWindow(wins, computer.Rect{X: 100, Y: 50, W: 800, H: 600}); w.ID != 3 {
+	if w, _ := matchWindow(wins, computer.Rect{X: 100, Y: 50, W: 800, H: 600}, 0); w.ID != 3 {
 		t.Errorf("exact frame → %d", w.ID)
 	}
-	if w, _ := matchWindow(wins, computer.Rect{}); w.ID != 2 {
+	if w, _ := matchWindow(wins, computer.Rect{}, 0); w.ID != 2 {
 		t.Errorf("no frame → %d, want the frontmost normal window", w.ID)
 	}
-	if w, _ := matchWindow(wins, computer.Rect{X: 900, Y: 900, W: 10, H: 10}); w.ID != 2 {
-		t.Errorf("no match → %d, want the frontmost normal window", w.ID)
+	if w, ok := matchWindow(wins, computer.Rect{W: 2304, H: 1296}, 0); ok {
+		t.Errorf("unmatched accessibility window was replaced by window %d", w.ID)
 	}
-	if _, ok := matchWindow(wins[:1], computer.Rect{}); ok {
+	if _, ok := matchWindow(wins, wins[1].Frame, wins[2].ID); ok {
+		t.Error("matched a different window with the same frame")
+	}
+	if _, ok := matchWindow(wins[:1], computer.Rect{}, 0); ok {
 		t.Error("only a status item: want no window")
 	}
 }

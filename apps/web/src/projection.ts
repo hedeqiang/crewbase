@@ -38,6 +38,8 @@ export interface ComputerAction {
   foreground?: boolean;
   step?: number;
   steps?: number;
+  done?: boolean;
+  note?: string;
   ok: boolean;
   error?: string;
   /** workspace path of the screenshot the model asked for */

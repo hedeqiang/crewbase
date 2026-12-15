@@ -39,7 +39,7 @@ func buildNotes() *notesApp {
 	f.add(am, rawNode{Role: "AXMenuItem", Title: "About This Mac", Enabled: true, HasEnabled: true})
 	n.fileMenu = f.add(n.bar, rawNode{Role: "AXMenuBarItem", Title: "文件"})
 	fm := f.add(n.fileMenu, rawNode{Role: "AXMenu"})
-	n.newItem = f.add(fm, rawNode{Role: "AXMenuItem", Title: "新建备忘录", CmdChar: "N", Enabled: true, HasEnabled: true})
+	n.newItem = f.add(fm, rawNode{Role: "AXMenuItem", Title: "新建备忘录", Enabled: true, HasEnabled: true})
 	f.add(fm, rawNode{Role: "AXMenuItem"}) // separator
 	f.add(fm, rawNode{Role: "AXMenuItem", Title: "Export as PDF…", Enabled: false, HasEnabled: true})
 
@@ -132,23 +132,23 @@ func TestOutlineLimit(t *testing.T) {
 func TestVersionHash(t *testing.T) {
 	a := computer.Element{Role: "window", Children: []computer.Element{{ID: 1, Role: "button", Name: "OK"}}}
 	b := computer.Element{Role: "window", Children: []computer.Element{{ID: 1, Role: "button", Name: "OK"}}}
-	if hashOutline("t", a, nil) != hashOutline("t", b, nil) {
+	if hashOutline(77, "t", a) != hashOutline(77, "t", b) {
 		t.Fatal("same outline, different versions")
 	}
-	if hashOutline("t", a, nil) == 0 {
-		t.Fatal("version 0")
+	if v := hashOutline(77, "t", a); v == 0 || int64(float64(v)) != v || v == hashOutline(78, "t", a) {
+		t.Fatal("invalid or ambiguous window version", v)
 	}
 	b.Children[0].Value = "x"
-	if hashOutline("t", a, nil) == hashOutline("t", b, nil) {
+	if hashOutline(77, "t", a) == hashOutline(77, "t", b) {
 		t.Fatal("value change kept the version")
 	}
-	if hashOutline("t", a, nil) == hashOutline("u", a, nil) {
+	if hashOutline(77, "t", a) == hashOutline(77, "u", a) {
 		t.Fatal("title change kept the version")
 	}
 	// nesting matters, not just the sequence
 	c := computer.Element{Role: "window", Children: []computer.Element{{Role: "group", Children: []computer.Element{{ID: 1, Role: "button", Name: "OK"}}}}}
 	d := computer.Element{Role: "window", Children: []computer.Element{{Role: "group"}, {ID: 1, Role: "button", Name: "OK"}}}
-	if hashOutline("t", c, nil) == hashOutline("t", d, nil) {
+	if hashOutline(77, "t", c) == hashOutline(77, "t", d) {
 		t.Fatal("structure change kept the version")
 	}
 }
@@ -157,27 +157,8 @@ func TestMenus(t *testing.T) {
 	n := buildNotes()
 	menus := buildMenus(n.f, n.bar, time.Time{})
 	n.f.checkNoLeaks(t)
-	if len(menus) != 2 || menus[1].Name != "文件" || len(menus[1].Children) != 2 {
+	if len(menus) != 2 || menus[1].Name != "文件" || len(menus[1].Children) != 0 {
 		t.Fatalf("menus = %+v", menus)
-	}
-	it := menus[1].Children[0]
-	if it.Name != "新建备忘录" || it.Value != "⌘N" || !it.Enabled {
-		t.Fatalf("item = %+v", it)
-	}
-	if menus[1].Children[1].Enabled {
-		t.Fatal("disabled item reported enabled")
-	}
-}
-
-func TestMenuShortcut(t *testing.T) {
-	for _, c := range []struct {
-		ch   string
-		mods int
-		want string
-	}{{"n", 0, "⌘N"}, {"N", 1, "⇧⌘N"}, {"s", 3, "⌥⇧⌘S"}, {"f", 4, "⌃⌘F"}, {"x", 8, "X"}, {"", 0, ""}} {
-		if got := menuShortcut(c.ch, c.mods); got != c.want {
-			t.Errorf("menuShortcut(%q, %d) = %q, want %q", c.ch, c.mods, got, c.want)
-		}
 	}
 }
 

@@ -284,6 +284,8 @@ export const zhConversation = {
   "tool.cu.scroll": "滚动 {app}",
   "tool.cu.drag": "拖动 {app}",
   "tool.cu.act": "操作 {app}",
+  "tool.cu.stepFailed": "第 {n} 步失败 · {error}",
+  "tool.cu.unconfirmed": "效果未确认",
   "tool.cu.fg": "前台",
   "tool.video": "生成视频",
   "tool.remember": "记住",

@@ -283,9 +283,10 @@ export function Segment({ items, live, active, agent, tail, after, suppressDsCar
   const steps = items.flatMap((x) => (x.k === "step" ? [x.s] : []));
   const running = live && steps.some((s) => !s.result && !s.awaiting);
   const awaiting = steps.some((s) => s.awaiting);
-  const errors = steps.filter((s) => s.result && outcome(s) === "error").length;
+  const outcomes = steps.filter((s) => s.result).map(outcome);
+  const errors = outcomes.filter((o) => o === "error").length;
   const allFailed = steps.length > 0 && errors === steps.length;
-  const declined = steps.filter((s) => s.result && outcome(s) === "declined").length;
+  const unconfirmed = outcomes.includes("unconfirmed");
   const cut = !live && steps.some((s) => !s.result && !s.awaiting);
   const shown = mode === "closed" ? [] : mode === "tail" && items.length > TAIL + 1 ? items.slice(-TAIL) : items;
   const hidden = mode === "closed" ? 0 : items.length - shown.length;
@@ -299,7 +300,7 @@ export function Segment({ items, live, active, agent, tail, after, suppressDsCar
             <span className="spin sm" />
           ) : errors && !live && (!after || allFailed) ? (
             <CircleX size={13} className="errc" />
-          ) : cut ? (
+          ) : cut || unconfirmed ? (
             <CircleMinus size={13} className="muted" />
           ) : (
             <Check size={13} className="okc" />
@@ -307,7 +308,8 @@ export function Segment({ items, live, active, agent, tail, after, suppressDsCar
         </span>
         <span className="tll segsum">{segSummary(items)}</span>
         {awaiting && <span className="pill sm amber">{t(steps.some((s) => s.awaiting && s.asking) ? "el.waiting" : "appr.waiting")}</span>}
-        {declined > 0 && <span className="pill sm">{t("chat.toolDeclined")}</span>}
+        {outcomes.includes("declined") && <span className="pill sm">{t("chat.toolDeclined")}</span>}
+        {unconfirmed && <span className="pill sm amber">{t("tool.cu.unconfirmed")}</span>}
         {errors > 0 && (
           <span className="pill sm red">
             {t("chat.toolError")} {errors}

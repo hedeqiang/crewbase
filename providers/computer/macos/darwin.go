@@ -122,7 +122,6 @@ var (
 var nodeAttrs = []string{
 	"AXRole", "AXSubrole", "AXTitle", "AXDescription", "AXLabel", "AXHelp", "AXPlaceholderValue",
 	"AXValue", "AXPosition", "AXSize", "AXEnabled", "AXFocused", "AXSelected", "AXMain",
-	"AXMenuItemCmdChar", "AXMenuItemCmdModifiers",
 }
 
 // valueRoles may have a settable AXValue (checked per node: an extra call).
@@ -621,13 +620,6 @@ func (darwinPlatform) Read(r ref) (rawNode, error) {
 			n.Selected = boolean()
 		case "AXMain":
 			n.Main = boolean()
-		case "AXMenuItemCmdChar":
-			n.CmdChar = str()
-		case "AXMenuItemCmdModifiers":
-			if t == typeNumber {
-				f, _ := cfNumber(v)
-				n.CmdMods = int(f)
-			}
 		}
 	}
 	if got == 0 {
@@ -709,7 +701,7 @@ func (d darwinPlatform) WindowNumber(win ref, pid int, frame computer.Rect) int 
 	if err != nil {
 		return 0
 	}
-	if w, ok := matchWindow(wins, frame); ok {
+	if w, ok := matchWindow(wins, frame, 0); ok {
 		return w.ID
 	}
 	return 0

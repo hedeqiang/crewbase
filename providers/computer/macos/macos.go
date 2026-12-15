@@ -410,7 +410,7 @@ func (p *Provider) Observe(ctx context.Context, appID string, maxNodes int) (com
 	}
 	st.window, st.elems, st.frame = win, elems, frame
 	st.winID = p.pf.WindowNumber(win, app.PID, frame)
-	st.version = hashOutline(raw.Title, root, menus)
+	st.version = hashOutline(st.winID, raw.Title, root)
 
 	return computer.Observation{
 		App: app,
@@ -446,25 +446,21 @@ func (p *Provider) Screenshot(ctx context.Context, appID string, maxEdge int) (c
 		return computer.Screenshot{}, err
 	}
 	// the window of the latest outline, or the app's frontmost window
-	target := computer.Rect{}
+	var target computer.Rect
+	var targetID int
 	if p.pf.Trusted() {
-		if st, err := p.state(app); err == nil {
-			if st.window == 0 {
-				if w, err := p.frontWindow(st.appEl); err == nil {
-					st.window = w // outline-less: kept for the next screenshot only
-					st.version = 0
-				}
-			}
-			if st.window != 0 {
-				if raw, err := p.pf.Read(st.window); err == nil {
-					target = computer.Rect{X: raw.X, Y: raw.Y, W: raw.W, H: raw.H}
-				}
-			}
-			st.mu.Unlock()
+		st, err := p.state(app)
+		if err != nil {
+			return computer.Screenshot{}, err
 		}
+		target, targetID = st.frame, st.winID
+		st.mu.Unlock()
 	}
-	w, ok := matchWindow(wins, target)
+	w, ok := matchWindow(wins, target, targetID)
 	if !ok {
+		if targetID != 0 || target.W > 0 {
+			return computer.Screenshot{}, computer.ErrStale
+		}
 		return computer.Screenshot{}, fmt.Errorf("%s has no window on screen (minimized, hidden or on another Space): %w", app.Name, computer.ErrNoApp)
 	}
 	f, err := os.CreateTemp("", "crewbase-window-*.png")

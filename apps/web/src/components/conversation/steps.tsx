@@ -7,16 +7,22 @@ import { catalogStep } from "../../lib/catalogStep";
 import { ChatQueryResults } from "./ChatQueryResults";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
-import { argsFull, argsPreview, type Decision, type Step, type TurnPart } from "../../projection";
+import { argsFull, argsPreview, type ComputerAction, type Decision, type Step, type TurnPart } from "../../projection";
 import { openSubRun } from "../../store";
 
 /** How a finished step went: a declined approval or a command's non-zero
  *  exit (grep finding nothing, cat of a missing file) is not a failure of
  *  the tool, and is not shown as one. */
-export type Outcome = "ok" | "declined" | "exit" | "error";
+export type Outcome = "ok" | "declined" | "exit" | "error" | "unconfirmed";
+
+function unconfirmed(c: ComputerAction) {
+  // Observations and screenshots also omit done, but have no action note.
+  return c.ok && !c.done && !!c.note;
+}
+
 export function outcome(s: Step): Outcome {
   const r = s.result;
-  if (!r || !r.isError) return "ok";
+  if (!r?.isError) return s.computer?.some(unconfirmed) ? "unconfirmed" : "ok";
   if (/^not approved \(/.test(r.content)) return "declined";
   if (/^Exit code: [1-9]\d*\n/.test(r.content)) return "exit";
   return "error";
@@ -103,6 +109,14 @@ export function durLabel(ms: number | undefined): string {
   if (ms === undefined || !(ms >= 1000)) return "";
   const s = Math.round(ms / 1000);
   return s < 60 ? t("dur.s", { n: s }) : t("dur.ms", { m: Math.floor(s / 60), s: s % 60 });
+}
+
+function failureMessage(s: Step): string {
+  const failed = s.computer?.find((c) => !c.ok && c.error);
+  if (failed?.step && failed.error) {
+    return t("tool.cu.stepFailed", { n: failed.step, error: firstLine(failed.error) });
+  }
+  return firstLine(failed?.error || s.result?.content || "");
 }
 
 /** The first line that says something (for a one-line excerpt). */
@@ -281,6 +295,7 @@ export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: 
           </span>
         )}
         {s.awaiting && <span className="pill sm amber">{t(s.asking ? "el.waiting" : "appr.waiting")}</span>}
+        {oc === "unconfirmed" && <span className="pill sm amber">{t("tool.cu.unconfirmed")}</span>}
         {exit && <span className="stepexit">{t("step.exit", { n: exit })}</span>}
         {!s.result && !s.awaiting && !live && <span className="stepexit">{t("step.unfinished")}</span>}
         {s.decision && !isAsk && !isPlanPropose && <DecisionTag d={s.decision} />}
@@ -308,7 +323,7 @@ export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: 
         <span className="tlmeta">{durLabel(took)}</span>
       </button>
       {/* a failure says why without a click */}
-      {oc === "error" && !open && <div className="steperr">{firstLine(s.result!.content)}</div>}
+      {oc === "error" && !open && <div className="steperr">{failureMessage(s)}</div>}
       {shots.length > 0 && agent && (
         <div className="cushots">
           {shots.map((p) => (
@@ -381,6 +396,7 @@ export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: 
                   {s.computer!.map((c, i) => (
                     <li key={i} className={c.ok ? "" : "errc"}>
                       {cuActionLabel(c.action, { target: c.elementName || (c.element ? `[${c.element}]` : ""), text: c.text ?? "", keys: c.keys ?? "", path: (c.menu ?? []).join(" › "), app: c.appName || c.app })}
+                      {unconfirmed(c) && <span className="pill sm amber" title={c.note}>{t("tool.cu.unconfirmed")}</span>}
                       {c.error ? " · " + c.error : ""}
                     </li>
                   ))}
@@ -554,7 +570,7 @@ function computerLabel(s: Step): string | null {
     case "computer_open":
       return t("tool.cu.open", { app });
     case "computer_act_batch":
-      return t("tool.cu.batch", { app, n: Array.isArray(a.actions) ? a.actions.length : logs.length });
+      return t("tool.cu.batch", { app, n: logs[0]?.steps ?? (Array.isArray(a.actions) ? a.actions.length : logs.length) });
     case "computer_script":
       return app ? t("tool.cu.scriptApp", { app }) : t("tool.cu.script");
     case "computer_shortcut":

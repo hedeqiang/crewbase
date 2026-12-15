@@ -78,19 +78,6 @@ func (s *Service) nativeOf(agentID string) *nativeState {
 	return st
 }
 
-// setTarget makes app the native tool's target for agent.
-func (s *Service) setTarget(agentID, app string) {
-	if app == "" {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	st := s.nativeOf(agentID)
-	if st.app != app {
-		st.app, st.shot = app, geometry{}
-	}
-}
-
 // targetApp is the native tool's target app for agent.
 func (s *Service) targetApp(ctx context.Context, agentID string) (computer.App, bool) {
 	s.mu.Lock()
@@ -620,16 +607,6 @@ func (s *Service) classifyNative(call tools.Call) (string, string) {
 			break
 		}
 	}
-	msg := isMessaging(app.ID, app.Name)
-	best, what := "", ""
-	for _, st := range steps {
-		if st.act == nil {
-			continue
-		}
-		if cc, ok := consequence(*st.act, obs, msg); ok && rank(cc.Category) > rank(best) {
-			best, what = cc.Category, describeCons(*st.act, cc)
-		}
-	}
 	if len(c.Safety) > 0 {
 		var ms []string
 		for _, sc := range c.Safety {
@@ -641,10 +618,18 @@ func (s *Service) classifyNative(call tools.Call) (string, string) {
 		}
 		sum += "（模型服务商要求确认：" + strings.Join(ms, "；") + "）"
 	}
-	if best != "" {
-		return best, fmt.Sprintf("在 %s %s", app.Name, what)
+	return classifyActions(app, obs, nativeActions(steps), sum)
+}
+
+// Screenshot and wait steps have no action to classify or preview.
+func nativeActions(steps []nstep) []computer.Action {
+	actions := make([]computer.Action, 0, len(steps))
+	for _, st := range steps {
+		if st.act != nil {
+			actions = append(actions, *st.act)
+		}
 	}
-	return Category(app.ID), sum
+	return actions
 }
 
 // runNative runs a native call: its steps in order, stopping at the first
@@ -756,29 +741,12 @@ func (s *Service) nativeSteps(ctx context.Context, call tools.Call, c llm.Comput
 	return res
 }
 
-// nativeShot captures the target window, saves it and records its
-// geometry for the next coordinates.
 func (s *Service) nativeShot(ctx context.Context, call tools.Call, app computer.App) (llm.Attachment, error) {
-	s.setLive(Live{Agent: call.Agent, App: app.ID, AppName: app.Name, Action: "screenshot"})
-	shot, err := s.comp.Screenshot(ctx, app.ID, s.edge)
+	res, err := s.capture(ctx, call, app, true)
 	if err != nil {
-		s.log(call, ActionLog{App: app.ID, AppName: app.Name, Action: "screenshot", Error: err.Error()})
 		return llm.Attachment{}, err
 	}
-	at, err := saveShot(call.Workspace, app, shot)
-	if err != nil {
-		s.log(call, ActionLog{App: app.ID, AppName: app.Name, Action: "screenshot", Error: err.Error()})
-		return llm.Attachment{}, err
-	}
-	if shot.Scale > 0 {
-		s.mu.Lock()
-		if st := s.nativeOf(call.Agent); st.app == app.ID {
-			st.shot = geometry{scale: shot.Scale, winW: float64(shot.Width) / shot.Scale, winH: float64(shot.Height) / shot.Scale}
-		}
-		s.mu.Unlock()
-	}
-	s.log(call, ActionLog{App: app.ID, AppName: app.Name, Action: "screenshot", OK: true, Screenshot: at.Path})
-	return at, nil
+	return res.Attachments[0], nil
 }
 
 // ---------------------------------------------------------------- request
