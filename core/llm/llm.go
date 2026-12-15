@@ -170,7 +170,7 @@ type Request struct {
 	System    string       `json:"system"`
 	Messages  []Message    `json:"messages"`
 	Tools     []ToolSchema `json:"tools,omitempty"`
-	Effort    string       `json:"effort,omitempty"` // low | medium | high
+	Effort    string       `json:"effort,omitempty"` // see Efforts
 	MaxTokens int          `json:"maxTokens,omitempty"`
 	// NativeTools asks for provider-hosted tools (NativeWebSearch,
 	// NativeReadURL). Adapters that cannot serve them ignore them.
@@ -444,7 +444,7 @@ func (m ModelRef) Full() string {
 }
 
 // Efforts are the recognised reasoning effort levels.
-var Efforts = []string{"minimal", "low", "medium", "high", "xhigh", "max"}
+var Efforts = []string{"minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
 
 // ParseRef parses "provider/model[@effort]". A trailing "@x" is an effort
 // only when x is a known level, so model ids that contain "@" (e.g.

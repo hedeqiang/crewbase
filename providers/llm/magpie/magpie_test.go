@@ -232,6 +232,7 @@ func TestEnabledModels(t *testing.T) {
 func TestResponsesThroughMagpie(t *testing.T) {
 	var mu sync.Mutex
 	var paths []string
+	var gotEffort string
 	var responses, codexRefuses atomic.Bool // whether this magpie serves /v1/responses; refuses codex
 	responses.Store(true)
 	mux := http.NewServeMux()
@@ -240,6 +241,7 @@ func TestResponsesThroughMagpie(t *testing.T) {
 		fmt.Fprint(w, `{"object":"list","data":[
 		 {"id":"openai/gpt-6.1-sol","reasoning":true,"supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}]},
 		 {"id":"codex/gpt-6.1-sol","reasoning":true},
+		 {"id":"codex/gpt-6.3-astra","reasoning":true,"supported_reasoning_levels":[{"effort":"medium"},{"effort":"max"},{"effort":"ultra"},{"effort":"persistent"}]},
 		 {"id":"deepseek/deepseek-v4-pro","reasoning":true},
 		 {"id":"claude/claude-opus-5-5","reasoning":true}]}`)
 	})
@@ -248,6 +250,8 @@ func TestResponsesThroughMagpie(t *testing.T) {
 		json.NewDecoder(r.Body).Decode(&body)
 		mu.Lock()
 		paths = append(paths, r.URL.Path+":"+fmt.Sprint(body["model"]))
+		reasoning, _ := body["reasoning"].(map[string]any)
+		gotEffort, _ = reasoning["effort"].(string)
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		switch r.URL.Path {
@@ -277,8 +281,8 @@ func TestResponsesThroughMagpie(t *testing.T) {
 		t.Fatal(err)
 	}
 	ad, _ := kernel.Use[*llm.Registry](h.Root(), llm.ServiceKey).Get("magpie")
-	send := func(model string) error {
-		_, err := ad.Stream(context.Background(), llm.Request{Model: model, Effort: "medium", Tools: []llm.ToolSchema{{Name: "read_file"}},
+	send := func(model, effort string) error {
+		_, err := ad.Stream(context.Background(), llm.Request{Model: model, Effort: effort, Tools: []llm.ToolSchema{{Name: "read_file"}},
 			Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "hi")}}, func(llm.Chunk) error { return nil })
 		return err
 	}
@@ -293,7 +297,7 @@ func TestResponsesThroughMagpie(t *testing.T) {
 		"deepseek/deepseek-v4-pro": "/v1/chat/completions",
 		"claude/claude-opus-5-5":   "/v1/chat/completions",
 	} {
-		if err := send(model); err != nil {
+		if err := send(model, "medium"); err != nil {
 			t.Fatalf("%s: %v", model, err)
 		}
 		if p := lastPath(); p != want+":"+model {
@@ -308,8 +312,34 @@ func TestResponsesThroughMagpie(t *testing.T) {
 		t.Fatal("magpie: wrong models keep the prefix")
 	}
 
+	const astra = "codex/gpt-6.3-astra"
+	ms, err := ad.Models(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var levels []string
+	for _, m := range ms {
+		if m.ID == astra {
+			levels = m.Efforts
+		}
+	}
+	if !pk.KeepsPrefix(astra) || strings.Join(levels, ",") != "medium,max,ultra,persistent" {
+		t.Fatalf("GPT-6.3 prefix=%v levels=%v", pk.KeepsPrefix(astra), levels)
+	}
+	for _, level := range levels {
+		if err := send(astra, level); err != nil {
+			t.Fatal(err)
+		}
+		mu.Lock()
+		got := gotEffort
+		mu.Unlock()
+		if path := lastPath(); path != "/v1/responses:"+astra || got != level {
+			t.Errorf("GPT-6.3 @%s: path=%s effort=%q", level, path, got)
+		}
+	}
+
 	codexRefuses.Store(true)
-	err := send("codex/gpt-6.1-sol")
+	err = send("codex/gpt-6.1-sol", "medium")
 	var le *llm.Error
 	if !errors.As(err, &le) || le.Kind != llm.ErrModelUnavailable || le.Provider != "magpie" || !llm.ShouldFailover(err) {
 		t.Fatalf("codex account: %v", err)
@@ -317,11 +347,11 @@ func TestResponsesThroughMagpie(t *testing.T) {
 
 	// a magpie without /v1/responses: Chat Completions, remembered across rescans
 	responses.Store(false)
-	if err := send("openai/gpt-6.1-sol"); err != nil {
+	if err := send("openai/gpt-6.1-sol", "medium"); err != nil {
 		t.Fatal(err)
 	}
 	kernel.Use[*magpie.Discovery](h.Root(), magpie.ServiceKey).Rescan(context.Background())
-	if err := send("openai/gpt-6.1-sol"); err != nil {
+	if err := send("openai/gpt-6.1-sol", "medium"); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()

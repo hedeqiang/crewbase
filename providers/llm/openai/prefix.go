@@ -236,7 +236,7 @@ func (a *Adapter) planPrefix(req llm.Request, tl []any) *prefixPlan {
 	tools := rawTools(tl)
 	effort := ""
 	if a.effortFor(req.Model) {
-		effort = responsesEffort(req.Effort)
+		effort = a.responsesEffort(req.Model, req.Effort)
 	}
 	p := &prefixPlan{turn: turnInstructions(req.Model)}
 	if b, ok := req.Store.Load(a.storeKey()); ok && json.Unmarshal(b, &p.base) == nil && p.base.ID != "" {

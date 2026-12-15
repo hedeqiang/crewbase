@@ -11,11 +11,13 @@ import (
 
 func TestParseRef(t *testing.T) {
 	cases := map[string]ModelRef{
-		"anthropic/claude-opus-5-5":            {Provider: "anthropic", Model: "claude-opus-5-5"},
-		"anthropic/claude-opus-5-5@high":       {Provider: "anthropic", Model: "claude-opus-5-5", Effort: "high"},
-		"magpie/cursor/grok-4.7@500k":          {Provider: "magpie", Model: "cursor/grok-4.7@500k"},
-		"magpie/cursor/claude-opus-5-5@1m@low": {Provider: "magpie", Model: "cursor/claude-opus-5-5@1m", Effort: "low"},
-		"magpie/auto/claude-haiku-5-5":         {Provider: "magpie", Model: "auto/claude-haiku-5-5"},
+		"magpie/codex/gpt-6.3-astra@ultra":      {Provider: "magpie", Model: "codex/gpt-6.3-astra", Effort: "ultra"},
+		"magpie/codex/gpt-6.3-astra@persistent": {Provider: "magpie", Model: "codex/gpt-6.3-astra", Effort: "persistent"},
+		"anthropic/claude-opus-5-5":             {Provider: "anthropic", Model: "claude-opus-5-5"},
+		"anthropic/claude-opus-5-5@high":        {Provider: "anthropic", Model: "claude-opus-5-5", Effort: "high"},
+		"magpie/cursor/grok-4.7@500k":           {Provider: "magpie", Model: "cursor/grok-4.7@500k"},
+		"magpie/cursor/claude-opus-5-5@1m@low":  {Provider: "magpie", Model: "cursor/claude-opus-5-5@1m", Effort: "low"},
+		"magpie/auto/claude-haiku-5-5":          {Provider: "magpie", Model: "auto/claude-haiku-5-5"},
 	}
 	for in, want := range cases {
 		got, err := ParseRef(in)

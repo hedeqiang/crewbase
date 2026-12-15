@@ -46,9 +46,14 @@ export function pillTone(s: string): string {
   return { running: "blue", waiting: "amber", failed: "red" }[s] ?? "";
 }
 
+export const GPT_PREFERENCE = ["gpt-6.3", "gpt-6.2", "gpt-6.1", "gpt-6"] as const;
+
+export const DEFAULT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+// Extended levels require explicit provider support.
+export const MODEL_EFFORTS: readonly string[] = [...DEFAULT_EFFORTS, "ultra", "persistent"];
+
 export function effortLabel(e?: string): string {
-  if (e === "low" || e === "medium" || e === "high" || e === "xhigh" || e === "max") return t(`effort.${e}` as Key);
-  return "";
+  return e && MODEL_EFFORTS.includes(e) ? t(`effort.${e}` as Key) : "";
 }
 
 // toLocaleTimeString builds a formatter on every call: one per message on

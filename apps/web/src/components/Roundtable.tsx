@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Plus } from "lucide-react";
 import { API, refString, type ModelRef, type ModelsResponse } from "../api";
 import { t, type Key } from "../i18n";
-import { allModels, sameRef, shortModel } from "../format";
+import { GPT_PREFERENCE, allModels, sameRef, shortModel } from "../format";
 import { currentTeam, teamMode } from "../store";
 import { COLORS, SHAPES, VendorTile, modelMark } from "./Avatar";
 import { markName, vendorFamily } from "./ProviderMark";
@@ -36,7 +36,7 @@ export const ROUNDTABLE_DEFAULT = 4;
 // makers in the order the default picks them
 const PREFER = ["anthropic", "openai", "google", "deepseek", "moonshot", "qwen", "bytedance", "zhipu", "xai", "minimax", "mistral", "meta"];
 // a maker's strongest model first (ids as providers list them)
-const STRONG = ["claude-opus", "claude-sonnet", "gpt-6.2", "gpt-6.1", "gpt-6", "gemini-3", "gemini-2.5-pro", "deepseek-v4-pro", "kimi-k2", "qwen3", "glm-5", "glm-4", "grok-4"];
+const STRONG = ["claude-opus", "claude-sonnet", ...GPT_PREFERENCE, "gemini-3", "gemini-2.5-pro", "deepseek-v4-pro", "kimi-k2", "qwen3", "glm-5", "glm-4", "grok-4"];
 
 /** The product name a member of this maker goes by (editable). */
 function productName(family: string, mark: string): string {

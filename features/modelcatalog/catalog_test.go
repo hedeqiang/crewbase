@@ -308,6 +308,11 @@ func TestEmbeddedSnapshot(t *testing.T) {
 			t.Fatalf("%s: %d models", d.URL, len(d.Models))
 		}
 	}
+	s := &Service{embedded: snap}
+	s.rebuildLocked()
+	if m, ok := s.Lookup("magpie/codex/gpt-6.3-astra"); !ok || m.ContextWindow == 0 || m.MaxOutput == 0 || m.Pricing == nil {
+		t.Fatalf("missing offline GPT-6.3 metadata: %+v", m)
+	}
 }
 
 func TestParseCapabilitiesOpenRouterAndLiteLLM(t *testing.T) {

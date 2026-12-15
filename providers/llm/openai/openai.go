@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -551,6 +552,17 @@ func (a *Adapter) withCapabilities(mi llm.ModelInfo) llm.ModelInfo {
 	return mi
 }
 
+// Honor explicit max support. Older models use xhigh for max.
+func (a *Adapter) modelEffort(model, effort string) string {
+	e := strings.ToLower(effort)
+	if e == "max" {
+		if spec, ok := common.FindSpec(a.static, model); !ok || !slices.Contains(spec.Efforts, e) {
+			return "xhigh"
+		}
+	}
+	return e
+}
+
 func (a *Adapter) effortFor(model string) bool {
 	if a.effortStyle == "none" {
 		return false
@@ -602,11 +614,8 @@ func (a *Adapter) paramsWith(req llm.Request, files map[string]string) (sdk.Chat
 		}
 		p.Tools = append(p.Tools, sdk.ChatCompletionFunctionTool(fd))
 	}
-	if e := strings.ToLower(req.Effort); e != "" && a.effortFor(req.Model) {
+	if e := a.modelEffort(req.Model, req.Effort); e != "" && a.effortFor(req.Model) {
 		off := e == "none" || e == "off"
-		if e == "max" {
-			e = "xhigh" // OpenAI-style APIs top out at xhigh
-		}
 		switch a.effortStyle {
 		case "openai":
 			p.ReasoningEffort = shared.ReasoningEffort(e)

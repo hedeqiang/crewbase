@@ -112,6 +112,8 @@ export default [
   ["effort.high", "高", "High"],
   ["effort.xhigh", "超高", "Extra high"],
   ["effort.max", "最大", "Max"],
+  ["effort.ultra", "极高", "Ultra"],
+  ["effort.persistent", "持续", "Persistent"],
   ["effort.default", "默认", "Default"],
   ["kind.api", "API", "API"],
   ["kind.local", "本地模型", "Local model"],

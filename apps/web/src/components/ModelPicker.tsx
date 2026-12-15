@@ -3,19 +3,15 @@ import { Check, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { AgentView, ModelRef, ModelsResponse } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
-import { allModels, effortLabel, exhaustedHint, exhaustedLabel, findModel, isExhausted, modelLabel, modelMeta, modelOff, sameRef } from "../format";
+import { DEFAULT_EFFORTS, MODEL_EFFORTS, allModels, effortLabel, exhaustedHint, exhaustedLabel, findModel, isExhausted, modelLabel, modelMeta, modelOff, sameRef } from "../format";
 import { ProviderMark } from "./ProviderMark";
 
-/** Levels offered in the menu ("" = the model's own default). */
-export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;
-
-/** The levels to offer for a model: those it takes (always with 默认),
- *  every level when the provider does not say, none when it takes none. */
+/** An empty string selects the model's default. An empty list hides the menu. */
 export function effortsFor(info: { efforts?: string[] | null } | undefined): string[] {
   const e = info?.efforts;
-  if (e == null) return [...EFFORTS];
+  if (e == null) return ["", ...DEFAULT_EFFORTS];
   if (e.length === 0) return [];
-  return ["", ...EFFORTS.filter((x) => x && e.includes(x))];
+  return ["", ...MODEL_EFFORTS.filter((x) => e.includes(x))];
 }
 
 const KEY = "crewbase.modelEfforts";

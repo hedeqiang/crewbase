@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { refString, type ModelRef } from "../api";
-import { allModels, isExhausted } from "../format";
+import { GPT_PREFERENCE, allModels, isExhausted } from "../format";
 import { teamMode, useStore } from "../store";
 import { COLORS } from "./Avatar";
 
@@ -36,7 +36,7 @@ export function usePreferredModel(): ModelRef | null {
       const hit = pool.find((m) => refString(m.ref) === settingsDefault || refString({ ...m.ref, effort: undefined }) === settingsDefault.split("@")[0]);
       if (hit) return hit.ref;
     }
-    for (const want of ["claude-opus-5-5", "claude-sonnet-5-5", "gpt-6.2", "gpt-6.1", "gpt-6", "deepseek-v4-pro", "deepseek-flash"]) {
+    for (const want of ["claude-opus-5-5", "claude-sonnet-5-5", ...GPT_PREFERENCE, "deepseek-v4-pro", "deepseek-flash"]) {
       const hit = pool.find((m) => m.ref.model.includes(want));
       if (hit) return hit.ref;
     }

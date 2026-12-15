@@ -93,13 +93,9 @@ func refusedComputer(err error) bool {
 // reasoningFrom tags reasoning items of this provider and model.
 func (a *Adapter) reasoningFrom(model string) string { return a.id + "/" + model }
 
-// responsesEffort maps a Crewbase effort to reasoning.effort ("" = none
-// sent): max is sent as xhigh, off as none.
-func responsesEffort(e string) string {
-	switch e = strings.ToLower(e); e {
-	case "max":
-		return "xhigh"
-	case "off":
+func (a *Adapter) responsesEffort(model, effort string) string {
+	e := a.modelEffort(model, effort)
+	if e == "off" {
 		return "none"
 	}
 	return e
@@ -135,7 +131,7 @@ func (a *Adapter) responsesBodyPlan(req llm.Request) (map[string]any, *prefixPla
 	if a.effortFor(req.Model) { // a reasoning model
 		body["include"] = []string{"reasoning.encrypted_content"}
 		r := map[string]any{}
-		if e := responsesEffort(req.Effort); e != "" {
+		if e := a.responsesEffort(req.Model, req.Effort); e != "" {
 			r["effort"] = e
 		}
 		if r["effort"] != "none" {
