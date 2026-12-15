@@ -59,31 +59,3 @@
 .lookpick .vpick { width: 36px; height: 36px; border-radius: var(--r-8); }
 .lookpick .vpick[aria-pressed="true"] { transform: none; }
 .na-lookpop .lookpick { padding: 0; }
-
-/* 新建频道: 选成员 | 模型圆桌, then the seats */
-.seg.nckind { display: flex; margin: 2px 0 10px; }
-.seg.nckind button { flex: 1; justify-content: center; padding: 6px 12px; }
-.fl.rtfl > span.rtcount { display: inline; }
-.rtcount { font-weight: 400; margin-left: 6px; font-size: var(--fs-12); }
-.rtpick { max-height: 300px; }
-.rtpick .rtnone { padding: 10px; color: var(--muted); }
-.rtpick .rtrow { min-height: 44px; }
-.rtpick .rtrow:disabled { opacity: .5; }
-.rtpick .rtrow.on { cursor: default; }
-.rtpick .mbox { cursor: pointer; padding: 0; }
-.rtpick .rtg { gap: 1px; }
-.rtpick .rtname {
-  font: inherit; font-size: var(--fs-13); font-weight: 500; color: var(--text); background: transparent;
-  border: 0; border-radius: var(--r-4); padding: 1px 4px; margin-left: -4px; width: 100%; min-width: 0;
-}
-.rtpick .rtname:hover { background: var(--hover); }
-.rtpick .rtname:focus { outline: none; background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent); }
-.rtpick .rtmodel, .rtpick .rtmodel1 {
-  font: inherit; font-size: var(--fs-12); color: var(--muted); background-color: transparent; border: 0; padding: 1px 18px 1px 2px;
-  margin-left: -1px; max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
-}
-.rtpick .rtmodel { cursor: pointer; background-position: right 2px center; background-size: 12px 12px; }
-.rtpick .rtmodel:hover { color: var(--text2); }
-.rtpick .rtmodel:focus-visible { outline: 1px solid var(--accent); border-radius: var(--r-4); }
-.rtpick .rtadd { width: 22px; flex: none; }
-.rtpick .rtfull { padding: 4px 10px 6px; }

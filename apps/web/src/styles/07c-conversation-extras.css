@@ -1,6 +1,4 @@
 /* ===== conversation additions ===== */
-.avstack { display: flex; }
-.avstack > * + * { margin-left: -8px; }
 .srvtool { display: flex; align-items: center; gap: 6px; font-size: var(--fs-12); color: var(--muted); margin-top: 3px; }
 .refusal { display: flex; align-items: flex-start; gap: 8px; margin-top: 6px; padding: 8px 12px; border-radius: var(--r-8); background: var(--raised); border: 1px solid var(--border); font-size: var(--fs-13); color: var(--text2); }
 .refusal svg { margin-top: 2px; color: var(--muted); }

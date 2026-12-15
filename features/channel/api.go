@@ -60,18 +60,19 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Folder  string   `json:"folder"`
 					// HandoverConfirm: handovers wait for a person (default:
 					// they take effect at once)
-					HandoverConfirm bool `json:"handoverConfirm"`
+					HandoverConfirm bool   `json:"handoverConfirm"`
+					Template        string `json:"template"`
 				}
 				_ = r.Decode(&b)
 				v, err := s.Create(b.Name, b.Members, b.Folder, r.Device)
 				if err != nil {
 					return nil, gateway.BadRequest("%v", err)
 				}
-				if b.HandoverConfirm {
-					if err := s.SetSettings(v.ID, Settings{HandoverConfirm: true}); err != nil {
+				if b.HandoverConfirm || b.Template != "" {
+					v.Settings = Settings{HandoverConfirm: b.HandoverConfirm, Template: b.Template}
+					if err := s.SetSettings(v.ID, v.Settings); err != nil {
 						return nil, err
 					}
-					v, _ = s.Get(v.ID)
 				}
 				return v, nil
 			}})
@@ -179,7 +180,8 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			}})
 		g.Handle(c, gateway.Route{Method: "PATCH", Path: "/api/channels/{id}",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-				if _, err := get(r); err != nil {
+				v, err := get(r)
+				if err != nil {
 					return nil, err
 				}
 				var b struct {
@@ -196,7 +198,8 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					}
 				}
 				if b.HandoverConfirm != nil {
-					if err := s.SetSettings(r.Params["id"], Settings{HandoverConfirm: *b.HandoverConfirm}); err != nil {
+					v.Settings.HandoverConfirm = *b.HandoverConfirm
+					if err := s.SetSettings(v.ID, v.Settings); err != nil {
 						return nil, err
 					}
 				}

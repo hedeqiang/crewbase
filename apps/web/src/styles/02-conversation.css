@@ -167,3 +167,24 @@ kbd { font-family: var(--font); font-size: var(--fs-11); min-width: 22px; height
 .mdimg svg { flex: none; }
 .btn.okb:disabled, .btn.dng:disabled { opacity: .4; }
 .ix.dng:hover:not(:disabled) { color: var(--danger-text); background: var(--danger-soft); }
+
+.channel-opening {
+  width: min(100%, 500px); margin: auto; text-align: center; padding: 24px 0; overflow-wrap: anywhere;
+  display: flex; flex-direction: column; align-items: center;
+}
+.channel-opening .chico { width: 60px; height: 60px; color: var(--accent-text); background: var(--accent-soft); }
+.channel-opening h2 { margin: 14px 0 4px; font-size: var(--fs-22); font-weight: 600; }
+.channel-opening p { font-size: var(--fs-13); color: var(--muted); margin: 0; }
+.channel-people { display: flex; justify-content: center; flex-wrap: wrap; gap: 7px; margin-top: 18px; max-width: 100%; }
+.channel-people button {
+  max-width: 100%; display: flex; align-items: center; gap: 5px; border: 1px solid var(--border2); border-radius: var(--r-pill);
+  font-size: var(--fs-12); padding: 4px 10px 4px 6px;
+}
+.channel-people button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-people .lucide { color: var(--accent-text); }
+.channel-starters { display: grid; gap: 8px; margin-top: 32px; color: var(--muted); font-size: var(--fs-12); text-align: left; width: 100%; }
+.channel-starters button {
+  text-align: left; display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 12px 14px; background: var(--raised); color: var(--text2); font-size: var(--fs-13); border-radius: var(--r-10);
+}
+.channel-opening button:hover:enabled { color: var(--accent-text); background: var(--accent-soft); }

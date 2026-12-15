@@ -39,6 +39,8 @@ import {
   type Theme,
   toastError,
 } from "../store";
+import { ChannelIcon } from "./ChannelIcon";
+import { channelTemplate } from "../lib/channelTemplates";
 import { Avatar, channelColor, MeAvatar } from "./Avatar";
 import { ListToggle } from "./Header";
 import { RowMenuButton, RowMenuHost, openAddToFolder, openNewFolder, openRowMenu } from "./RowMenu";
@@ -146,7 +148,7 @@ const ChannelRow = memo(function ChannelRow({ m, ch, summary, unread, selected }
     <div className="cirow">
       <button className={"ci" + (ch?.state === "archived" ? " arch" : "") + (unread ? " unread" : "")} data-session={m.id} type="button" aria-current={selected} onClick={() => openSession(m.id)} onContextMenu={(e) => openRowMenu(e, { kind: "channel", meta: m })}>
         <span className="chav tint" style={{ ["--c" as string]: channelColor(m.id) } as CSSProperties}>
-          <Hash size={16} strokeWidth={2.4} />
+          <ChannelIcon template={channelTemplate(ch?.settings?.template)} />
           {owner && (
             <span className="chown">
               <Avatar agent={owner} size={14} />

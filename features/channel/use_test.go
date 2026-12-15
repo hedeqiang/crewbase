@@ -2,6 +2,7 @@ package channel_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,5 +94,87 @@ func TestStopStopsOnlyThisChannelsWork(t *testing.T) {
 	}
 	if !agentloop.WaitIdle(a, 2*time.Second) {
 		t.Fatal("stopping #one did not stop the work in it")
+	}
+}
+
+func TestRequestUsesCurrentChannelRoster(t *testing.T) {
+	s, agents, h := setupHost(t)
+	project := t.TempDir()
+	newMember := func(name, dir string) *agent.Agent {
+		t.Helper()
+		a, err := agents.Create(agent.Spec{Name: name, Role: name + " role", SharedWorkspace: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := newMember("Ada", project)
+	b := newMember("Bo", project)
+	c := newMember("Cy", "")
+	ch, err := s.Create("work", []string{a.ID(), b.ID()}, "", "desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	system := func(id string, member *agent.Agent) string {
+		t.Helper()
+		ss, err := agents.Sessions().Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := agentloop.Request.Run(kernel.For(h.Root(), member.ID()), context.Background(),
+			agentloop.RequestArgs{Agent: member, Session: ss, Request: &llm.Request{System: "base"}},
+			func(_ context.Context, x agentloop.RequestArgs) (*llm.Request, error) { return x.Request, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.System
+	}
+	if got := system(a.Spec().Session, a); got != "base" {
+		t.Fatalf("channel context leaked into private session: %q", got)
+	}
+	got := system(ch.ID, a)
+	if !strings.Contains(got, "Current owner: ada") || !strings.Contains(got, `"role":"Bo role","sameWorkspace":true`) || strings.Contains(got, "Cy role") || strings.Contains(got, project) {
+		t.Fatal(got)
+	}
+	if err := s.AddMember(ch.ID, c.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reassign(ch.ID, b.ID(), "desktop", "continue"); err != nil {
+		t.Fatal(err)
+	}
+	waitAll(b)
+	got = system(ch.ID, a)
+	if !strings.Contains(got, "Current owner: bo") || !strings.Contains(got, `"role":"Cy role","sameWorkspace":false`) || !strings.Contains(got, "Only the current owner") {
+		t.Fatal(got)
+	}
+}
+
+func TestHandoverKeepsTaskPermissionCeiling(t *testing.T) {
+	s, agents, h := setupHost(t)
+	a, _ := agents.Create(agent.Spec{Name: "Ada"})
+	b, _ := agents.Create(agent.Spec{Name: "Bo"})
+	c, _ := agents.Create(agent.Spec{Name: "Cy"})
+	ch, err := s.Create("work", []string{a.ID(), b.ID(), c.ID()}, "", "desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes := make(chan string, 3)
+	agentloop.PreStep.Use(h.Root(), func(ctx context.Context, in *agent.Input, next kernel.Next[*agent.Input, *agent.Input]) (*agent.Input, error) {
+		modes <- in.Mode
+		return next(ctx, in)
+	})
+	if _, err = s.PostCapped(ch.ID, handoverCmd("bo", "continue\n\n"+handoverCmd("cy", "review")), "webhook", agent.ModeReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	waitAll(a, b, c)
+	for i := 0; i < 3; i++ {
+		select {
+		case mode := <-modes:
+			if mode != agent.ModeReadOnly {
+				t.Fatalf("turn %d mode = %q", i, mode)
+			}
+		default:
+			t.Fatalf("missing turn %d", i)
+		}
 	}
 }

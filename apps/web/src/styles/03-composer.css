@@ -158,4 +158,3 @@
 .pkarg.bad input { border-color: var(--danger); box-shadow: 0 0 0 2px var(--danger-soft); }
 @media (prefers-reduced-motion: reduce) { .pickchip { animation: none; } }
 /* the arena toggle among the composer buttons */
-.cbtn.arbtn.on { background: var(--accent-soft); color: var(--accent-text); }

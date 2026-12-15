@@ -142,7 +142,7 @@ export interface ChannelView extends SessionMeta {
   owner: string;
   state: "active" | "paused" | "archived" | string;
   members: string[];
-  settings: { handoverConfirm: boolean };
+  settings: { handoverConfirm: boolean; template?: string };
 }
 
 export interface SessionEvent {

@@ -1,3 +1,4 @@
+import channels from "./i18n/channels.ts";
 import core from "./i18n/core.ts";
 import conversation from "./i18n/conversation.ts";
 import agents from "./i18n/agents.ts";
@@ -14,6 +15,7 @@ import datasources from "./i18n/datasources.ts";
 // Each row keeps a key and both translations together. Widen the rows only
 // when iterating so callers still get a precise union of valid keys.
 export const features = {
+  channels,
   core,
   conversation,
   agents,

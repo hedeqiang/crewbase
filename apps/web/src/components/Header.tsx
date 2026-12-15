@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, Server, ShieldCheck, Trash2 } from "lucide-react";
+import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, Server, ShieldCheck, Trash2, Users } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
 import { agentOfSession, chatTitle, forgetSession, isChat, openSession, refreshNudges, refreshSessions, setState, toast, toastError, useStore } from "../store";
@@ -275,6 +275,14 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
         )}
       </div>
       <div className="tr">
+        {view === "chat" && ch && (
+          <button type="button" className="channel-team nodrag" title={t("ch.settings")}
+            aria-label={t("ch.settings") + " · " + t("ch.members", { n: ch.members.length })}
+            onClick={() => setState({ panelOpen: true, panelTab: "task", subView: null })}>
+            <Users size={15} />
+            {ch.members.length}
+          </button>
+        )}
         {mob && (
           <button
             className={"mhostchip nodrag" + (mobState?.online === false ? " off" : "")}

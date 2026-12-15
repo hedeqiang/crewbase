@@ -3,7 +3,6 @@ src/components/ContextMap.tsx: ".cxitem-dialog .cxdetail" is only in PanelAgentT
 src/components/ImportRole.tsx: ".ap-row2 .fl" is only in AddProvider.css, which NewAgent.js does not load
 src/components/ImportRole.tsx: ".ap-row2" is only in AddProvider.css, which NewAgent.js does not load
 src/components/NewAgent.tsx: ".ap-row2 .fl" is only in AddProvider.css, which NewAgent.js does not load
-src/components/NewChannel.tsx: ".nchand" is only in 10-preview-files.css, which NewChannel.js does not load
 src/components/PanelAgentTab.tsx: ".rt.off" is only in AddProvider.css, which PanelAgentTab.js does not load
 src/components/Schedule.tsx: ".psec2" is only in AddProvider.css, which Schedule.js does not load
 src/components/Schedule.tsx: ".rulenote" is only in AddProvider.css, which Schedule.js does not load

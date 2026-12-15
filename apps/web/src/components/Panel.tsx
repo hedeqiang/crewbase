@@ -4,7 +4,8 @@ import { WorkTasks } from "./Working";
 import { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { lazyRetry } from "../lib/chunks";
 import { Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, PanelRightClose, Plus, Puzzle, Settings2, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, TerminalSquare, UserPlus, X, CornerDownRight } from "lucide-react";
-import { API, type AgentView, type BoardView, type ChannelView } from "../api";
+import { eligibleMembers } from "../lib/channelMembers";
+import { API, teamOf, type AgentView, type BoardView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { activeModel, detailLabel, effortLabel, hhmm, modeLabel, modelLabel, pillTone, statusLabel, until } from "../format";
 import { project, type SubRun } from "../projection";
@@ -496,7 +497,7 @@ function ChannelTask({ channel }: { channel: ChannelView }) {
       setBusy(false);
     }
   };
-  const others = Object.values(agents).filter((a) => !channel.members.includes(a.id) && a.kind !== "chat");
+  const others = eligibleMembers(agents, teamOf(channel)).filter((a) => !channel.members.includes(a.id));
   const m = owner ? activeModel(models, owner) : null;
   const chQueue = (a: AgentView) => a.queue.filter((q) => q.session === channel.id);
   // Stop only means something while a member is working or has queued work here.
@@ -565,7 +566,7 @@ function ChannelTask({ channel }: { channel: ChannelView }) {
               <span className="small pn-blk">
                 {id === channel.owner ? t("ch.owner") + " · " : ""}
                 {a ? statusLabel(a.status) : "—"}
-                {a ? ` · ${t("ch.queueLen", { n: a.queue.length })}` : ""}
+                {a ? ` · ${t("ch.queueLen", { n: q.length })}` : ""}
               </span>
               {q.map((x) => (
                 <span key={x.id} className="qt small" style={{ display: "block" }}>

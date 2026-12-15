@@ -6,7 +6,6 @@ export default [
   ["ch.ownerIs", "负责人：{name}", "Owner: {name}"],
   ["ch.paused", "已停止", "Stopped"],
   ["ch.archived", "已归档", "Archived"],
-  ["ch.empty", "这是 #{name} 的开始", "This is the start of #{name}"],
   ["ch.emptyDesc", "负责人是 {owner}。直接发消息给负责人，或 @ 一个成员指派任务。", "The owner is {owner}. Message the owner directly, or @ a member to assign a task."],
   ["ch.repeatedHandover", "两位助理已按相同说明来回交接两次。请确认是否再交接一次。", "The same two agents have repeated this exchange twice. Allow one more handover?"],
   ["ch.handover", "{from} 把任务交给了 {to}", "{from} handed the task to {to}"],

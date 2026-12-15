@@ -321,7 +321,7 @@ export default [
   ["time.yesterday", "昨天", "Yesterday"],
   ["list.chats", "对话", "Chats"],
   ["list.agents", "Agent", "Agents"],
-  ["list.newChannelDesc", "几个 Agent 一起做，一个负责人", "Several agents together, one lead"],
+  ["list.newChannelDesc", "从模板组队或选择已有成员", "Use a template or pick existing agents"],
   ["cat.read", "读取", "Read"],
   ["cat.exec", "执行命令", "Run commands"],
   ["cat.question", "交互确认", "Question"],

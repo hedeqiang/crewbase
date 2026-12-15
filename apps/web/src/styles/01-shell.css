@@ -192,3 +192,6 @@ input.mename { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px
 .ownchip.confirm { color: var(--amber-text); background: var(--amber-soft); border-color: transparent; }
 .lbar > .ib:only-child { margin-left: auto; }
 .chead.bare { border-bottom-color: transparent; background: transparent; }
+
+.channel-team { display: inline-flex; align-items: center; gap: 5px; color: var(--text2); font-size: var(--fs-12); padding: 4px 8px; border-radius: var(--r-8); }
+.channel-team:hover { background: var(--hover); color: var(--text); }

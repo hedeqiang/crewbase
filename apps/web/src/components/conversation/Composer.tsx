@@ -23,7 +23,7 @@ import { ModelPicker } from "../ModelPicker";
 import { SlotIcon, runCommand, useSlot } from "../UISlots";
 import { shortPath, dirName } from "./util";
 import { DirMenu, ModeIcon, QueueStack } from "./composerParts";
-import { ARENA_MIN, isRoundtable, rememberArena } from "./arenaUtil";
+import { ARENA_MIN, rememberArena } from "./arenaUtil";
 import { errMsg, rawErr } from "../../lib/errors";
 
 const ContextMap = lazyRetry(() => import("../ContextMap").then((m) => ({ default: m.ContextMap })));
@@ -320,7 +320,6 @@ export function Composer({
     setDraftMode(planMode ? null : "plan");
     setTimeout(() => ta.current?.focus(), 0);
   };
-  const roundtable = isRoundtable(channel, agents);
   const busy = !channel && (agent.status === "running" || agent.status === "waiting");
 
   const attach = (files: File[]) => {
@@ -1048,13 +1047,6 @@ export function Composer({
               <Target size={15} />
               <span className="lbl">{t("goal.short")}</span>
               <X size={12} aria-hidden="true" />
-            </button>
-          )}
-          {/* a 模型圆桌 puts the same question to its members' models */}
-          {roundtable && !archived && (
-            <button className={"cbtn arbtn" + (arena ? " on" : "")} type="button" aria-pressed={!!arena} title={t("slash.cmd.arena")} onClick={() => (arena ? setDraftMode(null) : openArena())}>
-              <Swords size={15} />
-              <span className="lbl">{t("arena.short")}</span>
             </button>
           )}
           {composerActions.map((c) => (

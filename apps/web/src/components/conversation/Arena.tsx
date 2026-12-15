@@ -1,6 +1,6 @@
 // 模型擂台 (features/arena): one task sent to several models at once.
 //  - ArenaBar: the composer's arena mode, opened in place above the box
-//    (/arena, or 擂台 in a 模型圆桌 channel): which 2–4 models answer, and
+//    (/arena): which 2–4 models answer, and
 //    the model this person usually picks for this kind of task
 //  - ArenaCard: the arena in the conversation, a column per model (stacked
 //    when narrow) with its live answer, then its time, tokens and cost and
@@ -11,18 +11,18 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { Check, RotateCcw, ChevronDown, ChevronUp, Clock, Lightbulb, Plus, Search, Square, Swords, X } from "lucide-react";
 import { ArenaAPI, parseRef, refString, type AgentView, type ArenaSuggestion, type ChannelView, type ModelRef, type ModelsResponse } from "../../api";
 import { t, type Key } from "../../i18n";
-import { allModels, findModel, costfmt, modelOff, providerName, sameRef, shortModel, tokfmt } from "../../format";
+import { GPT_PREFERENCE, allModels, findModel, costfmt, modelOff, providerName, sameRef, shortModel, tokfmt } from "../../format";
 import { loadSession, openSubRun, toast, toastError, useAgentDoing, useStore, useStream } from "../../store";
 import type { ArenaItem, ArenaRun } from "../../projection";
 import { modelMark, VendorTile } from "../Avatar";
-import { makersOf, type Maker } from "../Roundtable";
+import { vendorFamily } from "../ProviderMark";
 import { Markdown } from "../Markdown";
 import { StreamMarkdown } from "../StreamMarkdown";
 import { ApprovalCard } from "./approval";
 import { SessionCtx } from "./context";
-import { ARENA_MAX, ARENA_MIN, catName, isRoundtable, rememberArena, rememberedArena } from "./arenaUtil";
+import { ARENA_MAX, ARENA_MIN, catName, rememberArena, rememberedArena } from "./arenaUtil";
 
-export { ARENA_MAX, ARENA_MIN, catName, isRoundtable, rememberArena };
+export { ARENA_MAX, ARENA_MIN, catName, rememberArena };
 
 const plain = (r: ModelRef) => refString(r, false);
 
@@ -30,6 +30,31 @@ const usable = (models: ModelsResponse | null, s: string) => {
   const r = parseRef(s);
   return !!r && !modelOff(models, r) && allModels(models).some((m) => sameRef(m.ref, r));
 };
+
+// makers in the order the default picks them
+const PREFER = ["anthropic", "openai", "google", "deepseek", "moonshot", "qwen", "bytedance", "zhipu", "xai", "minimax", "mistral", "meta"];
+// a maker's strongest model first (ids as providers list them)
+const STRONG = ["claude-opus", "claude-sonnet", ...GPT_PREFERENCE, "gemini-3", "gemini-2.5-pro", "deepseek-v4-pro", "kimi-k2", "qwen3", "glm-5", "glm-4", "grok-4"];
+
+type Maker = { family: string; models: { ref: ModelRef }[] };
+
+function makersOf(models: ModelsResponse | null): Maker[] {
+  const by = new Map<string, Maker>();
+  for (const { ref } of allModels(models)) {
+    const mark = modelMark(ref);
+    if (!mark) continue;
+    const family = vendorFamily(mark);
+    if (!by.has(family)) by.set(family, { family, models: [] });
+    by.get(family)!.models.push({ ref });
+  }
+  const rank = (r: ModelRef) => {
+    const i = STRONG.findIndex((w) => r.model.toLowerCase().includes(w));
+    return i < 0 ? STRONG.length : i;
+  };
+  for (const mk of by.values()) mk.models.sort((a, b) => rank(a.ref) - rank(b.ref));
+  const order = (f: string) => PREFER.includes(f) ? PREFER.indexOf(f) : PREFER.length;
+  return [...by.values()].sort((a, b) => order(a.family) - order(b.family) || a.family.localeCompare(b.family));
+}
 
 // a maker's mid or fast tier (good value) and its flagships, by model id
 const VALUE_TIER = /sonnet|haiku|mini|luna|flash|lite|nano|air|turbo|small|fast/i;
@@ -56,7 +81,7 @@ export function valueModel(models: ModelsResponse | null, mk: Maker): ModelRef {
   return (all.find((m) => VALUE_TIER.test(m.ref.model)) ?? all.find((m) => !FLAGSHIP.test(m.ref.model)) ?? all[0]).ref;
 }
 
-/** The models an arena starts with: a roundtable's members' models; else
+/** The models an arena starts with: channel members' models; else
  *  the last arena's; else the model in use and the strongest of other makers. */
 export function defaultArena(models: ModelsResponse | null, current: ModelRef | null, channel: ChannelView | undefined, agents: Record<string, AgentView>): string[] {
   const out: string[] = [];

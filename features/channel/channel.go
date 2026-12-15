@@ -36,6 +36,8 @@ type Settings struct {
 	// HandoverConfirm requires a person to approve each handover
 	// (roadmap open question #1; default: automatic).
 	HandoverConfirm bool `json:"handoverConfirm"`
+	// Template identifies the starter prompts and icon. It never affects routing.
+	Template string `json:"template,omitempty"`
 }
 
 // ChannelSettings returns the current settings.
@@ -488,7 +490,9 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string) (Handov
 	if len(h.Files) > 0 {
 		text += "\nFiles: " + strings.Join(h.Files, ", ")
 	}
-	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName})
+	// Keep the originating turn's permission ceiling across the chain. The
+	// agent loop also applies the receiver's own (possibly stricter) mode.
+	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode})
 	return h, err
 }
 
@@ -650,6 +654,7 @@ var Plugin = kernel.Register(kernel.Spec{
 	Apply: func(c *kernel.Context) error {
 		s := &Service{c: c, sessions: kernel.Use[*session.Store](c, session.ServiceKey), agents: kernel.Use[*agent.Registry](c, agent.ServiceKey)}
 		kernel.Use[*tools.Registry](c, tools.ServiceKey).Register(c, s.handoverTool())
+		agentloop.Request.Use(c, s.channelContext)
 		s.markDeleted()
 		return c.Provide(ServiceKey, s)
 	},

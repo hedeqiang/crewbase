@@ -416,4 +416,3 @@
 .fxn2[aria-current="true"] { background: var(--active); color: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent); }
 .fxn2::before { left: 14px; background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 14px); }
 .fxn2:not(.file) { padding-left: calc(8px + var(--d, 0) * 14px) !important; }
-.nchand { align-self: flex-start; }

@@ -1,3 +1,4 @@
+import { ChannelOpening } from "./ChannelOpening";
 import { jumpTo } from "../MsgExtras";
 import { Skeleton } from "../Skeleton";
 import { markEntering } from "../../lib/motion";
@@ -561,15 +562,7 @@ export function Feed({
         </div>
       )}
       {!loading && channel && !items.some((i) => i.k === "user" || i.k === "agent" || i.k === "turn") && (
-        <div className="feedintro">
-          <div className="avstack">
-            {channel.members.map((id) => (
-              <Avatar key={id} agent={agents[id]} size={44} />
-            ))}
-          </div>
-          <b>{t("ch.empty", { name: channel.title || channel.id })}</b>
-          <span className="small">{t("ch.emptyDesc", { owner: agents[channel.owner]?.name ?? channel.owner })}</span>
-        </div>
+        <ChannelOpening channel={channel} />
       )}
       <SessionCtx.Provider value={sessionId}>
       {hidden > 0 && (
