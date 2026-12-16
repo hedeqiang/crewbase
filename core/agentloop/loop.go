@@ -331,6 +331,11 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		joined []agent.Input
 	)
 	finish := func(te TurnEnd) {
+		// Shutdown may withdraw the SSH service before cancelling the driver.
+		// Preserve the unfinished turn instead of logging a terminal failure.
+		if in.Remote != "" && te.Status == "failed" && l.c.Host().Closing() {
+			te.Status, te.Error = StatusInterrupted, ""
+		}
 		ended = true
 		l.endTurn(a, ss, in, joined, te)
 	}
@@ -401,7 +406,11 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			return
 		}
 		if state.answer == nil && !state.stop {
-			if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "restart", Text: ResumeNote}); err != nil {
+			note := ResumeNote
+			if in.Remote != "" {
+				note += " The remote job may still be running. Inspect the existing terminal with bash terminal=read and check remote results before acting. Never relaunch a job just because SSH disconnected."
+			}
+			if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "restart", Text: note}); err != nil {
 				finish(TurnEnd{Status: "failed", Error: err.Error()})
 				return
 			}
@@ -466,7 +475,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	var reason string
 	finished := false
 	for steps < l.cfg.MaxSteps {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || (in.Remote != "" && l.c.Host().Closing()) {
 			finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
 			return
 		}
@@ -523,7 +532,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			finish(TurnEnd{Status: "failed", Steps: steps, Error: err.Error()})
 			return
 		}
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || (in.Remote != "" && l.c.Host().Closing()) {
 			finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
 			return
 		}
@@ -690,7 +699,13 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		if exe.Parked {
 			l.parkedNow(agentID, ss.ID(), exe)
 		} else {
-			state.watch.see(c.Name, c.Args, exe.Result)
+			// A timed read of a quiet remote PTY is a legitimate wait. Keep
+			// the failure, short-poll and overall turn limits in force.
+			if c.Remote != "" && !exe.Result.IsError && sshReadWait(c.Name, c.Args) >= 5000 && strings.HasPrefix(exe.Result.Content, "[PTY active") {
+				state.watch = stuckWatch{}
+			} else {
+				state.watch.see(c.Name, c.Args, exe.Result)
+			}
 		}
 	}
 
@@ -1056,6 +1071,11 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			svc, ok := kernel.Lookup[tools.SSHService](l.c, tools.SSHKey)
 			if !ok {
 				return ref, llm.Response{}, errors.New("SSH service unavailable")
+			}
+			if restorer, ok := svc.(tools.SSHResumer); ok {
+				if err := restorer.ResumeWorkspace(ctx, a.ID(), ss.ID(), in.Remote); err != nil {
+					return ref, llm.Response{}, err
+				}
 			}
 			host, dir, ok := svc.Target(a.ID(), ss.ID(), in.Remote)
 			if !ok {

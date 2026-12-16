@@ -54,13 +54,14 @@ type Service struct {
 	Logins *Logins
 	mu     sync.Mutex
 	work   map[string]*workspace
+	closed bool
 }
 
 func (s *Service) lookup(agent, session, id string) *workspace {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w := s.work[session]
-	if w == nil || w.agent != agent || w.ID != id || w.client.disconnected() {
+	if w == nil || w.agent != agent || w.ID != id || w.disconnected() {
 		return nil
 	}
 	return w
@@ -74,7 +75,7 @@ func (s *Service) Current(agent, session string) Target {
 		if w.forgotten {
 			t.Login = ""
 		}
-		if w.client.disconnected() {
+		if w.disconnected() {
 			if t.Login == "" {
 				return Target{}
 			}
@@ -230,6 +231,20 @@ func (s *Service) Connect(ctx context.Context, agent, session string, t Target, 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		w.close()
+		if credentials.Remember && w.Login != "" {
+			_ = s.Logins.remove(w.Target)
+		}
+		return Target{}, errors.New("SSH service closed")
+	}
+	if err := s.Logins.recordBinding(agent, session, w.Target); err != nil {
+		w.close()
+		if credentials.Remember && w.Login != "" {
+			_ = s.Logins.remove(w.Target)
+		}
+		return Target{}, err
+	}
 	if s.work == nil {
 		s.work = make(map[string]*workspace)
 	}
@@ -264,11 +279,15 @@ func (s *Service) ChangeRoot(ctx context.Context, agent, session, id, dir string
 		w.terminals.CloseAll()
 		return Target{}, errors.New("SSH workspace changed")
 	}
-	if prev.cancel != nil {
-		prev.cancel()
-	}
 	if prev.forgotten {
 		w.Login = ""
+	}
+	if err := s.Logins.recordBinding(agent, session, w.Target); err != nil {
+		w.terminals.CloseAll()
+		return Target{}, err
+	}
+	if prev.cancel != nil {
+		prev.cancel()
 	}
 	prev.terminals.CloseAll()
 	s.work[session] = w
@@ -325,6 +344,7 @@ func (s *Service) Disconnect(agent, session, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if w := s.work[session]; w != nil && w.agent == agent && w.ID == id {
+		_ = s.Logins.recordBinding(agent, session, Target{})
 		w.close()
 		delete(s.work, session)
 	}

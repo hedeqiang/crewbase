@@ -95,6 +95,20 @@ func turnEvents(ss *session.Session, id, input string) []session.Event {
 	return events[start:]
 }
 
+// Only a terminal read can be safely requested again after an abrupt exit.
+// In particular, line/input, interrupts and one-shot shell commands may
+// already have had effects on the host.
+func sshReadWait(name string, args json.RawMessage) int {
+	var p struct {
+		Terminal string
+		Wait     int `json:"wait_ms"`
+	}
+	if name != "bash" || json.Unmarshal(args, &p) != nil || p.Terminal != "read" {
+		return -1
+	}
+	return max(0, p.Wait)
+}
+
 // Recover from the same durable events used for projection. A model request
 // alone never means a tool ran. A recorded call without a result may have
 // committed externally, so only known read-only operations can be retried.
@@ -140,12 +154,25 @@ func (s *turnState) recover(l *loop, a *agent.Agent, ss *session.Session, in age
 			s.stop = s.stop || r.StopTurn
 			s.parked = s.parked || r.Parked
 			if c, ok := pending[r.CallID]; ok && c.Name == r.Name && !r.IsError && !r.Parked && !r.Denied {
-				s.successes[callKey(c.Name, c.Args)] = r.ToolResult
+				if in.Remote == "" || sshReadWait(c.Name, c.Args) < 0 {
+					s.successes[callKey(c.Name, c.Args)] = r.ToolResult
+				}
 			}
 			delete(pending, r.CallID)
 		}
 	}
 	for _, c := range pending {
+		if in.Remote != "" && sshReadWait(c.Name, c.Args) >= 0 {
+			// A hard exit can leave a tool call without its matching result.
+			// Close the old read explicitly so providers and UI see a complete pair.
+			if _, err := ss.Append(session.TypeToolResult, a.ID(), llm.ToolResult{
+				CallID: c.ID, Name: c.Name, IsError: true,
+				Content: "SSH terminal read interrupted by restart. Read again for current output.",
+			}); err != nil {
+				return err
+			}
+			continue
+		}
 		t, ok := l.toolsReg.Get(a.ID(), c.Name)
 		if !ok || t.Category != tools.CategoryRead || t.Classify != nil {
 			return fmt.Errorf("重启前的工具 %s 缺少执行结果，请先核对是否已生效。", c.Name)

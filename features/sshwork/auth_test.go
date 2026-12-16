@@ -125,6 +125,17 @@ func TestPasswordWorkspace(t *testing.T) {
 						}
 						defer ch.Close()
 						req := <-requests
+						if req != nil && req.Type == "exec" {
+							// Simulate a tmux installation with no active sessions.
+							var command struct{ Command string }
+							if ssh.Unmarshal(req.Payload, &command) != nil || !strings.HasPrefix(command.Command, "tmux -V ") {
+								return
+							}
+							_ = req.Reply(true, nil)
+							_, _ = ch.Write([]byte("ready\n"))
+							_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{0}))
+							return
+						}
 						if req == nil || req.Type != "subsystem" {
 							return
 						}
@@ -250,6 +261,51 @@ func TestPasswordWorkspace(t *testing.T) {
 	if _, err := s.Do(t.Context(), "agent", "session", saved.ID, Request{Action: "list"}, true); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("persistent binding after restart", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+		defer cancel()
+		l := s.Logins
+		if _, err := os.Stat(l.bindingPath("agent", "session")); !os.IsNotExist(err) {
+			t.Fatal("plain SSH binding was persisted")
+		}
+		first := &Service{Logins: l}
+		target := saved
+		target.Persistent = true
+		binding, err := first.Connect(ctx, "agent", "persistent", target, Credentials{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		first.CloseMatching("", "")
+		file := l.bindingPath("agent", "persistent")
+		data, err := os.ReadFile(file)
+		if err != nil || bytes.Contains(data, []byte(password)) {
+			t.Fatal("missing or sensitive resume metadata", err)
+		}
+		second := &Service{Logins: l}
+		defer second.CloseMatching("", "")
+		before := attempts.Load()
+		for _, in := range [][3]string{{"wrong", "persistent", binding.ID}, {"agent", "other", binding.ID}, {"agent", "persistent", saved.ID}} {
+			if second.ResumeWorkspace(ctx, in[0], in[1], in[2]) == nil {
+				t.Fatal("restored a different binding")
+			}
+		}
+		if attempts.Load() != before || second.Active("persistent") {
+			t.Fatal("unrelated input triggered a login")
+		}
+		if err := second.ResumeWorkspace(ctx, "agent", "persistent", binding.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got := second.Current("agent", "persistent"); got.ID != binding.ID || got.Dir != binding.Dir || got.Revision < 1 || got.State != "" {
+			t.Fatal("failed to restore original target")
+		}
+		if err := second.ResumeWorkspace(ctx, "agent", "persistent", binding.ID); err != nil || attempts.Load() != before+1 {
+			t.Fatal("redundant dial", err)
+		}
+		second.Disconnect("agent", "persistent", binding.ID)
+		if err := second.ResumeWorkspace(ctx, "agent", "persistent", binding.ID); err == nil {
+			t.Fatal("explicit disconnect did not revoke binding")
+		}
+	})
 	if err := s.Forget(saved); err != nil {
 		t.Fatal(err)
 	}
@@ -258,5 +314,44 @@ func TestPasswordWorkspace(t *testing.T) {
 	}
 	if s.Current("agent", "session").Login != "" {
 		t.Fatal("forgotten login still active")
+	}
+}
+
+func TestPersistentReconnectCancellationAndRevocation(t *testing.T) {
+	const agentID, sessionID, id = "agent", "chat", "binding"
+	logins := NewLogins(t.TempDir(), memoryKeychain{})
+	target := Target{ID: id, Address: "demo@host", Auth: "password", Dir: "/project", Persistent: true, Fingerprint: "pin"}
+	if err := logins.recordBinding(agentID, sessionID, target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(logins.bindingPath(agentID, sessionID)); !os.IsNotExist(err) {
+		t.Fatal("session-only login left a resume record")
+	}
+	login, err := logins.save(target, Credentials{Password: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.Login = login
+	if err := logins.recordBinding(agentID, sessionID, target); err != nil {
+		t.Fatal(err)
+	}
+	pending, stop := context.WithCancel(t.Context())
+	defer stop()
+	w := &workspace{agent: agentID, Target: target, cancel: stop, reconnectDone: pending.Done()}
+	s := Service{Logins: logins, work: map[string]*workspace{sessionID: w}}
+	defer s.CloseMatching("", "")
+	if s.lookup(agentID, sessionID, id) != nil || s.Current(agentID, sessionID).State != "reconnecting" {
+		t.Fatal("pending login treated as a live shell")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Millisecond)
+	defer cancel()
+	if err := s.ResumeWorkspace(ctx, agentID, sessionID, id); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("cancelled wait did not return", err)
+	}
+	if err := s.Forget(target); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := logins.savedBinding(agentID, sessionID, id); ok || pending.Err() == nil {
+		t.Fatal("forgotten credentials still allow unattended reconnect")
 	}
 }

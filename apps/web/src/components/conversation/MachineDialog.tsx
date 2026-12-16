@@ -119,7 +119,7 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
             <label className="ssh-persistence">
               <SquareTerminal size={16} />
               <span>{t("run.keepTerminal")}
-                <small>{t(persistent ? "run.keepHint" : "run.tmuxHint")}</small>
+                <small>{t(!persistent ? "run.tmuxHint" : login || remember ? "run.resumeHint" : "run.keepHint")}</small>
               </span>
               <input className={persistent ? "tg on" : "tg"} type="checkbox" role="switch" checked={persistent} onChange={(e) => setPersistent(e.target.checked)} />
             </label>

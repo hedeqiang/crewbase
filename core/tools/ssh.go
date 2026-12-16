@@ -16,6 +16,12 @@ type SSHService interface {
 	Execute(context.Context, Call) (Result, error)
 }
 
+// SSHResumer prepares the exact binding referenced by an already queued
+// input. Only the driver can request restoration, never a model tool.
+type SSHResumer interface {
+	ResumeWorkspace(context.Context, string, string, string) error
+}
+
 func SSHAllowed(name string) bool {
 	switch name {
 	case "read_file", "list_dir", "write_file", "edit_file", "bash":

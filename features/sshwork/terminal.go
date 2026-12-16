@@ -64,8 +64,14 @@ func (w *workspace) close() {
 func (s *Service) CloseMatching(agent, session string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if agent == "" && session == "" {
+		s.closed = true
+	}
 	for sid, w := range s.work {
 		if (agent == "" || w.agent == agent) && (session == "" || sid == session) {
+			if !s.closed {
+				_ = s.Logins.recordBinding(w.agent, sid, Target{})
+			}
 			delete(s.work, sid)
 			w.close()
 		}
@@ -122,6 +128,9 @@ func (s *Service) interact(ctx context.Context, call tools.Call, action string, 
 		ms = 800
 	}
 	output, err := w.terminals.Interact(ctx, "agent", dir, action == "line", []byte(command), time.Duration(min(ms, 10000))*time.Millisecond)
+	if w.Persistent && w.Login != "" && (w.disconnected() || s.lookup(call.Agent, call.Session.ID(), call.Remote) != w) {
+		return tools.Text("[SSH transport interrupted. The tmux job may still be running. Use terminal=read to inspect the same terminal after reconnect. Do not resend commands or input.]"), nil
+	}
 	if err != nil {
 		return tools.Errorf("SSH terminal: %v", err), nil
 	}
