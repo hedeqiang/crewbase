@@ -10,7 +10,22 @@
 .ssh-list button:hover { background: var(--hover); }
 .ssh-list small, .ssh-list svg, .ssh-list p { color: var(--muted); }
 .ssh-list p { padding: 0 9px; }
-.ssh-editor, .ssh-output { font: var(--fs-13)/1.65 var(--mono); padding: 12px 16px; color: var(--text); border: 0; resize: none; tab-size: 2; margin: 0; white-space: pre; background: var(--sunken); }
-.ssh-output { overflow: auto; max-height: 36%; border-top: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ssh-editor { font: var(--fs-13)/1.65 var(--mono); padding: 12px 16px; color: var(--text); border: 0; resize: none; tab-size: 2; margin: 0; white-space: pre; background: var(--sunken); }
 .ssh-work form { border-top: 1px solid var(--border); }
 .ssh-work input { flex: 1; min-width: 0; border: 0; color: inherit; background: transparent; font: var(--fs-13)/1.6 var(--mono); }
+.ssh-browser:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
+.ssh-dock { position: relative; flex: none; display: flex; flex-direction: column; min-width: 0; border-top: 1px solid var(--border); }
+.ssh-dock.expanded { min-height: min(218px, 64%); }
+.ssh-dock.maximized { flex: 1; min-height: 0; }
+.ssh-split { position: absolute; z-index: 1; inset: -4px 0 auto; height: 8px; cursor: row-resize; touch-action: none; }
+.ssh-split:is(:hover,:focus-visible,:active)::before { content: ""; position: absolute; inset: 3px 0; background: var(--accent); }
+.ssh-dock-head, .ssh-toggle, .ssh-slots { display: flex; align-items: center; gap: 3px; }
+.ssh-dock-head { padding: 6px 10px; }
+.ssh-toggle { gap: 6px; font-size: var(--fs-13); font-weight: 550; padding: 4px; }
+.ssh-slots { flex: 1; min-width: 0; overflow-x: auto; padding-inline: 5px; }
+.ssh-dock-head .ib { flex: none; width: auto; min-width: 24px; padding: 0 5px; height: 24px; font: var(--fs-12) var(--mono); }
+.ssh-slots [aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
+.ssh-dock .term-wrap { height: auto; min-width: 0; }
+.ssh-dock .term-bar { padding: 4px 12px; }
+.ssh-dock .term-overlay { max-height: 90%; overflow: auto; overflow-wrap: anywhere; }
+.ssh-dock .term-overlay button { flex: none; }

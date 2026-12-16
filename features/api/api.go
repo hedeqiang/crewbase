@@ -182,6 +182,9 @@ var Plugin = kernel.Register(kernel.Spec{
 			llms:     kernel.Use[*llm.Registry](c, llm.ServiceKey),
 		}
 		c.MustProvide(tools.SSHKey, &h.ssh)
+		c.Defer(func() { h.ssh.CloseMatching("", "") })
+		agent.Deleted.Listen(c, func(id string) { h.ssh.CloseMatching(id, "") })
+		g.Mount(c, "/ws/ssh-terminal", &sshSocket{g, h})
 		for _, rt := range h.routes() {
 			g.Handle(c, rt)
 		}

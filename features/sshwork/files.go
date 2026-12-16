@@ -253,6 +253,8 @@ func (s *Service) Execute(ctx context.Context, call tools.Call) (tools.Result, e
 		Request
 		Offset, Limit int
 		Background    bool
+		Terminal      string `json:"terminal"`
+		WaitMS        int    `json:"wait_ms"`
 		Secrets       map[string]string
 	}
 	if err := call.Decode(&opts); err != nil {
@@ -271,8 +273,14 @@ func (s *Service) Execute(ctx context.Context, call tools.Call) (tools.Result, e
 		r.old = call.String("old_string")
 		r.replacement = call.String("new_string")
 	case "bash":
-		if opts.Background || len(opts.Secrets) > 0 {
-			return tools.Errorf("SSH does not support background jobs or vault injection"), nil
+		if len(opts.Secrets) > 0 {
+			return tools.Errorf("SSH does not support vault injection"), nil
+		}
+		if opts.Background && opts.Terminal == "" {
+			opts.Terminal = "line"
+		}
+		if opts.Terminal != "" {
+			return s.interact(ctx, call, opts.Terminal, opts.WaitMS)
 		}
 		r.Action = "exec"
 		r.Path = call.String("cwd")

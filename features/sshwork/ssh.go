@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/pkg/sftp"
+
+	"github.com/hedeqiang/crewbase/features/terminal"
 )
 
 type Target struct {
@@ -27,9 +29,11 @@ type Target struct {
 
 type workspace struct {
 	Target
-	agent string
-	mu    sync.Mutex
-	reads map[string]string
+	agent     string
+	mu        sync.Mutex
+	reads     map[string]string
+	terminals *terminal.Service
+	agentMu   sync.Mutex
 }
 
 // IDs are scoped to one agent and conversation. Switching targets revokes
@@ -83,7 +87,7 @@ func (t Target) args() ([]string, error) {
 		return nil, errors.New("invalid SSH address or port")
 	}
 	args := []string{
-		"-T", "-S", "none", "-o", "BatchMode=yes",
+		"-S", "none", "-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=yes", "-o", "UpdateHostKeys=no",
 		"-o", "ForwardAgent=no", "-o", "ForwardX11=no", "-o", "PermitLocalCommand=no",
 		"-o", "ClearAllForwardings=yes", "-o", "ForkAfterAuthentication=no",
@@ -117,7 +121,7 @@ func (t Target) files(ctx context.Context, fn func(*sftp.Client) error) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", append(args, "-s", "--", t.Address, "sftp")...)
+	cmd := exec.CommandContext(ctx, "ssh", append(args, "-T", "-s", "--", t.Address, "sftp")...)
 	var stderr output
 	cmd.Stderr = &stderr
 	in, err := cmd.StdinPipe()
@@ -178,7 +182,12 @@ func (s *Service) Connect(ctx context.Context, agent, session string, t Target) 
 	if s.work == nil {
 		s.work = make(map[string]*workspace)
 	}
-	s.work[session] = &workspace{Target: t, agent: agent, reads: make(map[string]string)}
+	if prev := s.work[session]; prev != nil {
+		prev.close()
+	}
+	w := &workspace{Target: t, agent: agent, reads: make(map[string]string)}
+	w.terminals = terminal.NewCommandService(w.shell)
+	s.work[session] = w
 	return t, nil
 }
 
@@ -186,6 +195,7 @@ func (s *Service) Disconnect(agent, session, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if w := s.work[session]; w != nil && w.agent == agent && w.ID == id {
+		w.close()
 		delete(s.work, session)
 	}
 }
@@ -211,7 +221,7 @@ func (w *workspace) run(ctx context.Context, r Request) (Response, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", append(args, "--", w.Address, "cd "+quote(dir)+" && exec sh -c "+quote(r.Command))...)
+	cmd := exec.CommandContext(ctx, "ssh", append(args, "-T", "--", w.Address, "cd "+quote(dir)+" && exec sh -c "+quote(r.Command))...)
 	var out output
 	cmd.Stdout = &out
 	cmd.Stderr = &out

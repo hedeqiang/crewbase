@@ -123,11 +123,18 @@ func (h *terminalWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "agent required", http.StatusBadRequest)
 		return
 	}
+	h.s.ServeSocket(w, r, auth, agentID, "", false)
+}
+
+// ServeSocket streams a single authenticated PTY. Bind input to this exact
+// process so an old socket can never type into a replacement shell.
+func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request, auth *gateway.Mounted, key, cwd string, observe bool) {
 	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
 	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
-	restart := r.URL.Query().Get("restart") == "1"
+	restart := !observe && r.URL.Query().Get("restart") == "1"
+	resume := observe || r.URL.Query().Get("resume") == "1"
 
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: s.command == nil})
 	if err != nil {
 		return
 	}
@@ -157,12 +164,17 @@ func (h *terminalWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return conn.Write(wctx, websocket.MessageBinary, p)
 	}
 
-	st, replay, ch, unsub, err := h.s.AttachOrStart(agentID, "", cols, rows, restart)
+	ts, replay, ch, err := s.attach(key, cwd, cols, rows, restart, resume)
 	if err != nil {
 		_ = writeText(map[string]any{"type": "error", "error": err.Error()})
 		return
 	}
-	defer unsub()
+	defer ts.unsubscribe(ch)
+	if err := ts.waitReady(ctx); err != nil {
+		_ = writeText(map[string]any{"type": "error", "error": err.Error()})
+		return
+	}
+	st := ts.status()
 
 	if err := writeText(map[string]any{
 		"type":    "status",
@@ -188,7 +200,11 @@ func (h *terminalWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if typ == websocket.MessageBinary {
-				_ = h.s.Write(agentID, msg)
+				if !observe {
+					if _, err := ts.proc.Write(msg); err != nil {
+						return
+					}
+				}
 				continue
 			}
 			var ctrl struct {
@@ -202,10 +218,14 @@ func (h *terminalWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			switch ctrl.Type {
 			case "input":
-				_ = h.s.Write(agentID, []byte(ctrl.Data))
+				if !observe {
+					if _, err := ts.proc.Write([]byte(ctrl.Data)); err != nil {
+						return
+					}
+				}
 			case "resize":
 				if ctrl.Cols > 0 && ctrl.Rows > 0 {
-					_ = h.s.Resize(agentID, ctrl.Cols, ctrl.Rows)
+					_ = ts.proc.Resize(ctrl.Cols, ctrl.Rows)
 				}
 			}
 		}
@@ -226,13 +246,24 @@ func (h *terminalWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
-		case ev := <-ch:
+		case ev, ok := <-ch:
+			if !ok {
+				return
+			}
 			if ev.Kind == "chunk" && len(ev.Data) > 0 {
 				if err := writeBytes(ev.Data); err != nil {
 					return
 				}
 			} else if ev.Kind == "exit" {
-				_ = writeText(map[string]any{"type": "exit"})
+				ts.mu.Lock()
+				exitErr := ts.exitErr
+				ts.mu.Unlock()
+				if exitErr != nil && s.command != nil {
+					_ = writeText(map[string]any{"type": "exit", "error": exitErr.Error()})
+				} else {
+					_ = writeText(map[string]any{"type": "exit"})
+				}
+				return
 			}
 		}
 	}

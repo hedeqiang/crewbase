@@ -104,5 +104,6 @@ func (h *handlers) deleteSession(_ context.Context, r *gateway.Request) (any, er
 	if err := h.sessions.DeleteFork(id); err != nil {
 		return nil, gateway.BadRequest("%v", err)
 	}
+	h.ssh.CloseMatching("", id)
 	return map[string]any{"ok": true}, nil
 }

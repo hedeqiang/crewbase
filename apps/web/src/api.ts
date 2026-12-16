@@ -171,6 +171,10 @@ export const API = {
     api<{ agent: string; session: string; name: string; skills: number }>("POST", "/api/agents/import", { ...src, options }),
   patchAgent: (id: string, b: Record<string, unknown>) => api<AgentView>("PATCH", `/api/agents/${enc(id)}`, b),
   deleteAgent: (id: string) => api("DELETE", `/api/agents/${enc(id)}`),
+  sshTerminals: (remote: Remote, session: string, stop?: string) =>
+    api<Record<string, import("./api/types").TerminalStatus>>("POST", `/api/agents/${enc(remote.agent)}/ssh`, {
+      session, id: remote.id, action: stop ? "stop-terminal" : "terminals", terminal: stop,
+    }),
   currentSSH: (id: string, session: string) =>
     api<Pick<Remote, "id" | "address" | "port" | "dir">>("POST", `/api/agents/${enc(id)}/ssh`, { session, action: "current" }),
   connectSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>) =>
@@ -422,13 +426,15 @@ export const API = {
   deleteLifecycleHook: (id: string) => api<{ ok: boolean }>("DELETE", `/api/lifecycle-hooks/${enc(id)}`),
   testLifecycleHook: (id: string, body?: { agent?: string; tool?: string; filePath?: string }) =>
     api<HookRunResult>("POST", `/api/lifecycle-hooks/${enc(id)}/test`, body ?? {}),
-  terminalWSURL: (agentId: string, cols = 80, rows = 24, restart = false) => {
+  terminalWSURL: (agentId: string, cols = 80, rows = 24, restart = false, ssh?: { remote: string; session: string; terminal: string; path: string }, resume = false) => {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
     const tok = getToken();
     const q = new URLSearchParams({ agent: agentId, cols: String(cols), rows: String(rows) });
     if (restart) q.set("restart", "1");
+    if (resume) q.set("resume", "1");
+    if (ssh) for (const [key, value] of Object.entries(ssh)) q.set(key, value);
     if (tok) q.set("token", tok);
-    return `${proto}//${location.host}/ws/terminal?${q.toString()}`;
+    return `${proto}//${location.host}/ws/${ssh ? "ssh-terminal" : "terminal"}?${q.toString()}`;
   },
   system: () => api<SystemInfo>("GET", "/api/system"),
 };

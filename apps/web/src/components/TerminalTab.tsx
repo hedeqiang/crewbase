@@ -6,6 +6,7 @@ import { Terminal, type ITheme } from "@xterm/xterm";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Eraser, Play, RotateCw, Square, TerminalSquare } from "lucide-react";
 import { API, type AgentView, type TerminalStatus } from "../api";
+import { confirmDialog } from "./Confirm";
 import { t } from "../i18n";
 
 const DARK_THEME: ITheme = {
@@ -63,7 +64,11 @@ function isDarkMode(): boolean {
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
 }
 
-export function TerminalTab({ agent }: { agent: AgentView }) {
+type SSHTerminal = { remote: string; session: string; terminal: string; path: string };
+
+export function TerminalTab({ agent, ssh }: { agent: Pick<AgentView, "id" | "workspace">; ssh?: SSHTerminal }) {
+  const observe = ssh?.terminal === "agent";
+  const readyRef = useRef(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -87,7 +92,8 @@ export function TerminalTab({ agent }: { agent: AgentView }) {
     if (!el) return;
 
     const term = new Terminal({
-      cursorBlink: true,
+      cursorBlink: !observe,
+      disableStdin: observe,
       cursorStyle: "bar",
       fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
       fontSize: 12.5,
@@ -119,7 +125,7 @@ export function TerminalTab({ agent }: { agent: AgentView }) {
     // Initial fit once layout settles
     const raf = requestAnimationFrame(() => {
       sendResize();
-      term.focus();
+      if (!ssh && !observe) term.focus();
     });
 
     const ro = new ResizeObserver(() => sendResize());
@@ -137,13 +143,13 @@ export function TerminalTab({ agent }: { agent: AgentView }) {
     // Forward all user input directly to PTY over WebSocket
     const dataDisp = term.onData((data) => {
       const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
+      if (!observe && readyRef.current && ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "input", data }));
       }
     });
     const binDisp = term.onBinary((data) => {
       const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
+      if (!observe && readyRef.current && ws && ws.readyState === WebSocket.OPEN) {
         const bytes = new Uint8Array(data.length);
         for (let i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i) & 0xff;
         ws.send(bytes);
@@ -161,7 +167,7 @@ export function TerminalTab({ agent }: { agent: AgentView }) {
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [agent.id]);
+  }, [agent.id, observe, ssh]);
 
   // Connect WebSocket PTY stream (re-runs on agent change or manual Restart).
   useEffect(() => {
@@ -186,76 +192,75 @@ export function TerminalTab({ agent }: { agent: AgentView }) {
     setConnState("connecting");
     setErrMsg("");
 
-    const ws = new WebSocket(API.terminalWSURL(agent.id, cols, rows, restart));
-    ws.binaryType = "arraybuffer";
-    wsRef.current = ws;
+    let disposed = false;
+    let retryTimer: number | undefined;
+    let attempts = 0;
+    let connected = false;
 
-    ws.onopen = () => {
-      setConnState("open");
-      try {
-        fit?.fit();
-        if (term.cols > 0 && term.rows > 0) {
-          ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+    const connect = () => {
+      const ws = new WebSocket(API.terminalWSURL(agent.id, cols, rows, restart && !attempts, ssh, connected));
+      ws.binaryType = "arraybuffer";
+      wsRef.current = ws;
+      readyRef.current = false;
+      let ended = false;
+      ws.onmessage = (ev) => {
+        if (disposed || wsRef.current !== ws) return;
+        if (ev.data instanceof ArrayBuffer) {
+          term.write(new Uint8Array(ev.data));
+          return;
         }
-      } catch {
-        /* ignore */
-      }
-      term.focus();
-    };
-
-    ws.onmessage = (ev) => {
-      if (ev.data instanceof ArrayBuffer) {
-        term.write(new Uint8Array(ev.data));
-        return;
-      }
-      if (typeof ev.data === "string") {
         try {
-          const msg = JSON.parse(ev.data) as {
-            type: string;
-            running?: boolean;
-            pid?: number;
-            cwd?: string;
-            shell?: string;
-            error?: string;
-          };
+          const msg = JSON.parse(ev.data) as TerminalStatus & { type: string; error?: string };
           if (msg.type === "status") {
-            setStatus({
-              running: !!msg.running,
-              pid: msg.pid,
-              cwd: msg.cwd,
-              shell: msg.shell,
-            });
+            if (attempts) term.reset();
+            connected = true;
+            attempts = 0;
+            readyRef.current = msg.running;
+            setStatus(msg);
             setConnState(msg.running ? "open" : "exited");
-          } else if (msg.type === "exit") {
+            setErrMsg("");
+            fit?.fit();
+            ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+            if (!observe && (!ssh || document.activeElement === document.body || document.activeElement?.closest(".ssh-dock-head"))) term.focus();
+          } else if (msg.type === "exit" || msg.type === "error") {
+            ended = true;
+            readyRef.current = false;
             setStatus((s) => ({ ...s, running: false }));
-            setConnState("exited");
-          } else if (msg.type === "error") {
-            setErrMsg(msg.error || "terminal error");
-            setConnState("error");
+            setConnState(msg.type === "error" ? "error" : "exited");
+            if (ssh && msg.type === "exit" && msg.error === "exit status 255") {
+              setErrMsg(t("term.sshLost"));
+            } else if (ssh && /connection refused/i.test(msg.error || "")) {
+              setErrMsg(t("term.sshRefused"));
+            } else {
+              setErrMsg(msg.error || "");
+            }
           }
-        } catch {
-          term.write(ev.data);
+        } catch { /* Ignore unknown control frames. */ }
+      };
+      ws.onclose = () => {
+        if (disposed || wsRef.current !== ws) return;
+        wsRef.current = null;
+        readyRef.current = false;
+        if (ended) return;
+        if (ssh && connected && attempts < 4) {
+          setConnState("connecting");
+          retryTimer = window.setTimeout(connect, 500 * 2 ** attempts++);
+        } else {
+          setStatus((s) => ({ ...s, running: false }));
+          setConnState("error");
+          setErrMsg(t("term.lost"));
         }
-      }
+      };
     };
-
-    ws.onerror = () => {
-      setConnState("error");
-    };
-
-    ws.onclose = () => {
-      if (wsRef.current === ws) {
-        wsRef.current = null;
-      }
-    };
-
+    connect();
     return () => {
-      if (wsRef.current === ws) {
-        wsRef.current = null;
-      }
-      ws.close();
+      disposed = true;
+      readyRef.current = false;
+      window.clearTimeout(retryTimer);
+      wsRef.current?.close();
+      wsRef.current = null;
     };
-  }, [agent.id, bootNonce]);
+  }, [agent.id, bootNonce, ssh, observe]);
 
   const sendCtrlC = () => {
     const ws = wsRef.current;
@@ -270,8 +275,9 @@ export function TerminalTab({ agent }: { agent: AgentView }) {
     termRef.current?.focus();
   };
 
-  const restartTerm = () => {
-    restartNextRef.current = true;
+  const restartTerm = async () => {
+    if (ssh && status.running && !await confirmDialog(t("term.restartConfirm"))) return;
+    restartNextRef.current = connState !== "error";
     setBootNonce((n) => n + 1);
   };
 
@@ -281,15 +287,15 @@ export function TerminalTab({ agent }: { agent: AgentView }) {
         <div className="term-id">
           <span className={"term-dot" + (status.running && connState === "open" ? " on" : "")} />
           <TerminalSquare size={14} />
-          <b className="mono">{status.shell || "shell"}</b>
+          <b className="mono">{connState === "connecting" ? t("term.connecting") : observe ? t("term.observe") : status.shell || "shell"}</b>
           {cwdName && (
-            <span className="term-cwd mono" title={status.cwd || agent.workspace}>
+            <span className="term-cwd mono" title={ssh ? t("term.initialDir", { path: status.cwd || agent.workspace }) : status.cwd || agent.workspace}>
               {cwdName}
             </span>
           )}
         </div>
         <div className="term-acts">
-          {status.running && (
+          {!observe && status.running && connState === "open" && (
             <button type="button" className="term-btn mono" title={t("term.ctrlC")} onClick={sendCtrlC}>
               <Square size={11} />
               <span>^C</span>
@@ -298,21 +304,21 @@ export function TerminalTab({ agent }: { agent: AgentView }) {
           <button type="button" className="term-btn" title={t("term.clear")} onClick={clearTerm}>
             <Eraser size={13} />
           </button>
-          <button type="button" className="term-btn" title={t("term.restart")} onClick={restartTerm}>
+          {!observe && <button type="button" className="term-btn" title={t("term.restart")} disabled={connState === "connecting"} onClick={restartTerm}>
             <RotateCw size={13} />
-          </button>
+          </button>}
         </div>
       </div>
 
       <div className="term-stage" onClick={() => termRef.current?.focus()}>
         <div ref={hostRef} className="term-xterm" />
         {(connState === "exited" || connState === "error") && (
-          <div className="term-overlay">
-            <span className="small muted">{errMsg || t("term.readyHint")}</span>
-            <button type="button" className="btn pri sm" onClick={restartTerm}>
+          <div className="term-overlay" role="status" title={ssh ? agent.workspace : undefined}>
+            <span className="small muted">{errMsg || t("term.exited")}</span>
+            {!observe && <button type="button" className="btn pri sm" onClick={restartTerm}>
               <Play size={12} />
               {t("term.start")}
-            </button>
+            </button>}
           </div>
         )}
       </div>

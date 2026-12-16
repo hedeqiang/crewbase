@@ -492,6 +492,9 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 		}
 	}
 	if remote != nil {
+		if call.Name == "bash" && call.String("terminal") != "" {
+			dec.Summary = "PTY " + call.String("terminal") + " · " + dec.Summary
+		}
 		dec.Summary = "SSH " + target + " · " + dec.Summary
 		dec.Rememberable = false
 		if call.Offline || call.Mode == "read-only" && call.Name != "read_file" && call.Name != "list_dir" {

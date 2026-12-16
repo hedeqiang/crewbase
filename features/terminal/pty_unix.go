@@ -36,6 +36,11 @@ func startProcess(cwd string, cols, rows int) (ptyProc, string, error) {
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
+	return startCommand(cmd, cols, rows)
+}
+
+func startCommand(cmd *exec.Cmd, cols, rows int) (ptyProc, string, error) {
+	sh := cmd.Path
 	env := append([]string(nil), os.Environ()...)
 	hasLang := false
 	for _, kv := range env {

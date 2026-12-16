@@ -1062,12 +1062,7 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 				return ref, llm.Response{}, errors.New("SSH workspace disconnected")
 			}
 			req.NativeTools = nil
-			req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), func(t llm.ToolSchema) bool { return !tools.SSHAllowed(t.Name) })
-			for i, t := range req.Tools {
-				if t.Name == "bash" {
-					req.Tools[i].Description = "Run a foreground sh command on the SSH server with the remote account's permissions. Use a relative cwd. No background jobs or secrets. Maximum 120 seconds."
-				}
-			}
+			req.Tools = tools.SSHSchemas(req.Tools)
 			req.System += fmt.Sprintf("\n\nACTIVE SSH WORKSPACE: host %q, root %q. This overrides any local working directory or previous location. All available tools run on that server. Use relative paths. Read files before editing. Only regular UTF-8 files up to 1 MiB are supported. Never use local file paths or local project instructions for this project.", host, dir)
 		}
 		plannedTools := req.Tools[:len(req.Tools):len(req.Tools)]
@@ -1097,7 +1092,7 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		req.Model = ref.Model // the model choice is not adjustable here
 		if in.Remote != "" {
 			req.NativeTools = nil
-			req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), func(t llm.ToolSchema) bool { return !tools.SSHAllowed(t.Name) })
+			req.Tools = tools.SSHSchemas(req.Tools)
 		}
 		if a.IsChat() {
 			// a plain chat stays plain whatever a Request listener added

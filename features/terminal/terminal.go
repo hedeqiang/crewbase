@@ -4,12 +4,16 @@
 package terminal
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -48,58 +52,112 @@ type Event struct {
 }
 
 type termSession struct {
-	mu      sync.Mutex
-	proc    ptyProc
-	cwd     string
-	shell   string
-	running bool
-	ring    []byte
-	subs    map[chan Event]struct{}
+	mu            sync.Mutex
+	proc          ptyProc
+	cwd           string
+	shell         string
+	running       bool
+	ring          []byte
+	total, cursor int64
+	marker        []byte
+	ready         chan struct{}
+	done          chan struct{}
+	exitErr       error
+	subs          map[chan Event]struct{}
 }
 
-func (ts *termSession) appendRingLocked(p []byte) {
-	ts.ring = append(ts.ring, p...)
-	if len(ts.ring) > maxRingBytes {
-		ts.ring = append([]byte(nil), ts.ring[len(ts.ring)-maxRingBytes:]...)
-	}
-}
-
-func (ts *termSession) broadcast(ev Event) {
-	ts.mu.Lock()
+// Replay and subscription share the same lock. A byte belongs to exactly
+// one of the snapshot and the live stream, even when attaching under load.
+func (ts *termSession) publishLocked(ev Event) {
 	for ch := range ts.subs {
 		select {
 		case ch <- ev:
 		default:
+			// A slow socket must reattach and recover from replay, never silently
+			// drop part of a terminal escape sequence or lose the exit event.
+			delete(ts.subs, ch)
+			close(ch)
 		}
 	}
-	ts.mu.Unlock()
 }
 
 func (ts *termSession) readLoop() {
 	buf := make([]byte, 8192)
+	var banner []byte
 	for {
 		n, err := ts.proc.Read(buf)
 		if n > 0 {
 			chunk := append([]byte(nil), buf[:n]...)
 			ts.mu.Lock()
-			ts.appendRingLocked(chunk)
+			if len(ts.marker) > 0 {
+				banner = append(banner, chunk...)
+				chunk = nil
+				if i := bytes.Index(banner, ts.marker); i >= 0 {
+					chunk = append(banner[:i], banner[i+len(ts.marker):]...)
+					banner = nil
+					ts.marker = nil
+					close(ts.ready)
+				} else if len(banner) > maxRingBytes {
+					banner = append([]byte(nil), banner[len(banner)-4096:]...)
+				}
+			}
+			if len(chunk) > 0 {
+				ts.total += int64(len(chunk))
+				ts.ring = append(ts.ring, chunk...)
+				if len(ts.ring) > maxRingBytes {
+					ts.ring = ts.ring[len(ts.ring)-maxRingBytes:]
+				}
+				ts.publishLocked(Event{Kind: "chunk", Data: chunk})
+			}
 			ts.mu.Unlock()
-			ts.broadcast(Event{Kind: "chunk", Data: chunk})
 		}
 		if err != nil {
 			break
 		}
 	}
-	_ = ts.proc.Wait()
+	err := ts.proc.Wait()
+	_ = ts.proc.Close()
 	ts.mu.Lock()
 	ts.running = false
+	ts.exitErr = err
+	if len(ts.marker) > 0 {
+		ts.exitErr = fmt.Errorf("SSH terminal did not start: %s", bytes.TrimSpace(banner))
+		close(ts.ready)
+	}
+	close(ts.done)
+	ts.publishLocked(Event{Kind: "exit"})
 	ts.mu.Unlock()
-	ts.broadcast(Event{Kind: "exit"})
+}
+
+func (ts *termSession) waitReady(ctx context.Context) error {
+	select {
+	case <-ts.ready:
+		ts.mu.Lock()
+		defer ts.mu.Unlock()
+		if len(ts.marker) > 0 {
+			return ts.exitErr
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (ts *termSession) stop() {
+	ts.mu.Lock()
+	running := ts.running
+	ts.running = false
+	ts.mu.Unlock()
+	if running {
+		_ = ts.proc.Close()
+	}
 }
 
 // Service owns all active agent PTY sessions.
 type Service struct {
 	mu       sync.Mutex
+	closed   bool
+	command  func(string) (*exec.Cmd, string, error)
 	sessions map[string]*termSession
 	agents   func() *agent.Registry
 	// onStart, when set, is told about every freshly spawned shell.
@@ -139,115 +197,110 @@ func (s *Service) resolveCwd(agentID, override string) string {
 	return os.TempDir()
 }
 
-// AttachOrStart atomically ensures a PTY is running for agentID (or restarts it
-// when restart=true), attaches a live subscriber BEFORE starting the read loop
-// so zero initial prompt bytes are ever missed, and returns the current replay
-// bytes alongside status.
-func (s *Service) AttachOrStart(agentID, cwdOverride string, cols, rows int, restart bool) (Status, []byte, <-chan Event, func(), error) {
+// NewCommandService confines this pool to the supplied command factory.
+// The second return value is a marker printed by the remote side once its
+// PTY is ready. No local shell or local directory is used by this pool.
+func NewCommandService(factory func(string) (*exec.Cmd, string, error)) *Service {
+	if factory == nil {
+		panic("missing terminal command factory")
+	}
+	s := NewService(nil)
+	s.command = factory
+	return s
+}
+
+func (s *Service) attach(key, cwd string, cols, rows int, restart, existingOnly bool) (*termSession, []byte, chan Event, error) {
 	if cols <= 0 {
 		cols = defaultCols
 	}
 	if rows <= 0 {
 		rows = defaultRows
 	}
+	s.mu.Lock()
+	started := false
+	defer func() {
+		s.mu.Unlock()
+		if started && s.onStart != nil {
+			s.onStart(key)
+		}
+	}()
+	if s.closed {
+		return nil, nil, nil, ErrNotRunning
+	}
 	ch := make(chan Event, subBufLen)
-
-	s.mu.Lock()
-	existing := s.sessions[agentID]
-	if existing != nil && !restart {
-		existing.mu.Lock()
-		if existing.running && existing.proc != nil {
-			replay := append([]byte(nil), existing.ring...)
-			existing.subs[ch] = struct{}{}
-			st := Status{
-				Running: true,
-				PID:     existing.proc.PID(),
-				Cwd:     existing.cwd,
-				Shell:   filepath.Base(existing.shell),
-			}
-			_ = existing.proc.Resize(cols, rows)
-			existing.mu.Unlock()
-			s.mu.Unlock()
-			return st, replay, ch, s.makeUnsub(agentID, existing, ch), nil
+	old := s.sessions[key]
+	if old != nil && !restart {
+		old.mu.Lock()
+		if old.running {
+			replay := append([]byte(nil), old.ring...)
+			old.subs[ch] = struct{}{}
+			_ = old.proc.Resize(cols, rows)
+			old.mu.Unlock()
+			return old, replay, ch, nil
 		}
-		existing.mu.Unlock()
+		old.mu.Unlock()
 	}
-
-	// Tear down old process if restarting or dead.
-	var carrySubs []chan Event
-	if existing != nil {
-		existing.mu.Lock()
-		if existing.proc != nil {
-			_ = existing.proc.Close()
-		}
-		existing.running = false
-		for sub := range existing.subs {
-			carrySubs = append(carrySubs, sub)
-		}
-		existing.mu.Unlock()
-		delete(s.sessions, agentID)
+	if existingOnly {
+		return nil, nil, nil, ErrNotRunning
 	}
-	s.mu.Unlock()
-
-	cwd := s.resolveCwd(agentID, cwdOverride)
-	proc, sh, err := startProcess(cwd, cols, rows)
+	if old != nil {
+		old.stop()
+		delete(s.sessions, key)
+	}
+	var proc ptyProc
+	var sh, marker string
+	var err error
+	if s.command != nil {
+		var cmd *exec.Cmd
+		cmd, marker, err = s.command(cwd)
+		if err == nil {
+			proc, sh, err = startCommand(cmd, cols, rows)
+		}
+	} else {
+		cwd = s.resolveCwd(key, cwd)
+		proc, sh, err = startProcess(cwd, cols, rows)
+	}
 	if err != nil {
-		return Status{}, nil, nil, nil, fmt.Errorf("terminal start: %w", err)
+		return nil, nil, nil, fmt.Errorf("terminal start: %w", err)
 	}
-
-	ts := &termSession{
-		proc:    proc,
-		cwd:     cwd,
-		shell:   sh,
-		running: true,
-		subs:    map[chan Event]struct{}{ch: {}},
+	ts := &termSession{proc: proc, cwd: cwd, shell: filepath.Base(sh), running: true,
+		ready: make(chan struct{}), done: make(chan struct{}), marker: []byte(marker),
+		subs: map[chan Event]struct{}{ch: {}}}
+	if marker == "" {
+		close(ts.ready)
+	} else {
+		// Bound even an abandoned handshake (e.g. browser closed during dial).
+		go func() {
+			select {
+			case <-ts.ready:
+			case <-time.After(20 * time.Second):
+				ts.stop()
+			}
+		}()
 	}
-	for _, sub := range carrySubs {
-		ts.subs[sub] = struct{}{}
-	}
-
-	s.mu.Lock()
-	// Also carry over any concurrent subscriber added while spawning.
-	if cur := s.sessions[agentID]; cur != nil {
-		cur.mu.Lock()
-		for sub := range cur.subs {
-			ts.subs[sub] = struct{}{}
-		}
-		cur.mu.Unlock()
-	}
-	s.sessions[agentID] = ts
-	s.mu.Unlock()
-
+	started = true
+	s.sessions[key] = ts
 	go ts.readLoop()
-	if s.onStart != nil {
-		s.onStart(agentID)
-	}
-
-	st := Status{
-		Running: true,
-		PID:     proc.PID(),
-		Cwd:     cwd,
-		Shell:   filepath.Base(sh),
-	}
-	return st, nil, ch, s.makeUnsub(agentID, ts, ch), nil
+	return ts, nil, ch, nil
 }
 
-func (s *Service) makeUnsub(agentID string, orig *termSession, ch chan Event) func() {
-	return func() {
-		s.mu.Lock()
-		cur := s.sessions[agentID]
-		s.mu.Unlock()
-		if cur != nil {
-			cur.mu.Lock()
-			delete(cur.subs, ch)
-			cur.mu.Unlock()
-		}
-		if orig != nil && orig != cur {
-			orig.mu.Lock()
-			delete(orig.subs, ch)
-			orig.mu.Unlock()
-		}
+func (ts *termSession) unsubscribe(ch chan Event) {
+	ts.mu.Lock()
+	delete(ts.subs, ch)
+	ts.mu.Unlock()
+}
+func (ts *termSession) status() Status {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	return Status{Running: ts.running, PID: ts.proc.PID(), Cwd: ts.cwd, Shell: ts.shell}
+}
+
+func (s *Service) AttachOrStart(key, cwd string, cols, rows int, restart bool) (Status, []byte, <-chan Event, func(), error) {
+	ts, replay, ch, err := s.attach(key, cwd, cols, rows, restart, false)
+	if err != nil {
+		return Status{}, nil, nil, nil, err
 	}
+	return ts.status(), replay, ch, func() { ts.unsubscribe(ch) }, nil
 }
 
 // Start ensures a PTY is running for agentID (REST helper).
@@ -305,30 +358,27 @@ func (s *Service) Stop(agentID string) {
 	delete(s.sessions, agentID)
 	s.mu.Unlock()
 	if ts != nil {
-		ts.mu.Lock()
-		ts.running = false
-		proc := ts.proc
-		ts.mu.Unlock()
-		if proc != nil {
-			_ = proc.Close()
-		}
+		ts.stop()
 	}
 }
 
-// CloseAll terminates every active PTY (called on host shutdown).
+// CloseAll revokes this pool, including references held by a racing attach.
 func (s *Service) CloseAll() {
 	s.mu.Lock()
-	all := make([]*termSession, 0, len(s.sessions))
-	for id, ts := range s.sessions {
-		all = append(all, ts)
-		delete(s.sessions, id)
-	}
+	s.closed = true
+	all := s.sessions
+	s.sessions = nil
 	s.mu.Unlock()
 	for _, ts := range all {
-		if ts.proc != nil {
-			_ = ts.proc.Close()
-		}
+		ts.stop()
 	}
+}
+
+func (s *Service) Running(key string) bool {
+	s.mu.Lock()
+	ts := s.sessions[key]
+	s.mu.Unlock()
+	return ts != nil && ts.status().Running
 }
 
 func clamp(v, lo, hi int) int {
@@ -357,3 +407,16 @@ var Plugin = kernel.Register(kernel.Spec{
 		return c.Provide(ServiceKey, svc)
 	},
 })
+
+// Live reports running slots only, never scrollback or user input.
+func (s *Service) Live() map[string]Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]Status)
+	for k, ts := range s.sessions {
+		if st := ts.status(); st.Running {
+			out[k] = st
+		}
+	}
+	return out
+}

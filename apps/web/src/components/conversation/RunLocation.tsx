@@ -7,6 +7,7 @@ import { getSSH, remoteDrafts, setSSH, useSSH } from "../../lib/ssh";
 import { setState, toast, toastError } from "../../store";
 import { viaRelay } from "../../tunnel";
 import { Popover, useMenu } from "../Popover";
+import { confirmTerminalExit } from "../confirmTerminalExit";
 import MachineDialog from "./MachineDialog";
 import "../../styles/machines.css";
 
@@ -97,6 +98,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
       if (machine.kind === "ssh") {
         if (!canSSH || locked) { setError(t("run.locked")); return; }
         if (remote && remoteDrafts.has(remote.id)) { setError(t("run.unsaved")); return; }
+        if (remote && stale !== remote.id && !await confirmTerminalExit(remote, session)) return;
         const binding = await API.connectSSH(agent, session, machine);
         setSSH(session, { ...machine, ...binding, agent });
         showFiles();
@@ -135,6 +137,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
     menu.close();
     setBusy(true);
     try {
+      if (stale !== remote.id && !await confirmTerminalExit(remote, session)) return;
       await API.ssh(remote, session, "disconnect");
       setSSH(session, null);
       setState({ panelOpen: false });

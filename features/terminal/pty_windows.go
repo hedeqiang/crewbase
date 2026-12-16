@@ -9,6 +9,7 @@ import (
 )
 
 type winPipeProc struct {
+	done  chan error
 	cmd   *exec.Cmd
 	stdin io.WriteCloser
 	outR  *io.PipeReader
@@ -22,12 +23,17 @@ func defaultShell() string {
 	return "cmd.exe"
 }
 
-func startProcess(cwd string, _, _ int) (ptyProc, string, error) {
+func startProcess(cwd string, cols, rows int) (ptyProc, string, error) {
 	sh := defaultShell()
 	cmd := exec.Command(sh)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
+	return startCommand(cmd, cols, rows)
+}
+
+func startCommand(cmd *exec.Cmd, cols, rows int) (ptyProc, string, error) {
+	sh := cmd.Path
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, sh, err
@@ -41,7 +47,9 @@ func startProcess(cwd string, _, _ int) (ptyProc, string, error) {
 		_ = pw.Close()
 		return nil, sh, err
 	}
-	return &winPipeProc{cmd: cmd, stdin: stdin, outR: pr, outW: pw}, sh, nil
+	proc := &winPipeProc{cmd: cmd, stdin: stdin, outR: pr, outW: pw, done: make(chan error, 1)}
+	go func() { proc.done <- cmd.Wait(); _ = pw.Close() }()
+	return proc, sh, nil
 }
 
 func (w *winPipeProc) Read(p []byte) (int, error)  { return w.outR.Read(p) }
@@ -56,9 +64,7 @@ func (w *winPipeProc) PID() int {
 }
 
 func (w *winPipeProc) Wait() error {
-	err := w.cmd.Wait()
-	_ = w.outW.Close()
-	return err
+	return <-w.done
 }
 
 func (w *winPipeProc) Close() error {

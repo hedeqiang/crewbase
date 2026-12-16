@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronRight, FileCode2, FilePlus2, Folder, PanelRightClose, Play, RefreshCw, Save, SquareTerminal, X } from "lucide-react";
+import { ArrowUp, Check, ChevronRight, FileCode2, FilePlus2, Folder, PanelRightClose, RefreshCw, Save, SquareTerminal, X } from "lucide-react";
 import { API } from "../api";
 import { t } from "../i18n";
 import { remoteDrafts as drafts, setSSH, type Remote, type RemoteEntry, type RemoteDraft as Draft } from "../lib/ssh";
 import { readMachines, rememberMachine, writeMachines } from "../lib/machines";
 import { setState, toast, useStore } from "../store";
+import { confirmTerminalExit } from "./confirmTerminalExit";
+import SSHTerminalDock from "./SSHTerminalDock";
 import { confirmDialog } from "./Confirm";
 import "../styles/remoteWorkspace.css";
 
@@ -16,8 +18,7 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
   const [entries, setEntries] = useState<RemoteEntry[] | null>(null);
   const [revision, refresh] = useState(0);
   const [creating, setCreating] = useState(false);
-  const [command, setCommand] = useState("");
-  const [output, setOutput] = useState("");
+  const [full, setFull] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const agent = useStore((s) => s.agents[remote.agent]);
@@ -59,7 +60,6 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
     setEntries(null);
     setError("");
     setDir(path);
-    setOutput("");
   }
 
   function open(path: string) {
@@ -83,6 +83,7 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
 
   function chooseRoot() {
     void perform(async () => {
+      if (!await confirmTerminalExit(remote, session)) return;
       const machine = { kind: "ssh" as const, address: remote.address, port: remote.port, name: remote.name, dir: cwd };
       const binding = await API.connectSSH(remote.agent, session, machine);
       setSSH(session, { ...machine, ...binding, agent: remote.agent });
@@ -96,6 +97,7 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
       <span>SSH</span>
       <button className="ib" title={t("common.close")} onClick={() => setState({ panelOpen: false })}><PanelRightClose size={16} /></button>
     </header>
+    <div className="ssh-browser" hidden={full}>
     <div className="ssh-path" title={cwd}>{cwd}</div>
     <div className="ssh-bar">
       {file ? <>
@@ -142,21 +144,7 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
           {e.dir ? <ChevronRight size={14} /> : <small>{e.size < 1024 ? e.size + " B" : Math.ceil(e.size/1024) + " KB"}</small>}
         </button>)}
       </div>}
-    {output && <pre className="ssh-output">{output}</pre>}
-    <form className="ssh-command" onSubmit={(e) => {
-      e.preventDefault();
-      if (!command.trim() || busy) return;
-      void perform(async () => {
-        setOutput("$ " + command);
-        const result = await API.ssh(remote, session, "exec", { path: dir, command });
-        setOutput("$ " + command + "\n" + result.content + "\n" + t("run.exit", { code: result.code }));
-        setCommand("");
-        refresh(revision + 1);
-      });
-    }}>
-      <SquareTerminal size={16} />
-      <input spellCheck={false} autoComplete="off" value={command} disabled={busy} placeholder={t("run.command")} onChange={(e) => setCommand(e.target.value)} />
-      <button className="ib" disabled={busy || !command.trim()} title={t("run.command")}>{busy ? <span className="spin sm"/> : <Play size={14} />}</button>
-    </form>
+    </div>
+    <SSHTerminalDock remote={remote} session={session} cwd={cwd} full={full} setFull={setFull} working={locked} />
   </section>;
 }

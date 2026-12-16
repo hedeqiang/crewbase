@@ -4,7 +4,7 @@ import { enableTsResolve } from "./test-resolve.mjs";
 
 enableTsResolve();
 
-const { project, lastSnippet } = await import("../src/projection.ts");
+const { project, lastSnippet, argsPreview } = await import("../src/projection.ts");
 import type { SessionEvent } from "../src/api.ts";
 
 const ev = (seq: number, type: string, data: any, agent = "a1", time = "2026-01-01T10:00:00Z"): SessionEvent => ({
@@ -527,4 +527,11 @@ test("visual work keeps short narration around tool screenshots and records only
     assert.deepEqual(kinds(turn.parts), ["viewed", "msg", "seg", "msg"]);
     assert.deepEqual(kinds(turn.parts.slice(1)), ["msg", "seg", "msg"]);
   }
+});
+
+test("interactive SSH approvals distinguish keys, a line and terminal control", () => {
+  assert.equal(argsPreview({ terminal: "input", command: "\u0003" }), 'PTY · input · "\\u0003"');
+  assert.equal(argsPreview({ terminal: "line", command: "yes" }), "PTY · line · yes");
+  assert.equal(argsPreview({ terminal: "close", command: "" }), "PTY · close");
+  assert.equal(argsPreview({ command: "pwd" }), "pwd");
 });

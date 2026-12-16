@@ -98,7 +98,8 @@
 .term-xterm .xterm {
   height: 100%;
 }
-.term-xterm .xterm-viewport {
+.term-xterm .xterm .xterm-viewport {
+  background-color: transparent !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
   scrollbar-width: thin;

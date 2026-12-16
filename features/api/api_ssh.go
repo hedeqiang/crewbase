@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/features/sshwork"
@@ -16,7 +17,8 @@ func (h *handlers) sshWorkspace(ctx context.Context, r *gateway.Request) (any, e
 		return nil, err
 	}
 	var b struct {
-		Session string `json:"session"`
+		Session  string `json:"session"`
+		Terminal string `json:"terminal"`
 		sshwork.Target
 		sshwork.Request
 	}
@@ -24,7 +26,7 @@ func (h *handlers) sshWorkspace(ctx context.Context, r *gateway.Request) (any, e
 		return nil, err
 	}
 	ss, err := h.sessions.Get(b.Session)
-	if err != nil || a.IsChat() || ss.Meta().Kind != "agent" || !contains(ss.Meta().Agents, a.ID()) {
+	if err != nil || ss.Meta().Deleted || a.IsChat() || ss.Meta().Kind != "agent" || !contains(ss.Meta().Agents, a.ID()) {
 		return nil, gateway.NotFound()
 	}
 	if (b.Action == "connect" || b.Action == "disconnect") && !a.Idle() {
@@ -32,6 +34,18 @@ func (h *handlers) sshWorkspace(ctx context.Context, r *gateway.Request) (any, e
 	}
 	var result any
 	switch b.Action {
+	case "terminals", "stop-terminal":
+		pool, _, err := h.ssh.Terminals(a.ID(), b.Session, b.ID, "")
+		if err != nil {
+			return nil, gateway.Conflict("%v", err)
+		}
+		if b.Action == "stop-terminal" {
+			if !sshwork.ValidTerminal(b.Terminal) {
+				return nil, gateway.BadRequest("invalid terminal")
+			}
+			pool.Stop(b.Terminal)
+		}
+		return pool.Live(), nil
 	case "current":
 		return h.ssh.Current(a.ID(), b.Session), nil
 	case "connect":
@@ -48,4 +62,36 @@ func (h *handlers) sshWorkspace(ctx context.Context, r *gateway.Request) (any, e
 		return nil, gateway.BadRequest("%v", err)
 	}
 	return result, nil
+}
+
+// Keep this endpoint distinct from /ws/terminal. Missing or invalid SSH
+// parameters must never open a local terminal.
+type sshSocket struct {
+	g *gateway.Gateway
+	h *handlers
+}
+
+func (s *sshSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	id, sid, key := q.Get("agent"), q.Get("session"), q.Get("terminal")
+	auth, err := s.g.AuthorizeMount(r, "/api/agents/{id}/ssh", http.MethodPost, map[string]string{"id": id})
+	if err != nil {
+		gateway.WriteMountError(w, err)
+		return
+	}
+	if !auth.LocalOwner() || !sshwork.ValidTerminal(key) {
+		http.NotFound(w, r)
+		return
+	}
+	ss, err := s.h.sessions.Get(sid)
+	if err != nil || ss.Meta().Deleted || ss.Meta().Kind != "agent" || !contains(ss.Meta().Agents, id) {
+		http.NotFound(w, r)
+		return
+	}
+	pool, cwd, err := s.h.ssh.Terminals(id, sid, q.Get("remote"), q.Get("path"))
+	if err != nil {
+		http.Error(w, "SSH workspace unavailable", http.StatusConflict)
+		return
+	}
+	pool.ServeSocket(w, r, auth, key, cwd, key == "agent")
 }

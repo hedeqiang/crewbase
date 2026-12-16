@@ -1449,6 +1449,10 @@ export function argsPreview(raw: unknown): string {
   if (args == null) return "";
   if (typeof args !== "object") return String(args);
   const o = args as Record<string, unknown>;
+  if (typeof o.terminal === "string" && typeof o.command === "string" && ["line", "input", "interrupt", "read", "close"].includes(o.terminal)) {
+    const input = o.terminal === "input" ? JSON.stringify(o.command) : o.command;
+    return ["PTY", o.terminal, input].filter(Boolean).join(" · ");
+  }
   for (const k of ["command", "cmd", "task", "prompt", "path", "url", "query", "queries", "file", "pattern", "title", "name", "emoji", "text", "note", "id"]) {
     const v = o[k];
     if (typeof v === "string") return v;
