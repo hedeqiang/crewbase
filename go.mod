@@ -20,6 +20,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/mozillazg/go-pinyin v0.21.0
 	github.com/openai/openai-go/v3 v3.111.0
+	github.com/pkg/sftp v1.13.10
 	github.com/slack-go/slack v0.36.0
 	github.com/tetratelabs/wazero v1.12.0
 	go.opentelemetry.io/otel v1.48.0
@@ -70,6 +71,7 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/kr/fs v0.1.0 // indirect
 	github.com/kr/text v0.2.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.2.1 // indirect

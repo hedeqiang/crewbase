@@ -9,7 +9,7 @@ import { Logo } from "./Logo";
 
 export function TokenScreen({ onAuthed }: { onAuthed: () => void }) {
   const mob = mobile();
-  const remote = new URLSearchParams(location.search).has("runOn");
+  const remote = new URLSearchParams(location.search).get("runOn") === "cloud";
   const [v, setV] = useState("");
   const [err, setErr] = useState(false);
   const [busy, setBusy] = useState(false);

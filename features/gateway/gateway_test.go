@@ -204,3 +204,26 @@ func TestGatewayCapsHeaderSize(t *testing.T) {
 		t.Fatalf("200 KiB of headers: %d", code)
 	}
 }
+
+func TestLocalOwner(t *testing.T) {
+	for _, tc := range []struct {
+		device, id, addr, forwarded string
+		want                        bool
+	}{
+		{"desktop", "", "127.0.0.1:1234", "", true},
+		{"desktop", "", "[::1]:2222", "", true},
+		{"desktop", "", "127.0.0.1:1234", "192.0.2.1", false},
+		{"desktop", "", "relay:demo", "", false},
+		{"desktop", "paired", "127.0.0.1:1234", "", false},
+		{"mobile", "", "127.0.0.1:1234", "", false},
+		{"desktop", "", "192.0.2.1:1234", "", false},
+	} {
+		r := httptest.NewRequest("POST", "/api/agents/agent/ssh", nil)
+		r.RemoteAddr = tc.addr
+		r.Header.Set("X-Forwarded-For", tc.forwarded)
+		req := gateway.Request{Device: tc.device, DeviceID: tc.id, HTTP: r}
+		if req.LocalOwner() != tc.want {
+			t.Errorf("%+v", tc)
+		}
+	}
+}

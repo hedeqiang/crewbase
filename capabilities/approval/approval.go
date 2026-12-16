@@ -38,6 +38,7 @@ func (o Outcome) Valid() bool {
 // Request references an already-recorded tool call by id; it does not copy
 // the arguments (the card attaches to the streamed call).
 type Request struct {
+	SSH string `json:"ssh,omitempty"` // SSH destination and project for this operation
 	// OriginInput identifies the queue entry for in-process IM routing.
 	OriginInput string `json:"-"`
 	// DesktopOnly keeps the review summary out of chat and webhook fan-out.

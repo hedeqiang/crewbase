@@ -3,7 +3,8 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Laptop, Pencil, P
 import { API, desktop, mobile } from "../../api";
 import { t } from "../../i18n";
 import { loopback, machineKey, machineURL, readMachines, rememberMachine, writeMachines, type Machine } from "../../lib/machines";
-import { toast } from "../../store";
+import { getSSH, remoteDrafts, setSSH, useSSH } from "../../lib/ssh";
+import { setState, toast, toastError } from "../../store";
 import { viaRelay } from "../../tunnel";
 import { Popover, useMenu } from "../Popover";
 import MachineDialog from "./MachineDialog";
@@ -14,7 +15,6 @@ type Editor = { kind: Machine["kind"]; saved?: Machine };
 
 function currentMachine() {
   const marker = new URLSearchParams(location.search).get("runOn");
-  if (!desktop() && marker === "ssh" && loopback(location.hostname)) return "ssh";
   if (!desktop() && (marker === "cloud" || viaRelay() || !loopback(location.hostname))) return "cloud";
   return "local";
 }
@@ -29,7 +29,8 @@ function menuKey(e: KeyboardEvent, back: () => void) {
   buttons[e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (i + (e.key === "ArrowUp" ? n - 1 : 1)) % n]?.focus();
 }
 
-export default function RunLocation() {
+export default function RunLocation({ agent, session, locked, allowSSH }: { agent: string; session: string; locked: boolean; allowSSH: boolean }) {
+  const remote = useSSH(session);
   const menu = useMenu();
   const [screen, setScreen] = useState<Screen>("main");
   const [machines, setMachines] = useState<Machine[]>([]);
@@ -37,10 +38,27 @@ export default function RunLocation() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const dt = desktop();
-  const current = currentMachine();
+  const current = remote ? "ssh" : currentMachine();
+  const canSSH = allowSSH && currentMachine() === "local";
+  const [stale, setStale] = useState("");
+  // Recover a running connection in another local window. An expired binding
+  // must stay visible until the user reconnects or explicitly selects Local.
+  useEffect(() => {
+    if (!canSSH || mobile()) return;
+    let active = true;
+    const initial = getSSH(session);
+    void API.currentSSH(agent, session).then((binding) => {
+      if (!active || getSSH(session) !== initial) return;
+      if (!binding.id) { setStale(initial?.id ?? ""); return; }
+      if (initial?.id === binding.id) return;
+      const saved = readMachines().find((m) => m.kind === "ssh" && m.address === binding.address && m.port === binding.port && m.dir === binding.dir);
+      setSSH(session, { kind: "ssh", agent, name: saved?.name || "", ...binding });
+    }).catch(() => { /* Keep the last known target if the daemon is offline. */ });
+    return () => { active = false; };
+  }, [agent, canSSH, session]);
   const [hostname, setHostname] = useState("");
   useEffect(() => {
-    if (current === "local" || mobile()) return;
+    if (current !== "cloud" || mobile()) return;
     let active = true;
     void API.system().then((info) => {
       if (active && info.hostname) setHostname(info.hostname);
@@ -49,9 +67,9 @@ export default function RunLocation() {
   }, [current]);
   const Icon = current === "local" ? Laptop : current === "cloud" ? Cloud : SquareTerminal;
   const label = current === "local" ? t("run.local") : current === "cloud" ? t("run.cloud") : "SSH";
-  const target = current === "local" ? "" : hostname || location.host;
-  const title = [t("run.where"), label, hostname, target && location.host].filter(Boolean).join(" · ");
-  const remoteWindow = current !== "local" && !dt && new URLSearchParams(location.search).get("runOn") === current;
+  const target = remote ? remote.name || remote.address : current === "local" ? "" : hostname || location.host;
+  const title = [t("run.where"), label, remote?.address || hostname, remote?.dir || (target && location.host)].filter(Boolean).join(" · ");
+  const remoteWindow = current === "cloud" && !dt && new URLSearchParams(location.search).get("runOn") === current;
   const rows = screen === "cloud" ? machines.filter((m) => m.kind === "cloud") : machines;
   // The mobile app has its own paired-host picker in the header.
   if (mobile()) return null;
@@ -65,18 +83,25 @@ export default function RunLocation() {
   function persist(list: Machine[]) {
     try {
       writeMachines(list);
-      setMachines(list);
+      setMachines(list.filter((m) => m.kind === "cloud" || canSSH));
     } catch { toast(t("run.storage"), "error"); }
   }
 
   async function open(machine: Machine) {
     if (busy) return;
     const url = machineURL(machine);
-    if (!url || (!(dt?.openMachine && machine.kind === "ssh") && new URL(url).origin === location.origin)) { setError(t("run.same")); return; }
+    if (machine.kind === "cloud" && (!url || new URL(url).origin === location.origin)) { setError(t("run.same")); return; }
     setBusy(true);
     setError("");
     try {
-      if (dt?.openMachine) {
+      if (machine.kind === "ssh") {
+        if (!canSSH || locked) { setError(t("run.locked")); return; }
+        if (remote && remoteDrafts.has(remote.id)) { setError(t("run.unsaved")); return; }
+        const binding = await API.connectSSH(agent, session, machine);
+        setSSH(session, { ...machine, ...binding, agent });
+        showFiles();
+      } else if (!url) return;
+      else if (dt?.openMachine) {
         await dt.openMachine(machine);
       } else if (dt?.openExternal) {
         dt.openExternal(url);
@@ -90,19 +115,41 @@ export default function RunLocation() {
       }
       persist(rememberMachine(readMachines(), machine, editor?.saved && machineKey(editor.saved)));
       edit(null);
-    } catch {
-      setError(t(machine.kind === "ssh" ? "run.sshFailed" : "run.cloudFailed"));
+    } catch (e) {
+      setError(machine.kind === "ssh" ? t("run.sshFailed") + " " + (e as Error).message : t("run.cloudFailed"));
     } finally { setBusy(false); }
+  }
+
+  function showFiles() {
+    menu.close();
+    setState({ panelOpen: true, panelTab: "files", fileOpen: null });
+  }
+
+  async function local() {
+    if (!remote || locked || busy) return;
+    if (remoteDrafts.has(remote.id)) {
+      showFiles();
+      toast(t("run.unsaved"), "error");
+      return;
+    }
+    menu.close();
+    setBusy(true);
+    try {
+      await API.ssh(remote, session, "disconnect");
+      setSSH(session, null);
+      setState({ panelOpen: false });
+    } catch (e) { toastError(e); }
+    finally { setBusy(false); }
   }
 
   function reconnect(machine: Machine) {
     configure(machine.kind, machine);
-    if (machine.kind !== "ssh" || dt?.openMachine) void open(machine);
+    void open(machine);
   }
 
   function toggle() {
     if (!menu.open) {
-      setMachines(readMachines());
+      setMachines(readMachines().filter((m) => m.kind === "cloud" || canSSH));
       setScreen("main");
     }
     menu.toggle();
@@ -114,9 +161,9 @@ export default function RunLocation() {
   }
 
   const currentRow = (
-    <button type="button" className="mi" role="menuitemradio" aria-checked="true" onClick={menu.close}>
+    <button type="button" className="mi" role="menuitemradio" aria-checked="true" onClick={remote ? showFiles : menu.close}>
       <Icon size={17} />
-      <span className="g" title={title}>{label}{hostname && " · " + hostname}{target && <span>{location.host}</span>}</span>
+      <span className="g" title={title}>{remote ? remote.name || remote.address : label + (hostname && " · " + hostname)}{target && <span>{remote?.dir || location.host}</span>}</span>
       <span className="ck"><Check size={18} /></span>
     </button>
   );
@@ -143,7 +190,10 @@ export default function RunLocation() {
           {screen === "main" ? (
             <>
               <div className="mlbl">{t("run.where")}</div>
+              {remote && <button type="button" role="menuitemradio" aria-checked="false" className="mi" disabled={locked || busy} onClick={() => void local()}><Laptop size={17} />{t("run.local")}</button>}
               {currentRow}
+              {remote && stale === remote.id && <button className="mi" type="button" disabled={locked} onClick={() => reconnect({ kind: "ssh", address: remote.address, name: remote.name, dir: remote.dir, port: remote.port })}><SquareTerminal size={16} />{t("run.reconnect")}</button>}
+              {locked && canSSH && <div className="run-note">{t("run.locked")}</div>}
               {remoteWindow ? (
                 <div className="run-note">{t("run.return")}</div>
               ) : (
@@ -151,9 +201,9 @@ export default function RunLocation() {
                   <button type="button" role="menuitem" className="mi" onClick={() => machines.some((m) => m.kind === "cloud") ? show("cloud") : configure("cloud")}>
                     <Cloud size={17} />{t(current === "cloud" ? "run.addCloud" : "run.cloud")}
                   </button>
-                  <button type="button" role="menuitem" className="mi" onClick={() => configure("ssh")}>
+                  {canSSH && <button disabled={locked} type="button" role="menuitem" className="mi" onClick={() => configure("ssh")}>
                     <Plus size={17} />{t("run.addSSH")}
-                  </button>
+                  </button>}
                   <button type="button" role="menuitem" className="mi" onClick={() => show("all")} onKeyDown={(e) => { if (e.key === "ArrowRight") show("all"); }}>
                     <SquareTerminal size={17} /><span className="g">{t("run.other")}</span>
                     {machines.length > 0 && <span className="muted small">{machines.length}</span>}<ChevronRight size={16} />
@@ -167,16 +217,16 @@ export default function RunLocation() {
               {rows.length === 0 && <div className="run-note">{t("run.none")}</div>}
               {rows.map((m) => (
                 <div className="run-saved" key={machineKey(m)}>
-                  <button type="button" role="menuitem" className="mi" onClick={() => reconnect(m)}>
+                  <button type="button" role="menuitem" className="mi" disabled={m.kind === "ssh" && locked} onClick={() => reconnect(m)}>
                     {m.kind === "ssh" ? <SquareTerminal size={17} /> : <Cloud size={17} />}
-                    <span className="g"><b>{m.name || m.address}</b><span>{m.kind === "cloud" ? m.address : m.address + " · SSH" + (m.port ? " " + m.port : "")}</span></span>
+                    <span className="g"><b>{m.name || m.address}</b><span>{m.kind === "cloud" ? m.address : m.address + (m.port ? ":" + m.port : "") + " · " + m.dir}</span></span>
                   </button>
                   <button className="ib" type="button" role="menuitem" aria-label={t("common.edit") + " " + m.address} onClick={() => configure(m.kind, m)}><Pencil size={14} /></button>
                 </div>
               ))}
               <div className="msep" />
               <button type="button" role="menuitem" className="mi" onClick={() => configure("cloud")}><Plus size={16} />{t("run.addCloud")}</button>
-              {screen === "all" && <button type="button" role="menuitem" className="mi" onClick={() => configure("ssh")}><Plus size={16} />{t("run.addSSH")}</button>}
+              {canSSH && screen === "all" && <button disabled={locked} type="button" role="menuitem" className="mi" onClick={() => configure("ssh")}><Plus size={16} />{t("run.addSSH")}</button>}
             </>
           )}
         </div>

@@ -63,7 +63,7 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
     <div className={"qcard" + (pending ? " wait" : "")}>
       {/* the title says what kind of action; the command itself shows once, below */}
       <h4>{t("appr.wants", { agent: name, summary: cmd && toolLabel(it.req.tool) ? toolLabel(it.req.tool) : summary })}</h4>
-      <div className="qs">{approvalWhy(it.req, it.time)}</div>
+      <div className="qs">{req.ssh ? t("run.approve", { target: req.ssh }) : approvalWhy(it.req, it.time)}</div>
       {cmd && <code className="cmd">{cmd}</code>}
       {req.preview && (
         <details className="apreview">

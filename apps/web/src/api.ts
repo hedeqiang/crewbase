@@ -1,3 +1,5 @@
+import { getSSH, type Remote, type RemoteResult } from "./lib/ssh";
+import type { Machine } from "./lib/machines";
 import { getLang } from "./i18n";
 import { apiFetch } from "./tunnel";
 import { type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxyView, type RelayStatus, type TaskChange, type TaskView, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhSubscriptionInput, type Working } from "./api/admin";
@@ -169,13 +171,19 @@ export const API = {
     api<{ agent: string; session: string; name: string; skills: number }>("POST", "/api/agents/import", { ...src, options }),
   patchAgent: (id: string, b: Record<string, unknown>) => api<AgentView>("PATCH", `/api/agents/${enc(id)}`, b),
   deleteAgent: (id: string) => api("DELETE", `/api/agents/${enc(id)}`),
-  send: (id: string, b: { text: string; model?: string; session?: string; front?: boolean; queue?: boolean; attachments?: { path: string; name: string }[]; reply?: Quote; use?: SlashPick[] }) =>
+  currentSSH: (id: string, session: string) =>
+    api<Pick<Remote, "id" | "address" | "port" | "dir">>("POST", `/api/agents/${enc(id)}/ssh`, { session, action: "current" }),
+  connectSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>) =>
+    api<Pick<Remote, "id" | "dir">>("POST", `/api/agents/${enc(id)}/ssh`, { ...machine, session, action: "connect" }),
+  ssh: (remote: Remote, session: string, action: "list" | "read" | "write" | "exec" | "disconnect", args?: { path?: string; command?: string; version?: string; content?: string }, signal?: AbortSignal) =>
+    api<RemoteResult>("POST", `/api/agents/${enc(remote.agent)}/ssh`, { session, id: remote.id, action, ...args }, signal),
+  send: (id: string, b: { remote?: string; text: string; model?: string; session?: string; front?: boolean; queue?: boolean; attachments?: { path: string; name: string }[]; reply?: Quote; use?: SlashPick[] }) =>
     api<Input>("POST", `/api/agents/${enc(id)}/messages`, b),
   /** Regenerate (no text: resend seq and the messages after it as they
    *  were) or edit and resend (text: only seq, edited). History from seq on
    *  no longer reaches the agent's model; the log keeps it. */
   resend: (id: string, b: { session: string; seq: number; text?: string; model?: string }) =>
-    api<{ rewind: number; from: number; reason: string; inputs: Input[] }>("POST", `/api/agents/${enc(id)}/resend`, b),
+    api<{ rewind: number; from: number; reason: string; inputs: Input[] }>("POST", `/api/agents/${enc(id)}/resend`, { ...b, remote: getSSH(b.session)?.id }),
   action: (id: string, a: "stop" | "pause" | "resume") => api<AgentView>("POST", `/api/agents/${enc(id)}/${a}`),
   moveInput: (id: string, input: string, by: number) => api<AgentView>("POST", `/api/agents/${enc(id)}/queue/${enc(input)}/move`, { by }),
   cancelInput: (id: string, input: string) => api<AgentView>("DELETE", `/api/agents/${enc(id)}/queue/${enc(input)}`),

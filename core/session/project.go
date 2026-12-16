@@ -12,6 +12,7 @@ import (
 // Payloads of well-known events.
 
 type UserMessage struct {
+	Remote  string `json:"remote,omitempty"`
 	InputID string `json:"inputId,omitempty"`
 	Text    string `json:"text"`
 	From    string `json:"from,omitempty"` // human member name

@@ -18,7 +18,9 @@ import (
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/features/sshwork"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -96,6 +98,7 @@ type Approver interface {
 // (access, teams, members, tools, approvals, router) are looked up through
 // c on each request, as they may load after this plugin.
 type handlers struct {
+	ssh      sshwork.Service
 	c        *kernel.Context
 	host     *kernel.Host
 	agents   *agent.Registry
@@ -125,6 +128,7 @@ func (h *handlers) routes() []gateway.Route {
 		{Method: "GET", Path: "/api/plugins", Handle: h.listPlugins},
 
 		// ---- agents
+		{Method: "POST", Path: "/api/agents/{id}/ssh", Handle: h.sshWorkspace},
 		{Method: "GET", Path: "/api/agents", Devices: mobile, Handle: h.listAgents},
 		// phones too: the access layer decides (a team member creates agents
 		// in teams they act in, and anyone their own chats)
@@ -177,6 +181,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			sessions: kernel.Use[*session.Store](c, session.ServiceKey),
 			llms:     kernel.Use[*llm.Registry](c, llm.ServiceKey),
 		}
+		c.MustProvide(tools.SSHKey, &h.ssh)
 		for _, rt := range h.routes() {
 			g.Handle(c, rt)
 		}

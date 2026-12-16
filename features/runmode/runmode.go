@@ -140,6 +140,10 @@ func (g *Guard) Check(ctx context.Context, d *tools.Decision) (string, bool) {
 			return reason, true
 		}
 	}
+	if call.Remote != "" {
+		// SSH file paths are checked against the remote root via SFTP.
+		return "", false
+	}
 	extra := append(append([]string(nil), call.Roots...), call.ReadRoots...)
 	if d.Tool != nil {
 		extra = append(extra, d.Tool.AllowedRoots...)

@@ -129,6 +129,7 @@ const (
 
 // Input is one queued unit of work.
 type Input struct {
+	Remote             string   `json:"remote,omitempty"`
 	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
 	Deliverables       []string `json:"deliverables,omitempty"`
 	ID                 string   `json:"id"`

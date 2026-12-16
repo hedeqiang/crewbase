@@ -428,6 +428,11 @@ func (g *Gateway) writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	writeJSON(w, r, e.Status, map[string]any{"error": e})
 }
 
+// LocalOwner excludes paired devices, relays and network clients.
+func (r *Request) LocalOwner() bool {
+	return r.Device == "desktop" && r.DeviceID == "" && r.HTTP != nil && isLoopbackAddr(r.HTTP.RemoteAddr) && r.HTTP.Header.Get("X-Forwarded-For") == "" && r.HTTP.Header.Get("Forwarded") == ""
+}
+
 func isLoopbackAddr(addr string) bool {
 	if addr == "" || strings.HasPrefix(addr, "relay:") {
 		return false

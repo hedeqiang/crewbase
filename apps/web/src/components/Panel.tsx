@@ -1,3 +1,4 @@
+import { useSSH } from "../lib/ssh";
 import { BoardProgress, DeliveryAnswer, DeliveryDiff, DeliveryHistory, DeliverySummary, ReviewDelivery } from "./Delivery";
 import { deliveryChains, elapsedRun } from "../lib/delivery";
 import { WorkTasks } from "./Working";
@@ -21,6 +22,7 @@ import { PanelNewTab } from "./PanelNewTab";
 
 // tabs that are not the first one seen, loaded when opened (with what
 // they pull in: settings pages, the library, code review, file viewer)
+const RemoteWorkspace = lazyRetry(() => import("./RemoteWorkspace"));
 const FilesTab = lazyRetry(() => import("./Files").then((m) => ({ default: m.FilesTab })));
 const CodeTab = lazyRetry(() => import("./Code").then((m) => ({ default: m.CodeTab })));
 const TerminalTab = lazyRetry(() => import("./TerminalTab").then((m) => ({ default: m.TerminalTab })));
@@ -100,6 +102,7 @@ export function Panel() {
   const tabsRef = useRef<HTMLDivElement>(null);
 
   const sessionKey = current ?? agent?.session ?? "";
+  const remote = useSSH(sessionKey);
   const chat = agent?.kind === "chat";
   const view: PanelTab = sanitizeKind(tab, !!chat, desktopTier, docsOn);
 
@@ -195,7 +198,7 @@ export function Panel() {
   const listOpen = useStore((s) => s.listOpen);
   const activeTab = validTabs.find((x) => x.id === tabState.activeId) ?? validTabs[0] ?? { id: "new:0", kind: "new" as PanelTab };
   const activeView: PanelTab = activeTab.kind;
-  const pw = usePanelWidth(widthKey(activeView), listOpen);
+  const pw = usePanelWidth(remote ? "ssh" : widthKey(activeView), listOpen);
 
   // Keep active tab scrolled into view
   useEffect(() => {
@@ -357,6 +360,7 @@ export function Panel() {
           }
         }}
       />
+      {remote ? <Suspense fallback={<span className="spin" />}><RemoteWorkspace key={remote.id} remote={remote} session={sessionKey} /></Suspense> : <>
       <div className="ptabs">
         <div className="ptabsc" role="tablist" ref={tabsRef}>
           {validTabs.map((item) => {
@@ -473,6 +477,7 @@ export function Panel() {
           </div>
         )}
       </div>
+      </>}
     </aside>
   );
 }
@@ -882,8 +887,8 @@ function TaskTab({ agent }: { agent: AgentView }) {
 
 /** The width groups: the narrow tabs share one, new tab has a spacious
  *  workbench width, files / code / terminal another, preview / docs a third. */
-type WidthKey = "narrow" | "new" | "files" | "preview";
-const DEFAULT_W: Record<WidthKey, number> = { narrow: 380, new: 560, files: 720, preview: 640 };
+type WidthKey = "ssh" | "narrow" | "new" | "files" | "preview";
+const DEFAULT_W: Record<WidthKey, number> = { ssh: 450, narrow: 380, new: 560, files: 720, preview: 640 };
 const MIN_W = 300;
 
 function widthKey(tab: string): WidthKey {

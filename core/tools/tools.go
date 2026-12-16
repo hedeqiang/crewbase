@@ -46,6 +46,7 @@ const (
 
 // Call is one tool invocation.
 type Call struct {
+	Remote  string           `json:"remote,omitempty"`
 	ID      string           `json:"id"`
 	Name    string           `json:"name"`
 	Args    json.RawMessage  `json:"args"`
@@ -436,6 +437,20 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 			return r.finish(ctx, d, Execution{Call: call, RecordError: err, Result: Errorf("tool call could not be recorded: %v", err), Denied: true}, false)
 		}
 	}
+	var remote SSHService
+	var target string
+	if call.Remote != "" {
+		remote, _ = kernel.Lookup[SSHService](c, SSHKey)
+		if remote == nil || ss == nil || !SSHAllowed(call.Name) {
+			return r.finish(ctx, d, Execution{Call: call, Result: Errorf("tool unavailable in SSH workspace"), Denied: true}, true)
+		}
+		host, dir, ok := remote.Target(call.Agent, ss.ID(), call.Remote)
+		if !ok {
+			return r.finish(ctx, d, Execution{Call: call, Result: Errorf("SSH workspace disconnected"), Denied: true}, true)
+		}
+		target = host + " " + dir
+		call.Workspace, call.Roots, call.ReadRoots = "", nil, nil
+	}
 	OnCall.Emit(d, call)
 
 	tool, ok := r.Get(call.Agent, call.Name)
@@ -476,6 +491,16 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 			dec.DenyWith("policy engine unavailable (" + r.policy + "); only read-only tools may run")
 		}
 	}
+	if remote != nil {
+		dec.Summary = "SSH " + target + " · " + dec.Summary
+		dec.Rememberable = false
+		if call.Offline || call.Mode == "read-only" && call.Name != "read_file" && call.Name != "list_dir" {
+			dec.DenyWith("remote operation unavailable in this mode")
+		} else if call.Name == "bash" && call.Mode != "host" {
+			dec.RequireApproval("SSH commands run with the remote account's permissions, outside the local sandbox")
+			dec.HumanRequired = true
+		}
+	}
 	if dec.Verdict == Deny {
 		exe.Result, exe.Denied = Errorf("denied: %s", dec.Reason), true
 		return r.finish(ctx, d, exe, true)
@@ -500,6 +525,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 		if ok && ss != nil {
 			key := grantKey(call, tool, dec)
 			req := approval.Request{
+				SSH: target, DesktopOnly: remote != nil,
 				OriginInput: call.OriginInput, CallID: call.ID, Session: ss.ID(), Agent: call.Agent, Tool: call.Name,
 				Category: dec.Category, Summary: dec.Summary, Reason: dec.Reason, Preview: dec.Preview,
 				Rememberable: dec.Rememberable, ConfirmRemember: dec.ConfirmRemember,
@@ -519,7 +545,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 								OnRemember.Emit(d, Remembered{Agent: call.Agent, Category: dec.Category, Confirmed: late.Confirmed || !dec.ConfirmRemember})
 							}
 						}
-						ParkedDecided.Emit(d, ParkedDecision{OriginInput: call.OriginInput, Agent: call.Agent, Session: ss.ID(), CallID: call.ID, Tool: call.Name, Summary: dec.Summary, Decision: late})
+						ParkedDecided.Emit(d, ParkedDecision{Remote: call.Remote, OriginInput: call.OriginInput, Agent: call.Agent, Session: ss.ID(), CallID: call.ID, Tool: call.Name, Summary: dec.Summary, Decision: late})
 					})
 				if parked {
 					exe.Result, exe.Parked = Text(ParkedResult), true
@@ -566,6 +592,9 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 		if !checkAccess() {
 			exe.Denied = true
 			return Errorf("denied: original request is no longer authorized"), nil
+		}
+		if remote != nil {
+			return remote.Execute(ctx, cl)
 		}
 		return tool.Execute(ctx, cl)
 	})

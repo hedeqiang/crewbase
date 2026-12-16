@@ -654,7 +654,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		// a call through call_tool runs (and is recorded) as the tool it names
 		name, args, _ := unwrapCall(tc.Name, tc.Args)
 		c := tools.Call{
-			ID: tc.ID, Name: name, Args: args, Agent: agentID, Session: ss,
+			ID: tc.ID, Name: name, Args: args, Agent: agentID, Session: ss, Remote: in.Remote,
 			Mode: effMode, Workspace: ws, Roots: rw, ReadRoots: ro,
 		}
 		if strings.HasPrefix(in.Tag, "im:") {
@@ -788,7 +788,7 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 }
 
 func recordUserMessage(ss *session.Session, to string, in agent.Input, turn string) (session.Event, error) {
-	msg := session.UserMessage{InputID: in.ID, Text: in.Text, From: in.From, To: to, Attachments: in.Attachments, Reply: in.Reply, Use: in.Use}
+	msg := session.UserMessage{Remote: in.Remote, InputID: in.ID, Text: in.Text, From: in.From, To: to, Attachments: in.Attachments, Reply: in.Reply, Use: in.Use}
 	if ss.Meta().Kind == "channel" && in.Tag == "" {
 		msg.Inputs = map[string]string{to: turn}
 	}
@@ -1041,8 +1041,35 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		}
 		prevWin = win
 		secs := SystemSectionsFor(l.prompts, a, ss.Meta().Kind)
+		if in.Remote != "" {
+			// Local project instructions and paths must not follow a turn to a different project.
+			secs = slices.DeleteFunc(secs, func(s prompt.Section) bool { return s.Name == "project-instructions" })
+			for i, s := range secs {
+				if s.Name == "agent-identity" {
+					secs[i].Text = fmt.Sprintf("Your name is %s (agent id %s).\n\n%s", a.Spec().Name, a.ID(), a.Instructions())
+				}
+			}
+		}
 		req, section := l.buildWith(a, ss, ad, ref, mode, win, secs)
 		req.Tools = ChatTools(a, req.Tools)
+		if in.Remote != "" {
+			svc, ok := kernel.Lookup[tools.SSHService](l.c, tools.SSHKey)
+			if !ok {
+				return ref, llm.Response{}, errors.New("SSH service unavailable")
+			}
+			host, dir, ok := svc.Target(a.ID(), ss.ID(), in.Remote)
+			if !ok {
+				return ref, llm.Response{}, errors.New("SSH workspace disconnected")
+			}
+			req.NativeTools = nil
+			req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), func(t llm.ToolSchema) bool { return !tools.SSHAllowed(t.Name) })
+			for i, t := range req.Tools {
+				if t.Name == "bash" {
+					req.Tools[i].Description = "Run a foreground sh command on the SSH server with the remote account's permissions. Use a relative cwd. No background jobs or secrets. Maximum 120 seconds."
+				}
+			}
+			req.System += fmt.Sprintf("\n\nACTIVE SSH WORKSPACE: host %q, root %q. This overrides any local working directory or previous location. All available tools run on that server. Use relative paths. Read files before editing. Only regular UTF-8 files up to 1 MiB are supported. Never use local file paths or local project instructions for this project.", host, dir)
+		}
 		plannedTools := req.Tools[:len(req.Tools):len(req.Tools)]
 		if h, ok := kernel.Lookup[Hydrator](l.c, AttachmentsKey); ok {
 			h.Hydrate(ctx, a.Workspace(), ad, ref.Model, &req)
@@ -1068,6 +1095,10 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		}
 		req = *reqp
 		req.Model = ref.Model // the model choice is not adjustable here
+		if in.Remote != "" {
+			req.NativeTools = nil
+			req.Tools = slices.DeleteFunc(slices.Clone(req.Tools), func(t llm.ToolSchema) bool { return !tools.SSHAllowed(t.Name) })
+		}
 		if a.IsChat() {
 			// a plain chat stays plain whatever a Request listener added
 			req.System, req.Tools, req.NativeTools = "", nil, nil

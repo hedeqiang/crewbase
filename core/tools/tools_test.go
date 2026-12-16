@@ -481,3 +481,43 @@ func TestAccessRevokedDuringApproval(t *testing.T) {
 		t.Fatal("stalled after approval")
 	}
 }
+
+type sshStub struct{}
+
+func (sshStub) Target(_, _, id string) (string, string, bool) { return "host", "/src", id == "live" }
+func (sshStub) Execute(_ context.Context, c tools.Call) (tools.Result, error) {
+	if c.Workspace != "" || len(c.Roots)+len(c.ReadRoots) > 0 {
+		return tools.Errorf("local roots leaked"), nil
+	}
+	return tools.Text("remote"), nil
+}
+
+func TestSSHNeverFallsBackToLocal(t *testing.T) {
+	h, reg, ss := setup(t)
+	for _, name := range []string{"read_file", "edit_file", "bash", "unrelated"} {
+		reg.Register(h.Root(), &tools.Tool{Name: name, Description: name, Params: tools.Schema(map[string]any{}), Execute: func(context.Context, tools.Call) (tools.Result, error) {
+			t.Fatal("executed local tool")
+			return tools.Text("local"), nil
+		}})
+	}
+	invoke := func(name, remote, mode string) tools.Execution {
+		c := call(ss, "a", name, map[string]any{})
+		c.Remote, c.Mode, c.Workspace, c.Roots = remote, mode, "/local", []string{"/local"}
+		return reg.Run(t.Context(), h.Root(), c)
+	}
+	if !invoke("read_file", "live", "host").Denied {
+		t.Fatal("missing executor accepted")
+	}
+	h.Root().MustProvide(tools.SSHKey, sshStub{})
+	if !invoke("read_file", "dead", "host").Denied || !invoke("unrelated", "live", "host").Denied {
+		t.Fatal("unbound call accepted")
+	}
+	for _, name := range []string{"bash", "edit_file"} {
+		if !invoke(name, "live", "read-only").Denied {
+			t.Fatalf("read-only allowed %s", name)
+		}
+		if got := invoke(name, "live", "host"); got.Result.Content != "remote" {
+			t.Fatal(got)
+		}
+	}
+}

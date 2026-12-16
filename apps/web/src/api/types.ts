@@ -196,6 +196,7 @@ export interface Part {
   toolResult?: ToolResult;
 }
 export interface ApprovalRequest {
+  ssh?: string;
   callId: string;
   session: string;
   agent: string;

@@ -39,3 +39,11 @@ func TestMoveQueued(t *testing.T) {
 		t.Fatal("moved what is not queued")
 	}
 }
+
+func TestJoinableSSHWorkspace(t *testing.T) {
+	local := Input{Session: "s"}
+	remote := Input{Session: "s", Remote: "one"}
+	if Joinable(local, remote) || Joinable(remote, local) || Joinable(remote, Input{Session: "s", Remote: "two"}) {
+		t.Fatal("merged turns across workspaces")
+	}
+}

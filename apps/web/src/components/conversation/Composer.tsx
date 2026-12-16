@@ -8,6 +8,7 @@ import { isComposing } from "../../ime";
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { ArrowUp, Check, ChevronDown, ChevronRight, ChevronLeft, ClipboardList, Folder, KeyRound, Lock, Mic, Minimize2, Plus, MicOff, Square, Sparkles, Paperclip, Swords, Target, X } from "lucide-react";
+import { useSSH } from "../../lib/ssh";
 import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type ChannelView, type ModelRef, type SlashPick } from "../../api";
 import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
@@ -103,8 +104,9 @@ export function Composer({
   const options = useStore((s) => s.composers[sessionId] ?? emptyComposer);
   const { picks, args, sending } = options;
   const [missing, setMissing] = useState<string | null>(null);
-  const arena = Array.isArray(options.mode) ? options.mode : null;
-  const goalMode = options.mode === "goal";
+  const remote = useSSH(sessionId);
+  const arena = !remote && Array.isArray(options.mode) ? options.mode : null;
+  const goalMode = !remote && options.mode === "goal";
   const planMode = options.mode === "plan";
   const setDraftMode = (mode: ComposerDraft["mode"]) => updateComposer(sessionId, (o) => ({ ...o, mode }));
   const setSending = (value: boolean) => updateComposer(sessionId, (o) => ({ ...o, sending: value }));
@@ -222,7 +224,7 @@ export function Composer({
     el.style.height = el.scrollHeight + "px";
   }, [draft, placeholder]);
 
-  const canGoal = !channel && !plain && manage && !archived;
+  const canGoal = !remote && !channel && !plain && manage && !archived;
 
   const mentionItems: MentionItem[] = useMemo(() => {
     if (!mention) return [];
@@ -492,7 +494,8 @@ export function Composer({
         text: sendText,
         queue: queue && busy ? true : undefined,
         model: override ?? undefined,
-        session: sessionId === agent.session ? undefined : sessionId,
+        remote: remote?.id,
+        session: !remote && sessionId === agent.session ? undefined : sessionId,
         attachments: ready.length ? ready.map((f) => ({ path: f.att!.path, name: f.att!.name })) : undefined,
         reply,
         use: effectivePicks.length ? effectivePicks : undefined,
@@ -597,7 +600,7 @@ export function Composer({
         { key: "cmd:model", kind: "cmd", name: "model", desc: t("slash.cmd.model"), icon: <Sparkles size={14} />, run: () => setTimeout(() => modelM.setOpen(true), 0) },
         ...(canGoal ? [{ key: "cmd:goal", kind: "cmd" as const, name: "goal", desc: t("slash.cmd.goal"), icon: <Target size={14} />, run: toggleGoalMode }] : []),
         ...(!channel && !plain ? [{ key: "cmd:plan", kind: "cmd" as const, name: "plan", desc: t("slash.cmd.plan"), icon: <ClipboardList size={14} />, run: togglePlanMode }] : []),
-        ...(arena ? [] : [{ key: "cmd:arena", kind: "cmd" as const, name: "arena", desc: t("slash.cmd.arena"), icon: <Swords size={14} />, run: openArena }]),
+        ...(remote || arena ? [] : [{ key: "cmd:arena", kind: "cmd" as const, name: "arena", desc: t("slash.cmd.arena"), icon: <Swords size={14} />, run: openArena }]),
         ...(!plain && !channel && manage ? [{ key: "cmd:mode", kind: "cmd" as const, name: "mode", desc: t("slash.cmd.mode"), icon: <ModeIcon mode={mode} size={14} />, run: () => setTimeout(() => permM.setOpen(true), 0) }] : []),
         ...(channel ? [] : [{ key: "cmd:attach", kind: "cmd" as const, name: "attach", desc: t("slash.cmd.attach"), icon: <Paperclip size={14} />, run: () => fileIn.current?.click() }]),
         ...(!channel && ctx && ctx.tokens > 0 ? [{ key: "cmd:compact", kind: "cmd" as const, name: "compact", desc: t("slash.cmd.compact"), icon: <Minimize2 size={14} />, run: () => void API.compact(agent.id, sessionId).then(() => toast(t("ctx.compacted", { name: agent.name })), (e) => toastError(e)) }] : []),
@@ -985,7 +988,7 @@ export function Composer({
               e.target.value = "";
             }}
           />
-          {manage && !archived && <Suspense fallback={null}><RunLocation /></Suspense>}
+          {manage && !archived && <Suspense fallback={null}><RunLocation agent={agent.id} session={sessionId} locked={busy || !!agent.queue.length || sending} allowSSH={!plain && !channel} /></Suspense>}
           {!plain && (<>
           {/* where and how it runs, in one chip: permission · folder */}
           <button
@@ -1000,7 +1003,7 @@ export function Composer({
             <ModeIcon mode={mode} size={15} />
             <span className="lbl">
               {modeLabel(mode)}
-              {!channel && <span className="envdir"> · {dirName(agent.workspace, !!agent.sharedWorkspace)}</span>}
+              {!remote && !channel && <span className="envdir"> · {dirName(agent.workspace, !!agent.sharedWorkspace)}</span>}
             </span>
             <ChevronDown size={14} />
           </button>
@@ -1154,7 +1157,7 @@ export function Composer({
                 <span className="ck">{(mode === m || (mode === "read-only" && m === "ask")) && <Check size={14} />}</span>
               </button>
             ))}
-            {!channel && (
+            {!remote && !channel && (
               <>
                 <hr />
                 <div className="mlbl">{t("env.folder")}</div>

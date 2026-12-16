@@ -1,8 +1,6 @@
-// Connection bookmarks contain routing information only. Each machine has
-// its own Crewbase origin, login, conversations, workspace and permissions.
 export type Machine =
   | { kind: "cloud"; address: string; name: string }
-  | { kind: "ssh"; address: string; name: string; port: number; service: number; local: number };
+  | { kind: "ssh"; address: string; name: string; port: number; dir: string };
 
 export const loopback = (host: string) => ["localhost", "127.0.0.1", "[::1]"].includes(host);
 
@@ -17,7 +15,7 @@ export function cloudOrigin(input: string): string | null {
   return null;
 }
 
-// A destination is one OpenSSH argument, including when copied into a terminal.
+// OpenSSH receives the destination as one argument.
 export function sshAddress(value: string): boolean {
   return value.length <= 255 && /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(value);
 }
@@ -25,17 +23,16 @@ export function sshAddress(value: string): boolean {
 export const parsePort = (s: string) => /^\d{1,5}$/.test(s) && Number(s) > 0 ? Number(s) : NaN;
 const validPort = (n: number) => Number.isInteger(n) && n > 0 && n <= 65535;
 
-export function forwardCommand(m: Extract<Machine, { kind: "ssh" }>): string {
-  if (!sshAddress(m.address) || !validPort(m.service) || !validPort(m.local) || (m.port !== 0 && !validPort(m.port))) return "";
-  return `ssh -NT -o ExitOnForwardFailure=yes${m.port ? " -p " + m.port : ""} -L 127.0.0.1:${m.local}:127.0.0.1:${m.service} -- ${m.address}`;
+export function validSSH(m: Extract<Machine, { kind: "ssh" }>) {
+  return sshAddress(m.address) && (m.port === 0 || validPort(m.port)) && typeof m.dir === "string" && !!m.dir.trim();
 }
 
 export function machineKey(m: Machine): string {
-  return m.kind === "cloud" ? m.address : `ssh:${m.address}:${m.port}:${m.service}`;
+  return m.kind === "cloud" ? m.address : `ssh:${m.address}:${m.port}:${m.dir}`;
 }
 
 export function machineURL(m: Machine): string | null {
-  const origin = m.kind === "cloud" ? cloudOrigin(m.address) : forwardCommand(m) && `http://127.0.0.1:${m.local}`;
+  const origin = m.kind === "cloud" && cloudOrigin(m.address);
   return origin ? origin + "/?runOn=" + m.kind : null;
 }
 
@@ -46,7 +43,7 @@ export function readMachines(): Machine[] {
     const parsed = JSON.parse(localStorage.getItem(KEY) || "[]");
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((m) => m && typeof m.address === "string" && typeof m.name === "string" &&
-      (m.kind === "cloud" || m.kind === "ssh") && machineURL(m));
+      (m.kind === "cloud" ? machineURL(m) : m.kind === "ssh" && validSSH(m)));
   } catch {
     return [];
   }

@@ -29,6 +29,7 @@ func quote(q *session.Quote) *session.Quote {
 }
 
 type sendBody struct {
+	Remote             string   `json:"remote,omitempty"`
 	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
 	Deliverables       []string `json:"deliverables,omitempty"`
 	Text               string   `json:"text"`
@@ -54,6 +55,7 @@ type sendBody struct {
 // agent; Text unset regenerates (that message and the ones after it are
 // sent again as they were), Text set edits it (only it is sent, edited).
 type resendBody struct {
+	Remote  string  `json:"remote,omitempty"`
 	Session string  `json:"session"`
 	Seq     int64   `json:"seq"`
 	Text    *string `json:"text,omitempty"`
@@ -117,6 +119,19 @@ func (h *handlers) sendMessage(_ context.Context, r *gateway.Request) (any, erro
 		return nil, err
 	}
 	in := agent.Input{AcceptanceCriteria: b.AcceptanceCriteria, Deliverables: b.Deliverables, Text: b.Text, From: b.From, Session: b.Session, Front: b.Front, Queue: b.Queue, Reply: quote(b.Reply)}
+	sid := b.Session
+	if sid == "" {
+		sid = a.Spec().Session
+	}
+	if b.Remote == "" && h.ssh.Active(sid) {
+		return nil, gateway.Conflict("this conversation is connected to SSH; reconnect or switch to local")
+	}
+	if b.Remote != "" {
+		if _, _, ok := h.ssh.Target(a.ID(), b.Session, b.Remote); !ok || !r.LocalOwner() {
+			return nil, gateway.Conflict("SSH workspace disconnected; reconnect or switch to local")
+		}
+		in.Remote = b.Remote
+	}
 	in.Personal = h.personalAudience(a, r, b.Session)
 	in.Use, _ = session.CleanUse(b.Use)
 	// a team member's messages carry their name, whatever the client says
@@ -187,6 +202,9 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 	if ss.Meta().Kind != "agent" {
 		return nil, gateway.BadRequest("regenerate and edit work in one-to-one conversations only")
 	}
+	if b.Remote == "" && h.ssh.Active(b.Session) {
+		return nil, gateway.Conflict("this conversation is connected to SSH")
+	}
 	h.resendMu.Lock()
 	defer h.resendMu.Unlock()
 	if st, _ := a.Status(); st == agent.StatusRunning || st == agent.StatusWaiting || a.CurrentInput() != "" || len(a.Queue()) > 0 || a.Paused() {
@@ -219,7 +237,15 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 		if !ok {
 			continue
 		}
-		ins = append(ins, agent.Input{Text: m.Text, From: m.From, Attachments: m.Attachments, Use: m.Use})
+		if m.Remote != b.Remote {
+			return nil, gateway.Conflict("original message belongs to a different workspace")
+		}
+		if b.Remote != "" {
+			if _, _, ok := h.ssh.Target(a.ID(), b.Session, b.Remote); !ok || !r.LocalOwner() {
+				return nil, gateway.Conflict("SSH workspace disconnected")
+			}
+		}
+		ins = append(ins, agent.Input{Remote: b.Remote, Text: m.Text, From: m.From, Attachments: m.Attachments, Use: m.Use})
 		if b.Text != nil {
 			break // edit: only the edited message is sent; later ones are dropped
 		}

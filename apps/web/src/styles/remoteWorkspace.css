@@ -1,0 +1,16 @@
+.ssh-work { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; font-size: var(--fs-13); }
+.ssh-work header, .ssh-bar, .ssh-work form, .ssh-list button { display: flex; align-items: center; gap: 9px; padding: 8px 14px; }
+.ssh-work strong, .ssh-list span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ssh-work header span { background: var(--accent-soft); color: var(--accent-text); font: var(--fs-12) var(--mono); padding: 3px 7px; border-radius: var(--r-8); }
+.ssh-path, .ssh-error { padding: 0 14px 12px; font: var(--fs-12)/1.6 var(--mono); overflow-wrap: anywhere; color: var(--muted); }
+.ssh-error { color: var(--danger-text); max-height: 25%; overflow: auto; }
+.ssh-bar { border-top: 1px solid var(--border); }
+.ssh-list, .ssh-editor { flex: 1; min-height: 0; overflow: auto; padding: 0 6px; }
+.ssh-list button { width: 100%; text-align: left; padding: 9px; border-radius: var(--r-8); }
+.ssh-list button:hover { background: var(--hover); }
+.ssh-list small, .ssh-list svg, .ssh-list p { color: var(--muted); }
+.ssh-list p { padding: 0 9px; }
+.ssh-editor, .ssh-output { font: var(--fs-13)/1.65 var(--mono); padding: 12px 16px; color: var(--text); border: 0; resize: none; tab-size: 2; margin: 0; white-space: pre; background: var(--sunken); }
+.ssh-output { overflow: auto; max-height: 36%; border-top: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ssh-work form { border-top: 1px solid var(--border); }
+.ssh-work input { flex: 1; min-width: 0; border: 0; color: inherit; background: transparent; font: var(--fs-13)/1.6 var(--mono); }

@@ -49,6 +49,7 @@ const (
 const ApprovalTag = "approval:"
 
 type parkedCall struct {
+	Remote      string `json:"remote,omitempty"`
 	OriginInput string `json:"originInput,omitempty"`
 	Agent       string `json:"agent"`
 	Session     string `json:"session"`
@@ -193,7 +194,7 @@ func (l *loop) startParking() {
 			}
 			text = sprintf(ExpiredNote, reason)
 		}
-		l.continueApproval(a, parkedCall{Agent: pd.Agent, Session: pd.Session, CallID: pd.CallID, OriginInput: pd.OriginInput}, text)
+		l.continueApproval(a, parkedCall{Remote: pd.Remote, Agent: pd.Agent, Session: pd.Session, CallID: pd.CallID, OriginInput: pd.OriginInput}, text)
 	})
 }
 
@@ -204,7 +205,7 @@ func (l *loop) continueApproval(a *agent.Agent, p parkedCall, text string) {
 	if err != nil || ss.Meta().Deleted {
 		return
 	}
-	in := agent.Input{Session: p.Session, Tag: ApprovalTag + p.CallID, Text: text}
+	in := agent.Input{Remote: p.Remote, Session: p.Session, Tag: ApprovalTag + p.CallID, Text: text}
 	if p.OriginInput != "" || ss.Meta().Kind == "im" {
 		for ev := range ss.Backward() {
 			if ev.Agent != a.ID() || ev.Type != session.TypeInputQueued {
@@ -231,7 +232,7 @@ func (l *loop) continueApproval(a *agent.Agent, p parkedCall, text string) {
 
 // parkedNow records a call that stopped waiting for its approval.
 func (l *loop) parkedNow(agentID, session string, exe tools.Execution) {
-	l.parked.add(parkedCall{OriginInput: exe.Call.OriginInput, Agent: agentID, Session: session, CallID: exe.Call.ID, Tool: exe.Call.Name})
+	l.parked.add(parkedCall{Remote: exe.Call.Remote, OriginInput: exe.Call.OriginInput, Agent: agentID, Session: session, CallID: exe.Call.ID, Tool: exe.Call.Name})
 }
 
 // replyInsteadOfApproval runs whenever an agent's queue changes. While a
