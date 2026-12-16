@@ -192,6 +192,9 @@ func TestDeriveMessagesToolImages(t *testing.T) {
 				if m.Role != llm.RoleUser || msgs[i-1].Role != llm.RoleTool || msgs[i-2].Role != llm.RoleTool {
 					t.Fatalf("image message misplaced at %d", i)
 				}
+				if !p.Attachment.FromTool {
+					t.Fatal("projected screenshot lost its tool origin")
+				}
 				imgs = append(imgs, p.Attachment.Path)
 			}
 		}

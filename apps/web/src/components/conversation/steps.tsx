@@ -1,6 +1,6 @@
 import { excerpt } from "../MsgExtras";
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, CircleX, CircleMinus, Hand, ShieldCheck, ShieldX, ChevronUp } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleX, CircleMinus, Hand, ShieldCheck, ShieldX, ChevronUp, SquareTerminal } from "lucide-react";
 import { parsedArgs } from "../../lib/stepImages";
 import { extractDsResult, queryCard } from "../../lib/dataResults";
 import { catalogStep } from "../../lib/catalogStep";
@@ -54,6 +54,7 @@ export function FoldedWords({ text, children }: { text: string; children: ReactN
  *  (the kinds that happened, most first; the step count when nothing fits). */
 const WORK_KINDS: { key: Key; tools: string[] }[] = [
   { key: "work.wrote", tools: ["write_file", "edit_file", "library_save", "memory_add"] },
+  { key: "work.captured", tools: ["browser_screenshot", "computer_screenshot"] },
   { key: "work.ran", tools: ["bash", "computer_script", "computer_shortcut"] },
   { key: "work.read", tools: ["read_file", "list_dir", "library_read", "note_read"] },
   { key: "work.searched", tools: ["web_search", "library_search", "search_tools", "grep_search", "glob_files"] },
@@ -76,6 +77,9 @@ export function workSummary(steps: Step[]): string | null {
     else counts.push({ key: k.key, n: 1 });
   }
   if (!counts.length) return steps.length ? t("chat.steps", { n: steps.length }) : null;
+  // The image strip already lists screenshots. Keep the heading for the other actions.
+  const captured = counts.findIndex((c) => c.key === "work.captured");
+  if (captured >= 0 && counts.length > 1) counts.splice(captured, 1);
   counts.sort((a, b) => b.n - a.n);
   const parts = counts.slice(0, 3).map((c) => t(c.key, { n: c.n }));
   if (counts.length > 3 || other > 0) parts.push(t("work.more", { n: steps.length }));
@@ -267,6 +271,8 @@ export function StepRow({ s, live = true, suppressDsCard = false }: { s: Step; l
             <CircleMinus size={13} className="muted" />
           ) : oc === "error" ? (
             <CircleX size={13} className="errc" />
+          ) : oc === "ok" && s.call.name === "bash" ? (
+            <SquareTerminal size={15} />
           ) : oc === "ok" ? (
             <Check size={13} className="okc" />
           ) : (

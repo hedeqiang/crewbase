@@ -96,6 +96,7 @@ export type AgentItem = Extract<FeedItem, { k: "agent" }>;
 /** A piece of a turn: a model message (narration when it came with tool
  *  calls) or a run of tool steps. */
 export type TurnPart =
+  | { k: "viewed"; id: string; files: Attachment[] }
   | { k: "msg"; it: AgentItem; narration: boolean }
   | { k: "steps"; id: string; steps: Step[] }
   /** preview_open showed a page in the right panel (preview/opened) */
@@ -856,6 +857,10 @@ function advanceState(
             st.lastTime = prevTime ? new Date(prevTime).getTime() : 0;
           }
           break;
+        }
+        if (d.visualInputs?.length) {
+          const tu = turnFor(e.agent ?? "", id, e.time);
+          tu.parts.push({ k: "viewed", id: id + ":visual", files: d.visualInputs });
         }
         if (text || thinking || citations.length || searches.length || refusal) {
           const it: AgentItem = { k: "agent", id, agent: e.agent ?? "", text, thinking, model: d.model, time: e.time, citations, searches, refusal, // the call's whole time: only thinking time when it wrote no reply text

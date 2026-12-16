@@ -12,12 +12,12 @@
 //    one-line 思考了 N 秒 row that stays, and opens in place
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Brain, Check, ChevronRight, CircleMinus, CircleX, Hand, Search as SearchIcon } from "lucide-react";
+import { Brain, Check, ChevronRight, CircleMinus, CircleX, Hand, Search as SearchIcon, SquareTerminal } from "lucide-react";
 import { t } from "../../i18n";
 import type { Step } from "../../projection";
 import type { TlItem } from "./turnView";
 import { stepImages } from "../../lib/stepImages";
-import { ChatPreview } from "../Attachments";
+import { ViewedFiles } from "../Attachments";
 import { Markdown } from "../Markdown";
 import { StreamMarkdown, reducedMotion, usePacedLength } from "../StreamMarkdown";
 import { durLabel, outcome, StepRow, useTick, workSummary } from "./steps";
@@ -226,19 +226,19 @@ export function Segment({ agent, ...props }: SegmentProps & { agent?: string }) 
   return (
     <>
       <SegmentDetails {...props} steps={steps} />
-      {agent && images.length > 0 && <ChatPreview agent={agent} images={images} viewed />}
-      {agent && pdfs.map((path) => <ChatPreview key={path} agent={agent} pdf={path} />)}
+      {agent && (images.length > 0 || pdfs.length > 0) && <ViewedFiles agent={agent} images={images} pdfs={pdfs} />}
     </>
   );
 }
 
 function SegmentDetails({ items, steps, live, active, tail, after, suppressDsCard }: SegmentProps & { steps: Step[] }) {
-  const [mode, setMode] = useState<"tail" | "open" | "closed">(live ? "tail" : "closed");
+  const [choice, setMode] = useState<"open" | "closed">();
+  const mode = choice ?? (live ? "tail" : "closed");
   // one item needs no header line, unless more is coming (a header that
   // appeared later would push what is on screen down); once there, it stays
   const head = useRef(false);
   head.current ||= items.length > 1 || (live && !!tail);
-  if (!head.current)
+  if (!head.current || (!live && items.length === 1))
     return (
       <div className={"tl" + (tail ? "" : " solo")}>
         <Item x={items[0]} live={live} suppressDsCard={suppressDsCard} />
@@ -267,6 +267,8 @@ function SegmentDetails({ items, steps, live, active, tail, after, suppressDsCar
             <CircleX size={13} className="errc" />
           ) : cut || unconfirmed ? (
             <CircleMinus size={13} className="muted" />
+          ) : steps.some((s) => s.call.name === "bash") ? (
+            <SquareTerminal size={15} />
           ) : (
             <Check size={13} className="okc" />
           )}

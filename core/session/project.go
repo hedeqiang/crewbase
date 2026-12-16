@@ -112,10 +112,12 @@ type InjectData struct {
 }
 
 type AssistantMessage struct {
-	Message llm.Message  `json:"message"`
-	Model   llm.ModelRef `json:"model"`
-	Usage   llm.Usage    `json:"usage"`
-	Stop    string       `json:"stop,omitempty"`
+	// References only. Native visual inputs in the successful request, excluding history.
+	VisualInputs []llm.Attachment `json:"visualInputs,omitempty"`
+	Message      llm.Message      `json:"message"`
+	Model        llm.ModelRef     `json:"model"`
+	Usage        llm.Usage        `json:"usage"`
+	Stop         string           `json:"stop,omitempty"`
 }
 
 // ToolResultData records the finalized outcome alongside the provider-visible
@@ -695,6 +697,7 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 			case c.images[tc.ID]:
 				for _, at := range r.Attachments {
 					at := at
+					at.FromTool = true
 					seen = append(seen, llm.Part{Type: llm.PartAttachment, Attachment: &at})
 				}
 				r.Attachments = nil

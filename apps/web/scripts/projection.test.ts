@@ -504,3 +504,27 @@ test("turn timeline hides successful image calls, keeps failures and folds narra
   assert.equal(view.answer, view.last);
   assert.equal(turnView(turn.parts, true).pieces[2].k, "seg");
 });
+
+test("visual work keeps short narration around tool screenshots and records only reported inputs", async () => {
+  const { turnView } = await import("../src/components/conversation/turnView.ts");
+  const shot = { name: "shot.png", path: "shots/shot.png", mime: "image/png", size: 42 };
+  const scan = { name: "scan.pdf", path: "uploads/scan.pdf", mime: "application/pdf", size: 23 };
+  const feed = project([
+    ev(1, "turn/start", {}),
+    ev(2, "message/assistant", { visualInputs: [scan], message: { parts: [{ type: "text", text: "Checking" }, { type: "tool_call" }] } }),
+    ev(3, "tool/call", { call: { id: "s", name: "browser_screenshot" } }),
+    ev(4, "tool/result", { callId: "s", content: "ok", attachments: [shot] }),
+    ev(5, "message/assistant", { message: { parts: [{ type: "text", text: "Compared" }, { type: "tool_call" }] } }),
+    ev(6, "turn/end", { status: "completed" }),
+  ]);
+  const turn = feed.items.find((item) => item.k === "turn");
+  assert.ok(turn?.k === "turn");
+  const first = turn.parts[0];
+  assert.ok(first.k === "viewed");
+  assert.deepEqual(first.files, [scan]);
+  for (const live of [true, false]) {
+    const kinds = (parts: typeof turn.parts) => turnView(parts, live).pieces.map((p) => p.k);
+    assert.deepEqual(kinds(turn.parts), ["viewed", "msg", "seg", "msg"]);
+    assert.deepEqual(kinds(turn.parts.slice(1)), ["msg", "seg", "msg"]);
+  }
+});

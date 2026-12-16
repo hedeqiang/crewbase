@@ -27,3 +27,14 @@
   font-size: var(--fs-10); line-height: 16px; font-variant-numeric: tabular-nums;
   background: rgba(0, 0, 0, .6); color: #fff; border-radius: var(--r-4);
 }
+
+/* Inline activity in the assistant's reply. Preserve portrait and landscape framing. */
+.image-strip[data-viewed] { margin: 12px 0 16px; }
+.image-strip[data-viewed] .strip-heading { padding: 0; gap: 9px; }
+.image-strip[data-viewed] .strip-body { margin: 10px 0 0 8px; padding: 0 0 4px 16px; border-color: var(--border); }
+.image-strip[data-viewed] .strip-rail { gap: 5px; }
+.image-strip[data-viewed] .strip-rail button {
+  --shot-aspect: 1;
+  width: clamp(40px, calc(82px * var(--shot-aspect)), 188px);
+  border-radius: var(--r-12); background: var(--surface);
+}

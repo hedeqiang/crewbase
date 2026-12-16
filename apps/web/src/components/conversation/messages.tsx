@@ -13,7 +13,7 @@ import { channelMentions, memberHandles } from "../../lib/channelRouting";
 import { type AgentItem, type ChannelReceipt, type FeedItem, type TurnStats } from "../../projection";
 import { getState, openDesk, toast, useStore, useStream } from "../../store";
 import { speak, speaking, speakSupported } from "../../voice";
-import { MsgAttachments } from "../Attachments";
+import { MsgAttachments, ViewedFiles } from "../Attachments";
 import { LocalPreviewCards, PreviewLine } from "../Preview";
 import { detailLabel, hhmm, modelLabel, shortModelEffort, replyUsage, tokfmt, costfmt, numLocale } from "../../format";
 import { Avatar } from "../Avatar";
@@ -497,7 +497,9 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
           )}
         </div>
         {pieces.map((p, i, all) =>
-          p.k === "seg" ? (
+          p.k === "viewed" ? (
+            <ViewedFiles key={p.id} agent={it.agent} files={p.files} />
+          ) : p.k === "seg" ? (
             <Segment key={p.id} items={p.items} live={!!it.open} active={!!it.open && i === all.length - 1 && !live?.text} agent={it.agent} tail={i === all.length - 1 ? liveNode : null} after={i < all.length - 1} suppressDsCard={hoistDsCards} />
           ) : // after the pictures they made, the words are a click away
           p.k === "msg" && p.narration && p.it.text && i > foldAfter ? (

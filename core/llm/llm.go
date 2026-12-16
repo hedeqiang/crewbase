@@ -78,6 +78,9 @@ type Attachment struct {
 	Size   int64  `json:"size"`
 	SHA256 string `json:"sha256,omitempty"`
 
+	// Tool images can be projected as user parts for providers that require it.
+	FromTool bool `json:"-"`
+
 	// Filled in right before a request (never logged):
 	//   Data — the bytes, when the model can take this file natively
 	//          (images for vision models, PDFs for providers that read them);

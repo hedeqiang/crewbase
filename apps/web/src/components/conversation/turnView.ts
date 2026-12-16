@@ -1,3 +1,4 @@
+import { stepImages } from "../../lib/stepImages.ts";
 import type { AgentItem, Step, TurnPart } from "../../projection";
 
 export type TlItem =
@@ -24,6 +25,14 @@ export function turnView(parts: TurnPart[], open: boolean) {
     for (const id of p.m.calls ?? []) shown.add(id);
   }
 
+  // Keep the agent's narration visible on either side of visual work.
+  // Otherwise short status updates collapse into the same header as the shots.
+  const visual = parts.some((part) => {
+    if (part.k === "viewed") return true;
+    if (part.k !== "steps") return false;
+    const { images, pdfs } = stepImages(part.steps);
+    return images.length > 0 || pdfs.length > 0;
+  });
   const pieces: Piece[] = [];
   let firstMedia = -1;
   let last: AgentItem | undefined;
@@ -54,8 +63,7 @@ export function turnView(parts: TurnPart[], open: boolean) {
       if (it.stats) answer ??= it;
       pieces.push(p);
     } else if (it.text || it.searches.length) {
-      // After pictures, even short narration folds separately.
-      if ((firstMedia >= 0 && !open && it.text) || (it.text ?? "").length >= SHORT_NARR) pieces.push(p);
+      if ((it.text && (visual || (firstMedia >= 0 && !open))) || (it.text ?? "").length >= SHORT_NARR) pieces.push(p);
       else add({ k: "narr", id: it.id, it });
     }
   }

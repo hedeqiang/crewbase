@@ -7,11 +7,17 @@ import { usePdfDocument } from "../lib/usePdfDocument";
 import { Lightbox, Viewer } from "./Media";
 import "../styles/image-strip.css";
 
-type Props = { agent: string; onOpen?: (i: number, doc?: PDFDocumentProxy) => void } &
-  ({ pdf: string } | { images: { path: string }[]; viewed?: boolean });
+type Props = {
+  agent: string;
+  images?: { path: string }[];
+  pdf?: string;
+  viewed?: boolean;
+  collapsed?: boolean;
+  onOpen?: (i: number, doc?: PDFDocumentProxy) => void;
+};
 
-export default function ImageStrip(props: Props) {
-  const [open, setOpen] = useState(true);
+export default function ImageStrip({ agent, images = [], pdf, viewed, collapsed, onOpen }: Props) {
+  const [open, setOpen] = useState(!collapsed);
   const [at, setAt] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
@@ -27,68 +33,82 @@ export default function ImageStrip(props: Props) {
     return () => io.disconnect();
   }, []);
 
-  const pdf = "pdf" in props ? props.pdf : undefined;
-  const images = "images" in props ? props.images : [];
-  const { url: src, failed: unavailable } = useRawFile(near && pdf ? props.agent : undefined, pdf ?? "");
+  const [loadPdf, setLoadPdf] = useState(!collapsed);
+  const { url: src, failed: unavailable } = useRawFile(near && loadPdf && pdf ? agent : undefined, pdf ?? "");
   const { doc, err } = usePdfDocument(src);
-  const n = doc?.numPages ?? images.length;
-  let label: string;
-  if (pdf) label = !doc ? t("pdf.preview") : n === 1 ? t("pdf.single") : t("pdf.pages", { n });
-  else if ("viewed" in props && props.viewed) label = n === 1 ? t("media.viewedOne") : t("media.viewed", { n });
-  else label = t("media.attached", { n });
+  const pages = doc?.numPages ?? 0;
+  const total = images.length + pages;
+  const labels = [];
+  if (images.length) {
+    const n = images.length;
+    labels.push(viewed ? n === 1 ? t("media.viewedOne") : t("media.viewed", { n }) : t("media.attached", { n }));
+  }
+  if (pdf) {
+    if (!viewed) labels.push(!doc ? t("pdf.preview") : pages === 1 ? t("pdf.single") : t("pdf.pages", { n: pages }));
+    else {
+      labels.push(images.length ? "PDF" : t("pdf.viewed"));
+      if (pages) labels.push(pages === 1 ? t("pdf.onePage") : t("pdf.pageCount", { n: pages }));
+    }
+  }
 
   function thumbnail(i: number) {
     if (!near) return null;
-    if (doc) return <PageImage doc={doc} page={i + 1} />;
-    return <Photo key={images[i].path} agent={props.agent} path={images[i].path} />;
+    if (i < images.length) return <Photo key={images[i].path} agent={agent} path={images[i].path} />;
+    return doc && <PageImage doc={doc} page={i - images.length + 1} />;
   }
 
   return (
-    <div className="image-strip" ref={box}>
-      <button type="button" className="strip-heading" aria-expanded={open} onClick={() => setOpen(!open)} title={pdf}>
+    <div className="image-strip" data-viewed={viewed || undefined} ref={box}>
+      <button type="button" className="strip-heading" aria-expanded={open} onClick={() => { setOpen(!open); setLoadPdf(true); }} title={pdf}>
         <Images size={15} />
-        {label}
+        {labels.join(" · ")}
         <ChevronRight size={14} />
       </button>
       {open && (
         <div className="strip-body">
-          {err || unavailable ? (
-            <span className="muted small" title={err}>{err === t("pdf.locked") ? err : t("pdf.failed")}</span>
-          ) : n ? (
-            <Rail count={n} onOpen={(i) => props.onOpen ? props.onOpen(i, doc ?? undefined) : setAt(i)} pdf={!!pdf} render={thumbnail} />
-          ) : (
-            <span className="spin sm" />
+          {total > 0 && (
+            <Rail count={total} photos={images.length} onOpen={(i) => onOpen ? onOpen(i, doc ?? undefined) : setAt(i)} render={thumbnail} />
           )}
+          {(err || unavailable) && <span className="muted small" title={err}>{err === t("pdf.locked") ? err : t("pdf.failed")}</span>}
+          {!total && !err && !unavailable && <span className="spin sm" />}
         </div>
       )}
-      {at !== null && at < n && (doc && pdf ? (
-        <Lightbox pdf path={pdf} src={src} n={n} at={at} setAt={setAt}>
-          <PageImage key={at} doc={doc} page={at + 1} full />
+      {at !== null && at < images.length && <Viewer agent={agent} files={images} at={at} setAt={setAt} />}
+      {at !== null && at >= images.length && doc && pdf && (
+        <Lightbox pdf path={pdf} src={src} n={pages} at={at - images.length} setAt={(i) => setAt(i === null ? null : images.length + i)}>
+          <PageImage key={at} doc={doc} page={at - images.length + 1} full />
         </Lightbox>
-      ) : (
-        <Viewer agent={props.agent} files={images} at={at} setAt={setAt} />
-      ))}
+      )}
     </div>
   );
 }
 
 /** Keep only visible pages and one neighbour on either side decoded. */
-function Rail({ count, onOpen, pdf, render }: { count: number; onOpen: (i: number) => void; pdf: boolean; render: (i: number) => ReactNode }) {
+function Rail({ count, onOpen, photos, render }: { count: number; onOpen: (i: number) => void; photos: number; render: (i: number) => ReactNode }) {
   const rail = useRef<HTMLDivElement>(null);
   const [range, setRange] = useState([0, 0]);
   useEffect(() => {
     const el = rail.current!;
+    // Portrait screenshots and landscape images share a height, not a width.
+    function indexAt(x: number) {
+      let lo = 0, hi = count - 1;
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2);
+        if ((el.children[mid] as HTMLElement).offsetLeft <= x) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo;
+    }
     function measure() {
-      const stride = count > 1 ? (el.children[1] as HTMLElement).offsetLeft : el.scrollWidth;
-      if (!stride) return;
-      const start = Math.max(0, Math.floor(el.scrollLeft / stride) - 1);
-      const end = Math.ceil((el.scrollLeft + el.clientWidth) / stride) + 1;
+      const start = Math.max(0, indexAt(el.scrollLeft) - 1);
+      const end = indexAt(el.scrollLeft + el.clientWidth) + 2;
       setRange(([a, b]) => a === start && b === end ? [a, b] : [start, end]);
       el.toggleAttribute("data-left", el.scrollLeft > 1);
       el.toggleAttribute("data-right", el.scrollWidth - el.scrollLeft > el.clientWidth + 1);
     }
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    for (const child of el.children) ro.observe(child);
     el.addEventListener("scroll", measure);
     measure();
     return () => {
@@ -105,20 +125,26 @@ function Rail({ count, onOpen, pdf, render }: { count: number; onOpen: (i: numbe
       if (next instanceof HTMLButtonElement) next.focus();
     }}>
       {Array.from({ length: count }, (_, i) => (
-        <button type="button" key={i} aria-label={pdf ? t("pdf.page", { i: i + 1, n: count }) : t("media.imageN", { i: i + 1, n: count })} onClick={() => onOpen(i)}>
+        <button type="button" key={i} aria-label={i < photos ? t("media.imageN", { i: i + 1, n: photos }) : t("pdf.page", { i: i - photos + 1, n: count - photos })} onClick={() => onOpen(i)}>
           {i >= range[0] && i < range[1] && render(i)}
-          {pdf && <span>{i + 1}</span>}
+          {i >= photos && <span>{i - photos + 1}</span>}
         </button>
       ))}
     </div>
   );
 }
 
+// Keep the measured aspect ratio on the button even while its offscreen
+// image or PDF canvas is unmounted, so scrolling back doesn't move the rail.
+function rememberAspect(node: HTMLElement, w: number, h: number) {
+  if (w && h) node.closest("button")?.style.setProperty("--shot-aspect", String(w / h));
+}
+
 function Photo({ agent, path }: { agent: string; path: string }) {
   const { url: src, failed: unavailable } = useRawFile(agent, path);
   const [failed, setFailed] = useState(false);
   if (failed || unavailable) return <ImageOff size={18} aria-label={t("media.gone")} />;
-  return src && <img src={src} alt="" title={path.split("/").pop()} decoding="async" onError={() => setFailed(true)} />;
+  return src && <img src={src} alt="" title={path.split("/").pop()} decoding="async" onLoad={({ currentTarget: img }) => rememberAspect(img, img.naturalWidth, img.naturalHeight)} onError={() => setFailed(true)} />;
 }
 
 function PageImage({ doc, page, full }: { doc: PDFDocumentProxy; page: number; full?: boolean }) {
@@ -133,6 +159,7 @@ function PageImage({ doc, page, full }: { doc: PDFDocumentProxy; page: number; f
       if (gone) return;
       loaded = p;
       const base = p.getViewport({ scale: 1 });
+      if (!full) rememberAspect(node, base.width, base.height);
       const scale = Math.min((full ? 2400 : 260) / base.width, (full ? 2400 : 164) / base.height);
       const viewport = p.getViewport({ scale });
       node.width = Math.ceil(viewport.width);

@@ -29,6 +29,20 @@ export function ChatPreview(props: React.ComponentProps<typeof ImageStrip>) {
   return <Suspense fallback={null}><ImageStrip {...props} /></Suspense>;
 }
 
+/** Keep the model's actual visual inputs separate from the user's upload list. */
+type ViewedMedia = { files: Attachment[] } | { images: { path: string }[]; pdfs: string[] };
+
+export function ViewedFiles({ agent, ...media }: { agent: string } & ViewedMedia) {
+  const images = "files" in media ? media.files.filter((f) => attachmentKind(f) === "image") : media.images;
+  const pdfs = "files" in media ? media.files.filter((f) => attachmentKind(f) === "pdf").map((f) => f.path) : media.pdfs;
+  return (
+    <>
+      {(images.length > 0 || pdfs.length > 0) && <ChatPreview agent={agent} images={images} pdf={pdfs[0]} viewed />}
+      {pdfs.slice(1).map((path) => <ChatPreview key={path} agent={agent} pdf={path} viewed />)}
+    </>
+  );
+}
+
 export function FileIcon({ mime, name, size = 16 }: { mime: string; name: string; size?: number }) {
   const ext = name.toLowerCase().split(".").pop() ?? "";
   if (mime.startsWith("image/")) return <FileImage size={size} />;
@@ -264,11 +278,11 @@ export function MsgAttachments({ agent, items }: { agent?: string; items: Attach
           <AttachmentPhoto agent={agent} file={images[0]} />
         </button>
       )}
-      {images.length > 1 && <ChatPreview agent={agent} images={images} onOpen={(i) => open(images[i])} />}
+      {images.length > 1 && <ChatPreview agent={agent} images={images} collapsed={grouped || images.length > 3} onOpen={(i) => open(images[i])} />}
       {files.map((a, i) => attachmentKind(a) === "pdf" ? (
         <div className="att-document" key={a.path + i}>
           <SentFile agent={agent} file={a} onOpen={() => open(a)} />
-          <ChatPreview agent={agent} pdf={a.path} onOpen={(index, doc) => open(a, index + 1, doc)} />
+          <ChatPreview agent={agent} pdf={a.path} collapsed={grouped} onOpen={(index, doc) => open(a, index + 1, doc)} />
         </div>
       ) : (
         <SentFile key={a.path + i} agent={agent} file={a} onOpen={() => open(a)} />

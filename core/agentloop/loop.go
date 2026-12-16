@@ -974,6 +974,32 @@ func transientRetryDelay(err error, attempt int) (time.Duration, bool) {
 	return delay, true
 }
 
+// visualInputs records new image/PDF references only after a successful model
+// call. Ignore prior turns, text-only fallbacks and tool results (shown with
+// their own steps). This also covers messages joined while a turn runs.
+func visualInputs(messages []llm.Message) []llm.Attachment {
+	start := len(messages)
+	for start > 0 && messages[start-1].Role != llm.RoleAssistant {
+		start--
+	}
+	var refs []llm.Attachment
+	for _, msg := range messages[start:] {
+		if msg.Role != llm.RoleUser {
+			continue
+		}
+		for _, part := range msg.Parts {
+			a := part.Attachment
+			if part.Type != llm.PartAttachment || a == nil || a.FromTool || a.Path == "" || len(a.Data) == 0 || (!a.IsImage() && !a.IsPDF()) {
+				continue
+			}
+			if !slices.ContainsFunc(refs, func(ref llm.Attachment) bool { return ref.Path == a.Path }) {
+				refs = append(refs, llm.Attachment{Path: a.Path, Name: a.Name, Mime: a.Mime, Size: a.Size})
+			}
+		}
+	}
+	return refs
+}
+
 // step performs one model request with failover; returns the model that
 // finally answered.
 func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, ref llm.ModelRef, n int, in agent.Input, budget *retryBudget) (llm.ModelRef, llm.Response, error) {
@@ -1111,7 +1137,7 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 				return ref, llm.Response{}, fmt.Errorf("response post-processing failed: %w", rerr)
 			}
 			resp = out
-			if _, err := ss.Append(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Message: resp.Message, Model: ref, Usage: resp.Usage, Stop: resp.StopReason}); err != nil {
+			if _, err := ss.Append(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Message: resp.Message, Model: ref, Usage: resp.Usage, Stop: resp.StopReason, VisualInputs: visualInputs(req.Messages)}); err != nil {
 				return ref, resp, err
 			}
 			recordNativeLoads(ss, a.ID(), resp.Message)
