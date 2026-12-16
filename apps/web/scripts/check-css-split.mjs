@@ -14,7 +14,7 @@
 // other direction).
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Findings from before the check existed (Settings-internal primitives used
@@ -121,21 +121,24 @@ export function checkCssSplit(dist, chunks) {
     }
   }
   const sheetsOf = (name) => sure.get(name);
-  // per source file: the classes it sets
+  // Use the web app as the baseline root. The checkout itself can be named
+  // "src" (Docker builds in /src/apps/web), and Vite uses POSIX module IDs.
+  const webRoot = dirname(dist);
   const fileTokens = new Map();
   const filesOf = (name) => {
     const out = [];
     for (const id of chunks.get(name).modules) {
       const file = id.split("?")[0];
-      if (!/\/src\/.*\.tsx?$/.test(file) || file.includes("node_modules")) continue;
-      if (!fileTokens.has(file)) {
+      const rel = relative(webRoot, file).split(sep).join("/");
+      if (!/^src\/.*\.tsx?$/.test(rel) || rel.includes("node_modules")) continue;
+      if (!fileTokens.has(rel)) {
         try {
-          fileTokens.set(file, classTokens(readFileSync(file, "utf8")));
+          fileTokens.set(rel, classTokens(readFileSync(file, "utf8")));
         } catch {
-          fileTokens.set(file, new Set());
+          fileTokens.set(rel, new Set());
         }
       }
-      out.push(file);
+      out.push(rel);
     }
     return out;
   };
@@ -157,10 +160,9 @@ export function checkCssSplit(dist, chunks) {
       for (const [sel, subject, ancestors] of rules(sheetFile)) {
         if (styled.has(sel) || ALLOW.has(sel) || !ancestors.every((k) => chunkTokens.has(k))) continue;
         // the styled element carries every class of the subject, all set in one file
-        for (const file of files) {
-          const mine = fileTokens.get(file);
+        for (const rel of files) {
+          const mine = fileTokens.get(rel);
           if (!subject.every((k) => mine.has(k))) continue;
-          const rel = file.slice(file.indexOf("/src/") + 1);
           problems.add(`${rel}: "${sel}" is only in ${sheetFile.replace(/^assets\//, "").replace(/-[\w-]{8}\.css$/, ".css")}, which ${c.isEntry ? "the boot bundle" : name.replace(/^assets\//, "").replace(/-[\w-]{8}\.js$/, ".js")} does not load`);
         }
       }
