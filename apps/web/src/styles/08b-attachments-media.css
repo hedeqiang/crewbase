@@ -78,3 +78,11 @@ span.mediavid { aspect-ratio: 16 / 9; background: var(--sunken); }
 .attimgs img { display: block; max-width: min(260px, 60vw); max-height: 220px; object-fit: cover; }
 .msgatt .attchip { max-width: 100%; }
 
+
+.msgatt:has(.image-strip) { width: 100%; }
+.msgatt .image-strip { width: fit-content; margin: 0; }
+.mviewer.pdf { padding-bottom: 24px; }
+@media (max-width: 720px) {
+  .mviewer.pdf { padding-bottom: 72px; }
+  .mviewer.pdf .mvnav { display: grid; top: auto; bottom: 14px; translate: none; }
+}

@@ -1,7 +1,7 @@
 import { excerpt } from "../MsgExtras";
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, CircleX, CircleMinus, Hand, ShieldCheck, ShieldX, ChevronUp } from "lucide-react";
-import { useRawURL } from "../../api";
+import { parsedArgs } from "../../lib/stepImages";
 import { extractDsResult, queryCard } from "../../lib/dataResults";
 import { catalogStep } from "../../lib/catalogStep";
 import { ChatQueryResults } from "./ChatQueryResults";
@@ -226,7 +226,7 @@ function codeSearchPreview(s: Step): string {
  *  how long it took (a clock while it runs). Its arguments and result open
  *  in place below it. live: the turn is still going (a step with no result
  *  is running; in a finished turn it was cut off). */
-export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: Step; agent?: string; live?: boolean; suppressDsCard?: boolean }) {
+export function StepRow({ s, live = true, suppressDsCard = false }: { s: Step; live?: boolean; suppressDsCard?: boolean }) {
   const [open, setOpen] = useState(false);
   const running = !s.result && !s.awaiting && live;
   useTick(running);
@@ -249,7 +249,6 @@ export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: 
           : isSearch
             ? codeSearchPreview(s)
             : argsPreview(s.call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, "");
-  const shots = (s.computer ?? []).filter((c) => c.screenshot).map((c) => c.screenshot!);
   const dsResult = suppressDsCard ? null : extractDsResult(s);
   const oc = s.result ? outcome(s) : null;
   const exit = oc === "exit" ? /^Exit code: (\d+)/.exec(s.result!.content)?.[1] : undefined;
@@ -312,13 +311,6 @@ export function StepRow({ s, agent, live = true, suppressDsCard = false }: { s: 
       </button>
       {/* a failure says why without a click */}
       {oc === "error" && !open && <div className="steperr">{failureMessage(s)}</div>}
-      {shots.length > 0 && agent && (
-        <div className="cushots">
-          {shots.map((p) => (
-            <CuShot key={p} agent={agent} path={p} />
-          ))}
-        </div>
-      )}
       {dsResult && <ChatQueryResults cards={[queryCard(s, dsResult)]} />}
       {open && (
         <div className="stepbody">
@@ -486,29 +478,6 @@ function DecisionTag({ d }: { d: Decision }) {
       {label}
     </span>
   );
-}
-
-/** A saved screenshot of a computer_* step: a thumbnail that opens full size. */
-function CuShot({ agent, path }: { agent: string; path: string }) {
-  const src = useRawURL(agent, path);
-  const name = path.split("/").pop() ?? path;
-  return (
-    <a href={src} target="_blank" rel="noreferrer" title={t("att.open", { name })}>
-      {src ? <img src={src} alt={name} loading="lazy" /> : <span className="thumbph" />}
-    </a>
-  );
-}
-
-function parsedArgs(args: unknown): Record<string, unknown> {
-  if (typeof args === "string") {
-    try {
-      const v: unknown = JSON.parse(args);
-      return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
-    } catch {
-      return {};
-    }
-  }
-  return args && typeof args === "object" ? (args as Record<string, unknown>) : {};
 }
 
 type CuVars = { target: string; text: string; keys: string; path: string; app: string };

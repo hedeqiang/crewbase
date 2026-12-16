@@ -2,6 +2,9 @@
 // or dropped; uploaded into the agent workspace right away) and the files
 // shown in a sent message.
 
+import { Fragment, Suspense } from "react";
+import { lazyRetry } from "../lib/chunks";
+import { IMAGE } from "../lib/stepImages";
 import { AlertCircle, File, FileImage, FileSpreadsheet, FileText, Presentation, X } from "lucide-react";
 import { API, uploadFile, useRawURL, type Attachment } from "../api";
 import { t } from "../i18n";
@@ -17,7 +20,11 @@ export function fmtSize(n: number): string {
   return n + " B";
 }
 
-const IMAGE = /^image\/(png|jpeg|gif|webp)$/;
+const ImageStrip = lazyRetry(() => import("./ImageStrip"));
+
+export function ChatPreview(props: React.ComponentProps<typeof ImageStrip>) {
+  return <Suspense fallback={null}><ImageStrip {...props} /></Suspense>;
+}
 
 function FileIcon({ mime, name, size = 16 }: { mime: string; name: string; size?: number }) {
   const ext = name.toLowerCase().split(".").pop() ?? "";
@@ -156,34 +163,31 @@ export function MsgAttachments({ agent, items }: { agent?: string; items: Attach
   const files = items.filter((a) => !IMAGE.test(a.mime));
   return (
     <div className="msgatt">
-      {images.length > 0 && (
-        <div className="attimgs">
-          {images.map((a) => (
-            <Thumb key={a.path} agent={agent} a={a} />
-          ))}
-        </div>
-      )}
-      {files.map((a) =>
-        desktopTier ? (
-          <button
-            key={a.path}
-            type="button"
-            className="attchip sent"
-            title={t("att.saved", { path: a.path })}
-            onClick={() => setState({ fileOpen: a.path, panelOpen: true, panelTab: "files" })}
-          >
-            <span className="ai">
-              <FileIcon mime={a.mime} name={a.name} />
-            </span>
-            <span className="an">
-              <b>{a.name}</b>
-              <span>{fmtSize(a.size)}</span>
-            </span>
-          </button>
-        ) : (
-          <FileChipLink key={a.path} agent={agent} a={a} />
-        ),
-      )}
+      {images.length === 1 && <div className="attimgs"><Thumb agent={agent} a={images[0]} /></div>}
+      {images.length > 1 && <ChatPreview agent={agent} images={images} />}
+      {files.map((a) => (
+        <Fragment key={a.path}>
+          {desktopTier ? (
+            <button
+              type="button"
+              className="attchip sent"
+              title={t("att.saved", { path: a.path })}
+              onClick={() => setState({ fileOpen: a.path, panelOpen: true, panelTab: "files" })}
+            >
+              <span className="ai">
+                <FileIcon mime={a.mime} name={a.name} />
+              </span>
+              <span className="an">
+                <b>{a.name}</b>
+                <span>{fmtSize(a.size)}</span>
+              </span>
+            </button>
+          ) : (
+            <FileChipLink agent={agent} a={a} />
+          )}
+          {(a.mime === "application/pdf" || /\.pdf$/i.test(a.name)) && <ChatPreview agent={agent} pdf={a.path} />}
+        </Fragment>
+      ))}
     </div>
   );
 }

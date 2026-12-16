@@ -1,0 +1,29 @@
+.image-strip { min-width: 0; max-width: 100%; margin: 4px 0 8px; }
+.strip-heading { display: flex; gap: 7px; align-items: center; min-height: 26px; color: var(--muted); font-size: var(--fs-14); line-height: 20px; padding: 2px; }
+.strip-heading:hover { color: var(--text); }
+.strip-heading svg:last-child { margin-left: -3px; }
+.strip-heading[aria-expanded="true"] svg:last-child { transform: rotate(90deg); }
+.strip-body { margin: 8px 0 0 9px; padding: 0 0 4px 15px; border-left: 1px solid var(--border2); }
+.strip-rail {
+  position: relative; display: flex; gap: 4px;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  mask-image: linear-gradient(to right, var(--left, #000), #000 16px, #000 calc(100% - 16px), var(--right, #000));
+}
+.strip-rail[data-left] { --left: transparent; }
+.strip-rail[data-right] { --right: transparent; }
+.strip-rail:hover { scrollbar-color: var(--border2) transparent; }
+.strip-rail button {
+  position: relative; display: grid; place-items: center;
+  flex: none; width: 130px; height: 82px; overflow: hidden;
+  background: var(--sunken); color: var(--muted);
+  border-radius: var(--r-10); border: 1px solid var(--border2); cursor: zoom-in;
+}
+.strip-rail button:hover { border-color: var(--muted); }
+.strip-rail button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.strip-rail :is(img, canvas) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.strip-rail button span {
+  position: absolute; bottom: 4px; right: 4px; padding: 0 5px;
+  font-size: var(--fs-10); line-height: 16px; font-variant-numeric: tabular-nums;
+  background: rgba(0, 0, 0, .6); color: #fff; border-radius: var(--r-4);
+}

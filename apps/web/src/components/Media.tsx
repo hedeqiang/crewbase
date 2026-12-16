@@ -105,11 +105,29 @@ function ImageFile({ agent, f, onOpen, label }: { agent: string; f: MediaFile; o
   );
 }
 
-/** Full size, one at a time: ← → (or the buttons) between them. */
-function Viewer({ agent, files, at, setAt }: { agent: string; files: MediaFile[]; at: number; setAt: (i: number | null) => void }) {
+type Navigation = { at: number; setAt: (i: number | null) => void };
+
+export function Viewer({ agent, files, at, setAt }: Navigation & { agent: string; files: { path: string }[] }) {
   const f = files[at];
   const src = useRawURL(agent, f.path);
-  const n = files.length;
+  return (
+    <Lightbox path={f.path} src={src} n={files.length} at={at} setAt={setAt}>
+      {src && <img key={f.path} className="mvimg" src={src} alt="" />}
+      {files.length > 1 && (
+        <div className="mvthumbs">
+          {files.map((x, i) => (
+            <Thumb key={x.path} agent={agent} f={x} on={i === at} onClick={() => setAt(i)} />
+          ))}
+        </div>
+      )}
+    </Lightbox>
+  );
+}
+
+/** Full size, one at a time: ← → (or the buttons) between them. */
+export function Lightbox({ path, src, n, at, setAt, children, pdf }: Navigation & {
+  path: string; src?: string; n: number; children: React.ReactNode; pdf?: boolean;
+}) {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (isComposing(e)) return;
@@ -117,14 +135,17 @@ function Viewer({ agent, files, at, setAt }: { agent: string; files: MediaFile[]
         e.preventDefault();
         e.stopPropagation();
         setAt(null);
-      } else if (e.key === "ArrowRight" && n > 1) setAt((at + 1) % n);
-      else if (e.key === "ArrowLeft" && n > 1) setAt((at + n - 1) % n);
+      } else if (n > 1 && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+        e.preventDefault();
+        e.stopPropagation();
+        setAt((at + (e.key === "ArrowRight" ? 1 : n - 1)) % n);
+      }
     };
     window.addEventListener("keydown", on, true);
     return () => window.removeEventListener("keydown", on, true);
   }, [at, n, setAt]);
   return createPortal(
-    <div className="mviewer" role="dialog" aria-modal="true" aria-label={t("media.viewer")} onMouseDown={(e) => e.target === e.currentTarget && setAt(null)}>
+    <div className={pdf ? "mviewer pdf" : "mviewer"} role="dialog" aria-modal="true" aria-label={pdf ? fileName(path) : t("media.viewer")} onMouseDown={(e) => e.target === e.currentTarget && setAt(null)}>
       <div className="mvbar">
         {n > 1 && (
           <span className="mvn">
@@ -133,7 +154,7 @@ function Viewer({ agent, files, at, setAt }: { agent: string; files: MediaFile[]
         )}
         <span className="sp" />
         {src && (
-          <a className="mvbtn" href={src} download={fileName(f.path)} title={t("media.download")} aria-label={t("media.download")}>
+          <a className="mvbtn" href={src} download={fileName(path)} title={t("media.download")} aria-label={t("media.download")}>
             <Download size={16} />
           </a>
         )}
@@ -144,7 +165,7 @@ function Viewer({ agent, files, at, setAt }: { agent: string; files: MediaFile[]
           aria-label={t("media.openInFiles")}
           onClick={() => {
             setAt(null);
-            openInFiles(f.path);
+            openInFiles(path);
           }}
         >
           <FolderOpen size={16} />
@@ -158,29 +179,22 @@ function Viewer({ agent, files, at, setAt }: { agent: string; files: MediaFile[]
           <ChevronLeft size={22} />
         </button>
       )}
-      {src && <img key={f.path} className="mvimg" src={src} alt="" onMouseDown={(e) => e.stopPropagation()} />}
+      {children}
       {n > 1 && (
         <button type="button" className="mvnav next" aria-label={t("media.next")} onClick={() => setAt((at + 1) % n)}>
           <ChevronRight size={22} />
         </button>
-      )}
-      {n > 1 && (
-        <div className="mvthumbs">
-          {files.map((x, i) => (
-            <Thumb key={x.path} agent={agent} f={x} on={i === at} onClick={() => setAt(i)} />
-          ))}
-        </div>
       )}
     </div>,
     document.body,
   );
 }
 
-function Thumb({ agent, f, on, onClick }: { agent: string; f: MediaFile; on: boolean; onClick: () => void }) {
+function Thumb({ agent, f, on, onClick }: { agent: string; f: { path: string }; on: boolean; onClick: () => void }) {
   const src = useRawURL(agent, f.path);
   return (
     <button type="button" className={"mvthumb" + (on ? " on" : "")} onClick={onClick} aria-pressed={on}>
-      {src && <img src={src} alt="" />}
+      {src && <img src={src} alt="" loading="lazy" />}
     </button>
   );
 }

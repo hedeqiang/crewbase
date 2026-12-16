@@ -11,11 +11,13 @@
 //    (StreamMarkdown's pace); when the reply starts it settles into a
 //    one-line 思考了 N 秒 row that stays, and opens in place
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Brain, Check, ChevronRight, CircleMinus, CircleX, Hand, Search as SearchIcon } from "lucide-react";
 import { t } from "../../i18n";
 import type { Step } from "../../projection";
 import type { TlItem } from "./turnView";
+import { stepImages } from "../../lib/stepImages";
+import { ChatPreview } from "../Attachments";
 import { Markdown } from "../Markdown";
 import { StreamMarkdown, reducedMotion, usePacedLength } from "../StreamMarkdown";
 import { durLabel, outcome, StepRow, useTick, workSummary } from "./steps";
@@ -169,8 +171,8 @@ function RollWindow({ text }: { text: string }) {
 /** Items shown at the end of a running segment; older ones fold. */
 const TAIL = 6;
 
-function Item({ x, live, agent, suppressDsCard }: { x: TlItem; live: boolean; agent?: string; suppressDsCard?: boolean }) {
-  if (x.k === "step") return <StepRow s={x.s} agent={agent} live={live} suppressDsCard={suppressDsCard} />;
+function Item({ x, live, suppressDsCard }: { x: TlItem; live: boolean; suppressDsCard?: boolean }) {
+  if (x.k === "step") return <StepRow s={x.s} live={live} suppressDsCard={suppressDsCard} />;
   if (x.k === "think") return <ThoughtRow text={x.text} ms={thoughtMs(x.agent, x.text, x.ms)} />;
   return (
     <div className={"tlitem narr" + (live ? " fresh" : "")}>
@@ -210,11 +212,27 @@ function segSummary(items: TlItem[], steps: Step[]): string {
   return parts.join(" · ");
 }
 
+type SegmentProps = { items: TlItem[]; live: boolean; active?: boolean; tail?: ReactNode; after?: boolean; suppressDsCard?: boolean };
+
 /** One segment: a header line that opens and closes it, then its items in
  *  order. live: the turn is running; active: and this is where it is now
  *  (tail: what is happening at the end, the live thought); after: the turn
  *  went on past it (a failure it recovered from is a pill, not the mark). */
-export function Segment({ items, live, active, agent, tail, after, suppressDsCard }: { items: TlItem[]; live: boolean; active?: boolean; agent?: string; tail?: ReactNode; after?: boolean; suppressDsCard?: boolean }) {
+export function Segment({ agent, ...props }: SegmentProps & { agent?: string }) {
+  const { steps, images, pdfs } = useMemo(() => {
+    const steps = props.items.flatMap((x) => (x.k === "step" ? [x.s] : []));
+    return { steps, ...stepImages(steps) };
+  }, [props.items]);
+  return (
+    <>
+      <SegmentDetails {...props} steps={steps} />
+      {agent && images.length > 0 && <ChatPreview agent={agent} images={images} viewed />}
+      {agent && pdfs.map((path) => <ChatPreview key={path} agent={agent} pdf={path} />)}
+    </>
+  );
+}
+
+function SegmentDetails({ items, steps, live, active, tail, after, suppressDsCard }: SegmentProps & { steps: Step[] }) {
   const [mode, setMode] = useState<"tail" | "open" | "closed">(live ? "tail" : "closed");
   // one item needs no header line, unless more is coming (a header that
   // appeared later would push what is on screen down); once there, it stays
@@ -223,11 +241,10 @@ export function Segment({ items, live, active, agent, tail, after, suppressDsCar
   if (!head.current)
     return (
       <div className={"tl" + (tail ? "" : " solo")}>
-        <Item x={items[0]} live={live} agent={agent} suppressDsCard={suppressDsCard} />
+        <Item x={items[0]} live={live} suppressDsCard={suppressDsCard} />
         {tail}
       </div>
     );
-  const steps = items.flatMap((x) => (x.k === "step" ? [x.s] : []));
   const unfinished = steps.some((s) => !s.result && !s.awaiting);
   const running = live && unfinished;
   const awaiting = steps.some((s) => s.awaiting);
@@ -274,7 +291,7 @@ export function Segment({ items, live, active, agent, tail, after, suppressDsCar
         </button>
       )}
       {shown.map((x) => (
-        <Item key={x.id} x={x} live={live} agent={agent} suppressDsCard={suppressDsCard} />
+        <Item key={x.id} x={x} live={live} suppressDsCard={suppressDsCard} />
       ))}
       {tail}
     </div>

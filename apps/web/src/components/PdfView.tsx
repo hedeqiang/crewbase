@@ -8,16 +8,13 @@ import { useRawURL } from "../api";
 import { t } from "../i18n";
 import type { PDFDocumentProxy, PDFPageProxy } from "../lib/pdf";
 import { errMsg } from "../lib/errors";
-
-type Lib = typeof import("../lib/pdf");
-let lib: Promise<Lib> | null = null;
-const loadLib = () => (lib ??= import("../lib/pdf"));
+import { usePdfDocument } from "../lib/usePdfDocument";
 
 const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
 export function PdfView({ agent, path }: { agent: string; path: string }) {
   const src = useRawURL(agent, path);
-  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
+  const { doc, err: loadError } = usePdfDocument(src);
   const [sizes, setSizes] = useState<{ w: number; h: number }[]>([]);
   const [err, setErr] = useState("");
   const [zoom, setZoom] = useState<number | "fit">("fit");
@@ -26,32 +23,22 @@ export function PdfView({ agent, path }: { agent: string; path: string }) {
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!src) return;
-    let gone = false;
-    let opened: PDFDocumentProxy | null = null;
-    setDoc(null);
+    setSizes([]);
     setErr("");
+    if (!doc) return;
+    let gone = false;
     (async () => {
-      const [{ openPdf }, res] = await Promise.all([loadLib(), fetch(src)]);
-      if (!res.ok) throw new Error(res.status === 400 ? t("pdf.tooLarge") : `HTTP ${res.status}`);
-      const d = await openPdf(new Uint8Array(await res.arrayBuffer()));
-      opened = d;
       // every page's size first, so the pages hold their place while they render
       const ss: { w: number; h: number }[] = [];
-      for (let i = 1; i <= d.numPages; i++) {
+      for (let i = 1; i <= doc.numPages; i++) {
         if (gone) break;
-        const v = (await d.getPage(i)).getViewport({ scale: 1 });
+        const v = (await doc.getPage(i)).getViewport({ scale: 1 });
         ss.push({ w: v.width, h: v.height });
       }
-      if (gone) return void d.loadingTask.destroy();
-      setSizes(ss);
-      setDoc(d);
-    })().catch((e) => !gone && setErr(e?.name === "PasswordException" ? t("pdf.locked") : errMsg(e)));
-    return () => {
-      gone = true;
-      void opened?.loadingTask.destroy();
-    };
-  }, [src]);
+      if (!gone) setSizes(ss);
+    })().catch((e) => !gone && setErr(errMsg(e)));
+    return () => { gone = true; };
+  }, [doc]);
 
   // the width to fit
   useEffect(() => {
@@ -104,11 +91,11 @@ export function PdfView({ agent, path }: { agent: string; path: string }) {
     e.clipboardData.setData("text/plain", text.replace(/[\u2E80-\u2FDF]/g, (c) => c.normalize("NFKC")));
   };
 
-  if (err)
+  if (err || loadError)
     return (
       <div className="fxmsg small">
         {t("pdf.failed")}
-        <span className="muted"> · {err}</span>
+        <span className="muted"> · {loadError || err}</span>
       </div>
     );
   return (
@@ -130,7 +117,7 @@ export function PdfView({ agent, path }: { agent: string; path: string }) {
         </button>
       </div>
       <div className="pdfpages" ref={box} onScroll={onScroll} tabIndex={0} onCopy={copy}>
-        {!doc ? (
+        {!doc || !sizes.length ? (
           <div className="pdfph" />
         ) : (
           sizes.map((s, i) => <Page key={i} doc={doc} n={i + 1} w={s.w} h={s.h} scale={scale} root={box} />)
