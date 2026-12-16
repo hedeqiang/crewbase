@@ -48,6 +48,8 @@ func (h *handlers) sshWorkspace(ctx context.Context, r *gateway.Request) (any, e
 			pool.Stop(b.Terminal)
 		}
 		return pool.Live(), nil
+	case "forget":
+		result, err = true, h.ssh.Forget(b.Target)
 	case "current":
 		return h.ssh.Current(a.ID(), b.Session), nil
 	case "connect":

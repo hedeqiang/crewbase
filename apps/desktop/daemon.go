@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/hedeqiang/crewbase/apps/launch"
 	"github.com/hedeqiang/crewbase/apps/web"
 	"github.com/hedeqiang/crewbase/capabilities/approval"
@@ -21,6 +22,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/features/sshwork"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -158,6 +160,7 @@ func (d *daemon) startHost(s *shell, addr string) error {
 		filtered = append(filtered, e)
 	}
 	h := kernel.NewHost(nil)
+	h.Root().MustProvide(sshwork.LoginsKey, sshwork.NewLogins(o.Root, mygo.Secrets.Service(sshwork.KeychainService)))
 	var listening atomic.Value
 	gateway.Listening.Listen(h.Root(), func(a string) { listening.Store(a) })
 	approval.Changed.Listen(h.Root(), func(struct{}) { d.poke() })

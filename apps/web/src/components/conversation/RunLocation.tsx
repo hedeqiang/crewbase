@@ -16,6 +16,9 @@ type Editor = { kind: Machine["kind"]; saved?: Machine };
 
 function loginError(message: string) {
   switch (message) {
+    case "saved SSH login unavailable": return t("run.keychainRead");
+    case "cannot save SSH login in system keychain": return t("run.keychainWrite");
+    case "cannot remove saved SSH login": return t("run.keychainDelete");
     case "SSH authentication failed": return t("run.denied");
     case "cannot unlock SSH private key":
     case "private key requires a passphrase": return t("run.unlock");
@@ -61,16 +64,31 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
   useEffect(() => {
     if (!canSSH || mobile()) return;
     let active = true;
-    const initial = getSSH(session);
-    void API.currentSSH(agent, session).then((binding) => {
-      if (!active || getSSH(session) !== initial) return;
-      if (!binding.id) { setStale(initial?.id ?? ""); return; }
-      if (initial?.id === binding.id) return;
-      const saved = readMachines().find((m) => m.kind === "ssh" && m.address === binding.address && m.port === binding.port && m.dir === binding.dir && (m.auth ?? "local") === (binding.auth ?? "local"));
-      setSSH(session, { kind: "ssh", agent, name: saved?.name || "", ...binding });
-    }).catch(() => { /* Keep the last known target if the daemon is offline. */ });
-    return () => { active = false; };
-  }, [agent, canSSH, session, menu.open]);
+    let timer: number | undefined;
+    async function sync() {
+      const initial = getSSH(session);
+      try {
+        const binding = await API.currentSSH(agent, session);
+        if (!active || getSSH(session) !== initial) return;
+        if (!binding.id) { setStale(initial?.id ?? ""); return; }
+        setStale(binding.state === "failed" ? binding.id : "");
+        if (initial?.id === binding.id) {
+          if (initial.revision !== binding.revision || initial.state !== binding.state || initial.login !== binding.login) {
+            setSSH(session, { ...initial, login: binding.login, revision: binding.revision, state: binding.state });
+            if (initial.revision !== binding.revision) toast(t("run.restored"));
+          }
+          return;
+        }
+        const saved = readMachines().find((m) => m.kind === "ssh" && m.address === binding.address && m.port === binding.port && m.dir === binding.dir && (m.auth ?? "local") === (binding.auth ?? "local"));
+        setSSH(session, { kind: "ssh", agent, name: saved?.name || "", ...binding });
+      } catch { /* Keep the last known target if the daemon is offline. */ }
+      finally {
+        if (active && initial?.login) timer = window.setTimeout(sync, initial.state === "reconnecting" ? 1200 : 3500);
+      }
+    }
+    void sync();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [agent, canSSH, session, menu.open, remote?.login]);
   const [hostname, setHostname] = useState("");
   useEffect(() => {
     if (current !== "cloud" || mobile()) return;
@@ -81,7 +99,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
     return () => { active = false; };
   }, [current]);
   const Icon = current === "local" ? Laptop : current === "cloud" ? Cloud : SquareTerminal;
-  const label = current === "local" ? t("run.local") : current === "cloud" ? t("run.cloud") : "SSH";
+  const label = remote?.state === "reconnecting" ? t("run.retrying") : stale && remote?.id === stale ? t("run.disconnected") : current === "local" ? t("run.local") : current === "cloud" ? t("run.cloud") : "SSH";
   const target = remote ? remote.name || remote.address : current === "local" ? "" : hostname || location.host;
   const title = [t("run.where"), label, remote?.address || hostname, remote?.dir || (target && location.host)].filter(Boolean).join(" · ");
   const remoteWindow = current === "cloud" && !dt && new URLSearchParams(location.search).get("runOn") === current;
@@ -102,6 +120,31 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
     } catch { toast(t("run.storage"), "error"); }
   }
 
+  async function remove(forgetOnly: boolean) {
+    const saved = editor?.saved;
+    if (!saved || busy) return;
+    setBusy(true);
+    try {
+      const list = readMachines();
+      const next = list.filter((m) => machineKey(m) !== machineKey(saved));
+      if (saved.kind === "ssh" && saved.login && (forgetOnly || !next.some((m) => m.kind === "ssh" && m.login === saved.login))) {
+        await API.forgetSSH(agent, session, saved);
+        if (remote?.login === saved.login) setSSH(session, { ...remote, login: undefined, state: undefined });
+      }
+      if (forgetOnly && saved.kind === "ssh") {
+        persist(list.map((m) => m.kind === "ssh" && m.login === saved.login ? { ...m, login: undefined } : m));
+        configure("ssh", { ...saved, login: undefined });
+        toast(t("run.forgotten"));
+      } else {
+        persist(next);
+        edit(null);
+        setScreen("all");
+        menu.setOpen(true);
+      }
+    } catch (e) { setError(loginError((e as Error).message)); }
+    finally { setBusy(false); }
+  }
+
   async function open(machine: Machine, credentials?: SSHCredentials) {
     if (busy) return;
     const url = machineURL(machine);
@@ -115,6 +158,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
         if (remote && stale !== remote.id && !await confirmTerminalExit(remote, session)) return;
         const binding = await API.connectSSH(agent, session, machine, credentials);
         if ("verifyHost" in binding) return binding;
+        machine = { ...machine, fingerprint: binding.fingerprint, login: binding.login };
         setSSH(session, { ...machine, ...binding, agent });
         showFiles();
       } else if (!url) return;
@@ -130,7 +174,15 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
         tab.opener = null;
         tab.location.replace(url);
       }
-      persist(rememberMachine(readMachines(), machine, editor?.saved && machineKey(editor.saved)));
+      const before = readMachines();
+      const next = rememberMachine(before, machine, editor?.saved && machineKey(editor.saved));
+      persist(next);
+      for (const old of before) {
+        if (old.kind === "ssh" && old.login && !next.some((m) => m.kind === "ssh" && m.login === old.login)) {
+          try { await API.forgetSSH(agent, session, old); }
+          catch { toast(t("run.keychainDelete"), "error"); }
+        }
+      }
       edit(null);
     } catch (e) {
       setError(machine.kind === "ssh" ? loginError((e as Error).message) : t("run.cloudFailed"));
@@ -162,7 +214,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
 
   function reconnect(machine: Machine) {
     configure(machine.kind, machine);
-    if (machine.kind === "cloud" || !machine.auth || machine.auth === "local") void open(machine);
+    if (machine.kind === "cloud" || !machine.auth || machine.auth === "local" || machine.login) void open(machine);
   }
 
   function toggle() {
@@ -211,6 +263,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
               {remote && <button type="button" role="menuitemradio" aria-checked="false" className="mi" disabled={locked || busy} onClick={() => void local()}><Laptop size={17} />{t("run.local")}</button>}
               {currentRow}
               {remote && stale === remote.id && <button className="mi" type="button" disabled={locked} onClick={() => reconnect(sshProfile(remote))}><SquareTerminal size={16} />{t("run.reconnect")}</button>}
+              {remote?.state === "reconnecting" && <div className="run-note" role="status">{t("run.reconnectNote")}</div>}
               {locked && canSSH && <div className="run-note">{t("run.locked")}</div>}
               {remoteWindow ? (
                 <div className="run-note">{t("run.return")}</div>
@@ -249,14 +302,9 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
           )}
         </div>
       </Popover>
-      {editor && <MachineDialog {...editor} busy={busy} error={error} onOpen={open} clearError={() => setError("")}
+      {editor && <MachineDialog key={editor.saved?.kind === "ssh" ? editor.saved.login : undefined} {...editor} busy={busy} error={error} onOpen={open} clearError={() => setError("")}
         onClose={() => { if (!busy) { edit(null); menu.anchor?.focus(); } }}
-        onRemove={() => {
-          persist(readMachines().filter((m) => !editor.saved || machineKey(m) !== machineKey(editor.saved)));
-          edit(null);
-          setScreen("all");
-          menu.setOpen(true);
-        }} />}
+        onForget={() => void remove(true)} onRemove={() => void remove(false)} />}
     </>
   );
 }

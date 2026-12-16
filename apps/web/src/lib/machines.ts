@@ -1,10 +1,10 @@
 export type SSHAuth = "local" | "password" | "key" | "certificate";
-export type SSHCredentials = { password?: string; privateKey?: string; passphrase?: string; certificate?: string };
+export type SSHCredentials = { remember?: boolean; password?: string; privateKey?: string; passphrase?: string; certificate?: string };
 export type HostChallenge = { verifyHost: string; algorithm: string };
 
 export type Machine =
   | { kind: "cloud"; address: string; name: string }
-  | { kind: "ssh"; address: string; name: string; port: number; dir: string; auth?: SSHAuth; fingerprint?: string };
+  | { kind: "ssh"; address: string; name: string; port: number; dir: string; auth?: SSHAuth; login?: string; fingerprint?: string };
 
 export const loopback = (host: string) => ["localhost", "127.0.0.1", "[::1]"].includes(host);
 
@@ -30,6 +30,7 @@ const validPort = (n: number) => Number.isInteger(n) && n > 0 && n <= 65535;
 export function validSSH(m: Extract<Machine, { kind: "ssh" }>) {
   return ["local", "password", "key", "certificate"].includes(m.auth ?? "local") &&
     (!m.auth || m.auth === "local" || m.address.includes("@")) &&
+    (m.login === undefined || (typeof m.login === "string" && /^[A-Z2-7]{26}$/.test(m.login) && !!m.fingerprint && !!m.auth && m.auth !== "local")) &&
     (m.fingerprint === undefined || /^SHA256:[A-Za-z0-9+/]{43}$/.test(m.fingerprint)) &&
     sshAddress(m.address) && (m.port === 0 || validPort(m.port)) && typeof m.dir === "string" && !!m.dir.trim();
 }
@@ -57,8 +58,8 @@ export function readMachines(): Machine[] {
 }
 
 // Keep storage allowlisted even if a caller passes a richer request object.
-export function sshProfile({ address, name, dir, port, auth, fingerprint }: Extract<Machine, { kind: "ssh" }>) {
-  return { kind: "ssh" as const, address, name, dir, port, auth, fingerprint };
+export function sshProfile({ address, name, dir, port, auth, fingerprint, login }: Extract<Machine, { kind: "ssh" }>) {
+  return { kind: "ssh" as const, address, name, dir, port, auth, fingerprint, ...(login && { login }) };
 }
 
 export function writeMachines(next: Machine[]) {

@@ -2,6 +2,7 @@ package sshwork
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
@@ -16,6 +17,9 @@ import (
 
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
+
+	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
 )
 
 func fixtureKey(t *testing.T) (ssh.Signer, ed25519.PrivateKey) {
@@ -198,5 +202,50 @@ func TestPasswordWorkspace(t *testing.T) {
 	target.Fingerprint = ""
 	if _, err := connect(password); err != nil {
 		t.Fatal("known host refused", err)
+	}
+	s.Logins = NewLogins(home, memoryKeychain{})
+	saved, err := s.Connect(t.Context(), "agent", "session", target, Credentials{Password: password, Remember: true})
+	if err != nil || saved.Login == "" || saved.Fingerprint == "" {
+		t.Fatal("failed to remember verified login", err)
+	}
+	before := attempts.Load()
+	original := s.lookup("agent", "session", saved.ID)
+	_ = original.client.Close()
+	<-original.client.done
+	if status := s.Current("agent", "session"); status.State != "reconnecting" {
+		t.Fatal("missing retry state")
+	}
+	if _, _, ok := s.Target("agent", "session", saved.ID); !ok {
+		t.Fatal("lost target while reconnecting")
+	}
+	store, err := session.NewStore(nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, err := store.Create(session.Meta{ID: "session", Kind: "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	list, err := s.Execute(ctx, tools.Call{Agent: "agent", Session: ss, Remote: saved.ID, Name: "list_dir"})
+	if err != nil || list.IsError {
+		t.Fatal("agent failed to wait for the restored SSH workspace", list.Content, err)
+	}
+	current := s.Current("agent", "session")
+	if current.Revision != 1 || current.ID != saved.ID || current.State != "" || attempts.Load() != before+1 {
+		t.Fatal("failed to restore the exact binding")
+	}
+	if _, err := s.Do(t.Context(), "agent", "session", saved.ID, Request{Action: "list"}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Forget(saved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Connect(t.Context(), "agent", "session", saved, Credentials{}); !errors.Is(err, errLoad) {
+		t.Fatal("used forgotten login")
+	}
+	if s.Current("agent", "session").Login != "" {
+		t.Fatal("forgotten login still active")
 	}
 }

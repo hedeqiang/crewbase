@@ -53,3 +53,10 @@
   .ssh-identities { grid-template-columns: minmax(0, 1fr); }
   .ssh-auth button { flex-direction: column; gap: 3px; padding: 5px 0; font-size: var(--fs-12); }
 }
+.ssh-remember label, .ssh-stored, .ssh-stored span { display: flex; align-items: center; gap: 7px; }
+.ssh-remember label { cursor: pointer; }
+.ssh-remember input { margin: 0; accent-color: var(--accent); }
+.ssh-remember p { margin: 4px 0 0 20px; color: var(--muted); }
+.ssh-stored { flex-wrap: wrap; background: var(--active); border-radius: var(--r-12); padding: 10px; }
+.ssh-stored span { flex: 1; font-size: var(--fs-13); white-space: nowrap; }
+.ssh-stored .ghost { color: var(--danger-text); }

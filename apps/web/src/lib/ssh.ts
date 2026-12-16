@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { sshProfile, type Machine } from "./machines";
 
-export type Remote = Extract<Machine, { kind: "ssh" }> & { id: string; agent: string };
+export type Remote = Extract<Machine, { kind: "ssh" }> & { id: string; agent: string; revision?: number; state?: "reconnecting" | "failed" };
 export type RemoteEntry = { name: string; dir: boolean; size: number };
 export type RemoteFile = { content: string; version: string };
 export type RemoteResult = RemoteFile & { entries?: RemoteEntry[]; code: number };
@@ -29,7 +29,7 @@ export function getSSH(session: string) {
 export function setSSH(session: string, remote: Remote | null) {
   bindings.set(session, remote);
   try {
-    if (remote) localStorage.setItem(key(session), JSON.stringify({ ...sshProfile(remote), agent: remote.agent, id: remote.id }));
+    if (remote) localStorage.setItem(key(session), JSON.stringify({ ...sshProfile(remote), agent: remote.agent, id: remote.id, revision: remote.revision }));
     else localStorage.removeItem(key(session));
   } catch { /* The in-memory binding still applies. */ }
   listeners.forEach((notify) => notify());

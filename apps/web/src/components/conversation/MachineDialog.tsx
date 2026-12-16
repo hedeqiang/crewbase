@@ -17,9 +17,10 @@ type Props = {
   clearError: () => void;
   onClose: () => void;
   onRemove: () => void;
+  onForget: () => void;
 };
 
-export default function MachineDialog({ kind, saved, busy, error, onOpen, clearError, onClose, onRemove }: Props) {
+export default function MachineDialog({ kind, saved, busy, error, onOpen, clearError, onClose, onRemove, onForget }: Props) {
   const ssh = kind === "ssh";
   const config = saved?.kind === "ssh" ? saved : null;
   const [auth, setAuth] = useState<SSHAuth>(config?.auth ?? "local");
@@ -28,6 +29,9 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
   const [challenge, setChallenge] = useState<HostChallenge>();
   const [trusted, setTrusted] = useState(config);
   const [fileError, setFileError] = useState("");
+  const [remember, setRemember] = useState(false);
+  const [replace, setReplace] = useState(false);
+  const [forgetLogin, setForgetLogin] = useState(false);
   const [reading, setReading] = useState(false);
   const pending = busy || reading;
   const [name, setName] = useState(saved?.name || "");
@@ -38,8 +42,9 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
   const target = address.trim();
   const number = port === "" ? 0 : parsePort(port);
   const fingerprint = direct && target === trusted?.address && number === trusted.port ? trusted.fingerprint : undefined;
+  const login = !replace && direct && config && auth === config.auth && target === config.address && number === config.port ? config.login : undefined;
   const machine: Machine = ssh
-    ? { kind, address: target, name: name.trim(), port: number, dir: dir.trim() || "~", auth, fingerprint }
+    ? { kind, address: target, name: name.trim(), port: number, dir: dir.trim() || "~", auth, fingerprint, login }
     : { kind, address: cloudOrigin(target) || "", name: name.trim() };
   const valid = machine.kind === "ssh" ? validSSH(machine) : !!machine.address;
   const message = invalid && !valid
@@ -55,8 +60,8 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
     setReading(true);
     setChallenge(undefined);
     try {
-      const credentials = ssh ? await readCredentials(auth, new FormData(form)) : undefined;
-      const result = await onOpen(profile, credentials);
+      const credentials = ssh && !login ? await readCredentials(auth, new FormData(form)) : undefined;
+      const result = await onOpen(profile, credentials && remember ? { ...credentials, remember: true } : credentials);
       if (result) setChallenge(result);
     } catch (err) { setFileError((err as Error).message); }
     finally { setReading(false); }
@@ -80,7 +85,7 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
             {(Object.keys(modes) as SSHAuth[]).map((mode) => {
               const Symbol = modes[mode];
               return <button type="button" key={mode} aria-pressed={mode === auth} onClick={() => {
-                setAuth(mode); clearError(); setInvalid(false); setFileError(""); setForget(false);
+                setAuth(mode); setRemember(false); setForgetLogin(false); clearError(); setInvalid(false); setFileError(""); setForget(false);
               }}><Symbol size={15} />{t(authLabels[mode])}</button>;
             })}
           </div>}
@@ -91,7 +96,18 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
             </label>
             {ssh && <label>{t("run.port")}<input className="fi" inputMode="numeric" maxLength={5} placeholder={direct ? "22" : t("run.auto")} value={port} onChange={(e) => setPort(e.target.value)} /></label>}
           </div>
-          {ssh && <CredentialFields key={auth} mode={auth} />}
+          {login ? <div className="ssh-stored">
+            <span><LockKeyhole size={15} />{t("run.stored")}</span>
+            <button className="btn" type="button" onClick={() => { setReplace(true); setRemember(true); clearError(); }}>{t("run.replace")}</button>
+            <button type="button" className="btn ghost" onClick={() => forgetLogin ? onForget() : setForgetLogin(true)}>
+              {t(forgetLogin ? "run.confirmForget" : "run.forgetLogin")}
+            </button>
+          </div> : ssh && <CredentialFields key={auth} mode={auth} />}
+          {direct && !login && <div className="ssh-remember">
+            <label><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              {t(auth === "password" ? "run.rememberPassword" : "run.rememberKey")}</label>
+            <p>{t(remember ? auth === "password" ? "run.autoReconnect" : "run.sealIdentity" : "run.sessionOnly")}</p>
+          </div>}
           {ssh && <label>{t("run.dir")}<input className="fi" autoComplete="off" spellCheck={false} placeholder="~/projects/app" value={dir} onChange={(e) => setDir(e.target.value)} /></label>}
           <label>{t("run.name")}<input className="fi" placeholder={t("run.example")} value={name} maxLength={48} onChange={(e) => setName(e.target.value)} /></label>
         </fieldset>

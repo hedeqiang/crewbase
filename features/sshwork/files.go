@@ -260,6 +260,9 @@ func (s *Service) Execute(ctx context.Context, call tools.Call) (tools.Result, e
 	if err := call.Decode(&opts); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
+	if err := s.waitForConnection(ctx, call.Agent, call.Session.ID(), call.Remote); err != nil {
+		return tools.Errorf("%v", err), nil
+	}
 	r := opts.Request
 	switch call.Name {
 	case "list_dir":

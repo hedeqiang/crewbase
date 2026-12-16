@@ -48,7 +48,6 @@ export function CredentialFields({ mode }: { mode: SSHAuth }) {
       {mode === "certificate" && <IdentityFile certificate />}
     </div>}
     <Secret password={mode === "password"} />
-    <p>{t("run.sessionOnly")}</p>
   </>;
 }
 

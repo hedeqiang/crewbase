@@ -47,6 +47,9 @@ func (w *workspace) shellCommand(cwd string) (string, string, error) {
 }
 
 func (w *workspace) close() {
+	if w.cancel != nil {
+		w.cancel()
+	}
 	if w.client != nil {
 		_ = w.client.Close()
 	}

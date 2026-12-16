@@ -29,3 +29,4 @@
 .ssh-dock .term-bar { padding: 4px 12px; }
 .ssh-dock .term-overlay { max-height: 90%; overflow: auto; overflow-wrap: anywhere; }
 .ssh-dock .term-overlay button { flex: none; }
+.ssh-connection-note { padding: 12px 14px; color: var(--text2); font-size: var(--fs-13); line-height: 1.6; }

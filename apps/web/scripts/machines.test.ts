@@ -42,3 +42,13 @@ test("SSH profiles preserve the login method without persisting credentials", ()
   const request = { ...profile, credentials: { password: "secret" }, privateKey: "key", passphrase: "phrase", certificate: "cert" };
   assert.deepEqual(sshProfile(request), profile);
 });
+
+test("only opaque login references bound to a pinned SSH profile can be remembered", () => {
+  const saved = { ...ssh, auth: "password", login: "A".repeat(26), fingerprint: "SHA256:" + "B".repeat(43) } as const;
+  assert.equal(validSSH(saved), true);
+  assert.equal(validSSH({ ...saved, auth: "local" }), false);
+  assert.equal(validSSH({ ...saved, fingerprint: undefined }), false);
+  assert.equal(validSSH({ ...saved, login: "user input" }), false);
+  const request = { ...saved, remember: true, credentials: { password: "sample" }, password: "sample" };
+  assert.deepEqual(sshProfile(request), saved);
+});

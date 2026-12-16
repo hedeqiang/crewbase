@@ -10,15 +10,17 @@ import (
 	"strings"
 
 	"github.com/hedeqiang/crewbase/bundles"
+	"github.com/hedeqiang/crewbase/features/sshwork"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
 // Options select what to run.
 type Options struct {
-	Profile string
-	Root    string   // data dir, default ~/.crewbase
-	Patches []string // extra --patch files
-	Addr    string   // override gateway address
+	SSHKeychain sshwork.Keychain
+	Profile     string
+	Root        string   // data dir, default ~/.crewbase
+	Patches     []string // extra --patch files
+	Addr        string   // override gateway address
 }
 
 // DefaultRoot returns ~/.crewbase (or $CREWBASE_HOME).
@@ -137,6 +139,9 @@ func Start(o Options) (*kernel.Host, error) {
 		return nil, err
 	}
 	h := kernel.NewHost(nil)
+	if o.SSHKeychain != nil {
+		h.Root().MustProvide(sshwork.LoginsKey, sshwork.NewLogins(o.Root, o.SSHKeychain))
+	}
 	if err := h.ApplyEntries(entries); err != nil {
 		// keep running: failed plugins are visible in `crew plugins`
 		h.Log().Warn("some plugins failed", "err", err)

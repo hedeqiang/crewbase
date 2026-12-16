@@ -176,9 +176,11 @@ export const API = {
       session, id: remote.id, action: stop ? "stop-terminal" : "terminals", terminal: stop,
     }),
   currentSSH: (id: string, session: string) =>
-    api<Pick<Remote, "id" | "address" | "port" | "dir" | "auth" | "fingerprint">>("POST", `/api/agents/${enc(id)}/ssh`, { session, action: "current" }),
+    api<Omit<Remote, "agent" | "kind" | "name">>("POST", `/api/agents/${enc(id)}/ssh`, { session, action: "current" }),
   connectSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>, credentials?: SSHCredentials) =>
-    api<Pick<Remote, "id" | "dir"> | HostChallenge>("POST", `/api/agents/${enc(id)}/ssh`, { ...machine, credentials, session, action: "connect" }),
+    api<Omit<Remote, "agent" | "kind" | "name"> | HostChallenge>("POST", `/api/agents/${enc(id)}/ssh`, { ...machine, credentials, session, action: "connect" }),
+  forgetSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>) =>
+    api<boolean>("POST", `/api/agents/${enc(id)}/ssh`, { ...machine, session, action: "forget" }),
   changeSSHRoot: (remote: Remote, session: string, dir: string) =>
     api<Pick<Remote, "id" | "dir">>("POST", `/api/agents/${enc(remote.agent)}/ssh`, { session, id: remote.id, dir, action: "root" }),
   ssh: (remote: Remote, session: string, action: "list" | "read" | "write" | "exec" | "disconnect", args?: { path?: string; command?: string; version?: string; content?: string }, signal?: AbortSignal) =>

@@ -14,9 +14,10 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-// Credentials belong only to the local owner's connect request. They never
-// become part of a Target, a tool call, an environment variable or a file.
+// Credentials enter only via the local owner’s connect request. Never include
+// them in a Target, tool call, subprocess or log.
 type Credentials struct {
+	Remember    bool   `json:"remember,omitempty"`
 	Password    string `json:"password"`
 	PrivateKey  string `json:"privateKey"`
 	Passphrase  string `json:"passphrase"`
@@ -118,7 +119,8 @@ func hostVerifier(pin string) (ssh.HostKeyCallback, error) {
 
 type transport struct {
 	*ssh.Client
-	done chan struct{}
+	fingerprint string
+	done        chan struct{}
 }
 
 func (c *transport) disconnected() bool {
@@ -151,7 +153,14 @@ func dial(ctx context.Context, t Target, c Credentials) (*transport, error) {
 	if err != nil {
 		return nil, err
 	}
-	cfg := &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{method}, HostKeyCallback: verify}
+	var fingerprint string
+	cfg := &ssh.ClientConfig{User: user, Auth: []ssh.AuthMethod{method}, HostKeyCallback: func(addr string, remote net.Addr, key ssh.PublicKey) error {
+		if err := verify(addr, remote, key); err != nil {
+			return err
+		}
+		fingerprint = ssh.FingerprintSHA256(key)
+		return nil
+	}}
 	defer clear(cfg.Auth)
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -172,7 +181,7 @@ func dial(ctx context.Context, t Target, c Credentials) (*transport, error) {
 		return nil, err
 	}
 	_ = conn.SetDeadline(time.Time{})
-	client := &transport{ssh.NewClient(cc, chans, reqs), make(chan struct{})}
+	client := &transport{Client: ssh.NewClient(cc, chans, reqs), fingerprint: fingerprint, done: make(chan struct{})}
 	go keepAlive(client)
 	return client, nil
 }

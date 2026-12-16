@@ -24,6 +24,7 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
   const agent = useStore((s) => s.agents[remote.agent]);
   const locked = agent?.status === "running" || agent?.status === "waiting" || !!agent?.queue.length;
   const wasLocked = useRef(locked);
+  const lastConnection = useRef(remote.revision);
   const dirty = file && (!file.version || file.text !== file.content);
   const cwd = dir ? remote.dir.replace(/\/$/, "") + "/" + dir : remote.dir;
   const update = (next: Draft | null) => {
@@ -33,7 +34,11 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
   };
   useEffect(() => {
     const ctl = new AbortController();
-    const finished = wasLocked.current && !locked;
+    if (remote.state) return;
+    const restored = lastConnection.current !== remote.revision;
+    lastConnection.current = remote.revision;
+    if (restored) setError("");
+    const finished = restored || (wasLocked.current && !locked);
     wasLocked.current = locked;
     if (file && !dirty && finished) {
       API.ssh(remote, session, "read", { path: file.path }, ctl.signal).then(({ content, version }) => {
@@ -94,7 +99,7 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
   return <section className="ssh-work">
     <header>
       <SquareTerminal size={17} /><strong title={remote.address}>{remote.address}</strong>
-      <span>SSH</span>
+      <span>{t(remote.state === "reconnecting" ? "run.retrying" : remote.state === "failed" ? "run.disconnected" : "run.sshLabel")}</span>
       <button className="ib" title={t("common.close")} onClick={() => setState({ panelOpen: false })}><PanelRightClose size={16} /></button>
     </header>
     <div className="ssh-browser" hidden={full}>

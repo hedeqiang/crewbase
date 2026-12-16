@@ -21,6 +21,9 @@ import (
 )
 
 type Target struct {
+	Login       string `json:"login,omitempty"`
+	Revision    int    `json:"revision,omitempty"`
+	State       string `json:"state,omitempty"`
 	ID          string `json:"id"`
 	Auth        string `json:"auth,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -31,19 +34,23 @@ type Target struct {
 
 type workspace struct {
 	Target
-	client    *transport
-	agent     string
-	mu        sync.Mutex
-	reads     map[string]string
-	terminals *terminal.Service
-	agentMu   sync.Mutex
+	client            *transport
+	cancel            context.CancelFunc
+	reconnectDone     <-chan struct{}
+	failed, forgotten bool // protected by Service.mu
+	agent             string
+	mu                sync.Mutex
+	reads             map[string]string
+	terminals         *terminal.Service
+	agentMu           sync.Mutex
 }
 
 // IDs are scoped to one agent and conversation. Switching targets revokes
 // the old ID; an already queued turn can never be redirected to another host.
 type Service struct {
-	mu   sync.Mutex
-	work map[string]*workspace
+	Logins *Logins
+	mu     sync.Mutex
+	work   map[string]*workspace
 }
 
 func (s *Service) lookup(agent, session, id string) *workspace {
@@ -59,8 +66,21 @@ func (s *Service) lookup(agent, session, id string) *workspace {
 func (s *Service) Current(agent, session string) Target {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if w := s.work[session]; w != nil && w.agent == agent && !w.client.disconnected() {
-		return w.Target
+	if w := s.work[session]; w != nil && w.agent == agent {
+		t := w.Target
+		if w.forgotten {
+			t.Login = ""
+		}
+		if w.client.disconnected() {
+			if t.Login == "" {
+				return Target{}
+			}
+			t.State = "reconnecting"
+			if w.failed {
+				t.State = "failed"
+			}
+		}
+		return t
 	}
 	return Target{}
 }
@@ -72,15 +92,17 @@ func (s *Service) Active(session string) bool {
 }
 
 func (s *Service) Target(agent, session, id string) (string, string, bool) {
-	w := s.lookup(agent, session, id)
-	if w == nil {
+	// A reconnecting binding is still remote. A new tool call can wait for
+	// that exact connection, while a stale ID can never be retargeted.
+	t := s.Current(agent, session)
+	if t.ID == "" || t.ID != id || t.State == "failed" {
 		return "", "", false
 	}
-	address := w.Address
-	if w.Port != 0 {
-		address += ":" + strconv.Itoa(w.Port)
+	address := t.Address
+	if t.Port != 0 {
+		address += ":" + strconv.Itoa(t.Port)
 	}
-	return address, w.Dir, true
+	return address, t.Dir, true
 }
 
 var destination = regexp.MustCompile(`^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
@@ -165,22 +187,52 @@ func (s *Service) Connect(ctx context.Context, agent, session string, t Target, 
 	if err := t.validate(); err != nil {
 		return Target{}, err
 	}
+	t.ID, t.Revision, t.State = rand.Text(), 0, ""
 	w := &workspace{agent: agent}
 	if t.Auth != "" && t.Auth != "local" {
+		if t.Login != "" {
+			if credentials != (Credentials{}) {
+				return Target{}, errors.New("ambiguous SSH login")
+			}
+			saved, err := s.Logins.load(t)
+			if err != nil {
+				return Target{}, err
+			}
+			credentials = saved
+		}
 		client, err := dial(ctx, t, credentials)
 		if err != nil {
 			return Target{}, err
 		}
 		w.client = client
+		t.Fingerprint = client.fingerprint
 	} else {
-		t.Fingerprint = ""
+		t.Fingerprint, t.Login = "", ""
 	}
 	w.Target = t
-	res, err := s.bind(ctx, session, w, nil)
-	if err != nil {
+	if err := w.prepare(ctx); err != nil {
 		w.close()
+		return Target{}, err
 	}
-	return res, err
+	if w.client != nil && credentials.Remember {
+		login, err := s.Logins.save(w.Target, credentials)
+		if err != nil {
+			w.close()
+			return Target{}, err
+		}
+		w.Login = login
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.work == nil {
+		s.work = make(map[string]*workspace)
+	}
+	if prev := s.work[session]; prev != nil {
+		prev.close()
+	}
+	s.work[session] = w
+	s.watch(session, w)
+	return w.Target, nil
 }
 
 // ChangeRoot only transfers the already authenticated transport from the
@@ -196,12 +248,29 @@ func (s *Service) ChangeRoot(ctx context.Context, agent, session, id, dir string
 	}
 	w := &workspace{agent: agent, Target: prev.Target, client: prev.client}
 	w.Dir = resolved
-	return s.bind(ctx, session, w, prev)
+	w.ID = rand.Text()
+	if err := w.prepare(ctx); err != nil {
+		return Target{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.work[session] != prev {
+		return Target{}, errors.New("SSH workspace changed")
+	}
+	if prev.cancel != nil {
+		prev.cancel()
+	}
+	if prev.forgotten {
+		w.Login = ""
+	}
+	prev.terminals.CloseAll()
+	s.work[session] = w
+	s.watch(session, w)
+	return w.Target, nil
 }
 
-func (s *Service) bind(ctx context.Context, session string, w, previous *workspace) (Target, error) {
+func (w *workspace) prepare(ctx context.Context) error {
 	t := w.Target
-	t.ID = rand.Text()
 	if t.Dir == "" || t.Dir == "~" {
 		t.Dir = "."
 	}
@@ -209,7 +278,7 @@ func (s *Service) bind(ctx context.Context, session string, w, previous *workspa
 		t.Dir = "./" + t.Dir[2:]
 	}
 	if strings.ContainsAny(t.Dir, "\x00\r\n") {
-		return Target{}, errors.New("invalid remote directory")
+		return errors.New("invalid remote directory")
 	}
 	err := w.files(ctx, func(c *sftp.Client) error {
 		dir, err := c.RealPath(t.Dir)
@@ -230,20 +299,7 @@ func (s *Service) bind(ctx context.Context, session string, w, previous *workspa
 		return nil
 	})
 	if err != nil {
-		return Target{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.work == nil {
-		s.work = make(map[string]*workspace)
-	}
-	if previous != nil {
-		if s.work[session] != previous {
-			return Target{}, errors.New("SSH workspace changed")
-		}
-		previous.terminals.CloseAll()
-	} else if prev := s.work[session]; prev != nil {
-		prev.close()
+		return err
 	}
 	w.Target = t
 	w.reads = make(map[string]string)
@@ -252,8 +308,7 @@ func (s *Service) bind(ctx context.Context, session string, w, previous *workspa
 	} else {
 		w.terminals = terminal.NewCommandService(w.shell)
 	}
-	s.work[session] = w
-	return t, nil
+	return nil
 }
 
 func (s *Service) Disconnect(agent, session, id string) {

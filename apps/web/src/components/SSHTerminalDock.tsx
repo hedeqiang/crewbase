@@ -33,6 +33,7 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
   const [stopping, setStopping] = useState(false);
 
   useEffect(() => {
+    if (remote.state) return;
     let alive = true;
     const sync = async () => {
       try {
@@ -41,7 +42,9 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
         const existing = Object.fromEntries(Object.entries(live).map(([id, st]) => [id, st.cwd || remote.dir]));
         if (!loaded) {
           const last = remembered(key);
-          if (last === null && !Object.keys(existing).length) existing["1"] = remote.dir;
+          if (last !== "hidden" && !Object.keys(existing).length && (last === null || remote.revision)) {
+            existing[last && slots.includes(last) ? last : "1"] = remote.dir;
+          }
           setActive(last && existing[last] ? last : Object.keys(existing)[0] || "");
           setPaths(existing);
           setLoaded(true);
@@ -54,7 +57,7 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
           });
         }
       } catch (e) {
-        if (alive && !loaded) { setOpen(false); toastError(e); }
+        if (alive && !loaded && !remote.login) { setOpen(false); toastError(e); }
       }
     };
     void sync();
@@ -132,8 +135,9 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
         <button className="ib" onClick={toggle} disabled={!loaded} title={t(open ? "term.collapse" : "term.expand")}>
           {open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}</button>
       </div>
-      {open && active && <Suspense fallback={<span className="spin sm" />}>
-        <TerminalTab key={active} agent={{ id: remote.agent, workspace: path }} ssh={ssh} />
+      {open && remote.state && <div className="ssh-connection-note" role="status">{t(remote.state === "reconnecting" ? "run.reconnectNote" : "run.disconnected")}</div>}
+      {open && active && !remote.state && <Suspense fallback={<span className="spin sm" />}>
+        <TerminalTab key={active + ":" + (remote.revision ?? 0)} agent={{ id: remote.agent, workspace: path }} ssh={ssh} />
       </Suspense>}
     </div>
   );

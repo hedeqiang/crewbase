@@ -170,6 +170,7 @@ func (h *handlers) routes() []gateway.Route {
 // Plugin registers the core API.
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/api",
+	Optional:    []string{sshwork.LoginsKey},
 	Inject:      []string{gateway.ServiceKey, agent.ServiceKey, session.ServiceKey, llm.ServiceKey},
 	Description: "Core remote methods: agents, sessions, approvals, models, plugins.",
 	Apply: func(c *kernel.Context) error {
@@ -181,6 +182,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			sessions: kernel.Use[*session.Store](c, session.ServiceKey),
 			llms:     kernel.Use[*llm.Registry](c, llm.ServiceKey),
 		}
+		h.ssh.Logins, _ = kernel.Lookup[*sshwork.Logins](c, sshwork.LoginsKey)
 		c.MustProvide(tools.SSHKey, &h.ssh)
 		c.Defer(func() { h.ssh.CloseMatching("", "") })
 		agent.Deleted.Listen(c, func(id string) { h.ssh.CloseMatching(id, "") })
