@@ -6,9 +6,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
+
+// BootMarker is optional. Hosts without Linux procfs retain tmux-only recovery.
+func (s *Service) BootMarker(agent, session, id string) string {
+	if w := s.lookup(agent, session, id); w != nil {
+		return w.boot
+	}
+	return ""
+}
+
+var linuxBoot = regexp.MustCompile(`^boot:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 
 // Each slot has its own tmux server. Switching tmux sessions in the agent
 // terminal must never expose a human's interactive terminal (or vice versa).
@@ -30,6 +41,7 @@ func (w *workspace) resumeTerminals(ctx context.Context, session string) error {
 	defer cancel()
 	var probe strings.Builder
 	probe.WriteString("tmux -V >/dev/null 2>&1 || exit 127; printf 'ready\\n'; ")
+	probe.WriteString(`if read -r boot 2>/dev/null < /proc/sys/kernel/random/boot_id; then printf 'boot:%s\n' "$boot"; fi; `)
 	for _, slot := range []string{"1", "2", "3", "4", "agent"} {
 		fmt.Fprintf(&probe, "%s has-session -t work 2>/dev/null && echo %s; ", w.mux(slot), slot)
 	}
@@ -45,6 +57,11 @@ func (w *workspace) resumeTerminals(ctx context.Context, session string) error {
 	// During discovery only attach to existing sessions. A job finishing
 	// between the probe and attach must not launch a replacement shell.
 	for _, slot := range strings.Fields(sessions) {
+		if linuxBoot.MatchString(slot) {
+			// Avoid storing or exposing a host-wide identifier across conversations.
+			w.boot = fmt.Sprintf("%x", sha256.Sum256([]byte(w.scope+slot)))[:24]
+			continue
+		}
 		if !ValidTerminal(slot) {
 			continue
 		}

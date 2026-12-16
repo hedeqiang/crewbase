@@ -46,6 +46,7 @@ const (
 
 // Call is one tool invocation.
 type Call struct {
+	SSHStep SSHStep          `json:"-"`
 	Remote  string           `json:"remote,omitempty"`
 	ID      string           `json:"id"`
 	Name    string           `json:"name"`

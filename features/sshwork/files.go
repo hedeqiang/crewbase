@@ -137,6 +137,11 @@ func save(c *sftp.Client, p, text string, fi os.FileInfo) error {
 	if err = f.Chmod(mode); err == nil {
 		_, err = f.Write([]byte(text))
 	}
+	// Flush the temporary file before making it visible on hosts that
+	// support fsync. A successful close alone can leave empty data after a crash.
+	if _, ok := c.HasExtension("fsync@openssh.com"); ok && err == nil {
+		err = f.Sync()
+	}
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
@@ -231,8 +236,11 @@ func (w *workspace) file(c *sftp.Client, r Request, agent bool, out *Response) e
 }
 
 func (s *Service) Do(ctx context.Context, agent, session, id string, r Request, fromAgent bool) (Response, error) {
+	return s.do(ctx, agent, session, id, s.lookup(agent, session, id), r, fromAgent)
+}
+
+func (s *Service) do(ctx context.Context, agent, session, id string, w *workspace, r Request, fromAgent bool) (Response, error) {
 	var out Response
-	w := s.lookup(agent, session, id)
 	if w == nil {
 		return out, errors.New("SSH workspace disconnected; reconnect before continuing")
 	}
@@ -263,7 +271,26 @@ func (s *Service) Execute(ctx context.Context, call tools.Call) (tools.Result, e
 	if err := s.waitForConnection(ctx, call.Agent, call.Session.ID(), call.Remote); err != nil {
 		return tools.Errorf("%v", err), nil
 	}
+	// Pin this dispatch to the workspace checked here. A second lookup
+	// after a concurrent reconnect must never redirect an old action.
+	w := s.lookup(call.Agent, call.Session.ID(), call.Remote)
+	if w == nil {
+		return tools.Errorf("SSH workspace disconnected"), nil
+	}
+	if call.SSHStep.Boot != "" && call.SSHStep.Boot != w.boot {
+		return tools.Errorf("SSH host boot changed while waiting. This call was NOT sent. Inspect current committed progress before continuing."), nil
+	}
 	r := opts.Request
+	if step := call.SSHStep; step.NeedsInspection {
+		// A documented resume may use the same command. Block blind replay
+		// until the model has received new evidence in a separate step.
+		if call.Name == "bash" && step.LastLine != "" && strings.TrimSpace(r.Command) == step.LastLine {
+			return tools.Errorf("Blocked replay after reboot. Check committed progress before resuming."), nil
+		}
+		if call.Name == "write_file" || call.Name == "edit_file" || call.Name == "bash" && (opts.Background || opts.Terminal != "" && opts.Terminal != "read") {
+			return tools.Errorf("SSH host rebooted. Inspect committed progress first with read_file or a separate, successful read-only status command."), nil
+		}
+	}
 	switch call.Name {
 	case "list_dir":
 		r.Action = "list"
@@ -283,14 +310,14 @@ func (s *Service) Execute(ctx context.Context, call tools.Call) (tools.Result, e
 			opts.Terminal = "line"
 		}
 		if opts.Terminal != "" {
-			return s.interact(ctx, call, opts.Terminal, opts.WaitMS)
+			return s.interact(ctx, w, call, opts.Terminal, opts.WaitMS)
 		}
 		r.Action = "exec"
 		r.Path = call.String("cwd")
 	default:
 		return tools.Errorf("unavailable in SSH workspace"), nil
 	}
-	out, err := s.Do(ctx, call.Agent, call.Session.ID(), call.Remote, r, true)
+	out, err := s.do(ctx, call.Agent, call.Session.ID(), call.Remote, w, r, true)
 	if err != nil {
 		return tools.Errorf("SSH: %v", err), nil
 	}
@@ -322,6 +349,9 @@ func (s *Service) Execute(ctx context.Context, call tools.Call) (tools.Result, e
 		}
 	case "exec":
 		if out.Code != 0 {
+			if call.SSHStep.NeedsInspection {
+				return tools.Errorf("exit %d (progress check failed; run the read-only status command alone, separately from process searches)\n%s", out.Code, out.Content), nil
+			}
 			return tools.Errorf("exit %d\n%s", out.Code, out.Content), nil
 		}
 		return tools.Text("exit 0\n" + out.Content), nil

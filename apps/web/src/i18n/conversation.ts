@@ -73,7 +73,7 @@ export default [
   ["run.disconnected", "SSH 已断开", "SSH offline"],
   ["run.keepTerminal", "断线后保留终端", "Keep terminals running"],
   ["run.tmuxHint", "需要远端安装 tmux，可让你和 Agent 的任务在断线后继续运行。", "Requires tmux on the server. Your tasks and the agent’s can keep running offline."],
-  ["run.resumeHint", "远端 tmux 会保留终端。应用重启后，Agent 会自动接回未完成的任务。要停止任务，请点「结束此终端」。", "Remote tmux keeps terminals running. After an app restart, the agent reconnects to unfinished work. End a terminal to stop its tasks."],
+  ["run.resumeHint", "断线或应用重启后自动接回终端。检测到服务器重启时，Agent 会先核对进度，能安全续做才继续。", "Reconnects after a disconnect or app restart. If a server reboot is detected, the agent checks progress and resumes only when safe."],
   ["run.keepHint", "远端 tmux 会保留终端。回到同一会话和目录可接回，点「结束此终端」可停止任务。", "Remote tmux keeps your shells and the agent’s running. Return to this chat and folder to resume. End a terminal to stop its tasks."],
   ["run.noTmux", "远端无法使用 tmux。请在服务器安装 tmux，或取消勾选「断线保留终端」。", "tmux is unavailable. Install it on the server or turn off persistent terminals."],
   ["run.reattachNote", "正在尝试接回远端 tmux 终端，请稍候。", "Reconnecting SSH and reattaching to remote tmux terminals."],

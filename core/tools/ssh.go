@@ -22,6 +22,21 @@ type SSHResumer interface {
 	ResumeWorkspace(context.Context, string, string, string) error
 }
 
+// SSHBootReporter returns a stable marker across reconnects within a boot.
+// An empty marker means that host reboot detection is unavailable.
+type SSHBootReporter interface {
+	SSHResumer
+	BootMarker(agent, session, id string) string
+}
+
+// SSHStep is fixed at model request time. Neither the model nor a tool
+// waiting for a connection can opt into a new boot or bypass inspection.
+type SSHStep struct {
+	Boot            string
+	NeedsInspection bool
+	LastLine        string
+}
+
 func SSHAllowed(name string) bool {
 	switch name {
 	case "read_file", "list_dir", "write_file", "edit_file", "bash":
@@ -36,7 +51,7 @@ func SSHSchemas(schemas []llm.ToolSchema) []llm.ToolSchema {
 	schemas = slices.DeleteFunc(slices.Clone(schemas), func(t llm.ToolSchema) bool { return !SSHAllowed(t.Name) })
 	for i, t := range schemas {
 		if t.Name == "bash" {
-			schemas[i].Description = "Run on the SSH host. Omit terminal for a fresh sh process with exit code (120 seconds max). Use terminal=line for interactive or long tasks: this starts or continues your dedicated persistent PTY, preserving cd, environment and running programs across calls and turns. Output is a snapshot, not a completion signal. Inspect it before sending further input. Use terminal=read to check new output. Never send passwords. The user has separate private terminals."
+			schemas[i].Description = "Run on the SSH host. Omit terminal for a fresh sh process with exit code (120 seconds max). Use terminal=line for interactive or long tasks: this starts or continues your dedicated persistent PTY, preserving cd, environment and running programs across calls and turns. Output is a snapshot, not a completion signal. Inspect it before sending further input. Use terminal=read to check new output. For long jobs, use durable checkpoints and idempotent or transactional writes. A reboot kills tmux. Verify committed results before resuming. Never send passwords. The user has separate private terminals."
 			schemas[i].Parameters = Schema(map[string]any{
 				"command":         Prop("string", "Shell command or raw input. Pass an empty string for read, interrupt or close."),
 				"cwd":             Prop("string", "Project-relative working directory for a new process only."),

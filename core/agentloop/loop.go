@@ -117,8 +117,9 @@ func (te TurnEnd) Unsuccessful() bool {
 }
 
 type StepStart struct {
-	Step  int          `json:"step"`
-	Model llm.ModelRef `json:"model"`
+	SSHBoot string       `json:"sshBoot,omitempty"`
+	Step    int          `json:"step"`
+	Model   llm.ModelRef `json:"model"`
 	// ContextTokens is the estimated size of the request.
 	ContextTokens int `json:"contextTokens"`
 	ContextWindow int `json:"contextWindow"`
@@ -401,8 +402,12 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	}
 	state := turnState{}
 	if in.Resumed {
-		if err := state.recover(l, a, ss, in); err != nil {
-			finish(TurnEnd{Status: "blocked", Error: err.Error()})
+		if err := state.recover(ctx, l, a, ss, in); err != nil {
+			if ctx.Err() != nil {
+				finish(TurnEnd{Status: l.stopStatus(parent)})
+			} else {
+				finish(TurnEnd{Status: "blocked", Error: err.Error()})
+			}
 			return
 		}
 		if state.answer == nil && !state.stop {
@@ -489,7 +494,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			resp = *state.answer
 			state.answer = nil
 		} else {
-			ref, resp, err = l.step(ctx, a, ss, ref, steps, in, &state.retry)
+			ref, resp, err = l.step(ctx, a, ss, ref, steps, in, &state)
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -663,7 +668,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		// a call through call_tool runs (and is recorded) as the tool it names
 		name, args, _ := unwrapCall(tc.Name, tc.Args)
 		c := tools.Call{
-			ID: tc.ID, Name: name, Args: args, Agent: agentID, Session: ss, Remote: in.Remote,
+			ID: tc.ID, Name: name, Args: args, Agent: agentID, Session: ss, Remote: in.Remote, SSHStep: state.ssh.SSHStep,
 			Mode: effMode, Workspace: ws, Roots: rw, ReadRoots: ro,
 		}
 		if strings.HasPrefix(in.Tag, "im:") {
@@ -692,6 +697,9 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 			return
 		}
 		if !exe.Parked {
+			if c.Remote != "" && !exe.Denied {
+				state.ssh.record(c.Name, c.Args, !exe.Result.IsError)
+			}
 			ToolMeasured.Emit(kernel.For(l.c, agentID), ToolMetric{Model: ref, OK: !exe.Result.IsError})
 		}
 		state.parked = state.parked || exe.Parked
@@ -1017,7 +1025,8 @@ func visualInputs(messages []llm.Message) []llm.Attachment {
 
 // step performs one model request with failover; returns the model that
 // finally answered.
-func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, ref llm.ModelRef, n int, in agent.Input, budget *retryBudget) (llm.ModelRef, llm.Response, error) {
+func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, ref llm.ModelRef, n int, in agent.Input, state *turnState) (llm.ModelRef, llm.Response, error) {
+	budget := &state.retry
 	mode := agent.Stricter(a.Mode(), in.Mode)
 	d := kernel.For(l.c, a.ID())
 	tried := map[string]bool{}
@@ -1084,6 +1093,12 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			req.NativeTools = nil
 			req.Tools = tools.SSHSchemas(req.Tools)
 			req.System += fmt.Sprintf("\n\nACTIVE SSH WORKSPACE: host %q, root %q. This overrides any local working directory or previous location. All available tools run on that server. Use relative paths. Read files before editing. Only regular UTF-8 files up to 1 MiB are supported. Never use local file paths or local project instructions for this project.", host, dir)
+			if reporter, ok := svc.(tools.SSHBootReporter); ok {
+				if state.ssh.observeBoot(reporter.BootMarker(a.ID(), ss.ID(), in.Remote)) {
+					state.successes = nil // A pre-reboot status result is no longer evidence.
+				}
+				req.System += state.ssh.guidance()
+			}
 		}
 		plannedTools := req.Tools[:len(req.Tools):len(req.Tools)]
 		if h, ok := kernel.Lookup[Hydrator](l.c, AttachmentsKey); ok {
@@ -1152,7 +1167,7 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		snapshot := req
 		snapshot.System = publicSystem
 		l.recordWith(a, ss, snapshot, secs, plannedTools)
-		if _, err := ss.Append(session.TypeStepStart, a.ID(), StepStart{Step: n, Model: ref, ContextTokens: est, ContextWindow: win}); err != nil {
+		if _, err := ss.Append(session.TypeStepStart, a.ID(), StepStart{Step: n, Model: ref, SSHBoot: state.ssh.Boot, ContextTokens: est, ContextWindow: win}); err != nil {
 			return ref, llm.Response{}, err
 		}
 		started := time.Now()

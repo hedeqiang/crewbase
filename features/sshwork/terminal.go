@@ -90,13 +90,12 @@ func (s *Service) Terminals(agent, session, id, dir string) (*terminal.Service, 
 	return w.terminals, cwd, nil
 }
 
-func (s *Service) interact(ctx context.Context, call tools.Call, action string, ms int) (tools.Result, error) {
-	w := s.lookup(call.Agent, call.Session.ID(), call.Remote)
-	if w == nil {
-		return tools.Errorf("SSH workspace disconnected"), nil
-	}
+func (s *Service) interact(ctx context.Context, w *workspace, call tools.Call, action string, ms int) (tools.Result, error) {
 	w.agentMu.Lock()
 	defer w.agentMu.Unlock()
+	if s.lookup(call.Agent, call.Session.ID(), call.Remote) != w {
+		return tools.Errorf("SSH workspace changed"), nil
+	}
 	dir, err := w.resolve(call.String("cwd"))
 	if err != nil {
 		return tools.Errorf("%v", err), nil

@@ -132,7 +132,7 @@ func TestPasswordWorkspace(t *testing.T) {
 								return
 							}
 							_ = req.Reply(true, nil)
-							_, _ = ch.Write([]byte("ready\n"))
+							_, _ = ch.Write([]byte("ready\nboot:0f095713-c97b-4fed-b322-737cf46b884f\n"))
 							_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Code uint32 }{0}))
 							return
 						}
@@ -275,6 +275,10 @@ func TestPasswordWorkspace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		marker := first.BootMarker("agent", "persistent", binding.ID)
+		if len(marker) != 24 || first.BootMarker("wrong", "persistent", binding.ID) != "" {
+			t.Fatal("invalid scoped boot marker")
+		}
 		first.CloseMatching("", "")
 		file := l.bindingPath("agent", "persistent")
 		data, err := os.ReadFile(file)
@@ -294,6 +298,9 @@ func TestPasswordWorkspace(t *testing.T) {
 		}
 		if err := second.ResumeWorkspace(ctx, "agent", "persistent", binding.ID); err != nil {
 			t.Fatal(err)
+		}
+		if second.BootMarker("agent", "persistent", binding.ID) != marker {
+			t.Fatal("reconnect changed boot marker")
 		}
 		if got := second.Current("agent", "persistent"); got.ID != binding.ID || got.Dir != binding.Dir || got.Revision < 1 || got.State != "" {
 			t.Fatal("failed to restore original target")
@@ -353,5 +360,34 @@ func TestPersistentReconnectCancellationAndRevocation(t *testing.T) {
 	}
 	if _, ok := logins.savedBinding(agentID, sessionID, id); ok || pending.Err() == nil {
 		t.Fatal("forgotten credentials still allow unattended reconnect")
+	}
+}
+
+func TestSSHRebootGuards(t *testing.T) {
+	store, err := session.NewStore(nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, err := store.Create(session.Meta{ID: "session", Kind: "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &workspace{Target: Target{ID: "binding", Dir: "/project"}, agent: "owner", boot: "new"}
+	s := Service{work: map[string]*workspace{"session": w}}
+	for _, tc := range []struct{ boot, name, args, want string }{
+		{"new", "edit_file", `{"path":"x"}`, "Inspect committed"},
+		{"old", "write_file", `{"path":"x","content":"stale"}`, "NOT sent"},
+		{"old", "bash", `{"command":"job start","terminal":"line"}`, "NOT sent"},
+		{"new", "bash", `{"command":"job start"}`, "Blocked replay"},
+		{"new", "bash", `{"command":" job start\r","terminal":"input"}`, "Blocked replay"},
+		{"new", "bash", `{"command":"job resume","terminal":"line"}`, "Inspect committed"},
+		{"new", "bash", `{"command":"job resume","background":true}`, "Inspect committed"},
+	} {
+		call := tools.Call{Agent: "owner", Session: ss, Remote: "binding", Name: tc.name, Args: []byte(tc.args),
+			SSHStep: tools.SSHStep{Boot: tc.boot, LastLine: "job start", NeedsInspection: true}}
+		result, err := s.Execute(t.Context(), call)
+		if err != nil || !result.IsError || !strings.Contains(result.Content, tc.want) {
+			t.Fatalf("%s: %+v %v", tc.args, result, err)
+		}
 	}
 }

@@ -36,6 +36,7 @@ type Target struct {
 type workspace struct {
 	drafts           map[string]*Draft // protected by Service.mu
 	scope, restoring string
+	boot             string // opaque per-scope Linux boot marker, immutable after prepare
 	Target
 	client            *transport
 	cancel            context.CancelFunc

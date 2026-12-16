@@ -2,6 +2,7 @@ package agentloop
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -55,6 +56,7 @@ func callKey(name string, args json.RawMessage) string {
 }
 
 type turnState struct {
+	ssh          sshProgress
 	watch        stuckWatch
 	recordErr    error
 	retry        retryBudget
@@ -112,7 +114,7 @@ func sshReadWait(name string, args json.RawMessage) int {
 // Recover from the same durable events used for projection. A model request
 // alone never means a tool ran. A recorded call without a result may have
 // committed externally, so only known read-only operations can be retried.
-func (s *turnState) recover(l *loop, a *agent.Agent, ss *session.Session, in agent.Input) error {
+func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *session.Session, in agent.Input) error {
 	pending := map[string]llm.ToolCall{}
 	s.successes = map[string]llm.ToolResult{}
 	for _, e := range turnEvents(ss, a.ID(), in.ID) {
@@ -128,6 +130,12 @@ func (s *turnState) recover(l *loop, a *agent.Agent, ss *session.Session, in age
 		switch e.Type {
 		case session.TypeStepStart, session.TypeInject:
 			s.answer = nil
+			if in.Remote != "" && e.Type == session.TypeStepStart {
+				var step StepStart
+				if e.Decode(&step) == nil && s.ssh.observeBoot(step.SSHBoot) {
+					clear(s.successes)
+				}
+			}
 			if e.Type == session.TypeInject {
 				var d session.InjectData
 				if e.Decode(&d) == nil && d.Source == "verify" {
@@ -153,8 +161,11 @@ func (s *turnState) recover(l *loop, a *agent.Agent, ss *session.Session, in age
 			}
 			s.stop = s.stop || r.StopTurn
 			s.parked = s.parked || r.Parked
-			if c, ok := pending[r.CallID]; ok && c.Name == r.Name && !r.IsError && !r.Parked && !r.Denied {
-				if in.Remote == "" || sshReadWait(c.Name, c.Args) < 0 {
+			if c, ok := pending[r.CallID]; ok && c.Name == r.Name && !r.Parked && !r.Denied {
+				if in.Remote != "" {
+					s.ssh.record(c.Name, c.Args, !r.IsError)
+				}
+				if !r.IsError && (in.Remote == "" || sshReadWait(c.Name, c.Args) < 0) {
 					s.successes[callKey(c.Name, c.Args)] = r.ToolResult
 				}
 			}
@@ -171,6 +182,13 @@ func (s *turnState) recover(l *loop, a *agent.Agent, ss *session.Session, in age
 			}); err != nil {
 				return err
 			}
+			continue
+		}
+		if s.ssh.lostLaunch(ctx, l, a.ID(), ss.ID(), in.Remote, c) {
+			if _, err := ss.Append(session.TypeToolResult, a.ID(), llm.ToolResult{CallID: c.ID, Name: c.Name, IsError: true, Content: interruptedLaunch}); err != nil {
+				return err
+			}
+			s.ssh.record(c.Name, c.Args, false)
 			continue
 		}
 		t, ok := l.toolsReg.Get(a.ID(), c.Name)
