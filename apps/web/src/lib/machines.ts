@@ -1,6 +1,10 @@
+export type SSHAuth = "local" | "password" | "key" | "certificate";
+export type SSHCredentials = { password?: string; privateKey?: string; passphrase?: string; certificate?: string };
+export type HostChallenge = { verifyHost: string; algorithm: string };
+
 export type Machine =
   | { kind: "cloud"; address: string; name: string }
-  | { kind: "ssh"; address: string; name: string; port: number; dir: string };
+  | { kind: "ssh"; address: string; name: string; port: number; dir: string; auth?: SSHAuth; fingerprint?: string };
 
 export const loopback = (host: string) => ["localhost", "127.0.0.1", "[::1]"].includes(host);
 
@@ -24,11 +28,14 @@ export const parsePort = (s: string) => /^\d{1,5}$/.test(s) && Number(s) > 0 ? N
 const validPort = (n: number) => Number.isInteger(n) && n > 0 && n <= 65535;
 
 export function validSSH(m: Extract<Machine, { kind: "ssh" }>) {
-  return sshAddress(m.address) && (m.port === 0 || validPort(m.port)) && typeof m.dir === "string" && !!m.dir.trim();
+  return ["local", "password", "key", "certificate"].includes(m.auth ?? "local") &&
+    (!m.auth || m.auth === "local" || m.address.includes("@")) &&
+    (m.fingerprint === undefined || /^SHA256:[A-Za-z0-9+/]{43}$/.test(m.fingerprint)) &&
+    sshAddress(m.address) && (m.port === 0 || validPort(m.port)) && typeof m.dir === "string" && !!m.dir.trim();
 }
 
 export function machineKey(m: Machine): string {
-  return m.kind === "cloud" ? m.address : `ssh:${m.address}:${m.port}:${m.dir}`;
+  return m.kind === "cloud" ? m.address : `ssh:${m.auth ?? "local"}:${m.address}:${m.port}:${m.dir}`;
 }
 
 export function machineURL(m: Machine): string | null {
@@ -49,8 +56,13 @@ export function readMachines(): Machine[] {
   }
 }
 
+// Keep storage allowlisted even if a caller passes a richer request object.
+export function sshProfile({ address, name, dir, port, auth, fingerprint }: Extract<Machine, { kind: "ssh" }>) {
+  return { kind: "ssh" as const, address, name, dir, port, auth, fingerprint };
+}
+
 export function writeMachines(next: Machine[]) {
-  localStorage.setItem(KEY, JSON.stringify(next));
+  localStorage.setItem(KEY, JSON.stringify(next.map((m) => m.kind === "ssh" ? sshProfile(m) : m)));
 }
 
 export function rememberMachine(list: Machine[], machine: Machine, replace?: string): Machine[] {

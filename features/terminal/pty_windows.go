@@ -23,7 +23,7 @@ func defaultShell() string {
 	return "cmd.exe"
 }
 
-func startProcess(cwd string, cols, rows int) (ptyProc, string, error) {
+func startProcess(cwd string, cols, rows int) (Process, string, error) {
 	sh := defaultShell()
 	cmd := exec.Command(sh)
 	if cwd != "" {
@@ -32,7 +32,7 @@ func startProcess(cwd string, cols, rows int) (ptyProc, string, error) {
 	return startCommand(cmd, cols, rows)
 }
 
-func startCommand(cmd *exec.Cmd, cols, rows int) (ptyProc, string, error) {
+func startCommand(cmd *exec.Cmd, cols, rows int) (Process, string, error) {
 	sh := cmd.Path
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

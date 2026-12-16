@@ -30,7 +30,7 @@ func defaultShell() string {
 	return "/bin/sh"
 }
 
-func startProcess(cwd string, cols, rows int) (ptyProc, string, error) {
+func startProcess(cwd string, cols, rows int) (Process, string, error) {
 	sh := defaultShell()
 	cmd := exec.Command(sh, "-i")
 	if cwd != "" {
@@ -39,7 +39,7 @@ func startProcess(cwd string, cols, rows int) (ptyProc, string, error) {
 	return startCommand(cmd, cols, rows)
 }
 
-func startCommand(cmd *exec.Cmd, cols, rows int) (ptyProc, string, error) {
+func startCommand(cmd *exec.Cmd, cols, rows int) (Process, string, error) {
 	sh := cmd.Path
 	env := append([]string(nil), os.Environ()...)
 	hasLang := false

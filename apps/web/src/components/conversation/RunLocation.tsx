@@ -2,17 +2,31 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Laptop, Pencil, Plus, SquareTerminal } from "lucide-react";
 import { API, desktop, mobile } from "../../api";
 import { t } from "../../i18n";
-import { loopback, machineKey, machineURL, readMachines, rememberMachine, writeMachines, type Machine } from "../../lib/machines";
+import { loopback, machineKey, machineURL, readMachines, rememberMachine, writeMachines, sshProfile, type SSHCredentials, type Machine } from "../../lib/machines";
 import { getSSH, remoteDrafts, setSSH, useSSH } from "../../lib/ssh";
 import { setState, toast, toastError } from "../../store";
 import { viaRelay } from "../../tunnel";
 import { Popover, useMenu } from "../Popover";
 import { confirmTerminalExit } from "../confirmTerminalExit";
-import MachineDialog from "./MachineDialog";
+import MachineDialog, { authLabels } from "./MachineDialog";
 import "../../styles/machines.css";
 
 type Screen = "main" | "all" | "cloud";
 type Editor = { kind: Machine["kind"]; saved?: Machine };
+
+function loginError(message: string) {
+  switch (message) {
+    case "SSH authentication failed": return t("run.denied");
+    case "cannot unlock SSH private key":
+    case "private key requires a passphrase": return t("run.unlock");
+    case "invalid SSH private key": return t("run.invalidKey");
+    case "expected an OpenSSH user certificate":
+    case "SSH certificate does not match private key": return t("run.needCert");
+    case "SSH certificate expired or not yet valid": return t("run.expiredCert");
+  }
+  if (/SSH host fingerprint changed|SSH host key conflicts with known_hosts/.test(message)) return t("run.hostChanged");
+  return t("run.sshFailed") + " " + message;
+}
 
 function currentMachine() {
   const marker = new URLSearchParams(location.search).get("runOn");
@@ -40,7 +54,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
   const [error, setError] = useState("");
   const dt = desktop();
   const current = remote ? "ssh" : currentMachine();
-  const canSSH = allowSSH && currentMachine() === "local";
+  const canSSH = allowSSH && !viaRelay() && currentMachine() === "local";
   const [stale, setStale] = useState("");
   // Recover a running connection in another local window. An expired binding
   // must stay visible until the user reconnects or explicitly selects Local.
@@ -52,11 +66,11 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
       if (!active || getSSH(session) !== initial) return;
       if (!binding.id) { setStale(initial?.id ?? ""); return; }
       if (initial?.id === binding.id) return;
-      const saved = readMachines().find((m) => m.kind === "ssh" && m.address === binding.address && m.port === binding.port && m.dir === binding.dir);
+      const saved = readMachines().find((m) => m.kind === "ssh" && m.address === binding.address && m.port === binding.port && m.dir === binding.dir && (m.auth ?? "local") === (binding.auth ?? "local"));
       setSSH(session, { kind: "ssh", agent, name: saved?.name || "", ...binding });
     }).catch(() => { /* Keep the last known target if the daemon is offline. */ });
     return () => { active = false; };
-  }, [agent, canSSH, session]);
+  }, [agent, canSSH, session, menu.open]);
   const [hostname, setHostname] = useState("");
   useEffect(() => {
     if (current !== "cloud" || mobile()) return;
@@ -88,7 +102,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
     } catch { toast(t("run.storage"), "error"); }
   }
 
-  async function open(machine: Machine) {
+  async function open(machine: Machine, credentials?: SSHCredentials) {
     if (busy) return;
     const url = machineURL(machine);
     if (machine.kind === "cloud" && (!url || new URL(url).origin === location.origin)) { setError(t("run.same")); return; }
@@ -99,7 +113,8 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
         if (!canSSH || locked) { setError(t("run.locked")); return; }
         if (remote && remoteDrafts.has(remote.id)) { setError(t("run.unsaved")); return; }
         if (remote && stale !== remote.id && !await confirmTerminalExit(remote, session)) return;
-        const binding = await API.connectSSH(agent, session, machine);
+        const binding = await API.connectSSH(agent, session, machine, credentials);
+        if ("verifyHost" in binding) return binding;
         setSSH(session, { ...machine, ...binding, agent });
         showFiles();
       } else if (!url) return;
@@ -118,7 +133,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
       persist(rememberMachine(readMachines(), machine, editor?.saved && machineKey(editor.saved)));
       edit(null);
     } catch (e) {
-      setError(machine.kind === "ssh" ? t("run.sshFailed") + " " + (e as Error).message : t("run.cloudFailed"));
+      setError(machine.kind === "ssh" ? loginError((e as Error).message) : t("run.cloudFailed"));
     } finally { setBusy(false); }
   }
 
@@ -147,7 +162,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
 
   function reconnect(machine: Machine) {
     configure(machine.kind, machine);
-    void open(machine);
+    if (machine.kind === "cloud" || !machine.auth || machine.auth === "local") void open(machine);
   }
 
   function toggle() {
@@ -195,7 +210,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
               <div className="mlbl">{t("run.where")}</div>
               {remote && <button type="button" role="menuitemradio" aria-checked="false" className="mi" disabled={locked || busy} onClick={() => void local()}><Laptop size={17} />{t("run.local")}</button>}
               {currentRow}
-              {remote && stale === remote.id && <button className="mi" type="button" disabled={locked} onClick={() => reconnect({ kind: "ssh", address: remote.address, name: remote.name, dir: remote.dir, port: remote.port })}><SquareTerminal size={16} />{t("run.reconnect")}</button>}
+              {remote && stale === remote.id && <button className="mi" type="button" disabled={locked} onClick={() => reconnect(sshProfile(remote))}><SquareTerminal size={16} />{t("run.reconnect")}</button>}
               {locked && canSSH && <div className="run-note">{t("run.locked")}</div>}
               {remoteWindow ? (
                 <div className="run-note">{t("run.return")}</div>
@@ -222,7 +237,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
                 <div className="run-saved" key={machineKey(m)}>
                   <button type="button" role="menuitem" className="mi" disabled={m.kind === "ssh" && locked} onClick={() => reconnect(m)}>
                     {m.kind === "ssh" ? <SquareTerminal size={17} /> : <Cloud size={17} />}
-                    <span className="g"><b>{m.name || m.address}</b><span>{m.kind === "cloud" ? m.address : m.address + (m.port ? ":" + m.port : "") + " · " + m.dir}</span></span>
+                    <span className="g"><b>{m.name || m.address}</b><span>{m.kind === "cloud" ? m.address : t(authLabels[m.auth ?? "local"]) + " · " + m.address + (m.port ? ":" + m.port : "") + " · " + m.dir}</span></span>
                   </button>
                   <button className="ib" type="button" role="menuitem" aria-label={t("common.edit") + " " + m.address} onClick={() => configure(m.kind, m)}><Pencil size={14} /></button>
                 </div>

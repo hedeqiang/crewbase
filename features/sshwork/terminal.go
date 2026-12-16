@@ -22,7 +22,7 @@ func ValidTerminal(name string) bool {
 }
 
 func (w *workspace) shell(cwd string) (*exec.Cmd, string, error) {
-	dir, err := w.resolve(cwd)
+	remote, marker, err := w.shellCommand(cwd)
 	if err != nil {
 		return nil, "", err
 	}
@@ -30,15 +30,26 @@ func (w *workspace) shell(cwd string) (*exec.Cmd, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	// Disable ssh's local escape interpreter. Require an actual server PTY,
-	// and wait for the remote cd to succeed before accepting any keystrokes.
-	marker := rand.Text()
-	remote := "test -t 0 && cd " + quote(dir) + " && printf %s " + quote(marker) + ` && exec "${SHELL:-/bin/sh}" -i`
 	args = append(args, "-tt", "-e", "none", "--", w.Address, remote)
 	return exec.Command("ssh", args...), marker, nil
 }
 
+func (w *workspace) shellCommand(cwd string) (string, string, error) {
+	dir, err := w.resolve(cwd)
+	if err != nil {
+		return "", "", err
+	}
+	// Disable ssh's local escape interpreter. Require an actual server PTY,
+	// and wait for the remote cd to succeed before accepting any keystrokes.
+	marker := rand.Text()
+	remote := "test -t 0 && cd " + quote(dir) + " && printf %s " + quote(marker) + ` && exec "${SHELL:-/bin/sh}" -i`
+	return remote, marker, nil
+}
+
 func (w *workspace) close() {
+	if w.client != nil {
+		_ = w.client.Close()
+	}
 	if w.terminals != nil {
 		w.terminals.CloseAll()
 	}

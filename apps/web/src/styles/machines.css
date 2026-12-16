@@ -17,16 +17,39 @@
 .machine-dialog p { color: var(--text2); font-size: var(--fs-13); line-height: 1.6; margin: 0; }
 .machine-dialog fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 12px; }
 .machine-dialog label { display: grid; gap: 6px; font-size: var(--fs-13); min-width: 0; }
-.machine-ports { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: end; gap: 10px; }
+.ssh-destination { display: grid; grid-template-columns: minmax(0, 1fr) 86px; align-items: end; gap: 10px; }
 .machine-dialog .fi { min-width: 0; padding: 8px 10px; }
 .machine-actions { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 14px; }
 .machine-actions .ghost { margin-right: auto; color: var(--danger-text); }
 @media (max-width: 440px) {
   .machine-dialog form { padding: 16px; }
-  .machine-ports { gap: 6px; }
+  .ssh-destination { gap: 6px; }
 }
 
 .crow .run-location .lbl { max-width: 145px; }
 @container comp (min-width: 540px) {
   .crow .run-location.remote .run-host { display: inline; }
+}
+
+.machine-dialog fieldset[hidden] { display: none; }
+.machine-dialog fieldset > div { min-width: 0; }
+.ssh-auth { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 3px; background: var(--active); border-radius: var(--r-12); }
+.ssh-auth button, .ssh-file, .ssh-check strong { display: flex; align-items: center; gap: 6px; }
+.ssh-auth button { justify-content: center; border-radius: var(--r-8); min-height: 32px; color: var(--text2); font-size: var(--fs-13); }
+.ssh-auth button:hover { color: var(--text); }
+.ssh-auth button[aria-pressed=true] { color: var(--text); background: var(--surface); box-shadow: 0 1px 3px var(--border); font-weight: 550; }
+.ssh-identities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ssh-identity, .ssh-secret { position: relative; display: grid; gap: 6px; min-width: 0; }
+.ssh-identity > div { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+.ssh-identity > div button { color: var(--accent-text); font-size: var(--fs-12); }
+.ssh-identity textarea.fi { resize: vertical; height: auto; font-size: var(--fs-12); }
+.ssh-identity .ssh-file { color: var(--text2); font-size: var(--fs-13); }
+.ssh-file span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ssh-secret .ib { position: absolute; right: 6px; bottom: 6px; }
+.ssh-secret .fi { padding-right: 40px; }
+.ssh-check { display: grid; gap: 10px; overflow-wrap: anywhere; }
+.ssh-check code { padding: 10px; border-radius: var(--r-8); background: var(--active); font-size: var(--fs-12); user-select: all; }
+@media (max-width: 480px) {
+  .ssh-identities { grid-template-columns: minmax(0, 1fr); }
+  .ssh-auth button { flex-direction: column; gap: 3px; padding: 5px 0; font-size: var(--fs-12); }
 }

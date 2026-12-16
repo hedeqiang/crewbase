@@ -1,5 +1,5 @@
-// Package sshwork operates on a remote project using the owner's OpenSSH
-// configuration. Only ssh is launched locally. Paths are always POSIX paths.
+// Package sshwork operates on remote POSIX projects via local OpenSSH
+// profiles or a dedicated, authenticated SSH connection per conversation.
 package sshwork
 
 import (
@@ -21,14 +21,17 @@ import (
 )
 
 type Target struct {
-	ID      string `json:"id"`
-	Address string `json:"address"`
-	Port    int    `json:"port"`
-	Dir     string `json:"dir"`
+	ID          string `json:"id"`
+	Auth        string `json:"auth,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Address     string `json:"address"`
+	Port        int    `json:"port"`
+	Dir         string `json:"dir"`
 }
 
 type workspace struct {
 	Target
+	client    *transport
 	agent     string
 	mu        sync.Mutex
 	reads     map[string]string
@@ -47,7 +50,7 @@ func (s *Service) lookup(agent, session, id string) *workspace {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	w := s.work[session]
-	if w == nil || w.agent != agent || w.ID != id {
+	if w == nil || w.agent != agent || w.ID != id || w.client.disconnected() {
 		return nil
 	}
 	return w
@@ -56,7 +59,7 @@ func (s *Service) lookup(agent, session, id string) *workspace {
 func (s *Service) Current(agent, session string) Target {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if w := s.work[session]; w != nil && w.agent == agent {
+	if w := s.work[session]; w != nil && w.agent == agent && !w.client.disconnected() {
 		return w.Target
 	}
 	return Target{}
@@ -82,9 +85,19 @@ func (s *Service) Target(agent, session, id string) (string, string, bool) {
 
 var destination = regexp.MustCompile(`^([a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 
-func (t Target) args() ([]string, error) {
+func (t Target) validate() error {
 	if !destination.MatchString(t.Address) || len(t.Address) > 255 || t.Port < 0 || t.Port > 65535 {
-		return nil, errors.New("invalid SSH address or port")
+		return errors.New("invalid SSH address or port")
+	}
+	return nil
+}
+
+func (t Target) args() ([]string, error) {
+	if err := t.validate(); err != nil {
+		return nil, err
+	}
+	if t.Auth != "" && t.Auth != "local" {
+		return nil, errors.New("direct SSH connection required")
 	}
 	args := []string{
 		"-S", "none", "-o", "BatchMode=yes",
@@ -114,14 +127,17 @@ func (o *output) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (t Target) files(ctx context.Context, fn func(*sftp.Client) error) error {
-	args, err := t.args()
+func (w *workspace) files(ctx context.Context, fn func(*sftp.Client) error) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if w.client != nil {
+		return w.nativeFiles(ctx, fn)
+	}
+	args, err := w.args()
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", append(args, "-T", "-s", "--", t.Address, "sftp")...)
+	cmd := exec.CommandContext(ctx, "ssh", append(args, "-T", "-s", "--", w.Address, "sftp")...)
 	var stderr output
 	cmd.Stderr = &stderr
 	in, err := cmd.StdinPipe()
@@ -145,7 +161,46 @@ func (t Target) files(ctx context.Context, fn func(*sftp.Client) error) error {
 	return fn(c)
 }
 
-func (s *Service) Connect(ctx context.Context, agent, session string, t Target) (Target, error) {
+func (s *Service) Connect(ctx context.Context, agent, session string, t Target, credentials Credentials) (Target, error) {
+	if err := t.validate(); err != nil {
+		return Target{}, err
+	}
+	w := &workspace{agent: agent}
+	if t.Auth != "" && t.Auth != "local" {
+		client, err := dial(ctx, t, credentials)
+		if err != nil {
+			return Target{}, err
+		}
+		w.client = client
+	} else {
+		t.Fingerprint = ""
+	}
+	w.Target = t
+	res, err := s.bind(ctx, session, w, nil)
+	if err != nil {
+		w.close()
+	}
+	return res, err
+}
+
+// ChangeRoot only transfers the already authenticated transport from the
+// exact binding. A caller cannot provide a new host or change the login.
+func (s *Service) ChangeRoot(ctx context.Context, agent, session, id, dir string) (Target, error) {
+	prev := s.lookup(agent, session, id)
+	if prev == nil {
+		return Target{}, errors.New("SSH workspace disconnected")
+	}
+	resolved, err := prev.resolve(dir)
+	if err != nil {
+		return Target{}, err
+	}
+	w := &workspace{agent: agent, Target: prev.Target, client: prev.client}
+	w.Dir = resolved
+	return s.bind(ctx, session, w, prev)
+}
+
+func (s *Service) bind(ctx context.Context, session string, w, previous *workspace) (Target, error) {
+	t := w.Target
 	t.ID = rand.Text()
 	if t.Dir == "" || t.Dir == "~" {
 		t.Dir = "."
@@ -156,7 +211,7 @@ func (s *Service) Connect(ctx context.Context, agent, session string, t Target) 
 	if strings.ContainsAny(t.Dir, "\x00\r\n") {
 		return Target{}, errors.New("invalid remote directory")
 	}
-	err := t.files(ctx, func(c *sftp.Client) error {
+	err := w.files(ctx, func(c *sftp.Client) error {
 		dir, err := c.RealPath(t.Dir)
 		if err != nil {
 			return err
@@ -182,11 +237,21 @@ func (s *Service) Connect(ctx context.Context, agent, session string, t Target) 
 	if s.work == nil {
 		s.work = make(map[string]*workspace)
 	}
-	if prev := s.work[session]; prev != nil {
+	if previous != nil {
+		if s.work[session] != previous {
+			return Target{}, errors.New("SSH workspace changed")
+		}
+		previous.terminals.CloseAll()
+	} else if prev := s.work[session]; prev != nil {
 		prev.close()
 	}
-	w := &workspace{Target: t, agent: agent, reads: make(map[string]string)}
-	w.terminals = terminal.NewCommandService(w.shell)
+	w.Target = t
+	w.reads = make(map[string]string)
+	if w.client != nil {
+		w.terminals = terminal.NewRemoteService(w.nativeShell)
+	} else {
+		w.terminals = terminal.NewCommandService(w.shell)
+	}
 	s.work[session] = w
 	return t, nil
 }
@@ -211,17 +276,21 @@ func (w *workspace) run(ctx context.Context, r Request) (Response, error) {
 	if strings.TrimSpace(r.Command) == "" || strings.ContainsRune(r.Command, 0) {
 		return resp, errors.New("invalid command")
 	}
-	args, err := w.args()
-	if err != nil {
-		return resp, err
-	}
 	seconds := r.Timeout
 	if seconds <= 0 || seconds > 120 {
 		seconds = 120
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", append(args, "-T", "--", w.Address, "cd "+quote(dir)+" && exec sh -c "+quote(r.Command))...)
+	command := "cd " + quote(dir) + " && exec sh -c " + quote(r.Command)
+	if w.client != nil {
+		return w.nativeRun(ctx, command)
+	}
+	args, err := w.args()
+	if err != nil {
+		return resp, err
+	}
+	cmd := exec.CommandContext(ctx, "ssh", append(args, "-T", "--", w.Address, command)...)
 	var out output
 	cmd.Stdout = &out
 	cmd.Stderr = &out

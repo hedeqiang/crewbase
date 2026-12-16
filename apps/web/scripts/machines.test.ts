@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cloudOrigin, validSSH, machineKey, machineURL, parsePort, rememberMachine, type Machine } from "../src/lib/machines.ts";
+import { sshProfile, cloudOrigin, validSSH, machineKey, machineURL, parsePort, rememberMachine, type Machine } from "../src/lib/machines.ts";
 
 const ssh = { kind: "ssh", address: "dev@build-1", port: 0, dir: "~/app", name: "studio" } as const;
 
@@ -30,4 +30,15 @@ test("saved targets are deduplicated, renameable and keep distinct directories",
   const next = rememberMachine([ssh, other], { ...ssh, name: "new" });
   assert.deepEqual(next.map((m) => m.name), ["new", "studio"]);
   assert.deepEqual(rememberMachine(next, other, machineKey(ssh)), [other]);
+});
+
+test("SSH profiles preserve the login method without persisting credentials", () => {
+  const profile = { ...ssh, auth: "certificate", fingerprint: "SHA256:" + "A".repeat(43) } as const;
+  assert.equal(validSSH(profile), true);
+  assert.equal(validSSH({ ...profile, address: "build" }), false);
+  assert.equal(validSSH({ ...profile, fingerprint: "bad" }), false);
+  assert.equal(machineKey(ssh), machineKey({ ...ssh, auth: "local" }));
+  assert.equal(rememberMachine([ssh], profile).length, 2);
+  const request = { ...profile, credentials: { password: "secret" }, privateKey: "key", passphrase: "phrase", certificate: "cert" };
+  assert.deepEqual(sshProfile(request), profile);
 });

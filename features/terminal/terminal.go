@@ -29,7 +29,8 @@ const (
 
 var ErrNotRunning = errors.New("terminal session is not running")
 
-type ptyProc interface {
+// Process is a local PTY or a remote terminal channel.
+type Process interface {
 	io.ReadWriteCloser
 	Resize(cols, rows int) error
 	PID() int
@@ -53,7 +54,7 @@ type Event struct {
 
 type termSession struct {
 	mu            sync.Mutex
-	proc          ptyProc
+	proc          Process
 	cwd           string
 	shell         string
 	running       bool
@@ -157,7 +158,7 @@ func (ts *termSession) stop() {
 type Service struct {
 	mu       sync.Mutex
 	closed   bool
-	command  func(string) (*exec.Cmd, string, error)
+	command  func(string, int, int) (Process, string, string, error)
 	sessions map[string]*termSession
 	agents   func() *agent.Registry
 	// onStart, when set, is told about every freshly spawned shell.
@@ -204,6 +205,22 @@ func NewCommandService(factory func(string) (*exec.Cmd, string, error)) *Service
 	if factory == nil {
 		panic("missing terminal command factory")
 	}
+	return NewRemoteService(func(cwd string, cols, rows int) (Process, string, string, error) {
+		cmd, marker, err := factory(cwd)
+		if err != nil {
+			return nil, "", "", err
+		}
+		proc, shell, err := startCommand(cmd, cols, rows)
+		return proc, shell, marker, err
+	})
+}
+
+// NewRemoteService keeps remote channels under the same attach, replay,
+// origin checks and lifecycle rules as SSH subprocesses.
+func NewRemoteService(factory func(string, int, int) (Process, string, string, error)) *Service {
+	if factory == nil {
+		panic("missing remote terminal factory")
+	}
 	s := NewService(nil)
 	s.command = factory
 	return s
@@ -247,15 +264,11 @@ func (s *Service) attach(key, cwd string, cols, rows int, restart, existingOnly 
 		old.stop()
 		delete(s.sessions, key)
 	}
-	var proc ptyProc
+	var proc Process
 	var sh, marker string
 	var err error
 	if s.command != nil {
-		var cmd *exec.Cmd
-		cmd, marker, err = s.command(cwd)
-		if err == nil {
-			proc, sh, err = startCommand(cmd, cols, rows)
-		}
+		proc, sh, marker, err = s.command(cwd, cols, rows)
 	} else {
 		cwd = s.resolveCwd(key, cwd)
 		proc, sh, err = startProcess(cwd, cols, rows)

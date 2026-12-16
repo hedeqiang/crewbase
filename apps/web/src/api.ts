@@ -1,5 +1,5 @@
 import { getSSH, type Remote, type RemoteResult } from "./lib/ssh";
-import type { Machine } from "./lib/machines";
+import type { HostChallenge, Machine, SSHCredentials } from "./lib/machines";
 import { getLang } from "./i18n";
 import { apiFetch } from "./tunnel";
 import { type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxyView, type RelayStatus, type TaskChange, type TaskView, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhSubscriptionInput, type Working } from "./api/admin";
@@ -176,9 +176,11 @@ export const API = {
       session, id: remote.id, action: stop ? "stop-terminal" : "terminals", terminal: stop,
     }),
   currentSSH: (id: string, session: string) =>
-    api<Pick<Remote, "id" | "address" | "port" | "dir">>("POST", `/api/agents/${enc(id)}/ssh`, { session, action: "current" }),
-  connectSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>) =>
-    api<Pick<Remote, "id" | "dir">>("POST", `/api/agents/${enc(id)}/ssh`, { ...machine, session, action: "connect" }),
+    api<Pick<Remote, "id" | "address" | "port" | "dir" | "auth" | "fingerprint">>("POST", `/api/agents/${enc(id)}/ssh`, { session, action: "current" }),
+  connectSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>, credentials?: SSHCredentials) =>
+    api<Pick<Remote, "id" | "dir"> | HostChallenge>("POST", `/api/agents/${enc(id)}/ssh`, { ...machine, credentials, session, action: "connect" }),
+  changeSSHRoot: (remote: Remote, session: string, dir: string) =>
+    api<Pick<Remote, "id" | "dir">>("POST", `/api/agents/${enc(remote.agent)}/ssh`, { session, id: remote.id, dir, action: "root" }),
   ssh: (remote: Remote, session: string, action: "list" | "read" | "write" | "exec" | "disconnect", args?: { path?: string; command?: string; version?: string; content?: string }, signal?: AbortSignal) =>
     api<RemoteResult>("POST", `/api/agents/${enc(remote.agent)}/ssh`, { session, id: remote.id, action, ...args }, signal),
   send: (id: string, b: { remote?: string; text: string; model?: string; session?: string; front?: boolean; queue?: boolean; attachments?: { path: string; name: string }[]; reply?: Quote; use?: SlashPick[] }) =>

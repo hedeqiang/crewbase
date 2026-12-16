@@ -3,7 +3,7 @@ import { ArrowUp, Check, ChevronRight, FileCode2, FilePlus2, Folder, PanelRightC
 import { API } from "../api";
 import { t } from "../i18n";
 import { remoteDrafts as drafts, setSSH, type Remote, type RemoteEntry, type RemoteDraft as Draft } from "../lib/ssh";
-import { readMachines, rememberMachine, writeMachines } from "../lib/machines";
+import { sshProfile, readMachines, rememberMachine, writeMachines } from "../lib/machines";
 import { setState, toast, useStore } from "../store";
 import { confirmTerminalExit } from "./confirmTerminalExit";
 import SSHTerminalDock from "./SSHTerminalDock";
@@ -84,8 +84,8 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
   function chooseRoot() {
     void perform(async () => {
       if (!await confirmTerminalExit(remote, session)) return;
-      const machine = { kind: "ssh" as const, address: remote.address, port: remote.port, name: remote.name, dir: cwd };
-      const binding = await API.connectSSH(remote.agent, session, machine);
+      const machine = { ...sshProfile(remote), dir: cwd };
+      const binding = await API.changeSSHRoot(remote, session, cwd);
       setSSH(session, { ...machine, ...binding, agent: remote.agent });
       writeMachines(rememberMachine(readMachines(), machine));
     });

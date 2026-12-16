@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/hedeqiang/crewbase/features/gateway"
@@ -20,6 +21,7 @@ func (h *handlers) sshWorkspace(ctx context.Context, r *gateway.Request) (any, e
 		Session  string `json:"session"`
 		Terminal string `json:"terminal"`
 		sshwork.Target
+		Credentials sshwork.Credentials `json:"credentials"`
 		sshwork.Request
 	}
 	if err = r.Decode(&b); err != nil {
@@ -29,7 +31,7 @@ func (h *handlers) sshWorkspace(ctx context.Context, r *gateway.Request) (any, e
 	if err != nil || ss.Meta().Deleted || a.IsChat() || ss.Meta().Kind != "agent" || !contains(ss.Meta().Agents, a.ID()) {
 		return nil, gateway.NotFound()
 	}
-	if (b.Action == "connect" || b.Action == "disconnect") && !a.Idle() {
+	if (b.Action == "connect" || b.Action == "root" || b.Action == "disconnect") && !a.Idle() {
 		return nil, gateway.Conflict("wait for the agent to finish before switching workspaces")
 	}
 	var result any
@@ -49,7 +51,13 @@ func (h *handlers) sshWorkspace(ctx context.Context, r *gateway.Request) (any, e
 	case "current":
 		return h.ssh.Current(a.ID(), b.Session), nil
 	case "connect":
-		result, err = h.ssh.Connect(ctx, a.ID(), b.Session, b.Target)
+		result, err = h.ssh.Connect(ctx, a.ID(), b.Session, b.Target, b.Credentials)
+		var host *sshwork.UnverifiedHost
+		if errors.As(err, &host) {
+			return host, nil
+		}
+	case "root":
+		result, err = h.ssh.ChangeRoot(ctx, a.ID(), b.Session, b.ID, b.Dir)
 	case "disconnect":
 		h.ssh.Disconnect(a.ID(), b.Session, b.ID)
 		return true, nil
