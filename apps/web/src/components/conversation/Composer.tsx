@@ -135,13 +135,6 @@ export function Composer({
   const modelM = useMenu();
   const ctxM = useMenu();
 
-  useLayoutEffect(() => {
-    const el = ta.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 8 * 21 + 10) + "px";
-  }, [draft]);
-
   useEffect(() => {
     ta.current?.focus();
     setSlash(null);
@@ -212,6 +205,22 @@ export function Composer({
   const pct = ctx && ctx.window > 0 ? Math.min(100, Math.round((ctx.tokens / ctx.window) * 100)) : null;
 
   const archived = channel?.state === "archived";
+  const placeholder = archived ? t("ch.archivedPh")
+    : goalMode ? t("goal.composerPh")
+    : planMode ? t("plan.composerPh")
+    : arena ? t("arena.ph", { n: arena.length })
+    : channel ? t("chat.placeholderChannel", { name: channel.title || channel.id })
+    : plain ? t("chat.chatPh")
+    : t("chat.placeholder", { name: agent.name });
+
+  // Older webviews need manual sizing. CSS caps both paths at eight lines.
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (!el || CSS.supports("field-sizing", "content")) return;
+    el.style.height = "auto";
+    el.style.height = el.scrollHeight + "px";
+  }, [draft, placeholder]);
+
   const canGoal = !channel && !plain && manage && !archived;
 
   const mentionItems: MentionItem[] = useMemo(() => {
@@ -815,8 +824,8 @@ export function Composer({
           rows={1}
           value={draft}
           disabled={archived}
-          placeholder={archived ? t("ch.archivedPh") : goalMode ? t("goal.composerPh") : planMode ? t("plan.composerPh") : arena ? t("arena.ph", { n: arena.length }) : channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t("chat.placeholder", { name: agent.name })}
-          aria-label={channel ? t("chat.placeholderChannel", { name: channel.title || channel.id }) : agent.kind === "chat" ? t("chat.chatPh") : t("chat.placeholder", { name: agent.name })}
+          placeholder={placeholder}
+          aria-label={placeholder}
           onChange={(e) => {
             setDraft(e.target.value);
             {
