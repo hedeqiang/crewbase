@@ -18,8 +18,10 @@ func (h *handlers) sshWorkspace(ctx context.Context, r *gateway.Request) (any, e
 		return nil, err
 	}
 	var b struct {
-		Session  string `json:"session"`
-		Terminal string `json:"terminal"`
+		Session  string         `json:"session"`
+		Terminal string         `json:"terminal"`
+		Tab      string         `json:"tab"`
+		Draft    *sshwork.Draft `json:"draft"`
 		sshwork.Target
 		Credentials sshwork.Credentials `json:"credentials"`
 		sshwork.Request
@@ -45,9 +47,13 @@ func (h *handlers) sshWorkspace(ctx context.Context, r *gateway.Request) (any, e
 			if !sshwork.ValidTerminal(b.Terminal) {
 				return nil, gateway.BadRequest("invalid terminal")
 			}
-			pool.Stop(b.Terminal)
+			if err := h.ssh.StopTerminal(ctx, a.ID(), b.Session, b.ID, b.Terminal); err != nil {
+				return nil, gateway.Conflict("%v", err)
+			}
 		}
 		return pool.Live(), nil
+	case "get-draft", "set-draft":
+		result, err = h.ssh.EditorDraft(a.ID(), b.Session, b.ID, b.Tab, b.Action == "set-draft", b.Draft)
 	case "forget":
 		result, err = true, h.ssh.Forget(b.Target)
 	case "current":

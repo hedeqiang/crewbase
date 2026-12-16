@@ -10,6 +10,22 @@ export type RemoteDraft = RemoteFile & { path: string; text: string };
 // Retain unsaved edits when the panel is hidden, never store file content on disk.
 export const remoteDrafts = new Map<string, RemoteDraft>();
 
+// Only an opaque tab identifier goes to sessionStorage. Snapshot contents
+// remain in this tab and in the local daemon while the binding is alive.
+export function editorTab() {
+  try {
+    const id = sessionStorage.getItem("crewbase.sshEditor") || crypto.randomUUID();
+    sessionStorage.setItem("crewbase.sshEditor", id);
+    return id;
+  } catch { return ""; }
+}
+
+if (typeof window !== "undefined") window.addEventListener?.("beforeunload", (event) => {
+  if (!remoteDrafts.size) return;
+  event.preventDefault();
+  event.returnValue = true;
+});
+
 const key = (session: string) => "crewbase.ssh." + session;
 const bindings = new Map<string, Remote | null>();
 const listeners = new Set<() => void>();
@@ -29,7 +45,7 @@ export function getSSH(session: string) {
 export function setSSH(session: string, remote: Remote | null) {
   bindings.set(session, remote);
   try {
-    if (remote) localStorage.setItem(key(session), JSON.stringify({ ...sshProfile(remote), agent: remote.agent, id: remote.id, revision: remote.revision }));
+    if (remote) localStorage.setItem(key(session), JSON.stringify({ ...sshProfile(remote), agent: remote.agent, id: remote.id, revision: remote.revision, state: remote.state }));
     else localStorage.removeItem(key(session));
   } catch { /* The in-memory binding still applies. */ }
   listeners.forEach((notify) => notify());

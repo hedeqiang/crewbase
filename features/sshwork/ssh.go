@@ -21,6 +21,7 @@ import (
 )
 
 type Target struct {
+	Persistent  bool   `json:"persistent,omitempty"`
 	Login       string `json:"login,omitempty"`
 	Revision    int    `json:"revision,omitempty"`
 	State       string `json:"state,omitempty"`
@@ -33,6 +34,8 @@ type Target struct {
 }
 
 type workspace struct {
+	drafts           map[string]*Draft // protected by Service.mu
+	scope, restoring string
 	Target
 	client            *transport
 	cancel            context.CancelFunc
@@ -191,6 +194,8 @@ func (s *Service) Connect(ctx context.Context, agent, session string, t Target, 
 	w := &workspace{agent: agent}
 	if t.Auth != "" && t.Auth != "local" {
 		if t.Login != "" {
+			expected := credentials.ExpectedDir
+			credentials.ExpectedDir = ""
 			if credentials != (Credentials{}) {
 				return Target{}, errors.New("ambiguous SSH login")
 			}
@@ -199,6 +204,7 @@ func (s *Service) Connect(ctx context.Context, agent, session string, t Target, 
 				return Target{}, err
 			}
 			credentials = saved
+			credentials.ExpectedDir = expected
 		}
 		client, err := dial(ctx, t, credentials)
 		if err != nil {
@@ -210,7 +216,7 @@ func (s *Service) Connect(ctx context.Context, agent, session string, t Target, 
 		t.Fingerprint, t.Login = "", ""
 	}
 	w.Target = t
-	if err := w.prepare(ctx); err != nil {
+	if err := w.prepare(ctx, session, credentials.ExpectedDir); err != nil {
 		w.close()
 		return Target{}, err
 	}
@@ -249,12 +255,13 @@ func (s *Service) ChangeRoot(ctx context.Context, agent, session, id, dir string
 	w := &workspace{agent: agent, Target: prev.Target, client: prev.client}
 	w.Dir = resolved
 	w.ID = rand.Text()
-	if err := w.prepare(ctx); err != nil {
+	if err := w.prepare(ctx, session, ""); err != nil {
 		return Target{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.work[session] != prev {
+		w.terminals.CloseAll()
 		return Target{}, errors.New("SSH workspace changed")
 	}
 	if prev.cancel != nil {
@@ -269,7 +276,7 @@ func (s *Service) ChangeRoot(ctx context.Context, agent, session, id, dir string
 	return w.Target, nil
 }
 
-func (w *workspace) prepare(ctx context.Context) error {
+func (w *workspace) prepare(ctx context.Context, session, expectedDir string) error {
 	t := w.Target
 	if t.Dir == "" || t.Dir == "~" {
 		t.Dir = "."
@@ -301,6 +308,9 @@ func (w *workspace) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if expectedDir != "" && t.Dir != expectedDir {
+		return errors.New("SSH workspace directory changed")
+	}
 	w.Target = t
 	w.reads = make(map[string]string)
 	if w.client != nil {
@@ -308,7 +318,7 @@ func (w *workspace) prepare(ctx context.Context) error {
 	} else {
 		w.terminals = terminal.NewCommandService(w.shell)
 	}
-	return nil
+	return w.resumeTerminals(ctx, session)
 }
 
 func (s *Service) Disconnect(agent, session, id string) {

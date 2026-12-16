@@ -61,16 +61,17 @@ func (s *Service) restore(ctx context.Context, session string, old *workspace) e
 		return err
 	}
 	w := &workspace{agent: old.agent, Target: old.Target, client: client}
-	if err := w.prepare(ctx); err != nil {
+	if err := w.prepare(ctx, session, old.Dir); err != nil {
 		w.close()
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if ctx.Err() != nil || s.work[session] != old || old.forgotten || w.Dir != old.Dir {
+	if ctx.Err() != nil || s.work[session] != old || old.forgotten {
 		w.close()
 		return errors.New("SSH workspace changed")
 	}
+	w.drafts = old.drafts
 	w.Revision++
 	old.terminals.CloseAll()
 	s.work[session] = w

@@ -1,7 +1,15 @@
 .ssh-work { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; font-size: var(--fs-13); }
 .ssh-work header, .ssh-bar, .ssh-work form, .ssh-list button { display: flex; align-items: center; gap: 9px; padding: 8px 14px; }
 .ssh-work strong, .ssh-list span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ssh-work header span { background: var(--accent-soft); color: var(--accent-text); font: var(--fs-12) var(--mono); padding: 3px 7px; border-radius: var(--r-8); }
+.ssh-status, .ssh-dirty { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--fs-12); }
+.ssh-status { background: var(--ok-soft); color: var(--ok-text); padding: 3px 8px; border-radius: var(--r-12); }
+.ssh-status::before, .ssh-dirty::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ssh-status[data-state] { background: var(--amber-soft); color: var(--amber-text); }
+.ssh-status[data-state="failed"] { color: var(--danger-text); background: var(--danger-soft); }
+.ssh-dirty { color: var(--amber-text); }
+.ssh-path { display: flex; align-items: center; gap: 8px; }
+.ssh-path svg { flex: none; }
+.ssh-path bdi { white-space: nowrap; overflow-x: auto; scrollbar-width: thin; user-select: all; }
 .ssh-path, .ssh-error { padding: 0 14px 12px; font: var(--fs-12)/1.6 var(--mono); overflow-wrap: anywhere; color: var(--muted); }
 .ssh-error { color: var(--danger-text); max-height: 25%; overflow: auto; }
 .ssh-bar { border-top: 1px solid var(--border); }
@@ -29,4 +37,17 @@
 .ssh-dock .term-bar { padding: 4px 12px; }
 .ssh-dock .term-overlay { max-height: 90%; overflow: auto; overflow-wrap: anywhere; }
 .ssh-dock .term-overlay button { flex: none; }
-.ssh-connection-note { padding: 12px 14px; color: var(--text2); font-size: var(--fs-13); line-height: 1.6; }
+.ssh-connection-note { display: grid; justify-items: center; align-content: center; flex: 1; text-align: center; overflow: auto; gap: 6px; padding: 12px 24px; color: var(--text2); font-size: var(--fs-13); line-height: 1.6; }
+.ssh-connection-note b { color: var(--text); font-size: var(--fs-14); }
+.ssh-connection-note svg { color: var(--muted); }
+.ssh-bar .ssh-compare { color: var(--accent-text); padding-inline: 5px; }
+.modal.ssh-review { width: min(920px, calc(100% - 24px)); }
+.ssh-review p { color: var(--muted); font-size: var(--fs-13); line-height: 1.6; overflow-wrap: anywhere; }
+.ssh-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.ssh-versions label { display: grid; gap: 8px; font-size: var(--fs-13); }
+.ssh-versions textarea { border: 1px solid var(--border2); background: var(--surface); color: var(--text); padding: 12px; resize: none; border-radius: var(--r-12); font: var(--fs-13)/1.65 var(--mono); tab-size: 2; min-width: 0; height: 48vh; }
+.ssh-versions textarea:read-only { background: var(--sunken); }
+@media (max-width: 640px) {
+  .ssh-versions { grid-template-columns: minmax(0, 1fr); }
+  .ssh-versions textarea { height: 24vh; }
+}

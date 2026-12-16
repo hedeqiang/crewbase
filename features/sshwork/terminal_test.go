@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -87,5 +88,61 @@ func TestSSHAgentPTY(t *testing.T) {
 	s.Disconnect("owner", "session", "binding")
 	if w.terminals.Running("agent") {
 		t.Fatal("terminal survived binding removal")
+	}
+}
+
+// Exercise the actual remote shell bootstrap in local PTYs when tmux is installed.
+func TestPersistentSSHReattach(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux unavailable")
+	}
+	root, err := os.MkdirTemp("/tmp", "crew-pty-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	t.Setenv("TMUX_TMPDIR", root)
+	t.Setenv("HOME", root)
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("TMUX", "")
+	t.Setenv("TERM", "xterm-256color")
+	w := &workspace{Target: Target{Persistent: true, Dir: root}, scope: "test"}
+	if w.mux("agent") == w.mux("1") {
+		t.Fatal("agent shares the user's session")
+	}
+	defer func() { _ = exec.Command("sh", "-c", w.mux("agent")+" kill-session -t work").Run() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	run := func(command, output string, restore bool) string {
+		t.Helper()
+		pool := terminal.NewCommandService(func(cwd string) (*exec.Cmd, string, error) {
+			cmd, marker, err := w.shellCommand("agent", cwd, false)
+			return exec.Command("/bin/sh", "-c", cmd), marker, err
+		})
+		defer pool.CloseAll()
+		if restore {
+			w.restoring = "agent"
+			if _, err := pool.Start("agent", root, 80, 24, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := pool.Interact(ctx, "agent", root, !restore, []byte(command+"\r"), 100*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			if b, err := os.ReadFile(filepath.Join(root, output)); err == nil && len(b) > 0 {
+				return string(b)
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+	}
+	first := run("export MARK=ready; echo $$-$MARK > first", "first", false)
+	second := run("echo $$-$MARK > second", "second", true)
+	if first != second || !strings.Contains(first, "-ready") {
+		t.Fatal("remote shell was replaced", first, second)
 	}
 }

@@ -158,7 +158,7 @@ func (ts *termSession) stop() {
 type Service struct {
 	mu       sync.Mutex
 	closed   bool
-	command  func(string, int, int) (Process, string, string, error)
+	command  func(string, string, int, int, bool) (Process, string, string, error)
 	sessions map[string]*termSession
 	agents   func() *agent.Registry
 	// onStart, when set, is told about every freshly spawned shell.
@@ -205,7 +205,7 @@ func NewCommandService(factory func(string) (*exec.Cmd, string, error)) *Service
 	if factory == nil {
 		panic("missing terminal command factory")
 	}
-	return NewRemoteService(func(cwd string, cols, rows int) (Process, string, string, error) {
+	return NewRemoteService(func(_, cwd string, cols, rows int, _ bool) (Process, string, string, error) {
 		cmd, marker, err := factory(cwd)
 		if err != nil {
 			return nil, "", "", err
@@ -217,7 +217,7 @@ func NewCommandService(factory func(string) (*exec.Cmd, string, error)) *Service
 
 // NewRemoteService keeps remote channels under the same attach, replay,
 // origin checks and lifecycle rules as SSH subprocesses.
-func NewRemoteService(factory func(string, int, int) (Process, string, string, error)) *Service {
+func NewRemoteService(factory func(string, string, int, int, bool) (Process, string, string, error)) *Service {
 	if factory == nil {
 		panic("missing remote terminal factory")
 	}
@@ -268,7 +268,7 @@ func (s *Service) attach(key, cwd string, cols, rows int, restart, existingOnly 
 	var sh, marker string
 	var err error
 	if s.command != nil {
-		proc, sh, marker, err = s.command(cwd, cols, rows)
+		proc, sh, marker, err = s.command(key, cwd, cols, rows, restart)
 	} else {
 		cwd = s.resolveCwd(key, cwd)
 		proc, sh, err = startProcess(cwd, cols, rows)

@@ -6,6 +6,7 @@ import { confirmDialog } from "./Confirm";
 
 // A disconnected daemon has no remaining processes for this binding.
 export async function confirmTerminalExit(remote: Remote, session: string) {
+  if (remote.persistent) return true;
   try {
     const live = await API.sshTerminals(remote, session);
     return !Object.keys(live).length || confirmDialog(t("term.leave"));

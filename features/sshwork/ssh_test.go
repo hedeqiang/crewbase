@@ -121,3 +121,36 @@ func TestSFTPWorkspace(t *testing.T) {
 	op(Request{Action: "write", Path: "binary", Content: "\x00"}, false, false)
 	op(Request{Action: "write", Path: "large", Content: strings.Repeat("x", maxText+1)}, false, false)
 }
+
+func TestEditorDraftIsolation(t *testing.T) {
+	const tab = "1234567890abcdef"
+	w := &workspace{Target: Target{ID: "binding", Dir: "/code"}, agent: "agent"}
+	s := Service{work: map[string]*workspace{"chat": w}}
+	save := func(d *Draft) error {
+		_, err := s.EditorDraft("agent", "chat", "binding", tab, true, d)
+		return err
+	}
+	d := Draft{Path: "sub/file.txt", Version: "abc", Content: "original", Text: "edited"}
+	if err := save(&d); err != nil {
+		t.Fatal(err)
+	}
+	for _, keys := range [][4]string{{"other", "chat", "binding", tab}, {"agent", "other", "binding", tab}, {"agent", "chat", "new", tab}, {"agent", "chat", "binding", "short"}, {"agent", "chat", "binding", "0123456789abcdef"}} {
+		if got, _ := s.EditorDraft(keys[0], keys[1], keys[2], keys[3], false, nil); got != nil {
+			t.Fatal("draft visible outside owner tab")
+		}
+	}
+	for _, bad := range []Draft{{Path: "../elsewhere"}, {Path: "/code/absolute"}, {Path: "file", Text: strings.Repeat("x", maxText+1)}} {
+		if save(&bad) == nil {
+			t.Fatal("invalid draft accepted")
+		}
+	}
+	if got, err := s.EditorDraft("agent", "chat", "binding", tab, false, nil); err != nil || got == nil || *got != d {
+		t.Fatal("lost valid draft", err)
+	}
+	if err := save(nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.EditorDraft("agent", "chat", "binding", tab, false, nil); err != nil || got != nil {
+		t.Fatal("discarded draft recovered", err)
+	}
+}

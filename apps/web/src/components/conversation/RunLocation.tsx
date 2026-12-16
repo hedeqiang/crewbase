@@ -2,7 +2,7 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Laptop, Pencil, Plus, SquareTerminal } from "lucide-react";
 import { API, desktop, mobile } from "../../api";
 import { t } from "../../i18n";
-import { loopback, machineKey, machineURL, readMachines, rememberMachine, writeMachines, sshProfile, type SSHCredentials, type Machine } from "../../lib/machines";
+import { draftKey, sameEndpoint, loopback, machineKey, machineURL, readMachines, rememberMachine, writeMachines, sshProfile, type SSHCredentials, type Machine } from "../../lib/machines";
 import { getSSH, remoteDrafts, setSSH, useSSH } from "../../lib/ssh";
 import { setState, toast, toastError } from "../../store";
 import { viaRelay } from "../../tunnel";
@@ -16,6 +16,8 @@ type Editor = { kind: Machine["kind"]; saved?: Machine };
 
 function loginError(message: string) {
   switch (message) {
+    case "tmux unavailable on SSH host": return t("run.noTmux");
+    case "SSH workspace directory changed": return t("run.unsaved");
     case "saved SSH login unavailable": return t("run.keychainRead");
     case "cannot save SSH login in system keychain": return t("run.keychainWrite");
     case "cannot remove saved SSH login": return t("run.keychainDelete");
@@ -70,7 +72,11 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
       try {
         const binding = await API.currentSSH(agent, session);
         if (!active || getSSH(session) !== initial) return;
-        if (!binding.id) { setStale(initial?.id ?? ""); return; }
+        if (!binding.id) {
+          setStale(initial?.id ?? "");
+          if (initial && initial.state !== "failed") setSSH(session, { ...initial, state: "failed" });
+          return;
+        }
         setStale(binding.state === "failed" ? binding.id : "");
         if (initial?.id === binding.id) {
           if (initial.revision !== binding.revision || initial.state !== binding.state || initial.login !== binding.login) {
@@ -83,12 +89,12 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
         setSSH(session, { kind: "ssh", agent, name: saved?.name || "", ...binding });
       } catch { /* Keep the last known target if the daemon is offline. */ }
       finally {
-        if (active && initial?.login) timer = window.setTimeout(sync, initial.state === "reconnecting" ? 1200 : 3500);
+        if (active && initial) timer = window.setTimeout(sync, initial.state === "reconnecting" ? 1200 : 3500);
       }
     }
     void sync();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [agent, canSSH, session, menu.open, remote?.login]);
+  }, [agent, canSSH, session, menu.open, remote?.id, remote?.login]);
   const [hostname, setHostname] = useState("");
   useEffect(() => {
     if (current !== "cloud" || mobile()) return;
@@ -154,7 +160,14 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
     try {
       if (machine.kind === "ssh") {
         if (!canSSH || locked) { setError(t("run.locked")); return; }
-        if (remote && remoteDrafts.has(remote.id)) { setError(t("run.unsaved")); return; }
+        if (remote && remoteDrafts.has(draftKey(session, remote))) {
+          if (remote.agent !== agent || stale !== remote.id || !sameEndpoint(machine, remote)) {
+            setError(t("run.unsaved"));
+            return;
+          }
+          // The daemon checks the canonical directory before replacing the binding.
+          credentials = { ...credentials, expectedDir: remote.dir };
+        }
         if (remote && stale !== remote.id && !await confirmTerminalExit(remote, session)) return;
         const binding = await API.connectSSH(agent, session, machine, credentials);
         if ("verifyHost" in binding) return binding;
@@ -196,7 +209,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
 
   async function local() {
     if (!remote || locked || busy) return;
-    if (remoteDrafts.has(remote.id)) {
+    if (remoteDrafts.has(draftKey(session, remote))) {
       showFiles();
       toast(t("run.unsaved"), "error");
       return;
@@ -263,7 +276,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
               {remote && <button type="button" role="menuitemradio" aria-checked="false" className="mi" disabled={locked || busy} onClick={() => void local()}><Laptop size={17} />{t("run.local")}</button>}
               {currentRow}
               {remote && stale === remote.id && <button className="mi" type="button" disabled={locked} onClick={() => reconnect(sshProfile(remote))}><SquareTerminal size={16} />{t("run.reconnect")}</button>}
-              {remote?.state === "reconnecting" && <div className="run-note" role="status">{t("run.reconnectNote")}</div>}
+              {remote?.state === "reconnecting" && <div className="run-note" role="status">{t(remote.persistent ? "run.reattachNote" : "run.reconnectNote")}</div>}
               {locked && canSSH && <div className="run-note">{t("run.locked")}</div>}
               {remoteWindow ? (
                 <div className="run-note">{t("run.return")}</div>

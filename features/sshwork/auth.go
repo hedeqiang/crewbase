@@ -17,6 +17,7 @@ import (
 // Credentials enter only via the local owner’s connect request. Never include
 // them in a Target, tool call, subprocess or log.
 type Credentials struct {
+	ExpectedDir string `json:"expectedDir,omitempty"`
 	Remember    bool   `json:"remember,omitempty"`
 	Password    string `json:"password"`
 	PrivateKey  string `json:"privateKey"`
@@ -187,7 +188,7 @@ func dial(ctx context.Context, t Target, c Credentials) (*transport, error) {
 }
 
 func keepAlive(c *transport) {
-	ticker := time.NewTicker(15 * time.Second)
+	ticker := time.NewTicker(8 * time.Second)
 	defer ticker.Stop()
 	go func() { _ = c.Wait(); close(c.done) }()
 	for {
@@ -195,7 +196,7 @@ func keepAlive(c *transport) {
 		case <-c.done:
 			return
 		case <-ticker.C:
-			timer := time.AfterFunc(30*time.Second, func() { _ = c.Close() })
+			timer := time.AfterFunc(12*time.Second, func() { _ = c.Close() })
 			_, _, err := c.SendRequest("keepalive@openssh.com", true, nil)
 			timer.Stop()
 			if err != nil {

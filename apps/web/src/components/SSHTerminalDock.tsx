@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { ChevronDown, ChevronUp, Maximize2, Minimize2, Plus, SquareTerminal, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Maximize2, Minimize2, Plus, SquareTerminal, Trash2, Unplug, RefreshCw } from "lucide-react";
 import { API } from "../api";
 import { t } from "../i18n";
 import type { Remote } from "../lib/ssh";
@@ -42,6 +42,17 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
         const existing = Object.fromEntries(Object.entries(live).map(([id, st]) => [id, st.cwd || remote.dir]));
         if (!loaded) {
           const last = remembered(key);
+          if (remote.revision) {
+            try {
+              const saved = JSON.parse(remembered(key + ".paths") || "{}");
+              for (const slot of slots) {
+                const path = saved[slot];
+                if (typeof path === "string" && (path === remote.dir || path.startsWith(remote.dir.replace(/\/$/, "") + "/"))) {
+                  existing[slot] = path;
+                }
+              }
+            } catch { /* Fall back to live terminal paths. */ }
+          }
           if (last !== "hidden" && !Object.keys(existing).length && (last === null || remote.revision)) {
             existing[last && slots.includes(last) ? last : "1"] = remote.dir;
           }
@@ -51,7 +62,7 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
           if (!Object.keys(existing).length) setOpen(false);
         } else {
           setPaths((prev) => {
-            const next = { ...prev, ...existing };
+            const next = remote.persistent ? { ...existing, ...prev } : { ...prev, ...existing };
             if (!live.agent && active !== "agent") delete next.agent;
             return next;
           });
@@ -67,8 +78,11 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
 
   useEffect(() => {
     if (!loaded) return;
-    try { sessionStorage.setItem(key, open ? active : "hidden"); } catch { /* storage disabled */ }
-  }, [active, key, loaded, open]);
+    try {
+      sessionStorage.setItem(key, open ? active : "hidden");
+      sessionStorage.setItem(key + ".paths", JSON.stringify(paths));
+    } catch { /* storage disabled */ }
+  }, [active, key, loaded, open, paths]);
 
   useEffect(() => {
     try { sessionStorage.setItem("crewbase.sshHeight", String(height)); } catch { /* storage disabled */ }
@@ -128,14 +142,18 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
             {id === "agent" ? "Agent" : id}
           </button>)}
         </div>
-        {free && <button className="ib" title={t("term.new", { path: cwd })} disabled={!loaded} onClick={start}><Plus size={15} /></button>}
-        {open && active && <button className="ib" title={t("term.kill")} disabled={stopping} onClick={stop}><Trash2 size={14} /></button>}
+        {free && <button className="ib" title={t("term.new", { path: cwd })} disabled={!loaded || !!remote.state} onClick={start}><Plus size={15} /></button>}
+        {open && active && <button className="ib" title={t("term.kill")} disabled={stopping || !!remote.state} onClick={stop}><Trash2 size={14} /></button>}
         {open && <button className="ib" title={t(full ? "term.restore" : "term.max")} onClick={() => setFull(!full)}>
           {full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>}
         <button className="ib" onClick={toggle} disabled={!loaded} title={t(open ? "term.collapse" : "term.expand")}>
           {open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}</button>
       </div>
-      {open && remote.state && <div className="ssh-connection-note" role="status">{t(remote.state === "reconnecting" ? "run.reconnectNote" : "run.disconnected")}</div>}
+      {open && remote.state && <div className="ssh-connection-note" role="status">
+        {remote.state === "reconnecting" ? <RefreshCw size={20} /> : <Unplug size={20} />}
+        <b>{t(remote.state === "reconnecting" ? "run.retrying" : "run.disconnected")}</b>
+        {t(remote.state === "reconnecting" ? remote.persistent ? "run.reattachNote" : "run.reconnectNote" : "run.offlineHelp")}
+      </div>}
       {open && active && !remote.state && <Suspense fallback={<span className="spin sm" />}>
         <TerminalTab key={active + ":" + (remote.revision ?? 0)} agent={{ id: remote.agent, workspace: path }} ssh={ssh} />
       </Suspense>}

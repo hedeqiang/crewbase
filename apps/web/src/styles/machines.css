@@ -53,10 +53,23 @@
   .ssh-identities { grid-template-columns: minmax(0, 1fr); }
   .ssh-auth button { flex-direction: column; gap: 3px; padding: 5px 0; font-size: var(--fs-12); }
 }
-.ssh-remember label, .ssh-stored, .ssh-stored span { display: flex; align-items: center; gap: 7px; }
-.ssh-remember label { cursor: pointer; }
-.ssh-remember input { margin: 0; accent-color: var(--accent); }
-.ssh-remember p { margin: 4px 0 0 20px; color: var(--muted); }
+.modal.machine-ssh { width: min(516px, calc(100% - 24px)); }
+.machine-ssh .machine-heading > svg { color: var(--accent-text); }
+.ssh-project { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 10px; }
+.ssh-options { border: 1px solid var(--border2); border-radius: var(--r-12); padding-inline: 13px; }
+.ssh-options label { grid-template-columns: auto minmax(0, 1fr) auto; cursor: pointer; gap: 10px; align-items: start; padding-block: 12px; font-weight: 500; line-height: 20px; }
+.ssh-options label + label { border-top: 1px solid var(--border); }
+.ssh-options svg { margin-top: 2px; color: var(--text2); }
+.ssh-options small { display: block; margin-top: 3px; font-size: var(--fs-12); line-height: 1.55; color: var(--muted); font-weight: 400; }
+.ssh-options .tg { appearance: none; margin: 0; cursor: pointer; }
+.machine-dialog .machine-notice { display: flex; align-items: start; gap: 7px; color: var(--muted); font-size: var(--fs-12); }
+.machine-notice svg { flex: none; margin-top: 2px; }
+.machine-dialog .machine-actions { position: sticky; bottom: 0; background: var(--surface); padding-bottom: 14px; margin-bottom: -14px; }
+.ssh-stored, .ssh-stored span { display: flex; align-items: center; gap: 7px; }
+@media (max-width: 480px) {
+  .ssh-project { grid-template-columns: minmax(0, 1fr); }
+  .ssh-options { padding-inline: 10px; }
+}
 .ssh-stored { flex-wrap: wrap; background: var(--active); border-radius: var(--r-12); padding: 10px; }
 .ssh-stored span { flex: 1; font-size: var(--fs-13); white-space: nowrap; }
 .ssh-stored .ghost { color: var(--danger-text); }

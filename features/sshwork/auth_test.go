@@ -208,6 +208,9 @@ func TestPasswordWorkspace(t *testing.T) {
 	if err != nil || saved.Login == "" || saved.Fingerprint == "" {
 		t.Fatal("failed to remember verified login", err)
 	}
+	if _, err := s.Connect(t.Context(), "agent", "session", saved, Credentials{ExpectedDir: "/other"}); err == nil || s.Current("agent", "session").ID != saved.ID {
+		t.Fatal("reconnect target changed underneath an unsaved draft")
+	}
 	before := attempts.Load()
 	original := s.lookup("agent", "session", saved.ID)
 	_ = original.client.Close()
@@ -217,6 +220,11 @@ func TestPasswordWorkspace(t *testing.T) {
 	}
 	if _, _, ok := s.Target("agent", "session", saved.ID); !ok {
 		t.Fatal("lost target while reconnecting")
+	}
+	const tab = "1234567890abcdef"
+	draft := Draft{Path: "file.txt", Text: "edited offline"}
+	if _, err := s.EditorDraft("agent", "session", saved.ID, tab, true, &draft); err != nil {
+		t.Fatal(err)
 	}
 	store, err := session.NewStore(nil, "")
 	if err != nil {
@@ -231,6 +239,9 @@ func TestPasswordWorkspace(t *testing.T) {
 	list, err := s.Execute(ctx, tools.Call{Agent: "agent", Session: ss, Remote: saved.ID, Name: "list_dir"})
 	if err != nil || list.IsError {
 		t.Fatal("agent failed to wait for the restored SSH workspace", list.Content, err)
+	}
+	if got, err := s.EditorDraft("agent", "session", saved.ID, tab, false, nil); err != nil || got == nil || *got != draft {
+		t.Fatal("lost draft while restoring connection", err)
 	}
 	current := s.Current("agent", "session")
 	if current.Revision != 1 || current.ID != saved.ID || current.State != "" || attempts.Load() != before+1 {

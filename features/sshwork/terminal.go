@@ -22,7 +22,7 @@ func ValidTerminal(name string) bool {
 }
 
 func (w *workspace) shell(cwd string) (*exec.Cmd, string, error) {
-	remote, marker, err := w.shellCommand(cwd)
+	remote, marker, err := w.shellCommand("", cwd, false)
 	if err != nil {
 		return nil, "", err
 	}
@@ -34,7 +34,7 @@ func (w *workspace) shell(cwd string) (*exec.Cmd, string, error) {
 	return exec.Command("ssh", args...), marker, nil
 }
 
-func (w *workspace) shellCommand(cwd string) (string, string, error) {
+func (w *workspace) shellCommand(slot, cwd string, restart bool) (string, string, error) {
 	dir, err := w.resolve(cwd)
 	if err != nil {
 		return "", "", err
@@ -42,6 +42,9 @@ func (w *workspace) shellCommand(cwd string) (string, string, error) {
 	// Disable ssh's local escape interpreter. Require an actual server PTY,
 	// and wait for the remote cd to succeed before accepting any keystrokes.
 	marker := rand.Text()
+	if w.Persistent {
+		return w.muxBootstrap(slot, dir, marker, restart), marker, nil
+	}
 	remote := "test -t 0 && cd " + quote(dir) + " && printf %s " + quote(marker) + ` && exec "${SHELL:-/bin/sh}" -i`
 	return remote, marker, nil
 }
@@ -108,7 +111,9 @@ func (s *Service) interact(ctx context.Context, call tools.Call, action string, 
 	case "interrupt":
 		command = "\x03"
 	case "close":
-		w.terminals.Stop("agent")
+		if err := w.stopTerminal(ctx, "agent"); err != nil {
+			return tools.Errorf("%v", err), nil
+		}
 		return tools.Text("SSH agent terminal closed"), nil
 	default:
 		return tools.Errorf("invalid terminal action"), nil

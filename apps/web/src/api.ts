@@ -1,4 +1,4 @@
-import { getSSH, type Remote, type RemoteResult } from "./lib/ssh";
+import { getSSH, type Remote, type RemoteDraft, type RemoteResult } from "./lib/ssh";
 import type { HostChallenge, Machine, SSHCredentials } from "./lib/machines";
 import { getLang } from "./i18n";
 import { apiFetch } from "./tunnel";
@@ -179,6 +179,8 @@ export const API = {
     api<Omit<Remote, "agent" | "kind" | "name">>("POST", `/api/agents/${enc(id)}/ssh`, { session, action: "current" }),
   connectSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>, credentials?: SSHCredentials) =>
     api<Omit<Remote, "agent" | "kind" | "name"> | HostChallenge>("POST", `/api/agents/${enc(id)}/ssh`, { ...machine, credentials, session, action: "connect" }),
+  sshDraft: (remote: Remote, session: string, tab: string, draft?: RemoteDraft | null) =>
+    api<RemoteDraft | null>("POST", `/api/agents/${enc(remote.agent)}/ssh`, { session, id: remote.id, action: draft === undefined ? "get-draft" : "set-draft", tab, draft }),
   forgetSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>) =>
     api<boolean>("POST", `/api/agents/${enc(id)}/ssh`, { ...machine, session, action: "forget" }),
   changeSSHRoot: (remote: Remote, session: string, dir: string) =>

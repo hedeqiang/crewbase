@@ -124,8 +124,11 @@ func (p *remotePTY) Close() error {
 	return p.session.Close()
 }
 
-func (w *workspace) nativeShell(cwd string, cols, rows int) (terminal.Process, string, string, error) {
-	command, marker, err := w.shellCommand(cwd)
+func (w *workspace) nativeShell(slot, cwd string, cols, rows int, restart bool) (terminal.Process, string, string, error) {
+	if !ValidTerminal(slot) {
+		return nil, "", "", errors.New("invalid SSH terminal")
+	}
+	command, marker, err := w.shellCommand(slot, cwd, restart)
 	if err != nil {
 		return nil, "", "", err
 	}

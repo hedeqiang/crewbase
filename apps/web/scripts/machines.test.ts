@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sshProfile, cloudOrigin, validSSH, machineKey, machineURL, parsePort, rememberMachine, type Machine } from "../src/lib/machines.ts";
+import { draftKey, sameEndpoint, sshProfile, cloudOrigin, validSSH, machineKey, machineURL, parsePort, rememberMachine, type Machine } from "../src/lib/machines.ts";
 
 const ssh = { kind: "ssh", address: "dev@build-1", port: 0, dir: "~/app", name: "studio" } as const;
 
@@ -51,4 +51,29 @@ test("only opaque login references bound to a pinned SSH profile can be remember
   assert.equal(validSSH({ ...saved, login: "user input" }), false);
   const request = { ...saved, remember: true, credentials: { password: "sample" }, password: "sample" };
   assert.deepEqual(sshProfile(request), saved);
+});
+
+test("persistent terminals are opt-in for direct SSH and do not fork saved profiles", () => {
+  const direct = { ...ssh, auth: "key", fingerprint: "SHA256:" + "B".repeat(43) } as const;
+  const enabled = { ...direct, persistent: true };
+  assert.equal(validSSH(enabled), true);
+  assert.equal(validSSH({ ...ssh, persistent: true }), false);
+  assert.deepEqual(sshProfile(enabled), enabled);
+  assert.deepEqual(rememberMachine([direct], enabled), [enabled]);
+});
+
+test("drafts follow a new binding only for the same conversation, identity and directory", () => {
+  const remote = { ...ssh, agent: "alice", auth: "password", id: "old", fingerprint: "pin", dir: "/project" } as const;
+  const restored = { ...remote, id: "new", name: "renamed", persistent: true };
+  const key = draftKey("session", remote);
+  assert.equal(key, draftKey("session", restored));
+  assert.notEqual(key, draftKey("other", remote));
+  assert.notEqual(key, draftKey("session", { ...remote, agent: "bob" }));
+  assert.notEqual(key, draftKey("session", { ...remote, dir: "/other" }));
+  for (const change of [{ address: "other@host" }, { port: 22 }, { auth: "key" as const }, { fingerprint: "changed" }]) {
+    const other = { ...remote, ...change };
+    assert.equal(sameEndpoint(remote, other), false);
+    assert.notEqual(key, draftKey("session", other));
+  }
+  assert.equal(sameEndpoint(remote, restored), true);
 });

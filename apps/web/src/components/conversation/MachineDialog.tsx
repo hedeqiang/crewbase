@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowUpRight, Cloud, SquareTerminal, X, Laptop, KeyRound, LockKeyhole, FileBadge, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, Cloud, SquareTerminal, X, Laptop, KeyRound, LockKeyhole, FileBadge, ShieldCheck, Info } from "lucide-react";
 import { t } from "../../i18n";
 import { cloudOrigin, validSSH, parsePort, sshAddress, type Machine, type HostChallenge, type SSHAuth, type SSHCredentials } from "../../lib/machines";
 import { Dialog, DialogTitle } from "../Dialog";
@@ -29,6 +29,7 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
   const [challenge, setChallenge] = useState<HostChallenge>();
   const [trusted, setTrusted] = useState(config);
   const [fileError, setFileError] = useState("");
+  const [persistent, setPersistent] = useState(!!config?.persistent);
   const [remember, setRemember] = useState(false);
   const [replace, setReplace] = useState(false);
   const [forgetLogin, setForgetLogin] = useState(false);
@@ -44,7 +45,7 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
   const fingerprint = direct && target === trusted?.address && number === trusted.port ? trusted.fingerprint : undefined;
   const login = !replace && direct && config && auth === config.auth && target === config.address && number === config.port ? config.login : undefined;
   const machine: Machine = ssh
-    ? { kind, address: target, name: name.trim(), port: number, dir: dir.trim() || "~", auth, fingerprint, login }
+    ? { kind, address: target, name: name.trim(), port: number, dir: dir.trim() || "~", auth, fingerprint, login, persistent: direct && persistent ? true : undefined }
     : { kind, address: cloudOrigin(target) || "", name: name.trim() };
   const valid = machine.kind === "ssh" ? validSSH(machine) : !!machine.address;
   const message = invalid && !valid
@@ -68,7 +69,7 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
   }
 
   return (
-    <Dialog portal className="machine-dialog" onClose={onClose} dismissable={!pending} canClose={() => !pending}>
+    <Dialog portal className={ssh ? "machine-dialog machine-ssh" : "machine-dialog"} onClose={onClose} dismissable={!pending} canClose={() => !pending}>
       <form onSubmit={(e) => {
         e.stopPropagation();
         e.preventDefault();
@@ -103,20 +104,33 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
               {t(forgetLogin ? "run.confirmForget" : "run.forgetLogin")}
             </button>
           </div> : ssh && <CredentialFields key={auth} mode={auth} />}
-          {direct && !login && <div className="ssh-remember">
-            <label><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-              {t(auth === "password" ? "run.rememberPassword" : "run.rememberKey")}</label>
-            <p>{t(remember ? auth === "password" ? "run.autoReconnect" : "run.sealIdentity" : "run.sessionOnly")}</p>
+          <div className={ssh ? "ssh-project" : ""}>
+            {ssh && <label>{t("run.dir")}<input className="fi" autoComplete="off" spellCheck={false} placeholder="~/projects/app" value={dir} onChange={(e) => setDir(e.target.value)} /></label>}
+            <label>{t("run.name")}<input className="fi" placeholder={t("run.example")} value={name} maxLength={48} onChange={(e) => setName(e.target.value)} /></label>
+          </div>
+          {direct && <div className="ssh-options">
+            {!login && <label className="ssh-remember">
+              <KeyRound size={16} />
+              <span>{t(auth === "password" ? "run.rememberPassword" : "run.rememberKey")}
+                <small>{t(auth === "password" ? "run.autoReconnect" : "run.sealIdentity")}</small>
+              </span>
+              <input className={remember ? "tg on" : "tg"} type="checkbox" role="switch" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+            </label>}
+            <label className="ssh-persistence">
+              <SquareTerminal size={16} />
+              <span>{t("run.keepTerminal")}
+                <small>{t(persistent ? "run.keepHint" : "run.tmuxHint")}</small>
+              </span>
+              <input className={persistent ? "tg on" : "tg"} type="checkbox" role="switch" checked={persistent} onChange={(e) => setPersistent(e.target.checked)} />
+            </label>
           </div>}
-          {ssh && <label>{t("run.dir")}<input className="fi" autoComplete="off" spellCheck={false} placeholder="~/projects/app" value={dir} onChange={(e) => setDir(e.target.value)} /></label>}
-          <label>{t("run.name")}<input className="fi" placeholder={t("run.example")} value={name} maxLength={48} onChange={(e) => setName(e.target.value)} /></label>
         </fieldset>
         {challenge ? <div className="ssh-check" role="alert">
           <strong><ShieldCheck size={18} />{t("run.verify")}</strong>
           <p>{target} · {number || 22} · {challenge.algorithm}</p>
           <code>{challenge.verifyHost}</code>
           <p>{t("run.verifyHint")}</p>
-        </div> : <p>{t(ssh ? "run.rights" : "run.separate")}</p>}
+        </div> : <p className="machine-notice"><Info size={14} />{t(ssh ? "run.rights" : "run.separate")}</p>}
         {message && <div className="ferr" role="alert">{message}</div>}
         <div className="machine-actions">
           {!challenge && saved && <button type="button" className="btn ghost" disabled={pending}

@@ -203,19 +203,28 @@ export function TerminalTab({ agent, ssh }: { agent: Pick<AgentView, "id" | "wor
       wsRef.current = ws;
       readyRef.current = false;
       let ended = false;
+      let replayBytes = 0;
       ws.onmessage = (ev) => {
         if (disposed || wsRef.current !== ws) return;
         if (ev.data instanceof ArrayBuffer) {
-          term.write(new Uint8Array(ev.data));
+          // Replaying old device queries (e.g. tmux's startup probes) can
+          // cause xterm to send replies into the current shell's input.
+          if (replayBytes > 0) {
+            replayBytes -= ev.data.byteLength;
+            term.write(new Uint8Array(ev.data), () => {
+              if (!disposed && !ended && wsRef.current === ws && replayBytes === 0) readyRef.current = true;
+            });
+          } else term.write(new Uint8Array(ev.data));
           return;
         }
         try {
-          const msg = JSON.parse(ev.data) as TerminalStatus & { type: string; error?: string };
+          const msg = JSON.parse(ev.data) as TerminalStatus & { type: string; error?: string; replayBytes?: number };
           if (msg.type === "status") {
             if (attempts) term.reset();
             connected = true;
             attempts = 0;
-            readyRef.current = msg.running;
+            replayBytes = msg.running ? msg.replayBytes ?? 0 : 0;
+            readyRef.current = msg.running && !replayBytes;
             setStatus(msg);
             setConnState(msg.running ? "open" : "exited");
             setErrMsg("");

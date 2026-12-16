@@ -177,11 +177,12 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request, auth *gate
 	st := ts.status()
 
 	if err := writeText(map[string]any{
-		"type":    "status",
-		"running": st.Running,
-		"pid":     st.PID,
-		"cwd":     st.Cwd,
-		"shell":   st.Shell,
+		"type":        "status",
+		"running":     st.Running,
+		"pid":         st.PID,
+		"cwd":         st.Cwd,
+		"shell":       st.Shell,
+		"replayBytes": len(replay),
 	}); err != nil {
 		return
 	}
