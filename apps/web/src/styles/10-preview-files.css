@@ -368,31 +368,6 @@
   .fxcview .fxcrumb span, .fxcview .fxcrumb svg { display: none; }
 }
 
-/* a PDF in the 文件 panel (PdfView.tsx) */
-.pdfv { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--sunken); }
-.pdfbar { display: flex; align-items: center; gap: 2px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--border); background: var(--surface); flex: none; }
-.pdfbar .sp { flex: 1; }
-.pdfn { font-size: var(--fs-12); color: var(--muted); }
-.pdfz { min-width: 46px; height: 24px; border-radius: var(--r-6); font-size: var(--fs-12); color: var(--text2); }
-.pdfz:hover:not(:disabled) { background: var(--hover); }
-.pdfbar .ix.on { background: var(--active); color: var(--text); }
-.pdfpages { flex: 1; min-height: 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 12px; outline: none; }
-/* centred while it fits; once wider than the panel it starts at the left edge (scrollable) */
-.pdfpages > * { margin-inline: auto; }
-.pdfpage { position: relative; flex: none; background: #fff; border-radius: 2px; box-shadow: 0 1px 3px rgba(0, 0, 0, .12), 0 4px 14px rgba(0, 0, 0, .08); overflow: hidden; }
-.pdfpage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.pdfph { width: min(100%, 560px); aspect-ratio: 1 / 1.414; background: #fff; border-radius: 2px; opacity: .5; animation: pulse 1.4s var(--ease-out) infinite; }
-/* pdf.js text layer: invisible text over the drawing, for selecting and copying */
-.pdfpage .textLayer { position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1; letter-spacing: normal; word-spacing: normal; text-size-adjust: none; -webkit-text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; z-index: 0; color-scheme: only light; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
-.pdfpage .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text; -webkit-user-select: text; }
-.pdfpage .textLayer > :not(.markedContent), .pdfpage .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
-.pdfpage .textLayer .markedContent { display: contents; }
-.pdfpage .textLayer span[role="img"] { user-select: none; -webkit-user-select: none; cursor: default; }
-.pdfpage .textLayer ::selection { background: color-mix(in srgb, var(--pdf-selection) 30%, transparent); color: transparent; }
-.pdfpage .textLayer br::selection { background: transparent; }
-.pdfpage .textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; -webkit-user-select: none; }
-.pdfpage .textLayer.selecting .endOfContent { top: 0; }
-
 /* trees as in the reference: folders are a chevron and a name, files carry
    their badge; a changed file is coloured by what happened to it, a folder
    holding changes has a dot */

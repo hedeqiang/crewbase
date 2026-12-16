@@ -1,9 +1,10 @@
+import "../styles/pdf-reader.css";
 // A PDF shown in the page (pdf.js): pages render as they scroll into view,
 // text can be selected and copied, zoom fits the width by default. The
 // server never serves a PDF inline; this reads its bytes and draws them.
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Maximize2, Minus, Plus } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, Maximize2, Minus, Plus } from "lucide-react";
 import { useRawURL } from "../api";
 import { t } from "../i18n";
 import type { PDFDocumentProxy, PDFPageProxy } from "../lib/pdf";
@@ -14,16 +15,22 @@ const ZOOMS = [0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
 
 export function PdfView({ agent, path }: { agent: string; path: string }) {
   const src = useRawURL(agent, path);
-  const { doc, err: loadError } = usePdfDocument(src);
+  return <PdfReader src={src} />;
+}
+
+export function PdfReader({ src, initialPage = 1, opened }: { src?: string; initialPage?: number; opened?: PDFDocumentProxy }) {
+  const { doc: loaded, err: loadError } = usePdfDocument(opened ? undefined : src);
+  const doc = opened ?? loaded;
   const [sizes, setSizes] = useState<{ w: number; h: number }[]>([]);
   const [err, setErr] = useState("");
   const [zoom, setZoom] = useState<number | "fit">("fit");
   const [width, setWidth] = useState(0);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(initialPage);
   const box = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSizes([]);
+    setPage(initialPage);
     setErr("");
     if (!doc) return;
     let gone = false;
@@ -38,7 +45,7 @@ export function PdfView({ agent, path }: { agent: string; path: string }) {
       if (!gone) setSizes(ss);
     })().catch((e) => !gone && setErr(errMsg(e)));
     return () => { gone = true; };
-  }, [doc]);
+  }, [doc, initialPage]);
 
   // the width to fit
   useEffect(() => {
@@ -55,19 +62,34 @@ export function PdfView({ agent, path }: { agent: string; path: string }) {
   const scale = zoom === "fit" ? fit : zoom;
   const pct = Math.round(scale * 100);
 
-  // which page is in view
+  // Use layout offsets, unaffected by the opening dialog's scale animation.
+  // Several short pages may fit at the bottom. Remember which one was requested.
+  const requested = useRef<number | null>(null);
+  function goTo(n: number) {
+    const el = box.current;
+    const target = el?.children[n - 1];
+    if (!el || !(target instanceof HTMLElement)) return;
+    el.scrollTop = target.offsetTop - 16;
+    requested.current = el.scrollTop;
+    setPage(n);
+  }
+  const current = useRef(initialPage);
+  current.current = page;
+  useLayoutEffect(() => {
+    if (sizes.length) goTo(current.current);
+  }, [sizes, scale]);
+
   const onScroll = () => {
     const el = box.current;
-    if (!el) return;
-    const mid = el.scrollTop + el.clientHeight / 3;
-    let y = 16;
-    for (let i = 0; i < sizes.length; i++) {
-      y += sizes[i].h * scale + 12;
-      if (y > mid) {
-        if (page !== i + 1) setPage(i + 1);
-        return;
-      }
+    if (!el || !sizes.length || el.scrollTop === requested.current) return;
+    requested.current = null;
+    let lo = 0, hi = sizes.length - 1;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if ((el.children[mid] as HTMLElement).offsetTop <= el.scrollTop + 20) lo = mid;
+      else hi = mid - 1;
     }
+    setPage(lo + 1);
   };
   const step = (d: 1 | -1) => {
     const cur = scale;
@@ -101,7 +123,9 @@ export function PdfView({ agent, path }: { agent: string; path: string }) {
   return (
     <div className="pdfv" onKeyDown={keys}>
       <div className="pdfbar">
+        <button type="button" className="ix" disabled={page <= 1 || !sizes.length} onClick={() => goTo(page - 1)} aria-label={t("pdf.prev")}><ChevronLeft size={14} /></button>
         <span className="pdfn">{doc ? t("pdf.page", { i: page, n: doc.numPages }) : t("common.loading")}</span>
+        <button type="button" className="ix" disabled={page >= sizes.length} onClick={() => goTo(page + 1)} aria-label={t("pdf.next")}><ChevronRight size={14} /></button>
         <span className="sp" />
         <button className="ix" type="button" aria-label={t("pdf.zoomOut")} title={t("pdf.zoomOut")} disabled={!doc || scale <= ZOOMS[0]} onClick={() => step(-1)}>
           <Minus size={13} />

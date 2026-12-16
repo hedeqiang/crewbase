@@ -91,17 +91,18 @@ export async function api<T = unknown>(method: string, path: string, body?: unkn
 }
 
 /** Uploads one file (raw body) into the agent workspace. */
-export async function uploadFile(agent: string, file: Blob, name: string): Promise<Attachment> {
+export async function uploadFile(agent: string, file: Blob, name: string, signal?: AbortSignal): Promise<Attachment> {
   const headers: Record<string, string> = { "Content-Type": file.type || "application/octet-stream" };
   const tok = getToken();
   if (tok) headers.Authorization = `Bearer ${tok}`;
-  const res = await apiFetch(`/api/agents/${enc(agent)}/uploads?name=${encodeURIComponent(name)}`, { method: "POST", headers, body: file });
+  const res = await apiFetch(`/api/agents/${enc(agent)}/uploads?name=${encodeURIComponent(name)}`, { method: "POST", headers, body: file, signal });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     if (res.status === 401) onUnauthorized();
     const e = data?.error ?? {};
     throw new ApiError(res.status, e.code ?? "http_" + res.status, e.message ?? res.statusText);
   }
+  if (!data?.path || !data.name || !data.mime) throw new ApiError(res.status, "bad_upload", "Invalid upload response");
   return data as Attachment;
 }
 
@@ -111,31 +112,42 @@ export function rawURL(agent: string, path: string): string {
   return `/api/agents/${enc(agent)}/raw?path=${encodeURIComponent(path)}&token=${encodeURIComponent(getToken() ?? "")}`;
 }
 
+/** Called on demand so a download control never fetches a whole file through the relay on mount. */
+export function attachmentBlobURL(agent: string, path: string) {
+  return tunnelBlobURL(`/api/agents/${enc(agent)}/raw?path=${encodeURIComponent(path)}`, getToken() ?? "");
+}
+
 /** rawURL that also works over a relay (an object URL fetched through the tunnel). */
 export function useRawURL(agent: string | undefined, path: string): string | undefined {
+  return useRawFile(agent, path).url;
+}
+
+export function useRawFile(agent: string | undefined, path: string) {
+  const [failed, setFailed] = useState(false);
   const direct = agent ? rawURL(agent, path) : undefined;
   const [url, setUrl] = useState<string | undefined>(viaRelay() ? undefined : direct);
   useEffect(() => {
+    setFailed(false);
     if (!agent || !viaRelay()) {
       setUrl(direct);
       return;
     }
     let live = true;
     let made: string | undefined;
-    tunnelBlobURL(`/api/agents/${enc(agent)}/raw?path=${encodeURIComponent(path)}`, getToken() ?? "").then(
+    attachmentBlobURL(agent, path).then(
       (u) => {
         made = u;
         if (live) setUrl(u);
         else URL.revokeObjectURL(u);
       },
-      () => live && setUrl(undefined),
+      () => { if (live) { setUrl(undefined); setFailed(true); } },
     );
     return () => {
       live = false;
       if (made) URL.revokeObjectURL(made);
     };
   }, [agent, path, direct]);
-  return url;
+  return { url, failed };
 }
 
 // ---------------------------------------------------------------- path helpers (used by the API modules, not exported from ../api)

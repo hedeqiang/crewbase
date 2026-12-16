@@ -202,29 +202,7 @@ func resolveIn(workspace, rel string) (string, error) {
 // rebuilds it from the file on disk (the client's mime / size are not
 // trusted). Only files under uploads/ may be attached.
 func Resolve(workspace string, rel, name string) (llm.Attachment, error) {
-	cleanRel := path.Clean(strings.ReplaceAll(rel, "\\", "/"))
-	if !strings.HasPrefix(cleanRel, Dir+"/") {
-		return llm.Attachment{}, fmt.Errorf("attachments must be uploaded first (%s)", rel)
-	}
-	p, err := resolveIn(workspace, cleanRel)
-	if err != nil {
-		return llm.Attachment{}, err
-	}
-	uploadsRoot, err := filepath.EvalSymlinks(filepath.Join(workspace, Dir))
-	if err != nil {
-		return llm.Attachment{}, fmt.Errorf("attachment %s not found", rel)
-	}
-	if !strings.HasPrefix(p, uploadsRoot+string(filepath.Separator)) {
-		return llm.Attachment{}, fmt.Errorf("attachment %s must stay inside %s/", rel, Dir)
-	}
-	info, err := os.Stat(p)
-	if err != nil || info.IsDir() {
-		return llm.Attachment{}, fmt.Errorf("attachment %s not found", rel)
-	}
-	if info.Size() > MaxFileBytes {
-		return llm.Attachment{}, fmt.Errorf("attachment %s is too large", rel)
-	}
-	data, err := os.ReadFile(p)
+	cleanRel, data, err := readUpload(workspace, rel)
 	if err != nil {
 		return llm.Attachment{}, err
 	}
@@ -233,6 +211,36 @@ func Resolve(workspace string, rel, name string) (llm.Attachment, error) {
 	}
 	sum := sha256.Sum256(data)
 	return attachment(cleanRel, safeName(name), data, hex.EncodeToString(sum[:])), nil
+}
+
+func readUpload(workspace, rel string) (string, []byte, error) {
+	cleanRel := path.Clean(strings.ReplaceAll(rel, "\\", "/"))
+	if !strings.HasPrefix(cleanRel, Dir+"/") {
+		return "", nil, fmt.Errorf("attachments must be uploaded first (%s)", rel)
+	}
+	p, err := resolveIn(workspace, cleanRel)
+	if err != nil {
+		return "", nil, err
+	}
+	uploadsRoot, err := filepath.EvalSymlinks(filepath.Join(workspace, Dir))
+	if err != nil {
+		return "", nil, fmt.Errorf("attachment %s not found", rel)
+	}
+	if !strings.HasPrefix(p, uploadsRoot+string(filepath.Separator)) {
+		return "", nil, fmt.Errorf("attachment %s must stay inside %s/", rel, Dir)
+	}
+	info, err := os.Stat(p)
+	if err != nil || info.IsDir() {
+		return "", nil, fmt.Errorf("attachment %s not found", rel)
+	}
+	if info.Size() > MaxFileBytes {
+		return "", nil, fmt.Errorf("attachment %s is too large", rel)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return "", nil, err
+	}
+	return cleanRel, data, nil
 }
 
 // ---------------------------------------------------------------- service

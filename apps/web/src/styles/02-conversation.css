@@ -188,3 +188,10 @@ kbd { font-family: var(--font); font-size: var(--fs-11); min-width: 22px; height
   padding: 12px 14px; background: var(--raised); color: var(--text2); font-size: var(--fs-13); border-radius: var(--r-10);
 }
 .channel-opening button:hover:enabled { color: var(--accent-text); background: var(--accent-soft); }
+
+/* Keep short labels together on narrow screens. Wide tables scroll inside the reply. */
+@media (max-width: 640px) {
+  .mdtable table { width: max-content; min-width: 100%; }
+  .mdtable th, .mdtable td { padding: 7px 6px; }
+  .mdtable td { min-width: 0; max-width: 60vw; }
+}

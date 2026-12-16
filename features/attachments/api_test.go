@@ -1,6 +1,7 @@
 package attachments_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -173,5 +174,38 @@ func TestUploadSendDownload(t *testing.T) {
 	big := bytes.Repeat([]byte("x"), attachments.MaxFileBytes+1)
 	if r, _ := call(t, "POST", base+"/api/agents/kai/uploads?name=big.txt", bytes.NewReader(big), "text/plain"); r.StatusCode != 413 {
 		t.Fatalf("big upload: %d", r.StatusCode)
+	}
+}
+
+func TestOfficePreview(t *testing.T) {
+	base, _ := start(t)
+	if r, out := call(t, "POST", base+"/api/agents", strings.NewReader(`{"name":"Kai"}`), "application/json"); r.StatusCode != 200 {
+		t.Fatal(string(out))
+	}
+	base += "/api/agents/kai/uploads"
+	var doc bytes.Buffer
+	z := zip.NewWriter(&doc)
+	part, err := z.Create("word/document.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(part, "<p><t>会议纪要</t></p>"); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, out := call(t, "POST", base+"?name=notes.docx", &doc, "application/octet-stream")
+	var att llm.Attachment
+	if r.StatusCode != 200 || json.Unmarshal(out, &att) != nil {
+		t.Fatal(string(out))
+	}
+	preview := base + "/preview?path="
+	r, out = call(t, "GET", preview+url.QueryEscape(att.Path), nil, "")
+	if r.StatusCode != 200 || !strings.Contains(string(out), "会议纪要") {
+		t.Fatal(r.StatusCode, string(out))
+	}
+	if r, _ := call(t, "GET", preview+"uploads/../agent.json", nil, ""); r.StatusCode != 404 {
+		t.Fatal(r.StatusCode)
 	}
 }

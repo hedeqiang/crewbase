@@ -23,6 +23,7 @@ const (
 // APIPlugin exposes uploads and workspace file downloads:
 //
 //	POST /api/agents/{id}/uploads?name=<file name>   raw body → llm.Attachment
+//	GET  /api/agents/{id}/uploads/preview?path=<upload>  local Office text preview
 //	GET  /api/agents/{id}/raw?path=<workspace path>  the file (images and MP4 / WebM video inline, else as a download)
 var APIPlugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/attachments-api",
@@ -60,6 +61,28 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				}
 				Uploaded.Emit(c, UploadedFile{Agent: a.ID(), Team: a.Spec().TeamID(), Workspace: a.Workspace(), Attachment: at})
 				return at, nil
+			}})
+		// A user-requested preview never calls a provider or OCR service.
+		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/uploads/preview", Devices: viewers,
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				a, err := getAgent(r)
+				if err != nil {
+					return nil, err
+				}
+				rel, data, err := readUpload(a.Workspace(), r.HTTP.URL.Query().Get("path"))
+				if err != nil {
+					return nil, gateway.NotFound()
+				}
+				mime := MimeOf(rel, data)
+				if mime != mimeDOCX && mime != mimeXLSX && mime != mimePPTX {
+					return nil, gateway.BadRequest("unsupported document type")
+				}
+				text, ok, err := Extract(path.Base(rel), mime, data)
+				if err != nil || !ok {
+					return nil, gateway.BadRequest("could not read document")
+				}
+				text, truncated := clipText(text)
+				return map[string]any{"text": text, "truncated": truncated}, nil
 			}})
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/raw", Devices: viewers,
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

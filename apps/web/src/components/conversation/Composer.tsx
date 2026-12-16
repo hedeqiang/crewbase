@@ -14,7 +14,7 @@ import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, sl
 import { t, type Key } from "../../i18n";
 import { getState, hasModels, newChat, openConnect, openSettings, setDraftState, updateComposer, setModelOverride, setReply, setState, toast, toastError, useDraft, useStore } from "../../store";
 import { cloudVoice, dictate, dictationSupported, primeVoice } from "../../voice";
-import { addFiles, addLibraryFile, removeFiles, filesFrom, LIB_DRAG, libraryFrom, PendingChips } from "../Attachments";
+import { addFiles, removeFiles, filesFrom, PendingChips } from "../Attachments";
 import { activeModel, exhaustedHint, exhaustedLabel, modeLabel, shortModelEffort, isExhausted } from "../../format";
 import { Avatar, bubbleColor, bubbleVars } from "../Avatar";
 import { Popover, useMenu } from "../Popover";
@@ -127,7 +127,6 @@ export function Composer({
   const bubbles = useStore((s) => s.bubbles);
   const [hostBusy, setHostBusy] = useState(false);
   const pending = useStore((s) => s.attach[sessionId]) ?? NO_FILES;
-  const [dragging, setDragging] = useState(false);
   const fileIn = useRef<HTMLInputElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
   const permM = useMenu();
@@ -305,7 +304,8 @@ export function Composer({
   }, [sessionId]);
 
   const sendKey = comboLabel(enterSends() ? "enter" : "mod+enter");
-  const canSend = arena ? !!draft.trim() && arena.length >= ARENA_MIN : !plan?.ambiguous && (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")) && !pending.some((f) => f.state === "up");
+  const blocked = pending.some((f) => f.state === "err") ? t("att.resolve") : pending.some((f) => f.state === "up") ? t("att.waitUpload") : "";
+  const canSend = !blocked && (arena ? !!draft.trim() && arena.length >= ARENA_MIN : !plan?.ambiguous && (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")));
   const openArena = () => {
     void import("./Arena").then((m) => {
       if (ta.current && (getState().composers[sessionId] ?? emptyComposer) === options) setDraftMode(m.defaultArena(models, shown, channel, agents));
@@ -328,12 +328,16 @@ export function Composer({
       toast(t("att.channel"));
       return;
     }
-    addFiles(sessionId, agent.id, files);
+    return addFiles(sessionId, agent.id, files);
   };
 
   /** While the agent works a message waits for the turn to end (排队);
    *  steer: it joins the running turn at its next step instead (插话). */
   const send = async (steer = false, opts?: { overrideText?: string; bypassSecretCheck?: boolean }) => {
+    if (blocked) {
+      toast(blocked);
+      return;
+    }
     const queue = !steer;
     const text = (opts?.overrideText ?? draft).trim();
     const ready = pending.filter((f) => f.state === "ok" && f.att);
@@ -411,10 +415,6 @@ export function Composer({
       }
     }
     setMissing(null);
-    if (pending.some((f) => f.state === "up")) {
-      toast(t("att.waitUpload"));
-      return;
-    }
     const inlineGoal = canGoal && !goalMode && INLINE_GOAL_RE.test(text);
     const asGoal = canGoal && (goalMode || inlineGoal);
     const canPlan = !channel && !plain;
@@ -716,36 +716,12 @@ export function Composer({
       {waiting && waiting.length > 0 && <div className="channel-plan" role="status">{waiting.join(" · ")}</div>}
       {!channel && <QueueStack agent={agent} session={sessionId} busy={busy} />}
       <form
-        className={"composer" + (dragging ? " drop" : "") + (goalMode ? " goal-on" : "") + (planMode ? " plan-on" : "")}
+        className={"composer" + (goalMode ? " goal-on" : "") + (planMode ? " plan-on" : "")}
         onSubmit={(e) => {
           e.preventDefault();
           void send();
         }}
-        onDragOver={(e) => {
-          const types = Array.from(e.dataTransfer.types);
-          if (archived || (!types.includes("Files") && !types.includes(LIB_DRAG))) return;
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false);
-        }}
-        onDrop={(e) => {
-          const lib = libraryFrom(e.dataTransfer);
-          if (lib) {
-            e.preventDefault();
-            setDragging(false);
-            if (channel) toast(t("att.channel"));
-            else addLibraryFile(sessionId, agent.id, lib);
-            return;
-          }
-          if (!Array.from(e.dataTransfer.types).includes("Files")) return;
-          e.preventDefault();
-          setDragging(false);
-          attach(filesFrom(e.dataTransfer));
-        }}
       >
-        {dragging && <div className="dropmask">{t("att.drop")}</div>}
         <ReplyChip session={sessionId} />
         <PendingChips session={sessionId} files={pending} />
         <PickChips
@@ -870,8 +846,7 @@ export function Composer({
             const text = e.clipboardData.getData("text/plain");
             if (!channel && text.length * 3 >= LONG_PASTE && new Blob([text]).size >= LONG_PASTE) {
               e.preventDefault();
-              attach([pastedFile(text)]);
-              toast(t("att.longPaste", { size: fmtKB(text) }));
+              if (attach([pastedFile(text)])) toast(t("att.longPaste", { size: fmtKB(text) }));
             }
           }}
           onKeyDown={(e) => {
@@ -995,7 +970,6 @@ export function Composer({
             type="file"
             hidden
             multiple
-            accept="image/*,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,.txt,.md,.json,.yaml,.yml,.xml,.html,.log,.go,.py,.js,.ts,.tsx,.java,.rs,.c,.cpp,.rb,.php,.sh,.sql"
             onChange={(e) => {
               attach(Array.from(e.target.files ?? []));
               e.target.value = "";
@@ -1132,7 +1106,7 @@ export function Composer({
                   type="submit"
                   disabled={!canSend || sending}
                   aria-label={arena ? t("arena.send", { n: arena.length }) : t("chat.send", { key: sendKey })}
-                  title={arena ? t("arena.send", { n: arena.length }) : t("chat.send", { key: sendKey })}
+                  title={blocked || (arena ? t("arena.send", { n: arena.length }) : t("chat.send", { key: sendKey }))}
                 >
                   {arena ? <Swords size={15} /> : <ArrowUp size={16} />}
                 </button>

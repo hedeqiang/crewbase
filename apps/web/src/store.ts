@@ -113,7 +113,10 @@ export interface PendingFile {
   state: "up" | "ok" | "err";
   att?: Attachment;
   error?: string;
-  /** object URL for an image preview (revoked when removed) */
+  agent: string;
+  upload: (signal: AbortSignal) => Promise<Attachment>;
+  controller?: AbortController;
+  /** Local preview URL, available even before upload completes. */
   preview?: string;
 }
 
@@ -1095,7 +1098,10 @@ export function forgetSession(id: string, agent?: string) {
     window.clearTimeout(timer);
     readTimers.delete(id);
   }
-  for (const file of state.attach[id] ?? []) if (file.preview) URL.revokeObjectURL(file.preview);
+  for (const file of state.attach[id] ?? []) {
+    file.controller?.abort();
+    if (file.preview) URL.revokeObjectURL(file.preview);
+  }
   setState((s) => {
     const recentSessions = s.recentSessions.filter((x) => x !== id);
     return {

@@ -18,6 +18,7 @@ import { useSlot } from "./UISlots";
 import { type MsgActions, MsgCtx } from "./conversation/context";
 import { findMsg } from "./conversation/util";
 import { Feed } from "./conversation/Feed";
+import { ConversationDropZone } from "./Attachments";
 import { Composer } from "./conversation/Composer";
 import { AutoDraftResolver } from "./conversation/autoDraft";
 import { errMsg } from "../lib/errors";
@@ -117,7 +118,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
     return out;
   }, [proj.pins, proj.items]);
   return (
-    <section className="main">
+    <ConversationDropZone session={sessionId} agent={agent.id} channel={!!channel}>
       <MsgCtx.Provider value={actions}>
         <FeedCtx.Provider value={feedCtx}>
           <PinnedBar items={pinned} />
@@ -132,7 +133,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
       <WaitingFor runs={proj.subruns} />
       <TodoBar sessionId={sessionId} />
       <Composer sessionId={sessionId} agent={agent} channel={channel} ctx={ctx} lastModel={proj.lastModel[agent.id]} stuck={proj.stuck[agent.id]} />
-    </section>
+    </ConversationDropZone>
   );
 }
 

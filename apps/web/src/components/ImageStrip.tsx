@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, ImageOff, Images } from "lucide-react";
-import { useRawURL } from "../api";
+import { useRawFile } from "../api";
 import { t } from "../i18n";
 import type { PDFDocumentProxy, PDFPageProxy } from "../lib/pdf";
 import { usePdfDocument } from "../lib/usePdfDocument";
 import { Lightbox, Viewer } from "./Media";
 import "../styles/image-strip.css";
 
-type Props = { agent: string } & ({ pdf: string } | { images: { path: string }[]; viewed?: boolean });
+type Props = { agent: string; onOpen?: (i: number, doc?: PDFDocumentProxy) => void } &
+  ({ pdf: string } | { images: { path: string }[]; viewed?: boolean });
 
 export default function ImageStrip(props: Props) {
   const [open, setOpen] = useState(true);
@@ -28,7 +29,7 @@ export default function ImageStrip(props: Props) {
 
   const pdf = "pdf" in props ? props.pdf : undefined;
   const images = "images" in props ? props.images : [];
-  const src = useRawURL(near && pdf ? props.agent : undefined, pdf ?? "");
+  const { url: src, failed: unavailable } = useRawFile(near && pdf ? props.agent : undefined, pdf ?? "");
   const { doc, err } = usePdfDocument(src);
   const n = doc?.numPages ?? images.length;
   let label: string;
@@ -51,10 +52,10 @@ export default function ImageStrip(props: Props) {
       </button>
       {open && (
         <div className="strip-body">
-          {err ? (
+          {err || unavailable ? (
             <span className="muted small" title={err}>{err === t("pdf.locked") ? err : t("pdf.failed")}</span>
           ) : n ? (
-            <Rail count={n} onOpen={setAt} pdf={!!pdf} render={thumbnail} />
+            <Rail count={n} onOpen={(i) => props.onOpen ? props.onOpen(i, doc ?? undefined) : setAt(i)} pdf={!!pdf} render={thumbnail} />
           ) : (
             <span className="spin sm" />
           )}
@@ -114,9 +115,9 @@ function Rail({ count, onOpen, pdf, render }: { count: number; onOpen: (i: numbe
 }
 
 function Photo({ agent, path }: { agent: string; path: string }) {
-  const src = useRawURL(agent, path);
+  const { url: src, failed: unavailable } = useRawFile(agent, path);
   const [failed, setFailed] = useState(false);
-  if (failed) return <ImageOff size={18} aria-label={t("media.gone")} />;
+  if (failed || unavailable) return <ImageOff size={18} aria-label={t("media.gone")} />;
   return src && <img src={src} alt="" title={path.split("/").pop()} decoding="async" onError={() => setFailed(true)} />;
 }
 
