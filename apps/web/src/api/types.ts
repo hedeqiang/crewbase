@@ -683,6 +683,7 @@ export interface SystemInfo {
 
 /** Injected by the Crewbase desktop shell (MyGo window). Absent in a browser. */
 interface CrewbaseDesktop {
+  openMachine?: (machine: import("../lib/machines").Machine) => Promise<void>;
   version?: string;
   platform?: "darwin" | "windows" | "linux";
   quit?: () => void;

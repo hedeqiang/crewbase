@@ -26,6 +26,7 @@ import { DirMenu, ModeIcon, QueueStack } from "./composerParts";
 import { ARENA_MIN, rememberArena } from "./arenaUtil";
 import { errMsg, rawErr } from "../../lib/errors";
 
+const RunLocation = lazyRetry(() => import("./RunLocation"));
 const ContextMap = lazyRetry(() => import("../ContextMap").then((m) => ({ default: m.ContextMap })));
 const ArenaBar = lazyRetry(() => import("./Arena").then((m) => ({ default: m.ArenaBar })));
 
@@ -984,7 +985,7 @@ export function Composer({
               e.target.value = "";
             }}
           />
-          {/* a blank chat runs nothing: no host, run mode or folder to choose */}
+          {manage && !archived && <Suspense fallback={null}><RunLocation /></Suspense>}
           {!plain && (<>
           {/* where and how it runs, in one chip: permission · folder */}
           <button

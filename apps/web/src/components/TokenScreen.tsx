@@ -9,6 +9,7 @@ import { Logo } from "./Logo";
 
 export function TokenScreen({ onAuthed }: { onAuthed: () => void }) {
   const mob = mobile();
+  const remote = new URLSearchParams(location.search).has("runOn");
   const [v, setV] = useState("");
   const [err, setErr] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -73,14 +74,19 @@ export function TokenScreen({ onAuthed }: { onAuthed: () => void }) {
       >
         <Logo size={48} title="Crewbase" />
         <h1>{t("token.title")}</h1>
-        <p>{t("token.desc")}</p>
-        <span className="cmdrow">
-          <code className="cmd">{t("token.hint")}</code>
-          <CopyCmd text={t("token.hint")} />
-        </span>
-        <p className="small tknote">{t("token.rootNote")}</p>
+        {remote ? <p>{t("run.login", { host: location.host })}</p> : (
+          <>
+            <p>{t("token.desc")}</p>
+            <span className="cmdrow">
+              <code className="cmd">{t("token.hint")}</code>
+              <CopyCmd text={t("token.hint")} />
+            </span>
+            <p className="small tknote">{t("token.rootNote")}</p>
+          </>
+        )}
         <input
           className={"fi" + (err ? " bad" : "")}
+          type="password"
           autoFocus
           value={v}
           placeholder={t("token.placeholder")}

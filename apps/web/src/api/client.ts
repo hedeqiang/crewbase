@@ -9,12 +9,17 @@ import { apiFetch, tunnelBlobURL, viaRelay } from "../tunnel";
 import { type Attachment } from "./types";
 const TOKEN_KEY = "crewbase.token";
 
+// A forwarded SSH port may point to a different machine next time.
+function tokenStore() {
+  return new URLSearchParams(location.search).get("runOn") === "ssh" ? sessionStorage : localStorage;
+}
+
 export function initToken(): string | null {
   const url = new URL(window.location.href);
   const q = url.searchParams.get("token");
   if (q) {
     try {
-      localStorage.setItem(TOKEN_KEY, q);
+      tokenStore().setItem(TOKEN_KEY, q);
     } catch {
       /* storage unavailable: keep in memory */
     }
@@ -31,7 +36,7 @@ let memToken: string | null = null;
 export function getToken(): string | null {
   if (memToken) return memToken;
   try {
-    memToken = localStorage.getItem(TOKEN_KEY);
+    memToken = tokenStore().getItem(TOKEN_KEY);
   } catch {
     /* ignore */
   }
@@ -41,8 +46,8 @@ export function getToken(): string | null {
 export function setToken(t: string | null) {
   memToken = t;
   try {
-    if (t) localStorage.setItem(TOKEN_KEY, t);
-    else localStorage.removeItem(TOKEN_KEY);
+    if (t) tokenStore().setItem(TOKEN_KEY, t);
+    else tokenStore().removeItem(TOKEN_KEY);
   } catch {
     /* ignore */
   }

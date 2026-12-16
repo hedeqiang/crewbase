@@ -37,7 +37,7 @@
   .cwrap { padding: 4px 12px max(12px, env(safe-area-inset-bottom)); }
   .qcard { margin-left: 0; }
   .hst { display: none; }
-  .cbtn:not(.cmodel):not(.envchip) .lbl { display: none; }
+  .cbtn:not(.cmodel):not(.envchip):not(.run-location) .lbl { display: none; }
   .envchip .envdir { display: none; }
   .cmodel .lbl { max-width: 110px; }
   .cmodel { max-width: 150px; }

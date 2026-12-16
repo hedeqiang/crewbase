@@ -120,6 +120,7 @@ func preloadScript(origin, version string) string {
       quit: () => { call("Quit"); },
       openExternal: (url) => { call("OpenExternal", String(url)); },
       setBadge: (n) => { call("SetBadge", Math.max(0, Math.floor(Number(n) || 0))); },
+      openMachine: (machine) => window.mygo.call("Desktop.OpenMachine", machine),
       pickFolder: (start) => window.mygo.call("Desktop.PickFolder", String(start || "")),
       updateState: () => window.mygo.call("Desktop.UpdateState"),
       onUpdate: (fn) => {

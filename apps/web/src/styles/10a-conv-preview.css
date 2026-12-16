@@ -31,9 +31,9 @@
    just their icon so the model name stays readable */
 .composer { container: comp / inline-size; }
 @container comp (max-width: 520px) {
-  .crow .cbtn:not(.cmodel):not(.round):not(.envchip) { width: 28px; padding: 0; justify-content: center; flex: none; }
-  .crow .cbtn:not(.cmodel):not(.round):not(.envchip) .lbl,
-  .crow .cbtn:not(.cmodel):not(.round):not(.envchip) > svg.lucide:last-child:not(:first-child) { display: none; }
+  .crow .cbtn:not(.cmodel):not(.round):not(.envchip):not(.run-location) { width: 28px; padding: 0; justify-content: center; flex: none; }
+  .crow .cbtn:not(.cmodel):not(.round):not(.envchip):not(.run-location) .lbl,
+  .crow .cbtn:not(.cmodel):not(.round):not(.envchip):not(.run-location) > svg.lucide:last-child:not(:first-child) { display: none; }
   /* the environment keeps its word (沙箱, 只读…): an icon alone says nothing */
   .crow .envchip .envdir, .crow .envchip > svg.lucide:last-child { display: none; }
   .crow .cmodel { flex-shrink: 0; max-width: 180px; }
@@ -45,6 +45,27 @@
   .crow { gap: 4px; }
 }
 .crow .send { flex: none; }
+/* Keep the target visible until space is needed for permissions. */
+@container comp (max-width: 640px) {
+  .crow .run-host { display: none; }
+  .crow:has(.run-location) .cbtn:not(.round) { padding-inline: 6px; }
+}
+@container comp (max-width: 460px) {
+  .crow:has(.run-location) .run-location { width: 28px; padding: 0; justify-content: center; }
+  .crow .run-location .lbl, .crow .run-location > svg:last-child { display: none; }
+  .crow:has(.run-location) .envchip { flex: none; max-width: 95px; }
+  .crow:has(.run-location) .cmodel { flex-shrink: 1; }
+}
+@container comp (max-width: 380px) {
+  .crow:has(.run-location) { gap: 1px; }
+  .crow:has(.run-location) .cmodel > svg:last-child { display: none; }
+  .crow:has(.run-location) .cbtn:is(.envchip, .cmodel) { padding-inline: 3px; }
+}
+@container comp (max-width: 320px) {
+  .crow:has(.run-location) .envchip { max-width: 76px; }
+  .crow:has(.run-location) .cbtn.round { width: 26px; }
+}
+
 /* example requests under a greeting / a new chat's opening */
 .starters { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 10px; }
 .starter { text-align: left; font-size: var(--fs-13); line-height: 1.4; padding: 7px 12px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); color: var(--text); max-width: 100%; }

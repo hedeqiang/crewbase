@@ -1,0 +1,31 @@
+.crow .run-location { flex: none; }
+.crow .run-location[aria-expanded="true"] { background: var(--active); color: var(--text); }
+.crow .run-location.remote { color: var(--accent-text); background: var(--accent-soft); }
+.run-menu.menu { padding: 6px; border-radius: var(--r-16); font-size: var(--fs-14); }
+.run-menu.menu .mlbl { font-size: var(--fs-13); font-weight: 400; padding: 6px 10px 5px; letter-spacing: normal; }
+.run-menu.menu .mi { min-height: 36px; padding: 7px 10px; gap: 10px; }
+.run-menu .mi .g, .run-saved .g > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run-menu .mi > svg { flex: none; }
+.run-menu .mi.run-back { color: var(--muted); font-size: var(--fs-13); }
+.run-saved { display: flex; align-items: center; gap: 4px; }
+.run-saved .mi { min-width: 0; }
+.run-saved .ib { flex: none; }
+.run-note { color: var(--muted); font-size: var(--fs-13); line-height: 1.55; padding: 6px 10px 10px; }
+.machine-dialog form { padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+.machine-heading, .machine-actions, .machine-command { display: flex; align-items: center; gap: 9px; }
+.machine-heading h3 { font-size: var(--fs-16); margin: 0; flex: 1; }
+.machine-dialog p { color: var(--text2); font-size: var(--fs-13); line-height: 1.6; margin: 0; }
+.machine-dialog fieldset { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 12px; }
+.machine-dialog label { display: grid; gap: 6px; font-size: var(--fs-13); min-width: 0; }
+.machine-ports { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); align-items: end; gap: 10px; }
+.machine-dialog .fi { min-width: 0; padding: 8px 10px; }
+.machine-command { border-radius: var(--r-8); padding: 10px; background: var(--sunken); }
+.machine-command code { font: var(--fs-12)/1.6 var(--mono); overflow-wrap: anywhere; flex: 1; }
+.machine-actions { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--border); padding-top: 14px; }
+.machine-actions .ghost { margin-right: auto; color: var(--danger-text); }
+@media (max-width: 440px) {
+  .machine-dialog form { padding: 16px; }
+  .machine-ports { gap: 6px; }
+}
+
+.crow .run-location .lbl { max-width: 145px; }

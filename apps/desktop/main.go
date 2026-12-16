@@ -16,6 +16,7 @@ package main
 //go:generate go run ./internal/icongen -web ../web/public
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"io"
@@ -51,8 +52,10 @@ const (
 )
 
 type shell struct {
-	prefs *prefs
-	upd   *updates
+	machineCtx     context.Context
+	machineWindows map[Machine]*mygo.Window // UI thread only
+	prefs          *prefs
+	upd            *updates
 
 	mu      sync.Mutex
 	d       *daemon
@@ -92,7 +95,8 @@ func main() {
 	kernel.Version = mygo.App.Version()
 	mygo.App.SetLanguages(mygoLang())
 	setupLogging()
-	s := &shell{prefs: loadPrefs(), hidden: mygo.App.WasOpenedAtLogin()}
+	ctx, stopMachines := context.WithCancel(context.Background())
+	s := &shell{machineCtx: ctx, prefs: loadPrefs(), hidden: mygo.App.WasOpenedAtLogin()}
 	// Signed updates from the GitHub releases (mygo.json updates), checked,
 	// downloaded and staged in place, shown in the window (updates.go);
 	// builds that cannot update themselves (go run, package managers)
@@ -126,6 +130,7 @@ func main() {
 	mygo.App.OnBeforeQuit(s.beforeQuit)
 	mygo.App.OnQuitCanceled(func() { s.quitting.Store(false) })
 	mygo.App.OnQuit(func() {
+		stopMachines()
 		s.upd.stop()
 		// Last resort (e.g. a second Ctrl+C that bypassed beforeQuit): never
 		// leave agents running, and never block OnQuit if beforeQuit or
