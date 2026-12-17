@@ -9,7 +9,7 @@ import { Suspense, useState } from "react";
 import { lazyRetry } from "../lib/chunks";
 import { AlarmClock, ChevronRight, MessageSquare, Pencil, Play, Trash, X } from "lucide-react";
 import { API, type AgentView, type Followup, type Routine } from "../api";
-import { t } from "../i18n";
+import { t, uiLocale } from "../i18n";
 import { ago, modeLabel, until } from "../format";
 import { openDesk, openSession, toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
@@ -227,12 +227,12 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
 export function dueLabel(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
-  const hm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  const hm = d.toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit", hour12: false });
   const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(d) - day(now)) / 86400000);
   if (diff === 0) return t("fu.today", { time: hm });
   if (diff === 1) return t("fu.tomorrow", { time: hm });
-  return t("fu.on", { date: d.toLocaleDateString([], { month: "numeric", day: "numeric" }), time: hm });
+  return t("fu.on", { date: d.toLocaleDateString(uiLocale(), { month: "numeric", day: "numeric" }), time: hm });
 }
 
 /** Routines are set up by asking the agent; this says how. */

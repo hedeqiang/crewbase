@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { ArrowRight, Check, ChevronDown, ChevronRight, RefreshCw, ShieldAlert, Sparkles } from "lucide-react";
 import { API, type AddonUpdate, type AddonUpdates, type PluginView } from "../../api";
-import { t, type Key } from "../../i18n";
+import { t, type Key, uiLocale } from "../../i18n";
 import { setState, toast, toastError, useStore } from "../../store";
 import { Markdown } from "../Markdown";
 import { errMsg } from "../../lib/errors";
@@ -89,7 +89,7 @@ export function UpdatesSection({ u, onChanged, onApprove }: { u: ReturnType<type
     return (
       <div className="updquiet small muted">
         <Check size={13} />
-        <span>{d.checked ? t("aup.upToDate", { when: new Date(d.checked).toLocaleString() }) : t("aup.notChecked")}</span>
+        <span>{d.checked ? t("aup.upToDate", { when: new Date(d.checked).toLocaleString(uiLocale()) }) : t("aup.notChecked")}</span>
         <button className="linkbtn" type="button" disabled={checking} onClick={() => void check()}>
           {checking ? t("aup.checking") : t("aup.checkNow")}
         </button>

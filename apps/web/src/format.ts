@@ -1,5 +1,5 @@
 import type { AgentView, ModelInfo, ModelKind, ModelPricing, ModelRef, ModelsResponse, ProviderView, UserProvider } from "./api";
-import { t, type Key } from "./i18n";
+import { t, uiLocale, type Key } from "./i18n";
 import type { TurnStats, Usage } from "./projection";
 
 export function modeLabel(m: string | undefined): string {
@@ -58,17 +58,20 @@ export function effortLabel(e?: string): string {
 
 // toLocaleTimeString builds a formatter on every call: one per message on
 // every render of a long feed (most of a streamed reply's render time)
-let hhmmFmt: Intl.DateTimeFormat | undefined;
+// Formatters follow the interface language, so each is kept per locale.
+let hhmmFmt: { locale: string; fmt: Intl.DateTimeFormat } | undefined;
 export function hhmm(iso: string): string {
-  hhmmFmt ??= new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  return hhmmFmt.format(new Date(iso));
+  const locale = uiLocale();
+  if (hhmmFmt?.locale !== locale) hhmmFmt = { locale, fmt: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false }) };
+  return hhmmFmt.fmt.format(new Date(iso));
 }
 
-let numFmt: Intl.NumberFormat | undefined;
-/** n.toLocaleString(), with one formatter kept. */
+let numFmt: { locale: string; fmt: Intl.NumberFormat } | undefined;
+/** n.toLocaleString(uiLocale()), with one formatter kept. */
 export function numLocale(n: number): string {
-  numFmt ??= new Intl.NumberFormat();
-  return numFmt.format(n);
+  const locale = uiLocale();
+  if (numFmt?.locale !== locale) numFmt = { locale, fmt: new Intl.NumberFormat(locale) };
+  return numFmt.fmt.format(n);
 }
 
 export function dayLabel(iso: string): string {

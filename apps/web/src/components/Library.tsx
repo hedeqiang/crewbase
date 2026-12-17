@@ -38,7 +38,7 @@ import {
   Tag,
 } from "lucide-react";
 import { API, desktop, libRawText, libRawURL, uploadLibrary, useLibRawURL, type LibFolder, type LibItem, type LibLink, type LibSource, type LibStats, type LibVersion } from "../api";
-import { t, type Key } from "../i18n";
+import { t, type Key, uiLocale } from "../i18n";
 import { ago, modelLabel } from "../format";
 import { parseRef } from "../api";
 import { agentOfSession, openLibrary, openSession, setState, toast, toastError, useStore } from "../store";
@@ -431,7 +431,7 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
                       ))}
                     </span>
                     <span className="libsz">{fmtSize(it.size)}</span>
-                    <span className="libwhen" title={new Date(it.updated).toLocaleString()}>
+                    <span className="libwhen" title={new Date(it.updated).toLocaleString(uiLocale())}>
                       {ago(it.updated)}
                     </span>
                   </button>
@@ -605,11 +605,11 @@ function Detail({ team, id, onChanged }: { team: string; id: number; onChanged: 
           <dt>{t("lib.meta.file")}</dt>
           <dd className="mono small">{it.name}</dd>
           <dt>{t("lib.meta.added")}</dt>
-          <dd>{new Date(it.created).toLocaleString()}</dd>
+          <dd>{new Date(it.created).toLocaleString(uiLocale())}</dd>
           {it.updated !== it.created && (
             <>
               <dt>{t("lib.meta.updated")}</dt>
-              <dd>{new Date(it.updated).toLocaleString()}</dd>
+              <dd>{new Date(it.updated).toLocaleString(uiLocale())}</dd>
             </>
           )}
           <dt>{t("lib.meta.search")}</dt>
@@ -844,7 +844,7 @@ function Edits({ team, it, onSaved }: { team: string; it: LibItem; onSaved: (it:
 function Versions({ team, it, versions, onRestored }: { team: string; it: LibItem; versions: LibVersion[]; onRestored: (it: LibItem) => void }) {
   const agentName = useAgentName();
   const restore = async (v: LibVersion) => {
-    if (!(await confirmDialog({ text: t("lib.restoreConfirm", { when: new Date(v.at).toLocaleString() }), ok: t("lib.restore") }))) return;
+    if (!(await confirmDialog({ text: t("lib.restoreConfirm", { when: new Date(v.at).toLocaleString(uiLocale()) }), ok: t("lib.restore") }))) return;
     try {
       onRestored(await API.restoreLibrary(team, it.id, v.id));
       toast(t("lib.restored"));
@@ -861,7 +861,7 @@ function Versions({ team, it, versions, onRestored }: { team: string; it: LibIte
       {versions.map((v) => (
         <div key={v.id} className="libver">
           <span className="g">
-            <b>{new Date(v.at).toLocaleString()}</b>
+            <b>{new Date(v.at).toLocaleString(uiLocale())}</b>
             <span>
               {v.agent ? agentName(v.agent) : v.source === "person" || v.source === "upload" ? t("lib.src.person") : ""} · {fmtSize(v.size)}
             </span>

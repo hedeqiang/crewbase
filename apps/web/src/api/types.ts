@@ -50,6 +50,9 @@ export interface Input {
 
 export interface AgentView {
   primary?: boolean;
+  /** set by the web store only: the daemon's name while an English interface
+   *  shows its own wording for the seeded primary (lib/primaryAgent.ts) */
+  serverName?: string;
   id: string;
   /** session a waiting status concerns (approval / takeover) */
   statusSession?: string;

@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { API, type BoardView, type GitFileDiff } from "../api";
-import { t } from "../i18n";
+import { t, uiLocale } from "../i18n";
 import { affectedTasks, boardProgress, deliveryBrief, deliveryTotals, elapsedRun, linkedTask, reviewState } from "../lib/delivery";
 import { project, type SubRun } from "../projection";
 import { modeLabel } from "../format";
@@ -68,7 +68,7 @@ export function DeliveryHistory({ chain, run }: { chain: SubRun[]; run: SubRun }
             ))}
           </div>
           <div className="muted">
-            {t("sub.totals", { n: chain.length - 1, time: totals.active, tokens: totals.tokens.toLocaleString() })}
+            {t("sub.totals", { n: chain.length - 1, time: totals.active, tokens: totals.tokens.toLocaleString(uiLocale()) })}
             <div>
               {totals.elapsed && t("sub.totalElapsed", { time: totals.elapsed }) + " · "}
               {totals.partial ? t("sub.partial") : t("sub.totalCost", { cost: "$" + totals.usd.toFixed(5) })}
@@ -146,7 +146,7 @@ export function ReviewDelivery({ run, parent, latest }: { run: SubRun; parent: s
       <b>{t(`sub.review.${reviewState(run)}`)}</b>
       {run.reviews?.map((v) => (
         <div key={v.member}>
-          <span className="muted">{v.name} · {t(`sub.review.${v.decision}`)} · {new Date(v.time).toLocaleString()}</span>
+          <span className="muted">{v.name} · {t(`sub.review.${v.decision}`)} · {new Date(v.time).toLocaleString(uiLocale())}</span>
           {v.note && <div className="delivery-note">{v.note}</div>}
         </div>
       ))}

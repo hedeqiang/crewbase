@@ -23,7 +23,7 @@ import {
 import { teamOf, type AgentView } from "../api";
 import { api } from "../api/client";
 import { kfmt } from "../format";
-import { t, type Key } from "../i18n";
+import { t, type Key, uiLocale } from "../i18n";
 import { stepDelivery, type StepDelivery } from "../lib/delivery";
 import { errMsg } from "../lib/errors";
 import { getState, openDesk, openSession, openSubRun, setDraftState, setState, toast, toastError, useStore } from "../store";
@@ -538,7 +538,7 @@ function Preferences({
           {data.links.map((link) => (
             <div key={link.id} className="pilot-line">
               <span>
-                {link.gateway} · {new Date(link.at).toLocaleString()}
+                {link.gateway} · {new Date(link.at).toLocaleString(uiLocale())}
               </span>
               <button type="button" className="warn" disabled={busy} onClick={() => void act({ action: "unlink", id: link.id })}>
                 {t("pilot.unlink")}

@@ -15,7 +15,7 @@ import {
   type AchievementSnapshot,
 } from "../api";
 import { kfmt, usd } from "../format";
-import { getLang, t, type Key } from "../i18n";
+import { t, type Key, uiLocale } from "../i18n";
 import { setState, toast, toastError, useStore } from "../store";
 import { CATEGORY_ART, FRAMES, SET_ART } from "./achievements/art";
 import { achievementsPreset, clearAchievementsPreset, rankTier } from "./achievements/nav";
@@ -1017,7 +1017,7 @@ function Constellations({ sets, badgeById, onOpen }: { sets: AchievementSet[]; b
 function Journal({ entries, badgeById, onOpen }: { entries: AchievementSnapshot["journal"]; badgeById: Map<string, AchievementBadge>; onOpen: (id: string) => void }) {
   const liveAgents = useStore((s) => s.agents);
   if (entries.length === 0) return <EmptyState compact icon={<BookOpenCheck size={18} />} title={t("ach.journal.empty")} />;
-  const locale = getLang() === "zh" ? "zh-CN" : "en-US";
+  const locale = uiLocale();
   const days: { day: string; items: typeof entries }[] = [];
   for (const e of entries) {
     const day = new Date(e.at).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric", weekday: "short" });
@@ -1085,7 +1085,7 @@ function BadgeDetailModal({
     };
   }, [badgeId, onClose]);
 
-  const locale = getLang() === "zh" ? "zh-CN" : "en-US";
+  const locale = uiLocale();
   const b = det?.badge;
   const shownTier = b ? (previewTier !== null ? previewTier : b.tier) : 0;
   const pct = b ? Math.round(progressRatio(b) * 100) : 0;

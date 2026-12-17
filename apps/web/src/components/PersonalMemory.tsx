@@ -2,7 +2,7 @@ import "../styles/personal-memory.css";
 import { useEffect, useRef, useState } from "react";
 import { Bell, Check, Clock3, LockKeyhole, MessageSquare, Pause, Pencil, Play, Search, Trash2 } from "lucide-react";
 import { MemAPI, type PersonalAction, type PersonalItem, type PersonalShelf } from "../api";
-import { t, type Key } from "../i18n";
+import { t, type Key, uiLocale } from "../i18n";
 import { personalView } from "../lib/personalMemory";
 import { openSession, toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
@@ -20,7 +20,7 @@ const success: Record<PersonalAction, Key> = {
   done: "pm.doneOK", clear: "pm.forgot", forget: "pm.forgot",
 };
 
-const dateLabel = (value: string) => new Date(value).toLocaleString(undefined, {
+const dateLabel = (value: string) => new Date(value).toLocaleString(uiLocale(), {
   year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
 });
 
@@ -79,8 +79,10 @@ export function PersonalMemory() {
   };
   if (failed) return <div className="pm-empty" role="alert">{t("memp.loadFailed")} <button className="btn sm" onClick={() => setRetry((v) => v + 1)}>{t("common.retry")}</button></div>;
   if (!shelves) return <Skeleton kind="rows" />;
+  // the seeded primary assistant's shelf reads as the agent does elsewhere
+  const named = shelves.map((s) => (agents[s.agent]?.serverName === s.name ? { ...s, name: agents[s.agent].name } : s));
   const { available, focus, matches, total, waiting, searching } = personalView(
-    shelves, team, selected, filter, pending, (kind) => t(labels[kind]), turn,
+    named, team, selected, filter, pending, (kind) => t(labels[kind]), turn,
   );
   return (
     <div className="pm">

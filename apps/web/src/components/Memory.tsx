@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNod
 import { Brain, CheckCircle2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardList, Cpu, FileText, Flag, Layers, MessageSquare, Pencil, RefreshCw, Search, SlidersHorizontal, Sparkles, StickyNote, Trash2, Users, X, Zap } from "lucide-react";
 import { API, MemAPI, desktop, type AgentView, type HybridMemoryHit, type LibItem, type MemEntry, type MemList, type SemanticInfo, type SemanticTestResult } from "../api";
 import { ago } from "../format";
-import { t, type Key } from "../i18n";
+import { t, type Key, uiLocale } from "../i18n";
 import { isComposing } from "../ime";
 import { openDesk, openLibrary, openSession, setState, toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
@@ -1275,7 +1275,7 @@ export function MemRow({ r, q = "", agentName, onPatch, compact }: { r: Row; q?:
             {!versions.length && <span className="small muted">{t("memp.noVersions")}</span>}
             {versions.map((v) => (
               <div key={v.time}>
-                <span className="small muted">{t("memp.replaced", { time: new Date(v.time).toLocaleString() })}</span>
+                <span className="small muted">{t("memp.replaced", { time: new Date(v.time).toLocaleString(uiLocale()) })}</span>
                 <p>{v.text}</p>
                 <button type="button" className="btn sm" disabled={busy || v.text === r.text} onClick={() => void restore(v.text)}>{t("memp.restore")}</button>
               </div>

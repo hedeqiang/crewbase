@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChartLine, BookOpen, Check, Pencil, RefreshCw, Shield, ShieldAlert, ShieldCheck, Table2, Terminal, Trash2 } from "lucide-react";
 import type { DataSourceView, SchemaSnapshot } from "../../../api";
-import { getLang, t, type Key } from "../../../i18n";
+import { t, type Key, uiLocale } from "../../../i18n";
 import { DriverBadge } from "../../DriverBadge";
 import { getTableBlockState, type StudioTab } from "./util";
 
@@ -34,7 +34,7 @@ export function StudioHeader({
   onToggleEnabled: () => void;
   onDelete: () => void;
 }) {
-  const locale = getLang() === "zh" ? "zh-CN" : "en-US";
+  const locale = uiLocale();
   const writable = ds.privilegeNote === "writable_guarded";
   return (
     <header className="ds-head">

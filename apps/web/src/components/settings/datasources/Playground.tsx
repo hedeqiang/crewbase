@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, Logs, Play, RotateCcw, ShieldAlert, Sparkles } from "lucide-react";
 import type { DataSourceView, SchemaSnapshot } from "../../../api";
-import { getLang, t, type Key } from "../../../i18n";
+import { t, type Key, uiLocale } from "../../../i18n";
 import { DataResultView } from "../../DataResultView";
 import { TargetField } from "./TargetField";
 import { runPlayground, switchQueryTarget, usePlayground } from "./usePlayground";
@@ -63,7 +63,7 @@ export function Playground({
   const runLogs = (issues: boolean) => void runPlayground(ds, { query: "*", issues });
   const runLabel = lastRun ? [
     isSls && t(`ds.range.${lastRun.inputs.from.slice(1)}` as Key),
-    t("ds.playStarted", { time: new Date(lastRun.startedAt).toLocaleString(getLang() === "zh" ? "zh-CN" : "en-US", {
+    t("ds.playStarted", { time: new Date(lastRun.startedAt).toLocaleString(uiLocale(), {
       month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
     }) }),
   ].filter(Boolean).join(" · ") : "";

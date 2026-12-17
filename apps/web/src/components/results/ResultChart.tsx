@@ -2,7 +2,7 @@ import "../../styles/29c-result-chart.css";
 import { ChartBar, ChartColumn, ChartLine, ChartPie, WandSparkles } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { DataSourceQueryResult } from "../../api";
-import { t, type Key } from "../../i18n";
+import { t, type Key, uiLocale } from "../../i18n";
 import { barPageSize, planChart, type ChartMode, type ChartPlan, type ChartPoint } from "../../lib/resultCharts";
 import { hasResultFilters, resultPage } from "../../lib/resultRows";
 import { CartesianPlot } from "./CartesianPlot";
@@ -123,7 +123,7 @@ function share(p: ChartPoint, total: number) {
   const fraction = (p.value ?? 0) / total;
   if (fraction > 0 && fraction < 0.0001) return "<0.01%";
   if (fraction < 1 && fraction > 0.9999) return ">99.99%";
-  return fraction.toLocaleString(undefined, { style: "percent", maximumFractionDigits: 2 });
+  return fraction.toLocaleString(uiLocale(), { style: "percent", maximumFractionDigits: 2 });
 }
 
 function Pie({ chart: { points, total }, title }: { chart: ChartPlan; title: string }) {
@@ -147,7 +147,7 @@ function Pie({ chart: { points, total }, title }: { chart: ChartPlan; title: str
           ))}
         </svg>
         <div><span>{active?.label ?? t("ds.plot.total")}</span>
-          <b>{active ? share(active, total) : exact ? total.toLocaleString() : "100%"}</b>
+          <b>{active ? share(active, total) : exact ? total.toLocaleString(uiLocale()) : "100%"}</b>
         </div>
       </div>
       <div className="ds-pie-labels" role="group" aria-label={title}>

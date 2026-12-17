@@ -22,7 +22,7 @@ import {
 import {
   API, teamOf, type Routine, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhTarget, type Workflow,
 } from "../../api";
-import { t, type Key } from "../../i18n";
+import { t, type Key, uiLocale } from "../../i18n";
 import { isComposing } from "../../ime";
 import { copyText } from "../../clipboard";
 import { ago } from "../../format";
@@ -102,7 +102,7 @@ function reasonOf(d: WhDelivery, e?: WhEndpoint): string {
   const err = d.error ?? "";
   if (!err) {
     if (d.dir === "out" && d.code) return "HTTP " + d.code;
-    if (d.status === "pending" && d.next) return t("wh.r.retryAt", { at: new Date(d.next).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) });
+    if (d.status === "pending" && d.next) return t("wh.r.retryAt", { at: new Date(d.next).toLocaleTimeString(uiLocale(), { hour: "2-digit", minute: "2-digit" }) });
     return "";
   }
   if (err === "the endpoint has no targets") return t("wh.r.noTargets");
@@ -1209,7 +1209,7 @@ function dayLabel(iso: string): string {
   y.setDate(today.getDate() - 1);
   if (d.toDateString() === today.toDateString()) return t("time.today");
   if (d.toDateString() === y.toDateString()) return t("time.yesterday");
-  return d.toLocaleDateString([], { month: "long", day: "numeric", weekday: "short" });
+  return d.toLocaleDateString(uiLocale(), { month: "long", day: "numeric", weekday: "short" });
 }
 
 function Log({ log, data, filter, setFilter }: { log: WhDelivery[]; data: Data; filter: LogFilter; setFilter: (f: LogFilter) => void }) {
@@ -1343,10 +1343,10 @@ function DeliveryDetail({ id }: { id: string }) {
   return (
     <div className="whdet">
       <div className="whdetmeta small">
-        <span>{new Date(d.at).toLocaleString()}</span>
+        <span>{new Date(d.at).toLocaleString(uiLocale())}</span>
         {d.key && <span className="mono">{d.key}</span>}
         {d.dir === "out" && <span>{t("wh.attempts", { n: d.attempts ?? 0 })}</span>}
-        {d.dir === "out" && d.status === "pending" && d.next && <span>{t("wh.nextAt", { at: new Date(d.next).toLocaleTimeString() })}</span>}
+        {d.dir === "out" && d.status === "pending" && d.next && <span>{t("wh.nextAt", { at: new Date(d.next).toLocaleTimeString(uiLocale()) })}</span>}
         {d.code ? <span>HTTP {d.code}</span> : null}
       </div>
       {d.error && <p className="small whwarn mono">{d.error}</p>}

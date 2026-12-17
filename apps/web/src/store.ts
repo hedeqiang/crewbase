@@ -42,6 +42,7 @@ import { getLang, loadLang, setLang as setLangRaw, t, type Lang } from "./i18n";
 import { localAgentLabel, modelKind, setUserProviders } from "./format";
 import { argsPreview } from "./projection";
 import { errMsg } from "./lib/errors";
+import { localizePrimaries } from "./lib/primaryAgent";
 import { createSessionSync } from "./lib/sessionSync";
 import { createStreamBuffer, type StreamBuf } from "./lib/streamBuffer";
 
@@ -496,6 +497,12 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
     }
   }
   if ("listOpen" in p && p.listOpen) listFoldedForPanel = false;
+  // every way an agent arrives (lists, patches, events) passes here: the
+  // seeded primary assistant reads in the interface language
+  if (p.agents && p.agents !== state.agents && getLang() === "en") {
+    const agents = localizePrimaries(p.agents, { name: t("primary.defaultName"), role: t("primary.defaultRole") });
+    if (agents !== p.agents) p = { ...p, agents };
+  }
   state = { ...state, ...p };
   if ("current" in p) LS.set("current", state.current);
   if ("drafts" in p) saveDrafts();
@@ -657,9 +664,11 @@ export async function setLang(l: Lang) {
   await loadLang(l);
   setLangRaw(l);
   setState({ lang: l });
-  // plugin entries and team names have per-language wording
+  // plugin entries, team names and the seeded primary assistant have
+  // per-language wording
   void refreshUI();
   void refreshTeams();
+  void refreshAgents().catch(() => {});
 }
 
 export function openSession(id: string) {

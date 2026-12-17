@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ArrowRight, ChartLine } from "lucide-react";
 import { DataSourcesAPI, type AgentView, type BusinessMetric, type DataSourceView, type MetricReport, type MetricAlert, type MetricAlertStates } from "../../../api";
-import { t, type Key } from "../../../i18n";
+import { t, type Key, uiLocale } from "../../../i18n";
 import { usePolling } from "../../../lib/usePolling";
 import { useStore, toastError } from "../../../store";
 
@@ -36,7 +36,7 @@ export function MetricFields({ metric: m, change }: { metric?: BusinessMetric; c
   );
 }
 
-const fmt = (v: number, signed = false) => (signed && v > 0 ? "+" : "") + v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+const fmt = (v: number, signed = false) => (signed && v > 0 ? "+" : "") + v.toLocaleString(uiLocale(), { maximumFractionDigits: 2 });
 
 function Trend({ report: r }: { report: MetricReport }) {
   const [hover, setHover] = useState<number>();

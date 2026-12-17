@@ -2,7 +2,7 @@ import "../styles/panel-context.css";
 import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Minimize2 } from "lucide-react";
 import { API, type AgentView, type ContextBreakdown, type ContextItem } from "../api";
-import { t, type Key } from "../i18n";
+import { t, type Key, uiLocale } from "../i18n";
 import { lazyRetry } from "../lib/chunks";
 import { contextBudget, tokenLabel, type BudgetKind, type BudgetRow } from "../lib/contextBudget";
 import { errMsg } from "../lib/errors";
@@ -49,7 +49,7 @@ function BudgetLine({ row, windowSize, onToggle, expanded, controls }: {
   const line = <>
     <i style={{ background: deferred ? colors.buffer : colors[kind] }} />
     <span className="pc-name">{rowLabel(row)}</span>
-    <span className="pc-num" title={tokens.toLocaleString()}>{tokenLabel(tokens)}</span>
+    <span className="pc-num" title={tokens.toLocaleString(uiLocale())}>{tokenLabel(tokens)}</span>
     <span className="pc-pct">{deferred || !windowSize ? "—" : (tokens / windowSize * 100).toFixed(1) + "%"}</span>
   </>;
   if (!items.length) return <div className="pc-line">{line}</div>;
@@ -83,7 +83,7 @@ function BudgetItems({ row, id, onClose, onPick }: {
         const name = itemName(it);
         return (
           <button key={it.id} ref={index === 0 ? first : undefined} type="button" className="pc-child" title={name} aria-haspopup="dialog" onClick={() => onPick(it)}>
-            <span>{name}</span><span title={it.tokens.toLocaleString()}>{tokenLabel(it.tokens)}</span>
+            <span>{name}</span><span title={it.tokens.toLocaleString(uiLocale())}>{tokenLabel(it.tokens)}</span>
           </button>
         );
       })}

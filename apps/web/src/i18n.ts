@@ -32,6 +32,12 @@ export function getLang(): Lang {
   return lang;
 }
 
+/** BCP 47 tag for dates, times and numbers: the interface language, not the
+ *  browser's (a Chinese interface in an English browser still reads 12月17日). */
+export function uiLocale(): "zh-CN" | "en-US" {
+  return lang === "zh" ? "zh-CN" : "en-US";
+}
+
 export function setLang(l: Lang) {
   lang = l;
   try {

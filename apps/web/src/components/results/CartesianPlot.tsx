@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { t } from "../../i18n";
+import { t, uiLocale } from "../../i18n";
 import { chartTicks, type ChartPlan, type ChartPoint } from "../../lib/resultCharts";
 
 function tickLabel(n: number) {
   return Math.abs(n) >= 1e6 || (n !== 0 && Math.abs(n) < 0.001)
-    ? n.toExponential(2) : n.toLocaleString(undefined, { maximumSignificantDigits: 5 });
+    ? n.toExponential(2) : n.toLocaleString(uiLocale(), { maximumSignificantDigits: 5 });
 }
 
 function axisLabel(point: ChartPoint, rows: ChartPoint[], chars: number) {

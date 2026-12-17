@@ -8,7 +8,7 @@ import { MAC } from "../../shortcuts";
 import { isComposing } from "../../ime";
 import { mobile, type AgentView } from "../../api";
 import { UsedCmds } from "../SlashMenu";
-import { t } from "../../i18n";
+import { t, uiLocale } from "../../i18n";
 import { channelMentions, memberHandles } from "../../lib/channelRouting";
 import { type AgentItem, type ChannelReceipt, type FeedItem, type TurnStats } from "../../projection";
 import { getState, openDesk, toast, useStore, useStream } from "../../store";
@@ -255,7 +255,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
       {visibleText.includes("@") ? <MentionText receipts={it.receipts} text={visibleText} /> : visibleText}
       {long && (
         <button type="button" className="bubmore" onClick={() => setExpanded(!expanded)}>
-          {expanded ? t("msg.collapse") : t("msg.expand", { n: it.text.length.toLocaleString() })}
+          {expanded ? t("msg.collapse") : t("msg.expand", { n: it.text.length.toLocaleString(uiLocale()) })}
         </button>
       )}
     </div>

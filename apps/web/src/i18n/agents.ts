@@ -44,6 +44,8 @@ export default [
   ["rm.addedToFolder", "已把 {n} 项放进「{folder}」", "Put {n} into {folder}"],
   ["rm.topLevel", "未分组", "Ungrouped"],
   ["teams.defaultName", "我的团队", "My team"],
+  ["primary.defaultName", "主助理", "Assistant"],
+  ["primary.defaultRole", "规划、协调与验收", "Plans, coordinates and reviews"],
   ["teams.tokens", "本期 {n} tokens", "{n} tokens this period"],
   ["teams.defaultMode", "新 Agent 默认权限", "New agents start in"],
   ["teams.memory", "团队记忆", "Team memory"],

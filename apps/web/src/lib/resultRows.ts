@@ -1,4 +1,5 @@
 import type { DataSourceQueryResult } from "../api";
+import { uiLocale } from "../i18n";
 
 export function isNumVal(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -100,7 +101,7 @@ function compareNumbers(x: unknown, y: unknown) {
 }
 
 export function displayCell(value: unknown) {
-  return isNumVal(value) ? value.toLocaleString(undefined, { maximumSignificantDigits: 17 }) : cellText(value);
+  return isNumVal(value) ? value.toLocaleString(uiLocale(), { maximumSignificantDigits: 17 }) : cellText(value);
 }
 
 /** All views and downloads use this ordering. Never sort the cached source in place. */

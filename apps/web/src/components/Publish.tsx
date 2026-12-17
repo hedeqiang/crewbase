@@ -7,7 +7,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowDownToLine, ArrowUpFromLine, BookCheck, BookUp, ChevronDown, GitCompareArrows, Library } from "lucide-react";
 import { API, teamOf, type LibFileLink, type LibLink } from "../api";
-import { t, type Key } from "../i18n";
+import { t, type Key, uiLocale } from "../i18n";
 import { getState, openLibrary, toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
 import { Popover, useMenu } from "./Popover";
@@ -169,7 +169,7 @@ export function PublishBtn({ agent, path, from, compact, onPulled }: { agent: st
       <Popover anchor={m.anchor} open={m.open} onClose={m.close} align="end" width={300} className="pubpop">
         <div className="pubh">
           <b title={l.title || l.name}>{l.title || l.name}</b>
-          <span className="small muted">{t("pub.since", { at: new Date(l.at).toLocaleString() })}</span>
+          <span className="small muted">{t("pub.since", { at: new Date(l.at).toLocaleString(uiLocale()) })}</span>
         </div>
         <p className={"pubst small pub-" + (st || "same")}>{t(`pub.hint.${st || "same"}` as Key)}</p>
         {(st === "file" || st === "both") && (

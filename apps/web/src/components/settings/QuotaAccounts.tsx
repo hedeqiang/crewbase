@@ -12,7 +12,7 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, Wallet } from "lucide-react";
 import type { QuotaAccount, QuotaAccountWindow } from "../../api";
-import { t, type Key } from "../../i18n";
+import { t, type Key, uiLocale } from "../../i18n";
 import { until } from "../../format";
 import { IconMark, vendorIcon } from "../ProviderMark";
 
@@ -60,11 +60,11 @@ function windowName(n: string): string {
 const UNLIMITED = /^(unlimited|∞|无限)$/i;
 
 function num(n: number): string {
-  if (Math.abs(n) >= 1000) return n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  if (Math.abs(n) >= 1000) return n.toLocaleString(uiLocale(), { maximumFractionDigits: 1 });
   return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 function amount(n: number, unit?: string): string {
-  if (unit && /^usd$/i.test(unit)) return "$" + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (unit && /^usd$/i.test(unit)) return "$" + n.toLocaleString(uiLocale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return num(n);
 }
 

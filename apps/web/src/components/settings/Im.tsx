@@ -2,7 +2,7 @@ import { Skeleton } from "../Skeleton";
 import { Check, ExternalLink, KeyRound, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Play, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from "react";
 import { API, type ImGateway, type ImPlatform, type ImRegion, type LarkAuthInfo, teamOf } from "../../api";
-import { getLang, t, type Key } from "../../i18n";
+import { getLang, t, type Key, uiLocale } from "../../i18n";
 import { isComposing } from "../../ime";
 import { setState, toast, toastError, useStore } from "../../store";
 import { Popover, useMenu } from "../Popover";
@@ -309,7 +309,7 @@ function GatewayRow({ p, g, onEdit, onChanged }: { p: ImPlatform; g: ImGateway; 
         ))}
         {g.deliveryIssues?.map((j) => (
           <span className="imissue small" key={j.id}>
-            <span>{new Date(j.created).toLocaleString()} · {t(j.waiting ? "imx.waiting" : "imx.issue", { agent: agents[j.agent]?.name ?? j.agent, chat: j.chat, n: j.remaining })}</span>
+            <span>{new Date(j.created).toLocaleString(uiLocale())} · {t(j.waiting ? "imx.waiting" : "imx.issue", { agent: agents[j.agent]?.name ?? j.agent, chat: j.chat, n: j.remaining })}</span>
             {j.reason && <span>{t(`imx.delivery.${j.reason}` as Key)}</span>}
             {!j.waiting && <button type="button" className="btn sm" disabled={busy} onClick={() => void resolve(j.id, j.chat, true)}>{t("imx.retry")}</button>}
             <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void resolve(j.id, j.chat, false)}>{t("imx.dismiss")}</button>

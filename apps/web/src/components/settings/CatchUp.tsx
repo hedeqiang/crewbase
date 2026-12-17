@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { API } from "../../api";
 import type { MissPolicy, TriggerState } from "../../api/types";
-import { t } from "../../i18n";
+import { t, uiLocale } from "../../i18n";
 import { openSession, toast, toastError, useStore, refreshSchedules } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { needsRemoval, triggerTime, type MissedItem } from "../missed";
@@ -23,7 +23,7 @@ export function TriggerNote({ job }: { job: TriggerState }) {
   if (!m && !job.scheduleError) return null;
   return (
     <div className="small">
-      {m && <span>{new Date(m.at).toLocaleString()} · {t(`catch.${m.state}`)}</span>}
+      {m && <span>{new Date(m.at).toLocaleString(uiLocale())} · {t(`catch.${m.state}`)}</span>}
       {job.scheduleError && <div className="errt">{t("catch.failed")} · {job.scheduleError}</div>}
     </div>
   );
@@ -49,7 +49,7 @@ export function CatchUp() {
   const decide = async (x: MissedItem, run: boolean) => {
     const m = x.miss;
     if (busy || !m?.token) return;
-    if (run && !(await confirmDialog(t("catch.confirm", { name: x.name, time: new Date(m.at).toLocaleString() })))) return;
+    if (run && !(await confirmDialog(t("catch.confirm", { name: x.name, time: new Date(m.at).toLocaleString(uiLocale()) })))) return;
     setBusy(true);
     try {
       await API.decideMiss(x.kind, x.id, x.agents[0] ?? "", m.token, run);
@@ -70,7 +70,7 @@ export function CatchUp() {
         <div key={x.kind + x.id} className="box form" style={{ overflowWrap: "anywhere" }}>
           <b>{x.name}</b>
           <div className="small">{t("catch.owner")} · {x.agents.map((id) => agents[id]?.name ?? id).join(", ") || t("wf.approval")}</div>
-          {!x.miss && triggerTime(x) && <div className="small">{t(x.due ? "catch.due" : "catch.last", { time: new Date(triggerTime(x)!).toLocaleString() })}</div>}
+          {!x.miss && triggerTime(x) && <div className="small">{t(x.due ? "catch.due" : "catch.last", { time: new Date(triggerTime(x)!).toLocaleString(uiLocale()) })}</div>}
           <TriggerNote job={x} />
           {!!x.instructions.length && <details><summary>{t("catch.review")}</summary>
             {x.instructions.map((line, i) => <p key={i} className="small" style={{ whiteSpace: "pre-wrap" }}>{line}</p>)}

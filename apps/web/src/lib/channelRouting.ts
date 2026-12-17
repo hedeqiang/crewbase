@@ -1,12 +1,13 @@
 // Mirror features/channel/routing.go. The server recomputes this plan and
 // checks it against the preview before enqueuing anything.
-type Member = { id: string; name: string };
+// serverName: the name the daemon knows when the interface shows another one.
+type Member = { id: string; name: string; serverName?: string };
 type Handles = Map<string, string | null>;
 
 export function memberHandles(members: Member[]): Handles {
   const handles: Handles = new Map();
   for (const a of members) {
-    const name = a.name.toLowerCase();
+    const name = (a.serverName ?? a.name).toLowerCase();
     handles.set(name, handles.has(name) ? null : a.id);
   }
   for (const a of members) handles.set(a.id.toLowerCase(), a.id);
@@ -14,6 +15,8 @@ export function memberHandles(members: Member[]): Handles {
 }
 
 export function mentionHandle(a: Member, handles: Handles): string {
+  // a name only this interface shows is not a handle the daemon resolves
+  if (a.serverName) return a.id;
   return /^[\p{L}\p{N}_-]+$/u.test(a.name) && handles.get(a.name.toLowerCase()) === a.id ? a.name : a.id;
 }
 

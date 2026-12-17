@@ -9,7 +9,7 @@ import { Check, Copy, LayoutGrid, List, Minimize2, Plus, X } from "lucide-react"
 import { API, type AgentView, type ContextBreakdown, type ContextItem, type ContextItemContent, type ModelRef } from "../api";
 import { useCopy } from "../clipboard";
 import { kfmt, modelLabel } from "../format";
-import { t, type Key } from "../i18n";
+import { t, type Key, uiLocale } from "../i18n";
 import { isComposing } from "../ime";
 import { openSession, refreshAgents, refreshSessions, toast, toastError, useStore } from "../store";
 import { squarify, type Rect } from "../treemap";
@@ -467,7 +467,7 @@ function Treemap({ bd, kind, sel, withFree, onPick }: { bd: ContextBreakdown; ki
           <b>{tip.b.kind === "free" ? kindLabel("free") : itemLabel(tip.b)}</b>
           {tip.b.group && tip.b.kind !== "messages" && <span className="g">{tip.b.group}</span>}
           <span>
-            {t("cmap.pctOf", { tokens: tip.b.tokens.toLocaleString(), pct: pctOf(tip.b.tokens, total) })}
+            {t("cmap.pctOf", { tokens: tip.b.tokens.toLocaleString(uiLocale()), pct: pctOf(tip.b.tokens, total) })}
           </span>
         </div>
       )}
@@ -578,8 +578,8 @@ function Detail({
         </button>
       </div>
       <div className="cxdm">{block.id.startsWith("deferred:")
-        ? t("ctx.deferredItem", { tokens: block.tokens.toLocaleString() })
-        : t("cmap.pctOf", { tokens: block.tokens.toLocaleString(), pct: pctOf(block.tokens, total) })}</div>
+        ? t("ctx.deferredItem", { tokens: block.tokens.toLocaleString(uiLocale()) })
+        : t("cmap.pctOf", { tokens: block.tokens.toLocaleString(uiLocale()), pct: pctOf(block.tokens, total) })}</div>
       <div className="cxdb">
         {block.kind === "other" && <p className="small">{t(bd.used > 0 && block.tokens > bd.used * 0.3 ? "cmap.otherNoteBig" : "cmap.otherNote")}</p>}
         {block.members && (
