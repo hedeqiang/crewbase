@@ -11,7 +11,7 @@ import { t, type Key } from "../../i18n";
 import { ago } from "../../format";
 import { toast, useStore } from "../../store";
 import { confirmDialog } from "../Confirm";
-import { FileBadge } from "../../lib/fileicons";
+import { FileGlyph, FileName } from "../../lib/fileicons";
 import { Markdown } from "../Markdown";
 import { Skeleton } from "../Skeleton";
 import { GitDiff, InlineComment, SevComposer } from "./diff";
@@ -308,17 +308,16 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
           </span>
         </div>
         {files.map((f) => {
-          const name = f.path.split("/").pop() ?? f.path;
           const isOpen = shown.has(f.path);
           const cms = [...r.comments.filter((c) => c.path === f.path), ...pendingAsComments.filter((c) => c.path === f.path)];
           const canComment = live && r.state !== "draft" && !data.selfReview;
           return (
             <div key={f.path} className={"gxfile" + (isOpen ? " open" : "")}>
               <div className="gxfrow">
-                <button type="button" className="gxfmain" onClick={() => toggle(f.path)} aria-expanded={isOpen}>
+                <button type="button" className="gxfmain" title={f.path} onClick={() => toggle(f.path)} aria-expanded={isOpen}>
                   {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  <FileBadge name={name} />
-                  <span className={"gxfname st-" + f.status}>{f.path}</span>
+                  <FileGlyph path={f.path} />
+                  <FileName className={"gxfname st-" + f.status} name={f.path} />
                   <span className="sp" />
                   {cms.length > 0 && (
                     <span className="gxcmc">

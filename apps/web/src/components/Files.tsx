@@ -1,8 +1,8 @@
 import "../styles/10-preview-files.css";
 import { Skeleton } from "./Skeleton";
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AppWindow, BookCheck, ChevronDown, ChevronRight, ChevronUp, Columns2, Download, FileSearch, FolderTree, GitBranch,
+  AppWindow, BookCheck, ChevronDown, ChevronRight, ChevronUp, Columns2, Download, FileSearch, Files, GitBranch,
   Pencil, RefreshCw, Rows3, Save, Undo2, WrapText, X,
 } from "lucide-react";
 import { API, rawURL, useRawURL, type AgentView, type ChangesView, type FileChange, type FileContent, type FileDiff, type FileEntry, type Hunk } from "../api";
@@ -17,7 +17,8 @@ import { shortPath } from "./Conversation";
 import { confirmDialog } from "./Confirm";
 import { previewPath } from "./Preview";
 import { ensureHighlight, highlightLines, isLangLoaded, langOf } from "../lib/highlight";
-import { FileBadge, kindName } from "../lib/fileicons";
+import { FileGlyph, FileName, kindName, treeIndent } from "../lib/fileicons";
+import { parentDir, toggleDir, treeAt, type TreeLocation } from "../lib/fileTree";
 import { changedRanges, markRanges } from "../lib/worddiff";
 import { PublishBtn, refreshPublished, usePublished } from "./Publish";
 import type { LibFileLink } from "../api";
@@ -34,11 +35,6 @@ const IMAGE_RE = /\.(png|jpe?g|gif|webp|svg|ico|bmp)$/i;
 const VIDEO_RE = /\.(mp4|webm|mov)$/i;
 const DOC_RE = /\.(docx?|xlsx?|pptx?|zip|gz|tar|heic|bmp|tiff?)$/i;
 const PDF_RE = /\.pdf$/i;
-
-/** A file's icon by its kind: a coloured badge for the languages. */
-function FileIcon({ name, size = 14 }: { name: string; size?: number }) {
-  return <FileBadge name={name} size={size + 2} />;
-}
 
 type View = "files" | "changes";
 const VIEW_KEY = "crewbase.files.view";
@@ -71,6 +67,18 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
   const [view, setView] = useState<View>(() => (sel ? "files" : read(VIEW_KEY, "files") === "changes" ? "changes" : "files"));
   const [tick, setTick] = useState(0);
   const [changes, setChanges] = useState<ChangesView | null>(null);
+  const [tree, setTree] = useState(() => treeAt(parentDir(sel ?? "")));
+  const toggle = (path: string) => setTree((prev) => toggleDir(prev, path));
+  const status = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const f of changes?.files ?? []) {
+      m.set(f.path, f.status);
+      // a folder holding changes shows a dot
+      const parts = f.path.split("/");
+      for (let i = 1; i < parts.length; i++) m.set(parts.slice(0, i).join("/") + "/", m.get(parts.slice(0, i).join("/") + "/") ?? "dir");
+    }
+    return m;
+  }, [changes]);
   const dirtyRef = useRef(false);
   const setDirty = useMemo(() => (d: boolean) => { dirtyRef.current = d; }, []);
   const confirmDiscard = async () => !dirtyRef.current || (await confirmDialog(t("files.discard")));
@@ -97,7 +105,10 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
 
   // a file opened from elsewhere (an attachment, 打开文件) shows it
   useEffect(() => {
-    if (sel) setView("files");
+    if (sel) {
+      setView("files");
+      setTree((prev) => treeAt(parentDir(sel), prev.open));
+    }
   }, [sel]);
   useEffect(() => {
     if (!standaloneFile) write(VIEW_KEY, view);
@@ -159,7 +170,7 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
       {view === "files" ? (
         <div className="fxfiles">
           <div className="fxtree">
-            <Dir key={agent.id + tick} agentId={agent.id} path="" depth={0} sel={sel} onPick={(p) => void pickFile(p)} changed={changes} />
+            <Dir key={agent.id + tick} agentId={agent.id} path="" depth={0} sel={sel} onPick={(p) => void pickFile(p)} status={status} tree={tree} toggle={toggle} />
           </div>
           {sel ? (
             <Preview key={agent.id + sel + tick} agentId={agent.id} path={sel} onClose={() => void pickFile(null)} change={changes?.files.find((f) => f.path === sel)} onDiff={() => void switchView("changes")} onDirty={setDirty} />
@@ -176,10 +187,21 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
 
 // ---------------------------------------------------------------- tree
 
-function Dir({ agentId, path, depth, sel, onPick, changed }: { agentId: string; path: string; depth: number; sel: string | null; onPick: (p: string) => void; changed: ChangesView | null }) {
+type DirProps = {
+  agentId: string;
+  path: string;
+  depth: number;
+  sel: string | null;
+  onPick: (path: string) => void;
+  status: Map<string, string>;
+  tree: TreeLocation;
+  toggle: (path: string) => void;
+};
+
+function Dir({ path, depth, ...props }: DirProps) {
+  const { agentId, sel, onPick, status, tree, toggle } = props;
   const [entries, setEntries] = useState<FileEntry[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [open, setOpen] = useState<Record<string, boolean>>({});
   useEffect(() => {
     let live = true;
     API.files(agentId, path)
@@ -189,20 +211,10 @@ function Dir({ agentId, path, depth, sel, onPick, changed }: { agentId: string; 
       live = false;
     };
   }, [agentId, path]);
-  const status = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const f of changed?.files ?? []) {
-      m.set(f.path, f.status);
-      // a folder holding changes shows a dot
-      const parts = f.path.split("/");
-      for (let i = 1; i < parts.length; i++) m.set(parts.slice(0, i).join("/") + "/", m.get(parts.slice(0, i).join("/") + "/") ?? "dir");
-    }
-    return m;
-  }, [changed]);
-  const pad = (d: number) => ({ paddingLeft: 8 + d * 14, "--d": d }) as CSSProperties;
-  if (err) return <div className="small errt" style={pad(depth)}>{err}</div>;
-  if (!entries) return <div className="small muted fxload" style={pad(depth)}>{t("common.loading")}</div>;
-  if (entries.length === 0 && depth === 0) return <div className="small muted fxload">{t("files.empty")}</div>;
+  const pad = treeIndent(depth);
+  if (err) return <div className="small errt tree-note" style={pad}>{err}</div>;
+  if (!entries) return <div className="small muted tree-note" style={pad}>{t("common.loading")}</div>;
+  if (!entries.length) return <div className="small muted tree-note" style={pad}>{t("files.empty")}</div>;
   return (
     <>
       {entries.map((e) => {
@@ -212,24 +224,24 @@ function Dir({ agentId, path, depth, sel, onPick, changed }: { agentId: string; 
           return (
             <Fragment key={p}>
               <div className={"fxrow" + (e.index || e.project ? " pv" : "")}>
-                <button className="fxn2" type="button" style={pad(depth)} aria-expanded={!!open[p]} onClick={() => setOpen((o) => ({ ...o, [p]: !o[p] }))}>
-                  <ChevronRight size={13} className="fxch" />
+                <button className="file-row fxn2" type="button" title={p} style={pad} aria-expanded={tree.open.has(p)} aria-current={!sel && tree.dir === p} onClick={() => toggle(p)}>
+                  <ChevronRight size={14} className="tree-chevron" />
                   <span className="g">{e.name}</span>
                   {st && <i className="fxdot" title={t("fx.hasChanges")} />}
                 </button>
                 {e.project ? <RunPreviewBtn agentId={agentId} path={p} /> : e.index && <PreviewBtn agentId={agentId} path={p + "/"} />}
               </div>
-              {open[p] && <Dir agentId={agentId} path={p} depth={depth + 1} sel={sel} onPick={onPick} changed={changed} />}
+              {tree.open.has(p) && <Dir {...props} path={p} depth={depth + 1} />}
             </Fragment>
           );
         }
         const st = status.get(p);
         return (
           <div key={p} className={"fxrow" + (HTML_RE.test(e.name) ? " pv" : "")}>
-            <button className="fxn2 file" type="button" aria-current={sel === p} style={{ paddingLeft: 8 + depth * 14, "--d": depth } as CSSProperties} onClick={() => onPick(p)} title={`${p}\n${sizeFmt(e.size)} · ${ago(e.modified)}`}>
-              <FileIcon name={e.name} />
-              <span className={"g" + (st ? " st-" + st : "")}>{e.name}</span>
-              {st ? <span className={"fxst st-" + st} title={t(`fx.st.${st}` as Key)}>{STATUS_MARK[st] ?? ""}</span> : <span className="fxsz">{sizeFmt(e.size)}</span>}
+            <button className="file-row fxn2 file" type="button" aria-current={sel === p} style={pad} onClick={() => onPick(p)} title={`${p}\n${sizeFmt(e.size)} · ${ago(e.modified)}`}>
+              <FileGlyph path={p} />
+              <FileName className={"g" + (st ? " st-" + st : "")} name={e.name} />
+              {st ? <span className={"fxst st-" + st} title={t(`fx.st.${st}` as Key)}>{STATUS_MARK[st] ?? ""}</span> : null}
             </button>
             {HTML_RE.test(e.name) && <PreviewBtn agentId={agentId} path={p} />}
           </div>
@@ -339,11 +351,11 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
   return (
     <div className="fxview">
       <div className="fxhead">
-        <FileBadge name={name} size={20} />
+        <FileGlyph path={path} size={20} />
         <span className="fxtitle" title={path}>
           <span className="fxcrumb">
             <Crumbs dirs={dirs} />
-            <b>{name}</b>
+            <b><FileName name={name} /></b>
           </span>
           {f && <span className="fxmeta">{[kind, text ? t("fx.lines", { n: lines }) : "", sizeFmt(f.size)].filter(Boolean).join(" · ")}</span>}
         </span>
@@ -395,7 +407,7 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
         {edit === null && HTML_RE.test(path) && <PreviewBtn agentId={agentId} path={path} />}
         {edit === null && onRevealTree && (
           <button className="ix" type="button" aria-label={t("fx.openInTree")} title={t("fx.openInTree")} onClick={onRevealTree}>
-            <FolderTree size={13} />
+            <Files size={15} />
           </button>
         )}
         {edit === null && onRefresh && (
@@ -718,22 +730,23 @@ function changeTree(files: FileChange[]): CNode[] {
     });
   }
   // a folder holding just one folder reads as one row: apps/web
+  const byKindAndName = (a: CNode, b: CNode) => Number(!!a.f) - Number(!!b.f) || a.name.localeCompare(b.name);
   const squash = (n: CNode): CNode => {
     let x = n;
     while (!x.f && x.kids.length === 1 && !x.kids[0].f) x = { ...x.kids[0], name: x.name + "/" + x.kids[0].name };
-    return { ...x, kids: x.kids.map(squash).sort((a, b) => a.name.localeCompare(b.name)) };
+    return { ...x, kids: x.kids.map(squash).sort(byKindAndName) };
   };
-  return root.kids.map(squash).sort((a, b) => a.name.localeCompare(b.name));
+  return root.kids.map(squash).sort(byKindAndName);
 }
 
 function CRow({ n, depth, cur, shut, toggle, pick, pub }: { n: CNode; depth: number; cur?: string; shut: Set<string>; toggle: (p: string) => void; pick: (p: string) => void; pub: Map<string, LibFileLink> }) {
-  const pad = { paddingLeft: 10 + depth * 14, "--d": depth } as CSSProperties;
+  const pad = treeIndent(depth);
   if (n.f) {
     const f = n.f;
     return (
-      <button type="button" role="option" aria-selected={cur === f.path} className="fxcrow" style={pad} onClick={() => pick(f.path)} title={f.from ? `${f.from} → ${f.path}` : f.path}>
-        <FileBadge name={n.name} />
-        <span className={"g st-" + f.status}>{n.name}</span>
+      <button type="button" role="option" aria-selected={cur === f.path} className="file-row fxcrow" style={pad} onClick={() => pick(f.path)} title={f.from ? `${f.from} → ${f.path}` : f.path}>
+        <FileGlyph path={f.path} />
+        <FileName className={"g st-" + f.status} name={n.name} />
         {pub.has(f.path) && <PubMark l={pub.get(f.path)!} />}
         {!f.binary && !f.large && (
           <span className="fxcn">
@@ -750,8 +763,8 @@ function CRow({ n, depth, cur, shut, toggle, pick, pub }: { n: CNode; depth: num
   const open = !shut.has(n.path);
   return (
     <>
-      <button type="button" className="fxcrow dir" style={pad} aria-expanded={open} onClick={() => toggle(n.path)} title={n.path}>
-        <ChevronRight size={13} className="fxch" />
+      <button type="button" className="file-row fxcrow dir" style={pad} aria-expanded={open} onClick={() => toggle(n.path)} title={n.path}>
+        <ChevronRight size={14} className="tree-chevron" />
         <span className="g">{n.name}</span>
         <i className="fxdot" />
       </button>
@@ -807,11 +820,11 @@ function DiffPane({ agentId, f, n, at, step, layout, setLayout, busy, onRevert, 
   return (
     <section className="fxview fxcview" ref={box}>
       <header className="fxhead">
-        <FileBadge name={name} size={20} />
+        <FileGlyph path={f.path} size={20} />
         <span className="fxtitle" title={f.from ? `${f.from} → ${f.path}` : f.path}>
           <span className="fxcrumb">
             <Crumbs dirs={dirs} />
-            <b>{name}</b>
+            <b><FileName name={name} /></b>
           </span>
           <span className="fxmeta">
             <span className={"st-" + f.status}>{t(`fx.st.${f.status}` as Key)}</span>

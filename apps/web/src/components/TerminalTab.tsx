@@ -3,7 +3,7 @@ import "../styles/27-terminal-trace.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal, type ITheme } from "@xterm/xterm";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Eraser, Play, RotateCw, Square, TerminalSquare } from "lucide-react";
 import { API, type AgentView, type TerminalStatus } from "../api";
 import { confirmDialog } from "./Confirm";
@@ -66,7 +66,19 @@ function isDarkMode(): boolean {
 
 type SSHTerminal = { remote: string; session: string; terminal: string; path: string };
 
-export function TerminalTab({ agent, ssh }: { agent: Pick<AgentView, "id" | "workspace">; ssh?: SSHTerminal }) {
+export interface TerminalControls {
+  label: string;
+  running: boolean;
+  interrupt?: () => void;
+  clear: () => void;
+  restart?: () => void;
+}
+
+export function TerminalTab({ agent, ssh, renderToolbar }: {
+  agent: Pick<AgentView, "id" | "workspace">;
+  ssh?: SSHTerminal;
+  renderToolbar?: (controls: TerminalControls) => ReactNode;
+}) {
   const observe = ssh?.terminal === "agent";
   const readyRef = useRef(false);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -111,6 +123,7 @@ export function TerminalTab({ agent, ssh }: { agent: Pick<AgentView, "id" | "wor
     fitRef.current = fit;
 
     const sendResize = () => {
+      if (!el.clientWidth || !el.clientHeight) return;
       try {
         fit.fit();
       } catch {
@@ -228,9 +241,13 @@ export function TerminalTab({ agent, ssh }: { agent: Pick<AgentView, "id" | "wor
             setStatus(msg);
             setConnState(msg.running ? "open" : "exited");
             setErrMsg("");
-            fit?.fit();
-            ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-            if (!observe && (!ssh || document.activeElement === document.body || document.activeElement?.closest(".ssh-dock-head"))) term.focus();
+            // An SSH terminal can remain connected behind a different tab.
+            // ResizeObserver will fit it when the workspace is visible again.
+            if (hostRef.current?.clientWidth && hostRef.current.clientHeight) {
+              fit?.fit();
+              ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+              if (!observe && (!ssh || document.activeElement === document.body || document.activeElement?.closest(".ssh-dock-head"))) term.focus();
+            }
           } else if (msg.type === "exit" || msg.type === "error") {
             ended = true;
             readyRef.current = false;
@@ -290,13 +307,22 @@ export function TerminalTab({ agent, ssh }: { agent: Pick<AgentView, "id" | "wor
     setBootNonce((n) => n + 1);
   };
 
+  const running = !!status.running && connState === "open";
+  const label = connState === "connecting" ? t("term.connecting") : observe ? t("term.observe") : status.shell || "shell";
+
   return (
     <div className="term-wrap">
-      <div className="term-bar">
+      {renderToolbar ? renderToolbar({
+        label,
+        running,
+        interrupt: !observe && running ? sendCtrlC : undefined,
+        clear: clearTerm,
+        restart: !observe && connState !== "connecting" ? restartTerm : undefined,
+      }) : <div className="term-bar">
         <div className="term-id">
-          <span className={"term-dot" + (status.running && connState === "open" ? " on" : "")} />
+          <span className={"term-dot" + (running ? " on" : "")} />
           <TerminalSquare size={14} />
-          <b className="mono">{connState === "connecting" ? t("term.connecting") : observe ? t("term.observe") : status.shell || "shell"}</b>
+          <b className="mono">{label}</b>
           {cwdName && (
             <span className="term-cwd mono" title={ssh ? t("term.initialDir", { path: status.cwd || agent.workspace }) : status.cwd || agent.workspace}>
               {cwdName}
@@ -304,7 +330,7 @@ export function TerminalTab({ agent, ssh }: { agent: Pick<AgentView, "id" | "wor
           )}
         </div>
         <div className="term-acts">
-          {!observe && status.running && connState === "open" && (
+          {!observe && running && (
             <button type="button" className="term-btn mono" title={t("term.ctrlC")} onClick={sendCtrlC}>
               <Square size={11} />
               <span>^C</span>
@@ -317,7 +343,7 @@ export function TerminalTab({ agent, ssh }: { agent: Pick<AgentView, "id" | "wor
             <RotateCw size={13} />
           </button>}
         </div>
-      </div>
+      </div>}
 
       <div className="term-stage" onClick={() => termRef.current?.focus()}>
         <div ref={hostRef} className="term-xterm" />

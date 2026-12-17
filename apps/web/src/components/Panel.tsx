@@ -1,10 +1,12 @@
+import { baseName, initialTabs, makeTab, sshTabs, type SessionTabState, type WorkbenchTab } from "../lib/panelTabs";
+import { FileGlyph, FileName } from "../lib/fileicons";
 import { useSSH } from "../lib/ssh";
 import { BoardProgress, DeliveryAnswer, DeliveryDiff, DeliveryHistory, DeliverySummary, ReviewDelivery } from "./Delivery";
 import { deliveryChains, elapsedRun } from "../lib/delivery";
 import { WorkTasks } from "./Working";
-import { Suspense, useCallback, useEffect, useEffectEvent, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { lazyRetry } from "../lib/chunks";
-import { Archive, CalendarClock, Code2, Eye, FileText, FolderTree, Library as LibraryIcon, ListChecks, PanelRightClose, Plus, Puzzle, Settings2, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, TerminalSquare, UserPlus, X, CornerDownRight } from "lucide-react";
+import { Archive, CalendarClock, Eye, FileText, Files, GitBranch, Library as LibraryIcon, ListChecks, PanelRightClose, Plus, Puzzle, Settings2, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, TerminalSquare, UserPlus, X, CornerDownRight } from "lucide-react";
 import { eligibleMembers } from "../lib/channelMembers";
 import { API, teamOf, type AgentView, type BoardView, type ChannelView } from "../api";
 import { t } from "../i18n";
@@ -23,6 +25,7 @@ import { PanelNewTab } from "./PanelNewTab";
 // tabs that are not the first one seen, loaded when opened (with what
 // they pull in: settings pages, the library, code review, file viewer)
 const RemoteWorkspace = lazyRetry(() => import("./RemoteWorkspace"));
+const RemoteChanges = lazyRetry(() => import("./RemoteChanges"));
 const FilesTab = lazyRetry(() => import("./Files").then((m) => ({ default: m.FilesTab })));
 const CodeTab = lazyRetry(() => import("./Code").then((m) => ({ default: m.CodeTab })));
 const TerminalTab = lazyRetry(() => import("./TerminalTab").then((m) => ({ default: m.TerminalTab })));
@@ -41,21 +44,8 @@ function midPath(p: string) {
   return [parts[0], parts[1], "…", ...parts.slice(-2)].join("/");
 }
 
-interface WorkbenchTab {
-  id: string;
-  kind: PanelTab;
-  file?: string;
-  title?: string;
-}
-
-interface SessionTabState {
-  tabs: WorkbenchTab[];
-  activeId: string;
-}
-
 const SESSION_TABS_MAX = 80;
 const sessionTabsCache = new Map<string, SessionTabState>();
-let tabSeq = 1;
 
 function saveSessionTabs(key: string, st: SessionTabState) {
   if (!sessionTabsCache.has(key) && sessionTabsCache.size >= SESSION_TABS_MAX) {
@@ -63,17 +53,6 @@ function saveSessionTabs(key: string, st: SessionTabState) {
     if (oldest !== undefined) sessionTabsCache.delete(oldest);
   }
   sessionTabsCache.set(key, st);
-}
-
-function baseName(p: string) {
-  const i = p.lastIndexOf("/");
-  return i >= 0 ? p.slice(i + 1) : p;
-}
-
-function makeTab(kind: PanelTab, opts?: { file?: string; title?: string }): WorkbenchTab {
-  if (kind === "files" && opts?.file) return { id: `files:${opts.file}`, kind: "files", file: opts.file, title: baseName(opts.file) };
-  if (kind === "new") return { id: `new:${tabSeq++}`, kind: "new" };
-  return { id: kind, kind, title: opts?.title };
 }
 
 function sanitizeKind(k: PanelTab, plainChat: boolean, localAgent: boolean, desktopTier: boolean, docsOn: boolean): PanelTab {
@@ -91,7 +70,7 @@ function sanitizeKind(k: PanelTab, plainChat: boolean, localAgent: boolean, desk
 export function Panel() {
   const current = useStore((s) => s.current);
   const tab = useStore((s) => s.panelTab);
-  const fileOpen = useStore((s) => s.fileOpen);
+  const localFile = useStore((s) => s.fileOpen);
   const previewOpen = useStore((s) => s.previewOpen);
   const agents = useStore((s) => s.agents);
   const sessions = useStore((s) => s.sessions);
@@ -108,41 +87,34 @@ export function Panel() {
 
   const sessionKey = current ?? agent?.session ?? "";
   const remote = useSSH(sessionKey);
+  const scope = remote ? "ssh:" + JSON.stringify([sessionKey, remote.id]) : "local:" + sessionKey;
+  const fileOpen = remote ? null : localFile;
   const chat = agent?.kind === "chat" && !agent?.localAgent;
   const hasLocal = !!agent?.localAgent;
   const view: PanelTab = sanitizeKind(tab, !!chat, hasLocal, desktopTier, docsOn);
 
-  const [tabState, setTabState] = useState<SessionTabState>(() => {
-    const existing = sessionKey ? sessionTabsCache.get(sessionKey) : undefined;
-    if (existing && existing.tabs.length > 0) return existing;
-    const initial = makeTab(view, view === "files" && fileOpen ? { file: fileOpen } : undefined);
-    return { tabs: [initial], activeId: initial.id };
-  });
+  const [tabState, setTabState] = useState<SessionTabState>(() =>
+    sessionTabsCache.get(scope) ?? initialTabs(view, fileOpen, !!remote),
+  );
 
-  // Restore or initialize per-session tab list when switching conversations
-  const prevSessionRef = useRef(sessionKey);
-  // reads the panel's tab/view/file as they are at the switch, without
-  // re-running when those change afterwards
-  const restoreTabs = useEffectEvent((sessionKey: string) => {
-    const cached = sessionTabsCache.get(sessionKey);
-    if (cached && cached.tabs.length > 0) {
-      setTabState(cached);
-      const act = cached.tabs.find((x) => x.id === cached.activeId) ?? cached.tabs[0];
-      if (act && act.kind !== tab) {
-        setState({ panelTab: act.kind, ...(act.kind === "files" ? { fileOpen: act.file ?? null } : {}) });
-      }
-      return;
-    }
-    const initial = makeTab(view, view === "files" && fileOpen ? { file: fileOpen } : undefined);
-    const next = { tabs: [initial], activeId: initial.id };
-    saveSessionTabs(sessionKey, next);
+  // Do not mount the previous workspace's active view (especially a local
+  // terminal) against a new session or a changed SSH binding, even briefly.
+  const [loadedScope, setLoadedScope] = useState(scope);
+  const switching = loadedScope !== scope;
+  const restoreTabs = useEffectEvent(() => {
+    const cached = sessionTabsCache.get(scope);
+    const fallback = remote ? "files" : view === "terminal" && loadedScope.startsWith("ssh:") ? "agent" : view;
+    const next = cached ?? initialTabs(fallback, fileOpen, !!remote);
+    const act = next.tabs.find((x) => x.id === next.activeId) ?? next.tabs[0];
     setTabState(next);
+    setLoadedScope(scope);
+    if (act.kind !== tab || (act.kind === "files" && (act.file ?? null) !== localFile)) {
+      setState({ panelTab: act.kind, ...(act.kind === "files" ? { fileOpen: act.file ?? null } : {}) });
+    }
   });
-  useEffect(() => {
-    if (!sessionKey || prevSessionRef.current === sessionKey) return;
-    prevSessionRef.current = sessionKey;
-    restoreTabs(sessionKey);
-  }, [sessionKey]);
+  useLayoutEffect(() => {
+    if (switching) restoreTabs();
+  }, [scope, switching]);
 
   const tabStateRef = useRef(tabState);
   tabStateRef.current = tabState;
@@ -152,11 +124,11 @@ export function Panel() {
       setTabState((prev) => {
         const next = updater(prev);
         tabStateRef.current = next;
-        if (sessionKey) saveSessionTabs(sessionKey, next);
+        saveSessionTabs(scope, next);
         return next;
       });
     },
-    [sessionKey],
+    [scope],
   );
 
   // Sync external store changes (chat links, file clicks, previews, TodoBar, shortcuts) into the tab bar
@@ -164,7 +136,7 @@ export function Panel() {
   const previewN = previewOpen?.n;
   const previewTitle = previewOpen?.session === sessionKey ? previewOpen.item.title : undefined;
   useEffect(() => {
-    if (!agent) return;
+    if (!agent || switching) return;
     commitTabs((prev) => {
       const targetFile = view === "files" && fileOpen ? fileOpen : undefined;
       const targetTitle = view === "preview" ? previewTitle : undefined;
@@ -190,7 +162,7 @@ export function Panel() {
       }
       return { tabs: [...prev.tabs, created], activeId: created.id };
     });
-  }, [view, fileOpen, previewN, previewTitle, agent, commitTabs]);
+  }, [view, fileOpen, previewN, previewTitle, agent, commitTabs, switching]);
 
   // Filter out any tabs that became unavailable (e.g. plugin unloaded or chat mode)
   const validTabs = useMemo(() => {
@@ -204,7 +176,8 @@ export function Panel() {
   const listOpen = useStore((s) => s.listOpen);
   const activeTab = validTabs.find((x) => x.id === tabState.activeId) ?? validTabs[0] ?? { id: "new:0", kind: "new" as PanelTab };
   const activeView: PanelTab = activeTab.kind;
-  const pw = usePanelWidth(remote ? "ssh" : widthKey(activeView), listOpen);
+  const sshWorkspace = !!remote && (activeView === "files" || activeView === "terminal");
+  const pw = usePanelWidth(sshWorkspace ? "ssh" : widthKey(activeView), listOpen);
 
   // Keep active tab scrolled into view
   useEffect(() => {
@@ -281,7 +254,7 @@ export function Panel() {
     [commitTabs],
   );
 
-  if (!agent) return null;
+  if (!agent || switching) return null;
 
   const pluginTab = activeView.startsWith("ui:") ? pluginTabs.find((c) => "ui:" + c.key === activeView) : undefined;
   const tabMeta = (item: WorkbenchTab): { icon: ReactNode; label: string; title: string } => {
@@ -302,12 +275,12 @@ export function Panel() {
         return { icon: <CalendarClock size={13} />, label: t("sched.tab"), title: t("sched.tab") };
       case "files":
         return {
-          icon: item.file ? <FileText size={13} /> : <FolderTree size={13} />,
-          label: item.file ? baseName(item.file) : t("panel.files"),
-          title: item.file || t("panel.files"),
+          icon: item.file ? <FileGlyph path={item.file} /> : <Files size={16} />,
+          label: item.file ? baseName(item.file) : t(remote ? "run.files" : "panel.files"),
+          title: item.file || t(remote ? "run.files" : "panel.files"),
         };
       case "code":
-        return { icon: <Code2 size={13} />, label: t("panel.code"), title: t("panel.code") };
+        return { icon: <GitBranch size={16} />, label: t("panel.code"), title: t("panel.code") };
       case "terminal":
         return { icon: <TerminalSquare size={13} />, label: t("panel.terminal"), title: t("panel.terminal") };
       case "preview":
@@ -336,6 +309,7 @@ export function Panel() {
               ? " new-wide"
               : "")
       }
+      data-ssh={!!remote || undefined}
       style={{ width: pw.width }}
       data-resizing={pw.dragging || undefined}
     >
@@ -366,13 +340,12 @@ export function Panel() {
           }
         }}
       />
-      {remote ? <Suspense fallback={<span className="spin" />}><RemoteWorkspace key={remote.id} remote={remote} session={sessionKey} /></Suspense> : <>
       <div className="ptabs">
         <div className="ptabsc" role="tablist" ref={tabsRef}>
           {validTabs.map((item) => {
             const m = tabMeta(item);
             const active = item.id === activeTab.id;
-            const onlyEmptyNew = validTabs.length === 1 && item.kind === "new";
+            const closable = !(validTabs.length === 1 && item.kind === "new") && !(remote && sshTabs.includes(item.kind));
             return (
               <div
                 key={item.id}
@@ -380,7 +353,7 @@ export function Panel() {
                 data-tab={item.kind}
                 className={"wtab" + (active ? " on" : "")}
                 onMouseDown={(e) => {
-                  if (e.button === 1 && !onlyEmptyNew) {
+                  if (e.button === 1 && closable) {
                     e.preventDefault();
                     closeTab(item.id);
                   }
@@ -397,10 +370,10 @@ export function Panel() {
                   <span className="wtab-ic" aria-hidden>
                     {m.icon}
                   </span>
-                  <span className="wtab-lbl">{m.label}</span>
+                  {item.file ? <FileName className="wtab-lbl" name={m.label} /> : <span className="wtab-lbl">{m.label}</span>}
                   {item.kind === "schedule" && nSched > 0 && <span className="wtab-cnt">{nSched > 9 ? "9+" : nSched}</span>}
                 </button>
-                {!onlyEmptyNew && (
+                {closable && (
                   <button
                     type="button"
                     className="wtab-x"
@@ -428,13 +401,26 @@ export function Panel() {
           <PanelRightClose size={15} />
         </button>
       </div>
-      <div className="pbody">
+      {remote && (
+        <Suspense fallback={sshWorkspace ? <span className="spin" /> : null}>
+          <RemoteWorkspace
+            key={scope}
+            remote={remote}
+            session={sessionKey}
+            visible={sshWorkspace}
+            full={activeView === "terminal"}
+            setFull={(full) => openFromNewTab(full ? "terminal" : "files")}
+          />
+        </Suspense>
+      )}
+      {!sshWorkspace && <div className={remote && activeView === "code" ? "pbody ssh-code" : "pbody"}>
         {activeView === "new" && (
           <PanelNewTab
             key={"new:" + sessionKey + ":" + activeTab.id}
             agent={agent}
             session={sessionKey}
             chat={chat}
+            ssh={!!remote}
             desktopTier={desktopTier}
             docsOn={docsOn}
             nSched={nSched}
@@ -447,7 +433,7 @@ export function Panel() {
         ) : (
           <>
             {/* siblings: keys must differ (in a channel current is the channel id) */}
-            {activeView === "task" && (channel ? <ChannelTask key={"ch:" + channel.id} channel={channel} /> : <TaskTab agent={agent} />)}
+            {activeView === "task" && (channel ? <ChannelTask key={"ch:" + channel.id} channel={channel} /> : <TaskTab agent={agent} workspace={remote?.dir ?? agent.workspace} />)}
             {activeView === "task" && agent.kind === "chat" && <SubRuns session={current ?? agent.session} board={null} />}
             {activeView === "task" && agent.kind !== "chat" && (
               <Suspense fallback={null}>
@@ -459,20 +445,21 @@ export function Panel() {
           </>
         )}
         <Suspense fallback={null}>
-          {activeView === "files" && (
+          {!remote && activeView === "files" && (
             <FilesTab
               agent={agent}
               standaloneFile={activeTab.file}
               onRevealTree={activeTab.file ? () => openFromNewTab("files") : undefined}
             />
           )}
-          {activeView === "code" && <CodeTab key={"code:" + agent.id} agent={agent} session={channel ? agent.session : current ?? agent.session} />}
-          {activeView === "terminal" && <TerminalTab key={"term:" + agent.id} agent={agent} />}
+          {activeView === "code" && remote && <RemoteChanges key={scope + ":" + (remote.revision ?? 0)} remote={remote} session={sessionKey} />}
+          {activeView === "code" && !remote && <CodeTab key={"code:" + agent.id} agent={agent} session={channel ? agent.session : current ?? agent.session} />}
+          {!remote && activeView === "terminal" && <TerminalTab key={"term:" + agent.id} agent={agent} />}
           {activeView === "library" && <LibraryTab />}
           {activeView === "docs" && <DocsTab />}
           {activeView === "preview" && <PreviewTab key={"prv:" + (current ?? agent.session)} session={current ?? agent.session} />}
           {activeView === "schedule" && <ScheduleTab key={"sched:" + agent.id} agent={agent} data={sched} />}
-          {activeView === "agent" && <AgentTab key={"agent:" + agent.id} agent={agent} sessionId={current ?? agent.session} />}
+          {activeView === "agent" && <AgentTab ssh={!!remote} key={"agent:" + agent.id} agent={agent} sessionId={current ?? agent.session} />}
         </Suspense>
         {pluginTab && (
           <div className="uitab">
@@ -482,8 +469,7 @@ export function Panel() {
             <PanelView key={pluginTab.key + (current ?? "")} c={pluginTab} session={current ?? agent.session} />
           </div>
         )}
-      </div>
-      </>}
+      </div>}
     </aside>
   );
 }
@@ -759,7 +745,7 @@ function SubRunView({ session, parentSession }: { session: string; parentSession
   );
 }
 
-function TaskTab({ agent }: { agent: AgentView }) {
+function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) {
   const models = useStore((s) => s.models);
   const m = activeModel(models, agent);
   const chat = agent.kind === "chat";
@@ -810,8 +796,8 @@ function TaskTab({ agent }: { agent: AgentView }) {
                 {agent.effectiveMode === "host" && agent.modeUntil && <span className="small">{t("chat.modeUntil", { time: until(agent.modeUntil) }).replace(/^，/, "")}</span>}
               </dd>
               <dt>{t("panel.dir")}</dt>
-              <dd className="mono ddpath" title={agent.workspace}>
-                {midPath(shortPath(agent.workspace))}
+              <dd className="mono ddpath" title={workspace}>
+                {midPath(shortPath(workspace))}
               </dd>
             </>
           )}

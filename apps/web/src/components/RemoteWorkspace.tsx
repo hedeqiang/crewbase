@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen, PanelRightClose, RefreshCw, Save, SquareTerminal, X } from "lucide-react";
+import { ArrowUp, Check, FileCode2, FilePlus2, RefreshCw, Save, Server, X } from "lucide-react";
+import { FileGlyph, FileName } from "../lib/fileicons";
+import { RemoteFileTree } from "./RemoteFileTree";
+import { parentDir, toggleDir, treeAt } from "../lib/fileTree";
 import { API } from "../api";
 import { t } from "../i18n";
 import { editorTab, remoteDrafts as drafts, setSSH, type Remote, type RemoteEntry, type RemoteFile, type RemoteDraft as Draft } from "../lib/ssh";
 import { queueDraft, restoreDraft } from "../lib/sshDraft";
 import { draftKey, sshProfile, readMachines, rememberMachine, writeMachines } from "../lib/machines";
-import { setState, toast, useStore } from "../store";
+import { toast, useStore } from "../store";
 import { confirmTerminalExit } from "./confirmTerminalExit";
 import SSHTerminalDock from "./SSHTerminalDock";
 import { Dialog, DialogTitle } from "./Dialog";
@@ -18,7 +21,23 @@ function snapshot(remote: Remote, session: string, tab: string, draft: Draft | n
   queueDraft(remote, session, tab, draft, () => toast(t("run.draftLocal"), "error"));
 }
 
-export default function RemoteWorkspace({ remote, session }: { remote: Remote; session: string }) {
+type Props = {
+  remote: Remote;
+  session: string;
+  visible: boolean;
+  full: boolean;
+  setFull: (value: boolean) => void;
+};
+
+// Delay the first SSH connection until the user visits files or terminal.
+// Afterwards keep the editor, current directory and terminal alive together.
+export default function RemoteWorkspace(props: Props) {
+  const [visited, setVisited] = useState(props.visible);
+  if (props.visible && !visited) setVisited(true);
+  return visited ? <Workspace {...props} /> : null;
+}
+
+function Workspace({ remote, session, visible, full, setFull }: Props) {
   const key = draftKey(session, remote);
   const [tab] = useState(editorTab);
   const [file, setFile] = useState<Draft | null>(() => drafts.get(key) ?? null);
@@ -28,11 +47,11 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
   const touched = useRef(false);
   const timer = useRef<number | undefined>(undefined);
   const [saveError, setSaveError] = useState("");
-  const [dir, setDir] = useState(() => file?.path.split("/").slice(0, -1).join("/") || "");
+  const [tree, setTree] = useState(() => treeAt(parentDir(file?.path ?? "")));
+  const { dir } = tree;
   const [entries, setEntries] = useState<RemoteEntry[] | null>(null);
   const [revision, refresh] = useState(0);
   const [creating, setCreating] = useState(false);
-  const [full, setFull] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const agent = useStore((s) => s.agents[remote.agent]);
@@ -71,7 +90,7 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
       drafts.set(key, draft);
       latest.current = draft;
       setFile(draft);
-      setDir(draft.path.split("/").slice(0, -1).join("/"));
+      setTree(treeAt(parentDir(draft.path)));
       toast(t("run.restoreDraft"));
     }).catch(() => { /* The service may be restarting. */ });
     return () => { active = false; };
@@ -97,17 +116,14 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
     if (restored) setError("");
     const finished = restored || (wasLocked.current && !locked);
     wasLocked.current = locked;
+    if (finished && !restored) refresh((n) => n + 1);
     if (file && !dirty && finished) {
       API.ssh(remote, session, "read", { path: file.path }, ctl.signal).then(({ content, version }) => {
         if (!ctl.signal.aborted && version !== file.version) setFile({ path: file.path, content, version, text: content });
       }).catch((e) => { if (!ctl.signal.aborted) setError(e.message); });
-    } else if (!file) {
-      API.ssh(remote, session, "list", { path: dir }, ctl.signal).then((r) => {
-        if (!ctl.signal.aborted) setEntries(r.entries ?? []);
-      }).catch((e) => { if (!ctl.signal.aborted) setError(e.message); });
     }
     return () => ctl.abort();
-  }, [remote, session, file, dir, revision, locked, dirty]);
+  }, [remote, session, file, locked, dirty]);
 
   async function perform(action: () => Promise<void>) {
     setError("");
@@ -117,18 +133,18 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
     finally { setBusy(false); }
   }
 
-  function browse(path: string) {
+  function browse(next: typeof tree) {
     setCreating(false);
-    setEntries(null);
+    if (next.dir !== dir) setEntries(null);
     setError("");
-    setDir(path);
+    setTree(next);
   }
 
   function open(path: string) {
     void perform(async () => {
       if (dirty && !await confirmDialog(t("run.discard"))) return;
       const { content, version } = await API.ssh(remote, session, "read", { path });
-      setCreating(false);
+      browse(treeAt(parentDir(path), tree.open));
       update({ path, content, version, text: content });
     });
   }
@@ -152,6 +168,7 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
       try {
         const text = file.content.includes("\r\n") ? file.text.replace(/\r?\n/g, "\r\n") : file.text;
         const { version } = await API.ssh(remote, session, "write", { path: file.path, content: text, version: file.version });
+        if (!file.version) refresh((n) => n + 1);
         const current = latest.current?.text ?? file.text;
         const edited = current !== file.text;
         update({ ...file, version, text: edited ? current : text, content: text });
@@ -174,32 +191,35 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
     });
   }
 
-  return <section className="ssh-work">
+  return <section className="ssh-work" hidden={!visible}>
     <header>
-      <SquareTerminal size={17} /><strong title={remote.address}>{remote.address}</strong>
+      <span className="ssh-host-icon"><Server size={17} /></span>
+      <div className="ssh-host">
+        <strong title={remote.address}>{remote.address}</strong>
+        <bdi dir="ltr" title={cwd}>{cwd}</bdi>
+      </div>
       <span className="ssh-status" data-state={remote.state} role="status"
         title={t(remote.state === "reconnecting" ? "run.retrying" : remote.state === "failed" ? "run.offlineHelp" : remote.persistent ? "run.keepHint" : "run.connected")}>
         {t(remote.state === "reconnecting" ? "run.retrying" : remote.state === "failed" ? "run.disconnected" : remote.persistent ? "run.tmuxLabel" : "run.sshLabel")}
       </span>
-      <button className="ib" title={t("common.close")} onClick={() => setState({ panelOpen: false })}><PanelRightClose size={16} /></button>
     </header>
     <div className="ssh-browser" hidden={full}>
-    <div className="ssh-path" title={cwd}><FolderOpen size={14} /><bdi dir="ltr">{cwd}</bdi></div>
     <div className="ssh-bar">
       {file ? <>
         <button className="ib" disabled={busy} title={t("common.close")} onClick={async () => {
           if (!dirty || await confirmDialog(t("run.discard"))) { update(null); setError(""); }
         }}><X size={15} /></button>
-        <strong title={file.path}>{file.path.split("/").pop()}</strong>
+        <FileGlyph path={file.path} />
+        <strong title={file.path}><FileName name={file.path.split("/").pop() ?? file.path} /></strong>
         {dirty && !saving && <span className="ssh-dirty">{t("run.draft")}</span>}
         {dirty && (file.version || saveError) && <button className="btn ghost ssh-compare" disabled={busy || !!remote.state} onClick={compare}>{t("run.compare")}</button>}
         {!dirty && <button className="ib" disabled={busy || !!remote.state} title={t("run.refresh")} onClick={() => open(file.path)}><RefreshCw size={15} /></button>}
         <button className="btn pri" disabled={!dirty || busy || !!remote.state} onClick={save}>{saving ? <span className="spin sm" /> : <Save size={14} />}{t(saving ? "run.saving" : "common.save")}</button>
       </> : <>
-        {dir && <button className="ib" title={t("run.up")} disabled={busy} onClick={() => browse(dir.split("/").slice(0,-1).join("/"))}><ArrowUp size={16} /></button>}
-        <strong>{t("run.files")}</strong>
-        {dir && <button className="btn" onClick={chooseRoot} disabled={locked || busy || !!remote.state}><Check size={14} />{t("run.root")}</button>}
-        <button className="ib" disabled={busy} title={t("run.new")} onClick={() => setCreating(!creating)}><FilePlus2 size={16} /></button>
+        {dir && <button className="ib" title={t("run.up")} disabled={busy} onClick={() => browse(treeAt(parentDir(dir), tree.open))}><ArrowUp size={16} /></button>}
+        <strong className="ssh-dir" title={cwd}>{t("panel.files")}{entries && <span>{entries.length}</span>}</strong>
+        {dir && <button className="btn" onClick={chooseRoot} disabled={locked || busy || !entries || !!remote.state}><Check size={14} />{t("run.root")}</button>}
+        <button className="ib" disabled={busy || !entries} title={t("run.new")} aria-pressed={creating} onClick={() => setCreating(!creating)}><FilePlus2 size={16} /></button>
         <button className="ib" disabled={busy} title={t("run.refresh")} onClick={() => { setError(""); refresh(revision + 1); }}><RefreshCw size={15} /></button>
       </>}
     </div>
@@ -220,18 +240,14 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
       <button className="ib" type="button" title={t("common.cancel")} onClick={() => setCreating(false)}><X size={15} /></button>
     </form>}
     {(saveError || error) && <div className="ssh-error" role="alert">{error || saveError}</div>}
-    {file ? <textarea className="ssh-editor" aria-label={file.path} autoCapitalize="none" spellCheck={false}
+    {file && <textarea className="ssh-editor" aria-label={file.path} autoCapitalize="none" spellCheck={false}
       readOnly={busy && !saving} value={file.text} onChange={(e) => update({ ...file, text: e.target.value })}
-      onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); } }} />
-      : <div className="ssh-list">
-        {entries === null && !error && !remote.state && <p><span className="spin sm" /></p>}
-        {entries?.length === 0 && !error && <p>{t("run.empty")}</p>}
-        {entries?.map((e) => <button key={e.name} disabled={busy || !!remote.state} onClick={() => e.dir ? browse(join(dir, e.name)) : open(join(dir, e.name))}>
-          {e.dir ? <Folder size={16} /> : <FileCode2 size={16} />}
-          <span title={e.name}>{e.name}</span>
-          {e.dir ? <ChevronRight size={14} /> : <small>{e.size < 1024 ? e.size + " B" : Math.ceil(e.size/1024) + " KB"}</small>}
-        </button>)}
-      </div>}
+      onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); } }} />}
+    <div className="ssh-list" hidden={!!file}>
+      <RemoteFileTree remote={remote} session={session} tree={tree} busy={busy}
+        revision={revision} onEntries={setEntries} onMissing={(parent) => browse(treeAt(parent, tree.open))}
+        onToggle={(path) => browse(toggleDir(tree, path))} onOpen={open} />
+    </div>
     </div>
     {file && review && <Dialog portal className="ssh-review" onClose={() => setReview(null)}>
       <div className="mhd">

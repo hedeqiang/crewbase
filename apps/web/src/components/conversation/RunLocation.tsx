@@ -220,7 +220,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
       if (stale !== remote.id && !await confirmTerminalExit(remote, session)) return;
       await API.ssh(remote, session, "disconnect");
       setSSH(session, null);
-      setState({ panelOpen: false });
+      setState({ panelOpen: false, panelTab: "agent", fileOpen: null });
     } catch (e) { toastError(e); }
     finally { setBusy(false); }
   }

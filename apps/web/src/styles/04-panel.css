@@ -1,17 +1,23 @@
 /* ===== right panel ===== */
 .panel { position: relative; width: 380px; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); transition: width var(--dur-overlay) var(--ease-out); }
-.ptabs { display: flex; gap: 4px; height: var(--tbh); padding: 0 calc(10px + var(--inset-r)) 0 10px; border-bottom: 1px solid var(--border); align-items: center; flex: none; }
+.ptabs { container: panel-tabs / inline-size; display: flex; gap: 6px; height: var(--tbh); padding: 0 calc(10px + var(--inset-r)) 0 10px; border-bottom: 1px solid var(--border); align-items: center; flex: none; }
 .ptabs > .ix { flex: none; }
-.ptabsc { flex: 0 1 auto; min-width: 0; display: flex; gap: 3px; align-items: center; overflow-x: auto; scrollbar-width: none; }
+.ptabsc { height: 100%; flex: 0 1 auto; min-width: 0; display: flex; gap: 3px; align-items: center; overflow-x: auto; scrollbar-width: none; }
 .ptabsc::-webkit-scrollbar { display: none; }
 
 /* dynamic workbench tabs */
-.wtab { display: inline-flex; align-items: center; height: 30px; max-width: 156px; border-radius: var(--r-8); color: var(--muted); flex: none; transition: background var(--dur-hover) ease, color var(--dur-hover) ease; }
-.wtab:hover { background: var(--hover); color: var(--text2); }
-.wtab.on { background: var(--active); color: var(--text); }
-.wtab-main { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 5px 0 8px; min-width: 0; font-size: var(--fs-12); font-weight: 500; color: inherit; }
-.wtab-ic { display: inline-flex; align-items: center; justify-content: center; flex: none; opacity: .82; }
-.wtab.on .wtab-ic { opacity: 1; }
+.wtab { position: relative; display: inline-flex; align-items: center; height: 100%; max-width: 156px; color: var(--text2); flex: none; transition: background var(--dur-hover) ease, color var(--dur-hover) ease; }
+.wtab:hover { background: var(--hover); color: var(--text); }
+.wtab.on { color: var(--accent-text); }
+.wtab.on::after { position: absolute; content: ""; inset: auto 6px 0; height: 2px; background: var(--accent); border-radius: var(--r-4); }
+.wtab.on .wtab-main { font-weight: 600; }
+.wtab-main { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 9px; min-width: 0; font-size: var(--fs-13); font-weight: 500; color: inherit; }
+.wtab-ic { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.wtab-ic > svg, .ptabs > .ix svg { width: 16px; height: 16px; stroke-width: 1.8; }
+@container panel-tabs (max-width: 370px) {
+  .wtab-main { padding: 0 7px; font-size: var(--fs-12); }
+  .panel[data-ssh] .wtab:is([data-tab="files"],[data-tab="terminal"],[data-tab="code"],[data-tab="task"]) .wtab-ic { display: none; }
+}
 .wtab-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wtab-cnt { font-size: var(--fs-11); font-weight: 600; color: var(--accent-text); background: var(--accent-soft); border-radius: var(--r-pill); padding: 0 5px; line-height: 16px; flex: none; }
 .wtab-x { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 4px; border-radius: var(--r-6); color: var(--muted); flex: none; opacity: 0; transition: opacity var(--dur-hover) ease, background var(--dur-hover) ease, color var(--dur-hover) ease; }

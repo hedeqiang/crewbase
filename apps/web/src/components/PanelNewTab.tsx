@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   CalendarClock,
-  Code2,
+  GitBranch,
   ExternalLink,
   Eye,
   FileText,
-  FolderTree,
+  Files,
   Globe,
   Library as LibraryIcon,
   ListChecks,
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { API, desktop, type AgentView, type LibItem, type UIContribution } from "../api";
 import { t } from "../i18n";
+import { FileGlyph, FileName } from "../lib/fileicons";
 import { isComposing } from "../ime";
 import { addrOf } from "../lib/previewUrl";
 import { openLibrary, openPreview, useStore, type PanelTab } from "../store";
@@ -28,6 +29,7 @@ export interface PanelNewTabProps {
   agent: AgentView;
   session: string;
   chat: boolean;
+  ssh: boolean;
   desktopTier: boolean;
   docsOn: boolean;
   nSched: number;
@@ -87,7 +89,7 @@ function parseOmniboxURL(raw: string): string | null {
 }
 
 /** Minimalist "New tab" workbench start page: centered omnibox + 4 quick-open cards + overflow menu. */
-export function PanelNewTab({ agent, session, chat, desktopTier, docsOn, nSched, pluginTabs, onOpenTab }: PanelNewTabProps) {
+export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nSched, pluginTabs, onOpenTab }: PanelNewTabProps) {
   const team = useStore((s) => s.team);
   const [q, setQ] = useState("");
   const [files, setFiles] = useState<{ path: string; name: string }[]>([]);
@@ -126,9 +128,9 @@ export function PanelNewTab({ agent, session, chat, desktopTier, docsOn, nSched,
     if (!chat && desktopTier) {
       list.push({
         key: "files",
-        label: t("panel.files"),
+        label: t(ssh ? "run.files" : "panel.files"),
         keywords: "files file workspace explorer 文件 工作区 目录",
-        icon: <FolderTree size={17} />,
+        icon: <Files size={17} />,
         primary: true,
         run: () => onOpenTab("files"),
       });
@@ -138,7 +140,7 @@ export function PanelNewTab({ agent, session, chat, desktopTier, docsOn, nSched,
         key: "code",
         label: t("panel.code"),
         keywords: "code git diff review branch 代码 审查 提交",
-        icon: <Code2 size={17} />,
+        icon: <GitBranch size={17} />,
         primary: true,
         run: () => onOpenTab("code"),
       });
@@ -205,7 +207,7 @@ export function PanelNewTab({ agent, session, chat, desktopTier, docsOn, nSched,
       });
     }
     return list;
-  }, [chat, desktopTier, docsOn, nSched, agentLabel, agent.name, hasBuiltInBrowser, pluginTabs, onOpenTab]);
+  }, [chat, ssh, desktopTier, docsOn, nSched, agentLabel, agent.name, hasBuiltInBrowser, pluginTabs, onOpenTab]);
 
   const primaryCards = useMemo(() => allTools.filter((x) => x.primary).slice(0, 4), [allTools]);
   const overflowTools = useMemo(() => {
@@ -223,7 +225,7 @@ export function PanelNewTab({ agent, session, chat, desktopTier, docsOn, nSched,
     }
     let live = true;
     const timer = window.setTimeout(() => {
-      if (desktopTier) {
+      if (desktopTier && !ssh) {
         API.searchFiles(agent.id, term, 8)
           .then((r) => live && setFiles(r.files ?? []))
           .catch(() => live && setFiles([]));
@@ -236,7 +238,7 @@ export function PanelNewTab({ agent, session, chat, desktopTier, docsOn, nSched,
       live = false;
       window.clearTimeout(timer);
     };
-  }, [q, chat, desktopTier, agent.id, team]);
+  }, [q, chat, ssh, desktopTier, agent.id, team]);
 
   const hits = useMemo<OmniHit[]>(() => {
     const term = q.trim();
@@ -273,7 +275,7 @@ export function PanelNewTab({ agent, session, chat, desktopTier, docsOn, nSched,
       out.push({
         id: "file:" + f.path,
         group: "files",
-        icon: <FileText size={14} />,
+        icon: <FileGlyph path={f.path} />,
         title: f.name,
         sub: dir || undefined,
         run: () => onOpenTab("files", { file: f.path }),
@@ -351,8 +353,8 @@ export function PanelNewTab({ agent, session, chat, desktopTier, docsOn, nSched,
               ref={inputRef}
               type="search"
               value={q}
-              placeholder={t("panel.omniPh")}
-              aria-label={t("panel.omniPh")}
+              placeholder={t(ssh ? "run.omniPh" : "panel.omniPh")}
+              aria-label={t(ssh ? "run.omniPh" : "panel.omniPh")}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={onKeyDown}
             />
@@ -364,7 +366,7 @@ export function PanelNewTab({ agent, session, chat, desktopTier, docsOn, nSched,
           </label>
 
           {hasQuery && (
-            <div className="pnew-drop" role="listbox" aria-label={t("panel.omniPh")}>
+            <div className="pnew-drop" role="listbox" aria-label={t(ssh ? "run.omniPh" : "panel.omniPh")}>
               {hits.length === 0 ? (
                 <div className="pnew-drop-empty small muted">{t("panel.noOmniHits")}</div>
               ) : (
@@ -386,7 +388,7 @@ export function PanelNewTab({ agent, session, chat, desktopTier, docsOn, nSched,
                           {h.icon}
                         </span>
                         <span className="pnew-dtxt">
-                          <b>{h.title}</b>
+                          <b>{h.group === "files" ? <FileName name={h.title} /> : h.title}</b>
                           {h.sub && <span className="small muted">{h.sub}</span>}
                         </span>
                       </button>

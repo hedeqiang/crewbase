@@ -1,10 +1,12 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { ChevronDown, ChevronUp, Maximize2, Minimize2, Plus, SquareTerminal, Trash2, Unplug, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronUp, Ellipsis, Eraser, Maximize2, Minimize2, Plus, RotateCw, Square, Terminal, Trash2, Unplug, RefreshCw } from "lucide-react";
 import { API } from "../api";
 import { t } from "../i18n";
 import type { Remote } from "../lib/ssh";
 import { lazyRetry } from "../lib/chunks";
 import { toastError } from "../store";
+import { Popover, useMenu } from "./Popover";
+import type { TerminalControls } from "./TerminalTab";
 import { confirmDialog } from "./Confirm";
 
 const TerminalTab = lazyRetry(() => import("./TerminalTab").then((m) => ({ default: m.TerminalTab })));
@@ -29,7 +31,8 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
   const [paths, setPaths] = useState<Record<string, string>>({});
   const [active, setActive] = useState("");
   const [loaded, setLoaded] = useState(false);
-  const [open, setOpen] = useState(() => remembered(key) !== "hidden");
+  const [expanded, setExpanded] = useState(() => remembered(key) !== "hidden");
+  const open = full || expanded;
   const [stopping, setStopping] = useState(false);
 
   useEffect(() => {
@@ -59,7 +62,7 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
           setActive(last && existing[last] ? last : Object.keys(existing)[0] || "");
           setPaths(existing);
           setLoaded(true);
-          if (!Object.keys(existing).length) setOpen(false);
+          if (!Object.keys(existing).length) setExpanded(false);
         } else {
           setPaths((prev) => {
             const next = remote.persistent ? { ...existing, ...prev } : { ...prev, ...existing };
@@ -68,7 +71,7 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
           });
         }
       } catch (e) {
-        if (alive && !loaded && !remote.login) { setOpen(false); toastError(e); }
+        if (alive && !loaded && !remote.login) { setExpanded(false); toastError(e); }
       }
     };
     void sync();
@@ -95,12 +98,24 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
     if (!free) return;
     setPaths((prev) => ({ ...prev, [free]: cwd }));
     setActive(free);
-    setOpen(true);
+    setExpanded(true);
   };
+  // The terminal tab must also work after collapsing or closing the last
+  // split terminal. Don't open a new shell until the live slots are known.
+  useEffect(() => {
+    if (!full || !loaded || active || remote.state) return;
+    const existing = Object.keys(paths)[0];
+    if (existing) setActive(existing);
+    else {
+      setPaths({ "1": cwd });
+      setActive("1");
+    }
+  }, [full, loaded, active, remote.state, paths, cwd]);
+
   const toggle = () => {
     if (!active) return start();
     setFull(false);
-    setOpen(!open);
+    setExpanded(!open);
   };
   const stop = async () => {
     if (!active || stopping || !await confirmDialog(t("term.killConfirm"))) return;
@@ -112,7 +127,7 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
       const id = Object.keys(next)[0] || "";
       setPaths(next);
       setActive(id);
-      if (!id) { setFull(false); setOpen(false); }
+      if (!id) { setFull(false); setExpanded(false); }
     } catch (e) { toastError(e); }
     finally { setStopping(false); }
   };
@@ -121,6 +136,33 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
     const box = dock.current?.parentElement?.getBoundingClientRect();
     if (box) setHeight(Math.max(25, Math.min(78, 100 * (box.bottom - e.clientY) / box.height)));
   };
+  const attached = open && active && !remote.state;
+  const ids = Object.keys(paths);
+  const toolbar = (controls?: TerminalControls) => (
+    <div className="ssh-dock-head">
+      <button className="ssh-toggle" aria-label={t("panel.terminal")} onClick={toggle} disabled={!loaded} aria-expanded={open}
+        title={t(open ? "term.collapse" : "term.expand")}><Terminal size={17} /><span>{t("panel.terminal")}</span></button>
+      <div className="ssh-slots">
+        {ids.map((id) => {
+          const selected = open && active === id;
+          const label = id === "agent" ? t("term.observe") : t("panel.terminal") + " " + id;
+          const caption = ids.length === 1 && selected && controls ? controls.label : id === "agent" ? "Agent" : id;
+          const title = [id === "agent" ? label : selected && controls?.label, t("term.initialDir", { path: paths[id] })].filter(Boolean).join(" · ");
+          return <button type="button" key={id} className="ib" aria-pressed={selected} aria-label={label}
+            title={title} onClick={() => { setActive(id); setExpanded(true); }}>
+            {selected && controls?.running && <span className="ssh-live" />}
+            <span className="ssh-slot-label">{caption}</span>
+          </button>;
+        })}
+      </div>
+      {free && <button className="ib" title={t("term.new", { path: cwd })} disabled={!loaded || !!remote.state} onClick={start}><Plus size={17} /></button>}
+      {open && active && <TerminalMenu controls={controls} onStop={stop} disabled={stopping || !!remote.state} />}
+      {open && <button className="ib" title={t(full ? "term.restore" : "term.max")} onClick={() => setFull(!full)}>
+        {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>}
+      <button className="ib" onClick={toggle} disabled={!loaded} title={t(open ? "term.collapse" : "term.expand")}>
+        {open ? <ChevronDown size={17} /> : <ChevronUp size={17} />}</button>
+    </div>
+  );
   return (
     <div ref={dock} className={"ssh-dock" + (open ? " expanded" : "") + (full ? " maximized" : "")}
       style={open && !full ? { height: height + "%" } : undefined}>
@@ -133,30 +175,39 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
           }
         }} onDoubleClick={() => setHeight(42)}
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={resize} />}
-      <div className="ssh-dock-head">
-        <button className="ssh-toggle" onClick={toggle} disabled={!loaded} aria-expanded={open}
-          title={t(open ? "term.collapse" : "term.expand")}><SquareTerminal size={15} />{t("panel.terminal")}</button>
-        <div className="ssh-slots">
-          {Object.keys(paths).map((id) => <button type="button" key={id} className="ib" title={paths[id]}
-            aria-pressed={open && active === id} onClick={() => { setActive(id); setOpen(true); }}>
-            {id === "agent" ? "Agent" : id}
-          </button>)}
-        </div>
-        {free && <button className="ib" title={t("term.new", { path: cwd })} disabled={!loaded || !!remote.state} onClick={start}><Plus size={15} /></button>}
-        {open && active && <button className="ib" title={t("term.kill")} disabled={stopping || !!remote.state} onClick={stop}><Trash2 size={14} /></button>}
-        {open && <button className="ib" title={t(full ? "term.restore" : "term.max")} onClick={() => setFull(!full)}>
-          {full ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button>}
-        <button className="ib" onClick={toggle} disabled={!loaded} title={t(open ? "term.collapse" : "term.expand")}>
-          {open ? <ChevronDown size={16} /> : <ChevronUp size={16} />}</button>
-      </div>
+      {!attached && toolbar()}
       {open && remote.state && <div className="ssh-connection-note" role="status">
         {remote.state === "reconnecting" ? <RefreshCw size={20} /> : <Unplug size={20} />}
         <b>{t(remote.state === "reconnecting" ? "run.retrying" : "run.disconnected")}</b>
         {t(remote.state === "reconnecting" ? remote.persistent ? "run.reattachNote" : "run.reconnectNote" : "run.offlineHelp")}
       </div>}
-      {open && active && !remote.state && <Suspense fallback={<span className="spin sm" />}>
-        <TerminalTab key={active + ":" + (remote.revision ?? 0)} agent={{ id: remote.agent, workspace: path }} ssh={ssh} />
+      {attached && <Suspense fallback={toolbar()}>
+        <TerminalTab key={active + ":" + (remote.revision ?? 0)} agent={{ id: remote.agent, workspace: path }} ssh={ssh} renderToolbar={toolbar} />
       </Suspense>}
     </div>
   );
+}
+
+function TerminalMenu({ controls, onStop, disabled }: {
+  controls?: TerminalControls;
+  onStop: () => void;
+  disabled: boolean;
+}) {
+  const menu = useMenu();
+  const { interrupt, restart } = controls ?? {};
+  const run = (action: () => void) => {
+    menu.close();
+    action();
+  };
+  return <>
+    <button type="button" ref={menu.ref} className="ib" title={t("term.actions")} aria-label={t("term.actions")}
+      aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle} disabled={disabled}><Ellipsis size={17} /></button>
+    <Popover anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" width={234}>
+      {interrupt && <button className="mi" role="menuitem" onClick={() => run(interrupt)}><Square size={14} />{t("term.ctrlC")}</button>}
+      {controls && <button className="mi" role="menuitem" onClick={() => run(controls.clear)}><Eraser size={15} />{t("term.clear")}</button>}
+      {restart && <button className="mi" role="menuitem" onClick={() => run(restart)}><RotateCw size={15} />{t("term.restart")}</button>}
+      {controls && <div className="msep" />}
+      <button className="mi dng" role="menuitem" disabled={disabled} onClick={() => run(onStop)}><Trash2 size={15} />{t("term.kill")}</button>
+    </Popover>
+  </>;
 }

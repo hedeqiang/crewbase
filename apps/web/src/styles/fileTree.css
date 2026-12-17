@@ -1,0 +1,41 @@
+.file-glyph {
+  --glyph-light: none;
+  --glyph-dark: none;
+  --glyph: var(--glyph-light);
+  display: inline-block;
+  flex: none;
+  background: var(--glyph) center / contain no-repeat;
+}
+:root[data-theme="dark"] .file-glyph { --glyph: var(--glyph-dark); }
+.file-glyph[data-tint] { mask: var(--glyph) center / contain no-repeat; }
+.file-glyph[data-tint="green"] { background: var(--ok-text); }
+.file-glyph[data-tint="amber"] { background: var(--amber-text); }
+.file-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-name:has(> span) { display: flex; }
+.file-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+.file-row, .tree-note {
+  --level: 0;
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 calc(9px + var(--level) * 16px);
+  min-height: 30px;
+}
+.file-row::before, .tree-note::before {
+  content: ""; position: absolute; inset: 0 auto 0 16px; width: calc(var(--level) * 16px);
+  background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 16px);
+  pointer-events: none;
+}
+.file-row {
+  min-width: 0; width: 100%; gap: 7px; border-radius: var(--r-6);
+  color: var(--text); font-size: var(--fs-13); text-align: start;
+}
+.file-row > .g { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-row:hover { background: var(--hover); }
+.file-row:is([aria-current="true"],[aria-selected="true"],:focus-visible) {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.file-row .tree-chevron { flex: none; width: 16px; color: var(--muted); transition: transform var(--dur-fast); }
+.file-row[aria-expanded="true"] .tree-chevron { transform: rotate(90deg); }

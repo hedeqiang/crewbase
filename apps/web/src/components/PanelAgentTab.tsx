@@ -26,7 +26,7 @@ export function supportsNative(r: ModelRef | null | undefined): boolean {
   return r.provider === "deepseek" || (r.provider === "magpie" && r.model.startsWith("deepseek/"));
 }
 
-export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: string }) {
+export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionId: string; ssh: boolean }) {
   const models = useStore((s) => s.models);
   const localAgents = useStore((s) => s.localAgents);
   const desktopTier = useStore((s) => s.tier === "desktop");
@@ -142,8 +142,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
         </div>
       </div>
       {agent.kind === "chat" && !agent.localAgent && <p className="small">{t("chat.blankNote")}</p>}
-      {agent.kind !== "chat" && <div className="psec">{t("panel.role")}</div>}
-      {agent.kind !== "chat" && <Brief agent={agent} />}
+      {!ssh && agent.kind !== "chat" && <div className="psec">{t("panel.role")}</div>}
+      {!ssh && agent.kind !== "chat" && <Brief agent={agent} />}
       <div className="psec" hidden={agent.kind === "chat"}>
         {t("panel.roleTag")} <span className="pn-sech">{t("panel.roleTagHint")}</span>
       </div>
@@ -334,7 +334,7 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
 
       {!agent.localAgent && <PanelContext key={sessionId} agent={agent} sessionId={sessionId} />}
 
-      {agent.kind !== "chat" && desktopTier && (
+      {!ssh && agent.kind !== "chat" && desktopTier && (
         <>
           <div className="psec">{t("panel.instrMem")}</div>
           <div className="tree">

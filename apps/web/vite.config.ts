@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { cpSync, createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { fileIcons } from "./scripts/file-icons.mjs";
 import { catalog } from "./src/i18n.catalog.ts";
 
 // Precompute each language so the browser only fetches its chosen strings.
@@ -176,7 +177,7 @@ const lucideDirectImports = (): Plugin => {
 const daemon = process.env.CREWD_ADDR ?? "http://127.0.0.1:7788";
 
 export default defineConfig({
-  plugins: [languageChunks, lucideDirectImports(), react(), keepAndSwHash(), pdfjsAssets(), bundleBudget()],
+  plugins: [languageChunks, fileIcons(), lucideDirectImports(), react(), keepAndSwHash(), pdfjsAssets(), bundleBudget()],
   build: {
     outDir: "dist",
     emptyOutDir: true,

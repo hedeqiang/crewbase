@@ -9,7 +9,7 @@ import { API, type AgentView, type GitComment, type GitFileDiff, type GitHunk } 
 import { t } from "../../i18n";
 import { toastError, useStore } from "../../store";
 import { confirmDialog } from "../Confirm";
-import { FileBadge } from "../../lib/fileicons";
+import { FileGlyph, FileName } from "../../lib/fileicons";
 import { Skeleton } from "../Skeleton";
 import { GitDiff, InlineComment, NoteComposer, StatusTag, lineText } from "./diff";
 import { MidPath, useAct } from "./shared";
@@ -81,10 +81,10 @@ export function Changes({ agent, worktree, diffs, reload, notes, title }: {
     return (
       <div key={k} className={"gxfile" + (isOpen ? " open" : "")}>
         <div className="gxfrow">
-          <button type="button" className="gxfmain" onClick={() => toggle(k)} aria-expanded={isOpen}>
+          <button type="button" className="gxfmain" title={f.path} onClick={() => toggle(k)} aria-expanded={isOpen}>
             {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-            <FileBadge name={name} />
-            <span className={"gxfname st-" + f.status}>{name}</span>
+            <FileGlyph path={f.path} />
+            <FileName className={"gxfname st-" + f.status} name={name} />
             {dir && <MidPath path={dir} className="gxfdir" />}
             <span className="sp" />
             {cms.length > 0 && (
