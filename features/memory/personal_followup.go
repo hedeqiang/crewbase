@@ -9,7 +9,11 @@ import (
 )
 
 var (
-	pendingIntent = regexp.MustCompile(`(?i)(等(?:待)?[^。!?？]{1,45}(?:回复|回信|反馈|确认|答复|审批|回调|到账|结果|上线|完成|回来)|(?:待办|待跟进|待确认|还需跟进)[：:， ]*|(?:明天|后天|稍后|下周|今天|\d+(?:分钟|小时|天)后).{0,24}(?:跟进|再查|再看|再确认|联系|处理|复查|核对)|(?:我会|我还要|我需要).{0,25}(?:跟进|再确认|核对|提交|联系)|\b(?:waiting (?:for|on)|pending (?:approval|reply|review)|i(?:'ll| will) (?:check|follow up|submit|contact)|follow up (?:on|with|tomorrow))\b)`)
+	pendingIntent = regexp.MustCompile(`(?i)(等(?:待)?[^。!?？]{1,45}(?:回复|回信|反馈|确认|答复|审批|回调|到账|结果|上线|完成|回来)|^(?:(?:我的|个人|新增|加一?[个条]|记一?[个条])?(?:待办|待跟进|待确认)(?:事项)?[：:， ]+\S)|(?:待办|待跟进|待确认)(?:事项)?[：:]\s*\S|还需跟进|(?:待跟进|待确认)$|(?:明天|后天|稍后|下周|今天|\d+(?:分钟|小时|天)后).{0,24}(?:跟进|再查|再看|再确认|联系|处理|复查|核对)|(?:我会|我还要|我需要).{0,25}(?:跟进|再确认|核对|提交|联系)|\b(?:waiting (?:for|on)|pending (?:approval|reply|review)|i(?:'ll| will) (?:check|follow up|submit|contact)|follow up (?:on|with|tomorrow))\b)`)
+	// "今天帮我处理一下邮件" is work for this turn. It stays a follow-up
+	// only when the sentence also names a later time, a wait or a reminder.
+	doNow         = regexp.MustCompile(`(?i)^(?:请|麻烦|你)|帮我|帮忙|替我|给我|请你|\b(?:please|can you|could you)\b`)
+	laterSignal   = regexp.MustCompile(`(?i)明天|明早|明晚|后天|稍后|晚点|回头|下周|\d+\s*(?:分钟|小时|天)后|提醒|待跟进|待确认|还需跟进|等(?:待)?[^。!?？]{1,45}(?:回复|回信|反馈|确认|答复|审批|回调|到账|结果|上线|完成|回来)|\b(?:tomorrow|later|next week|remind|waiting (?:for|on)|pending|follow up)\b|\bin \d+ (?:minutes?|hours?|days?)\b`)
 	resolved      = regexp.MustCompile(`(?i)(?:已(?:经)?|顺利)(?:全部)?(?:解决|完成|处理好|修复|关闭|取消|搞定|办结)|(?:解决|完成|处理好|搞定|修复)了|不用再跟进|\b(?:resolved|completed|fixed|all done|no longer needed)\b`)
 	notResolved   = regexp.MustCompile(`(?i)未|没有|还没|并没|尚未|还不能|别关闭|不要关闭|如果|假如|\b(?:not|never|if|unless|isn't|hasn't)\b`)
 	newProgress   = regexp.MustCompile(`(?i)(?:已(?:经)?(?:回复|反馈|答复|回信|确认|到账)|(?:回复|答复|回信|反馈)了|\b(?:replied|responded|got back to me)\b)`)
@@ -134,4 +138,14 @@ func updatePending(f *personalFile, text string, now time.Time) bool {
 		f.Items[match].Progress = text
 	}
 	return true
+}
+
+// A commitment that outlives this turn. A request the assistant carries
+// out right away ("今天帮我核对这份报表") is not one, nor is a sentence that
+// merely mentions a to-do list ("把待办清单整理成表格").
+func pendingNote(line string) bool {
+	if !pendingIntent.MatchString(line) || resolved.MatchString(line) || newProgress.MatchString(line) {
+		return false
+	}
+	return !doNow.MatchString(line) || laterSignal.MatchString(line)
 }

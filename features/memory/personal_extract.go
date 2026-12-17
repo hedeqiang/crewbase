@@ -66,7 +66,7 @@ func extractNotes(text string, now time.Time, primary bool) []personalItem {
 		}
 		item := personalItem{Text: line}
 		switch {
-		case pendingIntent.MatchString(line) && !resolved.MatchString(line) && !newProgress.MatchString(line):
+		case pendingNote(line):
 			item.Kind = "pending"
 			at := reviewTime(line, now)
 			item.Due = &at
