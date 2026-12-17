@@ -370,7 +370,7 @@ func (s *Service) agentTools() []*tools.Tool {
 			Params: tools.Schema(map[string]any{
 				"datasource": tools.Prop("string", "Data source ID or name."),
 				"title":      tools.Prop("string", "Short user-facing title for this result in the user's language. Describe the metric or records and what distinguishes this query. Omit sensitive values. Display only, never part of the query."),
-				"query":      tools.Prop("string", "Read-only SQL statement, Elasticsearch JSON Query DSL, or Aliyun SLS query (e.g. 'status >= 500 | SELECT service, count(*) AS cnt GROUP BY service')."),
+				"query":      tools.Prop("string", "Read-only SQL statement, Elasticsearch JSON Query DSL, or Aliyun SLS query: a search alone to read log lines (e.g. 'e1250ddaba37' or 'level: ERROR and timeout'), or search plus SQL to aggregate over analytics-enabled fields (e.g. 'status >= 500 | SELECT service, count(*) AS cnt GROUP BY service')."),
 
 				"database":    tools.Prop("string", "MySQL, PostgreSQL and ClickHouse only. Defaults to the saved database. Switching requires allowAgentTargetSwitch."),
 				"project":     tools.Prop("string", "SLS only. Defaults to the configured Project. Another project requires allowAgentTargetSwitch and an explicit Logstore in index."),

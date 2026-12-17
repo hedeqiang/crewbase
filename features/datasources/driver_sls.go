@@ -16,6 +16,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -599,7 +600,7 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 		// (the SQL's LIMIT and ORDER BY do); GetLogsV2 says to leave them 0.
 		page, err := slsGetLogs(qctx, conn, logstore, reqBody)
 		if err != nil {
-			return nil, err
+			return nil, slsUnresolvedColumn(qctx, conn, logstore, slsQuery, err)
 		}
 		rawLogs, incomplete = page.Data, !page.complete()
 		if page.Meta.HasSQL || page.Meta.Limited > 0 {
@@ -778,6 +779,44 @@ func slsGetLogs(ctx context.Context, conn ResolvedConn, logstore string, reqBody
 		case <-time.After(350 * time.Millisecond):
 		}
 	}
+}
+
+var slsUnresolved = regexp.MustCompile(`Column '([^']+)' cannot be resolved`)
+
+// slsUnresolvedColumn adds the way out to SLS's "Column 'x' cannot be
+// resolved; please add the column in the index attribute". SQL reads only
+// fields that have a field index with analytics on, and a Logstore with
+// just a full-text index (most container logs: content) has none, so
+// "search | SELECT content" can never work there while the search alone
+// returns the same lines. Other errors pass through unchanged.
+func slsUnresolvedColumn(ctx context.Context, conn ResolvedConn, logstore, query string, err error) error {
+	m := slsUnresolved.FindStringSubmatch(err.Error())
+	if m == nil {
+		return err
+	}
+	search, _, _ := splitSLSQuery(query)
+	if search == "" {
+		search = "*"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%v. SQL after \"|\" reads only fields with a field index and analytics enabled; %q is not one in Logstore %q. ", err, m[1], logstore)
+	fmt.Fprintf(&b, "To read the log lines, send the search alone, without \"| SELECT\" (query: %q): it returns every field of each log, newest first.", search)
+	if cols, ok := readSLSIndexCols(ctx, conn, logstore); ok {
+		var names []string
+		for _, c := range cols {
+			if c.Indexed {
+				names = append(names, c.Name)
+			}
+		}
+		const most = 40
+		more := ""
+		if len(names) > most {
+			more = fmt.Sprintf(" and %d more (ds_describe lists them)", len(names)-most)
+			names = names[:most]
+		}
+		fmt.Fprintf(&b, " Fields SQL can use here: %s%s.", strings.Join(names, ", "), more)
+	}
+	return errors.New(b.String())
 }
 
 // splitSLSQuery splits "search | sql" at the first '|' outside a quoted

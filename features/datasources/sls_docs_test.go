@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -307,5 +308,39 @@ func TestSLSGzipResponse(t *testing.T) {
 	h.Set("x-log-compresstype", "lz4")
 	if _, err := slsDecompress([]byte("x"), h); err == nil {
 		t.Fatal("lz4 (never asked for) must be reported, not parsed")
+	}
+}
+
+// A Logstore with only a full-text index has no field SQL can select; the
+// error says so and gives the search that returns the same lines.
+func TestSLSUnresolvedColumnPointsToTheSearch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/index") {
+			_, _ = w.Write([]byte(`{"keys":{"level":{"type":"text","doc_value":true},"msg":{"type":"text","doc_value":false}}}`))
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"errorCode":"ParameterInvalid","errorMessage":"line 1:70: Column 'content' cannot be resolved; please add the column in the index attribute"}`))
+	}))
+	defer srv.Close()
+
+	_, err := queryAliyunSLS(context.Background(), slsTestConn(srv.URL), QueryRequest{Index: "app", Query: `e1250ddaba37 | SELECT __time__, content ORDER BY __time__ LIMIT 200`})
+	if err == nil {
+		t.Fatal("want the SLS error")
+	}
+	got := err.Error()
+	for _, want := range []string{"Column 'content' cannot be resolved", `without "| SELECT" (query: "e1250ddaba37")`, "Fields SQL can use here: __time__, __source__, __topic__, level."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("error lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "msg") {
+		t.Errorf("a search-only field is offered to SQL:\n%s", got)
+	}
+
+	// any other SLS error is passed on as it is
+	plain := errors.New("SLS GetLogsV2 HTTP 400: ParameterInvalid: syntax error")
+	if out := slsUnresolvedColumn(context.Background(), slsTestConn(srv.URL), "app", "* | SELECT 1", plain); out != plain {
+		t.Errorf("unrelated error rewritten: %v", out)
 	}
 }
