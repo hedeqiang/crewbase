@@ -315,8 +315,24 @@ func safeName(name string) string {
 		ext := path.Ext(name)
 		name = string(r[:120-utf8.RuneCountInString(ext)]) + ext
 	}
+	// A file name is limited in bytes (255 on ext4 and most others), and a
+	// CJK character takes three: 120 of them do not fit. maxNameBytes leaves
+	// room for the " (2)" of a clash and a temporary file's suffix.
+	if len(name) > maxNameBytes {
+		ext := path.Ext(name)
+		if len(ext) > 20 {
+			ext = "" // not an extension: a dot somewhere in a long name
+		}
+		stem := name[:maxNameBytes-len(ext)]
+		for !utf8.ValidString(stem) {
+			stem = stem[:len(stem)-1] // do not end inside a character
+		}
+		name = stem + ext
+	}
 	return name
 }
+
+const maxNameBytes = 200
 
 // Add files data in the library and returns its item. Identical content
 // already in the team's library is returned as is (with any new tags).

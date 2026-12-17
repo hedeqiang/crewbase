@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func open(t *testing.T) *Service {
@@ -191,5 +192,22 @@ func TestReplaceRespectsPrivacy(t *testing.T) {
 	c2, err := s.Add(ctx, AddRequest{Team: "default", Name: "薪资.md", Data: []byte("v2"), Source: SourceAgent, Agent: "kai", Replace: true})
 	if err != nil || c2.ID != c1.ID {
 		t.Fatalf("saving again made another copy: %v %v (%s, %s)", c1.ID, c2.ID, c1.Name, c2.Name)
+	}
+}
+
+// A file name is at most 255 bytes on ext4, APFS and NTFS alike, and a
+// Chinese character takes three. The name must leave room for the " (2)" of
+// a clash and the suffix of the temporary file it is written through.
+func TestSafeNameFitsAFileName(t *testing.T) {
+	long := strings.Repeat("很长的文件名", 60) + ".docx"
+	got := safeName(long)
+	if len(got) > 200 || !strings.HasSuffix(got, ".docx") || !utf8.ValidString(got) || !strings.HasPrefix(got, "很长的文件名") {
+		t.Fatalf("%d bytes: %q", len(got), got)
+	}
+	if got := safeName(strings.Repeat("a", 300) + ".txt"); len(got) > 200 || !strings.HasSuffix(got, ".txt") {
+		t.Fatalf("%d bytes: %q", len(got), got)
+	}
+	if got := safeName("季度报告.pdf"); got != "季度报告.pdf" {
+		t.Fatalf("a short name changed: %q", got)
 	}
 }
