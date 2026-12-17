@@ -32,6 +32,11 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
   const req = useStore((s) => s.approvals.find((a) => a.callId === it.req.callId)) ?? it.req;
   const name = agent?.name ?? it.req.agent;
   const summary = it.req.summary || it.req.tool;
+  // a long summary (a handover brief with a list of requirements) is known
+  // by its first line; the pending card shows the rest as formatted text
+  const cut = summary.indexOf("\n");
+  const head = cut < 0 ? summary : summary.slice(0, cut).trim();
+  const rest = cut < 0 ? "" : summary.slice(cut + 1).trim();
   if (it.req.elicit) return <ElicitCard it={it} pending={pending} req={req} name={name} />;
   if (it.decided) {
     const d = it.decided;
@@ -51,7 +56,7 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
     return (
       <div className={"sys" + (d.outcome === "allowed-once" ? "" : " muted")}>
         {d.outcome === "allowed-once" ? <Check size={14} /> : <CircleX size={14} />}
-        <span>{t(key, { by, summary, message: d.message ?? "" })}</span>
+        <span title={rest ? summary : undefined}>{t(key, { by, summary: head, message: d.message ?? "" })}</span>
       </div>
     );
   }
@@ -59,12 +64,21 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
     return <RoutineAsk it={it} name={name} pending={pending} req={req} />;
   }
   const cmd = it.call ? argsPreview(it.call.args) : "";
+  const titled = cmd && toolLabel(it.req.tool);
   return (
     <div className={"qcard" + (pending ? " wait" : "")}>
       {/* the title says what kind of action; the command itself shows once, below */}
-      <h4>{t("appr.wants", { agent: name, summary: cmd && toolLabel(it.req.tool) ? toolLabel(it.req.tool) : summary })}</h4>
+      <h4>{t("appr.wants", { agent: name, summary: titled ? toolLabel(it.req.tool) : head })}</h4>
       <div className="qs">{req.ssh ? t("run.approve", { target: req.ssh }) : approvalWhy(it.req, it.time)}</div>
       {cmd && <code className="cmd">{cmd}</code>}
+      {rest && !titled && (
+        <details className="apreview" open={pending}>
+          <summary>{t("appr.details")}</summary>
+          <div className="mt">
+            <Markdown text={rest} />
+          </div>
+        </details>
+      )}
       {req.preview && (
         <details className="apreview">
           <summary>{t("appr.preview")}</summary>

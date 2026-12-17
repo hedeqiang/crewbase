@@ -649,6 +649,7 @@ export default [
   ["appr.briefApproved", "简报已批准，正在核对投递权限", "Brief approved. Checking delivery permissions."],
   ["appr.briefReceipt", "飞书已接收简报 · 群 {chat} · 消息 {message}", "Feishu accepted the brief · Chat {chat} · Message {message}"],
   ["appr.preview", "查看将要传递的内容", "See what will be passed on"],
+  ["appr.details", "详细说明", "Details"],
   ["appr.toastOk", "已批准，{agent} 从断点继续", "Approved; {agent} picks up where it stopped"],
   ["appr.toastNo", "已拒绝，{agent} 会重新规划", "Rejected; {agent} will re-plan"],
   ["appr.failed", "操作失败：{error}", "Action failed: {error}"],
