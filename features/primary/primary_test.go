@@ -1,11 +1,15 @@
 package primary
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/prompt"
@@ -31,6 +35,13 @@ func TestMatchRespectsAccessSkillLoadAndHistory(t *testing.T) {
 	}
 	if got := choose("use sheet-helper", roster, nil); got != "expert" {
 		t.Fatal(got)
+	}
+	roles := []Worker{{ID: "dev", Role: "Go engineer", Allowed: true, Score: 6}, {ID: "art", Role: "Designer", Allowed: true}}
+	if got := choose("latest logo design", roles, nil); got != "art" {
+		t.Fatalf("matched a partial word: %s", got)
+	}
+	if got := choose("修正Go代码", roles, nil); got != "dev" {
+		t.Fatalf("mixed language task: %s", got)
 	}
 	if got := choose("translate a poem", roster, nil); got != "" {
 		t.Fatal("expected temporary", got)
@@ -171,5 +182,95 @@ func TestTeamRoundTripRequiresFreshGrant(t *testing.T) {
 	}
 	if _, err := reloaded.update(grant); err != nil || !reloaded.allowed(w.Spec(), reloaded.snapshot()) {
 		t.Fatal("re-authorization failed", err)
+	}
+}
+
+func TestOverviewUsesSameRecentFeedbackAsDispatch(t *testing.T) {
+	s := openTestPrimary(t, t.TempDir())
+	a, err := s.reg.Create(agent.Spec{Name: "worker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 11 {
+		job := Job{ID: session.NewID("job"), Step: strconv.Itoa(i), Agent: a.ID(), Identity: identity(a.Spec()), Status: "completed"}
+		if i == 0 {
+			job.Rating = -1
+		}
+		s.data.Jobs = append(s.data.Jobs, job)
+	}
+	v := s.Overview(true)
+	if len(v.Workers) != 1 || v.Workers[0].Score != 10 || v.Jobs[0].Step != "10" || s.snapshot().Jobs[0].Step != "0" {
+		t.Fatalf("inconsistent roster or history: %+v", v)
+	}
+}
+
+type scriptedWorker struct {
+	run func(subagent.Request) subagent.Result
+}
+
+func (*scriptedWorker) Name() string { return "local" }
+func (w *scriptedWorker) Spawn(_ context.Context, req subagent.Request) (subagent.Result, error) {
+	return w.run(req), nil
+}
+
+func TestUnacceptedWorkNeverReachesDependentSteps(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		write          bool
+		calls          int
+		status, review string
+	}{
+		{"write", true, 2, "blocked", "blocked"},
+		{"bad verdict", false, 2, "blocked", "blocked"},
+		{"retry failed", false, 3, "failed", ""},
+		{"revoked during work", false, 1, "blocked", ""},
+		{"revoked during review", false, 2, "blocked", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openTestPrimary(t, t.TempDir())
+			ss, err := s.a.Session()
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.current = agent.Input{ID: "request", Agent: s.a.ID(), Session: ss.ID(), Personal: s.a.PersonalAudience("desktop", "owner")}
+			s.a.SetCurrent(s.current.ID, func() {})
+			defer s.a.SetCurrent("", nil)
+			s.data.Settings = Settings{Parallel: 2, Review: true}
+			s.children = subagent.NewService(subagent.Limits{})
+			calls := 0
+			allowed := true
+			worker := &scriptedWorker{run: func(req subagent.Request) subagent.Result {
+				calls++
+				switch calls {
+				case 1:
+					allowed = tc.name != "revoked during work"
+					return subagent.Result{Output: "unapproved content", ChildSession: "first", Handoff: &subagent.Handoff{Evidence: []string{"tool#1"}}}
+				case 2:
+					verdict := "REVISE correct the total"
+					if tc.name == "bad verdict" {
+						verdict = "REVISED accidentally"
+					}
+					if tc.name == "revoked during review" {
+						allowed = false
+						verdict = "PASS"
+					}
+					return subagent.Result{Output: verdict}
+				default:
+					return subagent.Result{StopReason: subagent.StopFailed, Diagnostic: "retry failed"}
+				}
+			}}
+			if err := s.children.Register(s.c, worker); err != nil {
+				t.Fatal(err)
+			}
+			args, _ := json.Marshal(map[string]any{"tasks": []assignment{{ID: "a", Task: "sum", Write: tc.write}, {ID: "b", Task: "format", After: []string{"a"}}}})
+			result, err := s.coordinate(t.Context(), tools.Call{Agent: s.a.ID(), Session: ss, Args: args, CheckAccess: func() bool { return allowed }})
+			jobs := s.snapshot().Jobs
+			if err != nil || !result.IsError || calls != tc.calls || strings.Contains(result.Content, "unapproved content") || len(jobs) != 2 || jobs[1].Attempts != 0 || jobs[1].Status != "blocked" || jobs[0].Status != tc.status || jobs[0].ReviewOutcome != tc.review {
+				t.Fatalf("calls %d: %+v, %+v, %v", calls, jobs, result, err)
+			}
+			if tc.name == "retry failed" && (len(jobs[0].Evidence) > 0 || jobs[0].ChildSession != "" || jobs[0].Reviewed) {
+				t.Fatalf("stale evidence after failed retry: %+v", jobs[0])
+			}
+		})
 	}
 }

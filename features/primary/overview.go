@@ -39,8 +39,9 @@ type Overview struct {
 
 func (s *Service) Overview(admin bool) Overview {
 	d := s.snapshot()
-	slices.Reverse(d.Jobs)
 	v := Overview{Agent: s.a.ID(), Settings: d.Settings, Usage: d.Usage, Workers: s.roster(d, admin), Jobs: append([]Job{}, d.Jobs...), Signals: []Signal{}, Links: []Link{}, LastBrief: d.LastBrief}
+	// The roster scores the latest ten jobs in append order. Reverse only the display list.
+	slices.Reverse(v.Jobs)
 	// Only the count belongs in status, never the owner's notes.
 	if notes, ok := kernel.Lookup[interface{ PrimaryReminders() int }](s.c, agentloop.PrivateContextKey); ok {
 		v.Reminders = notes.PrimaryReminders()
