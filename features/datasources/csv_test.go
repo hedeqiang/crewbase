@@ -136,6 +136,18 @@ func TestSaveUploadRejectsOversizedAndBrokenUploads(t *testing.T) {
 	if b, err := os.ReadFile(p); err != nil || string(b) != "a,b\n1,2\n" {
 		t.Fatalf("saved %q, %v", b, err)
 	}
+	// the file keeps its name, which names a CSV's table, and a second
+	// upload of the same name does not replace the first
+	p2, err := svc.SaveUpload("ok.csv", strings.NewReader("c\n3\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(p) != "ok.csv" || filepath.Base(p2) != "ok.csv" || p == p2 {
+		t.Fatalf("saved as %s and %s", p, p2)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "a,b\n1,2\n" {
+		t.Fatalf("first upload replaced: %q", b)
+	}
 }
 
 // Codes are not quantities: an employee number "0003", a zero-padded postcode

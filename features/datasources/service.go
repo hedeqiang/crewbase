@@ -810,9 +810,16 @@ func (s *Service) SaveUpload(filename string, r io.Reader) (string, error) {
 	if base == "" {
 		base = "dataset"
 	}
-	dst := filepath.Join(s.uploadDir(), fmt.Sprintf("%s_%d%s", base, time.Now().Unix(), ext))
+	// Each upload gets a folder of its own, so two files of one name do not
+	// clash and the file keeps its name: a CSV's table is named after it.
+	dir, err := os.MkdirTemp(s.uploadDir(), "")
+	if err != nil {
+		return "", err
+	}
+	dst := filepath.Join(dir, base+ext)
 	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
+		os.RemoveAll(dir)
 		return "", err
 	}
 	// One byte past the cap tells a too-large upload from one that fits; a
@@ -825,7 +832,7 @@ func (s *Service) SaveUpload(filename string, r io.Reader) (string, error) {
 		err = fmt.Errorf("the file is larger than %d MB", maxUploadBytes>>20)
 	}
 	if err != nil {
-		os.Remove(dst)
+		os.RemoveAll(dir)
 		return "", err
 	}
 	return dst, nil
