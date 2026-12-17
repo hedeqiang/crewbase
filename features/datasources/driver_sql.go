@@ -235,6 +235,8 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 		colTypes[i] = "INTEGER"
 	}
 	hasVal := make([]bool, len(headers))
+	// notMobile[i]: some value of the column is not a mobile number.
+	notMobile := make([]bool, len(headers))
 	dataRows := records[1:]
 	for _, row := range dataRows {
 		for i := 0; i < len(headers) && i < len(row); i++ {
@@ -243,6 +245,9 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 				continue
 			}
 			hasVal[i] = true
+			if !notMobile[i] && !piiMobileValue.MatchString(v) {
+				notMobile[i] = true
+			}
 			if colTypes[i] == "TEXT" {
 				continue
 			}
@@ -265,7 +270,10 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 		}
 	}
 	for i := range colTypes {
-		if !hasVal[i] {
+		// A column of nothing but mobile numbers is a column of identifiers
+		// whatever its header says (联系方式, contact). As text it is masked
+		// like any other phone number; as INTEGER it would be returned whole.
+		if !hasVal[i] || !notMobile[i] {
 			colTypes[i] = "TEXT"
 		}
 	}

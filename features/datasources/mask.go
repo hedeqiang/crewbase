@@ -15,6 +15,14 @@ func DetectPIIMode(colName string) MaskMode {
 	if dot := strings.LastIndex(c, "."); dot >= 0 {
 		c = c[dot+1:]
 	}
+	// Chinese headers, as a CSV exported from a spreadsheet or a column
+	// comment-turned-name carries them (手机号, 身份证号, 登录密码).
+	switch {
+	case containsAny(c, "密码", "口令", "密钥"):
+		return MaskRedact
+	case containsAny(c, "手机", "电话", "邮箱", "电子邮件", "身份证", "证件号", "护照", "银行卡", "银行账", "卡号"):
+		return MaskPartial
+	}
 	switch {
 	case c == "token" || strings.HasSuffix(c, "_token") || containsAny(c, "password", "passwd", "pwd_hash", "secret", "private_key", "privatekey", "access_key", "api_key", "apikey", "auth_token", "api_token", "access_token", "refresh_token", "session_token", "bearer_token", "security_token"):
 		return MaskRedact
