@@ -1,0 +1,63 @@
+# Crewbase 项目地图与验收
+
+Crewbase 在本地或自托管服务器上运行。用户从桌面、Web、CLI 或 IM 交给助理一项工作，系统负责选人、执行、请求审批、保留证据和跟进。排查问题先找原始输入，按会话事件追到执行结果。涉及交付时，还要核对实际文件或接收端回执。
+
+## 从哪里进入代码
+
+| 想弄清的问题 | 阅读顺序 | 要核对的结果 |
+|---|---|---|
+| 这个版本加载了哪些插件？ | [入口](../apps/crewd/main.go) → [配置解析](../apps/launch/launch.go) → [内置组合](../bundles/bundles.go) → [插件宿主](../kernel/kernel.go) | 生效的 Profile、补丁和服务注册 |
+| 为什么消息已发出却没完成？ | [消息 API](../features/api/api_messages.go) → [输入队列](../core/agent/queue.go) → [执行循环](../core/agentloop/loop.go) → [验收](../core/agentloop/verification.go) | 输入 ID、终态、缺失证据和失败原因 |
+| 主助理为什么选了这个成员？ | [成员授权](../features/primary/primary.go) → [任务分配与复核](../features/primary/dispatch.go) → [子任务](../features/subagent/subagent.go) | 授权、依赖、读写模式、预算、复核和返工次数 |
+| 为什么有审批卡或普通提醒？ | [工具执行](../core/tools/tools.go) → [审批](../capabilities/approval/) → [提醒](../features/alerts/alerts.go) → [IM 发送](../features/im/im.go) | 原会话、接收团队、发送时权限和最终决定 |
+| 定时工作为什么没按时到达？ | [计算触发时间](../features/schedule/cron.go) → [处理错过的触发](../features/schedule/missed.go) → [记录投递](../features/schedule/delivery.go) → [跟进](../features/followups/followups.go) | 计划时刻、补跑策略、投递键、失败记录和原会话 |
+| SSH 断线后还剩什么？ | [编辑器](../apps/web/src/components/RemoteWorkspace.tsx) → [草稿](../features/sshwork/drafts.go) → [恢复原绑定](../features/sshwork/resume.go) → [重启识别](../core/agentloop/ssh_reboot.go) | 草稿版本、原连接、主机启动标记和实际产物 |
+
+默认的 `desktop` 与 `server` 都加载主助理，`sdk` 默认只加载 `base`。可用临时目录查看默认配置，命令打印配置后退出。查看已有安装时，配置可能包含私密信息，分享前请脱敏。
+
+```sh
+root=$(mktemp -d)
+CREWBASE_PATCH='' go run ./apps/crewd -root "$root" -profile desktop -dump-config
+```
+
+## 追踪一次委派
+
+1. 在[会话日志](../core/session/session.go)找到 `input/queued` 和 `input/claimed`。沿同一输入 ID 查看 `turn/start` 和 `turn/end`。重启可能产生多次尝试。
+2. 如果使用了 `coordinate`，从主助理工作概览定位步骤、依赖和子会话。每个计划最多六步。独立只读任务可以并行，写任务单独执行。验收条件格式有误时整份计划在派发前退出。
+3. 在对应会话用调用 ID 配对 `tool/call` 和 `tool/result`。若只看见调用，先核对是否已经产生外部效果。检查 [恢复逻辑](../core/agentloop/recovery.go) 后再决定能否继续。
+4. 核对 [验收条件](agent-reliability.md) 和 [独立复核](primary-assistant.md)。只有 `completed` 表示本轮成功。外发任务还要检查接收端是否真正收到、是否重复。SSH 任务要在原远端工作区核对，交互终端快照无法证明测试通过。
+
+## 区分定时触发、入队和送达
+
+以纽约当地时间的 `daily 02:30` 为例。春季时钟从 01:59 跳到 03:00，当天的任务在 03:00 触发。秋季 01:30 出现两次时，`daily 01:30` 只取第一次，逐小时的 `30 * * * *` 则两次都触发。重启补最近一次时沿用同一规则。具体用例见[时区回归测试](../features/schedule/dst_test.go)。
+
+排查漏发时，先对照 `NextFire`、`Miss` 和 `LastKey`，再看 `LastErr`。调度器在调用处理函数前就会保存投递键和尝试次数。如果记录为 `delivery interrupted before confirmation`，进程可能在调用前或收到确认前停止。此时应查原会话的入队记录和接收端回执，避免重复发送。
+
+## 本地回归
+
+下列命令在仓库根目录执行，需已安装 [构建依赖](../CONTRIBUTING.md)。它们不启用真实模型或 IM 联调。
+
+```sh
+make check
+(cd apps/web && pnpm test && pnpm build)
+```
+
+定位问题时可用较小范围，关闭测试缓存以重新执行。
+
+```sh
+go test -race -count=1 ./features/schedule ./features/followups ./features/routines
+go test -race -count=1 ./capabilities/approval ./features/im
+go test -race -count=1 ./features/primary ./features/subagent ./core/agentloop ./features/sshwork
+```
+
+## 下一轮验收
+
+优先级沿用 [当前待办](../TODO.md)。保留脱敏后的时间、输入 ID、实际结果和未通过原因，按场景分别记录。模拟网关、虚拟时钟、回环 SSH 和真机结果分开统计。
+
+| 优先级 | 场景 | 通过条件 |
+|---|---|---|
+| P0 | 休眠、断网或重启跨过截止时刻 | 分别验证跳过、补最近一次、询问三种策略。比对原定时刻、实际触发、原会话与接收端回执，失败能定位，已处理的触发不重复 |
+| P0 | 飞书第二成员撤权、原生卡片点击、macOS 权限拒绝 | 撤权后旧卡片无法批准，审批内容不跨群，桌面仍能处理有效请求。拒绝系统权限后无写入且有失败记录 |
+| P1 | 两位成员并行核对，第三位汇总并复核 | 保存采纳或返工理由、交付物与总耗时。上游受阻时下游不执行，写任务不自动返工 |
+| P1 | SSH 断线、重连和远端重启 | 同标签页恢复最近同步的草稿，放弃后不再出现。重启后先核实已提交的工作，交付物和测试均有可核查的远端证据 |
+| P2 | 证据不足、工具失败后纠错 | 缺证据时明确列出缺项，同一测试最近一次失败时不得沿用旧成功结果 |

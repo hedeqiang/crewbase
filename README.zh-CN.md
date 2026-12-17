@@ -127,7 +127,7 @@ make check          # go vet + race 测试
 
 ## 文档
 
-- [产品需求](docs/01-product-requirements.md) · [交互设计](docs/03-ux-design.md) · [当前待办](TODO.md)
+- [项目地图与验收](docs/project-guide.md) · [产品需求](docs/01-product-requirements.md) · [交互设计](docs/03-ux-design.md) · [当前待办](TODO.md)
 - [技术架构](docs/04-architecture.md) · [插件系统](docs/05-plugin-system.md) · [安全模型](docs/06-security-model.md)
 - [桌面应用](docs/desktop.md) · [部署](docs/deploy.md) · [发版](docs/release.md)
 - 功能说明：[预览](docs/previews.md) · [电脑操作](docs/computer-use.md) · [Open Agent Docs](docs/agentdocs.md)
