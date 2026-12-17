@@ -164,7 +164,7 @@ func (a *Agent) Queue() []Input {
 // Claim pops the next input unless paused. The claim is recorded.
 func (a *Agent) Claim() (Input, bool) {
 	a.mu.Lock()
-	if a.paused || len(a.queue) == 0 {
+	if a.paused || a.held || len(a.queue) == 0 {
 		a.mu.Unlock()
 		return Input{}, false
 	}
@@ -394,6 +394,30 @@ func (a *Agent) Idle() bool {
 	defer a.mu.Unlock()
 	return len(a.queue) == 0 && a.curInput == "" &&
 		(a.status == StatusIdle || a.status == StatusFailed || a.status == StatusPaused)
+}
+
+// WhileIdle runs fn if the agent has no work (nothing running, waiting or
+// queued, and the queue not paused) and keeps it that way until fn returns:
+// an input queued meanwhile is claimed only afterwards. It reports whether
+// fn ran. For changes to the history that must not land in the middle of a
+// turn (a rewind): checking for idle first and changing afterwards leaves a
+// gap in which a message can arrive, be answered and then be taken back.
+func (a *Agent) WhileIdle(fn func()) bool {
+	a.mu.Lock()
+	if a.held || a.paused || len(a.queue) > 0 || a.curInput != "" || a.status == StatusRunning || a.status == StatusWaiting {
+		a.mu.Unlock()
+		return false
+	}
+	a.held = true
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.held = false
+		a.mu.Unlock()
+		a.signal()
+	}()
+	fn()
+	return true
 }
 
 // CurrentInput returns the id of the input being worked on ("" = idle).

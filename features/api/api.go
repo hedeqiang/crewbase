@@ -104,8 +104,6 @@ type handlers struct {
 	agents   *agent.Registry
 	sessions *session.Store
 	llms     *llm.Registry
-	// resendMu serialises resends so two cannot both pass the idle check.
-	resendMu sync.Mutex
 }
 
 // getAgent is the agent named by the {id} path parameter.

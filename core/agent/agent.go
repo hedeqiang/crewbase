@@ -290,6 +290,7 @@ type Agent struct {
 	status        Status
 	queue         []Input
 	paused        bool
+	held          bool // WhileIdle is running: nothing is claimed
 	wake          chan struct{}
 	statusSession string
 	stopReq       string // stop requested for a claimed input not yet started

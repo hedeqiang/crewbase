@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -567,5 +568,71 @@ func TestRegenerateKeepsThePersonalAudience(t *testing.T) {
 	in := out["inputs"].([]any)[0].(map[string]any)
 	if in["personal"] != sent["personal"] {
 		t.Fatalf("regenerated input personal = %v, sent with %v", in["personal"], sent["personal"])
+	}
+}
+
+// intruder is an `access` service that lets everything through and, when
+// the resend handler asks who the caller is (after its idle check), runs
+// hook: the place a message sent at the same moment lands.
+type intruder struct{ hook func() }
+
+func (intruder) Agent(string, *agent.Agent) bool { return true }
+func (intruder) Session(string, string) bool     { return true }
+func (x intruder) ChatOwner(string) string {
+	if x.hook != nil {
+		x.hook()
+	}
+	return ""
+}
+
+// A message that arrives while a resend is being set up is not swallowed
+// by the rewind: the model still sees it afterwards.
+func TestResendDoesNotHideAMessageSentMeanwhile(t *testing.T) {
+	base, h := start(t)
+	do(t, base, tok, "POST", "/api/agents", map[string]any{"name": "Kai"})
+	a, _ := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Get("kai")
+	st := kernel.Use[*session.Store](h.Root(), session.ServiceKey)
+	sid := a.Spec().Session
+	ss, _ := st.Get(sid)
+	if code, out := do(t, base, tok, "POST", "/api/agents/kai/messages", map[string]any{"text": "one"}); code != 200 {
+		t.Fatal(code, out)
+	}
+	agentloop.WaitIdle(a, 5*time.Second)
+	one, _ := ss.Last(session.TypeUserMessage)
+
+	var once sync.Once
+	if err := h.Root().Provide("access", intruder{hook: func() {
+		once.Do(func() {
+			if _, err := a.Enqueue(agent.Input{Text: "meanwhile"}); err != nil {
+				t.Error(err)
+			}
+			// time for its turn to run, if anything lets it
+			deadline := time.Now().Add(500 * time.Millisecond)
+			for time.Now().Before(deadline) {
+				if e, ok := ss.Last(session.TypeTurnEnd); ok && e.Seq > one.Seq+4 {
+					var m session.UserMessage
+					if u, _ := ss.Last(session.TypeUserMessage); u.Decode(&m) == nil && m.Text == "meanwhile" {
+						return
+					}
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		})
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	code, out := do(t, base, tok, "POST", "/api/agents/kai/resend", map[string]any{"session": sid, "seq": one.Seq})
+	if code != 200 && code != 409 {
+		t.Fatal(code, out)
+	}
+	if !agentloop.WaitIdle(a, 5*time.Second) {
+		t.Fatal("not idle")
+	}
+	var view []string
+	for _, m := range session.DeriveMessages(ss.Events(), "kai", nil) {
+		view = append(view, string(m.Role)+":"+m.Text())
+	}
+	if got := strings.Join(view, "|"); !strings.Contains(got, "user:meanwhile") {
+		t.Fatalf("resend (%d) hid the message sent meanwhile; the model sees: %s", code, got)
 	}
 }

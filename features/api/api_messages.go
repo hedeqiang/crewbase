@@ -235,11 +235,18 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 	if b.Remote == "" && h.ssh.Active(b.Session) {
 		return nil, gateway.Conflict("this conversation is connected to SSH")
 	}
-	h.resendMu.Lock()
-	defer h.resendMu.Unlock()
-	if st, _ := a.Status(); st == agent.StatusRunning || st == agent.StatusWaiting || a.CurrentInput() != "" || len(a.Queue()) > 0 || a.Paused() {
+	// The agent stays idle from the check to the rewind: a message that
+	// arrives in between waits in the queue and runs after it. Otherwise it
+	// could be answered first and then taken back by the rewind, hidden from
+	// the model though the person saw the answer.
+	var res any
+	if !a.WhileIdle(func() { res, err = h.rewindAndResend(a, r, ss, b, owner) }) {
 		return nil, gateway.Conflict("the agent is busy; wait until it is idle")
 	}
+	return res, err
+}
+
+func (h *handlers) rewindAndResend(a *agent.Agent, r *gateway.Request, ss *session.Session, b resendBody, owner bool) (any, error) {
 	events := ss.Events()
 	if b.Seq <= session.CompactedUpto(events, a.ID()) {
 		return nil, gateway.Conflict("that part of the conversation was compacted into a summary and cannot be resent")
