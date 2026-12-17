@@ -368,8 +368,15 @@ func (s *Service) Delete(id string) error {
 
 // RunNow triggers a routine immediately.
 func (s *Service) RunNow(ctx context.Context, id string) error {
-	if _, ok := s.Get(id); !ok {
+	r, ok := s.Get(id)
+	if !ok {
 		return fmt.Errorf("routine %s not found", id)
+	}
+	// fire skips a scheduled routine whose last check is still going. Say
+	// so here: answering as if a run had started leaves a person waiting
+	// for a result that never comes.
+	if a, ok := s.agents.Get(r.Agent); ok && r.Schedule != "webhook" && s.busy(id, a) {
+		return errors.New("the last run of this routine is still running; wait for it to finish")
 	}
 	return s.sched.Trigger(ctx, id, "", nil)
 }

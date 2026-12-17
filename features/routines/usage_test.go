@@ -1,0 +1,62 @@
+package routines_test
+
+import (
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
+	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/features/routines"
+	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/mock"
+)
+
+// "Run now" while the last check is still going does not start anything:
+// it must say so instead of answering as if a run had started.
+func TestRunNowWhileRunningIsRefused(t *testing.T) {
+	h := restartHost(t, t.TempDir())
+	t.Cleanup(h.Close)
+	r := h.Root()
+	svc := kernel.Use[*routines.Service](r, routines.ServiceKey)
+	ad, _ := kernel.Use[*llm.Registry](r, llm.ServiceKey).Get("mock")
+	started, release := make(chan struct{}, 4), make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(free) // before the host closes: it waits for the turn
+	ad.(*mock.Adapter).Script = func(llm.Request) (llm.Response, error) {
+		started <- struct{}{}
+		<-release
+		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "NO_ISSUES")}, nil
+	}
+	otto, _ := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Otto"})
+	rt, err := svc.Create(routines.Routine{Name: "probe", Agent: otto.ID(), Prompt: "Check.", Schedule: "daily 09:00"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RunNow(t.Context(), rt.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	before, _ := svc.Get(rt.ID)
+	err = svc.RunNow(t.Context(), rt.ID)
+	if err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("a second run now while the first is going: %v", err)
+	}
+	if after, _ := svc.Get(rt.ID); !after.LastRun.Equal(before.LastRun) {
+		t.Fatal("a refused run moved the last-run time")
+	}
+	free()
+	if !agentloop.WaitIdle(otto, 3*time.Second) {
+		t.Fatal("timed out")
+	}
+	if runs, _ := svc.Runs(rt.ID); len(runs) != 1 || runs[0].Status != routines.StatusQuiet {
+		t.Fatalf("%+v", runs)
+	}
+	// once it is over, run now works again
+	if err := svc.RunNow(t.Context(), rt.ID); err != nil {
+		t.Fatal(err)
+	}
+	agentloop.WaitIdle(otto, 3*time.Second)
+}
