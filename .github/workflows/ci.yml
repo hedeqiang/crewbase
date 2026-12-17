@@ -67,6 +67,12 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "These files need gofmt:"; echo "$unformatted"; exit 1
           fi
+      - name: Check the macOS release patch against the pinned MyGo version
+        if: runner.os == 'Linux'
+        run: |
+          go mod download github.com/egoist/mygo
+          module=$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)
+          git -C "$module" apply --check --unidiff-zero "$PWD/.github/scripts/mygo-universal.patch"
       - run: go vet ./...
       - run: go test -race -count=1 ./...
       - name: Cross-compile for Windows

@@ -79,24 +79,13 @@ jobs:
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
           fi
 
-  desktop:
+  web:
     needs: draft-release
-    name: desktop (${{ matrix.name }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # one universal app (Apple Silicon + Intel): no wrong download to pick
-          - { name: macOS, os: macos-latest, platform: "darwin/universal" }
-          # 24.04: ubuntu-latest (26.04) has no nsis package for the installers
-          - { name: Windows, os: ubuntu-24.04, platform: "windows/amd64,windows/arm64" }
-          - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -105,12 +94,101 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: apps/web/pnpm-lock.yaml
-      - name: Build the web UI
+      - name: Build the shared web UI
         working-directory: apps/web
         run: pnpm install --frozen-lockfile && pnpm build
-      - name: Install NSIS, for the Windows installers
-        if: matrix.name == 'Windows'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: apps/web/dist
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  mac-slices:
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: apps/web/dist
+      - name: Cross-compile one slice of the universal app
+        env:
+          CGO_ENABLED: "0"
+          CREWBASE_DARWIN_ARCH: ${{ matrix.arch }}
+        run: bash .github/scripts/mygo-universal.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-slice-${{ matrix.arch }}
+          path: apps/desktop/build/crewbase-${{ matrix.arch }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  desktop:
+    needs: web
+    name: desktop (${{ matrix.platform }}/${{ matrix.arch }})
+    # ubuntu-24.04 has NSIS for the Windows installers.
+    runs-on: ${{ matrix.platform == 'windows' && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows, linux]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: apps/web/dist
+      - name: Install NSIS for the Windows installers
+        if: matrix.platform == 'windows'
         run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build and sign updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CGO_ENABLED: "0"
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: go tool mygo build -platform "${{ matrix.platform }}/${{ matrix.arch }}" apps/desktop
+      - name: Upload desktop assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/upload-desktop.sh "${{ matrix.platform }}-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sums-desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          path: desktop-*.sha256
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  mac-package:
+    needs: mac-slices
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mac-slice-*
+          merge-multiple: true
+          path: apps/desktop/build
       # A stable self-signed certificate (secrets MACOS_SIGNING_P12 /
       # _PASSWORD; docs/release.md): every version keeps the same code
       # identity, so macOS permissions (Accessibility, Screen Recording)
@@ -118,7 +196,6 @@ jobs:
       # hash. Without the secret the app is signed ad hoc as before.
       - name: Signing certificate (macOS)
         id: sign
-        if: matrix.name == 'macOS'
         env:
           P12: ${{ secrets.MACOS_SIGNING_P12 }}
           P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
@@ -135,76 +212,86 @@ jobs:
           security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
           rm -f "$RUNNER_TEMP/sign.p12"
           echo "identity=Crewbase Self-Signed Code Signing" >> "$GITHUB_OUTPUT"
-      - name: Build and upload
+      - name: Assemble, sign and package the universal app
         env:
           GH_TOKEN: ${{ github.token }}
           CGO_ENABLED: "0"
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           SIGN_IDENTITY: ${{ steps.sign.outputs.identity }}
         run: |
-          if [ -n "$SIGN_IDENTITY" ]; then
-            go tool mygo build -platform "${{ matrix.platform }}" -sign "$SIGN_IDENTITY" -upload apps/desktop
-          else
-            go tool mygo build -platform "${{ matrix.platform }}" -upload apps/desktop
-          fi
-      - name: Updates for macOS apps installed per architecture
-        if: matrix.name == 'macOS'
+          bash .github/scripts/mygo-universal.sh -sign "$SIGN_IDENTITY"
+          app=apps/desktop/build/darwin-universal/Crewbase.app
+          for arch in arm64 x86_64; do
+            lipo -verify_arch "$arch" "$app/Contents/MacOS/Crewbase"
+          done
+          codesign --verify --strict "$app"
+      - name: Upload desktop assets
         env:
           GH_TOKEN: ${{ github.token }}
-        # apps installed from arm64 / amd64 builds read their own manifest:
-        # point them at the universal app (its signature covers the archive)
-        run: |
-          m=apps/desktop/build/darwin-universal/update-darwin-universal.json
-          cp "$m" update-darwin-arm64.json
-          cp "$m" update-darwin-amd64.json
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber update-darwin-arm64.json update-darwin-amd64.json
+        run: bash .github/scripts/upload-desktop.sh darwin-universal
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sums-desktop-darwin-universal
+          path: desktop-*.sha256
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
 
   binaries:
-    needs: draft-release
+    needs: web
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [darwin, linux, windows]
+        arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: pnpm/action-setup@v4
+      - uses: actions/download-artifact@v8
         with:
-          version: 10
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: apps/web/pnpm-lock.yaml
-      - name: Build the web UI
-        working-directory: apps/web
-        run: pnpm install --frozen-lockfile && pnpm build
+          name: web-dist
+          path: apps/web/dist
       - name: Build crewd, crew and crew-relay
+        id: cli
         env:
           CGO_ENABLED: "0"
+          GOOS: ${{ matrix.platform }}
+          GOARCH: ${{ matrix.arch }}
         run: |
           v="${GITHUB_REF_NAME#v}"
-          mkdir -p out
-          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
-            os="${target%/*}"; arch="${target#*/}"; ext=""
-            [ "$os" = windows ] && ext=".exe"
-            # not crewbase-<v>-<os>-<arch>: that name is the desktop app's signed update archive
-            dir="crewbase-cli-$v-$os-$arch"
-            mkdir -p "out/$dir"
-            for app in crewd:apps/crewd crew:apps/cli crew-relay:apps/relayd; do
-              GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X github.com/hedeqiang/crewbase/kernel.Version=$v" -o "out/$dir/${app%%:*}$ext" "./${app#*:}"
-            done
-            cp LICENSE "out/$dir/"
-            if [ "$os" = windows ]; then
-              (cd out && zip -qr "$dir.zip" "$dir")
-            else
-              tar -C out -czf "out/$dir.tar.gz" "$dir"
-            fi
+          ext=""
+          if [ "$GOOS" = windows ]; then ext=".exe"; fi
+          dir="crewbase-cli-$v-$GOOS-$GOARCH"
+          mkdir -p "out/$dir"
+          for app in crewd:apps/crewd crew:apps/cli crew-relay:apps/relayd; do
+            go build -trimpath -ldflags "-s -w -X github.com/hedeqiang/crewbase/kernel.Version=$v" -o "out/$dir/${app%%:*}$ext" "./${app#*:}"
           done
-          (cd out && sha256sum crewbase-cli-*.tar.gz crewbase-cli-*.zip > crewbase-cli-$v-checksums.txt)
-      - name: Upload
+          cp LICENSE "out/$dir/"
+          cd out
+          if [ "$GOOS" = windows ]; then
+            archive="$dir.zip"
+            zip -qr "$archive" "$dir"
+          else
+            archive="$dir.tar.gz"
+            tar -czf "$archive" "$dir"
+          fi
+          echo "archive=out/$archive" >> "$GITHUB_OUTPUT"
+          sha256sum "$archive" > "cli-$GOOS-$GOARCH.sha256"
+      - name: Upload CLI archive
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber out/crewbase-cli-*.tar.gz out/crewbase-cli-*.zip out/crewbase-cli-*-checksums.txt
+          ARCHIVE: ${{ steps.cli.outputs.archive }}
+        run: gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$ARCHIVE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sums-cli-${{ matrix.platform }}-${{ matrix.arch }}
+          path: out/cli-*.sha256
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
 
   image:
     needs: draft-release
@@ -247,25 +334,45 @@ jobs:
           tags: ${{ steps.tags.outputs.chromium }}
 
   publish:
-    needs: [desktop, binaries, image]
+    needs: [desktop, mac-package, binaries, image]
     runs-on: ubuntu-latest
     steps:
-      - name: Check the update archives
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: sums-*
+          merge-multiple: true
+          path: sums
+      - name: Verify uploaded archives and merge checksums
         env:
           GH_TOKEN: ${{ github.token }}
-        # every manifest's archive must be the file it signed (an asset
-        # overwritten after the desktop build would break updates)
+        shell: bash
         run: |
-          set -eu
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[]|.name+" "+(.size|tostring)' > assets.txt
-          mkdir m && gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'update-*.json' --dir m
-          n=0
-          for f in m/update-*.json; do
-            name="$(jq -r .url "$f" | sed 's#.*/##')"; size="$(jq -r .size "$f")"
-            grep -qx "$name $size" assets.txt || { echo "::error::$name does not match $(basename "$f") (size $size)"; exit 1; }
-            n=$((n+1))
+          v="${GITHUB_REF_NAME#v}"
+          cli="crewbase-cli-$v-checksums.txt"
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets > assets.json
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'update-*.json' --dir m
+
+          # Compare the builders' local hashes against every uploaded package.
+          # Ignore old checksum lists if this is a rerun of the same draft.
+          export LC_ALL=C
+          sort -k2 sums/desktop-*.sha256 > SHA256SUMS
+          sort -k2 sums/cli-*.sha256 > "$cli"
+          test "$(wc -l < "$cli")" -eq 6
+          jq -r --arg cli "$cli" '.assets[] | select(.name != "SHA256SUMS" and .name != $cli and (.name | startswith("update-") | not)) |
+            ((.digest | ltrimstr("sha256:")) + "  " + .name)' assets.json | sort -k2 > uploaded.txt
+          sort -k2 SHA256SUMS "$cli" | diff -u uploaded.txt -
+
+          # A missing delta is fine (full update). Never publish a dangling
+          # URL, a mismatched archive or more than one delta per target.
+          for target in darwin-{universal,arm64,amd64} {linux,windows}-{amd64,arm64}; do
+            jq -e --arg v "$v" --slurpfile release assets.json '
+              def uploaded:
+                . as $file | ($file.url | split("/") | last) as $name |
+                any($release[0].assets[]; .name == $name and .size == $file.size);
+              .version == $v and uploaded and (.deltas | length) <= 1 and all(.deltas[]?; uploaded)
+            ' "m/update-$target.json" || { echo "::error::Invalid update for $target"; exit 1; }
           done
-          test "$n" -ge 7 # darwin universal (+ arm64 / amd64 copies), linux ×2, windows ×2
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS "$cli"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

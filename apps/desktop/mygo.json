@@ -27,6 +27,7 @@
   "updates": {
     "publicKey": "tHTQgYUQ+Wz50SlGjtVf4+rpPJLQafpDFfdOY4NuBCw=",
     "github": "hedeqiang/crewbase",
+    "deltas": 1,
     "changelog": "../../CHANGELOG.md"
   }
 }

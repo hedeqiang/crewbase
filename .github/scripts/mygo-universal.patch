@@ -1,0 +1,26 @@
+--- a/cmd/mygo/build.go
++++ b/cmd/mygo/build.go
+@@ -333,12 +333,11 @@
+-			arm, amd := bin+".arm64", bin+".amd64"
+-			if err := compile("arm64", arm); err != nil {
+-				return nil, err
+-			}
+-			if err := compile("amd64", amd); err != nil {
+-				return nil, err
+-			}
+-			if err := writeUniversal(bin, arm, amd); err != nil {
+-				return nil, err
+-			}
+-			os.Remove(arm)
+-			os.Remove(amd)
++			slice := func(arch string) string { return filepath.Join(out, "crewbase-"+arch) }
++			switch arch := os.Getenv("CREWBASE_DARWIN_ARCH"); arch {
++			case "arm64", "amd64":
++				return nil, compile(arch, slice(arch))
++			case "":
++				if err := writeUniversal(bin, slice("arm64"), slice("amd64")); err != nil {
++					return nil, err
++				}
++			default:
++				return nil, fmt.Errorf("unsupported macOS architecture %q", arch)
++			}
