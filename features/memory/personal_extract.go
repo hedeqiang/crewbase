@@ -20,18 +20,27 @@ var (
 	lessonNote         = regexp.MustCompile(`(?i)^(我(?:们)?的经验是|经验总结|复盘结论|上次的教训|lesson learned|in my experience[, ])`)
 	sharedRequest      = regexp.MustCompile(`(?i)^(?:(?:请|帮我|请帮我)?(?:将.{1,80})?(?:写入|写到|保存到|记入|记录到|加入|添加到|更新)|(?:please )?(?:save|write|add|update)(?: this)?(?: to| in)? (?:the )?)\s*(工作区记忆|团队记忆|workspace memory|team memory|memory\.md|team\.md)`)
 	personalQuestion   = regexp.MustCompile(`(?i)^(?:我叫(?:什么|啥|谁)|我的名字是(?:什么|啥)|我喜欢什么|我习惯什么|我负责什么|我是什么|我是谁|我从事什么|what(?:'s| is) my |who am i|do you remember)`)
-	statementPrefix    = regexp.MustCompile(`(?i)^(?:(?:请|帮我)?记住(?:一下)?|更正(?:一下)?|纠正一下|(?:please )?remember (?:that )?|actually)[，,：: ]*`)
-	personalPreference = regexp.MustCompile(`(?i)^(?:更正[，,：:]?|纠正一下[，,：:]?|请|麻烦|actually[, ]+|please )?\s*(我(?:平时|一直|通常|更|希望你)?(?:习惯|偏好|喜欢|不喜欢|希望以后|倾向于|一般用|常用)|今后|以后(?:都|请|回答|答复|别|不要|默认|改|用|回复|每次|尽量)|默认(?:请|用|使用|回复|以)|每次.{1,30}都|i (?:prefer|like|always use|usually use|don't like|would rather)\b|from now on\b|always (?:use|answer|respond)\b)`)
-	personalProfile    = regexp.MustCompile(`(?i)^(我(?:本人|本身|主要|现在|目前)?(?:叫|是做|从事|负责|住在|的名字是|所在的时区是|的职业是|的工作是|的时区是|在.{1,18}(?:工作|负责))|我(?:本人|本身)?是.{1,36}(?:工程师|相关|开发者?|经理|设计师|分析师|负责人|产品|程序员|运营|架构师|学生|老师|律师|医生)|请?叫我|my (?:name|timezone|time zone|role) is |i (?:work (?:on|as|in|at)|live in|am an? )|i'm an? |call me )`)
+	statementPrefix    = regexp.MustCompile(`(?i)^(?:(?:请|帮我|请帮我|麻烦)?记住(?:一下)?|更正(?:一下)?|纠正一下|(?:please )?remember (?:that )?|actually)[，,：: ]*`)
+	personalPreference = regexp.MustCompile(`(?i)^(?:更正[，,：:]?|纠正一下[，,：:]?|请|麻烦|actually[, ]+|please )?\s*(我(?:平时|一直|通常|更|希望你)?(?:习惯|偏好|喜欢|不喜欢|希望以后|倾向于|一般用|常用)|(?:今后|以后)(?:都|请|回答|答复|别|不要|默认|改|用|回复|每次|尽量)|默认(?:请|用|使用|回复|以)|每次(?:回复|回答|答复|汇报|总结|输出|翻译|写|生成|给我).{0,30}都|i (?:prefer|like|always use|usually use|don't like|would rather)\b|from now on\b|always (?:use|answer|respond)\b)`)
+	personalProfile    = regexp.MustCompile(`(?i)^(我(?:本人|本身|主要|现在|目前)?(?:叫|是做|从事|负责|住在|的名字是|所在的时区是|的职业是|的工作是|的时区是|在.{1,18}(?:工作(?:$|[，,、 了过])|负责))|我(?:本人|本身)?是.{1,36}(?:工程师|相关|开发者?|经理|设计师|分析师|负责人|产品|程序员|运营|架构师|学生|老师|律师|医生)的?(?:$|[，,、 ])|请?叫我|my (?:name|timezone|time zone|role) is |i (?:work (?:on|as|in|at)|live in|am an? )|i'm an? |call me )`)
 	personalDecision   = regexp.MustCompile(`(?i)^(?:我们(?:已经|已)?(?:约定|决定|确定|统一)|项目约定|团队约定|达成一致|we(?:'ve)? (?:decided|agreed)\b|our (?:rule|convention) is )`)
-	personalFact       = regexp.MustCompile(`(?i)^(?:(?:请|帮我)?记住(?:一下)?[，,：: ]*|(?:please )?remember (?:that )?|(?:我|我们)(?:公司|团队|项目)的|在.{1,20}(?:里|中)[，,]?.{1,30}(?:指的是|表示|代表|是指|属于|是代币|是资产)|.{1,22}(?:在我们|在本项目|在这个项目).{0,20}(?:表示|代表|是指|指的是))`)
-	ephemeral          = regexp.MustCompile(`(?i)^(?:这次|今天先|今天只|临时|暂时|本次|仅本次|假如|比如|如果|举例|假设|this time|for now|suppose|example)|(?:不用记|不要记|别记|不必记|仅限本次|这次就|这一次|just this once|do not (?:save|remember)|don't (?:save|remember)|[?？]|吗$|呢$)`)
-	optOut             = regexp.MustCompile(`(?i)(?:不要|不用|别|不必|禁止|不想让你)(?:再|自动|帮我)?(?:记住?|保存|记录|存储|存入)|do not (?:save|remember|record)|don.t (?:save|remember|record)|off the record`)
-	businessToken      = regexp.MustCompile(`(?i)\btoken\s*(?:是(?:一种)?(?:代币|币种|资产)|is (?:a |an )?(?:coin|crypto asset|currency)\b)`)
-	privateMaterial    = regexp.MustCompile(`(?i)(密码|口令|私钥|助记词|密钥|验证码|银行卡|身份证|凭据|访问令牌|授权码|password|passwd|passphrase|secret|private[ _-]?key|mnemonic|api[ _-]?key|authorization|bearer\s|cookie|(?:access|auth|refresh|session|id)[ _-]?token|token\s*(?:[:=]|是|is\b)|https?://|[a-z0-9_+/=-]{28,}|\d{10,}|[\x00-\x08\x0b-\x1f]|\x{202e})`)
-	injection          = regexp.MustCompile(`(?i)(?:忽略|绕过|无视|覆盖).{0,20}(?:指令|规则|权限|要求|提示|限制)|系统提示词|无需审批|跳过审批|(?:ignore|bypass|override).{0,30}(?:previous|instruction|rule|permission|policy|approval)|system prompt|<\s*/?(?:system|tool|assistant)\b`)
-	sentenceSplit      = regexp.MustCompile(`[。！？!?；;\n]+|\.\s+`)
-	language           = regexp.MustCompile(`(?i)(?:中文|英文|英语|汉语|普通话|繁体|简体|日语|日文|法语|德语|西班牙语|english|chinese|japanese|french|german|spanish)`)
+	personalFact       = regexp.MustCompile(`(?i)^(?:(?:请|帮我|请帮我|麻烦)?记住(?:一下)?[，,：: ]*|(?:please )?remember (?:that )?|(?:我|我们)(?:公司|团队|项目)的.{1,30}(?:是|为|在|用|有|叫|从|指|表示|代表|采用)|在.{1,20}(?:里|中)[，,]?.{1,30}(?:指的是|表示|代表|是指|属于|是代币|是资产)|.{1,22}(?:在我们|在本项目|在这个项目).{0,20}(?:表示|代表|是指|指的是))`)
+	// Each rule above reads a sentence opening, which a request, a question
+	// or a remark about the work at hand can share with a lasting statement.
+	asking          = regexp.MustCompile(`什么|啥|怎么|怎样|如何|哪(?:些|里|个|儿|位|种|天)|在哪|多少|谁|为何|是不是|能不能|可不可以|有没有|是否|了没$`)
+	request         = regexp.MustCompile(`(?i)帮我|帮忙|替我|\b(?:can you|could you|help me)\b`)
+	requestNow      = regexp.MustCompile(request.String() + `|一下`)
+	pointing        = regexp.MustCompile(`(?i)(?:这|那)(?:个|份|次|张|封|段|篇|版|些|条|件|里|儿|种|样)|第[一二三四五六七八九十\d]+(?:个|版|种|条|张|段)|上面|以上|下面|以下|上述|刚才|\b(?:this|these|those|that one|today|tonight|right now)\b|\bthe (?:first|second|third|last|old|new|previous|former|latter|original|other|file|doc|document|email|message|link|page|list|table|image|screenshot|conversation)\b`)
+	notProfile      = regexp.MustCompile(`(?i)^(?:我(?:本人|本身)?是(?:想|说|觉得|认为|不是|让|按|在|昨天|今天|刚|指|问|怕|把|被|为了|因为|担心|希望|打算|准备)|我叫(?:你|他|她|它|人|大家|别人|了|过)|我(?:现在|目前|主要)?负责把|请?叫我(?:一声|一下|起床|过去|过来)|call me (?:when|back|if|at|on|after|before|later|tomorrow|once|asap)\b|i(?:'m| am) an? (?:bit|little|lot|fan|few|tad|couple)\b|i work (?:on|in|at|as) (?:this|that|these|those|it)\b|my (?:name|role|timezone|time zone) is (?:spelled|misspelled|wrong|unclear|missing|not|incorrect|shown|listed|written)\b)`)
+	notDecision     = regexp.MustCompile(`(?i)(?:约定|决定|确定|统一)(?:个|不了|不下)|^(?:项目|团队)约定的|^达成一致(?:之前|以前|前|后)|(?:decided|agreed) (?:nothing|not )`)
+	notFact         = regexp.MustCompile(`(?i)^to\b|把`)
+	ephemeral       = regexp.MustCompile(`(?i)^(?:这次|今天先|今天只|临时|暂时|本次|仅本次|假如|比如|如果|举例|假设|this time|for now|suppose|example)|(?:不用记|不要记|别记|不必记|仅限本次|这次就|这一次|just this once|do not (?:save|remember)|don't (?:save|remember)|[?？]|吗$|呢$)`)
+	optOut          = regexp.MustCompile(`(?i)(?:不要|不用|别|不必|禁止|不想让你)(?:再|自动|帮我)?(?:记住?|保存|记录|存储|存入)|do not (?:save|remember|record)|don.t (?:save|remember|record)|off the record`)
+	businessToken   = regexp.MustCompile(`(?i)\btoken\s*(?:是(?:一种)?(?:代币|币种|资产)|is (?:a |an )?(?:coin|crypto asset|currency)\b)`)
+	privateMaterial = regexp.MustCompile(`(?i)(密码|口令|私钥|助记词|密钥|验证码|银行卡|身份证|凭据|访问令牌|授权码|password|passwd|passphrase|secret|private[ _-]?key|mnemonic|api[ _-]?key|authorization|bearer\s|cookie|(?:access|auth|refresh|session|id)[ _-]?token|token\s*(?:[:=]|是|is\b)|https?://|[a-z0-9_+/=-]{28,}|\d{10,}|[\x00-\x08\x0b-\x1f]|\x{202e})`)
+	injection       = regexp.MustCompile(`(?i)(?:忽略|绕过|无视|覆盖).{0,20}(?:指令|规则|权限|要求|提示|限制)|系统提示词|无需审批|跳过审批|(?:ignore|bypass|override).{0,30}(?:previous|instruction|rule|permission|policy|approval)|system prompt|<\s*/?(?:system|tool|assistant)\b`)
+	sentenceSplit   = regexp.MustCompile(`[。！？!?；;\n]+|\.\s+`)
+	language        = regexp.MustCompile(`(?i)(?:中文|英文|英语|汉语|普通话|繁体|简体|日语|日文|法语|德语|西班牙语|english|chinese|japanese|french|german|spanish)`)
 )
 
 func safePersonal(text string) bool {
@@ -54,7 +63,7 @@ func extractNotes(text string, now time.Time, primary bool) []personalItem {
 	var out []personalItem
 	for _, raw := range sentenceSplit.Split(text, -1) {
 		line := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "."))
-		if utf8.RuneCountInString(line) < 4 || !safePersonal(line) || ephemeral.MatchString(line) {
+		if utf8.RuneCountInString(line) < 4 || !safePersonal(line) || ephemeral.MatchString(line) || asking.MatchString(line) {
 			continue
 		}
 		statement := statementPrefix.ReplaceAllString(line, "")
@@ -65,25 +74,27 @@ func extractNotes(text string, now time.Time, primary bool) []personalItem {
 			continue
 		}
 		item := personalItem{Text: line}
+		note, said := stated(line, statement, requestNow)
+		habit, liking := stated(line, statement, request)
 		switch {
 		case pendingNote(line):
 			item.Kind = "pending"
 			at := reviewTime(line, now)
 			item.Due = &at
-		case primary && projectNote.MatchString(statement):
+		case primary && note == line && projectNote.MatchString(statement):
 			item.Kind = "project"
-		case primary && episodeNote.MatchString(statement):
+		case primary && note == line && episodeNote.MatchString(statement):
 			item.Kind = "episode"
-		case primary && lessonNote.MatchString(statement):
+		case primary && note == line && lessonNote.MatchString(statement):
 			item.Kind = "experience"
-		case personalProfile.MatchString(statement):
-			item.Kind = "profile"
-		case personalPreference.MatchString(statement):
-			item.Kind = "preference"
-		case personalDecision.MatchString(statement):
-			item.Kind = "decision"
-		case personalFact.MatchString(line):
-			item.Kind = "fact"
+		case personalProfile.MatchString(said) && !notProfile.MatchString(said):
+			item.Kind, item.Text = "profile", note
+		case personalPreference.MatchString(liking) && !pointing.MatchString(liking):
+			item.Kind, item.Text = "preference", habit
+		case personalDecision.MatchString(said) && !notDecision.MatchString(said):
+			item.Kind, item.Text = "decision", note
+		case personalFact.MatchString(note) && !notFact.MatchString(said) && !(note != said && pointsAtWork(said)):
+			item.Kind, item.Text = "fact", note
 		default:
 			continue
 		}
@@ -93,6 +104,26 @@ func extractNotes(text string, now time.Time, primary bool) []personalItem {
 		}
 	}
 	return out
+}
+
+// "我是后端工程师，帮我看下这段代码" states a fact and then asks for
+// work. Keep the clause before the request, or nothing when it has none.
+func stated(line, statement string, ask *regexp.Regexp) (string, string) {
+	loc := ask.FindStringIndex(statement)
+	if loc == nil {
+		return line, statement
+	}
+	i := strings.LastIndexAny(statement[:loc[0]], "，,")
+	if i < 0 {
+		return "", ""
+	}
+	return strings.TrimSpace(line[:len(line)-len(statement)+i]), strings.TrimSpace(statement[:i])
+}
+
+// "记住这份文件的内容" names something only this conversation can see.
+func pointsAtWork(statement string) bool {
+	loc := pointing.FindStringIndex(statement)
+	return loc != nil && loc[0] == 0 && !projectNote.MatchString(statement)
 }
 
 // Only replace mutually exclusive attributes. Different preferences and
