@@ -1,9 +1,12 @@
 package datasources
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"mime"
+	"mime/multipart"
 	"strings"
 
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
@@ -202,20 +205,31 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 	gw.Handle(c, gateway.Route{
 		Method: "POST",
 		Path:   "/api/datasources/upload-file",
+		// The page posts multipart/form-data: not JSON, and a dataset is
+		// larger than the default body cap. The gateway has read the body by
+		// the time Handle runs, so the form is parsed from r.Body.
+		RawBody: true,
+		MaxBody: maxUploadBytes + 1<<20, // the file plus the form around it
 		Handle: func(_ context.Context, r *gateway.Request) (any, error) {
-			if err := r.HTTP.ParseMultipartForm(100 << 20); err != nil {
-				return nil, gateway.BadRequest("multipart form required: %v", err)
+			_, params, err := mime.ParseMediaType(r.HTTP.Header.Get("Content-Type"))
+			if err != nil || params["boundary"] == "" {
+				return nil, gateway.BadRequest("multipart form required")
 			}
-			file, hdr, err := r.HTTP.FormFile("file")
-			if err != nil {
-				return nil, gateway.BadRequest("missing file field: %v", err)
+			mr := multipart.NewReader(bytes.NewReader(r.Body), params["boundary"])
+			for {
+				part, err := mr.NextPart()
+				if err != nil {
+					return nil, gateway.BadRequest("missing file field")
+				}
+				if part.FormName() != "file" {
+					continue
+				}
+				savedPath, err := s.SaveUpload(part.FileName(), part)
+				if err != nil {
+					return nil, gateway.BadRequest("%s", err.Error())
+				}
+				return map[string]any{"path": savedPath, "name": part.FileName()}, nil
 			}
-			defer file.Close()
-			savedPath, err := s.SaveUpload(hdr.Filename, file)
-			if err != nil {
-				return nil, gateway.BadRequest("%s", err.Error())
-			}
-			return map[string]any{"path": savedPath, "name": hdr.Filename}, nil
 		},
 	})
 	gw.Handle(c, gateway.Route{
