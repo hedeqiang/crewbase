@@ -533,3 +533,57 @@ func TestPrimaryIsPrivateToHostOwner(t *testing.T) {
 		t.Fatal("mobile paired without desktop", code)
 	}
 }
+
+// A message names the conversation it goes to in its body. Being allowed to
+// work with the agent is not enough: the person must be able to act in that
+// conversation too, or a member posts into (and rewinds) one they cannot see.
+func TestMessageSessionMustBeReachable(t *testing.T) {
+	e := astart(t, t.TempDir())
+	_, bobTok := e.member(t, "Bob", "member")
+	_, pub := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Public", "visibility": "public"})
+	_, priv := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Secret", "visibility": "private"})
+	pubID, privID := pub["id"].(string), priv["id"].(string)
+	e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "Pub", "team": pubID})
+	_, sec := e.do(t, tok, "POST", "/api/agents", map[string]any{"name": "Sec", "team": privID})
+	if code, _ := e.do(t, bobTok, "POST", "/api/teams/"+pubID+"/join", nil); code != 200 {
+		t.Fatal("join", code)
+	}
+	agents := kernel.Use[*agent.Registry](e.h.Root(), agent.ServiceKey)
+	pubAgent, _ := agents.Get("pub")
+	pubAgent.Pause() // nothing runs: only what gets queued matters
+	// the private team's room, with the public team's agent invited
+	room, err := agents.Sessions().Create(session.Meta{Kind: "channel", Team: privID, Agents: []string{"pub"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a private conversation Sec handed over to Pub
+	private, err := agents.Sessions().Create(session.Meta{Kind: "agent", Agents: []string{sec["id"].(string), "pub"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := private.MustAppend(session.TypeUserMessage, "", session.UserMessage{Text: "secret plan", To: "pub"}).Seq
+	for _, id := range []string{room.ID(), private.ID()} {
+		if code, _ := e.do(t, bobTok, "GET", "/api/sessions/"+id+"/events", nil); code != 404 {
+			t.Fatalf("setup: bob reads %s: %d", id, code)
+		}
+		if code, _ := e.do(t, bobTok, "POST", "/api/agents/pub/messages", map[string]any{"text": "hi", "session": id}); code != 404 {
+			t.Errorf("bob posted into a conversation he cannot see: %d", code)
+		}
+	}
+	if code, _ := e.do(t, bobTok, "POST", "/api/agents/pub/resend", map[string]any{"session": private.ID(), "seq": seq}); code != 404 {
+		t.Errorf("bob resent a message of a conversation he cannot see: %d", code)
+	}
+	if q := pubAgent.Queue(); len(q) != 0 {
+		t.Errorf("%d inputs queued from a person without access", len(q))
+	}
+	if _, ok := private.Last(session.TypeRewind); ok {
+		t.Error("hidden conversation rewound")
+	}
+	// the owner still reaches both, and Bob his agent's own conversation
+	if code, _ := e.do(t, tok, "POST", "/api/agents/pub/messages", map[string]any{"text": "hi", "session": room.ID()}); code != 200 {
+		t.Errorf("owner: %d", code)
+	}
+	if code, _ := e.do(t, bobTok, "POST", "/api/agents/pub/messages", map[string]any{"text": "hi", "session": pubAgent.Spec().Session}); code != 200 {
+		t.Errorf("bob in the agent's own conversation: %d", code)
+	}
+}

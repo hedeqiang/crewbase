@@ -116,6 +116,15 @@ func (h *handlers) personalAudience(a *agent.Agent, r *gateway.Request, sid stri
 	return a.PersonalAudience("desktop", owner)
 }
 
+// reachable reports whether the caller may act in the conversation a body
+// names. The gateway guard only covers the agent in the path.
+func (h *handlers) reachable(r *gateway.Request, sid string) bool {
+	acc, ok := kernel.Lookup[interface {
+		SessionAccess(deviceID, id string, act bool) bool
+	}](h.c, "access")
+	return !ok || acc.SessionAccess(r.DeviceID, sid, true)
+}
+
 // sendMessage queues a message for an agent.
 func (h *handlers) sendMessage(_ context.Context, r *gateway.Request) (any, error) {
 	a, err := h.getAgent(r)
@@ -162,7 +171,7 @@ func (h *handlers) sendMessage(_ context.Context, r *gateway.Request) (any, erro
 	}
 	if in.Session != "" {
 		ss, err := h.sessions.Get(in.Session)
-		if err != nil || !contains(ss.Meta().Agents, a.ID()) {
+		if err != nil || !contains(ss.Meta().Agents, a.ID()) || !h.reachable(r, in.Session) {
 			return nil, gateway.NotFound()
 		}
 	}
@@ -213,7 +222,7 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 		return nil, err
 	}
 	ss, err := h.sessions.Get(b.Session)
-	if err != nil || !contains(ss.Meta().Agents, a.ID()) {
+	if err != nil || !contains(ss.Meta().Agents, a.ID()) || !h.reachable(r, b.Session) {
 		return nil, gateway.NotFound()
 	}
 	if ss.Meta().Kind != "agent" {
