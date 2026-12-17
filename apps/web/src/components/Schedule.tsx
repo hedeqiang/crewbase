@@ -131,6 +131,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
                   <span className="small">
                     {scheduleLabel(r.schedule)} · {modeLabel(r.mode)}
                   </span>
+                  <span className="small routine-model-name" title={r.model}>{t("auto.model")} · {r.model || t("auto.modelAuto")}</span>
                 </div>
                 {manage ? (
                   <button className="tg" type="button" role="switch" aria-checked={r.enabled} disabled={!!busy} aria-label={t("auto.enabled")} onClick={() => void toggle(r)} />

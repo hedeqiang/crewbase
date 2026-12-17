@@ -87,15 +87,16 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
 /** An agent asks to set up (or change) a routine: what, when and how, in
  *  plain words. */
 function RoutineAsk({ it, name, pending, req }: { it: Extract<FeedItem, { k: "approval" }>; name: string; pending: boolean; req: ApprovalRequest }) {
-  let a: { name?: string; prompt?: string; schedule?: string; mode?: string } = {};
+  let a: { name?: string; prompt?: string; schedule?: string; mode?: string; model?: string } = {};
   try {
     const raw = it.call?.args;
-    a = typeof raw === "string" ? JSON.parse(raw) : (raw ?? {});
+    a = (typeof raw === "string" ? JSON.parse(raw) : raw) ?? {};
   } catch {
     /* the summary still says it */
   }
   const create = it.req.tool === "routine_create";
-  if (!create && !a.schedule && !a.prompt) {
+  const model = typeof a.model === "string" ? a.model.trim() : undefined;
+  if (!create && !a.schedule && !a.prompt && model === undefined) {
     // a change of name or mode only: the server's summary says it
     a = {};
   }
@@ -109,6 +110,9 @@ function RoutineAsk({ it, name, pending, req }: { it: Extract<FeedItem, { k: "ap
         <div className="rawhen">
           {a.schedule && <span className="pill blue">{scheduleLabel(a.schedule)}</span>}
           {(create || a.mode) && <span className="pill">{modeLabel(a.mode || "sandbox")}</span>}
+          <span className="small" style={{ overflowWrap: "anywhere" }}>
+            {t("auto.model")} · {model || t(!create && model === undefined ? "auto.modelUnchanged" : "auto.modelAuto")}
+          </span>
         </div>
       ) : (
         <div className="qs">{it.req.summary}</div>

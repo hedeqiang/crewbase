@@ -91,6 +91,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				}
 				var b struct {
 					Name       *string              `json:"name"`
+					Model      *string              `json:"model"`
 					Prompt     *string              `json:"prompt"`
 					Schedule   *string              `json:"schedule"`
 					Enabled    *bool                `json:"enabled"`
@@ -103,6 +104,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				out, err := s.Update(r.Params["id"], func(x *Routine) {
 					if b.Name != nil {
 						x.Name = *b.Name
+					}
+					if b.Model != nil {
+						x.Model = *b.Model
 					}
 					if b.Prompt != nil {
 						x.Prompt = *b.Prompt

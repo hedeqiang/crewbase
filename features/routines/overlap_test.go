@@ -68,7 +68,7 @@ func TestSlowRoutineDoesNotStackRuns(t *testing.T) {
 		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "NO_ISSUES")}, nil
 	}
 	otto, _ := agents.Create(agent.Spec{Name: "Otto"})
-	rt, err := svc.Create(routines.Routine{Name: "probe", Agent: otto.ID(), Prompt: "Check.", Schedule: "every 1m"})
+	rt, err := svc.Create(routines.Routine{Name: "probe", Agent: otto.ID(), Prompt: "Check.", Schedule: "every 1m", Model: "mock/probe@low"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,12 @@ func TestSlowRoutineDoesNotStackRuns(t *testing.T) {
 	}
 	t.Logf("runs=%d running=%d queued=%d", len(runs), running, len(otto.Queue()))
 	close(release)
-	agentloop.WaitIdle(otto, 3*time.Second)
+	if !agentloop.WaitIdle(otto, 3*time.Second) {
+		t.Fatal("routine still running")
+	}
+	if got := m.Requests(); len(got) != 1 || got[0].Model != "probe" || got[0].Effort != "low" {
+		t.Fatalf("expected one scheduled request to probe@low, got %+v", got)
+	}
 	if running > 1 {
 		t.Errorf("%d runs of one routine pending at once (queue %d); a slow check stacks a new run every interval", running, len(otto.Queue()))
 	}

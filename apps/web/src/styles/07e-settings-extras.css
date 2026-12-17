@@ -25,6 +25,7 @@
 .rch .g { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
 .rch .g b { font-size: var(--fs-14); font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .rch .g .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rch .g .routine-model-name { white-space: normal; overflow-wrap: anywhere; }
 .rprompt { margin: 8px 0 6px; font-size: var(--fs-13); color: var(--text2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .rmeta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 4px; }
 .rcard .acts { margin-top: 10px; align-items: center; }
@@ -38,6 +39,10 @@
 .form { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
 .fgrid { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 14px; align-items: start; margin-top: 10px; }
 .fgrid > .fl { margin: 7px 0 0; }
+.routine-model { min-width: 0; }
+.routine-model select { text-overflow: ellipsis; }
+.routine-model .small { margin-top: 4px; }
+.routine-model [role="status"] { color: var(--amber-text); }
 .fgrid > .seg, .fgrid > .ssel, .fgrid > .uchip { justify-self: start; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }
 .chip { font-size: var(--fs-12); border: 1px solid var(--border2); border-radius: var(--r-pill); padding: 0 8px; line-height: 21px; color: var(--text2); }

@@ -117,6 +117,7 @@ export default [
   ["mode.sandbox.desc", "沙箱内自由读写、装依赖、跑命令；推送、删除和对外发布仍会先问你", "Auto-runs edits, installs and commands inside the workspace sandbox; push, delete and publish still ask"],
   ["mode.host.desc", "直接在本机运行，工具操作和简报发布免逐项审批。禁止规则与管理员强制要求仍生效。", "Runs on this host without individual tool or report approvals. Blocks and mandatory administrator rules still apply."],
   ["mode.recommended", "推荐", "Recommended"],
+  ["effort.minimal", "最低", "Minimal"],
   ["effort.low", "低", "Low"],
   ["effort.medium", "中", "Medium"],
   ["effort.high", "高", "High"],

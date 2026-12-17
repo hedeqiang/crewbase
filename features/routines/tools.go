@@ -2,7 +2,6 @@ package routines
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -29,12 +28,21 @@ const (
 )
 
 type routineArgs struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Prompt   string `json:"prompt"`
-	Schedule string `json:"schedule"`
-	Mode     string `json:"mode"`
-	Enabled  *bool  `json:"enabled"`
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	Prompt   string  `json:"prompt"`
+	Schedule string  `json:"schedule"`
+	Mode     string  `json:"mode"`
+	Model    *string `json:"model"`
+	Enabled  *bool   `json:"enabled"`
+}
+
+// Omitting model preserves the selection. An explicit empty string clears it.
+func (a routineArgs) modelOr(current string) string {
+	if a.Model != nil {
+		return strings.TrimSpace(*a.Model)
+	}
+	return current
 }
 
 // Use the same normalization for the approval preview and the change.
@@ -51,6 +59,7 @@ func (a routineArgs) apply(r *Routine) {
 	if a.Mode != "" {
 		r.Mode = a.Mode
 	}
+	r.Model = a.modelOr(r.Model)
 	if a.Enabled != nil {
 		r.Enabled = *a.Enabled
 	}
@@ -124,7 +133,14 @@ func describeRoutine(r Routine) string {
 	if r.Enabled && !r.NextRun.IsZero() {
 		next = ", next " + r.NextRun.Local().Format("Mon 2006-01-02 15:04")
 	}
-	return fmt.Sprintf("%s  %s  [%s, %s, %s%s]\n    %s", r.ID, r.Name, r.Schedule, r.Mode, state, next, clipRunes(r.Prompt, 200))
+	return fmt.Sprintf("%s  %s  [%s, %s, model=%s, %s%s]\n    %s", r.ID, r.Name, r.Schedule, r.Mode, modelWords(r.Model), state, next, clipRunes(r.Prompt, 200))
+}
+
+func modelWords(model string) string {
+	if model == "" {
+		return "automatic routing"
+	}
+	return model
 }
 
 func clipRunes(s string, n int) string {
@@ -177,6 +193,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 			"prompt":   tools.Prop("string", "What to do each run, written for your future self: what to check, how, and what counts as worth reporting."),
 			"schedule": tools.Prop("string", "When: daily 08:30, weekly fri 17:00, every 2h, or a 5-field cron expression (local time; at most hourly)."),
 			"mode":     tools.Prop("string", "sandbox (default: run inside your workspace sandbox) or ask (confirm before writes and commands)."),
+			"model":    tools.Prop("string", "Optional provider/model or provider/model@effort for each run. Omit for normal routine routing."),
 		}, "name", "prompt", "schedule"),
 		Category: tools.CategoryNone,
 		Group:    "routines",
@@ -209,18 +226,18 @@ func (s *Service) registerTools(c *kernel.Context) {
 				origin = call.Session.ID()
 			}
 			r, err := s.Create(Routine{Name: strings.TrimSpace(a.Name), Agent: call.Agent, Prompt: strings.TrimSpace(a.Prompt),
-				Schedule: strings.TrimSpace(a.Schedule), Mode: mode, Enabled: true, By: "agent", Origin: origin})
+				Schedule: strings.TrimSpace(a.Schedule), Mode: mode, Model: a.modelOr(""), Enabled: true, By: "agent", Origin: origin})
 			if err != nil {
 				return tools.Errorf("%v", err), nil
 			}
-			return tools.Text(fmt.Sprintf("Routine %s created: %s, %s. Next run %s. The person can see, edit and turn it off in Settings › Automation.",
-				r.ID, r.Name, r.Schedule, r.NextRun.Local().Format("Mon 2006-01-02 15:04"))), nil
+			return tools.Text(fmt.Sprintf("Routine %s created: %s, %s, model=%s. Next run %s. The person can see, edit and turn it off in Settings › Automation.",
+				r.ID, r.Name, r.Schedule, modelWords(r.Model), r.NextRun.Local().Format("Mon 2006-01-02 15:04"))), nil
 		},
 	})
 	reg.Register(c, &tools.Tool{
 		Name:        ToolList,
 		Load:        tools.LoadDeferred,
-		Description: "List routines managed from this conversation: id, name, schedule, mode, on/off, next run, prompt.",
+		Description: "List routines managed from this conversation: id, name, schedule, mode, model, on/off, next run, prompt.",
 		Params:      tools.Schema(map[string]any{}),
 		Category:    tools.CategoryNone,
 		Group:       "routines",
@@ -240,7 +257,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 	reg.Register(c, &tools.Tool{
 		Name: ToolUpdate,
 		Load: tools.LoadDeferred,
-		Description: "Change one of your routines: its name, prompt, schedule or mode, or turn it off/on (enabled). Give only what changes. " +
+		Description: "Change one of your routines: its name, prompt, schedule, mode or model, or turn it off/on (enabled). Give only what changes. " +
 			"Changes other than turning it off are confirmed by the person.",
 		Params: tools.Schema(map[string]any{
 			"id":       tools.Prop("string", "Routine id (routine_list)."),
@@ -248,6 +265,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 			"prompt":   tools.Prop("string", "New prompt."),
 			"schedule": tools.Prop("string", "New schedule: daily 08:30, weekly fri 17:00, every 2h, or cron."),
 			"mode":     tools.Prop("string", "read-only or sandbox."),
+			"model":    tools.Prop("string", "New provider/model or provider/model@effort. An empty string restores normal routine routing. Omit to keep the current selection."),
 			"enabled":  tools.Prop("boolean", "false pauses it, true resumes it."),
 		}, "id"),
 		Category: tools.CategoryNone,
@@ -309,7 +327,14 @@ func (s *Service) registerTools(c *kernel.Context) {
 			return out, err
 		}
 		var a routineArgs
-		_ = json.Unmarshal(d.Call.Args, &a)
+		if err := d.Call.Decode(&a); err != nil {
+			return out.DenyWith("invalid arguments: " + err.Error()), nil
+		}
+		if a.Model != nil && name != ToolCancel {
+			if _, err := parseModel(a.modelOr("")); err != nil {
+				return out.DenyWith(err.Error()), nil
+			}
+		}
 		if d.Call.Session == nil {
 			return out.DenyWith("routine needs an active conversation"), nil
 		}
@@ -325,10 +350,11 @@ func (s *Service) registerTools(c *kernel.Context) {
 			}
 			revision = r.revision()
 			if name == ToolCancel {
-				out.Summary = fmt.Sprintf("Delete routine “%s” · %s", r.Name, scheduleWords(r.Schedule))
-				out.Preview = r.Prompt
+				model := modelWords(r.Model)
+				out.Summary = fmt.Sprintf("Delete routine “%s” · %s · model=%s", r.Name, scheduleWords(r.Schedule), model)
+				out.Preview = "**Model** " + model + "\n\n**What it does**\n\n" + r.Prompt
 			} else {
-				pauseOnly := a.Name == "" && a.Prompt == "" && a.Schedule == "" && a.Mode == "" && a.Enabled != nil && !*a.Enabled
+				pauseOnly := a.Name == "" && a.Prompt == "" && a.Schedule == "" && a.Mode == "" && a.Model == nil && a.Enabled != nil && !*a.Enabled
 				if pauseOnly {
 					return out, nil
 				}
@@ -340,8 +366,9 @@ func (s *Service) registerTools(c *kernel.Context) {
 				}
 				merged := r
 				a.apply(&merged)
-				out.Summary = fmt.Sprintf("Change routine “%s”: %s · %s · enabled=%t", merged.Name, scheduleWords(merged.Schedule), modeWords(merged.Mode), merged.Enabled)
-				out.Preview = "**What it does**\n\n" + merged.Prompt
+				model := modelWords(merged.Model)
+				out.Summary = fmt.Sprintf("Change routine “%s”: %s · %s · model=%s · enabled=%t", merged.Name, scheduleWords(merged.Schedule), modeWords(merged.Mode), model, merged.Enabled)
+				out.Preview = "**Model** " + model + "\n\n**What it does**\n\n" + merged.Prompt
 			}
 		} else {
 			// what the tool would refuse anyway is not asked about
@@ -349,8 +376,9 @@ func (s *Service) registerTools(c *kernel.Context) {
 			if err != nil || strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Prompt) == "" || checkAgentSchedule(a.Schedule) != nil {
 				return out, nil
 			}
-			out.Summary = fmt.Sprintf("Set up routine “%s”: %s · %s", strings.TrimSpace(a.Name), scheduleWords(a.Schedule), modeWords(mode))
-			out.Preview = "**What each run does**\n\n" + strings.TrimSpace(a.Prompt)
+			model := modelWords(a.modelOr(""))
+			out.Summary = fmt.Sprintf("Set up routine “%s”: %s · %s · model=%s", strings.TrimSpace(a.Name), scheduleWords(a.Schedule), modeWords(mode), model)
+			out.Preview = "**Model** " + model + "\n\n**What each run does**\n\n" + strings.TrimSpace(a.Prompt)
 		}
 		previous := out.Recheck
 		out.ReviewScope += "|routine:" + scope + ":" + revision

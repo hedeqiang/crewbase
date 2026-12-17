@@ -19,11 +19,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
+	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/schedule"
@@ -59,6 +61,7 @@ type Routine struct {
 	ID       string    `json:"id"` // = job id
 	Name     string    `json:"name"`
 	Agent    string    `json:"agent"`
+	Model    string    `json:"model,omitempty"` // provider/model[@effort], empty uses normal routine routing
 	Prompt   string    `json:"prompt"`
 	Schedule string    `json:"schedule"` // trigger spec or "webhook"
 	Mode     string    `json:"mode"`     // read-only | sandbox (default) | ask
@@ -156,13 +159,68 @@ func (s *Service) AcceptsInput(in agent.Input) bool {
 		return false
 	}
 	r, found := s.Get(id)
+	if (in.Model == nil && r.Model != "") || (in.Model != nil && in.Model.Full() != r.Model) {
+		return false
+	}
 	return found && r.Enabled && r.Session == in.Session && r.Agent == in.Agent && s.current(r) && r.revision() == in.Revision
 }
 
 // Only the reviewed definition, not delivery timestamps and run state.
 func (r Routine) revision() string {
-	b, _ := json.Marshal([]any{r.ID, r.Agent, r.Session, r.Scope, r.Origin, r.OriginScope, r.Name, r.Schedule, r.MissPolicy, r.Prompt, r.Mode, r.Enabled})
+	fields := []any{r.ID, r.Agent, r.Session, r.Scope, r.Origin, r.OriginScope, r.Name, r.Schedule, r.MissPolicy, r.Prompt, r.Mode, r.Enabled}
+	// Preserve the revision of already queued runs that used automatic routing.
+	if r.Model != "" {
+		fields = append(fields, r.Model)
+	}
+	b, _ := json.Marshal(fields)
 	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func parseModel(model string) (*llm.ModelRef, error) {
+	if model == "" {
+		return nil, nil
+	}
+	ref, err := llm.ParseRef(model)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(ref.Provider) != ref.Provider || strings.TrimSpace(ref.Model) != ref.Model || strings.IndexFunc(model, unicode.IsControl) >= 0 {
+		return nil, errors.New("invalid routine model, expected provider/model")
+	}
+	return &ref, nil
+}
+
+// An explicit input bypasses automatic routing. Enforce its restrictions
+// when saving the choice and again when the queued run starts.
+func (s *Service) checkModel(ctx context.Context, id, model string) error {
+	choice, err := parseModel(model)
+	if err != nil || choice == nil {
+		return err
+	}
+	ref := *choice
+	a, ok := s.agents.Get(id)
+	if !ok {
+		return fmt.Errorf("unknown agent %q", id)
+	}
+	type policy interface {
+		Allowed(*agent.Agent, llm.ModelRef) bool
+	}
+	if p, ok := kernel.Lookup[policy](s.c, agentloop.RouterKey); ok && !p.Allowed(a, ref) {
+		return errors.New("a local-only agent requires a local routine model")
+	}
+	reg, ok := kernel.Lookup[*llm.Registry](s.c, llm.ServiceKey)
+	if !ok {
+		return errors.New("model service unavailable")
+	}
+	if _, ok := reg.Get(ref.Provider); !ok || reg.ModelOff(ref) {
+		return fmt.Errorf("routine model %q is unavailable or disabled", model)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if reg.KindOf(ctx, ref) != llm.KindChat {
+		return errors.New("routines require a chat model")
+	}
+	return nil
 }
 
 // The schedule owns delivery state, the key and the active definition's
@@ -183,6 +241,9 @@ func (s *Service) Create(r Routine) (Routine, error) {
 	a, ok := s.agents.Get(r.Agent)
 	if !ok {
 		return r, fmt.Errorf("unknown agent %q", r.Agent)
+	}
+	if err := s.checkModel(context.Background(), r.Agent, r.Model); err != nil {
+		return r, err
 	}
 	if r.Mode == "" {
 		r.Mode = agent.ModeSandbox
@@ -276,6 +337,11 @@ func (s *Service) Update(id string, fn func(*Routine)) (Routine, error) {
 			return errors.New("routines cannot run in host mode")
 		}
 		cur.Mode = mode
+		if cur.Model != before.Model {
+			if err := s.checkModel(context.Background(), cur.Agent, cur.Model); err != nil {
+				return err
+			}
+		}
 		if cur.revision() == before.revision() {
 			return nil
 		}
@@ -391,6 +457,10 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 	// Leave the approved task and its requested output format last.
 	text += "\n\nTask:\n" + r.Prompt
 	in := agent.Input{ID: session.NewID("in"), Scope: r.Scope, Revision: r.revision(), Session: r.Session, Text: text, From: "routine", Mode: r.Mode, Tag: "routine:" + r.ID + ":" + f.Key}
+	in.Model, err = parseModel(r.Model)
+	if err != nil {
+		return err
+	}
 	run := Run{Routine: r.ID, Key: f.Key, Input: in.ID, Status: StatusRunning, Started: time.Now().UTC()}
 	// A fast agent may finish before Enqueue returns.
 	if _, err := ss.Append(TypeRun, a.ID(), run); err != nil {
@@ -592,7 +662,7 @@ type Config struct {
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/routines",
 	Inject:      []string{schedule.ServiceKey, agent.ServiceKey},
-	Optional:    []string{tools.ServiceKey},
+	Optional:    []string{tools.ServiceKey, llm.ServiceKey, agentloop.RouterKey},
 	Description: "Routines (quiet unless something needs attention) and the morning brief.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
@@ -622,8 +692,15 @@ var Plugin = kernel.Register(kernel.Spec{
 			return err
 		}
 		agentloop.PreStep.Use(c, func(ctx context.Context, in *agent.Input, next kernel.Next[*agent.Input, *agent.Input]) (*agent.Input, error) {
-			if strings.HasPrefix(in.Tag, "routine:") && !s.AcceptsInput(*in) {
-				return nil, errors.New("routine changed, disabled or no longer available")
+			if strings.HasPrefix(in.Tag, "routine:") {
+				if in.Model != nil {
+					if err := s.checkModel(ctx, in.Agent, in.Model.Full()); err != nil {
+						return nil, err
+					}
+				}
+				if !s.AcceptsInput(*in) {
+					return nil, errors.New("routine changed, disabled or no longer available")
+				}
 			}
 			return next(ctx, in)
 		})

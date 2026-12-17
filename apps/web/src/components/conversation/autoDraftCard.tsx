@@ -6,7 +6,7 @@ import { API, parseRef, type AutoDraft, type Routine, type WfRun, type WfStep, t
 import { t } from "../../i18n";
 import { modeLabel, shortModel } from "../../format";
 import { openSession, useStore } from "../../store";
-import { AgentSelect, ModeSeg, RoutineRuns, runPill, ScheduleField } from "../settings/Automation";
+import { AgentSelect, ModeSeg, RoutineModelField, RoutineRuns, runPill, ScheduleField } from "../settings/Automation";
 import { openAutomation, scheduleLabel } from "../scheduleUtil";
 import { usePolling } from "../../lib/usePolling";
 import { errMsg } from "../../lib/errors";
@@ -87,7 +87,7 @@ export function AutoDraftCard({ session, anchor, onClose }: { session: string; a
     setErr(null);
     try {
       if (kind === "routine" && r) {
-        const out = await API.createRoutine({ name: r.name.trim(), agent: r.agent, prompt: composePrompt(task, quiet), schedule: r.schedule.trim(), mode: r.mode, origin: session });
+        const out = await API.createRoutine({ name: r.name.trim(), agent: r.agent, model: r.model, prompt: composePrompt(task, quiet), schedule: r.schedule.trim(), mode: r.mode, origin: session });
         if (trial) await API.runRoutine(out.id);
         setMade({ kind: "routine", r: out, trial });
       } else if (w) {
@@ -177,6 +177,7 @@ export function AutoDraftCard({ session, anchor, onClose }: { session: string; a
           <input id="ad-name" className="fi sm" value={r.name} placeholder={t("auto.namePh")} onChange={(e) => setR({ ...r, name: e.target.value })} />
           <label className="fl">{t("auto.agent")}</label>
           <AgentSelect value={r.agent} onChange={(v) => setR({ ...r, agent: v })} />
+          <RoutineModelField agent={r.agent} value={r.model} onChange={(model) => setR({ ...r, model })} />
           <label className="fl" htmlFor="ad-task">
             {t("c2r.task")}
           </label>
@@ -319,6 +320,7 @@ function MadeCard({ made, anchor, onClose }: { made: Made; anchor: string; onClo
             {scheduleLabel(when)} · {who}
             {made.kind === "routine" ? " · " + modeLabel(made.r.mode) : ""}
           </span>
+          {made.kind === "routine" && <span className="small">{t("auto.model")} · {made.r.model || t("auto.modelAuto")}</span>}
         </div>
         <button className="ix" type="button" aria-label={t("common.close")} title={t("common.close")} onClick={onClose}>
           <X size={14} />

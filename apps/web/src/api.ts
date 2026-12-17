@@ -1,6 +1,7 @@
 import { getSSH, type Remote, type RemoteDraft, type RemoteResult } from "./lib/ssh";
 import type { HostChallenge, Machine, SSHCredentials } from "./lib/machines";
 import { getLang } from "./i18n";
+import { MODEL_EFFORTS } from "./format";
 import { apiFetch } from "./tunnel";
 import { type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxyView, type RelayStatus, type TaskChange, type TaskView, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhSubscriptionInput, type Working } from "./api/admin";
 import { ApiError, api, enc, getToken, tq, unauthorized } from "./api/client";
@@ -310,7 +311,7 @@ export const API = {
 
   routines: () => api<{ routines: Routine[] }>("GET", "/api/routines"),
   createRoutine: (b: Partial<Routine>) => api<Routine>("POST", "/api/routines", b),
-  patchRoutine: (id: string, b: Partial<Pick<Routine, "name" | "prompt" | "schedule" | "enabled" | "mode" | "missPolicy">>) =>
+  patchRoutine: (id: string, b: Partial<Pick<Routine, "name" | "prompt" | "schedule" | "enabled" | "mode" | "model" | "missPolicy">>) =>
     api<Routine>("PATCH", `/api/routines/${enc(id)}`, b),
   deleteRoutine: (id: string) => api("DELETE", `/api/routines/${enc(id)}`),
   missedFollowups: () => api<{ followups: Followup[] }>("GET", "/api/followups/missed"),
@@ -452,7 +453,8 @@ export function refString(r: ModelRef, withEffort = true): string {
 export function parseRef(s: string): ModelRef | null {
   let effort: string | undefined;
   const at = s.lastIndexOf("@");
-  if (at > 0) {
+  // Match llm.ParseRef. Gateway model IDs may contain suffixes such as @500k.
+  if (at > 0 && MODEL_EFFORTS.includes(s.slice(at + 1))) {
     effort = s.slice(at + 1);
     s = s.slice(0, at);
   }

@@ -106,14 +106,18 @@ func TestAgentSetsUpRoutines(t *testing.T) {
 	}
 
 	// create: confirmed, with the schedule and prompt in plain words
-	call(kai, routines.ToolCreate, map[string]any{"name": "竞品定价巡检", "prompt": "看三家竞品的定价页", "schedule": "daily 08:30"})
+	const pinned = "mock/default@high"
+	call(kai, routines.ToolCreate, map[string]any{"name": "竞品定价巡检", "prompt": "看三家竞品的定价页", "schedule": "daily 08:30", "model": " " + pinned + " "})
 	req := approve(true)
 	agentloop.WaitIdle(kai, 3*time.Second)
 	if !strings.Contains(req.Summary, "竞品定价巡检") || !strings.Contains(req.Summary, "every day at 08:30") || !strings.Contains(req.Preview, "看三家竞品的定价页") {
 		t.Fatalf("card: %q / %q", req.Summary, req.Preview)
 	}
+	if !strings.Contains(req.Summary, pinned) || !strings.Contains(req.Preview, pinned) || !strings.Contains(last(), pinned) {
+		t.Fatalf("missing model: %+v / %q", req, last())
+	}
 	list := svc.List()
-	if len(list) != 1 || list[0].Agent != kai.ID() || list[0].By != "agent" || list[0].Origin != sid(kai) || list[0].Mode != agent.ModeSandbox {
+	if len(list) != 1 || list[0].Agent != kai.ID() || list[0].By != "agent" || list[0].Origin != sid(kai) || list[0].Mode != agent.ModeSandbox || list[0].Model != pinned {
 		t.Fatalf("created %+v (result %q)", list, last())
 	}
 	id := list[0].ID
@@ -136,14 +140,14 @@ func TestAgentSetsUpRoutines(t *testing.T) {
 	// list
 	call(kai, routines.ToolList, map[string]any{})
 	agentloop.WaitIdle(kai, 3*time.Second)
-	if !strings.Contains(last(), id) || !strings.Contains(last(), "daily 08:30") {
+	if !strings.Contains(last(), id) || !strings.Contains(last(), "daily 08:30") || !strings.Contains(last(), pinned) {
 		t.Fatalf("list %q", last())
 	}
 
 	// pause: no confirmation
 	call(kai, routines.ToolUpdate, map[string]any{"id": id, "enabled": false})
 	agentloop.WaitIdle(kai, 3*time.Second)
-	if got, _ := svc.Get(id); got.Enabled || len(inbox.Pending()) != 0 {
+	if got, _ := svc.Get(id); got.Enabled || got.Model != pinned || len(inbox.Pending()) != 0 {
 		t.Fatalf("pause: %+v %q", got, last())
 	}
 
@@ -153,6 +157,37 @@ func TestAgentSetsUpRoutines(t *testing.T) {
 	agentloop.WaitIdle(kai, 3*time.Second)
 	if got, _ := svc.Get(id); got.Schedule != "weekly fri 17:00" || !got.Enabled || got.By != "agent" || !strings.Contains(req.Summary, "every Friday at 17:00") {
 		t.Fatalf("update: %+v %q", got, req.Summary)
+	}
+	if !strings.Contains(req.Preview, pinned) {
+		t.Fatalf("omitted model disappeared from preview: %q", req.Preview)
+	}
+
+	// A pause must not silently change the model or clear an override.
+	for _, model := range []string{"mock/default@low", ""} {
+		call(kai, routines.ToolUpdate, map[string]any{"id": id, "enabled": false, "model": model})
+		req = approve(false)
+		agentloop.WaitIdle(kai, 3*time.Second)
+		if got, _ := svc.Get(id); !got.Enabled || got.Model != pinned || req.Rememberable {
+			t.Fatalf("rejected pause and model change: %+v / %+v", got, req)
+		}
+	}
+	call(kai, routines.ToolUpdate, map[string]any{"id": id, "enabled": false, "model": "invalid"})
+	if !agentloop.WaitIdle(kai, 3*time.Second) || len(inbox.Pending()) != 0 {
+		t.Fatal("asked for confirmation of an invalid model")
+	}
+	if got, _ := svc.Get(id); !got.Enabled || got.Model != pinned {
+		t.Fatalf("invalid update applied: %+v", got)
+	}
+
+	// A model-only update, including a reset, is reviewed and persisted.
+	for _, tc := range []struct{ model, label string }{{"mock/default@low", "mock/default@low"}, {"", "automatic routing"}} {
+		call(kai, routines.ToolUpdate, map[string]any{"id": id, "model": tc.model})
+		req = approve(true)
+		agentloop.WaitIdle(kai, 3*time.Second)
+		if got, _ := svc.Get(id); got.Model != tc.model || !got.Enabled || !strings.Contains(req.Summary, tc.label) ||
+			!strings.Contains(req.Preview, tc.label) || !strings.Contains(last(), tc.label) {
+			t.Fatalf("model update: %+v / %+v / %q", got, req, last())
+		}
 	}
 
 	// another agent cannot see or touch it
@@ -176,18 +211,24 @@ func TestAgentSetsUpRoutines(t *testing.T) {
 		}
 	}
 	// An open approval must not authorize a changed routine.
-	call(kai, routines.ToolUpdate, map[string]any{"id": id, "schedule": "weekly mon 09:00"})
-	deadline := time.Now().Add(3 * time.Second)
-	for len(inbox.Pending()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if _, err := svc.Update(id, func(r *routines.Routine) { r.Prompt = "new instructions" }); err != nil {
-		t.Fatal(err)
-	}
-	approve(true)
-	agentloop.WaitIdle(kai, 3*time.Second)
-	if rt, _ := svc.Get(id); rt.Schedule != "weekly fri 17:00" || rt.Prompt != "new instructions" {
-		t.Fatal(rt)
+	for _, edit := range []func(*routines.Routine){
+		func(r *routines.Routine) { r.Prompt = "new instructions" },
+		func(r *routines.Routine) { r.Model = pinned },
+	} {
+		call(kai, routines.ToolUpdate, map[string]any{"id": id, "schedule": "weekly mon 09:00"})
+		deadline := time.Now().Add(3 * time.Second)
+		for len(inbox.Pending()) == 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		edited, err := svc.Update(id, edit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		approve(true)
+		agentloop.WaitIdle(kai, 3*time.Second)
+		if rt, _ := svc.Get(id); rt.Schedule != "weekly fri 17:00" || rt.Prompt != edited.Prompt || rt.Model != edited.Model {
+			t.Fatal(rt)
+		}
 	}
 	call(kai, routines.ToolCancel, map[string]any{"id": id})
 	approve(false)

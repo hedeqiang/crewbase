@@ -2,13 +2,15 @@ import "../../styles/22a-chat-to-routine.css";
 import { CatchUp, PolicyPicker, TriggerNote } from "./CatchUp";
 import { EmptyState } from "../EmptyState";
 import { Skeleton } from "../Skeleton";
-import { Activity, Suspense, useEffect, useRef, useState } from "react";
+import { Activity, Suspense, useEffect, useId, useRef, useState } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { CalendarClock, ChevronRight, Pencil, Play, Plus, Trash, X } from "lucide-react";
-import { API, type Routine, type RoutineRun } from "../../api";
+import { API, refString, type Routine, type RoutineRun } from "../../api";
 import { t, type Key } from "../../i18n";
-import { ago, modeLabel, until } from "../../format";
+import { ago, effortLabel, modeLabel, until } from "../../format";
 import { openSession, toast, toastError, useStore, refreshSchedules } from "../../store";
+import { effortsFor } from "../ModelPicker";
+import { routineModelPatch, routineModels } from "../../lib/routineModel";
 import { Avatar } from "../Avatar";
 import { Head } from "./Head";
 import { confirmDialog } from "../Confirm";
@@ -119,7 +121,7 @@ export function AgentSelect({ value, onChange }: { value: string; onChange: (v: 
     .sort((a, b) => a.name.localeCompare(b.name));
   return (
     <span className="ssel">
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <select aria-label={t("auto.agent")} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">{t("auto.pickAgent")}</option>
         {list.map((a) => (
           <option key={a.id} value={a.id}>
@@ -129,6 +131,45 @@ export function AgentSelect({ value, onChange }: { value: string; onChange: (v: 
         ))}
       </select>
     </span>
+  );
+}
+
+export function RoutineModelField({ agent, value = "", onChange }: { agent?: string; value?: string; onChange: (model: string) => void }) {
+  const id = useId();
+  const models = useStore((s) => s.models);
+  const order = useStore((s) => agent ? s.agents[agent]?.models : null);
+  const { options, localOnly, selected, base, effort } = routineModels(models, order, value);
+  const levels = selected ? effortsFor(selected.info) : [];
+  const oldEffort = !!effort && !levels.includes(effort);
+  const missing = !!models && !!value && (!selected || oldEffort);
+  return (
+    <>
+      <label className="fl" htmlFor={id}>{t("auto.model")}</label>
+      <div className="routine-model">
+        <select id={id} className="fi sm" title={value || t("auto.modelAuto")} value={selected ? base : value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">{t("auto.modelAuto")}</option>
+          {value && !selected && <option value={value} disabled>{value}</option>}
+          {options.map(({ ref, info }) => (
+            <option key={refString(ref)} value={refString(ref)}>{info.name || info.id} · {ref.provider}</option>
+          ))}
+        </select>
+        {missing && <div className="small" role="status">{t("auto.modelMissing")}</div>}
+        {localOnly && <div className="small">{t("auto.modelLocal")}</div>}
+        {models && !options.length && <div className="small">{t("auto.modelNone")}</div>}
+      </div>
+      {selected && (levels.length > 1 || oldEffort) && (
+        <>
+          <label className="fl" htmlFor={id + "-effort"}>{t("comp.effort")}</label>
+          <select id={id + "-effort"} className="fi sm" value={effort}
+            onChange={(e) => onChange(refString({ ...selected.ref, effort: e.target.value }))}>
+            {oldEffort && <option value={effort} disabled>{effortLabel(effort) || effort} · {t("rt.offline")}</option>}
+            {(levels.length ? levels : [""]).map((level) => (
+              <option key={level} value={level}>{level ? effortLabel(level) : t("effort.default")}</option>
+            ))}
+          </select>
+        </>
+      )}
+    </>
   );
 }
 
@@ -255,6 +296,7 @@ function Routines({ focus }: { focus?: string }) {
                   <span className="small">
                     {a?.name ?? r.agent} · {scheduleLabel(r.schedule)} · {modeLabel(r.mode)}
                   </span>
+                  <span className="small routine-model-name" title={r.model}>{t("auto.model")} · {r.model || t("auto.modelAuto")}</span>
                 </div>
                 <button className="tg" type="button" role="switch" aria-checked={r.enabled} aria-label={t("auto.enabled")} disabled={isBusy} onClick={() => void toggle(r)} />
               </div>
@@ -310,9 +352,13 @@ export function RoutineForm({ init, onCancel, onSaved }: { init: Partial<Routine
     }
     setBusy(true);
     try {
+      const fields: Partial<Routine> = {
+        name: f.name.trim(), prompt: f.prompt, schedule: f.schedule.trim(), mode: f.mode,
+        missPolicy: f.schedule === "webhook" ? "skip" : f.missPolicy,
+      };
       const r = isNew
-        ? await API.createRoutine({ name: f.name.trim(), agent: f.agent, prompt: f.prompt, schedule: f.schedule.trim(), mode: f.mode, missPolicy: f.schedule === "webhook" ? "skip" : f.missPolicy })
-        : await API.patchRoutine(init.id!, { name: f.name.trim(), prompt: f.prompt, schedule: f.schedule.trim(), mode: f.mode, missPolicy: f.schedule === "webhook" ? "skip" : f.missPolicy });
+        ? await API.createRoutine({ ...fields, agent: f.agent, model: f.model })
+        : await API.patchRoutine(init.id!, { ...fields, ...routineModelPatch(init.model, f.model) });
       onSaved(r, isNew);
     } catch (e) {
       setErr(errMsg(e));
@@ -328,6 +374,7 @@ export function RoutineForm({ init, onCancel, onSaved }: { init: Partial<Routine
         <input className="fi sm" aria-label={t("auto.name")} value={f.name ?? ""} placeholder={t("auto.namePh")} onChange={(e) => set({ name: e.target.value })} />
         <label className="fl">{t("auto.agent")}</label>
         {isNew && !init.agent ? <AgentSelect value={f.agent ?? ""} onChange={(v) => set({ agent: v })} /> : <AgentName id={f.agent ?? ""} />}
+        <RoutineModelField agent={f.agent} value={f.model} onChange={(model) => set({ model })} />
         <label className="fl">{t("auto.prompt")}</label>
         <textarea className="fi sm" aria-label={t("auto.prompt")} rows={3} value={f.prompt ?? ""} placeholder={t("auto.promptPh")} onChange={(e) => set({ prompt: e.target.value })} />
         <label className="fl">{t("auto.schedule")}</label>

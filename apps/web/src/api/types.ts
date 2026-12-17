@@ -992,6 +992,8 @@ export interface TriggerState {
   scheduleError?: string;
 }
 export interface Routine extends TriggerState {
+  /** provider/model[@effort]. Empty follows routine routing and the agent's settings. */
+  model?: string;
   id: string;
   name: string;
   agent: string;

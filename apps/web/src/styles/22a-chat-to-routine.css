@@ -9,7 +9,7 @@
 .c2r-h { display: flex; align-items: flex-start; gap: 10px; padding: 12px 12px 10px 14px; }
 .c2r-h .g { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
 .c2r-h .g b { font-size: var(--fs-14); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-.c2r-h .g .small { color: var(--muted); }
+.c2r-h .g .small { color: var(--muted); overflow-wrap: anywhere; }
 .c2r-i { flex: none; width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--r-8); background: var(--accent-soft); color: var(--accent-text); }
 .c2r-i.ok { background: var(--ok-soft); color: var(--ok-text); }
 
