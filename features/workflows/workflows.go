@@ -268,8 +268,18 @@ func (s *Service) checkAgentStep(st *Step) error {
 	if st.Agent == "" {
 		return fmt.Errorf("step %s: agent is required", st.ID)
 	}
-	if a, ok := s.agents.Get(st.Agent); !ok || a.IsChat() || a.Spec().Primary || a.Spec().Ephemeral {
+	// An agent that exists but may not run steps is named with the reason:
+	// "unknown agent" sends the person looking for a typo that is not there.
+	a, ok := s.agents.Get(st.Agent)
+	switch {
+	case !ok:
 		return fmt.Errorf("step %s: unknown agent %q", st.ID, st.Agent)
+	case a.Spec().Primary:
+		return fmt.Errorf("step %s: %q is your private assistant, which workflows cannot use; pick another agent", st.ID, a.Spec().Name)
+	case a.IsChat():
+		return fmt.Errorf("step %s: %q is a chat, not an agent; workflows run their steps on agents", st.ID, a.Spec().Name)
+	case a.Spec().Ephemeral:
+		return fmt.Errorf("step %s: %q is a temporary helper that will be gone when the workflow runs; pick a lasting agent", st.ID, a.Spec().Name)
 	}
 	if strings.TrimSpace(st.Prompt) == "" {
 		return fmt.Errorf("step %s: prompt is required", st.ID)

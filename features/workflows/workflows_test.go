@@ -662,3 +662,19 @@ func TestCannotReuseTruncatedPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAgentStepNotAllowedSaysWhy(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	me, err := e.agents.Create(agent.Spec{Name: "Me", Primary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.svc.Create(workflows.Workflow{Name: "x", Steps: []workflows.Step{{ID: "b", Agent: me.ID(), Prompt: "x"}}})
+	if err == nil || strings.Contains(err.Error(), "unknown agent") || !strings.Contains(err.Error(), "step b") {
+		t.Fatalf("the primary agent was blamed as unknown: %v", err)
+	}
+	_, err = e.svc.Create(workflows.Workflow{Name: "x", Steps: []workflows.Step{{ID: "b", Agent: "ghost", Prompt: "x"}}})
+	if err == nil || !strings.Contains(err.Error(), `unknown agent "ghost"`) {
+		t.Fatal(err)
+	}
+}
