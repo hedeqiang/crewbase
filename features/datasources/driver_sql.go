@@ -165,6 +165,18 @@ func resolveSQLitePath(ctx context.Context, conn ResolvedConn) (string, error) {
 // A connection can switch between files with identical names and timestamps.
 // Keep separate paths so in-flight queries cannot open another file's cache.
 func csvCachePath(root, id, path string) string {
+	key := sha256.Sum256([]byte(id + "\x00" + path + "\x00" + csvImportVersion))
+	return filepath.Join(root, "datasources", "csv", fmt.Sprintf("%x.sqlite", key))
+}
+
+// csvImportVersion is part of the cache name. A cache is otherwise rebuilt
+// only when the CSV changes, so one imported under older rules (codes and
+// phone numbers stored as INTEGER, the latter unmasked) would be served for
+// good. Change it whenever the import decides types differently.
+const csvImportVersion = "2"
+
+// oldCSVCachePath is where the import before csvImportVersion kept its cache.
+func oldCSVCachePath(root, id, path string) string {
 	key := sha256.Sum256([]byte(id + "\x00" + path))
 	return filepath.Join(root, "datasources", "csv", fmt.Sprintf("%x.sqlite", key))
 }
@@ -184,6 +196,7 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 	if dbSt, err := os.Stat(dbPath); err == nil && dbSt.ModTime().Equal(st.ModTime()) {
 		return dbPath, nil
 	}
+	_ = os.Remove(oldCSVCachePath(dataRoot, id, csvPath))
 
 	f, err := os.Open(csvPath)
 	if err != nil {

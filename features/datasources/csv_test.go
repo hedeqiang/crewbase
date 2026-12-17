@@ -245,3 +245,40 @@ func TestExportOfATruncatedResultSaysTheFileIsPartial(t *testing.T) {
 		t.Fatalf("complete export: %+v %v", res, err)
 	}
 }
+
+// A cache built by the earlier import (phone numbers as INTEGER) must not
+// outlive the upgrade just because the CSV itself has not changed.
+func TestCSVCacheFromAnOlderImportIsRebuilt(t *testing.T) {
+	root := t.TempDir()
+	svc, err := NewService(root, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	p := filepath.Join(t.TempDir(), "c.csv")
+	if err := os.WriteFile(p, []byte("联系方式\n13800138000\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "c", Driver: DriverSQLite, CSVPath: p, AutoMaskPII: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// what the earlier import left: same mtime as the CSV, other content
+	old := oldCSVCachePath(root, ds.ID, p)
+	if err := os.MkdirAll(filepath.Dir(old), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(old, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(p)
+	_ = os.Chtimes(old, st.ModTime(), st.ModTime())
+
+	res, err := svc.ExecuteQuery(t.Context(), ds.ID, QueryRequest{Query: "SELECT * FROM c"}, "user:test", "", "", "")
+	if err != nil || fmt.Sprint(res.Rows) != "[[138****8000]]" {
+		t.Fatalf("%v, %v", res, err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("the old cache is left behind: %v", err)
+	}
+}
