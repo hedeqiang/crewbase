@@ -480,6 +480,41 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 	return err
 }
 
+// interrupted is the summary of a run that a restart cut off.
+const interrupted = "interrupted: Crewbase stopped during this check, so it did not finish; run it again"
+
+// closeInterrupted ends the runs a previous process left "running". A
+// routine's turn is not picked up again after a restart (only conversations
+// are), so nothing else would ever close them: the history would show a
+// check in progress for ever and the brief would never mention that it did
+// not happen. A run whose input is still waiting in the agent's queue was
+// not started yet and will run as usual.
+func (s *Service) closeInterrupted() {
+	for _, r := range s.List() {
+		runs, err := s.Runs(r.ID)
+		if err != nil {
+			continue
+		}
+		a, known := s.agents.Get(r.Agent)
+		for _, run := range runs {
+			if run.Status != StatusRunning {
+				continue
+			}
+			if known && (a.CurrentInput() == run.Input || slices.ContainsFunc(a.Queue(), func(q agent.Input) bool { return q.ID == run.Input })) {
+				continue
+			}
+			ss, err := s.agents.Sessions().Get(r.Session)
+			if err != nil {
+				break
+			}
+			run.Status, run.Summary, run.Ended = StatusFailed, interrupted, time.Now().UTC()
+			if _, err := ss.Append(TypeRun, r.Agent, run); err != nil {
+				s.c.Log().Error("record interrupted routine", "input", run.Input, "err", err)
+			}
+		}
+	}
+}
+
 // pendingRun finds the original start in the tail of the log. Completing
 // one check does not need to decode and allocate the entire run history.
 func (s *Service) pendingRun(in agent.Input) (*session.Session, Run) {
@@ -704,6 +739,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 			return next(ctx, in)
 		})
+		s.closeInterrupted()
 		s.sched.Handle(c, "routine", s.fire)
 		s.sched.Handle(c, "brief", s.deliverBrief)
 		agentloop.TurnEnded.Listen(c, s.onTurnEnd)
