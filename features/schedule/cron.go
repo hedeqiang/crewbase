@@ -21,8 +21,38 @@ func (s Spec) String() string { return s.raw }
 // MinInterval is the smallest allowed gap between two firings.
 const MinInterval = 60 * time.Second
 
+// Forms lists the schedules a person can write. Every parse error ends
+// with it: a mistyped schedule usually means the person does not know the
+// accepted forms, and Go's own errors ("time: invalid duration") do not
+// tell them.
+const Forms = `daily HH:MM, weekly mon HH:MM, every 30m, at 2026-12-18 09:00, a 5-field cron such as "0 9 * * 1-5", or webhook`
+
 // Parse parses a trigger spec.
 func Parse(raw string) (Spec, error) {
+	s, err := parse(raw)
+	if err != nil {
+		return s, fmt.Errorf("%v (use %s)", err, Forms)
+	}
+	return s, nil
+}
+
+// atLayouts are the times "at" accepts. Without a zone the time is local:
+// that is what a person means when they type 2026-12-18 09:00.
+var atLayouts = []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04"}
+
+func parseAt(v string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, v); err == nil {
+		return t, nil
+	}
+	for _, l := range atLayouts {
+		if t, err := time.ParseInLocation(l, v, time.Local); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("%q is not a date and time such as 2026-12-18 09:00", v)
+}
+
+func parse(raw string) (Spec, error) {
 	raw = strings.TrimSpace(raw)
 	s := Spec{raw: raw}
 	fields := strings.Fields(raw)
@@ -32,11 +62,11 @@ func Parse(raw string) (Spec, error) {
 	switch strings.ToLower(fields[0]) {
 	case "every":
 		if len(fields) != 2 {
-			return s, fmt.Errorf("want: every <duration>")
+			return s, fmt.Errorf("every needs one length of time, such as every 30m")
 		}
 		d, err := time.ParseDuration(fields[1])
 		if err != nil {
-			return s, err
+			return s, fmt.Errorf("%q is not a length of time such as 30m or 2h", fields[1])
 		}
 		if d < MinInterval {
 			return s, fmt.Errorf("interval %s is below the minimum of %s", d, MinInterval)
@@ -44,10 +74,10 @@ func Parse(raw string) (Spec, error) {
 		s.every = d
 		return s, nil
 	case "at":
-		if len(fields) != 2 {
-			return s, fmt.Errorf("want: at <RFC3339 time>")
+		if len(fields) != 2 && len(fields) != 3 {
+			return s, fmt.Errorf("at needs one date and time, such as at 2026-12-18 09:00")
 		}
-		t, err := time.Parse(time.RFC3339, fields[1])
+		t, err := parseAt(strings.Join(fields[1:], " "))
 		if err != nil {
 			return s, err
 		}
@@ -55,7 +85,7 @@ func Parse(raw string) (Spec, error) {
 		return s, nil
 	case "daily":
 		if len(fields) != 2 {
-			return s, fmt.Errorf("want: daily HH:MM")
+			return s, fmt.Errorf("daily needs one time, such as daily 09:30")
 		}
 		h, m, err := hhmm(fields[1])
 		if err != nil {
@@ -66,7 +96,7 @@ func Parse(raw string) (Spec, error) {
 		return s, nil
 	case "weekly":
 		if len(fields) != 3 || len(fields[1]) < 3 {
-			return s, fmt.Errorf("want: weekly <mon|tue|...> HH:MM")
+			return s, fmt.Errorf("weekly needs a weekday and a time, such as weekly mon 09:30")
 		}
 		wd, ok := weekdays[strings.ToLower(fields[1])[:3]]
 		if !ok {
@@ -79,6 +109,11 @@ func Parse(raw string) (Spec, error) {
 		c, _ := parseCron(fmt.Sprintf("%d %d * * %d", m, h, wd))
 		s.cron = c
 		return s, nil
+	}
+	// A word that is none of the above is not a broken cron expression:
+	// say the schedule is unknown rather than count its fields.
+	if r := fields[0][0]; r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' {
+		return s, fmt.Errorf("unknown schedule %q", raw)
 	}
 	c, err := parseCron(raw)
 	if err != nil {
@@ -126,7 +161,7 @@ type cron struct {
 func parseCron(expr string) (*cron, error) {
 	f := strings.Fields(expr)
 	if len(f) != 5 {
-		return nil, fmt.Errorf("cron needs 5 fields (min hour dom mon dow), got %d", len(f))
+		return nil, fmt.Errorf("a cron schedule has 5 fields (minute hour day month weekday), %q has %d", expr, len(f))
 	}
 	var c cron
 	var err error

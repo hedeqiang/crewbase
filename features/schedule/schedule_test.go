@@ -3,6 +3,7 @@ package schedule
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -235,5 +236,43 @@ func TestLateCronTickRespectsMinInterval(t *testing.T) {
 	s.Tick(t.Context())
 	if len(times) != 2 || times[1].Sub(times[0]) != MinInterval {
 		t.Fatalf("expected the next delivery after one minute: %v", times)
+	}
+}
+
+func TestParseErrorsNameTheForms(t *testing.T) {
+	for _, bad := range []string{"every banana", "weekdays 09:30", "at tomorrow", "daily 9", "* * *"} {
+		_, err := Parse(bad)
+		if err == nil {
+			t.Fatalf("%q should fail", bad)
+		}
+		msg := err.Error()
+		if strings.Contains(msg, "time:") || strings.Contains(msg, "parsing time") || strings.Contains(msg, "2006-01-02") {
+			t.Errorf("%q: Go internals in %q", bad, msg)
+		}
+		for _, form := range []string{"daily HH:MM", "weekly mon HH:MM", "every 30m", "cron", "webhook", "at "} {
+			if !strings.Contains(msg, form) {
+				t.Errorf("%q: %q does not offer %q", bad, msg, form)
+			}
+		}
+	}
+	if _, err := Parse("every banana"); !strings.Contains(err.Error(), `"banana"`) {
+		t.Errorf("the wrong part is not named: %v", err)
+	}
+}
+
+func TestAtWithoutZoneIsLocal(t *testing.T) {
+	want := time.Date(2026, 12, 18, 9, 0, 0, 0, time.Local)
+	for _, spec := range []string{"at 2026-12-18T09:00:00", "at 2026-12-18T09:00", "at 2026-12-18 09:00", "at 2026-12-18 09:00:00"} {
+		sp, err := Parse(spec)
+		if err != nil {
+			t.Fatalf("%s: %v", spec, err)
+		}
+		if got := sp.Next(want.Add(-time.Hour)); !got.Equal(want) {
+			t.Errorf("%s: got %s want %s", spec, got, want)
+		}
+	}
+	sp, err := Parse("at 2026-12-18T09:00:00Z")
+	if err != nil || !sp.Next(time.Time{}).Equal(time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)) {
+		t.Fatal(sp, err)
 	}
 }
