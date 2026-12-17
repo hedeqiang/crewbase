@@ -636,3 +636,65 @@ func TestResendDoesNotHideAMessageSentMeanwhile(t *testing.T) {
 		t.Fatalf("resend (%d) hid the message sent meanwhile; the model sees: %s", code, got)
 	}
 }
+
+// Deleting a branch ends the work in it: the turn running there stops and
+// the messages still waiting for it are withdrawn. Nobody can read or stop
+// a deleted conversation, so work left there would only hold the agent up.
+func TestDeleteSessionStopsItsWork(t *testing.T) {
+	base, h := start(t)
+	do(t, base, tok, "POST", "/api/agents", map[string]any{"name": "Kai"})
+	a, _ := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Get("kai")
+	st := kernel.Use[*session.Store](h.Root(), session.ServiceKey)
+	if code, out := do(t, base, tok, "POST", "/api/agents/kai/messages", map[string]any{"text": "one"}); code != 200 {
+		t.Fatal(code, out)
+	}
+	agentloop.WaitIdle(a, 5*time.Second)
+	code, out := do(t, base, tok, "POST", "/api/sessions/"+a.Spec().Session+"/fork", map[string]any{})
+	if code != 200 {
+		t.Fatal(code, out)
+	}
+	fork := out["meta"].(map[string]any)["id"].(string)
+	ad, _ := kernel.Use[*llm.Registry](h.Root(), llm.ServiceKey).Get("mock")
+	ad.(*mock.Adapter).SetDelay(30 * time.Second)
+	for _, text := range []string{"slow", "waiting"} {
+		if code, out := do(t, base, tok, "POST", "/api/agents/kai/messages", map[string]any{"session": fork, "text": text, "queue": true}); code != 200 {
+			t.Fatal(code, out)
+		}
+	}
+	if code, out := do(t, base, tok, "POST", "/api/agents/kai/messages", map[string]any{"text": "elsewhere", "queue": true}); code != 200 {
+		t.Fatal(code, out)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for a.CurrentInput() == "" && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cur := a.CurrentInput()
+	if code, out := do(t, base, tok, "DELETE", "/api/sessions/"+fork, nil); code != 200 {
+		t.Fatal(code, out)
+	}
+	ss, _ := st.Get(fork)
+	var te agentloop.TurnEnd
+	deadline = time.Now().Add(2 * time.Second)
+	for te.InputID != cur && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+		if e, ok := ss.Last(session.TypeTurnEnd); ok {
+			_ = e.Decode(&te)
+		}
+	}
+	if te.InputID != cur || te.Status != "cancelled" {
+		t.Fatalf("the turn in the deleted branch kept running (last turn end %+v)", te)
+	}
+	for _, in := range a.Queue() {
+		if in.Session == fork {
+			t.Fatalf("a message still waits for the deleted branch: %+v", in)
+		}
+	}
+	// work for other conversations is left alone
+	ad.(*mock.Adapter).SetDelay(0)
+	agentloop.WaitIdle(a, 5*time.Second)
+	main, _ := a.Session()
+	var m session.UserMessage
+	if u, _ := main.Last(session.TypeUserMessage); u.Decode(&m) != nil || m.Text != "elsewhere" {
+		t.Fatalf("the message for the other conversation was lost: %+v", m)
+	}
+}

@@ -105,5 +105,15 @@ func (h *handlers) deleteSession(_ context.Context, r *gateway.Request) (any, er
 		return nil, gateway.BadRequest("%v", err)
 	}
 	h.ssh.CloseMatching("", id)
+	// Nobody can read or stop a deleted conversation: end the work in it,
+	// or the agent goes on acting there and keeps its other chats waiting.
+	for _, a := range h.agents.List() {
+		for _, in := range a.Queue() {
+			if in.Session == id {
+				a.Cancel(in.ID)
+			}
+		}
+		a.StopIn(id)
+	}
 	return map[string]any{"ok": true}, nil
 }
