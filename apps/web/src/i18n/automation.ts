@@ -148,7 +148,7 @@ export default [
   ["auto.prompt", "要做什么", "What to do"],
   ["auto.promptPh", "例如：看一下竞品定价页是否有变化，没有变化回复 NO_ISSUES", "e.g. Check whether the competitor pricing page has changed; if not, reply NO_ISSUES"],
   ["auto.schedule", "触发", "Trigger"],
-  ["auto.scheduleHint", "格式：daily HH:MM、weekly mon HH:MM、every 30m、5 段 cron，或 webhook", "Format: daily HH:MM, weekly mon HH:MM, every 30m, a 5-field cron, or webhook"],
+  ["auto.scheduleHint", "格式：daily HH:MM、weekly mon HH:MM、every 30m、at 2026-12-18 09:00（只跑一次）、5 段 cron，或 webhook", "Format: daily HH:MM, weekly mon HH:MM, every 30m, at 2026-12-18 09:00 (once), a 5-field cron, or webhook"],
   ["auto.modeHint", "巡检不能使用完全访问。", "Checks cannot use host permissions."],
   ["auto.required", "名称、Agent、内容和触发都要填", "Name, agent, content and trigger are all required"],
   ["auto.create", "创建", "Create"],
