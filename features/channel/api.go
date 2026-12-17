@@ -121,7 +121,15 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				if err != nil {
 					return nil, gateway.BadRequest("%v", err)
 				}
-				res, err := s.post(r.Params["id"], b.Text, b.From, "", b.Reply, use, b.Expected)
+				isOwner := r.LocalOwner()
+				if !isOwner {
+					if acc, ok := kernel.Lookup[interface{ ChatOwner(string) string }](c, "access"); ok {
+						isOwner = acc.ChatOwner(r.DeviceID) == ""
+					} else {
+						isOwner = r.DeviceID == ""
+					}
+				}
+				res, err := s.postFrom(r.Params["id"], b.Text, b.From, "", b.Reply, use, b.Expected, isOwner)
 				// A preview-aware client can show partial delivery by name.
 				// Older clients and all-failed posts still get an error.
 				if err != nil && (b.Expected == nil || len(res.Agents) == 0) {

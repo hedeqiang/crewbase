@@ -304,6 +304,10 @@ func (s *Service) PostCapped(id, text, from, mode string) (PostResult, error) {
 }
 
 func (s *Service) post(id, text, from, mode string, reply *session.Quote, use []session.Invoke, expected []string) (PostResult, error) {
+	return s.postFrom(id, text, from, mode, reply, use, expected, false)
+}
+
+func (s *Service) postFrom(id, text, from, mode string, reply *session.Quote, use []session.Invoke, expected []string, ownerConfirmed bool) (PostResult, error) {
 	ss, err := s.channel(id)
 	if err != nil {
 		return PostResult{}, err
@@ -320,17 +324,20 @@ func (s *Service) post(id, text, from, mode string, reply *session.Quote, use []
 		return PostResult{}, errors.New("channel recipients changed; check the recipients and send again")
 	}
 	if len(targets) > 1 {
-		return s.postMany(ss, id, text, from, mode, targets, reply, use)
+		return s.postMany(ss, id, text, from, mode, targets, reply, use, ownerConfirmed)
 	}
 	target := targets[0]
 	a, ok := s.agents.Get(target)
 	if !ok {
 		return PostResult{}, fmt.Errorf("channel member %q is not available", target)
 	}
+	if a.Spec().LocalAgent != "" && !ownerConfirmed {
+		return PostResult{}, errors.New("local CLI agents belong to the host owner only")
+	}
 	if State(ss) == StatePaused {
 		_ = s.setState(ss, StateActive, from)
 	}
-	in, err := a.Enqueue(agent.Input{Session: id, Text: text, From: from, Reply: reply, Use: use, Mode: mode})
+	in, err := a.Enqueue(agent.Input{Session: id, Text: text, From: from, Reply: reply, Use: use, Mode: mode, OwnerConfirmed: ownerConfirmed})
 	if err != nil {
 		return PostResult{}, err
 	}
@@ -348,7 +355,7 @@ func (s *Service) post(id, text, from, mode string, reply *session.Quote, use []
 
 // postMany gives one message to several mentioned members: it is recorded
 // once (addressed to all of them) and each gets it as its own task.
-func (s *Service) postMany(ss *session.Session, id, text, from, mode string, targets []string, reply *session.Quote, use []session.Invoke) (PostResult, error) {
+func (s *Service) postMany(ss *session.Session, id, text, from, mode string, targets []string, reply *session.Quote, use []session.Invoke, ownerConfirmed bool) (PostResult, error) {
 	// recorded once, now: what the picks stand for is filled in first (for
 	// the first member named; each sees the same message)
 	if len(use) > 0 || strings.HasPrefix(text, "/") {
@@ -382,8 +389,10 @@ func (s *Service) postMany(ss *session.Session, id, text, from, mode string, tar
 		var err error
 		if !ok {
 			err = errors.New("member unavailable")
+		} else if a.Spec().LocalAgent != "" && !ownerConfirmed {
+			err = errors.New("local CLI agents belong to the host owner only")
 		} else {
-			_, err = a.Enqueue(agent.Input{ID: inputs[target], Session: id, Text: text, From: from, Logged: true, Mode: mode})
+			_, err = a.Enqueue(agent.Input{ID: inputs[target], Session: id, Text: text, From: from, Logged: true, Mode: mode, OwnerConfirmed: ownerConfirmed})
 		}
 		if err != nil {
 			res.Failed = append(res.Failed, target)

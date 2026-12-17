@@ -76,8 +76,13 @@ function makeTab(kind: PanelTab, opts?: { file?: string; title?: string }): Work
   return { id: kind, kind, title: opts?.title };
 }
 
-function sanitizeKind(k: PanelTab, chat: boolean, desktopTier: boolean, docsOn: boolean): PanelTab {
-  if ((!desktopTier && (k === "files" || k === "terminal")) || (chat && (k === "files" || k === "code" || k === "terminal" || k === "library" || k === "schedule" || k === "docs")) || (k === "docs" && !docsOn)) {
+function sanitizeKind(k: PanelTab, plainChat: boolean, localAgent: boolean, desktopTier: boolean, docsOn: boolean): PanelTab {
+  if (
+    (!desktopTier && (k === "files" || k === "terminal")) ||
+    (plainChat && (k === "files" || k === "code" || k === "terminal" || k === "library" || k === "schedule" || k === "docs")) ||
+    (localAgent && k === "schedule") ||
+    (k === "docs" && !docsOn)
+  ) {
     return "agent";
   }
   return k;
@@ -103,8 +108,9 @@ export function Panel() {
 
   const sessionKey = current ?? agent?.session ?? "";
   const remote = useSSH(sessionKey);
-  const chat = agent?.kind === "chat";
-  const view: PanelTab = sanitizeKind(tab, !!chat, desktopTier, docsOn);
+  const chat = agent?.kind === "chat" && !agent?.localAgent;
+  const hasLocal = !!agent?.localAgent;
+  const view: PanelTab = sanitizeKind(tab, !!chat, hasLocal, desktopTier, docsOn);
 
   const [tabState, setTabState] = useState<SessionTabState>(() => {
     const existing = sessionKey ? sessionTabsCache.get(sessionKey) : undefined;
@@ -191,9 +197,9 @@ export function Panel() {
     const pluginKeys = new Set(pluginTabs.map((c) => "ui:" + c.key));
     return tabState.tabs.filter((item) => {
       if (item.kind.startsWith("ui:")) return pluginKeys.has(item.kind);
-      return sanitizeKind(item.kind, !!chat, desktopTier, docsOn) === item.kind;
+      return sanitizeKind(item.kind, !!chat, hasLocal, desktopTier, docsOn) === item.kind;
     });
-  }, [tabState.tabs, pluginTabs, chat, desktopTier, docsOn]);
+  }, [tabState.tabs, pluginTabs, chat, hasLocal, desktopTier, docsOn]);
 
   const listOpen = useStore((s) => s.listOpen);
   const activeTab = validTabs.find((x) => x.id === tabState.activeId) ?? validTabs[0] ?? { id: "new:0", kind: "new" as PanelTab };

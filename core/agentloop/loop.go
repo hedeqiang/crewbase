@@ -66,10 +66,24 @@ type Hydrator interface {
 }
 
 const (
-	RouterKey      = "router"
-	CompactionKey  = "compaction"
-	AttachmentsKey = "attachments"
+	RouterKey         = "router"
+	CompactionKey     = "compaction"
+	AttachmentsKey    = "attachments"
+	ExternalRunnerKey = "agent.external"
 )
+
+// ExternalTurnResult summarizes one turn executed by an ExternalRunner.
+type ExternalTurnResult struct {
+	Answer     string
+	StopReason string
+	Steps      int
+}
+
+// ExternalRunner executes turns for agents bound to an external local CLI
+// runtime (agent.Spec.LocalAgent != ""), keeping local CLIs outside llm.Registry.
+type ExternalRunner interface {
+	RunTurn(ctx context.Context, disp kernel.Dispatcher, a *agent.Agent, ss *session.Session, in agent.Input, localAgent string) (ExternalTurnResult, error)
+}
 
 // Turn/step payloads (also session events).
 type TurnStart struct {
@@ -442,6 +456,62 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	}
 
 	nameChat(a, in.Text)
+
+	localTarget := a.Spec().LocalAgent
+	if in.LocalAgent != "" && in.Model == nil {
+		localTarget = in.LocalAgent
+	} else if in.Model != nil && in.Model.Provider != "" && in.Model.Provider != "local" {
+		localTarget = ""
+	}
+	if localTarget != "" {
+		if in.Remote != "" {
+			finish(TurnEnd{Status: "rejected", Error: "本机 Agent 仅支持在本机目录运行，请先断开 SSH 远端工作区。"})
+			return
+		}
+		runner, ok := kernel.Lookup[ExternalRunner](l.c, ExternalRunnerKey)
+		if !ok {
+			finish(TurnEnd{Status: "failed", Error: "本机 Agent 驱动服务未启用。"})
+			return
+		}
+		localRef := llm.ModelRef{Provider: "local", Model: localTarget}
+		if state.answer == nil && !state.stop {
+			if _, err := ss.Append(session.TypeTurnStart, a.ID(), TurnStart{Input: in.ID, Model: localRef, Tag: in.Tag}); err != nil {
+				finish(TurnEnd{Status: "failed", Error: "could not record turn start: " + err.Error()})
+				return
+			}
+		}
+		TurnStarted.Emit(d, TurnStartEvent{Agent: a, Session: ss, Input: in})
+		if state.stop {
+			v := l.verify(ctx, a, ss, in, "")
+			if v != nil && !v.Passed {
+				finish(TurnEnd{Status: "blocked", Verification: v, Error: "缺少验收证据，任务未完成。"})
+				return
+			}
+			finish(TurnEnd{Status: "completed", StopReason: "stop_turn", Verification: v})
+			return
+		}
+		res, runErr := runner.RunTurn(ctx, d, a, ss, in, localTarget)
+		stCount := max(1, res.Steps)
+		if runErr != nil {
+			if ctx.Err() != nil {
+				finish(TurnEnd{Status: l.stopStatus(parent), Steps: stCount})
+				return
+			}
+			finish(TurnEnd{Status: "failed", Error: runErr.Error(), Steps: stCount, StopReason: res.StopReason})
+			return
+		}
+		v := l.verify(ctx, a, ss, in, res.Answer)
+		if v != nil && !v.Passed {
+			finish(TurnEnd{Status: "blocked", Steps: stCount, StopReason: res.StopReason, Verification: v, Error: "缺少验收证据，任务未完成。"})
+			return
+		}
+		stopReason := res.StopReason
+		if stopReason == "" {
+			stopReason = "end_turn"
+		}
+		finish(TurnEnd{Status: "completed", Steps: stCount, StopReason: stopReason, Verification: v})
+		return
+	}
 
 	ref, ok := l.selectModel(a, in)
 	if !ok {

@@ -19,10 +19,11 @@ export interface Draft {
   folder: string;
   model: ModelRef | null;
   effort: string;
+  localAgent: string;
 }
 
 export function emptyDraft(): Draft {
-  return { name: "", role: "", desc: "", color: COLORS[0], shape: "sq", face: "eyes", avatar: "", vendor: "", mode: teamMode("sandbox"), sharedWorkspace: "", folder: "", model: null, effort: "" };
+  return { name: "", role: "", desc: "", color: COLORS[0], shape: "sq", face: "eyes", avatar: "", vendor: "", mode: teamMode("sandbox"), sharedWorkspace: "", folder: "", model: null, effort: "", localAgent: "" };
 }
 
 export function usePreferredModel(): ModelRef | null {

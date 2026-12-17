@@ -52,6 +52,10 @@ var Plugin = kernel.Register(kernel.Spec{
 		if err := c.Provide(ServiceKey, s); err != nil {
 			return err
 		}
+		if err := c.Provide(agent.WorktreeBinderKey, agent.WorktreeBinder(s)); err != nil {
+			return err
+		}
+		agent.Deleted.Listen(c, s.cleanupDeletedAgent)
 		s.registerTools(c, kernel.Use[*tools.Registry](c, tools.ServiceKey))
 		s.registerPRTools(c, kernel.Use[*tools.Registry](c, tools.ServiceKey))
 		vcs.AllocateWorkspace.Listen(c, s.allocate)

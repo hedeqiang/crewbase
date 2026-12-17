@@ -120,7 +120,7 @@ const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting 
         onClick={() => openSession(a.session)}
         onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: a })}
       >
-        <Avatar agent={a} size={32} status={!isChat(a)} />
+        <Avatar agent={a} size={32} status={!isChat(a) || !!a.localAgent} />
         <span className="ct">
           <span className="l1">
             <b>{isChat(a) ? chatTitle(a, topic) : a.name}</b>

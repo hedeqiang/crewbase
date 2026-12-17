@@ -161,7 +161,17 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
           <>
             <Avatar agent={agent} size={24} />
             <b className="nm">{isChat(agent) ? chatTitle(agent, summaries[agent.session]?.topic) : agent.name}</b>
-            {isChat(agent) ? <span className="role">{t("chat.blankTag")}</span> : agent.role && <span className="role">{agent.role}</span>}
+            {isChat(agent) ? (
+              <span className="role">
+                {agent.localAgent
+                  ? agent.worktreeBranch
+                    ? `${t("la.badge")} · ${agent.worktreeBranch}`
+                    : t("la.badge")
+                  : t("chat.blankTag")}
+              </span>
+            ) : (
+              agent.role && <span className="role">{agent.role}</span>
+            )}
             {state && (
               <span className={"hst " + state.cls}>
                 <i />

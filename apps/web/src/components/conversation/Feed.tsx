@@ -551,14 +551,18 @@ export function Feed({
         </div>
       )}
       {loading && items.length === 0 && <Skeleton kind="chat" />}
-      {!loading && !channel && agent.kind === "chat" && hidden === 0 && <ChatOpening agent={agent} empty={items.length === 0} />}
-      {!loading && items.length === 0 && !channel && agent.kind !== "chat" && (
+      {!loading && !channel && agent.kind === "chat" && !agent.localAgent && hidden === 0 && <ChatOpening agent={agent} empty={items.length === 0} />}
+      {!loading && items.length === 0 && !channel && (agent.kind !== "chat" || !!agent.localAgent) && (
         <div className="feedintro">
           <Avatar agent={agent} size={56} />
-          <b>{agent.kind === "chat" ? t("chat.plainEmpty") : t("chat.empty", { name: agent.name })}</b>
+          <b>{agent.kind === "chat" && agent.localAgent ? speaker(agent) : agent.name}</b>
           {/* the role says what it is for; a folder only when the person chose one */}
           {agent.role && agent.kind !== "chat" && <span className="small">{agent.role}</span>}
-          <span className="small">{agent.kind === "chat" ? t("chat.plainEmptyDesc") : agent.sharedWorkspace ? t("chat.emptyInDir", { dir: shortPath(agent.sharedWorkspace) }) : t("chat.emptyDesc")}</span>
+          {(agent.projectRoot || agent.sharedWorkspace) ? (
+            <span className="small">{t("chat.emptyInDir", { dir: shortPath(agent.projectRoot || agent.sharedWorkspace!) })}</span>
+          ) : (
+            agent.kind !== "chat" && !agent.localAgent && <span className="small">{t("chat.emptyDesc")}</span>
+          )}
         </div>
       )}
       {!loading && channel && !items.some((i) => i.k === "user" || i.k === "agent" || i.k === "turn") && (

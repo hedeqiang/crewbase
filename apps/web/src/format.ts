@@ -188,11 +188,23 @@ export function userProvider(id: string) {
   return userProviders.get(id);
 }
 
+const LOCAL_AGENT_LABELS: Record<string, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+};
+
+export function localAgentLabel(id: string): string {
+  return LOCAL_AGENT_LABELS[id] || id;
+}
+
 export function providerName(id: string): string {
+  if (id === "local") return t("la.badge");
   return userProvider(id)?.name || PROVIDER_NAMES[id] || id.replace(/(^|-)(\w)/g, (_, a, b) => (a ? " " : "") + b.toUpperCase());
 }
 
 export function modelLabel(models: ModelsResponse | null, r: ModelRef): string {
+  if (r.provider === "local") return localAgentLabel(r.model);
   const m = findModel(models, r);
   if (m?.name) return m.name;
   return `${providerName(r.provider)} · ${r.model}`;
@@ -231,6 +243,7 @@ export function exhaustedHint(ex: { until: string; reason: string }): string {
 
 /** The model the agent would use next (first non-exhausted in its order). */
 export function activeModel(models: ModelsResponse | null, a: AgentView | undefined): ModelRef | null {
+  if (a?.localAgent) return { provider: "local", model: a.localAgent };
   const order = a?.models ?? [];
   // a provider that is gone or a model switched off is skipped, as the
   // router does
@@ -324,6 +337,7 @@ export function sinceLabel(iso: string, now = Date.now()): string {
 /** Model display name without the provider / gateway suffix, e.g.
  *  "GPT-6.1 Sol · AlchemyPay-OpenAI" → "GPT-6.1 Sol". */
 export function shortModel(models: ModelsResponse | null, r: ModelRef): string {
+  if (r.provider === "local") return localAgentLabel(r.model);
   const m = findModel(models, r);
   const name = m?.name || r.model.split("/").pop() || r.model;
   return tidyModelName(name.split(" · ")[0].replace(/\s*\((?:via|through)[^)]*\)\s*$/i, "").trim());

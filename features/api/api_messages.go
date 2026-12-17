@@ -33,7 +33,8 @@ type sendBody struct {
 	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
 	Deliverables       []string `json:"deliverables,omitempty"`
 	Text               string   `json:"text"`
-	Model              string   `json:"model,omitempty"` // provider/model[@effort]
+	Model              string   `json:"model,omitempty"`      // provider/model[@effort]
+	LocalAgent         string   `json:"localAgent,omitempty"` // codex | antigravity | claude-code
 	Session            string   `json:"session,omitempty"`
 	From               string   `json:"from,omitempty"`
 	Front              bool     `json:"front,omitempty"`
@@ -55,11 +56,12 @@ type sendBody struct {
 // agent; Text unset regenerates (that message and the ones after it are
 // sent again as they were), Text set edits it (only it is sent, edited).
 type resendBody struct {
-	Remote  string  `json:"remote,omitempty"`
-	Session string  `json:"session"`
-	Seq     int64   `json:"seq"`
-	Text    *string `json:"text,omitempty"`
-	Model   string  `json:"model,omitempty"` // provider/model[@effort]
+	Remote     string  `json:"remote,omitempty"`
+	Session    string  `json:"session"`
+	Seq        int64   `json:"seq"`
+	Text       *string `json:"text,omitempty"`
+	Model      string  `json:"model,omitempty"`      // provider/model[@effort]
+	LocalAgent string  `json:"localAgent,omitempty"` // codex | antigravity | claude-code
 }
 
 // validateSend checks a message body before it is queued.
@@ -84,6 +86,9 @@ func (h *handlers) validateSend(r *gateway.Request) error {
 		if _, err := llm.ParseRef(b.Model); err != nil {
 			return gateway.BadRequest("%v", err)
 		}
+	}
+	if !agent.ValidLocalAgent(b.LocalAgent) {
+		return gateway.BadRequest("unknown local agent %q", b.LocalAgent)
 	}
 	return nil
 }
@@ -118,7 +123,10 @@ func (h *handlers) sendMessage(_ context.Context, r *gateway.Request) (any, erro
 	if err := r.Decode(&b); err != nil {
 		return nil, err
 	}
-	in := agent.Input{AcceptanceCriteria: b.AcceptanceCriteria, Deliverables: b.Deliverables, Text: b.Text, From: b.From, Session: b.Session, Front: b.Front, Queue: b.Queue, Reply: quote(b.Reply)}
+	in := agent.Input{AcceptanceCriteria: b.AcceptanceCriteria, Deliverables: b.Deliverables, Text: b.Text, From: b.From, Session: b.Session, Front: b.Front, Queue: b.Queue, Reply: quote(b.Reply), LocalAgent: b.LocalAgent, OwnerConfirmed: h.isHostOwner(r)}
+	if (in.LocalAgent != "" || (a.Spec().LocalAgent != "" && b.Model == "")) && !in.OwnerConfirmed {
+		return nil, &gateway.Error{Status: 403, Code: "LOCAL_AGENT_OWNER_ONLY", Message: "local CLI agents belong to the host owner only"}
+	}
 	sid := b.Session
 	if sid == "" {
 		sid = a.Spec().Session
@@ -179,6 +187,9 @@ func (h *handlers) validateResend(r *gateway.Request) error {
 			return gateway.BadRequest("%v", err)
 		}
 	}
+	if !agent.ValidLocalAgent(b.LocalAgent) {
+		return gateway.BadRequest("unknown local agent %q", b.LocalAgent)
+	}
 	return nil
 }
 
@@ -201,6 +212,10 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 	}
 	if ss.Meta().Kind != "agent" {
 		return nil, gateway.BadRequest("regenerate and edit work in one-to-one conversations only")
+	}
+	owner := h.isHostOwner(r)
+	if (b.LocalAgent != "" || (a.Spec().LocalAgent != "" && b.Model == "")) && !owner {
+		return nil, &gateway.Error{Status: 403, Code: "LOCAL_AGENT_OWNER_ONLY", Message: "local CLI agents belong to the host owner only"}
 	}
 	if b.Remote == "" && h.ssh.Active(b.Session) {
 		return nil, gateway.Conflict("this conversation is connected to SSH")
@@ -273,7 +288,7 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 	}
 	out := make([]agent.Input, 0, len(ins))
 	for _, in := range ins {
-		in.Session, in.Model = ss.ID(), ref
+		in.Session, in.Model, in.LocalAgent, in.OwnerConfirmed = ss.ID(), ref, b.LocalAgent, owner
 		q, err := a.Enqueue(in)
 		if err != nil {
 			return nil, err

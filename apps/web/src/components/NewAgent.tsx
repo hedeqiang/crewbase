@@ -6,7 +6,7 @@ import { API, desktop, refString, type ModelRef } from "../api";
 import { isComposing } from "../ime";
 import { ImportRoleDialog } from "./ImportRole";
 import { t, type Key } from "../i18n";
-import { allModels, effortLabel, exhaustedHint, exhaustedLabel, findModel, isExhausted, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
+import { allModels, effortLabel, exhaustedHint, exhaustedLabel, findModel, isExhausted, localAgentLabel, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
 import { openSession, refreshAgents, refreshSessions, setState, toast, useFolders, useStore, currentTeam, teamMode } from "../store";
 import { AvatarRaw, COLORS, FACES, LookAvatar, SHAPES } from "./Avatar";
 import { AvatarEditor } from "./AvatarEditor";
@@ -83,7 +83,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
   };
   const pickBlank = () => {
     setPicked("");
-    setDraft({ ...emptyDraft(), folder: f.folder, model: f.model, effort: f.effort });
+    setDraft({ ...emptyDraft(), folder: f.folder, model: f.model, effort: f.effort, localAgent: f.localAgent });
     nameRef.current?.focus();
   };
   const randomLook = () => {
@@ -143,6 +143,18 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
   const backup = backups[0] ?? null;
   const set = (p: Partial<Draft>) => setDraft({ ...f, ...p });
   const manage = useStore((s) => s.tier === "desktop");
+  const isOwner = useStore((s) => !s.me || s.me.role === "owner");
+  const localAgents = useStore((s) => s.localAgents);
+  const availLocal = useMemo(
+    () => (manage && isOwner ? localAgents.filter((la) => la.installed && la.enabled) : []),
+    [localAgents, manage, isOwner],
+  );
+  const shownLocal = useMemo(() => {
+    const q = mq.trim().toLowerCase();
+    return availLocal.filter((la) => !q || [la.id, la.name, la.binary].some((x) => x?.toLowerCase().includes(q)));
+  }, [availLocal, mq]);
+  const effectiveLocal = f.localAgent || (!primary ? availLocal[0]?.id ?? "" : "");
+  const liveModel: ModelRef | null = effectiveLocal ? { provider: "local", model: effectiveLocal } : primary;
   const wsM = useMenu();
   const [wsBrowse, setWsBrowse] = useState(false);
   const [wsTyped, setWsTyped] = useState("");
@@ -166,7 +178,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
     }
     setBusy(true);
     try {
-      const refs = modelRefs();
+      const refs = effectiveLocal ? [] : modelRefs();
       const a = await API.createAgent({
         name,
         role: f.role.trim() || undefined,
@@ -180,11 +192,12 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
         folder: f.folder.trim() || undefined,
         sharedWorkspace: f.sharedWorkspace.trim() || undefined,
         team: currentTeam(),
+        localAgent: effectiveLocal || undefined,
         modelRefs: refs.length ? refs : undefined,
         template: picked || undefined,
-        greet: true,
+        greet: !effectiveLocal,
       });
-      if (f.sharedWorkspace.trim() && a.workspace) rememberDir(a.workspace);
+      if (f.sharedWorkspace.trim() && (a.projectRoot || a.workspace)) rememberDir(a.projectRoot || a.workspace);
       toast(t("na.created", { name }));
       setDraft(emptyDraft());
       await Promise.allSettled([refreshAgents(), refreshSessions()]);
@@ -256,7 +269,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
                     lookM.toggle();
                   }}
                 >
-                  <LookAvatar look={f} model={primary} size={64} name={f.name} />
+                  <LookAvatar look={f} model={liveModel} size={64} name={f.name} />
                 </button>
                 {f.avatar !== "vendor" && (
                   <button type="button" className="btn sm ghost na-dice" onClick={randomLook} title={t("na.random")} aria-label={t("na.random")}>
@@ -298,7 +311,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
               <AvatarEditor
                 look={f}
                 name={f.name}
-                live={primary}
+                live={liveModel}
                 onChange={(p) => set(p as Partial<Draft>)}
                 extra={
                   <button type="button" className="btn sm ghost na-dice" onClick={randomLook}>
@@ -313,7 +326,13 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
               <button type="button" className="rowsel" ref={modelM.ref} onClick={modelM.toggle} aria-haspopup="menu">
                 <span>{t("na.model")}</span>
                 <span className="v">
-                  {primary ? (
+                  {effectiveLocal ? (
+                    <>
+                      <ProviderMark provider="local" model={effectiveLocal} />
+                      {localAgentLabel(effectiveLocal)}
+                      <i>· {t("la.badge")}</i>
+                    </>
+                  ) : primary ? (
                     <>
                       <ProviderMark provider={primary.provider} model={primary.model} />
                       {shortModel(models, primary)}
@@ -325,16 +344,18 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
                   <ChevronDown size={14} />
                 </span>
               </button>
-              <div className="rowhint">
-                {backup ? (
-                  <>
-                    <ProviderMark provider={backup.provider} model={backup.model} size={12} />
-                    <span className="ml">{t("na.backup", { model: backups.map((b) => shortModel(models, b)).join(" → ") })}</span>
-                  </>
-                ) : (
-                  t(primary ? "na.noBackup" : "na.needsModel")
-                )}
-              </div>
+              {!effectiveLocal && (
+                <div className="rowhint">
+                  {backup ? (
+                    <>
+                      <ProviderMark provider={backup.provider} model={backup.model} size={12} />
+                      <span className="ml">{t("na.backup", { model: backups.map((b) => shortModel(models, b)).join(" → ") })}</span>
+                    </>
+                  ) : (
+                    t(primary ? "na.noBackup" : "na.needsModel")
+                  )}
+                </div>
+              )}
               <button type="button" className="rowsel" ref={modeM.ref} onClick={modeM.toggle} aria-haspopup="menu">
                 <span>{t("na.mode")}</span>
                 <span className="v">
@@ -537,13 +558,38 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
         width={340}
       >
         <div className="mlbl">{t("na.model")}</div>
-        {all.length > 8 && (
+        {all.length + availLocal.length > 8 && (
           <label className="flsearch">
             <Search size={13} />
             <input autoFocus value={mq} onChange={(e) => setMq(e.target.value)} placeholder={t("comp.modelSearch")} aria-label={t("comp.modelSearch")} />
           </label>
         )}
-        {all.length === 0 && <p className="small" style={{ margin: "4px 9px 8px" }}>{t("na.modelNone")}</p>}
+        {shownLocal.length > 0 && <div className="mlbl">{t("la.group")}</div>}
+        {shownLocal.map((la) => (
+          <button
+            key={`local/${la.id}`}
+            className="mi"
+            type="button"
+            onClick={() => {
+              set({
+                localAgent: la.id,
+                ...(picked === "" && !f.avatar ? { avatar: "vendor", vendor: "" } : {}),
+              });
+              modelM.close();
+            }}
+          >
+            <ProviderMark provider="local" model={la.id} size={16} />
+            <span className="g">
+              <span className="mp-h">
+                <span className="mp-n">{la.name}</span>
+                <span className="pill sm blue">{t("la.badge")}</span>
+              </span>
+              <span>{la.binary}</span>
+            </span>
+            <span className="ck">{effectiveLocal === la.id && <Check size={14} />}</span>
+          </button>
+        ))}
+        {all.length === 0 && availLocal.length === 0 && <p className="small" style={{ margin: "4px 9px 8px" }}>{t("na.modelNone")}</p>}
         {shownModels.map((m, i) => {
           const ex = isExhausted(models, m.ref);
           return (
@@ -554,7 +600,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
             type="button"
             title={ex ? `${exhaustedLabel(ex)}${ex.until ? " · " + exhaustedHint(ex) : ""}` : undefined}
             onClick={() => {
-              set({ model: m.ref });
+              set({ localAgent: "", model: m.ref });
               modelM.close();
             }}
           >
@@ -570,13 +616,13 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
                 {ex?.until ? ` · ${exhaustedHint(ex)}` : ""}
               </span>
             </span>
-            <span className="ck">{sameRef(primary, m.ref) && <Check size={14} />}</span>
+            <span className="ck">{!effectiveLocal && sameRef(primary, m.ref) && <Check size={14} />}</span>
           </button>
           </Fragment>
           );
         })}
-        {mq && shownModels.length === 0 && <p className="small" style={{ margin: "4px 9px 8px" }}>{t("list.noMatch")}</p>}
-        {primaryLevels.length > 0 && (
+        {mq && shownModels.length === 0 && shownLocal.length === 0 && <p className="small" style={{ margin: "4px 9px 8px" }}>{t("list.noMatch")}</p>}
+        {!effectiveLocal && primaryLevels.length > 0 && (
           <>
         <hr />
         <div className="mlbl">{t("comp.effort")}</div>

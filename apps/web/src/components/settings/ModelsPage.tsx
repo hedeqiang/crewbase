@@ -1,26 +1,32 @@
-// 设置 › 模型: providers and their models (on / off, prices, quota, live connectivity),
-// adding and editing a provider, routing and the model catalog.
+// 设置 › 模型: providers, local CLI runtimes, routing and the model catalog.
 
 import "../../styles/26-provider-detail.css";
 import { AddProviderDialog } from "./AddProvider";
 import { MagpieModelsDialog, ModelCatalog } from "./ModelSources";
 import { useEffect, useMemo, useState } from "react";
 import { FilterSearch } from "../FilterSearch";
-import { Plus } from "lucide-react";
+import { Bot, Copy, KeyRound, Plus, RefreshCw, RotateCcw, Terminal } from "lucide-react";
 import { Head } from "./Head";
-import { API, type ModelInfo, type ProviderView, type UserProvider } from "../../api";
+import { API, type AgentView, type LocalAgentInfo, type ModelInfo, type ProviderView, type UserProvider } from "../../api";
+import { copyText } from "../../clipboard";
 import { t, type Key } from "../../i18n";
+import { isComposing } from "../../ime";
 import { providerName, userProvider } from "../../format";
-import { refreshModels, resync, setState, toast, toastError, useStore } from "../../store";
+import { openSession, refreshLocalAgents, refreshModels, resync, setState, toast, toastError, useStore } from "../../store";
 import { Routing } from "./Routing";
 import { ProviderMark } from "../ProviderMark";
+import { Avatar } from "../Avatar";
 import { confirmDialog } from "../Confirm";
 import { ProviderDetail } from "./ProviderDetail";
 import { usePolling } from "../../lib/usePolling";
 import { errMsg } from "../../lib/errors";
 
+const LA_PREFIX = "la:";
+
 export function Models() {
   const models = useStore((s) => s.models);
+  const localAgents = useStore((s) => s.localAgents);
+  const isOwner = useStore((s) => !s.me || s.me.role === "owner");
   const agents = useStore((s) => s.agents);
   const [sel, setSel] = useState<string | null>(null);
   const tab = useStore((s) => s.modelsTab);
@@ -30,14 +36,13 @@ export function Models() {
   const [editing, setEditing] = useState<UserProvider | null>(null);
   const [choosingMagpie, setChoosingMagpie] = useState(false);
 
-  // 额度 changes while you look (and was read when the app started, maybe
-  // before a gateway had it): fresh on opening, then every minute
   usePolling(refreshModels, 60_000);
 
   const providers = useMemo(() => models?.providers ?? [], [models]);
   const exhaustedOf = (p: ProviderView) =>
     (models?.exhausted ?? []).filter((x) => x.model === p.id || x.model.startsWith(p.id + "/"));
   const isEx = (p: ProviderView) => exhaustedOf(p).length > 0 || (!!p.quota?.known && p.quota.remaining <= 0);
+
   const groups = useMemo(() => {
     const ql = q.trim().toLowerCase();
     const out: [string, ProviderView[]][] = [];
@@ -52,15 +57,29 @@ export function Models() {
     return out;
   }, [providers, q]);
 
-  const cur = providers.find((p) => p.id === sel) ?? groups[0]?.[1][0];
+  const filteredLocal = useMemo(() => {
+    if (!isOwner) return [];
+    const ql = q.trim().toLowerCase();
+    const score = (la: LocalAgentInfo) => (la.installed && la.enabled ? 0 : la.installed ? 1 : 2);
+    return [...localAgents]
+      .filter((la) => !ql || [la.id, la.name, la.binary].some((x) => x.toLowerCase().includes(ql)))
+      .sort((a, b) => score(a) - score(b));
+  }, [localAgents, isOwner, q]);
 
-  // every model of the selected provider with its on/off switch (the
-  // pickers' list leaves out what magpie / added providers have off)
+  const selectedLocalId = sel?.startsWith(LA_PREFIX) ? sel.slice(LA_PREFIX.length) : null;
+  const firstProvider = groups[0]?.[1][0];
+  const firstLocal = filteredLocal[0];
+
+  const curLocal =
+    (selectedLocalId ? localAgents.find((x) => x.id === selectedLocalId) : undefined) ??
+    (!firstProvider ? firstLocal : undefined);
+  const cur = curLocal ? undefined : providers.find((p) => p.id === sel) ?? firstProvider;
+
   const [sw, setSw] = useState<{ provider: string; models: ModelInfo[] } | null>(null);
   const [swBusy, setSwBusy] = useState<string | null>(null);
   const [editingList, setEditingList] = useState(false);
   const curId = cur?.id;
-  const curModels = cur?.models; // asked again when the provider's list changes
+  const curModels = cur?.models;
   useEffect(() => setEditingList(false), [curId]);
   useEffect(() => {
     if (!curId || !editingList) return;
@@ -106,7 +125,8 @@ export function Models() {
     }
   };
 
-  const users = cur ? Object.values(agents).filter((a) => (a.models ?? []).some((r) => r.provider === cur.id)) : [];
+  const users = cur ? Object.values(agents).filter((a) => !a.localAgent && (a.models ?? []).some((r) => r.provider === cur.id)) : [];
+  const localUsers = curLocal ? Object.values(agents).filter((a) => a.localAgent === curLocal.id) : [];
 
   if (adding || editing) {
     return (
@@ -124,6 +144,8 @@ export function Models() {
       />
     );
   }
+
+  const hasAny = providers.length > 0 || (isOwner && localAgents.length > 0);
 
   return (
     <>
@@ -155,18 +177,28 @@ export function Models() {
         <Routing />
       ) : tab === "catalog" ? (
         <ModelCatalog />
-      ) : providers.length === 0 ? (
+      ) : !hasAny ? (
         <div className="vb">
           <div className="empty">{models ? t("set.noProviders") : t("common.loading")}</div>
         </div>
       ) : (
         <div className="pvwrap">
           <div className="pvlist">
-            <FilterSearch className="search" value={q} onChange={setQ} label={t("set.searchProviders")} onSubmit={() => {
-              const first = groups[0]?.[1][0];
-              if (first) setSel(first.id);
-            }} />
-            {q.trim() && !groups.length && <p className="small muted" role="status">{t("pal.empty")}</p>}
+            <FilterSearch
+              className="search"
+              value={q}
+              onChange={setQ}
+              label={t("set.searchProviders")}
+              onSubmit={() => {
+                if (firstProvider) setSel(firstProvider.id);
+                else if (firstLocal) setSel(LA_PREFIX + firstLocal.id);
+              }}
+            />
+            {q.trim() && !groups.length && !filteredLocal.length && (
+              <p className="small muted" role="status">
+                {t("pal.empty")}
+              </p>
+            )}
             {groups.map(([kind, ps]) => (
               <div key={kind}>
                 <div className="pvg">{t(`kind.${kind}` as Key)}</div>
@@ -187,27 +219,258 @@ export function Models() {
                 })}
               </div>
             ))}
+            {filteredLocal.length > 0 && (
+              <div>
+                <div className="pvg">{t("la.group")}</div>
+                {filteredLocal.map((la) => {
+                  const ready = la.installed && la.enabled;
+                  return (
+                    <button
+                      key={LA_PREFIX + la.id}
+                      type="button"
+                      className="pvi"
+                      aria-current={curLocal?.id === la.id}
+                      onClick={() => setSel(LA_PREFIX + la.id)}
+                    >
+                      <ProviderMark provider="local" model={la.id} size={22} />
+                      <span className="g">
+                        <b>{la.name}</b>
+                        <span>{ready ? t("la.ready") : !la.installed ? t("la.missing") : t("la.disabled")}</span>
+                      </span>
+                      <span className={"sdot" + (ready ? " ok" : "")} />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
-          {cur && (
-            <ProviderDetail
-              provider={cur}
-              displayName={providerName(cur.id)}
-              userProvider={userProvider(cur.id)}
-              agents={users}
-              exhausted={exhaustedOf(cur)}
-              isExhausted={isEx(cur)}
-              listed={listed}
-              editingList={editingList}
-              swBusy={swBusy}
-              onToggleEditList={() => setEditingList((v) => !v)}
-              onFlipModel={(m) => void flip(m)}
-              onChooseMagpie={() => setChoosingMagpie(true)}
-              onEditUser={(u) => setEditing(u)}
-              onRemoveUser={(u) => void removeUser(u)}
-            />
+          {curLocal ? (
+            <LocalAgentDetail key={curLocal.id} item={curLocal} agents={localUsers} />
+          ) : (
+            cur && (
+              <ProviderDetail
+                provider={cur}
+                displayName={providerName(cur.id)}
+                userProvider={userProvider(cur.id)}
+                agents={users}
+                exhausted={exhaustedOf(cur)}
+                isExhausted={isEx(cur)}
+                listed={listed}
+                editingList={editingList}
+                swBusy={swBusy}
+                onToggleEditList={() => setEditingList((v) => !v)}
+                onFlipModel={(m) => void flip(m)}
+                onChooseMagpie={() => setChoosingMagpie(true)}
+                onEditUser={(u) => setEditing(u)}
+                onRemoveUser={(u) => void removeUser(u)}
+              />
+            )
           )}
         </div>
       )}
     </>
+  );
+}
+
+function LocalAgentDetail({ item: la, agents }: { item: LocalAgentInfo; agents: AgentView[] }) {
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [edit, setEdit] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEdit(null);
+  }, [la.id]);
+
+  const ready = la.installed && la.enabled;
+
+  const reload = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await refreshLocalAgents();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const patch = async (body: { enabled?: boolean; customPath?: string }) => {
+    setBusy(true);
+    try {
+      const res = await API.patchLocalAgent(la.id, body);
+      setState({ localAgents: res.agents });
+      setEdit(null);
+      toast(t("la.saved", { name: la.name }));
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="pvd">
+      <div className="pvd-shell">
+        <section className="pvd-hero">
+          <div className="pvd-hero-top">
+            <ProviderMark provider="local" model={la.id} size={44} />
+            <div className="pvd-hero-id">
+              <div className="pvd-hero-title">
+                <h3>{la.name}</h3>
+                <span className={"pill sm " + (ready ? "ok" : !la.installed ? "" : "amber")}>
+                  {ready ? t("la.ready") : !la.installed ? t("la.missing") : t("la.disabled")}
+                </span>
+              </div>
+              <div className="pvd-hero-sub">
+                <span className="mono">{la.binary}</span>
+                <span>·</span>
+                <span>{t("la.badge")}</span>
+              </div>
+            </div>
+            <div className="pvd-hero-acts">
+              <button className="btn sm" type="button" disabled={refreshing} onClick={() => void reload()}>
+                <RefreshCw size={13} className={refreshing ? "pvd-spin" : ""} />
+                {t("pvd.refresh")}
+              </button>
+              <button
+                type="button"
+                className="tg"
+                role="switch"
+                aria-checked={la.enabled}
+                aria-label={la.name}
+                disabled={busy}
+                onClick={() => void patch({ enabled: !la.enabled })}
+              />
+            </div>
+          </div>
+
+          {(la.loginHint || agents.length > 0) && (
+            <div className="pvd-conn">
+              {la.loginHint && (
+                <button
+                  type="button"
+                  className="pvd-chip copyable"
+                  title={la.loginHint}
+                  onClick={() => void copyText(la.loginHint!).then((ok) => toast(ok ? t("la.copied", { cmd: la.loginHint! }) : t("msg.copyFailed")))}
+                >
+                  <KeyRound size={13} />
+                  <code>{la.loginHint}</code>
+                  <Copy size={11} />
+                </button>
+              )}
+              {agents.length > 0 && (
+                <button
+                  type="button"
+                  className="pvd-chip copyable"
+                  title={agents.map((a) => a.name).join(" · ")}
+                  onClick={() => openSession(agents[0].session)}
+                >
+                  <Bot size={13} />
+                  <span>
+                    {t("pvd.kpiAgents")} · {agents.length}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+        </section>
+
+        <div className="sbox">
+          <div className="srow wsrow">
+            <div className="g">
+              <b>{t("la.path")}</b>
+              {edit === null ? (
+                <code className="wspath" title={la.path || undefined}>
+                  <Terminal size={13} />
+                  <span>{la.path || t("la.pathNone", { bin: la.binary })}</span>
+                  {la.path && !la.customPath && <span className="pill sm">{t("la.resetPath")}</span>}
+                </code>
+              ) : (
+                <form
+                  className="wsedit"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!busy) void patch({ customPath: edit.trim() });
+                  }}
+                >
+                  <input
+                    className="fi sm mono"
+                    autoFocus
+                    value={edit}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder={la.path || `/opt/homebrew/bin/${la.binary}`}
+                    aria-label={t("la.path")}
+                    onChange={(e) => setEdit(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (isComposing(e)) {
+                        if (e.key === "Enter") e.preventDefault();
+                        return;
+                      }
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setEdit(null);
+                      }
+                    }}
+                  />
+                  <button type="submit" className="btn sm pri" disabled={busy || edit.trim() === (la.customPath ?? "")}>
+                    {t("common.save")}
+                  </button>
+                  <button type="button" className="btn sm ghost" disabled={busy} onClick={() => setEdit(null)}>
+                    {t("common.cancel")}
+                  </button>
+                </form>
+              )}
+            </div>
+            {edit === null && (
+              <div className="c">
+                {!!la.customPath && (
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    disabled={busy}
+                    onClick={() => void patch({ customPath: "" })}
+                  >
+                    <RotateCcw size={13} />
+                    {t("set.wsResetBtn")}
+                  </button>
+                )}
+                {la.path && (
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    title={la.path}
+                    onClick={() => void copyText(la.path!).then((ok) => toast(ok ? t("la.pathCopied") : t("msg.copyFailed")))}
+                  >
+                    <Copy size={13} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={busy}
+                  onClick={() => setEdit(la.customPath || la.path || "")}
+                >
+                  {t("set.wsChange")}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {agents.length > 0 && (
+          <div>
+            <div className="psec2">{t("set.inUse")}</div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              {agents.map((a) => (
+                <button key={a.id} type="button" className="uchip" onClick={() => openSession(a.session)}>
+                  <Avatar agent={a} size={18} />
+                  <span>{a.name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

@@ -125,7 +125,9 @@ export function Composer({
   const models = useStore((s) => s.models);
   const composerActions = useSlot("composer.action");
   const manage = useStore((s) => s.tier === "desktop");
-  const plain = !channel && agent.kind === "chat";
+  const plain = !channel && agent.kind === "chat" && !agent.localAgent;
+  const projectPath = agent.projectRoot || agent.sharedWorkspace || "";
+  const folderBadge = dirName(projectPath || agent.workspace, !!projectPath) + (agent.worktreeBranch ? ` (${agent.worktreeBranch.replace(/^crew\//, "")})` : "");
   const viewer = useStore((s) => s.tier === "viewer");
   const bubbles = useStore((s) => s.bubbles);
   const [hostBusy, setHostBusy] = useState(false);
@@ -579,12 +581,29 @@ export function Composer({
   const setOverride = (r: ModelRef | null) => {
     if (!r) {
       setModelOverride(agent.id, null);
+      if (target.localAgent) {
+        void API.patchAgent(target.id, { localAgent: "", session: sessionId })
+          .then((u) => setState((s) => ({ agents: { ...s.agents, [u.id]: u } })))
+          .catch((e: unknown) => toastError(e));
+      }
       return;
     }
     if (!channel) setModelOverride(agent.id, null);
+    if (r.provider === "local") {
+      void API.patchAgent(target.id, { localAgent: r.model, session: sessionId })
+        .then((u) => {
+          setState((s) => ({ agents: { ...s.agents, [u.id]: u } }));
+          toast(t("comp.modelSet", { name: target.name, model: shortModelEffort(models, r)?.name ?? r.model }));
+        })
+        .catch((e: unknown) => toastError(e));
+      return;
+    }
     const rest = (target.models ?? []).filter((m) => !(m.provider === r.provider && m.model === r.model));
-    void API.patchAgent(target.id, { modelRefs: [refString(r), ...rest.map((m) => refString(m))], session: sessionId })
-      .then(() => toast(t("comp.modelSet", { name: target.name, model: shortModelEffort(models, r)?.name ?? r.model })))
+    void API.patchAgent(target.id, { localAgent: "", modelRefs: [refString(r), ...rest.map((m) => refString(m))], session: sessionId })
+      .then((u) => {
+        setState((s) => ({ agents: { ...s.agents, [u.id]: u } }));
+        toast(t("comp.modelSet", { name: target.name, model: shortModelEffort(models, r)?.name ?? r.model }));
+      })
       .catch((e: unknown) => toastError(e));
   };
 
@@ -1003,7 +1022,7 @@ export function Composer({
             <ModeIcon mode={mode} size={15} />
             <span className="lbl">
               {modeLabel(mode)}
-              {!remote && !channel && <span className="envdir"> · {dirName(agent.workspace, !!agent.sharedWorkspace)}</span>}
+              {!remote && !channel && <span className="envdir"> · {folderBadge}</span>}
             </span>
             <ChevronDown size={14} />
           </button>
@@ -1070,19 +1089,21 @@ export function Composer({
               </button>
             );
           })()}
-          {/* how full the context is: a ring; the number shows once it is getting full */}
-          <button
-            className={"cbtn round ctxbtn" + (pct !== null && pct >= compactAt ? " hi" : "")}
-            type="button"
-            ref={ctxM.ref}
-            onClick={ctxM.toggle}
-            aria-haspopup="menu"
-            title={pct === null ? t("comp.contextNone") : t("comp.context", { pct })}
-            aria-label={pct === null ? t("comp.contextNone") : t("comp.context", { pct })}
-          >
-            <i className={"ring" + (pct !== null && pct >= compactAt ? " hi" : "")} style={{ "--p": pct ?? 0 } as CSSProperties} />
-            {pct !== null && pct >= compactAt ? <span className="lbl">{pct}%</span> : null}
-          </button>
+          {/* how full the context is: a ring; hidden for local CLI agents that manage their own window */}
+          {!target.localAgent && (
+            <button
+              className={"cbtn round ctxbtn" + (pct !== null && pct >= compactAt ? " hi" : "")}
+              type="button"
+              ref={ctxM.ref}
+              onClick={ctxM.toggle}
+              aria-haspopup="menu"
+              title={pct === null ? t("comp.contextNone") : t("comp.context", { pct })}
+              aria-label={pct === null ? t("comp.contextNone") : t("comp.context", { pct })}
+            >
+              <i className={"ring" + (pct !== null && pct >= compactAt ? " hi" : "")} style={{ "--p": pct ?? 0 } as CSSProperties} />
+              {pct !== null && pct >= compactAt ? <span className="lbl">{pct}%</span> : null}
+            </button>
+          )}
           <button
             className={"cbtn round ghost" + (listening ? " rec" : "")}
             type="button"
@@ -1164,7 +1185,7 @@ export function Composer({
                 <button className="mi" type="button" onClick={() => setEnvDir(true)}>
                   <Folder size={16} />
                   <span className="g">
-                    {dirName(agent.workspace, !!agent.sharedWorkspace)}
+                    {folderBadge}
                     <span className="mono">{shortPath(agent.workspace)}</span>
                   </span>
                   <ChevronRight size={14} className="muted" />

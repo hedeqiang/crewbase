@@ -1,13 +1,13 @@
 import "../styles/25-autonomy.css";
 import { Suspense, useEffect, useState } from "react";
 import { lazyRetry } from "../lib/chunks";
-import { ArrowDown, ArrowUp, Globe, GripVertical, HeartPulse, Link2, Plus, Trash, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, GitBranch, Globe, GripVertical, HeartPulse, Link2, Plus, Trash, X } from "lucide-react";
 import { API, refString, type AgentView, type HeartbeatSnapshot, type ModelRef } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { activeModel, ago, allModels, effortLabel, exhaustedHint, exhaustedLabel, isExhausted, kfmt, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
+import { activeModel, ago, allModels, effortLabel, exhaustedHint, exhaustedLabel, isExhausted, kfmt, localAgentLabel, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
 import { PanelContext } from "./PanelContext";
-import { chatTitle, forgetAgent, isChat, refreshSessions, setState, toast, toastError, useStore } from "../store";
+import { chatTitle, forgetAgent, isChat, refreshAgents, refreshSessions, setState, toast, toastError, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { LookPicker } from "./AvatarEditor";
 import { Popover, useMenu } from "./Popover";
@@ -28,7 +28,10 @@ export function supportsNative(r: ModelRef | null | undefined): boolean {
 
 export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: string }) {
   const models = useStore((s) => s.models);
+  const localAgents = useStore((s) => s.localAgents);
   const desktopTier = useStore((s) => s.tier === "desktop");
+  const isOwner = useStore((s) => !s.me || s.me.role === "owner");
+  const availLocal = !agent.primary && desktopTier && isOwner ? localAgents.filter((la) => la.installed && la.enabled) : [];
   const [deleting, setDeleting] = useState(false);
   const [role, setRole] = useState(agent.role ?? "");
   const [order, setOrder] = useState<ModelRef[]>(agent.models ?? []);
@@ -38,7 +41,17 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
   useEffect(() => setOrder(agent.models ?? []), [agent.models]);
   const active = activeModel(models, agent);
   const native = new Set(agent.nativeTools ?? []);
-  const nativeOk = order.some((r) => supportsNative(r));
+  const nativeOk = !agent.localAgent && order.some((r) => supportsNative(r));
+  const setLocalAgent = async (id: string) => {
+    if ((agent.localAgent || "") === id) return;
+    try {
+      await API.patchAgent(agent.id, { localAgent: id });
+      await refreshAgents();
+      toast(t("panel.saved"));
+    } catch (e) {
+      toastError(e);
+    }
+  };
   const setNative = async (tool: string, on: boolean) => {
     const next = new Set(native);
     if (on) next.add(tool);
@@ -128,11 +141,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
           </div>
         </div>
       </div>
-      {agent.kind === "chat" ? (
-        <p className="small">{t("chat.blankNote")}</p>
-      ) : (
-        <div className="psec">{t("panel.role")}</div>
-      )}
+      {agent.kind === "chat" && !agent.localAgent && <p className="small">{t("chat.blankNote")}</p>}
+      {agent.kind !== "chat" && <div className="psec">{t("panel.role")}</div>}
       {agent.kind !== "chat" && <Brief agent={agent} />}
       <div className="psec" hidden={agent.kind === "chat"}>
         {t("panel.roleTag")} <span className="pn-sech">{t("panel.roleTagHint")}</span>
@@ -141,69 +151,116 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
       {agent.kind !== "chat" && <ProfileSection agent={agent} />}
 
       <div className="psec">
-        {t("panel.modelOrder")} <span className="pn-sech">{t("panel.modelOrderHint")}</span>
+        {t("panel.modelOrder")} {!agent.localAgent && <span className="pn-sech">{t("panel.modelOrderHint")}</span>}
       </div>
       <div className="route">
-        {order.map((r, i) => {
-          const ex = isExhausted(models, r);
-          const off = modelOff(models, r);
-          return (
-            <div
-              key={refString(r) + i}
-              className={"rt" + (drag === i ? " dragging" : "") + (off ? " off" : "")}
-              draggable
-              onDragStart={(e) => {
-                setDrag(i);
-                e.dataTransfer.effectAllowed = "move";
-              }}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (drag !== null) move(drag, i);
-                setDrag(null);
-              }}
-              onDragEnd={() => setDrag(null)}
-            >
-              <GripVertical size={13} className="grip" />
-              <span className="n">{i + 1}</span>
-              <ProviderMark provider={r.provider} model={r.model} />
-              <span className="rtn">
-                {modelLabel(models, r)}
-                {r.effort && <span className="small"> · {effortLabel(r.effort)}</span>}
-              </span>
-              <span className="r">
-                {off ? (
-                  <span className="pill" title={t("set.modelOffHint")}>{t("set.modelOffSkipped")}</span>
-                ) : ex ? (
-                  <span className="pill red" title={exhaustedHint(ex)}>
-                    {exhaustedLabel(ex)}
-                  </span>
-                ) : sameRef(active, r) ? (
-                  <span className="pill ok">{t("panel.modelCurrent")}</span>
-                ) : (
-                  <span className="pill">{t("comp.modelBackup")}</span>
-                )}
-              </span>
+        {agent.localAgent ? (
+          <div className="rt">
+            <ProviderMark provider="local" model={agent.localAgent} />
+            <span className="rtn">{localAgentLabel(agent.localAgent)}</span>
+            <span className="r">
+              <span className="pill ok">{t("panel.modelCurrent")}</span>
+            </span>
+            {order.length + candidates.length > 0 && (
               <span className="rtacts">
-                <button className="ix" type="button" aria-label={t("panel.up")} title={t("panel.up")} disabled={i === 0} onClick={() => move(i, i - 1)}>
-                  <ArrowUp size={13} />
-                </button>
-                <button className="ix" type="button" aria-label={t("panel.down")} title={t("panel.down")} disabled={i === order.length - 1} onClick={() => move(i, i + 1)}>
-                  <ArrowDown size={13} />
-                </button>
-                <button className="ix" type="button" aria-label={t("panel.remove")} title={t("panel.remove")} onClick={() => saveOrder(order.filter((_, j) => j !== i))}>
+                <button className="ix" type="button" aria-label={t("panel.remove")} title={t("panel.remove")} onClick={() => void setLocalAgent("")}>
                   <X size={13} />
                 </button>
               </span>
-            </div>
-          );
-        })}
-        <button className="btn ghost addm" type="button" ref={add.ref} onClick={add.toggle} disabled={candidates.length === 0}>
+            )}
+          </div>
+        ) : (
+          order.map((r, i) => {
+            const ex = isExhausted(models, r);
+            const off = modelOff(models, r);
+            return (
+              <div
+                key={refString(r) + i}
+                className={"rt" + (drag === i ? " dragging" : "") + (off ? " off" : "")}
+                draggable
+                onDragStart={(e) => {
+                  setDrag(i);
+                  e.dataTransfer.effectAllowed = "move";
+                }}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (drag !== null) move(drag, i);
+                  setDrag(null);
+                }}
+                onDragEnd={() => setDrag(null)}
+              >
+                <GripVertical size={13} className="grip" />
+                <span className="n">{i + 1}</span>
+                <ProviderMark provider={r.provider} model={r.model} />
+                <span className="rtn">
+                  {modelLabel(models, r)}
+                  {r.effort && <span className="small"> · {effortLabel(r.effort)}</span>}
+                </span>
+                <span className="r">
+                  {off ? (
+                    <span className="pill" title={t("set.modelOffHint")}>{t("set.modelOffSkipped")}</span>
+                  ) : ex ? (
+                    <span className="pill red" title={exhaustedHint(ex)}>
+                      {exhaustedLabel(ex)}
+                    </span>
+                  ) : sameRef(active, r) ? (
+                    <span className="pill ok">{t("panel.modelCurrent")}</span>
+                  ) : (
+                    <span className="pill">{t("comp.modelBackup")}</span>
+                  )}
+                </span>
+                <span className="rtacts">
+                  <button className="ix" type="button" aria-label={t("panel.up")} title={t("panel.up")} disabled={i === 0} onClick={() => move(i, i - 1)}>
+                    <ArrowUp size={13} />
+                  </button>
+                  <button className="ix" type="button" aria-label={t("panel.down")} title={t("panel.down")} disabled={i === order.length - 1} onClick={() => move(i, i + 1)}>
+                    <ArrowDown size={13} />
+                  </button>
+                  <button className="ix" type="button" aria-label={t("panel.remove")} title={t("panel.remove")} onClick={() => saveOrder(order.filter((_, j) => j !== i))}>
+                    <X size={13} />
+                  </button>
+                </span>
+              </div>
+            );
+          })
+        )}
+        <button className="btn ghost addm" type="button" ref={add.ref} onClick={add.toggle} disabled={candidates.length === 0 && availLocal.length === 0}>
           <Plus size={13} />
           {t("panel.addModel")}
         </button>
       </div>
+      {agent.localAgent && agent.worktreeBranch && (
+        <div className="small muted pn-mt6" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <GitBranch size={12} />
+          <span className="mono">{agent.worktreeBranch}</span>
+        </div>
+      )}
       <Popover anchor={add.anchor} open={add.open} onClose={add.close} width={280}>
+        {availLocal.length > 0 && (
+          <>
+            <div className="mlbl">{t("la.group")}</div>
+            {availLocal.map((la) => (
+              <button
+                key={`local/${la.id}`}
+                className="mi"
+                type="button"
+                onClick={() => {
+                  add.close();
+                  void setLocalAgent(la.id);
+                }}
+              >
+                <ProviderMark provider="local" model={la.id} size={16} />
+                <span className="g">
+                  {la.name}
+                  <span className="mono">{la.binary}</span>
+                </span>
+                <span className="ck">{agent.localAgent === la.id && <Check size={14} />}</span>
+              </button>
+            ))}
+          </>
+        )}
+        {candidates.length > 0 && availLocal.length > 0 && <div className="mlbl">{t("set.models")}</div>}
         {candidates.map((m) => (
           <button
             key={refString(m.ref)}
@@ -211,7 +268,8 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
             type="button"
             onClick={() => {
               add.close();
-              void saveOrder([...order, m.ref]);
+              if (agent.localAgent) void API.patchAgent(agent.id, { localAgent: "", modelRefs: [...order, m.ref].map((r) => refString(r)) }).then(() => refreshAgents(), toastError);
+              else void saveOrder([...order, m.ref]);
             }}
           >
             <ProviderMark provider={m.ref.provider} model={m.ref.model} size={16} />
@@ -226,7 +284,7 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
         ))}
       </Popover>
 
-      {agent.kind !== "chat" && (
+      {(agent.kind !== "chat" || !!agent.localAgent) && (
         <>
           <div className="psec">{t("na.mode")}</div>
           <div className="modes">
@@ -240,7 +298,11 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
               </button>
             ))}
           </div>
+        </>
+      )}
 
+      {agent.kind !== "chat" && (
+        <>
           {nativeOk && (
             <>
               <div className="psec">{t("panel.native")}</div>
@@ -268,9 +330,9 @@ export function AgentTab({ agent, sessionId }: { agent: AgentView; sessionId: st
 
         </>
       )}
-      {agent.kind !== "chat" && <AgentHeartbeat agent={agent} />}
+      {agent.kind !== "chat" && !agent.localAgent && <AgentHeartbeat agent={agent} />}
 
-      <PanelContext key={sessionId} agent={agent} sessionId={sessionId} />
+      {!agent.localAgent && <PanelContext key={sessionId} agent={agent} sessionId={sessionId} />}
 
       {agent.kind !== "chat" && desktopTier && (
         <>

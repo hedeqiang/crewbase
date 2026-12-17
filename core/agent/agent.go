@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -27,6 +28,42 @@ const (
 	ModeSandbox  = "sandbox"   // workspace sandbox + auto-allow local actions, ask on high-risk
 	ModeHost     = "host"      // unconfined host + auto-allow non-enforced actions
 )
+
+// Built-in local CLI agent drivers (ADR-0004).
+const (
+	LocalCodex       = "codex"
+	LocalAntigravity = "antigravity"
+	LocalClaudeCode  = "claude-code"
+
+	WorktreeIsolated = "isolated"
+	WorktreeShared   = "shared"
+
+	WorktreeBinderKey = "git.worktree-binder"
+)
+
+// WorktreeBinder allocates or switches an agent's isolated git worktree when
+// pointed at a repository folder (implemented by @crewbase/git).
+type WorktreeBinder interface {
+	BindAgent(ctx context.Context, a *Agent, projectRoot, worktreeMode string) error
+}
+
+// ValidLocalAgent reports whether id is "" (built-in loop) or a supported local CLI driver.
+func ValidLocalAgent(id string) bool {
+	switch id {
+	case "", LocalCodex, LocalAntigravity, LocalClaudeCode:
+		return true
+	}
+	return false
+}
+
+// ValidWorktreeMode reports whether m is "" (automatic), "isolated" or "shared".
+func ValidWorktreeMode(m string) bool {
+	switch m {
+	case "", WorktreeIsolated, WorktreeShared:
+		return true
+	}
+	return false
+}
 
 // Spec is the persisted definition of an agent.
 type Spec struct {
@@ -105,6 +142,32 @@ type Spec struct {
 	// working rules. Chats are personal: they do not join channels,
 	// workflows or delegation.
 	Kind string `json:"kind,omitempty"`
+	// LocalAgent binds the agent to an installed official CLI runtime
+	// ("codex", "antigravity", "claude-code") driven over stdio instead of
+	// llm.Registry (ADR-0004).
+	LocalAgent string `json:"localAgent,omitempty"`
+	// ProjectRoot is the original repository folder chosen by the user when
+	// SharedWorkspace points at an isolated git worktree.
+	ProjectRoot string `json:"projectRoot,omitempty"`
+	// WorktreeID and WorktreeBranch record the dedicated git worktree
+	// allocated for this agent by @crewbase/git, when active.
+	WorktreeID     string `json:"worktreeId,omitempty"`
+	WorktreeBranch string `json:"worktreeBranch,omitempty"`
+	// WorktreeMode chooses "isolated" (default for LocalAgent on git
+	// repositories) or "shared" (work directly in ProjectRoot).
+	WorktreeMode string `json:"worktreeMode,omitempty"`
+}
+
+// EffectiveWorktreeMode resolves "" to "isolated" for local CLI agents and
+// "shared" for built-in agents.
+func (s Spec) EffectiveWorktreeMode() string {
+	if s.WorktreeMode == WorktreeIsolated || s.WorktreeMode == WorktreeShared {
+		return s.WorktreeMode
+	}
+	if s.LocalAgent != "" {
+		return WorktreeIsolated
+	}
+	return WorktreeShared
 }
 
 // KindChat marks a blank chat (Spec.Kind).
@@ -143,8 +206,12 @@ type Input struct {
 	// OriginInput binds an IM approval continuation to the original queue entry.
 	OriginInput string `json:"originInput,omitempty"`
 	// SenderID is the original IM identity, independent of the display name.
-	SenderID string        `json:"senderId,omitempty"`
-	Model    *llm.ModelRef `json:"model,omitempty"` // composer override for this input
+	SenderID   string        `json:"senderId,omitempty"`
+	Model      *llm.ModelRef `json:"model,omitempty"`      // composer override for this input
+	LocalAgent string        `json:"localAgent,omitempty"` // local CLI override for this input
+	// OwnerConfirmed marks an input submitted directly by the host owner
+	// (desktop loopback or owner-paired mobile/private DM).
+	OwnerConfirmed bool `json:"ownerConfirmed,omitempty"`
 	// Attachments are files already saved in the agent workspace.
 	Attachments []llm.Attachment `json:"attachments,omitempty"`
 	// Reply quotes the message this one answers (回复).
@@ -344,8 +411,26 @@ func (a *Agent) ProjectDir() string {
 	return shared
 }
 
+// OriginProjectDir returns the original project folder selected by the user
+// (ProjectRoot when running inside an isolated worktree, else ProjectDir).
+func (a *Agent) OriginProjectDir() string {
+	a.mu.Lock()
+	ephemeral := a.spec.Ephemeral
+	root := a.spec.ProjectRoot
+	shared := a.spec.SharedWorkspace
+	a.mu.Unlock()
+	if ephemeral {
+		return ""
+	}
+	if root != "" {
+		return root
+	}
+	return shared
+}
+
 // SetProjectDir points the agent at a project folder ("" = back to its own
-// workspace), checked as Registry.ProjectDir does.
+// workspace), checked as Registry.ProjectDir does, clearing any isolated
+// worktree metadata.
 func (a *Agent) SetProjectDir(dir string) error {
 	if a.Spec().Ephemeral {
 		return errors.New("a sub-agent works where its parent does")
@@ -357,7 +442,53 @@ func (a *Agent) SetProjectDir(dir string) error {
 		}
 		dir = d
 	}
-	return a.Update(func(s *Spec) { s.SharedWorkspace = dir })
+	return a.Update(func(s *Spec) {
+		s.SharedWorkspace = dir
+		s.ProjectRoot = ""
+		s.WorktreeID = ""
+		s.WorktreeBranch = ""
+	})
+}
+
+// SetWorktreeBinding updates the agent's project root, effective workspace
+// directory (either projectRoot itself or an allocated git worktree path) and
+// worktree metadata in one atomic spec update.
+func (a *Agent) SetWorktreeBinding(projectRoot, workspaceDir, wtID, wtBranch, wtMode string) error {
+	if a.Spec().Ephemeral {
+		return errors.New("a sub-agent works where its parent does")
+	}
+	if !ValidWorktreeMode(wtMode) {
+		return fmt.Errorf("unknown worktree mode %q", wtMode)
+	}
+	if projectRoot == "" {
+		return a.Update(func(s *Spec) {
+			s.SharedWorkspace = ""
+			s.ProjectRoot = ""
+			s.WorktreeID = ""
+			s.WorktreeBranch = ""
+			s.WorktreeMode = wtMode
+		})
+	}
+	cleanRoot, err := a.reg.ProjectDir(projectRoot)
+	if err != nil {
+		return err
+	}
+	ws := cleanRoot
+	if wtID != "" && workspaceDir != "" {
+		if !filepath.IsAbs(workspaceDir) {
+			return fmt.Errorf("worktree folder %q is not an absolute path", workspaceDir)
+		}
+		ws = filepath.Clean(workspaceDir)
+	} else {
+		wtID, wtBranch = "", ""
+	}
+	return a.Update(func(s *Spec) {
+		s.ProjectRoot = cleanRoot
+		s.SharedWorkspace = ws
+		s.WorktreeID = wtID
+		s.WorktreeBranch = wtBranch
+		s.WorktreeMode = wtMode
+	})
 }
 
 // Mode returns the effective run mode (host mode expires to sandbox).

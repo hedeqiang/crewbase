@@ -157,19 +157,37 @@ func (r *Registry) Create(spec Spec) (*Agent, error) {
 	if err := ValidAvatar(spec.Avatar, spec.Vendor); err != nil {
 		return nil, err
 	}
+	if !ValidLocalAgent(spec.LocalAgent) {
+		return nil, fmt.Errorf("unknown local agent %q", spec.LocalAgent)
+	}
+	if !ValidWorktreeMode(spec.WorktreeMode) {
+		return nil, fmt.Errorf("unknown worktree mode %q", spec.WorktreeMode)
+	}
+	if spec.Primary && spec.LocalAgent != "" {
+		return nil, errors.New("the primary assistant uses built-in models")
+	}
 	if spec.Mode == "" {
 		spec.Mode = ModeSandbox
 	}
 	// the agent's own folder is the registry's to choose
 	spec.Home = ""
+	spec.WorktreeID, spec.WorktreeBranch = "", ""
+	if spec.ProjectRoot != "" && spec.SharedWorkspace == "" {
+		spec.SharedWorkspace = spec.ProjectRoot
+	}
 	if spec.SharedWorkspace != "" && !spec.Ephemeral {
 		dir, err := r.ProjectDir(spec.SharedWorkspace)
 		if err != nil {
 			return nil, err
 		}
 		spec.SharedWorkspace = dir
+		if spec.ProjectRoot != "" {
+			spec.ProjectRoot = dir
+		}
+	} else if !spec.Ephemeral {
+		spec.ProjectRoot = ""
 	}
-	if len(spec.Models) == 0 {
+	if len(spec.Models) == 0 && spec.LocalAgent == "" {
 		spec.Models = r.availableDefaults()
 	}
 	if spec.ID == "" || (spec.Kind == KindChat && spec.ID == "chat") {

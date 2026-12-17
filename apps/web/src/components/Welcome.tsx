@@ -16,6 +16,9 @@ import { ProviderMark } from "./ProviderMark";
 export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => void }) {
   const agents = useStore((s) => s.agents);
   const models = useStore((s) => s.models);
+  const localAgents = useStore((s) => s.localAgents);
+  const manage = useStore((s) => s.tier === "desktop");
+  const isOwner = useStore((s) => !s.me || s.me.role === "owner");
   const name = useStore((s) => s.profile.displayName);
   // blank chats are not a crew yet: the welcome (with templates) stays
   // until the first real agent exists
@@ -31,7 +34,12 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
       .map(({ p, chat }) => ({ id: p.id, kind: p.kind, n: chat.length, model: chat[0]?.id }));
   }, [models]);
 
-  const ready = sources.length > 0;
+  const enabledLocal = useMemo(
+    () => (manage && isOwner ? localAgents.filter((x) => x.installed && x.enabled) : []),
+    [localAgents, manage, isOwner],
+  );
+
+  const ready = sources.length > 0 || enabledLocal.length > 0;
 
   // keep the steps up until a model is connected, even after a first chat
   if (!first && (ready || models === null)) {
@@ -69,12 +77,19 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
           <span className="wnum">{ready ? <Check size={13} /> : 1}</span>
           <b>{ready ? t("wel.step1Done") : t("wel.step1")}</b>
         </div>
-        {models === null ? (
+        {models === null && enabledLocal.length === 0 ? (
           <p className="small muted wstep-b">
             <Loader2 size={13} className="spin" /> {t("wel.looking")}
           </p>
-        ) : sources.length > 0 ? (
+        ) : sources.length > 0 || enabledLocal.length > 0 ? (
           <div className="wsrc-l wstep-b">
+            {enabledLocal.map((la) => (
+              <span key={`la-${la.id}`} className="wchip" title={la.binary}>
+                <ProviderMark provider="local" model={la.id} size={14} />
+                <span>{la.name}</span>
+                <span className="muted">{t("la.badge")}</span>
+              </span>
+            ))}
             {sources.slice(0, 6).map((s) => (
               <span key={s.id} className="wchip" title={s.id}>
                 <ProviderMark provider={s.id} model={s.model} size={14} />
@@ -110,7 +125,17 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
         <p><b>{t("wel.finding")}</b></p>
         <p className="small muted">{t("wel.preview")}</p>
         {ready ? (
-          <button type="button" className="btn sm" onClick={() => void newChat(undefined, [t("wel.figures"), t("wel.finding"), t("wel.prompt")].join("\n"))}>
+          <button
+            type="button"
+            className="btn sm"
+            onClick={() =>
+              void newChat(
+                undefined,
+                [t("wel.figures"), t("wel.finding"), t("wel.prompt")].join("\n"),
+                sources.length === 0 ? enabledLocal[0]?.id : undefined,
+              )
+            }
+          >
             <MessageSquare size={14} /> {t("wel.try")}
           </button>
         ) : (
@@ -182,7 +207,7 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
           <Plus size={15} />
           {t("wel.blank")}
         </button>
-        <button className="btn wnew" type="button" onClick={() => void newChat()}>
+        <button className="btn wnew" type="button" onClick={() => void newChat(undefined, undefined, sources.length === 0 ? enabledLocal[0]?.id : undefined)}>
           <MessageSquare size={15} />
           {t("wel.chat")}
         </button>

@@ -4,6 +4,20 @@
 
 export type Mode = "ask" | "sandbox" | "host" | "read-only";
 export type Status = "idle" | "running" | "waiting" | "paused" | "failed";
+export type WorktreeMode = "" | "isolated" | "shared";
+
+export interface LocalAgentInfo {
+  id: string;
+  name: string;
+  vendor: string;
+  binary: string;
+  installed: boolean;
+  enabled: boolean;
+  path?: string;
+  customPath?: string;
+  loginHint?: string;
+  website?: string;
+}
 
 export interface ModelRef {
   provider: string;
@@ -77,6 +91,13 @@ export interface AgentView {
   connectors?: string[] | null;
   /** "chat" for a blank chat (no persona, instructions or memory) */
   kind?: string;
+  /** installed local CLI runtime ("codex" | "antigravity" | "claude-code") */
+  localAgent?: string;
+  /** original repository folder when sharedWorkspace points at an isolated worktree */
+  projectRoot?: string;
+  worktreeId?: string;
+  worktreeBranch?: string;
+  worktreeMode?: WorktreeMode;
   /** a sub-agent made for one delegated task (lives in its parent's task panel, not in the list) */
   ephemeral?: boolean;
   parent?: string;

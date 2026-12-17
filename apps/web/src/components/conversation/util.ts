@@ -1,5 +1,6 @@
 import { excerpt } from "../MsgExtras";
 import { type AgentView } from "../../api";
+import { localAgentLabel } from "../../format";
 import { t } from "../../i18n";
 import { type FeedItem } from "../../projection";
 import { getState } from "../../store";
@@ -24,8 +25,9 @@ export function siteOf(u: string): string {
   }
 }
 
-/** How an agent is named in the conversation (a blank chat speaks as 助手). */
+/** How an agent is named in the conversation (a blank chat speaks as 助手; a local CLI chat speaks under its CLI name). */
 export function speaker(a: AgentView): string {
+  if (a.kind === "chat" && a.localAgent) return localAgentLabel(a.localAgent);
   return a.kind === "chat" ? t("chat.assistant") : a.name;
 }
 

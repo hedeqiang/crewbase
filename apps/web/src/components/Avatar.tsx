@@ -4,7 +4,7 @@ import type { AgentView, ModelRef } from "../api";
 import { activeModel, isExhausted, providerName, sameRef, shortModel, statusTone } from "../format";
 import { useLiveModelState, useStore } from "../store";
 import { t } from "../i18n";
-import { hasMark, markName, modelMaker, useMarkSvg, vendorFamily } from "./ProviderMark";
+import { hasMark, markName, modelMaker, useMarkSvg, useScopedSvg, vendorFamily } from "./ProviderMark";
 
 // 18 identity colours × 7 shapes (docs/03 §4). Identity colours never mix
 // with status colours.
@@ -271,7 +271,7 @@ export function modelMark(ref: ModelRef | null | undefined): string | undefined 
  *  size and corner of a character avatar, so lists stay aligned. Without a
  *  mark: the provider's (or name's) first letter on the same tile. */
 export function VendorTile({ icon, size = 30, letter, title, auto = false }: { icon?: string; size?: number; letter?: string; title?: string; auto?: boolean }) {
-  const svg = useMarkSvg(icon);
+  const svg = useScopedSvg(useMarkSvg(icon));
   return (
     <span
       className={"av vav" + (size < 22 ? " xs" : "") + (auto ? " auto" : "")}
@@ -346,7 +346,7 @@ function VendorAvatar({ agent, size, status }: { agent: AgentView; size: number;
 }
 
 export function Avatar({ agent, size = 30, status = false }: { agent?: AgentView; size?: number; status?: boolean }) {
-  const vendorStyle = agent?.avatar === "vendor" && agent.kind !== "chat";
+  const vendorStyle = (agent?.avatar === "vendor" && agent.kind !== "chat") || (agent?.kind === "chat" && !!agent.localAgent);
   if (vendorStyle && agent) return <VendorAvatar agent={agent} size={size} status={status} />;
   let raw: ReactNode;
   if (agent?.kind === "chat") {

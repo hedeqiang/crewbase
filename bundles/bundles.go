@@ -50,6 +50,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/lark"
 	_ "github.com/hedeqiang/crewbase/features/library"
 	_ "github.com/hedeqiang/crewbase/features/linkpreview"
+	_ "github.com/hedeqiang/crewbase/features/localagent"
 	_ "github.com/hedeqiang/crewbase/features/mcp"
 	_ "github.com/hedeqiang/crewbase/features/media"
 	_ "github.com/hedeqiang/crewbase/features/members"
@@ -134,6 +135,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	// through magpie); otherwise the agent's own model order applies.
 	{ID: "router", Name: "@crewbase/router-default", Config: map[string]any{"routes": cheapRoutes(), "stateDir": "${root}"}},
 	{ID: "agents", Name: "@crewbase/agents", Config: map[string]any{"root": "${root}"}}, // default models: the best of what is connected
+	{ID: "local-agent", Name: "@crewbase/local-agent", Config: map[string]any{"dir": "${root}"}},
 	{ID: "agent-loop", Name: "@crewbase/agent-loop"},
 	{ID: "channel", Name: "@crewbase/channel-local"},
 	{ID: "sandbox", Name: defaultSandbox()},
@@ -254,6 +256,7 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "plugin-manager-api", Name: "@crewbase/plugin-manager-api"},
 	{ID: "console", Name: "@crewbase/console", Config: map[string]any{"dir": "${root}"}},
 	{ID: "providers-api", Name: "@crewbase/providers-api"},
+	{ID: "local-agent-api", Name: "@crewbase/local-agent-api"},
 	{ID: "model-catalog-api", Name: "@crewbase/model-catalog-api"},
 	{ID: "usage-api", Name: "@crewbase/usage-api"},
 	// 模型擂台: one task to several models side by side (<root>/arena.json).

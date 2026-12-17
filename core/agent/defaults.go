@@ -198,7 +198,11 @@ func (r *Registry) adoptDefaults(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		ms := a.Spec().Models
+		sp := a.Spec()
+		if sp.LocalAgent != "" {
+			continue
+		}
+		ms := sp.Models
 		if len(ms) > 0 && (!sameRefs(ms, defs) || anyConfigured(reg, ms)) {
 			continue
 		}

@@ -1,14 +1,17 @@
-import { useEffect, useSyncExternalStore, type CSSProperties } from "react";
+import { useEffect, useId, useMemo, useSyncExternalStore, type CSSProperties } from "react";
 import { providerName, userProvider } from "../format";
 import { getLang } from "../i18n";
 
 // Model vendor icons from LobeHub Icons (@lobehub/icons-static-svg, MIT,
-// https://github.com/lobehub/lobe-icons). The 8 most common providers are
-// bundled eagerly for instant first paint; the remaining 53 load on demand
-// from ./providerMarksExtra so initial boot stays lean.
+// https://github.com/lobehub/lobe-icons). Core providers and official local
+// CLI agents are bundled eagerly for instant first paint; the remaining marks
+// load on demand from ./providerMarksExtra so initial boot stays lean.
 // Crewbase's own mark and agent avatars are original (see Logo.tsx).
 import anthropic from "@lobehub/icons-static-svg/icons/anthropic.svg?raw";
+import antigravity from "@lobehub/icons-static-svg/icons/antigravity-color.svg?raw";
 import claude from "@lobehub/icons-static-svg/icons/claude-color.svg?raw";
+import claudecode from "@lobehub/icons-static-svg/icons/claudecode-color.svg?raw";
+import codex from "@lobehub/icons-static-svg/icons/codex-color.svg?raw";
 import deepseek from "@lobehub/icons-static-svg/icons/deepseek-color.svg?raw";
 import gemini from "@lobehub/icons-static-svg/icons/gemini-color.svg?raw";
 import kimi from "@lobehub/icons-static-svg/icons/kimi-color.svg?raw";
@@ -17,11 +20,11 @@ import openai from "@lobehub/icons-static-svg/icons/openai.svg?raw";
 import qwen from "@lobehub/icons-static-svg/icons/qwen-color.svg?raw";
 
 const ICONS: Record<string, string> = {
-  anthropic, claude, deepseek, gemini, kimi, ollama, openai, qwen,
+  anthropic, antigravity, claude, claudecode, codex, deepseek, gemini, kimi, ollama, openai, qwen,
 };
 
 const KNOWN_ICONS = new Set<string>([
-  "anthropic", "claude", "codex", "cursor", "deepseek", "doubao", "gemini", "grok", "groq", "kimi", "lmstudio", "magpie",
+  "anthropic", "claude", "claudecode", "codex", "cursor", "deepseek", "doubao", "gemini", "grok", "groq", "kimi", "lmstudio", "magpie",
   "minimax", "mistral", "moonshot", "ollama", "openai", "opencode", "openrouter", "qwen", "siliconcloud", "vllm", "zhipu",
   "xai", "volcengine", "baichuan", "hunyuan", "stepfun", "yi", "wenxin", "spark", "together", "fireworks", "perplexity",
   "cohere", "nvidia", "azure", "bedrock", "vertexai", "cloudflare", "antigravity", "meta", "githubcopilot",
@@ -65,10 +68,18 @@ export function useMarkSvg(key: string | undefined): string | undefined {
   return svg;
 }
 
+/** Scopes internal SVG defs/mask/gradient IDs (_R_0_) per component instance so
+ *  multiple multi-stop brand marks on the same page never collide in the DOM. */
+export function useScopedSvg(svg: string | undefined): string | undefined {
+  const rawId = useId();
+  const uid = useMemo(() => rawId.replace(/[^a-zA-Z0-9_-]/g, ""), [rawId]);
+  return useMemo(() => (svg && svg.includes("_R_0_") ? svg.replaceAll("_R_0_", uid) : svg), [svg, uid]);
+}
+
 /** Vendor marks an agent can wear as its avatar, in groups: model makers
  *  abroad, model makers in China, then platforms, tools and local runners. */
 export const AVATAR_VENDORS: { group: "intl" | "cn" | "platform"; keys: string[] }[] = [
-  { group: "intl", keys: ["claude", "anthropic", "openai", "codex", "gemini", "grok", "xai", "meta", "mistral", "cohere", "perplexity"] },
+  { group: "intl", keys: ["claude", "claudecode", "anthropic", "openai", "codex", "gemini", "grok", "xai", "meta", "mistral", "cohere", "perplexity"] },
   { group: "cn", keys: ["deepseek", "qwen", "kimi", "moonshot", "zhipu", "minimax", "doubao", "volcengine", "hunyuan", "wenxin", "baichuan", "stepfun", "yi", "spark"] },
   {
     group: "platform",
@@ -77,7 +88,7 @@ export const AVATAR_VENDORS: { group: "intl" | "cn" | "platform"; keys: string[]
 ];
 
 const MARK_NAMES: Record<string, string> = {
-  claude: "Claude", codex: "Codex", grok: "Grok", moonshot: "Moonshot", cursor: "Cursor", opencode: "OpenCode",
+  claude: "Claude", claudecode: "Claude Code", codex: "Codex", grok: "Grok", moonshot: "Moonshot", cursor: "Cursor", opencode: "OpenCode",
   antigravity: "Antigravity", meta: "Meta", magpie: "Magpie",
 };
 
@@ -91,7 +102,7 @@ export function markName(key: string): string {
 
 // Marks of one maker: a fixed avatar of one stands for the others too.
 const FAMILY: Record<string, string> = {
-  claude: "anthropic", codex: "openai", grok: "xai", kimi: "moonshot", doubao: "bytedance", volcengine: "bytedance",
+  claude: "anthropic", claudecode: "anthropic", codex: "openai", grok: "xai", kimi: "moonshot", doubao: "bytedance", volcengine: "bytedance",
   vertexai: "google", gemini: "google", antigravity: "google",
 };
 
@@ -250,8 +261,17 @@ const BY_MODEL: [RegExp, string][] = [
 
 const GATEWAYS = new Set(["magpie", "openrouter"]);
 
+const LOCAL_ICONS: Record<string, string> = {
+  "claude-code": "claudecode",
+  codex: "codex",
+  antigravity: "antigravity",
+};
+
 /** Icon key for a provider (and, behind a gateway, its model). */
 export function vendorIcon(provider: string, model?: string): string | undefined {
+  if (provider === "local" && model) {
+    return LOCAL_ICONS[model] ?? BY_PROVIDER[model];
+  }
   if (model && GATEWAYS.has(provider)) {
     const first = model.split("/")[0].toLowerCase();
     if (BY_PROVIDER[first] && first !== provider) return BY_PROVIDER[first];
@@ -266,6 +286,7 @@ export function vendorIcon(provider: string, model?: string): string | undefined
  *  is Claude, "qwen3" on Ollama is Qwen), else the provider's mark
  *  (vendorIcon). An agent's vendor avatar wears this one. */
 export function modelMaker(provider: string, model?: string): string | undefined {
+  if (provider === "local" && model) return vendorIcon(provider, model);
   const id = model?.split("/").pop() ?? "";
   if (id) for (const [re, key] of BY_MODEL) if (re.test(id)) return key;
   return vendorIcon(provider, model);
@@ -273,7 +294,7 @@ export function modelMaker(provider: string, model?: string): string | undefined
 
 /** Renders an icon key directly (pickers, previews). */
 export function IconMark({ icon, id, label, size = 14 }: { icon: string; id: string; label: string; size?: number }) {
-  const svg = useMarkSvg(icon);
+  const svg = useScopedSvg(useMarkSvg(icon));
   if (!svg) return <MonoMark id={id} label={label} size={size} />;
   return (
     <span
@@ -289,7 +310,7 @@ export function IconMark({ icon, id, label, size = 14 }: { icon: string; id: str
 export function ProviderMark({ provider, model, size = 14 }: { provider: string; model?: string; size?: number }) {
   const name = providerName(provider);
   const key = vendorIcon(provider, model);
-  const svg = useMarkSvg(key && key !== "mono" ? key : undefined);
+  const svg = useScopedSvg(useMarkSvg(key && key !== "mono" ? key : undefined));
   if (key === "mono") return <MonoMark id={provider} label={name} size={size} />;
   if (svg) {
     return (

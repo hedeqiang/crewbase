@@ -111,6 +111,26 @@ func (h *handlers) listAgents(_ context.Context, r *gateway.Request) (any, error
 	return map[string]any{"agents": out}, nil
 }
 
+func (h *handlers) isHostOwner(r *gateway.Request) bool {
+	if r.LocalOwner() {
+		return true
+	}
+	if acc, ok := kernel.Lookup[Access](h.c, "access"); ok {
+		return acc.ChatOwner(r.DeviceID) == ""
+	}
+	return r.DeviceID == ""
+}
+
+func (h *handlers) bindProjectWorktree(ctx context.Context, a *agent.Agent, dir, wtMode string) error {
+	if binder, ok := kernel.Lookup[agent.WorktreeBinder](h.c, agent.WorktreeBinderKey); ok {
+		return binder.BindAgent(ctx, a, dir, wtMode)
+	}
+	if strings.TrimSpace(dir) == "" {
+		return a.SetWorktreeBinding("", "", "", "", wtMode)
+	}
+	return a.SetWorktreeBinding(dir, dir, "", "", wtMode)
+}
+
 // validateCreateAgent checks a POST /api/agents body before anything is made.
 func (h *handlers) validateCreateAgent(r *gateway.Request) error {
 	// without the access layer only the desktop creates agents
@@ -145,6 +165,15 @@ func (h *handlers) validateCreateAgent(r *gateway.Request) error {
 	if err := agent.ValidAvatar(b.Avatar, b.Vendor); err != nil {
 		return gateway.BadRequest("%v", err)
 	}
+	if !agent.ValidLocalAgent(b.LocalAgent) {
+		return gateway.BadRequest("unknown local agent %q", b.LocalAgent)
+	}
+	if !agent.ValidWorktreeMode(b.WorktreeMode) {
+		return gateway.BadRequest("unknown worktree mode %q", b.WorktreeMode)
+	}
+	if b.LocalAgent != "" && !h.isHostOwner(r) {
+		return &gateway.Error{Status: 403, Code: "LOCAL_AGENT_OWNER_ONLY", Message: "local CLI agents belong to the host owner only"}
+	}
 	for _, m := range b.Models {
 		ref, err := llm.ParseRef(m)
 		if err != nil {
@@ -158,7 +187,7 @@ func (h *handlers) validateCreateAgent(r *gateway.Request) error {
 }
 
 // createAgent makes an agent from a validated body.
-func (h *handlers) createAgent(_ context.Context, r *gateway.Request) (any, error) {
+func (h *handlers) createAgent(ctx context.Context, r *gateway.Request) (any, error) {
 	var b createBody
 	if err := r.Decode(&b); err != nil {
 		return nil, err
@@ -169,10 +198,19 @@ func (h *handlers) createAgent(_ context.Context, r *gateway.Request) (any, erro
 	// what the server decides, never the client: where the agent
 	// lives, which host and conversation it has, when it was made
 	spec.Home, spec.Host, spec.Session, spec.Created = "", "", "", time.Time{}
+	spec.WorktreeID, spec.WorktreeBranch = "", ""
+	wantDir := strings.TrimSpace(spec.SharedWorkspace)
+	if wantDir == "" {
+		wantDir = strings.TrimSpace(spec.ProjectRoot)
+	}
 	// a folder on this computer to work in: only from a computer
 	// (as PATCH projectDir); a phone cannot point an agent at one
 	if r.Device != "desktop" {
 		spec.SharedWorkspace = ""
+		spec.ProjectRoot = ""
+		wantDir = ""
+	} else if wantDir != "" {
+		spec.SharedWorkspace = wantDir
 	}
 	// a new agent starts in its team's default run mode
 	if spec.Mode == "" && spec.Kind != agent.KindChat {
@@ -195,7 +233,12 @@ func (h *handlers) createAgent(_ context.Context, r *gateway.Request) (any, erro
 	if err != nil {
 		return nil, gateway.BadRequest("%v", err)
 	}
-	if b.Greet && spec.Kind != agent.KindChat {
+	if wantDir != "" {
+		if berr := h.bindProjectWorktree(ctx, a, wantDir, spec.WorktreeMode); berr != nil {
+			h.c.Log().Warn("new agent worktree bind failed", "agent", a.ID(), "dir", wantDir, "err", berr)
+		}
+	}
+	if b.Greet && spec.Kind != agent.KindChat && spec.LocalAgent == "" {
 		// it waits for the brief being written from the name, so it
 		// introduces itself as that agent
 		if _, err := a.Enqueue(agent.Input{Text: agentloop.GreetingPrompt, Tag: agentloop.GreetingTag}); err != nil {
@@ -248,6 +291,27 @@ func (h *handlers) validatePatchAgent(r *gateway.Request) error {
 	if m, ok := b["mode"].(string); ok && m != agent.ModeReadOnly && m != agent.ModeAsk && m != agent.ModeSandbox && m != agent.ModeHost {
 		return gateway.BadRequest("unknown mode %q", m)
 	}
+	if raw, ok := b["localAgent"]; ok && raw != nil {
+		la, isStr := raw.(string)
+		if !isStr || !agent.ValidLocalAgent(la) {
+			return gateway.BadRequest("unknown local agent %v", raw)
+		}
+		if la != "" && !h.isHostOwner(r) {
+			return &gateway.Error{Status: 403, Code: "LOCAL_AGENT_OWNER_ONLY", Message: "local CLI agents belong to the host owner only"}
+		}
+		if a, err := h.getAgent(r); err == nil && a.Spec().Primary && la != "" {
+			return gateway.BadRequest("the primary assistant uses built-in models")
+		}
+	}
+	if raw, ok := b["worktreeMode"]; ok && raw != nil {
+		wm, isStr := raw.(string)
+		if !isStr || !agent.ValidWorktreeMode(wm) {
+			return gateway.BadRequest("unknown worktree mode %v", raw)
+		}
+	}
+	if raw, ok := b["projectDir"]; ok && raw != nil && r.Device != "desktop" {
+		return &gateway.Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"}
+	}
 	// the avatar as it would be after the change
 	_, hasAvatar := b["avatar"]
 	_, hasVendor := b["vendor"]
@@ -275,7 +339,7 @@ func (h *handlers) validatePatchAgent(r *gateway.Request) error {
 }
 
 // patchAgent applies an agent PATCH and records model / mode changes.
-func (h *handlers) patchAgent(_ context.Context, r *gateway.Request) (any, error) {
+func (h *handlers) patchAgent(ctx context.Context, r *gateway.Request) (any, error) {
 	a, err := h.getAgent(r)
 	if err != nil {
 		return nil, err
@@ -291,6 +355,11 @@ func (h *handlers) patchAgent(_ context.Context, r *gateway.Request) (any, error
 		Vendor *string   `json:"vendor"`
 		Folder *string   `json:"folder"`
 		Models *[]string `json:"modelRefs"`
+		// LocalAgent switches between built-in models ("") and a local CLI
+		// driver ("codex" | "antigravity" | "claude-code").
+		LocalAgent *string `json:"localAgent"`
+		// WorktreeMode switches between "" (auto), "isolated" and "shared".
+		WorktreeMode *string `json:"worktreeMode"`
 		// Session is where the person changed it (the timeline
 		// that records a new first model); "" = the agent's own.
 		Session     string    `json:"session"`
@@ -319,20 +388,14 @@ func (h *handlers) patchAgent(_ context.Context, r *gateway.Request) (any, error
 	if err != nil {
 		return nil, err
 	}
-	if b.ProjectDir != nil {
-		prev := a.Workspace()
-		if err := a.SetProjectDir(strings.TrimSpace(*b.ProjectDir)); err != nil {
-			return nil, gateway.BadRequest("%v", err)
-		}
-		if now := a.Workspace(); now != prev {
-			if ss, err := a.Session(); err == nil {
-				_ = a.Inject(ss, fmt.Sprintf("[Working directory changed] From now on work in %s (previously %s). Relative paths and commands resolve here; files from the previous directory are not in this directory.", now, prev), "workdir")
-			}
-		}
-	}
+	prevWorkspace := a.Workspace()
 	prevMode := a.Mode()
+	prevSpec := a.Spec()
+	prevLocal := prevSpec.LocalAgent
 	var prevFirst llm.ModelRef
-	if ms := a.Spec().Models; len(ms) > 0 {
+	if prevLocal != "" {
+		prevFirst = llm.ModelRef{Provider: "local", Model: prevLocal}
+	} else if ms := prevSpec.Models; len(ms) > 0 {
 		prevFirst = ms[0]
 	}
 	err = a.Update(func(s *agent.Spec) {
@@ -349,6 +412,8 @@ func (h *handlers) patchAgent(_ context.Context, r *gateway.Request) (any, error
 		set(&s.Avatar, b.Avatar)
 		set(&s.Vendor, b.Vendor)
 		set(&s.Folder, b.Folder)
+		set(&s.LocalAgent, b.LocalAgent)
+		set(&s.WorktreeMode, b.WorktreeMode)
 		if b.Mode != nil {
 			s.Mode = *b.Mode
 			s.ModeUntil = time.Time{}
@@ -392,8 +457,42 @@ func (h *handlers) patchAgent(_ context.Context, r *gateway.Request) (any, error
 	if err != nil {
 		return nil, err
 	}
+	rebindWorktree := b.ProjectDir != nil || b.WorktreeMode != nil || (b.LocalAgent != nil && *b.LocalAgent != prevLocal && a.OriginProjectDir() != "")
+	if rebindWorktree {
+		targetDir := a.OriginProjectDir()
+		if b.ProjectDir != nil {
+			targetDir = strings.TrimSpace(*b.ProjectDir)
+		}
+		if err := h.bindProjectWorktree(ctx, a, targetDir, a.Spec().WorktreeMode); err != nil {
+			return nil, gateway.BadRequest("%v", err)
+		}
+		if now := a.Workspace(); now != prevWorkspace {
+			if ss, err := a.Session(); err == nil {
+				_ = a.Inject(ss, fmt.Sprintf("[Working directory changed] From now on work in %s (previously %s). Relative paths and commands resolve here; files from the previous directory are not in this directory.", now, prevWorkspace), "workdir")
+			}
+		}
+	}
+	if b.LocalAgent != nil && *b.LocalAgent != prevLocal {
+		ss, serr := a.Session()
+		if b.Session != "" {
+			if x, e := h.sessions.Get(b.Session); e == nil && slices.Contains(x.Meta().Agents, a.ID()) {
+				ss, serr = x, nil
+			}
+		}
+		if serr == nil {
+			var toRef llm.ModelRef
+			if *b.LocalAgent != "" {
+				toRef = llm.ModelRef{Provider: "local", Model: *b.LocalAgent}
+			} else if ms := a.Spec().Models; len(ms) > 0 {
+				toRef = ms[0]
+			}
+			if toRef.Provider != "" && toRef.String() != prevFirst.String() {
+				_, _ = ss.Append(session.TypeModelChosen, a.ID(), session.ModelSwitchData{From: prevFirst, To: toRef, Reason: "chosen"})
+			}
+		}
+	}
 	// a new first model is worth a line in the conversation
-	if ms := a.Spec().Models; b.Models != nil && len(ms) > 0 {
+	if ms := a.Spec().Models; a.Spec().LocalAgent == "" && b.Models != nil && len(ms) > 0 {
 		ss, err := a.Session()
 		if b.Session != "" {
 			if x, e := h.sessions.Get(b.Session); e == nil && slices.Contains(x.Meta().Agents, a.ID()) {

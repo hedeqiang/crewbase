@@ -22,6 +22,7 @@ import {
   type ChannelView,
   type SessionSummary,
   type ModelsResponse,
+  type LocalAgentInfo,
   type ModelRef,
   type SessionEvent,
   type SessionMeta,
@@ -38,7 +39,7 @@ import {
 import { tunnelEvents, viaRelay } from "./tunnel";
 import { notifyApprovals } from "./companion";
 import { getLang, loadLang, setLang as setLangRaw, t, type Lang } from "./i18n";
-import { modelKind, setUserProviders } from "./format";
+import { localAgentLabel, modelKind, setUserProviders } from "./format";
 import { argsPreview } from "./projection";
 import { errMsg } from "./lib/errors";
 import { createSessionSync } from "./lib/sessionSync";
@@ -203,6 +204,7 @@ export interface State {
   sessions: Record<string, SessionMeta>;
   approvals: ApprovalRequest[];
   models: ModelsResponse | null;
+  localAgents: LocalAgentInfo[];
   /** the 连接模型 dialog is open (from the welcome page, composer or an error) */
   connecting: boolean;
   summaries: Record<string, SessionSummary>;
@@ -381,6 +383,7 @@ let state: State = {
   // the last list this browser saw: the welcome page and pickers show it at
   // once instead of "looking for models", and refreshModels replaces it
   models: cachedModels(),
+  localAgents: [],
   connecting: false,
   summaries: {},
   channels: {},
@@ -697,7 +700,10 @@ const CHAT_DEFAULT_NAME = "新对话";
 /** What a chat is called: its name (the daemon renames a chat after its
  *  generated topic, and a name the person gave it stays), else the topic
  *  while it still has the default name. */
-export const chatTitle = (a: AgentView, topic?: string) => (a.name && a.name !== CHAT_DEFAULT_NAME ? a.name : topic || (a.name === CHAT_DEFAULT_NAME ? t("chat.newTitle") : a.name));
+export const chatTitle = (a: AgentView, topic?: string) =>
+  a.name && a.name !== CHAT_DEFAULT_NAME
+    ? a.name
+    : topic || (a.localAgent ? `${localAgentLabel(a.localAgent)} · ${t("chat.newTitle")}` : a.name === CHAT_DEFAULT_NAME ? t("chat.newTitle") : a.name);
 
 // a function declaration (hoisted): the initial state reads it at load
 function teamKey() {
@@ -833,15 +839,18 @@ export function openSubRun(session: string) {
 // it instead of creating another
 let creatingChat: Promise<void> | null = null;
 
-export async function newChat(folder?: string, draft?: string) {
+export async function newChat(folder?: string, draft?: string, localAgent?: string) {
   if (creatingChat) return creatingChat;
-  creatingChat = newChatOnce(folder, draft).finally(() => {
+  creatingChat = newChatOnce(folder, draft, localAgent).finally(() => {
     creatingChat = null;
   });
   return creatingChat;
 }
 
-async function newChatOnce(folder?: string, draft?: string) {
+async function newChatOnce(folder?: string, draft?: string, localAgent?: string) {
+  const apiReady = (state.models?.providers ?? []).some((p) => (p.models ?? []).some((m) => m.enabled !== false && modelKind(m) === "chat"));
+  const fallbackLocal = !apiReady ? state.localAgents.find((x) => x.installed && x.enabled)?.id : undefined;
+  const wantLocal = localAgent ?? fallbackLocal;
   // an untouched new chat in the same place is reused: ⌘N twice does not
   // leave a row of empty "新对话"s behind
   const blank = Object.values(state.agents).find(
@@ -849,6 +858,7 @@ async function newChatOnce(folder?: string, draft?: string) {
       a.kind === "chat" &&
       teamOf(a) === state.team &&
       (a.folder ?? "") === (folder ?? "") &&
+      (!localAgent || !a.localAgent || a.localAgent === localAgent) &&
       a.status !== "running" &&
       a.queue.length === 0 &&
       // no summary yet means nothing was said in it
@@ -859,14 +869,22 @@ async function newChatOnce(folder?: string, draft?: string) {
       !state.summaries[a.session]?.last,
   );
   if (blank) {
-    setState({ palette: false });
+    if (wantLocal !== undefined && (blank.localAgent || "") !== wantLocal) {
+      try {
+        const updated = await API.patchAgent(blank.id, { localAgent: wantLocal });
+        setState((s) => ({ agents: { ...s.agents, [updated.id]: updated } }));
+      } catch {
+        /* ignore */
+      }
+    }
+    setState({ palette: false, view: "chat" });
     if (draft) setDraftState(blank.session, draft);
     openSession(blank.session);
     return;
   }
   try {
-    const a = await API.createAgent({ kind: "chat", team: currentTeam(), folder: folder || undefined });
-    setState((s) => ({ agents: { ...s.agents, [a.id]: a }, palette: false }));
+    const a = await API.createAgent({ kind: "chat", team: currentTeam(), folder: folder || undefined, localAgent: wantLocal || undefined });
+    setState((s) => ({ agents: { ...s.agents, [a.id]: a }, palette: false, view: "chat" }));
     if (draft) setDraftState(a.session, draft);
     await refreshSessions();
     openSession(a.session);
@@ -1004,10 +1022,20 @@ export async function refreshNudges() {
   }
 }
 
-/** Whether any model can answer: null while the list is still loading. */
+/** Whether any model (or enabled local CLI agent) can answer: null while loading. */
 export function hasModels(s: State = state): boolean | null {
+  if (s.localAgents.some((a) => a.installed && a.enabled)) return true;
   if (!s.models) return null;
   return (s.models.providers ?? []).some((p) => (p.models ?? []).some((m) => m.enabled !== false && modelKind(m) === "chat"));
+}
+
+export async function refreshLocalAgents() {
+  try {
+    const r = await API.localAgents();
+    setState({ localAgents: r.agents ?? [] });
+  } catch {
+    /* headless server without local-agent-api */
+  }
 }
 
 export const openConnect = () => setState({ connecting: true });
@@ -1230,6 +1258,7 @@ async function resyncNow() {
     refreshSessions(),
     refreshApprovals(),
     refreshModels(),
+    refreshLocalAgents(),
     refreshSummaries(),
     refreshChannels(),
     refreshProfile(),

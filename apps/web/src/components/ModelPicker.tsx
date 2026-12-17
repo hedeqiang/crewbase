@@ -4,6 +4,7 @@ import type { AgentView, ModelRef, ModelsResponse } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
 import { DEFAULT_EFFORTS, MODEL_EFFORTS, allModels, effortLabel, exhaustedHint, exhaustedLabel, findModel, isExhausted, modelLabel, modelMeta, modelOff, sameRef } from "../format";
+import { useStore } from "../store";
 import { ProviderMark } from "./ProviderMark";
 
 /** An empty string selects the model's default. An empty list hides the menu. */
@@ -71,19 +72,23 @@ export function ModelPicker({
 }) {
   const [sub, setSub] = useState<Sub>(null);
   const [q, setQ] = useState("");
+  const localAgents = useStore((s) => s.localAgents);
+  const isOwner = useStore((s) => !s.me || s.me.role === "owner");
+  const availLocal = !agent.primary && isOwner ? localAgents.filter((la) => la.installed && la.enabled) : [];
   const modelRow = useRef<HTMLButtonElement>(null);
   const effortRow = useRef<HTMLButtonElement>(null);
   // models switched off in Settings › Models are not offered
   const order = (agent.models ?? []).filter((r) => !modelOff(models, r));
   const others = allModels(models).filter((m) => !order.some((r) => sameRef(r, m.ref)));
-  const total = order.length + others.length;
+  const total = availLocal.length + order.length + others.length;
   const needle = q.trim().toLowerCase();
   const hit = (...s: (string | undefined)[]) => !needle || s.some((x) => x?.toLowerCase().includes(needle));
+  const isLocalShown = shown?.provider === "local";
   const effort = shown?.effort ?? "";
-  const levels = shown ? effortsFor(findModel(models, shown)) : [];
+  const levels = shown && !isLocalShown ? effortsFor(findModel(models, shown)) : [];
 
   const pick = (r: ModelRef | null) => {
-    setOverride(r ? withEffort(r) : null);
+    setOverride(r ? (r.provider === "local" ? r : withEffort(r)) : null);
     close();
   };
   const setEffort = (e: string) => {
@@ -129,6 +134,11 @@ export function ModelPicker({
             <ProviderMark provider={override.provider} model={override.model} size={12} />
             {modelLabel(models, override)}
           </>
+        ) : agent.localAgent ? (
+          <>
+            <ProviderMark provider="local" model={agent.localAgent} size={12} />
+            {modelLabel(models, { provider: "local", model: agent.localAgent })}
+          </>
         ) : (
           t("comp.modelAuto")
         ),
@@ -145,13 +155,33 @@ export function ModelPicker({
               <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("comp.modelSearch")} aria-label={t("comp.modelSearch")} />
             </label>
           )}
-          {hit(t("comp.modelAuto")) && (
+          {availLocal.some((la) => hit(la.id, la.name, la.binary)) && <div className="mlbl">{t("la.group")}</div>}
+          {availLocal
+            .filter((la) => hit(la.id, la.name, la.binary))
+            .map((la) => {
+              const ref: ModelRef = { provider: "local", model: la.id };
+              const checked = agent.localAgent === la.id && !override;
+              return (
+                <button key={`local/${la.id}`} className="mi" type="button" onClick={() => pick(ref)}>
+                  <ProviderMark provider="local" model={la.id} size={16} />
+                  <span className="g">
+                    <span className="mp-h">
+                      <span className="mp-n">{la.name}</span>
+                      <span className="pill sm blue">{t("la.badge")}</span>
+                    </span>
+                    <span>{la.binary}</span>
+                  </span>
+                  <span className="ck">{checked && <Check size={14} />}</span>
+                </button>
+              );
+            })}
+          {(order.length > 0 || others.length > 0) && hit(t("comp.modelAuto")) && (
             <button className="mi" type="button" onClick={() => pick(null)}>
               <span className="g">
                 {t("comp.modelAuto")}
                 <span>{t("comp.modelAutoDesc")}</span>
               </span>
-              <span className="ck">{!override && <Check size={14} />}</span>
+              <span className="ck">{!override && !agent.localAgent && <Check size={14} />}</span>
             </button>
           )}
           {order.some((r) => hit(r.model, modelLabel(models, r))) && <div className="mlbl">{t("comp.modelOrder", { name: agent.name })}</div>}
