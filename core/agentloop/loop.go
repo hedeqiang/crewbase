@@ -407,6 +407,14 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	in = *inp
 	if !in.Resumed && !in.Logged {
 		if err := ResolveInput(d, ctx, &in); err != nil {
+			if l.stopStatus(parent) == StatusInterrupted {
+				// Cut off by the shutdown, not refused: the claim stays open
+				// and the restart delivers the message.
+				a.SetStatus(agent.StatusIdle, "")
+				ended = true
+				TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, TurnEnd: TurnEnd{Status: StatusInterrupted}})
+				return
+			}
 			_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"rejectedInput": in.ID, "text": fmt.Sprintf("input rejected: %v", err)})
 			a.SetStatus(agent.StatusIdle, "")
 			ended = true
@@ -863,6 +871,9 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 		}
 		if !xp.Logged {
 			if err := ResolveInput(d, ctx, xp); err != nil {
+				if l.c.Host().Closing() {
+					break // not refused: its claim stays open for the restart
+				}
 				_, _ = ss.Append(session.TypeNotice, a.ID(), map[string]string{"rejectedInput": x.ID, "text": fmt.Sprintf("input rejected: %v", err)})
 				continue
 			}

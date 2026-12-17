@@ -1212,3 +1212,61 @@ func TestRevocationDuringToolBatch(t *testing.T) {
 		t.Fatal("stale full-access decision", d)
 	}
 }
+
+// A message whose / pick is still being resolved (a skill, an MCP prompt
+// fetched over the network) when the host shuts down was not refused: like
+// any turn cut off by a shutdown it is delivered after the restart, both as
+// the turn's own message and as one that joined a turn.
+func TestShutdownWhileResolvingInputKeepsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		texts []string
+	}{
+		{"own", []string{"/deploy now"}},
+		{"joined", []string{"hello", "/deploy now"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			e := newEnv(t, root)
+			entered := make(chan struct{}, 1)
+			agentloop.ResolveUse.Use(e.h.Root(), func(ctx context.Context, r *agentloop.UseRequest, _ kernel.Next[*agentloop.UseRequest, *agentloop.UseRequest]) (*agentloop.UseRequest, error) {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})
+			a, _ := e.agents.Create(agent.Spec{Name: "Uma"})
+			ss, _ := a.Session()
+			a.Pause()
+			for _, text := range tc.texts {
+				send(t, a, text)
+			}
+			a.Resume()
+			select {
+			case <-entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("the pick was never resolved")
+			}
+			e.h.Close()
+
+			e2 := newEnv(t, root)
+			a2, _ := e2.agents.Get(a.ID())
+			ss2, _ := e2.agents.Sessions().Get(ss.ID())
+			want := strings.Join(tc.texts, "|")
+			deadline := time.Now().Add(5 * time.Second)
+			for strings.Join(userTexts(ss2), "|") != want && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			agentloop.WaitIdle(a2, 5*time.Second)
+			if got := strings.Join(userTexts(ss2), "|"); got != want {
+				t.Fatalf("delivered after the restart: %q, want %q", got, want)
+			}
+			if _, text := lastAssistant(t, ss2); text == "" {
+				t.Fatal("no reply after the restart")
+			}
+		})
+	}
+}
