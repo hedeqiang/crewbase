@@ -9,7 +9,7 @@ import (
 )
 
 // A comma ends the wait: "等一下，先把结果发我" waits for nothing.
-const waitFor = `等(?:待)?[^。!?？，,]{1,45}(?:回复|回信|反馈|确认|答复|审批|回调|到账|结果|上线|完成|回来)`
+const waitFor = `等(?:待)?[^。!?？，,]{0,45}(?:回复|回信|反馈|确认|答复|审批|回调|到账|结果|上线|完成|回来)`
 
 var (
 	pendingIntent = regexp.MustCompile(`(?i)(` + waitFor + `|^(?:(?:我的|个人|新增|加一?[个条]|记一?[个条])?(?:待办|待跟进|待确认)(?:事项)?[：:， ]+\S)|(?:待办|待跟进|待确认)(?:事项)?[：:]\s*\S|还需跟进|(?:待跟进|待确认)$|(?:明天|后天|稍后|下周|今天|\d+(?:分钟|小时|天)后).{0,24}(?:跟进|再查|再看|再确认|联系|处理|复查|核对)|(?:我会|我还要|我需要).{0,25}(?:跟进|再确认|核对|提交|联系)|(?:^|\b(?:i'm|i am|we're|we are|still) )waiting (?:for|on)\b|\b(?:pending (?:approval|reply|review)|i(?:'ll| will) (?:check|follow up|submit|contact)|follow up (?:on|with|tomorrow))\b)`)
@@ -21,6 +21,9 @@ var (
 	// report back, which it does in this turn.
 	waiting  = regexp.MustCompile(`(?i)` + waitFor + `|\bwaiting (?:for|on)\b`)
 	handBack = regexp.MustCompile(`给我|发我|发给我|告诉我|通知我|跟我说`)
+	// Unless the wait is on someone else: "等客户确认后把合同发我" is the
+	// person's to chase, "等测试跑完后把结果发我" is still this turn.
+	others = regexp.MustCompile(`等(?:待)?(?:客户|供应商|老板|领导|对方|甲方|乙方|同事|财务|法务|人事|银行|厂商|审批|[^。!?？，,你我后完把再]{1,12}(?:回复|回信|反馈|确认|答复|审批|签字|批准|到账))`)
 	// Finished work, nouns and list headings that only look like an intent.
 	spent         = regexp.MustCompile(`(?i)(?:跟进|联系|处理|复查|核对)(?:了|不上|不了|过(?:$|[^期]))|联系(?:方式|人(?:列表|信息|名单|电话))|(?:还需跟进|待跟进|待确认|待办)的|waiting (?:for|on) you\w*`)
 	resolved      = regexp.MustCompile(`(?i)(?:已(?:经)?|顺利)(?:全部)?(?:解决|完成|处理好|修复|关闭|取消|搞定|办结)|(?:解决|完成|处理好|搞定|修复)了|不用再跟进|\b(?:resolved|completed|fixed|all done|no longer needed)\b`)
@@ -157,5 +160,5 @@ func pendingNote(line string) bool {
 	if !pendingIntent.MatchString(line) || resolved.MatchString(line) || newProgress.MatchString(line) || strings.ContainsAny(line, "“”\"「」『』") {
 		return false
 	}
-	return !doNow.MatchString(line) || laterSignal.MatchString(line) || waiting.MatchString(line) && !handBack.MatchString(line)
+	return !doNow.MatchString(line) || laterSignal.MatchString(line) || waiting.MatchString(line) && (!handBack.MatchString(line) || others.MatchString(line))
 }
