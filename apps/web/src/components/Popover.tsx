@@ -77,7 +77,9 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
         e.preventDefault();
         e.stopPropagation();
         onClose();
+        return;
       }
+      if (menuArrowKey(e, ref.current, anchor)) e.preventDefault();
     };
     document.addEventListener("pointerdown", down, true);
     document.addEventListener("keydown", key, false);
@@ -107,6 +109,34 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
     </div>,
     document.body,
   );
+}
+
+/**
+ * Arrow keys, Home and End walk the items of an open menu. Focus starts on
+ * the button that opened it, so the first ArrowDown enters the list. A
+ * submenu (a .menu inside the menu) is walked on its own, and a search
+ * field in it hands ArrowDown / ArrowUp to the list while keeping Home / End.
+ * Menus that handle these keys themselves call preventDefault first.
+ */
+function menuArrowKey(e: KeyboardEvent, root: HTMLElement | null, anchor: HTMLElement | null): boolean {
+  if (!root || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const inside = !!active && root.contains(active);
+  const typing = !!active && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement || active.isContentEditable);
+  // only a one-line text field gives its arrows away: they step a number, move a slider or change a select
+  const oneLine = active instanceof HTMLInputElement && ["text", "search"].includes(active.type);
+  if (typing && (!inside || !oneLine || e.key === "Home" || e.key === "End")) return false;
+  if (!inside && active && active !== document.body && !anchor?.contains(active)) return false;
+  const subs = root.querySelectorAll<HTMLElement>(".menu");
+  const scope = (inside && active.closest<HTMLElement>(".menu")) || subs[subs.length - 1] || root;
+  const items = Array.from(scope.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], [role='menuitem']")).filter((el) => el.closest(".menu") === scope && el.getClientRects().length > 0);
+  if (items.length === 0) return false;
+  const i = active ? items.indexOf(active) : -1;
+  const n = items.length;
+  const next = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : e.key === "ArrowDown" ? (i + 1) % n : i < 0 ? n - 1 : (i + n - 1) % n;
+  items[next].focus();
+  items[next].scrollIntoView({ block: "nearest" });
+  return true;
 }
 
 /** useState + ref helper for anchored menus. */

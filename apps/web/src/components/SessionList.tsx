@@ -626,7 +626,7 @@ export function SessionList() {
         </button>
       </div>
 
-      <Popover anchor={plus.anchor} open={plus.open} onClose={plus.close} align="end" width={240}>
+      <Popover anchor={plus.anchor} open={plus.open} onClose={plus.close} align="end" width={304}>
         <button
           className="mi"
           type="button"

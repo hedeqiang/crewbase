@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Check, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { AgentView, ModelRef, ModelsResponse } from "../api";
 import { t } from "../i18n";
@@ -113,7 +113,7 @@ export function ModelPicker({
         if (e.key === "ArrowRight" || e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           setSub(which);
-          requestAnimationFrame(() => (document.querySelector(".menu.flyout button") as HTMLElement | null)?.focus());
+          requestAnimationFrame(() => (document.querySelector(".menu.flyout input, .menu.flyout button") as HTMLElement | null)?.focus());
         }
       }}
     >
@@ -152,7 +152,19 @@ export function ModelPicker({
           {total > 8 && (
             <label className="flsearch">
               <Search size={13} />
-              <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("comp.modelSearch")} aria-label={t("comp.modelSearch")} />
+              <input
+                data-autofocus
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter takes the first match, so a search can end without the mouse
+                  if (e.key !== "Enter" || isComposing(e)) return;
+                  e.preventDefault();
+                  e.currentTarget.closest(".flyout")?.querySelector<HTMLElement>("button.mi:not(.flback):not(:disabled)")?.click();
+                }}
+                placeholder={t("comp.modelSearch")}
+                aria-label={t("comp.modelSearch")}
+              />
             </label>
           )}
           {availLocal.some((la) => hit(la.id, la.name, la.binary)) && <div className="mlbl">{t("la.group")}</div>}
@@ -300,6 +312,12 @@ function Flyout({ anchor, width, onBack, children }: { anchor: HTMLElement | nul
       window.removeEventListener("resize", place);
     };
   }, [anchor, width]);
+  // autoFocus runs while the flyout is still hidden for measuring, and a
+  // hidden field cannot take focus: focus the search once it is placed
+  const placed = pos !== null;
+  useEffect(() => {
+    if (placed) ref.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
+  }, [placed]);
   return (
     <div
       ref={ref}

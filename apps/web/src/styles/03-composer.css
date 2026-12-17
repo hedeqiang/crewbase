@@ -78,6 +78,8 @@
 .menu .mi { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: var(--r-8); text-align: left; }
 .menu .mi.top { align-items: flex-start; }
 .menu button.mi:hover:not(:disabled), .menu .mi[aria-selected="true"] { background: var(--hover); }
+/* the ring sits inside the row: the menu scrolls and would clip an outer one */
+.menu .mi:focus-visible { outline-offset: -2px; background: var(--hover); }
 .menu .mi:disabled { opacity: .45; }
 .menu .mi .g { flex: 1; min-width: 0; }
 .menu .mi .g > b { font-weight: 500; display: block; }
