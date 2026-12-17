@@ -26,6 +26,10 @@ on:
         description: Existing tag of a draft to rebuild with this workflow
         required: true
         type: string
+      intel_mac:
+        description: Use an Intel Mac to package both slices when ARM runners are busy
+        type: boolean
+        default: false
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
@@ -206,7 +210,7 @@ jobs:
 
   mac-package:
     needs: mac-slices
-    runs-on: macos-latest
+    runs-on: ${{ inputs.intel_mac && 'macos-26-intel' || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v5
         with:
