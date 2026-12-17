@@ -241,6 +241,10 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 	// the model though the person saw the answer.
 	var res any
 	if !a.WhileIdle(func() { res, err = h.rewindAndResend(a, r, ss, b, owner) }) {
+		if a.Paused() {
+			// waiting does not help here: say what does
+			return nil, gateway.Conflict("the agent is paused; resume it first")
+		}
 		return nil, gateway.Conflict("the agent is busy; wait until it is idle")
 	}
 	return res, err

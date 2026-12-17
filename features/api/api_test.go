@@ -329,8 +329,9 @@ func TestResend(t *testing.T) {
 	}
 	// not while the agent is busy
 	a.Pause()
-	if code, _ := do(t, base, tok, "POST", "/api/agents/kai/resend", map[string]any{"session": sid, "seq": userSeq("uno")}); code != 409 {
-		t.Fatalf("busy: %d", code)
+	code, out = do(t, base, tok, "POST", "/api/agents/kai/resend", map[string]any{"session": sid, "seq": userSeq("uno")})
+	if msg, _ := out["error"].(map[string]any)["message"].(string); code != 409 || !strings.Contains(msg, "paused") {
+		t.Fatalf("paused: %d %v (waiting for idle never helps a paused agent)", code, out)
 	}
 	a.Resume()
 	// not in channels
