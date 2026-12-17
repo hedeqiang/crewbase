@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -87,4 +88,52 @@ func TestCSVPreviewIsIsolated(t *testing.T) {
 		t.Fatal("stored config changed")
 	}
 	checkScores(t, svc, cfg.ID, "[[15 2]]")
+}
+
+type failingReader struct{ sent bool }
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if r.sent {
+		return 0, fmt.Errorf("connection reset")
+	}
+	r.sent = true
+	return copy(p, "a,b\n1,"), nil
+}
+
+// An upload that is too large or breaks off halfway must not be kept: the
+// cut-off file would be registered as a dataset and read as if complete.
+func TestSaveUploadRejectsOversizedAndBrokenUploads(t *testing.T) {
+	svc, err := NewService(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	old := maxUploadBytes
+	maxUploadBytes = 8
+	t.Cleanup(func() { maxUploadBytes = old })
+
+	left := func() []os.DirEntry {
+		t.Helper()
+		entries, err := os.ReadDir(svc.uploadDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entries
+	}
+	if _, err := svc.SaveUpload("big.csv", strings.NewReader("a,b\n1,2\n3,4\n")); err == nil {
+		t.Fatal("an upload over the limit was accepted")
+	}
+	if _, err := svc.SaveUpload("cut.csv", &failingReader{}); err == nil {
+		t.Fatal("an upload that failed halfway was accepted")
+	}
+	if got := left(); len(got) != 0 {
+		t.Fatalf("rejected uploads left %d file(s) behind", len(got))
+	}
+	p, err := svc.SaveUpload("ok.csv", strings.NewReader("a,b\n1,2\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(p); err != nil || string(b) != "a,b\n1,2\n" {
+		t.Fatalf("saved %q, %v", b, err)
+	}
 }

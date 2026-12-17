@@ -743,7 +743,9 @@ func exportResultCSV(workspace, rel string, res *QueryResult) (string, error) {
 		}
 	}
 	w.Flush()
-	if err := w.Error(); err != nil {
+	// Close reports what the OS only notices when the file is flushed (a full
+	// disk, a network volume); the deferred Close after it is then a no-op.
+	if err := errors.Join(w.Error(), f.Close()); err != nil {
 		return "", err
 	}
 	return cleanRel, nil
@@ -785,6 +787,9 @@ func (s *Service) AddVerified(id string, vq VerifiedQuery) (DataSourceView, erro
 	return s.viewOf(cfg), nil
 }
 
+// maxUploadBytes caps one uploaded dataset file. A variable so tests can lower it.
+var maxUploadBytes int64 = 100 << 20
+
 // SaveUpload persists a user-uploaded .csv / .tsv / .sqlite / .db file under ${root}/datasources/uploads/.
 func (s *Service) SaveUpload(filename string, r io.Reader) (string, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
@@ -805,8 +810,17 @@ func (s *Service) SaveUpload(filename string, r io.Reader) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
-	if _, err := io.Copy(f, io.LimitReader(r, 100<<20)); err != nil {
+	// One byte past the cap tells a too-large upload from one that fits; a
+	// silently cut-off .sqlite or .csv would be saved as a corrupt dataset.
+	n, err := io.Copy(f, io.LimitReader(r, maxUploadBytes+1))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && n > maxUploadBytes {
+		err = fmt.Errorf("the file is larger than %d MB", maxUploadBytes>>20)
+	}
+	if err != nil {
+		os.Remove(dst)
 		return "", err
 	}
 	return dst, nil

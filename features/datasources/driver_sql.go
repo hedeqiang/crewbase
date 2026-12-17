@@ -517,6 +517,9 @@ func introspectMySQL(ctx context.Context, db *sql.DB, cfg DataSourceConfig) ([]T
 		idxByName[name] = len(tables)
 		tables = append(tables, TableSchema{Name: name, Kind: kind, Comment: comment, RowCount: rc})
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	// Foreign keys
 	fks := map[string]string{}
@@ -567,6 +570,9 @@ func introspectMySQL(ctx context.Context, db *sql.DB, cfg DataSourceConfig) ([]T
 			Comment:    comment,
 		})
 	}
+	if err := cRows.Err(); err != nil {
+		return nil, err
+	}
 	return tables, nil
 }
 
@@ -612,6 +618,9 @@ func introspectPostgres(ctx context.Context, db *sql.DB, cfg DataSourceConfig) (
 		}
 		idxByKey[ns+"."+name] = len(tables)
 		tables = append(tables, TableSchema{Name: full, Kind: kind, Comment: comment, RowCount: rc})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 
 	// Primary keys & Foreign keys via pg_catalog.pg_constraint (works across schemas and for RO users)
@@ -689,6 +698,9 @@ func introspectPostgres(ctx context.Context, db *sql.DB, cfg DataSourceConfig) (
 			Comment:    comment,
 		})
 	}
+	if err := colRows.Err(); err != nil {
+		return nil, err
+	}
 	return tables, nil
 }
 
@@ -706,6 +718,9 @@ func introspectSQLite(ctx context.Context, db *sql.DB, _ DataSourceConfig) ([]Ta
 			return nil, err
 		}
 		tables = append(tables, TableSchema{Name: name, Kind: typ})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	for i := range tables {
 		tname := tables[i].Name
