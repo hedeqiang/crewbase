@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -152,10 +153,11 @@ func TestBrowserPanelCollapse(t *testing.T) {
 	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
 	defer sb.closeListeners()
 	builds := 0
+	workspace := &ui.TestWebView{}
 	tt := ui.NewTester(func() {
 		sb.workspaceView(func() {
 			builds++
-			ui.Box().Label("Workspace").Style(style.Width(style.Fill), style.Height(style.Fill))
+			ui.WebView(workspace).Label("Workspace").Style(style.Width(style.Fill), style.Height(style.Fill))
 		})
 	}, width, 780)
 	defer tt.Close()
@@ -164,6 +166,14 @@ func TestBrowserPanelCollapse(t *testing.T) {
 		tt.Frame()
 		if r, ok := tt.Find("Workspace"); !ok || r.W != want {
 			t.Fatalf("workspace bounds = %+v, want width %v", r, want)
+		}
+		// Check the embedded page's input region too. A stale placement
+		// could let it intercept clicks meant for the browser panel.
+		if tt.WebViewAt(ui.Point{X: want - 10, Y: 300}) != workspace {
+			t.Fatalf("workspace no longer receives input at width %v", want)
+		}
+		if sb.panelOpen.Peek() && tt.WebViewAt(ui.Point{X: want + 10, Y: 300}) == workspace {
+			t.Fatalf("workspace overlaps browser at width %v", want)
 		}
 	}
 	checkWidth(width)
@@ -196,6 +206,14 @@ func TestBrowserPanelCollapse(t *testing.T) {
 			t.Errorf("%s clipped at minimum window width: %+v", label, r)
 		}
 	}
+	// Tiling and display scaling can constrain the content below the
+	// nominal minimum. The browser controls must stay on screen.
+	const tiled = minWindowWidth - 60
+	tt.Resize(tiled, 780)
+	checkWidth(tiled - minBrowserWidth - 1)
+	if r, ok := tt.Find("收起内置浏览器"); !ok || r.X+r.W > tiled {
+		t.Fatalf("browser controls outside tiled window: %+v", r)
+	}
 	tt.Resize(width, 780)
 	checkWidth(openWidth + drag)
 	if err := tt.Click("收起内置浏览器"); err != nil {
@@ -207,6 +225,53 @@ func TestBrowserPanelCollapse(t *testing.T) {
 	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("untracked reactive reads in workspace: %v", u)
+	}
+}
+
+func TestBrowserCoalescesQueuedUpdates(t *testing.T) {
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+	var pending []func()
+	sb.onUIFn = func(fn func()) { pending = append(pending, fn) }
+	flush := func() {
+		t.Helper()
+		if len(pending) != 1 {
+			t.Fatalf("queued %d window updates, want one", len(pending))
+		}
+		pending[0]()
+		pending = nil
+	}
+	sb.tabs = []*builtinTab{
+		{id: "a", owner: "user", url: "https://a.example"},
+		{id: "b", owner: "user", url: "https://b.example"},
+	}
+	sb.active = "a"
+	sb.syncUI()
+	sb.activateTab("b")
+	sb.tabs[1].title = "B"
+	sb.syncUI()
+	flush()
+	items := sb.tabsSig.Peek()
+	if len(items) != 2 || items[1].Title != "B" || sb.activeID.Peek() != "b" || sb.urlText.Peek() != sb.tabs[1].url {
+		t.Fatal("queued update lost the latest tab metadata or selection")
+	}
+	sb.urlText.Set("draft")
+	sb.syncActiveUI()
+	flush()
+	if sb.urlText.Peek() != "draft" {
+		t.Fatal("status update replaced the address being edited")
+	}
+	sb.activateTab("a")
+	flush()
+	if sb.activeID.Peek() != "a" || &sb.tabsSig.Peek()[0] != &items[0] {
+		t.Fatal("selecting a tab rebuilt the tab list")
+	}
+	sb.activateTab("b")
+	sb.tabs[0].title = "A"
+	sb.syncUI()
+	flush()
+	if sb.tabsSig.Peek()[0].Title != "A" || sb.activeID.Peek() != "b" {
+		t.Fatal("a pending selection suppressed a metadata update")
 	}
 }
 
@@ -259,6 +324,33 @@ func BenchmarkBrowserPanelToggle(b *testing.B) {
 		tt.Frame()
 		sb.panelOpen.Set(false)
 		tt.Frame()
+	}
+}
+
+// Exercise the native tab strip with a full row of open tabs. Include
+// signal publication and layout, but no network or WebKit navigation.
+func BenchmarkBrowserTabSwitch(b *testing.B) {
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+	sb.onUIFn = func(fn func()) { fn() }
+	for i := range 12 {
+		id := fmt.Sprintf("tab-%d", i)
+		sb.tabs = append(sb.tabs, &builtinTab{id: id, owner: "user", title: id, url: "https://example.com/" + id})
+	}
+	sb.active = sb.tabs[0].id
+	sb.syncUI()
+	tt := ui.NewTester(sb.sideBrowserView, 1200, 780)
+	defer tt.Close()
+	tt.Frame()
+	i := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		i = (i + 1) % len(sb.tabs)
+		sb.activateTab(sb.tabs[i].id)
+		tt.Frame()
+	}
+	if sb.activeID.Peek() != sb.tabs[i].id || sb.urlText.Peek() != sb.tabs[i].url {
+		b.Fatal("active tab or address was not updated")
 	}
 }
 

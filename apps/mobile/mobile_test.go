@@ -9,12 +9,16 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/hedeqiang/crewbase/features/devices"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/features/relay"
@@ -153,6 +157,46 @@ func TestParsePairInput(t *testing.T) {
 	}
 }
 
+func TestPairedHostsView(t *testing.T) {
+	one, two := HostProfile{ID: "a", Name: "Office"}, HostProfile{ID: "b", Name: "Home"}
+	hosts := ui.NewSignalFunc([]HostProfile{one, two}, slices.Equal)
+	active := ui.NewSignal("a")
+	var switched, removed string
+	tt := ui.NewTester(func() {
+		ui.Column().Style(mFill).Children(func() {
+			pairedHostsView(hosts, active, func(id string) { switched = id }, func(id string) { removed = id })
+		})
+	}, 420, 680)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("切换"); err != nil || switched != "b" {
+		t.Fatalf("switch to second host: id=%q err=%v", switched, err)
+	}
+	two.Name = "Renamed"
+	hosts.Set([]HostProfile{two, one})
+	active.Set("b")
+	tt.Frame()
+	if _, ok := tt.Find("Renamed"); !ok {
+		t.Fatal("renamed host did not update")
+	}
+	if err := tt.Click("切换"); err != nil || switched != "a" {
+		t.Fatalf("switch after reorder: id=%q err=%v", switched, err)
+	}
+	hosts.Set([]HostProfile{two})
+	tt.Frame()
+	if err := tt.Click("移除"); err != nil || removed != "b" {
+		t.Fatalf("remove after reorder: id=%q err=%v", removed, err)
+	}
+	hosts.Set(nil)
+	tt.Frame()
+	if _, ok := tt.Find("已配对主机"); ok {
+		t.Fatal("empty card still visible")
+	}
+	if reads := tt.Untracked(); len(reads) > 0 {
+		t.Fatalf("untracked reads: %v", reads)
+	}
+}
+
 func TestHostStoreLifecycleAndFallback(t *testing.T) {
 	dir := t.TempDir()
 	sec := &memSecrets{}
@@ -233,6 +277,50 @@ func TestHostStoreLifecycleAndFallback(t *testing.T) {
 	}
 	if got := stFBReload.Token(hf.ID); got != "tok-fallback" {
 		t.Fatalf("expected fallback token persisted, got %q", got)
+	}
+}
+
+func TestHostStoreRejectsKeychainFailures(t *testing.T) {
+	sec := &memSecrets{failErr: mygo.ErrSecretCanceled}
+	st, err := newHostStore(t.TempDir(), sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := HostProfile{Name: "Test", URL: "http://127.0.0.1:7788"}
+	if _, err := st.Upsert(host, "denied"); !errors.Is(err, mygo.ErrSecretCanceled) {
+		t.Fatalf("pairing after cancellation: %v", err)
+	}
+	if len(st.List()) != 0 {
+		t.Fatal("failed pairing left a host behind")
+	}
+	if _, err := os.Stat(st.tokensPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected fallback after cancellation: %v", err)
+	}
+
+	sec.failErr = errors.ErrUnsupported
+	paired, err := st.Upsert(host, "fallback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, failure := range []error{mygo.ErrSecretCanceled, mygo.ErrSecretInvalidated, os.ErrPermission} {
+		sec.failErr = failure
+		if st.Token(paired.ID) != "" {
+			t.Fatalf("used a fallback token after %v", failure)
+		}
+		if _, err := st.Upsert(host, "denied"); !errors.Is(err, failure) {
+			t.Fatalf("expected %v, got %v", failure, err)
+		}
+	}
+	sec.failErr = errors.ErrUnsupported
+	if st.Token(paired.ID) != "fallback" {
+		t.Fatal("rejected write replaced the previous token")
+	}
+	sec.failErr = nil
+	if _, err := st.Upsert(host, "secure"); err != nil || st.Token(paired.ID) != "secure" {
+		t.Fatalf("saving to restored keychain: %v", err)
+	}
+	if _, err := os.Stat(st.tokensPath()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale fallback after successful keychain write: %v", err)
 	}
 }
 

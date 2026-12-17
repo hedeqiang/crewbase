@@ -1,6 +1,12 @@
 --- a/cmd/mygo/build.go
 +++ b/cmd/mygo/build.go
-@@ -333,12 +333,11 @@
+@@ -275 +275,4 @@
+-	res, err := c.appResources(goos, goarch)
++	var res []resource
++	if os.Getenv("CREWBASE_DARWIN_ARCH") == "" {
++		res, err = c.appResources(goos, goarch)
++	}
+@@ -333,12 +336,11 @@
 -			arm, amd := bin+".arm64", bin+".amd64"
 -			if err := compile("arm64", arm); err != nil {
 -				return nil, err

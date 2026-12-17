@@ -102,15 +102,16 @@ func preloadScript(origin, version string) string {
 	p, _ := json.Marshal(runtime.GOOS)
 	ev, _ := json.Marshal(updateEvent.Name())
 	bcev, _ := json.Marshal(browserContextEvent.Name())
+	tbev, _ := json.Marshal(titleBarEvent.Name())
 	return `(() => {
   if (window.top !== window || location.origin !== ` + string(o) + ` || !window.mygo) return;
-  if (` + string(p) + ` === "darwin") {
+  window.mygo.on(` + string(tbev) + `, ({ Height, Left, Right, Bottom }) => {
     const s = document.documentElement.style;
-    s.setProperty("--mygo-titlebar-height", "44px");
-    s.setProperty("--mygo-titlebar-inset-left", "78px");
-    s.setProperty("--mygo-titlebar-inset-right", "0px");
-    s.setProperty("--mygo-titlebar-controls-bottom", "29px");
-  }
+    s.setProperty("--mygo-titlebar-height", Height + "px");
+    s.setProperty("--mygo-titlebar-inset-left", Left + "px");
+    s.setProperty("--mygo-titlebar-inset-right", Right + "px");
+    s.setProperty("--mygo-titlebar-controls-bottom", Bottom + "px");
+  });
   const call = (m, ...a) => window.mygo.call("Desktop." + m, ...a).catch((e) => console.warn("crewbaseDesktop." + m, e));
   Object.defineProperty(window, "crewbaseDesktop", {
     configurable: false, enumerable: false, writable: false,
@@ -120,6 +121,8 @@ func preloadScript(origin, version string) string {
       quit: () => { call("Quit"); },
       openExternal: (url) => { call("OpenExternal", String(url)); },
       setBadge: (n) => { call("SetBadge", Math.max(0, Math.floor(Number(n) || 0))); },
+      editDocument: (doc) => window.mygo.call("Desktop.EditDocument", doc),
+      openTerminal: (target) => window.mygo.call("Desktop.OpenTerminal", target),
       openMachine: (machine) => window.mygo.call("Desktop.OpenMachine", machine),
       pickFolder: (start) => window.mygo.call("Desktop.PickFolder", String(start || "")),
       updateState: () => window.mygo.call("Desktop.UpdateState"),

@@ -81,6 +81,7 @@ func ghostIconButton(svg *ui.SVG, iconSize float32, tooltip string, onClick func
 		Style(
 			style.Width(28),
 			style.Height(28),
+			style.HitSlop(2),
 			style.Radius(7),
 			style.Align(style.Center),
 			style.Justify(style.Center),

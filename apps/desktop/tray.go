@@ -163,6 +163,7 @@ func (s *shell) updateTray() {
 		tip = fmt.Sprintf(tr("needsTip"), appName, len(needs))
 	}
 	tray.SetToolTip(tip)
+	tray.SetAccessibilityLabel(tip)
 }
 
 func (s *shell) refreshBadge() {

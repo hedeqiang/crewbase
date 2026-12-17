@@ -5,7 +5,7 @@ import {
   AppWindow, BookCheck, ChevronDown, ChevronRight, ChevronUp, Columns2, Download, FileSearch, Files, GitBranch,
   Pencil, RefreshCw, Rows3, Save, Undo2, WrapText, X,
 } from "lucide-react";
-import { API, rawURL, useRawURL, type AgentView, type ChangesView, type FileChange, type FileContent, type FileDiff, type FileEntry, type Hunk } from "../api";
+import { API, desktop, rawURL, useRawURL, type AgentView, type ChangesView, type FileChange, type FileContent, type FileDiff, type FileEntry, type Hunk } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { ago } from "../format";
@@ -322,25 +322,42 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
   const pdf = PDF_RE.test(path);
   const doc = DOC_RE.test(path) || pdf;
   const text = !!f && !f.binary && !f.tooLarge && !doc && !image && !video;
-  const md = /\.md$/i.test(path);
+  const md = /\.(?:md|markdown|mdown|mkd)$/i.test(path);
   const dirty = edit !== null && edit !== (f?.content ?? "");
   useEffect(() => {
     onDirty?.(dirty);
     return () => onDirty?.(false);
   }, [dirty, onDirty]);
-  const save = async () => {
-    if (saving || !dirty || edit === null) return;
+  const save = async (text = edit) => {
+    if (saving || text === null || (f && text === (f.content ?? ""))) return;
     setSaving(true);
     try {
-      await API.saveFile(agentId, path, edit);
-      setF({ path, size: new Blob([edit]).size, content: edit });
+      await API.saveFile(agentId, path, text);
+      setF({ path, size: new Blob([text]).size, content: text });
       setEdit(null);
       toast(t("files.saved", { name: path }));
     } catch (e) {
+      // Keep the native edit recoverable if the gateway rejects the save.
+      setEdit(text);
       toast(t("files.saveFailed", { error: errMsg(e) }), "error");
     } finally {
       setSaving(false);
     }
+  };
+  const beginEdit = async () => {
+    const source = f?.content ?? "";
+    const open = desktop()?.editDocument;
+    if (open) {
+      try {
+        const result = await open({ path, text: source, mode: "save" });
+        if (result === null || (f && result === source)) return;
+        await save(result);
+        return;
+      } catch (e) {
+        toastError(e);
+      }
+    }
+    setEdit(source);
   };
   const creatable = !!err && !f && /^(INSTRUCTIONS|MEMORY)\.md$/.test(path);
   const name = path.split("/").pop() ?? path;
@@ -389,17 +406,17 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
         )}
         {edit === null ? (
           (text || creatable) && (
-            <button className="ix" type="button" aria-label={t("files.edit")} title={t("files.edit")} onClick={() => setEdit(f?.content ?? "")}>
+            <button className="ix" type="button" aria-label={t("files.edit")} title={t("files.edit")} disabled={saving} onClick={() => void beginEdit()}>
               <Pencil size={13} />
             </button>
           )
         ) : (
           <>
-            <button className="btn pri sm" type="button" disabled={saving || !dirty} onClick={save}>
+            <button className="btn pri sm" type="button" disabled={saving || !dirty} onClick={() => void save()}>
               <Save size={12} />
               {t("common.save")}
             </button>
-            <button className="btn ghost sm" type="button" onClick={async () => (!dirty || (await confirmDialog(t("files.discard")))) && setEdit(null)}>
+            <button className="btn ghost sm" type="button" disabled={saving} onClick={async () => (!dirty || (await confirmDialog(t("files.discard")))) && setEdit(null)}>
               {t("common.cancel")}
             </button>
           </>
@@ -429,6 +446,7 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
       {edit !== null ? (
         <textarea
           className="fxedit mono"
+          readOnly={saving}
           value={edit}
           autoFocus
           spellCheck={false}

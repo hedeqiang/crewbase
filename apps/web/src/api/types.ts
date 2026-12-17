@@ -708,6 +708,10 @@ export interface SystemInfo {
 
 /** Injected by the Crewbase desktop shell (MyGo window). Absent in a browser. */
 interface CrewbaseDesktop {
+  /** Returns null on cancel. The caller retains ownership of saving and version checks. */
+  editDocument?: (doc: { path: string; text: string; mode: "save" | "draft" | "compare"; original?: string }) => Promise<string | null>;
+  /** Resolves after the native terminal window has closed. */
+  openTerminal?: (target: { agent: string; remote?: string; session?: string; terminal?: string; path?: string }) => Promise<void>;
   openMachine?: (machine: import("../lib/machines").Machine) => Promise<void>;
   version?: string;
   platform?: "darwin" | "windows" | "linux";

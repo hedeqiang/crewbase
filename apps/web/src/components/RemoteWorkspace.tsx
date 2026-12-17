@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, Check, FileCode2, FilePlus2, RefreshCw, Save, Server, X } from "lucide-react";
+import { ArrowUp, Check, SquarePen, FileCode2, FilePlus2, RefreshCw, Save, Server, X } from "lucide-react";
 import { FileGlyph, FileName } from "../lib/fileicons";
 import { RemoteFileTree } from "./RemoteFileTree";
 import { parentDir, toggleDir, treeAt } from "../lib/fileTree";
-import { API } from "../api";
+import { API, desktop } from "../api";
 import { t } from "../i18n";
 import { editorTab, remoteDrafts as drafts, setSSH, type Remote, type RemoteEntry, type RemoteFile, type RemoteDraft as Draft } from "../lib/ssh";
 import { queueDraft, restoreDraft } from "../lib/sshDraft";
@@ -149,6 +149,15 @@ function Workspace({ remote, session, visible, full, setFull }: Props) {
     });
   }
 
+  const nativeEditor = desktop()?.editDocument;
+  function editDraft() {
+    if (!nativeEditor || !file || busy) return;
+    void perform(async () => {
+      const text = await nativeEditor({ path: file.path, text: file.text, mode: "draft" });
+      if (text !== null && text !== file.text) update({ ...file, text });
+    });
+  }
+
   function compare() {
     if (!file || busy || remote.state) return;
     void perform(async () => {
@@ -156,6 +165,16 @@ function Workspace({ remote, session, visible, full, setFull }: Props) {
       if (content === file.text) {
         update({ ...file, content, version });
         toast(t("run.match"));
+      } else if (nativeEditor) {
+        try {
+          const text = await nativeEditor({ path: file.path, text: file.text, mode: "compare", original: content });
+          if (text !== null) {
+            update({ path: file.path, content, version, text });
+            setSaveError("");
+          }
+        } catch {
+          setReview({ content, version });
+        }
       } else setReview({ content, version });
     });
   }
@@ -213,6 +232,7 @@ function Workspace({ remote, session, visible, full, setFull }: Props) {
         <strong title={file.path}><FileName name={file.path.split("/").pop() ?? file.path} /></strong>
         {dirty && !saving && <span className="ssh-dirty">{t("run.draft")}</span>}
         {dirty && (file.version || saveError) && <button className="btn ghost ssh-compare" disabled={busy || !!remote.state} onClick={compare}>{t("run.compare")}</button>}
+        {nativeEditor && <button type="button" className="ib" disabled={busy} title={t("fx.native")} aria-label={t("fx.native")} onClick={editDraft}><SquarePen size={15} /></button>}
         {!dirty && <button className="ib" disabled={busy || !!remote.state} title={t("run.refresh")} onClick={() => open(file.path)}><RefreshCw size={15} /></button>}
         <button className="btn pri" disabled={!dirty || busy || !!remote.state} onClick={save}>{saving ? <span className="spin sm" /> : <Save size={14} />}{t(saving ? "run.saving" : "common.save")}</button>
       </> : <>

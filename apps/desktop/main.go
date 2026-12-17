@@ -47,13 +47,12 @@ const (
 	minWindowWidth = 820
 	// titleBarHeight is the web UI's draggable title strip (docs/03).
 	titleBarHeight = 44
-	// The traffic lights are 14 pt tall: their top at (44-14)/2 centres them.
-	trafficLightX, trafficLightY = 16, 15
 )
 
 type shell struct {
 	machineCtx     context.Context
 	machineWindows map[Machine]*mygo.Window // UI thread only
+	documentWindow *mygo.Window             // UI thread only, modal to the workbench
 	prefs          *prefs
 	upd            *updates
 
@@ -210,10 +209,6 @@ func (s *shell) ready() {
 		s.tray = tray
 		s.mu.Unlock()
 		s.updateTray()
-		go func() { // once the menu bar has laid the item out
-			time.Sleep(2 * time.Second)
-			slog.Info("desktop: tray ready", "bounds", tray.Bounds())
-		}()
 	}
 	go s.upd.start()
 	// Starting the host can take a moment (plugins, MCP connections): off
@@ -245,6 +240,31 @@ func (s *shell) boot() {
 	s.watchComputer(d)
 }
 
+// The child WebView does not inherit the native window's title bar. Send
+// only effective inset changes and replay them once for each new document.
+var titleBarEvent = mygo.NewEvent[ui.TitleBar]("crewbase:titlebar")
+
+func watchTitleBar(bar ui.Reader[ui.TitleBar], panelOpen ui.Reader[bool], document ui.Reader[int], send func(ui.TitleBar)) {
+	type state struct {
+		document int
+		bar      ui.TitleBar
+	}
+	ui.Watch(func() state {
+		tb := bar.Get()
+		if panelOpen.Get() {
+			tb.Right = 0 // the browser owns the top-right window controls
+		}
+		if tb.Height == 0 && (tb.Left > 0 || tb.Right > 0) {
+			tb.Height = titleBarHeight
+		}
+		return state{document.Get(), tb}
+	}, func(now, _ state) {
+		if now.document != 0 {
+			send(now.bar)
+		}
+	})
+}
+
 // newWindow runs on the main thread, so its listeners are in place before
 // the page can be ready. The window uses MyGo 1.0's native Content layout so
 // Crewbase's main React WebView and the collapsible native Built-in Browser
@@ -253,64 +273,24 @@ func (s *shell) newWindow() {
 	d := s.daemon()
 	origin := d.baseURL()
 	sb := s.sideBrowser()
-	appSig := ui.NewSignalFunc[*mygo.WebView](nil, func(a, b *mygo.WebView) bool { return a == b })
-	var (
-		tbMu      sync.Mutex
-		haveTB    bool
-		lastTB    ui.TitleBar
-		lastRight float32
-	)
-	applyInsets := func(pg *mygo.Page, tb ui.TitleBar, right float32) {
-		if pg == nil {
-			return
-		}
-		h := tb.Height
-		if h == 0 && (tb.Left > 0 || right > 0) {
-			h = titleBarHeight
-		}
-		js := fmt.Sprintf(
-			`(() => { const s = document.documentElement.style; s.setProperty("--mygo-titlebar-height", "%.1fpx"); s.setProperty("--mygo-titlebar-inset-left", "%.1fpx"); s.setProperty("--mygo-titlebar-inset-right", "%.1fpx"); s.setProperty("--mygo-titlebar-controls-bottom", "%.1fpx"); })()`,
-			h, tb.Left, right, tb.Bottom,
-		)
-		go func() { _, _ = pg.Eval(js) }()
-	}
+	appSig := ui.NewSignal[*mygo.WebView](nil)
+	document := ui.NewSignal(0)
 
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:                appName,
-		Width:                1200,
-		Height:               780,
-		MinWidth:             minWindowWidth,
-		MinHeight:            560,
-		StateKey:             "main",
-		Hidden:               true,
-		TitleBarStyle:        mygo.TitleBarHidden,
-		TitleBarHeight:       titleBarHeight,
-		TrafficLightPosition: &mygo.Point{X: trafficLightX, Y: trafficLightY},
-		BackgroundColor:      "light-dark(#F5F5F6, #1A1A1A)",
+		Title:           appName,
+		Width:           1200,
+		Height:          780,
+		MinWidth:        minWindowWidth,
+		MinHeight:       560,
+		StateKey:        "main",
+		Hidden:          true,
+		TitleBarStyle:   mygo.TitleBarHidden,
+		TitleBarHeight:  titleBarHeight,
+		BackgroundColor: "light-dark(#F5F5F6, #1A1A1A)",
 		Content: ui.View(func() {
-			tbSig := ui.Current().TitleBar()
-			// MyGo's child webviews (win.NewWebView) do not receive the host
-			// window's title-bar insets automatically, so forward the live
-			// safe area (macOS traffic lights, fullscreen zeroing, Windows /
-			// Linux caption buttons) into the main React page.
-			ui.Effect(func() {
-				tb := tbSig.Get()
-				open := sb.panelOpen.Get()
-				v := appSig.Get()
-				right := tb.Right
-				if open {
-					right = 0 // side browser owns the top-right window controls
-				}
-				tbMu.Lock()
-				if tb != (ui.TitleBar{}) {
-					haveTB = true
-				}
-				shouldApply := haveTB
-				lastTB = tb
-				lastRight = right
-				tbMu.Unlock()
-				if v != nil && shouldApply {
-					applyInsets(v.Page(), tb, right)
+			watchTitleBar(ui.Current().TitleBar(), sb.panelOpen, document, func(tb ui.TitleBar) {
+				if v := appSig.Peek(); v != nil {
+					_ = titleBarEvent.EmitPage(v.Page(), tb)
 				}
 			})
 			sb.workspaceView(func() {
@@ -353,20 +333,15 @@ func (s *shell) newWindow() {
 		}
 	})
 	win.OnClose(func(e *mygo.CloseEvent) {
-		if s.quitting.Load() || !s.prefs.keepRunning() {
+		if e.Quitting || !s.prefs.keepRunning() {
 			return // closes; OnWindowAllClosed quits when keepRunning is off
 		}
 		e.PreventDefault()
 		win.Hide()
 	})
 	page := av.Page()
-	page.OnDidFinishLoad(func() {
-		tbMu.Lock()
-		ok, tb, right := haveTB, lastTB, lastRight
-		tbMu.Unlock()
-		if ok {
-			applyInsets(page, tb, right)
-		}
+	page.OnDOMReady(func() {
+		win.Update(func() { document.Set(document.Peek() + 1) })
 	})
 	openLink := func(raw string) {
 		u, err := url.Parse(raw)
@@ -481,6 +456,14 @@ func (s *shell) relaunchForUpdate() {
 // off the main thread: the quit is held, the window hidden, and the app
 // quits again once the host is down.
 func (s *shell) beforeQuit(e *mygo.QuitEvent) {
+	// Resolve a pending edit before hiding the window or stopping its host.
+	if win := s.documentWindow; win != nil && !e.SessionEnding {
+		win.Close()
+		if !win.IsDestroyed() {
+			e.PreventDefault()
+			return
+		}
+	}
 	s.quitting.Store(true)
 	d := s.daemon()
 	if d == nil || d.attached() || !d.stopping.CompareAndSwap(false, true) {

@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hedeqiang/crewbase/internal/atomicfile"
-
 	"github.com/egoist/mygo"
+	"github.com/hedeqiang/crewbase/apps/internal/keychain"
+	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
 // SecretBackend abstracts credential storage (iOS Keychain via mygo.Secrets in
@@ -24,12 +24,6 @@ type SecretBackend interface {
 	Get(key string) ([]byte, error)
 	Delete(key string) error
 }
-
-type mygoSecrets struct{}
-
-func (mygoSecrets) Set(key string, value []byte) error { return mygo.Secrets.Set(key, value) }
-func (mygoSecrets) Get(key string) ([]byte, error)     { return mygo.Secrets.Get(key) }
-func (mygoSecrets) Delete(key string) error            { return mygo.Secrets.Delete(key) }
 
 // HostProfile describes one paired Crewbase host (LAN direct or E2E Relay).
 type HostProfile struct {
@@ -58,6 +52,7 @@ type HostStore struct {
 	dir     string
 	secrets SecretBackend
 
+	pairMu         sync.Mutex // serialize pairing/removal without blocking readers on Keychain
 	mu             sync.RWMutex
 	st             persistedState
 	fallbackTokens map[string]string // used only if SecretBackend reports ErrUnsupported
@@ -74,7 +69,7 @@ func newHostStore(dir string, secrets SecretBackend) (*HostStore, error) {
 		}
 	}
 	if secrets == nil {
-		secrets = mygoSecrets{}
+		secrets = keychain.Store{}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -108,38 +103,53 @@ func (s *HostStore) saveLocked() error {
 	return atomicfile.WriteFile(s.statePath(), b, 0o600)
 }
 
-func (s *HostStore) saveFallbackTokensLocked() {
+func (s *HostStore) saveFallbackTokensLocked() error {
 	if len(s.fallbackTokens) == 0 {
-		_ = os.Remove(s.tokensPath())
-		return
+		err := os.Remove(s.tokensPath())
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
-	if b, err := json.Marshal(s.fallbackTokens); err == nil {
-		_ = atomicfile.WriteFile(s.tokensPath(), b, 0o600)
+	b, err := json.Marshal(s.fallbackTokens)
+	if err != nil {
+		return err
 	}
+	defer clear(b)
+	return atomicfile.WriteFile(s.tokensPath(), b, 0o600)
 }
 
 func secretKeyForHost(id string) string { return "host-token:" + id }
 
 func (s *HostStore) setToken(id, token string) error {
-	if err := s.secrets.Set(secretKeyForHost(id), []byte(token)); err == nil {
-		s.mu.Lock()
-		delete(s.fallbackTokens, id)
-		s.saveFallbackTokensLocked()
-		s.mu.Unlock()
-		return nil
-	} else if !errors.Is(err, errors.ErrUnsupported) {
-		// On simulators or unsigned dev runs without keychain entitlements,
-		// gracefully fall back to a 0600 private file inside the app sandbox.
-		s.mu.Lock()
-		s.fallbackTokens[id] = token
-		s.saveFallbackTokensLocked()
-		s.mu.Unlock()
-		return nil
+	data := []byte(token)
+	defer clear(data)
+	err := s.secrets.Set(secretKeyForHost(id), data)
+	// Only a platform without a credential store can use the sandbox
+	// fallback. A locked keychain or a denied prompt must stay denied.
+	if err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		return err
 	}
+
 	s.mu.Lock()
-	s.fallbackTokens[id] = token
-	s.saveFallbackTokensLocked()
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	old, had := s.fallbackTokens[id]
+	if err == nil {
+		if !had {
+			return nil
+		}
+		delete(s.fallbackTokens, id)
+	} else {
+		s.fallbackTokens[id] = token
+	}
+	if err := s.saveFallbackTokensLocked(); err != nil {
+		if had {
+			s.fallbackTokens[id] = old
+		} else {
+			delete(s.fallbackTokens, id)
+		}
+		return err
+	}
 	return nil
 }
 
@@ -148,8 +158,13 @@ func (s *HostStore) Token(id string) string {
 	if id == "" {
 		return ""
 	}
-	if b, err := s.secrets.Get(secretKeyForHost(id)); err == nil && len(b) > 0 {
+	b, err := s.secrets.Get(secretKeyForHost(id))
+	defer clear(b)
+	if err == nil {
 		return strings.TrimSpace(string(b))
+	}
+	if !errors.Is(err, errors.ErrUnsupported) {
+		return ""
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -178,7 +193,9 @@ func (s *HostStore) Upsert(p HostProfile, token string) (HostProfile, error) {
 	}
 	p.LastConnectedAt = now
 
-	s.mu.Lock()
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
+	s.mu.RLock()
 	// Deduplicate by exact endpoint (LAN URL or Relay URL + HostID)
 	idx := -1
 	for i, existing := range s.st.Hosts {
@@ -193,9 +210,16 @@ func (s *HostStore) Upsert(p HostProfile, token string) (HostProfile, error) {
 			break
 		}
 	}
+	s.mu.RUnlock()
 	if p.ID == "" {
 		p.ID = newHostID()
 	}
+	if token = strings.TrimSpace(token); token != "" {
+		if err := s.setToken(p.ID, token); err != nil {
+			return HostProfile{}, err
+		}
+	}
+	s.mu.Lock()
 	if idx >= 0 {
 		s.st.Hosts[idx] = p
 	} else {
@@ -206,9 +230,6 @@ func (s *HostStore) Upsert(p HostProfile, token string) (HostProfile, error) {
 	s.mu.Unlock()
 	if err != nil {
 		return HostProfile{}, err
-	}
-	if strings.TrimSpace(token) != "" {
-		_ = s.setToken(p.ID, strings.TrimSpace(token))
 	}
 	return p, nil
 }
@@ -263,6 +284,8 @@ func (s *HostStore) SetActive(id string) (HostProfile, bool) {
 
 // Remove deletes a saved host and wipes its token from Keychain.
 func (s *HostStore) Remove(id string) error {
+	s.pairMu.Lock()
+	defer s.pairMu.Unlock()
 	s.mu.Lock()
 	kept := make([]HostProfile, 0, len(s.st.Hosts))
 	for _, h := range s.st.Hosts {
@@ -279,8 +302,7 @@ func (s *HostStore) Remove(id string) error {
 		}
 	}
 	delete(s.fallbackTokens, id)
-	s.saveFallbackTokensLocked()
-	err := s.saveLocked()
+	err := errors.Join(s.saveFallbackTokensLocked(), s.saveLocked())
 	s.mu.Unlock()
 	_ = s.secrets.Delete(secretKeyForHost(id))
 	return err

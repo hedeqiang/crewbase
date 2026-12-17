@@ -3,9 +3,11 @@ import "../styles/27-terminal-trace.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Terminal, type ITheme } from "@xterm/xterm";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Eraser, Play, RotateCw, Square, TerminalSquare } from "lucide-react";
-import { API, type AgentView, type TerminalStatus } from "../api";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { AppWindow, Eraser, Play, RotateCw, Square, TerminalSquare } from "lucide-react";
+import { API, desktop, type AgentView, type TerminalStatus } from "../api";
+import { detachTerminal, subscribeTerminal, terminalDetached } from "../lib/terminalHandoff";
+import { toastError } from "../store";
 import { confirmDialog } from "./Confirm";
 import { t } from "../i18n";
 
@@ -70,8 +72,9 @@ export interface TerminalControls {
   label: string;
   running: boolean;
   interrupt?: () => void;
-  clear: () => void;
+  clear?: () => void;
   restart?: () => void;
+  detach?: () => void;
 }
 
 export function TerminalTab({ agent, ssh, renderToolbar }: {
@@ -80,6 +83,10 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
   renderToolbar?: (controls: TerminalControls) => ReactNode;
 }) {
   const observe = ssh?.terminal === "agent";
+  const native = desktop()?.openTerminal;
+  const sessionKey = JSON.stringify([agent.id, ssh?.remote, ssh?.session, ssh?.terminal]);
+  const detached = useSyncExternalStore(subscribeTerminal, () => terminalDetached(sessionKey));
+  const resumeKey = useRef("");
   const readyRef = useRef(false);
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -100,6 +107,7 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
 
   // Mount xterm.js once per agent, sync theme & ResizeObserver.
   useEffect(() => {
+    if (detached) return;
     const el = hostRef.current;
     if (!el) return;
 
@@ -180,10 +188,16 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [agent.id, observe, ssh]);
+  }, [agent.id, observe, ssh, detached]);
 
   // Connect WebSocket PTY stream (re-runs on agent change or manual Restart).
   useEffect(() => {
+    if (detached) {
+      resumeKey.current = sessionKey;
+      return;
+    }
+    const resume = resumeKey.current === sessionKey;
+    resumeKey.current = "";
     const term = termRef.current;
     const fit = fitRef.current;
     if (!term) return;
@@ -211,7 +225,7 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
     let connected = false;
 
     const connect = () => {
-      const ws = new WebSocket(API.terminalWSURL(agent.id, cols, rows, restart && !attempts, ssh, connected));
+      const ws = new WebSocket(API.terminalWSURL(agent.id, cols, rows, restart && !attempts, ssh, resume || connected));
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
       readyRef.current = false;
@@ -286,7 +300,7 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [agent.id, bootNonce, ssh, observe]);
+  }, [agent.id, bootNonce, ssh, observe, detached, sessionKey]);
 
   const sendCtrlC = () => {
     const ws = wsRef.current;
@@ -307,7 +321,21 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
     setBootNonce((n) => n + 1);
   };
 
+  if (detached) {
+    return <div className="term-wrap">
+      {renderToolbar?.({ label: status.shell || "shell", running: true })}
+      <div className="term-stage"><div className="term-overlay" role="status">{t("term.detached")}</div></div>
+    </div>;
+  }
   const running = !!status.running && connState === "open";
+  const detach = native && running && !observe ? () => {
+    void detachTerminal(sessionKey, () => {
+      readyRef.current = false;
+      wsRef.current?.close();
+      wsRef.current = null;
+      return native({ agent: agent.id, ...ssh });
+    }).catch(toastError);
+  } : undefined;
   const label = connState === "connecting" ? t("term.connecting") : observe ? t("term.observe") : status.shell || "shell";
 
   return (
@@ -317,6 +345,7 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
         running,
         interrupt: !observe && running ? sendCtrlC : undefined,
         clear: clearTerm,
+        detach,
         restart: !observe && connState !== "connecting" ? restartTerm : undefined,
       }) : <div className="term-bar">
         <div className="term-id">
@@ -330,6 +359,9 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
           )}
         </div>
         <div className="term-acts">
+          {detach && <button type="button" className="term-btn" title={t("term.native")} aria-label={t("term.native")} onClick={detach}>
+            <AppWindow size={14} />
+          </button>}
           {!observe && running && (
             <button type="button" className="term-btn mono" title={t("term.ctrlC")} onClick={sendCtrlC}>
               <Square size={11} />

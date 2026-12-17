@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/egoist/mygo"
+	"github.com/hedeqiang/crewbase/apps/internal/keychain"
 	"github.com/hedeqiang/crewbase/apps/launch"
 	"github.com/hedeqiang/crewbase/apps/web"
 	"github.com/hedeqiang/crewbase/features/gateway"
@@ -94,7 +94,7 @@ func serve(o launch.Options, stderr io.Writer) error {
 	if web.Available() {
 		gateway.Static = web.Dist
 	}
-	o.SSHKeychain = mygo.Secrets.Service(sshwork.KeychainService)
+	o.SSHKeychain = keychain.Service(sshwork.KeychainService)
 	h, err := launch.Start(o)
 	if err != nil {
 		return err

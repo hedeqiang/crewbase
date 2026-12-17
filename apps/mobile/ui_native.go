@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,37 @@ var (
 	mBadgeOn = s.Of(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
 )
 
+// Key by host ID so reordering or switching hosts preserves the other
+// rows, including their keyboard focus and accessibility nodes.
+func pairedHostsView(hosts *ui.Signal[[]HostProfile], active *ui.Signal[string], switchTo, remove func(string)) {
+	ui.Show(func() bool { return len(hosts.Get()) > 0 }, func() {
+		selected := ui.NewSelector(active)
+		ui.Text("已配对主机").Style(mSecLbl)
+		ui.Column().Style(mCard).Children(func() {
+			ui.ForStore(hosts, func(h HostProfile) string { return h.ID }, func(host *ui.Store[HostProfile]) {
+				id := host.Peek().ID
+				ui.Row().Style(mRow).Children(func() {
+					ui.Column().Style(mGrow).Children(func() {
+						ui.Text(host.Select(func(h *HostProfile) string { return h.Name })).Style(s.FontWeight(s.Semibold))
+						ui.Text(host.Select(func(h *HostProfile) string {
+							if h.Mode == "relay" {
+								return "端到端加密中继 · " + h.URL
+							}
+							return "局域网直连 · " + h.URL
+						})).Style(mSub)
+					})
+					ui.Show(func() bool { return selected.Is(id) }, func() {
+						ui.Text("当前").Style(mBadgeOn)
+					}, func() {
+						ui.Button("切换").OnClick(func() { switchTo(id) })
+					})
+					ui.Button("移除").OnClick(func() { remove(id) })
+				})
+			})
+		})
+	})
+}
+
 // openHostSheet presents the native iOS Host Switcher & QR Pairing sheet
 // (UISheetPresentationController on iOS, modal window on desktop preview).
 func (a *mobileApp) openHostSheet(startWithScanner bool) {
@@ -44,7 +76,7 @@ func (a *mobileApp) openHostSheet(startWithScanner bool) {
 			return
 		}
 
-		hostsRev := ui.NewSignal(0)
+		hosts := ui.NewSignalFunc(a.store.List(), slices.Equal)
 		activeID := ""
 		if cur, ok := a.store.Active(); ok {
 			activeID = cur.ID
@@ -75,7 +107,7 @@ func (a *mobileApp) openHostSheet(startWithScanner bool) {
 		}
 
 		refreshLocal := func() {
-			hostsRev.Set(hostsRev.Get() + 1)
+			hosts.Set(a.store.List())
 			if cur, ok := a.store.Active(); ok {
 				activeSig.Set(cur.ID)
 			} else {
@@ -192,46 +224,19 @@ func (a *mobileApp) openHostSheet(startWithScanner bool) {
 								})
 							})
 
-							// Saved hosts card
-							ui.Dynamic(func() {
-								_ = hostsRev.Get()
-								hosts := a.store.List()
-								if len(hosts) == 0 {
+							pairedHostsView(hosts, activeSig, func(id string) {
+								if _, ok := a.store.SetActive(id); !ok {
 									return
 								}
-								ui.Text("已配对主机").Style(mSecLbl)
-								ui.Column().Style(mCard).Children(func() {
-									for _, h := range hosts {
-										host := h
-										isCur := host.ID == activeSig.Get()
-										modeLbl := "局域网直连"
-										if host.Mode == "relay" {
-											modeLbl = "端到端加密中继"
-										}
-										ui.Row().Style(mRow).Children(func() {
-											ui.Column().Style(mGrow).Children(func() {
-												ui.Text(host.Name).Style(s.FontWeight(s.Semibold))
-												ui.Text(modeLbl + " · " + host.URL).Style(mSub)
-											})
-											if isCur {
-												ui.Text("当前").Style(mBadgeOn)
-											} else {
-												ui.Button("切换").OnClick(func() {
-													a.store.SetActive(host.ID)
-													mygo.Haptics.Selection()
-													refreshLocal()
-													a.applyActiveHost(true)
-													closeSheet()
-												})
-											}
-											ui.Button("移除").OnClick(func() {
-												_ = a.store.Remove(host.ID)
-												refreshLocal()
-												a.applyActiveHost(true)
-											})
-										})
-									}
-								})
+								mygo.Haptics.Selection()
+								a.applyActiveHost(true)
+								closeSheet()
+							}, func(id string) {
+								if err := a.store.Remove(id); err != nil {
+									errSig.Set(err.Error())
+								}
+								refreshLocal()
+								a.applyActiveHost(true)
 							})
 
 							// QR Scan + Paste Pair Link card

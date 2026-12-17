@@ -31,7 +31,7 @@ make desktop PLATFORM=darwin/universal,windows/amd64,linux/amd64   # 交叉构�
 
 ## 窗口
 
-- 标题栏隐藏（`TitleBarHidden`），高 44px，与 Web UI 的拖拽标题条一致；红绿灯位于 (16, 15)，在 44px 内垂直居中。页面通过 CSS 变量 `--mygo-titlebar-height`（44px）、`--mygo-titlebar-inset-left`（76px）、`--mygo-titlebar-controls-bottom`（29px）避开系统按钮，用 `--app-region: drag` 拖动窗口。
+- 标题栏隐藏（`TitleBarHidden`），高度设为 44，与 Web UI 的拖拽区域一致。MyGo 自动居中 macOS 窗口按钮。主页面在 DOM 就绪和窗口按钮占用空间变化时接收 `crewbase:titlebar` 事件，通过 `--mygo-titlebar-*` CSS 变量避开系统按钮。展开内置浏览器后，右侧窗格负责为右上角按钮留出空间。
 - 最小 820×560，位置与大小按 `StateKey "main"` 记忆；背景色 `light-dark(#F5F5F6, #1A1A1A)`，页面就绪后再显示，避免白屏闪烁。开机自启动时窗口保持隐藏。
 - 关闭窗口（红灯、⌘W、「窗口 › 关闭窗口」）只隐藏；点 Dock 图标、菜单栏「打开 Crewbase」或再次启动应用即可恢复。真正退出只能通过「Crewbase › 退出 Crewbase」（⌘Q）或菜单栏「退出 Crewbase」。
 
@@ -39,11 +39,22 @@ make desktop PLATFORM=darwin/universal,windows/amd64,linux/amd64   # 交叉构�
 
 主页面与内置浏览器使用 MyGo 的 `ui.Split` 分栏。右侧控件在首次展开时创建，收起时由 `Collapsed` 隐藏右栏和分隔线。主页面恢复全宽，当前标签页和页面内输入仍保留。拖动分隔线可以调整宽度，双击恢复默认宽度 520。标签标题显示不全时，悬停可查看完整标题。
 
-回归测试覆盖焦点释放、最小窗口下的按钮边界、宽度恢复和标签提示。基准测试以打开再收起一次为一轮，只测原生布局和内存分配，不含网页加载与渲染。
+回归测试覆盖焦点释放、窄窗口按钮边界、宽度恢复、标签提示、连续事件合并和页面重载。两项基准分别测一次面板开合、在 12 个标签之间切换一次的原生 UI 更新耗时和内存分配，均不含网页加载与渲染。
 
 ```sh
-go test ./apps/desktop -run '^TestBrowser(PanelCollapse|TabTitleTooltip)$'
-go test ./apps/desktop -run '^$' -bench '^BenchmarkBrowserPanelToggle$' -benchmem
+go test ./apps/desktop -run '^Test(Browser|BuiltinBrowser|TitleBarInsets)'
+go test ./apps/desktop -run '^$' -bench '^BenchmarkBrowser(PanelToggle|TabSwitch)$' -benchmem -count=5
+```
+
+### 工作区编辑器和终端
+
+- 桌面端在文件面板点编辑，使用 MyGo 原生代码编辑器。支持查找替换、语法高亮、彩色括号和作用域标题，较长的代码文件显示缩略图。Markdown 默认并排显示可收起的原生预览，图片只显示替代文字。保存通过原有工作区 API，失败时保留可重试的草稿。
+- SSH 文件工具栏的「在原生编辑器中打开」将修改应用到草稿。对比时，左侧为远程版本，右侧为可编辑的草稿。完成对比后仍需点「保存」，服务端会检查远程文件的版本。
+- 在本地终端工具栏或 SSH 终端的「更多」菜单中选择「在原生终端窗口中打开」。MyGo 的 Ghostty 终端接管现有 PTY，面板暂停渲染和输入。关闭窗口后面板重新连接，已退出的进程不会自动重启。Agent 的只读终端不能切换为交互终端。
+- 正式包由 MyGo 下载、校验并内置各平台的 libghostty-vt。直接用 `go run` 开发时首次打开终端可能需要下载。运行以下测试会加载真实原生库，使用本地模拟网关验证历史回放与实时输入。
+
+```sh
+CREWBASE_TEST_GHOSTTY=1 go test -race ./apps/desktop -run '^Test(Workspace|TerminalStream|Ghostty)'
 ```
 
 ## 菜单
@@ -81,6 +92,8 @@ window.crewbaseDesktop = {
   platform: "darwin" | "windows" | "linux",
   quit(): void,                 // 等同菜单「退出」
   openExternal(url: string): void, // 仅 http / https / mailto，用系统默认程序打开
+  editDocument(doc: {path: string, text: string, mode: "save" | "draft" | "compare", original?: string}): Promise<string | null>,
+  openTerminal(target: {agent: string, remote?: string, session?: string, terminal?: string, path?: string}): Promise<void>,
   openInBuiltInBrowser(url: string): Promise<void>,
   toggleBuiltInBrowser(): Promise<boolean>,
   builtInBrowserOpen(): Promise<boolean>,

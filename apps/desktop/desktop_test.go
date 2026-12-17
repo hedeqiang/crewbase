@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/features/computertools"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -107,9 +108,44 @@ func TestClip(t *testing.T) {
 	}
 }
 
+func TestTitleBarInsetsFollowPageAndPanel(t *testing.T) {
+	bar := ui.NewSignal(ui.TitleBar{Height: 44, Left: 76, Bottom: 29})
+	panel, doc := ui.NewSignal(false), ui.NewSignal(0)
+	var sent []ui.TitleBar
+	tt := ui.NewTester(func() {
+		watchTitleBar(bar, panel, doc, func(tb ui.TitleBar) { sent = append(sent, tb) })
+	}, 920, 720)
+	defer tt.Close()
+	tt.Frame()
+	if len(sent) != 0 {
+		t.Fatal("sent insets before the page was ready")
+	}
+	doc.Set(1)
+	tt.Frame()
+	panel.Set(true)
+	tt.Frame()
+	if len(sent) != 1 || sent[0] != bar.Peek() {
+		t.Fatalf("opening a panel with no right inset sent redundant updates: %v", sent)
+	}
+	bar.Set(ui.TitleBar{Height: 44, Right: 120})
+	tt.Frame()
+	if len(sent) != 2 || sent[1].Right != 0 {
+		t.Fatalf("browser did not take over the right inset: %v", sent)
+	}
+	panel.Set(false)
+	tt.Frame()
+	doc.Set(2)
+	tt.Frame()
+	bar.Set(ui.TitleBar{})
+	tt.Frame()
+	if len(sent) != 5 || sent[2].Right != 120 || sent[3] != sent[2] || sent[4] != (ui.TitleBar{}) {
+		t.Fatalf("collapse, reload or fullscreen lost title bar state: %v", sent)
+	}
+}
+
 func TestPreloadScript(t *testing.T) {
 	js := preloadScript("http://127.0.0.1:7788", "0.1.0")
-	for _, want := range []string{`location.origin !== "http://127.0.0.1:7788"`, `version: "0.1.0"`, "quit:", "openExternal:", "setBadge:", "pickFolder:", "updateState:", "onUpdate:", `window.mygo.on("crewbase:update"`, "checkForUpdates:", "downloadUpdate:", "restartToUpdate:", "setAutoUpdate:", "keepRunning:", "setKeepRunning:", "permissions:", "requestPermission:", "openPermissionSettings:", `"Desktop." + m`, "openInBuiltInBrowser:", "toggleBuiltInBrowser:", "onBrowserContext:"} {
+	for _, want := range []string{`location.origin !== "http://127.0.0.1:7788"`, `version: "0.1.0"`, "quit:", "openExternal:", "editDocument:", "openTerminal:", "setBadge:", "pickFolder:", "updateState:", "onUpdate:", `window.mygo.on("crewbase:update"`, `window.mygo.on("crewbase:titlebar"`, "checkForUpdates:", "downloadUpdate:", "restartToUpdate:", "setAutoUpdate:", "keepRunning:", "setKeepRunning:", "permissions:", "requestPermission:", "openPermissionSettings:", `"Desktop." + m`, "openInBuiltInBrowser:", "toggleBuiltInBrowser:", "onBrowserContext:"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("preload lacks %q", want)
 		}

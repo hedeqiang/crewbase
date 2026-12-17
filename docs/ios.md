@@ -4,7 +4,7 @@ Crewbase iOS 客户端基于 [MyGo](https://github.com/egoist/mygo) 构建，以
 
 ## 核心架构
 
-- **内嵌本地 Go 代理（`127.0.0.1:<ephemeral>`）**：离线内嵌 `apps/web/dist` 实现 0ms 冷启动，无 CORS / 混合内容问题；真实 Bearer Token 仅存于 **iOS Keychain**（`mygo.Secrets`），由 Go 代理自动注入到上游请求，永不暴露给 WebKit 存储。
+- **内嵌本地 Go 代理（`127.0.0.1:<ephemeral>`）** 提供内置的 `apps/web/dist`，由 Go 代理向上游请求注入 Bearer Token，WebKit 存储中只保留占位符。新写入 iOS 钥匙串的令牌使用 `ThisDeviceOnly`，换机后需要重新配对。只有系统明确返回 `errors.ErrUnsupported` 时才使用沙盒内权限为 `0600` 的明文文件。取消授权、凭据失效或权限不足时不会读写该文件中的令牌来绕过钥匙串。
 - **双通道无缝接入**：
   - **局域网直连（LAN）**：通过 `httputil.ReverseProxy`（`FlushInterval: -1`）实现零延迟 SSE 流式对话与审批。
   - **端到端加密中继（E2E Relay）**：通过 `features/relay.Client.DoStream` 建立端到端加密 WebSocket 隧道，4G/5G 外网直接控制公司或家里的 Crewbase 主机。

@@ -222,6 +222,8 @@ type builtinBrowser struct {
 	oauthHint  *ui.Signal[string] // non-empty when a WebView-blocked OAuth flow (e.g. Google) is detected
 
 	mu            sync.Mutex
+	uiQueued      bool
+	tabsDirty     bool
 	onUIFn        func(func()) // optional test hook overriding win.Update/RunOnMain
 	hasChrome     bool
 	handoffChrome func(agentID, rawURL string) error
@@ -791,15 +793,35 @@ func (b *builtinBrowser) onUI(fn func()) {
 	mygo.RunOnMain(fn)
 }
 
-func (b *builtinBrowser) syncUI() {
+// Coalesce WebView callbacks until the window processes the update.
+// Tab selection and agent status changes do not invalidate tab metadata.
+func (b *builtinBrowser) syncUI()       { b.queueUI(true) }
+func (b *builtinBrowser) syncActiveUI() { b.queueUI(false) }
+
+func (b *builtinBrowser) queueUI(tabsChanged bool) {
 	b.mu.Lock()
+	b.tabsDirty = b.tabsDirty || tabsChanged
+	if b.uiQueued {
+		b.mu.Unlock()
+		return
+	}
+	b.uiQueued = true
+	b.mu.Unlock()
+	b.onUI(b.applyUI)
+}
+
+func (b *builtinBrowser) applyUI() {
+	b.mu.Lock()
+	refresh := b.tabsDirty
+	b.uiQueued, b.tabsDirty = false, false
 	activeID := b.active
-	list := make([]browser.TabInfo, 0, len(b.tabs))
-	var act *builtinTab
-	for _, t := range b.tabs {
-		list = append(list, t.info(activeID))
-		if t.id == activeID {
-			act = t
+	act := b.findTabLocked(activeID)
+	var list []browser.TabInfo
+	if refresh {
+		list = make([]browser.TabInfo, 0, len(b.tabs))
+		for _, t := range b.tabs {
+			// Selection is tracked separately by activeID and ui.NewSelector.
+			list = append(list, t.info(""))
 		}
 	}
 	var wv *mygo.WebView
@@ -843,17 +865,17 @@ func (b *builtinBrowser) syncUI() {
 	}
 	b.mu.Unlock()
 
-	b.onUI(func() {
+	if refresh {
 		b.tabsSig.Set(list)
-		b.activeID.Set(activeID)
-		b.activeWV.Set(wv)
-		if updateURL {
-			b.urlText.Set(shownURL)
-		}
-		b.bannerMode.Set(bMode)
-		b.bannerText.Set(bText)
-		b.bannerAg.Set(bAgent)
-	})
+	}
+	b.activeID.Set(activeID)
+	b.activeWV.Set(wv)
+	if updateURL {
+		b.urlText.Set(shownURL)
+	}
+	b.bannerMode.Set(bMode)
+	b.bannerText.Set(bText)
+	b.bannerAg.Set(bAgent)
 }
 
 func shortHostTitle(raw string) string {
@@ -956,7 +978,7 @@ func (b *builtinBrowser) Takeover(agentID, by string) error {
 	}
 	b.mu.Unlock()
 	b.onUI(func() { b.panelOpen.Set(true) })
-	b.syncUI()
+	b.syncActiveUI()
 	if started {
 		b.changed(b.State(agentID))
 	}
@@ -970,7 +992,7 @@ func (b *builtinBrowser) Handback(agentID string) error {
 	b.mu.Lock()
 	delete(b.stepLabels, agentID)
 	b.mu.Unlock()
-	b.syncUI()
+	b.syncActiveUI()
 	b.changed(b.State(agentID))
 	return nil
 }
@@ -1096,7 +1118,7 @@ func (b *builtinBrowser) SwitchTab(_ context.Context, agentID, tabID string) err
 	b.agentTabs[agentID] = tabID
 	b.active = tabID
 	b.mu.Unlock()
-	b.syncUI()
+	b.syncActiveUI()
 	return nil
 }
 
@@ -1182,11 +1204,13 @@ func (b *builtinBrowser) ClearHistory() error {
 
 func (b *builtinBrowser) activateTab(id string) {
 	b.mu.Lock()
-	if t := b.findTabLocked(id); t != nil {
-		b.active = id
+	if id == b.active || b.findTabLocked(id) == nil {
+		b.mu.Unlock()
+		return
 	}
+	b.active = id
 	b.mu.Unlock()
-	b.syncUI()
+	b.syncActiveUI()
 }
 
 func (b *builtinBrowser) closeTabByUser(id string) {
@@ -1299,7 +1323,11 @@ func (b *builtinBrowser) workspaceView(appPane func()) {
 		})
 	}).
 		Second().
-		Limits(ui.SplitLimits{FirstMin: minAppPaneWidth, SecondMin: minBrowserWidth}).
+		LimitsFunc(func(room float32) ui.SplitLimits {
+			// A tiled window or a scaled desktop can give the content less
+			// than the requested minimum. Keep the browser toolbar reachable.
+			return ui.SplitLimits{FirstMin: min(minAppPaneWidth, room-1-minBrowserWidth), SecondMin: minBrowserWidth}
+		}).
 		Reset(defaultBrowserWidth).
 		Collapsed(func() bool { return !b.panelOpen.Get() }).
 		Style(style.Width(style.Fill), style.Height(style.Fill))
@@ -1336,9 +1364,10 @@ func (b *builtinBrowser) sideBrowserView() {
 				style.Align(style.Center),
 				style.Overflow(style.ClipX),
 			).Children(func() {
+				selected := ui.NewSelector(b.activeID)
 				ui.ForStore(b.tabsSig, func(t browser.TabInfo) string { return t.ID }, func(ts *ui.Store[browser.TabInfo]) {
 					id := ts.Peek().ID
-					isAct := func() bool { return b.activeID.Get() == id }
+					isAct := func() bool { return selected.Is(id) }
 					ui.Row().Style(
 						style.Height(28),
 						style.MinWidth(76),
@@ -1372,11 +1401,16 @@ func (b *builtinBrowser) sideBrowserView() {
 					).OnClick(func() {
 						b.activateTab(id)
 					}).Children(func() {
-						ui.Dynamic(func() {
+						ui.DynamicOn(func() string {
 							item := ts.Get()
 							if item.Loading {
+								return "loading"
+							}
+							return item.Owner
+						}, func(icon string) {
+							if icon == "loading" {
 								ui.Spinner().Style(style.Width(12), style.Height(12))
-							} else if item.Owner == "agent" {
+							} else if icon == "agent" {
 								dotColor := func() style.Color {
 									switch b.bannerMode.Get() {
 									case "takeover":
@@ -1407,12 +1441,9 @@ func (b *builtinBrowser) sideBrowserView() {
 							return lbl
 						}).Style(
 							style.FontSize(12),
-							style.FontWeight(func() style.Weight {
-								if isAct() {
-									return style.Medium
-								}
-								return style.Regular
-							}),
+							// Keep text metrics stable when switching tabs. Selection
+							// changes paint only, without reshaping every clipped title.
+							style.FontWeight(style.Medium),
 							style.TextColor(func() style.Color {
 								if isAct() {
 									return cbText
@@ -1430,6 +1461,7 @@ func (b *builtinBrowser) sideBrowserView() {
 							Style(
 								style.Width(18),
 								style.Height(18),
+								style.HitSlop(4, 2),
 								style.Radius(5),
 								style.NoShrink(true),
 								style.Align(style.Center),
@@ -2021,9 +2053,12 @@ func (p *builtinPage) Diagnostics(ctx context.Context) (browser.Diagnostics, err
 func (p *builtinPage) SetAgentStatus(ctx context.Context, label string, x, y float64, showCursor bool) {
 	if p.tab.agentID != "" && label != "" {
 		p.b.mu.Lock()
+		changed := p.b.stepLabels[p.tab.agentID] != label
 		p.b.stepLabels[p.tab.agentID] = label
 		p.b.mu.Unlock()
-		p.b.syncUI()
+		if changed {
+			p.b.syncActiveUI()
+		}
 	}
 	overlayLabel := label
 	if strings.HasPrefix(label, "waiting:") {

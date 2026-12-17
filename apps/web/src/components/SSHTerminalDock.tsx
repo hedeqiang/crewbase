@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { ChevronDown, ChevronUp, Ellipsis, Eraser, Maximize2, Minimize2, Plus, RotateCw, Square, Terminal, Trash2, Unplug, RefreshCw } from "lucide-react";
+import { AppWindow, ChevronDown, ChevronUp, Ellipsis, Eraser, Maximize2, Minimize2, Plus, RotateCw, Square, Terminal, Trash2, Unplug, RefreshCw } from "lucide-react";
 import { API } from "../api";
 import { t } from "../i18n";
 import type { Remote } from "../lib/ssh";
@@ -194,7 +194,7 @@ function TerminalMenu({ controls, onStop, disabled }: {
   disabled: boolean;
 }) {
   const menu = useMenu();
-  const { interrupt, restart } = controls ?? {};
+  const { interrupt, restart, clear, detach } = controls ?? {};
   const run = (action: () => void) => {
     menu.close();
     action();
@@ -203,8 +203,9 @@ function TerminalMenu({ controls, onStop, disabled }: {
     <button type="button" ref={menu.ref} className="ib" title={t("term.actions")} aria-label={t("term.actions")}
       aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle} disabled={disabled}><Ellipsis size={17} /></button>
     <Popover anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" width={234}>
+      {detach && <button className="mi" role="menuitem" onClick={() => run(detach)}><AppWindow size={14} />{t("term.native")}</button>}
       {interrupt && <button className="mi" role="menuitem" onClick={() => run(interrupt)}><Square size={14} />{t("term.ctrlC")}</button>}
-      {controls && <button className="mi" role="menuitem" onClick={() => run(controls.clear)}><Eraser size={15} />{t("term.clear")}</button>}
+      {clear && <button className="mi" role="menuitem" onClick={() => run(clear)}><Eraser size={15} />{t("term.clear")}</button>}
       {restart && <button className="mi" role="menuitem" onClick={() => run(restart)}><RotateCw size={15} />{t("term.restart")}</button>}
       {controls && <div className="msep" />}
       <button className="mi dng" role="menuitem" disabled={disabled} onClick={() => run(onStop)}><Trash2 size={15} />{t("term.kill")}</button>

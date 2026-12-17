@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# MyGo beta.13 builds both slices serially inside darwin/universal. Split
-# that step only, keeping MyGo's universal update target, linker flags and
-# packaging. Patch a disposable CLI copy, never the SDK linked into the app.
+# MyGo beta.14 builds both slices serially inside darwin/universal. Split
+# compilation and defer packaging resources (including Ghostty) to assembly.
+# Keep MyGo's universal update target and linker flags. Patch only the CLI.
 set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

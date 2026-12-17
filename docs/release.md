@@ -14,7 +14,7 @@
 
 桌面端和命令行共用一次 Web 构建。三个系统的 amd64、arm64 分别在独立的 Linux 任务中编译。macOS 任务收到两个架构的可执行文件后，合成一个通用应用并签名、制作 DMG。各任务只上传自己负责的文件，发布前统一合并校验和，核对 GitHub 上的文件摘要及更新清单。
 
-MyGo beta.13 会串行编译通用应用的两个架构。为保留同一个 `darwin-universal` 更新地址，`.github/scripts/mygo-universal.sh` 只在临时目录给 MyGo 构建工具打补丁。升级 MyGo 时要检查补丁是否仍适用。应用链接的 SDK 和本地常规构建不受影响。
+MyGo beta.14 会串行编译通用应用的两个架构。为保留同一个 `darwin-universal` 更新地址，`.github/scripts/mygo-universal.sh` 只在临时目录给 MyGo 构建工具打补丁。两个编译任务跳过打包资源，合包时再由 MyGo 下载、校验并合并 Ghostty 动态库。CI 会检查主程序和动态库都包含 arm64 与 x86_64，并验证应用签名。升级 MyGo 时要检查补丁是否仍适用。应用链接的 SDK 和本地常规构建不受影响。
 
 `apps/desktop/mygo.json` 中的 `updates.deltas` 设为 `1`，每个更新目标只为上一发布版生成增量包。跨多个版本升级或增量包不可用时，客户端使用完整更新包。历史 Release 附件保持不变。
 

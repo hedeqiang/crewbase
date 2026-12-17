@@ -255,12 +255,14 @@ jobs:
         run: |
           bash .github/scripts/mygo-universal.sh -sign "$SIGN_IDENTITY"
           app=apps/desktop/build/darwin-universal/Crewbase.app
-          archs=$(lipo "$app/Contents/MacOS/Crewbase" -archs)
-          echo "Packaged architectures: $archs"
-          for arch in arm64 x86_64; do
-            [[ " $archs " == *" $arch "* ]] || { echo "::error::Missing $arch"; exit 1; }
+          for binary in "$app/Contents/MacOS/Crewbase" "$app/Contents/Resources/libghostty-vt.dylib"; do
+            archs=$(lipo "$binary" -archs)
+            echo "Packaged architectures for $binary: $archs"
+            for arch in arm64 x86_64; do
+              [[ " $archs " == *" $arch "* ]] || { echo "::error::Missing $arch in $binary"; exit 1; }
+            done
           done
-          codesign --verify --strict "$app"
+          codesign --verify --deep --strict "$app"
       - name: Upload desktop assets
         env:
           GH_TOKEN: ${{ github.token }}
