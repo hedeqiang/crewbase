@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/workflows"
 )
 
@@ -64,5 +65,53 @@ func TestCancelStaysCancelled(t *testing.T) {
 	done := e.wait(t, rv.ID)
 	if w, _ := done.Step("work"); done.Status != workflows.StatusCancelled || w.Status != workflows.StatusCancelled {
 		t.Fatalf("%+v", done)
+	}
+}
+
+// After a crash nothing wrote the end of the step that was running: the
+// recovery that fails the run must close that step too.
+func TestCrashedRunLeavesNoStepRunning(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	wf, err := e.svc.Create(workflows.Workflow{Name: "Long", Steps: []workflows.Step{
+		{ID: "first", Agent: "pia", Prompt: "plan"},
+		{ID: "work", Agent: "ana", Prompt: "do it"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// what a killed process leaves behind: a started run, one step done,
+	// one step started
+	def := wf.Workflow
+	ss, err := e.agents.Sessions().Create(session.Meta{Kind: workflows.SessionKind, Title: wf.Name, Agents: []string{"pia", "ana"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []struct {
+		typ  string
+		data any
+	}{
+		{workflows.TypeRun, workflows.RunEvent{Run: ss.ID(), Workflow: wf.ID, Status: workflows.StatusRunning, Trigger: "manual", Definition: &def}},
+		{workflows.TypeStep, workflows.StepEvent{Step: "first", Kind: workflows.KindAgent, Agent: "pia", Status: workflows.StatusCompleted, Output: "PLAN-1"}},
+		{workflows.TypeStep, workflows.StepEvent{Step: "work", Kind: workflows.KindAgent, Agent: "ana", Status: workflows.StatusRunning}},
+	} {
+		if _, err := ss.Append(ev.typ, "", ev.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.h.Close()
+
+	e2 := newEnv(t, e.root)
+	got, err := e2.svc.Run(ss.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != workflows.StatusFailed || !strings.Contains(got.Error, "interrupted") {
+		t.Fatalf("%+v", got)
+	}
+	if f, _ := got.Step("first"); f.Status != workflows.StatusCompleted || f.Output != "PLAN-1" {
+		t.Fatalf("a finished step was changed: %+v", f)
+	}
+	if w, _ := got.Step("work"); w.Status != workflows.StatusFailed || !strings.Contains(w.Error, "interrupted") || w.Agent != "ana" {
+		t.Fatalf("the step a crash cut off is still open: %+v", w)
 	}
 }

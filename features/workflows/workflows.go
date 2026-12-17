@@ -1177,6 +1177,13 @@ func (s *Service) recoverRuns() {
 		}
 		s.index[rv.Workflow] = append(s.index[rv.Workflow], rv.ID)
 		if !rv.Done() {
+			// nothing wrote the end of the steps that were under way: a
+			// failed run must not show one still running or waiting
+			for _, st := range rv.Steps {
+				if st.Status == StatusRunning || st.Status == StatusWaiting {
+					_, _ = ss.Append(TypeStep, st.Agent, StepEvent{Step: st.ID, Group: st.Group, Kind: st.Kind, Agent: st.Agent, Status: StatusFailed, Error: interruptedStep})
+				}
+			}
 			_, _ = ss.Append(TypeRun, "", RunEvent{Run: rv.ID, Workflow: rv.Workflow, Status: StatusFailed, Error: interruptedRun})
 		}
 	}
