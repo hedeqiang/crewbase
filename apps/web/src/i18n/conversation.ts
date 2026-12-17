@@ -683,6 +683,7 @@ export default [
   ["comp.hostEnabled", "已给 {name} 开启完全权限", "{name} has full access"],
   ["comp.modeSet", "{name} 的运行权限已改为 {mode}", "Run mode for {name} changed to {mode}"],
   ["comp.modelSet", "{name} 之后改用 {model}（原来的模型留作备用）", "{name} now uses {model} (the previous models stay as fallbacks)"],
+  ["comp.localAgentSet", "{name} 已切换到本机 {model} CLI", "{name} now uses the local {model} CLI"],
   ["comp.modelTitle", "这条消息由哪个模型处理", "Which model handles this message"],
   ["comp.modelAuto", "按模型顺序（自动）", "Model order (auto)"],
   ["comp.modelAutoDesc", "首选模型额度用完时自动切换", "Switches automatically when the primary model runs out of quota"],

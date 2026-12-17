@@ -593,7 +593,7 @@ export function Composer({
       void API.patchAgent(target.id, { localAgent: r.model, session: sessionId })
         .then((u) => {
           setState((s) => ({ agents: { ...s.agents, [u.id]: u } }));
-          toast(t("comp.modelSet", { name: target.name, model: shortModelEffort(models, r)?.name ?? r.model }));
+          toast(t("comp.localAgentSet", { name: target.name, model: shortModelEffort(models, r).name }));
         })
         .catch((e: unknown) => toastError(e));
       return;
