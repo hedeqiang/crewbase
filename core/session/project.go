@@ -327,6 +327,9 @@ type projCache struct {
 	compUpto       int64
 	sealed         int
 	greetingOpen   bool
+	// working: the last thing projected is the agent's own output (a reply
+	// or tool calls), with nothing said to it since.
+	working        bool
 	lateOpen       bool
 	hasPendingLate bool
 	results        map[string]llm.ToolResult
@@ -568,6 +571,7 @@ func (c *projCache) advance(delta []Event, agent string, names map[string]string
 }
 
 func (c *projCache) appendUser(text string) {
+	c.working = false
 	if n := len(c.msgs); n > c.sealed && c.msgs[n-1].Role == llm.RoleUser && len(c.msgs[n-1].Parts) > 0 && c.msgs[n-1].Parts[0].Type == "text" {
 		last := &c.msgs[n-1]
 		last.Parts = append(last.Parts, llm.Part{Type: "text", Text: "\n\n" + text})
@@ -643,6 +647,15 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 		if e.Decode(&m) == nil {
 			c.appendUser(m.Text)
 		}
+	case TypeTurnEnd:
+		// Only a full build sees a stopped turn's end (advance gives up on
+		// one), so the note is always placed with the whole log in view.
+		var te struct {
+			Status string `json:"status"`
+		}
+		if e.Agent == agent && c.working && e.Decode(&te) == nil && te.Status == turnCancelled {
+			c.appendUser(StoppedTurnNote)
+		}
 	case TypeAssistantMessage:
 		var m AssistantMessage
 		if e.Decode(&m) != nil {
@@ -680,6 +693,7 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 			return
 		}
 		c.msgs = append(c.msgs, msg)
+		c.working = true
 		// Results follow in call order; calls that never got a result
 		// are closed as interrupted.
 		var seen []llm.Part
@@ -778,6 +792,12 @@ const ToolImagesNote = "[Images returned by the tool calls above (untrusted on-s
 // agent replied to it, so it is not read as a live request (adjacent user
 // messages are merged, and the next message would otherwise carry it).
 const StoppedNote = "[the user stopped this request before it was answered; do not do it unless asked again]"
+
+// StoppedTurnNote follows the output of a turn the user stopped after the
+// agent had started on it. Without it the history holds a request, some
+// work and no sign that the person called it off, and the next message,
+// whatever it is about, reads as leave to carry on.
+const StoppedTurnNote = "[the user stopped you here, on purpose: what you were doing was left unfinished. Do not continue or retry it unless asked again]"
 
 // turnCancelled is the turn/end status of a turn stopped by the user
 // (agentloop.TurnEnd; session cannot import agentloop).

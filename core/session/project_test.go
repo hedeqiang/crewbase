@@ -32,8 +32,9 @@ func TestDeriveMessagesStoppedRequest(t *testing.T) {
 	}
 }
 
-// A stopped turn that already produced output keeps its history as is;
-// only a message joined after the last reply is marked.
+// A stopped turn that already produced output keeps that output, followed
+// by the note that it was stopped; a message joined after the last reply
+// is marked as an unanswered request instead.
 func TestDeriveMessagesStoppedAfterOutput(t *testing.T) {
 	st, _ := NewStore(nil, "")
 	ss, _ := st.Create(Meta{Kind: "agent"})
@@ -45,7 +46,7 @@ func TestDeriveMessagesStoppedAfterOutput(t *testing.T) {
 	ss.Append(TypeUserMessage, "", UserMessage{Text: "thanks", To: "kai"})
 
 	msgs := DeriveMessages(ss.Events(), "kai", nil)
-	if len(msgs) != 4 || msgs[0].Text() != "list files" || msgs[3].Text() != "thanks" {
+	if len(msgs) != 4 || msgs[0].Text() != "list files" || msgs[3].Text() != StoppedTurnNote+"\n\nthanks" {
 		t.Fatalf("%+v", msgs)
 	}
 
@@ -267,5 +268,52 @@ func TestDeriveMessagesReplyAndReaction(t *testing.T) {
 	joined := strings.Join(all, "\n")
 	if !strings.Contains(joined, `[replying to Kai: "Tuesday or Friday?"]`+"\nmake it Friday") || strings.Contains(joined, "👀") {
 		t.Fatalf("%q", joined)
+	}
+}
+
+// A turn stopped after the agent had started on it leaves a request, some
+// work and nothing that says the person called it off. The next message,
+// whatever it is about, then reads as "and carry on" (seen with a real
+// model: an attachment sent after stopping a delegation re-ran it). The
+// model is told where it was stopped.
+func TestDeriveMessagesStoppedMidWork(t *testing.T) {
+	st, _ := NewStore(nil, "")
+	ss, _ := st.Create(Meta{Kind: "agent"})
+	ss.Append(TypeUserMessage, "", UserMessage{Text: "delegate the long job", To: "kai"})
+	call := llm.ToolCall{ID: "c1", Name: "delegate", Args: json.RawMessage(`{}`)}
+	ss.Append(TypeAssistantMessage, "kai", AssistantMessage{Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "tool_call", ToolCall: &call}}}})
+	ss.Append(TypeToolResult, "kai", llm.ToolResult{CallID: "c1", Content: "delegation failed: context canceled", IsError: true})
+	ss.Append(TypeTurnEnd, "kai", map[string]any{"status": "cancelled", "steps": 1})
+	ss.Append(TypeUserMessage, "", UserMessage{Text: "here is a file", To: "kai"})
+
+	msgs := DeriveMessages(ss.Events(), "kai", nil)
+	if len(msgs) != 4 || msgs[3].Role != llm.RoleUser {
+		t.Fatalf("%+v", msgs)
+	}
+	if got := msgs[3].Text(); !strings.HasPrefix(got, StoppedTurnNote) || !strings.HasSuffix(got, "here is a file") {
+		t.Fatalf("the model is not told that the work was stopped: %q", got)
+	}
+	// the same for a reply cut short, and for a provider that needs its
+	// history to only grow
+	ss2, _ := st.Create(Meta{Kind: "agent"})
+	ss2.Append(TypeUserMessage, "", UserMessage{Text: "write an essay", To: "kai"})
+	ss2.Append(TypeAssistantMessage, "kai", AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "Rivers are"), Stop: "cancelled"})
+	ss2.Append(TypeTurnEnd, "kai", map[string]any{"status": "cancelled", "steps": 1})
+	for _, opt := range []DeriveOptions{{}, {AppendOnly: true}} {
+		msgs = DeriveMessagesWith(ss2.Events(), "kai", nil, opt)
+		if len(msgs) != 3 || msgs[2].Role != llm.RoleUser || msgs[2].Text() != StoppedTurnNote {
+			t.Fatalf("%+v: %+v", opt, msgs)
+		}
+	}
+	// a turn that ended on its own, or another agent's stop, says nothing
+	ss3, _ := st.Create(Meta{Kind: "channel"})
+	ss3.Append(TypeUserMessage, "", UserMessage{Text: "hi", To: "kai"})
+	ss3.Append(TypeAssistantMessage, "kai", AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "hello")})
+	ss3.Append(TypeTurnEnd, "kai", map[string]any{"status": "completed", "steps": 1})
+	ss3.Append(TypeTurnEnd, "bo", map[string]any{"status": "cancelled", "steps": 1})
+	for _, m := range DeriveMessages(ss3.Events(), "kai", nil) {
+		if strings.Contains(m.Text(), StoppedTurnNote) {
+			t.Fatalf("%+v", m)
+		}
 	}
 }
