@@ -283,9 +283,9 @@ func acpBlockText(raw json.RawMessage) string {
 		return ""
 	}
 	var single struct {
-		Type     string `json:"type"`
-		Text     string `json:"text"`
-		URI      string `json:"uri"`
+		Type     string          `json:"type"`
+		Text     string          `json:"text"`
+		URI      string          `json:"uri"`
 		Content  json.RawMessage `json:"content"`
 		Resource *struct {
 			Text string `json:"text"`

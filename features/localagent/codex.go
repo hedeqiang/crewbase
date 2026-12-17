@@ -495,12 +495,12 @@ func (p *codexPeer) onRequest(reqCtx context.Context, method string, params json
 
 	case "item/fileChange/requestApproval", "applyPatchApproval":
 		var req struct {
-			ItemID     string            `json:"itemId"`
-			ApprovalID string            `json:"approvalId"`
-			CallID     string            `json:"callId"`
-			Reason     string            `json:"reason,omitempty"`
-			GrantRoot  string            `json:"grantRoot,omitempty"`
-			FileChanges map[string]any   `json:"fileChanges,omitempty"`
+			ItemID      string         `json:"itemId"`
+			ApprovalID  string         `json:"approvalId"`
+			CallID      string         `json:"callId"`
+			Reason      string         `json:"reason,omitempty"`
+			GrantRoot   string         `json:"grantRoot,omitempty"`
+			FileChanges map[string]any `json:"fileChanges,omitempty"`
 		}
 		_ = json.Unmarshal(params, &req)
 		callID := req.ItemID
