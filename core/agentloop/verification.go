@@ -132,6 +132,19 @@ func ValidateChecks(criteria, deliverables []string) error {
 	return nil
 }
 
+// workspaceRoots is the workspace as configured and as the file system
+// resolves it (on macOS /tmp is /private/tmp): a model may use either.
+func workspaceRoots(workspace string) []string {
+	if workspace == "" {
+		return nil
+	}
+	roots := []string{filepath.Clean(workspace)}
+	if real, err := filepath.EvalSymlinks(workspace); err == nil && real != roots[0] {
+		roots = append(roots, real)
+	}
+	return roots
+}
+
 // Only recorded successful tool outcomes count for actions. Answer checks
 // validate output shape or literal text, never the truth of model assertions.
 func checkEvidence(in agent.Input, answer string, events []session.Event, workspace string, remoteFile func(string) bool) Verification {
@@ -199,7 +212,18 @@ func checkEvidence(in agent.Input, answer string, events []session.Event, worksp
 			}
 			facts["tool:"+c.Name] = ref
 			if (c.Name == "write_file" || c.Name == "edit_file") && args.Path != "" {
-				facts["file:"+clean(args.Path)] = ref
+				name := clean(args.Path)
+				// Models often give the full path of a workspace file. The
+				// deliverable is declared relative, so record it that way.
+				if in.Remote == "" && filepath.IsAbs(name) {
+					for _, base := range workspaceRoots(workspace) {
+						if rel, err := filepath.Rel(base, name); err == nil && filepath.IsLocal(rel) {
+							name = rel
+							break
+						}
+					}
+				}
+				facts["file:"+name] = ref
 			}
 		}
 	}

@@ -191,3 +191,26 @@ func TestSSHVerificationIgnoresLocalNamesake(t *testing.T) {
 		t.Fatal("accepted a file without a write")
 	}
 }
+
+// Models often name a file by its full path inside the workspace. The
+// deliverable is declared relative, so the write has to count for it.
+func TestVerificationAcceptsAnAbsoluteWorkspacePath(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "report.md"), []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "report.md")
+	in := agent.Input{Deliverables: []string{"file:report.md"}}
+	events := func(p string) []session.Event {
+		args, _ := json.Marshal(map[string]string{"path": p})
+		call, _ := json.Marshal(session.ToolCallData{Call: llm.ToolCall{ID: "1", Name: "write_file", Args: args}})
+		res, _ := json.Marshal(llm.ToolResult{CallID: "1", Name: "write_file"})
+		return []session.Event{{Seq: 1, Type: session.TypeToolCall, Data: call}, {Seq: 2, Type: session.TypeToolResult, Data: res}}
+	}
+	if v := checkEvidence(in, "", events(filepath.Join(root, "report.md")), root, nil); !v.Passed {
+		t.Fatalf("a write by absolute path inside the workspace was not counted: %+v", v)
+	}
+	if v := checkEvidence(in, "", events(outside), root, nil); v.Passed {
+		t.Fatalf("a write outside the workspace counted for the deliverable: %+v", v)
+	}
+}
