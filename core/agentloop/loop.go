@@ -579,7 +579,11 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 		if err != nil {
 			if ctx.Err() != nil {
-				finish(TurnEnd{Status: l.stopStatus(parent), Steps: steps})
+				status := l.stopStatus(parent)
+				if status == "cancelled" {
+					l.keepPartial(ctx, d, a, ss, ref, state.partial)
+				}
+				finish(TurnEnd{Status: status, Steps: steps})
 				return
 			}
 			finish(TurnEnd{Status: "failed", Error: err.Error(), Steps: steps})
@@ -1257,6 +1261,9 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		started := time.Now()
 		var first time.Duration
 		var firstOnce sync.Once
+		// The answer text this attempt has shown so far (as the person saw
+		// it, after the chunk listeners): kept if they stop the reply.
+		var shown strings.Builder
 
 		resp, err := ad.Stream(ctx, req, func(ch llm.Chunk) error {
 			if ch.Text != "" || ch.ToolCall != nil {
@@ -1266,9 +1273,16 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			if err != nil {
 				return err
 			}
+			if out.Type == "text" {
+				shown.WriteString(out.Text)
+			}
 			Stream.Emit(d, StreamEvent{Agent: a.ID(), Session: ss.ID(), Chunk: out})
 			return nil
 		})
+		state.partial = ""
+		if err != nil && ctx.Err() != nil {
+			state.partial = shown.String()
+		}
 		if ctx.Err() == nil {
 			AttemptMeasured.Emit(d, AttemptMetric{Model: ref, Latency: time.Since(started), First: first, OK: err == nil && resp.StopReason != llm.StopRefusal && resp.StopReason != "max_tokens" && (strings.TrimSpace(resp.Message.Text()) != "" || len(resp.Message.ToolCalls()) > 0)})
 		}
@@ -1480,6 +1494,27 @@ func (w *stuckWatch) verdict() stuckVerdict {
 			"and change approach. If something outside your control is blocking you, tell the user what you need and end your turn.", w.failures)}
 	}
 	return stuckVerdict{}
+}
+
+// keepPartial records the text a reply had streamed when a person stopped
+// it. They had read it, and the live view drops its stream buffer when the
+// turn ends: without a record the text vanishes and the next turn's model
+// cannot tell what it had said. Only the text is kept: a half-received tool
+// call never ran, and a call without a result breaks the history. A turn cut
+// off by a shutdown is answered again after the restart, so it keeps none.
+func (l *loop) keepPartial(ctx context.Context, d kernel.Dispatcher, a *agent.Agent, ss *session.Session, ref llm.ModelRef, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	// The turn's context is cancelled; the listeners that scrub a complete
+	// reply still have to see this one. Fail closed, as for a full reply.
+	out, err := Response.Run(d, context.WithoutCancel(ctx), llm.Response{Message: llm.TextMessage(llm.RoleAssistant, text), StopReason: "cancelled"}, func(_ context.Context, r llm.Response) (llm.Response, error) { return r, nil })
+	if err != nil || strings.TrimSpace(out.Message.Text()) == "" || len(out.Message.ToolCalls()) > 0 {
+		return
+	}
+	if _, err := ss.Append(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Message: out.Message, Model: ref, Stop: "cancelled"}); err != nil {
+		l.c.Log().Warn("stopped reply: could not record the partial answer", "agent", a.ID(), "session", ss.ID(), "err", err)
+	}
 }
 
 // stopStatus is how a cancelled turn ends: "interrupted" when the host is

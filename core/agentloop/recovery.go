@@ -63,7 +63,9 @@ type turnState struct {
 	answer       *llm.Response
 	successes    map[string]llm.ToolResult
 	stop, parked bool
-	replans      int
+	// partial: the answer text the cancelled model call had streamed.
+	partial string
+	replans int
 }
 
 // previous is the result a call had before a restart, when the resumed

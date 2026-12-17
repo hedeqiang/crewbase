@@ -1270,3 +1270,55 @@ func TestShutdownWhileResolvingInputKeepsIt(t *testing.T) {
 		})
 	}
 }
+
+// A person who stops a reply mid-stream keeps what was already on their
+// screen: the streamed text is recorded as the (cut short) answer, and the
+// next turn's model sees it. Tool calls of the cut reply are not kept.
+func TestStoppedStreamKeepsThePartialAnswer(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, t.TempDir())
+	ad, _ := e.llms.Get("claude-code")
+	m := ad.(*mock.Adapter)
+	m.Script = func(req llm.Request) (llm.Response, error) {
+		if strings.Contains(req.Messages[len(req.Messages)-1].Text(), "essay") {
+			return llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+				{Type: "text", Text: "Rivers are "},
+				{Type: "text", Text: "old."},
+				{Type: "text", Text: "NEVER STREAMED"},
+			}}, StopReason: "end"}, nil
+		}
+		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "ok"), StopReason: "end"}, nil
+	}
+	a, _ := e.agents.Create(agent.Spec{Name: "Ria"})
+	ss, _ := a.Session()
+	// the person presses Stop when the third chunk is on its way
+	llm.StreamChunk.Use(e.h.Root(), func(ctx context.Context, ch llm.Chunk, next kernel.Next[llm.Chunk, llm.Chunk]) (llm.Chunk, error) {
+		if ch.Text == "NEVER STREAMED" {
+			a.Stop()
+			return ch, ctx.Err()
+		}
+		return next(ctx, ch)
+	})
+	send(t, a, "write an essay")
+	agentloop.WaitIdle(a, 5*time.Second)
+	end, _ := ss.Last(session.TypeTurnEnd)
+	var te agentloop.TurnEnd
+	_ = end.Decode(&te)
+	if te.Status != "cancelled" {
+		t.Fatalf("turn end = %+v", te)
+	}
+	msg, text := lastAssistant(t, ss)
+	if text != "Rivers are old." || msg.Stop != "cancelled" {
+		t.Fatalf("partial answer = %q stop=%q", text, msg.Stop)
+	}
+	send(t, a, "what did you say?")
+	agentloop.WaitIdle(a, 5*time.Second)
+	reqs := m.Requests()
+	seen := false
+	for _, x := range reqs[len(reqs)-1].Messages {
+		seen = seen || x.Role == llm.RoleAssistant && x.Text() == "Rivers are old."
+	}
+	if !seen {
+		t.Fatalf("the next turn does not see the partial answer: %+v", reqs[len(reqs)-1].Messages)
+	}
+}
