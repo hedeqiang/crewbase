@@ -55,11 +55,60 @@ func TestDSTSpringForwardStillFires(t *testing.T) {
 	// 2026-03-08: 02:00 EST -> 03:00 EDT, 02:30 never exists.
 	start := time.Date(2026, 3, 8, 0, 0, 0, 0, ny)
 	fired := countFires(t, "daily 02:30", start, time.Date(2026, 3, 8, 23, 0, 0, 0, ny), 10*time.Second)
-	for _, f := range fired {
-		t.Logf("fired at %s", f)
+	want := time.Date(2026, 3, 8, 3, 0, 0, 0, ny)
+	if len(fired) != 1 || !fired[0].Equal(want) {
+		t.Errorf("daily 02:30 fired at %v, want only %s", fired, want)
 	}
-	if len(fired) != 1 {
-		t.Errorf("daily 02:30 fired %d times on 2026-03-08, want 1 (cron runs it at 03:00)", len(fired))
+	sp, err := Parse("daily 02:30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sp.Next(start.Add(105 * time.Minute)); !got.Equal(want) {
+		t.Errorf("starting at 01:45: got %s, want %s", got, want)
+	}
+}
+
+func TestDSTHalfHourGap(t *testing.T) {
+	loc, err := time.LoadLocation("Australia/Lord_Howe")
+	if err != nil {
+		t.Skip(err)
+	}
+	// 02:00 jumps to 02:30, not the start of the next hour.
+	sp, err := Parse("daily 02:15")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := time.Date(2026, 10, 4, 2, 30, 0, 0, loc)
+	if got := sp.Next(want.Add(-time.Minute)); !got.Equal(want) {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestMissedCronAcrossDST(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	spring := time.Date(2026, 3, 8, 3, 0, 0, 0, ny)
+	first := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC).In(ny)
+	second := first.Add(time.Hour)
+	for _, tc := range []struct {
+		spec      string
+		now, want time.Time
+	}{
+		{"daily 02:30", spring.Add(10 * time.Minute), spring},
+		{"daily 01:30", second.Add(-10 * time.Minute), first},
+		{"daily 01:30", second.Add(10 * time.Minute), first},
+		{"30 * * * *", second.Add(10 * time.Minute), second},
+	} {
+		sp, err := Parse(tc.spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		overdue := sp.Next(tc.now.AddDate(0, 0, -2))
+		if got := sp.latest(overdue, tc.now); !got.Equal(tc.want) {
+			t.Errorf("%s missed as of %s: got %s, want %s", tc.spec, tc.now, got, tc.want)
+		}
 	}
 }
 

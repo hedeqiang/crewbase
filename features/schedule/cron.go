@@ -212,13 +212,15 @@ func (c *cron) dayMatches(t time.Time) bool {
 // allHours: a spec for every hour follows real time, as cron runs it.
 const allHours = 1<<24 - 1
 
+func (c *cron) fixedHours() bool { return c.hour&allHours != allHours }
+
 // next returns the first firing after t. A spec for fixed hours walks the
 // wall clock, not the instants: each local time it names fires once, at
 // its first instant when the clock is set back (the hour that happens
 // twice), and when the clock skips it (spring forward), at the instant the
 // skip ends, as cron does. A spec for every hour walks the instants.
 func (c *cron) next(t time.Time) time.Time {
-	if c.hour&allHours == allHours {
+	if !c.fixedHours() {
 		return c.nextInstant(t)
 	}
 	loc := t.Location()
@@ -282,7 +284,8 @@ func wallOf(t time.Time, loc *time.Location) time.Time {
 // clock change skips that reading, the instant the change ends.
 func atWall(wall time.Time, loc *time.Location) time.Time {
 	at := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), 0, 0, loc)
-	if wallOf(at, loc).Equal(wall) {
+	actual := wallOf(at, loc)
+	if actual.Equal(wall) {
 		for _, back := range []time.Duration{time.Hour, 30 * time.Minute} {
 			if e := at.Add(-back); wallOf(e, loc).Equal(wall) {
 				return e // the clock was set back: the first of the two
@@ -290,12 +293,11 @@ func atWall(wall time.Time, loc *time.Location) time.Time {
 		}
 		return at
 	}
-	for range 180 { // skipped: back to where the clock jumped
-		p := at.Add(-time.Minute)
-		if wallOf(p, loc).Before(wall) {
-			break
-		}
-		at = p
+	// For a nonexistent wall time, time.Date may choose either side
+	// of the gap. Both zones share the transition instant.
+	start, end := at.ZoneBounds()
+	if actual.Before(wall) {
+		return end
 	}
-	return at
+	return start
 }

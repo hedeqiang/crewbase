@@ -43,8 +43,25 @@ func (sp Spec) latest(first, now time.Time) time.Time {
 		return first.Add(now.Sub(first) / step * step)
 	}
 	if c := sp.cron; c != nil {
-		for t := now.Truncate(time.Minute); t.After(first); t = t.Add(-time.Minute) {
+		lo, hi := first, now
+		loc := now.Location()
+		if c.fixedHours() {
+			// Match cron.next on the wall clock, including times skipped
+			// in spring and the first occurrence of a repeated hour.
+			lo, hi = wallOf(first, loc), wallOf(now, loc)
+			if start, _ := now.ZoneBounds(); !start.IsZero() {
+				// Just after a rollback, later clock readings have
+				// already happened once before the transition.
+				if prev := wallOf(start.Add(-time.Minute), loc); prev.After(hi) {
+					hi = prev
+				}
+			}
+		}
+		for t := hi.Truncate(time.Minute); t.After(lo); t = t.Add(-time.Minute) {
 			if has(c.mon, int(t.Month())) && c.dayMatches(t) && has(c.hour, t.Hour()) && has(c.min, t.Minute()) {
+				if c.fixedHours() {
+					return atWall(t, loc)
+				}
 				return t
 			}
 		}
