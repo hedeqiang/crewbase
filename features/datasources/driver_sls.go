@@ -484,8 +484,20 @@ func readSLSIndexCols(ctx context.Context, conn ResolvedConn, logstore string) (
 	return cols, true
 }
 
+// slsLocation is the zone of a time written without one, and the zone
+// __time__ is shown in: the machine's, as the SLS console does. Left in UTC,
+// "today 10:00" from a person in +08:00 searched eight hours late and every
+// log line read eight hours early, with nothing saying so.
+var slsLocation = time.Local
+
+// slsZone names slsLocation's offset at t, e.g. "UTC+08:00".
+func slsZone(t time.Time) string {
+	return "UTC" + t.In(slsLocation).Format("-07:00")
+}
+
 // parseSLSTime accepts relative shortcuts ("-15m", "-1h", "-24h", "-7d", "now"),
-// Unix seconds, or RFC3339 timestamps.
+// Unix seconds, RFC3339 timestamps, or a date and time without a zone
+// (taken as local, see slsLocation).
 func parseSLSTime(raw string, fallback time.Time) (int64, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -512,12 +524,15 @@ func parseSLSTime(raw string, fallback time.Time) (int64, error) {
 			return time.Now().Add(-d).Unix(), nil
 		}
 	}
-	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "2006-01-02"} {
-		if t, err := time.Parse(layout, s); err == nil {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.Unix(), nil
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02 15:04", "2006-01-02T15:04", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, slsLocation); err == nil {
 			return t.Unix(), nil
 		}
 	}
-	return 0, fmt.Errorf("invalid SLS time %q (use e.g. '-1h', '-24h', '-7d', RFC3339, or Unix seconds)", raw)
+	return 0, fmt.Errorf("invalid SLS time %q (use e.g. '-1h', '-24h', '-7d', RFC3339, '2006-01-02 15:04:05' in %s, or Unix seconds)", raw, slsZone(time.Now()))
 }
 
 // A saved connection is the default target. Switching projects must never
@@ -600,7 +615,7 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 		// (the SQL's LIMIT and ORDER BY do); GetLogsV2 says to leave them 0.
 		page, err := slsGetLogs(qctx, conn, logstore, reqBody)
 		if err != nil {
-			return nil, slsUnresolvedColumn(qctx, conn, logstore, slsQuery, err)
+			return nil, slsQueryHint(qctx, conn, logstore, slsQuery, err)
 		}
 		rawLogs, incomplete = page.Data, !page.complete()
 		if page.Meta.HasSQL || page.Meta.Limited > 0 {
@@ -619,7 +634,7 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 			b.Reverse = true
 			page, err := slsGetLogs(qctx, conn, logstore, b)
 			if err != nil {
-				return nil, err
+				return nil, slsQueryHint(qctx, conn, logstore, slsQuery, err)
 			}
 			rawLogs = append(rawLogs, page.Data...)
 			if !page.complete() {
@@ -662,6 +677,9 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	cols := make([]ColumnMeta, len(colNames))
 	for i, name := range colNames {
 		cols[i] = ColumnMeta{Name: name}
+		if name == "__time__" {
+			cols[i].Type = "datetime " + slsZone(now)
+		}
 	}
 
 	rows := make([][]any, 0, len(rawLogs))
@@ -697,9 +715,23 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	case !isAnalytic && len(rows) >= maxRows:
 		res.Truncated = true
 		res.Warnings = append(res.Warnings, fmt.Sprintf("Showing latest %d logs. Append '| SELECT ...' for exact SLS SQL aggregation.", maxRows))
+	case isAnalytic && len(rawLogs) > len(rows):
+		// the SQL's own LIMIT asked for more than this connection returns
+		res.Truncated = true
+		res.Warnings = append(res.Warnings, fmt.Sprintf("Result truncated at %d of %d rows. Aggregate in the SQL (count, sum, GROUP BY) instead of summing a truncated sample.", len(rows), len(rawLogs)))
 	case isAnalytic && sqlLimited > 0 && int64(len(rows)) >= sqlLimited:
 		res.Truncated = true
 		res.Warnings = append(res.Warnings, fmt.Sprintf("SLS returns at most %d rows for SQL without a LIMIT clause; add LIMIT n to get more.", sqlLimited))
+	case !isAnalytic && len(rows) == 0:
+		// An empty answer is read as "no such log". Most often the log is
+		// only older than the window, which defaults to the last hour and
+		// is otherwise not in the result at all.
+		layout := "2006-01-02 15:04:05"
+		window := fmt.Sprintf("between %s and %s (%s)", time.Unix(fromUnix, 0).In(slsLocation).Format(layout), time.Unix(toUnix, 0).In(slsLocation).Format(layout), slsZone(now))
+		if strings.TrimSpace(req.From) == "" {
+			window = "in the last 1 hour, the default window, " + window
+		}
+		res.Warnings = append(res.Warnings, fmt.Sprintf("No logs matched %s in Logstore %q. This is not proof the log does not exist: widen the window (e.g. from: \"-24h\" or from: \"-7d\") before concluding.", window, logstore))
 	}
 
 	ApplyRowMasking(conn.Config, []string{logstore}, res)
@@ -781,7 +813,50 @@ func slsGetLogs(ctx context.Context, conn ResolvedConn, logstore string, reqBody
 	}
 }
 
-var slsUnresolved = regexp.MustCompile(`Column '([^']+)' cannot be resolved`)
+var (
+	slsUnresolved = regexp.MustCompile(`Column '([^']+)' cannot be resolved`)
+	slsNoKeyIndex = regexp.MustCompile(`key \(([^)]+)\) is not config as key value config`)
+)
+
+// slsQueryHint adds the way out to the SLS errors a model cannot act on
+// by itself. Other errors pass through unchanged.
+func slsQueryHint(ctx context.Context, conn ResolvedConn, logstore, query string, err error) error {
+	if m := slsNoKeyIndex.FindStringSubmatch(err.Error()); m != nil {
+		return slsNoFieldIndex(ctx, conn, logstore, m[1], err)
+	}
+	return slsUnresolvedColumn(ctx, conn, logstore, query, err)
+}
+
+// slsNoFieldIndex explains "key (x) is not config as key value config": a
+// search written "x: value" needs a field index on x. A Logstore with only
+// a full-text index has none (so "content: abc" fails where "abc" finds the
+// line), and text that merely contains a colon (a URL, 10:00:01) is read as
+// a field search unless it is quoted.
+func slsNoFieldIndex(ctx context.Context, conn ResolvedConn, logstore, key string, err error) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%v. %q has no field index in Logstore %q, so it cannot be searched as \"%s: value\". ", err, key, logstore, key)
+	fmt.Fprintf(&b, "Search the value as full text, without the \"%s:\" prefix (e.g. query: \"e1250ddaba37\" or \"ERROR and timeout\"); if the colon is part of the text you are looking for, wrap that text in double quotes.", key)
+	if cols, ok := readSLSIndexCols(ctx, conn, logstore); ok {
+		var names []string
+		for _, c := range cols {
+			if !strings.HasPrefix(c.Name, "__") {
+				names = append(names, c.Name)
+			}
+		}
+		const most = 40
+		more := ""
+		if len(names) > most {
+			more = fmt.Sprintf(" and %d more (ds_describe lists them)", len(names)-most)
+			names = names[:most]
+		}
+		if len(names) == 0 {
+			b.WriteString(" This Logstore has no field index at all: only full-text search works.")
+		} else {
+			fmt.Fprintf(&b, " Fields with an index here: %s%s.", strings.Join(names, ", "), more)
+		}
+	}
+	return errors.New(b.String())
+}
 
 // slsUnresolvedColumn adds the way out to SLS's "Column 'x' cannot be
 // resolved; please add the column in the index attribute". SQL reads only
@@ -794,9 +869,14 @@ func slsUnresolvedColumn(ctx context.Context, conn ResolvedConn, logstore, query
 	if m == nil {
 		return err
 	}
-	search, _, _ := splitSLSQuery(query)
+	search, sql, _ := splitSLSQuery(query)
 	if search == "" {
 		search = "*"
+	}
+	// SLS SQL reads "ERROR" as a column and 'ERROR' as a string. A string
+	// quoted the MySQL way is this same error, with a different way out.
+	if strings.Contains(sql, `"`+m[1]+`"`) {
+		return fmt.Errorf("%v. In SLS SQL double quotes name a column and single quotes a string: if %s is a value, write '%s', not \"%s\"; keep double quotes only for field names (e.g. \"__tag__:_pod_name_\")", err, m[1], m[1], m[1])
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%v. SQL after \"|\" reads only fields with a field index and analytics enabled; %q is not one in Logstore %q. ", err, m[1], logstore)
@@ -851,7 +931,7 @@ func normalizeSLSValue(col string, v any, isAnalytic bool) any {
 	}
 	if col == "__time__" {
 		if sec, err := strconv.ParseInt(s, 10, 64); err == nil && sec > 0 {
-			return time.Unix(sec, 0).UTC().Format("2006-01-02 15:04:05")
+			return time.Unix(sec, 0).In(slsLocation).Format("2006-01-02 15:04:05")
 		}
 	}
 	// SLS analytic SQL returns numbers as JSON strings; convert cleanly when numeric for charts & sorting.

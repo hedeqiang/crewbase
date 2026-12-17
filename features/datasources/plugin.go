@@ -389,7 +389,7 @@ func (s *Service) agentTools() []*tools.Tool {
 				"database":    tools.Prop("string", "MySQL, PostgreSQL and ClickHouse only. Defaults to the saved database. Switching requires allowAgentTargetSwitch."),
 				"project":     tools.Prop("string", "SLS only. Defaults to the configured Project. Another project requires allowAgentTargetSwitch and an explicit Logstore in index."),
 				"index":       tools.Prop("string", "Elasticsearch index/pattern OR Aliyun SLS Logstore name (required for Elasticsearch and for SLS without a default Logstore)."),
-				"from":        tools.Prop("string", "Optional start time for Aliyun SLS (e.g. '-15m', '-1h', '-24h', '-7d', RFC3339, or Unix seconds; defaults to '-1h')."),
+				"from":        tools.Prop("string", "Optional start time for Aliyun SLS (e.g. '-15m', '-1h', '-24h', '-7d', RFC3339, or Unix seconds; defaults to '-1h', so pass it to find anything older). A time without a zone is the server's local time, the zone the __time__ column names."),
 				"to":          tools.Prop("string", "Optional end time for Aliyun SLS (e.g. 'now', RFC3339, or Unix seconds; defaults to 'now')."),
 				"limit":       tools.Prop("integer", "Optional row cap (default 500)."),
 				"explain":     tools.Prop("boolean", "Include EXPLAIN query plan for SQL sources."),
