@@ -3,7 +3,7 @@ import { AppWindow, ArrowDown, ArrowUp, ChevronLeft, ChevronRight, CornerDownLef
 import { API, ApiError, type AgentView, type BrowserStepRecord } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
-import { setState, toast, useStore } from "../store";
+import { setState, toast, toastError, useStore } from "../store";
 import { errMsg } from "../lib/errors";
 export { takeoverReason } from "../lib/takeover";
 
@@ -272,7 +272,7 @@ export function BrowserTimeline({ agentId }: { agentId: string }) {
           className="ix"
           type="button"
           title={t("br.timelineClear")}
-          onClick={() => void API.clearBrowserTimeline(agentId).then(() => (setSteps([]), setPlaying(false)))}
+          onClick={() => void API.clearBrowserTimeline(agentId).then(() => (setSteps([]), setPlaying(false)), toastError)}
         >
           <Trash2 size={13} />
         </button>
