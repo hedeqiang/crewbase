@@ -10,9 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/crewbase-intro.mp4"><img src="docs/media/crewbase-intro.gif" width="860" alt="Crewbase: a crew of agents in a channel with handover, a streamed reply, an approval, schedules, the shared library, plugins and dark mode"></a>
+  <a href="docs/media/crewbase-intro.mp4"><img src="docs/media/crewbase-intro.gif" width="860" alt="Three Crewbase agents fix a search bug, review the diff, run tests over SSH and ask before pushing. The model picker shows magpie, Ollama, LM Studio, Codex and Antigravity."></a>
   <br>
-  <sub><a href="docs/media/crewbase-intro.mp4">▶ Watch the 70-second intro (MP4)</a></sub>
+  <b><a href="https://raw.githubusercontent.com/hedeqiang/crewbase/main/docs/media/crewbase-intro.mp4">Download the 45-second demo</a></b> · MP4 · 1080p
+  <br>
+  <sub>Follow a search bug from handoff to push approval. English and Chinese captions · Sample project data</sub>
 </p>
 
 <p align="center">

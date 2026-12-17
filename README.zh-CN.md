@@ -10,9 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/crewbase-intro.mp4"><img src="docs/media/crewbase-intro.gif" width="860" alt="Crewbase：频道里的 Agent 团队与交接、流式回复、审批、定时任务、共享资料库、插件和深色模式"></a>
+  <a href="docs/media/crewbase-intro.mp4"><img src="docs/media/crewbase-intro.gif" width="860" alt="三个 Agent 接力修复搜索问题，审查代码变更，通过 SSH 测试并请求推送审批。模型选择器展示 magpie、Ollama、LM Studio、Codex 和 Antigravity。"></a>
   <br>
-  <sub><a href="docs/media/crewbase-intro.mp4">▶ 观看 70 秒介绍视频（MP4）</a></sub>
+  <b><a href="https://raw.githubusercontent.com/hedeqiang/crewbase/main/docs/media/crewbase-intro.mp4">下载 45 秒完整演示</a></b> · MP4 · 1080p
+  <br>
+  <sub>跟着三个 Agent 修复搜索问题，从频道交接到推送审批。中英双语字幕 · 使用示例项目数据</sub>
 </p>
 
 <p align="center">
