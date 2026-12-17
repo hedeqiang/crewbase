@@ -1,5 +1,5 @@
 import { ListChecks, Settings2, Archive, ArrowUpToLine, Repeat, Bot, Check, Folder, FolderInput, FolderMinus, FolderPlus, Hash, MessageSquare, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
-import { Suspense, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { API, type AgentView, type SessionMeta } from "../api";
 import { t } from "../i18n";
@@ -10,6 +10,7 @@ import { teamOf } from "../api";
 import { Avatar } from "./Avatar";
 import { confirmDialog } from "./Confirm";
 import { Dialog } from "./Dialog";
+import { menuArrowKey } from "./Popover";
 import { errMsg } from "../lib/errors";
 
 import { lazyRetry } from "../lib/chunks";
@@ -65,10 +66,25 @@ export function RowMenuHost() {
   const [open, setOpen] = useState<Open | null>(null);
   const [dialog, setDialog] = useState<{ kind: DialogKind; target: Target } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  // what had focus when the menu opened (the ⋯ button, from the keyboard)
+  const from = useRef<HTMLElement | null>(null);
   const folders = useFolders();
+  // closes the menu; focus that was in it goes back to where it came from
+  const shut = useCallback(() => {
+    const had = !!ref.current?.contains(document.activeElement);
+    setOpen(null);
+    const el = from.current;
+    if (!had || !el?.isConnected) return;
+    el.focus();
+    // the ⋯ button is hidden once focus has left its row: the row itself then
+    if (document.activeElement !== el) el.parentElement?.querySelector<HTMLElement>("button")?.focus();
+  }, []);
 
   useEffect(() => {
-    opener = setOpen;
+    opener = (o) => {
+      from.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setOpen(o);
+    };
     creator = () => setDialog({ kind: "create", target: { kind: "folder", name: "" } });
     adder = (folder) => setDialog({ kind: "add", target: { kind: "folder", name: folder } });
     return () => {
@@ -79,6 +95,9 @@ export function RowMenuHost() {
   }, []);
   useEffect(() => {
     if (!open) return;
+    // the menu takes the focus: ↑↓ walk it, and typing does not go to the
+    // field that had it (the composer, on a right click)
+    ref.current?.focus({ preventScroll: true });
     const close = (e: Event) => {
       if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
       setOpen(null);
@@ -88,8 +107,8 @@ export function RowMenuHost() {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setOpen(null);
-      }
+        shut();
+      } else if (menuArrowKey(e, ref.current, from.current)) e.preventDefault();
     };
     window.addEventListener("mousedown", close);
     window.addEventListener("keydown", esc, true);
@@ -99,14 +118,14 @@ export function RowMenuHost() {
       window.removeEventListener("keydown", esc, true);
       window.removeEventListener("blur", close);
     };
-  }, [open]);
+  }, [open, shut]);
 
   const item = (icon: ReactNode, label: string, run: () => void, danger = false) => (
     <button
       type="button"
       className={"mi" + (danger ? " dng" : "")}
       onClick={() => {
-        setOpen(null);
+        shut();
         run();
       }}
     >
@@ -121,7 +140,7 @@ export function RowMenuHost() {
     const left = Math.max(8, Math.min(open.x, window.innerWidth - 220));
     const top = Math.max(8, Math.min(open.y, window.innerHeight - 280));
     return (
-      <div ref={ref} className="pop menu rowmenu" style={{ left, top, width: 210 }} role="menu">
+      <div ref={ref} className="pop menu rowmenu" style={{ left, top, width: 210 }} role="menu" tabIndex={-1}>
         {tg.kind === "folder" ? (
           <>
             {item(<MessageSquare size={15} />, t("rm.folderNewChat"), () => void newChat(tg.name))}
@@ -302,6 +321,9 @@ function RowDialog({ d, folders, onClose }: { d: { kind: DialogKind; target: Tar
 
   const submit = async () => {
     if (busy) return;
+    // an unchanged name is not a rename: nothing to save, and a default name
+    // shown in the reader's language must not be written back as a real one
+    if (d.kind === "rename" && val.trim() === nameOf(tg)) return onClose();
     setBusy(true);
     const ok = await act(async () => {
       const v = val.trim();

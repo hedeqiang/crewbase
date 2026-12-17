@@ -174,7 +174,16 @@ function PaletteInner() {
   return (
     <>
       <div className="scrim" onMouseDown={(e) => e.preventDefault()} onClick={close} />
-      <div className="palette" role="dialog" aria-modal="true" aria-label={t("keys.palette")}>
+      <div
+        className="palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("keys.palette")}
+        // a press on a heading or the footer keeps the search field focused (typing and ↑↓ go on working)
+        onMouseDown={(e) => {
+          if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+        }}
+      >
         <label className="pin">
           <Search size={16} />
           <input

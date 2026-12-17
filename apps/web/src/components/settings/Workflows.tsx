@@ -542,6 +542,7 @@ function RunButton({ usesInput, busy, onRun }: { usesInput: boolean; busy: boole
           className="fi sm"
           rows={3}
           autoFocus
+          data-autofocus
           value={input}
           placeholder={t("wf.runInputPh")}
           onChange={(e) => setInput(e.target.value)}

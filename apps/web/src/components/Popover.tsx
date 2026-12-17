@@ -64,11 +64,47 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
     };
   }, [open, anchor, placement, align, width, onClose]);
 
+  // focus that was in the menu goes back to the button that opened it when
+  // the menu closes (Esc, an item chosen), instead of falling to <body>
+  const inside = useRef(false);
+  const opener = useRef(anchor);
+  opener.current = anchor;
+  useLayoutEffect(() => {
+    if (!open) return;
+    // WebKit leaves focus where it was when a button is clicked: a field
+    // behind the menu would go on taking the typing (and Enter would send it)
+    const at = document.activeElement;
+    if ((at instanceof HTMLInputElement || at instanceof HTMLTextAreaElement || (at instanceof HTMLElement && at.isContentEditable)) && !ref.current?.contains(at) && !opener.current?.contains(at)) opener.current?.focus({ preventScroll: true });
+    inside.current = !!ref.current?.contains(document.activeElement);
+    const el = ref.current;
+    const track = (e: FocusEvent) => {
+      inside.current = !!el && e.target instanceof Node && el.contains(e.target);
+    };
+    document.addEventListener("focusin", track);
+    return () => {
+      document.removeEventListener("focusin", track);
+      // only when the menu took the focus with it: never from what the
+      // person (or the item chosen) moved to meanwhile
+      const now = document.activeElement;
+      const to = opener.current;
+      if (inside.current && to?.isConnected && (!now || now === document.body || el?.contains(now))) to.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  // autoFocus runs while the menu is still hidden for measuring, and a
+  // hidden field cannot take focus: [data-autofocus] gets it once placed
+  const placed = pos !== null;
+  useLayoutEffect(() => {
+    if (open && placed) ref.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
+  }, [open, placed]);
+
   useEffect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
       const t = e.target as Node;
       if (ref.current?.contains(t) || anchor?.contains(t)) return;
+      // a press elsewhere takes the focus where it lands
+      inside.current = false;
       onClose();
     };
     const key = (e: KeyboardEvent) => {
@@ -118,7 +154,7 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
  * field in it hands ArrowDown / ArrowUp to the list while keeping Home / End.
  * Menus that handle these keys themselves call preventDefault first.
  */
-function menuArrowKey(e: KeyboardEvent, root: HTMLElement | null, anchor: HTMLElement | null): boolean {
+export function menuArrowKey(e: KeyboardEvent, root: HTMLElement | null, anchor: HTMLElement | null): boolean {
   if (!root || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key) || e.metaKey || e.ctrlKey || e.altKey) return false;
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const inside = !!active && root.contains(active);

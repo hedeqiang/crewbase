@@ -9,6 +9,7 @@
 .ci .rowmore, .cirow > .rowmore { position: absolute; right: 8px; top: 8px; }
 .lsec.grp .rowmore, .lsecrow > .rowmore { position: absolute; right: 6px; width: 18px; height: 18px; }
 .rowmenu { position: fixed; z-index: var(--z-popover); padding: 4px; }
+.rowmenu:focus { outline: none; }
 .menu .mi.dng { color: var(--danger-text); }
 .menu .msep { height: 1px; background: var(--border); margin: 4px 2px; }
 .rmnote { margin: 0 0 6px; line-height: 1.6; color: var(--text2); }

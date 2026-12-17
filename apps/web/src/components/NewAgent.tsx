@@ -561,7 +561,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
         {all.length + availLocal.length > 8 && (
           <label className="flsearch">
             <Search size={13} />
-            <input autoFocus value={mq} onChange={(e) => setMq(e.target.value)} placeholder={t("comp.modelSearch")} aria-label={t("comp.modelSearch")} />
+            <input autoFocus data-autofocus value={mq} onChange={(e) => setMq(e.target.value)} placeholder={t("comp.modelSearch")} aria-label={t("comp.modelSearch")} />
           </label>
         )}
         {shownLocal.length > 0 && <div className="mlbl">{t("la.group")}</div>}

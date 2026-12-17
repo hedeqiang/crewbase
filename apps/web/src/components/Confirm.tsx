@@ -89,6 +89,13 @@ export function ConfirmHost() {
         e.preventDefault();
         e.stopImmediatePropagation();
         settle(p, false);
+      } else if (e.key === "Tab") {
+        // it is the top dialog wherever it sits in the DOM: Tab stays on its two buttons
+        e.preventDefault();
+        (document.activeElement === cancelRef.current ? okRef : cancelRef).current?.focus();
+      } else if (e.key === "Enter" && e.repeat) {
+        // the Enter still held from the form that asked is not an answer
+        e.preventDefault();
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -96,6 +103,10 @@ export function ConfirmHost() {
   }, [p]);
   useEffect(() => {
     if (p) {
+      // asked from a menu item: that item is gone, and its menu has handed
+      // focus back to the button that opened it
+      const now = document.activeElement;
+      if (!prevFocus.current?.isConnected && now instanceof HTMLElement && now !== document.body && !now.closest(".cfm")) prevFocus.current = now;
       // a destructive answer is never one stray Enter away
       (p.danger ? cancelRef : okRef).current?.focus();
     } else if (prevFocus.current) {

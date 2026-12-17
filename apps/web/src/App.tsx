@@ -199,6 +199,8 @@ function Shell() {
       }
       const id = actionOf(e, typing);
       if (!id) return;
+      // a bare key or Alt+arrow pressed in an open menu is not a shortcut for what is behind it
+      if (!e.metaKey && !e.ctrlKey && document.querySelector(".menu[role=menu]")) return;
       e.preventDefault();
       // Global navigation would unmount the open editor and discard its form.
       if (document.querySelector(MODAL_SELECTOR) && !(id === "palette" && getState().palette)) return;

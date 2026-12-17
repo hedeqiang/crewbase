@@ -114,6 +114,12 @@ export function Dialog({ onClose, children, className, scrimClassName, scrim = "
   const keyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(e);
     if (e.defaultPrevented || isComposing(e)) return;
+    // a menu opened from the dialog (after it in the document) closes
+    // first: its own listener (Popover, on document) runs after this one
+    // and would never hear a stopped Esc
+    const menus = document.querySelectorAll(".menu[role=menu]");
+    const menu = menus[menus.length - 1];
+    if (e.key === "Escape" && menu && box.current && box.current.compareDocumentPosition(menu) & Node.DOCUMENT_POSITION_FOLLOWING) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();

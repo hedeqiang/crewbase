@@ -329,6 +329,8 @@ function Flyout({ anchor, width, onBack, children }: { anchor: HTMLElement | nul
           if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
           e.preventDefault();
           onBack();
+          // back on the row it came from, not lost with the flyout
+          anchor?.focus();
         }
       }}
     >
