@@ -271,10 +271,6 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
       <Reactions target={String(it.seq)} />
       {it.text && (
         <div className="msgacts">
-          <ReactBtn target={String(it.seq)} />
-          <ReplyBtn q={{ seq: it.seq, who: it.from || t("rx.you"), text: it.text }} />
-          <PinBtn target={it.seq} />
-          {acts && <ForkBtn seq={it.seq} text={it.text} />}
           {editable && (
             <button
               type="button"
