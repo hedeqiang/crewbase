@@ -3,6 +3,7 @@ package feishu_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -118,12 +119,15 @@ func (o offline) Run(ctx context.Context, ev im.Events) error {
 	return nil
 }
 
-func TestFeishuApprovalAndChat(t *testing.T) {
-	e := imtest.New(t)
+func approvalGateway(t *testing.T, e *imtest.Env, members ...string) (*fakeAPI, im.Events) {
+	t.Helper()
 	api := &fakeAPI{}
 	evs := make(chan im.Events, 1)
 	spec := kernel.Spec{Name: "feishu-test", Apply: func(c *kernel.Context) error {
-		cfg := feishu.Config{AppID: "cli_x", Config: im.Config{Channel: "oc_1", AllowUsers: []string{"ou_7"}, RelayReplies: true}}
+		cfg := feishu.Config{AppID: "cli_x", Config: im.Config{
+			Team: agent.DefaultTeam, Channel: "oc_1", RelayReplies: true,
+			AllowUsers: []string{"ou_7", "ou_8"}, ChatUsers: map[string][]string{"oc_1": members, "oc_2": {"ou_7"}},
+		}}
 		_, err := im.Start(c, "feishu", cfg.Config, func(g *im.Gateway) (im.Transport, error) {
 			tr := feishu.New(g, cfg)
 			tr.SetAPI(api)
@@ -135,14 +139,27 @@ func TestFeishuApprovalAndChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	ev := imtest.Recv(t, (<-chan im.Events)(evs))
-	kai := e.Agent("Kai")
+	return api, ev
+}
 
-	done := e.RunTool(kai, "git_push")
-	imtest.Eventually(t, func() bool { c, _, _ := api.snap(); return len(c) == 1 })
-	c, _, _ := api.snap()
-	if strings.Contains(c[0], ":allow") {
-		t.Fatal("push card offers approve")
+func pressCard(t *testing.T, ev im.Events, value string, ref im.Ref) string {
+	t.Helper()
+	raw := fmt.Sprintf(`{"schema":"2.0","header":{"event_type":"card.action.trigger"},"event":{
+		"operator":{"open_id":"ou_7"}, "action":{"tag":"button","value":{"v":%q}},
+		"context":{"open_chat_id":%q,"open_message_id":%q}}}`, value, ref.Chat, ref.ID)
+	var event callback.CardActionTriggerEvent
+	if err := json.Unmarshal([]byte(raw), &event); err != nil {
+		t.Fatal(err)
 	}
+	a, ok := feishu.CardAction(&event)
+	if !ok {
+		t.Fatal("missing card action")
+	}
+	return ev.Action(t.Context(), a)
+}
+
+func firstButton(t *testing.T, raw string) string {
+	t.Helper()
 	var card struct {
 		Elements []struct {
 			Tag     string `json:"tag"`
@@ -151,18 +168,102 @@ func TestFeishuApprovalAndChat(t *testing.T) {
 			} `json:"actions"`
 		} `json:"elements"`
 	}
-	json.Unmarshal([]byte(c[0]), &card)
-	var deny string
+	if err := json.Unmarshal([]byte(raw), &card); err != nil {
+		t.Fatal(err)
+	}
 	for _, el := range card.Elements {
-		if el.Tag == "action" {
-			deny = el.Actions[0].Value["v"]
+		if el.Tag == "action" && len(el.Actions) > 0 {
+			return el.Actions[0].Value["v"]
 		}
 	}
+	t.Fatal("missing action button")
+	return ""
+}
+
+func TestFeishuApprovalAfterMemberRemoval(t *testing.T) {
+	e := imtest.New(t)
+	api, old := approvalGateway(t, e, "ou_7", "ou_8")
+	done := e.RunTool(e.Agent("Kai"), "deploy")
+	req := e.WaitPending(1)[0]
+	imtest.Eventually(t, func() bool { c, _, _ := api.snap(); return len(c) == 1 })
+	c, _, _ := api.snap()
+	allow := firstButton(t, c[0])
+	ref := im.Ref{Chat: "oc_1", ID: "om_c1"}
+	if !e.Host.Unload("feishu-test") {
+		t.Fatal("could not retire gateway")
+	}
+	// ou_7 stays on the global allowlist and in oc_2, but loses oc_1.
+	_, current := approvalGateway(t, e, "ou_8")
+	if toast := pressCard(t, old, allow, ref); !strings.Contains(toast, "停用") {
+		t.Fatalf("retired gateway accepted click: %q", toast)
+	}
+	if toast := pressCard(t, current, allow, ref); !strings.Contains(toast, "没有权限") {
+		t.Fatalf("removed member still authorized: %q", toast)
+	}
+	if !e.Inbox.DecidePending(req, approval.Decision{Outcome: approval.OutcomeRejected, By: "desktop"}) ||
+		imtest.Recv(t, done).Outcome != approval.OutcomeRejected {
+		t.Fatal("desktop lost request")
+	}
+}
+
+func TestFeishuApprovalAfterTeamChange(t *testing.T) {
+	e := imtest.New(t)
+	api, ev := approvalGateway(t, e, "ou_7")
+	kai := e.Agent("Kai")
+	done := e.RunTool(kai, "deploy")
+	req := e.WaitPending(1)[0]
+	imtest.Eventually(t, func() bool { c, _, _ := api.snap(); return len(c) == 1 })
+	c, _, _ := api.snap()
+	allow := firstButton(t, c[0])
+	if !strings.HasSuffix(allow, ":allow") {
+		t.Fatal("missing approval button")
+	}
+	if err := kai.Update(func(s *agent.Spec) { s.Team = "other" }); err != nil {
+		t.Fatal(err)
+	}
+	click := func() string { return pressCard(t, ev, allow, im.Ref{Chat: "oc_1", ID: "om_c1"}) }
+	var toast string
+	imtest.Eventually(t, func() bool {
+		toast = click()
+		return !strings.Contains(toast, "原审批卡片")
+	})
+	if !strings.Contains(toast, "权限已变更") {
+		t.Errorf("revoked click: %q", toast)
+	}
+	if toast := click(); !strings.Contains(toast, "已经处理过") {
+		t.Errorf("duplicate click: %q", toast)
+	}
+	if !e.Inbox.DecidePending(req, approval.Decision{Outcome: approval.OutcomeRejected, By: "desktop"}) ||
+		imtest.Recv(t, done).Outcome != approval.OutcomeRejected {
+		t.Fatal("desktop lost request")
+	}
+	imtest.Eventually(t, func() bool { _, _, patches := api.snap(); return len(patches) > 0 })
+	_, _, patches := api.snap()
+	for _, patch := range patches {
+		if patch[0] != "om_c1" || !strings.Contains(patch[1], "已失效") || strings.Contains(patch[1], "deploy") ||
+			strings.Contains(patch[1], "desktop") || strings.Contains(patch[1], "ap:") {
+			t.Fatalf("old team received review details: %v", patch)
+		}
+	}
+}
+
+func TestFeishuApprovalAndChat(t *testing.T) {
+	e := imtest.New(t)
+	api, ev := approvalGateway(t, e, "ou_7")
+	kai := e.Agent("Kai")
+
+	done := e.RunTool(kai, "git_push")
+	imtest.Eventually(t, func() bool { c, _, _ := api.snap(); return len(c) == 1 })
+	c, _, _ := api.snap()
+	if strings.Contains(c[0], ":allow") {
+		t.Fatal("push card offers approve")
+	}
+	deny := firstButton(t, c[0])
 	if toast := ev.Action(context.Background(), im.Action{User: im.User{ID: "ou_x"}, Value: deny}); !strings.Contains(toast, "没有权限") {
 		t.Fatal(toast)
 	}
 	press := func(ref im.Ref) string {
-		return ev.Action(context.Background(), im.Action{User: im.User{ID: "ou_7"}, Value: deny, Ref: ref})
+		return pressCard(t, ev, deny, ref)
 	}
 	for _, ref := range []im.Ref{
 		{}, {Chat: "oc_1"}, {ID: "om_c1"},

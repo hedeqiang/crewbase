@@ -32,13 +32,14 @@ import (
 // ---------------------------------------------------------------- fake computer
 
 type fake struct {
-	mu    sync.Mutex
-	apps  []computer.App
-	obs   map[string]computer.Observation
-	acts  []computer.Action
-	idle  func() time.Duration
-	hook  func(ctx context.Context, a computer.Action) error
-	shots int
+	mu       sync.Mutex
+	apps     []computer.App
+	obs      map[string]computer.Observation
+	acts     []computer.Action
+	idle     func() time.Duration
+	hook     func(ctx context.Context, a computer.Action) error
+	shots    int
+	deniedAX bool
 	// scripts (scripts_test.go)
 	ran       []string // "lang: source" / "shortcut: name <- input"
 	scriptOut string
@@ -91,7 +92,9 @@ func newFake() *fake {
 }
 
 func (f *fake) Permissions() computer.Permissions {
-	return computer.Permissions{Accessibility: true, ScreenRecording: true}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return computer.Permissions{Accessibility: !f.deniedAX, ScreenRecording: true}
 }
 func (f *fake) Apps(context.Context) ([]computer.App, error) {
 	f.mu.Lock()
@@ -101,6 +104,9 @@ func (f *fake) Apps(context.Context) ([]computer.App, error) {
 func (f *fake) Observe(_ context.Context, app string, _ int) (computer.Observation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.deniedAX {
+		return computer.Observation{}, computer.ErrNoAccessibility
+	}
 	o, ok := f.obs[app]
 	if !ok {
 		return o, computer.ErrNoApp
@@ -631,6 +637,44 @@ func TestSecureFieldsRefused(t *testing.T) {
 		t.Fatalf("typed into a secure field (%d actions)", n)
 	}
 	must(t, e.run(t, e.call(e.a, e.ss, computertools.ToolAct, act("Shop", "key", map[string]any{"keys": "tab"}))), "")
+}
+
+func TestAccessibilityRevokedBeforeWrite(t *testing.T) {
+	e := setup(t)
+	e.on(t)
+	allowNotes(t, e, e.a)
+	must(t, e.run(t, e.call(e.a, e.ss, computertools.ToolObserve, map[string]any{"app": "备忘录"})), "")
+	e.fake.hook = func(context.Context, computer.Action) error {
+		e.fake.mu.Lock()
+		defer e.fake.mu.Unlock()
+		e.fake.deniedAX = true
+		return nil
+	}
+	exe := e.run(t, e.call(e.a, e.ss, computertools.ToolBatch, map[string]any{"app": "备忘录", "actions": []any{
+		map[string]any{"action": "key", "keys": "tab"},
+		map[string]any{"action": "set_value", "element": 5, "text": "do not write"},
+		map[string]any{"action": "key", "keys": "cmd+n"},
+	}}))
+	refused(t, exe, "step 2: "+computer.ErrNoAccessibility.Error())
+	refused(t, exe, "Settings > Computer Use")
+	refused(t, exe, "steps 3–3 were not run")
+	logs := actionLogs(e.ss)
+	if len(logs) == 0 {
+		t.Fatal("missing refusal record")
+	}
+	if last := logs[len(logs)-1]; last.OK || last.Step != 2 || last.Text != "" || !strings.Contains(last.Error, "Accessibility") {
+		t.Fatalf("wrong refusal record: %+v", last)
+	}
+	// Screen Recording alone still allows an explicitly requested image.
+	shot := e.run(t, e.call(e.a, e.ss, computertools.ToolObserve, map[string]any{"app": "备忘录", "screenshot": true}))
+	must(t, shot, "Screenshot only")
+	if len(shot.Result.Attachments) != 1 {
+		t.Fatal("missing screenshot")
+	}
+	refused(t, e.run(t, e.call(e.a, e.ss, computertools.ToolAct, act("备忘录", "type", map[string]any{"text": "do not write"}))), "Accessibility")
+	if actions := e.fake.actions(); len(actions) != 1 || actions[0].Keys != "tab" {
+		t.Fatalf("unexpected input: %+v", actions)
+	}
 }
 
 func TestBatchStopsAtFirstError(t *testing.T) {

@@ -810,11 +810,20 @@ func (g *Gateway) postChecked(ctx context.Context, m Message, check func() error
 
 // Edit updates a posted message (rate-limited).
 func (g *Gateway) Edit(ctx context.Context, ref Ref, m Message) error {
+	return g.edit(ctx, ref, m, nil)
+}
+
+func (g *Gateway) edit(ctx context.Context, ref Ref, m Message, review *approval.Request) error {
 	if !g.allowsChat(ref.Chat) {
 		return errors.New("im: channel not authorized")
 	}
 	if err := g.limiter.Wait(ctx); err != nil {
 		return err
+	}
+	// A posted card may outlive the team's access. Retire the buttons
+	// without copying the summary or the desktop decision back to the chat.
+	if review != nil && !g.approvable(*review) {
+		m = Message{Title: "审批已失效", Body: "请在桌面查看审批。"}
 	}
 	return g.ScrubErr(g.t.Edit(ctx, ref, m))
 }
@@ -1061,11 +1070,11 @@ func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.D
 
 	// The first responder wins. Even after a local click, only the
 	// approval service knows which decision was actually recorded.
-	cc := closedCard{ref: ref, card: card}
+	cc := closedCard{ref: ref, card: card, req: &req}
 	defer func() { g.awaitOutcome(p, cc) }()
 	select {
 	case v := <-p.ch:
-		if g.c.Context().Err() != nil || !g.approvable(req) {
+		if v.verb == "" || g.c.Context().Err() != nil || !g.approvable(req) {
 			return approval.Decision{}, false
 		}
 		cc.user = v.user
@@ -1080,7 +1089,7 @@ func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.D
 			cc.interim = done
 			g.later(func(ctx context.Context) {
 				defer close(done)
-				g.editLog(ctx, ref, resolvedCard(card, "待桌面处理", "🖥 稍后在桌面处理 · "+v.user.display()))
+				g.editLog(ctx, ref, resolvedCard(card, "待桌面处理", "🖥 稍后在桌面处理 · "+v.user.display()), &req)
 			})
 			return approval.Decision{}, false
 		}
@@ -1097,8 +1106,8 @@ func resolvedCard(card Message, status, footer string) Message {
 	return card
 }
 
-func (g *Gateway) editLog(ctx context.Context, ref Ref, m Message) {
-	if err := g.Edit(ctx, ref, m); err != nil && ctx.Err() == nil {
+func (g *Gateway) editLog(ctx context.Context, ref Ref, m Message, req *approval.Request) {
+	if err := g.edit(ctx, ref, m, req); err != nil && ctx.Err() == nil {
 		g.log.Debug("edit card", "err", err.Error())
 	}
 }
@@ -1106,6 +1115,7 @@ func (g *Gateway) editLog(ctx context.Context, ref Ref, m Message) {
 type closedCard struct {
 	ref     Ref
 	card    Message
+	req     *approval.Request
 	user    User
 	interim <-chan struct{}
 }
@@ -1176,7 +1186,7 @@ func (g *Gateway) applyOutcome(cc closedCard, d approval.DecidedData) {
 		footer += " · " + by
 	}
 	card := resolvedCard(cc.card, status, footer)
-	g.afterEdit(cc.interim, func(ctx context.Context) { g.editLog(ctx, cc.ref, card) })
+	g.afterEdit(cc.interim, func(ctx context.Context) { g.editLog(ctx, cc.ref, card, cc.req) })
 }
 
 // Action implements Events: an approval button press.
@@ -1215,6 +1225,12 @@ func (g *Gateway) Action(_ context.Context, a Action) string {
 	}
 	p.claimed = true // keep tracking the request until respond registers the card
 	g.mu.Unlock()
+	// approvable can look up a binding under g.mu. Check after claiming
+	// so a replay cannot win while the original click is being checked.
+	if !g.approvable(p.req) {
+		p.ch <- verdict{} // withdraw this responder, keep the desktop request
+		return "审批权限已变更，请在桌面处理"
+	}
 	p.ch <- verdict{verb: verb, user: a.User}
 	switch verb {
 	case VerbAllow:
