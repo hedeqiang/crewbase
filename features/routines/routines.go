@@ -241,6 +241,23 @@ func modeErr(m string) error {
 	return fmt.Errorf("unknown mode %q: a routine runs in sandbox, ask or read-only mode", m)
 }
 
+// upcoming refuses a schedule that would never start the routine, such as
+// a one-time "at" in the past: it would be saved as enabled with no next
+// run and nothing would ever tell the person why it stays silent.
+func upcoming(spec string) error {
+	if spec == "webhook" {
+		return nil
+	}
+	sp, err := schedule.Parse(spec)
+	if err != nil {
+		return err
+	}
+	if sp.Next(time.Now()).IsZero() {
+		return fmt.Errorf("schedule %q would never run: its time has already passed", spec)
+	}
+	return nil
+}
+
 // Create adds a routine.
 func (s *Service) Create(r Routine) (Routine, error) {
 	if strings.TrimSpace(r.Name) == "" || strings.TrimSpace(r.Prompt) == "" {
@@ -262,10 +279,8 @@ func (s *Service) Create(r Routine) (Routine, error) {
 	if _, err := modeOf(r.Mode); err != nil {
 		return r, modeErr(r.Mode)
 	}
-	if r.Schedule != "webhook" {
-		if _, err := schedule.Parse(r.Schedule); err != nil {
-			return r, err
-		}
+	if err := upcoming(r.Schedule); err != nil {
+		return r, err
 	}
 	sp := a.Spec()
 	teams := []string{sp.TeamID()}
@@ -343,6 +358,11 @@ func (s *Service) Update(id string, fn func(*Routine)) (Routine, error) {
 		mode, err := modeOf(cur.Mode)
 		if err != nil {
 			return modeErr(cur.Mode)
+		}
+		if cur.Schedule != before.Schedule {
+			if err := upcoming(cur.Schedule); err != nil {
+				return err
+			}
 		}
 		cur.Mode = mode
 		if cur.Model != before.Model {

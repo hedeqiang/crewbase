@@ -61,6 +61,32 @@ func TestRunNowWhileRunningIsRefused(t *testing.T) {
 	agentloop.WaitIdle(otto, 3*time.Second)
 }
 
+func TestScheduleThatNeverRunsIsRefused(t *testing.T) {
+	h := restartHost(t, t.TempDir())
+	t.Cleanup(h.Close)
+	r := h.Root()
+	svc := kernel.Use[*routines.Service](r, routines.ServiceKey)
+	otto, _ := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Otto"})
+	_, err := svc.Create(routines.Routine{Name: "late", Agent: otto.ID(), Prompt: "Check.", Schedule: "at 2020-01-01T00:00:00Z"})
+	if err == nil || !strings.Contains(err.Error(), "already passed") {
+		t.Fatalf("a one-time routine in the past was saved: %v", err)
+	}
+	if l := svc.List(); len(l) != 0 {
+		t.Fatalf("%+v", l)
+	}
+	rt, err := svc.Create(routines.Routine{Name: "soon", Agent: otto.ID(), Prompt: "Check.", Schedule: "at " + time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
+	if err != nil || rt.NextRun.IsZero() {
+		t.Fatal(rt, err)
+	}
+	if _, err := svc.Update(rt.ID, func(x *routines.Routine) { x.Schedule = "at 2020-01-01T00:00:00Z" }); err == nil || !strings.Contains(err.Error(), "already passed") {
+		t.Fatalf("moved into the past: %v", err)
+	}
+	// other edits of a routine keep working
+	if _, err := svc.Update(rt.ID, func(x *routines.Routine) { x.Name = "renamed" }); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUnknownModeIsNamed(t *testing.T) {
 	h := restartHost(t, t.TempDir())
 	t.Cleanup(h.Close)
