@@ -86,7 +86,8 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					if err != nil {
 						return nil, err
 					}
-					keep := hits[:0]
+					// never nil: the page reads a null "items" as still loading
+					keep := make([]Hit, 0, len(hits))
 					for _, h := range hits {
 						if (q.Get("folder") == "" || h.Folder == q.Get("folder")) && (q.Get("source") == "" || h.Source == q.Get("source")) &&
 							(q.Get("tag") == "" || slices.Contains(h.Tags, q.Get("tag"))) {

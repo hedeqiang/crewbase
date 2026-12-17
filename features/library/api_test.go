@@ -224,3 +224,21 @@ func TestReadEvidenceAndCopy(t *testing.T) {
 		t.Fatal(err, string(b))
 	}
 }
+
+// A search that finds nothing answers an empty list. The page reads a null
+// "items" as "still loading" and would show its skeleton for ever.
+func TestSearchWithNoHitsAnswersAnEmptyList(t *testing.T) {
+	base, _, _ := start(t)
+	if c := call(t, "POST", base+"/api/library?team=default&name=notes.md", []byte("# Notes\nRevenue grew in Lisbon.\n"), nil); c != 200 {
+		t.Fatal(c)
+	}
+	for _, q := range []string{"zzzunknownzzz", "没有这个词语", "Lisbon&folder=media"} {
+		var raw []byte
+		if c := call(t, "GET", base+"/api/library?team=default&q="+q, nil, &raw); c != 200 {
+			t.Fatal(c, string(raw))
+		}
+		if !strings.Contains(string(raw), `"items":[]`) {
+			t.Errorf("q=%s: %s", q, raw)
+		}
+	}
+}
