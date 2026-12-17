@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/crewbase-intro.mp4"><img src="docs/media/crewbase-intro.gif" width="860" alt="Three Crewbase agents fix a search bug, review the diff, run tests over SSH and ask before pushing. The model picker shows magpie, Ollama, LM Studio, Codex and Antigravity."></a>
+  <a href="docs/media/crewbase-intro.mp4"><img src="docs/media/crewbase-intro.gif" width="860" alt="Three agents investigate a search bug. The user switches Kai from DeepSeek Flash via magpie to the local Codex CLI, sends the task, reviews the diff, runs tests over SSH and approves the push."></a>
   <br>
   <b><a href="https://raw.githubusercontent.com/hedeqiang/crewbase/main/docs/media/crewbase-intro.mp4">Download the 45-second demo</a></b> · MP4 · 1080p
   <br>

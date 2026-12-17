@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/media/crewbase-intro.mp4"><img src="docs/media/crewbase-intro.gif" width="860" alt="三个 Agent 接力修复搜索问题，审查代码变更，通过 SSH 测试并请求推送审批。模型选择器展示 magpie、Ollama、LM Studio、Codex 和 Antigravity。"></a>
+  <a href="docs/media/crewbase-intro.mp4"><img src="docs/media/crewbase-intro.gif" width="860" alt="三个 Agent 接力排查搜索问题。Kai 先通过 magpie 使用 DeepSeek Flash。用户切换到本机 Codex CLI 后发送任务，审查代码变更，通过 SSH 复测并批准推送。"></a>
   <br>
   <b><a href="https://raw.githubusercontent.com/hedeqiang/crewbase/main/docs/media/crewbase-intro.mp4">下载 45 秒完整演示</a></b> · MP4 · 1080p
   <br>
