@@ -140,7 +140,9 @@ func (r *Runtime) install(ctx context.Context, rel release) error {
 	defer os.Remove(tmp.Name())
 	h := sha512.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, maxTarball+1))
-	tmp.Close()
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
 	if err != nil {
 		return fmt.Errorf("download %s %s: %w", r.Package, rel.Version, err)
 	}
@@ -215,7 +217,9 @@ func untar(file, dir string) error {
 				return err
 			}
 			_, err = io.Copy(out, io.LimitReader(tr, hd.Size))
-			out.Close()
+			if cerr := out.Close(); err == nil {
+				err = cerr
+			}
 			if err != nil {
 				return err
 			}
