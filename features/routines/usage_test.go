@@ -108,3 +108,30 @@ func TestUnknownModeIsNamed(t *testing.T) {
 		t.Fatalf("unknown mode on edit: %v", err)
 	}
 }
+
+// A model override that does not exist used to be saved; the run then
+// quietly used the agent's own model while the person believed theirs ran.
+func TestUnknownModelIsRefused(t *testing.T) {
+	h := restartHost(t, t.TempDir())
+	t.Cleanup(h.Close)
+	r := h.Root()
+	svc := kernel.Use[*routines.Service](r, routines.ServiceKey)
+	otto, _ := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Otto"})
+	_, err := svc.Create(routines.Routine{Name: "x", Agent: otto.ID(), Prompt: "p", Schedule: "daily 09:00", Model: "mock/nope"})
+	if err == nil || !strings.Contains(err.Error(), `"mock/nope"`) {
+		t.Fatalf("unknown model on create: %v", err)
+	}
+	rt, err := svc.Create(routines.Routine{Name: "x", Agent: otto.ID(), Prompt: "p", Schedule: "daily 09:00", Model: "mock/default@low"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Update(rt.ID, func(x *routines.Routine) { x.Model = "mock/nope" }); err == nil || !strings.Contains(err.Error(), `"mock/nope"`) {
+		t.Fatalf("unknown model on edit: %v", err)
+	}
+	if got, _ := svc.Get(rt.ID); got.Model != "mock/default@low" {
+		t.Fatalf("model changed to %q", got.Model)
+	}
+	if _, err := svc.Update(rt.ID, func(x *routines.Routine) { x.Name = "renamed" }); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -223,6 +223,38 @@ func (s *Service) checkModel(ctx context.Context, id, model string) error {
 	return nil
 }
 
+// listed refuses a model its provider does not offer. Such a choice was
+// saved, and the run then quietly used the agent's own model while the
+// person believed theirs ran. Only a model being set or changed is
+// checked, not each run, and a list that cannot be read accepts the
+// choice: a provider that is briefly unreachable must not block an edit.
+func (s *Service) listed(ctx context.Context, model string) error {
+	ref, err := parseModel(model)
+	if err != nil || ref == nil {
+		return err
+	}
+	reg, ok := kernel.Lookup[*llm.Registry](s.c, llm.ServiceKey)
+	if !ok {
+		return nil
+	}
+	a, ok := reg.Get(ref.Provider)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ms, err := a.Models(ctx)
+	if err != nil || len(ms) == 0 {
+		return nil
+	}
+	for _, m := range ms {
+		if m.ID == ref.Model {
+			return nil
+		}
+	}
+	return fmt.Errorf("routine model %q is not one of %s's models; pick another, or leave it empty to use the agent's own model", model, ref.Provider)
+}
+
 // The schedule owns delivery state, the key and the active definition's
 // timing. Keep temporary and client-supplied fields out of its payload.
 func (r Routine) payload() (json.RawMessage, error) {
@@ -268,6 +300,9 @@ func (s *Service) Create(r Routine) (Routine, error) {
 		return r, fmt.Errorf("unknown agent %q", r.Agent)
 	}
 	if err := s.checkModel(context.Background(), r.Agent, r.Model); err != nil {
+		return r, err
+	}
+	if err := s.listed(context.Background(), r.Model); err != nil {
 		return r, err
 	}
 	if r.Mode == "" {
@@ -367,6 +402,9 @@ func (s *Service) Update(id string, fn func(*Routine)) (Routine, error) {
 		cur.Mode = mode
 		if cur.Model != before.Model {
 			if err := s.checkModel(context.Background(), cur.Agent, cur.Model); err != nil {
+				return err
+			}
+			if err := s.listed(context.Background(), cur.Model); err != nil {
 				return err
 			}
 		}

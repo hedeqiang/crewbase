@@ -62,6 +62,7 @@ func TestSlowRoutineDoesNotStackRuns(t *testing.T) {
 	svc := kernel.Use[*routines.Service](r, routines.ServiceKey)
 	ad, _ := kernel.Use[*llm.Registry](r, llm.ServiceKey).Get("mock")
 	m := ad.(*mock.Adapter)
+	m.AddModel(llm.ModelInfo{ID: "probe", Enabled: true})
 	release := make(chan struct{})
 	m.Script = func(req llm.Request) (llm.Response, error) {
 		<-release // a slow check: longer than the interval
