@@ -324,6 +324,58 @@ func (s *Service) registerRoutes(c *kernel.Context, gw *gateway.Gateway) {
 	})
 }
 
+// inlinePreviewBytes bounds the JSON of one result in the model's context.
+const inlinePreviewBytes = 48000
+
+// inlinePreview is the JSON of res that ds_query returns to the model,
+// kept under inlinePreviewBytes: first by showing 60 rows, then by cutting
+// long cells, then by showing fewer rows still. The row count alone is not
+// a bound: one row can hold a group_concat of a whole table, and went into
+// the context at any size. res itself is left as it is for the page's
+// table, export_file and Lark.
+func inlinePreview(res *QueryResult) []byte {
+	raw, _ := json.Marshal(res)
+	if len(raw) <= inlinePreviewBytes {
+		return raw
+	}
+	view := *res
+	view.Truncated = true
+	view.Warnings = append([]string(nil), res.Warnings...)
+	if len(view.Rows) > 60 {
+		view.Rows = view.Rows[:60]
+		view.Warnings = append(view.Warnings, fmt.Sprintf("Inline JSON preview trimmed to 60 of %d rows; use aggregation or export_file for full rows.", len(res.Rows)))
+		if raw, _ = json.Marshal(&view); len(raw) <= inlinePreviewBytes {
+			return raw
+		}
+	}
+	// Cells next: each keeps its beginning, shorter on every pass.
+	cut := false
+	for limit := 4000; limit >= 250; limit /= 4 {
+		rows := make([][]any, len(view.Rows))
+		for r, row := range view.Rows {
+			rows[r] = make([]any, len(row))
+			for c, v := range row {
+				if s, ok := v.(string); ok && len(s) > limit {
+					v = strings.ToValidUTF8(s[:limit], "") + fmt.Sprintf("… [%d more bytes not shown]", len(s)-limit)
+					cut = true
+				}
+				rows[r][c] = v
+			}
+		}
+		view.Rows = rows
+		if raw, _ = json.Marshal(&view); len(raw) <= inlinePreviewBytes {
+			break
+		}
+	}
+	if cut {
+		view.Warnings = append(view.Warnings, "Long cell values are cut in this preview; export_file saves them whole.")
+	}
+	for raw, _ = json.Marshal(&view); len(raw) > inlinePreviewBytes && len(view.Rows) > 1; raw, _ = json.Marshal(&view) {
+		view.Rows = view.Rows[:len(view.Rows)/2]
+	}
+	return raw
+}
+
 func (s *Service) agentTools() []*tools.Tool {
 	return []*tools.Tool{
 		s.catalogTool(),
@@ -434,18 +486,7 @@ func (s *Service) agentTools() []*tools.Tool {
 				if err != nil {
 					return tools.Errorf("%v", err), nil
 				}
-				raw, err := json.Marshal(res)
-				if err != nil {
-					return tools.Errorf("encode result: %v", err), nil
-				}
-				// Guard against overly huge single JSON payload in LLM context
-				if len(raw) > 48000 && len(res.Rows) > 60 {
-					trimmed := *res
-					trimmed.Rows = res.Rows[:60]
-					trimmed.Truncated = true
-					trimmed.Warnings = append(trimmed.Warnings, fmt.Sprintf("Inline JSON preview trimmed to 60 of %d rows; use aggregation or export_file for full rows.", len(res.Rows)))
-					raw, _ = json.Marshal(&trimmed)
-				}
+				raw := inlinePreview(res)
 				return tools.Result{Content: string(raw), Data: res}, nil
 			},
 		},
