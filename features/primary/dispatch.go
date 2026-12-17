@@ -10,6 +10,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
@@ -202,8 +203,13 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 		if group && !groupTask(*t) {
 			return tools.Errorf("group tasks allow text checks only and no writes"), nil
 		}
-		if t.ID == "" || len(t.ID) > 60 || strings.TrimSpace(t.Task) == "" || len(t.Task) > 12000 || agent.CheckRequirements(t.Checks, nil) != nil {
+		if t.ID == "" || len(t.ID) > 60 || strings.TrimSpace(t.Task) == "" || len(t.Task) > 12000 {
 			return tools.Errorf("invalid task %d", i+1), nil
+		}
+		// An invalid check in a dependent step must stop the plan before
+		// an earlier step can write files or consume the delegation budget.
+		if err := agentloop.ValidateChecks(t.Checks, nil); err != nil {
+			return tools.Errorf("invalid checks for task %d: %v", i+1, err), nil
 		}
 		if _, ok := ids[t.ID]; ok {
 			return tools.Errorf("duplicate task key"), nil

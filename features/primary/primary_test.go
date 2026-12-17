@@ -3,6 +3,7 @@ package primary
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hedeqiang/crewbase/core/agent"
@@ -94,32 +95,55 @@ func TestGroupChecksAndOverview(t *testing.T) {
 	}
 }
 
+func openTestPrimary(t *testing.T, root string) *Service {
+	t.Helper()
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	for _, spec := range []kernel.Spec{session.Plugin, prompt.Plugin, tools.Plugin, llm.Plugin, agent.Plugin} {
+		var opt kernel.LoadOptions
+		if spec.Name == agent.Plugin.Name {
+			opt.Config = map[string]any{"root": root}
+		}
+		if _, err := h.Load(spec, opt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
+	owner, ok := reg.Get("lead")
+	if !ok {
+		var err error
+		owner, err = reg.Create(agent.Spec{Name: "Lead", Primary: true, Owner: "owner"})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &Service{c: h.Root(), reg: reg, a: owner, path: filepath.Join(root, "primary.json")}
+}
+
+func TestCoordinateValidatesEntirePlanBeforeDispatch(t *testing.T) {
+	s := openTestPrimary(t, t.TempDir())
+	ss, err := s.reg.Sessions().Get(s.a.Spec().Session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.current = agent.Input{ID: "request", Agent: s.a.ID(), Session: ss.ID(), Personal: s.a.PersonalAudience("desktop", "owner")}
+	s.a.SetCurrent(s.current.ID, func() {})
+	defer s.a.SetCurrent("", nil)
+	for _, check := range []string{"unknown:foo", "test: ", "file:../outside"} {
+		call := tools.Call{Agent: s.a.ID(), Session: ss, Args: []byte(`{"tasks":[
+			{"id":"first","task":"create report","write":true},
+			{"id":"second","task":"verify report","after":["first"],"checks":["` + check + `"]}
+		]}`)}
+		result, err := s.coordinate(t.Context(), call)
+		if err != nil || !result.IsError || !strings.Contains(result.Content, "task 2") || len(s.snapshot().Jobs) != 0 {
+			t.Fatalf("invalid check %q should reject the whole plan before recording or running work: %+v, %v", check, result, err)
+		}
+	}
+}
+
 func TestTeamRoundTripRequiresFreshGrant(t *testing.T) {
 	root := t.TempDir()
-	open := func() *Service {
-		h := kernel.NewHost(nil)
-		t.Cleanup(h.Close)
-		for _, spec := range []kernel.Spec{session.Plugin, prompt.Plugin, tools.Plugin, llm.Plugin, agent.Plugin} {
-			var opt kernel.LoadOptions
-			if spec.Name == agent.Plugin.Name {
-				opt.Config = map[string]any{"root": root}
-			}
-			if _, err := h.Load(spec, opt); err != nil {
-				t.Fatal(err)
-			}
-		}
-		reg := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
-		owner, ok := reg.Get("lead")
-		if !ok {
-			var err error
-			owner, err = reg.Create(agent.Spec{Name: "Lead", Primary: true, Owner: "owner"})
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		return &Service{reg: reg, a: owner, path: filepath.Join(root, "primary.json")}
-	}
-	s := open()
+	s := openTestPrimary(t, root)
 	a, err := s.reg.Create(agent.Spec{Name: "Worker", Team: "billing"})
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +164,7 @@ func TestTeamRoundTripRequiresFreshGrant(t *testing.T) {
 			t.Fatalf("stale grant in %s", team)
 		}
 	}
-	reloaded := open()
+	reloaded := openTestPrimary(t, root)
 	w, ok := reloaded.reg.Get(a.ID())
 	if !ok || reloaded.allowed(w.Spec(), original) {
 		t.Fatal("stale grant after restart")
