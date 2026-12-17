@@ -15,6 +15,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 type codexPeer struct {
@@ -115,7 +116,7 @@ func startCodexPeer(ctx context.Context, info AgentInfo, cwd, mode, baseInstruct
 	defer cancel()
 	var initRes map[string]any
 	if err := p.conn.Call(initCtx, "initialize", map[string]any{
-		"clientInfo": map[string]any{"name": "crewbase", "title": "Crewbase", "version": "0.9.60"},
+		"clientInfo": map[string]any{"name": "crewbase", "title": "Crewbase", "version": kernel.Version},
 	}, &initRes); err != nil {
 		p.close()
 		return nil, formatProcessError(info, err, p.stderr.String())

@@ -16,6 +16,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 const acpProtocolVersion = 1
@@ -189,7 +190,7 @@ func startAgyPeer(ctx context.Context, info AgentInfo, cwd, mode string, extraAr
 			"fs":       map[string]bool{"readTextFile": true, "writeTextFile": true},
 			"terminal": false,
 		},
-		ClientInfo: map[string]any{"name": "crewbase", "title": "Crewbase", "version": "0.9.60"},
+		ClientInfo: map[string]any{"name": "crewbase", "title": "Crewbase", "version": kernel.Version},
 	}, &initRes); err != nil {
 		p.close()
 		return nil, formatProcessError(info, err, p.stderr.String())
