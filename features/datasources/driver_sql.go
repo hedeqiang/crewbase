@@ -246,6 +246,10 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 			if colTypes[i] == "TEXT" {
 				continue
 			}
+			if csvCode(v) {
+				colTypes[i] = "TEXT"
+				continue
+			}
 			if colTypes[i] == "INTEGER" {
 				if _, err := strconv.ParseInt(v, 10, 64); err == nil {
 					continue
@@ -350,6 +354,23 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 		return "", err
 	}
 	return dbPath, nil
+}
+
+// csvCode reports whether v is written as digits but is an identifier, not
+// a quantity, so storing it as a number would change it: a leading zero
+// ("0003", a postcode, a phone number with its trunk prefix) would be
+// dropped, and a whole number beyond int64 (a 20-digit order number) would
+// be rounded to a float. One such value keeps the whole column as text.
+func csvCode(v string) bool {
+	digits := strings.TrimLeft(v, "+-")
+	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return false
+	}
+	if len(digits) > 1 && digits[0] == '0' {
+		return true
+	}
+	_, err := strconv.ParseInt(v, 10, 64)
+	return err != nil
 }
 
 func sanitizeIdent(s string) string {

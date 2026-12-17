@@ -137,3 +137,36 @@ func TestSaveUploadRejectsOversizedAndBrokenUploads(t *testing.T) {
 		t.Fatalf("saved %q, %v", b, err)
 	}
 }
+
+// Codes are not quantities: an employee number "0003", a zero-padded postcode
+// or a 20-digit order number must come back as it was written.
+func TestCSVKeepsCodesAsText(t *testing.T) {
+	svc, err := NewService(t.TempDir(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	p := filepath.Join(t.TempDir(), "staff.csv")
+	data := "\xef\xbb\xbf员工编号,邮编,订单号,年龄,月薪,比例\n" +
+		"0003,010020,12345678901234567890,31,12000,0.5\n" +
+		"0010,200000,12345678901234567891,28,15000.5,-0.25\n"
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "staff", Driver: DriverSQLite, CSVPath: p}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.ExecuteQuery(t.Context(), ds.ID, QueryRequest{Query: `SELECT 员工编号, 邮编, 订单号, 年龄, 月薪, 比例 FROM staff WHERE 员工编号 = '0003'`}, "user:test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fmt.Sprintf("%#v", res.Rows), `[][]interface {}{[]interface {}{"0003", "010020", "12345678901234567890", 31, 12000, 0.5}}`; got != want {
+		t.Fatalf("rows\n got %s\nwant %s", got, want)
+	}
+	// the quantities still add up as numbers
+	res, err = svc.ExecuteQuery(t.Context(), ds.ID, QueryRequest{Query: `SELECT SUM(年龄), SUM(月薪), SUM(比例) FROM staff`}, "user:test", "", "", "")
+	if err != nil || fmt.Sprint(res.Rows) != "[[59 27000.5 0.25]]" {
+		t.Fatalf("sums %v, %v", res, err)
+	}
+}
