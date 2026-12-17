@@ -100,7 +100,7 @@ func modeOf(m string) (string, error) {
 	case agent.ModeReadOnly:
 		return agent.ModeReadOnly, nil
 	}
-	return "", fmt.Errorf("mode must be sandbox or ask")
+	return "", modeErr(m)
 }
 
 // A shared agent is not a shared mailbox. Only the conversation that
