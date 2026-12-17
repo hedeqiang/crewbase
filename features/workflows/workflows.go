@@ -731,7 +731,23 @@ func (s *Service) execute(ctx context.Context, lr *liveRun, from int, outputs ma
 	s.finish(lr, StatusCompleted, prev, "")
 }
 
+// interrupted is the error of a run or step that the process stopping cut
+// off (cleanly or not).
+const (
+	interruptedRun  = "interrupted: the process stopped during the run; rerun from the failed step"
+	interruptedStep = "interrupted: the process stopped during this step"
+)
+
+// stopping reports whether the service itself is going away (shutdown or
+// reload). Its context ends every live run, which then looks cancelled, but
+// nobody cancelled it: the history must say it was interrupted, the same as
+// after a crash, not that a person stopped it.
+func (s *Service) stopping() bool { return s.c.Context().Err() != nil }
+
 func (s *Service) finish(lr *liveRun, status, output, msg string) {
+	if status == StatusCancelled && s.stopping() {
+		status, msg = StatusFailed, interruptedRun
+	}
 	ev := RunEvent{Run: lr.id, Workflow: lr.wf.ID, Status: status, Output: textutil.TruncateBytes(output, MaxRecordedOutput), Error: msg}
 	_, _ = lr.ss.Append(TypeRun, "", ev)
 	RunFinished.Emit(s.c, RunDone{RunEvent: ev, Name: lr.wf.Name, Agents: agentIDs(lr.wf)})
@@ -755,6 +771,9 @@ func (s *Service) StartTriggered(id, input, trigger string) (RunView, error) {
 }
 
 func (s *Service) record(lr *liveRun, ev StepEvent) {
+	if ev.Status == StatusCancelled && s.stopping() {
+		ev.Status, ev.Error = StatusFailed, interruptedStep
+	}
 	ev.Truncated = len(ev.Output) > MaxRecordedOutput
 	ev.Output = textutil.TruncateBytes(ev.Output, MaxRecordedOutput)
 	_, _ = lr.ss.Append(TypeStep, ev.Agent, ev)
@@ -1158,7 +1177,7 @@ func (s *Service) recoverRuns() {
 		}
 		s.index[rv.Workflow] = append(s.index[rv.Workflow], rv.ID)
 		if !rv.Done() {
-			_, _ = ss.Append(TypeRun, "", RunEvent{Run: rv.ID, Workflow: rv.Workflow, Status: StatusFailed, Error: "interrupted: the process stopped during the run; rerun from the failed step"})
+			_, _ = ss.Append(TypeRun, "", RunEvent{Run: rv.ID, Workflow: rv.Workflow, Status: StatusFailed, Error: interruptedRun})
 		}
 	}
 }
