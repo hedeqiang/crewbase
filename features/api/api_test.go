@@ -541,3 +541,31 @@ func TestCompactAtPatch(t *testing.T) {
 		}
 	}
 }
+
+// A regenerated answer is for the same person as the first one: the resent
+// message stays bound to their personal audience, as a sent or an edited
+// message is. Unbound, the second answer loses the person's private notes.
+func TestRegenerateKeepsThePersonalAudience(t *testing.T) {
+	base, h := start(t)
+	do(t, base, tok, "POST", "/api/agents", map[string]any{"name": "Kai"})
+	a, _ := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Get("kai")
+	sid := a.Spec().Session
+	code, sent := do(t, base, tok, "POST", "/api/agents/kai/messages", map[string]any{"text": "one"})
+	if code != 200 || sent["personal"] == nil || sent["personal"] == "" {
+		t.Fatal(code, sent)
+	}
+	if !agentloop.WaitIdle(a, 5*time.Second) {
+		t.Fatal("not idle")
+	}
+	ss, _ := kernel.Use[*session.Store](h.Root(), session.ServiceKey).Get(sid)
+	e, _ := ss.Last(session.TypeUserMessage)
+	code, out := do(t, base, tok, "POST", "/api/agents/kai/resend", map[string]any{"session": sid, "seq": e.Seq})
+	if code != 200 {
+		t.Fatal(code, out)
+	}
+	agentloop.WaitIdle(a, 5*time.Second)
+	in := out["inputs"].([]any)[0].(map[string]any)
+	if in["personal"] != sent["personal"] {
+		t.Fatalf("regenerated input personal = %v, sent with %v", in["personal"], sent["personal"])
+	}
+}

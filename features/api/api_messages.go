@@ -283,11 +283,17 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 	if !found {
 		return nil, gateway.BadRequest("seq is not a message to this agent that it still sees")
 	}
+	// Whoever resends is who the answers are for: a regenerated message is
+	// bound to their personal audience like a sent or an edited one. Left
+	// unbound, the second answer would lose the person's private notes.
+	personal := h.personalAudience(a, r, b.Session)
+	for i := range ins {
+		ins[i].Personal = personal
+	}
 	reason := session.RewindRegenerate
 	if b.Text != nil {
 		reason = session.RewindEdit
 		ins[0].Text = *b.Text
-		ins[0].Personal = h.personalAudience(a, r, b.Session)
 		if who, ok := kernel.Lookup[Approver](h.c, "members"); ok && r.DeviceID != "" {
 			ins[0].From = who.SenderName(r.DeviceID)
 		}
