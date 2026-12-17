@@ -214,6 +214,36 @@ const allHours = 1<<24 - 1
 
 func (c *cron) fixedHours() bool { return c.hour&allHours != allHours }
 
+func (c *cron) matches(t time.Time) bool {
+	return has(c.mon, int(t.Month())) && c.dayMatches(t) && has(c.hour, t.Hour()) && has(c.min, t.Minute())
+}
+
+// Older versions could save a fixed deadline before a spring gap when
+// time.Date rounded back. Repair only that exact mapping, never a valid
+// occurrence or a recorded delivery.
+func (j *Job) repairSpringGap(loc *time.Location) {
+	t := j.NextFire.In(loc)
+	_, transition := t.ZoneBounds()
+	if transition.IsZero() || !t.Equal(t.Truncate(time.Minute)) {
+		return
+	}
+	_, saved := j.NextFire.Zone()
+	_, before := t.Zone()
+	_, after := transition.Zone()
+	gap := time.Duration(after-before) * time.Second
+	if saved != before || gap < transition.Sub(t) || !j.LastFire.Before(t) {
+		return
+	}
+	sp, err := Parse(j.Spec)
+	if err != nil || sp.cron == nil || !sp.cron.fixedHours() || sp.cron.matches(t) {
+		return
+	}
+	wall := wallOf(t, loc).Add(gap)
+	if sp.cron.matches(wall) && time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(), 0, 0, loc).Equal(t) {
+		j.NextFire = transition
+	}
+}
+
 // next returns the first firing after t. A spec for fixed hours walks the
 // wall clock, not the instants: each local time it names fires once, at
 // its first instant when the clock is set back (the hour that happens

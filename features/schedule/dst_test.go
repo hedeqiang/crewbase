@@ -84,6 +84,45 @@ func TestDSTHalfHourGap(t *testing.T) {
 	}
 }
 
+func TestRestartRepairsOnlyEarlySpringDeadline(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	early := time.Date(2026, 3, 8, 1, 30, 0, 0, ny)
+	want := time.Date(2026, 3, 8, 3, 0, 0, 0, ny)
+	clk := &clock{t: early.Add(-time.Hour)}
+	s, err := New(nil, dir, clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range []string{"daily 02:30", "daily 01:30", "every 1h", "at " + early.Format(time.RFC3339)} {
+		j, err := s.Add(Job{Owner: "test", Spec: spec})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.jobs[j.ID].NextFire = early // old scheduler persisted 01:30 for 02:30 too
+	}
+	if err := s.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	clk.add(75 * time.Minute) // restart between the incorrect and actual deadlines
+	s, err = New(nil, dir, clk.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range s.List("test") {
+		expected := early
+		if j.Spec == "daily 02:30" {
+			expected = want
+		}
+		if !j.NextFire.Equal(expected) || j.overdue != expected.Before(clk.now()) {
+			t.Fatalf("%s: got %s, overdue=%t, want %s", j.Spec, j.NextFire, j.overdue, expected)
+		}
+	}
+}
+
 func TestMissedCronAcrossDST(t *testing.T) {
 	ny, err := time.LoadLocation("America/New_York")
 	if err != nil {

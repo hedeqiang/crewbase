@@ -14,6 +14,8 @@ import (
 
 const replayWindow = 24 * time.Hour
 
+const interrupted = "delivery interrupted before confirmation"
+
 // A delivery owns a snapshot and the identity of the original job. A handler
 // may query, edit or remove jobs. Its result must not affect a replacement.
 type delivery struct {
@@ -33,7 +35,7 @@ func (s *Service) commitLocked(j *Job, next Job, f Firing, now time.Time) (*deli
 		}
 		next.LastKey, next.LastFire = f.Key, now
 		next.Fires++
-		next.LastErr = "delivery interrupted before confirmation"
+		next.LastErr = interrupted
 		f.Job = next.snapshot()
 		d = &delivery{job: j, handler: *h, firing: f}
 	}

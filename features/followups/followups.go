@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/features/schedule"
@@ -194,6 +195,36 @@ func (s *Service) List(agentID string) []Followup {
 
 func (s *Service) current(f Followup) bool {
 	return f.scope != "" && f.scope == s.agents.ConversationScope(f.Agent, f.Session)
+}
+
+// The append-only input log is authoritative even if the queue has since
+// been claimed, completed or cancelled. A queue snapshot cannot tell.
+func (s *Service) receipt(j schedule.Job) (bool, error) {
+	f, err := toFollowup(j)
+	if err != nil || !s.current(f) {
+		return false, errors.New("original conversation unavailable or participants changed")
+	}
+	var found bool
+	var invalid error
+	err = s.agents.Sessions().Scan(f.Session, 0, func(e session.Event) bool {
+		if e.Type != session.TypeInputQueued || e.Agent != f.Agent {
+			return true
+		}
+		var in agent.Input
+		if invalid = e.Decode(&in); invalid != nil {
+			return false
+		}
+		if in.Tag != "followup:"+f.ID {
+			return true
+		}
+		if in.From != Owner || in.Scope != f.scope || in.Session != f.Session || in.Agent != f.Agent || in.ID == "" {
+			invalid = errors.New("inconsistent follow-up receipt")
+			return false
+		}
+		found = true
+		return false
+	})
+	return found, errors.Join(err, invalid)
 }
 
 // Cancel removes a pending follow-up of agentID.
@@ -387,6 +418,9 @@ var Plugin = kernel.Register(kernel.Spec{
 		}); err != nil {
 			return err
 		}
+		if err := s.sched.ReconcileInterrupted(Owner, s.receipt); err != nil {
+			return err
+		}
 		s.sched.Handle(c, Owner, s.fire)
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
 		for _, t := range s.tools() {
@@ -400,7 +434,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		})
 		// fired jobs left by a crash before their removal
 		for _, j := range s.sched.List(Owner) {
-			if j.NextFire.IsZero() && j.Fires > 0 && j.LastErr == "" {
+			if j.NextFire.IsZero() && j.Fires > 0 && j.LastErr == "" && (j.Miss == nil || j.Miss.Token == "") {
 				_ = s.sched.Remove(j.ID)
 			}
 		}

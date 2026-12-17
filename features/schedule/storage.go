@@ -89,6 +89,7 @@ func New(c *kernel.Context, dir string, now func() time.Time) (*Service, error) 
 	t := s.now()
 	for _, j := range s.jobs {
 		if j.Enabled && !j.IsWebhook() && !j.NextFire.IsZero() {
+			j.repairSpringGap(t.Location())
 			// as late as a running daemon allows: a restart of a few
 			// seconds across a due time still runs it
 			j.overdue = t.Sub(j.NextFire) > MinInterval

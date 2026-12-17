@@ -58,7 +58,7 @@ func (sp Spec) latest(first, now time.Time) time.Time {
 			}
 		}
 		for t := hi.Truncate(time.Minute); t.After(lo); t = t.Add(-time.Minute) {
-			if has(c.mon, int(t.Month())) && c.dayMatches(t) && has(c.hour, t.Hour()) && has(c.min, t.Minute()) {
+			if c.matches(t) {
 				if c.fixedHours() {
 					return atWall(t, loc)
 				}
@@ -99,6 +99,47 @@ func (s *Service) planDue(j Job, now time.Time) (Job, Firing) {
 
 func timedFiring(j *Job, at time.Time) Firing {
 	return Firing{Scheduled: at, Key: fmt.Sprintf("%s@%d", j.ID, at.Unix())}
+}
+
+// ReconcileInterrupted checks an owner's interrupted one-shot Ask deliveries
+// before its handler starts. A durable receipt confirms delivery. Without
+// one, only a fresh user decision can retry. An inconclusive lookup leaves
+// the original error in place.
+func (s *Service) ReconcileInterrupted(owner string, receipt func(Job) (bool, error)) error {
+	for _, prior := range s.List(owner) {
+		if prior.Owner != owner || !prior.Enabled || prior.MissPolicy != Ask || prior.LastErr != interrupted ||
+			!prior.NextFire.IsZero() || prior.Fires == 0 || (prior.Miss != nil && prior.Miss.Token != "") {
+			continue
+		}
+		sp, err := Parse(prior.Spec)
+		if err != nil || sp.at.IsZero() || prior.LastKey != timedFiring(&prior, sp.at).Key {
+			continue
+		}
+		queued, err := receipt(prior)
+		if err != nil {
+			continue
+		}
+		s.mu.Lock()
+		j := s.jobs[prior.ID]
+		if j == nil || s.running[j] != nil || j.Owner != owner || !j.Created.Equal(prior.Created) ||
+			!sameDefinition(*j, prior) || j.LastErr != interrupted || j.LastKey != prior.LastKey || j.Fires != prior.Fires {
+			s.mu.Unlock()
+			continue
+		}
+		next := *j
+		next.LastErr = ""
+		if !queued {
+			// Release just this claim. Keep the attempt count and timestamp.
+			next.LastKey = ""
+			next.Miss = &Miss{At: sp.at, State: "pending", Token: ids.New("", 16)}
+		}
+		_, err = s.commitLocked(j, next, Firing{}, s.now())
+		s.mu.Unlock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Resolve consumes a specific pending decision once under the delivery lock.
