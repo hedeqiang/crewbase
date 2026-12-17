@@ -380,6 +380,8 @@ export default [
   ["adk.libraryDesc", "跨项目查看所有 Artideck 作品，支持 ⌘K 跳转与云端分享", "All Artideck artifacts across projects, with ⌘K jump and optional Cloud publish"],
   ["adk.home", "服务目录", "Server folder"],
   ["adk.installed", "Artideck {version} 已安装", "Artideck {version} installed"],
+  ["adk.tool.artifact", "管理 Artideck 作品", "Manage Artideck artifact"],
+  ["adk.tool.comments", "处理 Artideck 反馈", "Handle Artideck feedback"],
   ["lark.title", "飞书 / Lark CLI", "Lark / Feishu CLI"],
   ["lark.short", "官方 lark-cli（200+ 命令与 25+ 内置技能）：覆盖日历、消息、文档、云盘、多维表格、表格、幻灯片、任务、知识库、邮件、会议、审批与 OKR，宿主机安全执行", "Official lark-cli (200+ commands & 25+ embedded skills): Calendar, IM, Docs, Drive, Base, Sheets, Slides, Tasks, Wiki, Mail, Meetings, Approval & OKR, host-executed safely"],
   ["lark.badge", "官方 CLI", "Official CLI"],

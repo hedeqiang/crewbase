@@ -432,6 +432,7 @@ export default [
   ["ds.tool.search", "搜索数据目录", "Search data catalog"],
   ["ds.tool.describe", "查看字段结构", "Inspect fields"],
   ["ds.tool.query", "执行只读数据查询", "Run read-only data query"],
+  ["ds.tool.metric", "查询业务指标", "Query business metric"],
   ["ds.tool.saveVerified", "沉淀黄金查询", "Save verified query"],
   ["ds.tool.sendLark", "发送到飞书", "Send to Feishu / Lark"],
   ["ds.lark.btn", "发到飞书", "Send to Lark"],

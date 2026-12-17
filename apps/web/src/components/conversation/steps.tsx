@@ -9,6 +9,7 @@ import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { argsFull, argsPreview, type ComputerAction, type Decision, type Step } from "../../projection";
 import { openSubRun } from "../../store";
+import { TOOL_LABELS } from "../../lib/toolLabels";
 
 /** How a finished step went: a declined approval or a command's non-zero
  *  exit (grep finding nothing, cat of a missing file) is not a failure of
@@ -53,15 +54,15 @@ export function FoldedWords({ text, children }: { text: string; children: ReactN
 /** What a run of steps did, in words: 写了 3 个文件 · 跑了 2 条命令 · 搜了 1 次
  *  (the kinds that happened, most first; the step count when nothing fits). */
 const WORK_KINDS: { key: Key; tools: string[] }[] = [
-  { key: "work.wrote", tools: ["write_file", "edit_file", "library_save", "memory_add"] },
+  { key: "work.wrote", tools: ["write_file", "edit_file", "library_save", "memory_add", "team_memory_add"] },
   { key: "work.captured", tools: ["browser_screenshot", "computer_screenshot"] },
   { key: "work.ran", tools: ["bash", "computer_script", "computer_shortcut"] },
-  { key: "work.read", tools: ["read_file", "list_dir", "library_read", "note_read"] },
-  { key: "work.searched", tools: ["web_search", "library_search", "tool_search", "search_tools", "grep_search", "glob_files"] },
-  { key: "work.queried", tools: ["ds_list", "ds_list_targets", "ds_search_schema", "ds_describe", "ds_query", "ds_save_verified", "ds_send_lark"] },
+  { key: "work.read", tools: ["read_file", "list_dir", "library_read", "note_read", "history_read", "task_progress_read", "skill_load", "ocr_file"] },
+  { key: "work.searched", tools: ["web_search", "library_search", "tool_search", "search_tools", "grep_search", "glob_files", "memory_search", "history_search"] },
+  { key: "work.queried", tools: ["ds_list", "ds_list_targets", "ds_search_schema", "ds_describe", "ds_query", "ds_metric", "ds_save_verified", "ds_send_lark"] },
   { key: "work.opened", tools: ["web_fetch", "browser_open", "browser_navigate"] },
-  { key: "work.made", tools: ["show_page", "image_generate", "video_generate", "preview_open"] },
-  { key: "work.handed", tools: ["delegate"] },
+  { key: "work.made", tools: ["show_page", "image_generate", "image_edit", "video_generate", "preview_open"] },
+  { key: "work.handed", tools: ["delegate", "coordinate", "handover"] },
 ];
 export function workSummary(steps: Step[]): string | null {
   const counts: { key: Key; n: number }[] = [];
@@ -553,75 +554,6 @@ function computerLabel(s: Step): string | null {
 }
 
 /** Readable names of common tools (others show their tool name). */
-const TOOL_LABELS: Record<string, Key> = {
-  delegate: "tool.delegate",
-  bash: "tool.bash",
-  request_secret: "tool.requestSecret",
-  ask_user: "tool.askUser",
-  plan_propose: "tool.planPropose",
-  preview_open: "tool.previewOpen",
-  delete_file: "tool.delete",
-  show_page: "tool.page",
-  library_save: "tool.libSave",
-  library_search: "tool.libSearch",
-  library_read: "tool.libRead",
-  react: "tool.react",
-  // the model's own tool search; search_tools is its name in older sessions
-  tool_search: "tool.findTools",
-  search_tools: "tool.findTools",
-  read_file: "tool.read",
-  write_file: "tool.write",
-  edit_file: "tool.edit",
-  list_dir: "tool.list",
-  grep_search: "tool.grepSearch",
-  glob_files: "tool.globFiles",
-  diagnostics: "tool.diagnostics",
-  web_fetch: "tool.fetch",
-  web_search: "tool.search",
-  browser_open: "tool.browse",
-  browser_click: "tool.brClick",
-  browser_type: "tool.brType",
-  browser_navigate: "tool.brNav",
-  browser_read: "tool.brRead",
-  browser_screenshot: "tool.brShot",
-  browser_scroll: "tool.brScroll",
-  browser_hover: "tool.brHover",
-  browser_select: "tool.brSelect",
-  browser_press_key: "tool.brKey",
-  browser_tabs: "tool.brTabs",
-  browser_act_batch: "tool.brBatch",
-  browser_vault_fill: "tool.brVaultFill",
-  browser_task: "tool.brTask",
-  image_generate: "tool.image",
-  video_generate: "tool.video",
-  memory_add: "tool.remember",
-  followup_set: "tool.followup",
-  routine_create: "tool.routineCreate",
-  routine_update: "tool.routineUpdate",
-  task_plan: "tool.taskPlan",
-  task_add: "tool.taskAdd",
-  task_update: "tool.taskUpdate",
-  task_list: "tool.taskList",
-  task_progress: "tool.progress",
-  note_read: "tool.note",
-  computer_apps: "tool.cuApps",
-  computer_observe: "tool.cuObserve",
-  computer_act: "tool.cuAct",
-  computer_act_batch: "tool.cuBatch",
-  computer_open: "tool.cuOpen",
-  computer_script: "tool.cuScript",
-  computer_shortcut: "tool.cuShortcut",
-  computer_shortcuts: "tool.cuShortcuts",
-  lark_cli: "tool.larkCli",
-  lark_skill: "tool.larkSkill",
-  ds_list: "ds.tool.list",
-  ds_list_targets: "ds.tool.catalog",
-  ds_search_schema: "ds.tool.search",
-  ds_describe: "ds.tool.describe",
-  ds_query: "ds.tool.query",
-  ds_save_verified: "ds.tool.saveVerified",
-  ds_send_lark: "ds.tool.sendLark",
-};
 export const toolLabel = (name: string) => (TOOL_LABELS[name] ? t(TOOL_LABELS[name]) : "");
 /** tools whose main argument is prose (a task, a prompt), not code */
 const PROSE_ARGS = new Set(["delegate", "ask_user", "plan_propose", "task_plan", "task_add", "image_generate", "video_generate", "memory_add", "followup_set", "web_search"]);

@@ -191,4 +191,6 @@ export default [
   ["wh.setup.sentry", "Settings → Developer Settings → 新建 Internal Integration\nWebhook URL 填上面的地址，勾选 Alert Rule Action 或需要的资源\n把它给的 Client Secret 填进这里的密钥\n关注的事件：{events}", "Settings → Developer Settings → new Internal Integration\nWebhook URL: the address above; enable Alert Rule Action or the resources you need\nPaste its Client Secret here as the secret\nEvents: {events}"],
   ["wh.setup.linear", "Settings → API → Webhooks → New webhook\nURL 填上面的地址，选择资源类型\n把 Signing secret 填进这里的密钥\n关注的事件：{events}", "Settings → API → Webhooks → New webhook\nURL: the address above; pick the resource types\nPaste the Signing secret here\nEvents: {events}"],
   ["wh.setup.stripe", "Developers → Webhooks → Add endpoint\nEndpoint URL 填上面的地址\n选择事件：{events}\n把 Signing secret（whsec_…）填进这里的密钥", "Developers → Webhooks → Add endpoint\nEndpoint URL: the address above\nEvents: {events}\nPaste the Signing secret (whsec_…) here"],
+  ["wh.tool.emit", "发出 Webhook 通知", "Send webhook notification"],
+  ["wh.tool.deliveries", "查看 Webhook 投递记录", "List webhook deliveries"],
 ] as const;
