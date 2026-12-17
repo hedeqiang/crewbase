@@ -147,7 +147,7 @@ func (h *handlers) sendMessage(_ context.Context, r *gateway.Request) (any, erro
 		return nil, gateway.Conflict("this conversation is connected to SSH; reconnect or switch to local")
 	}
 	if b.Remote != "" {
-		if _, _, ok := h.ssh.Target(a.ID(), b.Session, b.Remote); !ok || !r.LocalOwner() {
+		if _, _, ok := h.ssh.Target(a.ID(), sid, b.Remote); !ok || !r.LocalOwner() {
 			return nil, gateway.Conflict("SSH workspace disconnected; reconnect or switch to local")
 		}
 		in.Remote = b.Remote
