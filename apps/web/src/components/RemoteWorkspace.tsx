@@ -3,6 +3,7 @@ import { ArrowUp, Check, ChevronRight, FileCode2, FilePlus2, Folder, FolderOpen,
 import { API } from "../api";
 import { t } from "../i18n";
 import { editorTab, remoteDrafts as drafts, setSSH, type Remote, type RemoteEntry, type RemoteFile, type RemoteDraft as Draft } from "../lib/ssh";
+import { queueDraft, restoreDraft } from "../lib/sshDraft";
 import { draftKey, sshProfile, readMachines, rememberMachine, writeMachines } from "../lib/machines";
 import { setState, toast, useStore } from "../store";
 import { confirmTerminalExit } from "./confirmTerminalExit";
@@ -13,21 +14,8 @@ import "../styles/remoteWorkspace.css";
 
 const join = (dir: string, name: string) => dir ? dir + "/" + name : name;
 
-// Serialize local snapshots so a slow update cannot resurrect a discarded draft.
-const pending = new Map<string, Promise<void>>();
 function snapshot(remote: Remote, session: string, tab: string, draft: Draft | null) {
-  if (!tab || remote.state === "failed") return;
-  const id = remote.id;
-  const prev = pending.get(id) ?? Promise.resolve();
-  const next = prev.then(async () => {
-    if (pending.get(id) === next) await API.sshDraft(remote, session, tab, draft);
-  }).catch(() => {
-    if (draft && pending.get(id) === next && drafts.get(draftKey(session, remote)) === draft) {
-      toast(t("run.draftLocal"), "error");
-    }
-  })
-    .finally(() => { if (pending.get(id) === next) pending.delete(id); });
-  pending.set(id, next);
+  queueDraft(remote, session, tab, draft, () => toast(t("run.draftLocal"), "error"));
 }
 
 export default function RemoteWorkspace({ remote, session }: { remote: Remote; session: string }) {
@@ -78,7 +66,7 @@ export default function RemoteWorkspace({ remote, session }: { remote: Remote; s
       return;
     }
     let active = true;
-    void Promise.resolve(pending.get(remote.id)).then(() => API.sshDraft(remote, session, tab)).then((draft) => {
+    void restoreDraft(remote, session, tab).then((draft) => {
       if (!draft || !active || touched.current) return;
       drafts.set(key, draft);
       latest.current = draft;
