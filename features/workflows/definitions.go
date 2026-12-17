@@ -207,6 +207,9 @@ func (s *Service) Create(wf Workflow) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	if err := upcoming(wf.Trigger); err != nil {
+		return View{}, err
+	}
 	s.editMu.Lock()
 	defer s.editMu.Unlock()
 	s.mu.Lock()
@@ -235,6 +238,24 @@ func (s *Service) Create(wf Workflow) (View, error) {
 	return s.commitDefinition(Workflow{}, wf)
 }
 
+// upcoming refuses a trigger that would never start the workflow, such as
+// a one-time "at" in the past: it would be saved with no next run and
+// nothing would ever tell the person why it stays silent. Check cannot do
+// this, since it also rebinds stored definitions whose time has passed.
+func upcoming(trigger string) error {
+	if trigger == TriggerManual || trigger == TriggerWebhook {
+		return nil
+	}
+	sp, err := schedule.Parse(trigger)
+	if err != nil {
+		return fmt.Errorf("trigger: %w", err)
+	}
+	if sp.Next(time.Now()).IsZero() {
+		return fmt.Errorf("trigger %q would never run: its time has already passed", trigger)
+	}
+	return nil
+}
+
 var errStaleDefinition = errors.New("workflow changed since it was opened; reload before saving")
 
 // Update replaces a definition. Clients that supply Updated can only
@@ -255,6 +276,13 @@ func (s *Service) Update(id string, wf Workflow) (View, error) {
 	wf, err := s.Check(wf)
 	if err != nil {
 		return View{}, err
+	}
+	// Only a changed trigger: a one-time workflow that already ran must
+	// stay editable.
+	if wf.Trigger != cur.Trigger {
+		if err := upcoming(wf.Trigger); err != nil {
+			return View{}, err
+		}
 	}
 	wf.Created, wf.Updated = cur.Created, time.Now().UTC()
 	return s.commitDefinition(cur, wf)

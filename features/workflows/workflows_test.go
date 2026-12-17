@@ -663,6 +663,34 @@ func TestCannotReuseTruncatedPreview(t *testing.T) {
 	}
 }
 
+func TestOneTimeTriggerInThePastIsRefused(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	steps := []workflows.Step{{ID: "a", Agent: "pia", Prompt: "x"}}
+	if _, err := e.svc.Create(workflows.Workflow{Name: "late", Trigger: "at 2020-01-01T00:00:00Z", Steps: steps}); err == nil || !strings.Contains(err.Error(), "already passed") {
+		t.Fatalf("a one-time workflow in the past was saved: %v", err)
+	}
+	if l := e.svc.List(); len(l) != 0 {
+		t.Fatalf("%+v", l)
+	}
+	v, err := e.svc.Create(workflows.Workflow{Name: "soon", Trigger: "at " + time.Now().Add(time.Hour).UTC().Format(time.RFC3339), Steps: steps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := v.Workflow
+	wf.Updated = time.Time{}
+	wf.Trigger = "at 2020-01-01T00:00:00Z"
+	if _, err := e.svc.Update(wf.ID, wf); err == nil || !strings.Contains(err.Error(), "already passed") {
+		t.Fatalf("moved into the past: %v", err)
+	}
+	// other edits keep working, even once the time has passed
+	wf = v.Workflow
+	wf.Updated = time.Time{}
+	wf.Name = "renamed"
+	if _, err := e.svc.Update(wf.ID, wf); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAgentStepNotAllowedSaysWhy(t *testing.T) {
 	e := newEnv(t, t.TempDir())
 	me, err := e.agents.Create(agent.Spec{Name: "Me", Primary: true})
