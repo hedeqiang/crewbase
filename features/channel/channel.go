@@ -410,10 +410,10 @@ func (s *Service) postMany(ss *session.Session, id, text, from, mode string, tar
 // HandOver moves ownership from the current owner to `to`, recording the
 // note and file references, and queues the receiver to continue.
 func (s *Service) HandOver(ctx context.Context, h Handover) (Handover, error) {
-	return s.handOver(ctx, h, "")
+	return s.handOver(ctx, h, "", false)
 }
 
-func (s *Service) handOver(ctx context.Context, h Handover, mode string) (Handover, error) {
+func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerConfirmed bool) (Handover, error) {
 	ss, err := s.channel(h.Channel)
 	if err != nil {
 		return h, err
@@ -481,6 +481,9 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string) (Handov
 			return h, fmt.Errorf("%s is no longer a member of this channel", h.To)
 		}
 	}
+	if recv, ok := s.agents.Get(h.To); ok && recv.Spec().LocalAgent != "" && !ownerConfirmed {
+		return h, errors.New("local CLI agents require a host owner turn")
+	}
 	if _, err := ss.Append(TypeHandover, h.From, h); err != nil {
 		return h, err
 	}
@@ -501,7 +504,7 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string) (Handov
 	}
 	// Keep the originating turn's permission ceiling across the chain. The
 	// agent loop also applies the receiver's own (possibly stricter) mode.
-	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode})
+	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode, OwnerConfirmed: ownerConfirmed})
 	return h, err
 }
 
@@ -646,7 +649,7 @@ func (s *Service) handoverTool() *tools.Tool {
 			if err := call.Decode(&args); err != nil {
 				return tools.Errorf("bad arguments: %v", err), nil
 			}
-			h, err := s.handOver(ctx, Handover{Channel: call.Session.ID(), From: call.Agent, To: args.To, Note: args.Note, Files: args.Files}, call.Mode)
+			h, err := s.handOver(ctx, Handover{Channel: call.Session.ID(), From: call.Agent, To: args.To, Note: args.Note, Files: args.Files}, call.Mode, call.OwnerConfirmed)
 			if err != nil {
 				return tools.Errorf("handover failed: %v", err), nil
 			}

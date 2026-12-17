@@ -1,6 +1,7 @@
 package localagent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/hedeqiang/crewbase/bridge/jsonrpc"
+	"github.com/hedeqiang/crewbase/features/redact"
 )
 
 // allowedEnvKeys lists the minimal OS runtime variables inherited by local CLI
@@ -20,7 +22,6 @@ var allowedEnvKeys = []string{
 	"USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "SystemRoot", "SYSTEMROOT", "COMSPEC", "PATHEXT",
 	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
 	"LANG", "LC_ALL", "LC_CTYPE", "TZ",
-	"SSH_AUTH_SOCK",
 	"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
 	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
 	"http_proxy", "https_proxy", "no_proxy", "all_proxy",
@@ -40,6 +41,9 @@ func cleanEnv(extra map[string]string) []string {
 		}
 		uk := strings.ToUpper(k)
 		if !allow[uk] || strings.HasPrefix(uk, "CREWBASE_") || seen[k] {
+			continue
+		}
+		if strings.HasSuffix(uk, "_PROXY") && strings.Contains(kv, "@") {
 			continue
 		}
 		seen[k] = true
@@ -95,7 +99,17 @@ func scrubSensitive(s string) string {
 		return ""
 	}
 	s = tokRe.ReplaceAllString(s, "[redacted]")
-	return s
+	s = emailRe.ReplaceAllString(s, "[redacted-email]")
+	s = urlRe.ReplaceAllStringFunc(s, func(link string) string {
+		lower := strings.ToLower(link)
+		for _, marker := range []string{"oauth", "/login", "/activate", "/device", "/authorize", "?code=", "&code=", "token=", "auth."} {
+			if strings.Contains(lower, marker) {
+				return "[redacted-url]"
+			}
+		}
+		return link
+	})
+	return redact.Redact(s)
 }
 
 // AuthRequiredError indicates the local CLI requires interactive login in an
@@ -111,12 +125,12 @@ func (e *AuthRequiredError) Error() string {
 	if hint == "" {
 		hint = e.AgentID
 	}
-	return fmt.Sprintf("本机 %s 尚未登录（或登录已过期）。请点击右上角「终端」或在系统终端运行 `%s` 完成官方登录后重试。", e.AgentName, hint)
+	return fmt.Sprintf("本机 %s 尚未登录（或登录已过期）。请在系统终端运行 `%s` 完成官方登录后重试。", e.AgentName, hint)
 }
 
-func isAuthError(err error, stderr string) bool {
+func isAuthError(infoID string, err error, stderr string) bool {
 	var je *jsonrpc.Error
-	if errors.As(err, &je) && (je.Code == -32000 || je.Code == 401) {
+	if errors.As(err, &je) && (je.Code == -32000 && infoID == "antigravity" || je.Code == 401) {
 		return true
 	}
 	combined := strings.ToLower(fmt.Sprint(err) + "\n" + stderr)
@@ -144,28 +158,17 @@ func isAuthError(err error, stderr string) bool {
 // formatProcessError formats a non-auth CLI failure safely without leaking
 // emails, login URLs or long payloads.
 func formatProcessError(info AgentInfo, err error, stderr string) error {
-	if isAuthError(err, stderr) {
+	if isAuthError(info.ID, err, stderr) {
 		return &AuthRequiredError{AgentID: info.ID, AgentName: info.Name, LoginHint: info.LoginHint}
 	}
-	msg := ""
-	if err != nil {
-		msg = err.Error()
+	// Raw stderr and JSON-RPC error.data may include device codes, account
+	// metadata or arbitrary third-party payloads. Only expose typed errors.
+	var rpc *jsonrpc.Error
+	if errors.As(err, &rpc) {
+		return fmt.Errorf("%s 执行失败（协议错误 %d），请检查官方 CLI 版本和权限设置。", info.Name, rpc.Code)
 	}
-	if stderr != "" && !strings.Contains(msg, stderr) {
-		if msg != "" {
-			msg += ": " + stderr
-		} else {
-			msg = stderr
-		}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%s 请求超时。", info.Name)
 	}
-	msg = scrubSensitive(msg)
-	msg = emailRe.ReplaceAllString(msg, "[redacted-email]")
-	msg = urlRe.ReplaceAllString(msg, "[url]")
-	if r := []rune(strings.TrimSpace(msg)); len(r) > 600 {
-		msg = string(r[:600]) + "…"
-	}
-	if msg == "" {
-		msg = "进程异常退出"
-	}
-	return fmt.Errorf("%s 执行失败：%s", info.Name, msg)
+	return fmt.Errorf("%s 执行失败，请在系统终端检查官方 CLI 是否正常。", info.Name)
 }

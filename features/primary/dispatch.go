@@ -373,7 +373,7 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 			return
 		}
 		brief := t.Task + upstream
-		req := subagent.Request{Coordinated: true, Parent: c.Agent, ParentSession: j.Session, CallID: c.ID, Agent: j.Agent, Depth: 1, Task: brief, RevisionContextText: revision, AcceptanceCriteria: t.Checks, Mode: mode}
+		req := subagent.Request{OwnerConfirmed: s.private(j.Session) && (c.OwnerConfirmed || c.CheckAccess != nil && c.CheckAccess()), Coordinated: true, Parent: c.Agent, ParentSession: j.Session, CallID: c.ID, Agent: j.Agent, Depth: 1, Task: brief, RevisionContextText: revision, AcceptanceCriteria: t.Checks, Mode: mode}
 		if settings.Economy && j.Agent == "" {
 			req.Models = s.economy()
 		}

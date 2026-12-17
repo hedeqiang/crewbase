@@ -122,11 +122,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					return nil, gateway.BadRequest("%v", err)
 				}
 				isOwner := r.LocalOwner()
-				if !isOwner {
+				if !isOwner && r.DeviceID != "" {
 					if acc, ok := kernel.Lookup[interface{ ChatOwner(string) string }](c, "access"); ok {
 						isOwner = acc.ChatOwner(r.DeviceID) == ""
-					} else {
-						isOwner = r.DeviceID == ""
 					}
 				}
 				res, err := s.postFrom(r.Params["id"], b.Text, b.From, "", b.Reply, use, b.Expected, isOwner)

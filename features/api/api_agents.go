@@ -115,10 +115,13 @@ func (h *handlers) isHostOwner(r *gateway.Request) bool {
 	if r.LocalOwner() {
 		return true
 	}
+	if r.DeviceID == "" {
+		return false
+	}
 	if acc, ok := kernel.Lookup[Access](h.c, "access"); ok {
 		return acc.ChatOwner(r.DeviceID) == ""
 	}
-	return r.DeviceID == ""
+	return false
 }
 
 func (h *handlers) bindProjectWorktree(ctx context.Context, a *agent.Agent, dir, wtMode string) error {
@@ -127,6 +130,9 @@ func (h *handlers) bindProjectWorktree(ctx context.Context, a *agent.Agent, dir,
 	}
 	if strings.TrimSpace(dir) == "" {
 		return a.SetWorktreeBinding("", "", "", "", wtMode)
+	}
+	if wtMode == agent.WorktreeIsolated || wtMode == "" && a.Spec().LocalAgent != "" {
+		return errors.New("worktree service unavailable")
 	}
 	return a.SetWorktreeBinding(dir, dir, "", "", wtMode)
 }
@@ -235,7 +241,10 @@ func (h *handlers) createAgent(ctx context.Context, r *gateway.Request) (any, er
 	}
 	if wantDir != "" {
 		if berr := h.bindProjectWorktree(ctx, a, wantDir, spec.WorktreeMode); berr != nil {
-			h.c.Log().Warn("new agent worktree bind failed", "agent", a.ID(), "dir", wantDir, "err", berr)
+			if err := h.agents.Delete(a.ID()); err != nil {
+				return nil, err
+			}
+			return nil, gateway.BadRequest("%v", berr)
 		}
 	}
 	if b.Greet && spec.Kind != agent.KindChat && spec.LocalAgent == "" {
@@ -304,6 +313,9 @@ func (h *handlers) validatePatchAgent(r *gateway.Request) error {
 		}
 	}
 	if raw, ok := b["worktreeMode"]; ok && raw != nil {
+		if !h.isHostOwner(r) {
+			return &gateway.Error{Status: 403, Code: "LOCAL_AGENT_OWNER_ONLY", Message: "only the host owner can change worktree isolation"}
+		}
 		wm, isStr := raw.(string)
 		if !isStr || !agent.ValidWorktreeMode(wm) {
 			return gateway.BadRequest("unknown worktree mode %v", raw)
@@ -392,6 +404,18 @@ func (h *handlers) patchAgent(ctx context.Context, r *gateway.Request) (any, err
 	prevMode := a.Mode()
 	prevSpec := a.Spec()
 	prevLocal := prevSpec.LocalAgent
+	// Check the decoded fields as well. encoding/json accepts case variants
+	// that are not present in the validation map.
+	if b.LocalAgent != nil && (!agent.ValidLocalAgent(*b.LocalAgent) || prevSpec.Primary && *b.LocalAgent != "") || b.WorktreeMode != nil && !agent.ValidWorktreeMode(*b.WorktreeMode) {
+		return nil, gateway.BadRequest("invalid local agent or worktree mode")
+	}
+	changingDriver := b.LocalAgent != nil && *b.LocalAgent != prevLocal
+	if (changingDriver || b.WorktreeMode != nil || prevLocal != "" && (b.ProjectDir != nil || b.Mode != nil)) && !h.isHostOwner(r) {
+		return nil, &gateway.Error{Status: 403, Code: "LOCAL_AGENT_OWNER_ONLY", Message: "only the host owner can change local CLI settings"}
+	}
+	if (prevLocal != "" || changingDriver) && (changingDriver || b.WorktreeMode != nil || b.ProjectDir != nil) && (a.CurrentInput() != "" || len(a.Queue()) != 0) {
+		return nil, gateway.Conflict("wait for the local agent to become idle before changing its driver or workspace")
+	}
 	var prevFirst llm.ModelRef
 	if prevLocal != "" {
 		prevFirst = llm.ModelRef{Provider: "local", Model: prevLocal}
@@ -464,6 +488,17 @@ func (h *handlers) patchAgent(ctx context.Context, r *gateway.Request) (any, err
 			targetDir = strings.TrimSpace(*b.ProjectDir)
 		}
 		if err := h.bindProjectWorktree(ctx, a, targetDir, a.Spec().WorktreeMode); err != nil {
+			// Do not leave a failed switch pointing at a new driver or mode.
+			if rollbackErr := a.Update(func(s *agent.Spec) {
+				if b.LocalAgent != nil && s.LocalAgent == *b.LocalAgent {
+					s.LocalAgent = prevLocal
+				}
+				if b.WorktreeMode != nil && s.WorktreeMode == *b.WorktreeMode {
+					s.WorktreeMode = prevSpec.WorktreeMode
+				}
+			}); rollbackErr != nil {
+				return nil, rollbackErr
+			}
 			return nil, gateway.BadRequest("%v", err)
 		}
 		if now := a.Workspace(); now != prevWorkspace {

@@ -54,10 +54,13 @@ func startClaudePeer(_ context.Context, info AgentInfo, cwd, mode, systemPrompt 
 		"--output-format", "stream-json",
 		"--verbose",
 		"--include-partial-messages",
+		"--no-session-persistence",
 		"--permission-prompt-tool", "stdio",
 	}
 	if mode == agent.ModeReadOnly {
-		args = append(args, "--permission-mode", "plan")
+		args = append(args, "--permission-mode", "plan", "--tools", "Read,Glob,Grep")
+	} else {
+		args = append(args, "--permission-mode", "default")
 	}
 	if strings.TrimSpace(systemPrompt) != "" {
 		args = append(args, "--append-system-prompt", strings.TrimSpace(systemPrompt))
@@ -427,7 +430,7 @@ func (p *claudePeer) handleLine(line []byte) {
 		p.mu.Unlock()
 		if doneCh != nil {
 			select {
-			case doneCh <- claudeTurnOutcome{resultText: res.Result, isError: res.IsError || res.Subtype == "error_during_execution"}:
+			case doneCh <- claudeTurnOutcome{resultText: res.Result, isError: res.IsError || strings.HasPrefix(res.Subtype, "error")}:
 			default:
 			}
 		}
@@ -480,7 +483,7 @@ func (p *claudePeer) handleControlRequest(turnCtx context.Context, sink *turnSin
 	}
 	mappedName, cat, summary, paths := mapClaudeTool(rawToolName, input)
 	allow, _ := sink.askPermission(turnCtx, callID, mappedName, cat, summary, "", paths, input)
-	if !allow {
+	if !allow || turnCtx.Err() != nil {
 		_ = p.writeJSON(claudeDenyEnvelope(reqID, "操作未获批准"))
 		return
 	}

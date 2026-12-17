@@ -33,7 +33,7 @@ import (
 // HARD CONSTRAINT: This test explicitly blocks and NEVER touches `claude`
 // (Claude Code) on the host machine.
 func TestLiveAntigravityAndCodexE2E(t *testing.T) {
-	if os.Getenv("CREWBASE_LIVE_LOCALAGENT") == "" {
+	if os.Getenv("CREWBASE_LIVE_LOCALAGENT") != "1" {
 		t.Skip("skipping live local agent E2E test (set CREWBASE_LIVE_LOCALAGENT=1 to run)")
 	}
 
@@ -137,7 +137,7 @@ func TestLiveAntigravityAndCodexE2E(t *testing.T) {
 		}
 		t.Logf("Bound %s to isolated worktree %s (branch %s)", localID, a.Workspace(), spec.WorktreeBranch)
 
-		// Auto-approve any interactive approval request emitted during the live turn.
+		// A ping never needs tools. Do not grant permissions or print CLI payloads.
 		stopApprover := make(chan struct{})
 		defer close(stopApprover)
 		go func() {
@@ -148,8 +148,7 @@ func TestLiveAntigravityAndCodexE2E(t *testing.T) {
 				case <-time.After(50 * time.Millisecond):
 					for _, req := range inbox.Pending() {
 						if req.Agent == a.ID() {
-							t.Logf("Auto-approving %s tool request: %s (%s)", localID, req.Tool, req.Summary)
-							inbox.Decide(req.CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce})
+							inbox.Decide(req.CallID, approval.Decision{Outcome: approval.OutcomeRejected})
 						}
 					}
 				}
@@ -173,7 +172,7 @@ func TestLiveAntigravityAndCodexE2E(t *testing.T) {
 		st, det := a.Status()
 		if st == agent.StatusFailed {
 			if strings.Contains(det, "尚未登录") {
-				t.Logf("%s reported clean AuthRequiredError (CLI not logged in on host): %s", localID, det)
+				t.Skipf("%s requires external login", localID)
 				return
 			}
 			t.Fatalf("%s live turn failed: %s", localID, det)
@@ -184,9 +183,9 @@ func TestLiveAntigravityAndCodexE2E(t *testing.T) {
 			t.Fatal(err)
 		}
 		m, txt := lastAssistantMsg(t, ss)
-		t.Logf("%s live reply (%s/%s, in=%d out=%d): %q", localID, m.Model.Provider, m.Model.Model, m.Usage.InputTokens, m.Usage.OutputTokens, txt)
-		if !strings.Contains(txt, expectedToken) {
-			t.Fatalf("expected %s reply to contain %q, got %q", localID, expectedToken, txt)
+		t.Logf("%s live reply (%s/%s, in=%d out=%d)", localID, m.Model.Provider, m.Model.Model, m.Usage.InputTokens, m.Usage.OutputTokens)
+		if strings.TrimSpace(txt) != expectedToken {
+			t.Fatalf("unexpected reply from %s", localID)
 		}
 	}
 
@@ -194,16 +193,19 @@ func TestLiveAntigravityAndCodexE2E(t *testing.T) {
 		runLiveEngine(t, agent.LocalAntigravity, "AGY_LIVE_PONG_42")
 	})
 
-	t.Run("Antigravity_ACP_Live_WorktreeWrite", func(t *testing.T) {
-		info, ok := svc.Get(agent.LocalAntigravity)
-		if !ok || !info.Installed || info.Path == "" {
-			t.Skip("agy not installed on host")
+	runWrite := func(t *testing.T, localID string) {
+		if localID != agent.LocalAntigravity && localID != agent.LocalCodex {
+			t.Fatal("unsupported test driver")
 		}
-		repo := makeTempRepo(t, "repo-agy-write")
+		info, ok := svc.Get(localID)
+		if !ok || !info.Installed || info.Path == "" {
+			t.Skip("CLI not installed on host")
+		}
+		repo := makeTempRepo(t, "repo-"+localID+"-write")
 		a, err := agents.Create(agent.Spec{
-			Name:       "Live-Agy-Writer",
+			Name:       "Live-" + localID + "-Writer",
 			Mode:       agent.ModeSandbox,
-			LocalAgent: agent.LocalAntigravity,
+			LocalAgent: localID,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -216,26 +218,26 @@ func TestLiveAntigravityAndCodexE2E(t *testing.T) {
 			t.Fatalf("expected isolated worktree != %s, got %s", repo, wtDir)
 		}
 
-		stopApprover := make(chan struct{})
-		defer close(stopApprover)
+		// Sandbox-local file edits can proceed. No broad approval is
+		// appropriate for this test, including shell or network access.
+		stop := make(chan struct{})
+		defer close(stop)
 		go func() {
 			for {
 				select {
-				case <-stopApprover:
+				case <-stop:
 					return
-				case <-time.After(50 * time.Millisecond):
+				case <-time.After(100 * time.Millisecond):
 					for _, req := range inbox.Pending() {
 						if req.Agent == a.ID() {
-							t.Logf("Auto-approving agy write tool request: %s (%s)", req.Tool, req.Summary)
-							inbox.Decide(req.CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce})
+							inbox.Decide(req.CallID, approval.Decision{Outcome: approval.OutcomeRejected})
 						}
 					}
 				}
 			}
 		}()
-
 		if _, err := a.Enqueue(agent.Input{
-			Text:           "Create a file named hello_worktree.txt in the current working directory containing the exact text WORKTREE_ISOLATED_OK and then reply DONE.",
+			Text:           "Use the file editing tool only. Do not run commands. Create a file named hello_worktree.txt in the current working directory containing the exact text WORKTREE_ISOLATED_OK and then reply DONE.",
 			OwnerConfirmed: true,
 		}); err != nil {
 			t.Fatal(err)
@@ -243,24 +245,25 @@ func TestLiveAntigravityAndCodexE2E(t *testing.T) {
 		if !agentloop.WaitIdle(a, 120*time.Second) {
 			st, det := a.Status()
 			a.Stop()
-			t.Fatalf("agy worktree write timed out: %s (%s)", st, det)
+			t.Fatalf("CLI worktree write timed out: %s (%s)", st, det)
 		}
 		if st, det := a.Status(); st == agent.StatusFailed {
-			t.Fatalf("agy worktree write failed: %s", det)
+			t.Fatalf("CLI worktree write failed: %s", det)
 		}
 		got, err := os.ReadFile(filepath.Join(wtDir, "hello_worktree.txt"))
 		if err != nil {
 			t.Fatalf("expected hello_worktree.txt inside isolated worktree %s: %v", wtDir, err)
 		}
-		if !strings.Contains(string(got), "WORKTREE_ISOLATED_OK") {
-			t.Fatalf("unexpected hello_worktree.txt content: %q", string(got))
+		if strings.TrimSpace(string(got)) != "WORKTREE_ISOLATED_OK" {
+			t.Fatal("unexpected hello_worktree.txt content")
 		}
-		if _, err := os.Stat(filepath.Join(repo, "hello_worktree.txt")); err == nil {
+		if _, err := os.Stat(filepath.Join(repo, "hello_worktree.txt")); !os.IsNotExist(err) {
 			t.Fatal("original git repository checkout MUST remain clean while worktree was modified")
 		}
 		t.Logf("Verified isolated worktree write in %s (branch %s); original repo %s untouched", wtDir, a.Spec().WorktreeBranch, repo)
-	})
-
+	}
+	t.Run("Antigravity_ACP_Live_WorktreeWrite", func(t *testing.T) { runWrite(t, agent.LocalAntigravity) })
+	t.Run("Codex_AppServer_Live_WorktreeWrite", func(t *testing.T) { runWrite(t, agent.LocalCodex) })
 	t.Run("Codex_AppServer_Live", func(t *testing.T) {
 		runLiveEngine(t, agent.LocalCodex, "CODEX_LIVE_PONG_42")
 	})

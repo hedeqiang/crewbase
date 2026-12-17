@@ -46,13 +46,15 @@ const (
 
 // Call is one tool invocation.
 type Call struct {
-	SSHStep SSHStep          `json:"-"`
-	Remote  string           `json:"remote,omitempty"`
-	ID      string           `json:"id"`
-	Name    string           `json:"name"`
-	Args    json.RawMessage  `json:"args"`
-	Agent   string           `json:"agent"`
-	Session *session.Session `json:"-"`
+	// Only the host can propagate provenance to a foreground delegation.
+	OwnerConfirmed bool             `json:"-"`
+	SSHStep        SSHStep          `json:"-"`
+	Remote         string           `json:"remote,omitempty"`
+	ID             string           `json:"id"`
+	Name           string           `json:"name"`
+	Args           json.RawMessage  `json:"args"`
+	Agent          string           `json:"agent"`
+	Session        *session.Session `json:"-"`
 	// OriginInput prevents an unrelated turn from consuming an IM approval.
 	OriginInput string      `json:"-"`
 	CheckAccess func() bool `json:"-"`

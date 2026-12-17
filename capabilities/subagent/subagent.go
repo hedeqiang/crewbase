@@ -129,6 +129,7 @@ type ReviewData struct {
 
 // Request asks a provider to run one task.
 type Request struct {
+	OwnerConfirmed     bool     `json:"-"`
 	Coordinated        bool     `json:"-"`
 	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
 	Deliverables       []string `json:"deliverables,omitempty"`

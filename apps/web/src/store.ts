@@ -858,7 +858,7 @@ async function newChatOnce(folder?: string, draft?: string, localAgent?: string)
       a.kind === "chat" &&
       teamOf(a) === state.team &&
       (a.folder ?? "") === (folder ?? "") &&
-      (!localAgent || !a.localAgent || a.localAgent === localAgent) &&
+      (a.localAgent || "") === (wantLocal || "") &&
       a.status !== "running" &&
       a.queue.length === 0 &&
       // no summary yet means nothing was said in it
@@ -869,14 +869,6 @@ async function newChatOnce(folder?: string, draft?: string, localAgent?: string)
       !state.summaries[a.session]?.last,
   );
   if (blank) {
-    if (wantLocal !== undefined && (blank.localAgent || "") !== wantLocal) {
-      try {
-        const updated = await API.patchAgent(blank.id, { localAgent: wantLocal });
-        setState((s) => ({ agents: { ...s.agents, [updated.id]: updated } }));
-      } catch {
-        /* ignore */
-      }
-    }
     setState({ palette: false, view: "chat" });
     if (draft) setDraftState(blank.session, draft);
     openSession(blank.session);

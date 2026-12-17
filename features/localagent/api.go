@@ -22,8 +22,22 @@ var APIPlugin = kernel.Register(kernel.Spec{
 			Method:  "GET",
 			Path:    "/api/local-agents",
 			Devices: []string{"mobile"},
-			Handle: func(context.Context, *gateway.Request) (any, error) {
-				return map[string]any{"agents": svc.List()}, nil
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
+				if !r.LocalOwner() {
+					acc, ok := kernel.Lookup[interface{ ChatOwner(string) string }](c, "access")
+					if !ok || r.DeviceID == "" || acc.ChatOwner(r.DeviceID) != "" {
+						return map[string]any{"agents": []AgentInfo{}}, nil
+					}
+				}
+				items := svc.List()
+				if !r.LocalOwner() {
+					for i := range items {
+						items[i].Path = ""
+						items[i].CustomPath = ""
+						items[i].LoginHint = ""
+					}
+				}
+				return map[string]any{"agents": items}, nil
 			},
 		})
 

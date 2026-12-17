@@ -188,6 +188,9 @@ func (a *Agent) Claim() (Input, bool) {
 // the same conversation, run mode and model. Several results arriving
 // together become one turn, and one update.
 func Joinable(cur, next Input) bool {
+	if cur.LocalAgent != "" || next.LocalAgent != "" || cur.OwnerConfirmed != next.OwnerConfirmed {
+		return false
+	}
 	if len(cur.AcceptanceCriteria)+len(next.AcceptanceCriteria)+len(cur.Deliverables)+len(next.Deliverables) > 0 || cur.Personal != next.Personal || next.Scope != "" || cur.Scope != "" || next.Queue || !plain(cur) || !plain(next) || cur.Remote != next.Remote || cur.Session != next.Session || cur.Mode != next.Mode {
 		return false
 	}

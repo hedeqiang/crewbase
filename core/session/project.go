@@ -124,6 +124,8 @@ type AssistantMessage struct {
 // ToolResultData records the finalized outcome alongside the provider-visible
 // result. It intentionally excludes raw tool data and approval details.
 type ToolResultData struct {
+	// External marks observations from another runtime, not host evidence.
+	External bool `json:"external,omitempty"`
 	llm.ToolResult
 	StopTurn bool `json:"stopTurn,omitempty"`
 	Parked   bool `json:"parked,omitempty"`

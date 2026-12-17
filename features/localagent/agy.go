@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/bridge/jsonrpc"
+	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 )
@@ -120,8 +122,11 @@ type acpWriteParams struct {
 	Content   string `json:"content"`
 }
 
-func startAgyPeer(ctx context.Context, info AgentInfo, cwd string, extraArgs []string, extraEnv map[string]string) (*agyPeer, error) {
+func startAgyPeer(ctx context.Context, info AgentInfo, cwd, mode string, extraArgs []string, extraEnv map[string]string) (*agyPeer, error) {
 	args := []string{"acp"}
+	if mode != agent.ModeHost {
+		args = append(args, "--sandbox")
+	}
 	if len(extraArgs) > 0 {
 		args = append([]string(nil), extraArgs...)
 	}
@@ -203,6 +208,15 @@ func startAgyPeer(ctx context.Context, info AgentInfo, cwd string, extraArgs []s
 		return nil, fmt.Errorf("%s 未返回有效的 ACP sessionId", info.Name)
 	}
 	p.sessionID = sessRes.SessionID
+	// Pin a mode instead of inheriting auto/accept-edits from another UI.
+	acpMode := "default"
+	if mode == agent.ModeReadOnly {
+		acpMode = "plan"
+	}
+	if err := p.conn.Call(initCtx, "session/set_mode", map[string]string{"sessionId": p.sessionID, "modeId": acpMode}, nil); err != nil {
+		p.close()
+		return nil, formatProcessError(info, err, p.stderr.String())
+	}
 	return p, nil
 }
 
@@ -272,8 +286,12 @@ func (p *agyPeer) runTurn(ctx context.Context, sink *turnSink, promptText string
 	used := p.curUsed
 	p.mu.Unlock()
 	stop := res.StopReason
-	if stop == "" {
-		stop = "end_turn"
+	if stop != "end_turn" {
+		sink.closeOpenTools(true)
+		if stop == "cancelled" {
+			return agentloop.ExternalTurnResult{StopReason: "cancelled"}, context.Canceled
+		}
+		return agentloop.ExternalTurnResult{}, fmt.Errorf("Antigravity 未完成本轮任务")
 	}
 	return sink.finalize(ctx, "", stop, llm.Usage{InputTokens: used})
 }
@@ -330,18 +348,13 @@ func mapACPTool(kind, title string) (toolName, category string) {
 	case "delete":
 		return "delete_file", "delete"
 	case "move":
-		return "edit_file", "write"
+		return "edit_file", "delete"
 	case "execute":
 		cat := classifyShellCommand(tl)
 		return "bash", cat
 	}
-	if strings.Contains(tl, "read") || strings.Contains(tl, "search") || strings.Contains(tl, "list") {
-		return "read_file", "read"
-	}
-	if strings.Contains(tl, "write") || strings.Contains(tl, "edit") {
-		return "edit_file", "write"
-	}
-	return "bash", classifyShellCommand(tl)
+	// Titles are untrusted display text, not a permission classification.
+	return "unknown", "unknown"
 }
 
 func classifyShellCommand(cmd string) string {
@@ -365,7 +378,7 @@ func (p *agyPeer) onNotification(method string, params json.RawMessage) {
 		return
 	}
 	var notif acpSessionNotification
-	if json.Unmarshal(params, &notif) != nil {
+	if json.Unmarshal(params, &notif) != nil || notif.SessionID != p.sessionID || turnCtx.Err() != nil {
 		return
 	}
 	var u acpSessionUpdate
@@ -434,9 +447,7 @@ func pickACPOption(opts []acpPermOption, wantKinds ...string) string {
 			}
 		}
 	}
-	if len(opts) > 0 {
-		return opts[0].OptionID
-	}
+
 	return ""
 }
 
@@ -447,6 +458,12 @@ func (p *agyPeer) onRequest(reqCtx context.Context, method string, params json.R
 	}
 	if turnCtx == nil {
 		turnCtx = reqCtx
+	}
+	var scope struct {
+		SessionID string `json:"sessionId"`
+	}
+	if json.Unmarshal(params, &scope) != nil || scope.SessionID != p.sessionID || turnCtx.Err() != nil {
+		return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "inactive session", nil)
 	}
 	switch method {
 	case "session/request_permission":
@@ -489,10 +506,10 @@ func (p *agyPeer) onRequest(reqCtx context.Context, method string, params json.R
 			if remember {
 				optID = pickACPOption(pm.Options, "allow_always", "allow_once")
 			} else {
-				optID = pickACPOption(pm.Options, "allow_once", "allow_always")
+				optID = pickACPOption(pm.Options, "allow_once")
 			}
 		} else {
-			optID = pickACPOption(pm.Options, "reject_once", "reject_always")
+			optID = pickACPOption(pm.Options, "reject_once")
 		}
 		if optID == "" {
 			return map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}, nil
@@ -509,23 +526,41 @@ func (p *agyPeer) onRequest(reqCtx context.Context, method string, params json.R
 		if err := json.Unmarshal(params, &rp); err != nil {
 			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
 		}
-		abs, ok := sink.withinAllowedRoots(rp.Path, false)
+		dir, rel, ok := sink.allowedPath(rp.Path, false)
 		if !ok {
 			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "path outside workspace", nil)
 		}
-		data, err := os.ReadFile(abs)
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		st, err := root.Stat(rel)
+		const maxRead = 4 << 20
+		if err != nil || !st.Mode().IsRegular() || st.Size() > maxRead {
+			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "invalid or oversized file", nil)
+		}
+		file, err := root.Open(rel)
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+		data, err := io.ReadAll(io.LimitReader(file, maxRead+1))
+		if len(data) > maxRead {
+			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "oversized file", nil)
+		}
 		if err != nil {
 			return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
 		}
 		content := string(data)
 		if rp.Line > 1 || rp.Limit > 0 {
 			lines := strings.Split(content, "\n")
-			start := max(0, rp.Line-1)
+			start := max(1, rp.Line) - 1
 			if start >= len(lines) {
 				content = ""
 			} else {
 				end := len(lines)
-				if rp.Limit > 0 && start+rp.Limit < end {
+				if rp.Limit > 0 && rp.Limit < end-start {
 					end = start + rp.Limit
 				}
 				content = strings.Join(lines[start:end], "\n")
@@ -538,8 +573,9 @@ func (p *agyPeer) onRequest(reqCtx context.Context, method string, params json.R
 		if err := json.Unmarshal(params, &wp); err != nil {
 			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, err.Error(), nil)
 		}
-		abs, ok := sink.withinAllowedRoots(wp.Path, true)
-		if !ok || sink.isProtectedTarget(abs) {
+		dir, rel, ok := sink.allowedPath(wp.Path, true)
+		abs := filepath.Join(dir, rel)
+		if !ok {
 			return nil, jsonrpc.NewError(jsonrpc.CodeInvalidParams, "write path denied by workspace guard", nil)
 		}
 		callID := "acp-fs-write-" + fmt.Sprint(time.Now().UnixNano())
@@ -547,14 +583,55 @@ func (p *agyPeer) onRequest(reqCtx context.Context, method string, params json.R
 		if !allow {
 			return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, "write rejected by user or run mode", nil)
 		}
-		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-			return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
-		}
-		if err := os.WriteFile(abs, []byte(wp.Content), 0o644); err != nil {
-			return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, err.Error(), nil)
+		if err := sink.writeFile(turnCtx, dir, rel, wp.Content); err != nil {
+			sink.finishTool(callID, "write_file", "写入失败", true, false)
+			return nil, jsonrpc.NewError(jsonrpc.CodeInternalError, "write failed", nil)
 		}
 		sink.finishTool(callID, "write_file", wp.Path, false, false)
 		return map[string]any{}, nil
 	}
 	return nil, jsonrpc.ErrMethodNotFound
+}
+
+func (t *turnSink) writeFile(ctx context.Context, dir, rel, content string) error {
+	// Recheck after approval and use a rooted handle even if a directory
+	// changes between validation and the filesystem operation.
+	if _, _, ok := t.allowedPath(filepath.Join(dir, rel), true); !ok || ctx.Err() != nil || t.a.Mode() == agent.ModeReadOnly {
+		return os.ErrPermission
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.MkdirAll(filepath.Dir(rel), 0755); err != nil {
+		return err
+	}
+	mode := os.FileMode(0644)
+	if st, err := root.Lstat(rel); err == nil {
+		if !st.Mode().IsRegular() {
+			return os.ErrPermission
+		}
+		mode = st.Mode().Perm()
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	// Rename a fresh inode so a pre-existing hard link cannot redirect writes.
+	tmp := filepath.Join(filepath.Dir(rel), fmt.Sprintf(".crewbase-%d.tmp", time.Now().UnixNano()))
+	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
+	if err != nil {
+		return err
+	}
+	defer root.Remove(tmp)
+	_, werr := io.WriteString(f, content)
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if werr != nil {
+		return werr
+	}
+	if ctx.Err() != nil || t.a.Mode() == agent.ModeReadOnly {
+		return os.ErrPermission
+	}
+	return root.Rename(tmp, rel)
 }

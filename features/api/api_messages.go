@@ -87,6 +87,9 @@ func (h *handlers) validateSend(r *gateway.Request) error {
 			return gateway.BadRequest("%v", err)
 		}
 	}
+	if b.LocalAgent != "" && b.Model != "" {
+		return gateway.BadRequest("choose either a local agent or a model")
+	}
 	if !agent.ValidLocalAgent(b.LocalAgent) {
 		return gateway.BadRequest("unknown local agent %q", b.LocalAgent)
 	}
@@ -186,6 +189,9 @@ func (h *handlers) validateResend(r *gateway.Request) error {
 		if _, err := llm.ParseRef(b.Model); err != nil {
 			return gateway.BadRequest("%v", err)
 		}
+	}
+	if b.LocalAgent != "" && b.Model != "" {
+		return gateway.BadRequest("choose either a local agent or a model")
 	}
 	if !agent.ValidLocalAgent(b.LocalAgent) {
 		return gateway.BadRequest("unknown local agent %q", b.LocalAgent)

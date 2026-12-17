@@ -47,7 +47,7 @@ func codexPolicyForMode(mode string) (sandbox, approval string) {
 	case agent.ModeReadOnly:
 		return "read-only", "never"
 	case agent.ModeAsk:
-		return "workspace-write", "untrusted"
+		return "read-only", "on-request"
 	case agent.ModeHost:
 		return "danger-full-access", "on-request"
 	default:
@@ -124,9 +124,11 @@ func startCodexPeer(ctx context.Context, info AgentInfo, cwd, mode, baseInstruct
 
 	sb, ap := codexPolicyForMode(mode)
 	threadParams := map[string]any{
-		"cwd":            cwd,
-		"sandbox":        sb,
-		"approvalPolicy": ap,
+		"cwd":               cwd,
+		"sandbox":           sb,
+		"approvalPolicy":    ap,
+		"approvalsReviewer": "user",
+		"ephemeral":         true,
 	}
 	if strings.TrimSpace(baseInstructions) != "" {
 		threadParams["developerInstructions"] = strings.TrimSpace(baseInstructions)
@@ -227,7 +229,7 @@ func (p *codexPeer) runTurn(ctx context.Context, sink *turnSink, promptText stri
 
 	select {
 	case out := <-doneCh:
-		if out.status == "failed" || (out.errMsg != "" && out.status != "completed") {
+		if out.status != "completed" && out.status != "interrupted" && out.status != "cancelled" {
 			sink.closeOpenTools(false)
 			return agentloop.ExternalTurnResult{}, formatProcessError(p.info, errors.New(out.errMsg), p.stderr.String())
 		}
@@ -236,7 +238,7 @@ func (p *codexPeer) runTurn(ctx context.Context, sink *turnSink, promptText stri
 			if ctx.Err() != nil {
 				return agentloop.ExternalTurnResult{StopReason: "cancelled"}, ctx.Err()
 			}
-			return sink.finalize(ctx, "已停止。", "cancelled", p.getUsage())
+			return agentloop.ExternalTurnResult{StopReason: "cancelled"}, context.Canceled
 		}
 		return sink.finalize(ctx, "", "end_turn", p.getUsage())
 	case <-ctx.Done():
@@ -274,11 +276,15 @@ func (p *codexPeer) onNotification(method string, params json.RawMessage) {
 	turnCtx := p.curCtx
 	sink := p.curSink
 	doneCh := p.curDone
+	activeID := p.curTurnID
 	p.mu.Unlock()
-	if sink == nil || turnCtx == nil {
+	if sink == nil || turnCtx == nil || turnCtx.Err() != nil {
 		return
 	}
 
+	if !p.matchesTurn(params, activeID) {
+		return
+	}
 	switch method {
 	case "item/agentMessage/delta":
 		var d struct {
@@ -434,7 +440,7 @@ func (p *codexPeer) onNotification(method string, params json.RawMessage) {
 				} `json:"error,omitempty"`
 			} `json:"turn"`
 		}
-		out := codexTurnOutcome{status: "completed"}
+		out := codexTurnOutcome{status: "failed"}
 		if json.Unmarshal(params, &tc) == nil {
 			if tc.Turn.Status != "" {
 				out.status = tc.Turn.Status
@@ -452,13 +458,37 @@ func (p *codexPeer) onNotification(method string, params json.RawMessage) {
 	}
 }
 
+// App-server can report activity from child threads and late events
+// from earlier turns. Neither may drive the current approval or completion.
+func (p *codexPeer) matchesTurn(params json.RawMessage, active string) bool {
+	var envelope struct {
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+		Turn     struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+	}
+	if json.Unmarshal(params, &envelope) != nil {
+		return false
+	}
+	if envelope.ThreadID != "" && envelope.ThreadID != p.threadID {
+		return false
+	}
+	return active == "" || (envelope.TurnID == "" || envelope.TurnID == active) && (envelope.Turn.ID == "" || envelope.Turn.ID == active)
+}
+
 func (p *codexPeer) onRequest(reqCtx context.Context, method string, params json.RawMessage) (any, error) {
 	p.mu.Lock()
 	turnCtx := p.curCtx
 	sink := p.curSink
+	activeID := p.curTurnID
 	p.mu.Unlock()
-	if sink == nil {
-		return map[string]any{"decision": "decline"}, nil
+	if method == "item/permissions/requestApproval" {
+		// A command approval does not authorize broader filesystem/network grants.
+		return map[string]any{"permissions": map[string]any{}, "scope": "turn"}, nil
+	}
+	if sink == nil || !p.matchesTurn(params, activeID) {
+		return codexDecisionPayload(method, false, false, false), nil
 	}
 	if turnCtx == nil {
 		turnCtx = reqCtx
@@ -527,10 +557,6 @@ func (p *codexPeer) onRequest(reqCtx context.Context, method string, params json
 		allow, remember := sink.askPermission(turnCtx, callID, "edit_file", "write", summary, req.Reason, paths, params)
 		return codexDecisionPayload(method, turnCtx.Err() != nil, allow, remember), nil
 
-	case "item/permissions/requestApproval":
-		callID := "codex-perm-" + fmt.Sprint(time.Now().UnixNano())
-		allow, remember := sink.askPermission(turnCtx, callID, "permissions", "exec", "grant runtime permission", "", nil, params)
-		return codexDecisionPayload(method, turnCtx.Err() != nil, allow, remember), nil
 	}
 	return map[string]any{"decision": "decline"}, nil
 }

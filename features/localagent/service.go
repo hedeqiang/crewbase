@@ -30,17 +30,18 @@ type livePeer interface {
 }
 
 type peerEntry struct {
-	mu       sync.Mutex
-	agentID  string
-	sessID   string
-	localID  string
-	binPath  string
-	cwd      string
-	mode     string
-	peer     livePeer
-	lastSeq  int64
-	lastUsed time.Time
-	inUse    bool
+	cancel       context.CancelFunc
+	instructions string
+	agentID      string
+	sessID       string
+	localID      string
+	binPath      string
+	cwd          string
+	mode         string
+	peer         livePeer
+	lastSeq      int64
+	lastUsed     time.Time
+	inUse        bool
 }
 
 // Service manages local CLI detection, configuration and live stdio peers.
@@ -91,78 +92,47 @@ func (s *Service) Update(id string, customPath *string, enabled *bool) (AgentInf
 	return info, nil
 }
 
-func (s *Service) closeByLocalID(localID string) {
-	s.mu.Lock()
-	var victims []livePeer
-	for k, e := range s.peers {
-		if e.localID == localID {
-			if e.peer != nil {
-				victims = append(victims, e.peer)
-			}
-			delete(s.peers, k)
-		}
-	}
-	s.mu.Unlock()
-	for _, p := range victims {
-		p.close()
-	}
+func (s *Service) closeByLocalID(id string) {
+	s.retire(func(e *peerEntry) bool { return e.localID == id })
 }
 
-func (s *Service) closeByAgent(agentID string) {
-	s.mu.Lock()
-	var victims []livePeer
-	for k, e := range s.peers {
-		if e.agentID == agentID {
-			if e.peer != nil {
-				victims = append(victims, e.peer)
-			}
-			delete(s.peers, k)
-		}
-	}
-	s.mu.Unlock()
-	for _, p := range victims {
-		p.close()
-	}
+func (s *Service) closeByAgent(id string) {
+	s.retire(func(e *peerEntry) bool { return e.agentID == id })
 }
 
-// CloseAll terminates every running CLI subprocess tree concurrently.
 func (s *Service) CloseAll() {
-	s.mu.Lock()
-	var victims []livePeer
-	for k, e := range s.peers {
-		if e.peer != nil {
-			victims = append(victims, e.peer)
-		}
-		delete(s.peers, k)
-	}
-	s.mu.Unlock()
-	var wg sync.WaitGroup
-	for _, p := range victims {
-		wg.Add(1)
-		go func(lp livePeer) {
-			defer wg.Done()
-			lp.close()
-		}(p)
-	}
-	wg.Wait()
+	s.retire(func(*peerEntry) bool { return true })
 }
 
 func (s *Service) reapIdle() {
 	now := time.Now()
+	s.retire(func(e *peerEntry) bool {
+		return !e.inUse && (e.peer == nil || !e.peer.alive() || now.Sub(e.lastUsed) > s.idleTimeout)
+	})
+}
+
+// All entry fields are protected by s.mu. Never wait for a process or an
+// approval under the lock. A late handshake cannot republish a retired peer.
+func (s *Service) retire(match func(*peerEntry) bool) {
 	s.mu.Lock()
-	var victims []livePeer
+	var victims []*peerEntry
 	for k, e := range s.peers {
-		if !e.inUse && (e.peer == nil || !e.peer.alive() || now.Sub(e.lastUsed) > s.idleTimeout) {
-			if e.peer != nil {
-				victims = append(victims, e.peer)
-			}
+		if match(e) {
 			delete(s.peers, k)
+			victims = append(victims, e)
 		}
 	}
 	s.mu.Unlock()
-	for _, p := range victims {
-		p.close()
+	var wg sync.WaitGroup
+	for _, e := range victims {
+		if e.cancel != nil {
+			e.cancel()
+		}
+		if e.peer != nil {
+			wg.Go(e.peer.close)
+		}
 	}
+	wg.Wait()
 }
 
 func (s *Service) authorizeTurn(a *agent.Agent, in agent.Input) error {
@@ -177,7 +147,9 @@ func (s *Service) authorizeTurn(a *agent.Agent, in agent.Input) error {
 	if a.Spec().Owner != "" {
 		return errors.New("本机 Agent 仅限宿主机本人使用")
 	}
-	if !in.OwnerConfirmed && in.Personal == "" && !strings.HasPrefix(in.Tag, "subagent:") && !strings.Contains(in.Text, "[handover]") {
+	// Personal is a memory audience, not an ownership assertion. Message
+	// text and internally generated tags never establish authority.
+	if !in.OwnerConfirmed || (in.Tag != "" && !strings.HasPrefix(in.Tag, "subagent:")) || in.Resumed {
 		return errors.New("未获宿主机本人授权，已拒绝调用本机 Agent")
 	}
 	return nil
@@ -187,6 +159,9 @@ func (s *Service) authorizeTurn(a *agent.Agent, in agent.Input) error {
 func (s *Service) RunTurn(ctx context.Context, disp kernel.Dispatcher, a *agent.Agent, ss *session.Session, in agent.Input, localID string) (agentloop.ExternalTurnResult, error) {
 	if err := s.authorizeTurn(a, in); err != nil {
 		return agentloop.ExternalTurnResult{}, err
+	}
+	if localID == agent.LocalClaudeCode && (in.Tag != "" || ss.Meta().Kind != "agent") {
+		return agentloop.ExternalTurnResult{}, errors.New("Claude Code 仅支持本人在单独会话中直接使用")
 	}
 	info, ok := s.cfg.get(localID)
 	if !ok {
@@ -199,80 +174,116 @@ func (s *Service) RunTurn(ctx context.Context, disp kernel.Dispatcher, a *agent.
 		return agentloop.ExternalTurnResult{}, fmt.Errorf("未检测到本机 %s（%s），请先安装或在「设置 › 本机 Agent」配置可执行文件路径", info.Name, info.Binary)
 	}
 
-	// Ensure isolated git worktree binding if the agent points at a git repository.
-	if origin := a.OriginProjectDir(); origin != "" && a.Spec().EffectiveWorktreeMode() == agent.WorktreeIsolated && a.Spec().WorktreeID == "" && s.c != nil {
-		if binder, ok := kernel.Lookup[agent.WorktreeBinder](s.c, agent.WorktreeBinderKey); ok {
-			_ = binder.BindAgent(ctx, a, origin, a.Spec().WorktreeMode)
+	spec := a.Spec()
+	if origin := a.OriginProjectDir(); origin != "" && spec.WorktreeMode != agent.WorktreeShared {
+		if s.c == nil {
+			return agentloop.ExternalTurnResult{}, errors.New("工作树服务不可用")
+		}
+		binder, ok := kernel.Lookup[agent.WorktreeBinder](s.c, agent.WorktreeBinderKey)
+		if !ok {
+			return agentloop.ExternalTurnResult{}, errors.New("工作树服务不可用")
+		}
+		mode := spec.WorktreeMode
+		if spec.LocalAgent == "" && mode == "" {
+			mode = agent.WorktreeIsolated
+		}
+		if err := binder.BindAgent(ctx, a, origin, mode); err != nil {
+			return agentloop.ExternalTurnResult{}, fmt.Errorf("无法隔离工作目录：%w", err)
 		}
 	}
-
 	ws := a.Workspace()
 	if err := os.MkdirAll(ws, 0o755); err != nil {
-		return agentloop.ExternalTurnResult{}, fmt.Errorf("创建工作目录失败：%w", err)
+		return agentloop.ExternalTurnResult{}, err
 	}
 	effMode := agent.Stricter(a.Mode(), in.Mode)
-
+	var instructions string
+	if !a.IsChat() {
+		instructions = strings.TrimSpace(a.Instructions())
+	}
+	raw := ss.Events()
+	events := session.Visible(raw, a.ID())
+	turnStartSeq := latestTurnStartSeq(events, a.ID())
 	key := a.ID() + "\x00" + ss.ID()
 	s.mu.Lock()
+	// Recheck after potentially slow worktree creation, before reserving
+	// the slot. Update removes the slot even during process initialization.
+	current, ok := s.cfg.get(localID)
+	if !ok || !current.Enabled || current.Path != info.Path || ctx.Err() != nil {
+		s.mu.Unlock()
+		return agentloop.ExternalTurnResult{}, errors.New("本机 Agent 配置已变更或任务已取消")
+	}
 	entry := s.peers[key]
-	if entry == nil {
-		entry = &peerEntry{agentID: a.ID(), sessID: ss.ID()}
+	if entry != nil && entry.inUse {
+		s.mu.Unlock()
+		return agentloop.ExternalTurnResult{}, errors.New("本机会话已在运行")
+	}
+	var stale livePeer
+	if entry != nil && (entry.peer == nil || !entry.peer.alive() ||
+		entry.localID != localID || entry.binPath != info.Path || entry.cwd != ws ||
+		entry.mode != effMode || entry.instructions != instructions ||
+		hasRewindSince(raw, a.ID(), entry.lastSeq)) {
+		stale = entry.peer
+		entry = nil
+	}
+	fresh := entry == nil
+	if fresh {
+		entry = &peerEntry{agentID: a.ID(), sessID: ss.ID(), localID: localID, binPath: info.Path, cwd: ws, mode: effMode, instructions: instructions}
 		s.peers[key] = entry
 	}
-	entry.inUse = true
+	ctx, cancel := context.WithCancel(ctx)
+	entry.inUse, entry.cancel = true, cancel
+	peer, last := entry.peer, entry.lastSeq
 	s.mu.Unlock()
-
-	entry.mu.Lock()
+	keep := false
 	defer func() {
-		entry.lastUsed = time.Now()
-		entry.mu.Unlock()
+		cancel()
 		s.mu.Lock()
-		entry.inUse = false
+		owned := s.peers[key] == entry
+		if owned {
+			if keep {
+				entry.inUse, entry.cancel, entry.lastUsed = false, nil, time.Now()
+				entry.lastSeq = ss.LastSeq()
+			} else {
+				delete(s.peers, key)
+			}
+		}
 		s.mu.Unlock()
+		if owned && !keep && peer != nil {
+			peer.close()
+		}
 	}()
-
-	events := session.Visible(ss.Events(), a.ID())
-	turnStartSeq := latestTurnStartSeq(events, a.ID())
-
-	// Reset cached peer if driver, binary path, cwd, mode changed or history rewound.
-	needFresh := entry.peer == nil || !entry.peer.alive() ||
-		entry.localID != localID || entry.binPath != info.Path ||
-		entry.cwd != ws || entry.mode != effMode ||
-		(entry.lastSeq > 0 && hasRewindSince(ss.Events(), a.ID(), entry.lastSeq))
-
-	if needFresh {
-		if entry.peer != nil {
-			entry.peer.close()
-			entry.peer = nil
-		}
-		var instructions string
-		if !a.IsChat() {
-			instructions = strings.TrimSpace(a.Instructions())
-		}
-		peer, err := s.startPeer(ctx, info, ws, effMode, instructions)
+	if stale != nil {
+		stale.close()
+	}
+	if fresh {
+		var err error
+		peer, err = s.startPeer(ctx, info, ws, effMode, instructions)
 		if err != nil {
+			peer = nil
 			return agentloop.ExternalTurnResult{}, err
 		}
-		entry.peer = peer
-		entry.localID = localID
-		entry.binPath = info.Path
-		entry.cwd = ws
-		entry.mode = effMode
-		entry.lastSeq = 0
-	}
-
-	promptText := buildTurnPrompt(a, events, turnStartSeq, entry.lastSeq, needFresh, in)
-	sink := newTurnSink(s.c, disp, a, ss, in, localID)
-	res, err := entry.peer.runTurn(ctx, sink, promptText)
-	if err != nil {
-		if !entry.peer.alive() {
-			entry.peer.close()
-			entry.peer = nil
+		s.mu.Lock()
+		if s.peers[key] != entry {
+			s.mu.Unlock()
+			peer.close()
+			return agentloop.ExternalTurnResult{}, context.Canceled
 		}
-		return res, err
+		entry.peer = peer
+		s.mu.Unlock()
 	}
-	entry.lastSeq = ss.LastSeq()
-	return res, nil
+	if err := ctx.Err(); err != nil {
+		return agentloop.ExternalTurnResult{}, err
+	}
+	promptText := buildTurnPrompt(a, events, turnStartSeq, last, fresh, in, localID)
+	sink := newTurnSink(s.c, disp, a, ss, in, localID)
+	res, err := peer.runTurn(ctx, sink, promptText)
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	// Even a live CLI can continue emitting a cancelled turn. Never reuse
+	// that transport for a different input.
+	keep = err == nil && res.StopReason == "end_turn"
+	return res, err
 }
 
 func (s *Service) startPeer(ctx context.Context, info AgentInfo, cwd, mode, instructions string) (livePeer, error) {
@@ -282,7 +293,7 @@ func (s *Service) startPeer(ctx context.Context, info AgentInfo, cwd, mode, inst
 	}
 	switch info.ID {
 	case agent.LocalAntigravity:
-		return startAgyPeer(ctx, info, cwd, extraArgs, s.testExtraEnv)
+		return startAgyPeer(ctx, info, cwd, mode, extraArgs, s.testExtraEnv)
 	case agent.LocalCodex:
 		return startCodexPeer(ctx, info, cwd, mode, instructions, extraArgs, s.testExtraEnv)
 	case agent.LocalClaudeCode:
@@ -316,29 +327,61 @@ func hasRewindSince(rawEvents []session.Event, agentID string, sinceSeq int64) b
 
 // buildTurnPrompt constructs the prompt handed to the local CLI process using
 // only Crewbase's own session log (never reading external CLI state files).
-func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, lastSeenSeq int64, isFresh bool, in agent.Input) string {
+func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, lastSeenSeq int64, isFresh bool, in agent.Input, localID string) string {
 	var sections []string
 
 	// Antigravity ACP has no separate system-prompt field on session/new, so
 	// role instructions are prepended on the first turn of a fresh session.
-	if isFresh && !a.IsChat() && a.Spec().LocalAgent == agent.LocalAntigravity {
+	if isFresh && !a.IsChat() && localID == agent.LocalAntigravity {
 		if instr := strings.TrimSpace(a.Instructions()); instr != "" {
 			sections = append(sections, "[Agent Role & Instructions]\n"+instr)
 		}
 	}
 
 	if isFresh {
-		// Include bounded prior conversation history when switching drivers or resuming after restart.
+		// On cold start only replay completed turns of the same runtime.
+		// Do not forward another provider's conversation or unrelated channel
+		// messages to a newly selected CLI.
+		eligible := map[string]bool{}
+		var started string
+		for _, e := range visible {
+			if e.Seq >= turnStartSeq {
+				break
+			}
+			if e.Agent != a.ID() {
+				continue
+			}
+			switch e.Type {
+			case session.TypeTurnStart:
+				started = ""
+				var start agentloop.TurnStart
+				if e.Decode(&start) == nil && start.Model.Provider == "local" && start.Model.Model == localID {
+					started = start.Input
+				}
+			case session.TypeTurnEnd:
+				var end agentloop.TurnEnd
+				if started != "" && e.Decode(&end) == nil && end.InputID == started && end.Status == "completed" {
+					eligible[started] = true
+				}
+				started = ""
+			}
+		}
 		var history []string
+		var includeAnswer bool
 		limitSeq := turnStartSeq
 		for _, e := range visible {
 			if limitSeq > 0 && e.Seq >= limitSeq {
 				break
 			}
 			switch e.Type {
+			case session.TypeTurnStart:
+				if e.Agent == a.ID() {
+					var start agentloop.TurnStart
+					includeAnswer = e.Decode(&start) == nil && eligible[start.Input]
+				}
 			case session.TypeUserMessage:
 				var m session.UserMessage
-				if e.Decode(&m) == nil && m.InputID != in.ID && strings.TrimSpace(m.Text) != "" {
+				if e.Decode(&m) == nil && eligible[m.InputID] && m.InputID != in.ID && strings.TrimSpace(m.Text) != "" {
 					who := "User"
 					if m.From != "" {
 						who = m.From
@@ -347,13 +390,9 @@ func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, last
 				}
 			case session.TypeAssistantMessage:
 				var m session.AssistantMessage
-				if e.Decode(&m) == nil {
+				if includeAnswer && e.Agent == a.ID() && e.Decode(&m) == nil && m.Model.Provider == "local" && m.Model.Model == localID {
 					if txt := strings.TrimSpace(m.Message.Text()); txt != "" {
-						who := "Assistant"
-						if e.Agent != "" && e.Agent != a.ID() {
-							who = e.Agent
-						}
-						history = append(history, fmt.Sprintf("%s: %s", who, txt))
+						history = append(history, "Assistant: "+txt)
 					}
 				}
 			}
@@ -450,6 +489,17 @@ var Plugin = kernel.Register(kernel.Spec{
 		svc := NewService(c, cfg.Dir, idle)
 		c.Defer(svc.CloseAll)
 		agent.Deleted.Listen(c, svc.closeByAgent)
+		agent.Updated.Listen(c, func(sp agent.Spec) {
+			// A running CLI may execute tools without a second host callback.
+			// Drop the entire peer on permission downgrade.
+			mode := sp.Mode
+			if mode == "" {
+				mode = agent.ModeSandbox
+			}
+			svc.retire(func(e *peerEntry) bool {
+				return e.agentID == sp.ID && agent.Stricter(e.mode, mode) != e.mode
+			})
+		})
 		c.GoLoop("localagent/reap", kernel.Supervised(func(ctx context.Context) {
 			t := time.NewTicker(time.Minute)
 			defer t.Stop()

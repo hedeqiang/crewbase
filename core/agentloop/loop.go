@@ -450,20 +450,23 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		TurnEnded.Emit(d, TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in, TurnEnd: TurnEnd{Status: "failed", Error: "could not record input: " + err.Error()}})
 		return
 	}
-	// messages sent in a row join this turn: one reply, not one per message
-	if !in.Resumed {
-		l.join(ctx, a, ss, in, &joined)
-	}
-
-	nameChat(a, in.Text)
-
 	localTarget := a.Spec().LocalAgent
 	if in.LocalAgent != "" && in.Model == nil {
 		localTarget = in.LocalAgent
-	} else if in.Model != nil && in.Model.Provider != "" && in.Model.Provider != "local" {
+	} else if in.Model != nil && in.Model.Provider != "" {
 		localTarget = ""
 	}
+	// External peers consume a single input. Absorbing a queued turn would
+	// lose its prompt on a warm peer and mix authorization boundaries.
+	if localTarget == "" && !in.Resumed {
+		l.join(ctx, a, ss, in, &joined)
+	}
+	nameChat(a, in.Text)
 	if localTarget != "" {
+		if in.Resumed {
+			finish(TurnEnd{Status: "blocked", Error: "本机 Agent 上次执行被中断，请先检查工作区再手动重试。"})
+			return
+		}
 		if in.Remote != "" {
 			finish(TurnEnd{Status: "rejected", Error: "本机 Agent 仅支持在本机目录运行，请先断开 SSH 远端工作区。"})
 			return
@@ -492,11 +495,11 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 		res, runErr := runner.RunTurn(ctx, d, a, ss, in, localTarget)
 		stCount := max(1, res.Steps)
+		if ctx.Err() != nil || errors.Is(runErr, context.Canceled) {
+			finish(TurnEnd{Status: l.stopStatus(parent), Steps: stCount})
+			return
+		}
 		if runErr != nil {
-			if ctx.Err() != nil {
-				finish(TurnEnd{Status: l.stopStatus(parent), Steps: stCount})
-				return
-			}
 			finish(TurnEnd{Status: "failed", Error: runErr.Error(), Steps: stCount, StopReason: res.StopReason})
 			return
 		}
@@ -738,7 +741,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		// a call through call_tool runs (and is recorded) as the tool it names
 		name, args, _ := unwrapCall(tc.Name, tc.Args)
 		c := tools.Call{
-			ID: tc.ID, Name: name, Args: args, Agent: agentID, Session: ss, Remote: in.Remote, SSHStep: state.ssh.SSHStep,
+			OwnerConfirmed: in.OwnerConfirmed && !in.Resumed && in.Remote == "", ID: tc.ID, Name: name, Args: args, Agent: agentID, Session: ss, Remote: in.Remote, SSHStep: state.ssh.SSHStep,
 			Mode: effMode, Workspace: ws, Roots: rw, ReadRoots: ro,
 		}
 		if strings.HasPrefix(in.Tag, "im:") {

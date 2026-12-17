@@ -391,7 +391,7 @@ func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Sessi
 		from = "delegator"
 	}
 	e, err := agentloop.RunInput(ctx, r.c, child, agent.Input{
-		Session: css.ID(), Text: req.Task, AcceptanceCriteria: req.AcceptanceCriteria,
+		Session: css.ID(), Text: req.Task, OwnerConfirmed: req.OwnerConfirmed, AcceptanceCriteria: req.AcceptanceCriteria,
 		Deliverables: req.Deliverables, From: from, Mode: mode, Tag: tag,
 	}, nil)
 	if err != nil {
@@ -672,7 +672,7 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 					return tools.Errorf("worktree is for a temporary sub-agent; leave agent out"), nil
 				}
 				req := subagent.Request{
-					CallID: call.ID, TaskID: strings.TrimPrefix(strings.TrimSpace(a.TaskID), "#"),
+					OwnerConfirmed: call.OwnerConfirmed && !a.Background, CallID: call.ID, TaskID: strings.TrimPrefix(strings.TrimSpace(a.TaskID), "#"),
 					AcceptanceCriteria: a.AcceptanceCriteria, Deliverables: a.Deliverables, Parent: call.Agent, Task: a.Task, Agent: a.Agent, Worktree: a.Worktree,
 					Mode: agent.Stricter(call.Mode, a.Mode), Depth: 1,
 				}

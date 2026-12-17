@@ -65,14 +65,15 @@ func (m *Mounted) check(r *http.Request, params map[string]string) (*Request, er
 	return req, nil
 }
 
-// recheck is how often a held connection is checked again: a demotion or
-// a change of what the person may reach has no event of its own.
-var recheck = 3 * time.Second
-
 // Hold returns a context that ends with ctx, or once the device behind m
 // is kicked (revoked, its member removed) or m no longer passes its
 // checks, so a long-lived connection does not outlast its permission.
 func (m *Mounted) Hold(ctx context.Context) context.Context {
+	return m.hold(ctx, 3*time.Second)
+}
+
+// A demotion or change in access has no event of its own.
+func (m *Mounted) hold(ctx context.Context, recheck time.Duration) context.Context {
 	ctx, cancel := context.WithCancel(ctx)
 	unwatch := m.g.watchKick(m.DeviceID, cancel)
 	go func() {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -29,11 +30,15 @@ type turnSink struct {
 	effMode  string
 	ws       string
 
-	mu        sync.Mutex
-	parts     []llm.Part
-	toolNames map[string]string
-	toolDone  map[string]bool
-	steps     int
+	mu    sync.Mutex
+	parts []llm.Part
+	// Keep an incomplete ASCII word off the live stream. Email addresses,
+	// URLs and tokens commonly span multiple CLI deltas.
+	pending     string
+	pendingType string
+	toolNames   map[string]string
+	toolDone    map[string]bool
+	steps       int
 }
 
 func newTurnSink(c *kernel.Context, disp kernel.Dispatcher, a *agent.Agent, ss *session.Session, in agent.Input, localID string) *turnSink {
@@ -52,7 +57,7 @@ func newTurnSink(c *kernel.Context, disp kernel.Dispatcher, a *agent.Agent, ss *
 }
 
 func (t *turnSink) emitChunk(ctx context.Context, typ, text string) {
-	if text == "" {
+	if text == "" || ctx.Err() != nil {
 		return
 	}
 	t.mu.Lock()
@@ -61,9 +66,22 @@ func (t *turnSink) emitChunk(ctx context.Context, typ, text string) {
 	} else {
 		t.parts = append(t.parts, llm.Part{Type: typ, Text: text})
 	}
+	if t.pendingType == typ {
+		text = t.pending + text
+	}
+	t.pendingType = typ
+	cut := len(text)
+	for cut > 0 && text[cut-1] > ' ' && text[cut-1] < 127 {
+		cut--
+	}
+	t.pending = text[cut:]
 	t.mu.Unlock()
-
-	ch := llm.Chunk{Type: typ, Text: scrubSensitive(text)}
+	// The complete answer (including any pending suffix) is projected by
+	// finalize after redacting the fully assembled parts.
+	if cut == 0 {
+		return
+	}
+	ch := llm.Chunk{Type: typ, Text: scrubSensitive(text[:cut])}
 	out, err := llm.StreamChunk.Run(t.disp, ctx, ch, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
 	if err != nil {
 		return
@@ -164,7 +182,7 @@ func (t *turnSink) finishTool(callID, fallbackName, content string, isErr, denie
 			Content: scrubbed,
 			IsError: isErr || denied,
 		},
-		Denied: denied,
+		Denied: denied, External: true,
 	})
 }
 
@@ -181,68 +199,70 @@ func (t *turnSink) closeOpenTools(cancelled bool) {
 		if cancelled {
 			t.finishTool(item.id, item.name, "已取消", true, false)
 		} else {
-			t.finishTool(item.id, item.name, "已完成", false, false)
+			t.finishTool(item.id, item.name, "未收到工具完成回执", true, false)
 		}
 	}
 }
 
-// isProtectedTarget checks whether targetPath touches ProtectedRoots (.claude,
-// .codex, .gemini, .git/config, .git/hooks, etc.) inside ws.
-func (t *turnSink) isProtectedTarget(targetPath string) bool {
-	if targetPath == "" || t.ws == "" {
-		return false
-	}
-	abs := targetPath
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(t.ws, abs)
-	}
-	abs = filepath.Clean(abs)
-	if agent.IsCLIConfigPath(t.ws, abs) {
-		return true
-	}
-	for _, gp := range agent.GitControlPaths(t.ws) {
-		if agent.UnderFold(abs, gp) {
+// Resolve authority from actual directory boundaries. Never fold the case of
+// an allowed root (a differently cased sibling can exist on Linux), or
+// follow an unverified link when creating missing nested directories.
+func protectedPath(path string) bool {
+	for _, part := range strings.Split(filepath.ToSlash(path), "/") {
+		switch strings.ToLower(part) {
+		case ".git", ".gitmodules", ".ssh", ".gnupg", ".aws", ".config", ".claude.json", ".netrc", ".npmrc":
 			return true
+		}
+		for _, name := range agent.CLIConfigNames {
+			if strings.EqualFold(part, name) {
+				return true
+			}
 		}
 	}
 	return false
 }
 
-// withinAllowedRoots reports whether absPath lies inside ws or the agent's
-// extra roots (write=true checks rw roots only; write=false allows ro roots).
-func (t *turnSink) withinAllowedRoots(targetPath string, write bool) (string, bool) {
-	if targetPath == "" || t.ws == "" {
-		return "", false
+func (t *turnSink) allowedPath(path string, write bool) (root, rel string, ok bool) {
+	if path == "" || t.ws == "" {
+		return "", "", false
 	}
-	abs := targetPath
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(t.ws, abs)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(t.ws, path)
 	}
-	abs = filepath.Clean(abs)
-	if r, err := filepath.EvalSymlinks(abs); err == nil {
-		abs = r
-	} else if parent, perr := filepath.EvalSymlinks(filepath.Dir(abs)); perr == nil {
-		abs = filepath.Join(parent, filepath.Base(abs))
+	path = filepath.Clean(path)
+	if protectedPath(path) {
+		return "", "", false
 	}
-	roots := []string{t.ws}
 	rw, ro := t.a.ExtraRoots()
-	roots = append(roots, rw...)
+	roots := append([]string{t.ws}, rw...)
 	if !write {
 		roots = append(roots, ro...)
 	}
-	for _, root := range roots {
-		if root == "" {
+	for _, dir := range roots {
+		if !filepath.IsAbs(dir) {
 			continue
 		}
-		cleanRoot := filepath.Clean(root)
-		if r, err := filepath.EvalSymlinks(cleanRoot); err == nil {
-			cleanRoot = r
+		name, err := filepath.Rel(dir, path)
+		if err != nil || !filepath.IsLocal(name) {
+			continue
 		}
-		if agent.UnderFold(abs, cleanRoot) {
-			return abs, true
+		if actual, err := filepath.EvalSymlinks(dir); err != nil || actual != dir {
+			return "", "", false
 		}
+		cur := dir
+		for _, part := range strings.Split(name, string(filepath.Separator)) {
+			cur = filepath.Join(cur, part)
+			st, err := os.Lstat(cur)
+			if os.IsNotExist(err) {
+				break
+			}
+			if err != nil || st.Mode()&os.ModeSymlink != 0 {
+				return "", "", false
+			}
+		}
+		return dir, name, true
 	}
-	return abs, false
+	return "", "", false
 }
 
 // askPermission evaluates run-mode guards and routes interactive approvals
@@ -258,13 +278,14 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 		t.finishTool(callID, name, "只读模式下禁止执行写入或命令操作", true, true)
 		return false, false
 	}
-	if category != "read" {
-		for _, p := range targetPaths {
-			if t.isProtectedTarget(p) {
-				name := t.ensureToolCall(callID, toolName, args)
-				t.finishTool(callID, name, "受保护的 CLI 配置或 Git 控制路径禁止修改", true, true)
-				return false, false
-			}
+	if ctx.Err() != nil {
+		return false, false
+	}
+	for _, p := range targetPaths {
+		if protectedPath(p) {
+			name := t.ensureToolCall(callID, toolName, args)
+			t.finishTool(callID, name, "禁止访问受保护的配置或凭据路径", true, true)
+			return false, false
 		}
 	}
 	name := t.ensureToolCall(callID, toolName, args)
@@ -274,13 +295,13 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 	// - workspace writes (non-delete) inside allowed roots are auto-allowed in sandbox/host;
 	// - host mode auto-allows local exec/write/delete, still asks for push/publish and blocks pay.
 	switch {
-	case category == "pay":
+	case category == "pay" || category == "payment":
 		t.finishTool(callID, name, "外部支付操作已被安全策略拦截", true, true)
 		return false, false
-	case category == "read":
+	case category == "read" && len(targetPaths) > 0:
 		allInside := true
 		for _, p := range targetPaths {
-			if _, ok := t.withinAllowedRoots(p, false); !ok {
+			if _, _, ok := t.allowedPath(p, false); !ok {
 				allInside = false
 				break
 			}
@@ -291,7 +312,7 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 	case (mode == agent.ModeSandbox || mode == agent.ModeHost) && category == "write" && len(targetPaths) > 0:
 		allInside := true
 		for _, p := range targetPaths {
-			if _, ok := t.withinAllowedRoots(p, true); !ok {
+			if _, _, ok := t.allowedPath(p, true); !ok {
 				allInside = false
 				break
 			}
@@ -324,7 +345,7 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 		ConfirmRemember: category == "publish",
 	})
 	t.a.SetApprovalWaiting(t.ss.ID(), callID, false)
-	if dec.Outcome != approval.OutcomeAllowedOnce {
+	if dec.Outcome != approval.OutcomeAllowedOnce || ctx.Err() != nil || agent.Stricter(mode, t.a.Mode()) != mode {
 		msg := "操作未获批准"
 		if dec.Message != "" {
 			msg += "：" + dec.Message
@@ -336,6 +357,10 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 }
 
 func (t *turnSink) finalize(ctx context.Context, fallbackText, stopReason string, usage llm.Usage) (agentloop.ExternalTurnResult, error) {
+	if ctx.Err() != nil {
+		t.closeOpenTools(true)
+		return agentloop.ExternalTurnResult{}, ctx.Err()
+	}
 	t.closeOpenTools(false)
 
 	t.mu.Lock()
@@ -357,7 +382,7 @@ func (t *turnSink) finalize(ctx context.Context, fallbackText, stopReason string
 	if !hasText {
 		fb := strings.TrimSpace(scrubSensitive(fallbackText))
 		if fb == "" {
-			fb = "已完成本轮操作。"
+			fb = "本轮未返回文字答复。"
 		}
 		parts = append(parts, llm.Part{Type: "text", Text: fb})
 	}

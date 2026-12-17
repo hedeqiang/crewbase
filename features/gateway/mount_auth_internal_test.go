@@ -69,17 +69,13 @@ func TestAuthorizeMountAppliesTierAndGuard(t *testing.T) {
 }
 
 func TestHeldMountEndsWhenAccessIsLost(t *testing.T) {
-	old := recheck
-	recheck = 20 * time.Millisecond
-	defer func() { recheck = old }()
-
 	hold := func(g *Gateway) context.Context {
 		r := httptest.NewRequest("GET", "/ws/x?token=paired", nil)
 		m, err := g.AuthorizeMount(r, "/api/agents/{id}/x", "POST", map[string]string{"id": "a"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return m.Hold(context.Background())
+		return m.hold(context.Background(), 20*time.Millisecond)
 	}
 	ended := func(ctx context.Context, within time.Duration) bool {
 		select {

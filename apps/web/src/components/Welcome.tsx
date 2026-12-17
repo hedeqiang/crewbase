@@ -84,11 +84,11 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
         ) : sources.length > 0 || enabledLocal.length > 0 ? (
           <div className="wsrc-l wstep-b">
             {enabledLocal.map((la) => (
-              <span key={`la-${la.id}`} className="wchip" title={la.binary}>
+              <button type="button" key={`la-${la.id}`} className="wchip" title={la.binary} onClick={() => void newChat(undefined, undefined, la.id)}>
                 <ProviderMark provider="local" model={la.id} size={14} />
                 <span>{la.name}</span>
                 <span className="muted">{t("la.badge")}</span>
-              </span>
+              </button>
             ))}
             {sources.slice(0, 6).map((s) => (
               <span key={s.id} className="wchip" title={s.id}>

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,7 +137,12 @@ func (s *configStore) get(id string) (AgentInfo, bool) {
 }
 
 func (s *configStore) inspectLocked(b builtinDef) AgentInfo {
-	st := s.data.Agents[b.id]
+	st, configured := s.data.Agents[b.id]
+	// The Claude stdio control channel is not a documented public permission
+	// contract. Require an explicit local opt-in, including after upgrades.
+	if !configured && b.id == agent.LocalClaudeCode {
+		st.Disabled = true
+	}
 	info := AgentInfo{
 		ID:         b.id,
 		Name:       b.name,
@@ -172,7 +178,10 @@ func (s *configStore) update(id string, customPath *string, enabled *bool) (Agen
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cur := s.data.Agents[id]
+	cur, configured := s.data.Agents[id]
+	if !configured && id == agent.LocalClaudeCode {
+		cur.Disabled = true
+	}
 	if customPath != nil {
 		cp := strings.TrimSpace(*customPath)
 		if cp != "" {
@@ -198,13 +207,14 @@ func (s *configStore) update(id string, customPath *string, enabled *bool) (Agen
 	if s.data.Agents == nil {
 		s.data.Agents = map[string]ItemSetting{}
 	}
-	if cur.CustomPath == "" && !cur.Disabled {
-		delete(s.data.Agents, id)
+	next := settingsFile{Agents: maps.Clone(s.data.Agents)}
+	if cur.CustomPath == "" && !cur.Disabled && id != agent.LocalClaudeCode {
+		delete(next.Agents, id)
 	} else {
-		s.data.Agents[id] = cur
+		next.Agents[id] = cur
 	}
 	if s.path != "" {
-		raw, err := json.MarshalIndent(s.data, "", "  ")
+		raw, err := json.MarshalIndent(next, "", "  ")
 		if err != nil {
 			return AgentInfo{}, err
 		}
@@ -215,6 +225,7 @@ func (s *configStore) update(id string, customPath *string, enabled *bool) (Agen
 			return AgentInfo{}, err
 		}
 	}
+	s.data = next
 	return s.inspectLocked(b), nil
 }
 
@@ -262,7 +273,7 @@ func checkExecutable(p string) (string, bool) {
 		clean = r
 	}
 	st, err := os.Stat(clean)
-	if err != nil || st.IsDir() {
+	if err != nil || !st.Mode().IsRegular() {
 		return "", false
 	}
 	if runtime.GOOS != "windows" && st.Mode()&0o111 == 0 {

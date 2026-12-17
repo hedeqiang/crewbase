@@ -343,6 +343,9 @@ function LocalAgentDetail({ item: la, agents }: { item: LocalAgentInfo; agents: 
             </div>
           </div>
 
+          <p className="small muted">{t("la.notice")}</p>
+          {la.id === "claude-code" && <p className="small muted">{t("la.claudeNotice")}</p>}
+
           {(la.loginHint || agents.length > 0) && (
             <div className="pvd-conn">
               {la.loginHint && (

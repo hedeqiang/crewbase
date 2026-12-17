@@ -136,6 +136,10 @@ func newTestRig(t *testing.T) *testRig {
 		return "", exec.ErrNotFound
 	}
 	svc.cfg.mu.Unlock()
+	on := true
+	if _, err := svc.Update(agent.LocalClaudeCode, nil, &on); err != nil {
+		t.Fatal(err)
+	}
 
 	gitSvc, _ := kernel.Lookup[*git.Service](r, git.ServiceKey)
 	return &testRig{
@@ -198,6 +202,9 @@ func TestPassiveConfigCleanEnvAndErrorScrubbing(t *testing.T) {
 	items := store.list()
 	if len(items) != 3 {
 		t.Fatalf("expected 3 builtin items, got %d", len(items))
+	}
+	if item, _ := store.get(agent.LocalClaudeCode); item.Enabled {
+		t.Fatal("experimental driver unexpectedly enabled")
 	}
 	if _, err := os.Stat(canaryOut); err == nil {
 		t.Fatal("passive detection MUST NOT execute the binary")
@@ -372,15 +379,24 @@ func TestFakeCodexAppServerProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if st, _ := a.Status(); st == agent.StatusRunning {
+	// StatusRunning can be set before RunTurn even sees the request.
+	for {
+		if _, err := os.Stat(filepath.Join(a.Workspace(), "waiting-for-interrupt")); err == nil {
 			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("fake CLI did not receive third turn")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	a.Stop()
 	if !agentloop.WaitIdle(a, 5*time.Second) {
 		t.Fatal("codex turn 3 did not stop after a.Stop()")
+	}
+	rig.svc.mu.Lock()
+	defer rig.svc.mu.Unlock()
+	if len(rig.svc.peers) != 0 {
+		t.Fatal("cancelled peer retained for subsequent inputs")
 	}
 }
 
@@ -515,6 +531,11 @@ func TestAuthorizationGuardsAndIsolatedGitWorktree(t *testing.T) {
 		{Text: "hook", Tag: "webhook:github", OwnerConfirmed: true},
 		{Text: "group chat", Tag: "im:feishu"},
 		{Text: "unconfirmed caller", OwnerConfirmed: false},
+		{Text: "[handover] untrusted message"},
+		{Text: "unpaired DM", Personal: "dm:unverified", Tag: "im:gateway:1"},
+		{Text: "other member", Personal: a.PersonalAudience("desktop", "someone-else")},
+		{Text: "no owner", Tag: "subagent:123"},
+		{Text: "replayed", OwnerConfirmed: true, Resumed: true},
 	} {
 		if _, err := rig.svc.RunTurn(ctx, rig.h.Root(), a, ss, bad, agent.LocalCodex); err == nil {
 			t.Fatalf("expected input %+v to be rejected by host-owner guard", bad)
@@ -555,7 +576,7 @@ func TestAuthorizationGuardsAndIsolatedGitWorktree(t *testing.T) {
 // ============================================================================
 
 func runFakeAgyCLI(args []string) {
-	if len(args) != 1 || args[0] != "acp" {
+	if len(args) != 2 || args[0] != "acp" || args[1] != "--sandbox" {
 		fmt.Fprintf(os.Stderr, "expected `agy acp`, got %v\n", args)
 		os.Exit(2)
 	}
@@ -570,6 +591,8 @@ func runFakeAgyCLI(args []string) {
 				}, nil
 			case "session/new":
 				return map[string]any{"sessionId": "acp_sess_fake_1"}, nil
+			case "session/set_mode":
+				return map[string]any{}, nil
 			case "session/prompt":
 				// 1. Stream thought chunk
 				_ = conn.Notify("session/update", map[string]any{
@@ -706,6 +729,7 @@ func runFakeCodexCLI(args []string) {
 				turnID := fmt.Sprintf("turn_%d", n)
 				go func() {
 					if strings.Contains(promptText, "hang until interrupted") {
+						_ = os.WriteFile("waiting-for-interrupt", nil, 0600)
 						<-cancelCh
 						_ = conn.Notify("turn/completed", map[string]any{
 							"turn": map[string]any{"id": turnID, "status": "interrupted"},
@@ -912,5 +936,166 @@ func runFakeClaudeCLI(args []string) {
 			"result":   reply,
 			"usage":    map[string]any{"input_tokens": 210, "output_tokens": 64},
 		})
+	}
+}
+
+func TestApprovalAndIdentityBoundaries(t *testing.T) {
+	opts := []acpPermOption{{OptionID: "all", Kind: "allow_always"}}
+	for _, kind := range []string{"reject_once", "allow_once"} {
+		if pickACPOption(opts, kind) != "" {
+			t.Fatalf("missing %q silently escalated to allow_always", kind)
+		}
+	}
+	if _, cat := mapACPTool("other", "read or write something"); cat == "read" || cat == "write" {
+		t.Fatal("untrusted title determined approval")
+	}
+	if sb, ap := codexPolicyForMode(agent.ModeAsk); sb != "read-only" || ap != "on-request" {
+		t.Fatal(sb, ap)
+	}
+	p := new(codexPeer)
+	res, err := p.onRequest(context.Background(), "item/permissions/requestApproval", nil)
+	data, _ := json.Marshal(res)
+	if err != nil || string(data) != `{"permissions":{},"scope":"turn"}` {
+		t.Fatal(string(data), err)
+	}
+	t.Setenv("SSH_AUTH_SOCK", "/private/agent.sock")
+	t.Setenv("HTTPS_PROXY", "http://someone:secret@localhost:9090")
+	for _, v := range cleanEnv(nil) {
+		if strings.HasPrefix(v, "SSH_AUTH_SOCK=") || strings.Contains(v, "someone:secret") {
+			t.Fatal("child inherited sensitive environment")
+		}
+	}
+	msg := scrubSensitive("owner@example.org https://auth.example.org/device?code=CANARY")
+	if strings.Contains(msg, "@") || strings.Contains(msg, "CANARY") {
+		t.Fatal("leaked account data")
+	}
+	if strings.Contains(formatProcessError(AgentInfo{}, errors.New("bad"), "device code CANARY").Error(), "CANARY") {
+		t.Fatal("stderr escaped")
+	}
+}
+
+func TestACPRejectsWrongSessionAndLinkedPaths(t *testing.T) {
+	rig := newTestRig(t)
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := rig.agents.Create(agent.Spec{Name: "Guard", SharedWorkspace: dir, Mode: agent.ModeSandbox, LocalAgent: agent.LocalAntigravity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	sink := newTurnSink(rig.h.Root(), rig.h.Root(), a, ss, agent.Input{}, agent.LocalAntigravity)
+	p := &agyPeer{sessionID: "current", curCtx: context.Background(), curSink: sink}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "future"), filepath.Join(dir, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ sid, path string }{
+		{"stale", "wrong.txt"}, {"current", "link/missing/sub/file"}, {"current", "dangling"}, {"current", ".git/config"}, {"current", ".codex/auth.json"}, {"current", ".agents/hooks.json"},
+	} {
+		raw, _ := json.Marshal(acpWriteParams{SessionID: tc.sid, Path: tc.path, Content: "blocked"})
+		if _, err := p.onRequest(context.Background(), "fs/write_text_file", raw); err == nil {
+			t.Errorf("allowed %+v", tc)
+		}
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) > 0 {
+		t.Fatal("created files outside workspace")
+	}
+	if err := os.WriteFile(filepath.Join(outside, "old"), []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(filepath.Join(outside, "old"), filepath.Join(dir, "hardlink")); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.writeFile(context.Background(), dir, "hardlink", "changed"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(outside, "old")); string(b) != "original" {
+		t.Fatal("hardlink changed outside file")
+	}
+}
+
+func TestIsolationFailurePreservesBinding(t *testing.T) {
+	rig := newTestRig(t)
+	a, err := rig.agents.Create(agent.Spec{Name: "Writer", LocalAgent: agent.LocalCodex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := a.Workspace()
+	dir := t.TempDir()
+	cmd := exec.Command("git", "init", "-q", dir)
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rig.gitSvc.BindAgent(context.Background(), a, dir, ""); err == nil {
+		t.Fatal("unborn HEAD silently downgraded isolation")
+	}
+	if a.Workspace() != before || a.OriginProjectDir() != "" {
+		t.Fatal("failed binding changed active workspace")
+	}
+	if err := rig.gitSvc.BindAgent(context.Background(), a, dir, agent.WorktreeShared); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDisableDuringApproval(t *testing.T) {
+	rig := newTestRig(t)
+	a, err := rig.agents.Create(agent.Spec{Name: "Disable", Mode: agent.ModeAsk, LocalAgent: agent.LocalCodex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Enqueue(agent.Input{Text: "first codex turn", OwnerConfirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	waitForPendingApproval(t, rig.inbox)
+	off := false
+	if _, err := rig.svc.Update(agent.LocalCodex, nil, &off); err != nil {
+		t.Fatal(err)
+	}
+	if !agentloop.WaitIdle(a, 5*time.Second) {
+		t.Fatal("disabled agent did not stop")
+	}
+	if len(rig.inbox.Pending()) != 0 {
+		t.Fatal("approval survived revocation")
+	}
+}
+
+func TestPromptReplayStaysWithCompletedDriver(t *testing.T) {
+	rig := newTestRig(t)
+	a, err := rig.agents.Create(agent.Spec{Name: "Replay", LocalAgent: agent.LocalCodex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	for _, tc := range []struct{ id, driver, status string }{
+		{"codex_history", agent.LocalCodex, "completed"},
+		{"private_history", agent.LocalAntigravity, "completed"},
+		{"incomplete_history", agent.LocalCodex, "failed"},
+	} {
+		ref := llm.ModelRef{Provider: "local", Model: tc.driver}
+		_, _ = ss.Append(session.TypeUserMessage, "", session.UserMessage{InputID: tc.id, Text: tc.id})
+		_, _ = ss.Append(session.TypeTurnStart, a.ID(), agentloop.TurnStart{Input: tc.id, Model: ref})
+		_, _ = ss.Append(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Model: ref, Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "text", Text: "answer_" + tc.id}}}})
+		_, _ = ss.Append(session.TypeTurnEnd, a.ID(), agentloop.TurnEnd{InputID: tc.id, Status: tc.status})
+	}
+	got := buildTurnPrompt(a, ss.Events(), ss.LastSeq()+1, 0, true, agent.Input{ID: "current", Text: "now"}, agent.LocalCodex)
+	if !strings.Contains(got, "answer_codex_history") || strings.Contains(got, "private_history") || strings.Contains(got, "incomplete_history") {
+		t.Fatalf("unexpected replay: %s", got)
+	}
+}
+
+func TestCodexFiltersUnrelatedEvents(t *testing.T) {
+	p := &codexPeer{threadID: "main"}
+	for _, event := range []string{`{"threadId":"child"}`, `{"threadId":"main","turnId":"stale"}`, `{"turn":{"id":"stale"}}`} {
+		if p.matchesTurn(json.RawMessage(event), "current") {
+			t.Fatalf("accepted %s", event)
+		}
+	}
+	if !p.matchesTurn(json.RawMessage(`{"threadId":"main","turn":{"id":"current"}}`), "current") {
+		t.Fatal("ignored current turn")
 	}
 }

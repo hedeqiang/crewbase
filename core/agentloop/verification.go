@@ -167,7 +167,7 @@ func checkEvidence(in agent.Input, answer string, events []session.Event, worksp
 				denied = true
 				continue
 			}
-			if r.Parked {
+			if r.Parked || r.External {
 				continue
 			}
 			c, ok := calls[r.CallID]

@@ -38,6 +38,11 @@ func TestVerificationRequiresObservedEffects(t *testing.T) {
 	if v.Passed || len(v.Missing) != 4 {
 		t.Fatalf("accepted claim or background job %+v", v)
 	}
+	add(session.TypeToolCall, session.ToolCallData{Call: llm.ToolCall{ID: "cli", Name: "bash", Args: json.RawMessage(`{"command":"go test ./..."}`)}})
+	add(session.TypeToolResult, session.ToolResultData{External: true, ToolResult: llm.ToolResult{CallID: "cli", Name: "bash"}})
+	if checkEvidence(agent.Input{AcceptanceCriteria: []string{"test:go test ./..."}}, "", events, root, nil).Passed {
+		t.Fatal("external report treated as independent verification")
+	}
 	tool("3", "bash", `{"command":"go test ./..."}`, false)
 	tool("4", "send_message", `{}`, false)
 	tool("5", "write_file", `{"path":"report"}`, false)
