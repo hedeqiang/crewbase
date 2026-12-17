@@ -5,9 +5,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/notify"
+	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/alerts"
@@ -163,6 +166,62 @@ func TestRetiredCardCannotDecidePendingDesktopRequest(t *testing.T) {
 	if !e.Inbox.DecidePending(req, approval.Decision{Outcome: approval.OutcomeRejected, By: "desktop"}) || imtest.Recv(t, done).Outcome != approval.OutcomeRejected {
 		t.Fatal("desktop lost request")
 	}
+}
+
+func TestApprovalReminderRespectsTeam(t *testing.T) {
+	e := imtest.New(t)
+	a := e.Agent("Kai")
+	f, _ := start(t, e, map[string]any{"team": agent.DefaultTeam, "approvals": false})
+	n := notify.Notification{Kind: notify.KindNeedsYou, Agent: a.ID(), Session: a.Spec().Session, Body: "deploy"}
+	e.Notify.Send(t.Context(), n)
+	if posts := f.Posts(); len(posts) != 1 || posts[0].Msg.Body != n.Body {
+		t.Fatal("notification-only gateway missed its team's reminder")
+	}
+	if err := a.Update(func(s *agent.Spec) { s.Team = "other" }); err != nil {
+		t.Fatal(err)
+	}
+	e.Notify.Send(t.Context(), n)
+	if len(f.Posts()) != 1 {
+		t.Fatal("reminder sent outside the agent's team")
+	}
+}
+
+func TestQueuedApprovalRechecksTeam(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := imtest.New(t)
+		if _, err := e.Host.Load(alerts.Plugin, kernel.LoadOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		a := e.Agent("Kai")
+		f, g := start(t, e, map[string]any{"team": agent.DefaultTeam})
+		// Use up the initial burst so the card queues for three seconds.
+		for range 5 {
+			if _, err := g.Test(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := len(f.Posts())
+		done := e.RunTool(a, "deploy")
+		req := e.WaitPending(1)[0]
+		// The fallback reminder queues two seconds after the card.
+		time.Sleep(2500 * time.Millisecond)
+		synctest.Wait()
+		if g.Status().Pending != 1 {
+			t.Fatal("card did not queue")
+		}
+		if err := a.Update(func(s *agent.Spec) { s.Team = "other" }); err != nil {
+			t.Fatal(err)
+		}
+		// Let both the card and the plain-text reminder clear the limiter.
+		time.Sleep(8 * time.Second)
+		synctest.Wait()
+		if got := f.Posts()[before:]; len(got) != 0 {
+			t.Errorf("approval sent outside the agent's team: %+v", got)
+		}
+		if !e.Inbox.DecidePending(req, approval.Decision{Outcome: approval.OutcomeRejected}) || imtest.Recv(t, done).Outcome != approval.OutcomeRejected {
+			t.Fatal("desktop lost request")
+		}
+	})
 }
 
 func TestIMReviewsStayInOriginRoom(t *testing.T) {

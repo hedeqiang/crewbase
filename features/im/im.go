@@ -869,11 +869,18 @@ func (ch channel) Send(ctx context.Context, n notify.Notification) error {
 	if !n.Urgent && g.cfg.QuietHours.Active(g.now()) {
 		return nil
 	}
-	// An approval card already carries the buttons for this request.
-	if n.Kind == notify.KindNeedsYou && g.cfg.approvals() && g.awaitCard(ctx, n.Agent, n.Session, 2*time.Second) {
-		return nil
+	m := Message{Title: n.Title, Body: n.Body, Agent: g.agentName(n.Agent)}
+	if n.Kind == notify.KindNeedsYou && (n.Agent != "" || n.Session != "") {
+		// A plain reminder can carry the same summary as the approval card.
+		// Keep it in scope even on notification-only gateways.
+		req := approval.Request{Agent: n.Agent, Session: n.Session}
+		if !g.approvable(req) || (g.cfg.approvals() && g.awaitCard(ctx, n.Agent, n.Session, 2*time.Second)) {
+			return nil
+		}
+		_, err := g.postReview(ctx, req, m)
+		return err
 	}
-	_, err := g.Post(ctx, Message{Title: n.Title, Body: n.Body, Agent: g.agentName(n.Agent)})
+	_, err := g.Post(ctx, m)
 	return err
 }
 
@@ -1008,6 +1015,16 @@ func (g *Gateway) approvable(req approval.Request) bool {
 	return seen || g.cfg.Team == ""
 }
 
+// Team membership and pairings can change while waiting for a rate limit.
+func (g *Gateway) postReview(ctx context.Context, req approval.Request, m Message) (Ref, error) {
+	return g.postChecked(ctx, m, func() error {
+		if g.c.Context().Err() != nil || !g.approvable(req) {
+			return errors.New("im: review no longer authorized in this chat")
+		}
+		return nil
+	})
+}
+
 func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.Decision, bool) {
 	if g.c.Context().Err() != nil || !g.approvable(req) {
 		return approval.Decision{}, false
@@ -1030,7 +1047,7 @@ func (g *Gateway) respond(ctx context.Context, req approval.Request) (approval.D
 	}()
 
 	card := ApprovalCard(req, g.agentName(req.Agent), tok)
-	ref, err := g.Post(ctx, card)
+	ref, err := g.postReview(ctx, req, card)
 	if err != nil {
 		if ctx.Err() == nil {
 			g.log.Warn("post approval card", "err", err.Error())
