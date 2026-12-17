@@ -986,7 +986,7 @@ func querySQL(ctx context.Context, pools *sqlPoolCache, conn ResolvedConn, req Q
 		DurationMs:     time.Since(start).Milliseconds(),
 	}
 	if truncated {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("Result truncated at %d rows. Use SQL aggregation (SUM/COUNT/GROUP BY) or export_file instead of summing a truncated sample.", maxRows))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("Result truncated at %d rows. Use SQL aggregation (SUM/COUNT/GROUP BY) instead of summing a truncated sample.", maxRows))
 	}
 
 	// Optional EXPLAIN plan

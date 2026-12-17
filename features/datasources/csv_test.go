@@ -218,3 +218,30 @@ func TestQueryWithTrailingCommentRuns(t *testing.T) {
 		}
 	}
 }
+
+// export_file writes the rows the query returned. When those were cut at the
+// row cap, the result must not suggest the file is the way round the cap.
+func TestExportOfATruncatedResultSaysTheFileIsPartial(t *testing.T) {
+	svc, cfg := newScoresSource(t, "1\n2\n3\n4\n5\n")
+	ws := t.TempDir()
+	res, err := svc.ExecuteQuery(t.Context(), cfg.ID, QueryRequest{Query: "SELECT score FROM stats", Limit: 3, ExportFile: "out/scores.csv"}, "agent:a", "", "", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(ws, "out", "scores.csv"))
+	if err != nil || string(raw) != "score\n1\n2\n3\n" {
+		t.Fatalf("file %q, %v", raw, err)
+	}
+	all := strings.Join(res.Warnings, "\n")
+	if !res.Truncated || !strings.Contains(all, "out/scores.csv holds only these 3 rows") {
+		t.Fatalf("warnings: %v", res.Warnings)
+	}
+	if strings.Contains(all, "or export_file instead") {
+		t.Fatalf("a truncated result still offers export_file as the way to all rows: %v", res.Warnings)
+	}
+	// a complete result: the file is complete, nothing to add
+	res, err = svc.ExecuteQuery(t.Context(), cfg.ID, QueryRequest{Query: "SELECT score FROM stats", ExportFile: "out/all.csv"}, "agent:a", "", "", ws)
+	if err != nil || res.Truncated || len(res.Warnings) != 0 || res.ExportedPath != "out/all.csv" {
+		t.Fatalf("complete export: %+v %v", res, err)
+	}
+}

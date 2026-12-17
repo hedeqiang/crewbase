@@ -665,6 +665,11 @@ func (s *Service) executeSnapshot(ctx context.Context, cfg DataSourceConfig, req
 			res.Warnings = append(res.Warnings, "CSV export failed: "+expErr.Error())
 		} else {
 			res.ExportedPath = exported
+			// The file holds what was returned, not what matched. Said
+			// outright, or a sum computed from it passes for the total.
+			if res.Truncated {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("%s holds only these %d rows, not the full result: it is cut at the same row cap. Compute totals with aggregation in the query, or export in several queries over narrower ranges.", exported, len(res.Rows)))
+			}
 		}
 	}
 	return res, nil

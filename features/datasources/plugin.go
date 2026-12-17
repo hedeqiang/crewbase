@@ -380,7 +380,7 @@ func (s *Service) agentTools() []*tools.Tool {
 		s.describeTool(),
 		{
 			Name:        "ds_query",
-			Description: "Execute a strictly read-only SQL query (MySQL, PostgreSQL, ClickHouse, SQLite/CSV), Elasticsearch JSON Query DSL, or Aliyun SLS log search / SQL analytics (`* | SELECT ...`). PII columns are automatically masked. Optionally set export_file to save the full masked result as a CSV in your workspace.",
+			Description: "Execute a strictly read-only SQL query (MySQL, PostgreSQL, ClickHouse, SQLite/CSV), Elasticsearch JSON Query DSL, or Aliyun SLS log search / SQL analytics (`* | SELECT ...`). PII columns are automatically masked. Optionally set export_file to save the returned rows (masked, cut at the same row cap) as a CSV in your workspace.",
 			Params: tools.Schema(map[string]any{
 				"datasource": tools.Prop("string", "Data source ID or name."),
 				"title":      tools.Prop("string", "Short user-facing title for this result in the user's language. Describe the metric or records and what distinguishes this query. Omit sensitive values. Display only, never part of the query."),
