@@ -233,6 +233,14 @@ func (r Routine) payload() (json.RawMessage, error) {
 	return json.Marshal(r)
 }
 
+// modeErr says why a routine cannot use mode m.
+func modeErr(m string) error {
+	if m == agent.ModeHost {
+		return errors.New("routines cannot run in host mode")
+	}
+	return fmt.Errorf("unknown mode %q: a routine runs in sandbox, ask or read-only mode", m)
+}
+
 // Create adds a routine.
 func (s *Service) Create(r Routine) (Routine, error) {
 	if strings.TrimSpace(r.Name) == "" || strings.TrimSpace(r.Prompt) == "" {
@@ -252,7 +260,7 @@ func (s *Service) Create(r Routine) (Routine, error) {
 		return r, err
 	}
 	if _, err := modeOf(r.Mode); err != nil {
-		return r, errors.New("routines cannot run in host mode")
+		return r, modeErr(r.Mode)
 	}
 	if r.Schedule != "webhook" {
 		if _, err := schedule.Parse(r.Schedule); err != nil {
@@ -334,7 +342,7 @@ func (s *Service) Update(id string, fn func(*Routine)) (Routine, error) {
 		}
 		mode, err := modeOf(cur.Mode)
 		if err != nil {
-			return errors.New("routines cannot run in host mode")
+			return modeErr(cur.Mode)
 		}
 		cur.Mode = mode
 		if cur.Model != before.Model {

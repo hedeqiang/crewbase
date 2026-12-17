@@ -60,3 +60,25 @@ func TestRunNowWhileRunningIsRefused(t *testing.T) {
 	}
 	agentloop.WaitIdle(otto, 3*time.Second)
 }
+
+func TestUnknownModeIsNamed(t *testing.T) {
+	h := restartHost(t, t.TempDir())
+	t.Cleanup(h.Close)
+	r := h.Root()
+	svc := kernel.Use[*routines.Service](r, routines.ServiceKey)
+	otto, _ := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Otto"})
+	_, err := svc.Create(routines.Routine{Name: "x", Agent: otto.ID(), Prompt: "p", Schedule: "daily 09:00", Mode: "bogus"})
+	if err == nil || strings.Contains(err.Error(), "host") || !strings.Contains(err.Error(), `"bogus"`) {
+		t.Fatalf("unknown mode: %v", err)
+	}
+	if _, err := svc.Create(routines.Routine{Name: "x", Agent: otto.ID(), Prompt: "p", Schedule: "daily 09:00", Mode: agent.ModeHost}); err == nil || !strings.Contains(err.Error(), "host mode") {
+		t.Fatalf("host mode: %v", err)
+	}
+	rt, err := svc.Create(routines.Routine{Name: "x", Agent: otto.ID(), Prompt: "p", Schedule: "daily 09:00", Mode: agent.ModeReadOnly})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Update(rt.ID, func(x *routines.Routine) { x.Mode = "bogus" }); err == nil || strings.Contains(err.Error(), "host") {
+		t.Fatalf("unknown mode on edit: %v", err)
+	}
+}
