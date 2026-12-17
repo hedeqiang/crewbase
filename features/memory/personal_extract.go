@@ -110,7 +110,8 @@ func extractNotes(text string, now time.Time, primary bool) []personalItem {
 		case personalDecision.MatchString(said) && !notDecision.MatchString(said):
 			item.Kind, item.Text = "decision", note
 		case personalFact.MatchString(note) && !notFact.MatchString(said) && (note == said || keeps(note, said)):
-			item.Kind, item.Text = "fact", note
+			// what is kept is the statement, not the instruction to keep it
+			item.Kind, item.Text = "fact", said
 		default:
 			continue
 		}
