@@ -21,6 +21,11 @@ func TestRoutineModelOverride(t *testing.T) {
 		t.Fatal(code, view)
 	}
 	id := view["id"].(string)
+	// a routine's model must be one its provider lists
+	mockAd, _ := kernel.Use[*llm.Registry](e.h.Root(), llm.ServiceKey).Get("mock")
+	for _, m := range []string{"first", "vendor/second@500k"} {
+		mockAd.(*mock.Adapter).AddModel(llm.ModelInfo{ID: m, Enabled: true})
+	}
 	create := map[string]any{"name": "Status", "agent": id, "prompt": "Check", "schedule": "every 24h", "model": "mock/first@low"}
 	code, rt := e.do(t, tok, "POST", "/api/routines", create)
 	if code != 200 || rt["model"] != create["model"] {
@@ -88,6 +93,7 @@ func TestRoutineModelOverride(t *testing.T) {
 	}
 
 	// A queued override cannot bypass a later switch to local-only models.
+	m.AddModel(llm.ModelInfo{ID: "third", Enabled: true})
 	patch(map[string]any{"model": "mock/third"}, "mock/third")
 	a.Pause()
 	run()
