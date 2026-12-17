@@ -23,6 +23,26 @@ export function focusables(el: HTMLElement): HTMLElement[] {
   return Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((x) => (x.tabIndex >= 0 && x.offsetParent !== null) || x === document.activeElement);
 }
 
+// A menu's box → the button that opened it. What had focus inside a menu
+// (the item that was chosen) is gone once the menu closes, so whoever wants
+// to give focus back to it later (a dialog that item opened) asks here for
+// the button instead. Lives here so Popover imports Dialog, not both ways.
+const menuAnchors = new WeakMap<Element, HTMLElement>();
+
+/** Records the button a menu was opened from (Popover, while it is open). */
+export function setMenuAnchor(menu: Element, anchor: HTMLElement) {
+  menuAnchors.set(menu, anchor);
+}
+
+/** The button that opened the menu el sits in, if it sits in one. */
+export function menuAnchorOf(el: Element | null): HTMLElement | null {
+  for (let n = el; n; n = n.parentElement) {
+    const a = menuAnchors.get(n);
+    if (a) return a;
+  }
+  return null;
+}
+
 export type DialogProps = {
   onClose: () => void;
   children: ReactNode;
@@ -87,6 +107,10 @@ export function Dialog({ onClose, children, className, scrimClassName, scrim = "
   // what had focus before it opened (read while rendering, before a field
   // inside takes focus with autoFocus)
   const [opener] = useState(() => (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null));
+  // opened from a menu item: the item goes away with its menu, so the
+  // button that opened the menu stands in for it (looked up now, while the
+  // item is still in its menu)
+  const [behind] = useState(() => menuAnchorOf(opener));
   // focus in on open, back to the opener on close
   useLayoutEffect(() => {
     const el = box.current;
@@ -103,9 +127,10 @@ export function Dialog({ onClose, children, className, scrimClassName, scrim = "
       // only when focus was inside (or lost with it): never steal it from
       // what the person moved to meanwhile
       const now = document.activeElement;
-      if (opener && opener.isConnected && (!now || now === document.body || el.contains(now))) opener.focus({ preventScroll: true });
+      const to = opener?.isConnected ? opener : behind?.isConnected ? behind : null;
+      if (to && (!now || now === document.body || el.contains(now))) to.focus({ preventScroll: true });
     };
-  }, [opener]);
+  }, [opener, behind]);
 
   // a title rendered later (after loading) still names the dialog
   const [named, setNamed] = useState(false);
@@ -129,6 +154,10 @@ export function Dialog({ onClose, children, className, scrimClassName, scrim = "
     if (e.key !== "Tab") return;
     const el = box.current;
     if (!el) return;
+    // Tab pressed in a menu opened from the dialog (a portal: the event
+    // still bubbles here) is the menu's: focus must not be pulled back in
+    const at = document.activeElement;
+    if (at && !el.contains(at) && at.closest(".menu[role=menu]")) return;
     const f = focusables(el);
     if (f.length === 0) {
       e.preventDefault();

@@ -178,6 +178,8 @@ function Shell() {
       if (e.key === "Tab") {
         // a <Dialog> keeps Tab inside itself (Dialog.tsx): not trapped twice
         if (el?.closest?.("[data-focus-trap]")) return;
+        // Tab moving inside an open menu (a popover with fields) is the menu's
+        if (document.activeElement?.closest(".menu[role=menu]")) return;
         // focus stays in the topmost dialog
         const dlgs = Array.from(document.querySelectorAll<HTMLElement>(MODAL_SELECTOR));
         const dlg = dlgs[dlgs.length - 1];

@@ -113,7 +113,8 @@ export function ModelPicker({
         if (e.key === "ArrowRight" || e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           setSub(which);
-          requestAnimationFrame(() => (document.querySelector(".menu.flyout input, .menu.flyout button") as HTMLElement | null)?.focus());
+          // the search, else the first choice (not the back row shown on phones)
+          requestAnimationFrame(() => (document.querySelector<HTMLElement>(".menu.flyout [data-autofocus]") ?? document.querySelector<HTMLElement>(".menu.flyout button.mi:not(.flback):not(:disabled)"))?.focus());
         }
       }}
     >

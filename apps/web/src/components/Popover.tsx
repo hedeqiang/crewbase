@@ -1,6 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { isComposing } from "../ime";
+import { focusables, setMenuAnchor } from "./Dialog";
+
+// with one of these inside, a popover is a small form, not a plain menu
+const FIELD = "input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=file]), textarea, select, [contenteditable]:not([contenteditable=false])";
 
 interface Props {
   anchor: HTMLElement | null;
@@ -91,6 +95,11 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
     };
   }, [open]);
 
+  // a dialog opened from one of the items returns focus to the button
+  useLayoutEffect(() => {
+    if (open && anchor && ref.current) setMenuAnchor(ref.current, anchor);
+  }, [open, anchor]);
+
   // autoFocus runs while the menu is still hidden for measuring, and a
   // hidden field cannot take focus: [data-autofocus] gets it once placed
   const placed = pos !== null;
@@ -117,10 +126,53 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
       }
       if (menuArrowKey(e, ref.current, anchor)) e.preventDefault();
     };
+    // The menu is a portal at the end of the page, so Tab would walk out of
+    // it into nothing while it stays open. A plain menu closes and Tab goes
+    // on from its button; one with fields keeps Tab inside, and closes back
+    // onto its button when Tab would leave. Heard while capturing, so a
+    // dialog's own Tab handling sees focus already on the button.
+    const tab = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || isComposing(e)) return;
+      const root = ref.current;
+      if (!root) return;
+      const at = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const within = !!at && root.contains(at);
+      // focus starts on the button; it is on nothing when what had it went away (a submenu closed)
+      const outside = !at || at === document.body || !!anchor?.contains(at);
+      if (!within && !outside) return;
+      const toAnchor = () => {
+        if (!anchor?.contains(at)) anchor?.focus({ preventScroll: true });
+      };
+      if (!root.querySelector(FIELD)) {
+        toAnchor();
+        onClose();
+        return;
+      }
+      const f = focusables(root);
+      if (outside) {
+        // forward from the button: into the fields; backward: away
+        if (e.shiftKey || f.length === 0) {
+          toAnchor();
+          onClose();
+        } else {
+          e.preventDefault();
+          f[0].focus();
+        }
+        return;
+      }
+      const i = at ? f.indexOf(at) : -1;
+      if (i === -1 || (e.shiftKey ? i === 0 : i === f.length - 1)) {
+        e.preventDefault();
+        toAnchor();
+        onClose();
+      }
+    };
     document.addEventListener("pointerdown", down, true);
+    document.addEventListener("keydown", tab, true);
     document.addEventListener("keydown", key, false);
     return () => {
       document.removeEventListener("pointerdown", down, true);
+      document.removeEventListener("keydown", tab, true);
       document.removeEventListener("keydown", key, false);
     };
   }, [open, anchor, onClose]);

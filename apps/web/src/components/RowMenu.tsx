@@ -108,6 +108,9 @@ export function RowMenuHost() {
         e.preventDefault();
         e.stopPropagation();
         shut();
+      } else if (e.key === "Tab") {
+        // the menu is a portal: Tab goes on from the row, not out of the page
+        shut();
       } else if (menuArrowKey(e, ref.current, from.current)) e.preventDefault();
     };
     window.addEventListener("mousedown", close);
