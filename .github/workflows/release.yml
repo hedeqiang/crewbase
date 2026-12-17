@@ -20,6 +20,19 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag of a draft to rebuild with this workflow
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  RELEASE_REF: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
 
 permissions:
   contents: write
@@ -30,12 +43,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_REF }}
+      - name: Allow manual rebuilds only for unpublished drafts
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)" = true
       - name: Check the version
         run: |
-          test "$GITHUB_REF_NAME" = "v$(jq -r .version apps/desktop/mygo.json)"
+          test "$RELEASE_TAG" = "v$(jq -r .version apps/desktop/mygo.json)"
           test "$(jq -r .version apps/web/package.json)" = "$(jq -r .version apps/desktop/mygo.json)" || { echo "::error::apps/web/package.json version differs from apps/desktop/mygo.json"; exit 1; }
       - name: Check the changelog
-        run: grep -qE "^## \[?${GITHUB_REF_NAME#v}\]?( |$)" CHANGELOG.md
+        run: grep -qE "^## \[?${RELEASE_TAG#v}\]?( |$)" CHANGELOG.md
       - name: Check the update key
         env:
           KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
@@ -44,7 +66,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
+          v="${RELEASE_TAG#v}"
           # release notes: the version's CHANGELOG section, then how to install
           awk -v v="$v" '
             $0 ~ "^## \\[?" v "\\]?( |$)" { on = 1; next }
@@ -70,13 +92,13 @@ jobs:
           已安装的客户端会自动更新。
           NOTES
           sed -i 's/^          //' notes.md
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             prerelease=""
-            case "$GITHUB_REF_NAME" in *-*) prerelease="--prerelease" ;; esac
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "Crewbase $GITHUB_REF_NAME" --notes-file notes.md $prerelease
+            case "$RELEASE_TAG" in *-*) prerelease="--prerelease" ;; esac
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "Crewbase $RELEASE_TAG" --notes-file notes.md $prerelease
           else
-            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+            gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
           fi
 
   web:
@@ -86,6 +108,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_REF }}
       - uses: pnpm/action-setup@v4
         with:
           version: 10
@@ -116,6 +140,8 @@ jobs:
         arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_REF }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -148,6 +174,8 @@ jobs:
         arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_REF }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -167,7 +195,7 @@ jobs:
       - name: Upload desktop assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/upload-desktop.sh "${{ matrix.platform }}-${{ matrix.arch }}"
+        run: GITHUB_REF_NAME="$RELEASE_TAG" bash .github/scripts/upload-desktop.sh "${{ matrix.platform }}-${{ matrix.arch }}"
       - uses: actions/upload-artifact@v7
         with:
           name: sums-desktop-${{ matrix.platform }}-${{ matrix.arch }}
@@ -181,6 +209,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_REF }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -221,14 +251,16 @@ jobs:
         run: |
           bash .github/scripts/mygo-universal.sh -sign "$SIGN_IDENTITY"
           app=apps/desktop/build/darwin-universal/Crewbase.app
+          archs=$(lipo "$app/Contents/MacOS/Crewbase" -archs)
+          echo "Packaged architectures: $archs"
           for arch in arm64 x86_64; do
-            lipo -verify_arch "$arch" "$app/Contents/MacOS/Crewbase"
+            [[ " $archs " == *" $arch "* ]] || { echo "::error::Missing $arch"; exit 1; }
           done
           codesign --verify --strict "$app"
       - name: Upload desktop assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/upload-desktop.sh darwin-universal
+        run: GITHUB_REF_NAME="$RELEASE_TAG" bash .github/scripts/upload-desktop.sh darwin-universal
       - uses: actions/upload-artifact@v7
         with:
           name: sums-desktop-darwin-universal
@@ -247,6 +279,8 @@ jobs:
         arch: [amd64, arm64]
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_REF }}
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -261,7 +295,7 @@ jobs:
           GOOS: ${{ matrix.platform }}
           GOARCH: ${{ matrix.arch }}
         run: |
-          v="${GITHUB_REF_NAME#v}"
+          v="${RELEASE_TAG#v}"
           ext=""
           if [ "$GOOS" = windows ]; then ext=".exe"; fi
           dir="crewbase-cli-$v-$GOOS-$GOARCH"
@@ -284,7 +318,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE: ${{ steps.cli.outputs.archive }}
-        run: gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber "$ARCHIVE"
+        run: gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber "$ARCHIVE"
       - uses: actions/upload-artifact@v7
         with:
           name: sums-cli-${{ matrix.platform }}-${{ matrix.arch }}
@@ -298,6 +332,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.RELEASE_REF }}
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -309,7 +345,7 @@ jobs:
         id: tags
         run: |
           repo="ghcr.io/${GITHUB_REPOSITORY,,}"
-          v="${GITHUB_REF_NAME#v}"
+          v="${RELEASE_TAG#v}"
           tags="$repo:$v"
           chromium="$repo:$v-chromium"
           case "$v" in *-*) ;; *) tags="$tags,$repo:latest"; chromium="$chromium,$repo:chromium" ;; esac
@@ -347,10 +383,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          v="${GITHUB_REF_NAME#v}"
+          v="${RELEASE_TAG#v}"
           cli="crewbase-cli-$v-checksums.txt"
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets > assets.json
-          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern 'update-*.json' --dir m
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets > assets.json
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'update-*.json' --dir m
 
           # Compare the builders' local hashes against every uploaded package.
           # Ignore old checksum lists if this is a rerun of the same draft.
@@ -372,16 +408,16 @@ jobs:
               .version == $v and uploaded and (.deltas | length) <= 1 and all(.deltas[]?; uploaded)
             ' "m/update-$target.json" || { echo "::error::Invalid update for $target"; exit 1; }
           done
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS "$cli"
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber SHA256SUMS "$cli"
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
+        run: gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false
 
   # Casks/crewbase.rb in hedeqiang/homebrew-tap follows each release
   homebrew:
     needs: [publish]
     uses: ./.github/workflows/homebrew.yml
     with:
-      tag: ${{ github.ref_name }}
+      tag: ${{ inputs.tag || github.ref_name }}
     secrets: inherit
