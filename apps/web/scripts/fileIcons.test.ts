@@ -28,6 +28,16 @@ test("specific names, compound extensions and dotfiles take precedence", () => {
   }
 });
 
+test("Markdown keeps its icon across special filenames and compound suffixes", () => {
+  const md = resolve("notes.md");
+  assert.notEqual(md, catalog.fallback);
+  for (const path of ["README.md", "docs/CHANGELOG.MD", "AGENTS.md", "CLAUDE.md", "a.prompt.md", "guide.markdown", "intro.mdown"]) {
+    assert.equal(resolve(path), md, path);
+  }
+  assert.notEqual(resolve("post.mdx"), catalog.fallback);
+  assert.notEqual(resolve("post.mdx"), md);
+});
+
 test("language, image, document, archive, media and configuration files have artwork", () => {
   for (const file of ["main.py", "run.sh", "data.json", "app.tsx", "main.go", "main.rs", "Main.java",
     "index.php", "config.yml", "README.md", "Dockerfile", "Makefile", ".gitignore", "go.mod",

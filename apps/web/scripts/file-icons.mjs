@@ -37,6 +37,9 @@ export function buildFileIcons() {
     }
     for (const [group, index] of [["fileNames", names], ["fileExtensions", extensions]]) {
       for (const [key, id] of Object.entries(data[group])) {
+        // Use Material's distinct Markdown and MDX icons. Keep README.md,
+        // AGENTS.md and compound suffixes like .prompt.md on the Markdown icon.
+        if (id === "lang-markdown" || /\.(md|markdown)$/i.test(key)) continue;
         index[key.toLowerCase()] ??= pair(id, data.light?.[group]?.[key]);
       }
     }
