@@ -57,7 +57,7 @@ const WORK_KINDS: { key: Key; tools: string[] }[] = [
   { key: "work.captured", tools: ["browser_screenshot", "computer_screenshot"] },
   { key: "work.ran", tools: ["bash", "computer_script", "computer_shortcut"] },
   { key: "work.read", tools: ["read_file", "list_dir", "library_read", "note_read"] },
-  { key: "work.searched", tools: ["web_search", "library_search", "search_tools", "grep_search", "glob_files"] },
+  { key: "work.searched", tools: ["web_search", "library_search", "tool_search", "search_tools", "grep_search", "glob_files"] },
   { key: "work.queried", tools: ["ds_list", "ds_list_targets", "ds_search_schema", "ds_describe", "ds_query", "ds_save_verified", "ds_send_lark"] },
   { key: "work.opened", tools: ["web_fetch", "browser_open", "browser_navigate"] },
   { key: "work.made", tools: ["show_page", "image_generate", "video_generate", "preview_open"] },
@@ -566,6 +566,8 @@ const TOOL_LABELS: Record<string, Key> = {
   library_search: "tool.libSearch",
   library_read: "tool.libRead",
   react: "tool.react",
+  // the model's own tool search; search_tools is its name in older sessions
+  tool_search: "tool.findTools",
   search_tools: "tool.findTools",
   read_file: "tool.read",
   write_file: "tool.write",

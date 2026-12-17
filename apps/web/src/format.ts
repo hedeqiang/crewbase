@@ -481,6 +481,8 @@ export function plainPreview(md: string): string {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
+    // a preview cut off inside bold text keeps its opening marker
+    .replace(/\*\*|~~/g, "")
     .replace(/(^|[\s(])[*_]([^*_\n]+)[*_](?=[\s).,!?:;，。！？]|$)/g, "$1$2")
     .replace(/^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)/gm, "")
     .replace(/\s+/g, " ")

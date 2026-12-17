@@ -7,10 +7,10 @@ import { lazyRetry } from "../../lib/chunks";
 import { CalendarClock, ChevronRight, Pencil, Play, Plus, Trash, X } from "lucide-react";
 import { API, refString, type Routine, type RoutineRun } from "../../api";
 import { t, type Key } from "../../i18n";
-import { ago, effortLabel, modeLabel, until } from "../../format";
+import { ago, effortLabel, modeLabel, plainPreview, until } from "../../format";
 import { openSession, toast, toastError, useStore, refreshSchedules } from "../../store";
 import { effortsFor } from "../ModelPicker";
-import { routineModelPatch, routineModels } from "../../lib/routineModel";
+import { routineModelName, routineModelPatch, routineModels } from "../../lib/routineModel";
 import { Avatar } from "../Avatar";
 import { Head } from "./Head";
 import { confirmDialog } from "../Confirm";
@@ -189,6 +189,7 @@ export function ModeSeg({ value, onChange }: { value: string; onChange: (v: stri
 // ---------------------------------------------------------------- routines
 
 function Routines({ focus }: { focus?: string }) {
+  const models = useStore((s) => s.models);
   const agents = useStore((s) => s.agents);
   const [list, setList] = useState<Routine[] | null>(null);
   const [edit, setEdit] = useState<Partial<Routine> | null>(null);
@@ -296,7 +297,7 @@ function Routines({ focus }: { focus?: string }) {
                   <span className="small">
                     {a?.name ?? r.agent} · {scheduleLabel(r.schedule)} · {modeLabel(r.mode)}
                   </span>
-                  <span className="small routine-model-name" title={r.model}>{t("auto.model")} · {r.model || t("auto.modelAuto")}</span>
+                  <span className="small routine-model-name" title={r.model}>{t("auto.model")} · {r.model ? routineModelName(models, r.model, effortLabel) : t("auto.modelAuto")}</span>
                 </div>
                 <button className="tg" type="button" role="switch" aria-checked={r.enabled} aria-label={t("auto.enabled")} disabled={isBusy} onClick={() => void toggle(r)} />
               </div>
@@ -435,7 +436,7 @@ export function RoutineRuns({ r }: { r: Routine }) {
         <div className="runrow" key={x.key + x.started}>
           {runPill(x.status)}
           <span className="small tm">{ago(x.started)}</span>
-          <span className="g small">{x.status === "quiet" ? t("auto.quietNote") : x.summary || ""}</span>
+          <span className="g small">{x.status === "quiet" ? t("auto.quietNote") : plainPreview(x.summary || "")}</span>
           {r.session && (
             <button className="btn sm ghost" type="button" onClick={() => openSession(r.session)}>
               {t("appr.open")}

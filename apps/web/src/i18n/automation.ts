@@ -190,7 +190,7 @@ export default [
   ["auto.st.pending", "等待", "Pending"],
   ["auto.st.skipped", "跳过", "Skipped"],
   ["auto.newWorkflow", "新建工作流", "New workflow"],
-  ["auto.noWorkflows", "还没有工作流。", "No workflows yet."],
+  ["auto.noWorkflows", "还没有工作流", "No workflows yet"],
   ["auto.stepsN", "{n} 步", "{n} steps"],
   ["auto.input", "输入", "Input"],
   ["auto.fromStep", "从 {step} 重跑", "Rerun from {step}"],

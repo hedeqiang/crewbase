@@ -20,3 +20,15 @@ export function routineModels(models: ModelsResponse | null, order: ModelRef[] |
 export function routineModelPatch(previous = "", next = "") {
   return previous === next ? {} : { model: next };
 }
+
+/** The name a routine's card shows for its model override: the model's own
+ *  name with a non-default effort, or the stored id while the model list is
+ *  loading or the provider is gone. */
+export function routineModelName(models: ModelsResponse | null, value: string, effortName: (e: string) => string): string {
+  const ref = parseRef(value);
+  const base = ref ? refString(ref, false) : value;
+  const hit = allModels(models).find((m) => refString(m.ref) === base);
+  if (!hit) return value;
+  const name = hit.info.name || hit.info.id;
+  return ref?.effort ? `${name} · ${effortName(ref.effort) || ref.effort}` : name;
+}

@@ -152,7 +152,7 @@ export default [
   ["imx.members", "各群允许的成员（可选）", "Optional members per chat"],
   ["imx.membersHint", "每行填写 群ID=用户ID,用户ID。设置后，仅列出的群和成员可发起请求，成员还须在上方名单内。群内回复对全群可见。", "One chatID=userID,userID per line. Only listed chats and members may send requests when set. Members must also be allowed above. Replies are visible to everyone in the chat."],
   ["imx.briefOnly", "仅处理简报", "Briefs only"],
-  ["imx.briefOnlyHint", "需要默认智能体，关闭普通对话、监听、通知和群内审批。群列表留空时仅限通知群。", "Requires a default agent. Disables chat, listening, notifications and in-chat approvals. An empty chat list allows only the notification chat."],
+  ["imx.briefOnlyHint", "需要默认 Agent，关闭普通对话、监听、通知和群内审批。群列表留空时仅限通知群。", "Requires a default agent. Disables chat, listening, notifications and in-chat approvals. An empty chat list allows only the notification chat."],
   ["imx.approvers", "群审批人 ID（须在允许名单内，留空则无人可审批）", "Chat approver IDs (allowed users only, empty denies all)"],
   ["imx.usersHint", "只有这些用户能发起对话。留空则无人可用。", "Only these users can start conversations. Leave empty to allow nobody."],
   ["imx.team", "属于哪个团队", "Team"],
