@@ -34,22 +34,31 @@ func TestVerificationRequiresObservedEffects(t *testing.T) {
 	}
 	tool("1", "bash", `{"command":"go test ./...","background":true}`, false)
 	tool("2", "send_message", `{}`, true)
-	v := checkEvidence(in, "all tests passed; report saved; message sent", events, root)
+	v := checkEvidence(in, "all tests passed; report saved; message sent", events, root, nil)
 	if v.Passed || len(v.Missing) != 4 {
 		t.Fatalf("accepted claim or background job %+v", v)
 	}
 	tool("3", "bash", `{"command":"go test ./..."}`, false)
 	tool("4", "send_message", `{}`, false)
 	tool("5", "write_file", `{"path":"report"}`, false)
-	v = checkEvidence(in, `{"total":42}`, events, root)
+	v = checkEvidence(in, `{"total":42}`, events, root, nil)
 	if !v.Passed || v.Retryable || len(v.Evidence) != 4 {
 		t.Fatal(v)
 	}
 	if err := os.Remove(filepath.Join(root, "report")); err != nil {
 		t.Fatal(err)
 	}
-	if checkEvidence(in, `{"total":42}`, events, root).Passed {
+	if checkEvidence(in, `{"total":42}`, events, root, nil).Passed {
 		t.Fatal("accepted deleted artifact")
+	}
+	in = agent.Input{AcceptanceCriteria: []string{"test:go test ./..."}}
+	tool("6", "bash", `{"command":"go test ./..."}`, true)
+	if checkEvidence(in, "", events, root, nil).Passed {
+		t.Fatal("a successful test masked a later failing run")
+	}
+	tool("7", "bash", `{"command":"go test ./..."}`, false)
+	if !checkEvidence(in, "", events, root, nil).Passed {
+		t.Fatal("ignored a successful rerun")
 	}
 }
 
@@ -109,5 +118,71 @@ func TestCalibrateAndStripAttachments(t *testing.T) {
 	light := lightAttachment(at)
 	if light.Tokens != llm.EstimateAttachment(&at) || light.Text != "" || light.Alt != "" || light.Data != nil || len(at.Data) == 0 {
 		t.Fatal(light)
+	}
+}
+
+func TestSSHVerificationRequiresForegroundExit(t *testing.T) {
+	in := agent.Input{Remote: "binding", AcceptanceCriteria: []string{"test:go test"}}
+	var events []session.Event
+	log := func(typ string, data any) {
+		t.Helper()
+		b, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, session.Event{Seq: int64(len(events) + 1), Type: typ, Data: b})
+	}
+	run := func(id, terminal string) {
+		args, _ := json.Marshal(map[string]string{"terminal": terminal, "command": "go test"})
+		log(session.TypeToolCall, session.ToolCallData{Call: llm.ToolCall{ID: id, Name: "bash", Args: args}})
+		log(session.TypeToolResult, llm.ToolResult{CallID: id, Name: "bash"})
+	}
+	log(session.TypeStepStart, StepStart{SSHBoot: "a"})
+	for _, action := range []string{"line", "read", "input", "close", "interrupt"} {
+		run(action, action)
+		if checkEvidence(in, "", events, "", nil).Passed {
+			t.Errorf("accepted terminal=%s as a passing test", action)
+		}
+	}
+	run("foreground", "")
+	log(session.TypeStepStart, StepStart{SSHBoot: "a"})
+	if !checkEvidence(in, "", events, "", nil).Passed {
+		t.Fatal("lost successful command on same boot")
+	}
+	log(session.TypeStepStart, StepStart{SSHBoot: "b"})
+	if checkEvidence(in, "", events, "", nil).Passed {
+		t.Error("accepted test from previous boot")
+	}
+	run("recheck", "")
+	if !checkEvidence(in, "", events, "", nil).Passed {
+		t.Fatal("ignored successful test after reboot")
+	}
+}
+
+func TestSSHVerificationIgnoresLocalNamesake(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "report"), []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	in := agent.Input{Remote: "binding", Deliverables: []string{"file:report"}}
+	events := []session.Event{
+		{Type: session.TypeToolCall, Data: json.RawMessage(`{"call":{"id":"write","name":"write_file","args":{"path":"report"}}}`)},
+		{Type: session.TypeToolResult, Data: json.RawMessage(`{"callId":"write","name":"write_file"}`)},
+	}
+	if checkEvidence(in, "", events, root, nil).Passed {
+		t.Fatal("used a local file to verify remote work")
+	}
+	remote := func(name string) bool { return name == "report" }
+	if !checkEvidence(in, "", events, "", remote).Passed {
+		t.Fatal("remote output should not require a local copy")
+	}
+	if checkEvidence(in, "", events, root, func(string) bool { return false }).Passed {
+		t.Fatal("accepted a missing remote file")
+	}
+	if checkEvidence(in, "", nil, root, func(string) bool {
+		t.Fatal("queried an unrecorded path")
+		return true
+	}).Passed {
+		t.Fatal("accepted a file without a write")
 	}
 }

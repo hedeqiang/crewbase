@@ -29,6 +29,12 @@ type SSHBootReporter interface {
 	BootMarker(agent, session, id string) string
 }
 
+// SSHFileChecker verifies a recorded write on the original binding without
+// reading file contents or running a command.
+type SSHFileChecker interface {
+	RegularFile(ctx context.Context, agent, session, id, name string) bool
+}
+
 // SSHStep is fixed at model request time. Neither the model nor a tool
 // waiting for a connection can opt into a new boot or bypass inspection.
 type SSHStep struct {

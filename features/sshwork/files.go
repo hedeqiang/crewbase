@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"sort"
@@ -233,6 +234,34 @@ func (w *workspace) file(c *sftp.Client, r Request, agent bool, out *Response) e
 		w.reads[p] = out.Version
 	}
 	return nil
+}
+
+// RegularFile checks a deliverable using only metadata. It must not count as
+// an agent read or replace the version used for optimistic writes.
+func (s *Service) RegularFile(ctx context.Context, agent, session, id, name string) bool {
+	w := s.lookup(agent, session, id)
+	if w == nil || !fs.ValidPath(name) {
+		return false
+	}
+	p, err := w.resolve(name)
+	if err != nil {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if s.lookup(agent, session, id) != w {
+		return false
+	}
+	var regular bool
+	err = w.files(ctx, func(c *sftp.Client) error {
+		if err := w.check(c, p, false); err != nil {
+			return err
+		}
+		fi, err := c.Lstat(p)
+		regular = err == nil && fi.Mode().IsRegular()
+		return err
+	})
+	return err == nil && regular && s.lookup(agent, session, id) == w
 }
 
 func (s *Service) Do(ctx context.Context, agent, session, id string, r Request, fromAgent bool) (Response, error) {

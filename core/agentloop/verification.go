@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -83,7 +86,15 @@ func (l *loop) verify(ctx context.Context, a *agent.Agent, ss *session.Session, 
 			own = append(own, e)
 		}
 	}
-	v := checkEvidence(in, answer, own, a.Workspace())
+	var remoteFile func(string) bool
+	if in.Remote != "" {
+		if ssh, ok := kernel.Lookup[tools.SSHFileChecker](l.c, tools.SSHKey); ok {
+			remoteFile = func(name string) bool {
+				return ssh.RegularFile(ctx, a.ID(), ss.ID(), in.Remote, name)
+			}
+		}
+	}
+	v := checkEvidence(in, answer, own, a.Workspace(), remoteFile)
 	if extra {
 		x := plugin.Verify(ctx, in, answer, own)
 		v.Evidence = append(v.Evidence, x.Evidence...)
@@ -123,12 +134,25 @@ func ValidateChecks(criteria, deliverables []string) error {
 
 // Only recorded successful tool outcomes count for actions. Answer checks
 // validate output shape or literal text, never the truth of model assertions.
-func checkEvidence(in agent.Input, answer string, events []session.Event, workspace string) Verification {
+func checkEvidence(in agent.Input, answer string, events []session.Event, workspace string, remoteFile func(string) bool) Verification {
+	clean := filepath.Clean
+	if in.Remote != "" {
+		clean = path.Clean // SSH paths are POSIX even on a Windows client.
+	}
+	var ssh sshProgress
 	facts := map[string]string{}
+	tests := map[string]string{}
 	denied := false
 	calls := map[string]llm.ToolCall{}
 	for _, e := range events {
 		switch e.Type {
+		case session.TypeStepStart:
+			var step StepStart
+			if in.Remote != "" && e.Decode(&step) == nil && ssh.observeBoot(step.SSHBoot) {
+				// Actions still happened and durable files can be checked again,
+				// but test results describe the previous host state.
+				clear(tests)
+			}
 		case session.TypeToolCall:
 			var d session.ToolCallData
 			if e.Decode(&d) == nil {
@@ -143,7 +167,7 @@ func checkEvidence(in agent.Input, answer string, events []session.Event, worksp
 				denied = true
 				continue
 			}
-			if r.Parked || r.IsError {
+			if r.Parked {
 				continue
 			}
 			c, ok := calls[r.CallID]
@@ -152,8 +176,8 @@ func checkEvidence(in agent.Input, answer string, events []session.Event, worksp
 			}
 			ref := fmt.Sprintf("%s#%d", c.Name, e.Seq)
 			var args struct {
-				Path, Command string
-				Background    bool
+				Path, Command, Terminal string
+				Background              bool
 			}
 			if len(c.Args) > 0 && json.Unmarshal(c.Args, &args) != nil {
 				continue
@@ -161,16 +185,21 @@ func checkEvidence(in agent.Input, answer string, events []session.Event, worksp
 			if args.Background && (c.Name == "delegate" || c.Name == "bash") {
 				continue
 			}
+			// A PTY snapshot acknowledges input, not a successful exit.
+			// Only the latest foreground run of the exact command counts.
+			if c.Name == "bash" && args.Terminal == "" && args.Command != "" {
+				if r.IsError {
+					delete(tests, args.Command)
+				} else {
+					tests[args.Command] = ref
+				}
+			}
+			if r.IsError {
+				continue
+			}
 			facts["tool:"+c.Name] = ref
-			switch c.Name {
-			case "write_file", "edit_file":
-				if args.Path != "" {
-					facts["file:"+filepath.Clean(args.Path)] = ref
-				}
-			case "bash":
-				if !args.Background && args.Command != "" {
-					facts["test:"+args.Command] = ref
-				}
+			if (c.Name == "write_file" || c.Name == "edit_file") && args.Path != "" {
+				facts["file:"+clean(args.Path)] = ref
 			}
 		}
 	}
@@ -180,14 +209,25 @@ func checkEvidence(in agent.Input, answer string, events []session.Event, worksp
 			kind, value, _ := strings.Cut(key, ":")
 			fact := facts[key]
 			switch kind {
+			case "test":
+				fact = tests[value]
 			case "file":
 				// Verify the declared relative artifact still exists. Do not
 				// open its contents or follow links outside the workspace.
+				name := clean(value)
+				ref := facts["file:"+name]
 				fact = ""
-				if filepath.IsLocal(value) {
+				if ref == "" {
+					break
+				}
+				if in.Remote != "" {
+					if fs.ValidPath(name) && remoteFile != nil && remoteFile(name) {
+						fact = ref
+					}
+				} else if filepath.IsLocal(value) {
 					if root, err := os.OpenRoot(workspace); err == nil {
 						if info, err := root.Stat(value); err == nil && info.Mode().IsRegular() {
-							fact = facts["file:"+filepath.Clean(value)]
+							fact = ref
 						}
 						root.Close()
 					}

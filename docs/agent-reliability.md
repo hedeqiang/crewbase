@@ -32,8 +32,8 @@
 | 条件 | 可验证的事实 |
 |---|---|
 | `tool:read_file` | 本轮指定工具有成功调用和结果记录 |
-| `test:go test ./...` | 前台 bash 调用的命令与条件完全匹配且成功 |
-| `file:report.md` | 本轮 write_file 或 edit_file 成功，且该工作区相对路径仍为普通文件 |
+| `test:go test ./...` | 最近一次命令完全匹配的前台 bash 执行成功。交互终端快照和后台启动不计入。检测到 SSH 主机重启后须有新的测试结果 |
+| `file:report.md` | 本轮 write_file 或 edit_file 成功，且该工作区相对路径仍为普通文件。SSH 任务通过原绑定的 SFTP 检查文件元数据，断连时本机同名文件不能作为证据 |
 | `answer:文字` | 最终回答包含指定文本 |
 | `json:total` | 回答是包含该顶层字段的 JSON 对象 |
 

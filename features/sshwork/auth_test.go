@@ -98,6 +98,7 @@ func TestPasswordWorkspace(t *testing.T) {
 		return nil, os.ErrPermission
 	}}
 	config.AddHostKey(host)
+	files := sftp.InMemHandler()
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +141,7 @@ func TestPasswordWorkspace(t *testing.T) {
 							return
 						}
 						_ = req.Reply(true, nil)
-						server := sftp.NewRequestServer(ch, sftp.InMemHandler())
+						server := sftp.NewRequestServer(ch, files)
 						defer server.Close()
 						_ = server.Serve()
 					}()
@@ -187,6 +188,22 @@ func TestPasswordWorkspace(t *testing.T) {
 	if _, err := s.Do(t.Context(), "agent", "session", next.ID, Request{Action: "list"}, true); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("verify remote deliverables", func(t *testing.T) {
+		if _, err := s.Do(t.Context(), "agent", "session", next.ID, Request{Action: "write", Path: "report", Content: "ok"}, false); err != nil {
+			t.Fatal(err)
+		}
+		if !s.RegularFile(t.Context(), "agent", "session", next.ID, "report") {
+			t.Fatal("missing remote file")
+		}
+		for _, tc := range [][2]string{{bound.ID, "report"}, {next.ID, "."}, {next.ID, "missing"}, {next.ID, "/report"}, {next.ID, "../report"}} {
+			if s.RegularFile(t.Context(), "agent", "session", tc[0], tc[1]) {
+				t.Errorf("accepted stale binding or invalid file: %v", tc)
+			}
+		}
+		if _, err := s.Do(t.Context(), "agent", "session", next.ID, Request{Action: "write", Path: "report", Content: "new"}, true); err == nil {
+			t.Fatal("a metadata check incorrectly replaced an agent read")
+		}
+	})
 	c := s.lookup("agent", "session", next.ID).client
 	_ = c.Close()
 	select {
