@@ -33,6 +33,10 @@ CREWBASE_PATCH='' go run ./apps/crewd -root "$root" -profile desktop -dump-confi
 
 排查漏发时，先对照 `NextFire`、`Miss` 和 `LastKey`，再看 `LastErr`。调度器在调用处理函数前就会保存投递键和尝试次数。如果记录为 `delivery interrupted before confirmation`，进程可能在调用前或收到确认前停止。此时应查原会话的入队记录和接收端回执，避免重复发送。
 
+### 一次性跟进的中断恢复
+
+服务启动时会在注册跟进处理器之前检查中断的单次跟进。原会话里已有同一跟进的有效入队记录时，清理调度端的中断提示。即使用户后来取消了输入，也不会重新投递。没有入队记录时，显示新的补跑或跳过选择，旧确认令牌失效。参与人已变更、日志无法读取或回执冲突时，保留失败状态。此处理只针对 `followup` 的单次询问策略，不自动重发外部消息。
+
 ## 本地回归
 
 下列命令在仓库根目录执行，需已安装 [构建依赖](../CONTRIBUTING.md)。它们不启用真实模型或 IM 联调。
@@ -49,6 +53,20 @@ go test -race -count=1 ./features/schedule ./features/followups ./features/routi
 go test -race -count=1 ./capabilities/approval ./features/im
 go test -race -count=1 ./features/primary ./features/subagent ./core/agentloop ./features/sshwork
 ```
+
+以下用例可离线重放关键路径。涉及文件写入的用例在临时工作区运行。
+
+| 场景 | 自动化用例 |
+|---|---|
+| 入队前后中断、取消、撤权、确认后再次中断 | [TestInterruptedFollowup](../features/followups/recovery_test.go) |
+| 夏令时跳时、回拨、旧截止时间矫正 | [调度回归](../features/schedule/dst_test.go) |
+| 飞书原生卡片回调、成员移除、团队变化、重复点击 | [飞书适配器回归](../providers/im/feishu/feishu_test.go) |
+| 批量操作期间撤销辅助功能权限 | [TestAccessibilityRevokedBeforeWrite](../features/computertools/computertools_test.go) |
+| 两位成员并行核对、一位返工、第三位汇总写文件并验收 | [TestPrimaryReviewedDelivery](../features/subagent/primary_test.go) |
+| 写任务不自动返工、撤权和上游失败时阻断依赖 | [TestUnacceptedWorkNeverReachesDependentSteps](../features/primary/primary_test.go) |
+| SSH 草稿、远端文件、重启后的测试证据 | [编辑器](../apps/web/scripts/sshDraft.test.ts) · [回环 SSH](../features/sshwork/auth_test.go) · [验收器](../core/agentloop/verification_test.go) |
+
+真实模型的报告格式和阈值见[质量评测](agent-reliability.md#质量评测)。
 
 ## 下一轮验收
 
