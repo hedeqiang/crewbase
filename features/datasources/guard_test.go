@@ -272,3 +272,26 @@ func TestGuardPolicyFailsClosedOnUnparseableSources(t *testing.T) {
 		}
 	}
 }
+
+// Models end a query with a note or a semicolon and a note. Neither may reach
+// the row-limit wrapper, where it would swallow the closing parenthesis.
+func TestTrailingCommentDoesNotBreakTheLimitWrapper(t *testing.T) {
+	for _, driver := range []DriverKind{DriverSQLite, DriverMySQL, DriverPostgres, DriverClickHouse} {
+		for q, want := range map[string]string{
+			"SELECT count(*) FROM orders -- paid and unpaid":      "SELECT count(*) FROM orders",
+			"SELECT count(*) FROM orders; -- done":                "SELECT count(*) FROM orders",
+			"SELECT count(*) FROM orders ;; /* a;b */ -- c;d\n;":  "SELECT count(*) FROM orders",
+			"-- total\nSELECT count(*) -- rows\nFROM orders\n":    "-- total\nSELECT count(*) -- rows\nFROM orders",
+			"SELECT '-- not a comment;' AS s FROM orders -- real": "SELECT '-- not a comment;' AS s FROM orders",
+		} {
+			res, err := ValidateReadOnlySQL(driver, q, nil, nil)
+			if err != nil {
+				t.Errorf("%s %q: %v", driver, q, err)
+				continue
+			}
+			if res.Cleaned != want {
+				t.Errorf("%s %q: cleaned %q, want %q", driver, q, res.Cleaned, want)
+			}
+		}
+	}
+}

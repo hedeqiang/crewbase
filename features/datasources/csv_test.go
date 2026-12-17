@@ -208,3 +208,13 @@ func TestCSVChineseRosterIsMasked(t *testing.T) {
 		t.Fatalf("row\n got %s\nwant %s", got, want)
 	}
 }
+
+func TestQueryWithTrailingCommentRuns(t *testing.T) {
+	svc, cfg := newScoresSource(t, "10\n20\n")
+	for _, q := range []string{"SELECT COUNT(*) FROM stats -- all rows", "SELECT COUNT(*) FROM stats; -- done"} {
+		res, err := svc.ExecuteQuery(t.Context(), cfg.ID, QueryRequest{Query: q}, "user:test", "", "", "")
+		if err != nil || fmt.Sprint(res.Rows) != "[[2]]" {
+			t.Errorf("%q: %v, %v", q, res, err)
+		}
+	}
+}

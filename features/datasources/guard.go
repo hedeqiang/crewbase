@@ -23,6 +23,7 @@ type sqlToken struct {
 	kind sqlTokenKind
 	val  string // upper-cased for tokWord; unquoted body for tokIdent
 	raw  string
+	end  int // offset in the source just past the token
 }
 
 // escMode describes how a quoted literal or identifier may be escaped in a dialect.
@@ -273,7 +274,7 @@ func scanSQL(src string, d sqlDialect) ([]sqlToken, error) {
 					return nil, errors.New("unterminated dollar-quoted string in SQL")
 				}
 				stop := j + 1 + end + len(tag)
-				out = append(out, sqlToken{kind: tokString, raw: src[i:stop]})
+				out = append(out, sqlToken{kind: tokString, raw: src[i:stop], end: stop})
 				i = stop
 				continue
 			}
@@ -288,7 +289,7 @@ func scanSQL(src string, d sqlDialect) ([]sqlToken, error) {
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, sqlToken{kind: tokString, raw: src[i:end]})
+			out = append(out, sqlToken{kind: tokString, raw: src[i:end], end: end})
 			i = end
 			continue
 		}
@@ -305,7 +306,7 @@ func scanSQL(src string, d sqlDialect) ([]sqlToken, error) {
 			raw := src[i:end]
 			inner := raw[1 : len(raw)-1]
 			inner = strings.ReplaceAll(inner, string([]byte{ch, ch}), string(ch))
-			out = append(out, sqlToken{kind: tokIdent, val: inner, raw: raw})
+			out = append(out, sqlToken{kind: tokIdent, val: inner, raw: raw, end: end})
 			i = end
 			continue
 		}
@@ -316,7 +317,7 @@ func scanSQL(src string, d sqlDialect) ([]sqlToken, error) {
 				return nil, errors.New("unterminated bracket identifier in SQL")
 			}
 			raw := src[i : i+1+end+1]
-			out = append(out, sqlToken{kind: tokIdent, val: raw[1 : len(raw)-1], raw: raw})
+			out = append(out, sqlToken{kind: tokIdent, val: raw[1 : len(raw)-1], raw: raw, end: i + 1 + end + 1})
 			i = i + 1 + end + 1
 			continue
 		}
@@ -349,10 +350,10 @@ func scanSQL(src string, d sqlDialect) ([]sqlToken, error) {
 					i++
 				}
 				raw := src[start:i]
-				out = append(out, sqlToken{kind: tokWord, val: strings.ToUpper(raw), raw: raw})
+				out = append(out, sqlToken{kind: tokWord, val: strings.ToUpper(raw), raw: raw, end: i})
 				continue
 			}
-			out = append(out, sqlToken{kind: tokNumber, val: src[start:i], raw: src[start:i]})
+			out = append(out, sqlToken{kind: tokNumber, val: src[start:i], raw: src[start:i], end: i})
 			continue
 		}
 		// Identifier / keyword
@@ -369,15 +370,15 @@ func scanSQL(src string, d sqlDialect) ([]sqlToken, error) {
 				if err != nil {
 					return nil, err
 				}
-				out = append(out, sqlToken{kind: tokString, raw: src[start:end]})
+				out = append(out, sqlToken{kind: tokString, raw: src[start:end], end: end})
 				i = end
 				continue
 			}
-			out = append(out, sqlToken{kind: tokWord, val: strings.ToUpper(raw), raw: raw})
+			out = append(out, sqlToken{kind: tokWord, val: strings.ToUpper(raw), raw: raw, end: i})
 			continue
 		}
 		// Single symbol
-		out = append(out, sqlToken{kind: tokSymbol, val: string(ch), raw: string(ch)})
+		out = append(out, sqlToken{kind: tokSymbol, val: string(ch), raw: string(ch), end: i + 1})
 		i++
 	}
 	return out, nil
@@ -601,9 +602,11 @@ func validateReadOnlySQL(driver DriverKind, rawSQL string, allowTables, denyTabl
 		}
 	}
 	toks = toks[:lastNonSemi+1]
-	// Strip trailing semicolons from cleaned SQL so wrapping never breaks.
-	cleaned = strings.TrimRight(strings.TrimSpace(cleaned), ";")
-	cleaned = strings.TrimSpace(cleaned)
+	// End the cleaned SQL at its last token so wrapping never breaks: what
+	// follows is only semicolons and comments, and a trailing "-- note"
+	// would comment out the wrapper's closing parenthesis ("incomplete
+	// input"), while "; -- note" would leave the semicolon inside it.
+	cleaned = strings.TrimSpace(cleaned[:toks[lastNonSemi].end])
 
 	first := toks[0]
 	// Allow parenthesized SELECT like "(SELECT ...) UNION (SELECT ...)"
