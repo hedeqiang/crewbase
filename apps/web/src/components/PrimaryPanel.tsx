@@ -7,6 +7,8 @@ import {
   CheckCheck,
   ChevronRight,
   CircleAlert,
+  CircleCheck,
+  Clock3,
   GitBranch,
   Link2,
   NotebookText,
@@ -22,6 +24,7 @@ import { teamOf, type AgentView } from "../api";
 import { api } from "../api/client";
 import { kfmt } from "../format";
 import { t, type Key } from "../i18n";
+import { stepDelivery, type StepDelivery } from "../lib/delivery";
 import { errMsg } from "../lib/errors";
 import { getState, openDesk, openSession, openSubRun, setDraftState, setState, toast, toastError, useStore } from "../store";
 import { Dialog, DialogTitle } from "./Dialog";
@@ -29,19 +32,15 @@ import { GoalDialog, fmtUsd } from "./GoalBanner";
 import { Avatar } from "./Avatar";
 
 type Prefs = { parallel: number; tokenLimit: number; autoBrief: boolean; hour: number; review: boolean; economy: boolean };
-type Work = {
+type Work = StepDelivery & {
   step: string;
   after?: string[];
   id: string;
   agent?: string;
   session: string;
   title: string;
-  status: string;
-  reviewed: boolean;
-  attempts: number;
   rating: number;
   childSession?: string;
-  evidence?: string[];
 };
 type Overview = {
   reminders: number;
@@ -298,52 +297,30 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
             (data.jobs.length ? (
               data.jobs.slice(0, max).map((j) => (
                 <div className="pilot-line pilot-job" key={j.id}>
-                  <button
-                    type="button"
-                    disabled={!j.childSession}
-                    onClick={() => {
-                      if (j.childSession) {
-                        onClose();
-                        openSession(j.session);
-                        openSubRun(j.childSession);
-                      }
-                    }}
-                  >
-                    <b>{j.title}</b>
-                    <small>
-                      {[
-                        j.after?.length ? j.after.join(" + ") + " → " + j.step : j.step,
-                        j.agent ? (agents[j.agent]?.name ?? j.agent) : t("pilot.temp"),
-                        statusLabel(j.status),
-                        j.reviewed && t("pilot.verified"),
-                        j.attempts > 1 && t("pilot.attempts", { n: j.attempts }),
-                        ...(j.evidence ?? []).map((item) => (item === "answer:matched" || item === "json:matched" ? t("pilot.checked") : item)),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </small>
-                  </button>
-                  {waiting(j.status) && (
-                    <button type="button" className="warn" onClick={() => draft(t("pilot.retryDraft") + "\n" + j.title)}>
-                      <CircleAlert size={14} />
-                      {t("pilot.recover")}
-                    </button>
-                  )}
-                  {desktop &&
-                    !active(j) &&
-                    [1, -1].map((rating) => (
-                      <button
-                        type="button"
-                        className="ib"
-                        key={rating}
-                        disabled={busy}
-                        aria-label={t(rating === 1 ? "pilot.good" : "pilot.bad")}
-                        aria-pressed={j.rating === rating}
-                        onClick={() => void act({ action: "rate", id: j.id, rating: j.rating === rating ? 0 : rating })}
-                      >
-                        {rating === 1 ? <ThumbsUp size={14} /> : <ThumbsDown size={14} />}
+                  <JobSummary job={j} worker={j.agent ? (agents[j.agent]?.name ?? j.agent) : t("pilot.temp")} onClose={onClose} />
+                  <div className="pilot-job-actions">
+                    {waiting(j.status) && (
+                      <button type="button" className="warn" onClick={() => draft(t("pilot.retryDraft") + "\n" + j.title)}>
+                        <RefreshCw size={13} />
+                        {t("pilot.recover")}
                       </button>
-                    ))}
+                    )}
+                    {desktop &&
+                      !active(j) &&
+                      [1, -1].map((rating) => (
+                        <button
+                          type="button"
+                          className="ib"
+                          key={rating}
+                          disabled={busy}
+                          aria-label={t(rating === 1 ? "pilot.good" : "pilot.bad")}
+                          aria-pressed={j.rating === rating}
+                          onClick={() => void act({ action: "rate", id: j.id, rating: j.rating === rating ? 0 : rating })}
+                        >
+                          {rating === 1 ? <ThumbsUp size={14} /> : <ThumbsDown size={14} />}
+                        </button>
+                      ))}
+                  </div>
                 </div>
               ))
             ) : (
@@ -377,6 +354,62 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
         </div>
       )}
     </Dialog>
+  );
+}
+
+const reviewLabels = {
+  passed: "pilot.reviewPassed",
+  revised: "pilot.reviewRevised",
+  blocked: "pilot.reviewBlocked",
+  reviewed: "pilot.verified",
+} as const;
+
+function JobSummary({ job, worker, onClose }: { job: Work; worker: string; onClose: () => void }) {
+  const { review, evidence, elapsed } = stepDelivery(job);
+  const Status = waiting(job.status) ? CircleAlert : job.status === "completed" ? CircleCheck : Clock3;
+  const child = job.childSession;
+  return (
+    <>
+      <span className="pilot-job-status" data-state={waiting(job.status) ? "warning" : job.status}>
+        <Status size={14} />
+        {statusLabel(job.status)}
+      </span>
+      <div className="pilot-job-body">
+        {child ? (
+          <button type="button" title={t("pilot.openRun")} onClick={() => {
+            onClose();
+            openSession(job.session);
+            openSubRun(child);
+          }}>
+            <b>{job.title}</b> <ArrowUpRight size={13} />
+          </button>
+        ) : <b>{job.title}</b>}
+        <small>
+          {[
+            worker,
+            job.step && t("pilot.step", { id: job.step }),
+            job.after?.length && t("pilot.depends", { steps: job.after.join(", ") }),
+          ].filter(Boolean).join(" · ")}
+        </small>
+        {(review || job.attempts > 1 || elapsed) && (
+          <div className="pilot-job-facts">
+            {review && <span data-review={review}>{t(reviewLabels[review])}</span>}
+            {job.attempts > 1 && <span>{t("pilot.attempts", { n: job.attempts })}</span>}
+            {elapsed && <span>{t("pilot.elapsed", { time: elapsed })}</span>}
+          </div>
+        )}
+        {evidence.length > 0 && (
+          <small className="pilot-job-evidence">
+            <span>{t("pilot.evidence")}</span>
+            {evidence.map((item) => (
+              <span key={item}>
+                {item === "answer:matched" ? t("pilot.answerMatch") : item === "json:matched" ? t("pilot.jsonMatch") : t("pilot.toolEvent", { n: item })}
+              </span>
+            ))}
+          </small>
+        )}
+      </div>
+    </>
   );
 }
 

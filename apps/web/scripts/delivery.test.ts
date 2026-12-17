@@ -5,7 +5,7 @@ import type { TaskView, SessionEvent } from "../src/api.ts";
 
 enableTsResolve();
 const { project } = await import("../src/projection.ts");
-const { boardProgress, affectedTasks, reviewState, elapsedRun, deliveryBrief, deliveryChains, deliveryTotals } = await import("../src/lib/delivery.ts");
+const { boardProgress, affectedTasks, reviewState, elapsedRun, deliveryBrief, deliveryChains, deliveryTotals, stepDelivery } = await import("../src/lib/delivery.ts");
 
 const ev = (seq: number, type: string, data: object): SessionEvent => ({
   v: 1, seq, session: "root", agent: "lead", type, data, time: new Date(seq * 1000).toISOString(),
@@ -103,4 +103,23 @@ test("independent attempts, foreign sessions and mismatched boards do not join a
   assert.equal(notices.length, 1);
   assert.equal(notices[0].sub, "e");
   assert.equal(notices[0].ok, false);
+});
+
+test("step totals include all attempts and only explicit verdicts imply review success", () => {
+  const legacy = { status: "completed", attempts: 2, reviewed: true };
+  assert.deepEqual(stepDelivery(legacy), { review: "reviewed", elapsed: "", evidence: [] });
+  assert.equal(stepDelivery({ ...legacy, reviewed: false }).review, undefined);
+  assert.equal(stepDelivery({ ...legacy, status: "blocked", reviewOutcome: "blocked" }).review, "blocked");
+  assert.equal(stepDelivery({ ...legacy, attempts: 1, reviewOutcome: "passed" }).review, "passed");
+  const revised = stepDelivery({ ...legacy, reviewOutcome: "revised", durationMs: 91234 });
+  assert.equal(revised.review, "revised");
+  assert.equal(revised.elapsed, "1m 31s");
+  assert.equal(stepDelivery({ ...legacy, durationMs: -1 }).elapsed, "");
+});
+
+test("step evidence exposes match types and event numbers only for the current submission", () => {
+  const record = { status: "reviewing", attempts: 2, reviewed: true,
+    evidence: ["answer:matched", "json:matched", "bash#16", "private_tool#17", "bash#16", "file:private.txt", "answer:secret", "test:secret#9"] };
+  assert.deepEqual(stepDelivery(record), { review: undefined, elapsed: "", evidence: ["answer:matched", "json:matched", "16", "17"] });
+  assert.deepEqual(stepDelivery({ ...record, status: "running" }), { review: undefined, elapsed: "", evidence: [] });
 });

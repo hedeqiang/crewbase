@@ -96,3 +96,34 @@ export function deliveryTotals(chain: SubRun[]) {
   const elapsed = end && chain.length ? duration(Date.parse(end) - Date.parse(chain[0].started)) : "";
   return { tokens, usd, active: duration(active), elapsed, partial };
 }
+
+export type StepDelivery = {
+  status: string;
+  attempts: number;
+  reviewed: boolean;
+  reviewOutcome?: "passed" | "revised" | "blocked";
+  durationMs?: number;
+  evidence?: string[];
+};
+
+export function stepDelivery(job: StepDelivery) {
+  // Older records only say that a review occurred. During a retry the
+  // previous verdict and evidence don't describe the current attempt.
+  const working = job.status === "running" || job.status === "queued";
+  const review = working || job.status === "reviewing" ? undefined :
+    job.reviewOutcome ?? (job.reviewed ? "reviewed" : undefined);
+
+  // Only show the verifier's match types and event numbers. Don't echo
+  // tool names, arguments, paths or free-form evidence from older records.
+  const evidence = new Set<string>();
+  if (!working) {
+    for (const item of job.evidence ?? []) {
+      if (item === "answer:matched" || item === "json:matched") evidence.add(item);
+      else {
+        const event = /^[\w.-]+#([1-9]\d*)$/.exec(item);
+        if (event) evidence.add(event[1]);
+      }
+    }
+  }
+  return { review, elapsed: duration(job.durationMs ?? NaN), evidence: [...evidence] } as const;
+}

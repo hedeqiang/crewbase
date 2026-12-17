@@ -6,7 +6,7 @@
 .pilot-actions { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(130px,100%),1fr)); gap: 9px; margin: 14px 0 24px; }
 .pilot-actions button { justify-content: center; font-weight: 500; color: var(--text); font-size: var(--fs-13); border-radius: var(--r-12); border: 1px solid var(--border2); padding: 12px 5px; line-height: 1.4; }
 .pilot-actions svg { width: 17px; height: 17px; color: var(--sea); }
-.pilot-actions button:hover, button.pilot-line:hover, .pilot-job button:first-child:hover { background: var(--hover); }
+.pilot-actions button:hover, button.pilot-line:hover { background: var(--hover); }
 .pilot-board { margin-top: 12px; }
 .pilot-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--border); margin-bottom: 8px; }
 .pilot-tabs button { font-size: var(--fs-13); padding: 10px 0; color: var(--muted); border-bottom: 2px solid transparent; }
@@ -18,10 +18,25 @@
 .pilot-empty > svg, .pilot-line > svg:first-child { color: var(--sea); flex-shrink: 0; }
 .pilot-empty p { margin-top: 4px; color: var(--muted); }
 .pilot-line { width: 100%; text-align: left; border-radius: var(--r-8); }
-.pilot-line > span:not(.av), .pilot-job button:first-child { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+.pilot-line > span:not(.av) { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
 .pilot-line small { display: block; font-size: var(--fs-12); color: var(--muted); line-height: 1.5; margin-top: 3px; }
-.pilot-job { gap: 4px; }
-.pilot-job button:first-child { padding: 4px; border-radius: var(--r-6); }
+.pilot-job { display: grid; grid-template-columns: 94px minmax(0, 1fr) auto; align-items: start; gap: 10px; padding: 14px 0; border-radius: 0; }
+.pilot-job + .pilot-job { border-top: 1px solid var(--border); }
+.pilot-job-status, .pilot-job-actions, .pilot-job-facts { display: flex; align-items: center; gap: 5px; font-size: var(--fs-12); }
+.pilot-job-status { font-weight: 550; color: var(--sea); line-height: 20px; }
+.pilot-job-status[data-state="completed"], .pilot-job-facts [data-review="passed"], .pilot-job-facts [data-review="revised"] { color: var(--ok-text); }
+.pilot-job-status[data-state="warning"], .pilot-job-facts [data-review="blocked"] { color: var(--amber-text); }
+.pilot-job-body { overflow-wrap: anywhere; }
+.pilot-job-body button { display: inline-flex; gap: 4px; max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.pilot-job-body button svg { margin-top: 3px; color: var(--sea); }
+.pilot-job-body button:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.pilot-job-facts { flex-wrap: wrap; gap: 3px 14px; margin-top: 5px; }
+.pilot-job-facts [data-review] { font-weight: 550; }
+.pilot-job-body .pilot-job-evidence { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.pilot-job-evidence span:first-child { color: var(--text2); }
+.pilot-job-actions { margin-top: -4px; }
+.pilot-job-actions button.warn { min-height: 28px; padding: 0 6px; border-radius: var(--r-6); }
+.pilot-job-actions button.warn:hover { background: var(--amber-soft); }
 .pilot-job button[aria-pressed="true"] { background: var(--accent-soft); color: var(--sea); }
 .pilot-warning, .pilot-line .warn, .pilot-usage .warn { color: var(--amber-text); font-size: var(--fs-12); }
 .pilot-warning { margin-top: 10px; }
@@ -43,8 +58,13 @@
 .pilot-options code { display: block; margin-top: 10px; user-select: all; font-size: var(--fs-12); word-break: break-all; border-radius: var(--r-8); padding: 10px; background: var(--raised); }
 @media (max-width: 600px) {
   .pilot-overview .pilot-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .pilot-overview .pilot-actions button:only-child { grid-column: 1 / -1; }
   .pilot-tabs button { font-size: var(--fs-12); gap: 4px; }
   .pilot-tabs { justify-content: space-between; gap: 4px; }
   .pilot-empty { padding-block: 12px; }
+  .pilot-job { grid-template-columns: minmax(0, 1fr) auto; row-gap: 5px; align-items: center; }
+  .pilot-job-actions { grid-area: 1 / 2; margin-top: 0; }
+  .pilot-job-actions button.ib { width: 34px; height: 34px; }
+  .pilot-job-body { grid-column: 1 / -1; }
 }
 .pilot-count { color: var(--sea); background: var(--accent-soft); border-radius: var(--r-pill); padding: 1px 6px; font-size: var(--fs-11); }
