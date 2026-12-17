@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -361,7 +362,7 @@ func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest
 		return nil, err
 	}
 	if code >= 400 {
-		return nil, fmt.Errorf("Elasticsearch HTTP %d: %s", code, compactESError(body))
+		return nil, esQueryHint(qctx, conn, idx, fmt.Errorf("Elasticsearch HTTP %d: %s", code, compactESError(body)))
 	}
 
 	var parsed map[string]any
@@ -379,12 +380,14 @@ func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest
 	}
 
 	// Extract total hits (ES 7/8 object {value, relation} or ES 6 integer)
+	lowerBound := false // the total is "at least", not a count
 	if hitsObj, ok := parsed["hits"].(map[string]any); ok {
 		switch tv := hitsObj["total"].(type) {
 		case map[string]any:
 			if v, ok := tv["value"].(float64); ok {
 				res.TotalHits = int64(v)
 			}
+			lowerBound = tv["relation"] == "gte"
 		case float64:
 			res.TotalHits = int64(tv)
 		}
@@ -396,6 +399,13 @@ func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest
 		res.Columns = cols
 		res.Rows = rows
 		res.RowCount = len(rows)
+		// A terms aggregation returns its top buckets only (10 unless size
+		// says otherwise); the rest are counted in sum_other_doc_count.
+		// Without this the rows read as every group there is.
+		if name, other := esBucketsLeftOut(aggs); other > 0 {
+			res.Truncated = true
+			res.Warnings = append(res.Warnings, fmt.Sprintf("Aggregation %q returned only its top buckets: %d more documents are in buckets left out. Raise the terms \"size\" to see them, and do not sum these rows as a total.", name, other))
+		}
 	} else {
 		cols, rows := flattenESHits(parsed, maxRows)
 		res.Columns = cols
@@ -403,8 +413,18 @@ func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest
 		res.RowCount = len(rows)
 		if res.TotalHits > int64(len(rows)) && len(rows) > 0 {
 			res.Truncated = true
-			res.Warnings = append(res.Warnings, fmt.Sprintf("Showing %d of %d matching documents. Use aggregations (aggs) for exact totals.", len(rows), res.TotalHits))
+			of := strconv.FormatInt(res.TotalHits, 10)
+			if lowerBound {
+				of = "at least " + of
+			}
+			res.Warnings = append(res.Warnings, fmt.Sprintf("Showing %d of %s matching documents. Use aggregations (aggs) for exact totals.", len(rows), of))
 		}
+	}
+	// Elasticsearch stops counting at 10000 unless asked to go on, and
+	// says so only in "relation": "gte". Passed on as totalHits alone, a
+	// count question gets 10000 for any larger index.
+	if lowerBound {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("totalHits %d is a lower bound: at least %d documents match. For the exact count add \"track_total_hits\": true to the query.", res.TotalHits, res.TotalHits))
 	}
 
 	// Empty hits and empty aggregations have no inferred columns. Keep the
@@ -417,6 +437,61 @@ func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest
 	}
 	ApplyRowMasking(conn.Config, strings.Split(idx, ","), res)
 	return res, nil
+}
+
+// esBucketsLeftOut finds, anywhere in an aggregation response, the terms
+// aggregation with the most documents outside its returned buckets.
+func esBucketsLeftOut(node map[string]any) (name string, other int64) {
+	for k, v := range node {
+		m, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		if n, ok := m["sum_other_doc_count"].(float64); ok && int64(n) > other {
+			name, other = k, int64(n)
+		}
+		if n, o := esBucketsLeftOut(m); o > other {
+			name, other = n, o
+		}
+		if bs, ok := m["buckets"].([]any); ok {
+			for _, b := range bs {
+				if bm, ok := b.(map[string]any); ok {
+					if n, o := esBucketsLeftOut(bm); o > other {
+						name, other = n, o
+					}
+				}
+			}
+		}
+	}
+	return name, other
+}
+
+var esFielddataOn = regexp.MustCompile(`(?:fielddata=true on|Fielddata is disabled on) \[([^\]]+)\]`)
+
+// esQueryHint adds the way out to the Elasticsearch errors a model meets
+// most and cannot act on from the message alone. Others pass unchanged.
+func esQueryHint(ctx context.Context, conn ResolvedConn, idx string, err error) error {
+	msg := err.Error()
+	if strings.Contains(msg, "no such index") {
+		return fmt.Errorf("%w. Index names are exact: list them with ds_list_targets (kind: indices, or aliases) and query one of those", err)
+	}
+	m := esFielddataOn.FindStringSubmatch(msg)
+	if m == nil {
+		return err
+	}
+	// "Please use a keyword field instead" does not say which one. The
+	// mapping does: the text field's keyword subfield, when it has one.
+	field := m[1]
+	for _, c := range fetchESMappingCols(ctx, conn, idx) {
+		if c.Name != field {
+			continue
+		}
+		if c.KeywordPath != "" && c.KeywordPath != field {
+			return fmt.Errorf("%w. In terms aggregations and sort, use %q instead of %q", err, c.KeywordPath, field)
+		}
+		return fmt.Errorf("%w. %q has no keyword subfield in this index, so it cannot be aggregated or sorted on: filter on it with match, and group by another field (ds_describe lists each field's keywordPath)", err, field)
+	}
+	return fmt.Errorf("%w. Aggregate and sort on a keyword field: ds_describe lists each text field's keywordPath (usually %q)", err, field+".keyword")
 }
 
 func flattenESHits(parsed map[string]any, maxRows int) ([]ColumnMeta, [][]any) {
