@@ -601,8 +601,8 @@ export function Composer({
     const rest = (target.models ?? []).filter((m) => !(m.provider === r.provider && m.model === r.model));
     void API.patchAgent(target.id, { localAgent: "", modelRefs: [refString(r), ...rest.map((m) => refString(m))], session: sessionId })
       .then((u) => {
+        // no toast: the model button and the line in the conversation already show the change
         setState((s) => ({ agents: { ...s.agents, [u.id]: u } }));
-        toast(t("comp.modelSet", { name: target.name, model: shortModelEffort(models, r)?.name ?? r.model }));
       })
       .catch((e: unknown) => toastError(e));
   };

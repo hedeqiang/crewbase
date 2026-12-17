@@ -561,7 +561,8 @@ export function Feed({
           {(agent.projectRoot || agent.sharedWorkspace) ? (
             <span className="small">{t("chat.emptyInDir", { dir: shortPath(agent.projectRoot || agent.sharedWorkspace!) })}</span>
           ) : (
-            agent.kind !== "chat" && !agent.localAgent && <span className="small">{t("chat.emptyDesc")}</span>
+            // a new agent writes its own greeting first: do not ask for a message while it does
+            agent.kind !== "chat" && !agent.localAgent && <span className="small">{t(agent.status === "running" ? "chat.emptyGreeting" : "chat.emptyDesc")}</span>
           )}
         </div>
       )}
