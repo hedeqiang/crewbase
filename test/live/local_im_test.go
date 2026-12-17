@@ -51,7 +51,9 @@ func localAgent(t *testing.T) (*imtest.Env, *agent.Agent, *observedLocal) {
 	t.Helper()
 	model, base := os.Getenv("CREWBASE_LOCAL_MODEL"), os.Getenv("CREWBASE_LOCAL_URL")
 	var key string
+	kind := "local"
 	if os.Getenv("CREWBASE_TEST_MAGPIE") == "1" {
+		kind = "gateway" // Unknown gateway prices must not be reported as free local inference.
 		model = strings.TrimPrefix(toolModel, magpie.ProviderID+"/")
 		base, key = magpie.DiscoverBaseURL()+"/v1", magpie.AppKey
 	}
@@ -69,7 +71,7 @@ func localAgent(t *testing.T) (*imtest.Env, *agent.Agent, *observedLocal) {
 		}
 	}
 	const provider = "local-im"
-	ad, err := openai.New(e.Host.Root(), openai.ProviderConfig{ID: provider, Kind: "local", BaseURL: base, APIKey: key, Models: []openai.ModelSpec{{ID: model}}})
+	ad, err := openai.New(e.Host.Root(), openai.ProviderConfig{ID: provider, Kind: kind, BaseURL: base, APIKey: key, Models: []openai.ModelSpec{{ID: model}}})
 	if err != nil {
 		t.Fatal(err)
 	}

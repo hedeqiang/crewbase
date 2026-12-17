@@ -28,28 +28,6 @@ import (
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
-// This measures model quality separately from infrastructure failures. Report
-// every miss, keep a fixed denominator, and never retry to improve a score.
-type qualityScore struct {
-	n, correct, tokens, unpriced int
-	elapsed                      time.Duration
-	usd                          float64
-}
-
-func (s *qualityScore) record(t *testing.T, id string, ok bool, started time.Time) {
-	s.n++
-	s.elapsed += time.Since(started)
-	if ok {
-		s.correct++
-	} else {
-		t.Logf("MISS %s", id)
-	}
-}
-
-func (s qualityScore) report(t *testing.T, group string) {
-	t.Logf("SCORE %s %d/%d elapsed=%s tokens=%d modelUSD=%.6f unpriced=%d", group, s.correct, s.n, s.elapsed.Round(time.Millisecond), s.tokens, s.usd, s.unpriced)
-}
-
 func (s *qualityScore) cost(prices *usage.Service, ref llm.ModelRef, u llm.Usage) {
 	n := u.InputTokens + u.OutputTokens
 	s.tokens += n
@@ -91,6 +69,7 @@ func snippet(t *testing.T, path, name string) string {
 
 func TestLocalPaired(t *testing.T) {
 	e, a, _ := localAgent(t)
+	report := newQualityReport(t, a.Spec().Models[0].Model)
 	root := e.Host.Root()
 	for _, p := range []kernel.Spec{usage.Plugin, capsub.Plugin, subagent.RunnerPlugin, subagent.LocalPlugin} {
 		if _, err := e.Host.Load(p, kernel.LoadOptions{}); err != nil {
@@ -180,8 +159,7 @@ func TestLocalPaired(t *testing.T) {
 		}
 	}
 	t.Logf("STRICT solo=%d/12 delegated=%d/12", strict["solo"], strict["delegated"])
-	solo.report(t, "solo")
-	delegated.report(t, "delegated")
+	report.finish(t, solo.report(t, "solo"), delegated.report(t, "delegated"))
 }
 
 // Accept a single Go literal or a one-line call followed by "returns X".
