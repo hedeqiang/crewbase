@@ -15,6 +15,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -30,15 +31,11 @@ type turnSink struct {
 	effMode  string
 	ws       string
 
-	mu    sync.Mutex
-	parts []llm.Part
-	// Keep an incomplete ASCII word off the live stream. Email addresses,
-	// URLs and tokens commonly span multiple CLI deltas.
-	pending     string
-	pendingType string
-	toolNames   map[string]string
-	toolDone    map[string]bool
-	steps       int
+	mu        sync.Mutex
+	parts     []llm.Part
+	toolNames map[string]string
+	toolDone  map[string]bool
+	steps     int
 }
 
 func newTurnSink(c *kernel.Context, disp kernel.Dispatcher, a *agent.Agent, ss *session.Session, in agent.Input, localID string) *turnSink {
@@ -66,22 +63,11 @@ func (t *turnSink) emitChunk(ctx context.Context, typ, text string) {
 	} else {
 		t.parts = append(t.parts, llm.Part{Type: typ, Text: text})
 	}
-	if t.pendingType == typ {
-		text = t.pending + text
-	}
-	t.pendingType = typ
-	cut := len(text)
-	for cut > 0 && text[cut-1] > ' ' && text[cut-1] < 127 {
-		cut--
-	}
-	t.pending = text[cut:]
 	t.mu.Unlock()
-	// The complete answer (including any pending suffix) is projected by
-	// finalize after redacting the fully assembled parts.
-	if cut == 0 {
-		return
-	}
-	ch := llm.Chunk{Type: typ, Text: scrubSensitive(text[:cut])}
+
+	// Match the standard model path. StreamChunk owns streaming policy,
+	// and Response processes the complete reply before it is recorded.
+	ch := llm.Chunk{Type: typ, Text: text}
 	out, err := llm.StreamChunk.Run(t.disp, ctx, ch, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
 	if err != nil {
 		return
@@ -115,29 +101,16 @@ func (t *turnSink) ensureToolCall(callID, name string, args any) string {
 	t.steps++
 	t.mu.Unlock()
 
-	var raw json.RawMessage
-	switch v := args.(type) {
-	case nil:
-		raw = json.RawMessage("{}")
-	case json.RawMessage:
-		if len(v) > 0 {
-			raw = json.RawMessage(scrubSensitive(string(v)))
-		} else {
-			raw = json.RawMessage("{}")
-		}
-	case string:
-		b, _ := json.Marshal(map[string]string{"summary": scrubSensitive(v)})
-		raw = b
-	default:
-		b, err := json.Marshal(v)
-		if err != nil {
-			raw = json.RawMessage("{}")
-		} else {
-			raw = json.RawMessage(scrubSensitive(string(b)))
-		}
+	// External tool calls and approvals go straight to the session, outside
+	// the model and tools middleware. Apply the shared secret policy once.
+	if summary, ok := args.(string); ok {
+		args = map[string]string{"summary": summary}
 	}
-	if !json.Valid(raw) {
-		raw = json.RawMessage("{}")
+	raw := json.RawMessage("{}")
+	if args != nil {
+		if b, err := json.Marshal(args); err == nil {
+			raw = redact.RedactJSON(b)
+		}
 	}
 	_, _ = t.ss.Append(session.TypeToolCall, t.a.ID(), session.ToolCallData{
 		Call: llm.ToolCall{ID: callID, Name: name, Args: raw},
@@ -171,7 +144,12 @@ func (t *turnSink) finishTool(callID, fallbackName, content string, isErr, denie
 	t.toolDone[callID] = true
 	t.mu.Unlock()
 
-	scrubbed := scrubSensitive(content)
+	var scrubbed string
+	if isErr || denied {
+		scrubbed = scrubToolDiagnostic(content)
+	} else {
+		scrubbed = redact.Redact(content)
+	}
 	if r := []rune(scrubbed); len(r) > 4096 {
 		scrubbed = string(r[:4096]) + "…"
 	}
@@ -339,8 +317,8 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 		Agent:           t.a.ID(),
 		Tool:            name,
 		Category:        category,
-		Summary:         scrubSensitive(summary),
-		Preview:         scrubSensitive(preview),
+		Summary:         redact.Redact(summary),
+		Preview:         redact.Redact(preview),
 		Rememberable:    category != "pay",
 		ConfirmRemember: category == "publish",
 	})
@@ -364,11 +342,7 @@ func (t *turnSink) finalize(ctx context.Context, fallbackText, stopReason string
 	t.closeOpenTools(false)
 
 	t.mu.Lock()
-	parts := make([]llm.Part, len(t.parts))
-	for i, p := range t.parts {
-		p.Text = scrubSensitive(p.Text)
-		parts[i] = p
-	}
+	parts := append([]llm.Part(nil), t.parts...)
 	steps := max(1, t.steps)
 	t.mu.Unlock()
 
@@ -380,11 +354,10 @@ func (t *turnSink) finalize(ctx context.Context, fallbackText, stopReason string
 		}
 	}
 	if !hasText {
-		fb := strings.TrimSpace(scrubSensitive(fallbackText))
-		if fb == "" {
-			fb = "本轮未返回文字答复。"
+		if strings.TrimSpace(fallbackText) == "" {
+			fallbackText = "本轮未返回文字答复。"
 		}
-		parts = append(parts, llm.Part{Type: "text", Text: fb})
+		parts = append(parts, llm.Part{Type: "text", Text: fallbackText})
 	}
 	if stopReason == "" {
 		stopReason = "end_turn"
@@ -396,7 +369,7 @@ func (t *turnSink) finalize(ctx context.Context, fallbackText, stopReason string
 	}
 	out, err := agentloop.Response.Run(t.disp, ctx, resp, func(_ context.Context, r llm.Response) (llm.Response, error) { return r, nil })
 	if err != nil {
-		return agentloop.ExternalTurnResult{Steps: steps}, errors.New("响应脱敏校验失败")
+		return agentloop.ExternalTurnResult{Steps: steps}, errors.New("回复处理失败")
 	}
 	_, _ = t.ss.Append(session.TypeStepStart, t.a.ID(), agentloop.StepStart{Step: 1, Model: t.modelRef})
 	if _, err := t.ss.Append(session.TypeAssistantMessage, t.a.ID(), session.AssistantMessage{

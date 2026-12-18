@@ -436,6 +436,12 @@ func JSON(raw json.RawMessage, secrets []string) json.RawMessage {
 	return redactJSON(raw, compile(secrets))
 }
 
+// RedactJSON applies Redact to JSON string values and keys, including
+// escaped strings, without treating the JSON syntax as part of a secret.
+func RedactJSON(raw json.RawMessage) json.RawMessage {
+	return redactJSON(raw, globalSet())
+}
+
 func redactJSON(raw json.RawMessage, secrets *secretSet) json.RawMessage {
 	if len(raw) == 0 {
 		return raw

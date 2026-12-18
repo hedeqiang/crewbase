@@ -306,7 +306,7 @@ func TestFakeAntigravityACPProtocol(t *testing.T) {
 	if m.Model.Provider != "local" || m.Model.Model != agent.LocalAntigravity {
 		t.Fatalf("unexpected model ref: %+v", m.Model)
 	}
-	if !strings.Contains(txt, "ACP_OK") || !strings.Contains(txt, "read=line2") {
+	if !strings.Contains(txt, "ACP_OK") || !strings.Contains(txt, "read=line2") || !strings.Contains(txt, "yuri+ops@example.org") {
 		t.Fatalf("unexpected assistant reply: %q", txt)
 	}
 	if strings.Contains(txt, "sk-agysecret1234567890") {
@@ -677,7 +677,7 @@ func runFakeAgyCLI(args []string) {
 						"sessionUpdate": "agent_message_chunk",
 						"content": map[string]any{
 							"type": "text",
-							"text": fmt.Sprintf("ACP_OK read=%s perm=%s token=sk-agysecret1234567890abcdef", strings.TrimSpace(readRes.Content), permRes.Outcome.OptionID),
+							"text": fmt.Sprintf("ACP_OK read=%s perm=%s yuri+ops@example.org token=sk-agysecret1234567890abcdef", strings.TrimSpace(readRes.Content), permRes.Outcome.OptionID),
 						},
 					},
 				})
@@ -965,7 +965,7 @@ func TestApprovalAndIdentityBoundaries(t *testing.T) {
 			t.Fatal("child inherited sensitive environment")
 		}
 	}
-	msg := scrubSensitive("owner@example.org https://auth.example.org/device?code=CANARY")
+	msg := scrubToolDiagnostic("owner@example.org https://auth.example.org/device?code=CANARY")
 	if strings.Contains(msg, "@") || strings.Contains(msg, "CANARY") {
 		t.Fatal("leaked account data")
 	}

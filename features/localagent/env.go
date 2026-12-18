@@ -93,8 +93,9 @@ var (
 	tokRe   = regexp.MustCompile(`(?i)\b(?:sk-[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z_\-]{20,}|eyJ[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{10,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}|Bearer\s+[A-Za-z0-9\-._~+/]{8,}=*)`)
 )
 
-// scrubSensitive strips common tokens and emails before storing diagnostics.
-func scrubSensitive(s string) string {
+// Failed CLI tools can include account details and sign-in links in errors.
+// Never use these broad diagnostic rules for replies or ordinary tool data.
+func scrubToolDiagnostic(s string) string {
 	if s == "" {
 		return ""
 	}
