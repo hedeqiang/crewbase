@@ -52,7 +52,8 @@ const (
 type shell struct {
 	machineCtx     context.Context
 	machineWindows map[Machine]*mygo.Window // UI thread only
-	documentWindow *mygo.Window             // UI thread only, modal to the workbench
+	panelTerm      *ui.Signal[*panelTerminal]
+	documentWindow *mygo.Window // UI thread only, modal to the workbench
 	prefs          *prefs
 	upd            *updates
 
@@ -275,6 +276,7 @@ func (s *shell) newWindow() {
 	sb := s.sideBrowser()
 	appSig := ui.NewSignal[*mygo.WebView](nil)
 	document := ui.NewSignal(0)
+	s.panelTerm = ui.NewSignal[*panelTerminal](nil)
 
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:           appName,
@@ -296,7 +298,9 @@ func (s *shell) newWindow() {
 			sb.workspaceView(func() {
 				ui.Dynamic(func() {
 					if v := appSig.Get(); v != nil {
-						ui.WebView(v).Style(style.Width(style.Fill), style.Height(style.Fill))
+						ui.WebView(v).Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+							panelTerminalView(s.panelTerm)
+						})
 					}
 				})
 			})

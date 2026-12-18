@@ -1112,6 +1112,7 @@ export default [
   ["term.restartConfirm", "重启此终端？当前会话的目录、变量和进程将被重置。", "Restart this terminal? Current directory, variables and processes will reset."],
   ["term.leave", "切换工作区会关闭正在运行的 SSH 终端，继续吗？", "Switching workspaces closes live SSH terminals. Continue?"],
   ["term.ctrlC", "发送中断信号 (Ctrl+C)", "Send interrupt (Ctrl+C)"],
+  ["msg.nativeReader", "在阅读窗口中打开", "Open in reader"],
   ["term.native", "在原生终端窗口中打开", "Open in native terminal window"],
   ["term.detached", "当前会话已在原生终端中打开，关闭该窗口后回到这里。", "Session open in the native terminal. Close its window to return here."],
   ["term.clear", "清空屏幕", "Clear screen"],

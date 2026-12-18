@@ -1,8 +1,8 @@
-import "@xterm/xterm/css/xterm.css";
 import "../styles/27-terminal-trace.css";
-import { FitAddon } from "@xterm/addon-fit";
-import { WebLinksAddon } from "@xterm/addon-web-links";
-import { Terminal, type ITheme } from "@xterm/xterm";
+import type { FitAddon } from "@xterm/addon-fit";
+import type { Terminal } from "@xterm/xterm";
+import type { NativeStream, TerminalCommand } from "../api/types";
+import { watchTerminalLayout } from "../lib/terminalLayout";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { AppWindow, Eraser, Play, RotateCw, Square, TerminalSquare } from "lucide-react";
 import { API, desktop, type AgentView, type TerminalStatus } from "../api";
@@ -10,61 +10,6 @@ import { detachTerminal, subscribeTerminal, terminalDetached } from "../lib/term
 import { toastError } from "../store";
 import { confirmDialog } from "./Confirm";
 import { t } from "../i18n";
-
-const DARK_THEME: ITheme = {
-  background: "#14161a",
-  foreground: "#e6edf3",
-  cursor: "#5aacff",
-  cursorAccent: "#14161a",
-  selectionBackground: "rgba(31, 143, 255, 0.30)",
-  black: "#484f58",
-  red: "#ff7b72",
-  green: "#3fb950",
-  yellow: "#d29922",
-  blue: "#58a6ff",
-  magenta: "#bc8cff",
-  cyan: "#39c5cf",
-  white: "#b1bac4",
-  brightBlack: "#6e7681",
-  brightRed: "#ffa198",
-  brightGreen: "#56d364",
-  brightYellow: "#e3b341",
-  brightBlue: "#79c0ff",
-  brightMagenta: "#d2a8ff",
-  brightCyan: "#56d4dd",
-  brightWhite: "#f0f6fc",
-};
-
-const LIGHT_THEME: ITheme = {
-  background: "#ffffff",
-  foreground: "#1f2328",
-  cursor: "#007cf7",
-  cursorAccent: "#ffffff",
-  selectionBackground: "rgba(0, 124, 247, 0.22)",
-  black: "#24292f",
-  red: "#cf222e",
-  green: "#15803d",
-  yellow: "#a16207",
-  blue: "#0969da",
-  magenta: "#7e22ce",
-  cyan: "#0e7490",
-  white: "#6e7781",
-  brightBlack: "#57606a",
-  brightRed: "#b91c1c",
-  brightGreen: "#16a34a",
-  brightYellow: "#ca8a04",
-  brightBlue: "#0284c7",
-  brightMagenta: "#9333ea",
-  brightCyan: "#0891b2",
-  brightWhite: "#8c959f",
-};
-
-function isDarkMode(): boolean {
-  const attr = document.documentElement.getAttribute("data-theme");
-  if (attr === "dark") return true;
-  if (attr === "light") return false;
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
-}
 
 type SSHTerminal = { remote: string; session: string; terminal: string; path: string };
 
@@ -84,6 +29,10 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
 }) {
   const observe = ssh?.terminal === "agent";
   const native = desktop()?.openTerminal;
+  const [fallback, setFallback] = useState(false);
+  const inline = !observe && !fallback ? desktop()?.panelTerminal : undefined;
+  const panel = useRef<NativeStream<TerminalCommand> | null>(null);
+  const [web, setWeb] = useState<typeof import("../lib/webTerminal") | null>(null);
   const sessionKey = JSON.stringify([agent.id, ssh?.remote, ssh?.session, ssh?.terminal]);
   const detached = useSyncExternalStore(subscribeTerminal, () => terminalDetached(sessionKey));
   const resumeKey = useRef("");
@@ -98,6 +47,19 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
   const [bootNonce, setBootNonce] = useState(0);
   const restartNextRef = useRef(false);
 
+  useEffect(() => {
+    if (inline || web) return;
+    let disposed = false;
+    void import("../lib/webTerminal").then((module) => {
+      if (!disposed) setWeb(module);
+    }).catch((err) => {
+      if (disposed) return;
+      setConnState("error");
+      toastError(err);
+    });
+    return () => { disposed = true; };
+  }, [inline, web, bootNonce]);
+
   const cwdName = useMemo(() => {
     const p = status.cwd || agent.workspace || "";
     if (!p) return "";
@@ -107,25 +69,11 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
 
   // Mount xterm.js once per agent, sync theme & ResizeObserver.
   useEffect(() => {
-    if (detached) return;
+    if (inline || !web || detached) return;
     const el = hostRef.current;
     if (!el) return;
 
-    const term = new Terminal({
-      cursorBlink: !observe,
-      disableStdin: observe,
-      cursorStyle: "bar",
-      fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-      fontSize: 12.5,
-      lineHeight: 1.4,
-      scrollback: 5000,
-      macOptionIsMeta: true,
-      allowProposedApi: false,
-      theme: isDarkMode() ? DARK_THEME : LIGHT_THEME,
-    });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.loadAddon(new WebLinksAddon());
+    const { term, fit } = web.createTerminal(observe);
     term.open(el);
     termRef.current = term;
     fitRef.current = fit;
@@ -154,7 +102,7 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
 
     // Sync light/dark theme live when user toggles theme in Settings
     const applyTheme = () => {
-      term.options.theme = isDarkMode() ? DARK_THEME : LIGHT_THEME;
+      web.applyTheme(term);
     };
     const mo = new MutationObserver(applyTheme);
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -188,7 +136,7 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [agent.id, observe, ssh, detached]);
+  }, [agent.id, observe, ssh, detached, inline, web]);
 
   // Connect WebSocket PTY stream (re-runs on agent change or manual Restart).
   useEffect(() => {
@@ -196,6 +144,7 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
       resumeKey.current = sessionKey;
       return;
     }
+    if (inline || !web) return;
     const resume = resumeKey.current === sessionKey;
     resumeKey.current = "";
     const term = termRef.current;
@@ -300,9 +249,70 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [agent.id, bootNonce, ssh, observe, detached, sessionKey]);
+  }, [agent.id, bootNonce, ssh, observe, detached, sessionKey, inline, web]);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!inline || !el || detached) return;
+    let mode: "start" | "restart" | "resume" = restartNextRef.current ? "restart" : resumeKey.current === sessionKey ? "resume" : "start";
+    restartNextRef.current = false;
+    resumeKey.current = "";
+    let disposed = false;
+    let retryTimer: number | undefined;
+    let retries = 0;
+    let connected = false;
+    let unwatch: (() => void) | undefined;
+    const start = () => {
+      setConnState("connecting");
+      setErrMsg("");
+      const stream = inline({ agent: agent.id, ...ssh }, mode, (msg) => {
+        if (disposed || panel.current !== stream) return;
+        if (msg.type === "unavailable") { setFallback(true); return; }
+        if (msg.type === "status") {
+          setStatus(msg);
+          setConnState("open");
+          connected = true;
+          retries = 0;
+          mode = "resume";
+          return;
+        }
+        setStatus({ running: false });
+        setConnState(msg.type === "exit" ? "exited" : "error");
+        setErrMsg(ssh && msg.error === "exit status 255" ? t("term.sshLost") : msg.error || "");
+      });
+      panel.current = stream;
+      const focus = !ssh || document.activeElement === document.body || !!document.activeElement?.closest(".ssh-dock-head");
+      unwatch = watchTerminalLayout(el, (cmd) => { void stream.send(cmd).catch(() => {}); }, focus);
+      void stream.done.catch((error) => {
+        if (disposed || panel.current !== stream) return;
+        if (ssh && connected && retries < 4) {
+          setConnState("connecting");
+          retryTimer = window.setTimeout(start, 500 * 2 ** retries++);
+        } else {
+          setStatus({ running: false });
+          setConnState("error");
+          const message = String(error?.message || "");
+          setErrMsg(ssh && /connection refused/i.test(message) ? t("term.sshRefused") : message || t("term.lost"));
+        }
+      }).finally(() => {
+        if (panel.current === stream) {
+          unwatch?.();
+          panel.current = null;
+        }
+      });
+    };
+    start();
+    return () => {
+      disposed = true;
+      window.clearTimeout(retryTimer);
+      unwatch?.();
+      panel.current?.close();
+      panel.current = null;
+    };
+  }, [agent.id, bootNonce, detached, inline, sessionKey, ssh]);
 
   const sendCtrlC = () => {
+    if (panel.current) { void panel.current.send({ op: "interrupt", focus: true }).catch(toastError); return; }
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "input", data: "\x03" }));
@@ -311,6 +321,7 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
   };
 
   const clearTerm = () => {
+    if (panel.current) { void panel.current.send({ op: "clear", focus: true }).catch(toastError); return; }
     termRef.current?.clear();
     termRef.current?.focus();
   };
@@ -327,10 +338,13 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
       <div className="term-stage"><div className="term-overlay" role="status">{t("term.detached")}</div></div>
     </div>;
   }
+  const finished = connState === "exited" || connState === "error";
   const running = !!status.running && connState === "open";
   const detach = native && running && !observe ? () => {
     void detachTerminal(sessionKey, () => {
       readyRef.current = false;
+      panel.current?.close();
+      panel.current = null;
       wsRef.current?.close();
       wsRef.current = null;
       return native({ agent: agent.id, ...ssh });
@@ -377,9 +391,9 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
         </div>
       </div>}
 
-      <div className="term-stage" onClick={() => termRef.current?.focus()}>
+      <div className={inline && finished ? "term-stage native-finished" : "term-stage"} onClick={() => termRef.current?.focus()}>
         <div ref={hostRef} className="term-xterm" />
-        {(connState === "exited" || connState === "error") && (
+        {finished && (
           <div className="term-overlay" role="status" title={ssh ? agent.workspace : undefined}>
             <span className="small muted">{errMsg || t("term.exited")}</span>
             {!observe && <button type="button" className="btn pri sm" onClick={restartTerm}>

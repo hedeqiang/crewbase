@@ -46,15 +46,17 @@ go test ./apps/desktop -run '^Test(Browser|BuiltinBrowser|TitleBarInsets)'
 go test ./apps/desktop -run '^$' -bench '^BenchmarkBrowser(PanelToggle|TabSwitch)$' -benchmem -count=5
 ```
 
-### 工作区编辑器和终端
+### 工作区编辑器、终端和回复阅读窗口
 
 - 桌面端在文件面板点编辑，使用 MyGo 原生代码编辑器。支持查找替换、语法高亮、彩色括号和作用域标题，较长的代码文件显示缩略图。Markdown 默认并排显示可收起的原生预览，图片只显示替代文字。保存通过原有工作区 API，失败时保留可重试的草稿。
 - SSH 文件工具栏的「在原生编辑器中打开」将修改应用到草稿。对比时，左侧为远程版本，右侧为可编辑的草稿。完成对比后仍需点「保存」，服务端会检查远程文件的版本。
+- 桌面端的本地和 SSH 交互终端直接在面板内使用 Ghostty。Go 连接原有网关，网页只同步面板位置、主题和工具栏操作。切换标签页或菜单、对话框遮住终端时，原生视图会让出输入区域。浏览器、Agent 只读终端和原生库加载失败时按需加载 xterm.js。
 - 在本地终端工具栏或 SSH 终端的「更多」菜单中选择「在原生终端窗口中打开」。MyGo 的 Ghostty 终端接管现有 PTY，面板暂停渲染和输入。关闭窗口后面板重新连接，已退出的进程不会自动重启。Agent 的只读终端不能切换为交互终端。
+- 在回复操作栏点「在阅读窗口中打开」，可单独阅读原生 Markdown。生成期间可从消息标题旁打开，窗口随当前回复更新。离开会话后保留已收到的正文。图表、HTML 预览和引用等交互仍在聊天页使用。
 - 正式包由 MyGo 下载、校验并内置各平台的 libghostty-vt。直接用 `go run` 开发时首次打开终端可能需要下载。运行以下测试会加载真实原生库，使用本地模拟网关验证历史回放与实时输入。
 
 ```sh
-CREWBASE_TEST_GHOSTTY=1 go test -race ./apps/desktop -run '^Test(Workspace|TerminalStream|Ghostty)'
+CREWBASE_TEST_GHOSTTY=1 go test -race ./apps/desktop -run '^Test(Workspace|TerminalStream|Ghostty|PanelTerminal|ReplyReader)'
 ```
 
 ## 菜单

@@ -1,4 +1,4 @@
-/* Interactive xterm.js PTY Terminal Tab & Turn Latency/Trace Waterfall */
+/* Interactive PTY Terminal Tab & Turn Latency/Trace Waterfall */
 
 .term-wrap {
   display: flex;
@@ -119,6 +119,11 @@
   box-shadow: var(--shadow);
   z-index: var(--z-sticky);
 }
+
+/* Reserve space below the native screen so the exit action stays clickable. */
+.term-stage.native-finished { display: flex; flex-direction: column; }
+.native-finished .term-xterm { flex: 1; min-height: 0; }
+.native-finished .term-overlay { position: static; flex: none; }
 
 /* ---- Turn Latency & Trace Waterfall ---- */
 

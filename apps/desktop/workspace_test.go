@@ -110,13 +110,19 @@ func TestWorkspaceBoundary(t *testing.T) {
 	if err := d.OpenTerminal(context.Background(), workspaceTerminal{Agent: "kai"}); err == nil {
 		t.Fatal("untrusted terminal request")
 	}
+	if err := d.PanelTerminal(context.Background(), workspaceTerminal{Agent: "kai"}, "start", nil, nil); err == nil {
+		t.Fatal("untrusted inline terminal request")
+	}
+	if err := d.ReadReply(context.Background(), "text", false, nil); err == nil {
+		t.Fatal("untrusted reader request")
+	}
 	for _, v := range []workspaceTerminal{{}, {Agent: "kai", Remote: "x"}, {Agent: "kai", Remote: "x", Session: "y", Terminal: "agent"}, {Agent: "kai", Session: "y", Terminal: "1"}} {
-		if _, err := v.endpoint("127.0.0.1"); err == nil {
+		if _, err := v.socketURL("127.0.0.1", "resume"); err == nil {
 			t.Fatal("accepted incomplete or read-only target")
 		}
 	}
 	v := workspaceTerminal{Agent: "kai", Remote: "x", Session: "s", Terminal: "1", Path: "/space dir/?a&restart=1"}
-	raw, err := v.endpoint("127.0.0.1:12345")
+	raw, err := v.socketURL("127.0.0.1:12345", "resume")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +183,8 @@ func TestTerminalStream(t *testing.T) {
 	if string(got) != "firstsecond" {
 		t.Fatalf("output %q", got)
 	}
-	if _, err = c.Read(got); !errors.Is(err, io.EOF) {
-		t.Fatalf("exit: %v", err)
+	if _, err = c.Read(got); !errors.Is(err, io.EOF) || c.exit.Type != "exit" {
+		t.Fatalf("exit: %+v, %v", c.exit, err)
 	}
 }
 

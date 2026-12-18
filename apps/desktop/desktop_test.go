@@ -145,7 +145,7 @@ func TestTitleBarInsetsFollowPageAndPanel(t *testing.T) {
 
 func TestPreloadScript(t *testing.T) {
 	js := preloadScript("http://127.0.0.1:7788", "0.1.0")
-	for _, want := range []string{`location.origin !== "http://127.0.0.1:7788"`, `version: "0.1.0"`, "quit:", "openExternal:", "editDocument:", "openTerminal:", "setBadge:", "pickFolder:", "updateState:", "onUpdate:", `window.mygo.on("crewbase:update"`, `window.mygo.on("crewbase:titlebar"`, "checkForUpdates:", "downloadUpdate:", "restartToUpdate:", "setAutoUpdate:", "keepRunning:", "setKeepRunning:", "permissions:", "requestPermission:", "openPermissionSettings:", `"Desktop." + m`, "openInBuiltInBrowser:", "toggleBuiltInBrowser:", "onBrowserContext:"} {
+	for _, want := range []string{`location.origin !== "http://127.0.0.1:7788"`, `version: "0.1.0"`, "quit:", "openExternal:", "editDocument:", "openTerminal:", "panelTerminal:", "readReply:", "setBadge:", "pickFolder:", "updateState:", "onUpdate:", `window.mygo.on("crewbase:update"`, `window.mygo.on("crewbase:titlebar"`, "checkForUpdates:", "downloadUpdate:", "restartToUpdate:", "setAutoUpdate:", "keepRunning:", "setKeepRunning:", "permissions:", "requestPermission:", "openPermissionSettings:", `"Desktop." + m`, "openInBuiltInBrowser:", "toggleBuiltInBrowser:", "onBrowserContext:"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("preload lacks %q", want)
 		}

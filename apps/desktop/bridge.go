@@ -88,14 +88,8 @@ func (d Desktop) SetBadge(n int) {
 	d.s.refreshBadge()
 }
 
-// preloadScript defines window.crewbaseDesktop in pages of origin. The
-// surface is exactly { version, platform, quit(), openExternal(url),
-// setBadge(n), pickFolder(start), updateState(), onUpdate(fn) → off,
-// checkForUpdates(), downloadUpdate(), restartToUpdate(),
-// setAutoUpdate(on), setLanguage(l), keepRunning(),
-// setKeepRunning(on), permissions(), requestPermission(id),
-// openPermissionSettings(id) }; it calls the Desktop service through window.mygo, which
-// MyGo injects before preload scripts run.
+// preloadScript exposes the typed CrewbaseDesktop API only on the
+// daemon origin. MyGo injects window.mygo before this script runs.
 func preloadScript(origin, version string) string {
 	o, _ := json.Marshal(origin)
 	v, _ := json.Marshal(version)
@@ -121,6 +115,18 @@ func preloadScript(origin, version string) string {
       quit: () => { call("Quit"); },
       openExternal: (url) => { call("OpenExternal", String(url)); },
       setBadge: (n) => { call("SetBadge", Math.max(0, Math.floor(Number(n) || 0))); },
+      readReply: (initial, live) => {
+        const changes = window.mygo.source();
+        const done = window.mygo.call("Desktop.ReadReply", initial, live, changes);
+        return { done, send: delta => changes.send(delta), close: () => changes.close() };
+      },
+      panelTerminal: (target, mode, notify) => {
+        const updates = window.mygo.source();
+        const events = window.mygo.channel(notify);
+        const abort = new AbortController();
+        const done = window.mygo.callWith("Desktop.PanelTerminal", [target, mode, updates, events], { signal: abort.signal });
+        return { done, send: cmd => updates.send(cmd), close: () => { updates.close(); abort.abort(); } };
+      },
       editDocument: (doc) => window.mygo.call("Desktop.EditDocument", doc),
       openTerminal: (target) => window.mygo.call("Desktop.OpenTerminal", target),
       openMachine: (machine) => window.mygo.call("Desktop.OpenMachine", machine),

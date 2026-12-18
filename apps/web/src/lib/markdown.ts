@@ -358,8 +358,8 @@ export function parseMarkdown(text: string): Block[] {
 
 // ---- streaming ---------------------------------------------------------
 
-const MARKER_ONLY_RE = /^[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)]?|>|`{1,2}|~{1,2}|\||[-:| \t]*-[-:| \t]*)$/;
-const PARTIAL_SEP_RE = /^[ \t]*\|?[ \t:|-]*$/;
+const MARKER_ONLY_RE = /^[ \t]*(?:#{1,6}|[-*+]|\d{1,9}[.)]?|>|`{1,2}|~{1,2}|\|)$/;
+const PARTIAL_SEP_RE = /^[ \t:|-]*$/;
 
 /** Text still being written, made stable to render: a last line that is so
  *  far only a block marker ("-", "1.", "#", "|", the start of a table's
@@ -368,7 +368,13 @@ const PARTIAL_SEP_RE = /^[ \t]*\|?[ \t:|-]*$/;
 export function settleStreaming(text: string): string {
   const cut = text.lastIndexOf("\n");
   const last = text.slice(cut + 1);
+  // Only incomplete list/heading markers and possible tables need
+  // fence context. Ordinary text and code must not rescan the whole reply.
   if (!last.trim()) return text;
+  const separator = PARTIAL_SEP_RE.test(last);
+  const pipe = /^\s*\|/.test(last);
+  const marker = MARKER_ONLY_RE.test(last) || (separator && last.includes("-"));
+  if (!marker && !separator && !pipe) return text;
   const before = cut >= 0 ? text.slice(0, cut) : "";
   const prevStart = before.lastIndexOf("\n") + 1;
   const prev = before.slice(prevStart);
@@ -376,13 +382,13 @@ export function settleStreaming(text: string): string {
   const prevPrev = before.slice(0, Math.max(0, prevStart - 1));
   const above = prevPrev.slice(prevPrev.lastIndexOf("\n") + 1);
   const headerAbove = cut >= 0 && hasPipe(prev) && (prevStart === 0 || !hasPipe(above));
-  if (headerAbove && PARTIAL_SEP_RE.test(last)) {
+  if (headerAbove && separator) {
     const cols = splitCells(prev).length;
     if (cols > 1 || /^\s*\|/.test(prev)) return before + "\n|" + " --- |".repeat(cols);
   }
   // a row that may be a table's header: wait for its delimiter row
-  if (/^\s*\|/.test(last) && !hasPipe(prev)) return before;
-  if (MARKER_ONLY_RE.test(last)) return before;
+  if (pipe && !hasPipe(prev)) return before;
+  if (marker) return before;
   return text;
 }
 

@@ -3,15 +3,16 @@ import { FeedCtx, ForkBtn, PinBtn, QuoteLine, ReactBtn, Reactions, ReplyBtn } fr
 import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { useCopy } from "../../clipboard";
-import { Brain, Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw, Share2, Table2 } from "lucide-react";
+import { BookOpen, Brain, Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw, Share2, Table2 } from "lucide-react";
 import { MAC } from "../../shortcuts";
 import { isComposing } from "../../ime";
-import { mobile, type AgentView } from "../../api";
+import { followReply } from "../../lib/replyReader";
+import { desktop, mobile, type AgentView } from "../../api";
 import { UsedCmds } from "../SlashMenu";
 import { t, uiLocale } from "../../i18n";
 import { channelMentions, memberHandles } from "../../lib/channelRouting";
 import { type AgentItem, type ChannelReceipt, type FeedItem, type TurnStats } from "../../projection";
-import { getState, openDesk, toast, useStore, useStream } from "../../store";
+import { getState, openDesk, toast, toastError, useStore, useStream } from "../../store";
 import { speak, speaking, speakSupported } from "../../voice";
 import { MsgAttachments, ViewedFiles } from "../Attachments";
 import { LocalPreviewCards, PreviewLine } from "../Preview";
@@ -37,6 +38,43 @@ import { TurnTrace } from "./TurnTrace";
 const MediaCard = lazyRetry(() => import("../Media").then((m) => ({ default: m.MediaCard })));
 const ArtifactCard = lazyRetry(() => import("../ArtifactCard").then((m) => ({ default: m.ArtifactCard })));
 const PageCard = lazyRetry(() => import("../PageCard").then((m) => ({ default: m.PageCard })));
+
+function ReaderButton({ read, disabled }: { read: () => void; disabled?: boolean }) {
+  const label = t("msg.nativeReader");
+  return <button className="ix mact" type="button" aria-label={label} title={label} onClick={read} disabled={disabled}><BookOpen size={14} /></button>;
+}
+
+function ReadReply({ text }: { text: string }) {
+  const open = desktop()?.readReply;
+  if (!open) return null;
+  return <ReaderButton read={() => {
+    const stream = open(text, false);
+    stream.close();
+    void stream.done.catch(toastError);
+  }} />;
+}
+
+function ReadLiveReply({ text, streaming }: { text: string; streaming: boolean }) {
+  const open = desktop()?.readReply;
+  const follow = useRef<ReturnType<typeof followReply> | null>(null);
+  const [reading, setReading] = useState(false);
+  useEffect(() => {
+    follow.current?.(text, !streaming);
+  }, [text, streaming]);
+  useEffect(() => () => { follow.current?.("", true); }, []);
+  if (!open || !text || !streaming) return null;
+  const read = () => {
+    if (reading) return;
+    const stream = open(text, true);
+    setReading(true);
+    follow.current = followReply(stream, text);
+    void stream.done.catch(toastError).finally(() => {
+      follow.current = null;
+      setReading(false);
+    });
+  };
+  return <ReaderButton read={read} disabled={reading} />;
+}
 
 function CopyBtn({ text }: { text: string }) {
   const { copied, copy } = useCopy();
@@ -384,6 +422,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
         {hasActs && (
           <div className="msgacts">
             {it.text && <CopyBtn text={it.text} />}
+            {it.text && desktop()?.readReply && <ReadReply text={it.text} />}
             {it.text && <ShareBtn text={it.text} />}
             {it.text && <ReactBtn target={it.id} />}
             {it.text && <ReplyBtn q={{ seq: Number(it.id), who: agent?.name ?? it.agent, text: it.text }} />}
@@ -479,6 +518,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
         <div className="mh">
           <b>{agent ? speaker(agent) : it.agent}</b>
           <span className="t">{hhmm(it.time)}</span>
+          {desktop()?.readReply && <ReadLiveReply streaming={it.open} text={it.open ? live?.text ?? "" : answer?.text ?? last?.text ?? ""} />}
           {hoistDsCards && (
             <button className="ds-turn-link" type="button" aria-haspopup="dialog" onClick={() => results.current?.inspect()}>
               <Table2 size={13} />{t("ds.res.inspect", { n: dsCards.length })}

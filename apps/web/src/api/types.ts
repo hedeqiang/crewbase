@@ -706,12 +706,26 @@ export interface SystemInfo {
   dataDir?: string;
 }
 
+export interface NativeStream<T> {
+  send: (value: T) => Promise<void>;
+  close: () => void;
+  done: Promise<void>;
+}
+
+export type TerminalTarget = { agent: string; remote?: string; session?: string; terminal?: string; path?: string };
+export type TerminalBox = { x: number; y: number; w: number; h: number; dark: boolean };
+export type TerminalCommand = { op: "layout"; box: TerminalBox; focus?: boolean } | { op: "clear" | "interrupt"; focus: true };
+export type TerminalNotice = TerminalStatus & { type: "status" | "exit" | "error" | "unavailable"; error?: string };
+export type ReplyDelta = { text: string; replace?: boolean };
+
 /** Injected by the Crewbase desktop shell (MyGo window). Absent in a browser. */
 interface CrewbaseDesktop {
+  readReply?: (initial: string, live: boolean) => NativeStream<ReplyDelta>;
+  panelTerminal?: (target: TerminalTarget, mode: "start" | "resume" | "restart", notify: (event: TerminalNotice) => void) => NativeStream<TerminalCommand>;
   /** Returns null on cancel. The caller retains ownership of saving and version checks. */
   editDocument?: (doc: { path: string; text: string; mode: "save" | "draft" | "compare"; original?: string }) => Promise<string | null>;
   /** Resolves after the native terminal window has closed. */
-  openTerminal?: (target: { agent: string; remote?: string; session?: string; terminal?: string; path?: string }) => Promise<void>;
+  openTerminal?: (target: TerminalTarget) => Promise<void>;
   openMachine?: (machine: import("../lib/machines").Machine) => Promise<void>;
   version?: string;
   platform?: "darwin" | "windows" | "linux";

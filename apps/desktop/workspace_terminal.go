@@ -27,13 +27,20 @@ type workspaceTerminal struct {
 	Path     string `json:"path,omitempty"`
 }
 
-// The gateway owns the PTY, its lifetime and its authorization. Only reattach
-// to a running process. Never launch a local shell on a failed SSH connection.
-func (t workspaceTerminal) endpoint(addr string) (string, error) {
+// The gateway owns the PTY, its lifetime and its authorization. Pop-outs only
+// reattach to a running process. Never launch a local shell on a failed SSH connection.
+func (t workspaceTerminal) socketURL(addr, mode string) (string, error) {
+	q := url.Values{"agent": {t.Agent}, "cols": {"80"}, "rows": {"24"}}
 	if t.Agent == "" {
 		return "", errors.New("missing agent")
 	}
-	q := url.Values{"agent": {t.Agent}, "resume": {"1"}, "cols": {"80"}, "rows": {"24"}}
+	switch mode {
+	case "resume", "restart":
+		q.Set(mode, "1")
+	case "start":
+	default:
+		return "", errors.New("unknown terminal mode")
+	}
 	path := "/ws/terminal"
 	if t.Remote != "" || t.Session != "" || t.Terminal != "" || t.Path != "" {
 		if t.Remote == "" || t.Session == "" || !sshwork.ValidTerminal(t.Terminal) || t.Terminal == "agent" {
@@ -55,6 +62,8 @@ type terminalStream struct {
 	ctx     context.Context
 	ws      *websocket.Conn
 	pending io.Reader
+	status  terminalNotice
+	exit    terminalNotice // read only after terminal.Done
 }
 
 func (c *terminalStream) Read(p []byte) (int, error) {
@@ -66,7 +75,15 @@ func (c *terminalStream) Read(p []byte) (int, error) {
 			}
 			// ServeSocket sends only exit/error controls after the handshake.
 			if typ != websocket.MessageBinary {
-				return 0, io.EOF
+				var control terminalNotice
+				if err := json.NewDecoder(r).Decode(&control); err != nil {
+					return 0, err
+				}
+				if control.Type == "exit" || control.Type == "error" {
+					c.exit = control
+					return 0, io.EOF
+				}
+				return 0, errors.New("unexpected terminal control")
 			}
 			c.pending = r
 		}
@@ -139,7 +156,11 @@ func passiveReplay(p []byte) ([]byte, error) {
 }
 
 func attachTerminal(ctx context.Context, d *daemon, t workspaceTerminal) (*terminalStream, error) {
-	endpoint, err := t.endpoint(d.addr)
+	return connectTerminal(ctx, d, t, "resume")
+}
+
+func connectTerminal(ctx context.Context, d *daemon, t workspaceTerminal, mode string) (*terminalStream, error) {
+	endpoint, err := t.socketURL(d.addr, mode)
 	if err != nil {
 		return nil, err
 	}
@@ -165,14 +186,17 @@ func (c *terminalStream) handshake(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var st struct {
-		Type    string `json:"type"`
-		Running bool   `json:"running"`
-		Replay  int    `json:"replayBytes"`
+	var st terminalNotice
+	if kind != websocket.MessageText || json.Unmarshal(p, &st) != nil || st.Replay < 0 {
+		return errors.New("invalid terminal status")
 	}
-	if kind != websocket.MessageText || json.Unmarshal(p, &st) != nil || st.Type != "status" || !st.Running || st.Replay < 0 {
+	if st.Type == "error" && st.Error != "" {
+		return errors.New(st.Error)
+	}
+	if st.Type != "status" || !st.Running {
 		return errors.New("terminal session unavailable")
 	}
+	c.status = st
 	if st.Replay == 0 {
 		return nil
 	}

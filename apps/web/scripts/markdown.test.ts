@@ -138,3 +138,12 @@ test("settleStreaming holds back bare markers and shows a table as soon as its d
   assert.equal(settleStreaming("```\n-"), "```\n-");
   assert.equal(settleStreaming("plain words"), "plain words");
 });
+
+test("streaming skips ordinary tails and keeps unfinished markers in code", () => {
+  const prefix = "~~~go\n" + "fmt.Println(42)\n".repeat(1000);
+  for (const tail of ["return 42", "- -", "| item", "1.", ":::"]) {
+    assert.equal(settleStreaming(prefix + tail), prefix + tail);
+  }
+  assert.equal(settleStreaming(prefix + "~~~\n  - -"), prefix + "~~~");
+  assert.equal(settleStreaming("a | b\n   :--"), "a | b\n| --- | --- |");
+});
