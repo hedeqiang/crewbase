@@ -71,6 +71,7 @@ export function fixedKeys(): { group: Shortcut["group"]; label: Key; keys: strin
     { group: "chat", label: "keys.send", keys: es ? "enter" : "mod+enter" },
     { group: "chat", label: "keys.newline", keys: es ? "shift+enter" : "enter" },
     { group: "chat", label: "keys.mention", keys: "@" },
+    { group: "chat", label: "keys.suggest", keys: "tab" },
     { group: "general", label: "keys.close", keys: "escape" },
   ];
 }

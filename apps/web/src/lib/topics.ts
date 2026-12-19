@@ -12,6 +12,9 @@
 
 import type { SessionEvent } from "../api/types";
 
+/** A topic's composer key (its draft, quote, options and suggestion). */
+export const topicKey = (session: string, root: number) => `${session}#t${root}`;
+
 /** Inputs the daemon writes on a person's or agent's behalf (projection.ts). */
 const INJECTED = /^\[(handover|reassigned|resumed|Approved|Not approved|Approval not given|Crewbase restarted)\]/;
 const BG_FROM = new Set(["delegation", "job", "followup", "heartbeat"]);

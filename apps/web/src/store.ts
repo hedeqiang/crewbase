@@ -45,6 +45,7 @@ import { errMsg } from "./lib/errors";
 import { localizePrimaries } from "./lib/primaryAgent";
 import { createSessionSync } from "./lib/sessionSync";
 import { createStreamBuffer, type StreamBuf } from "./lib/streamBuffer";
+import { applySuggestion, settleSuggestion, type Suggestion, type Suggestions } from "./lib/suggestions";
 
 export type View = "chat" | "newAgent" | "settings" | "desk";
 /** The pages of the 工作台 (the list's foot): used every day, so not in settings.
@@ -145,6 +146,8 @@ export interface Profile {
   defaultModels?: string[];
   dndUntil: string;
   system: SystemInfo | null;
+  /** 预测下一句 is on (Settings › 通用; default yes) */
+  promptSuggestions?: boolean;
 }
 
 export interface State {
@@ -260,6 +263,8 @@ export interface State {
   bubbles: Bubbles;
   /** cards under links in messages (设置 › 通用), per browser */
   linkCards: boolean;
+  /** 预测下一句: each composer's suggested next message (lib/suggestions) */
+  suggestions: Suggestions;
   lang: Lang;
   palette: boolean;
   overrides: Record<string, string | null>; // agentId → model ref for next messages
@@ -435,6 +440,7 @@ let state: State = {
     return v === "tint" || v === "solid" ? v : "neutral";
   })(),
   linkCards: LS.get("linkCards") !== "off",
+  suggestions: {},
   lang: getLang(),
   palette: false,
   overrides: loadOverrides(),
@@ -609,7 +615,7 @@ export function setOpenTopic(session: string, root: number | null) {
 }
 
 /** A topic composer's key for its draft and 回复 (the main one's is the session). */
-export const topicKey = (session: string, root: number) => `${session}#t${root}`;
+export { topicKey } from "./lib/topics";
 
 /** A short notice at the top of the window. Errors stay longer (and are
  *  announced at once); every toast can be dismissed and pauses while hovered
@@ -659,6 +665,37 @@ export type Bubbles = "neutral" | "tint" | "solid";
 export function setBubbles(b: Bubbles) {
   LS.set("bubbles", b === "neutral" ? null : b);
   setState({ bubbles: b });
+}
+
+/** Takes in suggested next messages from the daemon. */
+export function receiveSuggestions(list: Suggestion[]) {
+  setState((s) => {
+    let next = s.suggestions;
+    for (const sg of list) next = applySuggestion(next, sg);
+    return next === s.suggestions ? {} : { suggestions: next };
+  });
+}
+
+/** Reads the suggestions waiting in a session's composers (after a reload). */
+export function loadSuggestions(session: string) {
+  API.suggestions(session).then(
+    (r) => receiveSuggestions(r.items ?? []),
+    () => {},
+  );
+}
+
+/** The person took or dismissed a composer's suggestion. */
+export function settleSuggestionOf(key: string) {
+  setState((s) => {
+    const next = settleSuggestion(s.suggestions, key);
+    return next === s.suggestions ? {} : { suggestions: next };
+  });
+}
+
+/** 预测下一句 on or off (kept by the daemon, which stops guessing). */
+export async function setPromptSuggestions(on: boolean) {
+  const r = await API.patchSettings({ promptSuggestions: on ? null : false });
+  setState((s) => ({ profile: { ...s.profile, promptSuggestions: r.promptSuggestions !== false } }));
 }
 
 export function setLinkCards(on: boolean) {
@@ -1178,6 +1215,7 @@ export async function refreshProfile() {
       dndUntil: st.status === "fulfilled" ? st.value.dndUntil ?? "" : s.profile.dndUntil,
       defaultModels: st.status === "fulfilled" ? (st.value as { defaultModels?: string[] }).defaultModels : s.profile.defaultModels,
       system: sys.status === "fulfilled" ? sys.value : s.profile.system,
+      promptSuggestions: st.status === "fulfilled" ? st.value.promptSuggestions !== false : s.profile.promptSuggestions,
     },
     savedFolders: st.status === "fulfilled" ? st.value.folders ?? [] : s.savedFolders,
   }));
@@ -1422,6 +1460,7 @@ export function connectEvents() {
     if (n.desktopOnly && n.kind === "routine" && n.title) toast(n.title);
   });
   on("session.event", (d: SessionEvent) => applySessionEvent(d));
+  on("suggestion", (d: Suggestion) => receiveSuggestions([d]));
   on("agent.status", (d: { agent: string; status: AgentView["status"]; detail?: string }) => {
     const before = state.agents[d.agent];
     setState((s) => {

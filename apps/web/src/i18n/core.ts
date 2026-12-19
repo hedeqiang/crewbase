@@ -195,6 +195,7 @@ export default [
   ["keys.send", "发送消息", "Send message"],
   ["keys.newline", "换行", "New line"],
   ["keys.mention", "在频道里提到某个 Agent", "Mention an agent in a channel"],
+  ["keys.suggest", "采用建议的下一句", "Use the suggested next message"],
   ["keys.close", "关闭浮层或菜单", "Close an overlay or menu"],
   ["keys.enterSends", "按 Enter 直接发送", "Send with Enter"],
   ["keys.enterSendsDesc", "打开后 Enter 发送、Shift+Enter 换行；关闭时 ⌘/Ctrl+Enter 发送", "On: Enter sends, Shift+Enter starts a new line; off: ⌘/Ctrl+Enter sends"],

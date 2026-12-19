@@ -1,5 +1,6 @@
 import { getSSH, type Remote, type RemoteDraft, type RemoteResult } from "./lib/ssh";
 import type { HostChallenge, Machine, SSHCredentials } from "./lib/machines";
+import type { Suggestion } from "./lib/suggestions";
 import { getLang } from "./i18n";
 import { MODEL_EFFORTS } from "./format";
 import { apiFetch } from "./tunnel";
@@ -244,6 +245,8 @@ export const API = {
   routes: () => api<{ routes: TaskRoute[]; tasks: string[]; inUse?: Record<string, string> }>("GET", "/api/router/routes"),
   setRoutes: (routes: TaskRoute[]) => api<{ routes: TaskRoute[] }>("PUT", "/api/router/routes", { routes }),
   settings: () => api<Settings>("GET", "/api/settings"),
+  /** 预测下一句: the suggestions waiting in a session's composers (features/suggest) */
+  suggestions: (session: string) => api<{ items: Suggestion[] }>("GET", `/api/sessions/${encodeURIComponent(session)}/suggestions`),
   patchSettings: (b: Partial<Settings>) => api<Settings>("PATCH", "/api/settings", b),
   notify: () => api<NotifyState>("GET", "/api/notify"),
   openArtifact: () => api<OpenArtifactStatus>("GET", "/api/open-artifact"),

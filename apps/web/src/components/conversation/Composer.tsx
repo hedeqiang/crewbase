@@ -1,4 +1,5 @@
 import { acknowledgeComposer, emptyComposer, updatePicks, type ComposerDraft } from "../../lib/composerDraft";
+import { acceptsSuggestion, ghostText } from "../../lib/suggestions";
 import { ownSend } from "../../lib/ownSend";
 import { channelMentionAt, channelPlan, memberHandles, mentionHandle } from "../../lib/channelRouting";
 import { ReplyChip } from "../MsgExtras";
@@ -13,7 +14,7 @@ import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type Chann
 import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
-import { getState, hasModels, newChat, openConnect, openSettings, setDraftState, updateComposer, setModelOverride, setReply, setState, toast, toastError, topicKey, useDraft, useStore } from "../../store";
+import { getState, hasModels, loadSuggestions, newChat, openConnect, openSettings, setDraftState, settleSuggestionOf, updateComposer, setModelOverride, setReply, setState, toast, toastError, topicKey, useDraft, useStore } from "../../store";
 import { cloudVoice, dictate, dictationSupported, primeVoice } from "../../voice";
 import { addFiles, removeFiles, filesFrom, PendingChips } from "../Attachments";
 import { activeModel, exhaustedHint, exhaustedLabel, modeLabel, shortModelEffort, isExhausted } from "../../format";
@@ -30,6 +31,7 @@ import { errMsg, rawErr } from "../../lib/errors";
 const RunLocation = lazyRetry(() => import("./RunLocation"));
 const ContextMap = lazyRetry(() => import("../ContextMap").then((m) => ({ default: m.ContextMap })));
 const ArenaBar = lazyRetry(() => import("./Arena").then((m) => ({ default: m.ArenaBar })));
+const SuggestHint = lazyRetry(() => import("./SuggestHint"));
 
 /** pastes this long (bytes) become a text attachment */
 const LONG_PASTE = 32 * 1024;
@@ -144,6 +146,13 @@ export function Composer({
   const [envDir, setEnvDir] = useState(false);
   const modelM = useMenu();
   const ctxM = useMenu();
+  // 预测下一句: the daemon's guess at the next message (lib/suggestions)
+  const held = useStore((s) => s.suggestions[key]);
+  const suggestOn = useStore((s) => s.profile.promptSuggestions !== false);
+  const [composing, setComposing] = useState(false);
+  useEffect(() => {
+    if (suggestOn) loadSuggestions(sessionId);
+  }, [sessionId, suggestOn]);
 
   useEffect(() => {
     ta.current?.focus();
@@ -229,13 +238,33 @@ export function Composer({
     : plain ? t("chat.chatPh")
     : t("chat.placeholder", { name: agent.name });
 
+  const busy = !channel && (agent.status === "running" || agent.status === "waiting");
+  const ghost = ghostText(held, {
+    enabled: suggestOn,
+    draft,
+    picker: slash !== null || mention !== null,
+    composing,
+    busy,
+    sending,
+    special: !!arena || goalMode || planMode || archived || !!secretGuard,
+    extras: picks.length > 0 || pending.length > 0,
+  });
+  /** Tab or →: the guess goes into the box, to edit or send (never sent as is) */
+  const acceptGhost = () => {
+    if (!ghost) return;
+    settleSuggestionOf(key);
+    setDraft(ghost);
+    caretAfter.current = ghost.length;
+  };
+  const shownPlaceholder = ghost || placeholder;
+
   // Older webviews need manual sizing. CSS caps both paths at eight lines.
   useLayoutEffect(() => {
     const el = ta.current;
     if (!el || CSS.supports("field-sizing", "content")) return;
     el.style.height = "auto";
     el.style.height = el.scrollHeight + "px";
-  }, [draft, placeholder]);
+  }, [draft, shownPlaceholder]);
 
   const canGoal = !remote && !channel && !plain && manage && !archived;
 
@@ -345,7 +374,6 @@ export function Composer({
     setDraftMode(planMode ? null : "plan");
     setTimeout(() => ta.current?.focus(), 0);
   };
-  const busy = !channel && (agent.status === "running" || agent.status === "waiting");
 
   const attach = (files: File[]) => {
     if (!files.length) return;
@@ -865,10 +893,15 @@ export function Composer({
           rows={1}
           value={draft}
           disabled={archived}
-          placeholder={placeholder}
+          placeholder={shownPlaceholder}
           aria-label={placeholder}
+          aria-describedby={ghost ? "suggest-" + key : undefined}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
           onChange={(e) => {
             setDraft(e.target.value);
+            // typing anything else dismisses the guess for good
+            if (e.target.value && held && !held.done) settleSuggestionOf(key);
             {
               const q = slashAt(e.target.value, e.target.selectionStart ?? e.target.value.length);
               setSlash(q);
@@ -901,6 +934,17 @@ export function Composer({
           }}
           onKeyDown={(e) => {
             if (isComposing(e)) return;
+            if (ghost && acceptsSuggestion(e)) {
+              e.preventDefault();
+              acceptGhost();
+              return;
+            }
+            if (ghost && e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              settleSuggestionOf(key);
+              return;
+            }
             if (slashOpen) {
               const n = slashItems.length;
               if ((e.key === "ArrowDown" || e.key === "ArrowUp") && n > 0) {
@@ -1080,6 +1124,11 @@ export function Composer({
               <span className="lbl">{c.title}</span>
             </button>
           ))}
+          {ghost && (
+            <Suspense fallback={null}>
+              <SuggestHint id={"suggest-" + key} onAccept={acceptGhost} />
+            </Suspense>
+          )}
           <span className="sp" />
           {(() => {
             const shownEx = shown ? isExhausted(models, shown) : null;

@@ -401,6 +401,8 @@ export default [
   ["topic.hint", "回复将收进话题", "replies gather in a topic"],
   ["topic.toAgents", "发给 {names}", "To {names}"],
   ["topic.ph", "在话题中回复…", "Reply in topic…"],
+  ["suggest.hint", "采用建议", "Use suggestion"],
+  ["suggest.title", "建议的下一句：按 Tab 或 → 放进输入框，可以修改后再发送；按 Esc 或直接输入可以忽略", "Suggested next message: press Tab or → to put it in the box, then edit or send it. Press Esc or start typing to dismiss it"],
   ["topic.empty", "在话题里回复：消息和 Agent 的处理过程都会留在这里", "Reply in the topic: messages and the agents' work stay here"],
   ["topic.missing", "这条消息还没有加载", "This message is not loaded"],
   ["rx.cancel", "取消回复", "Cancel reply"],

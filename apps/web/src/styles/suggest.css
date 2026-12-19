@@ -1,0 +1,14 @@
+/* 预测下一句: the chip beside the composer's tools while a suggested next
+   message shows as ghost text (components/conversation/SuggestHint.tsx). */
+.suggest-hint {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 8px;
+  border-radius: var(--r-8); color: var(--muted); font-size: var(--fs-12); white-space: nowrap;
+}
+.suggest-hint:hover { background: var(--hover); color: var(--text2); }
+.suggest-hint kbd {
+  padding: 1px 5px; border: 1px solid var(--border); border-radius: var(--r-4);
+  font: inherit; font-family: var(--mono); font-size: var(--fs-11); line-height: 1.4;
+}
+@media (max-width: 640px) {
+  .suggest-hint .lbl { display: none; }
+}

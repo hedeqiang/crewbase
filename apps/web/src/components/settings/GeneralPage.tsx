@@ -8,7 +8,7 @@ import { API, desktop, type DesktopPermission, type DesktopUpdateState, type Upd
 import { getLang, t, type Key, type Lang } from "../../i18n";
 import { isComposing } from "../../ime";
 import { ago, modeLabel } from "../../format";
-import { type Bubbles, setBubbles, setLang, setLinkCards, setState, toast, toastError, useStore } from "../../store";
+import { type Bubbles, setBubbles, setLang, setLinkCards, setPromptSuggestions, setState, toast, toastError, useStore } from "../../store";
 import { shortPath } from "../Conversation";
 import { askNotify, notifyPermission, notifySupported } from "../../companion";
 import { Markdown } from "../Markdown";
@@ -41,6 +41,17 @@ function LinkCardsRow() {
   return (
     <Row title={t("set.linkCards")} desc={t("set.linkCardsDesc")}>
       <button className="tg" type="button" role="switch" aria-checked={on} aria-label={t("set.linkCards")} onClick={() => setLinkCards(!on)} />
+    </Row>
+  );
+}
+
+/** 预测下一句: the daemon guesses the next message after a turn (on by
+ *  default); off, it stops asking the model. */
+function SuggestRow() {
+  const on = useStore((s) => s.profile.promptSuggestions !== false);
+  return (
+    <Row title={t("set.suggest")} desc={t("set.suggestDesc")}>
+      <button className="tg" type="button" role="switch" aria-checked={on} aria-label={t("set.suggest")} onClick={() => void setPromptSuggestions(!on).catch((e: unknown) => toastError(e))} />
     </Row>
   );
 }
@@ -161,6 +172,7 @@ export function General() {
             <BubbleSeg />
           </Row>
           <LinkCardsRow />
+          {manage && <SuggestRow />}
           <Row title={t("set.language")} desc={t("set.languageDesc")}>
             <span className="ssel">
               <select value={lang} aria-label={t("set.language")} onChange={(e) => setLang(e.target.value as Lang)}>

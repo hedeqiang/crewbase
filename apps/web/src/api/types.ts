@@ -619,6 +619,8 @@ export interface Settings {
   notify?: NotifyPrefs | null;
   /** Folders created from the list (kept while empty). */
   folders?: string[];
+  /** 预测下一句: suggest the next message after a turn (absent = on). */
+  promptSuggestions?: boolean | null;
 }
 
 export interface QuietHours {

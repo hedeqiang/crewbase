@@ -341,6 +341,8 @@ export default [
   ["set.bubbles", "气泡颜色", "Bubble colour"],
   ["set.bubblesDesc", "你发的消息用什么颜色：灰色，或者跟随对方 Agent（频道用频道的颜色）", "The colour of your messages: grey, or the agent you talk to (a channel uses its own colour)"],
   ["set.linkCards", "显示链接预览", "Show link previews"],
+  ["set.suggest", "预测下一句", "Suggest next message"],
+  ["set.suggestDesc", "Agent 回复后，在空输入框里用灰字给出你可能要发的下一句，按 Tab 采用。由模型路由里「标题」任务的便宜模型生成，没有配置时不会生成", "After an agent replies, the empty message box shows a likely next message in grey; press Tab to use it. It is written by the cheap model routed for the Title task, and nothing is generated without one"],
   ["set.linkCardsDesc", "消息里的链接显示成卡片：标题、简介和缩略图，视频可以直接播放。网页由这台电脑抓取，不抓内网地址", "Links in messages become cards with a title, summary and thumbnail; videos play in place. Pages are fetched by this computer, never from local network addresses"],
   ["set.bubbles.neutral", "灰色", "Grey"],
   ["set.bubbles.tint", "浅色", "Light"],
