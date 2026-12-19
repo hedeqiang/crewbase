@@ -744,7 +744,7 @@ func (b *background) start(call tools.Call, a DelegateArgs, req subagent.Request
 			status = "failed"
 		}
 		text := fmt.Sprintf("[Delegation result] %s (%s) %s:\n\n%s", id, who, status, clipText(r.Content, 12000))
-		_, _ = parent.Enqueue(agent.Input{Session: session, Text: text, From: "delegation", Tag: "delegation:" + id})
+		_, _ = parent.Enqueue(agent.Input{Session: session, Thread: call.Thread, Text: text, From: "delegation", Tag: "delegation:" + id})
 	})
 	return tools.Text(fmt.Sprintf("Delegated as %s to %s, running in the background. Do not duplicate this agent's work or poll it — its result will arrive automatically as a message. "+
 		"Carry on with other independent work, or tell the user what is under way and end your turn.", id, who))

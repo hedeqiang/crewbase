@@ -56,7 +56,10 @@ type Call struct {
 	Agent          string           `json:"agent"`
 	Session        *session.Session `json:"-"`
 	// OriginInput prevents an unrelated turn from consuming an IM approval.
-	OriginInput string      `json:"-"`
+	OriginInput string `json:"-"`
+	// Thread is the channel topic the calling turn works in (0: none). Work
+	// the call leaves running in the background reports back in it.
+	Thread      int64       `json:"-"`
 	CheckAccess func() bool `json:"-"`
 	// Mode is the effective run mode preset for this call (read-only,
 	// sandbox, host), carried per call, never fixed on providers.

@@ -206,6 +206,8 @@ func (l *loop) continueApproval(a *agent.Agent, p parkedCall, text string) {
 		return
 	}
 	in := agent.Input{Remote: p.Remote, Session: p.Session, Tag: ApprovalTag + p.CallID, Text: text}
+	// a call made in a channel topic is answered in it
+	in.Thread = callThread(ss, a.ID(), p.CallID)
 	if p.OriginInput != "" || ss.Meta().Kind == "im" {
 		for ev := range ss.Backward() {
 			if ev.Agent != a.ID() || ev.Type != session.TypeInputQueued {
@@ -277,4 +279,27 @@ func (l *loop) replyInsteadOfApproval(agentID string) {
 		return
 	}
 	l.toolsReg.Park(agentID)
+}
+
+// callThread is the channel topic of the turn that made call callID: the
+// thread of agentID's turn/start before the call (0: none).
+func callThread(ss *session.Session, agentID, callID string) int64 {
+	found := false
+	for e := range ss.Backward() {
+		if e.Agent != agentID {
+			continue
+		}
+		switch {
+		case !found && e.Type == session.TypeToolCall:
+			var c session.ToolCallData
+			found = e.Decode(&c) == nil && c.Call.ID == callID
+		case found && e.Type == session.TypeTurnStart:
+			var t TurnStart
+			if e.Decode(&t) == nil {
+				return t.Thread
+			}
+			return 0
+		}
+	}
+	return 0
 }

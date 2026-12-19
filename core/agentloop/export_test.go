@@ -11,3 +11,6 @@ func SetClock(f func() time.Time) func() {
 
 // CacheTTL is cacheTTL, for tests.
 const CacheTTL = cacheTTL
+
+var CallThread = callThread
+var FocusNote = focusNote

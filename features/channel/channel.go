@@ -84,6 +84,9 @@ type Handover struct {
 	To      string   `json:"to"`
 	Note    string   `json:"note"`
 	Files   []string `json:"files,omitempty"` // references, never copies
+	// Thread is the topic the handover was made in: it passes that topic's
+	// work on and leaves the channel's owner as it is (0: the channel's task).
+	Thread int64 `json:"thread,omitempty"`
 }
 
 // View is a channel snapshot.
@@ -352,25 +355,9 @@ func (s *Service) postFrom(id, text, from, mode string, reply *session.Quote, us
 	if expected != nil && !slices.Equal(expected, targets) {
 		return PostResult{}, errors.New("channel recipients changed; check the recipients and send again")
 	}
-	if len(targets) > 1 || thread > 0 || topic {
-		return s.postLogged(ss, id, text, from, mode, targets, reply, use, ownerConfirmed, thread, topic)
-	}
-	target := targets[0]
-	a, ok := s.agents.Get(target)
-	if !ok {
-		return PostResult{}, fmt.Errorf("channel member %q is not available", target)
-	}
-	if a.Spec().LocalAgent != "" && !ownerConfirmed {
-		return PostResult{}, errors.New("local CLI agents belong to the host owner only")
-	}
-	if State(ss) == StatePaused {
-		_ = s.setState(ss, StateActive, from)
-	}
-	in, err := a.Enqueue(agent.Input{Session: id, Text: text, From: from, Reply: reply, Use: use, Mode: mode, OwnerConfirmed: ownerConfirmed})
-	if err != nil {
-		return PostResult{}, err
-	}
-	return PostResult{Agent: target, Input: in.ID, Position: queuePosition(a, in.ID)}, nil
+	// a channel message is recorded as it is posted, so everyone in the
+	// channel sees it at once, even while its agent is busy
+	return s.postLogged(ss, id, text, from, mode, targets, reply, use, ownerConfirmed, thread, topic)
 }
 
 // queuePosition is where input stands in a's queue (0 = worked on next).
@@ -405,11 +392,20 @@ func (s *Service) postLogged(ss *session.Session, id, text, from, mode string, t
 		}
 	}
 	inputs := make(map[string]string, len(targets))
+	hostOnly := 0
 	for _, target := range targets {
-		if _, ok := s.agents.Get(target); !ok {
+		a, ok := s.agents.Get(target)
+		if !ok {
 			return PostResult{}, fmt.Errorf("channel member %q is not available", target)
 		}
+		if a.Spec().LocalAgent != "" && !ownerConfirmed {
+			hostOnly++
+		}
 		inputs[target] = session.NewID("in")
+	}
+	// nothing to record when no one named can take it
+	if hostOnly == len(targets) {
+		return PostResult{}, errors.New("local CLI agents belong to the host owner only")
 	}
 	if State(ss) == StatePaused {
 		_ = s.setState(ss, StateActive, from)
@@ -464,8 +460,11 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if owner := Owner(ss); owner != h.From {
-		return h, fmt.Errorf("only the current owner (%s) can hand over", owner)
+	// in a topic, whoever works in it passes it on; the channel's task is the owner's
+	h.Thread = turnThread(ss, h.From)
+	owns := func() bool { return h.Thread > 0 || Owner(ss) == h.From }
+	if !owns() {
+		return h, fmt.Errorf("only the current owner (%s) can hand over", Owner(ss))
 	}
 	if !slices.Contains(ss.Meta().Agents, h.To) {
 		// Resolve the entire display name, then validate the canonical ID.
@@ -482,7 +481,8 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 	if err != nil {
 		return h, err
 	}
-	if h.From != Owner(ss) || h.To == h.From || h.Channel != ss.ID() || !slices.Contains(ss.Meta().Agents, h.To) {
+	h.Thread = turnThread(ss, h.From)
+	if !owns() || h.To == h.From || h.Channel != ss.ID() || !slices.Contains(ss.Meta().Agents, h.To) {
 		return h, errors.New("invalid handover after check")
 	}
 	confirm := ChannelSettings(ss).HandoverConfirm
@@ -512,8 +512,8 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 			return h, fmt.Errorf("handover not confirmed (%s)", msg)
 		}
 		s.mu.Lock()
-		if owner := Owner(ss); owner != h.From {
-			return h, fmt.Errorf("ownership changed while waiting for confirmation (now %s)", owner)
+		if !owns() {
+			return h, fmt.Errorf("ownership changed while waiting for confirmation (now %s)", Owner(ss))
 		}
 		if State(ss) != StateActive {
 			return h, errors.New("channel is no longer active")
@@ -528,8 +528,10 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 	if _, err := ss.Append(TypeHandover, h.From, h); err != nil {
 		return h, err
 	}
-	if err := s.setOwner(ss, h.To, h.From, "handover"); err != nil {
-		return h, err
+	if h.Thread == 0 {
+		if err := s.setOwner(ss, h.To, h.From, "handover"); err != nil {
+			return h, err
+		}
 	}
 	recv, ok := s.agents.Get(h.To)
 	if !ok {
@@ -540,13 +542,16 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 		fromName = a.Spec().Name
 	}
 	text := fmt.Sprintf(handoverPrefix+"%s handed this task to you. You are now the task owner.\n%s", fromName, h.Note)
+	if h.Thread > 0 {
+		text = fmt.Sprintf(handoverPrefix+"%s handed this topic's task to you. You now carry it on in this topic (the channel's owner stays as it is).\n%s", fromName, h.Note)
+	}
 	if len(h.Files) > 0 {
 		text += "\nFiles: " + strings.Join(h.Files, ", ")
 	}
 	// Keep the originating turn's permission ceiling across the chain. The
 	// agent loop also applies the receiver's own (possibly stricter) mode.
 	// A handover made in a topic continues in it.
-	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode, OwnerConfirmed: ownerConfirmed, Thread: turnThread(ss, h.From)})
+	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode, OwnerConfirmed: ownerConfirmed, Thread: h.Thread})
 	return h, err
 }
 
@@ -671,7 +676,7 @@ func (s *Service) handoverTool() *tools.Tool {
 	return &tools.Tool{
 		Name: "handover",
 		Description: "Hand the current channel task to another member agent when your part is done. " +
-			"Only the current task owner can do this. Include a concise note (what is done, what is next) and file paths of artifacts.",
+			"Only the current task owner can do this; in a topic, whoever works in it hands over that topic's task (the channel's owner stays). Include a concise note (what is done, what is next) and file paths of artifacts.",
 		Params: tools.Schema(map[string]any{
 			"to":    tools.Prop("string", "agent id or name of the receiving member"),
 			"note":  tools.Prop("string", "handover note: what was done and what the receiver should do next"),

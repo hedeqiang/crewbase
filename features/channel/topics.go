@@ -160,3 +160,73 @@ func topicExcerpt(ss *session.Session, root int64) string {
 	}
 	return ""
 }
+
+// focus is what the turn agentID is working on now answers, in a channel
+// where several people write at once: the message its input came with
+// (recorded as it was posted, or at the turn's start), and the messages
+// people wrote to the agent after it that wait for turns of their own (a
+// model easily answers the latest message it sees instead).
+type focus struct {
+	Seq     int64
+	Message session.UserMessage
+	// Later reports whether anything was written after the message.
+	Later bool
+	// Queued are the texts of later messages to the agent not answered yet.
+	Queued []string
+}
+
+// answering returns the turn's focus; ok is false when its message is not
+// in the log.
+func answering(ss *session.Session, agentID string) (f focus, ok bool) {
+	input := ""
+	started := map[string]bool{}
+	for e := range ss.Backward() {
+		if e.Agent != agentID {
+			continue
+		}
+		switch e.Type {
+		case session.TypeTurnStart:
+			var t turnStart
+			if e.Decode(&t) == nil {
+				if input == "" {
+					input = t.Input
+				}
+				started[t.Input] = true
+			}
+		case session.TypeInputClaimed, session.TypeInputCancelled:
+			// taken (into a turn, or joined into one) or withdrawn
+			var c struct {
+				ID string `json:"id"`
+			}
+			if e.Decode(&c) == nil {
+				started[c.ID] = true
+			}
+		}
+	}
+	if input == "" {
+		return f, false
+	}
+	var queued []string
+	for e := range ss.Backward() {
+		if e.Type != session.TypeUserMessage {
+			continue
+		}
+		var x session.UserMessage
+		if e.Decode(&x) != nil {
+			continue
+		}
+		mine := x.Inputs[agentID]
+		if mine == "" && x.To == agentID {
+			mine = x.InputID
+		}
+		if mine == input || x.InputID == input {
+			slices.Reverse(queued)
+			return focus{Seq: e.Seq, Message: x, Later: f.Later, Queued: queued}, true
+		}
+		f.Later = true
+		if mine != "" && !started[mine] && strings.TrimSpace(x.Text) != "" {
+			queued = append(queued, x.Text)
+		}
+	}
+	return focus{}, false
+}

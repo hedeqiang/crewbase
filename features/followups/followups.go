@@ -44,11 +44,13 @@ const (
 
 // Payload is stored in the schedule job.
 type Payload struct {
-	Scope   string    `json:"scope,omitempty"`
-	Agent   string    `json:"agent"`
-	Session string    `json:"session"`
-	Note    string    `json:"note"`
-	Set     time.Time `json:"set"`
+	Scope   string `json:"scope,omitempty"`
+	Agent   string `json:"agent"`
+	Session string `json:"session"`
+	// Thread is the channel topic it was set in; it comes back there.
+	Thread int64     `json:"thread,omitempty"`
+	Note   string    `json:"note"`
+	Set    time.Time `json:"set"`
 }
 
 // Followup is a pending follow-up as tools and the UI see it.
@@ -124,6 +126,11 @@ func parseAt(v string, now time.Time) (time.Time, error) {
 
 // Set schedules a follow-up.
 func (s *Service) Set(agentID, sessionID string, due time.Time, note string) (Followup, error) {
+	return s.set(agentID, sessionID, 0, due, note)
+}
+
+// set is Set for a follow-up made in a channel topic (thread > 0).
+func (s *Service) set(agentID, sessionID string, thread int64, due time.Time, note string) (Followup, error) {
 	note = strings.TrimSpace(note)
 	if note == "" {
 		return Followup{}, errors.New("note is required: say what to check and why")
@@ -149,7 +156,7 @@ func (s *Service) Set(agentID, sessionID string, due time.Time, note string) (Fo
 	if scope == "" {
 		return Followup{}, errors.New("original conversation unavailable")
 	}
-	p := Payload{Scope: scope, Agent: agentID, Session: sessionID, Note: note, Set: now.UTC()}
+	p := Payload{Scope: scope, Agent: agentID, Session: sessionID, Thread: thread, Note: note, Set: now.UTC()}
 	b, _ := json.Marshal(p)
 	j, err := s.sched.Add(schedule.Job{Owner: Owner, MissPolicy: schedule.Ask, Name: "跟进：" + clip(note, 40), Spec: "at " + due.UTC().Format(time.RFC3339), Payload: b})
 	if err != nil {
@@ -259,7 +266,7 @@ func (s *Service) fire(_ context.Context, f schedule.Firing) error {
 		"If the user needs to know or decide something, report concisely (in the user's language). "+
 		"If it is still pending, you may set another follow-up; if nothing is needed, state that in one sentence without fabricating progress.",
 		p.Set.In(s.clock().Location()).Format("01-02 15:04"), p.Note)
-	_, err := a.Enqueue(agent.Input{Scope: p.Scope, Session: p.Session, Text: text, From: "followup", Mode: agent.ModeReadOnly, Tag: "followup:" + id})
+	_, err := a.Enqueue(agent.Input{Scope: p.Scope, Session: p.Session, Thread: p.Thread, Text: text, From: "followup", Mode: agent.ModeReadOnly, Tag: "followup:" + id})
 	if err == nil {
 		return s.sched.Remove(id)
 	}
@@ -330,7 +337,7 @@ func (s *Service) tools() []*tools.Tool {
 				if call.Session != nil {
 					sess = call.Session.ID()
 				}
-				f, err := s.Set(call.Agent, sess, due, a.Note)
+				f, err := s.set(call.Agent, sess, call.Thread, due, a.Note)
 				if err != nil {
 					return tools.Errorf("%v", err), nil
 				}

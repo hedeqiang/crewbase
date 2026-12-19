@@ -38,6 +38,7 @@ type job struct {
 	ID      string
 	Agent   string
 	Session string
+	Thread  int64 // the channel topic it was started in
 	Command string
 	Started time.Time
 
@@ -154,6 +155,7 @@ func (js *jobs) start(call tools.Call, command string, req shell.ExecRequest, se
 	j := &job{ID: id, Agent: call.Agent, Command: command, Started: time.Now(), cancel: cancel, secrets: secrets}
 	if call.Session != nil {
 		j.Session = call.Session.ID()
+		j.Thread = call.Thread
 	}
 	req.Output = j.write
 	js.mu.Lock()
@@ -227,7 +229,7 @@ func (js *jobs) report(j *job) {
 	// A report is a message, not a tool result: the redaction of tool
 	// results does not see it, and it is saved and sent to the model as is.
 	text := redact.With(redact.Redact(b.String()), j.secrets)
-	_, _ = a.Enqueue(agent.Input{Session: j.Session, Text: text, From: "job", Tag: "job:" + j.ID})
+	_, _ = a.Enqueue(agent.Input{Session: j.Session, Thread: j.Thread, Text: text, From: "job", Tag: "job:" + j.ID})
 }
 
 func (js *jobs) tools() []*tools.Tool {

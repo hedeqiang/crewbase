@@ -30,6 +30,7 @@ type videoJob struct {
 	ID      string
 	Agent   string
 	Session *session.Session
+	Thread  int64 // the channel topic it was started in
 	Args    VideoArgs
 	Model   llm.ModelRef
 	Started time.Time
@@ -127,7 +128,7 @@ func (js *jobs) start(ctx context.Context, call tools.Call, a VideoArgs) (tools.
 	id := fmt.Sprintf("vid%d", js.seq)
 	js.mu.Unlock()
 	jctx, cancel := context.WithTimeout(context.Background(), s.vidMax)
-	j := &videoJob{ID: id, Agent: call.Agent, Session: call.Session, Args: a, Model: ref, Started: s.now(), cancel: cancel, status: "queued"}
+	j := &videoJob{ID: id, Agent: call.Agent, Session: call.Session, Thread: call.Thread, Args: a, Model: ref, Started: s.now(), cancel: cancel, status: "queued"}
 	js.mu.Lock()
 	js.all[id] = j
 	js.mu.Unlock()
@@ -236,7 +237,7 @@ func (js *jobs) report(j *videoJob) {
 	}
 	in := agent.Input{Text: b.String(), From: "job", Tag: "job:" + j.ID}
 	if j.Session != nil {
-		in.Session = j.Session.ID()
+		in.Session, in.Thread = j.Session.ID(), j.Thread
 	}
 	_, _ = a.Enqueue(in)
 }

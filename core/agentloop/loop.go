@@ -445,7 +445,14 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			}
 		}
 	} else if in.Logged {
-		// recorded when it was posted
+		// recorded when it was posted; if it waited in the queue while the
+		// conversation went on, say again which message this turn answers
+		if note := focusNote(ss, a.ID(), in.ID); note != "" {
+			if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: FocusTag, Text: note}); err != nil {
+				finish(TurnEnd{Status: "failed", Error: err.Error()})
+				return
+			}
+		}
 	} else if in.Tag == GreetingTag {
 		// an instruction to the agent, not something the person said
 		if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: GreetingTag, Text: in.Text}); err != nil {
@@ -756,7 +763,7 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 		name, args, _ := unwrapCall(tc.Name, tc.Args)
 		c := tools.Call{
 			OwnerConfirmed: in.OwnerConfirmed && !in.Resumed && in.Remote == "", ID: tc.ID, Name: name, Args: args, Agent: agentID, Session: ss, Remote: in.Remote, SSHStep: state.ssh.SSHStep,
-			Mode: effMode, Workspace: ws, Roots: rw, ReadRoots: ro,
+			Mode: effMode, Workspace: ws, Roots: rw, ReadRoots: ro, Thread: in.Thread,
 		}
 		if strings.HasPrefix(in.Tag, "im:") {
 			c.OriginInput = in.OriginInput
