@@ -73,6 +73,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/schedule"
 	_ "github.com/hedeqiang/crewbase/features/skills"
 	_ "github.com/hedeqiang/crewbase/features/subagent"
+	_ "github.com/hedeqiang/crewbase/features/suggest"
 	_ "github.com/hedeqiang/crewbase/features/taskboard"
 	_ "github.com/hedeqiang/crewbase/features/teams"
 	_ "github.com/hedeqiang/crewbase/features/telemetry"
@@ -159,6 +160,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "followups", Name: "@crewbase/followups"},
 	{ID: "alerts", Name: "@crewbase/alerts"},
 	{ID: "topics", Name: "@crewbase/topics"},
+	{ID: "suggest", Name: "@crewbase/suggest"},
 	{ID: "agent-brief", Name: "@crewbase/agent-brief"},
 	{ID: "audit", Name: "@crewbase/audit", Config: map[string]any{"dir": "${root}"}},
 	{ID: "goals", Name: "@crewbase/goals"},

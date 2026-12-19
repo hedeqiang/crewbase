@@ -113,6 +113,9 @@ type Settings struct {
 	// Folders created from the list (＋ › 新建文件夹); a folder also exists
 	// while any agent or channel is in it, so this mainly keeps empty ones.
 	Folders []string `json:"folders,omitempty"`
+	// PromptSuggestions: predict the person's next message after a turn
+	// (features/suggest); nil = on.
+	PromptSuggestions *bool `json:"promptSuggestions,omitempty"`
 }
 
 // realPath resolves symlinks in p; for a path that does not exist yet it
@@ -309,6 +312,10 @@ var Plugin = kernel.Register(kernel.Spec{
 			h.settings.path = filepath.Join(cfg.Dir, "settings.json")
 		}
 		h.applySettings(h.settings.load())
+		// features/suggest reads the person's choice before each guess
+		if err := c.Provide("console.settings", settingsView{h.settings}); err != nil {
+			return err
+		}
 
 		for _, rt := range h.routes() {
 			g.Handle(c, rt)

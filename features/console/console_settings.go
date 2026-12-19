@@ -52,6 +52,15 @@ func (s *settingsStore) save(st Settings) error {
 	return atomicfile.WriteFile(s.path, data, 0o600)
 }
 
+// settingsView is the settings other plugins read ("console.settings").
+type settingsView struct{ s *settingsStore }
+
+// PromptSuggestionsOn reports whether next-message suggestions are on.
+func (v settingsView) PromptSuggestionsOn() bool {
+	st := v.s.load()
+	return st.PromptSuggestions == nil || *st.PromptSuggestions
+}
+
 // applySettings hands the settings to the services they configure:
 // notifications (do not disturb, preferences) and new agents' models.
 func (h *handlers) applySettings(st Settings) {
@@ -192,6 +201,9 @@ func (h *handlers) patchSettings(_ context.Context, r *gateway.Request) (any, er
 	}
 	if _, ok := raw["notify"]; ok {
 		cur.Notify = b.Notify
+	}
+	if _, ok := raw["promptSuggestions"]; ok {
+		cur.PromptSuggestions = b.PromptSuggestions
 	}
 	if err := h.settings.save(cur); err != nil {
 		return nil, err

@@ -205,6 +205,29 @@ func TestSystemAndProfileSettings(t *testing.T) {
 	}
 }
 
+// Next-message suggestions are on until turned off; features/suggest reads
+// the choice through "console.settings".
+func TestPromptSuggestionsSetting(t *testing.T) {
+	base, _, h := start(t)
+	view, ok := kernel.Lookup[interface{ PromptSuggestionsOn() bool }](h.Root(), "console.settings")
+	if !ok || !view.PromptSuggestionsOn() {
+		t.Fatal("suggestions must default to on")
+	}
+	if code, out := do(t, base, "PATCH", "/api/settings", map[string]any{"promptSuggestions": false}); code != 200 || out["promptSuggestions"] != false {
+		t.Fatal(code, out)
+	}
+	if view.PromptSuggestionsOn() {
+		t.Fatal("still on after turning it off")
+	}
+	// another change keeps the choice; null turns it back on
+	if _, out := do(t, base, "PATCH", "/api/settings", map[string]any{"displayName": "林夏"}); out["promptSuggestions"] != false {
+		t.Fatal(out)
+	}
+	if _, out := do(t, base, "PATCH", "/api/settings", map[string]any{"promptSuggestions": nil}); out["promptSuggestions"] != nil || !view.PromptSuggestionsOn() {
+		t.Fatal(out)
+	}
+}
+
 func TestFolderRenameAndDissolve(t *testing.T) {
 	base, _, h := start(t)
 	agents := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
