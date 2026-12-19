@@ -4,7 +4,7 @@ import { lazyRetry } from "./lib/chunks";
 import { Bell, CircleAlert, CircleCheck, X } from "lucide-react";
 import { API, MemAPI, type AgentView, desktop, initToken, mobile, openExternal, setUnauthorizedHandler, setToken } from "./api";
 import { t } from "./i18n";
-import { applyTheme, connectEvents, disconnectEvents, dismissToast, docsEmbeddable, getState, isDocsLink, openDesk, openDocs, resync, sessionAgent, setState, type Toast, useStore } from "./store";
+import { applyTheme, connectEvents, disconnectEvents, dismissToast, docsEmbeddable, getState, isDocsLink, openDesk, openDocs, resync, sessionAgent, setOpenTopic, setState, type Toast, useStore } from "./store";
 import { leaveTo, setOverlayCloser, startRouter } from "./router";
 import { navigateTabs } from "./lib/tabNavigation";
 import { actionOf } from "./shortcuts";
@@ -465,6 +465,8 @@ function closeTopOverlay(e?: KeyboardEvent): boolean {
   if (s.palette) return setState({ palette: false }), true;
   if (s.newChannel) return setState({ newChannel: false }), true;
   if (s.hostConfirm) return setState({ hostConfirm: null }), true;
+  // a channel's topic (话题) open beside its feed
+  if (s.view === "chat" && s.current && s.openTopic[s.current] !== undefined) return setOpenTopic(s.current, null), true;
   // the list and the panel as overlays on a narrow window (aligned with 06-responsive.css)
   if (window.matchMedia("(max-width: 820px)").matches && s.listOpen) return setState({ listOpen: false }), true;
   if (window.matchMedia("(max-width: 960px)").matches && s.panelOpen && s.view === "chat") return setState({ panelOpen: false }), true;

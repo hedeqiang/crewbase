@@ -13,7 +13,7 @@ import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type Chann
 import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
-import { getState, hasModels, newChat, openConnect, openSettings, setDraftState, updateComposer, setModelOverride, setReply, setState, toast, toastError, useDraft, useStore } from "../../store";
+import { getState, hasModels, newChat, openConnect, openSettings, setDraftState, updateComposer, setModelOverride, setReply, setState, toast, toastError, topicKey, useDraft, useStore } from "../../store";
 import { cloudVoice, dictate, dictationSupported, primeVoice } from "../../voice";
 import { addFiles, removeFiles, filesFrom, PendingChips } from "../Attachments";
 import { activeModel, exhaustedHint, exhaustedLabel, modeLabel, shortModelEffort, isExhausted } from "../../format";
@@ -83,6 +83,7 @@ export function Composer({
   ctx,
   lastModel,
   stuck,
+  thread,
 }: {
   sessionId: string;
   agent: AgentView;
@@ -91,7 +92,11 @@ export function Composer({
   lastModel?: ModelRef;
   /** the model this conversation fell over to, kept until a new task */
   stuck?: ModelRef;
+  /** a channel topic's composer (话题): its root, and who a message without @ goes to */
+  thread?: { root: number; agents: string[] };
 }) {
+  // a topic's composer keeps its own draft, quote and options
+  const key = thread ? topicKey(sessionId, thread.root) : sessionId;
   const agents = useStore((s) => s.agents);
   const noModels = useStore((s) => hasModels(s) === false);
   const [mention, setMention] = useState<Mention | null>(null);
@@ -101,17 +106,17 @@ export function Composer({
   // the skills / tool families picked for the next message
   const [slash, setSlash] = useState<string | null>(null);
   const [ssel, setSsel] = useState(0);
-  const options = useStore((s) => s.composers[sessionId] ?? emptyComposer);
+  const options = useStore((s) => s.composers[key] ?? emptyComposer);
   const { picks, args, sending } = options;
   const [missing, setMissing] = useState<string | null>(null);
   const remote = useSSH(sessionId);
   const arena = !remote && Array.isArray(options.mode) ? options.mode : null;
   const goalMode = !remote && options.mode === "goal";
   const planMode = options.mode === "plan";
-  const setDraftMode = (mode: ComposerDraft["mode"]) => updateComposer(sessionId, (o) => ({ ...o, mode }));
-  const setSending = (value: boolean) => updateComposer(sessionId, (o) => ({ ...o, sending: value }));
+  const setDraftMode = (mode: ComposerDraft["mode"]) => updateComposer(key, (o) => ({ ...o, mode }));
+  const setSending = (value: boolean) => updateComposer(key, (o) => ({ ...o, sending: value }));
   const setPicks = (change: (list: SlashPick[]) => SlashPick[], defs?: SlashItem["args"]) =>
-    updateComposer(sessionId, (o) => updatePicks(o, change(o.picks), defs));
+    updateComposer(key, (o) => updatePicks(o, change(o.picks), defs));
   // Secret paste/send guard: pauses sending when plaintext API keys are detected
   // so the user can encrypt them into the vault and send safe references instead.
   const [secretGuard, setSecretGuard] = useState<{
@@ -119,7 +124,7 @@ export function Composer({
     items: (DetectedSecret & { name: string })[];
     busy: boolean;
   } | null>(null);
-  const draft = useDraft(sessionId);
+  const draft = useDraft(key);
   const override = useStore((s) => s.overrides[agent.id] ?? null);
   const hostConfirm = useStore((s) => s.hostConfirm === agent.id);
   const models = useStore((s) => s.models);
@@ -145,14 +150,14 @@ export function Composer({
     setSlash(null);
     setMention(null);
     setSecretGuard(null);
-  }, [sessionId]);
+  }, [key]);
 
   // Bidirectional context from the native Built-in Side Browser ("引用到对话"):
   // inserts structured URL + selection + console/network errors into the draft
   // and attaches the captured PNG screenshot!
   useEffect(() => {
     const dt = desktop();
-    if (!dt?.onBrowserContext) return;
+    if (!dt?.onBrowserContext || thread) return;
     return dt.onBrowserContext((bctx) => {
       const parts: string[] = [];
       // plain text in the person's message (nothing parses it back): in their language
@@ -161,8 +166,8 @@ export function Composer({
       if (bctx.errors && bctx.errors.length > 0) parts.push(`${t("brs.ctxErrors")}\n${bctx.errors.map((e) => "- " + e).join("\n")}`);
       const block = parts.join("\n\n");
       if (block) {
-        const cur = getState().drafts[sessionId] ?? "";
-        setDraftState(sessionId, cur ? `${cur}\n\n${block}\n` : `${block}\n\n`);
+        const cur = getState().drafts[key] ?? "";
+        setDraftState(key, cur ? `${cur}\n\n${block}\n` : `${block}\n\n`);
       }
       if (bctx.screenshot && !channel) {
         try {
@@ -178,15 +183,18 @@ export function Composer({
       toast(t("brs.contextAdded"));
       ta.current?.focus();
     });
-  }, [sessionId, agent.id, channel]);
+  }, [sessionId, key, agent.id, channel, thread]);
 
   const setDraft = (v: string) => {
     setSecretGuard(null);
-    setDraftState(sessionId, v);
+    setDraftState(key, v);
   };
   const overrideRef = override && !channel ? parseRef(override) : null;
   const handles = useMemo(() => memberHandles(channel?.members.map((id) => agents[id] ?? { id, name: id }) ?? []), [channel, agents]);
-  const plan = useMemo(() => channel && channelPlan(draft.trim(), handles, channel.owner), [channel, draft, handles]);
+  const mentioned = useMemo(() => channel && channelPlan(draft.trim(), handles, channel.owner), [channel, draft, handles]);
+  // in a topic a message without @ goes to the topic's agents (the daemon decides; this previews it)
+  const topicAgents = thread?.agents;
+  const plan = useMemo(() => (mentioned && mentioned.fallback && topicAgents?.length ? { ...mentioned, targets: topicAgents } : mentioned), [mentioned, topicAgents]);
   // Skills and model controls concern the first assignee only.
   const target = (plan?.targets[0] && agents[plan.targets[0]]) || agent;
   const recipientNames = (ids: string[]) => ids.map((id) => {
@@ -196,7 +204,7 @@ export function Composer({
   }).join(" · ");
   // Single-recipient posts appear in history only when claimed. Include
   // them here while waiting, without repeating already logged fan-out posts.
-  const waiting = channel?.members.flatMap((id) => {
+  const waiting = thread ? undefined : channel?.members.flatMap((id) => {
     const a = agents[id];
     const n = a?.queue.filter((q) => q.session === sessionId && !q.logged && !q.resumed).length;
     if (!n) return [];
@@ -214,6 +222,7 @@ export function Composer({
     : goalMode ? t("goal.composerPh")
     : planMode ? t("plan.composerPh")
     : arena ? t("arena.ph", { n: arena.length })
+    : thread ? t("topic.ph")
     : channel ? t("chat.placeholderChannel", { name: channel.title || channel.id })
     : plain ? t("chat.chatPh")
     : t("chat.placeholder", { name: agent.name });
@@ -315,14 +324,14 @@ export function Composer({
       stopRec.current = null;
       setListening(false);
     };
-  }, [sessionId]);
+  }, [key]);
 
   const sendKey = comboLabel(enterSends() ? "enter" : "mod+enter");
   const blocked = pending.some((f) => f.state === "err") ? t("att.resolve") : pending.some((f) => f.state === "up") ? t("att.waitUpload") : "";
   const canSend = !blocked && (arena ? !!draft.trim() && arena.length >= ARENA_MIN : !plan?.ambiguous && (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")));
   const openArena = () => {
     void import("./Arena").then((m) => {
-      if (ta.current && (getState().composers[sessionId] ?? emptyComposer) === options) setDraftMode(m.defaultArena(models, shown, channel, agents));
+      if (ta.current && (getState().composers[key] ?? emptyComposer) === options) setDraftMode(m.defaultArena(models, shown, channel, agents));
     });
     setTimeout(() => ta.current?.focus(), 0);
   };
@@ -355,17 +364,17 @@ export function Composer({
     const queue = !steer;
     const text = (opts?.overrideText ?? draft).trim();
     const ready = pending.filter((f) => f.state === "ok" && f.att);
-    const reply = getState().replyTo[sessionId];
+    const reply = getState().replyTo[key];
     const acknowledge = () => {
       const state = getState();
-      if ((state.drafts[sessionId] ?? "") === draft) {
+      if ((state.drafts[key] ?? "") === draft) {
         setDraft("");
         setMention(null);
         setSlash(null);
       }
-      if (reply && state.replyTo[sessionId] === reply) setReply(sessionId, null);
+      if (reply && state.replyTo[key] === reply) setReply(key, null);
       removeFiles(sessionId, ready.map((file) => file.id));
-      updateComposer(sessionId, (current) => acknowledgeComposer(current, options));
+      updateComposer(key, (current) => acknowledgeComposer(current, options));
     };
     const finish = () => {
       setSending(false);
@@ -409,7 +418,7 @@ export function Composer({
         } catch {
           /* fall back to local uniqueness only */
         }
-        if (getState().drafts[sessionId] !== draft) return;
+        if (getState().drafts[key] !== draft) return;
         const used = new Set(existing);
         const items = detected.map((d) => {
           const name = uniqueName(d.suggestedName, used);
@@ -462,10 +471,12 @@ export function Composer({
       return;
     }
     setSending(true);
-    ownSend(sessionId);
+    ownSend(key);
     if (channel) {
       try {
-        const r = await API.postChannel(sessionId, text, reply, picks.length ? picks : undefined, plan?.targets);
+        // in a topic, a message naming nobody goes where the daemon says
+        const expected = thread && mentioned?.fallback ? undefined : plan?.targets;
+        const r = await API.postChannel(sessionId, text, reply, picks.length ? picks : undefined, expected, thread?.root);
         acknowledge();
         // The channel shows successful deliveries inline. A toast here
         // would cover the next approval card after a fast handoff.
@@ -553,7 +564,7 @@ export function Composer({
       const steer = secretGuard.steer;
       setSecretGuard(null);
       toast(t("sec.guardSavedToast", { n: entries.length }));
-      if (getState().drafts[sessionId] !== draft) return;
+      if (getState().drafts[key] !== draft) return;
       await send(steer, { overrideText: sanitized, bypassSecretCheck: true });
     } catch (e) {
       toast(t("sec.guardStoreFailed", { error: errMsg(e) }), "error");
@@ -619,7 +630,7 @@ export function Composer({
         { key: "cmd:model", kind: "cmd", name: "model", desc: t("slash.cmd.model"), icon: <Sparkles size={14} />, run: () => setTimeout(() => modelM.setOpen(true), 0) },
         ...(canGoal ? [{ key: "cmd:goal", kind: "cmd" as const, name: "goal", desc: t("slash.cmd.goal"), icon: <Target size={14} />, run: toggleGoalMode }] : []),
         ...(!channel && !plain ? [{ key: "cmd:plan", kind: "cmd" as const, name: "plan", desc: t("slash.cmd.plan"), icon: <ClipboardList size={14} />, run: togglePlanMode }] : []),
-        ...(remote || arena ? [] : [{ key: "cmd:arena", kind: "cmd" as const, name: "arena", desc: t("slash.cmd.arena"), icon: <Swords size={14} />, run: openArena }]),
+        ...(remote || arena || thread ? [] : [{ key: "cmd:arena", kind: "cmd" as const, name: "arena", desc: t("slash.cmd.arena"), icon: <Swords size={14} />, run: openArena }]),
         ...(!plain && !channel && manage ? [{ key: "cmd:mode", kind: "cmd" as const, name: "mode", desc: t("slash.cmd.mode"), icon: <ModeIcon mode={mode} size={14} />, run: () => setTimeout(() => permM.setOpen(true), 0) }] : []),
         ...(channel ? [] : [{ key: "cmd:attach", kind: "cmd" as const, name: "attach", desc: t("slash.cmd.attach"), icon: <Paperclip size={14} />, run: () => fileIn.current?.click() }]),
         ...(!channel && ctx && ctx.tokens > 0 ? [{ key: "cmd:compact", kind: "cmd" as const, name: "compact", desc: t("slash.cmd.compact"), icon: <Minimize2 size={14} />, run: () => void API.compact(agent.id, sessionId).then(() => toast(t("ctx.compacted", { name: agent.name })), (e) => toastError(e)) }] : []),
@@ -654,7 +665,7 @@ export function Composer({
     );
   return (
     <div className="cwrap" data-bubbles={bubbles} style={bubbleVars(bubbles, bubbleColor(agent, channel)) as CSSProperties | undefined}>
-      {hostConfirm && (
+      {hostConfirm && !thread && (
         <div className="confirmbar">
           <p>
             <b>{t("comp.hostConfirm", { name: agent.name })}</b> {t("comp.hostConfirmDesc")}
@@ -735,7 +746,7 @@ export function Composer({
           </div>
         </div>
       )}
-      {noModels && !archived && (
+      {noModels && !archived && !thread && (
         <div className="confirmbar nomodel">
           <p>
             <b>{t("conn.none")}</b> {t("conn.noneDesc")}
@@ -749,12 +760,13 @@ export function Composer({
       {!channel && <QueueStack agent={agent} session={sessionId} busy={busy} />}
       <form
         className={"composer" + (goalMode ? " goal-on" : "") + (planMode ? " plan-on" : "")}
+        data-key={key}
         onSubmit={(e) => {
           e.preventDefault();
           void send();
         }}
       >
-        <ReplyChip session={sessionId} />
+        <ReplyChip session={key} />
         <PendingChips session={sessionId} files={pending} />
         <PickChips
           picks={picks}
@@ -938,10 +950,10 @@ export function Composer({
                 return;
               }
             }
-            if (e.key === "Escape" && getState().replyTo[sessionId]) {
+            if (e.key === "Escape" && getState().replyTo[key]) {
               e.preventDefault();
               e.stopPropagation();
-              setReply(sessionId, null);
+              setReply(key, null);
               return;
             }
             if (e.key === "Escape" && goalMode) {
@@ -980,7 +992,8 @@ export function Composer({
           <div className="channel-plan" role="status">
             {plan.ambiguous ? <span className="issue">{t("ch.ambiguous", { handle: plan.ambiguous })}</span> : (
               <>
-                {t(plan.fallback ? "ch.toOwner" : "ch.toMembers", { names: recipientNames(plan.targets) })}
+                {t(thread && plan.fallback ? "topic.toAgents" : plan.fallback ? "ch.toOwner" : "ch.toMembers", { names: recipientNames(plan.targets) })}
+                {!thread && !plan.fallback && <span className="tphint"> · {t("topic.hint")}</span>}
                 {plan.unknown.length > 0 && <span className="issue"> · {t("ch.unknown", { handles: "@" + plan.unknown.join(" @") })}</span>}
               </>
             )}
@@ -1007,8 +1020,8 @@ export function Composer({
               e.target.value = "";
             }}
           />
-          {manage && !archived && <Suspense fallback={null}><RunLocation agent={agent.id} session={sessionId} locked={busy || !!agent.queue.length || sending} allowSSH={!plain && !channel} /></Suspense>}
-          {!plain && (<>
+          {manage && !archived && !thread && <Suspense fallback={null}><RunLocation agent={agent.id} session={sessionId} locked={busy || !!agent.queue.length || sending} allowSSH={!plain && !channel} /></Suspense>}
+          {!plain && !thread && (<>
           {/* where and how it runs, in one chip: permission · folder */}
           <button
             className={"cbtn envchip" + (mode === "host" ? " danger" : "")}
@@ -1055,7 +1068,7 @@ export function Composer({
               <X size={12} aria-hidden="true" />
             </button>
           )}
-          {composerActions.map((c) => (
+          {!thread && composerActions.map((c) => (
             <button key={c.key} className="cbtn" type="button" title={c.desc || c.title} onClick={() => void runCommand(c, sessionId)}>
               <SlotIcon name={c.icon} />
               <span className="lbl">{c.title}</span>
@@ -1090,7 +1103,7 @@ export function Composer({
             );
           })()}
           {/* how full the context is: a ring; hidden for local CLI agents that manage their own window */}
-          {!target.localAgent && (
+          {!target.localAgent && !thread && (
             <button
               className={"cbtn round ctxbtn" + (pct !== null && pct >= compactAt ? " hi" : "")}
               type="button"

@@ -190,7 +190,7 @@ export type FeedItem = (
       authorized?: boolean;
       time: string;
     }
-  | { k: "sys"; id: string; tone: "info" | "error" | "muted"; text: string; key?: string; vars?: Record<string, string> }
+  | { k: "sys"; id: string; tone: "info" | "error" | "muted" | "topic"; text: string; key?: string; vars?: Record<string, string> }
   /** Images / a video an agent generated (features/media). */
   | {
       k: "media";

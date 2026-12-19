@@ -3,7 +3,7 @@ import { TodoBar } from "./TodoBar";
 import { FeedCtx, PinnedBar, SelectionActions } from "./MsgExtras";
 import { Skeleton } from "./Skeleton";
 import type { Draft } from "./agentDraft";
-import { Suspense, useEffect, useMemo } from "react";
+import { Suspense, useCallback, useEffect, useMemo } from "react";
 import { lazyRetry } from "../lib/chunks";
 import { ownSend } from "../lib/ownSend";
 
@@ -12,7 +12,10 @@ const GoalBanner = lazyRetry(() => import("./GoalBanner").then((m) => ({ default
 import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { project } from "../projection";
-import { loadSession, toast, useStore, agentOfSession } from "../store";
+import { loadSession, setOpenTopic, toast, useStore, agentOfSession } from "../store";
+import { splitTopics } from "../lib/topics";
+import { TopicCtx } from "./conversation/topicCard";
+import { TopicPane } from "./conversation/TopicPane";
 import { usePersonalSummary } from "./usePersonalSummary";
 import { useSlot } from "./UISlots";
 import { type MsgActions, MsgCtx } from "./conversation/context";
@@ -64,6 +67,22 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
   const nodeSlots = useSlot("conversation.node");
   const cardTypes = useMemo(() => new Set(nodeSlots.map((c) => c.key)), [nodeSlots]);
   const proj = useMemo(() => project(events ?? [], cardTypes), [events, cardTypes]);
+  // a channel's topics (话题): the main feed leaves out what is in them
+  const isChannel = !!channel;
+  const split = useMemo(() => (isChannel && events ? splitTopics(events) : null), [isChannel, events]);
+  const mainEvents = split?.main;
+  const main = useMemo(() => (mainEvents && mainEvents !== events ? project(mainEvents, cardTypes) : proj), [mainEvents, events, cardTypes, proj]);
+  const openTopic = useStore((s) => (isChannel ? s.openTopic[sessionId] : undefined));
+  const topicScope = useMemo(() => (isChannel ? { session: sessionId } : null), [isChannel, sessionId]);
+  const busy = split?.busy;
+  // the main feed shows the live output of agents working outside topics
+  const mainShows = useCallback((id: string) => !busy?.has(id), [busy]);
+  // a search hit inside a topic opens it (its thread scrolls to the message)
+  const jump = useStore((s) => (s.jump?.session === sessionId ? s.jump : null));
+  const jumpRoot = jump ? split?.threadOf.get(jump.seq) : undefined;
+  useEffect(() => {
+    if (jumpRoot !== undefined) setOpenTopic(sessionId, jumpRoot);
+  }, [jumpRoot, sessionId]);
   const ctx = proj.context[agent.id];
   const kind = useStore((s) => s.sessions[sessionId]?.kind);
   const override = useStore((s) => s.overrides[agent.id] ?? null);
@@ -117,22 +136,47 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
     }
     return out;
   }, [proj.pins, proj.items]);
-  return (
-    <ConversationDropZone session={sessionId} agent={agent.id} channel={!!channel}>
+  const topicOpen = !!channel && !!split && !!events && openTopic !== undefined;
+  const body = (
+    <>
       <MsgCtx.Provider value={actions}>
         <FeedCtx.Provider value={feedCtx}>
-          <PinnedBar items={pinned} />
-          <Suspense fallback={null}>
-            <GoalBanner sessionId={sessionId} agentId={agent.id} />
-          </Suspense>
-          <Feed sessionId={sessionId} agent={agent} channel={channel} items={proj.items} working={proj.openTurns} loading={!events} error={err} />
-          <SelectionActions />
-          <AutoDraftResolver session={sessionId} items={proj.items} />
+          <TopicCtx.Provider value={topicScope}>
+            <PinnedBar items={pinned} />
+            <Suspense fallback={null}>
+              <GoalBanner sessionId={sessionId} agentId={agent.id} />
+            </Suspense>
+            <Feed sessionId={sessionId} agent={agent} channel={channel} items={main.items} working={main.openTurns} loading={!events} error={err} shows={split ? mainShows : undefined} elsewhere={split?.threadOf} />
+            <SelectionActions />
+            <AutoDraftResolver session={sessionId} items={main.items} />
+          </TopicCtx.Provider>
         </FeedCtx.Provider>
       </MsgCtx.Provider>
       <WaitingFor runs={proj.subruns} />
       <TodoBar sessionId={sessionId} />
       <Composer sessionId={sessionId} agent={agent} channel={channel} ctx={ctx} lastModel={proj.lastModel[agent.id]} stuck={proj.stuck[agent.id]} />
+    </>
+  );
+  // a channel's feed and composer in a column, its open topic beside them
+  return (
+    <ConversationDropZone session={sessionId} agent={agent.id} channel={!!channel} className={channel ? "chmain" + (topicOpen ? " topic-open" : "") : undefined}>
+      {channel ? <div className="convcol">{body}</div> : body}
+      {topicOpen && (
+        <TopicPane
+          key={openTopic}
+          sessionId={sessionId}
+          agent={agent}
+          channel={channel}
+          root={openTopic}
+          split={split}
+          events={events}
+          cardTypes={cardTypes}
+          feedCtx={feedCtx}
+          ctx={ctx}
+          lastModel={proj.lastModel[agent.id]}
+          stuck={proj.stuck[agent.id]}
+        />
+      )}
     </ConversationDropZone>
   );
 }

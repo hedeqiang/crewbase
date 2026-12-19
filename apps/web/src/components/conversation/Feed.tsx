@@ -8,7 +8,7 @@ import { ArrowDown, ChevronRight, ChevronLeft, History } from "lucide-react";
 import { type AgentView, type ChannelView } from "../../api";
 import { t } from "../../i18n";
 import { type FeedItem, type Rewind } from "../../projection";
-import { chatTitle, isChat, loadSession, setState, useStore, useSessionStreams, getState, markRead } from "../../store";
+import { chatTitle, isChat, loadSession, setState, useStore, useSessionStreams, getState, markRead, topicKey } from "../../store";
 import { takeoverReason } from "../../lib/takeover";
 
 const TakeoverCard = lazyRetry(() => import("../Browser").then((m) => ({ default: m.TakeoverCard })));
@@ -101,6 +101,7 @@ function LiveTail({
   openTurns,
   agents,
   busyRef,
+  shows,
 }: {
   sessionId: string;
   agent: AgentView;
@@ -109,8 +110,12 @@ function LiveTail({
   openTurns: Set<string>;
   agents: Record<string, AgentView>;
   busyRef: MutableRefObject<boolean>;
+  /** the agents whose live output this feed shows (a channel's topics
+   *  each show their own) */
+  shows?: (agent: string) => boolean;
 }) {
-  const live = useSessionStreams(sessionId);
+  const all = useSessionStreams(sessionId);
+  const live = useMemo(() => (shows ? all.filter(([k]) => shows(k.slice(k.indexOf("|") + 1))) : all), [all, shows]);
   const approvals = useStore((s) => s.approvals);
   // who is working with nothing on screen yet: in a chat the agent; in a
   // channel every member whose turn here is open (each says so on its own line)
@@ -118,7 +123,8 @@ function LiveTail({
     .filter((id) => agents[id]?.status === "running" || id === agent.id)
     .filter((id) => !approvals.some((a) => a.agent === id && a.session === sessionId))
     .filter((id) => !live.some(([k, v]) => k.endsWith("|" + id) && (v.text || v.thinking)))
-    .filter((id) => !openTurns.has(id));
+    .filter((id) => !openTurns.has(id))
+    .filter((id) => !shows || shows(id));
   busyRef.current = live.length > 0 || openTurns.size > 0 || typingIds.length > 0;
   // who is replying right now (a growing reply is not a live region: it
   // would be read out word by word); when one stops, it is said once
@@ -278,6 +284,9 @@ export function Feed({
   working,
   loading,
   error,
+  topic,
+  shows,
+  elsewhere,
 }: {
   sessionId: string;
   agent: AgentView;
@@ -287,10 +296,18 @@ export function Feed({
   working?: Set<string>;
   loading: boolean;
   error?: string;
+  /** a channel's topic (话题, its root seq): this feed is its thread */
+  topic?: number;
+  /** the agents whose live output this feed shows */
+  shows?: (agent: string) => boolean;
+  /** messages shown in another feed (a topic's): a search jump to one is not this feed's */
+  elsewhere?: ReadonlyMap<number, number>;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // a topic's thread keeps its own place, apart from the main feed's
+  const key = topic ? topicKey(sessionId, topic) : sessionId;
   // coming back to a conversation read further up: where it was left
-  const restore = useRef<number | null>(scrollMemo.get(sessionId) ?? null);
+  const restore = useRef<number | null>(scrollMemo.get(key) ?? null);
   const stick = useRef(restore.current === null);
   const pinnedRef = useRef(restore.current === null);
   const [pinned, setPinned] = useState(restore.current === null);
@@ -317,13 +334,14 @@ export function Feed({
   // 新消息: where the person stopped reading, as it was when they opened it
   const readAtOpen = useRef<number | null>(null);
   const summary = useStore((s) => s.summaries[sessionId]);
-  if (readAtOpen.current === null && summary) readAtOpen.current = summary.unread ? summary.read ?? 0 : Infinity;
+  if (readAtOpen.current === null && summary) readAtOpen.current = summary.unread && !topic ? summary.read ?? 0 : Infinity;
   const agents = useStore((s) => s.agents);
   const bubbles = useStore((s) => s.bubbles);
   // agents whose turn is open in the feed: their live output grows inside it
   const openTurns = useMemo(() => new Set(items.filter((i): i is Extract<FeedItem, { k: "turn" }> => i.k === "turn" && i.open).map((i) => i.agent)), [items]);
   // Agents in this conversation that wait for a person to take over their browser.
   const takeovers = useMemo(() => {
+    if (topic) return [];
     const ids = channel ? channel.members : [agent.id];
     const pendingCall = new Set<string>();
     for (const it of items)
@@ -335,12 +353,12 @@ export function Feed({
         (a): a is AgentView =>
           !!a && !!takeoverReason(a) && (a.statusSession ? a.statusSession === sessionId : pendingCall.has(a.id) || (!channel && a.session === sessionId)),
       );
-  }, [items, agents, channel, agent.id, sessionId]);
+  }, [items, agents, channel, agent.id, sessionId, topic]);
 
   // A long conversation renders its latest blocks only; 显示更早的 adds more
   // above, keeping what is on screen where it was.
   const [shownN, setShownN] = useState(FEED_WINDOW);
-  useEffect(() => setShownN(FEED_WINDOW), [sessionId]);
+  useEffect(() => setShownN(FEED_WINDOW), [key]);
   // cut before the last shownN messages / turns, at a message boundary
   const { cut, hidden } = useMemo(() => {
     let n = 0;
@@ -363,8 +381,10 @@ export function Feed({
   // a message found by search: expand shownN if needed, then scroll to it
   const jump = useStore((s) => (s.jump?.session === sessionId ? s.jump : null));
   useEffect(() => {
-    if (!jump || loading) return;
+    if (!jump || loading || elsewhere?.has(jump.seq)) return;
     const idx = items.findIndex((it) => itemHasSeq(it, jump.seq));
+    // a topic's thread takes only its own messages
+    if (topic && idx < 0) return;
     if (idx >= 0 && idx < cut) {
       const need = items.slice(idx).filter((x) => x.k === "user" || x.k === "turn" || x.k === "agent").length + 5;
       setShownN((n) => Math.max(n, need));
@@ -377,14 +397,14 @@ export function Feed({
       setState({ jump: null });
     }, 100);
     return () => clearTimeout(id);
-  }, [jump, loading, items, cut]);
+  }, [jump, loading, items, cut, elsewhere, topic]);
   // reading: at the end of the conversation, with the window in front
   const lastSeq = useStore((s) => {
     const ev = s.events[sessionId];
     return ev && ev.length ? ev[ev.length - 1].seq : 0;
   });
   useEffect(() => {
-    if (!lastSeq || loading) return;
+    if (!lastSeq || loading || topic) return;
     const tick = () => {
       if (document.visibilityState === "visible" && stick.current && getState().current === sessionId && getState().view === "chat") markRead(sessionId, lastSeq);
     };
@@ -396,7 +416,7 @@ export function Feed({
       document.removeEventListener("visibilitychange", tick);
       el?.removeEventListener("scroll", tick);
     };
-  }, [sessionId, lastSeq, loading]);
+  }, [sessionId, lastSeq, loading, topic]);
   const anchor = useRef<number | null>(null);
   const showOlder = () => {
     const el = ref.current;
@@ -413,18 +433,18 @@ export function Feed({
     if (nearBottom) {
       stick.current = true;
       userScrolledUp.current = false;
-      scrollMemo.delete(sessionId);
+      scrollMemo.delete(key);
       setPinnedSafe(true);
     } else if (!progScroll.current && (movedUp || userScrolledUp.current || !stick.current)) {
       stick.current = false;
-      scrollMemo.set(sessionId, el.scrollHeight - el.scrollTop);
+      scrollMemo.set(key, el.scrollHeight - el.scrollTop);
       setPinnedSafe(false);
     }
   };
   const jumpBottom = () => {
     stick.current = true;
     userScrolledUp.current = false;
-    scrollMemo.delete(sessionId);
+    scrollMemo.delete(key);
     setPinnedSafe(true);
     // glide over a short way; from far up, go at once
     const el = ref.current;
@@ -433,7 +453,7 @@ export function Feed({
   // the person sent here: follow to the end, wherever they were reading
   const jumpBottomRef = useRef(jumpBottom);
   jumpBottomRef.current = jumpBottom;
-  useEffect(() => onOwnSend((s) => s === sessionId && jumpBottomRef.current()), [sessionId]);
+  useEffect(() => onOwnSend((s) => s === key && jumpBottomRef.current()), [key]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -551,8 +571,8 @@ export function Feed({
         </div>
       )}
       {loading && items.length === 0 && <Skeleton kind="chat" />}
-      {!loading && !channel && agent.kind === "chat" && !agent.localAgent && hidden === 0 && <ChatOpening agent={agent} empty={items.length === 0} />}
-      {!loading && items.length === 0 && !channel && (agent.kind !== "chat" || !!agent.localAgent) && (
+      {!loading && !topic && !channel && agent.kind === "chat" && !agent.localAgent && hidden === 0 && <ChatOpening agent={agent} empty={items.length === 0} />}
+      {!loading && !topic && items.length === 0 && !channel && (agent.kind !== "chat" || !!agent.localAgent) && (
         <div className="feedintro">
           <Avatar agent={agent} size={56} />
           <b>{agent.kind === "chat" && agent.localAgent ? speaker(agent) : agent.name}</b>
@@ -566,7 +586,7 @@ export function Feed({
           )}
         </div>
       )}
-      {!loading && channel && !items.some((i) => i.k === "user" || i.k === "agent" || i.k === "turn") && (
+      {!loading && !topic && channel && !items.some((i) => i.k === "user" || i.k === "agent" || i.k === "turn") && (
         <ChannelOpening channel={channel} />
       )}
       <SessionCtx.Provider value={sessionId}>
@@ -594,7 +614,7 @@ export function Feed({
           ))}
         </Suspense>
       )}
-      <LiveTail sessionId={sessionId} agent={agent} channel={channel} working={working} openTurns={openTurns} agents={agents} busyRef={busy} />
+      <LiveTail sessionId={sessionId} agent={agent} channel={channel} working={working} openTurns={openTurns} agents={agents} busyRef={busy} shows={shows} />
       </div>
       {!pinned && (
         <button type="button" className="jumpbot" onClick={jumpBottom} aria-label={t("feed.jumpBottom")} title={t("feed.jumpBottom")}>

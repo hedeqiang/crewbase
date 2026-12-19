@@ -21,6 +21,9 @@ export interface FeedCtxValue {
   agentDocs: State["agentDocs"];
   receipts?: Record<string, number>;
   pendingApprovalAgents: ReadonlySet<string>;
+  /** where 回复 puts its quote: the composer of this feed (a channel
+   *  topic's own; unset: the conversation's) */
+  replyKey?: string;
 }
 
 export const FeedCtx = createContext<FeedCtxValue | null>(null);
@@ -112,8 +115,9 @@ export function ReplyBtn({ q }: { q: Quote }) {
       aria-label={t("rx.reply")}
       title={t("rx.reply")}
       onClick={() => {
-        setReply(ctx.session, { ...q, text: excerpt(q.text) });
-        document.querySelector<HTMLTextAreaElement>(".composer textarea")?.focus();
+        const key = ctx.replyKey ?? ctx.session;
+        setReply(key, { ...q, text: excerpt(q.text) });
+        (document.querySelector<HTMLTextAreaElement>(`.composer[data-key="${CSS.escape(key)}"] textarea`) ?? document.querySelector<HTMLTextAreaElement>(".composer textarea"))?.focus();
       }}
     >
       <Reply size={14} />

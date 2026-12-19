@@ -12,12 +12,12 @@ import { UsedCmds } from "../SlashMenu";
 import { t, uiLocale } from "../../i18n";
 import { channelMentions, memberHandles } from "../../lib/channelRouting";
 import { type AgentItem, type ChannelReceipt, type FeedItem, type TurnStats } from "../../projection";
-import { getState, openDesk, toast, toastError, useStore, useStream } from "../../store";
+import { getState, myName, openDesk, toast, toastError, useStore, useStream } from "../../store";
 import { speak, speaking, speakSupported } from "../../voice";
 import { MsgAttachments, ViewedFiles } from "../Attachments";
 import { LocalPreviewCards, PreviewLine } from "../Preview";
 import { detailLabel, hhmm, modelLabel, shortModelEffort, replyUsage, tokfmt, costfmt, numLocale } from "../../format";
-import { Avatar } from "../Avatar";
+import { Avatar, MeAvatar } from "../Avatar";
 import { Markdown } from "../Markdown";
 import { StreamMarkdown } from "../StreamMarkdown";
 import { bareCardLinks, LinkCards } from "../LinkCards";
@@ -28,6 +28,7 @@ import { turnView } from "./turnView";
 import { FoldedWords } from "./steps";
 import { turnDataResults } from "../../lib/dataResults";
 import { ChatQueryResults, type QueryResultsHandle } from "./ChatQueryResults";
+import { TopicBtn, TopicCard, TopicCtx, useTopicInfo } from "./topicCard";
 import { LiveThought, Segment, ThoughtRow, thoughtMs } from "./timeline";
 import { splitStarters, Starters } from "./other";
 import { AutoDraftBtn, AutoDraftSlot } from "./autoDraft";
@@ -223,6 +224,9 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const [draft, setDraft] = useState(it.text);
   const [busy, setBusy] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
+  // a channel message with a topic: its card says how it goes (the receipts are in the topic)
+  const topic = useTopicInfo(it.seq);
+  const inTopic = useContext(TopicCtx)?.pane !== undefined;
   const editable = !!acts && !it.superseded && it.seq > acts.compactedUpto && (!it.to || it.to === acts.agent.id) && !!it.text;
   useLayoutEffect(() => {
     const el = ta.current;
@@ -299,16 +303,18 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
     </div>
   ) : null;
   const bareLinks = !!bubble && !!it.text && !it.from && !it.use?.length && !!bareCardLinks(it.text);
-  return (
-    <div className="m-user" data-seq={it.seq}>
-      {it.reply && <QuoteLine q={it.reply} mine />}
+  const body = (
+    <>
+      {it.reply && <QuoteLine q={it.reply} mine={!inTopic} />}
       {it.attachments?.length ? <MsgAttachments agent={it.to} items={it.attachments} /> : null}
       {!bareLinks && bubble}
       {it.text && <LinkCards text={it.text} mine replace={bareLinks ? bubble : undefined} />}
-      {it.receipts && <ChannelReceipts receipts={it.receipts} />}
+      {it.receipts && !topic?.opened && <ChannelReceipts receipts={it.receipts} />}
       <Reactions target={String(it.seq)} />
+      {topic && <TopicCard info={topic} mine />}
       {it.text && (
         <div className="msgacts">
+          <TopicBtn seq={it.seq} />
           {editable && (
             <button
               type="button"
@@ -327,6 +333,27 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
           <CopyBtn text={it.text} />
         </div>
       )}
+    </>
+  );
+  // in a topic's pane everyone writes on the left, under their name (Lark's thread)
+  if (inTopic) {
+    const name = it.from || myName(getState().profile);
+    return (
+      <div className="m-user tprow" data-seq={it.seq}>
+        <MeAvatar size={28} label={Array.from(name)[0]} />
+        <div className="tpbody">
+          <div className="mh">
+            <b>{name}</b>
+            <span className="t">{hhmm(it.time)}</span>
+          </div>
+          {body}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="m-user" data-seq={it.seq}>
+      {body}
     </div>
   );
 }
@@ -345,6 +372,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
   const canRegen = !!acts && !it.superseded && acts.lastTurn?.item === it.id && acts.lastTurn.from > acts.compactedUpto;
   const saved = it.turnInput && !it.superseded && feedCtx?.receipts?.[it.turnInput];
   const hasActs = !!it.text || canRegen || !!(it.stats && it.turnInput);
+  const topic = useTopicInfo(Number(it.id));
   return (
     <Wrap bare={bare} final={!!it.stats} agent={agent} seq={it.id}>
         {!bare && <div className="mh">
@@ -419,6 +447,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
         )}
         {it.stats && <ReplyStats stats={it.stats} />}
         <Reactions target={it.id} />
+        {topic && <TopicCard info={topic} />}
         {hasActs && (
           <div className="msgacts">
             {it.text && <CopyBtn text={it.text} />}
@@ -426,6 +455,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
             {it.text && <ShareBtn text={it.text} />}
             {it.text && <ReactBtn target={it.id} />}
             {it.text && <ReplyBtn q={{ seq: Number(it.id), who: agent?.name ?? it.agent, text: it.text }} />}
+            {it.text && <TopicBtn seq={Number(it.id)} />}
             {it.text && <PinBtn target={Number(it.id)} />}
             {acts && <ForkBtn seq={Number(it.id)} text={it.text} />}
             {it.stats && it.turnInput && it.turnEnded && <UndoTurnBtn agent={it.agent} turn={it.turnInput} ended={it.turnEnded} session={feedSession} seq={Number(it.id)} />}

@@ -267,6 +267,8 @@ export interface State {
   drafts: Record<string, string>; // session → unsent text
   attach: Record<string, PendingFile[]>; // session → files picked for the next message
   replyTo: Record<string, Quote | undefined>; // session → the message the next one answers (回复)
+  /** channel session → the topic (话题, its root seq) open beside its feed */
+  openTopic: Record<string, number | undefined>;
   /** a message to scroll to and flash once its conversation shows it (search) */
   jump: { session: string; seq: number } | null;
   hostConfirm: string | null; // agent id awaiting host-mode confirm
@@ -440,6 +442,7 @@ let state: State = {
   drafts: loadDrafts(),
   attach: {},
   replyTo: {},
+  openTopic: {},
   doing: {},
   jump: null,
   hostConfirm: null,
@@ -598,6 +601,15 @@ let toastId = 0;
 export function setReply(session: string, q: Quote | null) {
   setState((s) => ({ replyTo: { ...s.replyTo, [session]: q ?? undefined } }));
 }
+
+/** Opens the topic (话题) whose root is root beside the channel's feed
+ *  (null: closes it). */
+export function setOpenTopic(session: string, root: number | null) {
+  setState((s) => (s.openTopic[session] === (root ?? undefined) ? {} : { openTopic: { ...s.openTopic, [session]: root ?? undefined } }));
+}
+
+/** A topic composer's key for its draft and 回复 (the main one's is the session). */
+export const topicKey = (session: string, root: number) => `${session}#t${root}`;
 
 /** A short notice at the top of the window. Errors stay longer (and are
  *  announced at once); every toast can be dismissed and pauses while hovered
@@ -1150,6 +1162,7 @@ export function forgetSession(id: string, agent?: string) {
       drafts: omit(s.drafts, id),
       composers: omit(s.composers, id),
       replyTo: omit(s.replyTo, id),
+      openTopic: omit(s.openTopic, id),
       loadErr: omit(s.loadErr, id),
       attach: omit(s.attach, id),
       streams: streamBuffer.discard(s.streams, (key) => key.startsWith(id + "|") || (!!agent && key.endsWith("|" + agent))),

@@ -126,13 +126,13 @@ export function addLibraryFile(session: string, agent: string, d: LibDrag) {
 }
 
 /** Accept files across the conversation, including its empty space and composer. */
-export function ConversationDropZone({ session, agent, channel, children }: {
-  session: string; agent: string; channel: boolean; children: React.ReactNode;
+export function ConversationDropZone({ session, agent, channel, className, children }: {
+  session: string; agent: string; channel: boolean; className?: string; children: React.ReactNode;
 }) {
   const [dragging, setDragging] = useState(false);
   const hasFiles = (dt: DataTransfer) => dt.types.includes("Files") || dt.types.includes(LIB_DRAG);
   return (
-    <section className="main"
+    <section className={"main" + (className ? " " + className : "")}
       onDragOver={(e) => {
         if (!hasFiles(e.dataTransfer)) return;
         e.preventDefault();
