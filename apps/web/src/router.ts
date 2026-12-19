@@ -2,7 +2,7 @@
 // so the desktop shell, relays and plain browsers need nothing from the
 // server):
 //
-//   #/c/<session>[?panel=<tab>&file=<path>&doc=<url>&sub=<session>]
+//   #/c/<session>[?panel=<tab>&file=<path>&doc=<url>&sub=<session>&topic=<seq>]
 //   #/settings/<section>       (switching sections replaces the entry)
 //   #/desk/<library|auto|memory>[?item=<library id>]   (工作台)
 //   #/new-agent
@@ -35,6 +35,7 @@ export interface Loc {
   desk?: DeskPage;
   tab?: string; // a settings page's own tab (older links)
   item?: number;
+  topic?: number; // a channel's topic open beside its feed (its root)
 }
 
 const PANEL_TABS = new Set(["new", "task", "schedule", "files", "code", "terminal", "preview", "library", "docs", "agent"]);
@@ -47,6 +48,7 @@ export function locOf(s: State): Loc {
   if (s.view === "desk") return { view: "desk", desk: s.desk, item: s.desk === "library" && s.libOpen !== null ? s.libOpen : undefined };
   if (s.view === "newAgent") return { view: "newAgent" };
   const l: Loc = { view: "chat", session: s.current ?? undefined };
+  if (s.current && s.openTopic[s.current] !== undefined) l.topic = s.openTopic[s.current];
   if (s.current && s.panelOpen) {
     l.panel = s.panelTab;
     if (s.panelTab === "files" && s.fileOpen) l.file = s.fileOpen;
@@ -72,6 +74,7 @@ export function format(l: Loc): string {
     if (l.file) q.set("file", l.file);
     if (l.doc) q.set("doc", l.doc);
     if (l.sub) q.set("sub", l.sub);
+    if (l.topic !== undefined) q.set("topic", String(l.topic));
   }
   const qs = q.toString();
   return qs ? path + "?" + qs : path;
@@ -100,6 +103,8 @@ export function parse(hash: string): Loc | null {
       l.file = q.get("file") ?? undefined;
       l.doc = q.get("doc") ?? undefined;
       l.sub = q.get("sub") ?? undefined;
+      const topic = q.get("topic");
+      if (topic && /^\d+$/.test(topic)) l.topic = Number(topic);
       return l;
     }
     case "settings": {
@@ -205,6 +210,8 @@ export function apply(l: Loc) {
         fileOpen: l.file ?? null,
         docsOpen: l.doc ?? null,
         subView: l.sub ?? null,
+        // the topic the address names, open (or none) in that conversation
+        ...(session && s.openTopic[session] !== l.topic ? { openTopic: { ...s.openTopic, [session]: l.topic } } : {}),
       });
       // an old link or a deleted conversation: say so instead of a blank page
       if (session && !known && s.sessionsLoaded) toast(t("route.gone"));

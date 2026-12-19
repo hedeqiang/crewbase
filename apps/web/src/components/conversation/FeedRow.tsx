@@ -17,6 +17,7 @@ import { UserMsg, AgentMsg, TurnMsg } from "./messages";
 import { Steps } from "./timeline";
 import { ApprovalCard } from "./approval";
 import { RetryButton } from "./other";
+import { turnErrorKey } from "../../lib/turnError";
 
 const ArenaCard = lazyRetry(() => import("./Arena").then((m) => ({ default: m.ArenaCard })));
 const MediaCard = lazyRetry(() => import("../Media").then((m) => ({ default: m.MediaCard })));
@@ -151,6 +152,14 @@ export const FeedRow = memo(function FeedRow({ it, agent, agent2, showModel }: {
             </>
           ) : it.key === "chat.modelChosen" && it.vars ? (
             <span>{t("chat.modelChosen", { agent: agent?.name ?? it.vars.agent, to: (() => { const r = parseRef(it.vars.to ?? ""); return r ? shortModelEffort(models, r).name : it.vars.to ?? ""; })() })}</span>
+          ) : it.key === "chat.turnFailed" && turnErrorKey(it.text) ? (
+            <>
+              <span>{t("chat.turnFailed", { error: t(turnErrorKey(it.text)!) })}</span>
+              <details className="errdetail">
+                <summary>{t("turnErr.detail")}</summary>
+                <code>{it.text}</code>
+              </details>
+            </>
           ) : (
             <span>{it.key ? t(it.key as Key, it.vars) : it.text}</span>
           )}

@@ -610,7 +610,7 @@ export function SessionList() {
             <b>{myName(profile)}</b>
             <span>
               {!connected && <i className="hdot" />}
-              {dnd ? t("me.dndUntil", { time: hhmm(profile.dndUntil) }) : host ? t("me.subHost", { host }) : t("me.subLocal")}
+              {dnd ? t("me.dndUntil", { time: hhmm(profile.dndUntil) }) : myself && myself.role !== "owner" ? t(`team.role.${myself.role}` as Key) : host ? t("me.subHost", { host }) : t("me.subLocal")}
             </span>
           </span>
         </button>
@@ -729,6 +729,7 @@ function MeMenu({ close, profile }: { close: () => void; profile: Profile }) {
   const shell = desktop();
   const sys = profile.system;
   const dnd = dndActive(profile);
+  const me = useStore((s) => s.me);
 
   useEffect(() => {
     void refreshProfile();
@@ -748,8 +749,10 @@ function MeMenu({ close, profile }: { close: () => void; profile: Profile }) {
     void patchProfile({ dndUntil: until ? until.toISOString() : "" });
   };
 
+  // a team member's device: the member, not the host's machine or profile
+  const member = me && me.role !== "owner" ? me : null;
   const version = sys?.version || shell?.version;
-  const sub = [version ? t("me.version", { version }) : "", sys?.startedAt ? t("me.uptime", { time: sinceLabel(sys.startedAt) }) : ""].filter(Boolean).join(" · ");
+  const sub = member ? t(`team.role.${member.role}` as Key) : [version ? t("me.version", { version }) : "", sys?.startedAt ? t("me.uptime", { time: sinceLabel(sys.startedAt) }) : ""].filter(Boolean).join(" · ");
   const today = usage?.days?.[todayKey()] ?? 0;
   const todaySpent = usage?.daysUsd?.[todayKey()] ?? 0;
 
@@ -779,6 +782,8 @@ function MeMenu({ close, profile }: { close: () => void; profile: Profile }) {
                 }
               }}
             />
+          ) : member ? (
+            <span className="mename">{myName(profile)}</span>
           ) : (
             <button
               className="mename"

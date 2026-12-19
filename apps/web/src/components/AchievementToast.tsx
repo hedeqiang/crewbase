@@ -11,7 +11,10 @@ import { BadgeCrest } from "./BadgeCrest";
 export function AchievementToastHost() {
   const queue = useStore((s) => s.achToasts);
   const paused = useRef(false);
-  const active = queue[0];
+  // a channel topic open beside the feed: its header sits where the toast
+  // would, so the toast waits until the topic is closed
+  const held = useStore((s) => s.view === "chat" && !!s.current && s.openTopic[s.current] !== undefined);
+  const active = held ? undefined : queue[0];
 
   useEffect(() => {
     if (!active) return;

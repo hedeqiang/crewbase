@@ -107,3 +107,14 @@ test("fenceLang maps fence tags to loadable grammars", () => {
   assert.equal(fenceLang("brainfuck"), "");
   assert.equal(fenceLang(undefined), "");
 });
+
+test("a failed turn's provider error reads as a plain reason", async () => {
+  const { turnErrorKey } = await import("../src/lib/turnError.ts");
+  assert.equal(turnErrorKey("magpie: bad_request: HTTP 400: DeepSeek: The `reasoning_content` in the thinking mode must be passed back"), "turnErr.rejected");
+  assert.equal(turnErrorKey("openai: HTTP 429: Too Many Requests"), "turnErr.rateLimited");
+  assert.equal(turnErrorKey("anthropic: HTTP 529: overloaded_error"), "turnErr.down");
+  assert.equal(turnErrorKey("dial tcp 127.0.0.1:3425: connect: connection refused"), "turnErr.network");
+  assert.equal(turnErrorKey("prompt is too long: 210000 tokens > 200000 maximum"), "turnErr.context");
+  assert.equal(turnErrorKey("insufficient_quota: You exceeded your current quota"), "turnErr.quota");
+  assert.equal(turnErrorKey("something odd happened"), undefined);
+});

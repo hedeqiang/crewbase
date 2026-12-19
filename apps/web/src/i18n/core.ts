@@ -135,7 +135,7 @@ export default [
   ["tb.settings", "设置", "Settings"],
   ["list.search", "搜索频道和 Agent", "Search"],
   ["list.new", "新建", "New"],
-  ["tier.mobileMode", "手机上不能更改运行权限", "Run modes cannot be changed from a phone"],
+  ["tier.mobileMode", "这台设备不能更改运行权限（需要电脑权限）", "Run modes can't be changed from this device (it needs desktop access)"],
   ["tier.mobileNote", "这台设备是手机权限：可以查看、审批和发消息；管理类设置请在电脑上操作。", "This device has phone access: view, approve and send messages. Manage settings on a computer."],
   ["perm.title", "系统权限", "System permissions"],
   ["perm.notifications", "通知", "Notifications"],

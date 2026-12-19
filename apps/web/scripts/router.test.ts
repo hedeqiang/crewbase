@@ -62,3 +62,10 @@ test("format serializes locations back to canonical hashes", () => {
   assert.equal(format({ view: "desk", desk: "library", item: 12 }), "#/desk/library?item=12");
   assert.equal(format({ view: "newAgent" }), "#/new-agent");
 });
+
+test("a channel's open topic is part of the address", () => {
+  assert.equal(format({ view: "chat", session: "ch1", topic: 27 }), "#/c/ch1?topic=27");
+  assert.equal(parse("#/c/ch1?topic=27")?.topic, 27);
+  assert.equal(parse("#/c/ch1?topic=x")?.topic, undefined);
+  assert.equal(parse("#/c/ch1")?.topic, undefined);
+});
