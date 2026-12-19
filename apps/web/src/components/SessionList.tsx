@@ -49,6 +49,7 @@ import { keyLabel } from "../shortcuts";
 import { useDesktopUpdate } from "../updates";
 import { DESK } from "./settings/nav";
 import { errMsg } from "../lib/errors";
+import { openApproval } from "./conversation/topicCard";
 
 const UpdatePillLazy = lazyRetry(() => import("./Update").then((m) => ({ default: m.UpdatePill })));
 
@@ -406,7 +407,7 @@ export function SessionList() {
               const a = agents[r.agent];
               return (
                 <div key={r.callId} className="ciapr">
-                  <button className="ci" type="button" aria-current={false} onClick={() => openSession(r.session)}>
+                  <button className="ci" type="button" aria-current={false} onClick={() => openApproval(r.session, r.callId)}>
                     {a ? (
                       <Avatar agent={a} size={32} status />
                     ) : (
@@ -429,7 +430,7 @@ export function SessionList() {
                       form or a link), never with a bare yes here */}
                   {r.elicit ? (
                     <span className="aprq">
-                      <button type="button" className="btn sm pri" onClick={() => openSession(r.session)}>
+                      <button type="button" className="btn sm pri" onClick={() => openApproval(r.session, r.callId)}>
                         {t("el.answer")}
                       </button>
                     </span>

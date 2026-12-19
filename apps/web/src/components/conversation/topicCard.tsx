@@ -3,8 +3,8 @@ import { ChevronRight, MessageSquareReply } from "lucide-react";
 import { splitTopics, type TopicInfo, type TopicPerson, type TopicSplit } from "../../lib/topics";
 import { t } from "../../i18n";
 import { ago } from "../../format";
-import { getState, myName, setOpenTopic, useStore } from "../../store";
-import { Avatar, MeAvatar } from "../Avatar";
+import { getState, myName, openSession, setOpenTopic, useStore } from "../../store";
+import { Avatar, MeAvatar, personTint } from "../Avatar";
 import { excerpt } from "../MsgExtras";
 
 /* 话题 (topics) in a channel's feed: the card under a message that has
@@ -28,6 +28,14 @@ export function topicsOf(session: string): TopicSplit | null {
   return events ? splitTopics(events) : null;
 }
 
+/** Opens a channel's conversation where an approval waits: in its topic
+ *  when it was asked in one. */
+export function openApproval(session: string, callId: string) {
+  openSession(session);
+  const root = topicsOf(session)?.approvals?.get(callId);
+  if (root !== undefined) setOpenTopic(session, root);
+}
+
 /** The topic whose root is seq, in a channel's main feed (else undefined). */
 export function useTopicInfo(seq: number): TopicInfo | undefined {
   const ctx = useContext(TopicCtx);
@@ -47,10 +55,24 @@ function personName(p: TopicPerson, agents: ReturnType<typeof getState>["agents"
   return p.human || myName(getState().profile);
 }
 
+/** Who wrote in a topic, as a stack of small avatars (at most five). */
+export function TopicPeople({ people }: { people: TopicPerson[] }) {
+  const shown = people.slice(0, 5);
+  if (!shown.length) return null;
+  return (
+    <span className="tcppl" aria-hidden>
+      {shown.map((p) => (
+        <PersonAvatar key={"agent" in p ? "a:" + p.agent : "h:" + p.human} p={p} />
+      ))}
+    </span>
+  );
+}
+
 function PersonAvatar({ p }: { p: TopicPerson }) {
   const a = useStore((s) => ("agent" in p ? s.agents[p.agent] : undefined));
-  if ("agent" in p) return <Avatar agent={a} size={18} />;
-  return <MeAvatar size={18} label={Array.from(p.human || myName(getState().profile))[0]} />;
+  if ("agent" in p) return <Avatar agent={a} size={20} />;
+  const name = p.human || myName(getState().profile);
+  return <MeAvatar size={20} label={Array.from(name)[0]} tint={personTint(name)} />;
 }
 
 /** Under a message with a topic, the way Lark shows a thread under a
@@ -75,12 +97,13 @@ export function TopicCard({ info, mine }: { info: TopicInfo; mine?: boolean }) {
           <i />
         </span>
       </span>
+    ) : info.failed.length > 0 ? (
+      <span className="tcst bad">{t("topic.failed", { names: info.failed.map((id) => agents[id]?.name ?? id).join(t("topic.sep")) })}</span>
     ) : info.replies === 0 ? (
       <span className="tcst">{t("topic.noReply")}</span>
     ) : info.last ? (
       <span className="tcst">{t("topic.lastAt", { when: ago(info.last.time) })}</span>
     ) : null;
-  const shown = info.people.slice(0, 5);
   const label = t("topic.open") + " · " + repliesLabel(info.replies);
   return (
     <button
@@ -103,13 +126,7 @@ export function TopicCard({ info, mine }: { info: TopicInfo; mine?: boolean }) {
         </span>
       )}
       <span className="tcfoot">
-        {shown.length > 0 && (
-          <span className="tcppl" aria-hidden>
-            {shown.map((p) => (
-              <PersonAvatar key={"agent" in p ? "a:" + p.agent : "h:" + p.human} p={p} />
-            ))}
-          </span>
-        )}
+        <TopicPeople people={info.people} />
         {info.replies > 0 && <b className="tcn">{repliesLabel(info.replies)}</b>}
         {status}
         <ChevronRight size={14} className="tcgo" aria-hidden />

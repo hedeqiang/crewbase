@@ -204,6 +204,8 @@ export function Composer({
   }).join(" · ");
   // Single-recipient posts appear in history only when claimed. Include
   // them here while waiting, without repeating already logged fan-out posts.
+  // the handle still being typed (the picker is open for it) is no mistake yet
+  const unknown = plan ? plan.unknown.filter((h) => !mention || h.toLowerCase() !== mention.q.toLowerCase()) : [];
   const waiting = thread ? undefined : channel?.members.flatMap((id) => {
     const a = agents[id];
     const n = a?.queue.filter((q) => q.session === sessionId && !q.logged && !q.resumed).length;
@@ -367,10 +369,14 @@ export function Composer({
     const reply = getState().replyTo[key];
     const acknowledge = () => {
       const state = getState();
-      if ((state.drafts[key] ?? "") === draft) {
+      const cur = state.drafts[key] ?? "";
+      if (cur === draft) {
         setDraft("");
         setMention(null);
         setSlash(null);
+      } else if (draft && cur.startsWith(draft)) {
+        // typed on while it was sending: keep only what came after
+        setDraft(cur.slice(draft.length).replace(/^\s+/, ""));
       }
       if (reply && state.replyTo[key] === reply) setReply(key, null);
       removeFiles(sessionId, ready.map((file) => file.id));
@@ -994,7 +1000,7 @@ export function Composer({
               <>
                 {t(thread && plan.fallback ? "topic.toAgents" : plan.fallback ? "ch.toOwner" : "ch.toMembers", { names: recipientNames(plan.targets) })}
                 {!thread && !plan.fallback && <span className="tphint"> · {t("topic.hint")}</span>}
-                {plan.unknown.length > 0 && <span className="issue"> · {t("ch.unknown", { handles: "@" + plan.unknown.join(" @") })}</span>}
+                {unknown.length > 0 && <span className="issue"> · {t("ch.unknown", { handles: "@" + unknown.join(" @") })}</span>}
               </>
             )}
           </div>

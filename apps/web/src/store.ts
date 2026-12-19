@@ -1348,8 +1348,11 @@ function applySessionEvent(ev: SessionEvent) {
     // a reply in between still counts as working (leave the line as it is); the turn's end does not
     if (ev.type !== "message/assistant") setState((st) => ({ doing: { ...st.doing, [ev.agent!]: next } }));
   }
-  // an agent opened a preview in the conversation on screen: show it
-  if (ev.type === "preview/opened" && ev.data?.url && ev.session === state.current) openPreview(ev.session, { ...ev.data, agent: ev.data.agent || ev.agent });
+  // an agent opened a preview in the conversation on screen: show it, on
+  // the desktop (the only device that can), unless a channel topic is open
+  // beside the feed (the preview's card in the feed still opens it)
+  if (ev.type === "preview/opened" && ev.data?.url && ev.session === state.current && state.tier === "desktop" && state.openTopic[ev.session] === undefined)
+    openPreview(ev.session, { ...ev.data, agent: ev.data.agent || ev.agent });
   sessionSync.receive(ev);
 }
 

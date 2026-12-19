@@ -372,10 +372,17 @@ export function Avatar({ agent, size = 30, status = false }: { agent?: AgentView
   );
 }
 
-export function MeAvatar({ size = 26, label = "•" }: { size?: number; label?: string }) {
+export function MeAvatar({ size = 26, label = "•", tint }: { size?: number; label?: string; tint?: string }) {
   return (
-    <span className="av me-av" style={{ "--s": `${size}px` } as CSSProperties} aria-hidden>
+    <span className="av me-av" style={{ "--s": `${size}px`, ...(tint ? { background: tint } : null) } as CSSProperties} aria-hidden>
       {label}
     </span>
   );
+}
+
+/** A person's colour in a shared channel: the same name, the same colour. */
+export function personTint(name: string): string {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
+  return `var(--cat-${(h % 7) + 1})`;
 }

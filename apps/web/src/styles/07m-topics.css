@@ -2,7 +2,7 @@
    Lark's threads: under a message that has one, a quiet card with its
    latest replies and who is in it; the topic open beside the feed (over it
    on a narrow window), everyone on the left under their name. */
-.main.chmain { flex-direction: row; }
+.main.chmain { flex-direction: row; position: relative; container: chmain / inline-size; }
 .convcol { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative; }
 
 /* the card under a root */
@@ -24,6 +24,7 @@
 .tcppl > * + * { margin-left: -4px; }
 .tcst { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tcst.on { color: var(--accent-text); }
+.tcst.bad { color: var(--danger); }
 .tcst.warn { color: var(--amber-text); }
 .tcgo { margin-left: auto; flex: none; color: var(--muted); }
 .tcard:hover .tcgo, .tcard.on .tcgo { color: var(--accent-text); }
@@ -60,6 +61,8 @@
 .topicpane .m-agent .msgacts { opacity: 0; transition: opacity var(--dur-hover) ease; }
 .topicpane .m-agent:hover .msgacts, .topicpane .m-agent .msgacts:focus-within, .topicpane .m-agent .msgacts:has(.mact.on) { opacity: 1; }
 
-@media (max-width: 900px) {
+/* too narrow for the feed and the topic side by side (a small window, or
+   the side panel open beside them): the topic covers the feed */
+@container chmain (max-width: 760px) {
   .topicpane { position: absolute; inset: 0; z-index: var(--z-drawer); width: auto; min-width: 0; border-left: 0; }
 }

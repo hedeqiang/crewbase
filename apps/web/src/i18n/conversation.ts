@@ -397,6 +397,7 @@ export default [
   ["topic.colon", "：", ": "],
   ["topic.lastAt", "最后回复 {when}", "Last reply {when}"],
   ["topic.waitingApproval", "等待你批准", "Needs your approval"],
+  ["topic.failed", "{names} 回复失败", "{names} failed to reply"],
   ["topic.hint", "回复将收进话题", "replies gather in a topic"],
   ["topic.toAgents", "发给 {names}", "To {names}"],
   ["topic.ph", "在话题中回复…", "Reply in topic…"],

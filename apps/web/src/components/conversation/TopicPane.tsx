@@ -8,7 +8,8 @@ import { topicRecipients, type TopicSplit } from "../../lib/topics";
 import { FeedCtx, type FeedCtxValue } from "../MsgExtras";
 import { Feed } from "./Feed";
 import { Composer } from "./Composer";
-import { TopicCtx } from "./topicCard";
+import { WaitingFor } from "../WaitingFor";
+import { TopicCtx, TopicPeople } from "./topicCard";
 
 const NO_EVENTS: SessionEvent[] = [];
 
@@ -85,6 +86,7 @@ export function TopicPane({
         <b>{t("topic.title")}</b>
         {channel.title && <span className="tpch">#{channel.title}</span>}
         <span className="sp" />
+        {info && <TopicPeople people={info.people} />}
         <button type="button" className="ix" aria-label={t("topic.close")} title={t("topic.close")} onClick={close}>
           <X size={15} />
         </button>
@@ -98,6 +100,7 @@ export function TopicPane({
           </FeedCtx.Provider>
         </TopicCtx.Provider>
       )}
+      <WaitingFor runs={proj.subruns} />
       <Composer key={root} sessionId={sessionId} agent={agent} channel={channel} ctx={ctx} lastModel={lastModel} stuck={stuck} thread={thread} />
     </aside>
   );

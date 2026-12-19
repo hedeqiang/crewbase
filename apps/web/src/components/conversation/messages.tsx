@@ -17,7 +17,7 @@ import { speak, speaking, speakSupported } from "../../voice";
 import { MsgAttachments, ViewedFiles } from "../Attachments";
 import { LocalPreviewCards, PreviewLine } from "../Preview";
 import { detailLabel, hhmm, modelLabel, shortModelEffort, replyUsage, tokfmt, costfmt, numLocale } from "../../format";
-import { Avatar, MeAvatar } from "../Avatar";
+import { Avatar, MeAvatar, personTint } from "../Avatar";
 import { Markdown } from "../Markdown";
 import { StreamMarkdown } from "../StreamMarkdown";
 import { bareCardLinks, LinkCards } from "../LinkCards";
@@ -226,7 +226,12 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const ta = useRef<HTMLTextAreaElement>(null);
   // a channel message with a topic: its card says how it goes (the receipts are in the topic)
   const topic = useTopicInfo(it.seq);
-  const inTopic = useContext(TopicCtx)?.pane !== undefined;
+  const topicScope = useContext(TopicCtx);
+  const inTopic = topicScope?.pane !== undefined;
+  // in a channel, someone else's message sits on the left under their name
+  const me = useStore((s) => s.me);
+  const mine = !me || me.role === "owner" ? !it.from : it.from === me.name;
+  const asRow = inTopic || (!!topicScope && !mine);
   const editable = !!acts && !it.superseded && it.seq > acts.compactedUpto && (!it.to || it.to === acts.agent.id) && !!it.text;
   useLayoutEffect(() => {
     const el = ta.current;
@@ -292,7 +297,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const showBubble = !!(it.text || it.use?.length || !it.attachments?.length);
   const bubble = showBubble ? (
     <div className={"bubble" + (long && !expanded ? " clipped" : "")}>
-      {it.from && <span className="from">{it.from}</span>}
+      {it.from && !(topicScope && mine) && <span className="from">{it.from}</span>}
       <UsedCmds use={it.use} />
       {visibleText.includes("@") ? <MentionText receipts={it.receipts} text={visibleText} /> : visibleText}
       {long && (
@@ -305,15 +310,16 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const bareLinks = !!bubble && !!it.text && !it.from && !it.use?.length && !!bareCardLinks(it.text);
   const body = (
     <>
-      {it.reply && <QuoteLine q={it.reply} mine={!inTopic} />}
+      {it.reply && <QuoteLine q={it.reply} mine={!asRow} />}
       {it.attachments?.length ? <MsgAttachments agent={it.to} items={it.attachments} /> : null}
       {!bareLinks && bubble}
       {it.text && <LinkCards text={it.text} mine replace={bareLinks ? bubble : undefined} />}
       {it.receipts && !topic?.opened && <ChannelReceipts receipts={it.receipts} />}
       <Reactions target={String(it.seq)} />
-      {topic && <TopicCard info={topic} mine />}
+      {topic && <TopicCard info={topic} mine={!asRow} />}
       {it.text && (
         <div className="msgacts">
+          {topicScope && <ReplyBtn q={{ seq: it.seq, who: it.from || myName(getState().profile), text: it.text }} />}
           <TopicBtn seq={it.seq} />
           {editable && (
             <button
@@ -335,12 +341,13 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
       )}
     </>
   );
-  // in a topic's pane everyone writes on the left, under their name (Lark's thread)
-  if (inTopic) {
+  // in a topic's pane everyone writes on the left, under their name, and
+  // in a channel's feed everyone but you (Lark's group and thread)
+  if (asRow) {
     const name = it.from || myName(getState().profile);
     return (
       <div className="m-user tprow" data-seq={it.seq}>
-        <MeAvatar size={28} label={Array.from(name)[0]} />
+        <MeAvatar size={28} label={Array.from(name)[0]} tint={personTint(name)} />
         <div className="tpbody">
           <div className="mh">
             <b>{name}</b>
@@ -447,7 +454,6 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
         )}
         {it.stats && <ReplyStats stats={it.stats} />}
         <Reactions target={it.id} />
-        {topic && <TopicCard info={topic} />}
         {hasActs && (
           <div className="msgacts">
             {it.text && <CopyBtn text={it.text} />}
@@ -495,6 +501,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
         )}
         {it.stats && feedSession && <AutoDraftSlot session={feedSession} item={it.id} />}
         {it.stats && feedSession && <SkillDraftSlot session={feedSession} item={it.id} />}
+        {topic && <TopicCard info={topic} />}
     </Wrap>
   );
 }

@@ -152,7 +152,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
           </TopicCtx.Provider>
         </FeedCtx.Provider>
       </MsgCtx.Provider>
-      <WaitingFor runs={proj.subruns} />
+      <WaitingFor runs={main.subruns} />
       <TodoBar sessionId={sessionId} />
       <Composer sessionId={sessionId} agent={agent} channel={channel} ctx={ctx} lastModel={proj.lastModel[agent.id]} stuck={proj.stuck[agent.id]} />
     </>

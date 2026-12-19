@@ -201,3 +201,48 @@ test("reactions stay in the main stream, inputs follow their message", () => {
   assert.deepEqual(seqs(s.main), [1, 4, 5, 6, 7]);
   assert.deepEqual(seqs(s.events.get(1)), [1, 2, 3]);
 });
+
+test("background work started in a topic reports back in it after the turn ended", () => {
+  const events = [
+    ev(1, "message/user", { text: "@a run the suite", to: "a", topic: true, inputs: { a: "in1" } }),
+    ev(2, "turn/start", { input: "in1", thread: 1 }, "a"),
+    say(3, "a", "started it in the background"),
+    ev(4, "turn/end", { status: "completed", input: "in1" }, "a"),
+    ev(5, "message/user", { text: "status?", to: "a" }),
+    // the job's result, queued after the topic's turn ended
+    ev(6, "input/queued", { id: "in9", session: "ch1", thread: 1, from: "job", tag: "job:j1", text: "[Background job finished] ok" }, "a"),
+    ev(7, "input/claimed", { id: "in9" }, "a"),
+    ev(8, "turn/start", { input: "in9", thread: 1 }, "a"),
+    ev(9, "message/user", { text: "[Background job finished] ok", from: "job", to: "a", thread: 1, inputId: "in9" }),
+    say(10, "a", "the suite passed"),
+    ev(11, "turn/end", { status: "completed", input: "in9" }, "a"),
+  ];
+  const s = splitTopics(events);
+  assert.deepEqual(seqs(s.main), [1, 5]);
+  assert.deepEqual(seqs(s.events.get(1)), [1, 2, 3, 4, 6, 7, 8, 9, 10, 11]);
+  const info = s.topics.get(1)!;
+  // the job's report is not a reply; the agent's answer to it is
+  assert.equal(info.replies, 2);
+  assert.equal(info.last?.text, "the suite passed");
+});
+
+test("a helper answers in the topic that sent it, even while its caller works elsewhere", () => {
+  const events = [
+    ev(1, "message/user", { text: "@a research", to: "a", topic: true, inputs: { a: "in1" } }),
+    ev(2, "turn/start", { input: "in1", thread: 1 }, "a"),
+    ev(3, "subagent/spawned", { childSession: "sub1", child: "helper", task: "dig" }, "a"),
+    ev(4, "turn/end", { status: "completed", input: "in1" }, "a"),
+    ev(5, "message/user", { text: "@a other thing", to: "a", topic: true, inputs: { a: "in2" } }),
+    ev(6, "turn/start", { input: "in2", thread: 5 }, "a"),
+    ev(7, "subagent/finished", { childSession: "sub1", stop: "completed" }, "a"),
+    ev(8, "turn/end", { status: "failed", error: "boom", input: "in2" }, "a"),
+  ];
+  const s = splitTopics(events);
+  assert.deepEqual(seqs(s.events.get(1)), [1, 2, 3, 4, 7]);
+  assert.deepEqual(seqs(s.events.get(5)), [5, 6, 8]);
+  // a failed turn shows on its card until the agent works there again
+  assert.deepEqual(s.topics.get(5)!.failed, ["a"]);
+  assert.deepEqual(s.topics.get(1)!.failed, []);
+  const again = [...events, ev(9, "message/user", { text: "retry", to: "a", thread: 5, inputs: { a: "in3" } }), ev(10, "turn/start", { input: "in3", thread: 5 }, "a")];
+  assert.deepEqual(splitTopics(again).topics.get(5)!.failed, []);
+});

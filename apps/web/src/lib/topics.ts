@@ -55,6 +55,8 @@ export interface TopicInfo {
   agents: string[];
   /** approval cards waiting in it */
   waiting: number;
+  /** agents whose latest turn in it failed, with nothing in it since */
+  failed: string[];
 }
 
 export interface TopicSplit {
@@ -68,6 +70,8 @@ export interface TopicSplit {
   events: ReadonlyMap<number, SessionEvent[]>;
   /** agent → the topic its open turn works in */
   busy: ReadonlyMap<string, number>;
+  /** an approval's call → the topic it was asked in */
+  approvals?: ReadonlyMap<string, number>;
 }
 
 interface SplitState {
@@ -86,6 +90,8 @@ interface SplitState {
   inputs: Map<string, number>;
   /** approval call id → its topic */
   approvals: Map<string, number>;
+  /** sub-agent runs (their child session) → the topic that started them */
+  subs: Map<string, number>;
   out: TopicSplit;
 }
 
@@ -124,6 +130,7 @@ function fresh(events: SessionEvent[]): SplitState {
     msgs: new Map(),
     inputs: new Map(),
     approvals: new Map(),
+    subs: new Map(),
     out: { main: events, topics: new Map(), threadOf: new Map(), events: new Map(), busy: new Map() },
   };
   return st;
@@ -196,6 +203,7 @@ function advance(st: SplitState, events: SessionEvent[]) {
       people: [],
       recent: [],
       working: [],
+      failed: [],
       agents: agentRoot ? (r?.agent ? [r.agent] : []) : recipients(r?.data ?? {}),
       waiting: 0,
     });
@@ -242,6 +250,20 @@ function advance(st: SplitState, events: SessionEvent[]) {
       case "input/claimed":
       case "input/cancelled":
         root = st.inputs.get(d.id) ?? (d.joined ? st.inputs.get(d.joined) : undefined);
+        // background work (a job, a delegation, a follow-up, a decided
+        // approval) reports back in the topic it was started in
+        if (root === undefined && e.type === "input/queued") {
+          root = threadIn(d);
+          if (root !== undefined && typeof d.id === "string" && d.id) st.inputs.set(d.id, root);
+        }
+        break;
+      case "subagent/reviewed":
+      case "subagent/finished":
+        // a helper may answer after its caller's turn: it reports where it was sent
+        if (typeof d.childSession === "string" && st.subs.has(d.childSession)) {
+          const at = st.subs.get(d.childSession)!;
+          root = at > 0 ? at : undefined;
+        } else root = agent ? st.busy.get(agent) : undefined;
         break;
       case "approval/decided":
         root = threadIn(d) ?? st.approvals.get(d.callId) ?? (agent ? st.busy.get(agent) : undefined);
@@ -260,6 +282,8 @@ function advance(st: SplitState, events: SessionEvent[]) {
 
     if (root === undefined) {
       if (st.diverted) mainEvents().push(e);
+      // started in the main feed (0): its answer is shown there too
+      if (e.type === "subagent/spawned" && typeof d.childSession === "string" && d.childSession) st.subs.set(d.childSession, 0);
       if (e.type === "message/user" && d.topic) {
         ensure(e.seq);
         for (const id of Object.values(d.inputs ?? {})) if (typeof id === "string" && id) st.inputs.set(id, e.seq);
@@ -299,9 +323,16 @@ function advance(st: SplitState, events: SessionEvent[]) {
         }
         case "turn/start":
           if (agent && !it.working.includes(agent)) it.working.push(agent);
+          if (agent) it.failed = it.failed.filter((x) => x !== agent);
           break;
         case "turn/end":
-          if (agent) it.working = it.working.filter((x) => x !== agent);
+          if (agent) {
+            it.working = it.working.filter((x) => x !== agent);
+            if (d.status === "failed" && !it.failed.includes(agent)) it.failed = [...it.failed, agent];
+          }
+          break;
+        case "subagent/spawned":
+          if (typeof d.childSession === "string" && d.childSession) st.subs.set(d.childSession, root);
           break;
         case "approval/asked":
           if (d.callId) st.approvals.set(d.callId, root);
@@ -319,7 +350,7 @@ function advance(st: SplitState, events: SessionEvent[]) {
   const main = st.diverted ? st.main : events;
   const out = st.out;
   if (main !== out.main || topicsDirty || eventsDirty || threadDirty || busyDirty)
-    st.out = { main, topics: st.topics, threadOf: st.threadOf, events: st.events, busy: st.busy };
+    st.out = { main, topics: st.topics, threadOf: st.threadOf, events: st.events, busy: st.busy, approvals: st.approvals };
 }
 
 /** Splits a channel's log into its main feed and its topics. Incremental:
