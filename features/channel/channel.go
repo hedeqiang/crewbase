@@ -282,6 +282,11 @@ type PostResult struct {
 	Agents []string `json:"agents,omitempty"`
 	// Failed is set on partial dispatch; never retry the whole group.
 	Failed []string `json:"failed,omitempty"`
+	// Seq is the message's seq when it was recorded as it was posted.
+	Seq int64 `json:"seq,omitempty"`
+	// Thread is the topic (its root's seq) the message went to; a message
+	// that opens a topic is its own root.
+	Thread int64 `json:"thread,omitempty"`
 }
 
 // Post sends a human message. "@agent" gives this one task to that member
@@ -297,6 +302,13 @@ func (s *Service) PostReply(id, text, from string, reply *session.Quote, use ...
 	return s.post(id, text, from, "", reply, use, nil)
 }
 
+// PostTopic is Post as a person in the app does it: a message that
+// @mentions members opens a topic (话题) for their replies, and thread > 0
+// posts it in the topic of that message.
+func (s *Service) PostTopic(id, text, from string, reply *session.Quote, thread int64, use ...session.Invoke) (PostResult, error) {
+	return s.postFrom(id, text, from, "", reply, use, nil, false, thread, true)
+}
+
 // PostCapped is Post for messages from outside (a webhook event): the
 // turns it starts run no wider than mode (sandbox, read-only).
 func (s *Service) PostCapped(id, text, from, mode string) (PostResult, error) {
@@ -304,10 +316,13 @@ func (s *Service) PostCapped(id, text, from, mode string) (PostResult, error) {
 }
 
 func (s *Service) post(id, text, from, mode string, reply *session.Quote, use []session.Invoke, expected []string) (PostResult, error) {
-	return s.postFrom(id, text, from, mode, reply, use, expected, false)
+	return s.postFrom(id, text, from, mode, reply, use, expected, false, 0, false)
 }
 
-func (s *Service) postFrom(id, text, from, mode string, reply *session.Quote, use []session.Invoke, expected []string, ownerConfirmed bool) (PostResult, error) {
+// postFrom posts a message. thread > 0 posts it in the topic of that
+// message; openTopic lets a message that @mentions members (outside any
+// topic) open a topic of its own.
+func (s *Service) postFrom(id, text, from, mode string, reply *session.Quote, use []session.Invoke, expected []string, ownerConfirmed bool, thread int64, openTopic bool) (PostResult, error) {
 	ss, err := s.channel(id)
 	if err != nil {
 		return PostResult{}, err
@@ -316,15 +331,29 @@ func (s *Service) postFrom(id, text, from, mode string, reply *session.Quote, us
 	case StateArchived:
 		return PostResult{}, errors.New("channel is archived")
 	}
-	targets, err := s.recipients(ss, text)
+	if thread > 0 {
+		if thread, err = topicRoot(ss, thread); err != nil {
+			return PostResult{}, err
+		}
+	}
+	targets, err := s.mentioned(ss, text)
 	if err != nil {
 		return PostResult{}, err
+	}
+	topic := false
+	switch {
+	case len(targets) > 0:
+		topic = thread == 0 && openTopic
+	case thread > 0:
+		targets = s.topicRecipients(ss, thread)
+	default:
+		targets = []string{Owner(ss)}
 	}
 	if expected != nil && !slices.Equal(expected, targets) {
 		return PostResult{}, errors.New("channel recipients changed; check the recipients and send again")
 	}
-	if len(targets) > 1 {
-		return s.postMany(ss, id, text, from, mode, targets, reply, use, ownerConfirmed)
+	if len(targets) > 1 || thread > 0 || topic {
+		return s.postLogged(ss, id, text, from, mode, targets, reply, use, ownerConfirmed, thread, topic)
 	}
 	target := targets[0]
 	a, ok := s.agents.Get(target)
@@ -341,21 +370,28 @@ func (s *Service) postFrom(id, text, from, mode string, reply *session.Quote, us
 	if err != nil {
 		return PostResult{}, err
 	}
+	return PostResult{Agent: target, Input: in.ID, Position: queuePosition(a, in.ID)}, nil
+}
+
+// queuePosition is where input stands in a's queue (0 = worked on next).
+func queuePosition(a *agent.Agent, input string) int {
 	pos := 0
 	for i, q := range a.Queue() {
-		if q.ID == in.ID {
+		if q.ID == input {
 			pos = i
 		}
 	}
 	if st, _ := a.Status(); st == agent.StatusRunning {
 		pos++
 	}
-	return PostResult{Agent: target, Input: in.ID, Position: pos}, nil
+	return pos
 }
 
-// postMany gives one message to several mentioned members: it is recorded
-// once (addressed to all of them) and each gets it as its own task.
-func (s *Service) postMany(ss *session.Session, id, text, from, mode string, targets []string, reply *session.Quote, use []session.Invoke, ownerConfirmed bool) (PostResult, error) {
+// postLogged records a message as it is posted and gives it to each of
+// targets as its own task: one message for several mentioned members
+// (addressed to all of them), or a message in a topic, whose seq the
+// topic's turns refer to.
+func (s *Service) postLogged(ss *session.Session, id, text, from, mode string, targets []string, reply *session.Quote, use []session.Invoke, ownerConfirmed bool, thread int64, topic bool) (PostResult, error) {
 	// recorded once, now: what the picks stand for is filled in first (for
 	// the first member named; each sees the same message)
 	if len(use) > 0 || strings.HasPrefix(text, "/") {
@@ -378,11 +414,15 @@ func (s *Service) postMany(ss *session.Session, id, text, from, mode string, tar
 	if State(ss) == StatePaused {
 		_ = s.setState(ss, StateActive, from)
 	}
-	msg := session.UserMessage{Text: text, From: from, To: targets[0], Also: targets[1:], Reply: reply, Use: use, Inputs: inputs}
-	if _, err := ss.Append(session.TypeUserMessage, "", msg); err != nil {
+	msg := session.UserMessage{Text: text, From: from, To: targets[0], Also: targets[1:], Reply: reply, Use: use, Inputs: inputs, Thread: thread, Topic: topic}
+	ev, err := ss.Append(session.TypeUserMessage, "", msg)
+	if err != nil {
 		return PostResult{}, err
 	}
-	var res PostResult
+	if topic {
+		thread = ev.Seq
+	}
+	res := PostResult{Seq: ev.Seq, Thread: thread}
 	var failures []error
 	for _, target := range targets {
 		a, ok := s.agents.Get(target)
@@ -392,7 +432,7 @@ func (s *Service) postMany(ss *session.Session, id, text, from, mode string, tar
 		} else if a.Spec().LocalAgent != "" && !ownerConfirmed {
 			err = errors.New("local CLI agents belong to the host owner only")
 		} else {
-			_, err = a.Enqueue(agent.Input{ID: inputs[target], Session: id, Text: text, From: from, Logged: true, Mode: mode, OwnerConfirmed: ownerConfirmed})
+			_, err = a.Enqueue(agent.Input{ID: inputs[target], Session: id, Text: text, From: from, Logged: true, Mode: mode, OwnerConfirmed: ownerConfirmed, Thread: thread})
 		}
 		if err != nil {
 			res.Failed = append(res.Failed, target)
@@ -401,6 +441,7 @@ func (s *Service) postMany(ss *session.Session, id, text, from, mode string, tar
 		}
 		if len(res.Agents) == 0 {
 			res.Agent, res.Input = target, inputs[target]
+			res.Position = queuePosition(a, inputs[target])
 		}
 		res.Agents = append(res.Agents, target)
 	}
@@ -504,7 +545,8 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 	}
 	// Keep the originating turn's permission ceiling across the chain. The
 	// agent loop also applies the receiver's own (possibly stricter) mode.
-	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode, OwnerConfirmed: ownerConfirmed})
+	// A handover made in a topic continues in it.
+	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode, OwnerConfirmed: ownerConfirmed, Thread: turnThread(ss, h.From)})
 	return h, err
 }
 

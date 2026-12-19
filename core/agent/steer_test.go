@@ -47,3 +47,14 @@ func TestJoinableSSHWorkspace(t *testing.T) {
 		t.Fatal("merged turns across workspaces")
 	}
 }
+
+func TestJoinableTopics(t *testing.T) {
+	main := Input{Session: "s"}
+	topic := Input{Session: "s", Thread: 7}
+	if Joinable(main, topic) || Joinable(topic, main) || Joinable(topic, Input{Session: "s", Thread: 9}) {
+		t.Fatal("merged turns across channel topics")
+	}
+	if !Joinable(topic, Input{Session: "s", Thread: 7}) {
+		t.Fatal("messages in one topic should join")
+	}
+}

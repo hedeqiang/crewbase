@@ -1155,9 +1155,17 @@ func (s *Store) DeleteFork(id string) error {
 }
 
 // renumber returns e's data with the seqs it refers to mapped by at:
-// a compaction's cut, a rewind's start, a reply's quoted message.
+// a compaction's cut, a rewind's start, a reply's quoted message, the
+// channel topic a message or turn is in.
 func renumber(e Event, at func(int64) int64) any {
 	switch e.Type {
+	case TypeTurnStart:
+		var t struct {
+			Thread int64 `json:"thread"`
+		}
+		if e.Decode(&t) == nil && t.Thread > 0 {
+			return keepOthers(e.Data, map[string]any{"thread": at(t.Thread)})
+		}
 	case TypeCompaction:
 		var c CompactionData
 		if e.Decode(&c) == nil {
@@ -1172,10 +1180,19 @@ func renumber(e Event, at func(int64) int64) any {
 		}
 	case TypeUserMessage:
 		var m UserMessage
-		if e.Decode(&m) == nil && m.Reply != nil && m.Reply.Seq > 0 {
-			q := *m.Reply
-			q.Seq = at(q.Seq)
-			return keepOthers(e.Data, map[string]any{"reply": q})
+		if e.Decode(&m) == nil {
+			set := map[string]any{}
+			if m.Reply != nil && m.Reply.Seq > 0 {
+				q := *m.Reply
+				q.Seq = at(q.Seq)
+				set["reply"] = q
+			}
+			if m.Thread > 0 {
+				set["thread"] = at(m.Thread)
+			}
+			if len(set) > 0 {
+				return keepOthers(e.Data, set)
+			}
 		}
 	}
 	return e.Data

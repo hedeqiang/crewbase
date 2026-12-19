@@ -92,6 +92,8 @@ type TurnStart struct {
 	Model llm.ModelRef `json:"model"`
 	// Tag is the input's tag (e.g. GreetingTag), for views.
 	Tag string `json:"tag,omitempty"`
+	// Thread is the channel topic the turn works in (agent.Input.Thread).
+	Thread int64 `json:"thread,omitempty"`
 }
 
 // GreetingTag marks the input that has a new agent introduce itself. Its
@@ -486,7 +488,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 		localRef := llm.ModelRef{Provider: "local", Model: localTarget}
 		if state.answer == nil && !state.stop {
-			if _, err := ss.Append(session.TypeTurnStart, a.ID(), TurnStart{Input: in.ID, Model: localRef, Tag: in.Tag}); err != nil {
+			if _, err := ss.Append(session.TypeTurnStart, a.ID(), TurnStart{Input: in.ID, Model: localRef, Tag: in.Tag, Thread: in.Thread}); err != nil {
 				finish(TurnEnd{Status: "failed", Error: "could not record turn start: " + err.Error()})
 				return
 			}
@@ -534,7 +536,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		plan = workingPlan(in)
 	}
 	if state.answer == nil && !state.stop {
-		if _, err := ss.Append(session.TypeTurnStart, a.ID(), TurnStart{Input: in.ID, Model: ref, Tag: in.Tag, Plan: plan}); err != nil {
+		if _, err := ss.Append(session.TypeTurnStart, a.ID(), TurnStart{Input: in.ID, Model: ref, Tag: in.Tag, Plan: plan, Thread: in.Thread}); err != nil {
 			finish(TurnEnd{Status: "failed", Error: "could not record turn start: " + err.Error()})
 			return
 		}
@@ -899,7 +901,7 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 }
 
 func recordUserMessage(ss *session.Session, to string, in agent.Input, turn string) (session.Event, error) {
-	msg := session.UserMessage{Remote: in.Remote, InputID: in.ID, Text: in.Text, From: in.From, To: to, Attachments: in.Attachments, Reply: in.Reply, Use: in.Use}
+	msg := session.UserMessage{Remote: in.Remote, InputID: in.ID, Text: in.Text, From: in.From, To: to, Attachments: in.Attachments, Reply: in.Reply, Use: in.Use, Thread: in.Thread}
 	if ss.Meta().Kind == "channel" && in.Tag == "" {
 		msg.Inputs = map[string]string{to: turn}
 	}

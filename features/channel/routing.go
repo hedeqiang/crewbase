@@ -71,7 +71,8 @@ func (s *Service) memberHandles(ss *session.Session) map[string]string {
 	return handles
 }
 
-func (s *Service) recipients(ss *session.Session, text string) ([]string, error) {
+// mentioned are the members text @mentions, in order (none: nil).
+func (s *Service) mentioned(ss *session.Session, text string) ([]string, error) {
 	var out []string
 	if strings.Contains(text, "@") {
 		members := s.memberHandles(ss)
@@ -87,9 +88,6 @@ func (s *Service) recipients(ss *session.Session, text string) ([]string, error)
 			seen[id] = true
 			out = append(out, id)
 		}
-	}
-	if len(out) == 0 {
-		out = append(out, Owner(ss))
 	}
 	return out, nil
 }

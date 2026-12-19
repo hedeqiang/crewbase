@@ -1,6 +1,8 @@
 package session
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -109,5 +111,50 @@ func TestStoreForkAtSeq(t *testing.T) {
 	}
 	if nested.Meta().Parent != src.ID() {
 		t.Fatalf("expected nested child reparented to %s, got %s", src.ID(), nested.Meta().Parent)
+	}
+}
+
+// A fork renumbers events; a message or turn in a channel topic still
+// points at its topic's root.
+func TestForkKeepsTopics(t *testing.T) {
+	st, err := NewStore(nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.Create(Meta{Kind: "channel", Agents: []string{"nova"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.Append(TypeNotice, "", map[string]string{"text": "padding"})
+	root, _ := src.Append(TypeUserMessage, "", UserMessage{Text: "@nova look", To: "nova", Topic: true})
+	src.Append(TypeTurnStart, "nova", map[string]any{"input": "in1", "thread": root.Seq})
+	in, _ := src.Append(TypeUserMessage, "", UserMessage{Text: "more", To: "nova", Thread: root.Seq})
+	forked, err := st.Fork(src, in.Seq, Meta{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newRoot int64
+	for _, e := range forked.Events() {
+		switch e.Type {
+		case TypeUserMessage:
+			var m UserMessage
+			e.Decode(&m)
+			if m.Topic {
+				newRoot = e.Seq
+			} else if m.Thread != newRoot || newRoot == 0 {
+				t.Fatalf("message thread %d, root %d", m.Thread, newRoot)
+			}
+		case TypeTurnStart:
+			var x struct {
+				Thread int64 `json:"thread"`
+			}
+			e.Decode(&x)
+			if x.Thread != newRoot || newRoot == 0 {
+				t.Fatalf("turn thread %d, root %d", x.Thread, newRoot)
+			}
+		}
+	}
+	if msgs := forked.DeriveMessages("nova", nil, DeriveOptions{}); !strings.Contains(fmt.Sprint(msgs), fmt.Sprintf("[in topic #%d]", newRoot)) {
+		t.Fatalf("model should see the topic: %v", msgs)
 	}
 }

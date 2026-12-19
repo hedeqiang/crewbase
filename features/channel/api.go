@@ -102,9 +102,14 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Reply    *session.Quote   `json:"reply"`
 					Expected []string         `json:"expectedRecipients"`
 					Use      []session.Invoke `json:"use"`
+					// Thread posts the message in the topic of this message (its seq).
+					Thread int64 `json:"thread"`
 				}
 				if err := r.Decode(&b); err != nil {
 					return nil, err
+				}
+				if b.Thread < 0 {
+					return nil, gateway.BadRequest("thread must be a message seq")
 				}
 				if q := b.Reply; q != nil {
 					if q.Seq <= 0 {
@@ -127,7 +132,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 						isOwner = acc.ChatOwner(r.DeviceID) == ""
 					}
 				}
-				res, err := s.postFrom(r.Params["id"], b.Text, b.From, "", b.Reply, use, b.Expected, isOwner)
+				res, err := s.postFrom(r.Params["id"], b.Text, b.From, "", b.Reply, use, b.Expected, isOwner, b.Thread, true)
 				// A preview-aware client can show partial delivery by name.
 				// Older clients and all-failed posts still get an error.
 				if err != nil && (b.Expected == nil || len(res.Agents) == 0) {

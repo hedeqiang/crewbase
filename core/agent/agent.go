@@ -216,6 +216,9 @@ type Input struct {
 	Attachments []llm.Attachment `json:"attachments,omitempty"`
 	// Reply quotes the message this one answers (回复).
 	Reply *session.Quote `json:"reply,omitempty"`
+	// Thread is the channel topic (its root message's seq) the input
+	// belongs to; its turn and reply stay in that topic.
+	Thread int64 `json:"thread,omitempty"`
 	// Use: skills and tool families picked with / for this message.
 	Use   []session.Invoke `json:"use,omitempty"`
 	Front bool             `json:"front,omitempty"`

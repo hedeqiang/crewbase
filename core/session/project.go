@@ -28,6 +28,12 @@ type UserMessage struct {
 	Attachments []llm.Attachment `json:"attachments,omitempty"`
 	// Reply: the message this one answers (回复), quoted.
 	Reply *Quote `json:"reply,omitempty"`
+	// Thread is the seq of the topic (话题) this message belongs to in a
+	// channel: posted inside the topic, or a handover made in it.
+	Thread int64 `json:"thread,omitempty"`
+	// Topic: this message opens a topic (a channel message that @mentions
+	// members); its own seq is the topic's root.
+	Topic bool `json:"topic,omitempty"`
 	// Use: what the person picked with / for this message (a skill, a
 	// family of tools). A skill's instructions are recorded in Text, so the
 	// model request can be rebuilt from the log.
@@ -599,6 +605,12 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 		}
 		if m.From != "" {
 			text = "[" + m.From + "]: " + text
+		}
+		// a channel topic (话题): which thread the message is in
+		if m.Thread > 0 {
+			text = fmt.Sprintf("[in topic #%d] ", m.Thread) + text
+		} else if m.Topic {
+			text = fmt.Sprintf("[opens topic #%d] ", e.Seq) + text
 		}
 		// in a channel, a request for someone else is context, not work;
 		// one given to several agents says who else has it
