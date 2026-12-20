@@ -9,6 +9,9 @@ import { effortsFor } from "../ModelPicker";
 import { ProviderMark } from "../ProviderMark";
 import { useSettingsData } from "../Settings";
 import { errMsg } from "../../lib/errors";
+import { backgroundRoutes, createTaskRoutes } from "./taskRoutes";
+
+const taskRoutes = createTaskRoutes(API);
 
 /** 模型 › 路由与切换. */
 export function Routing() {
@@ -46,12 +49,12 @@ function ModelName({ ref_ }: { ref_: string }) {
 /** Image / video tasks pick image / video models; every other task a chat model. */
 const taskKind = (task: string): ModelKind => (task === "image" || task === "video" ? task : "chat");
 
-function ModelSelect({ value, onChange, placeholder, kind = "chat" }: { value: string; onChange: (v: string) => void; placeholder?: string; kind?: ModelKind }) {
+function ModelSelect({ value, onChange, placeholder, label, disabled, kind = "chat" }: { value: string; onChange: (v: string) => void; placeholder?: string; label?: string; disabled?: boolean; kind?: ModelKind }) {
   const models = useStore((s) => s.models);
   const all = useMemo(() => allModels(models, kind), [models, kind]);
   return (
     <span className="ssel">
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
+      <select aria-label={label} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}>
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {!all.some((m) => refString(m.ref) === value) && value && <option value={value}>{value}</option>}
         {all.map((m) => (
@@ -69,43 +72,48 @@ function ModelSelect({ value, onChange, placeholder, kind = "chat" }: { value: s
  *  does without one. */
 const BACKGROUND: { task: string; what: Key; without: Key }[] = [
   { task: "title", what: "bg.title", without: "bg.titleOff" },
+  { task: "suggest", what: "bg.suggest", without: "bg.suggestOff" },
   { task: "summarize", what: "bg.summarize", without: "bg.summarizeOff" },
   { task: "brief", what: "bg.brief", without: "bg.briefOff" },
 ];
 
 const isBackground = (task: string) => BACKGROUND.some((b) => b.task === task);
 
-/** 后台任务用的模型: titles, summaries, briefs — one model each, said plainly
+/** 后台任务用的模型: titles, suggestions, summaries, briefs — one model each
  *  (the same rules as 按任务分流 below, the first one of each task). */
 function Background() {
+  const models = useStore((s) => s.models);
+  const suggestionsOn = useStore((s) => s.profile.promptSuggestions !== false);
+  const [saving, setSaving] = useState(false);
   const [data, setData] = useState<{ routes: TaskRoute[]; inUse: Record<string, string> } | null>(null);
-  const load = () => API.routes().then((r) => setData({ routes: r.routes ?? [], inUse: r.inUse ?? {} }), () => setData({ routes: [], inUse: {} }));
+  const request = useRef(0);
+  const load = async () => {
+    const id = ++request.current;
+    try {
+      const r = await taskRoutes.load();
+      if (id === request.current) setData({ routes: r.routes ?? [], inUse: r.inUse ?? {} });
+    } catch (e) {
+      if (id === request.current) toastError(e);
+    }
+  };
   useEffect(() => {
     void load();
     const on = () => void load();
-    window.addEventListener("crewbase:task-routes", on);
     window.addEventListener("crewbase:routes", on);
-    return () => {
-      window.removeEventListener("crewbase:task-routes", on);
-      window.removeEventListener("crewbase:routes", on);
-    };
+    return () => window.removeEventListener("crewbase:routes", on);
   }, []);
   if (!data) return null;
   const set = async (task: string, model: string) => {
+    setSaving(true);
     try {
-      // the rules are replaced as a whole: build from the latest ones, not
-      // from what this screen loaded earlier (按任务分流 may have changed them)
-      const latest = (await API.routes()).routes ?? [];
-      // the chosen model becomes the task's first rule; "" removes its rules
-      const rest = latest.filter((r) => r.task !== task);
-      const mine = latest.filter((r) => r.task === task && r.model !== model);
-      const next = model ? [{ task, model }, ...mine, ...rest] : rest;
-      await API.setRoutes(next);
+      await taskRoutes.update((latest) => backgroundRoutes(latest, task, model));
       await load();
       toast(t("panel.saved"));
       window.dispatchEvent(new Event("crewbase:task-routes"));
     } catch (e) {
       toastError(e);
+    } finally {
+      setSaving(false);
     }
   };
   return (
@@ -117,14 +125,20 @@ function Background() {
       <div className="sbox">
         {BACKGROUND.map((b) => {
           const using = data.inUse[b.task] ?? "";
+          const suggest = b.task === "suggest";
+          const configured = data.routes.find((r) => r.task === b.task)?.model ?? "";
+          const inherited = suggest && !configured && parseRef(using);
+          const label = t(`rt.task.${b.task}` as Key);
           return (
             <div className="srow bgrow" key={b.task}>
               <div className="bgw">
-                <b>{t(`rt.task.${b.task}` as Key)}</b>
+                <b>{label}</b>
                 <span className="small muted">{t(b.what)}</span>
-                {!using && <span className="small amber-t">{t(b.without)}</span>}
+                {suggest && !suggestionsOn ? <span className="small muted">{t("bg.suggestDisabled")}</span>
+                  : inherited ? <span className="small muted">{t("bg.suggestUsing", { model: modelLabel(models, inherited) })}</span>
+                  : !using && <span className="small amber-t">{t(suggest && configured ? "bg.suggestUnavailable" : b.without)}</span>}
               </div>
-              <ModelSelect value={using} onChange={(v) => void set(b.task, v)} placeholder={t("bg.none")} />
+              <ModelSelect label={label} disabled={saving} value={suggest ? configured : using} onChange={(v) => void set(b.task, v)} placeholder={t(suggest ? "bg.followTitle" : "bg.none")} />
             </div>
           );
         })}
@@ -320,16 +334,19 @@ function Routes() {
   // every edit takes a number; a save's answer is only shown if no newer
   // edit was made meanwhile, and saves go one after another
   const edits = useRef(0);
-  const queue = useRef<Promise<void>>(Promise.resolve());
-  const load = () =>
-    API.routes().then(
-      (r) => {
-        setRoutes(r.routes ?? []);
-        setTasks(r.tasks ?? []);
-        setDirty(false);
-      },
-      (e) => setErr(errMsg(e)),
-    );
+  const load = async () => {
+    const n = edits.current;
+    try {
+      const r = await taskRoutes.load();
+      if (n !== edits.current) return;
+      setErr(null);
+      setRoutes(r.routes ?? []);
+      setTasks(r.tasks ?? []);
+      setDirty(false);
+    } catch (e) {
+      if (n === edits.current) setErr(errMsg(e));
+    }
+  };
   const pending = useRef(false);
   pending.current = dirty;
   useEffect(() => {
@@ -352,15 +369,14 @@ function Routes() {
     setRoutes(next);
     setDirty(hasIncomplete);
     if (JSON.stringify(complete) !== JSON.stringify(prevComplete)) {
-      queue.current = queue.current.then(() => save(complete, next, hasIncomplete, n));
+      void save(complete, next, hasIncomplete, n);
     }
   };
   const save = async (list: TaskRoute[], draft: TaskRoute[], hasIncomplete: boolean, n: number) => {
     try {
       // the background tasks' rules belong to another section and may have
       // changed since this one loaded: keep the latest ones
-      const latest = (await API.routes()).routes ?? [];
-      const r = await API.setRoutes([...latest.filter((x) => isBackground(x.task)), ...list]);
+      const r = await taskRoutes.update((latest) => [...latest.filter((x) => isBackground(x.task)), ...list]);
       if (n === edits.current) {
         if (hasIncomplete) {
           const savedBg = (r.routes ?? []).filter((x) => isBackground(x.task));

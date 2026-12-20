@@ -1,5 +1,5 @@
 import "../styles/08g-new-agent.css";
-import { Fragment, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { leaveTo } from "../router";
 import { Check, ChevronDown, Clock, Dices, FileUp, Folder, FolderOpen, Plus, RefreshCw, Search, Shield } from "lucide-react";
 import { API, desktop, refString, type ModelRef } from "../api";
@@ -67,6 +67,11 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
     const x = TEMPLATES.find((tp) => tp.color === f.color && tp.shape === f.shape && t(`tpl.${tp.key}.name` as Key) === f.name);
     return x ? x.key : f.name ? null : "";
   });
+  // Also reveal a template preselected on the welcome page.
+  const pickedRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    pickedRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, [picked]);
   const pickTemplate = (x: (typeof TEMPLATES)[number]) => {
     setErr(false);
     setPicked(x.key);
@@ -214,9 +219,9 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
       <div className="na">
         <div className="na-grid">
           {/* left: where to start — blank or a template; picking one fills the form */}
-          <aside className="na-side">
+          <aside className="na-side" aria-label={t("na.startFrom")}>
             <div className="na-sideh">{t("na.startFrom")}</div>
-            <button type="button" className={"tpl" + (picked === "" ? " on" : "")} onClick={() => pickBlank()}>
+            <button type="button" className="tpl" aria-pressed={picked === ""} ref={picked === "" ? pickedRef : undefined} onClick={pickBlank}>
               <span className="tplblank">
                 <Plus size={18} />
               </span>
@@ -229,7 +234,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
               <div className="tplgrp" key={c}>
                 <div className="tplcat">{t(`tplcat.${c}` as Key)}</div>
                 {TEMPLATES.filter((x) => x.cat === c).map((x) => (
-                  <button key={x.key} type="button" className={"tpl" + (picked === x.key ? " on" : "")} onClick={() => pickTemplate(x)}>
+                  <button key={x.key} type="button" className="tpl" aria-pressed={picked === x.key} ref={picked === x.key ? pickedRef : undefined} onClick={() => pickTemplate(x)}>
                     <AvatarRaw color={x.color} shape={x.shape} face={x.face} size={34} name={t(`tpl.${x.key}.name` as Key)} />
                     <span className="g">
                       <b>{t(`tpl.${x.key}.name` as Key)}</b>

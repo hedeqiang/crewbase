@@ -104,7 +104,7 @@ export function parse(hash: string): Loc | null {
       l.doc = q.get("doc") ?? undefined;
       l.sub = q.get("sub") ?? undefined;
       const topic = q.get("topic");
-      if (topic && /^\d+$/.test(topic)) l.topic = Number(topic);
+      if (topic && /^[1-9]\d*$/.test(topic) && Number.isSafeInteger(Number(topic))) l.topic = Number(topic);
       return l;
     }
     case "settings": {

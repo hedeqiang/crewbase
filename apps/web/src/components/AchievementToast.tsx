@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { Crown, Sparkles, Star, Target, X } from "lucide-react";
 import { t, type Key } from "../i18n";
 import { dismissAchToast, useStore } from "../store";
@@ -7,6 +7,12 @@ import "../styles/28-achievements.css";
 import { openAchievements, rankTier } from "./achievements/nav";
 import { BadgeCrest } from "./BadgeCrest";
 
+const narrow = matchMedia("(max-width: 760px)");
+function onWidthChange(fn: () => void) {
+  narrow.addEventListener("change", fn);
+  return () => narrow.removeEventListener("change", fn);
+}
+
 /** Non-intrusive top-right celebration toast for badge tiers, constellations, bounties and rank-ups. */
 export function AchievementToastHost() {
   const queue = useStore((s) => s.achToasts);
@@ -14,9 +20,18 @@ export function AchievementToastHost() {
   // a channel topic open beside the feed: its header sits where the toast
   // would, so the toast waits until the topic is closed
   const held = useStore((s) => s.view === "chat" && !!s.current && s.openTopic[s.current] !== undefined);
-  const active = held ? undefined : queue[0];
+  const channel = useStore((s) => s.view === "chat" && !!s.current && !!s.channels[s.current]);
+  const compact = useSyncExternalStore(onWidthChange, () => narrow.matches) && channel;
+  const active = held || compact ? undefined : queue[0];
 
   useEffect(() => {
+    if (!compact || held || !queue.length) return;
+    const timer = window.setTimeout(() => dismissAchToast(...queue.map((x) => x.key)), 2500);
+    return () => window.clearTimeout(timer);
+  }, [compact, held, queue]);
+
+  useEffect(() => {
+    paused.current = false;
     if (!active) return;
     const big = active.event.newTier >= 4 || active.event.kind === "set" || !!active.event.rankUp;
     const timer = window.setInterval(() => {
@@ -25,6 +40,15 @@ export function AchievementToastHost() {
     return () => window.clearInterval(timer);
   }, [active]);
 
+  if (compact && !held && queue.length) {
+    return (
+      <div className="ach-toasts" role="status">
+        <button type="button" className="ach-toast ach-brief" onClick={() => dismissAchToast(...queue.map((x) => x.key))}>
+          <Sparkles size={14} aria-hidden />{t("ach.toastSummary", { n: queue.length })}<X size={14} aria-hidden />
+        </button>
+      </div>
+    );
+  }
   if (!active) return null;
   const ev = active.event;
   const kind = ev.kind ?? "badge";

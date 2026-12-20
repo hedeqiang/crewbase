@@ -1,7 +1,7 @@
 import { acknowledgeComposer, emptyComposer, updatePicks, type ComposerDraft } from "../../lib/composerDraft";
 import { acceptsSuggestion, ghostText } from "../../lib/suggestions";
 import { ownSend } from "../../lib/ownSend";
-import { channelMentionAt, channelPlan, memberHandles, mentionHandle } from "../../lib/channelRouting";
+import { channelMentionAt, channelPlan, channelSuggestion, memberHandles, mentionHandle, recipientRange } from "../../lib/channelRouting";
 import { ReplyChip } from "../MsgExtras";
 import { runShortcut } from "../../actions";
 import { comboLabel, enterSends, keyLabel } from "../../shortcuts";
@@ -62,6 +62,7 @@ interface Mention {
   start: number;
   end?: number;
   q: string;
+  fromButton?: boolean;
 }
 
 type MentionItem = { kind: "agent"; agent: AgentView } | { kind: "goal" };
@@ -77,6 +78,9 @@ const INLINE_GOAL_RE = /^@goal(?:\s+|$)/i;
 const INLINE_PLAN_RE = /^\/plan(?:\s+|$)/i;
 
 const NO_FILES: never[] = [];
+// Topic panes remount when switching threads. Keep only selection offsets
+// in memory, with the same key as the text draft.
+const topicSelections = new Map<string, [number, number]>();
 
 export function Composer({
   sessionId,
@@ -95,13 +99,14 @@ export function Composer({
   /** the model this conversation fell over to, kept until a new task */
   stuck?: ModelRef;
   /** a channel topic's composer (话题): its root, and who a message without @ goes to */
-  thread?: { root: number; agents: string[] };
+  thread?: { root: number; agents: string[]; heading: string };
 }) {
   // a topic's composer keeps its own draft, quote and options
   const key = thread ? topicKey(sessionId, thread.root) : sessionId;
   const agents = useStore((s) => s.agents);
   const noModels = useStore((s) => hasModels(s) === false);
   const [mention, setMention] = useState<Mention | null>(null);
+  const [typedEnd, setTypedEnd] = useState<number>();
   const [msel, setMsel] = useState(0);
   const mentionRef = useRef<HTMLDivElement>(null);
   // the / menu (one-to-one conversations): its query, the row chosen, and
@@ -141,6 +146,20 @@ export function Composer({
   const pending = useStore((s) => s.attach[sessionId]) ?? NO_FILES;
   const fileIn = useRef<HTMLInputElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const isThread = !!thread;
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (!el || !isThread) return;
+    const end = el.value.length;
+    const [start, stop] = topicSelections.get(key) ?? [end, end];
+    topicSelections.delete(key);
+    el.setSelectionRange(start, stop);
+    return () => {
+      if (!el.value) return;
+      if (topicSelections.size >= 100) topicSelections.delete(topicSelections.keys().next().value!);
+      topicSelections.set(key, [el.selectionStart, el.selectionEnd]);
+    };
+  }, [key, isThread]);
   const permM = useMenu();
   // the environment panel's folder page
   const [envDir, setEnvDir] = useState(false);
@@ -151,7 +170,7 @@ export function Composer({
   const suggestOn = useStore((s) => s.profile.promptSuggestions !== false);
   const [composing, setComposing] = useState(false);
   useEffect(() => {
-    if (suggestOn) loadSuggestions(sessionId);
+    if (suggestOn) void loadSuggestions(sessionId);
   }, [sessionId, suggestOn]);
 
   useEffect(() => {
@@ -196,14 +215,25 @@ export function Composer({
 
   const setDraft = (v: string) => {
     setSecretGuard(null);
+    setTypedEnd(undefined);
     setDraftState(key, v);
   };
   const overrideRef = override && !channel ? parseRef(override) : null;
   const handles = useMemo(() => memberHandles(channel?.members.map((id) => agents[id] ?? { id, name: id }) ?? []), [channel, agents]);
-  const mentioned = useMemo(() => channel && channelPlan(draft.trim(), handles, channel.owner), [channel, draft, handles]);
-  // in a topic a message without @ goes to the topic's agents (the daemon decides; this previews it)
+  const quote = useStore((s) => s.replyTo[key]);
+  const quotedEvent = useStore((s) => channel && quote ? s.events[sessionId]?.find((e) => e.seq === quote.seq) : undefined);
+  const waitingForQuote = channel && quote && !quotedEvent;
+  const author = quotedEvent?.type === "message/assistant" ? quotedEvent.agent : undefined;
+  const replyAuthor = author && channel?.members.includes(author) ? author : undefined;
   const topicAgents = thread?.agents;
-  const plan = useMemo(() => (mentioned && mentioned.fallback && topicAgents?.length ? { ...mentioned, targets: topicAgents } : mentioned), [mentioned, topicAgents]);
+  const plan = useMemo(() => channel && channelPlan(draft.trim(), handles, channel.owner, replyAuthor, topicAgents), [channel, draft, handles, replyAuthor, topicAgents]);
+  // The recipient button may replace one leading @. Never rewrite mentions
+  // embedded in the body or silently discard multiple recipients.
+  const leading = plan ? recipientRange(draft, typedEnd, handles) : undefined;
+  const unmatched = plan?.fallback && plan.unknown.length
+    ? leading ? draft.slice(0, leading).trim() : "@" + plan.unknown[0]
+    : plan?.fallback && leading && draft.slice(0, leading).trim() === "@" ? "@" : "";
+  const candidate = unmatched ? handles.get(unmatched.slice(1).toLowerCase()) : undefined;
   // Skills and model controls concern the first assignee only.
   const target = (plan?.targets[0] && agents[plan.targets[0]]) || agent;
   const recipientNames = (ids: string[]) => ids.map((id) => {
@@ -211,13 +241,13 @@ export function Composer({
     if (!a) return id;
     return handles.get(a.name.toLowerCase()) === id ? a.name : a.name + " (@" + id + ")";
   }).join(" · ");
-  // Single-recipient posts appear in history only when claimed. Include
-  // them here while waiting, without repeating already logged fan-out posts.
   // the handle still being typed (the picker is open for it) is no mistake yet
   const unknown = plan ? plan.unknown.filter((h) => !mention || h.toLowerCase() !== mention.q.toLowerCase()) : [];
-  const waiting = thread ? undefined : channel?.members.flatMap((id) => {
+  // Count the entire topic queue, including a pending handover. In the
+  // main feed, ordinary posts already have visible delivery receipts.
+  const waiting = channel?.members.flatMap((id) => {
     const a = agents[id];
-    const n = a?.queue.filter((q) => q.session === sessionId && !q.logged && !q.resumed).length;
+    const n = a?.queue.filter((q) => q.session === sessionId && (q.thread ?? 0) === (thread?.root ?? 0) && (!!thread || !q.logged) && !q.resumed).length;
     if (!n) return [];
     return [t(a.paused ? "ch.waitPaused" : "ch.waitQueued", { name: recipientNames([id]), n })];
   });
@@ -239,8 +269,8 @@ export function Composer({
     : t("chat.placeholder", { name: agent.name });
 
   const busy = !channel && (agent.status === "running" || agent.status === "waiting");
-  const ghost = ghostText(held, {
-    enabled: suggestOn,
+  const guess = ghostText(held, {
+    enabled: suggestOn && !quote,
     draft,
     picker: slash !== null || mention !== null,
     composing,
@@ -249,6 +279,7 @@ export function Composer({
     special: !!arena || goalMode || planMode || archived || !!secretGuard,
     extras: picks.length > 0 || pending.length > 0,
   });
+  const ghost = plan && guess ? channelSuggestion(guess, held?.agent ? agents[held.agent] : undefined, handles, plan.targets) : guess;
   /** Tab or →: the guess goes into the box, to edit or send (never sent as is) */
   const acceptGhost = () => {
     if (!ghost) return;
@@ -305,9 +336,13 @@ export function Composer({
     const next = draft.slice(0, mention.start) + "@" + handle + " " + draft.slice(mention.end ?? caret);
     setDraft(next);
     setMention(null);
+    if (next === draft) {
+      el.focus();
+      return;
+    }
     // placed when the new text is rendered, before any further keystroke:
     // a caret set a frame later moved behind letters typed in between
-    caretAfter.current = mention.start + handle.length + 2;
+    caretAfter.current = mention.fromButton && caret > (mention.end ?? 0) ? caret + next.length - draft.length : mention.start + handle.length + 2;
   };
   const caretAfter = useRef<number | null>(null);
   useLayoutEffect(() => {
@@ -358,7 +393,9 @@ export function Composer({
   }, [key]);
 
   const sendKey = comboLabel(enterSends() ? "enter" : "mod+enter");
-  const blocked = pending.some((f) => f.state === "err") ? t("att.resolve") : pending.some((f) => f.state === "up") ? t("att.waitUpload") : "";
+  const blocked = waitingForQuote ? t("ch.waitQuote") : !arena && unmatched
+    ? candidate ? t("ch.confirmMember", { handle: unmatched }) : unmatched === "@" ? t("ch.mention") : t("ch.chooseMember", { handle: unmatched })
+    : pending.some((f) => f.state === "err") ? t("att.resolve") : pending.some((f) => f.state === "up") ? t("att.waitUpload") : "";
   const canSend = !blocked && (arena ? !!draft.trim() && arena.length >= ARENA_MIN : !plan?.ambiguous && (!!draft.trim() || picks.length > 0 || pending.some((f) => f.state === "ok")));
   const openArena = () => {
     void import("./Arena").then((m) => {
@@ -508,8 +545,8 @@ export function Composer({
     ownSend(key);
     if (channel) {
       try {
-        // in a topic, a message naming nobody goes where the daemon says
-        const expected = thread && mentioned?.fallback ? undefined : plan?.targets;
+        // Validate the preview even when an unmentioned topic changes hands.
+        const expected = plan?.targets;
         const r = await API.postChannel(sessionId, text, reply, picks.length ? picks : undefined, expected, thread?.root);
         acknowledge();
         // The channel shows successful deliveries inline. A toast here
@@ -800,7 +837,8 @@ export function Composer({
           void send();
         }}
       >
-        <ReplyChip session={key} />
+        {thread && !quote && <div className="tp-destination" title={thread.heading}>{t("topic.replyHere", { name: thread.heading })}</div>}
+        <ReplyChip session={sessionId} draftKey={key} topic={thread?.root} channel={!!channel} />
         <PendingChips session={sessionId} files={pending} />
         <PickChips
           picks={picks}
@@ -848,10 +886,7 @@ export function Composer({
                   aria-selected={i === msel % mentionItems.length}
                   className="mi"
                   onMouseEnter={() => setMsel(i)}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    pickMention(item);
-                  }}
+                  onClick={() => pickMention(item)}
                 >
                   <span className="mic">
                     <Target size={14} />
@@ -869,10 +904,7 @@ export function Composer({
                   aria-selected={i === msel % mentionItems.length}
                   className="mi"
                   onMouseEnter={() => setMsel(i)}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    pickMention(item);
-                  }}
+                  onClick={() => pickMention(item)}
                 >
                   <Avatar agent={item.agent} size={22} status />
                   <span className="g">
@@ -898,6 +930,9 @@ export function Composer({
           aria-describedby={ghost ? "suggest-" + key : undefined}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
+          onSelect={(e) => {
+            if (channel && mention && !mention.fromButton && (e.currentTarget.selectionStart !== mention.end || e.currentTarget.selectionEnd !== mention.end)) setMention(null);
+          }}
           onChange={(e) => {
             setDraft(e.target.value);
             // typing anything else dismisses the guess for good
@@ -909,6 +944,7 @@ export function Composer({
             }
             if (channel || canGoal) {
               const m = (channel ? channelMentionAt : mentionAt)(e.target.value, e.target.selectionStart ?? e.target.value.length);
+              if (channel && m?.start === 0 && m.end && m.end < e.target.value.length) setTypedEnd(m.end);
               setMention(m);
               setMsel(0);
             }
@@ -1006,19 +1042,7 @@ export function Composer({
               setReply(key, null);
               return;
             }
-            if (e.key === "Escape" && goalMode) {
-              e.preventDefault();
-              e.stopPropagation();
-              setDraftMode(null);
-              return;
-            }
-            if (e.key === "Escape" && planMode) {
-              e.preventDefault();
-              e.stopPropagation();
-              setDraftMode(null);
-              return;
-            }
-            if (e.key === "Escape" && arena) {
+            if (e.key === "Escape" && (goalMode || planMode || arena)) {
               e.preventDefault();
               e.stopPropagation();
               setDraftMode(null);
@@ -1038,28 +1062,35 @@ export function Composer({
             }
           }}
         />
-        {plan && !arena && !archived && (draft.trim() || picks.length > 0) && (
+        {plan && !arena && !archived && (thread || quote || draft.trim() || picks.length > 0) && (
           <div className="channel-plan" role="status">
-            {plan.ambiguous ? <span className="issue">{t("ch.ambiguous", { handle: plan.ambiguous })}</span> : (
+            {waitingForQuote ? <span className="issue">{blocked}</span> : plan.ambiguous ? <span className="issue">{t("ch.ambiguous", { handle: plan.ambiguous })}</span> : (
               <>
-                {t(thread && plan.fallback ? "topic.toAgents" : plan.fallback ? "ch.toOwner" : "ch.toMembers", { names: recipientNames(plan.targets) })}
-                {!thread && !plan.fallback && <span className="tphint"> · {t("topic.hint")}</span>}
-                {unknown.length > 0 && <span className="issue"> · {t("ch.unknown", { handles: "@" + unknown.join(" @") })}</span>}
+                {plan.fallback || leading ? (
+                  <button type="button" className={unmatched ? "topic-to pending" : "topic-to"} title={t("ch.mention")} aria-haspopup="listbox" aria-expanded={!!mention?.fromButton}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      ta.current?.focus();
+                      setSlash(null);
+                      const selected = candidate || plan.targets[0];
+                      setMsel(Math.max(0, channel?.members.filter((id) => agents[id]).indexOf(selected) ?? 0));
+                      setMention(mention?.fromButton ? null : { start: 0, end: leading ?? 0, q: "", fromButton: true });
+                    }}>
+                    {unmatched ? blocked : t(!plan.fallback ? "ch.toMembers" : thread || replyAuthor ? "topic.toAgents" : "ch.toOwner", { names: recipientNames(plan.targets) })}
+                    <ChevronDown size={12} aria-hidden />
+                  </button>
+                ) : t("ch.toMembers", { names: recipientNames(plan.targets) })}
+                {!unmatched && unknown.length > 0 && <span className="issue"> · {t("ch.unknown", { handles: "@" + unknown.join(" @") })}</span>}
               </>
             )}
           </div>
         )}
         <div className="crow">
-          <button
-            className="cbtn round"
-            type="button"
-            aria-label={t("chat.attach")}
-            title={channel ? t("att.channel") : t("chat.attach")}
-            disabled={archived}
-            onClick={() => (channel ? toast(t("att.channel")) : fileIn.current?.click())}
-          >
-            <Plus size={16} />
-          </button>
+          {!channel && (
+            <button className="cbtn round" type="button" aria-label={t("chat.attach")} title={t("chat.attach")} onClick={() => fileIn.current?.click()}>
+              <Plus size={16} />
+            </button>
+          )}
           <input
             ref={fileIn}
             type="file"

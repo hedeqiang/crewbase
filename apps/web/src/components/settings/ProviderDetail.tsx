@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Activity,
   Bot,
@@ -34,7 +34,7 @@ import { ProviderMark } from "../ProviderMark";
 import { QuotaAccounts } from "./QuotaAccounts";
 import { errMsg } from "../../lib/errors";
 
-import { ModelBadges, useModelList, type ModelGroup } from "./ModelList";
+import { ModelBadges, type useModelList, type ModelGroup } from "./ModelList";
 
 const shortErr = (msg: string) => (msg.length > 72 ? msg.slice(0, 72) + "…" : msg);
 
@@ -46,6 +46,7 @@ export interface ProviderDetailProps {
   exhausted: ModelState[];
   isExhausted: boolean;
   listed: ModelInfo[];
+  modelList: ReturnType<typeof useModelList<ModelInfo>>;
   editingList: boolean;
   swBusy: string | null;
   onToggleEditList: () => void;
@@ -63,6 +64,7 @@ export function ProviderDetail({
   exhausted,
   isExhausted,
   listed,
+  modelList,
   editingList,
   swBusy,
   onToggleEditList,
@@ -71,8 +73,7 @@ export function ProviderDetail({
   onEditUser,
   onRemoveUser,
 }: ProviderDetailProps) {
-  const { q: modelQ, setQ: setModelQ, clear, groups, pills } = useModelList(listed);
-  useEffect(clear, [provider.id, clear]);
+  const { q: modelQ, setQ: setModelQ, clear, groups, pills } = modelList;
   const [refreshing, setRefreshing] = useState(false);
   const [checks, setChecks] = useState<Record<string, ProviderCheckResult>>({});
   const [pending, setPending] = useState<Set<string>>(new Set());

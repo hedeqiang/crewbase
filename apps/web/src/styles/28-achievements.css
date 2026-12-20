@@ -482,3 +482,4 @@ button.ach-titlechip:hover { color: var(--text); border-color: var(--border2); }
   .bcrest, .ach-card, .ach-step, .ach-pinchip, .ach-card-art, .ach-shelfslot, .ach-star { transition: none; }
   .ach-card:hover .ach-card-art { transform: none; }
 }
+.ach-toast.ach-brief { width: auto; padding: 8px 12px; border-radius: var(--r-pill); color: var(--text2); font-size: var(--fs-12); }

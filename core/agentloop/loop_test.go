@@ -171,6 +171,9 @@ func TestPhase1ExitCriteria(t *testing.T) {
 	if st, _ := a.Status(); st != agent.StatusRunning {
 		t.Fatalf("status %s", st)
 	}
+	if got := a.StatusSession(); got != ss.ID() {
+		t.Fatalf("running in %q, want %q", got, ss.ID())
+	}
 	e.inbox.Decide(p[0].CallID, approval.Decision{Outcome: approval.OutcomeAllowedOnce})
 	agentloop.WaitIdle(a, 2*time.Second)
 	if _, txt := lastAssistant(t, ss); txt != "Tool git_push returned: pushed main" {

@@ -1,3 +1,4 @@
+import { nextDateExample } from "../../lib/scheduleInput";
 import "../../styles/22a-chat-to-routine.css";
 import "../../styles/07e-settings-extras.css";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -266,10 +267,10 @@ const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))];
 
 function scheduleNote(d: AutoDraft, cur: string) {
   const proposed = d.kind === "workflow" ? d.workflow.trigger : d.routine.schedule;
-  if (cur !== proposed && cur !== d.routine.schedule) return t("auto.scheduleHint");
+  if (cur !== proposed && cur !== d.routine.schedule) return t("auto.scheduleHint", { date: nextDateExample() });
   if (d.scheduleGuessed) return t("c2r.schedGuessed", { s: scheduleLabel(proposed) });
   if (d.scheduleWhy) return t("c2r.schedWhy", { why: d.scheduleWhy });
-  return t("auto.scheduleHint");
+  return t("auto.scheduleHint", { date: nextDateExample() });
 }
 
 function StepEdit({ n, s, last, onChange, onRemove }: { n: number; s: WfStep; last: boolean; onChange: (s: WfStep) => void; onRemove?: () => void }) {

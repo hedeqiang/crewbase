@@ -3,6 +3,7 @@ package suggest
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -128,6 +129,41 @@ func (e *env) wait(sid string, d time.Duration) []Suggestion {
 			return got
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSeparateSuggestionRoute(t *testing.T) {
+	e := newEnv(t, false)
+	rt := kernel.Use[agentloop.Router](e.h.Root(), agentloop.RouterKey).(*router.Router)
+	title := router.Route{Task: router.TaskTitle, Model: "big/default"}
+	rt.SetRoutes([]router.Route{title})
+	if ref, ok := rt.RouteFor(router.TaskSuggest); !ok || ref.String() != title.Model {
+		t.Fatalf("existing installation lost its title fallback: %v %v", ref, ok)
+	}
+	rt.SetRoutes([]router.Route{title, {Task: router.TaskSuggest, Model: "offline/default"}})
+	if ref, ok := rt.RouteFor(router.TaskSuggest); ok {
+		t.Fatalf("unavailable explicit choice sent a suggestion to %s", ref.String())
+	}
+	dedicated := router.Route{Task: router.TaskSuggest, Model: "cheap/default"}
+	rt.SetRoutes([]router.Route{title, dedicated})
+	if ref, ok := rt.RouteFor(router.TaskTitle); !ok || ref.String() != title.Model {
+		t.Fatal("changing suggestions altered titles")
+	}
+	for _, routes := range [][]router.Route{{title, dedicated}, {dedicated}} {
+		rt.SetRoutes(routes)
+		e.cheap.Script = func(req llm.Request) (llm.Response, error) {
+			return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "use the morning slot")}, nil
+		}
+		a, err := e.agents.Create(agent.Spec{Name: fmt.Sprintf("Kai%d", len(routes))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Enqueue(agent.Input{Text: "choose a time"})
+		agentloop.WaitIdle(a, 2*time.Second)
+		ss, _ := a.Session()
+		if got := e.wait(ss.ID(), 2*time.Second); len(got) != 1 || got[0].Text != "use the morning slot" {
+			t.Fatalf("dedicated prediction route failed with %d rules: %+v", len(routes), got)
+		}
 	}
 }
 
@@ -293,5 +329,59 @@ func TestTopicsKeepTheirOwn(t *testing.T) {
 	got := e.s.Get(ss.ID())
 	if len(got) != 1 || got[0].Thread != 9 {
 		t.Fatalf("a message in topic 7 must drop only its own: %+v", got)
+	}
+}
+
+func TestChannelSuggestionHistory(t *testing.T) {
+	st, err := session.NewStore(nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := st.Create(session.Meta{Kind: "channel"})
+	ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "main"})
+	root, _ := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "@Kai topic", Topic: true})
+	ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "[handover] task", Thread: root.Seq, InputID: "in1"})
+	ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "more", Thread: root.Seq})
+	if got := strings.Join(earlierMessages(ss, 0, "new", 3), "|"); got != "main" {
+		t.Fatal(got)
+	}
+	if got := strings.Join(earlierMessages(ss, root.Seq, "new", 3), "|"); got != "@Kai topic|more" {
+		t.Fatal(got)
+	}
+}
+
+func TestTopicPredictionUsesJoinedCorrectionLast(t *testing.T) {
+	e := newEnv(t, true)
+	e.cheap.Script = func(req llm.Request) (llm.Response, error) {
+		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "next")}, nil
+	}
+	a, _ := e.agents.Create(agent.Spec{Name: "Kai"})
+	ss, err := e.agents.Sessions().Create(session.Meta{Kind: "channel", Agents: []string{a.ID()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Pause()
+	var root int64
+	for _, text := range []string{"original", "correction"} {
+		ev, err := ss.Append(session.TypeUserMessage, "", session.UserMessage{Topic: root == 0, Thread: root, Text: text, To: a.ID(), Inputs: map[string]string{a.ID(): text}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if root == 0 {
+			root = ev.Seq
+		}
+		if _, err := a.Enqueue(agent.Input{Session: ss.ID(), Thread: root, ID: text, Logged: true, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.Resume()
+	if !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal("still running")
+	}
+	if got := e.wait(ss.ID(), 3*time.Second); len(got) != 1 || got[0].Thread != root {
+		t.Fatal(got)
+	}
+	if requests := e.cheap.Requests(); len(requests) != 1 || !strings.Contains(requests[0].Messages[0].Text(), "User: original\n\nUser: correction\n\nAssistant:") {
+		t.Fatal(requests)
 	}
 }

@@ -1,0 +1,7 @@
+.topic-index[aria-expanded=true], .topic-menu .mi[aria-current=true] { color: var(--accent-text); background: var(--accent-soft); }
+.topic-menu > label { display: flex; gap: 8px; align-items: center; color: var(--muted); background: var(--surface); padding: 6px 9px 9px; margin-bottom: 4px; border-bottom: 1px solid var(--border); position: sticky; top: -5px; }
+.topic-menu input { flex: 1; min-width: 0; color: var(--text); background: transparent; border: 0; }
+.topic-menu input:focus { outline: none; }
+.topic-menu > label:focus-within { border-color: var(--accent); color: var(--accent-text); }
+.topic-menu .g > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topic-menu strong { color: var(--amber-text); font-weight: 500; }

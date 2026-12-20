@@ -128,7 +128,14 @@ export function GoalsDash({ focus }: { focus?: string }) {
 
       {err && <p className="small errt">{err}</p>}
       {!list && !err && <Skeleton kind="rows" />}
-      {list && shown.length === 0 && <EmptyState icon={<Target size={22} />} title={t("goal.empty")} desc={t("goal.emptyDesc")} />}
+      {list?.length === 0 && <EmptyState icon={<Target size={22} />} title={t("goal.empty")} desc={t("goal.emptyDesc")} />}
+      {list && list.length > 0 && shown.length === 0 && (
+        <EmptyState
+          icon={<Target size={22} />}
+          title={t("goal.noMatches")}
+          action={<button className="btn" type="button" onClick={() => setFilter("all")}>{t("goal.showAll")}</button>}
+        />
+      )}
 
       <div className="goal-list">
         {shown.map((g) => {

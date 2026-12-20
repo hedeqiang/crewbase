@@ -3,7 +3,7 @@
 .vw { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .snav { border-right: 1px solid var(--border); background: var(--page); padding: 0 8px 10px; display: flex; flex-direction: column; gap: 2px; overflow-x: hidden; overflow-y: auto; }
 .snav .sh { font-size: var(--fs-12); font-weight: 600; color: var(--muted); padding: 12px 10px 6px; }
-.snav button { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--r-8); font-size: var(--fs-13); color: var(--text2); text-align: left; width: 100%; }
+.snav :where(.snav-top, .sgrp) > button { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: var(--r-8); font-size: var(--fs-13); color: var(--text2); text-align: left; width: 100%; }
 .snav button:hover { background: var(--hover); color: var(--text); }
 .snav button[aria-current="true"] { background: var(--surface); color: var(--text); font-weight: 500; box-shadow: 0 0 0 1px var(--border2); }
 .snav button.back { color: var(--text); font-weight: 500; }
@@ -87,7 +87,7 @@
   .snav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); padding: 6px; }
   .snav .sh, .snav .sset { display: none; }
   .sgrp { flex-direction: row; }
-  .snav button { width: auto; flex: none; white-space: nowrap; }
+  .snav :where(.snav-top, .sgrp) > button { width: auto; flex: none; white-space: nowrap; }
   .ap { grid-template-columns: 30px minmax(0, 1fr); }
   .ap .acts { grid-column: 1 / -1; justify-content: flex-start; }
   .srow { flex-direction: column; align-items: flex-start; }

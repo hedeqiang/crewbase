@@ -4,7 +4,7 @@ import { API, type AgentView, type ModelsResponse, type Quote } from "../api";
 import type { Reactions as ReactionMap } from "../projection";
 import { getLang, t } from "../i18n";
 import { copyText } from "../clipboard";
-import { openSession, refreshSessions, setReply, type State, toast, toastError, useStore } from "../store";
+import { openSession, refreshSessions, setReply, setState, type State, toast, toastError, useStore } from "../store";
 import { Popover, useMenu } from "./Popover";
 import { errMsg } from "../lib/errors";
 
@@ -24,6 +24,7 @@ export interface FeedCtxValue {
   /** where 回复 puts its quote: the composer of this feed (a channel
    *  topic's own; unset: the conversation's) */
   replyKey?: string;
+  topic?: number;
 }
 
 export const FeedCtx = createContext<FeedCtxValue | null>(null);
@@ -36,14 +37,14 @@ function whoName(w: string, agents: Record<string, AgentView>) {
 }
 
 /** The emoji under a message; click one to add or take back yours. */
-export function Reactions({ target }: { target: string }) {
+export function Reactions({ target, showNames }: { target: string; showNames?: boolean }) {
   const ctx = useContext(FeedCtx);
   const list = ctx?.reactions[target];
   if (!ctx || !list || list.length === 0) return null;
-  return <ReactionsList session={ctx.session} target={target} list={list} />;
+  return <ReactionsList session={ctx.session} target={target} list={list} showNames={showNames} />;
 }
 
-function ReactionsList({ session, target, list }: { session: string; target: string; list: { emoji: string; who: string[] }[] }) {
+function ReactionsList({ session, target, list, showNames }: { session: string; target: string; list: { emoji: string; who: string[] }[]; showNames?: boolean }) {
   const agents = useStore((s) => s.agents);
   // the ones that arrive while it is on screen pop in
   const seen = useRef<Set<string> | null>(null);
@@ -60,12 +61,13 @@ function ReactionsList({ session, target, list }: { session: string; target: str
             type="button"
             className={"rx" + (mine ? " mine" : "") + (fresh ? " pop" : "")}
             title={t("rx.by", { names, emoji: r.emoji })}
+            aria-label={showNames ? t("rx.by", { names, emoji: r.emoji }) : undefined}
             aria-pressed={mine}
             onAnimationEnd={() => seen.current!.add(r.emoji)}
             onClick={() => void API.react(session, Number(target), r.emoji, mine).catch((e) => toastError(e))}
           >
             <span className="e">{r.emoji}</span>
-            <span className="n">{r.who.length}</span>
+            <span className="n">{showNames ? names : r.who.length}</span>
           </button>
         );
       })}
@@ -188,9 +190,15 @@ export function excerpt(text: string, n = 60) {
   return one.length > n ? one.slice(0, n) + "…" : one;
 }
 
-/** Scrolls to a message and flashes it. */
-export function jumpTo(seq: number) {
-  const el = document.querySelector<HTMLElement>(`.feed [data-seq="${seq}"]`);
+// The topic root appears in both feeds. A quote in the pane should
+// stay there even when it refers to that shared root.
+function requestJump(session: string, seq: number, topic?: number) {
+  setState({ jump: { session, seq, pane: topic === seq ? topic : undefined } });
+}
+
+/** Scrolls within the destination feed after routing and pagination. */
+export function jumpTo(feed: HTMLElement | null, seq: number) {
+  const el = feed?.querySelector<HTMLElement>(`[data-seq="${seq}"]`);
   if (!el) {
     toast(t("rx.notLoaded"));
     return;
@@ -203,19 +211,20 @@ export function jumpTo(seq: number) {
 }
 
 /** The quote above a reply; click it to see the message. */
-export function QuoteLine({ q, mine }: { q: Quote; mine?: boolean }) {
+export function QuoteLine({ q, mine, inline }: { q: Quote; mine?: boolean; inline?: boolean }) {
+  const ctx = useContext(FeedCtx);
   return (
-    <button type="button" className={"qline" + (mine ? " mine" : "")} onClick={() => jumpTo(q.seq)} title={t("rx.jump")}>
-      <CornerUpLeft size={12} aria-hidden />
-      <b>{q.who}</b>
+    <button type="button" className={"qline" + (mine ? " mine" : "")} onClick={() => ctx && requestJump(ctx.session, q.seq, ctx.topic)} title={t("rx.jump")}>
+      {!inline && <CornerUpLeft size={12} aria-hidden />}
+      <b>{inline ? t("rx.replying", { who: q.who }) + t("topic.colon") : q.who}</b>
       <span>{q.text}</span>
     </button>
   );
 }
 
 /** Above the composer while the next message is a reply. */
-export function ReplyChip({ session }: { session: string }) {
-  const q = useStore((s) => s.replyTo[session]);
+export function ReplyChip({ session, draftKey = session, topic, channel }: { session: string; draftKey?: string; topic?: number; channel?: boolean }) {
+  const q = useStore((s) => s.replyTo[draftKey]);
   const [shown, setShown] = useState(q);
   useEffect(() => {
     if (q) setShown(q);
@@ -224,11 +233,11 @@ export function ReplyChip({ session }: { session: string }) {
   return (
     <div className="replychip">
       <CornerUpLeft size={13} aria-hidden />
-      <button type="button" className="rcq" onClick={() => jumpTo(q.seq)} title={t("rx.jump")}>
-        <span className="muted">{t("rx.replying", { who: q.who })}</span>
+      <button type="button" className="rcq" onClick={() => requestJump(session, q.seq, topic)} title={t("rx.jump")}>
+        <span className="muted">{t(channel ? "rx.quoting" : "rx.replying", { who: q.who })}</span>
         <span className="rct">{q.text}</span>
       </button>
-      <button type="button" className="ix" aria-label={t("rx.cancel")} title={t("rx.cancel")} onClick={() => setReply(session, null)}>
+      <button type="button" className="ix" aria-label={t("rx.cancel")} title={t("rx.cancel")} onClick={() => setReply(draftKey, null)}>
         <X size={13} />
       </button>
     </div>
@@ -265,7 +274,7 @@ export function PinnedBar({ items }: { items: { seq: number; who: string; text: 
   return (
     <div className="pinbar" key={items.length}>
       <Pin size={13} className="pinic" aria-hidden />
-      <button type="button" className="pinmain" onClick={() => jumpTo(p.seq)} title={t("rx.jump")}>
+      <button type="button" className="pinmain" onClick={() => requestJump(ctx.session, p.seq)} title={t("rx.jump")}>
         <b>{p.who}</b>
         <span>{p.text}</span>
       </button>

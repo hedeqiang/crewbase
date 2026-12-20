@@ -53,12 +53,47 @@ export function* channelMentions(text: string) {
 
 export function channelMentionAt(text: string, caret: number) {
   for (const m of channelMentions(text)) {
-    if (m.start < caret && caret <= m.end) return { start: m.start, end: m.end, q: text.slice(m.start + 1, caret).toLowerCase() };
+    // The suffix can be the existing draft (including adjacent Chinese
+    // characters), not part of the handle the user just typed.
+    if (m.start < caret && caret <= m.end) return { start: m.start, end: caret, q: text.slice(m.start + 1, caret).toLowerCase() };
   }
   return null;
 }
 
-export function channelPlan(text: string, handles: Handles, owner: string) {
+/** Display bare addresses separately from routable @mentions. Don't link
+ * credentials inside URLs, query parameters or a trailing sentence mark. */
+export function* channelEmails(text: string) {
+  const address = /(?:^|[\s(（<，,、。:：“「])([\w+-]+(?:\.[\w+-]+)*@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,})(?![\w@/-]|\.[\w-])/gi;
+  for (const m of text.matchAll(address)) {
+    const end = m.index + m[0].length;
+    yield { email: m[1], start: end - m[1].length, end };
+  }
+}
+
+/** The recipient button can replace a leading mention. If the picker was
+ * dismissed mid-word, preserve everything to the right of that caret. */
+export function recipientRange(text: string, typedEnd?: number, handles?: Handles) {
+  const mentions = channelMentions(text);
+  const first = mentions.next().value;
+  if (!first || text.slice(0, first.start).trim()) return;
+  // An email address, quoted example or scoped package isn't a second
+  // recipient. Use the same grammar as the dispatch preview.
+  for (const other of mentions) if (other.handle) return;
+  if (typedEnd && typedEnd > first.start && typedEnd < first.end) return typedEnd;
+  // A pasted or restored draft has no caret history. Chinese prose can be
+  // contiguous with the handle. Only replace the recognizable prefix.
+  const token = first.handle.toLowerCase();
+  if (handles && !handles.has(token) && /\p{Script=Han}/u.test(token)) {
+    let length = /^[\w-]*/.exec(token)![0].length;
+    for (const handle of handles.keys()) {
+      if (token.startsWith(handle) || handle.startsWith(token)) length = Math.max(length, Math.min(handle.length, token.length));
+    }
+    return first.start + 1 + length;
+  }
+  return first.end + (text[first.end] === " " ? 1 : 0);
+}
+
+export function channelPlan(text: string, handles: Handles, owner: string, replyAuthor?: string, topicAgents?: string[]) {
   const targets = new Set<string>();
   const unknown = new Set<string>();
   for (const { handle } of channelMentions(text)) {
@@ -68,5 +103,17 @@ export function channelPlan(text: string, handles: Handles, owner: string) {
     if (id) targets.add(id);
     else unknown.add(handle);
   }
-  return { targets: targets.size ? [...targets] : [owner], fallback: !targets.size, unknown: [...unknown], ambiguous: "" };
+  const fallback = replyAuthor ? [replyAuthor] : topicAgents?.length ? topicAgents : [owner];
+  return { targets: targets.size ? [...targets] : fallback, fallback: !targets.size, unknown: [...unknown], ambiguous: "" };
+}
+
+/** Preview exactly what Tab inserts. Continue with the author of the
+ * answer, never let generated text silently select another recipient. */
+export function channelSuggestion(text: string, author: Member | undefined, handles: Handles, defaults: string[]) {
+  if (!text || !author || handles.get(author.id.toLowerCase()) !== author.id) return "";
+  const plan = channelPlan(text, handles, "", undefined, defaults);
+  if (plan.ambiguous || plan.unknown.length || /^@(?:\s|$)/u.test(text)) return "";
+  if (plan.targets.length === 1 && plan.targets[0] === author.id) return text;
+  if (!plan.fallback) return "";
+  return "@" + mentionHandle(author, handles) + " " + text;
 }

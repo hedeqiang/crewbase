@@ -10,7 +10,7 @@ import { followReply } from "../../lib/replyReader";
 import { desktop, mobile, type AgentView } from "../../api";
 import { UsedCmds } from "../SlashMenu";
 import { t, uiLocale } from "../../i18n";
-import { channelMentions, memberHandles } from "../../lib/channelRouting";
+import { channelEmails, channelMentions, memberHandles } from "../../lib/channelRouting";
 import { type AgentItem, type ChannelReceipt, type FeedItem, type TurnStats } from "../../projection";
 import { getState, myName, openDesk, toast, toastError, useStore, useStream } from "../../store";
 import { speak, speaking, speakSupported } from "../../voice";
@@ -28,7 +28,7 @@ import { turnView } from "./turnView";
 import { FoldedWords } from "./steps";
 import { turnDataResults } from "../../lib/dataResults";
 import { ChatQueryResults, type QueryResultsHandle } from "./ChatQueryResults";
-import { TopicBtn, TopicCard, TopicCtx, useTopicInfo } from "./topicCard";
+import { TopicCtx, useTopicInfo } from "./topicCard";
 import { LiveThought, Segment, ThoughtRow, thoughtMs } from "./timeline";
 import { splitStarters, Starters } from "./other";
 import { AutoDraftBtn, AutoDraftSlot } from "./autoDraft";
@@ -76,6 +76,8 @@ function ReadLiveReply({ text, streaming }: { text: string; streaming: boolean }
   };
   return <ReaderButton read={read} disabled={reading} />;
 }
+
+const ChannelPost = lazyRetry(() => import("./ChannelPost"));
 
 function CopyBtn({ text }: { text: string }) {
   const { copied, copy } = useCopy();
@@ -169,20 +171,32 @@ function ReplyStats({ stats }: { stats: TurnStats }) {
 
 function MentionText({ text, receipts }: { text: string; receipts?: ChannelReceipt[] }) {
   const agents = useStore((s) => s.agents);
+  const channel = !!useContext(TopicCtx);
   const parts = useMemo(() => {
     if (!text.includes("@")) return text;
     const members = receipts ? receipts.map((r) => agents[r.agent] ?? { id: r.agent, name: r.agent }) : Object.values(agents);
     const handles = memberHandles(members);
     const out: ReactNode[] = [];
     let last = 0;
+    function plain(end: number) {
+      if (channel) {
+        const offset = last;
+        for (const m of channelEmails(text.slice(offset, end))) {
+          out.push(text.slice(last, offset + m.start), <a key={offset + m.start} href={"mailto:" + m.email}>{m.email}</a>);
+          last = offset + m.end;
+        }
+      }
+      out.push(text.slice(last, end));
+    }
     for (const m of channelMentions(text)) {
       if (!m.handle || !handles.get(m.handle.toLowerCase())) continue;
-      out.push(text.slice(last, m.start), <span key={m.start} className="mchip">@{m.handle}</span>);
+      plain(m.start);
+      out.push(<span key={m.start} className="mchip">@{m.handle}</span>);
       last = m.end;
     }
-    out.push(text.slice(last));
+    plain(text.length);
     return out;
-  }, [text, agents, receipts]);
+  }, [text, agents, receipts, channel]);
   return <>{parts}</>;
 }
 
@@ -228,10 +242,10 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const topic = useTopicInfo(it.seq);
   const topicScope = useContext(TopicCtx);
   const inTopic = topicScope?.pane !== undefined;
-  // in a channel, someone else's message sits on the left under their name
+  // Keep the main feed mirrored. Replies inside a topic share one reading edge.
   const me = useStore((s) => s.me);
   const mine = !me || me.role === "owner" ? !it.from : it.from === me.name;
-  const asRow = inTopic || (!!topicScope && !mine);
+  const asRow = !!topicScope;
   const editable = !!acts && !it.superseded && it.seq > acts.compactedUpto && (!it.to || it.to === acts.agent.id) && !!it.text;
   useLayoutEffect(() => {
     const el = ta.current;
@@ -308,50 +322,60 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
     </div>
   ) : null;
   const bareLinks = !!bubble && !!it.text && !it.from && !it.use?.length && !!bareCardLinks(it.text);
-  const body = (
+  const post = !!topicScope && !inTopic;
+  const content = (
     <>
-      {it.reply && <QuoteLine q={it.reply} mine={!asRow} />}
+      {it.reply && <QuoteLine q={it.reply} mine={!asRow} inline={post} />}
       {it.attachments?.length ? <MsgAttachments agent={it.to} items={it.attachments} /> : null}
       {!bareLinks && bubble}
       {it.text && <LinkCards text={it.text} mine replace={bareLinks ? bubble : undefined} />}
-      {it.receipts && !topic?.opened && <ChannelReceipts receipts={it.receipts} />}
-      <Reactions target={String(it.seq)} />
-      {topic && <TopicCard info={topic} mine={!asRow} />}
-      {it.text && (
-        <div className="msgacts">
-          {topicScope && <ReplyBtn q={{ seq: it.seq, who: it.from || myName(getState().profile), text: it.text }} />}
-          <TopicBtn seq={it.seq} />
-          {editable && (
-            <button
-              type="button"
-              className="ix mact"
-              disabled={!acts!.idle}
-              aria-label={t("msg.edit")}
-              title={acts!.idle ? t("msg.editTitle") : t("msg.busy", { name: acts!.agent.name })}
-              onClick={() => {
-                setDraft(it.text);
-                setEditing(true);
-              }}
-            >
-              <Pencil size={14} />
-            </button>
-          )}
-          <CopyBtn text={it.text} />
-        </div>
-      )}
     </>
   );
-  // in a topic's pane everyone writes on the left, under their name, and
-  // in a channel's feed everyone but you (Lark's group and thread)
+  const edit = editable && (
+    <button
+      type="button"
+      className="ix mact"
+      disabled={!acts!.idle}
+      aria-label={t("msg.edit")}
+      title={acts!.idle ? t("msg.editTitle") : t("msg.busy", { name: acts!.agent.name })}
+      onClick={() => {
+        setDraft(it.text);
+        setEditing(true);
+      }}
+    >
+      <Pencil size={14} />
+    </button>
+  );
+  const actions = it.text && (
+    <>
+      {post && <ReactBtn target={String(it.seq)} />}
+      {topicScope && <ReplyBtn q={{ seq: it.seq, who: it.from || myName(getState().profile), text: it.text }} />}
+      {!post && edit}
+      <CopyBtn text={it.text} />
+    </>
+  );
+  const body = (
+    <>
+      {post ? (
+        <Suspense fallback={content}>
+          <ChannelPost target={String(it.seq)} mine={mine} topic={topic} quick={actions} more={edit}>{content}</ChannelPost>
+        </Suspense>
+      ) : content}
+      {it.receipts && !topic?.opened && <ChannelReceipts receipts={it.receipts} />}
+      {!post && <Reactions target={String(it.seq)} />}
+      {!topicScope && actions && <div className="msgacts">{actions}</div>}
+    </>
+  );
   if (asRow) {
     const name = it.from || myName(getState().profile);
     return (
-      <div className="m-user tprow" data-seq={it.seq}>
+      <div className={"m-user tprow" + (post && mine ? " outgoing" : "")} data-seq={it.seq}>
         <MeAvatar size={28} label={Array.from(name)[0]} tint={personTint(name)} />
         <div className="tpbody">
           <div className="mh">
             <b>{name}</b>
             <span className="t">{hhmm(it.time)}</span>
+            {inTopic && actions && <div className="msgacts">{actions}</div>}
           </div>
           {body}
         </div>
@@ -380,6 +404,71 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
   const saved = it.turnInput && !it.superseded && feedCtx?.receipts?.[it.turnInput];
   const hasActs = !!it.text || canRegen || !!(it.stats && it.turnInput);
   const topic = useTopicInfo(Number(it.id));
+  const scope = useContext(TopicCtx);
+  const post = !!scope && scope.pane === undefined && (!!it.text || !!topic);
+  const answer = it.text &&
+    (fold ? (
+      <FoldedWords text={it.text}>
+        <div className="mt">
+          <Markdown text={it.text} />
+        </div>
+      </FoldedWords>
+    ) : (
+      <div className="mt">
+        <Markdown text={it.text} />
+      </div>
+    ));
+  const quick = it.text && (
+    <>
+      <ReactBtn target={it.id} />
+      <ReplyBtn q={{ seq: Number(it.id), who: agent?.name ?? it.agent, text: it.text }} />
+      <CopyBtn text={it.text} />
+    </>
+  );
+  const actions = hasActs && (
+    <div className="msgacts">
+      {!post && it.text && <CopyBtn text={it.text} />}
+      {it.text && desktop()?.readReply && <ReadReply text={it.text} />}
+      {it.text && <ShareBtn text={it.text} />}
+      {!post && it.text && <ReactBtn target={it.id} />}
+      {!post && it.text && <ReplyBtn q={{ seq: Number(it.id), who: agent?.name ?? it.agent, text: it.text }} />}
+      {it.text && <PinBtn target={Number(it.id)} />}
+      {acts && <ForkBtn seq={Number(it.id)} text={it.text} />}
+      {it.stats && it.turnInput && it.turnEnded && manage && <UndoTurnBtn agent={it.agent} turn={it.turnInput} ended={it.turnEnded} session={feedSession} seq={Number(it.id)} />}
+      {it.stats && it.turnEnded && feedSession && !it.superseded && <AutoDraftBtn session={feedSession} item={it.id} agent={it.agent} />}
+      {it.stats && it.turnEnded && feedSession && !it.superseded && manage && <SkillDraftBtn session={feedSession} item={it.id} agent={it.agent} />}
+      {canRegen && (
+        <button
+          type="button"
+          className="ix mact"
+          disabled={!acts!.idle || regen}
+          aria-label={t("msg.regenerate")}
+          title={acts!.idle ? t("msg.regenerateTitle") : t("msg.busy", { name: acts!.agent.name })}
+          onClick={async () => {
+            setRegen(true);
+            await acts!.resend(acts!.lastTurn!.from);
+            setRegen(false);
+          }}
+        >
+          <RefreshCw size={14} />
+        </button>
+      )}
+      {it.text && speakSupported() && (
+        <button
+          type="button"
+          className={"ix mact" + (reading ? " on" : "")}
+          aria-label={reading ? t("voice.stop") : t("voice.read")}
+          title={reading ? t("voice.stop") : t("voice.read")}
+          onClick={() => {
+            setReading(!speaking(it.id));
+            speak(it.id, it.text, () => setReading(false));
+          }}
+        >
+          {reading ? <Square size={12} /> : <Volume2 size={14} />}
+        </button>
+      )}
+    </div>
+  );
   return (
     <Wrap bare={bare} final={!!it.stats} agent={agent} seq={it.id}>
         {!bare && <div className="mh">
@@ -404,18 +493,11 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
             <span>{t("chat.searched", { q })}</span>
           </div>
         ))}
-        {it.text &&
-          (fold ? (
-            <FoldedWords text={it.text}>
-              <div className="mt">
-                <Markdown text={it.text} />
-              </div>
-            </FoldedWords>
-          ) : (
-            <div className="mt">
-              <Markdown text={it.text} />
-            </div>
-          ))}
+        {post ? (
+          <Suspense fallback={answer}>
+            <ChannelPost target={it.id} topic={topic} quick={quick} more={actions}>{answer}</ChannelPost>
+          </Suspense>
+        ) : answer}
         {it.text && <LocalPreviewCards text={it.text} opened={opened} />}
         {it.text && <DocCards text={it.text} />}
         {it.refusal && (
@@ -453,55 +535,10 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
           </button>
         )}
         {it.stats && <ReplyStats stats={it.stats} />}
-        <Reactions target={it.id} />
-        {hasActs && (
-          <div className="msgacts">
-            {it.text && <CopyBtn text={it.text} />}
-            {it.text && desktop()?.readReply && <ReadReply text={it.text} />}
-            {it.text && <ShareBtn text={it.text} />}
-            {it.text && <ReactBtn target={it.id} />}
-            {it.text && <ReplyBtn q={{ seq: Number(it.id), who: agent?.name ?? it.agent, text: it.text }} />}
-            {it.text && <TopicBtn seq={Number(it.id)} />}
-            {it.text && <PinBtn target={Number(it.id)} />}
-            {acts && <ForkBtn seq={Number(it.id)} text={it.text} />}
-            {it.stats && it.turnInput && it.turnEnded && manage && <UndoTurnBtn agent={it.agent} turn={it.turnInput} ended={it.turnEnded} session={feedSession} seq={Number(it.id)} />}
-            {it.stats && it.turnEnded && feedSession && !it.superseded && <AutoDraftBtn session={feedSession} item={it.id} agent={it.agent} />}
-            {it.stats && it.turnEnded && feedSession && !it.superseded && manage && <SkillDraftBtn session={feedSession} item={it.id} agent={it.agent} />}
-            {canRegen && (
-              <button
-                type="button"
-                className="ix mact"
-                disabled={!acts!.idle || regen}
-                aria-label={t("msg.regenerate")}
-                title={acts!.idle ? t("msg.regenerateTitle") : t("msg.busy", { name: acts!.agent.name })}
-                onClick={async () => {
-                  setRegen(true);
-                  await acts!.resend(acts!.lastTurn!.from);
-                  setRegen(false);
-                }}
-              >
-                <RefreshCw size={14} />
-              </button>
-            )}
-            {it.text && speakSupported() && (
-              <button
-                type="button"
-                className={"ix mact" + (reading ? " on" : "")}
-                aria-label={reading ? t("voice.stop") : t("voice.read")}
-                title={reading ? t("voice.stop") : t("voice.read")}
-                onClick={() => {
-                  setReading(!speaking(it.id));
-                  speak(it.id, it.text, () => setReading(false));
-                }}
-              >
-                {reading ? <Square size={12} /> : <Volume2 size={14} />}
-              </button>
-            )}
-          </div>
-        )}
+        {!post && <Reactions target={it.id} />}
+        {!post && actions}
         {it.stats && feedSession && <AutoDraftSlot session={feedSession} item={it.id} />}
         {it.stats && feedSession && <SkillDraftSlot session={feedSession} item={it.id} />}
-        {topic && <TopicCard info={topic} />}
     </Wrap>
   );
 }

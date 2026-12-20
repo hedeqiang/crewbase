@@ -18,6 +18,21 @@ export function workflowDefinition(w: Workflow): Workflow {
   };
 }
 
+/** Keep edits made while the request was in flight. Always take the saved
+ *  id and version so the next save updates that exact revision. */
+export function draftAfterSave(submitted: Workflow, current: Workflow, saved: Workflow): Workflow {
+  if (current === submitted) return saved;
+  return {
+    ...saved,
+    name: current.name === submitted.name ? saved.name : current.name,
+    description: current.description === submitted.description ? saved.description : current.description,
+    trigger: current.trigger === submitted.trigger ? saved.trigger : current.trigger,
+    missPolicy: current.trigger === submitted.trigger && current.missPolicy === submitted.missPolicy
+      ? saved.missPolicy : current.missPolicy,
+    steps: current.steps === submitted.steps ? saved.steps : current.steps,
+  };
+}
+
 function stepDefinition(s: WfStep): WfStep {
   const { id, name, kind } = s;
   if (kind === "approval") return { id, name, kind, approval: s.approval };
@@ -36,8 +51,51 @@ export interface NodeRef {
   branch?: number;
 }
 
+/** Keep display and validation in sync with the workflow engine's tplRe. */
+export function stepTokens(text: string) {
+  return text.matchAll(/\{\{\s*(input|prev|steps\.([A-Za-z0-9_-]+))\s*\}\}/g);
+}
+
+function* references(node: WfStep) {
+  const text = node.kind === "approval" ? node.approval?.summary : node.prompt;
+  for (const [, , id] of stepTokens(text ?? "")) {
+    if (id) yield id; // input and prev are supplied by the engine
+  }
+}
+
+/** Only completed stages have results. This also rules out cycles and
+ *  references between siblings in a parallel stage. */
+export function invalidStepReference(steps: WfStep[]) {
+  const stages = new Map<string, number>();
+  for (const [i, s] of steps.entries()) {
+    stages.set(s.id, i);
+    for (const b of s.parallel ?? []) stages.set(b.id, i);
+  }
+  for (const [stage, s] of steps.entries()) {
+    const nodes = s.kind === "parallel" ? s.parallel ?? [] : [s];
+    for (const [branch, node] of nodes.entries()) {
+      for (const id of references(node)) {
+        const source = stages.get(id);
+        if (source === undefined || source >= stage) {
+          const at: NodeRef = s.kind === "parallel" ? { stage, branch } : { stage };
+          return { at, id, source };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function allIds(steps: WfStep[]): Set<string> {
-  return new Set(steps.flatMap((s) => [s.id, ...(s.parallel ?? []).map((p) => p.id)]));
+  const ids = new Set<string>();
+  for (const step of steps) {
+    for (const node of [step, ...(step.parallel ?? [])]) {
+      ids.add(node.id);
+      // Don't silently reconnect a reference to a deleted step.
+      for (const id of references(node)) ids.add(id);
+    }
+  }
+  return ids;
 }
 
 export function freshId(steps: WfStep[], base: string): string {
@@ -112,22 +170,20 @@ export function addBranch(steps: WfStep[], stage: number): { steps: WfStep[]; re
 /** Moves a node: to a gap (a new stage before index `gap`) or into an agent stage (parallel). */
 export function moveNode(steps: WfStep[], from: NodeRef, to: { gap: number } | { join: number }): WfStep[] {
   const original = nodeAt(steps, from);
-  if (!original || ("join" in to && to.join === from.stage)) return steps;
+  if (!original || ("join" in to && (to.join === from.stage || original.kind !== "agent"))) return steps;
   const src = steps[from.stage];
   const node = src.kind === "parallel" && !explicitTimeout(original) ? { ...original, timeout: src.timeout } : original;
-  const leavesStage = src.kind !== "parallel" || (src.parallel ?? []).length <= 1;
+  const leavesStage = from.branch === undefined || (src.parallel ?? []).length <= 1;
   let rest = removeNode(steps, from);
   const shift = (i: number) => (leavesStage && i > from.stage ? i - 1 : i);
   if ("gap" in to) {
     const at = shift(to.gap);
-    const st: WfStep = node.kind === "approval" ? node : { ...node, kind: "agent" };
-    return [...rest.slice(0, at), st, ...rest.slice(at)];
+    return [...rest.slice(0, at), node, ...rest.slice(at)];
   }
-  if (node.kind === "approval") return steps; // approvals cannot run in parallel
   const target = shift(to.join);
   const ts = rest[target];
   if (!ts || ts.kind === "approval") return steps;
   const nodes = [...agentsOf(ts), { ...node, kind: "agent" }];
-  rest = rest.map((x, i) => (i === target ? stageOf(ts.kind === "parallel" ? ts.id : freshId(rest, "group"), ts, nodes) : x));
+  rest = rest.map((x, i) => (i === target ? stageOf(ts.kind === "parallel" ? ts.id : freshId(steps, "group"), ts, nodes) : x));
   return rest;
 }

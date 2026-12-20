@@ -28,6 +28,8 @@ export interface Suggestion {
  *  conversation is opened again, must not bring it back). */
 export interface HeldSuggestion {
   seq: number;
+  /** The author of the answer, even if the channel owner is someone else. */
+  agent?: string;
   text: string;
   done?: boolean;
 }
@@ -42,17 +44,32 @@ export const suggestionKey = (s: Pick<Suggestion, "session" | "thread">) => (s.t
 export function applySuggestion(cur: Suggestions, s: Suggestion): Suggestions {
   const key = suggestionKey(s);
   const held = cur[key];
-  if (!s.text) {
-    if (!held) return cur;
-    const next = { ...cur };
-    delete next[key];
-    return next;
-  }
-  // the same guess again (a reload): keep it taken or dismissed
-  if (held && held.seq === s.seq && held.text === s.text) return cur;
-  // an older guess arriving late never replaces a newer one
+  // Keep the seq after a drop, even when it arrived before the guess.
+  // A late snapshot or event must never revive a withdrawn answer.
   if (held && held.seq > s.seq) return cur;
-  return { ...cur, [key]: { seq: s.seq, text: s.text } };
+  if (held?.seq === s.seq && (!held.text || held.text === s.text)) return cur;
+  if (!s.text) return { ...cur, [key]: { seq: s.seq, text: "" } };
+  return { ...cur, [key]: { seq: s.seq, text: s.text, ...(s.agent && { agent: s.agent }) } };
+}
+
+/** GET is a complete session snapshot. An absent key means its drop was
+ * missed while offline. Only expire answers present when the read began. */
+export function syncSuggestions(cur: Suggestions, before: Suggestions, session: string, items: Suggestion[]): Suggestions {
+  let next = cur;
+  const seen = new Set<string>();
+  for (const s of items) {
+    if (s.session !== session) continue;
+    seen.add(suggestionKey(s));
+    next = applySuggestion(next, s);
+  }
+  for (const [key, held] of Object.entries(before)) {
+    if (key !== session && !key.startsWith(session + "#t")) continue;
+    if (held.text && !seen.has(key) && cur[key]?.seq === held.seq) {
+      if (next === cur) next = { ...cur };
+      next[key] = { seq: held.seq, text: "" };
+    }
+  }
+  return next;
 }
 
 /** Marks a composer's suggestion taken or dismissed. */

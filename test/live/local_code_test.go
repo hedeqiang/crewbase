@@ -9,6 +9,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -100,7 +101,13 @@ func TestLocalCode(t *testing.T) {
 	}
 	ev, ok := ss.Last(capsub.TypeFinished)
 	var record capsub.FinishedData
-	if !ok || ev.Decode(&record) != nil || record.ChildSession != res.ChildSession || record.Receipt == nil || record.Receipt.Calls != 1 || record.Receipt.Tokens < 1 || record.Receipt.Unpriced != 0 || record.Receipt.USD != 0 {
+	wantUnpriced := 0
+	if os.Getenv("CREWBASE_TEST_MAGPIE") == "1" {
+		// localAgent registers the gateway model without a price. The one
+		// unpriced call must be distinguished from truly free local use.
+		wantUnpriced = 1
+	}
+	if !ok || ev.Decode(&record) != nil || record.ChildSession != res.ChildSession || record.Receipt == nil || record.Receipt.Calls != 1 || record.Receipt.Tokens < 1 || record.Receipt.Unpriced != wantUnpriced || record.Receipt.USD != 0 {
 		t.Fatalf("bad local receipt %+v", record.Receipt)
 	}
 	t.Logf("%s generated %s, receipt %+v", child.Spec().Models[0].Model, code, record.Receipt)

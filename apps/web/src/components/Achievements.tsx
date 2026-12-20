@@ -92,6 +92,14 @@ export function AchievementsPage() {
   const [cat, setCat] = useState<"all" | AchievementCategory>("all");
   const [status, setStatus] = useState<StatusFilter>("all");
   const [tierFilter, setTierFilter] = useState<number>(-1);
+  const selectTier = (level: number) => {
+    setTierFilter(level);
+    if ((level > 0 && status === "locked") || (level === 0 && status === "earned")) setStatus("all");
+  };
+  const selectStatus = (value: StatusFilter) => {
+    setStatus(value);
+    if ((value === "locked" && tierFilter > 0) || (value === "earned" && tierFilter === 0)) setTierFilter(-1);
+  };
   const [sortBy, setSortBy] = useState<SortBy>("default");
   const [detailId, setDetailId] = useState<string>(() => achievementsPreset().badgeId);
   const scopeMenu = useMenu();
@@ -340,7 +348,7 @@ export function AchievementsPage() {
                         className={`tierpill t-${lv}` + (tierFilter === lv ? " sel" : "")}
                         onClick={() => {
                           setTab("collection");
-                          setTierFilter(tierFilter === lv ? -1 : lv);
+                          selectTier(tierFilter === lv ? -1 : lv);
                         }}
                         title={t(`ach.tierFull.${lv}` as Key)}
                       >
@@ -457,13 +465,13 @@ export function AchievementsPage() {
                       </label>
                       <div className="ach-seg" role="radiogroup">
                         {(["all", "earned", "close", "locked"] as StatusFilter[]).map((s) => (
-                          <button key={s} type="button" role="radio" aria-checked={status === s} className={status === s ? "on" : ""} onClick={() => setStatus(s)}>
+                          <button key={s} type="button" role="radio" aria-checked={status === s} className={status === s ? "on" : ""} onClick={() => selectStatus(s)}>
                             {t(`ach.st.${s}` as Key)}
                           </button>
                         ))}
                       </div>
                       <div className="ach-sort">
-                        <select aria-label={t("ach.filterTier")} value={tierFilter} onChange={(e) => setTierFilter(Number(e.target.value))}>
+                        <select aria-label={t("ach.filterTier")} value={tierFilter} onChange={(e) => selectTier(Number(e.target.value))}>
                           <option value={-1}>{t("ach.allTiers")}</option>
                           {[5, 4, 3, 2, 1, 0].map((lv) => (
                             <option key={lv} value={lv}>

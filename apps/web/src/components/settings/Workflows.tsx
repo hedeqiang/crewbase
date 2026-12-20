@@ -9,6 +9,7 @@ import "../../styles/16a-workflows.css";
 import { Fragment, useCallback, useEffect, useEffectEvent, useId, useMemo, useReducer, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { isComposing } from "../../ime";
 import { validTimeout } from "../../lib/duration";
+import { nextDateExample } from "../../lib/scheduleInput";
 import { copyText } from "../../clipboard";
 import {
   ArrowDown,
@@ -42,7 +43,7 @@ import { EmptyState } from "../EmptyState";
 import { Skeleton } from "../Skeleton";
 import { Popover, useMenu } from "../Popover";
 import { confirmDialog } from "../Confirm";
-import { addBranch, insertStep, moveNode, nodeAt, removeNode, workflowDefinition, type NodeRef } from "./wfsteps";
+import { addBranch, draftAfterSave, insertStep, invalidStepReference, moveNode, nodeAt, removeNode, stepTokens, workflowDefinition, type NodeRef } from "./wfsteps";
 import { ModeSeg, runPill, scheduleLabel } from "./Automation";
 import { PolicyPicker, TriggerNote } from "./CatchUp";
 import { workflowTemplates } from "./workflowTemplates";
@@ -85,6 +86,7 @@ function saved(id: string): Selection {
 export function Workflows({ focus }: { focus?: string } = {}) {
   const [list, setList] = useState<Workflow[] | null>(null);
   const [sel, setSel] = useState<Selection | null>(null);
+  const [draftName, setDraftName] = useState("");
   // Remount on explicit navigation only. The first save must preserve
   // the one-time secret and any in-flight save-and-run in the editor.
   const [editorKey, resetEditor] = useReducer((key: number) => key + 1, 0);
@@ -119,6 +121,7 @@ export function Workflows({ focus }: { focus?: string } = {}) {
     if (next.kind === "new" && sel?.kind === "new") return;
     if (dirty.current && !(await confirmDialog(t("wf.discardConfirm")))) return;
     dirty.current = false;
+    if (next.kind === "new") setDraftName(next.draft.name);
     resetEditor();
     setSel(next);
   };
@@ -163,7 +166,7 @@ export function Workflows({ focus }: { focus?: string } = {}) {
               <WorkflowIcon size={14} />
             </span>
             <span className="g">
-              <b>{sel.draft.name || t("wf.untitled")}</b>
+              <b>{draftName.trim() || t("wf.untitled")}</b>
               <span>{t("wf.notSaved")}</span>
             </span>
           </button>
@@ -184,9 +187,9 @@ export function Workflows({ focus }: { focus?: string } = {}) {
       </div>
       <div className="pvd wfpane">
         {sel?.kind === "templates" ? (
-          <Templates onUse={(draft) => setSel({ kind: "new", draft })} />
+          <Templates onUse={(draft) => void pick({ kind: "new", draft })} />
         ) : cur ? (
-          <WorkflowView key={editorKey} init={cur} dirtyRef={dirty} onSaved={onSaved} onClose={onClose} />
+          <WorkflowView key={editorKey} init={cur} dirtyRef={dirty} onDraftName={setDraftName} onSaved={onSaved} onClose={onClose} />
         ) : (
           list && (
             <EmptyState
@@ -255,7 +258,13 @@ function Templates({ onUse }: { onUse: (w: Workflow) => void }) {
 
 // ---------------------------------------------------------------- one workflow
 
-function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; dirtyRef: { current: boolean }; onSaved: (w: Workflow) => void; onClose: () => void }) {
+function WorkflowView({ init, dirtyRef, onDraftName, onSaved, onClose }: {
+  init: Workflow;
+  dirtyRef: { current: boolean };
+  onDraftName: (name: string) => void;
+  onSaved: (w: Workflow) => void;
+  onClose: () => void;
+}) {
   const isNew = !init.id;
   const [base, setBase] = useState(init);
   const [w, setW] = useState<Workflow>(() => clone(init));
@@ -265,6 +274,13 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
   const [secret, setSecret] = useState<string | null>(null);
   const dirty = isNew || sig(w) !== sig(base);
   dirtyRef.current = dirty && !(isNew && sig(w) === sig(blank()));
+  const badRef = useMemo(() => invalidStepReference(w.steps), [w.steps]);
+  const issue = badRef ? {
+    at: badRef.at,
+    msg: badRef.source === undefined
+      ? t("wf.missingRef", { n: badRef.at.stage + 1, id: badRef.id })
+      : t("wf.badRef", { n: badRef.at.stage + 1, source: badRef.source + 1 }),
+  } : err;
   // the list reloaded (another tab, a save): take it unless something here is unsaved
   const takeInit = useEffectEvent((next: Workflow) => {
     if (!dirty) {
@@ -279,7 +295,8 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
     if (select !== undefined) setOpen(select);
     setErr(null);
   };
-  const patchNode = (r: NodeRef, p: Partial<WfStep>) =>
+  const patchNode = (r: NodeRef, p: Partial<WfStep>) => {
+    setErr(null);
     setW((x) => ({
       ...x,
       steps: x.steps.map((s, i) => {
@@ -288,9 +305,14 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
         return { ...s, parallel: (s.parallel ?? []).map((b, j) => (j === r.branch ? { ...b, ...p } : b)) };
       }),
     }));
+  };
 
   const save = async (quiet = false): Promise<Workflow | null> => {
     if (busy) return null;
+    if (badRef) {
+      setOpen(badRef.at);
+      return null;
+    }
     if (!dirty) return base;
     const p = problem(w);
     if (p) {
@@ -306,8 +328,7 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
       if (!quiet) toast(isNew ? t("auto.created", { name: out.name }) : t("panel.saved"));
       if (issued || !out.hook) setSecret(issued ?? null);
       setBase(out);
-      setW(clone(out));
-      dirtyRef.current = false;
+      setW((current) => draftAfterSave(w, current, clone(out)));
       onSaved(out);
       return out;
     } catch (e) {
@@ -317,7 +338,8 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
       setBusy(false);
     }
   };
-  const discard = () => {
+  const discard = async () => {
+    if (busy || (dirtyRef.current && !(await confirmDialog(t("wf.discardConfirm"))))) return;
     if (isNew) return onClose();
     setBase(init);
     setW(clone(init));
@@ -411,6 +433,7 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
             autoFocus={isNew}
             onChange={(e) => {
               setW({ ...w, name: e.target.value });
+              if (isNew) onDraftName(e.target.value);
               setErr(null);
             }}
           />
@@ -418,11 +441,11 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
         </div>
         <div className="wfv-acts">
           {!isNew && (
-            <button className="ix" type="button" aria-label={t("common.delete")} title={t("common.delete")} onClick={del}>
+            <button className="ix" type="button" aria-label={t("common.delete")} title={t("common.delete")} disabled={busy} onClick={del}>
               <Trash size={14} />
             </button>
           )}
-          <RunButton usesInput={usesInput} busy={busy || !!live} onRun={run} />
+          <RunButton usesInput={usesInput} busy={busy || !!live || !!badRef} onRun={run} />
         </div>
       </div>
 
@@ -464,7 +487,7 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
         set={set}
         patchNode={patchNode}
         status={shown ? status : null}
-        bad={err?.at ?? null}
+        bad={issue?.at ?? null}
         banner={
           shown && (
             <div className="flow-run">
@@ -508,11 +531,11 @@ function WorkflowView({ init, dirtyRef, onSaved, onClose }: { init: Workflow; di
       )}
 
       <div className={"savebar" + (dirty ? " show" : "")} aria-hidden={!dirty}>
-        <span className={"g" + (err ? " errt" : "")}>{err ? err.msg : isNew ? t("wf.newUnsaved") : t("wf.unsaved")}</span>
-        <button className="btn ghost sm" type="button" onClick={discard} tabIndex={dirty ? 0 : -1}>
+        <span role="status" className={"g" + (issue ? " errt" : "")}>{issue ? issue.msg : isNew ? t("wf.newUnsaved") : t("wf.unsaved")}</span>
+        <button className="btn ghost sm" type="button" disabled={busy} onClick={discard} tabIndex={dirty ? 0 : -1}>
           {isNew ? t("common.cancel") : t("wf.discard")}
         </button>
-        <button className="btn pri sm" type="button" disabled={busy} onClick={() => void save()} tabIndex={dirty ? 0 : -1}>
+        <button className="btn pri sm" type="button" disabled={busy || !!badRef} onClick={() => void save()} tabIndex={dirty ? 0 : -1}>
           {isNew ? t("auto.create") : t("common.save")}
           <kbd>⌘S</kbd>
         </button>
@@ -665,7 +688,7 @@ function TriggerPicker({ value, onChange }: { value: string; onChange: (v: strin
             </span>
           )}
           {w.kind === "custom" && (
-            <input className="fi sm mono trig-cron" value={w.raw} placeholder="0 9 * * 1-5" aria-label={t("wf.cron")} title={t("auto.scheduleHint")} onChange={(e) => set({ kind: "custom", raw: e.target.value })} />
+            <input className="fi sm mono trig-cron" value={w.raw} placeholder="0 9 * * 1-5" aria-label={t("wf.cron")} title={t("auto.scheduleHint", { date: nextDateExample() })} onChange={(e) => set({ kind: "custom", raw: e.target.value })} />
           )}
         </div>
       )}
@@ -708,7 +731,7 @@ function Flow({
   const steps = w.steps;
   const [drag, setDrag] = useState<NodeRef | null>(null);
   const [over, setOver] = useState<string | null>(null);
-  const dragIsApproval = !!drag && nodeAt(steps, drag)?.kind === "approval";
+  const draggingAgent = !!drag && nodeAt(steps, drag)?.kind === "agent";
 
   const grip = (r: NodeRef) => ({
     draggable: true,
@@ -759,7 +782,7 @@ function Flow({
       </div>
       {gapUseful(0) ? <Gap at={0} steps={steps} set={set} over={over === "g0"} drop={zone("g0", { gap: 0 })} live={!!drag} /> : <div className="flow-line" />}
       {steps.map((s, i) => {
-        const joinable = s.kind !== "approval" && !!drag && !dragIsApproval && drag.stage !== i;
+        const joinable = s.kind !== "approval" && draggingAgent && drag.stage !== i;
         const props = { n: i + 1, s, i, steps, open, toggle, set, patchNode, moveStage, grip, stat, bad };
         return (
           <Fragment key={s.id + ":" + i}>
@@ -966,11 +989,11 @@ function ParallelCard({ n, s, i, steps, open, toggle, set, patchNode, moveStage,
   );
 }
 
-function ApprovalCard({ n, s, i, steps, open, toggle, set, patchNode, moveStage, grip, stat }: CardProps) {
+function ApprovalCard({ n, s, i, steps, open, toggle, set, patchNode, moveStage, grip, stat, bad }: CardProps) {
   const r = { stage: i };
   const isOpen = same(open, r);
   return (
-    <div className={"fstep appr" + (isOpen ? " open" : "")}>
+    <div className={"fstep appr" + (isOpen ? " open" : "") + (same(bad, r) ? " bad" : "")}>
       <div className="fstep-h" role="button" tabIndex={0} aria-expanded={isOpen} onClick={() => toggle(r)} onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && (e.preventDefault(), toggle(r))}>
         <Badge n={n} st={stat(s.id)} />
         <span className="fwho">
@@ -1054,10 +1077,8 @@ function Who({ a, id, small }: { a?: AgentView; id?: string; small?: boolean }) 
 function Prompt({ text, steps }: { text?: string; steps: WfStep[] }) {
   if (!text?.trim()) return <div className="fprompt muted">{t("wf.noPrompt")}</div>;
   const parts: ReactNode[] = [];
-  const re = /\{\{\s*(input|prev|steps\.([A-Za-z0-9_-]+))\s*\}\}/g;
   let last = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
+  for (const m of stepTokens(text)) {
     if (m.index > last) parts.push(text.slice(last, m.index));
     parts.push(
       <span key={m.index} className="ftok">

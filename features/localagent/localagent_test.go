@@ -1102,3 +1102,55 @@ func TestCodexFiltersUnrelatedEvents(t *testing.T) {
 		t.Fatal("ignored current turn")
 	}
 }
+
+func TestTopicLocalHistory(t *testing.T) {
+	r := newTestRig(t)
+	a, err := r.agents.Create(agent.Spec{Name: "Codex", LocalAgent: agent.LocalCodex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, err := r.agents.Sessions().Create(session.Meta{Kind: "channel", Agents: []string{a.ID()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := llm.ModelRef{Provider: "local", Model: agent.LocalCodex}
+	var root int64
+	for _, id := range []string{"project-one", "project-two"} {
+		e, _ := ss.Append(session.TypeUserMessage, "", session.UserMessage{To: a.ID(), Topic: true, Inputs: map[string]string{a.ID(): id}, Text: "question-" + id})
+		if root == 0 {
+			root = e.Seq
+		}
+		ss.Append(session.TypeTurnStart, a.ID(), agentloop.TurnStart{Input: id, Thread: e.Seq, Model: ref})
+		ss.Append(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Model: ref, Message: llm.TextMessage(llm.RoleAssistant, "answer-"+id)})
+		ss.Append(session.TypeTurnEnd, a.ID(), agentloop.TurnEnd{InputID: id, Status: "completed"})
+	}
+	e, _ := ss.Append(session.TypeTurnStart, a.ID(), agentloop.TurnStart{Input: "follow", Thread: root, Model: ref})
+
+	got := buildTurnPrompt(a, ss.Events(), e.Seq, 0, true, agent.Input{ID: "follow", Text: "继续", Thread: root}, agent.LocalCodex)
+	if !strings.Contains(got, "question-project-one") || !strings.Contains(got, "answer-project-one") || strings.Contains(got, "project-two") {
+		t.Fatal(got)
+	}
+}
+
+func TestTopicWarmPeerDelta(t *testing.T) {
+	r := newTestRig(t)
+	a, err := r.agents.Create(agent.Spec{Name: "Codex", LocalAgent: agent.LocalCodex})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := r.agents.Sessions().Create(session.Meta{Kind: "channel", Agents: []string{a.ID(), "b", "c"}})
+	root, _ := ss.Append(session.TypeAssistantMessage, "b", session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "manual root")})
+	ss.Append(session.TypeTurnStart, "b", agentloop.TurnStart{Thread: root.Seq})
+	seen, _ := ss.Append(session.TypeTurnStart, "c", agentloop.TurnStart{Thread: 100})
+	ss.Append(session.TypeAssistantMessage, "b", session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "relevant answer")})
+	ss.Append(session.TypeAssistantMessage, "c", session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "unrelated")})
+	in := agent.Input{ID: "follow", Text: "continue", Thread: root.Seq}
+	got := buildTurnPrompt(a, ss.Events(), ss.LastSeq()+1, seen.Seq, false, in, agent.LocalCodex)
+	if !strings.Contains(got, "relevant answer") || strings.Contains(got, "unrelated") {
+		t.Fatal(got)
+	}
+	got = buildTurnPrompt(a, ss.Events(), ss.LastSeq()+1, 0, true, in, agent.LocalCodex)
+	if !strings.Contains(got, "manual root") || strings.Contains(got, "unrelated") {
+		t.Fatal(got)
+	}
+}

@@ -15,7 +15,7 @@ import { project } from "../projection";
 import { loadSession, setOpenTopic, toast, useStore, agentOfSession } from "../store";
 import { splitTopics } from "../lib/topics";
 import { TopicCtx } from "./conversation/topicCard";
-import { TopicPane } from "./conversation/TopicPane";
+const TopicPane = lazyRetry(() => import("./conversation/TopicPane").then((m) => ({ default: m.TopicPane })));
 import { usePersonalSummary } from "./usePersonalSummary";
 import { useSlot } from "./UISlots";
 import { type MsgActions, MsgCtx } from "./conversation/context";
@@ -79,10 +79,10 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
   const mainShows = useCallback((id: string) => !busy?.has(id), [busy]);
   // a search hit inside a topic opens it (its thread scrolls to the message)
   const jump = useStore((s) => (s.jump?.session === sessionId ? s.jump : null));
-  const jumpRoot = jump ? split?.threadOf.get(jump.seq) : undefined;
+  const jumpRoot = jump ? jump.pane ?? split?.threadOf.get(jump.seq) : undefined;
   useEffect(() => {
-    if (jumpRoot !== undefined) setOpenTopic(sessionId, jumpRoot);
-  }, [jumpRoot, sessionId]);
+    if (jump && split) setOpenTopic(sessionId, jumpRoot ?? null);
+  }, [jump, jumpRoot, split, sessionId]);
   const ctx = proj.context[agent.id];
   const kind = useStore((s) => s.sessions[sessionId]?.kind);
   const override = useStore((s) => s.overrides[agent.id] ?? null);
@@ -162,20 +162,22 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
     <ConversationDropZone session={sessionId} agent={agent.id} channel={!!channel} className={channel ? "chmain" + (topicOpen ? " topic-open" : "") : undefined}>
       {channel ? <div className="convcol">{body}</div> : body}
       {topicOpen && (
-        <TopicPane
-          key={openTopic}
-          sessionId={sessionId}
-          agent={agent}
-          channel={channel}
-          root={openTopic}
-          split={split}
-          events={events}
-          cardTypes={cardTypes}
-          feedCtx={feedCtx}
-          ctx={ctx}
-          lastModel={proj.lastModel[agent.id]}
-          stuck={proj.stuck[agent.id]}
-        />
+        <Suspense fallback={null}>
+          <TopicPane
+            key={openTopic}
+            sessionId={sessionId}
+            agent={agent}
+            channel={channel}
+            root={openTopic}
+            split={split}
+            events={events}
+            cardTypes={cardTypes}
+            feedCtx={feedCtx}
+            ctx={ctx}
+            lastModel={proj.lastModel[agent.id]}
+            stuck={proj.stuck[agent.id]}
+          />
+        </Suspense>
       )}
     </ConversationDropZone>
   );

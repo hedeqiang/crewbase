@@ -1,7 +1,7 @@
 // 插件与技能 › 发现: the paste box, kinds, sections of cards and 热门技能库.
 
 import { Skeleton } from "../../Skeleton";
-import { Fragment, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { AgentDocsDialog, AgentDocsIcon, useAgentDocs } from "../AgentDocs";
 import { ArtifactDialog, ArtifactIcon, useArtifactApp } from "../ArtifactApps";
 import { LarkDialog, LarkIcon, useLark } from "../Lark";
@@ -19,6 +19,7 @@ import { errMsg, settle, signInWindow } from "../ExtParts";
 import { confirmDialog } from "../../Confirm";
 import { ConnectDialog } from "./Dialogs";
 import { MoreMenu, type MenuItem } from "./Installed";
+import { marketResults, type MarketKind } from "./marketResults";
 import { ItemIcon, catalogAPI, connectHow, matches, needsReauth, tx, verLabel, type CatItem, type Shared, type SkillLibrary } from "./shared";
 
 // ---------------------------------------------------------------- marketplace
@@ -63,7 +64,7 @@ export function badgeOf(it: CatItem): Row["badge"] {
 }
 
 export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, onManage, target, toAll, setToAll, onPaste, search }: Shared) {
-  const [kind, setKind] = useState<"all" | "mcp" | "skill" | "plugin">("all");
+  const [kind, setKind] = useState<MarketKind | "all">("all");
   const teams = useStore((s) => s.teams);
   const team = useStore((s) => s.team);
   const teamName = teams.find((x) => x.id === team)?.name ?? team;
@@ -180,7 +181,8 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
   };
 
   if (!d.catalog) return <Skeleton />;
-  type Sec = { id: string; kind: "mcp" | "skill" | "plugin"; title: string; desc: string; rows: Row[] };
+  type Sec = { id: string; kind: MarketKind; title: string; desc: string; rows: Row[] }
+    | { id: "libraries"; kind: "skill"; rows: SkillLibrary[] };
   const cats = d.catalog.categories;
   const pick = (ids: string[]) =>
     d
@@ -196,6 +198,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
   const sections: Sec[] = [
     { id: "connectors", kind: "mcp", title: t("mk3.k.mcp"), desc: t("mk3.connectorsDesc"), rows: pick(connectorCats) },
     { id: "skills", kind: "skill", title: skillCat ? tx(skillCat.title) : t("mk3.k.skill"), desc: skillCat ? tx(skillCat.desc) : "", rows: pick(["skills"]) },
+    { id: "libraries", kind: "skill", rows: (d.catalog.libraries ?? []).filter((l) => matches(q, l.name, l.author, l.desc.zh, l.desc.en)) },
   ];
   sections.push({
     id: "plugins",
@@ -216,16 +219,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
         onAct: () => void addPlugin(m),
       })),
   });
-  const libs = (d.catalog.libraries ?? []).filter((l) => matches(q, l.name, l.author, l.desc.zh, l.desc.en));
-  const count = (k: Sec["kind"]) => sections.filter((x) => x.kind === k).reduce((a, x) => a + x.rows.length, 0);
-  const shown = sections.filter((x) => x.rows.length > 0 && (kind === "all" || x.kind === kind));
-  const kinds = [
-    { id: "all" as const, label: t("mk3.k.all"), n: count("mcp") + count("skill") + count("plugin") },
-    { id: "mcp" as const, label: t("mk3.k.mcp"), n: count("mcp") },
-    { id: "skill" as const, label: t("mk3.k.skill"), n: count("skill") },
-    { id: "plugin" as const, label: t("mk3.k.plugin"), n: count("plugin") },
-  ];
-  const docsShown = (kind === "all" || kind === "mcp") && matches(q, "Open Agent Artifacts", "Open Agent Docs", t("ad.short"), "文档 作品 数据库 docs artifacts notion");
+  const docsShown = matches(q, "Open Agent Artifacts", "Open Agent Docs", t("ad.short"), "文档 作品 数据库 docs artifacts notion");
   const docsRow: Row = {
     key: "app:agentdocs",
     name: "Open Agent Artifacts",
@@ -243,7 +237,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
     const { st, key, name } = app;
     const desc = t(`${key}.short`);
     const terms = key === "oa" ? "幻灯片 slides 设计 design 白板 whiteboard 表格 sheet ppt" : "artboard 画板 原型 document 评审 whiteboard 白板 html slides report storyboard verify 验收 ryugi workflow 工作流";
-    if ((kind !== "all" && kind !== "mcp") || !matches(q, name, desc, terms)) continue;
+    if (!matches(q, name, desc, terms)) continue;
     const version = installedVersion(st);
     const error = st?.enabled ? st.error : undefined;
     artifactRows.push({
@@ -255,7 +249,7 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
       onAct: () => setAppOpen(key),
     });
   }
-  const larkShown = (kind === "all" || kind === "mcp") && matches(q, t("lark.title"), "Lark CLI", "Feishu CLI", "飞书", t("lark.short"), "lark feishu calendar doc docs base bitable sheets slides drive mail task wiki meeting approval okr im");
+  const larkShown = matches(q, t("lark.title"), "Lark CLI", "Feishu CLI", "飞书", t("lark.short"), "lark feishu calendar doc docs base bitable sheets slides drive mail task wiki meeting approval okr im");
   const larkRow: Row = {
     key: "app:lark",
     name: t("lark.title"),
@@ -270,14 +264,17 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
     manage: true,
   };
   const apps = [...(docsShown ? [docsRow] : []), ...artifactRows, ...(larkShown ? [larkRow] : [])];
+  sections.unshift({ id: "apps", kind: "mcp", title: t("ad.section"), desc: t("ad.sectionDesc"), rows: apps });
+  const { counts, shown } = marketResults(sections, kind);
+  const kinds = ["all", "mcp", "skill", "plugin"] as const;
   return (
     <>
       {!q && <PasteHero onPaste={onPaste} />}
       <div className="mkkinds" role="tablist" aria-label={t("mk3.kinds")}>
         {kinds.map((k) => (
-          <button key={k.id} type="button" role="tab" aria-selected={kind === k.id} className={"mkkind" + (kind === k.id ? " on" : "")} onClick={() => setKind(k.id)}>
-            {k.label}
-            <span>{k.n}</span>
+          <button key={k} type="button" role="tab" aria-selected={kind === k} className={"mkkind" + (kind === k ? " on" : "")} onClick={() => setKind(k)}>
+            {t(`mk3.k.${k}`)}
+            <span>{counts[k]}</span>
           </button>
         ))}
         <span className="sp" />
@@ -294,15 +291,11 @@ export function MarketView({ d, q, reload, reloadMarket, onApprove, onSignIn, on
           </span>
         )}
       </div>
-      {apps.length > 0 && <Section title={t("ad.section")} desc={t("ad.sectionDesc")} rows={apps} />}
-      {shown.length === 0 && apps.length === 0 && <div className="empty">{t("mk.noResults", { q })}</div>}
-      {shown.map((x) => (
-        <Fragment key={x.id}>
-          <Section title={x.title} desc={x.desc} rows={x.rows} />
-          {x.kind === "skill" && libs.length > 0 && <Libraries libs={libs} onOpen={(l) => onPaste(l.repo, l.picks)} />}
-        </Fragment>
-      ))}
-      {kind === "skill" && !shown.some((x) => x.kind === "skill") && libs.length > 0 && <Libraries libs={libs} onOpen={(l) => onPaste(l.repo, l.picks)} />}
+      {shown.length === 0 && <div className="empty">{t("mk.noResults", { q })}</div>}
+      {shown.map((x) => "title" in x
+        ? <Section key={x.id} title={x.title} desc={x.desc} rows={x.rows} />
+        : <Libraries key={x.id} libs={x.rows} onOpen={(l) => onPaste(l.repo, l.picks)} />
+      )}
       {docsOpen && <AgentDocsDialog st={docs.st} onClose={() => setDocsOpen(false)} onChanged={(x) => {
             docs.setSt(x);
             void refreshAgentDocs();

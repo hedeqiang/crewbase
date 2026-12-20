@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,8 +18,9 @@ const (
 	TaskSummarize = "summarize" // web page summaries, log cleanup
 	TaskCode      = "code"
 	TaskLongDoc   = "long-doc"
-	TaskTitle     = "title" // short session topics (cheap model)
-	TaskBrief     = "brief" // an agent's instructions written from its name
+	TaskTitle     = "title"   // short session topics (cheap model)
+	TaskSuggest   = "suggest" // predicted next user message
+	TaskBrief     = "brief"   // an agent's instructions written from its name
 	// Media tasks route to image / video models (features/media). They are
 	// never picked by Classify: the generation tools ask for them.
 	TaskImage   = "image"
@@ -27,7 +29,7 @@ const (
 )
 
 // Tasks lists every routable task kind (the settings UI offers these).
-var Tasks = []string{TaskTitle, TaskBrief, TaskRoutine, TaskSummarize, TaskCode, TaskLongDoc, TaskImage, TaskVideo}
+var Tasks = []string{TaskTitle, TaskSuggest, TaskBrief, TaskRoutine, TaskSummarize, TaskCode, TaskLongDoc, TaskImage, TaskVideo}
 
 // TaskKind is the model kind a task needs: image / video for the media
 // tasks, chat for everything else.
@@ -230,6 +232,12 @@ func (r *Router) RouteForAgent(task string, a *agent.Agent) (llm.ModelRef, bool)
 	r.mu.Lock()
 	routes := append([]Route(nil), r.routes...)
 	r.mu.Unlock()
+	// Before suggestions had their own route they used the title model.
+	// Inherit only when unconfigured. A disabled, unavailable or disallowed
+	// explicit choice must not forward the conversation to another provider.
+	if task == TaskSuggest && !slices.ContainsFunc(routes, func(rt Route) bool { return rt.Task == TaskSuggest }) {
+		task = TaskTitle
+	}
 	for _, rt := range routes {
 		if rt.Task != task {
 			continue

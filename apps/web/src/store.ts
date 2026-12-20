@@ -36,7 +36,7 @@ import {
   unauthorized,
   type Quote,
 } from "./api";
-import { tunnelEvents, viaRelay } from "./tunnel";
+import { savedRelay, tunnelEvents, viaRelay } from "./tunnel";
 import { notifyApprovals } from "./companion";
 import { getLang, loadLang, setLang as setLangRaw, t, type Lang } from "./i18n";
 import { localAgentLabel, modelKind, setUserProviders } from "./format";
@@ -45,7 +45,8 @@ import { errMsg } from "./lib/errors";
 import { localizePrimaries } from "./lib/primaryAgent";
 import { createSessionSync } from "./lib/sessionSync";
 import { createStreamBuffer, type StreamBuf } from "./lib/streamBuffer";
-import { applySuggestion, settleSuggestion, type Suggestion, type Suggestions } from "./lib/suggestions";
+import { applySuggestion, settleSuggestion, syncSuggestions, type Suggestion, type Suggestions } from "./lib/suggestions";
+import { decodeDrafts, draftStorageKey, encodeDrafts } from "./lib/draftStorage";
 
 export type View = "chat" | "newAgent" | "settings" | "desk";
 /** The pages of the 工作台 (the list's foot): used every day, so not in settings.
@@ -275,7 +276,7 @@ export interface State {
   /** channel session → the topic (话题, its root seq) open beside its feed */
   openTopic: Record<string, number | undefined>;
   /** a message to scroll to and flash once its conversation shows it (search) */
-  jump: { session: string; seq: number } | null;
+  jump: { session: string; seq: number; pane?: number } | null;
   hostConfirm: string | null; // agent id awaiting host-mode confirm
   toasts: Toast[];
 }
@@ -339,27 +340,15 @@ function cachedModels(): ModelsResponse | null {
 }
 
 // Unsent text stays when the app reloads (kept a moment after typing).
-const DRAFTS_KEY = "crewbase.drafts";
-function loadDrafts(): Record<string, string> {
-  try {
-    const v = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}");
-    return v && typeof v === "object" ? v : {};
-  } catch {
-    return {};
-  }
-}
+let draftKey: string | undefined;
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
-function saveDrafts() {
+function flushDrafts() {
+  if (draftTimer === undefined) return;
   clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => {
-    try {
-      const keep = Object.fromEntries(Object.entries(state.drafts).filter(([, v]) => v && v.trim()).slice(-50));
-      localStorage.setItem(DRAFTS_KEY, JSON.stringify(keep));
-    } catch {
-      /* private mode */
-    }
-  }, 400);
+  draftTimer = undefined;
+  if (draftKey) LS.set(draftKey, encodeDrafts(state));
 }
+if (typeof window !== "undefined") window.addEventListener?.("pagehide", flushDrafts);
 
 let state: State = {
   authed: null,
@@ -445,7 +434,7 @@ let state: State = {
   palette: false,
   overrides: loadOverrides(),
   composers: {},
-  drafts: loadDrafts(),
+  drafts: {},
   attach: {},
   replyTo: {},
   openTopic: {},
@@ -514,7 +503,10 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
   }
   state = { ...state, ...p };
   if ("current" in p) LS.set("current", state.current);
-  if ("drafts" in p) saveDrafts();
+  if (draftKey && ("drafts" in p || "replyTo" in p)) {
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(flushDrafts, 400);
+  }
   if ("panelOpen" in p && !midWidth()) LS.set("panel", state.panelOpen ? "1" : "0");
   let notifyMain = false;
   for (const k of keys) {
@@ -578,6 +570,29 @@ export function useLiveModelState(agentId?: string): LiveModel | undefined {
 
 export function useDraft(sessionId: string): string {
   return useSyncExternalStore(subscribeDrafts, () => state.drafts[sessionId] ?? "");
+}
+
+// Only a draft appearing or disappearing affects the channel's topic list.
+// Typing into an existing draft should not rebuild the list on each key.
+export function useTopicDrafts(session: string) {
+  const prefix = session + "#t";
+  const textRoots = useSyncExternalStore(subscribeDrafts, () => Object.keys(state.drafts)
+    .filter((k) => k.startsWith(prefix) && state.drafts[k]?.trim())
+    .map((k) => k.slice(prefix.length)).join(","));
+  const replies = useStore((s) => s.replyTo);
+  const composers = useStore((s) => s.composers);
+  return useMemo(() => {
+    const roots = new Set(textRoots ? textRoots.split(",").map(Number) : []);
+    for (const k in replies) if (k.startsWith(prefix) && replies[k]) roots.add(Number(k.slice(prefix.length)));
+    for (const k in composers) if (k.startsWith(prefix) && composers[k]?.picks.length) roots.add(Number(k.slice(prefix.length)));
+    return roots;
+  }, [prefix, textRoots, replies, composers]);
+}
+
+export function useHasDraft(key: string) {
+  const text = useSyncExternalStore(key ? subscribeDrafts : noopSub, () => !!state.drafts[key]?.trim());
+  const extras = useStore((s) => !!(s.replyTo[key] || s.composers[key]?.picks.length));
+  return text || extras;
 }
 
 const omit = <T,>(m: Record<string, T>, k: string): Record<string, T> => {
@@ -676,12 +691,24 @@ export function receiveSuggestions(list: Suggestion[]) {
   });
 }
 
-/** Reads the suggestions waiting in a session's composers (after a reload). */
-export function loadSuggestions(session: string) {
-  API.suggestions(session).then(
-    (r) => receiveSuggestions(r.items ?? []),
-    () => {},
-  );
+/** Only the latest read for a session can publish its snapshot. */
+const suggestionReads = new Map<string, symbol>();
+export async function loadSuggestions(session: string) {
+  const token = getToken();
+  if (!token) return;
+  const request = Symbol();
+  suggestionReads.set(session, request);
+  const before = state.suggestions;
+  try {
+    const r = await API.suggestions(session);
+    if (suggestionReads.get(session) !== request || token !== getToken()) return;
+    const next = syncSuggestions(state.suggestions, before, session, r.items ?? []);
+    if (next !== state.suggestions) setState({ suggestions: next });
+  } catch {
+    // A failed read says nothing about the current suggestions.
+  } finally {
+    if (suggestionReads.get(session) === request) suggestionReads.delete(session);
+  }
 }
 
 /** The person took or dismissed a composer's suggestion. */
@@ -1171,6 +1198,9 @@ export function forgetAgent(id: string) {
 
 export function forgetSession(id: string, agent?: string) {
   sessionSync.forget(id);
+  suggestionReads.delete(id);
+  const withoutSession = <T,>(items: Record<string, T>) =>
+    Object.fromEntries(Object.entries(items).filter(([key]) => key !== id && !key.startsWith(id + "#t")));
   const timer = readTimers.get(id);
   if (timer !== undefined) {
     window.clearTimeout(timer);
@@ -1196,9 +1226,10 @@ export function forgetSession(id: string, agent?: string) {
       events: omit(s.events, id),
       sessions: omit(s.sessions, id),
       summaries: omit(s.summaries, id),
-      drafts: omit(s.drafts, id),
-      composers: omit(s.composers, id),
-      replyTo: omit(s.replyTo, id),
+      drafts: withoutSession(s.drafts),
+      composers: withoutSession(s.composers),
+      replyTo: withoutSession(s.replyTo),
+      suggestions: withoutSession(s.suggestions),
       openTopic: omit(s.openTopic, id),
       loadErr: omit(s.loadErr, id),
       attach: omit(s.attach, id),
@@ -1277,9 +1308,28 @@ export async function refreshUI() {
 }
 
 export async function refreshTier() {
+  const token = getToken();
   const [w, m] = await Promise.allSettled([API.whoami(), API.me()]);
+  if (!token || token !== getToken()) return;
   if (w.status === "fulfilled") setState({ tier: w.value.tier === "desktop" ? "desktop" : w.value.tier === "viewer" ? "viewer" : "mobile" });
-  if (m.status === "fulfilled") setState({ me: m.value });
+  if (m.status !== "fulfilled") return;
+  const me = m.value;
+  const host = viaRelay() ? savedRelay()?.key : "";
+  const key = host === undefined ? undefined : draftStorageKey(me, host);
+  if (draftKey === key) {
+    setState({ me });
+    return;
+  }
+  flushDrafts();
+  const saved = decodeDrafts(key ? LS.get(key) : null);
+  if (!draftKey) {
+    // Someone may already be typing while the first /me is in flight.
+    for (const k in state.drafts) delete saved.replyTo[k];
+    Object.assign(saved.drafts, state.drafts);
+    Object.assign(saved.replyTo, state.replyTo);
+  }
+  draftKey = key;
+  setState({ me, ...saved });
 }
 
 /** Whether this person may approve an action of category. */
@@ -1303,7 +1353,9 @@ export function resync(): Promise<void> {
 }
 
 async function resyncNow() {
+  const token = getToken();
   await refreshTier();
+  if (token !== getToken()) return;
   resyncPending = null;
   await Promise.allSettled([
     refreshAgents(),
@@ -1329,7 +1381,10 @@ async function resyncNow() {
     const streams = streamBuffer.discard(s.streams, (key) => s.agents[key.slice(key.indexOf("|") + 1)]?.status !== "running");
     return streams === s.streams ? {} : { streams };
   });
-  if (state.current) void loadSession(state.current);
+  if (state.current) {
+    void loadSession(state.current);
+    if (state.profile.promptSuggestions !== false) void loadSuggestions(state.current);
+  }
   if (state.subView && state.subView !== state.current) void loadSession(state.subView);
 }
 
@@ -1460,13 +1515,15 @@ export function connectEvents() {
     if (n.desktopOnly && n.kind === "routine" && n.title) toast(n.title);
   });
   on("session.event", (d: SessionEvent) => applySessionEvent(d));
-  on("suggestion", (d: Suggestion) => receiveSuggestions([d]));
-  on("agent.status", (d: { agent: string; status: AgentView["status"]; detail?: string }) => {
+  on("suggestion", (d: Suggestion) => {
+    if (getToken() === tok) receiveSuggestions([d]);
+  });
+  on("agent.status", (d: { agent: string; status: AgentView["status"]; detail?: string; session?: string }) => {
     const before = state.agents[d.agent];
     setState((s) => {
       const a = s.agents[d.agent];
       if (!a) return {};
-      return { agents: { ...s.agents, [d.agent]: { ...a, status: d.status, detail: d.detail } } };
+      return { agents: { ...s.agents, [d.agent]: { ...a, status: d.status, detail: d.detail, statusSession: d.session } } };
     });
     // the daemon drops events for a client that falls behind (a long
     // streamed reply): when an agent settles, read it again so its queue
@@ -1549,8 +1606,8 @@ export function connectEvents() {
   };
 }
 
-export function dismissAchToast(key: string) {
-  setState((s) => ({ achToasts: s.achToasts.filter((x) => x.key !== key) }));
+export function dismissAchToast(...keys: string[]) {
+  setState((s) => ({ achToasts: s.achToasts.filter((x) => !keys.includes(x.key)) }));
 }
 
 export function disconnectEvents() {
@@ -1559,7 +1616,14 @@ export function disconnectEvents() {
   window.clearTimeout(retryTimer);
   stopModelsTick();
   sessionSync.disconnect();
-  setState((s) => ({ streams: streamBuffer.discard(s.streams, () => true) }));
+  resyncPending = null;
+  flushDrafts();
+  draftKey = undefined;
+  suggestionReads.clear();
+  setState((s) => ({
+    streams: streamBuffer.discard(s.streams, () => true),
+    me: null, drafts: {}, replyTo: {}, composers: {}, suggestions: {}, openTopic: {},
+  }));
   for (const tm of readTimers.values()) window.clearTimeout(tm);
   readTimers.clear();
 }

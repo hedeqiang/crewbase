@@ -305,11 +305,10 @@ func (s *Service) PostReply(id, text, from string, reply *session.Quote, use ...
 	return s.post(id, text, from, "", reply, use, nil)
 }
 
-// PostTopic is Post as a person in the app does it: a message that
-// @mentions members opens a topic (话题) for their replies, and thread > 0
-// posts it in the topic of that message.
+// PostTopic starts a topic when thread is zero, or posts under the given
+// message. Mentions select recipients independently of the destination.
 func (s *Service) PostTopic(id, text, from string, reply *session.Quote, thread int64, use ...session.Invoke) (PostResult, error) {
-	return s.postFrom(id, text, from, "", reply, use, nil, false, thread, true)
+	return s.postFrom(id, text, from, "", reply, use, nil, false, thread, thread == 0)
 }
 
 // PostCapped is Post for messages from outside (a webhook event): the
@@ -323,8 +322,7 @@ func (s *Service) post(id, text, from, mode string, reply *session.Quote, use []
 }
 
 // postFrom posts a message. thread > 0 posts it in the topic of that
-// message; openTopic lets a message that @mentions members (outside any
-// topic) open a topic of its own.
+// message. Only an explicit openTopic starts a new thread.
 func (s *Service) postFrom(id, text, from, mode string, reply *session.Quote, use []session.Invoke, expected []string, ownerConfirmed bool, thread int64, openTopic bool) (PostResult, error) {
 	ss, err := s.channel(id)
 	if err != nil {
@@ -343,21 +341,33 @@ func (s *Service) postFrom(id, text, from, mode string, reply *session.Quote, us
 	if err != nil {
 		return PostResult{}, err
 	}
-	topic := false
-	switch {
-	case len(targets) > 0:
-		topic = thread == 0 && openTopic
-	case thread > 0:
-		targets = s.topicRecipients(ss, thread)
-	default:
-		targets = []string{Owner(ss)}
+	// A direct reply addresses the author, unless an explicit @ overrides
+	// it. Only the recorded event can identify a current channel member.
+	if len(targets) == 0 && reply != nil && reply.Seq > 0 {
+		members := ss.Meta().Agents
+		for e := range ss.Backward() {
+			if e.Seq > reply.Seq {
+				continue
+			}
+			if e.Seq == reply.Seq && e.Type == session.TypeAssistantMessage && slices.Contains(members, e.Agent) {
+				targets = []string{e.Agent}
+			}
+			break
+		}
+	}
+	if len(targets) == 0 {
+		if thread > 0 {
+			targets = s.topicRecipients(ss, thread)
+		} else {
+			targets = []string{Owner(ss)}
+		}
 	}
 	if expected != nil && !slices.Equal(expected, targets) {
 		return PostResult{}, errors.New("channel recipients changed; check the recipients and send again")
 	}
 	// a channel message is recorded as it is posted, so everyone in the
 	// channel sees it at once, even while its agent is busy
-	return s.postLogged(ss, id, text, from, mode, targets, reply, use, ownerConfirmed, thread, topic)
+	return s.postLogged(ss, id, text, from, mode, targets, reply, use, ownerConfirmed, thread, openTopic && thread == 0)
 }
 
 // queuePosition is where input stands in a's queue (0 = worked on next).
@@ -428,9 +438,12 @@ func (s *Service) postLogged(ss *session.Session, id, text, from, mode string, t
 		} else if a.Spec().LocalAgent != "" && !ownerConfirmed {
 			err = errors.New("local CLI agents belong to the host owner only")
 		} else {
-			_, err = a.Enqueue(agent.Input{ID: inputs[target], Session: id, Text: text, From: from, Logged: true, Mode: mode, OwnerConfirmed: ownerConfirmed, Thread: thread})
+			_, err = a.Enqueue(agent.Input{ID: inputs[target], Session: id, Text: text, From: from, Logged: true, Reply: reply, Use: use, Mode: mode, OwnerConfirmed: ownerConfirmed, Thread: thread})
 		}
 		if err != nil {
+			// The posted message already references this input. Close its
+			// receipt even if it could not enter the agent's queue.
+			_, _ = ss.Append(session.TypeNotice, target, map[string]string{"rejectedInput": inputs[target], "text": err.Error()})
 			res.Failed = append(res.Failed, target)
 			failures = append(failures, fmt.Errorf("%s: %w", target, err))
 			continue
@@ -447,6 +460,8 @@ func (s *Service) postLogged(ss *session.Session, id, text, from, mode string, t
 // HandOver moves ownership from the current owner to `to`, recording the
 // note and file references, and queues the receiver to continue.
 func (s *Service) HandOver(ctx context.Context, h Handover) (Handover, error) {
+	// Only a tool call has a trusted originating turn.
+	h.Thread = 0
 	return s.handOver(ctx, h, "", false)
 }
 
@@ -461,8 +476,13 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// in a topic, whoever works in it passes it on; the channel's task is the owner's
-	h.Thread = turnThread(ss, h.From)
-	owns := func() bool { return h.Thread > 0 || Owner(ss) == h.From }
+	from, thread := h.From, h.Thread
+	owns := func() bool {
+		if thread > 0 {
+			return turnThread(ss, from) == thread
+		}
+		return Owner(ss) == from
+	}
 	if !owns() {
 		return h, fmt.Errorf("only the current owner (%s) can hand over", Owner(ss))
 	}
@@ -481,8 +501,7 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 	if err != nil {
 		return h, err
 	}
-	h.Thread = turnThread(ss, h.From)
-	if !owns() || h.To == h.From || h.Channel != ss.ID() || !slices.Contains(ss.Meta().Agents, h.To) {
+	if h.From != from || h.Thread != thread || !owns() || h.To == h.From || h.Channel != ss.ID() || !slices.Contains(ss.Meta().Agents, h.To) {
 		return h, errors.New("invalid handover after check")
 	}
 	confirm := ChannelSettings(ss).HandoverConfirm
@@ -532,10 +551,10 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 		// owner in their own authorization paths.
 		receiverOwnerConfirmed = true
 	}
-	if _, err := ss.Append(TypeHandover, h.From, h); err != nil {
-		return h, err
-	}
 	if h.Thread == 0 {
+		if _, err := ss.Append(TypeHandover, h.From, h); err != nil {
+			return h, err
+		}
 		if err := s.setOwner(ss, h.To, h.From, "handover"); err != nil {
 			return h, err
 		}
@@ -558,8 +577,18 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 	// Keep the originating turn's permission ceiling across the chain. The
 	// agent loop also applies the receiver's own (possibly stricter) mode.
 	// A handover made in a topic continues in it.
-	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode, OwnerConfirmed: receiverOwnerConfirmed, Thread: h.Thread})
-	return h, err
+	in := agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode, OwnerConfirmed: receiverOwnerConfirmed, Thread: h.Thread}
+	if h.Thread == 0 {
+		_, err = recv.Enqueue(in)
+		return h, err
+	}
+	// Publish the transfer after the queue write and before the receiver
+	// can claim it. A busy receiver need not start a turn to take over.
+	var receiptErr error
+	_, err = recv.EnqueueWithReceipt(in, func() {
+		_, receiptErr = ss.Append(TypeHandover, h.From, h)
+	})
+	return h, errors.Join(err, receiptErr)
 }
 
 // Reassign lets a human change the owner (e.g. from the right panel).
@@ -703,7 +732,7 @@ func (s *Service) handoverTool() *tools.Tool {
 			if err := call.Decode(&args); err != nil {
 				return tools.Errorf("bad arguments: %v", err), nil
 			}
-			h, err := s.handOver(ctx, Handover{Channel: call.Session.ID(), From: call.Agent, To: args.To, Note: args.Note, Files: args.Files}, call.Mode, call.OwnerConfirmed)
+			h, err := s.handOver(ctx, Handover{Channel: call.Session.ID(), Thread: call.Thread, From: call.Agent, To: args.To, Note: args.Note, Files: args.Files}, call.Mode, call.OwnerConfirmed)
 			if err != nil {
 				return tools.Errorf("handover failed: %v", err), nil
 			}

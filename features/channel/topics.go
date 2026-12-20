@@ -9,7 +9,7 @@ import (
 )
 
 // Topics (话题) gather the work on one message into a thread, the way a
-// Lark topic group does. A person's message that @mentions members opens a
+// Lark topic group does. A person can explicitly open a
 // topic (UserMessage.Topic; its seq is the root); the turns it starts, and
 // the handovers made in them, carry the root (agent.Input.Thread, the
 // turn/start event's thread), so their replies stay in the topic instead of
@@ -77,11 +77,17 @@ func topicRoot(ss *session.Session, seq int64) (int64, error) {
 	return 0, errNoTopic
 }
 
-// turnThread is the topic of the turn agentID is working on (or last
-// worked on) in ss: 0 for the main feed.
+// turnThread is the topic of agentID's open turn, or zero when idle
+// or working in the main feed.
 func turnThread(ss *session.Session, agentID string) int64 {
 	for e := range ss.Backward() {
-		if e.Type == session.TypeTurnStart && e.Agent == agentID {
+		if e.Agent != agentID {
+			continue
+		}
+		if e.Type == session.TypeTurnEnd {
+			return 0
+		}
+		if e.Type == session.TypeTurnStart {
 			var t turnStart
 			if e.Decode(&t) == nil {
 				return t.Thread
@@ -104,6 +110,11 @@ func (s *Service) topicRecipients(ss *session.Session, root int64) []string {
 				out = append(out, id)
 			}
 		}
+		// If the last recipient left, use the same fallback as the
+		// composer instead of reviving an earlier assignment.
+		if len(out) == 0 {
+			return []string{Owner(ss)}
+		}
 		return out
 	}
 	for e := range ss.Backward() {
@@ -111,23 +122,26 @@ func (s *Service) topicRecipients(ss *session.Session, root int64) []string {
 			break
 		}
 		switch e.Type {
+		case TypeHandover:
+			var h Handover
+			if e.Decode(&h) == nil && h.Thread == root {
+				return keep([]string{h.To})
+			}
 		case session.TypeUserMessage:
 			var m session.UserMessage
-			if e.Decode(&m) != nil || (e.Seq != root && m.Thread != root) {
+			// Internal inputs are recorded by the loop on claim. A delayed
+			// job or handover must not undo a later explicit mention.
+			if e.Decode(&m) != nil || m.InputID != "" || (e.Seq != root && m.Thread != root) {
 				continue
 			}
-			if to := keep(append([]string{m.To}, m.Also...)); len(to) > 0 {
-				return to
-			}
+			return keep(append([]string{m.To}, m.Also...))
 		case session.TypeAssistantMessage:
 			if e.Seq == root {
-				if to := keep([]string{e.Agent}); len(to) > 0 {
-					return to
-				}
+				return keep([]string{e.Agent})
 			}
 		}
 	}
-	return keep([]string{Owner(ss)})
+	return []string{Owner(ss)}
 }
 
 // topicExcerpt is the root message's text, short, for the model's note.
@@ -161,25 +175,23 @@ func topicExcerpt(ss *session.Session, root int64) string {
 	return ""
 }
 
-// focus is what the turn agentID is working on now answers, in a channel
-// where several people write at once: the message its input came with
-// (recorded as it was posted, or at the turn's start), and the messages
-// people wrote to the agent after it that wait for turns of their own (a
-// model easily answers the latest message it sees instead).
+// focus tracks event sequences, not text: repeated messages and several
+// adjacent user parts in a single model message must remain distinct.
 type focus struct {
 	Seq     int64
 	Message session.UserMessage
-	// Later reports whether anything was written after the message.
-	Later bool
-	// Queued are the texts of later messages to the agent not answered yet.
-	Queued []string
+	Later   bool
+	Current []int64
+	Queued  []int64
 }
 
-// answering returns the turn's focus; ok is false when its message is not
-// in the log.
+// answering includes claims absorbed both before turn/start and between
+// model steps. Check both sides of the current message: moving an input
+// to the front can leave earlier posts queued or joined to this turn,
+// and a handover may be recorded only after a person's follow-up.
 func answering(ss *session.Session, agentID string) (f focus, ok bool) {
-	input := ""
-	started := map[string]bool{}
+	var input string
+	claims := map[string]string{}
 	for e := range ss.Backward() {
 		if e.Agent != agentID {
 			continue
@@ -191,42 +203,51 @@ func answering(ss *session.Session, agentID string) (f focus, ok bool) {
 				if input == "" {
 					input = t.Input
 				}
-				started[t.Input] = true
+				claims[t.Input] = ""
 			}
 		case session.TypeInputClaimed, session.TypeInputCancelled:
-			// taken (into a turn, or joined into one) or withdrawn
-			var c struct {
-				ID string `json:"id"`
-			}
+			var c struct{ ID, Joined string }
 			if e.Decode(&c) == nil {
-				started[c.ID] = true
+				if _, seen := claims[c.ID]; !seen {
+					claims[c.ID] = c.Joined
+				}
+			}
+		case session.TypeNotice:
+			var n struct{ RejectedInput string }
+			if e.Decode(&n) == nil && n.RejectedInput != "" {
+				claims[n.RejectedInput] = ""
 			}
 		}
 	}
 	if input == "" {
 		return f, false
 	}
-	var queued []string
 	for e := range ss.Backward() {
 		if e.Type != session.TypeUserMessage {
 			continue
 		}
-		var x session.UserMessage
-		if e.Decode(&x) != nil {
+		var m session.UserMessage
+		if e.Decode(&m) != nil {
 			continue
 		}
-		mine := x.Inputs[agentID]
-		if mine == "" && x.To == agentID {
-			mine = x.InputID
+		id := m.Inputs[agentID]
+		if m.InputID != "" && (m.To == agentID || m.To == "") {
+			id = m.InputID
 		}
-		if mine == input || x.InputID == input {
-			slices.Reverse(queued)
-			return focus{Seq: e.Seq, Message: x, Later: f.Later, Queued: queued}, true
+		joined, seen := claims[id]
+		if id == input || joined == input {
+			f.Current = append(f.Current, e.Seq)
+			if f.Seq == 0 || (f.Message.InputID != "" && m.InputID == "") {
+				f.Seq, f.Message = e.Seq, m
+			}
+			continue
 		}
-		f.Later = true
-		if mine != "" && !started[mine] && strings.TrimSpace(x.Text) != "" {
-			queued = append(queued, x.Text)
+		if f.Seq == 0 {
+			f.Later = true
+		}
+		if id != "" && !seen {
+			f.Queued = append(f.Queued, e.Seq)
 		}
 	}
-	return focus{}, false
+	return f, f.Seq != 0
 }

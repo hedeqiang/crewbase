@@ -1,0 +1,147 @@
+/* Channel messages share one surface with their quote and discussion.
+   The message itself remains selectable, including rich agent output. */
+.channel-post {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  position: relative;
+  min-width: 0;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 3px;
+  --post-bg: color-mix(in srgb, var(--bubble) 86%, var(--surface));
+  --post-fg: var(--text);
+  --post-secondary: var(--text2);
+}
+.channel-post.threaded, .channel-post:has(.qline) { min-width: min(100%, 324px); }
+.post-content {
+  background: var(--post-bg);
+  color: var(--post-fg);
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--r-8);
+  padding: 10px 13px;
+  overflow-wrap: anywhere;
+}
+.post-content:has(.topic-preview.on) { box-shadow: inset 0 0 0 1px var(--accent); }
+.channel-post:not(.threaded):not(:has(.qline)) .post-content { width: fit-content; max-width: 100%; }
+.channel-post.own .post-content { align-self: flex-end; }
+.post-content .mt { margin: 0; }
+.chmain .feed .m-user .post-content > .bubble { padding: 0; max-width: none; border-radius: 0; color: inherit; background: none; line-height: 1.55; }
+.feed[data-bubbles="tint"] .channel-post.own { --post-bg: color-mix(in srgb, var(--ac) 16%, var(--surface)); }
+.feed[data-bubbles="solid"] .channel-post.own { --post-bg: var(--ac); --post-fg: var(--ac-ink); --post-secondary: color-mix(in srgb, var(--ac-ink) 86%, transparent); }
+.post-content .qline {
+  position: relative;
+  width: 100%;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  background: none;
+  color: var(--post-secondary);
+  padding: 0 0 0 8px;
+  border: 0;
+  margin: 0 0 8px;
+  line-height: 1.5;
+  font-size: var(--fs-13);
+  text-align: start;
+}
+.post-content .qline::before { content: ""; position: absolute; inset: 2px auto 2px 0; width: 2px; background: currentColor; opacity: .42; border-radius: 2px; }
+.post-content .qline b { font-weight: 400; max-width: 45%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.post-content .qline:hover { color: inherit; }
+.post-content .qline:hover span { text-decoration: underline; }
+.post-content .rxs { justify-content: flex-start; margin-top: 8px; }
+.post-content .rx {
+  max-width: 100%;
+  color: var(--post-secondary);
+  background: color-mix(in srgb, var(--post-fg) 6%, transparent);
+  gap: 6px;
+  border: 1px solid transparent;
+}
+.post-content .rx.mine { border-color: color-mix(in srgb, var(--accent-text) 35%, transparent); }
+.post-content .rx:hover { background: color-mix(in srgb, var(--post-fg) 12%, transparent); }
+.post-content .rx .n {
+  color: inherit;
+  font-weight: 400;
+  padding-left: 6px;
+  border-left: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.post-content .bubble a { color: var(--accent-text); }
+.post-content .bubble a:hover { text-decoration: underline; }
+.post-tools {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.channel-post .post-tools .mact { flex: none; width: 36px; height: 36px; color: inherit; display: inline-flex; align-items: center; justify-content: center; }
+.channel-post .post-tools .mact:is(:hover, .on, [aria-expanded=true]) { color: var(--accent-text); background: var(--hover); }
+.channel-post .post-tools .topicact { gap: 5px; width: auto; font-size: var(--fs-12); padding-inline: 6px; }
+.channel-post .post-tools .topicact.resume { color: var(--amber-text); background: var(--amber-soft); }
+.channel-post.own .post-tools { align-self: flex-end; }
+.post-extra { border-radius: var(--r-8); padding: 3px; margin-top: 4px; background: var(--raised); max-width: 100%; }
+.post-extra .msgacts { margin: 0; }
+.post-tip {
+  white-space: nowrap;
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  background: var(--text);
+  color: var(--surface);
+  font-size: var(--fs-13);
+  padding: 7px 12px;
+  border-radius: var(--r-6);
+}
+.post-tip::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 4px);
+  bottom: -4px;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: inherit;
+}
+.post-tip.below { transform: translateX(-50%); }
+.post-tip.below::after { top: -4px; }
+
+/* On desktop keep a clear lane for quick actions. On touch screens and
+   narrow columns the same controls sit in flow, with no hover required. */
+@media (hover: hover) and (pointer: fine) {
+  @container channel-feed (min-width: 440px) {
+    /* The controls should still fit when the topic pane is open. */
+    .channel-post { --tool-space: 100px; max-width: calc(100% - var(--tool-space)); }
+    .channel-post:has(.post-tools > :nth-child(4)) { --tool-space: 129px; }
+    .channel-post:has(.post-tools > :nth-child(5)) { --tool-space: 158px; }
+    .channel-post.threaded, .channel-post:has(.qline) { min-width: min(324px, 100% - var(--tool-space)); }
+    .post-tools {
+      position: absolute;
+      left: calc(100% + 5px);
+      top: 0;
+      margin: 0;
+      width: max-content;
+      max-width: none;
+      flex-wrap: nowrap;
+      background: var(--surface);
+      border: 1px solid var(--border2);
+      border-radius: var(--r-6);
+      box-shadow: 0 1px 3px #00000008;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .channel-post.own .post-tools { left: auto; right: calc(100% + 5px); }
+    .channel-post .post-tools .mact { width: 29px; height: 28px; border-radius: 0; }
+    .post-tools .mact + .mact { border-left: 1px solid var(--border); }
+    .post-tools .mact:first-child { border-radius: var(--r-6) 0 0 var(--r-6); }
+    .post-tools .mact:last-child { border-radius: 0 var(--r-6) var(--r-6) 0; }
+    .channel-post .post-tools .topicact { width: 29px; }
+    .post-tools .topicact span { display: none; }
+    :is(.m-agent,.m-user):hover .post-tools, .channel-post:focus-within .post-tools,
+    .post-tools:has(.on, [aria-expanded=true]) { opacity: 1; pointer-events: auto; }
+  }
+}

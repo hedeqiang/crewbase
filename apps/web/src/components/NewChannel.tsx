@@ -143,7 +143,11 @@ export function NewChannel() {
           <div className="nc-templates" role="group" aria-label={t("nc.templates")}>
             <div className="nc-section">{t("nc.templates")}</div>
             {[...channelTemplates, undefined].map((item) => (
-              <button type="button" key={item?.id ?? "custom"} data-template={item?.id} aria-pressed={tpl === item} onClick={() => pick(item)}>
+              <button type="button" key={item?.id ?? "custom"} data-template={item?.id ?? "custom"} aria-pressed={tpl === item}
+                onClick={(e) => {
+                  e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+                  pick(item);
+                }}>
                 <span className="nc-icon">{item ? <ChannelIcon template={item} size={18} /> : <Plus size={18} />}</span>
                 {templateName(item)}
                 {tpl === item && <Check className="nc-check" size={15} />}

@@ -102,11 +102,15 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					Reply    *session.Quote   `json:"reply"`
 					Expected []string         `json:"expectedRecipients"`
 					Use      []session.Invoke `json:"use"`
-					// Thread posts the message in the topic of this message (its seq).
+					// Topic starts a new topic. Thread continues an existing one.
+					Topic  bool  `json:"topic"`
 					Thread int64 `json:"thread"`
 				}
 				if err := r.Decode(&b); err != nil {
 					return nil, err
+				}
+				if b.Topic && b.Thread != 0 {
+					return nil, gateway.BadRequest("choose either a new topic or a thread")
 				}
 				if b.Thread < 0 {
 					return nil, gateway.BadRequest("thread must be a message seq")
@@ -132,10 +136,10 @@ var APIPlugin = kernel.Register(kernel.Spec{
 						isOwner = acc.ChatOwner(r.DeviceID) == ""
 					}
 				}
-				res, err := s.postFrom(r.Params["id"], b.Text, b.From, "", b.Reply, use, b.Expected, isOwner, b.Thread, true)
-				// A preview-aware client can show partial delivery by name.
-				// Older clients and all-failed posts still get an error.
-				if err != nil && (b.Expected == nil || len(res.Agents) == 0) {
+				res, err := s.postFrom(r.Params["id"], b.Text, b.From, "", b.Reply, use, b.Expected, isOwner, b.Thread, b.Topic)
+				// A partial delivery has already started work. Report the
+				// failed recipients without inviting a retry of the whole post.
+				if err != nil && len(res.Agents) == 0 {
 					return nil, gateway.Conflict("%v", err)
 				}
 				return res, nil

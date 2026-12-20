@@ -1,6 +1,6 @@
 // Package suggest predicts the person's next message (plugin
 // @crewbase/suggest). When an agent completes a turn for a person, a cheap
-// routed model (the "title" route, e.g. DeepSeek Flash) reads the last
+// routed model (the "suggest" route, inheriting "title" by default) reads the last
 // exchange and writes one short message the person would likely send next;
 // the composer shows it as grey ghost text that Tab accepts.
 //
@@ -11,7 +11,7 @@
 // new turn or a new message in the same place drops it.
 //
 // API:    GET /api/sessions/{id}/suggestions → {items: [Suggestion]}
-// Events: "suggestion" {session, thread, seq, text} (text "" = dropped)
+// Events: "suggestion" {session, thread, seq, agent, text} (text "" = dropped)
 // Off:    settings.json "promptSuggestions": false (Settings › 通用)
 package suggest
 
@@ -153,20 +153,28 @@ func (s *Service) publish(sg Suggestion) {
 // automated reports inputs nobody types: routines, workflows, heartbeats,
 // background results and approvals coming back.
 func automated(in agent.Input) bool {
-	return in.Tag != "" || in.From == "heartbeat"
+	return in.Tag != "" || in.From == "heartbeat" || (!in.Logged && strings.HasPrefix(in.Text, "[handover] "))
 }
 
 // onTurnEnd queues a suggestion for a completed turn that answered someone.
 func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
-	if e.Status != "completed" || strings.TrimSpace(e.Text) == "" || automated(e.Input) || e.Session == "" {
+	// The answer may incorporate a correction absorbed after the turn
+	// started. Keep that message last in the prediction transcript.
+	input := e.Input
+	for _, in := range e.Joined {
+		if in.Logged && !automated(in) {
+			input = in
+		}
+	}
+	if e.Status != "completed" || strings.TrimSpace(e.Text) == "" || automated(input) || e.Session == "" {
 		return
 	}
-	p := place{e.Session, e.Input.Thread}
+	p := place{e.Session, input.Thread}
 	s.mu.Lock()
 	gen := s.gen[p]
 	s.mu.Unlock()
 	select {
-	case s.queue <- job{place: p, agent: e.Agent, seq: e.AnswerSeq, gen: gen, input: e.Input, text: e.Text, at: time.Now().Add(settle)}:
+	case s.queue <- job{place: p, agent: e.Agent, seq: e.AnswerSeq, gen: gen, input: input, text: e.Text, at: time.Now().Add(settle)}:
 	default:
 	}
 }
@@ -240,7 +248,7 @@ func (s *Service) generate(ctx context.Context, j job) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	ref, ok := r.RouteForAgent(router.TaskTitle, who)
+	ref, ok := r.RouteForAgent(router.TaskSuggest, who)
 	if !ok {
 		return "", false
 	}
@@ -266,6 +274,7 @@ func (s *Service) generate(ctx context.Context, j job) (string, bool) {
 // in the same place, oldest first: they show how the person writes.
 func earlierMessages(ss *session.Session, thread int64, last string, n int) []string {
 	var out []string
+	channel := ss.Meta().Kind == "channel"
 	skipped := false
 	for e := range ss.Backward() {
 		if len(out) >= n {
@@ -278,7 +287,10 @@ func earlierMessages(ss *session.Session, thread int64, last string, n int) []st
 		if e.Decode(&m) != nil || strings.TrimSpace(m.Text) == "" {
 			continue
 		}
-		if m.Thread != thread && e.Seq != thread {
+		if channel && m.InputID != "" {
+			continue
+		}
+		if m.TopicRoot(e.Seq) != thread && e.Seq != thread {
 			continue
 		}
 		if !skipped && strings.TrimSpace(m.Text) == strings.TrimSpace(last) {
@@ -421,7 +433,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			if ap.Event.Decode(&m) != nil {
 				return
 			}
-			s.drop(place{ap.Session, m.Thread})
+			s.drop(place{ap.Session, m.TopicRoot(ap.Event.Seq)})
 		})
 		c.GoLoop("suggest/writer", kernel.Supervised(s.run))
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)

@@ -34,6 +34,7 @@ type peerEntry struct {
 	instructions string
 	agentID      string
 	sessID       string
+	thread       int64
 	localID      string
 	binPath      string
 	cwd          string
@@ -223,14 +224,14 @@ func (s *Service) RunTurn(ctx context.Context, disp kernel.Dispatcher, a *agent.
 	var stale livePeer
 	if entry != nil && (entry.peer == nil || !entry.peer.alive() ||
 		entry.localID != localID || entry.binPath != info.Path || entry.cwd != ws ||
-		entry.mode != effMode || entry.instructions != instructions ||
+		entry.thread != in.Thread || entry.mode != effMode || entry.instructions != instructions ||
 		hasRewindSince(raw, a.ID(), entry.lastSeq)) {
 		stale = entry.peer
 		entry = nil
 	}
 	fresh := entry == nil
 	if fresh {
-		entry = &peerEntry{agentID: a.ID(), sessID: ss.ID(), localID: localID, binPath: info.Path, cwd: ws, mode: effMode, instructions: instructions}
+		entry = &peerEntry{agentID: a.ID(), sessID: ss.ID(), thread: in.Thread, localID: localID, binPath: info.Path, cwd: ws, mode: effMode, instructions: instructions}
 		s.peers[key] = entry
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -358,7 +359,7 @@ func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, last
 			case session.TypeTurnStart:
 				started = ""
 				var start agentloop.TurnStart
-				if e.Decode(&start) == nil && start.Model.Provider == "local" && start.Model.Model == localID {
+				if e.Decode(&start) == nil && start.Thread == in.Thread && start.Model.Provider == "local" && start.Model.Model == localID {
 					started = start.Input
 				}
 			case session.TypeTurnEnd:
@@ -370,6 +371,7 @@ func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, last
 			}
 		}
 		var history []string
+		var root string
 		var includeAnswer bool
 		limitSeq := turnStartSeq
 		for _, e := range visible {
@@ -384,7 +386,17 @@ func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, last
 				}
 			case session.TypeUserMessage:
 				var m session.UserMessage
-				if e.Decode(&m) == nil && eligible[m.InputID] && m.InputID != in.ID && strings.TrimSpace(m.Text) != "" {
+				if e.Decode(&m) != nil {
+					continue
+				}
+				id := m.Inputs[a.ID()]
+				if id == "" {
+					id = m.InputID
+				}
+				if e.Seq == in.Thread && id != in.ID && !eligible[id] {
+					root = m.Text
+				}
+				if eligible[id] && id != in.ID && strings.TrimSpace(m.Text) != "" {
 					who := "User"
 					if m.From != "" {
 						who = m.From
@@ -393,12 +405,26 @@ func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, last
 				}
 			case session.TypeAssistantMessage:
 				var m session.AssistantMessage
-				if includeAnswer && e.Agent == a.ID() && e.Decode(&m) == nil && m.Model.Provider == "local" && m.Model.Model == localID {
+				if e.Decode(&m) != nil {
+					continue
+				}
+				if e.Seq == in.Thread {
+					root = m.Message.Text()
+				}
+				if includeAnswer && e.Agent == a.ID() && m.Model.Provider == "local" && m.Model.Model == localID {
 					if txt := strings.TrimSpace(m.Message.Text()); txt != "" {
 						history = append(history, "Assistant: "+txt)
 					}
 				}
 			}
+		}
+		// Manual topics and handovers can start under a message that
+		// this CLI never answered. Quote just that explicitly selected root.
+		if text := strings.TrimSpace(root); text != "" {
+			if r := []rune(text); len(r) > 1200 {
+				text = string(r[:1200]) + "…"
+			}
+			sections = append(sections, fmt.Sprintf("[Topic root, quoted for context] %q", text))
 		}
 		if len(history) > 12 {
 			history = history[len(history)-12:]
@@ -414,7 +440,18 @@ func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, last
 		// Warm peer: surface any injected context (e.g. directory change) or
 		// channel peer messages recorded since this CLI peer's last turn.
 		var delta []string
+		threads := map[string]int64{}
 		for _, e := range visible {
+			// A peer's turn can straddle lastSeenSeq.
+			switch e.Type {
+			case session.TypeTurnStart:
+				var start agentloop.TurnStart
+				if e.Decode(&start) == nil {
+					threads[e.Agent] = start.Thread
+				}
+			case session.TypeTurnEnd:
+				delete(threads, e.Agent)
+			}
 			if e.Seq <= lastSeenSeq {
 				continue
 			}
@@ -423,14 +460,14 @@ func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, last
 			}
 			switch e.Type {
 			case session.TypeInject:
-				if e.Agent == "" || e.Agent == a.ID() {
+				if e.Agent == "" || (e.Agent == a.ID() && threads[e.Agent] == in.Thread) {
 					var inj session.InjectData
 					if e.Decode(&inj) == nil && strings.TrimSpace(inj.Text) != "" {
 						delta = append(delta, strings.TrimSpace(inj.Text))
 					}
 				}
 			case session.TypeAssistantMessage:
-				if e.Agent != "" && e.Agent != a.ID() {
+				if e.Agent != "" && e.Agent != a.ID() && threads[e.Agent] == in.Thread {
 					var m session.AssistantMessage
 					if e.Decode(&m) == nil && strings.TrimSpace(m.Message.Text()) != "" {
 						delta = append(delta, fmt.Sprintf("[%s]: %s", e.Agent, strings.TrimSpace(m.Message.Text())))

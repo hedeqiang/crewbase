@@ -5,6 +5,7 @@ import { AddProviderDialog } from "./AddProvider";
 import { MagpieModelsDialog, ModelCatalog } from "./ModelSources";
 import { useEffect, useMemo, useState } from "react";
 import { FilterSearch } from "../FilterSearch";
+import { useModelList } from "./ModelList";
 import { Bot, Copy, KeyRound, Plus, RefreshCw, RotateCcw, Terminal } from "lucide-react";
 import { Head } from "./Head";
 import { API, type AgentView, type LocalAgentInfo, type ModelInfo, type ProviderView, type UserProvider } from "../../api";
@@ -98,6 +99,11 @@ export function Models() {
       ? sw.models
       : cur.models.filter((m) => m.enabled !== false)
     : [];
+
+  // Keep the current provider's filters while the add/edit page is open.
+  const modelList = useModelList(listed);
+  const clearList = modelList.clear;
+  useEffect(clearList, [curId, clearList]);
 
   const flip = async (m: ModelInfo) => {
     if (!cur) return;
@@ -256,6 +262,7 @@ export function Models() {
                 exhausted={exhaustedOf(cur)}
                 isExhausted={isEx(cur)}
                 listed={listed}
+                modelList={modelList}
                 editingList={editingList}
                 swBusy={swBusy}
                 onToggleEditList={() => setEditingList((v) => !v)}

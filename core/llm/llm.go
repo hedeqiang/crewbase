@@ -52,6 +52,9 @@ type ToolResult struct {
 
 // Part is one piece of a message.
 type Part struct {
+	// SourceSeq identifies a projected channel message even when adjacent
+	// user messages share one role. It is local to request construction.
+	SourceSeq  int64       `json:"-"`
 	Type       string      `json:"type"` // text | thinking | tool_call | tool_result | attachment
 	Text       string      `json:"text,omitempty"`
 	ToolCall   *ToolCall   `json:"toolCall,omitempty"`

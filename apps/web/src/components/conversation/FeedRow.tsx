@@ -73,7 +73,7 @@ export const FeedRow = memo(function FeedRow({ it, agent, agent2, showModel }: {
     case "bg":
       return <BgCard it={it} agent={agent} />;
     case "approval":
-      return <ApprovalCard it={it} agent={agent} />;
+      return <div data-seq={it.id}><ApprovalCard it={it} agent={agent} /></div>;
     case "switch": {
       const reason = t((`chat.reason.${it.reason}` as Key) in REASONS ? (`chat.reason.${it.reason}` as Key) : "chat.reason.other");
       return (

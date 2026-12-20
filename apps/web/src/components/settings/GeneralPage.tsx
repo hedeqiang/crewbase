@@ -51,6 +51,9 @@ function SuggestRow() {
   const on = useStore((s) => s.profile.promptSuggestions !== false);
   return (
     <Row title={t("set.suggest")} desc={t("set.suggestDesc")}>
+      <button className="btn sm" type="button" onClick={() => setState({ settings: "models", modelsTab: "routing" })}>
+        {t("rt.pickModel")}
+      </button>
       <button className="tg" type="button" role="switch" aria-checked={on} aria-label={t("set.suggest")} onClick={() => void setPromptSuggestions(!on).catch((e: unknown) => toastError(e))} />
     </Row>
   );

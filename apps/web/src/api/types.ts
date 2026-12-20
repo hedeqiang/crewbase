@@ -42,6 +42,7 @@ export interface Input {
   model?: ModelRef;
   front?: boolean;
   logged?: boolean;
+  thread?: number;
   resumed?: boolean;
   /** 排队: waits for the running turn to end (else it joins it at the next step) */
   queue?: boolean;
@@ -54,7 +55,7 @@ export interface AgentView {
    *  shows its own wording for the seeded primary (lib/primaryAgent.ts) */
   serverName?: string;
   id: string;
-  /** session a waiting status concerns (approval / takeover) */
+  /** session a running or waiting status concerns */
   statusSession?: string;
   name: string;
   role?: string;

@@ -31,13 +31,21 @@ type UserMessage struct {
 	// Thread is the seq of the topic (话题) this message belongs to in a
 	// channel: posted inside the topic, or a handover made in it.
 	Thread int64 `json:"thread,omitempty"`
-	// Topic: this message opens a topic (a channel message that @mentions
-	// members); its own seq is the topic's root.
+	// Topic explicitly opens a channel topic at this message's seq.
 	Topic bool `json:"topic,omitempty"`
 	// Use: what the person picked with / for this message (a skill, a
 	// family of tools). A skill's instructions are recorded in Text, so the
 	// model request can be rebuilt from the log.
 	Use []Invoke `json:"use,omitempty"`
+}
+
+// TopicRoot identifies where a channel message was posted, including
+// the opening message, which has no thread field of its own.
+func (m UserMessage) TopicRoot(seq int64) int64 {
+	if m.Topic {
+		return seq
+	}
+	return m.Thread
 }
 
 // Invoke is one / pick: Kind "skill" (Text holds its instructions),
@@ -637,6 +645,10 @@ func (c *projCache) projectEvent(e Event, agent string, names map[string]string,
 			text += "\n" + StoppedNote
 		}
 		c.appendUser(text)
+		if m.Topic || m.Thread > 0 || len(m.Inputs) > 0 {
+			parts := c.msgs[len(c.msgs)-1].Parts
+			parts[len(parts)-1].SourceSeq = e.Seq
+		}
 		// Attachments follow the text of the same user message; only
 		// the addressed agent gets them (they live in its workspace).
 		if len(m.Attachments) > 0 && (m.To == "" || m.To == agent) {

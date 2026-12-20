@@ -144,7 +144,9 @@ const ChannelRow = memo(function ChannelRow({ m, ch, summary, unread, selected }
   const snip = useSnippet(m.id, summary);
   const owner = useStore((s) => (ch ? s.agents[ch.owner] : undefined));
   const who = useStore((s) => (snip?.agent ? s.agents[snip.agent]?.name : undefined));
-  const topic = summary?.topic;
+  // A channel already has a name. Its initial generated summary can be
+  // days older than the most recent message shown by the timestamp.
+  const topic = !snip?.text && summary?.topic;
   return (
     <div className="cirow">
       <button className={"ci" + (ch?.state === "archived" ? " arch" : "") + (unread ? " unread" : "")} data-session={m.id} type="button" aria-current={selected} onClick={() => openSession(m.id)} onContextMenu={(e) => openRowMenu(e, { kind: "channel", meta: m })}>
@@ -232,7 +234,7 @@ export function SessionList() {
         const br = channels[b.id]?.state === "archived" ? 1 : 0;
         return ar - br || upd(b.id, b.created).localeCompare(upd(a.id, a.created));
       });
-    for (const m of chs) if (match(m.title, m.folder, summaries[m.id]?.topic)) get(m.folder ?? "").channels.push(m);
+    for (const m of chs) if (match(m.title, m.folder, summaries[m.id]?.topic, summaries[m.id]?.last?.text)) get(m.folder ?? "").channels.push(m);
     // empty folders the person created stay visible (not while searching)
     if (!ql) for (const f of savedFolders) get(f);
     // ungrouped first, then folders alphabetically
@@ -332,12 +334,23 @@ export function SessionList() {
             value={q}
             onChange={(e) => { setQ(e.target.value); setSearchFolders({}); }}
             onKeyDown={(e) => {
-              if (!isComposing(e) && e.key === "Escape" && q) {
+              if (isComposing(e) || !q) return;
+              if (e.key === "Enter" && q.trim()) {
+                const matches = groups.flatMap(([, g]) => [...g.channels.map((m) => m.id), ...g.agents.map((a) => a.session)]);
+                if (primary) matches.unshift(primary.session);
+                if (matches.length === 1) {
+                  e.preventDefault();
+                  openSession(matches[0]);
+                }
+              }
+              if (e.key === "Escape") {
                 e.preventDefault();
+                e.stopPropagation();
                 setQ("");
               }
             }}
             placeholder={t("list.search")}
+            aria-label={t("list.search")}
           />
           {q && (
             <button className="ix" type="button" aria-label={t("mc.clear")} onClick={() => setQ("")}>

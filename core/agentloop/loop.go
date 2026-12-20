@@ -335,7 +335,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	l.cur.Store(a.ID(), in)
 	defer l.cur.Delete(a.ID())
 	a.SetCurrent(in.ID, cancel)
-	a.SetStatus(agent.StatusRunning, "")
+	a.SetStatusIn(agent.StatusRunning, "", in.Session)
 	defer func() {
 		a.SetCurrent("", nil)
 		cancel()
@@ -445,14 +445,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			}
 		}
 	} else if in.Logged {
-		// recorded when it was posted; if it waited in the queue while the
-		// conversation went on, say again which message this turn answers
-		if note := focusNote(ss, a.ID(), in.ID); note != "" {
-			if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: FocusTag, Text: note}); err != nil {
-				finish(TurnEnd{Status: "failed", Error: err.Error()})
-				return
-			}
-		}
+		// Already recorded. Wait for the initial joins before refocusing.
 	} else if in.Tag == GreetingTag {
 		// an instruction to the agent, not something the person said
 		if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: GreetingTag, Text: in.Text}); err != nil {
@@ -477,6 +470,14 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	// lose its prompt on a warm peer and mix authorization boundaries.
 	if localTarget == "" && !in.Resumed {
 		l.join(ctx, a, ss, in, &joined)
+		if in.Logged {
+			if note := focusNote(ss, a.ID(), in.ID); note != "" {
+				if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: FocusTag, Text: note}); err != nil {
+					finish(TurnEnd{Status: "failed", Error: err.Error()})
+					return
+				}
+			}
+		}
 	}
 	nameChat(a, in.Text)
 	if localTarget != "" {
@@ -892,6 +893,7 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 			}
 		}
 		if xp.Logged {
+			*joined = append(*joined, *xp)
 			n++
 		} else if _, err := recordUserMessage(ss, a.ID(), *xp, in.ID); err != nil {
 			l.c.Log().Warn("join: failed to record user message", "agent", a.ID(), "session", ss.ID(), "input", xp.ID, "err", err)

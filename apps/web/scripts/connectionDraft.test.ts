@@ -3,7 +3,16 @@ import assert from "node:assert/strict";
 import { enableTsResolve } from "./test-resolve.mjs";
 
 enableTsResolve();
-const { initialForm, parsedDraft } = await import("../src/components/settings/datasources/connectionDraft.ts");
+const { initialForm, parsedDraft, changedConnection, emptyDriverDraft } = await import("../src/components/settings/datasources/connectionDraft.ts");
+
+test("switching empty drivers is safe, but drafts on inactive drivers need discard confirmation", () => {
+  const f = initialForm(null, "sqlite");
+  const mysql = emptyDriverDraft("mysql");
+  assert.equal(changedConnection(f, null, { mysql }), false);
+  assert.equal(changedConnection({ ...f, name: "local data" }, null, {}), true);
+  assert.equal(changedConnection(f, null, { mysql: { ...mysql, database: "archive" } }), true);
+  assert.equal(changedConnection(f, null, { sqlite: { ...emptyDriverDraft("sqlite"), url: "old" } }), false);
+});
 
 test("parsing replaces engine-specific data and clears the pasted URI", () => {
   const previous = {

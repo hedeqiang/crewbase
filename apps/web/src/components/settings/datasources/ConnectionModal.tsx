@@ -10,7 +10,7 @@ import { Dialog, DialogTitle } from "../../Dialog";
 import { DEFAULT_PORT, DRIVERS, ENVS } from "./util";
 import { TargetField } from "./TargetField";
 import { errCode, errMsg, errStatus } from "../../../lib/errors";
-import { driverPart, emptyDriverDraft, initialForm, parsedDraft, type ConnForm, type DriverDraft } from "./connectionDraft";
+import { changedConnection, driverPart, emptyDriverDraft, initialForm, parsedDraft, type ConnForm, type DriverDraft } from "./connectionDraft";
 
 export function ConnectionModal({
   initial,
@@ -24,7 +24,6 @@ export function ConnectionModal({
   onSaved: (ds: DataSourceView) => void;
 }) {
   const [f, setF] = useState<ConnForm>(() => initialForm(initial, presetDriver));
-  const [pristine] = useState(() => JSON.stringify(initialForm(initial, presetDriver)));
   const [uriState, setUriState] = useState<"idle" | "parsing" | "parsed" | Key>("idle");
   const parsing = uriState === "parsing";
   const uriError = uriState === "idle" || uriState === "parsed" || uriState === "parsing" ? "" : t(uriState);
@@ -52,9 +51,8 @@ export function ConnectionModal({
 
   const pendingURI = !!f.uri.trim();
   const validPort = Number.isInteger(f.port) && f.port > 0 && f.port <= 65535;
-  const dirty = JSON.stringify(f) !== pristine;
-
-  const canClose = () => (dirty ? confirmDialog({ text: t("ds.form.discardConfirm"), danger: true }) : true);
+  const canClose = () => changedConnection(f, initial, draftsRef.current)
+    ? confirmDialog({ text: t("ds.form.discardConfirm"), danger: true }) : true;
 
   const requestClose = async () => {
     if (await canClose()) onClose();

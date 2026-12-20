@@ -1,0 +1,43 @@
+/* the pane */
+.topicpane { flex: none; position: relative; width: min(440px, 44%); min-width: 340px; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); }
+.tphead { flex: none; display: flex; align-items: center; gap: 8px; height: 60px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); font-size: var(--fs-12); color: var(--muted); }
+.tphead b { color: var(--text); font-size: var(--fs-15); font-weight: 600; }
+.tpheading { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.tpheading > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tphead > svg { flex: none; color: var(--accent-text); }
+.tphead .ix { flex: none; width: 32px; height: 32px; }
+.topicpane .composer .channel-plan { color: var(--accent-text); }
+.topicpane .composer:focus-within { border-color: var(--accent); }
+.topicpane .feed { padding: 16px 16px 12px; gap: 16px; }
+.topicpane .tprow .mh { width: 100%; align-items: center; min-height: 28px; }
+.topicpane .tprow .mh .msgacts { margin: -4px 0 -4px auto; flex: none; }
+.topicpane .cwrap { padding: 4px 12px 12px; }
+.tpmissing { flex: 1; display: grid; place-items: center; padding: 24px; font-size: var(--fs-13); }
+
+/* the line under the root: "3 条回复" with a rule, then the thread */
+.topicpane .sysgrp:has(> .sys.topic) { align-self: stretch; width: auto; max-width: none; margin: 0; padding: 0; }
+.topicpane .sys.topic { display: flex; align-items: center; gap: 10px; width: 100%; max-width: none; margin: 0; padding: 0; color: var(--muted); font-size: var(--fs-12); }
+.topicpane .sys.topic::after { content: ""; flex: 1; height: 1px; background: var(--border2); }
+
+/* a thread reads lighter than the feed: no per-turn stats, actions on hover */
+.topicpane .replystats { display: none; }
+.topicpane .m-agent .msgacts { opacity: 0; transition: opacity var(--dur-hover) ease; }
+.topicpane .m-agent:hover .msgacts, .topicpane .m-agent .msgacts:focus-within, .topicpane .m-agent .msgacts:has(.mact.on) { opacity: 1; }
+
+/* too narrow for the feed and the topic side by side (a small window, or
+   the side panel open beside them): the topic covers the feed */
+@container chmain (max-width: 760px) {
+  .topicpane { position: absolute; inset: 0; z-index: var(--z-drawer); width: auto; min-width: 0; border-left: 0; }
+}
+
+@media (hover: none) {
+  .topicpane .m-agent .msgacts { opacity: 1; }
+}
+
+.tpback { display: none; }
+@container chmain (max-width: 760px) {
+  .tphead { padding-inline: 6px 12px; gap: 12px; }
+  .tphead > :is(svg, .ix, .tcppl) { display: none; }
+  .tpback { display: flex; align-items: center; gap: 2px; height: 44px; padding-inline: 4px 8px; font-size: var(--fs-13); color: var(--accent-text); }
+  .topicpane .m-agent .msgacts { opacity: 1; }
+}

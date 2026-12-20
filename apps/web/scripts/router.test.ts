@@ -67,5 +67,7 @@ test("a channel's open topic is part of the address", () => {
   assert.equal(format({ view: "chat", session: "ch1", topic: 27 }), "#/c/ch1?topic=27");
   assert.equal(parse("#/c/ch1?topic=27")?.topic, 27);
   assert.equal(parse("#/c/ch1?topic=x")?.topic, undefined);
+  assert.equal(parse("#/c/ch1?topic=0")?.topic, undefined);
+  assert.equal(parse("#/c/ch1?topic=9007199254740992")?.topic, undefined);
   assert.equal(parse("#/c/ch1")?.topic, undefined);
 });

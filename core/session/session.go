@@ -1159,7 +1159,7 @@ func (s *Store) DeleteFork(id string) error {
 // channel topic a message or turn is in.
 func renumber(e Event, at func(int64) int64) any {
 	switch e.Type {
-	case TypeTurnStart:
+	case TypeTurnStart, "channel/handover":
 		var t struct {
 			Thread int64 `json:"thread"`
 		}

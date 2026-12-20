@@ -280,7 +280,7 @@ export const API = {
   channel: (id: string) => api<ChannelView>("GET", `/api/channels/${enc(id)}`),
   createChannel: (b: { name: string; members: string[]; folder?: string; handoverConfirm?: boolean; template?: string }) => api<ChannelView>("POST", "/api/channels", b),
   patchChannel: (id: string, b: { handoverConfirm: boolean }) => api<ChannelView>("PATCH", `/api/channels/${enc(id)}`, b),
-  /** thread: post in the topic (话题) of that message (its seq). The reply's
+  /** topic: start a topic. thread: post under a message by seq. The reply's
    *  seq is the message's when it was recorded as posted, and thread the
    *  topic it went to (its own seq when it opened one). */
   postChannel: (id: string, text: string, reply?: Quote, use?: SlashPick[], expectedRecipients?: string[], thread?: number) =>

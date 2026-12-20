@@ -690,8 +690,8 @@ function WorkspaceMemory({ tabs }: { tabs: ReactNode }) {
               <>
                 {!data && !err && <Skeleton kind="rows" />}
                 {err && <EmptyState icon={<Brain size={18} />} title={t("memp.loadFailed")} desc={err} action={<button className="btn" type="button" onClick={load}>{t("common.retry")}</button>} />}
-                {data && rows.length === 0 && <MemoryEmptyGuide />}
-                {data && rows.length > 0 && scopeRows.length === 0 && (
+                {data && !hasFilters && rows.length === 0 && <MemoryEmptyGuide />}
+                {data && scope.kind !== "all" && !hasSubFilters && scopeRows.length === 0 && (
                   <EmptyState
                     compact
                     icon={scope.kind === "team" ? <Users size={18} /> : <Brain size={18} />}
@@ -699,7 +699,7 @@ function WorkspaceMemory({ tabs }: { tabs: ReactNode }) {
                     desc={scope.kind === "team" ? t("memp.emptyTeamDesc") : t("memp.agentEmptyMainDesc")}
                   />
                 )}
-                {data && scopeRows.length > 0 && shown.length === 0 && (
+                {data && hasSubFilters && shown.length === 0 && (
                   <EmptyState
                     compact
                     icon={<Search size={18} />}

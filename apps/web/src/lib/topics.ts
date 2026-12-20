@@ -1,6 +1,5 @@
-// 话题 (topics) in a channel, Lark style: a message that @mentions members
-// (or any message someone answered "in topic") gathers what follows from it
-// in its own thread, and the main feed shows one card for it.
+// Explicit topics (话题) and messages someone answered "in topic" gather replies
+// in their own thread. The main feed shows one card per topic.
 //
 // The daemon marks where things go (features/channel):
 //  - message/user `topic: true`: this message opens a topic (its seq is the root);
@@ -14,6 +13,12 @@ import type { SessionEvent } from "../api/types";
 
 /** A topic's composer key (its draft, quote, options and suggestion). */
 export const topicKey = (session: string, root: number) => `${session}#t${root}`;
+
+/** Use the same first line in the topic pane and the channel index. */
+export function topicTitle(root?: SessionEvent): string {
+  const text = root?.type === "message/assistant" ? textOf(root.data ?? {}).text : root?.data?.text;
+  return typeof text === "string" ? text.trim().split(/\r?\n/, 1)[0].trim() : "";
+}
 
 /** Inputs the daemon writes on a person's or agent's behalf (projection.ts). */
 const INJECTED = /^\[(handover|reassigned|resumed|Approved|Not approved|Approval not given|Crewbase restarted)\]/;
@@ -40,7 +45,7 @@ export interface TopicInfo {
   rootKind: "user" | "agent";
   /** the agent of an agent root */
   rootAgent?: string;
-  /** the root opened it (a person's @mention): its delivery is the topic's.
+  /** the root opened it (sent as a topic): its delivery is the topic's.
    *  Unset for a message answered in topic later, delivered in the main feed. */
   opened: boolean;
   /** messages in it, not counting the root (people's messages and agents' answers) */
@@ -49,12 +54,13 @@ export interface TopicInfo {
   people: TopicPerson[];
   /** the latest message (unset until someone replies) */
   last?: TopicReply;
-  /** the latest two messages, oldest first: what the card quotes */
+  /** Preview the three newest visible replies, in conversation order. */
   recent: TopicReply[];
   /** agents whose turn in it is open */
   working: string[];
-  /** where a message without @ goes: the to + also of its latest person's
-   *  message (the root included), or the agent of an agent root */
+  /** pending input id → agent, including handovers waiting for a turn */
+  queued: Map<string, string>;
+  /** Default recipients after the latest human message or handover. */
   agents: string[];
   /** approval cards waiting in it */
   waiting: number;
@@ -101,7 +107,7 @@ interface SplitState {
 const cache = new WeakMap<SessionEvent, SplitState>();
 const EMPTY: SessionEvent[] = [];
 
-function textOf(d: { message?: { parts?: { type: string; text?: string }[] } }): { text: string; narration: boolean } {
+export function textOf(d: { message?: { parts?: { type: string; text?: string }[] } }): { text: string; narration: boolean } {
   let text = "";
   let narration = false;
   for (const p of d.message?.parts ?? []) {
@@ -158,7 +164,7 @@ function advance(st: SplitState, events: SessionEvent[]) {
   const info = (root: number): TopicInfo => {
     const cur = st.topics.get(root)!;
     if (owned.has(cur)) return cur;
-    const next = own({ ...cur, people: cur.people.slice(), working: cur.working.slice(), agents: cur.agents.slice() });
+    const next = own({ ...cur, people: cur.people.slice(), working: cur.working.slice(), queued: new Map(cur.queued), agents: cur.agents.slice() });
     topics().set(root, next);
     return next;
   };
@@ -206,6 +212,7 @@ function advance(st: SplitState, events: SessionEvent[]) {
       people: [],
       recent: [],
       working: [],
+      queued: new Map(),
       failed: [],
       agents: agentRoot ? (r?.agent ? [r.agent] : []) : recipients(r?.data ?? {}),
       waiting: 0,
@@ -271,6 +278,9 @@ function advance(st: SplitState, events: SessionEvent[]) {
       case "approval/decided":
         root = threadIn(d) ?? st.approvals.get(d.callId) ?? (agent ? st.busy.get(agent) : undefined);
         break;
+      case "turn/end":
+        root = st.inputs.get(d.input) ?? st.busy.get(agent);
+        break;
       case "notice":
         root = threadIn(d) ?? (d.rejectedInput ? st.inputs.get(d.rejectedInput) : undefined) ?? (agent ? st.busy.get(agent) : undefined);
         break;
@@ -303,13 +313,14 @@ function advance(st: SplitState, events: SessionEvent[]) {
       switch (e.type) {
         case "message/user": {
           for (const id of Object.values(d.inputs ?? {})) if (typeof id === "string" && id) st.inputs.set(id, root);
+          // Internal reports arrive on claim, sometimes after a newer @.
+          const text = String(d.text ?? "");
+          if (d.inputId || INJECTED.test(text) || (BG_FROM.has(d.from ?? "") && /^\[[^\]]+\]/.test(text))) break;
           const to = recipients(d);
           if (to.length) it.agents = to;
-          const text = String(d.text ?? "");
-          if (INJECTED.test(text) || (BG_FROM.has(d.from ?? "") && /^\[[^\]]+\]/.test(text))) break;
           it.replies++;
           it.last = { seq: e.seq, from: d.from || undefined, text, time: e.time };
-          it.recent = [...it.recent, it.last].slice(-2);
+          it.recent = [...it.recent, it.last].slice(-3);
           addPerson(it, { human: d.from ?? "" });
           break;
         }
@@ -321,17 +332,35 @@ function advance(st: SplitState, events: SessionEvent[]) {
           if (narration) break;
           it.replies++;
           it.last = { seq: e.seq, agent, text, time: e.time };
-          it.recent = [...it.recent, it.last].slice(-2);
+          it.recent = [...it.recent, it.last].slice(-3);
           break;
         }
+        case "channel/handover":
+          if (typeof d.to === "string" && d.to) it.agents = [d.to];
+          break;
+        case "input/queued":
+          if (agent && d.id) it.queued.set(d.id, agent);
+          break;
+        case "input/claimed":
+        case "input/cancelled":
+          it.queued.delete(d.id);
+          break;
+        case "notice":
+          if (d.rejectedInput) {
+            it.queued.delete(d.rejectedInput);
+            if (agent && !it.failed.includes(agent)) it.failed = [...it.failed, agent];
+          }
+          break;
         case "turn/start":
+          it.queued.delete(d.input);
           if (agent && !it.working.includes(agent)) it.working.push(agent);
           if (agent) it.failed = it.failed.filter((x) => x !== agent);
           break;
         case "turn/end":
+          it.queued.delete(d.input);
           if (agent) {
             it.working = it.working.filter((x) => x !== agent);
-            if (d.status === "failed" && !it.failed.includes(agent)) it.failed = [...it.failed, agent];
+            if (["failed", "rejected", "blocked"].includes(d.status) && !it.failed.includes(agent)) it.failed = [...it.failed, agent];
           }
           break;
         case "subagent/spawned":
@@ -346,7 +375,7 @@ function advance(st: SplitState, events: SessionEvent[]) {
           break;
       }
     }
-    if (e.type === "turn/end" && agent && st.busy.has(agent)) setBusy(agent, undefined);
+    if (e.type === "turn/end" && agent && st.busy.get(agent) === root) setBusy(agent, undefined);
   }
   st.len = events.length;
   st.last = events[events.length - 1];

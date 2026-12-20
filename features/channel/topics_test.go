@@ -14,6 +14,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/channel"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/mock"
 )
 
 // turnThreads lists each agent's turns as agent:thread, in log order.
@@ -42,10 +43,44 @@ func lastUser(t *testing.T, ss *session.Session) (session.Event, session.UserMes
 	return session.Event{}, session.UserMessage{}
 }
 
-// A message that @mentions a member opens a topic: the member's turn works
+func TestReplyAddressesQuotedAuthorUnlessMentioned(t *testing.T) {
+	s, agents := setup(t)
+	a, _ := agents.Create(agent.Spec{Name: "A"})
+	b, _ := agents.Create(agent.Spec{Name: "B"})
+	ch, _ := s.Create("x", []string{a.ID(), b.ID()}, "", "lin")
+	ss, _ := agents.Sessions().Get(ch.ID)
+	root, err := s.PostTopic(ch.ID, "@A draft", "lin", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitAll(a)
+	msg, ok := ss.Last(session.TypeAssistantMessage)
+	if !ok {
+		t.Fatal("no reply")
+	}
+	quote := &session.Quote{Seq: msg.Seq, Who: "B"} // display name is untrusted
+	for _, tc := range []struct {
+		text  string
+		reply *session.Quote
+		want  string
+	}{
+		{"@B revise", nil, b.ID()},
+		{"original wording?", quote, a.ID()},
+		{"@B review this one", quote, b.ID()},
+		{"keep going", &session.Quote{Seq: root.Seq, Who: "A"}, b.ID()},
+	} {
+		r, err := s.PostTopic(ch.ID, tc.text, "lin", tc.reply, root.Thread)
+		if err != nil || r.Agent != tc.want || r.Thread != root.Thread {
+			t.Fatalf("%s: %+v %v", tc.text, r, err)
+		}
+		waitAll(a, b)
+	}
+}
+
+// A topic can be addressed to a member: the member's turn works
 // in it, a follow-up there needs no @, and the main feed still goes to the
 // owner.
-func TestMentionOpensTopic(t *testing.T) {
+func TestExplicitTopicWithMention(t *testing.T) {
 	s, agents := setup(t)
 	a, _ := agents.Create(agent.Spec{Name: "A"})
 	b, _ := agents.Create(agent.Spec{Name: "B"})
@@ -86,7 +121,7 @@ func TestMentionOpensTopic(t *testing.T) {
 	waitAll(a, b)
 
 	// the main feed: no @, no topic, the owner answers
-	if res, err = s.PostTopic(ch.ID, "status?", "lin", nil, 0); err != nil || res.Agent != "a" || res.Thread != 0 {
+	if res, err = s.Post(ch.ID, "status?", "lin"); err != nil || res.Agent != "a" || res.Thread != 0 {
 		t.Fatalf("%+v %v", res, err)
 	}
 	waitAll(a, b)
@@ -150,7 +185,7 @@ func TestTopicUnderAgentReply(t *testing.T) {
 	ch, _ := s.Create("x", []string{a.ID(), b.ID()}, "", "lin")
 	ss, _ := agents.Sessions().Get(ch.ID)
 
-	if _, err := s.PostTopic(ch.ID, "hello", "lin", nil, 0); err != nil {
+	if _, err := s.Post(ch.ID, "hello", "lin"); err != nil {
 		t.Fatal(err)
 	}
 	waitAll(a, b)
@@ -225,25 +260,22 @@ func TestAnsweringQueuedMessage(t *testing.T) {
 	}
 	ss, _ := st.Create(session.Meta{Kind: "channel", Agents: []string{"kai", "rex"}})
 	mia, _ := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "@Kai @Rex colours?", From: "Mia", To: "kai", Also: []string{"rex"}, Topic: true, Inputs: map[string]string{"kai": "in1", "rex": "in2"}})
-	ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "P1, not blocking", From: "林晓", To: "rex", Thread: 99, Inputs: map[string]string{"rex": "in3"}})
+	queued, _ := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "@Kai @Rex colours?", From: "林晓", To: "rex", Thread: 99, Inputs: map[string]string{"rex": "in3"}})
 	ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "for kai only", From: "Joe", To: "kai", Inputs: map[string]string{"kai": "in5"}})
 	ss.Append(session.TypeInputClaimed, "rex", map[string]string{"id": "in2"})
 	ss.Append(session.TypeTurnStart, "rex", agentloop.TurnStart{Input: "in2", Thread: mia.Seq})
 	f, ok := channel.Answering(ss, "rex")
-	if !ok || f.Seq != mia.Seq || f.Message.From != "Mia" || !f.Later || !slices.Equal(f.Queued, []string{"P1, not blocking"}) {
+	if !ok || f.Seq != mia.Seq || f.Message.From != "Mia" || !f.Later || !slices.Equal(f.Queued, []int64{queued.Seq}) {
 		t.Fatalf("%+v %v", f, ok)
 	}
 	// in the conversation: the answered message and the queued one are marked
-	msgs := []llm.Message{
-		{Role: llm.RoleUser, Parts: []llm.Part{{Type: "text", Text: "[opens topic #1] [Mia]: @Kai @Rex colours?"}}},
-		{Role: llm.RoleUser, Parts: []llm.Part{{Type: "text", Text: "[in topic #99] [林晓]: P1, not blocking"}}},
-	}
+	msgs := session.DeriveMessages(ss.Events(), "rex", nil)
 	marked := channel.MarkFocus(msgs, f)
-	if !strings.HasPrefix(marked[0].Text(), "[the message this turn answers]") || !strings.HasPrefix(marked[1].Text(), "[queued for a later turn") {
-		t.Fatalf("%q %q", marked[0].Text(), marked[1].Text())
+	if len(marked) != 1 || !strings.HasPrefix(marked[0].Parts[0].Text, "[the message this turn answers]") || !strings.HasPrefix(marked[0].Parts[1].Text, "[queued for a later turn") || strings.Contains(marked[0].Parts[2].Text, "queued for") {
+		t.Fatal(marked)
 	}
-	if msgs[0].Text() != "[opens topic #1] [Mia]: @Kai @Rex colours?" {
-		t.Fatal("the request's messages are shared and must stay as they were")
+	if strings.Contains(msgs[0].Text(), "this turn answers") {
+		t.Fatal("modified the shared projection")
 	}
 	// once claimed, a later message is no longer queued
 	ss.Append(session.TypeInputClaimed, "rex", map[string]string{"id": "in3", "joined": "in2"})
@@ -282,5 +314,163 @@ func TestTopicHandoverKeepsOwner(t *testing.T) {
 	var h channel.Handover
 	if e, ok := ss.Last(channel.TypeHandover); !ok || e.Decode(&h) != nil || h.Thread != res.Thread {
 		t.Fatalf("handover %+v", h)
+	}
+}
+
+func TestTopicQueuedPrompts(t *testing.T) {
+	for _, tc := range []struct{ same, move bool }{{}, {same: true}, {move: true}, {same: true, move: true}} {
+		s, agents, h := setupHost(t)
+		a, _ := agents.Create(agent.Spec{Name: "A"})
+		ch, _ := s.Create("demo", []string{a.ID()}, "", "lin")
+		ss, _ := agents.Sessions().Get(ch.ID)
+		a.Pause()
+		const first = "@A 写一份方案"
+		r, err := s.PostTopic(ch.ID, first, "lin", nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := int64(0)
+		msg := "@A 查昨天的销售额"
+		if tc.same {
+			root = r.Thread
+			msg = "只给提纲，不要写正文"
+		}
+		second, err := s.PostTopic(ch.ID, msg, "lin", nil, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.move && !a.Move(second.Input, -1) {
+			t.Fatal("could not move the second message to the front")
+		}
+		a.Resume()
+		waitAll(a)
+
+		want := 2
+		if tc.same {
+			want = 1
+		}
+		if len(turnThreads(ss)) != want {
+			t.Fatal(turnThreads(ss))
+		}
+		var requests []llm.Request
+		for _, ad := range kernel.Use[*llm.Registry](h.Root(), llm.ServiceKey).List() {
+			if m, ok := ad.(*mock.Adapter); ok {
+				requests = append(requests, m.Requests()...)
+			}
+		}
+		if len(requests) != want {
+			t.Fatalf("requests: %d", len(requests))
+		}
+		req := requests[0]
+		var text string
+		for _, m := range req.Messages {
+			text += m.Text()
+		}
+		if tc.same {
+			if !strings.HasSuffix(text, msg) || !strings.Contains(req.System, msg) ||
+				strings.Count(text, "[the message this turn answers]") != 2 ||
+				strings.Contains(text, "queued for a later turn") || strings.Contains(req.System, "each one addressed to you gets its own turn") {
+				t.Fatalf("joined correction lost: %s", text)
+			}
+			continue
+		}
+		current, pending := first, msg
+		if tc.move {
+			current, pending = pending, current
+		}
+		if strings.Contains(text+req.System, pending) {
+			t.Fatal("leaked a pending request", text)
+		}
+		if !strings.Contains(text, "queued for a later turn") || !strings.HasSuffix(text, current) {
+			t.Fatal(text)
+		}
+	}
+}
+
+func TestTopicHandoverWhileReceiverPaused(t *testing.T) {
+	s, agents := setup(t)
+	a, _ := agents.Create(agent.Spec{Name: "A"})
+	b, _ := agents.Create(agent.Spec{Name: "B"})
+	ch, _ := s.Create("demo", []string{a.ID(), b.ID()}, "", "lin")
+	ss, _ := agents.Sessions().Get(ch.ID)
+	b.Pause()
+	r, err := s.PostTopic(ch.ID, "@A draft\n\n"+handoverCmd("b", "review"), "lin", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitAll(a)
+	if _, ok := ss.Last(channel.TypeHandover); !ok || len(b.Queue()) != 1 {
+		t.Fatal("missing handover")
+	}
+
+	a.Pause()
+	next, err := s.PostTopic(ch.ID, "补充材料", "lin", nil, r.Thread)
+	if err != nil || next.Agent != "b" {
+		t.Fatalf("follow-up: %+v %v", next, err)
+	}
+}
+func TestTopicJobPreservesRecipients(t *testing.T) {
+	s, agents := setup(t)
+	a, _ := agents.Create(agent.Spec{Name: "A"})
+	b, _ := agents.Create(agent.Spec{Name: "B"})
+	ch, _ := s.Create("demo", []string{a.ID(), b.ID()}, "", "lin")
+	r, _ := s.PostTopic(ch.ID, "@A start job", "lin", nil, 0)
+	waitAll(a)
+	before, _ := s.PostTopic(ch.ID, "@B take it", "lin", nil, r.Thread)
+	waitAll(b)
+	_, err := a.Enqueue(agent.Input{Session: ch.ID, Thread: r.Thread, Text: "[Background job finished] ok", From: "job", Tag: "job:j1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitAll(a)
+
+	after, err := s.PostTopic(ch.ID, "继续", "lin", nil, r.Thread)
+	if err != nil || before.Agent != "b" || after.Agent != before.Agent {
+		t.Fatalf("after job: %+v %v", after, err)
+	}
+	waitAll(a, b)
+}
+func TestTopicHandoverAfterTurnEnd(t *testing.T) {
+	s, agents := setup(t)
+	a, _ := agents.Create(agent.Spec{Name: "A"})
+	b, _ := agents.Create(agent.Spec{Name: "B"})
+	ch, _ := s.Create("demo", []string{a.ID(), b.ID()}, "", "lin")
+	ss, _ := agents.Sessions().Get(ch.ID)
+	r, _ := s.PostTopic(ch.ID, "@B hello", "lin", nil, 0)
+	waitAll(b)
+	if _, ok := ss.Last(session.TypeTurnEnd); !ok {
+		t.Fatal("not done")
+	}
+	got, err := s.HandOver(t.Context(), channel.Handover{Channel: ch.ID, From: b.ID(), To: a.ID(), Note: "no current turn"})
+	if err == nil {
+		t.Fatalf("reused closed topic %d: %+v", r.Thread, got)
+	}
+	waitAll(a)
+}
+
+// A handover with a stricter mode cannot join a later ordinary message.
+// Its note is recorded on claim, after the pending message was posted.
+func TestTopicPendingBeforeHandoverClaim(t *testing.T) {
+	st, err := session.NewStore(nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := st.Create(session.Meta{Kind: "channel", Agents: []string{"a", "b"}})
+	root, _ := ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "review", To: "a", Topic: true})
+	ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "future request", Thread: root.Seq, To: "b", Inputs: map[string]string{"b": "second"}})
+	ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "[handover] first request", Thread: root.Seq, To: "b", InputID: "first", Inputs: map[string]string{"b": "first"}})
+	ss.Append(session.TypeTurnStart, "b", agentloop.TurnStart{Input: "first", Thread: root.Seq})
+	f, ok := channel.Answering(ss, "b")
+	if !ok || len(f.Queued) != 1 {
+		t.Fatal(f)
+	}
+	msgs := channel.MarkFocus(session.DeriveMessages(ss.Events(), "b", nil), f)
+	if text := fmt.Sprint(msgs); strings.Contains(text, "future request") || !strings.Contains(text, "first request") {
+		t.Fatal(text)
+	}
+	ss.Append(session.TypeInputClaimed, "b", map[string]string{"id": "second", "joined": "first"})
+	f, _ = channel.Answering(ss, "b")
+	if len(f.Queued) != 0 || len(f.Current) != 2 || f.Message.Text != "future request" {
+		t.Fatal(f)
 	}
 }

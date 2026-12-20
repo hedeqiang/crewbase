@@ -118,6 +118,7 @@ export default [
   ["ach.q.earned", "已从赏金获得 {n} XP", "{n} XP earned from bounties"],
   ["ach.q.allDone", "赏金板已清空！周一会有新的悬赏。", "Board cleared! New bounties arrive on Monday."],
   ["ach.toastUnlock", "解锁新成就", "New badge unlocked"],
+  ["ach.toastSummary", "成就更新 · {n} 项", "Achievement updates · {n}"],
   ["ach.toastUpgrade", "纹章升阶 · {prev} → {next}", "Crest ascended · {prev} → {next}"],
   ["ach.toastRankUp", "段位晋升 · R{n} {name}！", "Rank up · R{n} {name}!"],
   ["ach.toastRankUpOnly", "指挥官段位晋升", "Commander rank up"],

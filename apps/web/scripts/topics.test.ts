@@ -4,7 +4,7 @@ import { enableTsResolve } from "./test-resolve.mjs";
 
 enableTsResolve();
 
-const { splitTopics, topicRecipients, topicRoot } = await import("../src/lib/topics.ts");
+const { splitTopics, topicRecipients, topicRoot, topicTitle } = await import("../src/lib/topics.ts");
 const { project } = await import("../src/projection.ts");
 import type { SessionEvent } from "../src/api.ts";
 
@@ -13,6 +13,30 @@ const ev = (seq: number, type: string, data: any, agent = ""): SessionEvent => (
 const say = (seq: number, agent: string, text: string, tools = false) =>
   ev(seq, "message/assistant", { message: { parts: [{ type: "text", text }, ...(tools ? [{ type: "tool_call", toolCall: { id: "c" + seq, name: "read" } }] : [])] } }, agent);
 const seqs = (list: SessionEvent[] | undefined) => (list ?? []).map((e) => e.seq);
+
+test("channel bubbles show only the three latest visible replies in order", () => {
+  const events = [
+    ev(1, "message/user", { text: "root", topic: true }),
+    ev(2, "message/user", { thread: 1, text: "earlier" }),
+    ev(3, "turn/start", { thread: 1 }, "a"),
+    say(4, "a", "first"),
+    ev(5, "message/user", { thread: 1, text: "second", from: "Kim" }),
+    say(6, "a", "tool narration", true),
+    say(7, "a", "third"),
+  ];
+  const info = splitTopics(events).topics.get(1)!;
+  assert.equal(info.replies, 4);
+  assert.deepEqual(info.recent.map((r) => [r.text, r.agent ?? r.from]), [["first", "a"], ["second", "Kim"], ["third", "a"]]);
+  assert.equal(info.last, info.recent[2]);
+});
+
+test("topic headings use the first nonempty line and leave the message intact", () => {
+  const root = ev(1, "message/user", { text: "\n  摊位招募 \r\n开放 20 个摊位" });
+  assert.equal(topicTitle(root), "摊位招募");
+  assert.equal(root.data?.text, "\n  摊位招募 \r\n开放 20 个摊位");
+  assert.equal(topicTitle(say(2, "a", "海边的周末\n活动详情")), "海边的周末");
+  assert.equal(topicTitle(), "");
+});
 
 test("a log without topic fields is its own main feed", () => {
   const events = [ev(1, "message/user", { text: "hi", to: "a" }), ev(2, "turn/start", { input: "in1" }, "a"), say(3, "a", "hello"), ev(4, "turn/end", { status: "completed" }, "a")];
@@ -25,7 +49,7 @@ test("a log without topic fields is its own main feed", () => {
   assert.equal(splitTopics(more).main, more);
 });
 
-test("an @mention opens a topic and the agent's turn folds into it", () => {
+test("an explicit topic can mention a recipient and folds their turn into it", () => {
   const events = [
     ev(1, "message/user", { text: "@a look", to: "a", topic: true, inputs: { a: "in1" } }),
     ev(2, "input/claimed", { id: "in1" }, "a"),
@@ -245,4 +269,54 @@ test("a helper answers in the topic that sent it, even while its caller works el
   assert.deepEqual(s.topics.get(1)!.failed, []);
   const again = [...events, ev(9, "message/user", { text: "retry", to: "a", thread: 5, inputs: { a: "in3" } }), ev(10, "turn/start", { input: "in3", thread: 5 }, "a")];
   assert.deepEqual(splitTopics(again).topics.get(5)!.failed, []);
+});
+
+test("a queued handover switches the preview immediately and delayed reports never take it back", () => {
+  const events = [
+    ev(1, "message/user", { topic: true, text: "@a start", to: "a" }),
+    ev(2, "input/queued", { id: "handoff", thread: 1 }, "b"),
+    ev(3, "channel/handover", { thread: 1, from: "a", to: "b" }, "a"),
+  ];
+  const pending = splitTopics(events).topics.get(1)!;
+  assert.deepEqual(pending.agents, ["b"]);
+  assert.deepEqual([...pending.queued.values()], ["b"]);
+  const later = splitTopics([...events,
+    ev(4, "message/user", { text: "@c take over", to: "c", thread: 1 }),
+    ev(5, "input/claimed", { id: "handoff" }, "b"),
+    ev(6, "message/user", { inputId: "handoff", text: "[handover] take over", to: "b", thread: 1 }),
+    ev(7, "message/user", { inputId: "job", text: "result", from: "job", to: "a", thread: 1 }),
+  ]).topics.get(1)!;
+  assert.deepEqual(later.agents, ["c"]);
+  assert.equal(later.replies, 1);
+  assert.equal(later.queued.size, 0);
+  assert.equal(pending.queued.size, 1);
+});
+
+test("delivery failures and cancelled inputs stay in their topic before turn/start", () => {
+  const s = splitTopics([
+    ev(1, "message/user", { topic: true, to: "a", also: ["b"], inputs: { a: "ia", b: "ib" } }),
+    ev(2, "input/queued", { id: "ia", thread: 1 }, "a"),
+    ev(3, "notice", { rejectedInput: "ib" }, "b"),
+    ev(4, "input/cancelled", { id: "ia" }, "a"),
+    ev(5, "input/queued", { id: "ic", thread: 1 }, "c"),
+    ev(6, "turn/end", { input: "ic", status: "blocked" }, "c"),
+  ]);
+  assert.deepEqual(seqs(s.main), [1]);
+  assert.deepEqual(s.topics.get(1)!.failed, ["b", "c"]);
+  assert.equal(s.topics.get(1)!.queued.size, 0);
+});
+
+test("mentions select recipients without starting topics, including multiple recipients", () => {
+  const log = [
+    ev(1, "message/user", { text: "@a @b check", to: "a", also: ["b"], inputs: { a: "a1", b: "b1" } }),
+    ev(2, "turn/start", { input: "a1" }, "a"),
+    say(3, "a", "checked"),
+    ev(4, "turn/end", { input: "a1", status: "completed" }, "a"),
+  ];
+  assert.equal(splitTopics(log).topics.size, 0);
+  assert.equal(splitTopics(log).main, log);
+  const s = splitTopics([...log, ev(5, "message/user", { text: "new topic", topic: true, to: "a" }), ev(6, "message/user", { text: "@b continue", thread: 5, to: "b" })]);
+  assert.equal(s.topics.size, 1);
+  assert.deepEqual(s.topics.get(5)?.agents, ["b"]);
+  assert.equal(s.threadOf.get(6), 5);
 });

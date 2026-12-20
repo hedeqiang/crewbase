@@ -77,6 +77,19 @@ export function initialForm(initial: DataSourceView | null, presetDriver: DataSo
   };
 }
 
+/** Picking an engine for a new connection alone is reversible. Include
+ * edits on the other engine tabs in the discard decision. */
+export function changedConnection(f: ConnForm, initial: DataSourceView | null, cached: Partial<Record<DataSourceDriver, DriverDraft>>) {
+  const original = initialForm(initial, f.driver);
+  if ((Object.keys(original) as (keyof ConnForm)[]).some((k) => f[k] !== original[k])) return true;
+  return (Object.keys(cached) as DataSourceDriver[]).some((driver) => {
+    const draft = cached[driver];
+    if (!draft || driver === f.driver) return false;
+    const blank = emptyDriverDraft(driver);
+    return (Object.keys(blank) as (keyof DriverDraft)[]).some((k) => draft[k] !== blank[k]);
+  });
+}
+
 /** Never inherit fields or credentials from a previously selected engine.
  *  Only a name supplied by the user takes priority over a fresh suggestion. */
 export function parsedDraft(result: ParsedConnectionURI, customName: string, env: string): Omit<ConnForm, "description"> {

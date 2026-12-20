@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { lazyRetry } from "../lib/chunks";
 import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, Server, ShieldCheck, Trash2, Users } from "lucide-react";
 import { getLang, t } from "../i18n";
 import { ago } from "../format";
@@ -11,6 +12,8 @@ import { takeoverReason } from "../lib/takeover";
 import { Popover, useMenu } from "./Popover";
 import { API, desktop, mobile, type MobileState, type ModelRef, type Nudge } from "../api";
 import { errMsg } from "../lib/errors";
+
+const TopicMenu = lazyRetry(() => import("./conversation/TopicMenu"));
 
 /** Toggle for the session list; lives in the sidebar's title-bar area or, when
  *  the sidebar is hidden, at the left of the conversation header. */
@@ -285,6 +288,9 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
         )}
       </div>
       <div className="tr">
+        {view === "chat" && ch && current && (
+          <Suspense fallback={null}><TopicMenu key={current} session={current} /></Suspense>
+        )}
         {view === "chat" && ch && (
           <button type="button" className="channel-team nodrag" title={t("ch.settings")}
             aria-label={t("ch.settings") + " · " + t("ch.members", { n: ch.members.length })}

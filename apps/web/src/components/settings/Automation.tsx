@@ -11,6 +11,7 @@ import { ago, effortLabel, modeLabel, plainPreview, until } from "../../format";
 import { openSession, toast, toastError, useStore, refreshSchedules } from "../../store";
 import { effortsFor } from "../ModelPicker";
 import { routineModelName, routineModelPatch, routineModels } from "../../lib/routineModel";
+import { invalidClock, nextDateExample } from "../../lib/scheduleInput";
 import { Avatar } from "../Avatar";
 import { Head } from "./Head";
 import { confirmDialog } from "../Confirm";
@@ -98,10 +99,14 @@ export function runPill(status: string) {
 }
 
 /** A schedule spec with one-click presets (巡检 form, the draft card in a conversation). */
-export function ScheduleField({ value, onChange, presets = PRESETS, hint = t("auto.scheduleHint") }: { value: string; onChange: (v: string) => void; presets?: string[]; hint?: string }) {
+export function ScheduleField({ value, onChange, presets = PRESETS, hint = t("auto.scheduleHint", { date: nextDateExample() }) }: { value: string; onChange: (v: string) => void; presets?: string[]; hint?: string }) {
+  const [touched, setTouched] = useState(false);
+  const invalid = touched && invalidClock(value);
+  const hintId = useId();
   return (
     <div>
-      <input className="fi sm mono" value={value} aria-label={t("auto.schedule")} onChange={(e) => onChange(e.target.value)} />
+      <input className="fi sm mono" value={value} aria-label={t("auto.schedule")} aria-invalid={invalid} aria-describedby={hintId}
+        onBlur={() => setTouched(true)} onChange={(e) => onChange(e.target.value)} />
       <div className="chips">
         {presets.map((p) => (
           <button key={p} type="button" className="chip" aria-pressed={value === p} onClick={() => onChange(p)}>
@@ -109,7 +114,7 @@ export function ScheduleField({ value, onChange, presets = PRESETS, hint = t("au
           </button>
         ))}
       </div>
-      <span className="small">{hint}</span>
+      <span id={hintId} className={invalid ? "small errt" : "small"} aria-live="polite">{invalid ? t("auto.badClock") : hint}</span>
     </div>
   );
 }
@@ -349,6 +354,10 @@ export function RoutineForm({ init, onCancel, onSaved }: { init: Partial<Routine
     if (busy) return;
     if (!f.name?.trim() || !f.agent || !f.prompt?.trim() || !f.schedule?.trim()) {
       setErr(t("auto.required"));
+      return;
+    }
+    if (invalidClock(f.schedule)) {
+      setErr(t("auto.badClock"));
       return;
     }
     setBusy(true);

@@ -119,7 +119,7 @@ function LiveTail({
   const approvals = useStore((s) => s.approvals);
   // who is working with nothing on screen yet: in a chat the agent; in a
   // channel every member whose turn here is open (each says so on its own line)
-  const typingIds = (channel ? channel.members.filter((m) => working?.has(m) || (m === agent.id && agent.status === "running")) : agent.status === "running" ? [agent.id] : [])
+  const typingIds = (channel ? channel.members.filter((m) => working?.has(m)) : agent.status === "running" && (!agent.statusSession || agent.statusSession === sessionId) ? [agent.id] : [])
     .filter((id) => agents[id]?.status === "running" || id === agent.id)
     .filter((id) => !approvals.some((a) => a.agent === id && a.session === sessionId))
     .filter((id) => !live.some(([k, v]) => k.endsWith("|" + id) && (v.text || v.thinking)))
@@ -381,10 +381,10 @@ export function Feed({
   // a message found by search: expand shownN if needed, then scroll to it
   const jump = useStore((s) => (s.jump?.session === sessionId ? s.jump : null));
   useEffect(() => {
-    if (!jump || loading || elsewhere?.has(jump.seq)) return;
+    if (!jump || loading || elsewhere?.has(jump.seq) || (jump.pane && jump.pane !== topic)) return;
     const idx = items.findIndex((it) => itemHasSeq(it, jump.seq));
     // a topic's thread takes only its own messages
-    if (topic && idx < 0) return;
+    if (topic && (idx < 0 || (jump.seq === topic && !jump.pane))) return;
     if (idx >= 0 && idx < cut) {
       const need = items.slice(idx).filter((x) => x.k === "user" || x.k === "turn" || x.k === "agent").length + 5;
       setShownN((n) => Math.max(n, need));
@@ -393,7 +393,7 @@ export function Feed({
     const id = setTimeout(() => {
       stick.current = false;
       setPinnedSafe(false);
-      jumpTo(jump.seq);
+      jumpTo(ref.current, jump.seq);
       setState({ jump: null });
     }, 100);
     return () => clearTimeout(id);
@@ -495,11 +495,14 @@ export function Feed({
   const busy = useRef(false);
   busy.current = openTurns.size > 0;
   const settleUntil = useRef(0);
+  const channelFeed = !!channel && !topic;
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     let raf = 0;
-    const follow = () => stick.current && (busy.current || performance.now() < settleUntil.current);
+    // Opening the topic pane reflows the main column. Its preview also
+    // grows independently of the main log as replies come in.
+    const follow = () => stick.current && (channelFeed || busy.current || performance.now() < settleUntil.current);
     const ro = new ResizeObserver(() => {
       if (!follow() || raf) return;
       raf = requestAnimationFrame(() => {
@@ -511,6 +514,7 @@ export function Feed({
     // drawn late moves the end too
     const watch = () => {
       ro.disconnect();
+      if (channelFeed) ro.observe(el);
       for (const kid of el.children) ro.observe(kid);
     };
     watch();
@@ -521,7 +525,7 @@ export function Feed({
       ro.disconnect();
       mo.disconnect();
     };
-  }, [sessionId]);
+  }, [sessionId, channelFeed]);
 
   // what is added after the conversation has loaded animates in (lib/motion)
   useEffect(() => {

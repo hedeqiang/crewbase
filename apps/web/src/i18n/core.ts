@@ -157,7 +157,7 @@ export default [
   ["perm.open", "打开系统设置", "Open System Settings"],
   ["keys.title", "快捷键", "Keyboard shortcuts"],
   ["keys.sub", "点一下快捷键就能改成你习惯的组合；只在这台设备的浏览器里生效", "Click a shortcut to change it to what you are used to; changes apply in this browser on this device"],
-  ["keys.howto", "点击右侧的按键，再按下新的组合；按 Esc 取消，按 Delete 清空。", "Click a key on the right, then press the new combination; Esc cancels, Delete clears it."],
+  ["keys.howto", "点击要修改的快捷键，再按下新的组合。按 Esc 取消，按 Delete 清空。", "Select a shortcut and press the new combination. Esc cancels and Delete clears it."],
   ["keys.recording", "请按下新的快捷键…（Esc 取消，Delete 清空）", "Press the new shortcut… (Esc cancels, Delete clears)"],
   ["keys.pressKeys", "按下新组合…", "Press keys…"],
   ["keys.change", "点击修改", "Click to change"],

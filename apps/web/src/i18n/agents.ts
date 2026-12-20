@@ -369,6 +369,7 @@ export default [
   ["rt.task.long-doc", "超长文档", "Very long documents"],
   ["rt.task.brief", "Agent 职责说明", "Agent instructions"],
   ["rt.task.title", "会话标题", "Chat titles"],
+  ["rt.task.suggest", "预测下一句", "Suggest next message"],
   ["rt.task.image", "图片生成", "Image generation"],
   ["rt.task.video", "视频生成", "Video generation"],
   ["rt.pickImageModel", "选择图片模型", "Pick an image model"],

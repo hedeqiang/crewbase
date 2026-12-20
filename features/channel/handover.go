@@ -26,13 +26,22 @@ func repeatedHandover(ss *session.Session, next Handover) bool {
 			}
 		case session.TypeUserMessage:
 			var msg session.UserMessage
-			if e.Decode(&msg) != nil || !strings.HasPrefix(msg.Text, handoverPrefix) {
+			if e.Decode(&msg) != nil {
+				return false
+			}
+			if msg.TopicRoot(e.Seq) != next.Thread {
+				continue
+			}
+			if !strings.HasPrefix(msg.Text, handoverPrefix) {
 				return false
 			}
 		case TypeHandover:
 			var prev Handover
 			if e.Decode(&prev) != nil {
 				return false
+			}
+			if prev.Thread != next.Thread {
+				continue
 			}
 			if count == 0 {
 				if prev.From != next.To || prev.To != next.From {

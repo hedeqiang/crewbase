@@ -1,15 +1,17 @@
 import { useCallback, useMemo } from "react";
-import { MessagesSquare, X } from "lucide-react";
+import { ChevronLeft, MessagesSquare, X } from "lucide-react";
 import type { AgentView, ChannelView, ModelRef, SessionEvent } from "../../api";
 import { t } from "../../i18n";
 import { project, type FeedItem } from "../../projection";
 import { setOpenTopic, topicKey } from "../../store";
-import { topicRecipients, type TopicSplit } from "../../lib/topics";
-import { FeedCtx, type FeedCtxValue } from "../MsgExtras";
+import { topicTitle, topicRecipients, type TopicSplit } from "../../lib/topics";
+import "../../styles/topic-pane.css";
+import { excerpt, FeedCtx, type FeedCtxValue } from "../MsgExtras";
 import { Feed } from "./Feed";
 import { Composer } from "./Composer";
 import { WaitingFor } from "../WaitingFor";
-import { TopicCtx, TopicPeople } from "./topicCard";
+import { TopicCtx, useTopicDraft } from "./topicCard";
+import { TopicPeople } from "./TopicPreview";
 
 const NO_EVENTS: SessionEvent[] = [];
 
@@ -24,7 +26,7 @@ export function topicItems(items: FeedItem[], root: number, replies: number, wor
   if (it.k === "turn" && it.open && !working) out[at] = { ...it, open: false };
   // a message answered in topic later was delivered in the main feed: its receipts are there
   if (it.k === "user" && it.receipts && !opened) out[at] = { ...it, receipts: undefined };
-  out.splice(at + 1, 0, { k: "sys", id: "topic:" + root, tone: "topic", text: "", key: replies ? (replies === 1 ? "topic.oneReply" : "topic.replies") : "topic.empty", vars: { n: String(replies) } });
+  out.splice(at + 1, 0, { k: "sys", id: "topic:" + root, tone: "topic", text: "", key: replies ? (replies === 1 ? "topic.oneReply" : "topic.replies") : opened ? "topic.thread" : "topic.empty", vars: { n: String(replies) } });
   return out;
 }
 
@@ -60,7 +62,7 @@ export function TopicPane({
   const info = split.topics.get(root);
   const own = split.events.get(root);
   // a message answered in topic for the first time: the topic is just its root
-  const rootEv = useMemo(() => (own ? undefined : events.find((e) => e.seq === root && (e.type === "message/user" || e.type === "message/assistant"))), [own, events, root]);
+  const rootEv = useMemo(() => (own ?? events).find((e) => e.seq === root && (e.type === "message/user" || e.type === "message/assistant")), [own, events, root]);
   const stream = useMemo(() => own ?? (rootEv ? [rootEv] : NO_EVENTS), [own, rootEv]);
   const proj = useMemo(() => project(stream, cardTypes), [stream, cardTypes]);
   const rootAgent = info?.rootAgent ?? (rootEv?.type === "message/assistant" ? rootEv.agent : undefined);
@@ -70,29 +72,37 @@ export function TopicPane({
   const busy = split.busy;
   const shows = useCallback((id: string) => busy.get(id) === root, [busy, root]);
   const scope = useMemo(() => ({ session: sessionId, pane: root }), [sessionId, root]);
-  const paneCtx = useMemo<FeedCtxValue>(() => ({ ...feedCtx, replyKey: topicKey(sessionId, root) }), [feedCtx, sessionId, root]);
+  const paneCtx = useMemo<FeedCtxValue>(() => ({ ...feedCtx, topic: root, replyKey: topicKey(sessionId, root) }), [feedCtx, sessionId, root]);
   const agents = useMemo(() => {
-    if (info) return topicRecipients(info, channel.owner);
-    if (rootEv?.type === "message/assistant" && rootEv.agent) return [rootEv.agent];
-    const to = [rootEv?.data?.to, ...(rootEv?.data?.also ?? [])].filter((x): x is string => typeof x === "string" && !!x);
+    const targets = info ? topicRecipients(info, channel.owner)
+      : rootEv?.type === "message/assistant" ? [rootEv.agent]
+      : [rootEv?.data?.to, ...(rootEv?.data?.also ?? [])];
+    const to = targets.filter((id): id is string => typeof id === "string" && channel.members.includes(id));
     return to.length ? to : [channel.owner];
-  }, [info, rootEv, channel.owner]);
-  const thread = useMemo(() => ({ root, agents }), [root, agents]);
+  }, [info, rootEv, channel.owner, channel.members]);
   const close = () => setOpenTopic(sessionId, null);
   const title = info ? t("topic.title") : t("topic.create");
+  const draft = useTopicDraft(sessionId, root);
+  const summary = excerpt(topicTitle(rootEv));
+  const heading = summary || "#" + channel.title;
+  const thread = useMemo(() => ({ root, agents, heading }), [root, agents, heading]);
   return (
-    <aside className="topicpane" aria-label={title}>
+    <aside className="topicpane" aria-label={title + " · " + heading}>
       <div className="tphead">
+        <button type="button" className="tpback" onClick={close}>
+          <ChevronLeft size={17} aria-hidden />{t("topic.back")}
+        </button>
         <MessagesSquare size={16} aria-hidden />
-        <b>{title}</b>
-        {channel.title && <span className="tpch">#{channel.title}</span>}
-        <span className="sp" />
+        <div className="tpheading">
+          <span>{title} · #{channel.title}{draft && " · " + t("topic.draft")}</span>
+          <b title={heading}>{heading}</b>
+        </div>
         {info && <TopicPeople people={info.people} />}
         <button type="button" className="ix" aria-label={t("topic.close")} title={t("topic.close")} onClick={close}>
           <X size={15} />
         </button>
       </div>
-      {stream.length === 0 ? (
+      {!rootEv ? (
         <div className="tpmissing muted">{t("topic.missing")}</div>
       ) : (
         <TopicCtx.Provider value={scope}>
@@ -101,8 +111,12 @@ export function TopicPane({
           </FeedCtx.Provider>
         </TopicCtx.Provider>
       )}
-      <WaitingFor runs={proj.subruns} />
-      <Composer key={root} sessionId={sessionId} agent={agent} channel={channel} ctx={ctx} lastModel={lastModel} stuck={stuck} thread={thread} />
+      {rootEv && (
+        <>
+          <WaitingFor runs={proj.subruns} />
+          <Composer key={root} sessionId={sessionId} agent={agent} channel={channel} ctx={ctx} lastModel={lastModel} stuck={stuck} thread={thread} />
+        </>
+      )}
     </aside>
   );
 }

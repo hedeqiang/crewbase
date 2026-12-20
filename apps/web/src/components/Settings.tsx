@@ -16,7 +16,7 @@ import "../styles/18-proxy.css";
 import "../styles/23-quota-accounts.css";
 import "../styles/24-add-provider-page.css";
 import "../styles/26-hooks.css";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronLeft } from "lucide-react";
 import { FilterSearch } from "./FilterSearch";
 import { availableSections, sectionKeywords, NAV, SECTION_ICONS } from "./settings/nav";
@@ -63,6 +63,14 @@ export function Settings() {
   // apps set up under 插件与技能 get a section once they are there
   const manage = useStore((s) => s.tier === "desktop");
   const [q, setQ] = useState("");
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = page.current;
+    if (list || !el || el.contains(document.activeElement)) return;
+    // After keyboard navigation, Tab should enter the new settings page.
+    el.focus({ preventScroll: true });
+    el.scrollTop = 0;
+  }, [sec, list]);
   const ql = q.trim().toLowerCase();
   const sections = availableSections(manage, docsOn, oaOn, adkOn);
   const matches = sections.filter((id) =>
@@ -112,7 +120,7 @@ export function Settings() {
         <ChevronLeft size={16} />
         {t("tb.settings")}
       </button>
-      <div className="vw" data-sec={sec} data-width={FULL_SECTIONS.has(sec) ? "full" : WIDE_SECTIONS.has(sec) ? "wide" : undefined}>
+      <div ref={page} className="vw" role="region" aria-label={t(`set.${sec}` as Key)} tabIndex={-1} data-sec={sec} data-width={FULL_SECTIONS.has(sec) ? "full" : WIDE_SECTIONS.has(sec) ? "wide" : undefined}>
         {!manage && <p className="tiernote">{t("tier.mobileNote")}</p>}
         {(sec === "general" || (!manage && !sections.includes(sec))) && <General />}
         {manage && sec === "models" && <Models />}

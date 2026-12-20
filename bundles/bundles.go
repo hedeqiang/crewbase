@@ -160,7 +160,6 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "followups", Name: "@crewbase/followups"},
 	{ID: "alerts", Name: "@crewbase/alerts"},
 	{ID: "topics", Name: "@crewbase/topics"},
-	{ID: "suggest", Name: "@crewbase/suggest"},
 	{ID: "agent-brief", Name: "@crewbase/agent-brief"},
 	{ID: "audit", Name: "@crewbase/audit", Config: map[string]any{"dir": "${root}"}},
 	{ID: "goals", Name: "@crewbase/goals"},
@@ -216,6 +215,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "approval-desktop", Name: "@crewbase/approval-desktop"},
 	{ID: "gateway", Name: "@crewbase/gateway", Config: map[string]any{"addr": "127.0.0.1:7788", "tokenFile": "${root}/token"}},
+	{ID: "suggest", Name: "@crewbase/suggest"},
 	{ID: "api", Name: "@crewbase/api"},
 	{ID: "channel-api", Name: "@crewbase/channel-api"},
 	{ID: "webhook", Name: "@crewbase/webhook"},
@@ -300,6 +300,7 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 var Server = kernel.Bundle{Name: "server", Entries: []kernel.Entry{
 	{ID: "approval-desktop", Name: "@crewbase/approval-desktop"},
 	{ID: "gateway", Name: "@crewbase/gateway", Config: map[string]any{"addr": "127.0.0.1:7788", "tokenFile": "${root}/token"}},
+	{ID: "suggest", Name: "@crewbase/suggest"},
 	{ID: "api", Name: "@crewbase/api"},
 	{ID: "channel-api", Name: "@crewbase/channel-api"},
 	{ID: "linkpreview", Name: "@crewbase/linkpreview"},

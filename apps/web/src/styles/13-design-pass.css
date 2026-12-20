@@ -125,7 +125,7 @@ select.fi { resize: none; }
   .setwrap.slist .snav-top { flex-direction: column; gap: 6px; margin-bottom: 8px; }
   .setwrap.slist .snav .sh { display: block; }
   .setwrap.slist .snav .sset { display: flex; }
-  .setwrap.slist .snav button { width: 100%; flex: none; padding: 12px 12px; font-size: var(--fs-16); }
+  .setwrap.slist .snav :where(.snav-top, .sgrp) > button { width: 100%; flex: none; padding: 12px 12px; font-size: var(--fs-16); }
   .setwrap.slist .sgrp { flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-12); padding: 4px; margin-bottom: 6px; }
   .setwrap.slist .sgrp .sh { padding: 10px 10px 4px; }
   .setwrap.slist .snav button[aria-current="true"] { background: none; box-shadow: none; font-weight: 400; }

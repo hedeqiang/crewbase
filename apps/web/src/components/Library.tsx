@@ -372,7 +372,9 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
               <Skeleton kind="rows" />
             ) : items.length === 0 ? (
               filtered ? (
-                <p className="small muted libmsg">{t("lib.noMatch")}</p>
+                <p className="small muted libmsg">
+                  {t("lib.noMatch")} <button className="btn sm" type="button" onClick={() => setF({ q: "", folder: "", source: "", tag: "" })}>{t("memp.clearFilters")}</button>
+                </p>
               ) : (
                 <div className="libempty">
                   <LibraryIcon size={28} />
@@ -912,7 +914,9 @@ export function LibraryTab() {
         ) : items === null ? (
           <Skeleton kind="rows" />
         ) : items.length === 0 ? (
-          <p className="small muted libmsg">{f.q || f.folder ? t("lib.noMatch") : t("lib.tabEmpty")}</p>
+          <p className="small muted libmsg">
+            {f.q || f.folder ? <>{t("lib.noMatch")} <button className="btn sm" type="button" onClick={() => setF({ ...f, q: "", folder: "" })}>{t("memp.clearFilters")}</button></> : t("lib.tabEmpty")}
+          </p>
         ) : (
           items.slice(0, 100).map((it) => (
             <div key={it.id} className="libtrow" draggable onDragStart={(e) => onDragStart(e, it)} title={t("lib.dragHint")}>

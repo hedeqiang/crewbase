@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { UpdatesSection, useAddonUpdates } from "./Updates";
-import { Search, X } from "lucide-react";
+import { FilterSearch } from "../FilterSearch";
 import { API, DEFAULT_TEAM, type McpServer, type PluginView } from "../../api";
 import { t } from "../../i18n";
 import { setState, useStore } from "../../store";
@@ -121,15 +121,7 @@ export function Extensions() {
     search: null,
   };
   const search = (
-    <label className={"search mksearch" + (view === "market" ? " inline" : "")}>
-      <Search size={15} />
-      <input type="search" value={q} placeholder={t("mk.search")} aria-label={t("mk.search")} onChange={(e) => setQ(e.target.value)} />
-      {q && (
-        <button type="button" className="ix" aria-label={t("common.close")} onClick={() => setQ("")}>
-          <X size={13} />
-        </button>
-      )}
-    </label>
+    <FilterSearch className={"search mksearch" + (view === "market" ? " inline" : "")} value={q} label={t("mk.search")} onChange={setQ} />
   );
   const installedN = (d.servers ?? []).filter((x) => !isDocsServer(x.name)).length + (d.skills?.length ?? 0) + (d.plugins?.length ?? 0);
   return (

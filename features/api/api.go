@@ -29,7 +29,7 @@ type AgentView struct {
 	agent.Spec
 	Status agent.Status `json:"status"`
 	Detail string       `json:"detail,omitempty"`
-	// StatusSession is where a waiting status is waiting (approval / takeover).
+	// StatusSession identifies the session an agent is working or waiting in.
 	StatusSession       string        `json:"statusSession,omitempty"`
 	Paused              bool          `json:"paused"`
 	Queue               []agent.Input `json:"queue"`
