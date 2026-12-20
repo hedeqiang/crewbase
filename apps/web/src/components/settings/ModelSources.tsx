@@ -1,3 +1,4 @@
+import { Switch } from "./Switch";
 import { Loader2, RefreshCw, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { API, type CatalogStatus, type MagpieChoice } from "../../api";
@@ -202,14 +203,11 @@ export function ModelCatalog() {
           </div>
         ))}
         <Row title={t("mcat.auto")} desc={t("mcat.autoDesc")}>
-          <button
-            type="button"
-            className="tg"
-            role="switch"
-            aria-checked={st.settings.autoRefresh && !offline}
+          <Switch
+            checked={st.settings.autoRefresh && !offline}
             aria-label={t("mcat.auto")}
             disabled={busy || offline}
-            onClick={() => void save({ autoRefresh: !st.settings.autoRefresh })}
+            onToggle={() => save({ autoRefresh: !st.settings.autoRefresh })}
           />
         </Row>
         <div className="mcat-urls">

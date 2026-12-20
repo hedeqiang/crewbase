@@ -14,8 +14,6 @@
 .dotc { transition: transform var(--dur-hover) cubic-bezier(.3, 1.8, .5, 1), box-shadow var(--dur-hover); }
 .dotc:hover { transform: scale(1.15); }
 .dotc[aria-pressed="true"] { transform: scale(1.08); }
-.ci { transition: background var(--dur-fast), transform var(--dur-fast); }
-.ci:active { transform: scale(.985); }
 .lgrp .ci { animation: rowIn .28s ease-out both; }
 @keyframes avWiggle { 0% { transform: scale(1) rotate(0); } 30% { transform: scale(1.1, .9) rotate(-4deg); } 60% { transform: scale(.95, 1.06) rotate(3deg); } 100% { transform: scale(1) rotate(0); } }
 @keyframes avBreath { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06, .95); } }

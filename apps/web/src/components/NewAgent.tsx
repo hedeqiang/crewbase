@@ -1,3 +1,4 @@
+import { reducedMotion } from "../lib/motion";
 import "../styles/08g-new-agent.css";
 import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { leaveTo } from "../router";
@@ -177,7 +178,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
     if (!name) {
       // said once, at the field (no toast on top of it)
       setErr(true);
-      nameRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+      nameRef.current?.scrollIntoView({ block: "center", behavior: reducedMotion() ? "instant" : "smooth" });
       nameRef.current?.focus({ preventScroll: true });
       return;
     }

@@ -18,10 +18,6 @@ src/components/settings/Automation.tsx: ".uchip" is only in AddProvider.css, whi
 src/components/settings/Automation.tsx: ".uchip:hover" is only in AddProvider.css, which Automation.js does not load
 src/components/settings/Automation.tsx: ".vb .vsec:first-child" is only in AddProvider.css, which Automation.js does not load
 src/components/settings/CatchUp.tsx: ".vb .vsec:first-child" is only in AddProvider.css, which Automation.js does not load
-src/components/settings/Head.tsx: ".srow .g" is only in AddProvider.css, which Head.js does not load
-src/components/settings/Head.tsx: ".srow.dim" is only in AddProvider.css, which Head.js does not load
-src/components/settings/Head.tsx: ".srow:first-child" is only in AddProvider.css, which Head.js does not load
-src/components/settings/Head.tsx: ".srow:has(.ntq)" is only in Settings.css, which Head.js does not load
 src/components/settings/Workflows.tsx: ".mkbadge" is only in 10-preview-files.css, which Workflows.js does not load
 src/components/settings/Workflows.tsx: ".mkcard" is only in 10-preview-files.css, which Workflows.js does not load
 src/components/settings/Workflows.tsx: ".mkcard:hover" is only in 10-preview-files.css, which Workflows.js does not load

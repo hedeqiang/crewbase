@@ -1,6 +1,7 @@
 // 插件与技能: connecting a server (a key, OAuth, a device code, GitHub), and
 // its scope and access settings.
 
+import { Switch } from "../Switch";
 import { Skeleton } from "../../Skeleton";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -411,14 +412,11 @@ export function AccessDialog({ server, label, onClose }: { server: McpServer; la
                     <b>{a.name}</b>
                     <span>{a.connectors == null ? t("mk2.accessAll") : t("mk2.accessListed", { n: a.connectors.length })}</span>
                   </span>
-                  <button
-                    className="tg"
-                    type="button"
-                    role="switch"
+                  <Switch
                     disabled={busy === a.id}
-                    aria-checked={canUse(a, server.name)}
+                    checked={canUse(a, server.name)}
                     aria-label={a.name}
-                    onClick={() => set(a, !canUse(a, server.name))}
+                    onToggle={() => set(a, !canUse(a, server.name))}
                   />
                 </div>
               ))}

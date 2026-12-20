@@ -53,10 +53,36 @@
 }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
 
-/* press feedback and calm hovers */
-.btn, .ix, .mact, .cbtn { transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease, opacity var(--dur-hover) ease, scale var(--dur-fast) var(--ease-out); }
-.btn:active:not(:disabled), .ix:active:not(:disabled), .cbtn:active:not(:disabled) { scale: .96; }
-.menu .mi { transition: background-color var(--dur-hover) ease; }
+/* Hold the hit box still on rows and segmented controls. Press in quickly,
+   then let the glyph settle independently from the background. */
+:root { --press: 65ms; --release: 180ms; --ease-release: cubic-bezier(.2,.85,.32,1.12); }
+:is(.btn, .ix, .ib, .cbtn, .send, .mebtn, .ci, .dk, .channel-team, .topic-to, .menu .mi, .snav button, .jumpbot) {
+  transition: background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast),
+    box-shadow var(--dur-fast), opacity var(--dur-fast), scale var(--release) var(--ease-release);
+}
+:is(.btn, .ix, .ib, .cbtn, .send, .mebtn, .ci, .dk, .channel-team, .topic-to, .menu .mi, .snav button, .jumpbot, .rx, .rxq):active:not(:disabled, [aria-disabled="true"], .static) {
+  box-shadow: inset 0 0 0 120px color-mix(in srgb, currentColor 11%, transparent);
+  transition-duration: var(--press);
+  transition-timing-function: ease-out;
+}
+:is(.ib, .cbtn, .mebtn)[aria-expanded="true"] { background-color: var(--active); color: var(--text); }
+:is(.ib, .ix, .cbtn, .send, .jumpbot, .rx, .rxq) { touch-action: manipulation; }
+:is(.lscroll, .feed, .vb, .snav, .pbody) { overscroll-behavior-y: contain; scroll-padding-block: 18px; }
+.feed { scroll-padding-bottom: 56px; }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.ib, .ix, .cbtn, .jumpbot) > svg { transition: scale var(--release) var(--ease-release); }
+  :is(.ib, .ix, .cbtn, .jumpbot):active:not(:disabled, [aria-disabled="true"]) > svg {
+    scale: .85;
+    transition: scale var(--press) ease-out;
+  }
+  :is(.btn, .rx, .topic-to):active:not(:disabled, [aria-disabled="true"]) { scale: .975; }
+  :is(.send, .rxq):active:not(:disabled, [aria-disabled="true"]) { scale: .91; }
+  .send.on:not(.stop) svg { transition: translate var(--dur-fast) var(--ease-out); }
+  .send.on:not(.stop):enabled:hover svg { translate: 0 -1px; }
+  .send.on:enabled:active svg { translate: 0 1px; }
+  .jumpbot { animation: jump-in var(--release) var(--ease-release); }
+  @keyframes jump-in { from { scale: .86; } }
+}
 
 
 /* long lists fade at the edge they continue past */
@@ -74,6 +100,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :root { --press: 0ms; --release: 0ms; --dur-fast: 0ms; --dur-hover: 0ms; }
+  :is(.panel, .btn, .ix, .ib, .cbtn, .send, .rx, .rxq, .jumpbot, .composer, .snav button) { transition: none !important; }
+  .rxq:hover { scale: none !important; }
+  .ci:active .av .avb, .shp:active .av .avb, .na-heroav:active .av .avb { transform: none; }
   .menu, .modal, .scrim, .toast, .feed [data-enter], .typing > span:not(.dots) { animation: none !important; }
   .typing > span:not(.dots) { color: var(--muted); background: none; }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
@@ -101,14 +131,13 @@
 .m-user .rxs { justify-content: flex-end; }
 .rx { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: var(--r-12); border: 1px solid var(--border2); background: var(--surface); font-size: var(--fs-13); line-height: 1; transition: background-color var(--dur-hover) ease, border-color var(--dur-hover) ease, scale var(--dur-fast) var(--ease-out); }
 .rx:hover { background: var(--hover); }
-.rx:active { scale: .92; }
 .rx.mine { border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
 .rx .n { font-size: var(--fs-12); font-weight: 600; color: var(--text2); }
 .rx.pop { animation: rx-pop var(--dur-slow) var(--ease-spring) backwards; }
 @keyframes rx-pop { from { opacity: 0; scale: .4; } 60% { scale: 1.12; } }
 .menu.rxpick { min-width: 0; display: flex; gap: 2px; padding: 5px; border-radius: var(--r-pill); }
 .rxq { width: 34px; height: 34px; border-radius: var(--r-pill); font-size: var(--fs-20); line-height: 1; display: grid; place-items: center; transition: background-color var(--dur-hover) ease, scale var(--dur-fast) var(--ease-spring); }
-.rxq:hover { background: var(--hover); scale: 1.18; }
+@media (hover: hover) { .rxq:hover { background: var(--hover); scale: 1.12; } }
 .rxq.on { background: var(--accent-soft); }
 .qline { display: flex; align-items: center; gap: 6px; max-width: min(520px, 100%); margin-bottom: 4px; padding: 3px 10px; border-left: 2px solid var(--border2); border-radius: 0 var(--r-8) var(--r-8) 0; font-size: var(--fs-12); color: var(--muted); text-align: left; transition: background-color var(--dur-hover) ease, color var(--dur-hover) ease; }
 .qline.mine { align-self: flex-end; }

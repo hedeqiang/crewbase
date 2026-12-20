@@ -1,3 +1,4 @@
+import { Segments } from "../Segments";
 import { useCallback, useEffect, useState } from "react";
 import { Globe, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { API, desktop, type BrowserDomainRule, type BrowserRulesConfig, type BrowserSettings } from "../../api";
@@ -136,7 +137,7 @@ export function BrowserSettingsPage() {
                     {cfg.engine === "builtin" ? t("brs.engineBuiltinDesc") : t("brs.engineChromeDesc")}
                   </span>
                 </div>
-                <div className="seg" role="radiogroup" aria-label={t("brs.engine")}>
+                <Segments role="radiogroup" aria-label={t("brs.engine")}>
                   <button
                     type="button"
                     role="radio"
@@ -155,7 +156,7 @@ export function BrowserSettingsPage() {
                   >
                     {t("brs.engineChrome")}
                   </button>
-                </div>
+                </Segments>
               </div>
 
               <div className="srow">
@@ -163,7 +164,7 @@ export function BrowserSettingsPage() {
                   <b>{t("brs.profile")}</b>
                   <span className="small muted">{t("brs.profileDesc")}</span>
                 </div>
-                <div className="seg" role="radiogroup" aria-label={t("brs.profile")}>
+                <Segments role="radiogroup" aria-label={t("brs.profile")}>
                   <button
                     type="button"
                     role="radio"
@@ -182,7 +183,7 @@ export function BrowserSettingsPage() {
                   >
                     {t("brs.profileShared")}
                   </button>
-                </div>
+                </Segments>
               </div>
 
               {dt?.openLinksIn && (
@@ -191,14 +192,14 @@ export function BrowserSettingsPage() {
                     <b>{t("brs.openLinks")}</b>
                     <span className="small muted">{t("brs.openLinksDesc")}</span>
                   </div>
-                  <div className="seg" role="radiogroup" aria-label={t("brs.openLinks")}>
+                  <Segments role="radiogroup" aria-label={t("brs.openLinks")}>
                     <button type="button" role="radio" aria-checked={openLinksIn === "builtin"} onClick={() => void changeOpenLinks("builtin")}>
                       {t("brs.openLinksBuiltin")}
                     </button>
                     <button type="button" role="radio" aria-checked={openLinksIn === "external"} onClick={() => void changeOpenLinks("external")}>
                       {t("brs.openLinksExternal")}
                     </button>
-                  </div>
+                  </Segments>
                 </div>
               )}
 
@@ -222,7 +223,7 @@ export function BrowserSettingsPage() {
                   <b>{t("brs.rulesMode")}</b>
                   <span className="small muted">{t("brs.rulesModeDesc")}</span>
                 </div>
-                <div className="seg" role="radiogroup" aria-label={t("brs.rulesMode")}>
+                <Segments role="radiogroup" aria-label={t("brs.rulesMode")}>
                   <button
                     type="button"
                     role="radio"
@@ -241,7 +242,7 @@ export function BrowserSettingsPage() {
                   >
                     {t("brs.modeAllowlist")}
                   </button>
-                </div>
+                </Segments>
               </div>
 
               <div className="brs-add">

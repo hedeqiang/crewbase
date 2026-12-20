@@ -1,5 +1,7 @@
+import { Segments } from "../Segments";
 // 设置 › 模型: providers, local CLI runtimes, routing and the model catalog.
 
+import { Switch } from "./Switch";
 import "../../styles/26-provider-detail.css";
 import { AddProviderDialog } from "./AddProvider";
 import { MagpieModelsDialog, ModelCatalog } from "./ModelSources";
@@ -160,7 +162,7 @@ export function Models() {
         sub={t("sub.models")}
         right={
           <>
-            <div className="seg">
+            <Segments>
               <button type="button" aria-pressed={tab === "providers"} onClick={() => setTab("providers")}>
                 {t("set.providers")}
               </button>
@@ -170,7 +172,7 @@ export function Models() {
               <button type="button" aria-pressed={tab === "catalog"} onClick={() => setTab("catalog")}>
                 {t("mcat.tab")}
               </button>
-            </div>
+            </Segments>
             <button className="btn" type="button" onClick={() => setAdding(true)}>
               <Plus size={14} />
               {t("set.addProvider")}
@@ -338,14 +340,11 @@ function LocalAgentDetail({ item: la, agents }: { item: LocalAgentInfo; agents: 
                 <RefreshCw size={13} className={refreshing ? "pvd-spin" : ""} />
                 {t("pvd.refresh")}
               </button>
-              <button
-                type="button"
-                className="tg"
-                role="switch"
-                aria-checked={la.enabled}
+              <Switch
+                checked={la.enabled}
                 aria-label={la.name}
                 disabled={busy}
-                onClick={() => void patch({ enabled: !la.enabled })}
+                onToggle={() => patch({ enabled: !la.enabled })}
               />
             </div>
           </div>

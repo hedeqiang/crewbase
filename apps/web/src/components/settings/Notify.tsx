@@ -1,3 +1,4 @@
+import { Switch } from "./Switch";
 import { MessagesSquare, Moon, Send } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { API, type ImGateway, type ImPlatform, type NotifyPrefs, type NotifyState, type QuietHours } from "../../api";
@@ -149,13 +150,10 @@ export function Notify() {
                   const on = !!st.matrix[k]?.[ch];
                   return (
                     <span key={ch} className="ntc">
-                      <button
-                        type="button"
-                        className="tg"
-                        role="switch"
-                        aria-checked={on}
+                      <Switch
+                        checked={on}
                         aria-label={`${t(`nt.k.${k}` as Key)} · ${channelName(ch, im)}`}
-                        onClick={() => toggle(k, ch)}
+                        onToggle={() => toggle(k, ch)}
                       />
                     </span>
                   );
@@ -181,7 +179,7 @@ export function Notify() {
               <span className="muted">–</span>
               <input type="time" className="fi sm" value={prefs.quiet.end} aria-label={t("nt.to")} onChange={(e) => e.target.value && setQuiet({ end: e.target.value })} />
             </span>
-            <button type="button" className="tg" role="switch" aria-checked={prefs.quiet.on} aria-label={t("nt.quiet")} onClick={() => setQuiet({ on: !prefs.quiet.on })} />
+            <Switch checked={prefs.quiet.on} aria-label={t("nt.quiet")} onToggle={() => setQuiet({ on: !prefs.quiet.on })} />
           </Row>
           <Row title={t("nt.dnd")} desc={dnd ? t("nt.dndNow", { time: hhmm(profile.dndUntil) }) : t("nt.dndDesc")}>
             {dnd ? (

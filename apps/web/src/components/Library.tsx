@@ -1,3 +1,4 @@
+import { Segments } from "./Segments";
 import { FilterSearch } from "./FilterSearch";
 import "../styles/11-library.css";
 // 文档库: the team's documents — what people uploaded, what agents saved and
@@ -347,14 +348,14 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
         <section className="libmain">
           <div className="libbar">
             <FilterSearch className="search" value={f.q} onChange={(q) => setF({ ...f, q })} label={t("lib.search")} />
-            <span className="seg">
+            <Segments>
               <button type="button" aria-pressed={!showGrid} aria-label={t("lib.viewList")} title={t("lib.viewList")} onClick={() => setView(false)}>
                 <List size={14} />
               </button>
               <button type="button" aria-pressed={showGrid} aria-label={t("lib.viewGrid")} title={t("lib.viewGrid")} onClick={() => setView(true)}>
                 <LayoutGrid size={14} />
               </button>
-            </span>
+            </Segments>
           </div>
           {f.tag && (
             <div className="libactive">

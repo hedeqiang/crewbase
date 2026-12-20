@@ -1,3 +1,4 @@
+import { reducedMotion } from "../lib/motion";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Copy, CornerUpLeft, GitFork, Pin, PinOff, Reply, SmilePlus, X } from "lucide-react";
 import { API, type AgentView, type ModelsResponse, type Quote } from "../api";
@@ -203,7 +204,7 @@ export function jumpTo(feed: HTMLElement | null, seq: number) {
     toast(t("rx.notLoaded"));
     return;
   }
-  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.scrollIntoView({ block: "center", behavior: reducedMotion() ? "instant" : "smooth" });
   el.classList.remove("flash");
   void el.offsetWidth;
   el.classList.add("flash");

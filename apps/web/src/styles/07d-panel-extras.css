@@ -15,7 +15,8 @@
 .tgrow .g b { font-size: var(--fs-13); font-weight: 500; }
 .tgrow .g span { font-size: var(--fs-12); color: var(--muted); }
 button.tg { cursor: pointer; }
-button.tg:disabled { opacity: .5; cursor: not-allowed; }
+.tg:is(:disabled, [aria-disabled="true"]) { opacity: .5; cursor: not-allowed; }
+.tg[aria-busy="true"] { cursor: progress; opacity: .8; }
 .tree .tn { cursor: pointer; }
 .tree button.tn:hover { background: var(--hover); }
 .tree .tn[aria-current="true"] { background: var(--active); }

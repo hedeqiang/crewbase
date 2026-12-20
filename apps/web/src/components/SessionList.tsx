@@ -1,4 +1,5 @@
 import { useMissedCount } from "./useMissedCount";
+import { useSwipeDismiss } from "../lib/useSwipeDismiss";
 import { toolLabel } from "./Conversation";
 import { Skeleton } from "./Skeleton";
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -29,14 +30,12 @@ import {
   patchProfile,
   refreshProfile,
   setState,
-  setTheme,
   switchTeam,
   refreshTeams,
   toast,
   useAgentDoing,
   useStore,
   type Profile,
-  type Theme,
   toastError,
 } from "../store";
 import { ChannelIcon } from "./ChannelIcon";
@@ -186,6 +185,7 @@ const ChannelRow = memo(function ChannelRow({ m, ch, summary, unread, selected }
 });
 
 export function SessionList() {
+  const drawer = useSwipeDismiss(-1, () => setState({ listOpen: false }));
   const agents = useStore((s) => s.agents);
   const loaded = useStore((s) => s.agentsLoaded);
   const myself = useStore((s) => s.me);
@@ -317,7 +317,7 @@ export function SessionList() {
   const channelRow = (m: SessionMeta) => <ChannelRow key={m.id} m={m} ch={channels[m.id]} summary={summaries[m.id]} unread={unreadN(m.id)} selected={sel(m.id)} />;
 
   return (
-    <aside className={"list" + (desktop() ? "" : " web")}>
+    <aside ref={drawer.panel} {...drawer.handle} className={"list" + (desktop() ? "" : " web")}>
       <RowMenuHost />
       {/* desktop: a bar under the window controls; web: the toggle is in the
           conversation header, mirroring the right-panel toggle */}
@@ -934,18 +934,6 @@ function MeMenu({ close, profile }: { close: () => void; profile: Profile }) {
         </button>
       )}
     </>
-  );
-}
-
-export function ThemeSeg({ theme }: { theme: Theme }) {
-  return (
-    <div className="seg">
-      {(["system", "light", "dark"] as const).map((v) => (
-        <button key={v} type="button" aria-pressed={theme === v} onClick={() => setTheme(v)}>
-          {t(`theme.${v}`)}
-        </button>
-      ))}
-    </div>
   );
 }
 

@@ -20,6 +20,12 @@
   .inner, .inner.nolist { grid-template-columns: minmax(0, 1fr); }
   .list { position: absolute; left: 0; top: 0; bottom: 0; width: min(288px, 88%); z-index: var(--z-panel); box-shadow: var(--menu-shadow); }
   .list-scrim { display: block; position: absolute; inset: 0; z-index: var(--z-panel-scrim); background: rgba(0, 0, 0, .12); }
+  .inner:not(.listhome) .list :is(.lscroll, .lfoot, .lhead) { touch-action: pan-y pinch-zoom; }
+  @media (prefers-reduced-motion: no-preference) {
+    .inner:not(.listhome) .list { animation: show-list var(--dur-overlay) var(--ease-out); }
+    .list-scrim { animation: fade-in var(--dur-normal) var(--ease-out); }
+    @keyframes show-list { from { transform: translateX(-24px); } }
+  }
   .chead { padding-left: calc(12px + var(--inset-l)); }
   .chead .lt { display: grid; }
   .chead .role, .ownchip { display: none; }

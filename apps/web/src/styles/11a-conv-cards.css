@@ -27,7 +27,8 @@
   .msgacts button, .msgacts .ix, .mact { width: 36px; height: 36px; }
   .tg { width: 42px; height: 24px; border-radius: var(--r-12); }
   .tg::after { width: 20px; height: 20px; }
-  .tg[aria-checked="true"]::after, .tg.on::after { transform: translateX(18px); }
+  .tg[aria-checked="true"]::after, .tg.on::after { translate: 18px; }
+  button.tg::before { content: ""; position: absolute; inset: -10px -1px; }
 }
 
 /* 撤销这一轮的改动 (TurnFiles.tsx): a reply action's panel */

@@ -1,3 +1,4 @@
+import { Switch } from "./Switch";
 import { useState } from "react";
 import {
   Activity,
@@ -513,15 +514,12 @@ function ModelDirectory({
                       </span>
 
                       {switches && (
-                        <button
-                          className="tg"
-                          type="button"
-                          role="switch"
-                          aria-checked={on}
+                        <Switch
+                          checked={on}
                           aria-disabled={busy === m.id}
                           aria-label={t("set.modelSwitch", { name: m.name || m.id })}
                           title={on ? t("set.modelOnTitle") : t("set.modelOffTitle")}
-                          onClick={() => busy !== m.id && onFlip(m)}
+                          onToggle={() => onFlip(m)}
                         />
                       )}
                     </div>

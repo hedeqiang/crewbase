@@ -1,8 +1,9 @@
 import { ChannelOpening } from "./ChannelOpening";
 import { jumpTo } from "../MsgExtras";
 import { Skeleton } from "../Skeleton";
-import { markEntering } from "../../lib/motion";
-import { Fragment, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
+import { markEntering, reducedMotion } from "../../lib/motion";
+import { atEnd, readUp, returnToEnd, touchDirection } from "../../lib/feedScroll";
+import { Fragment, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { ArrowDown, ChevronRight, ChevronLeft, History } from "lucide-react";
 import { type AgentView, type ChannelView } from "../../api";
@@ -24,10 +25,6 @@ import { FeedRow, rowAgents } from "./FeedRow";
 import { ChatOpening } from "./other";
 import { ErrorBoundary } from "../ErrorBoundary";
 
-
-/** How long after opening a conversation (or a new row) the end is followed
- *  as rows take their real height. */
-const SETTLE_MS = 1500;
 
 /** Messages a regenerate / edit took back from the model: one line,
  *  opened on demand, shown dimmed. */
@@ -100,7 +97,6 @@ function LiveTail({
   working,
   openTurns,
   agents,
-  busyRef,
   shows,
 }: {
   sessionId: string;
@@ -109,7 +105,6 @@ function LiveTail({
   working?: Set<string>;
   openTurns: Set<string>;
   agents: Record<string, AgentView>;
-  busyRef: MutableRefObject<boolean>;
   /** the agents whose live output this feed shows (a channel's topics
    *  each show their own) */
   shows?: (agent: string) => boolean;
@@ -125,7 +120,6 @@ function LiveTail({
     .filter((id) => !live.some(([k, v]) => k.endsWith("|" + id) && (v.text || v.thinking)))
     .filter((id) => !openTurns.has(id))
     .filter((id) => !shows || shows(id));
-  busyRef.current = live.length > 0 || openTurns.size > 0 || typingIds.length > 0;
   // who is replying right now (a growing reply is not a live region: it
   // would be read out word by word); when one stops, it is said once
   const replying = [...new Set([...openTurns, ...live.filter(([, v]) => v.text || v.thinking).map(([k]) => k.split("|")[1])])].sort().join(",");
@@ -311,25 +305,42 @@ export function Feed({
   const stick = useRef(restore.current === null);
   const pinnedRef = useRef(restore.current === null);
   const [pinned, setPinned] = useState(restore.current === null);
-  const progScroll = useRef(false);
-  const lastTop = useRef(0);
-  const userScrolledUp = useRef(false);
-  const touchY = useRef<number | null>(null);
+  const previous = useRef({ top: 0, range: 0 });
+  const touch = useRef<Pick<Touch, "clientX" | "clientY"> | null>(null);
+  const glide = useRef<(() => void) | undefined>(undefined);
+  const stopGlide = () => {
+    glide.current?.();
+    glide.current = undefined;
+  };
+  useLayoutEffect(() => stopGlide, []);
   const setPinnedSafe = (v: boolean) => {
     if (pinnedRef.current === v) return;
     pinnedRef.current = v;
     setPinned(v);
   };
-  const scrollToEnd = (smooth = false) => {
+  const recordPosition = useCallback((el: HTMLElement) => {
+    previous.current = { top: el.scrollTop, range: el.scrollHeight - el.clientHeight };
+  }, []);
+  const setTop = useCallback((el: HTMLElement, top: number) => {
+    el.scrollTop = top;
+    recordPosition(el);
+  }, [recordPosition]);
+  // Pause before the browser's scroll event. A streamed row can grow in
+  // the same frame as the gesture and pull the reader back down otherwise.
+  const pauseFollow = (el: HTMLElement) => {
+    stopGlide();
+    stick.current = false;
+    scrollMemo.set(key, el.scrollHeight - el.scrollTop);
+    setPinnedSafe(false);
+  };
+  const readEarlier = (target: EventTarget) => {
     const el = ref.current;
-    if (!el) return;
-    progScroll.current = true;
-    if (smooth) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    else el.scrollTop = el.scrollHeight;
-    lastTop.current = el.scrollTop;
-    requestAnimationFrame(() => {
-      progScroll.current = false;
-    });
+    if (!el || !stick.current || (el.scrollTop <= 0 && !glide.current)) return;
+    // A nested log or code viewer may consume the gesture itself.
+    for (let node = target instanceof Element ? target : null; node && node !== el; node = node.parentElement) {
+      if (node.scrollTop > 0 && /auto|scroll/.test(getComputedStyle(node).overflowY)) return;
+    }
+    pauseFollow(el);
   };
   // 新消息: where the person stopped reading, as it was when they opened it
   const readAtOpen = useRef<number | null>(null);
@@ -391,6 +402,7 @@ export function Feed({
       return;
     }
     const id = setTimeout(() => {
+      stopGlide();
       stick.current = false;
       setPinnedSafe(false);
       jumpTo(ref.current, jump.seq);
@@ -426,106 +438,84 @@ export function Feed({
   const onScroll = () => {
     const el = ref.current;
     if (!el) return;
-    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const nearBottom = gap < 80;
-    const movedUp = el.scrollTop < lastTop.current - 2;
-    lastTop.current = el.scrollTop;
-    if (nearBottom) {
+    const movedUp = readUp(el, previous.current);
+    recordPosition(el);
+    if (atEnd(el)) {
       stick.current = true;
-      userScrolledUp.current = false;
       scrollMemo.delete(key);
       setPinnedSafe(true);
-    } else if (!progScroll.current && (movedUp || userScrolledUp.current || !stick.current)) {
-      stick.current = false;
-      scrollMemo.set(key, el.scrollHeight - el.scrollTop);
-      setPinnedSafe(false);
+    } else if (movedUp || !stick.current) {
+      pauseFollow(el);
     }
   };
-  const jumpBottom = () => {
+  const jumpBottom = (animate: boolean) => {
+    const el = ref.current;
+    if (!el) return;
+    restore.current = null;
+    stopGlide();
     stick.current = true;
-    userScrolledUp.current = false;
     scrollMemo.delete(key);
     setPinnedSafe(true);
-    // glide over a short way; from far up, go at once
-    const el = ref.current;
-    scrollToEnd(!!el && el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight * 2);
+    glide.current = returnToEnd(el, !animate || reducedMotion(), (top, done) => {
+      setTop(el, top);
+      if (done) glide.current = undefined;
+    });
   };
   // the person sent here: follow to the end, wherever they were reading
   const jumpBottomRef = useRef(jumpBottom);
   jumpBottomRef.current = jumpBottom;
-  useEffect(() => onOwnSend((s) => s === key && jumpBottomRef.current()), [key]);
+  useEffect(() => onOwnSend((s) => s === key && jumpBottomRef.current(false)), [key]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (restore.current !== null && items.length > 0) {
-      progScroll.current = true;
-      el.scrollTop = el.scrollHeight - restore.current;
-      lastTop.current = el.scrollTop;
+      setTop(el, el.scrollHeight - restore.current);
       restore.current = null;
-      const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      stick.current = near;
-      setPinnedSafe(near);
-      requestAnimationFrame(() => {
-        progScroll.current = false;
-      });
+      stick.current = atEnd(el);
+      if (stick.current) scrollMemo.delete(key);
+      setPinnedSafe(stick.current);
       return;
     }
     if (anchor.current !== null) {
-      progScroll.current = true;
-      el.scrollTop = el.scrollHeight - anchor.current;
-      lastTop.current = el.scrollTop;
+      setTop(el, el.scrollHeight - anchor.current);
       anchor.current = null;
-      requestAnimationFrame(() => {
-        progScroll.current = false;
-      });
       return;
     }
-    if (stick.current) {
-      scrollToEnd(false);
-      settleUntil.current = performance.now() + SETTLE_MS;
-    }
-  }, [sessionId, items, shownN, takeovers.length]);
+    if (stick.current && !glide.current) setTop(el, el.scrollHeight);
+  }, [key, items, shownN, takeovers.length, setTop]);
 
-  // What grows between renders keeps the end in view when the person is
-  // reading the end: while someone works here (the reply and the thinking
-  // window revealing at their pace, a row opening), and for a moment after
-  // the conversation opens or gains a row. Rows start as content-visibility
-  // placeholders and take their real height once drawn, so the end measured
-  // at first is not the end (a long conversation opened at its top).
-  const busy = useRef(false);
-  busy.current = openTurns.size > 0;
-  const settleUntil = useRef(0);
-  const channelFeed = !!channel && !topic;
+  // Observe both the rows and the viewport. A late image, the keyboard or
+  // the topic pane can change the bottom long after a turn finishes.
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    let raf = 0;
-    // Opening the topic pane reflows the main column. Its preview also
-    // grows independently of the main log as replies come in.
-    const follow = () => stick.current && (channelFeed || busy.current || performance.now() < settleUntil.current);
     const ro = new ResizeObserver(() => {
-      if (!follow() || raf) return;
-      raf = requestAnimationFrame(() => {
-        raf = 0;
-        if (follow()) scrollToEnd(false);
-      });
+      if (!el.clientHeight || glide.current || restore.current !== null) return;
+      if (!stick.current && el.scrollHeight <= el.clientHeight) {
+        stick.current = true;
+        scrollMemo.delete(key);
+        setPinnedSafe(true);
+      } else if (!stick.current) {
+        scrollMemo.set(key, el.scrollHeight - el.scrollTop);
+      } else if (!atEnd(el)) {
+        setTop(el, el.scrollHeight);
+      }
     });
     // every row (the feed renders a window of them): a row above the end
     // drawn late moves the end too
     const watch = () => {
       ro.disconnect();
-      if (channelFeed) ro.observe(el);
+      ro.observe(el);
       for (const kid of el.children) ro.observe(kid);
     };
     watch();
     const mo = new MutationObserver(watch);
     mo.observe(el, { childList: true });
     return () => {
-      if (raf) cancelAnimationFrame(raf);
       ro.disconnect();
       mo.disconnect();
     };
-  }, [sessionId, channelFeed]);
+  }, [key, setTop]);
 
   // what is added after the conversation has loaded animates in (lib/motion)
   useEffect(() => {
@@ -548,19 +538,23 @@ export function Feed({
         data-sess={sessionId}
         onScroll={onScroll}
         onWheel={(e) => {
-          if (e.deltaY < 0) userScrolledUp.current = true;
+          if (!e.ctrlKey && e.deltaY < 0 && -e.deltaY > Math.abs(e.deltaX)) readEarlier(e.target);
         }}
         onTouchStart={(e) => {
-          touchY.current = e.touches[0]?.clientY ?? null;
+          touch.current = e.touches.length === 1 ? e.touches[0] : null;
         }}
         onTouchMove={(e) => {
-          const y = e.touches[0]?.clientY;
-          if (touchY.current !== null && y !== undefined && y > touchY.current + 4) {
-            userScrolledUp.current = true;
-          }
+          if (!touch.current || e.touches.length !== 1) return;
+          const next = e.touches[0];
+          const direction = touchDirection(touch.current, next);
+          if (direction) touch.current = next;
+          if (direction > 0) readEarlier(e.target);
         }}
         onTouchEnd={() => {
-          touchY.current = null;
+          touch.current = null;
+        }}
+        onTouchCancel={() => {
+          touch.current = null;
         }}
         data-bubbles={bubbles}
         style={bubbleVars(bubbles, bubbleColor(agent, channel)) as CSSProperties | undefined}
@@ -618,10 +612,10 @@ export function Feed({
           ))}
         </Suspense>
       )}
-      <LiveTail sessionId={sessionId} agent={agent} channel={channel} working={working} openTurns={openTurns} agents={agents} busyRef={busy} shows={shows} />
+      <LiveTail sessionId={sessionId} agent={agent} channel={channel} working={working} openTurns={openTurns} agents={agents} shows={shows} />
       </div>
       {!pinned && (
-        <button type="button" className="jumpbot" onClick={jumpBottom} aria-label={t("feed.jumpBottom")} title={t("feed.jumpBottom")}>
+        <button type="button" className="jumpbot" onClick={() => jumpBottom(true)} aria-label={t("feed.jumpBottom")} title={t("feed.jumpBottom")}>
           <ArrowDown size={15} />
         </button>
       )}

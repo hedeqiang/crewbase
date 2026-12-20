@@ -5,6 +5,7 @@ import { t } from "../../i18n";
 import { project, type FeedItem } from "../../projection";
 import { setOpenTopic, topicKey } from "../../store";
 import { topicTitle, topicRecipients, type TopicSplit } from "../../lib/topics";
+import { useSwipeDismiss } from "../../lib/useSwipeDismiss";
 import "../../styles/topic-pane.css";
 import { excerpt, FeedCtx, type FeedCtxValue } from "../MsgExtras";
 import { Feed } from "./Feed";
@@ -80,15 +81,15 @@ export function TopicPane({
     const to = targets.filter((id): id is string => typeof id === "string" && channel.members.includes(id));
     return to.length ? to : [channel.owner];
   }, [info, rootEv, channel.owner, channel.members]);
-  const close = () => setOpenTopic(sessionId, null);
+  const { panel, handle, close } = useSwipeDismiss(1, () => setOpenTopic(sessionId, null));
   const title = info ? t("topic.title") : t("topic.create");
   const draft = useTopicDraft(sessionId, root);
   const summary = excerpt(topicTitle(rootEv));
   const heading = summary || "#" + channel.title;
   const thread = useMemo(() => ({ root, agents, heading }), [root, agents, heading]);
   return (
-    <aside className="topicpane" aria-label={title + " · " + heading}>
-      <div className="tphead">
+    <aside ref={panel} className="topicpane" aria-label={title + " · " + heading}>
+      <div className="tphead" {...handle}>
         <button type="button" className="tpback" onClick={close}>
           <ChevronLeft size={17} aria-hidden />{t("topic.back")}
         </button>

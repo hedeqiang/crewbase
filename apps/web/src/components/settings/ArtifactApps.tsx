@@ -1,3 +1,4 @@
+import { Switch } from "./Switch";
 import { ExternalLink, Layers, Play, RefreshCw, Shapes, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { API, installedVersion, openExternal, type ArtideckStatus, type OpenArtifactStatus } from "../../api";
@@ -112,12 +113,12 @@ function Controls({ app, st }: { app: App; st: Status }) {
       </Row>
       {version && (
         <Row title={t("artifact.switch")} desc={t(st.enabled ? `${key}.switchOn` : `${key}.switchOff`)}>
-          <button className="tg" type="button" role="switch" disabled={busy} aria-checked={st.enabled} aria-label={t("artifact.switch")} onClick={() => void run("toggle", () => app.enable(!st.enabled))} />
+          <Switch disabled={busy} checked={st.enabled} aria-label={t("artifact.switch")} onToggle={() => run("toggle", () => app.enable(!st.enabled))} />
         </Row>
       )}
       {version && st.enabled && "workflow" in st && (
         <Row title={t("adk.workflow")} desc={t(st.workflow ? "adk.workflowOn" : "adk.workflowOff")}>
-          <button className="tg" type="button" role="switch" disabled={busy} aria-checked={st.workflow} aria-label={t("adk.workflow")} onClick={() => void run("toggle", () => API.setArtideckWorkflow(!st.workflow))} />
+          <Switch disabled={busy} checked={st.workflow} aria-label={t("adk.workflow")} onToggle={() => run("toggle", () => API.setArtideckWorkflow(!st.workflow))} />
         </Row>
       )}
       {version && st.enabled && (

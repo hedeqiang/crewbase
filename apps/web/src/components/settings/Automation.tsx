@@ -1,3 +1,5 @@
+import { Segments } from "../Segments";
+import { Switch } from "./Switch";
 import "../../styles/22a-chat-to-routine.css";
 import { CatchUp, PolicyPicker, TriggerNote } from "./CatchUp";
 import { EmptyState } from "../EmptyState";
@@ -46,7 +48,7 @@ export function Automation() {
         title={t("set.auto")}
         sub={t("sub.auto")}
         right={
-          <div className="seg">
+          <Segments>
             <button type="button" aria-pressed={tab === "routines"} onClick={() => setTab("routines")}>
               {t("auto.routines")}
             </button>
@@ -60,7 +62,7 @@ export function Automation() {
               {t("auto.heartbeat")}
               {unreadNudges > 0 ? ` (${unreadNudges})` : ""}
             </button>
-          </div>
+          </Segments>
         }
       />
       <CatchUp />
@@ -181,13 +183,13 @@ export function RoutineModelField({ agent, value = "", onChange }: { agent?: str
 export function ModeSeg({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const cur = value === "read-only" ? "ask" : value || "sandbox";
   return (
-    <div className="seg">
+    <Segments>
       {(["sandbox", "ask"] as const).map((m) => (
         <button key={m} type="button" aria-pressed={cur === m} onClick={() => onChange(m)}>
           {modeLabel(m)}
         </button>
       ))}
-    </div>
+    </Segments>
   );
 }
 
@@ -304,7 +306,7 @@ function Routines({ focus }: { focus?: string }) {
                   </span>
                   <span className="small routine-model-name" title={r.model}>{t("auto.model")} · {r.model ? routineModelName(models, r.model, effortLabel) : t("auto.modelAuto")}</span>
                 </div>
-                <button className="tg" type="button" role="switch" aria-checked={r.enabled} aria-label={t("auto.enabled")} disabled={isBusy} onClick={() => void toggle(r)} />
+                <Switch checked={r.enabled} aria-label={t("auto.enabled")} disabled={isBusy} onToggle={() => toggle(r)} />
               </div>
               <p className="rprompt">{r.prompt}</p>
               <TriggerNote job={r} />

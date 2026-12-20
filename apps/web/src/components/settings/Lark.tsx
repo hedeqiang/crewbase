@@ -4,6 +4,7 @@
 // `lark_cli` + `lark_skill` with Crewbase's native approvals and proxy.
 // Configured exclusively inside 插件与技能 › 发现 › 应用 (no extra Settings sidebar item).
 
+import { Switch } from "./Switch";
 import { Skeleton } from "../Skeleton";
 import { Check, ExternalLink, KeyRound, LogIn, LogOut, RefreshCw, Sparkles, X } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -230,14 +231,11 @@ function Body({ st, setSt }: { st: LarkStatus; setSt: (s: LarkStatus) => void })
 
         {has && (
           <Row title={t("lark.switch")} desc={t(st.enabled ? "lark.switchOn" : "lark.switchOff")}>
-            <button
-              className="tg"
-              type="button"
-              role="switch"
+            <Switch
               disabled={installing || toggling}
-              aria-checked={st.enabled}
+              checked={st.enabled}
               aria-label={t("lark.switch")}
-              onClick={() => void toggle()}
+              onToggle={() => toggle()}
             />
           </Row>
         )}

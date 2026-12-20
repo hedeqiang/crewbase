@@ -1,3 +1,4 @@
+import { Switch } from "./Switch";
 import { useUnsavedSettings } from "./unsaved";
 // 设置 › 网络代理 (features/proxy): an HTTP, HTTPS or SOCKS5 proxy for every
 // outbound connection Crewbase makes, local addresses direct.
@@ -180,14 +181,11 @@ export function ProxyPage() {
           {busy === "toggle" ? (
             <LoaderCircle size={18} className="pxspin" />
           ) : (
-            <button
-              className="tg"
-              type="button"
-              role="switch"
-              aria-checked={saved.enabled}
+            <Switch
+              checked={saved.enabled}
               aria-label={t("px.use")}
               disabled={!!busy}
-              onClick={() => {
+              onToggle={() => {
                 if (!saved.enabled && (!d.host.trim() || !d.port)) {
                   toast(`${t("px.server")}: ${t("px.host")} / ${t("px.port")}`);
                   (!d.host.trim() ? hostRef : portRef).current?.focus();

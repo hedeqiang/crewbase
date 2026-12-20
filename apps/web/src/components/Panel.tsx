@@ -1,3 +1,4 @@
+import "../styles/panel-tabs.css";
 import { baseName, initialTabs, makeTab, sshTabs, type SessionTabState, type WorkbenchTab } from "../lib/panelTabs";
 import { FileGlyph, FileName } from "../lib/fileicons";
 import { useSSH } from "../lib/ssh";

@@ -1,6 +1,7 @@
 // Pieces of 设置 › 插件与技能 shared by the marketplace and installed views
 // (Extensions.tsx): plugin permission review, the hand-entry MCP form and
 // an MCP server's tool list.
+import { Switch } from "./Switch";
 import { Skeleton } from "../Skeleton";
 import { useCallback, useEffect, useState } from "react";
 import { Plus, RefreshCw, X } from "lucide-react";
@@ -232,14 +233,11 @@ export function McpTools({ name, server, onProbed }: { name: string; server?: Mc
             )}
             <span className={"pill " + (x.category === "read" ? "" : "amber")}>{catLabel(x.category)}</span>
             {server && (
-              <button
-                className="tg"
-                type="button"
-                role="switch"
+              <Switch
                 disabled={busy}
-                aria-checked={x.enabled !== false}
+                checked={x.enabled !== false}
                 aria-label={t("ext.toolSwitch", { name: x.original })}
-                onClick={() => toggle(x, x.enabled === false)}
+                onToggle={() => toggle(x, x.enabled === false)}
               />
             )}
           </div>

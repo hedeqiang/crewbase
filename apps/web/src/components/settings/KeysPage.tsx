@@ -1,5 +1,6 @@
 // 设置 › 快捷键: every shortcut, grouped, rebindable, with Enter-to-send.
 
+import { Switch } from "./Switch";
 import { useEffect, useState } from "react";
 import { Head, Row } from "./Head";
 import { t, type Key } from "../../i18n";
@@ -143,7 +144,7 @@ export function Keys() {
                 ))}
               {g.id === "chat" && (
                 <Row title={t("keys.enterSends")} desc={t("keys.enterSendsDesc")}>
-                  <button className="tg" type="button" role="switch" aria-checked={enterSends()} aria-label={t("keys.enterSends")} onClick={() => setEnterSends(!enterSends())} />
+                  <Switch checked={enterSends()} aria-label={t("keys.enterSends")} onToggle={() => setEnterSends(!enterSends())} />
                 </Row>
               )}
             </div>

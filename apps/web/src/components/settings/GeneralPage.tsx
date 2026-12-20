@@ -2,19 +2,20 @@
 // permissions, keeping running in the background, updates, and the
 // defaults new agents get (run mode, models, workspace).
 
+import { Segments } from "../Segments";
+import { Switch } from "./Switch";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Head, Row } from "./Head";
 import { API, desktop, type DesktopPermission, type DesktopUpdateState, type UpdateInfo, type Settings as SettingsData } from "../../api";
 import { getLang, t, type Key, type Lang } from "../../i18n";
 import { isComposing } from "../../ime";
 import { ago, modeLabel } from "../../format";
-import { type Bubbles, setBubbles, setLang, setLinkCards, setPromptSuggestions, setState, toast, toastError, useStore } from "../../store";
+import { type Bubbles, type Theme, setTheme, setBubbles, setLang, setLinkCards, setPromptSuggestions, setState, toast, toastError, useStore } from "../../store";
 import { shortPath } from "../Conversation";
 import { askNotify, notifyPermission, notifySupported } from "../../companion";
 import { Markdown } from "../Markdown";
 import { UpdateRing } from "../Update";
 import { checkForUpdates, downloadUpdate, inPlaceUpdates, openUpdateNotes, percent, restartToUpdate, useDesktopUpdate } from "../../updates";
-import { ThemeSeg } from "../SessionList";
 import { errCode, errMsg } from "../../lib/errors";
 
 /** 关闭窗口后继续运行: the desktop app's setting (the tray menu has it too);
@@ -30,7 +31,7 @@ function KeepRunning() {
     d.setKeepRunning?.(!on).then(setOn, (e: unknown) => toastError(e));
   return (
     <Row title={t("set.keepRunning")} desc={t("set.keepRunningDesc")}>
-      <button className="tg" type="button" role="switch" aria-checked={on} aria-label={t("set.keepRunning")} onClick={() => void flip()} />
+      <Switch checked={on} aria-label={t("set.keepRunning")} onToggle={() => flip()} />
     </Row>
   );
 }
@@ -40,7 +41,7 @@ function LinkCardsRow() {
   const on = useStore((s) => s.linkCards);
   return (
     <Row title={t("set.linkCards")} desc={t("set.linkCardsDesc")}>
-      <button className="tg" type="button" role="switch" aria-checked={on} aria-label={t("set.linkCards")} onClick={() => setLinkCards(!on)} />
+      <Switch checked={on} aria-label={t("set.linkCards")} onToggle={() => setLinkCards(!on)} />
     </Row>
   );
 }
@@ -54,8 +55,20 @@ function SuggestRow() {
       <button className="btn sm" type="button" onClick={() => setState({ settings: "models", modelsTab: "routing" })}>
         {t("rt.pickModel")}
       </button>
-      <button className="tg" type="button" role="switch" aria-checked={on} aria-label={t("set.suggest")} onClick={() => void setPromptSuggestions(!on).catch((e: unknown) => toastError(e))} />
+      <Switch checked={on} aria-label={t("set.suggest")} onToggle={() => setPromptSuggestions(!on)} />
     </Row>
+  );
+}
+
+function ThemeSeg({ theme }: { theme: Theme }) {
+  return (
+    <Segments>
+      {(["system", "light", "dark"] as const).map((v) => (
+        <button key={v} type="button" aria-pressed={theme === v} onClick={() => setTheme(v)}>
+          {t(`theme.${v}`)}
+        </button>
+      ))}
+    </Segments>
   );
 }
 
@@ -65,14 +78,14 @@ function BubbleSeg() {
   const sw = (b: Bubbles) =>
     b === "neutral" ? "var(--bubble)" : b === "tint" ? "color-mix(in srgb, var(--accent) 22%, var(--page))" : "var(--accent)";
   return (
-    <div className="seg bubseg">
+    <Segments className="bubseg">
       {(["neutral", "tint", "solid"] as const).map((b) => (
         <button key={b} type="button" aria-pressed={v === b} onClick={() => setBubbles(b)}>
           <span className="sw" style={{ background: sw(b) }} aria-hidden />
           {t(`set.bubbles.${b}` as Key)}
         </button>
       ))}
-    </div>
+    </Segments>
   );
 }
 
@@ -371,7 +384,7 @@ function DesktopUpdates({ st, setAuto }: { st: DesktopUpdateState; setAuto: (on:
       </div>
       {st.state !== "disabled" && (
         <Row title={t("upd.autoInstall")} desc={t("upd.autoInstallDesc")}>
-          <button className="tg" type="button" role="switch" aria-checked={st.autoDownload} aria-label={t("upd.autoInstall")} onClick={() => setAuto(!st.autoDownload)} />
+          <Switch checked={st.autoDownload} aria-label={t("upd.autoInstall")} onToggle={() => setAuto(!st.autoDownload)} />
         </Row>
       )}
     </>
@@ -401,13 +414,13 @@ function Defaults() {
   return (
     <div className="sbox">
       <Row title={t("set.defaultMode")} desc={t("set.defaultModeDesc")}>
-        <div className="seg">
+        <Segments>
           {(["sandbox", "ask"] as const).map((m) => (
             <button key={m} type="button" aria-pressed={cur === m} disabled={!st} onClick={() => patch({ defaultMode: m })}>
               {modeLabel(m)}
             </button>
           ))}
-        </div>
+        </Segments>
       </Row>
       <Row title={t("set.defaultModels")} desc={t("set.defaultModelsDesc", { n: st?.defaultModels?.length ?? 0 })}>
         <button className="btn" type="button" onClick={() => setState({ settings: "models", modelsTab: "routing" })}>

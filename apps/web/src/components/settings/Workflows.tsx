@@ -1,3 +1,4 @@
+import { Segments } from "../Segments";
 // 设置 › 自动化 › 工作流: one page per workflow, edited where it is shown.
 // The steps run top to bottom as cards; a card opens in place to edit it,
 // "+" between cards inserts a step, the grip drags a card to another gap
@@ -630,7 +631,7 @@ function TriggerPicker({ value, onChange }: { value: string; onChange: (v: strin
   const set = (x: When) => onChange(whenSpec(x));
   return (
     <div className="trig">
-      <div className="seg">
+      <Segments>
         <button type="button" aria-pressed={kind === "manual"} onClick={() => set({ kind: "manual" })}>
           {t("wf.byHand")}
         </button>
@@ -640,7 +641,7 @@ function TriggerPicker({ value, onChange }: { value: string; onChange: (v: strin
         <button type="button" aria-pressed={kind === "webhook"} onClick={() => set({ kind: "webhook" })}>
           Webhook
         </button>
-      </div>
+      </Segments>
       {kind === "schedule" && (
         <div className="trig-s">
           <span className="ssel sm">

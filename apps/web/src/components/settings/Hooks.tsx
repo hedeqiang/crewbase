@@ -1,3 +1,4 @@
+import { Switch } from "./Switch";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Pencil, Play, Plus, ShieldAlert, Sparkles, Terminal, Trash2, X, Zap } from "lucide-react";
 import { API, type HookEvent, type HookRunResult, type LifecycleHook, type LifecycleHookInput } from "../../api";
@@ -489,12 +490,10 @@ export function HooksPage() {
                           <button type="button" className="ix" onClick={() => void removeHook(h)} title={t("hk.delete")} aria-label={t("hk.delete")}>
                             <Trash2 size={14} />
                           </button>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={h.enabled}
-                            className={"tg" + (h.enabled ? " on" : "")}
-                            onClick={() => void toggleEnabled(h)}
+                          <Switch
+                            checked={h.enabled}
+                            aria-label={t("set.modelSwitch", { name: h.name })}
+                            onToggle={() => toggleEnabled(h)}
                           />
                         </div>
                       </div>

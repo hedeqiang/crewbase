@@ -14,6 +14,7 @@
 //              place to its headers, body, prompt and replay
 // Nothing opens over the page: no dialogs, no popovers.
 
+import { Switch } from "./Switch";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDownToLine, ArrowRight, ArrowUpFromLine, Check, ChevronDown, CircleAlert, Copy, Globe, Hash, KeyRound, ListTree, Pencil, Play, Plus, RadioTower, RefreshCw,
@@ -550,7 +551,7 @@ function EndpointCard({ e, team, list, secret, onEdit, onChanged, onAll }: { e: 
           </div>
         </div>
         <span className="whcside" onClick={stop}>
-          <button className="tg" type="button" role="switch" aria-checked={e.enabled} aria-label={t("wh.enabled")} onClick={() => void toggle()} />
+          <Switch checked={e.enabled} aria-label={t("wh.enabled")} onToggle={() => toggle()} />
           <button type="button" className="ix chev" aria-label={o.open ? t("wh.collapse") : t("wh.expand")} onClick={o.toggle}>
             <ChevronDown size={16} />
           </button>
@@ -785,7 +786,7 @@ function EndpointEditor({ team, e, provider, providers, onClose, onSaved }: {
               </div>
               <div className="fl whrelay">
                 <span className="whrelayh">
-                  <button className="tg" type="button" role="switch" aria-checked={!!f.relay} aria-label={t("wh.relay")} onClick={() => set("relay", !f.relay)} />
+                  <Switch checked={!!f.relay} aria-label={t("wh.relay")} onToggle={() => set("relay", !f.relay)} />
                   {t("wh.relay")}
                 </span>
                 <span className="small muted">{t("wh.relayHint")}</span>
@@ -998,7 +999,7 @@ function SubCard({ x, team, list, secret, onEdit, onChanged, onAll }: { x: WhSub
           </div>
         </div>
         <span className="whcside" onClick={stop}>
-          <button className="tg" type="button" role="switch" aria-checked={x.enabled} aria-label={t("wh.enabled")} onClick={() => void act(() => API.saveSubscription(team, x.id, { enabled: !x.enabled }))} />
+          <Switch checked={x.enabled} aria-label={t("wh.enabled")} onToggle={() => act(() => API.saveSubscription(team, x.id, { enabled: !x.enabled }))} />
           <button type="button" className="ix chev" aria-label={o.open ? t("wh.collapse") : t("wh.expand")} onClick={o.toggle}>
             <ChevronDown size={16} />
           </button>

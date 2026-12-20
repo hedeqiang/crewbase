@@ -18,13 +18,6 @@
 .vb .vsec:first-child { margin-top: 0; }
 .soon { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 60px 20px; text-align: center; }
 .sbox { border: 1px solid var(--border); border-radius: var(--r-14); background: var(--surface); padding: 0 16px; }
-.srow { display: flex; align-items: center; gap: 16px; padding: 13px 0; border-top: 1px solid var(--border); }
-.srow:first-child { border-top: 0; }
-.srow.dim { opacity: .55; }
-.srow .g { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.srow .g b { font-size: var(--fs-14); font-weight: 500; }
-.srow .g span { font-size: var(--fs-13); color: var(--muted); line-height: 1.5; }
-.srow .c { flex: none; display: flex; align-items: center; gap: 8px; }
 .rulenote { display: flex; gap: 10px; margin-top: 12px; font-size: var(--fs-13); background: var(--raised); }
 .rulenote svg { color: var(--muted); margin-top: 2px; }
 .rulenote b { display: block; font-weight: 600; margin-bottom: 2px; }

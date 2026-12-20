@@ -21,6 +21,7 @@
   .chmain .msgacts .mact { min-width: 36px; height: 36px; }
   .chmain .topic-to { min-height: 32px; }
   .convcol:has(+ .topicpane) { visibility: hidden; }
+  .convcol:has(+ .topicpane[data-sliding]) { visibility: visible; pointer-events: none; }
 }
 
 /* Channel authors and times stay next to their own bubbles. */
@@ -37,6 +38,8 @@
 .tprow .msgacts { justify-content: flex-start; margin: 2px 0 0 -4px; }
 .tprow .rxs { justify-content: flex-start; }
 
-.chmain .jumpbot { position: static; flex: none; margin: 3px auto; transform: none; }
+/* Keep the return button clear of the middle of the message action bar. */
+.chmain .jumpbot { left: auto; right: max(12px, calc((100% - 760px) / 2)); transform: none; }
+
 .chmain .rcq .muted { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tp-destination { margin: 0 4px 4px; font-size: var(--fs-12); font-weight: 500; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

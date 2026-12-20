@@ -1,3 +1,4 @@
+import { Switch } from "./Switch";
 import { Skeleton } from "../Skeleton";
 import { Check, ExternalLink, KeyRound, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Play, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from "react";
@@ -787,7 +788,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
                 <div className="small muted imhint">{t("imx.membersHint")}</div>
                 <label className="imtg">
                   <span className="g"><b>{t("imx.briefOnly")}</b><span>{t("imx.briefOnlyHint")}</span></span>
-                  <button type="button" className="tg" role="switch" aria-checked={briefOnly} aria-label={t("imx.briefOnly")} onClick={() => { setBriefOnly(!briefOnly); if (!briefOnly) { setRelay(true); setApprovals(false); } }} />
+                  <Switch checked={briefOnly} aria-label={t("imx.briefOnly")} onToggle={() => { setBriefOnly(!briefOnly); if (!briefOnly) { setRelay(true); setApprovals(false); } }} />
                 </label>
                 {!briefOnly && approvals && <>
                   <label className="fl" htmlFor="im-approvers">{t("imx.approvers")}</label>
@@ -871,14 +872,14 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
                     <b>{t("imx.relay")}</b>
                     <span>{t("imx.relayDesc")}</span>
                   </span>
-                  <button type="button" className="tg" role="switch" disabled={briefOnly} aria-checked={relay} aria-label={t("imx.relay")} onClick={() => setRelay(!relay)} />
+                  <Switch disabled={briefOnly} checked={relay} aria-label={t("imx.relay")} onToggle={() => setRelay(!relay)} />
                 </label>
                 <label className="imtg">
                   <span className="g">
                     <b>{t("imx.approvals")}</b>
                     <span>{t("imx.approvalsDesc")}</span>
                   </span>
-                  <button type="button" className="tg" role="switch" disabled={briefOnly} aria-checked={approvals} aria-label={t("imx.approvals")} onClick={() => setApprovals(!approvals)} />
+                  <Switch disabled={briefOnly} checked={approvals} aria-label={t("imx.approvals")} onToggle={() => setApprovals(!approvals)} />
                 </label>
               </div>
               {err && <div className="ferr">{err}</div>}

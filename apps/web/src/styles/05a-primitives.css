@@ -109,10 +109,9 @@ select.fi.sm {
 }
 .ssel { position: relative; display: inline-flex; }
 .tg { width: 34px; height: 20px; border-radius: var(--r-12); background: var(--border2); position: relative; flex: none; display: inline-block; }
-.tg::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform var(--dur-hover); box-shadow: 0 1px 2px rgba(0, 0, 0, .2); }
+.tg::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transform-origin: left; box-shadow: 0 1px 2px rgba(0, 0, 0, .2); }
 .tg[aria-checked="true"], .tg.on { background: var(--accent); }
-.tg[aria-checked="true"]::after, .tg.on::after { transform: translateX(14px); }
-.tg[aria-disabled="true"] { opacity: .6; }
+.tg[aria-checked="true"]::after, .tg.on::after { translate: 14px; transform-origin: right; }
 .box { border: 1px solid var(--border); border-radius: var(--r-14); background: var(--surface); padding: 14px 16px; min-width: 0; }
 .errt { color: var(--danger-text); }
 .sp { flex: 1; }
@@ -140,3 +139,18 @@ select.fi.sm {
 .linkbtn.pm-receipt { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: var(--fs-12); padding: 6px 0; }
 .linkbtn.pm-receipt:hover { color: var(--accent); }
 .dngt { color: var(--danger-text); }
+
+/* Rows and switches are also used outside Settings. */
+.srow { display: flex; align-items: center; gap: 16px; padding: 13px 0; border-top: 1px solid var(--border); }
+.srow:first-child { border-top: 0; }
+.srow.dim { opacity: .55; }
+.srow .g { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.srow .g b { font-size: var(--fs-14); font-weight: 500; }
+.srow .g span { font-size: var(--fs-13); color: var(--muted); line-height: 1.5; }
+.srow .c { flex: none; display: flex; align-items: center; gap: 8px; }
+button.tg { touch-action: pan-y pinch-zoom; user-select: none; }
+button.tg[data-drag] { --tg-drag: 0px; cursor: grabbing; }
+button.tg[data-drag="true"] { background: var(--accent); }
+button.tg[data-drag="false"] { background: var(--border2); }
+button.tg[data-drag]::after { translate: var(--tg-drag); transition: none; }
+@media (max-width: 640px) { .srow:has(.ntq) { flex-wrap: wrap; } }

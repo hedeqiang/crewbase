@@ -3,6 +3,7 @@
 // Backed by features/computertools (GET /api/computer); without a computer
 // provider (server, web, non-macOS) the API is absent and the page says so.
 
+import { Switch } from "./Switch";
 import { SettingsLoading } from "./SettingsLoading";
 import { Hand, MonitorOff, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
@@ -84,7 +85,7 @@ export function Computer() {
       <div className="vb">
         <div className="sbox">
           <Row title={t("cu.switch")} desc={t(ov.enabled ? "cu.switchOn" : "cu.switchOff")}>
-            <button className="tg" type="button" role="switch" aria-checked={ov.enabled} aria-label={t("cu.switch")} disabled={busy} onClick={() => void run(() => API.setComputer(!ov.enabled))} />
+            <Switch checked={ov.enabled} aria-label={t("cu.switch")} disabled={busy} onToggle={() => run(() => API.setComputer(!ov.enabled))} />
           </Row>
           {ov.enabled && <LiveRows state={state} />}
         </div>

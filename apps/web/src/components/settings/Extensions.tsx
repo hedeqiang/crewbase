@@ -1,3 +1,4 @@
+import { Segments } from "../Segments";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { UpdatesSection, useAddonUpdates } from "./Updates";
 import { FilterSearch } from "../FilterSearch";
@@ -131,7 +132,7 @@ export function Extensions() {
         sub={t("mk.sub")}
         right={
           <div className="mkhr">
-          <div className="seg" role="group">
+          <Segments role="group">
             <button type="button" aria-pressed={view === "market"} onClick={() => setView("market")}>
               {t("mk3.tabDiscover")}
             </button>
@@ -139,7 +140,7 @@ export function Extensions() {
               {t("mk.tabInstalled")}
               {nUpd > 0 ? <span className="segn upd" title={t("aup.available", { n: nUpd })}>{nUpd}</span> : installedN > 0 && <span className="segn">{installedN}</span>}
             </button>
-          </div>
+          </Segments>
           </div>
         }
       />

@@ -1,5 +1,6 @@
 // 插件与技能 › 已安装: installed servers, skills and plugins, with their menus.
 
+import { Switch } from "../Switch";
 import { Skeleton } from "../../Skeleton";
 import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, LogIn, MoreHorizontal, Plus, ShieldAlert, Timer } from "lucide-react";
@@ -198,14 +199,11 @@ export function InstalledView({ d, q, reload, reloadMarket, onApprove, onSignIn,
                         <LogIn size={12} /> {t("mk2.signInAgain")}
                       </button>
                     )}
-                    <button
-                      className="tg"
-                      type="button"
-                      role="switch"
-                      aria-checked={s.enabled}
+                    <Switch
+                      checked={s.enabled}
                       aria-label={t("auto.enabled")}
                       disabled={s.source === "config" || busy === s.name}
-                      onClick={() => run(s.name, () => API.patchMcp(s.name, { enabled: !s.enabled }))}
+                      onToggle={() => run(s.name, () => API.patchMcp(s.name, { enabled: !s.enabled }))}
                     />
                     <MoreMenu
                       items={[
@@ -330,14 +328,11 @@ export function InstalledView({ d, q, reload, reloadMarket, onApprove, onSignIn,
                         {t("ext.reviewPerms")}
                       </button>
                     )}
-                    <button
-                      className="tg"
-                      type="button"
-                      role="switch"
-                      aria-checked={p.enabled}
+                    <Switch
+                      checked={p.enabled}
                       aria-label={t("auto.enabled")}
                       disabled={busy === p.name}
-                      onClick={() => run(p.name, () => API.pluginAction(p.name, p.enabled ? "disable" : "enable"))}
+                      onToggle={() => run(p.name, () => API.pluginAction(p.name, p.enabled ? "disable" : "enable"))}
                     />
                     <MoreMenu
                       items={[

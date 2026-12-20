@@ -120,6 +120,7 @@
     .channel-post:has(.post-tools > :nth-child(5)) { --tool-space: 158px; }
     .channel-post.threaded, .channel-post:has(.qline) { min-width: min(324px, 100% - var(--tool-space)); }
     .post-tools {
+      transition: opacity var(--dur-fast) ease-out calc(var(--dur-fast) / 2);
       position: absolute;
       left: calc(100% + 5px);
       top: 0;
@@ -142,6 +143,12 @@
     .channel-post .post-tools .topicact { width: 29px; }
     .post-tools .topicact span { display: none; }
     :is(.m-agent,.m-user):hover .post-tools, .channel-post:focus-within .post-tools,
-    .post-tools:has(.on, [aria-expanded=true]) { opacity: 1; pointer-events: auto; }
+    .post-tools:has(.on, [aria-expanded=true]) { opacity: 1; pointer-events: auto; transition-delay: 0ms; }
+    .post-tools::before { content: ""; position: absolute; inset: -1px 100% -1px -7px; }
+    .own .post-tools::before { left: 100%; right: -7px; }
   }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .post-tip { animation: hint-in var(--dur-fast) var(--ease-out); }
+  @keyframes hint-in { from { translate: 0 2px; } }
 }

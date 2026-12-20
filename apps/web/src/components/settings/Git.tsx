@@ -1,3 +1,4 @@
+import { Switch } from "./Switch";
 import { leaveEditor } from "../../lib/editorGuard";
 import { useUnsavedSettings } from "./unsaved";
 // 设置 › Git (features/git): push credentials per host (optional, vault
@@ -182,7 +183,7 @@ export function GitPage() {
             <input className="fi sm gsnum" aria-label={t("git.set.approvals")} type="number" min={1} max={5} value={s.approvals} onChange={(e) => setS({ ...s, approvals: Number(e.target.value) })} />
           </Row>
           <Row title={t("git.set.autoReview")} desc={t("gitset.autoReviewHint")}>
-            <button type="button" className="tg" role="switch" aria-checked={s.autoReview} aria-label={t("git.set.autoReview")} onClick={() => setS({ ...s, autoReview: !s.autoReview })} />
+            <Switch checked={s.autoReview} aria-label={t("git.set.autoReview")} onToggle={() => setS({ ...s, autoReview: !s.autoReview })} />
           </Row>
         </div>
       </div>

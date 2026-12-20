@@ -35,9 +35,20 @@
 }
 
 .tpback { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .topicpane { animation: show-topic var(--dur-overlay) var(--ease-out); }
+  @keyframes show-topic { from { transform: translateX(18px); } }
+}
 @container chmain (max-width: 760px) {
-  .tphead { padding-inline: 6px 12px; gap: 12px; }
+  .tphead { padding-inline: 6px 12px; gap: 12px; touch-action: pan-y pinch-zoom; user-select: none; cursor: grab; }
+  .topicpane[data-sliding] { box-shadow: var(--menu-shadow); }
+  .topicpane[data-sliding] .tphead { cursor: grabbing; }
   .tphead > :is(svg, .ix, .tcppl) { display: none; }
   .tpback { display: flex; align-items: center; gap: 2px; height: 44px; padding-inline: 4px 8px; font-size: var(--fs-13); color: var(--accent-text); }
+  .tpback:active { background: var(--accent-soft); border-radius: var(--r-8); }
+  .tpback svg { transition: translate var(--dur-fast) var(--ease-out); }
+  @media (prefers-reduced-motion: no-preference) {
+    .tpback:active svg { translate: -3px 0; }
+  }
   .topicpane .m-agent .msgacts { opacity: 1; }
 }

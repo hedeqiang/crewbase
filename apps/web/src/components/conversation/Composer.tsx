@@ -1228,6 +1228,7 @@ export function Composer({
                   className="send on"
                   type="submit"
                   disabled={sending}
+                  aria-busy={sending}
                   aria-label={t("steer.queueTitle", { key: sendKey })}
                   title={t("steer.queueTitle", { key: sendKey }) + "\n" + t("steer.sendTitle", { key: comboLabel("alt+enter") })}
                 >
@@ -1238,6 +1239,7 @@ export function Composer({
                   className={"send" + (canSend ? " on" : "")}
                   type="submit"
                   disabled={!canSend || sending}
+                  aria-busy={sending}
                   aria-label={arena ? t("arena.send", { n: arena.length }) : t("chat.send", { key: sendKey })}
                   title={blocked || (arena ? t("arena.send", { n: arena.length }) : t("chat.send", { key: sendKey }))}
                 >
