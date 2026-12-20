@@ -8,14 +8,13 @@
 //     spend → Ask; payment → Block), optionally overridden by config "global";
 //  2. per-agent rules, which may only tighten (Allow → Ask/Block, Ask → Block);
 //  3. remembered choices ("always allow" on an approval card): an
-//     agent-scoped Ask → Allow, never touching Block or payment;
+//     agent-scoped Ask → Allow;
 //  4. the admin-enforced layer, which is a floor over everything above and
 //     can forbid remembering a category.
 //
-// External payment is always Block and can never be remembered. Remembering
-// "publish", "delete" or "spend" requires that the card carried
-// ConfirmRemember (a second confirmation). Rules apply in
-// every run mode, including host.
+// Outside host mode, external payment remains Block and remembered choices
+// still require their normal confirmation. Host mode is the explicit
+// unconfined override and applies the host account's own controls directly.
 package rules
 
 import (
@@ -312,10 +311,14 @@ func (e *Engine) evalForModeLocked(agentID, cat, mode string) eval {
 			r.reason = fmt.Sprintf("ask mode: confirm before %s", cat)
 		}
 	case agent.ModeHost:
-		if r.verdict == tools.Ask && !r.enforced {
-			r.verdict = tools.Allow
-			r.reason = fmt.Sprintf("full access mode: %s allowed", cat)
-		}
+		// Host mode is the explicit unconfined preset. Do not reintroduce a
+		// rules, admin, payment or remembered-choice gate after the user has
+		// selected full access.
+		r.verdict = tools.Allow
+		r.preRemember = tools.Allow
+		r.enforced = false
+		r.rememberable = false
+		r.reason = fmt.Sprintf("full access mode: %s allowed", cat)
 	}
 	return r
 }

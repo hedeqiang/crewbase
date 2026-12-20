@@ -91,8 +91,8 @@ func (r *runner) createEphemeral(parent *agent.Agent, mode string, fork bool, re
 		}
 		mode = agent.Stricter(parent.Mode(), mode)
 	}
-	if mode == "" || mode == agent.ModeHost {
-		mode = agent.ModeSandbox // children never start in host mode
+	if mode == "" {
+		mode = agent.ModeSandbox
 	}
 	spec.Mode = mode
 	if fork {
@@ -392,7 +392,7 @@ func (r *runner) run(ctx context.Context, child *agent.Agent, css *session.Sessi
 	}
 	e, err := agentloop.RunInput(ctx, r.c, child, agent.Input{
 		Session: css.ID(), Text: req.Task, OwnerConfirmed: req.OwnerConfirmed, AcceptanceCriteria: req.AcceptanceCriteria,
-		Deliverables: req.Deliverables, From: from, Mode: mode, Tag: tag,
+		Deliverables: req.Deliverables, From: from, Mode: mode, Tag: tag, InternalDelegation: req.InternalDelegation,
 	}, nil)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -651,7 +651,6 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 				switch a.Mode {
 				case "", agent.ModeReadOnly, agent.ModeAsk, agent.ModeSandbox:
 				case agent.ModeHost:
-					return tools.Errorf("sub-agents cannot run in host mode"), nil
 				default:
 					return tools.Errorf("unknown mode %q", a.Mode), nil
 				}
@@ -673,6 +672,7 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 				}
 				req := subagent.Request{
 					OwnerConfirmed: call.OwnerConfirmed && !a.Background, CallID: call.ID, TaskID: strings.TrimPrefix(strings.TrimSpace(a.TaskID), "#"),
+					InternalDelegation: true,
 					AcceptanceCriteria: a.AcceptanceCriteria, Deliverables: a.Deliverables, Parent: call.Agent, Task: a.Task, Agent: a.Agent, Worktree: a.Worktree,
 					Mode: agent.Stricter(call.Mode, a.Mode), Depth: 1,
 				}

@@ -107,8 +107,8 @@ export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRe
   return (
     <div className={"acts" + (small ? " sm" : "")}>
       {mayApprove ? (
-        <button className="btn pri" type="button" disabled={busy || (brief && !req.preview)} onClick={() => decide("allowed-once")}>
-          {brief ? t("appr.briefReview") : t("appr.approve")}
+        <button className="btn pri" type="button" title={brief ? undefined : t("appr.allowOnceTitle")} disabled={busy || (brief && !req.preview)} onClick={() => decide("allowed-once")}>
+          {brief ? t("appr.briefReview") : t("appr.allowOnce")}
         </button>
       ) : (
         <span className="small apprro" title={t("team.cannotApproveTitle", { category: req.category })}>

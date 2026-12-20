@@ -57,7 +57,7 @@ export default [
   ["ch.settings", "频道设置", "Channel settings"],
   ["ch.confirmTag", "交接需确认", "Handovers need OK"],
   ["ch.handoverConfirm", "交接需人确认", "Confirm handovers"],
-  ["ch.handoverConfirmDesc", "Agent 每次交接都先出现审批卡，你批准后才生效", "Every agent handover shows an approval card first and takes effect only after you approve"],
+  ["ch.handoverConfirmDesc", "默认自动交接。打开后才会让每次交接等待你确认；重复交接会直接停止并让 Agent 重新规划", "Handovers are automatic by default. When enabled, each handover waits for you; repeated loops stop and ask agents to re-plan"],
   ["imx.sub", "在 Slack、Telegram、Discord、飞书 / Lark 里和 Agent 对话", "Talk to your agents from Slack, Telegram, Discord or Feishu / Lark"],
   ["imx.introTitle", "在常用的聊天应用里找到你的 Agent", "Reach your agents from the chat app you already use"],
   ["imx.intro", "连接后，可以在群里 @Agent 派活、直接在聊天里批准 Agent 的请求，通知也会发到群里。令牌只存在本机的保管库里。", "Once connected you can @ an agent in the group to hand it work, approve its requests right in the chat, and get notifications there. Tokens stay in this computer's vault."],

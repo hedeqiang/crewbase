@@ -436,8 +436,8 @@ export function SessionList() {
                     </span>
                   ) : canApprove(myself, r.category) && (
                     <span className="aprq">
-                      <button type="button" className="btn sm pri" disabled={deciding.has(r.callId)} onClick={() => void quickDecide(r, "allowed-once")}>
-                        {t("appr.approve")}
+                      <button type="button" className="btn sm pri" title={t("appr.allowOnceTitle")} disabled={deciding.has(r.callId)} onClick={() => void quickDecide(r, "allowed-once")}>
+                        {t("appr.allowOnce")}
                       </button>
                       <button type="button" className="btn sm ghost" disabled={deciding.has(r.callId)} onClick={() => void quickDecide(r, "rejected")}>
                         {t("appr.reject")}

@@ -469,7 +469,7 @@ func (s *Service) registerTools(c *kernel.Context, reg *tools.Registry) {
 
 	add(&tools.Tool{
 		Name:        "git_push",
-		Description: "Push a branch to its remote (asks the person every time). The credential set for the remote's host in Settings › Git is used for this one push.",
+		Description: "Push a branch to its remote. Sandbox and ask modes may require approval; full access uses the host account directly. The credential set for the remote's host in Settings › Git is used for this one push.",
 		Params: tools.Schema(map[string]any{
 			"worktree": wtProp,
 			"branch":   str("string", "the branch (default: the folder's)"),

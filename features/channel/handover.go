@@ -9,10 +9,9 @@ import (
 
 const handoverPrefix = "[handover] "
 
-// repeatedHandover detects A → B → A → B → A followed by the same A → B
-// request. Only count identical instructions and file references in each
-// direction. Ordinary review iterations, reassignment, and a new human
-// message break the sequence. Replay the channel log, including after restart.
+// repeatedHandover detects an A ↔ B loop. Only count identical instructions
+// and file references in each direction. Ordinary review iterations,
+// reassignment, and a new human message break the sequence.
 func repeatedHandover(ss *session.Session, next Handover) bool {
 	var back Handover
 	count := 0

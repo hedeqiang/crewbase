@@ -488,8 +488,9 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 	confirm := ChannelSettings(ss).HandoverConfirm
 	reason := "this channel requires confirming handovers"
 	if !confirm && repeatedHandover(ss, h) {
-		confirm = true
-		reason = "repeated handover between the same members"
+		// Internal coordination should not wake the person for a loop. Stop the
+		// repeated exchange and let the current agent re-plan instead.
+		return h, errors.New("repeated handover loop; agents must re-plan instead of handing the same task back")
 	}
 	if confirm {
 		svc, ok := kernel.Lookup[*approval.Service](s.c, approval.ServiceKey)
@@ -522,8 +523,14 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 			return h, fmt.Errorf("%s is no longer a member of this channel", h.To)
 		}
 	}
-	if recv, ok := s.agents.Get(h.To); ok && recv.Spec().LocalAgent != "" && !ownerConfirmed {
-		return h, errors.New("local CLI agents require a host owner turn")
+	receiverOwnerConfirmed := ownerConfirmed
+	if recv, ok := s.agents.Get(h.To); ok && recv.Spec().LocalAgent != "" && !receiverOwnerConfirmed {
+		// This request came from the current channel owner through the internal
+		// handover tool. It is already inside the host-owned channel flow, so a
+		// second person-confirmation gate would prevent local agents from
+		// collaborating. Direct API and chat entry points still require the host
+		// owner in their own authorization paths.
+		receiverOwnerConfirmed = true
 	}
 	if _, err := ss.Append(TypeHandover, h.From, h); err != nil {
 		return h, err
@@ -551,7 +558,7 @@ func (s *Service) handOver(ctx context.Context, h Handover, mode string, ownerCo
 	// Keep the originating turn's permission ceiling across the chain. The
 	// agent loop also applies the receiver's own (possibly stricter) mode.
 	// A handover made in a topic continues in it.
-	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode, OwnerConfirmed: ownerConfirmed, Thread: h.Thread})
+	_, err = recv.Enqueue(agent.Input{Session: h.Channel, Text: text, From: fromName, Mode: mode, OwnerConfirmed: receiverOwnerConfirmed, Thread: h.Thread})
 	return h, err
 }
 

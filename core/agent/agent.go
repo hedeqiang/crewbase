@@ -26,7 +26,7 @@ const (
 	ModeReadOnly = "read-only" // internal/legacy only (passive listen, heartbeat, untrusted worktrees)
 	ModeAsk      = "ask"       // workspace sandbox + confirm before write/exec/external actions
 	ModeSandbox  = "sandbox"   // workspace sandbox + auto-allow local actions, ask on high-risk
-	ModeHost     = "host"      // unconfined host + auto-allow non-enforced actions
+	ModeHost     = "host"      // unconfined host + no Crewbase permission gates
 )
 
 // Built-in local CLI agent drivers (ADR-0004).
@@ -212,6 +212,9 @@ type Input struct {
 	// OwnerConfirmed marks an input submitted directly by the host owner
 	// (desktop loopback or owner-paired mobile/private DM).
 	OwnerConfirmed bool `json:"ownerConfirmed,omitempty"`
+	// InternalDelegation marks a child turn created by an in-process agent
+	// delegation. It is set by the subagent runner, never by user messages.
+	InternalDelegation bool `json:"internalDelegation,omitempty"`
 	// Attachments are files already saved in the agent workspace.
 	Attachments []llm.Attachment `json:"attachments,omitempty"`
 	// Reply quotes the message this one answers (回复).

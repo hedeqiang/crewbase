@@ -67,7 +67,7 @@ Conflicts are resolved in the worktree with `git_conflict_resolve`:
 - Fix each file, then `resolve` it, choosing ours, theirs or manual.
 - `conclude` commits the merge.
 
-Pushes always ask the person. Committing or merging into a protected branch also asks; protected branches are `main`, `master` and `release/*` by default. A push uses the credential configured for the remote's host. That is a vault reference: Crewbase resolves it for that one command and hands it to git through a one-off askpass. A remote on another host never sees it, and the token is scrubbed from all output.
+Sandbox and ask modes request approval before pushes. Full access runs pushes, commits and merges with the host account directly. Protected branches are `main`, `master` and `release/*` by default in the review UI. A push uses the credential configured for the remote's host. That is a vault reference: Crewbase resolves it for that one command and hands it to git through a one-off askpass. A remote on another host never sees it, and the token is scrubbed from all output.
 
 ## GitHub pull requests
 
@@ -145,7 +145,7 @@ The tools load on demand as the `git` family:
 | `git_review_open` / `git_review_submit` | open a review or ask for another round; comment and give a verdict |
 | `git_merge` | preview or merge an approved review |
 | `git_conflict_resolve` | start, resolve, conclude or abort a merge in a worktree |
-| `git_push` | push a branch (always asks) |
+| `git_push` | push a branch (approval depends on the run mode) |
 | `git_lock` | freeze lines or a file, or lift a lock |
 | `git_pr_*` | GitHub pull requests (above) |
 

@@ -131,6 +131,7 @@ type ReviewData struct {
 type Request struct {
 	OwnerConfirmed     bool     `json:"-"`
 	Coordinated        bool     `json:"-"`
+	InternalDelegation bool     `json:"-"`
 	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
 	Deliverables       []string `json:"deliverables,omitempty"`
 

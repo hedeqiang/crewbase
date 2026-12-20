@@ -572,7 +572,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 			return r.finish(ctx, d, exe, true)
 		}
 		current, visible := r.Get(call.Agent, call.Name)
-		if !visible || current != tool || ctx.Err() != nil || !checkAccess() || ss.Meta().Deleted || approval.Policy(ss) == approval.PolicyNever {
+		if !visible || current != tool || ctx.Err() != nil || !checkAccess() || ss.Meta().Deleted || (approval.Policy(ss) == approval.PolicyNever && call.Mode != "host") {
 			exe.Result, exe.Denied = Errorf("denied: the tool or session changed during approval"), true
 			return r.finish(ctx, d, exe, true)
 		}

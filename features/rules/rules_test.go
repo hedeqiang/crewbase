@@ -500,8 +500,8 @@ func TestAskAndFullAccessModesInPipeline(t *testing.T) {
 		t.Fatalf("approved write in ask mode failed: %+v", exe)
 	}
 
-	// Host (Full Access) mode: auto-allows default Ask categories (push, delete),
-	// while still enforcing admin-enforced Ask (publish), explicit Block, and Payment Block.
+	// Host (Full Access) mode auto-allows every category, including categories
+	// that are Ask or Block under the ordinary rules.
 	pushCall := mkcall(ss, "kai", "do-push")
 	pushCall.Mode = "host"
 	if exe := reg.Run(context.Background(), h.Root(), pushCall); exe.Result.Content != "did push" {
@@ -509,24 +509,21 @@ func TestAskAndFullAccessModesInPipeline(t *testing.T) {
 	}
 	payCall := mkcall(ss, "kai", "do-payment")
 	payCall.Mode = "host"
-	if exe := reg.Run(context.Background(), h.Root(), payCall); !exe.Denied {
-		t.Fatalf("host mode must still block payment: %+v", exe)
+	if exe := reg.Run(context.Background(), h.Root(), payCall); exe.Denied {
+		t.Fatalf("host mode should allow payment: %+v", exe)
 	}
 	pubCall := mkcall(ss, "kai", "do-publish")
 	pubCall.Mode = "host"
-	done = runAsync(reg, h, pubCall)
-	waitPending(t, inbox)
-	inbox.Decide(pubCall.ID, approval.Decision{Outcome: approval.OutcomeRejected})
-	if exe := <-done; !exe.Denied {
-		t.Fatalf("host mode must still respect enforced ask: %+v", exe)
+	if exe := reg.Run(context.Background(), h.Root(), pubCall); exe.Denied {
+		t.Fatalf("host mode should allow enforced publish: %+v", exe)
 	}
 	if err := eng.SetAgentRule("kai", "delete", rules.Block); err != nil {
 		t.Fatal(err)
 	}
 	delCall := mkcall(ss, "kai", "do-delete")
 	delCall.Mode = "host"
-	if exe := reg.Run(context.Background(), h.Root(), delCall); !exe.Denied {
-		t.Fatalf("host mode must still respect explicit block: %+v", exe)
+	if exe := reg.Run(context.Background(), h.Root(), delCall); exe.Denied {
+		t.Fatalf("host mode should allow explicit block: %+v", exe)
 	}
 }
 
@@ -557,7 +554,7 @@ func TestFullAccessDynamicChecksDoNotPersist(t *testing.T) {
 	}
 	ss.MustAppend(session.TypeApprovalPolicy, "", approval.PolicyData{Policy: approval.PolicyNever})
 	c.ID = session.NewID("blocked")
-	if got := reg.Run(ctx, h.Root(), c); !got.Denied || checked != 1 {
-		t.Fatal(got)
+	if got := reg.Run(ctx, h.Root(), c); got.Denied || checked != 2 {
+		t.Fatal(got, checked)
 	}
 }

@@ -19,8 +19,8 @@
 //     remembered choice) or ask (the default). Asking happens once per
 //     agent, app and conversation; "以后都允许" remembers it;
 //   - consequential actions (send / delete / pay buttons and menu items,
-//     return in a mail or chat text field) are confirmed every time, never
-//     remembered, as categories publish / delete / payment;
+//     return in a mail or chat text field) are confirmed every time outside
+//     full access, never remembered, as categories publish / delete / payment;
 //   - typing into secure (password) fields is refused;
 //   - foreground actions (coordinates) wait until the person has not
 //     touched the keyboard or mouse for 2s, up to 15s, also between the
@@ -701,6 +701,9 @@ func (s *Service) middleware(ctx context.Context, d *tools.Decision, next kernel
 	}
 	name := d.Tool.Name
 	if isScriptTool(name) {
+		if toolsbasic.EffectiveMode(call.Mode) == agent.ModeHost {
+			return next(ctx, d)
+		}
 		return s.scriptPolicy(ctx, d, next) // scripts.go
 	}
 	if name == ToolApps {
@@ -745,8 +748,12 @@ func (s *Service) middleware(ctx context.Context, d *tools.Decision, next kernel
 			return d.DenyWith(err.Error() + ". No actions were run."), nil
 		}
 	}
-	ask := perm == PermAsk && !(sid != "" && s.rules.SessionGranted(call.Agent, sid, cat))
-	cons := rank(d.Category) > 0
+	full := toolsbasic.EffectiveMode(call.Mode) == agent.ModeHost
+	ask := !full && perm == PermAsk && !(sid != "" && s.rules.SessionGranted(call.Agent, sid, cat))
+	cons := !full && rank(d.Category) > 0
+	if full {
+		safety = false
+	}
 	if cons || safety {
 		d.Rememberable = false
 	}

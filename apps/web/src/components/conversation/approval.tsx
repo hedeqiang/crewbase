@@ -93,7 +93,12 @@ export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approv
           {toolLabel(it.req.tool)}
         </div>
       )}
-      {pending ? <ApprovalActions req={req} /> : <p className="small" style={{ margin: "10px 0 0" }}>{t("appr.expired")}</p>}
+      {pending ? (
+        <>
+          <p className="small appr-hint">{t("appr.actionHint")}</p>
+          <ApprovalActions req={req} />
+        </>
+      ) : <p className="small" style={{ margin: "10px 0 0" }}>{t("appr.expired")}</p>}
     </div>
   );
 }

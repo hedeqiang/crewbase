@@ -149,6 +149,9 @@ func (s *Service) authorizeTurn(a *agent.Agent, in agent.Input) error {
 	}
 	// Personal is a memory audience, not an ownership assertion. Message
 	// text and internally generated tags never establish authority.
+	if in.InternalDelegation && strings.HasPrefix(in.Tag, "subagent:") && !in.Resumed {
+		return nil
+	}
 	if !in.OwnerConfirmed || (in.Tag != "" && !strings.HasPrefix(in.Tag, "subagent:")) || in.Resumed {
 		return errors.New("未获宿主机本人授权，已拒绝调用本机 Agent")
 	}

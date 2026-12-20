@@ -110,6 +110,7 @@
 .qcard.wait { border-color: color-mix(in srgb, var(--amber) 55%, transparent); }
 .qcard h4 { margin: 0; font-size: var(--fs-14); font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .qcard .qs { font-size: var(--fs-13); color: var(--text2); margin-top: 2px; }
+.qcard .appr-hint { margin: 10px 0 0; line-height: 1.45; }
 .cmd { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-8); padding: 8px 12px; margin: 10px 0 6px; font-family: var(--mono); font-size: var(--fs-13); overflow-x: auto; white-space: nowrap; }
 .acts { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .acts.sm { margin-top: 8px; gap: 6px; }

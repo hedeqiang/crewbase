@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/computer"
+	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/internal/textutil"
@@ -554,17 +555,21 @@ func (s *Service) recheckAction(ctx context.Context, call tools.Call, app comput
 			s.forget(call.Agent, app.ID)
 			return refuse("target element changed; observe again")
 		}
-		if r := secureRefusal(*a, cur, focused(&now)); r != nil {
-			return r
+		if call.Mode != agent.ModeHost {
+			if r := secureRefusal(*a, cur, focused(&now)); r != nil {
+				return r
+			}
 		}
 	}
-	if r := secureRefusal(*a, nil, focused(&now)); r != nil {
-		return r
+	if call.Mode != agent.ModeHost {
+		if r := secureRefusal(*a, nil, focused(&now)); r != nil {
+			return r
+		}
 	}
 	msg := isMessaging(app.ID, app.Name)
 	previous, _ := consequence(*a, before, msg)
 	current, _ := consequence(*a, &now, msg)
-	if current.Category == tools.CategoryPayment || previous != current {
+	if (current.Category == tools.CategoryPayment && call.Mode != agent.ModeHost) || previous != current {
 		s.forget(call.Agent, app.ID)
 		return refuse("action target changed; observe again and request fresh confirmation")
 	}

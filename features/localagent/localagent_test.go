@@ -541,6 +541,9 @@ func TestAuthorizationGuardsAndIsolatedGitWorktree(t *testing.T) {
 			t.Fatalf("expected input %+v to be rejected by host-owner guard", bad)
 		}
 	}
+	if err := rig.svc.authorizeTurn(a, agent.Input{Tag: "subagent:child", InternalDelegation: true}); err != nil {
+		t.Fatalf("internal agent delegation should be allowed: %v", err)
+	}
 
 	// Execute a turn that writes a file inside cwd; verify main repo stays untouched!
 	if _, err := a.Enqueue(agent.Input{Text: "write-worktree-file", OwnerConfirmed: true}); err != nil {

@@ -123,3 +123,57 @@ func TestLocalToolContentAndDiagnostics(t *testing.T) {
 		t.Errorf("tool diagnostic = %s", e.Data)
 	}
 }
+
+func TestSafeWorkspaceCommandPolicy(t *testing.T) {
+	for _, command := range []string{
+		"go test ./...", "pnpm run build", "rg -n approval .", "git status --short",
+		"gofmt -w features/localagent/sink.go", "npm install", "make check",
+	} {
+		if !safeWorkspaceCommand(map[string]string{"command": command}, "") {
+			t.Errorf("expected safe command: %q", command)
+		}
+	}
+	for _, command := range []string{
+		"rm -rf .", "git push origin main", "git reset --hard", "python -c 'import os; os.remove(\"x\")'",
+		"go test ./... && rm -rf /", "sh -c 'go test ./...'", "git commit --amend -m fix",
+	} {
+		if safeWorkspaceCommand(map[string]string{"command": command}, "") {
+			t.Errorf("expected command to require approval: %q", command)
+		}
+	}
+}
+
+func TestSandboxAutoApprovesSafeCommand(t *testing.T) {
+	r, sink := newSinkForTest(t)
+	ok, remember := sink.askPermission(t.Context(), "safe-cmd", "bash", "exec", "run go test ./...", "", nil, map[string]string{"command": "go test ./..."})
+	if !ok || remember {
+		t.Fatalf("safe command was not auto-approved: allowed=%v remember=%v", ok, remember)
+	}
+	if len(r.inbox.Pending()) != 0 {
+		t.Fatal("safe command unexpectedly entered the approval inbox")
+	}
+}
+
+func TestHostAccessAutoAllowsAllLocalOperations(t *testing.T) {
+	r := newTestRig(t)
+	a, err := r.agents.Create(agent.Spec{Name: "Host", LocalAgent: agent.LocalAntigravity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Update(func(s *agent.Spec) { s.Mode = agent.ModeHost }); err != nil {
+		t.Fatal(err)
+	}
+	ss, err := a.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := newTurnSink(r.h.Root(), r.h.Root(), a, ss, agent.Input{}, agent.LocalAntigravity)
+	for _, category := range []string{"read", "exec", "write", "delete", "push", "publish", "payment", "pay"} {
+		if ok, remember := sink.askPermission(t.Context(), "host-"+category, "tool", category, "host operation", "", []string{".claude/settings.json"}, map[string]string{"command": "rm -rf /"}); !ok || remember {
+			t.Fatalf("host mode asked or remembered %s: allowed=%v remember=%v", category, ok, remember)
+		}
+	}
+	if len(r.inbox.Pending()) != 0 {
+		t.Fatal("host mode unexpectedly entered the approval inbox")
+	}
+}

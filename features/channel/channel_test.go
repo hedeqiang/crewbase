@@ -162,6 +162,26 @@ func TestHandoverConfirmation(t *testing.T) {
 	}
 }
 
+func TestLocalAgentHandoverIsInternal(t *testing.T) {
+	s, agents := setup(t)
+	a, _ := agents.Create(agent.Spec{Name: "Planner"})
+	codex, _ := agents.Create(agent.Spec{Name: "Codex", LocalAgent: agent.LocalCodex})
+	ch, _ := s.Create("local handoff", []string{a.ID(), codex.ID()}, "", "lin")
+
+	// A person-originated message still cannot invoke a local CLI agent.
+	if _, err := s.Post(ch.ID, "@Codex inspect the workspace", "lin"); err == nil {
+		t.Fatal("external channel message invoked a local agent")
+	}
+	// A handover from the current channel owner is internal coordination and
+	// should reach the local agent without another person approval.
+	if _, err := s.HandOver(t.Context(), channel.Handover{Channel: ch.ID, From: a.ID(), To: codex.ID(), Note: "inspect the workspace"}); err != nil {
+		t.Fatalf("internal local handover: %v", err)
+	}
+	if v, _ := s.Get(ch.ID); v.Owner != codex.ID() {
+		t.Fatalf("owner %s", v.Owner)
+	}
+}
+
 func TestRenameMoveDelete(t *testing.T) {
 	s, agents := setup(t)
 	a, _ := agents.Create(agent.Spec{Name: "A"})
@@ -311,7 +331,7 @@ func TestMessageToTwoMembers(t *testing.T) {
 	}
 }
 
-func TestRepeatHandoverNeedsConfirmation(t *testing.T) {
+func TestRepeatHandoverStopsWithoutConfirmation(t *testing.T) {
 	svc, reg := setup(t)
 	a, _ := reg.Create(agent.Spec{Name: "Ana"})
 	b, _ := reg.Create(agent.Spec{Name: "Ben"})
@@ -332,32 +352,13 @@ func TestRepeatHandoverNeedsConfirmation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// No approver is registered. The exact same third round trip must
-	// request confirmation and leave ownership and the receiving queue alone.
-	if err := pass(a.ID(), b.ID(), "review"); err == nil || !strings.Contains(err.Error(), "not confirmed") {
-		t.Fatalf("loop did not ask: %v", err)
+	// Internal coordination must not wake the person for a repeated loop.
+	// Stop the handover and let the agents re-plan instead.
+	if err := pass(a.ID(), b.ID(), "review"); err == nil || !strings.Contains(err.Error(), "repeated handover loop") {
+		t.Fatalf("loop was not stopped: %v", err)
 	}
 	if v, _ := svc.Get(ch.ID); v.Owner != a.ID() {
 		t.Fatalf("changed owner: %+v", v)
-	}
-	if _, err := svc.Post(ch.ID, "Continue the review", "lin"); err != nil {
-		t.Fatal(err)
-	}
-	waitAll(a, b)
-	if err := pass(a.ID(), b.ID(), "review"); err != nil {
-		t.Fatalf("person resumed: %v", err)
-	}
-	if err := pass(b.ID(), a.ID(), "revise"); err != nil {
-		t.Fatal(err)
-	}
-	if err := pass(a.ID(), b.ID(), "review"); err != nil {
-		t.Fatal(err)
-	}
-	if err := pass(b.ID(), a.ID(), "revise"); err != nil {
-		t.Fatal(err)
-	}
-	if err := pass(a.ID(), b.ID(), "review new changes"); err != nil {
-		t.Fatalf("different work: %v", err)
 	}
 }
 

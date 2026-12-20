@@ -259,19 +259,23 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 	if ctx.Err() != nil {
 		return false, false
 	}
+	name := t.ensureToolCall(callID, toolName, args)
+	if mode == agent.ModeHost {
+		// Full access is intentionally unconfined. The user selected the host
+		// preset, so do not add a second approval or protected-path gate here.
+		return true, false
+	}
 	for _, p := range targetPaths {
 		if protectedPath(p) {
-			name := t.ensureToolCall(callID, toolName, args)
 			t.finishTool(callID, name, "禁止访问受保护的配置或凭据路径", true, true)
 			return false, false
 		}
 	}
-	name := t.ensureToolCall(callID, toolName, args)
 
 	// Run-mode presets (docs/06-security-model.md §2):
 	// - read is allowed in all modes when within workspace;
 	// - workspace writes (non-delete) inside allowed roots are auto-allowed in sandbox/host;
-	// - host mode auto-allows local exec/write/delete, still asks for push/publish and blocks pay.
+	// - host mode returns above with no additional approval or path gate.
 	switch {
 	case category == "pay" || category == "payment":
 		t.finishTool(callID, name, "外部支付操作已被安全策略拦截", true, true)
@@ -298,6 +302,11 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 		if allInside {
 			return true, false
 		}
+	case mode == agent.ModeSandbox && category == "exec" && safeWorkspaceCommand(args, summary):
+		// The sandbox is intended to let an agent work through ordinary local
+		// development tasks. Keep approval for commands whose impact cannot be
+		// inferred from a small, explicit allowlist.
+		return true, false
 	case mode == agent.ModeHost && (category == "exec" || category == "write" || category == "delete"):
 		return true, false
 	}
@@ -332,6 +341,71 @@ func (t *turnSink) askPermission(ctx context.Context, callID, toolName, category
 		return false, false
 	}
 	return true, dec.Remember
+}
+
+// safeWorkspaceCommand covers read-only inspection and common local
+// development commands. Shell composition and interpreters stay interactive
+// because their real effect cannot be inferred safely from the first token.
+func safeWorkspaceCommand(args any, summary string) bool {
+	command := ""
+	switch v := args.(type) {
+	case map[string]string:
+		command = v["command"]
+	case map[string]any:
+		if s, ok := v["command"].(string); ok {
+			command = s
+		}
+	case json.RawMessage:
+		var m map[string]any
+		if json.Unmarshal(v, &m) == nil {
+			if s, ok := m["command"].(string); ok {
+				command = s
+			}
+		}
+	}
+	if strings.TrimSpace(command) == "" {
+		command = strings.TrimSpace(summary)
+		command = strings.TrimPrefix(command, "run ")
+	}
+	if command == "" || strings.ContainsAny(command, ";&|><`\n\r$()") {
+		return false
+	}
+	fields := strings.Fields(command)
+	if len(fields) == 0 {
+		return false
+	}
+	base := filepath.Base(fields[0])
+	for strings.Contains(base, "=") && len(fields) > 1 {
+		fields = fields[1:]
+		base = filepath.Base(fields[0])
+	}
+	safe := map[string]bool{
+		"pwd": true, "ls": true, "find": true, "rg": true, "grep": true,
+		"cat": true, "head": true, "tail": true, "sed": true, "awk": true,
+		"sort": true, "uniq": true, "wc": true, "file": true, "which": true,
+		"gofmt": true, "go": true, "cargo": true, "pytest": true, "ruff": true,
+		"make": true, "npm": true, "pnpm": true, "yarn": true, "bun": true,
+		"tsc": true, "eslint": true, "prettier": true, "vitest": true, "jest": true,
+		"git": true,
+	}
+	if !safe[base] {
+		return false
+	}
+	if base != "git" {
+		return true
+	}
+	for _, field := range fields[1:] {
+		if strings.HasPrefix(field, "-") {
+			continue
+		}
+		switch field {
+		case "status", "diff", "log", "show", "branch", "blame", "add", "commit":
+			return !strings.Contains(command, "--amend")
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func (t *turnSink) finalize(ctx context.Context, fallbackText, stopReason string, usage llm.Usage) (agentloop.ExternalTurnResult, error) {

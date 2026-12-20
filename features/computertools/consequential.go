@@ -8,13 +8,13 @@ import (
 	"github.com/hedeqiang/crewbase/core/tools"
 )
 
-// Consequential actions are confirmed by the person every time (never
-// remembered). The detection is deliberately simple: the name of the
+// Consequential actions are confirmed by the person every time outside full
+// access (never remembered). The detection is deliberately simple: the name of the
 // element pressed or clicked (or the last menu item chosen) contains a word
 // for sending, deleting or paying; or return is pressed in a text field of
 // a mail or chat app; or text with a line break is typed there. The
 // categories reuse the rules engine's publish / delete / payment, so the
-// person's existing rules apply too (payment is always blocked).
+// person's existing rules apply too.
 
 var (
 	// English words match whole words ("Send", "Send Now", not "Sender");

@@ -21,7 +21,7 @@ export default [
   ["nc.progress", "正在创建成员 {n}/{total}…", "Creating agent {n} of {total}…"],
   ["nc.leadHint", "未指定成员时，消息由负责人接收。", "The lead gets messages without a mention."],
   ["nc.approval", "交接时需要我确认", "Ask me before each handover"],
-  ["nc.approvalHint", "默认自动交接。重复交接或高风险操作仍可能需要确认。", "Automatic by default. Repeated handovers and high-risk actions may still need approval."],
+  ["nc.approvalHint", "默认自动交接。只有你主动打开确认开关时才会逐次询问；重复交接会停止并让 Agent 重新规划。", "Handovers are automatic by default. Turn on confirmation to review each one; repeated loops stop and ask agents to re-plan."],
   ["nc.noAgentsHint", "团队里还没有可选的 Agent。选择一个频道模板即可创建成员。", "No agents available. Choose a template to create your first members."],
   ["nc.search", "搜索成员或职责", "Search by name or role"],
   ["nc.noMatch", "没有匹配的成员", "No matching members"],
