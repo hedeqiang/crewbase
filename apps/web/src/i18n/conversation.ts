@@ -386,6 +386,7 @@ export default [
   ["rx.reply", "回复", "Reply"],
   ["rx.replying", "回复 {who}", "Replying to {who}"],
   ["topic.title", "话题", "Topic"],
+  ["topic.create", "创建话题", "Create topic"],
   ["topic.reply", "回复话题", "Reply in topic"],
   ["topic.open", "打开话题", "Open topic"],
   ["topic.close", "关闭话题", "Close topic"],

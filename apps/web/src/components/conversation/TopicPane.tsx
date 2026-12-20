@@ -79,11 +79,12 @@ export function TopicPane({
   }, [info, rootEv, channel.owner]);
   const thread = useMemo(() => ({ root, agents }), [root, agents]);
   const close = () => setOpenTopic(sessionId, null);
+  const title = info ? t("topic.title") : t("topic.create");
   return (
-    <aside className="topicpane" aria-label={t("topic.title")}>
+    <aside className="topicpane" aria-label={title}>
       <div className="tphead">
         <MessagesSquare size={16} aria-hidden />
-        <b>{t("topic.title")}</b>
+        <b>{title}</b>
         {channel.title && <span className="tpch">#{channel.title}</span>}
         <span className="sp" />
         {info && <TopicPeople people={info.people} />}

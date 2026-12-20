@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import { ChevronRight, MessageSquareReply } from "lucide-react";
+import { ChevronRight, MessageSquarePlus, MessagesSquare } from "lucide-react";
 import { splitTopics, type TopicInfo, type TopicPerson, type TopicSplit } from "../../lib/topics";
 import { t } from "../../i18n";
 import { ago } from "../../format";
@@ -135,19 +135,27 @@ export function TopicCard({ info, mine }: { info: TopicInfo; mine?: boolean }) {
   );
 }
 
-/** 回复话题: opens the topic of this message (its own, or the one it is in). */
+/** 创建 / 打开话题: opens the topic of this message (its own, or the one it is in).
+ * The first message sent in the empty pane persists the topic on the server. */
 export function TopicBtn({ seq }: { seq: number }) {
   const ctx = useContext(TopicCtx);
+  const session = ctx?.session ?? "";
+  const split = session ? topicsOf(session) : null;
+  const root = split?.threadOf.get(seq) ?? seq;
+  const info = split?.topics.get(root);
+  const open = useStore((s) => !!session && s.openTopic[session] === root);
   if (!ctx || ctx.pane !== undefined || !seq) return null;
+  const label = info ? t("topic.open") : t("topic.create");
   return (
     <button
       type="button"
-      className="ix mact"
-      aria-label={t("topic.reply")}
-      title={t("topic.reply")}
-      onClick={() => setOpenTopic(ctx.session, topicsOf(ctx.session)?.threadOf.get(seq) ?? seq)}
+      className={"ix mact topicact" + (open ? " on" : "")}
+      aria-label={label}
+      title={label}
+      aria-pressed={open}
+      onClick={() => setOpenTopic(ctx.session, root)}
     >
-      <MessageSquareReply size={14} />
+      {info ? <MessagesSquare size={14} /> : <MessageSquarePlus size={14} />}
     </button>
   );
 }
