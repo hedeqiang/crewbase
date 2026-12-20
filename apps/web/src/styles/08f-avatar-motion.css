@@ -2,11 +2,16 @@
    nudge when waiting, pop when the look changes (reduced motion: none) */
 .av .avb { transform-origin: 50% 60%; transform-box: fill-box; }
 .ci:hover .av .avb, .shp:hover .av .avb, .wcard:hover .av .avb { animation: avWiggle .5s cubic-bezier(.3, 1.6, .5, 1); }
-.ci:active .av .avb, .shp:active .av .avb, .na-heroav:active .av .avb { animation: none; transform: scale(1.08, .88); transition: transform .08s; }
 .avw.run .av .avb { animation: avBreath 2.4s ease-in-out infinite; }
 .avw.wait .av .avb { animation: avNudge 2.8s ease-in-out infinite; }
 .na-heroav { border: 0; background: none; padding: 0; cursor: pointer; line-height: 0; border-radius: var(--r-16); }
 .na-heroav .av .avb { animation: avPop .55s cubic-bezier(.2, 1.7, .4, 1); }
+@media (prefers-reduced-motion: no-preference) {
+  .av .avb { transition: transform var(--release) var(--ease-release); }
+  :is(.ci, .shp, .na-heroav, .aglook, .tpl):active .av .avb {
+    animation: none; transform: scale(1.06, .9); transition-duration: var(--press);
+  }
+}
 .na-heroav:focus-visible { outline: 2px solid var(--accent); outline-offset: 6px; }
 .na-dice { margin-top: -4px; }
 .shp { transition: transform var(--dur-hover); }
@@ -25,11 +30,14 @@
 /* ---- eyes: pupils follow the pointer, a staggered blink, a happy squint
    when pressed */
 .av .eye .pupil, .av .eye .glint { transform: translate(var(--px, 0), var(--py, 0)); transition: transform var(--dur-fast) ease-out; }
-.av .eye .open { transform-origin: 0 0; animation: avBlink var(--blink, 5s) var(--blinkd, 0s) infinite; }
+.av.eyed .eye .open { transform-origin: 0 0; animation: avBlink var(--blink, 5s) var(--blinkd, 0s) infinite; }
 .av .eye .happy { opacity: 0; }
-.ci:active .av .eye .open, .na-heroav:active .av .eye .open, .shp:active .av .eye .open, .av.happy .eye .open { opacity: 0; animation: none; }
-.ci:active .av .eye .happy, .na-heroav:active .av .eye .happy, .shp:active .av .eye .happy, .av.happy .eye .happy { opacity: 1; }
+:is(.ci, .shp, .na-heroav, .aglook, .tpl):active .av .eye .open, .av.happy .eye .open { opacity: 0; animation: none; }
+:is(.ci, .shp, .na-heroav, .aglook, .tpl):active .av .eye .happy, .av.happy .eye .happy { opacity: 1; }
 .avw.err .av .eye .pupil { transform: translate(0, 1.2px); }
 @keyframes avBlink { 0%, 94%, 100% { transform: scaleY(1); } 96.5% { transform: scaleY(.08); } }
-@media (prefers-reduced-motion: reduce) { .av .eye .open { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  .av .eye .open { animation: none !important; }
+  .av .eye .pupil, .av .eye .glint { transition: none; }
+}
 

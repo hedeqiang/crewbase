@@ -17,6 +17,10 @@ export const DUR = { fast: 120, hover: 150, normal: 200, overlay: 220, dialog: 2
 
 const reduce = typeof window !== "undefined" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 export const reducedMotion = () => !!reduce?.matches;
+export function subscribeMotionChange(listener: () => void) {
+  reduce?.addEventListener("change", listener);
+  return () => reduce?.removeEventListener("change", listener);
+}
 
 // ---------------------------------------------------------------- exit ghosts
 

@@ -587,7 +587,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
     ) : null;
   return (
     <div className={"m-agent turn" + (answer ? " final" : "")}>
-      <Avatar agent={agent} size={28} />
+      <Avatar agent={agent} size={28} animated={!!it.open} />
       <div style={{ minWidth: 0 }}>
         <div className="mh">
           <b>{agent ? speaker(agent) : it.agent}</b>

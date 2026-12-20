@@ -58,7 +58,6 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
   const lookM = useMenu();
   const modelM = useMenu();
   const [mq, setMq] = useState("");
-  const [poke, setPoke] = useState(0);
   const folderM = useMenu();
   const [newFolder, setNewFolder] = useState("");
   // which start the form came from ("" = blank, null = edited by hand)
@@ -266,16 +265,13 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
                   type="button"
                   className="na-heroav"
                   ref={lookM.ref}
-                  key={f.color + f.shape + f.avatar + f.vendor + poke}
                   title={t("na.changeLook")}
                   aria-label={t("na.changeLook")}
                   aria-haspopup="dialog"
-                  onClick={() => {
-                    setPoke((n) => n + 1);
-                    lookM.toggle();
-                  }}
+                  aria-expanded={lookM.open}
+                  onClick={lookM.toggle}
                 >
-                  <LookAvatar look={f} model={liveModel} size={64} name={f.name} />
+                  <LookAvatar key={f.color + f.shape + f.face + f.avatar + f.vendor} look={f} model={liveModel} size={64} name={f.name} />
                 </button>
                 {f.avatar !== "vendor" && (
                   <button type="button" className="btn sm ghost na-dice" onClick={randomLook} title={t("na.random")} aria-label={t("na.random")}>

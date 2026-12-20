@@ -162,7 +162,7 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
         )}
         {view === "chat" && !isChannel && agent && (
           <>
-            <Avatar agent={agent} size={24} />
+            <Avatar agent={agent} size={24} animated />
             <b className="nm">{isChat(agent) ? chatTitle(agent, summaries[agent.session]?.topic) : agent.name}</b>
             {isChat(agent) ? (
               <span className="role">

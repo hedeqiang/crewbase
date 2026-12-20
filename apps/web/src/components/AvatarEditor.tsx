@@ -5,6 +5,7 @@ import { providerName, shortModel } from "../format";
 import { useStore } from "../store";
 import { t, type Key } from "../i18n";
 import { AVATAR_VENDORS, markName, vendorFamily } from "./ProviderMark";
+import { Segments } from "./Segments";
 import { AvatarRaw, COLORS, FACES, SHAPES, VendorTile, colorFor, modelMark, monogram, useLiveModel, type Look } from "./Avatar";
 
 /** The avatar editor: a style switch (角色: shape, face and colour | 模型:
@@ -23,7 +24,7 @@ export function AvatarEditor({ look, name, live, onChange, extra }: { look: Look
   return (
     <div className="lookpick">
       <div className="avstyle">
-        <div className="seg" role="radiogroup" aria-label={t("av.style")}>
+        <Segments role="radiogroup" aria-label={t("av.style")}>
           <button type="button" role="radio" aria-checked={!vendorStyle} aria-pressed={!vendorStyle} onClick={() => vendorStyle && onChange({ avatar: "" })}>
             <Smile size={13} />
             {t("av.styleRole")}
@@ -32,7 +33,7 @@ export function AvatarEditor({ look, name, live, onChange, extra }: { look: Look
             <Boxes size={13} />
             {t("av.styleModel")}
           </button>
-        </div>
+        </Segments>
         {!vendorStyle && extra}
       </div>
       {!vendorStyle ? (
@@ -43,14 +44,14 @@ export function AvatarEditor({ look, name, live, onChange, extra }: { look: Look
           <div className="na-shapes" role="radiogroup" aria-label={t("na.shape")}>
             {SHAPES.map((sh) => (
               <button key={sh} type="button" className="shp" aria-pressed={shape === sh} aria-label={sh} onClick={() => onChange({ shape: sh })}>
-                <AvatarRaw color={color} shape={sh} face={face} size={24} name={name} />
+                <AvatarRaw color={color} shape={sh} face={face} size={24} name={name} animated={false} />
               </button>
             ))}
           </div>
           <div className="na-shapes" role="radiogroup" aria-label={t("na.face")}>
             {FACES.map((fc) => (
               <button key={fc} type="button" className="shp" aria-pressed={face === fc} aria-label={t(`face.${fc}` as Key)} title={t(`face.${fc}` as Key)} onClick={() => onChange({ face: fc })}>
-                <AvatarRaw color={color} shape={shape} face={fc} size={24} name={name} />
+                <AvatarRaw color={color} shape={shape} face={fc} size={24} name={name} animated={false} />
               </button>
             ))}
           </div>

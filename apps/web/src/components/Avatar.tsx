@@ -1,12 +1,13 @@
 import { MessageSquare, RefreshCw } from "lucide-react";
-import { useEffect, type CSSProperties, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { watchEyes } from "../lib/avatarGaze";
 import type { AgentView, ModelRef } from "../api";
 import { activeModel, isExhausted, providerName, sameRef, shortModel, statusTone } from "../format";
 import { useLiveModelState, useStore } from "../store";
 import { t } from "../i18n";
 import { hasMark, markName, modelMaker, useMarkSvg, useScopedSvg, vendorFamily } from "./ProviderMark";
 
-// 18 identity colours × 7 shapes (docs/03 §4). Identity colours never mix
+// 18 identity colours × 18 shapes. Identity colours never mix
 // with status colours.
 export const COLORS = [
   "#3987e5", "#e5484d", "#ef8a45", "#f2b33d", "#8bc34a", "#24b07e",
@@ -108,42 +109,10 @@ function seed(s: string): number {
   return h;
 }
 
-let watchers = 0;
-let raf = 0;
-let lastX = 0;
-let lastY = 0;
-function track() {
-  raf = 0;
-  document.querySelectorAll<SVGGElement>("svg.av.eyed").forEach((svg) => {
-    const r = svg.getBoundingClientRect();
-    if (r.width < 24 || r.bottom < 0 || r.top > innerHeight) return;
-    const dx = lastX - (r.left + r.width / 2);
-    const dy = lastY - (r.top + r.height / 2);
-    const d = Math.hypot(dx, dy) || 1;
-    const k = Math.min(1, d / 260);
-    svg.style.setProperty("--px", ((dx / d) * 1.5 * k).toFixed(2) + "px");
-    svg.style.setProperty("--py", ((dy / d) * 1.5 * k).toFixed(2) + "px");
-  });
-}
-function onMove(e: PointerEvent) {
-  lastX = e.clientX;
-  lastY = e.clientY;
-  if (!raf) raf = requestAnimationFrame(track);
-}
-function useEyeTracking() {
-  useEffect(() => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    if (watchers++ === 0) window.addEventListener("pointermove", onMove, { passive: true });
-    return () => {
-      if (--watchers === 0) window.removeEventListener("pointermove", onMove);
-    };
-  }, []);
-}
-
-export function AvatarRaw({ color, shape, face, size = 30, title, name }: { color: string; shape?: string; face?: string; size?: number; title?: string; name?: string }) {
+export function AvatarRaw({ color, shape, face, size = 30, title, name, animated = true }: { animated?: boolean; color: string; shape?: string; face?: string; size?: number; title?: string; name?: string }) {
   const sh: Shape = SHAPES.includes(shape as Shape) ? (shape as Shape) : "sq";
   const fc: Face = FACES.includes(face as Face) ? (face as Face) : "eyes";
-  useEyeTracking();
+  const tracked = animated && size >= 24;
   const ey = EYE_Y[sh] ?? 19.5;
   const gap = EYE_GAP[sh] ?? 5.8;
   const fg = ink(color);
@@ -219,7 +188,8 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name }: { colo
   const sw = STROKED[sh];
   return (
     <svg
-      className={"av" + (size >= 24 ? " eyed" : "")}
+      ref={tracked ? watchEyes : undefined}
+      className={tracked ? "av eyed" : "av"}
       width={size}
       height={size}
       viewBox="0 0 40 40"
@@ -345,7 +315,7 @@ function VendorAvatar({ agent, size, status }: { agent: AgentView; size: number;
   );
 }
 
-export function Avatar({ agent, size = 30, status = false }: { agent?: AgentView; size?: number; status?: boolean }) {
+export function Avatar({ agent, size = 30, status = false, animated = status || size >= 48 }: { animated?: boolean; agent?: AgentView; size?: number; status?: boolean }) {
   const vendorStyle = (agent?.avatar === "vendor" && agent.kind !== "chat") || (agent?.kind === "chat" && !!agent.localAgent);
   if (vendorStyle && agent) return <VendorAvatar agent={agent} size={size} status={status} />;
   let raw: ReactNode;
@@ -362,7 +332,7 @@ export function Avatar({ agent, size = 30, status = false }: { agent?: AgentView
     );
   } else {
     const color = agent?.color || colorFor(agent?.id ?? "?");
-    raw = <AvatarRaw color={color} shape={agent?.shape} face={agent?.face} size={size} name={agent?.name} />;
+    raw = <AvatarRaw color={color} shape={agent?.shape} face={agent?.face} size={size} name={agent?.name} animated={animated} />;
   }
   if (!status || !agent) return raw;
   return (
