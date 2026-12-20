@@ -18,7 +18,6 @@
 .na-card .fl i, .modal .fl i { font-style: normal; color: var(--danger); margin-left: 2px; }
 .modal .fl .small { margin-left: 6px; }
 .na-card .fl:first-child, .na-two .fl { margin-top: 0; }
-.na-dice { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
 .na-two { display: grid; grid-template-columns: 1.3fr 1fr; gap: 12px; }
 .na-card.rows { padding: 6px 18px; }
 .na-card.rows .rowsel { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 12px 0; background: none; }

@@ -124,11 +124,11 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
         {agent.kind === "chat" ? (
           <Avatar agent={agent} size={34} status />
         ) : (
-          <button type="button" className="aglook" ref={lookM.ref} onClick={lookM.toggle} title={t("panel.changeLook")} aria-label={t("panel.changeLook")} aria-haspopup="dialog">
+          <button type="button" className="aglook" ref={lookM.ref} onClick={lookM.toggle} title={t("panel.changeLook")} aria-label={t("panel.changeLook")} aria-haspopup="menu" aria-expanded={lookM.open}>
             <Avatar agent={agent} size={34} status />
           </button>
         )}
-        <Popover anchor={lookM.anchor} open={lookM.open} onClose={lookM.close} width={300}>
+        <Popover anchor={lookM.anchor} open={lookM.open} onClose={lookM.close} width={360} className="na-lookpop">
           <LookPicker agent={agent} onChange={(p) => void API.patchAgent(agent.id, p).catch((e) => toastError(e))} />
         </Popover>
         <div className="pn-agname">

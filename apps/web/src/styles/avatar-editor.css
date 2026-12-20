@@ -1,5 +1,10 @@
 /* the avatar editor: 角色 | 模型 switch, then that style's choices */
-.lookpick .avstyle { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lookpick .avstyle { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.lookpick .na-dice { gap: 4px; min-height: 30px; }
+@media (prefers-reduced-motion: no-preference) {
+  .na-dice svg { transition: transform var(--dur-fast) var(--ease-out); }
+  .na-dice:active svg { transform: rotate(-24deg); }
+}
 .lookpick .avstyle .seg { flex: none; }
 .lookpick .avstyle .seg button { padding: 4px 12px; }
 .lookpick .vhero { display: flex; align-items: center; gap: 14px; justify-content: flex-start; padding: 6px 4px 2px; place-items: unset; }

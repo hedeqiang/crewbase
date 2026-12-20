@@ -2,15 +2,15 @@ import { reducedMotion } from "../lib/motion";
 import "../styles/08g-new-agent.css";
 import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { leaveTo } from "../router";
-import { Check, ChevronDown, Clock, Dices, FileUp, Folder, FolderOpen, Plus, RefreshCw, Search, Shield } from "lucide-react";
+import { Check, ChevronDown, Clock, FileUp, Folder, FolderOpen, Plus, RefreshCw, Search, Shield } from "lucide-react";
 import { API, desktop, refString, type ModelRef } from "../api";
 import { isComposing } from "../ime";
 import { ImportRoleDialog } from "./ImportRole";
 import { t, type Key } from "../i18n";
 import { allModels, effortLabel, exhaustedHint, exhaustedLabel, findModel, isExhausted, localAgentLabel, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
 import { openSession, refreshAgents, refreshSessions, setState, toast, useFolders, useStore, currentTeam, teamMode } from "../store";
-import { AvatarRaw, COLORS, FACES, LookAvatar, SHAPES } from "./Avatar";
-import { AvatarEditor } from "./AvatarEditor";
+import { AvatarRaw, LookAvatar } from "./Avatar";
+import { AvatarEditor, RandomLookButton } from "./AvatarEditor";
 import { Popover, useMenu } from "./Popover";
 import { ProviderMark } from "./ProviderMark";
 import { effortsFor } from "./ModelPicker";
@@ -90,13 +90,6 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
     setPicked("");
     setDraft({ ...emptyDraft(), folder: f.folder, model: f.model, effort: f.effort, localAgent: f.localAgent });
     nameRef.current?.focus();
-  };
-  const randomLook = () => {
-    const other = <T,>(xs: readonly T[], cur: T) => {
-      const rest = xs.filter((x) => x !== cur);
-      return rest[Math.floor(Math.random() * rest.length)];
-    };
-    set({ color: other(COLORS, f.color), shape: other(SHAPES, f.shape as (typeof SHAPES)[number]), face: other(FACES, (f.face || "eyes") as (typeof FACES)[number]) });
   };
   const modeM = useMenu();
   const all = useMemo(() => allModels(models), [models]);
@@ -273,11 +266,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
                 >
                   <LookAvatar key={f.color + f.shape + f.face + f.avatar + f.vendor} look={f} model={liveModel} size={64} name={f.name} />
                 </button>
-                {f.avatar !== "vendor" && (
-                  <button type="button" className="btn sm ghost na-dice" onClick={randomLook} title={t("na.random")} aria-label={t("na.random")}>
-                    <Dices size={13} />
-                  </button>
-                )}
+                <RandomLookButton look={f} onChange={set} compact />
               </div>
               <div className="na-two">
                 <div>
@@ -310,18 +299,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
               </div>
             </div>
             <Popover anchor={lookM.anchor} open={lookM.open} onClose={lookM.close} width={360} className="na-lookpop">
-              <AvatarEditor
-                look={f}
-                name={f.name}
-                live={liveModel}
-                onChange={(p) => set(p as Partial<Draft>)}
-                extra={
-                  <button type="button" className="btn sm ghost na-dice" onClick={randomLook}>
-                    <Dices size={13} />
-                    {t("na.random")}
-                  </button>
-                }
-              />
+              <AvatarEditor look={f} name={f.name} live={liveModel} onChange={set} />
             </Popover>
 
             <div className="na-card rows">
