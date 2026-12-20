@@ -41,6 +41,7 @@ import { notifyApprovals } from "./companion";
 import { getLang, loadLang, setLang as setLangRaw, t, type Lang } from "./i18n";
 import { localAgentLabel, modelKind, setUserProviders } from "./format";
 import { argsPreview } from "./projection";
+import { agentActivity, restoreTools, updateTools, type ActiveTools, type Activity } from "./lib/agentActivity";
 import { errMsg } from "./lib/errors";
 import { localizePrimaries } from "./lib/primaryAgent";
 import { createSessionSync } from "./lib/sessionSync";
@@ -239,9 +240,8 @@ export interface State {
   /** the docs page shown in the right panel's 文档 tab (null: the docs home) */
   docsOpen: string | null;
   events: Record<string, SessionEvent[]>;
-  /** agent → what it is doing now (its latest tool call while a turn is
-   *  open, from any conversation; the list shows it) */
-  doing: Record<string, { tool: string; arg: string; time: string } | undefined>;
+  /** Agent → unfinished tool calls, including concurrent calls. */
+  doing: ActiveTools;
   loadErr: Record<string, string>;
   streams: Record<string, StreamBuf>; // key `${session}|${agent}`
   view: View;
@@ -560,8 +560,21 @@ export function useSessionStreams(sessionId: string): [string, StreamBuf][] {
   });
 }
 
-export function useAgentDoing(agentId?: string): State["doing"][string] {
-  return useSyncExternalStore(agentId ? subscribeDoing : noopSub, () => (agentId ? state.doing[agentId] : undefined));
+export function useAgentDoing(agentId?: string) {
+  return useSyncExternalStore(agentId ? subscribeDoing : noopSub, () => agentId ? state.doing[agentId]?.calls.at(-1) : undefined);
+}
+
+// Subscribe to the transition into writing, never to each token of the reply.
+export function useAgentActivity(agent?: AgentView): Activity {
+  const pending = useStore((s) => !!agent && s.approvals.some((a) => a.agent === agent.id));
+  const running = agent?.status === "running";
+  const key = running ? (agent.statusSession || agent.session) + "|" + agent.id : "";
+  const writing = useSyncExternalStore(key ? subscribeStreams : noopSub, () => !!key && !!state.streams[key]?.text);
+  const executing = useSyncExternalStore(key ? subscribeDoing : noopSub, () => {
+    const tools = running && state.doing[agent.id];
+    return !!tools && tools.calls.length > 0 && (!agent.statusSession || tools.session === agent.statusSession);
+  });
+  return agent ? agentActivity(agent, pending, executing, writing) : "idle";
 }
 
 export function useLiveModelState(agentId?: string): LiveModel | undefined {
@@ -1177,11 +1190,13 @@ const sessionSync = createSessionSync({
       const logs = added.length || !cur ? { ...s.events, [id]: [...(cur ?? []), ...added] } : s.events;
       if (!meta) return { events: logs };
       const streams = streamBuffer.settle(s.streams, id, added);
+      const doing = added.length ? restoreTools(s.doing, id, logs[id], s.agents, argsPreview) : s.doing;
       return {
         events: sessionSync.prune(logs, s.current, s.subView),
         sessions: { ...s.sessions, [id]: meta },
         loadErr: omit(s.loadErr, id),
         ...(streams !== s.streams ? { streams } : {}),
+        ...(doing !== s.doing ? { doing } : {}),
       };
     });
     if (meta && added.length) noteLiveModels(added);
@@ -1435,12 +1450,8 @@ function applySessionEvent(ev: SessionEvent) {
       return streams === s.streams ? {} : { streams };
     });
   }
-  if (ev.agent && (ev.type === "tool/call" || ev.type === "turn/end" || ev.type === "message/assistant")) {
-    const call = ev.data?.call;
-    const next = ev.type === "tool/call" && call ? { tool: call.name as string, arg: argsPreview(call.args).replace(/^cd\s+\S*\/workspaces\/[^/\s]+\/?\s*&&\s*/, ""), time: ev.time } : undefined;
-    // a reply in between still counts as working (leave the line as it is); the turn's end does not
-    if (ev.type !== "message/assistant") setState((st) => ({ doing: { ...st.doing, [ev.agent!]: next } }));
-  }
+  const doing = updateTools(state.doing, ev, argsPreview);
+  if (doing !== state.doing) setState({ doing });
   // an agent opened a preview in the conversation on screen: show it, on
   // the desktop (the only device that can), unless a channel topic is open
   // beside the feed (the preview's card in the feed still opens it)
@@ -1523,7 +1534,10 @@ export function connectEvents() {
     setState((s) => {
       const a = s.agents[d.agent];
       if (!a) return {};
-      return { agents: { ...s.agents, [d.agent]: { ...a, status: d.status, detail: d.detail, statusSession: d.session } } };
+      return {
+        agents: { ...s.agents, [d.agent]: { ...a, status: d.status, detail: d.detail, statusSession: d.session } },
+        ...(s.doing[d.agent] && d.status !== "running" && d.status !== "waiting" ? { doing: omit(s.doing, d.agent) } : {}),
+      };
     });
     // the daemon drops events for a client that falls behind (a long
     // streamed reply): when an agent settles, read it again so its queue
@@ -1622,6 +1636,7 @@ export function disconnectEvents() {
   suggestionReads.clear();
   setState((s) => ({
     streams: streamBuffer.discard(s.streams, () => true),
+    doing: {},
     me: null, drafts: {}, replyTo: {}, composers: {}, suggestions: {}, openTopic: {},
   }));
   for (const tm of readTimers.values()) window.clearTimeout(tm);

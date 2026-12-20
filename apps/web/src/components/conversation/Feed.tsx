@@ -136,7 +136,7 @@ function LiveTail({
         if (openTurns.has(agId)) return null; // shown inside its turn
         return (
           <div className="m-agent live" key={k}>
-            <Avatar agent={a} size={28} />
+            <Avatar agent={a} size={28} animated />
             <div style={{ minWidth: 0 }}>
               <div className="mh">
                 <b>{a?.name ?? agId}</b>
@@ -161,7 +161,7 @@ function LiveTail({
         if (!a) return null;
         return (
           <div className="typing" key={"ty" + id} role="status" aria-live="polite">
-            <Avatar agent={a} size={24} />
+            <Avatar agent={a} size={24} animated />
             <span>{detailLabel(a.detail) || t("chat.thinking", { name: speaker(a) })}</span>
             <span className="dots" aria-hidden="true">
               <i />

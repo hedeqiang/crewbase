@@ -1,5 +1,6 @@
 import type { AgentView, ModelInfo, ModelKind, ModelPricing, ModelRef, ModelsResponse, ProviderView, UserProvider } from "./api";
 import { t, uiLocale, type Key } from "./i18n";
+import type { Activity } from "./lib/agentActivity";
 import type { TurnStats, Usage } from "./projection";
 
 export function modeLabel(m: string | undefined): string {
@@ -10,6 +11,16 @@ export function modeLabel(m: string | undefined): string {
 
 export function statusLabel(s: string): string {
   return t(`status.${s}` as Key) || s;
+}
+
+export function activityLabel(phase: Activity): string {
+  switch (phase) {
+    case "thinking": return t("chat.thinkingNow");
+    case "executing": return t("hd.executing");
+    case "writing": return t("hd.writing");
+    case "failed": return t("hd.failed");
+    default: return statusLabel(phase);
+  }
 }
 
 export function statusTone(s: string): "run" | "wait" | "err" | "idle" | "ok" {
@@ -38,7 +49,7 @@ export function detailLabel(detail?: string): string {
   if (MODEL_UNAVAILABLE.test(detail)) return t("conn.modelUnavailable");
   if (NO_MODEL.test(detail)) return t("conn.none");
   if (detail.startsWith("takeover:")) return t("status.takeover", { reason: detail.slice(9) || "login" });
-  if (detail.startsWith("approval:")) return t("list.waitApprove");
+  if (detail.startsWith("approval:")) return t("hd.waitApprove");
   return detail;
 }
 

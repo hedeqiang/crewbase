@@ -2,8 +2,8 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { lazyRetry } from "../lib/chunks";
 import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, Server, ShieldCheck, Trash2, Users } from "lucide-react";
 import { getLang, t } from "../i18n";
-import { ago } from "../format";
-import { agentOfSession, chatTitle, forgetSession, isChat, openSession, refreshNudges, refreshSessions, setState, toast, toastError, useStore } from "../store";
+import { activityLabel, ago } from "../format";
+import { agentOfSession, chatTitle, forgetSession, isChat, openSession, refreshNudges, refreshSessions, setState, toast, toastError, useAgentActivity, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
 import { Avatar, LookAvatar } from "./Avatar";
 import { usePreferredModel } from "./agentDraft";
@@ -126,15 +126,17 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   }, [current, meta, sessions]);
 
   let state: { cls: string; text: string } | null = null;
+  const phase = useAgentActivity(view === "chat" && !isChannel ? agent ?? undefined : undefined);
   if (view === "chat" && agent && !isChannel) {
     const tk = takeoverReason(agent);
     const pend = approvals.filter((r) => r.agent === agent.id);
     // only questions from servers: 等你回答
-    if (pend.length) state = { cls: "amber", text: t(pend.every((r) => r.elicit) ? "el.waiting" : "hd.waitApprove") };
+    if (phase === "failed") state = { cls: "red", text: t("hd.failed") };
+    else if (pend.length) state = { cls: "amber", text: t(pend.every((r) => r.elicit) ? "el.waiting" : "hd.waitApprove") };
     else if (tk) state = { cls: "amber", text: t("hd.waitTakeover") };
-    else if (agent.status === "running") state = { cls: "blue", text: t("hd.running") };
-    else if (agent.paused) state = { cls: "muted", text: t("hd.paused") };
-    else if (agent.status === "failed") state = { cls: "red", text: t("hd.failed") };
+    else if (phase === "waiting") state = { cls: "amber", text: agent.detail?.startsWith("approval:") ? t("hd.waitApprove") : activityLabel(phase) };
+    else if (phase === "paused") state = { cls: "muted", text: t("hd.paused") };
+    else if (phase !== "idle") state = { cls: "blue", text: activityLabel(phase) };
     else if (!isChat(agent)) state = { cls: "idle", text: t("status.idle") };
   }
 

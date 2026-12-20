@@ -9,7 +9,7 @@ import type { AgentView, ChannelView, SessionMeta, SessionSummary, UsageStats } 
 import { API, desktop, mobile, openExternal, setToken, teamOf, type TeamView } from "../api";
 import { getLang, t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { hhmm, kfmt, listTime, nextMorning, plainPreview, sinceLabel } from "../format";
+import { activityLabel, hhmm, kfmt, listTime, nextMorning, plainPreview, sinceLabel } from "../format";
 import { takeoverReason } from "../lib/takeover";
 import { lastSnippet } from "../projection";
 import { leaveTo } from "../router";
@@ -33,6 +33,7 @@ import {
   switchTeam,
   refreshTeams,
   toast,
+  useAgentActivity,
   useAgentDoing,
   useStore,
   type Profile,
@@ -99,16 +100,14 @@ function useSnippet(sid: string, sm: SessionSummary | undefined): Snip {
  *  right now re-renders that row only, not the whole list. */
 const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting }: { a: AgentView; summary?: SessionSummary; unread: number; selected: boolean; waiting: boolean }) {
   const snip = useSnippet(a.session, summary);
-  const doing = useAgentDoing(a.status === "running" ? a.id : undefined);
+  const phase = useAgentActivity(a);
+  const doing = useAgentDoing(phase === "executing" ? a.id : undefined);
   const topic = summary?.topic;
   // while it works: what it is doing now (写入 summary.md…), not its old topic
-  let working = "";
-  if (a.status === "running") {
-    if (!doing) working = t("list.working");
-    else {
-      const verb = toolLabel(doing.tool) || t("list.working");
-      working = doing.arg ? `${verb} ${doing.arg.split("\n")[0].slice(0, 60)}…` : `${verb}…`;
-    }
+  let working = phase === "thinking" || phase === "writing" ? activityLabel(phase) : "";
+  if (doing) {
+    const verb = toolLabel(doing.tool) || t("list.working");
+    working = doing.arg ? `${verb} ${doing.arg.split("\n")[0].slice(0, 60)}…` : `${verb}…`;
   }
   return (
     <div className="cirow">
@@ -431,7 +430,7 @@ export function SessionList() {
                     <span className="ct">
                       <span className="l1">
                         <b>{a?.name ?? (r.agent || t("appr.workflow"))}</b>
-                        <span className="waitchip">{t(r.elicit ? "el.waiting" : "list.waitApprove")}</span>
+                        <span className="waitchip">{t(r.elicit ? "list.waitAnswer" : "list.waitApprove")}</span>
                         <span className="tm">{listTime(r.asked)}</span>
                       </span>
                       <span className="l2">{approvalLine(r.summary, r.tool)}</span>

@@ -1,3 +1,4 @@
+import "../styles/avatar-editor.css";
 import { Boxes, Smile } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import type { AgentView, ModelRef } from "../api";

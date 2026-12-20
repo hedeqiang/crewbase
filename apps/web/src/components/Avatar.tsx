@@ -1,9 +1,11 @@
 import { MessageSquare, RefreshCw } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { watchEyes } from "../lib/avatarGaze";
+import { AvatarFace } from "./AvatarFace";
+import type { Activity } from "../lib/agentActivity";
 import type { AgentView, ModelRef } from "../api";
-import { activeModel, isExhausted, providerName, sameRef, shortModel, statusTone } from "../format";
-import { useLiveModelState, useStore } from "../store";
+import { activeModel, activityLabel, isExhausted, providerName, sameRef, shortModel, statusTone } from "../format";
+import { useAgentActivity, useLiveModelState, useStore } from "../store";
 import { t } from "../i18n";
 import { hasMark, markName, modelMaker, useMarkSvg, useScopedSvg, vendorFamily } from "./ProviderMark";
 
@@ -109,10 +111,15 @@ function seed(s: string): number {
   return h;
 }
 
-export function AvatarRaw({ color, shape, face, size = 30, title, name, animated = true }: { animated?: boolean; color: string; shape?: string; face?: string; size?: number; title?: string; name?: string }) {
+type CharacterProps = {
+  color: string; shape?: string; face?: string; size?: number; title?: string; name?: string;
+  animated?: boolean; activity?: Activity;
+};
+
+export function AvatarRaw({ color, shape, face, size = 30, title, name, animated = true, activity = "idle" }: CharacterProps) {
   const sh: Shape = SHAPES.includes(shape as Shape) ? (shape as Shape) : "sq";
   const fc: Face = FACES.includes(face as Face) ? (face as Face) : "eyes";
-  const tracked = animated && size >= 24;
+  const tracked = animated && size >= 24 && activity === "idle";
   const ey = EYE_Y[sh] ?? 19.5;
   const gap = EYE_GAP[sh] ?? 5.8;
   const fg = ink(color);
@@ -185,11 +192,16 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name, animated
     default:
       eyes = pair(roundEye);
   }
+  if (activity !== "idle") {
+    eyes = <AvatarFace activity={activity} face={fc} gap={gap} y={ey} color={color} ink={sclera} pupil={pupil} />;
+    if (fc === "smile") extra = null;
+  }
   const sw = STROKED[sh];
   return (
     <svg
       ref={tracked ? watchEyes : undefined}
       className={tracked ? "av eyed" : "av"}
+      data-activity={activity === "idle" ? undefined : activity}
       width={size}
       height={size}
       viewBox="0 0 40 40"
@@ -198,6 +210,7 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name, animated
       aria-hidden={title ? undefined : true}
       style={style}
     >
+      {title && <title>{title}</title>}
       <g className="avb">
         <path d={PATHS[sh]} fill={color} stroke={sw ? color : undefined} strokeWidth={sw} strokeLinejoin="round" />
         {fc === "visor" && extra}
@@ -280,17 +293,20 @@ export function LookAvatar({ look, model, size = 30, name }: { look: Look; model
   return <VendorTile icon={icon} size={size} letter={model ? providerName(model.provider).charAt(0).toUpperCase() : monogram(name)} />;
 }
 
-function AvatarStatusWrap({ agent, size, status, mismatch = "", children }: { agent: AgentView; size: number; status: boolean; mismatch?: string; children: ReactNode }) {
-  const pending = useStore((s) => status && s.approvals.some((a) => a.agent === agent.id));
-  // Waiting on an approval is shown as amber even while the turn is "running".
-  const tone = !status ? "idle" : pending && agent.status !== "failed" ? "wait" : statusTone(agent.status);
+function AvatarStatusWrap({ agent, size, status, mismatch = "", children }: {
+  agent: AgentView; size: number; status: boolean; mismatch?: string;
+  children: ReactNode | ((activity: Activity) => ReactNode);
+}) {
+  const phase = useAgentActivity(agent);
+  const content = typeof children === "function" ? children(phase) : children;
+  const tone = !status ? "idle" : phase === "waiting" ? "wait" : statusTone(agent.status);
   // idle is the normal state: no dot, so a list of resting agents stays calm
-  if (tone === "idle" && !mismatch) return <>{children}</>;
+  if (tone === "idle" && !mismatch) return <>{content}</>;
   const dot = Math.max(8, Math.round(size * 0.36));
   const mm = Math.min(10, Math.max(6, Math.round(size * 0.22)));
   return (
     <span className={"avw " + tone} title={mismatch || undefined}>
-      {children}
+      {content}
       {mismatch && <span className="mmd" style={{ width: mm, height: mm }} aria-label={mismatch} role="img" />}
       {tone !== "idle" && <span className={`sd ${tone}`} style={{ width: dot, height: dot }} />}
     </span>
@@ -332,6 +348,16 @@ export function Avatar({ agent, size = 30, status = false, animated = status || 
     );
   } else {
     const color = agent?.color || colorFor(agent?.id ?? "?");
+    if (agent && animated && size >= 24) {
+      return (
+        <AvatarStatusWrap agent={agent} size={size} status={status}>
+          {(activity) => (
+            <AvatarRaw color={color} shape={agent.shape} face={agent.face} size={size} name={agent.name}
+              activity={activity} title={activity === "idle" ? undefined : activityLabel(activity)} />
+          )}
+        </AvatarStatusWrap>
+      );
+    }
     raw = <AvatarRaw color={color} shape={agent?.shape} face={agent?.face} size={size} name={agent?.name} animated={animated} />;
   }
   if (!status || !agent) return raw;
