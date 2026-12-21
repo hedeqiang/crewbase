@@ -36,6 +36,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
+	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/gateway"
@@ -46,6 +47,10 @@ import (
 
 // Limits of working memory.
 const (
+	// The three indexes share a single prompt budget. Expiring a report
+	// removes it from the prompt only, never from the audit trail.
+	WorkingTokens = 1600
+	ToldMaxAge    = 14 * 24 * time.Hour
 	ToldKeep      = 40   // entries kept in told.jsonl
 	ToldShown     = 8    // entries in the prompt
 	ToldChars     = 220  // characters kept per entry
@@ -399,16 +404,23 @@ func (w *Working) render(id string) string {
 		return ""
 	}
 	var b strings.Builder
+	// Reserve room for the other sources and their headings, preserving
+	// whole task/note names rather than creating unresolvable truncations.
+	appendLine := func(line string, ceiling int) bool {
+		if llm.EstimateTokens(b.String())+llm.EstimateTokens(line) > ceiling-15 {
+			return false
+		}
+		b.WriteString(line)
+		return true
+	}
 	if ts := w.Tasks(a); len(ts) > 0 {
 		b.WriteString("Tasks in progress (your progress files; read one with task_progress_read before continuing it, update it with task_progress as you go, done=true when finished):\n")
 		for i, t := range ts {
-			if i == TasksShown {
+			line := fmt.Sprintf("- %s (updated %s): %s\n", t.Name, t.Updated.Local().Format("01-02 15:04"), t.Title)
+			if i == TasksShown || !appendLine(line, WorkingTokens*2/5) {
 				fmt.Fprintf(&b, "- … %d more\n", len(ts)-i)
 				break
 			}
-			// when, not how long ago: the section stays the same from one
-			// request to the next (providers keep a prompt cache on it)
-			fmt.Fprintf(&b, "- %s (updated %s): %s\n", t.Name, t.Updated.Local().Format("01-02 15:04"), t.Title)
 		}
 	}
 	if ns := w.Notes(a); len(ns) > 0 {
@@ -417,14 +429,19 @@ func (w *Working) render(id string) string {
 		}
 		b.WriteString("Reference notes you were given (only the index is here; read one with note_read when it is relevant, and do not guess its contents):\n")
 		for i, n := range ns {
-			if i == NotesShown {
+			line := fmt.Sprintf("- %s — %s (%s)\n", n.Name, n.Title, size(n.Size))
+			if i == NotesShown || !appendLine(line, WorkingTokens*3/4) {
 				fmt.Fprintf(&b, "- … %d more\n", len(ns)-i)
 				break
 			}
-			fmt.Fprintf(&b, "- %s — %s (%s)\n", n.Name, n.Title, size(n.Size))
 		}
 	}
-	if told := w.Told(a); len(told) > 0 {
+	told := w.Told(a)
+	cutoff := w.now().Add(-ToldMaxAge)
+	for len(told) > 0 && told[0].Time.Before(cutoff) {
+		told = told[1:]
+	}
+	if len(told) > 0 {
 		if len(told) > ToldShown {
 			told = told[len(told)-ToldShown:]
 		}
@@ -432,8 +449,12 @@ func (w *Working) render(id string) string {
 			b.WriteString("\n")
 		}
 		b.WriteString("What you already told the user on your own recently (do not repeat it; report only what is new or changed):\n")
-		for _, e := range told {
-			fmt.Fprintf(&b, "- %s, %s: %s\n", e.Time.Local().Format("01-02 15:04"), e.Via, e.Text)
+		for i := len(told) - 1; i >= 0; i-- {
+			e := told[i]
+			line := fmt.Sprintf("- %s, %s: %s\n", e.Time.Local().Format("01-02 15:04"), e.Via, e.Text)
+			if !appendLine(line, WorkingTokens) {
+				break
+			}
 		}
 	}
 	return b.String()

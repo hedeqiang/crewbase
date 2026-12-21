@@ -214,3 +214,45 @@ func TestVerificationAcceptsAnAbsoluteWorkspacePath(t *testing.T) {
 		t.Fatalf("a write outside the workspace counted for the deliverable: %+v", v)
 	}
 }
+
+func TestCheckBoundToWorkspaceRevision(t *testing.T) {
+	root := t.TempDir()
+	in := agent.Input{AcceptanceCriteria: []string{"test:go test ./..."}, Deliverables: []string{"file:report.md"}}
+	c := tools.Call{Name: "bash", Args: json.RawMessage(`{"command":"go test ./..."}`), Workspace: root}
+	bindTestVersion(&c, in)
+	if c.TestVersion == nil || c.TestVersion() == "unavailable" {
+		t.Fatal("no fingerprint captured")
+	}
+	events := []session.Event{}
+	add := func(typ string, d any) {
+		b, _ := json.Marshal(d)
+		events = append(events, session.Event{Seq: int64(len(events) + 1), Type: typ, Data: b})
+	}
+	add(session.TypeToolCall, session.ToolCallData{Call: llm.ToolCall{ID: "test", Name: c.Name, Args: c.Args}})
+	add(session.TypeToolResult, session.ToolResultData{ToolResult: llm.ToolResult{CallID: "test", Name: c.Name}, TestVersion: c.TestVersion()})
+	if err := os.WriteFile(filepath.Join(root, "report.md"), []byte("report"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	add(session.TypeToolCall, session.ToolCallData{Call: llm.ToolCall{ID: "report", Name: "write_file", Args: json.RawMessage(`{"path":"report.md"}`)}})
+	add(session.TypeToolResult, llm.ToolResult{CallID: "report", Name: "write_file"})
+	if v := checkEvidence(in, "", events, root, nil); !v.Passed {
+		t.Fatal("unrelated report invalidated tests", v)
+	}
+	if v := checkEvidence(in, "", events, filepath.Join(root, "missing"), nil); v.Passed || v.Retryable || len(v.Unconfirmed) != 1 || v.Unconfirmed[0] != "bash#2" {
+		t.Fatal("unavailable workspace must report the successful command without retrying", v)
+	}
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("dirty"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if v := checkEvidence(in, "", events, root, nil); v.Passed || len(v.Stale) != 1 {
+		t.Fatal("external edit missed", v)
+	}
+	if err := os.Remove(filepath.Join(root, "main.go")); err != nil {
+		t.Fatal(err)
+	}
+	add(session.TypeToolCall, session.ToolCallData{Call: llm.ToolCall{ID: "edit", Name: "edit_file", Args: json.RawMessage(`{"path":"main.go"}`)}})
+	add(session.TypeToolResult, llm.ToolResult{CallID: "edit", Name: "edit_file"})
+	if v := checkEvidence(in, "", events, root, nil); v.Passed || len(v.Stale) != 1 {
+		t.Fatal("recorded edit missed", v)
+	}
+}

@@ -27,7 +27,6 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
-	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
 	"gopkg.in/yaml.v3"
 )
@@ -54,13 +53,21 @@ type Service struct {
 	dirs   []string
 	agents *agent.Registry
 
-	mu    sync.Mutex
-	cache map[string]cached // dir → scan result
+	mu            sync.Mutex
+	cache         map[string]cached // dir → scan result
+	usage         map[string]*popularity
+	pinned        []string
+	catalogTokens int
 }
 
 type cached struct {
-	stamp  string
+	files  map[string]fileMeta
 	skills []Skill
+}
+
+type fileMeta struct {
+	modified, size int64
+	skill          Skill
 }
 
 func (s *Service) scan(dir, source string) []Skill {
@@ -77,40 +84,54 @@ func (s *Service) scan(dir, source string) []Skill {
 // installs are hidden and must not invalidate it or trigger change events.
 func (s *Service) scanLocked(dir, source string) ([]Skill, bool) {
 	entries, _ := os.ReadDir(dir)
-	var stamp strings.Builder
-	var folders []string
+	prev, had := s.cache[dir]
+	next := make(map[string]fileMeta, len(entries))
+	changed := false
 	for _, e := range entries {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		folder := filepath.Join(dir, e.Name())
-		if fi, err := os.Stat(filepath.Join(folder, "SKILL.md")); err == nil {
-			fmt.Fprintf(&stamp, "%s:%d:%d;", e.Name(), fi.ModTime().UnixNano(), fi.Size())
-			folders = append(folders, folder)
+		info, err := os.Stat(filepath.Join(folder, "SKILL.md"))
+		if err != nil {
+			continue
 		}
+		meta, ok := prev.files[folder]
+		if !ok || meta.modified != info.ModTime().UnixNano() || meta.size != info.Size() || meta.skill.Source != source {
+			changed = true
+			meta = fileMeta{modified: info.ModTime().UnixNano(), size: info.Size()}
+			// On a miss only parse enough to produce the listing. A single
+			// edited file must not reparse every installed skill.
+			if sk, _, err := readSkillFile(folder, source, true); err == nil {
+				meta.skill = sk
+			} else {
+				meta.skill.Source = source
+			}
+		}
+		next[folder] = meta
 	}
-	prev, had := s.cache[dir]
-	if had && prev.stamp == stamp.String() {
+	if had && !changed && len(next) == len(prev.files) {
 		return prev.skills, false
 	}
 	var out []Skill
-	for _, folder := range folders {
-		if sk, _, err := readSkill(folder, source); err == nil {
+	// Keep deterministic shadowing even for two same-name folders.
+	for _, folder := range slices.Sorted(maps.Keys(next)) {
+		if sk := next[folder].skill; sk.Name != "" {
 			out = append(out, sk)
 		}
 	}
-	slices.SortFunc(out, byName)
-	s.cache[dir] = cached{stamp: stamp.String(), skills: out}
+	slices.SortStableFunc(out, byName)
+	s.cache[dir] = cached{files: next, skills: out}
 	return out, had
 }
 
-func readSkill(dir, source string) (Skill, string, error) {
+func readSkillFile(dir, source string, metadataOnly bool) (Skill, string, error) {
 	f, err := os.Open(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
 		return Skill{}, "", err
 	}
 	defer f.Close()
-	sk, body, err := Parse(f)
+	sk, body, err := parse(f, metadataOnly)
 	if sk.Name == "" {
 		sk.Name = filepath.Base(dir)
 	}
@@ -121,6 +142,10 @@ func readSkill(dir, source string) (Skill, string, error) {
 // Parse reads the same SKILL.md metadata and instructions for catalog previews,
 // installs and agent invocations.
 func Parse(r io.Reader) (Skill, string, error) {
+	return parse(r, false)
+}
+
+func parse(r io.Reader, metadataOnly bool) (Skill, string, error) {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(nil, 4<<20)
 	var fm struct {
@@ -134,11 +159,21 @@ func Parse(r io.Reader) (Skill, string, error) {
 		if line == 0 && strings.TrimSpace(text) == "---" {
 			inHeader = true
 		} else if !inHeader {
+			if metadataOnly {
+				if t := strings.TrimSpace(text); t != "" && !strings.HasPrefix(t, "#") {
+					fm.Description = t
+					break
+				}
+				continue
+			}
 			body = append(body, text)
 		} else if strings.TrimSpace(text) == "---" {
 			inHeader = false
 			if err := yaml.Unmarshal([]byte(strings.Join(head, "\n")), &fm); err != nil {
 				return Skill{}, "", fmt.Errorf("SKILL.md front matter: %w", err)
+			}
+			if metadataOnly && fm.Description != "" {
+				break
 			}
 		} else {
 			head = append(head, text)
@@ -204,7 +239,7 @@ func (s *Service) Load(agentID, name string) (Skill, string, []string, error) {
 func (s *Service) load(sk Skill) (Skill, string, []string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, body, err := readSkill(sk.Dir, sk.Source)
+	current, body, err := readSkillFile(sk.Dir, sk.Source, false)
 	if err != nil {
 		return sk, "", nil, err
 	}
@@ -410,21 +445,6 @@ func (s *Service) Remove(agentID, name string) error {
 	})
 }
 
-func catalog(list []Skill) string {
-	if len(list) == 0 {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString("Skills available (when a task matches a listed skill's description, load its full instructions with skill_load first and follow them in place of your default approach):\n")
-	for _, sk := range list {
-		fmt.Fprintf(&b, "- %s: %s\n", sk.Name, sk.Description)
-	}
-	return b.String()
-}
-
-// maxInvokeBytes caps the instructions a / pick puts into one message.
-const maxInvokeBytes = 64 << 10
-
 // slashRe is "/name" opening a message (how people pick a skill where
 // there is no menu, such as Telegram or Feishu).
 var slashRe = regexp.MustCompile(`^/([A-Za-z0-9][A-Za-z0-9._-]{0,127})(?:\s+|$)`)
@@ -451,6 +471,18 @@ func (s *Service) resolve(in *agentloop.UseRequest) error {
 		in.Use = []session.Invoke{{Kind: session.InvokeSkill, Name: m[1]}}
 		in.Text = strings.TrimSpace(in.Text[len(m[0]):])
 	}
+	// Duplicate picks in one message only need one copy.
+	seen := map[string]bool{}
+	in.Use = slices.DeleteFunc(slices.Clone(in.Use), func(u session.Invoke) bool {
+		if u.Kind != session.InvokeSkill {
+			return false
+		}
+		if seen[u.Name] {
+			return true
+		}
+		seen[u.Name] = true
+		return false
+	})
 	for i, u := range in.Use {
 		if u.Kind != session.InvokeSkill || u.Text != "" {
 			continue
@@ -462,14 +494,15 @@ func (s *Service) resolve(in *agentloop.UseRequest) error {
 		if !ok {
 			return fmt.Errorf("skill %q is not available to this agent", u.Name)
 		}
-		_, body, files, err := s.load(sk)
+		current, body, files, err := s.load(sk)
 		if err != nil {
 			return err
 		}
-		text := instructions(sk, body, files)
-		if len(text) > maxInvokeBytes {
-			text = textutil.TruncateBytes(text, maxInvokeBytes) + " [truncated; read SKILL.md in the folder for the rest]"
+		text, err := instructionPage(current, body, files, 1)
+		if err != nil {
+			return err
 		}
+		s.noteUse(in.Agent, current)
 		in.Use[i].Text = text
 	}
 	return nil
@@ -477,7 +510,10 @@ func (s *Service) resolve(in *agentloop.UseRequest) error {
 
 // Config of the skills plugin.
 type Config struct {
-	Dirs []string `json:"dirs"` // e.g. ["${root}/skills"]
+	// CatalogTokens bounds the resident directory. Pinned names have first claim.
+	CatalogTokens int      `json:"catalogTokens,omitempty"`
+	Pinned        []string `json:"pinned,omitempty"`
+	Dirs          []string `json:"dirs"` // e.g. ["${root}/skills"]
 }
 
 // Plugin provides on-demand skills.
@@ -493,9 +529,9 @@ var Plugin = kernel.Register(kernel.Spec{
 		for _, d := range cfg.Dirs {
 			_ = os.MkdirAll(d, 0o755)
 		}
-		s := &Service{c: c, dirs: cfg.Dirs, agents: kernel.Use[*agent.Registry](c, agent.ServiceKey), cache: map[string]cached{}}
+		s := &Service{c: c, dirs: cfg.Dirs, pinned: cfg.Pinned, catalogTokens: cfg.CatalogTokens, agents: kernel.Use[*agent.Registry](c, agent.ServiceKey), cache: map[string]cached{}}
 		kernel.Use[*prompt.Assembler](c, prompt.ServiceKey).Register(c, &prompt.Fragment{
-			Name: "skills-catalog", Order: 30, Render: func(id string) string { return catalog(s.List(id)) },
+			Name: "skills-catalog", Order: 30, Render: s.render,
 		})
 		// a skill picked with / is loaded when its turn starts (and recorded
 		// with the message, see session.Invoke)
@@ -505,21 +541,8 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 			return next(ctx, r)
 		})
-		kernel.Use[*tools.Registry](c, tools.ServiceKey).Register(c, &tools.Tool{
-			Name: "skill_load",
-			Description: "Load the full SKILL.md instructions of a listed skill (exact name from the catalog, no leading slash) before carrying out a matching task. " +
-				"Follow the loaded instructions in place of your default approach; do not call again if the skill is already loaded in this turn.",
-			Params:   tools.Schema(map[string]any{"name": tools.Prop("string", "skill name from the catalog")}, "name"),
-			Category: tools.CategoryRead,
-			Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
-				sk, body, files, err := s.Load(call.Agent, call.String("name"))
-				if err != nil {
-					return tools.Errorf("%v", err), nil
-				}
-				out := "# Skill: " + sk.Name + "\n" + instructions(sk, body, files)
-				return tools.Result{Content: out, Data: sk}, nil
-			},
-		})
+		kernel.Use[*tools.Registry](c, tools.ServiceKey).Register(c, s.skillTool())
+		agent.Deleted.Listen(c, func(id string) { s.mu.Lock(); delete(s.usage, id); s.mu.Unlock() })
 		// Notify changes without a watcher dependency: a light poll.
 		c.Go(func(ctx context.Context) {
 			t := time.NewTicker(10 * time.Second)

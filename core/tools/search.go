@@ -2,6 +2,7 @@ package tools
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -19,6 +20,7 @@ type SearchHit struct {
 // Index is a BM25 index of tools.
 type Index struct {
 	tools []*Tool
+	names [][]string
 	tf    []map[string]float64 // weighted term frequency per tool
 	lens  []float64
 	avg   float64
@@ -34,6 +36,19 @@ const (
 	bm25B       = 0.75
 )
 
+// Search reuses the last index only when every visible tool, including
+// its scope and definition identity, is unchanged. Registered definitions
+// are immutable. Reconnecting or replacing a tool assigns a fresh pointer.
+// Retain one index per host, not a growing cache by agent/session.
+func (r *Registry) Search(visible []*Tool, query string, limit int) []SearchHit {
+	ix := r.index.Load()
+	if ix == nil || !slices.Equal(ix.tools, visible) {
+		ix = NewIndex(slices.Clone(visible))
+		r.index.Store(ix)
+	}
+	return ix.Search(query, limit)
+}
+
 // NewIndex indexes ts.
 func NewIndex(ts []*Tool) *Index {
 	ix := &Index{tools: ts, df: map[string]int{}}
@@ -41,11 +56,16 @@ func NewIndex(ts []*Tool) *Index {
 	for _, t := range ts {
 		tf := map[string]float64{}
 		add := func(text string, w float64) {
-			for _, tok := range Tokenize(text) {
+			for _, tok := range terms(text, false) {
 				tf[tok] += w
 			}
 		}
 		add(t.Name, weightName)
+		_, name, ok := strings.Cut(t.Name, groupSeparator)
+		if !ok {
+			name = t.Name
+		}
+		ix.names = append(ix.names, Tokenize(strings.TrimPrefix(name, "API_")))
 		add(firstLine(stripMCPPrefix(t.Description), 600), weightDesc)
 		for _, p := range paramNames(t.Params) {
 			add(p, weightParam)
@@ -72,7 +92,15 @@ func (ix *Index) Search(query string, limit int) []SearchHit {
 	// the tools of that group instead of being scored as text.
 	var words []string
 	seen := map[string]bool{}
-	for _, tok := range Tokenize(query) {
+	for _, tok := range terms(query, true) {
+		if tok == "pr" {
+			for _, word := range []string{"pull", "request"} {
+				if !seen[word] {
+					seen[word] = true
+					words = append(words, word)
+				}
+			}
+		}
 		if !stopwords[tok] && !seen[tok] {
 			seen[tok] = true
 			words = append(words, tok)
@@ -99,13 +127,16 @@ func (ix *Index) Search(query string, limit int) []SearchHit {
 	}
 	var hits []SearchHit
 	for i, t := range ix.tools {
+		if t.Name == strings.TrimSpace(query) {
+			return []SearchHit{{Tool: t, Score: 1}}
+		}
 		group := strings.ToLower(GroupOf(t))
 		s, boost := 0.0, 1.0
 		for _, w := range words {
 			if w == group {
 				// the group name is in every member's name: it ranks
 				// nothing within the group, it selects the group
-				boost += 0.5
+				boost += 1
 				s += 0.01
 				continue
 			}
@@ -118,6 +149,30 @@ func (ix *Index) Search(query string, limit int) []SearchHit {
 			s += best
 		}
 		if s > 0 {
+			// Prefer tools that name both the operation and the object over
+			// tools that only mention them in examples or parameter names.
+			nameTerms := ix.names[i]
+			if len(nameTerms) > 0 && seen[nameTerms[0]] {
+				boost += 0.25
+			}
+			matchCount := 0
+			for _, tok := range nameTerms {
+				if seen[tok] {
+					matchCount++
+					boost += 0.25
+					continue
+				}
+				for _, w := range words {
+					if slices.Contains(synonyms[w], tok) {
+						matchCount++
+						boost += 0.125
+						break
+					}
+				}
+			}
+			if matchCount >= 2 && matchCount == len(nameTerms) {
+				boost += 0.5
+			}
 			hits = append(hits, SearchHit{Tool: t, Score: s * boost})
 		}
 	}
@@ -226,6 +281,7 @@ var synonyms = map[string][]string{
 	"remove": {"delete", "archive"},
 	"send":   {"post", "create"},
 	"pr":     {"pull", "request"},
+	"repo":   {"repository"},
 	"email":  {"gmail", "mail", "message"},
 	"mail":   {"gmail", "email"},
 }

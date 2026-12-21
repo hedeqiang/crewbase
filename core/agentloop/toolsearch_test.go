@@ -492,3 +492,73 @@ func TestUIRequestPrefetch(t *testing.T) {
 		}
 	}
 }
+
+func TestColdPromotionKeepsCallsNotSearchCandidates(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	all := fixture(t)
+	e.register(all...)
+	ad, _ := e.llms.Get("claude-code")
+	var s scripted
+	s.steps = []func(llm.Request) llm.Response{
+		call("search", agentloop.ToolSearchName, `{"query":"列出 GitHub 拉取请求"}`),
+		call("used", agentloop.CallToolName, `{"name":"github__list_pull_requests","arguments":{"owner":"test","repo":"sample"}}`),
+	}
+	s.install(ad.(*mock.Adapter))
+	a, _ := e.agents.Create(agent.Spec{Name: "Mia"})
+	ss, _ := a.Session()
+	send(t, a, "列出拉取请求")
+	agentloop.WaitIdle(a, 5*time.Second)
+	if r := toolResult(t, ss, "used"); r.IsError || r.Content != "ran github__list_pull_requests" {
+		t.Fatalf("Chinese proxy: %+v", r)
+	}
+	hits := []string{}
+	for _, x := range all[:75] {
+		hits = append(hits, x.Name)
+	}
+	if _, err := tools.MarkLoaded(ss, a.ID(), hits, tools.ViaSearch); err != nil {
+		t.Fatal(err)
+	}
+	planner := kernel.Use[agentloop.ToolPlanner](e.h.Root(), agentloop.ToolPlannerKey)
+	toolsNow := func() []string { return names(planner.PlannedTools(a, ss, ad, "default", 128000)) }
+	warm := toolsNow()
+	if len(warm) != 2 {
+		t.Fatal("prefix changed during search", warm)
+	}
+	restore := agentloop.SetClock(func() time.Time { return time.Now().Add(agentloop.CacheTTL + time.Minute) })
+	defer restore()
+	got := toolsNow()
+	if len(got) != 3 || got[2] != "github__list_pull_requests" {
+		t.Fatalf("expected one used definition, got %v", got)
+	}
+	// Withdrawing a connector overrides prior success.
+	kernel.Use[*tools.Registry](e.h.Root(), tools.ServiceKey).Restrict(a.Ctx(), func(n string) bool { return n != "github__list_pull_requests" })
+	if slices.Contains(toolsNow(), "github__list_pull_requests") {
+		t.Fatal("re-offered restricted definition")
+	}
+}
+
+func TestPreviewPrefetchScopedToRequest(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	e.register(fixture(t)...)
+	ui := coreTools(2)
+	for i, name := range []string{"preview_open", "show_page"} {
+		ui[i].Name, ui[i].Group, ui[i].Load = name, "preview", tools.LoadDeferred
+	}
+	e.register(ui...)
+	ad, _ := e.llms.Get("claude-code")
+	planner := kernel.Use[agentloop.ToolPlanner](e.h.Root(), agentloop.ToolPlannerKey)
+	a, _ := e.agents.Create(agent.Spec{Name: "Preview"})
+	ss, _ := a.Session()
+	for _, tc := range []struct {
+		q    string
+		want bool
+	}{{"你好", false}, {"给我一个交互页面预览", true}, {"Show a dashboard in HTML", true}} {
+		ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{To: a.ID(), Text: tc.q})
+		got := planner.PlannedTools(a, ss, ad, "default", 128000)
+		for _, name := range []string{"preview_open", "show_page"} {
+			if has(got, name) != tc.want {
+				t.Errorf("%s: %s want %t, got %v", tc.q, name, tc.want, names(got))
+			}
+		}
+	}
+}

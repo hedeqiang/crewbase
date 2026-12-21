@@ -162,6 +162,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "topics", Name: "@crewbase/topics"},
 	{ID: "agent-brief", Name: "@crewbase/agent-brief"},
 	{ID: "audit", Name: "@crewbase/audit", Config: map[string]any{"dir": "${root}"}},
+	{ID: "usage", Name: "@crewbase/usage"},
 	{ID: "goals", Name: "@crewbase/goals"},
 	{ID: "taskboard", Name: "@crewbase/taskboard"},
 	// OpenTelemetry export is off by default (no telemetry leaves the machine).
@@ -230,7 +231,6 @@ var Desktop = kernel.Bundle{Name: "desktop", Entries: []kernel.Entry{
 	{ID: "followups-api", Name: "@crewbase/followups-api"},
 	{ID: "reactions", Name: "@crewbase/reactions"},
 	{ID: "memory-working-api", Name: "@crewbase/memory-working-api"},
-	{ID: "usage", Name: "@crewbase/usage"},
 	{ID: "workflows-api", Name: "@crewbase/workflows-api"},
 	// 从对话生成例行流程: a routine / workflow drafted from a conversation.
 	{ID: "automation-draft", Name: "@crewbase/automation-draft"},

@@ -43,6 +43,7 @@ func (a *Agent) EnqueueWithReceipt(in Input, receipt func()) (Input, error) {
 	if err := CheckRequirements(in.AcceptanceCriteria, in.Deliverables); err != nil {
 		return in, err
 	}
+	in.RecheckAllowed = slices.Clone(in.RecheckAllowed)
 	in.AcceptanceCriteria = slices.Clone(in.AcceptanceCriteria)
 	in.Deliverables = slices.Clone(in.Deliverables)
 	if in.ID == "" {

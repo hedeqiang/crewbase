@@ -389,7 +389,7 @@ export default [
   ["qs.head", "排队中 {n} 条 · 这一轮做完后依次处理", "{n} queued · handled in order after this turn"],
   ["qs.up", "提前", "Sooner"],
   ["qs.down", "延后", "Later"],
-  ["qs.joining", "将在下一步加入", "Joins at the next step"],
+  ["qs.joining", "等待加入本轮", "Waiting to join this turn"],
   ["qs.attach", "（附件）", "(attachments)"],
   ["err.network", "连不上 Crewbase，请检查网络或确认 crewd 正在运行", "Can't reach Crewbase. Check your connection or make sure crewd is running"],
   ["err.unauthorized", "登录已失效，请重新连接", "Your session has expired. Connect again"],

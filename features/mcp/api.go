@@ -13,14 +13,15 @@ import (
 // Patch is the PATCH /api/mcp/{name} body; absent fields are unchanged.
 // Env/header values echoed back as "********" keep their current value.
 type Patch struct {
-	Enabled   *bool              `json:"enabled"`
-	Transport *string            `json:"transport"`
-	Command   *[]string          `json:"command"`
-	Env       *map[string]string `json:"env"`
-	URL       *string            `json:"url"`
-	Headers   *map[string]string `json:"headers"`
-	Scope     *string            `json:"scope"`
-	Trust     *string            `json:"trust"`
+	IdleSeconds *int               `json:"idleSeconds"`
+	Enabled     *bool              `json:"enabled"`
+	Transport   *string            `json:"transport"`
+	Command     *[]string          `json:"command"`
+	Env         *map[string]string `json:"env"`
+	URL         *string            `json:"url"`
+	Headers     *map[string]string `json:"headers"`
+	Scope       *string            `json:"scope"`
+	Trust       *string            `json:"trust"`
 	// TrustAnnotations / Categories: see Server.
 	TrustAnnotations *bool              `json:"trustAnnotations"`
 	Categories       *map[string]string `json:"categories"`
@@ -30,6 +31,9 @@ type Patch struct {
 
 // Apply applies p to s.
 func (p Patch) Apply(s *Server) {
+	if p.IdleSeconds != nil {
+		s.IdleSeconds = *p.IdleSeconds
+	}
 	if p.Enabled != nil {
 		s.Enabled = *p.Enabled
 	}

@@ -73,3 +73,9 @@ func (a *Agent) OwnsAudience(key, kind string) bool {
 	}
 	return true
 }
+
+// VerificationScope binds a follow-up to the original workspace and
+// participants. Do not store an absolute host path in a shared receipt.
+func (a *Agent) VerificationScope(sid string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(a.reg.ConversationScope(a.ID(), sid)+"\x00"+a.Workspace())))
+}

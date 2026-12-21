@@ -60,7 +60,7 @@ ios-ipa: web
 # other live tests can interact with external systems.
 .PHONY: test-magpie
 test-magpie:
-	CREWBASE_TEST_MAGPIE=1 go test -count=1 -timeout=12m -tags live ./test/live -run '^Test(ChatAcrossVendors|LiveHandoff|LiveAcceptance|WorkflowWithApprovalGateAndParallelSteps|DelegateToSubagent|MemoryTool|LocalRecovery|LocalRoutineRevision|LocalCode|LocalMemory|LocalLibrary|LocalIM|LiveRestartQueue|MagpieQueuedInputs|MagpieWebhookSession|MagpieWorkflowQueue|MagpieWorkflowEdit|MagpieEmbeddings|MagpieSkillUpdate)$$' -v
+	CREWBASE_TEST_MAGPIE=1 go test -count=1 -timeout=12m -tags live ./test/live -run '^Test(ChatAcrossVendors|LiveHandoff|LiveAcceptance|MagpieHarness|MagpieCompaction|WorkflowWithApprovalGateAndParallelSteps|DelegateToSubagent|MemoryTool|LocalRecovery|LocalRoutineRevision|LocalCode|LocalMemory|LocalLibrary|LocalIM|LiveRestartQueue|MagpieQueuedInputs|MagpieWebhookSession|MagpieWorkflowQueue|MagpieWorkflowEdit|MagpieEmbeddings|MagpieSkillUpdate)$$' -v
 
 # General assistant regression. Only the explicitly listed tests may call
 # the loopback model. Real IM gateways and desktop actions stay opt-in.

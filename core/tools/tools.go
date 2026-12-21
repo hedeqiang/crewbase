@@ -46,6 +46,10 @@ const (
 
 // Call is one tool invocation.
 type Call struct {
+	// Capture the workspace when an explicitly requested acceptance test exits.
+	TestVersion func() string `json:"-"`
+	// Non-nil restricts a follow-up to these exact missing checks.
+	Recheck []string `json:"-"`
 	// Only the host can propagate provenance to a foreground delegation.
 	OwnerConfirmed bool             `json:"-"`
 	SSHStep        SSHStep          `json:"-"`
@@ -175,6 +179,10 @@ type Tool struct {
 	// but is not offered as a function schema; adapters declare the
 	// provider tool when the request asks for it (Request.NativeTools).
 	Native bool
+	// OfferTo omits unavailable capabilities from model discovery (e.g.
+	// database queries when no source is connected). Never a permission grant:
+	// execution must check access again, including for a direct call by name.
+	OfferTo func(agentID string) bool
 	// Relevant optionally skips an inapplicable core schema in auto mode.
 	// This is a prompt hint only. Visibility and execution policy still apply.
 	Relevant func(*session.Session) bool
@@ -300,6 +308,7 @@ type Registry struct {
 	park   parking
 	conns  connectorState
 	gate   atomic.Pointer[Gate]
+	index  atomic.Pointer[Index]
 }
 
 // Gate inspects a recorded call before it runs: tool is the resolved tool
@@ -344,7 +353,7 @@ func (r *Registry) visibleTo(agent string, t *Tool) bool {
 
 func NewRegistry(h *kernel.Host) *Registry {
 	r := &Registry{host: h}
-	r.reg = scope.New[*Tool](func() { Changed.Emit(h, struct{}{}) })
+	r.reg = scope.New[*Tool](func() { r.index.Store(nil); Changed.Emit(h, struct{}{}) })
 	return r
 }
 
@@ -379,7 +388,7 @@ func (r *Registry) visible(agent, kind string, offer bool) []*Tool {
 	var out []*Tool
 	for _, n := range visible {
 		t := n.Value
-		if !r.visibleTo(agent, t) || (offer && (t.Native || !t.AvailableIn(kind))) {
+		if !r.visibleTo(agent, t) || (offer && (t.Native || !t.AvailableIn(kind) || (t.OfferTo != nil && !t.OfferTo(agent)))) {
 			continue
 		}
 		if out == nil {
@@ -510,6 +519,15 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 			dec.HumanRequired = true
 		}
 	}
+	if tool.Deferred() && ss != nil && dec.Category != CategoryRead && dec.Category != CategoryNone && ambiguousMatch(ss, call.Agent, call.Name) {
+		if dec.Verdict == Allow {
+			dec.RequireApproval("Several tools matched the search. Confirm the selected action.")
+		}
+		dec.HumanRequired, dec.Rememberable = true, false
+	}
+	if call.Recheck != nil {
+		restrictRecheck(dec)
+	}
 	if dec.Verdict == Deny {
 		exe.Result, exe.Denied = Errorf("denied: %s", dec.Reason), true
 		return r.finish(ctx, d, exe, true)
@@ -539,7 +557,12 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 				Category: dec.Category, Summary: dec.Summary, Reason: dec.Reason, Preview: dec.Preview,
 				Rememberable: dec.Rememberable, ConfirmRemember: dec.ConfirmRemember,
 			}
-			if call.Mode == "host" && !dec.HumanRequired {
+			if call.Recheck != nil {
+				// A supplementary check cannot use a parked grant. Keep this
+				// one-time decision in the restricted follow-up itself.
+				dd = svc.Ask(ctx, ss, req)
+				dd.Remember = false
+			} else if call.Mode == "host" && !dec.HumanRequired {
 				dd = svc.Authorize(ctx, ss, req, call.Mode)
 			} else if original := r.park.take(key); original != "" {
 				dd = svc.RecordGrant(ctx, ss, req, original)
@@ -648,6 +671,10 @@ func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Executio
 				session.ToolResultData
 				Data json.RawMessage `json:"data,omitempty"`
 			}{}
+			record.Category = exe.Category
+			if exe.Call.TestVersion != nil && !exe.Denied && !exe.Parked && !exe.Result.IsError {
+				record.TestVersion = exe.Call.TestVersion()
+			}
 			record.StopTurn, record.Parked, record.Denied = exe.Result.StopTurn, exe.Parked, exe.Denied
 			record.ToolResult = llm.ToolResult{
 				CallID: exe.Call.ID, Name: exe.Call.Name, Content: exe.Result.Content, IsError: exe.Result.IsError, Attachments: exe.Result.Attachments,

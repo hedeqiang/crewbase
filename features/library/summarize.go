@@ -41,7 +41,7 @@ func summarizer(c *kernel.Context) Summarizer {
 		if !ok {
 			return "", nil, errors.New("the summary model's provider is not connected")
 		}
-		resp, err := ad.Stream(ctx, llm.Request{Model: ref.Model, Effort: "minimal", MaxTokens: 400, System: summaryPrompt,
+		resp, err := llm.Auxiliary(c, ad, "library", "", "").Stream(ctx, llm.Request{Model: ref.Model, Effort: "minimal", MaxTokens: 400, System: summaryPrompt,
 			Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "Document: "+name+"\n\n"+text)}},
 			func(llm.Chunk) error { return nil })
 		if err != nil {

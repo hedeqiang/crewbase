@@ -699,3 +699,118 @@ func TestDeleteSessionStopsItsWork(t *testing.T) {
 		t.Fatalf("the message for the other conversation was lost: %+v", m)
 	}
 }
+
+func TestRegenerateEditAndRecheckEvidence(t *testing.T) {
+	base, h := start(t)
+	do(t, base, tok, "POST", "/api/agents", map[string]any{"name": "Kai"})
+	a, _ := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Get("kai")
+	ss, _ := a.Session()
+	send := func(route string, body any) (session.UserMessage, session.Event) {
+		t.Helper()
+		code, result := do(t, base, tok, "POST", "/api/agents/kai/"+route, body)
+		if code != 200 || !agentloop.WaitIdle(a, 5*time.Second) {
+			t.Fatal(code, result)
+		}
+		ev, _ := ss.Last(session.TypeUserMessage)
+		var msg session.UserMessage
+		if err := ev.Decode(&msg); err != nil {
+			t.Fatal(err)
+		}
+		return msg, ev
+	}
+	msg, ev := send("messages", map[string]any{"text": "make report", "reply": map[string]any{"seq": 1, "text": "original"}, "acceptanceCriteria": []string{"test:go test ./..."}, "deliverables": []string{"file:report.md"}})
+	for _, edit := range []bool{false, true} {
+		body := map[string]any{"seq": ev.Seq, "session": ss.ID()}
+		if edit {
+			body["text"] = "make the full report"
+		}
+		prev := msg.InputID
+		msg, ev = send("resend", body)
+		if msg.InputID == prev || !msg.ChecksKnown || msg.Reply == nil || msg.Reply.Text != "original" || len(msg.AcceptanceCriteria) != 1 || len(msg.Deliverables) != 1 {
+			t.Fatalf("lost user requirements or identity: %+v", msg)
+		}
+	}
+	end, _ := ss.Last(session.TypeTurnEnd)
+	var te agentloop.TurnEnd
+	if end.Decode(&te) != nil || te.Status != "blocked" || te.Verification == nil || !te.Verification.CanRecheck || len(te.Verification.Missing) != 2 {
+		t.Fatalf("expected original checks: %+v", te)
+	}
+	before, _ := ss.Last(session.TypeRewind)
+	req := map[string]any{"session": ss.ID(), "seq": end.Seq, "recheck": true}
+	msg, _ = send("resend", req)
+	after, _ := ss.Last(session.TypeRewind)
+	if !msg.Recheck || msg.Text == "make the full report" || len(msg.AcceptanceCriteria) != 1 || len(msg.Deliverables) != 1 || after.Seq != before.Seq {
+		t.Fatalf("follow-up repeated the turn: %+v", msg)
+	}
+	if code, _ := do(t, base, tok, "POST", "/api/agents/kai/resend", req); code != 409 {
+		t.Fatal("stale retry was accepted", code)
+	}
+}
+
+func TestLegacyRegeneratePreservesRestrictionsAndProtectsDeliveries(t *testing.T) {
+	base, h := start(t)
+	do(t, base, tok, "POST", "/api/agents", map[string]any{"name": "Kai"})
+	a, _ := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Get("kai")
+	ss, _ := a.Session()
+	ss.MustAppend(session.TypeInputQueued, a.ID(), agent.Input{ID: "legacy", Session: ss.ID(), Agent: a.ID(), Mode: agent.ModeReadOnly, AcceptanceCriteria: []string{"file:legacy.md"}, InternalDelegation: true, OwnerConfirmed: true})
+	user := ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{Text: "legacy", To: a.ID(), InputID: "legacy"})
+	replay := func(seq int64) int {
+		t.Helper()
+		code, _ := do(t, base, tok, "POST", "/api/agents/kai/resend", map[string]any{"session": ss.ID(), "seq": seq})
+		if !agentloop.WaitIdle(a, 5*time.Second) {
+			t.Fatal("timeout")
+		}
+		return code
+	}
+	if code := replay(user.Seq); code != 200 {
+		t.Fatal(code)
+	}
+	q, _ := ss.Last(session.TypeInputQueued)
+	var in agent.Input
+	if q.Decode(&in) != nil || in.Mode != agent.ModeReadOnly || in.InternalDelegation || len(in.AcceptanceCriteria) != 1 {
+		t.Fatal(in)
+	}
+	latest, _ := ss.Last(session.TypeUserMessage)
+	ss.MustAppend(session.TypeToolResult, a.ID(), session.ToolResultData{Category: tools.CategoryPublish})
+	if code := replay(latest.Seq); code != 409 {
+		t.Fatal("delivery was replayed", code)
+	}
+	if code, _ := do(t, base, tok, "POST", "/api/agents/kai/messages", map[string]any{"text": "hi", "deliverables": []string{"file:../escape"}}); code != 400 {
+		t.Fatal("invalid artifact accepted", code)
+	}
+}
+
+func TestRecheckCannotReuseOutdatedTest(t *testing.T) {
+	base, h := start(t)
+	do(t, base, tok, "POST", "/api/agents", map[string]any{"name": "Kai"})
+	a, _ := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Get("kai")
+	ss, _ := a.Session()
+	ad, _ := kernel.Use[*llm.Registry](h.Root(), llm.ServiceKey).Get("mock")
+	ad.(*mock.Adapter).Script = func(llm.Request) (llm.Response, error) {
+		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "done")}, nil
+	}
+	ss.MustAppend(session.TypeTurnStart, a.ID(), agentloop.TurnStart{Input: "original"})
+	ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{InputID: "original", To: a.ID(), Text: "run tests", ChecksKnown: true, AcceptanceCriteria: []string{"test:go test", "answer:done"}})
+	ss.MustAppend(session.TypeToolCall, a.ID(), session.ToolCallData{Call: llm.ToolCall{ID: "run", Name: "bash", Args: json.RawMessage(`{"command":"go test"}`)}})
+	ss.MustAppend(session.TypeToolResult, a.ID(), session.ToolResultData{ToolResult: llm.ToolResult{CallID: "run", Name: "bash"}, TestVersion: "earlier-revision"})
+	v := &agentloop.Verification{CanRecheck: true, RecheckScope: a.VerificationScope(ss.ID()), Retryable: true, Missing: []string{"answer:done"}}
+	end := ss.MustAppend(session.TypeTurnEnd, a.ID(), agentloop.TurnEnd{InputID: "original", Status: "blocked", Verification: v})
+	code, result := do(t, base, tok, "POST", "/api/agents/kai/resend", map[string]any{"seq": end.Seq, "session": ss.ID(), "recheck": true})
+	if code != 200 || !agentloop.WaitIdle(a, 5*time.Second) {
+		t.Fatal(code, result)
+	}
+	queued, _ := ss.Last(session.TypeInputQueued)
+	var in agent.Input
+	if queued.Decode(&in) != nil || len(in.RecheckAllowed) != 1 || in.RecheckAllowed[0] != "answer:done" || len(in.AcceptanceCriteria) != 2 {
+		t.Fatalf("missing checks did not limit the requested actions: %+v", in)
+	}
+	latest, _ := ss.Last(session.TypeTurnEnd)
+	var te agentloop.TurnEnd
+	if latest.Decode(&te) != nil || te.Status != "blocked" || te.Verification == nil {
+		t.Fatal(te)
+	}
+	got := te.Verification
+	if got.Passed || got.Retryable || got.CanRecheck || len(got.Stale) != 1 || got.Stale[0] != "test:go test" || len(got.Missing) != 1 {
+		t.Fatalf("stale evidence was lost or reused: %+v", got)
+	}
+}

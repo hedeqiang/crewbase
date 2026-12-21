@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -219,7 +220,7 @@ func (s *Service) compact(ctx context.Context, a *agent.Agent, ss *session.Sessi
 	id := a.ID()
 	events := session.Visible(ss.View(), id) // regenerated / edited history is not summarised
 	win := s.window(ctx, model)
-	before := s.estimate(a, ss.Meta().Kind, model, events)
+	before := s.snapshot(a, ss, model, win, events).estimate()
 
 	keep := s.cfg.KeepRecentTokens
 	if keep <= 0 {
@@ -230,10 +231,6 @@ func (s *Service) compact(ctx context.Context, a *agent.Agent, ss *session.Sessi
 	if !ok {
 		return Result{}, ErrNothingToCompact
 	}
-	if _, err := ss.Append(TypeStart, id, Start{Reason: reason, Model: model, UptoSeq: cut, TokensBefore: before}); err != nil {
-		return Result{}, err
-	}
-
 	// The region being summarised: everything up to the cut, with the
 	// previous summary in front of it.
 	region := make([]session.Event, 0, len(events))
@@ -244,13 +241,33 @@ func (s *Service) compact(ctx context.Context, a *agent.Agent, ss *session.Sessi
 		if e.Type == session.TypeCompaction {
 			continue
 		}
-		region = append(region, e)
+		region = append(region, removeSkillBodies(e))
 	}
 	if prevEvent != nil {
 		region = append(region, *prevEvent)
 	}
 	msgs := session.DeriveMessages(region, id, s.agents.Names())
+	removed := llm.EstimateRequest(llm.Request{Messages: msgs})
 	msgs, pruned := Prune(msgs, s.cfg.PruneToolResultChars, ss.ID(), region)
+
+	maxTok := s.cfg.SummaryMaxTokens
+	if maxTok <= 0 {
+		maxTok = min(win/10, 4000)
+	}
+	// Avoid spending a summary call on a tiny cut caused mostly by fixed
+	// prompt overhead. Require projected savings within three subsequent
+	// requests while there is still room. Explicit thresholds, manual
+	// requests and overflow recovery always take precedence.
+	if reason == "threshold" && a.Spec().CompactAt == 0 && before < win*9/10 {
+		maxTok = min(maxTok, max(100, removed/2))
+		inputCost := llm.EstimateRequest(llm.Request{System: summarySystem, Messages: msgs})
+		if 3*(removed-maxTok) < inputCost+maxTok {
+			return Result{}, nil
+		}
+	}
+	if _, err := ss.Append(TypeStart, id, Start{Reason: reason, Model: model, UptoSeq: cut, TokensBefore: before}); err != nil {
+		return Result{}, err
+	}
 
 	// Oversized tool results in the kept region (older than the last
 	// KeepSteps steps) are pruned in place, so the live context shrinks
@@ -268,10 +285,6 @@ func (s *Service) compact(ctx context.Context, a *agent.Agent, ss *session.Sessi
 		events = session.Visible(ss.View(), id)
 	}
 
-	maxTok := s.cfg.SummaryMaxTokens
-	if maxTok <= 0 {
-		maxTok = min(win/10, 4000)
-	}
 	method := "model"
 	// Summaries go to the "summarize" task route when one is configured
 	// (a cheap model; local-only agents only get local routes), falling
@@ -280,7 +293,7 @@ func (s *Service) compact(ctx context.Context, a *agent.Agent, ss *session.Sessi
 	var summary string
 	var merr error
 	if ref, ok := s.summaryRoute(a); ok && ref != model {
-		summary, merr = s.summarise(ctx, ref, msgs, s.window(ctx, ref), maxTok)
+		summary, merr = s.summarise(ctx, id, ss.ID(), ref, msgs, s.window(ctx, ref), maxTok)
 		if merr == nil && strings.TrimSpace(summary) != "" {
 			used = &ref
 		} else {
@@ -288,7 +301,7 @@ func (s *Service) compact(ctx context.Context, a *agent.Agent, ss *session.Sessi
 		}
 	}
 	if used == nil {
-		summary, merr = s.summarise(ctx, model, msgs, win, maxTok)
+		summary, merr = s.summarise(ctx, id, ss.ID(), model, msgs, win, maxTok)
 	}
 	if merr != nil || strings.TrimSpace(summary) == "" {
 		if merr == nil {
@@ -298,12 +311,28 @@ func (s *Service) compact(ctx context.Context, a *agent.Agent, ss *session.Sessi
 		method = "extractive"
 		summary = Extractive(msgs, maxTok)
 	}
-	summary = strings.TrimSpace(summary)
+	if ctx.Err() != nil {
+		return Result{}, ctx.Err()
+	}
+	// Concurrent edits invalidate the transcript originally sent for
+	// summarization. Never commit a response that would resurrect it.
+	fresh := ss.View()
+	if invalidatedSince(fresh, id, events[len(events)-1].Seq) {
+		_, _ = ss.Append(TypeEnd, id, End{Status: "skipped", Method: method})
+		return Result{}, ErrNothingToCompact
+	}
+	events = session.Visible(fresh, id)
+	summary = preserve(strings.TrimSpace(summary), events, id, ss.Meta().Kind, cut, maxTok)
 
 	data := session.CompactionData{Summary: summary, UptoSeq: cut, Before: before}
 	// Estimate the context after compaction by projecting the summary.
 	raw, _ := json.Marshal(data)
-	after := s.estimate(a, ss.Meta().Kind, model, append(events, session.Event{Seq: int64(len(events)) + 1, Type: session.TypeCompaction, Agent: id, Data: raw}))
+	projected := append(events[:len(events):len(events)], session.Event{Seq: ss.LastSeq() + 1, Type: session.TypeCompaction, Agent: id, Data: raw})
+	after := s.snapshot(a, ss, model, win, projected).estimate()
+	if after >= before && reason == "threshold" && before < win*9/10 && a.Spec().CompactAt == 0 {
+		_, _ = ss.Append(TypeEnd, id, End{Status: "skipped", Method: method, TokensAfter: before})
+		return Result{}, nil
+	}
 	data.After = after
 	if _, err := ss.Append(session.TypeCompaction, id, data); err != nil {
 		return Result{}, err
@@ -342,7 +371,7 @@ func (s *Service) summaryRoute(a *agent.Agent) (llm.ModelRef, bool) {
 	return tr.RouteForAgent("summarize", a)
 }
 
-func (s *Service) summarise(ctx context.Context, model llm.ModelRef, msgs []llm.Message, win, maxTok int) (string, error) {
+func (s *Service) summarise(ctx context.Context, agentID, sessionID string, model llm.ModelRef, msgs []llm.Message, win, maxTok int) (string, error) {
 	ad, ok := s.llms.Get(model.Provider)
 	if !ok {
 		return "", fmt.Errorf("provider %s not configured", model.Provider)
@@ -369,7 +398,7 @@ func (s *Service) summarise(ctx context.Context, model llm.ModelRef, msgs []llm.
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(s.cfg.TimeoutSeconds)*time.Second)
 	defer cancel()
-	resp, err := ad.Stream(ctx, req, func(llm.Chunk) error { return nil })
+	resp, err := llm.Auxiliary(s.c, ad, "compaction", agentID, sessionID).Stream(ctx, req, func(llm.Chunk) error { return nil })
 	if err != nil {
 		return "", err
 	}
@@ -593,6 +622,7 @@ func Prune(msgs []llm.Message, maxChars int, sessionID string, events []session.
 			}
 			r := *p.ToolResult
 			r.Content = excerpt(r.Content, maxChars, sessionID, seqOf[r.CallID])
+			r.Attachments = nil
 			parts[j].ToolResult = &r
 			n++
 		}
@@ -605,6 +635,35 @@ func Prune(msgs []llm.Message, maxChars int, sessionID string, events []session.
 // history_read pointer to the original event (when seq and sessionID are
 // known).
 func excerpt(content string, maxChars int, sessionID string, seq int64) string {
+	// Repeated lines (progress polling, build logs) can swamp the cut.
+	// Collapse only adjacent exact repeats and retain a source pointer.
+	if seq > 0 && sessionID != "" && strings.Count(content, "\n") >= 3 {
+		var b strings.Builder
+		prev := ""
+		count := 0
+		flush := func() {
+			if count > 0 {
+				fmt.Fprintf(&b, "… [%d repeats]\n", count)
+				count = 0
+			}
+		}
+		for line := range strings.SplitAfterSeq(content, "\n") {
+			if line == prev && prev != "" {
+				count++
+				continue
+			}
+			flush()
+			b.WriteString(line)
+			prev = line
+		}
+		flush()
+		if b.Len() < len(content) {
+			content = b.String()
+			if len(content) <= maxChars {
+				return fmt.Sprintf("%s\n[repeats collapsed; history_read session=%s from=%d]", content, sessionID, seq)
+			}
+		}
+	}
 	// Reserve some space for test outcomes or errors buried in long logs.
 	var evidence string
 	if maxChars >= 400 {
@@ -701,70 +760,92 @@ func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
 
 // ---------------------------------------------------------------- extractive
 
-// Extractive builds a deterministic summary from messages: the previous
-// summary, user requests, assistant replies and tool calls with the first
-// line of their results, within maxTokens. When over budget, the first
-// items and the most recent items are kept.
+// Extractive preserves user instructions ahead of ordinary logs, in
+// chronological order. Even a single long message must respect the budget.
 func Extractive(msgs []llm.Message, maxTokens int) string {
 	if maxTokens <= 0 {
 		maxTokens = 2000
 	}
-	lines := make([]string, 0, len(msgs))
+	const header = "[Extractive summary: the model summary was unavailable. Earlier messages, abbreviated; use history_search / history_read for details.]"
+	if maxTokens <= llm.EstimateTokens(header)+1 {
+		return fitText(header, maxTokens)
+	}
+	type line struct {
+		text     string
+		priority int
+		keep     bool
+	}
+	var lines []line
+	firstUser, lastUser := -1, -1
 	for _, m := range msgs {
 		for _, p := range m.Parts {
+			var t string
+			priority := 3
 			switch {
 			case p.Type == "text" && m.Role == llm.RoleUser:
-				t := strings.TrimSpace(p.Text)
-				if rest, ok := cutSummary(t); ok {
-					lines = append(lines, "Earlier summary: "+oneLine(rest, 1500))
+				text := strings.Join(strings.Fields(p.Text), " ")
+				if text == "" {
 					continue
 				}
-				if t != "" {
-					lines = append(lines, "User: "+oneLine(t, 300))
+				if rest, ok := cutSummary(strings.TrimSpace(p.Text)); ok {
+					t = "Earlier summary: " + fitText(strings.Join(strings.Fields(rest), " "), min(maxTokens/3, 500))
+					priority = 1
+				} else {
+					if firstUser < 0 {
+						firstUser = len(lines)
+					}
+					lastUser = len(lines)
+					t = "User: " + fitText(text, min(160, max(12, maxTokens/4)))
+					priority = 2
+					if constraint(text) {
+						priority = 1
+					}
 				}
 			case p.Type == "text" && m.Role == llm.RoleAssistant:
-				if t := strings.TrimSpace(p.Text); t != "" {
-					lines = append(lines, "Assistant: "+oneLine(t, 300))
+				if strings.TrimSpace(p.Text) != "" {
+					t = "Assistant: " + oneLine(p.Text, 300)
 				}
 			case p.ToolCall != nil:
-				lines = append(lines, fmt.Sprintf("Tool call %s(%s)", p.ToolCall.Name, oneLine(string(p.ToolCall.Args), 120)))
+				t = fmt.Sprintf("Tool call %s(%s)", p.ToolCall.Name, oneLine(string(p.ToolCall.Args), 120))
 			case p.ToolResult != nil:
 				st := "→"
 				if p.ToolResult.IsError {
 					st = "→ error:"
 				}
 				first, _, _ := strings.Cut(strings.TrimSpace(p.ToolResult.Content), "\n")
-				lines = append(lines, fmt.Sprintf("  %s %s", st, oneLine(first, 200)))
+				t = fmt.Sprintf("  %s %s", st, oneLine(first, 200))
+			}
+			if t != "" {
+				lines = append(lines, line{text: t, priority: priority})
 			}
 		}
 	}
-	header := "[Extractive summary: the model summary was unavailable. Earlier messages, abbreviated; use history_search / history_read for details.]"
+	if firstUser >= 0 {
+		lines[firstUser].priority = 0
+		lines[lastUser].priority = 0
+	}
 	budget := maxTokens - llm.EstimateTokens(header)
-	// Charge the head once. Walk the tail backwards, keeping a slice
-	// of the original lines instead of copying the tail on every prepend.
-	head := min(3, len(lines))
-	total := 0
-	for _, line := range lines[:head] {
-		total += llm.EstimateTokens(line) + 1
-	}
-	start := len(lines)
-	for i := len(lines) - 1; i >= head; i-- {
-		total += llm.EstimateTokens(lines[i]) + 1
-		if total > budget {
-			break
-		}
-		if total <= budget-20 {
-			start = i
+	for priority := 0; priority <= 3; priority++ {
+		for i, l := range slices.Backward(lines) {
+			if l.priority != priority {
+				continue
+			}
+			n := llm.EstimateTokens(l.text) + 1
+			if n <= budget {
+				lines[i].keep = true
+				budget -= n
+			}
 		}
 	}
-	if total > budget {
-		omitted := fmt.Sprintf("… (%d items omitted)", start-head)
-		// An omitted line leaves room for the notice before the tail.
-		tail := lines[start:]
-		lines = append(lines[:head], omitted)
-		lines = append(lines, tail...)
+	var b strings.Builder
+	b.WriteString(header)
+	for _, l := range lines {
+		if l.keep {
+			b.WriteByte('\n')
+			b.WriteString(l.text)
+		}
 	}
-	return header + "\n" + strings.Join(lines, "\n")
+	return b.String()
 }
 
 func oneLine(s string, n int) string {

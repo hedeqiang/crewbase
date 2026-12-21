@@ -49,6 +49,9 @@ func (s qualityScore) report(t *testing.T, group string) qualityGroup {
 }
 
 type qualityReport struct {
+	MaxTokens  int            `json:"maxTokens,omitempty"`
+	Requests   int            `json:"requests,omitempty"`
+	Truncated  int            `json:"truncated,omitempty"`
 	Model      string         `json:"model"`
 	Finished   time.Time      `json:"finished"`
 	MinPercent int            `json:"minPercent"`
@@ -110,7 +113,7 @@ func TestQualityReport(t *testing.T) {
 		}
 	}
 	dir := t.TempDir()
-	r := qualityReport{Model: "fixture", Finished: time.Now().UTC(), MinPercent: 92, Groups: []qualityGroup{
+	r := qualityReport{MaxTokens: 96, Requests: 30, Truncated: 1, Model: "fixture", Finished: time.Now().UTC(), MinPercent: 92, Groups: []qualityGroup{
 		{Name: "solo", Correct: 12, Total: 12},
 		{Name: "evidence", Correct: 11, Total: 12, Misses: []string{"conflict"}, Tokens: 42, Unpriced: 1, ElapsedMS: 58},
 	}}
@@ -122,7 +125,7 @@ func TestQualityReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	var saved qualityReport
-	if err := json.Unmarshal(raw, &saved); err != nil || len(saved.Groups) != 2 || saved.Model != "fixture" || saved.Groups[1].Tokens != 42 || saved.Groups[1].Unpriced != 1 || saved.Groups[1].ElapsedMS != 58 || len(saved.Groups[1].Misses) != 1 || saved.Groups[1].Misses[0] != "conflict" {
+	if err := json.Unmarshal(raw, &saved); err != nil || saved.MaxTokens != 96 || saved.Requests != 30 || saved.Truncated != 1 || len(saved.Groups) != 2 || saved.Model != "fixture" || saved.Groups[1].Tokens != 42 || saved.Groups[1].Unpriced != 1 || saved.Groups[1].ElapsedMS != 58 || len(saved.Groups[1].Misses) != 1 || saved.Groups[1].Misses[0] != "conflict" {
 		t.Fatalf("incomplete report: %s, %v", raw, err)
 	}
 	r.MinPercent = 91

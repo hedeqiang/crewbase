@@ -46,6 +46,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -86,9 +87,12 @@ func init() { kernel.RegisterRuntime(RuntimeName, Loader) }
 
 // Config is the entry config of a process plugin.
 type Config struct {
-	Dir     string         `json:"dir"`              // plugin directory (holds crewbase-plugin.toml)
-	DataDir string         `json:"dataDir"`          // writable data dir (sandbox writable root)
-	Config  map[string]any `json:"config,omitempty"` // passed to the plugin in initialize
+	// OnDemand pins trusted static tool catalogs by plugin name. Unlisted
+	// plugins retain eager startup and supervision.
+	OnDemand map[string]Registrations `json:"onDemand,omitempty"`
+	Dir      string                   `json:"dir"`              // plugin directory (holds crewbase-plugin.toml)
+	DataDir  string                   `json:"dataDir"`          // writable data dir (sandbox writable root)
+	Config   map[string]any           `json:"config,omitempty"` // passed to the plugin in initialize
 
 	HookTimeoutMs   int `json:"hookTimeoutMs,omitempty"`   // waterfall hooks, default 2000
 	ToolTimeoutMs   int `json:"toolTimeoutMs,omitempty"`   // default 60000
@@ -191,7 +195,7 @@ type Status struct {
 	ID       string    `json:"id"`
 	Name     string    `json:"name"`
 	Version  string    `json:"version"`
-	State    string    `json:"state"` // starting | running | restarting
+	State    string    `json:"state"` // idle | starting | running | restarting
 	PID      int       `json:"pid,omitempty"`
 	Restarts int       `json:"restarts"`
 	Tools    []string  `json:"tools,omitempty"`
@@ -238,9 +242,12 @@ type proxy struct {
 	granted Permissions
 	log     *slog.Logger
 
-	mu      sync.Mutex
-	st      Status
-	crashes []time.Time
+	mu           sync.Mutex
+	st           Status
+	crashes      []time.Time
+	catalog      *Registrations
+	launch       *launchAttempt
+	blockedUntil time.Time
 }
 
 func (p *proxy) snapshot() Status {
@@ -262,9 +269,25 @@ func (p *proxy) start() error {
 	p.st = Status{ID: p.c.PluginID(), Name: p.m.Name, Version: p.m.Version, State: "starting",
 		Enforcement: sandbox.EnforcementNone, Permissions: p.granted}
 	key := statusKey{p.c.Host(), p.c.PluginID()}
-	g, err := p.spawn()
-	if err != nil {
-		return err
+	var g *generation
+	if catalog, ok := p.cfg.OnDemand[p.m.Name]; ok {
+		if err := p.validateDemand(catalog); err != nil {
+			return err
+		}
+		p.catalog = &catalog
+		p.st.State = "idle"
+		// Keep only the reviewed tool proxies attached to the parent. The
+		// eventual child must match them exactly and registers nothing.
+		static := &generation{p: p, ctx: p.c}
+		if err := static.register(catalog); err != nil {
+			return err
+		}
+	} else {
+		var err error
+		g, err = p.spawn()
+		if err != nil {
+			return err
+		}
 	}
 	statusMu.Lock()
 	statuses[key] = p
@@ -276,7 +299,9 @@ func (p *proxy) start() error {
 		}
 		statusMu.Unlock()
 	})
-	p.c.Go(func(ctx context.Context) { p.supervise(ctx, g) })
+	if g != nil {
+		p.c.Go(func(ctx context.Context) { p.supervise(ctx, g) })
+	}
 	return nil
 }
 
@@ -745,7 +770,17 @@ func (g *generation) handshake() error {
 	if reg.ProtocolVersion != ProtocolVersion {
 		return fmt.Errorf("plugin speaks protocol %d, host speaks %d", reg.ProtocolVersion, ProtocolVersion)
 	}
-	if err := g.register(reg); err != nil {
+	if p.catalog != nil {
+		if err := p.checkManifest(); err != nil {
+			return err
+		}
+		if err := p.validateDemand(reg); err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(reg.Tools, p.catalog.Tools) {
+			return errors.New("initialize tool definitions differ from approved on-demand catalog")
+		}
+	} else if err := g.register(reg); err != nil {
 		return err
 	}
 	_ = g.conn.Notify("initialized", nil)
@@ -842,10 +877,18 @@ func (g *generation) register(reg Registrations) error {
 		if params == nil {
 			params = tools.Schema(map[string]any{})
 		}
-		treg.Register(g.ctx, &tools.Tool{Name: tt.Name, Description: tt.Description, Params: params, Category: tt.Category, Group: p.m.Name, Plugin: p.m.Name,
-			Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
+		t := &tools.Tool{Name: tt.Name, Description: tt.Description, Params: params, Category: tt.Category, Group: p.m.Name, Plugin: p.m.Name}
+		if p.catalog != nil {
+			t.Load = tools.LoadDeferred
+			t.Execute = func(ctx context.Context, call tools.Call) (tools.Result, error) {
+				return p.dispatch(ctx, call, t, treg, tt.TimeoutMs)
+			}
+		} else {
+			t.Execute = func(ctx context.Context, call tools.Call) (tools.Result, error) {
 				return g.executeTool(ctx, tt.Name, tt.TimeoutMs, call)
-			}})
+			}
+		}
+		treg.Register(g.ctx, t)
 		st.Tools = append(st.Tools, tt.Name)
 	}
 	for _, f := range reg.Prompts {

@@ -44,19 +44,25 @@ type conn struct {
 	// started (its sandbox policy is read-only).
 	readOnly bool
 
-	instMu sync.Mutex // serializes install
+	wake      chan struct{}
+	changed   chan struct{}
+	inUse     int
+	lastUsed  time.Time
+	sleepable bool
+	instMu    sync.Mutex // serializes list installation and filter changes
+	filter    *ToolFilter
 
-	mu      sync.Mutex
-	st      Status
-	cur     *session
-	infos   []ToolInfo
-	toolCtx *kernel.Context
-	filter  *ToolFilter // the server's current tool filter
-	list    []*sdk.Tool // the last tool list installed (for filter changes)
+	mu       sync.Mutex
+	st       Status
+	cur      *session
+	infos    []ToolInfo
+	toolCtx  *kernel.Context
+	bindings map[string]toolBinding
+	list     []*sdk.Tool // the last tool list installed (for filter changes)
 }
 
 func newConn(s *Service, e *entry, srv Server, ctx *kernel.Context) *conn {
-	c := &conn{s: s, e: e, srv: srv, ctx: ctx, settled: make(chan struct{}), refresh: make(chan struct{}, 1), filter: srv.Tools.clone()}
+	c := &conn{wake: make(chan struct{}, 1), changed: make(chan struct{}), s: s, e: e, srv: srv, ctx: ctx, settled: make(chan struct{}), refresh: make(chan struct{}, 1), filter: srv.Tools.clone()}
 	c.st = Status{State: StateConnecting, Since: time.Now().UTC()}
 	ctx.Defer(func() { s.detach(e, c) })
 	// Runs after the supervising goroutine returned: drops the tools even
@@ -64,7 +70,7 @@ func newConn(s *Service, e *entry, srv Server, ctx *kernel.Context) *conn {
 	ctx.Defer(func() {
 		c.mu.Lock()
 		tc := c.toolCtx
-		c.toolCtx, c.infos = nil, nil
+		c.toolCtx, c.infos, c.bindings = nil, nil, nil
 		c.mu.Unlock()
 		if tc != nil {
 			tc.Dispose()
@@ -101,6 +107,7 @@ func (c *conn) session() *session {
 func (c *conn) setStatus(fn func(*Status)) {
 	c.mu.Lock()
 	fn(&c.st)
+	c.signalLocked()
 	c.mu.Unlock()
 	c.s.emit(c.srv.Name)
 }
@@ -146,6 +153,9 @@ func (c *conn) run(ctx context.Context) {
 			panic(p)
 		}
 	}()
+	if c.restoreCatalog() && !c.waitDemand(ctx) {
+		return
+	}
 	backoff := c.s.t.backoffMin
 	grow := func() {
 		backoff *= 2
@@ -173,21 +183,24 @@ func (c *conn) run(ctx context.Context) {
 			continue
 		}
 		c.install(list, sess)
-		c.mu.Lock()
-		c.cur = sess
-		c.mu.Unlock()
 		c.setStatus(func(st *Status) {
 			st.State, st.Error, st.RefreshError, st.PID, st.Enforcement, st.Tasks, st.Since = StateReady, "", "", sess.pid, sess.enforcement, sess.tasks, time.Now().UTC()
 		})
 		c.settle.Do(func() { close(c.settled) })
 		up := time.Now()
-		c.serve(ctx, sess)
+		slept := c.serve(ctx, sess)
 		c.mu.Lock()
 		c.cur = nil
 		c.mu.Unlock()
 		sess.close()
 		if ctx.Err() != nil {
 			return
+		}
+		if slept {
+			if !c.waitDemand(ctx) {
+				return
+			}
+			continue
 		}
 		// Tools stay registered (answering "not connected") until the
 		// server is back: the model keeps a stable tool list.
@@ -225,7 +238,13 @@ func (c *conn) connect(ctx context.Context) (*session, []*sdk.Tool, error) {
 	return sess, list, nil
 }
 
-func (c *conn) serve(ctx context.Context, sess *session) {
+func (c *conn) serve(ctx context.Context, sess *session) bool {
+	var idle <-chan time.Time
+	if c.srv.IdleSeconds > 0 {
+		ticker := time.NewTicker(min(time.Minute, time.Duration(c.srv.IdleSeconds)*time.Second))
+		defer ticker.Stop()
+		idle = ticker.C
+	}
 	done := make(chan struct{})
 	go func() {
 		_ = sess.cs.Wait()
@@ -234,11 +253,15 @@ func (c *conn) serve(ctx context.Context, sess *session) {
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-done:
-			return
+			return false
 		case <-sess.exited:
-			return
+			return false
+		case now := <-idle:
+			if c.idle(now) {
+				return true
+			}
 		case <-c.refresh:
 			rctx, cancel := context.WithTimeout(ctx, c.s.t.connect)
 			list, err := listTools(rctx, sess.cs)
@@ -258,12 +281,16 @@ func (c *conn) serve(ctx context.Context, sess *session) {
 
 // setFilter applies a new tool filter, re-registering the last list.
 func (c *conn) setFilter(f *ToolFilter) {
-	c.mu.Lock()
+	// Take the snapshot *after* any wake/refresh published the new list.
+	// Otherwise a waiting filter change can reinstall the pre-wake catalog.
+	c.instMu.Lock()
+	defer c.instMu.Unlock()
 	c.filter = f.clone()
+	c.mu.Lock()
 	list, sess := c.list, c.cur
 	c.mu.Unlock()
 	if list != nil {
-		c.install(list, sess)
+		c.installLocked(list, sess, false)
 	}
 }
 
@@ -273,12 +300,17 @@ func (c *conn) setFilter(f *ToolFilter) {
 func (c *conn) install(list []*sdk.Tool, sess *session) {
 	c.instMu.Lock()
 	defer c.instMu.Unlock()
+	c.installLocked(list, sess, sess != nil)
+}
+
+// Only a new tools/list response may replace the active session or renew
+// the catalog age. A local filter edit must do neither.
+func (c *conn) installLocked(list []*sdk.Tool, sess *session, fresh bool) {
 	srv := c.srv
-	c.mu.Lock()
 	srv.Tools = c.filter
-	c.mu.Unlock()
 	infos := describe(srv, list)
-	registered := 0
+	bindings := make(map[string]toolBinding, len(infos))
+	roots := GrantedRoots(srv)
 	// Register the new list first, then drop the old one: the scoped
 	// registry lets the newest registration of a name win and disposes in
 	// any order, so there is no window without the server's tools.
@@ -296,26 +328,28 @@ func (c *conn) install(list []*sdk.Tool, sess *session) {
 				c.ctx.Log().Warn("mcp: tool input schema is large; consider turning the tool off", "server", c.srv.Name, "tool", info.Original, "chars", info.SchemaSize)
 			}
 		}
-		registered++
 		params := inputSchema(t.InputSchema)
 		desc := t.Description
 		if desc == "" {
 			desc = t.Title
 		}
-		c.s.tools.Register(tc, &tools.Tool{
+		id := definitionID(info, t, roots)
+		tool := &tools.Tool{
 			Name:         info.Name,
 			Description:  textutil.TruncateBytes(fmt.Sprintf("[MCP %s] %s", c.srv.Name, desc), 2000),
 			Params:       params,
 			Category:     info.Category,
 			PathArgs:     PathArgs(params),
-			AllowedRoots: GrantedRoots(c.srv),
+			AllowedRoots: roots,
 			Unconfined:   c.srv.Transport == TransportStdio && c.srv.Trust == TrustHost,
 			Teams:        teamsOf(c.srv),
 			Source:       c.srv.Name,
-			Execute:      c.execute(info.Original),
+			Execute:      c.execute(info.Original, id),
 			Load:         loadTier(c.srv),
 			Group:        c.srv.Name,
-		})
+		}
+		bindings[info.Name] = toolBinding{tool, id}
+		c.s.tools.Register(tc, tool)
 	}
 	extra := 0
 	if sess != nil {
@@ -327,10 +361,17 @@ func (c *conn) install(list []*sdk.Tool, sess *session) {
 			version = strings.TrimSpace(ir.ServerInfo.Version)
 		}
 	}
+	sleepable := fresh && c.cacheCatalog(sess, list)
 	c.mu.Lock()
+	if fresh {
+		c.sleepable = sleepable
+		if c.cur != sess {
+			c.cur, c.lastUsed = sess, time.Now()
+		}
+	}
 	old := c.toolCtx
-	c.toolCtx, c.infos, c.list = tc, infos, list
-	c.st.Tools = registered + extra
+	c.toolCtx, c.infos, c.list, c.bindings = tc, infos, list, bindings
+	c.st.Tools = len(bindings) + extra
 	c.st.Version = version
 	c.mu.Unlock()
 	if old != nil {
@@ -338,13 +379,17 @@ func (c *conn) install(list []*sdk.Tool, sess *session) {
 	}
 }
 
-func (c *conn) execute(original string) func(context.Context, tools.Call) (tools.Result, error) {
+func (c *conn) execute(original string, expected [32]byte) func(context.Context, tools.Call) (tools.Result, error) {
 	return func(ctx context.Context, call tools.Call) (tools.Result, error) {
-		sess := c.session()
+		sess, err := c.acquire(ctx)
+		if err != nil {
+			return tools.Errorf("MCP server %q: %v", c.srv.Name, err), nil
+		}
 		if sess == nil {
 			st := c.status()
 			return tools.Errorf("MCP server %q is not connected (%s); try again later", c.srv.Name, st.State), nil
 		}
+		defer c.release()
 		args := call.Args
 		if len(args) == 0 || string(args) == "null" {
 			args = json.RawMessage("{}")
@@ -352,10 +397,11 @@ func (c *conn) execute(original string) func(context.Context, tools.Call) (tools
 		// the timeout stops while the server asks the person (elicit.go)
 		cctx, clock, stop := newCallClock(ctx, c.s.t.call)
 		defer stop()
-		a := &activeCall{call: call, clock: clock, started: time.Now()}
-		if t, ok := c.s.tools.Get(call.Agent, call.Name); ok {
-			a.category = t.Category
+		t, ok := c.authorized(ctx, call, sess, expected)
+		if !ok {
+			return tools.Errorf("MCP server %q: tool definition or access changed; discover the tool again", c.srv.Name), nil
 		}
+		a := &activeCall{call: call, clock: clock, started: time.Now(), category: t.Category}
 		defer c.s.flight.add(c.srv.Name, a)()
 		callCtx := withActive(cctx, a)
 		var slot *taskSlot

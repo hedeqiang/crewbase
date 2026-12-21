@@ -104,8 +104,13 @@ type Receipt struct {
 	Estimated bool     `json:"estimated,omitempty"`
 	USD       float64  `json:"usd"`
 	Unpriced  int      `json:"unpriced"`
-	Worktree  string   `json:"worktree,omitempty"`
-	Branch    string   `json:"branch,omitempty"`
+	// Descendant costs stay separate so summing a visible delivery chain
+	// doesn't double-count its individual receipts.
+	NestedTokens   int     `json:"nestedTokens,omitempty"`
+	NestedUSD      float64 `json:"nestedUsd,omitempty"`
+	NestedUnpriced int     `json:"nestedUnpriced,omitempty"`
+	Worktree       string  `json:"worktree,omitempty"`
+	Branch         string  `json:"branch,omitempty"`
 }
 
 // FinishedData is the payload of subagent/finished (parent session).

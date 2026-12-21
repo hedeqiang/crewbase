@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -39,6 +38,8 @@ func GroupOf(t *Tool) string {
 
 // groupSummaries describe the built-in deferred groups in one line.
 var groupSummaries = map[string]string{
+	"ds":        "discover accessible data sources (ds_list, 数据源)",
+	"preview":   "preview a site or local HTML, show an interactive page in chat (preview_open, show_page, 预览)",
 	"computer":  "operate this computer's apps and windows (screenshots, clicks, typing, scripts)",
 	"browser":   "drive a web browser (open pages, click, fill forms, read)",
 	"media":     "generate and edit images and videos",
@@ -120,12 +121,18 @@ type DeferConfig struct {
 	// MaxTools: in auto mode, defer once there are more deferred-tier
 	// tools than this (default 30).
 	MaxTools int `json:"maxTools,omitempty"`
+	// MaxTokens also bounds automatic loading on very large windows.
+	MaxTokens int `json:"maxTokens,omitempty"`
+	// PromoteTokens is the extra schema budget after an idle gap or compaction.
+	PromoteTokens int `json:"promoteTokens,omitempty"`
 }
 
 // Defaults of DeferConfig.
 const (
-	DefaultDeferPercent  = 0.10
-	DefaultDeferMaxTools = 30
+	DefaultDeferPercent   = 0.10
+	DefaultDeferMaxTools  = 30
+	DefaultDeferMaxTokens = 2560
+	DefaultPromoteTokens  = 2048
 )
 
 // WithDefaults fills unset fields.
@@ -139,6 +146,12 @@ func (c DeferConfig) WithDefaults() DeferConfig {
 	if c.MaxTools <= 0 {
 		c.MaxTools = DefaultDeferMaxTools
 	}
+	if c.MaxTokens <= 0 {
+		c.MaxTokens = DefaultDeferMaxTokens
+	}
+	if c.PromoteTokens <= 0 {
+		c.PromoteTokens = DefaultPromoteTokens
+	}
 	return c
 }
 
@@ -146,8 +159,7 @@ func (c DeferConfig) WithDefaults() DeferConfig {
 func SchemaTokens(ts []*Tool) int {
 	n := 0
 	for _, t := range ts {
-		b, _ := json.Marshal(t.Schema())
-		n += llm.EstimateTokens(string(b))
+		n += llm.EstimateRequest(llm.Request{Tools: []llm.ToolSchema{t.Schema()}})
 	}
 	return n
 }
@@ -168,7 +180,8 @@ func (c DeferConfig) ShouldDefer(deferred []*Tool, window int) bool {
 	if len(deferred) > c.MaxTools {
 		return true
 	}
-	return window > 0 && float64(SchemaTokens(deferred)) > c.ContextPercent*float64(window)
+	n := SchemaTokens(deferred)
+	return n > c.MaxTokens || window > 0 && float64(n) > c.ContextPercent*float64(window)
 }
 
 // Split partitions ts into the core and deferred tiers (meta-tools are

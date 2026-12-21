@@ -398,7 +398,7 @@ func (s *Service) Make(ctx context.Context, ss *session.Session, req Request) (D
 			continue
 		}
 		tctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		resp, err := ad.Stream(tctx, llm.Request{Model: ref.Model, Effort: "minimal", MaxTokens: 2000, System: draftPrompt,
+		resp, err := llm.Auxiliary(s.c, ad, "draft", a.ID(), ss.ID()).Stream(tctx, llm.Request{Model: ref.Model, Effort: "minimal", MaxTokens: 2000, System: draftPrompt,
 			Messages: []llm.Message{llm.TextMessage(llm.RoleUser, ask)}, Agent: a.ID(), Session: ss.ID()}, func(llm.Chunk) error { return nil })
 		cancel()
 		if err != nil {

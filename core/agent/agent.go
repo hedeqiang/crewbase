@@ -192,6 +192,11 @@ const (
 
 // Input is one queued unit of work.
 type Input struct {
+	// RecheckFrom identifies the only earlier turn whose action records
+	// can be reverified. The original complete contract is still checked.
+	RecheckScope       string   `json:"recheckScope,omitempty"`
+	RecheckFrom        string   `json:"recheckFrom,omitempty"`
+	RecheckAllowed     []string `json:"recheckAllowed,omitempty"`
 	Remote             string   `json:"remote,omitempty"`
 	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
 	Deliverables       []string `json:"deliverables,omitempty"`

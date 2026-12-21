@@ -367,3 +367,18 @@ func TestCatalogRevocationWhileListing(t *testing.T) {
 		t.Fatal("revoked access returned stale metadata", err)
 	}
 }
+
+func TestSourceAvailabilityTracksAgentAndRevocation(t *testing.T) {
+	s := &Service{sources: map[string]DataSourceConfig{}}
+	if s.hasSource("ava") {
+		t.Fatal("offered unconfigured query tools")
+	}
+	s.sources["test"] = DataSourceConfig{Enabled: true, Agents: []string{"ava"}}
+	if !s.hasSource("ava") || s.hasSource("max") {
+		t.Fatal("scope mismatch")
+	}
+	s.sources["test"] = DataSourceConfig{Enabled: false}
+	if s.hasSource("ava") {
+		t.Fatal("still offering revoked query tools")
+	}
+}

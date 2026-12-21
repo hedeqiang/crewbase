@@ -218,7 +218,7 @@ function ChannelReceipts({ receipts }: { receipts: ChannelReceipt[] }) {
   );
   if (receipts.length <= 4) return list;
   const done = receipts.filter((r) => r.status === "completed").length;
-  const failed = receipts.filter((r) => ["failed", "rejected", "cancelled", "interrupted", "unconfirmed"].includes(r.status)).length;
+  const failed = receipts.filter((r) => ["failed", "blocked", "incomplete", "refused", "rejected", "cancelled", "interrupted", "unconfirmed"].includes(r.status)).length;
   return (
     <details className="channel-group">
       <summary>{t("ch.receiptSummary", { done, n: receipts.length })}{failed > 0 && " · " + t("ch.checkReceipts", { n: failed })}</summary>
@@ -246,7 +246,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const me = useStore((s) => s.me);
   const mine = !me || me.role === "owner" ? !it.from : it.from === me.name;
   const asRow = !!topicScope;
-  const editable = !!acts && !it.superseded && it.seq > acts.compactedUpto && (!it.to || it.to === acts.agent.id) && !!it.text;
+  const editable = !!acts && !it.recheck && !it.superseded && it.seq > acts.compactedUpto && (!it.to || it.to === acts.agent.id) && !!it.text;
   useLayoutEffect(() => {
     const el = ta.current;
     if (!el) return;
@@ -271,6 +271,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
     return (
       <div className="m-user">
         <div className="bubble editing">
+          {it.checks && <small>{t("verify.keep", { n: it.checks.length })}</small>}
           <textarea
             ref={ta}
             value={draft}
@@ -313,6 +314,10 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
     <div className={"bubble" + (long && !expanded ? " clipped" : "")}>
       {it.from && !(topicScope && mine) && <span className="from">{it.from}</span>}
       <UsedCmds use={it.use} />
+      {it.joined && <div className="user-checks">{t("steer.joined")}</div>}
+      {it.checks && <details className="user-checks"><summary>{t("verify.planned", { n: it.checks.length })}</summary>
+        {it.checks.map((check, i) => <code key={i}>{check}</code>)}
+      </details>}
       {visibleText.includes("@") ? <MentionText receipts={it.receipts} text={visibleText} /> : visibleText}
       {long && (
         <button type="button" className="bubmore" onClick={() => setExpanded(!expanded)}>

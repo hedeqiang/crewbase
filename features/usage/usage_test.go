@@ -1,6 +1,10 @@
 package usage_test
 
 import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,4 +150,46 @@ func TestPerModelPrices(t *testing.T) {
 	if st.SpentUSD != 16 || st.GatewayUSD != 3 || st.SavedUSD < 0.399 || st.SavedUSD > 0.401 || st.PricedTokens != 5*M {
 		t.Fatalf("spent %v gateway %v saved %v priced %d", st.SpentUSD, st.GatewayUSD, st.SavedUSD, st.PricedTokens)
 	}
+}
+
+func TestAuxiliaryCallsAreCountedOnceWithoutMessages(t *testing.T) {
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	root := t.TempDir()
+	for _, s := range []kernel.Spec{session.Plugin, prompt.Plugin, tools.Plugin, llm.Plugin, mock.Plugin, agent.Plugin, usage.Plugin} {
+		cfg := map[string]any{}
+		if s.Name == agent.Plugin.Name {
+			cfg["root"] = root
+		}
+		if s.Name == mock.Plugin.Name {
+			cfg["ids"] = []string{"tester"}
+		}
+		if _, err := h.Load(s, kernel.LoadOptions{Config: cfg}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := h.Root()
+	svc := kernel.Use[*usage.Service](r, usage.ServiceKey)
+	ad, _ := kernel.Use[*llm.Registry](r, llm.ServiceKey).Get("tester")
+	if _, err := llm.Auxiliary(r, usageAdapter{ad}, "suggest", "agent", "session").Stream(t.Context(), llm.Request{Model: "default", System: "DO-NOT-STORE-THIS"}, func(llm.Chunk) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ev := llm.ExtraCall{ID: "retry", Time: time.Now().UTC(), Kind: "api", Purpose: "attempt", Model: llm.ModelRef{Provider: "tester", Model: "default"}, Status: "failed"}
+	for range 2 {
+		llm.ExtraCallEnded.Emit(r, ev)
+	}
+	st := svc.Compute()
+	if st.Tokens != 100 || st.Messages != 0 || len(st.ByPurpose) != 2 || st.ByPurpose[0].CacheRead != 40 || st.ByPurpose[0].CacheWrite != 5 || st.ByPurpose[1].Failed != 1 || st.ByPurpose[1].Unknown != 1 || st.ByModel[0].Messages != 0 {
+		t.Fatalf("%+v", st)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "usage", ev.Time.Format("2006-01")+".jsonl"))
+	if err != nil || strings.Contains(string(b), "DO-NOT-STORE-THIS") {
+		t.Fatalf("invalid usage log: %v", err)
+	}
+}
+
+type usageAdapter struct{ llm.Adapter }
+
+func (usageAdapter) Stream(context.Context, llm.Request, func(llm.Chunk) error) (llm.Response, error) {
+	return llm.Response{Usage: llm.Usage{InputTokens: 80, OutputTokens: 20, CacheRead: 40, CacheWrite: 5}}, nil
 }

@@ -1,10 +1,12 @@
 package tools
 
 import (
+	"context"
 	"slices"
 	"testing"
 
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 func TestLoadedInMatchesLoadedIncrementally(t *testing.T) {
@@ -46,4 +48,61 @@ func TestLoadedInMatchesLoadedIncrementally(t *testing.T) {
 	}
 	MarkLoaded(ss, "a", []string{"w"}, ViaSearch)
 	check()
+}
+
+func TestLoadedDefinitionsTrackNewToolWithSameName(t *testing.T) {
+	st, _ := session.NewStore(nil, t.TempDir())
+	defer st.Close()
+	ss, _ := st.Create(session.Meta{Kind: "agent"})
+	old := &Tool{Name: "code__review", Source: "code", Category: CategoryRead, Params: Schema(map[string]any{"id": Prop("string", "target")}, "id")}
+	if err := MarkDefinitions(ss, "a", []*Tool{old}, ViaSearch, false); err != nil {
+		t.Fatal(err)
+	}
+	seq := ss.LastSeq()
+	if err := MarkDefinitions(ss, "a", []*Tool{old}, ViaSearch, false); err != nil || ss.LastSeq() != seq {
+		t.Fatal("duplicate unchanged search")
+	}
+	next := *old
+	next.Category = CategoryPublish
+	if DefinitionChanged(ss, "a", old) || !DefinitionChanged(ss, "a", &next) {
+		t.Fatal("category drift not detected")
+	}
+	next = *old
+	next.Params = Schema(map[string]any{"path": Prop("string", "new target")}, "path")
+	if !DefinitionChanged(ss, "a", &next) || DefinitionChanged(ss, "other", &next) {
+		t.Fatal("schema version ignored or shared across agents")
+	}
+	if err := MarkDefinitions(ss, "a", []*Tool{&next}, ViaCall, false); err != nil {
+		t.Fatal(err)
+	}
+	if DefinitionChanged(ss, "a", &next) || !DefinitionChanged(ss, "a", old) || len(LoadedIn(ss, "a")) != 1 {
+		t.Fatal("stale or duplicated projection")
+	}
+}
+
+func TestAmbiguousWriteNeedsConfirmation(t *testing.T) {
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	st, _ := session.NewStore(nil, "")
+	defer st.Close()
+	ss, _ := st.Create(session.Meta{Kind: "agent"})
+	reg := NewRegistry(h)
+	tool := &Tool{Name: "docs__edit", Load: LoadDeferred, Category: CategoryWrite, Execute: func(context.Context, Call) (Result, error) { return Text("ran"), nil }}
+	reg.Register(h.Root(), tool)
+	ss.MustAppend(session.TypeTurnStart, "a", nil)
+	if err := MarkDefinitions(ss, "a", []*Tool{tool}, ViaSearch, true); err != nil {
+		t.Fatal(err)
+	}
+	// An exact-name retry during this turn cannot bypass confirmation.
+	if err := MarkDefinitions(ss, "a", []*Tool{tool}, ViaSelect, false); err != nil {
+		t.Fatal(err)
+	}
+	x := reg.Run(t.Context(), h.Root(), Call{ID: "first", Agent: "a", Mode: "host", Session: ss, Name: tool.Name, Args: []byte("{}")})
+	if !x.Denied || x.Result.Content == "ran" {
+		t.Fatal("executed ambiguous write without approval")
+	}
+	ss.MustAppend(session.TypeTurnStart, "a", nil)
+	if ambiguousMatch(ss, "a", tool.Name) {
+		t.Fatal("ambiguity leaked into new task")
+	}
 }

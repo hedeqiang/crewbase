@@ -52,6 +52,8 @@ type ToolPlanner interface {
 type RecordedRequest struct {
 	// System is the system prompt, block by block as sent.
 	System []RecordedBlock `json:"system"`
+	// ExtraTools contains only definitions added by request middleware.
+	ExtraTools []llm.ToolSchema `json:"-"`
 	// Tools are the tool definitions sent.
 	Tools    []llm.ToolSchema `json:"tools"`
 	Messages []llm.Message    `json:"messages"`
@@ -66,4 +68,22 @@ type RecordedBlock struct {
 // PlannedTools implements ToolPlanner.
 func (l *loop) PlannedTools(a *agent.Agent, ss *session.Session, ad llm.Adapter, model string, window int) []llm.ToolSchema {
 	return ChatTools(a, l.planTools(a, ss, ad, model, window).Tools)
+}
+
+// ToolPreview returns both schemas and the generic discovery instructions,
+// without updating the agent's callable offers. A nil history uses the live
+// plan; a non-nil history allows projecting a proposed compaction.
+type ToolPreview interface {
+	PreviewTools(a *agent.Agent, ss *session.Session, ad llm.Adapter, model string, window int, history []session.Event) ([]llm.ToolSchema, string)
+}
+
+func (l *loop) PreviewTools(a *agent.Agent, ss *session.Session, ad llm.Adapter, model string, window int, history []session.Event) ([]llm.ToolSchema, string) {
+	p := l.planToolsWith(a, ss, ad, model, window, history)
+	return ChatTools(a, p.Tools), p.Section
+}
+
+// SkillRestorer adds still-valid skills from an active compacted turn to a
+// private message snapshot. It does not modify session history.
+type SkillRestorer interface {
+	RestoreSkills(*agent.Agent, *session.Session, []session.Event, []llm.Message, int)
 }

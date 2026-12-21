@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
+	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -94,7 +96,7 @@ type Cache struct {
 
 func isSkillSection(name string) bool {
 	n := strings.ToLower(name)
-	return strings.HasPrefix(n, "skill") || strings.HasPrefix(n, "subagent") || strings.HasPrefix(n, "sub-agent")
+	return n == "mcp-skills-catalog" || strings.HasPrefix(n, "skill") || strings.HasPrefix(n, "subagent") || strings.HasPrefix(n, "sub-agent")
 }
 
 // Usage computes the context usage breakdown for agentID in sessionID
@@ -122,20 +124,20 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	win := s.window(ctx, ref)
 
 	kind := ss.Meta().Kind
-	ad, _ := s.llms.Get(ref.Provider)
+	snap := s.snapshot(a, ss, ref, win, events)
 
 	segs := map[string]int{}
 	var items []*Item
 	// System prompt: split by section. Sections are joined with "\n\n" in
 	// Assemble; the separators are attributed to the system segment so that
 	// the segments add up to EstimateTokens(system) exactly.
-	sections := agentloop.SystemSectionsFor(s.prompts, a, kind)
+	sections := snap.sections
 	system := agentloop.JoinSections(sections)
 	total := llm.EstimateTokens(system)
 	var sysItems []*Item
 	for _, sec := range sections {
 		n := llm.EstimateTokens(sec.Text)
-		it := &Item{ID: "sys:" + sec.Name, Kind: SegSystem, Label: sec.Name, Tokens: n, content: one("text", "markdown", sec.Text)}
+		it := &Item{ID: "sys:" + sec.Name, Kind: SegSystem, Label: sec.Name, Tokens: n, MCP: strings.HasPrefix(sec.Name, "mcp-"), content: one("text", "markdown", sec.Text)}
 		switch {
 		case sec.Name == MemoryFragment || sec.Name == "team-memory" || sec.Name == "working-memory":
 			it.Kind = SegMemory
@@ -144,7 +146,6 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 			it.Kind = SegSkills
 			segs[SegSkills] += n
 		default:
-			it.MCP = strings.HasPrefix(sec.Name, "mcp-")
 			sysItems = append(sysItems, it)
 		}
 		items = append(items, it)
@@ -174,10 +175,7 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	// the next request would carry. Deferred tools held back by tool search
 	// are left out (the planner is the agent loop's own choice).
 	allTools := agentloop.ToolSchemas(s.toolsR, a, kind)
-	ts := allTools
-	if p, ok := kernel.Lookup[agentloop.ToolPlanner](s.c, agentloop.ToolPlannerKey); ok && ad != nil {
-		ts = p.PlannedTools(a, ss, ad, ref.Model, win)
-	}
+	ts := snap.tools
 	for _, t := range ts {
 		if t.Deferred {
 			continue // native tool search: outside the context until loaded
@@ -191,11 +189,7 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	if len(events) > 0 {
 		seq = events[len(events)-1].Seq
 	}
-	msgs := ss.DeriveMessages(agentID, names, session.DeriveOptions{})
-	if ss.LastSeq() != seq {
-		msgs = session.DeriveMessages(events, agentID, names)
-	}
-	derived := msgs
+	msgs, derived := snap.messages, snap.derived
 	spec := a.Spec()
 	defaultThreshold := s.cfg.Threshold
 	if defaults, ok := kernel.Lookup[agentloop.ContextDefaults](s.c, agentloop.ContextDefaultsKey); ok {
@@ -208,18 +202,7 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 		SegOther: "Counted beyond the estimate", SegFree: "Free",
 	}
 	segKeys := []string{SegSystem, SegMemory, SegTools, SegSkills, SegToolIO, SegMessages}
-	// What the loop really sent last adds what re-deriving the request
-	// cannot see: loaded attachments (a document's extracted text, images),
-	// and what Request listeners added to the system prompt and tools. The
-	// prompt and tools themselves stay current.
-	if sr, ok := kernel.Lookup[agentloop.SentRequests](s.c, agentloop.SentRequestsKey); ok {
-		if q, sentSeq, ok := sr.LastSent(agentID, sessionID); ok && sentSeq <= seq && !compactedSince(events, agentID, sentSeq) {
-			items, b.Recorded = s.withSent(q, items, segs, ts), true
-			if len(msgs) >= len(q.Messages) {
-				msgs = append(append([]llm.Message(nil), q.Messages...), msgs[len(q.Messages):]...)
-			}
-		}
-	}
+	b.Recorded = snap.recorded
 	// Message items already include each part exactly once, including
 	// results attached to a call and results with no matching call.
 	history := messageItems(msgs)
@@ -468,51 +451,116 @@ func (s *Service) window(ctx context.Context, ref llm.ModelRef) int {
 	return s.cfg.DefaultWindow
 }
 
-// estimate mirrors the agent loop's request build and estimate
-// (agentloop.EstimateContext) for a in a session of kind on model.
-func (s *Service) estimate(a *agent.Agent, kind string, _ llm.ModelRef, events []session.Event) int {
-	return agentloop.EstimateContext(llm.Request{
-		System:   agentloop.SystemFor(s.prompts, a, kind),
-		Messages: session.DeriveMessages(events, a.ID(), s.agents.Names()),
-		Tools:    agentloop.ToolSchemas(s.toolsR, a, kind),
-	})
+// requestSnapshot is shared by the context inspector and the before/after
+// compaction estimates. The latter can project an event without appending it.
+// Never hydrate files, recall personal notes or run request middleware here.
+type requestSnapshot struct {
+	sections          []prompt.Section
+	tools             []llm.ToolSchema
+	derived, messages []llm.Message
+	recorded          bool
 }
 
-// compactedSince reports whether agentID's history was compacted after seq.
-func compactedSince(events []session.Event, agentID string, seq int64) bool {
+func (r requestSnapshot) estimate() int {
+	return agentloop.EstimateContext(llm.Request{System: agentloop.JoinSections(r.sections), Tools: r.tools, Messages: r.messages})
+}
+
+func (s *Service) snapshot(a *agent.Agent, ss *session.Session, ref llm.ModelRef, win int, events []session.Event) requestSnapshot {
+	id, kind := a.ID(), ss.Meta().Kind
+	r := requestSnapshot{sections: agentloop.SystemSectionsFor(s.prompts, a, kind)}
+	ad, _ := s.llms.Get(ref.Provider)
+	var seq int64
+	if len(events) > 0 {
+		seq = events[len(events)-1].Seq
+	}
+	var index string
+	if p, ok := kernel.Lookup[agentloop.ToolPreview](s.c, agentloop.ToolPlannerKey); ok && ad != nil {
+		var history []session.Event
+		if seq != ss.LastSeq() {
+			history = events
+		}
+		r.tools, index = p.PreviewTools(a, ss, ad, ref.Model, win, history)
+		if index != "" {
+			r.sections = append(r.sections, prompt.Section{Name: "tool-search", Text: index})
+		}
+	} else if p, ok := kernel.Lookup[agentloop.ToolPlanner](s.c, agentloop.ToolPlannerKey); ok && ad != nil {
+		r.tools = p.PlannedTools(a, ss, ad, ref.Model, win)
+	} else {
+		r.tools = agentloop.ToolSchemas(s.toolsR, a, kind)
+	}
+	opt := session.DeriveOptions{AppendOnly: llm.KeepsPrefix(ad, ref.Model)}
+	names := s.agents.Names()
+	if seq == ss.LastSeq() {
+		r.derived = ss.DeriveMessages(id, names, opt)
+	}
+	if seq != ss.LastSeq() {
+		r.derived = session.DeriveMessagesWith(events, id, names, opt)
+	}
+	s.RestoreSkills(a, ss, events, r.derived, win)
+	r.messages = r.derived
+	sr, ok := kernel.Lookup[agentloop.SentRequests](s.c, agentloop.SentRequestsKey)
+	if !ok {
+		return r
+	}
+	q, sentSeq, ok := sr.LastSent(id, ss.ID())
+	if !ok || sentSeq > seq || invalidatedSince(events, id, sentSeq) {
+		return r
+	}
+	r.recorded = true
+	for _, blk := range q.System {
+		if blk.Name == "additions" {
+			// Older sent.json notes included the discovery index.
+			if extra := strings.TrimSpace(strings.TrimPrefix(blk.Text, index)); extra != "" {
+				r.sections = append(r.sections, prompt.Section{Name: "additions", Text: extra})
+			}
+		}
+	}
+	if len(q.ExtraTools) > 0 {
+		have := map[string]bool{}
+		for _, t := range r.tools {
+			have[t.Name] = true
+		}
+		for _, t := range q.ExtraTools {
+			if !have[t.Name] && !t.Deferred {
+				r.tools = append(r.tools, t)
+			}
+		}
+	}
+	if len(r.messages) >= len(q.Messages) {
+		r.messages = append(append([]llm.Message(nil), q.Messages...), r.messages[len(q.Messages):]...)
+		// A sent summary may carry temporary skill instructions. Reuse
+		// hydrated attachments, but take the summary text from the current
+		// projection after turn and skill visibility checks.
+		for i, sent := range q.Messages {
+			msg := r.derived[i]
+			if msg.Role != llm.RoleUser || len(msg.Parts) == 0 || sent.Role != msg.Role || len(sent.Parts) == 0 {
+				continue
+			}
+			if _, ok := cutSummary(msg.Parts[0].Text); ok {
+				if _, prior := cutSummary(sent.Parts[0].Text); prior && sent.Parts[0].Text != msg.Parts[0].Text {
+					r.messages[i].Parts = slices.Clone(sent.Parts)
+					r.messages[i].Parts[0].Text = msg.Parts[0].Text
+				}
+				break
+			}
+		}
+	}
+	return r
+}
+
+// Replaying the sent prefix after a rewind could expose withdrawn content.
+func invalidatedSince(events []session.Event, agentID string, seq int64) bool {
 	for i := len(events) - 1; i >= 0 && events[i].Seq > seq; i-- {
-		if e := events[i]; e.Type == session.TypeCompaction && (e.Agent == agentID || e.Agent == "") {
+		e := events[i]
+		if e.Agent != agentID && e.Agent != "" {
+			continue
+		}
+		switch e.Type {
+		case session.TypeRewind, session.TypeCompaction, session.TypeToolPruned:
 			return true
 		}
 	}
 	return false
-}
-
-// withSent merges the last sent request q into the derived breakdown: its
-// system additions and extra tools are added, and its messages (with the
-// attachments as loaded) replace the derived ones they cover.
-func (s *Service) withSent(q *agentloop.RecordedRequest, items []*Item, segs map[string]int, current []llm.ToolSchema) []*Item {
-	for _, blk := range q.System {
-		if blk.Name != "additions" {
-			continue
-		}
-		n := llm.EstimateTokens(blk.Text) + 1
-		segs[SegSystem] += n
-		items = append(items, &Item{ID: "sys:additions", Kind: SegSystem, Label: "additions", Tokens: n, content: one("text", "markdown", blk.Text)})
-	}
-	have := map[string]bool{}
-	for _, t := range current {
-		have[t.Name] = true
-	}
-	for _, t := range q.Tools {
-		if t.Deferred || have[t.Name] {
-			continue
-		}
-		n := schemaTokens(t)
-		segs[SegTools] += n
-		items = append(items, toolItem(t, sentGroup(t), n))
-	}
-	return items
 }
 
 // Only numeric history totals are shared. Sections, tools and viewer-specific

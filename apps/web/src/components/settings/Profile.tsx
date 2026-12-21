@@ -72,10 +72,30 @@ export function Profile() {
               <Stat label={t("prof.switches")} value={String(u.switches)} sub={t("prof.interventions", { n: u.interventions })} />
               <Stat
                 label={t("prof.spent")}
-                value={"$" + u.spentUsd.toFixed(u.spentUsd < 10 ? 2 : 0)}
-                sub={(u.gatewayUsd ?? 0) > 0 ? t("prof.viaGateway", { amount: "$" + (u.gatewayUsd ?? 0).toFixed(2) }) : ""}
+                value={usd(u.spentUsd)}
+                sub={(u.gatewayUsd ?? 0) > 0 ? t("prof.viaGateway", { amount: usd(u.gatewayUsd ?? 0) }) : ""}
               />
             </div>
+            {!!u.byPurpose?.length && (
+              <details className="model-usage">
+                <summary className="vsec">{t("prof.purposes")}</summary>
+                <div className="htable">
+                  {u.byPurpose.map((p) => (
+                    <div key={p.name} className="hrow">
+                      <span className="g">
+                        <b>{t(`prof.aux.${p.name}` as Key)}</b>
+                        <small>{t("prof.requests", { n: p.calls, read: kfmt(p.cacheRead), write: kfmt(p.cacheWrite) })}</small>
+                        {!!(p.failed || p.unknown || p.estimated || p.unpriced) && (
+                          <small>{t("prof.incompleteCost", { failed: p.failed, unknown: p.unknown, est: p.estimated, unpriced: p.unpriced })}</small>
+                        )}
+                      </span>
+                      <span className="num">{p.tokens ? kfmt(p.tokens) : "—"}</span>
+                      <span className="num">{p.spentUsd > 0 ? usd(p.spentUsd) : p.unpriced || p.unknown ? "—" : "$0"}</span>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
             <div className="vsec">{t("prof.activity")}</div>
             <Heatmap days={u.days} />
             <div className="vsec">{t("prof.share")}</div>
@@ -324,7 +344,8 @@ function costOf(m: { kind: string; spentUsd: number; unpriced?: boolean }): { te
 }
 
 function usd(n: number) {
-  if (n > 0 && n < 0.01) return "<$0.01";
+  if (n > 0 && n < 0.0001) return "<$0.0001";
+  if (n > 0 && n < 0.01) return "$" + n.toFixed(4);
   return "$" + n.toFixed(n < 100 ? 2 : 0);
 }
 

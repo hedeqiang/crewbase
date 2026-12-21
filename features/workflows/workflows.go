@@ -30,6 +30,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/schedule"
 	"github.com/hedeqiang/crewbase/internal/textutil"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -172,6 +173,7 @@ type StepEvent struct {
 
 // StepView is the folded state of one step.
 type StepView struct {
+	inputID   string    // internal link to the agent turn that ran this step
 	Truncated bool      `json:"truncated,omitempty"`
 	ID        string    `json:"id"`
 	Group     string    `json:"group,omitempty"`
@@ -805,6 +807,13 @@ func (s *Service) runStep(ctx context.Context, lr *liveRun, st Step, prev string
 		errs := make([]error, len(st.Parallel))
 		var wg sync.WaitGroup
 		for j, sub := range st.Parallel {
+			// A partial retry only supplies outputs for completed siblings
+			// of this exact group, after the earlier gates have passed.
+			if out, reused := outputs[sub.ID]; reused {
+				results[j] = out
+				s.record(lr, StepEvent{Step: sub.ID, Group: st.ID, Kind: sub.Kind, Agent: sub.Agent, Status: StatusCompleted, Output: out, Reused: true})
+				continue
+			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
@@ -1072,7 +1081,8 @@ func (s *Service) Rerun(runID, fromStep string) (RunView, error) {
 	if src.Definition == nil || !maps.Equal(src.Definition.Participants, wf.Participants) || !reflect.DeepEqual(src.Definition.Steps, wf.Steps) || !src.Definition.Created.Equal(wf.Created) {
 		return RunView{}, errors.New("workflow steps changed since this run; start a new run")
 	}
-	if fromStep == "" {
+	retryMissing := fromStep == ""
+	if retryMissing {
 		for _, st := range wf.Steps {
 			if sv, ok := src.Step(st.ID); !ok || sv.Status != StatusCompleted {
 				fromStep = st.ID
@@ -1121,7 +1131,83 @@ func (s *Service) Rerun(runID, fromStep string) (RunView, error) {
 			return RunView{}, err
 		}
 	}
+	if retryMissing {
+		ss, err := s.sessions.Get(runID)
+		if err != nil {
+			return RunView{}, err
+		}
+		st := wf.Steps[from]
+		retry := st.Parallel
+		if st.Kind == KindAgent {
+			retry = []Step{st}
+		}
+		for _, sub := range retry {
+			sv, ok := src.Step(sub.ID)
+			if !ok {
+				continue
+			}
+			if sv.Status == StatusCompleted {
+				if sv.Agent != sub.Agent || sv.Group != st.ID {
+					return RunView{}, fmt.Errorf("step %s changed; review workflow", sub.ID)
+				}
+				if err := take(sub, st.ID); err != nil {
+					return RunView{}, err
+				}
+				continue
+			}
+			if s.possibleEffect(ss, sv) {
+				return RunView{}, fmt.Errorf("step %s may have changed external state; verify the result before explicitly rerunning %s", sub.ID, st.ID)
+			}
+		}
+	}
 	return s.start(wf, src.Input, RunEvent{Trigger: "rerun", RerunOf: runID, FromStep: fromStep}, from, reused, outputs)
+}
+
+// A failed turn can have made a write before its last model request failed.
+// Automatic retries must not silently repeat a side effect. Explicit reruns
+// still require the original review, approval gates and tool permissions.
+func (s *Service) possibleEffect(ss *session.Session, step StepView) bool {
+	// Older step records can lack a turn link. In that case check the
+	// participant's activity rather than assuming nothing happened.
+	inTurn := step.inputID == ""
+	unsafe := map[string]bool{}
+	for e := range ss.All() {
+		if e.Agent != step.Agent {
+			continue
+		}
+		if e.Type == session.TypeTurnStart && step.inputID != "" {
+			var start agentloop.TurnStart
+			inTurn = e.Decode(&start) == nil && start.Input == step.inputID
+		}
+		if !inTurn {
+			continue
+		}
+		switch e.Type {
+		case session.TypeTurnEnd:
+			inTurn = step.inputID == ""
+		case session.TypeToolCall:
+			var d session.ToolCallData
+			if e.Decode(&d) != nil || d.Call.ID == "" || unsafe[d.Call.ID] {
+				return true
+			}
+			unsafe[d.Call.ID] = true
+		case session.TypeToolResult:
+			// Use the host's recorded classification, not the current
+			// registry. Tools may change or disappear across restarts.
+			var r session.ToolResultData
+			if e.Decode(&r) != nil || r.External {
+				return true
+			}
+			// CategoryNone includes stateful internal operations such as
+			// scheduling and delegation. Only a recorded read or denial
+			// establishes that this call is safe for implicit replay.
+			if !r.Denied && r.Category != tools.CategoryRead {
+				return true
+			}
+			delete(unsafe, r.CallID)
+		}
+	}
+	return len(unsafe) > 0
 }
 
 // buildRun folds a run session's events.
@@ -1156,6 +1242,9 @@ func buildRun(ss *session.Session) RunView {
 				rv.Steps = append(rv.Steps, StepView{ID: st.Step, Started: e.Time})
 			}
 			v := &rv.Steps[i]
+			if st.Input != "" {
+				v.inputID = st.Input
+			}
 			v.Group, v.Kind, v.Status, v.Reused = st.Group, st.Kind, st.Status, st.Reused
 			if st.Agent != "" {
 				v.Agent = st.Agent

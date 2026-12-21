@@ -1,6 +1,7 @@
 package suggest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -383,5 +384,42 @@ func TestTopicPredictionUsesJoinedCorrectionLast(t *testing.T) {
 	}
 	if requests := e.cheap.Requests(); len(requests) != 1 || !strings.Contains(requests[0].Messages[0].Text(), "User: original\n\nUser: correction\n\nAssistant:") {
 		t.Fatal(requests)
+	}
+}
+
+func TestActivityCancelsOnlyUnobservedSuggestions(t *testing.T) {
+	s := &Service{running: map[place]context.CancelFunc{}, views: map[client]presence{}}
+	p := place{"sess", 8}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.running[p] = cancel
+	a, b := client{p, "first", "a"}, client{p, "second", "b"}
+	s.activity(a, true, 1)
+	s.activity(b, true, 2)
+	s.activity(a, false, 2)
+	s.activity(b, false, 1)
+	if ctx.Err() != nil {
+		t.Fatal("cancelled a prediction visible to another client")
+	}
+	s.activity(b, false, 3)
+	if ctx.Err() == nil || s.readyLocked(p) || !s.readyLocked(place{"sess", 9}) {
+		t.Fatal("visibility did not stay within the topic")
+	}
+}
+
+func TestHiddenAndExpiredViewsDoNotRestartSuggestions(t *testing.T) {
+	p := place{"long", 0}
+	k := client{p, "screen", "closed"}
+	s := &Service{views: map[client]presence{k: {true, 1, time.Now().Add(-2 * activeLease)}}}
+	if s.readyLocked(p) {
+		t.Fatal("an abandoned page kept the prediction active")
+	}
+	s.views[k] = presence{false, 2, time.Now().Add(-time.Hour)}
+	if s.readyLocked(p) {
+		t.Fatal("hidden view expired into legacy opt-in")
+	}
+	s.activity(k, true, 3)
+	if !s.readyLocked(p) {
+		t.Fatal("heartbeat did not renew visibility")
 	}
 }

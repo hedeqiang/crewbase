@@ -126,6 +126,7 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 					continue
 				}
 				mctx, stop := context.WithTimeout(ctx, 90*time.Second)
+				adapter = llm.Auxiliary(g.c, adapter, "im-brief", a.ID(), "")
 				switch {
 				case checklist:
 					advice, err = brief.SuggestChecklist(mctx, adapter, ref.Model, draft.Governed)

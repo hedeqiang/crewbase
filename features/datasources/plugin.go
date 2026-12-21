@@ -60,6 +60,12 @@ var Plugin = kernel.Register(kernel.Spec{
 		// Register Agent NL2SQL / NL2DSL tools.
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
 		for _, tl := range svc.agentTools() {
+			// Keep a way to ask how to connect, even before a source is available.
+			if tl.Name != "ds_list" {
+				tl.OfferTo = svc.hasSource
+			} else {
+				tl.Load = tools.LoadDeferred
+			}
 			reg.Register(c, tl)
 		}
 

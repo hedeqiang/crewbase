@@ -183,3 +183,16 @@
 .pkarg.bad input { border-color: var(--danger); box-shadow: 0 0 0 2px var(--danger-soft); }
 @media (prefers-reduced-motion: reduce) { .pickchip { animation: none; } }
 /* the arena toggle among the composer buttons */
+.checks-editor { margin-bottom: 8px; }
+.composer .checks-editor textarea {
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  padding: 6px 8px;
+  margin-top: 4px;
+  max-height: 6lh;
+}
+.composer .checks-editor textarea:focus-visible { border-color: var(--accent); }
+.checks-editor small { color: var(--muted); font-size: var(--fs-12); line-height: 1.4; }

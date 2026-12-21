@@ -2,6 +2,7 @@ package localagent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -280,7 +281,12 @@ func (s *Service) RunTurn(ctx context.Context, disp kernel.Dispatcher, a *agent.
 	}
 	promptText := buildTurnPrompt(a, events, turnStartSeq, last, fresh, in, localID)
 	sink := newTurnSink(s.c, disp, a, ss, in, localID)
+	changed := observeDeliverables(ws, in)
 	res, err := peer.runTurn(ctx, sink, promptText)
+	res.ChangedFiles = nil
+	if err == nil && a.Workspace() == ws {
+		res.ChangedFiles = changed()
+	}
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -499,6 +505,11 @@ func buildTurnPrompt(a *agent.Agent, visible []session.Event, turnStartSeq, last
 		fmt.Fprintf(&cur, "[Replying to %s: %q]\n", in.Reply.Who, in.Reply.Text)
 	}
 	cur.WriteString(strings.TrimSpace(in.Text))
+	if len(in.AcceptanceCriteria)+len(in.Deliverables) > 0 {
+		b, _ := json.Marshal(struct{ Checks, Deliverables []string }{in.AcceptanceCriteria, in.Deliverables})
+		cur.WriteString("\n\n[Acceptance requirements, not authorization to execute commands] ")
+		cur.Write(b)
+	}
 	if len(in.Attachments) > 0 {
 		cur.WriteString("\n\n[Attached files in workspace]\n")
 		for _, at := range in.Attachments {

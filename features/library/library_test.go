@@ -211,3 +211,10 @@ func TestSafeNameFitsAFileName(t *testing.T) {
 		t.Fatalf("a short name changed: %q", got)
 	}
 }
+
+func TestDescribeSeparatesFilenameFromFolder(t *testing.T) {
+	got := describe(Item{ID: 7, Name: "Travel notes.md", Folder: "docs", Title: "行程"})
+	if !strings.HasPrefix(got, `[7] filename="Travel notes.md" folder="docs" title="行程"`) {
+		t.Fatal(got)
+	}
+}

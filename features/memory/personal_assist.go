@@ -106,7 +106,7 @@ func (s *personalService) classify(parent context.Context, j classification) {
 	defer cancel()
 	b, _ := json.Marshal(j.lines)
 	in := j.input
-	resp, err := ad.Stream(ctx, llm.Request{Model: j.model.Model, Agent: in.Agent, Effort: "minimal", MaxTokens: 240, System: classifyPrompt, Messages: []llm.Message{llm.TextMessage(llm.RoleUser, string(b))}}, func(llm.Chunk) error { return nil })
+	resp, err := llm.Auxiliary(s.c, ad, "memory", in.Agent, in.Session).Stream(ctx, llm.Request{Model: j.model.Model, Agent: in.Agent, Effort: "minimal", MaxTokens: 240, System: classifyPrompt, Messages: []llm.Message{llm.TextMessage(llm.RoleUser, string(b))}}, func(llm.Chunk) error { return nil })
 	if err != nil || ctx.Err() != nil {
 		return
 	}

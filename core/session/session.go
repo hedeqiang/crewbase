@@ -67,6 +67,9 @@ const (
 
 // Event is one log record.
 type Event struct {
+	// Copied marks replayed history in a fork, not new activity. Sequence
+	// numbers and times in a branch cannot identify the copied prefix.
+	Copied  bool            `json:"copied,omitempty"`
 	Phase   string          `json:"phase,omitempty"`
 	V       int             `json:"v"`
 	Seq     int64           `json:"seq"`
@@ -732,6 +735,10 @@ func (ss *Session) UpdateMeta(fn func(*Meta)) error {
 // Append durably records an event. When it returns an error, the event did
 // not happen (callers such as approval must fail closed).
 func (ss *Session) Append(typ, agent string, data any) (Event, error) {
+	return ss.appendEvent(typ, agent, data, false)
+}
+
+func (ss *Session) appendEvent(typ, agent string, data any, copied bool) (Event, error) {
 	var raw json.RawMessage
 	if data != nil {
 		b, err := json.Marshal(data)
@@ -748,7 +755,7 @@ func (ss *Session) Append(typ, agent string, data any) (Event, error) {
 		ss.mu.Unlock()
 		return Event{}, err
 	}
-	e := Event{V: Version, Phase: phase, Seq: ss.count + 1, Time: time.Now().UTC(), Session: ss.id, Type: typ, Agent: agent, Data: raw}
+	e := Event{V: Version, Phase: phase, Copied: copied, Seq: ss.count + 1, Time: time.Now().UTC(), Session: ss.id, Type: typ, Agent: agent, Data: raw}
 	if ss.store.dir != "" {
 		if ss.file == nil {
 			f, err := os.OpenFile(ss.store.logPath(ss.id), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -1113,7 +1120,7 @@ func (s *Store) Fork(src *Session, uptoSeq int64, meta Meta) (*Session, error) {
 			continue
 		}
 		data := renumber(e, at)
-		ne, err := ns.Append(e.Type, e.Agent, data)
+		ne, err := ns.appendEvent(e.Type, e.Agent, data, true)
 		if err != nil {
 			// a half-copied branch would read as a cut-short conversation
 			_ = ns.UpdateMeta(func(m *Meta) { m.Deleted = true })

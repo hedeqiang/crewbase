@@ -101,9 +101,7 @@ func (r *runner) createEphemeral(parent *agent.Agent, mode string, fork bool, re
 			"- Do NOT spawn sub-agents with delegate; you ARE the fork, execute directly.\n" +
 			"- One shot: stay in scope, verify findings against actual tool output, report once concisely with observed results and file paths (lead with any failure or blocker), and stop.\n"
 	} else {
-		spec.Instructions = "You are a sub-agent executing a delegated task. Complete the task fully — do not gold-plate, and do not leave it half-done. " +
-			"Prefer editing existing files over creating new ones, do not create unsolicited documentation files, and do not re-delegate your entire assignment to another single sub-agent. " +
-			"Verify your findings against actual tool output and reply directly with a concise factual report covering what was done, file paths, and key findings (lead with any failure or blocker).\n"
+		spec.Instructions = "Complete only the delegated task. Prefer existing files. Avoid unsolicited docs or delegating the whole task again. Verify with tools. Lead with blockers, then report results, paths and evidence concisely.\n"
 	}
 	if req.Instructions != "" {
 		spec.Instructions = req.Instructions
@@ -351,6 +349,8 @@ func (r *runner) receipt(ss *session.Session, after int64, child string) *subage
 	prices, _ := kernel.Lookup[interface {
 		Cost(llm.ModelRef, llm.Usage) (float64, bool)
 	}](r.c, "usage")
+	seen := map[string]bool{}
+	children := map[string]bool{}
 	for e := range ss.Backward() {
 		if e.Seq <= after {
 			break
@@ -361,18 +361,27 @@ func (r *runner) receipt(ss *session.Session, after int64, child string) *subage
 		switch e.Type {
 		case session.TypeToolCall:
 			totals.ToolCalls++
-		case session.TypeAssistantMessage:
-			var am session.AssistantMessage
-			if e.Decode(&am) != nil {
-				totals.Unpriced++
+		case subagent.TypeFinished:
+			var nested subagent.FinishedData
+			if e.Decode(&nested) != nil || nested.ChildSession == "" || nested.Receipt == nil || children[nested.ChildSession] {
+				continue
+			}
+			children[nested.ChildSession] = true
+			d := nested.Receipt
+			totals.NestedTokens += d.Tokens + d.NestedTokens
+			totals.NestedUSD += d.USD + d.NestedUSD
+			totals.NestedUnpriced += d.Unpriced + d.NestedUnpriced
+		case session.TypeAssistantMessage, agentloop.TypeExtraUsage:
+			model, u, ok := agentloop.ModelUsage(e, seen)
+			if !ok {
 				continue
 			}
 			totals.Calls++
-			tokens := am.Usage.InputTokens + am.Usage.OutputTokens
+			tokens := u.InputTokens + u.OutputTokens
 			totals.Tokens += tokens
-			totals.Estimated = totals.Estimated || am.Usage.Estimated
+			totals.Estimated = totals.Estimated || u.Estimated
 			if prices != nil && tokens > 0 {
-				if usd, ok := prices.Cost(am.Model, am.Usage); ok {
+				if usd, ok := prices.Cost(model, u); ok {
 					totals.USD += usd
 					continue
 				}
@@ -589,7 +598,11 @@ func formatResult(res subagent.Result, err error) tools.Result {
 	}
 	suffix := ""
 	if res.Handoff != nil {
-		data, _ := json.Marshal(res.Handoff)
+		// The delegate call already contains the contract. Keep it in the
+		// durable receipt and Data, echo just evidence and outstanding work.
+		h := *res.Handoff
+		h.AcceptanceCriteria, h.Deliverables = nil, nil
+		data, _ := json.Marshal(h)
 		suffix = "\n[handoff] " + string(data)
 	}
 	if res.StopReason != subagent.StopCompleted {
@@ -624,15 +637,15 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 		}
 		kernel.Use[*tools.Registry](c, tools.ServiceKey).Register(c, &tools.Tool{
 			Name:        "delegate",
-			Description: "Delegate sizeable independent or parallel work to a sub-agent or teammate. Keep small reads, searches, edits and checks local. Minimize spawns and never duplicate delegated work. Except for fork, children start without conversation context or private tools. For investigations give the question and constraints, leaving the method open.",
+			Description: "Delegate substantial independent work once. Do small reads, edits and checks locally. Children lack your private tools. Only fork copies conversation history.",
 			Params: tools.Schema(map[string]any{
 				"acceptance_criteria": checkSchema("Optional. Omit unless the task requires machine-checkable evidence. Use only tool:name, test:exact command, file:relative-path, answer:literal substring, or json:top-level-key. Never use prose or a guessed answer."),
 				"deliverables":        checkSchema("Optional. Omit for ordinary text replies. Use file:relative-path for a file written by write_file/edit_file, json:top-level-key or answer:literal substring. Never use prose."),
 				"task_id":             tools.Prop("string", "Existing board task id from task_list. Review before marking done."),
-				"task":                tools.Prop("string", "self-contained brief for the sub-agent: goal, context/why, relevant paths, what is already known or ruled out, constraints, and expected output"),
+				"task":                tools.Prop("string", "Self-contained goal, constraints, paths, key evidence and expected output. Prefer references to long transcripts."),
 				"agent":               tools.Prop("string", "Teammate id (default temporary sub-agent)."),
 				"mode":                tools.Prop("string", "optional run mode: read-only or sandbox (never wider than yours)"),
-				"provider":            tools.Prop("string", "local (default) or fork"),
+				"provider":            tools.Prop("string", "local (default), fork only if full prior history is essential"),
 				"background":          tools.Prop("boolean", "Return immediately, receive result by message without polling (default false)."),
 				"worktree":            tools.Prop("string", "Reuse a worktree id from a prior delegation or review."),
 			}, "task"),
@@ -763,7 +776,8 @@ func (b *background) cancelFor(agentID string) {
 
 func clipText(s string, n int) string {
 	if r := []rune(s); len(r) > n {
-		return string(r[:n]) + "\n…(output truncated)"
+		// The end commonly carries evidence, blockers and the handoff.
+		return string(r[:n*2/3]) + "\n…(output truncated)\n" + string(r[len(r)-n/3:])
 	}
 	return s
 }

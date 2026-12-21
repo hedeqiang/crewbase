@@ -135,7 +135,7 @@ var Plugin = kernel.Register(kernel.Spec{
 						continue
 					}
 					tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-					resp, err := ad.Stream(tctx, llm.Request{Model: ref.Model, Effort: "minimal", MaxTokens: 60, System: systemFor(user),
+					resp, err := llm.Auxiliary(c, ad, "title", j.agent, id).Stream(tctx, llm.Request{Model: ref.Model, Effort: "minimal", MaxTokens: 60, System: systemFor(user),
 						Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "User: "+user+"\n\nAssistant: "+reply)}},
 						func(llm.Chunk) error { return nil })
 					cancel()

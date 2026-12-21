@@ -74,9 +74,12 @@ const (
 
 // ExternalTurnResult summarizes one turn executed by an ExternalRunner.
 type ExternalTurnResult struct {
-	Answer     string
-	StopReason string
-	Steps      int
+	// ChangedFiles is measured by the local host around the CLI call,
+	// never copied from the external runtime's tool messages.
+	ChangedFiles []string
+	Answer       string
+	StopReason   string
+	Steps        int
 }
 
 // ExternalRunner executes turns for agents bound to an external local CLI
@@ -252,6 +255,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			toolsReg: kernel.Use[*tools.Registry](c, tools.ServiceKey),
 			prompts:  kernel.Use[*prompt.Assembler](c, prompt.ServiceKey),
 		}
+		llm.ExtraCallEnded.Listen(c, l.recordExtraUsage)
 		l.sentWriter.locks = &l.sentLocks
 		l.sentWriter.log = c.Log().Warn
 		c.Defer(l.sentWriter.flush)
@@ -388,6 +392,9 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		stop := context.AfterFunc(lifetime, cancel)
 		defer stop()
 	}
+	if err == nil && in.RecheckFrom != "" && (in.RecheckScope != a.VerificationScope(in.Session) || len(in.RecheckAllowed) == 0) {
+		err = errors.New("补验工作区或验收要求已变更，请先核对原任务。")
+	}
 	if err == nil && in.Scope != "" && in.Scope != l.agents.ConversationScope(a.ID(), in.Session) {
 		err = errors.New("scheduled conversation changed before execution")
 	}
@@ -481,6 +488,10 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	}
 	nameChat(a, in.Text)
 	if localTarget != "" {
+		if in.RecheckFrom != "" {
+			finish(TurnEnd{Status: "blocked", Error: "本机 CLI 不支持受限补验。"})
+			return
+		}
 		if in.Resumed {
 			finish(TurnEnd{Status: "blocked", Error: "本机 Agent 上次执行被中断，请先检查工作区再手动重试。"})
 			return
@@ -521,7 +532,10 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			finish(TurnEnd{Status: "failed", Error: runErr.Error(), Steps: stCount, StopReason: res.StopReason})
 			return
 		}
-		v := l.verify(ctx, a, ss, in, res.Answer)
+		v := l.verify(ctx, a, ss, in, res.Answer, res.ChangedFiles...)
+		if v != nil {
+			v.Retryable, v.CanRecheck = false, false
+		}
 		if v != nil && !v.Passed {
 			finish(TurnEnd{Status: "blocked", Steps: stCount, StopReason: res.StopReason, Verification: v, Error: "缺少验收证据，任务未完成。"})
 			return
@@ -783,6 +797,16 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 	// downgrade when each call actually starts, never a later upgrade.
 	run := func(c tools.Call) tools.Execution {
 		c.Mode = agent.Stricter(c.Mode, a.Mode())
+		if in.RecheckFrom != "" {
+			c.Recheck = append([]string{}, in.RecheckAllowed...)
+		}
+		if c.Name == "bash" && c.Remote == "" {
+			contract := in
+			if checks, ok := CompletionChecks.Run(kernel.For(l.c, a.ID()), ctx, CompletionCheckRequest{Agent: a.ID(), Session: ss, Capture: true}); ok {
+				contract.AcceptanceCriteria = slices.Concat(in.AcceptanceCriteria, checks)
+			}
+			bindTestVersion(&c, contract)
+		}
 		return l.toolsReg.Run(ctx, l.c, c)
 	}
 	stop := false
@@ -910,7 +934,11 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 }
 
 func recordUserMessage(ss *session.Session, to string, in agent.Input, turn string) (session.Event, error) {
-	msg := session.UserMessage{Remote: in.Remote, InputID: in.ID, Text: in.Text, From: in.From, To: to, Attachments: in.Attachments, Reply: in.Reply, Use: in.Use, Thread: in.Thread}
+	msg := session.UserMessage{
+		Remote: in.Remote, InputID: in.ID, Text: in.Text, From: in.From, To: to, Attachments: in.Attachments,
+		Reply: in.Reply, Use: in.Use, Thread: in.Thread, Mode: in.Mode, ChecksKnown: true, Recheck: in.RecheckFrom != "", Joined: turn != "" && turn != in.ID,
+		AcceptanceCriteria: in.AcceptanceCriteria, Deliverables: in.Deliverables,
+	}
 	if ss.Meta().Kind == "channel" && in.Tag == "" {
 		msg.Inputs = map[string]string{to: turn}
 	}
@@ -1059,11 +1087,15 @@ func (l *loop) buildWith(a *agent.Agent, ss *session.Session, ad llm.Adapter, re
 	if plan.Section != "" {
 		system = strings.TrimSpace(system + "\n\n" + plan.Section)
 	}
+	messages := ss.DeriveMessages(a.ID(), l.agents.Names(), session.DeriveOptions{AppendOnly: llm.KeepsPrefix(ad, ref.Model)})
+	if restorer, ok := kernel.Lookup[SkillRestorer](l.c, CompactionKey); ok {
+		restorer.RestoreSkills(a, ss, ss.View(), messages, win)
+	}
 	return llm.Request{
 		Model:       ref.Model,
 		Effort:      ref.Effort,
 		System:      system,
-		Messages:    ss.DeriveMessages(a.ID(), l.agents.Names(), session.DeriveOptions{AppendOnly: llm.KeepsPrefix(ad, ref.Model)}),
+		Messages:    messages,
 		Tools:       plan.Tools,
 		NativeTools: a.Spec().NativeTools,
 		Agent:       a.ID(),
@@ -1265,6 +1297,11 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		}
 		snapshot := req
 		snapshot.System = publicSystem
+		// The discovery index is part of the plan, not a middleware
+		// addition. Do not record it a second time in sent.json.
+		if section != "" {
+			secs = append(secs, prompt.Section{Name: "tool-search", Text: section})
+		}
 		l.recordWith(a, ss, snapshot, secs, plannedTools)
 		if _, err := ss.Append(session.TypeStepStart, a.ID(), StepStart{Step: n, Model: ref, SSHBoot: state.ssh.Boot, ContextTokens: est, ContextWindow: win}); err != nil {
 			return ref, llm.Response{}, err
@@ -1290,6 +1327,12 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			Stream.Emit(d, StreamEvent{Agent: a.ID(), Session: ss.ID(), Chunk: out})
 			return nil
 		})
+		recordFailure := func(cause error) {
+			llm.TrackExtra(d, llm.ExtraCall{Purpose: "attempt", Agent: a.ID(), Session: ss.ID(), InputID: in.ID, Model: ref, Kind: ad.Kind(), Usage: resp.Usage}, started, ctx, cause)
+		}
+		if err != nil {
+			recordFailure(err)
+		}
 		state.partial = ""
 		if err != nil && ctx.Err() != nil {
 			state.partial = shown.String()
@@ -1302,12 +1345,14 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			// arguments) before it is recorded and executed.
 			out, rerr := Response.Run(d, ctx, resp, func(_ context.Context, r llm.Response) (llm.Response, error) { return r, nil })
 			if rerr != nil {
+				recordFailure(rerr)
 				// Fail closed: the raw reply may hold what a listener
 				// (redaction) was meant to remove; never log or run it.
 				return ref, llm.Response{}, fmt.Errorf("response post-processing failed: %w", rerr)
 			}
 			resp = out
 			if _, err := ss.Append(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Message: resp.Message, Model: ref, Usage: resp.Usage, Stop: resp.StopReason, VisualInputs: visualInputs(req.Messages)}); err != nil {
+				recordFailure(err)
 				return ref, resp, err
 			}
 			recordNativeLoads(ss, a.ID(), resp.Message)

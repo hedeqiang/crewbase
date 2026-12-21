@@ -90,10 +90,13 @@ type Service struct {
 	sessions *session.Store
 	llms     *llm.Registry
 
-	mu    sync.Mutex
-	cur   map[place]Suggestion
-	gen   map[place]uint64 // bumped by every turn start and new message
-	queue chan job
+	mu      sync.Mutex
+	cur     map[place]Suggestion
+	gen     map[place]uint64 // bumped by every turn start and new message
+	queue   chan job
+	views   map[client]presence
+	running map[place]context.CancelFunc
+	queued  map[place]int64
 }
 
 func newService(c *kernel.Context) *Service {
@@ -104,6 +107,7 @@ func newService(c *kernel.Context) *Service {
 		cur:      map[place]Suggestion{},
 		gen:      map[place]uint64{},
 		queue:    make(chan job, 64),
+		views:    map[client]presence{}, running: map[place]context.CancelFunc{}, queued: map[place]int64{},
 	}
 }
 
@@ -136,6 +140,10 @@ func (s *Service) Get(session string) []Suggestion {
 func (s *Service) drop(p place) {
 	s.mu.Lock()
 	s.gen[p]++
+	delete(s.queued, p)
+	if cancel := s.running[p]; cancel != nil {
+		cancel()
+	}
 	old, had := s.cur[p]
 	delete(s.cur, p)
 	s.mu.Unlock()
@@ -171,10 +179,14 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 	}
 	p := place{e.Session, input.Thread}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e.AnswerSeq != 0 && s.queued[p] == e.AnswerSeq {
+		return
+	}
 	gen := s.gen[p]
-	s.mu.Unlock()
 	select {
 	case s.queue <- job{place: p, agent: e.Agent, seq: e.AnswerSeq, gen: gen, input: input, text: e.Text, at: time.Now().Add(settle)}:
+		s.queued[p] = e.AnswerSeq
 	default:
 	}
 }
@@ -202,13 +214,13 @@ func (s *Service) run(ctx context.Context) {
 			if s.stale(j) || !s.Enabled() {
 				continue
 			}
-			text, ok := s.generate(ctx, j)
+			text, ok := s.predict(ctx, j)
 			if !ok {
 				continue
 			}
 			sg := Suggestion{Session: j.session, Thread: j.thread, Seq: j.seq, Agent: j.agent, Text: text}
 			s.mu.Lock()
-			if s.gen[j.place] != j.gen {
+			if s.gen[j.place] != j.gen || !s.readyLocked(j.place) {
 				s.mu.Unlock()
 				continue
 			}
@@ -259,7 +271,7 @@ func (s *Service) generate(ctx context.Context, j job) (string, bool) {
 	earlier := earlierMessages(ss, j.thread, j.input.Text, 3)
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	resp, err := ad.Stream(tctx, llm.Request{Model: ref.Model, Effort: "minimal", MaxTokens: 80, System: systemFor(j.input.Text),
+	resp, err := llm.Auxiliary(s.c, ad, "suggest", j.agent, j.session).Stream(tctx, llm.Request{Model: ref.Model, Effort: "minimal", MaxTokens: 80, System: systemFor(j.input.Text),
 		Messages: []llm.Message{llm.TextMessage(llm.RoleUser, transcript(earlier, j.input.Text, j.text))}},
 		func(llm.Chunk) error { return nil })
 	if err != nil {
@@ -437,6 +449,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		})
 		c.GoLoop("suggest/writer", kernel.Supervised(s.run))
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
+		s.activityRoute(c, g)
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/sessions/{id}/suggestions", Devices: []string{"mobile"},
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {
 				id := r.Params["id"]

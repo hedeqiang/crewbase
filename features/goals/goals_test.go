@@ -909,7 +909,7 @@ func TestRestartPreservesBudgetsCriteriaAndRequiresReauth(t *testing.T) {
 	}
 	// Desktop re-authorization works
 	e.mock.Script = func(req llm.Request) (llm.Response, error) {
-		return callResp("done", "goal_complete", `{"summary":"resumed and finished","verified":true}`)
+		return callResp("done", "goal_complete", `{"summary":"resumed and finished","verified":true,"completed_criteria":["implement","verify"]}`)
 	}
 	a, _ = e.agents.Get(a.ID())
 	// Authorize while paused so the queued kickoff cannot complete the goal
@@ -1007,4 +1007,42 @@ func TestGoalToolsFollowSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(3)
+}
+
+func TestGoalChecksPrecedeCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name, completion string
+		criteria         []string
+		verify, want     string
+	}{
+		{"self check required", `{"summary":"done","completed_criteria":["deploy"],"verified":false}`, []string{"deploy"}, "check deployment", goals.StatusBlocked},
+		{"partial checklist", `{"summary":"done","completed_criteria":["deploy"],"verified":true}`, []string{"deploy", "measure"}, "", goals.StatusBlocked},
+		{"host evidence missing", `{"summary":"done","verified":true,"completed_criteria":["test:go test ./..."]}`, []string{"test:go test ./..."}, "", goals.StatusBlocked},
+		{"all done", `{"summary":"done","verified":true,"completed_criteria":["deploy"]}`, []string{"deploy"}, "check deployment", goals.StatusComplete},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := start(t, t.TempDir())
+			t.Cleanup(e.h.Close)
+			e.mock.Script = func(req llm.Request) (llm.Response, error) { return callResp("finish", "goal_complete", tc.completion) }
+			a, _ := e.agents.Create(agent.Spec{Name: "Ada"})
+			ss, _ := a.Session()
+			if _, err := e.goals.Set(ss.ID(), goals.SetOptions{Objective: "ship", MaxRounds: 2, Authorize: true, Criteria: tc.criteria, Verify: tc.verify}); err != nil {
+				t.Fatal(err)
+			}
+			if !agentloop.WaitIdle(a, 5*time.Second) {
+				t.Fatal("goal did not settle")
+			}
+			g, _ := e.goals.Get(ss.ID())
+			if g.Status != tc.want {
+				t.Fatalf("goal=%+v", g)
+			}
+			end, _ := ss.Last(session.TypeTurnEnd)
+			for _, ev := range ss.Events() {
+				var status goals.StatusData
+				if ev.Type == goals.TypeStatus && ev.Decode(&status) == nil && status.Status == goals.StatusComplete && (ev.Seq < end.Seq || tc.want != goals.StatusComplete) {
+					t.Fatalf("premature completion at %d", ev.Seq)
+				}
+			}
+		})
+	}
 }

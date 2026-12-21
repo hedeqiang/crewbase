@@ -851,7 +851,7 @@ function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) 
                 {q.model ? `${i === 0 ? " · " : ""}${modelLabel(models, q.model)}` : ""}
               </span>
             </span>
-            {(agent.status === "running" || agent.status === "waiting") && (
+            {!q.acceptanceCriteria?.length && !q.deliverables?.length && (agent.status === "running" || agent.status === "waiting") && (
               <button
                 className="ix"
                 type="button"

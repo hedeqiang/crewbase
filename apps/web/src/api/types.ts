@@ -35,6 +35,8 @@ export interface Attachment {
 }
 
 export interface Input {
+  acceptanceCriteria?: string[];
+  deliverables?: string[];
   id: string;
   session: string;
   text: string;
@@ -1202,6 +1204,8 @@ export interface McpSkill {
   collides?: boolean;
 }
 export interface McpServer {
+  idleSeconds?: number;
+  alwaysLoad?: boolean;
   name: string;
   transport: "stdio" | "http" | string;
   command?: string[];
@@ -1387,6 +1391,7 @@ export interface ModelUse {
 }
 
 export interface UsageStats {
+  byPurpose?: { name: string; calls: number; failed: number; unknown: number; estimated: number; unpriced: number; tokens: number; cacheRead: number; cacheWrite: number; spentUsd: number }[];
   from: string;
   tokens: number;
   inputTokens: number;
@@ -1432,6 +1437,7 @@ interface GoalCheckpoint {
 }
 
 export interface Goal {
+  evidence?: string[];
   session: string;
   agent: string;
   objective: string;

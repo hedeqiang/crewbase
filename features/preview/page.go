@@ -70,7 +70,7 @@ const pageDescription = "Answer with a page the person sees in the conversation:
 
 func (m *Manager) pageTool(c *kernel.Context) *tools.Tool {
 	return &tools.Tool{
-		Name:        "show_page",
+		Name: "show_page", Load: tools.LoadDeferred, Group: "preview",
 		Description: pageDescription,
 		Params: tools.Schema(map[string]any{
 			"title": tools.Prop("string", "Short title of the page, e.g. 三季度销售概览"),

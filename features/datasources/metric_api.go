@@ -57,7 +57,7 @@ func suggestMetric(ctx context.Context, c *kernel.Context, a *agent.Agent, repor
 			if !found || adapter.Kind() != "local" || registry.ModelOff(ref) {
 				continue
 			}
-			advice, err := brief.SuggestMetric(mctx, adapter, ref.Model, report.Summary()+"\n"+report.Explanation())
+			advice, err := brief.SuggestMetric(mctx, llm.Auxiliary(c, adapter, "metric-brief", a.ID(), ""), ref.Model, report.Summary()+"\n"+report.Explanation())
 			if err == nil {
 				report.Advice = advice
 				report.Model = ref.Model

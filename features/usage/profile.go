@@ -155,6 +155,7 @@ type tracker struct {
 
 	mu     sync.Mutex
 	cursor map[string]int64 // session → last seq counted
+	extras map[string]bool  // call IDs, including overlap between replay and live receipts
 	stats  map[string]*agentStats
 	prices map[string]*llm.Pricing
 	ready  atomic.Bool
@@ -172,9 +173,39 @@ func (t *tracker) of(id string) *agentStats {
 	return s
 }
 
+func (s *agentStats) addUsage(am session.AssistantMessage, v valuation, message bool) {
+	s.tokens += am.Usage.InputTokens + am.Usage.OutputTokens
+	s.spent += v.spent
+	s.saved += v.saved
+	ref := am.Model.String()
+	ms := s.models[ref]
+	if ms == nil {
+		ms = &ModelShare{Model: ref, Provider: am.Model.Provider, Kind: v.kind}
+		s.models[ref] = ms
+	}
+	ms.add(am, v.spent, v.saved, v.priced, message)
+}
+
+func (t *tracker) addExtra(c llm.ExtraCall) {
+	if c.ID == "" || c.Agent == "" || (c.Usage.InputTokens+c.Usage.OutputTokens == 0 && len(c.Usage.ServerTools) == 0) {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.extras[c.ID] {
+		return
+	}
+	if t.extras == nil {
+		t.extras = map[string]bool{}
+	}
+	t.extras[c.ID] = true
+	am := session.AssistantMessage{Model: c.Model, Usage: c.Usage}
+	t.of(c.Agent).addUsage(am, t.u.valueFor(am, t.prices, c.Kind), false)
+}
+
 // count adds one event (t.mu held).
 func (t *tracker) count(e session.Event) {
-	if e.Agent == "" {
+	if e.Agent == "" || e.Copied {
 		return
 	}
 	day := e.Time.Local().Format("2006-01-02")
@@ -182,23 +213,11 @@ func (t *tracker) count(e session.Event) {
 	week := fmt.Sprintf("%d-W%02d", y, w)
 	switch e.Type {
 	case session.TypeAssistantMessage:
-		var am session.AssistantMessage
-		if e.Decode(&am) != nil {
-			return
+		if am, ok := originalReply(e); ok {
+			s := t.of(e.Agent)
+			s.active[day] = true
+			s.addUsage(am, t.u.value(am, t.prices), true)
 		}
-		s := t.of(e.Agent)
-		s.active[day] = true
-		v := t.u.value(am, t.prices)
-		s.tokens += am.Usage.InputTokens + am.Usage.OutputTokens
-		s.spent += v.spent
-		s.saved += v.saved
-		ref := am.Model.String()
-		ms := s.models[ref]
-		if ms == nil {
-			ms = &ModelShare{Model: ref, Provider: am.Model.Provider, Kind: v.kind}
-			s.models[ref] = ms
-		}
-		ms.add(am, v.spent, v.saved, v.priced)
 	case session.TypeTurnEnd:
 		var te agentloop.TurnEnd
 		if e.Decode(&te) != nil {
@@ -298,6 +317,7 @@ func (t *tracker) enqueue(a session.Appended) {
 }
 
 func (t *tracker) worker(ctx context.Context) {
+	t.u.extras(time.Time{}, t.addExtra)
 	t.catchUpAll(ctx)
 	t.ready.Store(true)
 	for {
@@ -498,6 +518,7 @@ var ProfilePlugin = kernel.Register(kernel.Spec{
 			queue: make(chan session.Appended, ProfileQueue),
 		}
 		session.OnEvent.Listen(c, t.enqueue)
+		extraRecorded.Listen(c, t.addExtra)
 		c.GoLoop("usage/profile", kernel.Supervised(t.worker))
 		kernel.Use[*gateway.Gateway](c, gateway.ServiceKey).Handle(c, gateway.Route{Method: "GET", Path: "/api/agents/{id}/profile", Devices: []string{"mobile"},
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

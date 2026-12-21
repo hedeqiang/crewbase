@@ -55,6 +55,7 @@ const strikeForget = 30 * time.Minute
 type Router struct {
 	adaptive bool
 	stats    map[string]performance
+	verified map[qualityKey]quality
 	c        *kernel.Context
 	llms     *llm.Registry
 	now      func() time.Time

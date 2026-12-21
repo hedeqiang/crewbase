@@ -162,3 +162,12 @@
 
 /* 路由与切换 › 按任务分流: the reasoning level beside a rule's model */
 .rteff select { min-width: 0; }
+
+.model-usage summary { cursor: pointer; }
+.model-usage .hrow { grid-template-columns: minmax(0, 1fr) auto auto; }
+.model-usage .g small { color: var(--muted); overflow-wrap: anywhere; font-size: var(--fs-12); }
+.model-usage .num { min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) {
+  .model-usage .hrow { grid-template-columns: 1fr auto; gap: 4px; }
+  .model-usage .g { grid-row: span 2; }
+}

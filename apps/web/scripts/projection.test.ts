@@ -535,3 +535,29 @@ test("interactive SSH approvals distinguish keys, a line and terminal control", 
   assert.equal(argsPreview({ terminal: "close", command: "" }), "PTY · close");
   assert.equal(argsPreview({ command: "pwd" }), "pwd");
 });
+
+test("checks and receipts retain blocked, incomplete and refused outcomes", () => {
+  for (const status of ["blocked", "incomplete", "refused"]) {
+    const verification = status === "blocked" ? { passed: false, missing: ["test:go test"], evidence: ["edit_file#2"], stale: ["test:go test"], canRecheck: true } : undefined;
+    const result = project([
+      ev(1, "message/user", { text: "make report", to: "a", inputs: { a: "task" }, acceptanceCriteria: ["test:go test"], deliverables: ["file:report"] }, ""),
+      ev(2, "turn/start", { input: "task" }, "a"),
+      ev(3, "turn/end", { input: "task", status, verification }, "a"),
+    ]);
+    const input = result.items.find((it) => it.k === "user");
+    assert.equal(input?.k === "user" && input.receipts?.[0].status, status);
+    assert.deepEqual(input?.k === "user" && input.checks, ["test:go test", "file:report"]);
+    const receipt = result.items.find((it) => it.k === "sys");
+    assert.deepEqual(receipt?.k === "sys" && receipt.verification, verification);
+    if (verification) assert.equal(receipt?.k === "sys" && receipt.from, 1);
+  }
+});
+
+test("a request to steer is confirmed only after the message actually joins", () => {
+  const view = project([
+    ev(1, "message/user", { text: "original", to: "a" }, ""),
+    ev(2, "turn/start", { input: "first" }, "a"),
+    ev(3, "message/user", { text: "correction", to: "a", joined: true }, ""),
+  ]);
+  assert.deepEqual(view.items.filter((it) => it.k === "user").map((it) => it.joined), [undefined, true]);
+});

@@ -3,6 +3,7 @@ package memory_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
+	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
@@ -201,4 +203,28 @@ func TestSharedRemindersStayOutOfPersonalMemory(t *testing.T) {
 			t.Fatal("shared report copied to personal memory")
 		}
 	}
+}
+
+func TestWorkingMemoryRespectsSharedTokenBudget(t *testing.T) {
+	e, w, pa := workingEnv(t)
+	a, _ := e.agents.Create(agent.Spec{Name: "Long"})
+	for i := range 30 {
+		name := fmt.Sprintf("report-%d", i)
+		if _, err := w.WriteTask(a, name, strings.Repeat("测试", 100), false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.WriteNote(a, name, strings.Repeat("表格", 100)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sec := range pa.Sections(a.ID()) {
+		if sec.Name != "working-memory" {
+			continue
+		}
+		if n := llm.EstimateTokens(sec.Text); n > memory.WorkingTokens || !strings.Contains(sec.Text, "Reference notes") || !strings.Contains(sec.Text, "Tasks in progress") {
+			t.Fatalf("budget=%d: %s", n, sec.Text)
+		}
+		return
+	}
+	t.Fatal("missing working memory")
 }

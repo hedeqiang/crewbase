@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +94,18 @@ var choices = []struct{ id, question, tool, want string }{
 }
 
 func TestLocalScenarios(t *testing.T) {
+	// Preserve the historical cap. For reasoning adapters compare both
+	// versions with the same explicit budget, without retrying misses.
+	maxTokens := 96
+	if raw := os.Getenv("CREWBASE_SCENARIO_MAX_TOKENS"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 4096 {
+			t.Fatal("CREWBASE_SCENARIO_MAX_TOKENS must be an integer from 1 to 4096")
+		}
+		maxTokens = n
+	}
+	var requests, truncated int
+	defer func() { t.Logf("OUTPUT cap=%d truncated=%d/%d", maxTokens, truncated, requests) }()
 	e, a, ad := localAgent(t)
 	root := e.Host.Root()
 	for _, p := range []kernel.Spec{usage.Plugin, taskboard.Plugin, library.Plugin} {
@@ -129,9 +143,13 @@ func TestLocalScenarios(t *testing.T) {
 	ask := func(s *qualityScore, msgs []llm.Message, schemas ...llm.ToolSchema) llm.Response {
 		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 		defer cancel()
-		r, err := ad.Stream(ctx, llm.Request{Model: ref.Model, Messages: msgs, Tools: schemas, MaxTokens: 96}, func(llm.Chunk) error { return nil })
+		r, err := ad.Stream(ctx, llm.Request{Model: ref.Model, Messages: msgs, Tools: schemas, MaxTokens: maxTokens}, func(llm.Chunk) error { return nil })
 		if err != nil {
 			t.Fatal(err)
+		}
+		requests++
+		if r.StopReason == "max_tokens" {
+			truncated++
 		}
 		s.cost(prices, ref, r.Usage)
 		return r
@@ -247,6 +265,7 @@ func TestLocalScenarios(t *testing.T) {
 	}
 	actionsResult := actions.report(t, "tool-and-answer")
 	t.Logf("TOOLS selected=%d/12 usable=%d/12", selected, usable)
+	report.MaxTokens, report.Requests, report.Truncated = maxTokens, requests, truncated
 	report.finish(t, judgmentResult, dialogResult, proofResult, actionsResult)
 }
 

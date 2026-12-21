@@ -67,7 +67,7 @@ function useSummary(agent: string, turn: string, ended: string): TurnSummary | u
 
 /** 撤销这一轮的改动: in a reply's actions, when its turn changed files.
  *  Opens the files it changed (each with its diff) and 撤销这一轮. */
-export function UndoTurnBtn({ agent, turn, ended, session, seq }: { agent: string; turn: string; ended: string; session?: string; seq?: number }) {
+export function UndoTurnBtn({ agent, turn, ended, session, seq, inline }: { agent: string; turn: string; ended: string; session?: string; seq?: number; inline?: boolean }) {
   const sum = useSummary(agent, turn, ended);
   const published = usePublished(agent, 60_000);
   const m = useMenu();
@@ -114,8 +114,8 @@ export function UndoTurnBtn({ agent, turn, ended, session, seq }: { agent: strin
   const title = sum.undone ? t("tf.undoneTitle", { n }) : t("tf.btnTitle", { n });
   return (
     <>
-      <button type="button" className={"ix mact" + (m.open ? " on" : "")} ref={m.ref} aria-label={title} title={title} disabled={busy} onClick={m.toggle}>
-        <FileDiffIcon size={14} />
+      <button type="button" className={inline ? "linkbtn" : "ix mact" + (m.open ? " on" : "")} ref={m.ref} aria-label={title} title={title} disabled={busy} onClick={m.toggle}>
+        {inline ? t("verify.changes") : <FileDiffIcon size={14} />}
       </button>
       <Popover anchor={m.anchor} open={m.open} onClose={m.close} placement="top" width={420} className="tfpop">
         <div className="tfph">

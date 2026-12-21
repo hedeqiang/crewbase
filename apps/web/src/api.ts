@@ -189,13 +189,13 @@ export const API = {
     api<Pick<Remote, "id" | "dir">>("POST", `/api/agents/${enc(remote.agent)}/ssh`, { session, id: remote.id, dir, action: "root" }),
   ssh: (remote: Remote, session: string, action: "list" | "read" | "write" | "exec" | "disconnect", args?: { path?: string; command?: string; version?: string; content?: string }, signal?: AbortSignal) =>
     api<RemoteResult>("POST", `/api/agents/${enc(remote.agent)}/ssh`, { session, id: remote.id, action, ...args }, signal),
-  send: (id: string, b: { remote?: string; text: string; model?: string; session?: string; front?: boolean; queue?: boolean; attachments?: { path: string; name: string }[]; reply?: Quote; use?: SlashPick[] }) =>
+  send: (id: string, b: { remote?: string; text: string; acceptanceCriteria?: string[]; deliverables?: string[]; model?: string; session?: string; front?: boolean; queue?: boolean; attachments?: { path: string; name: string }[]; reply?: Quote; use?: SlashPick[] }) =>
     api<Input>("POST", `/api/agents/${enc(id)}/messages`, b),
   /** Regenerate (no text: resend seq and the messages after it as they
    *  were) or edit and resend (text: only seq, edited). History from seq on
    *  no longer reaches the agent's model; the log keeps it. */
-  resend: (id: string, b: { session: string; seq: number; text?: string; model?: string }) =>
-    api<{ rewind: number; from: number; reason: string; inputs: Input[] }>("POST", `/api/agents/${enc(id)}/resend`, { ...b, remote: getSSH(b.session)?.id }),
+  resend: (id: string, b: { session: string; seq: number; text?: string; model?: string; recheck?: boolean }) =>
+    api<{ rewind?: number; from?: number; reason: string; inputs: Input[] }>("POST", `/api/agents/${enc(id)}/resend`, { ...b, remote: getSSH(b.session)?.id }),
   action: (id: string, a: "stop" | "pause" | "resume") => api<AgentView>("POST", `/api/agents/${enc(id)}/${a}`),
   moveInput: (id: string, input: string, by: number) => api<AgentView>("POST", `/api/agents/${enc(id)}/queue/${enc(input)}/move`, { by }),
   cancelInput: (id: string, input: string) => api<AgentView>("DELETE", `/api/agents/${enc(id)}/queue/${enc(input)}`),
@@ -246,6 +246,8 @@ export const API = {
   setRoutes: (routes: TaskRoute[]) => api<{ routes: TaskRoute[] }>("PUT", "/api/router/routes", { routes }),
   settings: () => api<Settings>("GET", "/api/settings"),
   /** 预测下一句: the suggestions waiting in a session's composers (features/suggest) */
+  composerActivity: (session: string, state: { thread: number; view: string; revision: number; ready: boolean }) =>
+    api("POST", `/api/sessions/${encodeURIComponent(session)}/suggestions/activity`, state, undefined, { keepalive: !state.ready }),
   suggestions: (session: string) => api<{ items: Suggestion[] }>("GET", `/api/sessions/${encodeURIComponent(session)}/suggestions`),
   patchSettings: (b: Partial<Settings>) => api<Settings>("PATCH", "/api/settings", b),
   notify: () => api<NotifyState>("GET", "/api/notify"),

@@ -92,6 +92,7 @@ func (s Server) teamScoped() bool { return strings.HasPrefix(s.Scope, TeamScope)
 const (
 	StateConnecting = "connecting"
 	StateReady      = "ready"
+	StateSleeping   = "sleeping"
 	StateError      = "error"
 	StateDisabled   = "disabled"
 )
@@ -133,6 +134,8 @@ type Server struct {
 	// default MCP tools are deferred (tools.LoadDeferred): when an agent
 	// has many of them, the model finds them through tool search.
 	AlwaysLoad bool `json:"alwaysLoad,omitempty"`
+	// IdleSeconds opts stateless tool-only servers into idle shutdown and lazy reconnect.
+	IdleSeconds int `json:"idleSeconds,omitempty"`
 }
 
 // loadTier is the tools.Tool.Load of srv's tools.
@@ -238,6 +241,9 @@ func invalid(f string, a ...any) error {
 
 // Normalize fills defaults and validates s.
 func (s Server) Normalize() (Server, error) {
+	if s.IdleSeconds < 0 || s.IdleSeconds > 86400 || (s.IdleSeconds > 0 && (s.OAuth != nil || s.AlwaysLoad)) {
+		return s, invalid("idleSeconds requires a non-OAuth, non-pinned server and must be in 0..86400")
+	}
 	if !nameRe.MatchString(s.Name) {
 		return s, invalid("name must match [a-z0-9_-]{1,32}")
 	}
@@ -901,17 +907,28 @@ func (s *Service) Probe(ctx context.Context, srv Server) ([]ToolInfo, error) {
 	return describe(n, list), nil
 }
 
-// ProbeNamed probes a configured server.
+// ProbeNamed probes a configured server. For a sleeping server the user's
+// refresh also updates its registered catalog, even when all old tools are
+// filtered out. Share the supervised wake with concurrent tool calls.
 func (s *Service) ProbeNamed(ctx context.Context, name string) ([]ToolInfo, error) {
 	s.mu.Lock()
 	e := s.entries[name]
 	var srv Server
+	var c *conn
 	if e != nil {
 		srv = e.srv.clone()
+		c = e.conn
 	}
 	s.mu.Unlock()
 	if e == nil {
 		return nil, ErrNotFound
+	}
+	if c != nil && srv.IdleSeconds > 0 && c.session() == nil && c.status().State != StateError {
+		if _, err := c.acquire(ctx); err != nil {
+			return nil, err
+		}
+		defer c.release()
+		return c.toolInfos(), nil
 	}
 	return s.Probe(ctx, srv)
 }
@@ -992,6 +1009,9 @@ func (s *Service) stopLocked(e *entry) {
 	s.mu.Unlock()
 	if c != nil {
 		c.ctx.Dispose()
+	}
+	if s.dir != "" && e.srv.IdleSeconds > 0 {
+		_ = os.Remove(filepath.Join(s.dir, "mcp-catalog", e.srv.Name+".json"))
 	}
 }
 

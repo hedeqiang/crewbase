@@ -1246,11 +1246,12 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
   useEffect(() => {
     if (open) void API.workflowRun(r.id).then(setDetail, () => {});
   }, [open, r.id, r.status]);
-  const rerun = async (from: string) => {
-    if (busy || !(await confirmDialog(t("catch.retry", { name: detail.name, step: from })))) return;
+  const rerun = async (from: string, missingOnly = false) => {
+    const confirm = missingOnly ? t("catch.retryMissingPrompt", { name: detail.name }) : t("catch.retry", { name: detail.name, step: from });
+    if (busy || !(await confirmDialog(confirm))) return;
     setBusy(true);
     try {
-      const x = await API.rerun(r.id, from);
+      const x = await API.rerun(r.id, missingOnly ? "" : from);
       toast(t("auto.rerunStarted", { step: from }));
       onChanged(x);
     } catch (e) {
@@ -1340,7 +1341,7 @@ function RunCard({ r, steps, open, toggle, onChanged }: { r: WfRun; steps: numbe
             return <div className="box" key={s.id}>
               <b>{t("catch.blocked", { step: s.name || s.id })}</b>
               {after.length > 0 && <p className="small">{t("catch.after", { steps: after.join(", ") })}</p>}
-              <button className="btn sm" type="button" disabled={busy || !canReuseBefore(s.id)} onClick={() => void rerun(s.id)}>{t("auto.rerunFrom")}</button>
+              <button className="btn sm" type="button" disabled={busy || !canReuseBefore(s.id)} onClick={() => void rerun(s.id, true)}>{t("catch.retryMissing")}</button>
             </div>;
           })}
           {live && (

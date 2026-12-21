@@ -17,6 +17,7 @@ import { UserMsg, AgentMsg, TurnMsg } from "./messages";
 import { Steps } from "./timeline";
 import { ApprovalCard } from "./approval";
 import { RetryButton } from "./other";
+import { VerificationRow } from "./VerificationRow";
 import { turnErrorKey } from "../../lib/turnError";
 
 const ArenaCard = lazyRetry(() => import("./Arena").then((m) => ({ default: m.ArenaCard })));
@@ -138,6 +139,7 @@ export const FeedRow = memo(function FeedRow({ it, agent, agent2, showModel }: {
         </Suspense>
       );
     case "sys":
+      if (it.verification) return <VerificationRow item={it} verification={it.verification} />;
       return (
         <div className={"sys " + (it.tone === "error" ? "err" : it.tone)}>
           {it.tone === "error" && <span className="dot err" />}

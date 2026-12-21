@@ -241,7 +241,7 @@ export function viaRelay(): boolean {
 }
 
 /** fetch() replacement: direct, or through the tunnel. */
-export async function apiFetch(path: string, init: { method?: string; headers?: Record<string, string>; body?: BodyInit | null; signal?: AbortSignal } = {}): Promise<Response> {
+export async function apiFetch(path: string, init: { method?: string; keepalive?: boolean; headers?: Record<string, string>; body?: BodyInit | null; signal?: AbortSignal } = {}): Promise<Response> {
   if (!tunnel) return fetch(path, init);
   let body: Bytes | null = null;
   if (init.body != null) body = new Uint8Array(await new Response(init.body).arrayBuffer());

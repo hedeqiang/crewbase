@@ -208,6 +208,11 @@ export function InstalledView({ d, q, reload, reloadMarket, onApprove, onSignIn,
                     <MoreMenu
                       items={[
                         { label: t("mk.tools"), onClick: () => setOpen(open === s.name ? null : s.name) },
+                        ...(!s.oauth && !s.alwaysLoad && !s.status.tasks && !s.status.skills && s.source !== "config" ? [{
+                          label: t(s.idleSeconds ? "ext.mcpKeep" : "ext.mcpSleep"),
+                          disabled: busy === s.name,
+                          onClick: () => run(s.name, () => API.patchMcp(s.name, { idleSeconds: s.idleSeconds ? 0 : 300 })),
+                        }] : []),
                         { label: t("mk2.scopeMenu"), disabled: s.source === "config", onClick: () => onScope(s) },
                         { label: t("mk2.pickAgents"), onClick: () => onAccess(s) },
                         ...(s.oauth ? [{ label: t("ext.mcpSignOut"), onClick: () => run(s.name, () => API.mcpSignOut(s.name), t("ext.mcpSignedOut", { name: label })) }] : []),

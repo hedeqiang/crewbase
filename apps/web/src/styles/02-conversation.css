@@ -198,3 +198,29 @@ kbd { font-family: var(--font); font-size: var(--fs-11); min-width: 22px; height
   .mdtable th, .mdtable td { padding: 7px 6px; }
   .mdtable td { min-width: 0; max-width: 60vw; }
 }
+
+/* Acceptance results stay next to the answer, even for a turn without text. */
+.turn-checks {
+  align-self: flex-start;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--text2);
+  font-size: var(--fs-12);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  border-inline-start: 2px solid var(--amber);
+  padding-inline-start: 10px;
+}
+.turn-checks.passed { border-color: var(--ok); }
+.turn-checks-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.turn-checks-head > svg { color: var(--amber-text); }
+.turn-checks.passed .turn-checks-head > svg { color: var(--ok-text); }
+.turn-checks-head .linkbtn { min-height: 26px; }
+.turn-checks ul { padding-inline-start: 16px; margin: 2px 0; }
+.turn-checks summary, .user-checks summary, .checks-editor summary { cursor: pointer; font-size: var(--fs-12); }
+.turn-checks summary, .checks-editor summary { color: var(--muted); }
+.turn-checks details code, .user-checks code { display: block; overflow-wrap: anywhere; }
+.user-checks { font-size: var(--fs-12); margin-bottom: 4px; }
+@media (pointer: coarse) {
+  .turn-checks-head .linkbtn, .checks-editor summary { min-height: 36px; line-height: 36px; }
+}

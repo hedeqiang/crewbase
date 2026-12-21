@@ -27,6 +27,8 @@ func success(ok bool) float64 {
 
 func (r *Router) observe(c *kernel.Context) {
 	r.stats = map[string]performance{}
+	r.verified = map[qualityKey]quality{}
+	agentloop.TurnEnded.Listen(c, r.observeVerification)
 	agentloop.AttemptMeasured.Listen(c, func(m agentloop.AttemptMetric) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -81,6 +83,8 @@ func (r *Router) adaptiveModel(a *agent.Agent, in agent.Input, task string) (llm
 		vision = vision || at.IsImage()
 		tokens += llm.EstimateAttachment(at)
 	}
+	prior, previous := r.recentContext(a, in.Session)
+	tokens += prior
 	for i, m := range a.Spec().Models {
 		if !chatID(m) || !r.allowed(a, m) || !r.usable(m) {
 			continue
@@ -100,16 +104,22 @@ func (r *Router) adaptiveModel(a *agent.Agent, in agent.Input, task string) (llm
 		if task == TaskCode && slices.Contains(info.Capabilities, "tools") {
 			score += .6
 		}
-		if task == TaskRoutine || task == TaskSummarize {
+		r.mu.Lock()
+		p := r.stats[m.Full()]
+		q := r.verified[qualityKey{a.ID(), task, m.Full()}]
+		r.mu.Unlock()
+		// Losing an active prefix can cost more than the nominal price difference.
+		if m == previous && prior > 0 {
+			score += .12
+		}
+		score += qualityAdjustment(q, info.Pricing)
+		if (task == TaskRoutine || task == TaskSummarize) && q.checked == 0 {
 			if r.local(m) {
 				score += .5
 			} else if info.Pricing.Known() {
 				score += .5 / (1 + info.Pricing.Input + info.Pricing.Output)
 			}
 		}
-		r.mu.Lock()
-		p := r.stats[m.Full()]
-		r.mu.Unlock()
 		if p.attempts > 0 {
 			score -= min(1, float64(p.attempts)/3) * (2*(1-p.success) + min(.35, p.latency/100) + min(.25, p.first/30))
 		}

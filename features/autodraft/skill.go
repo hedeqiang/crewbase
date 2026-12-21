@@ -127,7 +127,7 @@ func (s *Service) MakeSkill(ctx context.Context, ss *session.Session, req Reques
 			continue
 		}
 		tctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		resp, err := ad.Stream(tctx, llm.Request{Model: ref.Model, Effort: "minimal", MaxTokens: 3000, System: skillPrompt,
+		resp, err := llm.Auxiliary(s.c, ad, "skill-draft", a.ID(), ss.ID()).Stream(tctx, llm.Request{Model: ref.Model, Effort: "minimal", MaxTokens: 3000, System: skillPrompt,
 			Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "Transcript:\n\n"+text)}, Agent: a.ID(), Session: ss.ID()}, func(llm.Chunk) error { return nil })
 		cancel()
 		if err != nil {

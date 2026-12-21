@@ -119,6 +119,7 @@ type Goal struct {
 	BlockedReason     string       `json:"blockedReason,omitempty"`
 	BlockedDetail     string       `json:"blockedDetail,omitempty"`
 	Summary           string       `json:"summary,omitempty"` // from goal_complete
+	Evidence          []string     `json:"evidence,omitempty"`
 	Verified          bool         `json:"verified,omitempty"`
 	CompletedCriteria []string     `json:"completedCriteria,omitempty"`
 	Checkpoints       []Checkpoint `json:"checkpoints,omitempty"`
@@ -146,6 +147,7 @@ type SetData struct {
 // StatusData is the payload of goal/status. Authorized is recorded for the
 // audit trail only; Project ignores it.
 type StatusData struct {
+	Evidence          []string `json:"evidence,omitempty"`
 	Status            string   `json:"status"`
 	Rounds            int      `json:"rounds"`
 	Code              string   `json:"code,omitempty"`
@@ -304,6 +306,7 @@ func Project(events []session.Event) *Goal {
 			}
 			if d.Summary != "" {
 				g.Summary = d.Summary
+				g.Evidence = d.Evidence
 			}
 			if d.Verified {
 				g.Verified = true
@@ -345,7 +348,8 @@ type Service struct {
 	lastText map[string]string // session → assistant text at the last round
 	calls    map[string]string // approval call id → session
 	// opMu serialises read-modify-append per session.
-	opMu sync.Mutex
+	opMu    sync.Mutex
+	pending map[string]completion // session → request from goal_complete, under opMu
 }
 
 // SetNow overrides the clock used for elapsed-time and time-budget checks
@@ -463,33 +467,27 @@ func (s *Service) metricsFromEvents(events []session.Event, g *Goal) (tokens int
 	u := s.usage()
 	llms := s.llms()
 	var prices map[string]*llm.Pricing
-	for _, e := range events {
-		if e.Seq <= g.SetSeq || e.Type != session.TypeAssistantMessage {
-			continue
-		}
-		var am session.AssistantMessage
-		if e.Decode(&am) != nil {
-			continue
-		}
-		tokens += am.Usage.InputTokens + am.Usage.OutputTokens
+	tokens, usd = s.spend(events, g.Agent, g.Session, g.SetSeq, map[string]bool{}, func(model llm.ModelRef, used llm.Usage) float64 {
 		if u != nil {
-			cost, _ := u.Cost(am.Model, am.Usage)
-			usd += cost
-		} else if llms != nil {
-			key := am.Model.String()
+			cost, _ := u.Cost(model, used)
+			return cost
+		}
+		if llms != nil {
+			key := model.String()
 			if prices == nil {
 				prices = map[string]*llm.Pricing{}
 			}
 			p, ok := prices[key]
 			if !ok {
-				p = llms.PriceOf(am.Model)
+				p = llms.PriceOf(model)
 				prices[key] = p
 			}
 			if p != nil {
-				usd += p.Cost(am.Usage)
+				return p.Cost(used)
 			}
 		}
-	}
+		return 0
+	})
 	if !g.SetAt.IsZero() {
 		if d := s.clock().Sub(g.SetAt); d > 0 {
 			elapsedSec = int(d.Seconds())
@@ -657,6 +655,15 @@ func (s *Service) Set(sessionID string, o SetOptions) (*Goal, error) {
 		return nil, fmt.Errorf("%w: budget limits must not be negative", ErrInvalid)
 	}
 	o.Criteria = cleanStrings(o.Criteria)
+	var checks []string
+	for _, c := range o.Criteria {
+		if structuredCriterion(c) {
+			checks = append(checks, c)
+		}
+	}
+	if err := agentloop.ValidateChecks(checks, nil); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
 	o.Verify = strings.TrimSpace(o.Verify)
 	members := ss.Meta().Agents
 	if o.Agent == "" && len(members) > 0 {
@@ -871,8 +878,12 @@ func (s *Service) guardBudget(a *agent.Agent, ss *session.Session) error {
 		return nil
 	}
 	s.opMu.Lock()
-	g := s.get(ss)
-	if g == nil || g.Status != StatusActive || !g.Authorized || g.Agent != a.ID() {
+	ss, g := s.budgetOwner(ss, a.ID())
+	if g != nil && g.Status == StatusBlocked && (g.BlockedReason == CodeBudgetTime || g.BlockedReason == CodeBudgetUSD || g.BlockedReason == CodeBudgetTokens) && g.Agent != a.ID() {
+		s.opMu.Unlock()
+		return fmt.Errorf("parent goal budget exceeded (%s)", g.BlockedReason)
+	}
+	if g == nil || g.Status != StatusActive || !g.Authorized {
 		s.opMu.Unlock()
 		return nil
 	}
@@ -995,6 +1006,10 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 	}
 	s.opMu.Lock()
 	g := s.get(ss)
+	p := s.pending[e.Session]
+	if p.status.By == e.Agent {
+		delete(s.pending, e.Session)
+	}
 	if g == nil || g.Agent != e.Agent || g.Status != StatusActive {
 		s.opMu.Unlock()
 		return
@@ -1005,6 +1020,16 @@ func (s *Service) onTurnEnd(e agentloop.TurnEndEvent) {
 		changedStatus string
 	)
 	switch {
+	case p.setSeq != 0 && p.setSeq == g.SetSeq && p.status.By == e.Agent && e.Status == "completed":
+		if err := s.commitCompletion(ss, g, p, e); err != nil {
+			blockedCode, blockedDetail = CodeError, err.Error()
+			s.blockLocked(ss, g, blockedCode, blockedDetail)
+			break
+		}
+		s.opMu.Unlock()
+		s.emitChanged(ss.ID(), g.Agent, StatusComplete)
+		s.notifyComplete(ss.ID(), g, p.status.Summary)
+		return
 	case e.Unsuccessful() && (e.StopReason != agentloop.StopMaxSteps || !g.Authorized):
 		blockedCode, blockedDetail = CodeError, e.Error
 		s.blockLocked(ss, g, blockedCode, blockedDetail)
@@ -1106,14 +1131,15 @@ func (s *Service) tools() []*tools.Tool {
 					s.opMu.Unlock()
 					return tools.Errorf("this conversation has no goal"), nil
 				}
-				if g.Status == StatusComplete {
+				if g.Status != StatusActive || !g.Authorized || call.Agent != g.Agent {
 					s.opMu.Unlock()
-					return tools.Errorf("the goal is already complete"), nil
+					return tools.Errorf("goal is not active and authorized for this agent"), nil
 				}
 				cp := CheckpointData{
-					Round:             g.Rounds,
-					Summary:           a.Summary,
-					CompletedCriteria: cleanStrings(a.CompletedCriteria),
+					Round:   g.Rounds,
+					Summary: a.Summary,
+					// A self-reported milestone cannot certify a host check.
+					CompletedCriteria: slices.DeleteFunc(cleanStrings(a.CompletedCriteria), func(c string) bool { return structuredCriterion(strings.ToLower(c)) }),
 					Verified:          a.Verified,
 					Tokens:            g.SpentTokens,
 					USD:               g.SpentUSD,
@@ -1135,7 +1161,7 @@ func (s *Service) tools() []*tools.Tool {
 		},
 		{
 			Name:        "goal_complete",
-			Description: "Mark this conversation's goal as complete. Call it only when the objective is fully achieved.",
+			Description: "Submit the goal for completion. Include all remaining criteria in completed_criteria and verified=true after any required self-check. Structured checks need independent evidence.",
 			Params: tools.Schema(map[string]any{
 				"summary":  tools.Prop("string", "What was achieved"),
 				"verified": tools.Prop("boolean", "Whether self-verification passed before completing"),
@@ -1160,7 +1186,7 @@ func (s *Service) tools() []*tools.Tool {
 					Verified:          a.Verified,
 					CompletedCriteria: cleanStrings(a.CompletedCriteria),
 					By:                call.Agent,
-				}, "Goal marked complete.")
+				}, "")
 			},
 		},
 		{
@@ -1201,25 +1227,21 @@ func (s *Service) fromTool(call tools.Call, d StatusData, ok string) (tools.Resu
 		s.opMu.Unlock()
 		return tools.Errorf("this conversation has no goal"), nil
 	}
-	if g.Status == StatusComplete {
+	if g.Status != StatusActive || !g.Authorized || g.Agent != call.Agent {
 		s.opMu.Unlock()
-		return tools.Errorf("the goal is already complete"), nil
+		return tools.Errorf("goal is not active and authorized for this agent"), nil
+	}
+	if d.Status == StatusComplete {
+		result := s.requestCompletion(ss, g, d)
+		s.opMu.Unlock()
+		return result, nil
 	}
 	if err := s.status(ss, g, d); err != nil {
 		s.opMu.Unlock()
 		return tools.Errorf("could not record: %v", err), nil
 	}
-	if d.Status == StatusComplete && g.Verify != "" && !d.Verified && !g.Verified {
-		ok = "Goal marked complete (note: verification was not marked as passed)."
-	}
 	s.opMu.Unlock()
-	s.emitChanged(ss.ID(), g.Agent, d.Status)
-	switch d.Status {
-	case StatusComplete:
-		s.notifyComplete(ss.ID(), g, d.Summary)
-	case StatusBlocked:
-		s.notifyBlocked(ss.ID(), g, d.Code, d.Reason)
-	}
+	s.afterBlocked(ss.ID(), g, d.Code, d.Reason)
 	return tools.Result{Content: ok, StopTurn: true}, nil
 }
 
@@ -1252,6 +1274,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			turns:    map[string]string{},
 			lastText: map[string]string{},
 			calls:    map[string]string{},
+			pending:  map[string]completion{},
 		}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
 		for _, t := range s.tools() {
@@ -1277,6 +1300,19 @@ var Plugin = kernel.Register(kernel.Spec{
 			s.mu.Unlock()
 		})
 		agentloop.TurnEnded.Listen(c, s.onTurnEnd)
+		agentloop.CompletionChecks.Listen(c, func(_ context.Context, ev agentloop.CompletionCheckRequest) ([]string, bool) {
+			if ev.Capture {
+				if hasGoal(ev.Session) {
+					g := Project(ev.Session.View())
+					if g != nil && g.Agent == ev.Agent && g.Status == StatusActive {
+						return g.Criteria, len(g.Criteria) > 0
+					}
+				}
+				return nil, false
+			}
+			checks := s.completionChecks(ev.Agent, ev.Session.ID())
+			return checks, len(checks) > 0
+		})
 		agentloop.TurnStopping.Listen(c, func(_ context.Context, a *agent.Agent) (bool, error) {
 			return s.onStopping(a), nil
 		})

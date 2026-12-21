@@ -30,6 +30,7 @@ type Price struct {
 
 // Stats is the usage report.
 type Stats struct {
+	ByPurpose    []Purpose      `json:"byPurpose"`
 	From         time.Time      `json:"from"`
 	Tokens       int            `json:"tokens"`
 	InputTokens  int            `json:"inputTokens"`
@@ -113,11 +114,13 @@ type ModelShare struct {
 	Unpriced bool `json:"unpriced,omitempty"`
 }
 
-func (m *ModelShare) add(am session.AssistantMessage, spent, saved float64, priced bool) {
+func (m *ModelShare) add(am session.AssistantMessage, spent, saved float64, priced, message bool) {
 	m.Tokens += am.Usage.InputTokens + am.Usage.OutputTokens
 	m.Input += am.Usage.InputTokens
 	m.Output += am.Usage.OutputTokens
-	m.Messages++
+	if message {
+		m.Messages++
+	}
 	m.SpentUSD += spent
 	m.SavedUSD += saved
 	if !priced {
@@ -147,6 +150,7 @@ type Service struct {
 	ref      Price
 	prices   map[string]Price // provider → actual API price, for spend estimates
 
+	logMu  sync.Mutex
 	mu     sync.Mutex
 	cached *Stats
 	at     time.Time
@@ -171,7 +175,9 @@ type valuation struct {
 // value prices one reply; prices caches catalog prices by model (nil =
 // unknown).
 func (s *Service) value(am session.AssistantMessage, prices map[string]*llm.Pricing) valuation {
-	kind := s.kindOf(am.Model.Provider)
+	return s.valueFor(am, prices, s.kindOf(am.Model.Provider))
+}
+func (s *Service) valueFor(am session.AssistantMessage, prices map[string]*llm.Pricing, kind string) valuation {
 	// Value the tokens at the model's own list price when the model catalog
 	// knows it, else at the reference price.
 	cost := float64(am.Usage.InputTokens)/1e6*s.ref.Input + float64(am.Usage.OutputTokens)/1e6*s.ref.Output
@@ -206,6 +212,16 @@ func (s *Service) value(am session.AssistantMessage, prices map[string]*llm.Pric
 	return v
 }
 
+// An arena selection is a display copy of a reply from another run.
+func originalReply(e session.Event) (session.AssistantMessage, bool) {
+	var row struct {
+		session.AssistantMessage
+		Arena string `json:"arena"`
+	}
+	ok := !e.Copied && e.Decode(&row) == nil && row.Arena == ""
+	return row.AssistantMessage, ok
+}
+
 // Compute builds stats over the last 53 weeks.
 func (s *Service) Compute() Stats {
 	s.mu.Lock()
@@ -224,68 +240,101 @@ func (s *Service) Compute() Stats {
 	agentModels := map[string]map[string]*ModelShare{}
 	gens := map[string]*GenShare{}
 	prices := map[string]*llm.Pricing{} // model → catalog price (nil = unknown)
+	purposes := map[string]*Purpose{}
+	add := func(agentID string, when time.Time, am session.AssistantMessage, providerKind, purpose string, message, failed bool) {
+		n := am.Usage.InputTokens + am.Usage.OutputTokens
+		if message {
+			st.Messages++
+		}
+		st.Tokens += n
+		st.InputTokens += am.Usage.InputTokens
+		st.OutputTokens += am.Usage.OutputTokens
+
+		v := s.valueFor(am, prices, providerKind)
+		kind, spent, saved, priced := v.kind, v.spent, v.saved, v.priced
+		if !message || !session.PartialReply(am.Stop, am.Usage) {
+			p := purposes[purpose]
+			if p == nil {
+				p = &Purpose{Name: purpose}
+				purposes[purpose] = p
+			}
+			p.Calls++
+			p.SpentUSD += spent
+			p.Tokens += n
+			p.CacheRead += am.Usage.CacheRead
+			p.CacheWrite += am.Usage.CacheWrite
+			if failed {
+				p.Failed++
+			}
+			if n == 0 {
+				p.Unknown++
+			} else if am.Usage.Estimated {
+				p.Estimated++
+			}
+			if n > 0 && !priced && (kind == "gateway" || kind == "api") {
+				p.Unpriced++
+			}
+		}
+		if n == 0 && !message && len(am.Usage.ServerTools) == 0 {
+			return
+		}
+		if n > 0 {
+			st.Days[when.Local().Format("2006-01-02")] += n
+			byProv[am.Model.Provider] += n
+			st.Kinds[kind] += n
+		}
+		if v.catalog {
+			st.PricedTokens += n
+		}
+		if kind == "gateway" {
+			st.GatewayUSD += spent
+		}
+		st.SpentUSD += spent
+		st.SavedUSD += saved
+		if spent > 0 {
+			st.DaysUSD[when.Local().Format("2006-01-02")] += spent
+		}
+		ref := am.Model.String()
+		ms := byModel[ref]
+		if ms == nil {
+			ms = &ModelShare{Model: ref, Provider: am.Model.Provider, Kind: kind}
+			byModel[ref] = ms
+		}
+		ms.add(am, spent, saved, priced, message)
+		if agentID == "" {
+			return
+		}
+		as := byAgent[agentID]
+		if as == nil {
+			as = &AgentShare{Agent: agentID}
+			byAgent[agentID] = as
+			agentModels[agentID] = map[string]*ModelShare{}
+		}
+		as.Tokens += n
+		if message {
+			as.Messages++
+		}
+		as.SpentUSD += spent
+		as.Model = ref
+		am2 := agentModels[agentID][ref]
+		if am2 == nil {
+			am2 = &ModelShare{Model: ref, Provider: am.Model.Provider, Kind: kind}
+			agentModels[agentID][ref] = am2
+		}
+		am2.add(am, spent, saved, priced, message)
+	}
+	s.extras(from, func(c llm.ExtraCall) {
+		add(c.Agent, c.Time, session.AssistantMessage{Model: c.Model, Usage: c.Usage}, c.Kind, c.Purpose, false, c.Status != "ok")
+	})
 	visit := func(e session.Event) {
-		if e.Time.Before(from) {
+		if e.Copied || e.Time.Before(from) {
 			return
 		}
 		switch e.Type {
 		case session.TypeAssistantMessage:
-			var am session.AssistantMessage
-			if e.Decode(&am) != nil {
-				return
+			if am, ok := originalReply(e); ok {
+				add(e.Agent, e.Time, am, s.kindOf(am.Model.Provider), "chat", true, false)
 			}
-			// an arena's picked answer, copied into the conversation:
-			// the run that wrote it was counted already
-			var mark struct {
-				Arena string `json:"arena"`
-			}
-			if e.Decode(&mark) == nil && mark.Arena != "" {
-				return
-			}
-			n := am.Usage.InputTokens + am.Usage.OutputTokens
-			st.Messages++
-			st.Tokens += n
-			st.InputTokens += am.Usage.InputTokens
-			st.OutputTokens += am.Usage.OutputTokens
-			st.Days[e.Time.Local().Format("2006-01-02")] += n // the host's own calendar day
-			byProv[am.Model.Provider] += n
-			v := s.value(am, prices)
-			kind, spent, saved, priced := v.kind, v.spent, v.saved, v.priced
-			st.Kinds[kind] += n
-			if v.catalog {
-				st.PricedTokens += n
-			}
-			if kind == "gateway" {
-				st.GatewayUSD += spent
-			}
-			st.SpentUSD += spent
-			st.SavedUSD += saved
-			if spent > 0 {
-				st.DaysUSD[e.Time.Local().Format("2006-01-02")] += spent
-			}
-			ref := am.Model.String()
-			ms := byModel[ref]
-			if ms == nil {
-				ms = &ModelShare{Model: ref, Provider: am.Model.Provider, Kind: kind}
-				byModel[ref] = ms
-			}
-			ms.add(am, spent, saved, priced)
-			as := byAgent[e.Agent]
-			if as == nil {
-				as = &AgentShare{Agent: e.Agent}
-				byAgent[e.Agent] = as
-				agentModels[e.Agent] = map[string]*ModelShare{}
-			}
-			as.Tokens += n
-			as.Messages++
-			as.SpentUSD += spent
-			as.Model = ref
-			am2 := agentModels[e.Agent][ref]
-			if am2 == nil {
-				am2 = &ModelShare{Model: ref, Provider: am.Model.Provider, Kind: kind}
-				agentModels[e.Agent][ref] = am2
-			}
-			am2.add(am, spent, saved, priced)
 		case typeGenerated:
 			var g struct {
 				Kind  string `json:"kind"`
@@ -322,6 +371,16 @@ func (s *Service) Compute() Stats {
 		}
 		_ = s.sessions.Scan(m.ID, 0, func(e session.Event) bool { visit(e); return true })
 	}
+	for _, p := range purposes {
+		st.ByPurpose = append(st.ByPurpose, *p)
+	}
+	sort.Slice(st.ByPurpose, func(i, j int) bool {
+		a, b := st.ByPurpose[i], st.ByPurpose[j]
+		if a.Tokens == b.Tokens {
+			return a.Name < b.Name
+		}
+		return a.Tokens > b.Tokens
+	})
 	for d, n := range st.Days {
 		if n > st.PeakTokens || (n == st.PeakTokens && d > st.PeakDay) {
 			st.PeakDay, st.PeakTokens = d, n
@@ -391,6 +450,13 @@ var Plugin = kernel.Register(kernel.Spec{
 			llms:     kernel.Use[*llm.Registry](c, llm.ServiceKey),
 			ref:      ref, prices: cfg.Prices,
 		}
+		llm.ExtraCallEnded.Listen(c, func(call llm.ExtraCall) {
+			if err := s.record(call); err != nil {
+				c.Log().Warn("usage: cannot persist model usage", "error", err)
+				return
+			}
+			extraRecorded.Emit(c, call)
+		})
 		return c.Provide(ServiceKey, s)
 	},
 })

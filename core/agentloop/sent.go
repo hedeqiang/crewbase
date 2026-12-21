@@ -109,7 +109,7 @@ func (l *loop) LastSent(agentID, sess string) (*RecordedRequest, int64, bool) {
 	if !ok {
 		return nil, 0, false
 	}
-	rec := &RecordedRequest{Tools: n.Tools}
+	rec := &RecordedRequest{Tools: n.Tools, ExtraTools: n.Tools}
 	for _, sec := range SystemSectionsFor(l.prompts, a, ss.Meta().Kind) {
 		rec.System = append(rec.System, RecordedBlock{Name: sec.Name, Text: sec.Text})
 	}
@@ -304,8 +304,10 @@ func (l *loop) recordWith(a *agent.Agent, ss *session.Session, req llm.Request, 
 		rec.Messages = append(rec.Messages, cm)
 	}
 	seq := ss.LastSeq()
+	note := buildSentNote(rec, seq, plannedTools)
+	rec.ExtraTools = note.Tools
 	l.sent.set(a.ID(), ss.ID(), sentEntry{req: rec, seq: seq})
-	l.sentWriter.enqueue(ss, a.ID(), buildSentNote(rec, seq, plannedTools))
+	l.sentWriter.enqueue(ss, a.ID(), note)
 }
 
 // splitSystem names the parts of system: the agent's prompt sections in

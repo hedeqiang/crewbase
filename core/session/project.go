@@ -12,10 +12,18 @@ import (
 // Payloads of well-known events.
 
 type UserMessage struct {
-	Remote  string `json:"remote,omitempty"`
-	InputID string `json:"inputId,omitempty"`
-	Text    string `json:"text"`
-	From    string `json:"from,omitempty"` // human member name
+	Joined  bool `json:"joined,omitempty"`  // claimed as part of another running turn
+	Recheck bool `json:"recheck,omitempty"` // limited follow-up for missing evidence only
+	// Keep the resolved task contract on the message itself, including in
+	// forks without queue events. Never copy execution credentials here.
+	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
+	Deliverables       []string `json:"deliverables,omitempty"`
+	ChecksKnown        bool     `json:"checksKnown,omitempty"`
+	Mode               string   `json:"mode,omitempty"`
+	Remote             string   `json:"remote,omitempty"`
+	InputID            string   `json:"inputId,omitempty"`
+	Text               string   `json:"text"`
+	From               string   `json:"from,omitempty"` // human member name
 	// To addresses a specific agent in a channel (@mention); "" = owner.
 	To string `json:"to,omitempty"`
 	// Also are the other agents the same message was given to (several
@@ -135,9 +143,19 @@ type AssistantMessage struct {
 	Stop         string           `json:"stop,omitempty"`
 }
 
+// PartialReply identifies a display-only fragment saved by keepPartial after
+// the interrupted attempt has been recorded separately. Keep legacy replies
+// that carry usage as billable records.
+func PartialReply(stop string, usage llm.Usage) bool {
+	return stop == "cancelled" && usage.InputTokens == 0 && usage.OutputTokens == 0 && len(usage.ServerTools) == 0
+}
+
 // ToolResultData records the finalized outcome alongside the provider-visible
 // result. It intentionally excludes raw tool data and approval details.
 type ToolResultData struct {
+	// Host observations kept out of the model's tool result.
+	Category    string `json:"category,omitempty"`
+	TestVersion string `json:"testVersion,omitempty"`
 	// External marks observations from another runtime, not host evidence.
 	External bool `json:"external,omitempty"`
 	llm.ToolResult

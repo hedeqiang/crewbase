@@ -237,6 +237,17 @@ func (s *Service) CanAgentAccess(agentID string, c DataSourceConfig) bool {
 	return false
 }
 
+func (s *Service) hasSource(id string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, src := range s.sources {
+		if s.CanAgentAccess(id, src) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) AccessibleByAgent(agentID string) []DataSourceConfig {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

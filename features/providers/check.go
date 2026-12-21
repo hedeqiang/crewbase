@@ -148,7 +148,7 @@ func (s *Service) probeChat(ctx context.Context, ad llm.Adapter, res CheckResult
 		MaxTokens: 24,
 		Messages:  []llm.Message{llm.TextMessage(llm.RoleUser, "Reply with OK.")},
 	}
-	resp, err := ad.Stream(pctx, req, func(ch llm.Chunk) error {
+	resp, err := llm.Auxiliary(s.c, ad, "provider-check", "", "").Stream(pctx, req, func(ch llm.Chunk) error {
 		if ttft == 0 && (ch.Text != "" || ch.ToolCall != nil) {
 			ttft = time.Since(t0).Milliseconds()
 			if ttft == 0 {

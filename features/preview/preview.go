@@ -209,7 +209,7 @@ func (m *Manager) tool() *tools.Tool {
 		return call.String("path")
 	}
 	return &tools.Tool{
-		Name:        "preview_open",
+		Name: "preview_open", Load: tools.LoadDeferred, Group: "preview",
 		Description: toolDescription,
 		Params: tools.Schema(map[string]any{
 			"path":  tools.Prop("string", "Workspace .html file or folder with index.html (relative to the workspace)."),

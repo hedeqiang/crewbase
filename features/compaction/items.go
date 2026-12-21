@@ -222,18 +222,6 @@ func messageItems(msgs []llm.Message) []*Item {
 	return out
 }
 
-// sentGroup is the family of a tool a Request listener added: its Group,
-// else the server of a connector name ("<server>__<tool>").
-func sentGroup(t llm.ToolSchema) string {
-	if t.Group != "" {
-		return t.Group
-	}
-	if i := strings.Index(t.Name, "__"); i > 0 {
-		return t.Name[:i]
-	}
-	return ""
-}
-
 // kindOrder is the display order of item kinds.
 var kindOrder = map[string]int{SegSystem: 0, SegMemory: 1, SegSkills: 2, SegTools: 3, SegToolIO: 4, SegMessages: 5, SegOther: 6}
 

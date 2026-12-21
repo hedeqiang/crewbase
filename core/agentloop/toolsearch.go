@@ -5,8 +5,7 @@ package agentloop
 // Every tool is in a load tier (tools.Tool.Load). Core tools go out on
 // every step. Deferred tools (MCP servers, connectors, heavy built-ins) go
 // out on every step too while they are few and small; once they pass the
-// thresholds (tools.DeferConfig: more than 30 tools, or schemas over 10% of
-// the model's window) they are held back:
+// thresholds (count, schema size, or fraction of context window) they are held back:
 //
 //   - adapters with native tool search (llm.ToolSearcher, e.g. Anthropic)
 //     get every tool with the deferred ones marked (llm.ToolSchema.Deferred);
@@ -17,7 +16,7 @@ package agentloop
 //     request's tools right away: that would change the start of the
 //     prompt and throw away the provider's prompt cache. tool_search
 //     answers with the loaded tools' full definitions instead, and the
-//     model calls them through call_tool. They join the request's tools,
+//     model calls them through call_tool. A bounded subset joins the request's tools,
 //     after the core ones in load order, only when the cache is cold
 //     anyway: after a compaction, or when the agent's last request is
 //     older than the cache lifetime (cacheTTL). A call to a deferred tool
@@ -28,6 +27,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -183,6 +183,12 @@ func (l *loop) planToolsWith(a *agent.Agent, ss *session.Session, ad llm.Adapter
 			byName[t.Name] = t
 		}
 	}
+	budget := cfg.PromoteTokens
+	if win > 0 {
+		budget = min(budget, int(cfg.ContextPercent*float64(win)))
+	}
+	now := clock()
+	keep := ps.promotions(now, byName, budget)
 	if ts, ok := ad.(llm.ToolSearcher); ok && ts.SearchesTools(model) {
 		// Tools loaded through our own search (an earlier step on another
 		// provider), or by the provider's search before a compaction cut
@@ -191,13 +197,13 @@ func (l *loop) planToolsWith(a *agent.Agent, ss *session.Session, ad llm.Adapter
 		out := schemas(core, len(core)+len(deferred))
 		promoted := map[string]bool{}
 		for _, n := range ps.native() {
-			if t, ok := byName[n]; ok {
+			if t, ok := byName[n]; ok && keep[n] {
 				out = append(out, t.Schema())
 				promoted[n] = true
 			}
 		}
 		for _, t := range deferred {
-			if !promoted[t.Name] {
+			if !promoted[t.Name] && !(cfg.Mode == tools.DeferAuto && ps.ui.includes(t)) {
 				s := t.Schema()
 				s.Deferred, s.Group = true, tools.GroupOf(t)
 				out = append(out, s)
@@ -232,8 +238,8 @@ func (l *loop) planToolsWith(a *agent.Agent, ss *session.Session, ad llm.Adapter
 	// loaded tools are callable (through call_tool, or by name); only those
 	// loaded before the cache last went cold are in the request's tools
 	inTools := map[string]bool{}
-	for _, n := range ps.generic(clock()) {
-		inTools[n] = true
+	for _, n := range ps.generic(now) {
+		inTools[n] = keep[n]
 	}
 	for _, n := range ps.loads.Order {
 		t, ok := byName[n]
@@ -259,6 +265,7 @@ type uiTools uint8
 const (
 	webUI uiTools = 1 << iota
 	desktopUI
+	previewUI
 )
 
 func requestedUI(m session.UserMessage) uiTools {
@@ -274,6 +281,12 @@ func requestedUI(m session.UserMessage) uiTools {
 		}
 	}
 	text := strings.ToLower(m.Text)
+	for _, q := range []string{"预览", "可视化", "交互页面", "网页", "html", "preview", "show_page", "dashboard", "web app", "website"} {
+		if strings.Contains(text, q) {
+			ui |= previewUI
+			break
+		}
+	}
 	if strings.Contains(text, "浏览器") || strings.Contains(text, "browser") || strings.Contains(text, "打开网页") {
 		ui |= webUI
 	}
@@ -288,6 +301,8 @@ func (ui uiTools) includes(t *tools.Tool) bool {
 		return false
 	}
 	switch t.Name {
+	case "preview_open", "show_page":
+		return ui&previewUI != 0 && t.Group == "preview"
 	case "browser_open", "browser_act_batch", "browser_screenshot", "browser_snapshot":
 		return ui&webUI != 0 && t.Group == "browser"
 	case "computer_apps", "computer_observe", "computer_act", "computer_act_batch":
@@ -299,11 +314,13 @@ func (ui uiTools) includes(t *tools.Tool) bool {
 // planState is what tool planning reads from an agent's log, kept as an
 // incremental projection (session.Fold) so a step does not rescan it.
 type planState struct {
-	ui        uiTools
-	loads     tools.Loads
-	cold      int64     // the agent's cache last went cold at this seq
-	last      time.Time // when the agent's cache was last used
-	compacted int64     // seq of the agent's latest compaction
+	ui               uiTools
+	activity, frozen map[string]useRecord
+	justCompacted    bool
+	loads            tools.Loads
+	cold             int64     // the agent's cache last went cold at this seq
+	last             time.Time // when the agent's cache was last used
+	compacted        int64     // seq of the agent's latest compaction
 }
 
 func (p *planState) step(e session.Event, agentID string) {
@@ -320,14 +337,17 @@ func (p *planState) step(e session.Event, agentID string) {
 	if e.Agent != agentID && !(e.Type == session.TypeCompaction && e.Agent == "") {
 		return
 	}
+	p.trackUsage(e)
 	switch e.Type {
 	case session.TypeCompaction:
-		p.cold = e.Seq
+		p.coldStart(e.Seq)
+		p.justCompacted = true
 		p.compacted = e.Seq
 	case session.TypeStepStart:
-		if !p.last.IsZero() && e.Time.Sub(p.last) > cacheTTL {
-			p.cold = e.Seq
+		if !p.justCompacted && !p.last.IsZero() && e.Time.Sub(p.last) > cacheTTL {
+			p.coldStart(e.Seq)
 		}
+		p.justCompacted = false
 		p.last = e.Time
 	case session.TypeAssistantMessage:
 		p.last = e.Time // the cache was last used when the answer came
@@ -337,6 +357,8 @@ func (p *planState) step(e session.Event, agentID string) {
 func (p *planState) clone() planState {
 	c := *p
 	c.loads = p.loads.Clone()
+	c.activity = maps.Clone(p.activity)
+	c.frozen = maps.Clone(p.frozen)
 	return c
 }
 
@@ -412,11 +434,20 @@ func (l *loop) gate(call tools.Call, t *tools.Tool, found bool) (tools.Result, b
 		}
 	}
 	offered, ok := l.offers.get(call.Agent, ss.ID())
-	if !ok || offered[call.Name] {
+	if !ok {
 		return tools.Result{}, false
 	}
+	if offered[call.Name] {
+		if !found || !t.Deferred() || !tools.DefinitionChanged(ss, call.Agent, t) {
+			return tools.Result{}, false
+		}
+		if err := tools.MarkDefinitions(ss, call.Agent, []*tools.Tool{t}, tools.ViaCall, false); err != nil {
+			return tools.Errorf("could not refresh %s: %v", call.Name, err), true
+		}
+		return tools.Errorf("%s changed since discovery. No action ran. Check its new definition before retrying:\n%s", call.Name, definition(t)), true
+	}
 	if found && t.Deferred() {
-		if _, err := tools.MarkLoaded(ss, call.Agent, []string{call.Name}, tools.ViaCall); err != nil {
+		if err := tools.MarkDefinitions(ss, call.Agent, []*tools.Tool{t}, tools.ViaCall, false); err != nil {
 			return tools.Errorf("could not load %s: %v", call.Name, err), true
 		}
 		return tools.Errorf("%s was not loaded, so you called it without seeing its parameters. It is loaded now; its definition:\n  description: %s\n"+
@@ -465,7 +496,16 @@ func (l *loop) runSearch(_ context.Context, call tools.Call) (tools.Result, erro
 		return tools.Errorf("tool search needs an agent session"), nil
 	}
 	ss := call.Session
-	_, deferred, _ := tiers(l.toolsReg.Offerable(a.ID(), ss.Meta().Kind), a.Spec().AlwaysLoad)
+	visible := l.toolsReg.Offerable(a.ID(), ss.Meta().Kind)
+	if cur, ok := l.cur.Load(call.Agent); ok {
+		in := cur.(agent.Input)
+		if in.Personal != "" && (in.Session == "" || in.Session == ss.ID()) {
+			if source, ok := kernel.Lookup[PrivateContext](l.c, PrivateContextKey); ok {
+				visible = slices.DeleteFunc(visible, func(t *tools.Tool) bool { return source.HideTool(in, t.Name) })
+			}
+		}
+	}
+	_, deferred, _ := tiers(visible, a.Spec().AlwaysLoad)
 	if len(deferred) == 0 {
 		return tools.Text("There are no more tools to load: every tool you have is already loaded."), nil
 	}
@@ -484,37 +524,62 @@ func (l *loop) runSearch(_ context.Context, call tools.Call) (tools.Result, erro
 		limit = searchDefaultLimit
 	}
 	limit = min(limit, searchMaxLimit)
-	var found []*tools.Tool
+	var found, alternatives []*tools.Tool
+	ambiguous := false
+	via := tools.ViaSearch
 	if sel, ok := strings.CutPrefix(q, "select:"); ok {
+		via = tools.ViaSelect
 		want := map[string]bool{}
 		for _, n := range strings.Split(sel, ",") {
 			want[strings.TrimSpace(n)] = true
 		}
 		for _, t := range deferred {
-			if want[t.Name] {
+			if want[t.Name] && len(found) < limit {
 				found = append(found, t)
 			}
 		}
 	} else {
-		for _, h := range tools.NewIndex(deferred).Search(q, limit) {
+		hits := l.toolsReg.Search(deferred, q, max(limit, 2))
+		// Compare the runner-up even when the model asks for only one
+		// result. A group-only hit is weak even without a runner-up.
+		ambiguous = len(hits) > 0 && (hits[0].Score < 0.1 || len(hits) > 1 && hits[1].Score >= 0.9*hits[0].Score)
+		hits = hits[:min(limit, len(hits))]
+		if (args.Limit > 0 && args.Limit <= 3) || (len(hits) == 1 && hits[0].Tool.Name == q) {
+			via = tools.ViaSelect
+		}
+		// Ambiguous queries retain a shortlist. For the tail, show names
+		// instead of complete schemas, with an exact path back to them.
+		room := 1024
+		for i, h := range hits {
+			n := tools.SchemaTokens([]*tools.Tool{h.Tool})
+			if args.Limit <= 0 && i > 0 && (len(alternatives) > 0 || n > room || i >= 3 || h.Score*3 < hits[0].Score) {
+				alternatives = append(alternatives, h.Tool)
+				continue
+			}
+			room -= n
 			found = append(found, h.Tool)
 		}
 	}
 	if len(found) == 0 {
 		return tools.Text(fmt.Sprintf("No tools matched %q. Try other words, or an empty query for the list of tool groups.", q)), nil
 	}
-	names := make([]string, 0, len(found))
 	hits := make([]SearchHit, 0, len(found))
 	var b strings.Builder
 	b.WriteString("Loaded these tools. Call one with " + CallToolName + " {\"name\": \"<tool>\", \"arguments\": {...}} " +
 		"(or directly if it is in your tools); its arguments must match the parameters below.\n")
 	for _, t := range found {
-		names = append(names, t.Name)
 		h := SearchHit{Name: t.Name, Group: tools.GroupOf(t), Description: tools.OneLine(t.Description)}
 		hits = append(hits, h)
 		fmt.Fprintf(&b, "\n- %s [%s]: %s\n", h.Name, h.Group, definition(t))
 	}
-	if _, err := tools.MarkLoaded(ss, call.Agent, names, tools.ViaSearch); err != nil {
+	if len(alternatives) > 0 {
+		var more []string
+		for _, alt := range alternatives {
+			more = append(more, alt.Name)
+		}
+		b.WriteString("\nOther matches (load with tool_search query=select:<name>): " + strings.Join(more, ", "))
+	}
+	if err := tools.MarkDefinitions(ss, call.Agent, found, via, ambiguous); err != nil {
 		return tools.Errorf("could not load the tools: %v", err), nil
 	}
 	return tools.Result{Content: strings.TrimRight(b.String(), "\n"), Data: hits}, nil

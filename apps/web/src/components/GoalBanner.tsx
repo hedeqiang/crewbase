@@ -23,8 +23,7 @@ export function fmtElapsed(sec: number): string {
   return rm ? `${h}h ${rm}m` : `${h}h`;
 }
 
-export function goalProgressPct(g: Goal): number {
-  if (g.status === "complete") return 100;
+export function goalBudgetPct(g: Goal): number {
   const ratios: number[] = [];
   if (g.maxRounds > 0) ratios.push(g.rounds / g.maxRounds);
   if (g.budget?.maxUsd && g.budget.maxUsd > 0) ratios.push((g.spentUsd ?? 0) / g.budget.maxUsd);
@@ -83,7 +82,7 @@ export function GoalBanner({ sessionId, agentId }: { sessionId: string; agentId?
   }
 
   const tone = goalTone(goal);
-  const pct = goalProgressPct(goal);
+  const budgetPct = goalBudgetPct(goal);
   const doneSet = new Set((goal.completedCriteria ?? []).map((c) => c.trim().toLowerCase()));
   const criteria = goal.criteria ?? [];
   const doneCount = criteria.filter((c) => doneSet.has(c.trim().toLowerCase())).length;
@@ -126,6 +125,7 @@ export function GoalBanner({ sessionId, agentId }: { sessionId: string; agentId?
               <span className="gbar-title" title={goal.objective}>
                 {goal.objective}
               </span>
+              {goal.evidence?.length ? <span className="pill ok">{t("verify.machine")}</span> : null}
               {goal.verified && <span className="pill ok">{t("goal.verified")}</span>}
             </div>
             <div className="gbar-stats">
@@ -148,11 +148,12 @@ export function GoalBanner({ sessionId, agentId }: { sessionId: string; agentId?
                   {goal.budget?.maxMinutes ? ` / ${goal.budget.maxMinutes}m` : ""}
                 </span>
               )}
+              <span title={t("goal.budgetHint")}>{t("goal.budgetUsed", { pct: budgetPct })}</span>
               {criteria.length > 0 && <span>{t("goal.criteriaStat", { done: doneCount, total: criteria.length })}</span>}
             </div>
-            <div className="gbar-prog" aria-hidden>
-              <div className="gbar-bar" style={{ width: `${pct}%` }} />
-            </div>
+            {criteria.length > 0 && <div className="gbar-prog" aria-hidden>
+              <div className="gbar-bar" style={{ width: `${(doneCount / criteria.length) * 100}%` }} />
+            </div>}
           </div>
           <div className="gbar-acts">
             {needsReauth && desktopTier && (

@@ -14,7 +14,8 @@ import (
 // turn is stopped.
 func blockTool(e *env) (started, stopped chan struct{}) {
 	started, stopped = make(chan struct{}, 4), make(chan struct{}, 4)
-	e.tools.Register(e.h.Root(), &tools.Tool{Name: "block", Execute: func(ctx context.Context, _ tools.Call) (tools.Result, error) {
+	// Model a hanging read. It does not change state and is safe to retry.
+	e.tools.Register(e.h.Root(), &tools.Tool{Name: "block", Category: tools.CategoryRead, Execute: func(ctx context.Context, _ tools.Call) (tools.Result, error) {
 		started <- struct{}{}
 		<-ctx.Done()
 		stopped <- struct{}{}

@@ -108,6 +108,15 @@ export type TurnPart =
   /** images / a video it generated (features/media): the answer itself */
   | { k: "media"; id: string; m: MediaItem };
 
+export interface Verification {
+  unconfirmed?: string[];
+  evidence?: string[];
+  missing?: string[];
+  stale?: string[];
+  passed: boolean;
+  canRecheck?: boolean;
+}
+
 /** What a finished turn used, on the last reply of the turn. */
 export interface TurnStats {
   steps: TurnStep[];
@@ -118,7 +127,7 @@ export type MediaItem = Extract<FeedItem, { k: "media" }>;
 
 export type FeedItem = (
   | { k: "time"; id: string; time: string }
-  | { k: "user"; id: string; seq: number; text: string; from?: string; time: string; to?: string; receipts?: ChannelReceipt[]; attachments?: Attachment[]; reply?: Quote; use?: { kind: string; name: string }[] }
+  | { k: "user"; id: string; seq: number; checks?: string[]; recheck?: boolean; joined?: boolean; text: string; from?: string; time: string; to?: string; receipts?: ChannelReceipt[]; attachments?: Attachment[]; reply?: Quote; use?: { kind: string; name: string }[] }
   | {
       k: "agent";
       id: string;
@@ -190,7 +199,7 @@ export type FeedItem = (
       authorized?: boolean;
       time: string;
     }
-  | { k: "sys"; id: string; tone: "info" | "error" | "muted" | "topic"; text: string; key?: string; vars?: Record<string, string> }
+  | { k: "sys"; id: string; verification?: Verification; from?: number; turnInput?: string; ended?: string; tone: "info" | "error" | "muted" | "topic"; text: string; key?: string; vars?: Record<string, string> }
   /** Images / a video an agent generated (features/media). */
   | {
       k: "media";
@@ -343,7 +352,7 @@ function parseBg(from: BgKind, text: string, tasks: Map<string, { task: string; 
   return { kind: from, ok: !/失败|failed|timed out|exited\s+[1-9]/i.test(first), title: head, body: cleanJobBody(body) };
 }
 
-export type ReceiptState = "unconfirmed" | "queued" | "accepted" | "running" | "waiting" | "completed" | "failed" | "cancelled" | "interrupted" | "rejected";
+export type ReceiptState = "unconfirmed" | "queued" | "accepted" | "running" | "waiting" | "completed" | "failed" | "blocked" | "incomplete" | "refused" | "cancelled" | "interrupted" | "rejected";
 export type ChannelReceipt = { agent: string; status: ReceiptState };
 type ReceiptRow = { agent: string; input: string; seq: number; index: number };
 
@@ -662,7 +671,7 @@ function advanceState(
   const receipt = (agent: string, input: string, status: ReceiptState, joined?: string) => {
     const rows = st.receiptRows.get(input);
     if (!rows || rows[0].agent !== agent) return;
-    const done = status === "completed" || status === "failed" || status === "cancelled" || status === "rejected";
+    const done = ["completed", "failed", "blocked", "incomplete", "refused", "cancelled", "rejected"].includes(status);
     for (const row of rows) {
       // Removing a finished approval card may have shifted the user's row.
       if (st.rawItems[row.index]?.id !== String(row.seq)) row.index = st.rawItems.findIndex((it) => it.id === String(row.seq));
@@ -800,7 +809,8 @@ function advanceState(
             receipts.push({ agent, status: running ? "running" : d.also?.length ? "unconfirmed" : "accepted" });
           }
         }
-        push({ k: "user", id, seq: e.seq, receipts: receipts.length ? receipts : undefined, text: d.text ?? "", from: d.from, time: e.time, to: d.to, attachments: d.attachments, reply: d.reply?.seq ? d.reply : undefined, use: Array.isArray(d.use) && d.use.length ? d.use.map((u: { kind?: unknown; name?: unknown }) => ({ kind: String(u.kind), name: String(u.name) })) : undefined }, e.time);
+        const checks = [...(Array.isArray(d.acceptanceCriteria) ? d.acceptanceCriteria : []), ...(Array.isArray(d.deliverables) ? d.deliverables : [])].filter((c) => typeof c === "string");
+        push({ k: "user", id, seq: e.seq, checks: checks.length ? checks : undefined, recheck: d.recheck || undefined, joined: d.joined || undefined, receipts: receipts.length ? receipts : undefined, text: d.text ?? "", from: d.from, time: e.time, to: d.to, attachments: d.attachments, reply: d.reply?.seq ? d.reply : undefined, use: Array.isArray(d.use) && d.use.length ? d.use.map((u: { kind?: unknown; name?: unknown }) => ({ kind: String(u.kind), name: String(u.name) })) : undefined }, e.time);
         for (const { agent } of receipts) {
           const input = d.inputs[agent];
           track(input, { agent, input, seq: e.seq, index: st.rawItems.length - 1 });
@@ -1084,8 +1094,8 @@ function advanceState(
         const turn = st.turns.get(ag);
         const input = d.input ?? turn?.input;
         const failed = ["failed", "blocked", "incomplete", "refused"].includes(d.status);
-        const state = failed ? "failed" : ["waiting_user", "waiting_approval"].includes(d.status) ? "waiting" : d.status;
-        if (input && ["completed", "failed", "cancelled", "interrupted", "rejected", "waiting"].includes(state)) receipt(ag, input, state);
+        const state = ["waiting_user", "waiting_approval"].includes(d.status) ? "waiting" : d.status;
+        if (input && ["completed", "failed", "blocked", "incomplete", "refused", "cancelled", "interrupted", "rejected", "waiting"].includes(state)) receipt(ag, input, state);
         st.turns.delete(ag);
         if (turn?.lastRef) {
           const tu = cowTurnById(turn.lastRef.turnId);
@@ -1113,8 +1123,12 @@ function advanceState(
             }
           }
         }
-        if (failed) {
-          push({ k: "sys", id, tone: "error", text: d.error ?? "", key: "chat.turnFailed", vars: { error: d.error ?? "" } }, e.time);
+        if (d.verification && (d.status === "blocked" || d.status === "completed")) {
+          push({ k: "sys", id, tone: d.verification.passed ? "info" : "error", verification: d.verification, turnInput: input, ended: e.time, from: turn?.from, text: d.error ?? "" }, e.time);
+          if (turn?.from !== undefined && !turn.lastRef) cowRecord("lastTurn")[ag] = { item: id, from: turn.from };
+        } else if (failed) {
+          const key = d.status === "blocked" ? "chat.turnBlocked" : d.status === "incomplete" ? "chat.turnIncomplete" : d.status === "refused" ? "chat.turnRefused" : "chat.turnFailed";
+          push({ k: "sys", id, tone: "error", text: d.error ?? "", key, vars: { error: d.error ?? "" } }, e.time);
           // a failed turn can be retried from its first message (when it has
           // no reply to regenerate, the error row offers it)
           if (turn?.from !== undefined && !turn.lastRef) cowRecord("lastTurn")[ag] = { item: id, from: turn.from };

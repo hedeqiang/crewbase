@@ -146,7 +146,7 @@ func writeBrief(ctx context.Context, c *kernel.Context, llms *llm.Registry, a *a
 		if !found {
 			continue
 		}
-		if err := briefWith(ctx, ad, ref, a); err != nil {
+		if err := briefWith(ctx, llm.Auxiliary(c, ad, "agent-brief", a.ID(), ""), ref, a); err != nil {
 			last = err
 			c.Log().Info("agent brief: model failed, trying the next", "agent", a.ID(), "model", ref.String(), "err", err)
 			continue

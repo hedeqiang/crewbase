@@ -21,6 +21,7 @@ const EXTRA: Record<string, string> = {
 
 /** Tool literals whose name is not a built-in one: file → the Name expression. */
 const DYNAMIC: Record<string, string> = {
+  "features/skills/catalog.go: sk.Name": "local skill metadata for keyword lookup, never registered as a tool",
   "features/compaction/items.go: t.Name": "looks up the group of a tool that already exists",
   "features/computertools/native.go: ToolNative": "listed in EXTRA",
   "features/media/tools.go: name": "listed in EXTRA",

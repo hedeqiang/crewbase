@@ -5,8 +5,10 @@ import (
 	"strings"
 
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/attachments"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -56,6 +58,7 @@ type sendBody struct {
 // agent; Text unset regenerates (that message and the ones after it are
 // sent again as they were), Text set edits it (only it is sent, edited).
 type resendBody struct {
+	Recheck    bool    `json:"recheck,omitempty"` // Seq names the latest turn/end when true
 	Remote     string  `json:"remote,omitempty"`
 	Session    string  `json:"session"`
 	Seq        int64   `json:"seq"`
@@ -73,7 +76,7 @@ func (h *handlers) validateSend(r *gateway.Request) error {
 	if strings.TrimSpace(b.Text) == "" && len(b.Attachments) == 0 && len(b.Use) == 0 {
 		return gateway.BadRequest("text is required")
 	}
-	if err := agent.CheckRequirements(b.AcceptanceCriteria, b.Deliverables); err != nil {
+	if err := agentloop.ValidateChecks(b.AcceptanceCriteria, b.Deliverables); err != nil {
 		return gateway.BadRequest("%v", err)
 	}
 	if _, err := session.CleanUse(b.Use); err != nil {
@@ -251,6 +254,9 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 }
 
 func (h *handlers) rewindAndResend(a *agent.Agent, r *gateway.Request, ss *session.Session, b resendBody, owner bool) (any, error) {
+	if b.Recheck {
+		return h.recheck(a, r, ss, b)
+	}
 	events := ss.Events()
 	if b.Seq <= session.CompactedUpto(events, a.ID()) {
 		return nil, gateway.Conflict("that part of the conversation was compacted into a summary and cannot be resent")
@@ -262,10 +268,52 @@ func (h *handlers) rewindAndResend(a *agent.Agent, r *gateway.Request, ss *sessi
 		}
 		return m, true
 	}
+	// Before checks were stored on messages, their original queue events
+	// held the task contract. Recover only constraints, never grants.
+	var queued map[string]agent.Input
+	recoverChecks := func(m *session.UserMessage) bool {
+		if m.ChecksKnown || len(m.AcceptanceCriteria)+len(m.Deliverables) > 0 {
+			return true
+		}
+		if m.InputID == "" {
+			return false
+		}
+		if queued == nil {
+			queued = make(map[string]agent.Input)
+			for _, e := range events {
+				if e.Type != session.TypeInputQueued || e.Agent != a.ID() {
+					continue
+				}
+				var in agent.Input
+				if e.Decode(&in) == nil && in.Session == ss.ID() && in.Agent == a.ID() {
+					queued[in.ID] = in
+				}
+			}
+		}
+		in, ok := queued[m.InputID]
+		if ok {
+			m.AcceptanceCriteria, m.Deliverables, m.Mode = in.AcceptanceCriteria, in.Deliverables, in.Mode
+		}
+		return ok
+	}
 	var ins []agent.Input
 	found := false
 	for _, e := range session.Visible(events, a.ID()) {
 		if e.Seq < b.Seq {
+			continue
+		}
+		// Rewinding a chat cannot rewind deliveries. Don't discard the
+		// receipt and ask a model to carry out the same operation again.
+		if e.Agent == a.ID() && e.Type == session.TypeToolResult {
+			var result session.ToolResultData
+			if e.Decode(&result) == nil && !result.Denied && !result.Parked {
+				switch result.Category {
+				case tools.CategoryPublish, tools.CategoryPayment, tools.CategoryPush, tools.CategorySpend:
+					return nil, gateway.Conflict("此轮已有外部操作，请先核对结果，再用新消息补充要求。")
+				}
+			}
+		}
+		if b.Text != nil && found {
 			continue
 		}
 		m, ok := mine(e)
@@ -286,10 +334,24 @@ func (h *handlers) rewindAndResend(a *agent.Agent, r *gateway.Request, ss *sessi
 				return nil, gateway.Conflict("SSH workspace disconnected")
 			}
 		}
-		ins = append(ins, agent.Input{Remote: b.Remote, Text: m.Text, From: m.From, Attachments: m.Attachments, Use: m.Use})
-		if b.Text != nil {
-			break // edit: only the edited message is sent; later ones are dropped
+		if m.Recheck {
+			return nil, gateway.Conflict("补验操作不能重新执行，请先核对结果。")
 		}
+		if !recoverChecks(&m) {
+			return nil, gateway.Conflict("原消息缺少可恢复的验收记录，请用新消息明确要求。")
+		}
+		if err := agent.CheckRequirements(m.AcceptanceCriteria, m.Deliverables); err != nil {
+			return nil, gateway.BadRequest("%v", err)
+		}
+		// Resolve picked instructions again under current access rules.
+		use, err := session.CleanUse(m.Use)
+		if err != nil {
+			return nil, gateway.BadRequest("%v", err)
+		}
+		ins = append(ins, agent.Input{
+			Remote: b.Remote, Text: m.Text, From: m.From, Attachments: m.Attachments, Use: use, Reply: m.Reply,
+			AcceptanceCriteria: m.AcceptanceCriteria, Deliverables: m.Deliverables, Mode: m.Mode,
+		})
 	}
 	if !found {
 		return nil, gateway.BadRequest("seq is not a message to this agent that it still sees")

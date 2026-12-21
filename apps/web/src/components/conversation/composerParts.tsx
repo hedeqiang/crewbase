@@ -253,7 +253,8 @@ export function QueueStack({ agent, session, busy }: { agent: AgentView; session
       </div>
       {items.map((q) => {
         const at = all.findIndex((x) => x.id === q.id);
-        const joining = !q.queue && busy;
+        const canSteer = busy && !q.acceptanceCriteria?.length && !q.deliverables?.length;
+        const joining = !q.queue && canSteer;
         return (
           <div className="qsrow" key={q.id}>
             <span className="qstx">{q.text || t("qs.attach")}</span>
@@ -267,7 +268,7 @@ export function QueueStack({ agent, session, busy }: { agent: AgentView; session
                 <button className="ix" type="button" disabled={at >= all.length - 1} aria-label={t("qs.down")} title={t("qs.down")} onClick={() => act(API.moveInput(agent.id, q.id, 1))}>
                   <ChevronDown size={14} />
                 </button>
-                {busy && (
+                {canSteer && (
                   <button
                     className="btn sm qssteer"
                     type="button"
