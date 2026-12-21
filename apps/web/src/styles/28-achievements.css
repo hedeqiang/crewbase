@@ -428,9 +428,6 @@ button.ach-titlechip:hover { color: var(--text); border-color: var(--border2); }
 .ach-pinchip b { font-size: var(--fs-12); font-weight: 600; }
 .ach-pinchip .g > span { font-size: var(--fs-11); color: var(--muted); }
 
-/* Sidebar unread dot + MeMenu compact rank row */
-.ldesk .ach-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--tier-3-ring); margin-left: auto; flex: none; }
-
 /* Upgraded Agent Profile tier marks */
 .apf-mark.t-1 { background: var(--tier-1-soft); color: var(--tier-1-ink); }
 .apf-mark.t-2 { background: var(--tier-2-soft); color: var(--tier-2-ink); }

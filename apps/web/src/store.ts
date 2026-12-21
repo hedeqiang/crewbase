@@ -172,8 +172,6 @@ export interface State {
   memoryTick: number;
   /** Bumped on SSE "achievement.unlocked" */
   achTick: number;
-  /** Unread newly unlocked achievements for sidebar indicator */
-  achUnread: number;
   /** Queued celebration toasts for newly unlocked / upgraded badges */
   achToasts: { key: string; event: AchievementUnlockEvent }[];
   /** Bumped on SSE "heartbeat.changed" */
@@ -361,7 +359,6 @@ let state: State = {
   scheduleTick: 0,
   memoryTick: 0,
   achTick: 0,
-  achUnread: 0,
   achToasts: [],
   heartbeatTick: 0,
   nudges: [],
@@ -1590,7 +1587,6 @@ export function connectEvents() {
       const nextToasts = inDnd ? s.achToasts : [...s.achToasts.slice(-4), { key, event: d }];
       return {
         achTick: s.achTick + 1,
-        achUnread: s.view === "desk" && s.desk === "achievements" ? 0 : s.achUnread + 1,
         achToasts: nextToasts,
       };
     });

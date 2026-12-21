@@ -117,7 +117,6 @@ export function AchievementsPage() {
         setErr("");
         if (scope === "global" && r.unread > 0) {
           void AchievementsAPI.markSeen();
-          setState({ achUnread: 0 });
         }
       },
       (e) => n === seq.current && setErr(errMsg(e)),

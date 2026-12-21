@@ -47,7 +47,7 @@ import { RowMenuButton, RowMenuHost, openAddToFolder, openNewFolder, openRowMenu
 import { Popover, useMenu } from "./Popover";
 import { keyLabel } from "../shortcuts";
 import { useDesktopUpdate } from "../updates";
-import { DESK } from "./settings/nav";
+import { SIDEBAR_DESK } from "./settings/nav";
 import { errMsg } from "../lib/errors";
 import { openApproval } from "./conversation/topicCard";
 
@@ -194,7 +194,6 @@ export function SessionList() {
   const view = useStore((s) => s.view);
   const addonUpdates = useStore((s) => s.addonUpdates);
   const deskPage = useStore((s) => s.desk);
-  const achUnread = useStore((s) => s.achUnread);
   const manage = useStore((s) => s.tier === "desktop");
   const connected = useStore((s) => s.connected);
   const profile = useStore((s) => s.profile);
@@ -599,11 +598,10 @@ export function SessionList() {
       <UpdatePillSlot />
       {manage && (
       <nav className="ldesk" aria-label={t("desk.title")}>
-        {DESK.map((d) => (
+        {SIDEBAR_DESK.map((d) => (
           <button key={d.id} type="button" className="dk" aria-current={view === "desk" && deskPage === d.id} onClick={() => openDesk(d.id)}>
             {d.icon}
             <span className="nm">{t(d.title)}</span>
-            {d.id === "achievements" && achUnread > 0 && <span className="ach-dot" aria-hidden />}
           </button>
         ))}
       </nav>
