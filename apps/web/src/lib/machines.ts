@@ -36,8 +36,33 @@ export function validSSH(m: Extract<Machine, { kind: "ssh" }>) {
     sshAddress(m.address) && (m.port === 0 || validPort(m.port)) && typeof m.dir === "string" && !!m.dir.trim();
 }
 
-export function machineKey(m: Machine): string {
-  return m.kind === "cloud" ? m.address : `ssh:${m.auth ?? "local"}:${m.address}:${m.port}:${m.dir}`;
+type SSHMachine = Extract<Machine, { kind: "ssh" }>;
+export type SSHDirectory = { dir: string; home?: string };
+
+// OpenSSH can pick a nonstandard port from ~/.ssh/config. Only direct
+// connections have a known default. Never rewrite the keychain's raw port.
+function sshEndpoint(m: SSHMachine) {
+  const auth = m.auth ?? "local";
+  return `ssh:${auth}:${m.address}:${m.port || (auth === "local" ? 0 : 22)}`;
+}
+
+function workspaceDir(dir: string, home?: string) {
+  const path = dir.replace(/^~(?=\/|$)/, ".");
+  const absolute = path.startsWith("/") || !!home;
+  const full = home && !path.startsWith("/") ? home + "/" + path : path;
+  // Do not collapse ".." across a possible symlink. Only the server
+  // can tell where such a path leads.
+  const parts = full.split("/").filter((part) => part && part !== ".");
+  return (absolute ? "/" : "./") + parts.join("/");
+}
+
+export function machineKey(m: Machine, home?: string): string {
+  return m.kind === "cloud" ? m.address : `${sshEndpoint(m)}:${workspaceDir(m.dir, home)}`;
+}
+
+export function needsSSHHome(list: Machine[], machine: SSHMachine) {
+  return machine.dir.startsWith("/") && list.some((m) => m.kind === "ssh" && !m.dir.startsWith("/")
+    && sshEndpoint(m) === sshEndpoint(machine));
 }
 
 export function machineURL(m: Machine): string | null {
@@ -51,8 +76,17 @@ export function readMachines(): Machine[] {
   try {
     const parsed = JSON.parse(localStorage.getItem(KEY) || "[]");
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((m) => m && typeof m.address === "string" && typeof m.name === "string" &&
-      (m.kind === "cloud" ? machineURL(m) : m.kind === "ssh" && validSSH(m)));
+    const saved = new Map<string, Machine>();
+    for (const m of parsed) {
+      if (!m || typeof m.address !== "string" || typeof m.name !== "string" ||
+        !(m.kind === "cloud" ? machineURL(m) : m.kind === "ssh" && validSSH(m))) continue;
+      const key = machineKey(m);
+      const previous = saved.get(key);
+      if (!previous || (previous.kind === "ssh" && !previous.login && m.login && m.fingerprint === previous.fingerprint)) {
+        saved.set(key, m);
+      }
+    }
+    return [...saved.values()];
   } catch {
     return [];
   }
@@ -67,11 +101,26 @@ export function writeMachines(next: Machine[]) {
   localStorage.setItem(KEY, JSON.stringify(next.map((m) => m.kind === "ssh" ? sshProfile(m) : m)));
 }
 
-export function rememberMachine(list: Machine[], machine: Machine, replace?: string): Machine[] {
-  return [machine, ...list.filter((m) => machineKey(m) !== machineKey(machine) && machineKey(m) !== replace)];
+export function rememberMachine(list: Machine[], machine: Machine, replace?: string, resolved?: SSHDirectory): Machine[] {
+  // The editor knows the user's spelling, but a reconnect (including in
+  // another window) only knows the directory returned by the SSH server.
+  let saved = machine.kind === "ssh" && resolved ? { ...machine, dir: resolved.dir } : machine;
+  const original = machineKey(machine);
+  const canonical = machineKey(saved);
+  const rest = list.filter((m) => {
+    const key = machineKey(m);
+    if (key === replace || key === original) return false;
+    if (m.kind !== "ssh" || saved.kind !== "ssh") return true;
+    if (key !== canonical && (!resolved?.home || m.fingerprint !== saved.fingerprint || machineKey(m, resolved.home) !== canonical)) return true;
+    // Folding an old alias into a different row is not a request to
+    // forget a saved login. Keep the port with its keychain reference.
+    if (!saved.login && m.login && m.fingerprint === saved.fingerprint) {
+      saved = { ...saved, login: m.login, port: m.port };
+    }
+    return false;
+  });
+  return [saved, ...rest];
 }
-
-type SSHMachine = Extract<Machine, {kind: "ssh"}>;
 
 export function sameEndpoint(a: SSHMachine, b: SSHMachine) {
   return a.address === b.address && a.port === b.port && (a.auth ?? "local") === (b.auth ?? "local")

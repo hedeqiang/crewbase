@@ -2,7 +2,10 @@ import { useEffect, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Laptop, Pencil, Plus, SquareTerminal } from "lucide-react";
 import { API, desktop, mobile } from "../../api";
 import { t } from "../../i18n";
-import { draftKey, sameEndpoint, loopback, machineKey, machineURL, readMachines, rememberMachine, writeMachines, sshProfile, type SSHCredentials, type Machine } from "../../lib/machines";
+import {
+  draftKey, sameEndpoint, loopback, machineKey, machineURL, needsSSHHome, readMachines,
+  rememberMachine, writeMachines, sshProfile, type SSHCredentials, type Machine, type SSHDirectory,
+} from "../../lib/machines";
 import { getSSH, remoteDrafts, setSSH, useSSH } from "../../lib/ssh";
 import { setState, toast, toastError } from "../../store";
 import { viaRelay } from "../../tunnel";
@@ -85,7 +88,8 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
           }
           return;
         }
-        const saved = readMachines().find((m) => m.kind === "ssh" && m.address === binding.address && m.port === binding.port && m.dir === binding.dir && (m.auth ?? "local") === (binding.auth ?? "local"));
+        const key = machineKey({ kind: "ssh", name: "", ...binding });
+        const saved = readMachines().find((m) => machineKey(m) === key);
         setSSH(session, { kind: "ssh", agent, name: saved?.name || "", ...binding });
       } catch { /* Keep the last known target if the daemon is offline. */ }
       finally {
@@ -110,6 +114,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
   const title = [t("run.where"), label, remote?.address || hostname, remote?.dir || (target && location.host)].filter(Boolean).join(" · ");
   const remoteWindow = current === "cloud" && !dt && new URLSearchParams(location.search).get("runOn") === current;
   const rows = screen === "cloud" ? machines.filter((m) => m.kind === "cloud") : machines;
+  const activeKey = remote && !remote.state && remote.id !== stale ? machineKey(remote) : null;
   // The mobile app has its own paired-host picker in the header.
   if (mobile()) return null;
 
@@ -123,7 +128,8 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
     try {
       writeMachines(list);
       setMachines(list.filter((m) => m.kind === "cloud" || canSSH));
-    } catch { toast(t("run.storage"), "error"); }
+      return true;
+    } catch { toast(t("run.storage"), "error"); return false; }
   }
 
   async function remove(forgetOnly: boolean) {
@@ -158,6 +164,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
     setBusy(true);
     setError("");
     try {
+      let resolved: SSHDirectory | undefined;
       if (machine.kind === "ssh") {
         if (!canSSH || locked) { setError(t("run.locked")); return; }
         if (remote && remoteDrafts.has(draftKey(session, remote))) {
@@ -169,8 +176,9 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
           credentials = { ...credentials, expectedDir: remote.dir };
         }
         if (remote && stale !== remote.id && !await confirmTerminalExit(remote, session)) return;
-        const binding = await API.connectSSH(agent, session, machine, credentials);
+        const binding = await API.connectSSH(agent, session, machine, credentials, needsSSHHome(readMachines(), machine));
         if ("verifyHost" in binding) return binding;
+        resolved = binding;
         machine = { ...machine, fingerprint: binding.fingerprint, login: binding.login };
         setSSH(session, { ...machine, ...binding, agent });
         showFiles();
@@ -188,15 +196,17 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
         tab.location.replace(url);
       }
       const before = readMachines();
-      const next = rememberMachine(before, machine, editor?.saved && machineKey(editor.saved));
-      persist(next);
-      for (const old of before) {
-        if (old.kind === "ssh" && old.login && !next.some((m) => m.kind === "ssh" && m.login === old.login)) {
-          try { await API.forgetSSH(agent, session, old); }
-          catch { toast(t("run.keychainDelete"), "error"); }
-        }
-      }
+      const next = rememberMachine(before, machine, editor?.saved && machineKey(editor.saved), resolved);
+      const stored = persist(next);
       edit(null);
+      if (!stored) return;
+      const kept = new Set(next.map((m) => m.kind === "ssh" && m.login));
+      for (const old of before) {
+        if (old.kind !== "ssh" || !old.login || kept.has(old.login)) continue;
+        kept.add(old.login);
+        try { await API.forgetSSH(agent, session, old); }
+        catch { toast(t("run.keychainDelete"), "error"); }
+      }
     } catch (e) {
       setError(machine.kind === "ssh" ? loginError((e as Error).message) : t("run.cloudFailed"));
     } finally { setBusy(false); }
@@ -263,7 +273,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
         }}>
         <Icon size={16} /><span className="lbl">{label}{target && <span className="run-host"> · {target}</span>}</span><ChevronDown size={14} />
       </button>
-      <Popover anchor={menu.anchor} open={menu.open} onClose={menu.close} placement="top" width={284} className="run-menu">
+      <Popover anchor={menu.anchor} open={menu.open} onClose={menu.close} placement="top" width={screen === "all" ? 332 : 284} className="run-menu">
         <div onKeyDown={(e) => {
           if (e.key === "Escape" || e.key === "Tab") {
             menu.close();
@@ -299,15 +309,23 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
             <>
               <button type="button" role="menuitem" className="mi run-back" onClick={() => show("main")}><ChevronLeft size={16} />{t(screen === "cloud" ? "run.cloud" : "run.other")}</button>
               {rows.length === 0 && <div className="run-note">{t("run.none")}</div>}
-              {rows.map((m) => (
-                <div className="run-saved" key={machineKey(m)}>
-                  <button type="button" role="menuitem" className="mi" disabled={m.kind === "ssh" && locked} onClick={() => reconnect(m)}>
-                    {m.kind === "ssh" ? <SquareTerminal size={17} /> : <Cloud size={17} />}
-                    <span className="g"><b>{m.name || m.address}</b><span>{m.kind === "cloud" ? m.address : t(authLabels[m.auth ?? "local"]) + " · " + m.address + (m.port ? ":" + m.port : "") + " · " + m.dir}</span></span>
+              {rows.map((m) => {
+                const key = machineKey(m);
+                const active = key === activeKey;
+                const host = m.address + (m.kind === "ssh" && m.port ? ":" + m.port : "");
+                return <div className="run-saved" key={key}>
+                  <button type="button" role="menuitem" className="mi" aria-current={active} disabled={!active && m.kind === "ssh" && locked}
+                    onClick={active ? showFiles : () => reconnect(m)}>
+                    {active ? <span className="ck"><Check size={17} /></span> : m.kind === "ssh" ? <SquareTerminal size={17} /> : <Cloud size={17} />}
+                    <span className="g">
+                      <b title={host}>{m.name || host}</b>
+                      {m.kind === "ssh" ? <span>{t(authLabels[m.auth ?? "local"])}{m.name && " · " + host}</span> : m.name && <span>{host}</span>}
+                      {m.kind === "ssh" && <span className="run-dir" title={m.dir}><bdi dir="ltr">{m.dir}</bdi></span>}
+                    </span>
                   </button>
-                  <button className="ib" type="button" role="menuitem" aria-label={t("common.edit") + " " + m.address} onClick={() => configure(m.kind, m)}><Pencil size={14} /></button>
-                </div>
-              ))}
+                  <button className="ib" type="button" role="menuitem" aria-label={t("common.edit") + " " + m.address + (m.kind === "ssh" ? " " + m.dir : "")} onClick={() => configure(m.kind, m)}><Pencil size={14} /></button>
+                </div>;
+              })}
               <div className="msep" />
               <button type="button" role="menuitem" className="mi" onClick={() => configure("cloud")}><Plus size={16} />{t("run.addCloud")}</button>
               {canSSH && screen === "all" && <button disabled={locked} type="button" role="menuitem" className="mi" onClick={() => configure("ssh")}><Plus size={16} />{t("run.addSSH")}</button>}

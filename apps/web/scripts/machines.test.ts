@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { draftKey, sameEndpoint, sshProfile, cloudOrigin, validSSH, machineKey, machineURL, parsePort, rememberMachine, type Machine } from "../src/lib/machines.ts";
+import {
+  draftKey, sameEndpoint, sshProfile, cloudOrigin, validSSH, machineKey, machineURL,
+  needsSSHHome, parsePort, readMachines, rememberMachine, writeMachines, type Machine,
+} from "../src/lib/machines.ts";
 
 const ssh = { kind: "ssh", address: "dev@build-1", port: 0, dir: "~/app", name: "studio" } as const;
 
@@ -30,6 +33,68 @@ test("saved targets are deduplicated, renameable and keep distinct directories",
   const next = rememberMachine([ssh, other], { ...ssh, name: "new" });
   assert.deepEqual(next.map((m) => m.name), ["new", "studio"]);
   assert.deepEqual(rememberMachine(next, other, machineKey(ssh)), [other]);
+});
+
+test("reconnecting from the live SSH binding reuses the canonical saved workspace", () => {
+  for (const dir of ["~", "~/app", "app/", "./app", "/srv/link/"]) {
+    const request = { ...ssh, dir };
+    const binding = { dir: dir === "~" ? "/home/dev" : "/srv/app", id: "temporary" };
+    const connected = { ...request, dir: binding.dir };
+    let list = rememberMachine([], request, undefined, binding);
+    for (let n = 0; n < 3; n++) {
+      list = rememberMachine(list, connected, undefined, binding);
+      list = rememberMachine(list, request, undefined, binding);
+    }
+    assert.deepEqual(list, [connected]);
+  }
+});
+
+test("legacy aliases merge on reconnect from either row using the server's home", () => {
+  const old = { ...ssh, auth: "password", login: "A".repeat(26), fingerprint: "SHA256:" + "B".repeat(43) } as const;
+  const current = { ...old, dir: "/home/dev/app" };
+  const others = [
+    { ...old, dir: "~/other" }, { ...old, dir: "/opt/app" }, { ...old, dir: "~/link/../app" },
+    { ...old, address: "other@build-1" }, { ...old, port: 2222 }, { ...old, auth: "key" as const },
+    { ...old, fingerprint: "SHA256:" + "C".repeat(43) },
+  ];
+  const list = [current, old, ...others];
+  assert.equal(needsSSHHome(list, current), true);
+  assert.equal(needsSSHHome([current], current), false);
+  assert.equal(needsSSHHome(list, old), false);
+  assert.deepEqual(rememberMachine(list, current, undefined, { dir: current.dir }), list);
+  assert.deepEqual(rememberMachine(list, current, undefined, { dir: current.dir, home: "/home/dev" }), [current, ...others]);
+  assert.deepEqual(rememberMachine([old, current], old, undefined, { dir: current.dir }), [current]);
+});
+
+test("direct default port and directory spelling are normalized only for the saved list", () => {
+  const direct = { ...ssh, auth: "password" as const };
+  assert.equal(machineKey(direct), machineKey({ ...direct, port: 22, dir: "./app/" }));
+  assert.notEqual(machineKey(ssh), machineKey({ ...ssh, port: 22 }));
+  assert.notEqual(machineKey(ssh), machineKey({ ...ssh, dir: "/app" }));
+  assert.equal(machineKey({ ...ssh, dir: "~" }, "/"), machineKey({ ...ssh, dir: "/" }));
+  assert.equal(machineKey({ ...ssh, dir: "~/app" }, "/home/dev"), machineKey({ ...ssh, dir: "/home/dev/app/" }));
+});
+
+test("duplicate history retains a pinned keychain reference without persisting an SSH session", (ctx) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  let data = "";
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: () => data, setItem: (_: string, value: string) => { data = value; } },
+  });
+  ctx.after(() => {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  const current = { ...ssh, auth: "key", port: 22, fingerprint: "SHA256:" + "B".repeat(43), dir: "/home/dev/app" } as const;
+  const old = { ...current, port: 0, login: "A".repeat(26), dir: "~/app" };
+  const other = { ...ssh, dir: "/other" };
+  writeMachines([current, { ...current, dir: "./app/" }, old, other]);
+  assert.deepEqual(readMachines(), [current, old, other]);
+  const binding = { dir: current.dir, id: "session-only", home: "/home/dev" };
+  writeMachines(rememberMachine(readMachines(), current, undefined, binding));
+  assert.deepEqual(readMachines(), [{ ...old, dir: current.dir }, other]);
+  assert.doesNotMatch(data, /session-only|"home"/);
 });
 
 test("SSH profiles preserve the login method without persisting credentials", () => {

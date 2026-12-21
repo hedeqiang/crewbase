@@ -9,6 +9,7 @@
 .run-menu .mi.run-back { color: var(--muted); font-size: var(--fs-13); }
 .run-saved { display: flex; align-items: center; gap: 4px; }
 .run-saved .mi { min-width: 0; }
+.run-saved .run-dir { direction: rtl; text-align: left; }
 .run-saved .ib { flex: none; }
 .run-note { color: var(--muted); font-size: var(--fs-13); line-height: 1.55; padding: 6px 10px 10px; }
 .machine-dialog form { padding: 22px; display: flex; flex-direction: column; gap: 14px; }

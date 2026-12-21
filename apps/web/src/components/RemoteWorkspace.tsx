@@ -206,7 +206,7 @@ function Workspace({ remote, session, visible, full, setFull }: Props) {
       const machine = { ...sshProfile(remote), dir: cwd };
       const binding = await API.changeSSHRoot(remote, session, cwd);
       setSSH(session, { ...machine, ...binding, agent: remote.agent });
-      writeMachines(rememberMachine(readMachines(), machine));
+      writeMachines(rememberMachine(readMachines(), machine, undefined, binding));
     });
   }
 

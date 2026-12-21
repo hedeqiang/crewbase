@@ -171,12 +171,19 @@ func TestPasswordWorkspace(t *testing.T) {
 	if _, err := connect("not-valid"); err == nil || strings.Contains(err.Error(), "not-valid") {
 		t.Fatal("wrong password accepted or echoed")
 	}
+	target.ResolveHome = true
+	target.Home = "/not-the-servers-home"
 	bound, err := connect(password)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if bound.Home != "/" || bound.ResolveHome {
+		t.Fatalf("expected the SFTP starting directory, got %q", bound.Home)
+	}
+	target.ResolveHome = false
+	target.Home = ""
 	next, err := s.ChangeRoot(t.Context(), "agent", "session", bound.ID, "/")
-	if err != nil || next.ID == bound.ID || next.Auth != "password" {
+	if err != nil || next.ID == bound.ID || next.Auth != "password" || next.Home != "" {
 		t.Fatal(next, err)
 	}
 	if attempts.Load() != 2 {

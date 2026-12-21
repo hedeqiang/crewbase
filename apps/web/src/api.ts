@@ -179,8 +179,8 @@ export const API = {
     }),
   currentSSH: (id: string, session: string) =>
     api<Omit<Remote, "agent" | "kind" | "name">>("POST", `/api/agents/${enc(id)}/ssh`, { session, action: "current" }),
-  connectSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>, credentials?: SSHCredentials) =>
-    api<Omit<Remote, "agent" | "kind" | "name"> | HostChallenge>("POST", `/api/agents/${enc(id)}/ssh`, { ...machine, credentials, session, action: "connect" }),
+  connectSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>, credentials?: SSHCredentials, resolveHome?: boolean) =>
+    api<(Omit<Remote, "agent" | "kind" | "name"> & { home?: string }) | HostChallenge>("POST", `/api/agents/${enc(id)}/ssh`, { ...machine, credentials, session, resolveHome, action: "connect" }),
   sshDraft: (remote: Remote, session: string, tab: string, draft?: RemoteDraft | null) =>
     api<RemoteDraft | null>("POST", `/api/agents/${enc(remote.agent)}/ssh`, { session, id: remote.id, action: draft === undefined ? "get-draft" : "set-draft", tab, draft }),
   forgetSSH: (id: string, session: string, machine: Extract<Machine, { kind: "ssh" }>) =>

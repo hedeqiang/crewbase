@@ -31,6 +31,9 @@ type Target struct {
 	Address     string `json:"address"`
 	Port        int    `json:"port"`
 	Dir         string `json:"dir"`
+	// Only requested when migrating older, home-relative saved workspaces.
+	ResolveHome bool   `json:"resolveHome,omitempty"`
+	Home        string `json:"home,omitempty"`
 }
 
 type workspace struct {
@@ -298,6 +301,7 @@ func (s *Service) ChangeRoot(ctx context.Context, agent, session, id, dir string
 
 func (w *workspace) prepare(ctx context.Context, session, expectedDir string) error {
 	t := w.Target
+	t.Home = ""
 	if t.Dir == "" || t.Dir == "~" {
 		t.Dir = "."
 	}
@@ -321,6 +325,18 @@ func (w *workspace) prepare(ctx context.Context, session, expectedDir string) er
 		}
 		if !fi.IsDir() {
 			return errors.New("expected a remote directory")
+		}
+		// Match old aliases against the SFTP server's actual starting
+		// directory. A failed lookup must not block an otherwise valid login.
+		if t.ResolveHome {
+			t.ResolveHome = false
+			home := dir
+			if t.Dir != "." {
+				home, _ = c.RealPath(".")
+			}
+			if path.IsAbs(home) && !strings.ContainsAny(home, "\x00\r\n") {
+				t.Home = path.Clean(home)
+			}
 		}
 		t.Dir = path.Clean(dir)
 		return nil
