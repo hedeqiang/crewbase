@@ -183,9 +183,7 @@ func TestCSVKeepsCodesAsText(t *testing.T) {
 	}
 }
 
-// A roster exported from a Chinese spreadsheet: the headers are Chinese and
-// the phone numbers are bare digits. Neither may get past AutoMaskPII.
-func TestCSVChineseRosterIsMasked(t *testing.T) {
+func TestCSVChineseRosterPreservesValues(t *testing.T) {
 	svc, err := NewService(t.TempDir(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -198,7 +196,7 @@ func TestCSVChineseRosterIsMasked(t *testing.T) {
 	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "roster", Driver: DriverSQLite, CSVPath: p, AutoMaskPII: true}})
+	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "roster", Driver: DriverSQLite, CSVPath: p}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,17 +204,16 @@ func TestCSVChineseRosterIsMasked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]MaskMode{"姓名": MaskNone, "手机号": MaskPartial, "邮箱": MaskPartial, "身份证号": MaskPartial, "登录密码": MaskRedact, "部门": MaskNone}
 	for _, c := range snap.Tables[0].Columns {
-		if m, ok := want[c.Name]; ok && c.AutoMask != m {
-			t.Errorf("column %s: mask %q, want %q", c.Name, c.AutoMask, m)
+		if (c.Name == "手机号" || c.Name == "联系方式" || c.Name == "身份证号") && c.Type != "TEXT" {
+			t.Errorf("%s: expected TEXT, got %s", c.Name, c.Type)
 		}
 	}
 	res, err := svc.ExecuteQuery(t.Context(), ds.ID, QueryRequest{Query: `SELECT * FROM roster ORDER BY 姓名`}, "user:test", "", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := fmt.Sprint(res.Rows[0]), "[张伟 139****9555 138****8000 z***@example.com 110****234 [REDACTED] 研发部]"; got != want {
+	if got, want := fmt.Sprint(res.Rows[0]), "[张伟 13931689555 13800138000 zhang@example.com 110101199001011234 hunter2 研发部]"; got != want {
 		t.Fatalf("row\n got %s\nwant %s", got, want)
 	}
 }
@@ -271,7 +268,7 @@ func TestCSVCacheFromAnOlderImportIsRebuilt(t *testing.T) {
 	if err := os.WriteFile(p, []byte("联系方式\n13800138000\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "c", Driver: DriverSQLite, CSVPath: p, AutoMaskPII: true}})
+	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "c", Driver: DriverSQLite, CSVPath: p}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +284,7 @@ func TestCSVCacheFromAnOlderImportIsRebuilt(t *testing.T) {
 	_ = os.Chtimes(old, st.ModTime(), st.ModTime())
 
 	res, err := svc.ExecuteQuery(t.Context(), ds.ID, QueryRequest{Query: "SELECT * FROM c"}, "user:test", "", "", "")
-	if err != nil || fmt.Sprint(res.Rows) != "[[138****8000]]" {
+	if err != nil || fmt.Sprint(res.Rows) != "[[13800138000]]" {
 		t.Fatalf("%v, %v", res, err)
 	}
 	if _, err := os.Stat(old); !os.IsNotExist(err) {

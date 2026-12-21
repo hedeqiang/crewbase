@@ -18,7 +18,7 @@ import { SchemaTab } from "./datasources/SchemaTab";
 import { SecurityTab } from "./datasources/SecurityTab";
 import { SemanticsTab } from "./datasources/SemanticsTab";
 import { PANEL_ID, StudioHeader, StudioTabs, tabId } from "./datasources/StudioHeader";
-import { getDraft, patchDraft, resetPlayground, runPlayground, switchQueryTarget } from "./datasources/usePlayground";
+import { clearPlaygroundResult, getDraft, patchDraft, resetPlayground, runPlayground, switchQueryTarget } from "./datasources/usePlayground";
 import { DRIVERS, getTableBlockState, inspectQueryFor, sampleQueryFor, sqlTablePick, usesDatabase, usesIndex, type StudioTab } from "./datasources/util";
 
 type ModalState = { initial: DataSourceView | null; preset: DataSourceDriver };
@@ -113,6 +113,9 @@ export function DataSourcesPage() {
   const patchSource = useCallback(
     async (ds: DataSourceView, patch: Partial<DataSourceView>) => {
       const r = await DataSourcesAPI.update(ds.id, { ...ds, ...patch });
+      if ("allowTables" in patch || "denyTables" in patch || "agents" in patch || "enabled" in patch) {
+        clearPlaygroundResult(ds.id);
+      }
       replaceInList(r.datasource);
       return r.datasource;
     },
@@ -162,6 +165,7 @@ export function DataSourcesPage() {
     if (!(await confirmDialog({ text: t("ds.deleteConfirm", { name: ds.name }), danger: true }))) return;
     try {
       await DataSourcesAPI.remove(ds.id);
+      resetPlayground(ds);
       await loadList("");
     } catch (e) {
       toastError(e);

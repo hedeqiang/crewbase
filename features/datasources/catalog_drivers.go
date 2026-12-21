@@ -120,7 +120,7 @@ func (r catalogReader) sqlCatalog(ctx context.Context, k catalogKey, conn Resolv
 		if primary {
 			tbl.PrimaryKey = append(tbl.PrimaryKey, col)
 		}
-		tbl.Columns = append(tbl.Columns, ColumnSchema{Name: col, PrimaryKey: primary, Type: typ, Comment: description, AutoMask: ResolveMaskMode(cfg, name, col)})
+		tbl.Columns = append(tbl.Columns, ColumnSchema{Name: col, PrimaryKey: primary, Type: typ, Comment: description})
 	}
 	if cfg.Driver == DriverClickHouse {
 		res, err := chDoJSON(ctx, r.svc.chs, conn, chCatalog)

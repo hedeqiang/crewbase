@@ -16,7 +16,7 @@ import (
 )
 
 // LarkRunner abstracts @crewbase/lark's host-managed lark-cli execution
-// so @crewbase/datasources can push masked results directly without copying
+// so @crewbase/datasources can push results directly without copying
 // large row batches through LLM context.
 type LarkRunner interface {
 	Ready() (enabled, installed bool, brand, identity string)
@@ -47,7 +47,7 @@ type LarkBitableTable struct {
 type LarkSendRequest struct {
 	Target string `json:"target"` // "im" | "bitable" | "doc"
 
-	// Source data: either reference a cached masked resultId OR execute a read-only query live.
+	// Source data: either reference a cached resultId OR execute a read-only query live.
 	ResultID     string `json:"resultId,omitempty"`
 	DatasourceID string `json:"datasourceId,omitempty"`
 	Datasource   string `json:"datasource,omitempty"`
@@ -77,19 +77,18 @@ type LarkSendRequest struct {
 }
 
 type LarkSendResult struct {
-	OK             bool     `json:"ok"`
-	Target         string   `json:"target"`
-	URL            string   `json:"url,omitempty"`
-	MessageID      string   `json:"messageId,omitempty"`
-	AppToken       string   `json:"appToken,omitempty"`
-	TableID        string   `json:"tableId,omitempty"`
-	TableName      string   `json:"tableName,omitempty"`
-	DocID          string   `json:"docId,omitempty"`
-	RowsTotal      int      `json:"rowsTotal"`
-	Created        int      `json:"created,omitempty"`
-	Updated        int      `json:"updated,omitempty"`
-	MaskedColumns  []string `json:"maskedColumns,omitempty"`
-	DatasourceName string   `json:"datasourceName,omitempty"`
+	OK             bool   `json:"ok"`
+	Target         string `json:"target"`
+	URL            string `json:"url,omitempty"`
+	MessageID      string `json:"messageId,omitempty"`
+	AppToken       string `json:"appToken,omitempty"`
+	TableID        string `json:"tableId,omitempty"`
+	TableName      string `json:"tableName,omitempty"`
+	DocID          string `json:"docId,omitempty"`
+	RowsTotal      int    `json:"rowsTotal"`
+	Created        int    `json:"created,omitempty"`
+	Updated        int    `json:"updated,omitempty"`
+	DatasourceName string `json:"datasourceName,omitempty"`
 }
 
 func (s *Service) getLark() LarkRunner {
@@ -204,7 +203,7 @@ func (s *Service) ListLarkBitableTables(ctx context.Context, appRef, as string) 
 	return appToken, tables, nil
 }
 
-// SendToLark executes (or reuses a cached masked) query result and delivers it directly
+// SendToLark executes a query or reuses a cached result and delivers it directly
 // to Feishu/Lark IM interactive card, Bitable (create/append/idempotent upsert), or Cloud Doc.
 func (s *Service) SendToLark(ctx context.Context, req LarkSendRequest, actor, agentID, sessionID string) (*LarkSendResult, error) {
 	r := s.getLark()
@@ -216,22 +215,16 @@ func (s *Service) SendToLark(ctx context.Context, req LarkSendRequest, actor, ag
 		return nil, errors.New("lark-cli is not installed or enabled; please enable it in Settings › Extensions")
 	}
 
-	// 1. Resolve masked QueryResult + verify data source policy (including BlockExternalExport!)
+	// 1. Resolve QueryResult + verify data source policy (including BlockExternalExport!)
 	var qr *QueryResult
 	var cfg DataSourceConfig
 	if rid := strings.TrimSpace(req.ResultID); rid != "" {
-		cached, ok := s.cachedResult(rid)
-		if ok {
-			qr = cached
-			s.mu.RLock()
-			if c, exists := s.sources[qr.DatasourceID]; exists {
-				cfg = c
-			}
-			s.mu.RUnlock()
+		qr, cfg = s.cachedResult(rid)
+		if qr != nil {
 			if agentID != "" && !cfg.agentTargetAllowed(qr.Project, qr.Database) {
 				return nil, errors.New("agent is not authorized to export this query target")
 			}
-			if cfg.ID != "" && agentID != "" && !s.CanAgentAccess(agentID, cfg) {
+			if !s.CanAgentAccess(agentID, cfg) {
 				return nil, fmt.Errorf("agent %q is not authorized to access data source %q", agentID, cfg.Name)
 			}
 		}
@@ -255,7 +248,8 @@ func (s *Service) SendToLark(ctx context.Context, req LarkSendRequest, actor, ag
 		if cfg.BlockExternalExport {
 			return nil, fmt.Errorf("external export to Lark/Feishu is disabled by security policy for data source %q", cfg.Name)
 		}
-		qr, err = s.ExecuteQuery(ctx, cfg.ID, QueryRequest{
+		// Run against the same source and export policy we authorized above.
+		qr, err = s.executeSnapshot(ctx, cfg, QueryRequest{
 			Query:    req.Query,
 			Database: req.Database,
 			Project:  req.Project,
@@ -294,7 +288,6 @@ func (s *Service) SendToLark(ctx context.Context, req LarkSendRequest, actor, ag
 		return nil, err
 	}
 	out.DatasourceName = qr.DatasourceName
-	out.MaskedColumns = qr.MaskedColumns
 	return out, nil
 }
 
@@ -313,7 +306,6 @@ func (s *Service) recordLarkAudit(actor, agentID, sessionID string, cfg DataSour
 		"bitableMode":    req.BitableMode,
 		"receiveId":      req.ReceiveID,
 		"rowsTotal":      qr.RowCount,
-		"maskedColumns":  qr.MaskedColumns,
 		"ok":             err == nil,
 	}
 	if out != nil {
@@ -419,9 +411,6 @@ func buildIMCardPayload(title, summary string, qr *QueryResult) map[string]any {
 	metaParts := []string{
 		fmt.Sprintf("**数据源**：%s (`%s`)", qr.DatasourceName, qr.Driver),
 		fmt.Sprintf("**返回**：%d 行", qr.RowCount),
-	}
-	if len(qr.MaskedColumns) > 0 {
-		metaParts = append(metaParts, fmt.Sprintf("**隐私脱敏**：已自动脱敏 %d 列", len(qr.MaskedColumns)))
 	}
 	elements = append(elements, map[string]any{
 		"tag": "note",
@@ -933,9 +922,6 @@ func buildDocMarkdown(title, summary string, qr *QueryResult) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n", title)
 	fmt.Fprintf(&b, "> **数据源**：%s（`%s`） · **导出时间**：%s · **总行数**：%d", qr.DatasourceName, qr.Driver, time.Now().Format("2006-01-02 15:04"), qr.RowCount)
-	if len(qr.MaskedColumns) > 0 {
-		fmt.Fprintf(&b, " · **隐私脱敏**：%s", strings.Join(qr.MaskedColumns, ", "))
-	}
 	b.WriteString("\n\n")
 	if summary != "" {
 		b.WriteString("## 核心结论\n\n")
@@ -1004,11 +990,7 @@ func ParseBitableRef(raw string) (appToken, tableID string) {
 
 func inferBitableFieldTypes(qr *QueryResult) []int {
 	types := make([]int, len(qr.Columns))
-	for ci, col := range qr.Columns {
-		if col.Masked != MaskNone && col.Masked != "" {
-			types[ci] = bitableFieldText
-			continue
-		}
+	for ci := range qr.Columns {
 		nonNull := 0
 		allNum := true
 		allDate := true

@@ -135,7 +135,7 @@ export function resultPage<T>(rows: T[], index: number, size: number) {
 
 export function numericColumns(res: DataSourceQueryResult): number[] {
   return res.columns.flatMap((column, col) => {
-    const exact = exactType.test(column.type ?? "") && (!column.masked || column.masked === "none");
+    const exact = exactType.test(column.type ?? "");
     let found = false;
     for (const row of res.rows) {
       if (row[col] == null) continue;

@@ -8,29 +8,18 @@ import (
 
 // tableRef is one physical table (or view) reference found in a query.
 type tableRef struct {
-	name  string // dotted, unquoted name as written (e.g. "billing.invoices")
-	alias string
-	pos   int // token index of the first name part
-}
-
-// derivedRef is a parenthesised subquery used as a table in a FROM clause.
-type derivedRef struct {
-	open  int // index of the '(' that encloses the subquery
-	alias string
-	cols  []string // optional column alias list: (SELECT ...) AS x(a, b)
+	name string // dotted, unquoted name as written (e.g. "billing.invoices")
+	pos  int    // token index of the first name part
 }
 
 // cteDef is one WITH-clause common table expression.
 type cteDef struct {
 	name                 string
-	cols                 []string
-	open, close          int // body parentheses
 	scopeStart, scopeEnd int // token range in which the name refers to the CTE
 }
 
 // sqlAnalysis is the token-level structure of one validated statement: bracket
-// nesting, table references, derived tables and CTEs. It is shared by the
-// read-only guard (table policy) and result masking (column lineage).
+// nesting, table references and CTEs used to enforce table access.
 type sqlAnalysis struct {
 	toks    []sqlToken
 	match   []int // partner index for ( ) [ ] { }; -1 otherwise
@@ -38,13 +27,11 @@ type sqlAnalysis struct {
 	dialect sqlDialect
 	firstKW string
 
-	refs    []tableRef
-	derived []derivedRef
-	ctes    []cteDef
-	unsure  []string // constructs table extraction could not parse confidently
+	refs   []tableRef
+	ctes   []cteDef
+	unsure []string // constructs table extraction could not parse confidently
 
 	visitedJoin map[int]bool
-	fromTok     map[int]bool // tokens that are table names / aliases in FROM clauses (not columns)
 }
 
 var closingBracket = map[string]string{"(": ")", "[": "]", "{": "}"}
@@ -57,7 +44,6 @@ func analyzeSQL(toks []sqlToken, d sqlDialect, firstKW string) (*sqlAnalysis, er
 		dialect:     d,
 		firstKW:     firstKW,
 		visitedJoin: map[int]bool{},
-		fromTok:     map[int]bool{},
 	}
 	var stack []int
 	for i, tk := range toks {
@@ -137,19 +123,6 @@ func identName(tk sqlToken) string {
 	return tk.raw
 }
 
-func (a *sqlAnalysis) nameList(open int) []string {
-	var out []string
-	if !a.isSym(open, "(") {
-		return out
-	}
-	for k := open + 1; k < a.match[open]; k++ {
-		if a.isName(k) && (a.isSym(k+1, ",") || k+1 == a.match[open]) {
-			out = append(out, identName(a.toks[k]))
-		}
-	}
-	return out
-}
-
 // qualifiedName reads name(.name)* starting at i.
 func (a *sqlAnalysis) qualifiedName(i int) (parts []string, next int) {
 	parts = []string{identName(a.toks[i])}
@@ -187,9 +160,7 @@ func (a *sqlAnalysis) parseCTEs() {
 			parsed := false
 			if a.isName(j) {
 				k := j + 1
-				var cols []string
 				if a.isSym(k, "(") {
-					cols = a.nameList(k)
 					k = a.match[k] + 1
 				}
 				if a.isWord(k, "AS") {
@@ -201,7 +172,7 @@ func (a *sqlAnalysis) parseCTEs() {
 						k++
 					}
 					if a.isSym(k, "(") {
-						c := cteDef{name: identName(a.toks[j]), cols: cols, open: k, close: a.match[k], scopeEnd: end}
+						c := cteDef{name: identName(a.toks[j]), scopeEnd: end}
 						if recursive {
 							c.scopeStart = j
 						} else {
@@ -363,13 +334,12 @@ func (a *sqlAnalysis) collect() {
 	}
 }
 
-func (a *sqlAnalysis) addRef(parts []string, pos int) int {
+func (a *sqlAnalysis) addRef(parts []string, pos int) {
 	name := strings.Join(parts, ".")
 	if a.dialect.dual && len(parts) == 1 && strings.EqualFold(name, "DUAL") {
-		return -1
+		return
 	}
 	a.refs = append(a.refs, tableRef{name: name, pos: pos})
-	return len(a.refs) - 1
 }
 
 // tableNames returns de-duplicated physical table names (CTE references excluded).
@@ -492,8 +462,6 @@ func (a *sqlAnalysis) parseFactor(i, end int) int {
 		return -1
 	}
 	tk := a.toks[i]
-	var setAlias func(string)
-	var setCols func([]string)
 	switch {
 	case a.isSym(i, "("):
 		closeIdx := a.match[i]
@@ -501,12 +469,7 @@ func (a *sqlAnalysis) parseFactor(i, end int) int {
 		for a.isSym(k, "(") {
 			k++
 		}
-		if a.isQueryStart(k) {
-			a.derived = append(a.derived, derivedRef{open: i})
-			di := len(a.derived) - 1
-			setAlias = func(s string) { a.derived[di].alias = s }
-			setCols = func(c []string) { a.derived[di].cols = c }
-		} else {
+		if !a.isQueryStart(k) {
 			// Parenthesised join tree: (a JOIN b ON ...)
 			if r := a.parseFromList(i+1, closeIdx); r < 0 {
 				return -1
@@ -529,29 +492,18 @@ func (a *sqlAnalysis) parseFactor(i, end int) int {
 				a.note("missing table name before %q", tk.raw)
 				return -1
 			}
-			for k := i; k < next; k++ {
-				a.fromTok[k] = true
-			}
-			if ri := a.addRef(parts, i); ri >= 0 {
-				setAlias = func(s string) { a.refs[ri].alias = s }
-			}
+			a.addRef(parts, i)
 			i = next
 		}
 	default:
 		a.note("unsupported table reference %q", tk.raw)
 		return -1
 	}
-	if setAlias == nil {
-		setAlias = func(string) {}
-	}
-	if setCols == nil {
-		setCols = func([]string) {}
-	}
-	return a.parseFactorTail(i, end, setAlias, setCols)
+	return a.parseFactorTail(i, end)
 }
 
 // parseFactorTail consumes alias, column alias list and engine-specific table modifiers.
-func (a *sqlAnalysis) parseFactorTail(i, end int, setAlias func(string), setCols func([]string)) int {
+func (a *sqlAnalysis) parseFactorTail(i, end int) int {
 	aliasSeen := false
 	skipParens := func(k int) int {
 		if a.isSym(k, "(") {
@@ -572,12 +524,9 @@ func (a *sqlAnalysis) parseFactorTail(i, end int, setAlias func(string), setCols
 			switch tk.val {
 			case "AS":
 				if a.isName(i+1) || (i+1 < end && a.toks[i+1].kind == tokString) {
-					a.fromTok[i+1] = true
-					setAlias(identName(a.toks[i+1]))
 					aliasSeen = true
 					i += 2
 					if a.isSym(i, "(") {
-						setCols(a.nameList(i))
 						i = a.match[i] + 1
 					}
 					continue
@@ -641,12 +590,9 @@ func (a *sqlAnalysis) parseFactorTail(i, end int, setAlias func(string), setCols
 		if aliasSeen {
 			return i
 		}
-		a.fromTok[i] = true
-		setAlias(identName(tk))
 		aliasSeen = true
 		i++
 		if a.isSym(i, "(") {
-			setCols(a.nameList(i))
 			i = a.match[i] + 1
 		}
 	}

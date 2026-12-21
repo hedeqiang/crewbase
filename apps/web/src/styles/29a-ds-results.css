@@ -48,8 +48,6 @@
 
 .ds-res-pill.warn { background: var(--amber-soft); color: var(--amber-text); }
 
-.ds-res-pill.ok { background: var(--ok-soft); color: var(--ok-text); }
-
 /* Only the summary is mounted until a result is opened. */
 .ds-turn-link { display: inline-flex; align-items: center; gap: 5px; border-radius: var(--r-6); color: var(--accent-text); font-size: var(--fs-12); padding: 1px 6px; }
 .ds-turn-link:hover { background: var(--accent-soft); }

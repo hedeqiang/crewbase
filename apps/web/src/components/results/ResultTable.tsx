@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, ShieldAlert } from "lucide-react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import type { DataSourceQueryResult } from "../../api";
 import { t } from "../../i18n";
 import { cellText, displayCell } from "../../lib/resultRows";
@@ -107,8 +107,8 @@ export function ResultTable({ res, rows, numeric, state }: TableProps) {
         <dl className="ds-fields" {...scrollProps}>
           {columns.map((c, i) => (
             <div key={i}>
-              <dt>{c.name} {c.masked && <ShieldAlert size={12} />}</dt>
-              <dd className={c.masked ? "masked" : ""}>{cell(rows[0][i], i)}</dd>
+              <dt>{c.name}</dt>
+              <dd>{cell(rows[0][i], i)}</dd>
             </div>
           ))}
         </dl>
@@ -122,7 +122,6 @@ export function ResultTable({ res, rows, numeric, state }: TableProps) {
                     aria-sort={sortCol === i ? (ascending ? "ascending" : "descending") : "none"}>
                     <button type="button" tabIndex={-1} title={c.name} onClick={() => change({ sortCol: i, ascending: sortCol !== i || !ascending })}>
                       <span>{c.name}</span>
-                      {c.masked && <ShieldAlert size={11} />}
                       {sortCol === i && (ascending ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
                     </button>
                   </th>
@@ -132,8 +131,8 @@ export function ResultTable({ res, rows, numeric, state }: TableProps) {
             <tbody>
               {rows.map((row, r) => (
                 <tr key={r}>
-                  {columns.map((col, c) => (
-                    <td key={c} className={[(numeric.includes(c) && "num"), col.masked && "masked", row[c] == null && "null"].filter(Boolean).join(" ")}>
+                  {columns.map((_, c) => (
+                    <td key={c} className={[numeric.includes(c) && "num", row[c] == null && "null"].filter(Boolean).join(" ")}>
                       {cell(row[c], c)}
                     </td>
                   ))}

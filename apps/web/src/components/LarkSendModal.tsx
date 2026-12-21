@@ -9,7 +9,6 @@ import {
   RefreshCw,
   Send,
   ShieldAlert,
-  ShieldCheck,
   Table2,
   X,
 } from "lucide-react";
@@ -173,12 +172,6 @@ export function LarkSendModal({
         <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           <Send size={15} />
           <DialogTitle as="b">{t("ds.lark.modalTitle")}</DialogTitle>
-          {(res.maskedColumns?.length ?? 0) > 0 && (
-            <span className="ds-shield">
-              <ShieldCheck size={11} />
-              {t("ds.lark.safeMask", { n: res.maskedColumns!.length })}
-            </span>
-          )}
         </div>
         <button type="button" className="ix" aria-label={t("common.close")} onClick={onClose}>
           <X size={14} />

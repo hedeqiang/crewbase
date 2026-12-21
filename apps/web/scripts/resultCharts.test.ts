@@ -44,12 +44,12 @@ test("numeric status is a dimension, not a metric, and completeness gates shares
   assert.equal(plan(r, {}, r.rows.slice(1)).total, 18);
 });
 
-test("a scalar shows its exact value and identifiers or masked columns never become metrics", () => {
+test("a scalar shows its exact value and only the balance is a metric alongside identifiers and status", () => {
   const scalar = result([], [["100000000000000000.0001"]], { columns: [{ name: "amount", type: "DECIMAL(24,4)" }] });
   assert.equal(plan(scalar).kind, "number");
   assert.equal(plan(scalar).points[0].labelValue, "100000000000000000.0001");
-  const ids = result([], [[123, 456, 7, 2]], { columns: [{ name: "order_id" }, { name: "traceId" }, { name: "balance", masked: "hash" }, { name: "status" }] });
-  assert.deepEqual(chartMetrics(ids, numericColumns(ids)), []);
+  const ids = result([], [[123, 456, 7, 2]], { columns: [{ name: "order_id" }, { name: "traceId" }, { name: "balance" }, { name: "status" }] });
+  assert.deepEqual(chartMetrics(ids, numericColumns(ids)), [2]);
 });
 
 test("comparisons use columns, rankings use bars with a global signed domain", () => {
@@ -119,14 +119,14 @@ test("chart ticks cover the data, include zero and use readable intervals", () =
   }
 });
 
-test("hour buckets are chronological, identifiers stay categorical and explicit no-mask decimals work", () => {
+test("hour buckets are chronological, identifiers stay categorical and decimals are metrics", () => {
   const hours = plan(result(["hour", "orders"], [[23, 1], [8, 4], [11, 2]]));
   assert.equal(hours.kind, "line");
   assert.deepEqual(hours.points.map((p) => p.label), ["8", "11", "23"]);
-  const decimal = result([], [["10.5000000001"]], { columns: [{ name: "amount", type: "DECIMAL", masked: "none" }] });
+  const decimal = result([], [["10.5000000001"]], { columns: [{ name: "amount", type: "DECIMAL" }] });
   assert.deepEqual(chartMetrics(decimal, numericColumns(decimal)), [0]);
-  const hidden = result(["address", "status", "cnt"], [[111, 1, 9], [222, 2, 3]], { maskedColumns: ["address"] });
-  assert.deepEqual(plan(hidden).dimensions, [1]);
+  const counts = result(["address", "status", "cnt"], [[111, 1, 9], [222, 2, 3]]);
+  assert.deepEqual(plan(counts).dimensions, [0, 1]);
 });
 
 test("automatic selection avoids time or share claims for a detail list with repeated categories", () => {

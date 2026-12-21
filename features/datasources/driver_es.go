@@ -177,9 +177,6 @@ func syncElasticsearchSchema(ctx context.Context, conn ResolvedConn) (*SchemaSna
 		}
 		rc, _ := strconv.ParseInt(row.DocsCount, 10, 64)
 		cols := fetchESMappingCols(tctx, conn, row.Index)
-		for i := range cols {
-			cols[i].AutoMask = ResolveMaskMode(conn.Config, row.Index, cols[i].Name)
-		}
 		if CheckTableAccess(row.Index, conn.Config.AllowTables, conn.Config.DenyTables) == nil {
 			sampleESTerms(tctx, conn, row.Index, cols)
 		}
@@ -278,7 +275,7 @@ func sampleESTerms(ctx context.Context, conn ResolvedConn, index string, cols []
 			return
 		}
 		c := &cols[i]
-		if c.AutoMask != MaskNone || c.KeywordPath == "" {
+		if c.KeywordPath == "" {
 			continue
 		}
 		if !looksLikeEnumColumn(c.Name, c.Type) {
@@ -435,7 +432,6 @@ func queryElasticsearch(ctx context.Context, conn ResolvedConn, req QueryRequest
 	if res.Rows == nil {
 		res.Rows = [][]any{}
 	}
-	ApplyRowMasking(conn.Config, strings.Split(idx, ","), res)
 	return res, nil
 }
 

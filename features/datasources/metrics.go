@@ -35,7 +35,7 @@ var (
 	unsupportedPeriod = regexp.MustCompile(`(?i)今天|今日|上个?月|上周|本周|本月|今年|去年|季度|同比|前天|[0-9]+年|[0-9]+月|[0-9]+周|[0-9]{4}[-/][0-9]|today|last (month|year)|this (week|month)|[0-9]+ *weeks?`)
 	windowRE          = regexp.MustCompile(`(?i)([0-9]+)\s*(?:天|日|days?|d\b)`)
 	errMetric         = errors.New("请指定一个已授权的指标名或别名，支持最近 2 至 30 个完整自然日")
-	errSeries         = errors.New("指标结果不完整，请核对日期、分组、列名、脱敏和行数上限")
+	errSeries         = errors.New("指标结果不完整，请核对日期、分组、列名和行数上限")
 )
 
 func (c DataSourceConfig) validateMetrics() error {
@@ -150,7 +150,7 @@ func (v counts) value() float64 {
 
 func buildSeries(q VerifiedQuery, res *QueryResult, days int, now time.Time) (MetricReport, error) {
 	fail := MetricReport{}
-	if days < 2 || days > 30 || res.Truncated || len(res.MaskedColumns) > 0 || len(res.Rows) == 0 {
+	if days < 2 || days > 30 || res.Truncated || len(res.Rows) == 0 {
 		return fail, errSeries
 	}
 	cols := []string{"day", "segment", "value"}

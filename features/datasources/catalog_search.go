@@ -49,7 +49,7 @@ func (s *Service) describeTool() *tools.Tool {
 	props := scopeProps()
 	props["targets"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "maxItems": 6, "description": "One to six exact table, index or Logstore names in the chosen scope."}
 	return &tools.Tool{Name: "ds_describe", Category: tools.CategoryRead, Params: tools.Schema(props, "datasource", "targets"),
-		Description: "Inspect exact authorized target columns, types, comments and masking. Use the same database or Project as the search hit.",
+		Description: "Inspect exact authorized target columns, types and comments. Use the same database or Project as the search hit.",
 		Execute:     s.schemaHandler(true)}
 }
 
@@ -351,9 +351,6 @@ func (r catalogReader) describe(ctx context.Context, q schemaRequest) ([]TableSc
 				if len(t.Columns) == 0 {
 					return catalogFailure()
 				}
-			}
-			for i, col := range t.Columns {
-				t.Columns[i].AutoMask = ResolveMaskMode(cfg, name, col.Name)
 			}
 			return catalogData{tables: []TableSchema{t}}
 		})

@@ -1,6 +1,6 @@
 import "../styles/29b-result-viewer.css";
 import { useMemo, useState, type ReactNode } from "react";
-import { BarChart3, FileJson, ListTree, Logs, Maximize2, Search, ShieldAlert, Table2, X } from "lucide-react";
+import { BarChart3, FileJson, ListTree, Logs, Maximize2, Search, Table2, X } from "lucide-react";
 import type { DataSourceQueryResult } from "../api";
 import { t } from "../i18n";
 import { isLogResult, resultRowsLabel, resultWarning } from "../lib/dataResults";
@@ -124,11 +124,6 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
             onClick={() => change({ level: level === "ERROR" ? "" : "ERROR" })}>
             ERROR · {errors}
           </button>
-        )}
-        {!!res.maskedColumns?.length && (
-          <span className="ds-res-pill ok" title={res.maskedColumns.join(", ")}>
-            <ShieldAlert size={11} />{t("ds.res.masked", { n: res.maskedColumns.length })}
-          </span>
         )}
       </div>
       <div className="ds-toolbar">

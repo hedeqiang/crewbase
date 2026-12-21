@@ -27,7 +27,7 @@ var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/datasources",
 	Inject:      []string{tools.ServiceKey},
 	Optional:    []string{notify.ServiceKey, gateway.ServiceKey, credentials.ServiceKey, audit.ServiceKey, prompt.ServiceKey, lark.ServiceKey},
-	Description: "Enterprise read-only data sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, Aliyun SLS, SQLite/CSV) with PII masking, schema indexing, business glossary, verified queries, NL2SQL/NL2DSL tools, and Feishu/Lark export.",
+	Description: "Enterprise read-only data sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, Aliyun SLS, SQLite/CSV) with schema indexing, business glossary, verified queries, NL2SQL/NL2DSL tools, and Feishu/Lark export.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
@@ -438,7 +438,7 @@ func (s *Service) agentTools() []*tools.Tool {
 		s.describeTool(),
 		{
 			Name:        "ds_query",
-			Description: "Execute a strictly read-only SQL query (MySQL, PostgreSQL, ClickHouse, SQLite/CSV), Elasticsearch JSON Query DSL, or Aliyun SLS log search / SQL analytics (`* | SELECT ...`). PII columns are automatically masked. Optionally set export_file to save the returned rows (masked, cut at the same row cap) as a CSV in your workspace.",
+			Description: "Execute a strictly read-only SQL query (MySQL, PostgreSQL, ClickHouse, SQLite/CSV), Elasticsearch JSON Query DSL, or Aliyun SLS log search / SQL analytics (`* | SELECT ...`). Optionally set export_file to save the returned rows (cut at the same row cap) as a CSV in your workspace.",
 			Params: tools.Schema(map[string]any{
 				"datasource": tools.Prop("string", "Data source ID or name."),
 				"title":      tools.Prop("string", "Short user-facing title for this result in the user's language. Describe the metric or records and what distinguishes this query. Omit sensitive values. Display only, never part of the query."),
@@ -547,7 +547,7 @@ func (s *Service) agentTools() []*tools.Tool {
 		},
 		{
 			Name:        "ds_send_lark",
-			Description: "Deliver masked data source query results directly to Feishu / Lark via host lark-cli: send an interactive IM card to a group/user (`target='im'`), export/append/idempotent-upsert into a Bitable (`target='bitable'`), or create a Cloud Doc report (`target='doc'`). Pass `result_id` from a recent `ds_query` to avoid re-querying, or pass `datasource` + `query` directly.",
+			Description: "Deliver data source query results directly to Feishu / Lark via host lark-cli: send an interactive IM card to a group/user (`target='im'`), export/append/idempotent-upsert into a Bitable (`target='bitable'`), or create a Cloud Doc report (`target='doc'`). Pass `result_id` from a recent `ds_query` to avoid re-querying, or pass `datasource` + `query` directly.",
 			Params: tools.Schema(map[string]any{
 				"target":     tools.Prop("string", "Delivery target: 'im' (group/DM interactive card), 'bitable' (multi-dimensional table), or 'doc' (cloud document)."),
 				"result_id":  tools.Prop("string", "Optional resultId (qr_...) from a recent ds_query call in this session."),

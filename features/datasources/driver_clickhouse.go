@@ -207,7 +207,6 @@ func syncClickHouseSchema(ctx context.Context, clients *chClientCache, conn Reso
 			PrimaryKey: pk,
 			Indexed:    idx,
 			Comment:    comment,
-			AutoMask:   ResolveMaskMode(conn.Config, tn, cn),
 		})
 	}
 
@@ -278,7 +277,6 @@ func queryClickHouse(ctx context.Context, clients *chClientCache, conn ResolvedC
 	if truncated {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("Result truncated at %d rows. Use SQL aggregation (SUM/COUNT/GROUP BY) instead of summing a truncated sample.", maxRows))
 	}
-	ApplySQLRowMasking(conn.Config, check, res)
 	return res, nil
 }
 

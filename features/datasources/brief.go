@@ -43,7 +43,7 @@ func (s *Service) briefQuery(scope brief.Scope) (DataSourceConfig, VerifiedQuery
 	if cfg.ID == "" {
 		return cfg, vq, "", false
 	}
-	// Include connection, access, masking and query settings. An edit while a
+	// Include connection, access and query settings. An edit while a
 	// draft is awaiting approval or manual retry invalidates that draft.
 	raw, err := json.Marshal(cfg)
 	version := fmt.Sprintf("%x", sha256.Sum256(raw))
@@ -102,7 +102,7 @@ func (s *Service) ReadBrief(ctx context.Context, scope brief.Scope, session stri
 	if !s.BriefAllowed(scope) {
 		return brief.Draft{}, brief.ErrScope
 	}
-	if res.Truncated || len(res.MaskedColumns) > 0 || len(res.Rows) != 2 || len(res.Columns) != 3 ||
+	if res.Truncated || len(res.Rows) != 2 || len(res.Columns) != 3 ||
 		res.Columns[0].Name != "day" || res.Columns[1].Name != "succeeded" || res.Columns[2].Name != "total" {
 		return brief.Draft{}, brief.ErrData
 	}

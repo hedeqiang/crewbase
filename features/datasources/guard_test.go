@@ -241,10 +241,10 @@ func TestGuardPolicyFailsClosedOnUnparseableSources(t *testing.T) {
 	if _, err := ValidateReadOnlySQL(DriverPostgres, "SELECT * FROM some_fn(1)", nil, nil); err != nil {
 		t.Fatalf("unexpected error without policy: %v", err)
 	}
-	// Table-scoped mask rules also require confident extraction.
-	cfg := DataSourceConfig{MaskRules: map[string]MaskMode{"users.phone": MaskHash}}
+	// Deny lists also require confident extraction.
+	cfg := DataSourceConfig{DenyTables: []string{"users"}}
 	if _, err := validateReadOnlySQLForConfig(cfg, DriverPostgres, "SELECT * FROM some_fn(1)"); err == nil {
-		t.Fatal("expected fail-closed rejection with table-scoped mask rules")
+		t.Fatal("expected fail-closed rejection with deny-list")
 	}
 
 	allowed := []struct {

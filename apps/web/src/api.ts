@@ -892,7 +892,6 @@ export const MemAPI = {
 // ---- Enterprise Data Sources (MySQL, PostgreSQL, Elasticsearch, ClickHouse, SQLite/CSV) ----
 
 export type DataSourceDriver = "mysql" | "postgres" | "elasticsearch" | "clickhouse" | "sqlite" | "aliyun_sls";
-export type MaskMode = "none" | "mask" | "hash" | "redact";
 
 export interface GlossaryTerm {
   id: string;
@@ -998,8 +997,6 @@ export interface DataSourceConfig {
   allowTables?: string[];
   denyTables?: string[];
   agents?: string[];
-  autoMaskPii: boolean;
-  maskRules?: Record<string, MaskMode>;
   blockExternalExport?: boolean;
   glossary?: GlossaryTerm[];
   verified?: VerifiedQuery[];
@@ -1040,7 +1037,6 @@ export interface ColumnSchema {
   comment?: string;
   samples?: string[];
   keywordPath?: string;
-  autoMask?: MaskMode;
 }
 
 export interface TableSchema {
@@ -1088,13 +1084,12 @@ export interface DataSourceQueryResult {
   database?: string;
   project?: string;
   index?: string;
-  columns: { name: string; type?: string; masked?: MaskMode }[];
+  columns: { name: string; type?: string }[];
   rows: unknown[][];
   rowCount: number;
   totalHits?: number;
   truncated?: boolean;
   durationMs: number;
-  maskedColumns?: string[];
   exportedPath?: string;
   warnings?: string[];
   explain?: string;
@@ -1156,7 +1151,6 @@ export interface LarkSendResult {
   rowsTotal: number;
   created?: number;
   updated?: number;
-  maskedColumns?: string[];
   datasourceName?: string;
 }
 

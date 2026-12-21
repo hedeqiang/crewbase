@@ -25,17 +25,12 @@ function field(name: string) {
   return name.trim().replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase();
 }
 
-function masked(r: DataSourceQueryResult, index: number) {
-  const col = r.columns[index];
-  return !!(col.masked && col.masked !== "none") || !!r.maskedColumns?.includes(col.name);
-}
-
 // A SQL number can be a category or a key. Keep it sortable in the table,
 // but never suggest summing order numbers, timestamps or HTTP statuses.
 export function chartMetrics(r: DataSourceQueryResult, numeric: number[]) {
   return numeric.filter((i) => {
     const name = field(r.columns[i].name);
-    return !masked(r, i) && !identifier.test(name) && !code.test(name) && !(temporal.test(name) && !counts.test(name) && !nonAdditive.test(name));
+    return !identifier.test(name) && !code.test(name) && !(temporal.test(name) && !counts.test(name) && !nonAdditive.test(name));
   });
 }
 
@@ -97,7 +92,7 @@ export function chartTicks(low: number, high: number, intervals = 4) {
 export function planChart(r: DataSourceQueryResult, rows: unknown[][], metrics: number[], options: Selection) {
   const metric = options.metric != null && metrics.includes(options.metric)
     ? options.metric : pickDefaultMetricCol(r.columns, metrics, r.query);
-  const dimensions = r.columns.flatMap((_, i) => i !== metric && !masked(r, i) ? [i] : []);
+  const dimensions = r.columns.flatMap((_, i) => i !== metric ? [i] : []);
   const dimension = options.dimension === -1 || (options.dimension != null && dimensions.includes(options.dimension))
     ? options.dimension : chooseDimension(r, rows, dimensions, metrics);
   const dimName = field(r.columns[dimension]?.name ?? "");

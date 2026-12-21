@@ -381,9 +381,6 @@ func syncAliyunSLSSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsho
 		go func() {
 			defer func() { <-sem; wg.Done() }()
 			cols := fetchSLSIndexCols(tctx, conn, ls)
-			for c := range cols {
-				cols[c].AutoMask = ResolveMaskMode(conn.Config, ls, cols[c].Name)
-			}
 			tables[i] = TableSchema{Name: ls, Kind: "logstore", Columns: cols}
 		}()
 	}
@@ -734,7 +731,6 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 		res.Warnings = append(res.Warnings, fmt.Sprintf("No logs matched %s in Logstore %q. This is not proof the log does not exist: widen the window (e.g. from: \"-24h\" or from: \"-7d\") before concluding.", window, logstore))
 	}
 
-	ApplyRowMasking(conn.Config, []string{logstore}, res)
 	return res, nil
 }
 

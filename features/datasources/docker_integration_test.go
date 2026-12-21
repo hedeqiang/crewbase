@@ -191,7 +191,6 @@ func TestDockerMySQL84(t *testing.T) {
 			Port:        13306,
 			Database:    "shop",
 			Username:    "ro_analyst",
-			AutoMaskPII: true,
 			MaxRows:     500,
 			TimeoutSec:  15,
 			Glossary: []GlossaryTerm{
@@ -219,7 +218,7 @@ func TestDockerMySQL84(t *testing.T) {
 		t.Fatalf("expected ro_analyst OK + readonly + 3 tables, got %+v", roTest)
 	}
 
-	// 3. Schema sync: verify FK, Chinese comments, enum samples, auto-PII
+	// 3. Schema sync: verify FK, Chinese comments, enum samples
 	snap, err := svc.SyncSchema(ctx, ds.ID)
 	if err != nil || len(snap.Tables) != 3 {
 		t.Fatalf("sync schema failed: err=%v tables=%d", err, len(snap.Tables))
@@ -279,15 +278,15 @@ func TestDockerMySQL84(t *testing.T) {
 		t.Fatalf("app GMV mismatch: %+v", gmvRes.Rows[1])
 	}
 
-	// 5. PII masking verification
+	// 5. Original phone and email values
 	userRes, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{
 		Query: "SELECT id, name, phone, email FROM users WHERE is_test = 0 ORDER BY id",
 	}, "agent:analyst", "analyst", "s1", root)
 	if err != nil {
 		t.Fatalf("users query failed: %v", err)
 	}
-	if userRes.Rows[0][2] != "138****5678" || userRes.Rows[0][3] != "z***@acme.com" {
-		t.Fatalf("expected masked phone & email, got %+v", userRes.Rows[0])
+	if userRes.Rows[0][2] != "13812345678" || userRes.Rows[0][3] != "zhangwei@acme.com" {
+		t.Fatalf("expected original phone & email, got %+v", userRes.Rows[0])
 	}
 
 	// 6. Truncation & read-only guardrails
@@ -371,14 +370,13 @@ func TestDockerPostgres17(t *testing.T) {
 	svc, _ := newTestService(t)
 	ds, err := svc.Create(SaveRequest{
 		DataSourceConfig: DataSourceConfig{
-			Name:        "SaaS 订阅与工单库",
-			Driver:      DriverPostgres,
-			Env:         "prod",
-			Host:        "127.0.0.1",
-			Port:        15432,
-			Database:    "saas",
-			Username:    "postgres",
-			AutoMaskPII: true,
+			Name:     "SaaS 订阅与工单库",
+			Driver:   DriverPostgres,
+			Env:      "prod",
+			Host:     "127.0.0.1",
+			Port:     15432,
+			Database: "saas",
+			Username: "postgres",
 		},
 		Password: "pgpass",
 	})
@@ -445,15 +443,15 @@ func TestDockerPostgres17(t *testing.T) {
 		t.Fatal("expected PG CTE DELETE to be blocked")
 	}
 
-	// Verify cross-schema PII masking on support.tickets
+	// Verify cross-schema email values on support.tickets
 	tRes, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{
 		Query: "SELECT t.priority, t.requester_email, s.org_name FROM support.tickets t JOIN billing.subscriptions s ON s.id = t.sub_id ORDER BY t.id LIMIT 1",
 	}, "agent:a", "", "", "")
 	if err != nil {
 		t.Fatalf("PG join failed: %v", err)
 	}
-	if tRes.Rows[0][1] != "c***@acme.com" {
-		t.Fatalf("expected masked email c***@acme.com, got %+v", tRes.Rows[0])
+	if tRes.Rows[0][1] != "cto@acme.com" {
+		t.Fatalf("expected original email cto@acme.com, got %+v", tRes.Rows[0])
 	}
 }
 
@@ -520,13 +518,12 @@ func TestDockerElasticsearch717(t *testing.T) {
 	svc, _ := newTestService(t)
 	ds, err := svc.Create(SaveRequest{
 		DataSourceConfig: DataSourceConfig{
-			Name:        "线上接口日志 ES",
-			DenyTables:  []string{"internal-*"},
-			Driver:      DriverElasticsearch,
-			Env:         "prod",
-			URL:         esURL,
-			AuthType:    "none",
-			AutoMaskPII: true,
+			Name:       "线上接口日志 ES",
+			DenyTables: []string{"internal-*"},
+			Driver:     DriverElasticsearch,
+			Env:        "prod",
+			URL:        esURL,
+			AuthType:   "none",
 		},
 	})
 	if err != nil {
@@ -555,21 +552,21 @@ func TestDockerElasticsearch717(t *testing.T) {
 		t.Fatalf("ES sync failed: %v", err)
 	}
 	foundKw := false
-	foundPhoneMask := false
+	foundPhone := false
 	for _, idx := range snap.Tables {
 		if idx.Name == "api-logs-2026.12" {
 			for _, c := range idx.Columns {
 				if c.Name == "service" && c.KeywordPath == "service.keyword" {
 					foundKw = true
 				}
-				if c.Name == "user_phone" && c.AutoMask == MaskPartial {
-					foundPhoneMask = true
+				if c.Name == "user_phone" {
+					foundPhone = true
 				}
 			}
 		}
 	}
-	if !foundKw || !foundPhoneMask {
-		t.Fatalf("ES schema missing service.keyword (%v) or phone mask (%v): %+v", foundKw, foundPhoneMask, snap.Tables)
+	if !foundKw || !foundPhone {
+		t.Fatalf("ES schema missing service.keyword (%v) or phone field (%v): %+v", foundKw, foundPhone, snap.Tables)
 	}
 
 	// Verify ES terms + avg(latency_ms) aggregation tabular accuracy:
@@ -603,7 +600,7 @@ func TestDockerElasticsearch717(t *testing.T) {
 		t.Fatalf("ES search avg mismatch: %+v", aggRes.Rows[1])
 	}
 
-	// Verify ES hits query masks user_phone!
+	// Verify ES hits query returns the original user_phone
 	hitsRes, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{
 		Index: "api-logs-2026.12",
 		Query: `{"size": 5, "query": {"term": {"status_code": 502}}}`,
@@ -615,8 +612,8 @@ func TestDockerElasticsearch717(t *testing.T) {
 	for i, c := range hitsRes.Columns {
 		hIdx[c.Name] = i
 	}
-	if hitsRes.Rows[0][hIdx["user_phone"]] != "139****3333" {
-		t.Fatalf("expected masked ES user_phone 139****3333, got %v", hitsRes.Rows[0][hIdx["user_phone"]])
+	if hitsRes.Rows[0][hIdx["user_phone"]] != "13922223333" {
+		t.Fatalf("expected original ES user_phone 13922223333, got %v", hitsRes.Rows[0][hIdx["user_phone"]])
 	}
 }
 
@@ -666,14 +663,13 @@ func TestDockerClickHouse24(t *testing.T) {
 	svc, _ := newTestService(t)
 	ds, err := svc.Create(SaveRequest{
 		DataSourceConfig: DataSourceConfig{
-			Name:        "ClickHouse 实时数仓",
-			Driver:      DriverClickHouse,
-			Env:         "warehouse",
-			Host:        "127.0.0.1",
-			Port:        18123,
-			Database:    "analytics",
-			Username:    "analyst",
-			AutoMaskPII: true,
+			Name:     "ClickHouse 实时数仓",
+			Driver:   DriverClickHouse,
+			Env:      "warehouse",
+			Host:     "127.0.0.1",
+			Port:     18123,
+			Database: "analytics",
+			Username: "analyst",
 		},
 		Password: "chpass",
 	})
@@ -704,10 +700,10 @@ func TestDockerClickHouse24(t *testing.T) {
 		t.Fatalf("ClickHouse revenue mismatch: %s", string(rawJSON))
 	}
 
-	// Verify PII masking & write blocking
+	// Verify email values & write blocking
 	mRes, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{Query: "SELECT channel, user_email FROM page_views ORDER BY ts LIMIT 1"}, "agent:a", "", "", "")
-	if err != nil || mRes.Rows[0][1] != "u***@corp.com" {
-		t.Fatalf("ClickHouse masking failed: err=%v res=%+v", err, mRes)
+	if err != nil || mRes.Rows[0][1] != "u1@corp.com" {
+		t.Fatalf("unexpected ClickHouse email: err=%v res=%+v", err, mRes)
 	}
 	if _, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{Query: "DROP TABLE page_views"}, "agent:a", "", "", ""); err == nil {
 		t.Fatal("expected ClickHouse DROP TABLE to be blocked")

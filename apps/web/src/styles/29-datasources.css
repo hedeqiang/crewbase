@@ -189,7 +189,7 @@
 
 .ds-body.schema-mode > .ds-schema-split { flex: 1 1 auto; min-height: 0; height: 100%; }
 
-/* ---- Tab 1: Schema & Masking (Left Tree + Right Column Inspector) ---- */
+/* ---- Tab 1: Schema (Left Tree + Right Column Inspector) ---- */
 
 .ds-schema-split { display: grid; grid-template-columns: 244px minmax(0, 1fr); gap: 12px; flex: 1 1 auto; min-height: 0; }
 
@@ -295,15 +295,13 @@
 
 .ds-col-scroll { flex: 1; overflow: auto; }
 
-.ds-col-tbl { width: 100%; min-width: 520px; table-layout: fixed; border-collapse: collapse; font-size: var(--fs-12); }
+.ds-col-tbl { width: 100%; min-width: 410px; table-layout: fixed; border-collapse: collapse; font-size: var(--fs-12); }
 
-.ds-col-tbl th:nth-child(1) { width: 29%; }
+.ds-col-tbl th:nth-child(1) { width: 34%; }
 
-.ds-col-tbl th:nth-child(2) { width: 82px; }
+.ds-col-tbl th:nth-child(2) { width: 108px; }
 
 .ds-col-tbl th:nth-child(3) { width: auto; }
-
-.ds-col-tbl th:nth-child(4) { width: 108px; }
 
 .ds-col-tbl td:nth-child(2) { white-space: nowrap; word-break: normal; overflow: hidden; text-overflow: ellipsis; }
 
@@ -326,12 +324,6 @@
 .ds-samples { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 
 .ds-sample { font-family: var(--mono); font-size: var(--fs-11); padding: 1px 6px; border-radius: var(--r-4); background: var(--raised); border: 1px solid var(--border); color: var(--text2); }
-
-.ds-col-tbl td:last-child, .ds-col-tbl th:last-child { width: 108px; min-width: 102px; white-space: nowrap; }
-
-.ds-masksel { height: 26px; width: 100%; min-width: 92px; max-width: 108px; padding: 0 22px 0 8px; border-radius: var(--r-6); border: 1px solid var(--border); background-color: var(--surface); background-position: right 6px center; background-size: 12px 12px; color: var(--text); font-size: var(--fs-11); white-space: nowrap; }
-
-.ds-masksel.active { border-color: var(--amber-text); background-color: var(--amber-soft); color: var(--amber-text); font-weight: 600; }
 
 /* ---- Tab 2: Semantics & Verified Queries ---- */
 

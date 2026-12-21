@@ -548,33 +548,16 @@ type SQLCheckResult struct {
 	FirstKW     string
 	Tables      []string
 	IsWrappable bool // true for SELECT / WITH (eligible for outer LIMIT wrapper)
+}
 
-	analysis *sqlAnalysis // token-level structure reused by SQL result masking
+func validateReadOnlySQLForConfig(cfg DataSourceConfig, driver DriverKind, rawSQL string) (SQLCheckResult, error) {
+	return ValidateReadOnlySQL(driver, rawSQL, cfg.AllowTables, cfg.DenyTables)
 }
 
 // ValidateReadOnlySQL strictly verifies that query is a single read-only SQL statement
 // and checks table access against allow/deny lists. Table extraction fails closed when
 // an allow/deny list is configured.
 func ValidateReadOnlySQL(driver DriverKind, rawSQL string, allowTables, denyTables []string) (SQLCheckResult, error) {
-	return validateReadOnlySQL(driver, rawSQL, allowTables, denyTables, false)
-}
-
-// validateReadOnlySQLForConfig applies the data source's full policy; table-scoped
-// mask rules also require confident table extraction.
-func validateReadOnlySQLForConfig(cfg DataSourceConfig, driver DriverKind, rawSQL string) (SQLCheckResult, error) {
-	return validateReadOnlySQL(driver, rawSQL, cfg.AllowTables, cfg.DenyTables, hasTableScopedMaskRules(cfg))
-}
-
-func hasTableScopedMaskRules(cfg DataSourceConfig) bool {
-	for k, m := range cfg.MaskRules {
-		if (cfg.AutoMaskPII || m != MaskNone) && strings.Contains(k, ".") {
-			return true
-		}
-	}
-	return false
-}
-
-func validateReadOnlySQL(driver DriverKind, rawSQL string, allowTables, denyTables []string, strict bool) (SQLCheckResult, error) {
 	cleaned := strings.TrimSpace(rawSQL)
 	if cleaned == "" {
 		return SQLCheckResult{}, errors.New("query is empty")
@@ -674,7 +657,7 @@ func validateReadOnlySQL(driver DriverKind, rawSQL string, allowTables, denyTabl
 		}
 	}
 
-	policy := strict || len(allowTables) > 0 || len(denyTables) > 0
+	policy := len(allowTables) > 0 || len(denyTables) > 0
 	an, err := analyzeSQL(toks, d, firstKW)
 	if err != nil {
 		return SQLCheckResult{}, err
@@ -685,7 +668,7 @@ func validateReadOnlySQL(driver DriverKind, rawSQL string, allowTables, denyTabl
 	tables := an.tableNames()
 
 	// Enforce table allowlist / denylist
-	if len(allowTables) > 0 || len(denyTables) > 0 {
+	if policy {
 		for _, tbl := range tables {
 			if err := checkQueryTableAccess(tbl, allowTables, denyTables); err != nil {
 				return SQLCheckResult{}, err
@@ -699,7 +682,6 @@ func validateReadOnlySQL(driver DriverKind, rawSQL string, allowTables, denyTabl
 		FirstKW:     firstKW,
 		Tables:      tables,
 		IsWrappable: isWrappable,
-		analysis:    an,
 	}, nil
 }
 

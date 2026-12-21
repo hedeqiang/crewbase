@@ -47,6 +47,13 @@ export function resetPlayground(ds: DataSourceView) {
   for (const fn of listeners) fn();
 }
 
+/** Keep the editor, but discard rows and pending replies from the old access scope. */
+export function clearPlaygroundResult(id: string) {
+  if (!drafts.has(id)) return;
+  runSeq.set(id, (runSeq.get(id) ?? 0) + 1);
+  patchDraft(id, { result: null, lastRun: undefined, running: false, err: "" });
+}
+
 function withTarget(ds: DataSourceView, draft: PlaygroundDraft): PlaygroundDraft {
   if (usesDatabase(ds.driver)) return { ...draft, database: draft.database ?? ds.database };
   if (ds.driver !== "aliyun_sls") return draft;

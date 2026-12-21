@@ -10,7 +10,6 @@ import { Avatar } from "../../Avatar";
 interface SecForm {
   maxRows: string;
   timeoutSec: string;
-  autoMaskPii: boolean;
   blockExport: boolean;
   allowAgentTargetSwitch: boolean;
   allowStr: string;
@@ -28,7 +27,6 @@ function formFrom(ds: DataSourceView): SecForm {
   return {
     maxRows: String(ds.maxRows ?? 500),
     timeoutSec: String(ds.timeoutSec ?? 15),
-    autoMaskPii: !!ds.autoMaskPii,
     blockExport: !!ds.blockExternalExport,
     allowAgentTargetSwitch: !!ds.allowAgentTargetSwitch,
     allowStr: (ds.allowTables ?? []).join(", "),
@@ -42,7 +40,6 @@ function normalize(f: SecForm) {
   return {
     maxRows: Number(f.maxRows),
     timeoutSec: Number(f.timeoutSec),
-    autoMaskPii: f.autoMaskPii,
     blockExternalExport: f.blockExport,
     allowAgentTargetSwitch: f.allowAgentTargetSwitch,
     allowTables: splitList(f.allowStr),
@@ -57,7 +54,6 @@ function sameForm(a: SecForm, b: SecForm): boolean {
   return (
     x.maxRows === y.maxRows &&
     x.timeoutSec === y.timeoutSec &&
-    x.autoMaskPii === y.autoMaskPii &&
     x.blockExternalExport === y.blockExternalExport &&
     x.allowAgentTargetSwitch === y.allowAgentTargetSwitch &&
     x.allowTables.join("\n") === y.allowTables.join("\n") &&
@@ -105,7 +101,6 @@ export function SecurityTab({
       setForm((latest) => latest !== form ? latest : {
         maxRows: String(patch.maxRows),
         timeoutSec: String(patch.timeoutSec),
-        autoMaskPii: patch.autoMaskPii,
         blockExport: patch.blockExternalExport,
         allowAgentTargetSwitch: patch.allowAgentTargetSwitch,
         allowStr: patch.allowTables.join(", "),
@@ -126,6 +121,7 @@ export function SecurityTab({
         <div className="ds-secbox-h">
           <div>
             <b>{t("ds.sec.guardTitle")}</b>
+            <p>{t("ds.sec.scope")}</p>
           </div>
         </div>
         <div className="ds-secgrid">
@@ -138,10 +134,6 @@ export function SecurityTab({
             </label>
           ))}
         </div>
-        <label className="small ds-inline ds-check">
-          <input type="checkbox" checked={form.autoMaskPii} onChange={(e) => set({ autoMaskPii: e.target.checked })} />
-          {t("ds.sec.autoMask")}
-        </label>
         <label className="small ds-inline ds-check">
           <input type="checkbox" checked={form.blockExport} onChange={(e) => set({ blockExport: e.target.checked })} />
           {t("ds.sec.blockExport")}

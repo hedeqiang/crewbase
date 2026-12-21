@@ -28,7 +28,7 @@ func newSQLiteFixture(t *testing.T) (*Service, DataSourceView, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(svc.Close)
-	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "Pool", Driver: DriverSQLite, URL: dbFile, AutoMaskPII: true}})
+	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{Name: "Pool", Driver: DriverSQLite, URL: dbFile}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,8 +60,8 @@ func TestSQLPoolReuseAndInvalidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Rows[0][1] != "138****5678" {
-		t.Fatalf("masking through pooled query failed: %v", res.Rows)
+	if res.Rows[0][1] != "13812345678" {
+		t.Fatalf("unexpected value through pooled query: %v", res.Rows)
 	}
 	first := poolDB(t, svc, ds.ID)
 	for i := 0; i < 5; i++ {

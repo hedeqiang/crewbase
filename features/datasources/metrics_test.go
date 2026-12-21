@@ -45,7 +45,7 @@ func TestMetricSeriesIntegrity(t *testing.T) {
 		t.Fatal(r, err)
 	}
 	for _, change := range []func(*QueryResult){
-		func(v *QueryResult) { v.Truncated = true }, func(v *QueryResult) { v.MaskedColumns = []string{"segment"} },
+		func(v *QueryResult) { v.Truncated = true },
 		func(v *QueryResult) { v.Rows = v.Rows[:2] }, func(v *QueryResult) { v.Rows = v.Rows[1:] },
 		func(v *QueryResult) { v.Rows = append(v.Rows, v.Rows[0]) },
 		func(v *QueryResult) { v.Rows = [][]any{{"2026-12-11", "A", 0, 0}, {"2026-12-12", "A", 1, 1}} },

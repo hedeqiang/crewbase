@@ -15,7 +15,6 @@ interface TextProps {
   filterByID?: FilterByID;
 }
 
-/** Full text is always the value already returned by the masked query. */
 export function ResultTextDialog({ title, text, onClose, children, filterByID }: TextProps) {
   const { copy, copied } = useCopy();
   const doc = useMemo(() => formatLogJSON(text), [text]);

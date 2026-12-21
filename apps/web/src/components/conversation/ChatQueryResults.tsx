@@ -45,7 +45,6 @@ export function ChatQueryResults({ cards, defaultQuestion, ref }: {
   const count = cards.length;
   const sourceCount = new Set(cards.map(({ res }) => res.datasourceId || res.datasourceName)).size;
   const truncated = cards.filter(({ res }) => res.truncated).length;
-  const masked = cards.some(({ res }) => res.maskedColumns?.length);
   const first = cards[0].res;
   const sameScope = cards.every(({ res }) => res.project === first.project && res.database === first.database);
   const sameIndex = sameScope && cards.every(({ res }) => res.index === first.index);
@@ -63,7 +62,6 @@ export function ChatQueryResults({ cards, defaultQuestion, ref }: {
           <>
             <span className="ds-turn-source" title={source}>{source}</span>
             {count === 1 && <span className="ds-res-pill">{resultRowsLabel(first)}</span>}
-            {masked && <span className="ds-res-pill ok">{t("ds.res.hasMasks")}</span>}
             {truncated > 0 && <span className="ds-res-pill warn">{count === 1 ? t("ds.res.truncated") : t("ds.res.truncatedCount", { n: truncated })}</span>}
           </>
         )}

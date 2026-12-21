@@ -32,7 +32,7 @@ func TestRealAliyunSLS(t *testing.T) {
 	conn := ResolvedConn{
 		Config: DataSourceConfig{
 			ID: "real-sls", Name: "real SLS", Driver: DriverAliyunSLS,
-			URL: endpoint, Database: project, Username: ak, AutoMaskPII: true,
+			URL: endpoint, Database: project, Username: ak,
 		},
 		Password: sk,
 		Timeout:  30 * time.Second,

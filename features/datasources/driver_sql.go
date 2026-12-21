@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -171,9 +172,11 @@ func csvCachePath(root, id, path string) string {
 
 // csvImportVersion is part of the cache name. A cache is otherwise rebuilt
 // only when the CSV changes, so one imported under older rules (codes and
-// phone numbers stored as INTEGER, the latter unmasked) would be served for
+// phone numbers stored as INTEGER) would be served for
 // good. Change it whenever the import decides types differently.
 const csvImportVersion = "2"
+
+var csvMobileValue = regexp.MustCompile(`^(\+?86[ -]?)?1[3-9][0-9]{9}$`)
 
 // oldCSVCachePath is where the import before csvImportVersion kept its cache.
 func oldCSVCachePath(root, id, path string) string {
@@ -258,7 +261,7 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 				continue
 			}
 			hasVal[i] = true
-			if !notMobile[i] && !piiMobileValue.MatchString(v) {
+			if !notMobile[i] && !csvMobileValue.MatchString(v) {
 				notMobile[i] = true
 			}
 			if colTypes[i] == "TEXT" {
@@ -284,8 +287,7 @@ func ensureCSVSQLite(ctx context.Context, dataRoot, id, csvPath string) (string,
 	}
 	for i := range colTypes {
 		// A column of nothing but mobile numbers is a column of identifiers
-		// whatever its header says (联系方式, contact). As text it is masked
-		// like any other phone number; as INTEGER it would be returned whole.
+		// regardless of its header (联系方式, contact). Keep it as text.
 		if !hasVal[i] || !notMobile[i] {
 			colTypes[i] = "TEXT"
 		}
@@ -509,12 +511,6 @@ func syncSQLSchema(ctx context.Context, pools *sqlPoolCache, conn ResolvedConn) 
 	// Retain all introspected tables in the cached admin snapshot so users can visually
 	// toggle individual tables off/on without re-syncing. Runtime agent search, describe,
 	// query guard, and enum sampling strictly enforce AllowTables / DenyTables.
-	for ti := range tables {
-		for ci := range tables[ti].Columns {
-			col := &tables[ti].Columns[ci]
-			col.AutoMask = ResolveMaskMode(conn.Config, tables[ti].Name, col.Name)
-		}
-	}
 	sampleEnumValues(tctx, db, conn.Config, tables)
 
 	return &SchemaSnapshot{
@@ -806,8 +802,16 @@ func introspectSQLite(ctx context.Context, db *sql.DB, _ DataSourceConfig) ([]Ta
 	return tables, nil
 }
 
-// sampleEnumValues collects top distinct values for likely status/category/enum columns
-// (never sampling masked/PII columns) so NL2SQL never guesses wrong enum values.
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// sampleEnumValues collects top distinct values for likely status/category/enum columns.
 func sampleEnumValues(ctx context.Context, db *sql.DB, cfg DataSourceConfig, tables []TableSchema) {
 	budget := 24 // cap total sampling queries so schema sync stays snappy
 	for ti := range tables {
@@ -823,7 +827,7 @@ func sampleEnumValues(ctx context.Context, db *sql.DB, cfg DataSourceConfig, tab
 				return
 			}
 			col := &tbl.Columns[ci]
-			if col.AutoMask != MaskNone || col.PrimaryKey {
+			if col.PrimaryKey {
 				continue
 			}
 			if !looksLikeEnumColumn(col.Name, col.Type) {
@@ -1020,7 +1024,6 @@ func querySQL(ctx context.Context, pools *sqlPoolCache, conn ResolvedConn, req Q
 		}
 	}
 
-	ApplySQLRowMasking(conn.Config, check, res)
 	return res, nil
 }
 

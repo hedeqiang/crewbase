@@ -91,7 +91,6 @@ export function ConnectionModal({
     env: f.env,
     description: f.description.trim(),
     enabled: initial ? initial.enabled : true,
-    autoMaskPii: initial ? initial.autoMaskPii : true,
     host: f.host.trim(),
     port: Number(f.port) || DEFAULT_PORT[driver],
     database: f.database.trim(),

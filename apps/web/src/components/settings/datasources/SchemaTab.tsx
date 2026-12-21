@@ -1,7 +1,7 @@
 import { FilterSearch } from "../../FilterSearch";
 import { useLayoutEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, Database, Eye, EyeOff, Folder, FolderOpen, Play, RefreshCw, Shield, Table2 } from "lucide-react";
-import type { DataSourceView, MaskMode, SchemaSnapshot } from "../../../api";
+import type { DataSourceView, SchemaSnapshot } from "../../../api";
 import { t } from "../../../i18n";
 import { toast, toastError } from "../../../store";
 import { EmptyState } from "../../EmptyState";
@@ -60,7 +60,7 @@ function buildTree(tables: Entry[], ds: DataSourceView): Group[] {
   ];
 }
 
-/** Schema & masking. Mounted per data source (keyed by id by the page), so
+/** Schema. Mounted per data source (keyed by id by the page), so
  *  the picked table, filters and batch selection never carry over. */
 export function SchemaTab({
   ds,
@@ -132,15 +132,6 @@ export function SchemaTab({
 
   const visibleNames = useMemo(() => tables.map((x) => x.table.name), [tables]);
   const allVisibleChecked = visibleNames.length > 0 && visibleNames.every((n) => checkedTbls.includes(n));
-
-  const updateMask = async (key: string, mode: MaskMode) => {
-    try {
-      await onPatch({ maskRules: { ...(ds.maskRules ?? {}), [key.toLowerCase()]: mode } });
-      toast(t("ds.maskSaved"));
-    } catch (e) {
-      toastError(e);
-    }
-  };
 
   const toggleTable = async (name: string, enable: boolean) => {
     const next = applyTableToggle(ds, [name], enable);
@@ -372,57 +363,39 @@ export function SchemaTab({
                   <th>{t("ds.col.name")}</th>
                   <th>{t("ds.col.type")}</th>
                   <th>{t("ds.col.meta")}</th>
-                  <th>{t("ds.col.mask")}</th>
                 </tr>
               </thead>
               <tbody>
-                {active.columns.map((c) => {
-                  const ruleKey = `${active.name}.${c.name}`.toLowerCase();
-                  const curMask: MaskMode = ds.maskRules?.[ruleKey] ?? ds.maskRules?.[c.name.toLowerCase()] ?? c.autoMask ?? "none";
-                  return (
-                    <tr key={c.name}>
-                      <td>
-                        <div className="ds-cname-cell">
-                          <span>{c.name}</span>
-                          {c.primaryKey && <span className="ds-ktag pk">PK</span>}
-                          {c.foreignKey && (
-                            <span className="ds-ktag fk" title={c.foreignKey}>
-                              FK→{c.foreignKey}
-                            </span>
-                          )}
-                          {c.indexed && !c.primaryKey && <span className="ds-ktag idx">IDX</span>}
-                        </div>
-                      </td>
-                      <td className="mono muted">{c.type}</td>
-                      <td>
-                        {c.comment && <div>{c.comment}</div>}
-                        {c.keywordPath && c.keywordPath !== c.name && <div className="small muted mono">{t("ds.aggPath", { path: c.keywordPath })}</div>}
-                        {(c.samples?.length ?? 0) > 0 && (
-                          <div className="ds-samples">
-                            {c.samples!.map((sv) => (
-                              <span key={sv} className="ds-sample">
-                                {sv}
-                              </span>
-                            ))}
-                          </div>
+                {active.columns.map((c) => (
+                  <tr key={c.name}>
+                    <td>
+                      <div className="ds-cname-cell">
+                        <span>{c.name}</span>
+                        {c.primaryKey && <span className="ds-ktag pk">PK</span>}
+                        {c.foreignKey && (
+                          <span className="ds-ktag fk" title={c.foreignKey}>
+                            FK→{c.foreignKey}
+                          </span>
                         )}
-                      </td>
-                      <td>
-                        <select
-                          className={"ds-masksel" + (curMask !== "none" ? " active" : "")}
-                          value={curMask}
-                          aria-label={t("ds.col.mask") + " · " + c.name}
-                          onChange={(e) => void updateMask(ruleKey, e.target.value as MaskMode)}
-                        >
-                          <option value="none">{t("ds.mask.none")}</option>
-                          <option value="mask">{t("ds.mask.mask")}</option>
-                          <option value="hash">{t("ds.mask.hash")}</option>
-                          <option value="redact">{t("ds.mask.redact")}</option>
-                        </select>
-                      </td>
-                    </tr>
-                  );
-                })}
+                        {c.indexed && !c.primaryKey && <span className="ds-ktag idx">IDX</span>}
+                      </div>
+                    </td>
+                    <td className="mono muted">{c.type}</td>
+                    <td>
+                      {c.comment && <div>{c.comment}</div>}
+                      {c.keywordPath && c.keywordPath !== c.name && <div className="small muted mono">{t("ds.aggPath", { path: c.keywordPath })}</div>}
+                      {(c.samples?.length ?? 0) > 0 && (
+                        <div className="ds-samples">
+                          {c.samples!.map((sv) => (
+                            <span key={sv} className="ds-sample">
+                              {sv}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

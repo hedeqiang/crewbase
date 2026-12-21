@@ -99,7 +99,7 @@ function indices(names: string[], keys: string[]) {
   return keys.map((k) => names.indexOf(k)).filter((i) => i >= 0);
 }
 
-/** Project the already masked payload once. Keep original row identity for
+/** Project the returned rows once. Keep original row identity for
  *  filters, sorting, CSV, the raw table and the details dialog. */
 export function projectLogs(columns: Columns, rows: unknown[][]) {
   const names = columns.map((c) => c.name.toLowerCase());

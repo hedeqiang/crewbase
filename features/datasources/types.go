@@ -19,15 +19,6 @@ const (
 	DriverAliyunSLS     DriverKind = "aliyun_sls"
 )
 
-type MaskMode string
-
-const (
-	MaskNone    MaskMode = "none"
-	MaskPartial MaskMode = "mask"
-	MaskHash    MaskMode = "hash"
-	MaskRedact  MaskMode = "redact"
-)
-
 type GlossaryTerm struct {
 	ID         string   `json:"id"`
 	Term       string   `json:"term"`
@@ -77,14 +68,12 @@ type DataSourceConfig struct {
 	AllowAgentTargetSwitch bool   `json:"allowAgentTargetSwitch,omitempty"`
 
 	// Guardrails & access control.
-	MaxRows             int                 `json:"maxRows,omitempty"`    // default 500
-	TimeoutSec          int                 `json:"timeoutSec,omitempty"` // default 15
-	AllowTables         []string            `json:"allowTables,omitempty"`
-	DenyTables          []string            `json:"denyTables,omitempty"`
-	Agents              []string            `json:"agents,omitempty"` // empty = all agents allowed
-	AutoMaskPII         bool                `json:"autoMaskPii"`
-	MaskRules           map[string]MaskMode `json:"maskRules,omitempty"` // "table.col" or "col" -> mode
-	BlockExternalExport bool                `json:"blockExternalExport,omitempty"`
+	MaxRows             int      `json:"maxRows,omitempty"`    // default 500
+	TimeoutSec          int      `json:"timeoutSec,omitempty"` // default 15
+	AllowTables         []string `json:"allowTables,omitempty"`
+	DenyTables          []string `json:"denyTables,omitempty"`
+	Agents              []string `json:"agents,omitempty"` // empty = all agents allowed
+	BlockExternalExport bool     `json:"blockExternalExport,omitempty"`
 
 	// Semantic layer for NL2SQL / NL2DSL accuracy.
 	Glossary []GlossaryTerm  `json:"glossary,omitempty"`
@@ -126,7 +115,6 @@ type ColumnSchema struct {
 	Comment     string   `json:"comment,omitempty"`
 	Samples     []string `json:"samples,omitempty"`
 	KeywordPath string   `json:"keywordPath,omitempty"` // ES .keyword subfield for aggs
-	AutoMask    MaskMode `json:"autoMask,omitempty"`
 }
 
 type TableSchema struct {
@@ -154,9 +142,8 @@ type TestResult struct {
 }
 
 type ColumnMeta struct {
-	Name   string   `json:"name"`
-	Type   string   `json:"type,omitempty"`
-	Masked MaskMode `json:"masked,omitempty"`
+	Name string `json:"name"`
+	Type string `json:"type,omitempty"`
 }
 
 type QueryRequest struct {
@@ -186,7 +173,6 @@ type QueryResult struct {
 	TotalHits      int64        `json:"totalHits,omitempty"`
 	Truncated      bool         `json:"truncated,omitempty"`
 	DurationMs     int64        `json:"durationMs"`
-	MaskedColumns  []string     `json:"maskedColumns,omitempty"`
 	ExportedPath   string       `json:"exportedPath,omitempty"`
 	Warnings       []string     `json:"warnings,omitempty"`
 	Explain        string       `json:"explain,omitempty"`

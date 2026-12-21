@@ -100,10 +100,9 @@ func TestLarkBridgeEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	ds, err := svc.Create(SaveRequest{DataSourceConfig: DataSourceConfig{
-		Name:        "企业成交库",
-		Driver:      DriverSQLite,
-		URL:         sqFile,
-		AutoMaskPII: true,
+		Name:   "企业成交库",
+		Driver: DriverSQLite,
+		URL:    sqFile,
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +180,7 @@ func TestLarkBridgeEndToEnd(t *testing.T) {
 		t.Fatalf("ExecuteQuery failed: err=%v res=%+v", err, qr)
 	}
 
-	// 1. Send IM interactive card using cached ResultID — verify PII is masked!
+	// 1. Send IM interactive card using cached ResultID with the original values.
 	imRes, err := svc.SendToLark(ctx, LarkSendRequest{
 		Target:    "im",
 		ResultID:  qr.ResultID,
@@ -192,8 +191,8 @@ func TestLarkBridgeEndToEnd(t *testing.T) {
 	if err != nil || !imRes.OK || imRes.MessageID != "om_msg_001" {
 		t.Fatalf("IM send failed: err=%v res=%+v", err, imRes)
 	}
-	if strings.Contains(lastIMContent, "alice@acme.cn") || !strings.Contains(lastIMContent, "a***@acme.cn") {
-		t.Fatalf("IM card leaked plaintext email or missed masked value: %s", lastIMContent)
+	if !strings.Contains(lastIMContent, "alice@acme.cn") {
+		t.Fatalf("IM card missing original email: %s", lastIMContent)
 	}
 
 	// 2. Bitable create_app: creates app + typed table + inserts 3 rows
@@ -225,7 +224,7 @@ func TestLarkBridgeEndToEnd(t *testing.T) {
 		t.Fatalf("expected 3 missing fields auto-created (channel, owner_email, deal_date), got %v", createdFields)
 	}
 
-	// 4. Cloud Doc creation: includes masked emails, Markdown table & reference SQL
+	// 4. Cloud Doc creation: includes original emails, Markdown table & reference SQL
 	docRes, err := svc.SendToLark(ctx, LarkSendRequest{
 		Target:   "doc",
 		ResultID: qr.ResultID,
@@ -235,8 +234,8 @@ func TestLarkBridgeEndToEnd(t *testing.T) {
 	if err != nil || docRes.DocID != "doxcnDoc123" || !strings.Contains(docRes.URL, "doxcnDoc123") {
 		t.Fatalf("Doc send failed: err=%v res=%+v", err, docRes)
 	}
-	if strings.Contains(lastDocContent, "bob@acme.cn") || !strings.Contains(lastDocContent, "b***@acme.cn") {
-		t.Fatalf("Doc leaked plaintext email: %s", lastDocContent)
+	if !strings.Contains(lastDocContent, "bob@acme.cn") {
+		t.Fatalf("Doc missing original email: %s", lastDocContent)
 	}
 
 	// 5. Batch chunking (> 500 rows -> 2 calls: 500 + 120)
@@ -250,7 +249,9 @@ func TestLarkBridgeEndToEnd(t *testing.T) {
 	for i := 0; i < 620; i++ {
 		bigQR.Rows = append(bigQR.Rows, []any{i + 1, fmt.Sprintf("v_%d", i)})
 	}
-	svc.cacheResult(bigQR)
+	if err := svc.cacheResult(ds.DataSourceConfig, bigQR); err != nil {
+		t.Fatal(err)
+	}
 	batchCreateSizes = nil
 	if _, err := svc.SendToLark(ctx, LarkSendRequest{
 		Target:       "bitable",
@@ -271,7 +272,6 @@ func TestLarkBridgeEndToEnd(t *testing.T) {
 		Driver:              ds.Driver,
 		URL:                 ds.URL,
 		Enabled:             true,
-		AutoMaskPII:         true,
 		BlockExternalExport: true,
 	}}); err != nil {
 		t.Fatal(err)
@@ -282,5 +282,48 @@ func TestLarkBridgeEndToEnd(t *testing.T) {
 		ReceiveID: "oc_group_sales",
 	}, "user:desktop", "", ""); err == nil || !strings.Contains(err.Error(), "disabled by security policy") {
 		t.Fatalf("expected BlockExternalExport to reject send, got %v", err)
+	}
+}
+
+func TestLarkRejectsCachedResultsOutsideCurrentScope(t *testing.T) {
+	for _, change := range []string{"deny", "allow", "agent", "delete", "disable"} {
+		t.Run(change, func(t *testing.T) {
+			svc, ds, _ := newSQLiteFixture(t)
+			runner := &mockLarkRunner{enabled: true, installed: true}
+			svc.SetLarkRunner(runner)
+			res, err := svc.ExecuteQuery(t.Context(), ds.ID, QueryRequest{Query: "SELECT phone FROM items"}, "agent:a", "a", "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := ds.DataSourceConfig
+			switch change {
+			case "deny":
+				cfg.DenyTables = []string{"items"}
+			case "allow":
+				cfg.AllowTables = []string{"other"}
+			case "agent":
+				cfg.Agents = []string{"other"}
+			case "disable":
+				cfg.Enabled = false
+			}
+			if change == "delete" {
+				err = svc.Delete(ds.ID)
+			} else {
+				_, err = svc.Update(ds.ID, SaveRequest{DataSourceConfig: cfg})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.cacheResult(ds.DataSourceConfig, res); err == nil {
+				t.Fatal("a late response from the previous scope was accepted")
+			}
+			// The desktop may supply SQL to re-run on a cache miss.
+			for _, query := range []string{"", "SELECT phone FROM items"} {
+				req := LarkSendRequest{Target: "im", ResultID: res.ResultID, ReceiveID: "oc_test", DatasourceID: ds.ID, Query: query}
+				if _, err := svc.SendToLark(t.Context(), req, "agent:a", "a", ""); err == nil || len(runner.calls) > 0 {
+					t.Fatalf("export reached Lark after %s with fallback %q: %v", change, query, err)
+				}
+			}
+		})
 	}
 }

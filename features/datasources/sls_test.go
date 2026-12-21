@@ -131,14 +131,13 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 
 	ds, err := svc.Create(SaveRequest{
 		DataSourceConfig: DataSourceConfig{
-			Name:        "生产网关日志 SLS",
-			Driver:      DriverAliyunSLS,
-			Env:         "prod",
-			URL:         srv.URL,
-			Database:    "prod-k8s-logs",
-			Username:    testAK,
-			AutoMaskPII: true,
-			DenyTables:  []string{"audit-*"},
+			Name:       "生产网关日志 SLS",
+			Driver:     DriverAliyunSLS,
+			Env:        "prod",
+			URL:        srv.URL,
+			Database:   "prod-k8s-logs",
+			Username:   testAK,
+			DenyTables: []string{"audit-*"},
 		},
 		Password: testSK,
 	})
@@ -170,11 +169,11 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 	for _, c := range hit.Tables[0].Columns {
 		colByName[c.Name] = c
 	}
-	if !colByName["service"].Indexed || colByName["user_phone"].AutoMask != MaskPartial || colByName["payload.region"].Type != "text" {
+	if !colByName["service"].Indexed || colByName["user_phone"].Type != "text" || colByName["user_phone"].Indexed || colByName["payload.region"].Type != "text" {
 		t.Fatalf("unexpected SLS columns: %+v", colByName)
 	}
 
-	// 1. Raw log search: verify __time__ formatted & user_phone masked
+	// 1. Raw log search: verify __time__ formatted & user_phone unchanged
 	rawRes, err := svc.ExecuteQuery(ctx, ds.ID, QueryRequest{
 		Index: "app-gateway",
 		Query: "status >= 500",
@@ -192,8 +191,8 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 		rawRes.Rows[0][idx["content"]] != "upstream timeout" || rawRes.Rows[0][idx["__tag__:__path__"]] != "/var/log/service.log" {
 		t.Fatalf("expected log time and application fields before collection metadata: %+v", rawRes.Columns)
 	}
-	if rawRes.Rows[0][idx["user_phone"]] != "138****5678" {
-		t.Fatalf("expected masked SLS phone, got %v", rawRes.Rows[0][idx["user_phone"]])
+	if rawRes.Rows[0][idx["user_phone"]] != "13812345678" {
+		t.Fatalf("expected original SLS phone, got %v", rawRes.Rows[0][idx["user_phone"]])
 	}
 	if !strings.HasPrefix(rawRes.Rows[0][idx["__time__"]].(string), "2025-12-10") {
 		t.Fatalf("expected formatted __time__, got %v", rawRes.Rows[0][idx["__time__"]])

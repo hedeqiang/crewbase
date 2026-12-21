@@ -122,27 +122,6 @@ func TestValidateESRequestAndFlattenAggs(t *testing.T) {
 	}
 }
 
-func TestPIIMaskingAndHashConsistency(t *testing.T) {
-	if DetectPIIMode("user_phone") != MaskPartial {
-		t.Fatalf("expected user_phone -> mask")
-	}
-	if DetectPIIMode("api_key") != MaskRedact {
-		t.Fatalf("expected api_key -> redact")
-	}
-	if got := ApplyMask(MaskPartial, "ds1", "13812345678"); got != "138****5678" {
-		t.Fatalf("expected 138****5678, got %v", got)
-	}
-	if got := ApplyMask(MaskPartial, "ds1", "alice@company.com"); got != "a***@company.com" {
-		t.Fatalf("expected a***@company.com, got %v", got)
-	}
-	h1 := ApplyMask(MaskHash, "ds1", "13812345678")
-	h2 := ApplyMask(MaskHash, "ds1", "13812345678")
-	h3 := ApplyMask(MaskHash, "ds1", "13900000000")
-	if h1 != h2 || h1 == h3 || !strings.HasPrefix(h1.(string), "h_") {
-		t.Fatalf("unexpected hash outputs: %v %v %v", h1, h2, h3)
-	}
-}
-
 func TestCSVAndSQLiteEndToEnd(t *testing.T) {
 	root := t.TempDir()
 	creds := credentials.New()
@@ -157,7 +136,7 @@ func TestCSVAndSQLiteEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Create a UTF-8 BOM CSV with numbers, decimals, and PII column
+	// Create a UTF-8 BOM CSV with numbers, decimals, and an email address
 	csvPath := filepath.Join(root, "q4_budget.csv")
 	csvContent := "\xef\xbb\xbfdepartment,region,budget_usd,headcount,owner_email\n" +
 		"Engineering,CN,125000.50,12,lead@acme.com\n" +
@@ -169,11 +148,10 @@ func TestCSVAndSQLiteEndToEnd(t *testing.T) {
 
 	created, err := svc.Create(SaveRequest{
 		DataSourceConfig: DataSourceConfig{
-			Name:        "Q4 财务预算表",
-			Driver:      DriverSQLite,
-			Env:         "local",
-			CSVPath:     csvPath,
-			AutoMaskPII: true,
+			Name:    "Q4 财务预算表",
+			Driver:  DriverSQLite,
+			Env:     "local",
+			CSVPath: csvPath,
 			Glossary: []GlossaryTerm{
 				{Term: "中国区总预算", Definition: "region = 'CN' 的 SUM(budget_usd)", Tables: []string{"q4_budget"}},
 			},
@@ -197,7 +175,7 @@ func TestCSVAndSQLiteEndToEnd(t *testing.T) {
 	if tbl.Name != "q4_budget" || tbl.RowCount != 3 {
 		t.Fatalf("unexpected table meta: %+v", tbl)
 	}
-	// Verify inferred types: budget_usd=REAL, headcount=INTEGER, owner_email auto-masked!
+	// Verify inferred types: budget_usd=REAL, headcount=INTEGER, owner_email=TEXT
 	typeByCol := map[string]ColumnSchema{}
 	for _, c := range tbl.Columns {
 		typeByCol[c.Name] = c
@@ -205,11 +183,11 @@ func TestCSVAndSQLiteEndToEnd(t *testing.T) {
 	if typeByCol["budget_usd"].Type != "REAL" || typeByCol["headcount"].Type != "INTEGER" {
 		t.Fatalf("bad CSV type inference: budget=%s headcount=%s", typeByCol["budget_usd"].Type, typeByCol["headcount"].Type)
 	}
-	if typeByCol["owner_email"].AutoMask != MaskPartial {
-		t.Fatalf("expected owner_email auto-masked, got %s", typeByCol["owner_email"].AutoMask)
+	if typeByCol["owner_email"].Type != "TEXT" {
+		t.Fatalf("expected owner_email text, got %s", typeByCol["owner_email"].Type)
 	}
 
-	// Verify exact SQL aggregation on REAL numbers + PII masking on detail rows
+	// Verify exact SQL aggregation on REAL numbers
 	res, err := svc.ExecuteQuery(ctx, created.ID, QueryRequest{
 		Query: "SELECT region, ROUND(SUM(budget_usd), 2) AS total_budget, SUM(headcount) AS total_hc FROM q4_budget GROUP BY region ORDER BY total_budget DESC",
 	}, "user:test", "", "", "")
@@ -224,18 +202,15 @@ func TestCSVAndSQLiteEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected aggregation results: %+v", res.Rows)
 	}
 
-	// Verify PII masking on email column
+	// Verify original email on detail rows
 	det, err := svc.ExecuteQuery(ctx, created.ID, QueryRequest{
-		Query: "SELECT department, owner_email FROM q4_budget ORDER BY department LIMIT 1",
+		Query: "SELECT department, owner_email FROM q4_budget ORDER BY department, region LIMIT 1",
 	}, "agent:analyst", "analyst", "s1", root)
 	if err != nil {
 		t.Fatalf("detail query failed: %v", err)
 	}
-	if len(det.MaskedColumns) != 1 || det.MaskedColumns[0] != "owner_email" {
-		t.Fatalf("expected owner_email masked, got %v", det.MaskedColumns)
-	}
-	if det.Rows[0][1] != "l***@acme.com" {
-		t.Fatalf("expected masked email l***@acme.com, got %v", det.Rows[0][1])
+	if det.Rows[0][1] != "lead@acme.com" {
+		t.Fatalf("expected original email lead@acme.com, got %v", det.Rows[0][1])
 	}
 
 	// Verify semantic search finds both table & Chinese glossary term
@@ -325,10 +300,6 @@ func TestPerTableDisableToggle(t *testing.T) {
 	if updated.TableCount != 2 || updated.TotalTableCount != 4 {
 		t.Fatalf("expected active TableCount=2 and TotalTableCount=4 after disabling 2/4 tables, got %d/%d", updated.TableCount, updated.TotalTableCount)
 	}
-	if DetectPIIMode("api_token") != MaskRedact || DetectPIIMode("oauth_token") != MaskRedact || DetectPIIMode("bank_account") != MaskPartial {
-		t.Fatalf("expected api_token/oauth_token/bank_account to auto-detect PII")
-	}
-
 	// Snapshot still keeps all 4 tables for admin UI toggle
 	_, cachedSnap, ok := svc.Get(ds.ID)
 	if !ok || cachedSnap == nil || len(cachedSnap.Tables) != 4 {
@@ -378,67 +349,6 @@ func TestPerTableDisableToggle(t *testing.T) {
 	}
 }
 
-func TestMaskPolicyUpdatesCachedSchemaAndQueries(t *testing.T) {
-	svc, ds, path := newSQLiteFixture(t)
-	raw, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer raw.Close()
-	if _, err := raw.Exec("CREATE TABLE assets(token TEXT, currency TEXT, access_token TEXT); INSERT INTO assets VALUES ('USDC','USD','private')"); err != nil {
-		t.Fatal(err)
-	}
-
-	ctx := context.Background()
-	original, err := svc.SyncSchema(ctx, ds.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	column := func(snap *SchemaSnapshot, name string) ColumnSchema {
-		t.Helper()
-		for _, table := range snap.Tables {
-			if table.Name == "assets" {
-				for _, col := range table.Columns {
-					if col.Name == name {
-						return col
-					}
-				}
-			}
-		}
-		t.Fatalf("missing column %s", name)
-		return ColumnSchema{}
-	}
-	if column(original, "token").AutoMask != MaskRedact || len(column(original, "currency").Samples) == 0 {
-		t.Fatal("expected default token protection and an unmasked currency sample")
-	}
-	cfg := ds.DataSourceConfig
-	cfg.MaskRules = map[string]MaskMode{"assets.token": MaskNone, "assets.currency": MaskRedact}
-	if _, err = svc.Update(ds.ID, SaveRequest{DataSourceConfig: cfg}); err != nil {
-		t.Fatal(err)
-	}
-	if column(original, "token").AutoMask != MaskRedact || len(column(original, "currency").Samples) == 0 {
-		t.Fatal("changed a previously published schema")
-	}
-	verify := func(s *Service) {
-		t.Helper()
-		_, snap, ok := s.Get(ds.ID)
-		if !ok || snap == nil || column(snap, "token").AutoMask != MaskNone || column(snap, "currency").AutoMask != MaskRedact || len(column(snap, "currency").Samples) > 0 {
-			t.Fatal("cached schema does not match the current mask policy")
-		}
-		res, err := s.ExecuteQuery(ctx, ds.ID, QueryRequest{Query: "SELECT token, currency, access_token AS value FROM assets"}, "user:test", "", "", "")
-		if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != "USDC" || res.Rows[0][1] != "[REDACTED]" || res.Rows[0][2] != "[REDACTED]" || len(res.MaskedColumns) != 2 {
-			t.Fatalf("query does not match the current mask policy, err=%v", err)
-		}
-	}
-	verify(svc)
-	reloaded, err := NewService(svc.root, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reloaded.Close()
-	verify(reloaded)
-}
-
 func TestSQLBrowserPrecision(t *testing.T) {
 	for _, tt := range []struct {
 		typ      string
@@ -459,6 +369,69 @@ func TestSQLBrowserPrecision(t *testing.T) {
 	} {
 		if got := normalizeSQLValue(tt.in, tt.typ); got != tt.want {
 			t.Errorf("%s %v: got %T %v, want %T %v", tt.typ, tt.in, got, got, tt.want, tt.want)
+		}
+	}
+}
+
+func TestLegacyMaskSettingsDoNotChangeValuesOrAccess(t *testing.T) {
+	svc, ds, _ := newSQLiteFixture(t)
+	// Simulate old settings and a schema snapshot written before the upgrade.
+	cfg := map[string]any{
+		"id": ds.ID, "name": ds.Name, "driver": ds.Driver, "url": ds.URL, "enabled": true,
+		"agents": []string{"reader"}, "allowTables": []string{"items"},
+		"autoMaskPii": true, "maskRules": map[string]string{"items.phone": "hash", "email": "redact"},
+	}
+	col := map[string]string{"name": "phone", "type": "TEXT", "autoMask": "mask"}
+	table := map[string]any{"name": "items", "columns": []any{col}}
+	snapshot := map[string]any{"datasourceId": ds.ID, "tables": []any{table}}
+	for path, data := range map[string]any{svc.configPath(): []any{cfg}, svc.schemaPath(ds.ID): snapshot} {
+		contents, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, contents, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	reloaded, err := NewService(svc.root, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reloaded.Close()
+	view, schema, ok := reloaded.Get(ds.ID)
+	if !ok || schema == nil || len(schema.Tables) != 1 || len(schema.Tables[0].Columns) != 1 {
+		t.Fatal("legacy schema was not loaded")
+	}
+	query := "WITH contacts AS (SELECT phone AS value FROM items WHERE id=1) SELECT value, 'support@example.org' AS email FROM contacts"
+	ws := t.TempDir()
+	res, err := reloaded.ExecuteQuery(t.Context(), ds.ID, QueryRequest{Query: query, ExportFile: "rows.csv"}, "agent:reader", "reader", "", ws)
+	if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != "13812345678" || res.Rows[0][1] != "support@example.org" {
+		t.Fatalf("expected original values, got %+v, %v", res, err)
+	}
+	csv, err := os.ReadFile(filepath.Join(ws, "rows.csv"))
+	if err != nil || string(csv) != "value,email\n13812345678,support@example.org\n" {
+		t.Fatalf("unexpected CSV: %q, %v", csv, err)
+	}
+	wire, err := json.Marshal([]any{view, schema, res})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"autoMaskPii", "maskRules", "autoMask", "masked", "maskedColumns"} {
+		if strings.Contains(string(wire), "\""+key+"\":") {
+			t.Fatalf("unexpected API field %s", key)
+		}
+	}
+	for _, tc := range []struct{ agent, sql string }{
+		{"other", query},
+		{"reader", "SELECT * FROM sqlite_master"},
+		{"reader", "DELETE FROM items"},
+	} {
+		if _, err := reloaded.ExecuteQuery(t.Context(), ds.ID, QueryRequest{Query: tc.sql}, "agent:"+tc.agent, tc.agent, "", ""); err == nil {
+			t.Fatalf("%q unexpectedly allowed for %q", tc.sql, tc.agent)
 		}
 	}
 }

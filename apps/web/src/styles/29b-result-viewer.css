@@ -92,7 +92,6 @@
 .ds-cell { width: 100%; max-width: inherit; display: block; padding: 6px 10px; text-align: inherit; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; cursor: zoom-in; }
 .ds-cell:hover { background: var(--hover); }
 .ds-cell:focus-visible, .ds-dtbl th button:focus-visible { outline-offset: -2px; }
-.ds-res .masked { font-family: var(--mono); color: var(--amber-text); }
 .ds-dtbl td.null { color: var(--muted); font-style: italic; }
 .ds-fields > div { display: grid; grid-template-columns: minmax(0, 30%) minmax(0, 1fr); border-bottom: 1px solid var(--border); }
 .ds-fields dt { padding: 9px 12px; color: var(--text2); background: var(--raised); overflow-wrap: anywhere; }

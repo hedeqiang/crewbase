@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -79,31 +79,60 @@ func (s *Service) SetLarkRunner(r LarkRunner) {
 	s.mu.Unlock()
 }
 
-func (s *Service) cacheResult(res *QueryResult) {
-	if res == nil {
-		return
+// Results can be sent by ID without re-running the query. Invalidate them
+// when the underlying connection or the accessible data changes.
+func resultScopeChanged(a, b DataSourceConfig) bool {
+	return connectionScopeChanged(a, b) || a.DefaultLogstore != b.DefaultLogstore ||
+		a.Enabled != b.Enabled || a.AllowAgentTargetSwitch != b.AllowAgentTargetSwitch ||
+		a.AuthType != b.AuthType || a.PasswordRef != b.PasswordRef || a.MaxRows != b.MaxRows ||
+		!slices.Equal(a.Agents, b.Agents) || !slices.Equal(a.AllowTables, b.AllowTables) ||
+		!slices.Equal(a.DenyTables, b.DenyTables)
+}
+
+func (s *Service) discardResultsLocked(id string) {
+	s.recentOrder = slices.DeleteFunc(s.recentOrder, func(key string) bool {
+		if s.recentResults[key].DatasourceID != id {
+			return false
+		}
+		delete(s.recentResults, key)
+		return true
+	})
+}
+
+func (s *Service) cacheResult(source DataSourceConfig, res *QueryResult) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A query started before a scope change may finish after invalidation.
+	current, ok := s.sources[source.ID]
+	if !ok || resultScopeChanged(source, current) || current.BlockExternalExport != source.BlockExternalExport {
+		return errors.New("data source access changed during query, please run it again")
 	}
 	if res.ResultID == "" {
 		res.ResultID = ids.New("qr_", 6)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if _, exists := s.recentResults[res.ResultID]; !exists {
 		s.recentOrder = append(s.recentOrder, res.ResultID)
 	}
-	s.recentResults[res.ResultID] = res
+	// The caller may still attach CSV export metadata to its result.
+	cached := *res
+	s.recentResults[res.ResultID] = &cached
 	for len(s.recentOrder) > 32 {
 		oldest := s.recentOrder[0]
 		s.recentOrder = s.recentOrder[1:]
 		delete(s.recentResults, oldest)
 	}
+	return nil
 }
 
-func (s *Service) cachedResult(id string) (*QueryResult, bool) {
+func (s *Service) cachedResult(id string) (*QueryResult, DataSourceConfig) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	r, ok := s.recentResults[strings.TrimSpace(id)]
-	return r, ok
+	if r := s.recentResults[strings.TrimSpace(id)]; r != nil {
+		if cfg, ok := s.sources[r.DatasourceID]; ok {
+			return r, cfg
+		}
+	}
+	return nil, DataSourceConfig{}
 }
 
 func (s *Service) dir() string        { return filepath.Join(s.root, "datasources") }
@@ -145,8 +174,8 @@ func (s *Service) loadAll() error {
 		}
 		var snap SchemaSnapshot
 		if json.Unmarshal(b, &snap) == nil && snap.DatasourceID != "" {
-			if cfg, ok := s.sources[snap.DatasourceID]; ok {
-				s.schemas[snap.DatasourceID] = schemaWithMasks(cfg, &snap)
+			if _, ok := s.sources[snap.DatasourceID]; ok {
+				s.schemas[snap.DatasourceID] = &snap
 			}
 		}
 	}
@@ -324,17 +353,6 @@ func normalizeConfig(c *DataSourceConfig, isNew bool) error {
 		c.Enabled = true
 	}
 	c.UpdatedAt = now
-	// Normalize mask rule keys to lowercase
-	if len(c.MaskRules) > 0 {
-		clean := make(map[string]MaskMode, len(c.MaskRules))
-		for k, v := range c.MaskRules {
-			kl := strings.ToLower(strings.TrimSpace(k))
-			if kl != "" && v != "" {
-				clean[kl] = v
-			}
-		}
-		c.MaskRules = clean
-	}
 	for i := range c.Glossary {
 		if c.Glossary[i].ID == "" {
 			c.Glossary[i].ID = ids.New("gl_", 6)
@@ -356,8 +374,6 @@ func normalizeConfig(c *DataSourceConfig, isNew bool) error {
 
 func (s *Service) Create(req SaveRequest) (DataSourceView, error) {
 	cfg := req.DataSourceConfig
-	// Default AutoMaskPII on for new connections unless explicitly false?
-	// Note: Go bool zero value is false, so UI explicitly sends autoMaskPii: true by default.
 	if err := normalizeConfig(&cfg, true); err != nil {
 		return DataSourceView{}, err
 	}
@@ -431,9 +447,9 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 	if snap := s.schemas[id]; snap != nil {
 		cfg.TableCount = countEnabledTables(cfg, snap)
 		cfg.TotalTableCount = len(snap.Tables)
-		if prev := s.sources[id]; prev.AutoMaskPII != cfg.AutoMaskPII || !maps.Equal(prev.MaskRules, cfg.MaskRules) {
-			s.schemas[id] = schemaWithMasks(cfg, snap)
-		}
+	}
+	if resultScopeChanged(s.sources[id], cfg) || req.Password != "" || req.ClearPassword {
+		s.discardResultsLocked(id)
 	}
 	s.sources[id] = cfg
 	delete(s.catalogs, id)
@@ -459,6 +475,7 @@ func (s *Service) Delete(id string) error {
 		s.mu.Unlock()
 		return fmt.Errorf("data source %q not found", id)
 	}
+	s.discardResultsLocked(id)
 	delete(s.sources, id)
 	delete(s.catalogs, id)
 	delete(s.schemas, id)
@@ -587,9 +604,7 @@ func (s *Service) SyncSchema(ctx context.Context, id string) (*SchemaSnapshot, e
 			s.mu.Unlock()
 			return nil, errors.New("data source target changed during schema sync")
 		}
-		// Publish only after checking the saved target, including on disk. A
-		// connection edit or mask rule change may have raced with introspection.
-		snap = schemaWithMasks(cur, snap)
+		// Check for concurrent target edits before publishing the snapshot.
 		_ = s.saveSchemaFile(snap)
 		s.schemas[id] = snap
 		delete(s.catalogs, id)
@@ -632,6 +647,7 @@ func (s *Service) ExecuteQuery(ctx context.Context, id string, req QueryRequest,
 }
 
 func (s *Service) executeSnapshot(ctx context.Context, cfg DataSourceConfig, req QueryRequest, actor, agentID, sessionID, workspace string) (*QueryResult, error) {
+	source := cfg
 	req, err := resolveQueryTarget(cfg, req, agentID)
 	if err != nil {
 		s.recordAudit(actor, agentID, sessionID, cfg, req, nil, err)
@@ -658,16 +674,13 @@ func (s *Service) executeSnapshot(ctx context.Context, cfg DataSourceConfig, req
 	}
 
 	if err == nil && res != nil {
-		if res.ResultID == "" {
-			res.ResultID = ids.New("qr_", 6)
-		}
 		res.Database = req.Database
+		err = s.cacheResult(source, res)
 	}
 	s.recordAudit(actor, agentID, sessionID, cfg, req, res, err)
 	if err != nil {
 		return nil, err
 	}
-	s.cacheResult(res)
 
 	// Optional CSV export into agent's workspace for downstream Python/charting analysis
 	if exp := strings.TrimSpace(req.ExportFile); exp != "" && workspace != "" {
@@ -712,9 +725,6 @@ func (s *Service) recordAudit(actor, agentID, sessionID string, cfg DataSourceCo
 		data["rowCount"] = res.RowCount
 		data["durationMs"] = res.DurationMs
 		data["truncated"] = res.Truncated
-		if len(res.MaskedColumns) > 0 {
-			data["maskedColumns"] = res.MaskedColumns
-		}
 	}
 	_, _ = s.audit.Record(audit.Entry{
 		Type:    "datasource/query",
@@ -906,10 +916,10 @@ func (s *Service) RenderPrompt(agentID string) string {
 	b.WriteString("2. **Honor business glossary & verified queries**: Follow every matching metric definition (e.g., excluding test orders/accounts, timezone rules, status filters) and state the exact definition used in your answer.\n")
 	b.WriteString("3. **Never approximate or compute aggregates in your head**: Compute sums, rates, YoY/MoM ratios, and percentiles via SQL/Elasticsearch aggregations or by exporting via `export_file` to the workspace and running Python. If a result is truncated, never sum the truncated sample.\n")
 	b.WriteString("4. **Elasticsearch & Aliyun SLS**: For ES, always use `.keyword` subfields for `terms`/sorting aggregations on text fields and set `size: 0` for aggregate-only queries. For Aliyun SLS (`aliyun_sls`), pass the Logstore name in `index`, optional `from`/`to` time range (e.g. `from: \"-1h\"`, `\"-24h\"`, default last 1 hour), and choose the form by what you need. To read log lines (a trace ID, order ID or error text), send the search alone, e.g. `e1250ddaba37` or `level: ERROR and timeout`, with no `| SELECT`: it returns every field of each log, newest first. Add SQL analytics (`* | SELECT ...`) only to count or aggregate, and only over fields `ds_describe` marks \"SQL analytics enabled\"; a search-only field such as a container log's `content` cannot appear in SQL.\n")
-	b.WriteString("5. **Privacy & read-only**: All queries are strictly read-only and PII columns are masked automatically. Cite exact figures, time window, and source name clearly.\n")
+	b.WriteString("5. **Read-only access**: Query only authorized sources and tables. Select only the columns needed. Cite exact figures, time window, and source name clearly.\n")
 	b.WriteString("6. **Concise narrative (avoid repeating full raw tables)**: The chat UI groups successful `ds_query` results below your reply. Users can expand the group to inspect each table, chart, or CSV export. Do NOT duplicate an entire raw result table in Markdown unless the user explicitly asks for a Markdown table — focus your reply on key findings, rankings, ratios/comparisons, anomalies, and the exact business definition used.\n")
 	if st := s.LarkStatus(); st.Ready {
-		b.WriteString("7. **Feishu / Lark delivery (`ds_send_lark`)**: When the user asks to send query results to a Feishu/Lark group chat (IM card), Bitable (create new / append / idempotent upsert by key), or Cloud Doc, ALWAYS use `ds_send_lark` (pass the `result_id` returned by `ds_query`, or pass `datasource` + `query` directly in scheduled jobs). Never copy large row batches into `lark_cli` arguments by hand; `ds_send_lark` preserves PII masking and handles schema typing + 500-row batching automatically.\n")
+		b.WriteString("7. **Feishu / Lark delivery (`ds_send_lark`)**: When the user asks to send query results to a Feishu/Lark group chat (IM card), Bitable (create new / append / idempotent upsert by key), or Cloud Doc, ALWAYS use `ds_send_lark` (pass the `result_id` returned by `ds_query`, or pass `datasource` + `query` directly in scheduled jobs). Never copy large row batches into `lark_cli` arguments by hand; `ds_send_lark` handles schema typing + 500-row batching automatically.\n")
 	}
 	return b.String()
 }

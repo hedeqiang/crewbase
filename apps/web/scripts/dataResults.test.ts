@@ -24,11 +24,10 @@ test("one answer keeps ordered, distinct query results across separate runs of s
   broken.result!.content = "{";
   const cards = turnDataResults([
     { k: "steps", id: "a", steps: [step("first", count), step("error", count, true), other] },
-    { k: "steps", id: "b", steps: [broken, step("second", { ...count, truncated: true, maskedColumns: ["cnt"] })] },
+    { k: "steps", id: "b", steps: [broken, step("second", { ...count, truncated: true })] },
   ]);
   assert.deepEqual(cards.map((c) => c.id), ["first", "second"]);
   assert.equal(cards[1].res.truncated, true);
-  assert.deepEqual(cards[1].res.maskedColumns, ["cnt"]);
 });
 
 test("legacy zero-row queries remain inspectable without treating missing data as an empty result", () => {
@@ -117,7 +116,7 @@ test("only raw SLS queries use the log view, including quoted pipes in search ex
   assert(!isCollectionField("source"));
 });
 
-test("log messages skip the formatter header, retain full masked text and never infer severity from stack frames", () => {
+test("log messages skip the formatter header, retain full source text and never infer severity from stack frames", () => {
   const day = "2025-12-01";
   const time = day + " 05:10:00";
   const body = time + " | ERROR  |  trace-id | n/a | 3 days | api.client:process:80 - Request timed out: ***";
@@ -324,17 +323,17 @@ test("choosing a SQL table updates automatic previews while preserving hand-writ
   }
 });
 
-test("SQL numeric strings retain exact ordering, labels and CSV digits without retyping VARCHAR or masked columns", async () => {
+test("SQL numeric strings retain exact ordering, labels and CSV digits without retyping VARCHAR", async () => {
   const { displayCell } = await import("../src/lib/resultRows.ts");
   const amounts = ["-1.000000000000000002", "-1.000000000000000001", -1, 0, 1e-18, "0.00000000000000000100000000000000001",
     "1.000000000000000001", "1.000000000000000002", 2, 10, "9007199254740992", "9007199254740993"];
   const rows = [...amounts].reverse().map((v) => [v, String(v), String(v), String(v)]);
   const columns = [
     { name: "amount", type: "DECIMAL(30,18)" }, { name: "asset", type: "VARCHAR" },
-    { name: "sum", type: "NUMERIC", masked: "partial" }, { name: "rate", type: "NUMERIC" },
+    { name: "sum", type: "NUMERIC" }, { name: "rate", type: "NUMERIC" },
   ];
   const numeric = numericColumns({ rows, columns });
-  assert.deepEqual(numeric, [0, 3]);
+  assert.deepEqual(numeric, [0, 2, 3]);
   const sorted = selectRows(rows, { sortCol: 0, ascending: true, filter: "" }, numeric);
   assert.deepEqual(sorted.map((r) => r[0]), amounts);
   assert.deepEqual(selectRows(sorted, { sortCol: 0, ascending: false, filter: "" }, numeric), rows);
@@ -359,6 +358,27 @@ test("timestamped Java logs surface severity and business text while retaining t
   assert.equal(logs.byRow.get(rows[4])?.level, "");
   assert.deepEqual(filterLogs(rows, logs, "", null, true), [rows[1]]);
   assert.deepEqual(filterLogs(rows, logs, "", null, false, { key: "traceId", value: "tx-13" }), [rows[0], rows[1], rows[3]]);
+});
+
+test("an access change clears only that source's result and pending reply, preserving the editor", async (ctx) => {
+  const { DataSourcesAPI } = await import("../src/api.ts");
+  const { clearPlaygroundResult, getDraft, patchDraft, runPlayground } = await import("../src/components/settings/datasources/usePlayground.ts");
+  const ds = { id: "access-change", driver: "sqlite" };
+  const pending = Promise.withResolvers();
+  ctx.mock.method(DataSourcesAPI, "query", () => pending.promise);
+  const query = "SELECT phone FROM contacts";
+  patchDraft(ds.id, { query, result: count });
+  patchDraft("unaffected", { result: count });
+  const run = runPlayground(ds);
+  clearPlaygroundResult(ds.id);
+  assert.equal(getDraft(ds.id).result, null);
+  assert.equal(getDraft(ds.id).running, false);
+  pending.resolve({ ...count, resultId: "old" });
+  await run;
+  assert.equal(getDraft(ds.id).result, null);
+  assert.equal(getDraft(ds.id).lastRun, undefined);
+  assert.equal(getDraft(ds.id).query, query);
+  assert.equal(getDraft("unaffected").result, count);
 });
 
 test("SLS scopes are per query and a project switch invalidates the old store and pending response", async (ctx) => {
