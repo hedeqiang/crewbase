@@ -34,7 +34,6 @@ button.pc-line .pc-name { text-decoration: underline dotted; text-underline-offs
 .pc-child:hover, .pc-fold:hover, button.pc-line:hover { background: var(--hover); color: var(--text); }
 .pc .acts { flex-wrap: wrap; }
 .modal.cxitem-dialog { width: min(640px, calc(100% - 32px)); }
-.cxitem-dialog .cxdetail { max-height: min(72dvh, 740px); border: none; background: var(--surface); }
 @container (max-width: 260px) {
   .pc-child { padding-right: 47px; }
   .pc-line { gap: 5px; font-size: var(--fs-12); grid-template-columns: 11px minmax(0, 1fr) max-content 41px; }

@@ -18,10 +18,6 @@
 .vb .vsec:first-child { margin-top: 0; }
 .soon { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 60px 20px; text-align: center; }
 .sbox { border: 1px solid var(--border); border-radius: var(--r-14); background: var(--surface); padding: 0 16px; }
-.rulenote { display: flex; gap: 10px; margin-top: 12px; font-size: var(--fs-13); background: var(--raised); }
-.rulenote svg { color: var(--muted); margin-top: 2px; }
-.rulenote b { display: block; font-weight: 600; margin-bottom: 2px; }
-.rulenote span { color: var(--text2); }
 .ap { border: 1px solid var(--border); border-radius: var(--r-14); padding: 14px 16px; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; align-items: start; background: var(--surface); }
 .ap + .ap { margin-top: 10px; }
 .ap h4 { margin: 3px 0 2px; font-size: var(--fs-14); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
@@ -43,13 +39,11 @@
 .pvd { overflow: auto; padding: 20px 24px 28px; min-width: 0; }
 .uchip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border2); border-radius: var(--r-pill); padding: 2px 8px 2px 4px; font-size: var(--fs-12); }
 .uchip:hover { background: var(--hover); }
-.psec2 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-13); font-weight: 600; margin: 20px 0 8px; flex-wrap: wrap; }
 .qrow { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: var(--fs-13); }
 .qrow .meter { margin: 0; }
 .qrow.nolabel { grid-template-columns: minmax(0, 1fr) auto; }
 .mtable { border: 1px solid var(--border); border-radius: var(--r-12); overflow: hidden; background: var(--surface); }
 .mswnote { margin: -2px 0 8px; }
-.rt.off { opacity: .55; }
 .caps { display: flex; gap: 4px; flex-wrap: wrap; }
 .cap { font-size: var(--fs-11); padding: 0 6px; line-height: 18px; border-radius: var(--r-4); background: var(--active); color: var(--text2); }
 .cap.c-reasoning { background: color-mix(in srgb, var(--reasoning) 16%, transparent); color: var(--reasoning-ink); }

@@ -94,4 +94,4 @@ button.cxblk:focus-visible { outline: 2px solid var(--accent); outline-offset: -
   .cxrow .bar { display: none; }
 }
 
-
+.cxitem-dialog .cxdetail { max-height: min(72dvh, 740px); border: none; background: var(--surface); }

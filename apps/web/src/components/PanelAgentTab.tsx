@@ -390,6 +390,7 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
 function Brief({ agent }: { agent: AgentView }) {
   const desktopTier = useStore((s) => s.tier === "desktop");
   const [text, setText] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
   const [open, setOpen] = useState(false);
   const placeholder = "# " + agent.name + "\n\n" + (agent.role ?? "") + "\n";
   useEffect(() => {
@@ -402,18 +403,24 @@ function Brief({ agent }: { agent: AgentView }) {
           if (!live) return;
           const c = f.content ?? "";
           setText(c);
-          // still the placeholder: the brief is being written (each model gets 25 s)
-          if (c === placeholder && tries++ < 60) timer = window.setTimeout(load, 3000);
+          // Some installations disable brief generation. Never leave the
+          // placeholder spinning indefinitely. Older agents can still receive
+          // a late brief after a daemon restart, so check those less often.
+          const recent = Date.now() - Date.parse(agent.created) < 180_000;
+          const retry = c === placeholder && tries++ < (recent ? 60 : 6);
+          setPending(retry && recent);
+          if (retry) timer = window.setTimeout(load, recent ? 3000 : 30_000);
         })
-        .catch(() => live && setText(""));
+        .catch(() => {
+          if (live) { setText(""); setPending(false); }
+        });
     void load();
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [agent.id, placeholder]);
+  }, [agent.id, agent.created, placeholder]);
   if (text === null) return null;
-  const pending = text === placeholder;
   const body = text.replace(/^# .*\n+/, "").trim();
   return (
     <div className="pbrief">

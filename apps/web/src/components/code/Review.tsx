@@ -5,7 +5,7 @@
 // hidden behind the PR.
 
 import { createContext, useContext, useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, CircleDot, ExternalLink, GitMerge, GitPullRequest, MessageSquare, ShieldCheck, Upload, X } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleDot, ExternalLink, GitMerge, GitPullRequest, MessageSquare, ShieldCheck, Upload, X } from "lucide-react";
 import { API, type AgentView, type GitComment, type GitCommentInput, type GitReview, type GitReviewState, type GitSeverity } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago } from "../../format";
@@ -15,7 +15,7 @@ import { FileGlyph, FileName } from "../../lib/fileicons";
 import { Markdown } from "../Markdown";
 import { Skeleton } from "../Skeleton";
 import { GitDiff, InlineComment, SevComposer } from "./diff";
-import { errOf, useAct, Who } from "./shared";
+import { BranchFlow, errOf, MergeOptions, useAct, Who } from "./shared";
 
 export function ReviewState({ s }: { s: GitReviewState }) {
   const icon = s === "merged" ? <GitMerge size={11} /> : s === "approved" ? <Check size={11} /> : s === "changes_requested" ? <X size={11} /> : <GitPullRequest size={11} />;
@@ -48,7 +48,7 @@ export function ReviewRow({ r, onOpen }: { r: GitReview; onOpen: () => void }) {
         <b className="g">{r.title}</b>
       </div>
       <div className="gxrvm small">
-        <span className="mono gxflow">{r.source} <ArrowRight size={11} /> {r.target}</span>
+        <BranchFlow head={r.source} base={r.target} />
         <span className="sp" />
         {r.comments.length > 0 && (
           <span className={"gxcmc" + (open ? " hot" : "")}>
@@ -97,6 +97,8 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
   const live = r.state !== "merged" && r.state !== "closed";
   const canJudge = live && r.state !== "draft" && !data.selfReview;
   const files = data.files;
+  const reviewers = [...r.reviewers, ...new Set(r.verdicts.map((v) => v.reviewer).filter((x) => !r.reviewers.includes(x)))];
+  const unavailable = strategy === "ff-only" && !p?.fastForward;
   const shown = openFiles ?? new Set(files.slice(0, 3).map((f) => f.path));
   const toggle = (path: string) => setOpenFiles(() => {
     const x = new Set(shown);
@@ -161,7 +163,7 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
       <h3 className="gxrdt">{r.title}</h3>
       <div className="gxrdm">
         <ReviewState s={r.state} />
-        <span className="mono small gxflow">{r.source} <ArrowRight size={11} /> {r.target}</span>
+        <BranchFlow head={r.source} base={r.target} />
         {live && <span className="small muted">{r.round > r.maxRounds ? t("git.roundOver", { n: r.round }) : t("git.roundOf", { n: r.round, max: r.maxRounds })}</span>}
       </div>
       <div className="gxrdp">
@@ -172,7 +174,8 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
         <div>
           <span className="small muted">{t("git.reviewers")}</span>
           <span className="gxstack">
-            {[...r.reviewers, ...approvers.filter((x) => !r.reviewers.includes(x))].map((x) => {
+            {reviewers.length === 0 && <span className="small muted">—</span>}
+            {reviewers.map((x) => {
               const v = lastVerdict(r, x);
               return (
                 <span key={x} className={"gxrvr" + (v ? " v-" + v : "")}>
@@ -188,7 +191,7 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
 
       {/* where it stands: what is missing before it merges */}
       {live ? (
-        <div className={"gxgate" + (r.state === "approved" && p?.clean ? " ok" : !p?.clean ? " bad" : "")}>
+        <div className={"gxgate" + (r.state === "approved" && p?.clean ? " ok" : p?.clean === false ? " bad" : "")}>
           <ul>
             <li className={approvers.length > 0 ? "ok" : ""}>
               {approvers.length > 0 ? <Check size={13} /> : <CircleDot size={13} />}
@@ -212,18 +215,19 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
               </button>
             ) : (
               <>
-                <span className="seg sm" role="radiogroup" aria-label={t("git.strategy")}>
-                  {([["merge-no-ff", "git.st.noff"], ["squash", "git.st.squash"], ["ff-only", "git.st.ff"]] as const).map(([k, l]) => (
-                    <button key={k} type="button" aria-pressed={strategy === k} disabled={k === "ff-only" && !p?.fastForward} onClick={() => setStrategy(k)}>
-                      {t(l)}
-                    </button>
-                  ))}
-                </span>
-                <span className="sp" />
-                <button type="button" className="btn sm pri" disabled={busy || r.state !== "approved" || !p?.clean} onClick={() => void merge()}
+                <MergeOptions
+                  value={strategy}
+                  onChange={setStrategy}
+                  options={[
+                    { value: "merge-no-ff", label: t("git.st.noff") },
+                    { value: "squash", label: t("git.st.squash") },
+                    { value: "ff-only", label: t("git.st.ff"), disabled: !p?.fastForward },
+                  ]}
+                />
+                <button type="button" className="btn sm pri" disabled={busy || unavailable || r.state !== "approved" || !p?.clean} onClick={() => void merge()}
                   title={r.state !== "approved" ? t("git.mergeNeedsApproval") : undefined}>
                   <GitMerge size={13} />
-                  {t("git.mergeInto", { target: r.target })}
+                  <span title={r.target}>{t("git.mergeInto", { target: r.target })}</span>
                 </button>
               </>
             )}
@@ -317,7 +321,8 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
                 <button type="button" className="gxfmain" title={f.path} onClick={() => toggle(f.path)} aria-expanded={isOpen}>
                   {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                   <FileGlyph path={f.path} />
-                  <FileName className={"gxfname st-" + f.status} name={f.path} />
+                  <FileName className={"gxfname st-" + f.status} name={f.path.split("/").pop() || f.path} />
+                  {f.path.includes("/") && <span className="gxfdir">{f.path.slice(0, f.path.lastIndexOf("/"))}</span>}
                   <span className="sp" />
                   {cms.length > 0 && (
                     <span className="gxcmc">

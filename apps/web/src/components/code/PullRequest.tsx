@@ -6,18 +6,19 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  ArrowRight, Check, ExternalLink, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, MessageSquareReply, RefreshCw, Trash2, Upload, Wrench, X,
+  Check, ChevronDown, ChevronRight, ExternalLink, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, MessageSquareReply, RefreshCw, Trash2, Upload, Wrench, X,
 } from "lucide-react";
 import { API, type AgentView, type GitCheck, type GitPRView, type GitRepoView, type GitReview, type GitWorktree } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago } from "../../format";
+import { checkState, checkSummary } from "../../lib/prChecks";
 import { toast, toastError, useStore } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { Markdown } from "../Markdown";
 import { Skeleton } from "../Skeleton";
 import { Changes, changedPaths, useDiffs, type Diffs } from "./Changes";
 import { CommitForm } from "./Ship";
-import { errOf, tellAgent, useActor, useHanded } from "./shared";
+import { BranchFlow, errOf, MergeOptions, MidPath, tellAgent, useActor, useHanded } from "./shared";
 import type { Notes } from "./notes";
 
 /** The pull request the panel shows: a local review's (it can merge from
@@ -35,36 +36,43 @@ export function prOfReview(r: GitReview): ThePR {
   return { number: r.pr!.number, url: r.pr!.url, state: r.pr!.state, draft: r.pr!.draft, title: r.title, review: r };
 }
 
-const failed = (c: GitCheck) => ["failure", "timed_out", "cancelled", "action_required", "startup_failure", "error"].includes(c.conclusion);
-const checkState = (c: GitCheck) => (c.status !== "completed" ? "pending" : failed(c) ? "failure" : c.conclusion === "success" ? "success" : "neutral");
-
 /** GitHub's view of the pull request: read on open and on each repository
  *  change (a review's link is synced first), every 20s while checks run. */
-function usePRView(agent: string, pr: ThePR) {
+function usePRView(agent: string, pr: ThePR, revision: number) {
   const tick = useStore((s) => s.gitTick);
   const [v, setV] = useState<GitPRView | null>(null);
   const [err, setErr] = useState("");
   const [n, setN] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const rid = pr.review?.id;
   useEffect(() => {
     let live = true;
     setLoading(true);
-    (async () => {
-      if (rid && n > 0) await API.gitPRSync(agent, rid, pr.number).catch(() => undefined);
-      const x = await API.gitPR(agent, pr.number);
-      if (live) { setV(x); setErr(""); }
-    })()
+    API.gitPR(agent, pr.number)
+      .then((x) => { if (live) { setV(x); setErr(""); } })
       .catch((e) => live && setErr(errOf(e)))
       .finally(() => live && setLoading(false));
     return () => void (live = false);
-  }, [agent, pr.number, rid, tick, n]);
+  }, [agent, pr.number, tick, n, revision]);
+  // The aggregate is already "failure" if one job failed while others run.
+  const polling = v?.state === "open" && (v.mergeable === null || v.checks.runs.some((c) => checkState(c) === "pending"));
   useEffect(() => {
-    if (v?.checks.state !== "pending") return;
+    if (!polling) return;
     const id = setInterval(() => document.visibilityState === "visible" && setN((x) => x + 1), 20_000);
     return () => clearInterval(id);
-  }, [v?.checks.state]);
-  return { v, err, loading, refresh: () => setN((x) => x + 1) };
+  }, [polling]);
+  // Sync writes the local link and emits a repository change. Only a
+  // deliberate refresh should trigger it, never the resulting event.
+  const refresh = async () => {
+    if (rid) {
+      setSyncing(true);
+      await API.gitPRSync(agent, rid, pr.number).catch(() => undefined);
+      setSyncing(false);
+    }
+    setN((x) => x + 1);
+  };
+  return { v, err, loading: loading || syncing, refresh };
 }
 
 export function PRIcon({ state, draft, size = 14 }: { state: string; draft?: boolean; size?: number }) {
@@ -79,6 +87,43 @@ export function StateTag({ state, draft }: { state: string; draft?: boolean }) {
   return <span className={"cdtag st-" + k}>{t(`code.st.${k}` as Key)}</span>;
 }
 
+function FileCounts({ additions, deletions }: { additions: number; deletions: number }) {
+  return (
+    <span className="fxic">
+      {additions > 0 && <span className="add">+{additions}</span>}
+      {deletions > 0 && <span className="del">−{deletions}</span>}
+    </span>
+  );
+}
+
+function PRMeta({ v, head, base }: { v: GitPRView | null; head: string; base: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="cdprmeta">
+      <BranchFlow head={head} base={base} />
+      {v && v.files.length > 0 && (
+        <>
+          <button type="button" className="cdfiletoggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            {v.files.length === 1 ? t("code.oneFile") : t("code.nFiles", { n: v.files.length })}
+            <FileCounts {...v} />
+          </button>
+          {expanded && (
+            <ul className="cdprfiles">
+              {v.files.map((file) => (
+                <li key={file.filename}>
+                  <MidPath path={file.filename} className="mono" />
+                  <FileCounts {...file} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- open
 
 /** worktree: the PR's branch is checked out there (a sub-agent's work),
@@ -86,13 +131,23 @@ export function StateTag({ state, draft }: { state: string; draft?: boolean }) {
 export function PullRequest({ agent, session, view, pr, worktree, diffs: folderDiffs, n, notes, reload }: {
   agent: AgentView; session: string; view: GitRepoView; pr: ThePR; worktree?: GitWorktree; diffs: Diffs | null; n: number; notes: Notes; reload: () => void;
 }) {
-  const { v, err, loading, refresh } = usePRView(agent.id, pr);
+  const { v, err, loading, refresh } = usePRView(agent.id, pr, n);
   const wtDiffs = useDiffs(agent.id, worktree?.id ?? "-", n, !!worktree);
   const diffs = worktree ? wtDiffs : folderDiffs;
   const st = worktree ? { branch: worktree.branch, ahead: worktree.status?.ahead ?? 0 } : view.status!;
   const branch = st.branch ?? "";
   const base = v?.base ?? pr.review?.target ?? view.defaultBranch ?? "main";
   const nFiles = diffs ? changedPaths(diffs).size : 0;
+  // The remote can close or merge the PR while the local review still says open.
+  const state = v?.merged ? "merged" : v?.state ?? pr.state;
+  if (state === "merged" || state === "closed") {
+    return (
+      <>
+        <Done agent={agent} pr={{ ...pr, state, title: v?.title || pr.title }} worktree={worktree} compact={nFiles > 0} reload={reload} />
+        {nFiles > 0 && <Changes agent={agent} worktree={worktree?.id} diffs={diffs} reload={reload} notes={worktree ? undefined : notes} title={t("code.changes")} />}
+      </>
+    );
+  }
   return (
     <>
       <div className="cdcard cdpr">
@@ -109,36 +164,22 @@ export function PullRequest({ agent, session, view, pr, worktree, diffs: folderD
           </button>
         </div>
         <h3 className="cdprt">{v?.title ?? pr.title}</h3>
-        <div className="cdflow small">
-          <span className="mono">{v?.head ?? branch}</span>
-          <ArrowRight size={11} />
-          <span className="mono">{base}</span>
-          {v && (
-            <>
-              <span className="muted">·</span>
-              <span className="fxic">
-                {v.additions > 0 && <span className="add">+{v.additions}</span>}
-                {v.deletions > 0 && <span className="del">−{v.deletions}</span>}
-              </span>
-              <span className="muted">{t("code.nFiles", { n: v.files.length })}</span>
-            </>
-          )}
-        </div>
+        <PRMeta v={v} head={v?.head || branch} base={base} />
         {err ? (
           <p className="cderr small" role="alert">{err}</p>
         ) : !v ? (
           <div className="cdgate"><Skeleton kind="lines" n={3} /></div>
         ) : (
-          <Gate agent={agent} v={v} pr={pr} base={base} onMerged={() => (refresh(), reload())} />
+          <Gate agent={agent} v={v} pr={pr} base={base} onMerged={reload} />
         )}
       </div>
 
-      {v && <Checks agent={agent} session={session} v={v} branch={branch} />}
-      {v && <Feedback agent={agent} session={session} v={v} review={pr.review} branch={branch} />}
+      {v && !err && <Checks agent={agent} session={session} v={v} branch={branch} />}
+      {v && !err && <Feedback agent={agent} session={session} v={v} review={pr.review} branch={branch} />}
 
       {(nFiles > 0 || st.ahead > 0) && (
         <>
-          <Changes agent={agent} worktree={worktree?.id} diffs={diffs} reload={reload} notes={worktree ? undefined : notes} title={t("code.since")} />
+          {nFiles > 0 && <Changes agent={agent} worktree={worktree?.id} diffs={diffs} reload={reload} notes={worktree ? undefined : notes} title={t("code.since")} />}
           <div className="cdupd">
             {nFiles > 0 ? (
               <CommitForm agent={agent} worktree={worktree?.id} branch={branch} protectedBranch={!worktree && !!view.protected} staged={diffs?.staged.length ?? 0} push onDone={reload} />
@@ -188,8 +229,7 @@ function Gate({ agent, v, pr, base, onMerged }: { agent: AgentView; v: GitPRView
   const [err, setErr] = useState("");
   const { name } = useActor();
   const runs = v.checks.runs;
-  const nFail = runs.filter((c) => checkState(c) === "failure").length;
-  const nWait = runs.filter((c) => checkState(c) === "pending").length;
+  const { failed: nFail, pending: nWait, neutral } = checkSummary(runs);
   // the latest verdict of each GitHub reviewer, and the local review's
   const latest = new Map<string, string>();
   for (const r of [...v.reviews].sort((a, b) => a.submitted_at.localeCompare(b.submitted_at))) {
@@ -209,7 +249,9 @@ function Gate({ agent, v, pr, base, onMerged }: { agent: AgentView; v: GitPRView
         ? { tone: "bad", icon: <X size={13} />, text: t("code.g.fail", { n: nFail, all: runs.length }) }
         : nWait > 0
           ? { tone: "wait", icon: <LoaderCircle size={13} className="cdspin" />, text: t("code.g.wait", { n: nWait, all: runs.length }) }
-          : { tone: "ok", icon: <Check size={13} />, text: t("code.g.pass", { n: runs.length }) },
+          : neutral > 0
+            ? { tone: "", icon: <CheckDot s="neutral" />, text: t("code.g.neutral", { passed: runs.length - neutral, n: neutral }) }
+            : { tone: "ok", icon: <Check size={13} />, text: runs.length === 1 ? t("code.g.passOne") : t("code.g.pass", { n: runs.length }) },
     v.mergeable === null
       ? { tone: "wait", icon: <LoaderCircle size={13} className="cdspin" />, text: t("code.g.unknown") }
       : v.mergeable
@@ -230,9 +272,11 @@ function Gate({ agent, v, pr, base, onMerged }: { agent: AgentView; v: GitPRView
         ? t("code.m.failing")
         : v.mergeable === false
           ? t("code.m.conflict", { base })
-          : rv.state === "changes_requested"
-            ? t("code.m.changes")
-            : "";
+          : v.mergeable === null
+            ? t("code.g.unknown")
+            : rv.state === "changes_requested" || asking.length > 0
+              ? t("code.m.changes")
+              : "";
   const merge = async () => {
     const label = t(`code.method.${method}` as Key);
     if (!(await confirmDialog({ text: t("code.mergeQ", { n: v.number, base, how: label }), ok: t("code.merge") }))) return;
@@ -262,14 +306,11 @@ function Gate({ agent, v, pr, base, onMerged }: { agent: AgentView; v: GitPRView
         <div className="cdmerge">
           {rv ? (
             <>
-              <span className="seg sm cdmethod" role="radiogroup" aria-label={t("git.strategy")}>
-                {(["squash", "merge", "rebase"] as const).map((m) => (
-                  <button key={m} type="button" role="radio" aria-checked={method === m} aria-pressed={method === m} onClick={() => setMethod(m)}>
-                    {t(`code.method.${m}` as Key)}
-                  </button>
-                ))}
-              </span>
-              <span className="sp" />
+              <MergeOptions
+                value={method}
+                options={(["squash", "merge", "rebase"] as const).map((value) => ({ value, label: t(`code.method.${value}`) }))}
+                onChange={setMethod}
+              />
               <button type="button" className="btn sm pri" disabled={busy || !!why} onClick={() => void merge()}>
                 {busy ? <LoaderCircle size={12} className="cdspin" /> : <GitMerge size={13} />}
                 {t("code.merge")}
@@ -277,7 +318,6 @@ function Gate({ agent, v, pr, base, onMerged }: { agent: AgentView; v: GitPRView
             </>
           ) : (
             <>
-              <span className="sp" />
               <a className="btn sm" href={v.url} target="_blank" rel="noreferrer">
                 <ExternalLink size={12} />
                 {t("code.mergeThere")}
@@ -294,16 +334,23 @@ function Gate({ agent, v, pr, base, onMerged }: { agent: AgentView; v: GitPRView
 // ---------------------------------------------------------------- checks
 
 function Checks({ agent, session, v, branch }: { agent: AgentView; session: string; v: GitPRView; branch: string }) {
-  const runs = [...v.checks.runs].sort((a, b) => rank(checkState(a)) - rank(checkState(b)));
+  const { ordered: runs, limit } = checkSummary(v.checks.runs);
   const handed = useHanded();
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [all, setAll] = useState(false);
+  const [sending, setSending] = useState(false);
   if (runs.length === 0) return null;
   const fix = async (c: GitCheck) => {
     const parts = [t("code.fixCheck", { n: v.number, name: c.name, conclusion: c.conclusion || "failure", branch })];
     if (c.url) parts.push(t("code.fixLink", { url: c.url }));
     if (c.summary) parts.push(t("code.fixSummary") + "\n" + c.summary.trim());
     if (c.annotations?.length) parts.push(t("code.fixNotes") + "\n" + c.annotations.map((a) => "- " + a).join("\n"));
-    if (await tellAgent(agent, session, parts.join("\n\n"))) handed.mark("ck:" + v.headSha + ":" + c.name);
+    setSending(true);
+    try {
+      if (await tellAgent(agent, session, parts.join("\n\n"))) handed.mark("ck:" + v.headSha + ":" + c.name);
+    } finally {
+      setSending(false);
+    }
   };
   return (
     <section className="cdsec">
@@ -312,30 +359,26 @@ function Checks({ agent, session, v, branch }: { agent: AgentView; session: stri
         <span className="gxn">{runs.length}</span>
       </header>
       <div className="cdchecks">
-        {runs.map((c, i) => {
+        {(all ? runs : runs.slice(0, limit)).map((c, i) => {
           const s = checkState(c);
-          const k = c.name + i;
+          const k = JSON.stringify([v.headSha, c.name, c.url, i]);
           const detail = !!(c.summary || c.annotations?.length);
-          const isOpen = open.has(k) || (s === "failure" && !open.has("x" + k));
+          const isOpen = expanded[k] ?? s === "failure";
           const done = handed.has("ck:" + v.headSha + ":" + c.name);
           return (
             <div key={k} className={"cdcheck " + s}>
               <div className="cdcheckh">
-                <button type="button" className="cdcheckm" disabled={!detail} aria-expanded={detail ? isOpen : undefined}
-                  onClick={() => setOpen((o) => {
-                    const x = new Set(o);
-                    if (s === "failure") x.has("x" + k) ? x.delete("x" + k) : x.add("x" + k);
-                    else x.has(k) ? x.delete(k) : x.add(k);
-                    return x;
-                  })}>
+                <button type="button" className="cdcheckm" title={c.name} disabled={!detail} aria-expanded={detail ? isOpen : undefined}
+                  onClick={() => setExpanded((o) => ({ ...o, [k]: !isOpen }))}>
                   <CheckDot s={s} />
                   <span className="g">{c.name}</span>
+                  {detail && (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}
                   {s !== "failure" && <span className="small muted">{s === "pending" ? t("pr.ck.pending") : s === "success" ? t("pr.ck.success") : c.conclusion}</span>}
                 </button>
                 {s === "failure" && (done ? (
                   <span className="cddone-chip small"><Check size={11} />{t("code.handed")}</span>
                 ) : (
-                  <button type="button" className="btn sm cdfix" onClick={() => void fix(c)}>
+                  <button type="button" className="btn sm cdfix" disabled={sending} onClick={() => void fix(c)}>
                     <Wrench size={12} />
                     {t("code.fixIt")}
                   </button>
@@ -348,19 +391,23 @@ function Checks({ agent, session, v, branch }: { agent: AgentView; session: stri
               </div>
               {detail && isOpen && (
                 <div className="cdcheckb">
-                  {c.summary && <pre className="whpre">{c.summary}</pre>}
+                  {c.summary && <pre className="cdchecklog">{c.summary}</pre>}
                   {c.annotations?.map((a, j) => <div key={j} className="prann mono small">{a}</div>)}
                 </div>
               )}
             </div>
           );
         })}
+        {runs.length > limit && (
+          <button type="button" className="cdcheckmore" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            {all ? t("code.lessChecks") : t("code.moreChecks", { n: runs.length - limit })}
+          </button>
+        )}
       </div>
     </section>
   );
 }
-
-const rank = (s: string) => (s === "failure" ? 0 : s === "pending" ? 1 : s === "neutral" ? 3 : 2);
 
 function CheckDot({ s }: { s: string }) {
   return (
@@ -386,6 +433,7 @@ interface Item {
 function Feedback({ agent, session, v, review, branch }: { agent: AgentView; session: string; v: GitPRView; review?: GitReview; branch: string }) {
   const { name } = useActor();
   const handed = useHanded();
+  const [sending, setSending] = useState(false);
   const items: Item[] = [
     ...v.reviews
       .filter((r) => r.body.trim() && !r.body.startsWith("**Crewbase review**"))
@@ -407,7 +455,12 @@ function Feedback({ agent, session, v, review, branch }: { agent: AgentView; ses
   };
   const hand = async (xs: Item[]) => {
     const text = `${t("code.handleIntro", { n: v.number, branch })}\n\n${xs.map((x, i) => `${i + 1}. ${say(x)}`).join("\n\n")}`;
-    if (await tellAgent(agent, session, text)) handed.mark(...xs.map((x) => x.key));
+    setSending(true);
+    try {
+      if (await tellAgent(agent, session, text)) handed.mark(...xs.map((x) => x.key));
+    } finally {
+      setSending(false);
+    }
   };
   return (
     <section className="cdsec">
@@ -416,7 +469,7 @@ function Feedback({ agent, session, v, review, branch }: { agent: AgentView; ses
         <span className="gxn">{items.length}</span>
         <span className="sp" />
         {open.length > 1 && (
-          <button type="button" className="btn sm ghost" onClick={() => void hand(open)}>
+          <button type="button" className="btn sm ghost" disabled={sending} onClick={() => void hand(open)}>
             <MessageSquareReply size={12} />
             {t("code.handleAll", { n: open.length })}
           </button>
@@ -426,12 +479,12 @@ function Feedback({ agent, session, v, review, branch }: { agent: AgentView; ses
         {items.map((x) => (
           <article key={x.key} className={"cdfb" + (handed.has(x.key) || settled(x) ? " done" : "") + ((x.kind === "CHANGES_REQUESTED" || x.kind === "sev:blocker") && !settled(x) ? " ask" : "")}>
             <div className="cdfbh">
-              <b>{x.who}</b>
+              <b title={x.who}>{x.who}</b>
               {x.kind && <Verdict kind={x.kind} />}
-              {x.path && <span className="mono small cdfbp" title={x.path}>{x.path.split("/").pop()}{x.line ? `:${x.line}` : ""}</span>}
               <span className="sp" />
-              {x.at && <span className="small muted">{ago(x.at)}</span>}
+              {x.at && <span className="small muted" title={x.at}>{ago(x.at)}</span>}
             </div>
+            {x.path && <span className="mono small cdfbp" title={x.path}>{x.path.split("/").pop()}{x.line ? `:${x.line}` : ""}</span>}
             <div className="cdfbb md mt">
               <Markdown text={x.body} />
             </div>
@@ -446,7 +499,7 @@ function Feedback({ agent, session, v, review, branch }: { agent: AgentView; ses
               {settled(x) ? null : handed.has(x.key) ? (
                 <span className="cddone-chip small"><Check size={11} />{t("code.handed")}</span>
               ) : (
-                <button type="button" className="btn sm ghost cdhand" onClick={() => void hand([x])}>
+                <button type="button" className="btn sm ghost cdhand" disabled={sending} onClick={() => void hand([x])}>
                   <MessageSquareReply size={12} />
                   {t("code.handleIt")}
                 </button>

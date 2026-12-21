@@ -3,7 +3,7 @@
 // files, the repository's other pull requests, and the recent commits.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowRight, ChevronDown, ChevronRight, CircleDot, GitBranch, GitCommitHorizontal, GitPullRequest, History, Lock, Plus, ShieldAlert, Trash2, Users } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleDot, GitBranch, GitCommitHorizontal, GitPullRequest, History, Lock, Plus, ShieldAlert, Trash2, Users } from "lucide-react";
 import { API, type AgentView, type GitCommit, type GitLock, type GitPRSummary, type GitRepoView, type GitReview, type GitWorktree } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago } from "../../format";
@@ -11,9 +11,9 @@ import { toast, toastError, useStore } from "../../store";
 import { confirmDialog } from "../Confirm";
 import { Skeleton } from "../Skeleton";
 import { Changes, useDiffs } from "./Changes";
-import { PRIcon } from "./PullRequest";
+import { PRIcon, StateTag } from "./PullRequest";
 import { ReviewRow, ReviewState } from "./Review";
-import { errOf, useAct, Who } from "./shared";
+import { BranchFlow, errOf, useAct, Who } from "./shared";
 
 /** A line that opens what it names in place, below it. */
 export function Fold({ icon, title, hint, hot, children, open, onToggle }: {
@@ -263,16 +263,23 @@ function Locks({ agent, locks, reload }: { agent: AgentView; locks: GitLock[]; r
 
 // ---------------------------------------------------------------- other pull requests
 
-export function OtherPRsFold({ agent, mine, onReview }: { agent: AgentView; mine?: number; onReview: (id: string) => void }) {
+interface OtherPRsProps {
+  agent: AgentView;
+  mine?: number;
+  revision: number;
+  onReview: (id: string) => void;
+}
+
+export function OtherPRsFold(props: OtherPRsProps) {
   const [open, setOpen] = useState(false);
   return (
     <Fold icon={<GitPullRequest size={13} />} title={t("code.otherPRs")} open={open} onToggle={() => setOpen(!open)}>
-      <PRList agent={agent} mine={mine} onReview={onReview} />
+      <PRList {...props} />
     </Fold>
   );
 }
 
-function PRList({ agent, mine, onReview }: { agent: AgentView; mine?: number; onReview: (id: string) => void }) {
+function PRList({ agent, mine, onReview, revision }: OtherPRsProps) {
   const tick = useStore((s) => s.gitTick);
   const [state, setState] = useState<"open" | "closed">("open");
   const [list, setList] = useState<GitPRSummary[] | null>(null);
@@ -281,13 +288,13 @@ function PRList({ agent, mine, onReview }: { agent: AgentView; mine?: number; on
   useEffect(() => {
     let live = true;
     setErr("");
-    setList(null);
+    // Keep the current list visible through background repository refreshes.
     API.gitPRs(agent.id, state).then(
       (r) => live && setList(r.prs.filter((p) => p.number !== mine)),
       (e) => live && (setErr(errOf(e)), setList([])),
     );
     return () => void (live = false);
-  }, [agent.id, state, tick, mine]);
+  }, [agent.id, state, tick, mine, revision]);
   const checkout = async (p: GitPRSummary) => {
     if (p.fork && !(await confirmDialog({ text: t("pr.forkCheckoutQ", { n: p.number }), ok: t("pr.checkout") }))) return;
     setBusy(p.number);
@@ -304,8 +311,16 @@ function PRList({ agent, mine, onReview }: { agent: AgentView; mine?: number; on
     <div className="cdgroup">
       <div className="cdgrouph">
         <span className="seg sm">
-          <button type="button" aria-pressed={state === "open"} onClick={() => setState("open")}>{t("pr.open")}</button>
-          <button type="button" aria-pressed={state === "closed"} onClick={() => setState("closed")}>{t("pr.closed")}</button>
+          {(["open", "closed"] as const).map((tab) => (
+            <button type="button" key={tab} aria-pressed={state === tab} onClick={() => {
+              if (state !== tab) {
+                setList(null);
+                setState(tab);
+              }
+            }}>
+              {t(`pr.${tab}`)}
+            </button>
+          ))}
         </span>
       </div>
       {err ? (
@@ -315,30 +330,32 @@ function PRList({ agent, mine, onReview }: { agent: AgentView; mine?: number; on
       ) : list.length === 0 ? (
         <p className="cdnone small">{t("pr.none")}</p>
       ) : (
-        list.map((p) => (
-          <div key={p.number} className="cdprrow">
-            <div className="cdprrowh">
-              <PRIcon state={p.state} draft={p.draft} />
-              <a href={p.url} target="_blank" rel="noreferrer" className="g" title={p.title}>{p.title}</a>
-              <span className="small muted">#{p.number}</span>
-            </div>
-            <div className="cdprrowm small">
-              <span className="mono gxflow">{p.head} <ArrowRight size={11} /> {p.base}</span>
-              <span className="muted">{p.author} · {ago(p.updated)}</span>
-              {p.fork && <span className="prtag fork">{t("pr.fork")}</span>}
-              <span className="sp" />
+        <div className="cdprlist">
+          {list.map((p) => (
+            <article key={p.number} className="cdprrow">
+              <PRIcon state={p.state} draft={p.draft} size={15} />
+              <div className="cdprrowmain">
+                <a href={p.url} target="_blank" rel="noreferrer" className="cdprtitle" title={p.title}>
+                  <span>#{p.number}</span> {p.title}
+                </a>
+                <BranchFlow head={p.head} base={p.base} />
+                <div className="cdprrowm small">
+                  <span className="cdprauthor" title={p.author}>{p.author}</span>
+                  <time dateTime={p.updated} title={p.updated}>· {ago(p.updated)}</time>
+                  {(p.draft || p.state !== "open") && <StateTag state={p.state} draft={p.draft} />}
+                  {p.fork && <span className="prtag fork">{t("pr.fork")}</span>}
+                </div>
+              </div>
               {p.review ? (
-                <button type="button" className="linkbtn small" onClick={() => onReview(p.review!)}>{t("pr.openReview")}</button>
+                <button type="button" className="btn sm" onClick={() => onReview(p.review!)}>{t("pr.openReview")}</button>
               ) : p.worktree ? (
                 <span className="prtag wt">{t("pr.checkedOut")}</span>
-              ) : (
-                p.state === "open" && (
-                  <button type="button" className="linkbtn small" disabled={busy === p.number} onClick={() => void checkout(p)}>{t("pr.checkout")}</button>
-                )
+              ) : p.state === "open" && (
+                <button type="button" className="btn sm" disabled={busy !== 0} aria-busy={busy === p.number} onClick={() => void checkout(p)}>{t("pr.checkout")}</button>
               )}
-            </div>
-          </div>
-        ))
+            </article>
+          ))}
+        </div>
       )}
     </div>
   );

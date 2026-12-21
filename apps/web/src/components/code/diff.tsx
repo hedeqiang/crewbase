@@ -42,6 +42,7 @@ export function GitDiff({ file, hunkBar, comments, renderComment, composer }: {
   return (
     <div className="fxdiff hljs gxdiff">
       <table>
+        <colgroup><col className="gxnum" /><col className="gxnum" /><col className="gxmark" /><col /></colgroup>
         <tbody>
           {file.hunks.map((h, hi) => (
             <Fragment key={h.id}>
@@ -50,7 +51,6 @@ export function GitDiff({ file, hunkBar, comments, renderComment, composer }: {
                   <span className="gxhh">
                     <span className="mono">{h.header.replace(/^(@@[^@]*@@).*/, "$1")}</span>
                     <span className="gxhctx">{h.header.replace(/^@@[^@]*@@\s?/, "")}</span>
-                    <span className="sp" />
                     {hunkBar?.(h)}
                   </span>
                 </td>
@@ -61,18 +61,16 @@ export function GitDiff({ file, hunkBar, comments, renderComment, composer }: {
                 const line = side === "old" ? l.o ?? 0 : l.n ?? 0;
                 const here = at(line, side);
                 const writing = open && open.line === line && open.side === side;
+                const addComment = composer && line > 0 && (
+                  <button type="button" className="gxadd" aria-label={t("git.addComment") + " · " + line} title={t("git.addComment")} onClick={() => setOpen({ line, side })}>
+                    <MessageSquarePlus size={11} />
+                  </button>
+                );
                 return (
                   <Fragment key={hi + ":" + li}>
                     <tr className={(l.k === "+" ? "ad" : l.k === "-" ? "rm" : "") + (here.length ? " has-cm" : "") + (writing ? " writing" : "")}>
-                      <td className="ln">{l.o ?? ""}</td>
-                      <td className="ln gxln">
-                        {l.n ?? ""}
-                        {composer && line > 0 && (
-                          <button type="button" className="gxadd" aria-label={t("git.addComment")} title={t("git.addComment")} onClick={() => setOpen({ line, side })}>
-                            <MessageSquarePlus size={11} />
-                          </button>
-                        )}
-                      </td>
+                      <td className="ln gxln">{l.o ?? ""}{side === "old" && addComment}</td>
+                      <td className="ln gxln">{l.n ?? ""}{side === "new" && addComment}</td>
                       <td className="mk">{l.k === " " ? "" : l.k === "-" ? "−" : "+"}</td>
                       <td className="lc" dangerouslySetInnerHTML={{ __html: html || " " }} />
                     </tr>

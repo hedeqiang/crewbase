@@ -36,7 +36,7 @@ export function Ship({ agent, view, diffs, commits, reload }: {
   // what the work is, in one sentence
   const title =
     nFiles > 0
-      ? t("code.s.dirty", { n: nFiles })
+      ? (nFiles === 1 ? t("code.s.dirtyOne") : t("code.s.dirty", { n: nFiles }))
       : nCommits > 0
         ? st.upstream && st.ahead === 0
           ? t("code.s.pushed", { n: nCommits })
@@ -65,7 +65,7 @@ export function Ship({ agent, view, diffs, commits, reload }: {
   };
 
   return (
-    <div className="cdcard">
+    <div className="cdcard cdship">
       <div className="cdstat">
         <span className={"cdstatic" + (shippable ? " live" : "")}>{shippable ? <GitBranch size={15} /> : <CircleCheck size={15} />}</span>
         <div className="cdstatt">

@@ -52,7 +52,7 @@ export function CodeTab({ agent, session }: { agent: AgentView; session: string 
   if (err) return <div className="cdempty"><TriangleExclamationPoint size={26} strokeWidth={1.5} /><b>{t("code.loadFailed")}</b><span className="small errt">{err}</span><button type="button" className="btn sm" onClick={reload}>{t("code.retry")}</button></div>;
   if (!view) return <div className="cd"><div className="cdhead"><Skeleton kind="lines" n={1} /></div><div className="cdpad"><Skeleton kind="rows" n={4} /></div></div>;
   if (!view.repo) return <NoRepo agent={agent} reason={view.reason} onDone={reload} />;
-  return <Repo key={view.repo.id} agent={agent} session={session} view={view} n={n} reload={reload} review={review} setReview={setReview} showAll={showAll} setShowAll={setShowAll} />;
+  return <Repo key={JSON.stringify([agent.id, session, view.repo.id])} agent={agent} session={session} view={view} n={n} reload={reload} review={review} setReview={setReview} showAll={showAll} setShowAll={setShowAll} />;
 }
 
 function Repo({ agent, session, view, n, reload, review, setReview, showAll, setShowAll }: {
@@ -102,12 +102,12 @@ function Repo({ agent, session, view, n, reload, review, setReview, showAll, set
 
   return (
     <div className="cd">
-      <header className="cdhead">
+      <header className={"cdhead" + (branch.length <= 10 && !st.ahead && !st.behind ? " short" : "")}>
         <span className="cdrepo" title={repo.main || repo.root}>
           <FolderGit2 size={14} />
           <b>{repo.name}</b>
         </span>
-        <span className={"cdbranch" + (view.protected ? " prot" : "")} title={view.protected ? t("git.protectedBranch") : branch}>
+        <span className={"cdbranch" + (view.protected ? " prot" : "")} title={view.protected ? [branch, t("git.protectedBranch")].join(" · ") : branch}>
           <GitBranch size={11} />
           <span>{branch || t("git.detached")}</span>
           {view.protected && <ShieldCheck size={11} />}
@@ -135,21 +135,23 @@ function Repo({ agent, session, view, n, reload, review, setReview, showAll, set
             {st.merging && <p className="cdbanner small"><TriangleExclamationPoint size={13} />{t("git.merging")}</p>}
             {github && !ghOK && <GHNeeded host={view.origin!.host} state={view.origin?.gh} />}
             {pr && live ? (
-              <PullRequest agent={agent} session={session} view={view} pr={pr} worktree={mine && mine.source !== branch ? wt : undefined} diffs={diffs} n={n} notes={notes} reload={reload} />
+              <PullRequest key={pr.number} agent={agent} session={session} view={view} pr={pr} worktree={mine && mine.source !== branch ? wt : undefined} diffs={diffs} n={n} notes={notes} reload={reload} />
             ) : (
               <>
                 {pr && <Done agent={agent} pr={pr} worktree={wt} compact={!!diffs && diffs.work.length + diffs.staged.length > 0} reload={reload} />}
                 {(!pr || (diffs && diffs.work.length + diffs.staged.length > 0)) && (
                   <>
                     <Ship agent={agent} view={view} diffs={diffs} commits={commits} reload={reload} />
-                    <Changes agent={agent} diffs={diffs} reload={reload} notes={notes} title={t("code.changes")} />
+                    {(!diffs || diffs.work.length > 0 || diffs.staged.length > 0) && (
+                      <Changes agent={agent} diffs={diffs} reload={reload} notes={notes} title={t("code.changes")} />
+                    )}
                   </>
                 )}
               </>
             )}
             <div className="cdmore">
               <TeamFold agent={agent} view={view} reviews={others} reload={reload} onReview={setReview} showAll={showAll} setShowAll={setShowAll} />
-              {ghOK && <OtherPRsFold agent={agent} mine={pr?.number} onReview={setReview} />}
+              {ghOK && <OtherPRsFold agent={agent} mine={pr?.number} onReview={setReview} revision={n} />}
               <LogFold log={view.log ?? []} />
             </div>
           </>
@@ -192,6 +194,7 @@ function useBranchCommits(agent: string, base: string, branch: string, on: boole
  *  (opened with gh or on the web): open first, else the latest closed. */
 function useBranchPR(agent: string, branch: string, on: boolean, n: number): GitPRSummary | null {
   const [p, setP] = useState<GitPRSummary | null>(null);
+  const tick = useStore((s) => s.gitTick);
   useEffect(() => {
     if (!on) return setP(null);
     let live = true;
@@ -202,8 +205,8 @@ function useBranchPR(agent: string, branch: string, on: boolean, n: number): Git
       if (live) setP(x ?? null);
     })().catch(() => live && setP(null));
     return () => void (live = false);
-  }, [agent, branch, on, n]);
-  return p;
+  }, [agent, branch, on, n, tick]);
+  return on && p?.head === branch ? p : null;
 }
 
 function NoRepo({ agent, reason, onDone }: { agent: AgentView; reason?: string; onDone: () => void }) {

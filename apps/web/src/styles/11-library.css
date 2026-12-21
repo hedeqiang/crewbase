@@ -118,8 +118,8 @@
 .libtab { display: flex; flex-direction: column; min-height: 0; }
 .libtabbar { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .libtabf { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
-.libtabl { margin: 0 -6px; }
-.libtab .libmsg { padding: 16px 6px; line-height: 1.6; }
+.libtabl { min-width: 0; }
+.libtab .libmsg { padding: 16px 0; line-height: 1.6; }
 .libtrow { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: var(--r-8); cursor: grab; }
 .libtrow:hover { background: var(--hover); }
 .libtrow .libic { width: 28px; height: 28px; border-radius: var(--r-6); }

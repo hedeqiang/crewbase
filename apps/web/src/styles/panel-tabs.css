@@ -23,6 +23,7 @@
 .wtab-ic > svg, .ptabs > .ix svg { width: 16px; height: 16px; stroke-width: 1.8; }
 @container panel-tabs (max-width: 370px) {
   .wtab-main { padding: 0 7px; font-size: var(--fs-12); }
+  .ptabsc:not(:has(.wtab:nth-child(3))) .wtab:not(.on) { flex: 0 1 auto; min-width: 64px; }
   .panel[data-ssh] .wtab:is([data-tab="files"],[data-tab="terminal"],[data-tab="code"],[data-tab="task"]) .wtab-ic { display: none; }
 }
 .wtab-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -40,7 +41,7 @@
 .pnew-omniwrap { position: relative; }
 .pnew-omni { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px 0 16px; border-radius: var(--r-pill); border: 1px solid var(--border2); background: var(--surface); color: var(--muted); box-shadow: 0 2px 8px rgba(20, 20, 20, .04); transition: border-color var(--dur-hover) ease, box-shadow var(--dur-hover) ease; }
 .pnew-omni:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.pnew-omni input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: var(--fs-14); color: var(--text); }
+.pnew-omni input { text-overflow: ellipsis; flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: var(--fs-14); color: var(--text); }
 .pnew-omni input::placeholder { color: var(--muted); }
 .pnew-omni input::-webkit-search-cancel-button { display: none; }
 .pnew-omni .ix { width: 24px; height: 24px; flex: none; }

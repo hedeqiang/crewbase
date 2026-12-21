@@ -2,7 +2,7 @@
 // a path cut in the middle, and handing the agent a message.
 
 import { useMemo, useState } from "react";
-import { User } from "lucide-react";
+import { ArrowRight, ChevronDown, User } from "lucide-react";
 import { API, type AgentView } from "../../api";
 import { t } from "../../i18n";
 import { toast, toastError, useStore } from "../../store";
@@ -68,6 +68,43 @@ export function Who({ actor, size = 18, label = true }: { actor: string; size?: 
         </span>
       )}
       {label && <span className="gxwhon">{name(actor)}</span>}
+    </span>
+  );
+}
+
+/** The same strategy and disabled options survive resizing. Only the
+ *  visible control is in the focus order. */
+export function MergeOptions<T extends string>({ value, options, onChange }: {
+  value: T;
+  options: { value: T; label: string; disabled?: boolean }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <>
+      <div className="seg sm cdmethod" role="group" aria-label={t("git.strategy")}>
+        {options.map((o) => (
+          <button key={o.value} type="button" aria-pressed={value === o.value} disabled={o.disabled} onClick={() => onChange(o.value)}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+      <label className="cdselect">
+        <select value={value} aria-label={t("git.strategy")} onChange={(e) => onChange(e.target.value as T)}>
+          {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
+        </select>
+        <ChevronDown size={13} />
+      </label>
+    </>
+  );
+}
+
+/** Keep both branch labels and the direction together at any panel width. */
+export function BranchFlow({ head, base }: { head: string; base: string }) {
+  return (
+    <span className="cdflow mono" title={head + " → " + base}>
+      <span>{head}</span>
+      <ArrowRight size={12} />
+      <span>{base}</span>
     </span>
   );
 }

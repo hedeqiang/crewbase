@@ -108,3 +108,10 @@ body.col-resizing iframe { pointer-events: none; }
   .pbody .bdet, .pbody .told, .pbody .runs { animation: none; }
 }
 .panel.wide .pbody { padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+.rulenote { display: flex; gap: 10px; margin-top: 12px; font-size: var(--fs-13); background: var(--raised); }
+.rulenote svg { color: var(--muted); margin-top: 2px; }
+.rulenote b { display: block; font-weight: 600; margin-bottom: 2px; }
+.rulenote span { color: var(--text2); }
+.psec2 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-13); font-weight: 600; margin: 20px 0 8px; flex-wrap: wrap; }
+.rt.off { opacity: .55; }
