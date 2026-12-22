@@ -27,8 +27,8 @@ import (
 	"sync"
 	"time"
 
-	sdk "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/packages/param"
+	sdk "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/packages/param"
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"

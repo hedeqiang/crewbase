@@ -33,7 +33,7 @@ import (
 	"strings"
 	"sync"
 
-	sdk "github.com/openai/openai-go/v3"
+	sdk "github.com/openai/openai-go/v4"
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/providers/llm/internal/common"

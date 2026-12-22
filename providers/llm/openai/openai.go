@@ -1,5 +1,5 @@
 // Package openai is the OpenAI-compatible Chat Completions provider, built
-// on the official SDK (github.com/openai/openai-go/v3). One plugin instance
+// on the official SDK (github.com/openai/openai-go/v4). One plugin instance
 // registers several provider instances (OpenAI, DeepSeek, Moonshot, Qwen,
 // xAI, OpenRouter, ...), each with its own base URL and key. xAI has no
 // official Go SDK; its documented path is this OpenAI SDK pointed at
@@ -45,12 +45,12 @@ import (
 	"sync"
 	"time"
 
-	sdk "github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/packages/param"
-	"github.com/openai/openai-go/v3/packages/respjson"
-	"github.com/openai/openai-go/v3/packages/ssestream"
-	"github.com/openai/openai-go/v3/shared"
+	sdk "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/packages/param"
+	"github.com/openai/openai-go/v4/packages/respjson"
+	"github.com/openai/openai-go/v4/packages/ssestream"
+	"github.com/openai/openai-go/v4/shared"
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -255,12 +255,26 @@ func (a *Adapter) options(ctx context.Context) ([]option.RequestOption, string, 
 	if err != nil {
 		return nil, "", err
 	}
+	client := a.httpClient
 	opts := []option.RequestOption{
-		option.WithHTTPClient(a.httpClient),
 		option.WithBaseURL(a.baseURL + "/"),
 		option.WithMaxRetries(0),
 		option.WithAPIKey(key),
 	}
+	// Magpie and local model servers use HTTP. The SDK limits this opt-in
+	// to direct loopback connections and still requires HTTPS elsewhere.
+	if strings.HasPrefix(a.baseURL, "http://") {
+		opts = append(opts, option.WithUnsafeAllowHTTP())
+		// The SDK replaces the transport for authenticated loopback calls.
+		// Move the limits to middleware so keyless calls also run them once.
+		if tr, ok := client.Transport.(*common.Transport); ok {
+			c := *client
+			c.Transport = tr.Base
+			client = &c
+			opts = append(opts, option.WithMiddleware(tr.WithTimeouts))
+		}
+	}
+	opts = append(opts, option.WithHTTPClient(client))
 	for k, v := range a.headers {
 		opts = append(opts, option.WithHeader(k, v))
 	}

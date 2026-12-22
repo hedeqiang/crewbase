@@ -38,8 +38,10 @@ func hi() llm.Request {
 // streamWithin streams req and fails the test when it takes over limit.
 func streamWithin(t *testing.T, a *Adapter, req llm.Request, limit time.Duration) error {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), limit)
+	defer cancel()
 	start := time.Now()
-	_, err := a.Stream(context.Background(), req, func(llm.Chunk) error { return nil })
+	_, err := a.Stream(ctx, req, func(llm.Chunk) error { return nil })
 	if d := time.Since(start); d > limit {
 		t.Fatalf("stream returned after %s", d)
 	}
@@ -54,9 +56,18 @@ func wantFailover(t *testing.T, err error) {
 }
 
 func TestStalledChatStreamFailsOver(t *testing.T) {
-	srv := stallingServer(t, `{"choices":[{"delta":{"content":"Hel"}}]}`)
-	a := newAdapter(t, srv.URL, func(pc *ProviderConfig) { pc.IdleTimeout = "200ms" })
-	wantFailover(t, streamWithin(t, a, hi(), 3*time.Second))
+	for _, mode := range []string{"authenticated", "keyless"} {
+		t.Run(mode, func(t *testing.T) {
+			srv := stallingServer(t, `{"choices":[{"delta":{"content":"Hel"}}]}`)
+			a := newAdapter(t, srv.URL, func(pc *ProviderConfig) {
+				pc.IdleTimeout = "200ms"
+				if mode == "keyless" {
+					pc.Kind, pc.APIKey = "local", ""
+				}
+			})
+			wantFailover(t, streamWithin(t, a, hi(), 3*time.Second))
+		})
+	}
 }
 
 func TestStalledResponsesStreamFailsOver(t *testing.T) {

@@ -127,20 +127,26 @@ func (t *Transport) base() http.RoundTripper {
 
 // RoundTrip implements http.RoundTripper.
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return t.WithTimeouts(req, t.base().RoundTrip)
+}
+
+// WithTimeouts also lets SDK middleware enforce the same limits when the
+// SDK supplies its own transport for an endpoint.
+func (t *Transport) WithTimeouts(req *http.Request, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 	parent := req.Context()
 	wait := t.Timeouts.Request
 	if isStreaming(parent) {
 		wait = t.Timeouts.Header
 	}
 	if wait <= 0 && t.Timeouts.Idle <= 0 {
-		return t.base().RoundTrip(req)
+		return next(req)
 	}
 	ctx, cancel := context.WithCancelCause(parent)
 	var timer *time.Timer
 	if wait > 0 {
 		timer = time.AfterFunc(wait, func() { cancel(errNoHeaders) })
 	}
-	resp, err := t.base().RoundTrip(req.WithContext(ctx))
+	resp, err := next(req.WithContext(ctx))
 	fired := timer != nil && !timer.Stop()
 	if err == nil && fired {
 		// headers arrived just as the limit passed; the request context
