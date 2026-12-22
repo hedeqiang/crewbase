@@ -26,15 +26,11 @@ export const BOOT_CSS_GZIP_KB = 45;
 export const CHUNK_WARN_KB = 600;
 export const LAZY_GZIP_WARN_KB = 600;
 
-// Packages whose big chunks only load on demand: Mermaid and its parser
-// (a ```mermaid block on screen), elkjs (Mermaid's ELK layout; any diagram can
-// ask for it in its own config, so it stays), the pdf.js worker (PDF preview).
-// Mermaid's own dependencies (none imported by the app) share its lazy chunk
-// once Rolldown merges common chunks.
-const MERMAID_DEPS = ["dayjs", "khroma", "d3-selection", "d3-path", "d3-shape", "@iconify/utils", "@braintree/sanitize-url", "es-toolkit", "marked", "ts-dedent", "roughjs", "stylis"];
-export const KNOWN_LAZY_VENDORS = ["mermaid", "@mermaid-js/parser", "elkjs", "pdfjs-dist", ...MERMAID_DEPS];
+// Mermaid 13 loads the ELK adapter only for diagrams requesting that layout.
+// The PDF worker is loaded on preview.
+export const KNOWN_LAZY_VENDORS = ["@mermaid-js/layout-elk", "elkjs", "pdfjs-dist"];
 // Without module info (run by hand, or a worker emitted as an asset), by file name.
-const KNOWN_LAZY_FILES = [/^elk-/, /^pdf\.worker/, /^mermaid(-parser)?\.core-/];
+const KNOWN_LAZY_FILES = [/^pdf\.worker/];
 
 const kb = (n) => n / 1000; // kB as Vite prints them
 const fmt = (n) => `${kb(n).toFixed(1)} KB`;
@@ -89,7 +85,9 @@ export function checkBundle(dist, modules) {
     else if (kb(buf.length) > CHUNK_WARN_KB) {
       const ids = modules?.get(rel);
       const pkgs = ids ? vendorOf(ids) : null;
-      const known = ids ? !!pkgs && pkgs.every((p) => KNOWN_LAZY_VENDORS.includes(p)) : KNOWN_LAZY_FILES.some((re) => re.test(f));
+      const known = ids
+        ? !!pkgs && pkgs.every((p) => KNOWN_LAZY_VENDORS.includes(p))
+        : KNOWN_LAZY_FILES.some((re) => re.test(f)) || (f.startsWith("adapter-") && buf.includes("org.eclipse.elk"));
       if (known) report.push(`lazy vendor chunk ${rel}: ${fmt(buf.length)}, gzip ${fmt(g)}${pkgs ? ` (${pkgs.join(", ")})` : ""}`);
       else warnings.push(`lazy chunk ${rel} is ${fmt(buf.length)} minified (over ${CHUNK_WARN_KB} KB)${pkgs ? ` from ${pkgs.join(", ")}` : ""}: split it, or add its package to KNOWN_LAZY_VENDORS in scripts/check-bundle.mjs if it only loads on demand`);
     }

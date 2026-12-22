@@ -3,8 +3,8 @@ export GOWORK ?= off
 
 .PHONY: build test vet fmt fmt-check check web desktop ios-sim ios-dev ios-ipa bin/crewd bin/crew
 
-apps/web/node_modules/.modules.yaml: apps/web/package.json apps/web/pnpm-lock.yaml
-	cd apps/web && (pnpm install --frozen-lockfile || pnpm install)
+apps/web/node_modules/.modules.yaml: apps/web/package.json apps/web/pnpm-lock.yaml apps/web/.pnpmfile.cjs apps/web/.npmrc
+	cd apps/web && pnpm install --frozen-lockfile
 	@touch $@
 
 bin/crewd: web

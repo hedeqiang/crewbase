@@ -17,10 +17,6 @@ import { toast } from "../store";
 import { Popover, useMenu } from "./Popover";
 import { errMsg, rawErr } from "../lib/errors";
 
-type MermaidAPI = typeof import("mermaid").default;
-let loading: Promise<MermaidAPI> | null = null;
-let themeOf = "";
-
 function isDark(): boolean {
   const th = document.documentElement.dataset.theme;
   return th ? th === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -78,30 +74,6 @@ function ShadowSvg({ svg, className, big = false }: { svg: string; className: st
   return <div className={className} ref={hostRef} />;
 }
 
-async function mermaid(): Promise<MermaidAPI> {
-  loading ??= import("mermaid").then((m) => m.default);
-  const m = await loading;
-  const theme = isDark() ? "dark" : "default";
-  if (theme !== themeOf) {
-    m.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      theme,
-      fontFamily: getComputedStyle(document.body).fontFamily,
-      // SVG text labels, not HTML in foreignObject: a canvas that drew
-      // foreignObject cannot be exported (PNG download) in WebKit
-      htmlLabels: false,
-      flowchart: { htmlLabels: false, useMaxWidth: true },
-      sequence: { useMaxWidth: true },
-    });
-    themeOf = theme;
-  }
-  return m;
-}
-
-// one diagram at a time: mermaid keeps global state while rendering
-let queue: Promise<unknown> = Promise.resolve();
-
 export function MermaidBlock({ code }: { code: string }) {
   const id = "mmd" + useId().replace(/[^a-zA-Z0-9]/g, "");
   const [svg, setSvg] = useState<string | null>(null);
@@ -128,30 +100,23 @@ export function MermaidBlock({ code }: { code: string }) {
     const text = code.trim();
     if (!text) return;
     // wait a moment: a streaming answer changes the block on every chunk
-    const h = setTimeout(() => {
-      queue = queue.then(async () => {
+    const h = setTimeout(async () => {
+      try {
+        const { renderDiagram } = await import("../lib/mermaid");
         if (!live) return;
-        try {
-          const m = await mermaid();
-          if (!live) return;
-          await m.parse(text);
-          if (!live) return;
-          const out = await m.render(id + (dark ? "d" : "l"), text);
-          const safe = await clean(out.svg);
-          if (live) {
-            setSvg(safe);
-            setErr(null);
-          }
-        } catch (e) {
-          if (live) {
-            setErr(rawErr(e).split("\n").slice(0, 3).join("\n"));
-            setSvg(null);
-          }
-        } finally {
-          // mermaid leaves a measuring element behind on errors
-          document.getElementById("d" + id + (dark ? "d" : "l"))?.remove();
+        const out = await renderDiagram(id, text, dark, getComputedStyle(document.body).fontFamily);
+        if (!live) return;
+        const safe = await clean(out.svg);
+        if (live) {
+          setSvg(safe);
+          setErr(null);
         }
-      });
+      } catch (e) {
+        if (live) {
+          setErr(rawErr(e).split("\n").slice(0, 3).join("\n"));
+          setSvg(null);
+        }
+      }
     }, 250);
     return () => {
       live = false;

@@ -31,10 +31,12 @@ ARG RUNTIME=distroless
 FROM --platform=$BUILDPLATFORM ${REGISTRY}library/node:${NODE_VERSION}-alpine AS web
 ARG NPM_REGISTRY=
 WORKDIR /src/apps/web
-RUN corepack enable
-COPY apps/web/package.json apps/web/pnpm-lock.yaml ./
+# Match the pnpm major used for CI and release builds.
+RUN corepack enable \
+ && COREPACK_NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmjs.org}" corepack install --global pnpm@10.34.10
+COPY apps/web/package.json apps/web/pnpm-lock.yaml apps/web/.pnpmfile.cjs apps/web/.npmrc ./
 RUN if [ -n "$NPM_REGISTRY" ]; then pnpm config set registry "$NPM_REGISTRY"; fi \
- && (pnpm install --frozen-lockfile || pnpm install)
+ && pnpm install --frozen-lockfile
 COPY apps/web/ ./
 RUN pnpm build
 
