@@ -18,5 +18,4 @@
 
 /* a very long message folds; the button shows the rest */
 .m-user .bubble .bubmore { display: block; margin-top: 6px; font-size: var(--fs-12); font-weight: 500; color: var(--accent-text); background: none; border: 0; padding: 0; cursor: pointer; }
-.feed[data-bubbles="solid"] .m-user .bubble .bubmore { color: inherit; text-decoration: underline; }
 
