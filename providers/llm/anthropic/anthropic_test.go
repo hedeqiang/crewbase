@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -328,8 +329,20 @@ func TestModels(t *testing.T) {
 	mu.Unlock()
 	b := newAdapter(srv.URL)
 	ms, err = b.Models(context.Background())
-	if err != nil || len(ms) != len(DefaultModels) || ms[0].ID != "claude-opus-5-5" {
+	if err != nil || len(ms) < 2 || ms[0].ID != "claude-opus-5-6" || ms[1].ID != "claude-sonnet-5-6" {
 		t.Fatalf("fallback ms=%v err=%v", ms, err)
+	}
+	for _, m := range ms[:2] {
+		if !m.Enabled || m.ContextWindow != 1_000_000 || m.MaxOutput != 128_000 ||
+			!slices.Equal(m.Efforts, []string{"low", "medium", "high", "xhigh", "max"}) ||
+			!b.SearchesTools(m.ID) || !llm.KeepsPrefix(b, m.ID) || llm.ComputerTool(m.ID, m.Capabilities) != Toolset {
+			t.Fatalf("fallback metadata: %+v", m)
+		}
+	}
+	for _, id := range []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"} {
+		if !slices.ContainsFunc(ms, func(m llm.ModelInfo) bool { return m.ID == id }) {
+			t.Errorf("missing fallback %q", id)
+		}
 	}
 }
 
@@ -386,5 +399,96 @@ func TestAttachmentBlocks(t *testing.T) {
 	}
 	if !a.AcceptsFile("claude-sonnet-5-5", "application/pdf") || a.AcceptsFile("kimi-k2", "application/pdf") || a.AcceptsFile("claude-x", "text/plain") {
 		t.Fatal("AcceptsFile")
+	}
+}
+
+func TestClaude56DiscoveryAndOverrides(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"data":[{"type":"model","id":"claude-opus-5-6"},
+			{"type":"model","id":"claude-sonnet-5-6","max_input_tokens":500000,"max_tokens":64000,
+			"capabilities":{"thinking":{"supported":true,"types":{"adaptive":{"supported":true}}},
+			"effort":{"supported":true,"low":{"supported":true},"high":{"supported":true}}}}],"has_more":false}`)
+	}))
+	defer srv.Close()
+	a := newAdapter(srv.URL)
+	ms, err := a.Models(t.Context())
+	if err != nil || len(ms) != 2 {
+		t.Fatalf("discovery: %v, %v", ms, err)
+	}
+	if ms[0].ID != DefaultModel || ms[0].MaxOutput != 128000 || !common.HasCap(ms[0].Capabilities, "reasoning") || !common.HasCap(ms[0].Capabilities, "vision") {
+		t.Fatalf("sparse model: %+v", ms[0])
+	}
+	if ms[1].ContextWindow != 500000 || ms[1].MaxOutput != 64000 || !slices.Equal(ms[1].Efforts, []string{"low", "high"}) {
+		t.Fatalf("gateway overrides: %+v", ms[1])
+	}
+	for _, m := range ms {
+		p := a.params(llm.Request{Model: m.ID, MaxTokens: 200000, Effort: "high"})
+		if int(p.MaxTokens) != m.MaxOutput || p.Thinking.OfAdaptive == nil || p.OutputConfig.Effort != "high" {
+			t.Fatalf("request mismatch for %s: %d %v", m.ID, p.MaxTokens, p.OutputConfig.Effort)
+		}
+	}
+	static := New(nil, ProviderConfig{DefaultModel: "claude-opus-5-5", Models: []ModelSpec{
+		{ID: "claude-sonnet-5-6", ContextWindow: 200000, Efforts: llm.NoEfforts},
+	}})
+	ms, err = static.Models(t.Context())
+	if err != nil || len(ms) != 1 || ms[0].ContextWindow != 200000 || ms[0].Efforts == nil || len(ms[0].Efforts) != 0 {
+		t.Fatalf("static overrides: %+v, %v", ms, err)
+	}
+	if p := static.params(llm.Request{}); p.Model != "claude-opus-5-5" {
+		t.Fatalf("explicit default changed to %s", p.Model)
+	}
+}
+
+func TestClaude56SignedHistory(t *testing.T) {
+	var cap captured
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cap.set(r)
+		sse(w, textStream...)
+	}))
+	defer srv.Close()
+	a := newAdapter(srv.URL)
+	a.headers = map[string]string{"anthropic-beta": "existing-feature"}
+	if !llm.KeepsPrefix(a, "") || !llm.KeepsPrefix(a, "anthropic/claude-sonnet-5.6") || llm.KeepsPrefix(a, "claude-sonnet-5-5") {
+		t.Fatal("unexpected history mode")
+	}
+	for _, model := range []string{"claude-opus-5-6", "claude-sonnet-5-6", "claude-sonnet-5-5"} {
+		req := llm.Request{Model: model, Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "hello")}, MaxTokens: 200000}
+		first, err := a.Stream(t.Context(), req, func(llm.Chunk) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cap.body["model"] != model || cap.hdr.Get("anthropic-beta") != "existing-feature" || cap.body["thinking"].(map[string]any)["block_binding"] != nil {
+			t.Fatalf("unexpected first request: %v, %v", cap.hdr.Values("anthropic-beta"), cap.body)
+		}
+		if model != "claude-sonnet-5-5" && cap.body["max_tokens"] != float64(128000) {
+			t.Fatalf("output limit = %v", cap.body["max_tokens"])
+		}
+		req.System = "updated after compaction"
+		req.Messages = append(req.Messages, first.Message, llm.TextMessage(llm.RoleUser, "continue"))
+		if _, err := a.Stream(t.Context(), req, func(llm.Chunk) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+		headers := strings.Join(cap.hdr.Values("anthropic-beta"), ",")
+		thinking := cap.body["thinking"].(map[string]any)
+		binding, _ := thinking["block_binding"].(map[string]any)
+		want := model != "claude-sonnet-5-5"
+		if (binding["prefix_mismatch_behavior"] == "drop_block") != want || strings.Contains(headers, "thinking-binding-controls-2026-08-01") != want || !strings.Contains(headers, "existing-feature") || thinking["display"] != "summarized" {
+			t.Fatalf("%s: thinking=%v beta=%v", model, thinking, headers)
+		}
+	}
+}
+
+func TestClaude56SchemaFailureIsNotAToolCall(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sse(w,
+			[2]string{"message_start", `{"type":"message_start","message":{"id":"m1","usage":{}}}`},
+			[2]string{"message_delta", `{"type":"message_delta","delta":{"stop_reason":"schema_enforcement_failed"},"usage":{"output_tokens":10}}`},
+			[2]string{"message_stop", `{"type":"message_stop"}`})
+	}))
+	defer srv.Close()
+	res, err := newAdapter(srv.URL).Stream(t.Context(), llm.Request{Model: "claude-sonnet-5-6", Messages: []llm.Message{llm.TextMessage(llm.RoleUser, "go")}}, func(llm.Chunk) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "schema_enforcement_failed") || len(res.Message.ToolCalls()) > 0 {
+		t.Fatalf("schema failure: %+v %v", res, err)
 	}
 }

@@ -8,8 +8,8 @@
 //	    "id": "anthropic",                          // default "anthropic"
 //	    "baseURL": "https://api.anthropic.com",     // optional (Anthropic-compatible endpoints work too)
 //	    "apiKey": "", "apiKeyRef": "vault:crewbase/anthropic", "apiKeyEnv": "ANTHROPIC_API_KEY",
-//	    "models": ["claude-opus-5-5", {"id": "claude-sonnet-5-5", "contextWindow": 200000}],
-//	    "defaultModel": "claude-opus-5-5",
+//	    "models": ["claude-opus-5-6", {"id": "claude-sonnet-5-6", "contextWindow": 1000000}],
+//	    "defaultModel": "claude-opus-5-6",
 //	    "headers": {"anthropic-beta": "..."},
 //	    "maxTokens": 32000,                         // output budget when the request has none
 //	    "thinking": true,                           // adaptive thinking (default true)
@@ -42,11 +42,16 @@ import (
 )
 
 // DefaultModel is used when a request names no model.
-const DefaultModel = "claude-opus-5-5"
+const DefaultModel = string(sdk.ModelClaudeOpus5_6)
+
+const claude56MaxOutput = 128_000
 
 // DefaultModels is reported when no static list is configured and the
 // Models API is unreachable.
-var DefaultModels = []string{"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"}
+var DefaultModels = []string{
+	DefaultModel, string(sdk.ModelClaudeSonnet5_6), "claude-haiku-5-5", "claude-fable-5-2",
+	"claude-opus-5-5", "claude-sonnet-5-5",
+}
 
 // ProviderConfig configures one Anthropic(-compatible) instance.
 type ProviderConfig struct {
@@ -168,17 +173,51 @@ func (a *Adapter) client(ctx context.Context) (sdk.Client, string, error) {
 
 // ---- models ----
 
+func isClaude56(id string) bool {
+	id = id[strings.LastIndexByte(id, '/')+1:]
+	switch sdk.Model(strings.ReplaceAll(id, ".", "-")) {
+	case sdk.ModelClaudeOpus5_6, sdk.ModelClaudeSonnet5_6:
+		return true
+	}
+	return false
+}
+
+// KeepsPrefix asks the agent loop to preserve prior tool results and the
+// position of compacted history when replaying bound thinking blocks.
+func (a *Adapter) KeepsPrefix(model string) bool {
+	if model == "" {
+		model = a.defModel
+	}
+	return isClaude56(model)
+}
+
+// A static list or a compatible gateway may only supply an ID. Keep any
+// explicit limits and reasoning levels, including an empty levels list.
+func modelDefaults(m llm.ModelInfo) llm.ModelInfo {
+	if m.Capabilities == nil {
+		m.Capabilities = []string{"tools", "vision", "reasoning", "code"}
+	}
+	if isClaude56(m.ID) {
+		if m.ContextWindow == 0 {
+			m.ContextWindow = 1_000_000
+		}
+		if m.MaxOutput == 0 {
+			m.MaxOutput = claude56MaxOutput
+		}
+		if m.Efforts == nil {
+			m.Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+		}
+	}
+	return m
+}
+
 // Models returns the static list, or the Models API (cached), or
 // DefaultModels when the API is unreachable.
 func (a *Adapter) Models(ctx context.Context) ([]llm.ModelInfo, error) {
 	if len(a.static) > 0 {
 		out := make([]llm.ModelInfo, 0, len(a.static))
 		for _, m := range a.static {
-			mi := m.Info(a.id, nil)
-			if mi.Capabilities == nil {
-				mi.Capabilities = []string{"tools", "vision", "reasoning", "code"}
-			}
-			out = append(out, mi)
+			out = append(out, modelDefaults(m.Info(a.id, nil)))
 		}
 		return out, nil
 	}
@@ -201,7 +240,7 @@ func (a *Adapter) Models(ctx context.Context) ([]llm.ModelInfo, error) {
 		}
 		out := make([]llm.ModelInfo, 0, len(DefaultModels))
 		for _, id := range DefaultModels {
-			out = append(out, llm.ModelInfo{ID: id, Provider: a.id, Capabilities: []string{"tools", "vision", "reasoning", "code"}, Enabled: true})
+			out = append(out, modelDefaults(llm.ModelInfo{ID: id, Provider: a.id, Enabled: true}))
 		}
 		return out, nil
 	}
@@ -219,24 +258,47 @@ func (a *Adapter) fetchModels(ctx context.Context) ([]llm.ModelInfo, map[string]
 	it := cl.Models.ListAutoPaging(ctx, sdk.ModelListParams{Limit: param.NewOpt[int64](1000)})
 	for it.Next() {
 		m := it.Current()
+		claude56 := isClaude56(m.ID)
+		assumeThinking := claude56 && !m.Capabilities.JSON.Thinking.Valid()
 		caps := []string{"tools", "code"}
-		if m.Capabilities.ImageInput.Supported {
+		if m.Capabilities.ImageInput.Supported || claude56 && !m.Capabilities.JSON.ImageInput.Valid() {
 			caps = append(caps, "vision")
 		}
-		if m.Capabilities.Thinking.Supported {
+		if m.Capabilities.Thinking.Supported || assumeThinking {
 			caps = append(caps, "reasoning")
 		}
-		if m.MaxInputTokens >= 500000 {
-			caps = append(caps, "long-context")
+		mi := modelDefaults(llm.ModelInfo{ID: m.ID, Provider: a.id, Name: m.DisplayName, ContextWindow: int(m.MaxInputTokens),
+			MaxOutput: int(m.MaxTokens), Capabilities: caps, Efforts: supportedEfforts(m.Capabilities.Effort), Enabled: true})
+		if mi.ContextWindow >= 500000 {
+			mi.Capabilities = append(mi.Capabilities, "long-context")
 		}
-		out = append(out, llm.ModelInfo{ID: m.ID, Provider: a.id, Name: m.DisplayName, ContextWindow: int(m.MaxInputTokens), Capabilities: caps, Enabled: true})
-		meta[m.ID] = modelMeta{maxTokens: int(m.MaxTokens), adaptive: m.Capabilities.Thinking.Types.Adaptive.Supported, known: true}
+		out = append(out, mi)
+		meta[m.ID] = modelMeta{maxTokens: mi.MaxOutput, adaptive: m.Capabilities.Thinking.Types.Adaptive.Supported || assumeThinking, known: true}
 	}
 	if err := it.Err(); err != nil {
 		return nil, nil, a.classifyErr(ctx, err, key)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, meta, nil
+}
+
+func supportedEfforts(e sdk.EffortCapability) []string {
+	if e.JSON.Supported.Valid() && !e.Supported {
+		return llm.NoEfforts
+	}
+	var levels []string
+	for _, level := range []struct {
+		name      string
+		supported bool
+	}{
+		{"low", e.Low.Supported}, {"medium", e.Medium.Supported}, {"high", e.High.Supported},
+		{"xhigh", e.Xhigh.Supported}, {"max", e.Max.Supported},
+	} {
+		if level.supported {
+			levels = append(levels, level.name)
+		}
+	}
+	return levels
 }
 
 func (a *Adapter) metaFor(model string) modelMeta {
@@ -408,6 +470,9 @@ func (a *Adapter) params(req llm.Request) sdk.MessageNewParams {
 	if maxTokens <= 0 {
 		maxTokens = a.maxTokens
 	}
+	if meta.maxTokens == 0 && isClaude56(model) {
+		meta.maxTokens = claude56MaxOutput
+	}
 	if meta.maxTokens > 0 && maxTokens > meta.maxTokens {
 		maxTokens = meta.maxTokens
 	}
@@ -479,13 +544,38 @@ func (a *Adapter) params(req llm.Request) sdk.MessageNewParams {
 
 // ---- streaming ----
 
+// Claude 5.6 binds signed thinking to the preceding messages, system prompt
+// and tools. After compaction or a tool change the API can discard just the
+// mismatched blocks, keeping the rest of the history intact.
+func historyOptions(p sdk.MessageNewParams) []option.RequestOption {
+	if !isClaude56(string(p.Model)) {
+		return nil
+	}
+	for _, m := range p.Messages {
+		if m.OfAssistant == nil {
+			continue
+		}
+		for _, b := range m.OfAssistant.Content {
+			if b.OfThinking != nil || b.OfRedactedThinking != nil {
+				return []option.RequestOption{
+					option.WithHeaderAdd("anthropic-beta", string(sdk.AnthropicBetaThinkingBindingControls2026_08_01)),
+					option.WithJSONSet("thinking.type", "adaptive"),
+					option.WithJSONSet("thinking.block_binding.prefix_mismatch_behavior", sdk.BetaThinkingPrefixMismatchBehaviorDropBlock),
+				}
+			}
+		}
+	}
+	return nil
+}
+
 // Stream performs a streaming Messages request.
 func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.Chunk) error) (llm.Response, error) {
 	cl, key, err := a.client(ctx)
 	if err != nil {
 		return llm.Response{}, err
 	}
-	stream := cl.Messages.NewStreaming(common.Streaming(ctx), a.params(req))
+	p := a.params(req)
+	stream := cl.Messages.NewStreaming(common.Streaming(ctx), p, historyOptions(p)...)
 	defer stream.Close()
 
 	var acc sdk.Message
@@ -532,6 +622,9 @@ func (a *Adapter) Stream(ctx context.Context, req llm.Request, onChunk func(llm.
 		return llm.Response{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "stream ended before completion"}
 	}
 
+	if acc.StopReason == sdk.StopReasonSchemaEnforcementFailed {
+		return llm.Response{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "schema_enforcement_failed: Claude could not produce valid structured output"}
+	}
 	msg := llm.Message{Role: llm.RoleAssistant}
 	queries := map[string]string{}
 	for _, b := range acc.Content {

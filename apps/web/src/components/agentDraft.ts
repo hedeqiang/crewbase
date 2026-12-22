@@ -37,8 +37,8 @@ export function usePreferredModel(): ModelRef | null {
       const hit = pool.find((m) => refString(m.ref) === settingsDefault || refString({ ...m.ref, effort: undefined }) === settingsDefault.split("@")[0]);
       if (hit) return hit.ref;
     }
-    for (const want of ["claude-opus-5-5", "claude-sonnet-5-5", ...GPT_PREFERENCE, "deepseek-v4-pro", "deepseek-flash"]) {
-      const hit = pool.find((m) => m.ref.model.includes(want));
+    for (const want of ["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5", ...GPT_PREFERENCE, "deepseek-v4-pro", "deepseek-flash"]) {
+      const hit = pool.find(({ ref }) => (want.startsWith("claude-") ? ref.model.replaceAll(".", "-") : ref.model).includes(want));
       if (hit) return hit.ref;
     }
     return pool[0]?.ref ?? null;

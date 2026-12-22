@@ -313,6 +313,13 @@ func TestEmbeddedSnapshot(t *testing.T) {
 	if m, ok := s.Lookup("magpie/codex/gpt-6.3-astra"); !ok || m.ContextWindow == 0 || m.MaxOutput == 0 || m.Pricing == nil {
 		t.Fatalf("missing offline GPT-6.3 metadata: %+v", m)
 	}
+	for id, input := range map[string]float64{"anthropic/claude-opus-5-6": 4, "anthropic/claude-sonnet-5.6": 2} {
+		m, ok := s.Lookup(id)
+		if !ok || m.ContextWindow != 1_000_000 || m.MaxOutput != 128_000 || m.Pricing == nil ||
+			m.Pricing.Input != input || m.Pricing.Output != input*5 || m.Pricing.CacheRead != input*0.05 || m.Pricing.CacheWrite != input*1.25 {
+			t.Errorf("offline %s metadata: %+v, pricing: %+v", id, m, m.Pricing)
+		}
+	}
 }
 
 func TestParseCapabilitiesOpenRouterAndLiteLLM(t *testing.T) {

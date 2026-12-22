@@ -113,7 +113,7 @@ func (r *Registry) computeDefaults(parent context.Context, reg *llm.Registry, de
 				continue
 			}
 			for i, want := range preferredModels {
-				if strings.Contains(m.ID, want) {
+				if matchesPreferredModel(m.ID, want) {
 					if !best[i] { // one model per family and provider
 						best[i] = true
 						cands = append(cands, cand{llm.ModelRef{Provider: ad.ID(), Model: m.ID}, i})
@@ -243,7 +243,18 @@ func sameRefs(a, b []llm.ModelRef) bool {
 
 // preferredModels ranks well-known strong models when a provider (such as
 // a gateway) offers many; the first enabled match wins.
-var preferredModels = []string{"claude-opus-5-5", "gpt-6.3", "gpt-6.2", "gpt-6.1", "claude-sonnet-5-5", "gpt-6", "deepseek-v4-pro", "gemini", "deepseek-flash"}
+var preferredModels = []string{
+	"claude-opus-5-6", "claude-opus-5-5", "gpt-6.3", "gpt-6.2", "gpt-6.1",
+	"claude-sonnet-5-6", "claude-sonnet-5-5", "gpt-6", "deepseek-v4-pro", "gemini", "deepseek-flash",
+}
+
+// Gateways may use a dotted Claude version. Keep the original ID for calls.
+func matchesPreferredModel(id, want string) bool {
+	if strings.HasPrefix(want, "claude-") {
+		id = strings.ReplaceAll(id, ".", "-")
+	}
+	return strings.Contains(id, want)
+}
 
 func pickModel(ms []llm.ModelInfo) string {
 	// a CLI's "default" entry only stands in when it lists nothing else
@@ -258,7 +269,7 @@ func pickModel(ms []llm.ModelInfo) string {
 	}
 	for _, want := range preferredModels {
 		for _, m := range ms {
-			if m.Enabled && strings.Contains(m.ID, want) {
+			if m.Enabled && matchesPreferredModel(m.ID, want) {
 				return m.ID
 			}
 		}
