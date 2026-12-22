@@ -242,10 +242,10 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const topic = useTopicInfo(it.seq);
   const topicScope = useContext(TopicCtx);
   const inTopic = topicScope?.pane !== undefined;
-  // Keep the main feed mirrored. Replies inside a topic share one reading edge.
   const me = useStore((s) => s.me);
   const mine = !me || me.role === "owner" ? !it.from : it.from === me.name;
-  const asRow = !!topicScope;
+  // Only other channel members need an avatar and a sender header.
+  const showAuthor = !!topicScope && !mine;
   const editable = !!acts && !it.recheck && !it.superseded && it.seq > acts.compactedUpto && (!it.to || it.to === acts.agent.id) && !!it.text;
   useLayoutEffect(() => {
     const el = ta.current;
@@ -311,8 +311,8 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const visibleText = long && !expanded ? it.text.slice(0, LONG_MSG) + "…" : it.text;
   const showBubble = !!(it.text || it.use?.length || !it.attachments?.length);
   const bubble = showBubble ? (
-    <div className={"bubble" + (long && !expanded ? " clipped" : "")}>
-      {it.from && !(topicScope && mine) && <span className="from">{it.from}</span>}
+    <div className={"bubble" + (long && !expanded ? " clipped" : "")} title={topicScope && mine ? hhmm(it.time) : undefined}>
+      {it.from && !topicScope && <span className="from">{it.from}</span>}
       <UsedCmds use={it.use} />
       {it.joined && <div className="user-checks">{t("steer.joined")}</div>}
       {it.checks && <details className="user-checks"><summary>{t("verify.planned", { n: it.checks.length })}</summary>
@@ -330,10 +330,10 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const post = !!topicScope && !inTopic;
   const content = (
     <>
-      {it.reply && <QuoteLine q={it.reply} mine={!asRow} inline={post} />}
+      {it.reply && <QuoteLine q={it.reply} mine={!showAuthor} inline={post} />}
       {it.attachments?.length ? <MsgAttachments agent={it.to} items={it.attachments} /> : null}
       {!bareLinks && bubble}
-      {it.text && <LinkCards text={it.text} mine replace={bareLinks ? bubble : undefined} />}
+      {it.text && <LinkCards text={it.text} mine={!showAuthor} replace={bareLinks ? bubble : undefined} />}
     </>
   );
   const edit = editable && (
@@ -351,10 +351,11 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
       <Pencil size={14} />
     </button>
   );
+  const name = topicScope ? it.from || myName(getState().profile) : "";
   const actions = it.text && (
     <>
       {post && <ReactBtn target={String(it.seq)} />}
-      {topicScope && <ReplyBtn q={{ seq: it.seq, who: it.from || myName(getState().profile), text: it.text }} />}
+      {topicScope && <ReplyBtn q={{ seq: it.seq, who: name, text: it.text }} />}
       {!post && edit}
       <CopyBtn text={it.text} />
     </>
@@ -368,13 +369,12 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
       ) : content}
       {it.receipts && !topic?.opened && <ChannelReceipts receipts={it.receipts} />}
       {!post && <Reactions target={String(it.seq)} />}
-      {!topicScope && actions && <div className="msgacts">{actions}</div>}
+      {!post && !showAuthor && actions && <div className="msgacts">{actions}</div>}
     </>
   );
-  if (asRow) {
-    const name = it.from || myName(getState().profile);
+  if (showAuthor) {
     return (
-      <div className={"m-user tprow" + (post && mine ? " outgoing" : "")} data-seq={it.seq}>
+      <div className="m-user tprow" data-seq={it.seq}>
         <MeAvatar size={28} label={Array.from(name)[0]} tint={personTint(name)} />
         <div className="tpbody">
           <div className="mh">

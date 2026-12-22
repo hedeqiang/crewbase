@@ -391,7 +391,7 @@ export default [
   ["topic.title", "话题", "Topic"],
   ["topic.create", "创建话题", "Create topic"],
   ["topic.reply", "回复话题", "Reply in topic"],
-  ["topic.close", "关闭话题", "Close topic"],
+  ["topic.close", "收起话题", "Close topic pane"],
   ["topic.replies", "{n} 条回复", "{n} replies"],
   ["topic.oneReply", "1 条回复", "1 reply"],
   ["topic.working", "{names} 正在回复", "{names} replying"],

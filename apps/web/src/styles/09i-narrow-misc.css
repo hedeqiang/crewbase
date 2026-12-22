@@ -15,13 +15,14 @@
 .vswitch .ib:disabled { opacity: .35; }
 .versions.old .supbody { opacity: .7; }
 
-/* Channel posts paint their own outer surface. Topic replies are plain rows. */
-.feed[data-bubbles="tint"] .m-user:not(.tprow) .bubble { background: color-mix(in srgb, var(--ac) 18%, var(--page)); }
-:root[data-theme="dark"] .feed[data-bubbles="tint"] .m-user:not(.tprow) .bubble { background: color-mix(in srgb, var(--ac) 28%, var(--page)); }
-.feed[data-bubbles="solid"] .m-user:not(.tprow) .bubble { background: var(--ac); color: var(--ac-ink); }
-.feed[data-bubbles="solid"] .m-user:not(.tprow) .bubble .from { color: inherit; opacity: .75; }
+/* Shared by standalone bubbles and the outer surface of a channel post. */
+.feed[data-bubbles="tint"] { --sent-bg: color-mix(in srgb, var(--ac) 18%, var(--page)); }
+:root[data-theme="dark"] .feed[data-bubbles="tint"] { --sent-bg: color-mix(in srgb, var(--ac) 28%, var(--page)); }
+.feed[data-bubbles="tint"] .m-user > .bubble { background: var(--sent-bg); }
+.feed[data-bubbles="solid"] .m-user > .bubble { background: var(--ac); color: var(--ac-ink); }
+.feed[data-bubbles="solid"] .m-user > .bubble .from { color: inherit; opacity: .75; }
 .mchip { color: var(--accent-text); font-weight: 600; }
-.feed[data-bubbles="solid"] :is(.m-user:not(.tprow), .channel-post.own) .bubble :is(.mchip, a, .bubmore) {
+.feed[data-bubbles="solid"] .m-user:not(.tprow) .bubble :is(.mchip, a, .bubmore) {
   color: inherit;
   text-decoration: underline;
   text-underline-offset: 2px;

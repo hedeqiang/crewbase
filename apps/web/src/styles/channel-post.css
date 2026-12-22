@@ -1,5 +1,5 @@
-/* Channel messages share one surface with their quote and discussion.
-   The message itself remains selectable, including rich agent output. */
+/* Only my messages have a bubble. Other members and agents share the
+   same plain layout, including when their topic is open. */
 .channel-post {
   display: flex;
   flex-direction: column;
@@ -9,26 +9,29 @@
   width: fit-content;
   max-width: 100%;
   margin-top: 3px;
-  --post-bg: color-mix(in srgb, var(--bubble) 86%, var(--surface));
   --post-fg: var(--text);
   --post-secondary: var(--text2);
 }
 .channel-post.threaded, .channel-post:has(.qline) { min-width: min(100%, 324px); }
+/* On touch screens the inline actions follow the preview. On desktop the
+   toolbar stays next to the original text, even for a much wider preview. */
+.post-anchor { display: contents; }
 .post-content {
-  background: var(--post-bg);
   color: var(--post-fg);
   width: 100%;
   min-width: 0;
-  border-radius: var(--r-8);
-  padding: 10px 13px;
   overflow-wrap: anywhere;
 }
-.post-content:has(.topic-preview.on) { box-shadow: inset 0 0 0 1px var(--accent); }
-.channel-post:not(.threaded):not(:has(.qline)) .post-content { width: fit-content; max-width: 100%; }
-.channel-post.own .post-content { align-self: flex-end; }
+.channel-post.own { margin-top: 0; align-items: flex-end; }
+.channel-post.own .post-content {
+  background: var(--post-bg, var(--bubble));
+  border-radius: var(--r-8);
+  padding: 10px 13px;
+}
+.channel-post:not(:has(.qline)) .post-content { width: fit-content; max-width: 100%; }
 .post-content .mt { margin: 0; }
-.chmain .feed .m-user .post-content > .bubble { padding: 0; max-width: none; border-radius: 0; color: inherit; background: none; line-height: 1.55; }
-.feed[data-bubbles="tint"] .channel-post.own { --post-bg: color-mix(in srgb, var(--ac) 16%, var(--surface)); }
+.channel-post.own .post-content > .bubble { padding: 0; max-width: none; border-radius: 0; color: inherit; background: none; line-height: 1.55; }
+.feed[data-bubbles="tint"] .channel-post.own { --post-bg: var(--sent-bg); }
 .feed[data-bubbles="solid"] .channel-post.own { --post-bg: var(--ac); --post-fg: var(--ac-ink); --post-secondary: color-mix(in srgb, var(--ac-ink) 86%, transparent); }
 .post-content .qline {
   position: relative;
@@ -71,6 +74,7 @@
 .post-content .bubble a { color: var(--accent-text); }
 .post-content .bubble a:hover { text-decoration: underline; }
 .post-tools {
+  order: 1;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
@@ -82,8 +86,7 @@
 .channel-post .post-tools .mact:is(:hover, .on, [aria-expanded=true]) { color: var(--accent-text); background: var(--hover); }
 .channel-post .post-tools .topicact { gap: 5px; width: auto; font-size: var(--fs-12); padding-inline: 6px; }
 .channel-post .post-tools .topicact.resume { color: var(--amber-text); background: var(--amber-soft); }
-.channel-post.own .post-tools { align-self: flex-end; }
-.post-extra { border-radius: var(--r-8); padding: 3px; margin-top: 4px; background: var(--raised); max-width: 100%; }
+.post-extra { order: 2; border-radius: var(--r-8); padding: 3px; margin-top: 4px; background: var(--raised); max-width: 100%; }
 .post-extra .msgacts { margin: 0; }
 .post-tip {
   white-space: nowrap;
@@ -119,6 +122,8 @@
     .channel-post:has(.post-tools > :nth-child(4)) { --tool-space: 129px; }
     .channel-post:has(.post-tools > :nth-child(5)) { --tool-space: 158px; }
     .channel-post.threaded, .channel-post:has(.qline) { min-width: min(324px, 100% - var(--tool-space)); }
+    .channel-post.threaded .post-anchor { display: block; position: relative; max-width: 100%; }
+    .channel-post.threaded .post-anchor:has(.qline) { width: 100%; }
     .post-tools {
       transition: opacity var(--dur-fast) ease-out calc(var(--dur-fast) / 2);
       position: absolute;

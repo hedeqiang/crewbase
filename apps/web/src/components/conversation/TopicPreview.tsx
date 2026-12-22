@@ -1,5 +1,5 @@
 import { useContext, useId } from "react";
-import { MessageSquareMore } from "lucide-react";
+import { ChevronRight, MessageSquareMore } from "lucide-react";
 import { t } from "../../i18n";
 import type { TopicInfo, TopicPerson } from "../../lib/topics";
 import { getState, myName, setOpenTopic, useStore } from "../../store";
@@ -33,7 +33,7 @@ function PersonAvatar({ p }: { p: TopicPerson }) {
   return <MeAvatar size={20} label={Array.from(name)[0]} tint={personTint(name)} />;
 }
 
-/** The most recent reply and a single entry point for the whole topic. */
+/** Recent replies and a single entry point for the whole topic. */
 export function TopicPreview({ info }: { info: TopicInfo }) {
   const ctx = useContext(TopicCtx);
   const previewId = useId();
@@ -66,15 +66,14 @@ export function TopicPreview({ info }: { info: TopicInfo }) {
       <span className="tcst">{t("topic.noReply")}</span>
     ) : null;
   const action = t(open ? "topic.close" : draft ? "topic.resume" : "topic.reply");
-  const label = action + " · " + repliesLabel(info.replies);
+  const footerId = previewId + "-footer";
   return (
     <button
       type="button"
       className={"topic-preview" + (open ? " on" : "")}
-      aria-label={label}
+      aria-labelledby={footerId}
       aria-describedby={info.recent.length ? previewId : undefined}
       aria-expanded={open}
-      title={label}
       onClick={() => setOpenTopic(ctx.session, open ? null : info.root)}
     >
       {info.recent.length > 0 && (
@@ -91,13 +90,16 @@ export function TopicPreview({ info }: { info: TopicInfo }) {
           })}
         </span>
       )}
-      <span className="tcfoot">
+      <span className="tcfoot" id={footerId}>
         <span className={draft ? "tcaction tcdraft" : "tcaction"}>
           <MessageSquareMore size={15} aria-hidden />
           {action}
         </span>
-        {info.replies > 0 && <span className="tcn">{repliesLabel(info.replies)}</span>}
-        {status}
+        {info.replies > 0 && status}
+        <span className="tcn">
+          {info.replies > 0 ? repliesLabel(info.replies) : status}
+          <ChevronRight size={15} aria-hidden />
+        </span>
       </span>
     </button>
   );

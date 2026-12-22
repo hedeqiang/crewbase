@@ -423,7 +423,7 @@ let state: State = {
   })(),
   bubbles: ((): Bubbles => {
     const v = LS.get("bubbles");
-    return v === "tint" || v === "solid" ? v : "neutral";
+    return v === "neutral" || v === "solid" ? v : "tint";
   })(),
   linkCards: LS.get("linkCards") !== "off",
   suggestions: {},
@@ -688,7 +688,7 @@ export function applyTheme(t: Theme) {
 export type Bubbles = "neutral" | "tint" | "solid";
 
 export function setBubbles(b: Bubbles) {
-  LS.set("bubbles", b === "neutral" ? null : b);
+  LS.set("bubbles", b);
   setState({ bubbles: b });
 }
 

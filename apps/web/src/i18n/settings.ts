@@ -366,7 +366,7 @@ export default [
   ["set.hosts", "主机与设备", "Hosts and devices"],
   ["set.appearance", "外观", "Appearance"],
   ["set.bubbles", "气泡颜色", "Bubble colour"],
-  ["set.bubblesDesc", "你发的消息用什么颜色：灰色，或者跟随对方 Agent（频道用频道的颜色）", "The colour of your messages: grey, or the agent you talk to (a channel uses its own colour)"],
+  ["set.bubblesDesc", "只有你发的消息显示气泡，默认使用 Agent 或频道的浅色。", "Only your messages have bubbles. By default they use a light shade of the agent or channel colour."],
   ["set.linkCards", "显示链接预览", "Show link previews"],
   ["set.suggest", "预测下一句", "Suggest next message"],
   ["set.suggestDesc", "在空输入框显示灰字建议。按 Tab 或 → 采纳，Esc 忽略。触屏可点勾号。默认使用会话标题模型。", "Suggestions appear in grey. Press Tab or → to accept, Esc to dismiss, or tap the checkmark on touchscreens. Uses the chat title model by default."],

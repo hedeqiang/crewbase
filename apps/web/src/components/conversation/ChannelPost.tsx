@@ -59,8 +59,8 @@ function TopicAction({ seq }: { seq: number }) {
   );
 }
 
-/** Keep the text selectable. Only the footer opens the discussion, and
- * the quote, reactions and message tools keep their own click targets. */
+/** Keep the selectable message and its toolbar together. Only the separate
+ * preview opens the discussion. */
 export default function ChannelPost({ target, mine, topic, children, quick, more }: {
   target: string;
   mine?: boolean;
@@ -79,23 +79,25 @@ export default function ChannelPost({ target, mine, topic, children, quick, more
         setExpanded(false);
         trigger.current?.focus();
       }}>
-      <div className="post-content">
-        {children}
-        <Reactions target={target} showNames />
-        {topic && <TopicPreview info={topic} />}
-      </div>
-      {(quick || more) && (
-        <div className="post-tools" role="group" aria-label={t("rx.tools")}>
-          {quick}
-          {!topic && <TopicAction seq={Number(target)} />}
-          {more && (
-            <button type="button" className="ix mact" ref={trigger} aria-expanded={expanded}
-              title={t("rx.more")} aria-label={t("rx.more")} onClick={() => setExpanded(!expanded)}>
-              <Ellipsis size={16} />
-            </button>
-          )}
+      <div className="post-anchor">
+        <div className="post-content">
+          {children}
+          <Reactions target={target} showNames />
         </div>
-      )}
+        {(quick || more) && (
+          <div className="post-tools" role="group" aria-label={t("rx.tools")}>
+            {quick}
+            {!topic && <TopicAction seq={Number(target)} />}
+            {more && (
+              <button type="button" className="ix mact" ref={trigger} aria-expanded={expanded}
+                title={t("rx.more")} aria-label={t("rx.more")} onClick={() => setExpanded(!expanded)}>
+                <Ellipsis size={16} />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {topic && <TopicPreview info={topic} />}
       {expanded && <div className="post-extra">{more}</div>}
     </div>
   );
