@@ -25,12 +25,12 @@ type SecretBackend interface {
 	Delete(key string) error
 }
 
-// HostProfile describes one paired Crewbase host (LAN direct or E2E Relay).
+// HostProfile describes one paired Crewbase host (direct or E2E Relay).
 type HostProfile struct {
 	ID              string `json:"id"`
 	Name            string `json:"name"`
-	Mode            string `json:"mode"`              // "lan" | "relay"
-	URL             string `json:"url"`               // LAN base URL or Relay server base URL
+	Mode            string `json:"mode"`              // "lan" (direct, including Tailscale) | "relay"
+	URL             string `json:"url"`               // Direct base URL or Relay server base URL
 	HostID          string `json:"hostId,omitempty"`  // Relay host id
 	HostKey         string `json:"hostKey,omitempty"` // Relay static P-256 public key (base64url)
 	DeviceID        string `json:"deviceId,omitempty"`

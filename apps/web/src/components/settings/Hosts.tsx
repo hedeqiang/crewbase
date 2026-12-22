@@ -1,17 +1,20 @@
+import "../../styles/hosts.css";
 import { EmptyState } from "../EmptyState";
 import { Cloud, Copy, Laptop, Loader2, Pencil, RefreshCw, ShieldCheck, Smartphone, Trash2, Wifi, X } from "lucide-react";
 import qrcode from "qrcode-generator";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { API, type DeviceView, type MemberView, type PairingCode, type RelayStatus } from "../../api";
 import { ago } from "../../format";
 import { t, type Key } from "../../i18n";
 import { isComposing } from "../../ime";
 import { copyText } from "../../clipboard";
 import { setState, toast, toastError, useStore } from "../../store";
-import { Head } from "../Settings";
+import { Head } from "./Head";
 import { confirmDialog } from "../Confirm";
 import { Dialog } from "../Dialog";
 import { usePolling } from "../../lib/usePolling";
+import { directPairLink, localHost, pairingRoutes, type PairRoute } from "../../lib/deviceAccess";
+import { TailscaleRow, useTailscale } from "./Tailscale";
 import { errMsg } from "../../lib/errors";
 
 /** A QR code drawn as SVG rects (no HTML injection). */
@@ -25,7 +28,7 @@ function QR({ text, size = 176 }: { text: string; size?: number }) {
     for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (q.isDark(r, c)) out.push([c, r]);
     return { n, out };
   }, [text]);
-  const m = 2; // quiet zone, in modules
+  const m = 4; // quiet zone, in modules
   return (
     <svg className="qr" width={size} height={size} viewBox={`${-m} ${-m} ${cells.n + 2 * m} ${cells.n + 2 * m}`} role="img" aria-label={t("dev.qr")} shapeRendering="crispEdges">
       <rect x={-m} y={-m} width={cells.n + 2 * m} height={cells.n + 2 * m} fill="#fff" />
@@ -48,9 +51,11 @@ function useNow(ms = 1000) {
 const RELAY_PATCH = "- id: relay\n  config:\n    url: https://relay.example.org";
 const RELAY_DOCS = "https://github.com/hedeqiang/crewbase/blob/main/docs/deploy.md";
 
-/** darwin → macOS: the system as people call it (details on hover) */
+const osNames = new Map([["darwin", "macOS"], ["windows", "Windows"], ["linux", "Linux"], ["ios", "iOS"], ["android", "Android"]]);
+
+/** Native clients send GOOS, while browsers may already send display names. */
 function osName(os?: string) {
-  return os === "darwin" ? "macOS" : os === "windows" ? "Windows" : os === "linux" ? "Linux" : os ?? "";
+  return os ? osNames.get(os) ?? os : "";
 }
 
 /** 设置 › 主机与设备: pair phones and computers, see the relay link. */
@@ -59,11 +64,13 @@ export function Hosts() {
   const [relay, setRelay] = useState<RelayStatus | null>(null);
   const [err, setErr] = useState("");
   // had: how many devices there were when the code was shown
-  const [open, setOpen] = useState<{ p: PairingCode; link: string; had: number } | null>(null);
-  // a phone cannot reach 127.0.0.1: without a relay, say how to set one up
-  // instead of showing a code nothing can use
+  const [open, setOpen] = useState<{ p: PairingCode; link: string; had: number; via: PairRoute["via"] } | null>(null);
   const [need, setNeed] = useState<"mobile" | "desktop" | null>(null);
-  const [rechecking, setRechecking] = useState(false);
+  const local = localHost(location.hostname);
+  const tail = useTailscale(local);
+  const routes = pairingRoutes(location.origin, !!relay?.configured, tail.status);
+  const [preferred, setPreferred] = useState<PairRoute["via"]>();
+  const route = routes.find((r) => r.via === (preferred ?? (relay?.status?.online ? "relay" : "tailscale"))) ?? routes[0];
   const [busy, setBusy] = useState("");
   const [rename, setRename] = useState<{ id: string; name: string } | null>(null);
   const savingName = useRef(false);
@@ -87,8 +94,10 @@ export function Hosts() {
   const load = async () => {
     try {
       const [d, r] = await Promise.allSettled([API.devices(), API.relay()]);
-      if (d.status === "fulfilled") setDevices(d.value.devices);
-      else setErr(d.reason?.status === 404 ? t("dev.old") : errMsg(d.reason));
+      if (d.status === "fulfilled") {
+        setDevices(d.value.devices);
+        setErr("");
+      } else setErr(d.reason?.status === 404 ? t("dev.old") : errMsg(d.reason));
       setRelay(r.status === "fulfilled" ? r.value : null);
     } catch (e) {
       setErr(errMsg(e));
@@ -97,21 +106,34 @@ export function Hosts() {
   // paused while the window is hidden
   usePolling(load, 5000);
 
-  const local = location.hostname === "127.0.0.1" || location.hostname === "localhost";
-
-  const start = async (tier: "mobile" | "desktop", rs = relay) => {
-    if (local && !rs?.configured) {
-      setNeed(tier);
-      return;
-    }
-    setNeed(null);
-    setBusy("pair");
+  const start = async (tier: "mobile" | "desktop", recheck = false) => {
+    if (busy || tail.busy) return;
+    setBusy(tier);
+    let p: PairingCode | undefined;
     try {
-      const p = await API.startPairing(tier, who);
-      // through the relay when one is set up, else the address of this page
-      const link = rs?.configured ? (await API.relayPairLink(p.code)).url : `${location.origin}/#/pair?code=${encodeURIComponent(p.code)}`;
-      setOpen({ p, link, had: devices?.length ?? 0 });
+      // Revalidate before issuing a code. A VPN disconnect must not silently
+      // switch a private invitation to a relay or to the loopback origin.
+      let selected = route;
+      if (recheck || !selected || selected.via === "tailscale") {
+        const ts = await tail.check();
+        const useTail = selected?.via === "tailscale" || (recheck && tail.status?.state === "ready");
+        const rs = useTail ? relay : await API.relay().catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
+        if (!useTail) setRelay(rs);
+        const fresh = pairingRoutes(location.origin, !!rs?.configured, ts);
+        const current = useTail ? fresh.find((r) => r.via === "tailscale") : fresh[0];
+        if (!current) {
+          setNeed(tier);
+          if (recheck) toast(t("dev.needStill"));
+          return;
+        }
+        selected = current;
+      }
+      p = await API.startPairing(tier, who);
+      const link = selected.via === "relay" ? (await API.relayPairLink(p.code)).url : directPairLink(selected.origin, p.code);
+      setNeed(null);
+      setOpen({ p, link, had: devices?.length ?? 0, via: selected.via });
     } catch (e) {
+      if (p) void API.cancelPairing(p.code).catch(() => {});
       toastError(e);
     } finally {
       setBusy("");
@@ -123,23 +145,6 @@ export function Hosts() {
     setOpen(null);
     void load();
   };
-
-  const onEscape = useEffectEvent(() => {
-    if (open) void close();
-    else setNeed(null);
-  });
-  useEffect(() => {
-    if (!need && !open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isComposing(e)) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onEscape();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [need, open]);
 
   // the dialog closes itself when the code is used or expires
   useEffect(() => {
@@ -194,7 +199,7 @@ export function Hosts() {
           <span className="g">
             <b>{sys?.hostname || t("dev.thisComputer")}</b>
             <span className="small">
-              <span title={sys ? `${sys.os ?? ""} ${sys.arch ?? ""}`.trim() : undefined}>{osName(sys?.os)}</span> · {t("dev.zeroInbound")}
+              <span title={sys ? `${sys.os ?? ""} ${sys.arch ?? ""}`.trim() : undefined}>{osName(sys?.os)}</span> · {t("dev.pairRequired")}
             </span>
           </span>
           <span className="pill ok">{t("dev.online")}</span>
@@ -202,6 +207,7 @@ export function Hosts() {
 
         <div className="vsec">{t("dev.relay")}</div>
         <div className="box relaybox">
+          <TailscaleRow access={tail} />
           {relay?.configured && relay.status ? (
             <div className="relayrow">
               <Cloud size={16} />
@@ -217,19 +223,29 @@ export function Hosts() {
             <div className="relayrow">
               <Wifi size={16} />
               <span className="g">
-                <b>{t(local ? "dev.noRelayLocal" : "dev.noRelay")}</b>
-                <span className="small">{t(local ? "dev.noRelayLocalDesc" : "dev.noRelayDesc")}</span>
+                <b>{t("dev.relayName")}</b>
+                <span className="small">{t("dev.relayOptional")}</span>
               </span>
             </div>
           )}
-          <p className="small relaynote">
-            <ShieldCheck size={13} /> {t("dev.e2eNote")}
-          </p>
+          {relay?.configured && (
+            <p className="small relaynote">
+              <ShieldCheck size={13} /> {t("dev.e2eNote")}
+            </p>
+          )}
         </div>
 
         <div className="vsec devhead">
           <span>{t("dev.devices")}</span>
           <span className="sp" />
+          {routes.length > 1 && (
+            <span className="ssel sm">
+              <select aria-label={t("ts.route")} value={route.via} onChange={(e) => setPreferred(e.target.value as PairRoute["via"])}>
+                <option value="relay">{t("dev.viaRelay")}</option>
+                <option value="tailscale">Tailscale</option>
+              </select>
+            </span>
+          )}
           {members.length > 0 && (
             <span className="ssel sm" title={t("team.pairWho")}>
               <select value={who} aria-label={t("team.pairWho")} onChange={(e) => setWho(e.target.value)}>
@@ -242,11 +258,11 @@ export function Hosts() {
               </select>
             </span>
           )}
-          <button className="btn sm" type="button" disabled={busy !== "" || !!err} hidden={!!who} onClick={() => void start("desktop")}>
-            <Laptop size={13} /> {t("dev.pairComputer")}
+          <button className="btn sm" type="button" disabled={!!busy || !!tail.busy || !!err || !devices} hidden={!!who} onClick={() => void start("desktop")}>
+            {busy === "desktop" ? <Loader2 size={13} className="spin" /> : <Laptop size={13} />} {t("dev.pairComputer")}
           </button>
-          <button className="btn sm" type="button" disabled={busy !== "" || !!err} onClick={() => void start("mobile")}>
-            {busy === "pair" ? <Loader2 size={13} className="spin" /> : <Smartphone size={13} />} {t("dev.pairPhone")}
+          <button className="btn sm" type="button" disabled={!!busy || !!tail.busy || !!err || !devices} onClick={() => void start("mobile")}>
+            {busy === "mobile" ? <Loader2 size={13} className="spin" /> : <Smartphone size={13} />} {t("dev.pairPhone")}
           </button>
         </div>
         {err && <p className="small errt">{err}</p>}
@@ -275,7 +291,7 @@ export function Hosts() {
                     <b>{d.name}</b>
                   )}
                   <span>
-                    {[d.member ? members.find((m) => m.id === d.member)?.name : "", d.platform, d.tier === "desktop" ? t("dev.tierDesktop") : t("dev.tierMobile"), d.via === "relay" ? t("dev.viaRelay") : t("dev.viaLan"), d.lastSeen ? t("dev.seen", { t: ago(d.lastSeen) }) : ""]
+                    {[d.member ? members.find((m) => m.id === d.member)?.name : "", osName(d.platform), d.tier === "desktop" ? t("dev.tierDesktop") : t("dev.tierMobile"), d.via === "tailscale" ? "Tailscale" : d.via === "relay" ? t("dev.viaRelay") : t("dev.viaLan"), d.lastSeen ? t("dev.seen", { t: ago(d.lastSeen) }) : ""]
                       .filter(Boolean)
                       .join(" · ")}
                   </span>
@@ -297,60 +313,48 @@ export function Hosts() {
 
       {need && (
         <>
-          <Dialog onClose={() => setNeed(null)} scrim="overlay" className="pairdlg" label={t("dev.pairTitle")}>
+          <Dialog onClose={() => setNeed(null)} canClose={() => !busy && !tail.busy} scrim="overlay" className="pairdlg" label={t("dev.pairTitle")}>
             <div className="mhd">
               <h3>{need === "desktop" ? t("dev.pairComputer") : t("dev.pairPhone")}</h3>
-              <button className="ix" type="button" aria-label={t("common.close")} onClick={() => setNeed(null)}>
+              <button className="ix" type="button" aria-label={t("common.close")} disabled={!!busy || !!tail.busy} onClick={() => setNeed(null)}>
                 <X size={14} />
               </button>
             </div>
             <div className="mbd pairneed">
-              <p className="pnlead">
-                <Cloud size={16} />
-                <span>{t(need === "desktop" ? "dev.needRelayComputer" : "dev.needRelay")}</span>
-              </p>
-              <ol className="pnsteps">
-                <li>{t("dev.needStep1")}</li>
-                <li>
-                  {t("dev.needStep2")}
-                  <div className="pncode">
-                    <pre className="mono">{RELAY_PATCH}</pre>
-                    <button className="ix" type="button" aria-label={t("dev.copySnippet")} title={t("dev.copySnippet")} onClick={() => void copyText(RELAY_PATCH).then((ok) => toast(ok ? t("dev.copied") : t("msg.copyFailed")))}>
-                      <Copy size={13} />
-                    </button>
-                  </div>
-                </li>
-                <li>{t("dev.needStep3")}</li>
-              </ol>
-              <p className="small">
-                <ShieldCheck size={13} className="pnshield" /> {t("dev.e2eNote")}
-              </p>
+              {tail.status?.state !== "ready" && (
+                <p className="pnlead">
+                  <Cloud size={16} />
+                  <span>{t(need === "desktop" ? "dev.needRelayComputer" : "dev.needRelay")}</span>
+                </p>
+              )}
+              <TailscaleRow access={tail} />
+              <details className="relayguide" open={!tail.status}>
+                <summary>{t("dev.relaySetup")}</summary>
+                <ol className="pnsteps">
+                  <li>{t("dev.needStep1")}</li>
+                  <li>
+                    {t("dev.needStep2")}
+                    <div className="pncode">
+                      <pre className="mono">{RELAY_PATCH}</pre>
+                      <button className="ix" type="button" aria-label={t("dev.copySnippet")} title={t("dev.copySnippet")} onClick={() => void copyText(RELAY_PATCH).then((ok) => toast(ok ? t("dev.copied") : t("msg.copyFailed")))}>
+                        <Copy size={13} />
+                      </button>
+                    </div>
+                  </li>
+                  <li>{t("dev.needStep3")}</li>
+                </ol>
+                <p className="small">
+                  <ShieldCheck size={13} className="pnshield" /> {t("dev.e2eNote")}
+                </p>
+              </details>
             </div>
             <div className="mft">
               <a className="btn sm" href={RELAY_DOCS} target="_blank" rel="noreferrer noopener">
                 {t("dev.needDocs")}
               </a>
               <span className="sp" />
-              <button
-                className="btn sm"
-                type="button"
-                disabled={rechecking}
-                onClick={async () => {
-                  setRechecking(true);
-                  try {
-                    // no relay configured: the route is not there (404)
-                    const rs = await API.relay().catch((e) => (e?.status === 404 ? null : Promise.reject(e)));
-                    setRelay(rs);
-                    if (rs?.configured) void start(need, rs);
-                    else toast(t("dev.needStill"));
-                  } catch (e) {
-                    toastError(e);
-                  } finally {
-                    setRechecking(false);
-                  }
-                }}
-              >
-                {rechecking ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} {t("dev.needRecheck")}
+              <button className="btn sm pri" type="button" disabled={!!busy || !!tail.busy} onClick={() => void start(need, true)}>
+                {busy ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} {t(tail.status?.state === "ready" ? "ts.continue" : "dev.needRecheck")}
               </button>
             </div>
           </Dialog>
@@ -369,7 +373,7 @@ export function Hosts() {
             <div className="mbd pairbody">
               <QR text={open.link} />
               <div className="pairinfo">
-                <p className="small">{relay?.configured ? t("dev.scanRelay") : t("dev.scanLan")}</p>
+                <p className="small">{t(open.via === "tailscale" ? "ts.scan" : open.via === "relay" ? "dev.scanRelay" : "dev.scanLan")}</p>
                 <div className="paircodebig mono">{open.p.code}</div>
                 <p className="small">
                   {t("dev.expires", { s: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` })}

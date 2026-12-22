@@ -8,11 +8,22 @@
 - **绝不把 7788 暴露到公网。** 令牌（`token` 文件）等同于桌面端的完全控制权：能改规则、装插件、以主机模式运行命令。
 - 远程访问只走主动出站或私有通道：
   - **SSH 隧道**：`ssh -N -L 7788:127.0.0.1:7788 user@host`，然后打开 `http://127.0.0.1:7788`；
-  - **Tailscale / WireGuard**：只对自己的 tailnet 可见（`tailscale serve --bg 7788`，或 compose 的 `tailscale` sidecar）；
+  - **Tailscale** 支持在「设置 → 主机与设备」开启私网访问，也可使用 Compose 的 `tailscale` sidecar。已有 WireGuard 的环境可沿用私有隧道。
   - **AWS SSM 端口转发**：不需要 SSH，也不需要入站规则；
   - **出站 WebSocket 中继**（推荐给手机和外出使用，见 §6）：crewd 主动连到中继，手机也连到中继，中继只转发端到端加密的数据。
 - 安全组 / 防火墙建议：入站全部拒绝；确需 SSH 时只放行自己的 IP，优先用云厂商的会话管理（阿里云 Workbench、AWS SSM）。
 - 部署后运行 `crew doctor`：网关地址不是回环地址时会给出警告。
+
+### 通过 Tailscale 配对手机或另一台电脑
+
+1. 在两台设备上安装 [Tailscale](https://tailscale.com/download)，登录并连接同一个 tailnet。确认访问规则允许目标设备访问这台主机。在管理后台的 [DNS 设置](https://login.tailscale.com/admin/dns) 中开启 MagicDNS 和 HTTPS 证书。
+2. 在运行 Crewbase 的电脑上进入「设置 → 主机与设备 → 远程连接」，刷新 Tailscale 状态，点「开启私网访问」并核对地址。只有本机所有者能管理映射。Crewbase 使用系统的 `tailscale` 命令，不保存 Tailscale 凭据。
+3. 选择「配对手机」或「配对电脑」。如果还配置了中继，先在配对方式中选择 Tailscale。另一台设备扫码或打开配对链接后确认。链接含一次性配对码，请勿转发。只复制私网地址不会携带配对码。
+4. 「关闭访问」会移除此地址对应的 Serve 映射，保留配对记录。要撤销单台设备的访问权限，请在已配对设备列表里移除它。
+
+[Tailscale Serve](https://tailscale.com/kb/1312/serve) 将私网 HTTPS 请求转发到 Crewbase 实际监听的 `127.0.0.1` 端口。后台映射在重启后仍然有效。Crewbase 优先复用指向本机网关的 HTTPS 根路径，新增时先检查 443，被占用时再检查 8443。共享路径的配置请自行在 Tailscale 中管理。Crewbase 不会打开 Funnel，也不会重置其他服务。
+
+如果状态无法读取，请在主机上检查 `tailscale status` 和 `tailscale serve status`，确认当前用户有权管理 Serve。Docker 侧车使用独立的 Tailscale 客户端，按下文 Compose 步骤配置，再从它的 HTTPS 地址访问 Crewbase。
 
 ### 从聊天窗口连接另一台机器
 

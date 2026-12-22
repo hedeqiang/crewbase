@@ -6,11 +6,11 @@ Crewbase iOS 客户端基于 [MyGo](https://github.com/egoist/mygo) 构建，以
 
 - **内嵌本地 Go 代理（`127.0.0.1:<ephemeral>`）** 提供内置的 `apps/web/dist`，由 Go 代理向上游请求注入 Bearer Token，WebKit 存储中只保留占位符。新写入 iOS 钥匙串的令牌使用 `ThisDeviceOnly`，换机后需要重新配对。只有系统明确返回 `errors.ErrUnsupported` 时才使用沙盒内权限为 `0600` 的明文文件。取消授权、凭据失效或权限不足时不会读写该文件中的令牌来绕过钥匙串。
 - **双通道无缝接入**：
-  - **局域网直连（LAN）**：通过 `httputil.ReverseProxy`（`FlushInterval: -1`）实现零延迟 SSE 流式对话与审批。
+  - **直连**支持局域网和 [Tailscale 私网](deploy.md#通过-tailscale-配对手机或另一台电脑)。使用 Tailscale 时，先让 iPhone 和电脑连接同一个私网，再扫码配对。客户端保留链接中的 HTTPS 地址和端口，通过 `httputil.ReverseProxy` 转发 SSE 流式对话与审批。
   - **端到端加密中继（E2E Relay）**：通过 `features/relay.Client.DoStream` 建立端到端加密 WebSocket 隧道，4G/5G 外网直接控制公司或家里的 Crewbase 主机。
 - **原生 iOS 能力**：
   - 原生多主机管理与配对 Sheet（`UISheetPresentationController`）
-  - 原生相机扫码（`AVCaptureSession`）直接识别桌面端「设置 › 设备 › 配对手机」二维码
+  - 原生相机扫码（`AVCaptureSession`）直接识别桌面端「设置 › 主机与设备 › 配对手机」二维码
   - 自定义 URL Scheme：`crewbase://pair?url=...&code=...` 或 `crewbase://pair?relay=...&host=...&key=...&code=...`
   - Face ID / Touch ID 应用锁（后台切回自动校验）
   - 触觉反馈（Haptics）、系统分享表单（Share Sheet）、状态栏主题同步（Light/Dark/System）

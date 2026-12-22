@@ -292,3 +292,50 @@ func TestAdminCannotSeeOrCancelOwnerPairingAndViaSpoofBlocked(t *testing.T) {
 		t.Fatalf("owner pending should still have 2 entries: %v", ownerList["pending"])
 	}
 }
+
+func TestTailscaleManagementIsLocalAndPairingStillRequiresACode(t *testing.T) {
+	base, _ := start(t)
+	paired, _ := pair(t, base, "desktop")
+	for _, method := range []string{"GET", "POST"} {
+		if code, _ := call(t, base, paired, method, "/api/tailscale", nil); code != 404 {
+			t.Fatalf("paired desktop %s: %d", method, code)
+		}
+		for _, proxy := range []bool{false, true} {
+			req, _ := http.NewRequest(method, base+"/api/tailscale", nil)
+			req.Header.Set("Authorization", "Bearer "+tok)
+			if proxy {
+				req.Header.Set("X-Forwarded-For", "100.64.0.4")
+			} else {
+				req.Host = "desk.example.ts.net"
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 404 {
+				t.Fatalf("forwarded %s: %d", method, resp.StatusCode)
+			}
+		}
+	}
+	if code, _ := call(t, base, tok, "POST", "/api/tailscale", map[string]string{"action": "funnel", "url": "https://desk.example.ts.net"}); code != 400 {
+		t.Fatalf("unsupported action: %d", code)
+	}
+	_, p := call(t, base, tok, "POST", "/api/devices/pairing", map[string]string{"tier": "mobile"})
+	body, _ := json.Marshal(map[string]any{"name": "test phone", "code": p["code"]})
+	for _, want := range []int{200, 401} {
+		req, _ := http.NewRequest("POST", base+"/api/pair", bytes.NewReader(body))
+		req.Host = "desk.example.ts.net:8443"
+		req.Header.Set("X-Forwarded-For", "100.64.0.4")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var paired devices.Paired
+		_ = json.NewDecoder(resp.Body).Decode(&paired)
+		resp.Body.Close()
+		if resp.StatusCode != want || want == 200 && (paired.Device.Via != "tailscale" || paired.Device.Tier != "mobile") {
+			t.Fatalf("redeem status %d, via %q, tier %q", resp.StatusCode, paired.Device.Via, paired.Device.Tier)
+		}
+	}
+}

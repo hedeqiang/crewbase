@@ -4,7 +4,7 @@ import type { Suggestion } from "./lib/suggestions";
 import { getLang } from "./i18n";
 import { MODEL_EFFORTS } from "./format";
 import { apiFetch } from "./tunnel";
-import { type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxyView, type RelayStatus, type TaskChange, type TaskView, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhSubscriptionInput, type Working } from "./api/admin";
+import { type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxyView, type RelayStatus, type TailscaleStatus, type TaskChange, type TaskView, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhSubscriptionInput, type Working } from "./api/admin";
 import { ApiError, api, enc, getToken, tq, unauthorized } from "./api/client";
 import { gq, type GitCommentInput, type GitCommit, type GitFileDiff, type GitLock, type GitMergePreview, type GitPRSummary, type GitPRView, type GitRepoInfo, type GitRepoView, type GitReview, type GitSettings, type GitWorktree } from "./api/git";
 import { libQS, type LibFileLink, type LibItem, type LibLink, type LibQuery, type LibStats, type LibVersion } from "./api/library";
@@ -22,7 +22,7 @@ export { DEFAULT_TEAM, installedVersion, desktop, mobile, openExternal, teamOf, 
 export { ApiError, api, getToken, initToken, rawURL, setToken, setUnauthorizedHandler, unauthorized, uploadFile, useRawFile, useRawURL } from "./api/client";
 export { libRawText, libRawURL, uploadLibrary, useLibRawURL, type LibFileLink, type LibFolder, type LibItem, type LibLink, type LibSource, type LibStats, type LibVersion } from "./api/library";
 export { type GitCheck, type GitComment, type GitCommentInput, type GitCommit, type GitFileDiff, type GitFileStatus, type GitHunk, type GitLock, type GitPRSummary, type GitPRView, type GitRepoView, type GitReview, type GitReviewState, type GitSettings, type GitSeverity, type GitWorktree } from "./api/git";
-export { type AddonUpdate, type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type ImRegion, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxySettings, type ProxyType, type RelayStatus, type TaskView, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhTarget, type Working } from "./api/admin";
+export { type AddonUpdate, type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type ImRegion, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxySettings, type ProxyType, type RelayStatus, type TailscaleStatus, type TaskView, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhTarget, type Working } from "./api/admin";
 
 
 export const API = {
@@ -160,6 +160,8 @@ export const API = {
   cancelPairing: (code: string) => api("DELETE", `/api/devices/pairing/${enc(code)}`),
   renameDevice: (id: string, name: string) => api<DeviceView>("PATCH", `/api/devices/${enc(id)}`, { name }),
   revokeDevice: (id: string) => api("DELETE", `/api/devices/${enc(id)}`),
+  tailscale: () => api<TailscaleStatus>("GET", "/api/tailscale"),
+  setTailscale: (action: "enable" | "disable", url: string) => api<TailscaleStatus>("POST", "/api/tailscale", { action, url }),
   relay: () => api<RelayStatus>("GET", "/api/relay"),
   relayPairLink: (code: string) => api<{ url: string }>("POST", "/api/relay/pair-link", { code }),
   agents: () => api<{ agents: AgentView[] }>("GET", "/api/agents"),

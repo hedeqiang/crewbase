@@ -67,7 +67,7 @@ type Device struct {
 	Platform string    `json:"platform,omitempty"` // a hint from the device (e.g. "iPhone · Safari")
 	Created  time.Time `json:"created"`
 	LastSeen time.Time `json:"lastSeen,omitzero"`
-	// Via is how it reaches this computer: "lan" (direct) or "relay".
+	// Via is how it reaches this computer: "lan", "tailscale" or "relay".
 	Via string `json:"via,omitempty"`
 	// Member is the person the device belongs to ("" = the owner).
 	Member string `json:"member,omitempty"`

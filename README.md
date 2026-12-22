@@ -46,7 +46,7 @@ Crewbase runs a team of agents on your own machine or server. Each agent has its
 - **Artifacts you edit, not just read.** With [Open Artifact](https://github.com/JimLiu/open-artifact) on, agents make slide decks, designs, whiteboards, sheets, dashboards, docs and short films as folders in their workspace; they open in the 预览 panel, where you retype, comment and export, and what you ask from the page comes back to the conversation that made it ([details](docs/open-artifact.md)).
 - **DeepSeek tool APIs for any model.** With a DeepSeek key, every agent gets `web_search`, `web_fetch` and `ocr_file`; scanned PDFs and images are OCR'd for text-only models; dictation and read-aloud use DeepSeek ASR / TTS.
 - **Plugins all the way down.** The kernel is a plugin host: built-in Go plugins, out-of-process plugins in Go, TypeScript or Python, sandboxed **WebAssembly** hooks, and declarative UI slots. Marketplace packages are checksum-pinned and publisher-signed.
-- **Reach it from anywhere — with zero inbound ports.** Pair a phone through an end-to-end encrypted relay (installable PWA for approvals and chat), or talk to your crew from Slack, Telegram, Discord, Feishu and Lark.
+- **Reach it from anywhere — with zero inbound ports.** In Settings → Hosts & devices, pair a phone over Tailscale or an end-to-end encrypted relay (installable PWA for approvals and chat), or talk to your crew from Slack, Telegram, Discord, Feishu and Lark.
 - **Desktop and server.** A native desktop app for macOS, Windows and Linux with automatic updates, or a hardened headless server (systemd or Docker).
 
 ## Install

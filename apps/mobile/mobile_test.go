@@ -71,6 +71,19 @@ func (m *memSecrets) Delete(k string) error {
 	return nil
 }
 
+func TestConnectionLabel(t *testing.T) {
+	for _, tc := range []struct{ mode, address, want string }{
+		{"lan", "https://desk.example.ts.net:8443", "Tailscale"},
+		{"relay", "https://relay.example.ts.net", "端到端加密中继"},
+		{"lan", "https://desk.example.ts.net.example.com", "HTTPS 直连"},
+		{"lan", "http://192.168.1.10:7788", "局域网直连"},
+	} {
+		if got := connectionLabel(HostProfile{Mode: tc.mode, URL: tc.address}); got != tc.want {
+			t.Errorf("connection label for %s = %q, want %q", tc.address, got, tc.want)
+		}
+	}
+}
+
 func TestParsePairInput(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -88,6 +101,13 @@ func TestParsePairInput(t *testing.T) {
 			wantMode: "lan",
 			wantURL:  "http://192.168.1.10:7788",
 			wantCode: "ABCD1234",
+		},
+		{
+			name:     "Tailscale Serve QR with alternate HTTPS port",
+			raw:      "https://desk.example.ts.net:8443/#/pair?code=ABCD-2345",
+			wantMode: "lan",
+			wantURL:  "https://desk.example.ts.net:8443",
+			wantCode: "ABCD-2345",
 		},
 		{
 			name:     "Relay QR fragment",

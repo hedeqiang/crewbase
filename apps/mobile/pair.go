@@ -22,7 +22,7 @@ import (
 // QR code, deep link (crewbase://pair?...), or direct connection URL.
 type ParsedPair struct {
 	Mode    string // "lan" | "relay"
-	BaseURL string // LAN gateway base URL OR Relay server base URL
+	BaseURL string // Direct gateway (LAN or Tailscale) or Relay server base URL
 	HostID  string // Relay host ID
 	HostKey string // Relay static P-256 public key (base64url)
 	Code    string // One-time 8-char pairing code
@@ -31,7 +31,8 @@ type ParsedPair struct {
 }
 
 // ParsePairInput parses:
-//  1. LAN QR link:    http://192.168.1.10:7788/#/pair?code=ABCD1234
+//  1. Direct QR link: http://192.168.1.10:7788/#/pair?code=ABCD1234
+//     https://desk.example.ts.net:8443/#/pair?code=ABCD-2345
 //  2. Relay QR link:  https://relay.example.com/#/pair?host=H&key=K&code=ABCD1234
 //  3. Deep link:      crewbase://pair?url=http://...&code=ABCD1234
 //     crewbase://pair?relay=https://...&host=H&key=K&code=ABCD1234

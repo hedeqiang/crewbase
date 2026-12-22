@@ -95,7 +95,7 @@ export default [
   ["token.submit", "连接", "Connect"],
   ["token.invalid", "令牌不对，或者 Crewbase 没有在运行", "That token is wrong, or Crewbase is not running"],
   ["mobile.connectTitle", "连接 Crewbase 主机", "Connect a Crewbase Host"],
-  ["mobile.connectDesc", "扫描桌面端「设置 › 设备 › 配对手机」二维码，或粘贴配对链接即可接入。", "Scan the pairing QR code from Crewbase Desktop (Settings › Devices) or paste a pairing link."],
+  ["mobile.connectDesc", "在电脑上打开「设置 › 主机与设备 › 配对手机」，扫码或粘贴配对链接。", "On your computer, open Settings › Hosts and devices › Pair a phone. Scan the QR code or paste the pairing link."],
   ["mobile.scanQR", "扫码配对二维码", "Scan Pairing QR Code"],
   ["mobile.manageHosts", "管理主机 / 手动连接", "Manage Hosts / Manual Connect"],
   ["mobile.hostLabel", "主机", "Host"],

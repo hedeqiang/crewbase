@@ -1,25 +1,3 @@
-/* ---- hosts & devices */
-.hostcard, .relayrow { display: flex; align-items: center; gap: 12px; }
-.hostcard .g, .relayrow .g, .devrow .g { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px; }
-.hostcard .g b, .relayrow .g b { font-size: var(--fs-14); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hosticon { width: 36px; height: 36px; border-radius: var(--r-8); display: grid; place-items: center; background: var(--sunken); color: var(--text2); flex: none; }
-.hosticon.sm { width: 30px; height: 30px; border-radius: var(--r-8); }
-.relayrow > svg { color: var(--text2); flex: none; }
-.relaynote { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--border); }
-.relaynote svg { color: var(--ok-text); flex: none; }
-.devhead { display: flex; align-items: center; gap: 8px; }
-.devhead .sp { flex: 1; }
-.devrow { cursor: default; grid-template-columns: auto minmax(0, 1fr) auto auto; }
-.devrow .g span { font-size: var(--fs-12); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.devrow .ix.dng:hover { color: var(--danger-text); }
-.modal.pairdlg { width: min(520px, calc(100% - 24px)); }
-.pairbody { display: flex; gap: 20px; align-items: center; }
-.qr { border-radius: var(--r-12); border: 1px solid var(--border2); flex: none; background: #fff; }
-.pairinfo { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; min-width: 0; }
-.pairinfo p { margin: 0; line-height: 1.55; }
-.paircodebig { font-size: var(--fs-28); font-weight: 600; letter-spacing: .14em; }
-.waitpair { display: inline-flex; align-items: center; gap: 6px; }
-@media (max-width: 560px) { .pairbody { flex-direction: column; } .pairinfo { align-items: center; text-align: center; } }
 .tiernote { margin: 12px 24px 0; padding: 10px 12px; border-radius: var(--r-8); background: var(--raised); font-size: var(--fs-13); color: var(--text2); }
 
 /* ---- members & roles */

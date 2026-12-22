@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"runtime"
 	"slices"
 	"strings"
@@ -30,6 +31,20 @@ var (
 	mBadgeOn = s.Of(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Accent))
 )
 
+// Direct connections share the "lan" transport, including Tailscale Serve.
+func connectionLabel(h HostProfile) string {
+	if h.Mode == "relay" {
+		return "端到端加密中继"
+	}
+	if u, err := url.Parse(h.URL); err == nil && u.Scheme == "https" {
+		if strings.HasSuffix(strings.ToLower(u.Hostname()), ".ts.net") {
+			return "Tailscale"
+		}
+		return "HTTPS 直连"
+	}
+	return "局域网直连"
+}
+
 // Key by host ID so reordering or switching hosts preserves the other
 // rows, including their keyboard focus and accessibility nodes.
 func pairedHostsView(hosts *ui.Signal[[]HostProfile], active *ui.Signal[string], switchTo, remove func(string)) {
@@ -43,10 +58,7 @@ func pairedHostsView(hosts *ui.Signal[[]HostProfile], active *ui.Signal[string],
 					ui.Column().Style(mGrow).Children(func() {
 						ui.Text(host.Select(func(h *HostProfile) string { return h.Name })).Style(s.FontWeight(s.Semibold))
 						ui.Text(host.Select(func(h *HostProfile) string {
-							if h.Mode == "relay" {
-								return "端到端加密中继 · " + h.URL
-							}
-							return "局域网直连 · " + h.URL
+							return connectionLabel(*h) + " · " + h.URL
 						})).Style(mSub)
 					})
 					ui.Show(func() bool { return selected.Is(id) }, func() {
@@ -217,7 +229,7 @@ func (a *mobileApp) openHostSheet(startWithScanner bool) {
 							ui.Row().Style(mRow).Children(func() {
 								ui.Column().Style(mGrow).Children(func() {
 									ui.Text("连接 Crewbase 主机").Style(mTitle)
-									ui.Text("扫描桌面端「设置 › 设备 › 配对手机」二维码，或粘贴配对链接").Style(mSub)
+									ui.Text("在电脑上打开「设置 › 主机与设备 › 配对手机」，扫码或粘贴配对链接。").Style(mSub)
 								})
 								ui.Show(func() bool { return activeSig.Get() != "" }, func() {
 									ui.Button("完成").OnClick(closeSheet)
@@ -244,7 +256,7 @@ func (a *mobileApp) openHostSheet(startWithScanner bool) {
 							ui.Column().Style(mCard).Children(func() {
 								ui.PrimaryButton("打开相机扫描配对二维码").Style(s.Width(s.Fill)).OnClick(openQRScanner)
 								ui.TextInput(pairInput).
-									Placeholder("粘贴配对链接（http://.../#/pair?code=... 或 crewbase://pair?...）").
+									Placeholder("粘贴电脑上复制的配对链接").
 									Keyboard(ui.KeyboardURL).
 									Capitalize(ui.CapitalizeNone).
 									Autocorrect(false)

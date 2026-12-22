@@ -2,6 +2,7 @@ package devices
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +67,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		s.SetRoles(func() (RoleResolver, bool) { return kernel.Lookup[RoleResolver](c, "members") })
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
+		registerTailscale(c, g, tailscaleCLI)
 		g.AddVerifier(c, func(tok string) (string, string, bool) {
 			v, ok := s.Verify(tok)
 			if !ok {
@@ -146,6 +148,9 @@ var Plugin = kernel.Register(kernel.Spec{
 				via := "lan"
 				if strings.HasPrefix(r.HTTP.RemoteAddr, "relay:") && r.HTTP.Header.Get("X-Crewbase-Via") == "relay" {
 					via = "relay"
+				} else if tailHost((&url.URL{Host: r.HTTP.Host}).Hostname()) != "" {
+					// Display only. The one-time code always authenticates the device.
+					via = "tailscale"
 				}
 				p, err := s.Redeem(b.Code, b.Name, b.Platform, via)
 				if err != nil {

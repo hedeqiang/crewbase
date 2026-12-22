@@ -45,7 +45,7 @@ Crewbase 在你自己的电脑或服务器上运行一支 Agent 团队。每个 
 - **和 Agent 一起写文档。** 连接自己部署的 [Open Agent Docs](https://github.com/kadaliao/open-agent-docs)：每个 Agent 在里面有自己的身份，在评论里 @ 它就会收到任务（[说明](docs/agentdocs.md)）。
 - **DeepSeek 工具 API，任何模型可用。** 配好 DeepSeek Key 后，所有 Agent 都能用 `web_search`、`web_fetch`、`ocr_file`；扫描版 PDF 与图片会为不能看图的模型做 OCR；语音听写与朗读走 DeepSeek ASR / TTS。
 - **一切皆插件。** 内核是插件宿主：内置 Go 插件、Go / TypeScript / Python 进程外插件、沙箱化的 **WebAssembly** 钩子，以及声明式界面插槽。插件市场的包固定校验和并带发布者签名。
-- **随处可达，零入站端口。** 通过端到端加密的中继配对手机（可安装的 PWA，用于审批和对话），或在 Slack、Telegram、Discord、飞书、Lark 里和团队对话。
+- **随处可达，零入站端口。** 在「设置 → 主机与设备」通过 Tailscale 私网或端到端加密的中继配对手机（可安装的 PWA，用于审批和对话），或在 Slack、Telegram、Discord、飞书、Lark 里和团队对话。
 - **桌面与服务端。** macOS、Windows、Linux 原生桌面应用，自动更新；或加固的无界面服务端（systemd / Docker）。
 
 ## 安装

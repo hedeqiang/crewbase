@@ -164,7 +164,7 @@ export interface DeviceView {
   platform?: string;
   created: string;
   lastSeen?: string;
-  via?: "lan" | "relay";
+  via?: "lan" | "relay" | "tailscale";
   member?: string;
 }
 
@@ -213,6 +213,12 @@ export interface PairingCode {
   code: string;
   tier: string;
   expires: string;
+}
+
+export interface TailscaleStatus {
+  state: "missing" | "stopped" | "login" | "unavailable" | "unsupported" | "dns" | "https" | "conflict" | "public" | "available" | "ready";
+  url?: string;
+  canDisable?: boolean;
 }
 
 export interface RelayStatus {
