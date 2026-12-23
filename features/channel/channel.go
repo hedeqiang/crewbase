@@ -748,7 +748,10 @@ var Plugin = kernel.Register(kernel.Spec{
 	Description: "Shared channels with a single task owner and explicit handover.",
 	Apply: func(c *kernel.Context) error {
 		s := &Service{c: c, sessions: kernel.Use[*session.Store](c, session.ServiceKey), agents: kernel.Use[*agent.Registry](c, agent.ServiceKey)}
-		kernel.Use[*tools.Registry](c, tools.ServiceKey).Register(c, s.handoverTool())
+		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
+		reg.Register(c, s.handoverTool())
+		reg.Register(c, s.waitTool())
+		agentloop.TurnEnded.Listen(c, s.wakeWaiting)
 		agentloop.Request.Use(c, s.channelContext)
 		s.markDeleted()
 		return c.Provide(ServiceKey, s)

@@ -6,6 +6,7 @@ export const TOOL_LABELS: Record<string, Key> = {
   delegate: "tool.delegate",
   coordinate: "tool.coordinate",
   handover: "tool.handover",
+  wait_for_member: "tool.waitMember",
   primary_overview: "tool.overview",
   bash: "tool.bash",
   job_list: "tool.jobList",
