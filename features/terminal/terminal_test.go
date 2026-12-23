@@ -1,10 +1,77 @@
 package terminal
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
 )
+
+type outputProcess struct {
+	Process
+	src *bytes.Reader
+}
+
+func (p outputProcess) Read(buf []byte) (int, error) { return p.src.Read(buf) }
+func (p outputProcess) Wait() error                  { return nil }
+func (p outputProcess) Close() error                 { return nil }
+
+func BenchmarkTerminalOutput(b *testing.B) {
+	data := bytes.Repeat([]byte("sample output\r\n"), 256<<10)
+	b.SetBytes(int64(len(data)))
+	b.ReportAllocs()
+	for b.Loop() {
+		// Hold the output for a connected renderer without measuring I/O.
+		ch := make(chan Event, 512)
+		ts := termSession{proc: outputProcess{src: bytes.NewReader(data)}, done: make(chan struct{}), subs: map[chan Event]struct{}{ch: {}}}
+		ts.readLoop()
+		if ts.total != int64(len(data)) || len(ts.subs) != 1 {
+			b.Fatal("incomplete output")
+		}
+	}
+}
+
+func TestReplayWrapAndRecentOutput(t *testing.T) {
+	var ts termSession
+	var want []byte
+	for i, n := range []int{0, 1, maxRingBytes - 3, 7, 32000, maxRingBytes*2 + 1} {
+		p := bytes.Repeat([]byte{byte(i)}, n)
+		want = append(want, p...)
+		ts.recordLocked(p)
+		for _, size := range []int{0, 1, 32768, maxRingBytes} {
+			if got := ts.tailLocked(size); !bytes.Equal(got, want[max(0, len(want)-size):]) {
+				t.Fatalf("write %d, incorrect last %d bytes", i, size)
+			}
+		}
+	}
+	snapshot := ts.tailLocked(maxRingBytes)
+	ts.recordLocked(bytes.Repeat([]byte("X"), maxRingBytes))
+	if !bytes.Equal(snapshot, want[len(want)-maxRingBytes:]) {
+		t.Fatal("live output changed an earlier snapshot")
+	}
+}
+
+func TestDrainOutput(t *testing.T) {
+	ch := make(chan Event, 3)
+	ch <- Event{Kind: "chunk", Data: []byte("31m")}
+	ch <- Event{Kind: "chunk", Data: []byte("红色")}
+	ch <- Event{Kind: "exit"}
+	close(ch)
+	data, last := drainOutput(nil, Event{Kind: "chunk", Data: []byte("\x1b[")}, ch)
+	if string(data) != "\x1b[31m红色" || last.Kind != "exit" {
+		t.Fatalf("output %q, last event %q", data, last.Kind)
+	}
+	ch = make(chan Event, 1)
+	ch <- Event{Kind: "chunk", Data: []byte("last")}
+	data, _ = drainOutput(data[:0], Event{Kind: "chunk", Data: make([]byte, 64<<10)}, ch)
+	if len(data) != 64<<10 || len(ch) != 1 {
+		t.Fatal("read beyond the frame budget")
+	}
+	data, last = drainOutput(data[:0], <-ch, ch)
+	if string(data) != "last" || last.Kind != "chunk" {
+		t.Fatalf("remaining output %q, event %q", data, last.Kind)
+	}
+}
 
 func TestPTYAttachStartWriteStreamAndStop(t *testing.T) {
 	svc := NewService(nil)

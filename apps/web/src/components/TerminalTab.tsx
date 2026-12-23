@@ -80,11 +80,13 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
 
     const sendResize = () => {
       if (!el.clientWidth || !el.clientHeight) return;
+      const { cols, rows } = term;
       try {
         fit.fit();
       } catch {
         return;
       }
+      if (term.cols === cols && term.rows === rows) return;
       const ws = wsRef.current;
       if (ws && ws.readyState === WebSocket.OPEN && term.cols > 0 && term.rows > 0) {
         ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
@@ -97,7 +99,14 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
       if (!ssh && !observe) term.focus();
     });
 
-    const ro = new ResizeObserver(() => sendResize());
+    // Reflowing scrollback on each pixel of a drag stalls the shell.
+    // Full-screen programs need their dimensions while the drag is live.
+    let pendingFit: number | undefined;
+    const ro = new ResizeObserver(() => {
+      window.clearTimeout(pendingFit);
+      if (term.buffer.active.type === "alternate") sendResize();
+      else pendingFit = window.setTimeout(sendResize, 60);
+    });
     ro.observe(el);
 
     // Sync light/dark theme live when user toggles theme in Settings
@@ -110,10 +119,14 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
     mq?.addEventListener?.("change", applyTheme);
 
     // Forward all user input directly to PTY over WebSocket
+    const encoder = new TextEncoder();
     const dataDisp = term.onData((data) => {
       const ws = wsRef.current;
       if (!observe && readyRef.current && ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "input", data }));
+        // Same raw UTF-8 stream as the native terminal. Keep paste frames
+        // below the gateway's message limit.
+        const bytes = encoder.encode(data);
+        for (let i = 0; i < bytes.length; i += 65536) ws.send(bytes.subarray(i, i + 65536));
       }
     });
     const binDisp = term.onBinary((data) => {
@@ -127,6 +140,7 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
 
     return () => {
       cancelAnimationFrame(raf);
+      window.clearTimeout(pendingFit);
       ro.disconnect();
       mo.disconnect();
       mq?.removeEventListener?.("change", applyTheme);

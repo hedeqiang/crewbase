@@ -63,5 +63,5 @@ func (s *Service) Interact(ctx context.Context, key, cwd string, start bool, inp
 		n = limit
 	}
 	ts.cursor = ts.total
-	return "[" + state + "]\n" + string(ts.ring[int64(len(ts.ring))-n:]), nil
+	return "[" + state + "]\n" + string(ts.tailLocked(int(n))), nil
 }

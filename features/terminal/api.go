@@ -232,7 +232,9 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request, auth *gate
 		}
 	}()
 
-	// Writer loop: streams raw PTY output bytes directly as binary WebSocket frames.
+	// Only batch bytes already waiting. An isolated keystroke echo goes
+	// straight to the socket, without a timer or another copy.
+	var batch []byte
 	ping := time.NewTicker(25 * time.Second)
 	defer ping.Stop()
 
@@ -251,11 +253,17 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request, auth *gate
 			if !ok {
 				return
 			}
-			if ev.Kind == "chunk" && len(ev.Data) > 0 {
-				if err := writeBytes(ev.Data); err != nil {
+			data := ev.Data
+			if ev.Kind == "chunk" && len(ch) > 0 {
+				batch, ev = drainOutput(batch[:0], ev, ch)
+				data = batch
+			}
+			if len(data) > 0 {
+				if err := writeBytes(data); err != nil {
 					return
 				}
-			} else if ev.Kind == "exit" {
+			}
+			if ev.Kind == "exit" {
 				ts.mu.Lock()
 				exitErr := ts.exitErr
 				ts.mu.Unlock()
@@ -268,4 +276,17 @@ func (s *Service) ServeSocket(w http.ResponseWriter, r *http.Request, auth *gate
 			}
 		}
 	}
+}
+
+// drainOutput has the only receiver of this subscription. Stop at a
+// bounded frame size or the exit event, which follows the final bytes.
+func drainOutput(dst []byte, ev Event, ch <-chan Event) ([]byte, Event) {
+	for ev.Kind == "chunk" {
+		dst = append(dst, ev.Data...)
+		if len(dst) >= 64<<10 || len(ch) == 0 {
+			break
+		}
+		ev = <-ch
+	}
+	return dst, ev
 }

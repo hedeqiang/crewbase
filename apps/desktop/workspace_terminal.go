@@ -125,7 +125,11 @@ func (c *terminalStream) Close() error { return c.ws.CloseNow() }
 
 func terminalOptions(conn io.ReadWriteCloser) terminal.Options {
 	return terminal.Options{
-		Conn:             conn,
+		Conn: conn,
+		// Keep the system monospace metrics. Use installed symbol fonts
+		// for prompt glyphs missing from the primary face.
+		Font:             terminal.Font{Family: "monospace, Symbols Nerd Font Mono, 0xProto Nerd Font Mono, Maple Mono NF CN", Antialiased: true},
+		Cursor:           terminal.CursorBar,
 		NoClipboardWrite: true,
 		ClipboardRead:    terminal.ClipboardDeny,
 		CopyVisibleOnly:  true, // Keep SGR 8 concealed text out of copied commands.

@@ -82,13 +82,40 @@ func (ts *termSession) publishLocked(ev Event) {
 	}
 }
 
+// recordLocked grows the history on demand. Once full it overwrites the
+// oldest bytes in place, even when a read straddles the end of the ring.
+func (ts *termSession) recordLocked(p []byte) {
+	if room := maxRingBytes - len(ts.ring); room > 0 {
+		n := min(room, len(p))
+		ts.ring = append(ts.ring, p[:n]...)
+		ts.total += int64(n)
+		p = p[n:]
+	}
+	for len(p) > 0 {
+		n := copy(ts.ring[ts.total%maxRingBytes:], p)
+		ts.total += int64(n)
+		p = p[n:]
+	}
+}
+
+// tailLocked copies the requested suffix in display order. The snapshot
+// remains valid after the reader resumes writing to the ring.
+func (ts *termSession) tailLocked(n int) []byte {
+	n = min(n, len(ts.ring))
+	start := (ts.total - int64(n)) % maxRingBytes
+	out := make([]byte, n)
+	copied := copy(out, ts.ring[start:])
+	copy(out[copied:], ts.ring)
+	return out
+}
+
 func (ts *termSession) readLoop() {
 	buf := make([]byte, 8192)
 	var banner []byte
 	for {
 		n, err := ts.proc.Read(buf)
 		if n > 0 {
-			chunk := append([]byte(nil), buf[:n]...)
+			chunk := buf[:n]
 			ts.mu.Lock()
 			if len(ts.marker) > 0 {
 				banner = append(banner, chunk...)
@@ -103,12 +130,10 @@ func (ts *termSession) readLoop() {
 				}
 			}
 			if len(chunk) > 0 {
-				ts.total += int64(len(chunk))
-				ts.ring = append(ts.ring, chunk...)
-				if len(ts.ring) > maxRingBytes {
-					ts.ring = ts.ring[len(ts.ring)-maxRingBytes:]
+				ts.recordLocked(chunk)
+				if len(ts.subs) > 0 {
+					ts.publishLocked(Event{Kind: "chunk", Data: bytes.Clone(chunk)})
 				}
-				ts.publishLocked(Event{Kind: "chunk", Data: chunk})
 			}
 			ts.mu.Unlock()
 		}
@@ -249,7 +274,7 @@ func (s *Service) attach(key, cwd string, cols, rows int, restart, existingOnly 
 	if old != nil && !restart {
 		old.mu.Lock()
 		if old.running {
-			replay := append([]byte(nil), old.ring...)
+			replay := old.tailLocked(maxRingBytes)
 			old.subs[ch] = struct{}{}
 			_ = old.proc.Resize(cols, rows)
 			old.mu.Unlock()
