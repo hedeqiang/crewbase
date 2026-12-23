@@ -53,7 +53,7 @@ import (
 )
 
 var (
-	addr  = env("CREWBASE_ADDR", "http://127.0.0.1:7788")
+	addr  = baseURL(env("CREWBASE_ADDR", "http://127.0.0.1:7788"))
 	root  = launch.DefaultRoot()
 	token string
 )
@@ -63,6 +63,19 @@ func env(k, d string) string {
 		return v
 	}
 	return d
+}
+
+// baseURL accepts the daemon's address the way crewd's -addr takes it
+// (host:port, :port) as well as a URL.
+func baseURL(v string) string {
+	v = strings.TrimRight(strings.TrimSpace(v), "/")
+	if strings.HasPrefix(v, ":") {
+		v = "127.0.0.1" + v
+	}
+	if !strings.Contains(v, "://") {
+		v = "http://" + v
+	}
+	return v
 }
 
 func main() {
@@ -120,7 +133,10 @@ func call(method, path string, body, out any) error {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, addr+path, rd)
+	req, err := http.NewRequest(method, addr+path, rd)
+	if err != nil {
+		return fmt.Errorf("bad address %q (set CREWBASE_ADDR, e.g. http://127.0.0.1:7788): %w", addr, err)
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
@@ -223,7 +239,10 @@ func chat(args []string) error {
 	}
 	id, text := args[0], strings.Join(args[1:], " ")
 	// subscribe first so nothing is missed
-	req, _ := http.NewRequest("GET", addr+"/api/events", nil)
+	req, err := http.NewRequest("GET", addr+"/api/events", nil)
+	if err != nil {
+		return err
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
