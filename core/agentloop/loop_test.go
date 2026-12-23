@@ -196,6 +196,34 @@ func TestPhase1ExitCriteria(t *testing.T) {
 	}
 }
 
+func TestRetryAfterDoesNotBlockNextInput(t *testing.T) {
+	e := newEnv(t, t.TempDir())
+	a, err := e.agents.Create(agent.Spec{Name: "Kai", Models: []llm.ModelRef{{Provider: "claude-code", Model: "default"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ad, _ := e.llms.Get("claude-code")
+	var calls atomic.Int32
+	ad.(*mock.Adapter).Script = func(llm.Request) (llm.Response, error) {
+		if calls.Add(1) == 1 {
+			return llm.Response{}, &llm.Error{Kind: llm.ErrRateLimited, RetryAfter: time.Hour, Message: "rate limited"}
+		}
+		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "ok"), StopReason: "end"}, nil
+	}
+	send(t, a, "first")
+	if !agentloop.WaitIdle(a, 2*time.Second) || calls.Load() != 1 {
+		t.Fatalf("long Retry-After should end this attempt, got %d calls", calls.Load())
+	}
+	send(t, a, "try again")
+	if !agentloop.WaitIdle(a, 2*time.Second) || calls.Load() != 2 {
+		t.Fatalf("new input did not reach the model, got %d calls", calls.Load())
+	}
+	ss, _ := a.Session()
+	if _, text := lastAssistant(t, ss); text != "ok" {
+		t.Fatalf("retry returned %q", text)
+	}
+}
+
 func TestQueuePauseResumeStopAndNoModel(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, t.TempDir())
@@ -232,6 +260,19 @@ func TestQueuePauseResumeStopAndNoModel(t *testing.T) {
 	agentloop.WaitIdle(a, 2*time.Second)
 	if st, detail := a.Status(); st != agent.StatusFailed || !strings.Contains(detail, "no available model") {
 		t.Fatalf("%s %s", st, detail)
+	}
+	rt := kernel.Use[*router.Router](e.h.Root(), agentloop.RouterKey)
+	if got := rt.Switches(); got != 1 {
+		t.Fatalf("expected one switch before both models failed, got %d", got)
+	}
+	ad, _ := e.llms.Get("claude-code")
+	ad.(*mock.Adapter).SetExhausted(false)
+	send(t, a, "recovered")
+	if !agentloop.WaitIdle(a, 2*time.Second) {
+		t.Fatal("retry did not finish")
+	}
+	if m, text := lastAssistant(t, ss); m.Model.Provider != "claude-code" || text != "default: recovered" {
+		t.Fatalf("retry used %s: %q", m.Model.Provider, text)
 	}
 }
 

@@ -4,7 +4,7 @@ import { watchEyes } from "../lib/avatarGaze";
 import { AvatarFace } from "./AvatarFace";
 import type { Activity } from "../lib/agentActivity";
 import type { AgentView, ModelRef } from "../api";
-import { activeModel, activityLabel, isExhausted, providerName, sameRef, shortModel, statusTone } from "../format";
+import { activeModel, activityLabel, providerName, sameRef, shortModel, statusTone } from "../format";
 import { useAgentActivity, useLiveModelState, useStore } from "../store";
 import { t } from "../i18n";
 import { hasMark, markName, modelMaker, useMarkSvg, useScopedSvg, vendorFamily } from "./ProviderMark";
@@ -233,13 +233,13 @@ export function FallbackAvatar({ id, name, size = 18 }: { id: string; name?: str
 
 /** The model an agent is running on now: a failover it is still on
  *  (features/router keeps it until a new task), else the first usable
- *  model of its order (activeModel skips one that is off or used up). */
+ *  model of its order (activeModel skips disabled models). */
 export function useLiveModel(agent?: AgentView): ModelRef | null {
   const models = useStore((s) => s.models);
   const live = useLiveModelState(agent?.id);
   if (!agent) return null;
   const first = agent.models?.[0];
-  if (live?.switched && first && live.first === `${first.provider}/${first.model}` && agent.models?.some((r) => sameRef(r, live.ref)) && !isExhausted(models, live.ref)) return live.ref;
+  if (live?.switched && first && live.first === `${first.provider}/${first.model}` && agent.models?.some((r) => sameRef(r, live.ref))) return live.ref;
   return activeModel(models, agent) ?? live?.ref ?? null;
 }
 

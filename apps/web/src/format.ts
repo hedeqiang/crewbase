@@ -224,13 +224,14 @@ export function modelLabel(models: ModelsResponse | null, r: ModelRef): string {
   return `${providerName(r.provider)} · ${r.model}`;
 }
 
-export function isExhausted(models: ModelsResponse | null, r: ModelRef): { until: string; reason: string } | null {
-  const key = `${r.provider}/${r.model}`;
-  const st = models?.exhausted?.find((x) => x.model === key || x.model === r.provider);
-  if (st) return { until: st.until, reason: st.reason };
+/** Provider-reported quota is informational and never changes routing. */
+export function quotaWarning(models: ModelsResponse | null, r: ModelRef) {
   const p = findProvider(models, r.provider);
-  if (p?.quota?.known && p.quota.remaining <= 0) return { until: p.quota.resetsAt ?? "", reason: "quota_exhausted" };
-  return null;
+  const quota = p?.modelQuota ? p.modelQuota[r.model] : p?.quota;
+  if (!quota?.known || quota.remaining > 0) return null;
+  const label = t("comp.modelExhausted");
+  const reset = quota.resetsAt && !quota.resetsAt.startsWith("0001") ? t("set.quotaResets", { time: until(quota.resetsAt) }) : "";
+  return { label, reset, title: reset ? `${label} · ${reset}` : label };
 }
 
 export function modelFailureReason(reason: string): string {
@@ -246,29 +247,7 @@ export function modelFailureReason(reason: string): string {
   }
 }
 
-/** What an exhausted model's pill says: a limit only when it is one. */
-export function exhaustedLabel(ex: { until: string; reason: string }): string {
-  switch (ex.reason) {
-    case "quota_exhausted":
-    case "rate_limited":
-      return t("comp.modelExhausted");
-    case "auth":
-      return t("comp.modelAuth");
-    case "model_not_found":
-      return t("comp.modelGone");
-    case "model_unavailable":
-      return t("conn.modelUnavailable");
-    default:
-      return t("comp.modelDown");
-  }
-}
-
-/** Its tooltip: when it is tried again. */
-export function exhaustedHint(ex: { until: string; reason: string }): string {
-  return ex.until ? t("comp.modelRetry", { time: until(ex.until) }) : "";
-}
-
-/** The model the agent would use next (first non-exhausted in its order). */
+/** The first enabled model in the configured order. */
 export function activeModel(models: ModelsResponse | null, a: AgentView | undefined): ModelRef | null {
   if (a?.localAgent) return { provider: "local", model: a.localAgent };
   const order = a?.models ?? [];
@@ -284,7 +263,6 @@ export function activeModel(models: ModelsResponse | null, a: AgentView | undefi
     if (!m) return p.models.length === 0 || r.model === "default";
     return m.enabled !== false;
   };
-  for (const r of order) if (usable(r) && !isExhausted(models, r)) return r;
   for (const r of order) if (usable(r)) return r;
   return order[0] ?? null;
 }

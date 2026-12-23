@@ -190,106 +190,54 @@ func TestSwitchedOffModelSkipped(t *testing.T) {
 	}
 }
 
-// A model the account cannot use (Codex on a ChatGPT plan) fails over and
-// stays aside for hours, unlike a passing outage.
-func TestModelUnavailableOnAccountKeptAside(t *testing.T) {
+func TestFailoverDoesNotBlockFreshSelections(t *testing.T) {
 	h := kernel.NewHost(nil)
 	t.Cleanup(h.Close)
-	root := t.TempDir()
 	for _, x := range []struct {
 		s   kernel.Spec
 		cfg map[string]any
 	}{
 		{session.Plugin, nil}, {prompt.Plugin, nil}, {tools.Plugin, nil},
-		{llm.Plugin, nil}, {mock.Plugin, map[string]any{"ids": []string{"claude-code", "ollama"}}},
-		{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"claude-code/default", "ollama/default"}}},
+		{llm.Plugin, nil}, {mock.Plugin, map[string]any{"ids": []string{"first", "spare"}}},
+		{router.Plugin, nil},
+		{agent.Plugin, map[string]any{"root": t.TempDir(), "defaultModels": []string{"first/default", "spare/default"}}},
 	} {
-		h.Load(x.s, kernel.LoadOptions{Config: x.cfg})
+		if _, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	r := h.Root()
-	now := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
-	rt := router.New(r, kernel.Use[*llm.Registry](r, llm.ServiceKey), func() time.Time { return now })
-	router.QuotaExhausted.Listen(r, func(_ context.Context, e router.Exhausted) (llm.ModelRef, bool) {
-		return llm.ModelRef{Provider: "ollama", Model: "default"}, true
-	})
-	a, _ := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Iris"})
-	failed := llm.ModelRef{Provider: "claude-code", Model: "default"}
-	cause := &llm.Error{Kind: llm.ErrModelUnavailable, Provider: "claude-code",
-		Message: "The 'gpt-6.1-sol' model is not supported when using Codex with a ChatGPT account."}
-	if !llm.ShouldFailover(cause) {
-		t.Fatal("model_unavailable should fail over")
-	}
-	if next, ok := rt.Failover(context.Background(), a, failed, cause); !ok || next.Provider != "ollama" {
-		t.Fatalf("failover %v %v", next, ok)
-	}
-	st := rt.States()
-	if len(st) != 1 || st[0].Reason != "model_unavailable" || st[0].Until.Sub(now) < 6*time.Hour {
-		t.Fatalf("states %+v", st)
-	}
-	if sel, _ := rt.Select(a); sel.Provider != "ollama" {
-		t.Fatalf("unavailable model selected again: %v", sel)
-	}
-	now = now.Add(3 * time.Hour) // a 10-minute outage backoff would have expired
-	if sel, _ := rt.Select(a); sel.Provider != "ollama" {
-		t.Fatalf("unavailable model back too soon: %v", sel)
-	}
-}
-
-func TestRepeatedTimeoutsBackOffLonger(t *testing.T) {
-	h := kernel.NewHost(nil)
-	t.Cleanup(h.Close)
-	root := t.TempDir()
-	for _, x := range []struct {
-		s   kernel.Spec
-		cfg map[string]any
-	}{
-		{session.Plugin, nil}, {prompt.Plugin, nil}, {tools.Plugin, nil},
-		{llm.Plugin, nil}, {mock.Plugin, map[string]any{"ids": []string{"slow", "ollama"}}},
-		{agent.Plugin, map[string]any{"root": root, "defaultModels": []string{"slow/default", "ollama/default"}}},
+	rt := kernel.Use[*router.Router](r, agentloop.RouterKey)
+	agents := kernel.Use[*agent.Registry](r, agent.ServiceKey)
+	a, _ := agents.Create(agent.Spec{Name: "Kai"})
+	b, _ := agents.Create(agent.Spec{Name: "Iris"})
+	first, spare := a.Spec().Models[0], a.Spec().Models[1]
+	rt.SetRoutes([]router.Route{{Task: router.TaskSummarize, Model: first.String()}})
+	for _, cause := range []*llm.Error{
+		{Kind: llm.ErrQuotaExhausted, ResetsAt: time.Now().Add(time.Hour)},
+		{Kind: llm.ErrRateLimited, RetryAfter: time.Minute},
+		{Kind: llm.ErrModelUnavailable}, {Kind: llm.ErrUnavailable},
+		{Kind: llm.ErrAuth}, {Kind: llm.ErrModelNotFound},
 	} {
-		h.Load(x.s, kernel.LoadOptions{Config: x.cfg})
-	}
-	r := h.Root()
-	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
-	rt := router.New(r, kernel.Use[*llm.Registry](r, llm.ServiceKey), func() time.Time { return now })
-	router.QuotaExhausted.Listen(r, func(_ context.Context, e router.Exhausted) (llm.ModelRef, bool) {
-		return llm.ModelRef{Provider: "ollama", Model: "default"}, true
-	})
-	a, _ := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Iris"})
-	slow := llm.ModelRef{Provider: "slow", Model: "default"}
-	cause := &llm.Error{Kind: llm.ErrUnavailable, Provider: "slow", Message: "context deadline exceeded"}
-	fail := func() time.Duration {
-		rt.Failover(context.Background(), a, slow, cause)
-		for _, s := range rt.States() {
-			if s.Model == slow.String() {
-				return s.Until.Sub(now)
+		if !llm.ShouldFailover(cause) {
+			t.Fatalf("%s should allow failover", cause.Kind)
+		}
+		if got, ok := rt.Failover(t.Context(), a, first, cause); !ok || got != spare {
+			t.Fatalf("%s: fallback = %v, want %v", cause.Kind, got, spare)
+		}
+		for _, ag := range []*agent.Agent{a, b} {
+			if got, ok := rt.Select(ag); !ok || got != first {
+				t.Errorf("%s: %s lost its preferred model, got %v", cause.Kind, ag.ID(), got)
 			}
 		}
-		t.Fatal("no state")
-		return 0
-	}
-	// each failure right after the back-off ended doubles down: 30s, 2m, 10m, 30m, 30m
-	want := []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute, 30 * time.Minute, 30 * time.Minute}
-	for i, w := range want {
-		if got := fail(); got != w {
-			t.Fatalf("failure %d: backed off %v, want %v", i+1, got, w)
+		if got, ok := rt.RouteFor(router.TaskSummarize); !ok || got != first {
+			t.Errorf("%s: task route unavailable, got %v", cause.Kind, got)
 		}
-		now = now.Add(w + time.Second)
-		if sel, _ := rt.Select(a); sel.Provider != "slow" {
-			t.Fatalf("after its back-off the first model is tried again, got %v", sel)
-		}
-	}
-	// a quiet half hour forgives
-	now = now.Add(31 * time.Minute)
-	if got := fail(); got != 30*time.Second {
-		t.Fatalf("after a quiet spell: %v, want 30s", got)
 	}
 }
 
-// A conversation that fell over to another model keeps it when the
-// preferred one recovers; a new task (a new conversation, a routine run,
-// a model the person picks, a compacted history) goes back to it.
-func TestRecoveredModelReturnsOnlyForANewTask(t *testing.T) {
+// An automatic switch belongs to the conversation, not to other tasks.
+func TestFallbackStaysInItsConversation(t *testing.T) {
 	h := kernel.NewHost(nil)
 	t.Cleanup(h.Close)
 	root := t.TempDir()
@@ -304,8 +252,7 @@ func TestRecoveredModelReturnsOnlyForANewTask(t *testing.T) {
 		h.Load(x.s, kernel.LoadOptions{Config: x.cfg})
 	}
 	r := h.Root()
-	now := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
-	rt := router.New(r, kernel.Use[*llm.Registry](r, llm.ServiceKey), func() time.Time { return now })
+	rt := router.New(r, kernel.Use[*llm.Registry](r, llm.ServiceKey), nil)
 	router.QuotaExhausted.Listen(r, func(_ context.Context, e router.Exhausted) (llm.ModelRef, bool) {
 		return llm.ModelRef{Provider: "ollama", Model: "default"}, true
 	})
@@ -313,14 +260,13 @@ func TestRecoveredModelReturnsOnlyForANewTask(t *testing.T) {
 	a, _ := agents.Create(agent.Spec{Name: "Iris"})
 	first := llm.ModelRef{Provider: "claude-code", Model: "default"}
 	spare := llm.ModelRef{Provider: "ollama", Model: "default"}
-	cause := &llm.Error{Kind: llm.ErrQuotaExhausted, Provider: "claude-code", Message: "quota", ResetsAt: now.Add(time.Hour)}
+	cause := &llm.Error{Kind: llm.ErrQuotaExhausted, Provider: "claude-code", Message: "quota", ResetsAt: time.Now().Add(time.Hour)}
 	if next, ok := rt.Failover(context.Background(), a, first, cause); !ok || next != spare {
 		t.Fatalf("failover %v %v", next, ok)
 	}
 	ss, _ := a.Session()
 	ss.Append(session.TypeModelSwitched, a.ID(), session.ModelSwitchData{From: first, To: spare, Reason: "quota_exhausted"})
 
-	now = now.Add(2 * time.Hour) // the quota is back
 	in := agent.Input{Session: ss.ID(), Text: "and the next part"}
 	if sel, _ := rt.SelectFor(a, in); sel != spare {
 		t.Fatalf("the conversation switched back mid-task: %v", sel)
@@ -345,11 +291,11 @@ func TestRecoveredModelReturnsOnlyForANewTask(t *testing.T) {
 	if sel, _ := rt.SelectFor(a, in); sel != first {
 		t.Fatalf("after the person chose: %v", sel)
 	}
-	// a spare that is itself exhausted is not kept
+	// a disabled spare is not kept
 	ss.Append(session.TypeModelSwitched, a.ID(), session.ModelSwitchData{From: first, To: spare, Reason: "quota_exhausted"})
-	rt.Failover(context.Background(), a, spare, &llm.Error{Kind: llm.ErrQuotaExhausted, Provider: "ollama", Message: "quota", ResetsAt: now.Add(time.Hour)})
+	kernel.Use[*llm.Registry](r, llm.ServiceKey).SetSwitches(r, offSwitch{spare.String(): true})
 	if sel, _ := rt.SelectFor(a, in); sel != first {
-		t.Fatalf("an exhausted spare was kept: %v", sel)
+		t.Fatalf("a disabled spare was kept: %v", sel)
 	}
 }
 

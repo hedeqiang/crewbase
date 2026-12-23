@@ -168,7 +168,7 @@ func TestRoutesTable(t *testing.T) {
 			t.Errorf("%s has no handler", key)
 		}
 	}
-	if len(seen) != 37 {
-		t.Errorf("%d routes, want 37", len(seen))
+	if len(seen) != 36 {
+		t.Errorf("%d routes, want 36", len(seen))
 	}
 }

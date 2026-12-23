@@ -1181,15 +1181,6 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 			retries = 0
 			continue
 		}
-		if r, ok := l.router(); ok {
-			if gate, ok := r.(interface {
-				RetryAllowed(llm.ModelRef) (time.Duration, bool)
-			}); ok {
-				if wait, ok := gate.RetryAllowed(ref); !ok {
-					return ref, llm.Response{}, &llm.Error{Provider: ref.Provider, Kind: llm.ErrRateLimited, RetryAfter: wait, Message: "model cooling down; retry after " + wait.Round(time.Second).String()}
-				}
-			}
-		}
 		win := l.window(ctx, ad, ref)
 		if prevWin > 0 && win < prevWin && compactions < maxCompactionsPerStep {
 			compacted = false

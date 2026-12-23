@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, Check, GitBranch, Globe, GripVertical, HeartPulse, 
 import { API, refString, type AgentView, type HeartbeatSnapshot, type ModelRef } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { activeModel, ago, allModels, effortLabel, exhaustedHint, exhaustedLabel, isExhausted, kfmt, localAgentLabel, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
+import { activeModel, ago, allModels, effortLabel, quotaWarning, kfmt, localAgentLabel, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
 import { PanelContext } from "./PanelContext";
 import { chatTitle, forgetAgent, isChat, refreshAgents, refreshSessions, setState, toast, toastError, useStore } from "../store";
 import { Avatar } from "./Avatar";
@@ -173,7 +173,7 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
           </div>
         ) : (
           order.map((r, i) => {
-            const ex = isExhausted(models, r);
+            const warning = quotaWarning(models, r);
             const off = modelOff(models, r);
             return (
               <div
@@ -202,9 +202,9 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
                 <span className="r">
                   {off ? (
                     <span className="pill" title={t("set.modelOffHint")}>{t("set.modelOffSkipped")}</span>
-                  ) : ex ? (
-                    <span className="pill red" title={exhaustedHint(ex)}>
-                      {exhaustedLabel(ex)}
+                  ) : warning ? (
+                    <span className="pill red" title={warning.title}>
+                      {warning.label}
                     </span>
                   ) : sameRef(active, r) ? (
                     <span className="pill ok">{t("panel.modelCurrent")}</span>

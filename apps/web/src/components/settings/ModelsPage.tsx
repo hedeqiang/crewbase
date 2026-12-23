@@ -42,9 +42,7 @@ export function Models() {
   usePolling(refreshModels, 60_000);
 
   const providers = useMemo(() => models?.providers ?? [], [models]);
-  const exhaustedOf = (p: ProviderView) =>
-    (models?.exhausted ?? []).filter((x) => x.model === p.id || x.model.startsWith(p.id + "/"));
-  const isEx = (p: ProviderView) => exhaustedOf(p).length > 0 || (!!p.quota?.known && p.quota.remaining <= 0);
+  const isEx = (p: ProviderView) => !!p.quota?.known && p.quota.remaining <= 0;
 
   const groups = useMemo(() => {
     const ql = q.trim().toLowerCase();
@@ -261,7 +259,6 @@ export function Models() {
                 displayName={providerName(cur.id)}
                 userProvider={userProvider(cur.id)}
                 agents={users}
-                exhausted={exhaustedOf(cur)}
                 isExhausted={isEx(cur)}
                 listed={listed}
                 modelList={modelList}

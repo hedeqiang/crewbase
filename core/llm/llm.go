@@ -398,8 +398,7 @@ const (
 	ErrModelNotFound ErrorKind = "model_not_found"
 	// ErrModelUnavailable: the provider serves the model, but not to this
 	// account or plan (e.g. "The 'gpt-6.1-sol' model is not supported when
-	// using Codex with a ChatGPT account"). Retrying will not help until
-	// the plan changes, so the router keeps the model aside for long.
+	// using Codex with a ChatGPT account").
 	ErrModelUnavailable ErrorKind = "model_unavailable"
 )
 

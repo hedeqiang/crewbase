@@ -428,7 +428,6 @@ export default [
   ["qa.n.other", "其他模型", "Other models"],
   ["set.quotaLeft", "剩余 {pct}%", "{pct}% left"],
   ["set.quotaResets", "{time} 重置", "Resets {time}"],
-  ["set.exhaustedUntil", "{model} 已达上限，{time} 前不再使用 · 已自动切到各自的备用模型", "{model} has hit its limit and is paused until {time} · each agent switched to its backup model"],
   ["set.inUse", "正在使用：", "In use:"],
   ["set.inUseNone", "还没有 Agent 使用", "No agent uses it yet"],
   ["set.doneEditing", "完成", "Done"],

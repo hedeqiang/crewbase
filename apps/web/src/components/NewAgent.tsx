@@ -7,7 +7,7 @@ import { API, desktop, refString, type ModelRef } from "../api";
 import { isComposing } from "../ime";
 import { ImportRoleDialog } from "./ImportRole";
 import { t, type Key } from "../i18n";
-import { allModels, effortLabel, exhaustedHint, exhaustedLabel, findModel, isExhausted, localAgentLabel, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
+import { allModels, effortLabel, findModel, quotaWarning, localAgentLabel, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
 import { openSession, refreshAgents, refreshSessions, setState, toast, useFolders, useStore, currentTeam, teamMode } from "../store";
 import { AvatarRaw, LookAvatar } from "./Avatar";
 import { AvatarEditor, RandomLookButton } from "./AvatarEditor";
@@ -571,14 +571,14 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
         ))}
         {all.length === 0 && availLocal.length === 0 && <p className="small" style={{ margin: "4px 9px 8px" }}>{t("na.modelNone")}</p>}
         {shownModels.map((m, i) => {
-          const ex = isExhausted(models, m.ref);
+          const warning = quotaWarning(models, m.ref);
           return (
           <Fragment key={refString(m.ref)}>
           {(i === 0 || shownModels[i - 1].provider.id !== m.provider.id) && <div className="mlbl">{providerName(m.provider.id)}</div>}
           <button
-            className={"mi" + (ex ? " ex" : "")}
+            className={"mi" + (warning ? " ex" : "")}
             type="button"
-            title={ex ? `${exhaustedLabel(ex)}${ex.until ? " · " + exhaustedHint(ex) : ""}` : undefined}
+            title={warning?.title}
             onClick={() => {
               set({ localAgent: "", model: m.ref });
               modelM.close();
@@ -588,12 +588,12 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
             <span className="g">
               <span className="mp-h">
                 <span className="mp-n">{m.info.name || m.info.id}</span>
-                {ex && <span className="pill sm amber">{exhaustedLabel(ex)}</span>}
+                {warning && <span className="pill sm amber">{warning.label}</span>}
               </span>
               <span>
                 {t(`kind.${m.provider.kind}` as Key)}
                 {modelMeta(m.info) ? ` · ${modelMeta(m.info)}` : ""}
-                {ex?.until ? ` · ${exhaustedHint(ex)}` : ""}
+                {warning?.reset ? ` · ${warning.reset}` : ""}
               </span>
             </span>
             <span className="ck">{!effectiveLocal && sameRef(primary, m.ref) && <Check size={14} />}</span>

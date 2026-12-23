@@ -403,14 +403,8 @@ export interface ModelSwitches {
   /** every model of the provider; enabled = its switch */
   models: ModelInfo[];
 }
-export interface ModelState {
-  model: string;
-  until: string;
-  reason: string;
-}
 export interface ModelsResponse {
   providers: ProviderView[];
-  exhausted?: ModelState[] | null;
   switches?: number;
 }
 

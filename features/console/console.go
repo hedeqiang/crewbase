@@ -235,7 +235,6 @@ func (h *handlers) routes() []gateway.Route {
 		{Method: "GET", Path: "/api/approvals/history", Devices: mobile, Handle: h.approvalHistory},
 
 		// ---- router controls
-		{Method: "POST", Path: "/api/models/reset", Handle: h.resetModel},
 		{Method: "GET", Path: "/api/router/routes", Handle: h.getRoutes},
 		{Method: "PUT", Path: "/api/router/routes", Validate: h.validatePutRoutes, Handle: h.putRoutes},
 

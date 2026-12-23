@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { refString, type ModelRef } from "../api";
-import { GPT_PREFERENCE, allModels, isExhausted } from "../format";
+import { GPT_PREFERENCE, allModels } from "../format";
 import { teamMode, useStore } from "../store";
 import { COLORS } from "./Avatar";
 
@@ -30,9 +30,7 @@ export function usePreferredModel(): ModelRef | null {
   const models = useStore((s) => s.models);
   const settingsDefault = useStore((s) => s.profile.defaultModels)?.[0];
   return useMemo(() => {
-    const all = allModels(models);
-    const healthy = all.filter((m) => !isExhausted(models, m.ref));
-    const pool = healthy.length ? healthy : all;
+    const pool = allModels(models);
     if (settingsDefault) {
       const hit = pool.find((m) => refString(m.ref) === settingsDefault || refString({ ...m.ref, effort: undefined }) === settingsDefault.split("@")[0]);
       if (hit) return hit.ref;

@@ -546,11 +546,6 @@ func (h *handlers) patchAgent(ctx context.Context, r *gateway.Request) (any, err
 		}
 		if chosen && err == nil {
 			_, _ = ss.Append(session.TypeModelChosen, a.ID(), session.ModelSwitchData{From: from, To: ms[0], Reason: "chosen"})
-			// picked by the person: tried again now, not skipped for
-			// a back-off left by an earlier failure
-			if hasRouter {
-				rt.Reset(ms[0].String())
-			}
 		}
 	}
 	if b.Mode != nil && *b.Mode != prevMode {

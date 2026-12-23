@@ -1,10 +1,10 @@
 import { Skeleton } from "../Skeleton";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Plus, RefreshCw, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
 import { API, parseRef, refString, type ModelKind, type TaskRoute } from "../../api";
 import { t, type Key } from "../../i18n";
-import { allModels, effortLabel, findModel, findProvider, modelFailureReason, modelLabel, modelMeta, modelOff, providerName, until } from "../../format";
-import { refreshModels, toast, toastError, useStore } from "../../store";
+import { allModels, effortLabel, findModel, findProvider, modelLabel, modelMeta, modelOff, providerName } from "../../format";
+import { toast, toastError, useStore } from "../../store";
 import { effortsFor } from "../ModelPicker";
 import { ProviderMark } from "../ProviderMark";
 import { useSettingsData } from "../Settings";
@@ -21,7 +21,6 @@ export function Routing() {
     <div className="vb">
       <DefaultOrder />
       <Background />
-      <Exhausted />
       <Routes />
       {models?.switches !== undefined && (
         <p className="small" style={{ marginTop: 16 }}>
@@ -210,54 +209,6 @@ function DefaultOrder() {
           </div>
         )}
       </div>
-    </>
-  );
-}
-
-function Exhausted() {
-  const models = useStore((s) => s.models);
-  const ex = models?.exhausted ?? [];
-  const [busy, setBusy] = useState<string | null>(null);
-  const reset = async (m: string) => {
-    setBusy(m);
-    try {
-      await API.resetModel(m);
-      await refreshModels();
-      toast(t("rt.resetDone", { model: m }));
-    } catch (e) {
-      toastError(e);
-    } finally {
-      setBusy(null);
-    }
-  };
-  return (
-    <>
-      <div className="vsec">{t("rt.exhausted")}</div>
-      {ex.length === 0 ? (
-        <p className="small" style={{ margin: 0 }}>
-          {t("rt.exhaustedNone")}
-        </p>
-      ) : (
-        <div className="sbox">
-          {ex.map((x) => (
-            <div className="srow" key={x.model}>
-              <div className="g">
-                <b className="mono">{x.model}</b>
-                <span>
-                  {modelFailureReason(x.reason)} ·{" "}
-                  {t("rt.until", { time: until(x.until) })}
-                </span>
-              </div>
-              <div className="c">
-                <button className="btn" type="button" disabled={busy === x.model} onClick={() => reset(x.model)}>
-                  <RefreshCw size={13} className={busy === x.model ? "spin" : undefined} />
-                  {t("rt.recheck")}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
     </>
   );
 }

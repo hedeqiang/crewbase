@@ -72,7 +72,6 @@ func (h *handlers) listModels(ctx context.Context, _ *gateway.Request) (any, err
 	}
 	resp := map[string]any{"providers": out}
 	if rt, ok := kernel.Lookup[*router.Router](h.c, agentloop.RouterKey); ok {
-		resp["exhausted"] = rt.States()
 		resp["switches"] = rt.Switches()
 	}
 	return resp, nil

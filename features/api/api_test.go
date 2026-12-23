@@ -156,6 +156,9 @@ func TestMessageAndEventStream(t *testing.T) {
 	if code != 200 || len(out["providers"].([]any)) != 1 {
 		t.Fatal(code, out)
 	}
+	if _, ok := out["exhausted"]; ok {
+		t.Fatal("model list still advertises local cooldowns")
+	}
 }
 
 func TestApprovalIDWithSlashes(t *testing.T) {
@@ -437,7 +440,7 @@ func TestPickWithADroppedFallback(t *testing.T) {
 
 // The conversation fell over to its second model and stays there; the
 // person re-picks the model that is already first: that is a choice, the
-// conversation goes back to it, and its back-off is cleared.
+// conversation goes back to it.
 func TestRepickTheFirstModelEndsTheFallback(t *testing.T) {
 	base, h := start(t)
 	reg := kernel.Use[*llm.Registry](h.Root(), llm.ServiceKey)
@@ -463,11 +466,6 @@ func TestRepickTheFirstModelEndsTheFallback(t *testing.T) {
 	}
 	if _, stuck := rt.Stuck(ag, ss.ID()); stuck {
 		t.Fatal("re-picking the first model did not end the fallback")
-	}
-	for _, st := range rt.States() {
-		if st.Model == first.String() {
-			t.Fatalf("the picked model is still backed off: %+v", st)
-		}
 	}
 	if got, _ := rt.SelectFor(ag, agent.Input{Session: ss.ID()}); got != first {
 		t.Fatalf("next turn uses %v, want %v", got, first)

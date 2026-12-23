@@ -24,25 +24,6 @@ func (h *handlers) getRouter() (*router.Router, error) {
 	return r, nil
 }
 
-// resetModel clears a model's back-off.
-func (h *handlers) resetModel(_ context.Context, r *gateway.Request) (any, error) {
-	rt, err := h.getRouter()
-	if err != nil {
-		return nil, err
-	}
-	var b struct {
-		Model string `json:"model"`
-	}
-	if err := r.Decode(&b); err != nil {
-		return nil, err
-	}
-	if ref, err := llm.ParseRef(b.Model); err == nil {
-		b.Model = ref.String()
-	}
-	rt.Reset(b.Model)
-	return nil, nil
-}
-
 // getRoutes lists task routes and the model each task goes to now.
 func (h *handlers) getRoutes(context.Context, *gateway.Request) (any, error) {
 	rt, err := h.getRouter()

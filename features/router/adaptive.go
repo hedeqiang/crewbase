@@ -2,7 +2,6 @@ package router
 
 import (
 	"slices"
-	"time"
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
@@ -131,17 +130,4 @@ func (r *Router) adaptiveModel(a *agent.Agent, in agent.Input, task string) (llm
 		}
 	}
 	return best, best.Model != ""
-}
-
-// RetryAllowed prevents the normal all-exhausted fallback from immediately
-// reusing a model that explicitly requested a cooldown.
-func (r *Router) RetryAllowed(ref llm.ModelRef) (time.Duration, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	st, ok := r.exhausted[ref.String()]
-	if !ok || !st.retryAfter {
-		return 0, true
-	}
-	wait := st.Until.Sub(r.now())
-	return wait, wait <= 0
 }

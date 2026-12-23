@@ -68,8 +68,7 @@ func TestLiveRetryAndRouting(t *testing.T) {
 				if l.calls.Load() != 2 || end.Status != "completed" {
 					t.Fatalf("requests %d %+v", l.calls.Load(), end)
 				}
-				// After the cooldown the first model is usable again. A new conversation
-				// should prefer the other configured model based on the failed attempt.
+				// Adaptive routing still considers the failed attempt.
 				b := e.newAgent(t, "Adaptive", "short replies", bad, toolModel)
 				_, m := ask(t, b, "Reply ADAPTED", 2*time.Minute)
 				if m.Model.Full() != toolModel {
@@ -80,8 +79,8 @@ func TestLiveRetryAndRouting(t *testing.T) {
 					t.Fatalf("requests %d %+v", l.calls.Load(), end)
 				}
 				a.Enqueue(agent.Input{Text: "Reply AGAIN"})
-				if endOf(t, a).Status != "failed" || l.calls.Load() != 1 {
-					t.Fatal("cooldown bypass")
+				if endOf(t, a).Status != "completed" || l.calls.Load() != 2 {
+					t.Fatal("previous rate limit blocked a new input")
 				}
 			}
 		})

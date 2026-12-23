@@ -18,7 +18,7 @@ import { t, type Key } from "../../i18n";
 import { getState, hasModels, loadSuggestions, newChat, openConnect, openSettings, setDraftState, settleSuggestionOf, updateComposer, setModelOverride, setReply, setState, stopAgent, toast, toastError, topicKey, useDraft, useStore } from "../../store";
 import { cloudVoice, dictate, dictationSupported, primeVoice } from "../../voice";
 import { addFiles, removeFiles, filesFrom, PendingChips } from "../Attachments";
-import { activeModel, exhaustedHint, exhaustedLabel, modeLabel, shortModelEffort, isExhausted } from "../../format";
+import { activeModel, modeLabel, shortModelEffort, quotaWarning } from "../../format";
 import { Avatar, bubbleColor, bubbleVars } from "../Avatar";
 import { Popover, useMenu } from "../Popover";
 import { ProviderMark } from "../ProviderMark";
@@ -256,7 +256,7 @@ export function Composer({
   });
   // after a failover the conversation stays on the model it switched to
   // (while that one holds), as the router does
-  const kept = target === agent && stuck && !isExhausted(models, stuck) ? stuck : null;
+  const kept = target === agent && stuck ? stuck : null;
   const shown = overrideRef ?? kept ?? activeModel(models, target) ?? (target === agent ? lastModel : undefined) ?? null;
   const compactAt = agent.compactAt || 80;
   const pct = ctx && ctx.window > 0 ? Math.min(100, Math.round((ctx.tokens / ctx.window) * 100)) : null;
@@ -1193,9 +1193,9 @@ export function Composer({
           )}
           <span className="sp" />
           {(() => {
-            const shownEx = shown ? isExhausted(models, shown) : null;
+            const shownEx = shown ? quotaWarning(models, shown) : null;
             const baseTitle = channel ? t("ch.modelOf", { name: target.name }) : t("comp.modelTitle");
-            const warnTitle = shownEx ? `${exhaustedLabel(shownEx)}${shownEx.until ? " · " + exhaustedHint(shownEx) : ""}` : "";
+            const warnTitle = shownEx?.title ?? "";
             return (
               <button
                 className={"cbtn cmodel" + (override && !channel ? " ov" : "")}

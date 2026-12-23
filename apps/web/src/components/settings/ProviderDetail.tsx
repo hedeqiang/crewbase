@@ -21,7 +21,6 @@ import {
   API,
   type AgentView,
   type ModelInfo,
-  type ModelState,
   type ProviderCheckResult,
   type ProviderView,
   type UserProvider,
@@ -44,7 +43,6 @@ export interface ProviderDetailProps {
   displayName: string;
   userProvider?: UserProvider;
   agents: AgentView[];
-  exhausted: ModelState[];
   isExhausted: boolean;
   listed: ModelInfo[];
   modelList: ReturnType<typeof useModelList<ModelInfo>>;
@@ -62,7 +60,6 @@ export function ProviderDetail({
   displayName,
   userProvider,
   agents,
-  exhausted,
   isExhausted,
   listed,
   modelList,
@@ -303,11 +300,6 @@ export function ProviderDetail({
 
         {/* ---- Error & Quota Bars ---- */}
         {provider.error && <div className="confirmbar errbar">{provider.error}</div>}
-        {exhausted.map((x) => (
-          <div key={x.model} className="confirmbar errbar">
-            {t("set.exhaustedUntil", { model: x.model, time: until(x.until) })}
-          </div>
-        ))}
 
         {provider.kind !== "gateway" && (provider.quota?.accounts?.length || provider.quota?.known) && (
           <div>

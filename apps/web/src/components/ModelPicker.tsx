@@ -3,7 +3,7 @@ import { Check, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type { AgentView, ModelRef, ModelsResponse } from "../api";
 import { t } from "../i18n";
 import { isComposing } from "../ime";
-import { DEFAULT_EFFORTS, MODEL_EFFORTS, allModels, effortLabel, exhaustedHint, exhaustedLabel, findModel, isExhausted, modelLabel, modelMeta, modelOff, sameRef } from "../format";
+import { DEFAULT_EFFORTS, MODEL_EFFORTS, allModels, effortLabel, findModel, quotaWarning, modelLabel, modelMeta, modelOff, sameRef } from "../format";
 import { useStore } from "../store";
 import { ProviderMark } from "./ProviderMark";
 
@@ -201,26 +201,26 @@ export function ModelPicker({
           {order
             .filter((r) => hit(r.model, modelLabel(models, r)))
             .map((r) => {
-              const ex = isExhausted(models, r);
+              const warning = quotaWarning(models, r);
               const e = withEffort(r).effort;
               return (
                 <button
                   key={plain(r)}
-                  className={"mi" + (ex ? " ex" : "")}
+                  className={"mi" + (warning ? " ex" : "")}
                   type="button"
-                  title={ex ? `${exhaustedLabel(ex)}${ex.until ? " · " + exhaustedHint(ex) : ""}` : undefined}
+                  title={warning?.title}
                   onClick={() => pick(r)}
                 >
                   <ProviderMark provider={r.provider} model={r.model} size={16} />
                   <span className="g">
                     <span className="mp-h">
                       <span className="mp-n">{modelLabel(models, r)}</span>
-                      {ex && <span className="pill sm amber">{exhaustedLabel(ex)}</span>}
+                      {warning && <span className="pill sm amber">{warning.label}</span>}
                     </span>
                     <span>
                       {order[0] && sameRef(order[0], r) ? t("comp.modelPrimary") : t("comp.modelBackup")}
                       {e ? ` · ${effortLabel(e)}` : ""}
-                      {ex?.until ? ` · ${exhaustedHint(ex)}` : ""}
+                      {warning?.reset ? ` · ${warning.reset}` : ""}
                     </span>
                   </span>
                   <span className="ck">{override && sameRef(override, r) && <Check size={14} />}</span>
@@ -231,27 +231,27 @@ export function ModelPicker({
           {others
             .filter((m) => hit(m.info.id, m.info.name, m.provider.id))
             .map((m) => {
-              const ex = isExhausted(models, m.ref);
+              const warning = quotaWarning(models, m.ref);
               const e = withEffort(m.ref).effort;
               return (
                 <button
                   key={plain(m.ref)}
-                  className={"mi" + (ex ? " ex" : "")}
+                  className={"mi" + (warning ? " ex" : "")}
                   type="button"
-                  title={ex ? `${exhaustedLabel(ex)}${ex.until ? " · " + exhaustedHint(ex) : ""}` : undefined}
+                  title={warning?.title}
                   onClick={() => pick(m.ref)}
                 >
                   <ProviderMark provider={m.ref.provider} model={m.ref.model} size={16} />
                   <span className="g">
                     <span className="mp-h">
                       <span className="mp-n">{m.info.name || m.info.id}</span>
-                      {ex && <span className="pill sm amber">{exhaustedLabel(ex)}</span>}
+                      {warning && <span className="pill sm amber">{warning.label}</span>}
                     </span>
                     <span>
                       {m.provider.id}
                       {modelMeta(m.info) ? ` · ${modelMeta(m.info)}` : ""}
                       {e ? ` · ${effortLabel(e)}` : ""}
-                      {ex?.until ? ` · ${exhaustedHint(ex)}` : ""}
+                      {warning?.reset ? ` · ${warning.reset}` : ""}
                     </span>
                   </span>
                   <span className="ck">{override && sameRef(override, m.ref) && <Check size={14} />}</span>
