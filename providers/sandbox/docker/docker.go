@@ -31,6 +31,7 @@ import (
 	"github.com/hedeqiang/crewbase/internal/netproxy"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/sandbox/internal/protect"
+	"github.com/hedeqiang/crewbase/providers/sandbox/internal/secrets"
 )
 
 // Defaults.
@@ -53,6 +54,9 @@ type Config struct {
 	User string `json:"user,omitempty"`
 	// SeccompProfile is an optional path passed as --security-opt seccomp=.
 	SeccompProfile string `json:"seccompProfile,omitempty"`
+	// Root is the daemon's data directory: its secret files stay hidden
+	// when a mounted folder contains them.
+	Root string `json:"root,omitempty"`
 }
 
 // Docker implements sandbox.Sandbox.
@@ -219,6 +223,7 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 		args = append(args, "--network", "bridge")
 	}
 	cwdMounted := false
+	var mounted []string
 	if p.Mode == sandbox.ModeWorkspaceWrite {
 		var bound []string
 		for _, r := range p.WritableRoots {
@@ -228,6 +233,7 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 			}
 			args = append(args, "--mount", "type=bind,source="+r+",target="+r)
 			bound = append(bound, r)
+			mounted = append(mounted, r)
 			if within(cwd, r) {
 				cwdMounted = true
 			}
@@ -277,7 +283,13 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 			return nil, nil, err
 		}
 		args = append(args, "--mount", "type=bind,source="+cwd+",target="+cwd+",readonly")
+		mounted = append(mounted, cwd)
 	}
+	masks, err := d.maskSecrets(mounted, env)
+	if err != nil {
+		return nil, nil, err
+	}
+	args = append(args, masks...)
 	args = append(args, "-w", cwd)
 	for _, k := range forwardKeys(env) {
 		args = append(args, "-e", k) // value comes from the CLI env, not argv
@@ -285,6 +297,38 @@ func (d *Docker) args(name string, argv []string, cwd string, env []string, p sa
 	args = append(args, d.cfg.Image)
 	args = append(args, argv...)
 	return args, release, nil
+}
+
+// maskSecrets covers Crewbase's own secret files with empty mounts where a
+// mounted folder (the home directory as workspace) would bring them into
+// the container.
+func (d *Docker) maskSecrets(mounted, env []string) ([]string, error) {
+	var out []string
+	dirs, files := secrets.Existing(d.cfg.Root, env)
+	for i, r := range append(dirs, files...) {
+		for _, m := range mounted {
+			// the secret is known by its real path, and shown under the
+			// path the folder is mounted at
+			real, err := filepath.EvalSymlinks(m)
+			if err != nil {
+				continue
+			}
+			rel, err := filepath.Rel(real, r)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+				continue
+			}
+			target := filepath.Join(m, rel)
+			if err := validMountPath(target); err != nil {
+				return nil, err
+			}
+			if i < len(dirs) {
+				out = append(out, "--tmpfs", target+":ro,size=4k")
+			} else {
+				out = append(out, "--mount", "type=bind,source=/dev/null,target="+target+",readonly")
+			}
+		}
+	}
+	return out, nil
 }
 
 func validMountPath(p string) error {

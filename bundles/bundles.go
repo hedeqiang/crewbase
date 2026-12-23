@@ -139,7 +139,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "local-agent", Name: "@crewbase/local-agent", Config: map[string]any{"dir": "${root}"}},
 	{ID: "agent-loop", Name: "@crewbase/agent-loop"},
 	{ID: "channel", Name: "@crewbase/channel-local"},
-	{ID: "sandbox", Name: defaultSandbox()},
+	{ID: "sandbox", Name: defaultSandbox(), Config: map[string]any{"root": "${root}"}},
 	{ID: "shell", Name: "@crewbase/shell-local"},
 	{ID: "fs", Name: "@crewbase/fs-local"},
 	{ID: "tools-basic", Name: "@crewbase/tools-basic"},
@@ -330,6 +330,7 @@ func cheapRoutes() []map[string]string {
 // macOS, bubblewrap (Linux namespaces) on Linux, Docker elsewhere. Switch with a patch:
 //   - id: sandbox
 //     name: '@crewbase/sandbox-docker'
+//     config: {root: '${root}'} # hides this data directory's vault and token
 func defaultSandbox() string {
 	switch runtime.GOOS {
 	case "darwin":

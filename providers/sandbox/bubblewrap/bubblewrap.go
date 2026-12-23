@@ -7,6 +7,8 @@
 //     them stay read-only and missing ones cannot be created (see Args);
 //     /tmp is a private, empty tmpfs (the host's /tmp is not visible); /dev
 //     and /proc are new;
+//   - Crewbase's own secret files (vault, token, relay key) are covered by
+//     empty mounts;
 //   - network: none → a new network namespace (no interfaces but lo);
 //     open → the host network; allowlist cannot filter by domain and is
 //     reported as enforcement "partial";
@@ -32,6 +34,7 @@ import (
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
 	"github.com/hedeqiang/crewbase/kernel"
 	"github.com/hedeqiang/crewbase/providers/sandbox/internal/protect"
+	"github.com/hedeqiang/crewbase/providers/sandbox/internal/secrets"
 )
 
 // Config is the plugin config.
@@ -40,12 +43,15 @@ type Config struct {
 	Binary string `json:"binary,omitempty"`
 	// ExtraWritable are always-writable paths (e.g. a build cache).
 	ExtraWritable []string `json:"extraWritable,omitempty"`
+	// Root is the daemon's data directory: its secret files are hidden.
+	Root string `json:"root,omitempty"`
 }
 
 // Bubblewrap implements sandbox.Sandbox.
 type Bubblewrap struct {
 	binary string
 	extra  []string
+	root   string
 
 	mu      sync.Mutex
 	probed  time.Time
@@ -54,7 +60,9 @@ type Bubblewrap struct {
 }
 
 // New creates a provider.
-func New(cfg Config) *Bubblewrap { return &Bubblewrap{binary: cfg.Binary, extra: cfg.ExtraWritable} }
+func New(cfg Config) *Bubblewrap {
+	return &Bubblewrap{binary: cfg.Binary, extra: cfg.ExtraWritable, root: cfg.Root}
+}
 
 func (b *Bubblewrap) Name() string { return "bubblewrap" }
 
@@ -141,6 +149,9 @@ func (b *Bubblewrap) base(p sandbox.Policy) []string {
 //     point shows in the host folder as an empty directory while the
 //     command runs; Confine's Release removes it again (package
 //     internal/protect explains the trade-off).
+//
+// Crewbase's secret files that exist are covered the same way, whatever
+// the policy binds.
 func (b *Bubblewrap) Args(p sandbox.Policy, cwd string, env []string) []string {
 	args, _ := b.args(p, cwd, env, false)
 	return args
@@ -186,6 +197,15 @@ func (b *Bubblewrap) args(p sandbox.Policy, cwd string, env []string, acquire bo
 	}
 	for _, r := range plan.Missing {
 		args = append(args, "--tmpfs", r, "--remount-ro", r)
+	}
+	// Last, so no writable root uncovers them. Reading a covered file finds
+	// nothing: /dev/null bound without device access cannot be opened.
+	dirs, files := secrets.Existing(b.root, env)
+	for _, r := range dirs {
+		args = append(args, "--tmpfs", r, "--remount-ro", r)
+	}
+	for _, r := range files {
+		args = append(args, "--ro-bind", "/dev/null", r)
 	}
 	if cwd != "" {
 		args = append(args, "--chdir", cwd)

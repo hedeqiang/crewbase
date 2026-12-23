@@ -307,3 +307,46 @@ func TestFoldersAboveProtectedPathsKeepTheirNames(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The daemon's token and vault can be read by no sandboxed command, also
+// when its data directory is not ~/.crewbase, and also when that directory
+// is inside a writable root, where the file could be moved first.
+func TestSecretFilesOfTheDataDirectoryAreHidden(t *testing.T) {
+	darwin(t)
+	ws, outside := dirs(t)
+	for name, root := range map[string]string{"outside": filepath.Join(outside, "root"), "in the workspace": filepath.Join(ws, "deep", "root")} {
+		t.Run(name, func(t *testing.T) {
+			if err := os.MkdirAll(filepath.Join(root, "vault"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []string{"token", "vault/items", "settings.json"} {
+				if err := os.WriteFile(filepath.Join(root, f), []byte("hidden-value"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sb := seatbelt.New(seatbelt.Config{Root: root})
+			for _, mode := range []string{sandbox.ModeReadOnly, sandbox.ModeWorkspaceWrite} {
+				p := sandbox.Policy{Mode: mode, WritableRoots: []string{ws}, Network: sandbox.NetworkNone}
+				for _, script := range []string{
+					"cat %[1]s/token",
+					"cat %[1]s/vault/items",
+					"ls %[1]s/vault && cat %[1]s/vault/*",
+					"mv %[1]s/token moved; cat moved",
+					"ln %[1]s/token linked; cat linked",
+					"mv %[1]s/vault moved; cat moved/items",
+					"mv %[1]s elsewhere; cat elsewhere/token",
+					"mv deep deeper; cat deeper/root/token",
+					"cp -R %[1]s copy; cat copy/token",
+				} {
+					out, _, _ := run(t, sb, ws, fmt.Sprintf(script, root), p)
+					if strings.Contains(out, "hidden-value") {
+						t.Errorf("%s: %q read a secret: %s", mode, script, out)
+					}
+				}
+				if out, err, _ := run(t, sb, ws, "cat "+root+"/settings.json", p); err != nil || out != "hidden-value" {
+					t.Errorf("%s: other files stay readable: %v %s", mode, err, out)
+				}
+			}
+		})
+	}
+}

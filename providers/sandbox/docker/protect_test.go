@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
@@ -148,5 +150,62 @@ func TestRealDockerProtectedRoots(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(ws, name)); !os.IsNotExist(err) {
 			t.Fatalf("%s left behind: %v", name, err)
 		}
+	}
+}
+
+// A mounted folder that holds the data directory (the home directory as
+// workspace) must not bring the vault and token into the container.
+func TestSecretFilesOfAMountedDataDirectoryAreHidden(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CREWBASE_HOME", "")
+	ws := filepath.Join(home, "ws")
+	root := filepath.Join(ws, "root")
+	if err := os.MkdirAll(filepath.Join(root, "vault"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"token", "vault/items", "settings.json"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("hidden-value"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := New(Config{Image: "alpine:3", Root: root})
+	write := sandbox.Policy{Mode: sandbox.ModeWorkspaceWrite, WritableRoots: []string{ws}, Network: sandbox.NetworkNone}
+	read := sandbox.Policy{Mode: sandbox.ModeReadOnly, Network: sandbox.NetworkNone}
+	for _, p := range []sandbox.Policy{write, read} {
+		args, err := d.Args("n", []string{"ls"}, ws, nil, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if argsIndex(args, "--mount", "type=bind,source=/dev/null,target="+filepath.Join(root, "token")+",readonly") < 0 ||
+			argsIndex(args, "--tmpfs", filepath.Join(root, "vault")+":ro,size=4k") < 0 {
+			t.Errorf("%s: secrets not covered: %q", p.Mode, args)
+		}
+	}
+	// a workspace beside the data directory needs no mounts
+	other := t.TempDir()
+	args, err := d.Args("n", []string{"ls"}, other, nil, sandbox.Policy{Mode: sandbox.ModeWorkspaceWrite, WritableRoots: []string{other}})
+	if err != nil || slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, "/dev/null") }) {
+		t.Errorf("unneeded mounts: %v %q", err, args)
+	}
+
+	if testing.Short() || d.Available(context.Background()) != nil || exec.Command(d.cfg.Binary, "image", "inspect", "alpine:3").Run() != nil {
+		t.Skip("docker daemon or alpine:3 not available")
+	}
+	for _, p := range []sandbox.Policy{write, read} {
+		script := "cat root/token root/vault/items; mv root moved; cat moved/token moved/vault/items; echo; echo other=$(cat root/settings.json moved/settings.json)"
+		c, err := d.Confine(context.Background(), []string{"/bin/sh", "-c", script}, ws, nil, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(c.Argv[0], c.Argv[1:]...)
+		cmd.Env = c.Env
+		out, _ := cmd.CombinedOutput()
+		if c.Release != nil {
+			c.Release()
+		}
+		if secret, other, _ := strings.Cut(string(out), "other="); strings.Contains(secret, "hidden-value") || !strings.Contains(other, "hidden-value") {
+			t.Errorf("%s: want only settings.json readable: %s", p.Mode, out)
+		}
+		_ = os.Rename(filepath.Join(ws, "moved"), root)
 	}
 }

@@ -5,6 +5,8 @@
 //   - file writes are denied everywhere except the writable roots, the temp
 //     directories and a few /dev nodes (reads are not restricted: the file
 //     sandbox governs file effects, docs/06 §2);
+//   - Crewbase's own secret files (vault, token, relay key) can be neither
+//     read nor changed;
 //   - network is denied unless the policy says open. Seatbelt cannot filter
 //     by domain, so an allowlist policy allows the network and reports
 //     enforcement "partial".
@@ -26,6 +28,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/sandbox/internal/secrets"
 )
 
 // DefaultBinary is the sandbox-exec location on macOS.
@@ -37,12 +40,15 @@ type Config struct {
 	Binary string `json:"binary,omitempty"`
 	// ExtraWritable are always-writable paths (e.g. a build cache).
 	ExtraWritable []string `json:"extraWritable,omitempty"`
+	// Root is the daemon's data directory: its secret files are hidden.
+	Root string `json:"root,omitempty"`
 }
 
 // Seatbelt implements sandbox.Sandbox.
 type Seatbelt struct {
 	binary string
 	extra  []string
+	root   string
 
 	mu      sync.Mutex
 	probed  time.Time
@@ -55,7 +61,7 @@ func New(cfg Config) *Seatbelt {
 	if cfg.Binary == "" {
 		cfg.Binary = DefaultBinary
 	}
-	return &Seatbelt{binary: cfg.Binary, extra: cfg.ExtraWritable}
+	return &Seatbelt{binary: cfg.Binary, extra: cfg.ExtraWritable, root: cfg.Root}
 }
 
 func (s *Seatbelt) Name() string { return "seatbelt" }
@@ -139,19 +145,12 @@ func (s *Seatbelt) Profile(p sandbox.Policy, env []string) (string, []string) {
 	// Protected roots come last: in seatbelt the last matching rule wins,
 	// so they stay read-only even inside an allowed temp dir.
 	held := map[string]bool{}
-	for i, r := range p.ProtectedRoots {
-		r = resolve(r)
-		if r == "" || r == "/" {
-			continue
-		}
-		key := fmt.Sprintf("PROTECTED_ROOT_%d", i)
-		params = append(params, "-D", key+"="+r)
-		fmt.Fprintf(&b, "(deny file-write* (subpath (param %q)))\n", key)
-		// Rules match paths, not files: renaming a folder above a protected
-		// path (mv .git .gx) would move it out from under its rule, to be
-		// rewritten and moved back. The folders between it and the
-		// writable root it is in keep their names (what is inside them is
-		// still writable).
+	// Rules match paths, not files: renaming a folder above a protected
+	// path (mv .git .gx) would move it out from under its rule, to be
+	// rewritten and moved back. The folders between it and the writable
+	// root it is in keep their names (what is inside them is still
+	// writable).
+	hold := func(r string) {
 		for d := filepath.Dir(r); d != r && insideAny(d, seen); r, d = d, filepath.Dir(d) {
 			if held[d] {
 				continue
@@ -162,11 +161,23 @@ func (s *Seatbelt) Profile(p sandbox.Policy, env []string) (string, []string) {
 			fmt.Fprintf(&b, "(deny file-write* (literal (param %q)))\n", key)
 		}
 	}
-	// Deny reading Crewbase's own secret files (vault, token, relay key).
-	for i, r := range sensitiveReadPaths(env) {
+	for i, r := range p.ProtectedRoots {
+		r = resolve(r)
+		if r == "" || r == "/" {
+			continue
+		}
+		key := fmt.Sprintf("PROTECTED_ROOT_%d", i)
+		params = append(params, "-D", key+"="+r)
+		fmt.Fprintf(&b, "(deny file-write* (subpath (param %q)))\n", key)
+		hold(r)
+	}
+	// Crewbase's own secret files (vault, token, relay key) are neither
+	// read nor moved to where they could be.
+	for i, r := range s.secretPaths(env) {
 		key := fmt.Sprintf("DENY_READ_%d", i)
 		params = append(params, "-D", key+"="+r)
-		fmt.Fprintf(&b, "(deny file-read* (subpath (param %q)))\n", key)
+		fmt.Fprintf(&b, "(deny file-read* file-write* (subpath (param %q)))\n", key)
+		hold(r)
 	}
 	switch p.Network {
 	case sandbox.NetworkOpen, sandbox.NetworkAllowlist:
@@ -247,32 +258,17 @@ func isAllowedTempDir(v string) bool {
 	return false
 }
 
-// sensitiveReadPaths returns Crewbase's secret storage paths (vault, token,
-// relay private key) under ~/.crewbase and CREWBASE_HOME.
-func sensitiveReadPaths(env []string) []string {
-	var homes []string
-	if h, err := os.UserHomeDir(); err == nil && h != "" {
-		homes = append(homes, filepath.Join(h, ".crewbase"))
-	}
-	if ch := os.Getenv("CREWBASE_HOME"); ch != "" {
-		homes = append(homes, ch)
-	}
-	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "CREWBASE_HOME="); ok && v != "" {
-			homes = append(homes, v)
-		}
-	}
+// secretPaths resolves Crewbase's secret storage paths.
+func (s *Seatbelt) secretPaths(env []string) []string {
 	seen := map[string]bool{}
 	var out []string
-	for _, dir := range homes {
-		for _, name := range []string{"vault", "token", "relay-key.pem"} {
-			r := resolve(filepath.Join(dir, name))
-			if r == "" || r == "/" || seen[r] {
-				continue
-			}
-			seen[r] = true
-			out = append(out, r)
+	for _, p := range secrets.Paths(s.root, env) {
+		r := resolve(p)
+		if r == "" || r == "/" || seen[r] {
+			continue
 		}
+		seen[r] = true
+		out = append(out, r)
 	}
 	return out
 }

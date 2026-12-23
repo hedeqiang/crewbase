@@ -102,6 +102,8 @@ func TestArgsProtectCLIConfig(t *testing.T) {
 }
 
 func TestArgsProtectOnlyInsideWritable(t *testing.T) {
+	t.Setenv("HOME", realDir(t)) // no data directory: its secret files add mounts
+	t.Setenv("CREWBASE_HOME", "")
 	ws, other := realDir(t), realDir(t)
 	os.MkdirAll(filepath.Join(other, ".claude"), 0o755)
 	p := sandbox.Policy{Mode: sandbox.ModeWorkspaceWrite, WritableRoots: []string{ws},
@@ -197,5 +199,71 @@ func TestLiveProtectedRoots(t *testing.T) {
 	}
 	if out, err := exec1("cat .claude/settings.json"); err != nil || !strings.Contains(out, `"a":1`) {
 		t.Fatalf("protected config stays readable: %v %s", err, out)
+	}
+}
+
+// dataRoot makes a data directory with secret files in base.
+func dataRoot(t *testing.T, base string) string {
+	t.Helper()
+	root := filepath.Join(base, "root")
+	if err := os.MkdirAll(filepath.Join(root, "vault"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"token", "vault/items", "settings.json"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("hidden-value"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestArgsCoverSecretFiles(t *testing.T) {
+	t.Setenv("HOME", realDir(t))
+	t.Setenv("CREWBASE_HOME", "")
+	ws := realDir(t)
+	root := dataRoot(t, ws)
+	p := sandbox.Policy{Mode: sandbox.ModeWorkspaceWrite, WritableRoots: []string{ws}}
+	args := bubblewrap.New(bubblewrap.Config{Root: root}).Args(p, ws, nil)
+	bind := index(args, "--bind-try", ws, ws)
+	vault := filepath.Join(root, "vault")
+	if i := index(args, "--tmpfs", vault, "--remount-ro", vault); i < bind {
+		t.Errorf("vault not covered after the workspace: %q", args)
+	}
+	if i := index(args, "--ro-bind", "/dev/null", filepath.Join(root, "token")); i < bind {
+		t.Errorf("token not covered after the workspace: %q", args)
+	}
+	if index(args, "--ro-bind", "/dev/null", filepath.Join(root, "relay-key.pem")) >= 0 {
+		t.Errorf("a missing file needs no mount: %q", args)
+	}
+}
+
+func TestLiveSecretFilesAreHidden(t *testing.T) {
+	ready(t)
+	home, _ := os.UserHomeDir()
+	base, err := os.MkdirTemp(home, ".bwtest-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	ws := filepath.Join(base, "ws")
+	os.MkdirAll(ws, 0o755)
+	for name, root := range map[string]string{"outside": dataRoot(t, base), "in the workspace": dataRoot(t, ws)} {
+		b := bubblewrap.New(bubblewrap.Config{Root: root})
+		for _, mode := range []string{sandbox.ModeReadOnly, sandbox.ModeWorkspaceWrite} {
+			p := sandbox.Policy{Mode: mode, WritableRoots: []string{ws}, Network: sandbox.NetworkNone}
+			script := "cat " + root + "/token " + root + "/vault/*; mv " + root + " " + ws + "/moved && cat " + ws + "/moved/token; umount " + root + "/token; cat " + root + "/token; echo; echo other=$(cat " + root + "/settings.json " + ws + "/moved/settings.json)"
+			c, err := b.Confine(context.Background(), []string{"/bin/sh", "-c", script}, ws, os.Environ(), p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, _ := exec.Command(c.Argv[0], c.Argv[1:]...).CombinedOutput()
+			if c.Release != nil {
+				c.Release()
+			}
+			if secret, other, _ := strings.Cut(string(out), "other="); strings.Contains(secret, "hidden-value") || !strings.Contains(other, "hidden-value") {
+				t.Errorf("%s, %s: want only settings.json readable: %s", name, mode, out)
+			}
+			_ = os.Rename(filepath.Join(ws, "moved"), root)
+		}
 	}
 }
