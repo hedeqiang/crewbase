@@ -45,6 +45,7 @@ import { agentActivity, restoreTools, updateTools, type ActiveTools, type Activi
 import { errMsg } from "./lib/errors";
 import { localizePrimaries } from "./lib/primaryAgent";
 import { createSessionSync } from "./lib/sessionSync";
+import { sharedEvents, streamKey } from "./lib/sharedEvents";
 import { sessionNotice } from "./lib/sessionNotice";
 import { createStreamBuffer, type StreamBuf } from "./lib/streamBuffer";
 import { applySuggestion, settleSuggestion, syncSuggestions, type Suggestion, type Suggestions } from "./lib/suggestions";
@@ -1520,7 +1521,6 @@ export function connectEvents() {
       /* ignore malformed */
     }
   };
-  let src: EventSource | null = null;
   if (viaRelay()) {
     // EventSource cannot go through the tunnel: read the stream ourselves
     const stop = tunnelEvents("/api/events", tok, dispatch, (status) => {
@@ -1533,9 +1533,6 @@ export function connectEvents() {
       retryTimer = window.setTimeout(() => getToken() && connectEvents(), 500 * 2 ** retry);
     });
     es = { close: stop };
-  } else {
-    src = new EventSource(`/api/events?token=${encodeURIComponent(tok)}`);
-    es = src;
   }
   on("hello", () => {
     retry = 0;
@@ -1619,14 +1616,18 @@ export function connectEvents() {
     void refreshNudges();
   });
   on("board.changed", (d: { root: string }) => setState((s) => ({ boardTick: { ...s.boardTick, [d.root]: (s.boardTick[d.root] ?? 0) + 1 } })));
-  if (!src) return;
-  const es2 = src;
-  for (const type of handlers.keys()) es2.addEventListener(type, (m) => dispatch(type, (m as MessageEvent).data));
-  es2.onerror = () => {
-    setState({ connected: false });
-    if (es2.readyState === EventSource.CLOSED) {
+  if (viaRelay()) return;
+  es = sharedEvents({
+    key: streamKey(tok),
+    open: () => new EventSource(`/api/events?token=${encodeURIComponent(tok)}`),
+    types: [...handlers.keys()],
+    on: dispatch,
+    onDown: (gaveUp) => {
+      setState({ connected: false });
+      if (!gaveUp) return;
       // Browser gave up (e.g. daemon restarted or token rejected): retry with backoff.
       retry = Math.min(retry + 1, 6);
+      window.clearTimeout(retryTimer);
       retryTimer = window.setTimeout(async () => {
         try {
           await API.health();
@@ -1635,8 +1636,8 @@ export function connectEvents() {
         }
         if (getToken()) connectEvents();
       }, 500 * 2 ** retry);
-    }
-  };
+    },
+  });
 }
 
 export function dismissAchToast(...keys: string[]) {

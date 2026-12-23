@@ -465,7 +465,7 @@ export default [
   ["set.remembered", "已记住的选择", "Remembered choices"],
   ["set.rememberedSoon", "已记住的选择列表即将推出。审批时点「以后都允许」，会记在这里，随时可以撤销。", "The list of remembered choices needs the daemon and is coming soon. When you pick \"Always allow\" on an approval, it is kept here and you can revoke it any time."],
   ["set.whichAsk", "哪些操作会问你", "What asks you first"],
-  ["set.whichAskDesc", "读文件、执行命令、安装依赖：直接执行。推送代码、删除文件、对外发消息：先问你。外部支付：一律拦截，不能改为允许。", "Reading files, running commands, installing dependencies: done right away. Pushing code, deleting files, sending messages outside: asks you first. External payments: always blocked and cannot be allowed."],
+  ["set.whichAskDesc", "读文件、执行命令、安装依赖：直接执行。推送代码、删除远端内容、对外发消息：先问你；沙箱工作区里的文件可以直接删除，沙箱之外的删除会先问你。外部支付：一律拦截，不能改为允许。", "Reading files, running commands, installing dependencies: done right away. Pushing code, deleting remote content, sending messages outside: asks you first. Files in the sandbox workspace can be deleted right away; deleting without a sandbox asks first. External payments: always blocked and cannot be allowed."],
   ["set.routingSoon", "新 Agent 的默认模型顺序、切换规则和按任务分流即将推出。每个 Agent 的模型顺序现在可以在右侧面板的 Agent 标签里调整。", "Default model order for new agents, switching rules and per-task routing are coming soon. For now, change each agent's model order in the Agent tab of the right panel."],
   ["set.defaultModels", "模型顺序", "Model order"],
   ["set.defaultModelsDesc", "新 Agent 默认使用的 {n} 个模型，在“路由与切换”中调整", "Models new agents use by default ({n}); change them in Routing and switching"],

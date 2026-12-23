@@ -216,7 +216,7 @@
 .apf-strip i[data-l="4"] { background: var(--heat-4); }
 .apf-days .small { flex: none; white-space: nowrap; }
 .apf-row { display: flex; align-items: flex-start; gap: 10px; margin-top: 10px; }
-.apf-k { flex: none; width: 30px; font-size: var(--fs-12); color: var(--muted); line-height: 22px; }
+.apf-k { flex: none; min-width: 30px; font-size: var(--fs-12); color: var(--muted); line-height: 22px; }
 .apf-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .apf-chips .small { line-height: 22px; }
 .apf-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-12); font-weight: 500; line-height: 22px; padding: 0 8px; border-radius: var(--r-pill); background: var(--active); color: var(--text); }

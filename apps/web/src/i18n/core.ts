@@ -114,7 +114,7 @@ export default [
   ["mode.host", "完全权限", "Full access"],
   ["mode.ask.desc", "沙箱隔离，只读自动放行；写文件、运行命令或对外操作前都会先问你", "Isolated in a sandbox; reads auto-run, writes, commands and external actions ask first"],
   ["mode.read-only.desc", "沙箱隔离，只读自动放行；写文件、运行命令或对外操作前都会先问你", "Isolated in a sandbox; reads auto-run, writes, commands and external actions ask first"],
-  ["mode.sandbox.desc", "沙箱内自由读写、测试、构建和搜索；推送、删除、发布及不明确的命令仍会先问你", "Auto-runs edits, tests, builds and searches inside the workspace sandbox; push, delete, publish and unclear commands still ask"],
+  ["mode.sandbox.desc", "沙箱内自由读写、删除、测试、构建和搜索；推送、发布、删除远端内容仍会先问你", "Auto-runs edits, deletes, tests, builds and searches inside the workspace sandbox; pushing, publishing and deleting remote content still ask"],
   ["mode.host.desc", "直接在本机运行，所有工具操作和简报发布都按本机权限执行，不再逐项审批。", "Runs directly on this host. All tools and report publishing use the host account without individual approvals."],
   ["mode.recommended", "推荐", "Recommended"],
   ["effort.minimal", "最低", "Minimal"],
