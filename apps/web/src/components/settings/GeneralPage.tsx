@@ -52,9 +52,6 @@ function SuggestRow() {
   const on = useStore((s) => s.profile.promptSuggestions !== false);
   return (
     <Row title={t("set.suggest")} desc={t("set.suggestDesc")}>
-      <button className="btn sm" type="button" onClick={() => setState({ settings: "models", modelsTab: "routing" })}>
-        {t("rt.pickModel")}
-      </button>
       <Switch checked={on} aria-label={t("set.suggest")} onToggle={() => setPromptSuggestions(!on)} />
     </Row>
   );

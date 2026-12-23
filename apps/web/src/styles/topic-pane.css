@@ -7,7 +7,6 @@
 .tphead > svg { flex: none; color: var(--accent-text); }
 .tphead .ix { flex: none; width: 32px; height: 32px; }
 .topicpane .composer .channel-plan { color: var(--accent-text); }
-.topicpane .composer:focus-within { border-color: var(--accent); }
 .topicpane .feed { padding: 16px 16px 12px; gap: 16px; }
 .topicpane .tprow .mh { width: 100%; align-items: center; min-height: 28px; }
 .topicpane .tprow .mh .msgacts { margin: -4px 0 -4px auto; flex: none; }
