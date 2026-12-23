@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# MyGo beta.14 builds both slices serially inside darwin/universal. Split
+# MyGo builds both slices serially inside darwin/universal. Split
 # compilation and defer packaging resources (including Ghostty) to assembly.
 # Keep MyGo's universal update target and linker flags. Patch only the CLI.
 set -euo pipefail

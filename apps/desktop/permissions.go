@@ -33,7 +33,7 @@ const bundleID = "app.crewbase.desktop"
 // PermState is one row of the permissions page.
 type PermState struct {
 	ID     string `json:"id"`
-	Status string `json:"status"` // granted | denied | not-determined | unknown
+	Status string `json:"status"` // granted | denied | restricted | not-determined | unknown
 	// CanRequest: the system still has its own prompt to show.
 	CanRequest bool `json:"canRequest"`
 }
@@ -62,15 +62,10 @@ var permIDs = map[string]permissionflow.Permission{
 var guided = map[string]bool{"full-disk-access": true, "accessibility": true, "screen-recording": true}
 
 func statusName(s permissionflow.Status) string {
-	switch s {
-	case permissionflow.Granted:
-		return "granted"
-	case permissionflow.Denied:
-		return "denied"
-	case permissionflow.NotDetermined:
+	if s == permissionflow.NotDetermined {
 		return "not-determined"
 	}
-	return "unknown"
+	return s.String()
 }
 
 // Permissions reports the permissions the app uses (macOS; none elsewhere).

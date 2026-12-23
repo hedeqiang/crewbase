@@ -908,7 +908,7 @@ export interface ComputerOverview {
 
 export interface DesktopPermission {
   id: "notifications" | "microphone" | "full-disk-access" | "accessibility" | "screen-recording";
-  status: "granted" | "denied" | "not-determined" | "unknown";
+  status: "granted" | "denied" | "restricted" | "not-determined" | "unknown";
   canRequest: boolean;
 }
 

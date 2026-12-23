@@ -223,7 +223,7 @@ func (a *mobileApp) openHostSheet(startWithScanner bool) {
 			Hidden: true,
 			Content: ui.View(func() {
 				ui.Column().Style(mFill).Children(func() {
-					ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+					ui.ScrollView().KeyboardDismiss().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 						ui.Column().Style(mPage).Children(func() {
 							// Header
 							ui.Row().Style(mRow).Children(func() {
@@ -293,6 +293,7 @@ func (a *mobileApp) openHostSheet(startWithScanner bool) {
 									ui.TextInput(directTok).
 										Placeholder("访问令牌（~/.crewbase/token）").
 										Password(true).
+										InputMethod(false).
 										Capitalize(ui.CapitalizeNone).
 										Autocorrect(false)
 									ui.PrimaryButton("验证并保存直连").Style(s.Width(s.Fill)).OnClick(func() {

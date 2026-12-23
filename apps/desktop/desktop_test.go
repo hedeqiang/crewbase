@@ -10,12 +10,27 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/features/computertools"
 	"github.com/hedeqiang/crewbase/kernel"
 )
+
+func TestPermissionStatusNames(t *testing.T) {
+	for status, want := range map[permissionflow.Status]string{
+		permissionflow.Unknown:       "unknown",
+		permissionflow.NotDetermined: "not-determined",
+		permissionflow.Granted:       "granted",
+		permissionflow.Denied:        "denied",
+		permissionflow.Restricted:    "restricted",
+	} {
+		if got := statusName(status); got != want {
+			t.Errorf("statusName(%v) = %q, want %q", status, got, want)
+		}
+	}
+}
 
 func newTestDaemon(t *testing.T, h http.Handler) *daemon {
 	t.Helper()

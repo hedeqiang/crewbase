@@ -49,7 +49,14 @@ func (doc workspaceDocument) markdown() bool {
 // Use WriteTo rather than String for the result: the editor normalizes
 // line endings for its display but retains the original ending of each line.
 func documentText(b *editor.Buffer) string {
+	// Len counts each newline once. Allow one extra byte for each
+	// potential CRLF so writing a large document needs no buffer growth.
+	size := b.Len()
+	if b.MixedLineEndings() || b.LineEnding() == "\r\n" {
+		size += b.LineCount() - 1
+	}
 	var out strings.Builder
+	out.Grow(size)
 	_, _ = b.WriteTo(&out)
 	return out.String()
 }

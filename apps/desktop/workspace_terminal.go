@@ -128,6 +128,7 @@ func terminalOptions(conn io.ReadWriteCloser) terminal.Options {
 		Conn:             conn,
 		NoClipboardWrite: true,
 		ClipboardRead:    terminal.ClipboardDeny,
+		CopyVisibleOnly:  true, // Keep SGR 8 concealed text out of copied commands.
 		ImageLimit:       32 << 20,
 		OpenLink: func(link string) bool {
 			// Let MyGo open only safe web/mail links. Suppress local paths

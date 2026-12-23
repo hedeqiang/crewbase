@@ -81,6 +81,31 @@ func TestWorkspaceEditor(t *testing.T) {
 	}
 }
 
+func TestDocumentTextLineEndings(t *testing.T) {
+	for _, text := range []string{"", "一行", "a\nb\n", "a\r\nb\r\n", "a\rb", "a\r\nb\nc\r"} {
+		buf := (workspaceDocument{}).buffer(text)
+		if got := documentText(buf); got != text {
+			t.Errorf("documentText = %q, want %q", got, text)
+		}
+	}
+}
+
+func BenchmarkDocumentText(b *testing.B) {
+	for _, tc := range []struct{ name, ending string }{{"LF", "\n"}, {"CRLF", "\r\n"}} {
+		b.Run(tc.name, func(b *testing.B) {
+			text := strings.Repeat("A line of text."+tc.ending, 65536)
+			buf := (workspaceDocument{}).buffer(text)
+			b.ReportAllocs()
+			b.SetBytes(int64(len(text)))
+			for b.Loop() {
+				if len(documentText(buf)) != len(text) {
+					b.Fatal("changed document length")
+				}
+			}
+		})
+	}
+}
+
 func TestWorkspaceLargeMarkdown(t *testing.T) {
 	doc := workspaceDocument{Path: "notes.markdown", Mode: "draft", Text: "# Initial"}
 	b := doc.buffer(doc.Text)
@@ -188,10 +213,21 @@ func TestTerminalStream(t *testing.T) {
 	}
 }
 
+func TestTerminalClipboardPolicy(t *testing.T) {
+	opts := terminalOptions(nil)
+	if !opts.CopyVisibleOnly || !opts.NoClipboardWrite || opts.ClipboardRead != terminal.ClipboardDeny {
+		t.Fatal("only user-selected, visible terminal text should reach the clipboard")
+	}
+}
+
 // Opt in to the official binary download on a clean development machine.
 func TestGhosttyReplay(t *testing.T) {
 	if os.Getenv("CREWBASE_TEST_GHOSTTY") != "1" {
 		t.Skip("set CREWBASE_TEST_GHOSTTY=1 for libghostty-vt integration")
+	}
+	// A first run may need to download the library before the PTY starts.
+	if err := terminal.Load(); err != nil {
+		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()

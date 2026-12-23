@@ -269,7 +269,7 @@ func watchTitleBar(bar ui.Reader[ui.TitleBar], panelOpen ui.Reader[bool], docume
 // newWindow runs on the main thread, so its listeners are in place before
 // the page can be ready. The window uses MyGo 1.0's native Content layout so
 // Crewbase's main React WebView and the collapsible native Built-in Browser
-// side panel live seamlessly in one 60fps window with zero Chrome setup.
+// side panel share one window.
 func (s *shell) newWindow() {
 	d := s.daemon()
 	origin := d.baseURL()
@@ -315,6 +315,9 @@ func (s *shell) newWindow() {
 			PreloadScript:  preloadScript(origin, mygo.App.Version()),
 			// SSE and timers keep running while the window is hidden.
 			BackgroundThrottling: mygo.ThrottlingOff,
+			// WebKit chooses this at creation. Keep its power-saving default
+			// on battery and for the browser's potentially numerous tabs.
+			HighRefreshRate: !mygo.Power.IsOnBattery(),
 			// Scrolling past a wide table must not leave the current page.
 			// Explicit Back/Forward actions still use the web UI's history.
 			SwipeNavigation: false,

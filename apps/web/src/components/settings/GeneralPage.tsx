@@ -129,8 +129,8 @@ function SystemPermissions() {
         {rows.map((p) => (
           <Row key={p.id} title={t(`perm.${p.id}` as Key)} desc={t(`perm.${p.id}.desc` as Key)}>
             <span className="permr">
-              <span className={"pill sm " + (p.status === "granted" ? "ok" : p.status === "denied" ? "red" : "")}>{t(`perm.st.${p.status}` as Key)}</span>
-              {p.status !== "granted" &&
+              <span className={"pill sm " + (p.status === "granted" ? "ok" : p.status === "denied" || p.status === "restricted" ? "red" : "")}>{t(`perm.st.${p.status}` as Key)}</span>
+              {p.status !== "granted" && p.status !== "restricted" &&
                 (p.canRequest || guidedPerms.has(p.id) ? (
                   <button className="btn sm" type="button" disabled={busy === p.id} onClick={() => void ask(p.id)}>
                     {p.id === "notifications" ? t("perm.test") : t("perm.allow")}

@@ -150,6 +150,7 @@ export default [
   ["perm.screen-recording.desc", "电脑操作需要：只截取 Agent 正在操作的那个应用窗口，不截整个屏幕。", "For computer use: screenshots of only the app window an agent is operating, never the whole screen."],
   ["perm.st.granted", "已允许", "Allowed"],
   ["perm.st.denied", "未允许", "Not allowed"],
+  ["perm.st.restricted", "受系统策略限制", "Restricted by system policy"],
   ["perm.st.not-determined", "未询问", "Not asked"],
   ["perm.st.unknown", "未知", "Unknown"],
   ["perm.test", "发送测试通知", "Send test notification"],

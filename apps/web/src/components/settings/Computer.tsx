@@ -176,11 +176,6 @@ function SysPerms({ ov }: { ov: ComputerOverview }) {
     return () => window.removeEventListener("focus", back);
   }, [load]);
   const ids = ["accessibility", "screen-recording"] as const;
-  const granted = (id: (typeof ids)[number]) => {
-    const r = rows?.find((x) => x.id === id);
-    if (r) return r.status === "granted";
-    return id === "accessibility" ? ov.permissions.accessibility : ov.permissions.screenRecording;
-  };
   const ask = async (id: string) => {
     if (busy) return;
     const r = rows?.find((x) => x.id === id);
@@ -199,12 +194,14 @@ function SysPerms({ ov }: { ov: ComputerOverview }) {
       <div className="vsec">{t("perm.title")}</div>
       <div className="sbox">
         {ids.map((id) => {
-          const ok = granted(id);
+          const row = rows?.find((x) => x.id === id);
+          const ok = row ? row.status === "granted" : id === "accessibility" ? ov.permissions.accessibility : ov.permissions.screenRecording;
+          const restricted = row?.status === "restricted";
           return (
             <Row key={id} title={t(`perm.${id}` as Key)} desc={t(`perm.${id}.desc` as Key)}>
               <span className="permr">
-                <span className={"pill sm " + (ok ? "ok" : "red")}>{t(ok ? "perm.st.granted" : "perm.st.denied")}</span>
-                {!ok && (d?.requestPermission || d?.openPermissionSettings) && (
+                <span className={"pill sm " + (ok ? "ok" : "red")}>{t(ok ? "perm.st.granted" : restricted ? "perm.st.restricted" : "perm.st.denied")}</span>
+                {!ok && !restricted && (d?.requestPermission || d?.openPermissionSettings) && (
                   <button className="btn sm" type="button" disabled={busy === id} onClick={() => void ask(id)}>
                     {t("cu.grant")}
                   </button>
