@@ -128,7 +128,7 @@ func TestLiveAntigravityAndCodexE2E(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx := context.Background()
-		if err := gitSvc.BindAgent(ctx, a, repo, ""); err != nil {
+		if err := gitSvc.BindAgent(ctx, a, repo, agent.WorktreeIsolated); err != nil {
 			t.Fatal(err)
 		}
 		spec := a.Spec()
@@ -210,7 +210,7 @@ func TestLiveAntigravityAndCodexE2E(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := gitSvc.BindAgent(context.Background(), a, repo, ""); err != nil {
+		if err := gitSvc.BindAgent(context.Background(), a, repo, agent.WorktreeIsolated); err != nil {
 			t.Fatal(err)
 		}
 		wtDir := a.Workspace()

@@ -63,7 +63,7 @@ export function GitDiff({ file, hunkBar, comments, renderComment, composer }: {
                 const writing = open && open.line === line && open.side === side;
                 const addComment = composer && line > 0 && (
                   <button type="button" className="gxadd" aria-label={t("git.addComment") + " · " + line} title={t("git.addComment")} onClick={() => setOpen({ line, side })}>
-                    <MessageSquarePlus size={11} />
+                    <MessageSquarePlus size={15} />
                   </button>
                 );
                 return (
@@ -125,7 +125,7 @@ export function NoteComposer({ onCancel, onSave }: { onCancel: () => void; onSav
         <span className="sp" />
         <button type="button" className="btn sm ghost" onClick={onCancel}>{t("common.cancel")}</button>
         <button type="button" className="btn sm pri" disabled={!body.trim()} onClick={save} title="⌘↵">
-          <Send size={12} />
+          <Send size={15} />
           {t("code.noteAdd")}
         </button>
       </div>

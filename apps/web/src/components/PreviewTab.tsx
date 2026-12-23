@@ -110,7 +110,7 @@ export function PreviewTab({ session }: { session: string }) {
   if (!cur)
     return (
       <div className="prvempty">
-        <AppWindow size={22} />
+        <AppWindow size={30} strokeWidth={1.5} />
         <p className="small">{t("preview.empty")}</p>
       </div>
     );
@@ -258,11 +258,11 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
           </span>
         </div>
         <button className="ix" type="button" aria-label={t("preview.reload")} title={t("preview.reload")} onClick={() => setTick((x) => x + 1)}>
-          <RotateCw size={13} />
+          <RotateCw size={16} />
         </button>
         {safeShown && (
           <a className="ix" href={shown} target="_blank" rel="noopener noreferrer" aria-label={t("preview.openBrowser")} title={t("preview.openBrowser")}>
-            <ExternalLink size={13} />
+            <ExternalLink size={16} />
           </a>
         )}
         {/* a tablet/phone width wider than the panel is drawn smaller: say how much */}
@@ -280,12 +280,12 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
             ] as const
           ).map(([k, Icon, label]) => (
             <button key={k} type="button" role="radio" aria-checked={width === k} aria-label={label} title={label} onClick={() => setW(k)}>
-              <Icon size={13} />
+              <Icon size={16} />
             </button>
           ))}
         </span>
         <button className="ix" type="button" aria-label={t("preview.close")} title={t("preview.close")} onClick={onClose}>
-          <X size={13} />
+          <X size={16} />
         </button>
       </div>
       <div className="prvstage" ref={box}>

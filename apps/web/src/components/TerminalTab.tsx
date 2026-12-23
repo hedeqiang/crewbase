@@ -3,8 +3,8 @@ import type { FitAddon } from "@xterm/addon-fit";
 import type { Terminal } from "@xterm/xterm";
 import type { NativeStream, TerminalCommand } from "../api/types";
 import { watchTerminalLayout } from "../lib/terminalLayout";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { AppWindow, Eraser, Play, RotateCw, Square, TerminalSquare } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Play } from "lucide-react";
 import { API, desktop, type AgentView, type TerminalStatus } from "../api";
 import { detachTerminal, subscribeTerminal, terminalDetached } from "../lib/terminalHandoff";
 import { toastError } from "../store";
@@ -16,6 +16,7 @@ type SSHTerminal = { remote: string; session: string; terminal: string; path: st
 export interface TerminalControls {
   label: string;
   running: boolean;
+  cwd?: string;
   interrupt?: () => void;
   clear?: () => void;
   restart?: () => void;
@@ -25,7 +26,7 @@ export interface TerminalControls {
 export function TerminalTab({ agent, ssh, renderToolbar }: {
   agent: Pick<AgentView, "id" | "workspace">;
   ssh?: SSHTerminal;
-  renderToolbar?: (controls: TerminalControls) => ReactNode;
+  renderToolbar: (controls: TerminalControls) => ReactNode;
 }) {
   const observe = ssh?.terminal === "agent";
   const native = desktop()?.openTerminal;
@@ -59,13 +60,6 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
     });
     return () => { disposed = true; };
   }, [inline, web, bootNonce]);
-
-  const cwdName = useMemo(() => {
-    const p = status.cwd || agent.workspace || "";
-    if (!p) return "";
-    const parts = p.split(/[\\/]/).filter(Boolean);
-    return parts[parts.length - 1] || p;
-  }, [status.cwd, agent.workspace]);
 
   // Mount xterm.js once per agent, sync theme & ResizeObserver.
   useEffect(() => {
@@ -348,7 +342,7 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
 
   if (detached) {
     return <div className="term-wrap">
-      {renderToolbar?.({ label: status.shell || "shell", running: true })}
+      {renderToolbar({ label: t("term.detached"), running: true })}
       <div className="term-stage"><div className="term-overlay" role="status">{t("term.detached")}</div></div>
     </div>;
   }
@@ -368,50 +362,24 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
 
   return (
     <div className="term-wrap">
-      {renderToolbar ? renderToolbar({
+      {renderToolbar({
         label,
+        cwd: status.cwd || agent.workspace,
         running,
         interrupt: !observe && running ? sendCtrlC : undefined,
         clear: clearTerm,
         detach,
         restart: !observe && connState !== "connecting" ? restartTerm : undefined,
-      }) : <div className="term-bar">
-        <div className="term-id">
-          <span className={"term-dot" + (running ? " on" : "")} />
-          <TerminalSquare size={14} />
-          <b className="mono">{label}</b>
-          {cwdName && (
-            <span className="term-cwd mono" title={ssh ? t("term.initialDir", { path: status.cwd || agent.workspace }) : status.cwd || agent.workspace}>
-              {cwdName}
-            </span>
-          )}
-        </div>
-        <div className="term-acts">
-          {detach && <button type="button" className="term-btn" title={t("term.native")} aria-label={t("term.native")} onClick={detach}>
-            <AppWindow size={14} />
-          </button>}
-          {!observe && running && (
-            <button type="button" className="term-btn mono" title={t("term.ctrlC")} onClick={sendCtrlC}>
-              <Square size={11} />
-              <span>^C</span>
-            </button>
-          )}
-          <button type="button" className="term-btn" title={t("term.clear")} onClick={clearTerm}>
-            <Eraser size={13} />
-          </button>
-          {!observe && <button type="button" className="term-btn" title={t("term.restart")} disabled={connState === "connecting"} onClick={restartTerm}>
-            <RotateCw size={13} />
-          </button>}
-        </div>
-      </div>}
+      })}
 
       <div className={inline && finished ? "term-stage native-finished" : "term-stage"} onClick={() => termRef.current?.focus()}>
         <div ref={hostRef} className="term-xterm" />
+        {!ssh && connState === "connecting" && <div className="term-connecting small muted" role="status">{label}</div>}
         {finished && (
           <div className="term-overlay" role="status" title={ssh ? agent.workspace : undefined}>
             <span className="small muted">{errMsg || t("term.exited")}</span>
             {!observe && <button type="button" className="btn pri sm" onClick={restartTerm}>
-              <Play size={12} />
+              <Play size={15} />
               {t("term.start")}
             </button>}
           </div>

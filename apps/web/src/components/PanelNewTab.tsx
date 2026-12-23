@@ -1,19 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  CalendarClock,
-  GitBranch,
   ExternalLink,
-  Eye,
-  FileText,
-  Files,
   Globe,
-  Library as LibraryIcon,
-  ListChecks,
   MoreHorizontal,
   Puzzle,
   Search,
-  Settings2,
-  TerminalSquare,
   X,
 } from "lucide-react";
 import { API, desktop, type AgentView, type LibItem, type UIContribution } from "../api";
@@ -23,6 +14,7 @@ import { isComposing } from "../ime";
 import { addrOf } from "../lib/previewUrl";
 import { openLibrary, openPreview, useStore, type PanelTab } from "../store";
 import { Popover, useMenu } from "./Popover";
+import { PanelIcon } from "./PanelIcon";
 import { SlotIcon } from "./UISlots";
 
 export interface PanelNewTabProps {
@@ -112,7 +104,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
         key: "terminal",
         label: t("panel.terminal"),
         keywords: "terminal term shell bash zsh 终端 命令行",
-        icon: <TerminalSquare size={17} />,
+        icon: <PanelIcon tool="terminal" />,
         primary: true,
         run: () => onOpenTab("terminal"),
       });
@@ -121,7 +113,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
       key: "preview",
       label: t("panel.preview"),
       keywords: "preview page web url 预览 网页 页面",
-      icon: <Eye size={17} />,
+      icon: <PanelIcon tool="preview" />,
       primary: true,
       run: () => onOpenTab("preview"),
     });
@@ -130,7 +122,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
         key: "files",
         label: t(ssh ? "run.files" : "panel.files"),
         keywords: "files file workspace explorer 文件 工作区 目录",
-        icon: <Files size={17} />,
+        icon: <PanelIcon tool="files" />,
         primary: true,
         run: () => onOpenTab("files"),
       });
@@ -140,7 +132,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
         key: "code",
         label: t("panel.code"),
         keywords: "code git diff review branch 代码 审查 提交",
-        icon: <GitBranch size={17} />,
+        icon: <PanelIcon tool="code" />,
         primary: true,
         run: () => onOpenTab("code"),
       });
@@ -149,7 +141,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
       key: "task",
       label: t("panel.task"),
       keywords: "task status queue board subrun 任务 状态 队列 看板",
-      icon: <ListChecks size={16} />,
+      icon: <PanelIcon tool="task" />,
       primary: chat,
       run: () => onOpenTab("task"),
     });
@@ -158,7 +150,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
         key: "schedule",
         label: t("sched.tab"),
         keywords: "schedule cron timer routine 定时 计划 巡检",
-        icon: <CalendarClock size={16} />,
+        icon: <PanelIcon tool="schedule" />,
         badge: nSched > 0 ? nSched : undefined,
         run: () => onOpenTab("schedule"),
       });
@@ -166,7 +158,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
         key: "library",
         label: t("lib.title"),
         keywords: "library docs documents 文档库 文件库",
-        icon: <LibraryIcon size={16} />,
+        icon: <PanelIcon tool="library" />,
         run: () => onOpenTab("library"),
       });
     }
@@ -175,7 +167,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
         key: "docs",
         label: t("adx.tab"),
         keywords: "agent docs wiki 文档 协作",
-        icon: <FileText size={16} />,
+        icon: <PanelIcon tool="docs" />,
         run: () => onOpenTab("docs"),
       });
     }
@@ -183,7 +175,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
       key: "agent",
       label: agentLabel,
       keywords: `agent settings config model memory profile 设置 配置 模型 记忆 档案 ${agent.name}`,
-      icon: <Settings2 size={16} />,
+      icon: <PanelIcon tool="agent" />,
       primary: chat,
       run: () => onOpenTab("agent"),
     });
@@ -192,7 +184,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
         key: "browser",
         label: t("panel.builtInBrowser"),
         keywords: "browser chrome web 内置浏览器 浏览器 网页",
-        icon: <Globe size={16} />,
+        icon: <PanelIcon tool="browser" />,
         primary: chat,
         run: () => void desktop()?.toggleBuiltInBrowser?.(),
       });
@@ -286,7 +278,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
       out.push({
         id: "doc:" + d.id,
         group: "library",
-        icon: <LibraryIcon size={14} />,
+        icon: <PanelIcon tool="library" />,
         title: d.title || d.name,
         sub: d.name !== (d.title || d.name) ? d.name : undefined,
         run: () => openLibrary(d.id),
@@ -348,7 +340,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
       <div className="pnew-in">
         <div className={"pnew-omniwrap" + (hasQuery ? " open" : "")}>
           <label className="pnew-omni">
-            <Search size={15} aria-hidden />
+            <Search size={18} aria-hidden />
             <input
               ref={inputRef}
               type="search"
@@ -360,7 +352,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
             />
             {q && (
               <button type="button" className="ix" aria-label={t("memp.clear")} onClick={() => setQ("")}>
-                <X size={13} />
+                <X size={16} />
               </button>
             )}
           </label>
@@ -414,7 +406,7 @@ export function PanelNewTab({ agent, session, chat, ssh, desktopTier, docsOn, nS
                 aria-haspopup="menu"
                 onClick={more.toggle}
               >
-                <MoreHorizontal size={15} />
+                <MoreHorizontal size={18} />
               </button>
               <Popover anchor={more.anchor} open={more.open} onClose={more.close} align="end" width={220}>
                 <div className="mlbl">{t("panel.moreOpen")}</div>

@@ -228,20 +228,20 @@ function Workspace({ remote, session, visible, full, setFull }: Props) {
       {file ? <>
         <button className="ib" disabled={busy} title={t("common.close")} onClick={async () => {
           if (!dirty || await confirmDialog(t("run.discard"))) { update(null); setError(""); }
-        }}><X size={15} /></button>
+        }}><X size={16} /></button>
         <FileGlyph path={file.path} />
         <strong title={file.path}><FileName name={file.path.split("/").pop() ?? file.path} /></strong>
         {dirty && !saving && <span className="ssh-dirty">{t("run.draft")}</span>}
         {dirty && (file.version || saveError) && <button className="btn ghost ssh-compare" disabled={busy || !!remote.state} onClick={compare}>{t("run.compare")}</button>}
-        {nativeEditor && <button type="button" className="ib" disabled={busy} title={t("fx.native")} aria-label={t("fx.native")} onClick={editDraft}><SquarePen size={15} /></button>}
-        {!dirty && <button className="ib" disabled={busy || !!remote.state} title={t("run.refresh")} onClick={() => open(file.path)}><RefreshCw size={15} /></button>}
-        <button className="btn pri" disabled={!dirty || busy || !!remote.state} onClick={save}>{saving ? <span className="spin sm" /> : <Save size={14} />}{t(saving ? "run.saving" : "common.save")}</button>
+        {nativeEditor && <button type="button" className="ib" disabled={busy} title={t("fx.native")} aria-label={t("fx.native")} onClick={editDraft}><SquarePen size={16} /></button>}
+        {!dirty && <button className="ib" disabled={busy || !!remote.state} title={t("run.refresh")} onClick={() => open(file.path)}><RefreshCw size={16} /></button>}
+        <button className="btn pri" disabled={!dirty || busy || !!remote.state} onClick={save}>{saving ? <span className="spin sm" /> : <Save size={15} />}{t(saving ? "run.saving" : "common.save")}</button>
       </> : <>
         {dir && <button className="ib" title={t("run.up")} disabled={busy} onClick={() => browse(treeAt(parentDir(dir), tree.open))}><ArrowUp size={16} /></button>}
         <strong className="ssh-dir" title={cwd}>{t("panel.files")}{entries && <span>{entries.length}</span>}</strong>
         {dir && <button className="btn" onClick={chooseRoot} disabled={locked || busy || !entries || !!remote.state}><Check size={14} />{t("run.root")}</button>}
         <button className="ib" disabled={busy || !entries} title={t("run.new")} aria-pressed={creating} onClick={() => setCreating(!creating)}><FilePlus2 size={16} /></button>
-        <button className="ib" disabled={busy} title={t("run.refresh")} onClick={() => { setError(""); refresh(revision + 1); }}><RefreshCw size={15} /></button>
+        <button className="ib" disabled={busy} title={t("run.refresh")} onClick={() => { setError(""); refresh(revision + 1); }}><RefreshCw size={16} /></button>
       </>}
     </div>
     {creating && <form className="ssh-create" onSubmit={(e) => {
@@ -255,10 +255,10 @@ function Workspace({ remote, session, visible, full, setFull }: Props) {
       setError("");
       update({ path: join(dir, name), content: "", text: "", version: "" });
     }}>
-      <FileCode2 size={15} />
+      <FileCode2 size={16} />
       <input autoFocus name="filename" autoComplete="off" placeholder={t("run.filename")} onKeyDown={(e) => { if (e.key === "Escape") setCreating(false); }} />
-      <button className="ib" type="submit" title={t("run.new")}><Check size={15} /></button>
-      <button className="ib" type="button" title={t("common.cancel")} onClick={() => setCreating(false)}><X size={15} /></button>
+      <button className="ib" type="submit" title={t("run.new")}><Check size={16} /></button>
+      <button className="ib" type="button" title={t("common.cancel")} onClick={() => setCreating(false)}><X size={16} /></button>
     </form>}
     {(saveError || error) && <div className="ssh-error" role="alert">{error || saveError}</div>}
     {file && <textarea className="ssh-editor" aria-label={file.path} autoCapitalize="none" spellCheck={false}

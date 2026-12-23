@@ -191,7 +191,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "memory", Name: "@crewbase/memory-markdown-sqlite", Config: map[string]any{"root": "${root}"}},
 	// 文档库: uploads, generated media and saved documents per team (<root>/library).
 	{ID: "library", Name: "@crewbase/library", Config: map[string]any{"root": "${root}"}},
-	// Git for agents side by side: a worktree per sub-agent (<root>/worktrees),
+	// Git for agents side by side: optional worktrees (<root>/worktrees),
 	// freeze locks, local code review, merge previews, approved pushes.
 	{ID: "vcs", Name: "@crewbase/vcs-gitcli"},
 	{ID: "git", Name: "@crewbase/git", Config: map[string]any{"root": "${root}"}},

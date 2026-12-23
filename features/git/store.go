@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hedeqiang/crewbase/capabilities/vcs"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
 )
 
@@ -213,7 +214,7 @@ type Settings struct {
 
 // DefaultSettings are the settings before any change.
 func DefaultSettings() Settings {
-	return Settings{Isolation: "worktree-on-write", Protected: []string{"main", "master", "release/*"}, MaxAutoRounds: 3, Approvals: 1, AutoReview: true, Remotes: []Remote{}}
+	return Settings{Isolation: vcs.IsolateShared, Protected: []string{"main", "master", "release/*"}, MaxAutoRounds: 3, Approvals: 1, AutoReview: true, Remotes: []Remote{}}
 }
 
 type state struct {
@@ -264,6 +265,9 @@ func (s *store) settings() Settings {
 		return DefaultSettings()
 	}
 	x := *s.st.Settings
+	if x.Isolation == "" {
+		x.Isolation = vcs.IsolateShared
+	}
 	x.Protected = slices.Clone(x.Protected)
 	x.Remotes = slices.Clone(x.Remotes)
 	return x

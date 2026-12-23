@@ -6,8 +6,9 @@
 
 import { Suspense, useEffect, useSyncExternalStore } from "react";
 import { lazyRetry } from "../../lib/chunks";
-import { Repeat } from "lucide-react";
+import { Workflow } from "lucide-react";
 import { t } from "../../i18n";
+import { ReplyAction } from "./ReplyMenu";
 import { type FeedItem } from "../../projection";
 import { lastMsg } from "./feedUtil";
 import type { AutoDraftAnchor } from "./autoDraftCard";
@@ -65,16 +66,14 @@ export function AutoDraftBtn({ session, item, agent }: { session: string; item: 
   const cur = useAnchor(session);
   const on = cur?.item === item;
   return (
-    <button
-      type="button"
-      className={"ix mact c2r-btn" + (on ? " on" : "")}
-      aria-expanded={on}
-      aria-label={t("c2r.btn")}
+    <ReplyAction
+      label={t("c2r.btn")}
       title={t("c2r.btnTitle")}
+      active={on}
       onClick={() => setAnchor(session, on ? undefined : { item, agent, upto: Number(item) })}
     >
-      <Repeat size={14} />
-    </button>
+      <Workflow size={16} />
+    </ReplyAction>
   );
 }
 

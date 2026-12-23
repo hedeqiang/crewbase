@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight, ChevronLeft, CornerLeftUp, Folder, FolderOpen, GitBranch, Clock, Undo2, Shield, ShieldAlert, Hand, ListPlus, ChevronUp, CornerDownRight, X } from "lucide-react";
-import { API, desktop, type AgentView, type WorktreeMode } from "../../api";
+import { Check, ChevronDown, ChevronRight, ChevronLeft, CornerLeftUp, Folder, FolderOpen, Clock, Undo2, Shield, ShieldAlert, Hand, ListPlus, ChevronUp, CornerDownRight, X } from "lucide-react";
+import { API, desktop, type AgentView } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
 import { copyText } from "../../clipboard";
@@ -99,12 +99,6 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
   const [typed, setTyped] = useState("");
   const d = desktop();
   const project = agent.projectRoot || agent.sharedWorkspace || "";
-  const effectiveWT: "isolated" | "shared" =
-    agent.worktreeMode === "isolated" || agent.worktreeMode === "shared"
-      ? agent.worktreeMode
-      : agent.localAgent
-        ? "isolated"
-        : "shared";
   const choose = async (dir: string) => {
     setBusy(true);
     try {
@@ -119,12 +113,13 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
       setBusy(false);
     }
   };
-  const setWTMode = async (mode: WorktreeMode) => {
+  const switchToProjectFolder = async () => {
     setBusy(true);
     try {
-      const a = await API.patchAgent(agent.id, { worktreeMode: mode });
+      const a = await API.patchAgent(agent.id, { worktreeMode: "shared" });
       setState((s) => ({ agents: { ...s.agents, [a.id]: a } }));
-      toast(t(mode === "isolated" ? "la.wtSetIsolated" : "la.wtSetShared"));
+      toast(t("la.wtSetShared"));
+      onDone();
     } catch (e) {
       toastError(e);
     } finally {
@@ -158,27 +153,14 @@ export function DirMenu({ agent, onDone }: { agent: AgentView; onDone: () => voi
           <Check size={14} />
         </span>
       </button>
-      {project && (
-        <>
-          <div className="mlbl">{t("la.wtGroup")}</div>
-          <button className="mi" type="button" disabled={busy} onClick={() => void setWTMode("isolated")}>
-            <GitBranch size={16} />
-            <span className="g">
-              {t("la.wtIsolated")}
-              <span>{agent.worktreeBranch ? `${agent.worktreeBranch} · ${t("la.wtIsolatedDesc")}` : t("la.wtIsolatedDesc")}</span>
-            </span>
-            <span className="ck">{effectiveWT === "isolated" && <Check size={14} />}</span>
-          </button>
-          <button className="mi" type="button" disabled={busy} onClick={() => void setWTMode("shared")}>
-            <FolderOpen size={16} />
-            <span className="g">
-              {t("la.wtShared")}
-              <span>{t("la.wtSharedDesc")}</span>
-            </span>
-            <span className="ck">{effectiveWT === "shared" && <Check size={14} />}</span>
-          </button>
-          <hr />
-        </>
+      {project && (agent.worktreeId || agent.worktreeMode === "isolated") && (
+        <button className="mi" type="button" disabled={busy} onClick={() => void switchToProjectFolder()}>
+          <FolderOpen size={16} />
+          <span className="g">
+            {t("la.wtShared")}
+            <span className="mono">{shortPath(project)}</span>
+          </span>
+        </button>
       )}
       {recents.map((r) => (
         <button key={r} className="mi" type="button" disabled={busy} onClick={() => void choose(r)}>

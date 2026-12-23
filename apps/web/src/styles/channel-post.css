@@ -61,7 +61,6 @@
   border: 1px solid transparent;
 }
 .post-content .rx.mine { border-color: color-mix(in srgb, var(--accent-text) 35%, transparent); }
-.post-content .rx:hover { background: color-mix(in srgb, var(--post-fg) 12%, transparent); }
 .post-content .rx .n {
   color: inherit;
   font-weight: 400;

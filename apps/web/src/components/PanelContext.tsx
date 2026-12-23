@@ -1,6 +1,7 @@
 import "../styles/panel-context.css";
 import { Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Minimize2 } from "lucide-react";
+import { ChartPie, ChevronDown, ChevronRight, Gauge, Minimize2 } from "lucide-react";
+import { PanelLabel } from "./PanelLabel";
 import { API, type AgentView, type ContextBreakdown, type ContextItem } from "../api";
 import { t, type Key, uiLocale } from "../i18n";
 import { lazyRetry } from "../lib/chunks";
@@ -159,7 +160,7 @@ export function PanelContext({ agent, sessionId }: { agent: AgentView; sessionId
   return (
     <section className="pc" aria-label={t("panel.context")}>
       <button className="pc-heading" type="button" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
-        {t("panel.context")}{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        <PanelLabel icon={Gauge}>{t("panel.context")}</PanelLabel>{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
       </button>
       <button type="button" className="pc-meter" aria-haspopup="dialog" onClick={() => setDialog("map")} aria-label={t("cmap.title") + (pct !== null ? " · " + t("ctx.used", { pct }) : "")} title={t("cmap.title")}>
         <span className="pc-summary">
@@ -198,9 +199,9 @@ export function PanelContext({ agent, sessionId }: { agent: AgentView; sessionId
           </p>
           <div className="acts sm">
             <button type="button" className="btn" disabled={!!busy} onClick={() => void update("compact")} title={t("ctx.compactDesc")}>
-              {busy === "compact" ? <span className="spin sm" /> : <Minimize2 size={12} />}{t("ctx.compact")}
+              {busy === "compact" ? <span className="spin sm" /> : <Minimize2 size={15} />}{t("ctx.compact")}
             </button>
-            <button type="button" className="btn ghost" onClick={() => setDialog("map")}>{t("cmap.showDetail")}</button>
+            <button type="button" className="btn ghost" onClick={() => setDialog("map")}><ChartPie size={15} />{t("cmap.showDetail")}</button>
           </div>
         </>}
       </div>}

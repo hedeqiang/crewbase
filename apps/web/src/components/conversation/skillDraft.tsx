@@ -4,6 +4,7 @@ import { Suspense, useSyncExternalStore } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { Sparkles } from "lucide-react";
 import { t } from "../../i18n";
+import { ReplyAction } from "./ReplyMenu";
 import type { SkillAnchor } from "./skillDraftCard";
 
 const SkillDraftCard = lazyRetry(() => import("./skillDraftCard").then((m) => ({ default: m.SkillDraftCard })));
@@ -25,16 +26,14 @@ export function SkillDraftBtn({ session, item, agent }: { session: string; item:
   const cur = useAnchor(session);
   const on = cur?.item === item;
   return (
-    <button
-      type="button"
-      className={"ix mact c2r-btn" + (on ? " on" : "")}
-      aria-expanded={on}
-      aria-label={t("sk2.btn")}
+    <ReplyAction
+      label={t("sk2.btn")}
       title={t("sk2.btnTitle")}
+      active={on}
       onClick={() => setAnchor(session, on ? undefined : { item, agent, upto: Number(item) })}
     >
-      <Sparkles size={14} />
-    </button>
+      <Sparkles size={16} />
+    </ReplyAction>
   );
 }
 

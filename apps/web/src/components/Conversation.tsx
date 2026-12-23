@@ -6,6 +6,7 @@ import type { Draft } from "./agentDraft";
 import { Suspense, useCallback, useEffect, useMemo } from "react";
 import { lazyRetry } from "../lib/chunks";
 import { ownSend } from "../lib/ownSend";
+import { meetingLayout } from "../lib/primaryAgent";
 
 const Welcome = lazyRetry(() => import("./Welcome").then((m) => ({ default: m.Welcome })));
 const GoalBanner = lazyRetry(() => import("./GoalBanner").then((m) => ({ default: m.GoalBanner })));
@@ -123,9 +124,11 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
     return set;
   }, [approvals, sessionId]);
   const receipts = usePersonalSummary(oneToOne && agent.kind !== "chat" ? agent.id : undefined, sessionId)?.turns;
+  const meeting = useMemo(() => oneToOne ? meetingLayout(agent, sessionId, main.items) : undefined, [oneToOne, agent, sessionId, main.items]);
+  const meetingReplies = meeting?.replies;
   const feedCtx = useMemo(
-    () => ({ session: sessionId, reactions: proj.reactions, pins: proj.pins, models, tier, linkCards, agentDocs, pendingApprovalAgents, receipts }),
-    [sessionId, proj.reactions, proj.pins, models, tier, linkCards, agentDocs, pendingApprovalAgents, receipts],
+    () => ({ session: sessionId, reactions: proj.reactions, pins: proj.pins, models, tier, linkCards, agentDocs, pendingApprovalAgents, receipts, meetingReplies }),
+    [sessionId, proj.reactions, proj.pins, models, tier, linkCards, agentDocs, pendingApprovalAgents, receipts, meetingReplies],
   );
   // the pinned messages, as they read
   const pinned = useMemo(() => {
@@ -154,7 +157,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
       </MsgCtx.Provider>
       <WaitingFor runs={main.subruns} />
       <TodoBar sessionId={sessionId} />
-      <Composer sessionId={sessionId} agent={agent} channel={channel} ctx={ctx} lastModel={proj.lastModel[agent.id]} stuck={proj.stuck[agent.id]} />
+      <Composer sessionId={sessionId} agent={agent} channel={channel} meeting={meeting?.composer} ctx={ctx} lastModel={proj.lastModel[agent.id]} stuck={proj.stuck[agent.id]} />
     </>
   );
   // a channel's feed and composer in a column, its open topic beside them

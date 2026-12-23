@@ -251,7 +251,7 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
             <>
               <SummariesSwitch />
               <button className="btn sm" type="button" onClick={() => fileInput.current?.click()}>
-            <Upload size={12} />
+            <Upload size={16} />
             {t("lib.add")}
           </button>
           <input
@@ -271,13 +271,13 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
       <div className={"chead libhead" + (desktop() ? "" : " web")}>
         {(!listOpen || !desktop()) && <ListToggle />}
         <span className="who">
-          <LibraryIcon size={16} />
+          <LibraryIcon size={17} />
           <span className="nm">{t("lib.title")}</span>
           {teamName && <span className="role">{teamName}</span>}
         </span>
         <span className="tr">
           <button className="btn sm" type="button" onClick={() => fileInput.current?.click()}>
-            <Upload size={12} />
+            <Upload size={16} />
             {t("lib.add")}
           </button>
           <input
@@ -296,7 +296,7 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
       <div className={"libbody" + (sel ? " withdetail" : "")}>
         <nav className="libnav" aria-label={t("lib.filters")}>
           <button type="button" className="lnv" aria-current={!f.folder && !f.source && !f.tag} onClick={() => setF({ ...f, folder: "", source: "", tag: "" })}>
-            <LibraryIcon size={15} />
+            <LibraryIcon size={17} />
             <span>{t("lib.all")}</span>
             <span className="cnt">{stats?.total ?? ""}</span>
           </button>
@@ -350,16 +350,16 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
             <FilterSearch className="search" value={f.q} onChange={(q) => setF({ ...f, q })} label={t("lib.search")} />
             <Segments>
               <button type="button" aria-pressed={!showGrid} aria-label={t("lib.viewList")} title={t("lib.viewList")} onClick={() => setView(false)}>
-                <List size={14} />
+                <List size={17} />
               </button>
               <button type="button" aria-pressed={showGrid} aria-label={t("lib.viewGrid")} title={t("lib.viewGrid")} onClick={() => setView(true)}>
-                <LayoutGrid size={14} />
+                <LayoutGrid size={17} />
               </button>
             </Segments>
           </div>
           {f.tag && (
             <div className="libactive">
-              <Tag size={12} />
+              <Tag size={14} />
               {f.tag}
               <button className="ix" type="button" aria-label={t("lib.clear")} onClick={() => setF({ ...f, tag: "" })}>
                 <X size={11} />
@@ -382,7 +382,7 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
                   <h3>{t("lib.emptyTitle")}</h3>
                   <p>{t("lib.emptyBody")}</p>
                   <button className="btn pri" type="button" onClick={() => fileInput.current?.click()}>
-                    <Upload size={13} />
+                    <Upload size={16} />
                     {t("lib.add")}
                   </button>
                 </div>
@@ -412,7 +412,7 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
                     <span className="g">
                       <b>
                         <span className="libtl">{it.title || it.name}</span>
-                        {it.private && <Lock size={11} className="lock" />}
+                        {it.private && <Lock size={14} className="lock" />}
                       </b>
                       {it.snippet ? (
                         <span className="libhit">
@@ -552,7 +552,7 @@ function Detail({ team, id, onChanged }: { team: string; id: number; onChanged: 
           </span>
         </span>
         <a className="ix" href={libRawURL(team, it.id)} download={it.name} aria-label={t("files.download")} title={t("files.download")}>
-          <Download size={13} />
+          <Download size={16} />
         </a>
         <button className="ix" type="button" aria-label={t("common.close")} onClick={close}>
           <X size={13} />
@@ -561,7 +561,7 @@ function Detail({ team, id, onChanged }: { team: string; id: number; onChanged: 
       <div className="libdscroll">
         <div className="libactions">
           <button className="btn pri sm" type="button" disabled={!target} onClick={useIn} title={target ? "" : t("lib.useNoTarget")}>
-            <Paperclip size={12} />
+            <Paperclip size={16} />
             {target ? t("lib.useIn", { agent: target.agent.name }) : t("lib.useInConv")}
           </button>
           <span className="small muted">{t("lib.dragHint")}</span>
@@ -622,7 +622,7 @@ function Detail({ team, id, onChanged }: { team: string; id: number; onChanged: 
         {data.versions.length > 0 && <Versions team={team} it={it} versions={data.versions} onRestored={changed} />}
         <div className="libdanger">
           <button className="btn dng sm" type="button" onClick={() => void remove()}>
-            <Trash2 size={12} />
+            <Trash2 size={16} />
             {t("lib.delete")}
           </button>
         </div>
@@ -677,13 +677,13 @@ function WorkspaceLink({ team, it, tick, agentName, onChanged }: { team: string;
         <span className="liblinkacts">
           {(st === "file" || st === "both") && (
             <button className="btn sm" type="button" disabled={busy} onClick={() => void act(() => syncLink(team, l))}>
-              <ArrowUpFromLine size={12} />
+              <ArrowUpFromLine size={16} />
               {t("pub.sync")}
             </button>
           )}
           {(st === "doc" || st === "both") && (
             <button className="btn sm" type="button" disabled={busy} onClick={() => void act(() => pullLink(team, l, it.title || it.name))}>
-              <ArrowDownToLine size={12} />
+              <ArrowDownToLine size={16} />
               {t("pub.pull")}
             </button>
           )}
@@ -768,7 +768,7 @@ function ItemPreview({ team, it }: { team: string; it: LibItem }) {
     <div className="libpv msg">
       <span className="small muted">{t("lib.noPreview")}</span>
       <a className="btn sm" href={libRawURL(team, it.id)} download={it.name}>
-        <Download size={12} />
+        <Download size={16} />
         {t("files.download")}
       </a>
     </div>
@@ -858,7 +858,7 @@ function Versions({ team, it, versions, onRestored }: { team: string; it: LibIte
   return (
     <div className="libvers">
       <div className="lnsec">
-        <History size={12} />
+        <History size={16} />
         {t("lib.versions", { n: versions.length })}
       </div>
       {versions.map((v) => (
@@ -870,10 +870,10 @@ function Versions({ team, it, versions, onRestored }: { team: string; it: LibIte
             </span>
           </span>
           <a className="ix" href={libRawURL(team, it.id, v.id)} download={it.name} aria-label={t("files.download")} title={t("files.download")}>
-            <Download size={12} />
+            <Download size={16} />
           </a>
           <button className="ix" type="button" aria-label={t("lib.restore")} title={t("lib.restore")} onClick={() => void restore(v)}>
-            <RotateCcw size={12} />
+            <RotateCcw size={16} />
           </button>
         </div>
       ))}
@@ -896,7 +896,7 @@ export function LibraryTab() {
       <div className="libtabbar">
         <FilterSearch className="search" value={f.q} onChange={(q) => setF({ ...f, q })} label={t("lib.search")} />
         <button className="ix" type="button" title={t("lib.openPage")} aria-label={t("lib.openPage")} onClick={() => openLibrary()}>
-          <ExternalLink size={14} />
+          <ExternalLink size={16} />
         </button>
       </div>
       <div className="libtabf">
@@ -936,7 +936,7 @@ export function LibraryTab() {
                 title={target ? t("lib.useIn", { agent: target.agent.name }) : t("lib.useNoTarget")}
                 onClick={() => target && attachTo(target, it)}
               >
-                <Paperclip size={13} />
+                <Paperclip size={16} />
               </button>
             </div>
           ))

@@ -1,4 +1,5 @@
-import { BookOpen, ClipboardList, FilePlus2, Megaphone, Trash2, X } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronRight, ClipboardList, FilePlus2, ListTodo, Megaphone, NotebookText, Trash2, X } from "lucide-react";
+import { PanelLabel } from "./PanelLabel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { API, type AgentView, type Working as WorkingData } from "../api";
@@ -50,11 +51,11 @@ export function WorkTasks({ agent }: { agent: AgentView }) {
   };
   return (
     <>
-      <div className="psec">{t("work.tasks", { n: w.tasks.length })}</div>
+      <div className="psec"><PanelLabel icon={ListTodo}>{t("work.tasks", { n: w.tasks.length })}</PanelLabel></div>
       {w.tasks.map((x) => (
         <button className="qi wrow" type="button" key={x.name} onClick={() => void open(x.name)}>
           <span className="n">
-            <ClipboardList size={12} />
+            <ClipboardList size={16} />
           </span>
           <span className="g">
             <span className="qt">{x.title || x.name}</span>
@@ -106,10 +107,10 @@ export function WorkNotes({ agent }: { agent: AgentView }) {
   return (
     <>
       <div className="psec phead">
-        <span>{t("work.notes", { n: w.notes.length })}</span>
+        <PanelLabel icon={NotebookText}>{t("work.notes", { n: w.notes.length })}</PanelLabel>
         {manage && (
           <button className="btn sm ghost" type="button" onClick={() => file.current?.click()}>
-            <FilePlus2 size={12} />
+            <FilePlus2 size={15} />
             {t("work.addNote")}
           </button>
         )}
@@ -121,7 +122,7 @@ export function WorkNotes({ agent }: { agent: AgentView }) {
         <div className="tree">
           {w.notes.map((n) => (
             <button key={n.name} className="tn" type="button" onClick={() => void open(n.name)} title={n.title}>
-              <BookOpen size={13} />
+              <BookOpen size={16} />
               <span className="g">{n.name}</span>
               <span className="small">{kb(n.size)}</span>
             </button>
@@ -131,8 +132,8 @@ export function WorkNotes({ agent }: { agent: AgentView }) {
       {w.told.length > 0 && (
         <>
           <button className="psec phead toggle" type="button" aria-expanded={toldOpen} onClick={() => setToldOpen(!toldOpen)}>
-            <span>{t("work.told", { n: w.told.length })}</span>
-            <Megaphone size={12} />
+            <PanelLabel icon={Megaphone}>{t("work.told", { n: w.told.length })}</PanelLabel>
+            {toldOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
           </button>
           {toldOpen && (
             <div className="told">
@@ -210,7 +211,7 @@ function Viewer({ agent, view, onClose, onDelete }: { agent: AgentView; view: No
         {onDelete && (
           <div className="mft">
             <button className="btn dng" type="button" onClick={onDelete}>
-              <Trash2 size={13} />
+              <Trash2 size={16} />
               {t("work.deleteNote")}
             </button>
           </div>

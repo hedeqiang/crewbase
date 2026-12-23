@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ArrowUpRight, Cloud, SquareTerminal, X, Laptop, KeyRound, LockKeyhole, FileBadge, ShieldCheck, Info } from "lucide-react";
+import { ArrowUpRight, Cloud, X, Laptop, KeyRound, LockKeyhole, FileBadge, ShieldCheck, Info } from "lucide-react";
+import { TerminalWindow } from "../../lib/icons";
 import { t } from "../../i18n";
 import { cloudOrigin, validSSH, parsePort, sshAddress, type Machine, type HostChallenge, type SSHAuth, type SSHCredentials } from "../../lib/machines";
 import { Dialog, DialogTitle } from "../Dialog";
@@ -51,7 +52,7 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
   const message = invalid && !valid
     ? t(!ssh ? "run.badURL" : direct && (!sshAddress(target) || !target.includes("@")) ? "run.badDirect" : sshAddress(target) ? "run.badPort" : "run.badSSH")
     : fileError || error;
-  const Icon = ssh ? SquareTerminal : Cloud;
+  const Icon = ssh ? TerminalWindow : Cloud;
 
   async function submit(form: HTMLFormElement, trust = false) {
     if (pending || (!!challenge !== trust)) return;
@@ -117,7 +118,7 @@ export default function MachineDialog({ kind, saved, busy, error, onOpen, clearE
               <input className={remember ? "tg on" : "tg"} type="checkbox" role="switch" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
             </label>}
             <label className="ssh-persistence">
-              <SquareTerminal size={16} />
+              <TerminalWindow size={16} />
               <span>{t("run.keepTerminal")}
                 <small>{t(!persistent ? "run.tmuxHint" : login || remember ? "run.resumeHint" : "run.keepHint")}</small>
               </span>

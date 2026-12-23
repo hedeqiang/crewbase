@@ -218,8 +218,8 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		}
 		child = a
 		defer r.deleteAgent(a.ID())
-		// where it works: a worktree of its own when the parent's folder
-		// is a repository (the git feature), else its own folder
+		// The git feature shares the parent's checkout by default. Outside
+		// a repository the sub-agent keeps its own folder.
 		if parent != nil {
 			al, ok := vcs.AllocateWorkspace.Run(r.c, ctx, vcs.AllocateRequest{
 				Parent: parent.ID(), ParentSession: req.ParentSession, Child: a.ID(), Workspace: parent.Workspace(),

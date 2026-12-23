@@ -15,7 +15,8 @@
 // changed (git.changed over SSE).
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, FolderGit2, GitBranch, RefreshCw, Send, Settings2, ShieldCheck, Terminal, TriangleExclamationPoint, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, FolderGit2, GitBranch, RefreshCw, Send, Settings2, ShieldCheck, TriangleExclamationPoint, X } from "lucide-react";
+import { CopyPages, TerminalWindow } from "../lib/icons";
 import { API, type AgentView, type GitCommit, type GitPRSummary, type GitRepoView } from "../api";
 import { t } from "../i18n";
 import { copyText } from "../clipboard";
@@ -104,27 +105,26 @@ function Repo({ agent, session, view, n, reload, review, setReview, showAll, set
     <div className="cd">
       <header className={"cdhead" + (branch.length <= 10 && !st.ahead && !st.behind ? " short" : "")}>
         <span className="cdrepo" title={repo.main || repo.root}>
-          <FolderGit2 size={14} />
+          <FolderGit2 size={17} />
           <b>{repo.name}</b>
         </span>
         <span className={"cdbranch" + (view.protected ? " prot" : "")} title={view.protected ? [branch, t("git.protectedBranch")].join(" · ") : branch}>
-          <GitBranch size={11} />
+          <GitBranch size={15} />
           <span>{branch || t("git.detached")}</span>
-          {view.protected && <ShieldCheck size={11} />}
+          {view.protected && <ShieldCheck size={14} />}
         </span>
         {(st.ahead > 0 || st.behind > 0) && (
           <span className="cdab small" title={st.upstream}>
-            {st.ahead > 0 && <>↑{st.ahead}</>}
-            {st.ahead > 0 && st.behind > 0 && " "}
-            {st.behind > 0 && <>↓{st.behind}</>}
+            {st.ahead > 0 && <><ArrowUp size={14} />{st.ahead}</>}
+            {st.behind > 0 && <><ArrowDown size={14} />{st.behind}</>}
           </span>
         )}
         <span className="sp" />
         <button className="ix" type="button" aria-label={t("git.refresh")} title={t("git.refresh")} onClick={reload}>
-          <RefreshCw size={13} />
+          <RefreshCw size={16} />
         </button>
         <button className="ix" type="button" aria-label={t("code.gitSettings")} title={t("code.gitSettings")} onClick={() => openSettings("git")}>
-          <Settings2 size={13} />
+          <Settings2 size={16} />
         </button>
       </header>
       <div className="cdbody">
@@ -162,10 +162,10 @@ function Repo({ agent, session, view, n, reload, review, setReview, showAll, set
           <span className="cdnotesn">{nNotes}</span>
           <span className="g small">{t("code.notesN", { n: nNotes })}</span>
           <button type="button" className="ix" disabled={sendingNotes} aria-label={t("code.notesClear")} title={t("code.notesClear")} onClick={notes.clear}>
-            <X size={13} />
+            <X size={16} />
           </button>
           <button type="button" className="btn sm pri" disabled={sendingNotes} onClick={() => void sendNotes()}>
-            <Send size={12} />
+            <Send size={15} />
             {t("code.notesSend", { name: agent.name })}
           </button>
         </footer>
@@ -233,7 +233,7 @@ function NoRepo({ agent, reason, onDone }: { agent: AgentView; reason?: string; 
               setBusy(false);
             }
           }}>
-          <FolderGit2 size={14} />
+          <FolderGit2 size={17} />
           {t("code.init")}
         </button>
       )}
@@ -248,7 +248,7 @@ function GHNeeded({ host, state }: { host: string; state?: string }) {
   const [done, setDone] = useState(false);
   return (
     <div className="cdgh">
-      <Terminal size={14} />
+      <TerminalWindow size={17} />
       <div className="g">
         <b>{t(state === "missing" ? "code.gh.missing" : "code.gh.login", { host })}</b>
         <span className="small">{t("code.gh.why")}</span>
@@ -270,7 +270,7 @@ function GHNeeded({ host, state }: { host: string; state?: string }) {
               });
             }}
           >
-            {done ? <Check size={12} /> : <Copy size={12} />}
+            {done ? <Check size={16} /> : <CopyPages size={16} />}
           </button>
         </span>
       </div>

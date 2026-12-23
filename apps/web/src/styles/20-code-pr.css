@@ -12,6 +12,7 @@
 .cdbranch { display: inline-flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; max-width: max-content; overflow: hidden; padding: 0 8px; line-height: 20px; border-radius: var(--r-pill); background: var(--active); color: var(--text2); font: var(--fs-12)/20px var(--mono); }
 .cdbranch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .cdbranch.prot { background: var(--amber-soft); color: var(--amber-text); }
+.cdab, .cdcount, .cd .gxga { display: inline-flex; align-items: center; gap: 3px; }
 .cdab { flex: none; white-space: nowrap; font-family: var(--mono); }
 .cdbody { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 12px 0 16px; display: flex; flex-direction: column; gap: 14px; }
 .cdbody > * { min-width: 0; flex-shrink: 0; }
@@ -27,6 +28,7 @@
 .cdcard { margin: 0 12px; padding: 12px; border-radius: var(--r-12); border: 1px solid var(--border2); background: var(--surface); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .cd .btn.sm { justify-content: center; min-height: 28px; border-radius: var(--r-8); }
 .cd .ix { width: 26px; height: 26px; }
+.cdhead .ix { width: 28px; height: 28px; color: var(--text2); border-radius: var(--r-8); }
 .cdship { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .cdship .cdform { flex-basis: 100%; min-width: 0; }
 .cdstat { flex: 1 1 145px; display: flex; align-items: center; gap: 10px; min-width: 0; }

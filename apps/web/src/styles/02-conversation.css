@@ -11,6 +11,16 @@
 .feed > * { min-width: 0; flex-shrink: 0; }
 .feedintro { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; margin: auto 0; padding: 40px 0; }
 .feedintro b { font-size: var(--fs-16); }
+.meeting { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; padding: 32px 0 12px; margin-top: auto; }
+.meeting:has(> button) { margin-bottom: auto; }
+.meeting b { font-size: var(--fs-18); font-weight: 600; }
+.meeting .small { color: var(--text2); max-width: 360px; overflow-wrap: anywhere; }
+/* The live opening sits under the large avatar until the first reply. */
+.feed:has(> .meeting) > .tmark,
+.meeting ~ .m-agent > :first-child,
+.meeting ~ .m-agent .mh { display: none; }
+.meeting ~ .m-agent { display: block; align-self: center; max-width: 560px; text-align: center; text-wrap: balance; margin-bottom: auto; }
+.meeting ~ .m-agent .mt { font-size: var(--fs-16); line-height: 1.8; }
 .chico { width: 72px; height: 72px; border-radius: var(--r-16); background: var(--active); display: grid; place-items: center; color: var(--text2); }
 .chico svg { width: 32px; height: 32px; }
 .tmark { align-self: center; font-size: var(--fs-12); color: var(--muted); padding: 4px 0 0; }

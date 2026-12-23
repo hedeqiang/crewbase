@@ -87,6 +87,7 @@ export function Composer({
   sessionId,
   agent,
   channel,
+  meeting = false,
   ctx,
   lastModel,
   stuck,
@@ -95,6 +96,7 @@ export function Composer({
   sessionId: string;
   agent: AgentView;
   channel?: ChannelView;
+  meeting?: boolean;
   ctx?: { tokens: number; window: number; model?: ModelRef };
   lastModel?: ModelRef;
   /** the model this conversation fell over to, kept until a new task */
@@ -285,6 +287,7 @@ export function Composer({
     : arena ? t("arena.ph", { n: arena.length })
     : thread ? t("topic.ph")
     : channel ? t("chat.placeholderChannel", { name: channel.title || channel.id })
+    : meeting ? t("primary.reply")
     : plain ? t("chat.chatPh")
     : t("chat.placeholder", { name: agent.name });
 
@@ -721,6 +724,9 @@ export function Composer({
   };
 
   const mode = agent.effectiveMode || agent.mode || "sandbox";
+  // Keep non-default authority and remote targets visible. Explicit
+  // /mode and /model commands still have a trigger to anchor their menus.
+  const simple = meeting && !remote && mode === "sandbox" && !projectPath && !planMode && !goalMode && !arena;
 
   // ---- the / menu
   const slashOpen = slash !== null && !archived;
@@ -1136,7 +1142,7 @@ export function Composer({
         <div className="crow">
           {!channel && (
             <button className="cbtn round" type="button" aria-label={t("chat.attach")} title={t("chat.attach")} onClick={() => fileIn.current?.click()}>
-              <Plus size={16} />
+              <Plus size={20} />
             </button>
           )}
           <input
@@ -1149,8 +1155,8 @@ export function Composer({
               e.target.value = "";
             }}
           />
-          {manage && !archived && !thread && <Suspense fallback={null}><RunLocation agent={agent.id} session={sessionId} locked={busy || !!agent.queue.length || sending} allowSSH={!plain && !channel} /></Suspense>}
-          {!plain && !thread && (<>
+          {manage && !archived && !thread && <Suspense fallback={null}><RunLocation agent={agent.id} session={sessionId} locked={busy || !!agent.queue.length || sending} allowSSH={!plain && !channel} hideLocal={simple} /></Suspense>}
+          {(!simple || permM.open) && !plain && !thread && (<>
           {/* where and how it runs, in one chip: permission · folder */}
           <button
             className={"cbtn envchip" + (mode === "host" ? " danger" : "")}
@@ -1161,7 +1167,7 @@ export function Composer({
             disabled={!manage}
             title={manage ? t("env.title", { name: agent.name }) : t("tier.mobileMode")}
           >
-            <ModeIcon mode={mode} size={15} />
+            <ModeIcon mode={mode} size={16} />
             <span className="lbl">
               {modeLabel(mode)}
               {!remote && !channel && <span className="envdir"> · {folderBadge}</span>}
@@ -1209,7 +1215,7 @@ export function Composer({
             </Suspense>
           )}
           <span className="sp" />
-          {(() => {
+          {(!meeting || modelM.open) && (() => {
             const shownEx = shown ? quotaWarning(models, shown) : null;
             const baseTitle = channel ? t("ch.modelOf", { name: target.name }) : t("comp.modelTitle");
             const warnTitle = shownEx?.title ?? "";
@@ -1237,7 +1243,7 @@ export function Composer({
             );
           })()}
           {/* how full the context is: a ring; hidden for local CLI agents that manage their own window */}
-          {!target.localAgent && !thread && (
+          {!meeting && !target.localAgent && !thread && (
             <button
               className={"cbtn round ctxbtn" + (pct !== null && pct >= compactAt ? " hi" : "")}
               type="button"
@@ -1260,7 +1266,7 @@ export function Composer({
             disabled={archived}
             onClick={toggleDictation}
           >
-            {listening ? <MicOff size={15} /> : <Mic size={15} />}
+            {listening ? <MicOff size={18} /> : <Mic size={18} />}
           </button>
           {busy && !canSend ? (
             // the agent is working and nothing is typed: the button stops it
@@ -1280,7 +1286,7 @@ export function Composer({
                   aria-label={t("steer.queueTitle", { key: sendKey })}
                   title={t("steer.queueTitle", { key: sendKey }) + "\n" + t("steer.sendTitle", { key: comboLabel("alt+enter") })}
                 >
-                  <ArrowUp size={16} />
+                  <ArrowUp size={20} strokeWidth={2.25} />
                 </button>
               ) : (
                 <button
@@ -1291,7 +1297,7 @@ export function Composer({
                   aria-label={arena ? t("arena.send", { n: arena.length }) : t("chat.send", { key: sendKey })}
                   title={blocked || (arena ? t("arena.send", { n: arena.length }) : t("chat.send", { key: sendKey }))}
                 >
-                  {arena ? <Swords size={15} /> : <ArrowUp size={16} />}
+                  {arena ? <Swords size={18} /> : <ArrowUp size={20} strokeWidth={2.25} />}
                 </button>
               )}
             </>

@@ -1,6 +1,7 @@
 import { excerpt } from "../MsgExtras";
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, CircleX, CircleMinus, Hand, ShieldCheck, ShieldX, ChevronUp, SquareTerminal } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleX, CircleMinus, Hand, ShieldCheck, ShieldX, ChevronUp } from "lucide-react";
+import { TerminalWindow } from "../../lib/icons";
 import { parsedArgs } from "../../lib/stepImages";
 import { extractDsResult, queryCard } from "../../lib/dataResults";
 import { catalogStep } from "../../lib/catalogStep";
@@ -273,7 +274,7 @@ export function StepRow({ s, live = true, suppressDsCard = false }: { s: Step; l
           ) : oc === "error" ? (
             <CircleX size={13} className="errc" />
           ) : oc === "ok" && s.call.name === "bash" ? (
-            <SquareTerminal size={15} />
+            <TerminalWindow size={15} />
           ) : oc === "ok" ? (
             <Check size={13} className="okc" />
           ) : (

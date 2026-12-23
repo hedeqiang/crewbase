@@ -3,7 +3,8 @@
 // the app: the Markdown is drawn by our own renderer), with 在右侧打开.
 
 import { useContext, useEffect, useState } from "react";
-import { ExternalLink, FileText, PanelRight, RefreshCw } from "lucide-react";
+import { ExternalLink, FileText, RefreshCw } from "lucide-react";
+import { SidebarIcon } from "./SidebarIcon";
 import { API, openExternal, type DocPageCard } from "../api";
 import { t } from "../i18n";
 import { ago } from "../format";
@@ -138,7 +139,7 @@ function DocCard({ url }: { url: string }) {
         <div className="dcfoot">
           {reachable ? (
             <button className="btn sm" type="button" onClick={open}>
-              <PanelRight size={12} />
+              <SidebarIcon side="right" size={14} />
               {docsEmbeddable() ? t("dcard.openRight") : t("ad.open")}
             </button>
           ) : (

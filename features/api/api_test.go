@@ -253,6 +253,32 @@ func TestProjectDir(t *testing.T) {
 	}
 }
 
+// Local drivers need no git plugin to use the selected project folder.
+func TestLocalProjectWithoutWorktreeService(t *testing.T) {
+	base, _ := start(t)
+	dir := t.TempDir()
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, out := do(t, base, tok, "POST", "/api/agents", map[string]any{
+		"name": "Dev", "localAgent": agent.LocalCodex, "sharedWorkspace": dir,
+	})
+	if code != 200 || out["workspace"] != real {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	path := "/api/agents/" + out["id"].(string)
+	for _, driver := range []string{"", agent.LocalAntigravity} {
+		code, out = do(t, base, tok, "PATCH", path, map[string]any{"localAgent": driver})
+		if code != 200 || out["workspace"] != real {
+			t.Fatalf("switch to %q: %d %v", driver, code, out)
+		}
+	}
+	if code, _ := do(t, base, tok, "PATCH", path, map[string]any{"worktreeMode": agent.WorktreeIsolated}); code != 400 {
+		t.Fatalf("explicit isolation without a git plugin: %d", code)
+	}
+}
+
 // Regenerate and edit-and-resend: the model sees the resent message and
 // not the superseded answer; the log keeps both.
 func TestResend(t *testing.T) {

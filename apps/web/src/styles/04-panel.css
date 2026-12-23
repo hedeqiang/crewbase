@@ -1,6 +1,7 @@
 /* ===== right panel ===== */
 .panel { position: relative; width: 380px; border-left: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; background: var(--surface); transition: width var(--dur-overlay) var(--ease-out); }
-.ptabs { container: panel-tabs / inline-size; display: flex; gap: 6px; height: var(--tbh); padding: 0 calc(10px + var(--inset-r)) 0 10px; border-bottom: 1px solid var(--border); align-items: center; flex: none; }
+/* Reserve the trailing edge for the header’s panel toggle, including on touch. */
+.ptabs { container: panel-tabs / inline-size; display: flex; gap: 6px; height: var(--tbh); padding: 0 calc(56px + var(--inset-r)) 0 10px; border-bottom: 1px solid var(--border); align-items: center; flex: none; }
 .ptabs > .ix { flex: none; }
 /* the drag handle on the panel's left edge */
 .presize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: var(--z-float); touch-action: none; }
@@ -13,6 +14,7 @@ body.col-resizing iframe { pointer-events: none; }
 .pbody { flex: 1; overflow: auto; padding: 14px 16px; min-height: 0; }
 .pbody > * { min-width: 0; }
 .psec { font-size: var(--fs-12); font-weight: 600; color: var(--muted); margin: 18px 0 8px; letter-spacing: .02em; }
+.panel-label { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; color: var(--text2); }
 .pbody > .psec:first-child { margin-top: 0; }
 .taskcard { border: 1px solid var(--border2); border-radius: var(--r-12); padding: 12px 12px; background: var(--raised); }
 .taskcard .acts { margin-top: 12px; gap: 6px; }
@@ -32,15 +34,21 @@ body.col-resizing iframe { pointer-events: none; }
 .aghead { display: flex; align-items: center; gap: 10px; }
 .aghead b { display: block; }
 .route { display: flex; flex-direction: column; gap: 6px; }
-.rt { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--r-8); font-size: var(--fs-13); background: var(--surface); min-width: 0; }
+.rt { position: relative; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid var(--border); border-radius: var(--r-8); font-size: var(--fs-13); background: var(--surface); min-width: 0; }
 .rt.dragging { opacity: .5; }
 .rt .grip { color: var(--muted); cursor: grab; }
 .rt .n { width: 18px; height: 18px; border-radius: var(--r-4); background: var(--active); display: grid; place-items: center; font-size: var(--fs-11); font-weight: 600; color: var(--text2); flex: none; }
 .rt .rtn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rt .r { flex: none; }
-.rtacts { display: none; gap: 0; }
-.rt:hover .rtacts, .rt:focus-within .rtacts { display: inline-flex; }
-.rt:hover .r { display: none; }
+.rtacts { display: inline-flex; position: absolute; right: 6px; gap: 1px; opacity: 0; pointer-events: none; }
+.rt:is(:hover, :focus-within) .rtacts { position: static; opacity: 1; pointer-events: auto; }
+.rt:is(:hover, :focus-within):has(.rtacts) .r { display: none; }
+@media (hover: none) {
+  .rt { flex-wrap: wrap; }
+  .rt .rtacts { margin-left: auto; position: static; opacity: 1; pointer-events: auto; }
+  .rtacts .ix { width: 28px; height: 28px; }
+}
+.pbrief .linkbtn, button.schedall { display: inline-flex; align-items: center; gap: 5px; }
 .addm { align-self: flex-start; }
 .modes { display: flex; flex-direction: column; gap: 6px; }
 .mode { border: 1px solid var(--border2); border-radius: var(--r-8); padding: 9px 12px; text-align: left; display: flex; flex-direction: column; gap: 2px; }

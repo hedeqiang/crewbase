@@ -1,5 +1,6 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Laptop, Pencil, Plus, SquareTerminal } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Laptop, Pencil, Plus } from "lucide-react";
+import { TerminalWindow } from "../../lib/icons";
 import { API, desktop, mobile } from "../../api";
 import { t } from "../../i18n";
 import {
@@ -52,7 +53,7 @@ function menuKey(e: KeyboardEvent, back: () => void) {
   buttons[e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (i + (e.key === "ArrowUp" ? n - 1 : 1)) % n]?.focus();
 }
 
-export default function RunLocation({ agent, session, locked, allowSSH }: { agent: string; session: string; locked: boolean; allowSSH: boolean }) {
+export default function RunLocation({ agent, session, locked, allowSSH, hideLocal }: { agent: string; session: string; locked: boolean; allowSSH: boolean; hideLocal?: boolean }) {
   const remote = useSSH(session);
   const menu = useMenu();
   const [screen, setScreen] = useState<Screen>("main");
@@ -108,7 +109,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
     }).catch(() => { /* the endpoint still identifies the connection */ });
     return () => { active = false; };
   }, [current]);
-  const Icon = current === "local" ? Laptop : current === "cloud" ? Cloud : SquareTerminal;
+  const Icon = current === "local" ? Laptop : current === "cloud" ? Cloud : TerminalWindow;
   const label = remote?.state === "reconnecting" ? t("run.retrying") : stale && remote?.id === stale ? t("run.disconnected") : current === "local" ? t("run.local") : current === "cloud" ? t("run.cloud") : "SSH";
   const target = remote ? remote.name || remote.address : current === "local" ? "" : hostname || location.host;
   const title = [t("run.where"), label, remote?.address || hostname, remote?.dir || (target && location.host)].filter(Boolean).join(" · ");
@@ -116,7 +117,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
   const rows = screen === "cloud" ? machines.filter((m) => m.kind === "cloud") : machines;
   const activeKey = remote && !remote.state && remote.id !== stale ? machineKey(remote) : null;
   // The mobile app has its own paired-host picker in the header.
-  if (mobile()) return null;
+  if (mobile() || (hideLocal && current === "local")) return null;
 
   function configure(kind: Machine["kind"], saved?: Machine) {
     menu.close();
@@ -285,7 +286,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
               <div className="mlbl">{t("run.where")}</div>
               {remote && <button type="button" role="menuitemradio" aria-checked="false" className="mi" disabled={locked || busy} onClick={() => void local()}><Laptop size={17} />{t("run.local")}</button>}
               {currentRow}
-              {remote && stale === remote.id && <button className="mi" type="button" disabled={locked} onClick={() => reconnect(sshProfile(remote))}><SquareTerminal size={16} />{t("run.reconnect")}</button>}
+              {remote && stale === remote.id && <button className="mi" type="button" disabled={locked} onClick={() => reconnect(sshProfile(remote))}><TerminalWindow size={16} />{t("run.reconnect")}</button>}
               {remote?.state === "reconnecting" && <div className="run-note" role="status">{t(remote.persistent ? "run.reattachNote" : "run.reconnectNote")}</div>}
               {locked && canSSH && <div className="run-note">{t("run.locked")}</div>}
               {remoteWindow ? (
@@ -299,7 +300,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
                     <Plus size={17} />{t("run.addSSH")}
                   </button>}
                   <button type="button" role="menuitem" className="mi" onClick={() => show("all")} onKeyDown={(e) => { if (e.key === "ArrowRight") show("all"); }}>
-                    <SquareTerminal size={17} /><span className="g">{t("run.other")}</span>
+                    <TerminalWindow size={17} /><span className="g">{t("run.other")}</span>
                     {machines.length > 0 && <span className="muted small">{machines.length}</span>}<ChevronRight size={16} />
                   </button>
                 </>
@@ -316,7 +317,7 @@ export default function RunLocation({ agent, session, locked, allowSSH }: { agen
                 return <div className="run-saved" key={key}>
                   <button type="button" role="menuitem" className="mi" aria-current={active} disabled={!active && m.kind === "ssh" && locked}
                     onClick={active ? showFiles : () => reconnect(m)}>
-                    {active ? <span className="ck"><Check size={17} /></span> : m.kind === "ssh" ? <SquareTerminal size={17} /> : <Cloud size={17} />}
+                    {active ? <span className="ck"><Check size={17} /></span> : m.kind === "ssh" ? <TerminalWindow size={17} /> : <Cloud size={17} />}
                     <span className="g">
                       <b title={host}>{m.name || host}</b>
                       {m.kind === "ssh" ? <span>{t(authLabels[m.auth ?? "local"])}{m.name && " · " + host}</span> : m.name && <span>{host}</span>}

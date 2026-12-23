@@ -3,7 +3,8 @@ import "../styles/08d-hosts-members-board.css";
 // Shown in the right panel's 任务 tab; agents edit it with task_* tools,
 // people here. Live via SSE "board.changed".
 
-import { Check, CircleDashed, CircleDot, Loader2, OctagonAlert, Plus, Trash2, X } from "lucide-react";
+import { CircleCheck, CircleDashed, CircleDot, ListChecks, Loader2, OctagonAlert, Plus, Trash2, X } from "lucide-react";
+import { PanelLabel } from "./PanelLabel";
 import { useEffect, useMemo, useState } from "react";
 import { API, type BoardView, type TaskView } from "../api";
 import { t, type Key } from "../i18n";
@@ -15,10 +16,10 @@ import { Avatar } from "./Avatar";
 import { confirmDialog } from "./Confirm";
 
 const ICON: Record<string, React.ReactNode> = {
-  todo: <CircleDashed size={14} />,
-  doing: <CircleDot size={14} />,
-  blocked: <OctagonAlert size={14} />,
-  done: <Check size={14} />,
+  todo: <CircleDashed size={16} />,
+  doing: <CircleDot size={16} />,
+  blocked: <OctagonAlert size={16} />,
+  done: <CircleCheck size={16} />,
 };
 
 export function TaskBoard({ session, children }: { session: string; children?: (board: BoardView | null) => React.ReactNode }) {
@@ -110,10 +111,10 @@ export function TaskBoard({ session, children }: { session: string; children?: (
     <>
       {children?.(board)}
       <div className="psec boardhead">
-        <span>{board.tasks.length ? t("board.title", { done, n: board.tasks.length }) : t("board.titleEmpty")}</span>
+        <PanelLabel icon={ListChecks}>{board.tasks.length ? t("board.title", { done, n: board.tasks.length }) : t("board.titleEmpty")}</PanelLabel>
         {edit && (
-          <button className="ix" type="button" aria-label={t("board.add")} title={t("board.add")} onClick={() => setAdding((v) => !v)}>
-            <Plus size={13} />
+          <button className="ix" type="button" aria-expanded={adding} aria-label={t(adding ? "common.cancel" : "board.add")} title={t(adding ? "common.cancel" : "board.add")} onClick={() => setAdding((v) => !v)}>
+            {adding ? <X size={17} /> : <Plus size={18} />}
           </button>
         )}
       </div>
@@ -153,7 +154,7 @@ export function TaskBoard({ session, children }: { session: string; children?: (
               }
             }}
           />
-          <button className="btn pri sm" type="submit" disabled={busy || !title.trim()}>
+          <button className="btn pri sm" type="submit" aria-label={t("common.add")} disabled={busy || !title.trim()}>
             {busy ? <Loader2 size={12} className="spin" /> : t("common.add")}
           </button>
         </form>
@@ -242,10 +243,10 @@ export function TaskBoard({ session, children }: { session: string; children?: (
                           </select>
                         </span>
                         <button className="ix dng" type="button" disabled={busy} title={t("board.remove")} aria-label={t("board.remove")} onClick={() => void remove(x)}>
-                          <Trash2 size={12} />
+                          <Trash2 size={16} />
                         </button>
                         <button className="ix" type="button" aria-label={t("common.close")} onClick={() => (setBlocking(null), setOpen(null))}>
-                          <X size={12} />
+                          <X size={16} />
                         </button>
                       </div>
                       {blocking?.id === x.id && (

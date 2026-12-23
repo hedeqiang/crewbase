@@ -1,4 +1,4 @@
-import { Bell, Boxes, Brain, Database, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, ListChecks, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, Trophy, User, Webhook, Workflow, Users, Zap } from "lucide-react";
+import { AppWindow, Bell, Boxes, Brain, Database, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, ListChecks, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, Trophy, User, Webhook, Workflow, Users, Zap } from "lucide-react";
 import type { ReactNode } from "react";
 import { t, type Key } from "../../i18n";
 import type { DeskPage, SettingsSection } from "../../store";
@@ -21,7 +21,7 @@ export const NAV: { group: Key; items: { id: SettingsSection; icon: ReactNode }[
     items: [
       { id: "models", icon: <Cpu size={16} /> },
       { id: "market", icon: <Puzzle size={16} /> },
-      { id: "browser", icon: <Globe size={16} /> },
+      { id: "browser", icon: <AppWindow size={16} /> },
       { id: "computer", icon: <MousePointerClick size={16} /> },
       { id: "approvals", icon: <ListChecks size={16} /> },
       { id: "hooks", icon: <Zap size={16} /> },

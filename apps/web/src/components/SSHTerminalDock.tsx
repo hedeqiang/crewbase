@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
-import { AppWindow, ChevronDown, ChevronUp, Ellipsis, Eraser, Maximize2, Minimize2, Plus, RotateCw, Square, Terminal, Trash2, Unplug, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronUp, Ellipsis, Maximize2, Minimize2, Plus, RefreshCw, Trash2, Unplug } from "lucide-react";
+import { TerminalActions } from "./TerminalActions";
 import { API } from "../api";
 import { t } from "../i18n";
 import type { Remote } from "../lib/ssh";
@@ -141,7 +142,7 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
   const toolbar = (controls?: TerminalControls) => (
     <div className="ssh-dock-head">
       <button className="ssh-toggle" aria-label={t("panel.terminal")} onClick={toggle} disabled={!loaded} aria-expanded={open}
-        title={t(open ? "term.collapse" : "term.expand")}><Terminal size={17} /><span>{t("panel.terminal")}</span></button>
+        title={t(open ? "term.collapse" : "term.expand")}>{open ? <ChevronDown size={15} /> : <ChevronUp size={15} />}<span>{t("panel.terminal")}</span></button>
       <div className="ssh-slots">
         {ids.map((id) => {
           const selected = open && active === id;
@@ -156,11 +157,8 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
         })}
       </div>
       {free && <button className="ib" title={t("term.new", { path: cwd })} disabled={!loaded || !!remote.state} onClick={start}><Plus size={17} /></button>}
-      {open && active && <TerminalMenu controls={controls} onStop={stop} disabled={stopping || !!remote.state} />}
-      {open && <button className="ib" title={t(full ? "term.restore" : "term.max")} onClick={() => setFull(!full)}>
-        {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>}
-      <button className="ib" onClick={toggle} disabled={!loaded} title={t(open ? "term.collapse" : "term.expand")}>
-        {open ? <ChevronDown size={17} /> : <ChevronUp size={17} />}</button>
+      {open && <TerminalMenu controls={controls} onStop={active ? stop : undefined} disabled={stopping || !!remote.state}
+        full={full} onResize={() => setFull(!full)} />}
     </div>
   );
   return (
@@ -188,27 +186,30 @@ export default function TerminalDock({ remote, session, cwd, working, full, setF
   );
 }
 
-function TerminalMenu({ controls, onStop, disabled }: {
+function TerminalMenu({ controls, onStop, disabled, full, onResize }: {
   controls?: TerminalControls;
-  onStop: () => void;
+  onStop?: () => void;
+  full: boolean;
+  onResize: () => void;
   disabled: boolean;
 }) {
   const menu = useMenu();
-  const { interrupt, restart, clear, detach } = controls ?? {};
   const run = (action: () => void) => {
     menu.close();
     action();
   };
   return <>
     <button type="button" ref={menu.ref} className="ib" title={t("term.actions")} aria-label={t("term.actions")}
-      aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle} disabled={disabled}><Ellipsis size={17} /></button>
+      aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle}><Ellipsis size={17} /></button>
     <Popover anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" width={234}>
-      {detach && <button className="mi" role="menuitem" onClick={() => run(detach)}><AppWindow size={14} />{t("term.native")}</button>}
-      {interrupt && <button className="mi" role="menuitem" onClick={() => run(interrupt)}><Square size={14} />{t("term.ctrlC")}</button>}
-      {clear && <button className="mi" role="menuitem" onClick={() => run(clear)}><Eraser size={15} />{t("term.clear")}</button>}
-      {restart && <button className="mi" role="menuitem" onClick={() => run(restart)}><RotateCw size={15} />{t("term.restart")}</button>}
-      {controls && <div className="msep" />}
-      <button className="mi dng" role="menuitem" disabled={disabled} onClick={() => run(onStop)}><Trash2 size={15} />{t("term.kill")}</button>
+      <button className="mi" role="menuitem" onClick={() => run(onResize)}>
+        {full ? <Minimize2 size={16} /> : <Maximize2 size={16} />}{t(full ? "term.restore" : "term.max")}
+      </button>
+      {controls && !disabled && <TerminalActions controls={controls} onClose={menu.close} />}
+      {onStop && <>
+        <div className="msep" />
+        <button className="mi dng" role="menuitem" disabled={disabled} onClick={() => run(onStop)}><Trash2 size={16} />{t("term.kill")}</button>
+      </>}
     </Popover>
   </>;
 }

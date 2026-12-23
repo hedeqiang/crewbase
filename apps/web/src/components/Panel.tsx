@@ -7,7 +7,9 @@ import { deliveryChains, elapsedRun } from "../lib/delivery";
 import { WorkTasks } from "./Working";
 import { Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState, useRef, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { lazyRetry } from "../lib/chunks";
-import { Archive, CalendarClock, Eye, FileText, Files, GitBranch, Library as LibraryIcon, ListChecks, PanelRightClose, Plus, Puzzle, Settings2, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, Pause, Play, Shuffle, Square, TerminalSquare, UserPlus, X, CornerDownRight } from "lucide-react";
+import { Activity, Archive, Check, ChevronLeft, ChevronRight, CircleMinus, CircleX, CornerDownRight, Folder, ListOrdered, Network, Pause, Play, Plus, Puzzle, Settings2, Shuffle, Square, UserPlus, UserRound, Users, X } from "lucide-react";
+import { PanelLabel } from "./PanelLabel";
+import { ModeIcon } from "./conversation/composerParts";
 import { eligibleMembers } from "../lib/channelMembers";
 import { API, teamOf, type AgentView, type BoardView, type ChannelView } from "../api";
 import { t } from "../i18n";
@@ -21,7 +23,9 @@ import { ProviderMark } from "./ProviderMark";
 import { shortPath, SubFeed } from "./Conversation";
 import { PanelView, SlotIcon, useSlot } from "./UISlots";
 import { confirmDialog } from "./Confirm";
+import { PanelIcon } from "./PanelIcon";
 import { PanelNewTab } from "./PanelNewTab";
+import { TerminalActions } from "./TerminalActions";
 
 // tabs that are not the first one seen, loaded when opened (with what
 // they pull in: settings pages, the library, code review, file viewer)
@@ -179,6 +183,9 @@ export function Panel() {
   const activeView: PanelTab = activeTab.kind;
   const sshWorkspace = !!remote && (activeView === "files" || activeView === "terminal");
   const pw = usePanelWidth(sshWorkspace ? "ssh" : widthKey(activeView), listOpen);
+  const terminalMenu = useMenu();
+  const { setOpen: setTerminalMenuOpen } = terminalMenu;
+  useEffect(() => () => setTerminalMenuOpen(false), [scope, activeTab.id, setTerminalMenuOpen]);
 
   // Keep active tab scrolled into view
   useEffect(() => {
@@ -261,39 +268,39 @@ export function Panel() {
   const tabMeta = (item: WorkbenchTab): { icon: ReactNode; label: string; title: string } => {
     switch (item.kind) {
       case "new":
-        return { icon: <Plus size={13} />, label: t("panel.newTab"), title: t("panel.newTab") };
+        return { icon: <PanelIcon tool="new" />, label: t("panel.newTab"), title: t("panel.newTab") };
       case "agent": {
         const full = agent.kind === "chat" ? t("chat.settingsTab") : t("panel.agentOf", { name: agent.name || t("panel.agent") });
         return {
-          icon: agent.kind === "chat" ? <Settings2 size={13} /> : <Avatar agent={agent} size={15} />,
+          icon: agent.kind === "chat" ? <PanelIcon tool="agent" /> : <Avatar agent={agent} size={15} />,
           label: agent.kind === "chat" ? t("chat.settingsTab") : agent.name || t("panel.agent"),
           title: full,
         };
       }
       case "task":
-        return { icon: <ListChecks size={13} />, label: t("panel.task"), title: t("panel.task") };
+        return { icon: <PanelIcon tool="task" />, label: t("panel.task"), title: t("panel.task") };
       case "schedule":
-        return { icon: <CalendarClock size={13} />, label: t("sched.tab"), title: t("sched.tab") };
+        return { icon: <PanelIcon tool="schedule" />, label: t("sched.tab"), title: t("sched.tab") };
       case "files":
         return {
-          icon: item.file ? <FileGlyph path={item.file} /> : <Files size={16} />,
+          icon: item.file ? <FileGlyph path={item.file} /> : <PanelIcon tool="files" />,
           label: item.file ? baseName(item.file) : t(remote ? "run.files" : "panel.files"),
           title: item.file || t(remote ? "run.files" : "panel.files"),
         };
       case "code":
-        return { icon: <GitBranch size={16} />, label: t("panel.code"), title: t("panel.code") };
+        return { icon: <PanelIcon tool="code" />, label: t("panel.code"), title: t("panel.code") };
       case "terminal":
-        return { icon: <TerminalSquare size={13} />, label: t("panel.terminal"), title: t("panel.terminal") };
+        return { icon: <PanelIcon tool="terminal" />, label: t("panel.terminal"), title: t("panel.terminal") };
       case "preview":
-        return { icon: <Eye size={13} />, label: item.title || t("panel.preview"), title: item.title || t("panel.preview") };
+        return { icon: <PanelIcon tool="preview" />, label: item.title || t("panel.preview"), title: item.title || t("panel.preview") };
       case "library":
-        return { icon: <LibraryIcon size={13} />, label: t("lib.title"), title: t("lib.title") };
+        return { icon: <PanelIcon tool="library" />, label: t("lib.title"), title: t("lib.title") };
       case "docs":
-        return { icon: <FileText size={13} />, label: t("adx.tab"), title: t("adx.tab") };
+        return { icon: <PanelIcon tool="docs" />, label: t("adx.tab"), title: t("adx.tab") };
       default: {
         const pc = pluginTabs.find((c) => "ui:" + c.key === item.kind);
         const lbl = pc?.title || item.kind.slice(3);
-        return { icon: pc?.icon ? <SlotIcon name={pc.icon} size={13} /> : <Puzzle size={13} />, label: lbl, title: lbl };
+        return { icon: pc?.icon ? <SlotIcon name={pc.icon} size={16} /> : <Puzzle size={16} />, label: lbl, title: lbl };
       }
     }
   };
@@ -346,6 +353,7 @@ export function Panel() {
           {validTabs.map((item) => {
             const m = tabMeta(item);
             const active = item.id === activeTab.id;
+            const terminal = active && !remote && item.kind === "terminal";
             const closable = !(validTabs.length === 1 && item.kind === "new") && !(remote && sshTabs.includes(item.kind));
             return (
               <div
@@ -365,8 +373,15 @@ export function Panel() {
                   role="tab"
                   className="wtab-main"
                   aria-selected={active}
-                  title={m.title}
-                  onClick={() => activateTab(item)}
+                  ref={terminal ? terminalMenu.ref : undefined}
+                  aria-haspopup={terminal ? "menu" : undefined}
+                  aria-expanded={terminal ? terminalMenu.open : undefined}
+                  title={terminal ? t("term.actions") : m.title}
+                  onClick={terminal ? terminalMenu.toggle : () => activateTab(item)}
+                  onContextMenu={terminal ? (e) => {
+                    e.preventDefault();
+                    setTerminalMenuOpen(true);
+                  } : undefined}
                 >
                   <span className="wtab-ic" aria-hidden>
                     {m.icon}
@@ -382,7 +397,7 @@ export function Panel() {
                     title={t("panel.closeTab")}
                     onClick={() => closeTab(item.id)}
                   >
-                    <X size={11} />
+                    <X size={13} />
                   </button>
                 )}
               </div>
@@ -390,16 +405,7 @@ export function Panel() {
           })}
         </div>
         <button type="button" className="ix wtab-add" aria-label={t("panel.addTab")} title={t("panel.addTab")} onClick={addNewTab}>
-          <Plus size={14} />
-        </button>
-        <button
-          className="ix"
-          type="button"
-          aria-label={t("panel.closePanel")}
-          title={t("panel.closePanel")}
-          onClick={() => setState({ panelOpen: false })}
-        >
-          <PanelRightClose size={15} />
+          <Plus size={18} />
         </button>
       </div>
       {remote && (
@@ -455,7 +461,17 @@ export function Panel() {
           )}
           {activeView === "code" && remote && <RemoteChanges key={scope + ":" + (remote.revision ?? 0)} remote={remote} session={sessionKey} />}
           {activeView === "code" && !remote && <CodeTab key={"code:" + agent.id} agent={agent} session={channel ? agent.session : current ?? agent.session} />}
-          {!remote && activeView === "terminal" && <TerminalTab key={"term:" + agent.id} agent={agent} />}
+          {!remote && activeView === "terminal" && (
+            <TerminalTab key={"term:" + agent.id} agent={agent} renderToolbar={(controls) => (
+              <Popover anchor={terminalMenu.anchor} open={terminalMenu.open} onClose={terminalMenu.close} width={234}>
+                <div className="mlbl" title={controls.cwd}>
+                  {controls.label}
+                  {controls.cwd && <span className="term-location mono">{baseName(controls.cwd)}</span>}
+                </div>
+                <TerminalActions controls={controls} onClose={terminalMenu.close} />
+              </Popover>
+            )} />
+          )}
           {activeView === "library" && <LibraryTab />}
           {activeView === "docs" && <DocsTab />}
           {activeView === "preview" && <PreviewTab key={"prv:" + (current ?? agent.session)} session={current ?? agent.session} />}
@@ -506,7 +522,7 @@ function ChannelTask({ channel }: { channel: ChannelView }) {
 
   return (
     <>
-      <div className="psec">{t("ch.ownerSec")}</div>
+      <div className="psec"><PanelLabel icon={UserRound}>{t("ch.ownerSec")}</PanelLabel></div>
       <div className={"ownerban" + (channel.state === "paused" ? " paused" : "") + (archived ? " arch" : "")}>
         <div className="oh">
           <Avatar agent={owner} size={34} status />
@@ -527,17 +543,17 @@ function ChannelTask({ channel }: { channel: ChannelView }) {
         <div className="acts">
           {channel.state === "paused" ? (
             <button className="btn" type="button" disabled={busy || archived} onClick={() => run(() => API.channelAction(channel.id, "resume"), t("ch.resumedToast"))}>
-              <Play size={12} />
+              <Play size={15} />
               {t("panel.resume")}
             </button>
           ) : (
             <button className="btn" type="button" disabled={busy || archived || !working} onClick={() => run(() => API.channelAction(channel.id, "stop"), t("ch.stoppedToast"))}>
-              <Square size={12} />
+              <Square size={14} />
               {t("panel.stop")}
             </button>
           )}
           <button className="btn" type="button" ref={re.ref} disabled={busy || archived || channel.members.length < 2} onClick={re.toggle} aria-haspopup="menu">
-            <Shuffle size={12} />
+            <Shuffle size={15} />
             {t("ch.reassign")}
           </button>
           <button
@@ -546,13 +562,13 @@ function ChannelTask({ channel }: { channel: ChannelView }) {
             disabled={busy || archived}
             onClick={async () => (await confirmDialog({ text: t("ch.archiveConfirm", { name: channel.title || channel.id }), danger: false })) && run(() => API.channelAction(channel.id, "archive"), t("ch.archivedToast"))}
           >
-            <Archive size={12} />
+            <Archive size={15} />
             {t("ch.archive")}
           </button>
         </div>
       </div>
 
-      <div className="psec">{t("ch.members", { n: channel.members.length })}</div>
+      <div className="psec"><PanelLabel icon={Users}>{t("ch.members", { n: channel.members.length })}</PanelLabel></div>
       {channel.members.map((id) => {
         const a = agents[id];
         const q = a ? chQueue(a) : [];
@@ -577,7 +593,7 @@ function ChannelTask({ channel }: { channel: ChannelView }) {
       })}
       {!archived && (
         <button className="btn ghost addm pn-mt6" type="button" ref={addM.ref} onClick={addM.toggle} disabled={others.length === 0} title={others.length === 0 ? t("ch.noOthers") : undefined}>
-          <UserPlus size={13} />
+          <UserPlus size={16} />
           {t("ch.addMember")}
         </button>
       )}
@@ -587,7 +603,7 @@ function ChannelTask({ channel }: { channel: ChannelView }) {
         </p>
       )}
 
-      <div className="psec">{t("ch.settings")}</div>
+      <div className="psec"><PanelLabel icon={Settings2}>{t("ch.settings")}</PanelLabel></div>
       <div className="tglist">
         <div className="tgrow">
           <span className="g">
@@ -673,7 +689,7 @@ function SubRuns({ session, board }: { session: string; board: BoardView | null 
   const partial = receipts.length !== runs.length || receipts.some((r) => r.unpriced > 0);
   return (
     <>
-      <div className="psec">{t("sub.title", { n: chains.length })}</div>
+      <div className="psec"><PanelLabel icon={Network}>{t("sub.title", { n: chains.length })}</PanelLabel></div>
       {!!receipts.length && <p className="small muted">{t("sub.spend", { cost: "$" + total.toFixed(5) })}{partial && " · " + t("sub.partial")}</p>}
       <div className="subruns">
         {chains.map((versions) => {
@@ -700,7 +716,7 @@ function SubRuns({ session, board }: { session: string; board: BoardView | null 
 }
 
 const runIcon = (r: SubRun) =>
-  !r.finished ? <span className="spin sm" /> : r.stop === "completed" ? <Check size={13} className="okc" /> : r.stop === "cancelled" ? <CircleMinus size={13} className="muted" /> : <CircleX size={13} className="errc" />;
+  !r.finished ? <span className="spin sm" /> : r.stop === "completed" ? <Check size={15} className="okc" /> : r.stop === "cancelled" ? <CircleMinus size={15} className="muted" /> : <CircleX size={15} className="errc" />;
 const runState = (r: SubRun) => t(!r.finished ? "sub.running" : r.stop === "completed" ? "sub.done" : r.stop === "cancelled" ? "sub.cancelled" : "sub.failed");
 
 /** One sub-agent run, in the panel: what it was asked and everything it did. */
@@ -767,7 +783,7 @@ function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) 
   };
   return (
     <>
-      <div className="psec">{t("panel.overview")}</div>
+      <div className="psec"><PanelLabel icon={Activity}>{t("panel.overview")}</PanelLabel></div>
       <div className="taskcard">
         <dl className="kv">
           <dt>{t("panel.status")}</dt>
@@ -794,12 +810,12 @@ function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) 
             <>
               <dt>{t("panel.mode")}</dt>
               <dd>
-                {modeLabel(agent.effectiveMode)}
+                <ModeIcon mode={agent.effectiveMode} size={15} />{modeLabel(agent.effectiveMode)}
                 {agent.effectiveMode === "host" && agent.modeUntil && <span className="small">{t("chat.modeUntil", { time: until(agent.modeUntil) }).replace(/^，/, "")}</span>}
               </dd>
               <dt>{t("panel.dir")}</dt>
               <dd className="mono ddpath" title={workspace}>
-                {midPath(shortPath(workspace))}
+                <Folder size={15} /><span>{midPath(shortPath(workspace))}</span>
               </dd>
             </>
           )}
@@ -814,19 +830,19 @@ function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) 
             <div className="acts">
               {busy && (
                 <button className="btn" type="button" onClick={() => act("stop")}>
-                  <Square size={12} />
+                  <Square size={14} />
                   {t("panel.stop")}
                 </button>
               )}
               {pause &&
                 (agent.paused ? (
                   <button className="btn" type="button" onClick={() => act("resume")}>
-                    <Play size={12} />
+                    <Play size={15} />
                     {t("panel.resume")}
                   </button>
                 ) : (
                   <button className="btn" type="button" onClick={() => act("pause")}>
-                    <Pause size={12} />
+                    <Pause size={15} />
                     {t("panel.pause")}
                   </button>
                 ))}
@@ -835,7 +851,7 @@ function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) 
         })()}
       </div>
       {(!chat || agent.queue.length > 0) && (
-        <div className="psec">{chat ? t("chat.queue", { n: agent.queue.length }) : t("panel.queue", { name: agent.name, n: agent.queue.length })}</div>
+        <div className="psec"><PanelLabel icon={ListOrdered}>{chat ? t("chat.queue", { n: agent.queue.length }) : t("panel.queue", { name: agent.name, n: agent.queue.length })}</PanelLabel></div>
       )}
       {chat && agent.queue.length === 0 ? null : agent.queue.length === 0 ? (
         <p className="small pn-m0">
@@ -865,7 +881,7 @@ function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) 
                   )
                 }
               >
-                <CornerDownRight size={13} />
+                <CornerDownRight size={16} />
               </button>
             )}
             <button className="ix" type="button" aria-label={t("panel.queueCancel")} title={t("panel.queueCancel")} onClick={() => cancel(q.id)}>

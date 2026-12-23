@@ -1,6 +1,7 @@
 import { FilterSearch } from "../../FilterSearch";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Database, PanelLeftClose, PanelLeftOpen, Plus } from "lucide-react";
+import { Database, Plus } from "lucide-react";
+import { SidebarIcon } from "../../SidebarIcon";
 import type { DataSourceDriver, DataSourceView } from "../../../api";
 import { t, type Key } from "../../../i18n";
 import { DriverBadge } from "../../DriverBadge";
@@ -86,7 +87,7 @@ export function Rail({
       <aside className="ds-rail collapsed" aria-label={t("ds.title")}>
         <div className="ds-rail-mini-head">
           <button type="button" className="ib" aria-label={t("ds.rail.expand")} title={t("ds.rail.expand")} aria-expanded={false} onClick={onToggleCollapsed}>
-            <PanelLeftOpen size={15} />
+            <SidebarIcon side="left" size={18} />
           </button>
           <button type="button" className="ib ds-mini-add" aria-label={t("ds.add")} title={t("ds.add")} onClick={onAdd}>
             <Plus size={15} />
@@ -127,7 +128,7 @@ export function Rail({
             <span className="ds-rail-add-t">{t("ds.addShort")}</span>
           </button>
           <button type="button" className="ib" aria-label={t("ds.rail.collapse")} title={t("ds.rail.collapse")} aria-expanded onClick={onToggleCollapsed}>
-            <PanelLeftClose size={15} />
+            <SidebarIcon side="left" size={18} open />
           </button>
         </div>
       </div>

@@ -11,9 +11,8 @@ import (
 	"github.com/hedeqiang/crewbase/core/agent"
 )
 
-// BindAgent attaches an agent to projectRoot, automatically allocating an
-// isolated git worktree when effective mode is "isolated" and projectRoot is a
-// git repository (ADR-0004).
+// BindAgent uses the selected project folder unless isolation was requested.
+// An existing implicit binding is only reused for its original project.
 func (s *Service) BindAgent(ctx context.Context, a *agent.Agent, projectRoot, wtMode string) error {
 	if !agent.ValidWorktreeMode(wtMode) {
 		return fmt.Errorf("unknown worktree mode %q", wtMode)
@@ -42,10 +41,9 @@ func (s *Service) BindAgent(ctx context.Context, a *agent.Agent, projectRoot, wt
 	if err != nil {
 		return err
 	}
-	curMode := cur
-	curMode.WorktreeMode = wtMode
-	if curMode.EffectiveWorktreeMode() == agent.WorktreeIsolated {
-		if cur.WorktreeID != "" && cur.ProjectRoot == cleanRoot {
+	reuse := cur.WorktreeID != "" && cur.ProjectRoot == cleanRoot
+	if wtMode == agent.WorktreeIsolated || wtMode == "" && reuse {
+		if reuse {
 			w, ok := s.Worktree(cur.WorktreeID)
 			if !ok || w.State != WTActive || w.Holder != a.ID() {
 				return errors.New("isolated worktree is no longer active")

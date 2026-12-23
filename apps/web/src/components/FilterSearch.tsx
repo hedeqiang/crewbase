@@ -17,7 +17,7 @@ export function FilterSearch({ className, label, value, onChange, onSubmit }: {
   };
   return (
     <div className={className}>
-      <Search size={14} aria-hidden />
+      <Search size={16} aria-hidden />
       <input ref={input} value={value} placeholder={label} aria-label={label} onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
           if (isComposing(e) || !value) return;
@@ -30,7 +30,7 @@ export function FilterSearch({ className, label, value, onChange, onSubmit }: {
           }
         }}
       />
-      {value && <button className="ix" type="button" aria-label={t("mc.clear")} onClick={clear}><X size={13} /></button>}
+      {value && <button className="ix" type="button" aria-label={t("mc.clear")} onClick={clear}><X size={14} /></button>}
     </div>
   );
 }

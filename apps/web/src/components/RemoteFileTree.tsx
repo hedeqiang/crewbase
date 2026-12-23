@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useEffectEvent, useState } from "react";
-import { ChevronRight } from "lucide-react";
-import { FileRow } from "./FileMenu";
+import { FileRow, FolderGlyph } from "./FileMenu";
 import { FileGlyph, FileName, treeIndent } from "../lib/fileicons";
 import { API } from "../api";
 import { t } from "../i18n";
@@ -64,7 +63,7 @@ export function RemoteFileTree({ path = "", depth = 0, ...props }: Props & { pat
         aria-expanded={entry.dir ? expanded : undefined} aria-current={entry.dir && tree.dir === child ? "true" : undefined}
         aria-label={entry.name} title={entry.dir ? child : child + "\n" + size}
         onClick={() => entry.dir ? onToggle(child) : onOpen(child)}>
-        {entry.dir ? <ChevronRight size={14} className="tree-chevron" /> : <FileGlyph path={child} />}
+        {entry.dir ? <FolderGlyph open={expanded} /> : <FileGlyph path={child} />}
         {entry.dir ? <span className="g">{entry.name}</span> : <FileName className="g" name={entry.name} />}
       </FileRow>
       {expanded && <RemoteFileTree {...props} path={child} depth={depth + 1} />}

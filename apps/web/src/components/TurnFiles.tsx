@@ -114,8 +114,8 @@ export function UndoTurnBtn({ agent, turn, ended, session, seq, inline }: { agen
   const title = sum.undone ? t("tf.undoneTitle", { n }) : t("tf.btnTitle", { n });
   return (
     <>
-      <button type="button" className={inline ? "linkbtn" : "ix mact" + (m.open ? " on" : "")} ref={m.ref} aria-label={title} title={title} disabled={busy} onClick={m.toggle}>
-        {inline ? t("verify.changes") : <FileDiffIcon size={14} />}
+      <button type="button" className={inline ? "linkbtn" : "linkbtn reply-receipt"} aria-expanded={m.open} ref={m.ref} aria-label={title} title={title} disabled={busy} onClick={m.toggle}>
+        {!inline && <FileDiffIcon size={14} />}{t("verify.changes")}
       </button>
       <Popover anchor={m.anchor} open={m.open} onClose={m.close} placement="top" width={420} className="tfpop">
         <div className="tfph">

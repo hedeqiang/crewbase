@@ -106,7 +106,14 @@ button { font: inherit; color: inherit; cursor: pointer; background: none; borde
 button:disabled { cursor: not-allowed; }
 input, textarea, select { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: inherit; }
-svg.lucide { flex: none; stroke-width: 1.75; }
+svg.lucide { flex: none; }
+/* Lucide scales its 24-unit stroke with the glyph. Give compact controls
+   a little more ink while preserving explicitly weighted artwork. */
+svg.lucide:where([stroke-width="2"]):where([width="11"], [width="12"], [width="13"], [width="14"]) { stroke-width: 2.2; }
+/* Text buttons carry a compact leading mark. Standalone actions and menu
+   icons need a larger silhouette, even when the nearby text is small. */
+.btn > svg.lucide { min-width: 14px; min-height: 14px; }
+:is(.ix, .ib, .mi, .search) > svg.lucide { min-width: 16px; min-height: 16px; }
 .mono { font-family: var(--mono); }
 code { font-family: var(--mono); font-size: .9em; }
 .small { font-size: var(--fs-12); color: var(--muted); }

@@ -1,5 +1,6 @@
 import "../styles/08d-hosts-members-board.css";
-import { Check, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, ListChecks, Loader2, OctagonAlert, PanelRight, X } from "lucide-react";
+import { Check, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, ListChecks, Loader2, OctagonAlert, X } from "lucide-react";
+import { SidebarIcon } from "./SidebarIcon";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { API, type BoardView, type TaskView } from "../api";
 import { t, type Key } from "../i18n";
@@ -123,7 +124,7 @@ export function TodoBar({ sessionId }: { sessionId: string }) {
             aria-label={t("todo.openBoard")}
             onClick={() => setState({ panelOpen: true, panelTab: "task" })}
           >
-            <PanelRight size={13} />
+            <SidebarIcon side="right" size={14} />
           </button>
           {allDone && (
             <button

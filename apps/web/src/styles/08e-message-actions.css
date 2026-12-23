@@ -1,10 +1,11 @@
 /* message actions: always visible on agent replies; hover/focus on user bubbles (always on touch) */
-.msgacts { display: flex; gap: 2px; margin-top: 4px; margin-left: -4px; transition: opacity var(--dur-fast); }
+.msgacts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-top: 4px; margin-left: -4px; transition: opacity var(--dur-fast); }
 .m-user .msgacts { justify-content: flex-end; margin: 3px -4px 0 0; opacity: 0; }
 .m-user:hover .msgacts, .m-user .msgacts:focus-within, .m-user .msgacts:has(.mact.on) { opacity: 1; }
 @media (hover: none) { .m-user .msgacts { opacity: 1; } }
-.mact { width: 26px; height: 26px; border-radius: var(--r-6); }
+.mact { width: 28px; height: 28px; border-radius: var(--r-8); }
 .mact.on { color: var(--accent-text); }
+.mact.on[aria-expanded="true"], .menu .mi.on[aria-checked="true"] { color: var(--accent-text); background: var(--accent-soft); }
 .topicact.on { background: var(--accent-soft); }
 .mact:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* per reply: model · speed, then tokens and cost of the whole turn */

@@ -1,8 +1,9 @@
-import { ListChecks, Settings2, Archive, ArrowUpToLine, Repeat, Bot, Check, Folder, FolderInput, FolderMinus, FolderPlus, Hash, MessageSquare, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { ListChecks, Settings2, Archive, ArrowUpToLine, Workflow, Bot, Check, Folder, FolderInput, FolderMinus, FolderPlus, Hash, MessageSquare, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { API, type AgentView, type SessionMeta } from "../api";
-import { t } from "../i18n";
+import { getLang, t } from "../i18n";
+import { api } from "../api/client";
 import { isComposing } from "../ime";
 import { chatTitle, isChat, newChat, openNewAgent, openNewChannel, openSession, forgetAgent, forgetSession, resync, toast, useFolders, useStore } from "../store";
 import { requestAutoDraft } from "./conversation/autoDraft";
@@ -157,13 +158,19 @@ export function RowMenuHost() {
         ) : (
           <>
             {tg.kind === "agent" && tg.agent.primary && <>
+              {desktopTier && !tg.agent.introducing && item(<MessageSquare size={15} />, t("primary.meet"), () => {
+                const session = tg.agent.session;
+                openSession(session);
+                void api("POST", "/api/primary", { action: "meet", session, language: getLang() })
+                  .catch((e) => toast(t("rm.failed", { error: errMsg(e) }), "error"));
+              })}
               {item(<ListChecks size={15} />, t("pilot.home"), () => setPanel("overview"))}
               {desktopTier && item(<Settings2 size={15} />, t("pilot.manage"), () => setPanel("settings"))}
               <div className="msep" />
             </>}
             {item(<Pencil size={15} />, t("rm.rename"), () => setDialog({ kind: "rename", target: tg }))}
             {!(tg.kind === "agent" && tg.agent.primary) && item(<FolderInput size={15} />, t("rm.move"), () => setDialog({ kind: "move", target: tg }))}
-            {item(<Repeat size={15} />, t("c2r.menu"), () => {
+            {item(<Workflow size={15} />, t("c2r.menu"), () => {
               const sid = tg.kind === "agent" ? tg.agent.session : tg.meta.id;
               if (!sid) return;
               openSession(sid);

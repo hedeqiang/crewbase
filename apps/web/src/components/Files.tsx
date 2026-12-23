@@ -1,11 +1,8 @@
 import "../styles/10-preview-files.css";
-import { FileList, FileRow } from "./FileMenu";
+import { FileList, FileRow, FolderGlyph } from "./FileMenu";
 import { Skeleton } from "./Skeleton";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AppWindow, BookCheck, ChevronDown, ChevronRight, ChevronUp, Columns2, Download, FileSearch, Files, GitBranch,
-  Pencil, RefreshCw, Rows3, Save, Undo2, WrapText, X,
-} from "lucide-react";
+import { BookCheck, ChevronDown, ChevronRight, ChevronUp, Columns2, Download, Eye, FileDiff as FileDiffIcon, FileSearch, Folder, GitBranch, Pencil, Play, RefreshCw, Rows3, Save, Undo2, WrapText, X } from "lucide-react";
 import { API, desktop, rawURL, useRawURL, type AgentView, type ChangesView, type FileChange, type FileContent, type FileDiff, type FileEntry, type Hunk } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
@@ -148,24 +145,24 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
       <div className="fxbar">
         <div className="seg fxseg" role="tablist">
           <button type="button" role="tab" aria-selected={view === "files"} onClick={() => void switchView("files")}>
-            {t("fx.files")}
+            <Folder size={15} />{t("fx.files")}
           </button>
           <button type="button" role="tab" aria-selected={view === "changes"} onClick={() => void switchView("changes")}>
-            {t("fx.changes")}
+            <FileDiffIcon size={15} />{t("fx.changes")}
             {n > 0 && <span className="fxn">{n}</span>}
           </button>
         </div>
         <span className="fxpath mono" title={agent.workspace}>
           {changes?.branch && (
             <span className="fxbranch">
-              <GitBranch size={12} />
+              <GitBranch size={15} />
               {changes.branch}
             </span>
           )}
           {shortPath(agent.workspace)}
         </span>
         <button className="ix" type="button" aria-label={t("files.refresh")} title={t("files.refresh")} onClick={() => void refresh()}>
-          <RefreshCw size={13} />
+          <RefreshCw size={16} />
         </button>
       </div>
       {view === "files" ? (
@@ -224,9 +221,9 @@ function Dir({ path, depth, ...props }: DirProps) {
           const st = status.get(p + "/");
           return (
             <Fragment key={p}>
-              <div className={"fxrow" + (e.index || e.project ? " pv" : "")}>
+              <div className="fxrow">
                 <FileRow path={p} className="file-row fxn2" type="button" title={p} style={pad} aria-expanded={tree.open.has(p)} aria-current={!sel && tree.dir === p} onClick={() => toggle(p)}>
-                  <ChevronRight size={14} className="tree-chevron" />
+                  <FolderGlyph open={tree.open.has(p)} />
                   <span className="g">{e.name}</span>
                   {st && <i className="fxdot" title={t("fx.hasChanges")} />}
                 </FileRow>
@@ -238,7 +235,7 @@ function Dir({ path, depth, ...props }: DirProps) {
         }
         const st = status.get(p);
         return (
-          <div key={p} className={"fxrow" + (HTML_RE.test(e.name) ? " pv" : "")}>
+          <div key={p} className="fxrow">
             <FileRow path={p} className="file-row fxn2 file" type="button" aria-current={sel === p} style={pad} onClick={() => onPick(p)} title={`${p}\n${sizeFmt(e.size)} · ${ago(e.modified)}`}>
               <FileGlyph path={p} />
               <FileName className={"g" + (st ? " st-" + st : "")} name={e.name} />
@@ -257,9 +254,8 @@ const STATUS_MARK: Record<string, string> = { added: "A", modified: "M", deleted
 /** 预览: opens an HTML file or a folder with index.html in the 预览 tab. */
 function PreviewBtn({ agentId, path }: { agentId: string; path: string }) {
   return (
-    <button className="tnpv" type="button" title={t("preview.inPanel")} onClick={() => void previewPath(agentId, path)}>
-      <AppWindow size={12} />
-      {t("preview.btn")}
+    <button className="ix" type="button" aria-label={t("preview.btn")} title={t("preview.inPanel")} onClick={() => void previewPath(agentId, path)}>
+      <Eye size={16} aria-hidden />
     </button>
   );
 }
@@ -278,8 +274,8 @@ function RunPreviewBtn({ agentId, path }: { agentId: string; path: string }) {
     }
   };
   return (
-    <button className="tnpv" type="button" title={t("preview.runTitle")} disabled={!agent || agent.kind === "chat"} onClick={() => void run()}>
-      <AppWindow size={12} />
+    <button className="btn ghost sm" type="button" title={t("preview.runTitle")} disabled={!agent || agent.kind === "chat"} onClick={() => void run()}>
+      <Play size={15} aria-hidden />
       {t("preview.run")}
     </button>
   );
@@ -392,7 +388,7 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
         <span className="sp" />
         {edit === null && text && !(md && rendered) && (
           <button className={"ix" + (wrap ? " on" : "")} type="button" aria-pressed={wrap} aria-label={t("fx.wrap")} title={t("fx.wrap")} onClick={() => setWrap(!wrap)}>
-            <WrapText size={13} />
+            <WrapText size={16} />
           </button>
         )}
         {edit === null && text && md && (f?.content ?? "").trim() && (
@@ -408,13 +404,13 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
         {edit === null ? (
           (text || creatable) && (
             <button className="ix" type="button" aria-label={t("files.edit")} title={t("files.edit")} disabled={saving} onClick={() => void beginEdit()}>
-              <Pencil size={13} />
+              <Pencil size={16} />
             </button>
           )
         ) : (
           <>
             <button className="btn pri sm" type="button" disabled={saving || !dirty} onClick={() => void save()}>
-              <Save size={12} />
+              <Save size={15} />
               {t("common.save")}
             </button>
             <button className="btn ghost sm" type="button" disabled={saving} onClick={async () => (!dirty || (await confirmDialog(t("files.discard")))) && setEdit(null)}>
@@ -425,22 +421,22 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
         {edit === null && HTML_RE.test(path) && <PreviewBtn agentId={agentId} path={path} />}
         {edit === null && onRevealTree && (
           <button className="ix" type="button" aria-label={t("fx.openInTree")} title={t("fx.openInTree")} onClick={onRevealTree}>
-            <Files size={15} />
+            <Folder size={16} />
           </button>
         )}
         {edit === null && onRefresh && (
           <button className="ix" type="button" aria-label={t("files.refresh")} title={t("files.refresh")} onClick={onRefresh}>
-            <RefreshCw size={13} />
+            <RefreshCw size={16} />
           </button>
         )}
         {edit === null && f && (
           <a className="ix" href={rawURL(agentId, path)} download={name} aria-label={t("files.download")} title={t("files.download")}>
-            <Download size={13} />
+            <Download size={16} />
           </a>
         )}
         {edit === null && onClose && (
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
-            <X size={13} />
+            <X size={16} />
           </button>
         )}
       </div>
@@ -481,7 +477,7 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
         <div className="fxmsg fxbin">
           <span className="small">{t("files.binary")}</span>
           <a className="btn sm" href={rawURL(agentId, path)} download={name}>
-            <Download size={12} />
+            <Download size={15} />
             {t("files.download")}
           </a>
         </div>
@@ -783,7 +779,7 @@ function CRow({ n, depth, cur, shut, toggle, pick, pub }: { n: CNode; depth: num
   return (
     <>
       <FileRow path={n.path} type="button" className="file-row fxcrow dir" style={pad} aria-expanded={open} onClick={() => toggle(n.path)} title={n.path}>
-        <ChevronRight size={14} className="tree-chevron" />
+        <FolderGlyph open={open} />
         <span className="g">{n.name}</span>
         <i className="fxdot" />
       </FileRow>
@@ -860,32 +856,32 @@ function DiffPane({ agentId, f, n, at, step, layout, setLayout, busy, onRevert, 
         {n > 1 && (
           <span className="fxnav">
             <button className="ix" type="button" aria-label={t("fx.prevFile")} title={t("fx.prevFile") + " (K)"} onClick={() => step(-1)}>
-              <ChevronUp size={14} />
+              <ChevronUp size={16} />
             </button>
             <span className="fxnavn">
               {at + 1}/{n}
             </span>
             <button className="ix" type="button" aria-label={t("fx.nextFile")} title={t("fx.nextFile") + " (J)"} onClick={() => step(1)}>
-              <ChevronDown size={14} />
+              <ChevronDown size={16} />
             </button>
           </span>
         )}
         <span className="seg fxmini" role="radiogroup" aria-label={t("fx.layout")}>
           <button type="button" aria-pressed={layout === "unified"} title={t("fx.unified")} aria-label={t("fx.unified")} onClick={() => setLayout("unified")}>
-            <Rows3 size={13} />
+            <Rows3 size={16} />
           </button>
           <button type="button" aria-pressed={layout === "split"} title={t("fx.split")} aria-label={t("fx.split")} onClick={() => setLayout("split")}>
-            <Columns2 size={13} />
+            <Columns2 size={16} />
           </button>
         </span>
         {f.status !== "deleted" && (
           <button className="ix" type="button" aria-label={t("fx.openFile")} title={t("fx.openFile")} onClick={onOpen}>
-            <FileSearch size={13} />
+            <FileSearch size={16} />
           </button>
         )}
         {f.status !== "deleted" && <PublishBtn agent={agentId} path={f.path} from={{ session }} compact={narrow} onPulled={() => setRev((r) => r + 1)} />}
         <button className="btn sm ghost fxrevert" type="button" disabled={busy} onClick={onRevert} title={t("fx.revertTitle")}>
-          <Undo2 size={12} />
+          <Undo2 size={15} />
           {t("fx.revert")}
         </button>
       </header>

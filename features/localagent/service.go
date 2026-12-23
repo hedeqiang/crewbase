@@ -180,7 +180,7 @@ func (s *Service) RunTurn(ctx context.Context, disp kernel.Dispatcher, a *agent.
 	}
 
 	spec := a.Spec()
-	if origin := a.OriginProjectDir(); origin != "" && spec.WorktreeMode != agent.WorktreeShared {
+	if origin := a.OriginProjectDir(); origin != "" && spec.EffectiveWorktreeMode() == agent.WorktreeIsolated {
 		if s.c == nil {
 			return agentloop.ExternalTurnResult{}, errors.New("工作树服务不可用")
 		}
@@ -188,11 +188,7 @@ func (s *Service) RunTurn(ctx context.Context, disp kernel.Dispatcher, a *agent.
 		if !ok {
 			return agentloop.ExternalTurnResult{}, errors.New("工作树服务不可用")
 		}
-		mode := spec.WorktreeMode
-		if spec.LocalAgent == "" && mode == "" {
-			mode = agent.WorktreeIsolated
-		}
-		if err := binder.BindAgent(ctx, a, origin, mode); err != nil {
+		if err := binder.BindAgent(ctx, a, origin, spec.WorktreeMode); err != nil {
 			return agentloop.ExternalTurnResult{}, fmt.Errorf("无法隔离工作目录：%w", err)
 		}
 	}

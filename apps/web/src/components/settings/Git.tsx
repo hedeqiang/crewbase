@@ -17,7 +17,7 @@ import { SettingsLoading } from "./SettingsLoading";
 import { errMsg } from "../../lib/errors";
 
 const errOf = errMsg;
-const ISO: GitSettings["isolation"][] = ["worktree-on-write", "isolated-worktree", "shared"];
+const ISO: GitSettings["isolation"][] = ["shared", "worktree-on-write", "isolated-worktree"];
 
 export function GitPage() {
   const agents = useStore((x) => x.agents);

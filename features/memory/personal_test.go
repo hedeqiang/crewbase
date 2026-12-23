@@ -135,6 +135,47 @@ func personalAPI(t *testing.T, e *env) func(any, int) []shelf {
 	}
 }
 
+func TestCompanionSuggestionsAreExtractiveAndPrivate(t *testing.T) {
+	e, ad := personalEnv(t, t.TempDir())
+	a, err := e.agents.Create(agent.Spec{Name: "Companion", Primary: true, Owner: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := personalAPI(t, e)
+	notes := kernel.Use[interface {
+		SuggestPersonal(agent.Input, string, string) bool
+	}](e.h.Root(), agentloop.PrivateContextKey)
+	agentloop.TurnStarted.Listen(e.h.Root(), func(ev agentloop.TurnStartEvent) {
+		if notes.SuggestPersonal(ev.Input, "fabricated", "made up") {
+			t.Error("accepted invented personal data")
+		}
+		notes.SuggestPersonal(ev.Input, "小溪", "结论放前面")
+	})
+	in := agent.Input{Personal: a.PersonalAudience("desktop", "owner"), Text: "小溪"}
+	personalTurn(t, a, ad, in)
+	in.OwnerConfirmed = true
+	for _, msg := range []string{"小溪，不要保存", "叫我小溪，不要记录，你呢？", "小溪是谁？", "如果我叫小溪，你叫什么？"} {
+		in.Text = msg
+		personalTurn(t, a, ad, in)
+		if got := call(nil, 200)[0].Items; len(got) != 0 {
+			t.Fatal("learned without authorization", got)
+		}
+	}
+	for _, msg := range []string{"叫我小溪，你呢？", "小溪", "叫我小溪，给自己取个名字吧"} {
+		in.Text = msg
+		personalTurn(t, a, ad, in)
+		if got := call(nil, 200)[0].Items; len(got) != 1 || got[0].Text != "叫我小溪" {
+			t.Fatal("wrong nickname record", got)
+		}
+	}
+	v := call(nil, 200)[0]
+	call(map[string]any{"agent": a.ID(), "action": "pause", "revision": v.Revision}, 200)
+	in.Text = "结论放前面"
+	if strings.Contains(personalTurn(t, a, ad, in), "小溪") || len(call(nil, 200)[0].Items) != 1 {
+		t.Fatal("paused memory was read or updated")
+	}
+}
+
 func TestPersonalControlsHoldAcrossRestart(t *testing.T) {
 	root := t.TempDir()
 	e, ad := personalEnv(t, root)

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Maximize2, PanelRight, RotateCw } from "lucide-react";
+import { ExternalLink, Maximize2, RotateCw } from "lucide-react";
+import { SidebarIcon } from "./SidebarIcon";
 import { API, type PageShown } from "../api";
 import { t } from "../i18n";
 import { openPreview } from "../store";
@@ -78,7 +79,7 @@ export function PageCard({ p, session }: { p: PageShown; session: string }) {
           <Maximize2 size={13} />
         </button>
         <button type="button" className="ix" title={t("page.panel")} aria-label={t("page.panel")} onClick={toPanel}>
-          <PanelRight size={13} />
+          <SidebarIcon side="right" size={14} />
         </button>
         <a className="ix" href={safeUrl || undefined} target="_blank" rel="noreferrer noopener" title={t("page.browser")} aria-label={t("page.browser")}>
           <ExternalLink size={13} />

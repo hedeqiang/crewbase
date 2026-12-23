@@ -134,10 +134,9 @@ select.fi.sm {
 .cbtn.rec { color: var(--danger-text); background: var(--danger-soft); border-color: transparent; animation: recpulse 1.4s ease-in-out infinite; }
 @keyframes recpulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .cbtn.rec { animation: none; } }
-.mact.c2r-btn.on { color: var(--accent-text); background: var(--accent-soft); }
 
-.linkbtn.pm-receipt { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: var(--fs-12); padding: 6px 0; }
-.linkbtn.pm-receipt:hover { color: var(--accent); }
+.linkbtn.reply-receipt { display: inline-flex; margin-right: 10px; align-items: center; gap: 5px; color: var(--muted); font-size: var(--fs-12); padding: 6px 0; }
+.linkbtn.reply-receipt:hover { color: var(--accent); }
 .dngt { color: var(--danger-text); }
 
 /* Rows and switches are also used outside Settings. */

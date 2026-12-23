@@ -43,10 +43,10 @@ export default function RemoteChanges({ remote, session }: { remote: Remote; ses
 
   return <section className="ssh-changes">
     <div className="ssh-path">
-      <GitBranch size={15} />
+      <GitBranch size={16} />
       <bdi dir="ltr">{remote.address} · {remote.dir}</bdi>
       <button type="button" className="btn" disabled={loading || !!remote.state} onClick={load}>
-        {loading ? <span className="spin sm" /> : <RefreshCw size={14} />}
+        {loading ? <span className="spin sm" /> : <RefreshCw size={16} />}
         {t(changes ? "git.refresh" : "run.gitChanges")}
       </button>
     </div>

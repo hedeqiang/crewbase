@@ -140,11 +140,35 @@ func (r *rig) write(t *testing.T, who, path, content string) error {
 	return err
 }
 
+func TestSubAgentsShareCheckoutByDefault(t *testing.T) {
+	t.Parallel()
+	r := setup(t)
+	if got := r.s.st.settings().Isolation; got != vcs.IsolateShared {
+		t.Fatalf("default isolation = %q", got)
+	}
+	for _, mode := range []string{agent.ModeReadOnly, agent.ModeSandbox, agent.ModeAsk, agent.ModeHost} {
+		a, ok := vcs.AllocateWorkspace.Run(r.h.Root(), context.Background(), vcs.AllocateRequest{
+			Parent: "lead", Child: "lead-sub-1", Workspace: r.repo, Mode: mode,
+		})
+		if !ok || a.Dir != r.repo || a.Worktree != "" || a.Branch != "" || a.Release != nil {
+			t.Fatalf("default allocation for %s: %+v", mode, a)
+		}
+	}
+	if got := r.s.Worktrees("", true); len(got) != 0 {
+		t.Fatalf("unexpected worktrees: %+v", got)
+	}
+}
+
 func TestSubAgentsGetWorktreesAndReviewFlow(t *testing.T) {
 	t.Parallel()
 	r := setup(t)
 	ctx := context.Background()
 	lead, _ := r.agents.Get("lead")
+	settings := DefaultSettings()
+	settings.Isolation = vcs.IsolateOnWrite
+	if _, err := r.s.SetSettings(settings); err != nil {
+		t.Fatal(err)
+	}
 
 	// two sub-agents that may write: a worktree each, in parallel
 	c1, c2 := r.child(t, "lead-sub-1"), r.child(t, "lead-sub-2")

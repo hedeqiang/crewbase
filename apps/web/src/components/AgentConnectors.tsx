@@ -4,6 +4,7 @@
 // sent to the model. Built-in tools are never affected.
 import { useEffect, useState } from "react";
 import { Plug } from "lucide-react";
+import { PanelLabel } from "./PanelLabel";
 import { API, teamOf, type AgentView, type ConnectorInfo } from "../api";
 import { t } from "../i18n";
 import { openSettings, setState, toast, toastError, useStore } from "../store";
@@ -56,7 +57,7 @@ export function AgentConnectors({ agent }: { agent: AgentView }) {
   return (
     <>
       <div className="psec" id="agent-connectors">
-        {t("panel.connectors")}
+        <PanelLabel icon={Plug}>{t("panel.connectors")}</PanelLabel>
       </div>
       {reach.length === 0 ? (
         <div className="small">
@@ -77,7 +78,7 @@ export function AgentConnectors({ agent }: { agent: AgentView }) {
           <div className="tglist">
             {reach.map((c) => (
               <div className="tgrow" key={c.name}>
-                <Plug size={14} className="muted" />
+                <Plug size={16} className="muted" />
                 <span className="g">
                   <b>{c.label || c.name}</b>
                   <span>{t("ext.toolsN", { n: c.tools })}</span>

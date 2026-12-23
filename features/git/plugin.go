@@ -26,7 +26,7 @@ var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/git",
 	Inject:      []string{agent.ServiceKey, tools.ServiceKey},
 	Optional:    []string{vcs.ServiceKey, audit.ServiceKey},
-	Description: "Git for agents working side by side: a worktree per sub-agent, freeze locks, local code review with rounds, merge previews and approved pushes.",
+	Description: "Git for agents working side by side: optional worktrees, freeze locks, local code review with rounds, merge previews and approved pushes.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {

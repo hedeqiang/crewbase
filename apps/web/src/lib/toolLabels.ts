@@ -5,6 +5,7 @@ import type { Key } from "../i18n.catalog";
 export const TOOL_LABELS: Record<string, Key> = {
   delegate: "tool.delegate",
   coordinate: "tool.coordinate",
+  personalize: "tool.personalize",
   handover: "tool.handover",
   wait_for_member: "tool.waitMember",
   primary_overview: "tool.overview",

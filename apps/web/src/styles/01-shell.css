@@ -10,8 +10,9 @@
 .nodrag, .chead button, .chead a, .lbar button, .ptabs button, .snav button, .snav input, .snav label, .vh button, .vh input, .vh select, .vh label, .vh a { --app-region: no-drag; -webkit-app-region: no-drag; }
 .app { height: 100%; display: flex; flex-direction: column; background: var(--surface); position: relative; }
 .ib { width: 28px; height: 28px; border-radius: var(--r-8); display: grid; place-items: center; color: var(--text2); flex: none; }
+:where(.chead, .lbar, .vh, .lfoot) .ib { width: 32px; height: 32px; }
 .ib:hover { background: var(--hover); color: var(--text); }
-.ib[aria-pressed="true"] { color: var(--text); }
+.ib[aria-pressed="true"], .ib[aria-expanded="true"] { color: var(--text); }
 .ib:disabled { opacity: .35; }
 .ib:disabled:hover { background: none; }
 .ib.bordered { width: 32px; height: 32px; border: 1px solid var(--border2); background: var(--surface); }
@@ -28,6 +29,9 @@
 
 /* conversation header (top strip of the main column) */
 .chead { height: var(--tbh); flex: none; display: flex; align-items: center; gap: 8px; padding: 0 calc(12px + var(--inset-r)) 0 16px; border-bottom: 1px solid var(--border); min-width: 0; user-select: none; }
+/* Keep the same focused button at the window edge over the panel tabs.
+   Its vertical position still follows the header, including safe-area padding. */
+.inner:not(.nopanel) .panel-toggle { position: absolute; right: calc(12px + var(--inset-r)); z-index: calc(var(--z-panel) + 1); }
 .inner:not(.nopanel) .chead { padding-right: 12px; }
 .inner.nolist .chead { padding-left: calc(12px + var(--inset-l)); }
 .chead .lt { display: none; margin-right: 2px; }
@@ -161,6 +165,7 @@ input.mename { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px
    opened in the main column instead of inside settings */
 .ldesk { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-top: 1px solid var(--border); }
 .ldesk .dk { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-radius: var(--r-8); font-size: var(--fs-13); color: var(--text2); text-align: left; width: 100%; border: 1px solid transparent; }
+.ldesk .dk > svg.lucide { width: 18px; height: 18px; }
 .ldesk .dk:hover { background: var(--hover); color: var(--text); }
 .ldesk .dk[aria-current="true"] { background: var(--row-active); color: var(--text); font-weight: 500; border-color: var(--border); }
 .ldesk .dk .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

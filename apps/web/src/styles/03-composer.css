@@ -42,7 +42,7 @@
 .cbtn > svg.lucide:last-child:not(:first-child) { color: var(--muted); }
 .cbtn .lbl { overflow: hidden; text-overflow: ellipsis; }
 .cbtn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.cbtn.round { width: 30px; padding: 0; justify-content: center; flex: none; }
+.cbtn.round { width: 32px; height: 32px; padding: 0; justify-content: center; flex: none; }
 .cbtn.envchip, .cbtn.cmodel { border-color: transparent; }
 .cbtn.envchip { color: var(--text2); }
 .cbtn.goalbtn.on { background: var(--accent-soft); color: var(--accent-text); }

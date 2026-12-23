@@ -2,6 +2,7 @@ import "../styles/22c-memory-profile.css";
 import "../styles/25-autonomy.css";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Brain, CheckCircle2, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardList, Cpu, FileText, Flag, Layers, MessageSquare, Pencil, RefreshCw, Search, SlidersHorizontal, Sparkles, StickyNote, Trash2, Users, X, Zap } from "lucide-react";
+import { PanelLabel } from "./PanelLabel";
 import { API, MemAPI, desktop, type AgentView, type HybridMemoryHit, type LibItem, type MemEntry, type MemList, type SemanticInfo, type SemanticTestResult } from "../api";
 import { ago } from "../format";
 import { t, type Key, uiLocale } from "../i18n";
@@ -1395,7 +1396,7 @@ export function AgentMemories({ agent }: { agent: AgentView }) {
     <>
       {personal && (
         <div className="psec apf-sech">
-          <span>{t("pm.personal")} <span className="pn-sech">{t("memp.n", { n: personal.count })}</span>
+          <span><PanelLabel icon={Users}>{t("pm.personal")}</PanelLabel> <span className="pn-sech">{t("memp.n", { n: personal.count })}</span>
             {personal.shared ? " · " + t("pm.shared") : personal.paused ? " · " + t("pm.paused") : ""}
           </span>
           <button className="linkbtn" type="button" onClick={() => openDesk("memory", { agent: agent.id })}>
@@ -1405,7 +1406,7 @@ export function AgentMemories({ agent }: { agent: AgentView }) {
       )}
       <div className="psec apf-sech">
         <span>
-          {t("memp.agentSec")} <span className="pn-sech">{list.length ? t("memp.n", { n: list.length }) : ""}</span>
+          <PanelLabel icon={Brain}>{t("memp.agentSec")}</PanelLabel> <span className="pn-sech">{list.length ? t("memp.n", { n: list.length }) : ""}</span>
         </span>
         <button className="linkbtn" type="button" onClick={() => openMemory(agent.id)}>
           {t("memp.openAll")}

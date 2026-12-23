@@ -7,7 +7,8 @@ import "../styles/07e-settings-extras.css";
 import { Skeleton } from "./Skeleton";
 import { Suspense, useState } from "react";
 import { lazyRetry } from "../lib/chunks";
-import { AlarmClock, ChevronRight, MessageSquare, Pencil, Play, Trash, X } from "lucide-react";
+import { AlarmClock, Bell, BellRing, CalendarClock, ChevronRight, MessageSquarePlus, Pencil, Play, Trash2, Workflow, X } from "lucide-react";
+import { PanelLabel } from "./PanelLabel";
 import { API, type AgentView, type Followup, type Routine } from "../api";
 import { t, uiLocale } from "../i18n";
 import { ago, modeLabel, until } from "../format";
@@ -85,7 +86,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
   return (
     <div className="sched">
       <div className="psec2">
-        <span>{t("auto.routines")}</span>
+        <PanelLabel icon={CalendarClock}>{t("auto.routines")}</PanelLabel>
       </div>
       {secret && (
         <div className="box rulenote warnbox">
@@ -95,7 +96,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
             <span className="small">{t("auto.secretNote")}</span>
           </div>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={() => setSecret(null)}>
-            <X size={13} />
+            <X size={16} />
           </button>
         </div>
       )}
@@ -124,7 +125,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
             <div className={"rcard" + (r.enabled ? "" : " off")} key={r.id}>
               <div className="rch">
                 <span className="schedic">
-                  <AlarmClock size={14} />
+                  <AlarmClock size={17} />
                 </span>
                 <div className="g">
                   <b title={r.name}>{r.name}</b>
@@ -159,21 +160,21 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
               </div>
               <div className="acts sm">
                 <button className="btn" type="button" disabled={!!busy} onClick={() => void runNow(r)}>
-                  <Play size={12} />
+                  <Play size={15} />
                   {t("auto.runNow")}
                 </button>
                 <button className="btn ghost" type="button" aria-expanded={open === r.id} onClick={() => setOpen(open === r.id ? null : r.id)}>
-                  <ChevronRight size={12} className="chv" />
+                  <ChevronRight size={14} className="chv" />
                   {t("auto.runs")}
                 </button>
                 <span className="sp" />
                 {manage && (
                   <>
                     <button className="ix" type="button" disabled={!!busy} aria-label={t("auto.edit")} title={t("auto.edit")} onClick={() => setEdit(r)}>
-                      <Pencil size={13} />
+                      <Pencil size={16} />
                     </button>
                     <button className="ix" type="button" disabled={!!busy} aria-label={t("common.delete")} title={t("common.delete")} onClick={() => void del(r)}>
-                      <Trash size={13} />
+                      <Trash2 size={16} />
                     </button>
                   </>
                 )}
@@ -189,7 +190,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
       )}
 
       <div className="psec2">
-        <span>{t("sched.followups")}</span>
+        <PanelLabel icon={BellRing}>{t("sched.followups")}</PanelLabel>
       </div>
       {followups === null ? null : followups.length === 0 ? (
         <p className="small schedempty">{t("sched.noFollowups", { name: agent.name })}</p>
@@ -197,7 +198,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
         followups.map((f) => (
           <div className="qi" key={f.id}>
             <span className="n">
-              <AlarmClock size={12} />
+              <Bell size={15} />
             </span>
             <span className="g">
               <span className="qt">{f.note}</span>
@@ -206,7 +207,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
               </span>
             </span>
             <button className="ix" type="button" disabled={!!busy} aria-label={t("fu.cancel")} title={t("fu.cancel")} onClick={() => void cancelFollowup(f)}>
-              <X size={13} />
+              <X size={16} />
             </button>
           </div>
         ))
@@ -215,7 +216,7 @@ export function ScheduleTab({ agent, data }: { agent: AgentView; data: ScheduleD
       {routines !== null && routines.length > 0 && !edit && <SetupHint name={agent.name} more />}
       {manage ? (
         <button className="linkbtn schedall" type="button" onClick={() => openDesk("auto")}>
-          {t("sched.all")}
+          <Workflow size={15} />{t("sched.all")}
         </button>
       ) : (
         <p className="small muted schedall">{t("aprx.schedOnDesktop")}</p>
@@ -240,7 +241,7 @@ function SetupHint({ name, more = false }: { name: string; more?: boolean }) {
   return (
     <div className={"schedhint" + (more ? " more" : "")}>
       <span className="g">
-        <MessageSquare size={14} />
+        <MessageSquarePlus size={17} />
         {more ? t("sched.askMore", { name }) : t("sched.ask", { name })}
       </span>
     </div>

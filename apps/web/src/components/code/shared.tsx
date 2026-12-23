@@ -92,7 +92,7 @@ export function MergeOptions<T extends string>({ value, options, onChange }: {
         <select value={value} aria-label={t("git.strategy")} onChange={(e) => onChange(e.target.value as T)}>
           {options.map((o) => <option key={o.value} value={o.value} disabled={o.disabled}>{o.label}</option>)}
         </select>
-        <ChevronDown size={13} />
+        <ChevronDown size={14} />
       </label>
     </>
   );
@@ -103,7 +103,7 @@ export function BranchFlow({ head, base }: { head: string; base: string }) {
   return (
     <span className="cdflow mono" title={head + " → " + base}>
       <span>{head}</span>
-      <ArrowRight size={12} />
+      <ArrowRight size={14} />
       <span>{base}</span>
     </span>
   );

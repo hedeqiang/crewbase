@@ -26,7 +26,7 @@ export function Fold({ icon, title, hint, hot, children, open, onToggle }: {
         <span className="cdfoldt">{title}</span>
         {hint && <span className={"cdfoldn small" + (hot ? " hot" : "")}>{hint}</span>}
         <span className="sp" />
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
       {open && <div className="cdfoldb">{children}</div>}
     </section>
@@ -50,7 +50,7 @@ export function TeamFold({ agent, view, reviews, reload, onReview, showAll, setS
   if (!parts.length && reviews.length) parts.push(t("code.team.reviews", { n: reviews.length }));
   const title = parts.length ? parts.join(" · ") : t("code.team.none");
   return (
-    <Fold icon={<Users size={13} />} title={title} hint={waiting ? t("code.team.waiting", { n: waiting }) : undefined} hot={waiting > 0} open={open} onToggle={() => setOpen(!open)}>
+    <Fold icon={<Users size={16} />} title={title} hint={waiting ? t("code.team.waiting", { n: waiting }) : undefined} hot={waiting > 0} open={open} onToggle={() => setOpen(!open)}>
       <Worktrees agent={agent} view={view} reload={reload} onReview={onReview} />
       {reviews.filter((r) => !r.worktree || !all.some((w) => w.id === r.worktree && w.state === "active")).length > 0 && (
         <div className="cdgroup">
@@ -89,7 +89,7 @@ function Worktrees({ agent, view, reload, onReview }: { agent: AgentView; view: 
       <div className="cdgrouph small">
         <span className="g">{t("git.wtIntro")}</span>
         <button type="button" className="gxga" aria-expanded={form} onClick={() => setForm(!form)}>
-          <Plus size={11} />
+          <Plus size={15} />
           {t("git.newWorktree")}
         </button>
       </div>
@@ -119,7 +119,7 @@ function Worktrees({ agent, view, reload, onReview }: { agent: AgentView; view: 
         list.map((w) => (
           <article key={w.id} className={"gxwt" + (w.state !== "active" ? " gone" : "")}>
             <div className="gxwth">
-              <GitBranch size={13} />
+              <GitBranch size={16} />
               <b className="mono" title={w.path}>{w.branch}</b>
               {w.pr ? <span className="prtag">#{w.pr}</span> : null}
               {w.untrusted && <span className="prtag fork" title={t("pr.forkNote")}>{t("pr.untrusted")}</span>}
@@ -133,8 +133,8 @@ function Worktrees({ agent, view, reload, onReview }: { agent: AgentView; view: 
             {w.task && <p className="gxwtt">{w.task.replace(/\[Workspace\][^\n]*\n*/g, "").replace(/[*#`>|]+/g, "").replace(/\s+/g, " ").trim()}</p>}
             {w.state === "active" && (
               <div className="gxwts2 small">
-                <span><GitCommitHorizontal size={12} />{t("git.nCommits", { n: w.ahead })}</span>
-                <span className={(w.status?.files.length ?? 0) > 0 ? "warn" : ""}><CircleDot size={11} />{t("git.nChanged", { n: w.status?.files.length ?? 0 })}</span>
+                <span><GitCommitHorizontal size={16} />{t("git.nCommits", { n: w.ahead })}</span>
+                <span className={(w.status?.files.length ?? 0) > 0 ? "warn" : ""}><CircleDot size={13} />{t("git.nChanged", { n: w.status?.files.length ?? 0 })}</span>
                 {w.behind > 0 && <span>{t("git.behindBase", { n: w.behind, base: w.base })}</span>}
               </div>
             )}
@@ -143,26 +143,26 @@ function Worktrees({ agent, view, reload, onReview }: { agent: AgentView; view: 
               <div className="gxwta">
                 {(w.status?.files.length ?? 0) > 0 && (
                   <button type="button" className="btn sm ghost" aria-expanded={peek === w.id} onClick={() => setPeek(peek === w.id ? null : w.id)}>
-                    {peek === w.id ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                    {peek === w.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     {t("git.viewChanges")}
                   </button>
                 )}
                 {w.review ? (
                   <button type="button" className="btn sm ghost" onClick={() => onReview(w.review!)}>
-                    <GitPullRequest size={12} />
+                    <GitPullRequest size={16} />
                     {t("git.openReview")}
                   </button>
                 ) : (
                   w.ahead > 0 && (
                     <button type="button" className="btn sm" disabled={busy} onClick={() => void openReview(w)}>
-                      <GitPullRequest size={12} />
+                      <GitPullRequest size={16} />
                       {t("git.startReview")}
                     </button>
                   )
                 )}
                 <span className="sp" />
                 <button type="button" className="ix dng" aria-label={t("git.remove")} title={t("git.remove")} disabled={busy} onClick={() => void remove(w)}>
-                  <Trash2 size={13} />
+                  <Trash2 size={16} />
                 </button>
               </div>
             )}
@@ -213,7 +213,7 @@ function Locks({ agent, locks, reload }: { agent: AgentView; locks: GitLock[]; r
       <div className="cdgrouph small">
         <span className="g">{t("code.locksTitle")}</span>
         <button type="button" className="gxga" aria-expanded={form} onClick={() => setForm(!form)}>
-          <Lock size={11} />
+          <Lock size={14} />
           {t("git.lock")}
         </button>
       </div>
@@ -231,7 +231,7 @@ function Locks({ agent, locks, reload }: { agent: AgentView; locks: GitLock[]; r
             <span className="sp" />
             <button type="button" className="btn sm ghost" onClick={() => setForm(false)}>{t("common.cancel")}</button>
             <button type="button" className="btn sm pri" disabled={busy || !path.trim()} onClick={() => void add()}>
-              <Lock size={12} />
+              <Lock size={14} />
               {t("git.lock")}
             </button>
           </div>
@@ -242,7 +242,7 @@ function Locks({ agent, locks, reload }: { agent: AgentView; locks: GitLock[]; r
       ) : (
         locks.map((l) => (
           <div key={l.id} className="gxlock">
-            <Lock size={13} />
+            <Lock size={14} />
             <div className="g">
               <span className="mono" title={l.path}>{l.path}{l.start ? `:${l.start}–${l.end}` : ""}</span>
               <span className="small muted">
@@ -273,7 +273,7 @@ interface OtherPRsProps {
 export function OtherPRsFold(props: OtherPRsProps) {
   const [open, setOpen] = useState(false);
   return (
-    <Fold icon={<GitPullRequest size={13} />} title={t("code.otherPRs")} open={open} onToggle={() => setOpen(!open)}>
+    <Fold icon={<GitPullRequest size={16} />} title={t("code.otherPRs")} open={open} onToggle={() => setOpen(!open)}>
       <PRList {...props} />
     </Fold>
   );
@@ -324,7 +324,7 @@ function PRList({ agent, mine, onReview, revision }: OtherPRsProps) {
         </span>
       </div>
       {err ? (
-        <p className="cderr small"><ShieldAlert size={12} /> {err}</p>
+        <p className="cderr small"><ShieldAlert size={15} /> {err}</p>
       ) : !list ? (
         <Skeleton kind="rows" n={2} />
       ) : list.length === 0 ? (
@@ -367,7 +367,7 @@ export function LogFold({ log }: { log: GitCommit[] }) {
   const [open, setOpen] = useState(false);
   if (log.length === 0) return null;
   return (
-    <Fold icon={<History size={13} />} title={t("git.recent")} hint={log[0].subject} open={open} onToggle={() => setOpen(!open)}>
+    <Fold icon={<History size={16} />} title={t("git.recent")} hint={log[0].subject} open={open} onToggle={() => setOpen(!open)}>
       <div className="cdgroup">
         {log.map((c) => (
           <div key={c.hash} className="gxlogi">

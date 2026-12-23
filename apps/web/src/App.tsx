@@ -113,8 +113,9 @@ function start() {
 
 function Shell() {
   const view = useStore((s) => s.view);
-  const listOpen = useStore((s) => s.listOpen);
-  const panelOpen = useStore((s) => s.panelOpen);
+  // Wait for the initial chat route before showing either sidebar.
+  const listOpen = useStore((s) => s.listOpen && (s.routed || s.view !== "chat"));
+  const panelOpen = useStore((s) => s.panelOpen && s.routed);
   const connected = useStore((s) => s.connected);
   const current = useStore((s) => s.current);
   // a boolean, so the shell does not re-render on every agent/session change
@@ -265,7 +266,7 @@ function Shell() {
               </ErrorBoundary>
             ) : (
               <div className="center">
-                <ConvHeader draftColor={draft.color} draftShape={draft.shape} draftFace={draft.face} draftLook={draft} />
+                <ConvHeader panelVisible={showPanel} draftColor={draft.color} draftShape={draft.shape} draftFace={draft.face} draftLook={draft} />
                 <ErrorBoundary resetKey={view === "newAgent" ? view : current}>
                   {view === "newAgent" ? (
                     <Suspense fallback={<div className="main"><div className="vb"><Skeleton /></div></div>}>

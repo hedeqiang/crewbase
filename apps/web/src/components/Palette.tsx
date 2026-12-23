@@ -3,7 +3,8 @@ import { leaveEditor } from "../lib/editorGuard";
 import { keyLabel } from "../shortcuts";
 import { isComposing } from "../ime";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bot, Hash, ListChecks, Monitor, PanelRight, Search, Shield, Square, SunMoon, MessageSquare } from "lucide-react";
+import { Bot, Hash, ListChecks, Monitor, Search, Shield, Square, SunMoon, MessageSquare } from "lucide-react";
+import { SidebarIcon } from "./SidebarIcon";
 import { API, type SearchHit } from "../api";
 import { t, type Key } from "../i18n";
 import { ago, modeLabel } from "../format";
@@ -112,7 +113,7 @@ function PaletteInner() {
     it.push({ group: t("pal.commands"), icon: <Bot size={16} />, title: t("pal.cmd.newAgent"), sub: keyLabel("newAgent"), run: () => openNewAgent() });
     const nextTheme = theme === "system" ? "light" : theme === "light" ? "dark" : "system";
     it.push({ group: t("pal.commands"), staysInView: true, icon: <SunMoon size={16} />, title: t("pal.cmd.theme", { theme: t(`theme.${nextTheme}`) }), run: () => setTheme(nextTheme) });
-    it.push({ group: t("pal.commands"), icon: <PanelRight size={16} />, title: t("pal.cmd.panel"), run: () => setState((s) => ({ panelOpen: !s.panelOpen, view: "chat" })) });
+    it.push({ group: t("pal.commands"), icon: <SidebarIcon side="right" size={16} />, title: t("pal.cmd.panel"), run: () => setState((s) => ({ panelOpen: !s.panelOpen, view: "chat" })) });
     if (cur) {
       for (const m of ["ask", "sandbox", "host"] as const)
         if (m !== cur.effectiveMode)

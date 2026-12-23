@@ -4,7 +4,7 @@
 // for the agent.
 
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, MessageSquare, Minus, Plus, Undo2 } from "lucide-react";
+import { CheckCheck, ChevronDown, ChevronRight, MessageSquare, Minus, Plus, Undo2 } from "lucide-react";
 import { API, type AgentView, type GitComment, type GitFileDiff, type GitHunk } from "../../api";
 import { t } from "../../i18n";
 import { toastError, useStore } from "../../store";
@@ -82,14 +82,14 @@ export function Changes({ agent, worktree, diffs, reload, notes, title }: {
       <div key={k} className={"gxfile" + (isOpen ? " open" : "")}>
         <div className="gxfrow">
           <button type="button" className="gxfmain" title={f.path} onClick={() => toggle(k)} aria-expanded={isOpen}>
-            {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            {isOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
             <FileGlyph path={f.path} />
             <FileName className={"gxfname st-" + f.status} name={name} />
             {dir && <MidPath path={dir} className="gxfdir" />}
             <span className="sp" />
             {cms.length > 0 && (
               <span className="gxcmc on" title={t("code.notesOnFile", { n: cms.length })}>
-                <MessageSquare size={11} />
+                <MessageSquare size={14} />
                 {cms.length}
               </span>
             )}
@@ -105,15 +105,15 @@ export function Changes({ agent, worktree, diffs, reload, notes, title }: {
             {side === "work" ? (
               <>
                 <button type="button" className="ix dng" title={t("git.discard")} aria-label={t("git.discard")} disabled={busy} onClick={() => void discard([f.path])}>
-                  <Undo2 size={12} />
+                  <Undo2 size={16} />
                 </button>
                 <button type="button" className="ix" title={t("git.stage")} aria-label={t("git.stage")} disabled={busy} onClick={() => void files([f.path], "stage")}>
-                  <Plus size={13} />
+                  <Plus size={17} />
                 </button>
               </>
             ) : (
               <button type="button" className="ix" title={t("git.unstage")} aria-label={t("git.unstage")} disabled={busy} onClick={() => void files([f.path], "unstage")}>
-                <Minus size={13} />
+                <Minus size={17} />
               </button>
             )}
           </span>
@@ -136,18 +136,18 @@ export function Changes({ agent, worktree, diffs, reload, notes, title }: {
                   <span className="gxhbar">
                     <button type="button" className="gxha dng" disabled={busy}
                       onClick={async () => (await confirmDialog({ text: t("git.discardHunkQ"), ok: t("git.discard"), danger: true })) && hunk(f.path, h, "discard")}>
-                      <Undo2 size={11} />
+                      <Undo2 size={14} />
                       {t("git.discardHunk")}
                     </button>
                     <button type="button" className="gxha" disabled={busy} onClick={() => void hunk(f.path, h, "stage")}>
-                      <Plus size={11} />
+                      <Plus size={14} />
                       {t("git.stageHunk")}
                     </button>
                   </span>
                 ) : (
                   <span className="gxhbar">
                     <button type="button" className="gxha" disabled={busy} onClick={() => void hunk(f.path, h, "unstage")}>
-                      <Minus size={11} />
+                      <Minus size={14} />
                       {t("git.unstageHunk")}
                     </button>
                   </span>
@@ -173,7 +173,7 @@ export function Changes({ agent, worktree, diffs, reload, notes, title }: {
         )}
         {work.length > 1 && (
           <button type="button" className="gxga" disabled={busy} onClick={() => void discard(work.map((f) => f.path))}>
-            {t("git.discardAll")}
+            <Undo2 size={14} />{t("git.discardAll")}
           </button>
         )}
       </header>
@@ -185,9 +185,9 @@ export function Changes({ agent, worktree, diffs, reload, notes, title }: {
           {staged.length > 0 && (
             <>
               <div className="cdsub small">
-                <span>{t("git.staged")}</span>
+                <CheckCheck size={15} /><span>{t("git.staged")}</span>
                 <span className="sp" />
-                <button type="button" className="gxga" disabled={busy} onClick={() => void files(staged.map((f) => f.path), "unstage")}>{t("git.unstageAll")}</button>
+                <button type="button" className="gxga" disabled={busy} onClick={() => void files(staged.map((f) => f.path), "unstage")}><Minus size={15} />{t("git.unstageAll")}</button>
               </div>
               {staged.map((f) => row(f, "staged"))}
             </>

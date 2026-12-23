@@ -1,9 +1,11 @@
 import { UndoTurnBtn } from "../TurnFiles";
-import { FeedCtx, ForkBtn, PinBtn, QuoteLine, ReactBtn, Reactions, ReplyBtn } from "../MsgExtras";
+import { FeedCtx, ForkBtn, PinBtn, QuoteLine, Reactions, ReplyBtn } from "../MsgExtras";
 import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { useCopy } from "../../clipboard";
-import { BookOpen, Brain, Check, Search as SearchIcon, Info, Volume2, Square, Copy, Pencil, RefreshCw, Share2, Table2 } from "lucide-react";
+import { BookOpen, Brain, Check, Search as SearchIcon, Info, Volume2, Square, Pencil, RotateCw, Share2, Table2 } from "lucide-react";
+import { CopyPages } from "../../lib/icons";
+import { ReplyAction, ReplyMenu } from "./ReplyMenu";
 import { MAC } from "../../shortcuts";
 import { isComposing } from "../../ime";
 import { followReply } from "../../lib/replyReader";
@@ -43,7 +45,7 @@ const PageCard = lazyRetry(() => import("../PageCard").then((m) => ({ default: m
 
 function ReaderButton({ read, disabled }: { read: () => void; disabled?: boolean }) {
   const label = t("msg.nativeReader");
-  return <button className="ix mact" type="button" aria-label={label} title={label} onClick={read} disabled={disabled}><BookOpen size={14} /></button>;
+  return <ReplyAction label={label} onClick={read} disabled={disabled}><BookOpen size={16} /></ReplyAction>;
 }
 
 function ReadReply({ text }: { text: string }) {
@@ -96,7 +98,7 @@ function CopyBtn({ text }: { text: string }) {
         })
       }
     >
-      {copied ? <Check size={14} /> : <Copy size={14} />}
+      {copied ? <Check size={17} /> : <CopyPages size={17} />}
     </button>
   );
 }
@@ -105,18 +107,15 @@ function ShareBtn({ text }: { text: string }) {
   const mob = mobile();
   if (!mob) return null;
   return (
-    <button
-      type="button"
-      className="ix mact"
-      aria-label={t("mobile.share")}
-      title={t("mobile.share")}
+    <ReplyAction
+      label={t("mobile.share")}
       onClick={() => {
         mob.haptic("light");
         void mob.share(text).catch(() => {});
       }}
     >
-      <Share2 size={14} />
-    </button>
+      <Share2 size={16} />
+    </ReplyAction>
   );
 }
 
@@ -358,7 +357,6 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const retry = !it.superseded && acts?.lastTurn?.item === it.id;
   const actions = (it.text || retry) && (
     <>
-      {post && <ReactBtn target={String(it.seq)} />}
       {topicScope && <ReplyBtn q={{ seq: it.seq, who: name, text: it.text }} />}
       {!post && edit}
       {retry && <RetryButton id={it.id} />}
@@ -399,7 +397,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   );
 }
 
-export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { it: AgentItem; agent?: AgentView; showModel: boolean; bare?: boolean; opened?: string[]; extra?: ReactNode; fold?: boolean }) {
+export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold, meeting }: { it: AgentItem; agent?: AgentView; showModel: boolean; bare?: boolean; opened?: string[]; extra?: ReactNode; fold?: boolean; meeting?: boolean }) {
   const feedCtx = useContext(FeedCtx);
   // saving a skill is the desktop's (a paired phone cannot)
   const manage = (feedCtx ? feedCtx.tier : getState().tier) === "desktop";
@@ -430,23 +428,29 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
     ));
   const quick = it.text && (
     <>
-      <ReactBtn target={it.id} />
       <ReplyBtn q={{ seq: Number(it.id), who: agent?.name ?? it.agent, text: it.text }} />
       <CopyBtn text={it.text} />
     </>
   );
-  const actions = hasActs && (
-    <div className="msgacts">
-      {!post && it.text && <CopyBtn text={it.text} />}
+  const canFork = !!(acts && feedCtx && feedCtx.tier !== "viewer" && Number(it.id));
+  const draftSession = it.stats && it.turnEnded && !it.superseded ? feedSession : undefined;
+  const hasMessageTools = canFork || !!(it.text && (feedCtx || desktop()?.readReply || mobile()));
+  const tools = (hasMessageTools || draftSession) && (
+    <>
+      {it.text && feedCtx && <PinBtn target={Number(it.id)} />}
+      {canFork && <ForkBtn seq={Number(it.id)} text={it.text} />}
       {it.text && desktop()?.readReply && <ReadReply text={it.text} />}
       {it.text && <ShareBtn text={it.text} />}
-      {!post && it.text && <ReactBtn target={it.id} />}
+      {!post && hasMessageTools && draftSession && <hr />}
+      {draftSession && <AutoDraftBtn session={draftSession} item={it.id} agent={it.agent} />}
+      {draftSession && manage && <SkillDraftBtn session={draftSession} item={it.id} agent={it.agent} />}
+    </>
+  );
+  const actions = !meeting && hasActs && (
+    <div className="msgacts" role="group" aria-label={t("rx.tools")}>
+      {!post && it.text && <CopyBtn text={it.text} />}
       {!post && it.text && <ReplyBtn q={{ seq: Number(it.id), who: agent?.name ?? it.agent, text: it.text }} />}
-      {it.text && <PinBtn target={Number(it.id)} />}
-      {acts && <ForkBtn seq={Number(it.id)} text={it.text} />}
-      {it.stats && it.turnInput && it.turnEnded && !it.superseded && manage && <UndoTurnBtn agent={it.agent} turn={it.turnInput} ended={it.turnEnded} session={feedSession} seq={Number(it.id)} />}
-      {it.stats && it.turnEnded && feedSession && !it.superseded && <AutoDraftBtn session={feedSession} item={it.id} agent={it.agent} />}
-      {it.stats && it.turnEnded && feedSession && !it.superseded && manage && <SkillDraftBtn session={feedSession} item={it.id} agent={it.agent} />}
+      {post && tools}
       {canRegen && (
         <button
           type="button"
@@ -460,7 +464,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
             setRegen(false);
           }}
         >
-          <RefreshCw size={14} />
+          <RotateCw size={17} />
         </button>
       )}
       {it.text && speakSupported() && (
@@ -474,9 +478,10 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
             speak(it.id, it.text, () => setReading(false));
           }}
         >
-          {reading ? <Square size={12} /> : <Volume2 size={14} />}
+          {reading ? <Square size={14} fill="currentColor" /> : <Volume2 size={17} />}
         </button>
       )}
+      {!post && tools && <ReplyMenu>{tools}</ReplyMenu>}
     </div>
   );
   return (
@@ -540,11 +545,14 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
         {it.stats && it.text && <LinkCards text={it.text} exclude={it.asked} />}
         {extra}
         {!!saved && (
-          <button type="button" className="linkbtn pm-receipt" onClick={() => openDesk("memory", { agent: it.agent, input: it.turnInput })}>
+          <button type="button" className="linkbtn reply-receipt" onClick={() => openDesk("memory", { agent: it.agent, input: it.turnInput })}>
             <Brain size={13} aria-hidden />{t("pm.savedTurn", { n: saved })}
           </button>
         )}
-        {it.stats && <ReplyStats stats={it.stats} />}
+        {!meeting && it.stats && it.turnInput && it.turnEnded && !it.superseded && manage && (
+          <UndoTurnBtn agent={it.agent} turn={it.turnInput} ended={it.turnEnded} session={feedSession} seq={Number(it.id)} />
+        )}
+        {!meeting && it.stats && <ReplyStats stats={it.stats} />}
         {!post && <Reactions target={it.id} />}
         {!post && actions}
         {it.stats && feedSession && <AutoDraftSlot session={feedSession} item={it.id} />}
@@ -573,6 +581,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
   const feedCtx = useContext(FeedCtx);
   const models = feedCtx ? feedCtx.models : getState().models;
   const sid = useContext(SessionCtx);
+  const meeting = feedCtx?.session === sid && feedCtx.meetingReplies?.has(it.id);
   const live = useStream(it.open ? sid + "|" + it.agent : "");
   const waiting = feedCtx ? feedCtx.pendingApprovalAgents.has(it.agent) : false;
   // between steps, with nothing being written yet: say it is working
@@ -602,14 +611,14 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
         <div className="mh">
           <b>{agent ? speaker(agent) : it.agent}</b>
           <span className="t">{hhmm(it.time)}</span>
-          {desktop()?.readReply && <ReadLiveReply streaming={it.open} text={it.open ? live?.text ?? "" : answer?.text ?? last?.text ?? ""} />}
+          {!meeting && desktop()?.readReply && <ReadLiveReply streaming={it.open} text={it.open ? live?.text ?? "" : answer?.text ?? last?.text ?? ""} />}
           {hoistDsCards && (
             <button className="ds-turn-link" type="button" aria-haspopup="dialog" onClick={() => results.current?.inspect()}>
               <Table2 size={13} />{t("ds.res.inspect", { n: dsCards.length })}
             </button>
           )}
           {/* while it works, which model; a finished turn names it in its footer */}
-          {sm && last?.model && !answer && (
+          {!meeting && sm && last?.model && !answer && (
             <span className="via" title={modelLabel(models, last.model)}>
               {sm.name}
               {sm.effort && <span className="effs">{sm.effort}</span>}
@@ -664,6 +673,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
             <AgentMsg
               key={p.it.id}
               it={{ ...p.it, text: splitStarters(p.it.text).text }}
+              meeting={meeting}
               agent={agent}
               showModel={false}
               bare
@@ -674,6 +684,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
             <AgentMsg
               key={p.it.id}
               it={it.superseded ? { ...p.it, superseded: it.superseded } : p.it}
+              meeting={meeting}
               agent={agent}
               showModel={false}
               bare
@@ -696,7 +707,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
           </div>
         )}
         {!it.open && agent && <LibrarySources parts={it.parts} agent={agent} />}
-        {!it.open && <TurnTrace parts={it.parts} stats={answer?.stats} turnStart={it.time} />}
+        {!meeting && !it.open && <TurnTrace parts={it.parts} stats={answer?.stats} turnStart={it.time} />}
       </div>
     </div>
   );

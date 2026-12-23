@@ -21,6 +21,7 @@
 // #/library, and #/settings/library|auto (now in the 工作台).
 
 import { canLeaveEditor, hasUnsavedSettings, leaveEditor } from "./lib/editorGuard";
+import { soloMeeting } from "./lib/primaryAgent";
 import { getState, isSettingsSection, setState, subscribe, toast, type DeskPage, type PanelTab, type SettingsSection, type State } from "./store";
 import { t } from "./i18n";
 
@@ -309,12 +310,24 @@ export function startRouter() {
   } else {
     const s = getState();
     const pilot = Object.values(s.agents).find((a) => a.primary);
-    if (pilot && !s.current && s.view === "chat") {
-      setState({ current: pilot.session });
+    if (pilot && (!s.current || (pilot.introducing && s.current === pilot.session)) && s.view === "chat") {
+      setState({ current: pilot.session, ...(pilot.introducing ? { panelOpen: false } : {}) });
     }
     shown = format(locOf(getState()));
     entries[idx] = shown;
     history.replaceState({ crewbase: idx }, "", here() + shown);
+  }
+  const boot = getState();
+  if (boot.view === "chat" && soloMeeting(boot)) {
+    setState({ listOpen: false });
+    // Fold once. A manual toggle takes precedence, including if the
+    // owner then closes the list again before naming the companion.
+    const stop = subscribe(() => {
+      const next = getState();
+      if (!next.listOpen && soloMeeting(next)) return;
+      stop();
+      if (!next.listOpen && !sheetPanel()) setState({ listOpen: true });
+    });
   }
   setState({ routed: true });
   // the mouse's back and forward buttons (browsers that do not map them)

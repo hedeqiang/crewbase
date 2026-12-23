@@ -83,7 +83,7 @@ Use this skill before writing code for a new feature, UI screen, or significant 
 Use this skill once a design or spec is approved and ready to build.
 
 ## Execution Rules
-1. **Choose workspace isolation**: Consider ` + "`artideck-using-git-worktrees`" + ` when building a non-trivial feature branch so main stays clean.
+1. **Check the workspace**: Work in the current checkout by default. Use ` + "`artideck-using-git-worktrees`" + ` only when the user requests isolation.
 2. **Slice into verifiable tasks**: Break the spec into small vertical increments, each with an explicit test or runnable proof.
 3. **Red-Green-Refactor**:
    - For logic, contracts, and bug fixes: write a failing test first, run it to see it fail, implement the minimal fix/feature, then re-run until green.
@@ -134,13 +134,13 @@ When designing UI artboards or interactive HTML benches:
 	},
 	{
 		Name:        "artideck-using-git-worktrees",
-		Description: "Artideck git worktree workflow: isolate feature/fix branches cleanly using git worktrees before editing code when working on multi-step specs.",
+		Description: "Use a separate Git worktree when the user explicitly requests workspace isolation.",
 		Workflow:    true,
 		Body: `# Artideck Using Git Worktrees
 
 When starting a multi-step spec implementation in a git repository:
 1. Check current branch and working tree cleanliness (` + "`git status`" + `).
-2. If the user wants branch isolation or parallel work, create a dedicated worktree (` + "`git worktree add`" + `) or branch before the first edit.
+2. Stay in the current checkout unless the user requests isolation. If requested, create a dedicated worktree (` + "`git worktree add`" + `) or branch before the first edit.
 3. Verify tests pass in the isolated worktree before merging or handing off to ` + "`artideck-verifying`" + `.`,
 	},
 }

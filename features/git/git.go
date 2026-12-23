@@ -3,9 +3,9 @@
 // work before it lands.
 //
 //   - A worktree pool (<root>/worktrees/<repo>/<id>, outside the project):
-//     a sub-agent that may write gets a branch and a working tree of its
-//     own (vcs.AllocateWorkspace), so parallel sub-agents never share a
-//     folder or an index. A worktree with work in it is kept when its
+//     sub-agents share the parent’s checkout by default. With isolation
+//     enabled, vcs.AllocateWorkspace gives them separate branches and
+//     folders. A worktree with work in it is kept when its
 //     task ends; one removed with uncommitted work is archived first (a
 //     patch and a bundle).
 //   - Freeze locks: a file or a range of its lines is frozen for everyone

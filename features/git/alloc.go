@@ -20,15 +20,14 @@ func (s *Service) allocate(ctx context.Context, req vcs.AllocateRequest) (vcs.Al
 	if err != nil {
 		return vcs.Allocation{}, false // not a repository: the sub-agent's own folder
 	}
-	shared := vcs.Allocation{Dir: req.Workspace, Note: "[Workspace] You work in the same folder as " + s.name(agentActor(req.Parent)) + " (a git repository, branch " + info.Branch + ")."}
-	switch s.st.settings().Isolation {
-	case vcs.IsolateShared:
-		return shared, true
-	case vcs.IsolateWorktree:
-	default: // worktree-on-write
-		if req.Mode == agent.ModeReadOnly {
-			return shared, true // reading only: nothing to keep apart
-		}
+	policy := s.st.settings().Isolation
+	isolate := policy == vcs.IsolateWorktree || policy == vcs.IsolateOnWrite && req.Mode != agent.ModeReadOnly
+	if !isolate {
+		return vcs.Allocation{
+			Dir: req.Workspace,
+			Note: fmt.Sprintf("[Workspace] You share a Git checkout with %s (branch %s). Preserve others' changes and work here unless asked to isolate your work.",
+				s.name(agentActor(req.Parent)), info.Branch),
+		}, true
 	}
 	w, err := s.Spawn(ctx, SpawnRequest{Dir: req.Workspace, Holder: req.Child, Child: req.Child, Parent: req.Parent, Session: req.ParentSession,
 		Task: req.Task, Origin: "subagent", Actor: agentActor(req.Parent)})

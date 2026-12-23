@@ -327,7 +327,7 @@ export function SessionList() {
       {teams.length > 1 && <TeamSwitcher teams={teams} current={team} />}
       <div className="lhead">
         <label className="search">
-          <Search size={14} />
+          <Search size={16} />
           <input
             value={q}
             onChange={(e) => { setQ(e.target.value); setSearchFolders({}); }}
@@ -352,7 +352,7 @@ export function SessionList() {
           />
           {q && (
             <button className="ix" type="button" aria-label={t("mc.clear")} onClick={() => setQ("")}>
-              <X size={12} />
+              <X size={14} />
             </button>
           )}
         </label>
@@ -372,7 +372,7 @@ export function SessionList() {
         )}
         {manage && (
           <button className="ib bordered" type="button" ref={plus.ref} onClick={plus.toggle} aria-label={t("list.new")} title={t("list.new")} aria-haspopup="menu">
-            <Plus size={16} />
+            <Plus size={20} />
           </button>
         )}
       </div>
@@ -632,7 +632,7 @@ export function SessionList() {
           aria-pressed={view === "settings"}
           onClick={() => (view === "settings" ? leaveTo("chat") : openSettings(addonUpdates > 0 ? "market" : undefined))}
         >
-          <Settings size={16} />
+          <Settings size={18} />
           {addonUpdates > 0 && <span className="updot" title={t("aup.dot", { n: addonUpdates })} />}
         </button>
       </div>

@@ -1,6 +1,8 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { lazyRetry } from "../lib/chunks";
-import { Check, ChevronDown, CornerUpLeft, GitFork, PanelLeft, PanelRight, Server, ShieldCheck, Trash2, Users } from "lucide-react";
+import { Check, ChevronDown, CornerUpLeft, GitFork, Server, ShieldCheck, Trash2, Users } from "lucide-react";
+import { keyLabel } from "../shortcuts";
+import { SidebarIcon } from "./SidebarIcon";
 import { getLang, t } from "../i18n";
 import { activityLabel, ago } from "../format";
 import { agentOfSession, chatTitle, forgetSession, isChat, openSession, refreshNudges, refreshSessions, setState, toast, toastError, useAgentActivity, useStore } from "../store";
@@ -19,16 +21,17 @@ const TopicMenu = lazyRetry(() => import("./conversation/TopicMenu"));
  *  the sidebar is hidden, at the left of the conversation header. */
 export function ListToggle({ className = "" }: { className?: string }) {
   const listOpen = useStore((s) => s.listOpen);
+  const label = t(listOpen ? "tb.hideList" : "tb.showList");
   return (
     <button
       className={"ib nodrag " + className}
       type="button"
-      aria-label={t("tb.toggleList")}
-      title={t("tb.toggleList")}
-      aria-pressed={listOpen}
+      aria-label={label}
+      title={label + " · " + keyLabel("toggleList")}
+      aria-expanded={listOpen}
       onClick={() => setState({ listOpen: !listOpen })}
     >
-      <PanelLeft size={16} />
+      <SidebarIcon side="left" open={listOpen} />
     </button>
   );
 }
@@ -45,7 +48,7 @@ export function useNeedsYou() {
 
 /** The 44px strip on top of the main column: who this conversation is with,
  *  the 需要你 pill (only when something waits) and the right-panel toggle. */
-export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { draftColor: string; draftShape: string; draftFace?: string; draftLook?: { avatar?: string; vendor?: string; model?: ModelRef | null } }) {
+export function ConvHeader({ panelVisible, draftColor, draftShape, draftFace, draftLook }: { panelVisible: boolean; draftColor: string; draftShape: string; draftFace?: string; draftLook?: { avatar?: string; vendor?: string; model?: ModelRef | null } }) {
   const preferred = usePreferredModel();
   const current = useStore((s) => s.current);
   const view = useStore((s) => s.view);
@@ -53,7 +56,6 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
   const agents = useStore((s) => s.agents);
   const channels = useStore((s) => s.channels);
   const summaries = useStore((s) => s.summaries);
-  const panelOpen = useStore((s) => s.panelOpen);
   const tier = useStore((s) => s.tier);
   const approvals = useStore((s) => s.approvals);
   const { takeovers, nudges: unreadNudges, n } = useNeedsYou();
@@ -125,6 +127,7 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
     return { rootId, parent: meta.parent ? sessions[meta.parent] : undefined, list };
   }, [current, meta, sessions]);
 
+  const panelLabel = t(panelVisible ? "panel.closePanel" : "tb.showPanel");
   let state: { cls: string; text: string } | null = null;
   const phase = useAgentActivity(view === "chat" && !isChannel ? agent ?? undefined : undefined);
   if (view === "chat" && agent && !isChannel) {
@@ -323,15 +326,15 @@ export function ConvHeader({ draftColor, draftShape, draftFace, draftLook }: { d
           </button>
         )}
         <button
-          className="ib nodrag"
+          className="ib nodrag panel-toggle"
           type="button"
-          aria-label={t("tb.togglePanel")}
-          title={t("tb.togglePanel")}
-          aria-pressed={panelOpen && view === "chat"}
+          aria-label={panelLabel}
+          title={panelLabel + " · " + keyLabel("togglePanel")}
+          aria-expanded={panelVisible}
           disabled={view !== "chat" || !agent}
-          onClick={() => setState({ panelOpen: !panelOpen })}
+          onClick={() => setState({ panelOpen: !panelVisible })}
         >
-          <PanelRight size={16} />
+          <SidebarIcon side="right" open={panelVisible} />
         </button>
       </div>
       <Popover anchor={inbox.anchor} open={inbox.open && n > 0} onClose={inbox.close} align="end" width={360} className="inboxmenu">

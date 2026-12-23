@@ -676,11 +676,6 @@ export default [
   ["la.resetPath", "自动检测", "Auto-detect"],
   ["la.saved", "已更新 {name}", "Updated {name}"],
   ["la.copied", "已复制：{cmd}", "Copied: {cmd}"],
-  ["la.wtGroup", "Git 目录隔离方式", "Git workspace isolation"],
-  ["la.wtIsolated", "独立分支（Worktree）", "Isolated branch (Worktree)"],
-  ["la.wtIsolatedDesc", "在独立分支目录改代码，多个 Agent 并行互不覆盖", "Work on an isolated worktree branch without collisions"],
   ["la.wtShared", "直接在原目录工作", "Work directly in project folder"],
-  ["la.wtSharedDesc", "直接读写所选项目目录中的当前检出文件", "Read and edit the selected checkout directly"],
-  ["la.wtSetIsolated", "已切换为独立 Worktree 分支", "Switched to isolated Git worktree"],
   ["la.wtSetShared", "已切换为原项目目录", "Switched to direct project folder"],
 ] as const;

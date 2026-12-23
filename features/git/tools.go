@@ -162,7 +162,7 @@ func (s *Service) registerTools(c *kernel.Context, reg *tools.Registry) {
 
 	add(&tools.Tool{
 		Name: "git_worktree_spawn",
-		Description: "Make an isolated git worktree (a new branch and folder outside the project) of the repository you work in, for work that must not disturb the main folder. " +
+		Description: "Use the current checkout by default. When the user requests isolation, make a Git worktree with a new branch and folder outside the project. " +
 			"Hand work into it with delegate(task, worktree: id).",
 		Params: tools.Schema(map[string]any{
 			"base":   str("string", "branch to start from (default: your folder's branch)"),

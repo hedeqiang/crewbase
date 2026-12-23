@@ -294,9 +294,6 @@ export const API = {
   search: (q: string) => api<{ hits: SearchHit[] }>("GET", `/api/search?q=${enc(q)}`),
   /** the person has seen session up to seq (0: all of it) */
   markRead: (session: string, seq: number) => api<{ read: number }>("POST", `/api/sessions/${enc(session)}/read`, { seq }),
-  /** an emoji on a message (features/reactions); remove takes yours back */
-  react: (session: string, target: number, emoji: string, remove?: boolean) =>
-    api<null>("POST", `/api/sessions/${enc(session)}/reactions`, { target, emoji, remove: remove || undefined }),
   providers: () => api<{ providers: UserProvider[]; presets: ProviderPreset[] }>("GET", "/api/providers"),
   testProvider: (b: ProviderInput) => api<ProviderTestResult>("POST", "/api/providers/test", b),
   checkProvider: (id: string, b?: ProviderCheckInput) =>

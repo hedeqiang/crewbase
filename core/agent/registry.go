@@ -878,6 +878,9 @@ var Plugin = kernel.Register(kernel.Spec{
 			if s.Kind == KindChat {
 				return a.whereLine() // no persona, no instructions
 			}
+			if s.Primary && s.Introducing {
+				return fmt.Sprintf("You do not have a chosen name yet (agent id %s). %s\n\n%s", s.ID, a.whereLine(), a.Instructions())
+			}
 			return fmt.Sprintf("Your name is %s (agent id %s). %s\n\n%s", s.Name, s.ID, a.whereLine(), a.Instructions())
 		}})
 		pa.Register(c, &prompt.Fragment{Name: "project-instructions", Order: 18, Render: func(id string) string {

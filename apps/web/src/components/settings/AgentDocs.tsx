@@ -77,7 +77,7 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
           <AgentDocsIcon size={32} />
           <h3 id="adTitle">Open Agent Artifacts</h3>
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
-            <X size={14} />
+            <X size={16} />
           </button>
         </div>
         <div className="mbd">
@@ -144,14 +144,14 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
             <>
               <div className="adconn">
                 <span className="pill ok">
-                  <Check size={11} />
+                  <Check size={14} />
                   {t("ad.connectedTo", { ws: st!.settings.workspaceName || st!.settings.workspace })}
                 </span>
                 <span className="adurl">
                   <span className="mono small muted">{docsURL}</span>
                   {docsURL && (
                     <button className="ix" type="button" title={t("ad.open")} aria-label={t("ad.open")} onClick={() => openExternal(docsURL)}>
-                      <ExternalLink size={13} />
+                      <ExternalLink size={16} />
                     </button>
                   )}
                 </span>
@@ -168,7 +168,7 @@ export function AgentDocsDialog({ st, onClose, onChanged }: { st: AgentDocsStatu
               <div className="psec2 psec2r">
                 <span>{t("ad.identities", { n: st!.identities.length })}</span>
                 <button className="ix" type="button" title={t("ad.sync")} aria-label={t("ad.sync")} disabled={busy} onClick={() => run(() => API.syncAgentDocs())}>
-                  <RefreshCw size={13} />
+                  <RefreshCw size={16} />
                 </button>
               </div>
               <p className="small muted" style={{ marginTop: 0 }}>
@@ -257,7 +257,7 @@ export function DocsFrame({ src, page = false }: { src: string; page?: boolean }
       <div className="docsout">
         <p className="small muted">{t("adx.notHere")}</p>
         <button className="btn sm" type="button" onClick={() => openExternal(src)}>
-          <ExternalLink size={12} />
+          <ExternalLink size={16} />
           {t("ad.open")}
         </button>
       </div>
@@ -293,7 +293,7 @@ export function DocsPage() {
         right={
           <span className="docshr">
             <button className="btn sm" type="button" onClick={() => openExternal(docs.url)}>
-              <ExternalLink size={12} />
+              <ExternalLink size={16} />
               {t("ad.open")}
             </button>
             <button className="btn sm" type="button" onClick={() => setManage(true)}>
@@ -341,14 +341,14 @@ export function DocsTab() {
         <span className="sp" />
         {open && (
           <button className="ix" type="button" title={t("adx.home")} aria-label={t("adx.home")} onClick={() => setState({ docsOpen: null })}>
-            <Home size={13} />
+            <Home size={16} />
           </button>
         )}
         <button className="ix" type="button" title={t("adx.full")} aria-label={t("adx.full")} onClick={() => openSettings("docs")}>
-          <Maximize2 size={13} />
+          <Maximize2 size={16} />
         </button>
         <button className="ix" type="button" title={t("ad.open")} aria-label={t("ad.open")} onClick={() => openExternal(src)}>
-          <ExternalLink size={13} />
+          <ExternalLink size={16} />
         </button>
       </div>
       <DocsFrame key={src} src={src} page />

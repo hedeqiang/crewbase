@@ -1,10 +1,53 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { localizePrimaries, localizePrimary, PRIMARY_SEED } from "../src/lib/primaryAgent.ts";
+import { localizePrimaries, localizePrimary, meetingLayout, meetingView, PRIMARY_SEED, soloMeeting } from "../src/lib/primaryAgent.ts";
 import { memberHandles, mentionHandle } from "../src/lib/channelRouting.ts";
 
 const en = { name: "Assistant", role: "Plans, coordinates and reviews" };
 const seeded = { id: "primary", primary: true, name: PRIMARY_SEED.name, role: PRIMARY_SEED.role };
+
+test("the greeting and naming replies stay simple, work and failures retain their controls", () => {
+  const a = { ...seeded, introducing: true, session: "private" };
+  const reply = { k: "turn" as const, id: "7", agent: a.id, time: "", open: false, parts: [] };
+  const opening = { ...reply, id: "opening", greeting: true };
+  const step = (name: string) => ({ time: "", call: { name, args: {}, id: "1" } });
+  const naming = { ...reply, id: "name", parts: [{ k: "steps" as const, id: "8", steps: [step("personalize")] }] };
+  const work = { ...reply, parts: [{ k: "steps" as const, id: "9", steps: [step("personalize"), step("read")] }] };
+  const failed = { ...reply, parts: [{ k: "steps" as const, id: "10", steps: [{ ...step("personalize"), result: { callId: "1", content: "", isError: true } }] }] };
+  assert.equal(meetingLayout(a, a.session, [])?.composer, true);
+  assert.deepEqual(meetingLayout(a, a.session, [opening, naming]), { replies: new Set(["opening", "name"]), composer: true });
+  for (const task of [reply, work, failed]) {
+    assert.deepEqual(meetingLayout(a, a.session, [opening, task, naming]), { replies: new Set(["opening"]), composer: false });
+  }
+  const named = { ...a, introducing: false };
+  assert.deepEqual(meetingLayout(named, a.session, [opening, naming]), { replies: new Set(["opening", "name"]), composer: false });
+  assert.deepEqual(meetingLayout(named, a.session, [naming]), { replies: new Set(), composer: false });
+  assert.equal(meetingLayout(a, "other", []), undefined);
+  assert.equal(meetingLayout({ ...a, primary: false }, a.session, []), undefined);
+});
+
+test("only the first companion alone gets a collapsed conversation list", () => {
+  const primary = { session: "first", primary: true, introducing: true };
+  const first = { current: "first", agents: { primary }, sessions: { first: { kind: "agent" } } };
+  assert.equal(soloMeeting(first), true);
+  assert.equal(soloMeeting({ ...first, current: "other" }), false);
+  assert.equal(soloMeeting({ ...first, agents: { primary: { ...primary, introducing: false } } }), false);
+  assert.equal(soloMeeting({ ...first, agents: { primary, chat: { session: "chat" } } }), false);
+  assert.equal(soloMeeting({ ...first, sessions: { ...first.sessions, channel: { kind: "channel" } } }), false);
+  assert.equal(soloMeeting({ ...first, agents: { primary, worker: { session: "child", ephemeral: true } } }), true);
+});
+
+test("a first meeting only opens in the original private conversation", () => {
+  const a = { primary: true, introducing: true, session: "private", name: "搭档" };
+  assert.equal(localizePrimary(a, { ...en, companion: "Companion" }).name, "Companion");
+  assert.equal(meetingView(a, "private", []), "new");
+  assert.equal(meetingView(a, "other", []), null);
+  assert.equal(meetingView({ ...a, primary: false }, "private", []), null);
+  assert.equal(meetingView({ ...seeded, session: "private" }, "private", []), null);
+  assert.equal(meetingView(a, "private", [{ type: "turn/end" }]), "retry");
+  assert.equal(meetingView(a, "private", [{ type: "message/assistant" }, { type: "turn/end" }]), "greeted");
+  assert.equal(meetingView(a, "private", [{ type: "message/user" }]), null);
+});
 
 test("the seeded primary assistant reads in English, and keeps the daemon's name", () => {
   assert.deepEqual(localizePrimary(seeded, en), { id: "primary", primary: true, name: "Assistant", role: en.role, serverName: "主助理" });

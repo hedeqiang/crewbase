@@ -497,7 +497,7 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
   // every way an agent arrives (lists, patches, events) passes here: the
   // seeded primary assistant reads in the interface language
   if (p.agents && p.agents !== state.agents && getLang() === "en") {
-    const agents = localizePrimaries(p.agents, { name: t("primary.defaultName"), role: t("primary.defaultRole") });
+    const agents = localizePrimaries(p.agents, { name: t("primary.defaultName"), role: t("primary.defaultRole"), companion: t("primary.companion") });
     if (agents !== p.agents) p = { ...p, agents };
   }
   state = { ...state, ...p };
@@ -506,7 +506,11 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
     clearTimeout(draftTimer);
     draftTimer = setTimeout(flushDrafts, 400);
   }
-  if ("panelOpen" in p && !midWidth()) LS.set("panel", state.panelOpen ? "1" : "0");
+  // First-run routing can tuck the profile away without changing a saved preference.
+  if ("panelOpen" in p && !midWidth()) {
+    const meeting = !state.routed && Object.values(state.agents).some((a) => a.primary && a.introducing && a.session === state.current);
+    if (!meeting) LS.set("panel", state.panelOpen ? "1" : "0");
+  }
   let notifyMain = false;
   for (const k of keys) {
     if (!EPHEMERAL_KEYS.has(k)) {

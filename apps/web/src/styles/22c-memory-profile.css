@@ -200,8 +200,8 @@
 .apf-sech .linkbtn { font-size: var(--fs-12); }
 .apf { border: 1px solid var(--border); border-radius: var(--r-12); background: var(--surface); padding: 12px; }
 .apf-empty { line-height: 1.5; padding-bottom: 8px; }
-.apf-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
-.apf-stat { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.apf-stats { display: flex; flex-wrap: wrap; gap: 10px 8px; }
+.apf-stat { display: flex; flex-direction: column; gap: 1px; flex: 1 0 4em; min-width: min-content; }
 .apf-stat b { font-size: var(--fs-18); font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; line-height: 1.25; white-space: nowrap; }
 .apf-stat b i { font-style: normal; color: var(--muted); font-weight: 400; margin: 0 2px; }
 .apf-stat b em { font-style: normal; }

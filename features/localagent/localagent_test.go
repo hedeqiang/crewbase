@@ -510,12 +510,12 @@ func TestAuthorizationGuardsAndIsolatedGitWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := rig.gitSvc.BindAgent(ctx, a, repo, ""); err != nil {
+	if err := rig.gitSvc.BindAgent(ctx, a, repo, agent.WorktreeIsolated); err != nil {
 		t.Fatal(err)
 	}
 	spec := a.Spec()
 	if spec.WorktreeID == "" || spec.WorktreeBranch == "" {
-		t.Fatalf("expected isolated git worktree by default, got spec: %+v", spec)
+		t.Fatalf("expected explicitly requested worktree, got spec: %+v", spec)
 	}
 	if a.OriginProjectDir() != repo {
 		t.Fatalf("expected OriginProjectDir=%q, got %q", repo, a.OriginProjectDir())
@@ -545,13 +545,20 @@ func TestAuthorizationGuardsAndIsolatedGitWorktree(t *testing.T) {
 		t.Fatalf("internal agent delegation should be allowed: %v", err)
 	}
 
-	// Execute a turn that writes a file inside cwd; verify main repo stays untouched!
+	// Older agents kept an active binding with an empty mode. The turn must
+	// validate and reuse it without moving pending work to another directory.
+	if err := a.Update(func(s *agent.Spec) { s.WorktreeMode = "" }); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.Enqueue(agent.Input{Text: "write-worktree-file", OwnerConfirmed: true}); err != nil {
 		t.Fatal(err)
 	}
 	if !agentloop.WaitIdle(a, 5*time.Second) {
 		st, det := a.Status()
 		t.Fatalf("worktree turn did not finish: %s (%s)", st, det)
+	}
+	if got := a.Spec(); got.WorktreeID != spec.WorktreeID || got.WorktreeMode != "" || a.Workspace() != spec.SharedWorkspace {
+		t.Fatalf("legacy binding changed: %+v", got)
 	}
 	wtFile := filepath.Join(a.Workspace(), "wt-created.txt")
 	if b, err := os.ReadFile(wtFile); err != nil || string(b) != "isolated-ok" {
@@ -1022,6 +1029,46 @@ func TestACPRejectsWrongSessionAndLinkedPaths(t *testing.T) {
 	}
 }
 
+func TestDefaultLocalTurnWritesInProject(t *testing.T) {
+	rig := newTestRig(t)
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even a repository without a first commit must be usable. Exercise both
+	// a persistent CLI driver and a local driver selected for just one turn.
+	for _, driver := range []string{agent.LocalCodex, ""} {
+		a, err := rig.agents.Create(agent.Spec{Name: "Writer-" + driver, LocalAgent: driver})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rig.gitSvc.BindAgent(context.Background(), a, repo, ""); err != nil {
+			t.Fatal(err)
+		}
+		ss, err := a.Session()
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := agent.Input{Text: "write-worktree-file", OwnerConfirmed: true}
+		if _, err := rig.svc.RunTurn(context.Background(), rig.h.Root(), a, ss, in, agent.LocalCodex); err != nil {
+			t.Fatal(err)
+		}
+		if spec := a.Spec(); a.Workspace() != repo || spec.WorktreeID != "" || spec.WorktreeBranch != "" {
+			t.Fatalf("default local turn changed checkout: %+v", spec)
+		}
+		if err := os.Remove(filepath.Join(repo, "wt-created.txt")); err != nil {
+			t.Fatalf("fake CLI did not write to the selected checkout: %v", err)
+		}
+	}
+	if got := rig.gitSvc.Worktrees("", true); len(got) != 0 {
+		t.Fatalf("unexpected worktrees: %+v", got)
+	}
+}
+
 func TestIsolationFailurePreservesBinding(t *testing.T) {
 	rig := newTestRig(t)
 	a, err := rig.agents.Create(agent.Spec{Name: "Writer", LocalAgent: agent.LocalCodex})
@@ -1034,7 +1081,7 @@ func TestIsolationFailurePreservesBinding(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	if err := rig.gitSvc.BindAgent(context.Background(), a, dir, ""); err == nil {
+	if err := rig.gitSvc.BindAgent(context.Background(), a, dir, agent.WorktreeIsolated); err == nil {
 		t.Fatal("unborn HEAD silently downgraded isolation")
 	}
 	if a.Workspace() != before || a.OriginProjectDir() != "" {

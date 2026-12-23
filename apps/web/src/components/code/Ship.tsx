@@ -3,7 +3,7 @@
 // agent; once there is one the panel follows it (PullRequest.tsx).
 
 import { useState } from "react";
-import { CircleCheck, GitBranch, GitCommitHorizontal, Upload } from "lucide-react";
+import { ArrowUp, CircleCheck, GitBranch, GitCommitHorizontal, Upload } from "lucide-react";
 import { API, type AgentView, type GitCommit, type GitRepoView } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
@@ -78,15 +78,15 @@ export function Ship({ agent, view, diffs, commits, reload }: {
         <div className="cdsecondary">
           {nFiles > 0 && (
             <button type="button" className="btn sm pri" aria-expanded={mode === "commit"} onClick={() => setMode(mode === "commit" ? "" : "commit")}>
-              <GitCommitHorizontal size={13} />
+              <GitCommitHorizontal size={16} />
               {t("git.commit")}
             </button>
           )}
           {pushable && (
             <button type="button" className={"btn sm" + (nFiles === 0 ? " pri" : " ghost")} disabled={busy} onClick={() => void push()} title={t("git.pushTitle")}>
-              <Upload size={12} />
+              <Upload size={15} />
               {t("git.push")}
-              {st.upstream && st.ahead > 0 && <span className="cdcount">↑{st.ahead}</span>}
+              {st.upstream && st.ahead > 0 && <span className="cdcount"><ArrowUp size={13} />{st.ahead}</span>}
             </button>
           )}
         </div>
@@ -140,7 +140,7 @@ export function CommitForm({ agent, branch, protectedBranch, staged, worktree, o
         )}
         <span className="sp" />
         <button type="button" className="btn sm pri" disabled={!msg.trim() || busy} onClick={() => void go()} title="⌘↵">
-          {push ? <Upload size={12} /> : <GitCommitHorizontal size={13} />}
+          {push ? <Upload size={15} /> : <GitCommitHorizontal size={16} />}
           {push ? t("code.commitPush") : t("git.commitTo", { branch: branch || "HEAD" })}
         </button>
       </div>

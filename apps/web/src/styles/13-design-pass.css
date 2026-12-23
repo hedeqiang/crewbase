@@ -70,7 +70,7 @@ select.fi { resize: none; }
 @media (pointer: coarse) {
   .cbtn { height: 36px; padding: 0 12px; }
   .composer .cbtn.ic { min-width: 36px; }
-  .send { width: 36px; height: 36px; }
+  .cbtn.round, .send { width: 36px; height: 36px; }
   .ib { width: 40px; height: 40px; }
   .lscroll .ci { padding-top: 9px; padding-bottom: 9px; }
   .menu .mi { min-height: 40px; }

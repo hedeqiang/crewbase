@@ -56,7 +56,7 @@ func ValidLocalAgent(id string) bool {
 	return false
 }
 
-// ValidWorktreeMode reports whether m is "" (automatic), "isolated" or "shared".
+// ValidWorktreeMode reports whether m is "" (default), "isolated" or "shared".
 func ValidWorktreeMode(m string) bool {
 	switch m {
 	case "", WorktreeIsolated, WorktreeShared:
@@ -68,8 +68,11 @@ func ValidWorktreeMode(m string) bool {
 // Spec is the persisted definition of an agent.
 type Spec struct {
 	// Primary identifies the private, persistent assistant of the host owner.
-	Primary bool   `json:"primary,omitempty"`
-	ID      string `json:"id"`
+	Primary bool `json:"primary,omitempty"`
+	// Introducing is set only for a new owner's first conversation. Older
+	// installations and newly opened sessions never replay the introduction.
+	Introducing bool   `json:"introducing,omitempty"`
+	ID          string `json:"id"`
 	// IDHint, when set at creation, names the id instead of the name (a
 	// template's key); not stored.
 	IDHint       string         `json:"-"`
@@ -153,18 +156,15 @@ type Spec struct {
 	// allocated for this agent by @crewbase/git, when active.
 	WorktreeID     string `json:"worktreeId,omitempty"`
 	WorktreeBranch string `json:"worktreeBranch,omitempty"`
-	// WorktreeMode chooses "isolated" (default for LocalAgent on git
-	// repositories) or "shared" (work directly in ProjectRoot).
+	// WorktreeMode defaults to the selected folder for all drivers.
+	// Only an explicit "isolated" requests creation of a worktree.
 	WorktreeMode string `json:"worktreeMode,omitempty"`
 }
 
-// EffectiveWorktreeMode resolves "" to "isolated" for local CLI agents and
-// "shared" for built-in agents.
+// EffectiveWorktreeMode preserves an existing binding made by older versions
+// that left the mode empty. New agents use the selected checkout directly.
 func (s Spec) EffectiveWorktreeMode() string {
-	if s.WorktreeMode == WorktreeIsolated || s.WorktreeMode == WorktreeShared {
-		return s.WorktreeMode
-	}
-	if s.LocalAgent != "" {
+	if s.WorktreeMode == WorktreeIsolated || s.WorktreeMode == "" && s.WorktreeID != "" {
 		return WorktreeIsolated
 	}
 	return WorktreeShared
@@ -641,6 +641,9 @@ func (a *Agent) Update(fn func(*Spec)) error {
 	s := base
 	fn(&s)
 	s.Primary = base.Primary
+	if s.Name != base.Name {
+		s.Introducing = false
+	}
 	s.TeamRevision = base.TeamRevision
 	if s.TeamID() != base.TeamID() {
 		s.TeamRevision++
@@ -694,6 +697,9 @@ func (a *Agent) SetSession(sessionID string) error {
 	a.mu.Lock()
 	s := cloneSpec(a.spec)
 	a.mu.Unlock()
+	if s.Session != sessionID {
+		s.Introducing = false
+	}
 	s.Session = sessionID
 	if err := a.reg.persist(s); err != nil {
 		a.persistMu.Unlock()

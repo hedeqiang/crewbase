@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
@@ -53,6 +54,9 @@ type personalService struct {
 	root   string
 	mu     sync.Mutex
 	jobs   chan classification
+	// Extractive suggestions for the current private input, never saved
+	// until that turn completes and the privacy fence is checked again.
+	suggested map[string][]personalItem
 }
 
 const maxPersonalItems = 256
@@ -168,15 +172,68 @@ func (s *personalService) eligible(in agent.Input) bool {
 	return false
 }
 
+// SuggestPersonal lets a companion understand short contextual answers (e.g.
+// just a nickname). The model cannot supply text absent from the user input.
+func (s *personalService) SuggestPersonal(in agent.Input, name, preference string) bool {
+	a, ok := s.agents.Get(in.Agent)
+	if !ok || !a.Spec().Primary || !in.OwnerConfirmed || in.Tag != "" || in.ID == "" || a.CurrentInput() != in.ID ||
+		!s.eligible(in) || len(in.Attachments) != 0 {
+		return false
+	}
+	text := strings.TrimSpace(in.Text)
+	// A name can be followed by a reciprocal question. Accept only the
+	// opening statement, while honoring privacy checks on the whole message.
+	if strings.ContainsAny(text, "?？") {
+		i := strings.IndexAny(text, "，,。.!！\n")
+		if i < 0 || !safePersonal(text) || optOut.MatchString(text) || strings.ContainsAny(text, "{}[]`<>") {
+			return false
+		}
+		text, preference = strings.TrimSpace(text[:i]), ""
+		if text != name && (!personalProfile.MatchString(text) || notProfile.MatchString(text) || asking.MatchString(text)) {
+			return false
+		}
+	}
+	if !candidateInput(text) || ephemeral.MatchString(text) {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f, err := s.read(in.Agent, s.ownerKey(in))
+	if err != nil || f.Paused || !in.Queued.After(f.Fence) {
+		return false
+	}
+	if s.suggested == nil {
+		s.suggested = make(map[string][]personalItem)
+	}
+	notes := s.suggested[in.ID]
+	before := len(notes)
+	if name != "" && strings.Contains(text, name) && safePersonal(name) {
+		label := "Call me "
+		if strings.IndexFunc(in.Text, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
+			label = "叫我"
+		}
+		notes = append(notes, personalItem{Kind: "profile", Text: label + name})
+	}
+	if preference != "" && strings.Contains(text, preference) && safePersonal(preference) && readsAlone(preference) {
+		notes = append(notes, personalItem{Kind: "preference", Text: preference})
+	}
+	s.suggested[in.ID] = notes
+	return len(notes) > before
+}
+
 func (s *personalService) finish(e agentloop.TurnEndEvent) {
+	s.mu.Lock()
+	notes := s.suggested[e.Input.ID]
+	delete(s.suggested, e.Input.ID)
+	s.mu.Unlock()
 	if e.Status != "completed" || e.Input.Personal == "" {
 		return
 	}
-	s.learn(e.Input, e.Agent, e.Session)
+	s.learn(e.Input, e.Agent, e.Session, notes)
 	for _, in := range e.Joined {
 		if in.Personal == e.Input.Personal {
 			in.ID = e.Input.ID // one receipt on the combined reply
-			s.learn(in, e.Agent, e.Session)
+			s.learn(in, e.Agent, e.Session, nil)
 		}
 	}
 }
@@ -189,7 +246,7 @@ func (s *personalService) ownerKey(in agent.Input) string {
 	return in.Personal
 }
 
-func (s *personalService) learn(in agent.Input, agentID, sid string) {
+func (s *personalService) learn(in agent.Input, agentID, sid string, notes []personalItem) {
 	if in.Agent != agentID || in.Session != sid {
 		return
 	}
@@ -210,9 +267,21 @@ func (s *personalService) learn(in agent.Input, agentID, sid string) {
 	now := time.Now().UTC()
 	changed := updatePending(&f, in.Text, now)
 	a, _ := s.agents.Get(agentID)
-	candidates := extractPersonal(in.Text, now)
-	if a != nil && a.Spec().Primary {
-		candidates = extractNotes(in.Text, now, true)
+	primary := a != nil && a.Spec().Primary
+	candidates := extractNotes(in.Text, now, primary)
+	if primary {
+		for _, note := range notes {
+			// A name may be followed by an unrelated one-off instruction.
+			// Keep only the form of address the owner supplied.
+			if personalSlot(note) == "name" {
+				candidates = slices.DeleteFunc(candidates, func(it personalItem) bool { return personalSlot(it) == "name" })
+			}
+			if len(candidates) < 4 && !slices.ContainsFunc(candidates, func(it personalItem) bool {
+				return it.Kind == note.Kind && strings.Contains(it.Text, note.Text)
+			}) {
+				candidates = append(candidates, note)
+			}
+		}
 	}
 	if !changed && len(candidates) == 0 && f.Assist && len(f.Items) < maxPersonalItems {
 		s.queueClassification(in, f.Revision)
@@ -295,6 +364,9 @@ func (s *personalService) Recall(in agent.Input) string {
 		policy += " This is a private follow-up. Acknowledge the item and requested review time briefly. Do not create a file, schedule an automation, or contact anyone."
 	}
 	if a, ok := s.agents.Get(in.Agent); ok && a.Spec().Primary {
+		if in.OwnerConfirmed && in.Tag == "" && in.Remote == "" && in.Session == a.Spec().Session {
+			policy += " Exception: use personalize for agreed identity changes and explicit nicknames or lasting preferences from the current message only. Never copy other personal records into a tool."
+		}
 		project := projectKey(a)
 		f.Items = slices.DeleteFunc(f.Items, func(it personalItem) bool { return it.Kind == "project" && it.Project != project })
 	}

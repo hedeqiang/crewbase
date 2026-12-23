@@ -8,6 +8,9 @@ import (
 )
 
 type action struct {
+	Session  string   `json:"session"`
+	Language string   `json:"language"`
+	Retry    bool     `json:"retry"`
 	Action   string   `json:"action"`
 	ID       string   `json:"id"`
 	Enabled  bool     `json:"enabled"`
@@ -17,6 +20,8 @@ type action struct {
 
 func (s *Service) update(b action) (any, error) {
 	switch b.Action {
+	case "introduce", "meet":
+		return s.introduce(b)
 	case "pair":
 		return map[string]string{"code": s.issueCode()}, nil
 	case "brief":

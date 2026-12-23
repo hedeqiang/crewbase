@@ -131,7 +131,7 @@ func (h *handlers) bindProjectWorktree(ctx context.Context, a *agent.Agent, dir,
 	if strings.TrimSpace(dir) == "" {
 		return a.SetWorktreeBinding("", "", "", "", wtMode)
 	}
-	if wtMode == agent.WorktreeIsolated || wtMode == "" && a.Spec().LocalAgent != "" {
+	if wtMode == agent.WorktreeIsolated || wtMode == "" && a.Spec().WorktreeID != "" {
 		return errors.New("worktree service unavailable")
 	}
 	return a.SetWorktreeBinding(dir, dir, "", "", wtMode)
@@ -200,6 +200,7 @@ func (h *handlers) createAgent(ctx context.Context, r *gateway.Request) (any, er
 	}
 	spec := b.Spec
 	spec.Primary = false
+	spec.Introducing = false
 	spec.ID, spec.IDHint = "", b.Template
 	// what the server decides, never the client: where the agent
 	// lives, which host and conversation it has, when it was made
@@ -370,7 +371,7 @@ func (h *handlers) patchAgent(ctx context.Context, r *gateway.Request) (any, err
 		// LocalAgent switches between built-in models ("") and a local CLI
 		// driver ("codex" | "antigravity" | "claude-code").
 		LocalAgent *string `json:"localAgent"`
-		// WorktreeMode switches between "" (auto), "isolated" and "shared".
+		// WorktreeMode switches between "" (default), "isolated" and "shared".
 		WorktreeMode *string `json:"worktreeMode"`
 		// Session is where the person changed it (the timeline
 		// that records a new first model); "" = the agent's own.

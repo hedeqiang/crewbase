@@ -23,6 +23,7 @@ import { scrollMemo, FEED_WINDOW, blocks, groupFeed } from "./feedUtil";
 import { onOwnSend } from "../../lib/ownSend";
 import { FeedRow, rowAgents } from "./FeedRow";
 import { ChatOpening } from "./other";
+import { PrimaryMeeting } from "./PrimaryMeeting";
 import { ErrorBoundary } from "../ErrorBoundary";
 
 
@@ -553,6 +554,7 @@ export function Feed({
     };
   }, [sessionId, loading]);
 
+  const meeting = agent.primary && agent.introducing && agent.session === sessionId && hidden === 0;
   // your bubbles can take the agent's colour (a channel's own colour)
   return (
     <div className="feedwrap">
@@ -594,7 +596,10 @@ export function Feed({
       )}
       {loading && items.length === 0 && <Skeleton kind="chat" />}
       {!loading && !topic && !channel && agent.kind === "chat" && !agent.localAgent && hidden === 0 && <ChatOpening agent={agent} empty={items.length === 0} />}
-      {!loading && !topic && items.length === 0 && !channel && (agent.kind !== "chat" || !!agent.localAgent) && (
+      {!loading && !error && !topic && !channel && meeting && (
+        <PrimaryMeeting agent={agent} />
+      )}
+      {!loading && !topic && items.length === 0 && !channel && !meeting && (agent.kind !== "chat" || !!agent.localAgent) && (
         <div className="feedintro">
           <Avatar agent={agent} size={56} />
           <b>{agent.kind === "chat" && agent.localAgent ? speaker(agent) : agent.name}</b>

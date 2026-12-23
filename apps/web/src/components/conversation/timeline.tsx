@@ -12,7 +12,8 @@
 //    one-line 思考了 N 秒 row that stays, and opens in place
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Brain, Check, ChevronRight, CircleMinus, CircleX, Hand, Search as SearchIcon, SquareTerminal } from "lucide-react";
+import { Brain, Check, ChevronRight, CircleMinus, CircleX, Hand, Search as SearchIcon } from "lucide-react";
+import { TerminalWindow } from "../../lib/icons";
 import { t } from "../../i18n";
 import type { Step } from "../../projection";
 import type { TlItem } from "./turnView";
@@ -268,7 +269,7 @@ function SegmentDetails({ items, steps, live, active, tail, after, suppressDsCar
           ) : cut || unconfirmed ? (
             <CircleMinus size={13} className="muted" />
           ) : steps.some((s) => s.call.name === "bash") ? (
-            <SquareTerminal size={15} />
+            <TerminalWindow size={15} />
           ) : (
             <Check size={13} className="okc" />
           )}

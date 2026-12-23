@@ -18,7 +18,7 @@ import { GitDiff, InlineComment, SevComposer } from "./diff";
 import { BranchFlow, errOf, MergeOptions, useAct, Who } from "./shared";
 
 export function ReviewState({ s }: { s: GitReviewState }) {
-  const icon = s === "merged" ? <GitMerge size={11} /> : s === "approved" ? <Check size={11} /> : s === "changes_requested" ? <X size={11} /> : <GitPullRequest size={11} />;
+  const icon = s === "merged" ? <GitMerge size={16} /> : s === "approved" ? <Check size={13} /> : s === "changes_requested" ? <X size={13} /> : <GitPullRequest size={16} />;
   return (
     <span className={"gxst rv-" + s}>
       {icon}
@@ -52,7 +52,7 @@ export function ReviewRow({ r, onOpen }: { r: GitReview; onOpen: () => void }) {
         <span className="sp" />
         {r.comments.length > 0 && (
           <span className={"gxcmc" + (open ? " hot" : "")}>
-            <MessageSquare size={11} />
+            <MessageSquare size={14} />
             {r.comments.length}
           </span>
         )}
@@ -85,7 +85,7 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
   const back = (
     <div className="gxrdtop">
       <button type="button" className="btn sm ghost" onClick={onBack}>
-        <ArrowLeft size={12} />
+        <ArrowLeft size={16} />
         {t("code.back")}
       </button>
     </div>
@@ -130,13 +130,13 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
     <div className="gxrd">
       <div className="gxrdtop">
         <button type="button" className="btn sm ghost" onClick={onBack}>
-          <ArrowLeft size={12} />
+          <ArrowLeft size={16} />
           {t("code.back")}
         </button>
         <span className="sp" />
         {r.pr && (
           <a className="btn sm ghost" href={r.pr.url} target="_blank" rel="noreferrer">
-            <ExternalLink size={12} />#{r.pr.number}
+            <ExternalLink size={14} />#{r.pr.number}
           </a>
         )}
         {r.pr && r.pr.state === "open" && live && (
@@ -150,7 +150,7 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
                 toast(t(x.event === "COMMENT" && r.state !== "open" ? "pr.publishedAsComment" : "pr.published"));
               });
             }}>
-            <Upload size={12} />
+            <Upload size={15} />
             {t("pr.publish")}
           </button>
         )}
@@ -226,7 +226,7 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
                 />
                 <button type="button" className="btn sm pri" disabled={busy || unavailable || r.state !== "approved" || !p?.clean} onClick={() => void merge()}
                   title={r.state !== "approved" ? t("git.mergeNeedsApproval") : undefined}>
-                  <GitMerge size={13} />
+                  <GitMerge size={16} />
                   <span title={r.target}>{t("git.mergeInto", { target: r.target })}</span>
                 </button>
               </>
@@ -238,7 +238,7 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
           <div className="gxgate ok">
             <ul>
               <li className="ok">
-                <GitMerge size={13} />
+                <GitMerge size={16} />
                 {t("git.mergedBy", { who: "", short: r.merge.commit.slice(0, 8), at: ago(r.merge.at) })}
               </li>
             </ul>
@@ -251,7 +251,7 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
         <div className="gxverdict">
           {data.selfReview ? (
             <div className="gxself small">
-              <ShieldCheck size={13} />
+              <ShieldCheck size={15} />
               {t("git.selfReview")}
             </div>
           ) : (
@@ -261,15 +261,15 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
                 {pending.length > 0 ? <span className="small gxpend">{t("git.pendingN", { n: pending.length })}</span> : <span className="small muted">{t("git.lineHint")}</span>}
                 <span className="sp" />
                 <button type="button" className="btn sm ghost" disabled={busy || (!body.trim() && pending.length === 0)} onClick={() => void submit("comment")}>
-                  <MessageSquare size={12} />
+                  <MessageSquare size={14} />
                   {t("git.v.comment")}
                 </button>
                 <button type="button" className="btn sm dng" disabled={busy || !canJudge} onClick={() => void submit("request_changes")}>
-                  <X size={12} />
+                  <X size={13} />
                   {t("git.requestChanges")}
                 </button>
                 <button type="button" className="btn sm okb" disabled={busy || !canJudge || pending.some((c) => c.severity === "blocker")} onClick={() => void submit("approve")}>
-                  <Check size={12} />
+                  <Check size={13} />
                   {t("git.approve")}
                 </button>
               </div>
@@ -319,14 +319,14 @@ export function ReviewDetail({ agent, id, onBack }: { agent: AgentView; id: stri
             <div key={f.path} className={"gxfile" + (isOpen ? " open" : "")}>
               <div className="gxfrow">
                 <button type="button" className="gxfmain" title={f.path} onClick={() => toggle(f.path)} aria-expanded={isOpen}>
-                  {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  {isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                   <FileGlyph path={f.path} />
                   <FileName className={"gxfname st-" + f.status} name={f.path.split("/").pop() || f.path} />
                   {f.path.includes("/") && <span className="gxfdir">{f.path.slice(0, f.path.lastIndexOf("/"))}</span>}
                   <span className="sp" />
                   {cms.length > 0 && (
                     <span className="gxcmc">
-                      <MessageSquare size={11} />
+                      <MessageSquare size={14} />
                       {cms.length}
                     </span>
                   )}

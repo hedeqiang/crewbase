@@ -20,7 +20,7 @@
 .wtab.on .wtab-main { font-weight: 600; }
 .wtab-main { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 9px; min-width: 0; font-size: var(--fs-13); font-weight: 500; color: inherit; }
 .wtab-ic { display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.wtab-ic > svg, .ptabs > .ix svg { width: 16px; height: 16px; stroke-width: 1.8; }
+.wtab-ic > svg { width: 16px; height: 16px; }
 @container panel-tabs (max-width: 370px) {
   .wtab-main { padding: 0 7px; font-size: var(--fs-12); }
   .ptabsc:not(:has(.wtab:nth-child(3))) .wtab:not(.on) { flex: 0 1 auto; min-width: 64px; }
@@ -28,10 +28,10 @@
 }
 .wtab-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wtab-cnt { font-size: var(--fs-11); font-weight: 600; color: var(--accent-text); background: var(--accent-soft); border-radius: var(--r-pill); padding: 0 5px; line-height: 16px; flex: none; }
-.wtab-x { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 4px; border-radius: var(--r-6); color: var(--muted); flex: none; opacity: 0; transition: opacity var(--dur-hover) ease, background var(--dur-hover) ease, color var(--dur-hover) ease; }
+.wtab-x { display: inline-grid; place-items: center; width: 22px; height: 22px; margin-right: 4px; border-radius: var(--r-6); color: var(--muted); flex: none; opacity: 0; transition: opacity var(--dur-hover) ease, background var(--dur-hover) ease, color var(--dur-hover) ease; }
 .wtab:hover .wtab-x, .wtab.on .wtab-x, .wtab:focus-within .wtab-x { opacity: 1; }
 .wtab-x:hover { background: var(--hover); color: var(--text); }
-.wtab-add { width: 28px; height: 28px; border-radius: var(--r-8); color: var(--muted); flex: none; margin-right: auto; }
+.wtab-add { width: 30px; height: 30px; border-radius: var(--r-8); color: var(--text2); flex: none; margin-right: auto; }
 .wtab-add:hover { background: var(--hover); color: var(--text); }
 
 /* new tab start page */
@@ -65,6 +65,7 @@
 .pnew-card { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-start; min-height: 88px; padding: 13px 14px; border-radius: var(--r-14); border: 1px solid var(--border); background: var(--raised); text-align: left; color: var(--text); transition: background var(--dur-hover) ease, border-color var(--dur-hover) ease, transform var(--dur-fast) ease, box-shadow var(--dur-hover) ease; }
 .pnew-card:hover { background: var(--surface); border-color: var(--border2); box-shadow: 0 4px 14px rgba(20, 20, 20, .06); transform: translateY(-1px); }
 .pnew-cico { color: var(--text2); display: inline-flex; align-items: center; justify-content: center; }
+.pnew-cico > svg.lucide { width: 22px; height: 22px; stroke-width: 1.8; }
 .pnew-card:hover .pnew-cico { color: var(--text); }
 .pnew-clbl { font-size: var(--fs-13); font-weight: 500; color: var(--text); white-space: nowrap; }
 

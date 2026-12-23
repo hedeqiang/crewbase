@@ -1,12 +1,13 @@
 import { reducedMotion } from "../lib/motion";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { Copy, CornerUpLeft, GitFork, Pin, PinOff, Reply, SmilePlus, X } from "lucide-react";
+import { createContext, useContext, useEffect, useState } from "react";
+import { CornerUpLeft, GitFork, Pin, PinOff, X } from "lucide-react";
+import { CopyPages, ReplyArrow } from "../lib/icons";
+import { ReplyAction } from "./conversation/ReplyMenu";
 import { API, type AgentView, type ModelsResponse, type Quote } from "../api";
 import type { Reactions as ReactionMap } from "../projection";
 import { getLang, t } from "../i18n";
 import { copyText } from "../clipboard";
 import { openSession, refreshSessions, setReply, setState, type State, toast, toastError, useStore } from "../store";
-import { Popover, useMenu } from "./Popover";
 import { errMsg } from "../lib/errors";
 
 /* Reactions (emoji on a message) and replies (回复, a quoted message),
@@ -21,6 +22,7 @@ export interface FeedCtxValue {
   linkCards: boolean;
   agentDocs: State["agentDocs"];
   receipts?: Record<string, number>;
+  meetingReplies?: ReadonlySet<string>;
   pendingApprovalAgents: ReadonlySet<string>;
   /** where 回复 puts its quote: the composer of this feed (a channel
    *  topic's own; unset: the conversation's) */
@@ -30,80 +32,31 @@ export interface FeedCtxValue {
 
 export const FeedCtx = createContext<FeedCtxValue | null>(null);
 
-const QUICK = ["👍", "❤️", "😂", "🎉", "🤔", "👀", "✅", "🙏"];
-
 function whoName(w: string, agents: Record<string, AgentView>) {
   if (!w) return t("rx.you");
   return agents[w]?.name ?? w;
 }
 
-/** The emoji under a message; click one to add or take back yours. */
+/** Preserve reactions already in the transcript as read-only history. */
 export function Reactions({ target, showNames }: { target: string; showNames?: boolean }) {
-  const ctx = useContext(FeedCtx);
-  const list = ctx?.reactions[target];
-  if (!ctx || !list || list.length === 0) return null;
-  return <ReactionsList session={ctx.session} target={target} list={list} showNames={showNames} />;
+  const list = useContext(FeedCtx)?.reactions[target];
+  return list?.length ? <ReactionsList list={list} showNames={showNames} /> : null;
 }
 
-function ReactionsList({ session, target, list, showNames }: { session: string; target: string; list: { emoji: string; who: string[] }[]; showNames?: boolean }) {
+function ReactionsList({ list, showNames }: { list: ReactionMap[string]; showNames?: boolean }) {
   const agents = useStore((s) => s.agents);
-  // the ones that arrive while it is on screen pop in
-  const seen = useRef<Set<string> | null>(null);
-  if (seen.current === null) seen.current = new Set(list.map((r) => r.emoji));
   return (
     <div className="rxs">
       {list.map((r) => {
-        const mine = r.who.includes("");
-        const fresh = !seen.current!.has(r.emoji);
         const names = r.who.map((w) => whoName(w, agents)).join(getLang() === "zh" ? "、" : ", ");
         return (
-          <button
-            key={r.emoji}
-            type="button"
-            className={"rx" + (mine ? " mine" : "") + (fresh ? " pop" : "")}
-            title={t("rx.by", { names, emoji: r.emoji })}
-            aria-label={showNames ? t("rx.by", { names, emoji: r.emoji }) : undefined}
-            aria-pressed={mine}
-            onAnimationEnd={() => seen.current!.add(r.emoji)}
-            onClick={() => void API.react(session, Number(target), r.emoji, mine).catch((e) => toastError(e))}
-          >
+          <span key={r.emoji} className={"rx" + (r.who.includes("") ? " mine" : "")} title={t("rx.by", { names, emoji: r.emoji })}>
             <span className="e">{r.emoji}</span>
             <span className="n">{showNames ? names : r.who.length}</span>
-          </button>
+          </span>
         );
       })}
     </div>
-  );
-}
-
-/** 添加回应: a few emoji to choose from. */
-export function ReactBtn({ target }: { target: string }) {
-  const ctx = useContext(FeedCtx);
-  const m = useMenu();
-  if (!ctx) return null;
-  const mine = new Set((ctx.reactions[target] ?? []).filter((r) => r.who.includes("")).map((r) => r.emoji));
-  return (
-    <>
-      <button type="button" className={"ix mact" + (m.open ? " on" : "")} ref={m.ref} aria-label={t("rx.add")} title={t("rx.add")} onClick={m.toggle}>
-        <SmilePlus size={14} />
-      </button>
-      <Popover anchor={m.anchor} open={m.open} onClose={m.close} placement="top" className="rxpick">
-        {QUICK.map((e) => (
-          <button
-            key={e}
-            type="button"
-            className={"rxq" + (mine.has(e) ? " on" : "")}
-            aria-label={e}
-            onClick={() => {
-              m.close();
-              void API.react(ctx.session, Number(target), e, mine.has(e)).catch((x) => toastError(x));
-            }}
-          >
-            {e}
-          </button>
-        ))}
-      </Popover>
-    </>
   );
 }
 
@@ -123,7 +76,7 @@ export function ReplyBtn({ q }: { q: Quote }) {
         (document.querySelector<HTMLTextAreaElement>(`.composer[data-key="${CSS.escape(key)}"] textarea`) ?? document.querySelector<HTMLTextAreaElement>(".composer textarea"))?.focus();
       }}
     >
-      <Reply size={14} />
+      <ReplyArrow size={18} />
     </button>
   );
 }
@@ -149,16 +102,9 @@ export function ForkBtn({ seq, text }: { seq: number; text?: string }) {
     }
   };
   return (
-    <button
-      type="button"
-      className="ix mact"
-      disabled={busy}
-      aria-label={t("fork.btn")}
-      title={t("fork.btnTitle")}
-      onClick={() => void fork()}
-    >
-      <GitFork size={14} />
-    </button>
+    <ReplyAction label={t("fork.btn")} title={t("fork.btnTitle")} disabled={busy} onClick={fork}>
+      <GitFork size={16} />
+    </ReplyAction>
   );
 }
 
@@ -251,16 +197,13 @@ export function PinBtn({ target }: { target: number }) {
   if (!ctx) return null;
   const on = ctx.pins.includes(target);
   return (
-    <button
-      type="button"
-      className={"ix mact" + (on ? " on" : "")}
-      aria-label={t(on ? "pin.off" : "pin.on")}
-      title={t(on ? "pin.off" : "pin.on")}
-      aria-pressed={on}
+    <ReplyAction
+      label={t(on ? "pin.off" : "pin.on")}
+      active={on}
       onClick={() => void API.pin(ctx.session, target, on).then(() => toast(t(on ? "pin.offDone" : "pin.onDone")), (e) => toastError(e))}
     >
-      {on ? <PinOff size={14} /> : <Pin size={14} />}
-    </button>
+      {on ? <PinOff size={16} /> : <Pin size={16} />}
+    </ReplyAction>
   );
 }
 
@@ -336,7 +279,7 @@ export function SelectionActions() {
   return (
     <div className="selacts ui-pop" style={{ left: at.x, top: at.y }} onMouseDown={(e) => e.preventDefault()}>
       <button type="button" onClick={quote}>
-        <Reply size={13} />
+        <ReplyArrow size={16} />
         {t("sel.quote")}
       </button>
       <button
@@ -346,7 +289,7 @@ export function SelectionActions() {
           setAt(null);
         }}
       >
-        <Copy size={13} />
+        <CopyPages size={13} />
         {t("msg.copy")}
       </button>
     </div>

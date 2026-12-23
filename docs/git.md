@@ -1,27 +1,26 @@
 # Git: agents side by side, reviewed before it lands
 
-When an agent works in a Git repository (its project folder is one), Crewbase keeps the agents that change code apart and has them review each other's work before it reaches a branch that matters. The plugins are `@crewbase/vcs-gitcli` (the `vcs` capability over the git binary) and `@crewbase/git`. The 代码 tab of the right panel shows all of it.
+Crewbase supports shared Git checkouts, optional worktrees and branch reviews. The plugins are `@crewbase/vcs-gitcli` (the `vcs` capability over the git binary) and `@crewbase/git`. The 代码 tab of the right panel shows all of it.
 
 ## Worktrees
 
-A sub-agent that may write files gets its own branch and working tree, outside the project folder:
+Selecting a repository or switching to a local CLI keeps the current checkout and branch. Sub-agents share the parent’s checkout by default, so coordinate edits to the same files. Existing worktrees remain bound to their projects.
+
+Create a worktree manually in the Code panel or enable sub-agent isolation in Git settings. Isolated sub-agents get a separate branch and directory outside the project folder.
 
 ```
 <data dir>/worktrees/<repo id>/<worktree id>     branch crew/<sub-agent>-<id>, from the parent's branch
 ```
 
-So two sub-agents working in parallel never share a folder or an index, and neither touches the parent's checkout. Settings › 代码 (the gear in the tab) picks the policy:
+The sub-agent policy applies to new delegations. An explicit worktree ID continues an existing task in that worktree.
 
 | Policy | Who gets a worktree |
 |---|---|
-| `worktree-on-write` (default) | sub-agents that may write; read-only ones look at the parent's folder |
-| `isolated-worktree` | every sub-agent |
-| `shared` | none: sub-agents work in the parent's folder |
+| `shared` (default) | None. Sub-agents work in the parent’s folder. |
+| `worktree-on-write` | Sub-agents that may write. Read-only agents use the parent’s folder. |
+| `isolated-worktree` | Every sub-agent. |
 
-When the sub-agent's task ends:
-- **Nothing in the worktree:** it is removed, branch and all.
-- **Holds work:** it passes to the parent, which is told where the work is and how to diff, commit, review or remove it.
-- **A fix round:** use `delegate(task, worktree: "wt…")` to continue in the same worktree.
+When an isolated sub-agent finishes, Crewbase removes an empty worktree and its branch. If the worktree contains work, the parent takes it over and receives instructions for reviewing, committing or removing the changes. Use `delegate(task, worktree: "wt…")` to continue a fix in that worktree.
 
 A worktree with uncommitted changes, or commits that were not merged, is never removed silently. Removing it needs `discard`, and the work is archived first under `worktrees/.archive/<id>/`:
 - uncommitted changes, untracked files included, as a `.patch`

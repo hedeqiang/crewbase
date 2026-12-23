@@ -1,7 +1,8 @@
 import "../styles/22c-memory-profile.css";
 import "../styles/28-achievements.css";
 import { useEffect, useState } from "react";
-import { ChevronDown, Trophy } from "lucide-react";
+import { ChevronDown, ContactRound, Trophy } from "lucide-react";
+import { PanelLabel } from "./PanelLabel";
 import { MemAPI, type AgentProfile, type AgentView } from "../api";
 import { kfmt, usd } from "../format";
 import { t, type Key } from "../i18n";
@@ -106,7 +107,7 @@ export function ProfileSection({ agent }: { agent: AgentView }) {
   return (
     <>
       <div className="psec apf-sech">
-        <span>{t("apf.title")}</span>
+        <PanelLabel icon={ContactRound}>{t("apf.title")}</PanelLabel>
         {!p.ready && <span className="pn-sech">{t("apf.counting")}</span>}
       </div>
       <div className="apf">

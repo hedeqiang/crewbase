@@ -1,7 +1,9 @@
 import "../styles/25-autonomy.css";
 import { Suspense, useEffect, useState } from "react";
 import { lazyRetry } from "../lib/chunks";
-import { ArrowDown, ArrowUp, Check, GitBranch, Globe, GripVertical, HeartPulse, Link2, Plus, Trash, X } from "lucide-react";
+import { ArrowDown, ArrowUp, BookOpen, Brain, Check, ClipboardList, FileText, Folder, GitBranch, Globe, GripVertical, HeartPulse, Layers, Link2, Pencil, Plus, Search, ShieldCheck, Tag, Trash2, Wrench, X } from "lucide-react";
+import { PanelLabel } from "./PanelLabel";
+import { ModeIcon } from "./conversation/composerParts";
 import { API, refString, type AgentView, type HeartbeatSnapshot, type ModelRef } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
@@ -144,16 +146,16 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
         </div>
       </div>
       {agent.kind === "chat" && !agent.localAgent && <p className="small">{t("chat.blankNote")}</p>}
-      {!ssh && agent.kind !== "chat" && <div className="psec">{t("panel.role")}</div>}
+      {!ssh && agent.kind !== "chat" && <div className="psec"><PanelLabel icon={ClipboardList}>{t("panel.role")}</PanelLabel></div>}
       {!ssh && agent.kind !== "chat" && <Brief agent={agent} />}
       <div className="psec" hidden={agent.kind === "chat"}>
-        {t("panel.roleTag")} <span className="pn-sech">{t("panel.roleTagHint")}</span>
+        <PanelLabel icon={Tag}>{t("panel.roleTag")}</PanelLabel> <span className="pn-sech">{t("panel.roleTagHint")}</span>
       </div>
       <input hidden={agent.kind === "chat"} className="fi sm" value={role} placeholder={t("panel.rolePh")} onChange={(e) => setRole(e.target.value)} onBlur={saveRole} onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
       {agent.kind !== "chat" && <ProfileSection agent={agent} />}
 
       <div className="psec">
-        {t("panel.modelOrder")} {!agent.localAgent && <span className="pn-sech">{t("panel.modelOrderHint")}</span>}
+        <PanelLabel icon={Layers}>{t("panel.modelOrder")}</PanelLabel> {!agent.localAgent && <span className="pn-sech">{t("panel.modelOrderHint")}</span>}
       </div>
       <div className="route">
         {agent.localAgent ? (
@@ -166,7 +168,7 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
             {order.length + candidates.length > 0 && (
               <span className="rtacts">
                 <button className="ix" type="button" aria-label={t("panel.remove")} title={t("panel.remove")} onClick={() => void setLocalAgent("")}>
-                  <X size={13} />
+                  <X size={16} />
                 </button>
               </span>
             )}
@@ -192,7 +194,7 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
                 }}
                 onDragEnd={() => setDrag(null)}
               >
-                <GripVertical size={13} className="grip" />
+                <GripVertical size={16} className="grip" />
                 <span className="n">{i + 1}</span>
                 <ProviderMark provider={r.provider} model={r.model} />
                 <span className="rtn">
@@ -213,14 +215,16 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
                   )}
                 </span>
                 <span className="rtacts">
-                  <button className="ix" type="button" aria-label={t("panel.up")} title={t("panel.up")} disabled={i === 0} onClick={() => move(i, i - 1)}>
-                    <ArrowUp size={13} />
-                  </button>
-                  <button className="ix" type="button" aria-label={t("panel.down")} title={t("panel.down")} disabled={i === order.length - 1} onClick={() => move(i, i + 1)}>
-                    <ArrowDown size={13} />
-                  </button>
-                  <button className="ix" type="button" aria-label={t("panel.remove")} title={t("panel.remove")} onClick={() => saveOrder(order.filter((_, j) => j !== i))}>
-                    <X size={13} />
+                  {order.length > 1 && <>
+                    <button className="ix" type="button" aria-label={t("panel.up")} title={t("panel.up")} disabled={i === 0} onClick={() => move(i, i - 1)}>
+                      <ArrowUp size={16} />
+                    </button>
+                    <button className="ix" type="button" aria-label={t("panel.down")} title={t("panel.down")} disabled={i === order.length - 1} onClick={() => move(i, i + 1)}>
+                      <ArrowDown size={16} />
+                    </button>
+                  </>}
+                  <button className="ix dng" type="button" aria-label={t("panel.remove")} title={t("panel.remove")} onClick={() => saveOrder(order.filter((_, j) => j !== i))}>
+                    <X size={16} />
                   </button>
                 </span>
               </div>
@@ -228,13 +232,13 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
           })
         )}
         <button className="btn ghost addm" type="button" ref={add.ref} onClick={add.toggle} disabled={candidates.length === 0 && availLocal.length === 0}>
-          <Plus size={13} />
+          <Plus size={16} />
           {t("panel.addModel")}
         </button>
       </div>
       {agent.localAgent && agent.worktreeBranch && (
         <div className="small muted pn-mt6" style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <GitBranch size={12} />
+          <GitBranch size={15} />
           <span className="mono">{agent.worktreeBranch}</span>
         </div>
       )}
@@ -287,12 +291,12 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
 
       {(agent.kind !== "chat" || !!agent.localAgent) && (
         <>
-          <div className="psec">{t("na.mode")}</div>
+          <div className="psec"><PanelLabel icon={ShieldCheck}>{t("na.mode")}</PanelLabel></div>
           <div className="modes">
             {(["ask", "sandbox", "host"] as const).map((m) => (
               <button key={m} className={"mode" + (m === "host" ? " c" : "")} type="button" aria-pressed={agent.effectiveMode === m || (agent.effectiveMode === "read-only" && m === "ask")} onClick={() => setMode(m)}>
                 <b>
-                  {modeLabel(m)}
+                  <ModeIcon mode={m} size={16} />{modeLabel(m)}
                   {m === "sandbox" && <span className="pill blue">{t("mode.recommended")}</span>}
                 </b>
                 <span>{t(`mode.${m}.desc` as Key)}</span>
@@ -306,11 +310,11 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
         <>
           {nativeOk && (
             <>
-              <div className="psec">{t("panel.native")}</div>
+              <div className="psec"><PanelLabel icon={Globe}>{t("panel.native")}</PanelLabel></div>
               <div className="tglist">
                 {(["web_search", "read_url"] as const).map((k) => (
                   <div className="tgrow" key={k}>
-                    <Globe size={14} className="muted" />
+                    {k === "web_search" ? <Search size={16} className="muted" /> : <Link2 size={16} className="muted" />}
                     <span className="g">
                       <b>{t(`panel.native.${k}` as Key)}</b>
                       <span>{t(`panel.native.${k}.desc` as Key)}</span>
@@ -337,7 +341,7 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
 
       {!ssh && agent.kind !== "chat" && desktopTier && (
         <>
-          <div className="psec">{t("panel.instrMem")}</div>
+          <div className="psec"><PanelLabel icon={BookOpen}>{t("panel.instrMem")}</PanelLabel></div>
           <div className="tree">
             {(["INSTRUCTIONS.md", "MEMORY.md"] as const).map((f) => (
               <button
@@ -346,7 +350,7 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
                 type="button"
                 onClick={() => setState({ panelTab: "files", fileOpen: f })}
               >
-                <Link2 size={13} />
+                {f === "MEMORY.md" ? <Brain size={16} /> : <FileText size={16} />}
                 <span className="g">{f}</span>
                 <span className="small">{t(f === "MEMORY.md" ? "panel.files.memory" : "panel.files.instructions")}</span>
               </button>
@@ -362,7 +366,7 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
                   title={f}
                   onClick={() => inWs && setState({ panelTab: "files", fileOpen: f })}
                 >
-                  <Link2 size={13} />
+                  <Folder size={16} />
                   <span className="g">{f}</span>
                   <span className="small">{t("panel.files.project")}</span>
                 </button>
@@ -377,7 +381,7 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
       <WorkNotes agent={agent} />
       {!agent.primary && <div className="pn-del">
         <button className="btn dng" type="button" disabled={deleting} onClick={del}>
-          <Trash size={13} />
+          <Trash2 size={15} />
           {agent.kind === "chat" ? t("chat.delete") : t("panel.deleteAgent")}
         </button>
       </div>}
@@ -446,7 +450,7 @@ function Brief({ agent }: { agent: AgentView }) {
       )}
       {desktopTier && (
         <button className="linkbtn" type="button" onClick={() => setState({ panelTab: "files", fileOpen: "INSTRUCTIONS.md" })}>
-          {t("panel.briefEdit")}
+          <Pencil size={14} />{t("panel.briefEdit")}
         </button>
       )}
     </div>
@@ -486,7 +490,7 @@ function ToolLoading({ agent }: { agent: AgentView }) {
   };
   return (
     <>
-      <div className="psec">{t("tl.title")}</div>
+      <div className="psec"><PanelLabel icon={Wrench}>{t("tl.title")}</PanelLabel></div>
       <div className="seg tlseg" role="radiogroup" aria-label={t("tl.title")}>
         {(["auto", "never", "always"] as const).map((m) => (
           <button key={m} type="button" role="radio" aria-checked={mode === m} onClick={() => void patch({ toolSearch: m })}>
@@ -601,7 +605,7 @@ function AgentHeartbeat({ agent }: { agent: AgentView }) {
   return (
     <>
       <div className="psec apf-sech">
-        <span>{t("hb.panelTitle")}</span>
+        <PanelLabel icon={HeartPulse}>{t("hb.panelTitle")}</PanelLabel>
         <button className="linkbtn" type="button" onClick={() => openAutomation("heartbeat", agent.id)}>
           {t("hb.manageAll")}
         </button>
@@ -628,7 +632,7 @@ function AgentHeartbeat({ agent }: { agent: AgentView }) {
         {desktopTier && (
           <div className="acts sm">
             <button className="btn" type="button" disabled={!!busy} onClick={() => void pulse()}>
-              {busy === "pulse" ? <span className="spin sm" /> : <HeartPulse size={12} />}
+              {busy === "pulse" ? <span className="spin sm" /> : <HeartPulse size={15} />}
               {t("hb.pulseNow")}
             </button>
           </div>

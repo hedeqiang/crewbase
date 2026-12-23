@@ -104,7 +104,7 @@ function PRMeta({ v, head, base }: { v: GitPRView | null; head: string; base: st
       {v && v.files.length > 0 && (
         <>
           <button type="button" className="cdfiletoggle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-            {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             {v.files.length === 1 ? t("code.oneFile") : t("code.nFiles", { n: v.files.length })}
             <FileCounts {...v} />
           </button>
@@ -155,12 +155,12 @@ export function PullRequest({ agent, session, view, pr, worktree, diffs: folderD
           <PRIcon state={pr.state} draft={v?.draft ?? pr.draft} size={16} />
           <a className="cdprn" href={pr.url} target="_blank" rel="noreferrer" title={t("pr.openOnGitHub")}>
             #{pr.number}
-            <ExternalLink size={11} />
+            <ExternalLink size={14} />
           </a>
           <StateTag state={pr.state} draft={v?.draft ?? pr.draft} />
           <span className="sp" />
           <button type="button" className="ix" aria-label={t("pr.refresh")} title={t("pr.refresh")} disabled={loading} onClick={refresh}>
-            <RefreshCw size={13} className={loading ? "cdspin" : ""} />
+            <RefreshCw size={16} className={loading ? "cdspin" : ""} />
           </button>
         </div>
         <h3 className="cdprt">{v?.title ?? pr.title}</h3>
@@ -212,7 +212,7 @@ function PushUpdate({ agent, worktree, branch, ahead, onDone }: { agent: AgentVi
             setBusy(false);
           }
         }}>
-        <Upload size={12} />
+        <Upload size={15} />
         {t("code.pushUpdate")}
       </button>
     </div>
@@ -261,7 +261,7 @@ function Gate({ agent, v, pr, base, onMerged }: { agent: AgentView; v: GitPRView
       ? { tone: "bad", icon: <X size={13} />, text: t("code.g.changes", { who: asking.join("、") }) }
       : approving.length > 0 || rv?.state === "approved"
         ? { tone: "ok", icon: <Check size={13} />, text: t("code.g.approved", { who: approving.join("、") || t("git.you") }) }
-        : { tone: "", icon: <MessageSquareReply size={13} />, text: t("code.g.noReview") },
+        : { tone: "", icon: <MessageSquareReply size={15} />, text: t("code.g.noReview") },
   ];
   const draft = v.draft;
   const why = !rv
@@ -312,14 +312,14 @@ function Gate({ agent, v, pr, base, onMerged }: { agent: AgentView; v: GitPRView
                 onChange={setMethod}
               />
               <button type="button" className="btn sm pri" disabled={busy || !!why} onClick={() => void merge()}>
-                {busy ? <LoaderCircle size={12} className="cdspin" /> : <GitMerge size={13} />}
+                {busy ? <LoaderCircle size={13} className="cdspin" /> : <GitMerge size={16} />}
                 {t("code.merge")}
               </button>
             </>
           ) : (
             <>
               <a className="btn sm" href={v.url} target="_blank" rel="noreferrer">
-                <ExternalLink size={12} />
+                <ExternalLink size={14} />
                 {t("code.mergeThere")}
               </a>
             </>
@@ -372,20 +372,20 @@ function Checks({ agent, session, v, branch }: { agent: AgentView; session: stri
                   onClick={() => setExpanded((o) => ({ ...o, [k]: !isOpen }))}>
                   <CheckDot s={s} />
                   <span className="g">{c.name}</span>
-                  {detail && (isOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />)}
+                  {detail && (isOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}
                   {s !== "failure" && <span className="small muted">{s === "pending" ? t("pr.ck.pending") : s === "success" ? t("pr.ck.success") : c.conclusion}</span>}
                 </button>
                 {s === "failure" && (done ? (
-                  <span className="cddone-chip small"><Check size={11} />{t("code.handed")}</span>
+                  <span className="cddone-chip small"><Check size={13} />{t("code.handed")}</span>
                 ) : (
                   <button type="button" className="btn sm cdfix" disabled={sending} onClick={() => void fix(c)}>
-                    <Wrench size={12} />
+                    <Wrench size={16} />
                     {t("code.fixIt")}
                   </button>
                 ))}
                 {c.url && (
                   <a className="ix" href={c.url} target="_blank" rel="noreferrer" aria-label={t("pr.openOnGitHub")} title={t("pr.openOnGitHub")}>
-                    <ExternalLink size={12} />
+                    <ExternalLink size={14} />
                   </a>
                 )}
               </div>
@@ -400,7 +400,7 @@ function Checks({ agent, session, v, branch }: { agent: AgentView; session: stri
         })}
         {runs.length > limit && (
           <button type="button" className="cdcheckmore" aria-expanded={all} onClick={() => setAll(!all)}>
-            {all ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+            {all ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             {all ? t("code.lessChecks") : t("code.moreChecks", { n: runs.length - limit })}
           </button>
         )}
@@ -412,7 +412,7 @@ function Checks({ agent, session, v, branch }: { agent: AgentView; session: stri
 function CheckDot({ s }: { s: string }) {
   return (
     <span className={"prck " + s} aria-hidden>
-      {s === "success" ? <Check size={11} /> : s === "failure" ? <X size={11} /> : s === "pending" ? <LoaderCircle size={11} className="cdspin" /> : <span className="cddot" />}
+      {s === "success" ? <Check size={13} /> : s === "failure" ? <X size={13} /> : s === "pending" ? <LoaderCircle size={13} className="cdspin" /> : <span className="cddot" />}
     </span>
   );
 }
@@ -470,7 +470,7 @@ function Feedback({ agent, session, v, review, branch }: { agent: AgentView; ses
         <span className="sp" />
         {open.length > 1 && (
           <button type="button" className="btn sm ghost" disabled={sending} onClick={() => void hand(open)}>
-            <MessageSquareReply size={12} />
+            <MessageSquareReply size={15} />
             {t("code.handleAll", { n: open.length })}
           </button>
         )}
@@ -491,16 +491,16 @@ function Feedback({ agent, session, v, review, branch }: { agent: AgentView; ses
             <div className="cdfba">
               {x.url && (
                 <a className="cdfbl small" href={x.url} target="_blank" rel="noreferrer">
-                  <ExternalLink size={11} />
+                  <ExternalLink size={14} />
                   {t("code.viewOnGitHub")}
                 </a>
               )}
               <span className="sp" />
               {settled(x) ? null : handed.has(x.key) ? (
-                <span className="cddone-chip small"><Check size={11} />{t("code.handed")}</span>
+                <span className="cddone-chip small"><Check size={13} />{t("code.handed")}</span>
               ) : (
                 <button type="button" className="btn sm ghost cdhand" disabled={sending} onClick={() => void hand([x])}>
-                  <MessageSquareReply size={12} />
+                  <MessageSquareReply size={15} />
                   {t("code.handleIt")}
                 </button>
               )}
@@ -557,12 +557,12 @@ export function Done({ agent, pr, worktree, compact, reload }: { agent: AgentVie
       {!compact && (
         <div className="cddonea">
           <a className="btn sm ghost" href={pr.url} target="_blank" rel="noreferrer">
-            <ExternalLink size={12} />
+            <ExternalLink size={14} />
             {t("pr.openOnGitHub")}
           </a>
           {worktree && (
             <button type="button" className="btn sm" disabled={busy} onClick={() => void clean()}>
-              <Trash2 size={12} />
+              <Trash2 size={16} />
               {t("code.cleanWt")}
             </button>
           )}

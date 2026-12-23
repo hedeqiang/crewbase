@@ -156,7 +156,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
       <div className="pilot-tools">
         <DialogTitle>{t("pilot.home")}</DialogTitle>
         <button type="button" className="ib" aria-label={t("common.retry")} onClick={refresh}>
-          <RefreshCw size={14} />
+          <RefreshCw size={16} />
         </button>
         {settings}
         <button type="button" className="ib" aria-label={t("common.close")} onClick={onClose}>
@@ -166,7 +166,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
       {!data && !error && <p className="small">{t("common.loading")}</p>}
       {desktop && !agent.models?.length && (
         <button type="button" className="pilot-warning" onClick={profile}>
-          {t("pilot.noModel")} {t("pilot.setup")} <ArrowUpRight size={14} />
+          {t("pilot.noModel")} {t("pilot.setup")} <ArrowUpRight size={16} />
         </button>
       )}
       <div className="pilot-actions">
@@ -301,7 +301,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                   <div className="pilot-job-actions">
                     {waiting(j.status) && (
                       <button type="button" className="warn" onClick={() => draft(t("pilot.retryDraft") + "\n" + j.title)}>
-                        <RefreshCw size={13} />
+                        <RefreshCw size={16} />
                         {t("pilot.recover")}
                       </button>
                     )}
@@ -317,7 +317,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                           aria-pressed={j.rating === rating}
                           onClick={() => void act({ action: "rate", id: j.id, rating: j.rating === rating ? 0 : rating })}
                         >
-                          {rating === 1 ? <ThumbsUp size={14} /> : <ThumbsDown size={14} />}
+                          {rating === 1 ? <ThumbsUp size={16} /> : <ThumbsDown size={16} />}
                         </button>
                       ))}
                   </div>
@@ -381,7 +381,7 @@ function JobSummary({ job, worker, onClose }: { job: Work; worker: string; onClo
             openSession(job.session);
             openSubRun(child);
           }}>
-            <b>{job.title}</b> <ArrowUpRight size={13} />
+            <b>{job.title}</b> <ArrowUpRight size={16} />
           </button>
         ) : <b>{job.title}</b>}
         <small>
@@ -531,7 +531,7 @@ function Preferences({
             {t("pilot.pairHint")} {t("pilot.immediate")}
           </p>
           <button type="button" className="btn sm" disabled={busy} onClick={async () => setCode((await act({ action: "pair" }))?.code ?? "")}>
-            <Link2 size={14} />
+            <Link2 size={16} />
             {t("pilot.code")}
           </button>
           {code && <code>/pair {code}</code>}
