@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
@@ -113,11 +114,16 @@ func sshReadWait(name string, args json.RawMessage) int {
 	return max(0, p.Wait)
 }
 
+// unansweredApproval is the result of a call whose approval card was open
+// when Crewbase stopped.
+const unansweredApproval = "Not run: Crewbase restarted while this call was waiting for approval, and nobody had answered. If it is still needed, call it again; the person is asked again."
+
 // Recover from the same durable events used for projection. A model request
 // alone never means a tool ran. A recorded call without a result may have
 // committed externally, so only known read-only operations can be retried.
 func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *session.Session, in agent.Input) error {
 	pending := map[string]llm.ToolCall{}
+	asked, decided := map[string]bool{}, map[string]bool{}
 	s.successes = map[string]llm.ToolResult{}
 	for _, e := range turnEvents(ss, a.ID(), in.ID) {
 		if e.Agent != a.ID() {
@@ -156,6 +162,17 @@ func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *se
 				return fmt.Errorf("工具调用记录损坏，请核对执行结果。")
 			}
 			pending[d.Call.ID] = d.Call
+		case session.TypeApprovalAsked:
+			// a form or question a running tool shows is not an approval
+			var req approval.Request
+			if e.Decode(&req) == nil && req.Elicit == nil {
+				asked[req.CallID] = true
+			}
+		case session.TypeApprovalDecided:
+			var dd approval.DecidedData
+			if e.Decode(&dd) == nil {
+				decided[dd.CallID] = true
+			}
 		case session.TypeToolResult:
 			var r session.ToolResultData
 			if e.Decode(&r) != nil {
@@ -175,6 +192,21 @@ func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *se
 		}
 	}
 	for _, c := range pending {
+		if asked[c.ID] && !decided[c.ID] {
+			// nobody approved it, so it never ran: the model can ask again
+			if _, err := ss.Append(session.TypeApprovalDecided, a.ID(), approval.DecidedData{
+				CallID: c.ID, Agent: a.ID(), Session: ss.ID(), Tool: c.Name,
+				Decision: approval.Decision{Outcome: approval.OutcomeCancelled, By: "system", Message: "restarted before an answer"},
+			}); err != nil {
+				return err
+			}
+			if _, err := ss.Append(session.TypeToolResult, a.ID(), session.ToolResultData{Denied: true, ToolResult: llm.ToolResult{
+				CallID: c.ID, Name: c.Name, IsError: true, Content: unansweredApproval,
+			}}); err != nil {
+				return err
+			}
+			continue
+		}
 		if in.Remote != "" && sshReadWait(c.Name, c.Args) >= 0 {
 			// A hard exit can leave a tool call without its matching result.
 			// Close the old read explicitly so providers and UI see a complete pair.

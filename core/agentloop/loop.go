@@ -350,7 +350,9 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		steps  int
 		ended  bool
 		joined []agent.Input
+		wanted asks
 	)
+	wanted.add(in)
 	finish := func(te TurnEnd) {
 		// Shutdown may withdraw the SSH service before cancelling the driver.
 		// Preserve the unfinished turn instead of logging a terminal failure.
@@ -476,7 +478,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 	// External peers consume a single input. Absorbing a queued turn would
 	// lose its prompt on a warm peer and mix authorization boundaries.
 	if localTarget == "" && !in.Resumed {
-		l.join(ctx, a, ss, in, &joined)
+		l.join(ctx, a, ss, in, &joined, &wanted)
 		if in.Logged {
 			if note := focusNote(ss, a.ID(), in.ID); note != "" {
 				if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: FocusTag, Text: note}); err != nil {
@@ -591,7 +593,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 		}
 		if steps > 0 {
 			// a message sent while the agent works is seen at the next step
-			l.join(ctx, a, ss, in, &joined)
+			l.join(ctx, a, ss, in, &joined, &wanted)
 		}
 		steps++
 		var resp llm.Response
@@ -668,7 +670,7 @@ func (l *loop) turn(parent context.Context, a *agent.Agent, in agent.Input) {
 			return
 		}
 		// Do not absorb a message without a remaining step to answer it.
-		if steps < l.cfg.MaxSteps && l.join(ctx, a, ss, in, &joined) > 0 {
+		if steps < l.cfg.MaxSteps && l.join(ctx, a, ss, in, &joined, &wanted) > 0 {
 			continue
 		}
 		verification = l.verify(ctx, a, ss, in, resp.Message.Text())
@@ -715,7 +717,7 @@ type preparedCall struct {
 
 func isStatefulTool(name string) bool {
 	switch name {
-	case ToolSearchName, CallToolName, "delegate", "handover", "ask_user", "task_plan", "plan_propose", llm.NativeComputer:
+	case ToolSearchName, CallToolName, "delegate", "handover", "wait_for_member", "ask_user", "task_plan", "plan_propose", llm.NativeComputer:
 		return true
 	}
 	return strings.HasPrefix(name, "computer_") || strings.HasPrefix(name, "browser_")
@@ -896,10 +898,12 @@ func (l *loop) runToolCalls(ctx context.Context, a *agent.Agent, ss *session.Ses
 }
 
 // join records the queued messages that can join the turn of in
-// (agent.Absorb) as user messages of this turn; it returns how many.
-func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in agent.Input, joined *[]agent.Input) int {
+// (agent.Absorb) as user messages of this turn; it returns how many. When
+// people wrote them, a note after them lists all the turn has to answer.
+func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in agent.Input, joined *[]agent.Input, wanted *asks) int {
 	d := kernel.For(l.c, a.ID())
 	n := 0
+	before := len(*wanted)
 	batch := a.Absorb(in)
 	for i, x := range batch {
 		xp, err := PreStep.Run(d, ctx, &x, func(_ context.Context, y *agent.Input) (*agent.Input, error) { return y, nil })
@@ -927,7 +931,13 @@ func (l *loop) join(ctx context.Context, a *agent.Agent, ss *session.Session, in
 			if xp.Personal != "" {
 				*joined = append(*joined, *xp)
 			}
+			wanted.add(*xp)
 			n++
+		}
+	}
+	if len(*wanted) > before {
+		if err := wanted.noteTogether(ss, a.ID()); err != nil {
+			l.c.Log().Warn("join: failed to record the note", "agent", a.ID(), "session", ss.ID(), "err", err)
 		}
 	}
 	return n

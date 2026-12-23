@@ -1113,6 +1113,13 @@ function advanceState(
         if (d.verification && (d.status === "blocked" || d.status === "completed")) {
           push({ k: "sys", id, tone: d.verification.passed ? "info" : "error", verification: d.verification, turnInput: input, ended: e.time, from: turn?.from, text: d.error ?? "" }, e.time);
           if (turn?.from !== undefined && !turn.lastRef) cowRecord("lastTurn")[ag] = { item: id, from: turn.from };
+        } else if (d.status === "blocked" && d.error) {
+          // Mostly work a restart cut off, which ends with nobody watching:
+          // a passing toast is missed. The retry stays on the message.
+          const lost = /^重启前的工具 (.+) 缺少执行结果/.exec(d.error)?.[1];
+          const cli = !lost && d.error.startsWith("本机 Agent 上次执行被中断");
+          push({ k: "sys", id, tone: "error", text: "", key: lost ? "chat.toolUnconfirmed" : cli ? "chat.cliInterrupted" : "chat.turnBlocked", vars: lost ? { tool: lost } : { error: d.error } }, e.time);
+          if (turn?.from !== undefined && !turn.lastRef) cowRecord("lastTurn")[ag] = { item: String(turn.from), from: turn.from };
         } else if (failed && turn?.from !== undefined && !turn.lastRef) {
           // Retry belongs to the original message, not a permanent error row.
           cowRecord("lastTurn")[ag] = { item: String(turn.from), from: turn.from };

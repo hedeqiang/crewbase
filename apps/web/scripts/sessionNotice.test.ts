@@ -41,10 +41,11 @@ test("an error plus its terminal event only alerts once, then the next stop is i
   log.push(event(4, "turn/start"), event(5, "turn/end", { status: "cancelled" }));
   assert.deepEqual(sessionNotice(log), { text: t("chat.turnCancelled") });
   assert.equal(sessionNotice(log, { channel: true }), undefined, "a channel action already confirms the whole stop");
-  for (const status of ["failed", "incomplete", "blocked", "refused"]) {
+  for (const status of ["failed", "incomplete", "refused"]) {
     assert.equal(sessionNotice([event(6, "turn/end", { status, error: "timeout" })])?.kind, "error");
   }
   assert.equal(sessionNotice([event(7, "turn/end", { status: "blocked", verification: { passed: false } })]), undefined);
+  assert.equal(sessionNotice([event(7, "turn/end", { status: "blocked", error: "x" })]), undefined, "the reason stays in the feed");
   assert.equal(sessionNotice([event(8, "turn/end", { status: "completed" })]), undefined);
 });
 

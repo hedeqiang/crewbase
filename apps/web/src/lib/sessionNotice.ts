@@ -53,7 +53,7 @@ export function sessionNotice(log: readonly SessionEvent[], { agentName, channel
     case "turn/end":
       if (ev.type === "turn/end") {
         if (d.status === "cancelled") return channel ? undefined : { text: t("chat.turnCancelled") };
-        if (d.status === "blocked" && d.verification) return; // actionable verification card
+        if (d.status === "blocked" && (d.verification || d.error)) return; // stays in the feed (projection.ts)
         if (!["failed", "blocked", "incomplete", "refused"].includes(d.status)) return;
       }
       if (alreadyNotified(log, ev, "turn/error")) return;

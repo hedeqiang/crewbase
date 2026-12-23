@@ -594,6 +594,24 @@ test("checks and receipts retain blocked, incomplete and refused outcomes", () =
   }
 });
 
+test("why a turn was blocked stays in the feed, and its message can be retried", () => {
+  for (const [error, key, vars] of [
+    ["重启前的工具 bash 缺少执行结果，请先核对是否已生效。", "chat.toolUnconfirmed", { tool: "bash" }],
+    ["本机 Agent 上次执行被中断，请先检查工作区再手动重试。", "chat.cliInterrupted", { error: "本机 Agent 上次执行被中断，请先检查工作区再手动重试。" }],
+    ["other reason", "chat.turnBlocked", { error: "other reason" }],
+  ] as const) {
+    const view = project([
+      ev(1, "message/user", { text: "deploy", to: "a" }, ""),
+      ev(2, "turn/start", { input: "task" }, "a"),
+      ev(3, "turn/end", { input: "task", status: "blocked", error }, "a"),
+    ]);
+    const row = view.items.at(-1);
+    assert.equal(row?.k, "sys");
+    assert.deepEqual(row?.k === "sys" && [row.tone, row.key, row.vars], ["error", key, vars]);
+    assert.deepEqual(view.lastTurn.a, { item: "1", from: 1 });
+  }
+});
+
 test("a request to steer is confirmed only after the message actually joins", () => {
   const view = project([
     ev(1, "message/user", { text: "original", to: "a" }, ""),
