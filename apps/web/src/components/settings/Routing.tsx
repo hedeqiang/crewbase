@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Plus, RefreshCw, X } from "lucide-react";
 import { API, parseRef, refString, type ModelKind, type TaskRoute } from "../../api";
 import { t, type Key } from "../../i18n";
-import { allModels, effortLabel, findModel, findProvider, modelLabel, modelMeta, modelOff, providerName, until } from "../../format";
+import { allModels, effortLabel, findModel, findProvider, modelFailureReason, modelLabel, modelMeta, modelOff, providerName, until } from "../../format";
 import { refreshModels, toast, toastError, useStore } from "../../store";
 import { effortsFor } from "../ModelPicker";
 import { ProviderMark } from "../ProviderMark";
@@ -244,7 +244,7 @@ function Exhausted() {
               <div className="g">
                 <b className="mono">{x.model}</b>
                 <span>
-                  {t((`chat.reason.${x.reason}` as Key) in REASONS ? (`chat.reason.${x.reason}` as Key) : "chat.reason.other")} ·{" "}
+                  {modelFailureReason(x.reason)} ·{" "}
                   {t("rt.until", { time: until(x.until) })}
                 </span>
               </div>
@@ -261,12 +261,6 @@ function Exhausted() {
     </>
   );
 }
-const REASONS: Record<string, true> = {
-  "chat.reason.quota_exhausted": true,
-  "chat.reason.rate_limited": true,
-  "chat.reason.unavailable": true,
-  "chat.reason.model_unavailable": true,
-};
 
 /** The model part of "provider/model" ("magpie/deepseek/deepseek-flash" and
  *  "deepseek/deepseek-flash" are both DeepSeek Flash). */

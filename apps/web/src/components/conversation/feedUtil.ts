@@ -70,7 +70,7 @@ function segments(items: FeedItem[]): { sup?: Rewind; items: FeedItem[] }[] {
   return out;
 }
 
-const SYS_KINDS = new Set<FeedItem["k"]>(["switch", "mode", "compact", "handover", "owner", "chstate", "sys"]);
+const SYS_KINDS = new Set<FeedItem["k"]>(["compact", "handover", "owner", "sys"]);
 
 function isSysItem(it: FeedItem): boolean {
   return SYS_KINDS.has(it.k) || (it.k === "approval" && !!it.decided);

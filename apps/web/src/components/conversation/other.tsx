@@ -1,4 +1,5 @@
 import { useContext, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { API, type AgentView } from "../../api";
 import { t } from "../../i18n";
 import { openNewAgent, toast } from "../../store";
@@ -7,16 +8,16 @@ import { MsgCtx, SessionCtx } from "./context";
 import { speaker } from "./util";
 import { errMsg } from "../../lib/errors";
 
-/** 重试 on the error row of the last turn when it failed without a reply:
- *  resends that turn's messages as they were (like regenerate). */
+/** Retry a failed turn from the original message action bar. */
 export function RetryButton({ id }: { id: string }) {
   const acts = useContext(MsgCtx);
   const [busy, setBusy] = useState(false);
   if (!acts || acts.lastTurn?.item !== id || acts.lastTurn.from <= acts.compactedUpto) return null;
   return (
     <button
-      className="linkbtn"
+      className="ix mact"
       type="button"
+      aria-label={t("msg.retry")}
       disabled={!acts.idle || busy}
       title={acts.idle ? t("msg.retryTitle") : t("msg.busy", { name: acts.agent.name })}
       onClick={async () => {
@@ -25,7 +26,7 @@ export function RetryButton({ id }: { id: string }) {
         setBusy(false);
       }}
     >
-      {t("msg.retry")}
+      <RefreshCw size={14} className={busy ? "spin" : undefined} />
     </button>
   );
 }

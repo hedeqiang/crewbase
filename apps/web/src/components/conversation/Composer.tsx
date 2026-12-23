@@ -15,7 +15,7 @@ import { API, ArenaAPI, desktop, parseRef, refString, type AgentView, type Chann
 import { detectSecrets, normalizeSecretName, replaceSecretsWithRefs, uniqueName, type DetectedSecret } from "../../secretDetect";
 import { filterSlash, PickChips, pickOf, promptItems, shownOrder, skillItems, slashAt, SlashMenu, toolItems, useSlashSources, type SlashItem } from "../SlashMenu";
 import { t, type Key } from "../../i18n";
-import { getState, hasModels, loadSuggestions, newChat, openConnect, openSettings, setDraftState, settleSuggestionOf, updateComposer, setModelOverride, setReply, setState, toast, toastError, topicKey, useDraft, useStore } from "../../store";
+import { getState, hasModels, loadSuggestions, newChat, openConnect, openSettings, setDraftState, settleSuggestionOf, updateComposer, setModelOverride, setReply, setState, stopAgent, toast, toastError, topicKey, useDraft, useStore } from "../../store";
 import { cloudVoice, dictate, dictationSupported, primeVoice } from "../../voice";
 import { addFiles, removeFiles, filesFrom, PendingChips } from "../Attachments";
 import { activeModel, exhaustedHint, exhaustedLabel, modeLabel, shortModelEffort, isExhausted } from "../../format";
@@ -672,11 +672,15 @@ export function Composer({
   const setOverride = (r: ModelRef | null) => {
     if (!r) {
       setModelOverride(agent.id, null);
+      const confirmAuto = () => toast(t("chat.modelChosen", { agent: target.name, to: t("comp.modelAuto") }));
       if (target.localAgent) {
         void API.patchAgent(target.id, { localAgent: "", session: sessionId })
-          .then((u) => setState((s) => ({ agents: { ...s.agents, [u.id]: u } })))
+          .then((u) => {
+            setState((s) => ({ agents: { ...s.agents, [u.id]: u } }));
+            confirmAuto();
+          })
           .catch((e: unknown) => toastError(e));
-      }
+      } else if (overrideRef) confirmAuto();
       return;
     }
     if (!channel) setModelOverride(agent.id, null);
@@ -692,8 +696,9 @@ export function Composer({
     const rest = (target.models ?? []).filter((m) => !(m.provider === r.provider && m.model === r.model));
     void API.patchAgent(target.id, { localAgent: "", modelRefs: [refString(r), ...rest.map((m) => refString(m))], session: sessionId })
       .then((u) => {
-        // no toast: the model button and the line in the conversation already show the change
         setState((s) => ({ agents: { ...s.agents, [u.id]: u } }));
+        const { name, effort } = shortModelEffort(models, r);
+        toast(t("chat.modelChosen", { agent: target.name, to: effort ? `${name} · ${effort}` : name }));
       })
       .catch((e: unknown) => toastError(e));
   };
@@ -714,7 +719,7 @@ export function Composer({
         ...(!plain && !channel && manage ? [{ key: "cmd:mode", kind: "cmd" as const, name: "mode", desc: t("slash.cmd.mode"), icon: <ModeIcon mode={mode} size={14} />, run: () => setTimeout(() => permM.setOpen(true), 0) }] : []),
         ...(channel ? [] : [{ key: "cmd:attach", kind: "cmd" as const, name: "attach", desc: t("slash.cmd.attach"), icon: <Paperclip size={14} />, run: () => fileIn.current?.click() }]),
         ...(!channel && ctx && ctx.tokens > 0 ? [{ key: "cmd:compact", kind: "cmd" as const, name: "compact", desc: t("slash.cmd.compact"), icon: <Minimize2 size={14} />, run: () => void API.compact(agent.id, sessionId).then(() => toast(t("ctx.compacted", { name: agent.name })), (e) => toastError(e)) }] : []),
-        ...(busy ? [{ key: "cmd:stop", kind: "cmd" as const, name: "stop", desc: t("slash.cmd.stop"), icon: <Square size={14} />, run: () => void API.action(agent.id, "stop").catch((e) => toastError(e)) }] : []),
+        ...(busy ? [{ key: "cmd:stop", kind: "cmd" as const, name: "stop", desc: t("slash.cmd.stop"), icon: <Square size={14} />, run: () => void stopAgent(agent) }] : []),
         ...composerActions.map((c) => ({ key: "slot:" + c.key, kind: "cmd" as const, name: c.key.replace(/^.*[/:]/, ""), desc: c.desc || c.title, icon: <SlotIcon name={c.icon} />, run: () => void runCommand(c, sessionId) })),
       ]
     : [];

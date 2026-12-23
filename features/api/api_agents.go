@@ -526,7 +526,7 @@ func (h *handlers) patchAgent(ctx context.Context, r *gateway.Request) (any, err
 			}
 		}
 	}
-	// a new first model is worth a line in the conversation
+	// Record a manual pick so the session router can clear a previous fallback.
 	if ms := a.Spec().Models; a.Spec().LocalAgent == "" && b.Models != nil && len(ms) > 0 {
 		ss, err := a.Session()
 		if b.Session != "" {

@@ -25,6 +25,7 @@ import { DocCards } from "../DocCards";
 import { MsgCtx, SessionCtx } from "./context";
 import { siteOf, speaker } from "./util";
 import { turnView } from "./turnView";
+import { RetryButton } from "./other";
 import { FoldedWords } from "./steps";
 import { turnDataResults } from "../../lib/dataResults";
 import { ChatQueryResults, type QueryResultsHandle } from "./ChatQueryResults";
@@ -352,12 +353,14 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
     </button>
   );
   const name = topicScope ? it.from || myName(getState().profile) : "";
-  const actions = it.text && (
+  const retry = !it.superseded && acts?.lastTurn?.item === it.id;
+  const actions = (it.text || retry) && (
     <>
       {post && <ReactBtn target={String(it.seq)} />}
       {topicScope && <ReplyBtn q={{ seq: it.seq, who: name, text: it.text }} />}
       {!post && edit}
-      <CopyBtn text={it.text} />
+      {retry && <RetryButton id={it.id} />}
+      {it.text && <CopyBtn text={it.text} />}
     </>
   );
   const body = (

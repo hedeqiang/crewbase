@@ -45,6 +45,7 @@ import { agentActivity, restoreTools, updateTools, type ActiveTools, type Activi
 import { errMsg } from "./lib/errors";
 import { localizePrimaries } from "./lib/primaryAgent";
 import { createSessionSync } from "./lib/sessionSync";
+import { sessionNotice } from "./lib/sessionNotice";
 import { createStreamBuffer, type StreamBuf } from "./lib/streamBuffer";
 import { applySuggestion, settleSuggestion, syncSuggestions, type Suggestion, type Suggestions } from "./lib/suggestions";
 import { decodeDrafts, draftStorageKey, encodeDrafts } from "./lib/draftStorage";
@@ -1062,6 +1063,19 @@ export async function refreshChannel(id: string) {
   }
 }
 
+// A channel-wide stop can cancel several turns. In channels the action
+// itself confirms once, while direct chats confirm on the actual turn end.
+export async function stopAgent(agent: AgentView) {
+  const session = agent.statusSession || agent.session;
+  const confirmsInChat = state.view === "chat" && state.current === session && state.sessions[session]?.kind !== "channel" && state.connected;
+  try {
+    await API.action(agent.id, "stop");
+    if (!confirmsInChat) toast(t("keys.stopped", { name: agent.name }));
+  } catch (e) {
+    toastError(e);
+  }
+}
+
 export function openNewChannel(folder = "") {
   setState({ newChannel: true, palette: false, createIn: folder });
 }
@@ -1197,6 +1211,15 @@ const sessionSync = createSessionSync({
       };
     });
     if (meta && added.length) noteLiveModels(added);
+    // Only accepted live pushes have no metadata. Never toast a history load
+    // or a gap repair. Manual picks and mode changes confirm at the control.
+    if (!meta && state.view === "chat" && state.current === id) {
+      const notice = sessionNotice(state.events[id], {
+        agentName: state.agents[added[0].agent ?? ""]?.name,
+        channel: state.sessions[id]?.kind === "channel",
+      });
+      if (notice) toast(notice.text, notice.kind);
+    }
   },
 });
 

@@ -120,7 +120,7 @@ crewbase/
 
 1. `llm` 适配器返回限额 / 额度耗尽错误，触发 `agent/request-error`。
 2. `router` 插件监听该事件，发出 `router/quota-exhausted`（Bail），默认提供方按 Agent 的模型顺序返回下一个可用模型。
-3. 写入会话事件 `model/switched`（原因、前后模型），对话界面据此渲染说明行。
+3. 写入会话事件 `model/switched`（原因、前后模型）。当前会话中，同一 Agent 在一轮内连续切换仅弹出一次临时提示。切换模型和运行权限的记录保留在日志中，加载历史时不显示提示。
 4. Agent 循环用新适配器从同一份日志重建请求并重试；如新模型上下文窗口更小，先调用 `compaction`。
 5. 切换模型时，工作区文件仍由 `fs` 和 `sandbox` 能力管理。
 

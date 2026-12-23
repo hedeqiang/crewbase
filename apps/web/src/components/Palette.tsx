@@ -7,7 +7,7 @@ import { Bot, Hash, ListChecks, Monitor, PanelRight, Search, Shield, Square, Sun
 import { API, type SearchHit } from "../api";
 import { t, type Key } from "../i18n";
 import { ago, modeLabel } from "../format";
-import { newChat, openDesk, openNewAgent, openSession, openSettings, sessionAgent, setState, setTheme, toast, toastError, useStore } from "../store";
+import { newChat, openDesk, openNewAgent, openSession, openSettings, sessionAgent, setState, setTheme, stopAgent, toast, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { SlotIcon, runCommand, useSlot } from "./UISlots";
 import { DESK, availableSections, sectionKeywords, SECTION_ICONS } from "./settings/nav";
@@ -128,7 +128,7 @@ function PaletteInner() {
             },
           });
       if (cur.status === "running" || cur.status === "waiting")
-        it.push({ group: t("pal.commands"), staysInView: true, icon: <Square size={16} />, title: t("pal.cmd.stop", { name: cur.name }), run: () => void API.action(cur.id, "stop").catch(toastError) });
+        it.push({ group: t("pal.commands"), staysInView: true, icon: <Square size={16} />, title: t("pal.cmd.stop", { name: cur.name }), run: () => void stopAgent(cur) });
     }
     for (const c of paletteCmds)
       it.push({ group: t("ui.pluginCmd"), icon: <SlotIcon name={c.icon} size={16} />, title: c.title || c.key, sub: c.desc || c.owner, run: () => void runCommand(c, current ?? "") });

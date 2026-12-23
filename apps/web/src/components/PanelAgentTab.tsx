@@ -63,10 +63,11 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
       toastError(e);
     }
   };
-  const saveOrder = async (next: ModelRef[]) => {
+  const saveOrder = async (next: ModelRef[], clearLocal = false) => {
     setOrder(next);
     try {
-      await API.patchAgent(agent.id, { modelRefs: next.map((r) => refString(r)) });
+      await API.patchAgent(agent.id, { modelRefs: next.map((r) => refString(r)), ...(clearLocal ? { localAgent: "" } : {}) });
+      if (clearLocal) await refreshAgents();
       toast(t("panel.modelsSaved", { name: agent.name }));
     } catch (e) {
       toastError(e);
@@ -96,6 +97,7 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
     }
     try {
       await API.patchAgent(agent.id, { mode: m });
+      toast(t("comp.modeSet", { name: agent.name, mode: modeLabel(m) }));
     } catch (e) {
       toastError(e);
     }
@@ -268,8 +270,7 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
             type="button"
             onClick={() => {
               add.close();
-              if (agent.localAgent) void API.patchAgent(agent.id, { localAgent: "", modelRefs: [...order, m.ref].map((r) => refString(r)) }).then(() => refreshAgents(), toastError);
-              else void saveOrder([...order, m.ref]);
+              void saveOrder([...order, m.ref], !!agent.localAgent);
             }}
           >
             <ProviderMark provider={m.ref.provider} model={m.ref.model} size={16} />

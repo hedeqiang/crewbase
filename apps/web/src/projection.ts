@@ -154,7 +154,6 @@ export type FeedItem = (
     }
   | { k: "handover"; id: string; from: string; to: string; note: string; files: string[]; time: string }
   | { k: "owner"; id: string; owner: string; prev?: string; by?: string; reason: string }
-  | { k: "chstate"; id: string; state: string; by?: string }
   | { k: "steps"; id: string; agent: string; steps: Step[] }
   /** One agent's turn (or the part of it after an interruption): what it
    *  said and did, in order, under one name. Text that came with a tool
@@ -176,8 +175,6 @@ export type FeedItem = (
    *  a message from the person. */
   | { k: "bg"; id: string; kind: BgKind; ok: boolean; revision?: SubRun; who?: string; task?: string; title: string; body: string; time: string; sub?: string }
   | { k: "approval"; id: string; req: ApprovalRequest; decided?: Decision; call?: ToolCall; time: string }
-  | { k: "switch"; id: string; agent: string; from: ModelRef; to: ModelRef; reason: string; detail?: string }
-  | { k: "mode"; id: string; agent: string; to: string; until?: string }
   | { k: "compact"; id: string; summary: string; before: number; after: number }
   | {
       k: "goal";
@@ -305,8 +302,8 @@ export interface Projection {
   /** Per agent: the latest compaction's uptoSeq. History up to it is a
    *  summary now, so it cannot be resent from. */
   compactedUpto: Record<string, number>;
-  /** Per agent: the last finished turn (its reply item and first user
-   *  message), when nothing came after it: what regenerate resends. */
+  /** Last turn's action target (reply, verification or original input for
+   *  a failed turn without a reply) and where a retry should start. */
   lastTurn: Record<string, { item: string; from: number }>;
 }
 
@@ -393,7 +390,6 @@ interface IncrementalState {
   videoJobs: Map<string, string>;
   lastMediaId: string | null;
   lastTime: number;
-  seenState: boolean;
   rewinds: Rewind[];
   turns: Map<string, OpenTurn>;
   askedBy: Map<string, string>;
@@ -443,7 +439,6 @@ function createState(events: SessionEvent[]): IncrementalState {
     videoJobs: new Map(),
     lastMediaId: null,
     lastTime: 0,
-    seenState: false,
     rewinds,
     turns: new Map(),
     askedBy: new Map(),
@@ -1038,27 +1033,19 @@ function advanceState(
         }
         break;
       }
+      // Keep routing state for the picker and retries. Settings and fallbacks
+      // are transient notices, never feed items (including on history replay).
       case "model/chosen": {
-        // choices in a row (nothing said in between): only the last counts
-        let k = st.rawItems.length - 1;
-        while (k >= 0 && st.rawItems[k].k === "time") k--;
-        const prev = st.rawItems[k];
-        if (prev?.k === "sys" && prev.key === "chat.modelChosen" && prev.vars?.agent === (e.agent ?? "")) {
-          cowItems().splice(k, 1);
-        }
-        push({ k: "sys", id, tone: "muted", text: "", key: "chat.modelChosen", vars: { agent: e.agent ?? "", to: d.to ? `${d.to.provider}/${d.to.model}` : "" } }, e.time);
         if (d.to) cowRecord("lastModel")[e.agent ?? ""] = d.to;
         if ((e.agent ?? "") in st.stuck) delete cowRecord("stuck")[e.agent ?? ""];
         break;
       }
       case "model/switched":
-        push({ k: "switch", id, agent: e.agent ?? "", from: d.from, to: d.to, reason: d.reason ?? "", detail: d.detail }, e.time);
         if (d.to) cowRecord("lastModel")[e.agent ?? ""] = d.to;
         // the conversation keeps it until a new task (features/router stuck)
         if (d.to) cowRecord("stuck")[e.agent ?? ""] = d.to;
         break;
       case "mode/changed":
-        push({ k: "mode", id, agent: e.agent ?? "", to: d.to, until: d.until && !String(d.until).startsWith("0001") ? d.until : undefined }, e.time);
         break;
       case "compaction/summary":
         if (e.agent) {
@@ -1126,18 +1113,13 @@ function advanceState(
         if (d.verification && (d.status === "blocked" || d.status === "completed")) {
           push({ k: "sys", id, tone: d.verification.passed ? "info" : "error", verification: d.verification, turnInput: input, ended: e.time, from: turn?.from, text: d.error ?? "" }, e.time);
           if (turn?.from !== undefined && !turn.lastRef) cowRecord("lastTurn")[ag] = { item: id, from: turn.from };
-        } else if (failed) {
-          const key = d.status === "blocked" ? "chat.turnBlocked" : d.status === "incomplete" ? "chat.turnIncomplete" : d.status === "refused" ? "chat.turnRefused" : "chat.turnFailed";
-          push({ k: "sys", id, tone: "error", text: d.error ?? "", key, vars: { error: d.error ?? "" } }, e.time);
-          // a failed turn can be retried from its first message (when it has
-          // no reply to regenerate, the error row offers it)
-          if (turn?.from !== undefined && !turn.lastRef) cowRecord("lastTurn")[ag] = { item: id, from: turn.from };
+        } else if (failed && turn?.from !== undefined && !turn.lastRef) {
+          // Retry belongs to the original message, not a permanent error row.
+          cowRecord("lastTurn")[ag] = { item: String(turn.from), from: turn.from };
         }
-        else if (d.status === "cancelled") push({ k: "sys", id, tone: "muted", text: "", key: "chat.turnCancelled" }, e.time);
         break;
       }
       case "turn/error":
-        push({ k: "sys", id, tone: "error", text: d.error ?? d.text ?? JSON.stringify(d) }, e.time);
         break;
       case "step/start":
         cowRecord("context")[e.agent ?? ""] = { tokens: d.contextTokens ?? 0, window: d.contextWindow ?? 0, model: d.model };
@@ -1157,13 +1139,6 @@ function advanceState(
         }
         break;
       case "channel/state":
-        if (st.seenState) {
-          const prev = st.rawItems[st.rawItems.length - 1];
-          // Archive stops first: show one line, not "stopped" + "archived".
-          if (d.state === "archived" && prev?.k === "chstate" && prev.state === "paused") cowItems().pop();
-          push({ k: "chstate", id, state: d.state, by: d.by }, e.time);
-        }
-        st.seenState = true;
         break;
       case "page/shown": {
         if (!d.path) break;
@@ -1288,13 +1263,9 @@ function advanceState(
       }
       case "notice":
         if (d.rejectedInput) receipt(e.agent ?? "", d.rejectedInput, "rejected");
-        push({ k: "sys", id, tone: "info", text: d.text ?? "" }, e.time);
         break;
       case "queue/paused":
-        push({ k: "sys", id, tone: "muted", text: "", key: "chat.paused" }, e.time);
-        break;
       case "queue/resumed":
-        push({ k: "sys", id, tone: "muted", text: "", key: "chat.resumed" }, e.time);
         break;
       case "goal/set":
         push(

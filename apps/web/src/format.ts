@@ -233,6 +233,19 @@ export function isExhausted(models: ModelsResponse | null, r: ModelRef): { until
   return null;
 }
 
+export function modelFailureReason(reason: string): string {
+  switch (reason) {
+    case "quota_exhausted":
+    case "rate_limited":
+    case "unavailable":
+    case "model_unavailable":
+    case "model_not_found":
+      return t(`chat.reason.${reason}`);
+    default:
+      return t("chat.reason.other");
+  }
+}
+
 /** What an exhausted model's pill says: a limit only when it is one. */
 export function exhaustedLabel(ex: { until: string; reason: string }): string {
   switch (ex.reason) {

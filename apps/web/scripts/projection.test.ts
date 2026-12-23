@@ -8,12 +8,32 @@ const { project, lastSnippet, argsPreview } = await import("../src/projection.ts
 import type { SessionEvent } from "../src/api.ts";
 
 const ev = (seq: number, type: string, data: any, agent = "a1", time = "2026-01-01T10:00:00Z"): SessionEvent => ({
+  v: 1,
   seq,
   session: "s1",
   type,
   agent,
   time,
   data,
+});
+
+test("mode and model changes update routing without messages or date dividers", () => {
+  const primary = { provider: "a", model: "main" };
+  const backup = { provider: "b", model: "spare" };
+  const log = [
+    ev(1, "mode/changed", { to: "host" }),
+    ev(2, "model/chosen", { to: primary }, "a1", "2026-01-02T10:00:00Z"),
+    ev(3, "model/switched", { from: primary, to: backup, reason: "quota_exhausted" }),
+  ];
+  const switched = project(log);
+  assert.deepEqual(switched.items, []);
+  assert.deepEqual(switched.lastModel.a1, backup);
+  assert.deepEqual(switched.stuck.a1, backup);
+  const reset = project([...log, ev(4, "model/chosen", { to: primary })]);
+  assert.deepEqual(reset.items, []);
+  assert.deepEqual(reset.lastModel.a1, primary);
+  assert.equal(reset.stuck.a1, undefined);
+  assert.deepEqual(switched.stuck.a1, backup);
 });
 
 test("project builds user + assistant messages and sanitizes citation URLs", () => {
@@ -536,6 +556,26 @@ test("interactive SSH approvals distinguish keys, a line and terminal control", 
   assert.equal(argsPreview({ command: "pwd" }), "pwd");
 });
 
+test("transient notices leave only the message, with retry on its original input", () => {
+  const log = [
+    ev(1, "message/user", { text: "hello" }, ""),
+    ev(2, "turn/start", {}),
+    ev(3, "turn/error", { error: "quota" }),
+    ev(4, "turn/end", { status: "failed", error: "quota" }),
+    ev(5, "queue/paused", {}),
+    ev(6, "queue/resumed", {}),
+    ev(7, "notice", { text: "alert" }),
+    ev(8, "channel/state", { state: "active" }),
+    ev(9, "channel/state", { state: "paused" }),
+  ];
+  const failed = project(log);
+  assert.deepEqual(failed.items, project(log.slice(0, 1)).items);
+  assert.deepEqual(failed.lastTurn.a1, { item: "1", from: 1 });
+  const stopped = project([...log, ev(10, "turn/start", {}), ev(11, "turn/end", { status: "cancelled" })]);
+  assert.deepEqual(stopped.items, failed.items);
+  assert.equal(stopped.lastTurn.a1, undefined);
+});
+
 test("checks and receipts retain blocked, incomplete and refused outcomes", () => {
   for (const status of ["blocked", "incomplete", "refused"]) {
     const verification = status === "blocked" ? { passed: false, missing: ["test:go test"], evidence: ["edit_file#2"], stale: ["test:go test"], canRecheck: true } : undefined;
@@ -548,7 +588,8 @@ test("checks and receipts retain blocked, incomplete and refused outcomes", () =
     assert.equal(input?.k === "user" && input.receipts?.[0].status, status);
     assert.deepEqual(input?.k === "user" && input.checks, ["test:go test", "file:report"]);
     const receipt = result.items.find((it) => it.k === "sys");
-    assert.deepEqual(receipt?.k === "sys" && receipt.verification, verification);
+    assert.deepEqual(receipt?.verification, verification);
+    if (!verification) assert.equal(receipt, undefined);
     if (verification) assert.equal(receipt?.k === "sys" && receipt.from, 1);
   }
 });

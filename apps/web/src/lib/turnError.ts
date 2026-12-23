@@ -1,8 +1,7 @@
 // A failed turn's error, said in plain words. The daemon passes on what the
 // model provider answered ("magpie: bad_request: HTTP 400: DeepSeek: The
 // `reasoning_content` in the thinking mode must be passed back …"): useful
-// to whoever runs Crewbase, noise to everyone else in a channel. The feed
-// shows the reason and keeps the provider's words one click away.
+// to whoever runs Crewbase, noise in a short-lived toast.
 import type { Key } from "../i18n";
 
 const RULES: [RegExp, Key][] = [

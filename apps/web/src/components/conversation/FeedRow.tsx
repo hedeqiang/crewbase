@@ -1,24 +1,21 @@
-import { memo, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { reviewState } from "../../lib/delivery";
 import { lazyRetry } from "../../lib/chunks";
-import { ChevronRight, Terminal, AlarmClock, Users, Minimize2, Monitor, Shield, ArrowRightLeft, Link2, UserRound, Pause, Archive, Play, HeartPulse, Target, CheckCircle2, AlertTriangle, Flag } from "lucide-react";
-import { parseRef, type AgentView } from "../../api";
+import { ChevronRight, Terminal, AlarmClock, Users, Minimize2, ArrowRightLeft, Link2, UserRound, Pause, Play, HeartPulse, Target, CheckCircle2, AlertTriangle, Flag } from "lucide-react";
+import type { AgentView } from "../../api";
 import { t, type Key } from "../../i18n";
 import { project, type FeedItem, type Step } from "../../projection";
-import { getState, loadSession, openConnect, openSubRun, useStore } from "../../store";
-import { dayLabel, hhmm, kfmt, modeLabel, modelLabel, shortModelEffort, until, NO_MODEL, MODEL_UNAVAILABLE } from "../../format";
+import { loadSession, openSubRun, useStore } from "../../store";
+import { dayLabel, hhmm, kfmt } from "../../format";
 import { Avatar } from "../Avatar";
 import { Markdown } from "../Markdown";
-import { FeedCtx } from "../MsgExtras";
 import { PluginCard, useSlot } from "../UISlots";
 import { speaker } from "./util";
 import { groupFeed } from "./feedUtil";
 import { UserMsg, AgentMsg, TurnMsg } from "./messages";
 import { Steps } from "./timeline";
 import { ApprovalCard } from "./approval";
-import { RetryButton } from "./other";
 import { VerificationRow } from "./VerificationRow";
-import { turnErrorKey } from "../../lib/turnError";
 
 const ArenaCard = lazyRetry(() => import("./Arena").then((m) => ({ default: m.ArenaCard })));
 const MediaCard = lazyRetry(() => import("../Media").then((m) => ({ default: m.MediaCard })));
@@ -35,8 +32,6 @@ export function rowAgents(it: FeedItem, agents: Record<string, AgentView>): [Age
     case "agent":
     case "turn":
     case "steps":
-    case "switch":
-    case "mode":
       return [agents[it.agent], undefined];
     case "approval":
       return [agents[it.req.agent], undefined];
@@ -44,8 +39,6 @@ export function rowAgents(it: FeedItem, agents: Record<string, AgentView>): [Age
       return [agents[it.from], agents[it.to]];
     case "owner":
       return [agents[it.owner], it.by ? agents[it.by] : undefined];
-    case "sys":
-      return [it.key === "chat.modelChosen" && it.vars ? agents[it.vars.agent] : undefined, undefined];
     case "bg":
       return [it.who ? Object.values(agents).find((a) => a.id === it.who || a.name === it.who) : undefined, undefined];
     case "goal":
@@ -58,8 +51,6 @@ export function rowAgents(it: FeedItem, agents: Record<string, AgentView>): [Age
 // memo: a streamed reply re-renders the feed on every chunk; the rows it
 // does not touch (the open turn reads its stream itself) stay as they are
 export const FeedRow = memo(function FeedRow({ it, agent, agent2, showModel }: { it: FeedItem; agent?: AgentView; agent2?: AgentView; showModel?: boolean }) {
-  const feedCtx = useContext(FeedCtx);
-  const models = feedCtx ? feedCtx.models : getState().models;
   switch (it.k) {
     case "time":
       return <div className="tmark">{dayLabel(it.time)}</div>;
@@ -75,32 +66,6 @@ export const FeedRow = memo(function FeedRow({ it, agent, agent2, showModel }: {
       return <BgCard it={it} agent={agent} />;
     case "approval":
       return <div data-seq={it.id}><ApprovalCard it={it} agent={agent} /></div>;
-    case "switch": {
-      const reason = t((`chat.reason.${it.reason}` as Key) in REASONS ? (`chat.reason.${it.reason}` as Key) : "chat.reason.other");
-      return (
-        <div className="sys" title={it.detail}>
-          <span className="dot err" />
-          <span>
-            {t("chat.modelSwitched", {
-              agent: agent?.name ?? it.agent,
-              from: it.from ? modelLabel(models, it.from) : "?",
-              to: it.to ? modelLabel(models, it.to) : "?",
-              reason,
-            })}
-          </span>
-        </div>
-      );
-    }
-    case "mode":
-      return (
-        <div className="sys">
-          {it.to === "host" ? <Monitor size={14} /> : <Shield size={14} />}
-          <span>
-            {t("chat.modeChanged", { agent: agent?.name ?? it.agent, mode: modeLabel(it.to) })}
-            {it.until ? t("chat.modeUntil", { time: until(it.until) }) : ""}
-          </span>
-        </div>
-      );
     case "compact":
       return <Compact it={it} />;
     case "goal":
@@ -117,13 +82,6 @@ export const FeedRow = memo(function FeedRow({ it, agent, agent2, showModel }: {
         </div>
       );
     }
-    case "chstate":
-      return (
-        <div className="sys muted">
-          {it.state === "archived" ? <Archive size={14} /> : it.state === "paused" ? <Pause size={14} /> : <Play size={14} />}
-          <span>{t(it.state === "archived" ? "ch.stArchived" : it.state === "paused" ? "ch.stPaused" : "ch.stActive")}</span>
-        </div>
-      );
     case "plugin":
       return <PluginFeedCard type={it.type} data={it.data} />;
     case "media":
@@ -140,44 +98,10 @@ export const FeedRow = memo(function FeedRow({ it, agent, agent2, showModel }: {
       );
     case "sys":
       if (it.verification) return <VerificationRow item={it} verification={it.verification} />;
-      return (
-        <div className={"sys " + (it.tone === "error" ? "err" : it.tone)}>
-          {it.tone === "error" && <span className="dot err" />}
-          {it.tone === "error" && MODEL_UNAVAILABLE.test(it.text) ? (
-            <span title={it.text}>{t("chat.modelUnavailableErr")}</span>
-          ) : it.tone === "error" && NO_MODEL.test(it.text) ? (
-            <>
-              <span>{t("chat.noModelErr")}</span>
-              <button className="linkbtn" type="button" onClick={openConnect}>
-                {t("conn.connect")}
-              </button>
-            </>
-          ) : it.key === "chat.modelChosen" && it.vars ? (
-            <span>{t("chat.modelChosen", { agent: agent?.name ?? it.vars.agent, to: (() => { const r = parseRef(it.vars.to ?? ""); return r ? shortModelEffort(models, r).name : it.vars.to ?? ""; })() })}</span>
-          ) : it.key === "chat.turnFailed" && turnErrorKey(it.text) ? (
-            <>
-              <span>{t("chat.turnFailed", { error: t(turnErrorKey(it.text)!) })}</span>
-              <details className="errdetail">
-                <summary>{t("turnErr.detail")}</summary>
-                <code>{it.text}</code>
-              </details>
-            </>
-          ) : (
-            <span>{it.key ? t(it.key as Key, it.vars) : it.text}</span>
-          )}
-          {it.tone === "error" && <RetryButton id={it.id} />}
-        </div>
-      );
+      return <div className={"sys " + it.tone}><span>{it.key ? t(it.key as Key, it.vars) : it.text}</span></div>;
   }
 });
 
-const REASONS: Record<string, true> = {
-  "chat.reason.quota_exhausted": true,
-  "chat.reason.rate_limited": true,
-  "chat.reason.unavailable": true,
-  "chat.reason.model_unavailable": true,
-  "chat.reason.model_not_found": true,
-};
 /** A sub-agent's session, read-only (the right panel shows it). The
  *  sub-agent itself is usually gone once its task is done: it is named
  *  after its parent. */

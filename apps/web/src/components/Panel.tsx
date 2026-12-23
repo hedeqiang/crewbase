@@ -13,7 +13,7 @@ import { API, teamOf, type AgentView, type BoardView, type ChannelView } from ".
 import { t } from "../i18n";
 import { activeModel, detailLabel, effortLabel, hhmm, modeLabel, modelLabel, pillTone, statusLabel, until } from "../format";
 import { project, type SubRun } from "../projection";
-import { agentOfSession, docsEmbeddable, openSubRun, type PanelTab, refreshChannel, sessionAgent, setState, toast, toastError, useStore } from "../store";
+import { agentOfSession, docsEmbeddable, openSubRun, type PanelTab, refreshChannel, sessionAgent, setState, stopAgent, toast, toastError, useStore } from "../store";
 import { scheduleCount, useSchedule } from "./scheduleUtil";
 import { Avatar } from "./Avatar";
 import { Popover, useMenu } from "./Popover";
@@ -751,6 +751,7 @@ function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) 
   const m = activeModel(models, agent);
   const chat = agent.kind === "chat";
   const act = async (a: "stop" | "pause" | "resume") => {
+    if (a === "stop") return stopAgent(agent);
     try {
       await API.action(agent.id, a);
     } catch (e) {

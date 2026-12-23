@@ -2,10 +2,8 @@
 
 import { leaveEditor } from "./lib/editorGuard";
 import { leaveTo } from "./router";
-import { API } from "./api";
 import type { ActionId } from "./shortcuts";
-import { getState, goHistory, newChat, openNewAgent, openNewChannel, openSession, openSettings, sessionAgent, setState, setTheme, toast, toastError } from "./store";
-import { t } from "./i18n";
+import { getState, goHistory, newChat, openNewAgent, openNewChannel, openSession, openSettings, sessionAgent, setState, setTheme, stopAgent } from "./store";
 
 /** Sessions in the order the sidebar lists them (data-session on rows). */
 function listedSessions(): string[] {
@@ -81,12 +79,7 @@ export function runShortcut(id: ActionId) {
     }
     case "stop": {
       const a = sessionAgent(s.current);
-      if (a && (a.status === "running" || a.status === "waiting")) {
-        API.action(a.id, "stop").then(
-          () => toast(t("keys.stopped", { name: a.name })),
-          (e) => toastError(e),
-        );
-      }
+      if (a && (a.status === "running" || a.status === "waiting")) void stopAgent(a);
       break;
     }
     case "tabTask":
