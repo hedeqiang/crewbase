@@ -26,9 +26,18 @@ export function formatQueryError(raw: string): { message: string; action?: "sche
   if (allowMatch) return { message: t("ds.err.tableNotAllowed", { name: allowMatch[1] }), action: "security" };
   const stmtMatch = s.match(/statement starting with "([^"]+)" is blocked/i);
   if (stmtMatch) return { message: t("ds.err.readOnlyStmt", { kw: stmtMatch[1] }) };
-  if (/multiple SQL statements are not permitted/i.test(s)) return { message: t("ds.err.multiStmt") };
+  if (/multiple SQL statements are not (?:permitted|allowed)/i.test(s)) return { message: t("ds.err.multiStmt") };
   const fnMatch = s.match(/function ([a-z0-9_]+)\(\) is blocked in read-only mode/i);
   if (fnMatch) return { message: t("ds.err.blockedFn", { fn: fnMatch[1] }) };
+  const kwMatch = s.match(/keyword "([^"]+)" is blocked in read-only mode/i);
+  if (kwMatch) return { message: t("ds.err.keyword", { kw: kwMatch[1] }) };
+  if (/cannot be verified against this data source's table access policy/i.test(s)) return { message: t("ds.err.unverified"), action: "security" };
+  if (/LogStoreNotExist/.test(s)) {
+    const names = s.match(/Logstores with a similar name in this Project: (.+)$/)?.[1];
+    return { message: names ? t("ds.err.noStoreLike", { names }) : t("ds.err.noStore") };
+  }
+  const indexMatch = s.match(/"([^"]+)" has no field index in Logstore "([^"]+)"/);
+  if (indexMatch) return { message: t("ds.err.noFieldIndex", { key: indexMatch[1], store: indexMatch[2] }) };
   if (/row-locking FOR UPDATE\/SHARE/i.test(s)) return { message: t("ds.err.rowLock") };
   if (/INTO clause is blocked in read-only mode/i.test(s)) return { message: t("ds.err.intoBlocked") };
   if (/write\/admin endpoints are blocked/i.test(s)) return { message: t("ds.err.esWriteBlocked") };

@@ -45,6 +45,46 @@ test("saved SLS warnings distinguish a log sample, a SQL limit, and a partial sc
   assert.match(resultWarning("SLS returns at most 100 rows for SQL without a LIMIT clause; add LIMIT n to get more."), /100 行/);
   assert.match(resultWarning("SLS reported progress Incomplete (partial shard scan). Narrow the time window or re-run for complete results."), /分片/);
   assert.equal(resultWarning("Another warning"), "Another warning");
+  const window = 'between 2026-12-23 19:12:40 and 2026-12-23 20:12:40 (UTC+08:00) in Logstore "app"';
+  for (const [english, want] of [
+    [`No logs matched ${window}. This is not proof the log does not exist: widen the window (e.g. from: "-24h") before concluding.`, /没有匹配的日志/],
+    [`No logs matched in the last 1 hour, the default window, ${window}. This is not proof the log does not exist.`, /没有匹配的日志/],
+    [`The statistics are empty or zero: probably no log matched the search part ${window}. Before reporting zero, check that …`, /统计结果为空或 0/],
+  ] as const) {
+    const shown = resultWarning(english);
+    assert.match(shown, want);
+    assert.match(shown, /2026-12-23 19:12:40 至 2026-12-23 20:12:40，Logstore「app」/);
+  }
+  assert.match(resultWarning("Result truncated at 500 rows. Use SQL aggregation (SUM/COUNT/GROUP BY) instead of summing a truncated sample."), /500 行/);
+  assert.match(resultWarning("Result truncated at 500 of 900 rows. Aggregate in the SQL (count, sum, GROUP BY) instead of summing a truncated sample."), /500 行/);
+});
+
+test("log times are labelled with the zone the server wrote them in", () => {
+  const zone = (type?: string) => projectLogs([{ name: "__time__", type }, { name: "msg" }], [["2026-12-23 20:12:36", "x"]]).zone;
+  assert.equal(zone("datetime UTC+08:00"), "UTC+08:00");
+  assert.equal(zone("datetime UTC-03:30"), "UTC-03:30");
+  assert.equal(zone("datetime UTC+00:00"), "UTC");
+  assert.equal(zone(), "UTC");
+});
+
+test("query errors are explained in the interface language", async () => {
+  await loadLang("zh");
+  const { formatQueryError } = await import("../src/components/settings/datasources/util.ts");
+  for (const [raw, want, action] of [
+    ['statement starting with "SELEC" is blocked: only read-only queries are permitted', /以「SELEC」开头/],
+    ["multiple SQL statements are not allowed; run one read-only query at a time", /多条 SQL/],
+    ['keyword "DELETE" is blocked in read-only mode', /DELETE/],
+    ['SLS analytic SQL blocked: access to "payment" is denied by data source policy', /「payment」已被权限策略禁用/, "schema"],
+    ["query cannot be verified against this data source's table access policy (x); simplify the FROM clause or reference tables directly", /已按权限策略拦截/, "security"],
+    ["SLS GetLogsV2 HTTP 404: LogStoreNotExist: logstore a does not exist. Logstores with a similar name in this Project: app, app-2", /名称相近的有：app, app-2$/],
+    ['SLS GetLogsV2 HTTP 404: LogStoreNotExist: logstore a does not exist. ds_list_targets with kind "logstores" lists the names', /请检查名称/],
+    ['key (content) is not config. "content" has no field index in Logstore "app", so it cannot be searched as "content: value". Search …', /字段「content」在 Logstore「app」/],
+    ["connection refused", /^connection refused$/],
+  ] as const) {
+    const got = formatQueryError(raw);
+    assert.match(got.message, want);
+    assert.equal(got.action, action);
+  }
 });
 
 test("a trimmed preview labels the rows available to the browser separately from the query count", async () => {

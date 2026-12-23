@@ -108,7 +108,7 @@ export function ResultTable({ res, rows, numeric, state }: TableProps) {
           {columns.map((c, i) => (
             <div key={i}>
               <dt>{c.name}</dt>
-              <dd>{cell(rows[0][i], i)}</dd>
+              <dd className={rows[0][i] == null ? "null" : undefined}>{cell(rows[0][i], i)}</dd>
             </div>
           ))}
         </dl>

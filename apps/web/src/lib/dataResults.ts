@@ -117,6 +117,11 @@ export function resultWarning(message: string): string {
   if (cap) return t("ds.res.slsLimit", { n: cap[1] });
   if (message === "SLS reported progress Incomplete (partial shard scan). Narrow the time window or re-run for complete results.")
     return t("ds.res.slsIncomplete");
+  const empty = message.match(/^(No logs matched|The statistics are empty or zero:).*? between (\S+ \S+) and (\S+ \S+) \(UTC[^)]*\) in Logstore "([^"]+)"/);
+  if (empty) return t(empty[1] === "No logs matched" ? "ds.res.slsNoLogs" : "ds.res.slsNoStats", { from: empty[2], to: empty[3], store: empty[4] });
+  const cut = message.match(/^Result truncated at (\d+) (?:of \d+ )?rows\. /);
+  if (cut) return t("ds.res.cut", { n: cut[1] });
+  if (message === "Long cell values are cut in this preview; export_file saves them whole.") return t("ds.res.longCells");
   return message;
 }
 

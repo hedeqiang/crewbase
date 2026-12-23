@@ -106,6 +106,8 @@ export function projectLogs(columns: Columns, rows: unknown[][]) {
   const bodies = indices(names, bodyKeys);
   const levelCols = indices(names, levelKeys);
   const timeCol = names.indexOf("__time__");
+  // Results saved before the column named its zone were in UTC.
+  const zone = (columns[timeCol]?.type?.match(/UTC[+-]\d\d:\d\d$/)?.[0] ?? "UTC").replace("+00:00", "");
   const fields = names.flatMap((name, i) => i === timeCol || isCollectionField(name) ? [] : [i]);
   const byRow = new Map<unknown[], LogEntry>();
   const counts = new Map<string, number>();
@@ -130,7 +132,7 @@ export function projectLogs(columns: Columns, rows: unknown[][]) {
     }
   }
   const available = levels.filter((level) => counts.has(level)).map((level) => ({ level, count: counts.get(level)! }));
-  return { byRow, levels: available, labelled, day, httpCounts };
+  return { byRow, levels: available, labelled, day, zone, httpCounts };
 }
 
 export type LogProjection = ReturnType<typeof projectLogs>;

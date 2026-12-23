@@ -78,6 +78,7 @@
 .ds-dtbl th, .ds-dtbl td { padding: 0; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
 .ds-dtbl th { position: sticky; top: 0; z-index: var(--z-sticky); background: var(--raised); font-weight: 600; color: var(--text2); }
 .ds-dtbl .num { text-align: right; }
+.ds-dtbl td.num .ds-cell { margin-left: auto; }
 .ds-dtbl th button { display: inline-flex; align-items: center; gap: 4px; padding: 7px 10px; }
 .ds-dtbl th button span { overflow: hidden; text-overflow: ellipsis; }
 .ds-dtbl th button, .ds-dtbl td { max-width: min(320px, 75cqw); }
@@ -92,7 +93,7 @@
 .ds-cell { width: 100%; max-width: inherit; display: block; padding: 6px 10px; text-align: inherit; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; cursor: zoom-in; }
 .ds-cell:hover { background: var(--hover); }
 .ds-cell:focus-visible, .ds-dtbl th button:focus-visible { outline-offset: -2px; }
-.ds-dtbl td.null { color: var(--muted); font-style: italic; }
+.ds-dtbl td.null, .ds-fields dd.null { color: var(--muted); font-style: italic; }
 .ds-fields > div { display: grid; grid-template-columns: minmax(0, 30%) minmax(0, 1fr); border-bottom: 1px solid var(--border); }
 .ds-fields dt { padding: 9px 12px; color: var(--text2); background: var(--raised); overflow-wrap: anywhere; }
 .ds-fields dd { margin: 0; display: flex; align-items: stretch; min-width: 0; }

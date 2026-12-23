@@ -35,7 +35,7 @@ function LogDetails({ res, logs, row, close, state }: Pick<LogProps, "res" | "lo
     </dl>
   );
   return (
-    <ResultTextDialog text={entry.raw} title={[entry.time && entry.time + " UTC", entry.level].filter(Boolean).join(" · ") || t("ds.res.logs")} onClose={close}
+    <ResultTextDialog text={entry.raw} title={[entry.time && entry.time + " " + logs.zone, entry.level].filter(Boolean).join(" · ") || t("ds.res.logs")} onClose={close}
       filterByID={filterByID}>
       {entry.traceId && (
         <dl className="ds-log-fields">
@@ -64,7 +64,7 @@ export function ResultLogs({ res, logs, rows, state }: LogProps) {
         const { time, level, message, http } = logs.byRow.get(row)!;
         return (
           <button key={i} className="ds-log-line" type="button" onClick={() => setDetail(row)} aria-haspopup="dialog">
-            <time title={time && time + " UTC"}>{logs.day ? time.slice(11) : time && time + " UTC"}</time>
+            <time title={time && time + " " + logs.zone}>{logs.day ? time.slice(11) : time && time + " " + logs.zone}</time>
             <span className="ds-level" data-level={level}>{level}</span>
             {http ? (
               <span className="ds-log-http">
