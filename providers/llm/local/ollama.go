@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,7 +13,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/hedeqiang/crewbase/core/llm"
@@ -34,7 +34,6 @@ type Ollama struct {
 	cachedAt time.Time
 	cacheTTL time.Duration
 	shown    map[string]showInfo // digest → details
-	seq      atomic.Int64
 }
 
 type showInfo struct {
@@ -214,7 +213,8 @@ type ollamaMessage struct {
 }
 
 func mapOllama(system string, msgs []llm.Message) []ollamaMessage {
-	names := common.ToolNames(msgs)
+	// Record names in order so a reused ID cannot relabel an earlier result.
+	names := map[string]string{}
 	var out []ollamaMessage
 	if system != "" {
 		out = append(out, ollamaMessage{Role: "system", Content: system})
@@ -240,6 +240,7 @@ func mapOllama(system string, msgs []llm.Message) []ollamaMessage {
 				text.WriteString(p.Text)
 			case "tool_call":
 				if tc := p.ToolCall; tc != nil {
+					names[tc.ID] = tc.Name
 					var oc ollamaToolCall
 					oc.Function.Name = tc.Name
 					oc.Function.Arguments = common.ArgsObject(tc.Args)
@@ -247,9 +248,10 @@ func mapOllama(system string, msgs []llm.Message) []ollamaMessage {
 				}
 			case "tool_result":
 				if r := p.ToolResult; r != nil {
-					name := r.Name
+					// For call_tool, r.Name is the tool actually executed.
+					name := names[r.CallID]
 					if name == "" {
-						name = names[r.CallID]
+						name = r.Name
 					}
 					c := r.Content
 					if r.IsError {
@@ -370,7 +372,8 @@ func (o *Ollama) Stream(ctx context.Context, req llm.Request, onChunk func(llm.C
 		for _, tc := range cl.Message.ToolCalls {
 			id := tc.ID
 			if id == "" {
-				id = fmt.Sprintf("call_%s_%d", o.id, o.seq.Add(1))
+				// Sessions keep results by ID across adapter restarts.
+				id = fmt.Sprintf("call_%s_%s", o.id, rand.Text())
 			}
 			c := &llm.ToolCall{ID: id, Name: tc.Function.Name, Args: common.NormalizeArgs(string(tc.Function.Arguments))}
 			calls = append(calls, c)

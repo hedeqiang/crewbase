@@ -138,6 +138,44 @@ func TestOllamaToolCall(t *testing.T) {
 	}
 }
 
+func TestOllamaReplayWrappedToolResult(t *testing.T) {
+	call := &llm.ToolCall{ID: "c1", Name: "call_tool", Args: json.RawMessage(`{"name":"browser_open","arguments":{}}`)}
+	result := &llm.ToolResult{CallID: call.ID, Name: "browser_open", Content: "opened"}
+	msgs := mapOllama("", []llm.Message{
+		{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "tool_call", ToolCall: call}}},
+		{Role: llm.RoleTool, Parts: []llm.Part{{Type: "tool_result", ToolResult: result}}},
+		// Old sessions can reuse a generated ID after a restart.
+		{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "c1", Name: "read"}}}},
+		{Role: llm.RoleTool, Parts: []llm.Part{{Type: "tool_result", ToolResult: &llm.ToolResult{CallID: "c1", Content: "file"}}}},
+	})
+	if msgs[1].ToolName != "call_tool" || msgs[1].Content != "opened" || msgs[3].ToolName != "read" {
+		t.Fatalf("replayed results = %+v, %+v", msgs[1], msgs[3])
+	}
+	if result.Name != "browser_open" {
+		t.Fatalf("changed recorded tool name to %q", result.Name)
+	}
+}
+
+func TestOllamaToolIDsAcrossRestarts(t *testing.T) {
+	_, srv := newFake(func(w http.ResponseWriter) {
+		ndjson(w, `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"read","arguments":{}}},{"id":"server_id","function":{"name":"ls","arguments":{}}}]},"done":true}`)
+	})
+	defer srv.Close()
+	var previous string
+	for range 2 {
+		o := NewOllama(nil, ServerConfig{BaseURL: srv.URL})
+		resp, err := o.Stream(context.Background(), llm.Request{Model: "qwen3:8b"}, func(llm.Chunk) error { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := resp.Message.ToolCalls()
+		if len(calls) != 2 || calls[0].ID == "" || calls[0].ID == previous || calls[1].ID != "server_id" {
+			t.Fatalf("previous generated ID = %q, calls = %+v", previous, calls)
+		}
+		previous = calls[0].ID
+	}
+}
+
 func TestOllamaErrors(t *testing.T) {
 	cases := []struct {
 		status int

@@ -358,9 +358,11 @@ func (a *Adapter) mapContents(model string, msgs []llm.Message) []*genai.Content
 				}
 			case "tool_result":
 				if r := p.ToolResult; r != nil {
-					name := r.Name
+					// Gemini requires the name the model called. For call_tool,
+					// the recorded result names the underlying tool instead.
+					name := names[r.CallID]
 					if name == "" {
-						name = names[r.CallID]
+						name = r.Name
 					}
 					var fr *genai.FunctionResponse
 					if action, ok := natives[r.CallID]; ok {

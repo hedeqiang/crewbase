@@ -150,6 +150,29 @@ func TestStreamFunctionCall(t *testing.T) {
 	}
 }
 
+func TestReplayWrappedToolResult(t *testing.T) {
+	// The agent records the executed tool in the result, but Gemini pairs
+	// the response with the function the model called, including its name.
+	call := &llm.ToolCall{ID: "call_1", Name: "call_tool", Args: json.RawMessage(`{"name":"browser_open","arguments":{}}`)}
+	result := &llm.ToolResult{CallID: call.ID, Name: "browser_open", Content: "opened"}
+	a := &Adapter{}
+	contents := a.mapContents("gemini-4-neon", []llm.Message{
+		llm.TextMessage(llm.RoleUser, "open"),
+		{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "tool_call", ToolCall: call}}},
+		{Role: llm.RoleTool, Parts: []llm.Part{{Type: "tool_result", ToolResult: result}}},
+		llm.TextMessage(llm.RoleAssistant, "done"),
+		llm.TextMessage(llm.RoleUser, "hi"),
+	})
+	fc := contents[1].Parts[0].FunctionCall
+	fr := contents[2].Parts[0].FunctionResponse
+	if fc.Name != "call_tool" || fr.Name != fc.Name || fr.ID != fc.ID || fr.Response["output"] != "opened" {
+		t.Fatalf("replayed call = %+v, response = %+v", fc, fr)
+	}
+	if result.Name != "browser_open" {
+		t.Fatalf("changed recorded tool name to %q", result.Name)
+	}
+}
+
 func TestTextAndThoughtSignatures(t *testing.T) {
 	var cap captured
 	ts := base64.StdEncoding.EncodeToString([]byte("TSIG"))
