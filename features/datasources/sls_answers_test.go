@@ -64,11 +64,14 @@ func TestSLSPureSQLIsSQL(t *testing.T) {
 		"select a || b from log where x = 'a|b' limit 5": "* | select a || b from log where x = 'a|b' limit 5",
 		"WITH t AS (SELECT a FROM log) SELECT * FROM t":  "* | WITH t AS (SELECT a FROM log) SELECT * FROM t",
 		"select timeout | SELECT count(*) AS n FROM log": "select timeout | SELECT count(*) AS n FROM log",
-		"select failed":                     "select failed",
-		"* | SELECT count(*) AS n FROM log": "* | SELECT count(*) AS n FROM log",
-		"ERROR and \"SELECT a FROM log\"":   "ERROR and \"SELECT a FROM log\"",
+		"SELECT count(*) AS n FROM app":                  "* | SELECT count(*) AS n FROM app",
+		"SELECT a FROM \"App\" WHERE b = 1":              "* | SELECT a FROM \"App\" WHERE b = 1",
+		"select one from another":                        "select one from another",
+		"select failed":                                  "select failed",
+		"* | SELECT count(*) AS n FROM log":              "* | SELECT count(*) AS n FROM log",
+		"ERROR and \"SELECT a FROM log\"":                "ERROR and \"SELECT a FROM log\"",
 	} {
-		if got := slsPureSQL(q); got != want {
+		if got := slsPureSQL(q, "app"); got != want {
 			t.Errorf("%q = %q, want %q", q, got, want)
 		}
 	}
@@ -82,6 +85,43 @@ func TestSLSPureSQLIsSQL(t *testing.T) {
 	}
 	if _, err := queryAliyunSLS(t.Context(), conn, QueryRequest{Index: "app", Query: "SELECT a FROM log; DELETE FROM log"}); err == nil || !strings.Contains(err.Error(), "blocked") {
 		t.Errorf("not validated: %v", err)
+	}
+}
+
+// A statement can read other Logstores of the Project by name.
+func TestSLSSQLKeepsToAllowedLogstores(t *testing.T) {
+	deny := DataSourceConfig{DenyTables: []string{"pay*", "*log"}}
+	allow := DataSourceConfig{AllowTables: []string{"app", "web"}}
+	for _, tc := range []struct {
+		cfg DataSourceConfig
+		sql string
+		ok  bool
+	}{
+		{deny, `SELECT count(*) AS n`, true},
+		{deny, `SELECT count(*) AS n FROM log`, true},
+		{deny, `SELECT count(*) AS n FROM app`, true},
+		{deny, `SELECT a FROM payment`, false},
+		{deny, `SELECT a FROM "payout-gateway"`, false},
+		{deny, `SELECT a FROM log l JOIN "payout-gateway" p ON l.id = p.id`, false},
+		{deny, `SELECT a FROM log WHERE id IN (SELECT id FROM payment)`, false},
+		{deny, `SELECT a FROM web`, true},
+		{allow, `SELECT a FROM log l JOIN web w ON l.id = w.id`, true},
+		{allow, `SELECT a FROM payment`, false},
+		{allow, `WITH t AS (SELECT a FROM log) SELECT a FROM t`, true},
+		{allow, `SELECT date_format(__time__ - __time__ % 60, '%H:%i') AS t, count(*) AS n GROUP BY t ORDER BY t LIMIT 100`, true},
+		{allow, `SELECT x, count(*) AS n FROM log CROSS JOIN UNNEST(cast(json_parse(xs) AS array(varchar))) AS t(x) GROUP BY x`, true},
+		{allow, `SELECT x FROM log, UNNEST(split(xs, ',')) AS t(x)`, true},
+		{allow, `SELECT extract(hour FROM ts) AS h, try_cast("a.b" AS bigint) FROM log`, true},
+		{DataSourceConfig{}, `SELECT a FROM payment`, true},
+	} {
+		if err := checkSLSSQL(tc.cfg, "app", tc.sql); (err == nil) != tc.ok {
+			t.Errorf("deny %v allow %v: %s: %v", tc.cfg.DenyTables, tc.cfg.AllowTables, tc.sql, err)
+		}
+	}
+	conn, sent := slsSQL(t, `[]`)
+	conn.Config.DenyTables = []string{"payment"}
+	if _, err := queryAliyunSLS(t.Context(), conn, QueryRequest{Index: "app", Query: `* | SELECT a FROM payment`}); err == nil || !strings.Contains(err.Error(), `access to "payment" is denied`) || sent.Query != "" {
+		t.Errorf("err %v, sent %q", err, sent.Query)
 	}
 }
 

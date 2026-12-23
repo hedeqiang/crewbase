@@ -575,12 +575,12 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	if slsQuery == "" {
 		slsQuery = "*"
 	}
-	slsQuery = slsPureSQL(slsQuery)
+	slsQuery = slsPureSQL(slsQuery, logstore)
 	// An analytic statement is the SQL after the first '|' that is not
 	// inside a quoted string; it must be strictly read-only.
 	_, sqlPart, isAnalytic := splitSLSQuery(slsQuery)
 	if isAnalytic {
-		if _, err := ValidateReadOnlySQL(DriverAliyunSLS, sqlPart, nil, nil); err != nil {
+		if err := checkSLSSQL(conn.Config, logstore, sqlPart); err != nil {
 			return nil, fmt.Errorf("SLS analytic SQL blocked: %w", err)
 		}
 	}
@@ -777,14 +777,45 @@ func emptyAggregate(rows [][]any) bool {
 
 var (
 	slsSQLStart = regexp.MustCompile(`(?i)^(select|with)\s`)
-	slsFromLog  = regexp.MustCompile(`(?i)\sfrom\s+"?log"?(\s|[();,]|$)`)
+	slsFrom     = regexp.MustCompile(`(?i)\sfrom\s+"?([\w.-]+)"?(?:[\s();,]|$)`)
 )
+
+// slsOwnTable: "log" and the Logstore's own name both mean the Logstore the
+// query is sent to.
+func slsOwnTable(name, logstore string) bool {
+	return strings.EqualFold(name, "log") || strings.EqualFold(name, logstore)
+}
+
+// checkSLSSQL validates an analytic statement. Its FROM and JOIN can name
+// other Logstores of the Project, so those need the table policy too.
+func checkSLSSQL(cfg DataSourceConfig, logstore, sql string) error {
+	var tables []string
+	policy := len(cfg.AllowTables) > 0 || len(cfg.DenyTables) > 0
+	if policy {
+		// refuses what cannot be parsed for tables; the names are checked below
+		tables = []string{"*"}
+	}
+	res, err := ValidateReadOnlySQL(DriverAliyunSLS, sql, tables, nil)
+	if err != nil || !policy {
+		return err
+	}
+	for _, name := range res.Tables {
+		if slsOwnTable(name, logstore) {
+			continue
+		}
+		if err := checkQueryTableAccess(name, cfg.AllowTables, cfg.DenyTables); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // slsPureSQL puts "* | " in front of a statement sent without a search
 // part. SLS runs it as SQL either way, but only the "search | SQL" form is
 // recognised here as a statement to validate and to show as SQL.
-func slsPureSQL(q string) string {
-	if !slsSQLStart.MatchString(q) || !slsFromLog.MatchString(q) {
+func slsPureSQL(q, logstore string) string {
+	own := func(m []string) bool { return slsOwnTable(m[1], logstore) }
+	if !slsSQLStart.MatchString(q) || !slices.ContainsFunc(slsFrom.FindAllStringSubmatch(q, -1), own) {
 		return q
 	}
 	if _, sql, analytic := splitSLSQuery(q); analytic && slsSQLStart.MatchString(sql) {
