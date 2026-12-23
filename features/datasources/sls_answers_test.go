@@ -66,12 +66,18 @@ func TestSLSPureSQLIsSQL(t *testing.T) {
 		"select timeout | SELECT count(*) AS n FROM log": "select timeout | SELECT count(*) AS n FROM log",
 		"SELECT count(*) AS n FROM app":                  "* | SELECT count(*) AS n FROM app",
 		"SELECT a FROM \"App\" WHERE b = 1":              "* | SELECT a FROM \"App\" WHERE b = 1",
-		"select one from another":                        "select one from another",
+		"SELECT a FROM other":                            "* | SELECT a FROM other",
+		"SELECT count(*) AS n":                           "* | SELECT count(*) AS n",
+		"(SELECT count(*) AS n FROM other)":              "* | (SELECT count(*) AS n FROM other)",
+		"/* x */ SELECT a FROM other":                    "* | /* x */ SELECT a FROM other",
+		`SELECT"n"FROM(SELECT 1 AS n FROM log)t`:         `* | SELECT"n"FROM(SELECT 1 AS n FROM log)t`,
+		"select and timeout":                             "select and timeout",
+		`select (a or b) and "moved from cache"`:         `select (a or b) and "moved from cache"`,
 		"select failed":                                  "select failed",
 		"* | SELECT count(*) AS n FROM log":              "* | SELECT count(*) AS n FROM log",
 		"ERROR and \"SELECT a FROM log\"":                "ERROR and \"SELECT a FROM log\"",
 	} {
-		if got := slsPureSQL(q, "app"); got != want {
+		if got := slsPureSQL(q); got != want {
 			t.Errorf("%q = %q, want %q", q, got, want)
 		}
 	}
@@ -105,6 +111,13 @@ func TestSLSSQLKeepsToAllowedLogstores(t *testing.T) {
 		{deny, `SELECT a FROM log l JOIN "payout-gateway" p ON l.id = p.id`, false},
 		{deny, `SELECT a FROM log WHERE id IN (SELECT id FROM payment)`, false},
 		{deny, `SELECT a FROM web`, true},
+		{deny, `SELECT a FROM payout-gateway`, false},
+		{deny, `SELECT a FROM log l JOIN payout-gateway p ON l.id = p.id`, false},
+		{deny, `SELECT a FROM chain-worker WHERE b = 'x from a-b'`, true},
+		{deny, `SELECT a FROM chain-worker, payment`, false},
+		{deny, `SELECT a AS "from a-b" FROM payment WHERE "x" = 'y'`, false},
+		{allow, `SELECT a FROM chain-worker`, false},
+		{allow, `SELECT a FROM logstore_0 l JOIN chain-worker w ON l.id = w.id`, false},
 		{allow, `SELECT a FROM log l JOIN web w ON l.id = w.id`, true},
 		{allow, `SELECT a FROM payment`, false},
 		{allow, `WITH t AS (SELECT a FROM log) SELECT a FROM t`, true},
@@ -122,6 +135,35 @@ func TestSLSSQLKeepsToAllowedLogstores(t *testing.T) {
 	conn.Config.DenyTables = []string{"payment"}
 	if _, err := queryAliyunSLS(t.Context(), conn, QueryRequest{Index: "app", Query: `* | SELECT a FROM payment`}); err == nil || !strings.Contains(err.Error(), `access to "payment" is denied`) || sent.Query != "" {
 		t.Errorf("err %v, sent %q", err, sent.Query)
+	}
+	// SLS runs most of these as SQL too, as seen on the real service.
+	for _, q := range []string{
+		`SELECT a FROM payment`,
+		`select a from "payment"`,
+		`(SELECT a FROM payment)`,
+		`; SELECT a FROM payment`,
+		"-- x\nSELECT a FROM payment",
+		`/* x */ SELECT a FROM payment`,
+		`SELECT(1) AS a FROM payment LIMIT 1`,
+		`SELECT a || b FROM payment`,
+		`WITH t AS (SELECT a FROM payment) SELECT a FROM t`,
+		`SELECT a FROM log UNION ALL SELECT a FROM payment`,
+		`SELECT"a"FROM(SELECT a FROM payment)t`,
+		`set session parallel_sql=true; SELECT a FROM payment`,
+		`SELECT a FROM payment -- | SELECT 1`,
+		`it's | SELECT a FROM payment`,
+		`"x\" | SELECT a FROM payment`,
+	} {
+		sent.Query = ""
+		if _, err := queryAliyunSLS(t.Context(), conn, QueryRequest{Index: "app", Query: q}); err == nil || sent.Query != "" {
+			t.Errorf("%s: err %v, sent %q", q, err, sent.Query)
+		}
+	}
+	for _, q := range []string{`*`, `select failed`, `ERROR and "select a from payment"`, `SELECT a FROM log`, `level: ERROR | SELECT count(*) AS n FROM app`} {
+		sent.Query = ""
+		if _, err := queryAliyunSLS(t.Context(), conn, QueryRequest{Index: "app", Query: q}); err != nil || sent.Query == "" {
+			t.Errorf("%s: err %v", q, err)
+		}
 	}
 }
 

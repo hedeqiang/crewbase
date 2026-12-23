@@ -575,10 +575,13 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	if slsQuery == "" {
 		slsQuery = "*"
 	}
-	slsQuery = slsPureSQL(slsQuery, logstore)
+	slsQuery = slsPureSQL(slsQuery)
 	// An analytic statement is the SQL after the first '|' that is not
 	// inside a quoted string; it must be strictly read-only.
-	_, sqlPart, isAnalytic := splitSLSQuery(slsQuery)
+	searchPart, sqlPart, isAnalytic := splitSLSQuery(slsQuery)
+	if slsHasPolicy(conn.Config) && slsReads.MatchString(slsUnquoted(searchPart)) {
+		return nil, errors.New("query cannot be verified against this data source's table access policy (SELECT ... FROM in the search part); write \"search | SELECT ...\", or put text to search for in double quotes")
+	}
 	if isAnalytic {
 		if err := checkSLSSQL(conn.Config, logstore, sqlPart); err != nil {
 			return nil, fmt.Errorf("SLS analytic SQL blocked: %w", err)
@@ -776,9 +779,33 @@ func emptyAggregate(rows [][]any) bool {
 }
 
 var (
-	slsSQLStart = regexp.MustCompile(`(?i)^(select|with)\s`)
-	slsFrom     = regexp.MustCompile(`(?i)\sfrom\s+"?([\w.-]+)"?(?:[\s();,]|$)`)
+	// slsSQLStart allows for what SLS skips before a statement: comments,
+	// brackets and semicolons.
+	slsSQLStart = regexp.MustCompile(`(?is)^(?:[\s(;]|--[^\n]*\n|/\*.*?\*/)*(?:select|with)\b`)
+	// slsReads finds a statement that reads a table; slsCalls one without
+	// FROM, which reads the Logstore the query is sent to.
+	slsReads = regexp.MustCompile(`(?is)\bselect\b.*\bfrom\b`)
+	slsCalls = regexp.MustCompile(`(?is)\bselect\s.*\w\(`)
+	// slsHyphens is a Logstore name SLS accepts unquoted, unlike other SQL.
+	slsHyphens = regexp.MustCompile(`(?i)(\b(?:from|join)\s+)(\w+(?:-\w+)+)`)
+	slsQuoted  = regexp.MustCompile(`'[^']*'|"[^"]*"`)
 )
+
+func slsHasPolicy(cfg DataSourceConfig) bool {
+	return len(cfg.AllowTables) > 0 || len(cfg.DenyTables) > 0
+}
+
+// slsUnquoted blanks quoted text, so words in it are not taken for SQL. Where
+// the quotes cannot be paired reliably, everything counts as unquoted.
+func slsUnquoted(q string) string {
+	if strings.Contains(q, "--") || strings.Contains(q, "/*") || strings.Contains(q, `\`) {
+		return q
+	}
+	if out := slsQuoted.ReplaceAllString(q, " "); !strings.ContainsAny(out, `'"`) {
+		return out
+	}
+	return q
+}
 
 // slsOwnTable: "log" and the Logstore's own name both mean the Logstore the
 // query is sent to.
@@ -790,7 +817,19 @@ func slsOwnTable(name, logstore string) bool {
 // other Logstores of the Project, so those need the table policy too.
 func checkSLSSQL(cfg DataSourceConfig, logstore, sql string) error {
 	var tables []string
-	policy := len(cfg.AllowTables) > 0 || len(cfg.DenyTables) > 0
+	policy := slsHasPolicy(cfg)
+	// Check hyphenated names as plain words, which unlike added quotes cannot
+	// change where a string in the statement ends.
+	word, hyphenated := "logstore_", map[string]string{}
+	for strings.Contains(strings.ToLower(sql), word) {
+		word += "_"
+	}
+	sql = slsHyphens.ReplaceAllStringFunc(sql, func(m string) string {
+		part := slsHyphens.FindStringSubmatch(m)
+		key := word + strconv.Itoa(len(hyphenated))
+		hyphenated[key] = part[2]
+		return part[1] + key
+	})
 	if policy {
 		// refuses what cannot be parsed for tables; the names are checked below
 		tables = []string{"*"}
@@ -800,6 +839,9 @@ func checkSLSSQL(cfg DataSourceConfig, logstore, sql string) error {
 		return err
 	}
 	for _, name := range res.Tables {
+		if full, ok := hyphenated[strings.ToLower(name)]; ok {
+			name = full
+		}
 		if slsOwnTable(name, logstore) {
 			continue
 		}
@@ -810,13 +852,15 @@ func checkSLSSQL(cfg DataSourceConfig, logstore, sql string) error {
 	return nil
 }
 
-// slsPureSQL puts "* | " in front of a statement sent without a search
-// part. SLS runs it as SQL either way, but only the "search | SQL" form is
-// recognised here as a statement to validate and to show as SQL.
-func slsPureSQL(q, logstore string) string {
-	own := func(m []string) bool { return slsOwnTable(m[1], logstore) }
-	if !slsSQLStart.MatchString(q) || !slices.ContainsFunc(slsFrom.FindAllStringSubmatch(q, -1), own) {
+// slsPureSQL puts "* | " in front of a statement sent without a search part.
+// SLS runs one as SQL either way, on whichever Logstore it names, but only
+// the "search | SQL" form is validated here and shown as SQL.
+func slsPureSQL(q string) string {
+	if !slsSQLStart.MatchString(q) {
 		return q
+	}
+	if text := slsUnquoted(q); !slsReads.MatchString(text) && !slsCalls.MatchString(text) {
+		return q // a search for the word
 	}
 	if _, sql, analytic := splitSLSQuery(q); analytic && slsSQLStart.MatchString(sql) {
 		return q // the search part merely begins with the word
