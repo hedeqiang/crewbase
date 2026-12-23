@@ -9,7 +9,9 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/sandbox"
 	"github.com/hedeqiang/crewbase/capabilities/vcs"
+	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/toolsbasic"
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
@@ -66,16 +68,55 @@ func (s *Service) untrustedIn(call tools.Call) (Worktree, bool) {
 // gitWrites are the git tools that change a working tree.
 var gitWrites = map[string]bool{"git_commit": true, "git_hunk_apply": true, "git_conflict_resolve": true}
 
+// protectedCommit is the protected branch a shell command commits to.
+// git_commit asks there; the same commit typed into bash must too.
+func (s *Service) protectedCommit(ctx context.Context, call tools.Call) string {
+	if call.Name != "bash" || call.Remote != "" || toolsbasic.EffectiveMode(call.Mode) == agent.ModeReadOnly {
+		return ""
+	}
+	cmd := call.String("command")
+	if !strings.Contains(cmd, "git") {
+		return ""
+	}
+	cwd := call.String("cwd")
+	if !filepath.IsAbs(cwd) {
+		cwd = filepath.Join(call.Workspace, cwd)
+	}
+	for _, x := range toolsbasic.GitCommits(cmd, cwd) {
+		info, err := s.Repo(ctx, x.Dir)
+		if err != nil {
+			continue
+		}
+		branch := x.Branch
+		if branch == "" {
+			branch = info.Branch
+		}
+		if s.protectedBranch(branch) {
+			return branch
+		}
+	}
+	return ""
+}
+
 // preExecute (tools/pre-execute) keeps code from an untrusted pull request
-// from running, and shows the full text a pull request tool publishes.
+// from running, makes shell commits on a protected branch ask, and shows
+// the full text a pull request tool publishes.
 func (s *Service) preExecute(c *kernel.Context) func(ctx context.Context, d *tools.Decision, next kernel.Next[*tools.Decision, *tools.Decision]) (*tools.Decision, error) {
 	return func(ctx context.Context, d *tools.Decision, next kernel.Next[*tools.Decision, *tools.Decision]) (*tools.Decision, error) {
 		if d == nil || d.Call == nil {
 			return next(ctx, d)
 		}
 		call := d.Call
+		category := d.Category
+		if category != tools.CategoryPush {
+			if branch := s.protectedCommit(ctx, *call); branch != "" {
+				// the rules decide about the category, as for git_commit
+				d.Category = tools.CategoryPush
+				d.Summary = "Commit on protected branch " + branch + ": " + call.String("command")
+			}
+		}
 		switch {
-		case d.Category == tools.CategoryExec || d.Category == tools.CategoryInstall:
+		case category == tools.CategoryExec || category == tools.CategoryInstall:
 			if w, ok := s.untrustedIn(*call); ok {
 				sb, _ := kernel.Lookup[sandbox.Sandbox](c, sandbox.ServiceKey)
 				if sb == nil || sb.Name() != "docker" {

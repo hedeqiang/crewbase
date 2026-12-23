@@ -580,13 +580,19 @@ func (e *Engine) Middleware(ctx context.Context, d *tools.Decision, next kernel.
 		agentID = d.Call.Agent
 		mode = d.Call.Mode
 	}
-	e.mu.Lock()
-	r := e.evalForModeLocked(agentID, d.Category, mode)
-	if r.verdict == tools.Ask && r.rememberable && agentID != "" && d.Call != nil && d.Call.Session != nil &&
-		e.granted[grantKey(agentID, d.Call.Session.ID(), d.Category)] {
-		r.verdict, r.reason = tools.Allow, fmt.Sprintf("rules: %s allowed (approved earlier in this conversation)", d.Category)
+	rule := func(category string) eval {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		r := e.evalForModeLocked(agentID, category, mode)
+		if r.verdict == tools.Ask && r.rememberable && agentID != "" && d.Call != nil && d.Call.Session != nil &&
+			e.granted[grantKey(agentID, d.Call.Session.ID(), category)] {
+			r.verdict, r.reason = tools.Allow, fmt.Sprintf("rules: %s allowed (approved earlier in this conversation)", category)
+		}
+		return r
 	}
-	e.mu.Unlock()
+	// listeners usually change d in place: remember what was ruled on
+	category := d.Category
+	r := rule(category)
 	shape := func(x *tools.Decision) {
 		if !r.rememberable || r.preRemember != tools.Ask {
 			x.Rememberable = false
@@ -606,7 +612,7 @@ func (e *Engine) Middleware(ctx context.Context, d *tools.Decision, next kernel.
 	case tools.Ask:
 		d.RequireApproval(r.reason)
 	}
-	shape(d)
+	// the card is shaped after them: a new category has its own rule
 	out, err := next(ctx, d)
 	if err != nil || out == nil {
 		return out, err
@@ -615,11 +621,9 @@ func (e *Engine) Middleware(ctx context.Context, d *tools.Decision, next kernel.
 	if r.verdict == tools.Ask && out.Verdict == tools.Allow {
 		out.RequireApproval(r.reason)
 	}
-	if out.Category != d.Category {
+	if out.Category != category {
 		// Category rewritten downstream: re-evaluate the new one.
-		e.mu.Lock()
-		r2 := e.evalForModeLocked(agentID, out.Category, mode)
-		e.mu.Unlock()
+		r2 := rule(out.Category)
 		switch r2.verdict {
 		case Block:
 			return out.DenyWith(r2.reason), nil
