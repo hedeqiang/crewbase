@@ -22,7 +22,7 @@ import { Markdown } from "../Markdown";
 import { StreamMarkdown } from "../StreamMarkdown";
 import { bareCardLinks, LinkCards } from "../LinkCards";
 import { DocCards } from "../DocCards";
-import { MsgCtx, SessionCtx } from "./context";
+import { MsgCtx, SessionCtx, VersionCtx } from "./context";
 import { siteOf, speaker } from "./util";
 import { turnView } from "./turnView";
 import { RetryButton } from "./other";
@@ -233,6 +233,8 @@ const LONG_MSG = 400;
 
 export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const acts = useContext(MsgCtx);
+  const version = useContext(VersionCtx);
+  const pager = version?.id === it.id ? version.pager : null;
   const long = (it.text?.length ?? 0) > LONG_MSG * 1.5;
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -372,7 +374,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
       ) : content}
       {it.receipts && !topic?.opened && <ChannelReceipts receipts={it.receipts} />}
       {!post && <Reactions target={String(it.seq)} />}
-      {!post && !showAuthor && actions && <div className="msgacts">{actions}</div>}
+      {!post && !showAuthor && (actions || pager) && <div className="msgacts">{actions}{pager}</div>}
     </>
   );
   if (showAuthor) {
@@ -442,7 +444,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold }: { 
       {!post && it.text && <ReplyBtn q={{ seq: Number(it.id), who: agent?.name ?? it.agent, text: it.text }} />}
       {it.text && <PinBtn target={Number(it.id)} />}
       {acts && <ForkBtn seq={Number(it.id)} text={it.text} />}
-      {it.stats && it.turnInput && it.turnEnded && manage && <UndoTurnBtn agent={it.agent} turn={it.turnInput} ended={it.turnEnded} session={feedSession} seq={Number(it.id)} />}
+      {it.stats && it.turnInput && it.turnEnded && !it.superseded && manage && <UndoTurnBtn agent={it.agent} turn={it.turnInput} ended={it.turnEnded} session={feedSession} seq={Number(it.id)} />}
       {it.stats && it.turnEnded && feedSession && !it.superseded && <AutoDraftBtn session={feedSession} item={it.id} agent={it.agent} />}
       {it.stats && it.turnEnded && feedSession && !it.superseded && manage && <SkillDraftBtn session={feedSession} item={it.id} agent={it.agent} />}
       {canRegen && (
@@ -671,7 +673,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
           ) : (
             <AgentMsg
               key={p.it.id}
-              it={p.it}
+              it={it.superseded ? { ...p.it, superseded: it.superseded } : p.it}
               agent={agent}
               showModel={false}
               bare

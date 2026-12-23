@@ -9,12 +9,6 @@
 }
 .snomatch { padding: 8px 12px; }
 
-/* answer versions after 重新生成: ‹ 2 / 3 › */
-.vswitch { display: flex; align-items: center; gap: 4px; margin: -4px 0 8px 40px; font-size: var(--fs-12); color: var(--muted); }
-.vswitch .ib { width: 22px; height: 22px; }
-.vswitch .ib:disabled { opacity: .35; }
-.versions.old .supbody { opacity: .7; }
-
 /* Shared by standalone bubbles and the outer surface of a channel post. */
 .feed[data-bubbles="tint"] { --sent-bg: color-mix(in srgb, var(--ac) 18%, var(--page)); }
 :root[data-theme="dark"] .feed[data-bubbles="tint"] { --sent-bg: color-mix(in srgb, var(--ac) 28%, var(--page)); }

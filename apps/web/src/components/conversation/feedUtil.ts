@@ -1,8 +1,10 @@
 import { type AgentItem, type FeedItem, type Rewind } from "../../projection";
 
 class BoundedMap<K, V> extends Map<K, V> {
-  constructor(private readonly max: number) {
+  private readonly max: number;
+  constructor(max: number) {
     super();
+    this.max = max;
   }
   override set(k: K, v: V): this {
     if (!this.has(k) && this.size >= this.max) {
@@ -17,44 +19,73 @@ class BoundedMap<K, V> extends Map<K, V> {
  *  the bottom), so going back to it returns to the same place. */
 export const scrollMemo = new BoundedMap<string, number>(200);
 
-/** The leading turn of a run: its user messages and what answered them,
- *  up to the next user message after a reply. */
-function leadTurn(items: FeedItem[]): number {
+/** Messages and turns of a conversation rendered at first (and added per
+ *  显示更早的). */
+export const FEED_WINDOW = 80;
+
+type Block = { kind: "rows"; items: FeedItem[] } | { kind: "versions"; older: FeedItem[][]; current: FeedItem[] };
+
+const question = (items: FeedItem[]) => items.find((it) => it.k === "user");
+
+// A failed retry can contain only a copy of the question and a notice.
+// Keep actual work (including tools and generated media) and edited drafts.
+function hasOutput(items: FeedItem[]) {
+  return items.some((it) => it.k !== "time" && it.k !== "user" && it.k !== "sys" && (it.k !== "turn" || it.parts.length > 0));
+}
+
+/** End at the next question, even if the latest attempt got no answer.
+ *  A regenerate can resend several inputs that were queued together. */
+function leadTurn(items: FeedItem[], inputs: number) {
+  let asked = 0;
   let replied = false;
   for (let i = 0; i < items.length; i++) {
     const k = items[i].k;
-    if (k === "user" && replied) return i;
+    if (k === "user") {
+      if (asked >= inputs || replied) return items[i - 1]?.k === "time" ? i - 1 : i;
+      asked++;
+    }
     if (k === "agent" || k === "turn") replied = true;
   }
   return items.length;
 }
 
-/** Messages and turns of a conversation rendered at first (and added per
- *  显示更早的). */
-export const FEED_WINDOW = 80;
-
-/** Segments as rendered: runs of regenerated answers followed by the one
- *  the model sees become versions; other runs stay as they are. */
-type Block = { kind: "rows"; items: FeedItem[] } | { kind: "sup"; rw: Rewind; items: FeedItem[] } | { kind: "versions"; older: FeedItem[][]; current: FeedItem[] };
+/** One inline pager per chain of rewinds. Never render a standalone history
+ *  notice, including between the rewind and its replacement input. */
 export function blocks(items: FeedItem[]): Block[] {
   const segs = segments(items);
   const out: Block[] = [];
   for (let i = 0; i < segs.length; i++) {
-    const s = segs[i];
-    if (s.sup?.reason === "regenerate") {
-      const older: FeedItem[][] = [];
-      let j = i;
-      while (j < segs.length && segs[j].sup?.reason === "regenerate") older.push(segs[j++].items);
-      const next = segs[j];
-      if (next && !next.sup && older.every((o) => o.some((x) => x.k === "agent" || x.k === "turn"))) {
-        const n = leadTurn(next.items);
-        out.push({ kind: "versions", older, current: next.items.slice(0, n) });
-        if (n < next.items.length) out.push({ kind: "rows", items: next.items.slice(n) });
-        i = j;
-        continue;
+    const first = segs[i];
+    if (!first.sup) {
+      out.push({ kind: "rows", items: first.items });
+      continue;
+    }
+    const older: FeedItem[][] = [];
+    let inputs = 1;
+    while (segs[i].sup && segs[i + 1]) {
+      const { items: prior, sup } = segs[i];
+      const before = question(prior);
+      const after = question(segs[i + 1].items);
+      const retry = sup?.reason === "regenerate";
+      // A rewind can be followed by a failed enqueue and an unrelated send.
+      if (!before || !after || (retry && before.text !== after.text)) break;
+      if (!retry || hasOutput(prior)) older.push(prior);
+      inputs = retry ? prior.filter((it) => it.k === "user").length : 1;
+      i++;
+    }
+    const next = segs[i].items;
+    const end = older.length ? leadTurn(next, inputs) : next.length;
+    const current = next.slice(0, end);
+    // Keep the pager at the same height on every page. A date divider can
+    // belong to a hidden retry, or only one of several otherwise equal pages.
+    if (first.items[0].k === "time" || current[0].k === "time" || older.some((page) => page[0].k === "time")) {
+      for (const page of [...older, current]) {
+        const prompt = question(page);
+        if (page[0].k !== "time" && prompt) page.unshift({ k: "time", id: "t" + prompt.id, time: prompt.time });
       }
     }
-    out.push(s.sup ? { kind: "sup", rw: s.sup, items: s.items } : { kind: "rows", items: s.items });
+    out.push(older.length ? { kind: "versions", older, current } : { kind: "rows", items: current });
+    if (end < next.length) out.push({ kind: "rows", items: next.slice(end) });
   }
   return out;
 }

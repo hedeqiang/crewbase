@@ -25,14 +25,21 @@
 .editfoot .small { color: var(--muted); flex: 1 1 180px; }
 .editbtns { display: flex; gap: 6px; margin-left: auto; }
 .editbtns .btn { height: 28px; }
-/* what a regenerate / edit took back from the model */
-.supd { display: flex; flex-direction: column; align-items: center; }
-.supline { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--r-6); font-size: var(--fs-12); line-height: 20px; color: var(--muted); }
-.supline:hover { background: var(--hover); color: var(--text2); }
-.supline:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
-.supline .ch { transition: transform var(--dur-hover); }
-.supline[aria-expanded="true"] .ch { transform: rotate(90deg); }
-.supbody { align-self: stretch; display: flex; flex-direction: column; gap: 16px; margin-top: 10px; padding: 4px 0 4px 12px; border-left: 2px solid var(--border2); opacity: .6; }
+/* Browsing versions takes the same space as the question's normal actions. */
+.versions { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.versions:focus { outline: none; } /* touch reveal only, arrows keep their focus rings */
+.versions > * { min-width: 0; }
+.vswitch { display: inline-flex; align-items: center; margin-inline-start: 4px; font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.vswitch .mact:disabled { opacity: .35; }
+.vswitch .mact:active:not(:disabled) { background: var(--active); }
+.versions.old .vswitch { color: var(--accent-text); }
+@media (hover: hover) {
+  .versions:hover .m-user .msgacts:has(.vswitch) { opacity: 1; }
+}
+@media (hover: none) {
+  .vswitch { transition: opacity var(--dur-fast); }
+  .versions:not(:focus-within) .vswitch { opacity: 0; pointer-events: none; }
+}
 
 .mi .g .mono { font-family: var(--mono); font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dirbrowse { display: flex; flex-direction: column; min-height: 0; }

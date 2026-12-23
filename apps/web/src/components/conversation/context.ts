@@ -1,4 +1,4 @@
-import { createContext } from "react";
+import { createContext, type ReactNode } from "react";
 import { type AgentView } from "../../api";
 
 // ---------------------------------------------------------------- message actions
@@ -17,6 +17,8 @@ export interface MsgActions {
   resend: (seq: number, text?: string) => Promise<boolean>;
 }
 
+/** The pager lives in the original question's action bar, including on older pages. */
+export const VersionCtx = createContext<{ id: string; pager: ReactNode } | null>(null);
 export const MsgCtx = createContext<MsgActions | null>(null);
 /** The session the feed shows (for its live streams). */
 export const SessionCtx = createContext("");

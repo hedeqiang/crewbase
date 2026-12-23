@@ -3,12 +3,12 @@ import { jumpTo } from "../MsgExtras";
 import { Skeleton } from "../Skeleton";
 import { markEntering, reducedMotion } from "../../lib/motion";
 import { atEnd, readUp, returnToEnd, touchDirection } from "../../lib/feedScroll";
-import { Fragment, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { lazyRetry } from "../../lib/chunks";
-import { ArrowDown, ChevronRight, ChevronLeft, History } from "lucide-react";
+import { ArrowDown, ChevronRight, ChevronLeft } from "lucide-react";
 import { type AgentView, type ChannelView } from "../../api";
 import { t } from "../../i18n";
-import { type FeedItem, type Rewind } from "../../projection";
+import type { FeedItem } from "../../projection";
 import { chatTitle, isChat, loadSession, setState, useStore, useSessionStreams, getState, markRead, topicKey } from "../../store";
 import { takeoverReason } from "../../lib/takeover";
 
@@ -17,7 +17,7 @@ import { detailLabel } from "../../format";
 import { Avatar, bubbleColor, bubbleVars } from "../Avatar";
 import { StreamMarkdown } from "../StreamMarkdown";
 import { LiveThought } from "./timeline";
-import { MsgCtx, SessionCtx } from "./context";
+import { MsgCtx, SessionCtx, VersionCtx } from "./context";
 import { speaker, shortPath } from "./util";
 import { scrollMemo, FEED_WINDOW, blocks, groupFeed } from "./feedUtil";
 import { onOwnSend } from "../../lib/ownSend";
@@ -25,30 +25,6 @@ import { FeedRow, rowAgents } from "./FeedRow";
 import { ChatOpening } from "./other";
 import { ErrorBoundary } from "../ErrorBoundary";
 
-
-/** Messages a regenerate / edit took back from the model: one line,
- *  opened on demand, shown dimmed. */
-function Superseded({ rw, rows }: { rw: Rewind; rows: FeedItem[] }) {
-  const [open, setOpen] = useState(false);
-  const n = rows.filter((x) => x.k === "user" || x.k === "agent" || x.k === "turn").length;
-  return (
-    <div className={"supd" + (open ? " open" : "")}>
-      <button type="button" className="supline" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <History size={13} aria-hidden />
-        <span>{t(rw.reason === "edit" ? "msg.supEdit" : "msg.supRegen")}</span>
-        <span className="muted">· {t("msg.supHint", { n })}</span>
-        <ChevronRight size={13} className="ch" aria-hidden />
-      </button>
-      {open && (
-        <div className="supbody">
-          <MsgCtx.Provider value={null}>
-            {groupFeed(rows).map((g) => g.items.map((x) => <Row key={x.it.id} it={x.it} showModel={x.showModel} />))}
-          </MsgCtx.Provider>
-        </div>
-      )}
-    </div>
-  );
-}
 
 /** One feed row with the agents it shows: each row reads only its own
  *  agents from the store, so a status change of one agent re-renders the
@@ -224,39 +200,71 @@ function NewDivider() {
   );
 }
 
-/** Answers to the same message after 重新生成: the one the model sees
- *  (last) and the earlier ones, switched with ‹ n/m ›. */
-function Versions({ older, current }: { older: FeedItem[][]; current: FeedItem[] }) {
-  const all = [...older, current];
-  const [i, setI] = useState(all.length - 1);
-  const at = Math.min(i, all.length - 1);
-  const live = at === all.length - 1;
-  const shown = all[at];
-  // the question once (from the shown version), then its answer
-  const q = shown.filter((x) => x.k === "user" || x.k === "time");
-  const a = shown.filter((x) => x.k !== "user" && x.k !== "time");
+/** The current input owns this component's key, so a new generation always
+ *  opens on the latest page. Browsing only changes what this viewer sees. */
+function Versions({ older, current, jumpSeq, onBrowse, firstNew }: {
+  older: FeedItem[][];
+  current: FeedItem[];
+  jumpSeq?: number;
+  onBrowse: () => void;
+  firstNew: string | null;
+}) {
+  const acts = useContext(MsgCtx);
+  const [index, setIndex] = useState(older.length);
+  const at = Math.min(index, older.length);
+  const live = at === older.length;
+  const shown = live ? current : older[at];
+  const prompt = shown.find((it) => it.k === "user")!;
+  const controls = useRef<HTMLDivElement>(null);
+  const focus = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (jumpSeq === undefined) return;
+    const page = [...older, current].findIndex((rows) => rows.some((it) => itemHasSeq(it, jumpSeq)));
+    if (page >= 0) setIndex(page);
+  }, [jumpSeq, older, current]);
+  useLayoutEffect(() => {
+    if (focus.current === null) return;
+    // The question and its buttons were replaced. Keep keyboard/touch focus
+    // on the same arrow, or the available one at the end of the range.
+    const buttons = controls.current?.querySelectorAll("button");
+    const preferred = buttons?.[focus.current];
+    const target = preferred?.disabled ? buttons?.[1 - focus.current] : preferred;
+    target?.focus({ preventScroll: true });
+    focus.current = null;
+  }, [at]);
+  const move = (delta: number, keyboard: boolean) => {
+    if (at + delta < 0 || at + delta > older.length) return;
+    if (keyboard || window.matchMedia("(hover: none)").matches) focus.current = delta < 0 ? 0 : 1;
+    onBrowse();
+    setIndex(at + delta);
+  };
+  const pager = (
+    <div ref={controls} className="vswitch" role="group" aria-label={t("msg.versions")}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        e.stopPropagation();
+        move(e.key === "ArrowLeft" ? -1 : 1, true);
+      }}>
+      <button type="button" className="ix mact" title={t("msg.prevVersion")} aria-label={t("msg.prevVersion")} disabled={at === 0} onClick={(e) => move(-1, e.detail === 0)}>
+        <ChevronLeft size={14} />
+      </button>
+      <span aria-live="polite" title={live ? t("msg.versions") : t("msg.oldVersion")}>{t("msg.versionOf", { n: at + 1, m: older.length + 1 })}</span>
+      <button type="button" className="ix mact" title={t("msg.nextVersion")} aria-label={t("msg.nextVersion")} disabled={live} onClick={(e) => move(1, e.detail === 0)}>
+        <ChevronRight size={14} />
+      </button>
+    </div>
+  );
   return (
-    <div className={"versions" + (live ? "" : " old")}>
-      <Rows items={q} />
-      {live ? (
-        <Rows items={a} />
-      ) : (
-        <div className="supbody">
-          <MsgCtx.Provider value={null}>
-            <Rows items={a} />
-          </MsgCtx.Provider>
-        </div>
-      )}
-      <div className="vswitch" role="group" aria-label={t("msg.versions")}>
-        <button type="button" className="ib" aria-label={t("msg.prevVersion")} disabled={at === 0} onClick={() => setI(at - 1)}>
-          <ChevronLeft size={13} />
-        </button>
-        <span>{t("msg.versionOf", { n: at + 1, m: all.length })}</span>
-        <button type="button" className="ib" aria-label={t("msg.nextVersion")} disabled={live} onClick={() => setI(at + 1)}>
-          <ChevronRight size={13} />
-        </button>
-        {!live && <span className="muted">· {t("msg.oldVersion")}</span>}
-      </div>
+    <div className={"versions" + (live ? "" : " old")} tabIndex={-1}
+      onPointerUp={(e) => {
+        if (e.pointerType === "touch" && !(e.target as Element).closest("button,a,input,textarea,select")) e.currentTarget.focus({ preventScroll: true });
+      }}>
+      <VersionCtx.Provider value={{ id: prompt.id, pager }}>
+        <MsgCtx.Provider value={live ? acts : null}>
+          <Rows items={shown} firstNew={live ? firstNew : null} />
+        </MsgCtx.Provider>
+      </VersionCtx.Provider>
     </div>
   );
 }
@@ -374,9 +382,10 @@ export function Feed({
   const { cut, hidden } = useMemo(() => {
     let n = 0;
     for (let i = items.length - 1; i >= 0; i--) {
+      if (items[i].superseded) continue;
       const k = items[i].k;
       if (k === "user" || k === "turn" || k === "agent") n++;
-      if (n > shownN && k === "user") return { cut: i + 1, hidden: items.slice(0, i + 1).filter((x) => x.k === "user" || x.k === "turn" || x.k === "agent").length };
+      if (n > shownN && k === "user") return { cut: i + 1, hidden: items.slice(0, i + 1).filter((x) => !x.superseded && (x.k === "user" || x.k === "turn" || x.k === "agent")).length };
     }
     return { cut: 0, hidden: 0 };
   }, [items, shownN]);
@@ -386,7 +395,7 @@ export function Feed({
   const readAt = readAtOpen.current;
   const firstNew = useMemo(() => {
     if (readAt === null || readAt === Infinity) return null;
-    const it = items.find((i) => (i.k === "turn" || i.k === "agent") && Number(i.id) > readAt);
+    const it = items.find((i) => !i.superseded && (i.k === "turn" || i.k === "agent") && Number(i.id) > readAt);
     return it ? it.id : null;
   }, [items, readAt]);
   // a message found by search: expand shownN if needed, then scroll to it
@@ -448,6 +457,21 @@ export function Feed({
       pauseFollow(el);
     }
   };
+  const browsing = useRef(0);
+  useLayoutEffect(() => () => cancelAnimationFrame(browsing.current), []);
+  const browseVersion = () => {
+    // Allow one paint for content-visibility:auto to replace its placeholder
+    // before deciding whether this version still fits in the viewport.
+    stopGlide();
+    stick.current = false;
+    cancelAnimationFrame(browsing.current);
+    browsing.current = requestAnimationFrame(() => {
+      browsing.current = requestAnimationFrame(() => {
+        browsing.current = 0;
+        onScroll();
+      });
+    });
+  };
   const jumpBottom = (animate: boolean) => {
     const el = ref.current;
     if (!el) return;
@@ -490,7 +514,7 @@ export function Feed({
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (!el.clientHeight || glide.current || restore.current !== null) return;
+      if (!el.clientHeight || glide.current || browsing.current || restore.current !== null) return;
       if (!stick.current && el.scrollHeight <= el.clientHeight) {
         stick.current = true;
         scrollMemo.delete(key);
@@ -594,10 +618,8 @@ export function Feed({
         </button>
       )}
       {all.map((b) =>
-        b.kind === "sup" ? (
-          <Superseded key={"sup" + b.items[0].id} rw={b.rw} rows={b.items} />
-        ) : b.kind === "versions" ? (
-          <Versions key={"v" + b.older[0][0].id} older={b.older} current={b.current} />
+        b.kind === "versions" ? (
+          <Versions key={"v" + b.current[0].id} older={b.older} current={b.current} firstNew={firstNew} jumpSeq={jump?.seq} onBrowse={browseVersion} />
         ) : (
           <Rows key={"r" + b.items[0].id} items={b.items} firstNew={firstNew} />
         ),
