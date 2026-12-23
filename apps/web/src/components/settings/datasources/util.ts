@@ -1,5 +1,5 @@
 import type { DataSourceDriver, DataSourceView, SchemaSnapshot } from "../../../api";
-import { t } from "../../../i18n";
+import { t, type Key } from "../../../i18n";
 
 export const DRIVERS: DataSourceDriver[] = ["mysql", "postgres", "elasticsearch", "clickhouse", "aliyun_sls", "sqlite"];
 export const ENVS = ["prod", "staging", "warehouse", "local"] as const;
@@ -173,4 +173,25 @@ export function queryInputs(driver: DataSourceDriver, draft: QueryInputs): Query
 
 export function inputsChanged(a: QueryInputs, b: QueryInputs) {
   return a.query !== b.query || a.database !== b.database || a.project !== b.project || a.index !== b.index || a.from !== b.from || a.explain !== b.explain;
+}
+
+// What the daemon writes in the comments of SLS fields. It stays English
+// there (the model reads it); people see it in their language.
+const SLS_COMMENTS: Record<string, Key> = {
+  "Log timestamp (Unix seconds)": "ds.sls.time",
+  "Log source IP / host": "ds.sls.source",
+  "Log topic": "ds.sls.topic",
+  "SQL analytics enabled (doc_value)": "ds.sls.sql",
+  "SQL analytics enabled": "ds.sls.sql",
+  "full-text search only": "ds.sls.search",
+  "search only": "ds.sls.search",
+};
+
+/** A column's comment, with the daemon's own remarks translated. An alias
+ *  can stand in front of one ("Order no. · search only"). */
+export function columnComment(comment: string): string {
+  const at = comment.lastIndexOf(" · ") + 1;
+  const [alias, remark] = at ? [comment.slice(0, at + 2), comment.slice(at + 2)] : ["", comment];
+  const key = SLS_COMMENTS[remark];
+  return key ? alias + t(key) : comment;
 }

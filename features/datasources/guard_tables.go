@@ -3,6 +3,7 @@ package datasources
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -255,6 +256,53 @@ var fromStopWords = map[string]bool{
 	"NOT": true, "LATERAL": true, "ONLY": true,
 }
 
+// clauseOnlyIn: words that start a clause (or a table modifier) only in these
+// dialects and are plain names in the others, where `FROM settings` reads a
+// table and `FROM orders settings, secrets` reads two.
+var clauseOnlyIn = map[string][]string{
+	"PREWHERE": {"clickhouse"}, "SETTINGS": {"clickhouse"}, "FORMAT": {"clickhouse"}, "QUALIFY": {"clickhouse"},
+	"FINAL": {"clickhouse"}, "SAMPLE": {"clickhouse"}, "INDEXED": {"sqlite"}, "PARTITION": {"mysql"}, "PROCEDURE": {"mysql"},
+	"TABLESAMPLE": {"postgres", "generic"}, "OFFSET": {"postgres", "sqlite", "clickhouse", "generic"},
+	"START": {}, "CONNECT": {}, "MINUS": {},
+	"ONLY": {}, "LATERAL": {}, // only in front of a table, which parseFactor reads
+}
+
+// stops reports whether the word at i ends a FROM clause's table, alias or
+// join condition. Most stop words can also be names, so its neighbours
+// decide: reading a clause as a name only checks more tables, the reverse
+// would miss some.
+func (a *sqlAnalysis) stops(i int) bool {
+	if i < 0 || i >= len(a.toks) || a.toks[i].kind != tokWord || !fromStopWords[a.toks[i].val] {
+		return false
+	}
+	word := a.toks[i].val
+	in, some := clauseOnlyIn[word]
+	if some && !slices.Contains(in, a.dialect.name) {
+		return false
+	}
+	if a.isSym(i+1, ",") {
+		return false
+	}
+	if word == "WINDOW" { // WINDOW w AS (...)
+		return a.isName(i+1) && a.isWord(i+2, "AS")
+	}
+	if !some {
+		return true
+	}
+	if i+1 >= len(a.toks) || a.isWord(i-1, "AND", "OR", "NOT", "BETWEEN", "LIKE", "IN", "IS") ||
+		a.isWord(i+1, "AND", "OR", "NOT", "BETWEEN", "LIKE", "IN", "IS", "AS", "USE", "IGNORE", "FORCE") {
+		return false
+	}
+	if a.toks[i+1].kind == tokSymbol && a.toks[i+1].val != "(" {
+		return false // a column in an expression, or the end of the clause
+	}
+	if a.toks[i-1].kind == tokSymbol && strings.Contains("=<>!+-*/%|", a.toks[i-1].val) {
+		return false
+	}
+	next := a.toks[i+1]
+	return next.kind != tokWord || !fromStopWords[next.val] && !joinWords[next.val]
+}
+
 // safeTableFunctions only generate rows from their arguments and never read other tables.
 var safeTableFunctions = map[string]bool{
 	"GENERATE_SERIES": true, "GENERATE_SUBSCRIPTS": true, "UNNEST": true, "NUMBERS": true,
@@ -281,7 +329,7 @@ func (a *sqlAnalysis) collect() {
 			a.parseFactor(i+1, a.groupEnd(i))
 		case a.isWord(i, "TABLE"):
 			// PostgreSQL/MySQL "TABLE name" query form, ClickHouse "DESCRIBE TABLE name".
-			if a.isName(i+1) && !a.isWord(i+1, "STATUS") && !(a.toks[i+1].kind == tokWord && fromStopWords[a.toks[i+1].val]) && !a.isSym(i-1, ".") {
+			if a.isName(i+1) && !a.isWord(i+1, "STATUS") && !a.stops(i+1) && !a.isSym(i-1, ".") {
 				parts, _ := a.qualifiedName(i + 1)
 				a.addRef(parts, i+1)
 			}
@@ -307,7 +355,7 @@ func (a *sqlAnalysis) collect() {
 			for a.isWord(k, "TABLE", "FORMATTED", "EXTENDED") {
 				k++
 			}
-			if a.isName(k) && !(a.toks[k].kind == tokWord && fromStopWords[a.toks[k].val]) {
+			if a.isName(k) && !a.stops(k) {
 				parts, _ := a.qualifiedName(k)
 				a.addRef(parts, k)
 			} else if k < len(a.toks) {
@@ -360,10 +408,15 @@ func (a *sqlAnalysis) tableNames() []string {
 	return out
 }
 
+// isJoinWord: ARRAY JOIN (over a column, not a table) is ClickHouse's.
+func (a *sqlAnalysis) isJoinWord(i int) bool {
+	return a.toks[i].kind == tokWord && joinWords[a.toks[i].val] && (a.toks[i].val != "ARRAY" || a.dialect.name == "clickhouse")
+}
+
 // joinPrefix recognises [NATURAL|LEFT|...|ARRAY ...] JOIN starting at i.
 func (a *sqlAnalysis) joinPrefix(i int) (ok bool, next int, arrayJoin bool) {
 	j := i
-	for j < len(a.toks) && a.toks[j].kind == tokWord && joinWords[a.toks[j].val] && !a.isSym(j+1, "(") {
+	for j < len(a.toks) && a.isJoinWord(j) && !a.isSym(j+1, "(") {
 		if a.toks[j].val == "ARRAY" {
 			arrayJoin = true
 		}
@@ -392,7 +445,7 @@ func (a *sqlAnalysis) skipExpr(i, end int, commas bool) int {
 			if ok, _, _ := a.joinPrefix(i); ok {
 				return i
 			}
-			if fromStopWords[tk.val] && tk.val != "NOT" && tk.val != "IN" && tk.val != "LIKE" && tk.val != "AS" && tk.val != "ON" {
+			if a.stops(i) && tk.val != "NOT" && tk.val != "IN" && tk.val != "LIKE" && tk.val != "AS" && tk.val != "ON" {
 				return i
 			}
 		}
@@ -444,7 +497,7 @@ func (a *sqlAnalysis) parseFromList(i, end int) int {
 			if tk.kind == tokSymbol && tk.val == ";" {
 				return i
 			}
-			if tk.kind == tokWord && fromStopWords[tk.val] {
+			if a.stops(i) {
 				return i
 			}
 			a.note("unexpected %q after table reference", tk.raw)
@@ -488,7 +541,7 @@ func (a *sqlAnalysis) parseFactor(i, end int) int {
 			}
 			i = a.match[next] + 1
 		} else {
-			if tk.kind == tokWord && fromStopWords[tk.val] {
+			if a.stops(i) {
 				a.note("missing table name before %q", tk.raw)
 				return -1
 			}
@@ -543,6 +596,9 @@ func (a *sqlAnalysis) parseFactorTail(i, end int) int {
 				}
 				continue
 			case "TABLESAMPLE":
+				if !a.isName(i+1) || !a.isSym(i+2, "(") {
+					break // an alias
+				}
 				i = skipParens(i + 2)
 				if a.isWord(i, "REPEATABLE") {
 					i = skipParens(i + 1)
@@ -581,7 +637,7 @@ func (a *sqlAnalysis) parseFactorTail(i, end int) int {
 					continue
 				}
 			}
-			if fromStopWords[tk.val] || joinWords[tk.val] {
+			if a.stops(i) || a.isJoinWord(i) {
 				return i
 			}
 		} else if tk.kind != tokIdent {

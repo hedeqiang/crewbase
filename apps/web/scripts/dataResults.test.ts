@@ -506,3 +506,12 @@ test("switching a PostgreSQL schema never keeps a stale generated preview", asyn
   switchQueryTarget(ds, { database: "db", schemaFilter: "support" });
   assert(!getDraft(ds.id).query.includes("sales"));
 });
+
+test("the daemon's remarks on SLS fields are shown in the reader's language", async () => {
+  const { columnComment } = await import("../src/components/settings/datasources/util.ts");
+  const shown = (c: string) => columnComment(c);
+  assert.equal(shown("订单号"), "订单号");
+  assert.equal(shown("a · b"), "a · b");
+  assert.notEqual(shown("SQL analytics enabled (doc_value)"), "SQL analytics enabled (doc_value)");
+  assert.equal(shown("订单号 · SQL analytics enabled"), "订单号 · " + shown("SQL analytics enabled"));
+});

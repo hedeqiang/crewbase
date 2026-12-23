@@ -295,3 +295,57 @@ func TestTrailingCommentDoesNotBreakTheLimitWrapper(t *testing.T) {
 		}
 	}
 }
+
+// Words that start a clause in one engine are ordinary names in another:
+// as an alias or a column they must not hide the tables after them, and as
+// a table they are refused for the reason that applies.
+func TestGuardKeywordsUsedAsNames(t *testing.T) {
+	words := []string{"settings", "format", "final", "sample", "prewhere", "start", "connect", "minus", "offset", "qualify", "window", "indexed", "procedure", "only", "partition", "tablesample", "lateral", "any", "array"}
+	for _, driver := range []DriverKind{DriverMySQL, DriverPostgres, DriverSQLite, DriverClickHouse, DriverAliyunSLS} {
+		for _, w := range words {
+			for _, sql := range []string{
+				"SELECT * FROM public_t " + w + ", secrets",
+				"SELECT * FROM public_t AS " + w + ", secrets",
+				"SELECT * FROM public_t " + w + " JOIN secrets ON 1=1",
+				"SELECT * FROM public_t " + w + " USE INDEX (a), secrets",
+				"SELECT * FROM public_t a JOIN b ON " + w + " = 1, secrets",
+				"SELECT * FROM public_t a JOIN b ON 1 = " + w + " AND 1 = 1, secrets",
+				"SELECT * FROM public_t a JOIN b ON a.x = 1 AND " + w + " IS NULL, secrets",
+			} {
+				if driver == DriverClickHouse && strings.Contains(sql, "array JOIN") {
+					continue // reads a column
+				}
+				if res, err := ValidateReadOnlySQL(driver, sql, nil, []string{"secrets"}); err == nil {
+					t.Errorf("%s: %q passed (tables=%v)", driver, sql, res.Tables)
+				}
+			}
+		}
+		for _, w := range []string{"settings", "format", "sample", "start"} {
+			res, err := ValidateReadOnlySQL(driver, "SELECT * FROM "+w+" WHERE id = 1", nil, []string{"secrets"})
+			if err != nil || len(res.Tables) != 1 || res.Tables[0] != w {
+				t.Errorf("%s: table %s: %+v %v", driver, w, res, err)
+			}
+			if _, err := ValidateReadOnlySQL(driver, "SELECT * FROM "+w, nil, []string{w}); err == nil || !strings.Contains(err.Error(), "denied by data source policy") {
+				t.Errorf("%s: denied table %s: %v", driver, w, err)
+			}
+		}
+	}
+	// real clauses still end the FROM clause
+	for _, tc := range []struct {
+		driver DriverKind
+		sql    string
+	}{
+		{DriverClickHouse, "SELECT a FROM t FINAL PREWHERE x = 1 WHERE y = 2 ORDER BY a, b SETTINGS max_threads = 1 FORMAT JSON"},
+		{DriverClickHouse, "SELECT a FROM t PREWHERE (x = 1) ORDER BY a, b"},
+		{DriverClickHouse, "SELECT a FROM t SAMPLE 1/10 SETTINGS max_threads = 1, max_block_size = 5"},
+		{DriverClickHouse, "SELECT a, b FROM t AS x JOIN u ON x.id = u.id SETTINGS max_threads = 1, max_block_size = 5"},
+		{DriverPostgres, "SELECT sum(a) OVER w FROM t WINDOW w AS (PARTITION BY a, b), v AS (ORDER BY c)"},
+		{DriverPostgres, "SELECT a FROM t TABLESAMPLE SYSTEM (10) OFFSET 5"},
+		{DriverMySQL, "SELECT a FROM t USE INDEX (i) ORDER BY a, b LIMIT 5 OFFSET 5"},
+		{DriverSQLite, "SELECT a FROM t INDEXED BY i ORDER BY a, b"},
+	} {
+		if _, err := ValidateReadOnlySQL(tc.driver, tc.sql, nil, []string{"secrets"}); err != nil {
+			t.Errorf("%s: %q: %v", tc.driver, tc.sql, err)
+		}
+	}
+}

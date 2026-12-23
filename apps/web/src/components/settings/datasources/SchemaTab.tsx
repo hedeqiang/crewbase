@@ -5,7 +5,7 @@ import type { DataSourceView, SchemaSnapshot } from "../../../api";
 import { t } from "../../../i18n";
 import { toast, toastError } from "../../../store";
 import { EmptyState } from "../../EmptyState";
-import { applyTableToggle, getTableBlockState, isWildcardBlock, type TableBlockState } from "./util";
+import { applyTableToggle, columnComment, getTableBlockState, isWildcardBlock, type TableBlockState } from "./util";
 
 type Entry = { table: SchemaSnapshot["tables"][number]; block: TableBlockState };
 type Group = { key: string; label: string; kind: "db" | "folder"; items: { entry: Entry; shortName: string }[] };
@@ -322,8 +322,7 @@ export function SchemaTab({
                 {activeBlock.blocked ? t("ds.tbl.badgeDisabled") : t("ds.tbl.badgeActive")}
               </span>
               <span className="small muted">
-                {t("ds.rowsEst", { n: active.rowCount ?? 0 })}
-                {active.comment ? ` · ${active.comment}` : ""}
+                {[active.rowCount || active.kind !== "logstore" ? t("ds.rowsEst", { n: active.rowCount ?? 0 }) : "", active.comment].filter(Boolean).join(" · ")}
               </span>
             </div>
             <div className="ds-col-acts">
@@ -382,7 +381,7 @@ export function SchemaTab({
                     </td>
                     <td className="mono muted">{c.type}</td>
                     <td>
-                      {c.comment && <div>{c.comment}</div>}
+                      {c.comment && <div>{columnComment(c.comment)}</div>}
                       {c.keywordPath && c.keywordPath !== c.name && <div className="small muted mono">{t("ds.aggPath", { path: c.keywordPath })}</div>}
                       {(c.samples?.length ?? 0) > 0 && (
                         <div className="ds-samples">

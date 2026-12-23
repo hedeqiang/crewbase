@@ -575,6 +575,7 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 	if slsQuery == "" {
 		slsQuery = "*"
 	}
+	slsQuery = slsPureSQL(slsQuery)
 	// An analytic statement is the SQL after the first '|' that is not
 	// inside a quoted string; it must be strictly read-only.
 	_, sqlPart, isAnalytic := splitSLSQuery(slsQuery)
@@ -723,15 +724,73 @@ func queryAliyunSLS(ctx context.Context, conn ResolvedConn, req QueryRequest) (*
 		// An empty answer is read as "no such log". Most often the log is
 		// only older than the window, which defaults to the last hour and
 		// is otherwise not in the result at all.
-		layout := "2006-01-02 15:04:05"
-		window := fmt.Sprintf("between %s and %s (%s)", time.Unix(fromUnix, 0).In(slsLocation).Format(layout), time.Unix(toUnix, 0).In(slsLocation).Format(layout), slsZone(now))
-		if strings.TrimSpace(req.From) == "" {
-			window = "in the last 1 hour, the default window, " + window
-		}
-		res.Warnings = append(res.Warnings, fmt.Sprintf("No logs matched %s in Logstore %q. This is not proof the log does not exist: widen the window (e.g. from: \"-24h\" or from: \"-7d\") before concluding.", window, logstore))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("No logs matched %s in Logstore %q. This is not proof the log does not exist%s.", slsWindow(req, fromUnix, toUnix), logstore, slsWiden(fromUnix, toUnix)))
+	case isAnalytic && emptyAggregate(rows):
+		// count(*) = 0 and sum = NULL are also what a wrong keyword gives
+		res.Warnings = append(res.Warnings, fmt.Sprintf("The statistics are empty or zero: probably no log matched the search part %s in Logstore %q. Before reporting zero, check that the search terms and filter values occur in this Logstore (send the search part alone, without \"| SELECT\")%s.", slsWindow(req, fromUnix, toUnix), logstore, slsWiden(fromUnix, toUnix)))
 	}
 
 	return res, nil
+}
+
+// slsWindow names the time range a query searched.
+func slsWindow(req QueryRequest, from, to int64) string {
+	const layout = "2006-01-02 15:04:05"
+	window := fmt.Sprintf("between %s and %s (%s)", time.Unix(from, 0).In(slsLocation).Format(layout), time.Unix(to, 0).In(slsLocation).Format(layout), slsZone(time.Now()))
+	if strings.TrimSpace(req.From) == "" {
+		window = "in the last 1 hour, the default window, " + window
+	}
+	return window
+}
+
+// slsWiden suggests the next wider window, if there is a sensible one.
+func slsWiden(from, to int64) string {
+	const day = 24 * 60 * 60
+	wider := ""
+	switch span := to - from; {
+	case span < day:
+		wider = "-24h"
+	case span < 7*day:
+		wider = "-7d"
+	case span < 30*day:
+		wider = "-30d"
+	default:
+		return ""
+	}
+	return fmt.Sprintf(": widen the window (e.g. from: %q) before concluding", wider)
+}
+
+// emptyAggregate: no rows, or a single one with nothing but 0 and NULL.
+func emptyAggregate(rows [][]any) bool {
+	if len(rows) > 1 {
+		return false
+	}
+	for _, row := range rows {
+		for _, v := range row {
+			if v != nil && v != "" && v != int64(0) && v != float64(0) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+var (
+	slsSQLStart = regexp.MustCompile(`(?i)^(select|with)\s`)
+	slsFromLog  = regexp.MustCompile(`(?i)\sfrom\s+"?log"?(\s|[();,]|$)`)
+)
+
+// slsPureSQL puts "* | " in front of a statement sent without a search
+// part. SLS runs it as SQL either way, but only the "search | SQL" form is
+// recognised here as a statement to validate and to show as SQL.
+func slsPureSQL(q string) string {
+	if !slsSQLStart.MatchString(q) || !slsFromLog.MatchString(q) {
+		return q
+	}
+	if _, sql, analytic := splitSLSQuery(q); analytic && slsSQLStart.MatchString(sql) {
+		return q // the search part merely begins with the word
+	}
+	return "* | " + q
 }
 
 const (
@@ -817,10 +876,60 @@ var (
 // slsQueryHint adds the way out to the SLS errors a model cannot act on
 // by itself. Other errors pass through unchanged.
 func slsQueryHint(ctx context.Context, conn ResolvedConn, logstore, query string, err error) error {
+	if strings.Contains(err.Error(), "LogStoreNotExist") {
+		return slsSimilarLogstores(ctx, conn, logstore, err)
+	}
 	if m := slsNoKeyIndex.FindStringSubmatch(err.Error()); m != nil {
 		return slsNoFieldIndex(ctx, conn, logstore, m[1], err)
 	}
 	return slsUnresolvedColumn(ctx, conn, logstore, query, err)
+}
+
+// slsSimilarLogstores names the Logstores whose name shares a word with the
+// one that does not exist ("payment" → "payment-pro").
+func slsSimilarLogstores(ctx context.Context, conn ResolvedConn, logstore string, err error) error {
+	body, _, code, lerr := slsDo(ctx, conn, "GET", "/logstores", map[string]string{"offset": "0", "size": "500"}, nil)
+	var list struct {
+		Logstores []string `json:"logstores"`
+	}
+	if lerr != nil || code >= 300 || json.Unmarshal(body, &list) != nil {
+		return err
+	}
+	words := func(name string) []string {
+		return strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return r == '-' || r == '_' })
+	}
+	want := words(logstore)
+	type hit struct {
+		name  string
+		score int
+	}
+	var hits []hit
+	for _, name := range list.Logstores {
+		if CheckTableAccess(name, conn.Config.AllowTables, conn.Config.DenyTables) != nil {
+			continue
+		}
+		score := 0
+		for _, w := range words(name) {
+			if slices.Contains(want, w) {
+				score++
+			}
+		}
+		if strings.HasPrefix(strings.ToLower(name), strings.ToLower(logstore)) {
+			score += len(want) + 1
+		}
+		if score > 0 {
+			hits = append(hits, hit{name, score})
+		}
+	}
+	if len(hits) == 0 {
+		return fmt.Errorf("%w. ds_list_targets with kind \"logstores\" lists the names", err)
+	}
+	slices.SortStableFunc(hits, func(a, b hit) int { return b.score - a.score })
+	var names []string
+	for _, h := range hits[:min(len(hits), 8)] {
+		names = append(names, h.name)
+	}
+	return fmt.Errorf("%w. Logstores with a similar name in this Project: %s", err, strings.Join(names, ", "))
 }
 
 // slsNoFieldIndex explains "key (x) is not config as key value config": a
@@ -930,8 +1039,11 @@ func normalizeSLSValue(col string, v any, isAnalytic bool) any {
 			return time.Unix(sec, 0).In(slsLocation).Format("2006-01-02 15:04:05")
 		}
 	}
+	if isAnalytic && s == "null" {
+		return nil // how SLS SQL writes NULL
+	}
 	// SLS analytic SQL returns numbers as JSON strings; convert cleanly when numeric for charts & sorting.
-	if isAnalytic && s != "" && s != "null" && (s == "0" || !strings.HasPrefix(s, "0") || strings.HasPrefix(s, "0.")) {
+	if isAnalytic && s != "" && (s == "0" || !strings.HasPrefix(s, "0") || strings.HasPrefix(s, "0.")) {
 		if iv, err := strconv.ParseInt(s, 10, 64); err == nil && iv >= -9007199254740991 && iv <= 9007199254740991 {
 			return iv
 		}

@@ -17,6 +17,8 @@ const (
 	catalogFanout   = 8
 	catalogParallel = 3
 	catalogMatches  = 8
+	catalogFewNames = 3   // fewer indices or Logstores matched by name: list the others
+	catalogOthers   = 100 // unmatched names listed when few matched
 )
 
 type schemaRequest struct {
@@ -168,6 +170,46 @@ type schemaMatches struct {
 	NextOffset  int             `json:"nextOffset,omitempty"`
 	MoreMatches bool            `json:"moreMatches,omitempty"`
 	Restricted  bool            `json:"restricted,omitempty"`
+	// Others are the remaining names of the searched scopes.
+	Others     []catalogNames `json:"otherTargets,omitempty"`
+	OthersNote string         `json:"otherTargetsNote,omitempty"`
+}
+
+type catalogNames struct {
+	Scope string   `json:"scope"`
+	Names []string `json:"names"`
+	More  int      `json:"more,omitempty"`
+}
+
+// others lists what a search did not match, for a query whose words are in
+// few names ("出金" and a Logstore called payout-gateway): names are cheap,
+// and without them a miss reads as "there is no such log".
+func (m *schemaMatches) others(keys []catalogKey, data []catalogData) {
+	shown := map[string]bool{}
+	for _, x := range m.Matches {
+		shown[fallback(x.Project, x.Database)+"\x00"+x.Name] = true
+	}
+	left := catalogOthers
+	for i, d := range data {
+		scope := fallback(keys[i].project, keys[i].database)
+		o := catalogNames{Scope: fallback(scope, "default")}
+		for _, t := range d.tables {
+			switch {
+			case shown[scope+"\x00"+t.Name]:
+			case left > 0:
+				o.Names = append(o.Names, t.Name)
+				left--
+			default:
+				o.More++
+			}
+		}
+		if len(o.Names) > 0 || o.More > 0 {
+			m.Others = append(m.Others, o)
+		}
+	}
+	if len(m.Others) > 0 {
+		m.OthersNote = "Few names matched the query words. These names exist in the searched scopes too; judge them by meaning, and check candidates with ds_describe or a small query before saying that something does not exist."
+	}
 }
 
 // Prefer the current names. Reuse indexed column hints from the saved
@@ -238,6 +280,7 @@ func (r catalogReader) search(ctx context.Context, q schemaRequest) (schemaMatch
 	}
 	wg.Wait()
 	terms := tokenizeQuery(q.Query)
+	named := 0 // matches by name, not only by a column
 	for i, k := range keys {
 		label := fallback(k.project, fallback(k.database, "default"))
 		if data[i].Issue != "" {
@@ -255,6 +298,9 @@ func (r catalogReader) search(ctx context.Context, q schemaRequest) (schemaMatch
 			if score == 0 {
 				continue
 			}
+			if matchesAnyTerm(terms, append(words.keywords(t.Name), t.Name, t.Comment)...) {
+				named++
+			}
 			match := catalogMatch{Name: t.Name, Kind: t.Kind, Comment: clipCatalog(t.Comment, 160), Project: k.project, Database: k.database, score: score}
 			for _, c := range t.Columns {
 				if len(match.Columns) >= 20 {
@@ -271,6 +317,15 @@ func (r catalogReader) search(ctx context.Context, q schemaRequest) (schemaMatch
 	if len(out.Matches) > catalogMatches {
 		out.MoreMatches = true
 		out.Matches = out.Matches[:catalogMatches]
+	}
+	// Tables are also found by their columns and comments. An index or
+	// Logstore outside the synced scope is only a name here.
+	few := 1
+	if keys[0].kind != "tables" {
+		few = catalogFewNames
+	}
+	if len(terms) > 0 && named < few {
+		out.others(keys, data)
 	}
 	return out, nil
 }
