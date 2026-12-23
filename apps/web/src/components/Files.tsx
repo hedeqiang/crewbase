@@ -1,4 +1,5 @@
 import "../styles/10-preview-files.css";
+import { FileList, FileRow } from "./FileMenu";
 import { Skeleton } from "./Skeleton";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -169,9 +170,9 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
       </div>
       {view === "files" ? (
         <div className="fxfiles">
-          <div className="fxtree">
+          <FileList agent={agent} className="fxtree">
             <Dir key={agent.id + tick} agentId={agent.id} path="" depth={0} sel={sel} onPick={(p) => void pickFile(p)} status={status} tree={tree} toggle={toggle} />
-          </div>
+          </FileList>
           {sel ? (
             <Preview key={agent.id + sel + tick} agentId={agent.id} path={sel} onClose={() => void pickFile(null)} change={changes?.files.find((f) => f.path === sel)} onDiff={() => void switchView("changes")} onDirty={setDirty} />
           ) : (
@@ -224,11 +225,11 @@ function Dir({ path, depth, ...props }: DirProps) {
           return (
             <Fragment key={p}>
               <div className={"fxrow" + (e.index || e.project ? " pv" : "")}>
-                <button className="file-row fxn2" type="button" title={p} style={pad} aria-expanded={tree.open.has(p)} aria-current={!sel && tree.dir === p} onClick={() => toggle(p)}>
+                <FileRow path={p} className="file-row fxn2" type="button" title={p} style={pad} aria-expanded={tree.open.has(p)} aria-current={!sel && tree.dir === p} onClick={() => toggle(p)}>
                   <ChevronRight size={14} className="tree-chevron" />
                   <span className="g">{e.name}</span>
                   {st && <i className="fxdot" title={t("fx.hasChanges")} />}
-                </button>
+                </FileRow>
                 {e.project ? <RunPreviewBtn agentId={agentId} path={p} /> : e.index && <PreviewBtn agentId={agentId} path={p + "/"} />}
               </div>
               {tree.open.has(p) && <Dir {...props} path={p} depth={depth + 1} />}
@@ -238,11 +239,11 @@ function Dir({ path, depth, ...props }: DirProps) {
         const st = status.get(p);
         return (
           <div key={p} className={"fxrow" + (HTML_RE.test(e.name) ? " pv" : "")}>
-            <button className="file-row fxn2 file" type="button" aria-current={sel === p} style={pad} onClick={() => onPick(p)} title={`${p}\n${sizeFmt(e.size)} · ${ago(e.modified)}`}>
+            <FileRow path={p} className="file-row fxn2 file" type="button" aria-current={sel === p} style={pad} onClick={() => onPick(p)} title={`${p}\n${sizeFmt(e.size)} · ${ago(e.modified)}`}>
               <FileGlyph path={p} />
               <FileName className={"g" + (st ? " st-" + st : "")} name={e.name} />
               {st ? <span className={"fxst st-" + st} title={t(`fx.st.${st}` as Key)}>{STATUS_MARK[st] ?? ""}</span> : null}
-            </button>
+            </FileRow>
             {HTML_RE.test(e.name) && <PreviewBtn agentId={agentId} path={p} />}
           </div>
         );
@@ -668,12 +669,12 @@ function Changes({ agent, data, onChanged, onOpen }: { agent: AgentView; data: C
             {data.source === "git" ? t("fx.vsBranch", { branch: data.branch ?? "HEAD" }) : t("fx.vsStart")}
           </span>
         </div>
-        <div className="fxcfiles" role="listbox" aria-label={t("fx.changes")}>
+        <FileList agent={agent} className="fxcfiles" role="listbox" aria-label={t("fx.changes")}>
           {tree.map((n) => (
             <CRow key={n.path} n={n} depth={0} cur={cur?.path} shut={shut} toggle={(p) => setShut((x) => { const y = new Set(x); y.has(p) ? y.delete(p) : y.add(p); return y; })} pick={setSel} pub={pub} />
           ))}
           {data.more && <p className="small muted fxload">{t("fx.more")}</p>}
-        </div>
+        </FileList>
         {data.source === "tracked" && (
           <div className="fxcfoot">
             <button className="btn sm" type="button" disabled={busy} onClick={() => void acceptAll()} title={t("fx.acceptHint")}>
@@ -762,7 +763,7 @@ function CRow({ n, depth, cur, shut, toggle, pick, pub }: { n: CNode; depth: num
   if (n.f) {
     const f = n.f;
     return (
-      <button type="button" role="option" aria-selected={cur === f.path} className="file-row fxcrow" style={pad} onClick={() => pick(f.path)} title={f.from ? `${f.from} → ${f.path}` : f.path}>
+      <FileRow path={f.path} change={f.status} type="button" role="option" aria-selected={cur === f.path} className="file-row fxcrow" style={pad} onClick={() => pick(f.path)} title={f.from ? `${f.from} → ${f.path}` : f.path}>
         <FileGlyph path={f.path} />
         <FileName className={"g st-" + f.status} name={n.name} />
         {pub.has(f.path) && <PubMark l={pub.get(f.path)!} />}
@@ -775,17 +776,17 @@ function CRow({ n, depth, cur, shut, toggle, pick, pub }: { n: CNode; depth: num
         <span className={"fxst st-" + f.status} title={t(`fx.st.${f.status}` as Key)}>
           {STATUS_MARK[f.status]}
         </span>
-      </button>
+      </FileRow>
     );
   }
   const open = !shut.has(n.path);
   return (
     <>
-      <button type="button" className="file-row fxcrow dir" style={pad} aria-expanded={open} onClick={() => toggle(n.path)} title={n.path}>
+      <FileRow path={n.path} type="button" className="file-row fxcrow dir" style={pad} aria-expanded={open} onClick={() => toggle(n.path)} title={n.path}>
         <ChevronRight size={14} className="tree-chevron" />
         <span className="g">{n.name}</span>
         <i className="fxdot" />
-      </button>
+      </FileRow>
       {open && n.kids.map((k) => <CRow key={k.path} n={k} depth={depth + 1} cur={cur} shut={shut} toggle={toggle} pick={pick} pub={pub} />)}
     </>
   );

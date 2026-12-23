@@ -8,6 +8,8 @@ const FIELD = "input:not([type=hidden]):not([type=checkbox]):not([type=radio]):n
 
 interface Props {
   anchor: HTMLElement | null;
+  /** Context menus open at the pointer but return keyboard focus to the row. */
+  point?: { x: number; y: number };
   open: boolean;
   onClose: () => void;
   children: ReactNode;
@@ -18,17 +20,17 @@ interface Props {
 }
 
 /** Anchored menu rendered in a portal; closes on outside click and Esc. */
-export function Popover({ anchor, open, onClose, children, placement = "bottom", align = "start", className = "", width }: Props) {
+export function Popover({ anchor, point, open, onClose, children, placement = "bottom", align = "start", className = "", width }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; maxH: number; up: boolean } | null>(null);
 
   useLayoutEffect(() => {
     if (!open || !anchor) return;
     const place = () => {
-      const r = anchor.getBoundingClientRect();
+      const r = point ? new DOMRect(point.x, point.y, 0, 0) : anchor.getBoundingClientRect();
       const el = ref.current;
       const w = el?.offsetWidth ?? width ?? 260;
-      const h = el?.offsetHeight ?? 200;
+      const h = point && el ? el.scrollHeight + 2 : el?.offsetHeight ?? 200;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       let left = align === "end" ? r.right - w : r.left;
@@ -37,7 +39,7 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
       let maxH: number;
       const below = vh - r.bottom - 12;
       const above = r.top - 12;
-      const up = placement === "top" ? above > 160 || above > below : below < Math.min(h, 240) && above > below;
+      const up = point ? below < h && above > below : placement === "top" ? above > 160 || above > below : below < Math.min(h, 240) && above > below;
       if (up) {
         maxH = above;
         top = r.top - 6 - Math.min(h, maxH);
@@ -45,13 +47,18 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
         maxH = below;
         top = r.bottom + 6;
       }
-      setPos({ left, top: Math.max(8, top), maxH: Math.max(120, maxH), up });
+      if (point && maxH < h) {
+        maxH = vh - 16;
+        top = Math.min(top, vh - Math.min(h, maxH) - 8);
+      }
+      setPos({ left, top: Math.max(8, top), maxH: Math.max(point ? 0 : 120, maxH), up });
     };
     place();
     const ro = new ResizeObserver(place);
     if (ref.current) ro.observe(ref.current);
     const onScroll = (e: Event) => {
       if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return;
+      if (point) return onClose();
       const r = anchor.getBoundingClientRect();
       if (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth) {
         onClose();
@@ -66,7 +73,7 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
     };
-  }, [open, anchor, placement, align, width, onClose]);
+  }, [open, anchor, point, placement, align, width, onClose]);
 
   // focus that was in the menu goes back to the button that opened it when
   // the menu closes (Esc, an item chosen), instead of falling to <body>
@@ -111,7 +118,7 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
     if (!open) return;
     const down = (e: PointerEvent) => {
       const t = e.target as Node;
-      if (ref.current?.contains(t) || anchor?.contains(t)) return;
+      if (ref.current?.contains(t) || (!point && anchor?.contains(t))) return;
       // a press elsewhere takes the focus where it lands
       inside.current = false;
       onClose();
@@ -175,7 +182,7 @@ export function Popover({ anchor, open, onClose, children, placement = "bottom",
       document.removeEventListener("keydown", tab, true);
       document.removeEventListener("keydown", key, false);
     };
-  }, [open, anchor, onClose]);
+  }, [open, anchor, point, onClose]);
 
   if (!open) return null;
   return createPortal(

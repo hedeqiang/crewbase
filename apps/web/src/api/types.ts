@@ -716,6 +716,7 @@ export type TerminalBox = { x: number; y: number; w: number; h: number; dark: bo
 export type TerminalCommand = { op: "layout"; box: TerminalBox; focus?: boolean } | { op: "clear" | "interrupt"; focus: true };
 export type TerminalNotice = TerminalStatus & { type: "status" | "exit" | "error" | "unavailable"; error?: string };
 export type ReplyDelta = { text: string; replace?: boolean };
+export type WorkspaceEditor = { id: string; name: string; folders: boolean };
 
 /** Injected by the Crewbase desktop shell (MyGo window). Absent in a browser. */
 interface CrewbaseDesktop {
@@ -723,6 +724,9 @@ interface CrewbaseDesktop {
   panelTerminal?: (target: TerminalTarget, mode: "start" | "resume" | "restart", notify: (event: TerminalNotice) => void) => NativeStream<TerminalCommand>;
   /** Returns null on cancel. The caller retains ownership of saving and version checks. */
   editDocument?: (doc: { path: string; text: string; mode: "save" | "draft" | "compare"; original?: string }) => Promise<string | null>;
+  workspaceEditors?: () => Promise<WorkspaceEditor[]>;
+  saveRemoteText?: (name: string, text: string) => Promise<void>;
+  workspaceFileAction?: (request: { agent: string; path: string; action: "reveal" | "save" | "open"; editor?: string }) => Promise<void>;
   /** Resolves after the native terminal window has closed. */
   openTerminal?: (target: TerminalTarget) => Promise<void>;
   openMachine?: (machine: import("../lib/machines").Machine) => Promise<void>;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Check, SquarePen, FileCode2, FilePlus2, RefreshCw, Save, Server, X } from "lucide-react";
 import { FileGlyph, FileName } from "../lib/fileicons";
+import { FileList } from "./FileMenu";
 import { RemoteFileTree } from "./RemoteFileTree";
 import { parentDir, toggleDir, treeAt } from "../lib/fileTree";
 import { API, desktop } from "../api";
@@ -263,11 +264,11 @@ function Workspace({ remote, session, visible, full, setFull }: Props) {
     {file && <textarea className="ssh-editor" aria-label={file.path} autoCapitalize="none" spellCheck={false}
       readOnly={busy && !saving} value={file.text} onChange={(e) => update({ ...file, text: e.target.value })}
       onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); } }} />}
-    <div className="ssh-list" hidden={!!file}>
+    <FileList remote={remote} session={session} className="ssh-list" hidden={!!file} inactive={!visible || busy || !!remote.state}>
       <RemoteFileTree remote={remote} session={session} tree={tree} busy={busy}
         revision={revision} onEntries={setEntries} onMissing={(parent) => browse(treeAt(parent, tree.open))}
         onToggle={(path) => browse(toggleDir(tree, path))} onOpen={open} />
-    </div>
+    </FileList>
     </div>
     {file && review && <Dialog portal className="ssh-review" onClose={() => setReview(null)}>
       <div className="mhd">

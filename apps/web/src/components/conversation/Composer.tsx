@@ -183,6 +183,23 @@ export function Composer({
     setSecretGuard(null);
   }, [key]);
 
+  useEffect(() => {
+    const focus = (event: Event) => {
+      if ((event as CustomEvent<string>).detail !== key) return;
+      setSlash(null);
+      setMention(null);
+      setSecretGuard(null);
+      setTypedEnd(undefined);
+      ta.current?.focus();
+      requestAnimationFrame(() => {
+        const el = ta.current;
+        if (el && document.activeElement === el) el.setSelectionRange(el.value.length, el.value.length);
+      });
+    };
+    window.addEventListener("crewbase:draft-inserted", focus);
+    return () => window.removeEventListener("crewbase:draft-inserted", focus);
+  }, [key]);
+
   // Bidirectional context from the native Built-in Side Browser ("引用到对话"):
   // inserts structured URL + selection + console/network errors into the draft
   // and attaches the captured PNG screenshot!

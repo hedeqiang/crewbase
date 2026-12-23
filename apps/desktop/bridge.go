@@ -128,6 +128,9 @@ func preloadScript(origin, version string) string {
         return { done, send: cmd => updates.send(cmd), close: () => { updates.close(); abort.abort(); } };
       },
       editDocument: (doc) => window.mygo.call("Desktop.EditDocument", doc),
+      workspaceEditors: () => window.mygo.call("Desktop.WorkspaceEditors"),
+      workspaceFileAction: (request) => window.mygo.call("Desktop.WorkspaceFileAction", request),
+      saveRemoteText: (name, text) => window.mygo.call("Desktop.SaveRemoteText", name, text),
       openTerminal: (target) => window.mygo.call("Desktop.OpenTerminal", target),
       openMachine: (machine) => window.mygo.call("Desktop.OpenMachine", machine),
       pickFolder: (start) => window.mygo.call("Desktop.PickFolder", String(start || "")),
