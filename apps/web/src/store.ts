@@ -1575,6 +1575,7 @@ export function connectEvents() {
         () => {},
       );
   });
+  on("primary.changed", () => window.dispatchEvent(new Event("primary.changed")));
   on("agent.updated", (d: AgentView) => {
     const isNew = !state.agents[d.id];
     setState((s) => ({ agents: { ...s.agents, [d.id]: d } }));

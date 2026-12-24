@@ -2,6 +2,7 @@ package primary
 
 import (
 	"context"
+	"time"
 
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -24,6 +25,12 @@ func (s *Service) update(b action) (any, error) {
 		return s.introduce(b)
 	case "pair":
 		return map[string]string{"code": s.issueCode()}, nil
+	case "composing":
+		if b.Session != s.a.Spec().Session {
+			return nil, gateway.NotFound()
+		}
+		s.typingUntil.Store(time.Now().Add(5 * time.Second).UnixMilli())
+		return map[string]bool{"ok": true}, nil
 	case "stop":
 		if err := s.stopMatter(b.ID); err != nil {
 			return nil, gateway.Conflict("%v", err)
@@ -95,6 +102,7 @@ func (s *Service) update(b action) (any, error) {
 var APIPlugin = kernel.Register(kernel.Spec{Name: "@crewbase/primary-api", Inject: []string{Key, gateway.ServiceKey}, Apply: func(c *kernel.Context) error {
 	g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 	s := kernel.Use[*Service](c, Key)
+	workChanged.Listen(c, func(id string) { g.Hub().Publish("primary.changed", map[string]string{"agent": id}) })
 	g.Handle(c, gateway.Route{Method: "GET", Path: "/api/primary", Devices: []string{"mobile"}, Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 		if r.DeviceID != "" {
 			acc, ok := kernel.Lookup[interface{ ChatOwner(string) string }](c, "access")

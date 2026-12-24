@@ -32,6 +32,7 @@ type Worker struct {
 	Score   int      `json:"score"`
 }
 type Job struct {
+	Goal       string    `json:"goal,omitempty"`
 	Background bool      `json:"background,omitempty"`
 	Scope      string    `json:"scope,omitempty"`
 	Ticket     int64     `json:"ticket,omitempty"`
@@ -166,6 +167,7 @@ func choose(task string, roster []Worker, used map[string]bool) string {
 
 func (s *Service) record(j Job) error {
 	j.Updated = time.Now()
+	defer s.notifyChange()
 	return s.change(func(d *state) error {
 		for i, x := range d.Jobs {
 			if x.ID == j.ID {
@@ -197,7 +199,7 @@ func (s *Service) coordinateTool() *tools.Tool {
 	}, "id", "task")
 	return &tools.Tool{Name: "coordinate", Category: tools.CategoryNone, SessionKinds: []string{"agent", "im"},
 		Description: "Plan and execute up to six specialist tasks. Independent reads run in parallel. after lists earlier step IDs whose results are required. checks accepts only answer:literal, json:key, tool:name, test:exact command or file:relative path. Optional independent review. Report failed or blocked steps accurately.",
-		Params:      tools.Schema(map[string]any{"tasks": map[string]any{"type": "array", "minItems": 1, "maxItems": 6, "items": item}, "background": tools.Prop("boolean", "Owner desktop only. Queue independent temporary read-only research and return immediately. No writes, dependencies, persistent agents, tests or file outputs."), "revise": tools.Prop("string", "Existing matter ID in this conversation, only when the user confirms a correction. Omit for new work or a question.")}, "tasks"),
+		Params:      tools.Schema(map[string]any{"tasks": map[string]any{"type": "array", "minItems": 1, "maxItems": 6, "items": item}, "goal": tools.Prop("string", "Short user-facing name of the overall matter in the user’s language. No credentials, quotes or private details."), "background": tools.Prop("boolean", "Owner desktop only. Queue independent temporary read-only research and return immediately. No writes, dependencies, persistent agents, tests or file outputs."), "revise": tools.Prop("string", "Existing matter ID in this conversation, only when the user confirms a correction. Omit for new work or a question.")}, "tasks"),
 		Execute:     s.coordinate}
 }
 
@@ -207,6 +209,7 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 	}
 
 	var args struct {
+		Goal       string       `json:"goal"`
 		Revise     string       `json:"revise"`
 		Background bool         `json:"background"`
 		Tasks      []assignment `json:"tasks"`
@@ -271,6 +274,9 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 			t.Agent = ""
 		}
 		j := Job{Step: t.ID, After: t.After, ID: session.NewID("work"), Session: c.Session.ID(), Input: s.a.CurrentInput(), Title: trim(t.Task, 150), Agent: t.Agent, Status: "queued"}
+		if !group {
+			j.Goal = trim(strings.TrimSpace(args.Goal), 100)
+		}
 		j.Matter, j.Version, j.Sources, j.Hold = contract.Matter, contract.Version, contract.Sources, t.contract.Hold
 		if t.Agent != "" {
 			a, ok := s.reg.Get(t.Agent)

@@ -68,3 +68,24 @@
   .pilot-job-body { grid-column: 1 / -1; }
 }
 .pilot-count { color: var(--sea); background: var(--accent-soft); border-radius: var(--r-pill); padding: 1px 6px; font-size: var(--fs-11); }
+.pilot-stage { margin-top: 18px; }
+.pilot-stage h4 { margin: 0 8px 5px; font-size: var(--fs-12); font-weight: 500; color: var(--muted); }
+.pilot-trigger { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; border-radius: var(--r-8); padding: 10px 8px; }
+.pilot-trigger:hover, .pilot-trigger[aria-expanded="true"] { background: var(--hover); }
+.pilot-trigger > span { flex: 1; overflow-wrap: anywhere; min-width: 0; color: var(--text); font-size: var(--fs-14); line-height: 1.55; }
+.pilot-trigger small, .pilot-detail details, .pilot-restrictions { color: var(--muted); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
+.pilot-trigger svg { flex-shrink: 0; color: var(--muted); }
+.pilot-trigger[aria-expanded="true"] svg:last-child { transform: rotate(90deg); }
+.pilot-stage[data-stage="progress"] .pilot-trigger svg:first-child { color: var(--sea); }
+.pilot-stage[data-stage="attention"] .pilot-trigger svg:first-child { color: var(--amber-text); }
+.pilot-stage[data-stage="delivered"] .pilot-trigger svg:first-child { color: var(--ok-text); }
+.pilot-detail { margin: 4px 9px 12px 15px; padding-left: 17px; border-left: 1px solid var(--border2); }
+.pilot-detail details { overflow-wrap: anywhere; line-height: 1.8; }
+.pilot-detail summary { cursor: pointer; }
+.pilot-restrictions { display: flex; align-items: center; flex-wrap: wrap; padding-top: 6px; }
+.pilot-restrictions button { margin-left: auto; padding: 6px 9px; border-radius: var(--r-8); color: var(--text2); background: var(--sunken); }
+.pilot-restrictions button:hover { background: var(--hover); }
+@media (max-width: 600px) {
+  .pilot-detail { margin-inline: 4px; padding-left: 9px; }
+  .pilot-trigger { min-height: 44px; }
+}

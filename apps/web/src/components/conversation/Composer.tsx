@@ -1,3 +1,4 @@
+import { api } from "../../api/client";
 import { acknowledgeComposer, emptyComposer, updatePicks, type ComposerDraft } from "../../lib/composerDraft";
 import { acceptsSuggestion, ghostText } from "../../lib/suggestions";
 import { ownSend } from "../../lib/ownSend";
@@ -173,6 +174,13 @@ export function Composer({
   const held = useStore((s) => s.suggestions[key]);
   const suggestOn = useStore((s) => s.profile.promptSuggestions !== false);
   const [composing, setComposing] = useState(false);
+  // A short typing lease for private reports. Never transmit draft content.
+  const lastPulse = useRef(0);
+  useEffect(() => {
+    if (!manage || !agent.primary || !draft || sessionId !== agent.session || document.hidden || Date.now() - lastPulse.current < 2500) return;
+    lastPulse.current = Date.now();
+    void api("POST", "/api/primary", { action: "composing", session: sessionId }).catch(() => {});
+  }, [agent.primary, agent.session, draft, manage, sessionId]);
   useSuggestionActivity(sessionId, thread?.root ?? 0, suggestOn && !viewer, !draft && !composing && !pending.length);
   useEffect(() => {
     if (suggestOn) void loadSuggestions(sessionId);

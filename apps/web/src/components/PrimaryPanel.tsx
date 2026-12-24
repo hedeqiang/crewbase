@@ -7,6 +7,8 @@ import {
   CheckCheck,
   ChevronRight,
   CircleAlert,
+  CircleDashed,
+  CircleMinus,
   CircleCheck,
   Clock3,
   GitBranch,
@@ -25,6 +27,7 @@ import { api } from "../api/client";
 import { kfmt } from "../format";
 import { t, type Key, uiLocale } from "../i18n";
 import { stepDelivery, type StepDelivery } from "../lib/delivery";
+import { executing as active, groupMatters, stages } from "../lib/matters";
 import { errMsg } from "../lib/errors";
 import { getState, openDesk, openSession, openSubRun, setDraftState, setState, toast, toastError, useStore } from "../store";
 import { Dialog, DialogTitle } from "./Dialog";
@@ -33,6 +36,12 @@ import { Avatar } from "./Avatar";
 
 type Prefs = { parallel: number; tokenLimit: number; autoBrief: boolean; hour: number; review: boolean; economy: boolean };
 type Work = StepDelivery & {
+  matter?: string;
+  goal?: string;
+  version?: number;
+  hold?: boolean;
+  background?: boolean;
+  artifacts?: { file: string; bytes: number; width?: number; height?: number }[];
   step: string;
   after?: string[];
   id: string;
@@ -64,7 +73,7 @@ type Overview = {
 const path = "/api/primary";
 const statusLabel = (value: string) => t(("pilot." + value) as Key);
 const waiting = (status: string) => ["blocked", "failed", "interrupted"].includes(status);
-const active = (job: Work) => ["running", "reviewing", "queued"].includes(job.status);
+
 
 export default function PrimaryPanel({ agent, initial, onClose }: { agent: AgentView; initial: "settings" | "overview"; onClose: () => void }) {
   const session = agent.session;
@@ -73,7 +82,10 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
   const [data, setData] = useState<Overview>();
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState<"settings" | "goal" | null>(initial === "settings" ? "settings" : null);
-  const [tab, setTab] = useState<"tasks" | "jobs" | "workers">("tasks");
+  const [selected, setTab] = useState<"tasks" | "jobs" | "workers">();
+  const matters = groupMatters(data?.jobs ?? []);
+  const tab = selected ?? (matters.length || !data?.signals.length ? "jobs" : "tasks");
+  const [expanded, setExpanded] = useState("");
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
@@ -95,6 +107,12 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
       );
     };
     load();
+    let debounce = 0;
+    const schedule = () => {
+      clearTimeout(debounce);
+      debounce = window.setTimeout(refresh, 150);
+    };
+    window.addEventListener("primary.changed", schedule);
     const timer = window.setInterval(
       () => {
         if (!document.hidden) load();
@@ -102,10 +120,12 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
       running || dialog === "settings" ? 3000 : 60000,
     );
     return () => {
+      window.removeEventListener("primary.changed", schedule);
+      clearTimeout(debounce);
       cancel.abort();
       window.clearInterval(timer);
     };
-  }, [tick, running, agent.status, dialog]);
+  }, [tick, running, agent.status, dialog, refresh]);
   const act = async (body: object) => {
     setBusy(true);
     try {
@@ -216,7 +236,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
       {data && (
         <div className="pilot-board">
           <div className="pilot-tabs">
-            {(["tasks", "jobs", "workers"] as const).map((k) => (
+            {(["jobs", "tasks", "workers"] as const).map((k) => (
               <button
                 type="button"
                 key={k}
@@ -227,7 +247,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                 }}
               >
                 {t(("pilot." + k) as Key)}
-                <span>{k === "tasks" ? data.signals.length : k === "jobs" ? data.jobs.length : workers.length}</span>
+                <span>{k === "tasks" ? data.signals.length : k === "jobs" ? matters.length : workers.length}</span>
               </button>
             ))}
           </div>
@@ -293,43 +313,70 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
               </div>
             </>
           )}
-          {tab === "jobs" &&
-            (data.jobs.length ? (
-              data.jobs.slice(0, max).map((j) => (
-                <div className="pilot-line pilot-job" key={j.id}>
-                  <JobSummary job={j} worker={j.agent ? (agents[j.agent]?.name ?? j.agent) : t("pilot.temp")} onClose={onClose} />
-                  <div className="pilot-job-actions">
-                    {waiting(j.status) && (
-                      <button type="button" className="warn" onClick={() => draft(t("pilot.retryDraft") + "\n" + j.title)}>
-                        <RefreshCw size={16} />
-                        {t("pilot.recover")}
-                      </button>
+          {tab === "jobs" && !matters.length && (
+            <div className="pilot-empty"><GitBranch size={18} />{t("pilot.noJobs")}</div>
+          )}
+          {tab === "jobs" && stages.map((stage) => {
+            const items = matters.slice(0, max).filter((m) => m.stage === stage);
+            if (!items.length) return null;
+            const Icon = { attention: CircleAlert, progress: CircleDashed, delivered: CircleCheck, cancelled: CircleMinus }[stage];
+            return (
+              <section className="pilot-stage" key={stage} data-stage={stage}>
+                <h4>{t(("pilot." + stage) as Key)}</h4>
+                {items.map((m) => (
+                  <div key={m.key} className="pilot-matter">
+                    <button type="button" className="pilot-trigger" aria-expanded={expanded === m.key}
+                      onClick={() => setExpanded(expanded === m.key ? "" : m.key)}>
+                      <Icon size={16} />
+                      <span>{m.title}</span>
+                      {m.current.length > 1 && <small>{m.completed}/{m.current.length}</small>}
+                      <ChevronRight size={15} aria-hidden="true" />
+                    </button>
+                    {expanded === m.key && (
+                      <div className="pilot-detail">
+                        {(m.hold || (desktop && m.stoppable)) && (
+                          <div className="pilot-restrictions">
+                            {m.hold && <span>{t("pilot.hold")}</span>}
+                            {desktop && m.stoppable && (
+                              <button type="button" disabled={busy} onClick={() => void act({ action: "stop", id: m.current[0].matter })}>
+                                {t("pilot.stop")}
+                              </button>
+                            )}
+                          </div>
+                        )}
+                        {m.current.map((j) => (
+                          <div className="pilot-line pilot-job" key={j.id}>
+                            <JobSummary job={j} worker={j.agent ? (agents[j.agent]?.name ?? j.agent) : t("pilot.temp")} onClose={onClose} />
+                            <div className="pilot-job-actions">
+                              {waiting(j.status) && (
+                                <button type="button" className="warn" onClick={() => draft(t("pilot.retryDraft") + "\n" + j.title)}>
+                                  <RefreshCw size={15} />{t("pilot.recover")}
+                                </button>
+                              )}
+                              {desktop && !active(j) && j.status !== "cancelled" && [1, -1].map((rating) => (
+                                <button type="button" className="ib" key={rating} disabled={busy}
+                                  aria-label={t(rating === 1 ? "pilot.good" : "pilot.bad")} aria-pressed={j.rating === rating}
+                                  onClick={() => void act({ action: "rate", id: j.id, rating: j.rating === rating ? 0 : rating })}>
+                                  {rating === 1 ? <ThumbsUp size={15} /> : <ThumbsDown size={15} />}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                        {!!m.past.length && (
+                          <details>
+                            <summary>{t("pilot.earlier")}</summary>
+                            {m.past.map((j) => <div key={j.id}>{j.title} · {statusLabel(j.status)}</div>)}
+                          </details>
+                        )}
+                      </div>
                     )}
-                    {desktop &&
-                      !active(j) &&
-                      [1, -1].map((rating) => (
-                        <button
-                          type="button"
-                          className="ib"
-                          key={rating}
-                          disabled={busy}
-                          aria-label={t(rating === 1 ? "pilot.good" : "pilot.bad")}
-                          aria-pressed={j.rating === rating}
-                          onClick={() => void act({ action: "rate", id: j.id, rating: j.rating === rating ? 0 : rating })}
-                        >
-                          {rating === 1 ? <ThumbsUp size={16} /> : <ThumbsDown size={16} />}
-                        </button>
-                      ))}
                   </div>
-                </div>
-              ))
-            ) : (
-              <div className="pilot-empty">
-                <GitBranch size={18} />
-                {t("pilot.noJobs")}
-              </div>
-            ))}
-          {(tab === "tasks" ? data.signals : tab === "workers" ? workers : data.jobs).length > 5 && (
+                ))}
+              </section>
+            );
+          })}
+          {(tab === "tasks" ? data.signals : tab === "workers" ? workers : matters).length > 5 && (
             <button type="button" className="linkbtn" onClick={() => setAll(!all)}>
               {t(all ? "pilot.less" : "pilot.viewAll")}
             </button>
@@ -391,6 +438,9 @@ function JobSummary({ job, worker, onClose }: { job: Work; worker: string; onClo
             job.after?.length && t("pilot.depends", { steps: job.after.join(", ") }),
           ].filter(Boolean).join(" · ")}
         </small>
+        {job.artifacts?.map((a, i) => (
+          <small key={i}>{a.file} · {a.bytes.toLocaleString()} B{a.width && a.height ? ` · ${a.width} × ${a.height}` : ""}</small>
+        ))}
         {(review || job.attempts > 1 || elapsed) && (
           <div className="pilot-job-facts">
             {review && <span data-review={review}>{t(reviewLabels[review])}</span>}

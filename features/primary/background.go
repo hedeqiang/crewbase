@@ -7,11 +7,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 const (
@@ -50,13 +53,23 @@ func readWorkEvent(ss *session.Session, seq int64, kind, id string, dst any) boo
 	return false
 }
 
+var workChanged = kernel.NewEmit[string]("primary/changed")
+
+func (s *Service) notifyChange() {
+	if s.c != nil && s.a != nil {
+		workChanged.Emit(s.c, s.a.ID())
+	}
+}
+
 type workRuntime struct {
-	wake    chan struct{}
-	active  sync.Map // job -> context.CancelFunc
-	slots   sync.Mutex
-	running int
-	writing bool
-	changed chan struct{}
+	typingUntil atomic.Int64
+	delivery    sync.Mutex
+	wake        chan struct{}
+	active      sync.Map // job -> context.CancelFunc
+	slots       sync.Mutex
+	running     int
+	writing     bool
+	changed     chan struct{}
 }
 
 // Foreground and detached work share the same limit and exclusive writer.
@@ -123,6 +136,8 @@ func backgroundTask(t assignment) bool {
 }
 
 func (s *Service) install(jobs []Job) error {
+	s.delivery.Lock()
+	defer s.delivery.Unlock()
 	var cancel []string
 	first := jobs[0]
 	err := s.change(func(d *state) error {
@@ -152,6 +167,7 @@ func (s *Service) install(jobs []Job) error {
 	})
 	if err == nil {
 		s.stopWorkers(cancel)
+		s.notifyChange()
 	}
 	return err
 }
@@ -244,7 +260,9 @@ func (s *Service) startWork() {
 					s.runWork(taskCtx, j)
 				})
 			}
-			s.reportWork(d.Jobs)
+			if slices.ContainsFunc(d.Jobs, func(j Job) bool { return j.Pending && time.Since(j.Updated) >= time.Second }) {
+				s.reportWork(d.Jobs)
+			}
 		}
 	})
 	s.signal()
@@ -265,6 +283,8 @@ func (s *Service) runWork(ctx context.Context, j Job) {
 }
 
 func (s *Service) stopMatter(id string) error {
+	s.delivery.Lock()
+	defer s.delivery.Unlock()
 	var ids []string
 	err := s.change(func(d *state) error {
 		for i, j := range d.Jobs {
@@ -281,16 +301,27 @@ func (s *Service) stopMatter(id string) error {
 	})
 	if err == nil {
 		s.stopWorkers(ids)
+		s.notifyChange()
 	}
 	return err
 }
 
 // A durable queue receipt closes the delivery gap after a restart. If the
 // app exited after enqueue but before recording delivery, don't enqueue again.
+func (s *Service) quiet() bool {
+	if time.Now().UnixMilli() < s.typingUntil.Load() {
+		return true
+	}
+	n, ok := kernel.Lookup[*notify.Service](s.c, notify.ServiceKey)
+	return ok && n.QuietNow()
+}
 func (s *Service) reportWork(jobs []Job) {
-	if !s.a.Idle() || exhausted(s.snapshot()) {
+	s.delivery.Lock()
+	defer s.delivery.Unlock()
+	if !s.a.Idle() || exhausted(s.snapshot()) || s.quiet() {
 		return
 	}
+	var batch []Job
 	for _, j := range jobs {
 		if !j.Pending {
 			continue
@@ -301,41 +332,67 @@ func (s *Service) reportWork(jobs []Job) {
 			_ = s.record(j)
 			continue
 		}
-		ss, err := s.reg.Sessions().Get(j.Session)
+		if len(batch) > 0 && (batch[0].Session != j.Session || batch[0].Scope != j.Scope) {
+			continue
+		}
+		batch = append(batch, j)
+		if len(batch) >= 6 {
+			break
+		}
+	}
+	if len(batch) == 0 {
+		return
+	}
+	sid := batch[0].Session
+	ss, err := s.reg.Sessions().Get(sid)
+	if err != nil {
+		return
+	}
+	first := batch[0].Ticket
+	for _, j := range batch {
+		first = min(first, j.Ticket)
+	}
+	sent := map[string]bool{}
+	for e := range ss.Backward() {
+		if e.Seq <= first {
+			break
+		}
+		if e.Type != session.TypeInputQueued {
+			continue
+		}
+		var in agent.Input
+		if e.Decode(&in) == nil && strings.HasPrefix(in.Tag, reportTag) {
+			for _, id := range strings.Split(strings.TrimPrefix(in.Tag, reportTag), ",") {
+				sent[id] = true
+			}
+		}
+	}
+	var items []map[string]string
+	var ids []string
+	for _, j := range batch {
+		if sent[j.ID] {
+			continue
+		}
+		var result submission
+		if j.Status == "completed" && (!readWorkEvent(ss, j.Submission, submitted, j.ID, &result) || result.Version != j.Version) {
+			return
+		}
+		items = append(items, map[string]string{"task": j.Title, "status": j.Status, "result": result.Output})
+		ids = append(ids, j.ID)
+	}
+	if len(ids) > 0 {
+		data, _ := json.Marshal(items)
+		if !s.a.Idle() || !s.sameScope(batch[0]) {
+			return
+		}
+		_, err = s.a.Enqueue(agent.Input{Session: sid, From: "primary-report", Text: string(data), Tag: reportTag + strings.Join(ids, ","), Queue: true, Mode: agent.ModeReadOnly, Scope: s.reg.ConversationScope(s.a.ID(), sid)})
 		if err != nil {
 			return
 		}
-		var report submission
-		if j.Status == "completed" && !readWorkEvent(ss, j.Submission, submitted, j.ID, &report) {
-			return
-		}
-		tag := reportTag + j.ID
-		sent := false
-		for e := range ss.Backward() {
-			if e.Seq <= j.Ticket {
-				break
-			}
-			if e.Type == session.TypeInputQueued {
-				var in agent.Input
-				if e.Decode(&in) == nil && in.Tag == tag {
-					sent = true
-					break
-				}
-			}
-		}
-		if !sent {
-			data, _ := json.Marshal(map[string]string{"task": j.Title, "status": j.Status, "result": report.Output})
-			if !s.allowedWork(j) {
-				return
-			}
-			_, err = s.a.Enqueue(agent.Input{Session: j.Session, From: "primary-report", Text: string(data), Tag: tag, Queue: true, Mode: agent.ModeReadOnly, Scope: s.reg.ConversationScope(s.a.ID(), j.Session)})
-			if err != nil {
-				return
-			}
-		}
+	}
+	for _, j := range batch {
 		j.Pending = false
 		_ = s.record(j)
-		return
 	}
 }
 
@@ -355,6 +412,7 @@ func (s *Service) retire(sid string) {
 		return nil
 	})
 	s.stopWorkers(ids)
+	s.notifyChange()
 	if err != nil {
 		s.c.Log().Warn("cannot retire primary jobs", "err", err)
 	}

@@ -162,3 +162,34 @@ func TestClearRetiresBackgroundWork(t *testing.T) {
 		t.Fatal("cleared work resurfaced")
 	}
 }
+
+func TestCoalesceAcceptedReportsAfterTyping(t *testing.T) {
+	s := backgroundEnv(t, t.TempDir(), func(r subagent.Request) subagent.Result {
+		if r.Instructions != "" {
+			return subagent.Result{Output: "PASS"}
+		}
+		return subagent.Result{Output: "ready"}
+	})
+	one := submitRead(t, s)
+	s.current.ID = "next"
+	s.a.SetCurrent("next", func() {})
+	two := submitRead(t, s)
+	s.a.SetCurrent("", nil)
+	for _, j := range []Job{one, two} {
+		s.runWork(t.Context(), j)
+	}
+	jobs := s.snapshot().Jobs
+	if _, err := s.update(action{Action: "composing", Session: one.Session}); err != nil {
+		t.Fatal(err)
+	}
+	s.reportWork(jobs)
+	if len(s.a.Queue()) != 0 {
+		t.Fatal("interrupted typing")
+	}
+	s.typingUntil.Store(0)
+	s.reportWork(jobs)
+	queue := s.a.Queue()
+	if len(queue) != 1 || !strings.Contains(queue[0].Tag, one.ID) || !strings.Contains(queue[0].Tag, two.ID) || strings.Count(queue[0].Text, "ready") != 2 {
+		t.Fatalf("should deliver together: %+v", queue)
+	}
+}
