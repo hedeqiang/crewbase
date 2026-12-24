@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/tools"
@@ -26,15 +25,16 @@ type Signal struct {
 }
 
 type Overview struct {
-	Reminders int      `json:"reminders"`
-	Agent     string   `json:"agent"`
-	Settings  Settings `json:"settings"`
-	Usage     Usage    `json:"usage"`
-	Workers   []Worker `json:"workers"`
-	Jobs      []Job    `json:"jobs"`
-	Signals   []Signal `json:"signals"`
-	Links     []Link   `json:"links"`
-	LastBrief string   `json:"lastBrief"`
+	Suggestion *suggestion `json:"suggestion,omitempty"`
+	Reminders  int         `json:"reminders"`
+	Agent      string      `json:"agent"`
+	Settings   Settings    `json:"settings"`
+	Usage      Usage       `json:"usage"`
+	Workers    []Worker    `json:"workers"`
+	Jobs       []Job       `json:"jobs"`
+	Signals    []Signal    `json:"signals"`
+	Links      []Link      `json:"links"`
+	LastBrief  string      `json:"lastBrief"`
 }
 
 func (s *Service) Overview(admin bool) Overview {
@@ -47,6 +47,7 @@ func (s *Service) Overview(admin bool) Overview {
 		v.Reminders = notes.PrimaryReminders()
 	}
 	if admin {
+		v.Suggestion = s.suggest(d, time.Now())
 		for _, l := range d.Links {
 			v.Links = append(v.Links, l)
 		}
@@ -135,18 +136,23 @@ func (s *Service) brief(auto bool) (agent.Input, error) {
 }
 
 func (s *Service) tick(now time.Time) {
-	if n, ok := kernel.Lookup[*notify.Service](s.c, notify.ServiceKey); ok && n.QuietNow() {
+	if s.quiet() {
 		return
 	}
 	d := s.snapshot()
 	day := now.Format("2006-01-02")
-	if !d.Settings.AutoBrief || now.Hour() < d.Settings.Hour || d.LastBrief == day || !s.a.Idle() || s.a.Paused() || exhausted(d) {
+	if !d.Settings.AutoBrief || now.Hour() < d.Settings.Hour || d.LastBrief == day || !s.a.Idle() || s.a.Paused() || !canBrief(d) {
+		return
+	}
+	key := briefKey(s.Overview(false))
+	if key == "" || key == d.BriefKey {
 		return
 	}
 	if err := s.change(func(d *state) error {
-		if d.LastBrief == day || !d.Settings.AutoBrief {
+		if d.LastBrief == day || !d.Settings.AutoBrief || d.BriefKey == key || !canBrief(*d) {
 			return errors.New("already scheduled or disabled")
 		}
+		d.BriefKey = key
 		d.LastBrief = day
 		return nil
 	}); err != nil {
@@ -154,7 +160,7 @@ func (s *Service) tick(now time.Time) {
 	}
 	if _, err := s.brief(true); err != nil {
 		s.c.Log().Warn("primary brief deferred", "err", err)
-		_ = s.change(func(d *state) error { d.LastBrief = ""; return nil })
+		_ = s.change(func(d *state) error { d.LastBrief = ""; d.BriefKey = ""; return nil })
 	}
 }
 func (s *Service) schedule(ctx context.Context) {

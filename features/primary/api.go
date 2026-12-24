@@ -25,6 +25,11 @@ func (s *Service) update(b action) (any, error) {
 		return s.introduce(b)
 	case "pair":
 		return map[string]string{"code": s.issueCode()}, nil
+	case "dismiss", "snooze":
+		if err := s.hideSuggestion(b.ID, b.Action == "dismiss"); err != nil {
+			return nil, gateway.Conflict("%v", err)
+		}
+		return map[string]bool{"ok": true}, nil
 	case "composing":
 		if b.Session != s.a.Spec().Session {
 			return nil, gateway.NotFound()

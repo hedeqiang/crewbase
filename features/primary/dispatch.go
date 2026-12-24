@@ -32,6 +32,7 @@ type Worker struct {
 	Score   int      `json:"score"`
 }
 type Job struct {
+	Write      bool      `json:"write,omitempty"`
 	Goal       string    `json:"goal,omitempty"`
 	Background bool      `json:"background,omitempty"`
 	Scope      string    `json:"scope,omitempty"`
@@ -277,6 +278,7 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 		if !group {
 			j.Goal = trim(strings.TrimSpace(args.Goal), 100)
 		}
+		j.Write = t.Write
 		j.Matter, j.Version, j.Sources, j.Hold = contract.Matter, contract.Version, contract.Sources, t.contract.Hold
 		if t.Agent != "" {
 			a, ok := s.reg.Get(t.Agent)

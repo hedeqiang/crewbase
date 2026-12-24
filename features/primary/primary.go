@@ -56,6 +56,8 @@ type Usage struct {
 }
 
 type state struct {
+	BriefKey  string            `json:"briefKey,omitempty"`
+	Dismissed map[string]int64  `json:"dismissed,omitempty"`
 	Settings  Settings          `json:"settings"`
 	Grants    map[string]string `json:"grants"`
 	Links     map[string]Link   `json:"links"`
@@ -89,6 +91,7 @@ func (s *Service) snapshot() state {
 	defer s.mu.Unlock()
 	d := s.data
 	d.Grants = maps.Clone(d.Grants)
+	d.Dismissed = maps.Clone(d.Dismissed)
 	d.Links = maps.Clone(d.Links)
 	d.Jobs = slices.Clone(d.Jobs)
 	if d.Usage.Day != today() {
@@ -106,6 +109,7 @@ func (s *Service) change(fn func(*state) error) error {
 	defer s.mu.Unlock()
 	d := s.data
 	d.Grants = maps.Clone(d.Grants)
+	d.Dismissed = maps.Clone(d.Dismissed)
 	d.Links = maps.Clone(d.Links)
 	d.Jobs = slices.Clone(d.Jobs)
 	if d.Usage.Day != today() {

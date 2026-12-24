@@ -3,6 +3,11 @@
 export default [
   ["pilot.immediate", "授权与解除连接立即生效。", "Access and link changes take effect immediately."],
   ["pilot.title", "主助理", "Primary assistant"],
+  ["pilot.repeated", "这项工作已完成 {n} 次", "You’ve done this {n} times"],
+  ["pilot.makeRoutine", "做成例行", "Draft routine"],
+  ["pilot.makeSkill", "做成技能", "Draft skill"],
+  ["pilot.later", "30 天后再提醒", "Snooze for 30 days"],
+  ["pilot.never", "不再提示", "Don’t suggest again"],
   ["pilot.home", "工作概览", "Overview"],
   ["pilot.plan", "安排工作", "Plan work"],
   ["pilot.draft", "请先拆解下面的目标，选择合适的助手并行处理，最后核对结果。我的目标是", "Break down this goal, assign independent tasks to specialists and verify their results. My goal is "],

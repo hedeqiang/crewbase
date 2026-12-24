@@ -1,5 +1,5 @@
 import "../styles/primary.css";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import {
   ArrowUpRight,
   Bell,
@@ -28,12 +28,16 @@ import { kfmt } from "../format";
 import { t, type Key, uiLocale } from "../i18n";
 import { stepDelivery, type StepDelivery } from "../lib/delivery";
 import { executing as active, groupMatters, stages } from "../lib/matters";
+import { lazyRetry } from "../lib/chunks";
 import { errMsg } from "../lib/errors";
 import { getState, openDesk, openSession, openSubRun, setDraftState, setState, toast, toastError, useStore } from "../store";
 import { Dialog, DialogTitle } from "./Dialog";
 import { GoalDialog, fmtUsd } from "./GoalBanner";
 import { Avatar } from "./Avatar";
 
+const RoutineDraft = lazyRetry(() => import("./conversation/autoDraftCard").then((m) => ({ default: m.AutoDraftCard })));
+const SkillDraft = lazyRetry(() => import("./conversation/skillDraftCard").then((m) => ({ default: m.SkillDraftCard })));
+type Proposal = { id: string; title: string; count: number; upto: number; session: string };
 type Prefs = { parallel: number; tokenLimit: number; autoBrief: boolean; hour: number; review: boolean; economy: boolean };
 type Work = StepDelivery & {
   matter?: string;
@@ -52,6 +56,7 @@ type Work = StepDelivery & {
   childSession?: string;
 };
 type Overview = {
+  suggestion?: Proposal;
   reminders: number;
   settings: Prefs;
   usage: { calls: number; tokens: number; usd: number; unpriced: number };
@@ -85,6 +90,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
   const [selected, setTab] = useState<"tasks" | "jobs" | "workers">();
   const matters = groupMatters(data?.jobs ?? []);
   const tab = selected ?? (matters.length || !data?.signals.length ? "jobs" : "tasks");
+  const [proposal, setProposal] = useState<{ kind: "routine" | "skill"; source: Proposal }>();
   const [expanded, setExpanded] = useState("");
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -168,6 +174,25 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
     setState({ panelOpen: true, panelTab: "agent" });
   };
   const max = all ? Infinity : 5;
+  const hint = desktop && data?.suggestion?.session === session ? data.suggestion : undefined;
+  if (desktop && proposal && session === proposal.source.session) {
+    const anchor = { item: String(proposal.source.upto), agent: agent.id, upto: proposal.source.upto };
+    const back = () => setProposal(undefined);
+    return (
+      <Dialog className="pilot-overview" portal onClose={back}>
+        <DialogTitle>{proposal.source.title}</DialogTitle>
+        <Suspense fallback={<p>{t("common.loading")}</p>}>
+          {proposal.kind === "routine"
+            ? <RoutineDraft session={session} anchor={anchor} initialScope="turn" onClose={back} />
+            : <SkillDraft session={session} anchor={anchor} onClose={back} />}
+        </Suspense>
+      </Dialog>
+    );
+  }
+  const propose = (source: Proposal, kind: "routine" | "skill") => {
+    setProposal({ kind, source });
+    void act({ action: "snooze", id: source.id });
+  };
   if (dialog === "goal") return <GoalDialog agentId={agent.id} sessionId={session} onClose={onClose} />;
   if (dialog === "settings" && data && desktop)
     return <Preferences data={data} team={teamOf(agent)} act={act} busy={busy} close={onClose} session={session} />;
@@ -382,6 +407,18 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
             </button>
           )}
         </div>
+      )}
+      {hint && (
+        <section className="pilot-hint">
+          <div><Sparkles size={15} /><b>{t("pilot.repeated", { n: hint.count })}</b></div>
+          <p>{hint.title}</p>
+          <div>
+            <button type="button" disabled={busy} onClick={() => propose(hint, "routine")}>{t("pilot.makeRoutine")}</button>
+            <button type="button" disabled={busy} onClick={() => propose(hint, "skill")}>{t("pilot.makeSkill")}</button>
+            <button type="button" disabled={busy} onClick={() => void act({ action: "snooze", id: hint.id })}>{t("pilot.later")}</button>
+            <button type="button" disabled={busy} onClick={() => void act({ action: "dismiss", id: hint.id })}>{t("pilot.never")}</button>
+          </div>
+        </section>
       )}
       {usage && (
         <div className="pilot-usage">

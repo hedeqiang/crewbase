@@ -30,9 +30,9 @@ function composePrompt(task: string, quiet: string) {
   return task.trim() + (q ? "\n\n" + t("c2r.quietPrompt", { quiet: q }) : "");
 }
 
-export function AutoDraftCard({ session, anchor, onClose }: { session: string; anchor: AutoDraftAnchor; onClose: () => void }) {
+export function AutoDraftCard({ session, anchor, initialScope = "all", onClose }: { session: string; anchor: AutoDraftAnchor; initialScope?: Scope; onClose: () => void }) {
   const models = useStore((s) => s.models);
-  const [scope, setScope] = useState<Scope>("all");
+  const [scope, setScope] = useState<Scope>(initialScope);
   const [nonce, setNonce] = useState(0);
   const [draft, setDraft] = useState<AutoDraft | null>(null);
   const [err, setErr] = useState<string | null>(null);
