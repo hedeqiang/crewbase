@@ -8,11 +8,25 @@ import (
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/features/media/studio"
+	"github.com/hedeqiang/crewbase/providers/llm/comfy"
 )
 
 func (s *Service) registerLocalTools() {
 	for _, t := range []*tools.Tool{
 		s.videoStatusTool(),
+		{
+			Name: "video_local", Category: tools.CategoryWrite, PathArgs: []string{"image"},
+			Description: "Generate a new silent video from text or an optional first image with local LTX-Video on this machine via ComfyUI. 本机 AI 文生视频、图生视频，不调用云端。For editing existing footage or charts use video_render. Never substitute cloud video automatically.",
+			Params: tools.Schema(map[string]any{
+				"prompt":     tools.Prop("string", "Describe a single shot in English, including subject, visible action, lighting and camera motion."),
+				"seconds":    tools.Prop("integer", "Default 3. Use 1-6 at 360p, 1-4 at 720p."),
+				"aspect":     map[string]any{"type": "string", "enum": []string{"16:9", "9:16"}},
+				"resolution": map[string]any{"type": "string", "enum": []string{"360p", "720p"}, "description": "360p default preview, 720p needs more memory."},
+				"image":      tools.Prop("string", "Optional PNG, JPEG or WebP first frame in the workspace."),
+			}, "prompt"),
+			Classify: func(c tools.Call) (string, string) { return tools.CategoryWrite, "本机 AI · " + videoSummary(c) },
+			Execute:  s.inferLocal,
+		},
 		{
 			Name: "video_studio", Category: tools.CategoryRead,
 			Description: "Check local video tools and get the editable JSON project format for video_render. 本机视频制作、剪辑、动画和数据图表。",
@@ -67,4 +81,42 @@ func (s *Service) render(ctx context.Context, call tools.Call) (tools.Result, er
 		}
 		return llm.Video{Mime: "video/mp4", Body: out, Size: -1}, nil
 	})
+}
+
+// The local tool pins the adapter before loading the first frame, and
+// jobs.start checks the actual selected adapter again before dispatch.
+func (s *Service) inferLocal(ctx context.Context, call tools.Call) (tools.Result, error) {
+	var a VideoArgs
+	if err := call.Decode(&a); err != nil {
+		return tools.Errorf("bad arguments: %v", err), nil
+	}
+	if a.Model != "" {
+		return tools.Errorf("video_local chooses its own local model"), nil
+	}
+	a.localDefaults()
+	if err := a.check(); err != nil {
+		return tools.Errorf("%v", err), nil
+	}
+	if err := comfy.Validate(a.Seconds, a.Resolution); err != nil {
+		return tools.Errorf("%v", err), nil
+	}
+	for _, ad := range s.llms.List() {
+		if _, ok := ad.(*comfy.Adapter); ok {
+			a.Model = llm.ModelRef{Provider: ad.ID(), Model: comfy.Model}.String()
+			return s.jobs.start(ctx, call, a, true)
+		}
+	}
+	return tools.Errorf("Local LTX-Video is unavailable. Enable it in Settings › Models › Local video, or start loopback ComfyUI with both model files. No cloud request was made. Do not switch to the cloud without permission."), nil
+}
+
+func (a *VideoArgs) localDefaults() {
+	if a.Seconds == 0 {
+		a.Seconds = 3
+	}
+	if a.Resolution == "" {
+		a.Resolution = "360p"
+	}
+	if a.Aspect == "" {
+		a.Aspect = "16:9"
+	}
 }

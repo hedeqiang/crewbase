@@ -41,6 +41,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/comfy"
 	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 	"github.com/hedeqiang/crewbase/providers/llm/openai"
 )
@@ -51,7 +52,7 @@ const ServiceKey = "llm/local"
 // ServerConfig describes one local server.
 type ServerConfig struct {
 	ID        string             `json:"id"`
-	Type      string             `json:"type"` // ollama | openai
+	Type      string             `json:"type"` // ollama | openai | comfyui
 	BaseURL   string             `json:"baseURL"`
 	APIKey    string             `json:"apiKey,omitempty"`
 	APIKeyRef string             `json:"apiKeyRef,omitempty"`
@@ -97,6 +98,7 @@ func DefaultServers() []ServerConfig {
 	}
 	return []ServerConfig{
 		{ID: "ollama", Type: "ollama", BaseURL: ollama},
+		{ID: "comfyui", Type: "comfyui", BaseURL: "http://127.0.0.1:8188"},
 		{ID: "lmstudio", Type: "openai", BaseURL: "http://127.0.0.1:1234/v1"},
 		{ID: "omlx", Type: "openai", BaseURL: "http://127.0.0.1:8000/v1", Match: "omlx"},
 		{ID: "vllm", Type: "openai", BaseURL: "http://127.0.0.1:8000/v1", Match: "not-omlx"},
@@ -166,6 +168,20 @@ func (d *Discovery) Servers() []ServerStatus {
 	return out
 }
 
+// ComfyStopped removes a managed instance on process exit. A known exit
+// does not need the debounce used for transient network probe failures.
+func (d *Discovery) ComfyStopped(base string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, s := range d.servers {
+		if s.cfg.Type == "comfyui" && s.cfg.BaseURL == base && s.ctx != nil {
+			s.ctx.Dispose()
+			s.ctx = nil
+			s.misses = 0
+		}
+	}
+}
+
 // Rescan probes every server once and registers / unregisters adapters.
 func (d *Discovery) Rescan(ctx context.Context) {
 	d.mu.Lock()
@@ -227,6 +243,8 @@ func (d *Discovery) up(s *serverState) {
 
 func (d *Discovery) adapter(cfg ServerConfig) (llm.Adapter, error) {
 	switch cfg.Type {
+	case "comfyui":
+		return comfy.New(cfg.ID, cfg.BaseURL)
 	case "ollama":
 		return NewOllama(d.c, cfg), nil
 	case "openai":
@@ -245,6 +263,13 @@ func (d *Discovery) adapter(cfg ServerConfig) (llm.Adapter, error) {
 func (d *Discovery) probe(ctx context.Context, cfg ServerConfig) error {
 	if cfg.Disabled {
 		return fmt.Errorf("disabled")
+	}
+	if cfg.Type == "comfyui" {
+		a, err := comfy.New(cfg.ID, cfg.BaseURL)
+		if err != nil {
+			return err
+		}
+		return a.Probe(ctx)
 	}
 	path := "/models"
 	if cfg.Type == "ollama" {
@@ -402,7 +427,7 @@ var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/llm-local",
 	Inject:      []string{llm.ServiceKey},
 	Optional:    []string{CredentialsKey},
-	Description: "Local models: Ollama (native), LM Studio and vLLM (OpenAI-compatible), auto-discovered.",
+	Description: "Discover local Ollama, OpenAI-compatible servers and ComfyUI video models.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {

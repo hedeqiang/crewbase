@@ -1,4 +1,5 @@
 // Lazy-loaded vendor icons (loaded on first use of a non-core provider or picker).
+import comfyui from "@lobehub/icons-static-svg/icons/comfyui-color.svg?raw";
 import cursor from "@lobehub/icons-static-svg/icons/cursor.svg?raw";
 import githubcopilot from "@lobehub/icons-static-svg/icons/githubcopilot.svg?raw";
 import doubao from "@lobehub/icons-static-svg/icons/doubao-color.svg?raw";
@@ -61,7 +62,7 @@ const mlxServe = `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/
 const llamaCpp = `<svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M9.6 3.5h4.2L9.4 14.2H5.2L9.6 3.5Z" fill="currentColor"/><path d="M9.4 14.2h9.4l-2.2 5.3H7.2l2.2-5.3Z" fill="currentColor" opacity="0.82"/></svg>`;
 
 export const EXTRA_ICONS: Record<string, string> = {
-  cursor, githubcopilot, doubao, grok, groq, lmstudio, magpie,
+  comfyui, cursor, githubcopilot, doubao, grok, groq, lmstudio, magpie,
   minimax, mistral, moonshot, opencode, openrouter, siliconcloud, vllm, zhipu,
   xai, volcengine, baichuan, hunyuan, stepfun, yi, wenxin, spark,
   together, fireworks, perplexity, cohere, nvidia, azure, bedrock, vertexai,

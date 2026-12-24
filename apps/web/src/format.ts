@@ -170,6 +170,7 @@ export function findProvider(models: ModelsResponse | null, id: string): Provide
 }
 
 const PROVIDER_NAMES: Record<string, string> = {
+  comfyui: "ComfyUI",
   anthropic: "Anthropic",
   openai: "OpenAI",
   gemini: "Gemini",

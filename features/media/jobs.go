@@ -19,6 +19,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/comfy"
 )
 
 // MaxVideoJobsPerAgent caps concurrent video jobs of one agent.
@@ -96,7 +97,7 @@ func (js *jobs) forAgent(id string) []*videoJob {
 	return out
 }
 
-func (js *jobs) start(ctx context.Context, call tools.Call, a VideoArgs) (tools.Result, error) {
+func (js *jobs) start(ctx context.Context, call tools.Call, a VideoArgs, localOnly bool) (tools.Result, error) {
 	s := js.s
 	ag := s.agentOf(call.Agent)
 	ref, err := s.Pick(ctx, ag, llm.KindVideo, a.Model, false)
@@ -116,8 +117,18 @@ func (js *jobs) start(ctx context.Context, call tools.Call, a VideoArgs) (tools.
 	if !ok {
 		return tools.Errorf("%v", errNoModel{llm.KindVideo}), nil
 	}
+	_, isComfy := ad.(*comfy.Adapter)
+	if localOnly && (!isComfy || ad.Kind() != "local") {
+		return tools.Errorf("requested local video provider is unavailable; cloud fallback disabled"), nil
+	}
+	if isComfy {
+		if err := comfy.Validate(a.Seconds, a.Resolution); err != nil {
+			return tools.Errorf("%v", err), nil
+		}
+		a.localDefaults()
+	}
 	req := llm.VideoRequest{Model: ref.Model, Prompt: a.Prompt, Seconds: a.Seconds, Aspect: a.Aspect, Resolution: a.Resolution, Image: img}
-	return js.launch(call, a, ref, false, func(ctx context.Context, progress func(llm.VideoProgress)) (llm.Video, error) {
+	return js.launch(call, a, ref, ad.Kind() == "local", func(ctx context.Context, progress func(llm.VideoProgress)) (llm.Video, error) {
 		return gen.GenerateVideo(ctx, req, progress)
 	})
 }
@@ -140,6 +151,9 @@ func (js *jobs) launch(call tools.Call, a VideoArgs, ref llm.ModelRef, local boo
 	}
 	js.seq++
 	id := fmt.Sprintf("vid%d", js.seq)
+	if local {
+		id = session.NewID("vid")
+	}
 	jctx, cancel := context.WithTimeout(context.Background(), s.vidMax)
 	j := &videoJob{ID: id, Agent: call.Agent, Session: call.Session, Thread: call.Thread, Args: a, Model: ref, Started: s.now(), cancel: cancel, status: "queued", local: local, project: call.String("project")}
 	js.all[id] = j
@@ -218,7 +232,7 @@ func (j *videoJob) event(status, errMsg string) {
 		return
 	}
 	j.mu.Lock()
-	ev := JobEvent{Job: j.ID, Project: j.project, Status: status, Prompt: short(j.Args.Prompt, 500), Model: j.Model.String(), Seconds: j.Args.Seconds,
+	ev := JobEvent{Local: j.local, Job: j.ID, Project: j.project, Status: status, Prompt: short(j.Args.Prompt, 500), Model: j.Model.String(), Seconds: j.Args.Seconds,
 		Aspect: j.Args.Aspect, Resolution: j.Args.Resolution, Path: j.saved.Path, Error: errMsg}
 	if status == "progress" {
 		ev = JobEvent{Job: j.ID, Status: status, Percent: j.percent}

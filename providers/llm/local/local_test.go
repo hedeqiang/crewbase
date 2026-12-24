@@ -15,6 +15,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/comfy"
 )
 
 // fakeOllama is a minimal Ollama server.
@@ -466,5 +467,32 @@ func TestOllamaSkipsForeignThinking(t *testing.T) {
 	})
 	if len(msgs) != 2 || msgs[1].Content != "a" {
 		t.Fatalf("messages = %+v", msgs)
+	}
+}
+
+func TestDiscoverAndStopComfy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/models/checkpoints":
+			_ = json.NewEncoder(w).Encode([]string{comfy.Checkpoint})
+		case "/api/models/text_encoders":
+			_ = json.NewEncoder(w).Encode([]string{comfy.TextEncoder})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	h, reg := newHost(t)
+	defer h.Close()
+	d := NewDiscovery(h.Root(), reg, []ServerConfig{{Type: "comfyui", ID: "video", BaseURL: srv.URL}}, time.Second, 2)
+	d.Rescan(context.Background())
+	d.ComfyStopped("http://127.0.0.1:1")
+	ad, ok := reg.Get("video")
+	if !ok || ad.Kind() != "local" {
+		t.Fatal("did not discover eligible local service")
+	}
+	d.ComfyStopped(srv.URL)
+	if _, ok := reg.Get("video"); ok {
+		t.Fatal("stopped process still advertised")
 	}
 }

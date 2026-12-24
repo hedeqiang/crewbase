@@ -26,6 +26,7 @@ import (
 	"github.com/hedeqiang/crewbase/features/router"
 	"github.com/hedeqiang/crewbase/features/rules"
 	"github.com/hedeqiang/crewbase/kernel"
+	"github.com/hedeqiang/crewbase/providers/llm/comfy"
 	"github.com/hedeqiang/crewbase/providers/llm/mock"
 	"github.com/hedeqiang/crewbase/providers/llm/openai"
 )
@@ -445,5 +446,74 @@ func TestLocalRenderEndToEnd(t *testing.T) {
 	}
 	if len(e.events(media.TypeVideoJob)) < 6 {
 		t.Fatal("no progress emitted")
+	}
+}
+
+func TestLocalVideoNeverFallsBackToCloud(t *testing.T) {
+	e := setup(t, []string{"sora-2"}, rules.Plugin)
+	e.a.Pause()
+	for _, args := range []map[string]any{
+		{"prompt": "a beach"},
+		{"prompt": "a beach", "model": "openai/sora-2"},
+		{"prompt": "a beach", "seconds": 5, "resolution": "720p"},
+	} {
+		ex := e.run("video_local", args)
+		if !ex.Result.IsError {
+			t.Fatalf("dispatched %+v", args)
+		}
+	}
+	e.fake.mu.Lock()
+	defer e.fake.mu.Unlock()
+	if e.fake.videoBody != nil || len(e.events(media.TypeVideoJob)) > 0 {
+		t.Fatal("unexpected generation")
+	}
+}
+
+type localVideoOff struct{}
+
+func (localVideoOff) Off(provider, model string) bool {
+	return provider == "comfyui" && model == comfy.Model
+}
+
+func TestLocalVideoHonorsModelSwitch(t *testing.T) {
+	e := setup(t, []string{"sora-2"}, rules.Plugin)
+	a, _ := comfy.New("comfyui", "http://127.0.0.1:8188")
+	if err := e.llms.Register(e.h.Root(), a); err != nil {
+		t.Fatal(err)
+	}
+	e.llms.SetSwitches(e.h.Root(), localVideoOff{})
+	e.svc.Sync(context.Background())
+	if got := e.run("video_local", map[string]any{"prompt": "clouds"}); !got.Result.IsError || len(e.events(media.TypeVideoJob)) > 0 {
+		t.Fatalf("used a disabled model: %+v", got.Result)
+	}
+}
+
+func TestLocalVideoEndToEnd(t *testing.T) {
+	if os.Getenv("CREWBASE_TEST_LOCAL_VIDEO") != "1" {
+		t.Skip("requires a running local LTX-Video instance")
+	}
+	e := setup(t, []string{"gpt-6-luna"}, rules.Plugin)
+	e.a.Pause()
+	a, err := comfy.New("comfyui", "http://127.0.0.1:8188")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = e.llms.Register(e.h.Root(), a); err != nil {
+		t.Fatal(err)
+	}
+	e.svc.Sync(context.Background())
+	if got := e.run("video_local", map[string]any{"prompt": "Sunlight sparkles on ocean waves in the afternoon. Gentle camera movement.", "seconds": 1}); got.Result.IsError {
+		t.Fatal(got.Result.Content)
+	}
+	for deadline := time.Now().Add(8 * time.Minute); len(e.a.Queue()) == 0 && time.Now().Before(deadline); {
+		time.Sleep(200 * time.Millisecond)
+	}
+	events := e.events(media.TypeGenerated)
+	if len(events) != 1 {
+		t.Fatalf("video generation failed: %+v", e.a.Queue())
+	}
+	var file media.Generated
+	if err := events[0].Decode(&file); err != nil || file.Mime != "video/mp4" || file.Model != "comfyui/"+comfy.Model || file.Size == 0 {
+		t.Fatalf("invalid result %+v: %v", file, err)
 	}
 }

@@ -61,6 +61,7 @@ type Generated struct {
 
 // JobEvent is the data of a media/video-job event.
 type JobEvent struct {
+	Local      bool   `json:"local,omitempty"`
 	Percent    int    `json:"percent,omitempty"`
 	Project    string `json:"project,omitempty"`
 	Job        string `json:"job"`
@@ -113,7 +114,7 @@ func (s *Service) Available(ctx context.Context, kind string) []llm.ModelRef {
 			continue
 		}
 		mctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		ms, err := ad.Models(mctx)
+		ms, err := s.llms.ModelsOf(mctx, ad)
 		cancel()
 		if err != nil {
 			continue
@@ -155,7 +156,7 @@ func (s *Service) info(ctx context.Context, ref llm.ModelRef) (llm.ModelInfo, bo
 	}
 	mctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	ms, err := ad.Models(mctx)
+	ms, err := s.llms.ModelsOf(mctx, ad)
 	if err != nil {
 		return llm.ModelInfo{}, false
 	}
@@ -178,7 +179,7 @@ func (s *Service) Pick(ctx context.Context, a *agent.Agent, kind, explicit strin
 			return false
 		}
 		m, ok := s.info(ctx, ref)
-		if !ok || m.OutputKind() != kind {
+		if !ok || !m.Enabled || m.OutputKind() != kind {
 			return false
 		}
 		return !edit || slices.Contains(m.Capabilities, llm.CapImageEdit)

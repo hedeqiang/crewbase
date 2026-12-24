@@ -615,3 +615,17 @@ test("local rendering keeps one video card and the editable project across progr
   assert.equal(cards[0].project, "demo.json");
   assert.equal(cards[0].status, "done");
 });
+
+test("a local AI shot reports its own progress without an editing project", () => {
+  const view = project([
+    ev(1, "media/video-job", { job: "a", status: "started", local: true, model: "comfyui/ltx" }),
+    ev(2, "media/video-job", { job: "b", status: "started", model: "remote/video" }),
+    ev(3, "media/video-job", { job: "a", status: "progress", percent: 25 }),
+  ]);
+  const cards = view.items.filter((it) => it.k === "media");
+  assert.equal(cards[0].local, true);
+  assert.equal(cards[0].percent, 25);
+  assert.equal(cards[0].project, undefined);
+  assert.equal(cards[1].local, undefined);
+  assert.equal(cards[1].percent, undefined);
+});

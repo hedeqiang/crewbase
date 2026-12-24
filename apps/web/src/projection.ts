@@ -213,6 +213,7 @@ export type FeedItem = (
       /** pending: a video still being made */
       status: "pending" | "done" | "failed";
       project?: string;
+      local?: boolean;
       percent?: number;
       spec?: { seconds?: number; aspect?: string; resolution?: string };
       error?: string;
@@ -1248,6 +1249,7 @@ function advanceState(
             job: d.job,
             status: "pending",
             project: d.project,
+            local: d.local,
             spec: { seconds: d.seconds, aspect: d.aspect, resolution: d.resolution },
             time: e.time,
           };

@@ -56,6 +56,7 @@ export const TOOL_LABELS: Record<string, Key> = {
   image_generate: "tool.image",
   image_edit: "tool.imageEdit",
   video_studio: "tool.videoStudio",
+  video_local: "tool.videoLocal",
   video_render: "tool.videoRender",
   video_generate: "tool.video",
   video_status: "tool.videoStatus",

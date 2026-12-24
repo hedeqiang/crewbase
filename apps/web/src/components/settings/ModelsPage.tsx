@@ -1,6 +1,7 @@
 import { Segments } from "../Segments";
 // 设置 › 模型: providers, local CLI runtimes, routing and the model catalog.
 
+import { LocalVideo } from "./LocalVideo";
 import { Switch } from "./Switch";
 import "../../styles/26-provider-detail.css";
 import { AddProviderDialog } from "./AddProvider";
@@ -171,6 +172,7 @@ export function Models() {
                 {t("mcat.tab")}
               </button>
             </Segments>
+            {isOwner && tab === "providers" && <LocalVideo />}
             <button className="btn" type="button" onClick={() => setAdding(true)}>
               <Plus size={14} />
               {t("set.addProvider")}

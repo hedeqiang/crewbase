@@ -24,7 +24,7 @@ const ICONS: Record<string, string> = {
 };
 
 const KNOWN_ICONS = new Set<string>([
-  "anthropic", "claude", "claudecode", "codex", "cursor", "deepseek", "doubao", "gemini", "grok", "groq", "kimi", "lmstudio", "magpie",
+  "anthropic", "claude", "claudecode", "codex", "comfyui", "cursor", "deepseek", "doubao", "gemini", "grok", "groq", "kimi", "lmstudio", "magpie",
   "minimax", "mistral", "moonshot", "ollama", "openai", "opencode", "openrouter", "qwen", "siliconcloud", "vllm", "zhipu",
   "xai", "volcengine", "baichuan", "hunyuan", "stepfun", "yi", "wenxin", "spark", "together", "fireworks", "perplexity",
   "cohere", "nvidia", "azure", "bedrock", "vertexai", "cloudflare", "antigravity", "meta", "githubcopilot",
@@ -124,7 +124,7 @@ export const PICKABLE: { key: string; name: string; en?: string }[] = [
   { key: "together", name: "Together" }, { key: "fireworks", name: "Fireworks" }, { key: "perplexity", name: "Perplexity" },
   { key: "cohere", name: "Cohere" }, { key: "nvidia", name: "NVIDIA" }, { key: "azure", name: "Azure" },
   { key: "bedrock", name: "Bedrock" }, { key: "vertexai", name: "Vertex AI" }, { key: "cloudflare", name: "Cloudflare" },
-  { key: "ollama", name: "Ollama" }, { key: "lmstudio", name: "LM Studio" }, { key: "omlx", name: "oMLX" },
+  { key: "comfyui", name: "ComfyUI" }, { key: "ollama", name: "Ollama" }, { key: "lmstudio", name: "LM Studio" }, { key: "omlx", name: "oMLX" },
   { key: "gpustack", name: "GPUStack" }, { key: "mlx-serve", name: "MLX-Serve" }, { key: "llama-cpp", name: "llama.cpp" },
   { key: "vllm", name: "vLLM" },
 ];
@@ -212,6 +212,7 @@ const BY_PROVIDER: Record<string, string> = {
   google: "gemini",
   antigravity: "antigravity",
   deepseek: "deepseek",
+  comfyui: "comfyui",
   ollama: "ollama",
   lmstudio: "lmstudio",
   omlx: "omlx",

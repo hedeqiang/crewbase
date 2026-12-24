@@ -246,12 +246,12 @@ func (s *Service) videoTool(av []llm.ModelRef) *tools.Tool {
 		Name: "video_generate",
 		Description: "Create a short video from a text prompt (optionally starting from an image in your workspace) with a video model. " +
 			"It takes minutes, so it runs in the background: you get a job id now and a message with the saved file when it is done (generated/…mp4, shown to the user). " +
-			"Each second is billed, so the user approves each video.",
+			"Cloud video may be billed per second. For local-only AI generation use video_local, for offline editing and graphics use video_render.",
 		Params: tools.Schema(map[string]any{
 			"prompt":     tools.Prop("string", "The shot: subject, action, camera, style, sound."),
 			"seconds":    tools.Prop("integer", "Length in seconds (Gemini Omni: 3-15, default 10; OpenAI-style video models: 4, 8 or 12). Omit for the default."),
 			"aspect":     map[string]any{"type": "string", "enum": []string{"16:9", "9:16"}, "description": "16:9 landscape (default) or 9:16 portrait."},
-			"resolution": map[string]any{"type": "string", "enum": []string{"360p", "720p", "1080p", "4k"}, "description": "Default 720p; higher costs more and takes longer."},
+			"resolution": map[string]any{"type": "string", "enum": []string{"360p", "720p", "1080p", "4k"}, "description": "LTX defaults to 360p, cloud services typically use 720p. Higher resolution can take longer and cost more."},
 			"image":      tools.Prop("string", "Optional workspace path of a PNG / JPEG / WebP image to start from."),
 			"model":      tools.Prop("string", "provider/model of a video model; omit to use the one set for video generation."+modelsNote(av)),
 		}, "prompt"),
@@ -266,7 +266,7 @@ func (s *Service) videoTool(av []llm.ModelRef) *tools.Tool {
 			if err := a.check(); err != nil {
 				return tools.Errorf("%v", err), nil
 			}
-			return s.jobs.start(ctx, call, a)
+			return s.jobs.start(ctx, call, a, false)
 		},
 	}
 }

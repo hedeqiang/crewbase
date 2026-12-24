@@ -1,8 +1,17 @@
 ---
 name: video-studio
-description: Make and revise a local MP4 from workspace recordings, stills, animated graphics or data. 本机视频制作、产品演示、数据动画、剪辑和竖屏短片。
+description: Make and revise a local MP4 from workspace recordings, stills, animated graphics or data. 本机文生视频、图生视频、产品演示、数据动画、剪辑和竖屏短片。
 ---
 # Local video production
+
+For new footage from text or a starting image on this computer, use
+video_local. Describe one continuous shot in English with a visible action,
+camera direction and light. Pass an optional workspace image as the first
+frame. Start with 3 seconds at 360p. Use 16:9 or 9:16. The output is silent.
+Use 1–6 seconds at 360p or 1–4 at 720p. If unavailable, point to Settings ›
+Models › Local video. Never fall back to a remote model without permission.
+For a longer film, first wait for each generated clip's saved path, then
+use the editing workflow below. Use the renderer for exact text and charts.
 
 Use video_studio to check Chrome and FFmpeg on the connected host and get the
 current project format. No video model is needed to render. If a dependency

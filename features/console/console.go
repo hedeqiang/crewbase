@@ -23,6 +23,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/console/ltx"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -310,6 +311,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			g.Handle(c, rt)
 		}
 		registerDirs(c, g)
+		ltx.Register(c, g)
 
 		c.Go(h.up.run)
 		return nil

@@ -29,6 +29,8 @@ export function MediaCard({ it, inTurn }: { it: MediaItem; inTurn?: boolean }) {
   const [view, setView] = useState<number | null>(null);
   const [info, setInfo] = useState(false);
   const n = it.files.length;
+  const encoding = it.local && !it.project && it.percent === 100;
+  const progressLabel = it.project ? t("media.localRender") : encoding ? t("media.encoding") : it.local ? t("media.localAI") : t("media.making");
   // one line per prompt (several when the pictures came from several calls)
   const prompts = [...new Set(it.files.map((f) => f.prompt || it.prompt).filter(Boolean))];
   return (
@@ -37,7 +39,7 @@ export function MediaCard({ it, inTurn }: { it: MediaItem; inTurn?: boolean }) {
         <div className="mediapend" role="status">
           <span className="spin" />
           <span>
-            <b>{it.project ? t("media.localRender") : t("media.making")}{it.percent != null && ` · ${it.percent}%`}</b>
+            <b>{progressLabel}{!encoding && it.percent != null && ` · ${it.percent}%`}</b>
             <span className="small">{[specLine(it), t("media.makingNote")].filter(Boolean).join(" · ")}</span>
           </span>
         </div>

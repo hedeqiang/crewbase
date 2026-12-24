@@ -62,7 +62,7 @@ const WORK_KINDS: { key: Key; tools: string[] }[] = [
   { key: "work.searched", tools: ["web_search", "library_search", "tool_search", "search_tools", "grep_search", "glob_files", "memory_search", "history_search"] },
   { key: "work.queried", tools: ["ds_list", "ds_list_targets", "ds_search_schema", "ds_describe", "ds_query", "ds_metric", "ds_save_verified", "ds_send_lark"] },
   { key: "work.opened", tools: ["web_fetch", "browser_open", "browser_navigate"] },
-  { key: "work.made", tools: ["show_page", "image_generate", "image_edit", "video_generate", "video_render", "preview_open"] },
+  { key: "work.made", tools: ["show_page", "image_generate", "image_edit", "video_generate", "video_local", "video_render", "preview_open"] },
   { key: "work.handed", tools: ["delegate", "coordinate", "handover"] },
 ];
 export function workSummary(steps: Step[]): string | null {
