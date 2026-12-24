@@ -254,6 +254,7 @@ export interface State {
   listOpen: boolean;
   panelOpen: boolean;
   panelTab: PanelTab;
+  reviewTarget?: { agent: string; id: string };
   /** a sub-agent run (its session) shown in the right panel */
   subView: string | null;
   theme: Theme;

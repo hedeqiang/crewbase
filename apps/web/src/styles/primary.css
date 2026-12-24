@@ -104,3 +104,16 @@
 .pilot-trigger > span > small { display: block; margin-top: 2px; line-height: 1.45; }
 .pilot-stage[data-stage="decision"] .pilot-trigger > svg:first-child, .pilot-stage[data-stage="decision"] .pilot-trigger > small { color: var(--sea); }
 .pilot-stage[data-stage="decision"] .pilot-trigger > small { max-width: 32%; }
+.pilot-today article + article, .pilot-today details { border-top: 1px solid var(--border); }
+.pilot-today .pilot-trigger { align-items: flex-start; padding-block: 13px; }
+.pilot-today .pilot-trigger > svg { margin-top: 3px; }
+.pilot-today .pilot-trigger > svg:first-child { color: var(--sea); }
+.pilot-today .pilot-trigger > small { line-height: 22px; }
+.pilot-conclusion { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.pilot-today article > .linkbtn { display: inline-flex; gap: 3px; align-items: center; margin: 0 0 12px 34px; font-size: var(--fs-12); }
+.pilot-today summary { font-size: var(--fs-12); color: var(--muted); padding: 13px 8px; cursor: pointer; }
+@media (max-width: 480px) {
+  .pilot-tabs button span { display: none; }
+  .pilot-tabs { overflow-x: auto; }
+  .pilot-tabs button { white-space: nowrap; }
+}

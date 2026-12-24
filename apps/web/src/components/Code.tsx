@@ -20,7 +20,7 @@ import { CopyPages, TerminalWindow } from "../lib/icons";
 import { API, type AgentView, type GitCommit, type GitPRSummary, type GitRepoView } from "../api";
 import { t } from "../i18n";
 import { copyText } from "../clipboard";
-import { openSettings, toast, toastError, useStore } from "../store";
+import { openSettings, setState, toast, toastError, useStore } from "../store";
 import "../styles/10-preview-files.css";
 import "../styles/15-code.css";
 import "../styles/20-code-pr.css";
@@ -38,6 +38,12 @@ export function CodeTab({ agent, session }: { agent: AgentView; session: string 
   const [view, setView] = useState<GitRepoView | null>(null);
   const [err, setErr] = useState("");
   const [review, setReview] = useState<string | null>(null);
+  const target = useStore((s) => s.reviewTarget);
+  useEffect(() => {
+    if (target?.agent !== agent.id) return;
+    setReview(target.id);
+    setState({ reviewTarget: undefined });
+  }, [agent.id, target]);
   const [showAll, setShowAll] = useState(false);
   const [n, setN] = useState(0);
   const reload = () => setN((x) => x + 1);

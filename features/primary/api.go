@@ -136,6 +136,9 @@ var APIPlugin = kernel.Register(kernel.Spec{Name: "@crewbase/primary-api", Injec
 				return nil, gateway.NotFound()
 			}
 		}
+		if r.HTTP != nil && r.HTTP.URL.Query().Has("from") {
+			return s.today(ctx, r)
+		}
 		return s.Overview(r.DeviceID == ""), nil
 	}})
 	g.Handle(c, gateway.Route{Method: "POST", Path: "/api/primary", Handle: func(ctx context.Context, r *gateway.Request) (any, error) {

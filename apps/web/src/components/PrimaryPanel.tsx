@@ -1,6 +1,7 @@
 import { approvalKey } from "../lib/approvalIdentity";
 import "../styles/primary.css";
 import { takeoverReason } from "../lib/takeover";
+import { TodayWork } from "./TodayWork";
 import { useMissedCount } from "./useMissedCount";
 import { openApproval } from "./conversation/topicCard";
 import { Suspense, useCallback, useEffect, useState } from "react";
@@ -91,6 +92,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
   const session = agent.session;
   const desktop = useStore((s) => s.tier === "desktop");
   const agents = useStore((s) => s.agents);
+  const team = useStore((s) => s.team);
   const approvals = useStore((s) => s.approvals);
   const connected = useStore((s) => s.connected);
   const missed = useMissedCount(desktop && connected);
@@ -99,7 +101,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
   const [data, setData] = useState<Overview>();
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState<"settings" | "goal" | null>(initial === "settings" ? "settings" : null);
-  const [selected, setTab] = useState<"tasks" | "jobs" | "workers">();
+  const [selected, setTab] = useState<"tasks" | "jobs" | "workers" | "today">();
   const matters = groupMatters(data?.jobs ?? []);
   const tab = selected ?? (needs || matters.length || !data?.signals.length ? "jobs" : "tasks");
   const [proposal, setProposal] = useState<{ kind: "routine" | "skill"; source: Proposal }>();
@@ -273,7 +275,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
       {data && (
         <div className="pilot-board">
           <div className="pilot-tabs">
-            {(["jobs", "tasks", "workers"] as const).map((k) => (
+            {(["jobs", "today", "tasks", "workers"] as const).map((k) => (
               <button
                 type="button"
                 key={k}
@@ -284,10 +286,11 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                 }}
               >
                 {t(("pilot." + k) as Key)}
-                <span>{k === "tasks" ? data.signals.length : k === "jobs" ? matters.length + needs : workers.length}</span>
+                {k !== "today" && <span>{k === "tasks" ? data.signals.length : k === "jobs" ? matters.length + needs : workers.length}</span>}
               </button>
             ))}
           </div>
+          {tab === "today" && <TodayWork key={JSON.stringify([session, team])} tick={tick} team={team} onClose={onClose} />}
           {tab === "tasks" &&
             (data.signals.length ? (
               data.signals.slice(0, max).map((v, i) => (
@@ -458,14 +461,14 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
               </section>
             );
           })}
-          {(tab === "tasks" ? data.signals : tab === "workers" ? workers : matters).length > 5 && (
+          {tab !== "today" && (tab === "tasks" ? data.signals : tab === "workers" ? workers : matters).length > 5 && (
             <button type="button" className="linkbtn" onClick={() => setAll(!all)}>
               {t(all ? "pilot.less" : "pilot.viewAll")}
             </button>
           )}
         </div>
       )}
-      {hint && (
+      {tab !== "today" && hint && (
         <section className="pilot-hint">
           <div><Sparkles size={15} /><b>{t("pilot.repeated", { n: hint.count })}</b></div>
           <p>{hint.title}</p>
