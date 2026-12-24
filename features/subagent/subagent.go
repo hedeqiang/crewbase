@@ -332,6 +332,9 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		req.Task += "\n\n" + req.RevisionContextText
 	}
 	res := r.run(ctx, child, css, req, mode)
+	if req.Coordinated {
+		res.Workspace = child.Workspace()
+	}
 	res.Child, res.ChildSession = child.ID(), css.ID()
 	if pss != nil {
 		receipt := r.receipt(css, after, child.ID())

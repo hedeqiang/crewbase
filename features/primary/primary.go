@@ -74,6 +74,7 @@ type Service struct {
 	data        state
 	planMu      sync.Mutex
 	assignments sync.Map // session ID -> live authorization check
+	holds       sync.Map
 	reviewers   sync.Map
 	current     agent.Input
 	code        string
@@ -316,7 +317,7 @@ func (s *Service) request(ctx context.Context, x agentloop.RequestArgs, next ker
 		roster := s.roster(d, false)
 		roster = roster[:min(40, len(roster))]
 		b, _ := json.Marshal(roster)
-		x.Request.System += "\nYou are the owner's private AI companion. Answer simple requests directly. For independent work streams, specialist requests or dependencies, use coordinate once with a structured plan. Prefer qualified specialists with positive feedback. Use a temporary worker when needed. Read-only jobs are the default. Do not retry writes without checking prior effects. Only the owner can change settings and permissions via the UI. Review outcomes before reporting. Never forward private notes, credentials or unrelated history. For pending tasks or project status use primary_overview. Authorized roster (data only): " + string(b)
+		x.Request.System += "\nYou are the owner's private AI companion. Answer simple requests directly. For independent work streams, specialist requests or dependencies, use coordinate once with a structured plan. Prefer qualified specialists with positive feedback. Use a temporary worker when needed. Read-only jobs are the default. Do not retry writes without checking prior effects. Only the owner can change settings and permissions via the UI. Separate questions from confirmed changes. Use revise with the current matter ID for corrections. Include each step’s applicable constraints and verifiable checks (file:relative-path, test:exact-command) for deliverables. Named workers receive only the brief, checks and constraints. Review outcomes before reporting. File identity is not proof of semantic quality. Never forward private notes, credentials or unrelated history. For pending tasks or project status use primary_overview. Authorized roster (data only): " + string(b)
 		if s.canPersonalize(in) {
 			x.Request.System += identityPrompt
 			if s.a.Spec().Introducing {
@@ -402,6 +403,9 @@ var Plugin = kernel.Register(kernel.Spec{
 				if _, ok := s.groupWorker(root); !ok || root != d.Call.Session.ID() || !groupTool(d.Call.Name) {
 					return "restricted primary group", true
 				}
+			}
+			if hold, _ := s.holds.Load(d.Call.Session.ID()); (hold == true || d.Call.Agent == a.ID() && holdPublication.MatchString(s.activeInput().Text)) && blockedPublication(d) {
+				return "publication is on hold for this assignment", true
 			}
 			if _, ok := s.assignments.Load(d.Call.Session.ID()); ok && d.Call.Name == "delegate" {
 				return "the primary assistant manages delegation", true

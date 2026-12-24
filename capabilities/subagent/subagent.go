@@ -180,6 +180,8 @@ type Request struct {
 
 // Result is the uniform outcome of every provider.
 type Result struct {
+	// Workspace is a host-only path for rechecking coordinated deliverables.
+	Workspace  string   `json:"-"`
 	Handoff    *Handoff `json:"handoff,omitempty"`
 	AnswerSeq  int64    `json:"-"` // set by local providers for the delivery receipt
 	Output     string   `json:"output"`
