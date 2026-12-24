@@ -208,7 +208,7 @@ export const API = {
   events: (id: string, since: number) =>
     api<{ meta: SessionMeta; events: SessionEvent[] }>("GET", `/api/sessions/${enc(id)}/events?since=${since}`),
   approvals: () => api<{ pending: ApprovalRequest[] }>("GET", "/api/approvals"),
-  decide: (callId: string, b: { asked: string; outcome: "allowed-once" | "rejected" | "cancelled"; message?: string; remember?: boolean; confirmed?: boolean; values?: Record<string, unknown> }) =>
+  decide: (callId: string, b: { workRevision?: string; asked: string; outcome: "allowed-once" | "rejected" | "cancelled"; message?: string; remember?: boolean; confirmed?: boolean; values?: Record<string, unknown> }) =>
     api("POST", `/api/approvals/${enc(callId)}`, b),
   models: () => api<ModelsResponse>("GET", "/api/models"),
   localAgents: () => api<{ agents: LocalAgentInfo[] }>("GET", "/api/local-agents"),
@@ -844,6 +844,7 @@ export interface PersonalItem {
 }
 
 export interface PersonalShelf {
+  status?: "full" | "unchanged" | "saved" | "unavailable" | "classifying" | "writeFailed";
   primary?: boolean;
   shared: boolean;
   agent: string;

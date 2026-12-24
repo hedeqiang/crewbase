@@ -921,3 +921,38 @@ func TestRecheckCannotReuseOutdatedTest(t *testing.T) {
 		t.Fatalf("stale evidence was lost or reused: %+v", got)
 	}
 }
+
+func TestQuestionBoundToCurrentRequest(t *testing.T) {
+	base, h := start(t)
+	svc := kernel.Use[*approval.Service](h.Root(), approval.ServiceKey)
+	ss, _ := kernel.Use[*session.Store](h.Root(), session.ServiceKey).Create(session.Meta{})
+	ch := make(chan approval.Request, 1)
+	approval.Asked.Listen(h.Root(), func(r approval.Request) { ch <- r })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan approval.Decision, 1)
+	go func() {
+		done <- svc.Ask(ctx, ss, approval.Request{CallID: "ask", Session: ss.ID(), Category: "question", Elicit: &approval.Elicitation{Mode: "question", Questions: []approval.Question{{ID: "channel"}}}})
+	}()
+	var req approval.Request
+	select {
+	case req = <-ch:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	for _, tc := range []struct {
+		asked        time.Time
+		revision, id string
+		want         int
+	}{
+		{time.Time{}, "", "channel", 404}, {req.Asked.Add(-time.Second), "", "channel", 404}, {req.Asked, "prior@1", "channel", 404}, {req.Asked, "", "old", 409}, {req.Asked, "", "channel", 200},
+	} {
+		code, out := do(t, base, tok, "POST", "/api/approvals/ask", map[string]any{"asked": tc.asked, "workRevision": tc.revision, "outcome": "allowed-once", "values": map[string]any{"answers": map[string]any{tc.id: map[string]any{"selected": []string{"team"}}}}})
+		if code != tc.want {
+			t.Fatal(tc, code, out)
+		}
+	}
+	if (<-done).Outcome != approval.OutcomeAllowedOnce {
+		t.Fatal("missing answer")
+	}
+}

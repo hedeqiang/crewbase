@@ -9,6 +9,7 @@ import "../styles/19-elicit.css";
 //          browser only on 在浏览器中打开 (never fetched before)
 // 拒绝 says no; 不回答 dismisses it. Neither shows what was entered.
 
+import { approvalKey } from "../lib/approvalIdentity";
 import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronLeft, ChevronRight, ClipboardList, ExternalLink, Eye, EyeOff, FileCode2, KeyRound, ListChecks, Lock, MessageSquareDiff, PencilLine, Server, ShieldCheck } from "lucide-react";
 import { API, openExternal, type ApprovalRequest, type ElicitField, type ElicitQuestion, type ElicitSchema } from "../api";
@@ -277,7 +278,8 @@ function QuestionAnswer({ req }: { req: ApprovalRequest }) {
   const agents = useStore((s) => s.agents);
   const tier = useStore((s) => s.tier);
   const agentName = agents[req.agent]?.name ?? req.agent;
-  const saved = questionDrafts.get(req.callId);
+  const draftKey = approvalKey(req);
+  const saved = questionDrafts.get(draftKey);
   const [active, setActive0] = useState(saved?.active ?? 0);
   const [picked, setPicked0] = useState<Record<string, string[]>>(saved?.picked ?? {});
   const [custom, setCustom0] = useState<Record<string, string>>(saved?.custom ?? {});
@@ -286,8 +288,8 @@ function QuestionAnswer({ req }: { req: ApprovalRequest }) {
   const customInputRef = useRef<HTMLInputElement | null>(null);
 
   const saveDraft = (next: Partial<QuestionDraft>) => {
-    const cur = questionDrafts.get(req.callId) ?? { active, picked, custom, customOpen };
-    questionDrafts.set(req.callId, { ...cur, ...next });
+    const cur = questionDrafts.get(draftKey) ?? { active, picked, custom, customOpen };
+    questionDrafts.set(draftKey, { ...cur, ...next });
   };
   const setActive = (n: number) => {
     setActive0(n);
@@ -356,8 +358,8 @@ function QuestionAnswer({ req }: { req: ApprovalRequest }) {
           answers[item.id] = note ? { selected: sel, custom: note } : { selected: sel };
         }
       }
-      await API.decide(req.callId, { asked: req.asked, outcome: "allowed-once", values: { answers } });
-      questionDrafts.delete(req.callId);
+      await API.decide(req.callId, { asked: req.asked, workRevision: el.workRevision, outcome: "allowed-once", values: { answers } });
+      questionDrafts.delete(draftKey);
       toast(t("el.qToastSent", { agent: agentName }));
     } catch (e) {
       toast(t("appr.failed", { error: errMsg(e) }), "error");
@@ -371,8 +373,8 @@ function QuestionAnswer({ req }: { req: ApprovalRequest }) {
     if (busy) return;
     setBusy(true);
     try {
-      await API.decide(req.callId, { asked: req.asked, outcome: "cancelled" });
-      questionDrafts.delete(req.callId);
+      await API.decide(req.callId, { asked: req.asked, workRevision: el.workRevision, outcome: "cancelled" });
+      questionDrafts.delete(draftKey);
       toast(t("el.qToastSkipped"));
     } catch (e) {
       toast(t("appr.failed", { error: errMsg(e) }), "error");

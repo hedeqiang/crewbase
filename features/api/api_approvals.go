@@ -11,11 +11,12 @@ import (
 )
 
 type decideBody struct {
-	Asked     time.Time        `json:"asked,omitempty"`
-	Outcome   approval.Outcome `json:"outcome"`
-	Message   string           `json:"message,omitempty"`
-	Remember  bool             `json:"remember,omitempty"`
-	Confirmed bool             `json:"confirmed,omitempty"`
+	WorkRevision string           `json:"workRevision,omitempty"`
+	Asked        time.Time        `json:"asked,omitempty"`
+	Outcome      approval.Outcome `json:"outcome"`
+	Message      string           `json:"message,omitempty"`
+	Remember     bool             `json:"remember,omitempty"`
+	Confirmed    bool             `json:"confirmed,omitempty"`
 	// Values: an elicitation form's answers
 	Values map[string]any `json:"values,omitempty"`
 }
@@ -87,6 +88,35 @@ func (h *handlers) decide(_ context.Context, r *gateway.Request) (any, error) {
 	}
 	if req.CallID == "" || (!b.Asked.IsZero() && !req.Asked.Equal(b.Asked)) {
 		return nil, gateway.NotFound()
+	}
+	if el := req.Elicit; el != nil && el.Mode == "question" {
+		if b.Asked.IsZero() || el.WorkRevision != b.WorkRevision {
+			return nil, gateway.NotFound()
+		}
+		if el.WorkRevision != "" {
+			work, ok := kernel.Lookup[interface{ WorkRevision(string) string }](h.c, "primary")
+			if !ok || work.WorkRevision(req.Session) != el.WorkRevision {
+				return nil, gateway.NotFound()
+			}
+		}
+		if b.Outcome == approval.OutcomeAllowedOnce {
+			answers, _ := b.Values["answers"].(map[string]any)
+			if len(answers) == 0 {
+				return nil, gateway.BadRequest("missing question answers")
+			}
+			for id := range answers {
+				known := false
+				for _, q := range el.Questions {
+					if q.ID == id {
+						known = true
+						break
+					}
+				}
+				if !known {
+					return nil, gateway.Conflict("question has changed")
+				}
+			}
+		}
 	}
 	if acc, ok := kernel.Lookup[Access](h.c, "access"); ok && !acc.Session(r.DeviceID, req.Session) {
 		return nil, gateway.NotFound()

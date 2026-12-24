@@ -1,3 +1,4 @@
+import { approvalKey } from "../lib/approvalIdentity";
 import { useMissedCount } from "./useMissedCount";
 import { useSwipeDismiss } from "../lib/useSwipeDismiss";
 import { toolLabel } from "./Conversation";
@@ -284,8 +285,8 @@ export function SessionList() {
   const host = profile.system?.hostname;
 
   const quickDecide = async (r: (typeof approvals)[number], outcome: "allowed-once" | "rejected") => {
-    if (deciding.has(r.callId)) return;
-    setDeciding((prev) => new Set(prev).add(r.callId));
+    if (deciding.has(approvalKey(r))) return;
+    setDeciding((prev) => new Set(prev).add(approvalKey(r)));
     const name = agents[r.agent]?.name ?? r.agent;
     try {
       await API.decide(r.callId, { asked: r.asked, outcome });
@@ -295,7 +296,7 @@ export function SessionList() {
     } finally {
       setDeciding((prev) => {
         const next = new Set(prev);
-        next.delete(r.callId);
+        next.delete(approvalKey(r));
         return next;
       });
       void refreshApprovals();
@@ -417,8 +418,8 @@ export function SessionList() {
             {approvals.map((r) => {
               const a = agents[r.agent];
               return (
-                <div key={r.callId} className="ciapr">
-                  <button className="ci" type="button" aria-current={false} onClick={() => openApproval(r.session, r.callId)}>
+                <div key={approvalKey(r)} className="ciapr">
+                  <button className="ci" type="button" aria-current={false} onClick={() => openApproval(r)}>
                     {a ? (
                       <Avatar agent={a} size={32} status />
                     ) : (
@@ -441,16 +442,16 @@ export function SessionList() {
                       form or a link), never with a bare yes here */}
                   {r.elicit ? (
                     <span className="aprq">
-                      <button type="button" className="btn sm pri" onClick={() => openApproval(r.session, r.callId)}>
+                      <button type="button" className="btn sm pri" onClick={() => openApproval(r)}>
                         {t("el.answer")}
                       </button>
                     </span>
                   ) : canApprove(myself, r.category) && (
                     <span className="aprq">
-                      <button type="button" className="btn sm pri" title={t("appr.allowOnceTitle")} disabled={deciding.has(r.callId)} onClick={() => void quickDecide(r, "allowed-once")}>
+                      <button type="button" className="btn sm pri" title={t("appr.allowOnceTitle")} disabled={deciding.has(approvalKey(r))} onClick={() => void quickDecide(r, "allowed-once")}>
                         {t("appr.allowOnce")}
                       </button>
-                      <button type="button" className="btn sm ghost" disabled={deciding.has(r.callId)} onClick={() => void quickDecide(r, "rejected")}>
+                      <button type="button" className="btn sm ghost" disabled={deciding.has(approvalKey(r))} onClick={() => void quickDecide(r, "rejected")}>
                         {t("appr.reject")}
                       </button>
                     </span>

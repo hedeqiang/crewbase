@@ -7,6 +7,7 @@ import (
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 // CategoryQuestion is the approval category for interactive agent questions
@@ -168,7 +169,14 @@ func (b *basic) askUser(ctx context.Context, call tools.Call) (tools.Result, err
 		},
 	}
 
+	work, scoped := kernel.Lookup[interface{ WorkRevision(string) string }](b.c, "primary")
+	if scoped {
+		req.Elicit.WorkRevision = work.WorkRevision(req.Session)
+	}
 	d := ap.Ask(ctx, call.Session, req)
+	if rev := req.Elicit.WorkRevision; rev != "" && work.WorkRevision(req.Session) != rev {
+		return tools.Errorf("question no longer applies to this task"), nil
+	}
 	switch d.Outcome {
 	case approval.OutcomeAllowedOnce:
 		return formatQuestionAnswers(qs, d.Values), nil

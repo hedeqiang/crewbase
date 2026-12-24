@@ -11,12 +11,12 @@ test("only current steps count, priority beats recency, sessions are isolated", 
     { ...row, session: "c", status: "interrupted" },
     { ...row, matter: undefined, status: "cancelled" },
   ]);
-  assert.deepEqual(groups.map((x) => x.stage), ["attention", "progress", "delivered", "cancelled"]);
+  assert.deepEqual(groups.map((x) => x.stage), ["progress", "attention", "delivered", "cancelled"]);
   assert.equal(groups[2].title, "Release");
   assert.equal(groups[2].completed, 2);
   assert.equal(groups[2].past.length, 1);
-  assert.ok(groups[1].stoppable && groups[1].hold);
-  assert.ok(!groups[0].stoppable);
+  assert.ok(groups[0].stoppable && groups[0].hold);
+  assert.ok(!groups[1].stoppable);
 });
 
 test("a completed background step needs a visible reply before delivery", () => {
@@ -29,4 +29,15 @@ test("a completed background step needs a visible reply before delivery", () => 
   }
   assert.equal(groupMatters([sent])[0].stage, "delivered");
   assert.equal(groupMatters([{ ...row, report: "failed" }])[0].stage, "attention");
+});
+
+import { approvalKey } from "../src/lib/approvalIdentity.ts";
+
+test("question drafts and jumps are specific to the live session and revision", () => {
+  const elicit = { mode: "question" as const, server: "agent", message: "", workRevision: "work@1", questions: [{ id: "group", question: "Where?", options: [] }] };
+  const r = { session: "a", callId: "ask", asked: "t1", elicit };
+  const key = approvalKey(r);
+  for (const diff of [{ session: "b" }, { asked: "t2" }, { callId: "other" }, { elicit: { ...elicit, workRevision: "work@2" } }, { elicit: { ...elicit, questions: [] } }]) {
+    assert.notEqual(approvalKey({ ...r, ...diff }), key);
+  }
 });

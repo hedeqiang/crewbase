@@ -100,17 +100,18 @@ type PlanProposal struct {
 // multiple-choice questions from the agent (mode "question"), or an
 // interactive implementation plan review card (mode "plan").
 type Elicitation struct {
-	Server     string          `json:"server"` // the MCP server, "vault", or "agent"
-	Mode       string          `json:"mode"`   // form | url | secret | question | plan
-	Message    string          `json:"message"`
-	Schema     json.RawMessage `json:"schema,omitempty"`
-	URL        string          `json:"url,omitempty"`
-	SecretName string          `json:"secretName,omitempty"` // suggested vault secret name (mode "secret")
-	EnvHint    string          `json:"envHint,omitempty"`    // optional env var hint (mode "secret")
-	Exists     bool            `json:"exists,omitempty"`     // true if vault already has this secret
-	Masked     string          `json:"masked,omitempty"`     // masked preview if Exists
-	Questions  []Question      `json:"questions,omitempty"`  // structured questions (mode "question")
-	Plan       *PlanProposal   `json:"plan,omitempty"`       // structured plan review (mode "plan")
+	WorkRevision string          `json:"workRevision,omitempty"`
+	Server       string          `json:"server"` // the MCP server, "vault", or "agent"
+	Mode         string          `json:"mode"`   // form | url | secret | question | plan
+	Message      string          `json:"message"`
+	Schema       json.RawMessage `json:"schema,omitempty"`
+	URL          string          `json:"url,omitempty"`
+	SecretName   string          `json:"secretName,omitempty"` // suggested vault secret name (mode "secret")
+	EnvHint      string          `json:"envHint,omitempty"`    // optional env var hint (mode "secret")
+	Exists       bool            `json:"exists,omitempty"`     // true if vault already has this secret
+	Masked       string          `json:"masked,omitempty"`     // masked preview if Exists
+	Questions    []Question      `json:"questions,omitempty"`  // structured questions (mode "question")
+	Plan         *PlanProposal   `json:"plan,omitempty"`       // structured plan review (mode "plan")
 }
 
 // Decision is a responder's answer.

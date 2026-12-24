@@ -119,6 +119,17 @@ func TestPrimaryMemoryAndBrief(t *testing.T) {
 	e, p := startPrimary(t, root)
 	a := p.Assistant()
 	ownerAsk(t, a, "请记住，我叫简宁。")
+	var shelves []struct{ Agent, Status string }
+	primaryHTTP(t, e, "/api/memory/personal", "", &shelves)
+	saved := false
+	for _, v := range shelves {
+		if v.Agent == a.ID() && v.Status == "saved" {
+			saved = true
+		}
+	}
+	if !saved {
+		t.Fatalf("memory write has no receipt: %+v", shelves)
+	}
 	ss, err := e.agents.Sessions().Create(session.Meta{Kind: "agent", Agents: []string{a.ID()}})
 	if err != nil {
 		t.Fatal(err)

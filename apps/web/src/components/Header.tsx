@@ -1,3 +1,4 @@
+import { approvalKey } from "../lib/approvalIdentity";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { lazyRetry } from "../lib/chunks";
 import { Check, ChevronDown, CornerUpLeft, GitFork, Server, ShieldCheck, Trash2, Users } from "lucide-react";
@@ -365,7 +366,7 @@ export function ConvHeader({ panelVisible, draftColor, draftShape, draftFace, dr
         {approvals.map((r) => {
           const a = agents[r.agent];
           return (
-            <div key={r.callId} className="mi top">
+            <div key={approvalKey(r)} className="mi top">
               <Avatar agent={a} size={26} status />
               <span className="g">
                 <b>{t("appr.wants", { agent: a?.name ?? (r.agent || t("appr.workflow")), summary: r.summary || r.tool })}</b>

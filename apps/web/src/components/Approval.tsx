@@ -1,3 +1,4 @@
+import { approvalKey } from "../lib/approvalIdentity";
 import { Suspense, useState } from "react";
 import { confirmDialog } from "./Confirm";
 import { lazyRetry } from "../lib/chunks";
@@ -50,7 +51,7 @@ export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRe
   if (req.elicit)
     return (
       <Suspense fallback={null}>
-        <ElicitAnswer req={req} />
+        <ElicitAnswer key={approvalKey(req)} req={req} />
       </Suspense>
     );
 

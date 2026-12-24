@@ -1,3 +1,4 @@
+import { approvalKey } from "../../lib/approvalIdentity";
 import { createContext, useContext } from "react";
 import { splitTopics, type TopicInfo } from "../../lib/topics";
 import { t } from "../../i18n";
@@ -20,9 +21,11 @@ export const TopicCtx = createContext<TopicScope | null>(null);
 
 /** Opens a channel's conversation where an approval waits: in its topic
  *  when it was asked in one. */
-export async function openApproval(session: string, callId: string) {
+export async function openApproval(req: import("../../api").ApprovalRequest) {
+  const { session, callId } = req;
+  const key = approvalKey(req);
   openSession(session);
-  const findRequest = () => getState().events[session]?.find((e) => e.type === "approval/asked" && e.data?.callId === callId);
+  const findRequest = () => getState().events[session]?.find((e) => e.type === "approval/asked" && e.data?.callId === callId && approvalKey({ ...e.data, session, callId }) === key);
   if (!findRequest()) await loadSession(session);
   const s = getState();
   if (s.view !== "chat" || s.current !== session) return;

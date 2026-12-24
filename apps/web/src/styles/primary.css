@@ -101,3 +101,6 @@
 .pilot-report button:hover { text-decoration: underline; }
 .pilot-report pre { width: 100%; margin: 4px 0; white-space: pre-wrap; max-height: 32dvh; overflow: auto; overflow-wrap: anywhere; font: inherit; line-height: 1.65; user-select: text; color: var(--text); }
 @media (max-width: 540px) { .pilot-report { grid-column: 1 / -1; grid-row: auto; } }
+.pilot-trigger > span > small { display: block; margin-top: 2px; line-height: 1.45; }
+.pilot-stage[data-stage="decision"] .pilot-trigger > svg:first-child, .pilot-stage[data-stage="decision"] .pilot-trigger > small { color: var(--sea); }
+.pilot-stage[data-stage="decision"] .pilot-trigger > small { max-width: 32%; }

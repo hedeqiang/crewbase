@@ -271,9 +271,28 @@ func (s *Service) textOnly(sid string) bool {
 	return (strings.HasPrefix(in.Tag, reportTag) || in.Tag == briefTag || in.Tag == agentloop.GreetingTag) && in.Session == sid
 }
 
+type liveAssignment struct {
+	check    func() bool
+	revision string
+}
+
+// WorkRevision binds questions to the actual worker session, never to the
+// last matter displayed or a revision suggested by the model.
+func (s *Service) WorkRevision(sid string) string {
+	v, ok := s.assignments.Load(sid)
+	if !ok {
+		return ""
+	}
+	a := v.(liveAssignment)
+	if !a.check() {
+		return ""
+	}
+	return a.revision
+}
+
 func (s *Service) authorized(sid string) bool {
 	check, ok := s.assignments.Load(sid)
-	return !ok || check.(func() bool)()
+	return !ok || check.(liveAssignment).check()
 }
 
 func (s *Service) request(ctx context.Context, x agentloop.RequestArgs, next kernel.Next[agentloop.RequestArgs, *llm.Request]) (*llm.Request, error) {

@@ -1,4 +1,8 @@
+import { approvalKey } from "../lib/approvalIdentity";
 import "../styles/primary.css";
+import { takeoverReason } from "../lib/takeover";
+import { useMissedCount } from "./useMissedCount";
+import { openApproval } from "./conversation/topicCard";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import {
   ArrowUpRight,
@@ -87,12 +91,17 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
   const session = agent.session;
   const desktop = useStore((s) => s.tier === "desktop");
   const agents = useStore((s) => s.agents);
+  const approvals = useStore((s) => s.approvals);
+  const connected = useStore((s) => s.connected);
+  const missed = useMissedCount(desktop && connected);
+  const takeovers = Object.values(agents).filter((a) => takeoverReason(a));
+  const needs = approvals.length + takeovers.length + missed;
   const [data, setData] = useState<Overview>();
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState<"settings" | "goal" | null>(initial === "settings" ? "settings" : null);
   const [selected, setTab] = useState<"tasks" | "jobs" | "workers">();
   const matters = groupMatters(data?.jobs ?? []);
-  const tab = selected ?? (matters.length || !data?.signals.length ? "jobs" : "tasks");
+  const tab = selected ?? (needs || matters.length || !data?.signals.length ? "jobs" : "tasks");
   const [proposal, setProposal] = useState<{ kind: "routine" | "skill"; source: Proposal }>();
   const [expanded, setExpanded] = useState("");
   const [all, setAll] = useState(false);
@@ -275,7 +284,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                 }}
               >
                 {t(("pilot." + k) as Key)}
-                <span>{k === "tasks" ? data.signals.length : k === "jobs" ? matters.length : workers.length}</span>
+                <span>{k === "tasks" ? data.signals.length : k === "jobs" ? matters.length + needs : workers.length}</span>
               </button>
             ))}
           </div>
@@ -341,11 +350,46 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
               </div>
             </>
           )}
-          {tab === "jobs" && !matters.length && (
+          {tab === "jobs" && needs > 0 && (
+            <section className="pilot-stage" data-stage="decision">
+              <h4>{t("list.needsYou")}</h4>
+              {approvals.map((r) => (
+                <button type="button" key={approvalKey(r)} className="pilot-trigger" onClick={() => {
+                  onClose();
+                  void openApproval(r);
+                }}>
+                  <Bell size={16} />
+                  <span>{r.elicit?.questions?.[0]?.question || r.summary || r.tool}<small>{agents[r.agent]?.name || t("appr.workflow")}</small></span>
+                  <small>{t(r.elicit ? "list.waitAnswer" : "list.waitApprove")}</small>
+                  <ChevronRight size={15} />
+                </button>
+              ))}
+              {takeovers.map((a) => (
+                <button type="button" key={a.id} className="pilot-trigger" onClick={() => {
+                  onClose();
+                  openSession(a.session);
+                }}>
+                  <Bell size={16} />
+                  <span>{takeoverReason(a)}<small>{a.name}</small></span>
+                  <small>{t("tb.goTakeover")}</small>
+                  <ChevronRight size={15} />
+                </button>
+              ))}
+              {missed > 0 && (
+                <button type="button" className="pilot-trigger" onClick={() => { onClose(); openDesk("auto"); }}>
+                  <Clock3 size={16} />
+                  <span>{t("catch.title", { n: missed })}</span>
+                  <small>{t("catch.open")}</small>
+                  <ChevronRight size={15} />
+                </button>
+              )}
+            </section>
+          )}
+          {tab === "jobs" && !needs && !matters.length && (
             <div className="pilot-empty"><GitBranch size={18} />{t("pilot.noJobs")}</div>
           )}
           {tab === "jobs" && stages.map((stage) => {
-            const items = matters.slice(0, max).filter((m) => m.stage === stage);
+            const items = matters.filter((m, i) => m.stage === stage && (i < max || m.key === expanded));
             if (!items.length) return null;
             const Icon = { attention: CircleAlert, progress: CircleDashed, delivered: CircleCheck, cancelled: CircleMinus }[stage];
             return (
@@ -356,7 +400,9 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                     <button type="button" className="pilot-trigger" aria-expanded={expanded === m.key}
                       onClick={() => setExpanded(expanded === m.key ? "" : m.key)}>
                       <Icon size={16} />
-                      <span>{m.title}</span>
+                      <span>{m.title}{stage === "attention" && expanded !== m.key && (
+                        <small>{followUp(m.current)}</small>
+                      )}</span>
                       {m.current.some((j) => j.remote && active(j)) && (
                         <small>{t(m.current.every((j) => j.accepted) ? "pilot.received" : "pilot.connecting")}</small>
                       )}
@@ -452,6 +498,13 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
   );
 }
 
+function followUp(steps: Work[]) {
+  const job = steps.find((j) => waiting(j.status));
+  if (!job) return t("pilot.reportFailed");
+  if (!job.issue && job.reviewOutcome === "blocked") return t("pilot.reviewBlocked");
+  return t(("pilot.reason." + (job.issue || job.status)) as Key);
+}
+
 function Report({ job, desktop, busy, onClose, retry }: {
   job: Work; desktop: boolean; busy: boolean; onClose: () => void; retry: () => void;
 }) {
@@ -527,7 +580,7 @@ function JobSummary({ job, worker, onClose }: { job: Work; worker: string; onClo
             job.after?.length && t("pilot.depends", { steps: job.after.join(", ") }),
           ].filter(Boolean).join(" · ")}
         </small>
-        {job.issue && <small className="warn">{t(("pilot.reason." + job.issue) as Key)}</small>}
+        {waiting(job.status) && (job.issue || job.reviewOutcome !== "blocked") && <small className="warn">{followUp([job])}</small>}
         {job.artifacts?.map((a, i) => (
           <small key={i}>{a.file} · {a.bytes.toLocaleString()} B{a.width && a.height ? ` · ${a.width} × ${a.height}` : ""}</small>
         ))}

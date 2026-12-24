@@ -6,6 +6,7 @@ import (
 	"errors"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -630,9 +631,9 @@ func (s *Service) spawn(ctx context.Context, c tools.Call, j Job, req subagent.R
 		if review {
 			s.reviewers.Store(sid, true)
 		}
-		s.assignments.Store(sid, func() bool {
+		s.assignments.Store(sid, liveAssignment{revision: j.ID + "@" + strconv.Itoa(j.Version), check: func() bool {
 			return s.assignmentAllowed(ctx, c, j)
-		})
+		}})
 	}
 	req.OnFinish = func(sid string) {
 		s.holds.Delete(sid)

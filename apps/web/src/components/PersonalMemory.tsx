@@ -96,11 +96,16 @@ export function PersonalMemory() {
             </select>}
             <label><Search size={15} /><input type="search" value={filter} placeholder={t("pm.search")} aria-label={t("pm.search")} onChange={(e) => setFilter(e.target.value)} /></label>
           </div>
+          {!focus && available.filter((s) => s.status === "writeFailed" || s.status === "full").map((s) => (
+            <button className="pm-health" key={s.agent} type="button" onClick={() => setSelected(s.agent)}>
+              {s.name} · {t(s.status === "full" ? "pm.full" : "pm.writeFailed")}
+            </button>
+          ))}
           {focus && (
             <div className="pm-settings">
               {agents[focus.agent] && <Avatar agent={agents[focus.agent]} size={24} />}
               <b>{focus.name}</b>
-              <span className="muted">{t(focus.shared ? "pm.shared" : focus.paused ? "pm.paused" : "pm.enabled")}</span>
+              <span className="muted">{t(focus.shared ? "pm.shared" : focus.paused ? "pm.paused" : focus.assist ? "pm.enabled" : "pm.local")}</span>
               <button type="button" className="btn sm" disabled={busy || focus.shared} onClick={() => void change(focus, focus.paused ? "resume" : "pause")}>
                 {focus.paused ? <Play size={13} /> : <Pause size={13} />}{t(focus.paused ? "pm.resume" : "pm.pause")}
               </button>
@@ -110,6 +115,11 @@ export function PersonalMemory() {
                 <span>{t("pm.assist")}</span>
                 <span className="muted">{t("pm.assistHint")}</span>
               </label>
+              {focus.status && !focus.shared && !focus.paused && (
+                <div className="pm-health" role={focus.status === "writeFailed" || focus.status === "full" ? "alert" : "status"}>
+                  {t(`pm.${focus.status}`)}
+                </div>
+              )}
             </div>
           )}
           <div className="pm-kinds" role="group" aria-label={t("pm.filter")}>

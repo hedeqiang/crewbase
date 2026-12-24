@@ -16,7 +16,7 @@ type Entry = ReportState & {
   hold?: boolean;
 };
 
-export const stages = ["attention", "progress", "delivered", "cancelled"] as const;
+export const stages = ["progress", "attention", "delivered", "cancelled"] as const;
 export type Stage = (typeof stages)[number];
 export const executing = ({ status }: Pick<Entry, "status">) => ["running", "reviewing", "queued"].includes(status);
 

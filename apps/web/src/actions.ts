@@ -45,7 +45,7 @@ export function runShortcut(id: ActionId) {
     case "approvals": {
       const pending = s.approvals.find((r) => r.session === s.current) ?? s.approvals[0];
       if (!pending) toast(t("appr.none"));
-      else leaveEditor(() => void openApproval(pending.session, pending.callId));
+      else leaveEditor(() => void openApproval(pending));
       break;
     }
     case "theme": {

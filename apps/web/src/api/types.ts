@@ -267,6 +267,7 @@ interface ElicitPlan {
 
 /** What an MCP server or built-in tool asks for (features/mcp/elicit.go, features/toolsbasic/secrets.go, features/toolsbasic/ask_user.go, features/taskboard/plan_review.go). */
 export interface Elicitation {
+  workRevision?: string;
   server: string;
   mode: "form" | "url" | "secret" | "question" | "plan";
   message: string;

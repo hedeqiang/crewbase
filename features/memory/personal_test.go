@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +98,7 @@ func TestPersonalLearningCorrectionAndRelevance(t *testing.T) {
 }
 
 type shelf struct {
+	Status   string
 	Agent    string
 	Paused   bool
 	Revision int
@@ -312,7 +316,7 @@ func TestPersonalAssistanceIsOptInExtractiveAndFenced(t *testing.T) {
 	key := a.PersonalAudience("desktop", "owner")
 	say := func(text string) { personalTurn(t, a, ad, agent.Input{Text: text, Personal: key}) }
 	say("周报的固定格式为风险、进展、下周计划。")
-	if len(ad.Requests()) != 1 {
+	if len(ad.Requests()) != 1 || call(nil, 200)[0].Status != "unchanged" {
 		t.Fatal("unexpected model use")
 	}
 	call(map[string]any{"agent": a.ID(), "revision": 0, "action": "enable-assist"}, 200)
@@ -346,7 +350,7 @@ func TestPersonalAssistanceIsOptInExtractiveAndFenced(t *testing.T) {
 			break
 		}
 	}
-	if len(v.Items) != 1 || v.Items[0].Text != "月报的固定格式为风险、进展、下月计划" || v.Items[0].Source != "assisted" {
+	if v.Status != "saved" || len(v.Items) != 1 || v.Items[0].Text != "月报的固定格式为风险、进展、下月计划" || v.Items[0].Source != "assisted" {
 		t.Fatalf("untrusted content or no result: %+v", v)
 	}
 	say("周五下午固定开研发例会。")
@@ -482,5 +486,70 @@ func TestPersonalQuestionsDoNotOverwriteAndSharedWritesStaySeparate(t *testing.T
 	}
 	if len(call(nil, 200)[0].Items) != 6 {
 		t.Fatal("unexpected extra memory")
+	}
+}
+
+func TestPersonalAssistanceHealth(t *testing.T) {
+	e, ad := personalEnv(t, t.TempDir())
+	a, _ := e.agents.Create(agent.Spec{Name: "Ops"})
+	call := personalAPI(t, e)
+	key := a.PersonalAudience("desktop", "owner")
+	call(map[string]any{"agent": a.ID(), "revision": 0, "action": "enable-assist"}, 200)
+	ad.Script = func(req llm.Request) (llm.Response, error) {
+		text := "invalid classification"
+		if strings.Contains(req.System, "classify") && strings.Contains(req.Messages[0].Text(), "周五") {
+			text = "[]"
+		}
+		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, text)}, nil
+	}
+	for _, tc := range []struct{ text, want string }{{"月报的固定格式为风险、进展、下月计划。", "unavailable"}, {"周五下午固定开研发例会。", "unchanged"}} {
+		personalTurn(t, a, ad, agent.Input{Text: tc.text, Personal: key})
+		v := call(nil, 200)[0]
+		for until := time.Now().Add(time.Second); v.Status != tc.want && time.Now().Before(until); {
+			time.Sleep(10 * time.Millisecond)
+			v = call(nil, 200)[0]
+		}
+		if v.Status != tc.want || len(v.Items) != 0 || v.Revision != 1 {
+			t.Fatalf("unexpected shelf %+v", v)
+		}
+	}
+	if v := call(map[string]any{"agent": a.ID(), "revision": 1, "action": "pause"}, 200)[0]; v.Status != "" {
+		t.Fatal(v)
+	}
+}
+
+func TestPersonalWriteFailureClearsOnlyOnSave(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix directory permissions")
+	}
+	e, ad := personalEnv(t, t.TempDir())
+	a, _ := e.agents.Create(agent.Spec{Name: "Ops"})
+	call := personalAPI(t, e)
+	say := func(text string) {
+		personalTurn(t, a, ad, agent.Input{Text: text, Personal: a.PersonalAudience("desktop", "owner")})
+	}
+	dir := filepath.Join(e.agents.Root(), "personal-memory")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0700)
+	if f, err := os.CreateTemp(dir, "probe"); err == nil {
+		f.Close()
+		t.Skip("account bypasses directory permissions")
+	}
+	say("我偏好用英文回复。")
+	say("你好")
+	if v := call(nil, 200)[0]; v.Status != "writeFailed" || len(v.Items) != 0 {
+		t.Fatal(v)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	say("我偏好用英文回复。")
+	if v := call(nil, 200)[0]; v.Status != "saved" || len(v.Items) != 1 {
+		t.Fatal(v)
 	}
 }

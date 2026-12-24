@@ -1106,9 +1106,12 @@ export function scheduleSummaries(ms = 600) {
   sumTimer = window.setTimeout(() => void refreshSummaries(), ms);
 }
 
+let approvalRead = 0;
 export async function refreshApprovals() {
+  const read = ++approvalRead;
   try {
     const r = await API.approvals();
+    if (read !== approvalRead) return;
     setState({ approvals: r.pending ?? [] });
     notifyApprovals(r.pending ?? [], (id) => state.agents[id]?.name ?? id);
   } catch {

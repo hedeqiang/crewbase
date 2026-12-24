@@ -28,6 +28,14 @@ type classification struct {
 }
 
 func (s *personalService) queueClassification(in agent.Input, revision uint64) {
+	status := "unchanged"
+	defer func() {
+		key := shelfKey{in.Agent, s.ownerKey(in)}
+		s.mark(key.agent, key.audience, status)
+		if status == "classifying" && s.health[key].status == status {
+			s.health[key] = memoryHealth{status: status, pending: in.ID}
+		}
+	}()
 	if !strings.HasPrefix(in.Personal, "desktop:") || !candidateInput(in.Text) || ephemeral.MatchString(in.Text) || strings.HasPrefix(in.Text, "/") || len(in.Attachments) > 0 {
 		return
 	}
@@ -45,6 +53,7 @@ func (s *personalService) queueClassification(in agent.Input, revision uint64) {
 	if len(lines) == 0 {
 		return
 	}
+	status = "unavailable"
 	ss, err := s.agents.Sessions().Get(in.Session)
 	if err != nil {
 		return
@@ -60,6 +69,7 @@ func (s *personalService) queueClassification(in agent.Input, revision uint64) {
 	}
 	select {
 	case s.jobs <- classification{input: in, revision: revision, scope: scope, model: step.Model, lines: lines}:
+		status = "classifying"
 	default:
 		s.c.Log().Warn("personal memory classification queue full")
 	}
@@ -88,6 +98,20 @@ func (s *personalService) checkJob(j classification) (personalFile, bool) {
 }
 
 func (s *personalService) classify(parent context.Context, j classification) {
+	// Re-check even on timeout or malformed responses. A stale job must
+	// not report failures after a pause, clear or change of ownership.
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		key := shelfKey{j.input.Agent, j.input.Personal}
+		if h := s.health[key]; h.status == "classifying" && h.pending == j.input.ID {
+			if _, valid := s.checkJob(j); valid {
+				s.mark(key.agent, key.audience, "unavailable")
+			} else {
+				s.mark(key.agent, key.audience, "")
+			}
+		}
+	}()
 	providers, ok := kernel.Lookup[*llm.Registry](s.c, llm.ServiceKey)
 	if !ok {
 		return
@@ -116,7 +140,7 @@ func (s *personalService) classify(parent context.Context, j classification) {
 	}
 	text := strings.TrimSpace(resp.Message.Text())
 	text = strings.TrimSuffix(strings.TrimPrefix(text, "```json"), "```")
-	if len(text) > 4096 || json.Unmarshal([]byte(text), &choices) != nil || len(choices) == 0 || len(choices) > 4 {
+	if len(text) > 4096 || json.Unmarshal([]byte(text), &choices) != nil || choices == nil || len(choices) > 4 {
 		return
 	}
 	s.mu.Lock()
@@ -125,6 +149,7 @@ func (s *personalService) classify(parent context.Context, j classification) {
 	if !ok {
 		return
 	}
+	valid := len(choices) == 0
 	changed := false
 	for _, choice := range choices {
 		if choice.Index == nil || *choice.Index < 0 || *choice.Index >= len(j.lines) {
@@ -135,6 +160,7 @@ func (s *personalService) classify(parent context.Context, j classification) {
 		default:
 			continue
 		}
+		valid = true
 		item := personalItem{ID: session.NewID("pm"), Kind: choice.Kind, Text: j.lines[*choice.Index], Source: "assisted", Input: in.ID, Session: in.Session, Scope: j.scope, Saved: time.Now().UTC()}
 		if personalSlot(item) != "" {
 			continue
@@ -143,9 +169,12 @@ func (s *personalService) classify(parent context.Context, j classification) {
 	}
 	if changed {
 		if err := s.write(in.Agent, in.Personal, f); err != nil {
+			s.mark(in.Agent, in.Personal, "writeFailed")
 			s.c.Log().Warn("personal classification save failed", "err", err)
 			return
 		}
-		personalChanged.Emit(s.c, struct{}{})
+		s.mark(in.Agent, in.Personal, "saved")
+	} else if valid && s.health[shelfKey{in.Agent, in.Personal}].pending == in.ID {
+		s.mark(in.Agent, in.Personal, "unchanged")
 	}
 }

@@ -17,6 +17,7 @@ import (
 var personalChanged = kernel.NewEmit[struct{}]("memory/personal-changed")
 
 type personalShelf struct {
+	Status   string         `json:"status,omitempty"`
 	Primary  bool           `json:"primary,omitempty"`
 	Shared   bool           `json:"shared"`
 	Agent    string         `json:"agent"`
@@ -161,12 +162,19 @@ func (s *personalService) shelves(c *kernel.Context, device, onlyAgent string, c
 				return nil, gateway.Conflict("agent changed")
 			}
 			if err := s.write(a.ID(), key, f); err != nil {
+				s.mark(a.ID(), key, "writeFailed")
 				return nil, err
 			}
+			delete(s.health, shelfKey{a.ID(), key})
 			f.Revision++
 			changed = true
 		}
-		result = append(result, personalShelf{Primary: sp.Primary, Shared: s.sharedDesktop(a), Agent: sp.ID, Team: sp.TeamID(), Name: sp.Name, Paused: f.Paused, Assist: f.Assist, Revision: f.Revision, Items: f.Items})
+		shared := s.sharedDesktop(a)
+		status := ""
+		if !shared && !f.Paused {
+			status = s.health[shelfKey{a.ID(), key}].status
+		}
+		result = append(result, personalShelf{Status: status, Primary: sp.Primary, Shared: shared, Agent: sp.ID, Team: sp.TeamID(), Name: sp.Name, Paused: f.Paused, Assist: f.Assist, Revision: f.Revision, Items: f.Items})
 	}
 	if change != nil && !changed {
 		return nil, gateway.NotFound()

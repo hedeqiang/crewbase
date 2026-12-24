@@ -54,6 +54,7 @@ type personalService struct {
 	root   string
 	mu     sync.Mutex
 	jobs   chan classification
+	health map[shelfKey]memoryHealth
 	// Extractive suggestions for the current private input, never saved
 	// until that turn completes and the privacy fence is checked again.
 	suggested map[string][]personalItem
@@ -73,6 +74,11 @@ var PersonalPlugin = kernel.Register(kernel.Spec{
 		agent.Deleted.Listen(c, func(id string) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
+			for k := range s.health {
+				if k.agent == id {
+					delete(s.health, k)
+				}
+			}
 			if err := os.RemoveAll(s.dir(id)); err != nil {
 				c.Log().Warn("personal memory cleanup failed", "err", err)
 			}
@@ -285,6 +291,7 @@ func (s *personalService) learn(in agent.Input, agentID, sid string, notes []per
 	}
 	if !changed && len(candidates) == 0 && f.Assist && len(f.Items) < maxPersonalItems {
 		s.queueClassification(in, f.Revision)
+		return
 	}
 	for _, candidate := range candidates {
 		item := personalItem{ID: session.NewID("pm"), Kind: candidate.Kind, Text: candidate.Text, Source: "automatic", Input: in.ID, Session: in.Session, Scope: s.agents.ConversationScope(in.Agent, in.Session), Saved: now, Due: candidate.Due}
@@ -298,12 +305,15 @@ func (s *personalService) learn(in agent.Input, agentID, sid string, notes []per
 	}
 	if changed {
 		if err := s.write(in.Agent, key, f); err != nil {
+			s.mark(in.Agent, key, "writeFailed")
 			s.c.Log().Warn("personal memory write failed", "err", err)
 			return
 		}
-		if strings.HasPrefix(key, "desktop:") {
-			personalChanged.Emit(s.c, struct{}{})
-		}
+		s.mark(in.Agent, key, "saved")
+	} else if len(f.Items) >= maxPersonalItems {
+		s.mark(in.Agent, key, "full")
+	} else {
+		s.mark(in.Agent, key, "unchanged")
 	}
 }
 

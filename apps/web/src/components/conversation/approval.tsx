@@ -1,3 +1,4 @@
+import { approvalKey } from "../../lib/approvalIdentity";
 import "../../styles/19-elicit.css";
 import { Suspense } from "react";
 import { lazyRetry } from "../../lib/chunks";
@@ -28,8 +29,10 @@ function approvalWhy(req: { category?: string; reason?: string; asked?: string }
 }
 
 export function ApprovalCard({ it, agent }: { it: Extract<FeedItem, { k: "approval" }>; agent?: AgentView }) {
-  const pending = useStore((s) => s.approvals.some((a) => a.callId === it.req.callId));
-  const req = useStore((s) => s.approvals.find((a) => a.callId === it.req.callId)) ?? it.req;
+  const key = approvalKey(it.req);
+  const live = useStore((s) => s.approvals.find((a) => a.callId === it.req.callId && approvalKey(a) === key));
+  const pending = !!live && !it.decided;
+  const req = live ?? it.req;
   const name = agent?.name ?? it.req.agent;
   const summary = it.req.summary || it.req.tool;
   // a long summary (a handover brief with a list of requirements) is known
