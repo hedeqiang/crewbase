@@ -134,6 +134,7 @@ func (h *handlers) routes() []gateway.Route {
 		{Method: "GET", Path: "/api/agents/{id}", Devices: mobile, Handle: h.getAgentView},
 		{Method: "PATCH", Path: "/api/agents/{id}", Validate: h.validatePatchAgent, Handle: h.patchAgent},
 		{Method: "DELETE", Path: "/api/agents/{id}", Handle: h.deleteAgent},
+		{Method: "POST", Path: "/api/agents/{id}/clear-session", Handle: h.clearSession},
 		{Method: "POST", Path: "/api/agents/{id}/messages", Devices: mobile, Validate: h.validateSend, Handle: h.sendMessage},
 		{Method: "POST", Path: "/api/agents/{id}/resend", Devices: mobile, Validate: h.validateResend, Handle: h.resend},
 	}

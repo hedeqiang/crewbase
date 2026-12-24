@@ -162,9 +162,9 @@ func TestPublishEncodesOnceAndFilters(t *testing.T) {
 		calls.Add(1)
 		return dev == "admin" || e.Keys.Team == "pub"
 	})
-	admin1, admin2 := h.subscribe("admin"), h.subscribe("admin")
-	bob := h.subscribe("bob")
-	cat := h.subscribe("cat")
+	admin1, admin2 := h.subscribeDevice("admin", false), h.subscribeDevice("admin", false)
+	bob := h.subscribeDevice("bob", false)
+	cat := h.subscribeDevice("cat", false)
 	h.Publish("team.x", countingPayload{n: &n, Team: "secret"})
 	h.Publish("team.x", countingPayload{n: &n, Team: "pub"})
 	if n.Load() != 2 {
@@ -201,8 +201,8 @@ func TestPublishEncodesOnceAndFilters(t *testing.T) {
 
 func TestPublishDropsSlowSubscriberWithoutBlocking(t *testing.T) {
 	h := NewHub()
-	slow := h.subscribe("slow")
-	fast := h.subscribe("fast")
+	slow := h.subscribeDevice("slow", false)
+	fast := h.subscribeDevice("fast", false)
 	got := make(chan int, 2*subQueue)
 	done := make(chan struct{})
 	go func() {
@@ -274,7 +274,7 @@ func TestHubSubscribeDropConcurrentWithPublish(t *testing.T) {
 		}()
 	}
 	for i := 0; i < 200; i++ {
-		s := h.subscribe(fmt.Sprint("d", i%3))
+		s := h.subscribeDevice(fmt.Sprint("d", i%3), false)
 		if i%2 == 0 {
 			h.kick(s.deviceID)
 		} else {
@@ -397,7 +397,7 @@ func benchPublish(b *testing.B, subs int, payload any) {
 		if i%4 == 0 {
 			dev = fmt.Sprint("admin", i)
 		}
-		s := h.subscribe(dev)
+		s := h.subscribeDevice(dev, false)
 		wg.Add(1)
 		go func() { // the SSE writer's share of the work: write the frame
 			defer wg.Done()

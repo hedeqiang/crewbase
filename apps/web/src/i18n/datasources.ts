@@ -208,7 +208,7 @@ export default [
   ["ds.playSlsPh", "输入 SLS 检索或分析语句，如：status >= 500 | SELECT service, count(*) AS cnt GROUP BY service", "Enter SLS query or SQL, e.g. status >= 500 | SELECT service, count(*) AS cnt GROUP BY service"],
   ["ds.playInsertTable", "填入 {name} 预览", "Insert {name} preview"],
   ["ds.playSample", "填入示例", "Insert Sample"],
-  ["ds.res.inspect", "查看原始结果（{n}）", "View results ({n})"],
+  ["ds.res.inspect", "查看原始结果", "View raw results"],
   ["ds.res.enlarge", "放大查看", "Open in large view"],
   ["ds.res.find", "搜索标题、数据源、字段或语句", "Search titles, sources, columns or queries"],
   ["ds.res.clearQuery", "清除查询搜索", "Clear query search"],

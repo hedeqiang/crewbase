@@ -88,6 +88,26 @@ type listOut struct {
 	Stats *library.Stats `json:"stats"`
 }
 
+func TestLibraryOrderBeforePaging(t *testing.T) {
+	base, _, _ := start(t)
+	url := base + "/api/library?team=default"
+	for _, name := range []string{"b.md", "longer.md", "A.md"} {
+		if c := call(t, "POST", url+"&name="+name, []byte(name), nil); c != 200 {
+			t.Fatal(c)
+		}
+	}
+	for _, test := range []struct{ query, want string }{
+		{"name", "A.md"}, {"name&offset=1", "b.md"}, {"-name", "longer.md"},
+		{"-size", "longer.md"}, {"updated", "b.md"}, {"unknown", "A.md"},
+	} {
+		var out listOut
+		call(t, "GET", url+"&folder=docs&limit=1&order="+test.query, nil, &out)
+		if len(out.Items) != 1 || out.Items[0].Name != test.want {
+			t.Fatalf("order %s: %+v", test.query, out.Items)
+		}
+	}
+}
+
 func TestLibraryAPI(t *testing.T) {
 	base, root, _ := start(t)
 	if c := call(t, "POST", base+"/api/agents", []byte(`{"name":"Kai"}`), nil); c != 200 {
@@ -131,6 +151,17 @@ func TestLibraryAPI(t *testing.T) {
 	call(t, "GET", fmt.Sprintf("%s/api/library/%d/text?team=default", base, up.ID), nil, &tx)
 	if !strings.Contains(tx.Text, "Revenue grew") {
 		t.Fatalf("text %q", tx.Text)
+	}
+	for _, preview := range []bool{true, false} {
+		query := "/api/library?team=default&folder=inbox"
+		if preview {
+			query += "&preview=1"
+		}
+		var grid listOut
+		call(t, "GET", base+query, nil, &grid)
+		if len(grid.Items) != 1 || strings.Contains(grid.Items[0].Preview, "Revenue grew") != preview || strings.Contains(grid.Items[0].Preview, "report.md") {
+			t.Fatalf("preview=%t: %+v", preview, grid.Items)
+		}
 	}
 	var raw []byte
 	if c := call(t, "GET", fmt.Sprintf("%s/api/library/%d/raw?team=default", base, up.ID), nil, &raw); c != 200 || !bytes.HasPrefix(raw, []byte("# Q3")) {

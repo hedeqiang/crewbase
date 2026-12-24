@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
 
+	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -48,7 +50,7 @@ func (h *handlers) validateSessionEvents(r *gateway.Request) error {
 // sessionEvents returns a session's meta and its events after since.
 func (h *handlers) sessionEvents(_ context.Context, r *gateway.Request) (any, error) {
 	ss, err := h.sessions.Get(r.Params["id"])
-	if err != nil {
+	if err != nil || ss.Meta().Deleted {
 		return nil, gateway.NotFound()
 	}
 	since, _ := strconv.ParseInt(r.HTTP.URL.Query().Get("since"), 10, 64)
@@ -60,6 +62,33 @@ func (h *handlers) sessionEvents(_ context.Context, r *gateway.Request) (any, er
 		evs = []session.Event{}
 	}
 	return map[string]any{"meta": ss.Meta(), "events": evs}, nil
+}
+
+func (h *handlers) clearSession(_ context.Context, r *gateway.Request) (any, error) {
+	a, err := h.getAgent(r)
+	if err != nil {
+		return nil, err
+	}
+	var b struct {
+		Session string `json:"session"`
+	}
+	if err := r.Decode(&b); err != nil || b.Session == "" {
+		return nil, gateway.BadRequest("session is required")
+	}
+	if a.Spec().Session != b.Session || !h.reachable(r, b.Session) {
+		return nil, gateway.NotFound()
+	}
+	ss, err := a.ClearConversation(b.Session)
+	switch {
+	case errors.Is(err, agent.ErrConversationBusy):
+		return nil, &gateway.Error{Status: 409, Code: "conversation_busy", Message: err.Error()}
+	case errors.Is(err, agent.ErrConversationChanged):
+		return nil, gateway.Conflict("%v", err)
+	case err != nil:
+		return nil, err
+	}
+	h.ssh.CloseMatching(a.ID(), b.Session)
+	return ss.Meta(), nil
 }
 
 // forkSession copies a session up to a seq into a new one.

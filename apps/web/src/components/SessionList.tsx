@@ -609,7 +609,7 @@ export function SessionList() {
       <div className="lfoot">
         <button className="mebtn" type="button" ref={me.ref} onClick={me.toggle} aria-haspopup="menu" aria-expanded={me.open}>
           <span className="mewrap">
-            <MeAvatar size={28} label={Array.from(myName(profile))[0]} />
+            <MeAvatar size={28} />
             {dnd && (
               <span className="moon" title={t("me.dndUntil", { time: hhmm(profile.dndUntil) })}>
                 <Moon size={9} />
@@ -769,7 +769,7 @@ function MeMenu({ close, profile }: { close: () => void; profile: Profile }) {
   return (
     <>
       <div className="mehead">
-        <MeAvatar size={36} label={Array.from(myName(profile))[0]} />
+        <MeAvatar size={36} />
         <div className="g">
           {editing ? (
             <input

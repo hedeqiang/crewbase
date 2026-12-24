@@ -118,6 +118,9 @@ func (s *Service) usage(agentID, sessionID string) (Breakdown, []*Item, error) {
 	if err != nil {
 		return Breakdown{}, nil, err
 	}
+	if ss.Meta().Deleted {
+		return Breakdown{}, nil, fmt.Errorf("session %s is deleted", sessionID)
+	}
 	events := ss.View() // read-only: no copy of the whole history
 	ctx := context.Background()
 	ref := s.currentModel(a, events)
@@ -363,6 +366,9 @@ func (s *Service) CompactNow(ctx context.Context, agentID, sessionID string) (Re
 	ss, err := s.agents.Sessions().Get(sessionID)
 	if err != nil {
 		return Result{}, err
+	}
+	if ss.Meta().Deleted {
+		return Result{}, fmt.Errorf("session %s is deleted", sessionID)
 	}
 	return s.compact(ctx, a, ss, s.currentModel(a, ss.View()), "manual")
 }

@@ -40,7 +40,9 @@ func (h *handlers) search(ctx context.Context, r *gateway.Request) (any, error) 
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	var ids []string
 	for _, m := range h.sessions.List() {
-		ids = append(ids, m.ID)
+		if !m.Deleted {
+			ids = append(ids, m.ID)
+		}
 	}
 	hits, err := searchSessions(ctx, h.sessions, ids, q.Get("q"), h.visibleTo(r), limit)
 	if err != nil {
@@ -57,7 +59,7 @@ func (h *handlers) sessionSummaries(ctx context.Context, r *gateway.Request) (an
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !visible(m.ID) {
+		if m.Deleted || !visible(m.ID) {
 			continue
 		}
 		if sum, ok := h.summaries.of(h.sessions, m); ok {
@@ -96,7 +98,13 @@ func (h *handlers) agentContext(_ context.Context, r *gateway.Request) (any, err
 	if err != nil {
 		return nil, err
 	}
-	return cs.Usage(a.ID(), r.HTTP.URL.Query().Get("session"))
+	sid := r.HTTP.URL.Query().Get("session")
+	if sid != "" {
+		if m, err := h.sessions.Meta(sid); err != nil || m.Deleted || !h.visibleTo(r)(sid) {
+			return nil, gateway.NotFound()
+		}
+	}
+	return cs.Usage(a.ID(), sid)
 }
 
 // contextItem is one block of the context map: its content, redacted and capped.

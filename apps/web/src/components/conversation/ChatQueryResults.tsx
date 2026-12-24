@@ -1,5 +1,5 @@
-import { Suspense, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
-import { ChevronDown, Database } from "lucide-react";
+import { Suspense, useId, useLayoutEffect, useRef, useState } from "react";
+import { ChevronDown, Database, Maximize2 } from "lucide-react";
 import { t } from "../../i18n";
 import { lazyRetry } from "../../lib/chunks";
 import { querySelection, resultRowsLabel, type QueryCard } from "../../lib/dataResults";
@@ -8,16 +8,11 @@ import { useResultState } from "../results/useResultState";
 
 const QueryBrowser = lazyRetry(() => import("../results/QueryBrowser"));
 
-export interface QueryResultsHandle {
-  inspect: () => void;
-}
-
 /** One summary per turn. Loading the viewer, projecting the rows and rendering
  *  cells are deferred until the first time someone asks to see the result. */
-export function ChatQueryResults({ cards, defaultQuestion, ref }: {
+export function ChatQueryResults({ cards, defaultQuestion }: {
   cards: QueryCard[];
   defaultQuestion?: string;
-  ref?: Ref<QueryResultsHandle>;
 }) {
   const [open, setOpen] = useState(false);
   const [large, setLarge] = useState(false);
@@ -33,7 +28,6 @@ export function ChatQueryResults({ cards, defaultQuestion, ref }: {
     if (next) setSelected(next.card.id);
   }
   const state = useResultState(current?.id ?? "", current?.res);
-  useImperativeHandle(ref, () => ({ inspect: () => setLarge(true) }), []);
 
   // Scroll on explicit expansion only. Switching results must not move
   // the navigation buttons under the user's pointer.
@@ -58,19 +52,23 @@ export function ChatQueryResults({ cards, defaultQuestion, ref }: {
       <button type="button" className="ds-turn-toggle" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen(!open)}>
         {sourceCount === 1 ? <DriverBadge driver={first.driver} size="sm" /> : <Database size={16} />}
         <b>{title}</b>
+        <ChevronDown className="ds-turn-chevron" size={15} aria-hidden />
         {!open && (
           <>
-            <span className="ds-turn-source" title={source}>{source}</span>
+            {source && <span className="ds-turn-source" title={source}>{source}</span>}
             {count === 1 && <span className="ds-res-pill">{resultRowsLabel(first)}</span>}
             {truncated > 0 && <span className="ds-res-pill warn">{count === 1 ? t("ds.res.truncated") : t("ds.res.truncatedCount", { n: truncated })}</span>}
           </>
         )}
-        <ChevronDown className="ds-turn-chevron" size={15} />
+      </button>
+      <button type="button" className="ib ds-turn-enlarge" aria-haspopup="dialog"
+        aria-label={t("ds.res.inspect")} title={t("ds.res.inspect")} onClick={() => setLarge(true)}>
+        <Maximize2 size={15} aria-hidden />
       </button>
       <div id={bodyId} className="ds-turn-body" hidden={!open}>
         {(open || large) && (
           <Suspense fallback={<div className="ds-loading">{t("common.loading")}</div>}>
-            <QueryBrowser count={count} selection={selection} term={term} search={search} select={setSelected} large={large} setLarge={setLarge}
+            <QueryBrowser count={count} selection={selection} term={term} search={search} select={setSelected} large={large} onClose={() => setLarge(false)}
               state={state} defaultQuestion={defaultQuestion} />
           </Suspense>
         )}

@@ -17,7 +17,9 @@ import (
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
+	"github.com/hedeqiang/crewbase/capabilities/notify"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/features/im"
 	"github.com/hedeqiang/crewbase/features/im/imtest"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -76,6 +78,14 @@ type fakeAPI struct {
 	replies [][2]string
 	patches [][2]string
 	seq     int
+	react   func(context.Context, string, string) error
+}
+
+func (f *fakeAPI) AddReaction(ctx context.Context, id, emoji string) error {
+	if f.react == nil {
+		return nil
+	}
+	return f.react(ctx, id, emoji)
 }
 
 func (f *fakeAPI) Create(_ context.Context, chat, _, content string) (string, error) {
@@ -300,11 +310,163 @@ func TestFeishuApprovalAndChat(t *testing.T) {
 		t.Fatalf("%+v", q)
 	}
 	kai.Claim()
+	_, before, approvalEdits := api.snap()
+	if len(before) != 0 {
+		t.Fatalf("unexpected progress message: %v", before)
+	}
 	e.EndTurn(kai, q, "早，今天一切正常")
 	imtest.Eventually(t, func() bool {
 		_, r, p := api.snap()
-		return len(r) == 1 && r[0][0] == in.MessageID && len(p) >= 2 && strings.Contains(p[len(p)-1][1], "今天一切正常")
+		return len(r) == 1 && r[0] == [2]string{in.MessageID, `{"text":"早，今天一切正常"}`} && len(p) == len(approvalEdits)
 	})
+}
+
+func TestFeishuNativeRichReplies(t *testing.T) {
+	for _, tc := range []struct{ body, tag string }{
+		{"**状态**\n- [链接](https://example.com)\n- `code`", "md"},
+		{"| 时间 | 数量 |\n| --- | --- |\n| 今日 | 42 |", "md"},
+		{`引用 <at user_id="all">所有人</at>`, "text"},
+	} {
+		api := &fakeMediaAPI{}
+		tr := feishu.New(nil, feishu.Config{})
+		tr.SetAPI(api)
+		m := im.Message{Chat: "oc_1", Thread: "om_root", ReplyTo: "om_q", Body: tc.body, Agent: "Kai"}
+		if _, err := tr.Post(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		if len(api.replied) != 1 || api.replied[0].msgID != "om_q" || api.replied[0].msgType != "post" {
+			t.Fatalf("expected one native reply on original message, got %+v", api.replied)
+		}
+		var post map[string]struct{ Content [][]map[string]string }
+		if err := json.Unmarshal([]byte(api.replied[0].content), &post); err != nil {
+			t.Fatal(err)
+		}
+		rows := post["zh_cn"].Content
+		if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0]["tag"] != tc.tag || rows[0][0]["text"] != tc.body {
+			t.Fatalf("unexpected post: %s", api.replied[0].content)
+		}
+	}
+}
+
+func TestFeishuNativeLongReply(t *testing.T) {
+	e := imtest.New(t)
+	api, ev := approvalGateway(t, e, "ou_7")
+	a := e.Agent("Kai")
+	in, _ := feishu.Inbound(msgEvent("ou_7", "p2p", "@kai 总结", ""))
+	ev.Message(t.Context(), in)
+	q, ok := a.Claim()
+	if !ok {
+		t.Fatal("expected queued message")
+	}
+	body := strings.Repeat("长", im.MaxRelay+10)
+	e.EndTurn(a, q, body)
+	imtest.Eventually(t, func() bool { _, r, _ := api.snap(); return len(r) >= 2 })
+	created, replies, patches := api.snap()
+	if len(created)+len(patches) != 0 || len(replies) != 2 {
+		t.Fatalf("creates=%d replies=%d patches=%d", len(created), len(replies), len(patches))
+	}
+	for i, part := range im.SplitReply(body, im.MaxRelay, im.MaxRelayParts) {
+		want, _ := json.Marshal(map[string]string{"text": part})
+		if replies[i] != [2]string{in.MessageID, string(want)} {
+			t.Fatalf("part %d was not a native text reply to the original message", i+1)
+		}
+	}
+}
+
+func TestFeishuNotificationFormats(t *testing.T) {
+	e := imtest.New(t)
+	api, _ := approvalGateway(t, e, "ou_7")
+	for _, kind := range []string{notify.KindTaskDone, notify.KindBrief} {
+		n := notify.Notification{Kind: kind, Title: "今日进度", Body: "已完成 42 项"}
+		if err := e.Notify.SendTo(t.Context(), "feishu", n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, _, _ := api.snap()
+	if len(c) != 2 || c[0] != `{"text":"今日进度\n已完成 42 项"}` || !strings.Contains(c[1], `"header"`) {
+		t.Fatalf("expected a native notification and a report card, got %v", c)
+	}
+}
+
+func TestFeishuThreadProgress(t *testing.T) {
+	e := imtest.New(t)
+	api, ev := approvalGateway(t, e, "ou_7")
+	a := e.Agent("Kai")
+	events := make(chan [2]string, 8)
+	release := make(chan struct{})
+	api.react = func(ctx context.Context, id, emoji string) error {
+		if emoji == "OnIt" {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		events <- [2]string{id, emoji}
+		return nil
+	}
+	in, ok := feishu.Inbound(msgEvent("ou_7", "group", "@_user_1 @kai 查下状态", "om_parent",
+		&larkim.MentionEvent{Key: sp("@_user_1"), MentionedType: sp("bot")}))
+	if !ok {
+		t.Fatal("missing inbound")
+	}
+	ev.Message(t.Context(), in)
+	ev.Message(t.Context(), in) // redelivery
+	q, ok := a.Claim()
+	if !ok || len(a.Queue()) != 0 {
+		t.Fatal("expected one queued message")
+	}
+	if _, replies, patches := api.snap(); len(replies)+len(patches) != 0 {
+		t.Fatal("posted a placeholder before the answer")
+	}
+	e.EndTurn(a, q, "已查到")
+	// Holding the first reaction must not hold up the actual reply.
+	imtest.Eventually(t, func() bool {
+		_, replies, patches := api.snap()
+		return len(replies) == 1 && len(patches) == 0 && replies[0] == [2]string{in.MessageID, `{"text":"已查到"}`}
+	})
+	close(release)
+	for _, want := range []string{"OnIt", "DONE"} {
+		if got := imtest.Recv(t, events); got != [2]string{in.MessageID, want} {
+			t.Fatalf("reaction = %v, want %s on original message %s", got, want, in.MessageID)
+		}
+	}
+	if !e.Host.Unload("feishu-test") || len(events) != 0 {
+		t.Fatal("unexpected extra reaction")
+	}
+}
+
+func TestFeishuNoFalseCompletion(t *testing.T) {
+	for _, status := range []string{"failed", "cancelled", "completed"} {
+		t.Run(status, func(t *testing.T) {
+			e := imtest.New(t)
+			api, ev := approvalGateway(t, e, "ou_7")
+			a := e.Agent("Kai")
+			events := make(chan [2]string, 4)
+			api.react = func(_ context.Context, id, emoji string) error {
+				events <- [2]string{id, emoji}
+				return fmt.Errorf("reaction permission denied")
+			}
+			ev.Message(t.Context(), im.Inbound{Chat: "oc_1", User: im.User{ID: "ou_8"}, Direct: true, MessageID: "om_denied", Text: "@kai no"})
+			in, _ := feishu.Inbound(msgEvent("ou_7", "p2p", "@kai hello", ""))
+			ev.Message(t.Context(), in)
+			q, ok := a.Claim()
+			if !ok || imtest.Recv(t, events) != [2]string{in.MessageID, "OnIt"} {
+				t.Fatal("missing reaction on authorized message")
+			}
+			// "completed" with no content produces a fallback, not a success.
+			agentloop.TurnEnded.Emit(kernel.For(e.Host, a.ID()), agentloop.TurnEndEvent{
+				Agent: a.ID(), Session: q.Session, Input: q, TurnEnd: agentloop.TurnEnd{Status: status},
+			})
+			imtest.Eventually(t, func() bool {
+				_, replies, patches := api.snap()
+				return len(replies) == 1 && strings.Contains(replies[0][1], `"text":`) && len(patches) == 0
+			})
+			if !e.Host.Unload("feishu-test") || len(events) != 0 {
+				t.Fatal("unexpected reaction for rejected or unfinished work")
+			}
+		})
+	}
 }
 
 // TestSDKAPI exercises the real SDK wrapper against a fake OpenAPI server.
@@ -319,6 +481,23 @@ func TestSDKAPI(t *testing.T) {
 		switch {
 		case strings.Contains(r.URL.Path, "tenant_access_token"):
 			json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "t-abc", "expire": 7200})
+		case r.Method == "POST" && r.URL.Path == "/open-apis/im/v1/messages/om_1/reactions":
+			var body struct {
+				Reaction struct {
+					Emoji string `json:"emoji_type"`
+				} `json:"reaction_type"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			switch body.Reaction.Emoji {
+			case "OnIt":
+				fmt.Fprint(w, `{"code":0,"data":{"reaction_id":"r1"}}`)
+			case "DONE":
+				fmt.Fprint(w, `{"code":231002,"msg":"no permission"}`)
+			default:
+				t.Errorf("unexpected reaction %q", body.Reaction.Emoji)
+			}
 		case r.URL.Path == "/open-apis/im/v1/messages/om_empty/reply":
 			json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{}})
 		case r.URL.Query().Get("receive_id_type") == "open_id":
@@ -337,6 +516,14 @@ func TestSDKAPI(t *testing.T) {
 		return nil
 	}}, kernel.LoadOptions{})
 	api := feishu.NewAPI(g, lark.NewClient("cli_x", "app-secret-xyz", lark.WithOpenBaseUrl(srv.URL)))
+	tr := feishu.New(g, feishu.Config{})
+	tr.SetAPI(api)
+	if err := tr.React(t.Context(), "om_1", im.ReactionWorking); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.React(t.Context(), "om_1", im.ReactionDone); err == nil || !strings.Contains(err.Error(), "231002") {
+		t.Fatalf("reaction error = %v", err)
+	}
 	if id, err := api.Create(context.Background(), "oc_1", "interactive", "{}"); err != nil || id != "om_new" {
 		t.Fatal(id, err)
 	}
@@ -363,20 +550,22 @@ func TestSDKAPI(t *testing.T) {
 }
 
 func TestSDKBriefRequestIDs(t *testing.T) {
-	ids := make(chan string, 5)
+	type request struct {
+		UUID string `json:"uuid"`
+		Type string `json:"msg_type"`
+	}
+	requests := make(chan request, 5)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.Contains(r.URL.Path, "tenant_access_token") {
 			json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "test", "expire": 7200})
 			return
 		}
-		var body struct {
-			UUID string `json:"uuid"`
-		}
+		var body request
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 		}
-		ids <- body.UUID
+		requests <- body
 		json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"message_id": "om_one"}})
 	}))
 	defer srv.Close()
@@ -385,11 +574,16 @@ func TestSDKBriefRequestIDs(t *testing.T) {
 	tr := feishu.New(g, feishu.Config{})
 	tr.SetAPI(feishu.NewAPI(g, lark.NewClient("cli_ids", "fake", lark.WithOpenBaseUrl(srv.URL))))
 	for _, tc := range []struct{ parent, id string }{{"", "daily"}, {"om_parent", "requested"}, {"", "daily"}, {"om_parent", "requested"}, {"", ""}} {
-		if _, err := tr.Post(t.Context(), im.Message{Chat: "oc_one", ReplyTo: tc.parent, RequestID: tc.id, Body: "sample"}); err != nil {
+		m := im.Message{Chat: "oc_one", ReplyTo: tc.parent, RequestID: tc.id, Body: "sample", Report: tc.id != ""}
+		if _, err := tr.Post(t.Context(), m); err != nil {
 			t.Fatal(err)
 		}
-		if got := imtest.Recv(t, (<-chan string)(ids)); got != tc.id {
-			t.Fatalf("got %q want %q", got, tc.id)
+		want := request{tc.id, "interactive"}
+		if !m.Report {
+			want.Type = "text"
+		}
+		if got := imtest.Recv(t, requests); got != want {
+			t.Fatalf("got %+v want %+v", got, want)
 		}
 	}
 }

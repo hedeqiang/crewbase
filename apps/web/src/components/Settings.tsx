@@ -19,7 +19,7 @@ import "../styles/26-hooks.css";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeft } from "lucide-react";
 import { FilterSearch } from "./FilterSearch";
-import { availableSections, sectionKeywords, NAV, SECTION_ICONS } from "./settings/nav";
+import { availableSections, sectionKeywords, settingsSearchTab, NAV, SECTION_ICONS } from "./settings/nav";
 import { Head, Row } from "./settings/Head";
 import { catLabel } from "./settings/labels";
 import { t, type Key } from "../i18n";
@@ -47,7 +47,6 @@ export { useSettingsData } from "./settings/GeneralPage";
 import { Keys } from "./settings/KeysPage";
 import { General } from "./settings/GeneralPage";
 import { Models } from "./settings/ModelsPage";
-import { Approvals } from "./settings/ApprovalsPage";
 import { HooksPage } from "./settings/Hooks";
 
 
@@ -55,7 +54,6 @@ import { HooksPage } from "./settings/Hooks";
 export function Settings() {
   const sec = useStore((s) => s.settings);
   const list = useStore((s) => s.settingsList);
-  const n = useStore((s) => s.approvals.length);
   const nUpd = useStore((s) => s.addonUpdates);
   const docsOn = useStore((s) => !!s.agentDocs);
   const oaOn = useStore((s) => s.openArtifact);
@@ -74,9 +72,9 @@ export function Settings() {
   const ql = q.trim().toLowerCase();
   const sections = availableSections(manage, docsOn, oaOn, adkOn);
   const matches = sections.filter((id) =>
-    !ql || [t(`set.${id}` as Key), ...sectionKeywords(id)].some((word) => word.toLowerCase().includes(ql)));
+    !ql || [t(`set.${id}` as Key), ...sectionKeywords(id, manage)].some((word) => word.toLowerCase().includes(ql)));
   const select = (id: SettingsSection) => {
-    const open = () => setState({ settings: id, settingsList: false });
+    const open = () => setState({ settings: id, settingsList: false, settingsTab: settingsSearchTab(id, ql, manage) });
     if (id === sec) open();
     else leaveEditor(open);
   };
@@ -104,7 +102,6 @@ export function Settings() {
                 <button key={i.id} type="button" aria-current={sec === i.id && !list} onClick={() => select(i.id)}>
                   {i.icon}
                   {t(`set.${i.id}` as Key)}
-                  {i.id === "approvals" && n > 0 && <span className="sn">{n}</span>}
                   {i.id === "market" && nUpd > 0 && <span className="sn upd" title={t("aup.dot", { n: nUpd })}>{nUpd}</span>}
                 </button>
               ))}
@@ -124,7 +121,6 @@ export function Settings() {
         {!manage && <p className="tiernote">{t("tier.mobileNote")}</p>}
         {(sec === "general" || (!manage && !sections.includes(sec))) && <General />}
         {manage && sec === "models" && <Models />}
-        {sec === "approvals" && <Approvals />}
         {manage && sec === "hooks" && <HooksPage />}
         {manage && sec === "webhooks" && <Webhooks />}
         {manage && sec === "datasources" && <DataSourcesPage />}
@@ -144,7 +140,7 @@ export function Settings() {
         {manage && sec === "im" && <Im />}
         {manage && sec === "computer" && <Computer />}
         {manage && sec === "browser" && <BrowserSettingsPage />}
-        {manage && !["general", "models", "approvals", "hooks", "webhooks", "datasources", "proxy", "git", "market", "docs", "artifacts", "artideck", "profile", "vault", "keys", "notify", "hosts", "team", "teams", "im", "computer", "browser"].includes(sec) && <Soon sec={sec} />}
+        {manage && !["general", "models", "hooks", "webhooks", "datasources", "proxy", "git", "market", "docs", "artifacts", "artideck", "profile", "vault", "keys", "notify", "hosts", "team", "teams", "im", "computer", "browser"].includes(sec) && <Soon sec={sec} />}
       </div>
     </div>
   );

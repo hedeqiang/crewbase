@@ -111,10 +111,10 @@ func TestFeishuInboundImageFileAndPost(t *testing.T) {
 	}
 }
 
-func TestFeishuMediaDownloadUploadAndStreaming(t *testing.T) {
+func TestFeishuMediaDownloadUpload(t *testing.T) {
 	tr := feishu.New(nil, feishu.Config{AppID: "cli_test"})
-	if !tr.SupportsStreaming() {
-		t.Fatal("expected feishu transport to support streaming")
+	if tr.SupportsStreaming() {
+		t.Fatal("native replies must not create a streaming card")
 	}
 
 	fake := &fakeMediaAPI{dlData: []byte("PNGDATA"), dlMime: "image/png"}

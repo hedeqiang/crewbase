@@ -49,25 +49,24 @@
 .ds-res-pill.warn { background: var(--amber-soft); color: var(--amber-text); }
 
 /* Only the summary is mounted until a result is opened. */
-.ds-turn-link { display: inline-flex; align-items: center; gap: 5px; border-radius: var(--r-6); color: var(--accent-text); font-size: var(--fs-12); padding: 1px 6px; }
-.ds-turn-link:hover { background: var(--accent-soft); }
-.ds-turn-cards { container: ds-results / inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; margin-top: 10px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); scroll-margin-block: 12px 56px; }
+.ds-turn-cards { container: ds-results / inline-size; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; margin-top: 10px; border: 1px solid var(--border2); border-radius: var(--r-12); background: var(--surface); scroll-margin-block: 12px 56px; }
 .tlitem .ds-turn-cards { margin: 4px 0 6px 28px; }
 .ds-turn-toggle { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 8px 12px; border-radius: inherit; color: var(--text2); font-size: var(--fs-12); text-align: left; }
-.ds-turn-toggle[aria-expanded="false"] { grid-column: 1 / -1; }
+.ds-turn-enlarge { grid-area: 1 / 3; align-self: start; width: 40px; height: 40px; margin: 2px 3px 0 0; color: var(--muted); }
+.ds-turn-toggle[aria-expanded="false"] { grid-column: 1 / 3; padding-right: 6px; }
 .ds-turn-toggle:hover { background: var(--hover); }
 .ds-turn-toggle b { font-size: var(--fs-13); font-weight: 600; color: var(--text); white-space: nowrap; }
-.ds-turn-source { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+.ds-turn-source { margin-left: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
 .ds-turn-toggle .ds-res-pill { flex: none; }
-.ds-turn-chevron { margin-left: auto; color: var(--muted); }
+.ds-turn-chevron { flex: none; color: var(--muted); }
 .ds-turn-toggle[aria-expanded="true"] .ds-turn-chevron { transform: rotate(180deg); }
 .ds-turn-body:not([hidden]) { display: contents; }
 .ds-loading { grid-column: 1 / -1; min-height: 120px; display: grid; place-items: center; font-size: var(--fs-13); color: var(--muted); }
 /* Reserve the same extent for every preview in a group. Even the last
    reply in a bottom-aligned feed keeps its navigation in place. */
 .ds-turn-cards.multi .ds-turn-body > :is(.ds-res, .ds-loading) { height: clamp(292px, 44dvh, 354px); }
-@container ds-results (max-width: 520px) {
-  .ds-turn-toggle { flex-wrap: wrap; gap: 4px 6px; padding: 8px 10px; grid-column: 1 / -1; }
+@container ds-results (max-width: 420px) {
+  .ds-turn-toggle { grid-column: 1 / 3; flex-wrap: wrap; gap: 4px 6px; padding: 8px 10px; }
   .ds-turn-source { order: 1; width: 100%; padding-left: 30px; }
   .ds-turn-cards.multi .ds-turn-body > :is(.ds-res, .ds-loading) { height: clamp(308px, 51dvh, 430px); }
 }

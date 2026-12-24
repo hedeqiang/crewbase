@@ -67,10 +67,6 @@ func candidateInput(text string) bool {
 	return len(text) <= 4096 && !optOut.MatchString(text) && !personalQuestion.MatchString(text) && !sharedRequest.MatchString(text) && !strings.ContainsAny(text, "{}[]`<>?？") && !privateMaterial.MatchString(businessToken.ReplaceAllString(text, "asset")) && !injection.MatchString(text) && !strings.Contains(text, redact.Placeholder) && redact.Redact(text) == text
 }
 
-func extractPersonal(text string, now time.Time) []personalItem {
-	return extractNotes(text, now, false)
-}
-
 func extractNotes(text string, now time.Time, primary bool) []personalItem {
 	text = strings.TrimSpace(text)
 	if !candidateInput(text) {

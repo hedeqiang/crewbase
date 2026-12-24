@@ -27,9 +27,8 @@ type MediaAPI interface {
 	UploadFile(ctx context.Context, fileType, fileName string, data []byte) (string, error)
 }
 
-// SupportsStreaming implements im.StreamingTransport: Feishu replies are
-// interactive cards that can be progressively patched as tokens stream.
-func (t *Transport) SupportsStreaming() bool { return true }
+// Native chat replies are sent once. Only approval cards need patching.
+func (t *Transport) SupportsStreaming() bool { return false }
 
 // Download implements im.MediaTransport.
 func (t *Transport) Download(ctx context.Context, messageID string, att im.Attachment) ([]byte, string, error) {

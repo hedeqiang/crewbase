@@ -6,8 +6,7 @@
 .ds-choose span { flex: 1; }
 .ds-choose span, .ds-only-title, .ds-res-meta b, .ds-res-meta .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ds-counter { font-size: var(--fs-12); color: var(--muted); font-variant-numeric: tabular-nums; margin: 0 5px; white-space: nowrap; }
-.ds-enlarge { color: var(--accent-text); }
-@container ds-results (max-width: 520px) {
+@container ds-results (max-width: 420px) {
   .ds-turn-nav { grid-column: 1 / -1; padding-top: 0; gap: 1px; }
   .ds-turn-nav .ib { width: 34px; height: 36px; }
   .ds-counter { margin: 0 4px; }

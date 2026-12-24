@@ -98,9 +98,6 @@ func (h *Hub) list() []*subscriber {
 	return nil
 }
 
-func (h *Hub) subscribe(deviceID string) *subscriber {
-	return h.subscribeDevice(deviceID, false)
-}
 func (h *Hub) subscribeDevice(deviceID string, desktop bool) *subscriber {
 	s := &subscriber{desktop: desktop, deviceID: deviceID, q: make(chan []byte, subQueue), gone: make(chan struct{})}
 	h.mu.Lock()

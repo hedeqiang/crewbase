@@ -18,7 +18,7 @@ import (
 // APIPlugin is the 文档库 page's API. Every route takes ?team= (the teams
 // guard checks it; items of other teams are not found):
 //
-//	GET    /api/library?q=&folder=&source=&tag=&limit=&offset=  {items, stats (first page)}
+//	GET    /api/library?q=&folder=&source=&tag=&order=&preview=&limit=&offset=  {items, stats (first page)}
 //	POST   /api/library?name=&folder=                          raw body → item (the person adds a file)
 //	GET    /api/library/{id}                                   {item, versions}
 //	GET    /api/library/{id}/raw?version=                      the file (or an earlier version)
@@ -78,10 +78,12 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				offset, _ := strconv.Atoi(q.Get("offset"))
 				out := map[string]any{}
 				if text := strings.TrimSpace(q.Get("q")); text != "" {
-					hits, err := s.Search(ctx, v, text, max(limit, 100))
+					// Search treats values above its maximum of 50 as the
+					// default of 10. A library page should get the full set.
+					hits, err := s.Search(ctx, v, text, min(limit, 50))
 					// nothing for the whole: each word on its own (流失 churn, …)
 					if err == nil && len(hits) == 0 && len(strings.Fields(text)) > 1 {
-						hits, err = s.SearchMany(ctx, v, strings.Fields(text), max(limit, 100))
+						hits, err = s.SearchMany(ctx, v, strings.Fields(text), min(limit, 50))
 					}
 					if err != nil {
 						return nil, err
@@ -96,7 +98,10 @@ var APIPlugin = kernel.Register(kernel.Spec{
 					}
 					out["items"] = keep
 				} else {
-					items, err := s.List(v, ListOptions{Folder: q.Get("folder"), Source: q.Get("source"), Tag: q.Get("tag"), Limit: limit, Offset: offset})
+					items, err := s.List(v, ListOptions{
+						Folder: q.Get("folder"), Source: q.Get("source"), Tag: q.Get("tag"),
+						Order: q.Get("order"), Preview: q.Get("preview") == "1", Limit: limit, Offset: offset,
+					})
 					if err != nil {
 						return nil, err
 					}

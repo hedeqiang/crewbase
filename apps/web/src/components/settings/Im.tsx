@@ -871,6 +871,7 @@ function ConnectDialog({ p, g, taken, onClose, onSaved }: { p: ImPlatform; g?: I
                   <span className="g">
                     <b>{t("imx.relay")}</b>
                     <span>{t("imx.relayDesc")}</span>
+                    {p.id === "feishu" && relay && <span>{t("imx.feishuReactions")}</span>}
                   </span>
                   <Switch disabled={briefOnly} checked={relay} aria-label={t("imx.relay")} onToggle={() => setRelay(!relay)} />
                 </label>

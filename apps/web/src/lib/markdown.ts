@@ -350,8 +350,6 @@ export function topLevelBlocks(text: string): TopBlock[] {
   return ranges.map(([a, b]) => ({ src: rawLines.slice(a, b).join("\n"), start: offsets[a], sealed: a < rawLines.length - 1 }));
 }
 
-export const topLevelSlices = (text: string): string[] => topLevelBlocks(text).map((b) => b.src);
-
 export function parseMarkdown(text: string): Block[] {
   return parseBlocks(toLines(text));
 }

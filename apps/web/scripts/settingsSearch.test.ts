@@ -8,6 +8,7 @@ test("settings keywords cover visible control names in both languages", () => {
     const labels = catalog(lang);
     const controls = {
       "set.kw.general": ["set.appearance", "set.bubbles", "set.linkCards", "set.suggest", "mode.sandbox", "mode.ask", "set.defaultModels", "set.license"],
+      "set.kw.agentPermissions": ["set.agentPermissions", "appr.always", "set.revoke"],
       "set.kw.models": ["set.providers", "set.routing", "mcat.tab", "set.addProvider"],
       "set.kw.notify": ["nt.when"],
     } as const;

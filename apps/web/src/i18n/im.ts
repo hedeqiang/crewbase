@@ -172,6 +172,7 @@ export default [
   ["imx.listenHelp", "选一个 Agent 旁听这个群：允许名单里的人发的消息会先按关键词和频率筛一遍，再由 Agent 判断要不要接话；没把握就不说话。旁听时只读，不会改文件或跑命令。", "Pick an agent to listen in on this group: messages from allowed people are filtered by keywords and rate first, then the agent decides whether to speak up, and stays quiet when unsure. Listening is read-only: no file edits or commands."],
   ["imx.relay", "回复回传", "Relay replies"],
   ["imx.relayDesc", "在群里回复 Agent 的消息，会作为新消息交给同一个 Agent 和对话", "Replying to an agent's message in the chat sends it to the same agent and conversation"],
+  ["imx.feishuReactions", "机器人会在原消息上标记「在做了」和「完成」。需开通 im:message 或 im:message.reactions:write_only。", "The bot marks the original message with Working on it and Done. Requires im:message or im:message.reactions:write_only."],
   ["imx.approvals", "在群里处理审批", "Approvals in the chat"],
   ["imx.approvalsDesc", "收到卡片后，具备审批权限的成员可以操作。", "Members with approval rights can act on cards."],
   ["imx.save", "保存并连接", "Save and connect"],

@@ -8,56 +8,69 @@ import (
 	"github.com/hedeqiang/crewbase/core/session"
 )
 
-// the cached, incremental row matches one computed from the whole log
-func TestSummaryCacheMatchesFullComputation(t *testing.T) {
-	dir := t.TempDir()
-	st, _ := session.NewStore(nil, dir)
+func TestSessionSummaryUpdates(t *testing.T) {
+	st, _ := session.NewStore(nil, t.TempDir())
 	defer st.Close()
 	ss, _ := st.Create(session.Meta{Kind: "agent", Title: "t"})
+	m, _ := st.Meta(ss.ID())
 	c := newSummaryCache()
-	say := func(agent, text string) {
-		ss.Append(session.TypeAssistantMessage, agent, session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, text)})
+	say := func(agent, text string) *LastLine {
+		e := ss.MustAppend(session.TypeAssistantMessage, agent, session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, text)})
+		return &LastLine{Type: e.Type, Text: text, Agent: agent, Time: e.Time}
 	}
-	check := func(step string) {
+	check := func(step string, last *LastLine, read int64, unread int) {
 		t.Helper()
-		m, _ := st.Meta(ss.ID())
 		got, ok := c.of(st, m)
 		if !ok {
 			t.Fatalf("%s: row left out", step)
 		}
 		evs := ss.Events()
-		read := readSeq(ss)
-		want := SessionSummary{Meta: m, Updated: evs[len(evs)-1].Time, Last: lastLine(ss), Events: int64(len(evs)), Read: read, Unread: unread(ss, read)}
+		want := SessionSummary{Meta: m, Updated: evs[len(evs)-1].Time, Last: last, Events: int64(len(evs)), Read: read, Unread: unread}
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("%s:\n got %+v\nwant %+v", step, got, want)
+			t.Fatalf("%s: got %+v (last %+v), want %+v (last %+v)", step, got, got.Last, want, last)
 		}
 	}
-	check("empty")
-	ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "hi", To: "kai"})
-	ss.Append(session.TypeTurnStart, "kai", map[string]any{})
-	say("kai", "hello")
-	check("first turn")
-	ss.Append(session.TypeTurnStart, "kai", map[string]any{})
-	say("kai", "one")
-	say("kai", "two")
-	ss.Append(session.TypeUserMessage, "", session.UserMessage{Text: "beat", From: "heartbeat"})
-	check("more")
-	markRead(ss, 5)
-	check("read moved")
+
+	start := ss.LastSeq()
+	check("empty", nil, start, 0)
+	ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{Text: "hi", To: "kai"})
+	ss.MustAppend(session.TypeTurnStart, "kai", nil)
+	first := say("kai", "hello")
+	check("first reply", first, start, 1)
+	second := ss.MustAppend(session.TypeTurnStart, "kai", nil)
+	say("kai", "working on it")
+	last := say("kai", "two")
+	ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{Text: "beat", From: "heartbeat"})
+	check("one unread per turn", last, start, 2)
+	markRead(ss, second.Seq)
+	check("read first reply", last, second.Seq, 1)
+	ss.MustAppend(session.TypeTurnStart, "kai", nil)
 	say("kai", "NO_NUDGE")
-	check("quiet")
+	check("quiet heartbeat", last, second.Seq, 1)
+
 	st.SetMaxResident(1)
 	other, _ := st.Create(session.Meta{Kind: "agent"})
-	_ = other.Events() // ss is no longer resident: rows come from the log on disk
-	say("mia", "three")
-	check("streamed")
+	_ = other.Events()
+	last = say("mia", "three")
+	check("from disk", last, second.Seq, 2)
+	end := ss.LastSeq()
+	if markRead(ss, end+1) != end || markRead(ss, start) != end {
+		t.Fatal("read position must stop at the last event and never go back")
+	}
+	check("caught up", last, end, 0)
+}
 
+func TestChannelSummaryVisibility(t *testing.T) {
+	st, _ := session.NewStore(nil, t.TempDir())
+	defer st.Close()
 	ch, _ := st.Create(session.Meta{Kind: "channel"})
 	m, _ := st.Meta(ch.ID())
-	if _, ok := c.of(st, m); !ok {
-		t.Fatal("channel left out")
+	c := newSummaryCache()
+	ch.MustAppend(session.TypeAssistantMessage, "kai", session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "hello")})
+	if row, ok := c.of(st, m); !ok || row.Read != ch.LastSeq() || row.Unread != 0 {
+		t.Fatalf("channel without a read marker should start caught up: %+v", row)
 	}
-	ch.Append("channel/state", "", map[string]string{"state": "deleted"})
+	ch.MustAppend("channel/state", "", map[string]string{"state": "deleted"})
 	if _, ok := c.of(st, m); ok {
 		t.Fatal("deleted channel listed")
 	}

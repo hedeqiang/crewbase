@@ -85,6 +85,7 @@ type Message struct {
 	ReplyTo     string
 	Title       string
 	Body        string
+	Report      bool   // a published brief or report, independent of its text formatting
 	Agent       string // agent display name, shown as context
 	Footer      string // status line, e.g. "已批准 · Ada"
 	Buttons     []Button
@@ -196,6 +197,18 @@ type MediaTransport interface {
 type StreamingTransport interface {
 	SupportsStreaming() bool
 }
+
+// ReactionTransport adds progress markers to the user's original message.
+type ReactionTransport interface {
+	React(ctx context.Context, messageID string, reaction Reaction) error
+}
+
+type Reaction string
+
+const (
+	ReactionWorking Reaction = "working"
+	ReactionDone    Reaction = "done"
+)
 
 // ---------------------------------------------------------------- config
 
@@ -426,6 +439,8 @@ type Gateway struct {
 	listenLim   *rate.Limiter
 	// active chat turns (input id → start), for the chat norm
 	chatInputs map[string]time.Time
+	// Pending reactions, keyed by the original message ID.
+	reacting map[string]chan struct{}
 	// progressive streaming cards keyed by input ID and active agent+session
 	streamsByInput  map[string]*streamCard
 	streamsByActive map[string]*streamCard
@@ -851,6 +866,38 @@ func (g *Gateway) later(fn func(ctx context.Context)) {
 	g.afterEdit(nil, fn)
 }
 
+// Reactions are best effort. A fast reply must not put "done" before
+// "working", but neither request should hold up the model or the reply.
+func (g *Gateway) react(id string, reaction Reaction) {
+	t, ok := g.t.(ReactionTransport)
+	if !ok || !g.cfg.RelayReplies || id == "" {
+		return
+	}
+	done := make(chan struct{})
+	g.mu.Lock()
+	if g.reacting == nil {
+		g.reacting = make(map[string]chan struct{})
+	}
+	previous := g.reacting[id]
+	g.reacting[id] = done
+	g.mu.Unlock()
+	g.afterEdit(previous, func(ctx context.Context) {
+		defer func() {
+			g.mu.Lock()
+			if g.reacting[id] == done {
+				delete(g.reacting, id)
+			}
+			close(done)
+			g.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if err := t.React(ctx, id, reaction); err != nil && g.c.Context().Err() == nil {
+			g.log.Warn("IM reaction failed", "reaction", reaction, "err", g.ScrubErr(err))
+		}
+	})
+}
+
 // Wait for any earlier edit before starting the new request's timeout.
 func (g *Gateway) afterEdit(previous <-chan struct{}, fn func(ctx context.Context)) {
 	g.c.Go(func(ctx context.Context) {
@@ -878,7 +925,7 @@ func (ch channel) Send(ctx context.Context, n notify.Notification) error {
 	if !n.Urgent && g.cfg.QuietHours.Active(g.now()) {
 		return nil
 	}
-	m := Message{Title: n.Title, Body: n.Body, Agent: g.agentName(n.Agent)}
+	m := Message{Title: n.Title, Body: n.Body, Agent: g.agentName(n.Agent), Report: n.Kind == notify.KindBrief}
 	if n.Kind == notify.KindNeedsYou && (n.Agent != "" || n.Session != "") {
 		// A plain reminder can carry the same summary as the approval card.
 		// Keep it in scope even on notification-only gateways.
@@ -1642,17 +1689,22 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	id := session.NewID("in")
 	streaming := !a.Spec().Primary && g.cfg.RelayReplies && g.supportsStreaming()
 	reply.Thread = b.threadFor(in.MessageID)
-	if streaming {
-		reply.Agent = a.Spec().Name
-		reply.Body = "思考中…"
-		reply.Footer = "生成中"
-	} else {
-		reply.Body = "已转给 " + a.Spec().Name
-		if !g.cfg.RelayReplies {
-			reply.Body += "（回复请在桌面查看）"
-		}
-	}
 	ack := func() {
+		g.react(in.MessageID, ReactionWorking)
+		// Feishu acknowledges the original message with a reaction. Keep
+		// the desktop-only notice when no answer will follow in the chat.
+		if streaming {
+			reply.Agent = a.Spec().Name
+			reply.Body = "思考中…"
+			reply.Footer = "生成中"
+		} else if g.provider == "feishu" && g.cfg.RelayReplies {
+			return
+		} else {
+			reply.Body = "已转给 " + a.Spec().Name
+			if !g.cfg.RelayReplies {
+				reply.Body += "（回复请在桌面查看）"
+			}
+		}
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		if ref, err := g.Post(cctx, reply); err == nil {
@@ -1734,7 +1786,7 @@ func (g *Gateway) tag(bindingID, msgID string) string {
 // MaxRelay is the length of one relayed message (runes); longer replies
 // are split at paragraph / line / sentence boundaries into at most
 // MaxRelayParts messages. It stays under the smallest body a transport
-// shows whole (3000: a Slack section, a Feishu card div) with room for what
+// shows whole (3000: a Slack section) with room for what
 // SplitReply adds to a part: a reopened and a closed fence and "（i/n）".
 const (
 	MaxRelay      = 2950
@@ -1837,6 +1889,7 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 	if e.Status == "completed" && !g.cfg.BriefOnly {
 		atts = g.collectTurnAttachments(e.Agent, e.Session, e.Input.ID)
 	}
+	completed := e.Status == "completed" && (text != "" || len(atts) != 0)
 	if text == "" {
 		if len(atts) > 0 {
 			text = "附件已生成。"
@@ -1844,7 +1897,7 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 			text = "本次任务没有返回可发送的内容，请在桌面查看。"
 		}
 	}
-	g.stageDelivery(b, msgID, SplitReply(text, MaxRelay, MaxRelayParts), atts, sc, e.Input)
+	g.stageDelivery(b, msgID, SplitReply(text, MaxRelay, MaxRelayParts), atts, sc, e.Input, completed)
 }
 
 // ChatNorm is added to the system prompt of turns that answer a chat

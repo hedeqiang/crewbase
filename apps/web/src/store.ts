@@ -52,8 +52,7 @@ import { applySuggestion, settleSuggestion, syncSuggestions, type Suggestion, ty
 import { decodeDrafts, draftStorageKey, encodeDrafts } from "./lib/draftStorage";
 
 export type View = "chat" | "newAgent" | "settings" | "desk";
-/** The pages of the 工作台 (the list's foot): used every day, so not in settings.
- *  Approvals stay in settings: the 需要你 pill and ⌘⇧A reach what waits. */
+/** The pages of the 工作台 (the list's foot): used every day, so not in settings. */
 export type DeskPage = "library" | "auto" | "memory" | "achievements";
 /** Built-in tabs, or `ui:<key>` for a plugin's sidebar-right.tab. */
 export type PanelTab = "new" | "task" | "schedule" | "files" | "code" | "terminal" | "preview" | "library" | "docs" | "agent" | `ui:${string}`;
@@ -75,7 +74,6 @@ export type SettingsSection =
   | "datasources"
   | "proxy"
   | "git"
-  | "approvals"
   | "hooks"
   | "hosts"
   | "teams"
@@ -99,7 +97,6 @@ const SETTINGS_SECTIONS: ReadonlySet<string> = new Set<SettingsSection>([
   "datasources",
   "proxy",
   "git",
-  "approvals",
   "hooks",
   "hosts",
   "teams",
@@ -782,8 +779,8 @@ export function goHistory(dir: -1 | 1) {
 
 /** Opens settings at sec; with no section, a phone shows the list of
  *  sections first. */
-export function openSettings(sec?: SettingsSection) {
-  setState({ view: "settings", settings: sec ?? "general", settingsList: !sec && narrow(), palette: false, listOpen: narrow() ? false : state.listOpen });
+export function openSettings(sec?: SettingsSection, tab: string | null = null) {
+  setState({ view: "settings", settings: sec ?? "general", settingsTab: tab, settingsList: !sec && narrow(), palette: false, listOpen: narrow() ? false : state.listOpen });
 }
 
 /** Opens a page of the 工作台 (文档库, 自动化) in the main column,
@@ -1236,7 +1233,7 @@ export function forgetAgent(id: string) {
   if (agent) forgetSession(agent.session, id);
 }
 
-export function forgetSession(id: string, agent?: string) {
+export function forgetSession(id: string, agent?: string, replacement?: string) {
   sessionSync.forget(id);
   suggestionReads.delete(id);
   const withoutSession = <T,>(items: Record<string, T>) =>
@@ -1252,6 +1249,7 @@ export function forgetSession(id: string, agent?: string) {
   }
   setState((s) => {
     const recentSessions = s.recentSessions.filter((x) => x !== id);
+    if (replacement && s.current === id && !recentSessions.includes(replacement)) recentSessions.push(replacement);
     return {
       ...(agent && {
         agents: omit(s.agents, agent),
@@ -1260,7 +1258,8 @@ export function forgetSession(id: string, agent?: string) {
         liveModel: omit(s.liveModel, agent),
       }),
       recentSessions,
-      current: s.current === id ? recentSessions.at(-1) ?? null : s.current,
+      current: s.current === id ? replacement ?? recentSessions.at(-1) ?? null : s.current,
+      ...(s.current === id && { fileOpen: null }),
       subView: s.subView === id || s.current === id ? null : s.subView,
       channels: omit(s.channels, id),
       events: omit(s.events, id),
@@ -1461,6 +1460,13 @@ function noteLiveModels(evs: SessionEvent[]) {
 const SUMMARY_TYPES = new Set(["message/user", "message/assistant", "approval/asked", "session/meta"]);
 
 function applySessionEvent(ev: SessionEvent) {
+  // The stream can arrive before the clear response, or in another window.
+  if (ev.type === "session/meta" && ev.data?.deleted && ev.data.replacedBy) {
+    forgetSession(ev.session, undefined, ev.data.replacedBy);
+    void refreshSessions();
+    scheduleSummaries();
+    return;
+  }
   // a queued input that was claimed or cancelled leaves the queue on
   // screen at once, whatever agent.updated says or when it comes
   if ((ev.type === "input/claimed" || ev.type === "input/cancelled") && ev.agent && ev.data?.id) dropQueued(ev.agent, ev.data.id);

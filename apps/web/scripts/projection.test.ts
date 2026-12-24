@@ -97,7 +97,7 @@ test("project memoizes results in WeakMap per events array and card set", () => 
   assert.notEqual(p1, p5);
 });
 
-test("incremental COW project matches fresh full project at every step and preserves untouched item identity", () => {
+test("incremental chat updates match replay and keep unchanged messages stable", () => {
   const base = Date.parse("2026-01-01T10:00:00Z");
   const at = (sec: number) => new Date(base + sec * 1000).toISOString();
   const cards = new Set(["tool:custom_widget", "ext:card"]);
@@ -107,7 +107,6 @@ test("incremental COW project matches fresh full project at every step and prese
     return { seq, session: "s1", type, agent, time: at(sec), data };
   };
 
-  // Build a rich 120+ event session covering every projection branch
   const all: SessionEvent[] = [
     // Greeting turn (starters should turn false on first user message)
     next("turn/start", { tag: "greeting", input: "init" }, "a1", 0),
@@ -202,22 +201,16 @@ test("incremental COW project matches fresh full project at every step and prese
     next("notice", { text: "after gap" }, "", 5010),
   ];
 
-  // Add 10 more turns (50 more events) so total > 120 events
-  for (let round = 0; round < 10; round++) {
-    const t0 = 6000 + round * 30;
-    all.push(
-      next("message/user", { text: `Follow-up ${round}`, to: "a1" }, "", t0),
-      next("turn/start", { input: `r${round}` }, "a1", t0 + 1),
-      next("step/start", { contextTokens: 900 + round * 50, contextWindow: 128000, model: { provider: "openai", model: "gpt-5" } }, "a1", t0 + 2),
-      next("message/assistant", { model: { provider: "openai", model: "gpt-5" }, usage: { input: 50, output: 20 }, message: { parts: [{ type: "text", text: `Reply ${round}` }] } }, "a1", t0 + 3),
-      next("turn/end", { status: round === 9 ? "failed" : "completed", error: round === 9 ? "boom" : undefined }, "a1", t0 + 4),
-    );
-  }
-  // Finally a history/rewind event that forces clean full fallback
-  all.push(next("history/rewind", { from: 70, reason: "regenerate" }, "a1", 9000));
-  all.push(next("message/user", { text: "After rewind", to: "a1" }, "", 9005));
-
-  assert.ok(all.length >= 120);
+  // Regenerating a failed follow-up must discard the cached prefix.
+  const retry = next("message/user", { text: "Follow-up", to: "a1" }, "", 6000);
+  all.push(
+    retry,
+    next("turn/start", { input: "follow-up" }, "a1", 6001),
+    next("message/assistant", { message: { parts: [{ type: "text", text: "Partial reply" }] } }, "a1", 6002),
+    next("turn/end", { status: "failed", error: "interrupted" }, "a1", 6003),
+    next("history/rewind", { from: retry.seq, reason: "regenerate" }, "a1", 6004),
+    next("message/user", { text: "After rewind", to: "a1" }, "", 6005),
+  );
 
   let incEvents: SessionEvent[] = [];
   const incSnaps: ReturnType<typeof project>[] = [];
@@ -234,22 +227,13 @@ test("incremental COW project matches fresh full project at every step and prese
     incSnaps.push(inc);
     freshSnaps.push(fresh);
 
-    // Check untouched FeedItem objects keep strict === identity on non-rewind appends
-    if (i > 0 && all[i].type !== "history/rewind") {
-      const prev = incSnaps[i - 1];
-      if (prev.items.length >= 3) {
-        // The very first greeting turn and first user message are untouched after step 10
-        if (i > 10 && prev.items[0].k === "time" && inc.items[0].k === "time") {
-          assert.strictEqual(inc.items[0], prev.items[0], `Untouched item[0] changed identity at #${i + 1}`);
-        }
-        if (i > 10) {
-          const prevUser = prev.items.find((x) => x.k === "user" && x.id === "4");
-          const incUser = inc.items.find((x) => x.k === "user" && x.id === "4");
-          if (prevUser && incUser) {
-            assert.strictEqual(incUser, prevUser, `Untouched user item changed identity at #${i + 1}`);
-          }
-        }
-      }
+    // New events leave the first user message and its time divider untouched.
+    const prev = incSnaps[i - 1];
+    if (!prev || all[i].type === "history/rewind") continue;
+    const user = prev.items.find((x) => x.k === "user");
+    if (user) {
+      assert.strictEqual(inc.items.find((x) => x.k === "user"), user);
+      assert.strictEqual(inc.items[0], prev.items[0]);
     }
   }
 

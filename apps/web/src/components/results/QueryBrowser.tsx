@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Maximize2, Search, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { t } from "../../i18n";
 import { queryTitle, resultRowsLabel, type querySelection } from "../../lib/dataResults";
 import { Dialog, DialogTitle } from "../Dialog";
@@ -66,12 +66,12 @@ function QueryList({ selection, term, search, select }: Selection) {
 interface BrowserProps extends Selection {
   count: number;
   large: boolean;
-  setLarge: (show: boolean) => void;
+  onClose: () => void;
   state: ResultState;
   defaultQuestion?: string;
 }
 
-export default function QueryBrowser({ count, large, setLarge, state, defaultQuestion, ...list }: BrowserProps) {
+export default function QueryBrowser({ count, large, onClose, state, defaultQuestion, ...list }: BrowserProps) {
   const { selection, select, search, term } = list;
   const { position, matches } = selection;
   const current = selection.current?.card;
@@ -102,11 +102,6 @@ export default function QueryBrowser({ count, large, setLarge, state, defaultQue
           </button>
         </>
       ) : <b className="ds-only-title">{title}</b>}
-      {!full && (
-        <button type="button" className="ib ds-enlarge" aria-label={t("ds.res.enlarge")} title={t("ds.res.enlarge")} onClick={() => setLarge(true)}>
-          <Maximize2 size={15} />
-        </button>
-      )}
     </div>
   );
   const panel = current
@@ -118,11 +113,11 @@ export default function QueryBrowser({ count, large, setLarge, state, defaultQue
       {nav(false)}
       {large ? <div className="ds-loading" aria-hidden="true" /> : panel}
       {large && (
-        <Dialog className="ds-viewer" portal onClose={() => setLarge(false)}>
+        <Dialog className="ds-viewer" portal onClose={onClose}>
           <div className="ds-viewer-head">
             <DialogTitle as="b">{many ? t("ds.res.group", { n: count }) : t("ds.res.single")}</DialogTitle>
             {nav(true)}
-            <button type="button" data-autofocus className="ib" aria-label={t("common.close")} onClick={() => setLarge(false)}><X size={18} /></button>
+            <button type="button" data-autofocus className="ib" aria-label={t("common.close")} onClick={onClose}><X size={18} /></button>
           </div>
           <div className="ds-viewer-main">
             {many && <QueryList {...list} />}

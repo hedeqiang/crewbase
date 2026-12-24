@@ -69,7 +69,7 @@ func TestPluginRecordsSecurityEvents(t *testing.T) {
 	load(t, h, rules.Plugin, nil)
 	load(t, h, llm.Plugin, nil)
 	load(t, h, agent.Plugin, map[string]any{"root": root})
-	load(t, h, audit.Plugin, map[string]any{"dir": root, "pluginPollSeconds": 1})
+	load(t, h, audit.Plugin, map[string]any{"dir": root})
 	load(t, h, gateway.Plugin, map[string]any{"addr": "127.0.0.1:0", "token": desktopTok})
 	load(t, h, audit.APIPlugin, nil)
 
@@ -118,23 +118,9 @@ func TestPluginRecordsSecurityEvents(t *testing.T) {
 	}
 	ss.Append(session.TypeModeChanged, a.ID(), map[string]any{"from": "sandbox", "to": "read-only"})
 	ss.Append("goal/status", a.ID(), map[string]any{"status": "active", "authorized": true, "by": "bob"})
-	// plugin lifecycle (polled)
+	// Lifecycle events are recorded as the host loads and unloads the plugin.
 	load(t, h, kernel.Spec{Name: "@test/extra"}, nil)
-	waitFor(t, func() bool {
-		recs, _ := svc.Log().Query(time.Time{}, time.Time{}, audit.TypePluginLoaded, 0)
-		n := 0
-		for _, r := range recs {
-			if b, _ := json.Marshal(r.Data); strings.Contains(string(b), `"@test/extra"`) {
-				n++
-			}
-		}
-		return n == 1
-	})
 	h.Unload("@test/extra")
-	waitFor(t, func() bool {
-		recs, _ := svc.Log().Query(time.Time{}, time.Time{}, audit.TypePluginUnloaded, 0)
-		return len(recs) == 1
-	})
 	if err := agents.Delete(a.ID()); err != nil {
 		t.Fatal(err)
 	}
@@ -144,14 +130,26 @@ func TestPluginRecordsSecurityEvents(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(types(recs), ",")
-	for _, want := range []string{"audit/started", "agent/created", "rule/decision", "approval/asked", "approval/decided", "rules/changed", "mode/changed", "goal/status", "plugin/loaded", "plugin/unloaded", "agent/deleted"} {
+	for _, want := range []string{"audit/started", "agent/created", "rule/decision", "approval/asked", "approval/decided", "rules/changed", "mode/changed", "goal/status", "agent/deleted"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in %s", want, got)
 		}
 	}
-	var decisions, decided int
+	var decisions, decided, loaded, unloaded int
 	for _, rc := range recs {
 		switch rc.Type {
+		case audit.TypePluginLoaded, audit.TypePluginUnloaded:
+			var plugin struct{ Name string }
+			if err := json.Unmarshal(rc.Data, &plugin); err != nil {
+				t.Fatal(err)
+			}
+			if plugin.Name == "@test/extra" {
+				if rc.Type == audit.TypePluginLoaded {
+					loaded++
+				} else {
+					unloaded++
+				}
+			}
 		case audit.TypeRuleDecision:
 			decisions++
 		case audit.TypeApprovalDecided:
@@ -172,6 +170,9 @@ func TestPluginRecordsSecurityEvents(t *testing.T) {
 		if strings.Contains(string(rc.Data), "SECRET-RESULT") {
 			t.Error("tool results must not be audited")
 		}
+	}
+	if loaded != 1 || unloaded != 1 {
+		t.Fatalf("@test/extra loaded=%d unloaded=%d", loaded, unloaded)
 	}
 	if decisions != 2 || decided != 1 {
 		t.Fatalf("decisions=%d decided=%d (%s)", decisions, decided, got)

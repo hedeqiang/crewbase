@@ -665,6 +665,89 @@ func TestResendDoesNotHideAMessageSentMeanwhile(t *testing.T) {
 // Deleting a branch ends the work in it: the turn running there stops and
 // the messages still waiting for it are withdrawn. Nobody can read or stop
 // a deleted conversation, so work left there would only hold the agent up.
+func TestClearDirectConversation(t *testing.T) {
+	base, h := start(t)
+	reg := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
+	for _, spec := range []agent.Spec{
+		{Name: "Pilot", Primary: true, Owner: "owner"},
+		{Name: "Kai", Role: "engineer", Folder: "team"},
+		{Name: "Chat", Kind: agent.KindChat},
+	} {
+		t.Run(spec.Name, func(t *testing.T) {
+			a, err := reg.Create(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			old, _ := a.Session()
+			old.MustAppend(session.TypeUserMessage, a.ID(), session.UserMessage{Text: "old context"})
+			branch, err := reg.Sessions().Fork(old, 0, session.Meta{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			home := a.Workspace()
+			if err := os.WriteFile(filepath.Join(home, "MEMORY.md"), []byte("keep memory"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			path := "/api/agents/" + a.ID() + "/clear-session"
+			body := map[string]string{"session": old.ID()}
+			if code, _ := do(t, base, tok, "POST", path, map[string]string{"session": branch.ID()}); code != 404 {
+				t.Fatalf("targeted a branch: %d", code)
+			}
+			code, result := do(t, base, tok, "POST", path, body)
+			if code != 200 {
+				t.Fatal(code, result)
+			}
+			next, _ := a.Session()
+			if next.ID() == old.ID() || result["id"] != next.ID() || next.LastSeq() != 1 || !old.Meta().Deleted || old.Meta().ReplacedBy != next.ID() {
+				t.Fatal("expected one fresh conversation", result, old.Meta())
+			}
+			if a.Spec().Primary != spec.Primary || a.Spec().Role != spec.Role || a.Spec().Folder != spec.Folder || a.Workspace() != home || a.Memory() != "keep memory" {
+				t.Fatal("changing the conversation changed the assistant")
+			}
+			if branch.Meta().Parent != next.ID() || branch.Meta().Deleted {
+				t.Fatal("lost independent branch", branch.Meta())
+			}
+			if code, _ := do(t, base, tok, "POST", path, body); code != 404 || a.Spec().Session != next.ID() {
+				t.Fatal("stale confirmation cleared another conversation")
+			}
+			if code, _ := do(t, base, tok, "GET", "/api/sessions/"+old.ID()+"/events", nil); code != 404 {
+				t.Fatal("old conversation still readable")
+			}
+			if _, err := a.Enqueue(agent.Input{Session: old.ID(), Text: "stale"}); err == nil {
+				t.Fatal("queued work in cleared conversation")
+			}
+			if in, err := a.Enqueue(agent.Input{Text: "new context"}); err != nil || in.Session != next.ID() || !agentloop.WaitIdle(a, 3*time.Second) {
+				t.Fatal("could not continue chatting", in.Session, err)
+			}
+		})
+	}
+}
+
+func TestClearConversationBusyAndRollback(t *testing.T) {
+	base, h := start(t)
+	a, err := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Create(agent.Spec{Name: "Busy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := a.Session()
+	path := "/api/agents/" + a.ID() + "/clear-session"
+	body := map[string]string{"session": old.ID()}
+	_, err = a.EnqueueWithReceipt(agent.Input{Text: "work"}, func() {
+		// The durable input hasn't reached the in-memory queue yet.
+		if code, res := do(t, base, tok, "POST", path, body); code != 409 || !strings.Contains(fmt.Sprint(res), "conversation_busy") {
+			t.Fatal(code, res)
+		}
+	})
+	if err != nil || !agentloop.WaitIdle(a, 3*time.Second) {
+		t.Fatal(err)
+	}
+	old.SetFailAppend(errors.New("disk full"))
+	defer old.SetFailAppend(nil)
+	if _, err := a.ClearConversation(old.ID()); err == nil || old.Meta().Deleted || a.Spec().Session != old.ID() {
+		t.Fatal("failed clear must keep the original conversation active")
+	}
+}
+
 func TestDeleteSessionStopsItsWork(t *testing.T) {
 	base, h := start(t)
 	do(t, base, tok, "POST", "/api/agents", map[string]any{"name": "Kai"})

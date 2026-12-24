@@ -97,6 +97,8 @@ type Item struct {
 	// Text: the item's text was extracted (searchable beyond its name).
 	Text     bool `json:"text"`
 	Versions int  `json:"versions,omitempty"`
+	// A short extract for grid previews, only in lists requesting it.
+	Preview string `json:"preview,omitempty"`
 	// Summary and Keywords: written by a model when summaries are on (Get only).
 	Summary  string   `json:"summary,omitempty"`
 	Keywords []string `json:"keywords,omitempty"`
@@ -478,12 +480,13 @@ const cols = `id, team, folder, name, title, mime, size, sha256, source, agent, 
 const icols = `i.id, i.team, i.folder, i.name, i.title, i.mime, i.size, i.sha256, i.source, i.agent, i.session, i.tags, i.private, i.note,
   i.created, i.updated, i.text_state, (SELECT count(*) FROM versions v WHERE v.item = i.id)`
 
-func scanItem(sc interface{ Scan(...any) error }) (Item, error) {
+func scanItem(sc interface{ Scan(...any) error }, extra ...any) (Item, error) {
 	var it Item
 	var tags, created, updated, state string
 	var private int
-	if err := sc.Scan(&it.ID, &it.Team, &it.Folder, &it.Name, &it.Title, &it.Mime, &it.Size, &it.SHA256, &it.Source, &it.Agent, &it.Session,
-		&tags, &private, &it.Note, &created, &updated, &state, &it.Versions); err != nil {
+	fields := []any{&it.ID, &it.Team, &it.Folder, &it.Name, &it.Title, &it.Mime, &it.Size, &it.SHA256, &it.Source, &it.Agent, &it.Session,
+		&tags, &private, &it.Note, &created, &updated, &state, &it.Versions}
+	if err := sc.Scan(append(fields, extra...)...); err != nil {
 		return Item{}, err
 	}
 	it.Tags = splitTags(tags)
@@ -582,14 +585,16 @@ func (s *Service) Get(v Viewer, id int64) (Item, error) {
 
 // ListOptions narrows List.
 type ListOptions struct {
-	Folder string
-	Source string
-	Tag    string
-	Limit  int
-	Offset int
+	Folder  string
+	Source  string
+	Tag     string
+	Order   string
+	Preview bool
+	Limit   int
+	Offset  int
 }
 
-// List lists v's items, newest first.
+// List orders the entire filtered library before paging, newest first by default.
 func (s *Service) List(v Viewer, o ListOptions) ([]Item, error) {
 	where, args := s.scope(v, "")
 	if o.Folder != "" {
@@ -608,16 +613,42 @@ func (s *Service) List(v Viewer, o ListOptions) ([]Item, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	rows, err := s.db.Query(`SELECT `+cols+` FROM items WHERE `+where+` ORDER BY updated DESC, id DESC LIMIT ? OFFSET ?`, append(args, limit, max(o.Offset, 0))...)
+	order := "updated DESC, id DESC"
+	switch o.Order {
+	case "updated":
+		order = "updated, id"
+	case "name":
+		order = "coalesce(nullif(title, ''), name) COLLATE NOCASE, id"
+	case "-name":
+		order = "coalesce(nullif(title, ''), name) COLLATE NOCASE DESC, id DESC"
+	case "size":
+		order = "size, id"
+	case "-size":
+		order = "size DESC, id DESC"
+	}
+	columns := cols
+	var prefix string
+	var extra []any
+	if o.Preview {
+		// Read only a prefix of the indexed text, within the original viewer
+		// scope. The grid should not have to request a file per thumbnail.
+		columns += `, coalesce((SELECT substr(body, 1, 768) FROM texts WHERE texts.id = items.id AND items.text_state = 'ok'), '')`
+		extra = []any{&prefix}
+	}
+	rows, err := s.db.Query(`SELECT `+columns+` FROM items WHERE `+where+` ORDER BY `+order+` LIMIT ? OFFSET ?`, append(args, limit, max(o.Offset, 0))...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Item{}
 	for rows.Next() {
-		it, err := scanItem(rows)
+		it, err := scanItem(rows, extra...)
 		if err != nil {
 			return nil, err
+		}
+		if o.Preview {
+			// Strip the searchable header as in Body.
+			_, it.Preview, _ = strings.Cut(prefix, "\n\n")
 		}
 		out = append(out, it)
 	}

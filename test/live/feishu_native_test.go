@@ -31,9 +31,9 @@ func TestLocalFeishuReconnect(t *testing.T) {
 	e, a, obs := localAgent(t)
 	conns := make(chan *websocket.Conn, 4)
 	replies := make(chan string, 8)
+	reactions := make(chan string, 8)
 	cards := make(chan string, 4)
 	outcomes := make(chan string, 4)
-	edits := make(chan string, 32)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/socket" {
 			up := websocket.Upgrader{}
@@ -55,8 +55,9 @@ func TestLocalFeishuReconnect(t *testing.T) {
 			var post struct {
 				Content string
 				Chat    string `json:"receive_id"`
+				Type    string `json:"msg_type"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&post); err != nil || post.Chat != "oc_room" {
+			if err := json.NewDecoder(r.Body).Decode(&post); err != nil || post.Chat != "oc_room" || post.Type != "interactive" {
 				t.Error("unexpected approval destination")
 			}
 			cards <- post.Content
@@ -68,16 +69,23 @@ func TestLocalFeishuReconnect(t *testing.T) {
 			}
 			outcomes <- edit.Content
 			fmt.Fprint(w, `{"code":0}`)
-		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/reply"):
-			replies <- r.URL.Path
-			fmt.Fprint(w, `{"code":0,"data":{"message_id":"om_card"}}`)
-		case r.Method == "PATCH" && r.URL.Path == "/open-apis/im/v1/messages/om_card":
-			var edit struct{ Content string }
-			if err := json.NewDecoder(r.Body).Decode(&edit); err != nil {
+		case r.Method == "POST" && r.URL.Path == "/open-apis/im/v1/messages/om_question/reactions":
+			var body map[string]map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 				t.Error(err)
 			}
-			edits <- edit.Content
-			fmt.Fprint(w, `{"code":0}`)
+			reactions <- body["reaction_type"]["emoji_type"]
+			fmt.Fprint(w, `{"code":0,"data":{"reaction_id":"local"}}`)
+		case r.Method == "POST" && r.URL.Path == "/open-apis/im/v1/messages/om_question/reply":
+			var reply struct {
+				Type    string `json:"msg_type"`
+				Content string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&reply); err != nil || (reply.Type != "text" && reply.Type != "post") {
+				t.Errorf("expected native reply, got %q: %v", reply.Type, err)
+			}
+			replies <- reply.Content
+			fmt.Fprint(w, `{"code":0,"data":{"message_id":"om_reply"}}`)
 		default:
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
@@ -135,8 +143,8 @@ func TestLocalFeishuReconnect(t *testing.T) {
 	agentloop.TurnStarted.Listen(e.Host.Root(), func(ev agentloop.TurnStartEvent) { started <- ev })
 	c := connect()
 	send(c, "first")
-	if path := imtest.Recv(t, (<-chan string)(replies)); path != "/open-apis/im/v1/messages/om_question/reply" {
-		t.Fatal(path)
+	if reaction := imtest.Recv(t, reactions); reaction != "OnIt" {
+		t.Fatal(reaction)
 	}
 	// Bind the synthetic review to the actual SDK message and IM session.
 	// The fixture invokes a mock tool without executing a command.
@@ -191,27 +199,20 @@ func TestLocalFeishuReconnect(t *testing.T) {
 	if !strings.Contains(final, "已批准") || strings.Contains(final, allow) || len(cards) != 0 || len(outcomes) != 0 {
 		t.Fatal("expected one closed approval card")
 	}
-	deadline := time.After(90 * time.Second)
-	for {
-		select {
-		case <-deadline:
-			t.Fatal("missing final card")
-		case <-replies:
-			t.Fatal("duplicate reply after reconnect")
-		case m := <-edits:
-			if strings.Contains(m, "生成中") {
-				continue
-			}
-			if !strings.Contains(m, "42") {
-				t.Fatalf("unexpected card %s", m)
-			}
-			imtest.Eventually(t, func() bool { return len(g.DeliveryIssues()) == 0 })
-			obs.mu.Lock()
-			defer obs.mu.Unlock()
-			if len(obs.prompts) != 1 || len(replies) != 0 {
-				t.Fatal("duplicate model call or reply")
-			}
-			return
+	select {
+	case <-time.After(90 * time.Second):
+		t.Fatal("missing final reply")
+	case m := <-replies:
+		if !strings.Contains(m, "42") || strings.Contains(m, "Crewbase ·") {
+			t.Fatalf("unexpected reply %s", m)
 		}
+	}
+	if got := imtest.Recv(t, reactions); got != "DONE" {
+		t.Fatalf("reaction %q, want DONE", got)
+	}
+	obs.mu.Lock()
+	defer obs.mu.Unlock()
+	if len(obs.prompts) != 1 || len(replies) != 0 || len(reactions) != 0 || len(g.DeliveryIssues()) != 0 {
+		t.Fatal("unexpected model, reply or delivery count")
 	}
 }

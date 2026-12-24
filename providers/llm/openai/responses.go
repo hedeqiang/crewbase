@@ -116,7 +116,7 @@ func (a *Adapter) responsesBodyPlan(req llm.Request) (map[string]any, *prefixPla
 		}
 	}
 	body := map[string]any{
-		"input": a.responsesInputWith(req, namespaces, plan),
+		"input": a.responsesInput(req, namespaces, plan),
 		"store": false,
 	}
 	if len(tl) > 0 {
@@ -171,18 +171,10 @@ func functionTool(t llm.ToolSchema, deferred bool) map[string]any {
 	return f
 }
 
-// responsesInput maps the conversation to Responses input items.
-// namespaces are the tool namespaces of this request: a recorded call's
-// namespace is kept only when the request still has it.
-func (a *Adapter) responsesInput(req llm.Request, namespaces map[string]bool) []any {
-	return a.responsesInputWith(req, namespaces, nil)
-}
-
-// responsesInputWith is responsesInput for a request that keeps its
-// prefix by plan (nil: it does not): the items earlier requests appended
-// are replayed where they were sent, and recorded computer calls keep
-// their form while the computer tool is declared.
-func (a *Adapter) responsesInputWith(req llm.Request, namespaces map[string]bool, plan *prefixPlan) []any {
+// responsesInput maps the conversation to Responses input items, keeping
+// recorded namespaces only if still declared. A prefix plan replays items
+// where they were sent in earlier requests.
+func (a *Adapter) responsesInput(req llm.Request, namespaces map[string]bool, plan *prefixPlan) []any {
 	msgs := req.Messages
 	// recorded computer calls go as computer_call items only with the
 	// computer tool; without it (another provider, or one that refused it)

@@ -295,8 +295,9 @@ type Agent struct {
 	created time.Time
 
 	mu            sync.Mutex
-	persistMu     sync.Mutex // serializes Update/SetSession spec persistence
-	pauseMu       sync.Mutex // serializes Pause/Resume state + session log appends
+	sessionMu     sync.RWMutex // clearing excludes concurrent session switches and incoming inputs
+	persistMu     sync.Mutex   // serializes Update/SetSession spec persistence
+	pauseMu       sync.Mutex   // serializes Pause/Resume state + session log appends
 	spec          Spec
 	status        Status
 	queue         []Input
@@ -686,11 +687,19 @@ func Stricter(a, b string) string {
 // SetSession makes sessionID the agent's current direct conversation
 // ("new conversation": same agent, workspace, memory and queue).
 func (a *Agent) SetSession(sessionID string) error {
+	if !a.sessionMu.TryRLock() {
+		return ErrConversationBusy
+	}
+	defer a.sessionMu.RUnlock()
+	return a.setSession(sessionID)
+}
+
+func (a *Agent) setSession(sessionID string) error {
 	ss, err := a.reg.sessions.Get(sessionID)
 	if err != nil {
 		return err
 	}
-	if !slices.Contains(ss.Meta().Agents, a.id) {
+	if m := ss.Meta(); m.Deleted || !slices.Contains(m.Agents, a.id) {
 		return fmt.Errorf("session %s does not belong to agent %s", sessionID, a.id)
 	}
 	a.persistMu.Lock()

@@ -46,16 +46,6 @@ type LastLine struct {
 	Time  time.Time `json:"time"`
 }
 
-// lastLine is the latest visible line of ss.
-func lastLine(ss *session.Session) *LastLine {
-	for e := range ss.Backward() {
-		if l := lineOf(e); l != nil {
-			return l
-		}
-	}
-	return nil
-}
-
 // lineOf is e as a line of the session list, or nil when e is not one (not
 // a message, a heartbeat, nothing to show).
 func lineOf(e session.Event) *LastLine {

@@ -148,7 +148,7 @@ input.mename { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px
 /* ===== avatars ===== */
 .av { display: inline-block; flex: none; vertical-align: middle; overflow: visible; font-family: var(--font); }
 .av text { user-select: none; }
-.av.me-av { width: var(--s); height: var(--s); background: var(--me-avatar); border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-weight: 600; font-size: calc(var(--s) * .4); line-height: 1; }
+.av.member-av { width: var(--s); height: var(--s); border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-weight: 600; font-size: calc(var(--s) * .4); line-height: 1; }
 .avw { position: relative; display: inline-block; flex: none; line-height: 0; }
 .avw .sd { position: absolute; right: -3px; bottom: -3px; border-radius: 50%; border: 2px solid var(--surface); box-sizing: content-box; }
 .list .avw .sd { border-color: var(--page); }

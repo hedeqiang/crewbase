@@ -1,5 +1,6 @@
 import { MessageSquare, RefreshCw } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
+import profileAvatar from "../assets/profile-avatar.svg";
 import { watchEyes } from "../lib/avatarGaze";
 import { AvatarFace } from "./AvatarFace";
 import type { Activity } from "../lib/agentActivity";
@@ -368,17 +369,18 @@ export function Avatar({ agent, size = 30, status = false, animated = status || 
   );
 }
 
-export function MeAvatar({ size = 26, label = "•", tint }: { size?: number; label?: string; tint?: string }) {
-  return (
-    <span className="av me-av" style={{ "--s": `${size}px`, ...(tint ? { background: tint } : null) } as CSSProperties} aria-hidden>
-      {label}
-    </span>
-  );
+export function MeAvatar({ size }: { size: number }) {
+  return <img className="av" src={profileAvatar} width={size} height={size} alt="" draggable={false} />;
 }
 
-/** A person's colour in a shared channel: the same name, the same colour. */
-export function personTint(name: string): string {
+/** Shared channels distinguish people by initial and a stable colour. */
+export function MemberAvatar({ name, size }: { name: string; size: number }) {
   let h = 0;
   for (const ch of name) h = (h * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
-  return `var(--cat-${(h % 7) + 1})`;
+  const tint = `var(--cat-${(h % 7) + 1})`;
+  return (
+    <span className="av member-av" style={{ "--s": `${size}px`, background: tint } as CSSProperties} aria-hidden>
+      {Array.from(name)[0] ?? "•"}
+    </span>
+  );
 }

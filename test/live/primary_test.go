@@ -472,7 +472,7 @@ func TestPrimaryFeishuGroups(t *testing.T) {
 	wait("oc_a", "two", "sunrise")
 	send("oc_b", "three", "one", "Call primary_overview. If empty return only EMPTY, otherwise list all step IDs.")
 	wait("oc_b", "three", "EMPTY")
-	if len(fake.Posts()) != 6 {
+	if len(fake.Posts()) != 3 {
 		t.Fatal("duplicate reply", fake.Posts())
 	}
 }

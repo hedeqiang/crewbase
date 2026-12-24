@@ -47,7 +47,7 @@ export function Profile() {
       <Head title={t("set.profile")} sub={t("sub.profile")} />
       <div className="vb">
         <div className="profhead">
-          <MeAvatar size={44} label={Array.from(myName(profile))[0]} />
+          <MeAvatar size={44} />
           <div>
             <NameEdit current={profile.displayName} shown={myName(profile)} />
             <span className="small">

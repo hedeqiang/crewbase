@@ -49,6 +49,12 @@ func (a *Agent) EnqueueWithReceipt(in Input, receipt func()) (Input, error) {
 	if in.ID == "" {
 		in.ID = session.NewID("in")
 	}
+	// WhileIdle prevents claims, but an enqueue can already be between
+	// its durable append and the queue. Don't retire its session mid-write.
+	if !a.sessionMu.TryRLock() {
+		return in, ErrConversationBusy
+	}
+	defer a.sessionMu.RUnlock()
 	if in.Session == "" {
 		in.Session = a.Spec().Session
 	}
@@ -60,6 +66,9 @@ func (a *Agent) EnqueueWithReceipt(in Input, receipt func()) (Input, error) {
 	ss, err := a.reg.sessions.Get(in.Session)
 	if err != nil {
 		return in, err
+	}
+	if ss.Meta().Deleted {
+		return in, errors.New("conversation was deleted")
 	}
 	if _, err := ss.Append(session.TypeInputQueued, a.id, in); err != nil {
 		return in, err

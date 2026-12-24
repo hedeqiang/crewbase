@@ -3,7 +3,7 @@ import { ChevronRight, MessageSquareMore } from "lucide-react";
 import { t } from "../../i18n";
 import type { TopicInfo, TopicPerson } from "../../lib/topics";
 import { getState, myName, setOpenTopic, useStore } from "../../store";
-import { Avatar, MeAvatar, personTint } from "../Avatar";
+import { Avatar, MemberAvatar } from "../Avatar";
 import { excerpt } from "../MsgExtras";
 import { repliesLabel, TopicCtx, useTopicDraft } from "./topicCard";
 import "../../styles/topic-preview.css";
@@ -30,7 +30,7 @@ function PersonAvatar({ p }: { p: TopicPerson }) {
   const a = useStore((s) => ("agent" in p ? s.agents[p.agent] : undefined));
   if ("agent" in p) return <Avatar agent={a} size={20} />;
   const name = p.human || myName(getState().profile);
-  return <MeAvatar size={20} label={Array.from(name)[0]} tint={personTint(name)} />;
+  return <MemberAvatar size={20} name={name} />;
 }
 
 /** Recent replies and a single entry point for the whole topic. */

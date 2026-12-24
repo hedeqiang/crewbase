@@ -29,6 +29,7 @@ export interface LibItem {
   updated: string;
   text: boolean;
   versions?: number;
+  preview?: string;
   /** search hit: the matching passage, the match in «» */
   snippet?: string;
   /** search hit: where in the document (section / page) */
@@ -80,6 +81,8 @@ export interface LibQuery {
   folder?: string;
   source?: string;
   tag?: string;
+  order?: string;
+  preview?: number;
   limit?: number;
   offset?: number;
 }

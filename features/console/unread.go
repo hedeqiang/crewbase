@@ -88,17 +88,6 @@ func (u *unreadCount) step(e session.Event) {
 	}
 }
 
-// unread counts the replies after the read position: each agent's turn
-// that said something, and each approval asked.
-func unread(ss *session.Session, from int64) int {
-	var u unreadCount
-	evs := ss.View()
-	for _, e := range evs[min(max(from, 0), int64(len(evs))):] {
-		u.step(e)
-	}
-	return u.n
-}
-
 func isQuietHeartbeatText(s string) bool {
 	t := strings.TrimRight(strings.TrimSpace(s), ".。!！")
 	return strings.EqualFold(t, "NO_NUDGE")

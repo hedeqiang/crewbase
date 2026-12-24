@@ -11,17 +11,6 @@ if (typeof (globalThis as any).window === "undefined") {
 }
 
 const { parse, format } = await import("../src/router.ts");
-const { isSettingsSection } = await import("../src/store.ts");
-
-test("isSettingsSection validates known sections and rejects unknown ones", () => {
-  assert.equal(isSettingsSection("general"), true);
-  assert.equal(isSettingsSection("models"), true);
-  assert.equal(isSettingsSection("webhooks"), true);
-  assert.equal(isSettingsSection("keys"), true);
-  assert.equal(isSettingsSection("nonexistent"), false);
-  assert.equal(isSettingsSection("__proto__"), false);
-  assert.equal(isSettingsSection(undefined), false);
-});
 
 test("parse handles chat, panel query params, settings, desk, legacy routes, and unknown hashes", () => {
   assert.deepEqual(parse("#/"), { view: "chat" });
@@ -38,9 +27,13 @@ test("parse handles chat, panel query params, settings, desk, legacy routes, and
   // Plugin panel tab ui:* is accepted
   assert.equal(parse("#/c/s1?panel=ui:demo")?.panel, "ui:demo");
 
-  // Settings section validation
-  assert.deepEqual(parse("#/settings/models"), { view: "settings", section: "models", tab: undefined });
-  assert.deepEqual(parse("#/settings/invalid-section"), { view: "settings", section: undefined, tab: undefined });
+  for (const section of ["general", "models", "webhooks", "keys"]) {
+    assert.equal(parse(`#/settings/${section}`)?.section, section);
+  }
+  for (const hash of ["#/settings", "#/settings/invalid-section", "#/settings/__proto__"]) {
+    assert.deepEqual(parse(hash), { view: "settings", section: undefined, tab: undefined });
+  }
+  assert.deepEqual(parse("#/settings/approvals"), { view: "settings", section: "general", tab: "permissions" });
 
   // Legacy settings/library & library routes redirect to desk
   assert.deepEqual(parse("#/settings/library?item=42"), { view: "desk", desk: "library", item: 42 });

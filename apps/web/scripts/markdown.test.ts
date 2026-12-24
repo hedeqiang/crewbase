@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inlineText, parseInline, parseMarkdown, settleStreaming, splitCells, topLevelSlices, type Block } from "../src/lib/markdown.ts";
+import { inlineText, parseInline, parseMarkdown, settleStreaming, splitCells, topLevelBlocks, type Block } from "../src/lib/markdown.ts";
 
 const one = <T extends Block["t"]>(md: string, t: T) => {
   const bs = parseMarkdown(md);
@@ -100,8 +100,15 @@ test("CRLF and tab indentation", () => {
   assert.equal(l.items[0].blocks[1].t, "list");
 });
 
-test("top-level slices: one per block, a loose list is one slice", () => {
-  assert.deepEqual(topLevelSlices("# T\n\n1. a\n\n2. b\n\npara\nmore\n\n```\nx\n\ny\n```"), ["# T", "1. a\n\n2. b", "para\nmore", "```\nx\n\ny\n```"]);
+test("streaming keeps a loose list and a fenced block intact before the unfinished line", () => {
+  const list = "1. a\n\n2. b";
+  const code = "```\nx\n\ny\n```";
+  const text = `${list}\n\n${code}\n\nnext`;
+  assert.deepEqual(topLevelBlocks(text), [
+    { src: list, start: 0, sealed: true },
+    { src: code, start: text.indexOf(code), sealed: true },
+    { src: "next", start: text.indexOf("next"), sealed: false },
+  ]);
 });
 
 test("inline: nesting, escapes, underscores in words", () => {

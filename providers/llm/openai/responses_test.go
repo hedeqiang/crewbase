@@ -279,12 +279,14 @@ func TestComputerHistoryWithoutTheTool(t *testing.T) {
 		llm.TextMessage(llm.RoleUser, "go on"),
 	}
 	a := magpieLike(t, "http://x")
-	in, _ := json.Marshal(a.responsesInput(llm.Request{Model: "openai/gpt-6.1-sol", NativeTools: []string{llm.NativeComputer}, Messages: msgs}, nil))
+	body, _ := a.responsesBodyPlan(llm.Request{Model: "openai/gpt-6.1-sol", NativeTools: []string{llm.NativeComputer}, Messages: msgs})
+	in, _ := json.Marshal(body["input"])
 	if strings.Contains(string(in), "computer_call") || !strings.Contains(string(in), `"type":"function_call"`) || !strings.Contains(string(in), `"call_id":"call_c1"`) {
 		t.Fatalf("input %s", in)
 	}
 	off := newAdapter(t, "http://x", func(pc *ProviderConfig) { pc.Preset = "openai" })
-	in, _ = json.Marshal(off.responsesInput(llm.Request{Model: "gpt-6.1-sol", NativeTools: []string{llm.NativeComputer}, Messages: msgs}, nil))
+	body, _ = off.responsesBodyPlan(llm.Request{Model: "gpt-6.1-sol", NativeTools: []string{llm.NativeComputer}, Messages: msgs})
+	in, _ = json.Marshal(body["input"])
 	if !strings.Contains(string(in), `"type":"computer_call"`) || !strings.Contains(string(in), `"type":"computer_call_output"`) {
 		t.Fatalf("OpenAI input lost its computer items: %s", in)
 	}

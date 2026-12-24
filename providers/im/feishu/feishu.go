@@ -15,6 +15,7 @@
 // and card.action.trigger with "receive events through persistent
 // connection", and grant im:message, im:message:send_as_bot (and
 // im:chat:readonly so the setup dialog can list the bot's groups).
+// Apps without im:message need im:message.reactions:write_only for progress reactions.
 package feishu
 
 import (
@@ -23,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -71,6 +73,11 @@ type API interface {
 	Create(ctx context.Context, chat, msgType, content string) (string, error)
 	Reply(ctx context.Context, msgID, msgType, content string) (string, error)
 	Patch(ctx context.Context, msgID, content string) error
+}
+
+// ReactionAPI is the optional message reaction extension of API.
+type ReactionAPI interface {
+	AddReaction(ctx context.Context, messageID, emoji string) error
 }
 
 // Transport implements im.Transport.
@@ -326,8 +333,33 @@ func Card(m im.Message) string {
 	return string(b)
 }
 
-// Post implements im.Transport. Everything is sent as an interactive card
-// so it can later be patched (approval outcome).
+var markdownSyntax = regexp.MustCompile(`(?m)^ {0,3}(?:(?:#{1,6}|[-+*>]|[0-9]+[.)])[ \t]|\|.*\|)|\*\*|__|~~|\x60|\]\(|\*[^*\n]+\*`)
+
+// Text and rich text are both native chat messages. Only a report or
+// actionable approval needs the interactive card layout.
+func messageContent(m im.Message) (string, string) {
+	if m.Report || len(m.Buttons) > 0 {
+		return "interactive", Card(m)
+	}
+	m.Agent = "" // The bot is already identified by the chat client.
+	text := m.Text()
+	tag := "md"
+	if strings.Contains(strings.ToLower(text), "<at") {
+		// Both plain messages and Markdown interpret <at user_id="all">.
+		// Keep model-generated or quoted mentions literal.
+		tag = "text"
+	} else if !markdownSyntax.MatchString(text) {
+		body, _ := json.Marshal(map[string]string{"text": text})
+		return "text", string(body)
+	}
+	node := map[string]string{"tag": tag, "text": text}
+	body, _ := json.Marshal(map[string]any{
+		"zh_cn": map[string]any{"content": [][]map[string]string{{node}}},
+	})
+	return "post", string(body)
+}
+
+// Post implements im.Transport.
 func (t *Transport) Post(ctx context.Context, m im.Message) (im.Ref, error) {
 	api, err := t.client()
 	if err != nil {
@@ -343,11 +375,12 @@ func (t *Transport) Post(ctx context.Context, m im.Message) (im.Ref, error) {
 	if reply == "" {
 		reply = m.Thread
 	}
+	msgType, content := messageContent(m)
 	var id string
 	if reply != "" {
-		id, err = api.Reply(ctx, reply, "interactive", Card(m))
+		id, err = api.Reply(ctx, reply, msgType, content)
 	} else {
-		id, err = api.Create(ctx, m.Chat, "interactive", Card(m))
+		id, err = api.Create(ctx, m.Chat, msgType, content)
 	}
 	if err != nil {
 		return im.Ref{}, err
@@ -362,6 +395,26 @@ func (t *Transport) Edit(ctx context.Context, ref im.Ref, m im.Message) error {
 		return err
 	}
 	return api.Patch(ctx, ref.ID, Card(m))
+}
+
+// React keeps both native reactions on the triggering message, even in a thread.
+func (t *Transport) React(ctx context.Context, messageID string, reaction im.Reaction) error {
+	api, err := t.client()
+	if err != nil {
+		return err
+	}
+	r, ok := api.(ReactionAPI)
+	if !ok {
+		return errors.New("feishu: reactions unsupported by client")
+	}
+	switch reaction {
+	case im.ReactionWorking:
+		return r.AddReaction(ctx, messageID, "OnIt")
+	case im.ReactionDone:
+		return r.AddReaction(ctx, messageID, "DONE")
+	default:
+		return errors.New("feishu: unknown progress reaction")
+	}
 }
 
 // ---------------------------------------------------------------- SDK API
@@ -433,6 +486,20 @@ func (a sdkAPI) Patch(ctx context.Context, msgID, content string) error {
 			return a.fail("patch message", err, resp.Code, resp.Msg)
 		}
 		return a.fail("patch message", err, 0, "")
+	}
+	return nil
+}
+
+func (a sdkAPI) AddReaction(ctx context.Context, messageID, emoji string) error {
+	body := larkim.NewCreateMessageReactionReqBodyBuilder().
+		ReactionType(larkim.NewEmojiBuilder().EmojiType(emoji).Build()).Build()
+	req := larkim.NewCreateMessageReactionReqBuilder().MessageId(messageID).Body(body).Build()
+	resp, err := a.c.Im.MessageReaction.Create(ctx, req)
+	if err != nil {
+		return a.fail("add reaction", err, 0, "")
+	}
+	if !resp.Success() {
+		return a.fail("add reaction", nil, resp.Code, resp.Msg)
 	}
 	return nil
 }

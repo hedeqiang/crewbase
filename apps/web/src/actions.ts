@@ -1,9 +1,11 @@
 // What each shortcut does (shortcuts.ts holds the bindings).
 
 import { leaveEditor } from "./lib/editorGuard";
+import { openApproval } from "./components/conversation/topicCard";
+import { t } from "./i18n";
 import { leaveTo } from "./router";
 import type { ActionId } from "./shortcuts";
-import { getState, goHistory, newChat, openNewAgent, openNewChannel, openSession, openSettings, sessionAgent, setState, setTheme, stopAgent } from "./store";
+import { getState, goHistory, newChat, openNewAgent, openNewChannel, openSession, openSettings, sessionAgent, setState, setTheme, stopAgent, toast } from "./store";
 
 /** Sessions in the order the sidebar lists them (data-session on rows). */
 function listedSessions(): string[] {
@@ -40,9 +42,12 @@ export function runShortcut(id: ActionId) {
     case "shortcuts":
       leaveEditor(() => openSettings("keys"));
       break;
-    case "approvals":
-      leaveEditor(() => openSettings("approvals"));
+    case "approvals": {
+      const pending = s.approvals.find((r) => r.session === s.current) ?? s.approvals[0];
+      if (!pending) toast(t("appr.none"));
+      else leaveEditor(() => void openApproval(pending.session, pending.callId));
       break;
+    }
     case "theme": {
       const dark = document.documentElement.dataset.theme === "dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
       setTheme(dark ? "light" : "dark");

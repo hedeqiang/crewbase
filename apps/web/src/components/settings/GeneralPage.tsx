@@ -6,6 +6,7 @@ import { Segments } from "../Segments";
 import { Switch } from "./Switch";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Head, Row } from "./Head";
+import { AgentPermissions } from "./AgentPermissions";
 import { API, desktop, type DesktopPermission, type DesktopUpdateState, type UpdateInfo, type Settings as SettingsData } from "../../api";
 import { getLang, t, type Key, type Lang } from "../../i18n";
 import { isComposing } from "../../ime";
@@ -205,6 +206,7 @@ export function General() {
           </>
         )}
         {manage && desktop()?.permissions && <SystemPermissions />}
+        {manage && <AgentPermissions />}
         {manage && (
           <>
             <div className="vsec">{t("set.defaults")}</div>

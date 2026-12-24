@@ -1,18 +1,18 @@
-import { ListChecks, Settings2, Archive, ArrowUpToLine, Workflow, Bot, Check, Folder, FolderInput, FolderMinus, FolderPlus, Hash, MessageSquare, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { ListChecks, Settings2, Archive, ArrowUpToLine, Workflow, Bot, Check, Eraser, Folder, FolderInput, FolderMinus, FolderPlus, Hash, MessageSquare, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { API, type AgentView, type SessionMeta } from "../api";
 import { getLang, t } from "../i18n";
 import { api } from "../api/client";
 import { isComposing } from "../ime";
-import { chatTitle, isChat, newChat, openNewAgent, openNewChannel, openSession, forgetAgent, forgetSession, resync, toast, useFolders, useStore } from "../store";
+import { chatTitle, getState, isChat, newChat, openNewAgent, openNewChannel, openSession, forgetAgent, forgetSession, resync, toast, useFolders, useStore } from "../store";
 import { requestAutoDraft } from "./conversation/autoDraft";
 import { teamOf } from "../api";
 import { Avatar } from "./Avatar";
 import { confirmDialog } from "./Confirm";
 import { Dialog } from "./Dialog";
 import { menuArrowKey } from "./Popover";
-import { errMsg } from "../lib/errors";
+import { errCode, errMsg } from "../lib/errors";
 
 import { lazyRetry } from "../lib/chunks";
 
@@ -186,7 +186,8 @@ export function RowMenuHost() {
                   });
                 });
               })}
-            {!(tg.kind === "agent" && tg.agent.primary) && <div className="msep" />}
+            {(desktopTier || tg.kind !== "agent" || !tg.agent.primary) && <div className="msep" />}
+            {desktopTier && tg.kind === "agent" && item(<Eraser size={15} />, t("rm.clearSession"), () => void clearSession(tg.agent))}
             {!(tg.kind === "agent" && tg.agent.primary) && item(<Trash2 size={15} />, tg.kind === "agent" ? (isChat(tg.agent) ? t("rm.deleteChat") : t("rm.deleteAgent")) : t("rm.deleteChannel"), () => setDialog({ kind: "delete", target: tg }), true)}
           </>
         )}
@@ -208,6 +209,26 @@ export function RowMenuHost() {
     </>,
     document.body,
   );
+}
+
+async function clearSession(a: AgentView) {
+  const name = isChat(a) ? chatTitle(a, getState().summaries[a.session]?.topic) : a.name;
+  if (!await confirmDialog({
+    text: t("rm.clearSessionQ", { name }) + "\n" + t("rm.clearSessionNote"),
+    ok: t("rm.clearSession"),
+    danger: true,
+  })) return;
+  const wasCurrent = getState().current === a.session;
+  try {
+    const fresh = await API.clearSession(a.id, a.session);
+    forgetSession(a.session, undefined, fresh.id);
+    // A concurrent session list refresh can already have removed the old ID.
+    if (wasCurrent && !getState().current) openSession(fresh.id);
+    toast(t("rm.sessionCleared", { name }));
+    await resync();
+  } catch (e) {
+    toast(errCode(e) === "conversation_busy" ? t("rm.clearSessionBusy") : t("rm.failed", { error: errMsg(e) }), "error");
+  }
 }
 
 async function act(fn: () => Promise<string>): Promise<boolean> {

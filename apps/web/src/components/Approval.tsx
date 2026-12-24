@@ -9,7 +9,7 @@ import { errMsg } from "../lib/errors";
 
 const ElicitAnswer = lazyRetry(() => import("./Elicit").then((m) => ({ default: m.ElicitAnswer })));
 
-/** 批准 / 拒绝(填原因) / 以后都允许 — shared by the card, the 需要你 menu and settings. */
+/** 批准 / 拒绝(填原因) / 以后都允许 — shared by the card and the 需要你 menu. */
 export function ApprovalActions({ req, small = false, extra }: { req: ApprovalRequest; small?: boolean; extra?: React.ReactNode }) {
   const agent = useStore((s) => s.agents[req.agent]);
   const name = agent?.name ?? req.agent;

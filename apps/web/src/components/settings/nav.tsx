@@ -1,4 +1,4 @@
-import { AppWindow, Bell, Boxes, Brain, Database, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, ListChecks, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, Trophy, User, Webhook, Workflow, Users, Zap } from "lucide-react";
+import { AppWindow, Bell, Boxes, Brain, Database, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, Trophy, User, Webhook, Workflow, Users, Zap } from "lucide-react";
 import type { ReactNode } from "react";
 import { t, type Key } from "../../i18n";
 import type { DeskPage, SettingsSection } from "../../store";
@@ -23,7 +23,6 @@ export const NAV: { group: Key; items: { id: SettingsSection; icon: ReactNode }[
       { id: "market", icon: <Puzzle size={16} /> },
       { id: "browser", icon: <AppWindow size={16} /> },
       { id: "computer", icon: <MousePointerClick size={16} /> },
-      { id: "approvals", icon: <ListChecks size={16} /> },
       { id: "hooks", icon: <Zap size={16} /> },
     ],
   },
@@ -64,14 +63,21 @@ export const SIDEBAR_DESK = DESK.filter((page) => page.id !== "achievements");
 export const SECTION_ICONS: Record<SettingsSection, ReactNode> = Object.fromEntries(NAV.flatMap((g) => g.items.map((i) => [i.id, i.icon]))) as Record<SettingsSection, ReactNode>;
 export const SECTIONS: SettingsSection[] = NAV.flatMap((g) => g.items.map((i) => i.id));
 
-const MOBILE_SECTIONS = new Set(["general", "keys", "approvals"]);
+const MOBILE_SECTIONS = new Set(["general", "keys"]);
 export function availableSections(manage: boolean, docs: boolean, artifacts: boolean, artideck: boolean) {
   return SECTIONS.filter((id) => (manage || MOBILE_SECTIONS.has(id)) &&
     (id !== "docs" || docs) && (id !== "artifacts" || artifacts) && (id !== "artideck" || artideck));
 }
 
-export function sectionKeywords(id: SettingsSection) {
+export function sectionKeywords(id: SettingsSection, manage: boolean) {
   const key = `set.kw.${id}` as Key;
   const words = t(key);
-  return words === key ? [id] : [id, ...words.split(",")];
+  const keywords = words === key ? [id] : [id, ...words.split(",")];
+  if (manage && id === "general") keywords.push(...t("set.kw.agentPermissions").split(","));
+  return keywords;
+}
+
+export function settingsSearchTab(id: SettingsSection, query: string, manage: boolean) {
+  if (!manage || id !== "general") return null;
+  return t("set.kw.agentPermissions").split(",").includes(query.trim().toLowerCase()) ? "permissions" : null;
 }

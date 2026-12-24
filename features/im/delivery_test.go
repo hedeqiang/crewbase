@@ -18,7 +18,60 @@ import (
 	"github.com/hedeqiang/crewbase/kernel"
 )
 
-type failedUpload struct{ streamMediaTransport }
+type reactionLog chan string
+
+func (r reactionLog) React(_ context.Context, id string, state im.Reaction) error {
+	r <- id + ":" + string(state)
+	return nil
+}
+
+type groupAssistant struct{ a *agent.Agent }
+
+func (p groupAssistant) Assistant() *agent.Agent { return p.a }
+func (groupAssistant) Linked(string) bool        { return false }
+
+func TestPrimaryGroupProgress(t *testing.T) {
+	e := imtest.New(t)
+	root := e.Host.Root()
+	a, err := e.Agents.Create(agent.Spec{Name: "Assistant", Primary: true, Owner: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Provide("primary", groupAssistant{a}); err != nil {
+		t.Fatal(err)
+	}
+	tr := &struct {
+		*imtest.Fake
+		reactionLog
+	}{imtest.NewFake(), make(reactionLog, 4)}
+	cfg := im.Config{BriefOnly: true, RelayReplies: true, DefaultAgent: e.Agent("Data").ID(),
+		Channel: "room", PrimaryGroups: []string{"room"}, AllowChats: []string{"room"},
+		AllowUsers: []string{"ada"}, ChatUsers: map[string][]string{"room": {"ada"}}}
+	g, err := im.Start(root, "feishu", cfg, func(*im.Gateway) (im.Transport, error) { return tr, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := im.Inbound{User: im.User{ID: "ada"}, Chat: "room", MessageID: "ignored", Text: "query"}
+	g.Message(t.Context(), msg)
+	msg.MessageID, msg.Thread, msg.Direct = "question", "parent", true
+	g.Message(t.Context(), msg)
+	in, ok := a.Claim()
+	if !ok || imtest.Recv(t, tr.reactionLog) != "question:working" {
+		t.Fatal("expected progress only on the addressed message")
+	}
+	e.EndTurn(a, in, "result")
+	if got := imtest.Recv(t, tr.reactionLog); got != "question:done" {
+		t.Fatal(got)
+	}
+	if posts := tr.Posts(); len(posts) != 1 || posts[0].Msg.Body != "result" || posts[0].Msg.ReplyTo != "question" || posts[0].Msg.Report {
+		t.Fatalf("unexpected group reply: %+v", posts)
+	}
+}
+
+type failedUpload struct {
+	streamMediaTransport
+	reactionLog
+}
 
 func (s *failedUpload) SendAttachment(_ context.Context, chat, _ string, att im.Attachment) (im.Ref, error) {
 	s.mu.Lock()
@@ -33,7 +86,7 @@ func (s *failedUpload) SendAttachment(_ context.Context, chat, _ string, att im.
 func TestDeliveryResumesOnlyUnconfirmedFiles(t *testing.T) {
 	e := imtest.New(t)
 	a := e.Agent("Kai")
-	tr := &failedUpload{}
+	tr := &failedUpload{reactionLog: make(reactionLog, 4)}
 	cfg := im.Config{Channel: "room", DefaultAgent: a.ID(), AllowUsers: []string{"ada"}, RelayReplies: true, StateDir: t.TempDir(), RatePerMinute: 6000}
 	reload := func() *im.Gateway {
 		t.Helper()
@@ -49,6 +102,9 @@ func TestDeliveryResumesOnlyUnconfirmedFiles(t *testing.T) {
 	g := reload()
 	ctx := context.Background()
 	g.Message(ctx, im.Inbound{User: im.User{ID: "ada"}, Chat: "room", MessageID: "m", Direct: true, Text: "report"})
+	if got := imtest.Recv(t, tr.reactionLog); got != "m:working" {
+		t.Fatal(got)
+	}
 	in, ok := a.Claim()
 	if !ok {
 		t.Fatal("no input")
@@ -96,8 +152,14 @@ func TestDeliveryResumesOnlyUnconfirmedFiles(t *testing.T) {
 		t.Fatal("sent a changed file")
 	}
 	write("original")
+	if len(tr.reactionLog) != 0 {
+		t.Fatal("marked done before the upload succeeded")
+	}
 	if err := g.RetryDelivery(ctx, issue.ID); err != nil {
 		t.Fatal(err)
+	}
+	if got := imtest.Recv(t, tr.reactionLog); got != "m:done" {
+		t.Fatal(got)
 	}
 	if len(g.DeliveryIssues()) != 0 || g.RetryDelivery(ctx, issue.ID) == nil {
 		t.Fatal("sent twice")

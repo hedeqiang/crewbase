@@ -19,12 +19,9 @@
 .vb .vsec:first-child { margin-top: 0; }
 .soon { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 60px 20px; text-align: center; }
 .sbox { border: 1px solid var(--border); border-radius: var(--r-14); background: var(--surface); padding: 0 16px; }
-.ap { border: 1px solid var(--border); border-radius: var(--r-14); padding: 14px 16px; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; align-items: start; background: var(--surface); }
-.ap + .ap { margin-top: 10px; }
-.ap h4 { margin: 3px 0 2px; font-size: var(--fs-14); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.wfi.big { width: 36px; height: 36px; border-radius: var(--r-8); }
-.ap .acts { margin-top: 0; justify-content: flex-end; }
-.ap .rejbox { margin-top: 0; min-width: 240px; }
+#agent-permissions { scroll-margin-top: 22px; }
+.agent-permissions .srow { flex-direction: row; align-items: center; gap: 12px; overflow-wrap: anywhere; }
+.agent-permissions .srow .btn { flex: none; }
 .pvwrap { display: grid; grid-template-columns: 236px minmax(0, 1fr); flex: 1; min-height: 0; }
 .pvlist { border-right: 1px solid var(--border); padding: 12px 10px; overflow: auto; display: flex; flex-direction: column; gap: 2px; }
 .pvlist .search { margin-bottom: 6px; flex: none; height: 34px; }
@@ -76,8 +73,6 @@
   .snav .sh, .snav .sset { display: none; }
   .sgrp { flex-direction: row; }
   .snav :where(.snav-top, .sgrp) > button { width: auto; flex: none; white-space: nowrap; }
-  .ap { grid-template-columns: 30px minmax(0, 1fr); }
-  .ap .acts { grid-column: 1 / -1; justify-content: flex-start; }
   .srow { flex-direction: column; align-items: flex-start; }
   .vh, .vb, .pvd { padding-inline: 16px; }
 }

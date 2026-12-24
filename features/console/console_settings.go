@@ -248,7 +248,7 @@ func (h *handlers) testNotify(ctx context.Context, r *gateway.Request) (any, err
 	if !ok {
 		return nil, gateway.NotFound()
 	}
-	if err := n.SendTo(ctx, b.Channel, notify.Notification{Kind: notify.KindBrief, Title: "Crewbase 测试通知", Body: "如果你看到这条消息，说明这个渠道可以收到通知。"}); err != nil {
+	if err := n.SendTo(ctx, b.Channel, notify.Notification{Kind: "test", Title: "Crewbase 测试通知", Body: "如果你看到这条消息，说明这个渠道可以收到通知。"}); err != nil {
 		return nil, gateway.BadRequest("%v", err)
 	}
 	return map[string]any{"ok": true}, nil

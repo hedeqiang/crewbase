@@ -93,7 +93,7 @@ export function Computer() {
         <SysPerms ov={ov} />
         {/* no app table or block list to fill in: each agent is asked the
             first time it uses an app (以后都允许 remembers it, revocable in
-            Settings › 审批); a few kinds of app are never operated (safety) */}
+            Settings › General › Agent permissions); a few kinds of app are never operated (safety) */}
         <p className="small muted cufoot">{t("cu.askNote")}</p>
 
         <div className="vsec">{t("cu.safety")}</div>

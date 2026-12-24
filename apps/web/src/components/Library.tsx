@@ -1,3 +1,7 @@
+import { Avatar } from "./Avatar";
+import { DocumentIcon, EmptyFolder } from "./LibraryArtwork";
+import { previewTable } from "../lib/libraryPreview";
+import { PdfReader } from "./PdfView";
 import { Segments } from "./Segments";
 import { FilterSearch } from "./FilterSearch";
 import "../styles/11-library.css";
@@ -11,18 +15,20 @@ import { Popover, useMenu } from "./Popover";
 import { isComposing } from "../ime";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  ListFilter,
+  Maximize2,
+  Minimize2,
+  Plus,
+  Search,
   Bot,
   Download,
   ExternalLink,
-  FileImage,
-  FileSpreadsheet,
-  FileText,
-  File as FileIcon,
-  Globe,
-  History,
-  Inbox,
   LayoutGrid,
-  Library as LibraryIcon,
   List,
   Lock,
   Paperclip,
@@ -34,15 +40,13 @@ import {
   X,
   ArrowDownToLine,
   ArrowUpFromLine,
-  Film,
-  Presentation,
   Tag,
 } from "lucide-react";
-import { API, desktop, libRawText, libRawURL, uploadLibrary, useLibRawURL, type LibFolder, type LibItem, type LibLink, type LibSource, type LibStats, type LibVersion } from "../api";
+import { API, desktop, teamOf, libRawText, libRawURL, uploadLibrary, useLibRawURL, type LibFolder, type LibItem, type LibLink, type LibSource, type LibStats, type LibVersion } from "../api";
 import { t, type Key, uiLocale } from "../i18n";
-import { ago, modelLabel } from "../format";
+import { listTime, modelLabel } from "../format";
 import { parseRef } from "../api";
-import { agentOfSession, openLibrary, openSession, setState, toast, toastError, useStore } from "../store";
+import { agentOfSession, getState, openLibrary, openSession, setState, toast, toastError, useStore } from "../store";
 import { addLibraryFile, fmtSize, LIB_DRAG, type LibDrag } from "./Attachments";
 import { confirmDialog } from "./Confirm";
 import { pull as pullLink, sync as syncLink } from "./Publish";
@@ -53,30 +57,19 @@ import { Code } from "./Files";
 import { usePolling } from "../lib/usePolling";
 import { errMsg } from "../lib/errors";
 
-const FOLDERS: LibFolder[] = ["inbox", "docs", "media", "pages"];
+const FOLDERS: LibFolder[] = ["docs", "media", "pages", "inbox"];
 const SOURCES: LibSource[] = ["upload", "person", "agent", "generated"];
 const VIEW_KEY = "crewbase.library.view";
 
-const FOLDER_ICON: Record<LibFolder, typeof Inbox> = { inbox: Inbox, docs: FileText, media: FileImage, pages: Globe };
-const SOURCE_ICON: Record<LibSource, typeof Inbox> = { upload: Paperclip, person: User, agent: Bot, generated: Sparkles };
-
+const SOURCE_ICON = { upload: Paperclip, person: User, agent: Bot, generated: Sparkles };
+const isPDF = (it: LibItem) => it.mime === "application/pdf" || /\.pdf$/i.test(it.name);
+const isSheet = (it: LibItem) => /\.[ct]sv$/i.test(it.name);
 const isImage = (it: LibItem) => /^image\/(png|jpeg|gif|webp)$/.test(it.mime);
 const isVideo = (it: LibItem) => /^video\/(mp4|webm)$/.test(it.mime);
 const isMarkdown = (it: LibItem) => /\.(md|markdown)$/i.test(it.name);
 const isHTML = (it: LibItem) => /\.html?$/i.test(it.name);
 const isPlain = (it: LibItem) =>
   it.size < 1 << 20 && (it.mime.startsWith("text/") || /\.(json|ya?ml|toml|csv|tsv|txt|log|xml|sql|sh|py|js|ts|tsx|go|rs|java|rb|css)$/i.test(it.name));
-
-function ItemIcon({ it, size = 16 }: { it: LibItem; size?: number }) {
-  const ext = it.name.toLowerCase().split(".").pop() ?? "";
-  if (it.mime.startsWith("image/")) return <FileImage size={size} />;
-  if (it.mime.startsWith("video/")) return <Film size={size} />;
-  if (/^(xlsx?|csv|tsv)$/.test(ext)) return <FileSpreadsheet size={size} />;
-  if (/^pptx?$/.test(ext)) return <Presentation size={size} />;
-  if (/^html?$/.test(ext)) return <Globe size={size} />;
-  if (it.mime === "application/pdf" || /^(docx?|md|txt)$/.test(ext) || it.mime.startsWith("text/")) return <FileText size={size} />;
-  return <FileIcon size={size} />;
-}
 
 /** «match» → <mark>. */
 function Snippet({ text }: { text: string }) {
@@ -114,24 +107,25 @@ interface Filter {
 }
 
 /** The team's documents for a filter, refreshed every 15 s while shown. */
-function useLibrary(team: string, f: Filter) {
-  const [items, setItems] = useState<LibItem[] | null>(null);
+function useLibrary(team: string, f: Filter, order: Order = "-updated", page = 0, grid = false) {
+  // Keep the current rows during polling and view switches, never across
+  // searches, filters, teams or pages.
+  const key = JSON.stringify([team, f.q.trim(), f.folder, f.source, f.tag, page]);
+  const [result, setResult] = useState<{ key: string; items: LibItem[]; more: boolean; err?: string }>();
   const [stats, setStats] = useState<LibStats | null>(null);
-  const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((n) => n + 1), []);
   useEffect(() => {
     let live = true;
     const h = setTimeout(
       () => {
-        API.library(team, { q: f.q.trim(), folder: f.folder, source: f.source, tag: f.tag, limit: 300 })
+        API.library(team, { q: f.q.trim(), folder: f.folder, source: f.source, tag: f.tag, order, limit: 101, offset: page * 100, preview: grid ? 1 : undefined })
           .then((r) => {
             if (!live) return;
-            setItems(r.items);
+            setResult({ key, items: r.items.slice(0, 100), more: r.items.length > 100 });
             if (r.stats) setStats(r.stats);
-            setErr(null);
           })
-          .catch((e) => live && setErr(errMsg(e)));
+          .catch((e) => live && setResult({ key, items: [], more: false, err: errMsg(e) }));
       },
       f.q ? 180 : 0,
     );
@@ -139,9 +133,10 @@ function useLibrary(team: string, f: Filter) {
       live = false;
       clearTimeout(h);
     };
-  }, [team, f.q, f.folder, f.source, f.tag, tick]);
+  }, [team, f.q, f.folder, f.source, f.tag, tick, order, page, grid, key]);
   usePolling(reload, 15_000, { immediate: false });
-  return { items, stats, err, reload };
+  const current = result?.key === key ? result : null;
+  return { items: current?.items ?? null, stats, err: current?.err, reload, more: current?.more };
 }
 
 function dragData(it: LibItem): LibDrag {
@@ -188,13 +183,80 @@ async function addFilesTo(team: string, files: File[], folder?: string): Promise
 
 // ---------------------------------------------------------------- page
 
-/** The 文档库 page (设置 › 文档库; embedded: in the settings column, filters as a row). */
+const EMPTY: Filter = { q: "", folder: "", source: "", tag: "" };
+const SORTS = ["name", "size", "updated"] as const;
+type Sort = (typeof SORTS)[number];
+type Order = Sort | `-${Sort}`;
+const sortLabel = (field: Sort) => field === "name" ? t("lib.name") : field === "size" ? t("lib.size") : t("lib.meta.updated");
+
+function FolderTabs({ filter, choose, total }: { filter: Filter; choose: (folder: string) => void; total?: number }) {
+  return <nav className="libtabs" aria-label={t("lib.byType")}>
+    <button type="button" aria-current={!filter.folder} onClick={() => choose("")}>
+      {t("lib.all")}{total !== undefined && <span>{total}</span>}
+    </button>
+    {FOLDERS.map((folder) => <button key={folder} type="button" aria-current={filter.folder === folder} onClick={() => choose(folder)}>
+      {t(`lib.folder.${folder}` as Key)}
+    </button>)}
+  </nav>;
+}
+
+function Filters({ stats, filter, change, order, sort }: {
+  stats: LibStats | null; filter: Filter; change: (patch: Partial<Filter>) => void;
+  order: Order; sort: (s: Sort) => void;
+}) {
+  const menu = useMenu();
+  const active = !!(filter.source || filter.tag || (!filter.q.trim() && order !== "-updated"));
+  return <>
+    <button ref={menu.ref} type="button" className="ix libfilter" data-active={active} onClick={menu.toggle}
+      aria-expanded={menu.open} aria-haspopup="menu" title={t("lib.filters")} aria-label={t("lib.filters")}>
+      <ListFilter size={17} />
+    </button>
+    <Popover anchor={menu.anchor} open={menu.open} onClose={menu.close} width={250} align="end" className="menu libfiltermenu">
+      {!filter.q.trim() && <>
+        <div className="lnsec">{t("lib.sort")}</div>
+        {SORTS.map(field => <button type="button" className="mi" key={field} onClick={() => sort(field)}>
+          <span className="g">{sortLabel(field)}</span>
+          {order.endsWith(field) && (order.startsWith("-") ? <ArrowDown size={14}/> : <ArrowUp size={14}/>)}
+        </button>)}
+        <div className="msep" />
+      </>}
+      <div className="lnsec">{t("lib.bySource")}</div>
+      {SOURCES.map((x) => {
+        const Icon = SOURCE_ICON[x];
+        const on = filter.source === x;
+        return <button key={x} type="button" className="mi" aria-pressed={on} disabled={!stats?.sources[x] && !on}
+          onClick={() => change({ source: on ? "" : x })}>
+          <Icon size={15}/><span className="g">{t(`lib.source.${x}` as Key)}</span>
+          {on ? <Check size={14}/> : <span className="muted small">{stats?.sources[x] ?? 0}</span>}
+        </button>;
+      })}
+      {!!stats?.tags.length && <>
+        <div className="msep" />
+        <div className="lnsec">{t("lib.tags")}</div>
+        <div className="libtags">
+          {stats.tags.map(({ tag, n }) => <button key={tag} className="libtag" type="button" title={tag}
+            aria-pressed={filter.tag === tag} onClick={() => change({ tag: filter.tag === tag ? "" : tag })}>
+            <span className="tagl">{tag}</span><span>{n}</span>
+          </button>)}
+        </div>
+      </>}
+    </Popover>
+  </>;
+}
+
 export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
   const team = useStore((s) => s.team);
+  return <LibraryBrowser key={team} team={team} embedded={embedded} />;
+}
+
+function LibraryBrowser({ team, embedded }: { team: string; embedded: boolean }) {
   const teams = useStore((s) => s.teams);
   const listOpen = useStore((s) => s.listOpen);
   const sel = useStore((s) => s.libOpen);
-  const [f, setF] = useState<Filter>({ q: "", folder: "", source: "", tag: "" });
+  const [f, setF] = useState<Filter>(EMPTY);
+  const [order, setOrder] = useState<Order>("-updated");
+  const [page, setPage] = useState(0);
+  const [expanded, expand] = useState(false);
   const [grid, setGrid] = useState(() => {
     try {
       return localStorage.getItem(VIEW_KEY) === "grid";
@@ -203,31 +265,62 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
     }
   });
   const [dropping, setDropping] = useState(false);
+  const [adding, setAdding] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const { items, stats, err, reload } = useLibrary(team, f);
+  const scroll = useRef<HTMLDivElement>(null);
+  const { items, stats, err, reload, more } = useLibrary(team, f, order, page, grid);
   const agentName = useAgentName();
   const teamName = teams.length > 1 ? teams.find((x) => x.id === team)?.name : "";
-  const showGrid = grid || f.folder === "media";
+  const empty = !err && items?.length === 0 && stats?.total === 0 && !f.q && !f.source && !f.folder && !f.tag && !sel;
+  const search = !!f.q.trim();
+  const full = expanded && sel !== null;
+  const change = (patch: Partial<Filter>) => {
+    setPage(0);
+    setF({ ...f, ...patch });
+    if (sel !== null) setState({ libOpen: null });
+  };
+  const sort = (field: Sort) => {
+    setPage(0);
+    setOrder(order.endsWith(field) ? (order === field ? `-${field}` : field) : field === "name" ? field : `-${field}`);
+  };
+  useEffect(() => { scroll.current?.scrollTo(0, 0); }, [page, order, f]);
+  useEffect(() => { if (sel === null) expand(false); }, [sel]);
+  useEffect(() => {
+    if (sel !== null) scroll.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+  }, [sel, grid, items?.length]);
+  useEffect(() => {
+    if (items?.length === 0 && page > 0 && !err) setPage(page - 1);
+  }, [items, page, err]);
 
   const setView = (g: boolean) => {
     setGrid(g);
-    try {
-      localStorage.setItem(VIEW_KEY, g ? "grid" : "list");
-    } catch {
-      /* private mode */
-    }
+    try { localStorage.setItem(VIEW_KEY, g ? "grid" : "list"); } catch { /* private mode */ }
   };
   const add = async (files: File[]) => {
-    if (!files.length) return;
+    if (!files.length || adding) return;
+    setAdding(true);
     const added = await addFilesTo(team, files, f.folder && f.folder !== "media" ? f.folder : undefined);
+    setAdding(false);
+    if (!added.length || getState().team !== team) return;
+    setF({ ...EMPTY, folder: added.every(it => it.folder === f.folder) ? f.folder : "" });
+    setPage(0);
+    setOrder("-updated");
     reload();
-    if (added.length === 1) setState({ libOpen: added[0].id });
+    if (getState().view === "desk" && getState().desk === "library")
+      setState({ libOpen: added.length === 1 ? added[0].id : null });
   };
-  const filtered = !!(f.q || f.folder || f.source || f.tag);
-
+  const addButton = <button className="btn pri libadd" type="button" disabled={adding} onClick={() => fileInput.current?.click()}>
+    {adding ? <i className="spin sm"/> : <Plus size={16}/>} {t("lib.add")}
+  </button>;
+  const tools = <><SummariesSwitch/>{!empty && addButton}</>;
+  const column = (field: Sort) => search ? sortLabel(field) : (
+    <button type="button" onClick={() => sort(field)} title={t("lib.sort")}>
+      {sortLabel(field)}
+      {order.endsWith(field) && (order.startsWith("-") ? <ArrowDown size={13}/> : <ArrowUp size={13}/>)}
+    </button>
+  );
   return (
-    <div
-      className={(embedded ? "lib embedded" : "center lib") + (dropping ? " dropping" : "")}
+    <div className={(embedded ? "lib embedded" : "center lib") + (dropping ? " dropping" : "")}
       onDragOver={(e) => {
         if (!Array.from(e.dataTransfer.types).includes("Files")) return;
         e.preventDefault();
@@ -243,390 +336,341 @@ export function LibraryPage({ embedded = false }: { embedded?: boolean }) {
         void add(Array.from(e.dataTransfer.files));
       }}
     >
-      {embedded ? (
-        <Head
-          title={t("lib.title")}
-          sub={teamName ? t("lib.subTeam", { team: teamName }) : t("lib.sub")}
-          right={
-            <>
-              <SummariesSwitch />
-              <button className="btn sm" type="button" onClick={() => fileInput.current?.click()}>
-            <Upload size={16} />
-            {t("lib.add")}
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              void add(Array.from(e.target.files ?? []));
-              e.target.value = "";
-            }}
-          />
-            </>
-          }
-        />
-      ) : (
-      <div className={"chead libhead" + (desktop() ? "" : " web")}>
-        {(!listOpen || !desktop()) && <ListToggle />}
-        <span className="who">
-          <LibraryIcon size={17} />
-          <span className="nm">{t("lib.title")}</span>
-          {teamName && <span className="role">{teamName}</span>}
-        </span>
-        <span className="tr">
-          <button className="btn sm" type="button" onClick={() => fileInput.current?.click()}>
-            <Upload size={16} />
-            {t("lib.add")}
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              void add(Array.from(e.target.files ?? []));
-              e.target.value = "";
-            }}
-          />
-        </span>
-      </div>
-      )}
-      <div className={"libbody" + (sel ? " withdetail" : "")}>
-        <nav className="libnav" aria-label={t("lib.filters")}>
-          <button type="button" className="lnv" aria-current={!f.folder && !f.source && !f.tag} onClick={() => setF({ ...f, folder: "", source: "", tag: "" })}>
-            <LibraryIcon size={17} />
-            <span>{t("lib.all")}</span>
-            <span className="cnt">{stats?.total ?? ""}</span>
-          </button>
-          <div className="lnsec">{t("lib.byType")}</div>
-          {FOLDERS.map((x) => {
-            const Ic = FOLDER_ICON[x];
-            return (
-              <button key={x} type="button" className="lnv" aria-current={f.folder === x} onClick={() => setF({ ...f, folder: f.folder === x ? "" : x })}>
-                <Ic size={15} />
-                <span>{t(`lib.folder.${x}` as Key)}</span>
-                <span className="cnt">{stats?.folders[x] ?? 0}</span>
-              </button>
-            );
-          })}
-          {(() => {
-            const visibleSources = SOURCES.filter((x) => (stats?.sources[x] ?? 0) > 0 || f.source === x);
-            if (!visibleSources.length) return null;
-            return (
-              <>
-                <div className="lnsec">{t("lib.bySource")}</div>
-                {visibleSources.map((x) => {
-                  const Ic = SOURCE_ICON[x];
-                  return (
-                    <button key={x} type="button" className="lnv" aria-current={f.source === x} onClick={() => setF({ ...f, source: f.source === x ? "" : x })}>
-                      <Ic size={15} />
-                      <span>{t(`lib.source.${x}` as Key)}</span>
-                      <span className="cnt">{stats?.sources[x] ?? 0}</span>
-                    </button>
-                  );
-                })}
-              </>
-            );
-          })()}
-          {!!stats?.tags.length && (
-            <>
-              <div className="lnsec">{t("lib.tags")}</div>
-              <div className="libtags">
-                {stats.tags.slice(0, 30).map((x) => (
-                  <button key={x.tag} type="button" className="libtag" title={x.tag} aria-pressed={f.tag === x.tag} onClick={() => setF({ ...f, tag: f.tag === x.tag ? "" : x.tag })}>
-                    <span className="tagl">{x.tag}</span>
-                    <span>{x.n}</span>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </nav>
-
-        <section className="libmain">
-          <div className="libbar">
-            <FilterSearch className="search" value={f.q} onChange={(q) => setF({ ...f, q })} label={t("lib.search")} />
+      <input ref={fileInput} type="file" multiple hidden onChange={(e) => {
+        void add(Array.from(e.target.files ?? []));
+        e.target.value = "";
+      }}/>
+      {embedded ? <Head title={t("lib.title")} sub={teamName ? t("lib.subTeam", { team: teamName }) : t("lib.sub")} right={tools}/> :
+        <div className={"chead libhead" + (desktop() ? "" : " web")}>
+          {(!listOpen || !desktop()) && <ListToggle/>}
+          <span className="who">
+            <span className="nm">{t("lib.title")}</span>
+            {teamName && <span className="role">{teamName}</span>}
+          </span>
+          <span className="tr">{tools}</span>
+        </div>}
+      {empty ? <section className="libempty">
+        <EmptyFolder/>
+        <h2>{t("lib.emptyTitle")}</h2>
+        <p>{t("lib.emptyBody")}</p>
+        {addButton}
+      </section> :
+      <div className={"libbody" + (sel !== null ? " withdetail" : "") + (full ? " reading" : "")}>
+        <div className="libbar">
+          <FolderTabs filter={f} choose={folder => change({ folder })} total={stats?.total}/>
+          <div className="libtools">
+            <FilterSearch className="search" value={f.q} label={t("lib.search")} onChange={q => change({ q })}/>
+            <Filters stats={stats} filter={f} change={change} order={order} sort={sort}/>
             <Segments>
-              <button type="button" aria-pressed={!showGrid} aria-label={t("lib.viewList")} title={t("lib.viewList")} onClick={() => setView(false)}>
-                <List size={17} />
+              <button type="button" aria-pressed={!grid} aria-label={t("lib.viewList")} title={t("lib.viewList")} onClick={() => setView(false)}>
+                <List size={16}/>
               </button>
-              <button type="button" aria-pressed={showGrid} aria-label={t("lib.viewGrid")} title={t("lib.viewGrid")} onClick={() => setView(true)}>
-                <LayoutGrid size={17} />
+              <button type="button" aria-pressed={grid} aria-label={t("lib.viewGrid")} title={t("lib.viewGrid")} onClick={() => setView(true)}>
+                <LayoutGrid size={15}/>
               </button>
             </Segments>
           </div>
-          {f.tag && (
-            <div className="libactive">
-              <Tag size={14} />
-              {f.tag}
-              <button className="ix" type="button" aria-label={t("lib.clear")} onClick={() => setF({ ...f, tag: "" })}>
-                <X size={11} />
-              </button>
-            </div>
-          )}
-          <div className="libscroll">
-            {err ? (
-              <p className="small libmsg" role="alert">{err} <button type="button" className="btn sm" onClick={reload}>{t("common.retry")}</button></p>
-            ) : items === null ? (
-              <Skeleton kind="rows" />
-            ) : items.length === 0 ? (
-              filtered ? (
-                <p className="small muted libmsg">
-                  {t("lib.noMatch")} <button className="btn sm" type="button" onClick={() => setF({ q: "", folder: "", source: "", tag: "" })}>{t("memp.clearFilters")}</button>
-                </p>
-              ) : (
-                <div className="libempty">
-                  <LibraryIcon size={28} />
-                  <h3>{t("lib.emptyTitle")}</h3>
-                  <p>{t("lib.emptyBody")}</p>
-                  <button className="btn pri" type="button" onClick={() => fileInput.current?.click()}>
-                    <Upload size={16} />
-                    {t("lib.add")}
-                  </button>
+        </div>
+        {(f.tag || f.source) && <div className="libactive">
+          {f.source && <button type="button" className="libtag on" onClick={() => change({ source: "" })}>
+            {t(`lib.source.${f.source}` as Key)} <X size={12}/>
+          </button>}
+          {f.tag && <button type="button" className="libtag on" onClick={() => change({ tag: "" })}>
+            <Tag size={12}/><span className="tagl">{f.tag}</span><X size={12}/>
+          </button>}
+        </div>}
+        <div className="libworkspace">
+          <section className="libresults" aria-label={t("lib.title")}>
+            <div className="libscroll" ref={scroll}>
+              {err ? (
+                <p className="small libmsg" role="alert">{err} <button type="button" className="btn sm" onClick={reload}>{t("common.retry")}</button></p>
+              ) : items === null ? (
+                <Skeleton kind="rows"/>
+              ) : items.length === 0 ? (
+                <div className="libmsg">
+                  <Search size={23}/>
+                  <b>{t("lib.noMatch")}</b>
+                  <button className="btn sm" type="button" onClick={() => change(EMPTY)}>{t("memp.clearFilters")}</button>
                 </div>
-              )
-            ) : showGrid ? (
-              <div className="libgrid">
-                {items.map((it) => (
-                  <GridCard key={it.id} it={it} sel={sel === it.id} />
-                ))}
-              </div>
-            ) : (
-              <div className="librows" role="list">
-                {items.map((it) => (
-                  <button
-                    key={it.id}
-                    type="button"
-                    role="listitem"
-                    className="librow"
-                    aria-current={sel === it.id}
-                    draggable
-                    onDragStart={(e) => onDragStart(e, it)}
-                    onClick={() => setState({ libOpen: sel === it.id ? null : it.id })}
-                  >
-                    <span className={"libic f-" + it.folder}>
-                      <ItemIcon it={it} />
-                    </span>
-                    <span className="g">
-                      <b>
-                        <span className="libtl">{it.title || it.name}</span>
-                        {it.private && <Lock size={14} className="lock" />}
-                      </b>
-                      {it.snippet ? (
-                        <span className="libhit">
-                          {it.bySummary ? <span className="libwhere">{t("lsum.by")}</span> : it.passage?.heading && <span className="libwhere">{it.passage.heading}</span>}
-                          <Snippet text={it.snippet} />
+              ) : grid ? (
+                <div className="libgrid">
+                  {items.map(it => <GridCard key={it.id} it={it} sel={sel === it.id}/>)}
+                </div>
+              ) : (
+                <div className="librows">
+                  <div className="libcolumns">
+                    <span>{column("name")}</span>
+                    <span className="libtg">{t("lib.tags")}</span>
+                    <span className="libsrc">{t("lib.bySource")}</span>
+                    <span className="libsz">{column("size")}</span>
+                    <span className="libwhen">{column("updated")}</span>
+                  </div>
+                  {items.map(it => {
+                    const Source = SOURCE_ICON[it.source] ?? User;
+                    const source = sourceLine(it, agentName);
+                    return <button key={it.id} type="button" className="librow" aria-current={sel === it.id}
+                      draggable onDragStart={(e) => onDragStart(e, it)}
+                      onClick={() => setState({ libOpen: sel === it.id ? null : it.id })}>
+                      <span className="libname">
+                        <DocumentIcon it={it}/>
+                        <span className="g">
+                          <b>
+                            <span className="libtl" title={it.title || it.name}>{it.title || it.name}</span>
+                            {it.private && <Lock size={12} className="lock" aria-label={t("lib.private")}/>}
+                          </b>
+                          {it.snippet ? <span className="libhit">
+                            {it.bySummary ? <span className="libwhere">{t("lsum.by")}</span> : it.passage?.heading && <span className="libwhere">{it.passage.heading}</span>}
+                            <Snippet text={it.snippet}/>
+                          </span> : <span className="libsub">{source} · {listTime(it.updated)}</span>}
                         </span>
-                      ) : (
-                        <span>
-                          {it.title && it.title !== it.name ? it.name + " · " : ""}
-                          {sourceLine(it, agentName)}
-                        </span>
-                      )}
-                    </span>
-                    <span className="libtg">
-                      {(it.tags ?? []).slice(0, 2).map((x) => (
-                        <span key={x} className="pill sm" title={x}>
-                          {x}
-                        </span>
-                      ))}
-                    </span>
-                    <span className="libsz">{fmtSize(it.size)}</span>
-                    <span className="libwhen" title={new Date(it.updated).toLocaleString(uiLocale())}>
-                      {ago(it.updated)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-
-        {sel !== null && <Detail key={sel} team={team} id={sel} onChanged={reload} />}
-      </div>
-      {dropping && <div className="libdrop">{t("lib.dropHere")}</div>}
+                      </span>
+                      <span className="libtg">
+                        {(it.tags ?? []).slice(0, 2).map(tag => <span key={tag} title={tag}>{tag}</span>)}
+                      </span>
+                      <span className="libsrc" title={source}><Source size={14}/><span>{source}</span></span>
+                      <span className="libsz">{fmtSize(it.size)}</span>
+                      <span className="libwhen" title={new Date(it.updated).toLocaleString(uiLocale())}>{listTime(it.updated)}</span>
+                    </button>;
+                  })}
+                </div>
+              )}
+            </div>
+            {!err && (page > 0 || more) && <div className="libpager">
+              <button type="button" className="ix" disabled={!page} aria-label={t("lib.previous")} onClick={() => setPage(page - 1)}><ChevronLeft size={15}/></button>
+              {page + 1}
+              <button type="button" className="ix" disabled={!more} aria-label={t("lib.next")} onClick={() => setPage(page + 1)}><ChevronRight size={15}/></button>
+            </div>}
+          </section>
+          {sel !== null && <Detail key={sel} team={team} id={sel} onChanged={reload} expanded={full} expand={expand}/>}
+        </div>
+      </div>}
+      {dropping && <div className="libdrop"><Upload size={26}/>{t("lib.dropHere")}</div>}
     </div>
   );
 }
 
 function GridCard({ it, sel }: { it: LibItem; sel: boolean }) {
-  const media = isImage(it) || isVideo(it);
-  const src = useLibRawURL(it.team, it.id);
   return (
-    <button
-      type="button"
-      className="libcard"
-      aria-current={sel}
-      draggable
-      onDragStart={(e) => onDragStart(e, it)}
-      onClick={() => setState({ libOpen: sel ? null : it.id })}
-      title={it.note || it.title || it.name}
-    >
-      <span className="thumb">
-        {isImage(it) && src ? (
-          <img src={src} alt="" loading="lazy" />
-        ) : isVideo(it) && src ? (
-          <video src={src} preload="metadata" muted playsInline />
-        ) : (
-          <span className={"libic big f-" + it.folder}>
-            <ItemIcon it={it} size={26} />
-          </span>
-        )}
-        {media && it.source === "generated" && (
-          <span className="badge">
-            <Sparkles size={10} />
-          </span>
-        )}
+    <button type="button" className="libcard" aria-current={sel} draggable onDragStart={e => onDragStart(e, it)}
+      onClick={() => setState({ libOpen: sel ? null : it.id })} title={it.note || it.title || it.name}>
+      <span className="thumb" aria-hidden="true">
+        {isImage(it) || isVideo(it) ? <MediaThumb it={it}/> : <DocumentThumb it={it}/>}
+        {it.source === "generated" && <Sparkles size={14}/>}
       </span>
-      <span className="cap">
-        <b>{it.title || it.name}</b>
-        <span>{ago(it.updated)}</span>
+      <span className="libcap">
+        <DocumentIcon it={it} size={25}/>
+        <span>
+          <b>{it.private && <Lock size={12}/>}{it.title || it.name}</b>
+          {it.snippet ? <Snippet text={it.snippet}/> : <span>{fmtSize(it.size)} · {listTime(it.updated)}</span>}
+        </span>
       </span>
     </button>
   );
 }
 
-// ---------------------------------------------------------------- detail
+function DocumentThumb({ it }: { it: LibItem }) {
+  const text = it.preview || it.snippet?.replace(/[«»]/g, "");
+  if (!text) return <DocumentIcon it={it} size={48}/>;
+  if (isSheet(it) && it.preview) {
+    const { rows } = previewTable(text, /\.tsv$/i.test(it.name) ? "\t" : ",", 8, 4);
+    return <span className="libpaper sheet">{rows.map((row, i) =>
+      <span key={i}>{row.map((value, j) => <span key={j}>{value}</span>)}</span>)}</span>;
+  }
+  const [first, ...rest] = text.trim().replace(/^#{1,6}\s+/gm, "").split(/\n+/);
+  return <span className="libpaper">
+    <strong>{first}</strong>
+    {rest.join("\n")}
+  </span>;
+}
 
-function Detail({ team, id, onChanged }: { team: string; id: number; onChanged: () => void }) {
+// A relay fetches bytes to create an object URL. Only request one for media.
+function MediaThumb({ it }: { it: LibItem }) {
+  const src = useLibRawURL(it.team, it.id);
+  if (!src) return <DocumentIcon it={it} size={45}/>;
+  return isImage(it) ? <img src={src} alt="" loading="lazy"/> : <video src={src} preload="metadata" muted playsInline/>;
+}
+
+function AttachMenu({ it }: { it: LibItem }) {
+  const menu = useMenu();
+  const agents = useStore(s => s.agents);
+  const target = useTarget();
+  const choices = Object.values(agents).filter(a => !a.ephemeral && a.kind !== "chat" && (a.primary || teamOf(a) === it.team));
+  const current = choices.find(a => a.id === target?.agent.id);
+  if (!choices.length) return null;
+  return <>
+    <button className="btn sm libattach" type="button" aria-label={t("lib.attach")} title={t("lib.attach")}
+      ref={menu.ref} aria-expanded={menu.open} aria-haspopup="menu" onClick={menu.toggle}>
+      <Paperclip size={15}/><span>{t("lib.attach")}</span>
+    </button>
+    <Popover anchor={menu.anchor} open={menu.open} onClose={menu.close} align="end" className="menu libagents" width={235}>
+      <div className="lnsec">{t("lib.choose")}</div>
+      {(current ? [current, ...choices.filter(a => a !== current)] : choices).map(agent =>
+        <button key={agent.id} type="button" className="mi" onClick={() => {
+          const session = agent === current && target ? target.session : agent.session;
+          menu.close();
+          attachTo({ session, agent }, it);
+          openSession(session);
+        }}>
+          <Avatar agent={agent} size={21}/>
+          <span className="g">{agent.name}</span>
+          {agent === current && <span className="small muted">{t("lib.current")}</span>}
+        </button>)}
+    </Popover>
+  </>;
+}
+
+function Detail({ team, id, onChanged, expanded, expand }: {
+  team: string; id: number; onChanged: () => void; expanded: boolean; expand: (value: boolean) => void;
+}) {
   const [data, setData] = useState<{ item: LibItem; versions: LibVersion[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
-  const target = useTarget();
+  const [tab, setTab] = useState<"preview" | "source" | "info" | "history">("preview");
   const agentName = useAgentName();
-  useEffect(() => {
-    API.libraryItem(team, id)
-      .then(setData)
-      .catch((e) => setErr(e?.status === 404 ? t("lib.gone") : errMsg(e)));
-  }, [team, id, tick]);
+  const sessions = useStore(s => s.sessions);
   const close = () => setState({ libOpen: null });
+  useEffect(() => {
+    let live = true;
+    API.libraryItem(team, id).then(
+      result => { if (live) { setData(result); setErr(null); } },
+      e => { if (live) setErr(e?.status === 404 ? t("lib.gone") : errMsg(e)); },
+    );
+    return () => { live = false; };
+  }, [team, id, tick]);
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || isComposing(e) || document.querySelector('[role="alertdialog"], [role="dialog"], .pop')) return;
+      if (e.target instanceof Element && e.target.closest("input,textarea,select,[contenteditable=true]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (expanded) expand(false);
+      else close();
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [expanded, expand]);
   const changed = (it?: LibItem) => {
-    if (it) setData((d) => (d ? { ...d, item: it } : d));
-    setTick((n) => n + 1);
+    if (it) setData(d => d && { ...d, item: it });
+    setTick(n => n + 1);
     onChanged();
   };
-
-  if (err)
-    return (
-      <aside className="libdetail">
-        <div className="libdh">
-          <span className="sp" />
-          <button className="ix" type="button" aria-label={t("common.close")} onClick={close}>
-            <X size={13} />
-          </button>
-        </div>
-        <p className="small libmsg">{err}</p>
-      </aside>
-    );
-  if (!data) return <aside className="libdetail" />;
+  const closeButton = <button className="ix" type="button" aria-label={t("common.close")} title={t("common.close")} onClick={close}>
+    <X size={17}/>
+  </button>;
+  if (err || !data) return <aside className="libdetail">
+    <div className="libdh"><span className="sp"/>{closeButton}</div>
+    {err ? <p className="libmsg" role="alert">{err}
+      <button type="button" className="btn sm" onClick={() => { setErr(null); setTick(n => n + 1); }}>{t("common.retry")}</button>
+    </p> : <Skeleton kind="rows"/>}
+  </aside>;
   const it = data.item;
   const remove = async () => {
     if (!(await confirmDialog({ text: t("lib.deleteConfirm", { name: it.title || it.name }), danger: true, ok: t("common.delete") }))) return;
     try {
       await API.deleteLibrary(team, it.id);
-      close();
+      if (getState().libOpen === it.id) close();
       onChanged();
     } catch (e) {
       toastError(e);
     }
   };
-  const useIn = () => {
-    if (!target) return;
-    attachTo(target, it);
-    openSession(target.session);
-    toast(t("lib.attached", { name: it.name, agent: target.agent.name }));
-  };
-
+  const pdf = isPDF(it);
+  const zoomLabel = expanded ? t("lib.collapse") : t("lib.expand");
   return (
     <aside className="libdetail" aria-label={it.title || it.name}>
       <div className="libdh">
-        <span className={"libic f-" + it.folder}>
-          <ItemIcon it={it} />
-        </span>
-        <span className="g">
-          <b title={it.name}>{it.title || it.name}</b>
-          <span>
-            {t(`lib.folder.${it.folder}` as Key)} · {fmtSize(it.size)}
-          </span>
-        </span>
+        <DocumentIcon it={it}/>
+        <div className="g">
+          <b title={it.title || it.name}>{it.title || it.name}</b>
+          <span>{fmtSize(it.size)} · {sourceLine(it, agentName)} · {listTime(it.updated)}</span>
+        </div>
+        <AttachMenu it={it}/>
         <a className="ix" href={libRawURL(team, it.id)} download={it.name} aria-label={t("files.download")} title={t("files.download")}>
-          <Download size={16} />
+          <Download size={16}/>
         </a>
-        <button className="ix" type="button" aria-label={t("common.close")} onClick={close}>
-          <X size={13} />
+        <button type="button" className="ix libzoom" onClick={() => expand(!expanded)} title={zoomLabel} aria-label={zoomLabel}>
+          {expanded ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}
         </button>
+        {closeButton}
       </div>
-      <div className="libdscroll">
-        <div className="libactions">
-          <button className="btn pri sm" type="button" disabled={!target} onClick={useIn} title={target ? "" : t("lib.useNoTarget")}>
-            <Paperclip size={16} />
-            {target ? t("lib.useIn", { agent: target.agent.name }) : t("lib.useInConv")}
-          </button>
-          <span className="small muted">{t("lib.dragHint")}</span>
+      <div className="libtabs libdtabs">
+        <button type="button" aria-current={tab === "preview"} onClick={() => setTab("preview")}>{t("fx.rendered")}</button>
+        {(isMarkdown(it) || isHTML(it) || (isSheet(it) && isPlain(it)) || (pdf && it.text)) && <button type="button" aria-current={tab === "source"} onClick={() => setTab("source")}>
+          {pdf ? t("lib.plainText") : t("fx.source")}
+        </button>}
+        <button type="button" aria-current={tab === "info"} onClick={() => setTab("info")}>{t("lib.details")}</button>
+        {data.versions.length > 0 && <button type="button" aria-current={tab === "history"} onClick={() => setTab("history")}>
+          {t("lib.versions", { n: data.versions.length })}
+        </button>}
+      </div>
+      {tab === "preview" || tab === "source" ? (
+        <ItemPreview key={it.sha256} team={team} it={it} rendered={tab === "preview"}/>
+      ) : tab === "history" ? (
+        <div className="libdscroll">
+          <Versions team={team} it={it} versions={data.versions} onRestored={item => { changed(item); setTab("preview"); }}/>
         </div>
-        <ItemPreview key={it.sha256} team={team} it={it} />
-        {it.summary && (
-          <div className="libsum">
-            <div className="lnsec">
-              <Sparkles size={12} />
-              {t("lsum.title")}
-            </div>
-            <p>{it.summary}</p>
-            {!!it.keywords?.length && (
-              <div className="libkw">
-                {it.keywords.map((k) => (
-                  <span key={k} className="pill sm">
-                    {k}
-                  </span>
-                ))}
+      ) : (
+        <div className="libdscroll">
+          <Edits team={team} it={it} onSaved={changed}/>
+          {it.summary && (
+            <div className="libsum">
+              <div className="lnsec">
+                <Sparkles size={12} />
+                {t("lsum.title")}
               </div>
+              <p>{it.summary}</p>
+              {!!it.keywords?.length && (
+                <div className="libkw">
+                  {it.keywords.map((k) => (
+                    <span key={k} className="pill sm">
+                      {k}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <dl className="libmeta">
+            <dt>{t("lib.meta.source")}</dt>
+            <dd>{sourceLine(it, agentName)}</dd>
+            {it.session && sessions[it.session] && (
+              <>
+                <dt>{t("lib.meta.conversation")}</dt>
+                <dd>
+                  <button className="linkbtn" type="button" onClick={() => it.session && openSession(it.session)}>
+                    {t("lib.openConversation")}
+                  </button>
+                </dd>
+              </>
             )}
+            <WorkspaceLink team={team} it={it} tick={tick} agentName={agentName} onChanged={() => changed()} />
+            {it.note && (
+              <>
+                <dt>{it.source === "generated" ? t("lib.meta.prompt") : t("lib.meta.note")}</dt>
+                <dd className="note">{it.note}</dd>
+              </>
+            )}
+            <dt>{t("lib.meta.file")}</dt>
+            <dd className="mono small">{it.name}</dd>
+            <dt>{t("lib.meta.added")}</dt>
+            <dd>{new Date(it.created).toLocaleString(uiLocale())}</dd>
+            {it.updated !== it.created && (
+              <>
+                <dt>{t("lib.meta.updated")}</dt>
+                <dd>{new Date(it.updated).toLocaleString(uiLocale())}</dd>
+              </>
+            )}
+            <dt>{t("lib.meta.search")}</dt>
+            <dd>{it.text ? t("lib.textYes") : t("lib.textNo")}</dd>
+          </dl>
+          <div className="libdanger">
+            <button className="btn dng sm" type="button" onClick={() => void remove()}>
+              <Trash2 size={16} />
+              {t("lib.delete")}
+            </button>
           </div>
-        )}
-        <dl className="libmeta">
-          <dt>{t("lib.meta.source")}</dt>
-          <dd>{sourceLine(it, agentName)}</dd>
-          {it.session && (
-            <>
-              <dt>{t("lib.meta.conversation")}</dt>
-              <dd>
-                <button className="linkbtn" type="button" onClick={() => it.session && openSession(it.session)}>
-                  {t("lib.openConversation")}
-                </button>
-              </dd>
-            </>
-          )}
-          <WorkspaceLink team={team} it={it} tick={tick} agentName={agentName} onChanged={() => changed()} />
-          {it.note && (
-            <>
-              <dt>{it.source === "generated" ? t("lib.meta.prompt") : t("lib.meta.note")}</dt>
-              <dd className="note">{it.note}</dd>
-            </>
-          )}
-          <dt>{t("lib.meta.file")}</dt>
-          <dd className="mono small">{it.name}</dd>
-          <dt>{t("lib.meta.added")}</dt>
-          <dd>{new Date(it.created).toLocaleString(uiLocale())}</dd>
-          {it.updated !== it.created && (
-            <>
-              <dt>{t("lib.meta.updated")}</dt>
-              <dd>{new Date(it.updated).toLocaleString(uiLocale())}</dd>
-            </>
-          )}
-          <dt>{t("lib.meta.search")}</dt>
-          <dd>{it.text ? t("lib.textYes") : t("lib.textNo")}</dd>
-        </dl>
-        <Edits team={team} it={it} onSaved={changed} />
-        {data.versions.length > 0 && <Versions team={team} it={it} versions={data.versions} onRestored={changed} />}
-        <div className="libdanger">
-          <button className="btn dng sm" type="button" onClick={() => void remove()}>
-            <Trash2 size={16} />
-            {t("lib.delete")}
-          </button>
         </div>
-      </div>
+      )}
     </aside>
   );
 }
@@ -635,6 +679,7 @@ function Detail({ team, id, onChanged }: { team: string; id: number; onChanged: 
  *  message it was published from, and how the two stand now (同步 / 取回). */
 function WorkspaceLink({ team, it, tick, agentName, onChanged }: { team: string; it: LibItem; tick: number; agentName: (id?: string) => string; onChanged: () => void }) {
   const [l, setL] = useState<LibLink | null>(null);
+  const sessions = useStore(s => s.sessions);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let live = true;
@@ -687,7 +732,7 @@ function WorkspaceLink({ team, it, tick, agentName, onChanged }: { team: string;
               {t("pub.pull")}
             </button>
           )}
-          {l.session && (!!l.seq || l.session !== it.session) && (
+          {l.session && sessions[l.session] && (!!l.seq || l.session !== it.session) && (
             <button className="linkbtn" type="button" onClick={jump}>
               {l.seq ? t("lib.atMessage") : t("lib.openConversation")}
             </button>
@@ -701,16 +746,27 @@ function WorkspaceLink({ team, it, tick, agentName, onChanged }: { team: string;
   );
 }
 
-function ItemPreview({ team, it }: { team: string; it: LibItem }) {
+function TablePreview({ text, name }: { text: string; name: string }) {
+  const { rows, clipped } = useMemo(() => previewTable(text, /\.tsv$/i.test(name) ? "\t" : ","), [text, name]);
+  return <div className="libpv">
+    {clipped && <div className="libpvbar small muted">{t("lib.previewLimit")}</div>}
+    <table className="libsheet" aria-label={name}>
+      <thead><tr>{rows[0]?.map((field, i) => <th key={i}>{field}</th>)}</tr></thead>
+      <tbody>{rows.slice(1).map((row, i) => <tr key={i}>{row.map((value, j) => <td key={j}>{value}</td>)}</tr>)}</tbody>
+    </table>
+  </div>;
+}
+
+function ItemPreview({ team, it, rendered }: { team: string; it: LibItem; rendered: boolean }) {
   const src = useLibRawURL(team, it.id);
   const [text, setText] = useState<string | null>(null);
   const [extracted, setExtracted] = useState<string | null>(null);
-  const [rendered, setRendered] = useState(true);
+  const pdf = isPDF(it) && rendered;
   const plain = isPlain(it) || isMarkdown(it) || isHTML(it);
   const media = isImage(it) || isVideo(it);
   const hasText = !!it.text;
   useEffect(() => {
-    if (media) return;
+    if (media || pdf) return;
     if (plain) {
       libRawText(team, it.id)
         .then(setText)
@@ -720,29 +776,20 @@ function ItemPreview({ team, it }: { team: string; it: LibItem }) {
         .then((r) => setExtracted(r.text))
         .catch(() => setExtracted(""));
     }
-  }, [team, it.id, it.sha256, media, plain, hasText]);
+  }, [team, it.id, it.sha256, media, pdf, plain, hasText]);
+
+  if (pdf) return <PdfReader src={src}/>;
 
   if (isImage(it)) return <div className="libpv img">{src && <img src={src} alt={it.note || it.name} />}</div>;
   if (isVideo(it)) return <div className="libpv img">{src && <video src={src} controls preload="metadata" playsInline />}</div>;
   if (plain) {
     if (text === null) return <div className="libpv msg small muted">{t("common.loading")}</div>;
     if (!text.trim()) return <div className="libpv msg small muted">{t("files.emptyFile")}</div>;
+    if (isSheet(it) && rendered) return <TablePreview text={text} name={it.name}/>;
     const md = isMarkdown(it);
     const html = isHTML(it);
     return (
       <div className="libpv">
-        {(md || html) && (
-          <div className="libpvbar">
-            <span className="seg fxmini">
-              <button type="button" aria-pressed={rendered} onClick={() => setRendered(true)}>
-                {t("fx.rendered")}
-              </button>
-              <button type="button" aria-pressed={!rendered} onClick={() => setRendered(false)}>
-                {t("fx.source")}
-              </button>
-            </span>
-          </div>
-        )}
         {md && rendered ? (
           <div className="fxmd mt libmd">
             <Markdown text={text} />
@@ -761,7 +808,7 @@ function ItemPreview({ team, it }: { team: string; it: LibItem }) {
     return (
       <div className="libpv">
         <div className="libpvbar small muted">{t("lib.extracted")}</div>
-        <div className="libtext">{extracted.length > 20000 ? extracted.slice(0, 20000) + "\n…" : extracted}</div>
+        <div className="libtext">{extracted}</div>
       </div>
     );
   return (
@@ -857,10 +904,6 @@ function Versions({ team, it, versions, onRestored }: { team: string; it: LibIte
   };
   return (
     <div className="libvers">
-      <div className="lnsec">
-        <History size={16} />
-        {t("lib.versions", { n: versions.length })}
-      </div>
       {versions.map((v) => (
         <div key={v.id} className="libver">
           <span className="g">
@@ -899,16 +942,7 @@ export function LibraryTab() {
           <ExternalLink size={16} />
         </button>
       </div>
-      <div className="libtabf">
-        <button type="button" className="libtag" aria-pressed={!f.folder} onClick={() => setF({ ...f, folder: "" })}>
-          {t("lib.all")}
-        </button>
-        {FOLDERS.map((x) => (
-          <button key={x} type="button" className="libtag" aria-pressed={f.folder === x} onClick={() => setF({ ...f, folder: f.folder === x ? "" : x })}>
-            {t(`lib.folder.${x}` as Key)}
-          </button>
-        ))}
-      </div>
+      <FolderTabs filter={f} choose={folder => setF({ ...f, folder })}/>
       <div className="libtabl">
         {err ? (
           <p className="small libmsg" role="alert">{err} <button type="button" className="btn sm" onClick={reload}>{t("common.retry")}</button></p>
@@ -921,12 +955,10 @@ export function LibraryTab() {
         ) : (
           items.slice(0, 100).map((it) => (
             <div key={it.id} className="libtrow" draggable onDragStart={(e) => onDragStart(e, it)} title={t("lib.dragHint")}>
-              <span className={"libic f-" + it.folder}>
-                <ItemIcon it={it} size={14} />
-              </span>
+              <DocumentIcon it={it} size={26}/>
               <button type="button" className="g" onClick={() => openLibrary(it.id)}>
                 <b>{it.title || it.name}</b>
-                {it.snippet ? <Snippet text={it.snippet} /> : <span>{sourceLine(it, agentName) + " · " + ago(it.updated)}</span>}
+                {it.snippet ? <Snippet text={it.snippet} /> : <span>{sourceLine(it, agentName) + " · " + listTime(it.updated)}</span>}
               </button>
               <button
                 className="ix"
@@ -980,9 +1012,9 @@ function SummariesSwitch() {
   };
   return (
     <>
-      <button className={"btn sm" + (on ? " lsumon" : "")} type="button" ref={m.ref} onClick={m.toggle} aria-haspopup="dialog" aria-expanded={m.open}>
-        <Sparkles size={12} />
-        {on ? t("lsum.btnOn") : t("lsum.btnOff")}
+      <button title={t("lsum.title2")} aria-label={on ? t("lsum.btnOn") : t("lsum.btnOff")} className={"libsummaries" + (on ? " lsumon" : "")} type="button" ref={m.ref} onClick={m.toggle} aria-haspopup="dialog" aria-expanded={m.open}>
+        <Sparkles size={15} />
+        <span>{on ? t("lsum.btnOn") : t("lsum.btnOff")}</span>
       </button>
       <Popover anchor={m.anchor} open={m.open} onClose={m.close} align="end" width={320}>
         <div className="lsumpop">
@@ -996,7 +1028,7 @@ function SummariesSwitch() {
           {using !== null && (
             <p className={"small lsumuse" + (using ? "" : " amber-t")}>
               {using ? t("lsum.using", { model: (() => { const r = parseRef(using); return r ? modelLabel(models, r) : using; })() }) : t("lsum.noModel")}{" "}
-              <button type="button" className="linkbtn" onClick={() => { m.close(); setState({ settings: "models", modelsTab: "routing" }); }}>
+              <button type="button" className="linkbtn" onClick={() => { m.close(); setState({ view: "settings", settings: "models", modelsTab: "routing" }); }}>
                 {t("lsum.change")}
               </button>
             </p>

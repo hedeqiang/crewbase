@@ -104,9 +104,11 @@ type Meta struct {
 	// Topic is a short generated description of what the session is about.
 	Topic   string    `json:"topic,omitempty"`
 	Created time.Time `json:"created"`
-	// Deleted: a deleted channel. Its log is kept for auditing, but it is
+	// Deleted: a retired session. Its log is kept for auditing, but it is
 	// gone for people: lists, counts and lookups leave it out.
 	Deleted bool `json:"deleted,omitempty"`
+	// ReplacedBy lets clients viewing a cleared conversation follow the agent.
+	ReplacedBy string `json:"replacedBy,omitempty"`
 }
 
 // IsBranch excludes a delegated execution even when it inherited history
@@ -1149,16 +1151,21 @@ func (s *Store) DeleteFork(id string) error {
 	if err := ss.UpdateMeta(func(mm *Meta) { mm.Deleted = true }); err != nil {
 		return err
 	}
-	// Reparent any direct child branches so they remain reachable.
+	s.ReparentBranches(id, m.Parent)
+	return nil
+}
+
+// ReparentBranches keeps independent branches reachable after their parent
+// is removed. A delegated execution always retains its original parent.
+func (s *Store) ReparentBranches(id, parent string) {
 	for _, other := range s.List() {
 		if other.Deleted || !other.IsBranch() || other.Parent != id {
 			continue
 		}
 		if child, err := s.Get(other.ID); err == nil {
-			_ = child.UpdateMeta(func(cm *Meta) { cm.Parent = m.Parent })
+			_ = child.UpdateMeta(func(cm *Meta) { cm.Parent = parent })
 		}
 	}
-	return nil
 }
 
 // renumber returns e's data with the seqs it refers to mapped by at:

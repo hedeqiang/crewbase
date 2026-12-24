@@ -80,6 +80,33 @@ func do(t *testing.T, base, method, path string, body any) (int, map[string]any)
 	return resp.StatusCode, out
 }
 
+func TestClearedConversationLeavesSearchAndSummaries(t *testing.T) {
+	base, _, h := start(t)
+	a, err := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Create(agent.Spec{Name: "Kai"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := a.Session()
+	old.MustAppend(session.TypeUserMessage, a.ID(), session.UserMessage{Text: "old-message-marker"})
+	check := func(visible bool) {
+		t.Helper()
+		for _, path := range []string{"/api/search?q=old-message-marker", "/api/sessions/summary"} {
+			code, out := do(t, base, "GET", path, nil)
+			if code != 200 || strings.Contains(fmt.Sprint(out), old.ID()) != visible {
+				t.Fatalf("%s visible=%t: %d %v", path, visible, code, out)
+			}
+		}
+	}
+	check(true)
+	if _, err := a.ClearConversation(old.ID()); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if code, _ := do(t, base, "GET", "/api/agents/kai/context?session="+old.ID(), nil); code != 404 {
+		t.Fatalf("cleared context returned HTTP %d", code)
+	}
+}
+
 func TestConsoleEndpoints(t *testing.T) {
 	base, root, h := start(t)
 	agents := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
@@ -163,11 +190,12 @@ func TestConsoleEndpoints(t *testing.T) {
 	if b.Spec().Models[0].Effort != "high" {
 		t.Fatal(b.Spec().Models)
 	}
-	// remembered choices list + revoke
+	// Revocation affects only the selected agent, even for a shared category.
 	e := kernel.Use[*rules.Engine](h.Root(), rules.ServiceKey)
 	e.Remember("kai", tools.CategoryPush)
+	e.Remember("mia", tools.CategoryPush)
 	_, out = do(t, base, "GET", "/api/approvals/remembered", nil)
-	if len(out["remembered"].([]any)) != 1 {
+	if len(out["remembered"].([]any)) != 2 {
 		t.Fatal(out)
 	}
 	if code, _ := do(t, base, "DELETE", "/api/approvals/remembered/kai/push", nil); code != 200 {
@@ -175,6 +203,9 @@ func TestConsoleEndpoints(t *testing.T) {
 	}
 	if v, _ := e.Evaluate("kai", tools.CategoryPush); v != tools.Ask {
 		t.Fatal(v)
+	}
+	if v, _ := e.Evaluate("mia", tools.CategoryPush); v != tools.Allow {
+		t.Fatalf("revoking Kai's permission affected Mia: %v", v)
 	}
 	// router routes
 	if code, _ := do(t, base, "PUT", "/api/router/routes", map[string]any{"routes": []map[string]string{{"task": "summarize", "model": "mock/default"}}}); code != 200 {

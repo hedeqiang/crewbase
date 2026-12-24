@@ -48,8 +48,6 @@
   .cmodel .lbl { max-width: 110px; }
   .cmodel { max-width: 150px; }
   .cmodel .eff { display: none; }
-  .ap { grid-template-columns: 30px minmax(0, 1fr); }
-  .ap .acts { grid-column: 1 / -1; justify-content: flex-start; }
   .srow { flex-direction: column; align-items: flex-start; }
   .vh, .vb, .pvd { padding-inline: 16px; }
 }

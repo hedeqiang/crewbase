@@ -99,6 +99,9 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 			}
 			return
 		}
+		if !scheduled {
+			g.react(in.MessageID, ReactionWorking)
+		}
 		draft, err := ds.ReadBrief(ctx, scope, b.session, g.now())
 		if err != nil {
 			if scheduled && errors.Is(err, brief.ErrQuiet) {
@@ -193,6 +196,7 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 			return
 		}
 		job := g.newDelivery(b, in.MessageID, []string{body})
+		job.MarkDone = !scheduled
 		job.Brief = &draft.Scope
 		job.AutoBrief = decision.By == approval.ByFullAccess
 		job.ID = call

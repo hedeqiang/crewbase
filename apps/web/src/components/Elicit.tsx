@@ -1,8 +1,7 @@
 import "../styles/19-elicit.css";
 // An MCP server asking the person mid-call (MCP elicitation, features/mcp/
 // elicit.go): a form to fill in, or a link to open in the browser. Shown in
-// the conversation, in 需要你 and on the approvals page, always with the
-// server's name.
+// the conversation and in 需要你, always with the server's name.
 //
 //   form   fields from the server's flat schema, prefilled with its
 //          defaults and checked before sending

@@ -34,6 +34,7 @@ type DeliveryIssue struct {
 }
 
 type delivery struct {
+	MarkDone                                           bool         `json:"markDone,omitempty"`
 	AutoBrief                                          bool         `json:"autoBrief,omitempty"`
 	PrimaryGroup                                       bool         `json:"primaryGroup,omitempty"`
 	PrimarySender                                      string       `json:"primarySender,omitempty"`
@@ -198,7 +199,7 @@ func (g *Gateway) deliveryAgent(j delivery) (*agent.Agent, bool) {
 	}
 	return a, !g.cfg.BriefOnly && p.Linked(a.PersonalAudience("dm", g.name, j.Chat, j.PrimarySender))
 }
-func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts []Attachment, card *streamCard, input agent.Input) {
+func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts []Attachment, card *streamCard, input agent.Input, completed bool) {
 	j := g.newDelivery(b, reply, parts)
 	if a, ok := kernel.Use[*agent.Registry](g.c, agent.ServiceKey).Get(j.Agent); ok && a.Spec().Primary {
 		j.PrimarySender = input.SenderID
@@ -224,6 +225,7 @@ func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts [
 	if len(j.Files) < len(atts) {
 		j.Parts = append(j.Parts, "部分附件不可用或超出发送限制，请在桌面查看。")
 	}
+	j.MarkDone = completed && reply != b.listen && len(j.Files) == len(atts)
 	g.queueDelivery(j, b, card)
 }
 
@@ -417,6 +419,7 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 	for len(j.Parts) > 0 {
 		m := Message{Chat: j.Chat, Thread: j.Thread, ReplyTo: j.ReplyTo, Agent: a.Spec().Name, Body: j.Parts[0]}
 		if j.Brief != nil {
+			m.Report = true
 			m.RequestID = j.ID
 		}
 		if card != nil {
@@ -479,6 +482,11 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 		if err := g.checkpoint(j); err != nil {
 			return err
 		}
+	}
+	// This also runs after a successful outbox retry. Reactions are not
+	// part of the delivery receipt and cannot trigger a second reply.
+	if j.MarkDone {
+		g.react(j.ReplyTo, ReactionDone)
 	}
 	return nil
 }

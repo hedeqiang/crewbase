@@ -3,7 +3,7 @@ import { FeedCtx, ForkBtn, PinBtn, QuoteLine, Reactions, ReplyBtn } from "../Msg
 import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { useCopy } from "../../clipboard";
-import { BookOpen, Brain, Check, Search as SearchIcon, Info, Volume2, Square, Pencil, RotateCw, Share2, Table2 } from "lucide-react";
+import { BookOpen, Brain, Check, Search as SearchIcon, Info, Volume2, Square, Pencil, RotateCw, Share2 } from "lucide-react";
 import { CopyPages } from "../../lib/icons";
 import { ReplyAction, ReplyMenu } from "./ReplyMenu";
 import { MAC } from "../../shortcuts";
@@ -19,7 +19,7 @@ import { speak, speaking, speakSupported } from "../../voice";
 import { MsgAttachments, ViewedFiles } from "../Attachments";
 import { LocalPreviewCards, PreviewLine } from "../Preview";
 import { detailLabel, hhmm, modelLabel, shortModelEffort, replyUsage, tokfmt, costfmt, numLocale } from "../../format";
-import { Avatar, MeAvatar, personTint } from "../Avatar";
+import { Avatar, MemberAvatar } from "../Avatar";
 import { Markdown } from "../Markdown";
 import { StreamMarkdown } from "../StreamMarkdown";
 import { bareCardLinks, LinkCards } from "../LinkCards";
@@ -30,7 +30,7 @@ import { turnView } from "./turnView";
 import { RetryButton } from "./other";
 import { FoldedWords } from "./steps";
 import { turnDataResults } from "../../lib/dataResults";
-import { ChatQueryResults, type QueryResultsHandle } from "./ChatQueryResults";
+import { ChatQueryResults } from "./ChatQueryResults";
 import { TopicCtx, useTopicInfo } from "./topicCard";
 import { LiveThought, Segment, ThoughtRow, thoughtMs } from "./timeline";
 import { splitStarters, Starters } from "./other";
@@ -378,7 +378,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   if (showAuthor) {
     return (
       <div className="m-user tprow" data-seq={it.seq}>
-        <MeAvatar size={28} label={Array.from(name)[0]} tint={personTint(name)} />
+        <MemberAvatar size={28} name={name} />
         <div className="tpbody">
           <div className="mh">
             <b>{name}</b>
@@ -594,7 +594,6 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
   const showResults = !it.open && !!answer;
   const dsCards = useMemo(() => showResults ? turnDataResults(it.parts) : [], [showResults, it.parts]);
   const hoistDsCards = dsCards.length > 0;
-  const results = useRef<QueryResultsHandle>(null);
   const sm = last?.model ? shortModelEffort(models, last.model) : null;
   const lastPiece = pieces[pieces.length - 1];
   // what it is doing now, at the end of the timeline: thinking (rolling),
@@ -612,11 +611,6 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
           <b>{agent ? speaker(agent) : it.agent}</b>
           <span className="t">{hhmm(it.time)}</span>
           {!meeting && desktop()?.readReply && <ReadLiveReply streaming={it.open} text={it.open ? live?.text ?? "" : answer?.text ?? last?.text ?? ""} />}
-          {hoistDsCards && (
-            <button className="ds-turn-link" type="button" aria-haspopup="dialog" onClick={() => results.current?.inspect()}>
-              <Table2 size={13} />{t("ds.res.inspect", { n: dsCards.length })}
-            </button>
-          )}
           {/* while it works, which model; a finished turn names it in its footer */}
           {!meeting && sm && last?.model && !answer && (
             <span className="via" title={modelLabel(models, last.model)}>
@@ -692,7 +686,7 @@ export function TurnMsg({ it, agent }: { it: Extract<FeedItem, { k: "turn" }>; a
               fold={i > foldAfter}
               extra={
                 hoistDsCards && p.it.id === answer?.id ? (
-                  <ChatQueryResults ref={results} cards={dsCards} defaultQuestion={p.it.asked} />
+                  <ChatQueryResults cards={dsCards} defaultQuestion={p.it.asked} />
                 ) : null
               }
             />

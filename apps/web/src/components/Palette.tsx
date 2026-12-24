@@ -11,7 +11,7 @@ import { ago, modeLabel } from "../format";
 import { newChat, openDesk, openNewAgent, openSession, openSettings, sessionAgent, setState, setTheme, stopAgent, toast, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { SlotIcon, runCommand, useSlot } from "./UISlots";
-import { DESK, availableSections, sectionKeywords, SECTION_ICONS } from "./settings/nav";
+import { DESK, availableSections, sectionKeywords, settingsSearchTab, SECTION_ICONS } from "./settings/nav";
 
 interface Item {
   group: string;
@@ -108,7 +108,11 @@ function PaletteInner() {
         run: () => openSession(r.session),
       });
     for (const d of DESK) it.push({ group: t("desk.title"), icon: d.icon, title: t(d.title), run: () => openDesk(d.id) });
-    for (const s of availableSections(manage, docs, artifacts, artideck)) it.push({ keywords: sectionKeywords(s), group: t("pal.settings"), icon: SECTION_ICONS[s], title: t(`set.${s}` as Key), run: () => openSettings(s) });
+    for (const s of availableSections(manage, docs, artifacts, artideck)) {
+      const tab = settingsSearchTab(s, q, manage);
+      it.push({ keywords: sectionKeywords(s, manage), group: t("pal.settings"), icon: SECTION_ICONS[s],
+        title: t(`set.${s}` as Key), sub: tab ? t("set.agentPermissions") : undefined, run: () => openSettings(s, tab) });
+    }
     it.push({ group: t("pal.commands"), icon: <MessageSquare size={16} />, title: t("list.newChat"), sub: keyLabel("newChat"), run: () => void newChat() });
     it.push({ group: t("pal.commands"), icon: <Bot size={16} />, title: t("pal.cmd.newAgent"), sub: keyLabel("newAgent"), run: () => openNewAgent() });
     const nextTheme = theme === "system" ? "light" : theme === "light" ? "dark" : "system";

@@ -261,7 +261,7 @@ func TestOnlyLastingStatementsAreSaved(t *testing.T) {
 			t.Errorf("%q want %s %q, got %+v", c.text, c.kind, c.saved, notes)
 		}
 	}
-	if notes := extractPersonal("记住，这个项目用 pnpm", now); len(notes) != 1 || notes[0].Kind != "fact" {
+	if notes := extractNotes("记住，这个项目用 pnpm", now, false); len(notes) != 1 || notes[0].Kind != "fact" {
 		t.Errorf("project fact for an ordinary assistant: %+v", notes)
 	}
 }

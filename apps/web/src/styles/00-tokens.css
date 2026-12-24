@@ -24,7 +24,6 @@
   --takeover: #007cf7;
   /* Fixed hues: the same in both schemes (dark-scheme rules pick the -dk ones). */
   --on-amber: #1a1000;                       /* text on an amber fill */
-  --me-avatar: #b9b9c0;                      /* your own avatar when it has no picture */
   --viewer-scrim: rgba(8, 8, 10, .94);       /* behind the full-screen media viewer */
   --grad-doc: linear-gradient(135deg, #2a78d6, #6250d6); /* docs / agent-doc icon tiles */
   --violet: #8250df; --violet-dk: #b38bfa; --violet-dk-text: #c4a7ff; --violet-dk-ink: #b392f0; /* merged, workflows */

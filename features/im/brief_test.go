@@ -41,6 +41,7 @@ func (briefModel) Stream(context.Context, llm.Request, func(llm.Chunk) error) (l
 
 type briefFailure struct {
 	*imtest.Fake
+	reactionLog
 	attempts atomic.Int32
 }
 
@@ -74,7 +75,7 @@ func testBriefRecovery(t *testing.T, offline bool) {
 	if err := root.Provide("datasources", db); err != nil {
 		t.Fatal(err)
 	}
-	tr := &briefFailure{Fake: imtest.NewFake()}
+	tr := &briefFailure{Fake: imtest.NewFake(), reactionLog: make(reactionLog, 4)}
 	cfg := im.Config{DefaultAgent: a.ID(), AllowUsers: []string{"ada"}, StateDir: t.TempDir(), RelayReplies: true, Channel: "oc_elsewhere"}
 	load := func() *im.Gateway {
 		t.Helper()
@@ -92,6 +93,9 @@ func testBriefRecovery(t *testing.T, offline bool) {
 	msg := im.Inbound{User: im.User{ID: "ada"}, Chat: "oc_here", MessageID: "question", Direct: true, Text: "/brief success"}
 	g.Message(t.Context(), msg)
 	req := e.WaitPending(1)[0]
+	if got := imtest.Recv(t, tr.reactionLog); got != "question:working" {
+		t.Fatal(got)
+	}
 	if offline {
 		g.Connected(false, errors.New("offline"))
 	}
@@ -130,11 +134,17 @@ func testBriefRecovery(t *testing.T, offline bool) {
 		t.Fatal("revocation bypassed")
 	}
 	db.revoked.Store(false)
+	if len(tr.reactionLog) != 0 {
+		t.Fatal("unexpected reaction before confirmed delivery")
+	}
 	if err := g.RetryDelivery(t.Context(), req.CallID); err != nil {
 		t.Fatal(err)
 	}
+	if got := imtest.Recv(t, tr.reactionLog); got != "question:done" {
+		t.Fatal(got)
+	}
 	posts := tr.Posts()
-	if len(posts) != 2 || posts[1].Msg.RequestID != req.CallID || posts[1].Msg.Body != req.Preview || posts[1].Msg.ReplyTo != msg.MessageID || db.queries.Load() != 1 || len(g.DeliveryIssues()) != 0 {
+	if len(posts) != 2 || posts[0].Msg.Report || !posts[1].Msg.Report || posts[1].Msg.RequestID != req.CallID || posts[1].Msg.Body != req.Preview || posts[1].Msg.ReplyTo != msg.MessageID || db.queries.Load() != 1 || len(g.DeliveryIssues()) != 0 {
 		t.Fatal("did not resume only the approved draft")
 	}
 }

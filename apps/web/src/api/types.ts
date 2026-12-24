@@ -601,10 +601,6 @@ export interface RememberedChoice {
   at: string;
   overridden?: boolean;
 }
-export interface ApprovalHistoryItem extends ApprovalRequest {
-  decision?: { outcome: string; message?: string; remember?: boolean; by?: string };
-  decided?: string;
-}
 
 export interface Settings {
   defaultMode: "read-only" | "sandbox" | string;

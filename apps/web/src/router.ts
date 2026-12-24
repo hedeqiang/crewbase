@@ -109,6 +109,7 @@ export function parse(hash: string): Loc | null {
       return l;
     }
     case "settings": {
+      if (parts[1] === "approvals") return { view: "settings", section: "general", tab: "permissions" };
       const item = q.get("item");
       // these moved to the 工作台
       if (parts[1] && isDesk(parts[1])) return { view: "desk", desk: parts[1], item: item && /^\d+$/.test(item) ? Number(item) : undefined };

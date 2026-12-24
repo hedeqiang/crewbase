@@ -174,7 +174,7 @@ func (h *handlers) sendMessage(_ context.Context, r *gateway.Request) (any, erro
 	}
 	if in.Session != "" {
 		ss, err := h.sessions.Get(in.Session)
-		if err != nil || !contains(ss.Meta().Agents, a.ID()) || !h.reachable(r, in.Session) {
+		if err != nil || ss.Meta().Deleted || !contains(ss.Meta().Agents, a.ID()) || !h.reachable(r, in.Session) {
 			return nil, gateway.NotFound()
 		}
 	}
@@ -225,7 +225,7 @@ func (h *handlers) resend(_ context.Context, r *gateway.Request) (any, error) {
 		return nil, err
 	}
 	ss, err := h.sessions.Get(b.Session)
-	if err != nil || !contains(ss.Meta().Agents, a.ID()) || !h.reachable(r, b.Session) {
+	if err != nil || ss.Meta().Deleted || !contains(ss.Meta().Agents, a.ID()) || !h.reachable(r, b.Session) {
 		return nil, gateway.NotFound()
 	}
 	if ss.Meta().Kind != "agent" {
