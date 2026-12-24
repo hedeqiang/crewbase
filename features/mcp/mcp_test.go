@@ -659,10 +659,11 @@ func TestUntrustedAnnotationsAndOverrides(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "override", func() bool {
-		tl, _ := e.tools.Get("", "ua__echo")
-		return tl != nil && tl.Category == tools.CategoryRead
-	})
+	// Update reconnects the server. Tools register one at a time before Ready.
+	e.waitState(t, "ua", mcp.StateReady)
+	if tl, _ := e.tools.Get("", "ua__echo"); tl == nil || tl.Category != tools.CategoryRead {
+		t.Fatalf("original name override: %+v", tl)
+	}
 	if tl, _ := e.tools.Get("", "ua__wipe"); tl == nil || tl.Category != tools.CategoryWrite {
 		t.Fatalf("namespaced override: %+v", tl)
 	}
