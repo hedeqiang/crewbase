@@ -48,6 +48,11 @@ func (s *Service) update(b action) (any, error) {
 		}
 		return map[string]string{"input": in.ID}, nil
 	}
+	var cancelled []string
+	if b.Action == "settings" {
+		s.delivery.Lock()
+		defer s.delivery.Unlock()
+	}
 	var grant string
 	if b.Action == "grant" {
 		a, ok := s.reg.Get(b.ID)
@@ -64,10 +69,16 @@ func (s *Service) update(b action) (any, error) {
 		switch b.Action {
 		case "settings":
 			v := b.Settings
-			if !v.valid() {
+			if !v.valid() || v.Remote && s.peer == nil {
 				return gateway.BadRequest("invalid settings")
 			}
 			d.Settings = v
+			if v.Remote {
+				d.RemoteScope = fingerprint(s.peer)
+			} else {
+				d.RemoteScope = ""
+				cancelled = d.cancelRemote()
+			}
 		case "grant":
 			if b.Enabled {
 				d.Grants[b.ID] = grant
@@ -101,12 +112,19 @@ func (s *Service) update(b action) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(cancelled) > 0 {
+		s.stopWorkers(cancelled)
+		s.notifyChange()
+	}
 	return map[string]bool{"ok": true}, nil
 }
 
 var APIPlugin = kernel.Register(kernel.Spec{Name: "@crewbase/primary-api", Inject: []string{Key, gateway.ServiceKey}, Apply: func(c *kernel.Context) error {
 	g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 	s := kernel.Use[*Service](c, Key)
+	if err := s.registerNode(c, g); err != nil {
+		c.Log().Warn("remote worker disabled", "error", err)
+	}
 	workChanged.Listen(c, func(id string) { g.Hub().Publish("primary.changed", map[string]string{"agent": id}) })
 	g.Handle(c, gateway.Route{Method: "GET", Path: "/api/primary", Devices: []string{"mobile"}, Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 		if r.DeviceID != "" {

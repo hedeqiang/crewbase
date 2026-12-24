@@ -38,13 +38,15 @@ import { Avatar } from "./Avatar";
 const RoutineDraft = lazyRetry(() => import("./conversation/autoDraftCard").then((m) => ({ default: m.AutoDraftCard })));
 const SkillDraft = lazyRetry(() => import("./conversation/skillDraftCard").then((m) => ({ default: m.SkillDraftCard })));
 type Proposal = { id: string; title: string; count: number; upto: number; session: string };
-type Prefs = { parallel: number; tokenLimit: number; autoBrief: boolean; hour: number; review: boolean; economy: boolean };
+type Prefs = { remote?: boolean; parallel: number; tokenLimit: number; autoBrief: boolean; hour: number; review: boolean; economy: boolean };
 type Work = StepDelivery & {
   matter?: string;
   goal?: string;
   version?: number;
   hold?: boolean;
   background?: boolean;
+  remote?: boolean;
+  accepted?: boolean;
   artifacts?: { file: string; bytes: number; width?: number; height?: number }[];
   step: string;
   after?: string[];
@@ -57,6 +59,7 @@ type Work = StepDelivery & {
 };
 type Overview = {
   suggestion?: Proposal;
+  canRemote?: boolean;
   reminders: number;
   settings: Prefs;
   usage: { calls: number; tokens: number; usd: number; unpriced: number };
@@ -354,6 +357,9 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                       onClick={() => setExpanded(expanded === m.key ? "" : m.key)}>
                       <Icon size={16} />
                       <span>{m.title}</span>
+                      {m.current.some((j) => j.remote && active(j)) && (
+                        <small>{t(m.current.every((j) => j.accepted) ? "pilot.received" : "pilot.connecting")}</small>
+                      )}
                       {m.current.length > 1 && <small>{m.completed}/{m.current.length}</small>}
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
@@ -470,7 +476,7 @@ function JobSummary({ job, worker, onClose }: { job: Work; worker: string; onClo
         ) : <b>{job.title}</b>}
         <small>
           {[
-            worker,
+            job.remote ? t("pilot.workerNode") : worker,
             job.step && t("pilot.step", { id: job.step }),
             job.after?.length && t("pilot.depends", { steps: job.after.join(", ") }),
           ].filter(Boolean).join(" · ")}
@@ -584,6 +590,15 @@ function Preferences({
               <input type="checkbox" checked={prefs[k]} onChange={(e) => set({ ...prefs, [k]: e.target.checked })} />
             </label>
           ))}
+          {data.canRemote && (
+            <>
+              <label>
+                {t("pilot.offline")}
+                <input type="checkbox" checked={!!prefs.remote} onChange={(e) => set({ ...prefs, remote: e.target.checked })} />
+              </label>
+              <p>{t("pilot.offlineHint")}</p>
+            </>
+          )}
           {prefs.autoBrief && (
             <label>
               {t("pilot.hour")}

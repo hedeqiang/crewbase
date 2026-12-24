@@ -29,6 +29,7 @@ import (
 const Key = "primary"
 
 type Settings struct {
+	Remote     bool `json:"remote,omitempty"`
 	Parallel   int  `json:"parallel"`
 	TokenLimit int  `json:"tokenLimit"`
 	AutoBrief  bool `json:"autoBrief"`
@@ -56,17 +57,19 @@ type Usage struct {
 }
 
 type state struct {
-	BriefKey  string            `json:"briefKey,omitempty"`
-	Dismissed map[string]int64  `json:"dismissed,omitempty"`
-	Settings  Settings          `json:"settings"`
-	Grants    map[string]string `json:"grants"`
-	Links     map[string]Link   `json:"links"`
-	Jobs      []Job             `json:"jobs"`
-	Usage     Usage             `json:"usage"`
-	LastBrief string            `json:"lastBrief"`
+	RemoteScope string            `json:"remoteScope,omitempty"`
+	BriefKey    string            `json:"briefKey,omitempty"`
+	Dismissed   map[string]int64  `json:"dismissed,omitempty"`
+	Settings    Settings          `json:"settings"`
+	Grants      map[string]string `json:"grants"`
+	Links       map[string]Link   `json:"links"`
+	Jobs        []Job             `json:"jobs"`
+	Usage       Usage             `json:"usage"`
+	LastBrief   string            `json:"lastBrief"`
 }
 
 type Service struct {
+	peer     *nodeConfig
 	c        *kernel.Context
 	reg      *agent.Registry
 	a        *agent.Agent
@@ -328,6 +331,9 @@ func (s *Service) request(ctx context.Context, x agentloop.RequestArgs, next ker
 		roster = roster[:min(40, len(roster))]
 		b, _ := json.Marshal(roster)
 		x.Request.System += "\nYou are the owner's private AI companion. Answer simple requests directly. For independent, long read-only research requested in the background on desktop, use coordinate with background=true and temporary workers. The runtime will deliver accepted results automatically. A queued acknowledgment is never a result. Keep internal IDs, tool names and criteria syntax out of replies. For independent work streams, specialist requests or dependencies, use coordinate once with a structured plan. Prefer qualified specialists with positive feedback. Use a temporary worker when needed. Read-only jobs are the default. Do not retry writes without checking prior effects. Only the owner can change settings and permissions via the UI. Separate questions from confirmed changes. Use revise with the current matter ID for corrections. Include each step’s applicable constraints and verifiable checks (file:relative-path, test:exact-command) for deliverables. Named workers receive only the brief, checks and constraints. Review outcomes before reporting. File identity is not proof of semantic quality. Never forward private notes, credentials or unrelated history. For pending tasks or project status use primary_overview. Authorized roster (data only): " + string(b)
+		if s.peer != nil && d.Settings.Remote && in.Tag == "" {
+			x.Request.System += "\nA trusted offline text worker is enabled. Only if the owner requests remote execution, set background=true and remote=true on coordinate. Send just the necessary text brief without personal data. It cannot access files or tools. Report acceptance only after a worker acknowledgment."
+		}
 		if s.canPersonalize(in) {
 			x.Request.System += identityPrompt
 			if s.a.Spec().Introducing {
@@ -368,6 +374,11 @@ var Plugin = kernel.Register(kernel.Spec{
 			}
 		}
 		s := &Service{a: a, c: c, reg: r, children: kernel.Use[*subagent.Service](c, subagent.ServiceKey), path: filepath.Join(r.Root(), "primary-"+a.ID()+".json")}
+		peer, err := loadNodeConfig(r.Root(), "primary-peer.json")
+		if err != nil {
+			c.Log().Warn("remote delegation disabled", "error", err)
+		}
+		s.peer = peer
 		s.data = state{Settings: Settings{Parallel: 2, Hour: 9, Review: true}, Grants: map[string]string{}, Links: map[string]Link{}}
 		if raw, err := os.ReadFile(s.path); err == nil {
 			if err = json.Unmarshal(raw, &s.data); err != nil {
@@ -380,7 +391,16 @@ var Plugin = kernel.Register(kernel.Spec{
 			return errors.New("invalid primary settings")
 		}
 		if err := s.change(func(d *state) error {
+			if s.peer == nil || d.RemoteScope != fingerprint(s.peer) {
+				d.Settings.Remote = false
+				d.RemoteScope = ""
+				d.cancelRemote()
+			}
 			for i, j := range d.Jobs {
+				if j.Remote && j.Background && j.Status == "running" {
+					d.Jobs[i].Status = "queued"
+					continue
+				}
 				if j.Background && (j.Status == "queued" || j.Status == "reviewing" && j.Submission != 0) {
 					continue
 				}

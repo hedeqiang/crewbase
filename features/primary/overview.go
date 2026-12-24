@@ -25,6 +25,7 @@ type Signal struct {
 }
 
 type Overview struct {
+	CanRemote  bool        `json:"canRemote,omitempty"`
 	Suggestion *suggestion `json:"suggestion,omitempty"`
 	Reminders  int         `json:"reminders"`
 	Agent      string      `json:"agent"`
@@ -42,11 +43,17 @@ func (s *Service) Overview(admin bool) Overview {
 	v := Overview{Agent: s.a.ID(), Settings: d.Settings, Usage: d.Usage, Workers: s.roster(d, admin), Jobs: append([]Job{}, d.Jobs...), Signals: []Signal{}, Links: []Link{}, LastBrief: d.LastBrief}
 	// The roster scores the latest ten jobs in append order. Reverse only the display list.
 	slices.Reverse(v.Jobs)
+	for i := range v.Jobs {
+		j := &v.Jobs[i]
+		j.Peer, j.Scope, j.Identity = "", "", ""
+		j.Sources, j.Ticket, j.Submission = nil, 0, 0
+	}
 	// Only the count belongs in status, never the owner's notes.
 	if notes, ok := kernel.Lookup[interface{ PrimaryReminders() int }](s.c, agentloop.PrivateContextKey); ok {
 		v.Reminders = notes.PrimaryReminders()
 	}
 	if admin {
+		v.CanRemote = s.peer != nil
 		v.Suggestion = s.suggest(d, time.Now())
 		for _, l := range d.Links {
 			v.Links = append(v.Links, l)
@@ -99,7 +106,7 @@ func (s *Service) digest() string {
 	v.Jobs = v.Jobs[:min(10, len(v.Jobs))]
 	v.Signals = v.Signals[:min(30, len(v.Signals))]
 	for i := range v.Jobs {
-		v.Jobs[i].Evidence = nil
+		v.Jobs[i].Evidence, v.Jobs[i].Artifacts = nil, nil
 	}
 	b, _ := json.Marshal(v)
 	return string(b)

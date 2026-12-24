@@ -141,6 +141,9 @@ func (s *Service) install(jobs []Job) error {
 	var cancel []string
 	first := jobs[0]
 	err := s.change(func(d *state) error {
+		if first.Remote && (!d.Settings.Remote || d.RemoteScope != first.Peer) {
+			return errors.New("remote permission changed")
+		}
 		count := 0
 		for i, j := range d.Jobs {
 			if j.Matter == first.Matter {
@@ -171,6 +174,17 @@ func (s *Service) install(jobs []Job) error {
 	}
 	return err
 }
+func (d *state) cancelRemote() []string {
+	var ids []string
+	for i, j := range d.Jobs {
+		if j.Remote && pendingWork(j) {
+			d.Jobs[i].Status, d.Jobs[i].Pending = "cancelled", false
+			ids = append(ids, j.ID)
+		}
+	}
+	return ids
+}
+
 func (s *Service) stopWorkers(ids []string) {
 	for _, id := range ids {
 		if stop, ok := s.active.Load(id); ok {
@@ -215,7 +229,11 @@ func (s *Service) allowedWork(j Job) bool {
 	if !s.sameScope(j) || !time.Now().Before(j.Expires) {
 		return false
 	}
-	for _, v := range s.snapshot().Jobs {
+	d := s.snapshot()
+	if j.Remote && (s.peer == nil || !d.Settings.Remote || j.Peer != fingerprint(s.peer)) {
+		return false
+	}
+	for _, v := range d.Jobs {
 		if v.ID == j.ID {
 			return v.Version == j.Version && v.Status != "cancelled" && v.Scope == j.Scope
 		}

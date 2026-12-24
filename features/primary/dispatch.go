@@ -32,6 +32,11 @@ type Worker struct {
 	Score   int      `json:"score"`
 }
 type Job struct {
+	Remote       bool   `json:"remote,omitempty"`
+	Accepted     bool   `json:"accepted,omitempty"`
+	Peer         string `json:"peer,omitempty"`
+	RemoteTokens int    `json:"remoteTokens,omitempty"`
+
 	Write      bool      `json:"write,omitempty"`
 	Goal       string    `json:"goal,omitempty"`
 	Background bool      `json:"background,omitempty"`
@@ -175,6 +180,11 @@ func (s *Service) record(j Job) error {
 				if x.Status == "cancelled" {
 					return errors.New("matter stopped")
 				}
+				if j.Remote && j.RemoteTokens > 0 && x.RemoteTokens == 0 {
+					d.Usage.Calls++
+					d.Usage.Unpriced++
+					d.Usage.Tokens += j.RemoteTokens
+				}
 				j.Rating = x.Rating
 				d.Jobs[i] = j
 				return nil
@@ -200,7 +210,7 @@ func (s *Service) coordinateTool() *tools.Tool {
 	}, "id", "task")
 	return &tools.Tool{Name: "coordinate", Category: tools.CategoryNone, SessionKinds: []string{"agent", "im"},
 		Description: "Plan and execute up to six specialist tasks. Independent reads run in parallel. after lists earlier step IDs whose results are required. checks accepts only answer:literal, json:key, tool:name, test:exact command or file:relative path. Optional independent review. Report failed or blocked steps accurately.",
-		Params:      tools.Schema(map[string]any{"tasks": map[string]any{"type": "array", "minItems": 1, "maxItems": 6, "items": item}, "goal": tools.Prop("string", "Short user-facing name of the overall matter in the user’s language. No credentials, quotes or private details."), "background": tools.Prop("boolean", "Owner desktop only. Queue independent temporary read-only research and return immediately. No writes, dependencies, persistent agents, tests or file outputs."), "revise": tools.Prop("string", "Existing matter ID in this conversation, only when the user confirms a correction. Omit for new work or a question.")}, "tasks"),
+		Params:      tools.Schema(map[string]any{"tasks": map[string]any{"type": "array", "minItems": 1, "maxItems": 6, "items": item}, "goal": tools.Prop("string", "Short user-facing name of the overall matter in the user’s language. No credentials, quotes or private details."), "remote": tools.Prop("boolean", "Only when enabled and explicitly requested. Send a self-contained text brief to the configured worker. Requires background=true. No tools or private data."), "background": tools.Prop("boolean", "Owner desktop only. Queue independent temporary read-only research and return immediately. No writes, dependencies, persistent agents, tests or file outputs."), "revise": tools.Prop("string", "Existing matter ID in this conversation, only when the user confirms a correction. Omit for new work or a question.")}, "tasks"),
 		Execute:     s.coordinate}
 }
 
@@ -210,6 +220,7 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 	}
 
 	var args struct {
+		Remote     bool         `json:"remote"`
 		Goal       string       `json:"goal"`
 		Revise     string       `json:"revise"`
 		Background bool         `json:"background"`
@@ -225,6 +236,9 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 		defer s.planMu.Unlock()
 	}
 	d := s.snapshot()
+	if args.Remote && (!args.Background || !d.Settings.Remote || s.peer == nil) {
+		return tools.Errorf("remote worker is not enabled for this task"), nil
+	}
 	if exhausted(d) {
 		return tools.Errorf("daily delegation budget exhausted"), nil
 	}
@@ -277,6 +291,13 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 		j := Job{Step: t.ID, After: t.After, ID: session.NewID("work"), Session: c.Session.ID(), Input: s.a.CurrentInput(), Title: trim(t.Task, 150), Agent: t.Agent, Status: "queued"}
 		if !group {
 			j.Goal = trim(strings.TrimSpace(args.Goal), 100)
+		}
+		if args.Remote {
+			if _, err := remoteBrief(*t); err != nil {
+				return tools.Errorf("%v", err), nil
+			}
+			j.Remote = true
+			j.Peer = fingerprint(s.peer)
 		}
 		j.Write = t.Write
 		j.Matter, j.Version, j.Sources, j.Hold = contract.Matter, contract.Version, contract.Sources, t.contract.Hold
@@ -404,12 +425,15 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 			out.Issue = "could not save outcome"
 		}
 	}()
-	if !s.acquire(ctx, t.Write) {
-		out.Status = "blocked"
-		out.Issue = "cancelled"
-		return
+	// A disconnected peer may take hours to come back. Only its local
+	// reviewer needs a slot on this machine.
+	if !j.Remote {
+		if !s.acquire(ctx, t.Write) {
+			out.Status, out.Issue = "blocked", "cancelled"
+			return
+		}
+		defer s.release(t.Write)
 	}
-	defer s.release(t.Write)
 	mode := agent.ModeReadOnly
 	if t.Write && c.Mode == agent.ModeHost {
 		mode = agent.ModeHost
@@ -459,7 +483,13 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 			if settings.Economy && j.Agent == "" {
 				req.Models = s.economy()
 			}
-			res, err := s.spawn(ctx, c, j, req, false)
+			var res subagent.Result
+			var err error
+			if j.Remote {
+				res, err = s.remoteStep(ctx, &j, t)
+			} else {
+				res, err = s.spawn(ctx, c, j, req, false)
+			}
 			workspace = res.Workspace
 			j.ChildSession = res.ChildSession
 			if !s.assignmentAllowed(ctx, c, j) {
@@ -503,6 +533,13 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 			out.Issue = err.Error()
 			return
 		}
+		if j.Remote {
+			if !s.acquire(ctx, false) {
+				out.Status, out.Issue = "blocked", "cancelled"
+				return
+			}
+			defer s.release(false) // Remote steps never retry.
+		}
 		if exhausted(s.snapshot()) || !s.assignmentAllowed(ctx, c, j) {
 			out.Status = "blocked"
 			out.Issue = "review unavailable"
@@ -536,7 +573,7 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 		j.ReviewOutcome = "blocked"
 		out.Issue = trim(v, 600)
 		fields := strings.Fields(v)
-		if t.Write || attempt == 2 || len(fields) < 2 || fields[0] != "REVISE" {
+		if j.Remote || t.Write || attempt == 2 || len(fields) < 2 || fields[0] != "REVISE" {
 			break
 		}
 		// A retry has a fresh child session. Keep the prior submission and
