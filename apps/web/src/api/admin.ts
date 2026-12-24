@@ -261,6 +261,7 @@ export interface ImGateway {
   approvers?: string[] | null;
   chatUsers?: Record<string, string[]>;
   allowChats?: string[];
+  primaryGroups?: string[];
   briefOnly?: boolean;
   appId?: string;
   region?: string;

@@ -237,6 +237,14 @@ func checkDiscord(ctx context.Context, tok string) (string, error) {
 
 // checkFeishu gets a tenant token for the app, then the bot's name.
 func checkFeishu(ctx context.Context, domain, appID, secret string) (string, error) {
+	token, err := feishuTenantToken(ctx, domain, appID, secret)
+	if err != nil {
+		return "", err
+	}
+	return feishuBotName(ctx, domain, token)
+}
+
+func feishuTenantToken(ctx context.Context, domain, appID, secret string) (string, error) {
 	var t struct {
 		Code  int    `json:"code"`
 		Msg   string `json:"msg"`
@@ -249,6 +257,10 @@ func checkFeishu(ctx context.Context, domain, appID, secret string) (string, err
 	if t.Code != 0 || t.Token == "" {
 		return "", fmt.Errorf("%d: %s", t.Code, nonEmpty(t.Msg, "rejected"))
 	}
+	return t.Token, nil
+}
+
+func feishuBotName(ctx context.Context, domain, token string) (string, error) {
 	var b struct {
 		Code int    `json:"code"`
 		Msg  string `json:"msg"`
@@ -256,7 +268,7 @@ func checkFeishu(ctx context.Context, domain, appID, secret string) (string, err
 			AppName string `json:"app_name"`
 		} `json:"bot"`
 	}
-	if _, err := call(ctx, "GET", strings.TrimRight(domain, "/")+"/open-apis/bot/v3/info", map[string]string{"Authorization": "Bearer " + t.Token}, nil, &b); err != nil {
+	if _, err := call(ctx, "GET", strings.TrimRight(domain, "/")+"/open-apis/bot/v3/info", map[string]string{"Authorization": "Bearer " + token}, nil, &b); err != nil {
 		return "", err
 	}
 	if b.Code != 0 {

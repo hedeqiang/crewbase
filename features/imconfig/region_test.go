@@ -46,6 +46,8 @@ func fakeFeishu(t *testing.T) (*httptest.Server, *atomic.Int32) {
 			io.WriteString(w, `{"code":10014,"msg":"app secret invalid"}`)
 		case strings.HasSuffix(r.URL.Path, "/bot/v3/info"):
 			io.WriteString(w, `{"code":0,"bot":{"app_name":"Crew"}}`)
+		case r.URL.Path == "/open-apis/im/v1/chats" && r.Header.Get("Authorization") == "Bearer t-1":
+			io.WriteString(w, `{"code":0,"data":{"items":[{"chat_id":"oc_new","name":"Ops"}]}}`)
 		default:
 			io.WriteString(w, `{"code":1,"msg":"fake"}`)
 		}
@@ -250,6 +252,49 @@ func TestVerify(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "im.json")); strings.Count(string(b), `"id"`) != 1 {
 		t.Fatalf("verify saved something: %s", b)
+	}
+}
+
+func TestManageSavedBotGroups(t *testing.T) {
+	for _, region := range []string{"cn", "intl"} {
+		t.Run(region, func(t *testing.T) {
+			srv, _ := fakeFeishu(t)
+			other := "http://127.0.0.1:1"
+			if region == "intl" {
+				withRegions(t, other, srv.URL)
+			} else {
+				withRegions(t, srv.URL, other)
+			}
+			s := imHost(t, t.TempDir(), nil, nil)
+			off := false
+			_, err := s.Save("ops", imconfig.Input{
+				Platform: "feishu", AppID: "cli_ok", Region: region, BotToken: appSecret, Enabled: &off,
+				Channel: "oc_main", AllowUsers: []string{"ou_1", "ou_2"}, AllowChats: []string{"oc_main"},
+				ChatUsers: map[string][]string{"oc_main": {"ou_1"}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Both reads send only the saved gateway ID. Group changes must
+			// leave credentials, notification destination and pause state intact.
+			for _, add := range []bool{true, false} {
+				list, err := s.Chats(t.Context(), imconfig.Check{ID: "ops"})
+				if err != nil || list.Bot != "Crew" || len(list.Chats) != 1 || list.Chats[0].ID != "oc_new" {
+					t.Fatal(list, err)
+				}
+				patch := imconfig.Input{AllowChats: []string{"oc_main"}, ChatUsers: map[string][]string{"oc_main": {"ou_1"}}}
+				if add {
+					patch.AllowChats = append(patch.AllowChats, "oc_new")
+					patch.ChatUsers["oc_new"] = []string{"ou_2"}
+				}
+				v, err := s.Save("ops", patch)
+				if err != nil || !v.HasToken || v.Region != region || v.Enabled || v.Channel != "oc_main" ||
+					len(v.AllowChats) != len(patch.AllowChats) || len(v.ChatUsers) != len(patch.ChatUsers) ||
+					len(v.AllowUsers) != 2 || len(s.List()) != 1 {
+					t.Fatal(v, err)
+				}
+			}
+		})
 	}
 }
 

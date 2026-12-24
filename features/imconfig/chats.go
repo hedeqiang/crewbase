@@ -7,7 +7,7 @@ package imconfig
 // sent to the groups.
 //
 //	POST /api/im/config/chats  {platform, region, appId, botToken, id}
-//	  → {chats: [{id, name, description, external}], hint?}
+//	  → {bot?, chats: [{id, name, description, external}], hint?}
 
 import (
 	"context"
@@ -30,6 +30,7 @@ type Chat struct {
 // cannot be read (a missing permission) or is empty; the dialog still
 // accepts a pasted id then.
 type ChatList struct {
+	Bot   string `json:"bot,omitempty"`
 	Chats []Chat `json:"chats"`
 	Hint  string `json:"hint,omitempty"`
 }
@@ -64,29 +65,27 @@ func (s *Service) Chats(ctx context.Context, in Check) (ChatList, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	out, err := feishuChats(ctx, r.Domain, appID, secret)
+	out, err := feishuChats(ctx, r.Domain, appID, secret, in.ID != "")
 	if err != nil {
 		return ChatList{}, errors.New(strings.ReplaceAll(err.Error(), secret, "***"))
 	}
 	return out, nil
 }
 
-func feishuChats(ctx context.Context, domain, appID, secret string) (ChatList, error) {
+func feishuChats(ctx context.Context, domain, appID, secret string, saved bool) (ChatList, error) {
 	base := strings.TrimRight(domain, "/")
-	var t struct {
-		Code  int    `json:"code"`
-		Msg   string `json:"msg"`
-		Token string `json:"tenant_access_token"`
-	}
-	if _, err := call(ctx, "POST", base+"/open-apis/auth/v3/tenant_access_token/internal", nil,
-		map[string]string{"app_id": appID, "app_secret": secret}, &t); err != nil {
+	token, err := feishuTenantToken(ctx, base, appID, secret)
+	if err != nil {
 		return ChatList{}, err
 	}
-	if t.Code != 0 || t.Token == "" {
-		return ChatList{}, fmt.Errorf("%d: %s", t.Code, nonEmpty(t.Msg, "rejected"))
-	}
-	auth := map[string]string{"Authorization": "Bearer " + t.Token}
+	auth := map[string]string{"Authorization": "Bearer " + token}
 	out := ChatList{Chats: []Chat{}}
+	// A missing display name must not prevent managing groups by ID.
+	if saved {
+		short, cancel := context.WithTimeout(ctx, 2*time.Second)
+		out.Bot, _ = feishuBotName(short, base, token)
+		cancel()
+	}
 	page := ""
 	for len(out.Chats) < maxChats {
 		q := url.Values{"page_size": {"100"}}
@@ -116,7 +115,7 @@ func feishuChats(ctx context.Context, domain, appID, secret string) (ChatList, e
 			// 99991676: the token lacks it. The person grants
 			// im:chat:readonly (and publishes a version), or pastes the id.
 			if res.Code == 99991672 || res.Code == 99991676 {
-				return ChatList{Chats: []Chat{}, Hint: HintNoPermission}, nil
+				return ChatList{Bot: out.Bot, Chats: []Chat{}, Hint: HintNoPermission}, nil
 			}
 			return ChatList{}, fmt.Errorf("%d: %s", res.Code, nonEmpty(res.Msg, "groups could not be listed"))
 		}
