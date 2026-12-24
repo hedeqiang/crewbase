@@ -18,7 +18,15 @@ func TestPrimaryBackgroundDelivery(t *testing.T) {
 	for until := time.Now().Add(100 * time.Second); time.Now().Before(until); time.Sleep(200 * time.Millisecond) {
 		jobs := p.Overview(true).Jobs
 		if len(jobs) != 1 || !jobs[0].Background {
+			for _, e := range ss.Events() {
+				if e.Type == session.TypeToolCall || e.Type == session.TypeToolResult {
+					t.Logf("%s %.240s", e.Type, e.Data)
+				}
+			}
 			t.Fatalf("no detached job %+v", jobs)
+		}
+		if jobs[0].Status == "blocked" && a.Idle() && jobs[0].Report == "delivered" {
+			t.Fatalf("review blocked: %+v", jobs[0])
 		}
 		if jobs[0].Status != "completed" || jobs[0].Pending || !a.Idle() {
 			continue
@@ -35,7 +43,7 @@ func TestPrimaryBackgroundDelivery(t *testing.T) {
 		}
 		last, ok := ss.Last(session.TypeAssistantMessage)
 		var msg session.AssistantMessage
-		if !ok || last.Decode(&msg) != nil || count != 1 || !jobs[0].Reviewed || !strings.Contains(msg.Message.Text(), "73") {
+		if !ok || jobs[0].Report != "delivered" || jobs[0].ReplySeq != last.Seq || last.Decode(&msg) != nil || count != 1 || !jobs[0].Reviewed || !strings.Contains(msg.Message.Text(), "73") {
 			t.Fatalf("report count %d, jobs %+v", count, jobs)
 		}
 		t.Logf("reviewed and delivered once: %.150s", msg.Message.Text())

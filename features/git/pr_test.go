@@ -372,11 +372,38 @@ func TestPRCreateReviewMerge(t *testing.T) {
 	if _, _, err := r.s.MergePR(ctx, MergePRRequest{Review: rv.ID, Actor: "agent:lead"}); !isCode(err, CodeChecksFailed) || !strings.Contains(err.Error(), "TestDeleteMissing") {
 		t.Fatal(err)
 	}
-	// a failed check from GitHub starts one fix round (not one per check)
+	// GitHub has synchronized the PR to this commit. A late check for
+	// its predecessor must not set failure or consume a fix round.
+	_, err = r.s.mutate(rv.ID, func(x *Review) error {
+		x.PR.moveHead(sha)
+		x.PR.Checks = "success"
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	ev := vcs.ForgeEvent{Provider: "github", Event: "check_run", Body: map[string]any{
 		"action": "completed", "repository": map[string]any{"full_name": "acme/api", "html_url": "https://github.com/acme/api"},
 		"check_run": map[string]any{"name": "test", "conclusion": "failure", "head_sha": sha, "pull_requests": []any{map[string]any{"number": 101}}},
 	}}
+	check := ev.Body.(map[string]any)["check_run"].(map[string]any)
+	for _, old := range []string{"", strings.TrimSpace(run(t, w.Path, "rev-parse", "HEAD^"))} {
+		check["head_sha"] = old
+		vcs.Forge.Run(r.h.Root(), ctx, ev)
+		now, _ := r.s.Review(rv.ID)
+		if now.PR.Checks != "success" || now.PR.CIRounds != 0 || len(r.handedTo("git-ci:"+rv.ID)) != 0 {
+			t.Fatal("stale CI result changed current review", now.PR)
+		}
+	}
+	check["head_sha"] = sha
+	for _, v := range []string{"cancelled", "startup_failure", "timed_out"} {
+		check["conclusion"] = v
+		vcs.Forge.Run(r.h.Root(), ctx, ev)
+		if now, _ := r.s.Review(rv.ID); now.PR.CIRounds != 0 {
+			t.Fatal("infrastructure failure started code changes")
+		}
+	}
+	check["conclusion"] = "failure"
 	res, ok := vcs.Forge.Run(r.h.Root(), ctx, ev)
 	if !ok || !strings.Contains(res.Detail, "fix round 1") {
 		t.Fatal(res, ok)

@@ -45,7 +45,7 @@ func (s *Service) Overview(admin bool) Overview {
 	slices.Reverse(v.Jobs)
 	for i := range v.Jobs {
 		j := &v.Jobs[i]
-		j.Peer, j.Scope, j.Identity = "", "", ""
+		j.Peer, j.Scope, j.Identity, j.ReportInput = "", "", "", ""
 		j.Sources, j.Ticket, j.Submission = nil, 0, 0
 	}
 	// Only the count belongs in status, never the owner's notes.

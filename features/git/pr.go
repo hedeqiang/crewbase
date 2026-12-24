@@ -453,7 +453,8 @@ func (s *Service) CreatePR(ctx context.Context, q CreatePRRequest) (Review, erro
 			link = &PRLink{Number: p.Number}
 		}
 		link.URL, link.Host, link.Repo, link.State, link.Draft = p.HTMLURL, c.repo.Host, c.repo.Slug(), p.State, p.Draft
-		link.HeadSHA, link.Base, link.Updated = p.Head.SHA, p.Base.Ref, time.Now().UTC()
+		link.moveHead(p.Head.SHA)
+		link.Base, link.Updated = p.Base.Ref, time.Now().UTC()
 		x.PR = link
 		return nil
 	})
@@ -751,7 +752,8 @@ func (s *Service) RefreshPR(ctx context.Context, id string) (Review, error) {
 				x.Merge = &MergeInfo{Commit: p.MergeCommitSHA, Strategy: "github", By: "person:github", At: time.Now().UTC()}
 			}
 		}
-		x.PR.State, x.PR.Draft, x.PR.HeadSHA, x.PR.Mergeable, x.PR.URL = st, p.Draft, p.Head.SHA, p.Mergeable, p.HTMLURL
+		x.PR.moveHead(p.Head.SHA)
+		x.PR.State, x.PR.Draft, x.PR.Mergeable, x.PR.URL = st, p.Draft, p.Mergeable, p.HTMLURL
 		if ch.State != "none" {
 			x.PR.Checks = ch.State
 		}

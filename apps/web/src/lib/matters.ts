@@ -1,4 +1,10 @@
-type Entry = {
+export type ReportState = {
+  report?: "waiting" | "queued" | "delivered" | "failed";
+  replySeq?: number;
+  issue?: string;
+};
+
+type Entry = ReportState & {
   id: string;
   session: string;
   matter?: string;
@@ -30,10 +36,12 @@ export function groupMatters<T extends Entry>(jobs: T[]) {
     const past = history.filter((j) => (j.version ?? 1) !== version);
     const completed = current.filter((j) => j.status === "completed").length;
     const stoppable = current.some((j) => j.background && executing(j));
-    const stage: Stage = current.some((j) => ["blocked", "failed", "interrupted"].includes(j.status)) ? "attention"
-      : current.some(executing) ? "progress" : completed === current.length ? "delivered" : "cancelled";
+    const pending = current.some((j) => j.background && j.status === "completed" && j.report !== "failed" &&
+      (j.report !== "delivered" || !j.replySeq));
+    const stage: Stage = current.some((j) => ["blocked", "failed", "interrupted"].includes(j.status) || (j.status !== "cancelled" && j.report === "failed")) ? "attention"
+      : current.some(executing) || pending ? "progress" : completed === current.length ? "delivered" : "cancelled";
     return {
-      key, current, past, stage, completed, version, stoppable, hold: current.some((j) => j.hold),
+      key, current, past, stage, completed, pending, version, stoppable, hold: current.some((j) => j.hold),
       title: current[0].goal || current[0].title,
     };
   }).sort((a, b) => stages.indexOf(a.stage) - stages.indexOf(b.stage));

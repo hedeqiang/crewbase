@@ -160,7 +160,8 @@ func (s *Service) onPullRequest(ctx context.Context, team, host, slug string, b 
 			if x.PR == nil {
 				return nil
 			}
-			x.PR.HeadSHA, x.PR.State, x.PR.Draft, x.PR.Updated = p.Head.SHA, state, p.Draft, time.Now().UTC()
+			x.PR.moveHead(p.Head.SHA)
+			x.PR.State, x.PR.Draft, x.PR.Updated = state, p.Draft, time.Now().UTC()
 			if p.Merged && x.State != RvMerged {
 				x.State = RvMerged
 				x.Merge = &MergeInfo{Commit: p.Merge, Strategy: "github", By: "person:github:" + b.Sender.Login, At: time.Now().UTC()}
@@ -221,6 +222,19 @@ func untrustedNote(w Worktree) string {
 	return ""
 }
 
+func (p *PRLink) moveHead(sha string) {
+	if sha != p.HeadSHA {
+		p.HeadSHA, p.Checks, p.FailedSHA = sha, "", ""
+	}
+}
+
+// Recheck inside mutate too: a synchronize webhook can win the race.
+func currentCheck(r *Review, slug string, number int, sha string) bool {
+	p := r.PR
+	return sha != "" && p != nil && p.HeadSHA == sha && p.Number == number &&
+		strings.EqualFold(p.Repo, slug) && p.State == "open" && r.State != RvMerged && r.State != RvClosed
+}
+
 // onChecks starts a fix round when the head of a linked PR fails its checks.
 func (s *Service) onChecks(ctx context.Context, slug string, ch *fCheck) (vcs.ForgeResult, bool) {
 	if len(ch.PullRequests) == 0 {
@@ -230,14 +244,23 @@ func (s *Service) onChecks(ctx context.Context, slug string, ch *fCheck) (vcs.Fo
 	ref := ""
 	for _, pr := range ch.PullRequests {
 		r, ok := s.linkedReview(slug, pr.Number)
-		if !ok || r.State == RvMerged || r.State == RvClosed || r.PR == nil {
+		if !ok || !currentCheck(&r, slug, pr.Number, ch.HeadSHA) {
 			continue
 		}
 		ref = r.ID
-		if !failedConclusion(ch.Conclusion) {
+		// Runner setup and cancellation are not evidence of broken code.
+		if ch.Conclusion != "failure" {
+			if failedConclusion(ch.Conclusion) {
+				_, _ = s.mutate(r.ID, func(x *Review) error {
+					if currentCheck(x, slug, pr.Number, ch.HeadSHA) {
+						x.PR.Checks = "failure"
+					}
+					return nil
+				})
+			}
 			if ch.Conclusion == "success" && r.PR.HeadSHA == ch.HeadSHA {
 				_, _ = s.mutate(r.ID, func(x *Review) error {
-					if x.PR != nil && x.PR.Checks != "failure" {
+					if currentCheck(x, slug, pr.Number, ch.HeadSHA) && x.PR.Checks != "failure" {
 						x.PR.Checks = "success"
 					}
 					return nil
@@ -250,7 +273,7 @@ func (s *Service) onChecks(ctx context.Context, slug string, ch *fCheck) (vcs.Fo
 		var round, max int
 		started := false
 		out, err := s.mutate(r.ID, func(x *Review) error {
-			if x.PR == nil {
+			if !currentCheck(x, slug, pr.Number, ch.HeadSHA) {
 				return nil
 			}
 			x.PR.Checks = "failure"
@@ -302,6 +325,10 @@ func (s *Service) askCIFix(ctx context.Context, r Review, sha string, round, max
 	text := fmt.Sprintf("[GitHub #%d] Checks failed on %s at %s (CI fix round %d of %d):\n\n%s\n\nFix the cause on %s.%s "+
 		"Commit with git_commit, push with git_push (the pull request picks it up), and if the change is more than a fix, ask for review again with git_review_open(review: %q).",
 		r.PR.Number, r.Source, short(sha), round, max, detail, r.Source, where, r.ID)
+	// Fetching annotations above may take seconds.
+	if latest, ok := s.Review(r.ID); !ok || !currentCheck(&latest, r.PR.Repo, r.PR.Number, sha) || latest.PR.FailedSHA != sha || latest.PR.Checks != "failure" {
+		return
+	}
 	s.hand(who, sid, text, fmt.Sprintf("git-ci:%s:%s", r.ID, short(sha)), "GitHub checks")
 }
 

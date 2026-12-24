@@ -33,6 +33,7 @@ type ticket struct {
 	Requirements contract   `json:"requirements"`
 }
 type submission struct {
+	Complete bool `json:"complete,omitempty"`
 	workRef
 	Output string `json:"output"`
 }
@@ -107,8 +108,11 @@ func (s *Service) release(write bool) {
 	}
 	s.slots.Unlock()
 }
+func (j *Job) cancelWork() {
+	j.Status, j.Pending, j.Report, j.ReportInput = "cancelled", false, "", ""
+}
 func pendingWork(j Job) bool {
-	return j.Status == "queued" || j.Status == "running" || j.Status == "reviewing" || j.Pending
+	return j.Status == "queued" || j.Status == "running" || j.Status == "reviewing" || j.Pending || j.Report == "queued"
 }
 func keepJobs(jobs []Job) []Job {
 	n := len(jobs) - 100
@@ -154,8 +158,7 @@ func (s *Service) install(jobs []Job) error {
 					if !j.Background {
 						return errors.New("foreground work still running")
 					}
-					d.Jobs[i].Status = "cancelled"
-					d.Jobs[i].Pending = false
+					d.Jobs[i].cancelWork()
 					cancel = append(cancel, j.ID)
 				}
 			} else if j.Background && pendingWork(j) {
@@ -178,7 +181,7 @@ func (d *state) cancelRemote() []string {
 	var ids []string
 	for i, j := range d.Jobs {
 		if j.Remote && pendingWork(j) {
-			d.Jobs[i].Status, d.Jobs[i].Pending = "cancelled", false
+			d.Jobs[i].cancelWork()
 			ids = append(ids, j.ID)
 		}
 	}
@@ -278,7 +281,7 @@ func (s *Service) startWork() {
 					s.runWork(taskCtx, j)
 				})
 			}
-			if slices.ContainsFunc(d.Jobs, func(j Job) bool { return j.Pending && time.Since(j.Updated) >= time.Second }) {
+			if slices.ContainsFunc(d.Jobs, func(j Job) bool { return (j.Pending || j.Report == "queued") && time.Since(j.Updated) >= time.Second }) {
 				s.reportWork(d.Jobs)
 			}
 		}
@@ -307,8 +310,7 @@ func (s *Service) stopMatter(id string) error {
 	err := s.change(func(d *state) error {
 		for i, j := range d.Jobs {
 			if j.Background && j.Matter == id && pendingWork(j) {
-				d.Jobs[i].Status = "cancelled"
-				d.Jobs[i].Pending = false
+				d.Jobs[i].cancelWork()
 				ids = append(ids, j.ID)
 			}
 		}
@@ -324,8 +326,6 @@ func (s *Service) stopMatter(id string) error {
 	return err
 }
 
-// A durable queue receipt closes the delivery gap after a restart. If the
-// app exited after enqueue but before recording delivery, don't enqueue again.
 func (s *Service) quiet() bool {
 	if time.Now().UnixMilli() < s.typingUntil.Load() {
 		return true
@@ -336,17 +336,26 @@ func (s *Service) quiet() bool {
 func (s *Service) reportWork(jobs []Job) {
 	s.delivery.Lock()
 	defer s.delivery.Unlock()
-	if !s.a.Idle() || exhausted(s.snapshot()) || s.quiet() {
+	if !s.a.Idle() {
 		return
 	}
+	if !slices.ContainsFunc(jobs, func(j Job) bool { return j.Pending || j.Report == "queued" }) {
+		return
+	}
+	if exhausted(s.snapshot()) || s.quiet() {
+		return
+	}
+	if err := s.restoreReports(false); err != nil {
+		return
+	}
+	jobs = s.snapshot().Jobs
 	var batch []Job
 	for _, j := range jobs {
 		if !j.Pending {
 			continue
 		}
 		if !s.allowedWork(j) {
-			j.Pending = false
-			j.Status = "cancelled"
+			j.cancelWork()
 			_ = s.record(j)
 			continue
 		}
@@ -366,51 +375,47 @@ func (s *Service) reportWork(jobs []Job) {
 	if err != nil {
 		return
 	}
-	first := batch[0].Ticket
-	for _, j := range batch {
-		first = min(first, j.Ticket)
-	}
-	sent := map[string]bool{}
-	for e := range ss.Backward() {
-		if e.Seq <= first {
-			break
-		}
-		if e.Type != session.TypeInputQueued {
-			continue
-		}
-		var in agent.Input
-		if e.Decode(&in) == nil && strings.HasPrefix(in.Tag, reportTag) {
-			for _, id := range strings.Split(strings.TrimPrefix(in.Tag, reportTag), ",") {
-				sent[id] = true
-			}
-		}
-	}
+	total := 0
 	var items []map[string]string
 	var ids []string
 	for _, j := range batch {
-		if sent[j.ID] {
+		var result submission
+		if j.Status == "completed" && (!readWorkEvent(ss, j.Submission, submitted, j.ID, &result) || result.Version != j.Version || !j.Reviewed || !result.Complete && strings.HasSuffix(result.Output, "…")) {
+			j.Status, j.Issue, j.Pending, j.Report = "blocked", "evidence", false, "failed"
+			_ = s.record(j)
 			continue
 		}
-		var result submission
-		if j.Status == "completed" && (!readWorkEvent(ss, j.Submission, submitted, j.ID, &result) || result.Version != j.Version) {
-			return
+		// Bound the report context without cutting any individual result.
+		if len(items) > 0 && total+len(result.Output) > reviewBytes {
+			break
 		}
+		total += len(result.Output)
 		items = append(items, map[string]string{"task": j.Title, "status": j.Status, "result": result.Output})
-		ids = append(ids, j.ID)
+		ids = append(ids, reportKey(j))
 	}
 	if len(ids) > 0 {
 		data, _ := json.Marshal(items)
 		if !s.a.Idle() || !s.sameScope(batch[0]) {
 			return
 		}
-		_, err = s.a.Enqueue(agent.Input{Session: sid, From: "primary-report", Text: string(data), Tag: reportTag + strings.Join(ids, ","), Queue: true, Mode: agent.ModeReadOnly, Scope: s.reg.ConversationScope(s.a.ID(), sid)})
-		if err != nil {
-			return
+		in := agent.Input{ID: session.NewID("in"), Session: sid, From: "primary-report", Text: string(data), Tag: reportTag + strings.Join(ids, ","), Queue: true, Mode: agent.ModeReadOnly, Scope: s.reg.ConversationScope(s.a.ID(), sid)}
+		_, err = s.a.EnqueueWithReceipt(in, func() {
+			// Called after the durable event, before the agent can claim it.
+			if err := s.change(func(d *state) error {
+				for i := range d.Jobs {
+					j := &d.Jobs[i]
+					if j.Pending && slices.Contains(ids, reportKey(*j)) {
+						j.Pending, j.Report, j.ReportInput = false, "queued", in.ID
+					}
+				}
+				return nil
+			}); err != nil {
+				s.c.Log().Warn("report receipt pending recovery", "err", err)
+			}
+		})
+		if err == nil {
+			s.notifyChange()
 		}
-	}
-	for _, j := range batch {
-		j.Pending = false
-		_ = s.record(j)
 	}
 }
 

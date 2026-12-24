@@ -9,6 +9,7 @@ import (
 )
 
 type action struct {
+	Version  int      `json:"version"`
 	Session  string   `json:"session"`
 	Language string   `json:"language"`
 	Retry    bool     `json:"retry"`
@@ -21,6 +22,8 @@ type action struct {
 
 func (s *Service) update(b action) (any, error) {
 	switch b.Action {
+	case "result", "report":
+		return s.reportAction(b)
 	case "introduce", "meet":
 		return s.introduce(b)
 	case "pair":

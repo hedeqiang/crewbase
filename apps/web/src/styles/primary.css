@@ -96,3 +96,8 @@
 .pilot-hint button { color: var(--muted); padding: 5px; font-size: var(--fs-12); border-radius: var(--r-8); }
 .pilot-hint button:nth-child(-n+2) { background: var(--raised); color: var(--sea); padding-inline: 9px; }
 .pilot-hint button:hover { background: var(--hover); }
+.pilot-report { grid-column: 2 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: var(--fs-12); }
+.pilot-report button { color: var(--sea); }
+.pilot-report button:hover { text-decoration: underline; }
+.pilot-report pre { width: 100%; margin: 4px 0; white-space: pre-wrap; max-height: 32dvh; overflow: auto; overflow-wrap: anywhere; font: inherit; line-height: 1.65; user-select: text; color: var(--text); }
+@media (max-width: 540px) { .pilot-report { grid-column: 1 / -1; grid-row: auto; } }

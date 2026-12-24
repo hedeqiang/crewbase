@@ -27,7 +27,7 @@ import { api } from "../api/client";
 import { kfmt } from "../format";
 import { t, type Key, uiLocale } from "../i18n";
 import { stepDelivery, type StepDelivery } from "../lib/delivery";
-import { executing as active, groupMatters, stages } from "../lib/matters";
+import { executing as active, groupMatters, stages, type ReportState } from "../lib/matters";
 import { lazyRetry } from "../lib/chunks";
 import { errMsg } from "../lib/errors";
 import { getState, openDesk, openSession, openSubRun, setDraftState, setState, toast, toastError, useStore } from "../store";
@@ -39,7 +39,7 @@ const RoutineDraft = lazyRetry(() => import("./conversation/autoDraftCard").then
 const SkillDraft = lazyRetry(() => import("./conversation/skillDraftCard").then((m) => ({ default: m.SkillDraftCard })));
 type Proposal = { id: string; title: string; count: number; upto: number; session: string };
 type Prefs = { remote?: boolean; parallel: number; tokenLimit: number; autoBrief: boolean; hour: number; review: boolean; economy: boolean };
-type Work = StepDelivery & {
+type Work = StepDelivery & ReportState & {
   matter?: string;
   goal?: string;
   version?: number;
@@ -99,7 +99,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const refresh = useCallback(() => setTick((n) => n + 1), []);
-  const running = agent.status === "running" || data?.jobs.some(active);
+  const running = agent.status === "running" || data?.jobs.some(active) || matters.some((m) => m.pending);
   useEffect(() => {
     const cancel = new AbortController();
     const load = () => {
@@ -360,6 +360,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                       {m.current.some((j) => j.remote && active(j)) && (
                         <small>{t(m.current.every((j) => j.accepted) ? "pilot.received" : "pilot.connecting")}</small>
                       )}
+                      {m.pending && !m.current.some(active) && <small>{t("pilot.pendingReport")}</small>}
                       {m.current.length > 1 && <small>{m.completed}/{m.current.length}</small>}
                       <ChevronRight size={15} aria-hidden="true" />
                     </button>
@@ -378,6 +379,10 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                         {m.current.map((j) => (
                           <div className="pilot-line pilot-job" key={j.id}>
                             <JobSummary job={j} worker={j.agent ? (agents[j.agent]?.name ?? j.agent) : t("pilot.temp")} onClose={onClose} />
+                            {j.background && !active(j) && j.status !== "cancelled" && (
+                              <Report job={j} desktop={desktop} busy={busy} onClose={onClose}
+                                retry={() => void act({ action: "report", id: j.id, version: j.version })} />
+                            )}
                             <div className="pilot-job-actions">
                               {waiting(j.status) && (
                                 <button type="button" className="warn" onClick={() => draft(t("pilot.retryDraft") + "\n" + j.title)}>
@@ -447,6 +452,47 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
   );
 }
 
+function Report({ job, desktop, busy, onClose, retry }: {
+  job: Work; desktop: boolean; busy: boolean; onClose: () => void; retry: () => void;
+}) {
+  const [result, show] = useState<{ text: string; complete: boolean }>();
+  const [loading, load] = useState(false);
+  const open = async () => {
+    if (result) return show(undefined);
+    load(true);
+    try {
+      show(await api<{ text: string; complete: boolean }>("POST", path, { action: "result", id: job.id, version: job.version }));
+    } catch (e) {
+      toastError(e);
+    } finally {
+      load(false);
+    }
+  };
+  const seq = job.replySeq;
+  return (
+    <div className="pilot-report">
+      {job.report === "failed" ? (
+        <>
+          <span className="warn">{t("pilot.reportFailed")}</span>
+          {desktop && <button type="button" disabled={busy} onClick={retry}>{t("pilot.resend")}</button>}
+        </>
+      ) : seq && job.report === "delivered" ? (
+        <button type="button" onClick={() => {
+          onClose();
+          openSession(job.session);
+          setState({ jump: { session: job.session, seq } });
+        }}>{t("pilot.seeReply")}</button>
+      ) : <span>{t("pilot.pendingReport")}</span>}
+      {desktop && job.status === "completed" && job.reviewed && (
+        <button type="button" aria-expanded={!!result} disabled={loading} onClick={() => void open()}>
+          {t(result ? "pilot.hideResult" : "pilot.rawResult")}
+        </button>
+      )}
+      {result && <pre>{!result.complete && t("pilot.partial") + "\n"}{result.text}</pre>}
+    </div>
+  );
+}
+
 const reviewLabels = {
   passed: "pilot.reviewPassed",
   revised: "pilot.reviewRevised",
@@ -481,6 +527,7 @@ function JobSummary({ job, worker, onClose }: { job: Work; worker: string; onClo
             job.after?.length && t("pilot.depends", { steps: job.after.join(", ") }),
           ].filter(Boolean).join(" · ")}
         </small>
+        {job.issue && <small className="warn">{t(("pilot.reason." + job.issue) as Key)}</small>}
         {job.artifacts?.map((a, i) => (
           <small key={i}>{a.file} · {a.bytes.toLocaleString()} B{a.width && a.height ? ` · ${a.width} × ${a.height}` : ""}</small>
         ))}

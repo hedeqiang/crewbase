@@ -18,3 +18,15 @@ test("only current steps count, priority beats recency, sessions are isolated", 
   assert.ok(groups[1].stoppable && groups[1].hold);
   assert.ok(!groups[0].stoppable);
 });
+
+test("a completed background step needs a visible reply before delivery", () => {
+  const row = { id: "a", matter: "work", title: "Report", session: "s", status: "completed", background: true };
+  const sent = { ...row, report: "delivered" as const, replySeq: 17 };
+  for (const report of [undefined, "waiting", "queued", "delivered"] as const) {
+    const [g] = groupMatters([{ ...row, report }, { ...sent, id: "b" }]);
+    assert.equal(g.stage, "progress");
+    assert.ok(g.pending);
+  }
+  assert.equal(groupMatters([sent])[0].stage, "delivered");
+  assert.equal(groupMatters([{ ...row, report: "failed" }])[0].stage, "attention");
+});
