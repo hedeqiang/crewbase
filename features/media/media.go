@@ -12,7 +12,7 @@
 // the background like bash jobs: the tool returns at once and the result
 // comes back to the conversation as a "job:" input.
 //
-// Tools appear only while a model of their kind exists: image_generate,
+// Local rendering and job status work without a model. Model-dependent tools: image_generate,
 // image_edit (category write) and video_generate (category spend: Ask by
 // default, it is billed per second) with video_status.
 package media
@@ -61,6 +61,8 @@ type Generated struct {
 
 // JobEvent is the data of a media/video-job event.
 type JobEvent struct {
+	Percent    int    `json:"percent,omitempty"`
+	Project    string `json:"project,omitempty"`
 	Job        string `json:"job"`
 	Status     string `json:"status"` // started | done | failed
 	Prompt     string `json:"prompt,omitempty"`
@@ -347,7 +349,7 @@ func (s *Service) Sync(ctx context.Context) { s.sync(ctx) }
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/media",
 	Inject:      []string{llm.ServiceKey, tools.ServiceKey, agent.ServiceKey},
-	Description: "Image and video generation for agents (image_generate, image_edit, video_generate) with OpenAI, Gemini and magpie models.",
+	Description: "Image generation, local video editing and model-generated videos.",
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
@@ -372,6 +374,7 @@ var Plugin = kernel.Register(kernel.Spec{
 		if err := c.Provide(ServiceKey, s); err != nil {
 			return err
 		}
+		s.registerLocalTools()
 		agent.Deleted.Listen(c, s.jobs.stopAll)
 		kick := make(chan struct{}, 1)
 		llm.AdaptersChanged.Listen(c, func(struct{}) {

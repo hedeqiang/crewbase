@@ -604,3 +604,14 @@ test("a request to steer is confirmed only after the message actually joins", ()
   ]);
   assert.deepEqual(view.items.filter((it) => it.k === "user").map((it) => it.joined), [undefined, true]);
 });
+
+test("local rendering keeps one video card and the editable project across progress and completion", () => {
+  const start = ev(1, "media/video-job", { job: "v", status: "started", model: "local/render", project: "demo.json" });
+  const update = ev(2, "media/video-job", { job: "v", status: "progress", percent: 40 });
+  const pending = project([start, update]).items.find(x => x.k === "media");
+  assert.equal(pending?.percent, 40);
+  const cards = project([start, update, ev(3, "media/generated", { job: "v", kind: "video", path: "generated/demo.mp4" }), ev(4, "media/video-job", { job: "v", status: "done" })]).items.filter(x => x.k === "media");
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].project, "demo.json");
+  assert.equal(cards[0].status, "done");
+});

@@ -212,6 +212,8 @@ export type FeedItem = (
       job?: string;
       /** pending: a video still being made */
       status: "pending" | "done" | "failed";
+      project?: string;
+      percent?: number;
       spec?: { seconds?: number; aspect?: string; resolution?: string };
       error?: string;
       time: string;
@@ -1245,6 +1247,7 @@ function advanceState(
             model: d.model ?? "",
             job: d.job,
             status: "pending",
+            project: d.project,
             spec: { seconds: d.seconds, aspect: d.aspect, resolution: d.resolution },
             time: e.time,
           };
@@ -1253,6 +1256,9 @@ function advanceState(
           st.mediaOwner.set(id, null);
           st.videoJobs.set(d.job, id);
           push(m, e.time);
+        } else if (jobId && d.status === "progress") {
+          const it = cowMedia(jobId);
+          if (it?.status === "pending") it.percent = d.percent;
         } else if (jobId && d.status === "failed") {
           const it = cowMedia(jobId);
           if (it) {

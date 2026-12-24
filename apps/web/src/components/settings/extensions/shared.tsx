@@ -1,7 +1,7 @@
 // 插件与技能: the catalog API and the shapes and helpers the pages share.
 
 import { type ReactNode } from "react";
-import { Bug, CalendarDays, GitCommitHorizontal, Globe, ListChecks, Megaphone, Plug, SearchCode, Sparkles, Table } from "lucide-react";
+import { Bug, CalendarDays, Film, GitCommitHorizontal, Globe, ListChecks, Megaphone, Plug, SearchCode, Sparkles, Table } from "lucide-react";
 import { api, type MarketEntry, type McpServer, type PluginView } from "../../../api";
 import { getLang } from "../../../i18n";
 import { MonoMark } from "../../ProviderMark";
@@ -38,7 +38,7 @@ export const BRAND: Record<string, { svg: string; fit?: "tile" | "wide" }> = {
 };
 export const SKILL_ICONS: Record<string, ReactNode> = {
   "search-code": <SearchCode size={19} />, "git-commit": <GitCommitHorizontal size={19} />, bug: <Bug size={19} />,
-  megaphone: <Megaphone size={19} />, globe: <Globe size={19} />, table: <Table size={19} />,
+  film: <Film size={19} />, megaphone: <Megaphone size={19} />, globe: <Globe size={19} />, table: <Table size={19} />,
   "list-checks": <ListChecks size={19} />, "calendar-days": <CalendarDays size={19} />,
 };
 

@@ -55,6 +55,8 @@ export const TOOL_LABELS: Record<string, Key> = {
   browser_task: "tool.brTask",
   image_generate: "tool.image",
   image_edit: "tool.imageEdit",
+  video_studio: "tool.videoStudio",
+  video_render: "tool.videoRender",
   video_generate: "tool.video",
   video_status: "tool.videoStatus",
   ocr_file: "tool.ocr",

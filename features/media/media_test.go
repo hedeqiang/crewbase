@@ -386,3 +386,64 @@ func TestSave(t *testing.T) {
 		t.Error("followed a symlink out of the workspace")
 	}
 }
+
+func TestOfflineStudioWithoutVideoModel(t *testing.T) {
+	e := setup(t, []string{"gpt-6-luna"}, rules.Plugin)
+	for _, name := range []string{"video_studio", "video_status", "video_render"} {
+		tool, ok := e.reg.Get(e.a.ID(), name)
+		if !ok || !tool.Deferred() {
+			t.Fatalf("missing deferred %s", name)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(e.a.Workspace(), "film.json"), []byte(`{"title":"Demo","scenes":[{"seconds":2,"source":"private.mp4"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ex := e.run("video_render", map[string]any{"project": "film.json"})
+	if ex.Category != tools.CategoryWrite || !ex.Result.IsError || !strings.Contains(ex.Result.Content, "assets") || len(e.events(media.TypeVideoJob)) > 0 {
+		t.Fatalf("%+v", ex.Result)
+	}
+}
+
+// Opt in on a host with Chromium and FFmpeg. Runs actual decode, Canvas,
+// encoding, session projection events and the job callback without a model.
+func TestLocalRenderEndToEnd(t *testing.T) {
+	if os.Getenv("CREWBASE_TEST_RENDER") != "1" {
+		t.Skip("set CREWBASE_TEST_RENDER=1 to run the local renderer")
+	}
+	e := setup(t, []string{"gpt-6-luna"}, rules.Plugin)
+	e.a.Pause()
+	workspace := e.a.Workspace()
+	if err := os.WriteFile(filepath.Join(workspace, "frame.png"), pngBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	render := func(project, source string, n int) media.Generated {
+		if err := os.WriteFile(filepath.Join(workspace, "film.json"), []byte(project), 0600); err != nil {
+			t.Fatal(err)
+		}
+		res := e.run("video_render", map[string]any{"project": "film.json", "assets": []string{source}})
+		if res.Result.IsError {
+			t.Fatal(res.Result.Content)
+		}
+		deadline := time.Now().Add(60 * time.Second)
+		for len(e.a.Queue()) < n && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond * 50)
+		}
+		events := e.events(media.TypeGenerated)
+		if len(events) != n {
+			t.Fatalf("render failed: %+v", e.a.Queue())
+		}
+		var g media.Generated
+		if err := events[n-1].Decode(&g); err != nil || g.Mime != "video/mp4" || g.Size == 0 || g.Model != "local/render" {
+			t.Fatalf("%+v: %v", g, err)
+		}
+		return g
+	}
+	first := render(`{"title":"Local","scenes":[{"source":"frame.png","title":"First","seconds":1}]}`, "frame.png", 1)
+	second := render(fmt.Sprintf(`{"title":"Local","aspect":"9:16","scenes":[{"source":%q,"title":"Updated","seconds":1}]}`, first.Path), first.Path, 2)
+	if second.Path == first.Path {
+		t.Fatal("replaced previous export")
+	}
+	if len(e.events(media.TypeVideoJob)) < 6 {
+		t.Fatal("no progress emitted")
+	}
+}

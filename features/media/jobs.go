@@ -39,6 +39,8 @@ type videoJob struct {
 	mu       sync.Mutex
 	status   string // the provider's (queued, in_progress, …), then done | failed
 	percent  int
+	project  string
+	local    bool
 	stopped  bool // ended by deleting the agent
 	saved    Saved
 	err      error
@@ -95,15 +97,6 @@ func (js *jobs) forAgent(id string) []*videoJob {
 }
 
 func (js *jobs) start(ctx context.Context, call tools.Call, a VideoArgs) (tools.Result, error) {
-	running := 0
-	for _, j := range js.forAgent(call.Agent) {
-		if j.running() {
-			running++
-		}
-	}
-	if running >= MaxVideoJobsPerAgent {
-		return tools.Errorf("%d videos are already being generated; wait for one to finish (video_status)", running), nil
-	}
 	s := js.s
 	ag := s.agentOf(call.Agent)
 	ref, err := s.Pick(ctx, ag, llm.KindVideo, a.Model, false)
@@ -123,13 +116,32 @@ func (js *jobs) start(ctx context.Context, call tools.Call, a VideoArgs) (tools.
 	if !ok {
 		return tools.Errorf("%v", errNoModel{llm.KindVideo}), nil
 	}
+	req := llm.VideoRequest{Model: ref.Model, Prompt: a.Prompt, Seconds: a.Seconds, Aspect: a.Aspect, Resolution: a.Resolution, Image: img}
+	return js.launch(call, a, ref, false, func(ctx context.Context, progress func(llm.VideoProgress)) (llm.Video, error) {
+		return gen.GenerateVideo(ctx, req, progress)
+	})
+}
+
+type videoWork func(context.Context, func(llm.VideoProgress)) (llm.Video, error)
+
+// Reserve a slot atomically across inference and local rendering.
+func (js *jobs) launch(call tools.Call, a VideoArgs, ref llm.ModelRef, local bool, run videoWork) (tools.Result, error) {
+	s := js.s
 	js.mu.Lock()
+	running := 0
+	for _, j := range js.all {
+		if j.Agent == call.Agent && j.running() {
+			running++
+		}
+	}
+	if running >= MaxVideoJobsPerAgent {
+		js.mu.Unlock()
+		return tools.Errorf("%d videos are already running; wait for one to finish (video_status)", running), nil
+	}
 	js.seq++
 	id := fmt.Sprintf("vid%d", js.seq)
-	js.mu.Unlock()
 	jctx, cancel := context.WithTimeout(context.Background(), s.vidMax)
-	j := &videoJob{ID: id, Agent: call.Agent, Session: call.Session, Thread: call.Thread, Args: a, Model: ref, Started: s.now(), cancel: cancel, status: "queued"}
-	js.mu.Lock()
+	j := &videoJob{ID: id, Agent: call.Agent, Session: call.Session, Thread: call.Thread, Args: a, Model: ref, Started: s.now(), cancel: cancel, status: "queued", local: local, project: call.String("project")}
 	js.all[id] = j
 	js.mu.Unlock()
 	js.prune(call.Agent)
@@ -139,13 +151,24 @@ func (js *jobs) start(ctx context.Context, call tools.Call, a VideoArgs) (tools.
 		stop := context.AfterFunc(hostCtx, cancel)
 		defer stop()
 		defer cancel()
-		req := llm.VideoRequest{Model: ref.Model, Prompt: a.Prompt, Seconds: a.Seconds, Aspect: a.Aspect, Resolution: a.Resolution, Image: img}
-		v, err := gen.GenerateVideo(jctx, req, func(p llm.VideoProgress) {
+		last := 0
+		v, err := run(jctx, func(p llm.VideoProgress) {
 			j.mu.Lock()
 			j.status, j.percent = p.Status, p.Percent
+			publish := local && !j.stopped && p.Percent >= last+10
+			if publish {
+				last = p.Percent
+			}
 			j.mu.Unlock()
+			if publish {
+				j.event("progress", "")
+			}
 		})
 		var saved Saved
+		if err == nil && jctx.Err() != nil {
+			v.Body.Close()
+			err = jctx.Err()
+		}
 		if err == nil {
 			saved, err = Save(workspace, llm.KindVideo, a.Prompt, v.Body, MaxVideoBytes, s.now())
 			v.Body.Close()
@@ -158,7 +181,11 @@ func (js *jobs) start(ctx context.Context, call tools.Call, a VideoArgs) (tools.
 			}
 		}
 		if err != nil && jctx.Err() == context.DeadlineExceeded && hostCtx.Err() == nil {
-			err = fmt.Errorf("no video after %s; the provider may still finish and bill it", s.vidMax)
+			if local {
+				err = fmt.Errorf("local video exceeded the %s deadline", s.vidMax)
+			} else {
+				err = fmt.Errorf("no video after %s; the provider may still finish and bill it", s.vidMax)
+			}
 		}
 		j.mu.Lock()
 		stopped := j.stopped
@@ -182,9 +209,8 @@ func (js *jobs) start(ctx context.Context, call tools.Call, a VideoArgs) (tools.
 		}
 		js.report(j)
 	})
-	return tools.Result{Content: fmt.Sprintf("Started %s: generating the video with %s in the background (usually a few minutes). "+
-		"You will get a message with the saved file when it is done, so you do not need to poll; tell the user it is on its way and carry on or end your turn. "+
-		"video_status %s shows its progress.", id, ref, id), Data: map[string]string{"job": id}}, nil
+	return tools.Result{Content: fmt.Sprintf("Started %s: generating the video with %s in the background (video_status shows progress). "+
+		"You will get a message with the saved file when it is done, no polling needed.", id, ref), Data: map[string]string{"job": id}}, nil
 }
 
 func (j *videoJob) event(status, errMsg string) {
@@ -192,8 +218,11 @@ func (j *videoJob) event(status, errMsg string) {
 		return
 	}
 	j.mu.Lock()
-	ev := JobEvent{Job: j.ID, Status: status, Prompt: short(j.Args.Prompt, 500), Model: j.Model.String(), Seconds: j.Args.Seconds,
+	ev := JobEvent{Job: j.ID, Project: j.project, Status: status, Prompt: short(j.Args.Prompt, 500), Model: j.Model.String(), Seconds: j.Args.Seconds,
 		Aspect: j.Args.Aspect, Resolution: j.Args.Resolution, Path: j.saved.Path, Error: errMsg}
+	if status == "progress" {
+		ev = JobEvent{Job: j.ID, Status: status, Percent: j.percent}
+	}
 	j.mu.Unlock()
 	_, _ = j.Session.Append(TypeVideoJob, j.Agent, ev)
 }
@@ -230,10 +259,17 @@ func (js *jobs) report(j *videoJob) {
 	var b strings.Builder
 	if status == "done" {
 		fmt.Fprintf(&b, "[Background video generation completed] %s %q: saved to %s (%s, model %s). The video is already displayed in the conversation.\n", j.ID, short(j.Args.Prompt, 60), saved.Path, fmtSize(saved.Size), j.Model)
+		if j.project != "" {
+			fmt.Fprintf(&b, "Editable project: %q. ", j.project)
+		}
 		b.WriteString("If this is part of your active plan, proceed to the next step; otherwise briefly inform the user that the video is ready.")
 	} else {
 		fmt.Fprintf(&b, "[Background video generation failed] %s %q: %v\n", j.ID, short(j.Args.Prompt, 60), err)
-		b.WriteString("Report the failure reason to the user. Do not retry automatically (each generation is billed) unless the user asks.")
+		if j.local {
+			b.WriteString("Report the local error. Do not switch to a cloud provider without explicit permission.")
+		} else {
+			b.WriteString("Report the failure reason to the user. Do not retry automatically (each generation is billed) unless the user asks.")
+		}
 	}
 	in := agent.Input{Text: b.String(), From: "job", Tag: "job:" + j.ID}
 	if j.Session != nil {

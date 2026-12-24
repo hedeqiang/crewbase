@@ -133,6 +133,7 @@
     {"name": "web-research", "icon": "globe", "desc": {"zh": "联网调研：交叉核对来源，每条结论都附引用", "en": "Research the web, cross-check sources and cite every claim"}},
     {"name": "csv-analysis", "icon": "table", "desc": {"zh": "用 Python 分析表格 / CSV，给出结论和可复现的脚本", "en": "Analyse a spreadsheet or CSV with Python, with findings and a reproducible script"}},
     {"name": "meeting-actions", "icon": "list-checks", "desc": {"zh": "把会议记录整理成决定、待办（负责人 + 截止日）和未决问题", "en": "Turn meeting notes into decisions, action items with owners and dates, and open questions"}},
+    {"name": "video-studio", "icon": "film", "desc": {"zh": "用本机录屏、图片和数据制作可反复编辑的演示视频", "en": "Turn local recordings, images and data into editable video projects"}},
     {"name": "weekly-report", "icon": "calendar-days", "desc": {"zh": "从笔记、提交和任务整理出一份简短的周报", "en": "Write a short weekly report from notes, commits and tasks"}}
   ]
 }

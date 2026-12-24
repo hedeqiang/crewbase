@@ -241,8 +241,8 @@ func (s *Service) imageTool(edit bool, av []llm.ModelRef) *tools.Tool {
 	}
 }
 
-func (s *Service) videoTools(av []llm.ModelRef) []*tools.Tool {
-	gen := &tools.Tool{
+func (s *Service) videoTool(av []llm.ModelRef) *tools.Tool {
+	return &tools.Tool{
 		Name: "video_generate",
 		Description: "Create a short video from a text prompt (optionally starting from an image in your workspace) with a video model. " +
 			"It takes minutes, so it runs in the background: you get a job id now and a message with the saved file when it is done (generated/…mp4, shown to the user). " +
@@ -269,7 +269,10 @@ func (s *Service) videoTools(av []llm.ModelRef) []*tools.Tool {
 			return s.jobs.start(ctx, call, a)
 		},
 	}
-	status := &tools.Tool{
+}
+
+func (s *Service) videoStatusTool() *tools.Tool {
+	return &tools.Tool{
 		Name:        "video_status",
 		Description: "Show your video generation jobs (or one, by id) and their state. You do not need to poll: a message arrives when a video is done.",
 		Params:      tools.Schema(map[string]any{"id": tools.Prop("string", "Job id, e.g. vid2 (omit for all).")}),
@@ -278,12 +281,11 @@ func (s *Service) videoTools(av []llm.ModelRef) []*tools.Tool {
 			return tools.Text(s.jobs.describe(call.Agent, call.String("id"))), nil
 		},
 	}
-	return []*tools.Tool{gen, status}
 }
 
 func (s *Service) toolsFor(kind string, av []llm.ModelRef) []*tools.Tool {
 	if kind == llm.KindVideo {
-		return s.videoTools(av)
+		return []*tools.Tool{s.videoTool(av)}
 	}
 	out := []*tools.Tool{s.imageTool(false, av)}
 	var editable []llm.ModelRef

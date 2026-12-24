@@ -37,7 +37,7 @@ export function MediaCard({ it, inTurn }: { it: MediaItem; inTurn?: boolean }) {
         <div className="mediapend" role="status">
           <span className="spin" />
           <span>
-            <b>{t("media.making")}</b>
+            <b>{it.project ? t("media.localRender") : t("media.making")}{it.percent != null && ` · ${it.percent}%`}</b>
             <span className="small">{[specLine(it), t("media.makingNote")].filter(Boolean).join(" · ")}</span>
           </span>
         </div>
@@ -62,6 +62,11 @@ export function MediaCard({ it, inTurn }: { it: MediaItem; inTurn?: boolean }) {
             </button>
           )}
         </div>
+      )}
+      {it.project && (
+        <button type="button" className="linkbtn small" onClick={() => openInFiles(it.project!)} title={it.project}>
+          {t("media.project")}
+        </button>
       )}
       {info && (
         <div className="mediameta">
