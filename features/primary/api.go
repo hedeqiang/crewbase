@@ -24,6 +24,11 @@ func (s *Service) update(b action) (any, error) {
 		return s.introduce(b)
 	case "pair":
 		return map[string]string{"code": s.issueCode()}, nil
+	case "stop":
+		if err := s.stopMatter(b.ID); err != nil {
+			return nil, gateway.Conflict("%v", err)
+		}
+		return map[string]bool{"ok": true}, nil
 	case "brief":
 		in, err := s.brief(false)
 		if err != nil {

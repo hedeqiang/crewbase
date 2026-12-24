@@ -3,6 +3,7 @@ package primary
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -31,6 +32,13 @@ type Worker struct {
 	Score   int      `json:"score"`
 }
 type Job struct {
+	Background bool      `json:"background,omitempty"`
+	Scope      string    `json:"scope,omitempty"`
+	Ticket     int64     `json:"ticket,omitempty"`
+	Submission int64     `json:"submission,omitempty"`
+	Pending    bool      `json:"pending,omitempty"`
+	Expires    time.Time `json:"expires,omitzero"`
+
 	Matter        string     `json:"matter,omitempty"`
 	Version       int        `json:"version,omitempty"`
 	Sources       []string   `json:"sources,omitempty"`
@@ -161,15 +169,18 @@ func (s *Service) record(j Job) error {
 	return s.change(func(d *state) error {
 		for i, x := range d.Jobs {
 			if x.ID == j.ID {
+				if x.Status == "cancelled" {
+					return errors.New("matter stopped")
+				}
 				j.Rating = x.Rating
 				d.Jobs[i] = j
 				return nil
 			}
 		}
-		d.Jobs = append(d.Jobs, j)
-		if len(d.Jobs) > 100 {
-			d.Jobs = d.Jobs[len(d.Jobs)-100:]
+		if j.Background {
+			return errors.New("matter no longer available")
 		}
+		d.Jobs = keepJobs(append(d.Jobs, j))
 		return nil
 	})
 }
@@ -186,7 +197,7 @@ func (s *Service) coordinateTool() *tools.Tool {
 	}, "id", "task")
 	return &tools.Tool{Name: "coordinate", Category: tools.CategoryNone, SessionKinds: []string{"agent", "im"},
 		Description: "Plan and execute up to six specialist tasks. Independent reads run in parallel. after lists earlier step IDs whose results are required. checks accepts only answer:literal, json:key, tool:name, test:exact command or file:relative path. Optional independent review. Report failed or blocked steps accurately.",
-		Params:      tools.Schema(map[string]any{"tasks": map[string]any{"type": "array", "minItems": 1, "maxItems": 6, "items": item}, "revise": tools.Prop("string", "Existing matter ID in this conversation, only when the user confirms a correction. Omit for new work or a question.")}, "tasks"),
+		Params:      tools.Schema(map[string]any{"tasks": map[string]any{"type": "array", "minItems": 1, "maxItems": 6, "items": item}, "background": tools.Prop("boolean", "Owner desktop only. Queue independent temporary read-only research and return immediately. No writes, dependencies, persistent agents, tests or file outputs."), "revise": tools.Prop("string", "Existing matter ID in this conversation, only when the user confirms a correction. Omit for new work or a question.")}, "tasks"),
 		Execute:     s.coordinate}
 }
 
@@ -194,16 +205,20 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 	if c.Agent != s.a.ID() || c.Session == nil || !s.canCoordinate(c.Session.ID()) {
 		return tools.Errorf("authorized primary session required"), nil
 	}
-	if !s.planMu.TryLock() {
-		return tools.Errorf("another coordinated plan is running"), nil
-	}
-	defer s.planMu.Unlock()
+
 	var args struct {
-		Revise string       `json:"revise"`
-		Tasks  []assignment `json:"tasks"`
+		Revise     string       `json:"revise"`
+		Background bool         `json:"background"`
+		Tasks      []assignment `json:"tasks"`
 	}
 	if c.Decode(&args) != nil || len(args.Tasks) < 1 || len(args.Tasks) > 6 {
 		return tools.Errorf("expected 1 to 6 tasks"), nil
+	}
+	if !args.Background {
+		if !s.planMu.TryLock() {
+			return tools.Errorf("another foreground plan is running"), nil
+		}
+		defer s.planMu.Unlock()
 	}
 	d := s.snapshot()
 	if exhausted(d) {
@@ -245,7 +260,12 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 			}
 		}
 		ids[t.ID] = i
-		if t.Agent == "" {
+		if args.Background {
+			if group || !backgroundTask(*t) {
+				return tools.Errorf("background work requires independent, temporary read-only tasks from the private desktop"), nil
+			}
+			t.Agent = ""
+		} else if t.Agent == "" {
 			t.Agent = choose(t.Task, roster, used)
 		} else if t.Agent == "temporary" {
 			t.Agent = ""
@@ -262,13 +282,10 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 		}
 		jobs[i] = j
 	}
-	if err := s.change(func(d *state) error {
-		d.Jobs = append(d.Jobs, jobs...)
-		if len(d.Jobs) > 100 {
-			d.Jobs = d.Jobs[len(d.Jobs)-100:]
-		}
-		return nil
-	}); err != nil {
+	if args.Background {
+		return s.enqueueWork(ctx, c, jobs, args.Tasks), nil
+	}
+	if err := s.install(jobs); err != nil {
 		return tools.Errorf("could not save plan: %v", err), nil
 	}
 	results := make([]outcome, len(jobs))
@@ -361,6 +378,17 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 		if j.Attempts > 0 {
 			j.DurationMS = max(1, time.Since(started).Milliseconds())
 		}
+		if j.Background {
+			if s.c.Context().Err() != nil {
+				return
+			} // restart decides whether the previous attempt may resume
+			if !s.allowedWork(j) {
+				out.Status = "cancelled"
+				out.Output = ""
+			} else {
+				j.Pending = true
+			}
+		}
 		j.Status = out.Status
 		if err := s.record(j); err != nil {
 			out.Status = "failed"
@@ -368,6 +396,12 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 			out.Issue = "could not save outcome"
 		}
 	}()
+	if !s.acquire(ctx, t.Write) {
+		out.Status = "blocked"
+		out.Issue = "cancelled"
+		return
+	}
+	defer s.release(t.Write)
 	mode := agent.ModeReadOnly
 	if t.Write && c.Mode == agent.ModeHost {
 		mode = agent.ModeHost
@@ -375,7 +409,8 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 		mode = agent.Stricter(c.Mode, agent.ModeSandbox)
 	}
 	var revision string
-	for attempt := 1; attempt <= 2; attempt++ {
+	resume := j.Background && j.Status == "reviewing"
+	for attempt := max(1, j.Attempts); attempt <= 2; attempt++ {
 		if !s.assignmentAllowed(ctx, c, j) || exhausted(s.snapshot()) {
 			out.Status = "blocked"
 			out.Issue = "permission or budget changed"
@@ -389,43 +424,66 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 				return
 			}
 		}
-		j.Status = "running"
-		j.Attempts = attempt
-		j.Evidence, j.ChildSession, j.Artifacts = nil, "", nil
-		j.Reviewed, j.ReviewOutcome = false, ""
-		out.Output, out.Issue = "", ""
-		if err := s.record(j); err != nil {
-			out.Issue = err.Error()
-			return
-		}
 		brief := t.Task + upstream
-		req := subagent.Request{OwnerConfirmed: s.private(j.Session) && (c.OwnerConfirmed || c.CheckAccess != nil && c.CheckAccess()), InternalDelegation: true, Coordinated: true, Parent: c.Agent, ParentSession: j.Session, CallID: c.ID, Agent: j.Agent, Depth: 1, Task: brief, AcceptanceCriteria: t.Checks, Mode: mode}
-		req.RevisionContextText = t.instructions(j.Agent == "", revision)
-		if settings.Economy && j.Agent == "" {
-			req.Models = s.economy()
-		}
-		res, err := s.spawn(ctx, c, j, req, false)
-		j.ChildSession = res.ChildSession
-		if !s.assignmentAllowed(ctx, c, j) {
-			out.Status, out.Issue = "blocked", "delegation permission changed"
-			return
-		}
-		if err != nil {
-			out.Issue = err.Error()
-			return
-		}
-		if res.StopReason != subagent.StopCompleted {
-			out.Issue = res.Diagnostic
-			return
-		}
-		out.Output = trim(res.Output, 5000)
-		if res.Handoff != nil {
-			j.Evidence = res.Handoff.Evidence
-		}
-		j.Artifacts, err = inspectFiles(ctx, res.Workspace, t.Checks)
-		if err != nil {
-			out.Status, out.Issue = "blocked", err.Error()
-			return
+		var workspace string
+		if resume {
+			resume = false
+			var sub submission
+			if !readWorkEvent(c.Session, j.Submission, submitted, j.ID, &sub) || sub.Version != j.Version {
+				out.Status, out.Issue = "blocked", "review evidence no longer available"
+				return
+			}
+			out.Output = sub.Output
+		} else {
+			j.Status = "running"
+			j.Submission = 0
+			j.Attempts = attempt
+			j.Evidence, j.ChildSession, j.Artifacts = nil, "", nil
+			j.Reviewed, j.ReviewOutcome = false, ""
+			out.Output, out.Issue = "", ""
+			if err := s.record(j); err != nil {
+				out.Issue = err.Error()
+				return
+			}
+
+			req := subagent.Request{OwnerConfirmed: s.private(j.Session) && (c.OwnerConfirmed || c.CheckAccess != nil && c.CheckAccess()), InternalDelegation: true, Coordinated: true, Parent: c.Agent, ParentSession: j.Session, CallID: c.ID, Agent: j.Agent, Depth: 1, Task: brief, AcceptanceCriteria: t.Checks, Mode: mode}
+			req.RevisionContextText = t.instructions(j.Agent == "", revision)
+			if settings.Economy && j.Agent == "" {
+				req.Models = s.economy()
+			}
+			res, err := s.spawn(ctx, c, j, req, false)
+			workspace = res.Workspace
+			j.ChildSession = res.ChildSession
+			if !s.assignmentAllowed(ctx, c, j) {
+				out.Status, out.Issue = "blocked", "delegation permission changed"
+				return
+			}
+			if err != nil {
+				out.Issue = err.Error()
+				return
+			}
+			if res.StopReason != subagent.StopCompleted {
+				out.Issue = res.Diagnostic
+				return
+			}
+			out.Output = trim(res.Output, 5000)
+			if res.Handoff != nil {
+				j.Evidence = res.Handoff.Evidence
+			}
+			j.Artifacts, err = inspectFiles(ctx, res.Workspace, t.Checks)
+			if err != nil {
+				out.Status, out.Issue = "blocked", err.Error()
+				return
+			}
+
+			if j.Background {
+				ev, err := c.Session.Append(submitted, c.Agent, submission{workRef: workRef{ID: j.ID, Version: j.Version}, Output: out.Output})
+				if err != nil {
+					out.Status, out.Issue = "blocked", "cannot persist submission"
+					return
+				}
+				j.Submission = ev.Seq
+			}
 		}
 		if !settings.Review {
 			out.Status = "completed"
@@ -455,7 +513,7 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 		j.Reviewed = true
 		v := strings.TrimSpace(verdict.Output)
 		if v == "PASS" {
-			if current, err := inspectFiles(ctx, res.Workspace, t.Checks); err != nil || !slices.Equal(current, j.Artifacts) {
+			if current, err := inspectFiles(ctx, workspace, t.Checks); err != nil || !slices.Equal(current, j.Artifacts) {
 				out.Status, out.Issue, j.ReviewOutcome = "blocked", "deliverable changed during review", "blocked"
 				return
 			}
@@ -485,6 +543,9 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 // Recheck access both before a child call and when its result returns.
 // A grant may expire while the worker or reviewer is running.
 func (s *Service) assignmentAllowed(ctx context.Context, c tools.Call, j Job) bool {
+	if j.Background {
+		return ctx.Err() == nil && s.allowedWork(j) && !s.a.Paused()
+	}
 	if ctx.Err() != nil || !s.canCoordinate(j.Session) || c.CheckAccess != nil && !c.CheckAccess() {
 		return false
 	}
@@ -498,6 +559,9 @@ func (s *Service) assignmentAllowed(ctx context.Context, c tools.Call, j Job) bo
 func (s *Service) spawn(ctx context.Context, c tools.Call, j Job, req subagent.Request, review bool) (subagent.Result, error) {
 	req.OnStart = func(_, sid string) {
 		s.holds.Store(sid, j.Hold)
+		if j.Background {
+			s.readers.Store(sid, true)
+		}
 		if review {
 			s.reviewers.Store(sid, true)
 		}
@@ -507,6 +571,7 @@ func (s *Service) spawn(ctx context.Context, c tools.Call, j Job, req subagent.R
 	}
 	req.OnFinish = func(sid string) {
 		s.holds.Delete(sid)
+		s.readers.Delete(sid)
 		s.assignments.Delete(sid)
 		s.reviewers.Delete(sid)
 	}

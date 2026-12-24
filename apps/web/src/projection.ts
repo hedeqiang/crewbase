@@ -789,7 +789,7 @@ function advanceState(
         // a message joined into a running turn belongs to that turn
         const recipients = [d.to ?? "", ...(d.also ?? [])];
         for (const to of recipients) if (!st.pendingFrom.has(to) && !st.turns.has(to)) st.pendingFrom.set(to, e.seq);
-        if (INJECTED.test(d.text ?? "")) break;
+        if (d.from === "primary-report" || INJECTED.test(d.text ?? "")) break;
         breakTurns();
         if (BG_FROM.has(d.from ?? "") && /^\[[^\]]+\]/.test(d.text ?? "")) {
           const bg = parseBg(d.from as BgKind, d.text ?? "", st.delegated);
@@ -1423,7 +1423,7 @@ export function lastSnippet(events: SessionEvent[] | undefined): { text: string;
   if (!events) return null;
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
-    if (e.type === "message/user" && !BG_FROM.has(e.data?.from ?? "") && !INJECTED.test(e.data?.text ?? "")) return { text: e.data?.text ?? "", time: e.time };
+    if (e.type === "message/user" && e.data?.from !== "primary-report" && !BG_FROM.has(e.data?.from ?? "") && !INJECTED.test(e.data?.text ?? "")) return { text: e.data?.text ?? "", time: e.time };
     if (e.type === "message/assistant") {
       let t = "";
       for (const p of e.data?.message?.parts ?? []) {

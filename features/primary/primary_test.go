@@ -112,6 +112,9 @@ func openTestPrimary(t *testing.T, root string) *Service {
 	t.Cleanup(h.Close)
 	for _, spec := range []kernel.Spec{session.Plugin, prompt.Plugin, tools.Plugin, llm.Plugin, agent.Plugin} {
 		var opt kernel.LoadOptions
+		if spec.Name == session.Plugin.Name {
+			opt.Config = map[string]any{"dir": filepath.Join(root, "sessions")}
+		}
 		if spec.Name == agent.Plugin.Name {
 			opt.Config = map[string]any{"root": root}
 		}

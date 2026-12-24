@@ -4,7 +4,11 @@ import (
 	"errors"
 
 	"github.com/hedeqiang/crewbase/core/session"
+	"github.com/hedeqiang/crewbase/kernel"
 )
+
+// ConversationCleared names the retired session only after replacement succeeds.
+var ConversationCleared = kernel.NewEmit[string]("agent/conversation-cleared")
 
 var (
 	ErrConversationBusy    = errors.New("finish pending work and resume the queue before clearing this conversation")
@@ -22,6 +26,7 @@ func (a *Agent) ClearConversation(expected string) (*session.Session, error) {
 		if err == nil {
 			// Incoming messages can queue again while the branch tree is updated.
 			a.reg.sessions.ReparentBranches(expected, fresh.ID())
+			ConversationCleared.Emit(a.ctx, expected)
 		}
 	}) {
 		return nil, ErrConversationBusy

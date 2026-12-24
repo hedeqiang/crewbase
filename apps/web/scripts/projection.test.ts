@@ -629,3 +629,9 @@ test("a local AI shot reports its own progress without an editing project", () =
   assert.equal(cards[1].local, undefined);
   assert.equal(cards[1].percent, undefined);
 });
+
+test("an internal primary report never appears as an owner message or snippet", () => {
+  const events = [ev(1, "message/user", { inputId: "job", to: "a1", from: "primary-report", text: "internal payload" })];
+  assert.deepEqual(project(events).items, []);
+  assert.equal(lastSnippet(events), null);
+});
