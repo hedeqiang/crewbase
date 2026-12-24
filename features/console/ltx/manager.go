@@ -35,6 +35,10 @@ type manager struct {
 }
 
 type status struct {
+	Endpoint   string `json:"endpoint"`
+	Model      string `json:"model"`
+	ModelName  string `json:"modelName"`
+	TotalBytes int64  `json:"totalBytes"`
 	Phase      string `json:"phase"`
 	Failed     string `json:"failed,omitempty"`
 	Installed  bool   `json:"installed"`
@@ -117,7 +121,10 @@ func ready(ctx context.Context) bool {
 
 func (m *manager) snapshot(ctx context.Context) status {
 	m.mu.Lock()
-	s := status{Phase: m.phase, Failed: m.failed, Installed: m.installed(), UV: m.uv != ""}
+	s := status{
+		Endpoint: "http://" + addr, Model: comfy.Model, ModelName: comfy.ModelName, TotalBytes: comfy.ModelBytes,
+		Phase: m.phase, Failed: m.failed, Installed: m.installed(), UV: m.uv != "",
+	}
 	active := m.cancel != nil
 	m.mu.Unlock()
 	if !active && occupied() {
@@ -126,17 +133,24 @@ func (m *manager) snapshot(ctx context.Context) status {
 			s.Phase = "external"
 		}
 	}
-	if !s.Installed {
-		for _, p := range []string{"downloads/*/*", "models/checkpoints/" + comfy.Checkpoint, "models/text_encoders/" + comfy.TextEncoder} {
-			files, _ := filepath.Glob(filepath.Join(m.dir, p))
-			for _, name := range files {
-				if info, err := os.Stat(name); err == nil {
-					s.Downloaded += info.Size()
-				}
-			}
+	s.Downloaded = m.weightBytes("checkpoints", comfy.Checkpoint) + m.weightBytes("text_encoders", comfy.TextEncoder)
+	return s
+}
+
+// A verified weight can coexist briefly with its download parts during
+// installation. Count it once, including while the engine is stopped.
+func (m *manager) weightBytes(folder, name string) int64 {
+	if info, err := os.Stat(filepath.Join(m.dir, "models", folder, name)); err == nil && info.Mode().IsRegular() {
+		return info.Size()
+	}
+	parts, _ := os.ReadDir(filepath.Join(m.dir, "downloads", name))
+	var n int64
+	for _, part := range parts {
+		if info, err := part.Info(); err == nil && info.Mode().IsRegular() {
+			n += info.Size()
 		}
 	}
-	return s
+	return n
 }
 
 func (m *manager) control(action, source string) error {

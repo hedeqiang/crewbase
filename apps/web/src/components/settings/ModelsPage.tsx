@@ -1,7 +1,8 @@
 import { Segments } from "../Segments";
 // 设置 › 模型: providers, local CLI runtimes, routing and the model catalog.
 
-import { LocalVideo } from "./LocalVideo";
+import { ComfyUIDetail, comfyLabel, useComfyUI } from "./ComfyUI";
+import { comfyID, connected, settingsProviders } from "../../lib/comfyUI";
 import { Switch } from "./Switch";
 import "../../styles/26-provider-detail.css";
 import { AddProviderDialog } from "./AddProvider";
@@ -42,7 +43,11 @@ export function Models() {
 
   usePolling(refreshModels, 60_000);
 
-  const providers = useMemo(() => models?.providers ?? [], [models]);
+  const comfy = useComfyUI(isOwner, tab === "providers" && !adding && !editing, sel === comfyID);
+  const { rows: providers, managed } = useMemo(
+    () => settingsProviders(models?.providers ?? [], comfy.status),
+    [models, comfy.status],
+  );
   const isEx = (p: ProviderView) => !!p.quota?.known && p.quota.remaining <= 0;
 
   const groups = useMemo(() => {
@@ -172,7 +177,6 @@ export function Models() {
                 {t("mcat.tab")}
               </button>
             </Segments>
-            {isOwner && tab === "providers" && <LocalVideo />}
             <button className="btn" type="button" onClick={() => setAdding(true)}>
               <Plus size={14} />
               {t("set.addProvider")}
@@ -209,19 +213,24 @@ export function Models() {
             )}
             {groups.map(([kind, ps]) => (
               <div key={kind}>
-                <div className="pvg">{t(`kind.${kind}` as Key)}</div>
+                <div className="pvg">{kind === "local" ? t("ap.g.local") : t(`kind.${kind}` as Key)}</div>
                 {ps.map((p) => {
+                  const engine = p.id === comfyID ? managed : undefined;
                   const exhausted = isEx(p);
+                  const online = !engine || connected(engine.phase);
+                  const problem = engine ? engine.phase === "busy" || (engine.phase === "idle" && engine.failed) : p.error || exhausted;
+                  const state = engine ? comfyLabel(engine)
+                    : p.error ? t("set.errorState") : exhausted ? t("set.exhaustedState") : t("set.connectedState");
                   const enabledCount = p.models.filter((m) => m.enabled !== false).length;
                   return (
                     <button key={p.id} type="button" className="pvi" aria-current={cur?.id === p.id} onClick={() => setSel(p.id)}>
                       <ProviderMark provider={p.id} size={22} />
                       <span className="g">
                         <b>{providerName(p.id)}</b>
-                        <span>{p.error ? t("set.errorState") : exhausted ? t("set.exhaustedState") : t("set.connectedState")}</span>
+                        <span>{state}</span>
                       </span>
-                      <span className="pv-cnt">{enabledCount}</span>
-                      <span className={"sdot " + (p.error || exhausted ? "err" : "ok")} />
+                      {online && (!engine || p.models.length > 0) && <span className="pv-cnt">{enabledCount}</span>}
+                      <span className={"sdot" + (problem ? " err" : online ? " ok" : "")} />
                     </button>
                   );
                 })}
@@ -254,6 +263,8 @@ export function Models() {
           </div>
           {curLocal ? (
             <LocalAgentDetail key={curLocal.id} item={curLocal} agents={localUsers} />
+          ) : cur?.id === comfyID && managed ? (
+            <ComfyUIDetail provider={cur} manager={comfy} status={managed} swBusy={swBusy} onFlip={flip} />
           ) : (
             cur && (
               <ProviderDetail

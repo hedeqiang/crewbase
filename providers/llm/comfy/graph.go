@@ -11,6 +11,8 @@ import (
 
 const (
 	Model       = "ltxv-2b-0.9.8-distilled"
+	ModelName   = "LTX-Video 2B Distilled"
+	ModelBytes  = 6_340_744_492 + 9_787_841_024 // checkpoint and T5 encoder
 	Checkpoint  = Model + ".safetensors"
 	TextEncoder = "t5xxl_fp16.safetensors"
 	saveNode    = "save"

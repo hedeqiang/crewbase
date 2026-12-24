@@ -54,7 +54,7 @@ func (a *Adapter) Stream(context.Context, llm.Request, func(llm.Chunk) error) (l
 	return llm.Response{}, errors.New("ComfyUI is a video provider, not a chat model")
 }
 func (a *Adapter) Models(ctx context.Context) ([]llm.ModelInfo, error) {
-	return []llm.ModelInfo{{ID: Model, Provider: a.id, Name: "LTX-Video 2B Distilled", Enabled: true, Kind: llm.KindVideo, SizeBytes: 6340744492 + 9787841024}}, nil
+	return []llm.ModelInfo{{ID: Model, Provider: a.id, Name: ModelName, Enabled: true, Kind: llm.KindVideo, SizeBytes: ModelBytes}}, nil
 }
 
 func (a *Adapter) request(ctx context.Context, path, contentType string, body io.Reader) (*http.Response, error) {

@@ -2,9 +2,13 @@ package ltx
 
 import (
 	"context"
-	"github.com/hedeqiang/crewbase/features/gateway"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/providers/llm/comfy"
 )
 
 func TestOnlyLocalOwnerControlsInstallation(t *testing.T) {
@@ -24,6 +28,35 @@ func TestOnlyLocalOwnerControlsInstallation(t *testing.T) {
 		t.Fatal("forwarded request accepted")
 	}
 }
+
+func TestModelStorageDuringInstallAndAfterStop(t *testing.T) {
+	// Suppress the live port probe while exercising the disk snapshot.
+	m := &manager{dir: t.TempDir(), phase: "idle", cancel: func() {}}
+	put := func(path, contents string) {
+		p := filepath.Join(m.dir, path)
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("models/checkpoints/"+comfy.Checkpoint, "model")
+	put("downloads/"+comfy.TextEncoder+"/0", "ab")
+	put("downloads/"+comfy.TextEncoder+"/2", "cd")
+	if n := m.snapshot(context.Background()).Downloaded; n != 9 {
+		t.Fatalf("partial size = %d", n)
+	}
+	put("models/text_encoders/"+comfy.TextEncoder, "encoder")
+	m.python = filepath.Join(m.dir, "python")
+	put("python", "")
+	put(engine+"/main.py", "")
+	put(engine+"/.ready", "")
+	if s := m.snapshot(context.Background()); !s.Installed || s.Downloaded != 12 || s.TotalBytes != comfy.ModelBytes {
+		t.Fatalf("installed status = %+v", s)
+	}
+}
+
 func TestManagerValidatesActionsAndStopsOnlyOwnedProcess(t *testing.T) {
 	m := &manager{dir: t.TempDir(), phase: "idle"}
 	if m.control("install", "https://example.org") == nil || m.control("start", "") == nil || m.control("exec", "") == nil {

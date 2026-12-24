@@ -1,5 +1,5 @@
 // Lazy-loaded vendor icons (loaded on first use of a non-core provider or picker).
-import comfyui from "@lobehub/icons-static-svg/icons/comfyui-color.svg?raw";
+import comfyui from "@lobehub/icons-static-svg/icons/comfyui.svg?raw";
 import cursor from "@lobehub/icons-static-svg/icons/cursor.svg?raw";
 import githubcopilot from "@lobehub/icons-static-svg/icons/githubcopilot.svg?raw";
 import doubao from "@lobehub/icons-static-svg/icons/doubao-color.svg?raw";

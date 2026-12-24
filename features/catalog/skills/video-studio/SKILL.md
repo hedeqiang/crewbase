@@ -9,7 +9,7 @@ video_local. Describe one continuous shot in English with a visible action,
 camera direction and light. Pass an optional workspace image as the first
 frame. Start with 3 seconds at 360p. Use 16:9 or 9:16. The output is silent.
 Use 1–6 seconds at 360p or 1–4 at 720p. If unavailable, point to Settings ›
-Models › Local video. Never fall back to a remote model without permission.
+Models › Providers › ComfyUI. Never fall back to a remote model without permission.
 For a longer film, first wait for each generated clip's saved path, then
 use the editing workflow below. Use the renderer for exact text and charts.
 

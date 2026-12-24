@@ -106,7 +106,7 @@ func (s *Service) inferLocal(ctx context.Context, call tools.Call) (tools.Result
 			return s.jobs.start(ctx, call, a, true)
 		}
 	}
-	return tools.Errorf("Local LTX-Video is unavailable. Enable it in Settings › Models › Local video, or start loopback ComfyUI with both model files. No cloud request was made. Do not switch to the cloud without permission."), nil
+	return tools.Errorf("Local LTX-Video is unavailable. Enable it in Settings › Models › Providers › ComfyUI, or start loopback ComfyUI with both model files. No cloud request was made. Do not switch to the cloud without permission."), nil
 }
 
 func (a *VideoArgs) localDefaults() {
