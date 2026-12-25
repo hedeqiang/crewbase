@@ -46,7 +46,7 @@
 | 领域 | 选型 | 理由 |
 |---|---|---|
 | 守护进程与插件宿主 | Go | 单一可执行文件、低内存、并发模型适合管理大量子进程与流 |
-| 桌面壳 | [MyGo](https://github.com/egoist/mygo) v0.9（纯 Go、无 CGO，系统 WebView）；备选 Wails | 与守护进程同语言、同一进程内运行宿主；`go tool mygo build` 产出 .app + .dmg / Windows 安装包 / Linux 包，`GOOS=windows/linux` 可交叉编译。macOS 上窗口、托盘、通知、单实例、开机启动已实测；自动更新需签名密钥（见 [desktop.md](desktop.md)） |
+| 桌面壳 | [MyGo](https://github.com/egoist/mygo)（[版本见 go.mod](../go.mod)，纯 Go、无 CGO，系统 WebView），备选 Wails | 与守护进程同语言、同一进程内运行宿主。`go tool mygo build` 产出 .app + .dmg / Windows 安装包 / Linux 包，`GOOS=windows/linux` 可交叉编译。macOS 上窗口、托盘、通知、单实例、开机启动已实测。自动更新需签名密钥（见 [desktop.md](desktop.md)） |
 | 前端 | TypeScript + React，组件来自插槽注册 | 插件可携带前端模块；与 Web 版、远程访问共用 |
 | 本地存储 | 带版本号的 JSONL、SQLite（WAL）、独立 JSON 状态文件 | 日志是唯一真源，便于迁移与审计；SQLite 负责查询与全文检索 |
 | 进程外插件协议 | stdio 上的 JSON-RPC 2.0，描述符由代码生成 | 与 MCP / LSP 一致，任何语言都能写 |

@@ -77,7 +77,7 @@ func (d Desktop) SetLanguage(l string) {
 	mygo.App.SetLanguages(mygoLang())
 	mygo.App.SetMenu(d.s.menuBar())
 	d.s.setDockMenu()
-	d.s.updateTray()
+	d.s.updateTrayTip()
 }
 
 // SetBadge sets the page's count for the Dock badge. The badge shows the
@@ -170,7 +170,6 @@ func (d Desktop) KeepRunning() bool { return d.s.prefs.keepRunning() }
 // SetKeepRunning changes it (the tray menu's checkbox follows).
 func (d Desktop) SetKeepRunning(on bool) bool {
 	d.s.prefs.setKeepRunning(on)
-	d.s.updateTray()
 	return d.s.prefs.keepRunning()
 }
 

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -65,12 +64,17 @@ func (s *shell) menuBar() *mygo.Menu {
 	})
 }
 
-// trayMenu is rebuilt whenever what needs you changes.
-func (s *shell) trayMenu(needs []need) *mygo.Menu {
+// Build once at startup and again as the menu opens. Stable IDs let
+// Linux panels patch the visible menu in place, even if the queue moves.
+func (s *shell) trayMenu(openAtLogin bool) *mygo.Menu {
+	s.mu.Lock()
+	needs, cu := s.needs, s.cu
+	s.mu.Unlock()
 	var sub []*mygo.MenuItem
 	for i, n := range needs {
 		if i == maxNeedItems {
-			sub = append(sub, mygo.Separator(), &mygo.MenuItem{
+			sub = append(sub, &mygo.MenuItem{ID: "needs-separator", Type: mygo.MenuItemSeparator}, &mygo.MenuItem{
+				ID:    "needs-more",
 				Label: fmt.Sprintf(tr("needsMore"), len(needs)-maxNeedItems),
 				Click: func(*mygo.MenuItem, *mygo.Window) { s.showWindow() },
 			})
@@ -78,42 +82,39 @@ func (s *shell) trayMenu(needs []need) *mygo.Menu {
 		}
 		session := n.Session
 		sub = append(sub, &mygo.MenuItem{
+			ID:    n.ID,
 			Label: n.Label,
 			Click: func(*mygo.MenuItem, *mygo.Window) { s.openSession(session) },
 		})
 	}
 	if len(sub) == 0 {
-		sub = []*mygo.MenuItem{{Label: tr("needsNone"), Disabled: true}}
+		sub = []*mygo.MenuItem{{ID: "needs-none", Label: tr("needsNone"), Disabled: true}}
 	}
-	s.mu.Lock()
-	cu := s.cu
-	s.mu.Unlock()
 	var top []*mygo.MenuItem
 	if cu != nil {
 		top = cu.menuItems()
 	}
 	return mygo.NewMenu(append(top, []*mygo.MenuItem{
-		{Label: fmt.Sprintf(tr("open"), appName), Click: func(*mygo.MenuItem, *mygo.Window) { s.showWindow() }},
-		{Label: fmt.Sprintf(tr("needs"), len(needs)), Submenu: sub, Disabled: len(needs) == 0},
-		mygo.Separator(),
-		{Label: tr("atLogin"), Type: mygo.MenuItemCheckbox, Checked: mygo.App.OpenAtLogin(),
+		{ID: "open", Label: fmt.Sprintf(tr("open"), appName), Click: func(*mygo.MenuItem, *mygo.Window) { s.showWindow() }},
+		{ID: "needs", Label: fmt.Sprintf(tr("needs"), len(needs)), Submenu: sub, Disabled: len(needs) == 0},
+		{ID: "settings-separator", Type: mygo.MenuItemSeparator},
+		{ID: "login", Label: tr("atLogin"), Type: mygo.MenuItemCheckbox, Checked: openAtLogin,
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 				on := it.Checked
 				go func() {
 					if err := mygo.App.SetOpenAtLogin(on); err != nil {
 						slog.Warn("desktop: open at login", "err", err)
 					}
-					s.updateTray()
 				}()
 			}},
-		{Label: tr("keepRunning"), Type: mygo.MenuItemCheckbox, Checked: s.prefs.keepRunning(),
+		{ID: "keep-running", Label: tr("keepRunning"), Type: mygo.MenuItemCheckbox, Checked: s.prefs.keepRunning(),
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 				on := it.Checked
 				go s.prefs.setKeepRunning(on)
 			}},
-		mygo.Separator(),
+		{ID: "updates-separator", Type: mygo.MenuItemSeparator},
 		s.checkUpdatesItem(),
-		{Label: fmt.Sprintf(tr("quit"), appName), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+		{ID: "quit", Label: fmt.Sprintf(tr("quit"), appName), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	}...))
 }
 
@@ -122,11 +123,11 @@ func (s *shell) trayMenu(needs []need) *mygo.Menu {
 // and once an update is in place it reads "重启以完成更新".
 func (s *shell) checkUpdatesItem() *mygo.MenuItem {
 	if s.upd != nil && s.upd.state().State == updReady {
-		return &mygo.MenuItem{Label: tr("updRestart"), Click: func(*mygo.MenuItem, *mygo.Window) {
+		return &mygo.MenuItem{ID: "updates", Label: tr("updRestart"), Click: func(*mygo.MenuItem, *mygo.Window) {
 			go func() { _ = s.upd.restart() }()
 		}}
 	}
-	return &mygo.MenuItem{Label: tr("updCheck"), Click: func(*mygo.MenuItem, *mygo.Window) {
+	return &mygo.MenuItem{ID: "updates", Label: tr("updCheck"), Click: func(*mygo.MenuItem, *mygo.Window) {
 		s.showWindow()
 		if s.upd != nil {
 			go s.upd.check(true)
@@ -134,33 +135,39 @@ func (s *shell) checkUpdatesItem() *mygo.MenuItem {
 	}}
 }
 
-// updateTray sets the tray's menu and, on macOS, its title (the count).
-func (s *shell) updateTray() {
+// The title stays live even while the menu is closed.
+func (s *shell) updateTrayTitle() {
+	if runtime.GOOS != "darwin" {
+		return
+	}
 	s.mu.Lock()
-	tray, needs := s.tray, slices.Clone(s.needs)
+	tray, count, cu := s.tray, len(s.needs), s.cu
 	s.mu.Unlock()
 	if tray == nil {
 		return
 	}
-	tray.SetMenu(s.trayMenu(needs))
-	if runtime.GOOS == "darwin" {
-		title := ""
-		if len(needs) > 0 {
-			title = fmt.Sprint(len(needs))
+	title := ""
+	if count > 0 {
+		title = fmt.Sprint(count)
+	}
+	if cu != nil {
+		if t := cu.title(); t != "" {
+			title = strings.TrimSpace(t + " " + title)
 		}
-		s.mu.Lock()
-		cu := s.cu
-		s.mu.Unlock()
-		if cu != nil {
-			if t := cu.title(); t != "" {
-				title = strings.TrimSpace(t + " " + title)
-			}
-		}
-		tray.SetTitle(title)
+	}
+	tray.SetTitle(title)
+}
+
+func (s *shell) updateTrayTip() {
+	s.mu.Lock()
+	tray, count := s.tray, len(s.needs)
+	s.mu.Unlock()
+	if tray == nil {
+		return
 	}
 	tip := appName
-	if len(needs) > 0 {
-		tip = fmt.Sprintf(tr("needsTip"), appName, len(needs))
+	if count > 0 {
+		tip = fmt.Sprintf(tr("needsTip"), appName, count)
 	}
 	tray.SetToolTip(tip)
 	tray.SetAccessibilityLabel(tip)
@@ -168,7 +175,7 @@ func (s *shell) updateTray() {
 
 func (s *shell) refreshBadge() {
 	s.mu.Lock()
-	n := max(s.pending, int(s.webBadge.Load()))
+	n := max(len(s.needs), int(s.webBadge.Load()))
 	s.mu.Unlock()
 	mygo.App.SetBadgeCount(n)
 }
@@ -178,8 +185,7 @@ func (s *shell) refreshBadge() {
 func (s *shell) watchNeeds(d *daemon) {
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
-	var last []need
-	first := true
+	lastCount := -1
 	for {
 		if s.quitting.Load() {
 			return
@@ -187,13 +193,16 @@ func (s *shell) watchNeeds(d *daemon) {
 		ns, err := d.needs(context.Background())
 		if err != nil {
 			slog.Debug("desktop: needs", "err", err)
-		} else if first || !slices.Equal(ns, last) {
-			first, last = false, ns
+		} else {
 			s.mu.Lock()
-			s.needs, s.pending = ns, len(ns)
+			s.needs = ns
 			s.mu.Unlock()
-			s.updateTray()
-			s.refreshBadge()
+			if len(ns) != lastCount {
+				lastCount = len(ns)
+				s.updateTrayTitle()
+				s.updateTrayTip()
+				s.refreshBadge()
+			}
 		}
 		select {
 		case <-d.changed:

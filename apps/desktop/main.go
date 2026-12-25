@@ -64,8 +64,7 @@ type shell struct {
 	browser *dualBrowser
 	side    *builtinBrowser // always available even in attach mode
 	tray    *mygo.Tray
-	needs   []need
-	pending int // len(needs), for the badge
+	needs   []need // immutable snapshot, replaced by watchNeeds
 
 	webBadge atomic.Int64 // window.crewbaseDesktop.setBadge
 	cu       *computerUI  // computer-use indicator, border and hotkey
@@ -105,7 +104,6 @@ func main() {
 		s.updateInstalled.Store(true)
 		// "检查更新…" becomes "重启以完成更新"
 		mygo.App.SetMenu(s.menuBar())
-		s.updateTray()
 	}, s.relaunchForUpdate), s.prefs)
 	mygo.Bind(Desktop{s})
 	mygo.App.SetMenu(s.menuBar())
@@ -201,15 +199,19 @@ func (s *shell) ready() {
 		ID:             "crewbase",
 		Icon:           trayIcon,
 		IconIsTemplate: true,
-		ToolTip:        "Crewbase",
+		ToolTip:        appName,
+		Menu:           s.trayMenu(mygo.App.OpenAtLogin()),
 	})
 	if err != nil {
 		slog.Warn("desktop: tray", "err", err) // e.g. Linux without AppIndicator
 	} else {
+		tray.OnMenuWillOpen(func() {
+			tray.SetMenu(s.trayMenu(mygo.App.OpenAtLogin()))
+		})
+		tray.SetAccessibilityLabel(appName)
 		s.mu.Lock()
 		s.tray = tray
 		s.mu.Unlock()
-		s.updateTray()
 	}
 	go s.upd.start()
 	// Starting the host can take a moment (plugins, MCP connections): off

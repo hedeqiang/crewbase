@@ -1,6 +1,6 @@
 # 桌面端（Crewbase.app）
 
-`apps/desktop` 是 Crewbase 的桌面壳，用 [MyGo](https://github.com/egoist/mygo)（v1.0，纯 Go、无 CGO、系统 WebView）构建：一个窗口显示 `crewd` 网关提供的 Web UI，外加菜单栏图标、Dock 角标和原生通知。进程模型见 [技术架构 §2](04-architecture.md#2-进程模型)。
+`apps/desktop` 是 Crewbase 的桌面壳，用 [MyGo](https://github.com/egoist/mygo)（纯 Go、无 CGO、系统 WebView）构建。主窗口显示 `crewd` 网关提供的 Web UI，另有菜单栏图标、Dock 角标和原生通知。进程模型见 [技术架构 §2](04-architecture.md#2-进程模型)。
 
 ## 构建
 
@@ -77,7 +77,9 @@ CREWBASE_TEST_GHOSTTY=1 go test -race ./apps/desktop -run '^Test(Workspace|Termi
 - 关闭窗口后继续运行（默认开启，保存在用户数据目录的 `desktop.json`；关闭后，关闭窗口即退出应用）
 - 退出 Crewbase
 
-N > 0 时，macOS 菜单栏图标旁显示数字，Dock 图标显示角标。数据来源：进程内模式监听 `approval/changed` 与 `agent/status`（状态为 waiting 且 detail 以 `takeover:` 开头即浏览器接管），附着模式读 SSE；另外每 30 秒兜底刷新一次。
+托盘菜单在启动时创建，之后每次打开时由 `Tray.OnMenuWillOpen` 读取最新的待办、电脑操作状态和偏好设置。Linux 通过稳定的菜单项 ID 原地更新列表。菜单关闭时，macOS 菜单栏的操作提示、待办数和 Dock 角标仍实时更新。
+
+进程内模式监听 `approval/changed` 与 `agent/status`（状态为 waiting 且 detail 以 `takeover:` 开头即浏览器接管），附着模式读 SSE。两种模式都会每 30 秒兜底刷新一次。
 
 ## 通知
 

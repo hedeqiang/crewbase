@@ -74,12 +74,49 @@ func TestNeedsAttached(t *testing.T) {
 	if len(ns) != 2 {
 		t.Fatalf("needs = %+v", ns)
 	}
+	if ns[0].ID != "takeover:a2" || ns[1].ID != "approval:c1" {
+		t.Fatalf("unexpected tray IDs: %v", ns)
+	}
 	got := map[string]string{}
 	for _, n := range ns {
 		got[n.Session] = n.Label
 	}
 	if got["s1"] != "Kai 等你批准：git push origin main" || got["s2"] != "Mia 等你接管浏览器：登录 GitHub" {
 		t.Fatalf("labels = %v", got)
+	}
+}
+
+func TestTrayMenuReadsLatestState(t *testing.T) {
+	s := &shell{prefs: &prefs{}}
+	initial := s.trayMenu(false)
+	if !initial.ItemByID("needs").Disabled || initial.ItemByID("stop") != nil {
+		t.Fatal("expected an empty queue and no computer-use controls")
+	}
+	s.prefs.KeepRunning = true
+	s.cu = &computerUI{s: s, shown: []computertools.Live{{Agent: "kai", AppName: "Notes"}}}
+	s.upd = &updates{st: updateState{State: updReady}}
+	for i := range maxNeedItems + 1 {
+		s.needs = append(s.needs, need{ID: fmt.Sprintf("approval:%d", i), Label: fmt.Sprint(i), Session: "same"})
+	}
+	menu := s.trayMenu(true)
+	if !menu.ItemByID("login").Checked || !menu.ItemByID("keep-running").Checked || menu.ItemByID("updates").Label != tr("updRestart") {
+		t.Fatal("menu did not pick up preferences or the staged update")
+	}
+	if menu.ItemByID("computer:kai") == nil || menu.ItemByID("stop").Accelerator != stopHotkey {
+		t.Fatal("missing live computer-use controls")
+	}
+	if menu.ItemByID("needs").Disabled || menu.ItemByID("needs-more") == nil || menu.ItemByID(fmt.Sprintf("approval:%d", maxNeedItems)) != nil {
+		t.Fatal("expected a capped queue with an overflow item")
+	}
+
+	s.needs = s.needs[1:]
+	s.cu.shown = nil
+	next := s.trayMenu(false)
+	if next.ItemByID("needs").Submenu[0].ID != "approval:1" || next.ItemByID("approval:0") != nil || next.ItemByID("needs-more") != nil {
+		t.Fatal("queue did not retain the IDs of remaining approvals")
+	}
+	if next.ItemByID("stop") != nil || next.ItemByID("login").Checked {
+		t.Fatal("menu retained stale computer-use or login state")
 	}
 }
 

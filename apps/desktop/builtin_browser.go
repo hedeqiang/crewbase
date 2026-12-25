@@ -1704,12 +1704,10 @@ func (b *builtinBrowser) sideBrowserView() {
 
 		// 4. Live Agent / Waiting / Takeover Status Strip — refined light/dark
 		// native surface matching Crewbase's palette (never a harsh dark slab).
-		ui.Dynamic(func() {
-			mode := b.bannerMode.Get()
+		ui.DynamicOn(b.bannerMode.Get, func(mode string) {
 			if mode == "" {
 				return
 			}
-			ag := b.bannerAg.Get()
 			var bg, border, dot, txt style.Color
 			switch mode {
 			case "waiting":
@@ -1736,15 +1734,19 @@ func (b *builtinBrowser) sideBrowserView() {
 					style.NoShrink(true),
 					style.Background(dot),
 				)
-				ui.Text(b.bannerText).Style(
-					style.Grow(1),
-					style.MinWidth(0),
-					style.FontSize(12),
-					style.FontWeight(style.Medium),
-					style.TextColor(txt),
-					style.SingleLine(true),
-					style.Ellipsis("…"),
-				)
+				// Keep the controls mounted. Replacing just the text node
+				// reuses cached layouts when switching back to a tab.
+				ui.Dynamic(func() {
+					ui.Text(b.bannerText.Get()).Style(
+						style.Grow(1),
+						style.MinWidth(0),
+						style.FontSize(12),
+						style.FontWeight(style.Medium),
+						style.TextColor(txt),
+						style.SingleLine(true),
+						style.Ellipsis("…"),
+					)
+				})
 				if (mode == "waiting" || mode == "takeover") && b.chromeAvailable() {
 					ui.ButtonBase().
 						Label("用 Chrome 登录").
@@ -1800,6 +1802,8 @@ func (b *builtinBrowser) sideBrowserView() {
 						style.Hover(style.Background(hover)),
 					).
 					OnClick(func() {
+						// Same-mode tab switches reuse this button.
+						ag := b.bannerAg.Peek()
 						if ag == "" {
 							return
 						}

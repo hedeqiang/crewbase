@@ -119,11 +119,12 @@ func (u *computerUI) expire() {
 	u.redraw()
 }
 
-// live is what to show now (lingering included).
+// live returns a read-only snapshot. update and expire replace the
+// slice without mutating it, so readers can share it after unlocking.
 func (u *computerUI) live() []computertools.Live {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return append([]computertools.Live(nil), u.shown...)
+	return u.shown
 }
 
 // Label is the menu bar line: "Kai 正在操作 备忘录".
@@ -166,9 +167,16 @@ func (u *computerUI) menuItems() []*mygo.MenuItem {
 			name = sp.Name
 		}
 		session := specs[l.Agent].Session
-		items = append(items, &mygo.MenuItem{Label: "● " + liveLabel(name, l), Click: func(*mygo.MenuItem, *mygo.Window) { u.s.openSession(session) }})
+		items = append(items, &mygo.MenuItem{
+			ID:    "computer:" + l.Agent,
+			Label: "● " + liveLabel(name, l),
+			Click: func(*mygo.MenuItem, *mygo.Window) { u.s.openSession(session) },
+		})
 	}
-	items = append(items, &mygo.MenuItem{Label: tr("cuStop"), Accelerator: stopHotkey, Click: func(*mygo.MenuItem, *mygo.Window) { u.stopAll() }}, mygo.Separator())
+	items = append(items, &mygo.MenuItem{
+		ID: "stop", Label: tr("cuStop"), Accelerator: stopHotkey,
+		Click: func(*mygo.MenuItem, *mygo.Window) { u.stopAll() },
+	}, &mygo.MenuItem{ID: "computer-separator", Type: mygo.MenuItemSeparator})
 	return items
 }
 
@@ -189,8 +197,12 @@ func (u *computerUI) title() string {
 }
 
 func (u *computerUI) redraw() {
-	u.s.updateTray()
-	mygo.RunOnMain(u.drawBorders)
+	if runtime.GOOS == "darwin" {
+		mygo.RunOnMain(func() {
+			u.s.updateTrayTitle()
+			u.drawBorders()
+		})
+	}
 }
 
 // borderMargin draws the frame just outside the window.
@@ -199,9 +211,6 @@ const borderMargin = 4
 // drawBorders keeps one click-through frame per operating agent. Main
 // thread only.
 func (u *computerUI) drawBorders() {
-	if runtime.GOOS != "darwin" {
-		return
-	}
 	live := u.live()
 	specs := u.names()
 	want := map[string]computertools.Live{}

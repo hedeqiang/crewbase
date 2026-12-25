@@ -21,6 +21,7 @@ import (
 // need is one thing waiting on the person: an approval or a browser
 // takeover (docs/03 "需要你").
 type need struct {
+	ID      string // stable tray item across changes in queue order
 	Label   string // "Kai 等你批准：git push…"
 	Session string // conversation to open
 	Asked   time.Time
@@ -64,13 +65,13 @@ func (d *daemon) needs(ctx context.Context) ([]need, error) {
 			for _, a := range agents.List() {
 				names[a.Spec().ID] = a.Spec().Name
 				if st, detail := a.Status(); st == agent.StatusWaiting && strings.HasPrefix(detail, "takeover:") {
-					out = append(out, need{Label: takeoverLabel(a.Spec().Name, detail), Session: a.StatusSession()})
+					out = append(out, need{ID: "takeover:" + a.ID(), Label: takeoverLabel(a.Spec().Name, detail), Session: a.StatusSession()})
 				}
 			}
 		}
 		if in, ok := kernel.Lookup[*approval.Inbox](root, approval.InboxKey); ok {
 			for _, r := range in.Pending() {
-				out = append(out, need{Label: approvalLabel(nameOr(names, r.Agent), r.Summary), Session: r.Session, Asked: r.Asked})
+				out = append(out, need{ID: "approval:" + r.CallID, Label: approvalLabel(nameOr(names, r.Agent), r.Summary), Session: r.Session, Asked: r.Asked})
 			}
 		}
 	} else {
@@ -96,11 +97,11 @@ func (d *daemon) needs(ctx context.Context) ([]need, error) {
 		for _, a := range ag.Agents {
 			names[a.ID] = a.Name
 			if a.Status == string(agent.StatusWaiting) && strings.HasPrefix(a.Detail, "takeover:") {
-				out = append(out, need{Label: takeoverLabel(a.Name, a.Detail), Session: a.StatusSession})
+				out = append(out, need{ID: "takeover:" + a.ID, Label: takeoverLabel(a.Name, a.Detail), Session: a.StatusSession})
 			}
 		}
 		for _, r := range ap.Pending {
-			out = append(out, need{Label: approvalLabel(nameOr(names, r.Agent), r.Summary), Session: r.Session, Asked: r.Asked})
+			out = append(out, need{ID: "approval:" + r.CallID, Label: approvalLabel(nameOr(names, r.Agent), r.Summary), Session: r.Session, Asked: r.Asked})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Asked.Before(out[j].Asked) })

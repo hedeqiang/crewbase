@@ -330,12 +330,25 @@ func BenchmarkBrowserPanelToggle(b *testing.B) {
 // Exercise the native tab strip with a full row of open tabs. Include
 // signal publication and layout, but no network or WebKit navigation.
 func BenchmarkBrowserTabSwitch(b *testing.B) {
+	benchmarkBrowserTabSwitch(b, "user")
+}
+
+func BenchmarkBrowserAgentTabSwitch(b *testing.B) {
+	benchmarkBrowserTabSwitch(b, "agent")
+}
+
+func benchmarkBrowserTabSwitch(b *testing.B, owner string) {
 	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
 	defer sb.closeListeners()
 	sb.onUIFn = func(fn func()) { fn() }
 	for i := range 12 {
 		id := fmt.Sprintf("tab-%d", i)
-		sb.tabs = append(sb.tabs, &builtinTab{id: id, owner: "user", title: id, url: "https://example.com/" + id})
+		tab := &builtinTab{id: id, owner: owner, title: id, url: "https://example.com/" + id}
+		if owner == "agent" {
+			tab.agentID = id
+			sb.stepLabels[id] = "正在浏览 " + id
+		}
+		sb.tabs = append(sb.tabs, tab)
 	}
 	sb.active = sb.tabs[0].id
 	sb.syncUI()
@@ -425,6 +438,60 @@ func TestBuiltinBrowserTabSwitchingAndHitTargets(t *testing.T) {
 	}
 	if u := tester.Untracked(); len(u) > 0 {
 		t.Fatalf("untracked reactive reads in sideBrowserView: %v", u)
+	}
+}
+
+func TestBrowserBannerFollowsActiveAgent(t *testing.T) {
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+	sb.onUIFn = func(fn func()) { fn() }
+	for _, id := range []string{"one", "two"} {
+		sb.tabs = append(sb.tabs, &builtinTab{id: id, owner: "agent", agentID: id, title: id})
+		if _, err := sb.ctl.Begin(id, "desktop"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sb.active = "one"
+	sb.syncUI()
+	tt := ui.NewTester(sb.sideBrowserView, 560, 420)
+	defer tt.Close()
+	tt.Frame()
+	before, ok := tt.AccessNamed("还给 Agent")
+	if !ok {
+		t.Fatal("missing handback button")
+	}
+	sb.activateTab("two")
+	tt.Frame()
+	if after, ok := tt.AccessNamed("还给 Agent"); !ok || after.ID != before.ID {
+		t.Fatal("switching between agents in the same mode rebuilt the handback button")
+	}
+
+	// Handback runs in a goroutine. Apply its UI update on the test thread.
+	updates := make(chan func(), 1)
+	sb.onUIFn = func(fn func()) { updates <- fn }
+	if err := tt.Click("还给 Agent"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case apply := <-updates:
+		apply()
+		tt.Frame()
+	case <-time.After(2 * time.Second):
+		t.Fatal("handback did not update the banner")
+	}
+	if sb.State("one").TakenOverBy != "desktop" || sb.State("two").TakenOverBy != "" {
+		t.Fatal("handback targeted the wrong agent")
+	}
+	if _, ok := tt.AccessNamed("停止并接管"); !ok {
+		t.Fatal("missing takeover button after handback")
+	}
+	sb.bannerText.Set("正在查看文档")
+	tt.Frame()
+	if _, ok := tt.Find("正在查看文档"); !ok {
+		t.Fatal("agent progress did not update in place")
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked reactive reads in the banner: %v", u)
 	}
 }
 
