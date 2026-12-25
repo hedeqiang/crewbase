@@ -16,55 +16,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	sls "github.com/aliyun/aliyun-log-go-sdk"
 )
 
-// The two worked examples of Alibaba Cloud SLS "request signatures"
-// (help.aliyun.com/zh/sls/developer-reference/request-signatures), message
-// for message.
-func TestSLSStringToSignMatchesOfficialExamples(t *testing.T) {
-	// Example 1: GET /logstores?logstoreName=&offset=0&size=1000
-	got := slsStringToSign("GET", "/logstores",
-		map[string]string{"logstoreName": "", "offset": "0", "size": "1000"},
-		map[string]string{
-			"Date":                  "Mon, 09 Nov 2015 06:11:16 GMT",
-			"x-log-apiversion":      "0.6.0",
-			"x-log-bodyrawsize":     "0",
-			"x-log-signaturemethod": "hmac-sha1",
-		})
-	want := "GET\n\n\nMon, 09 Nov 2015 06:11:16 GMT\n" +
-		"x-log-apiversion:0.6.0\nx-log-bodyrawsize:0\nx-log-signaturemethod:hmac-sha1\n" +
-		"/logstores?logstoreName=&offset=0&size=1000"
-	if got != want {
-		t.Fatalf("example 1 message:\n%q\nwant\n%q", got, want)
-	}
-
-	// Example 2: POST /logstores/ali-test-logstore with a body
-	got = slsStringToSign("POST", "/logstores/ali-test-logstore", nil, map[string]string{
-		"Content-MD5":           "1DD45FA4A70A9300CC9FE7305AF2C494",
-		"Content-Type":          "application/x-protobuf",
-		"Date":                  "Mon, 09 Nov 2015 06:03:03 GMT",
-		"x-log-apiversion":      "0.6.0",
-		"x-log-bodyrawsize":     "50",
-		"x-log-compresstype":    "lz4",
-		"x-log-signaturemethod": "hmac-sha1",
-		"Host":                  "ali-test-project.cn-hangzhou.log.aliyuncs.com", // not signed
-	})
-	want = "POST\n1DD45FA4A70A9300CC9FE7305AF2C494\napplication/x-protobuf\nMon, 09 Nov 2015 06:03:03 GMT\n" +
-		"x-log-apiversion:0.6.0\nx-log-bodyrawsize:50\nx-log-compresstype:lz4\nx-log-signaturemethod:hmac-sha1\n" +
-		"/logstores/ali-test-logstore"
-	if got != want {
-		t.Fatalf("example 2 message:\n%q\nwant\n%q", got, want)
-	}
-
-	// STS: x-acs-security-token is an x-acs- header, so it is signed.
-	got = slsStringToSign("GET", "/logstores", nil, map[string]string{
-		"Date": "d", "x-log-apiversion": "0.6.0", "x-acs-security-token": "sts-token",
-	})
-	if !strings.Contains(got, "\nx-acs-security-token:sts-token\nx-log-apiversion:0.6.0\n") {
-		t.Fatalf("STS token not signed in order: %q", got)
-	}
+// Decode the wire format independently of the SDK's Go field names.
+type slsGetLogsRequest struct {
+	From, To     int64
+	Query        string
+	Line, Offset int
+	Reverse      bool
 }
 
 func TestSplitSLSQuery(t *testing.T) {
@@ -165,7 +130,7 @@ func (f *fakeSLS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out.Meta.Count = len(out.Data)
 	raw, _ := json.Marshal(out)
 	w.Header().Set("Content-Type", "application/json")
-	if f.gzip && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+	if f.gzip {
 		// as real SLS does: labelled gzip, but a zlib stream (78 9c…)
 		var buf bytes.Buffer
 		zw := zlib.NewWriter(&buf)
@@ -250,36 +215,55 @@ func TestSLSAnalyticQueryParamsAndDefaultLimit(t *testing.T) {
 	}
 }
 
-// Incomplete answers are retried a bounded number of times, and a query
-// whose time runs out keeps the partial result instead of failing.
 func TestSLSIncompleteRetriesAreBounded(t *testing.T) {
-	var calls int
-	var mu sync.Mutex
+	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		calls++
-		mu.Unlock()
+		calls.Add(1)
 		fmt.Fprint(w, `{"meta":{"progress":"Incomplete","hasSQL":true,"count":1},"data":[{"__time__":"1765353600","msg":"partial"}]}`)
 	}))
 	defer srv.Close()
-	res, err := queryAliyunSLS(context.Background(), slsTestConn(srv.URL), QueryRequest{Index: "app", Query: "* | SELECT 1"})
+	res, err := queryAliyunSLS(t.Context(), slsTestConn(srv.URL), QueryRequest{Index: "app", Query: "* | SELECT 1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls != slsIncompleteRetries || !res.Truncated || res.RowCount != 1 {
-		t.Fatalf("calls=%d truncated=%v rows=%d", calls, res.Truncated, res.RowCount)
-	}
-
-	conn := slsTestConn(srv.URL)
-	conn.Timeout = 200 * time.Millisecond // shorter than one retry pause
-	calls = 0
-	res, err = queryAliyunSLS(context.Background(), conn, QueryRequest{Index: "app", Query: "* | SELECT 1"})
-	if err != nil || calls != 1 || !res.Truncated {
-		t.Fatalf("out of time: err=%v calls=%d res=%+v", err, calls, res)
+	if calls.Load() != slsIncompleteRetries || !res.Truncated || res.RowCount != 1 {
+		t.Fatalf("calls=%d truncated=%v rows=%d", calls.Load(), res.Truncated, res.RowCount)
 	}
 }
 
-// Responses SLS compresses with gzip (asked for with Accept-Encoding) are
+type slsRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f slsRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// Exercise the deadline between attempts without racing a real HTTP server
+// against a 200ms wall-clock deadline on a loaded machine.
+func TestSLSIncompleteDeadlineKeepsLastPage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		client, err := newSLSClient(ctx, slsTestConn("https://old.cn-hangzhou.log.aliyuncs.com"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer client.close()
+		calls := 0
+		client.transport.RegisterProtocol("https", slsRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			defer r.Body.Close()
+			calls++
+			if r.URL.Host != "proj.cn-hangzhou.log.aliyuncs.com" || r.Header.Get("x-log-project") != "" {
+				t.Fatal("regional endpoint includes an extra or incorrect project")
+			}
+			body := `{"meta":{"progress":"Incomplete","count":1},"data":[{"msg":"partial"}]}`
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
+		}))
+		page, err := client.getLogs("app", sls.GetLogRequest{Query: "*", From: 1, To: 2})
+		if err != nil || calls != 1 || !errors.Is(ctx.Err(), context.DeadlineExceeded) || !slsIncomplete(page) || len(page.Logs) != 1 {
+			t.Fatalf("out of time: err=%v calls=%d", err, calls)
+		}
+	})
+}
+
+// Legacy gateway responses with gzip (even when requesting LZ4) are
 // decompressed, and x-log-bodyrawsize is checked.
 func TestSLSGzipResponse(t *testing.T) {
 	f := &fakeSLS{total: 30, gzip: true}
@@ -305,9 +289,9 @@ func TestSLSGzipResponse(t *testing.T) {
 	if out, err := slsDecompress(buf.Bytes(), h); err != nil || string(out) != `{"meta":{},"data":[]}` {
 		t.Fatalf("real gzip stream: %q %v", out, err)
 	}
-	h.Set("x-log-compresstype", "lz4")
+	h.Set("x-log-compresstype", "unsupported")
 	if _, err := slsDecompress([]byte("x"), h); err == nil {
-		t.Fatal("lz4 (never asked for) must be reported, not parsed")
+		t.Fatal("unexpected compression should return an error")
 	}
 }
 
@@ -340,7 +324,12 @@ func TestSLSUnresolvedColumnPointsToTheSearch(t *testing.T) {
 
 	// any other SLS error is passed on as it is
 	plain := errors.New("SLS GetLogsV2 HTTP 400: ParameterInvalid: syntax error")
-	if out := slsUnresolvedColumn(context.Background(), slsTestConn(srv.URL), "app", "* | SELECT 1", plain); out != plain {
+	client, err := newSLSClient(t.Context(), slsTestConn(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.close()
+	if out := client.queryHint(DataSourceConfig{}, "app", "* | SELECT 1", plain); out != plain {
 		t.Errorf("unrelated error rewritten: %v", out)
 	}
 }

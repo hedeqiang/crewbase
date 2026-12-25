@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	sls "github.com/aliyun/aliyun-log-go-sdk"
+
 	"github.com/hedeqiang/crewbase/capabilities/credentials"
 )
 
@@ -21,33 +23,22 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 	const testSK = "SuperSecretKeyForSLSTest123"
 	var incompleteCount atomic.Int32
 
-	// Mock Alibaba Cloud SLS REST server that strictly verifies HMAC-SHA1 Authorization signatures!
+	// Verify the SDK signed the actual request body, query and routing headers.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Reconstruct query map with unescaped values per SLS V1 canonicalization spec
-		qMap := map[string]string{}
-		for k, vals := range r.URL.Query() {
-			if len(vals) > 0 {
-				qMap[k] = vals[0]
-			}
+		var body []byte
+		if r.Method == http.MethodPost {
+			body, _ = io.ReadAll(r.Body)
 		}
-		hdrs := map[string]string{
-			"Date":                  r.Header.Get("Date"),
-			"Content-MD5":           r.Header.Get("Content-MD5"),
-			"Content-Type":          r.Header.Get("Content-Type"),
-			"x-log-apiversion":      r.Header.Get("x-log-apiversion"),
-			"x-log-signaturemethod": r.Header.Get("x-log-signaturemethod"),
-			"x-log-bodyrawsize":     r.Header.Get("x-log-bodyrawsize"),
+		if r.Header.Get("x-log-project") != "prod-k8s-logs" || r.Header.Get("x-acs-security-token") != "test-sts" || r.Header.Get("x-log-signaturemethod") != "hmac-sha256" {
+			t.Error("missing SLS routing, STS or signature method")
 		}
-		if sts := r.Header.Get("x-acs-security-token"); sts != "" {
-			hdrs["x-acs-security-token"] = sts
+		headers := map[string]string{}
+		for _, k := range []string{"Date", "Content-Type", "x-log-apiversion", "x-log-bodyrawsize", "x-log-project", "x-acs-security-token"} {
+			headers[k] = r.Header.Get(k)
 		}
-		expectedAuth := signSLSRequest(r.Method, r.URL.Path, qMap, hdrs, testAK, testSK)
-		if got := r.Header.Get("Authorization"); got != expectedAuth {
+		if err := sls.NewSignerV1(testAK, testSK).Sign(r.Method, r.URL.RequestURI(), headers, body); err != nil || headers["Authorization"] != r.Header.Get("Authorization") {
+			t.Error("invalid SLS signature")
 			w.WriteHeader(http.StatusUnauthorized)
-			_ = json.NewEncoder(w).Encode(map[string]string{
-				"errorCode":    "Unauthorized",
-				"errorMessage": "signature mismatch: got " + got,
-			})
 			return
 		}
 
@@ -75,7 +66,6 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 				},
 			})
 		case "/logstores/app-gateway/logs":
-			body, _ := io.ReadAll(r.Body)
 			if r.Method != http.MethodPost || r.Header.Get("Content-MD5") != fmt.Sprintf("%X", md5.Sum(body)) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -137,6 +127,7 @@ func TestAliyunSLSSignatureAndEndToEnd(t *testing.T) {
 			URL:        srv.URL,
 			Database:   "prod-k8s-logs",
 			Username:   testAK,
+			Schema:     "test-sts",
 			DenyTables: []string{"audit-*"},
 		},
 		Password: testSK,

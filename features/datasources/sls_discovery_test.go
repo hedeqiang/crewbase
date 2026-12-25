@@ -55,12 +55,14 @@ func TestSLSListsProjectsAndLogstores(t *testing.T) {
 			t.Error("expected paginated GET")
 		}
 		switch r.URL.Path + "?" + r.URL.Query().Get("offset") {
-		case "/?0":
+		case "/?": // the SDK omits offset=0 for ListProject
 			w.Write([]byte(`{"total":3,"projects":[{"projectName":"two"},{"projectName":"one"}]}`))
 		case "/?2":
 			w.Write([]byte(`{"total":3,"projects":[{"projectName":"three"}]}`))
 		case "/logstores?0":
-			w.Write([]byte(`{"total":4,"logstores":["z","a","secret","a"]}`))
+			w.Write([]byte(`{"total":4,"logstores":["z","secret"]}`))
+		case "/logstores?2":
+			w.Write([]byte(`{"total":4,"logstores":["a","z"]}`))
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 			w.WriteHeader(500)
@@ -70,7 +72,7 @@ func TestSLSListsProjectsAndLogstores(t *testing.T) {
 	conn := ResolvedConn{Config: DataSourceConfig{Username: "test", Schema: "session", DenyTables: []string{"secret"}}, Password: "sk", Timeout: 2 * time.Second}
 	for project, want := range map[string][]string{"": {"one", "three", "two"}, "one": {"a", "z"}} {
 		conn.Config.Database = project
-		got := slsListNames(t.Context(), conn, srv.URL, srv.Listener.Addr().String())
+		got := slsListNames(t.Context(), conn, srv.URL)
 		if got.Issue != "" || !reflect.DeepEqual(got.Names, want) {
 			t.Errorf("list %q: %+v", project, got)
 		}
@@ -84,7 +86,7 @@ func TestSLSDiscoveryFailureIsSafe(t *testing.T) {
 			w.Write([]byte("sensitive response"))
 		}))
 		conn := ResolvedConn{Config: DataSourceConfig{Username: "test"}, Password: "sk", Timeout: 2 * time.Second}
-		got := slsListNames(context.Background(), conn, srv.URL, srv.Listener.Addr().String())
+		got := slsListNames(context.Background(), conn, srv.URL)
 		srv.Close()
 		raw, _ := json.Marshal(got)
 		if got.Issue != issue || strings.Contains(string(raw), "sensitive") {

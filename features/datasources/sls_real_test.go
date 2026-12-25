@@ -2,9 +2,7 @@ package datasources
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -68,10 +66,10 @@ func TestRealAliyunSLS(t *testing.T) {
 	if logstore == "" {
 		t.Skip("the project has no logstore to query")
 	}
-	if body, _, code, err := slsDo(ctx, conn, "GET", "/logstores/"+url.PathEscape(logstore)+"/index", nil, nil); err != nil || code >= 400 {
-		t.Logf("GetIndex %q: HTTP %d %v %s", logstore, code, err, firstLine(compactSLSError(body)))
+	if cols, ok := readSLSIndexCols(ctx, conn, logstore); ok {
+		t.Logf("GetIndex ok: %d fields indexed", len(cols)-3)
 	} else {
-		t.Logf("GetIndex %q ok: %d fields indexed", logstore, len(fetchSLSIndexCols(ctx, conn, logstore))-3)
+		t.Log("GetIndex unavailable, testing query permission independently")
 	}
 
 	window := []struct{ from, label string }{{"-1h", "1h"}, {"-24h", "24h"}, {"-7d", "7d"}, {"-30d", "30d"}}
@@ -80,6 +78,9 @@ func TestRealAliyunSLS(t *testing.T) {
 		res, err := queryAliyunSLS(ctx, conn, QueryRequest{Index: logstore, Query: "* | SELECT count(*) AS n", From: w.from})
 		if err != nil {
 			t.Fatalf("GetLogsV2 SQL count on %q (%s): %v", logstore, w.label, err)
+		}
+		if len(res.Rows) != 1 || len(res.Rows[0]) != 1 || len(res.Columns) != 1 || res.Columns[0].Name != "n" {
+			t.Fatal("expected a single count column")
 		}
 		n := res.Rows[0][0]
 		t.Logf("GetLogsV2 SQL count(*) over %s: %v (%d ms, truncated=%v)", w.label, n, res.DurationMs, res.Truncated)
@@ -120,7 +121,7 @@ func TestRealAliyunSLS(t *testing.T) {
 	if _, err := queryAliyunSLS(ctx, bad, QueryRequest{Index: logstore, Query: "*", From: "-1h"}); err == nil {
 		t.Fatal("a wrong AccessKey Secret was accepted")
 	} else {
-		t.Logf("wrong secret rejected: %s", firstLine(err.Error()))
+		t.Log("wrong secret rejected")
 	}
 }
 
@@ -141,35 +142,23 @@ func discoverSLSProjectAt(t *testing.T, ak, sk string, regions []string) (projec
 	for _, region := range regions {
 		ep := region + ".log.aliyuncs.com"
 		conn := ResolvedConn{Config: DataSourceConfig{Username: ak}, Password: sk, Timeout: 10 * time.Second}
-		body, code, err := slsListProjects(context.Background(), conn, ep)
+		client, err := newSLSClientAt(t.Context(), conn, "https://"+ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projects, total, err := client.listProjects(0, 100)
+		client.close()
 		if err != nil {
 			t.Logf("%s: %v", region, firstLine(err.Error()))
 			continue
 		}
-		if code >= 400 {
-			t.Logf("%s: HTTP %d %s", region, code, firstLine(compactSLSError(body)))
-			continue
-		}
-		var lp struct {
-			Total    int `json:"total"`
-			Projects []struct {
-				Name string `json:"projectName"`
-			} `json:"projects"`
-		}
-		_ = json.Unmarshal(body, &lp)
-		t.Logf("%s: %d project(s)", region, lp.Total)
-		if len(lp.Projects) > 0 {
-			return lp.Projects[0].Name, ep
+		t.Logf("%s: %d project(s)", region, total)
+		if len(projects) > 0 {
+			return projects[0].Name, ep
 		}
 	}
 	t.Skip("no SLS project visible to this key in the probed regions; set CREWBASE_SLS_PROJECT and CREWBASE_SLS_ENDPOINT")
 	return "", ""
-}
-
-func slsListProjects(ctx context.Context, conn ResolvedConn, host string) ([]byte, int, error) {
-	// ListProject lives on the bare region endpoint, not <project>.<endpoint>.
-	body, _, code, err := slsDoAt(ctx, conn, "https://"+host, host, "GET", "/", map[string]string{"offset": "0", "size": "100"}, nil)
-	return body, code, err
 }
 
 func firstN(s []string, n int) []string {

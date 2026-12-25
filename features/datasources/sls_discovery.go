@@ -2,11 +2,10 @@ package datasources
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -75,28 +74,22 @@ func (s *Service) DiscoverSLS(ctx context.Context, req SLSDiscoveryRequest) SLSO
 	if cfg.Username == "" || conn.Password == "" {
 		return SLSOptions{Issue: "credentials"}
 	}
-	if project != "" {
-		host = project + "." + host
-	}
-	return slsListNames(ctx, conn, "https://"+host, host)
+	return slsListNames(ctx, conn, "https://"+host)
 }
 
 // Avoid hiding invalid credentials behind the manual-selection fallback.
-func slsListIssue(status int, body []byte) string {
-	if status != http.StatusForbidden && status != http.StatusUnauthorized {
+func slsListIssue(err error) string {
+	var api *slsAPIError
+	if !errors.As(err, &api) || (api.status != http.StatusForbidden && api.status != http.StatusUnauthorized) {
 		return "failed"
 	}
-	var detail struct {
-		Code string `json:"errorCode"`
-	}
-	_ = json.Unmarshal(body, &detail)
-	switch detail.Code {
+	switch api.code {
 	case "SignatureNotMatch", "InvalidAccessKeyId", "AccessKeyIdNotExist", "InvalidSecurityToken", "SecurityTokenExpired":
 		return "credentials"
 	case "AccessDenied", "ProjectUnauthorized", "LogStoreUnauthorized":
 		return "denied"
 	}
-	if status == http.StatusUnauthorized {
+	if api.status == http.StatusUnauthorized {
 		return "credentials"
 	}
 	return "denied"
@@ -104,11 +97,12 @@ func slsListIssue(status int, body []byte) string {
 
 // ListProject is region-scoped. ListLogStores is project-scoped. Neither
 // enumerates indexes or reads log data. Do not echo provider error bodies.
-func slsListNames(ctx context.Context, conn ResolvedConn, base, host string) SLSOptions {
-	path := "/"
-	if conn.Config.Database != "" {
-		path = "/logstores"
+func slsListNames(ctx context.Context, conn ResolvedConn, base string) SLSOptions {
+	client, err := newSLSClientAt(ctx, conn, base)
+	if err != nil {
+		return SLSOptions{Issue: "credentials"}
 	}
+	defer client.close()
 	out := SLSOptions{Names: []string{}}
 	const size = 500
 	offset := 0
@@ -117,38 +111,32 @@ func slsListNames(ctx context.Context, conn ResolvedConn, base, host string) SLS
 			out.Issue = "partial"
 			break
 		}
-		params := map[string]string{"offset": strconv.Itoa(offset), "size": strconv.Itoa(size)}
-		body, _, status, err := slsDoAt(ctx, conn, base, host, http.MethodGet, path, params, nil)
-		if err != nil || status != http.StatusOK {
-			return SLSOptions{Issue: slsListIssue(status, body)}
-		}
-		var data struct {
-			Total    int `json:"total"`
-			Projects []struct {
-				Name string `json:"projectName"`
-			} `json:"projects"`
-			Logstores []string `json:"logstores"`
-		}
-		if json.Unmarshal(body, &data) != nil {
-			return SLSOptions{Issue: "failed"}
-		}
-		count := len(data.Logstores)
-		if path == "/" {
-			count = len(data.Projects)
-			for _, p := range data.Projects {
+		var count, total int
+		if client.project == "" {
+			projects, n, err := client.listProjects(offset, size)
+			if err != nil {
+				return SLSOptions{Issue: slsListIssue(err)}
+			}
+			count, total = len(projects), n
+			for _, p := range projects {
 				if slsProjectName.MatchString(p.Name) {
 					out.Names = append(out.Names, p.Name)
 				}
 			}
 		} else {
-			for _, ls := range data.Logstores {
+			stores, n, err := client.listStores(offset, size)
+			if err != nil {
+				return SLSOptions{Issue: slsListIssue(err)}
+			}
+			count, total = len(stores), n
+			for _, ls := range stores {
 				if ls != "" && CheckTableAccess(ls, conn.Config.AllowTables, conn.Config.DenyTables) == nil {
 					out.Names = append(out.Names, ls)
 				}
 			}
 		}
 		offset += count
-		if count == 0 || offset >= data.Total {
+		if count == 0 || offset >= total {
 			break
 		}
 	}

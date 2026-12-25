@@ -29,13 +29,13 @@ func (r catalogReader) read(ctx context.Context, k catalogKey) catalogData {
 			return catalogData{TargetOptions: TargetOptions{Issue: "endpoint"}}
 		}
 		conn.Config.Database = ""
-		return catalogData{TargetOptions: slsListNames(ctx, conn, "https://"+region, region)}
+		return catalogData{TargetOptions: slsListNames(ctx, conn, "https://"+region)}
 	case "logstores":
-		base, host, err := slsEndpoint(cfg)
+		base, _, err := slsEndpoint(cfg)
 		if err != nil {
 			return catalogFailure()
 		}
-		opts := slsListNames(ctx, conn, base, host)
+		opts := slsListNames(ctx, conn, base)
 		if opts.Issue != "" && k.project == r.cfg.Database && cfg.DefaultLogstore != "" && CheckTableAccess(cfg.DefaultLogstore, cfg.AllowTables, cfg.DenyTables) == nil {
 			opts.Names = append(opts.Names, cfg.DefaultLogstore)
 		}
