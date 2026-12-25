@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { allowed } from "./access";
 import { ArrowRight, ChartLine } from "lucide-react";
 import { DataSourcesAPI, type AgentView, type BusinessMetric, type DataSourceView, type MetricReport, type MetricAlert, type MetricAlertStates } from "../../../api";
 import { t, type Key, uiLocale } from "../../../i18n";
@@ -116,7 +117,7 @@ function Results({ report: r }: { report: MetricReport }) {
 
 export function MetricsTab({ ds, agents, manage }: { ds: DataSourceView; agents: AgentView[]; manage: () => void }) {
   const metrics = (ds.verified ?? []).flatMap((q) => q.metric ? [q.metric] : []);
-  const eligible = agents.filter((a) => a.kind !== "chat" && (!ds.agents?.length || ds.agents.includes(a.id)));
+  const eligible = agents.filter((a) => a.kind !== "chat" && allowed(ds, a.id));
   const watches = (ds.verified ?? []).filter((q) => q.alert && q.metric);
   const [states, setStates] = useState<MetricAlertStates>({});
   usePolling(async () => setStates(await DataSourcesAPI.metricAlerts(ds.id)), 15000, { enabled: watches.length > 0 });
@@ -175,7 +176,7 @@ function alertUnit(a: MetricAlert, m: BusinessMetric) {
 
 export function AlertFields({ ds, metric, alert: a, change }: { ds: DataSourceView; metric: BusinessMetric; alert?: MetricAlert; change: (v?: MetricAlert) => void }) {
   const agents = useStore((s) => s.agents);
-  const eligible = Object.values(agents).filter((agent) => agent.kind !== "chat" && (!ds.agents?.length || ds.agents.includes(agent.id)));
+  const eligible = Object.values(agents).filter((agent) => agent.kind !== "chat" && allowed(ds, agent.id));
   return <>
     <label className="small">
       <input type="checkbox" checked={!!a} onChange={(e) => change(e.target.checked ? { agent: eligible[0]?.id ?? "", at: "09:00", rule: "drop", threshold: 5 } : undefined)} />

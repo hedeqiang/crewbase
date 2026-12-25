@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { CircleAlert, Logs, Play, RotateCcw, ShieldAlert, Sparkles } from "lucide-react";
+import { CircleAlert, LockKeyhole, Logs, Play, RotateCcw, ShieldAlert, Sparkles, Table2 } from "lucide-react";
 import type { DataSourceView, SchemaSnapshot } from "../../../api";
 import { t, type Key, uiLocale } from "../../../i18n";
 import { DataResultView } from "../../DataResultView";
+import { FilterSearch } from "../../FilterSearch";
 import { TargetField } from "./TargetField";
-import { runPlayground, switchQueryTarget, usePlayground } from "./usePlayground";
+import { clearPlaygroundResult, runPlayground, switchQueryTarget, usePlayground } from "./usePlayground";
 import { formatQueryError, getTableBlockState, inputsChanged, inspectQueryFor, queryInputs, sampleQueryFor, sqlTablePick, usesDatabase, usesIndex, type StudioTab } from "./util";
 
 export function Playground({
@@ -72,8 +73,53 @@ export function Playground({
   }, [lastRun, editing]);
   const fe = draft.err ? formatQueryError(draft.err) : null;
 
+  const [search, setSearch] = useState("");
+  const atSource = isSls ? project === defaultDB : atDefaultDB && !aliases && (!schemaFilter || schemaFilter === ds.schema);
+  const objects = atSource ? schema?.tables ?? [] : [];
+  const selected = usesIndex(ds.driver) ? target : table;
+  const active = objects.find((tb) => tb.name === selected && !getTableBlockState(tb.name, ds.allowTables, ds.denyTables).blocked);
+  const status = isSls && active?.columns?.find((c) => c.name === "status");
+  const numericStatus = status && /^(long|double)$/i.test(status.type);
+  const latency = isSls && active?.columns?.some((c) => c.name === "request_time" && /^(long|double)$/i.test(c.type));
+  const needle = search.trim().toLowerCase();
+  const matching = objects.filter((tb) => tb.name.toLowerCase().includes(needle));
+  const pick = (name: string) => {
+    if (name === selected || getTableBlockState(name, ds.allowTables, ds.denyTables).blocked) return;
+    if (usesIndex(ds.driver)) switchQueryTarget(ds, { index: name });
+    else {
+      clearPlaygroundResult(ds.id);
+      set(sqlTablePick(ds, draft, name, atSource ? schema : null));
+    }
+  };
+
   return (
     <>
+      {objects.length > 0 && <aside className="dx-catalog">
+        <FilterSearch className="ds-search" label={t("ds.hub.findObject")} value={search} onChange={setSearch} />
+        <h4>{t(isSls ? "ds.hub.logs" : isES ? "ds.hub.indexes" : "ds.tree.allTables")}</h4>
+        <div className="dx-objects">
+          {matching.slice(0, 200).map((tb) => {
+            const locked = getTableBlockState(tb.name, ds.allowTables, ds.denyTables).blocked;
+            return <button key={tb.name} type="button" title={tb.name} disabled={locked} aria-pressed={selected === tb.name}
+              onClick={() => pick(tb.name)}>
+              {locked ? <LockKeyhole size={14} /> : <Table2 size={14} />}<span>{tb.name}</span>
+            </button>;
+          })}
+          {matching.length > 200 && <small>{t("ds.hub.refine")}</small>}
+          {!matching.length && <small>{t("ds.ac.noMatch")}</small>}
+        </div>
+        {!!active?.columns?.length && <>
+          <h4>{t("ds.hub.fields")}</h4>
+          <div className="dx-fields">
+            {active.columns.map((c) => <span key={c.name} className="mono" title={c.name + " · " + c.type}>{c.name}</span>)}
+          </div>
+        </>}
+      </aside>}
+      <div className="dx-editor">
+      <div className="dx-between dx-constraints">
+        <b>{isSls ? t("ds.driver.aliyun_sls") : isES ? "Elasticsearch DSL" : "SQL"}</b>
+        <span>{t("ds.ac.budget", { n: ds.maxRows || 500, s: ds.timeoutSec || 15 })}</span>
+      </div>
       <div ref={form} id={listId + "-form"} className={"ds-play-form" + (collapsed ? " is-collapsed" : "")}>
         <div className={"ds-play-targets" + (ds.driver === "postgres" ? " pg" : "")}>
             {isSls && <>
@@ -89,13 +135,8 @@ export function Playground({
               onChange={(database) => switchQueryTarget(ds, { database }, schema)} />}
             {ds.driver === "postgres" && <TargetField query kind="schema" request={schemas} value={schemaFilter}
               onChange={(schemaFilter) => switchQueryTarget(ds, { database, schemaFilter }, schema)} />}
-            {!usesIndex(ds.driver) && <TargetField query kind="table" request={tables} value={draft.table ?? ""}
-              onChange={(name) => {
-                if (!name) set({ table: undefined });
-                else if (!getTableBlockState(name, ds.allowTables, ds.denyTables).blocked) {
-                  set(sqlTablePick(ds, draft, name, atDefaultDB ? schema : null));
-                }
-              }} />}
+            {!usesIndex(ds.driver) && <TargetField query kind="table" request={tables} value={table ?? ""}
+              onChange={(name) => name ? pick(name) : set({ table: undefined })} />}
             {isES && <TargetField query kind={aliases ? "alias" : "index"} request={indexList}
               fallback={aliases ? undefined : cachedIndices} value={draft.index}
               onChange={(index) => switchQueryTarget(ds, { index })} />}
@@ -142,6 +183,12 @@ export function Playground({
           )}
         </div>
 
+        {(numericStatus || (status && status.indexed) || latency) && <div className="dx-examples">
+          {numericStatus && <button type="button" className="btn sm" onClick={() => set({ query: "status >= 500 and status < 600" })}>{t("ds.hub.httpErrors")}</button>}
+          {status && status.indexed && <button type="button" className="btn sm" onClick={() => set({ query: "* | SELECT status, count(*) AS requests GROUP BY status ORDER BY requests DESC" })}>{t("ds.hub.byStatus")}</button>}
+          {latency && <button type="button" className="btn sm"
+            onClick={() => set({ query: "request_time > 1" })}>{t("ds.hub.slow")}</button>}
+        </div>}
         <textarea
           className="ds-play-editor"
           value={draft.query}
@@ -206,6 +253,7 @@ export function Playground({
           )}
         />
       )}
+      </div>
     </>
   );
 }

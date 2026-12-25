@@ -996,6 +996,8 @@ export interface DataSourceConfig {
   allowTables?: string[];
   denyTables?: string[];
   agents?: string[];
+  excludedAgents?: string[];
+  disableAgentAccess?: boolean;
   blockExternalExport?: boolean;
   glossary?: GlossaryTerm[];
   verified?: VerifiedQuery[];

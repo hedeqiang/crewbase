@@ -85,6 +85,7 @@ func resultScopeChanged(a, b DataSourceConfig) bool {
 	return connectionScopeChanged(a, b) || a.DefaultLogstore != b.DefaultLogstore ||
 		a.Enabled != b.Enabled || a.AllowAgentTargetSwitch != b.AllowAgentTargetSwitch ||
 		a.AuthType != b.AuthType || a.PasswordRef != b.PasswordRef || a.MaxRows != b.MaxRows ||
+		a.DisableAgentAccess != b.DisableAgentAccess || !slices.Equal(a.ExcludedAgents, b.ExcludedAgents) ||
 		!slices.Equal(a.Agents, b.Agents) || !slices.Equal(a.AllowTables, b.AllowTables) ||
 		!slices.Equal(a.DenyTables, b.DenyTables)
 }
@@ -255,15 +256,13 @@ func (s *Service) CanAgentAccess(agentID string, c DataSourceConfig) bool {
 	if !c.Enabled {
 		return false
 	}
-	if len(c.Agents) == 0 || agentID == "" {
+	if agentID == "" {
 		return true
 	}
-	for _, a := range c.Agents {
-		if a == agentID {
-			return true
-		}
+	if c.DisableAgentAccess || slices.Contains(c.ExcludedAgents, agentID) {
+		return false
 	}
-	return false
+	return len(c.Agents) == 0 || slices.Contains(c.Agents, agentID)
 }
 
 func (s *Service) hasSource(id string) bool {
@@ -312,6 +311,10 @@ func (s *Service) resolveByIDOrName(agentID, ref string) (DataSourceConfig, erro
 }
 
 func normalizeConfig(c *DataSourceConfig, isNew bool) error {
+	if (len(c.Agents) > 0 && len(c.ExcludedAgents) > 0) ||
+		(c.DisableAgentAccess && (len(c.Agents) > 0 || len(c.ExcludedAgents) > 0)) {
+		return errors.New("choose one agent policy: allowlist, exclusions, or no agent access")
+	}
 	c.Name = strings.TrimSpace(c.Name)
 	if c.Name == "" {
 		return errors.New("data source name is required")

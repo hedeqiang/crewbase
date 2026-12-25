@@ -68,11 +68,15 @@ type DataSourceConfig struct {
 	AllowAgentTargetSwitch bool   `json:"allowAgentTargetSwitch,omitempty"`
 
 	// Guardrails & access control.
-	MaxRows             int      `json:"maxRows,omitempty"`    // default 500
-	TimeoutSec          int      `json:"timeoutSec,omitempty"` // default 15
-	AllowTables         []string `json:"allowTables,omitempty"`
-	DenyTables          []string `json:"denyTables,omitempty"`
-	Agents              []string `json:"agents,omitempty"` // empty = all agents allowed
+	MaxRows     int      `json:"maxRows,omitempty"`    // default 500
+	TimeoutSec  int      `json:"timeoutSec,omitempty"` // default 15
+	AllowTables []string `json:"allowTables,omitempty"`
+	DenyTables  []string `json:"denyTables,omitempty"`
+	// Empty lists keep the original default of allowing all agents. Revoking
+	// an agent in that mode must not turn it into a fixed allowlist.
+	Agents              []string `json:"agents,omitempty"`
+	ExcludedAgents      []string `json:"excludedAgents,omitempty"`
+	DisableAgentAccess  bool     `json:"disableAgentAccess,omitempty"`
 	BlockExternalExport bool     `json:"blockExternalExport,omitempty"`
 
 	// Semantic layer for NL2SQL / NL2DSL accuracy.

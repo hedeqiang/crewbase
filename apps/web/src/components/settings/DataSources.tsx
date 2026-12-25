@@ -1,27 +1,29 @@
 import "../../styles/29a-ds-results.css";
 import "../../styles/29-datasources.css";
+import "../../styles/datasource-hub.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Database } from "lucide-react";
 import { DataSourcesAPI, type DataSourceDriver, type DataSourceView, type SchemaSnapshot } from "../../api";
-import { t, type Key } from "../../i18n";
+import { t } from "../../i18n";
 import { toast, toastError, useStore } from "../../store";
 import { leaveEditor } from "../../lib/editorGuard";
 import { errMsg } from "../../lib/errors";
 import { confirmDialog } from "../Confirm";
-import { DriverBadge } from "../DriverBadge";
 import { EmptyState } from "../EmptyState";
 import { ConnectionModal } from "./datasources/ConnectionModal";
 import { MetricsTab } from "./datasources/MetricsTab";
 import { Playground } from "./datasources/Playground";
-import { Rail, useRailCollapsed } from "./datasources/Rail";
+import { Management, Overview, Restrictions } from "./datasources/Overview";
+import { AccessDialog } from "./datasources/AgentAccess";
+import { updateSource } from "./datasources/updateSource";
 import { SchemaTab } from "./datasources/SchemaTab";
 import { SecurityTab } from "./datasources/SecurityTab";
 import { SemanticsTab } from "./datasources/SemanticsTab";
 import { PANEL_ID, StudioHeader, StudioTabs, tabId } from "./datasources/StudioHeader";
 import { clearPlaygroundResult, getDraft, patchDraft, resetPlayground, runPlayground, switchQueryTarget } from "./datasources/usePlayground";
-import { DRIVERS, getTableBlockState, inspectQueryFor, sampleQueryFor, sqlTablePick, usesDatabase, usesIndex, type StudioTab } from "./datasources/util";
+import { getTableBlockState, inspectQueryFor, sampleQueryFor, sqlTablePick, usesDatabase, usesIndex, type StudioTab } from "./datasources/util";
 
-type ModalState = { initial: DataSourceView | null; preset: DataSourceDriver };
+type ModalState = { initial: DataSourceView | null; preset?: DataSourceDriver };
 
 /** a set of ids kept in state: which sources are being tested / synced */
 function useIdSet(): [Set<string>, (id: string, on: boolean) => void] {
@@ -45,11 +47,11 @@ export function DataSourcesPage() {
   const [listError, setListError] = useState("");
   const [detailError, setDetailError] = useState<{ id: string; error: string } | null>(null);
   const [selectedId, setSelectedId] = useState("");
-  const [railRevision, setRailRevision] = useState(0);
+  const [panel, setPanel] = useState<{ kind: "details" | "access"; id: string } | null>(null);
+  const subject = panel && list.find((ds) => ds.id === panel.id);
   /** the schema with the source it belongs to: never shown for another one */
   const [schemaFor, setSchemaFor] = useState<{ id: string; snap: SchemaSnapshot | null } | null>(null);
   const [tab, setTab] = useState<StudioTab>("schema");
-  const [railCollapsed, toggleRail] = useRailCollapsed();
   const [modal, setModal] = useState<ModalState | null>(null);
   const [testingIds, markTesting] = useIdSet();
   const [syncingIds, markSyncing] = useIdSet();
@@ -62,18 +64,14 @@ export function DataSourcesPage() {
 
   const replaceInList = useCallback((ds: DataSourceView) => setList((prev) => prev.map((x) => (x.id === ds.id ? ds : x))), []);
 
-  const loadList = useCallback(async (keepId?: string) => {
+  const loadList = useCallback(async () => {
     setLoading(true);
     setListError("");
     try {
       const r = await DataSourcesAPI.list();
       const items = r.datasources ?? [];
       setList(items);
-      setSelectedId((prev) => {
-        const want = keepId ?? prev;
-        if (want && items.some((x) => x.id === want)) return want;
-        return items[0]?.id ?? "";
-      });
+      setSelectedId((prev) => items.some((item) => item.id === prev) ? prev : "");
     } catch (e) {
       setListError(errMsg(e));
     } finally {
@@ -112,14 +110,18 @@ export function DataSourcesPage() {
 
   const patchSource = useCallback(
     async (ds: DataSourceView, patch: Partial<DataSourceView>) => {
-      const r = await DataSourcesAPI.update(ds.id, { ...ds, ...patch });
-      if ("allowTables" in patch || "denyTables" in patch || "agents" in patch || "enabled" in patch) {
+      const r = await updateSource(ds, patch);
+      if (selectedRef.current === ds.id) {
+        detailSeq.current++;
+        if (schemaFor?.id !== ds.id) void loadDetail(ds.id);
+      }
+      if (["allowTables", "denyTables", "agents", "excludedAgents", "disableAgentAccess", "enabled", "allowAgentTargetSwitch", "maxRows", "blockExternalExport"].some((key) => key in patch)) {
         clearPlaygroundResult(ds.id);
       }
       replaceInList(r.datasource);
       return r.datasource;
     },
-    [replaceInList],
+    [replaceInList, schemaFor, loadDetail],
   );
 
   const handleTest = async (ds: DataSourceView) => {
@@ -127,7 +129,8 @@ export function DataSourcesPage() {
     try {
       const r = await DataSourcesAPI.test(ds);
       toast(r.ok ? t("ds.testOk", { ms: r.latencyMs, ver: r.version || ds.driver }) : t("ds.testFail", { err: r.error || t("ds.unknownErr") }));
-      await loadDetail(ds.id);
+      if (ds.id === selectedRef.current) await loadDetail(ds.id);
+      else replaceInList((await DataSourcesAPI.get(ds.id)).datasource);
     } catch (e) {
       toastError(e);
     } finally {
@@ -156,6 +159,7 @@ export function DataSourcesPage() {
   const handleToggleEnabled = async (ds: DataSourceView) => {
     try {
       await patchSource(ds, { enabled: !ds.enabled });
+      if (ds.enabled && selectedRef.current === ds.id && tab === "playground") setTab("security");
     } catch (e) {
       toastError(e);
     }
@@ -166,7 +170,9 @@ export function DataSourcesPage() {
     try {
       await DataSourcesAPI.remove(ds.id);
       resetPlayground(ds);
-      await loadList("");
+      setPanel(null);
+      if (selectedRef.current === ds.id) setSelectedId("");
+      setList((prev) => prev.filter((v) => v.id !== ds.id));
     } catch (e) {
       toastError(e);
     }
@@ -183,11 +189,13 @@ export function DataSourcesPage() {
     } else if (usesIndex(selected.driver)) {
       if (draft.index !== name) switchQueryTarget(selected, { index: name });
     } else if (draft.table !== name && !getTableBlockState(name, selected.allowTables, selected.denyTables).blocked) {
+      clearPlaygroundResult(selected.id);
       patchDraft(selected.id, sqlTablePick(selected, draft, name, schema));
     }
   }, [selected, schema]);
 
   const jumpToPlayground = (ds: DataSourceView, q: { query: string; project?: string; database?: string; index: string }) => {
+    if (!ds.enabled) return;
     setTab("playground");
     if (ds.driver === "aliyun_sls") {
       const project = q.project || ds.database || "";
@@ -205,80 +213,62 @@ export function DataSourcesPage() {
   const activeDraft = getDraft(selectedId);
   const outsideSchema = selected && (activeDraft.project ?? activeDraft.database ?? selected.database) !== selected.database;
 
-  const openTab = (next: StudioTab) => {
-    setTab(next);
-    if (next !== "playground" || !selected) return;
+  useEffect(() => {
+    if (tab !== "playground" || !selected || schemaFor?.id !== selected.id) return;
     const draft = getDraft(selected.id);
-    if (draft.query.trim()) return;
-    if (selected.driver === "aliyun_sls" && draft.project !== undefined) {
-      patchDraft(selected.id, { query: "*" });
+    if (draft.query.trim() || draft.lastRun) return;
+    if (draft.table && !getTableBlockState(draft.table, selected.allowTables, selected.denyTables).blocked) {
+      patchDraft(selected.id, { query: inspectQueryFor(selected, draft.table).query });
       return;
     }
-    const s = draft.table ? inspectQueryFor(selected, draft.table) : sampleQueryFor(selected, outsideSchema ? null : schema);
-    patchDraft(selected.id, s.index && !draft.index ? { query: s.query, index: s.index } : { query: s.query });
+    const sample = sampleQueryFor(selected, outsideSchema ? null : schema);
+    const keepTarget = draft.index || (selected.driver === "aliyun_sls" && draft.project !== undefined);
+    patchDraft(selected.id, keepTarget ? { query: sample.query } : sample);
+  }, [selected, tab, schemaFor, schema, outsideSchema]);
+
+  const studio = (ds: DataSourceView, next: StudioTab) => {
+    setPanel(null);
+    if (ds.id !== selectedId) setSchemaFor(null);
+    setSelectedId(ds.id);
+    setTab(!ds.enabled && next === "playground" ? "security" : next);
+  };
+  const manage = (ds: DataSourceView) => setPanel({ kind: "details", id: ds.id });
+  const access = (ds: DataSourceView) => setPanel({ kind: "access", id: ds.id });
+  const onTab = (next: StudioTab) => {
+    if (next !== tab) leaveEditor(() => setTab(next));
   };
 
   return (
     <>
       <div className="ds-page">
-        <div className={"ds-layout" + (railCollapsed ? " rail-collapsed" : "")}>
-          <Rail
-            key={railRevision}
-            list={list}
-            selectedId={selectedId}
-            collapsed={railCollapsed}
-            onToggleCollapsed={toggleRail}
-            onSelect={(id) => { if (id !== selectedId) leaveEditor(() => setSelectedId(id)); }}
-            onAdd={() => leaveEditor(() => setModal({ initial: null, preset: "mysql" }))}
-          />
-
+        {listError && list.length > 0 && <div className="ds-load-error" role="alert">
+          {listError}<button className="btn sm" onClick={() => void loadList()}>{t("common.retry")}</button>
+        </div>}
+        {!list.length && (loading || listError) ? (
+          <div className="ds-empty" role="status">
+            <EmptyState icon={<Database size={22} />} title={loading ? t("common.loading") : t("ds.loadFailed")}
+              desc={listError} action={listError && <button className="btn sm" onClick={() => void loadList()}>{t("common.retry")}</button>} />
+          </div>
+        ) : (
+          <div className="dx-overview" hidden={!!selected}>
+            <Overview list={list} agents={agents} onStudio={studio} onManage={manage} onAccess={access}
+              onAdd={(preset) => setModal({ initial: null, preset })} />
+          </div>
+        )}
+        {selected && (
           <section className={"ds-main" + (tab === "playground" ? " is-playground" : "")}>
-            {!selected && (loading || listError) ? (
-              <div className="ds-empty" role="status">
-                <EmptyState icon={<Database size={22} />} title={loading ? t("common.loading") : t("ds.loadFailed")}
-                  desc={listError} action={listError && <button type="button" className="btn sm" onClick={() => void loadList()}>{t("common.retry")}</button>} />
-              </div>
-            ) : !selected ? (
-              <div className="ds-empty">
-                <EmptyState icon={<Database size={22} />} title={t("ds.emptyTitle")} desc={t("ds.emptyDesc")} />
-                <div className="ds-quickstart">
-                  {DRIVERS.map((d) => (
-                    <button key={d} type="button" className="ds-qcard" onClick={() => setModal({ initial: null, preset: d })}>
-                      <DriverBadge driver={d} size="lg" />
-                      <b>{t(`ds.driver.${d}` as Key)}</b>
-                      <span>{t(`ds.driverDesc.${d}` as Key)}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <>
-                <StudioHeader
-                  ds={selected}
-                  testing={testingIds.has(selected.id)}
-                  syncing={syncingIds.has(selected.id)}
-                  onTest={() => void handleTest(selected)}
-                  onSync={() => void handleSync(selected)}
-                  onEdit={() => setModal({ initial: selected, preset: selected.driver })}
-                  onToggleEnabled={() => void handleToggleEnabled(selected)}
-                  onDelete={() => void handleDelete(selected)}
-                />
-                <StudioTabs ds={selected} schema={schema} tab={tab} onTab={(next) => {
-                  if (next !== tab) leaveEditor(() => openTab(next));
-                }} />
-                {(listError || detailError?.id === selected.id) && (
-                  <div className="ds-load-error" role="alert">
-                    <span>{listError ? t("ds.loadFailed") : t("ds.detailFailed")} · {listError || detailError?.error}</span>
-                    <button type="button" className="btn sm" onClick={() => void (listError ? loadList() : loadDetail(selected.id))}>{t("common.retry")}</button>
-                  </div>
-                )}
-
-                <div
-                  id={PANEL_ID}
-                  role="tabpanel"
-                  aria-labelledby={tabId(tab)}
-                  className={"ds-body" + (tab === "schema" && (schema?.tables?.length ?? 0) > 0 ? " schema-mode" : "")}
-                >
+            <StudioHeader ds={selected} list={list}
+              onBack={() => leaveEditor(() => setSelectedId(""))}
+              onSwitch={(next) => leaveEditor(() => studio(next, tab))}
+              onManage={() => manage(selected)} onAccess={() => access(selected)} />
+            <StudioTabs ds={selected} schema={schema} tab={tab} onTab={onTab} />
+            {detailError?.id === selected.id && <div className="ds-load-error" role="alert">
+              <span>{t("ds.detailFailed")} · {detailError.error}</span>
+              <button className="btn sm" onClick={() => void loadDetail(selected.id)}>{t("common.retry")}</button>
+            </div>}
+            <div id={PANEL_ID} role="tabpanel" aria-labelledby={tabId(tab)}
+              className={"ds-body" + (tab === "schema" && (schema?.tables?.length ?? 0) > 0 ? " schema-mode" : "")}>
+              {schemaFor?.id !== selected.id && !detailError ? <span className="small muted">{t("common.loading")}</span> : <>
                   {tab === "schema" && detailError?.id !== selected.id && (
                     <SchemaTab
                       key={selected.id}
@@ -287,7 +277,7 @@ export function DataSourcesPage() {
                       syncing={syncingIds.has(selected.id)}
                       onSync={() => void handleSync(selected)}
                       onPatch={(patch) => patchSource(selected, patch)}
-                      onOpenSecurity={() => setTab("security")}
+                      onOpenSecurity={() => onTab("security")}
                       initialTarget={outsideSchema ? "" : activeDraft.table ?? activeDraft.index}
                       onTarget={pickTarget}
                       onInspectTable={(name) => jumpToPlayground(selected, inspectQueryFor(selected, name))}
@@ -303,16 +293,26 @@ export function DataSourcesPage() {
                       onRunVerified={(vq) => jumpToPlayground(selected, { query: vq.query, database: vq.database, project: vq.project, index: vq.index ?? "" })}
                     />
                   )}
-                  {tab === "playground" && (
-                    <Playground key={selected.id} ds={selected} schema={schema} onGoTab={setTab} onReloadDetail={() => void loadDetail(selected.id)} />
+                  {tab === "playground" && selected.enabled && (
+                    <Playground key={selected.id} ds={selected} schema={schema} onGoTab={onTab} onReloadDetail={() => void loadDetail(selected.id)} />
                   )}
-                  {tab === "security" && <SecurityTab key={selected.id} ds={selected} agents={agents} onSave={(patch) => patchSource(selected, patch)} />}
-                </div>
-              </>
-            )}
+                  {tab === "security" && <SecurityTab key={selected.id} ds={selected} onAccess={() => access(selected)} onSave={(patch) => patchSource(selected, patch)} />}
+              </>}
+            </div>
           </section>
-        </div>
+        )}
       </div>
+
+      {subject && panel?.kind === "access" && <AccessDialog key={subject.id} ds={subject} agents={agents}
+        limits={<Restrictions ds={subject} />} onClose={() => setPanel(null)}
+        onSave={(patch) => patchSource(subject, patch)} />}
+      {subject && panel?.kind === "details" && <Management ds={subject} onClose={() => setPanel(null)}
+        testing={testingIds.has(subject.id)} syncing={syncingIds.has(subject.id)}
+        onAccess={access} onStudio={(ds, next) => leaveEditor(() => studio(ds, next))}
+        onToggle={() => void handleToggleEnabled(subject)}
+        onEdit={() => { setPanel(null); setModal({ initial: subject }); }}
+        onTest={() => void handleTest(subject)} onSync={() => void handleSync(subject)}
+        onDelete={() => void handleDelete(subject)} />}
 
       {modal && (
         <ConnectionModal
@@ -326,15 +326,15 @@ export function DataSourcesPage() {
               || prev.host !== saved.host || prev.port !== saved.port || prev.username !== saved.username
               || (saved.driver === "postgres" && prev.schema !== saved.schema));
             if (scopeChanged) {
-              detailSeq.current++;
-              setSchemaFor(null);
+              if (prev.id === selectedRef.current) { detailSeq.current++; setSchemaFor(null); }
               resetPlayground(saved);
             } else if (saved.driver === "aliyun_sls" && prev?.defaultLogstore !== saved.defaultLogstore) {
               switchQueryTarget(saved, { project: saved.database ?? "", index: saved.defaultLogstore ?? "" });
             }
+            if (prev) clearPlaygroundResult(prev.id);
             setModal(null);
-            await loadList(saved.id);
-            if (!prev || prev.name !== saved.name || prev.driver !== saved.driver) setRailRevision((n) => n + 1);
+            if (prev) replaceInList(saved);
+            else setList((old) => [...old, saved]);
             await loadDetail(saved.id);
             if (!prev || scopeChanged) void handleSync(saved);
           }}

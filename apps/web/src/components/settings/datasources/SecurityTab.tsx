@@ -1,11 +1,10 @@
 import { useUnsavedSettings } from "../unsaved";
 import { useState } from "react";
-import { Check, RotateCcw } from "lucide-react";
-import type { AgentView, DataSourceView } from "../../../api";
+import { RotateCcw, Users } from "lucide-react";
+import type { DataSourceView } from "../../../api";
 import { t } from "../../../i18n";
 import { toast, toastError } from "../../../store";
-import { usesDatabase } from "./util";
-import { Avatar } from "../../Avatar";
+import { accessLabel, usesDatabase } from "./util";
 
 interface SecForm {
   maxRows: string;
@@ -14,7 +13,6 @@ interface SecForm {
   allowAgentTargetSwitch: boolean;
   allowStr: string;
   denyStr: string;
-  agents: string[];
 }
 
 const splitList = (s: string) =>
@@ -31,7 +29,6 @@ function formFrom(ds: DataSourceView): SecForm {
     allowAgentTargetSwitch: !!ds.allowAgentTargetSwitch,
     allowStr: (ds.allowTables ?? []).join(", "),
     denyStr: (ds.denyTables ?? []).join(", "),
-    agents: ds.agents ?? [],
   };
 }
 
@@ -44,7 +41,6 @@ function normalize(f: SecForm) {
     allowAgentTargetSwitch: f.allowAgentTargetSwitch,
     allowTables: splitList(f.allowStr),
     denyTables: splitList(f.denyStr),
-    agents: f.agents,
   };
 }
 
@@ -57,8 +53,7 @@ function sameForm(a: SecForm, b: SecForm): boolean {
     x.blockExternalExport === y.blockExternalExport &&
     x.allowAgentTargetSwitch === y.allowAgentTargetSwitch &&
     x.allowTables.join("\n") === y.allowTables.join("\n") &&
-    x.denyTables.join("\n") === y.denyTables.join("\n") &&
-    [...x.agents].sort().join("\n") === [...y.agents].sort().join("\n")
+    x.denyTables.join("\n") === y.denyTables.join("\n")
   );
 }
 
@@ -67,11 +62,11 @@ function sameForm(a: SecForm, b: SecForm): boolean {
  *  later prop changes, so toggling "enabled" in the header keeps edits. */
 export function SecurityTab({
   ds,
-  agents,
+  onAccess,
   onSave,
 }: {
   ds: DataSourceView;
-  agents: AgentView[];
+  onAccess: () => void;
   onSave: (patch: Partial<DataSourceView>) => Promise<unknown>;
 }) {
   const [form, setForm] = useState<SecForm>(() => formFrom(ds));
@@ -90,8 +85,6 @@ export function SecurityTab({
   });
   const canSave = dirty && !saving && !fields.some((f) => f.invalid);
 
-  const toggleAgent = (id: string) => set({ agents: form.agents.includes(id) ? form.agents.filter((x) => x !== id) : [...form.agents, id] });
-
   const save = async () => {
     if (!canSave) return;
     const patch = normalize(form);
@@ -105,7 +98,6 @@ export function SecurityTab({
         allowAgentTargetSwitch: patch.allowAgentTargetSwitch,
         allowStr: patch.allowTables.join(", "),
         denyStr: patch.denyTables.join(", "),
-        agents: patch.agents,
       });
       toast(t("ds.sec.saved"));
     } catch (e) {
@@ -154,27 +146,10 @@ export function SecurityTab({
         </label>
       </section>
 
-      <section className="ds-secbox">
-        <div className="ds-secbox-h">
-          <div>
-            <b>{t("ds.sec.agentsTitle")}</b>
-            <p>{t("ds.sec.agentsSub")}</p>
-          </div>
-          {form.agents.length === 0 && <span className="ds-env e-prod">{t("ds.sec.allAgents")}</span>}
-        </div>
-        <div className="ds-agentgrid">
-          {agents.map((ag) => {
-            const on = form.agents.includes(ag.id);
-            return (
-              <button key={ag.id} type="button" className={"ds-agentchip" + (on ? " on" : "")} aria-pressed={on} onClick={() => toggleAgent(ag.id)}>
-                <Avatar agent={ag} size={18} />
-                <span>{ag.name}</span>
-                {on && <Check size={12} />}
-              </button>
-            );
-          })}
-        </div>
-      </section>
+      <div className="dx-between">
+        <span>{accessLabel(ds)}</span>
+        <button className="btn sm" type="button" onClick={onAccess} disabled={saving}><Users size={14} />{t("ds.ac.manage")}</button>
+      </div>
 
       <div className="ds-savebar">
         {dirty && (

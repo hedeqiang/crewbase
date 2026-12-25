@@ -14,6 +14,13 @@ export const DEFAULT_PORT: Record<DataSourceDriver, number> = {
 
 export type StudioTab = "metrics" | "schema" | "semantics" | "playground" | "security";
 
+export function accessLabel(ds: DataSourceView) {
+  if (ds.disableAgentAccess) return t("ds.ac.manual");
+  if (ds.excludedAgents?.length) return t("ds.ac.except", { n: ds.excludedAgents.length });
+  if (ds.agents?.length) return t("ds.ac.authorizedCount", { n: ds.agents.length });
+  return t("ds.ac.everyone");
+}
+
 /** ES and SLS address an index / logstore instead of a SQL table. */
 export const usesDatabase = (d: DataSourceDriver) => d === "mysql" || d === "postgres" || d === "clickhouse";
 export const usesIndex = (d: DataSourceDriver) => d === "elasticsearch" || d === "aliyun_sls";
@@ -125,7 +132,7 @@ function sqlIdent(driver: DataSourceDriver, tbl: string) {
 const ES_SAMPLE = JSON.stringify({ size: 10, query: { match_all: {} } }, null, 2);
 
 /** A first query to try: the first enabled table, else something harmless. */
-export function sampleQueryFor(ds: DataSourceView, schema?: SchemaSnapshot | null): { query: string; index: string } {
+export function sampleQueryFor(ds: DataSourceView, schema?: SchemaSnapshot | null): { query: string; index: string; table?: string } {
   const all = schema?.tables ?? [];
   const firstEnabled = all.find((tb) => !getTableBlockState(tb.name, ds.allowTables, ds.denyTables).blocked);
   const firstTbl = firstEnabled?.name ?? "";
@@ -135,7 +142,7 @@ export function sampleQueryFor(ds: DataSourceView, schema?: SchemaSnapshot | nul
     const allowed = store && !getTableBlockState(store, ds.allowTables, ds.denyTables).blocked;
     return { index: allowed ? store : firstTbl, query: "*" };
   }
-  if (firstTbl) return inspectQueryFor(ds, firstTbl);
+  if (firstTbl) return { ...inspectQueryFor(ds, firstTbl), table: firstTbl };
   return { query: ds.driver === "mysql" ? "SHOW TABLES" : "SELECT 1 AS ok", index: "" };
 }
 
@@ -154,9 +161,6 @@ export function sqlTablePick(ds: DataSourceView, draft: { query: string; table?:
   const generated = !current || current === previous.query;
   return { table: name, query: generated ? inspectQueryFor(ds, name).query : draft.query };
 }
-
-export const statusDotClass = (ds: DataSourceView) =>
-  "ds-dot" + (ds.lastStatus === "ok" ? " ok" : ds.lastStatus === "error" ? " error" : "");
 
 export interface QueryInputs {
   database?: string;
