@@ -411,6 +411,7 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
             </button>
           </span>
         )}
+        {edit === null && table && rendered && <PreviewCopy compact text={f?.content ?? ""} table={table} />}
         {edit === null ? (
           (text || creatable) && (
             <button className="ix" type="button" aria-label={t("files.edit")} title={t("files.edit")} disabled={saving} onClick={() => void beginEdit()}>
@@ -489,10 +490,6 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
         </div>
       ) : table && rendered ? (
         <div className="att-source">
-          <div className="att-source-bar">
-            <span className="muted small">{t("msg.tableSize", { rows: table.rows.length - 1, cols: table.rows[0].length })}</span>
-            <PreviewCopy text={f.content ?? ""} table={table} />
-          </div>
           <FileTable table={table} />
           {table.truncated && <div className="small muted">{t("att.truncated")}</div>}
         </div>

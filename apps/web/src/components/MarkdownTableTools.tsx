@@ -18,7 +18,7 @@ type Props = {
   size: string;
 };
 
-type Controls = Props & { expanded: boolean; toggle: () => void; pinned: boolean; opener?: RefObject<HTMLButtonElement | null> };
+type Controls = Omit<Props, "size"> & { expanded: boolean; toggle: () => void; pinned: boolean; opener?: RefObject<HTMLButtonElement | null> };
 
 // A completed reply replaces the live DOM. Preserve the reader's place
 // through that handoff and through the version pager, only within this feed.
@@ -41,10 +41,20 @@ function syncPosition(from: HTMLDivElement | null, to: HTMLDivElement | null, pi
   if (y > 0) to.scrollTop = (to.scrollHeight - to.clientHeight) * from.scrollTop / y;
 }
 
-function Toolbar({ table, viewport, size, expanded, toggle, pinned, opener }: Controls) {
+function Toolbar({ table, viewport, expanded, toggle, pinned, opener }: Controls) {
   const sheet = useCopy();
   const source = useCopy();
   const edges = useScrollEdges(viewport);
+  const spaceAbove = useRef<HTMLSpanElement>(null);
+  const [below, setBelow] = useState(false);
+  useLayoutEffect(() => {
+    const probe = spaceAbove.current;
+    if (!probe) return;
+    // Measure a fixed point so moving the toolbar cannot trigger a flip back.
+    const observer = new IntersectionObserver(([entry]) => setBelow(!entry.isIntersecting));
+    observer.observe(probe);
+    return () => observer.disconnect();
+  }, []);
   const { head, rows } = table;
   const scroll = (direction: -1 | 1) => {
     const box = viewport.current;
@@ -59,27 +69,31 @@ function Toolbar({ table, viewport, size, expanded, toggle, pinned, opener }: Co
     void (markdown ? source : sheet).copy(text).then((ok) => ok || toast(t("msg.copyFailed")));
   };
   const toggleLabel = t(expanded ? "common.close" : "msg.tableExpand");
+  const sheetLabel = t(sheet.copied ? "msg.copied" : "msg.copyTable");
+  const sourceLabel = t(source.copied ? "msg.copied" : "msg.copyMarkdown");
   return (
     <div className="mdtools">
-      <span>{size}</span>
-      {edges !== 0 && (
-        <div className="mdnav">
-          <button type="button" disabled={!(edges & 1)} title={t("msg.tablePrev")} aria-label={t("msg.tablePrev")}
-            onClick={() => scroll(-1)}><ChevronLeft size={16} /></button>
-          <button type="button" disabled={!(edges & 2)} title={t("msg.tableNext")} aria-label={t("msg.tableNext")}
-            onClick={() => scroll(1)}><ChevronRight size={16} /></button>
-        </div>
-      )}
-      <button type="button" title={t("msg.copyMarkdown")} aria-label={source.copied ? t("msg.copied") : t("msg.copyMarkdown")} onClick={() => copy(true)}>
-        {source.copied ? <Check size={14} /> : <Code2 size={14} />}<span>Markdown</span>
-      </button>
-      <button type="button" title={t("msg.copyRows", { n: rows.length })} aria-label={sheet.copied ? t("msg.copied") : t("msg.copyTable")} onClick={() => copy(false)}>
-        {sheet.copied ? <Check size={14} /> : <Copy size={14} />}
-        <span aria-live="polite">{sheet.copied ? t("msg.copied") : t("msg.copyTable")}</span>
-      </button>
-      <button type="button" ref={opener} aria-label={toggleLabel} title={toggleLabel} onClick={toggle}>
-        {expanded ? <X size={16} /> : <Maximize2 size={14} />}
-      </button>
+      {!expanded && <span ref={spaceAbove} className="mdprobe" aria-hidden />}
+      <div className="mdbar" data-below={below || undefined}>
+        {edges !== 0 && (
+          <div className="mdnav">
+            <button type="button" disabled={!(edges & 1)} title={t("msg.tablePrev")} aria-label={t("msg.tablePrev")}
+              onClick={() => scroll(-1)}><ChevronLeft size={16} /></button>
+            <button type="button" disabled={!(edges & 2)} title={t("msg.tableNext")} aria-label={t("msg.tableNext")}
+              onClick={() => scroll(1)}><ChevronRight size={16} /></button>
+          </div>
+        )}
+        <button type="button" title={sheetLabel} aria-label={sheetLabel} onClick={() => copy(false)}>
+          {sheet.copied ? <Check className="mdcopied" size={16} /> : <Copy size={16} />}
+        </button>
+        <button type="button" title={sourceLabel} aria-label={sourceLabel} onClick={() => copy(true)}>
+          {source.copied ? <Check className="mdcopied" size={16} /> : <Code2 size={16} />}
+        </button>
+        <button type="button" ref={opener} aria-label={toggleLabel} title={toggleLabel} onClick={toggle}>
+          {expanded ? <X size={18} /> : <Maximize2 size={15} />}
+        </button>
+        <span className="sr-only" role="status">{(sheet.copied || source.copied) && t("msg.copied")}</span>
+      </div>
     </div>
   );
 }

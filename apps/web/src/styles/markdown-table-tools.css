@@ -1,34 +1,42 @@
-.mdtools > span { flex: 1; font-variant-numeric: tabular-nums; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.mdtools button, .mdnav { display: flex; align-items: center; justify-content: center; gap: 4px; }
-.mdtools button { color: var(--text2); padding: 0 7px; min-width: 29px; height: 30px; border-radius: var(--r-6); font-weight: 500; }
-.mdtools button:hover:enabled, .mdtools button:focus-visible { color: var(--text); background: var(--hover); }
-.mdtools button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.mdnav { gap: 1px; margin-right: 2px; }
-.mdnav::after { content: ""; width: 1px; margin: 0 4px; height: 14px; background: var(--border2); }
+.mdbar, .mdnav { display: flex; align-items: center; gap: 2px; }
+.mdbar { justify-content: flex-end; padding: 3px 6px; flex-wrap: wrap; }
+.mdbar button { display: grid; place-items: center; width: 36px; height: 36px; color: var(--text2); border-radius: var(--r-8); }
+.mdbar button:hover:enabled, .mdbar button:focus-visible { color: var(--text); background: var(--hover); }
+.mdbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mdbar .mdcopied { color: var(--ok-text); }
+.mdnav { margin-right: auto; }
 .mdnav button:disabled { opacity: .35; cursor: default; }
+.mdprobe { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .mdprobe { display: block; position: absolute; right: 0; top: -44px; width: 1px; height: 1px; pointer-events: none; }
+  .mdgrid[data-inline] .mdbar {
+    position: absolute; z-index: var(--z-float); right: 0; bottom: calc(100% + 5px); padding: 3px; width: max-content; max-width: 100%;
+    border-radius: var(--r-10); background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
+    opacity: 0; pointer-events: none;
+    transition-property: opacity, pointer-events;
+    transition-duration: var(--dur-fast), 0s;
+    transition-delay: 100ms, 160ms;
+    transition-behavior: normal, allow-discrete;
+  }
+  /* Keep the whole gap traversable, including diagonal paths to a button. */
+  .mdgrid[data-inline] .mdbar::after { content: ""; position: absolute; right: 0; top: 100%; width: 100cqi; height: 7px; }
+  .mdgrid[data-inline] .mdbar[data-below] { bottom: auto; top: calc(100% + 5px); }
+  .mdgrid[data-inline] .mdbar[data-below]::after { top: auto; bottom: 100%; }
+  .mdgrid[data-inline]:is(:hover, :has(:focus-visible)) .mdbar { opacity: 1; pointer-events: auto; transition-delay: 0s; }
+  .mdgrid[data-inline] .mdbar button { width: 30px; height: 30px; }
+  .mdgrid[data-inline] .mdnav::after { content: ""; width: 1px; margin: 0 3px; height: 14px; background: var(--border2); }
+}
 .mdtools:has(.mdnav) + .mdtable .mdwide :is(td, th):first-child { position: sticky; left: 0; box-shadow: 1px 0 var(--border2); }
 .mdtools:has(.mdnav > button:first-child:enabled) + .mdtable .mdwide :is(td, th):first-child { box-shadow: 1px 0 var(--border2), 6px 0 8px -4px var(--border2); }
 .mdgrid .mdtable :is(td, th):first-child { background: var(--surface); z-index: var(--z-raised); }
 .mdgrid .mdtable th:first-child { background: var(--raised); z-index: var(--z-mask); }
 .modal.mdtable-dialog { width: calc(100vw - 40px); overflow: hidden; }
 .mdtable-dialog .mdgrid { margin: 0; border: none; border-radius: 0; }
-.mdtable-dialog .mdtools { padding: 8px 12px 8px 18px; }
+.mdtable-dialog .mdbar { padding: 6px 10px; }
 .mdtable-dialog .mdtable { max-height: calc(100dvh - var(--modal-top, 0px) - 100px); }
 .mdtable-dialog .mdtable:focus { outline: none; }
 .mdtable-dialog .mdtable table { font-size: var(--fs-14); }
 .mdtable-dialog .mdwide tr > :not(:first-child) { max-width: min(60cqi, clamp(14em, 18cqi, 24em)); }
-@container md-grid (max-width: 485px) {
-  .mdtools { gap: 2px; padding-left: 9px; }
-  .mdtools button { height: 34px; min-width: 32px; padding-inline: 5px; }
-  .mdtools > button:first-of-type span { display: none; }
-}
-@container md-grid (max-width: 335px) {
-  .mdtools:has(.mdnav) > button span { display: none; }
-}
-@container md-grid (max-width: 245px) {
-  .mdtools:has(.mdnav) > span { display: none; }
-  .mdtools { justify-content: space-between; flex-wrap: wrap; }
-}
 @media (max-width: 640px) {
   .modal.mdtable-dialog { width: calc(100vw - 12px); }
 }

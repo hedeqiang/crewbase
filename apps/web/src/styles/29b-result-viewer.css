@@ -52,6 +52,10 @@
 .ds-toolbar, .ds-res-filter { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .ds-toolbar { flex-wrap: wrap; }
 .ds-res-acts { display: flex; align-items: center; gap: 3px; }
+@media (hover: hover) and (pointer: fine) {
+  .ds-res[data-preview] .ds-res-acts { transition: opacity var(--dur-hover) ease; }
+  .ds-res[data-preview]:not(:hover, :has(:focus-visible, [aria-haspopup="menu"][aria-expanded="true"])) .ds-res-acts { opacity: 0; pointer-events: none; }
+}
 .ds-res-acts .btn { height: 30px; min-width: 30px; padding: 0 7px; }
 .ds-vseg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--r-8); background: var(--sunken); }
 .ds-vseg button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 26px; padding: 0 9px; border-radius: var(--r-6); color: var(--text2); font-weight: 500; }

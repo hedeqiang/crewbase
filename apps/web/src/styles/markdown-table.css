@@ -1,5 +1,11 @@
 .mdgrid { max-width: 100%; min-width: 0; margin: 1em 0; border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-12); overflow: hidden; container: md-grid / inline-size; }
-.mdtools { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 4px 6px 4px 13px; font-size: var(--fs-12); color: var(--muted); border-bottom: 1px solid var(--border); user-select: none; }
+.mdtools { min-height: 44px; border-bottom: 1px solid var(--border); user-select: none; }
+/* Reserve no space for hover controls, including during lazy loading. */
+@media (hover: hover) and (pointer: fine) {
+  .mdgrid[data-inline] { position: relative; overflow: visible; }
+  .mdgrid[data-inline] .mdtable { border-radius: inherit; }
+  .mdgrid[data-inline] .mdtools { min-height: 0; height: 0; border: 0; }
+}
 .mdgrid .mdtable { margin: 0; border: none; border-radius: 0; max-height: min(65vh, 620px); overscroll-behavior-x: contain; scrollbar-width: thin; }
 .mdgrid .mdtable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .mdgrid .mdtable table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 100%; font-variant-numeric: tabular-nums; }

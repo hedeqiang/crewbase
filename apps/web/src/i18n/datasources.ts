@@ -371,7 +371,6 @@ export default [
   ["ds.res.explain", "执行计划", "EXPLAIN"],
   ["ds.res.oneRow", "1 行", "1 row"],
   ["ds.res.rows", "{n} 行", "{n} rows"],
-  ["ds.res.shape", "{rows} 行 · {cols} 列", "Rows {rows} · Columns {cols}"],
   ["ds.res.previewRows", "预览 {shown} / {n} 行", "Preview {shown} / {n} rows"],
   ["ds.res.trimmed", "聊天和 CSV 仅保留前 {shown} 行。要导出 {n} 行，请使用 export_file。", "Chat and CSV include only the first {shown} rows. Use export_file for all {n} rows."],
   ["ds.res.exportPreview", "导出预览的 {n} 行为 CSV", "Export {n} preview rows to CSV"],

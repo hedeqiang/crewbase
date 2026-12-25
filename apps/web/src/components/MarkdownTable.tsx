@@ -37,8 +37,8 @@ export default function MarkdownTable({ table, render, streaming }: { table: Tab
   );
   const grid = <div ref={viewport} className="mdtable" role="region" aria-label={size} tabIndex={0}>{contents}</div>;
   return (
-    <div className="mdgrid">
-      <Suspense fallback={<><div className="mdtools">{size}</div>{grid}</>}>
+    <div className="mdgrid" data-inline>
+      <Suspense fallback={<><div className="mdtools" aria-hidden />{grid}</>}>
         <TableTools table={table} viewport={viewport} size={size} grid={grid}>{contents}</TableTools>
       </Suspense>
     </div>

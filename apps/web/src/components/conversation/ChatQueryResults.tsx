@@ -56,7 +56,7 @@ export function ChatQueryResults({ cards, defaultQuestion }: {
         {!open && (
           <>
             {source && <span className="ds-turn-source" title={source}>{source}</span>}
-            {count === 1 && <span className="ds-res-pill">{resultRowsLabel(first)}</span>}
+            {count === 1 && first.rows.length < first.rowCount && <span className="ds-res-pill">{resultRowsLabel(first)}</span>}
             {truncated > 0 && <span className="ds-res-pill warn">{count === 1 ? t("ds.res.truncated") : t("ds.res.truncatedCount", { n: truncated })}</span>}
           </>
         )}

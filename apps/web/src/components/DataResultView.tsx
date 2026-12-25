@@ -102,14 +102,14 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
   });
 
   return (
-    <div className="ds-res">
+    <div className="ds-res" data-preview={preview || undefined}>
       <div className="ds-res-meta">
         {!preview && <DriverBadge driver={res.driver} size="sm" />}
         <b title={res.datasourceName}>{res.datasourceName}</b>
         {(res.project || res.database) && <span className="mono ds-res-target" title={res.project || res.database}>{res.project || res.database}</span>}
         {res.index && <span className="mono" title={res.index}>{res.index}</span>}
         {view === "logs" && logs?.day && <span>{logs.day} {logs.zone}</span>}
-        {(view !== "logs" || res.rows.length < res.rowCount) && <span>{resultRowsLabel(res)}</span>}
+        {((!preview && view !== "logs") || res.rows.length < res.rowCount) && <span>{resultRowsLabel(res)}</span>}
         {!!res.totalHits && res.totalHits > res.rowCount && <span>{t("ds.res.totalHits", { n: res.totalHits })}</span>}
         {view !== "logs" && <span>{t("ds.res.elapsed", { ms: res.durationMs })}</span>}
         {res.truncated && <span className="ds-res-pill warn">{t("ds.res.truncated")}</span>}
@@ -179,11 +179,12 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
               )}
             </select>
           )}
-          <span aria-live="polite">
-            {filtered ? t("ds.res.matches", { rows: rows.length, total: res.rows.length })
-              : view === "logs" ? t("ds.res.entries", { n: rows.length })
-              : t("ds.res.shape", { rows: rows.length, cols: res.columns.length })}
-          </span>
+          {(filtered || view === "logs") && (
+            <span aria-live="polite">
+              {filtered ? t("ds.res.matches", { rows: rows.length, total: res.rows.length })
+                : t("ds.res.entries", { n: rows.length })}
+            </span>
+          )}
         </div>
       )}
       {view === "explain" ? (

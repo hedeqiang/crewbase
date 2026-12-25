@@ -15,15 +15,17 @@ export function fileTable(name?: string, text?: string) {
 
 /** CSV cells are literal text. Only spreadsheet copies normalize line breaks
  * and guard against formula injection. Source copies preserve the input. */
-export function PreviewCopy({ text, table }: { text: string; table?: Table }) {
+export function PreviewCopy({ text, table, compact }: { text: string; table?: Table; compact?: boolean }) {
   const { copied, copy } = useCopy();
+  const label = t(copied ? "msg.copied" : table ? "msg.copyTable" : "msg.copy");
   return (
-    <button type="button" className="btn sm" title={table ? t("msg.copyRows", { n: table.rows.length - 1 }) : undefined} onClick={() => {
+    <button type="button" className={compact ? "ix" : "btn sm"} aria-label={label}
+      title={table && !copied ? t("msg.copyRows", { n: table.rows.length - 1 }) : label} onClick={() => {
       const value = table ? tableTSV(table.rows[0], table.rows.slice(1)) : text;
       void copy(value).then((ok) => ok || toast(t("msg.copyFailed")));
     }}>
       {copied ? <Check size={14} /> : <Copy size={14} />}
-      <span aria-live="polite">{t(copied ? "msg.copied" : table ? "msg.copyTable" : "msg.copy")}</span>
+      <span className={compact ? "sr-only" : undefined} aria-live="polite">{label}</span>
     </button>
   );
 }
