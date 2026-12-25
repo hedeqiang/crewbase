@@ -1,10 +1,16 @@
 import { useMemo } from "react";
-import { refString, type ModelRef } from "../api";
+import { refString, type AgentView, type ModelRef } from "../api";
 import { GPT_PREFERENCE, allModels } from "../format";
 import { teamMode, useStore } from "../store";
+import type { Starter, TemplatePlan } from "../lib/agentTemplates";
 import { COLORS } from "./Avatar";
 
+export type SetupTarget = Pick<AgentView, "id" | "session" | "workspace" | "team">;
+
 export interface Draft {
+  editing?: boolean;
+  starter?: Starter;
+  pending?: { target: SetupTarget; plan: TemplatePlan; error: string };
   name: string;
   role: string;
   desc: string;

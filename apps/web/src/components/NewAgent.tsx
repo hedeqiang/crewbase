@@ -2,27 +2,39 @@ import { reducedMotion } from "../lib/motion";
 import "../styles/08g-new-agent.css";
 import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { leaveTo } from "../router";
-import { Check, ChevronDown, Clock, FileUp, Folder, FolderOpen, Plus, RefreshCw, Search, Shield } from "lucide-react";
-import { API, desktop, refString, type ModelRef } from "../api";
+import { Check, ChevronDown, Clock, ArrowLeft, Folder, FolderOpen, RefreshCw, Search, Shield } from "lucide-react";
+import { API, DEFAULT_TEAM, desktop, refString, teamOf, type ModelRef } from "../api";
 import { isComposing } from "../ime";
 import { ImportRoleDialog } from "./ImportRole";
 import { t, type Key } from "../i18n";
 import { allModels, effortLabel, findModel, quotaWarning, localAgentLabel, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
-import { openSession, refreshAgents, refreshSessions, setState, toast, useFolders, useStore, currentTeam, teamMode } from "../store";
-import { AvatarRaw, LookAvatar } from "./Avatar";
+import { openSession, refreshAgents, refreshSessions, setState, toast, useFolders, useStore, currentTeam, teamMode, refreshSchedules } from "../store";
+import { LookAvatar } from "./Avatar";
 import { AvatarEditor, RandomLookButton } from "./AvatarEditor";
 import { Popover, useMenu } from "./Popover";
 import { ProviderMark } from "./ProviderMark";
 import { effortsFor } from "./ModelPicker";
-import { emptyDraft, usePreferredModel, type Draft } from "./agentDraft";
+import { emptyDraft, usePreferredModel, type Draft, type SetupTarget } from "./agentDraft";
 import { DirBrowser } from "./conversation/composerParts";
 import { dirName, recentDirs, rememberDir, shortPath } from "./conversation/util";
 import { errMsg } from "../lib/errors";
 
 export { emptyDraft, usePreferredModel, type Draft };
 
-import { TEMPLATES, TEMPLATE_CATS, type TemplateCat } from "../lib/agentTemplates";
+import { TEMPLATES, describeTemplate, starterFor, templatePlan, installPlan, type TemplateCat, type AgentTemplate, type TemplatePlan } from "../lib/agentTemplates";
+import { TemplateDetails, TemplateMarket } from "./TemplateMarket";
+import { connectorsFor, useConnectors } from "./AgentConnectors";
 export { TEMPLATES, TEMPLATE_CATS, type TemplateCat, type TemplateKey } from "../lib/agentTemplates";
+
+export function templateDraft(x: AgentTemplate): Partial<Draft> {
+  const recipe = describeTemplate(x, t);
+  return {
+    name: recipe.name, role: recipe.role, desc: recipe.instructions,
+    color: x.color, shape: x.shape, face: x.face, avatar: "", vendor: "",
+    mode: teamMode("sandbox"), editing: true,
+    starter: starterFor(recipe, currentTeam() ?? DEFAULT_TEAM),
+  };
+}
 
 /** Three templates of an area ("" = all) starting at page*3, wrapping around. */
 export function templatePage(page: number, cat: TemplateCat | "" = "") {
@@ -60,36 +72,30 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
   const [mq, setMq] = useState("");
   const folderM = useMenu();
   const [newFolder, setNewFolder] = useState("");
-  // which start the form came from ("" = blank, null = edited by hand)
-  // a template chosen before this page opened (the welcome page) is the
-  // one already in the form: recognise it by its name, colour and shape
-  const [picked, setPicked] = useState<string | null>(() => {
-    const x = TEMPLATES.find((tp) => tp.color === f.color && tp.shape === f.shape && t(`tpl.${tp.key}.name` as Key) === f.name);
-    return x ? x.key : f.name ? null : "";
-  });
-  // Also reveal a template preselected on the welcome page.
-  const pickedRef = useRef<HTMLButtonElement>(null);
+  const [browsing, setBrowsing] = useState(!f.editing);
+  const [query, setQuery] = useState("");
+  const [cat, setCat] = useState<TemplateCat | "">("");
+  const gallery = useRef<HTMLDivElement>(null);
+  const scroll = useRef(0);
   useLayoutEffect(() => {
-    pickedRef.current?.scrollIntoView({ block: "nearest", inline: "center" });
-  }, [picked]);
-  const pickTemplate = (x: (typeof TEMPLATES)[number]) => {
-    setErr(false);
-    setPicked(x.key);
-    set({
-      name: t(`tpl.${x.key}.name` as Key),
-      desc: t(`tpl.${x.key}.${x.instr ? "instr" : "desc"}` as Key),
-      role: t(`tpl.${x.key}.role` as Key),
-      color: x.color,
-      shape: x.shape,
-      face: x.face,
-      mode: teamMode(x.mode),
-    });
-    nameRef.current?.focus();
+    if (browsing && gallery.current) gallery.current.scrollTop = scroll.current;
+  }, [browsing]);
+  const team = useStore((s) => s.team);
+  const selected = TEMPLATES.find((x) => x.key === f.starter?.key);
+  const recipe = selected && describeTemplate(selected, t);
+  // Never transfer connector grants or a scheduled run between teams.
+  const choice = f.starter?.team === team ? f.starter : recipe && starterFor(recipe, team);
+  const partial = f.pending;
+  const edit = () => {
+    scroll.current = gallery.current?.scrollTop ?? 0;
+    setBrowsing(false);
   };
-  const pickBlank = () => {
-    setPicked("");
-    setDraft({ ...emptyDraft(), folder: f.folder, model: f.model, effort: f.effort, localAgent: f.localAgent });
-    nameRef.current?.focus();
+  const pick = (x?: AgentTemplate) => {
+    setErr(false);
+    const { folder, model, effort, localAgent, sharedWorkspace } = f;
+    setDraft({ ...emptyDraft(), folder, model, effort, localAgent, sharedWorkspace,
+      editing: true, ...(x && templateDraft(x)), mode: teamMode(f.mode) });
+    edit();
   };
   const modeM = useMenu();
   const all = useMemo(() => allModels(models), [models]);
@@ -152,6 +158,11 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
     return availLocal.filter((la) => !q || [la.id, la.name, la.binary].some((x) => x?.toLowerCase().includes(q)));
   }, [availLocal, mq]);
   const effectiveLocal = f.localAgent || (!primary ? availLocal[0]?.id ?? "" : "");
+  const desktopSetup = manage && !effectiveLocal;
+  const setup = !desktopSetup ? "inline" : f.sharedWorkspace.trim() ? "shared" : "private";
+  const allConnectors = useConnectors(!!recipe && !browsing && desktopSetup);
+  const connectors = allConnectors && connectorsFor(allConnectors, { team, id: "" });
+  const invalidTime = desktopSetup && choice?.run && !/^([01]\d|2[0-3]):[0-5]\d$/.test(choice.time);
   const liveModel: ModelRef | null = effectiveLocal ? { provider: "local", model: effectiveLocal } : primary;
   const wsM = useMenu();
   const [wsBrowse, setWsBrowse] = useState(false);
@@ -164,8 +175,42 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
     return refs;
   };
 
+  const finish = async (session: string) => {
+    setDraft(emptyDraft());
+    await Promise.allSettled([refreshAgents(), refreshSessions()]);
+    openSession(session);
+  };
+  const configure = async ({ id, session, workspace, team: targetTeam }: SetupTarget, plan: TemplatePlan, retry = false) => {
+    try {
+      if (retry) {
+        // A resumed draft must not install skills into a different workspace.
+        const current = await API.agent(id);
+        if (current.session !== session || current.workspace !== workspace || teamOf(current) !== (targetTeam || DEFAULT_TEAM)) {
+          throw new Error(t("tm.changed"));
+        }
+      }
+      await installPlan(API, id, plan, retry);
+      if (plan.routine) refreshSchedules();
+      return true;
+    } catch (error) {
+      const target = { id, session, workspace, team: targetTeam };
+      setDraft({ ...emptyDraft(), pending: { target, plan, error: errMsg(error) } });
+      await Promise.allSettled([refreshAgents(), refreshSessions()]);
+      return false;
+    }
+  };
+  const retry = async () => {
+    if (!partial || busy) return;
+    setBusy(true);
+    try {
+      if (await configure(partial.target, partial.plan, true)) await finish(partial.target.session);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const create = async () => {
-    if (busy) return;
+    if (busy || invalidTime || partial) return;
     const name = f.name.trim();
     if (!name) {
       // said once, at the field (no toast on top of it)
@@ -177,10 +222,12 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
     setBusy(true);
     try {
       const refs = effectiveLocal ? [] : modelRefs();
+      const plan = recipe && choice && templatePlan(recipe, choice, setup, f.desc, t);
+      const allowed = desktopSetup ? choice?.connectors.filter((name) => connectors?.some((c) => c.name === name)) : [];
       const a = await API.createAgent({
         name,
         role: f.role.trim() || undefined,
-        instructions: f.desc.trim() || undefined,
+        instructions: (plan?.instructions ?? f.desc.trim()) || undefined,
         mode: f.mode,
         color: f.color,
         shape: f.shape,
@@ -192,14 +239,14 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
         team: currentTeam(),
         localAgent: effectiveLocal || undefined,
         modelRefs: refs.length ? refs : undefined,
-        template: picked || undefined,
+        template: recipe?.key,
+        ...(recipe && { connectors: allowed ?? [] }),
         greet: !effectiveLocal,
       });
       if (f.sharedWorkspace.trim() && (a.projectRoot || a.workspace)) rememberDir(a.projectRoot || a.workspace);
+      if (plan && !await configure(a, plan)) return;
       toast(t("na.created", { name }));
-      setDraft(emptyDraft());
-      await Promise.allSettled([refreshAgents(), refreshSessions()]);
-      openSession(a.session);
+      await finish(a.session);
     } catch (e) {
       toast(t("na.failed", { error: errMsg(e) }), "error");
     } finally {
@@ -209,172 +256,168 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
 
   return (
     <section className="main">
-      <div className="na">
-        <div className="na-grid">
-          {/* left: where to start — blank or a template; picking one fills the form */}
-          <aside className="na-side" aria-label={t("na.startFrom")}>
-            <div className="na-sideh">{t("na.startFrom")}</div>
-            <button type="button" className="tpl" aria-pressed={picked === ""} ref={picked === "" ? pickedRef : undefined} onClick={pickBlank}>
-              <span className="tplblank">
-                <Plus size={18} />
-              </span>
-              <span className="g">
-                <b>{t("na.blank")}</b>
-                <span>{t("na.blankDesc")}</span>
-              </span>
-            </button>
-            {TEMPLATE_CATS.map((c) => (
-              <div className="tplgrp" key={c}>
-                <div className="tplcat">{t(`tplcat.${c}` as Key)}</div>
-                {TEMPLATES.filter((x) => x.cat === c).map((x) => (
-                  <button key={x.key} type="button" className="tpl" aria-pressed={picked === x.key} ref={picked === x.key ? pickedRef : undefined} onClick={() => pickTemplate(x)}>
-                    <AvatarRaw color={x.color} shape={x.shape} face={x.face} size={34} name={t(`tpl.${x.key}.name` as Key)} />
-                    <span className="g">
-                      <b>{t(`tpl.${x.key}.name` as Key)}</b>
-                      <span>{t(`tpl.${x.key}.desc` as Key)}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ))}
-            <button type="button" className="tpl imp" onClick={() => setImporting(true)}>
-              <span className="tplblank">
-                <FileUp size={16} />
-              </span>
-              <span className="g">
-                <b>{t("ir.title")}</b>
-                <span>{t("ir.entryDesc")}</span>
-              </span>
-            </button>
-          </aside>
-
-          {/* right: the agent */}
-          <div className="na-main">
-            {/* who it is first: the avatar (click to change its look) beside
-                its name and role; the look picker comes up only when asked */}
-            <div className="na-card na-who">
-              <div className="na-avwrap">
-                <button
-                  type="button"
-                  className="na-heroav"
-                  ref={lookM.ref}
-                  title={t("na.changeLook")}
-                  aria-label={t("na.changeLook")}
-                  aria-haspopup="dialog"
-                  aria-expanded={lookM.open}
-                  onClick={lookM.toggle}
-                >
-                  <LookAvatar key={f.color + f.shape + f.face + f.avatar + f.vendor} look={f} model={liveModel} size={64} name={f.name} />
-                </button>
-                <RandomLookButton look={f} onChange={set} compact />
-              </div>
-              <div className="na-two">
-                <div>
-                  <label className="fl" htmlFor="naName">
-                    {t("na.name")} <i>*</i>
-                  </label>
-                  <input
-                    ref={nameRef}
-                    id="naName"
-                    autoFocus
-                    className={"fi" + (err ? " bad" : "")}
-                    value={f.name}
-                    maxLength={24}
-                    autoComplete="off"
-                    placeholder={t("na.namePh")}
-                    onChange={(e) => {
-                      set({ name: e.target.value });
-                      if (e.target.value.trim()) setErr(false);
-                    }}
-                    onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && create()}
-                  />
-                  {err && !f.name.trim() && <div className="ferr">{t("na.needName")}</div>}
-                </div>
-                <div>
-                  <label className="fl" htmlFor="naRole">
-                    {t("na.role")}
-                  </label>
-                  <input id="naRole" className="fi" value={f.role} maxLength={16} placeholder={t("na.rolePh")} onChange={(e) => set({ role: e.target.value })} />
-                </div>
-              </div>
-            </div>
-            <Popover anchor={lookM.anchor} open={lookM.open} onClose={lookM.close} width={360} className="na-lookpop">
-              <AvatarEditor look={f} name={f.name} live={liveModel} onChange={set} />
-            </Popover>
-
-            <div className="na-card rows">
-              <button type="button" className="rowsel" ref={modelM.ref} onClick={modelM.toggle} aria-haspopup="menu">
-                <span>{t("na.model")}</span>
-                <span className="v">
-                  {effectiveLocal ? (
-                    <>
-                      <ProviderMark provider="local" model={effectiveLocal} />
-                      {localAgentLabel(effectiveLocal)}
-                      <i>· {t("la.badge")}</i>
-                    </>
-                  ) : primary ? (
-                    <>
-                      <ProviderMark provider={primary.provider} model={primary.model} />
-                      {shortModel(models, primary)}
-                      <i>· {effortLabel(f.effort) || t("effort.default")}</i>
-                    </>
-                  ) : (
-                    <i>{t("na.modelNone")}</i>
-                  )}
-                  <ChevronDown size={14} />
-                </span>
-              </button>
-              {!effectiveLocal && (
-                <div className="rowhint">
-                  {backup ? (
-                    <>
-                      <ProviderMark provider={backup.provider} model={backup.model} size={12} />
-                      <span className="ml">{t("na.backup", { model: backups.map((b) => shortModel(models, b)).join(" → ") })}</span>
-                    </>
-                  ) : (
-                    t(primary ? "na.noBackup" : "na.needsModel")
-                  )}
-                </div>
-              )}
-              <button type="button" className="rowsel" ref={modeM.ref} onClick={modeM.toggle} aria-haspopup="menu">
-                <span>{t("na.mode")}</span>
-                <span className="v">
-                  <Shield size={15} />
-                  {modeLabel(f.mode)}
-                  <ChevronDown size={14} />
-                </span>
-              </button>
-              {manage && (
-                <button type="button" className="rowsel" ref={wsM.ref} onClick={() => { setWsBrowse(false); wsM.toggle(); }} aria-haspopup="menu">
-                  <span>{t("na.workspace")}</span>
-                  <span className="v" title={f.sharedWorkspace || undefined}>
-                    <FolderOpen size={15} />
-                    {f.sharedWorkspace.trim() ? dirName(f.sharedWorkspace.trim(), true) : <i>{t("dir.default")}</i>}
-                    <ChevronDown size={14} />
-                  </span>
-                </button>
-              )}
-              <button type="button" className="rowsel" ref={folderM.ref} onClick={folderM.toggle} aria-haspopup="menu">
-                <span>{t("na.folder")}</span>
-                <span className="v">
-                  <Folder size={15} />
-                  {f.folder.trim() || <i>{t("na.noFolder")}</i>}
-                  <ChevronDown size={14} />
-                </span>
-              </button>
-            </div>
-
-            <div className="na-acts">
-              <button className="btn" type="button" onClick={() => leaveTo("chat")}>
-                {t("common.cancel")}
-              </button>
-              <button className="btn pri" type="button" disabled={busy} onClick={create}>
-                {busy ? t("na.creating") : t("na.create")}
-              </button>
+      {browsing && !partial && (
+        <div className="na tm-scroll" ref={gallery}>
+          <TemplateMarket pick={pick} query={query} setQuery={setQuery} cat={cat} setCat={setCat}
+            importFile={manage ? () => setImporting(true) : undefined} resume={f.editing ? edit : undefined} />
+        </div>
+      )}
+      {partial && (
+        <div className="na tm-scroll">
+          <div className="na-card tm-partial" role="alert">
+            <h2>{t("tm.partial")}</h2>
+            <p>{partial.error}</p>
+            <div className="tm-actions">
+              <button className="btn" disabled={busy} onClick={() => void finish(partial.target.session)}>{t("tm.open")}</button>
+              <button className="btn pri" disabled={busy} onClick={retry}>{t("tm.retry")}</button>
             </div>
           </div>
         </div>
-      </div>
+      )}
+      {!browsing && !partial && (
+        <div className="na tm-scroll">
+          <fieldset className="tm-editor" disabled={busy}>
+            <div className="tm-head">
+              <button type="button" className="tm-back" onClick={() => setBrowsing(true)}><ArrowLeft size={16} />{t("tm.back")}</button>
+              <div className="tm-actions">
+                <button className="btn" type="button" onClick={() => leaveTo("chat")}>{t("common.cancel")}</button>
+                <button className="btn pri" type="button" disabled={busy || invalidTime} onClick={create}>
+                  {busy ? t("na.creating") : t("na.create")}
+                </button>
+              </div>
+            </div>
+            <div className={"na-grid" + (recipe ? "" : " tm-blank")}>
+              {recipe && choice && (
+                <TemplateDetails x={recipe} choice={choice} update={(patch) => set({ starter: { ...choice, ...patch } })}
+                  desktop={desktopSetup} local={!!effectiveLocal} inline={setup !== "private"} connectors={connectors} />
+              )}
+              <div className="na-main">
+                <h2>{t(recipe ? "tm.edit" : "tm.custom")}</h2>
+                {!recipe && <p>{t("tm.blankDescription")}</p>}
+                {/* who it is first: the avatar (click to change its look) beside
+                    its name and role; the look picker comes up only when asked */}
+                <div className="na-card na-who">
+                  <div className="na-avwrap">
+                    <button
+                      type="button"
+                      className="na-heroav"
+                      ref={lookM.ref}
+                      title={t("na.changeLook")}
+                      aria-label={t("na.changeLook")}
+                      aria-haspopup="dialog"
+                      aria-expanded={lookM.open}
+                      onClick={lookM.toggle}
+                    >
+                      <LookAvatar key={f.color + f.shape + f.face + f.avatar + f.vendor} look={f} model={liveModel} size={64} name={f.name} />
+                    </button>
+                    <RandomLookButton look={f} onChange={set} compact />
+                  </div>
+                  <div className="na-two">
+                    <div>
+                      <label className="fl" htmlFor="naName">
+                        {t("na.name")} <i>*</i>
+                      </label>
+                      <input
+                        ref={nameRef}
+                        id="naName"
+                        autoFocus={!recipe}
+                        className={"fi" + (err ? " bad" : "")}
+                        value={f.name}
+                        maxLength={24}
+                        autoComplete="off"
+                        placeholder={t("na.namePh")}
+                        onChange={(e) => {
+                          set({ name: e.target.value });
+                          if (e.target.value.trim()) setErr(false);
+                        }}
+                        onKeyDown={(e) => !isComposing(e) && e.key === "Enter" && create()}
+                      />
+                      {err && !f.name.trim() && <div className="ferr">{t("na.needName")}</div>}
+                    </div>
+                    <div>
+                      <label className="fl" htmlFor="naRole">
+                        {t("na.role")}
+                      </label>
+                      <input id="naRole" className="fi" value={f.role} maxLength={16} placeholder={t("na.rolePh")} onChange={(e) => set({ role: e.target.value })} />
+                    </div>
+                  </div>
+                </div>
+                <Popover anchor={lookM.anchor} open={lookM.open} onClose={lookM.close} width={360} className="na-lookpop">
+                  <AvatarEditor look={f} name={f.name} live={liveModel} onChange={set} />
+                </Popover>
+
+                <div className="na-card tm-instructions">
+                  <label className="fl" htmlFor="naInstructions">{t("tm.instructions")}</label>
+                  <textarea className="fi" id="naInstructions" rows={recipe ? 8 : 5} value={f.desc}
+                    placeholder={t("tm.placeholder")} onChange={(e) => set({ desc: e.target.value })} />
+                </div>
+                <div className="na-card rows">
+                  <button type="button" className="rowsel" ref={modelM.ref} onClick={modelM.toggle} aria-haspopup="menu">
+                    <span>{t("na.model")}</span>
+                    <span className="v">
+                      {effectiveLocal ? (
+                        <>
+                          <ProviderMark provider="local" model={effectiveLocal} />
+                          {localAgentLabel(effectiveLocal)}
+                          <i>· {t("la.badge")}</i>
+                        </>
+                      ) : primary ? (
+                        <>
+                          <ProviderMark provider={primary.provider} model={primary.model} />
+                          {shortModel(models, primary)}
+                          <i>· {effortLabel(f.effort) || t("effort.default")}</i>
+                        </>
+                      ) : (
+                        <i>{t("na.modelNone")}</i>
+                      )}
+                      <ChevronDown size={14} />
+                    </span>
+                  </button>
+                  {!effectiveLocal && (
+                    <div className="rowhint">
+                      {backup ? (
+                        <>
+                          <ProviderMark provider={backup.provider} model={backup.model} size={12} />
+                          <span className="ml">{t("na.backup", { model: backups.map((b) => shortModel(models, b)).join(" → ") })}</span>
+                        </>
+                      ) : (
+                        t(primary ? "na.noBackup" : "na.needsModel")
+                      )}
+                    </div>
+                  )}
+                  <button type="button" className="rowsel" ref={modeM.ref} onClick={modeM.toggle} aria-haspopup="menu">
+                    <span>{t("na.mode")}</span>
+                    <span className="v">
+                      <Shield size={15} />
+                      {modeLabel(f.mode)}
+                      <ChevronDown size={14} />
+                    </span>
+                  </button>
+                  {manage && (
+                    <button type="button" className="rowsel" ref={wsM.ref} onClick={() => { setWsBrowse(false); wsM.toggle(); }} aria-haspopup="menu">
+                      <span>{t("na.workspace")}</span>
+                      <span className="v" title={f.sharedWorkspace || undefined}>
+                        <FolderOpen size={15} />
+                        {f.sharedWorkspace.trim() ? dirName(f.sharedWorkspace.trim(), true) : <i>{t("dir.default")}</i>}
+                        <ChevronDown size={14} />
+                      </span>
+                    </button>
+                  )}
+                  <button type="button" className="rowsel" ref={folderM.ref} onClick={folderM.toggle} aria-haspopup="menu">
+                    <span>{t("na.folder")}</span>
+                    <span className="v">
+                      <Folder size={15} />
+                      {f.folder.trim() || <i>{t("na.noFolder")}</i>}
+                      <ChevronDown size={14} />
+                    </span>
+                  </button>
+                </div>
+
+              </div>
+            </div>
+          </fieldset>
+        </div>
+      )}
       <Popover
         anchor={wsM.anchor}
         open={wsM.open}
@@ -553,7 +596,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
             onClick={() => {
               set({
                 localAgent: la.id,
-                ...(picked === "" && !f.avatar ? { avatar: "vendor", vendor: "" } : {}),
+                ...(!recipe && !f.avatar ? { avatar: "vendor", vendor: "" } : {}),
               });
               modelM.close();
             }}

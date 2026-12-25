@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { openSettings, setState, toast, toastError, useStore } from "../store";
 
 /** Connectors whose scope reaches agent (global, its team or itself). */
-export function connectorsFor(all: ConnectorInfo[], agent: AgentView): ConnectorInfo[] {
+export function connectorsFor(all: ConnectorInfo[], agent: Pick<AgentView, "team" | "id">): ConnectorInfo[] {
   const team = "team:" + teamOf(agent);
   return all.filter((c) => !c.scope || c.scope === "global" || c.scope === team || c.scope === agent.id);
 }
@@ -24,15 +24,18 @@ export function nextConnectors(agent: AgentView, reach: ConnectorInfo[], name: s
   return on ? [...new Set([...cur, name])] : cur.filter((n) => n !== name);
 }
 
-export function useConnectors(): ConnectorInfo[] | null {
+export function useConnectors(enabled = true): ConnectorInfo[] | null {
   const tick = useStore((s) => s.mcpTick);
   const [list, setList] = useState<ConnectorInfo[] | null>(null);
   useEffect(() => {
+    if (!enabled) return;
+    let live = true;
     API.connectors().then(
-      (r) => setList(r.connectors ?? []),
-      () => setList((x) => x ?? []),
+      (r) => live && setList(r.connectors ?? []),
+      () => live && setList([]),
     );
-  }, [tick]);
+    return () => { live = false; };
+  }, [tick, enabled]);
   return list;
 }
 

@@ -4,10 +4,10 @@ import { Check, KeyRound, Loader2, MessageSquare, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { modelKind } from "../format";
 import { t, type Key } from "../i18n";
-import { newChat, openConnect, openNewAgent, openSettings, useStore, teamMode } from "../store";
+import { newChat, openConnect, openNewAgent, openSettings, useStore } from "../store";
 import { AvatarRaw } from "./Avatar";
 import { Logo } from "./Logo";
-import { ShuffleButton, TEMPLATES, TEMPLATE_CATS, templatePage, type Draft, type TemplateCat } from "./NewAgent";
+import { templateDraft, ShuffleButton, TEMPLATES, TEMPLATE_CATS, templatePage, type Draft, type TemplateCat } from "./NewAgent";
 import { ProviderMark } from "./ProviderMark";
 
 /** Shown in the main area when there is no conversation open. With no
@@ -54,15 +54,7 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
 
   const start = (key: (typeof TEMPLATES)[number]["key"]) => {
     const x = TEMPLATES.find((tp) => tp.key === key)!;
-    onTemplate({
-      name: t(`tpl.${key}.name` as Key),
-      desc: t(`tpl.${key}.${x.instr ? "instr" : "desc"}` as Key),
-      role: t(`tpl.${key}.role` as Key),
-      color: x.color,
-      shape: x.shape,
-      face: x.face,
-      mode: teamMode(x.mode),
-    });
+    onTemplate(templateDraft(x));
     openNewAgent();
   };
 
@@ -203,7 +195,7 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
       </div>
 
       <div className="wacts">
-        <button className="btn pri wnew" type="button" onClick={() => openNewAgent()}>
+        <button className="btn pri wnew" type="button" onClick={() => { onTemplate({ editing: true }); openNewAgent(); }}>
           <Plus size={15} />
           {t("wel.blank")}
         </button>

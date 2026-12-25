@@ -37,9 +37,6 @@
 .bgsub { display: block; font-size: var(--fs-12); padding: 0 12px 9px 42px; }
 
 /* template areas */
-.tplgrp { display: flex; flex-direction: column; gap: 2px; }
-.tplcat { font-size: var(--fs-11); font-weight: 600; color: var(--muted); letter-spacing: .04em; padding: 10px 8px 4px; }
-.tplgrp:first-of-type .tplcat { padding-top: 4px; }
 .wcats { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin: -2px 0 2px; }
 .wcat { font-size: var(--fs-12); padding: 4px 12px; border-radius: var(--r-pill); border: 1px solid var(--border); background: var(--surface); color: var(--text2); }
 .wcat:hover { background: var(--hover); }
