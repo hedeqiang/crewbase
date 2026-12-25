@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import { Ellipsis } from "lucide-react";
+import { MoreActions } from "../../lib/icons";
 import { t } from "../../i18n";
 import { Popover, useMenu } from "../Popover";
 
@@ -20,7 +20,7 @@ export function ReplyMenu({ children }: { children: ReactNode }) {
         aria-expanded={menu.open}
         onClick={menu.toggle}
       >
-        <Ellipsis size={18} />
+        <MoreActions size={18} />
       </button>
       <Popover anchor={menu.anchor} open={menu.open} onClose={menu.close} placement="top">
         <CloseMenu.Provider value={menu.close}>{children}</CloseMenu.Provider>

@@ -64,11 +64,11 @@
 .ds-loading { grid-column: 1 / -1; min-height: 120px; display: grid; place-items: center; font-size: var(--fs-13); color: var(--muted); }
 /* Reserve the same extent for every preview in a group. Even the last
    reply in a bottom-aligned feed keeps its navigation in place. */
-.ds-turn-cards.multi .ds-turn-body > :is(.ds-res, .ds-loading) { height: clamp(292px, 44dvh, 354px); }
+.ds-turn-cards.multi .ds-turn-body > :is(.ds-res, .ds-loading) { height: clamp(356px, 46dvh, 400px); }
 @container ds-results (max-width: 420px) {
   .ds-turn-toggle { grid-column: 1 / 3; flex-wrap: wrap; gap: 4px 6px; padding: 8px 10px; }
   .ds-turn-source { order: 1; width: 100%; padding-left: 30px; }
-  .ds-turn-cards.multi .ds-turn-body > :is(.ds-res, .ds-loading) { height: clamp(308px, 51dvh, 430px); }
+  .ds-turn-cards.multi .ds-turn-body > :is(.ds-res, .ds-loading) { height: clamp(398px, 54dvh, 468px); }
 }
 
 .modal.ds-modal { width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 48px - var(--modal-top, 0px)); display: flex; flex-direction: column; overflow: hidden; }

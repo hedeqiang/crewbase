@@ -6,6 +6,7 @@ import { t } from "../i18n";
 import { isLogResult, resultRowsLabel, resultWarning } from "../lib/dataResults";
 import { filterLogs, projectLogs } from "../lib/logEntries";
 import { chartMetrics } from "../lib/resultCharts";
+import { jsonSelection } from "../lib/resultJSON";
 import { clearFilters, hasResultFilters, numericColumns, selectRows } from "../lib/resultRows";
 import { Dialog, DialogTitle } from "./Dialog";
 import { DriverBadge } from "./DriverBadge";
@@ -85,8 +86,14 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
     return selectRows(source, { filter, sortCol, ascending }, numeric);
   }, [res.rows, logs, filter, level, httpClass, issuesOnly, trace, sortCol, ascending, numeric]);
   const filtered = hasResultFilters(options);
+  const json = view === "json" ? jsonSelection(res.columns, rows, logs, options.includeMetadata) : undefined;
   const limit = preview && (view === "table" || view === "logs") && rows.length > PREVIEW_ROWS;
   const visible = limit && !expanded ? rows.slice(0, PREVIEW_ROWS) : rows;
+  const more = limit && (
+    <button type="button" className="btn sm ghost" aria-expanded={expanded} onClick={() => change({ expanded: !expanded })}>
+      {expanded ? t("ds.res.showLess", { n: PREVIEW_ROWS }) : t("ds.res.showAll", { n: rows.length })}
+    </button>
+  );
   const available = views.filter(({ name }) => {
     if (name === "logs") return logs;
     if (name === "chart") return metrics.length > 0;
@@ -134,7 +141,7 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
             </button>
           ))}
         </div>
-        <ResultActions res={res} rows={rows} state={state} defaultQuestion={defaultQuestion} onSavedVerified={onSavedVerified} />
+        <ResultActions res={res} rows={rows} state={state} json={json} defaultQuestion={defaultQuestion} onSavedVerified={onSavedVerified} />
       </div>
       {trace && (
         <div className="ds-focus-filter" role="status">
@@ -152,7 +159,13 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
         <div className="ds-res-filter">
           <label>
             <Search size={14} />
-            <input type="search" value={filter} aria-label={t("ds.res.filterPh")} placeholder={t("ds.res.filterPh")} onChange={(e) => change({ filter: e.target.value })} />
+            <input type="search" value={filter} aria-label={t("ds.res.filterPh")} placeholder={t("ds.res.filterPh")} onChange={(e) => change({ filter: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape" || !filter || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                e.stopPropagation();
+                change({ filter: "" });
+              }} />
           </label>
           {logs && logs.labelled > 0 && (logs.levels.length > 1 || logs.labelled < res.rows.length) && (
             <select value={level} aria-label={t("ds.res.logLevel")} onChange={(e) => change({ level: e.target.value })}>
@@ -184,17 +197,11 @@ export function ResultPanel({ res, preview = false, state, defaultQuestion, onSa
       ) : view === "logs" && logs ? (
         <ResultLogs res={res} rows={visible} logs={logs} state={state} />
       ) : view === "table" ? (
-        <ResultTable res={res} rows={visible} numeric={numeric} state={state} />
+        <ResultTable res={res} rows={visible} numeric={numeric} state={state} more={more} />
       ) : (
-        <ResultPages res={res} rows={rows} metrics={metrics} state={state} logs={logs} />
+        <ResultPages res={res} rows={rows} metrics={metrics} state={state} json={json} />
       )}
-      {limit && (
-        <div className="ds-res-more">
-          <button type="button" className="btn sm ghost" aria-expanded={expanded} onClick={() => change({ expanded: !expanded })}>
-            {expanded ? t("ds.res.showLess", { n: PREVIEW_ROWS }) : t("ds.res.showAll", { n: rows.length })}
-          </button>
-        </div>
-      )}
+      {view === "logs" && more && <div className="ds-res-more">{more}</div>}
       {!!res.warnings?.length && <div className="ds-warnbox">{res.warnings.map(resultWarning).join(" · ")}</div>}
     </div>
   );

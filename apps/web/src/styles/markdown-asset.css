@@ -1,0 +1,10 @@
+.mdremote, .mdphoto { display: inline-flex; gap: 8px; align-items: center; max-width: 100%; vertical-align: middle; overflow-wrap: anywhere; }
+.mdremote { flex-wrap: wrap; padding-block: 3px; }
+.mdremote button { font-size: var(--fs-13); padding: 5px 9px; border: 1px solid var(--border); border-radius: var(--r-8); background: var(--raised); color: var(--text2); }
+.mdremote button:hover { background: var(--hover); color: var(--text); }
+.mdphoto { display: flex; width: fit-content; flex-direction: column; margin: 6px 0; gap: 4px; font-size: var(--fs-12); color: var(--muted); }
+.mdphoto .mdzoom { max-width: 100%; border-radius: var(--r-12); overflow: hidden; background: var(--sunken); cursor: zoom-in; }
+.mdzoom img { display: block; width: 100%; min-height: 32px; max-height: min(52vh, 440px); object-fit: contain; }
+.mdimg { display: inline-flex; max-width: 100%; overflow-wrap: anywhere; align-items: center; gap: 4px; }
+.mdimg svg { flex: none; }
+.linkbtn.mdfile { font: inherit; text-align: inherit; overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 3px; }

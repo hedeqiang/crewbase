@@ -22,11 +22,19 @@ export async function copyText(text: string): Promise<boolean> {
     ta.style.opacity = "0";
     const active = document.activeElement as HTMLElement | null;
     document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    ta.remove();
-    active?.focus?.();
-    return ok;
+    const selection = window.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
+    try {
+      ta.select();
+      return document.execCommand("copy");
+    } finally {
+      ta.remove();
+      active?.focus?.({ preventScroll: true });
+      if (selection && range && !(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) {
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+    }
   } catch {
     return false;
   }

@@ -8,7 +8,7 @@
 // block, and paragraphs whose single newlines are line breaks (chat style).
 // Inline: `code`, ***bold italic***, **bold** / __bold__, *italic* /
 // _italic_ (never inside snake_case), ~~strike~~, [links](url), <autolinks>,
-// bare URLs, ![images](url) (shown as links: no remote fetch), <br> and
+// bare URLs, ![images](url), inline and display TeX, <br> and
 // backslash escapes.
 //
 // Pure and DOM-free: Markdown.tsx renders the tree, the tests run on it.
@@ -18,6 +18,7 @@ export type Align = "left" | "center" | "right" | undefined;
 export type Inline =
   | { t: "text"; s: string }
   | { t: "code"; s: string }
+  | { t: "math"; s: string }
   | { t: "b" | "i" | "s"; c: Inline[] }
   | { t: "a"; href: string; c: Inline[] }
   | { t: "img"; href: string; alt: string }
@@ -32,9 +33,10 @@ export interface ListItem {
 
 export type Block =
   | { t: "code"; lang: string; code: string; closed: boolean }
+  | { t: "math"; tex: string; raw: string; closed: boolean }
   | { t: "hr" }
   | { t: "heading"; level: 1 | 2 | 3 | 4; text: string }
-  | { t: "table"; head: string[]; align: Align[]; rows: string[][] }
+  | { t: "table"; raw: string; head: string[]; align: Align[]; rows: string[][] }
   | { t: "list"; ordered: boolean; start: number; loose: boolean; items: ListItem[] }
   | { t: "quote"; blocks: Block[] }
   | { t: "para"; lines: string[] };
@@ -50,25 +52,30 @@ const QUOTE_RE = /^ {0,3}>/;
 const QUOTE_STRIP_RE = /^ {0,3}> ?/;
 const SEP_CELL_RE = /^[ \t]*:?-+:?[ \t]*$/;
 
+// Tabs count as four columns when nesting lists or removing a fence's
+// indentation, but must stay literal in the source (e.g. Make recipes).
 const indentOf = (l: string) => {
   let n = 0;
-  while (n < l.length && l.charCodeAt(n) === 32) n++;
+  for (let i = 0; i < l.length; i++) {
+    if (l[i] === " ") n++;
+    else if (l[i] === "\t") n += 4;
+    else break;
+  }
   return n;
 };
 const blank = (l: string | undefined) => l === undefined || l.trim() === "";
 
-/** Lines with CRLF normalised and leading tabs widened to four spaces. */
+/** Lines with CRLF normalised. */
 export function toLines(text: string): string[] {
   const src = text.includes("\r") ? text.replace(/\r\n?/g, "\n") : text;
-  const lines = src.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i];
-    if (l.charCodeAt(0) === 9 || (l.includes("\t") && /^ *\t/.test(l))) {
-      lines[i] = l.replace(/^[ \t]+/, (ws) => ws.replace(/\t/g, "    "));
-    }
-  }
-  return lines;
+  return src.split("\n");
 }
+
+// Consume formulas before Markdown escapes and emphasis. No captures here:
+// the same pattern is also used to skip pipes in table cells. Dollar pairs
+// next to whitespace or before a digit are usually prices, not delimiters.
+const INLINE_MATH = String.raw`(?:\\\((?:\\[^)\n]|[^\\\n])+\\\)|\\\[(?:\\[^\]\n]|[^\\\n])+\\\]|\$\$(?:\\.|[^$\\\n])+\$\$|\$(?![\s$])(?:\\.|[^$\\\n])+(?<!\s)\$(?![\d$]))`;
+const cellMath = new RegExp(INLINE_MATH, "y");
 
 // ---- tables -----------------------------------------------------------
 
@@ -82,6 +89,15 @@ export function splitCells(line: string): string[] {
   let cur = "";
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
+    if (ch === "$" || (ch === "\\" && (s[i + 1] === "(" || s[i + 1] === "["))) {
+      cellMath.lastIndex = i;
+      const math = cellMath.exec(s)?.[0];
+      if (math) {
+        cur += math;
+        i += math.length - 1;
+        continue;
+      }
+    }
     if (ch === "\\" && s[i + 1] === "|") {
       cur += "|";
       i++;
@@ -146,13 +162,22 @@ function fenceOf(l: string) {
   if (!m) return null;
   // a backtick fence's info string may not hold a backtick
   if (m[2][0] === "`" && l.slice(m[0].length).includes("`")) return null;
-  return { indent: m[1].length, mark: m[2], lang: m[3] };
+  return { indent: indentOf(m[1]), mark: m[2], lang: m[3] };
+}
+
+function displayMathEnd(l: string): string | null {
+  const line = l.trim();
+  const end = line.startsWith("$$") ? "$$" : line.startsWith("\\[") ? "\\]" : null;
+  if (!end) return null;
+  // A same-line pair followed by prose belongs to the inline parser.
+  const pos = line.indexOf(end, 2);
+  return pos < 0 || pos === line.length - 2 ? end : null;
 }
 
 /** Whether a line starts a block that ends a paragraph (or a lazy line). */
 function interrupts(lines: string[], i: number): boolean {
   const l = lines[i];
-  if (fenceOf(l) || HR_RE.test(l) || HEADING_RE.test(l) || QUOTE_RE.test(l)) return true;
+  if (fenceOf(l) || displayMathEnd(l) || HR_RE.test(l) || HEADING_RE.test(l) || QUOTE_RE.test(l)) return true;
   const m = LIST_RE.exec(l);
   // a numbered list may only cut into a paragraph when it starts at 1
   if (m && m[4] !== undefined && (m[5] ?? "").trim() !== "" && (!m[3] || m[3] === "1")) return true;
@@ -160,8 +185,15 @@ function interrupts(lines: string[], i: number): boolean {
 }
 
 function dedent(l: string, n: number): string {
-  const k = Math.min(n, indentOf(l));
-  return l.slice(k);
+  let i = 0;
+  while (n > 0) {
+    if (l[i] === " ") n--;
+    else if (l[i] === "\t") n -= 4;
+    else break;
+    i++;
+  }
+  // Only a tab straddling the content boundary needs to be split.
+  return (n < 0 ? " ".repeat(-n) : "") + l.slice(i);
 }
 
 /** Parses lines into blocks. With ranges, also returns for each top-level
@@ -193,6 +225,27 @@ export function parseBlocks(lines: string[], depth = 0, ranges?: [number, number
       push({ t: "code", lang: fence.lang, code: body.join("\n"), closed });
       continue;
     }
+    const end = displayMathEnd(l);
+    if (end) {
+      i++;
+      let closed = l.trim().length > 2 && l.trimEnd().endsWith(end);
+      // A truncated expression must not turn the rest of the reply into
+      // source code. A valid continuation can itself start with "- " or
+      // "> ", so prefer a real closing delimiter over a list marker.
+      let boundary = -1;
+      while (!closed && i < n && !blank(lines[i]) && !fenceOf(lines[i])) {
+        const line = lines[i];
+        if (HEADING_RE.test(line) || tableHead(lines, i)) break;
+        if (boundary < 0 && (LIST_RE.test(line) || QUOTE_RE.test(line) || HR_RE.test(line))) boundary = i;
+        closed = line.trimEnd().endsWith(end);
+        i++;
+      }
+      if (!closed && boundary >= 0) i = boundary;
+      const raw = lines.slice(start, i).join("\n").trim();
+      const tex = raw.slice(2, closed ? -2 : undefined).trim();
+      push({ t: "math", tex, raw, closed });
+      continue;
+    }
     if (HR_RE.test(l)) {
       i++;
       push({ t: "hr" });
@@ -209,11 +262,13 @@ export function parseBlocks(lines: string[], depth = 0, ranges?: [number, number
       const align = alignOf(lines[i + 1]);
       i += 2;
       const rows: string[][] = [];
-      while (i < n && !blank(lines[i]) && !(interrupts(lines, i) && !hasPipe(lines[i]))) {
+      // Replies frequently omit a blank line before the summary. Keep
+      // sparse rows with a pipe, but don't swallow prose as column one.
+      while (i < n && !blank(lines[i]) && (hasPipe(lines[i]) || (head.length === 1 && !interrupts(lines, i)))) {
         const cells = splitCells(lines[i++]);
         rows.push(head.map((_, j) => cells[j] ?? ""));
       }
-      push({ t: "table", head, align, rows });
+      push({ t: "table", raw: lines.slice(start, i).join("\n"), head, align, rows });
       continue;
     }
     if (QUOTE_RE.test(l) && depth < MAX_DEPTH) {
@@ -248,14 +303,14 @@ function parseList(lines: string[], i: number, depth: number): [Block, number] {
   const n = lines.length;
   const first = LIST_RE.exec(lines[i])!;
   const ordered = first[3] !== undefined;
-  const base = first[1].length;
+  const base = indentOf(first[1]);
   const items: ListItem[] = [];
   let loose = false;
   while (i < n) {
     const m = LIST_RE.exec(lines[i]);
-    if (!m || m[4] === undefined || m[1].length > base + 1 || (m[3] !== undefined) !== ordered || HR_RE.test(lines[i])) break;
+    if (!m || m[4] === undefined || indentOf(m[1]) > base + 1 || (m[3] !== undefined) !== ordered || HR_RE.test(lines[i])) break;
     const spaces = m[4].length;
-    const content = m[1].length + m[2].length + (spaces >= 1 && spaces <= 4 ? spaces : 1);
+    const content = indentOf(m[1]) + m[2].length + (spaces >= 1 && spaces <= 4 ? spaces : 1);
     // children may sit at the content column or, leniently, two spaces in
     const inside = Math.min(content, base + 2);
     const body: string[] = [m[5] ?? ""];
@@ -302,7 +357,7 @@ function parseList(lines: string[], i: number, depth: number): [Block, number] {
       let j = i;
       while (j < n && blank(lines[j])) j++;
       const sib = j < n ? LIST_RE.exec(lines[j]) : null;
-      if (sib && sib[4] !== undefined && sib[1].length <= base + 1 && (sib[3] !== undefined) === ordered && !HR_RE.test(lines[j])) {
+      if (sib && sib[4] !== undefined && indentOf(sib[1]) <= base + 1 && (sib[3] !== undefined) === ordered && !HR_RE.test(lines[j])) {
         loose = true;
         i = j;
         continue;
@@ -369,7 +424,7 @@ export function settleStreaming(text: string): string {
   const last = text.slice(cut + 1);
   // Only incomplete list/heading markers and possible tables need
   // fence context. Ordinary text and code must not rescan the whole reply.
-  if (!last.trim()) return text;
+  if (!last.trim() && (cut <= 0 || !text.slice(text.lastIndexOf("\n", cut - 1) + 1, cut).trimStart().startsWith("|"))) return text;
   const separator = PARTIAL_SEP_RE.test(last);
   const pipe = /^\s*\|/.test(last);
   const marker = MARKER_ONLY_RE.test(last) || (separator && last.includes("-"));
@@ -381,8 +436,10 @@ export function settleStreaming(text: string): string {
   const prevPrev = before.slice(0, Math.max(0, prevStart - 1));
   const above = prevPrev.slice(prevPrev.lastIndexOf("\n") + 1);
   const headerAbove = cut >= 0 && hasPipe(prev) && (prevStart === 0 || !hasPipe(above));
+  if (headerAbove && !last.trim() && /^\s*\|/.test(prev)) return before.slice(0, Math.max(0, prevStart - 1));
   if (headerAbove && separator) {
     const cols = splitCells(prev).length;
+    if (isSep(last, cols)) return text;
     if (cols > 1 || /^\s*\|/.test(prev)) return before + "\n|" + " --- |".repeat(cols);
   }
   // a row that may be a table's header: wait for its delimiter row
@@ -406,22 +463,24 @@ function fenceOpenIn(text: string): boolean {
 // ---- inline -----------------------------------------------------------
 
 const URL_TAIL = String.raw`[^\s<>()\u3000-\u303f\uff00-\uffef]*(?:\([^\s<>()]*\)[^\s<>()\u3000-\u303f\uff00-\uffef]*)*`;
+export const BARE_URL = new RegExp(String.raw`(https?:\/\/` + URL_TAIL + String.raw`(?<![.,;:!?'"*~])(?<!:\/\/))`, "giu");
 const INLINE_RE = new RegExp(
   [
+    INLINE_MATH,
     String.raw`\\([!-/:-@[-\x60{-~])`, // 1 escape
     String.raw`(\x60+)([^\x60\n]|[^\x60\n][^\n]*?[^\x60\n])\2(?!\x60)`, // 2 run, 3 code
-    String.raw`!\[([^\]\n]*)\]\(\s*<?(https?:\/\/[^\s<>)]+)>?(?:\s+"[^"\n]*")?\s*\)`, // 4 alt, 5 src
+    String.raw`!\[([^\]\n]*)\]\(\s*<?(https?:\/\/(?:[^\s<>()]|\([^\s<>()]*\))+)>?(?:\s+"[^"\n]*")?\s*\)`, // 4 alt, 5 src
     String.raw`\[((?:[^[\]\n]|\[[^[\]\n]*\])+)\]\(\s*<?((?:https?:\/\/|mailto:)` + URL_TAIL + String.raw`)>?(?:\s+"[^"\n]*")?\s*\)`, // 6 text, 7 href
     String.raw`<((?:https?:\/\/|mailto:)[^\s<>]+)>`, // 8 autolink
     String.raw`(<br\s*\/?>)`, // 9
     String.raw`\*\*\*(?=\S)([^\n]*?\S)\*\*\*`, // 10 bold italic
-    String.raw`\*\*(?=\S)([^\n]*?\S)\*\*`, // 11 bold
+    String.raw`\*\*(?=\S)([^\n]*?\S)\*\*(?!\*)`, // 11 bold
     String.raw`(?<![\p{L}\p{N}_])__(?=\S)([^\n]*?\S)__(?![\p{L}\p{N}_])`, // 12 bold
     String.raw`\*(?=[^\s*])((?:[^*\n]|\*\*[^*\n]+\*\*)*?[^\s*])\*(?!\*)`, // 13 italic
     String.raw`(?<![\p{L}\p{N}_])_(?=[^\s_])([^_\n]*?[^\s_])_(?![\p{L}\p{N}_])`, // 14 italic
     String.raw`~~(?=\S)([^~\n]*?\S)~~`, // 15 strike
     // a bare URL: one ending in "(…)" keeps it; otherwise trailing punctuation stays outside
-    String.raw`(https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+\([^\s<>()]*\)(?![^\s<>()\u3000-\u303f\uff00-\uffef])|https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]*[^\s<>().,;:!?'"*~\u3000-\u303f\uff00-\uffef])`, // 16 bare url
+    BARE_URL.source, // 16 bare url
     // File destinations can contain spaces and one level of balanced parentheses.
     String.raw`!?\[([^[\]\n]*)\]\((?:[ \t]*<([^<>\n]+)>|((?:[^\n()<>"]|\([^\n()]*\))+)(?<![ \t]))(?:[ \t]+"[^"\n]*")?[ \t]*\)`, // 17 label, 18/19 path
   ].join("|"),
@@ -463,6 +522,9 @@ export function parseInline(s: string, depth = 0): Inline[] {
       const href = (m[18] ?? m[19]).trim();
       if (!href || /^(?!file:\/\/|[a-z]:[\\/])[a-z][\w+.-]*:|^[?#]/i.test(href)) text(m[0]);
       else out.push({ t: "file", href, label: inlineText(kids(m[17])), raw: m[0] });
+    } else {
+      const width = m[0].startsWith("$") && !m[0].startsWith("$$") ? 1 : 2;
+      out.push({ t: "math", s: m[0].slice(width, -width).trim() });
     }
   }
   text(s.slice(last));
@@ -471,5 +533,5 @@ export function parseInline(s: string, depth = 0): Inline[] {
 
 /** The plain text of inline nodes (for titles and accessible names). */
 export function inlineText(nodes: Inline[]): string {
-  return nodes.map((x) => (x.t === "text" || x.t === "code" ? x.s : x.t === "img" ? x.alt : x.t === "file" ? x.label : x.t === "br" ? "\n" : inlineText(x.c))).join("");
+  return nodes.map((x) => (x.t === "text" || x.t === "code" || x.t === "math" ? x.s : x.t === "img" ? x.alt : x.t === "file" ? x.label : x.t === "br" ? "\n" : inlineText(x.c))).join("");
 }

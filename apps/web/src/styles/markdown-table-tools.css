@@ -1,0 +1,34 @@
+.mdtools > span { flex: 1; font-variant-numeric: tabular-nums; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mdtools button, .mdnav { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.mdtools button { color: var(--text2); padding: 0 7px; min-width: 29px; height: 30px; border-radius: var(--r-6); font-weight: 500; }
+.mdtools button:hover:enabled, .mdtools button:focus-visible { color: var(--text); background: var(--hover); }
+.mdtools button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mdnav { gap: 1px; margin-right: 2px; }
+.mdnav::after { content: ""; width: 1px; margin: 0 4px; height: 14px; background: var(--border2); }
+.mdnav button:disabled { opacity: .35; cursor: default; }
+.mdtools:has(.mdnav) + .mdtable .mdwide :is(td, th):first-child { position: sticky; left: 0; box-shadow: 1px 0 var(--border2); }
+.mdtools:has(.mdnav > button:first-child:enabled) + .mdtable .mdwide :is(td, th):first-child { box-shadow: 1px 0 var(--border2), 6px 0 8px -4px var(--border2); }
+.mdgrid .mdtable :is(td, th):first-child { background: var(--surface); z-index: var(--z-raised); }
+.mdgrid .mdtable th:first-child { background: var(--raised); z-index: var(--z-mask); }
+.modal.mdtable-dialog { width: calc(100vw - 40px); overflow: hidden; }
+.mdtable-dialog .mdgrid { margin: 0; border: none; border-radius: 0; }
+.mdtable-dialog .mdtools { padding: 8px 12px 8px 18px; }
+.mdtable-dialog .mdtable { max-height: calc(100dvh - var(--modal-top, 0px) - 100px); }
+.mdtable-dialog .mdtable:focus { outline: none; }
+.mdtable-dialog .mdtable table { font-size: var(--fs-14); }
+.mdtable-dialog .mdwide tr > :not(:first-child) { max-width: min(60cqi, clamp(14em, 18cqi, 24em)); }
+@container md-grid (max-width: 485px) {
+  .mdtools { gap: 2px; padding-left: 9px; }
+  .mdtools button { height: 34px; min-width: 32px; padding-inline: 5px; }
+  .mdtools > button:first-of-type span { display: none; }
+}
+@container md-grid (max-width: 335px) {
+  .mdtools:has(.mdnav) > button span { display: none; }
+}
+@container md-grid (max-width: 245px) {
+  .mdtools:has(.mdnav) > span { display: none; }
+  .mdtools { justify-content: space-between; flex-wrap: wrap; }
+}
+@media (max-width: 640px) {
+  .modal.mdtable-dialog { width: calc(100vw - 12px); }
+}

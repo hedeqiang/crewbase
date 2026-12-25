@@ -29,6 +29,24 @@
 .att-table-options { display: inline-flex; padding: 3px; border-radius: var(--r-8); background: var(--sunken); margin-bottom: 6px; }
 .att-table-options button { font-size: var(--fs-13); color: var(--muted); padding: 5px 14px; border-radius: var(--r-6); }
 .att-table-options button[aria-pressed=true] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0, 0, 0, .09); }
-.att-source .mdtable { max-height: calc(100% - 70px); }
-.att-source .mdtable th { position: sticky; top: 0; }
-.att-source .mdtable td { white-space: pre-wrap; }
+.att-fit { position: relative; }
+.att-fit .spin { position: absolute; inset: 0; margin: auto; }
+.att-scale { flex-wrap: wrap; }
+.att-ratio { min-height: 32px; font-variant-numeric: tabular-nums; }
+.att-source-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.att-source-bar > button { margin-left: auto; }
+.att-source .att-table-options { margin: 0; }
+.att-source .mdtable { max-height: calc(100% - 70px); container-type: inline-size; overscroll-behavior: contain; }
+.att-source .mdtable table { border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums; }
+.att-source .mdtable .att-wide { width: max-content; min-width: 100%; }
+.att-source .mdtable :is(td, th) { white-space: pre-wrap; overflow-wrap: anywhere; max-width: min(24em, 60cqi); }
+.att-source .mdtable th { position: sticky; top: 0; z-index: 1; }
+.att-source .att-wide tr > :first-child { position: sticky; left: 0; max-width: min(16em, 36cqi); box-shadow: 1px 0 var(--border); }
+.att-source .att-wide th:first-child { z-index: 2; }
+.att-source .att-wide td:first-child { background: var(--surface); }
+/* Controls shared by workspace previews and generated media. */
+.mvideo { position: relative; }
+.mvideo .mvbtn { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,.5); }
+.mvbtn { width: 34px; height: 34px; border-radius: var(--r-8); display: grid; place-items: center; color: #fff; opacity: .85; }
+.mvbtn:hover { background: rgba(255, 255, 255, .12); opacity: 1; }
+.mediavid { display: block; width: 100%; max-height: 420px; border-radius: var(--r-12); border: 1px solid var(--border2); background: #000; }

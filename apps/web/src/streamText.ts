@@ -12,7 +12,6 @@ const FENCE_END_RE = /^\s*(`{3,}|~{3,})\s*$/;
 const LINE_PREFIX_RE = /^(\s*(?:>\s?)*(?:#{1,6}\s+|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?)(.*)$/;
 const WORD_OR_SPACE_RE = /[A-Za-z0-9][A-Za-z0-9'’-]*[ \t]*|[ \t]+/g;
 const UNCLOSED_LINK_RE = /\[([^\]\n]+)\]\(([^)\s]*)$/;
-const COMPLETE_SCHEME_RE = /^https?:\/\/[^\s/]+/i;
 
 const MAX_ANIM_TOKENS = 600;
 
@@ -105,7 +104,7 @@ export function healStreamingMarkdown(block: string): string {
   const normalized = block.includes("\r") ? block.replace(/\r\n/g, "\n") : block;
   const start = normalized.lastIndexOf("\n") + 1;
   const lastLine = normalized.slice(start);
-  if (!/[`*~[]/.test(lastLine) || /^\s*\|/.test(lastLine)) return block;
+  if (/^\s*(?:\$\$|\\\[)/.test(normalized) || !/[`*~[]/.test(lastLine) || /^\s*\|/.test(lastLine)) return block;
   if (/`{3}|~{3}/.test(normalized)) {
     if (FENCE_START_RE.test(lastLine) || insideOpenFence(normalized.split("\n"))) return block;
   }
@@ -148,13 +147,10 @@ export function healStreamingMarkdown(block: string): string {
     // Handle an unclosed markdown link `[label](url` at the end of the line.
     const lm = UNCLOSED_LINK_RE.exec(body);
     if (lm) {
-      const label = lm[1];
-      const partialUrl = lm[2];
-      if (COMPLETE_SCHEME_RE.test(partialUrl)) {
-        body += ")";
-      } else {
-        body = body.slice(0, lm.index) + label;
-      }
+      // A partially streamed destination can already look like a valid
+      // host or file. Keep the label inert until the closing parenthesis.
+      const start = body[lm.index - 1] === "!" ? lm.index - 1 : lm.index;
+      body = body.slice(0, start) + lm[1];
     }
   }
 

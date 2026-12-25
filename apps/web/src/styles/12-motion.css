@@ -70,8 +70,9 @@
 :is(.lscroll, .feed, .vb, .snav, .pbody) { overscroll-behavior-y: contain; scroll-padding-block: 18px; }
 .feed { scroll-padding-bottom: 56px; }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.ib, .ix, .cbtn, .jumpbot) > svg { transition: scale var(--release) var(--ease-release); }
-  :is(.ib, .ix, .cbtn, .jumpbot):active:not(:disabled, [aria-disabled="true"]) > svg {
+  :is(.ib, .ix, .cbtn) > svg { transition: scale var(--release) var(--ease-release); }
+  .jumpface { transition: scale var(--release) var(--ease-release), width var(--dur-fast) var(--ease-out); }
+  :is(.ib, .ix, .cbtn):active:not(:disabled, [aria-disabled="true"]) > svg, .jumpbot:active .jumpface {
     scale: .85;
     transition: scale var(--press) ease-out;
   }

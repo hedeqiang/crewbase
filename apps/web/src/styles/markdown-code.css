@@ -1,0 +1,19 @@
+/* Fenced code and diagram actions share a compact toolbar. */
+.codewrap { container: code-block / inline-size; }
+.codecopy { display: inline-flex; align-items: center; justify-content: center; flex: none; gap: 5px; height: 28px; min-width: 28px; padding: 0 7px; border-radius: var(--r-6); font-size: var(--fs-12); color: var(--muted); white-space: nowrap; }
+.codecopy.codeprev { color: var(--accent-text); }
+.codecopy:hover { background: var(--hover); color: var(--text); }
+.codecopy.on, .codecopy[aria-pressed=true] { color: var(--accent-text); background: var(--accent-soft); }
+.codecopy:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.codewrap .codeblk.wrapped { white-space: pre-wrap; overflow-wrap: anywhere; }
+.modal.codefull { width: min(1200px, calc(100% - 24px)); overflow: hidden; }
+.codefull .codewrap { display: flex; flex-direction: column; margin: 0; border: none; height: min(84dvh, calc(100dvh - 40px - var(--modal-top))); }
+.codefull .codebar { padding-block: 8px; }
+.codefull .codeblk { flex: 1; max-height: none; padding: 16px; font-size: var(--fs-14); }
+@container code-block (width < 320px) {
+  .codebar { gap: 0; padding-inline: 8px 4px; }
+  .codecopy span { display: none; }
+}
+@media (pointer: coarse) {
+  .codecopy { min-width: 34px; height: 34px; }
+}

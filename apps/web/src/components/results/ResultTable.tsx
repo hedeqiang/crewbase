@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from "lucide-react";
 import type { DataSourceQueryResult } from "../../api";
 import { t } from "../../i18n";
 import { cellText, displayCell } from "../../lib/resultRows";
@@ -11,6 +11,45 @@ interface TableProps {
   rows: unknown[][];
   numeric: number[];
   state: ResultState;
+  more: ReactNode;
+}
+
+/** Native scrollbars are often hidden. Keep horizontal controls outside the
+ * grid so they never obstruct a cell or require scrolling to the last row. */
+function TableFooter({ grid, more }: { grid: RefObject<HTMLTableElement | null>; more: ReactNode }) {
+  const [position, setPosition] = useState("fit");
+  useLayoutEffect(() => {
+    const table = grid.current!;
+    const wrap = table.parentElement!;
+    function update() {
+      const max = wrap.scrollWidth - wrap.clientWidth;
+      setPosition(max <= 1 ? "fit" : wrap.scrollLeft <= 1 ? "left" : max - wrap.scrollLeft <= 1 ? "right" : "middle");
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(table);
+    observer.observe(wrap);
+    wrap.addEventListener("scroll", update);
+    update();
+    return () => {
+      observer.disconnect();
+      wrap.removeEventListener("scroll", update);
+    };
+  }, [grid]);
+
+  function move(direction: number) {
+    const table = grid.current!;
+    const wrap = table.parentElement!;
+    const pinned = wrap.classList.contains("pinned") ? table.rows[0].cells[0].offsetWidth : 0;
+    wrap.scrollLeft += direction * Math.max(1, wrap.clientWidth - pinned - 12);
+  }
+  if (position === "fit") return more ? <div className="ds-res-more">{more}</div> : null;
+  return (
+    <div className="ds-res-more ds-scroll-cols">
+      <button type="button" className="ib" disabled={position === "left"} aria-label={t("ds.res.left")} title={t("ds.res.left")} onClick={() => move(-1)}><ChevronLeft size={15} /></button>
+      {more || <span>{t("ds.res.scroll")}</span>}
+      <button type="button" className="ib" disabled={position === "right"} aria-label={t("ds.res.right")} title={t("ds.res.right")} onClick={() => move(1)}><ChevronRight size={15} /></button>
+    </div>
+  );
 }
 
 // Keep a single tab stop even for a large grid. Move focus directly so a
@@ -66,13 +105,34 @@ function revealCell(e: FocusEvent<HTMLTableElement>) {
   else if (rect.bottom > box.top + wrap.clientHeight) wrap.scrollTop += rect.bottom - box.top - wrap.clientHeight;
 }
 
-export function ResultTable({ res, rows, numeric, state }: TableProps) {
+export function ResultTable({ res, rows, numeric, state, more }: TableProps) {
   const { options, change } = state;
-  const { sortCol, ascending, pinned } = options;
+  const { sortCol, ascending } = options;
   const [detail, setDetail] = useState<{ title: string; text: string } | null>(null);
   const { columns } = res;
+  const pinned = columns.length > 1;
   const single = res.rows.length === 1;
   const grid = useRef<HTMLTableElement>(null);
+  // Sorting replaces the preview rows. Their widths can change by hundreds
+  // of pixels, so preserve the clicked header's position, not just scrollLeft.
+  const sortAnchor = useRef<{ column: number; left: number } | null>(null);
+  function sort(column: number) {
+    const table = grid.current!;
+    const left = pinned && column === 0 ? table.parentElement!.scrollLeft : table.rows[0].cells[column].getBoundingClientRect().left;
+    sortAnchor.current = { column, left };
+    change({ sortCol: sortCol === column && !ascending ? -1 : column, ascending: sortCol !== column || !ascending });
+  }
+  useLayoutEffect(() => {
+    const table = grid.current;
+    if (!table || !sortAnchor.current) return;
+    const { column, left } = sortAnchor.current;
+    sortAnchor.current = null;
+    const wrap = table.parentElement!;
+    if (pinned && column === 0) wrap.scrollLeft = left;
+    else wrap.scrollLeft += table.rows[0].cells[column].getBoundingClientRect().left - left;
+    state.remember(wrap);
+  }, [pinned, state]);
+
   // Filtering can remove the last focused row.
   useLayoutEffect(() => {
     const table = grid.current;
@@ -88,7 +148,7 @@ export function ResultTable({ res, rows, numeric, state }: TableProps) {
   function cell(value: unknown, col: number) {
     const text = displayCell(value);
     return (
-      <button type="button" className="ds-cell" tabIndex={single ? undefined : -1} title={text} onClick={() => setDetail({ title: columns[col].name, text: cellText(value) })}>
+      <button type="button" className="ds-cell" tabIndex={single ? undefined : -1} title={text} aria-haspopup="dialog" onClick={() => setDetail({ title: columns[col].name, text: cellText(value) })}>
         {text || t("ds.res.blank")}
       </button>
     );
@@ -113,14 +173,14 @@ export function ResultTable({ res, rows, numeric, state }: TableProps) {
           ))}
         </dl>
       ) : (
-        <div className={"ds-tblwrap" + (pinned && columns.length > 1 ? " pinned" : "")} {...scrollProps}>
+        <div className={"ds-tblwrap" + (pinned ? " pinned" : "")} {...scrollProps}>
           <table className="ds-dtbl" ref={grid} role="grid" aria-label={t("ds.res.tableKeys")} onKeyDown={moveInTable} onFocus={revealCell}>
             <thead>
               <tr>
                 {columns.map((c, i) => (
                   <th key={i} scope="col" className={numeric.includes(i) ? "num" : ""}
                     aria-sort={sortCol === i ? (ascending ? "ascending" : "descending") : "none"}>
-                    <button type="button" tabIndex={-1} title={c.name} onClick={() => change({ sortCol: i, ascending: sortCol !== i || !ascending })}>
+                    <button type="button" tabIndex={-1} title={c.name} onClick={() => sort(i)}>
                       <span>{c.name}</span>
                       {sortCol === i && (ascending ? <ArrowUp size={12} /> : <ArrowDown size={12} />)}
                     </button>
@@ -142,6 +202,7 @@ export function ResultTable({ res, rows, numeric, state }: TableProps) {
           </table>
         </div>
       )}
+      {!single && <TableFooter grid={grid} more={more} />}
       {detail && <ResultTextDialog {...detail} onClose={() => setDetail(null)} />}
     </>
   );

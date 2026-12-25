@@ -8,7 +8,7 @@ const initialLogs: ResultOptions = { ...initialOptions, view: "logs" };
 const initialIssues: ResultOptions = { ...initialLogs, issuesOnly: true };
 
 interface Position {
-  left: number;
+  left: number | "end";
   top: number;
 }
 
@@ -26,7 +26,7 @@ export function useResultState(id: string, result?: DataSourceQueryResult, issue
     const reset = patch.filter !== undefined || patch.level !== undefined || patch.httpClass !== undefined
       || patch.sortCol !== undefined || patch.issuesOnly !== undefined || "trace" in patch;
     if (reset) scroll.current.delete(id);
-    else if (chartChanged || patch.expanded !== undefined || patch.jsonPage !== undefined || patch.chartPage !== undefined || patch.includeMetadata !== undefined)
+    else if (chartChanged || (patch.expanded !== undefined && options.view !== "table") || patch.jsonPage !== undefined || patch.chartPage !== undefined || patch.includeMetadata !== undefined)
       scroll.current.get(id)?.delete(options.view);
     setByCall((prev) => {
       const current = prev.get(id) ?? defaults;
@@ -53,7 +53,7 @@ export function useResultState(id: string, result?: DataSourceQueryResult, issue
   const restore = useCallback((el: HTMLElement | null) => {
     if (!el) return;
     const pos = scroll.current.get(id)?.get(options.view);
-    el.scrollLeft = pos?.left ?? 0;
+    el.scrollLeft = pos?.left === "end" ? el.scrollWidth : pos?.left ?? 0;
     el.scrollTop = pos?.top ?? 0;
   }, [id, options]);
 
@@ -64,7 +64,10 @@ export function useResultState(id: string, result?: DataSourceQueryResult, issue
       positions = new Map();
       scroll.current.set(id, positions);
     }
-    positions.set(options.view, { left: el.scrollLeft, top: el.scrollTop });
+    // The remaining rows can widen a column when opening the full table.
+    const left = el.scrollLeft;
+    const end = left > 1 && el.scrollWidth - el.clientWidth - left <= 1;
+    positions.set(options.view, { left: end ? "end" : left, top: el.scrollTop });
   }
   return { options, change, traceID, restoreFilters, restore, remember };
 }

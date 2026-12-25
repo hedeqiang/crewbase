@@ -8,11 +8,11 @@ import "../styles/11b-mermaid.css";
 // full size, and while an answer is still streaming the source shows
 // until the block is complete.
 
-import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Code2, Download, Maximize2, Network, X } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { Dialog } from "./Dialog";
+import FencedCode, { CodeCopy } from "./FencedCode";
+import { Code2, Download, Maximize2, Minus, Network, Plus, X } from "lucide-react";
 import { t } from "../i18n";
-import { isComposing } from "../ime";
 import { toast } from "../store";
 import { Popover, useMenu } from "./Popover";
 import { errMsg, rawErr } from "../lib/errors";
@@ -40,7 +40,7 @@ function sanitizeCss(css: string): string {
 async function clean(svg: string): Promise<string> {
   if (!purifying) {
     purifying = import("dompurify").then((m) => {
-      const p = m.default;
+      const p = m.default(window);
       p.addHook("uponSanitizeElement", (node) => {
         if (node.nodeName?.toLowerCase() === "style" && node.textContent) {
           node.textContent = sanitizeCss(node.textContent);
@@ -58,20 +58,31 @@ async function clean(svg: string): Promise<string> {
   });
 }
 
-/** Isolates a Mermaid SVG (and its <style>) inside a Shadow DOM host so
- *  CSS rules inside the diagram can never leak into the global document. */
-function ShadowSvg({ svg, className, big = false }: { svg: string; className: string; big?: boolean }) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+/** Isolate the renderer's CSS. Only the size changes when zooming, so even
+ *  complex diagrams need to be parsed just once per view. */
+function ShadowSvg({ svg, large = false }: { svg: string; large?: boolean }) {
+  const hostRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-    const css = big
-      ? ":host{display:flex;justify-content:center;align-items:center}svg{max-width:none;max-height:none;width:auto;min-width:min(100%,900px)}"
-      : ":host{display:flex;justify-content:center}svg{max-width:100%;height:auto}";
-    root.innerHTML = `<style>${css}</style>${svg}`;
-  }, [svg, big]);
-  return <div className={className} ref={hostRef} />;
+    root.innerHTML = svg;
+    const drawing = root.querySelector("svg");
+    if (!drawing) return;
+    drawing.style.display = "block";
+    drawing.style.margin = "auto";
+    drawing.style.height = "auto";
+    if (large) {
+      const { width, height } = drawing.viewBox.baseVal;
+      const ratio = width > 0 && height > 0 ? width / height : 1;
+      drawing.style.maxWidth = "none";
+      drawing.style.width = `calc(min(100cqw, 100cqh * ${ratio}) * var(--mmd-zoom, 1))`;
+    } else {
+      drawing.style.width = "100%";
+      drawing.style.maxHeight = "min(60dvh, 540px)";
+    }
+  }, [svg, large]);
+  return <span className="mmdsvg" ref={hostRef} />;
 }
 
 export function MermaidBlock({ code }: { code: string }) {
@@ -79,6 +90,12 @@ export function MermaidBlock({ code }: { code: string }) {
   const [svg, setSvg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [source, setSource] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (restoreFocus.current) toggleRef.current?.focus({ preventScroll: true });
+    restoreFocus.current = false;
+  }, [source]);
   const [full, setFull] = useState(false);
   const [dark, setDark] = useState(isDark());
 
@@ -99,8 +116,8 @@ export function MermaidBlock({ code }: { code: string }) {
     let live = true;
     const text = code.trim();
     if (!text) return;
-    // wait a moment: a streaming answer changes the block on every chunk
-    const h = setTimeout(async () => {
+    // Markdown mounts this component only after the closing fence.
+    async function render() {
       try {
         const { renderDiagram } = await import("../lib/mermaid");
         if (!live) return;
@@ -115,84 +132,77 @@ export function MermaidBlock({ code }: { code: string }) {
         if (live) {
           setErr(rawErr(e).split("\n").slice(0, 3).join("\n"));
           setSvg(null);
+          setFull(false);
         }
       }
-    }, 250);
-    return () => {
-      live = false;
-      clearTimeout(h);
-    };
+    }
+    void render();
+    return () => { live = false; };
   }, [code, dark, id]);
 
-  const showSource = source || (!svg && !err);
+  const mode = source ? t("mmd.diagram") : t("mmd.source");
+  const toggle = svg && (
+    <button ref={toggleRef} type="button" className="codecopy" title={mode} aria-label={mode} onClick={() => {
+      // Source and diagram use different toolbars. Preserve the same
+      // keyboard position when React replaces one with the other.
+      restoreFocus.current = true;
+      setSource(!source);
+    }}>
+      {source ? <Network size={14} /> : <Code2 size={14} />}
+      <span>{mode}</span>
+    </button>
+  );
+  if (!svg || source) {
+    return (
+      <>
+        <FencedCode lang="mermaid" code={code}>{toggle}</FencedCode>
+        {err && <div className="mmderr small" role="status">{t("mmd.error", { error: err })}</div>}
+      </>
+    );
+  }
   return (
-    <div className="mmdwrap">
-      <div className="mmdbar">
+    <div className="codewrap mmdwrap">
+      <div className="codebar">
         <span className="codelang">mermaid</span>
-        <span className="sp" />
-        {svg && (
-          <>
-            <button type="button" className="codecopy" aria-pressed={source} title={source ? t("mmd.diagram") : t("mmd.source")} onClick={() => setSource((v) => !v)}>
-              {source ? <Network size={13} /> : <Code2 size={13} />}
-              <span>{source ? t("mmd.diagram") : t("mmd.source")}</span>
-            </button>
-            {!source && (
-              <>
-                <DownloadMenu svg={svg} code={code} />
-                <button type="button" className="codecopy" title={t("mmd.full")} aria-label={t("mmd.full")} onClick={() => setFull(true)}>
-                  <Maximize2 size={13} />
-                </button>
-              </>
-            )}
-          </>
-        )}
+        {toggle}
+        <DownloadMenu svg={svg} code={code} />
+        <button type="button" className="codecopy" title={t("mmd.full")} aria-label={t("mmd.full")} onClick={() => setFull(true)}>
+          <Maximize2 size={14} />
+        </button>
+        <CodeCopy code={code} />
       </div>
-      {svg && !source ? (
-        <ShadowSvg className="mmdsvg" svg={svg} />
-      ) : showSource ? (
-        <pre className="codeblk">
-          <code>{code}</code>
-        </pre>
-      ) : null}
-      {err && !svg && (
-        <>
-          <pre className="codeblk">
-            <code>{code}</code>
-          </pre>
-          <div className="mmderr small">{t("mmd.error", { error: err })}</div>
-        </>
-      )}
-      {full && svg && <MermaidFull svg={svg} code={code} onClose={() => setFull(false)} />}
+      <button type="button" className="mmdopen" aria-label={t("mmd.full")} onClick={() => setFull(true)}>
+        <ShadowSvg svg={svg} />
+      </button>
+      {full && <MermaidFull svg={svg} code={code} onClose={() => setFull(false)} />}
     </div>
   );
 }
 
 function MermaidFull({ svg, code, onClose }: { svg: string; code: string; onClose: () => void }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || isComposing(e)) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
-  return createPortal(
-    <>
-      <div className="scrim" onClick={onClose} />
-      <div className="mmdfull" role="dialog" aria-modal="true" aria-label={t("mmd.full")}>
-        <div className="mmdfullbar">
-          <DownloadMenu svg={svg} code={code} big />
-          <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
-            <X size={15} />
-          </button>
-        </div>
-        <ShadowSvg className="mmdsvg big" svg={svg} big />
+  const [zoom, setZoom] = useState(1);
+  return (
+    <Dialog portal className="mmdfull" label={t("mmd.full")} onClose={onClose}>
+      <div className="codebar">
+        <span className="codelang">mermaid</span>
+        <button className="codecopy" type="button" title={t("pdf.zoomOut")} aria-label={t("pdf.zoomOut")} disabled={zoom <= 0.5} onClick={() => setZoom(Math.max(0.5, zoom / 1.25))}>
+          <Minus size={16} />
+        </button>
+        <button type="button" className="codecopy mmdzoom" title={t("mmd.fit")} aria-label={t("mmd.fit")} onClick={() => setZoom(1)}>
+          {Math.round(zoom * 100)}%
+        </button>
+        <button className="codecopy" type="button" title={t("pdf.zoomIn")} aria-label={t("pdf.zoomIn")} disabled={zoom >= 16} onClick={() => setZoom(Math.min(16, zoom * 1.25))}>
+          <Plus size={16} />
+        </button>
+        <DownloadMenu svg={svg} code={code} />
+        <button className="codecopy" type="button" title={t("common.close")} aria-label={t("common.close")} onClick={onClose}>
+          <X size={16} />
+        </button>
       </div>
-    </>,
-    document.body,
+      <div className="mmdstage" tabIndex={0} style={{ "--mmd-zoom": zoom } as CSSProperties}>
+        <ShadowSvg svg={svg} large />
+      </div>
+    </Dialog>
   );
 }
 
@@ -200,7 +210,7 @@ function MermaidFull({ svg, code, onClose }: { svg: string; code: string; onClos
 
 /** 下载: the diagram as PNG (2× for sharp text, on the theme's background)
  *  or SVG. Made in the page; the desktop shell saves it to Downloads. */
-function DownloadMenu({ svg, code, big = false }: { svg: string; code: string; big?: boolean }) {
+function DownloadMenu({ svg, code }: { svg: string; code: string }) {
   const m = useMenu();
   const save = async (kind: "png" | "svg") => {
     m.close();
@@ -219,9 +229,8 @@ function DownloadMenu({ svg, code, big = false }: { svg: string; code: string; b
   };
   return (
     <>
-      <button type="button" className={big ? "btn sm" : "codecopy"} ref={m.ref} onClick={m.toggle} aria-haspopup="menu" aria-expanded={m.open} title={t("mmd.download")} aria-label={t("mmd.download")}>
+      <button type="button" className="codecopy" ref={m.ref} onClick={m.toggle} aria-haspopup="menu" aria-expanded={m.open} title={t("mmd.download")} aria-label={t("mmd.download")}>
         <Download size={13} />
-        {big && <span>{t("mmd.download")}</span>}
       </button>
       <Popover anchor={m.anchor} open={m.open} onClose={m.close} align="end" width={200}>
         <button className="mi" type="button" onClick={() => void save("png")}>
@@ -246,7 +255,7 @@ function DownloadMenu({ svg, code, big = false }: { svg: string; code: string; b
 function standalone(svg: string): { text: string; width: number; height: number } {
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
   const el = doc.documentElement;
-  if (el.nodeName.toLowerCase() !== "svg") throw new Error("not an SVG");
+  if (!(el instanceof SVGSVGElement)) throw new Error("not an SVG");
   const vb = (el.getAttribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
   const box = vb.length === 4 && vb.every((n) => Number.isFinite(n)) ? vb : [0, 0, 0, 0];
   const [x, y] = box;
@@ -258,7 +267,8 @@ function standalone(svg: string): { text: string; width: number; height: number 
   el.setAttribute("xmlns", "http://www.w3.org/2000/svg");
   el.setAttribute("width", String(Math.ceil(width)));
   el.setAttribute("height", String(Math.ceil(height)));
-  el.removeAttribute("style"); // max-width: the page's, not the file's
+  // Mermaid 13 also defines the diagram palette with inline CSS variables.
+  el.style.removeProperty("max-width");
   const bg = doc.createElementNS("http://www.w3.org/2000/svg", "rect");
   bg.setAttribute("x", String(x));
   bg.setAttribute("y", String(y));

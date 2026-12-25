@@ -3,13 +3,15 @@ import { FileList, FileRow, FolderGlyph } from "./FileMenu";
 import { Skeleton } from "./Skeleton";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { BookCheck, ChevronDown, ChevronRight, ChevronUp, Columns2, Download, Eye, FileDiff as FileDiffIcon, FileSearch, Folder, GitBranch, Pencil, Play, RefreshCw, Rows3, Save, Undo2, WrapText, X } from "lucide-react";
-import { API, desktop, rawURL, useRawURL, type AgentView, type ChangesView, type FileChange, type FileContent, type FileDiff, type FileEntry, type Hunk } from "../api";
+import { API, desktop, rawURL, type AgentView, type ChangesView, type FileChange, type FileContent, type FileDiff, type FileEntry, type Hunk } from "../api";
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { ago } from "../format";
 import { getState, setState, toast, toastError, useStore } from "../store";
 import { Markdown } from "./Markdown";
 import { PdfView } from "./PdfView";
+import { FileTable, fileTable, PreviewCopy } from "./FileTable";
+import { FileMedia } from "./FileMedia";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { shortPath } from "./Conversation";
 import { confirmDialog } from "./Confirm";
@@ -295,7 +297,7 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
   const [err, setErr] = useState<string | null>(null);
   const [edit, setEdit] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [rendered, setRendered] = useState(true); // Markdown: rendered or source
+  const [rendered, setRendered] = useState(true); // Markdown and delimited tables
   const [wrap, setWrap] = useState(() => read(WRAP_KEY, "0") === "1");
   useEffect(() => write(WRAP_KEY, wrap ? "1" : "0"), [wrap]);
   // a changed file: which lines, for the gutter
@@ -326,6 +328,7 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
   const pdf = PDF_RE.test(path);
   const doc = DOC_RE.test(path) || pdf;
   const text = !!f && !f.binary && !f.tooLarge && !doc && !image && !video;
+  const table = useMemo(() => text ? fileTable(path, f?.content) : null, [text, path, f]);
   const md = /\.(?:md|markdown|mdown|mkd)$/i.test(path);
   const dirty = edit !== null && edit !== (f?.content ?? "");
   useEffect(() => {
@@ -393,15 +396,15 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
         )}
         {dirty && <span className="pill amber">{t("files.unsaved")}</span>}
         <span className="sp" />
-        {edit === null && text && !(md && rendered) && (
+        {edit === null && text && !((md || table) && rendered) && (
           <button className={"ix" + (wrap ? " on" : "")} type="button" aria-pressed={wrap} aria-label={t("fx.wrap")} title={t("fx.wrap")} onClick={() => setWrap(!wrap)}>
             <WrapText size={16} />
           </button>
         )}
-        {edit === null && text && md && (f?.content ?? "").trim() && (
+        {edit === null && text && (md || table) && (f?.content ?? "").trim() && (
           <span className="seg fxmini">
             <button type="button" aria-pressed={rendered} onClick={() => setRendered(true)}>
-              {t("fx.rendered")}
+              {t(table ? "att.table" : "fx.rendered")}
             </button>
             <button type="button" aria-pressed={!rendered} onClick={() => setRendered(false)}>
               {t("fx.source")}
@@ -466,13 +469,9 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
         <div className="fxmsg small">{creatable ? t(path.startsWith("MEMORY") ? "files.noMemory" : "files.noInstructions") : err}</div>
       ) : !f ? (
         <div className="fxmsg"><Skeleton kind="code" /></div>
-      ) : image ? (
-        <div className="fxbody fximg">
-          <RawImg agent={agentId} path={path} />
-        </div>
-      ) : video ? (
-        <div className="fxbody fximg">
-          <RawVideo agent={agentId} path={path} />
+      ) : image || video ? (
+        <div className="att-stage">
+          <FileMedia agent={agentId} path={path} kind={image ? "image" : "video"} />
         </div>
       ) : pdf ? (
         <ErrorBoundary resetKey={path}>
@@ -487,6 +486,15 @@ function Preview({ agentId, path, onClose, change, onDiff, onRefresh, onRevealTr
             <Download size={15} />
             {t("files.download")}
           </a>
+        </div>
+      ) : table && rendered ? (
+        <div className="att-source">
+          <div className="att-source-bar">
+            <span className="muted small">{t("msg.tableSize", { rows: table.rows.length - 1, cols: table.rows[0].length })}</span>
+            <PreviewCopy text={f.content ?? ""} table={table} />
+          </div>
+          <FileTable table={table} />
+          {table.truncated && <div className="small muted">{t("att.truncated")}</div>}
         </div>
       ) : md && rendered && (f.content ?? "").trim() ? (
         <div className="fxbody fxmd mt">
@@ -572,16 +580,6 @@ function lineMarks(hunks: Hunk[]): Map<number, string> {
     }
   }
   return m;
-}
-
-function RawVideo({ agent, path }: { agent: string; path: string }) {
-  const src = useRawURL(agent, path);
-  return src ? <video src={src} controls preload="metadata" playsInline /> : <span className="small">{t("common.loading")}</span>;
-}
-
-function RawImg({ agent, path }: { agent: string; path: string }) {
-  const src = useRawURL(agent, path);
-  return src ? <img src={src} alt={path} /> : <span className="small">{t("common.loading")}</span>;
 }
 
 // ---------------------------------------------------------------- changes

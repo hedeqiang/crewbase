@@ -27,7 +27,6 @@
 /* blank chats: a neutral speech-bubble tile instead of an agent avatar */
 .chatav { width: 32px; height: 32px; flex: none; border-radius: var(--r-8); display: grid; place-items: center; background: color-mix(in srgb, var(--c, var(--muted)) 16%, var(--page)); color: color-mix(in srgb, var(--c, var(--muted)) 88%, var(--text)); }
 .wacts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
-.thumbph { display: block; width: 120px; height: 90px; background: var(--sunken); }
 .pairsec { display: flex; align-items: center; gap: 6px; justify-content: center; color: var(--ok-text); font-size: var(--fs-13); margin: -4px 0 4px; }
 .paircode { letter-spacing: .12em; font-size: var(--fs-18); text-align: center; }
 .tokcard .fl { text-align: left; width: 100%; }

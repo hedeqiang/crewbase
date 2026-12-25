@@ -17,10 +17,10 @@ import { settleStreaming, topLevelBlocks } from "../lib/markdown";
 
 export { reducedMotion };
 
-const Block = memo(function Block({ text, fresh, last, animate }: { text: string; fresh: boolean; last: boolean; animate: boolean }) {
+const Block = memo(function Block({ text, fresh, last }: { text: string; fresh: boolean; last: boolean }) {
   return (
     <div className={"smblk" + (fresh ? " smnew" : "") + (last ? " smlast" : "")}>
-      <Markdown text={text} streaming={animate} />
+      <Markdown text={text} streaming={last} />
     </div>
   );
 });
@@ -114,7 +114,9 @@ export function usePacedLength(text: string, catchUp = 3, on = true): number {
     };
   }, []);
 
-  return Math.min(shown, text.length);
+  const end = Math.min(shown, text.length);
+  // Don't reveal half a surrogate pair on a frame boundary.
+  return end < text.length && end > 0 && /[\uD800-\uDBFF]/.test(text[end - 1]) ? end - 1 : end;
 }
 
 interface Settled {
@@ -168,7 +170,6 @@ export function StreamMarkdown({ text, tail, catchUp, paced = true }: { text: st
   const isNew = prevPrefixRef.current.length > 0 && !visible.startsWith(prevPrefixRef.current);
   const { blocks, settled } = useMemo(() => growBlocks(visible, settledRef.current, isNew), [visible, isNew]);
 
-  const reduce = reducedMotion();
   const freshFrom = isNew ? 0 : seen.current;
 
   useEffect(() => {
@@ -183,7 +184,7 @@ export function StreamMarkdown({ text, tail, catchUp, paced = true }: { text: st
       {blocks.slice(from).map((b, j) => {
         const i = from + j;
         const last = i === blocks.length - 1;
-        return <Block key={i} text={b} fresh={i >= freshFrom && !last} last={last} animate={last && !reduce} />;
+        return <Block key={i} text={b} fresh={i >= freshFrom && !last} last={last} />;
       })}
     </>
   );

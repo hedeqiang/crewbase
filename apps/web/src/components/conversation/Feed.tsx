@@ -67,6 +67,10 @@ const Rows = memo(function Rows({ items, firstNew }: { items: FeedItem[]; firstN
   );
 });
 
+function ReplyDots() {
+  return <span className="dots" aria-hidden="true"><i /><i /><i /></span>;
+}
+
 function LiveTail({
   sessionId,
   agent,
@@ -101,9 +105,12 @@ function LiveTail({
   // would be read out word by word); when one stops, it is said once
   const replying = [...new Set([...openTurns, ...live.filter(([, v]) => v.text || v.thinking).map(([k]) => k.split("|")[1])])].sort().join(",");
   const done = useFinishedReplies(sessionId, replying, agents);
+  // The scroll control follows this feed's own activity, including the
+  // wait for the first token. No new stream subscription in the row list.
+  const busy = typingIds.length > 0 || !!replying;
   return (
     <>
-      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true" data-replying={busy || undefined}>
         {done}
       </div>
       {live.map(([k, v]) => {
@@ -142,11 +149,7 @@ function LiveTail({
           <div className="typing" key={"ty" + id} role="status" aria-live="polite">
             <Avatar agent={a} size={24} animated />
             <span>{detailLabel(a.detail) || t("chat.thinking", { name: speaker(a) })}</span>
-            <span className="dots" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
+            <ReplyDots />
           </div>
         );
       })}
@@ -462,13 +465,20 @@ export function Feed({
   };
   const browsing = useRef(0);
   useLayoutEffect(() => () => cancelAnimationFrame(browsing.current), []);
-  const browseVersion = () => {
+  const browse = (bubble?: Element | null) => {
     // Allow one paint for content-visibility:auto to replace its placeholder
     // before deciding whether this version still fits in the viewport.
     stopGlide();
     stick.current = false;
     cancelAnimationFrame(browsing.current);
     browsing.current = requestAnimationFrame(() => {
+      // Expanding near the bottom otherwise hides the newly revealed
+      // text above the viewport as ResizeObserver follows the answer.
+      if (bubble?.isConnected) {
+        const bounds = bubble.getBoundingClientRect();
+        const feed = ref.current?.getBoundingClientRect();
+        if (feed && (bounds.top < feed.top || bounds.bottom > feed.bottom)) bubble.scrollIntoView({ block: "start" });
+      }
       browsing.current = requestAnimationFrame(() => {
         browsing.current = 0;
         onScroll();
@@ -565,6 +575,11 @@ export function Feed({
         ref={ref}
         data-sess={sessionId}
         onScroll={onScroll}
+        onClickCapture={(e) => {
+          if (!(e.target instanceof Element)) return;
+          if (e.target.closest("[data-edit-message]")) browse();
+          else if (e.target.closest(".bubmore")) browse(e.target.closest(".bubble"));
+        }}
         onWheel={(e) => {
           if (!e.ctrlKey && e.deltaY < 0 && -e.deltaY > Math.abs(e.deltaX)) readEarlier(e.target);
         }}
@@ -626,12 +641,11 @@ export function Feed({
       )}
       {all.map((b) =>
         b.kind === "versions" ? (
-          <Versions key={"v" + b.current[0].id} older={b.older} current={b.current} firstNew={firstNew} jumpSeq={jump?.seq} onBrowse={browseVersion} />
+          <Versions key={"v" + b.current[0].id} older={b.older} current={b.current} firstNew={firstNew} jumpSeq={jump?.seq} onBrowse={browse} />
         ) : (
           <Rows key={"r" + b.items[0].id} items={b.items} firstNew={firstNew} />
         ),
       )}
-      </SessionCtx.Provider>
       {takeovers.length > 0 && (
         <Suspense fallback={null}>
           {takeovers.map((a) => (
@@ -642,10 +656,14 @@ export function Feed({
         </Suspense>
       )}
       <LiveTail sessionId={sessionId} agent={agent} channel={channel} working={working} openTurns={openTurns} agents={agents} shows={shows} />
+      </SessionCtx.Provider>
       </div>
       {!pinned && (
         <button type="button" className="jumpbot" onClick={() => jumpBottom(true)} aria-label={t("feed.jumpBottom")} title={t("feed.jumpBottom")}>
-          <ArrowDown size={15} />
+          <span className="jumpface" aria-hidden="true">
+            <ReplyDots />
+            <ArrowDown size={20} strokeWidth={1.7} />
+          </span>
         </button>
       )}
     </div>

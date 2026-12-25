@@ -47,7 +47,7 @@
 .cbtn.envchip { color: var(--text2); }
 .cbtn.goalbtn.on { background: var(--accent-soft); color: var(--accent-text); }
 .cbtn.goalbtn.on > svg.lucide { color: var(--accent-text); }
-.cbtn.danger { color: var(--danger-text); background: color-mix(in srgb, var(--danger) 9%, transparent); }
+.cbtn.danger { color: var(--danger-text); }
 .cbtn.danger > svg.lucide { color: var(--danger-text) !important; }
 .cmodel { color: var(--text); max-width: 240px; }
 .cmodel.ov { border-color: var(--accent); background: var(--accent-soft); }

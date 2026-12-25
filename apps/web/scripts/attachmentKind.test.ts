@@ -41,3 +41,15 @@ test("table previews preserve quoted delimiters, newlines, empty cells and escap
   assert.equal(previewTable("a,b\nc", ","), null);
   assert.equal(previewTable("a,b\n".repeat(202), ",")?.truncated, true);
 });
+
+test("spreadsheet copies keep literal CSV text, protect formula-like cells and respect the preview limit", async () => {
+  const { previewTable } = await import("../src/lib/previewTable.ts");
+  const { tableTSV } = await import("../src/lib/tableCopy.ts");
+  const csv = 'Label,Amount,Note\n' + '**literal**,-22,"=AA11\nnext"\n'.repeat(201);
+  const table = previewTable(csv, ",");
+  assert.ok(table?.truncated);
+  const copy = tableTSV(table.rows[0], table.rows.slice(1)).split("\n");
+  assert.equal(copy.length, 201);
+  assert.equal(copy[0], "Label\tAmount\tNote");
+  assert.equal(copy[1], "**literal**\t-22\t'=AA11 next");
+});

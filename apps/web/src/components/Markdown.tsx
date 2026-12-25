@@ -1,73 +1,37 @@
-import { Fragment, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, Suspense, useMemo, type ReactNode } from "react";
 import { lazyRetry } from "../lib/chunks";
-import { AppWindow, Check, Copy, Image as ImageIcon } from "lucide-react";
-import { previewPath, previewSnippet } from "./Preview";
-import { ReplyAgentCtx, SessionCtx } from "./conversation/context";
-import { replyFilePath } from "../lib/replyFile";
-import { getSSH, useSSH } from "../lib/ssh";
-import { confirmDialog } from "./Confirm";
-import { useCopy } from "../clipboard";
+import { reducedMotion } from "../lib/motion";
 import { t } from "../i18n";
-import { agentOfSession, getState, setState, toast, useStore } from "../store";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { ensureHighlight, fenceLang, highlightLines, isLangLoaded } from "../lib/highlight";
+import MarkdownTable from "./MarkdownTable";
 import { healStreamingMarkdown, tokenizeStreamText } from "../streamText";
 import { parseInline, parseMarkdown, settleStreaming, type Block, type Inline } from "../lib/markdown";
 
+const MarkdownMath = lazyRetry(() => import("./MarkdownMath"));
+const MarkdownAsset = lazyRetry(() => import("./MarkdownAsset"));
 const MermaidBlock = lazyRetry(() => import("./Mermaid").then((m) => ({ default: m.MermaidBlock })));
 
 // Renders the tree lib/markdown.ts parses (see there for what it reads):
 // fenced code with a copy button and the language, Mermaid diagrams,
 // headings, nested and numbered lists, task lists, quotes, rules, tables.
-// Images show as links (no remote fetch from a reply). Never uses
-// innerHTML, except for highlight.js output (escaped code).
+// Images never contact external hosts until the user requests a preview.
 
-/** A fenced code block: the language (when given) and a copy button that
- *  copies the code exactly as written. */
+const FencedCode = lazyRetry(() => import("./FencedCode"));
+
+/** Keep text selectable while the controls and grammar load. */
 export function CodeBlock({ code, lang, done = true }: { code: string; lang?: string; done?: boolean }) {
-  const { copied, copy } = useCopy();
-  const label = copied ? t("msg.copied") : t("msg.copyCode");
-  const html = useHighlighted(code, lang, done);
   return (
-    <div className={"codewrap" + (lang ? " haslang" : "")}>
-      {lang && <span className="codelang">{lang}</span>}
-      {HTML_LANG_RE.test(lang ?? "") && code.trim() && (
-        <button type="button" className="codecopy codeprev" aria-label={t("preview.btn")} title={t("preview.inPanel")} onClick={() => void previewSnippet(code)}>
-          <AppWindow size={13} />
-          <span>{t("preview.btn")}</span>
-        </button>
-      )}
-      <button type="button" className={"codecopy" + (copied ? " on" : "")} aria-label={label} title={label} onClick={() => void copy(code).then((ok) => ok || toast(t("msg.copyFailed")))}>
-        {copied ? <Check size={13} /> : <Copy size={13} />}
-        <span>{copied ? t("msg.copied") : t("msg.copy")}</span>
-      </button>
-      <pre className="codeblk">{html !== null ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{code}</code>}</pre>
-    </div>
+    <Suspense fallback={
+      <div className="codewrap">
+        <div className="codebar"><span className="codelang">{lang || "text"}</span></div>
+        <pre className="codeblk"><code>{code}</code></pre>
+      </div>
+    }>
+      <FencedCode code={code} lang={lang} done={done} />
+    </Suspense>
   );
 }
 
-/** Highlighted HTML for a finished code block (null: show it as plain text).
- *  The grammar loads on demand; until then, and while the block is still
- *  streaming, the text is plain (same glyphs, so nothing moves when the
- *  colours arrive). highlight.js escapes the code, so the HTML is safe. */
-function useHighlighted(code: string, lang: string | undefined, done: boolean): string | null {
-  const hl = done ? fenceLang(lang) : "";
-  const [ready, setReady] = useState(() => !!hl && isLangLoaded(hl));
-  useEffect(() => {
-    if (!hl || isLangLoaded(hl)) {
-      setReady(!!hl);
-      return;
-    }
-    let live = true;
-    void ensureHighlight(hl).then((ok) => live && setReady(ok));
-    return () => {
-      live = false;
-    };
-  }, [hl]);
-  return useMemo(() => (hl && ready && code.length <= 100_000 ? highlightLines(code, hl).join("\n") : null), [hl, ready, code]);
-}
-
-const HTML_LANG_RE = /^html?$/i;
 const MERMAID_LANG_RE = /^mermaid$/i;
 
 function streamSpan(s: string, key: string): ReactNode {
@@ -83,37 +47,12 @@ function streamSpan(s: string, key: string): ReactNode {
   );
 }
 
-function ReplyFile({ node }: { node: Extract<Inline, { t: "file" }> }) {
-  const agent = useContext(ReplyAgentCtx);
-  const session = useContext(SessionCtx);
-  const local = useStore((s) => s.tier === "desktop" && s.current === session && agentOfSession(session, s)?.id === agent?.id);
-  const remote = useSSH(session);
-  if (!agent) return node.raw;
-  const path = replyFilePath(node.href, agent.workspace);
-  const html = path && /\.html?$/i.test(path);
-  const label = node.label || path || node.href;
-  if (!local || remote || !path || (!html && agent.kind === "chat" && !agent.localAgent)) {
-    return <span>{label}</span>;
-  }
-  const open = async () => {
-    const { fileDirty, fileOpen } = getState();
-    if (fileDirty && (html || fileOpen !== path) && !(await confirmDialog(t("files.discard")))) return;
-    const s = getState();
-    if (s.current !== session || s.tier !== "desktop" || getSSH(session) || agentOfSession(session, s)?.id !== agent.id) return;
-    if (html) await previewPath(agent.id, path);
-    else setState({ fileOpen: path, fileOpenN: s.fileOpenN + 1, panelOpen: true, panelTab: "files" });
-  };
-  return (
-    <button type="button" className="linkbtn mdfile" title={path} onClick={open}>{label}</button>
-  );
-}
-
-function renderInline(nodes: Inline[], key: string, streaming: boolean): ReactNode[] {
+function renderInline(nodes: Inline[], key: string, streaming: boolean, inLink = false): ReactNode[] {
   return nodes.map((n, i) => {
     const k = `${key}-${i}`;
     switch (n.t) {
       case "text":
-        return streaming ? streamSpan(n.s, k) : <Fragment key={k}>{n.s}</Fragment>;
+        return streaming && !reducedMotion() ? streamSpan(n.s, k) : <Fragment key={k}>{n.s}</Fragment>;
       case "code":
         return (
           <code key={k} className={streaming ? "smtok" : undefined}>
@@ -121,26 +60,26 @@ function renderInline(nodes: Inline[], key: string, streaming: boolean): ReactNo
           </code>
         );
       case "b":
-        return <b key={k}>{renderInline(n.c, k, streaming)}</b>;
+        return <b key={k}>{renderInline(n.c, k, streaming, inLink)}</b>;
       case "i":
-        return <i key={k}>{renderInline(n.c, k, streaming)}</i>;
+        return <i key={k}>{renderInline(n.c, k, streaming, inLink)}</i>;
       case "s":
-        return <s key={k}>{renderInline(n.c, k, streaming)}</s>;
-      case "file":
-        return <ReplyFile key={k} node={n} />;
+        return <s key={k}>{renderInline(n.c, k, streaming, inLink)}</s>;
+      case "math":
+        return <Suspense key={k} fallback={n.s}><MarkdownMath tex={n.s} /></Suspense>;
       case "a":
+        if (inLink) return <Fragment key={k}>{renderInline(n.c, k, streaming, true)}</Fragment>;
         return (
           <a key={k} href={n.href} target="_blank" rel="noreferrer noopener">
-            {renderInline(n.c, k, streaming)}
+            {renderInline(n.c, k, streaming, true)}
           </a>
         );
-      case "img":
-        return (
-          <a key={k} className="mdimg" href={n.href} target="_blank" rel="noreferrer noopener" title={n.href}>
-            <ImageIcon size={13} aria-hidden />
-            {n.alt || t("msg.image")}
-          </a>
-        );
+      case "file":
+      case "img": {
+        const label = n.t === "file" ? n.label || n.href : n.alt || t("msg.image");
+        if (inLink) return <Fragment key={k}>{label}</Fragment>;
+        return <Suspense key={k} fallback={label}><MarkdownAsset key={n.href} node={n} /></Suspense>;
+      }
       case "br":
         return <br key={k} />;
     }
@@ -170,11 +109,18 @@ function renderBlocks(blocks: Block[], key: string, streaming: boolean): ReactNo
 
 function renderBlock(b: Block, key: string, streaming: boolean): ReactNode {
   switch (b.t) {
+    case "math":
+      if (streaming && !b.closed) return <div key={key} className="mdeqpending" aria-busy="true">…</div>;
+      if (!b.closed || !b.tex) return <pre className="codeblk" key={key}>{b.raw}</pre>;
+      return <Suspense key={key} fallback={<pre className="codeblk">{b.tex}</pre>}><MarkdownMath tex={b.tex} display /></Suspense>;
     case "code":
-      return MERMAID_LANG_RE.test(b.lang) ? (
+      if (/^math$/i.test(b.lang) && b.closed) {
+        return <Suspense key={key} fallback={<pre className="codeblk">{b.code}</pre>}><MarkdownMath tex={b.code} display /></Suspense>;
+      }
+      return MERMAID_LANG_RE.test(b.lang) && b.closed ? (
         <ErrorBoundary key={key} variant="inline">
           <Suspense fallback={<CodeBlock code={b.code} lang="mermaid" />}>
-            <MermaidBlock code={b.code} />
+            <MermaidBlock key={b.code} code={b.code} />
           </Suspense>
         </ErrorBoundary>
       ) : (
@@ -192,32 +138,7 @@ function renderBlock(b: Block, key: string, streaming: boolean): ReactNode {
       );
     }
     case "table":
-      return (
-        <div key={key} className="mdtable">
-          <table>
-            <thead>
-              <tr>
-                {b.head.map((c, j) => (
-                  <th key={j} style={{ textAlign: b.align[j] }}>
-                    {inline(c, `${key}-h${j}`, streaming)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {b.rows.map((r, ri) => (
-                <tr key={ri}>
-                  {r.map((c, j) => (
-                    <td key={j} style={{ textAlign: b.align[j] }}>
-                      {inline(c, `${key}-${ri}-${j}`, streaming)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      );
+      return <MarkdownTable key={key} table={b} render={inline} streaming={streaming} />;
     case "list": {
       const items = b.items.map((it, j) => {
         const k = `${key}-${j}`;

@@ -48,7 +48,6 @@ export interface ResultOptions {
   sortCol: number;
   ascending: boolean;
   expanded: boolean;
-  pinned: boolean;
   dimension?: number;
   metric?: number;
   chartKind?: "auto" | "line" | "column" | "bar" | "pie";
@@ -65,7 +64,7 @@ export function hasResultFilters(options: ResultOptions) {
 
 export const initialOptions: ResultOptions = {
   ...clearFilters, view: "table", sortCol: -1, ascending: true, expanded: false,
-  pinned: true, chartPage: 0, jsonPage: 0,
+  chartPage: 0, jsonPage: 0,
 };
 
 export function cellText(value: unknown): string {
@@ -100,14 +99,20 @@ function compareNumbers(x: unknown, y: unknown) {
   return left.sign * order;
 }
 
+// Reuse the formatter when searching or painting large numeric columns.
+let numbers: { locale: string; format: (n: number) => string } | undefined;
 export function displayCell(value: unknown) {
-  return isNumVal(value) ? value.toLocaleString(uiLocale(), { maximumSignificantDigits: 17 }) : cellText(value);
+  if (!isNumVal(value)) return cellText(value);
+  const locale = uiLocale();
+  if (numbers?.locale !== locale) numbers = { locale, format: new Intl.NumberFormat(locale, { maximumSignificantDigits: 17 }).format };
+  return numbers.format(value);
 }
 
 /** All views and downloads use this ordering. Never sort the cached source in place. */
 export function selectRows(rows: unknown[][], { filter, sortCol, ascending }: Pick<ResultOptions, "filter" | "sortCol" | "ascending">, numeric: number[] = []): unknown[][] {
   const q = filter.trim().toLowerCase();
-  const matches = q ? rows.filter((row) => row.some((v) => cellText(v).toLowerCase().includes(q))) : rows;
+  const matches = q ? rows.filter((row) => row.some((v) => cellText(v).toLowerCase().includes(q)
+    || (isNumVal(v) && displayCell(v).includes(q)))) : rows;
   if (sortCol < 0) return matches;
   return [...matches].sort((a, b) => {
     const x = a[sortCol];

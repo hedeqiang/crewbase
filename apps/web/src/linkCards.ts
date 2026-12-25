@@ -1,10 +1,11 @@
 // Pure URL extraction helpers for LinkCards (kept free of React/store imports
 // so Node unit tests can exercise them directly).
 
+import { parseInline, parseMarkdown, type Block, type Inline } from "./lib/markdown.ts";
+
 export const MAX_LINK_CARDS = 3; // cards shown
 const TRY_LINK_CARDS = 8; // links fetched to find them (dead links take no slot)
-const LINK = /\[[^\]\n]+\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+[^\s<>().,;:!?'"\u3000-\u303f\uff00-\uffef])/g;
-const BARE_URL = /^https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+[^\s<>().,;:!?'"\u3000-\u303f\uff00-\uffef]$/i;
+
 
 export function localHost(h: string): boolean {
   h = h.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
@@ -15,32 +16,50 @@ export function localHost(h: string): boolean {
 
 /** The links worth a card, in order, without duplicates. */
 export function extractCardLinks(text: string, skip?: (href: string) => boolean): string[] {
-  let fence = "";
-  const kept: string[] = [];
-  for (const line of text.split("\n")) {
-    const f = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence) {
-      if (f && f[0] === fence[0] && f.length >= fence.length) fence = "";
-    } else if (f) fence = f;
-    else kept.push(line);
-  }
-  const prose = kept.join("\n").replace(/`[^`\n]+`/g, " "); // inline code
+  if (!/https?:\/\//i.test(text)) return [];
   const out: string[] = [];
-  for (const m of prose.matchAll(LINK)) {
-    const raw = m[1] ?? m[2];
-    let u: URL;
-    try {
-      u = new URL(raw);
-    } catch {
-      continue;
+  // Match the actual link targets. In particular, skip images, code and
+  // formulas, and keep balanced parentheses and query strings intact.
+  function visit(nodes: Inline[]) {
+    for (const node of nodes) {
+      if (out.length >= TRY_LINK_CARDS) break;
+      if (node.t === "a") {
+        const key = cardKey(node.href, skip);
+        if (key && !out.includes(key)) out.push(key);
+      } else if ("c" in node) visit(node.c);
     }
-    if (localHost(u.hostname) || skip?.(u.href)) continue;
-    u.hash = "";
-    const k = u.toString();
-    if (!out.includes(k)) out.push(k);
-    if (out.length >= TRY_LINK_CARDS) break;
   }
+  function scan(blocks: Block[]) {
+    for (const b of blocks) {
+      if (out.length >= TRY_LINK_CARDS) break;
+      switch (b.t) {
+        case "heading": visit(parseInline(b.text)); break;
+        case "para": b.lines.forEach(line); break;
+        case "list": b.items.forEach((item) => scan(item.blocks)); break;
+        case "quote": scan(b.blocks); break;
+        case "table":
+          b.head.forEach(line);
+          b.rows.forEach((row) => row.forEach(line));
+          break;
+      }
+    }
+  }
+  function line(s: string) {
+    if (out.length < TRY_LINK_CARDS && /https?:\/\//i.test(s)) visit(parseInline(s));
+  }
+  scan(parseMarkdown(text));
   return out;
+}
+
+function cardKey(href: string, skip?: (href: string) => boolean) {
+  try {
+    const u = new URL(href);
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password || localHost(u.hostname) || skip?.(u.href)) return null;
+    u.hash = "";
+    return u.href;
+  } catch {
+    return null;
+  }
 }
 
 /** When a message consists solely of 1..MAX_LINK_CARDS unfurlable bare URLs
@@ -53,16 +72,11 @@ export function extractBareCardLinks(text: string, skip?: (href: string) => bool
   if (tokens.length > MAX_LINK_CARDS) return null;
   const out: string[] = [];
   for (const tok of tokens) {
-    if (!BARE_URL.test(tok)) return null;
-    let u: URL;
-    try {
-      u = new URL(tok);
-    } catch {
-      return null;
-    }
-    if ((u.protocol !== "http:" && u.protocol !== "https:") || localHost(u.hostname) || skip?.(u.href)) return null;
-    u.hash = "";
-    const k = u.toString();
+    if (!/^https?:\/\//i.test(tok)) return null;
+    const [link] = parseInline(tok);
+    if (link?.t !== "a" || link.href !== tok) return null;
+    const k = cardKey(tok, skip);
+    if (!k) return null;
     if (!out.includes(k)) out.push(k);
   }
   return out.length ? out : null;

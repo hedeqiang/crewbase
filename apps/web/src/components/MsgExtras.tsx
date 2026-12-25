@@ -1,7 +1,7 @@
 import { reducedMotion } from "../lib/motion";
 import { createContext, useContext, useEffect, useState } from "react";
 import { CornerUpLeft, GitFork, Pin, PinOff, X } from "lucide-react";
-import { CopyPages, ReplyArrow } from "../lib/icons";
+import { CopyMessage, ReplyArrow } from "../lib/icons";
 import { ReplyAction } from "./conversation/ReplyMenu";
 import { API, type AgentView, type ModelsResponse, type Quote } from "../api";
 import type { Reactions as ReactionMap } from "../projection";
@@ -76,7 +76,7 @@ export function ReplyBtn({ q }: { q: Quote }) {
         (document.querySelector<HTMLTextAreaElement>(`.composer[data-key="${CSS.escape(key)}"] textarea`) ?? document.querySelector<HTMLTextAreaElement>(".composer textarea"))?.focus();
       }}
     >
-      <ReplyArrow size={18} />
+      <ReplyArrow size={18} strokeWidth={1.8} />
     </button>
   );
 }
@@ -289,7 +289,7 @@ export function SelectionActions() {
           setAt(null);
         }}
       >
-        <CopyPages size={13} />
+        <CopyMessage size={16} />
         {t("msg.copy")}
       </button>
     </div>

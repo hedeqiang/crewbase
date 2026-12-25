@@ -233,9 +233,10 @@
 .fxchip:hover { background: var(--active); }
 .fxmini button { height: 24px; padding: 0 8px; font-size: var(--fs-12); display: inline-grid; place-items: center; }
 .fxbody { flex: 1; overflow: auto; min-height: 0; }
-.fximg { display: grid; place-items: center; padding: 16px; background:
-  repeating-conic-gradient(var(--sunken) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
-.fximg img, .fximg video { max-width: 100%; max-height: 100%; border-radius: var(--r-8); box-shadow: 0 1px 6px rgba(0, 0, 0, .12); }
+.fxview > .att-source { padding: 12px; }
+.fxview .att-source-bar .small { margin: 0; }
+.fxview > .att-stage:has(.att-picture) { background: repeating-conic-gradient(var(--sunken) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
+.fxview .att-scale .ix { width: 32px; height: 32px; }
 .fxbin { display: flex; align-items: center; gap: 12px; }
 .fxempty { display: grid; place-items: center; }
 .fxedit { flex: 1; min-height: 0; border: 0; resize: none; outline: none; padding: 12px 14px; font-size: var(--fs-12); line-height: 1.6; background: var(--surface); color: var(--text); tab-size: 2; }

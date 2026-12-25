@@ -52,7 +52,7 @@ test("healStreamingMarkdown closes unterminated inline bold, italic, code, and s
 test("healStreamingMarkdown heals incomplete markdown links mid-stream", () => {
   assert.equal(
     healStreamingMarkdown("看看 [Streamdown](https://github.com/vercel/st"),
-    "看看 [Streamdown](https://github.com/vercel/st)",
+    "看看 Streamdown",
   );
   assert.equal(healStreamingMarkdown("看看 [Streamdown]("), "看看 Streamdown");
   assert.equal(healStreamingMarkdown("看看 [Streamdown](ht"), "看看 Streamdown");

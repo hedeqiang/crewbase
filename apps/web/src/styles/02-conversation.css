@@ -2,8 +2,19 @@
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; background: var(--surface); }
 .feedwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .feed { flex: 1; overflow: auto; padding: 24px max(24px, calc((100% - 760px) / 2)) 16px; display: flex; flex-direction: column; gap: 16px; min-height: 0; }
-.jumpbot { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: var(--z-sticky); width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); color: var(--text); border: 1px solid var(--border2); box-shadow: var(--menu-shadow); transition: background var(--dur-fast), transform var(--dur-fast); }
-.jumpbot:hover { background: var(--raised); color: var(--accent-text); }
+/* Keep the hit area stationary while the pill shrinks into an arrow. */
+.jumpbot { position: absolute; bottom: 9px; left: 50%; transform: translateX(-50%); z-index: var(--z-sticky); width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; }
+.jumpface { width: var(--jump-width, 34px); height: 34px; display: grid; place-items: center; border: 1px solid var(--border2); border-radius: 20px; background: var(--surface); color: var(--text); box-shadow: var(--menu-shadow); }
+.jumpface > * { grid-area: 1 / 1; transition: opacity var(--dur-fast); }
+.jumpface .dots { opacity: var(--jump-dots, 0); }
+.jumpface .dots i { animation-play-state: var(--jump-motion, paused); background: var(--text2); }
+.jumpface svg { opacity: calc(1 - var(--jump-dots, 0)); }
+.feed:has(> [data-replying]) + .jumpbot:not(:hover, :focus-visible, :active) {
+  --jump-width: 42px;
+  --jump-dots: 1;
+  --jump-motion: running;
+}
+@media (prefers-reduced-motion: reduce) { .jumpface .dots i { animation: none; } }
 /* the feed scrolls; its rows keep their own height. With shrinking allowed,
    a message skipped by content-visibility (its minimum height is 0 under size
    containment) was squashed to nothing once the conversation outgrew the
@@ -42,53 +53,50 @@
 .m-agent:hover .mh .via.hov { opacity: 1; }
 .m-agent .mh .effs { font-size: var(--fs-11); margin-left: 4px; padding: 0 4px; border-radius: var(--r-4); background: var(--active); }
 .m-agent .mh .t, .m-agent .mh .via { color: var(--muted); }
-.m-agent .mt { margin-top: 2px; overflow-wrap: anywhere; line-height: 1.7; }
+.m-agent .mt { margin-top: 4px; overflow-wrap: anywhere; line-height: 1.75; }
 .m-agent .mt pre, .m-agent .mt table, .m-agent .mt .codewrap { line-height: 1.5; }
-.mt p { margin: 0 0 8px; } .mt p:last-child { margin-bottom: 0; }
+.mt p { margin: 0 0 .8em; }
+.mt > :first-child { margin-top: 0; }
+.mt > :last-child, .mt p:last-child, .mt.streaming .smblk > :last-child { margin-bottom: 0; }
 .mt ul, .mt ol { margin: 5px 0 8px; padding-left: 20px; }
 .mt li { margin: 2px 0; }
-.mt blockquote { margin: 6px 0; border-left: 2px solid var(--border2); padding-left: 10px; color: var(--text2); }
-.mt code { background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-4); padding: 0 4px; }
-.mdh { font-weight: 600; margin: 10px 0 4px; } .mdh1 { font-size: var(--fs-16); } .mdh2 { font-size: var(--fs-16); } .mdh3, .mdh4 { font-size: var(--fs-14); }
+.mt blockquote { margin: .85em 0; border-left: 3px solid var(--border2); padding: 2px 0 2px 14px; color: var(--text2); }
+.mt code { -webkit-box-decoration-break: clone; box-decoration-break: clone; background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-4); padding: 0 4px; }
+.mdh { font-weight: 600; line-height: 1.45; margin: 1.25em 0 .5em; text-wrap: pretty; }
+.mdh1 { font-size: var(--fs-20); } .mdh2 { font-size: var(--fs-18); } .mdh3 { font-size: var(--fs-16); } .mdh4 { font-size: var(--fs-15); }
+.mt .mdh + .mdh { margin-top: .65em; }
+.mdeqpending { color: var(--muted); padding: 1em; text-align: center; }
 .codeblk { background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-8); padding: 8px 12px; margin: 6px 0; font-family: var(--mono); font-size: var(--fs-13); overflow-x: auto; white-space: pre; max-height: 360px; }
-.codeblk code { background: none; border: 0; padding: 0; }
-/* fenced code in messages: language + copy (always reachable by keyboard;
-   shown on hover / focus without a language, always on touch screens) */
-.codewrap { position: relative; margin: 6px 0; }
-.codewrap .codeblk { margin: 0; tab-size: 4; }
-.codewrap.haslang { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; background: var(--sunken); border: 1px solid var(--border); border-radius: var(--r-8); overflow: hidden; }
-.codewrap.haslang .codeblk { grid-column: 1 / -1; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
-.codelang { padding: 0 12px; font-family: var(--mono); font-size: var(--fs-12); color: var(--muted); text-transform: lowercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.codecopy { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; margin: 3px 4px; border-radius: var(--r-6); font-size: var(--fs-12); color: var(--muted); }
-.codecopy:hover { background: var(--hover); color: var(--text); }
-.codecopy:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.codecopy.on { color: var(--text); }
-.codewrap:not(.haslang) .codecopy { position: absolute; top: 2px; right: 2px; margin: 0; background: var(--sunken); opacity: 0; transition: opacity var(--dur-fast); }
-.codewrap:not(.haslang) .codecopy span { display: none; }
-.codewrap:not(.haslang):hover .codecopy, .codewrap:not(.haslang) .codecopy:focus-visible, .codewrap:not(.haslang) .codecopy.on { opacity: 1; }
-.codewrap:not(.haslang) .codecopy.on span { display: inline; }
-@media (hover: none) { .codewrap:not(.haslang) .codecopy { opacity: 1; } }
+.codewrap .codeblk:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.codeblk code { background: none; border: 0; padding: 0; font-size: inherit; }
+/* Reserve the toolbar above the text even while code controls load. */
+.codewrap { min-width: 0; margin: 8px 0; border: 1px solid var(--border); border-radius: var(--r-12); background: var(--sunken); overflow: hidden; }
+.codewrap .codeblk { margin: 0; tab-size: 4; border: 0; border-radius: 0; padding: 10px 12px; line-height: 1.6; }
+.codebar { display: flex; align-items: center; gap: 2px; min-height: 35px; padding: 3px 5px 3px 12px; border-bottom: 1px solid var(--border); background: var(--raised); user-select: none; }
+.codelang { flex: 1; min-width: 0; font-family: var(--mono); font-size: var(--fs-12); color: var(--muted); text-transform: lowercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mt hr.mdhr { border: 0; border-top: 1px solid var(--border); margin: 10px 0; }
-.mt li.task { list-style: none; margin-left: -18px; }
-.mt li.task input { margin: 0 6px 0 0; vertical-align: -2px; }
-/* a task list inside a task item: its boxes step in under the parent's (the
-   items' -18px pull, which lines the top level up with bullets, would
-   otherwise put every level in one column) */
-.mt li.task > :is(ul, ol):has(> li.task) { padding-left: 40px; }
+.mt li.task { list-style: none; position: relative; }
+/* Keep the box in the marker column even for a loose list whose first
+   child is a paragraph. Continuation lines line up with the text. */
+.mt li.task > input { position: absolute; left: -19px; top: .5lh; transform: translateY(-50%); margin: 0; width: 13px; height: 13px; font: inherit; }
+.mt li::marker { color: var(--text2); font-variant-numeric: tabular-nums; }
+.mt a, .bubble a { text-underline-offset: .18em; text-decoration-thickness: 1px; }
+.mt a:hover, .bubble a:hover { text-decoration-thickness: 2px; }
 .codeblk.errblk { border-color: color-mix(in srgb, var(--danger) 40%, transparent); color: var(--danger-text); }
 .caret { display: inline-block; width: 7px; height: 15px; background: var(--text2); vertical-align: -2px; margin-left: 2px; border-radius: var(--r-4); animation: blink 1s steps(2) infinite; }
 /* a streaming reply: its blocks sit as one flow (the parts of a list or a
    table split across blocks join up), a finished block settles in, and the
    caret follows the last line instead of a line of its own */
 .mt.streaming .smblk > :first-child { margin-top: 0; }
-.mt.streaming .smblk + .smblk { margin-top: .75em; }
+.mt.streaming .smblk + .smblk { margin-top: .8em; }
+.mt.streaming .smblk + .smblk:has(> .mdh) { margin-top: 1.4em; }
 /* the caret sits after the text of the block being written */
 .mt.streaming > .caret { display: none; }
 .smblk.smlast > :last-child::after { content: ""; display: inline-block; width: 7px; height: 15px; background: var(--text2); vertical-align: -2px; margin-left: 2px; border-radius: var(--r-4); animation: blink 1s steps(2) infinite; }
 .smblk.smlast > pre:last-child::after, .smblk.smlast > .codewrap:last-child::after, .smblk.smlast > .mdtable:last-child::after, .smblk.smlast > ul:last-child::after, .smblk.smlast > ol:last-child::after { display: none; }
 .smblk.smlast > ul:last-child > li:last-child::after, .smblk.smlast > ol:last-child > li:last-child::after { content: ""; display: inline-block; width: 7px; height: 15px; background: var(--text2); vertical-align: -2px; margin-left: 2px; border-radius: var(--r-4); animation: blink 1s steps(2) infinite; }
 .smtok { animation: sm-tok 260ms var(--ease-out) backwards; }
-@keyframes sm-tok { from { opacity: 0; filter: blur(3.5px); } to { opacity: 1; filter: blur(0px); } }
+@keyframes sm-tok { from { opacity: .2; } to { opacity: 1; } }
 .smnew { animation: sm-in 260ms var(--ease-out) backwards; }
 @keyframes sm-in { from { opacity: 0; filter: blur(2.5px); } to { opacity: 1; filter: blur(0px); } }
 @media (prefers-reduced-motion: reduce) { .smnew, .smtok { animation: none; } }
@@ -173,9 +181,6 @@ kbd { font-family: var(--font); font-size: var(--fs-11); min-width: 22px; height
 .mt :is(ul, ol).loose > li > p:last-child { margin-bottom: 0; }
 .mt blockquote > :last-child { margin-bottom: 0; }
 .mt blockquote > :first-child { margin-top: 0; }
-.mdimg { display: inline-flex; align-items: center; gap: 4px; }
-.mdimg svg { flex: none; }
-.linkbtn.mdfile { font: inherit; text-align: inherit; overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 3px; }
 .btn.okb:disabled, .btn.dng:disabled { opacity: .4; }
 .ix.dng:hover:not(:disabled) { color: var(--danger-text); background: var(--danger-soft); }
 

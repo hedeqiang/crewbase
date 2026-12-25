@@ -6,7 +6,8 @@ import { enableTsResolve } from "./test-resolve.mjs";
 enableTsResolve();
 const { extractDsResult, turnDataResults, resultWarning, resultRowsLabel, isLogResult, queryTitle, matchesQuery } = await import("../src/lib/dataResults.ts");
 const { projectLogs, filterLogs, isCollectionField } = await import("../src/lib/logEntries.ts");
-const { selectRows, resultCSV, resultPage, numericColumns } = await import("../src/lib/resultRows.ts");
+const { selectRows, resultCSV, resultPage, numericColumns, displayCell } = await import("../src/lib/resultRows.ts");
+const { jsonSelection } = await import("../src/lib/resultJSON.ts");
 const { loadLang } = await import("../src/i18n.ts");
 
 const step = (id: string, data: object, isError = false): Step => ({
@@ -130,6 +131,35 @@ test("filtering and numeric sorting precede preview and pagination, without reor
 test("CSV quotes delimiters, nested values, line breaks and missing cells", () => {
   assert.equal(resultCSV([{ name: "a,b" }, { name: "extra" }], [['a"b\nc', null], [{ x: 4 }], ["x\ry"]]),
     '"a,b",extra\r\n"a""b\nc",\r\n"{""x"":4}",\r\n"x\ry",');
+});
+
+test("the table accepts raw numbers and the same formatted text shown in its cells", () => {
+  const rows = [[-1200000.25], ["1,200,000.2"], [42]];
+  for (const filter of ["-1200000.25", "-1,200,000.25", displayCell(rows[0][0])]) {
+    assert.deepEqual(selectRows(rows, { filter, sortCol: -1, ascending: true }), [rows[0]]);
+  }
+});
+
+test("JSON copy includes the complete filtered selection and preserves duplicate SQL fields", () => {
+  const columns = ["id", "id", "id_2", "id"].map((name) => ({ name }));
+  const rows = Array.from({ length: 103 }, (_, i) => [i, i + 1, null, "masked"]);
+  const json = jsonSelection(columns, rows, null);
+  const all = JSON.parse(json.text());
+  assert.equal(all.length, 103);
+  assert.deepEqual(all[0], { id: 0, id_3: 1, id_2: null, id_4: "masked" });
+  assert.deepEqual(JSON.parse(json.text(resultPage(rows, 1, 100).rows)), all.slice(100));
+});
+
+test("JSON view and copy agree on log metadata, mixed batches and large integer IDs", () => {
+  const columns = [{ name: "content" }, { name: "__source__" }];
+  const rows = [['{"id":9007199254740993}', "collector"], ["plain text", "collector"]];
+  const logs = projectLogs(columns, rows);
+  const json = jsonSelection(columns, rows, logs);
+  assert.equal(json.bodies, false);
+  const first = rows.slice(0, 1);
+  assert.deepEqual(JSON.parse(json.text(first)), [{ content: first[0][0], __source__: "collector" }]);
+  assert.equal(jsonSelection(columns, first, logs, true).text(), json.text(first));
+  assert.equal(jsonSelection(columns, first, logs).text().replaceAll(/\s/g, ""), '[{"id":9007199254740993}]');
 });
 
 test("missing cells sort last in either direction and mixed columns do not become metrics", () => {

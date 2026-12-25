@@ -2,8 +2,8 @@ import { FeedCtx, ForkBtn, PinBtn, QuoteLine, Reactions, ReplyBtn } from "../Msg
 import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { useCopy } from "../../clipboard";
-import { BookOpen, Brain, Check, Search as SearchIcon, Info, Volume2, Square, Pencil, RotateCw, Share2 } from "lucide-react";
-import { CopyPages } from "../../lib/icons";
+import { BookOpen, Brain, Check, Search as SearchIcon, Info, Square, Pencil, Share2 } from "lucide-react";
+import { CopyMessage, ReadAloud, Regenerate } from "../../lib/icons";
 import { ReplyAction, ReplyMenu } from "./ReplyMenu";
 import { MAC } from "../../shortcuts";
 import { isComposing } from "../../ime";
@@ -20,6 +20,7 @@ import { LocalPreviewCards, PreviewLine } from "../Preview";
 import { detailLabel, hhmm, modelLabel, shortModelEffort, replyUsage, tokfmt, costfmt, numLocale } from "../../format";
 import { Avatar, MemberAvatar } from "../Avatar";
 import { Markdown } from "../Markdown";
+import { BARE_URL } from "../../lib/markdown";
 import { StreamMarkdown } from "../StreamMarkdown";
 import { bareCardLinks, LinkCards } from "../LinkCards";
 import { DocCards } from "../DocCards";
@@ -87,7 +88,7 @@ function CopyBtn({ text }: { text: string }) {
   return (
     <button
       type="button"
-      className={"ix mact" + (copied ? " on" : "")}
+      className={"ix mact" + (copied ? " on copied" : "")}
       aria-label={label}
       title={label}
       onClick={() =>
@@ -97,7 +98,7 @@ function CopyBtn({ text }: { text: string }) {
         })
       }
     >
-      {copied ? <Check size={17} /> : <CopyPages size={17} />}
+      {copied ? <Check size={18} strokeWidth={2.2} /> : <CopyMessage size={18} strokeWidth={1.8} />}
     </button>
   );
 }
@@ -172,20 +173,29 @@ function MentionText({ text, receipts }: { text: string; receipts?: ChannelRecei
   const agents = useStore((s) => s.agents);
   const channel = !!useContext(TopicCtx);
   const parts = useMemo(() => {
-    if (!text.includes("@")) return text;
     const members = receipts ? receipts.map((r) => agents[r.agent] ?? { id: r.agent, name: r.agent }) : Object.values(agents);
     const handles = memberHandles(members);
     const out: ReactNode[] = [];
     let last = 0;
+    function prose(end: number) {
+      const offset = last;
+      for (const m of text.slice(offset, end).matchAll(BARE_URL)) {
+        const at = offset + m.index;
+        out.push(text.slice(last, at), <a key={at} href={m[0]} target="_blank" rel="noopener noreferrer">{m[0]}</a>);
+        last = at + m[0].length;
+      }
+      out.push(text.slice(last, end));
+    }
     function plain(end: number) {
       if (channel) {
         const offset = last;
         for (const m of channelEmails(text.slice(offset, end))) {
-          out.push(text.slice(last, offset + m.start), <a key={offset + m.start} href={"mailto:" + m.email}>{m.email}</a>);
+          prose(offset + m.start);
+          out.push(<a key={offset + m.start} href={"mailto:" + m.email}>{m.email}</a>);
           last = offset + m.end;
         }
       }
-      out.push(text.slice(last, end));
+      prose(end);
     }
     for (const m of channelMentions(text)) {
       if (!m.handle || !handles.get(m.handle.toLowerCase())) continue;
@@ -233,12 +243,25 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const acts = useContext(MsgCtx);
   const version = useContext(VersionCtx);
   const pager = version?.id === it.id ? version.pager : null;
-  const long = (it.text?.length ?? 0) > LONG_MSG * 1.5;
+  const cut = useMemo(() => {
+    const text = it.text || "";
+    // Logs or pasted snippets can take a full screen below the character limit.
+    const lines = text.split("\n", 13);
+    const edge = lines.length > 12 ? lines.slice(0, 9).join("\n").length : text.length;
+    const n = Math.min(edge, text.length > LONG_MSG * 1.5 ? LONG_MSG : text.length);
+    return /[\uD800-\uDBFF]/.test(text[n - 1]) ? n - 1 : n;
+  }, [it.text]);
+  const long = cut < (it.text?.length ?? 0);
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(it.text);
   const [busy, setBusy] = useState(false);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const cancelEdit = () => {
+    setEditing(false);
+    requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
+  };
   // a channel message with a topic: its card says how it goes (the receipts are in the topic)
   const topic = useTopicInfo(it.seq);
   const topicScope = useContext(TopicCtx);
@@ -254,12 +277,13 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
     el.style.height = "auto";
     el.style.height = Math.min(el.scrollHeight, 320) + "px";
   }, [draft, editing]);
-  useEffect(() => {
-    if (editing) {
-      const el = ta.current;
-      el?.focus();
-      el?.setSelectionRange(el.value.length, el.value.length);
-    }
+  useLayoutEffect(() => {
+    const el = ta.current;
+    if (!editing || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+    el.scrollTop = el.scrollHeight;
+    el.closest(".editing")?.scrollIntoView({ block: "nearest" });
   }, [editing]);
   const submit = async () => {
     if (!acts || !draft.trim() || busy || !acts.idle) return;
@@ -282,7 +306,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
               if (isComposing(e)) return;
               if (e.key === "Escape") {
                 e.preventDefault();
-                setEditing(false);
+                cancelEdit();
               } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
                 void submit();
@@ -292,7 +316,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
           <div className="editfoot">
             <span className="small">{t("msg.editHint")}</span>
             <span className="editbtns">
-              <button type="button" className="btn ghost" onClick={() => setEditing(false)}>
+              <button type="button" className="btn ghost" onClick={cancelEdit}>
                 {t("common.cancel")}
               </button>
               <button
@@ -309,7 +333,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
         </div>
       </div>
     );
-  const visibleText = long && !expanded ? it.text.slice(0, LONG_MSG) + "…" : it.text;
+  const visibleText = long && !expanded ? it.text.slice(0, cut) + "…" : it.text;
   const showBubble = !!(it.text || it.use?.length || !it.attachments?.length);
   const bubble = showBubble ? (
     <div className={"bubble" + (long && !expanded ? " clipped" : "")} title={topicScope && mine ? hhmm(it.time) : undefined}>
@@ -319,9 +343,9 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
       {it.checks && <details className="user-checks"><summary>{t("verify.planned", { n: it.checks.length })}</summary>
         {it.checks.map((check, i) => <code key={i}>{check}</code>)}
       </details>}
-      {visibleText.includes("@") ? <MentionText receipts={it.receipts} text={visibleText} /> : visibleText}
+      {/@|https?:\/\//i.test(visibleText) && !(long && !expanded) ? <MentionText receipts={it.receipts} text={visibleText} /> : visibleText}
       {long && (
-        <button type="button" className="bubmore" onClick={() => setExpanded(!expanded)}>
+        <button type="button" className="bubmore" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? t("msg.collapse") : t("msg.expand", { n: it.text.length.toLocaleString(uiLocale()) })}
         </button>
       )}
@@ -339,6 +363,8 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   );
   const edit = editable && (
     <button
+      ref={editButton}
+      data-edit-message=""
       type="button"
       className="ix mact"
       disabled={!acts!.idle}
@@ -463,7 +489,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold, meet
             setRegen(false);
           }}
         >
-          <RotateCw size={17} />
+          <Regenerate size={18} strokeWidth={1.8} />
         </button>
       )}
       {it.text && speakSupported() && (
@@ -477,7 +503,7 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold, meet
             speak(it.id, it.text, () => setReading(false));
           }}
         >
-          {reading ? <Square size={14} fill="currentColor" /> : <Volume2 size={17} />}
+          {reading ? <Square size={16} strokeWidth={0} fill="currentColor" /> : <ReadAloud size={18} strokeWidth={1.8} />}
         </button>
       )}
       {!post && tools && <ReplyMenu>{tools}</ReplyMenu>}

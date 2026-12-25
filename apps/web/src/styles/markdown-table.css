@@ -1,0 +1,19 @@
+.mdgrid { max-width: 100%; min-width: 0; margin: 1em 0; border: 1px solid var(--border); background: var(--surface); border-radius: var(--r-12); overflow: hidden; container: md-grid / inline-size; }
+.mdtools { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 4px 6px 4px 13px; font-size: var(--fs-12); color: var(--muted); border-bottom: 1px solid var(--border); user-select: none; }
+.mdgrid .mdtable { margin: 0; border: none; border-radius: 0; max-height: min(65vh, 620px); overscroll-behavior-x: contain; scrollbar-width: thin; }
+.mdgrid .mdtable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mdgrid .mdtable table { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 100%; font-variant-numeric: tabular-nums; }
+.mdtools:has(.mdnav > button:last-child:enabled) + .mdtable { mask-image: linear-gradient(to left, transparent, black 18px); }
+.mdgrid .mdtable :is(th, td) { padding: 9px 13px; line-height: 1.6; white-space: normal; overflow-wrap: anywhere; }
+.mdgrid .mdtable th { position: sticky; top: 0; z-index: var(--z-sticky); }
+.mdgrid .mdtable :is(td + td, th + th) { border-left: none; }
+.mdgrid .mdtable tr:hover td { background: var(--raised); }
+/* Size dense tables to content: short values stay together, prose and
+   unbroken IDs wrap before a single column fills the scrollport. */
+.mdgrid .mdtable table.mdwide { width: max-content; }
+.mdgrid .mdwide :is(th, td) { min-width: 0; max-width: min(22em, 60cqi); padding-inline: 11px; }
+.mdgrid .mdwide tr > :first-child { max-width: min(14em, 34cqi); }
+.smblk.smlast > .mdgrid:last-child::after { display: none; }
+@container md-grid (max-width: 420px) {
+  .mdgrid .mdtable :is(th, td) { padding: 8px 9px; }
+}

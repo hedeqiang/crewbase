@@ -75,7 +75,7 @@ export default function ImageStrip({ agent, images = [], pdf, viewed, collapsed,
       )}
       {at !== null && at < images.length && <Viewer agent={agent} files={images} at={at} setAt={setAt} />}
       {at !== null && at >= images.length && doc && pdf && (
-        <Lightbox pdf path={pdf} src={src} n={pages} at={at - images.length} setAt={(i) => setAt(i === null ? null : images.length + i)}>
+        <Lightbox pdf agent={agent} path={pdf} src={src} n={pages} at={at - images.length} setAt={(i) => setAt(i === null ? null : images.length + i)}>
           <PageImage key={at} doc={doc} page={at - images.length + 1} full />
         </Lightbox>
       )}

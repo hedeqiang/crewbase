@@ -46,11 +46,11 @@ function loadCore(): Promise<HLJSApi> {
 }
 
 export function isLangLoaded(lang: string): boolean {
-  return !lang || !(lang in LANG_LOADERS) || loadedLangs.has(lang);
+  return !Object.hasOwn(LANG_LOADERS, lang) || loadedLangs.has(lang);
 }
 
 export function ensureHighlight(lang: string): Promise<boolean> {
-  if (!lang || !(lang in LANG_LOADERS)) return Promise.resolve(false);
+  if (!Object.hasOwn(LANG_LOADERS, lang)) return Promise.resolve(false);
   if (loadedLangs.has(lang)) return Promise.resolve(true);
   const existing = pendingLangs.get(lang);
   if (existing) return existing;
@@ -86,7 +86,7 @@ export function langOf(path: string): string {
   if (/^dockerfile$/i.test(base)) return "dockerfile";
   if (/^\.(env|gitignore|npmrc|editorconfig)/.test(base)) return "ini";
   const ext = base.includes(".") ? base.split(".").pop()!.toLowerCase() : "";
-  return BY_EXT[ext] ?? "";
+  return Object.hasOwn(BY_EXT, ext) ? BY_EXT[ext] : "";
 }
 
 const FENCE_ALIAS: Record<string, string> = {
@@ -98,11 +98,11 @@ const FENCE_ALIAS: Record<string, string> = {
 
 /** The grammar for a fenced code block's language tag ("" when none or not supported). */
 export function fenceLang(tag: string | undefined): string {
-  const k = (tag ?? "").trim().toLowerCase();
+  const k = (tag ?? "").trim().toLowerCase().replace(/^language-/, "");
   if (!k) return "";
-  if (k in LANG_LOADERS) return k;
-  const l = FENCE_ALIAS[k] ?? BY_EXT[k] ?? "";
-  return l in LANG_LOADERS ? l : "";
+  if (Object.hasOwn(LANG_LOADERS, k)) return k;
+  if (Object.hasOwn(FENCE_ALIAS, k)) return FENCE_ALIAS[k];
+  return Object.hasOwn(BY_EXT, k) ? BY_EXT[k] : "";
 }
 
 const escapeHTML = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
