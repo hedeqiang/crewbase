@@ -1,6 +1,6 @@
 import { API, ApiError, teamOf, type AgentView } from "../api";
 import { t } from "../i18n";
-import { TEMPLATES } from "./agentTemplates";
+import type { CharacterLook } from "./avatarLooks";
 import type { ChannelRole } from "./channelTemplates";
 
 export function eligibleMembers(agents: Record<string, AgentView>, team: string) {
@@ -9,19 +9,7 @@ export function eligibleMembers(agents: Record<string, AgentView>, team: string)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const blockchainLooks = {
-  protocol: { color: "#8250df", shape: "hex", face: "glasses" },
-  onchain: { color: "#1fb5a8", shape: "oct", face: "visor" },
-  governance: { color: "#f2b33d", shape: "ticket", face: "eyes" },
-};
-
-export function roleLook(key: ChannelRole) {
-  if (key === "protocol" || key === "onchain" || key === "governance") return blockchainLooks[key];
-  const { color, shape, face } = TEMPLATES.find((x) => x.key === key)!;
-  return { color, shape, face };
-}
-
-export type MemberChoice = { id: string } | { role: ChannelRole; name: string };
+export type MemberChoice = { id: string } | { role: ChannelRole; name: string; look: CharacterLook };
 
 /** Keep the lead first. Only agents made for this submission are eligible
  * for cleanup, and only if we know there is no channel using them. */
@@ -47,7 +35,7 @@ export async function createWithMembers(
         role: t(`tpl.${key}.role`),
         instructions: t(`tpl.${key}.instr`),
         template: key,
-        ...roleLook(key),
+        ...member.look,
         folder: channel.folder,
         ...options,
       });

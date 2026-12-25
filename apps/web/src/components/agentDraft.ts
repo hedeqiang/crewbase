@@ -3,7 +3,7 @@ import { refString, type AgentView, type ModelRef } from "../api";
 import { GPT_PREFERENCE, allModels } from "../format";
 import { teamMode, useStore } from "../store";
 import type { Starter, TemplatePlan } from "../lib/agentTemplates";
-import { COLORS } from "./Avatar";
+import { randomCharacter } from "../lib/avatarLooks";
 
 export type SetupTarget = Pick<AgentView, "id" | "session" | "workspace" | "team">;
 
@@ -28,8 +28,8 @@ export interface Draft {
   localAgent: string;
 }
 
-export function emptyDraft(): Draft {
-  return { name: "", role: "", desc: "", color: COLORS[0], shape: "sq", face: "eyes", avatar: "", vendor: "", mode: teamMode("sandbox"), sharedWorkspace: "", folder: "", model: null, effort: "", localAgent: "" };
+export function emptyDraft({ color, shape, face } = randomCharacter()): Draft {
+  return { name: "", role: "", desc: "", color, shape, face, avatar: "", vendor: "", mode: teamMode("sandbox"), sharedWorkspace: "", folder: "", model: null, effort: "", localAgent: "" };
 }
 
 export function usePreferredModel(): ModelRef | null {

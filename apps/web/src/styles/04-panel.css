@@ -74,10 +74,8 @@ body.col-resizing iframe { pointer-events: none; }
 
 /* new agent */
 .na { flex: 1; overflow: auto; padding: 26px max(24px, calc((100% - 860px) / 2)) 32px; }
-.na-colors { display: grid; grid-template-columns: repeat(9, 26px); gap: 10px; justify-content: center; margin-bottom: 14px; }
 .dotc { width: 26px; height: 26px; border-radius: 50%; background: var(--c); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .08); }
 .dotc[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--c); }
-.na-shapes { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 18px; }
 .shp { width: 44px; height: 44px; border-radius: var(--r-12); display: grid; place-items: center; border: 1px solid transparent; }
 .shp:hover { background: var(--hover); }
 .shp[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }

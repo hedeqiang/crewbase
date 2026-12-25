@@ -7,7 +7,7 @@ import { t, type Key } from "../i18n";
 import { newChat, openConnect, openNewAgent, openSettings, useStore } from "../store";
 import { AvatarRaw } from "./Avatar";
 import { Logo } from "./Logo";
-import { templateDraft, ShuffleButton, TEMPLATES, TEMPLATE_CATS, templatePage, type Draft, type TemplateCat } from "./NewAgent";
+import { newTemplateLooks, templateDraft, ShuffleButton, TEMPLATES, TEMPLATE_CATS, templatePage, type Draft, type TemplateCat } from "./NewAgent";
 import { ProviderMark } from "./ProviderMark";
 
 /** Shown in the main area when there is no conversation open. With no
@@ -23,6 +23,7 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
   // blank chats are not a crew yet: the welcome (with templates) stays
   // until the first real agent exists
   const first = !Object.values(agents).some((a) => a.kind !== "chat");
+  const [looks] = useState(newTemplateLooks);
   const [page, setPage] = useState(0);
   const [cat, setCat] = useState<TemplateCat | "">("");
 
@@ -54,7 +55,7 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
 
   const start = (key: (typeof TEMPLATES)[number]["key"]) => {
     const x = TEMPLATES.find((tp) => tp.key === key)!;
-    onTemplate(templateDraft(x));
+    onTemplate(templateDraft({ ...x, ...looks[key] }));
     openNewAgent();
   };
 
@@ -187,7 +188,7 @@ export function Welcome({ onTemplate }: { onTemplate: (d: Partial<Draft>) => voi
       <div className="wtpl">
         {templatePage(page, cat).map((x) => (
           <button key={x.key} type="button" className="wcard" onClick={() => start(x.key)}>
-            <AvatarRaw color={x.color} shape={x.shape} face={x.face} size={36} name={t(`tpl.${x.key}.name` as Key)} />
+            <AvatarRaw {...looks[x.key]} size={36} name={t(`tpl.${x.key}.name` as Key)} />
             <b>{t(`tpl.${x.key}.name` as Key)}</b>
             <span>{t(`tpl.${x.key}.desc` as Key)}</span>
           </button>

@@ -8,7 +8,7 @@ import { isComposing } from "../ime";
 import { ImportRoleDialog } from "./ImportRole";
 import { t, type Key } from "../i18n";
 import { allModels, effortLabel, findModel, quotaWarning, localAgentLabel, modeLabel, modelMeta, providerName, sameRef, shortModel } from "../format";
-import { openSession, refreshAgents, refreshSessions, setState, toast, useFolders, useStore, currentTeam, teamMode, refreshSchedules } from "../store";
+import { getState, openSession, refreshAgents, refreshSessions, setState, toast, useFolders, useStore, currentTeam, teamMode, refreshSchedules } from "../store";
 import { LookAvatar } from "./Avatar";
 import { AvatarEditor, RandomLookButton } from "./AvatarEditor";
 import { Popover, useMenu } from "./Popover";
@@ -21,17 +21,21 @@ import { errMsg } from "../lib/errors";
 
 export { emptyDraft, usePreferredModel, type Draft };
 
-import { TEMPLATES, describeTemplate, starterFor, templatePlan, installPlan, type TemplateCat, type AgentTemplate, type TemplatePlan } from "../lib/agentTemplates";
+import { assignLooks, randomCharacter, type CharacterLook } from "../lib/avatarLooks";
+import { FEATURED, TEMPLATES, describeTemplate, starterFor, templatePlan, installPlan, type TemplateCat, type AgentTemplate, type TemplatePlan } from "../lib/agentTemplates";
 import { TemplateDetails, TemplateMarket } from "./TemplateMarket";
 import { connectorsFor, useConnectors } from "./AgentConnectors";
 export { TEMPLATES, TEMPLATE_CATS, type TemplateCat, type TemplateKey } from "../lib/agentTemplates";
 
-export function templateDraft(x: AgentTemplate): Partial<Draft> {
+export function newTemplateLooks() {
+  const keys = TEMPLATES.map((x) => x.key);
+  return assignLooks([...FEATURED, ...keys.filter((key) => !FEATURED.includes(key))], Object.values(getState().agents));
+}
+
+export function templateDraft(x: AgentTemplate & CharacterLook): Draft {
   const recipe = describeTemplate(x, t);
   return {
-    name: recipe.name, role: recipe.role, desc: recipe.instructions,
-    color: x.color, shape: x.shape, face: x.face, avatar: "", vendor: "",
-    mode: teamMode("sandbox"), editing: true,
+    ...emptyDraft(x), name: recipe.name, role: recipe.role, desc: recipe.instructions, editing: true,
     starter: starterFor(recipe, currentTeam() ?? DEFAULT_TEAM),
   };
 }
@@ -72,6 +76,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
   const [mq, setMq] = useState("");
   const folderM = useMenu();
   const [newFolder, setNewFolder] = useState("");
+  const [looks] = useState(newTemplateLooks);
   const [browsing, setBrowsing] = useState(!f.editing);
   const [query, setQuery] = useState("");
   const [cat, setCat] = useState<TemplateCat | "">("");
@@ -90,11 +95,11 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
     scroll.current = gallery.current?.scrollTop ?? 0;
     setBrowsing(false);
   };
-  const pick = (x?: AgentTemplate) => {
+  const pick = (x?: AgentTemplate & CharacterLook) => {
     setErr(false);
     const { folder, model, effort, localAgent, sharedWorkspace } = f;
-    setDraft({ ...emptyDraft(), folder, model, effort, localAgent, sharedWorkspace,
-      editing: true, ...(x && templateDraft(x)), mode: teamMode(f.mode) });
+    const draft = x ? templateDraft(x) : emptyDraft(randomCharacter(f));
+    setDraft({ ...draft, folder, model, effort, localAgent, sharedWorkspace, editing: true, mode: teamMode(f.mode) });
     edit();
   };
   const modeM = useMenu();
@@ -258,7 +263,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
     <section className="main">
       {browsing && !partial && (
         <div className="na tm-scroll" ref={gallery}>
-          <TemplateMarket pick={pick} query={query} setQuery={setQuery} cat={cat} setCat={setCat}
+          <TemplateMarket looks={looks} pick={pick} query={query} setQuery={setQuery} cat={cat} setCat={setCat}
             importFile={manage ? () => setImporting(true) : undefined} resume={f.editing ? edit : undefined} />
         </div>
       )}
@@ -288,7 +293,7 @@ export function NewAgent({ draft: f, setDraft }: { draft: Draft; setDraft: (d: D
             </div>
             <div className={"na-grid" + (recipe ? "" : " tm-blank")}>
               {recipe && choice && (
-                <TemplateDetails x={recipe} choice={choice} update={(patch) => set({ starter: { ...choice, ...patch } })}
+                <TemplateDetails x={recipe} avatar={f} model={liveModel} choice={choice} update={(patch) => set({ starter: { ...choice, ...patch } })}
                   desktop={desktopSetup} local={!!effectiveLocal} inline={setup !== "private"} connectors={connectors} />
               )}
               <div className="na-main">

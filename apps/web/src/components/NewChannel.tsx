@@ -7,7 +7,8 @@ import { modeLabel } from "../format";
 import { isComposing } from "../ime";
 import { currentTeam, getState, openSession, refreshAgents, refreshChannels, refreshSessions, setState, toast, useFolders, useStore } from "../store";
 import { availableName, channelTemplates, makeOwner, toggleMember, type ChannelRole, type ChannelTemplate } from "../lib/channelTemplates";
-import { createWithMembers, eligibleMembers, roleLook, type MemberChoice } from "../lib/channelMembers";
+import { assignLooks } from "../lib/avatarLooks";
+import { createWithMembers, eligibleMembers, type MemberChoice } from "../lib/channelMembers";
 import { errMsg } from "../lib/errors";
 import { Avatar, AvatarRaw } from "./Avatar";
 import { ChannelIcon } from "./ChannelIcon";
@@ -68,6 +69,7 @@ export function NewChannel() {
   const canShare = useStore((s) => s.tier === "desktop");
   const [directory, setDirectory] = useState("");
   const pickFolder = desktop()?.pickFolder;
+  const [looks] = useState(() => assignLooks<ChannelRole>(channelTemplates.flatMap((x) => [...x.roles]), list));
   const [tpl, setTemplate] = useState<ChannelTemplate | undefined>(channelTemplates[0]);
   const [roles, setRoles] = useState<ChannelRole[]>([...channelTemplates[0].roles]);
   const [assigned, setAssigned] = useState<Partial<Record<ChannelRole, string>>>({});
@@ -81,7 +83,7 @@ export function NewChannel() {
   const busy = progress !== null;
   const name = customName ?? (tpl ? availableName(templateName(tpl), titles) : "");
   const choices: MemberChoice[] = tpl
-    ? roles.map((role) => assigned[role] ? { id: assigned[role] } : { role, name: roleName(role) })
+    ? roles.map((role) => assigned[role] ? { id: assigned[role] } : { role, name: roleName(role), look: looks[role] })
     : members.map((id) => ({ id }));
   const count = choices.filter((x) => "role" in x).length;
 
@@ -161,7 +163,7 @@ export function NewChannel() {
                 <p>{tpl ? t(`nc.${tpl.id}.desc`) : t("nc.customDesc")}</p>
               </div>
               <div className="nc-art" aria-hidden>
-                {tpl ? tpl.roles.slice(0, 3).map((key, i) => <AvatarRaw key={key} {...roleLook(key)} size={i ? 42 : 56} />) : <Users size={42} />}
+                {tpl ? tpl.roles.slice(0, 3).map((key, i) => <AvatarRaw key={key} {...looks[key]} size={i ? 42 : 56} />) : <Users size={42} />}
               </div>
             </div>
             <div className="nc-fields">
@@ -206,7 +208,7 @@ export function NewChannel() {
                           setRoles(toggleMember(roles, role));
                           if (checked && id) setAssigned({ ...assigned, [role]: undefined });
                         }} />
-                        {agent ? <Avatar agent={agent} size={30} /> : <AvatarRaw {...roleLook(role)} size={30} />}
+                        {agent ? <Avatar agent={agent} size={30} /> : <AvatarRaw {...looks[role]} size={30} />}
                         <b>{title}</b>
                       </label>
                       {checked && (

@@ -116,8 +116,9 @@ func (s *Service) canPersonalize(in agent.Input) bool {
 		in.Session == s.a.Spec().Session
 }
 
-var shapes = []string{"sq", "circle", "blob", "pill", "diamond", "hex", "tri", "drop", "shield", "oct", "flower", "spark", "ticket", "cat", "ghost", "cloud", "bean", "star"}
-var faces = []string{"eyes", "dots", "smile", "glasses", "sleepy", "visor", "cyclops"}
+var shapes = []string{"sq", "circle", "blob", "pill", "diamond", "hex", "tri", "drop", "shield", "oct", "flower", "spark", "ticket", "cat", "ghost", "cloud", "bean", "star",
+	"bunny", "fox", "dino", "planet", "bot", "pudding", "sprout", "axolotl", "bee", "whale", "shroom", "toast", "jelly", "pup", "ufo", "peach", "cub", "flame"}
+var faces = []string{"eyes", "dots", "smile", "glasses", "sleepy", "visor", "cyclops", "wink", "laugh", "love", "stars", "cool", "kitty", "awe"}
 
 func (s *Service) personalizeTool() *tools.Tool {
 	return &tools.Tool{

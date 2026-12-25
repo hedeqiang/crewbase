@@ -208,7 +208,7 @@ export default [
   ["na.changeLook", "换个形象", "Change its look"],
   ["rt.pickToSave", "选好模型后自动保存", "Saved once a model is picked"],
   ["na.color", "颜色", "Color"],
-  ["na.shape", "形状", "Shape"],
+  ["na.shape", "造型", "Shape"],
   ["na.name", "名称", "Name"],
   ["na.namePh", "例如：Kai、代码审查员", "e.g. Kai, Code reviewer"],
   ["na.role", "职责标签", "Role tag"],

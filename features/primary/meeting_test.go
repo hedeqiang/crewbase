@@ -140,4 +140,11 @@ func TestMeetingIdentityRestrictedToOwner(t *testing.T) {
 	if sp.Name != "青杏" || sp.Shape != "cat" || sp.Color != "#12ab23" || sp.Face != "smile" || sp.Introducing || !sp.Primary || sp.Mode != agent.ModeSandbox || sp.Team != "" || sp.Session != ss.ID() {
 		t.Fatal("identity or authority changed unexpectedly", sp)
 	}
+	if !run(in, `{"shape":"planet","face":"stars","color":"#8653ec"}`) {
+		t.Fatal("owner could not use a new avatar")
+	}
+	sp = openTestPrimary(t, root).a.Spec()
+	if sp.Shape != "planet" || sp.Face != "stars" || sp.Color != "#8653ec" || sp.Name != "青杏" || sp.Mode != agent.ModeSandbox {
+		t.Fatal("avatar update was not isolated or persisted", sp)
+	}
 }

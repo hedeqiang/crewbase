@@ -9,23 +9,14 @@ import { activeModel, activityLabel, providerName, sameRef, shortModel, statusTo
 import { useAgentActivity, useLiveModelState, useStore } from "../store";
 import { t } from "../i18n";
 import { hasMark, markName, modelMaker, useMarkSvg, useScopedSvg, vendorFamily } from "./ProviderMark";
+import { BASE_COLORS, BASE_FACES, BASE_SHAPES, COLORS, FACES, SHAPES, type ClassicShape, type Face, type Shape } from "../lib/avatarLooks";
+import { BODIES } from "./AvatarBodies";
 
-// 18 identity colours × 18 shapes. Identity colours never mix
-// with status colours.
-export const COLORS = [
-  "#3987e5", "#e5484d", "#ef8a45", "#f2b33d", "#8bc34a", "#24b07e",
-  "#1fb5a8", "#2db7f5", "#5b8def", "#3a4aa8", "#6c6cf0", "#8b7cf6",
-  "#d651c8", "#f07aa8", "#b8314f", "#9a6a3f", "#d8b98a", "#9b9ba3",
-];
-export const SHAPES = ["sq", "circle", "blob", "pill", "diamond", "hex", "tri", "drop", "shield", "oct", "flower", "spark", "ticket", "cat", "ghost", "cloud", "bean", "star"] as const;
-export type Shape = (typeof SHAPES)[number];
-/** Faces: how the crew member looks out (independent of shape and colour). */
-export const FACES = ["eyes", "dots", "smile", "glasses", "sleepy", "visor", "cyclops"] as const;
-export type Face = (typeof FACES)[number];
+export { COLORS, FACES, SHAPES, type Shape, type Face };
 
 /** A stable colour for a channel: any identity colour but the grey. */
 export function channelColor(id: string): string {
-  const cs = COLORS.filter((c) => c !== "#9b9ba3" && c !== "#d8b98a");
+  const cs = BASE_COLORS.filter((c) => c !== "#9b9ba3" && c !== "#d8b98a");
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return cs[h % cs.length];
@@ -35,12 +26,12 @@ export function channelColor(id: string): string {
 export function colorFor(id: string): string {
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return COLORS[h % COLORS.length];
+  return BASE_COLORS[h % BASE_COLORS.length];
 }
 
 // Shape outlines on a 40-unit grid: Crewbase's own "crew" set of coloured
 // creatures with round eyes (no borrowed mascots).
-const PATHS: Record<Shape, string> = {
+const PATHS: Record<ClassicShape, string> = {
   sq: "M12 2h16a10 10 0 0 1 10 10v16a10 10 0 0 1-10 10H12A10 10 0 0 1 2 28V12A10 10 0 0 1 12 2z",
   circle: "M20 2a18 18 0 1 1 0 36a18 18 0 1 1 0-36z",
   blob: "M6 36C3 36 2 34 2 31C2 14 14 2 31 2C34 2 36 3 36 6C36 25 25 36 6 36z",
@@ -83,7 +74,7 @@ export function bubbleVars(bubbles: string, color: string): Record<string, strin
   return bubbles === "neutral" ? undefined : { "--ac": color, "--ac-ink": ink(color) };
 }
 
-export function ink(hex: string): string {
+export function ink(hex: string, threshold = 0.45): string {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex);
   if (!m) return "#fff";
   const n = parseInt(m[1], 16);
@@ -91,7 +82,7 @@ export function ink(hex: string): string {
     const c = v / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
   });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? "#141414" : "#fff";
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > threshold ? "#141414" : "#fff";
 }
 
 /** First visible character of a name (CJK-safe), upper-cased. */
@@ -121,11 +112,12 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name, animated
   const sh: Shape = SHAPES.includes(shape as Shape) ? (shape as Shape) : "sq";
   const fc: Face = FACES.includes(face as Face) ? (face as Face) : "eyes";
   const tracked = animated && size >= 24 && activity === "idle";
-  const ey = EYE_Y[sh] ?? 19.5;
-  const gap = EYE_GAP[sh] ?? 5.8;
-  const fg = ink(color);
-  const sclera = fg === "#fff" ? "#fff" : "#141414";
-  const pupil = fg === "#fff" ? "#141414" : "#fff";
+  const body = Object.hasOwn(BODIES, sh) ? BODIES[sh as keyof typeof BODIES] : undefined;
+  const ey = body?.y ?? EYE_Y[sh] ?? 19.5;
+  const gap = body?.gap ?? EYE_GAP[sh] ?? 5.8;
+  // A mushroom's stem has a light wash over the selected colour.
+  const sclera = ink(color, sh === "shroom" ? 0.065 : body ? 0.30 : 0.45);
+  const pupil = sclera === "#fff" ? "#141414" : "#fff";
   // blink rhythm differs per agent so a list does not blink in unison
   const n = seed(name || color + sh);
   const style = { "--s": `${size}px`, "--blink": `${4 + (n % 5)}s`, "--blinkd": `${(n % 37) / 10}s` } as CSSProperties;
@@ -137,13 +129,16 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name, animated
       <circle className="glint" r=".65" cx=".9" cy="-1.4" fill={sclera} />
     </>
   );
-  const pair = (open: ReactNode, g = gap) =>
+  const pair = (open: ReactNode, g = gap, right = open) =>
     [-g, g].map((dx) => (
       <g key={dx} className="eye" transform={`translate(${20 + dx} ${ey})`}>
-        <g className="open">{open}</g>
+        <g className="open">{dx > 0 ? right : open}</g>
         {happy}
       </g>
     ));
+  const mouth = (d: string) => (
+    <path transform={`translate(20 ${ey + 6})`} d={d} stroke={sclera} strokeWidth="1.9" fill="none" strokeLinecap="round" />
+  );
   let eyes: ReactNode;
   let extra: ReactNode = null;
   switch (fc) {
@@ -152,8 +147,40 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name, animated
       extra = [-1, 1].map((k) => <ellipse key={k} cx={20 + k * (gap + 3.6)} cy={ey + 4.2} rx="2.4" ry="1.5" fill="#ff6f91" opacity=".55" />);
       break;
     case "smile":
+    case "wink":
+      eyes = fc === "smile" ? pair(roundEye) : pair(roundEye, gap,
+        <path d="M3 -2L-2 0L3 2" fill="none" stroke={sclera} strokeWidth="2.4" strokeLinejoin="round" strokeLinecap="round" />);
+      extra = mouth("M-3.4 .2Q0 3.4 3.4 .2");
+      break;
+    case "laugh":
+      eyes = pair(<path d="M-3 0Q0 -5 3 0" stroke={sclera} fill="none" strokeWidth="2.4" strokeLinecap="round" />);
+      extra = <g transform={`translate(20 ${ey})`}>
+        <path fill="#311d36" d="M-5 3H5C5 11-5 11-5 3" />
+        <path fill="#ff7393" d="M-3.6 7Q0 4 3.6 7Q0 11-3.6 7" />
+      </g>;
+      break;
+    case "love":
+      eyes = pair(<path fill={sclera} d="M0 4C-9-2-3-7 0-3C3-7 9-2 0 4" />);
+      extra = mouth("M-2 0Q0 2 2 0");
+      break;
+    case "stars":
+      eyes = pair(<path fill={sclera} d="M0-5L1.6-1.7L4.8-.4L1.6 1.2L0 5L-1.6 1.2L-4.8-.4L-1.6-1.7Z" />);
+      extra = mouth("M-2.5 0Q0 2.4 2.5 0");
+      break;
+    case "cool":
+      eyes = pair(<>
+        <path d="M-5-3H5L4 2Q3 5-2 4Q-5 4-5-3" fill="#211e38" />
+        <path d="M-2 1L.6-1.6M.8 2L3-.2" stroke="#82ebff" strokeWidth="1.2" />
+      </>, 5.4);
+      extra = <g transform={`translate(20 ${ey})`}><path d="M-11-3H11V-1H-11" fill="#211e38" /><path d="M-2 7Q1 8 4 5.5" stroke={sclera} strokeWidth="1.9" strokeLinecap="round" fill="none" /></g>;
+      break;
+    case "kitty":
+      eyes = pair(<ellipse className="pupil" rx="2.2" ry="2.8" fill={sclera} />);
+      extra = mouth("M-4-1Q-3 2 0-1Q3 2 4-1");
+      break;
+    case "awe":
       eyes = pair(roundEye);
-      extra = <path d={`M16.6 ${ey + 6.2} Q20 ${ey + 9.4} 23.4 ${ey + 6.2}`} fill="none" stroke={sclera} strokeWidth="1.9" strokeLinecap="round" />;
+      extra = <ellipse cx="20" cy={ey + 6} rx="1.9" ry="2.4" fill={sclera} />;
       break;
     case "glasses":
       eyes = pair(roundEye);
@@ -195,7 +222,7 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name, animated
   }
   if (activity !== "idle") {
     eyes = <AvatarFace activity={activity} face={fc} gap={gap} y={ey} color={color} ink={sclera} pupil={pupil} />;
-    if (fc === "smile") extra = null;
+    if (fc !== "visor" && fc !== "glasses" && fc !== "dots") extra = null;
   }
   const sw = STROKED[sh];
   return (
@@ -213,7 +240,8 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name, animated
     >
       {title && <title>{title}</title>}
       <g className="avb">
-        <path d={PATHS[sh]} fill={color} stroke={sw ? color : undefined} strokeWidth={sw} strokeLinejoin="round" />
+        {body ? <g fill={color}>{body.art}</g> :
+          <path d={PATHS[sh as ClassicShape]} fill={color} stroke={sw ? color : undefined} strokeWidth={sw} strokeLinejoin="round" />}
         {fc === "visor" && extra}
         <g className="eyes">{eyes}</g>
         {fc !== "visor" && extra}
@@ -225,10 +253,10 @@ export function AvatarRaw({ color, shape, face, size = 30, title, name, animated
 /** Deterministic colourful creature avatar for a historical/deleted agent. */
 export function FallbackAvatar({ id, name, size = 18 }: { id: string; name?: string; size?: number }) {
   const h = seed(id || name || "agent");
-  const palette = COLORS.filter((c) => c !== "#9b9ba3");
+  const palette = BASE_COLORS.filter((c) => c !== "#9b9ba3");
   const color = palette[h % palette.length];
-  const shape = SHAPES[(h >>> 4) % SHAPES.length];
-  const face = FACES[(h >>> 9) % FACES.length];
+  const shape = BASE_SHAPES[(h >>> 4) % BASE_SHAPES.length];
+  const face = BASE_FACES[(h >>> 9) % BASE_FACES.length];
   return <AvatarRaw color={color} shape={shape} face={face} size={size} name={name || id} />;
 }
 

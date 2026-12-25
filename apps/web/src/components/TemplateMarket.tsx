@@ -1,10 +1,13 @@
 import type { CSSProperties } from "react";
 import { ArrowRight, BookOpen, Check, ChevronRight, Clock, FileUp, Plus, Search, Sparkles, X } from "lucide-react";
-import type { ConnectorInfo } from "../api";
+import type { CharacterLook } from "../lib/avatarLooks";
+import type { ConnectorInfo, ModelRef } from "../api";
 import { t } from "../i18n";
-import { describeTemplate, FEATURED, matchesTemplate, TEMPLATE_CATS, TEMPLATES, type Recipe, type Starter, type TemplateCat } from "../lib/agentTemplates";
+import { describeTemplate, FEATURED, matchesTemplate, TEMPLATE_CATS, TEMPLATES, type Recipe, type Starter, type TemplateCat, type TemplateKey } from "../lib/agentTemplates";
 import { openSettings } from "../store";
-import { AvatarRaw } from "./Avatar";
+import { AvatarRaw, LookAvatar, type Look } from "./Avatar";
+
+type Card = Recipe & CharacterLook;
 
 function Stats({ x }: { x: Recipe }) {
   return (
@@ -16,7 +19,7 @@ function Stats({ x }: { x: Recipe }) {
 }
 
 // Three small illustrations in the template's own avatar colour.
-function Illustration({ x }: { x: Recipe }) {
+function Illustration({ x }: { x: Card }) {
   return (
     <span className="tm-art" aria-hidden="true">
       <svg viewBox="0 0 116 94" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinejoin="round" strokeLinecap="round">
@@ -42,11 +45,11 @@ function Illustration({ x }: { x: Recipe }) {
   );
 }
 
-function look(x: Recipe) {
+function look(x: Card) {
   return { name: x.name, shape: x.shape, face: x.face, color: x.color };
 }
 
-function Tile({ x, featured, pick }: { x: Recipe; featured?: boolean; pick: (x: Recipe) => void }) {
+function Tile({ x, featured, pick }: { x: Card; featured?: boolean; pick: (x: Card) => void }) {
   return (
     <button type="button" className={"tpl tm-tile" + (featured ? " tm-feature" : "")} style={{ "--ac": x.color } as CSSProperties}
       data-template={x.key} onClick={() => pick(x)}>
@@ -62,8 +65,9 @@ function Tile({ x, featured, pick }: { x: Recipe; featured?: boolean; pick: (x: 
   );
 }
 
-export function TemplateMarket({ pick, query, setQuery, cat, setCat, importFile, resume }: {
-  pick: (x?: Recipe) => void;
+export function TemplateMarket({ looks, pick, query, setQuery, cat, setCat, importFile, resume }: {
+  looks: Record<TemplateKey, CharacterLook>;
+  pick: (x?: Card) => void;
   query: string;
   setQuery: (q: string) => void;
   cat: TemplateCat | "";
@@ -71,7 +75,7 @@ export function TemplateMarket({ pick, query, setQuery, cat, setCat, importFile,
   importFile?: () => void;
   resume?: () => void;
 }) {
-  const recipes = TEMPLATES.map((x) => describeTemplate(x, t));
+  const recipes = TEMPLATES.map((x) => ({ ...describeTemplate(x, t), ...looks[x.key] }));
   const featured = !query.trim() && !cat;
   const items = recipes.filter((x) => featured ? !FEATURED.includes(x.key) : matchesTemplate(x, query, cat));
   return (
@@ -127,8 +131,10 @@ function toggle(items: string[], value: string) {
   return items.includes(value) ? items.filter((v) => v !== value) : [...items, value];
 }
 
-export function TemplateDetails({ x, choice, update, inline, desktop, local, connectors }: {
+export function TemplateDetails({ x, avatar, model, choice, update, inline, desktop, local, connectors }: {
   x: Recipe;
+  avatar: Look;
+  model: ModelRef | null;
   choice: Starter;
   update: (patch: Partial<Starter>) => void;
   inline: boolean;
@@ -138,8 +144,8 @@ export function TemplateDetails({ x, choice, update, inline, desktop, local, con
 }) {
   return (
     <aside className="tm-detail" aria-label={t("tm.overview")}>
-      <div className="tm-intro" style={{ "--ac": x.color } as CSSProperties}>
-        <AvatarRaw {...look(x)} size={50} />
+      <div className="tm-intro" style={{ "--ac": avatar.color } as CSSProperties}>
+        <LookAvatar look={avatar} model={model} size={50} name={x.name} />
         <div><span>{x.category}</span><h2>{x.name}</h2></div>
         <p>{x.summary}</p>
       </div>
