@@ -27,7 +27,7 @@ import (
 
 const (
 	mobileAppName    = "Crewbase"
-	mobileDevVersion = "0.9.71"
+	mobileDevVersion = "0.9.72"
 )
 
 type mobileApp struct {
