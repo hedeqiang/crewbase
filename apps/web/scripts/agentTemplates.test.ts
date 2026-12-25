@@ -5,7 +5,6 @@ import {
   describeTemplate, FEATURED, installPlan, matchesTemplate, starterFor,
   TEMPLATE_CATS, TEMPLATES, templatePlan,
 } from "../src/lib/agentTemplates.ts";
-import { channelTemplates } from "../src/lib/channelTemplates.ts";
 
 function translator(lang: "zh" | "en") {
   const strings = catalog(lang);
@@ -18,15 +17,12 @@ function translator(lang: "zh" | "en") {
 const t = translator("en");
 const sls = describeTemplate(TEMPLATES.find((x) => x.key === "sls")!, t);
 
-test("the catalog covers the featured, category and channel selections in both languages", () => {
+test("the catalog covers the featured and category selections in both languages", () => {
   const keys = new Set<string>(TEMPLATES.map((x) => x.key));
   assert.equal(keys.size, TEMPLATES.length);
   assert.deepEqual(new Set(TEMPLATES.map((x) => x.cat)), new Set(TEMPLATE_CATS));
   assert.equal(new Set(FEATURED).size, FEATURED.length);
   for (const key of FEATURED) assert.ok(keys.has(key));
-  for (const channel of channelTemplates) {
-    if (channel.id !== "blockchain") for (const role of channel.roles) assert.ok(keys.has(role), role);
-  }
   for (const lang of ["zh", "en"] as const) {
     const translate = translator(lang);
     const skills = new Set<string>();

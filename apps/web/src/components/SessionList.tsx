@@ -672,7 +672,6 @@ export function SessionList() {
         <button
           className="mi"
           type="button"
-          disabled={!Object.values(agents).some((a) => !isChat(a))}
           onClick={() => {
             plus.close();
             openNewChannel();
