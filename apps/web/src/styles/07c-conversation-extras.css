@@ -61,13 +61,8 @@ button.foldw:hover { background: var(--hover); color: var(--text); }
 .rawhen { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 8px; }
 .raprompt { max-height: 180px; overflow-y: auto; margin: 0 0 8px; padding: 8px 12px; border-left: 3px solid var(--accent-soft); background: var(--raised); border-radius: 0 var(--r-8) var(--r-8) 0; font-size: var(--fs-13); line-height: 1.6; color: var(--text); white-space: pre-wrap; }
 
-/* the files a turn changed */
-.fxitem { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; font-size: var(--fs-13); text-align: left; }
-.fxitem + .fxitem { border-top: 1px solid var(--border); }
-.fxitem:hover, .fxitem.on { background: var(--hover); }
-.fxip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--fs-12); }
+/* Shared file and diff styles */
 .fxic { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-12); }
-.fxtag { flex: none; font-size: var(--fs-11); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--r-4); background: var(--sunken); }
 .add { color: var(--dfa-mark); font-weight: 600; }
 .del { color: var(--dfd-mark); font-weight: 600; }
 .fxmd { padding: 14px 18px; font-size: var(--fs-13); }

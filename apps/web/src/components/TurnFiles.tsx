@@ -1,98 +1,108 @@
-import { Skeleton } from "./Skeleton";
-import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
-import { lazyRetry } from "../lib/chunks";
-import { BookUp, ChevronDown, ChevronRight, FileDiff as FileDiffIcon, Undo2 } from "lucide-react";
-import { API, type FileDiff, type TurnChanges, type TurnSummary } from "../api";
-import { t, type Key } from "../i18n";
-import { toast, toastError } from "../store";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { BookUp, History, Undo2 } from "lucide-react";
+import { API, type TurnChanges } from "../api";
+import { dayLabel } from "../format";
+import { t } from "../i18n";
+import { turnOrigins } from "../lib/turnFiles";
+import { useAsync } from "../lib/useAsync";
+import { project } from "../projection";
+import { toast, toastError, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
-import { Popover, useMenu } from "./Popover";
-import { PublishBtn, publishFile, usePublished } from "./Publish";
-import { errMsg } from "../lib/errors";
+import { publishFile, usePublished } from "./Publish";
+import { Skeleton } from "./Skeleton";
 
-const UnifiedDiff = lazyRetry(() => import("./Files").then((m) => ({ default: m.UnifiedDiff })));
+type Source = { session: string; seq?: number };
+type RenderChanges = (snapshot?: TurnChanges, seq?: number) => ReactNode;
+type Props = { agent: string; session: string; tick: number; onRestore: () => void; children: RenderChanges };
 
-/* 撤销这一轮的改动: in the actions of a turn's last reply, the files the
- * turn changed in the agent's workspace (features/console/snapshots.go),
- * each with its diff, and 撤销这一轮 (the files back as they were before
- * it). The Files tab's 改动 shows the workspace's changes as a whole. */
+/** Only mounted in the desktop Files > Changes panel. The workspace is
+ *  always available, even if history is empty or a snapshot expired. */
+export function TurnFiles({ agent, session, tick, onRestore, children }: Props) {
+  const events = useStore((s) => s.events[session]);
+  const origins = useMemo(() => turnOrigins(project(events ?? []).items, agent), [events, agent]);
+  const [turn, select] = useState("");
+  const { data, error, reload } = useAsync(() => API.turnSummaries(agent, session), [agent, session, tick]);
+  const latest = Array.from(origins.values()).at(-1)?.ended;
+  useEffect(() => {
+    // The daemon finishes writing the snapshot just after the end event.
+    if (!latest || Date.now() - Date.parse(latest) > 3000) return;
+    const id = setTimeout(reload, 1200);
+    return () => clearTimeout(id);
+  }, [latest, reload]);
 
-// per agent: the turns that changed files (one request for a conversation)
-type Entry = { at: number; list: TurnSummary[]; inflight?: Promise<void> };
-const cache = new Map<string, Entry>();
-const subs = new Set<() => void>();
-let version = 0;
-const bump = () => {
-  version++;
-  subs.forEach((f) => f());
-};
-
-function load(agent: string): Promise<void> {
-  const e = cache.get(agent);
-  if (e?.inflight) return e.inflight;
-  const p = API.turnSummaries(agent)
-    .then((list) => void cache.set(agent, { at: Date.now(), list }))
-    .catch(() => void cache.set(agent, { at: Date.now(), list: e?.list ?? [] }))
-    .finally(bump);
-  cache.set(agent, { at: e?.at ?? 0, list: e?.list ?? [], inflight: p });
-  return p;
-}
-
-/** forget what an agent's turns changed (after an undo) */
-export function refreshTurnFiles(agent: string) {
-  cache.delete(agent);
-  bump();
-}
-
-function useSummary(agent: string, turn: string, ended: string): TurnSummary | undefined {
-  useSyncExternalStore(
-    (f) => (subs.add(f), () => subs.delete(f)),
-    () => version,
+  const turns = (data ?? []).filter((s) => s.files && origins.has(s.turn));
+  const selected = turns.find((s) => s.turn === turn);
+  return (
+    <>
+      {turns.length > 0 && (
+        <label className="fx-history">
+          <History size={15} aria-hidden />
+          {t("tf.range")}
+          <select value={selected?.turn ?? ""} onChange={(e) => select(e.target.value)}>
+            <option value="">{t("tf.workspace")}</option>
+            <optgroup label={t("tf.history")}>
+              {turns.map((s) => (
+                <option key={s.turn} value={s.turn}>
+                  {dayLabel(origins.get(s.turn)!.ended)} · {t("fx.nFiles", { n: s.files })} {s.undone ? t("tf.undoneTag") : `+${s.added} −${s.removed}`}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </label>
+      )}
+      {error && <HistoryError error={error} retry={reload} />}
+      {selected ? (
+        <Snapshot key={turn} agent={agent} turn={turn} tick={tick} from={{ session, seq: origins.get(turn)?.seq }}
+          onRestore={() => { select(""); onRestore(); }}>
+          {children}
+        </Snapshot>
+      ) : children()}
+    </>
   );
-  const e = cache.get(agent);
-  const s = e?.list.find((x) => x.turn === turn);
-  useEffect(() => {
-    if (s) return;
-    const endedAt = new Date(ended).getTime();
-    // never asked, or asked before this turn ended
-    if (!e || (!e.inflight && e.at < endedAt + 500)) {
-      // the snapshot's end is written a moment after the turn's record
-      const wait = Date.now() - endedAt < 3000 ? 1200 : 0;
-      const id = setTimeout(() => void load(agent), wait);
-      return () => clearTimeout(id);
-    }
-  }, [agent, turn, ended, s, e]);
-  return s;
 }
 
-/** 撤销这一轮的改动: in a reply's actions, when its turn changed files.
- *  Opens the files it changed (each with its diff) and 撤销这一轮. */
-export function UndoTurnBtn({ agent, turn, ended, session, seq, inline }: { agent: string; turn: string; ended: string; session?: string; seq?: number; inline?: boolean }) {
-  const sum = useSummary(agent, turn, ended);
-  const published = usePublished(agent, 60_000);
-  const m = useMenu();
-  const [tc, setTc] = useState<TurnChanges | null>(null);
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    if (!m.open || tc) return;
-    API.turnChanges(agent, turn).then(setTc, (e) => setErr(errMsg(e)));
-  }, [m.open, tc, agent, turn]);
-  if (!sum || sum.files === 0) return null;
-  const n = sum.files;
+function HistoryError({ error, retry }: { error: string; retry: () => void }) {
+  return <div className="fxmsg small errt" role="status">{error} <button type="button" className="linkbtn" onClick={retry}>{t("common.retry")}</button></div>;
+}
 
+function Snapshot({ agent, turn, tick, from, onRestore, children }: Omit<Props, "session"> & { turn: string; from: Source }) {
+  const { data, error, loading, reload } = useAsync(() => API.turnChanges(agent, turn), [agent, turn, tick]);
+  if (loading) return <div className="fxmsg"><Skeleton kind="code" /></div>;
+  if (!data || error) return <HistoryError error={error} retry={reload} />;
+  if (!data.files.length) return <div className="fxmsg small muted">{t("tf.none")}</div>;
+  return (
+    <>
+      {data.partial && <div className="fxmsg small amber-t">{t("tf.partial")}</div>}
+      {children(data, from.seq)}
+      {!data.undone && <TurnActions agent={agent} changes={data} from={from} onRestore={onRestore} />}
+    </>
+  );
+}
+
+function TurnActions({ agent, changes, from, onRestore }: { agent: string; changes: TurnChanges; from: Source; onRestore: () => void }) {
+  const published = usePublished(agent);
+  const [busy, setBusy] = useState(false);
+  const unpublished = changes.files.filter((f) => f.status !== "deleted" && !published.has(f.path));
+  const publishAll = async () => {
+    setBusy(true);
+    let n = 0;
+    try {
+      for (const f of unpublished) if (await publishFile(agent, f.path, from)) n++;
+      if (n) toast(t("pub.publishedN", { n }));
+    } finally {
+      setBusy(false);
+    }
+  };
   const undo = async () => {
-    const cur = tc ?? (await API.turnChanges(agent, turn).catch(() => null));
-    if (!cur) return;
-    const text = cur.later?.length ? t("tf.undoLater", { n: cur.files.length, later: cur.later.length }) : t("tf.undoQ", { n: cur.files.length });
-    m.close();
-    if (!(await confirmDialog({ text, ok: t("tf.undo"), danger: true }))) return;
     setBusy(true);
     try {
-      const r = await API.restoreTurn(agent, turn);
+      const n = changes.files.length;
+      const later = changes.later?.length;
+      const text = later ? t("tf.undoLater", { n, later }) : t("tf.undoQ", { n });
+      if (!(await confirmDialog({ text, ok: t("tf.undo"), danger: true }))) return;
+      const r = await API.restoreTurn(agent, changes.turn);
       toast(t("tf.undone", { n: r.restored }));
-      setTc(null);
-      refreshTurnFiles(agent);
+      onRestore();
     } catch (e) {
       toastError(e);
     } finally {
@@ -100,111 +110,18 @@ export function UndoTurnBtn({ agent, turn, ended, session, seq, inline }: { agen
     }
   };
 
-  // the files of the turn that are still there and not published yet
-  const from = { session, seq };
-  const unpublished = (tc?.files ?? []).filter((f) => f.status !== "deleted" && !published.has(f.path));
-  const publishAll = async () => {
-    setBusy(true);
-    let n = 0;
-    for (const f of unpublished) if (await publishFile(agent, f.path, from)) n++;
-    setBusy(false);
-    if (n) toast(t("pub.publishedN", { n }));
-  };
-
-  const title = sum.undone ? t("tf.undoneTitle", { n }) : t("tf.btnTitle", { n });
   return (
-    <>
-      <button type="button" className={inline ? "linkbtn" : "linkbtn reply-receipt"} aria-expanded={m.open} ref={m.ref} aria-label={title} title={title} disabled={busy} onClick={m.toggle}>
-        {!inline && <FileDiffIcon size={14} />}{t("verify.changes")}
+    <footer className="fx-turn-actions">
+      <button type="button" className="btn sm ghost fx-undo" disabled={busy || !changes.restorable} onClick={undo} title={t(changes.restorable ? "tf.undoTitle" : "tf.cannot")}>
+        <Undo2 size={14} />{t("tf.undo")}
       </button>
-      <Popover anchor={m.anchor} open={m.open} onClose={m.close} placement="top" width={420} className="tfpop">
-        <div className="tfph">
-          <FileDiffIcon size={13} />
-          <b>{t("tf.changed", { n })}</b>
-          {(sum.added > 0 || sum.removed > 0) && (
-            <span className="fxic">
-              <span className="add">+{sum.added}</span>
-              <span className="del">−{sum.removed}</span>
-            </span>
-          )}
-          {sum.undone && <span className="tfundone">{t("tf.undoneTag")}</span>}
-        </div>
-        <div className="tfl">
-          {err ? (
-            <div className="fxmsg small errt">{err}</div>
-          ) : !tc ? (
-            <div className="fxmsg"><Skeleton kind="code" /></div>
-          ) : tc.files.length === 0 ? (
-            <div className="fxmsg small muted">{t("tf.none")}</div>
-          ) : (
-            tc.files.map((f) => <TurnFile key={f.path} agent={agent} turn={turn} f={f} from={from} />)
-          )}
-        </div>
-        {!sum.undone && unpublished.length > 1 && (
-          <div className="tfpf">
-            <span className="small muted">{t("pub.publishTitle")}</span>
-            <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void publishAll()}>
-              <BookUp size={12} />
-              {t("pub.publishAll")}
-            </button>
-          </div>
-        )}
-        {!sum.undone && (
-          <div className="tfpf">
-            <span className="small muted">{t("tf.undoTitle")}</span>
-            <button type="button" className="btn sm dng" disabled={busy || (tc ? !tc.restorable : false)} onClick={undo} title={tc && !tc.restorable ? t("tf.cannot") : undefined}>
-              <Undo2 size={12} />
-              {t("tf.undo")}
-            </button>
-          </div>
-        )}
-      </Popover>
-    </>
-  );
-}
-
-function TurnFile({ agent, turn, f, from }: { agent: string; turn: string; f: TurnChanges["files"][number]; from: { session?: string; seq?: number } }) {
-  const [open, setOpen] = useState(false);
-  const [d, setD] = useState<FileDiff | null>(null);
-  const [err, setErr] = useState("");
-  useEffect(() => {
-    if (!open || d || f.binary || f.large) return;
-    API.turnDiff(agent, turn, f.path).then(setD, (e) => setErr(errMsg(e)));
-  }, [open, d, agent, turn, f]);
-  return (
-    <div className="tff">
-      <div className="tffrow">
-      <button type="button" className="fxitem" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        <span className="fxip" title={f.path}>
-          {f.path}
-        </span>
-        <span className={"fxtag st-" + f.status}>{t(`fx.st.${f.status}` as Key)}</span>
-        {!f.binary && !f.large && (
-          <span className="fxic">
-            <span className="add">+{f.added}</span>
-            <span className="del">−{f.removed}</span>
-          </span>
-        )}
-      </button>
-      {f.status !== "deleted" && <PublishBtn agent={agent} path={f.path} from={from} compact />}
-      </div>
-      {open &&
-        (f.binary ? (
-          <div className="fxmsg small muted">{t("fx.binary")}</div>
-        ) : f.large ? (
-          <div className="fxmsg small muted">{t("fx.large")}</div>
-        ) : err ? (
-          <div className="fxmsg small errt">{err}</div>
-        ) : !d ? (
-          <div className="fxmsg"><Skeleton kind="code" /></div>
-        ) : d.hunks.length === 0 ? (
-          <div className="fxmsg small muted">{f.status === "deleted" ? t("fx.emptyDeleted") : t("fx.emptyFile")}</div>
-        ) : (
-          <Suspense fallback={<div className="fxmsg"><Skeleton kind="code" /></div>}>
-            <UnifiedDiff hunks={d.hunks} path={f.path} />
-          </Suspense>
-        ))}
-    </div>
+      {!changes.restorable ? <span className="small muted">{t("tf.cannot")}</span> :
+        !!changes.later?.length && <span className="small amber-t">{t("tf.later", { n: changes.later.length })}</span>}
+      {unpublished.length > 1 && (
+        <button type="button" className="btn sm" disabled={busy} onClick={publishAll} title={t("pub.publishTitle")}>
+          <BookUp size={14} />{t("pub.publishAll")}
+        </button>
+      )}
+    </footer>
   );
 }

@@ -229,7 +229,7 @@ export const API = {
   changes: (id: string) => api<ChangesView>("GET", `/api/agents/${enc(id)}/changes`),
   fileDiff: (id: string, path: string) => api<FileDiff>("GET", `/api/agents/${enc(id)}/changes/diff?path=${enc(path)}`),
   revertChange: (id: string, path: string) => api<ChangesView>("POST", `/api/agents/${enc(id)}/changes/revert`, { path }),
-  turnSummaries: (id: string) => api<TurnSummary[]>("GET", `/api/agents/${enc(id)}/turns`),
+  turnSummaries: (id: string, session: string) => api<TurnSummary[]>("GET", `/api/agents/${enc(id)}/turns?session=${enc(session)}`),
   turnChanges: (id: string, turn: string) => api<TurnChanges>("GET", `/api/agents/${enc(id)}/turns/${enc(turn)}`),
   turnDiff: (id: string, turn: string, path: string) => api<FileDiff>("GET", `/api/agents/${enc(id)}/turns/${enc(turn)}/diff?path=${enc(path)}`),
   restoreTurn: (id: string, turn: string) => api<{ restored: number }>("POST", `/api/agents/${enc(id)}/turns/${enc(turn)}/restore`),

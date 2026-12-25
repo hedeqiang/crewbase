@@ -22,3 +22,5 @@ export const VersionCtx = createContext<{ id: string; pager: ReactNode } | null>
 export const MsgCtx = createContext<MsgActions | null>(null);
 /** The session the feed shows (for its live streams). */
 export const SessionCtx = createContext("");
+/** File references in a reply belong to the speaker's workspace. */
+export const ReplyAgentCtx = createContext<AgentView | undefined>(undefined);

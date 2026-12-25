@@ -17,7 +17,7 @@ import { detailLabel } from "../../format";
 import { Avatar, bubbleColor, bubbleVars } from "../Avatar";
 import { StreamMarkdown } from "../StreamMarkdown";
 import { LiveThought } from "./timeline";
-import { MsgCtx, SessionCtx, VersionCtx } from "./context";
+import { MsgCtx, ReplyAgentCtx, SessionCtx, VersionCtx } from "./context";
 import { speaker, shortPath } from "./util";
 import { scrollMemo, FEED_WINDOW, blocks, groupFeed } from "./feedUtil";
 import { onOwnSend } from "../../lib/ownSend";
@@ -126,7 +126,9 @@ function LiveTail({
               )}
               {v.text && (
                 <div className="mt streaming">
-                  <StreamMarkdown text={v.text} />
+                  <ReplyAgentCtx.Provider value={a}>
+                    <StreamMarkdown text={v.text} />
+                  </ReplyAgentCtx.Provider>
                 </div>
               )}
             </div>

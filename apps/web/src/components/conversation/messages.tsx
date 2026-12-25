@@ -1,4 +1,3 @@
-import { UndoTurnBtn } from "../TurnFiles";
 import { FeedCtx, ForkBtn, PinBtn, QuoteLine, Reactions, ReplyBtn } from "../MsgExtras";
 import { Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { lazyRetry } from "../../lib/chunks";
@@ -548,9 +547,6 @@ export function AgentMsg({ it, agent, showModel, bare, opened, extra, fold, meet
           <button type="button" className="linkbtn reply-receipt" onClick={() => openDesk("memory", { agent: it.agent, input: it.turnInput })}>
             <Brain size={13} aria-hidden />{t("pm.savedTurn", { n: saved })}
           </button>
-        )}
-        {!meeting && it.stats && it.turnInput && it.turnEnded && !it.superseded && manage && (
-          <UndoTurnBtn agent={it.agent} turn={it.turnInput} ended={it.turnEnded} session={feedSession} seq={Number(it.id)} />
         )}
         {!meeting && it.stats && <ReplyStats stats={it.stats} />}
         {!post && <Reactions target={it.id} />}

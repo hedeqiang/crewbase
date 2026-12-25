@@ -1,10 +1,14 @@
-import { Fragment, memo, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { lazyRetry } from "../lib/chunks";
 import { AppWindow, Check, Copy, Image as ImageIcon } from "lucide-react";
-import { previewSnippet } from "./Preview";
+import { previewPath, previewSnippet } from "./Preview";
+import { ReplyAgentCtx, SessionCtx } from "./conversation/context";
+import { replyFilePath } from "../lib/replyFile";
+import { getSSH, useSSH } from "../lib/ssh";
+import { confirmDialog } from "./Confirm";
 import { useCopy } from "../clipboard";
 import { t } from "../i18n";
-import { toast } from "../store";
+import { agentOfSession, getState, setState, toast, useStore } from "../store";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { ensureHighlight, fenceLang, highlightLines, isLangLoaded } from "../lib/highlight";
 import { healStreamingMarkdown, tokenizeStreamText } from "../streamText";
@@ -79,6 +83,31 @@ function streamSpan(s: string, key: string): ReactNode {
   );
 }
 
+function ReplyFile({ node }: { node: Extract<Inline, { t: "file" }> }) {
+  const agent = useContext(ReplyAgentCtx);
+  const session = useContext(SessionCtx);
+  const local = useStore((s) => s.tier === "desktop" && s.current === session && agentOfSession(session, s)?.id === agent?.id);
+  const remote = useSSH(session);
+  if (!agent) return node.raw;
+  const path = replyFilePath(node.href, agent.workspace);
+  const html = path && /\.html?$/i.test(path);
+  const label = node.label || path || node.href;
+  if (!local || remote || !path || (!html && agent.kind === "chat" && !agent.localAgent)) {
+    return <span>{label}</span>;
+  }
+  const open = async () => {
+    const { fileDirty, fileOpen } = getState();
+    if (fileDirty && (html || fileOpen !== path) && !(await confirmDialog(t("files.discard")))) return;
+    const s = getState();
+    if (s.current !== session || s.tier !== "desktop" || getSSH(session) || agentOfSession(session, s)?.id !== agent.id) return;
+    if (html) await previewPath(agent.id, path);
+    else setState({ fileOpen: path, fileOpenN: s.fileOpenN + 1, panelOpen: true, panelTab: "files" });
+  };
+  return (
+    <button type="button" className="linkbtn mdfile" title={path} onClick={open}>{label}</button>
+  );
+}
+
 function renderInline(nodes: Inline[], key: string, streaming: boolean): ReactNode[] {
   return nodes.map((n, i) => {
     const k = `${key}-${i}`;
@@ -97,6 +126,8 @@ function renderInline(nodes: Inline[], key: string, streaming: boolean): ReactNo
         return <i key={k}>{renderInline(n.c, k, streaming)}</i>;
       case "s":
         return <s key={k}>{renderInline(n.c, k, streaming)}</s>;
+      case "file":
+        return <ReplyFile key={k} node={n} />;
       case "a":
         return (
           <a key={k} href={n.href} target="_blank" rel="noreferrer noopener">

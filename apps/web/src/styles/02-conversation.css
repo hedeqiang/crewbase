@@ -175,6 +175,7 @@ kbd { font-family: var(--font); font-size: var(--fs-11); min-width: 22px; height
 .mt blockquote > :first-child { margin-top: 0; }
 .mdimg { display: inline-flex; align-items: center; gap: 4px; }
 .mdimg svg { flex: none; }
+.linkbtn.mdfile { font: inherit; text-align: inherit; overflow-wrap: anywhere; text-decoration: underline; text-underline-offset: 3px; }
 .btn.okb:disabled, .btn.dng:disabled { opacity: .4; }
 .ix.dng:hover:not(:disabled) { color: var(--danger-text); background: var(--danger-soft); }
 

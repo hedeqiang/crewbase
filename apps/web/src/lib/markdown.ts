@@ -21,6 +21,7 @@ export type Inline =
   | { t: "b" | "i" | "s"; c: Inline[] }
   | { t: "a"; href: string; c: Inline[] }
   | { t: "img"; href: string; alt: string }
+  | { t: "file"; href: string; label: string; raw: string }
   | { t: "br" };
 
 export interface ListItem {
@@ -421,8 +422,10 @@ const INLINE_RE = new RegExp(
     String.raw`~~(?=\S)([^~\n]*?\S)~~`, // 15 strike
     // a bare URL: one ending in "(…)" keeps it; otherwise trailing punctuation stays outside
     String.raw`(https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]+\([^\s<>()]*\)(?![^\s<>()\u3000-\u303f\uff00-\uffef])|https?:\/\/[^\s<>()\u3000-\u303f\uff00-\uffef]*[^\s<>().,;:!?'"*~\u3000-\u303f\uff00-\uffef])`, // 16 bare url
+    // File destinations can contain spaces and one level of balanced parentheses.
+    String.raw`!?\[([^[\]\n]*)\]\((?:[ \t]*<([^<>\n]+)>|((?:[^\n()<>"]|\([^\n()]*\))+)(?<![ \t]))(?:[ \t]+"[^"\n]*")?[ \t]*\)`, // 17 label, 18/19 path
   ].join("|"),
-  "gu",
+  "giu",
 );
 
 /** Inline Markdown as a tree (text nodes merged). */
@@ -456,6 +459,11 @@ export function parseInline(s: string, depth = 0): Inline[] {
     else if (m[13] !== undefined || m[14] !== undefined) out.push({ t: "i", c: kids(m[13] ?? m[14]) });
     else if (m[15] !== undefined) out.push({ t: "s", c: kids(m[15]) });
     else if (m[16] !== undefined) out.push({ t: "a", href: m[16], c: [{ t: "text", s: m[16] }] });
+    else if (m[17] !== undefined) {
+      const href = (m[18] ?? m[19]).trim();
+      if (!href || /^(?!file:\/\/|[a-z]:[\\/])[a-z][\w+.-]*:|^[?#]/i.test(href)) text(m[0]);
+      else out.push({ t: "file", href, label: inlineText(kids(m[17])), raw: m[0] });
+    }
   }
   text(s.slice(last));
   return out;
@@ -463,5 +471,5 @@ export function parseInline(s: string, depth = 0): Inline[] {
 
 /** The plain text of inline nodes (for titles and accessible names). */
 export function inlineText(nodes: Inline[]): string {
-  return nodes.map((x) => (x.t === "text" || x.t === "code" ? x.s : x.t === "img" ? x.alt : x.t === "br" ? "\n" : inlineText(x.c))).join("");
+  return nodes.map((x) => (x.t === "text" || x.t === "code" ? x.s : x.t === "img" ? x.alt : x.t === "file" ? x.label : x.t === "br" ? "\n" : inlineText(x.c))).join("");
 }

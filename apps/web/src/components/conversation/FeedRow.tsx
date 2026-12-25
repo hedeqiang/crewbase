@@ -13,6 +13,7 @@ import { PluginCard, useSlot } from "../UISlots";
 import { speaker } from "./util";
 import { groupFeed } from "./feedUtil";
 import { UserMsg, AgentMsg, TurnMsg } from "./messages";
+import { ReplyAgentCtx } from "./context";
 import { Steps } from "./timeline";
 import { ApprovalCard } from "./approval";
 import { VerificationRow } from "./VerificationRow";
@@ -57,9 +58,12 @@ export const FeedRow = memo(function FeedRow({ it, agent, agent2, showModel }: {
     case "user":
       return <UserMsg it={it} />;
     case "agent":
-      return <AgentMsg it={it} agent={agent} showModel={!!showModel} />;
     case "turn":
-      return <TurnMsg it={it} agent={agent} showModel={!!showModel} />;
+      return (
+        <ReplyAgentCtx.Provider value={agent}>
+          {it.k === "agent" ? <AgentMsg it={it} agent={agent} showModel={!!showModel} /> : <TurnMsg it={it} agent={agent} showModel={!!showModel} />}
+        </ReplyAgentCtx.Provider>
+      );
     case "steps":
       return <WorkingTurn agent={agent} id={it.agent} steps={it.steps} />;
     case "bg":

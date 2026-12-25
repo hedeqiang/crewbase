@@ -324,9 +324,15 @@
 .fxdiff tr.ad mark.wd, .fxdiff td.ad mark.wd { background: color-mix(in srgb, var(--dfa-mark) 28%, transparent); }
 .fxdiff .mk { font-weight: 700; }
 .fxdiff tr.hh td { font-family: var(--mono); letter-spacing: -.01em; }
-.fxitem .fxst { margin-left: 2px; }
 
 /* 改动: changed files on the left, the picked one's diff on the right */
+.fx-history, .fx-turn-actions { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 12px; font-size: var(--fs-12); color: var(--text2); }
+.fx-history { border-bottom: 1px solid var(--border); }
+.fx-history select { flex: 1; min-width: 0; height: 32px; padding-block: 0; background-color: var(--raised); font: inherit; }
+.fx-turn-actions { flex-wrap: wrap; border-top: 1px solid var(--border); }
+.fx-turn-actions .btn:not(.fx-undo) { margin-left: auto; }
+.fx-turn-actions .btn.fx-undo:hover:not(:disabled) { background: var(--danger-soft); color: var(--danger-text); }
+.fxcview .fxdiff .mk { vertical-align: top; }
 .fxchg { display: grid; grid-template-columns: minmax(190px, 34%) minmax(0, 1fr); flex: 1; min-height: 0; outline: none; }
 .fxclist { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--raised); }
 .fxchead { padding: 10px 12px 9px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 2px; }

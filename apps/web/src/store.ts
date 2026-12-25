@@ -221,6 +221,10 @@ export interface State {
   modelsTab: "providers" | "routing" | "catalog";
   /** File to open in the right panel's 文件 tab. */
   fileOpen: string | null;
+  /** A reply can reopen the same file while its diff is visible. */
+  fileOpenN: number;
+  /** Only a flag. Unsaved file contents stay in the mounted editor. */
+  fileDirty: boolean;
   /** the 文档库 document shown on the library page */
   libOpen: number | null;
   /** A page to show in the right panel's 预览 tab (n bumps per request). */
@@ -387,6 +391,8 @@ let state: State = {
   createIn: "",
   modelsTab: "providers",
   fileOpen: null,
+  fileOpenN: 0,
+  fileDirty: false,
   libOpen: null,
   previewOpen: null,
   mcpTick: 0,

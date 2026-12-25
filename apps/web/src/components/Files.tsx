@@ -7,7 +7,7 @@ import { API, desktop, rawURL, useRawURL, type AgentView, type ChangesView, type
 import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { ago } from "../format";
-import { setState, toast, toastError, useStore } from "../store";
+import { getState, setState, toast, toastError, useStore } from "../store";
 import { Markdown } from "./Markdown";
 import { PdfView } from "./PdfView";
 import { ErrorBoundary } from "./ErrorBoundary";
@@ -19,7 +19,8 @@ import { FileGlyph, FileName, kindName, treeIndent } from "../lib/fileicons";
 import { parentDir, toggleDir, treeAt, type TreeLocation } from "../lib/fileTree";
 import { changedRanges, markRanges } from "../lib/worddiff";
 import { PublishBtn, refreshPublished, usePublished } from "./Publish";
-import type { LibFileLink } from "../api";
+import type { LibFileLink, TurnChanges } from "../api";
+import { TurnFiles } from "./TurnFiles";
 import { errMsg } from "../lib/errors";
 
 function sizeFmt(n: number): string {
@@ -38,6 +39,9 @@ type View = "files" | "changes";
 const VIEW_KEY = "crewbase.files.view";
 const WRAP_KEY = "crewbase.files.wrap";
 const LAYOUT_KEY = "crewbase.diff.layout";
+function setDirty(fileDirty: boolean) {
+  if (getState().fileDirty !== fileDirty) setState({ fileDirty });
+}
 const read = (k: string, d: string) => {
   try {
     return localStorage.getItem(k) ?? d;
@@ -58,8 +62,10 @@ const write = (k: string, v: string) => {
  *  into its own workbench tab), skip the explorer tree and top mode switcher
  *  and show the file content directly. */
 export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: AgentView; standaloneFile?: string; onRevealTree?: () => void }) {
+  const historySession = useStore((s) => s.tier === "desktop" ? s.current : null);
   // the open file is the store's (and so the address's: router.ts)
   const storeSel = useStore((s) => s.fileOpen);
+  const openN = useStore((s) => s.fileOpenN);
   const sel = standaloneFile ?? storeSel;
   const setSel = (p: string | null) => setState({ fileOpen: p });
   const [view, setView] = useState<View>(() => (sel ? "files" : read(VIEW_KEY, "files") === "changes" ? "changes" : "files"));
@@ -77,24 +83,19 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
     }
     return m;
   }, [changes]);
-  const dirtyRef = useRef(false);
-  const setDirty = useMemo(() => (d: boolean) => { dirtyRef.current = d; }, []);
-  const confirmDiscard = async () => !dirtyRef.current || (await confirmDialog(t("files.discard")));
+  const confirmDiscard = async () => !getState().fileDirty || (await confirmDialog(t("files.discard")));
   const pickFile = async (p: string | null) => {
     if (p === sel) return;
     if (!(await confirmDiscard())) return;
-    dirtyRef.current = false;
     setSel(p);
   };
   const switchView = async (v: View) => {
     if (v === view) return;
     if (v === "changes" && !(await confirmDiscard())) return;
-    if (v === "changes") dirtyRef.current = false;
     setView(v);
   };
   const refresh = async () => {
     if (!(await confirmDiscard())) return;
-    dirtyRef.current = false;
     setTick((x) => x + 1);
   };
   // the conversation's events: changes are looked at again as the agent works
@@ -107,7 +108,7 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
       setView("files");
       setTree((prev) => treeAt(parentDir(sel), prev.open));
     }
-  }, [sel]);
+  }, [sel, openN]);
   useEffect(() => {
     if (!standaloneFile) write(VIEW_KEY, view);
   }, [view, standaloneFile]);
@@ -122,7 +123,7 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
     };
   }, [agent.id, tick, evBucket]);
 
-  if (standaloneFile) {
+  if (standaloneFile && view === "files") {
     return (
       <div className="fx">
         <Preview
@@ -130,7 +131,7 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
           agentId={agent.id}
           path={standaloneFile}
           change={changes?.files.find((f) => f.path === standaloneFile)}
-          onDiff={() => setState({ panelTab: "code" })}
+          onDiff={() => void switchView("changes")}
           onRefresh={() => void refresh()}
           onRevealTree={onRevealTree}
           onDirty={setDirty}
@@ -140,6 +141,10 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
   }
 
   const n = changes?.files.length ?? 0;
+  const renderChanges = (snapshot?: TurnChanges, seq?: number) => (
+    <Changes key={snapshot?.turn ?? agent.id} agent={agent} data={snapshot ?? changes} seq={seq} initialPath={sel}
+      onChanged={setChanges} onOpen={(p) => { setSel(p); setView("files"); }} />
+  );
   return (
     <div className="fx">
       <div className="fxbar">
@@ -176,9 +181,11 @@ export function FilesTab({ agent, standaloneFile, onRevealTree }: { agent: Agent
             <div className="fxempty small muted">{t("fx.pick")}</div>
           )}
         </div>
-      ) : (
-        <Changes agent={agent} data={changes} onChanged={(c) => setChanges(c)} onOpen={(p) => (setSel(p), setView("files"))} />
-      )}
+      ) : historySession ? (
+        <TurnFiles key={agent.id + "/" + historySession} agent={agent.id} session={historySession} tick={tick} onRestore={() => { setSel(null); setTick((x) => x + 1); }}>
+          {renderChanges}
+        </TurnFiles>
+      ) : renderChanges()}
     </div>
   );
 }
@@ -579,10 +586,13 @@ function RawImg({ agent, path }: { agent: string; path: string }) {
 
 // ---------------------------------------------------------------- changes
 
-function Changes({ agent, data, onChanged, onOpen }: { agent: AgentView; data: ChangesView | null; onChanged: (c: ChangesView) => void; onOpen: (p: string) => void }) {
+function Changes({ agent, data, seq, initialPath, onChanged, onOpen }: {
+  agent: AgentView; data: ChangesView | TurnChanges | null; seq?: number; initialPath: string | null;
+  onChanged: (c: ChangesView) => void; onOpen: (p: string) => void;
+}) {
   const [layout, setLayout] = useState<"unified" | "split">(() => (read(LAYOUT_KEY, "unified") === "split" ? "split" : "unified"));
   const [busy, setBusy] = useState(false);
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setSel] = useState(initialPath);
   const pub = usePublished(agent.id);
   useEffect(() => write(LAYOUT_KEY, layout), [layout]);
   // grouped by folder, folders in order, files by name within them
@@ -617,6 +627,8 @@ function Changes({ agent, data, onChanged, onOpen }: { agent: AgentView; data: C
     return () => window.removeEventListener("keydown", on);
   }, []);
   if (!data) return <div className="fxmsg"><Skeleton kind="code" /></div>;
+  const snapshot = "turn" in data ? data : undefined;
+  const git = "source" in data && data.source === "git";
   if (data.files.length === 0)
     return (
       <div className="fxnone">
@@ -624,7 +636,7 @@ function Changes({ agent, data, onChanged, onOpen }: { agent: AgentView; data: C
           <GitBranch size={20} />
         </span>
         <b>{t("fx.noChanges")}</b>
-        <span className="small muted">{data.source === "git" ? t("fx.noChangesGit") : t("fx.noChangesTracked")}</span>
+        <span className="small muted">{git ? t("fx.noChangesGit") : t("fx.noChangesTracked")}</span>
       </div>
     );
   const revert = async (f: FileChange) => {
@@ -661,17 +673,19 @@ function Changes({ agent, data, onChanged, onOpen }: { agent: AgentView; data: C
             <span className="del">−{data.removed}</span>
             <Bar added={data.added} removed={data.removed} />
           </div>
-          <span className="fxcsrc" title={data.source === "git" ? t("fx.srcGit", { branch: data.branch ?? "HEAD" }) : t("fx.srcTracked")}>
-            {data.source === "git" ? t("fx.vsBranch", { branch: data.branch ?? "HEAD" }) : t("fx.vsStart")}
-          </span>
+          {snapshot ? <span className="fxcsrc">{t("tf.turn")}{snapshot.undone && " · " + t("tf.undoneTag")}</span> : (
+            <span className="fxcsrc" title={git ? t("fx.srcGit", { branch: data.branch ?? "HEAD" }) : t("fx.srcTracked")}>
+              {git ? t("fx.vsBranch", { branch: data.branch ?? "HEAD" }) : t("fx.vsStart")}
+            </span>
+          )}
         </div>
         <FileList agent={agent} className="fxcfiles" role="listbox" aria-label={t("fx.changes")}>
           {tree.map((n) => (
             <CRow key={n.path} n={n} depth={0} cur={cur?.path} shut={shut} toggle={(p) => setShut((x) => { const y = new Set(x); y.has(p) ? y.delete(p) : y.add(p); return y; })} pick={setSel} pub={pub} />
           ))}
-          {data.more && <p className="small muted fxload">{t("fx.more")}</p>}
+          {"more" in data && data.more && <p className="small muted fxload">{t("fx.more")}</p>}
         </FileList>
-        {data.source === "tracked" && (
+        {"source" in data && data.source === "tracked" && (
           <div className="fxcfoot">
             <button className="btn sm" type="button" disabled={busy} onClick={() => void acceptAll()} title={t("fx.acceptHint")}>
               {t("fx.acceptAll")}
@@ -683,6 +697,8 @@ function Changes({ agent, data, onChanged, onOpen }: { agent: AgentView; data: C
         <DiffPane
           key={cur.path + cur.added + cur.removed + (cur.updated ?? "")}
           agentId={agent.id}
+          snapshot={snapshot}
+          seq={seq}
           f={cur}
           n={order.length}
           at={at}
@@ -799,24 +815,27 @@ function PubMark({ l }: { l: LibFileLink }) {
 }
 
 /** The diff of the file picked in 改动. */
-function DiffPane({ agentId, f, n, at, step, layout, setLayout, busy, onRevert, onOpen }: {
+function DiffPane({ agentId, snapshot, seq, f, n, at, step, layout, setLayout, busy, onRevert, onOpen }: {
+  snapshot?: TurnChanges; seq?: number;
   agentId: string; f: FileChange; n: number; at: number; step: (d: number) => void;
   layout: "unified" | "split"; setLayout: (l: "unified" | "split") => void; busy: boolean; onRevert: () => void; onOpen: () => void;
 }) {
   const [d, setD] = useState<FileDiff | null>(null);
   const [err, setErr] = useState("");
   const [rev, setRev] = useState(0);
+  const turn = snapshot?.turn;
   useEffect(() => {
     if (f.binary || f.large) return;
     let live = true;
-    API.fileDiff(agentId, f.path).then(
-      (res) => live && setD(res),
+    const load = turn ? API.turnDiff(agentId, turn, f.path) : API.fileDiff(agentId, f.path);
+    load.then(
+      (res) => { if (live) { setD(res); setErr(""); } },
       (e) => live && setErr(errMsg(e)),
     );
     return () => {
       live = false;
     };
-  }, [agentId, f.path, f.binary, f.large, rev]);
+  }, [agentId, turn, f.path, f.binary, f.large, rev]);
   // the file changed: how it stands against its document may have too
   useEffect(() => refreshPublished(agentId), [agentId]);
   const session = useStore((s) => s.current) ?? undefined;
@@ -874,16 +893,16 @@ function DiffPane({ agentId, f, n, at, step, layout, setLayout, busy, onRevert, 
             <Columns2 size={16} />
           </button>
         </span>
-        {f.status !== "deleted" && (
+        {!snapshot && f.status !== "deleted" && (
           <button className="ix" type="button" aria-label={t("fx.openFile")} title={t("fx.openFile")} onClick={onOpen}>
             <FileSearch size={16} />
           </button>
         )}
-        {f.status !== "deleted" && <PublishBtn agent={agentId} path={f.path} from={{ session }} compact={narrow} onPulled={() => setRev((r) => r + 1)} />}
-        <button className="btn sm ghost fxrevert" type="button" disabled={busy} onClick={onRevert} title={t("fx.revertTitle")}>
+        {!snapshot?.undone && f.status !== "deleted" && <PublishBtn agent={agentId} path={f.path} from={{ session, seq }} compact={narrow} onPulled={() => setRev((r) => r + 1)} />}
+        {!snapshot && <button className="btn sm ghost fxrevert" type="button" disabled={busy} onClick={onRevert} title={t("fx.revertTitle")}>
           <Undo2 size={15} />
           {t("fx.revert")}
-        </button>
+        </button>}
       </header>
       <div className="fxbody">
         {f.binary ? (
@@ -891,7 +910,7 @@ function DiffPane({ agentId, f, n, at, step, layout, setLayout, busy, onRevert, 
         ) : f.large ? (
           <div className="fxmsg small muted">{t("fx.large")}</div>
         ) : err ? (
-          <div className="fxmsg small errt">{err}</div>
+          <div className="fxmsg small errt">{err} <button type="button" className="linkbtn" onClick={() => { setErr(""); setRev((r) => r + 1); }}>{t("common.retry")}</button></div>
         ) : !d ? (
           <div className="fxmsg"><Skeleton kind="code" /></div>
         ) : d.hunks.length === 0 ? (

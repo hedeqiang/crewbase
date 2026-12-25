@@ -1,4 +1,4 @@
-/* Boot conversation cards, touch hit targets, panel badge, update dot, turn-files & page cards. */
+/* Boot conversation cards, touch hit targets, panel badge, update dot, publish & page cards. */
 .lfoot .ib { position: relative; }
 .updot { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--page); pointer-events: none; }
 .updot.static { position: static; display: inline-block; box-shadow: none; flex: none; }
@@ -31,22 +31,7 @@
   button.tg::before { content: ""; position: absolute; inset: -10px -1px; }
 }
 
-/* 撤销这一轮的改动 (TurnFiles.tsx): a reply action's panel */
-.menu.tfpop { padding: 0; overflow: hidden; display: flex; flex-direction: column; max-height: min(520px, 70vh); }
-.tfph { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: var(--fs-13); }
-.tfph b { font-weight: 600; }
-.tfl { flex: 1; min-height: 0; overflow: auto; }
-.tff + .tff { border-top: 1px solid var(--border); }
-.tff .fxdiff { border-top: 1px solid var(--border); }
-.tfpf { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--border); background: var(--raised); }
-.tfpf .small { flex: 1; min-width: 0; line-height: 1.45; }
-.tfpf .btn { flex: none; }
-.tfundone { font-size: var(--fs-11); font-weight: 600; padding: 0 6px; line-height: 18px; border-radius: var(--r-4); background: var(--sunken); color: var(--muted); }
-.tfph:has(.tfundone) .fxic { opacity: .55; text-decoration: line-through; }
 /* 发布到文档库 (Publish.tsx) */
-.tffrow { display: flex; align-items: center; }
-.tffrow .fxitem { flex: 1; min-width: 0; }
-.tffrow .pubb { flex: none; margin-right: 6px; }
 .pubb.ix { color: var(--muted); }
 .pubb.ix:hover:not(:disabled) { color: var(--text); }
 .pubb.pub-same { color: var(--ok-text); }
