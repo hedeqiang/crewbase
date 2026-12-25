@@ -30,7 +30,15 @@ func TestBriefNeedsChangesAndBudget(t *testing.T) {
 	if len(s.a.Queue()) != 1 {
 		t.Fatal("missing brief")
 	}
-	s.a.Cancel(s.a.Queue()[0].ID)
+	id := s.a.Queue()[0].ID
+	s.a.Cancel(id)
+	ss, _ := s.a.Session()
+	ss.MustAppend(session.TypeTurnStart, s.a.ID(), agentloop.TurnStart{Tag: briefTag, Input: id})
+	if _, err := s.prepareBrief(ss, id); err != nil {
+		t.Fatal(err)
+	}
+	ss.MustAppend(session.TypeAssistantMessage, s.a.ID(), session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "update")})
+	ss.MustAppend(session.TypeTurnEnd, s.a.ID(), agentloop.TurnEnd{InputID: id, Status: "completed"})
 	s.data.Usage.Tokens = 36
 	s.tick(now.AddDate(0, 0, 1))
 	if len(s.a.Queue()) != 0 {

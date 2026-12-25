@@ -30,6 +30,7 @@ import (
 
 // Config is the plugin config.
 type Config struct {
+	DisableReadBatch bool `json:"disableReadBatch,omitempty"`
 	// AllowHosts turns on the network allowlist in confined modes (empty =
 	// no network in read-only mode, open network in sandbox mode).
 	AllowHosts []string `json:"allowHosts,omitempty"`
@@ -328,7 +329,7 @@ func (b *basic) readTool() *tools.Tool {
 	return &tools.Tool{
 		Name: "read_file",
 		Description: "Read a text file (use list_dir for directories). Returns numbered lines (`N<TAB>text`); do not include line-number prefixes in edit_file arguments. " +
-			"Use offset/limit for large files, and call read_file in parallel when reading multiple independent files. A file must be read before it can be edited or overwritten.",
+			"Use offset/limit for large files. For the same literal across several files prefer read_batch when available. For full contents call read_file in parallel. A file must be read before it can be edited or overwritten.",
 		Params: tools.Schema(map[string]any{
 			"path":   tools.Prop("string", "File path, relative to the workspace or absolute."),
 			"offset": tools.Prop("integer", "First line to return (1-based, default 1)."),
@@ -591,8 +592,12 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		b.jobs = &jobs{b: b, c: c, all: map[string]*job{}}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
-		for _, t := range []*tools.Tool{b.bashTool(), b.readTool(), b.writeTool(), b.editTool(), b.listTool(), b.deleteTool(), b.globTool(), b.grepTool(), b.requestSecretTool(), b.askUserTool()} {
+		read := b.readTool()
+		for _, t := range []*tools.Tool{b.bashTool(), read, b.writeTool(), b.editTool(), b.listTool(), b.deleteTool(), b.globTool(), b.grepTool(), b.requestSecretTool(), b.askUserTool()} {
 			reg.Register(c, t)
+		}
+		if !cfg.DisableReadBatch {
+			reg.Register(c, b.batchTool(reg, read))
 		}
 		for _, t := range b.jobs.tools() {
 			t.Load, t.Group = tools.LoadDeferred, "jobs"

@@ -737,10 +737,21 @@ func (ss *Session) UpdateMeta(fn func(*Meta)) error {
 // Append durably records an event. When it returns an error, the event did
 // not happen (callers such as approval must fail closed).
 func (ss *Session) Append(typ, agent string, data any) (Event, error) {
-	return ss.appendEvent(typ, agent, data, false)
+	return ss.appendEvent(typ, agent, data, false, -1)
 }
 
-func (ss *Session) appendEvent(typ, agent string, data any, copied bool) (Event, error) {
+// ErrSessionChanged means a speculative write lost its snapshot.
+var ErrSessionChanged = errors.New("session changed since snapshot")
+
+// AppendIfLast compares and appends under one lock, including on disk.
+func (ss *Session) AppendIfLast(seq int64, typ, agent string, data any) (Event, error) {
+	if seq < 0 {
+		return Event{}, ErrSessionChanged
+	}
+	return ss.appendEvent(typ, agent, data, false, seq)
+}
+
+func (ss *Session) appendEvent(typ, agent string, data any, copied bool, expected int64) (Event, error) {
 	var raw json.RawMessage
 	if data != nil {
 		b, err := json.Marshal(data)
@@ -752,6 +763,10 @@ func (ss *Session) appendEvent(typ, agent string, data any, copied bool) (Event,
 	phase := (Event{Type: typ, Data: raw}).TaskPhase()
 	var openedFile bool
 	ss.mu.Lock()
+	if expected >= 0 && ss.count != expected {
+		ss.mu.Unlock()
+		return Event{}, ErrSessionChanged
+	}
 	if ss.failAppend != nil {
 		err := ss.failAppend
 		ss.mu.Unlock()
@@ -1122,7 +1137,7 @@ func (s *Store) Fork(src *Session, uptoSeq int64, meta Meta) (*Session, error) {
 			continue
 		}
 		data := renumber(e, at)
-		ne, err := ns.appendEvent(e.Type, e.Agent, data, true)
+		ne, err := ns.appendEvent(e.Type, e.Agent, data, true, -1)
 		if err != nil {
 			// a half-copied branch would read as a cut-short conversation
 			_ = ns.UpdateMeta(func(m *Meta) { m.Deleted = true })

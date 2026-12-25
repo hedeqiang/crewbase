@@ -28,6 +28,7 @@ export const TOOL_LABELS: Record<string, Key> = {
   search_tools: "tool.findTools",
   call_tool: "tool.callTool",
   read_file: "tool.read",
+  read_batch: "tool.readBatch",
   write_file: "tool.write",
   edit_file: "tool.edit",
   list_dir: "tool.list",

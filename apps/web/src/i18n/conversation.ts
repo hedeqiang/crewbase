@@ -476,6 +476,7 @@ export default [
   ["tool.jobList", "查看后台任务", "List background tasks"],
   ["tool.jobOutput", "查看后台任务输出", "Read background task output"],
   ["tool.jobStop", "停止后台任务", "Stop background task"],
+  ["tool.readBatch", "批量查找", "Find in files"],
   ["tool.read", "读取", "Read"],
   ["tool.write", "写入", "Write"],
   ["tool.edit", "修改", "Edit"],

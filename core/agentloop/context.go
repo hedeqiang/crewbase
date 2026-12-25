@@ -50,6 +50,9 @@ type ToolPlanner interface {
 
 // RecordedRequest is a model request as it was sent (see SentRequests).
 type RecordedRequest struct {
+	// Only in-memory requests without hidden additions or native tools
+	// can be considered for a same-model checkpoint.
+	ReusablePrefix bool `json:"-"`
 	// System is the system prompt, block by block as sent.
 	System []RecordedBlock `json:"system"`
 	// ExtraTools contains only definitions added by request middleware.

@@ -1303,7 +1303,8 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		if section != "" {
 			secs = append(secs, prompt.Section{Name: "tool-search", Text: section})
 		}
-		l.recordWith(a, ss, snapshot, secs, plannedTools)
+		reusable := publicSystem == req.System && len(req.NativeTools) == 0 && req.Store == nil && in.Remote == "" && in.LocalAgent == "" && req.System == JoinSections(secs)
+		l.recordWith(a, ss, snapshot, secs, plannedTools, reusable)
 		if _, err := ss.Append(session.TypeStepStart, a.ID(), StepStart{Step: n, Model: ref, SSHBoot: state.ssh.Boot, ContextTokens: est, ContextWindow: win}); err != nil {
 			return ref, llm.Response{}, err
 		}

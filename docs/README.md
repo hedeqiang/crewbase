@@ -8,6 +8,9 @@ Crewbase 是一个 Local-First、模型无关、插件优先的开源多 Agent �
 |---|---|---|
 | [项目地图与验收](project-guide.md) | 从用户任务追踪到代码、执行记录和验收场景 | 全员 |
 | [主助理](primary-assistant.md) | 成员授权、委派复核、个人记忆与私聊配对 | 用户、工程 |
+| [P1 缓存与压缩复测](assistant-cache.md) | 拆解成本上涨、MiniMax Code 源码验证、三种策略长任务实测 | 产品、工程、测试 |
+| [P0 / P1 长任务实测](assistant-long-tasks.md) | 四组真模型任务的验收标准、成本、失败样本与复现步骤 | 产品、工程、测试 |
+| [主助理改造与真机验收](assistant-rollout.md) | 简报、工具目录、批量读取、后台压缩的开关与实模对照 | 产品、工程、测试 |
 | [01 产品需求](01-product-requirements.md) | 场景、定位、用户、功能需求（带优先级与编号）、非功能需求、指标、协议 | 全员 |
 | [03 交互设计](03-ux-design.md) | 设计原则、视觉风格、窗口结构、核心流程、页面规格 | 设计、前端 |
 | [04 技术架构](04-architecture.md) | 分层、进程模型、选型、目录、存储、关键流程、部署 | 工程 |
@@ -22,6 +25,7 @@ Crewbase 是一个 Local-First、模型无关、插件优先的开源多 Agent �
 | [ADR-0002 插件分四档运行](decisions/0002-plugin-runtime-tiers.md) | 内置 / 进程外 / WASM / 内容型 | 工程 |
 | [ADR-0003 团队](decisions/0003-teams.md) | 主机 → 团队 → 频道；团队是人 + Agent 的编组与共享资源边界（提议） | 产品、工程 |
 | [ADR-0004 本机 Agent 任务委派](decisions/0004-local-agent-delegation.md) | Orca 与 Zed 调研、官方 CLI 接口、账号隔离与验收方案（提议） | 产品、工程 |
+| [ADR-0005 MiniMax Code 调研](decisions/0005-minimax-code.md) | 主助理摘要、回报、工具预算与执行循环的改造取舍及离线实测（提议） | 产品、工程、测试 |
 | [预览](previews.md) | 链接卡片与右侧预览：Agent 做的网页、开发服务器 | 工程 |
 | [电脑操作](computer-use.md) | macOS 上操作应用：权限、确认、动作 | 工程 |
 | [Open Agent Docs](agentdocs.md) | 连接自托管文档服务器：每个 Agent 一个身份，评论 @ 它就成为它的任务 | 工程 |

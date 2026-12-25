@@ -46,6 +46,10 @@ const (
 
 // Call is one tool invocation.
 type Call struct {
+	// A host-created nested read must still resolve to the same built-in
+	// tool. It may not park the parent for a separate approval.
+	BatchRead *Tool  `json:"-"`
+	ParentID  string `json:"-"`
 	// Capture the workspace when an explicitly requested acceptance test exits.
 	TestVersion func() string `json:"-"`
 	// Non-nil restricts a follow-up to these exact missing checks.
@@ -448,7 +452,7 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 	ss := call.Session
 	if ss != nil {
 		// Record before executing so a crash leaves a visible open call.
-		if _, err := ss.Append(session.TypeToolCall, call.Agent, session.ToolCallData{Call: llm.ToolCall{ID: call.ID, Name: call.Name, Args: call.Args}}); err != nil {
+		if _, err := ss.Append(session.TypeToolCall, call.Agent, session.ToolCallData{ParentID: call.ParentID, Call: llm.ToolCall{ID: call.ID, Name: call.Name, Args: call.Args}}); err != nil {
 			return r.finish(ctx, d, Execution{Call: call, RecordError: err, Result: Errorf("tool call could not be recorded: %v", err), Denied: true}, false)
 		}
 	}
@@ -471,6 +475,9 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 	tool, ok := r.Get(call.Agent, call.Name)
 	if ok && ss != nil && !tool.AvailableIn(ss.Meta().Kind) {
 		ok = false
+	}
+	if call.BatchRead != nil && (!ok || call.BatchRead != tool || tool.Category != CategoryRead || call.Remote != "") {
+		return r.finish(ctx, d, Execution{Call: call, Result: Errorf("batch read unavailable"), Denied: true}, true)
 	}
 	if g := r.gate.Load(); g != nil && *g != nil {
 		if res, stop := (*g)(call, tool, ok); stop {
@@ -540,6 +547,10 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 	checkAccess := func() bool { return call.CheckAccess == nil || call.CheckAccess() }
 	if !checkAccess() {
 		exe.Result, exe.Denied = Errorf("denied: original request is no longer authorized"), true
+		return r.finish(ctx, d, exe, true)
+	}
+	if call.BatchRead != nil && (dec.Verdict != Allow || dec.Category != CategoryRead) {
+		exe.Result, exe.Denied = Errorf("batch read requires separate authorization"), true
 		return r.finish(ctx, d, exe, true)
 	}
 	if dec.Verdict == Ask {
@@ -679,7 +690,14 @@ func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Executio
 			record.ToolResult = llm.ToolResult{
 				CallID: exe.Call.ID, Name: exe.Call.Name, Content: exe.Result.Content, IsError: exe.Result.IsError, Attachments: exe.Result.Attachments,
 			}
-			if exe.Result.PersistData && !exe.Result.IsError && exe.Result.Data != nil {
+			// Nested file reads are evidence of the checks performed. Persist
+			// the parent link and outcome without copying unrequested file
+			// contents into the log or counting them in later compaction.
+			if exe.Call.BatchRead != nil {
+				record.ParentID = exe.Call.ParentID
+				record.Content = ""
+				record.Attachments = nil
+			} else if exe.Result.PersistData && !exe.Result.IsError && exe.Result.Data != nil {
 				if data, err := json.Marshal(exe.Result.Data); err == nil && len(data) <= 16<<10 {
 					record.Data = data
 				}

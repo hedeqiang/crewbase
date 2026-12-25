@@ -123,6 +123,8 @@ type DeferConfig struct {
 	MaxTools int `json:"maxTools,omitempty"`
 	// MaxTokens also bounds automatic loading on very large windows.
 	MaxTokens int `json:"maxTokens,omitempty"`
+	// CatalogTokens caps the generic tool index in the system prompt.
+	CatalogTokens int `json:"catalogTokens,omitempty"`
 	// PromoteTokens is the extra schema budget after an idle gap or compaction.
 	PromoteTokens int `json:"promoteTokens,omitempty"`
 }
@@ -133,6 +135,7 @@ const (
 	DefaultDeferMaxTools  = 30
 	DefaultDeferMaxTokens = 2560
 	DefaultPromoteTokens  = 2048
+	DefaultCatalogTokens  = 1024
 )
 
 // WithDefaults fills unset fields.
@@ -148,6 +151,9 @@ func (c DeferConfig) WithDefaults() DeferConfig {
 	}
 	if c.MaxTokens <= 0 {
 		c.MaxTokens = DefaultDeferMaxTokens
+	}
+	if c.CatalogTokens <= 0 {
+		c.CatalogTokens = DefaultCatalogTokens
 	}
 	if c.PromoteTokens <= 0 {
 		c.PromoteTokens = DefaultPromoteTokens

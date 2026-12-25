@@ -33,19 +33,22 @@ func fingerprint(v any) string {
 // A changed bill, feedback, a renamed worker or the brief itself is not news.
 func briefKey(v Overview) string {
 	type item struct {
-		ID, Status string
-		Version    int
+		ID, Status   string
+		Version      int
+		ReportFailed bool `json:",omitempty"`
 	}
 	facts := struct {
 		Reminders int
 		Signals   []Signal
 		Jobs      []item
 	}{Reminders: v.Reminders, Signals: v.Signals}
-	for _, j := range v.Jobs {
+	for _, j := range currentJobs(v.Jobs) {
 		if j.Status == "cancelled" {
 			continue
 		}
-		facts.Jobs = append(facts.Jobs, item{j.ID, j.Status, j.Version})
+		// Execution can succeed while delivery fails. Queue transitions
+		// and retry counters alone do not warrant a new briefing.
+		facts.Jobs = append(facts.Jobs, item{j.ID, j.Status, j.Version, j.Report == "failed"})
 	}
 	if len(facts.Jobs)+len(facts.Signals)+facts.Reminders == 0 {
 		return ""

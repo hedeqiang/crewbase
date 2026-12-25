@@ -161,7 +161,10 @@ func (s *turnState) recover(ctx context.Context, l *loop, a *agent.Agent, ss *se
 			if e.Decode(&d) != nil {
 				return fmt.Errorf("工具调用记录损坏，请核对执行结果。")
 			}
-			pending[d.Call.ID] = d.Call
+			// Nested reads are audit records, never reusable direct calls.
+			if d.ParentID == "" {
+				pending[d.Call.ID] = d.Call
+			}
 		case session.TypeApprovalAsked:
 			// a form or question a running tool shows is not an approval
 			var req approval.Request

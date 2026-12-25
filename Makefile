@@ -62,6 +62,22 @@ ios-ipa: web
 test-magpie:
 	CREWBASE_TEST_MAGPIE=1 go test -count=1 -timeout=12m -tags live ./test/live -run '^Test(ChatAcrossVendors|LiveHandoff|LiveAcceptance|MagpieHarness|MagpieCompaction|WorkflowWithApprovalGateAndParallelSteps|DelegateToSubagent|MemoryTool|LocalRecovery|LocalRoutineRevision|LocalCode|LocalMemory|LocalLibrary|LocalIM|LiveRestartQueue|MagpieQueuedInputs|MagpieWebhookSession|MagpieWorkflowQueue|MagpieWorkflowEdit|MagpieEmbeddings|MagpieSkillUpdate)$$' -v
 
+# Real Magpie requests on isolated hosts. No external IM or live connectors.
+.PHONY: test-assistant-rollout
+test-assistant-rollout:
+	CREWBASE_TEST_MAGPIE=1 go test -count=1 -timeout=15m -tags live ./test/live -run '^Test(PrimaryBriefPages|MagpieCatalogTail|MagpieReadBatch|MagpieBackgroundCompaction|MagpieHarness|MagpieCompaction|PrimaryBackgroundDelivery|PrimaryCoordination|PrimaryMemoryAndBrief)$$' -v
+
+# Multi-turn tasks with synthetic workspaces and real model inference.
+.PHONY: test-assistant-long
+test-assistant-long:
+	CREWBASE_TEST_MAGPIE=1 go test -count=1 -timeout=24m -tags live ./test/live -run '^TestLong(StoreReconciliation|OrderInvestigation|ReleaseContinuity|BriefBacklog)$$' -v
+
+# Nine paid long-task samples across three background policies. For
+# separate metrics files, export CREWBASE_LONG_REPORT_DIR before running.
+.PHONY: test-assistant-cache
+test-assistant-cache:
+	CREWBASE_TEST_MAGPIE=1 go test -count=1 -timeout=40m -tags live ./test/live -run '^TestCacheEconomics$$' -v
+
 # General assistant regression. Only the explicitly listed tests may call
 # the loopback model. Real IM gateways and desktop actions stay opt-in.
 .PHONY: test-assistant

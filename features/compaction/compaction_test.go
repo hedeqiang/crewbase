@@ -734,3 +734,99 @@ func TestCutsAccountForPruningAfterTheLastBoundary(t *testing.T) {
 		t.Fatalf("cuts = %+v, want retained costs %d and %d", cuts, want, end)
 	}
 }
+
+func TestBackgroundDiscardsStaleCandidate(t *testing.T) {
+	e := newEnv(t, t.TempDir(), map[string]any{"keepRecentTokens": 30, "backgroundTokens": 500, "backgroundPolicy": "interval", "summaryMaxTokens": 100})
+	a, err := e.agents.Create(agent.Spec{Name: "Idle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	for i := range 7 {
+		ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{To: a.ID(), Text: filler(i)})
+		ss.MustAppend(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "noted")})
+	}
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		// Simulate the queue recording a newer request during inference.
+		ss.MustAppend(session.TypeInputQueued, a.ID(), agent.Input{ID: "changed", Text: "cancel the release"})
+		return e.script(req)
+	}
+	_ = e.comp.Compact(t.Context(), a, ss, a.Spec().Models[0], "background")
+	ev, ok := ss.Last(compaction.TypeEnd)
+	var end compaction.End
+	if !ok || ev.Decode(&end) != nil || end.Status != "skipped" || e.sums.Load() != 1 {
+		t.Fatalf("summaries %d, end %+v", e.sums.Load(), end)
+	}
+	if _, ok := ss.Last(session.TypeCompaction); ok {
+		t.Fatal("stale summary")
+	}
+	if _, ok := ss.Last(session.TypeToolPruned); ok {
+		t.Fatal("mutated kept region")
+	}
+	if _, err := ss.AppendIfLast(ev.Seq-1, session.TypeNotice, a.ID(), nil); err != session.ErrSessionChanged || ss.LastSeq() != ev.Seq {
+		t.Fatal("non-atomic append")
+	}
+}
+
+func TestBackgroundKeepsWholeTurnAndWaitsForContextGrowth(t *testing.T) {
+	for _, truncated := range []bool{false, true} {
+		t.Run(fmt.Sprint("truncated=", truncated), func(t *testing.T) {
+			e := newEnv(t, t.TempDir(), map[string]any{"keepRecentTokens": 120, "backgroundTokens": 500, "backgroundPolicy": "interval", "summaryMaxTokens": 100})
+			a, err := e.agents.Create(agent.Spec{Name: "History"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ss, _ := a.Session()
+			var newest int64
+			for i := range 7 {
+				newest = ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{To: a.ID(), Text: filler(i)}).Seq
+				ss.MustAppend(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "received")})
+			}
+			if truncated {
+				e.mock.Script = func(req llm.Request) (llm.Response, error) {
+					reply, err := e.script(req)
+					reply.StopReason = "max_tokens"
+					return reply, err
+				}
+			}
+			compact := func() error { return e.comp.Compact(t.Context(), a, ss, a.Spec().Models[0], "background") }
+			err = compact()
+			comps := compactions(ss.Events())
+			if truncated {
+				ev, ok := ss.Last(compaction.TypeEnd)
+				var end compaction.End
+				if !ok || ev.Decode(&end) != nil || end.Status != "skipped" || end.SkipReason != "incomplete_summary" || len(comps) != 0 || e.sums.Load() != 1 {
+					t.Fatalf("truncation accepted %+v", end)
+				}
+				return
+			}
+			if err != nil || len(comps) != 1 || comps[0].UptoSeq != newest-1 || comps[0].After >= comps[0].Before {
+				t.Fatalf("cut before %d: %+v err=%v", newest, comps, err)
+			}
+			ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{To: a.ID(), Text: "carry on"})
+			ss.MustAppend(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "ok")})
+			if err := compact(); err != nil || e.sums.Load() != 1 || len(compactions(ss.Events())) != 1 {
+				t.Fatalf("repeated after short turn: calls=%d err=%v", e.sums.Load(), err)
+			}
+		})
+	}
+}
+
+func TestBackgroundDoesNotShortenOversizedUserInstructions(t *testing.T) {
+	e := newEnv(t, t.TempDir(), map[string]any{"keepRecentTokens": 120, "backgroundTokens": 500, "backgroundPolicy": "interval", "summaryMaxTokens": 100})
+	a, err := e.agents.Create(agent.Spec{Name: "Large"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := a.Session()
+	for _, body := range []string{strings.Repeat("sample ", 3000) + " Approval revoked.", filler(1)} {
+		ss.MustAppend(session.TypeUserMessage, "", session.UserMessage{To: a.ID(), Text: body})
+		ss.MustAppend(session.TypeAssistantMessage, a.ID(), session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, "received")})
+	}
+	_ = e.comp.Compact(t.Context(), a, ss, a.Spec().Models[0], "background")
+	ev, ok := ss.Last(compaction.TypeEnd)
+	var end compaction.End
+	if !ok || ev.Decode(&end) != nil || end.SkipReason != "incomplete_summary" || e.sums.Load() != 0 || len(compactions(ss.Events())) > 0 {
+		t.Fatalf("oversized candidate sent or committed: calls=%d end=%+v", e.sums.Load(), end)
+	}
+}

@@ -153,6 +153,7 @@ func PartialReply(stop string, usage llm.Usage) bool {
 // ToolResultData records the finalized outcome alongside the provider-visible
 // result. It intentionally excludes raw tool data and approval details.
 type ToolResultData struct {
+	ParentID string `json:"parentId,omitempty"`
 	// Host observations kept out of the model's tool result.
 	Category    string `json:"category,omitempty"`
 	TestVersion string `json:"testVersion,omitempty"`
@@ -165,7 +166,8 @@ type ToolResultData struct {
 }
 
 type ToolCallData struct {
-	Call llm.ToolCall `json:"call"`
+	ParentID string       `json:"parentId,omitempty"`
+	Call     llm.ToolCall `json:"call"`
 }
 
 // PrunedData replaces an earlier tool result's model-visible content

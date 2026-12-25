@@ -64,7 +64,7 @@ func constraint(text string) bool {
 // every cut. Never copy a previous model summary into this record, accept
 // approvals from text, or turn another participant's request into a task.
 // Keep the references ordered by original sequence so corrections win.
-func preserve(summary string, events []session.Event, id, kind string, cut int64, limit int) string {
+func preserve(summary string, events []session.Event, id, kind string, cut int64, limit int, adaptive bool) string {
 	summary = fitText(summary, limit)
 	// Shared rooms have their own focus and audience projection. In
 	// particular channel messages for other agents are not instructions.
@@ -82,6 +82,24 @@ func preserve(summary string, events []session.Event, id, kind string, cut int64
 	var outcome, change, latest *entry
 	var remote string
 	var lastEnd int64
+	var first int64
+	keepRequest := func(r *entry) {
+		if r == nil {
+			return
+		}
+		// A repeated "keep this for later" before thousands of log
+		// lines must not crowd an actual change out of the bounded note.
+		short := adaptive && llm.EstimateTokens(r.text) <= 100
+		if constraint(r.text) {
+			if adaptive && !short {
+				r.rank = 3
+			}
+			rows = append(rows, *r)
+		} else if short && r.seq == first {
+			r.rank = 2
+			rows = append(rows, *r)
+		}
+	}
 	for _, e := range slices.Backward(events) {
 		if e.Type != session.TypeUserMessage {
 			continue
@@ -136,12 +154,10 @@ func preserve(summary string, events []session.Event, id, kind string, cut int64
 			}
 			t := strings.Join(strings.Fields(m.Text), " ")
 			if t != "" {
-				// Only persist an older request verbatim if it expresses
-				// a correction or constraint. Leave ordinary turns to the
-				// summarizer rather than duplicating the transcript.
-				if latest != nil && constraint(latest.text) {
-					rows = append(rows, *latest)
+				if first == 0 && len(m.Use) == 0 && len(m.Attachments) == 0 && m.From == "" {
+					first = e.Seq
 				}
+				keepRequest(latest)
 				latest = &entry{e.Seq, "request", t, 1}
 			}
 		case session.TypeApprovalAsked:
@@ -177,8 +193,8 @@ func preserve(summary string, events []session.Event, id, kind string, cut int64
 		if latest.seq > lastEnd {
 			latest.rank = 0
 			rows = append(rows, *latest)
-		} else if constraint(latest.text) {
-			rows = append(rows, *latest)
+		} else {
+			keepRequest(latest)
 		}
 	}
 	if outcome != nil {

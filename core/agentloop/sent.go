@@ -281,8 +281,8 @@ func lightAttachment(at llm.Attachment) llm.Attachment {
 // (their context size is kept in Attachment.Tokens) and the system prompt
 // is split into the agent's sections plus what was added to them. The in-memory
 // snapshot updates synchronously; sent.json persistence is coalesced asynchronously.
-func (l *loop) recordWith(a *agent.Agent, ss *session.Session, req llm.Request, secs []prompt.Section, plannedTools []llm.ToolSchema) {
-	rec := &RecordedRequest{Tools: append([]llm.ToolSchema(nil), req.Tools...), System: splitSystem(secs, req.System)}
+func (l *loop) recordWith(a *agent.Agent, ss *session.Session, req llm.Request, secs []prompt.Section, plannedTools []llm.ToolSchema, reusable bool) {
+	rec := &RecordedRequest{ReusablePrefix: reusable, Tools: append([]llm.ToolSchema(nil), req.Tools...), System: splitSystem(secs, req.System)}
 	for _, m := range req.Messages {
 		cm := m
 		cm.Parts = make([]llm.Part, len(m.Parts))

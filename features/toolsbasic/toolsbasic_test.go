@@ -391,3 +391,110 @@ func TestBackgroundJobs(t *testing.T) {
 		t.Fatalf("a stopped job was reported: %+v", a.Queue())
 	}
 }
+
+func TestBatchReadProjectionAndScope(t *testing.T) {
+	e := setup(t, sandboxnone.Plugin)
+	if err := os.WriteFile(filepath.Join(e.ws, "one.txt"), []byte("unused\nCODE=1234\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"paths": []string{"one.txt", "missing.txt"}, "match": "CODE="}
+	exe, _ := e.run("read-only", "read_batch", args)
+	if exe.Result.IsError || !strings.Contains(exe.Result.Content, "CODE=1234") || strings.Contains(exe.Result.Content, "unused") || !strings.Contains(exe.Result.Content, "read failed") {
+		t.Fatal(exe.Result)
+	}
+	var calls int
+	for ev := range e.ss.All() {
+		var c session.ToolCallData
+		if ev.Type == session.TypeToolCall && ev.Decode(&c) == nil && c.ParentID == exe.Call.ID && c.Call.Name == "read_file" {
+			calls++
+		}
+	}
+	if calls != 2 {
+		t.Fatal(calls)
+	}
+	e.reg.Restrict(e.h.Root(), func(name string) bool { return name != "read_file" })
+	if x, _ := e.run("read-only", "read_batch", args); !x.Result.IsError || strings.Contains(x.Result.Content, "1234") {
+		t.Fatal(x.Result)
+	}
+}
+
+func TestBatchStopsBetweenReads(t *testing.T) {
+	for _, what := range []string{"cancel", "revoke"} {
+		t.Run(what, func(t *testing.T) {
+			e := setup(t, sandboxnone.Plugin)
+			if err := os.WriteFile(filepath.Join(e.ws, "one"), []byte("ID=private\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if x, _ := e.run("host", "read_batch", map[string]any{"paths": []string{"one"}, "match": "missing"}); x.Result.IsError || !strings.Contains(x.Result.Content, "0 matches") || strings.Contains(x.Result.Content, "private") {
+				t.Fatal(x.Result)
+			}
+			if x, _ := e.run("host", "read_batch", map[string]any{"paths": []string{"../escape"}, "match": "ID="}); !x.Result.IsError {
+				t.Fatal("allowed escape")
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reads := 0
+			tools.OnResult.Listen(e.h.Root(), func(x tools.Execution) {
+				if x.Call.Name == "read_file" && !x.Result.IsError {
+					reads++
+					if what == "cancel" {
+						cancel()
+					} else {
+						e.reg.Restrict(e.h.Root(), func(name string) bool { return name != "read_file" })
+					}
+				}
+			})
+			x := e.reg.Run(ctx, e.h.Root(), tools.Call{ID: "outer", Name: "read_batch", Agent: "kai", Workspace: e.ws, Session: e.ss, Mode: "host", Args: json.RawMessage(`{"paths":["one","one"],"match":"ID="}`)})
+			if !x.Result.IsError || strings.Contains(x.Result.Content, "private") || reads != 1 {
+				t.Fatalf("reads=%d result=%+v", reads, x.Result)
+			}
+		})
+	}
+}
+
+func TestBatchReadEvidenceAndContinuation(t *testing.T) {
+	e := setup(t, sandboxnone.Plugin)
+	read := func(body string) tools.Result {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(e.ws, "log"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		x, _ := e.run("host", "read_batch", map[string]any{"paths": []string{"log"}, "match": "状态="})
+		return x.Result
+	}
+	tooMany := map[string]any{"paths": slices.Repeat([]string{"log"}, 9), "match": "状态="}
+	if x, _ := e.run("host", "read_batch", tooMany); !x.Result.IsError || !strings.Contains(x.Result.Content, "split into batches") {
+		t.Fatal(x.Result)
+	}
+	r := read("状态=初版\n状态=过期\n状态=复核\n" + strings.Repeat("背景", 99) + "状态=撤销\n")
+	if r.IsError || !strings.Contains(r.Content, "4 matches in 4 lines (complete)") || strings.Contains(r.Content, "过期") || !strings.Contains(r.Content, "1\t状态=初版") || !strings.Contains(r.Content, "3\t状态=复核") || !strings.Contains(r.Content, "状态=撤销") || strings.Contains(r.Content, "�") {
+		t.Fatal(r)
+	}
+	r = read(strings.Repeat("a\n", 2000) + "状态=未读\n")
+	if r.IsError || !strings.Contains(r.Content, "partial, continue with read_file offset=2001") || strings.Contains(r.Content, "未读") {
+		t.Fatal(r)
+	}
+	r = read("状态=二进制\x00")
+	if !r.IsError || !strings.Contains(r.Content, "not readable") || strings.Contains(r.Content, "二进制") {
+		t.Fatal(r)
+	}
+	var children int
+	for ev := range e.ss.All() {
+		if ev.Type != session.TypeToolResult {
+			continue
+		}
+		var result session.ToolResultData
+		if ev.Decode(&result) != nil || strings.Contains(string(ev.Data), "过期") {
+			t.Fatal("raw child body in session")
+		}
+		if result.ParentID != "" {
+			children++
+			if result.Content != "" || len(result.Attachments) > 0 || result.CallID == "" {
+				t.Fatal("expected child receipt only")
+			}
+		}
+	}
+	if children != 3 {
+		t.Fatalf("children=%d", children)
+	}
+}
