@@ -186,6 +186,26 @@ type builtinTab struct {
 	title    string
 	loading  bool
 	loadDone chan struct{}
+
+	// Only the UI thread publishes to these bindings.
+	caption ui.Signal[string]
+	busy    ui.Signal[bool]
+}
+
+func (t *builtinTab) publish() {
+	t.mu.Lock()
+	title, raw, loading := strings.TrimSpace(t.title), t.url, t.loading
+	t.mu.Unlock()
+	if title == "" {
+		title = shortHostTitle(raw)
+	}
+	// Zero-value signals notify on every Set.
+	if title != t.caption.Peek() {
+		t.caption.Set(title)
+	}
+	if loading != t.busy.Peek() {
+		t.busy.Set(loading)
+	}
 }
 
 func (t *builtinTab) info(activeID string) browser.TabInfo {
@@ -213,7 +233,7 @@ type builtinBrowser struct {
 	panelOpen  *ui.Signal[bool]
 	panelWidth *ui.Signal[float32]
 	urlText    *ui.Signal[string]
-	tabsSig    *ui.Signal[[]browser.TabInfo]
+	tabsSig    *ui.Signal[[]*builtinTab]
 	activeID   *ui.Signal[string]
 	activeWV   *ui.Signal[*mygo.WebView]
 	bannerText *ui.Signal[string]
@@ -224,6 +244,7 @@ type builtinBrowser struct {
 	mu            sync.Mutex
 	uiQueued      bool
 	tabsDirty     bool
+	dirtyTab      *builtinTab
 	onUIFn        func(func()) // optional test hook overriding win.Update/RunOnMain
 	hasChrome     bool
 	handoffChrome func(agentID, rawURL string) error
@@ -273,9 +294,9 @@ func newBuiltinBrowser(s *shell, d kernel.Dispatcher, changed func(browser.State
 		panelOpen:  ui.NewSignal(false),
 		panelWidth: ui.NewSignal[float32](defaultBrowserWidth),
 		urlText:    ui.NewSignal(""),
-		tabsSig:    ui.NewSignalFunc([]browser.TabInfo(nil), slices.Equal),
+		tabsSig:    ui.NewSignalFunc([]*builtinTab(nil), slices.Equal),
 		activeID:   ui.NewSignal(""),
-		activeWV:   ui.NewSignalFunc[*mygo.WebView](nil, func(a, b *mygo.WebView) bool { return a == b }),
+		activeWV:   ui.NewSignal[*mygo.WebView](nil),
 		bannerText: ui.NewSignal(""),
 		bannerMode: ui.NewSignal(""),
 		bannerAg:   ui.NewSignal(""),
@@ -470,7 +491,7 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 		tab.url = u
 		tab.loading = true
 		tab.mu.Unlock()
-		b.syncUI()
+		b.syncTabUI(tab)
 		if agentID != "" {
 			b.changed(b.State(agentID))
 		}
@@ -489,7 +510,7 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 			}
 		}
 		tab.mu.Unlock()
-		b.syncUI()
+		b.syncTabUI(tab)
 		if agentID != "" {
 			b.changed(b.State(agentID))
 		}
@@ -505,15 +526,17 @@ func (b *builtinBrowser) createTab(owner, agentID, rawURL string, activate bool)
 			}
 		}
 		tab.mu.Unlock()
-		b.syncUI()
+		b.syncTabUI(tab)
 	})
 	pg.OnPageTitleUpdated(func(e *mygo.TitleEvent) {
 		tab.mu.Lock()
-		if strings.TrimSpace(e.Title) != "" {
-			tab.title = e.Title
+		if e.Title == tab.title || strings.TrimSpace(e.Title) == "" {
+			tab.mu.Unlock()
+			return
 		}
+		tab.title = e.Title
 		tab.mu.Unlock()
-		b.syncUI()
+		b.syncTabUI(tab)
 		if agentID != "" {
 			b.changed(b.State(agentID))
 		}
@@ -794,13 +817,21 @@ func (b *builtinBrowser) onUI(fn func()) {
 }
 
 // Coalesce WebView callbacks until the window processes the update.
-// Tab selection and agent status changes do not invalidate tab metadata.
-func (b *builtinBrowser) syncUI()       { b.queueUI(true) }
-func (b *builtinBrowser) syncActiveUI() { b.queueUI(false) }
+// A single page can change title many times without changing the tab list.
+func (b *builtinBrowser) syncUI()                 { b.queueUI(true, nil) }
+func (b *builtinBrowser) syncActiveUI()           { b.queueUI(false, nil) }
+func (b *builtinBrowser) syncTabUI(t *builtinTab) { b.queueUI(false, t) }
 
-func (b *builtinBrowser) queueUI(tabsChanged bool) {
+func (b *builtinBrowser) queueUI(tabsChanged bool, tab *builtinTab) {
 	b.mu.Lock()
 	b.tabsDirty = b.tabsDirty || tabsChanged
+	if tab != nil {
+		// Fall back to a full snapshot if multiple pages changed in one batch.
+		if b.dirtyTab != nil && b.dirtyTab != tab {
+			b.tabsDirty = true
+		}
+		b.dirtyTab = tab
+	}
 	if b.uiQueued {
 		b.mu.Unlock()
 		return
@@ -812,17 +843,13 @@ func (b *builtinBrowser) queueUI(tabsChanged bool) {
 
 func (b *builtinBrowser) applyUI() {
 	b.mu.Lock()
-	refresh := b.tabsDirty
-	b.uiQueued, b.tabsDirty = false, false
+	refresh, dirty := b.tabsDirty, b.dirtyTab
+	b.uiQueued, b.tabsDirty, b.dirtyTab = false, false, nil
 	activeID := b.active
 	act := b.findTabLocked(activeID)
-	var list []browser.TabInfo
+	var list []*builtinTab
 	if refresh {
-		list = make([]browser.TabInfo, 0, len(b.tabs))
-		for _, t := range b.tabs {
-			// Selection is tracked separately by activeID and ui.NewSelector.
-			list = append(list, t.info(""))
-		}
+		list = slices.Clone(b.tabs)
 	}
 	var wv *mygo.WebView
 	var curURL, bMode, bText, bAgent string
@@ -866,7 +893,12 @@ func (b *builtinBrowser) applyUI() {
 	b.mu.Unlock()
 
 	if refresh {
+		for _, tab := range list {
+			tab.publish()
+		}
 		b.tabsSig.Set(list)
+	} else if dirty != nil {
+		dirty.publish()
 	}
 	b.activeID.Set(activeID)
 	b.activeWV.Set(wv)
@@ -1365,13 +1397,14 @@ func (b *builtinBrowser) sideBrowserView() {
 				style.Overflow(style.ClipX),
 			).Children(func() {
 				selected := ui.NewSelector(b.activeID)
-				ui.ForStore(b.tabsSig, func(t browser.TabInfo) string { return t.ID }, func(ts *ui.Store[browser.TabInfo]) {
-					id := ts.Peek().ID
+				ui.For(b.tabsSig, func(t *builtinTab) string { return t.id }, func(tab *builtinTab) {
+					id := tab.id
 					isAct := func() bool { return selected.Is(id) }
 					ui.Row().Style(
 						style.Height(28),
 						style.MinWidth(76),
-						style.MaxWidth(200),
+						// Keep the other tabs in place when a page changes title.
+						style.Basis(200),
 						style.Shrink(1),
 						style.Padding(0, 6, 0, 10),
 						style.Gap(6),
@@ -1401,16 +1434,10 @@ func (b *builtinBrowser) sideBrowserView() {
 					).OnClick(func() {
 						b.activateTab(id)
 					}).Children(func() {
-						ui.DynamicOn(func() string {
-							item := ts.Get()
-							if item.Loading {
-								return "loading"
-							}
-							return item.Owner
-						}, func(icon string) {
-							if icon == "loading" {
+						ui.DynamicOn(tab.busy.Get, func(loading bool) {
+							if loading {
 								ui.Spinner().Style(style.Width(12), style.Height(12))
-							} else if icon == "agent" {
+							} else if tab.owner == "agent" {
 								dotColor := func() style.Color {
 									switch b.bannerMode.Get() {
 									case "takeover":
@@ -1432,14 +1459,9 @@ func (b *builtinBrowser) sideBrowserView() {
 								ui.Icon(icoGlobe).Style(style.Width(13), style.Height(13), style.NoShrink(true), style.TextColor(cbMuted))
 							}
 						})
-						ui.Text(func() string {
-							item := ts.Get()
-							lbl := strings.TrimSpace(item.Title)
-							if lbl == "" {
-								return shortHostTitle(item.URL)
-							}
-							return lbl
-						}).Style(
+						ui.Text(&tab.caption).Style(
+							style.Basis(0),
+							style.Grow(1),
 							style.FontSize(12),
 							// Keep text metrics stable when switching tabs. Selection
 							// changes paint only, without reshaping every clipped title.

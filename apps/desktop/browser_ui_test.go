@@ -41,6 +41,17 @@ func TestBuiltinBrowserIconsSupported(t *testing.T) {
 	}
 }
 
+func setBrowserTestTabs(sb *builtinBrowser, items []browser.TabInfo) {
+	for _, item := range items {
+		sb.tabs = append(sb.tabs, &builtinTab{
+			id: item.ID, owner: item.Owner, agentID: item.Agent,
+			title: item.Title, url: item.URL, loading: item.Loading,
+		})
+	}
+	sb.onUIFn = func(fn func()) { fn() }
+	sb.syncUI()
+}
+
 func TestBuiltinBrowserChromeRender(t *testing.T) {
 	dumpDir := os.Getenv("CREWBASE_DUMP_UI_DIR")
 	cases := []struct {
@@ -113,7 +124,7 @@ func TestBuiltinBrowserChromeRender(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
 			defer sb.closeListeners()
-			sb.tabsSig.Set(tc.tabs)
+			setBrowserTestTabs(sb, tc.tabs)
 			if len(tc.tabs) > 0 {
 				sb.activeID.Set(tc.tabs[0].ID)
 			}
@@ -249,10 +260,10 @@ func TestBrowserCoalescesQueuedUpdates(t *testing.T) {
 	sb.syncUI()
 	sb.activateTab("b")
 	sb.tabs[1].title = "B"
-	sb.syncUI()
+	sb.syncTabUI(sb.tabs[1])
 	flush()
 	items := sb.tabsSig.Peek()
-	if len(items) != 2 || items[1].Title != "B" || sb.activeID.Peek() != "b" || sb.urlText.Peek() != sb.tabs[1].url {
+	if len(items) != 2 || items[1].caption.Peek() != "B" || sb.activeID.Peek() != "b" || sb.urlText.Peek() != sb.tabs[1].url {
 		t.Fatal("queued update lost the latest tab metadata or selection")
 	}
 	sb.urlText.Set("draft")
@@ -268,10 +279,33 @@ func TestBrowserCoalescesQueuedUpdates(t *testing.T) {
 	}
 	sb.activateTab("b")
 	sb.tabs[0].title = "A"
-	sb.syncUI()
+	sb.syncTabUI(sb.tabs[0])
 	flush()
-	if sb.tabsSig.Peek()[0].Title != "A" || sb.activeID.Peek() != "b" {
+	if items[0].caption.Peek() != "A" || sb.activeID.Peek() != "b" {
 		t.Fatal("a pending selection suppressed a metadata update")
+	}
+	if &sb.tabsSig.Peek()[0] != &items[0] {
+		t.Fatal("a title update replaced the tab list")
+	}
+
+	sb.urlText.Set("draft")
+	a, b := sb.tabs[0], sb.tabs[1]
+	a.loading = true
+	sb.syncTabUI(a)
+	b.title = "New title"
+	sb.syncTabUI(b)
+	flush()
+	if !a.busy.Peek() || b.caption.Peek() != "New title" || sb.urlText.Peek() != "draft" {
+		t.Fatal("concurrent tab updates lost changes or replaced the address being edited")
+	}
+
+	// A late event from a closed tab must not restore it.
+	sb.tabs = sb.tabs[1:]
+	sb.syncUI()
+	sb.syncTabUI(a)
+	flush()
+	if got := sb.tabsSig.Peek(); len(got) != 1 || got[0] != b {
+		t.Fatal("a queued event restored a closed tab")
 	}
 }
 
@@ -279,7 +313,7 @@ func TestBrowserTabTitleTooltip(t *testing.T) {
 	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
 	defer sb.closeListeners()
 	const long = "Documentation for managing agents and tools in the workspace"
-	sb.tabsSig.Set([]browser.TabInfo{
+	setBrowserTestTabs(sb, []browser.TabInfo{
 		{ID: "one", Title: long, Owner: "user"},
 		{ID: "two", Title: "Go", Owner: "user"},
 	})
@@ -301,12 +335,20 @@ func TestBrowserTabTitleTooltip(t *testing.T) {
 	}
 	hover(long, 2) // tab and tooltip
 	hover("Go", 1)
+	before, _ := tt.Find("Go")
+	sb.tabs[0].title = "Docs"
+	sb.syncTabUI(sb.tabs[0])
+	tt.Frame()
+	if after, ok := tt.Find("Go"); !ok || after != before {
+		t.Fatal("changing one page title moved the next tab")
+	}
+	hover("Docs", 1)
 }
 
 func BenchmarkBrowserPanelToggle(b *testing.B) {
 	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
 	defer sb.closeListeners()
-	sb.tabsSig.Set([]browser.TabInfo{
+	setBrowserTestTabs(sb, []browser.TabInfo{
 		{ID: "one", Title: "Workspace", Owner: "user"},
 		{ID: "two", Title: "Documentation for agents and tools", Owner: "agent"},
 	})
@@ -329,6 +371,35 @@ func BenchmarkBrowserPanelToggle(b *testing.B) {
 
 // Exercise the native tab strip with a full row of open tabs. Include
 // signal publication and layout, but no network or WebKit navigation.
+func BenchmarkBrowserTabTitle(b *testing.B) {
+	sb := newBuiltinBrowser(&shell{prefs: &prefs{}}, nil, nil)
+	defer sb.closeListeners()
+	sb.onUIFn = func(fn func()) { fn() }
+	for i := range 12 {
+		id := fmt.Sprintf("tab-%d", i)
+		sb.tabs = append(sb.tabs, &builtinTab{id: id, owner: "user", title: id})
+	}
+	sb.active = sb.tabs[0].id
+	sb.syncUI()
+	tt := ui.NewTester(sb.sideBrowserView, 1200, 780)
+	defer tt.Close()
+	tt.Frame()
+
+	tab := sb.tabs[1]
+	titles := [...]string{"Inbox (1)", "Inbox (2)"}
+	i := 0
+	b.ReportAllocs()
+	for b.Loop() {
+		i ^= 1
+		tab.title = titles[i]
+		sb.syncTabUI(tab)
+		tt.Frame()
+	}
+	if _, ok := tt.Find(titles[i]); !ok {
+		b.Fatal("background tab title did not update")
+	}
+}
+
 func BenchmarkBrowserTabSwitch(b *testing.B) {
 	benchmarkBrowserTabSwitch(b, "user")
 }

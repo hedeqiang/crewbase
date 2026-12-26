@@ -9,7 +9,7 @@ make desktop                      # 先 make web，再 go tool mygo build apps/d
 make desktop PLATFORM=darwin/universal,windows/amd64,linux/amd64   # 交叉构建
 ```
 
-构建产物位于 `apps/desktop/build/<os>-<arch>/`。macOS 生成 `Crewbase.app` 和 `crewbase-<版本>-<架构>.dmg`，默认使用 ad hoc 签名。Windows 生成 exe 和 NSIS 安装包，Linux 生成可执行文件、tar.gz、安装脚本和发行版安装包。MyGo 框架和 CLI 共用 [go.mod](../go.mod) 指定的版本，运行 `go tool mygo version` 即可核对。
+构建产物位于 `apps/desktop/build/<os>-<arch>/`。macOS 生成 `Crewbase.app` 和 `crewbase-<版本>-<架构>.dmg`，默认使用 ad hoc 签名。Windows 生成 exe 和 NSIS 安装包，Linux 生成可执行文件、tar.gz、安装脚本和发行版安装包。MyGo 框架和 CLI 共用 [go.mod](../go.mod) 指定的版本，运行 `go list -m github.com/egoist/mygo` 可以核对具体版本和提交。
 
 - [apps/desktop/mygo.json](../apps/desktop/mygo.json) 定义应用名称、标识、版本和打包选项。
 - 图标：`resources/icon.png`（1024×1024）与 `assets/tray.png`（32×32 模板图）以及网页的 `icon-{180,192,512}.png` 都由 `go generate ./apps/desktop` 从 [`docs/brand/crewbase-mark.svg`](brand/crewbase-mark.svg) 渲染，SVG 是唯一真源；改了标识后重新生成即可。
@@ -39,11 +39,11 @@ make desktop PLATFORM=darwin/universal,windows/amd64,linux/amd64   # 交叉构�
 
 主页面与内置浏览器使用 MyGo 的 `ui.Split` 分栏。右侧控件在首次展开时创建，收起时由 `Collapsed` 隐藏右栏和分隔线。主页面恢复全宽，当前标签页和页面内输入仍保留。拖动分隔线可以调整宽度，双击恢复默认宽度 520。标签标题显示不全时，悬停可查看完整标题。
 
-回归测试覆盖焦点释放、窄窗口按钮边界、宽度恢复、标签提示、连续事件合并和页面重载。两项基准分别测一次面板开合、在 12 个标签之间切换一次的原生 UI 更新耗时和内存分配，均不含网页加载与渲染。
+标签栏用 `ui.For` 按标签 ID 保留控件，标题和加载状态各自绑定信号。标签按可用宽度分配空间，网页改标题时其他标签的位置保持不变。回归测试覆盖焦点释放、窄窗口按钮边界、宽度恢复、标签提示、连续事件合并和页面重载。基准测试测量面板开合，以及 12 个标签页下的后台标题更新、用户标签和 Agent 标签切换，均不含网页加载与渲染。
 
 ```sh
 go test ./apps/desktop -run '^Test(Browser|BuiltinBrowser|TitleBarInsets)'
-go test ./apps/desktop -run '^$' -bench '^BenchmarkBrowser(PanelToggle|TabSwitch)$' -benchmem -count=5
+go test ./apps/desktop -run '^$' -bench '^BenchmarkBrowser' -benchmem -count=5
 ```
 
 ### 工作区编辑器、终端和回复阅读窗口
