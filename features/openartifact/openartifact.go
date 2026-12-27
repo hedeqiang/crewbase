@@ -121,8 +121,8 @@ type Service struct {
 	status   Status
 	toolCtx  *kernel.Context
 	toolSig  string
-	attached map[string]att    // key → conversation
-	roots    map[string]string // artifact url → its folder
+	attached map[string]att  // key → conversation
+	cards    map[string]Card // metadata by artifact URL, including the folder used for confinement
 	kick     chan struct{}
 }
 
@@ -133,7 +133,7 @@ func newService(c *kernel.Context, cfg Config, agents *agent.Registry, reg *tool
 			Package: Package, MinNode: MinNode, Registry: cfg.Registry, NodePath: cfg.Node,
 			Dir: filepath.Join(cfg.Dir, "apps", "open-artifact"), Entry: "scripts/open-artifacts.mjs",
 		},
-		attached: map[string]att{}, roots: map[string]string{},
+		attached: map[string]att{}, cards: map[string]Card{},
 	}
 	if err := os.MkdirAll(s.runtime.Dir, 0o755); err != nil {
 		return nil, err
@@ -401,7 +401,7 @@ func (s *Service) helloParams(mod npmruntime.Module) map[string]any {
 		"profile": map[string]any{
 			"title": "Crewbase",
 			"rules": "In Crewbase the Artifact, ArtifactData and ArtifactComments tools load on demand: if they are not in your tools yet, find them with tool_search (query \"artifact\") first. " +
-				"Keep artifacts inside your workspace (the default folder is). Pages open in the person's 预览 panel.",
+				"Keep artifacts inside your workspace. Use location=\"workspace\" when creating an artifact unless the person specifies an exact folder. Pages open in the person's 预览 panel.",
 		},
 		"runtime": map[string]any{"dir": mod.Dir, "version": mod.Version},
 		"kit":     map[string]any{"name": "crewbase", "version": "1"},

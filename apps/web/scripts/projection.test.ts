@@ -635,3 +635,17 @@ test("an internal primary report never appears as an owner message or snippet", 
   assert.deepEqual(project(events).items, []);
   assert.equal(lastSnippet(events), null);
 });
+
+test("replaying a file-only publish keeps the artifact's title, folder and type", () => {
+  const info = { url: "open-artifacts://artifact/a1", title: "Demo", root: "/w/demo", type: "page" };
+  const log = [
+    ev(1, "turn/start", { input: "x" }),
+    ev(2, "open-artifact/artifact", { ...info, viewUrl: "http://127.0.0.1:4800/a/a1" }),
+    ev(3, "open-artifact/artifact", { url: info.url, viewUrl: "http://127.0.0.1:4801/a/a1" }),
+  ];
+  const turn = project(log).items.find((x) => x.k === "turn");
+  assert.ok(turn && turn.k === "turn");
+  const cards = turn.parts.filter((x) => x.k === "artifact");
+  assert.equal(cards.length, 1);
+  assert.deepEqual(cards[0].a, { ...info, viewUrl: log[2].data.viewUrl, agent: "a1" });
+});

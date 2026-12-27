@@ -53,6 +53,17 @@ func (f *fakeDocs) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case r.Method == "GET" && r.URL.Path == "/api/v1/pages/board":
+		fmt.Fprint(w, `{"kind":"artifact","id":"board","title":"Board"}`)
+	case r.Method == "GET" && r.URL.Path == "/api/v1/pages/doc1":
+		fmt.Fprint(w, `{"kind":"page","id":"doc1","title":"Doc"}`)
+	case r.Method == "GET" && r.URL.Path == "/api/v1/pages/doc1/content":
+		fmt.Fprint(w, `{"markdown":"Hello","total":3}`)
+	case r.Method == "GET" && r.URL.Path == "/api/v1/pages/old1":
+		fmt.Fprint(w, `{"id":"old1","title":"Older"}`)
+	case r.Method == "GET" && r.URL.Path == "/api/v1/pages/old1/content":
+		w.WriteHeader(http.StatusConflict)
+		fmt.Fprint(w, `{"error":{"code":"not_a_document"}}`)
 	case r.Method == "GET" && r.URL.Path == "/api/v1/me":
 		fmt.Fprintf(w, `{"user":{"id":%q,"name":"x","kind":"agent"},"workspaces":[{"id":"ws1","name":"团队文档","role":"owner"}]}`, me)
 	case r.Method == "GET" && r.URL.Path == "/api/v1/workspaces/ws1/agents":
@@ -174,6 +185,19 @@ func TestConnectIdentitiesAndComments(t *testing.T) {
 	}
 	if st.Settings.URL != srv.URL || st.Settings.WorkspaceName != "团队文档" || len(st.Identities) != 2 || st.Error != "" {
 		t.Fatalf("%+v", st)
+	}
+	for _, id := range []string{"board", "old1"} {
+		link := srv.URL + "/p/" + id
+		card, err := svc.Page(ctx, link, 1)
+		if err != nil || card.Kind != "artifact" || card.Title == "" || card.URL != link || card.Markdown != "" {
+			t.Fatalf("artifact card: %+v %v", card, err)
+		}
+	}
+	if card, err := svc.Page(ctx, srv.URL+"/p/doc1", 1); err != nil || card.Markdown != "Hello" || card.Total != 3 || card.Shown != 1 {
+		t.Fatalf("document card: %+v %v", card, err)
+	}
+	if _, err := svc.Page(ctx, "https://example.test/p/board", 1); err == nil {
+		t.Fatal("accepted foreign artifact URL")
 	}
 	names := map[string]string{}
 	for _, id := range st.Identities {

@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,12 +23,16 @@ import (
 )
 
 type subscription struct {
-	Session    string          `json:"session"`
-	Agent      string          `json:"agent"`
-	ProjectDir string          `json:"projectDir"`
-	Artifact   string          `json:"artifact"`
-	Seen       map[string]bool `json:"seen,omitempty"`
-	UpdatedAt  time.Time       `json:"updatedAt"`
+	Session    string `json:"session"`
+	Agent      string `json:"agent"`
+	ProjectDir string `json:"projectDir"`
+	Artifact   string `json:"artifact"`
+	// The CLI returns the stable viewer path only on start, not check.
+	ViewPath  string          `json:"viewPath,omitempty"`
+	Title     string          `json:"title,omitempty"`
+	Root      string          `json:"root,omitempty"`
+	Seen      map[string]bool `json:"seen,omitempty"`
+	UpdatedAt time.Time       `json:"updatedAt"`
 }
 
 func subKey(projectDir, artifact string) string {
@@ -67,25 +72,23 @@ func (s *Service) saveSubscriptionsLocked() {
 	_ = atomicfile.WriteFile(s.subsFile(), b, 0o600)
 }
 
-func (s *Service) trackSubscription(sessionID, agentID, projectDir, artifact string) {
+func (s *Service) trackSubscription(sessionID, agentID, projectDir, artifact string, card *Card) {
 	if sessionID == "" || agentID == "" || projectDir == "" || artifact == "" {
 		return
 	}
 	k := subKey(projectDir, artifact)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if cur, ok := s.subs[k]; ok {
-		cur.Session = sessionID
-		cur.Agent = agentID
-		cur.UpdatedAt = time.Now().UTC()
-	} else {
-		s.subs[k] = &subscription{
-			Session:    sessionID,
-			Agent:      agentID,
-			ProjectDir: filepath.Clean(projectDir),
-			Artifact:   strings.TrimSpace(artifact),
-			Seen:       map[string]bool{},
-			UpdatedAt:  time.Now().UTC(),
+	sub := s.subs[k]
+	if sub == nil {
+		sub = &subscription{ProjectDir: filepath.Clean(projectDir), Artifact: strings.TrimSpace(artifact), Seen: map[string]bool{}}
+		s.subs[k] = sub
+	}
+	sub.Session, sub.Agent, sub.UpdatedAt = sessionID, agentID, time.Now().UTC()
+	if card != nil && card.Action == "start" {
+		sub.Title, sub.Root = card.Title, card.Root
+		if u, err := url.Parse(card.ExternalURL); err == nil && u.Path != "" {
+			sub.ViewPath = u.EscapedPath()
 		}
 	}
 	s.saveSubscriptionsLocked()

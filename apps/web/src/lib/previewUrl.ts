@@ -37,3 +37,22 @@ export function localLinks(text: string): string[] {
   }
   return out;
 }
+
+/** Replay a saved local artifact path on the current runtime. The port
+ * from an old session may now belong to another program. */
+export function artifactURLAt(saved: string, home: string): string | null {
+  try {
+    const u = new URL(saved);
+    const base = new URL(home);
+    for (const url of [u, base]) {
+      if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || url.username || url.password) return null;
+    }
+    // Assign components individually so even a path starting with // cannot change the host.
+    base.pathname = u.pathname;
+    base.search = u.search;
+    base.hash = u.hash;
+    return isSafeFrameURL(base.href) ? base.href : null;
+  } catch {
+    return null;
+  }
+}

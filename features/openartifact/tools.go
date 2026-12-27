@@ -6,6 +6,7 @@ package openartifact
 // conversation.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -173,7 +174,23 @@ func (s *Service) execute(ctx context.Context, d toolDef, call tools.Call) (tool
 	}
 	// outside host mode an agent works only on artifacts in its own folders
 	if call.Mode != agent.ModeHost && kind != "ui" {
-		if u, _ := args["url"].(string); isArtifactURL(u) {
+		u, _ := args["url"].(string)
+		if d.Name == "Artifact" && (action == "publish" && u == "" || action == "import") {
+			// Recent daemons default to ~/OpenArtifacts. A confined agent
+			// couldn't even read the result of its own first publish there.
+			if args["location"] == "home" {
+				return tools.Errorf("location home is outside your workspace; use workspace or switch to host mode"), nil
+			}
+			if folder, _ := args["folder"].(string); folder == "" {
+				if call.Workspace == "" {
+					return tools.Errorf("a workspace is required to create an artifact"), nil
+				}
+				if props, _ := d.InputSchema["properties"].(map[string]any); props["location"] != nil {
+					args["location"] = "workspace"
+				}
+			}
+		}
+		if isArtifactURL(u) {
 			if err := s.confined(ctx, c, k, call, u); err != nil {
 				return tools.Errorf("%s", err.Error()), nil
 			}
@@ -221,15 +238,12 @@ func trimTypeURL(t string) string {
 	return strings.TrimPrefix(t, "open-artifacts://type/")
 }
 
-func canonicalArtifactKey(u string) string { return u }
-
 // rootOf is an artifact's folder (from earlier results, else the library).
 func (s *Service) rootOf(ctx context.Context, c *conn, k, ws, u string) string {
-	key := canonicalArtifactKey(u)
 	s.mu.Lock()
-	root, ok := s.roots[key]
+	root := s.cards[u].Root
 	s.mu.Unlock()
-	if ok {
+	if root != "" {
 		return root
 	}
 	lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -240,20 +254,15 @@ func (s *Service) rootOf(ctx context.Context, c *conn, k, ws, u string) string {
 		return ""
 	}
 	var l struct {
-		Artifacts []struct {
-			URL  string `json:"url"`
-			Root string `json:"root"`
-		} `json:"artifacts"`
+		Artifacts []map[string]any `json:"artifacts"`
 	}
 	_ = json.Unmarshal(res, &l)
+	for _, a := range l.Artifacts {
+		s.remember(a, "")
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, a := range l.Artifacts {
-		if a.URL != "" && a.Root != "" {
-			s.roots[canonicalArtifactKey(a.URL)] = a.Root
-		}
-	}
-	return s.roots[key]
+	return s.cards[u].Root
 }
 
 // Card is an artifact shown in the conversation.
@@ -265,6 +274,28 @@ type Card struct {
 	ViewURL string `json:"viewUrl,omitempty"`
 	Action  string `json:"action,omitempty"`
 	Agent   string `json:"agent,omitempty"`
+}
+
+// A file update returns only url, view_url and written files. Keep the
+// creation metadata so a later update still produces a usable card.
+func (s *Service) remember(m map[string]any, title string) Card {
+	u, _ := m["url"].(string)
+	if !isArtifactURL(u) {
+		return Card{}
+	}
+	field := func(k string) string { v, _ := m[k].(string); return v }
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.cards[u]
+	card := Card{
+		URL:     u,
+		Root:    cmp.Or(field("root"), old.Root),
+		Title:   cmp.Or(field("title"), title, old.Title),
+		ViewURL: cmp.Or(field("view_url"), old.ViewURL),
+		Type:    cmp.Or(trimTypeURL(field("type_url")), field("type"), old.Type),
+	}
+	s.cards[u] = card
+	return card
 }
 
 // result turns the tool's answer into a Crewbase result, remembering the
@@ -289,62 +320,25 @@ func (s *Service) result(call tools.Call, tool, action string, res json.RawMessa
 		}
 		return tools.Result{Content: out, IsError: true}
 	}
-	var card *Card
-	note := func(m map[string]any) {
-		u, _ := m["url"].(string)
-		root, _ := m["root"].(string)
-		if !isArtifactURL(u) {
-			return
-		}
-		if root != "" {
-			s.mu.Lock()
-			s.roots[canonicalArtifactKey(u)] = root
-			s.mu.Unlock()
-		}
-		if card == nil {
-			card = &Card{URL: u, Root: root, Action: action, Agent: call.Agent}
-			card.Title, _ = m["title"].(string)
-			card.ViewURL, _ = m["view_url"].(string)
-			if t, _ := m["type_url"].(string); t != "" {
-				card.Type = trimTypeURL(t)
-			} else {
-				card.Type, _ = m["type"].(string)
-			}
-		}
-	}
-	note(top)
+	var args struct{ Title string }
+	_ = call.Decode(&args)
+	card := s.remember(top, args.Title)
 	if as, ok := top["artifacts"].([]any); ok {
 		for _, a := range as {
 			if m, ok := a.(map[string]any); ok {
-				u, _ := m["url"].(string)
-				root, _ := m["root"].(string)
-				if u != "" && root != "" {
-					s.mu.Lock()
-					s.roots[canonicalArtifactKey(u)] = root
-					s.mu.Unlock()
-				}
+				s.remember(m, "")
 			}
 		}
 	}
 	out := tools.Result{Content: text}
-	if card != nil && tool == "Artifact" && (action == "publish" || action == "adopt" || action == "call") {
-		if card.Title == "" {
-			card.Title = s.titleOf(card.URL, call.Args)
-		}
-		out.Data = card
+	if card.URL != "" && tool == "Artifact" && (action == "publish" || action == "adopt" || action == "import" || action == "call") {
+		card.Agent, card.Action = call.Agent, action
+		out.Data = &card
 		if call.Session != nil {
 			_, _ = call.Session.Append(EventArtifact, call.Agent, card)
 		}
 	}
 	return out
-}
-
-func (s *Service) titleOf(u string, args json.RawMessage) string {
-	var a struct {
-		Title string `json:"title"`
-	}
-	_ = json.Unmarshal(args, &a)
-	return a.Title
 }
 
 // ---------------------------------------------------------------- hooks

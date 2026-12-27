@@ -3,7 +3,7 @@
 // the app: the Markdown is drawn by our own renderer), with 在右侧打开.
 
 import { useContext, useEffect, useState } from "react";
-import { ExternalLink, FileText, RefreshCw } from "lucide-react";
+import { ExternalLink, FileText, RefreshCw, Shapes } from "lucide-react";
 import { SidebarIcon } from "./SidebarIcon";
 import { API, openExternal, type DocPageCard } from "../api";
 import { t } from "../i18n";
@@ -93,6 +93,8 @@ function DocCard({ url }: { url: string }) {
   const reachable = docsEmbeddable() || !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(url);
   const open = () => (docsEmbeddable() ? openDocs(url) : reachable ? openExternal(url) : undefined);
   const card = state?.card;
+  const artifact = card?.kind === "artifact";
+  const Icon = artifact ? Shapes : FileText;
   if (state && !card)
     return (
       <div className="doccard bad">
@@ -108,11 +110,11 @@ function DocCard({ url }: { url: string }) {
   return (
     <div className="doccard">
       <div className="dch">
-        <span className="dcic">{card?.icon ? <span className="emoji">{card.icon}</span> : <FileText size={15} />}</span>
+        <span className="dcic">{card?.icon ? <span className="emoji">{card.icon}</span> : <Icon size={15} />}</span>
         <button type="button" className="dct" onClick={open} title={card?.title}>
           <b>{card ? card.title || t("dcard.untitled") : t("common.loading")}</b>
           <span className="small muted">
-            Open Agent Docs{card?.updated ? " · " + t("dcard.updated", { when: ago(new Date(card.updated).toISOString()) }) : ""}
+            Open Agent Artifacts{card?.updated ? " · " + t("dcard.updated", { when: ago(new Date(card.updated).toISOString()) }) : ""}
           </span>
         </button>
         <button className="ix" type="button" title={t("dcard.refresh")} aria-label={t("dcard.refresh")} onClick={() => setTick((n) => n + 1)}>
@@ -126,7 +128,9 @@ function DocCard({ url }: { url: string }) {
       </div>
       {card && (
         <button type="button" className="dcbody" onClick={open} title={t("dcard.openRight")}>
-          {md ? (
+          {artifact ? (
+            <p className="small muted">{t("dcard.artifact")}</p>
+          ) : md ? (
             <div className="fxmd mt">
               <Markdown text={md} />
             </div>

@@ -20,7 +20,8 @@ import {
 import type { ReactNode } from "react";
 import { openExternal, type ArtifactCardInfo } from "../api";
 import { t, type Key } from "../i18n";
-import { openPreview } from "../store";
+import { openPreview, toastError } from "../store";
+import { resolveArtifactURL } from "../lib/artifactRuntime";
 
 const ICONS: Record<string, ReactNode> = {
   // Open Artifact types
@@ -66,7 +67,7 @@ export function ArtifactCard({ a, session }: { a: ArtifactCardInfo; session: str
           </span>
         </button>
         {browserUrl && (
-          <button className="ix" type="button" title={t("oa.cardBrowser")} aria-label={t("oa.cardBrowser")} onClick={() => openExternal(browserUrl)}>
+          <button className="ix" type="button" title={t("oa.cardBrowser")} aria-label={t("oa.cardBrowser")} onClick={() => void resolveArtifactURL(source, browserUrl, true).then(openExternal, toastError)}>
             <ExternalLink size={14} />
           </button>
         )}

@@ -5,6 +5,7 @@ import { API, type PreviewInfo } from "../api";
 import { t } from "../i18n";
 import { setState, useStore } from "../store";
 import { addrOf, isSafeFrameURL } from "../lib/previewUrl";
+import { resolveArtifactURL } from "../lib/artifactRuntime";
 import { errMsg } from "../lib/errors";
 
 // 预览 (docs/previews.md): pages an agent made, framed from their own origin
@@ -161,7 +162,7 @@ export function PreviewTab({ session }: { session: string }) {
 }
 
 function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
-  const [url, setUrl] = useState<string | null>(item.kind === "url" ? item.url : null);
+  const [url, setUrl] = useState<string | null>(null);
   const [state, setSt] = useState<"loading" | "ok" | "down" | "failed">("loading");
   const [err, setErr] = useState("");
   const [tick, setTick] = useState(0); // reload / retry
@@ -173,17 +174,20 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
     let live = true;
     setSt("loading");
     void (async () => {
-      let u = item.url;
-      if (item.kind === "path" && item.agent && item.path) {
-        // the static server may have stopped (idle, restart): reopen the path
-        try {
+      let u: string;
+      try {
+        if (item.kind === "path" && item.agent && item.path) {
+          // The static server may have stopped (idle, restart).
           u = (await API.openPreview(item.agent, item.path)).url;
-        } catch (e) {
-          if (!live) return;
-          setErr(errMsg(e));
-          setSt("failed");
-          return;
+        } else {
+          u = await resolveArtifactURL(item.source, item.url);
         }
+      } catch (e) {
+        if (!live) return;
+        setUrl(null);
+        setErr(errMsg(e));
+        setSt("failed");
+        return;
       }
       if (!live) return;
       if (!isSafeFrameURL(u)) {
@@ -199,7 +203,7 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
     return () => {
       live = false;
     };
-  }, [item.kind, item.url, item.agent, item.path, item.time, tick]);
+  }, [item.kind, item.url, item.agent, item.path, item.time, item.source, tick]);
 
   // keep checking while it is on screen: a dev server that stopped turns the
   // tab into "not answering" (instead of a stale page), and one that comes
@@ -247,7 +251,7 @@ function Viewer({ item, onClose }: { item: PreviewInfo; onClose: () => void }) {
   const scale = want && boxW && want > boxW ? boxW / want : 1;
   const addr = addrOf(url ?? item.url);
   const shown = url ?? item.url;
-  const safeShown = isSafeFrameURL(shown);
+  const safeShown = !!url && isSafeFrameURL(shown);
   return (
     <div className="prvwrap">
       <div className="prvbar">

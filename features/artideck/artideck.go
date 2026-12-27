@@ -103,18 +103,19 @@ type Service struct {
 	reg     *tools.Registry
 	prompt  *prompt.Assembler
 
-	mu      sync.Mutex
-	st      state
-	status  Status
-	proxy   *embedProxy
-	toolCtx *kernel.Context
-	subs    map[string]*subscription // key = projectDir + "\x00" + artifact
-	kick    chan struct{}
+	mu        sync.Mutex
+	st        state
+	status    Status
+	proxy     *embedProxy
+	toolCtx   *kernel.Context
+	subs      map[string]*subscription // key = projectDir + "\x00" + artifact
+	kick      chan struct{}
+	startGate chan struct{} // serialize hub startup and artifact opens
 }
 
 func newService(c *kernel.Context, cfg Config, agents *agent.Registry, reg *tools.Registry, pr *prompt.Assembler) (*Service, error) {
 	s := &Service{
-		c: c, cfg: cfg, agents: agents, reg: reg, kick: make(chan struct{}, 1),
+		c: c, cfg: cfg, agents: agents, reg: reg, kick: make(chan struct{}, 1), startGate: make(chan struct{}, 1),
 		runtime: &npmruntime.Runtime{
 			Package: Package, MinNode: MinNode, Registry: cfg.Registry, NodePath: cfg.Node,
 			Dir: filepath.Join(cfg.Dir, "apps", "artideck"), Entry: "bin/ryugi.cjs",
@@ -245,8 +246,7 @@ func (s *Service) Install(ctx context.Context, version string) (Status, error) {
 	s.mu.Unlock()
 	if err == nil {
 		s.runtime.Prune(selected)
-		s.syncActiveState(ctx)
-		s.wake()
+		s.syncActiveState()
 	}
 	s.mu.Lock()
 	s.status.Busy = ""
@@ -275,8 +275,7 @@ func (s *Service) SetEnabled(ctx context.Context, on bool) error {
 	if err != nil {
 		return err
 	}
-	s.syncActiveState(ctx)
-	s.wake()
+	s.syncActiveState()
 	return nil
 }
 
@@ -360,7 +359,7 @@ func (s *Service) closeProxy() {
 	}
 }
 
-func (s *Service) syncActiveState(ctx context.Context) {
+func (s *Service) syncActiveState() {
 	s.mu.Lock()
 	on := s.st.Enabled && s.st.Version != ""
 	wf := s.st.workflowEnabled()
@@ -369,11 +368,9 @@ func (s *Service) syncActiveState(ctx context.Context) {
 		_ = s.ensureProxy()
 		s.registerTools()
 		s.syncSkills(true, wf)
-		go func() {
-			if err := s.StartServer(ctx); err != nil {
-				s.c.Log().Warn("artideck: start server failed", "err", err)
-			}
-		}()
+		// The install/enable request ends immediately. Only the plugin loop
+		// owns background startup, so closing the dialog cannot cancel it.
+		s.wake()
 	} else {
 		s.dropTools()
 		s.syncSkills(false, false)
@@ -387,7 +384,7 @@ func (s *Service) loop(ctx context.Context) {
 		s.closeProxy()
 	}()
 	// Initialize immediately if already installed & enabled from a previous run.
-	s.syncActiveState(ctx)
+	s.syncActiveState()
 
 	ticker := time.NewTicker(4 * time.Second)
 	defer ticker.Stop()
@@ -396,12 +393,9 @@ func (s *Service) loop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-s.kick:
-			s.mu.Lock()
-			on := s.st.Enabled && s.st.Version != ""
-			s.mu.Unlock()
-			if on && s.runtimeScript() != "" {
-				if _, ok := readServerInfo(s.serverHome()); !ok {
-					_ = s.StartServer(ctx)
+			if s.isActive() {
+				if err := s.StartServer(ctx); err != nil && ctx.Err() == nil {
+					s.c.Log().Warn("artideck: start server failed", "err", err)
 				}
 			}
 		case <-ticker.C:

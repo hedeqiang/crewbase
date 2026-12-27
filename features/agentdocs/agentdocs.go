@@ -12,8 +12,7 @@
 //     thread), the notification becomes a task for that agent in its own
 //     conversation; it answers in the thread through the MCP tools.
 //
-// Nothing runs until a server is connected. The server itself is not run
-// by Crewbase.
+// Crewbase can manage a local server or connect to a remote one.
 package agentdocs
 
 import (
@@ -824,6 +823,7 @@ func TaskText(n Note, server string) string {
 
 // PageCard is what a conversation shows for a link to a docs page.
 type PageCard struct {
+	Kind     string `json:"kind,omitempty"`
 	ID       string `json:"id"`
 	URL      string `json:"url"`
 	Title    string `json:"title"`
@@ -866,6 +866,7 @@ func (s *Service) Page(ctx context.Context, link string, blocks int) (PageCard, 
 		return PageCard{}, errors.New("the docs admin token is missing; connect again")
 	}
 	var pg struct {
+		Kind      string  `json:"kind"`
 		ID        string  `json:"id"`
 		Title     string  `json:"title"`
 		Icon      *string `json:"icon"`
@@ -878,17 +879,29 @@ func (s *Service) Page(ctx context.Context, link string, blocks int) (PageCard, 
 	if pg.DeletedAt != nil {
 		return PageCard{}, &APIError{Status: 404, Message: "the page is in the trash"}
 	}
+	card := PageCard{ID: pg.ID, URL: base + "/p/" + pg.ID, Title: pg.Title, Updated: pg.UpdatedAt, Kind: pg.Kind}
+	if pg.Icon != nil {
+		card.Icon = *pg.Icon
+	}
+	// All library entries use /p/{id}, but only documents have blocks.
+	// Servers predating the kind field returned documents only.
+	if pg.Kind != "" && pg.Kind != "page" {
+		return card, nil
+	}
 	blocks = min(max(blocks, 1), 40)
 	var c struct {
 		Markdown string `json:"markdown"`
 		Total    int    `json:"total"`
 	}
 	if err := s.call(ctx, base, tok, "GET", fmt.Sprintf("/pages/%s/content?limit=%d", url.PathEscape(m[1]), blocks), nil, &c); err != nil {
+		var ae *APIError
+		if errors.As(err, &ae) && ae.Status == http.StatusConflict && ae.Code == "not_a_document" {
+			card.Kind = "artifact"
+			return card, nil
+		}
 		return PageCard{}, err
 	}
-	card := PageCard{ID: pg.ID, URL: base + "/p/" + pg.ID, Title: pg.Title, Updated: pg.UpdatedAt, Markdown: textutil.TruncateRunes(c.Markdown, 6000), Total: c.Total, Shown: min(blocks, c.Total)}
-	if pg.Icon != nil {
-		card.Icon = *pg.Icon
-	}
+	card.Markdown = textutil.TruncateRunes(c.Markdown, 6000)
+	card.Total, card.Shown = c.Total, min(blocks, c.Total)
 	return card, nil
 }

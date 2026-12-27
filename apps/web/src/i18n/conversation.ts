@@ -1293,6 +1293,7 @@ export default [
   ["dcard.refresh", "刷新", "Refresh"],
   ["dcard.openRight", "在右侧打开", "Open on the right"],
   ["dcard.more", "还有 {n} 块，打开查看全文", "{n} more blocks, open to read all"],
+  ["dcard.artifact", "打开交互作品", "Open interactive artifact"],
   ["dcard.empty", "这一页还是空的。", "This page is empty."],
   ["dcard.gone", "这个页面已经不在了（可能被删除或移到回收站）", "This page is gone (deleted or in the trash)"],
   ["aprx.off", "已关闭", "Off"],

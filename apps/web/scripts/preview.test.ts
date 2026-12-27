@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addrOf, isSafeFrameURL, localLinks } from "../src/lib/previewUrl.ts";
+import { addrOf, artifactURLAt, isSafeFrameURL, localLinks } from "../src/lib/previewUrl.ts";
 
 test("isSafeFrameURL allows http/https and rejects non-http protocols", () => {
   assert.equal(isSafeFrameURL("http://127.0.0.1:5173/app"), true);
@@ -54,4 +54,15 @@ test("addrOf formats host and path cleanly", () => {
   assert.equal(addrOf("http://127.0.0.1:5173/"), "127.0.0.1:5173");
   assert.equal(addrOf("http://localhost:8080/docs?v=2"), "localhost:8080/docs?v=2");
   assert.equal(addrOf("bad-url"), "bad-url");
+});
+
+test("saved artifact URLs use the new loopback port without losing the viewer path", () => {
+  const home = "http://127.0.0.1:56002/";
+  assert.equal(artifactURLAt("http://127.0.0.1:54901/document/abc?at=review#part", home), home + "document/abc?at=review#part");
+  assert.equal(artifactURLAt("http://localhost:4800/a/art_1", home), home + "a/art_1");
+  assert.equal(artifactURLAt("http://localhost:4301//example.org/hi", home), home + "/example.org/hi");
+  for (const bad of ["https://example.org/", "javascript:alert(1)", "http://localhost@invalid.test/", "http://user@localhost/"]) {
+    assert.equal(artifactURLAt(bad, home), null);
+    assert.equal(artifactURLAt(home, bad), null);
+  }
 });

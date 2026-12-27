@@ -38,7 +38,11 @@ and, when it has none that works, sets that session as an HttpOnly `oad_session`
 port, so it is the docs server's; HttpOnly keeps pages on other local ports from reading it). When the session has
 expired the frame shows the docs' own sign-in once. A server elsewhere opens in the browser.
 
+For interactive artifacts the browser checks every frame ancestor. The managed server adds Crewbase’s bound loopback origin to `OAA_ALLOWED_ORIGINS` and keeps any existing entries. Document cards show a text excerpt. Artifact cards open the interactive viewer directly.
+
 ## Connecting an existing server
+
+If you manage the server yourself, include the exact origin of the Crewbase UI (for example `http://127.0.0.1:7788`) in [Open Agent Artifacts’ embedding configuration](https://github.com/kadaliao/open-agent-artifacts/blob/v0.8.0/docs/en/embedding.md) to allow the interactive viewer inside Crewbase.
 
 设置 › 插件与技能 › 应用 › Open Agent Artifacts. The person gives:
 

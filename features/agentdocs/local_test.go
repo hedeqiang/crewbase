@@ -106,3 +106,20 @@ func TestNewer(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowedOrigins(t *testing.T) {
+	const custom = "https://docs.example.org"
+	for _, tc := range []struct{ existing, addr, want string }{
+		{"", "127.0.0.1:39215", "http://127.0.0.1:39215"},
+		{custom, "[::1]:7788", custom + ",http://[::1]:7788"},
+		{"http://127.0.0.1:7788", "127.0.0.1:7788", "http://127.0.0.1:7788"},
+		{custom, "", custom},
+		{custom, "127.0.0.1:0", custom},
+		{custom, "0.0.0.0:7788", custom},
+		{custom, "192.168.0.10:7788", custom},
+	} {
+		if got := allowedOrigins(tc.existing, tc.addr); got != tc.want {
+			t.Errorf("allowedOrigins(%q, %q) = %q, want %q", tc.existing, tc.addr, got, tc.want)
+		}
+	}
+}

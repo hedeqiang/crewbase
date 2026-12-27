@@ -386,13 +386,11 @@ func (s *Service) execArtideck(ctx context.Context, call tools.Call) (tools.Resu
 
 	// Track subscription, emit card, and open in Preview panel on start/check.
 	if a.Artifact != "" && (a.Action == "start" || a.Action == "check") {
-		if call.Session != nil {
-			s.trackSubscription(call.Session.ID(), call.Agent, proj, a.Artifact)
-		}
 		card := s.buildCard(a.Action, a.Artifact, a.Title, proj, call.Agent, data)
 		if card != nil {
 			out.Data = card
 			if call.Session != nil {
+				s.trackSubscription(call.Session.ID(), call.Agent, proj, a.Artifact, card)
 				_, _ = call.Session.Append(EventArtifact, call.Agent, card)
 				shouldOpen := a.Action == "start" && (a.Open == nil || *a.Open)
 				if shouldOpen && card.ViewURL != "" {
@@ -426,14 +424,27 @@ func (s *Service) buildCard(action, artifact, title, proj, agentID string, data 
 			extURL = u
 		}
 	}
-	if extURL == "" {
-		if info, ok := readServerInfo(s.serverHome()); ok {
-			extURL = info.externalBase() + "/" + strings.TrimLeft(artifact, "/")
-		}
-	}
+	path := "/" + strings.TrimLeft(artifact, "/")
+	root := filepath.Base(proj)
 	s.mu.Lock()
 	p := s.proxy
+	if sub := s.subs[subKey(proj, artifact)]; action == "check" && sub != nil {
+		if sub.ViewPath != "" {
+			path = sub.ViewPath
+		}
+		if title == "" {
+			title = sub.Title
+		}
+		if sub.Root != "" {
+			root = sub.Root
+		}
+	}
 	s.mu.Unlock()
+	if extURL == "" {
+		if info, ok := readServerInfo(s.serverHome()); ok {
+			extURL = info.externalBase() + path
+		}
+	}
 	viewURL := extURL
 	if p != nil && extURL != "" {
 		viewURL = p.embedURL(extURL)
@@ -451,12 +462,13 @@ func (s *Service) buildCard(action, artifact, title, proj, agentID string, data 
 			title = artifact
 		}
 	}
-	root := filepath.Base(proj)
-	if data != nil {
-		if w, _ := data["write"].(string); w != "" {
-			if rel, err := filepath.Rel(proj, filepath.Dir(w)); err == nil && !strings.HasPrefix(rel, "..") {
-				root = rel
-			}
+	if w, _ := data["write"].(string); w != "" {
+		// The CLI resolves symlinks, e.g. /tmp to /private/tmp on macOS.
+		if real, err := filepath.EvalSymlinks(proj); err == nil {
+			proj = real
+		}
+		if rel, err := filepath.Rel(proj, filepath.Dir(w)); err == nil && filepath.IsLocal(rel) {
+			root = rel
 		}
 	}
 	return &Card{
@@ -583,7 +595,7 @@ func (s *Service) execComments(ctx context.Context, call tools.Call) (tools.Resu
 	cliArgs = append(cliArgs, a.ExtraArgs...)
 
 	if call.Session != nil && a.Artifact != "" {
-		s.trackSubscription(call.Session.ID(), call.Agent, proj, a.Artifact)
+		s.trackSubscription(call.Session.ID(), call.Agent, proj, a.Artifact, nil)
 	}
 
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)

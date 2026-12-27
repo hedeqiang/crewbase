@@ -324,6 +324,7 @@ export default [
   ["oa.badge", "本机运行", "On this computer"],
   ["oa.desc", "Agent 把作品做成工作区里的文件夹，在右侧预览里打开成可编辑的页面；你在页面上的评论和请求会回到做它的对话。运行时来自 npm，和本机其他 Agent 应用共用一个作品库。", "Agents make artifacts as folders in their workspace that open as editable pages in the preview; what you comment or ask on a page goes back to the conversation that made it. The runtime comes from npm, and the library is shared with your other agent apps on this computer."],
   ["oa.notHere", "作品库在运行 Crewbase 的那台电脑上，这里打不开；在那台电脑上的 Crewbase 里查看。", "The library runs on the computer Crewbase runs on and can't be shown here; open it in Crewbase on that computer."],
+  ["artifact.unavailable", "本地作品服务尚未就绪。请在设置中确认已启用，再重试。", "The local artifact service is not ready. Check that it is enabled in Settings and retry."],
   ["artifact.runtime", "运行时", "Runtime"],
   ["oa.runtimeNone", "未安装 · 来自 npm 的 @openartifactsai/cli，约 60 MB", "Not installed · @openartifactsai/cli from npm, about 60 MB"],
   ["artifact.runtimeAt", "{version}", "{version}"],

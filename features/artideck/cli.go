@@ -46,6 +46,16 @@ func (e *cliEnvelope) errText() string {
 // runCLI executes `node <script> <args...> --format json` and parses the
 // trailing ryugi.cli/v1 JSON envelope.
 func (s *Service) runCLI(ctx context.Context, workdir string, args ...string) (*cliEnvelope, string, error) {
+	// A cold hub can take longer to start than the CLI waits on its own
+	// startup lock. Queue concurrent starts, respecting caller cancellation.
+	if len(args) > 0 && args[0] == "start" {
+		select {
+		case s.startGate <- struct{}{}:
+			defer func() { <-s.startGate }()
+		case <-ctx.Done():
+			return nil, "", ctx.Err()
+		}
+	}
 	node := s.runtime.Node(ctx)
 	if !node.OK {
 		return nil, "", errors.New(node.Problem)

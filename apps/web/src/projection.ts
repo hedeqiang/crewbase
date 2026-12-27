@@ -1163,9 +1163,11 @@ function advanceState(
       case "artideck/artifact": {
         if (!d.url) break;
         const tu = turnFor(e.agent ?? "", id, e.time);
-        // one card per artifact in a turn, where it was last changed
-        const nextParts = tu.parts.filter((x) => !(x.k === "artifact" && x.a.url === d.url));
-        nextParts.push({ k: "artifact", id, a: { ...d, agent: d.agent || e.agent } });
+        // Older sessions can end with a file-only update (just url and viewUrl).
+        // Keep the creation metadata while moving the card to its last edit.
+        const prev = tu.parts.find((x) => x.k === "artifact" && x.a.url === d.url);
+        const nextParts = tu.parts.filter((x) => x !== prev);
+        nextParts.push({ k: "artifact", id, a: { ...(prev?.k === "artifact" ? prev.a : {}), ...d, agent: d.agent || e.agent } });
         tu.parts = nextParts;
         break;
       }

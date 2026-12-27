@@ -239,7 +239,7 @@ const port = %s;
 if (cmd === "start") {
   fs.writeFileSync(path.join(srvHome, "server-info"), JSON.stringify({
     type: "server-started", url: "http://localhost:" + port + "/", port, boardPort: port + 10,
-    version: "1.2.3", pid: process.pid, host: "127.0.0.1", urlHost: "localhost"
+    version: "1.2.3", pid: process.ppid, host: "127.0.0.1", urlHost: "localhost"
   }));
   const artIdx = args.indexOf("--artifact");
   const art = artIdx >= 0 ? args[artIdx + 1] : "";
@@ -251,7 +251,7 @@ if (cmd === "start") {
     data: {
       cliVersion: "1.2.3", serverVersion: "1.2.3", status: "running", project: proj,
       artifact: art, write: art ? path.join(proj, ".artideck/artifacts", art, "doc.xml") : "",
-      url: "http://localhost:" + port + "/" + art, localUrl: "http://localhost:" + port + "/" + art
+      url: "http://localhost:" + port + "/" + art, localUrl: "http://localhost:" + port + (art ? "/document/stable-id" : "/")
     }
   }));
 } else if (cmd === "comment" && args[1] === "list") {
@@ -370,7 +370,7 @@ if (cmd === "start") {
 	if !ok || card.URL != "artideck://document/auth-spec" || card.Source != "artideck" || card.Type != "document" {
 		t.Fatalf("unexpected card: %#v", res.Result.Data)
 	}
-	if !strings.HasPrefix(card.ViewURL, "http://127.0.0.1:") || !strings.Contains(card.ExternalURL, "/document/auth-spec") {
+	if !strings.HasPrefix(card.ViewURL, "http://127.0.0.1:") || !strings.Contains(card.ExternalURL, "/document/stable-id") {
 		t.Fatalf("expected proxy viewUrl and direct externalUrl, got %+v", card)
 	}
 	// Check session events contain both artideck/artifact and preview/opened.
@@ -386,6 +386,14 @@ if (cmd === "start") {
 	}
 	if !sawCard || !sawPreview {
 		t.Fatalf("expected both %s and %s events (sawCard=%v, sawPreview=%v)", EventArtifact, EventPreviewOpened, sawCard, sawPreview)
+	}
+
+	// A real check response has no URL or title. It must keep the viewer
+	// ID returned by start, which can differ from the project-local slug.
+	res = treg.Run(t.Context(), r, tools.Call{ID: "c3", Name: "Artideck", Args: json.RawMessage(`{"action":"check","artifact":"document/auth-spec"}`), Agent: ag.ID(), Session: ss, Workspace: ag.Workspace()})
+	checked, ok := res.Result.Data.(*Card)
+	if !ok || checked.Title != card.Title || checked.Root != card.Root || checked.ViewURL != card.ViewURL || checked.ExternalURL != card.ExternalURL {
+		t.Fatalf("check lost the original card: %+v (start %+v)", res.Result, card)
 	}
 
 	// 4. Toggle Full Workflow OFF → removes 6 workflow skills, keeps core /artideck skill, updates prompt.
@@ -412,5 +420,15 @@ if (cmd === "start") {
 	}
 	if p3 := pr.Assemble(""); strings.Contains(p3, "Artideck") {
 		t.Fatalf("expected no Artideck prompt when disabled, got:\n%s", p3)
+	}
+}
+
+func TestCanceledStartDoesNotRunWhileHubIsStarting(t *testing.T) {
+	s := &Service{startGate: make(chan struct{}, 1)}
+	s.startGate <- struct{}{}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, _, err := s.runCLI(ctx, t.TempDir(), "start", "--background"); err != context.Canceled {
+		t.Fatalf("queued start returned %v", err)
 	}
 }

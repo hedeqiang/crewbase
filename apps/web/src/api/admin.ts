@@ -112,6 +112,7 @@ export type WhSubscriptionInput = Partial<Pick<WhSubscription, "name" | "url" | 
 
 
 export interface DocPageCard {
+  kind?: string;
   id: string;
   url: string;
   title: string;

@@ -31,7 +31,7 @@ Three tools, loaded on demand as the `artifact` family (agents find them with `t
 
 Rules that keep it inside what the agent may do:
 - An artifact's folder is a path argument (`folder`, and `file_path` / `out_file` for data), confined to the workspace like any other.
-- Outside host mode an agent only works on artifacts whose folder is in its workspace (or folders it holds, such as its git worktrees). Others can still be opened for the person.
+- Outside host mode an agent only works on artifacts in its workspace or other folders it holds, such as its git worktrees. When creating or importing an artifact without a specific folder, Crewbase requests `location: "workspace"` so the agent can keep editing it. An explicit `location: "home"` requires host mode. Other artifacts can still be opened for the person.
 - A read-only agent's conversation may not create, change or remove artifacts; a sub-agent's may not remove them.
 
 ## In the conversation

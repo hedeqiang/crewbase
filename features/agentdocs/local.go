@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -32,7 +33,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hedeqiang/crewbase/features/gateway"
 	"github.com/hedeqiang/crewbase/internal/textutil"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 var releaseTriples = map[string]string{
@@ -425,6 +428,25 @@ func (s *Service) install(ctx context.Context, rel Release) (string, error) {
 	}
 }
 
+// The artifact frame checks every ancestor, including the outer Crewbase
+// window. Trust only the bound loopback gateway, never an incoming Host.
+func allowedOrigins(existing, addr string) string {
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil || !ap.Addr().IsLoopback() || ap.Port() == 0 {
+		return existing
+	}
+	origin := "http://" + ap.String()
+	for part := range strings.SplitSeq(existing, ",") {
+		if strings.TrimSpace(part) == origin {
+			return existing
+		}
+	}
+	if existing == "" {
+		return origin
+	}
+	return existing + "," + origin
+}
+
 // run starts the server and restarts it when it exits (until stopLocal).
 func (s *Service) run(bin string, m *Managed, extra map[string]string) error {
 	s.killStale(m)
@@ -439,6 +461,12 @@ func (s *Service) run(bin string, m *Managed, extra map[string]string) error {
 	start := func() (*exec.Cmd, error) {
 		cmd := exec.Command(bin, "serve", "--host", "127.0.0.1", "--port", strconv.Itoa(m.Port), "--data-dir", data, "--public-url", localURL(m.Port))
 		cmd.Env = append(os.Environ(), "RUST_LOG=warn")
+		if g, ok := kernel.Lookup[*gateway.Gateway](s.c, gateway.ServiceKey); ok {
+			const key = "OAA_ALLOWED_ORIGINS"
+			if origins := allowedOrigins(os.Getenv(key), g.Addr()); origins != "" {
+				cmd.Env = append(cmd.Env, key+"="+origins)
+			}
+		}
 		for k, v := range extra {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}

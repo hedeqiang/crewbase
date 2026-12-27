@@ -171,13 +171,19 @@ func TestResultCardAndErrors(t *testing.T) {
 	if res.IsError || !ok || c.Title != "Q4 deck" || c.Type != "slides" || c.ViewURL == "" {
 		t.Fatalf("%+v %+v", res, c)
 	}
-	if len(r.events(EventArtifact)) != 1 || r.s.roots["open-artifacts://artifact/art_9"] != "/w/deck" {
+	if len(r.events(EventArtifact)) != 1 || r.s.cards["open-artifacts://artifact/art_9"].Root != "/w/deck" {
 		t.Fatal("no card / root")
+	}
+	update := call
+	update.Args = json.RawMessage(`{"action":"publish","url":"open-artifacts://artifact/art_9","files":{"index.html":"ok"}}`)
+	res = r.s.result(update, "Artifact", "publish", json.RawMessage(`{"url":"open-artifacts://artifact/art_9","written":[{"path":"index.html"}]}`))
+	if got, ok := res.Data.(*Card); !ok || *got != *c {
+		t.Fatalf("file update lost card metadata: %+v", res.Data)
 	}
 	// Page type support (v0.26+)
 	res = r.s.result(call, "Artifact", "publish", json.RawMessage(`{"url":"open-artifacts://artifact/art_10","root":"/w/page","view_url":"http://127.0.0.1:4800/a/art_10","type_url":"open-artifacts://type/page"}`))
 	c, ok = res.Data.(*Card)
-	if res.IsError || !ok || c.Type != "page" || r.s.roots["open-artifacts://artifact/art_10"] != "/w/page" {
+	if res.IsError || !ok || c.Type != "page" || r.s.cards["open-artifacts://artifact/art_10"].Root != "/w/page" {
 		t.Fatalf("page type: %+v %+v", res, c)
 	}
 	res = r.s.result(call, "Artifact", "publish", json.RawMessage(`{"error":{"code":"type_missing","message":"No type doc is installed.","fix":"Artifact {action: \"list\"} lists what is."}}`))
@@ -220,7 +226,7 @@ func TestHelperBridge(t *testing.T) {
 			res = map[string]any{"protocol": 1, "daemon": "0.0.1-fake"}
 		case "tools.list":
 			res = map[string]any{"tools": []any{map[string]any{"name": "Artifact", "description": "Make artifacts.",
-				"inputSchema": map[string]any{"type": "object"}, "actions": map[string]string{"publish": "write", "list": "read", "open": "ui"}}}}
+				"inputSchema": map[string]any{"type": "object", "properties": map[string]any{"location": map[string]any{"type": "string"}}}, "actions": map[string]string{"publish": "write", "list": "read", "open": "ui"}}}}
 		case "skill.get":
 			res = map[string]any{"name": "open-artifacts", "description": "Make an artifact", "argumentHint": "<type>", "body": "# Open Artifacts\nUse the Artifact tool.", "etag": "e1"}
 		case "session.attach":
@@ -312,6 +318,14 @@ func TestFlowThroughBridge(t *testing.T) {
 	}
 	if len(r.events(EventPreviewOpened)) != 1 {
 		t.Fatal("host.open did not open the preview")
+	}
+	logged, _ := os.ReadFile(logf)
+	if !strings.Contains(string(logged), `"location":"workspace"`) {
+		t.Fatalf("missing workspace location: %s", logged)
+	}
+	call.Args = json.RawMessage(`{"action":"publish","location":"home"}`)
+	if res, _ := tool.Execute(t.Context(), call); !res.IsError || !strings.Contains(res.Content, "outside your workspace") {
+		t.Fatalf("confined creation in home: %+v", res)
 	}
 	// an artifact outside the workspace is refused outside host mode
 	call.Args = json.RawMessage(`{"action":"publish","url":"open-artifacts://artifact/art_out"}`)
