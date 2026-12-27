@@ -39,6 +39,7 @@ test("parse handles chat, panel query params, settings, desk, legacy routes, and
   assert.deepEqual(parse("#/settings/library?item=42"), { view: "desk", desk: "library", item: 42 });
   assert.deepEqual(parse("#/library/7"), { view: "desk", desk: "library", item: 7 });
   assert.deepEqual(parse("#/desk/memory"), { view: "desk", desk: "memory", item: undefined });
+  assert.deepEqual(parse("#/desk/office"), { view: "desk", desk: "office", item: undefined });
   assert.deepEqual(parse("#/new-agent"), { view: "newAgent" });
 
   // Malformed URI encoding does not throw

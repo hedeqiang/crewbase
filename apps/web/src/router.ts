@@ -4,7 +4,7 @@
 //
 //   #/c/<session>[?panel=<tab>&file=<path>&doc=<url>&sub=<session>&topic=<seq>]
 //   #/settings/<section>       (switching sections replaces the entry)
-//   #/desk/<library|auto|memory>[?item=<library id>]   (工作台)
+//   #/desk/<library|auto|memory|achievements|office>[?item=<library id>]   (工作台)
 //   #/new-agent
 //   #/                       (nothing open)
 //
@@ -129,7 +129,7 @@ export function parse(hash: string): Loc | null {
   return null;
 }
 
-const isDesk = (x: string): x is DeskPage => x === "library" || x === "auto" || x === "memory" || x === "achievements";
+const isDesk = (x: string): x is DeskPage => x === "library" || x === "auto" || x === "memory" || x === "achievements" || x === "office";
 
 let started = false;
 let applying = false;

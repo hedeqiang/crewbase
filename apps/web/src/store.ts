@@ -53,7 +53,7 @@ import { decodeDrafts, draftStorageKey, encodeDrafts } from "./lib/draftStorage"
 
 export type View = "chat" | "newAgent" | "settings" | "desk";
 /** The pages of the 工作台 (the list's foot): used every day, so not in settings. */
-export type DeskPage = "library" | "auto" | "memory" | "achievements";
+export type DeskPage = "library" | "auto" | "memory" | "achievements" | "office";
 /** Built-in tabs, or `ui:<key>` for a plugin's sidebar-right.tab. */
 export type PanelTab = "new" | "task" | "schedule" | "files" | "code" | "terminal" | "preview" | "library" | "docs" | "agent" | `ui:${string}`;
 export type Theme = "system" | "light" | "dark";
@@ -418,7 +418,7 @@ let state: State = {
     const m = typeof location !== "undefined" ? /^#\/settings\/([\w-]+)/.exec(location.hash)?.[1] : undefined;
     return isSettingsSection(m) ? m : "general";
   })(),
-  desk: ((typeof location !== "undefined" && /^#\/desk\/(library|auto|memory|achievements)\b/.exec(location.hash)?.[1]) || "library") as DeskPage,
+  desk: ((typeof location !== "undefined" && /^#\/desk\/(library|auto|memory|achievements|office)\b/.exec(location.hash)?.[1]) || "library") as DeskPage,
   listOpen: !narrow() || !LS.get("current"),
   panelOpen: !midWidth() && LS.get("panel") !== "0",
   panelTab: "agent",

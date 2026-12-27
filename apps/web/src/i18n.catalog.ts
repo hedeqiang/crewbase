@@ -11,6 +11,7 @@ import market from "./i18n/market.ts";
 import im from "./i18n/im.ts";
 import library from "./i18n/library.ts";
 import achievements from "./i18n/achievements.ts";
+import office from "./i18n/office.ts";
 import datasources from "./i18n/datasources.ts";
 
 // Each row keeps a key and both translations together. Widen the rows only
@@ -29,6 +30,7 @@ export const features = {
   im,
   library,
   achievements,
+  office,
   datasources,
 };
 

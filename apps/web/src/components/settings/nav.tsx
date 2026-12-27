@@ -1,4 +1,4 @@
-import { AppWindow, Bell, Boxes, Brain, Database, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, Trophy, User, Webhook, Workflow, Users, Zap } from "lucide-react";
+import { AppWindow, Bell, Building2, Boxes, Brain, Database, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, Trophy, User, Webhook, Workflow, Users, Zap } from "lucide-react";
 import type { ReactNode } from "react";
 import { t, type Key } from "../../i18n";
 import type { DeskPage, SettingsSection } from "../../store";
@@ -55,6 +55,7 @@ export const DESK: { id: DeskPage; icon: ReactNode; title: Key }[] = [
   { id: "library", icon: <Library size={16} />, title: "lib.title" },
   { id: "auto", icon: <Workflow size={16} />, title: "set.auto" },
   { id: "memory", icon: <Brain size={16} />, title: "memp.title" },
+  { id: "office", icon: <Building2 size={16} />, title: "office.nav" },
   { id: "achievements", icon: <Trophy size={16} />, title: "ach.title" },
 ];
 

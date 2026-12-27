@@ -4,6 +4,7 @@ import "../styles/08d-hosts-members-board.css";
 import "../styles/11-library.css";
 import "../styles/14-settings-layout.css";
 import "../styles/22c-memory-profile.css";
+import { lazyRetry } from "../lib/chunks";
 import { desktop } from "../api";
 import { useStore } from "../store";
 import { t } from "../i18n";
@@ -13,6 +14,8 @@ import { ListToggle } from "./Header";
 import { MemoryPage } from "./Memory";
 import { AchievementsPage } from "./Achievements";
 
+const OfficePage = lazyRetry(() => import("./office/OfficePage"));
+
 /** 工作台: the pages used every day (文档库, 自动化, 记忆), in the main
  *  column beside the conversation list instead of inside settings. */
 export function Desk() {
@@ -20,6 +23,7 @@ export function Desk() {
   const listOpen = useStore((s) => s.listOpen);
   const manage = useStore((s) => s.tier === "desktop");
   // the library, memory, and achievements pages bring their own headers and full-height shells
+  if (page === "office" && manage) return <OfficePage />;
   if (page === "library" && manage) return <LibraryPage />;
   if (page === "memory" && manage) return <MemoryPage />;
   if (page === "achievements" && manage) return <AchievementsPage />;
