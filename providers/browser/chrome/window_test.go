@@ -162,7 +162,20 @@ func TestWindowClosedByHand(t *testing.T) {
 	if err := chrome.OpenTab(ch, "otto", srv.URL+"/long"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2500 * time.Millisecond) // the watcher notes the new tab
+	// A crash can only restore what the watcher has already saved. Wait
+	// for it to see the second tab in front, even if both report visible.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		tabs := chrome.SavedWindowTabs(ch, "otto")
+		if len(tabs) == 2 && tabs[0].URL == srv.URL+"/who?first" && tabs[1].URL == srv.URL+"/long" &&
+			tabs[1].Front && (!tabs[0].Front || tabs[1].Focused && !tabs[0].Focused) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("watcher did not save /long in front: %+v", tabs)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	chrome.KillBrowser(ch, "otto")
 	if st := ch.State("otto"); st.Running || !st.Window || st.TakenOverBy != "me" {
 		t.Fatalf("closed window: %+v", st)
@@ -173,8 +186,7 @@ func TestWindowClosedByHand(t *testing.T) {
 	if headed, _ := chrome.Headed(ch, "otto"); headed {
 		t.Fatal("must be headless after hand-back")
 	}
-	tabs := waitTabs(t, ch, "otto", []string{"/long@0", "/who?first@0"}) // the tab in front comes first
-	_ = tabs
+	waitTabs(t, ch, "otto", []string{"/long@0", "/who?first@0"}) // the tab in front comes first
 	if _, err := ch.Session(context.Background(), "otto"); err != nil {
 		t.Fatal(err)
 	}

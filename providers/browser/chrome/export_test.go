@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -35,13 +36,24 @@ func OpenTab(c *Chrome, agent, url string) error {
 	var r struct {
 		TargetID string `json:"targetId"`
 	}
-	if err := in.frames.call(ctx, "", "Target.createTarget", map[string]any{"url": url}, &r); err != nil {
+	if err := in.frames.call(ctx, "", "Target.createTarget", map[string]any{"url": url, "background": true}, &r); err != nil {
 		return err
 	}
-	if r.TargetID != "" {
-		_ = in.frames.call(ctx, "", "Target.activateTarget", map[string]any{"targetId": r.TargetID}, nil)
+	return in.frames.call(ctx, "", "Target.activateTarget", map[string]any{"targetId": r.TargetID}, nil)
+}
+
+// SavedWindowTabs returns the watcher's last snapshot, with the agent's tab first.
+func SavedWindowTabs(c *Chrome, agent string) []tabState {
+	s, err := c.slot(agent)
+	if err != nil {
+		return nil
 	}
-	return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.carry == nil {
+		return nil
+	}
+	return slices.Clone(s.carry.tabs)
 }
 
 // Tabs returns the open tabs as "url@scrollY", the agent's first.

@@ -1,7 +1,6 @@
 package routines_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -49,12 +48,10 @@ func TestRunCutOffByRestartIsClosed(t *testing.T) {
 	r := h.Root()
 	svc := kernel.Use[*routines.Service](r, routines.ServiceKey)
 	ad, _ := kernel.Use[*llm.Registry](r, llm.ServiceKey).Get("mock")
-	started, release := make(chan struct{}, 1), make(chan struct{})
-	ad.(*mock.Adapter).Script = func(llm.Request) (llm.Response, error) {
-		started <- struct{}{}
-		<-release
-		return llm.Response{}, context.Canceled
-	}
+	// Keep the request in flight until shutdown cancels its context.
+	// Returning a synthetic error on h.Closing() can race plugin teardown.
+	m := ad.(*mock.Adapter)
+	m.SetDelay(time.Minute)
 	otto, err := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Otto"})
 	if err != nil {
 		t.Fatal(err)
@@ -66,18 +63,15 @@ func TestRunCutOffByRestartIsClosed(t *testing.T) {
 	if err := svc.RunNow(t.Context(), rt.ID); err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-started:
-	case <-time.After(3 * time.Second):
-		t.Fatal("the check never started")
-	}
-	closed := make(chan struct{})
-	go func() { h.Close(); close(closed) }()
-	for !h.Closing() {
+	deadline := time.Now().Add(3 * time.Second)
+	for len(m.Requests()) == 0 {
+		if time.Now().After(deadline) {
+			h.Close()
+			t.Fatal("the check never started")
+		}
 		time.Sleep(time.Millisecond)
 	}
-	close(release)
-	<-closed
+	h.Close()
 
 	h = restartHost(t, root)
 	t.Cleanup(h.Close)
