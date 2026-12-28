@@ -22,7 +22,7 @@
 
 import { canLeaveEditor, hasUnsavedSettings, leaveEditor } from "./lib/editorGuard";
 import { soloMeeting } from "./lib/primaryAgent";
-import { getState, isSettingsSection, setState, subscribe, toast, type DeskPage, type PanelTab, type SettingsSection, type State } from "./store";
+import { getState, isSettingsSection, openDesk, setState, subscribe, toast, type DeskPage, type PanelTab, type SettingsSection, type State } from "./store";
 import { t } from "./i18n";
 
 export interface Loc {
@@ -193,6 +193,8 @@ export function apply(l: Loc) {
   try {
     if (l.view === "settings") {
       setState({ view: "settings", settings: l.section ?? s.settings ?? "general", settingsList: !l.section && sheetPanel(), palette: false, ...(l.tab ? { settingsTab: l.tab } : {}) });
+    } else if (l.view === "desk" && l.desk === "office" && window.crewbaseDesktop?.openStudio) {
+      openDesk("office");
     } else if (l.view === "desk") {
       setState({ view: "desk", desk: l.desk ?? "library", palette: false, ...(l.desk === "library" ? { libOpen: l.item ?? null } : {}), ...(sheetPanel() ? { listOpen: false } : {}) });
     } else if (l.view === "newAgent") {

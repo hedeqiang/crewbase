@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { savedView, studioMember } from "../src/components/office/studio.ts";
 import { advanceDay, daylight, free, homeRoster, morning, reconcile, visiting } from "../src/components/office/life.ts";
 import { footpath, journey } from "../src/components/office/walk.ts";
 import { observeTurnEnd, onTurnCompleted } from "../src/lib/turnCompletions.ts";
@@ -356,4 +357,25 @@ test("office lighting follows local hours and only a confirmed live turn trigger
   } finally { off(); }
   observeTurnEnd({ ...event, seq: 2 });
   assert.deepEqual(ids, ["a", "b"]);
+});
+
+test("the studio restores only regular areas", () => {
+  assert.equal(savedView("play"), "play");
+  for (const transient of ["bar", "nap", "cabinet", "toString", undefined]) assert.equal(savedView(transient), "all");
+});
+
+test("studio snapshots link the active conversation and keep private task content out", () => {
+  const agent = { ...member("running"), statusSession: "group", prompt: "private instructions",
+    queue: [{ id: "queued", text: "private task" }] } as unknown as AgentView;
+  const approval = { agent: agent.id, session: "review", summary: "private detail" } as unknown as ApprovalRequest;
+  const current = studioMember(agent, "#478fff", approval, true, true);
+  assert.equal(current.session, "review");
+  assert.equal(current.agent?.session, "s-agent");
+  assert.equal(current.activity, "waiting");
+  assert.equal(current.agent?.queue?.length, 1);
+  assert.ok(!JSON.stringify(current).includes("private"));
+  const working = studioMember(agent, "#478fff", undefined, true, false);
+  assert.equal(working.session, "group");
+  assert.equal(working.activity, "executing");
+  assert.equal(studioMember(agent, "#478fff", undefined, false, true).activity, "writing");
 });

@@ -6,7 +6,8 @@ export type Area = Zone | "all";
 export type View = Area | "cat" | "bar" | "nap" | "cabinet";
 export const drinks = ["latte", "black", "mocha"] as const;
 export type Drink = typeof drinks[number];
-export type Member = Pick<AgentView, "id" | "name" | "status" | "role" | "session"> & { color: string; agent?: AgentView };
+type StudioAgent = Pick<AgentView, "id" | "shape" | "face" | "session" | "paused" | "introducing" | "status" | "statusSession"> & { queue?: { length: number } };
+export type Member = Pick<AgentView, "id" | "name" | "status" | "role" | "session"> & { color: string; agent?: StudioAgent; activity?: import("../../lib/agentActivity").Activity };
 export type Occupant = Member & { zone: Zone; seat: number; floor: number; drink?: Drink };
 export type SeatHint = Pick<Occupant, "zone" | "seat" | "floor">;
 

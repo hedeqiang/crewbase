@@ -33,6 +33,7 @@ type prefs struct {
 	BrowserProfile string `json:"browserProfile,omitempty"`
 	// OpenLinksIn chooses "builtin" (open chat links in side-panel browser, default) or "external".
 	OpenLinksIn string      `json:"openLinksIn,omitempty"`
+	Studio      studioPrefs `json:"studio,omitzero"`
 	StudioDock  *studioDock `json:"studioDock,omitempty"`
 }
 

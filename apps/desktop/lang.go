@@ -52,6 +52,7 @@ func pickSystemLang(tags []string) string {
 }
 
 var words = map[string][2]string{ // key → {zh, en}
+	"studioTitle":    {"Agent 工作室", "Agent Studio"},
 	"replyReader":    {"阅读回复", "Read reply"},
 	"doc.save":       {"保存", "Save"},
 	"doc.draft":      {"应用到草稿", "Apply to draft"},

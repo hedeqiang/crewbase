@@ -2,10 +2,12 @@ import "../../styles/30-office.css";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle, ArrowLeft, Check, ChevronDown, ChevronRight, Coffee, Crosshair, Focus, Gamepad2, Heart, IdCard,
-  Hand, Layers, Utensils, Truck, AlarmClock, Smartphone, Maximize, MessageCircle, Minimize, Minus, Moon, PawPrint, Plus, Send, Sun, Sunset, Users, X,
+  Hand, Pin, Layers, Utensils, Truck, AlarmClock, Smartphone, Maximize, MessageCircle, Minimize, Minus, Moon, PawPrint, Plus, Send, Sun, Sunset, Users, X,
 } from "lucide-react";
 import { t } from "../../i18n";
 import { onTurnCompleted } from "../../lib/turnCompletions";
+import { AvatarRaw } from "../Avatar";
+import { savedView, type WindowControls } from "./studio";
 import { Logo } from "../Logo";
 import { needsAttention, placeMembers, seats, zones, type Area, type Drink, type Member, type Zone, type View, type SeatHint, type Occupant } from "./layout";
 import { CatCorner, DeskNap, CoffeeBar, catMessages, type CoffeeControls } from "./Breaks";
@@ -21,6 +23,8 @@ type Menu = "mode" | "team" | "attention" | "work" | "task" | "guide";
 export type StageFactory = typeof import("./stage").createStage;
 type Props = {
   createStage: StageFactory;
+  controls?: WindowControls;
+  completed?: { id: string };
   members: Member[]; connected?: boolean; sidebar: ReactNode; onExit?: () => void; onCreate?: () => void;
   onOpen: (session: string) => void; onDraft: (session: string, text: string) => void;
 };
@@ -38,7 +42,7 @@ function useClock() {
   return now;
 }
 
-export function Office({ createStage, members, connected = true, onOpen, onDraft, onCreate, sidebar, onExit }: Props) {
+export function Office({ createStage, members, connected = true, onOpen, onDraft, onCreate, sidebar, onExit, controls, completed }: Props) {
   const [preview, setPreview] = useState(false);
   const [scene, setScene] = useState<Scene>("lunch");
   const [take, setTake] = useState(0);
@@ -56,7 +60,9 @@ export function Office({ createStage, members, connected = true, onOpen, onDraft
   const [handsOn, setHandsOn] = useState(false);
   const [floor, setFloor] = useState(0);
   const [error, setError] = useState(false);
-  const [view, setView] = useState<View>("all");
+  const [initial] = useState(() => savedView(controls?.view));
+  const [view, setView] = useState<View>(initial);
+  const pinLabel = t(controls?.pinned ? "office.unpin" : "office.pin");
   const [following, setFollowing] = useState(false);
   const now = useClock();
   const [override, setOverride] = useState<DayLight>();
@@ -195,6 +201,7 @@ export function Office({ createStage, members, connected = true, onOpen, onDraft
         setCat(event);
         if (event === "pet" || event === "purring" || event === "feed" || event === "toy") setBond(n => n + 1);
       }, focus, () => tapBar.current, () => setFollowing(false));
+      if (initial !== "all") stage.current.focus(initial);
     } catch (err) {
       console.error(err);
       setError(true);
@@ -210,13 +217,19 @@ export function Office({ createStage, members, connected = true, onOpen, onDraft
       stage.current?.dispose();
       stage.current = null;
     };
-  }, [focus, createStage]);
+  }, [focus, createStage, initial]);
   useEffect(() => {
-    if (demo || !ambient) return;
+    if (window.crewbaseStudio || demo || !ambient) return;
     return onTurnCompleted(id => {
       if (!document.hidden) stage.current?.completed(id);
     });
   }, [demo, ambient]);
+  useEffect(() => {
+    if (completed && !demo && ambient && !document.hidden) stage.current?.completed(completed.id);
+  }, [completed, demo, ambient]);
+  const remember = controls?.remember;
+  useEffect(() => { if (!closeup) remember?.(view); }, [view, remember, closeup]);
+  useEffect(() => stage.current?.suspend(!!controls?.suspended), [controls?.suspended, error]);
   useEffect(() => stage.current?.lighting(light === "night", light === "sunset"), [light, error]);
   useEffect(() => stage.current?.populate(visible, labels.current, drop, scope, handsOn, invite, lunch, elapsed), [visible, error, drop, scope, handsOn, invite, lunch, elapsed]);
   useEffect(() => {
@@ -255,14 +268,14 @@ export function Office({ createStage, members, connected = true, onOpen, onDraft
   const list = menu === "attention" ? attention : menu === "work" ? working : roster;
 
   return (
-    <div className="center office" data-view={view} ref={shell} data-light={light} data-ambient={!handsOn ? "" : undefined}>
+    <div className="center office" data-window={controls ? "" : undefined} data-view={view} ref={shell} data-light={light} data-ambient={!handsOn ? "" : undefined}>
       <header className="of-header drag">
         {!full && sidebar}
-        <Logo size={35} />
+        <Logo size={controls ? 28 : 35} />
         <h1>{t("office.title")}</h1>
-        <button type="button" className="of-mode nodrag" data-demo={demo} aria-expanded={menu === "mode"}
+        <button type="button" className="of-mode nodrag" data-demo={demo} data-offline={!!controls && !connected && !demo} aria-expanded={menu === "mode"}
           onClick={() => toggle("mode")}>
-          <i />{demo ? t("office.demo") : t("office.live")}
+          <i />{demo ? t("office.demo") : t(controls && !connected ? "office.disconnected" : "office.live")}
           {demo && <span>· {t(`office.${scene}`)}</span>}<ChevronDown size={13} />
         </button>
         <div className="of-tools nodrag">
@@ -275,7 +288,10 @@ export function Office({ createStage, members, connected = true, onOpen, onDraft
           {handsOn && <button className="of-guide" title={t("office.guide")} aria-label={t("office.fun")} aria-expanded={menu === "guide"} onClick={() => toggle("guide")}>
             <Gamepad2 size={18} /><span>{t("office.fun")}</span>
           </button>}
-          {document.fullscreenEnabled && <button title={fullLabel} aria-label={fullLabel} onClick={() => {
+          {controls && <button type="button" title={pinLabel} aria-label={pinLabel} aria-pressed={controls.pinned} onClick={controls.togglePin}>
+            <Pin size={17} fill={controls.pinned ? "currentColor" : "none"} />
+          </button>}
+          {!controls && document.fullscreenEnabled && <button title={fullLabel} aria-label={fullLabel} onClick={() => {
             const action = full ? document.exitFullscreen() : shell.current?.requestFullscreen();
             void action?.catch(() => setFull(!!document.fullscreenElement));
           }}>{full ? <Minimize size={17} /> : <Maximize size={17} />}</button>}
@@ -284,7 +300,10 @@ export function Office({ createStage, members, connected = true, onOpen, onDraft
         {!demo && <button className="of-primary nodrag" onClick={() => toggle("task")}><Plus size={17} />{t("office.todo")}</button>}
         <div className="of-summary nodrag">
           <button className="of-team" aria-expanded={menu === "team"} onClick={() => toggle("team")}>
-            <Users size={15} />{t("office.members")}<b>{roster.length}</b><ChevronRight size={12} />
+            {controls ? <span className="of-faces" aria-hidden="true">
+              {roster.slice(0, 3).map(p => <AvatarRaw key={p.id} color={p.color} name={p.name} size={24} animated={false}
+                shape={p.agent?.shape} face={p.agent?.face} activity={p.activity} />)}
+            </span> : <Users size={15} />}{t("office.members")}<b>{roster.length}</b><ChevronRight size={12} />
           </button>
           {!demo && <>
             <button disabled={!working.length} onClick={() => toggle("work")}><i />{t("office.working", { n: working.length })}</button>
@@ -295,7 +314,7 @@ export function Office({ createStage, members, connected = true, onOpen, onDraft
           <button className="of-occupancy" onClick={() => focus("work")}>
             {t("office.deskCount", { taken: visible.filter(p => p.zone === "work").length, total: seats.work.length })}
           </button>
-          {demo && phase && !closeup && <button className="of-noon" data-phase={phase}
+          {(demo || controls) && phase && !closeup && <button className="of-noon" data-phase={phase}
             aria-pressed={following} title={t(following ? "office.stopTracking" : "office.track")}
             aria-label={t(following ? "office.stopTracking" : "office.track") + " · " + t(`office.${phase}`)}
             onClick={() => setFollowing(!following)}>

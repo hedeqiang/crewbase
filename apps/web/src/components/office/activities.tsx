@@ -15,7 +15,7 @@ export function Status({ person }: { person: Occupant }) {
   const activity = useAgentActivity(person.agent);
   return <span className="of-status" data-status={person.status}>
     {person.status === "failed" ? <AlertTriangle size={13} /> : person.status === "waiting" ?
-      <CircleHelp size={13} /> : <i />}{activityLabel(activity)}
+      <CircleHelp size={13} /> : <i />}{activityLabel(person.activity ?? activity)}
   </span>;
 }
 

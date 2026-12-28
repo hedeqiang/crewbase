@@ -26,6 +26,7 @@ import { useUpdateNotesOpen } from "./updates";
 const Panel = lazyRetry(() => import("./components/Panel").then((m) => ({ default: m.Panel })));
 const Settings = lazyRetry(() => import("./components/Settings").then((m) => ({ default: m.Settings })));
 const Desk = lazyRetry(() => import("./components/Desk").then((m) => ({ default: m.Desk })));
+const StudioSync = lazyRetry(() => import("./components/office/StudioSync"));
 const StudioBall = lazyRetry(() => import("./components/StudioBall"));
 const AchievementToastHost = lazyRetry(() => import("./components/AchievementToast").then((m) => ({ default: m.AchievementToastHost })));
 const AddProviderDialog = lazyRetry(() => import("./components/settings/AddProvider").then((m) => ({ default: m.AddProviderDialog })));
@@ -125,6 +126,7 @@ function Shell() {
   const onTemplate = useCallback((d: Partial<Draft>) => setDraft({ ...emptyDraft(), ...d }), []);
   const showPanel = view === "chat" && panelOpen && hasAgent;
   const showList = listOpen && view !== "settings";
+  const studioHost = useStore((s) => s.tier === "desktop" && s.routed && !!desktop()?.onStudioRequest);
   const studioBall = useStore((s) => s.tier === "desktop" && s.studioShortcut && s.routed);
   const { n: needs } = useNeedsYou();
 
@@ -291,6 +293,7 @@ function Shell() {
           </>
         )}
       </div>
+      {studioHost && <Suspense fallback={null}><StudioSync /></Suspense>}
       {studioBall && <Suspense fallback={null}><StudioBall /></Suspense>}
       <LazyPalette />
       <ConnectModel />

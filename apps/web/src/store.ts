@@ -9,6 +9,7 @@ import { useMemo, useRef, useSyncExternalStore } from "react";
 import {
   API,
   DEFAULT_TEAM,
+  desktop,
   installedVersion,
   type ArtideckStatus,
   type OpenArtifactStatus,
@@ -468,6 +469,13 @@ function subOf(set: Set<() => void>) {
 
 const subscribeStreams = subOf(streamSubs);
 const subscribeDoing = subOf(doingSubs);
+
+export function subscribeActivity(listener: () => void) {
+  const offStreams = subscribeStreams(listener);
+  const offDoing = subscribeDoing(listener);
+  return () => { offStreams(); offDoing(); };
+}
+
 const subscribeLiveModel = subOf(liveModelSubs);
 const subscribeDrafts = subOf(draftSubs);
 
@@ -576,7 +584,7 @@ export function useAgentDoing(agentId?: string) {
 }
 
 // Subscribe to the transition into writing, never to each token of the reply.
-export function useAgentActivity(agent?: AgentView): Activity {
+export function useAgentActivity(agent?: Pick<AgentView, "id" | "status" | "statusSession" | "session" | "paused">): Activity {
   const pending = useStore((s) => !!agent && s.approvals.some((a) => a.agent === agent.id));
   const running = agent?.status === "running";
   const key = running ? (agent.statusSession || agent.session) + "|" + agent.id : "";
@@ -802,6 +810,12 @@ export function openSettings(sec?: SettingsSection, tab: string | null = null) {
 /** Opens a page of the 工作台 (文档库, 自动化) in the main column,
  *  beside the conversation list. */
 export function openDesk(page: DeskPage, memoryTarget?: State["memoryTarget"]) {
+  const open = page === "office" && desktop()?.openStudio;
+  if (open) {
+    setState({ palette: false });
+    void open().catch(toastError);
+    return;
+  }
   setState({ view: "desk", desk: page, memoryTarget, palette: false, listOpen: narrow() ? false : state.listOpen });
 }
 

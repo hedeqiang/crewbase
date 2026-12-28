@@ -11,8 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var studioOpenEvent = mygo.NewEvent[bool]("crewbase:studio-open")
-
 const (
 	ballDiameter = 52
 	ballMargin   = 6 // space for the soft shadow
@@ -141,12 +139,7 @@ func (d Desktop) SetStudioBall(ctx context.Context, visible, reduced bool) bool 
 			prefs.mu.Unlock()
 			d.s.ball = newStudioBall(parent, dock, func(at studioDock) {
 				prefs.change(func() { prefs.StudioDock = &at })
-			}, func() {
-				d.s.showWindow()
-				if page := d.s.mainPage(); page != nil {
-					_ = studioOpenEvent.EmitPage(page, true)
-				}
-			})
+			}, d.s.openStudio)
 		}
 		if b := d.s.ball; b != nil {
 			b.show(visible, reduced)

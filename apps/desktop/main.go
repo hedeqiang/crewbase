@@ -52,6 +52,7 @@ const (
 type shell struct {
 	machineCtx     context.Context
 	machineWindows map[Machine]*mygo.Window // UI thread only
+	studio         *studioWindow            // UI thread only, separate from the workbench
 	ball           *studioBall              // UI thread only, non-activating desktop panel
 	panelTerm      *ui.Signal[*panelTerminal]
 	documentWindow *mygo.Window // UI thread only, modal to the workbench
@@ -342,6 +343,11 @@ func (s *shell) newWindow() {
 	win.OnReadyToShow(func() {
 		if !s.hidden {
 			win.Show()
+		}
+	})
+	win.OnClosed(func() {
+		if s.studio != nil {
+			s.studio.win.Destroy()
 		}
 	})
 	win.OnClose(func(e *mygo.CloseEvent) {

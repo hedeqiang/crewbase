@@ -150,7 +150,7 @@ export function createStage(
   const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let width = 1, height = 1, raf = 0, last = 0, dirty = true, time = 0;
   let goal = [...shots.all], current = [...goal], zoomGoal = 1, zoom = 1;
-  let view: View = "all";
+  let view: View = "all", suspended = false;
   let watchingDesk = false, following: LunchPhase | undefined;
   const target = new T.Vector3();
   const position = new T.Vector3();
@@ -198,8 +198,9 @@ export function createStage(
   }
 
   function draw(now: number) {
+    if (suspended || document.hidden) return;
     raf = requestAnimationFrame(draw);
-    if (!dirty && (motion.matches || now - last < 1000 / 32)) return;
+    if (!dirty && (motion.matches || now - last < 1000 / (document.hasFocus() ? 32 : 10))) return;
     const elapsed = last && now - last < 1000 ? Math.min(.14, (now - last) / 1000) : 0;
     last = now;
     if (!motion.matches) time += elapsed;
@@ -289,8 +290,14 @@ export function createStage(
   const observer = new ResizeObserver(resize);
   observer.observe(canvas);
   motion.addEventListener("change", resize);
-  resize();
-  raf = requestAnimationFrame(draw);
+  function resume() {
+    cancelAnimationFrame(raf);
+    if (document.hidden || suspended) return;
+    resize();
+    raf = requestAnimationFrame(draw);
+  }
+  document.addEventListener("visibilitychange", resume);
+  resume();
 
   function magnify(factor: number) {
     if (following) stopFollowing?.();
@@ -329,6 +336,11 @@ export function createStage(
 
   return {
     magnify,
+    suspend(paused: boolean) {
+      if (suspended === paused) return;
+      suspended = paused;
+      resume();
+    },
     follow(phase?: LunchPhase) {
       following = phase;
       if (phase === "ordering") goal = [.72, 1.55, .82, .22, .66, 13.57, 8.47];
@@ -439,6 +451,7 @@ export function createStage(
     },
     dispose() {
       cancelAnimationFrame(raf);
+      document.removeEventListener("visibilitychange", resume);
       controls.dispose();
       observer.disconnect();
       motion.removeEventListener("change", resize);

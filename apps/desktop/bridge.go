@@ -97,7 +97,7 @@ func preloadScript(origin, version string) string {
 	ev, _ := json.Marshal(updateEvent.Name())
 	bcev, _ := json.Marshal(browserContextEvent.Name())
 	tbev, _ := json.Marshal(titleBarEvent.Name())
-	studio, _ := json.Marshal(studioOpenEvent.Name())
+	studio, _ := json.Marshal(studioRequestEvent.Name())
 	return `(() => {
   if (window.top !== window || location.origin !== ` + string(o) + ` || !window.mygo) return;
   window.mygo.on(` + string(tbev) + `, ({ Height, Left, Right, Bottom }) => {
@@ -121,7 +121,10 @@ func preloadScript(origin, version string) string {
         studioSync = studioSync.then(() => call("SetStudioBall", !!visible, !!reduced));
         return studioSync;
       },
-      onStudioOpen: (fn) => window.mygo.on(` + string(studio) + `, fn),
+      openStudio: () => window.mygo.call("Desktop.OpenStudio"),
+      studioActive: () => call("StudioActive"),
+      studioScene: (frame) => call("StudioScene", JSON.stringify(frame)),
+      onStudioRequest: (fn) => window.mygo.on(` + string(studio) + `, fn),
       readReply: (initial, live) => {
         const changes = window.mygo.source();
         const done = window.mygo.call("Desktop.ReadReply", initial, live, changes);

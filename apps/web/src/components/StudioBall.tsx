@@ -14,7 +14,7 @@ function read() {
 
 export default function StudioBall() {
   const bridge = desktop();
-  const native = bridge?.platform === "darwin" && bridge.setStudioBall && bridge.onStudioOpen;
+  const native = bridge?.platform === "darwin" && bridge.setStudioBall && bridge.openStudio;
   const [fallback, setFallback] = useState(false);
   // The native panel can be on a different display and stays available to
   // restore the workbench. Only the in-page button follows the current view.
@@ -24,7 +24,6 @@ export default function StudioBall() {
     if (!native || !bridge?.setStudioBall) return;
     const setVisible = bridge.setStudioBall;
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const off = native(() => openDesk("office"));
     let active = true;
     const show = () => {
       void setVisible(true, motion.matches).catch(() => false).then(ok => {
@@ -38,7 +37,6 @@ export default function StudioBall() {
     window.addEventListener("pageshow", show);
     return () => {
       active = false;
-      off();
       motion.removeEventListener("change", show);
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);

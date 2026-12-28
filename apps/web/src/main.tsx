@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { getLang, loadLang, setLang } from "./i18n";
@@ -6,7 +6,7 @@ import "./styles/index.css";
 import { openSession, setState } from "./store";
 import { initCompanion } from "./companion";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { installChunkRecovery } from "./lib/chunks";
+import { installChunkRecovery, lazyRetry } from "./lib/chunks";
 
 // a chunk that went missing after an upgrade reloads the page once
 installChunkRecovery();
@@ -16,7 +16,9 @@ if (import.meta.env.DEV) (window as unknown as { __cb?: unknown }).__cb = { setS
 
 
 // installable companion: service worker + notification taps open the conversation
-initCompanion((url) => {
+const studio = window.crewbaseStudio;
+const StudioWindow = lazyRetry(() => import("./components/office/StudioWindow"));
+if (!studio) initCompanion((url) => {
   location.hash = new URL(url, location.origin).hash;
 });
 
@@ -29,7 +31,7 @@ void loadLang(lang)
     createRoot(document.getElementById("root")!).render(
       <StrictMode>
         <ErrorBoundary className="eroot">
-          <App />
+          {studio ? <Suspense fallback={null}><StudioWindow /></Suspense> : <App />}
         </ErrorBoundary>
       </StrictMode>,
     );
