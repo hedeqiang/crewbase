@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/features/channel"
@@ -67,6 +68,41 @@ func TestWaitForMember(t *testing.T) {
 	if strings.Join(said, "|") != strings.Join(want, "|") {
 		t.Fatalf("said %q, want %q", said, want)
 	}
+}
+
+// Claim removes an input from the queue and sets CurrentInput before it
+// appends input/claimed. Exercise that interval without relying on timing.
+func TestWaitDuringClaim(t *testing.T) {
+	svc, reg := setup(t)
+	a, _ := reg.Create(agent.Spec{Name: "Ana"})
+	b, _ := reg.Create(agent.Spec{Name: "Ben"})
+	ch, err := svc.Create("pair", []string{a.ID(), b.ID()}, "", "desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, _ := reg.Sessions().Get(ch.ID)
+	ss.MustAppend(session.TypeInputQueued, a.ID(), agent.Input{ID: "next", Session: ch.ID})
+	// The new input may have queued before the preceding turn finished.
+	ss.MustAppend(session.TypeTurnEnd, a.ID(), agentloop.TurnEnd{InputID: "previous", Status: "completed"})
+	defer a.SetCurrent("", nil)
+	check := func(current string, wantWait bool) {
+		t.Helper()
+		a.SetCurrent(current, nil)
+		if _, err := svc.Post(ch.ID, "@Ben\n\n/tool wait_for_member {\"member\":\"Ana\"}", ""); err != nil {
+			t.Fatal(err)
+		}
+		waitAll(b)
+		ev, ok := ss.Last(channel.TypeWait)
+		var w channel.Wait
+		if !ok || ev.Decode(&w) != nil || w.For != a.ID() || w.Cancelled == wantWait {
+			t.Fatalf("current %q: wait %+v, want active=%t", current, w, wantWait)
+		}
+	}
+	check("another-session", false)
+	check("next", true)
+	// CurrentInput is only cleared after the turn-end listeners return.
+	ss.MustAppend(session.TypeTurnEnd, a.ID(), agentloop.TurnEnd{InputID: "next", Status: "completed"})
+	check("next", false)
 }
 
 // Waiting for someone who has nothing to do would never end.

@@ -92,21 +92,33 @@ func foldWaits(ss *session.Session, input string) (open map[string]*openWait, do
 	return open, done
 }
 
-// working reports whether a member has a turn running or queued here. The
-// log decides about the running one, so that it agrees with foldWaits.
+// working reports whether a member has a turn running or queued here.
 func working(ss *session.Session, a *agent.Agent) bool {
 	if slices.ContainsFunc(a.Queue(), func(in agent.Input) bool { return in.Session == ss.ID() }) {
 		return true
+	}
+	// Claim sets CurrentInput as it pops the queue, before input/claimed
+	// reaches the log. The earlier input/queued already identifies its
+	// channel. Conversely, turn/end closes it before CurrentInput clears.
+	current := a.CurrentInput()
+	if current == "" {
+		return false
 	}
 	for e := range ss.Backward() {
 		if e.Agent != a.ID() {
 			continue
 		}
 		switch e.Type {
-		case session.TypeInputClaimed, session.TypeTurnStart:
-			return true
-		case session.TypeTurnEnd:
-			return false
+		case session.TypeInputQueued, session.TypeInputClaimed:
+			var in struct{ ID string }
+			if e.Decode(&in) == nil && in.ID == current {
+				return true
+			}
+		case session.TypeTurnStart, session.TypeTurnEnd:
+			var turn struct{ Input string }
+			if e.Decode(&turn) == nil && turn.Input == current {
+				return e.Type == session.TypeTurnStart
+			}
 		}
 	}
 	return false
