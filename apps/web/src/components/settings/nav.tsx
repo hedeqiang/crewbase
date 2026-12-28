@@ -1,7 +1,8 @@
-import { AppWindow, Bell, Building2, Boxes, Brain, Database, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, Trophy, User, Webhook, Workflow, Users, Zap } from "lucide-react";
+import { AppWindow, Bell, Boxes, Brain, Database, FileText, GitBranch, Globe, Layers, Library, Cpu, Keyboard, KeyRound, MessagesSquare, MousePointerClick, Puzzle, Server, Settings as Gear, Shapes, Trophy, User, Webhook, Workflow, Users, Zap } from "lucide-react";
 import type { ReactNode } from "react";
 import { t, type Key } from "../../i18n";
 import type { DeskPage, SettingsSection } from "../../store";
+import { StudioIcon } from "../StudioIcon";
 
 // The settings sections, apart from the pages so the palette can list them
 // without loading every page.
@@ -55,11 +56,11 @@ export const DESK: { id: DeskPage; icon: ReactNode; title: Key }[] = [
   { id: "library", icon: <Library size={16} />, title: "lib.title" },
   { id: "auto", icon: <Workflow size={16} />, title: "set.auto" },
   { id: "memory", icon: <Brain size={16} />, title: "memp.title" },
-  { id: "office", icon: <Building2 size={16} />, title: "office.nav" },
+  { id: "office", icon: <StudioIcon size={16} />, title: "office.nav" },
   { id: "achievements", icon: <Trophy size={16} />, title: "ach.title" },
 ];
 
-export const SIDEBAR_DESK = DESK.filter((page) => page.id !== "achievements");
+export const SIDEBAR_DESK = DESK.filter((page) => page.id !== "achievements" && page.id !== "office");
 
 export const SECTION_ICONS: Record<SettingsSection, ReactNode> = Object.fromEntries(NAV.flatMap((g) => g.items.map((i) => [i.id, i.icon]))) as Record<SettingsSection, ReactNode>;
 export const SECTIONS: SettingsSection[] = NAV.flatMap((g) => g.items.map((i) => i.id));

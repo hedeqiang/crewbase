@@ -97,6 +97,7 @@ func preloadScript(origin, version string) string {
 	ev, _ := json.Marshal(updateEvent.Name())
 	bcev, _ := json.Marshal(browserContextEvent.Name())
 	tbev, _ := json.Marshal(titleBarEvent.Name())
+	studio, _ := json.Marshal(studioOpenEvent.Name())
 	return `(() => {
   if (window.top !== window || location.origin !== ` + string(o) + ` || !window.mygo) return;
   window.mygo.on(` + string(tbev) + `, ({ Height, Left, Right, Bottom }) => {
@@ -107,6 +108,7 @@ func preloadScript(origin, version string) string {
     s.setProperty("--mygo-titlebar-controls-bottom", Bottom + "px");
   });
   const call = (m, ...a) => window.mygo.call("Desktop." + m, ...a).catch((e) => console.warn("crewbaseDesktop." + m, e));
+  let studioSync = Promise.resolve();
   Object.defineProperty(window, "crewbaseDesktop", {
     configurable: false, enumerable: false, writable: false,
     value: Object.freeze({
@@ -115,6 +117,11 @@ func preloadScript(origin, version string) string {
       quit: () => { call("Quit"); },
       openExternal: (url) => { call("OpenExternal", String(url)); },
       setBadge: (n) => { call("SetBadge", Math.max(0, Math.floor(Number(n) || 0))); },
+      setStudioBall: (visible, reduced) => {
+        studioSync = studioSync.then(() => call("SetStudioBall", !!visible, !!reduced));
+        return studioSync;
+      },
+      onStudioOpen: (fn) => window.mygo.on(` + string(studio) + `, fn),
       readReply: (initial, live) => {
         const changes = window.mygo.source();
         const done = window.mygo.call("Desktop.ReadReply", initial, live, changes);

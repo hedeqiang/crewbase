@@ -37,6 +37,7 @@ import {
   type Quote,
 } from "./api";
 import { savedRelay, tunnelEvents, viaRelay } from "./tunnel";
+import { observeTurnEnd } from "./lib/turnCompletions";
 import { notifyApprovals } from "./companion";
 import { getLang, loadLang, setLang as setLangRaw, t, type Lang } from "./i18n";
 import { localAgentLabel, modelKind, setUserProviders } from "./format";
@@ -266,6 +267,8 @@ export interface State {
   bubbles: Bubbles;
   /** cards under links in messages (设置 › 通用), per browser */
   linkCards: boolean;
+  /** Movable studio companion, per browser. */
+  studioShortcut: boolean;
   /** 预测下一句: each composer's suggested next message (lib/suggestions) */
   suggestions: Suggestions;
   lang: Lang;
@@ -432,6 +435,7 @@ let state: State = {
     return v === "neutral" || v === "solid" ? v : "tint";
   })(),
   linkCards: LS.get("linkCards") !== "off",
+  studioShortcut: LS.get("studioShortcut") !== "off",
   suggestions: {},
   lang: getLang(),
   palette: false,
@@ -748,6 +752,11 @@ export async function setPromptSuggestions(on: boolean) {
 export function setLinkCards(on: boolean) {
   LS.set("linkCards", on ? null : "off");
   setState({ linkCards: on });
+}
+
+export function setStudioShortcut(on: boolean) {
+  LS.set("studioShortcut", on ? null : "off");
+  setState({ studioShortcut: on });
 }
 
 export function setTheme(t: Theme) {
@@ -1470,6 +1479,7 @@ function noteLiveModels(evs: SessionEvent[]) {
 const SUMMARY_TYPES = new Set(["message/user", "message/assistant", "approval/asked", "session/meta"]);
 
 function applySessionEvent(ev: SessionEvent) {
+  observeTurnEnd(ev);
   // The stream can arrive before the clear response, or in another window.
   if (ev.type === "session/meta" && ev.data?.deleted && ev.data.replacedBy) {
     forgetSession(ev.session, undefined, ev.data.replacedBy);

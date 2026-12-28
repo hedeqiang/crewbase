@@ -733,6 +733,8 @@ interface CrewbaseDesktop {
   quit?: () => void;
   openExternal?: (url: string) => void;
   setBadge?: (n: number) => void;
+  setStudioBall?: (visible: boolean, reducedMotion: boolean) => Promise<boolean>;
+  onStudioOpen?: (fn: () => void) => () => void;
   /** Native folder chooser; resolves to "" when cancelled. */
   pickFolder?: (start?: string) => Promise<string>;
   /** closing the window keeps the app running (Settings › 通用) */

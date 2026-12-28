@@ -1,16 +1,9 @@
 import type { Group } from "three";
 import { Models, group, milk, lightOak, oak, pi, ink, gold } from "./models";
-import { plant, books, mug, lightStrip, slats } from "./room";
-import type { Zone } from "./layout";
-
-// x, floor height, z, heading. The desk and sofa builders use the same anchors as the actors.
-export const seats: Record<Zone, [number, number, number, number][]> = {
-  work: [[-2.48, .79, -1.58, 0], [2.48, .79, -1.58, 0], [-2.48, .79, 2.27, pi], [2.48, .79, 2.27, pi]],
-  coffee: [[-7.54, .216, -3.63, .58], [-5.67, .216, -4.17, -.29]],
-  rest: [[8.15, .87, -5.16, .13], [9.87, .87, -5.16, -.25]],
-  gym: [[7.114, .159, 4.51, .26], [5.233, .159, 4.51, .26]],
-  play: [[-6.918, .57, 4.283, .63], [-5.41, .57, 3.48, .2]],
-};
+import { plant, mug, lightStrip, slats } from "./room";
+import { benchX, deskPitch, seats, wingOffset, type Occupant } from "./layout";
+import { decals, display, personalItems } from "./deskArt";
+import { meeting, studio, garden, reception } from "./spaces";
 
 function platform(m: Models, room: Group, x: number) {
   const deck = group(room, x, 0, -4.72);
@@ -54,19 +47,19 @@ function cafe(m: Models, room: Group) {
   }
   // Espresso maker with lever, two bean hoppers and a stack of saucers.
   const machine = group(g, -.97, 1.39, .64);
-  m.box(machine, ink, 0, .43, -.15, 1.49, .84, .56, .09);
+  m.box(machine, ink, 0, .53, -.15, 1.49, 1.04, .56, .09);
   m.box(machine, ink, 0, .065, .1, 1.5, .13, .91, .045);
-  m.box(machine, "#a7bec1", 0, .76, .1, 1.54, .44, .93, .07);
+  m.box(machine, "#a7bec1", 0, .96, .1, 1.54, .44, .93, .07);
   for (const x of [-.38, .38]) {
-    m.tube(machine, "#714531", x, 1.17, 0, .249, .41, .18);
-    m.tube(machine, ink, x, 1.38, 0, .254, .07);
-    m.ball(machine, ink, x, .76, .567, .108, .108, .034);
-    m.tube(machine, ink, x, .48, .38, .13, .14);
-    m.box(machine, ink, x + .16, .475, .48, .42, .06, .077, .026).rotation.y = -.38;
-    mug(m, machine, x, .13, .335, milk);
+    m.tube(machine, "#714531", x, 1.31, 0, .249, .28, .18);
+    m.tube(machine, ink, x, 1.46, 0, .254, .07);
+    m.ball(machine, ink, x, .96, .567, .108, .108, .034);
+    m.tube(machine, ink, x, .68, .38, .13, .14);
+    m.box(machine, ink, x + .16, .675, .48, .42, .06, .077, .026).rotation.y = -.38;
+    if (x < 0) mug(m, machine, x, .13, .335, milk);
   }
-  for (let i = 0; i < 3; i++) m.tube(g, milk, .49, 1.42 + i * .07, .79, .27, .065);
-  mug(m, g, .49, 1.6, .79, gold);
+  for (let i = 0; i < 3; i++) m.tube(g, milk, .96, 1.42 + i * .07, .79, .27, .065);
+  mug(m, g, .96, 1.6, .79, gold);
   plant(m, g, 1.79, 1.39, .7, .63, "#cb9158");
   const island = group(room, -9.55, .214, -3.48);
   m.tube(island, ink, 0, .06, 0, .51, .1);
@@ -165,7 +158,8 @@ function arcade(m: Models, room: Group) {
   m.tube(machine, ink, -.41, 1.32, .87, .035, .26);
   m.ball(machine, "#fe4353", -.41, 1.49, .87, .112);
   for (const x of [.19, .46]) m.tube(machine, x > .3 ? gold : "#ff5767", x, 1.23, .864, .102, .08);
-  for (const [x, , z] of seats.play) {
+  for (const [sx, , sz] of seats.play) {
+    const x = sx + 2.9 + wingOffset, z = sz - 2.04;
     m.shade(room, x, z, 1.9, 1.9, .067);
     m.tube(room, gold, x, .179, z, .653, .221);
     m.tube(room, "#ce8854", x, .41, z, .747, .406);
@@ -218,26 +212,29 @@ function gym(m: Models, room: Group) {
 }
 
 function desks(m: Models, room: Group) {
+  for (const side of [-1, 1]) {
+    const table = group(room, side * benchX, 0, 1.05);
+    const width = deskPitch * 3;
+    m.shade(table, 0, 0, width + 2.6, 5.15, .017, .33);
+    for (const x of [-1.41, -.5, .5, 1.41]) {
+      m.box(table, oak, x * deskPitch, .59, 0, .16, 1.19, 2.46, .052);
+      m.box(table, gold, x * deskPitch, .124, 0, .18, .092, 2.48);
+      m.shade(table, x * deskPitch, 0, .95, 3.6, .026, .34);
+    }
+    m.box(table, oak, 0, 1.131, 0, width, .221, 2.69, .063);
+    m.box(table, gold, 0, 1.2, 0, width, .044, 2.7);
+    m.box(table, "#edba86", 0, 1.251, 0, width, .076, 2.7, .035);
+  }
+  const displays: ReturnType<typeof display>[] = [];
+  const mats = ["#c6d9ea", "#eadad4", "#f2e1c1", "#cae0d7", "#d5e3ca", "#dcd8e3"];
+  const keys = ["#5297be", "#da8464", "#e3a753", "#378877", "#80a770", "#927dba"];
   for (const [i, [x, , z, angle]] of seats.work.entries()) {
     const desk = group(room, x, 0, z, angle);
-    const rear = i < 2;
-    const fabric = "#23655b";
-    if (rear) {
-      const table = group(desk, 0, 0, 1.923);
-      m.shade(table, 0, 0, 5.38, 4.63, .017, .34);
-      for (const k of [-1, 1]) {
-        m.box(table, oak, k * 1.44, .59, 0, .5, 1.19, 2.21, .064);
-        m.box(table, gold, k * 1.44, .124, 0, .523, .092, 2.24);
-        m.shade(table, k * 1.44, 0, 1.413, 3.505, .026, .385);
-      }
-      m.box(table, oak, 0, 1.131, 0, 3.69, .221, 2.59, .063);
-      m.box(table, gold, 0, 1.2, 0, 3.7, .044, 2.6);
-      m.box(table, "#cc9362", 0, 1.251, 0, 3.7, .076, 2.6, .035);
-      m.box(table, "#f4e0ba", 0, 1.292, .05, 2.283, .012, 2.22);
-      plant(m, table, 1.429, 1.291, -.736, .46, "#e3c187");
-      if (i === 0) books(m, table, -1.651, 1.291, .628);
-      mug(m, table, 1.44, 1.291, .693, milk);
-    }
+    const rear = angle === 0;
+    const theme = (i + (rear ? 0 : 1)) % mats.length;
+    m.box(desk, mats[theme], 0, 1.298, 1.311, 1.989, .018, 1.252, .009);
+    m.box(desk, keys[theme], -.872, 1.309, .753, .164, .005, .051);
+    const fabric = i % 4 < 2 ? "#344961" : "#296962";
     const chair = group(desk);
     m.shade(chair, 0, 0, 2, 2);
     for (let k = 0; k < 5; k++) {
@@ -251,44 +248,44 @@ function desks(m: Models, room: Group) {
     m.box(chair, gold, 0, .932, -.575, .091, .59, .081, .024).rotation.x = -.12;
     for (const k of [-1, 1]) m.box(chair, ink, k * .55, .93, 0, .096, .113, .62, .044);
     chair.scale.y = 1.126;
-    const pc = group(desk, rear ? -.22 : .22, 1.294, 1.814, pi + .085);
+    const pc = group(desk, 0, 1.307, rear ? 1.493 : 1.803, pi);
     m.box(pc, "#9ba9ba", 0, .032, 0, .68, .064, .39, .031);
     m.box(pc, "#91a3b3", 0, .223, -.055, .14, .42, .095);
-    const monitorHeight = .666;
-    m.box(pc, rear ? "#687794" : ink, 0, monitorHeight, 0, 1.455, .938, .122, .06);
-
-    m.art(pc, i % 2 ? "design" : "code", 0, monitorHeight + .008, .065, 1.34, .8, (c, w, h) => {
-      c.fillStyle = "#16233f";
-      c.fillRect(0, 0, w, h);
-      c.fillStyle = "#354566";
-      c.fillRect(0, 0, w, 47);
-      c.fillRect(0, 0, 102, h);
-      for (let row = 0; row < 10; row++) {
-        c.fillStyle = ["#78dfbd", "#ffb265", "#7f95f9", "#ffaab6"][row % 4];
-        c.fillRect(137 + row % 4 * 33, 76 + row * 36, 120 + row * 97 % 263, 17);
-        c.fillRect(22, 76 + row * 36, 51, 15);
-      }
-      if (i % 2) {
-        c.fillStyle = "#8183ff";
-        c.fillRect(453, 125, 206, 231);
-        c.fillStyle = "#ffc076";
-        c.beginPath();
-        c.arc(590, 217, 84, 0, pi * 2);
-        c.fill();
-      }
-    });
-    m.box(desk, "#778599", 0, 1.305, .93, .904, .06, .327, .025);
-    for (let k = -4; k <= 4; k++) for (const j of [-1, 0, 1]) m.box(desk, milk, k * .096, 1.341, .93 + j * .095, .079, .029, .078);
-    m.ball(desk, milk, -.707, 1.325, .95, .105, .074, .132);
+    const panel = group(pc, 0, .666, 0);
+    panel.rotation.x = -.081;
+    m.box(panel, rear ? "#526481" : ink, 0, 0, 0, 1.455, .938, .122, .06);
+    displays.push(display(m, panel, i));
+    if (rear) decals(m, panel, i);
+    m.box(desk, "#627586", 0, 1.338, .93, .904, .06, .327, .025);
+    for (let k = -4; k <= 4; k++) for (const j of [-1, 0, 1]) {
+      const color = (k === 4 && j === 1) || (k === -4 && j < 1) ? keys[theme] : milk;
+      m.box(desk, color, k * .096, 1.373, .93 + j * .095, .079, .029, .078);
+    }
+    const mouse = i === 8 ? .697 : -.697;
+    m.ball(desk, milk, mouse, 1.36, .95, .105, .074, .132);
+    m.ball(desk, keys[theme], mouse, 1.431, .986, .019, .015, .042);
+    personalItems(m, desk, i);
   }
+  return (time: number, occupants: ReadonlyMap<number, Occupant>, sleeping?: ReadonlySet<number>) => {
+    displays.forEach((update, seat) => update(time, occupants.get(seat), sleeping?.has(seat)));
+  };
 }
 
 export function furnish(m: Models, room: Group) {
-  cafe(m, room);
-  lounge(m, room);
-  arcade(m, room);
-  gym(m, room);
-  desks(m, room);
-  plant(m, room, -10.34, 0, -.734, 1.57, "#d3b58e");
-  plant(m, room, 10.58, 0, -.27, 1.14, "#bf8348");
+  cafe(m, group(room, -2.9 - wingOffset, 0, -2.04));
+  lounge(m, group(room, 2.9 + wingOffset, 0, -2.04));
+  arcade(m, group(room, -2.9 - wingOffset, 0, 2.04));
+  gym(m, group(room, 2.9 + wingOffset, 0, 2.04));
+  const screens = desks(m, room);
+  const lunchTable = meeting(m, room);
+  // Independent partitions can be cut away when looking into the rooms behind.
+  const acoustic = group(room), trellis = group(room);
+  studio(m, room, acoustic);
+  garden(m, room, trellis);
+  acoustic.removeFromParent();
+  trellis.removeFromParent();
+  m.batch(acoustic);
+  m.batch(trellis);
+  reception(m, room);
+  return { acoustic, trellis, screens, lunchTable };
 }

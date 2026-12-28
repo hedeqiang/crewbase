@@ -11,7 +11,7 @@ import { API, desktop, type DesktopPermission, type DesktopUpdateState, type Upd
 import { getLang, t, type Key, type Lang } from "../../i18n";
 import { isComposing } from "../../ime";
 import { ago, modeLabel } from "../../format";
-import { type Bubbles, type Theme, setTheme, setBubbles, setLang, setLinkCards, setPromptSuggestions, setState, toast, toastError, useStore } from "../../store";
+import { type Bubbles, type Theme, setTheme, setBubbles, setLang, setLinkCards, setStudioShortcut, setPromptSuggestions, setState, toast, toastError, useStore } from "../../store";
 import { shortPath } from "../Conversation";
 import { askNotify, notifyPermission, notifySupported } from "../../companion";
 import { Markdown } from "../Markdown";
@@ -171,6 +171,7 @@ function NotifyHere() {
 export function General() {
   const manage = useStore((s) => s.tier === "desktop");
   const theme = useStore((s) => s.theme);
+  const studioShortcut = useStore((s) => s.studioShortcut);
   const lang = useStore((s) => s.lang);
   const connected = useStore((s) => s.connected);
   return (
@@ -186,6 +187,11 @@ export function General() {
             <BubbleSeg />
           </Row>
           <LinkCardsRow />
+          {manage && (
+            <Row title={t("set.studioShortcut")} desc={t("set.studioShortcutDesc")}>
+              <Switch checked={studioShortcut} aria-label={t("set.studioShortcut")} onToggle={() => setStudioShortcut(!studioShortcut)} />
+            </Row>
+          )}
           {manage && <SuggestRow />}
           <Row title={t("set.language")} desc={t("set.languageDesc")}>
             <span className="ssel">

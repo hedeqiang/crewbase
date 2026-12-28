@@ -1,4 +1,6 @@
 import type { Group } from "three";
+import type { Light } from "./life";
+import { wingOffset } from "./layout";
 import { Models, group, milk, oak, pi, ink, gold, leaf } from "./models";
 
 export function plant(m: Models, room: Group, x: number, y: number, z: number, size: number, pot = milk) {
@@ -24,62 +26,84 @@ export function mug(m: Models, g: Group, x: number, y: number, z: number, color:
   m.ring(g, color, x + .16, y + .14, z, .078, .028);
 }
 
-// A continuous city panorama, lit windows at dusk and blue haze in the distance.
-function skyline(c: CanvasRenderingContext2D, width: number, h: number, night: boolean) {
-  // Keep the building proportions consistent across wide and narrow glazing.
+// The same shore through the three windows. Only the light changes with the hour.
+function lakeside(c: CanvasRenderingContext2D, width: number, height: number, frame: number, light: Light) {
   c.save();
-  c.scale(h / 770, h / 770);
-  width *= 770 / h;
-  h = 770;
-  const sky = c.createLinearGradient(0, 0, 0, h);
-  sky.addColorStop(0, night ? "#15204a" : "#81c6e1");
-  sky.addColorStop(.62, night ? "#c27980" : "#fdf3df");
-  c.fillStyle = sky;
-  c.fillRect(0, 0, width, h);
-  let seed = 191;
+  c.scale(height / 770, height / 770);
+  width *= 770 / height;
+  const night = light === "night", dusk = light === "sunset";
+  const colors = night ? ["#101e46", "#737fa8", "#536389", "#324563", "#233650", "#182e43", "#10293c"]
+    : dusk ? ["#988cb8", "#ffe5a8", "#e0a491", "#996c82", "#634e68", "#80546a", "#553e54"]
+    : ["#79c6e6", "#fff9da", "#a0c5c8", "#6b9fa0", "#458281", "#709f6a", "#386c5c"];
+  let seed = 523 + frame * 101;
   const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  c.fillStyle = night ? "#ffeaad" : "#ffffff8a";
-  for (let i = 0; i < 100; i++) c.fillRect(rand() * width, rand() * h * .52, night ? 3 : 38, 2);
-  for (let layer = 0; layer < 3; layer++) {
-    for (let x = -10; x < width;) {
-      const w = 42 + Math.floor(rand() * 113);
-      const y = h * (.22 + layer * .145 + rand() * .32);
-      c.fillStyle = (night ? ["#665779", "#383862", "#202644"] : ["#ccdde0", "#aecdd9", "#7bacbe"])[layer];
-      if (rand() > .6) {
-        c.fillRect(x + w * .12, y - 21, w * .7, 24);
-        c.fillRect(x + w * .48, y - 82, 4, 81);
-      }
-      c.fillRect(x, y, w, h);
-      c.fillStyle = "#14325021";
-      c.fillRect(x, y, w * .19, h);
-      for (let col = 0; col < w * .76 - 14; col += 15) for (let row = y + 13; row < h; row += 20) {
-        c.fillStyle = night ? (rand() > .59 ? "#ffcf83" : "#eabb8117") : "#ffffff63";
-        c.fillRect(x + w * .22 + col, row, 8, 11);
-      }
-      x += w + 4;
+  const sky = c.createLinearGradient(0, 0, 0, 770);
+  sky.addColorStop(0, colors[0]);
+  sky.addColorStop(.55, colors[1]);
+  sky.addColorStop(.58, colors[2]);
+  sky.addColorStop(1, colors[3]);
+  c.fillStyle = sky;
+  c.fillRect(0, 0, width, 770);
+  const disc = (x: number, y: number, r: number) => {
+    c.beginPath();
+    c.arc(x, y, r, 0, pi * 2);
+    c.fill();
+  };
+  c.fillStyle = "#fffde39e";
+  for (let i = 0; i < 58; i++) {
+    const x = width * rand(), y = 338 * rand();
+    if (night) disc(x, y, 1 + i % 3);
+    else if (i % 4 === 0) c.fillRect(x, y, 69 + i, i % 9 + 2);
+  }
+  if (frame === 1) {
+    c.fillStyle = night ? "#fffad8" : "#fff8d2";
+    c.shadowBlur = 50;
+    c.shadowColor = "#fff3b5";
+    disc(width * .62, dusk ? 293 : 186, night ? 44 : 53);
+    c.shadowBlur = 0;
+  }
+  for (let j = 0; j < 3; j++) {
+    c.fillStyle = colors[2 + j];
+    c.beginPath();
+    c.moveTo(0, 449);
+    for (let x = 0; x <= width + 9; x += 9) {
+      const t = x / 83 + frame + j * 2;
+      c.lineTo(x, 312 + j * 51 + (56 - j * 21) * (Math.sin(t * .57) + .5 * Math.sin(t * 1.6)) - rand() * (j ? 13 : 4));
+    }
+    c.lineTo(width, 449); c.fill();
+  }
+  c.fillStyle = night ? "#ffd3a8b8" : "#fffbdd9c";
+  for (let i = 0; i < width / 5; i++) c.fillRect(width * rand(), 451 + rand() * 254, 4 + rand() * 42, rand() * 4);
+  for (let j = 0; j < 2; j++) {
+    c.fillStyle = colors[5 + j];
+    for (let x = 0; x < width + 60; x += 39) {
+      const y = 652 + j * 84 + 46 * Math.sin(x * .009 + frame * 1.8 + j);
+      disc(x, y, 44 + rand() * 55);
+      c.fillRect(x - 36, y, 74, 770 - y);
     }
   }
-  c.fillStyle = "#ffffff20";
-  for (const x of [0, 840, 1550]) {
+  c.fillStyle = "#ffffff1e";
+  for (let x = 248; x < width + 530; x += 811) {
     c.beginPath();
-    c.moveTo(x, 0); c.lineTo(x + 270, 0); c.lineTo(x - 260, h); c.lineTo(x - 530, h);
+    c.moveTo(x, 0); c.lineTo(x + 201, 0); c.lineTo(x - 326, 770); c.lineTo(x - 527, 770);
     c.fill();
   }
   c.restore();
 }
 
-function windows(m: Models, g: Group, w: number, panes: number) {
-  const views = [false, true].map((night) => m.art(g, "sky" + w + night, 0, 2.63, .04, w, 5.25,
-    (c, width, height) => skyline(c, width, height, night)));
+function windows(m: Models, g: Group, w: number, panes: number, frame = 0) {
+  const views = (["day", "sunset", "night"] as const).map(light => ({
+    light, sky: m.art(g, "sky" + frame + light, 0, 2.63, .04, w, 5.25,
+      (c, width, height) => lakeside(c, width, height, frame, light)),
+  }));
   for (let i = 0; i <= panes; i++) {
     m.box(g, "#423a32", (i / panes - .5) * w, 2.67, .118, .086, 5.31, .15);
     m.box(g, gold, (i / panes - .5) * w + .035, 2.67, .196, .018, 5.31, .016);
   }
   for (const y of [.17, 4.42, 5.21]) m.box(g, ink, 0, y, .119, w + .07, .091, .17);
   m.box(g, oak, 0, .129, .144, w + .02, .25, .387);
-  return (night: boolean) => {
-    views[0].visible = !night;
-    views[1].visible = night;
+  return (current: Light) => {
+    for (const { sky, light } of views) sky.visible = light === current;
   };
 }
 
@@ -104,7 +128,7 @@ export function slats(m: Models, g: Group, w: number, h: number, pitch: number) 
 }
 
 function sign(m: Models, room: Group) {
-  const g = group(room, 0, 0, -6.9);
+  const g = group(room, 2.26, 0, -8.94);
   m.box(g, "#164d46", 0, 2.62, .07, 5.64, 5.25, .27);
   for (const k of [-1, 1]) {
     m.box(g, gold, k * 2.72, 2.62, .234, .052, 5.25, .08);
@@ -136,53 +160,58 @@ function sign(m: Models, room: Group) {
   m.box(g, "#183e3e", 0, .427, .54, 5.65, .82, 1.08, .049);
   lightStrip(m, g, 0, .17, 1.09, 5.53);
   m.box(g, gold, 0, .85, .54, 5.68, .047, 1.1);
-  for (const x of [-2.035, 2.035]) plant(m, g, x, .88, .64, .489, "#dad3ba");
+  plant(m, g, 2.035, .88, .64, .489, "#dad3ba");
 }
 
-// A continuous, low-contrast vein pattern between the travertine tile seams.
-function stone(c: CanvasRenderingContext2D, w: number, h: number) {
-  for (let i = 0; i < 26; i++) {
-    const x = i * 373 % (w + h) - h;
-    c.strokeStyle = i % 2 ? "#92704e0b" : "#ffffff13";
-    c.lineWidth = 1 + i % 4;
-    c.beginPath();
-    for (let y = 0; y < h; y += 3) {
-      const drift = Math.sin(y * .019 + i) * 13 + Math.sin(y * .056) * 5 + Math.sin(y * .416) * 2;
-      c.lineTo(x + drift + (.91 + Math.cos(i) * .18) * y, y);
+// Stagger the joints so the grain runs the length of each oak plank.
+function parquet(c: CanvasRenderingContext2D, w: number, h: number) {
+  const step = h / 40, plank = w / 7;
+  let seed = 187;
+  const rand = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  c.fillStyle = "#b88861";
+  c.fillRect(0, 0, w, h);
+  for (let row = 0; row < 40; row++) {
+    for (let j = -1; j < 7; j++) {
+      const x = (j + row % 3 * .333) * plank, y = row * step;
+      c.fillStyle = ["#efcfac", "#eccaa8", "#f2d8b7", "#eed0af", "#eed5b4"][Math.floor(rand() * 5)];
+      c.fillRect(x, y, plank - 1, step - 1);
+      for (let n = 0; n < 27; n++) {
+        c.strokeStyle = n % 2 ? "#92572b13" : "#fffdf428";
+        c.beginPath();
+        const yy = y + rand() * step;
+        c.moveTo(x, yy);
+        c.bezierCurveTo(x + rand() * plank, yy + rand() * 5, x + plank * .6, yy - rand() * 9, x + plank, yy);
+        c.stroke();
+      }
     }
-    c.stroke();
   }
 }
 
 export function buildRoom(m: Models, room: Group) {
-  m.shade(room, 0, .71, 34, 21, -1.04, .31);
-  for (const x of [-7.8, 7.8]) m.shade(room, x, .31, 16.7, 20, -.988, .265);
-  m.box(room, "#233836", -.1, -.583, -.1, 23.22, .64, 14.43, .18);
-  m.box(room, gold, -.1, -.391, -.1, 23.23, .083, 14.43, .038);
-  m.box(room, "#dfc9a8", -.1, -.165, -.1, 23.25, .289, 14.45, .069);
-  for (let i = 0; i < 10; i++) for (let j = 0; j < 6; j++) {
-    m.box(room, ["#ede1d1", "#eee3d5", "#ecdfcd", "#efe3d2"][(i + j * 11) % 4],
-      (i - 4.5) * 2.28, -.047, (j - 2.5) * 14 / 6, 2.269, .094, 14 / 6 - .012);
-  }
-  m.art(room, "stone", 0, .003, 0, 22.8, 14, stone).rotation.x = -pi / 2;
-  for (const k of [-1, 1]) {
-    m.box(room, gold, k * 11.13, .007, 0, .036, .01, 13.49);
-    m.box(room, gold, 0, .007, k * 6.74, 22.27, .01, .038);
-  }
-  for (const wall of [group(room, -.1, 0, -7.14), group(room, -11.54, 0, 0, pi / 2)]) {
-    const w = wall.position.z ? 23.1 : 14.03;
-    m.box(wall, ink, 0, 2.64, 0, w, 5.38, .28, .043);
-    m.box(wall, oak, 0, 5.32, .039, w, .195, .43, .023);
+  m.shade(room, 0, .71, 45, 29, -1.06, .34);
+  for (const x of [-9.2, 9.2]) m.shade(room, x, .35, 22, 28, -.988, .39);
+  m.box(room, "#243e45", -.1, -.581, -.1, 29.08 + wingOffset * 2, .67, 18.54, .19);
+  m.box(room, "#c6955a", -.1, -.49, -.1, 29.1 + wingOffset * 2, .107, 18.56, .046);
+  m.box(room, "#edcba3", -.1, -.146, -.1, 29.11 + wingOffset * 2, .29, 18.55, .067);
+  m.box(room, "#eed1b5", 0, -.047, 0, 28.63 + wingOffset * 2, .094, 18.1);
+  const floor = m.art(room, "stone", 0, .002, 0, 28.63 + wingOffset * 2, 18.1, parquet);
+  floor.rotation.x = -pi / 2;
+  // Use the wood as a lit floor so that sunlight and moving actors cast shadows onto it.
+  m.surface(floor);
+  for (const wall of [group(room, -.1, 0, -9.18), group(room, -14.44 - wingOffset, 0, 0, pi / 2)]) {
+    const w = wall.position.z ? 28.9 + wingOffset * 2 : 18.26;
+    m.box(wall, "#39484d", 0, 2.64, 0, w, 5.38, .28, .043);
+    m.box(wall, "#705041", 0, 5.32, .039, w, .195, .43, .023);
     m.box(wall, gold, 0, 5.224, .221, w, .046, .093);
     lightStrip(m, wall, 0, 5.194, .277, w);
   }
-  const skies = [windows(m, group(room, -11.4, 0, 0, pi / 2), 13.98, 6)];
+  const skies = [windows(m, group(room, -14.3 - wingOffset, 0, 0, pi / 2), 18.1, 8)];
   for (const k of [-1, 1]) {
-    skies.push(windows(m, group(room, 4.76 * k, 0, -6.99), 3.18, 2));
-    slats(m, group(room, 8.85 * k, 0, -6.974), 5.07, 5.23, .16);
-    plant(m, room, 4.03 * k, 0, -5.829, 1.113, "#e0c29a");
+    skies.push(windows(m, group(room, (7.06 + wingOffset / 2) * k, 0, -9.03), 4.37 + wingOffset, 4, k));
+    slats(m, group(room, (11.75 + wingOffset) * k, 0, -9.014), 5.07, 5.23, .16);
+    plant(m, room, (6.93 + wingOffset) * k, 0, -7.87, 1.22, "#e0c29a");
   }
-  for (let i = 0; i < 10; i++) m.shade(room, i * 2.26 - 10.1, -6.86, 5.38, 2.8, .013);
+  for (let i = 0; i < 15; i++) m.shade(room, i * 2.16 - 15.12, -8.9, 5.38, 2.8, .013);
   sign(m, room);
   return skies;
 }

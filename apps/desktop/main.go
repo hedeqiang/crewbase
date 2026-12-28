@@ -52,6 +52,7 @@ const (
 type shell struct {
 	machineCtx     context.Context
 	machineWindows map[Machine]*mygo.Window // UI thread only
+	ball           *studioBall              // UI thread only, a non-activating child of the main window
 	panelTerm      *ui.Signal[*panelTerminal]
 	documentWindow *mygo.Window // UI thread only, modal to the workbench
 	prefs          *prefs

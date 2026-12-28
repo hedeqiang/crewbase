@@ -27,6 +27,7 @@ import { useUpdateNotesOpen } from "./updates";
 const Panel = lazyRetry(() => import("./components/Panel").then((m) => ({ default: m.Panel })));
 const Settings = lazyRetry(() => import("./components/Settings").then((m) => ({ default: m.Settings })));
 const Desk = lazyRetry(() => import("./components/Desk").then((m) => ({ default: m.Desk })));
+const StudioBall = lazyRetry(() => import("./components/StudioBall"));
 const AddProviderDialog = lazyRetry(() => import("./components/settings/AddProvider").then((m) => ({ default: m.AddProviderDialog })));
 const NewAgent = lazyRetry(() => import("./components/NewAgent").then((m) => ({ default: m.NewAgent })));
 const Palette = lazyRetry(() => import("./components/Palette").then((m) => ({ default: m.Palette })));
@@ -124,6 +125,8 @@ function Shell() {
   const onTemplate = useCallback((d: Partial<Draft>) => setDraft({ ...emptyDraft(), ...d }), []);
   const showPanel = view === "chat" && panelOpen && hasAgent;
   const showList = listOpen && view !== "settings";
+  const studioBall = useStore((s) => s.tier === "desktop" && s.studioShortcut && s.routed && !s.palette &&
+    s.view !== "settings" && s.view !== "newAgent" && !(s.view === "desk" && s.desk === "office"));
   const { n: needs } = useNeedsYou();
 
   // Back first closes what is open on top (a dialog, ⌘K, an overlay), like
@@ -289,6 +292,7 @@ function Shell() {
           </>
         )}
       </div>
+      {studioBall && <Suspense fallback={null}><StudioBall /></Suspense>}
       <LazyPalette />
       <ConnectModel />
       <LazyNewChannel />

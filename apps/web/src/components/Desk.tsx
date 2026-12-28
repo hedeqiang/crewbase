@@ -14,7 +14,11 @@ import { ListToggle } from "./Header";
 import { MemoryPage } from "./Memory";
 import { AchievementsPage } from "./Achievements";
 
-const OfficePage = lazyRetry(() => import("./office/OfficePage"));
+// Fetch the renderer and the React controls together, only when the studio opens.
+const OfficePage = lazyRetry(async () => {
+  const [{ default: Studio }, { createStage }] = await Promise.all([import("./office/OfficePage"), import("./office/stage")]);
+  return { default: () => <Studio createStage={createStage} /> };
+});
 
 /** 工作台: the pages used every day (文档库, 自动化, 记忆), in the main
  *  column beside the conversation list instead of inside settings. */

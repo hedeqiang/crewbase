@@ -42,7 +42,8 @@ export class Models {
   }
 
   box(parent: T.Object3D, color: string, x: number, y: number, z: number, w: number, h: number, d: number, radius = 0) {
-    const shape = radius ? this.shape([w, h, d, radius].join(), () => new RoundedBoxGeometry(w, h, d, radius >= .13 ? 3 : 1, radius))
+    const segments = radius < .13 ? 1 : 3;
+    const shape = radius ? this.shape([w, h, d, radius].join(), () => new RoundedBoxGeometry(w, h, d, segments, radius))
       : this.shape("cube", () => new T.BoxGeometry());
     const mesh = this.add(parent, shape, color, x, y, z);
     if (!radius) mesh.scale.set(w, h, d);
@@ -50,20 +51,23 @@ export class Models {
   }
 
   ball(parent: T.Object3D, color: string, x: number, y: number, z: number, rx: number, ry = rx, rz = rx) {
-    const mesh = this.add(parent, this.shape("sphere", () => new T.SphereGeometry(1, 24, 16)), color, x, y, z);
+    const shape = this.shape("sphere", () => new T.SphereGeometry(1, 16, 12));
+    const mesh = this.add(parent, shape, color, x, y, z);
     mesh.scale.set(rx, ry, rz);
     return mesh;
   }
 
   tube(parent: T.Object3D, color: string, x: number, y: number, z: number, r: number, h: number, base = r) {
     const ratio = base / r;
-    const mesh = this.add(parent, this.shape("tube" + ratio, () => new T.CylinderGeometry(1, ratio, 1, 32)), color, x, y, z);
+    const shape = this.shape("tube" + ratio, () => new T.CylinderGeometry(1, ratio, 1, 32));
+    const mesh = this.add(parent, shape, color, x, y, z);
     mesh.scale.set(r, h, r);
     return mesh;
   }
 
   ring(parent: T.Object3D, color: string, x: number, y: number, z: number, r: number, thickness: number) {
-    const shape = this.shape("ring" + r + "," + thickness, () => new T.TorusGeometry(r, thickness, 10, 40));
+    const shape = this.shape("ring" + r + "," + thickness,
+      () => new T.TorusGeometry(r, thickness, 10, 40));
     return this.add(parent, shape, color, x, y, z);
   }
 
@@ -87,6 +91,13 @@ export class Models {
     return mesh;
   }
 
+  surface(mesh: T.Mesh<T.BufferGeometry, T.Material>) {
+    const material = new T.MeshStandardMaterial({ map: (mesh.material as T.MeshBasicMaterial).map, roughness: .84 });
+    this.paints.set("floor", material);
+    mesh.material = material;
+    mesh.receiveShadow = true;
+  }
+
   shade(parent: T.Object3D, x: number, z: number, w: number, d: number, y = .012, strength = .28) {
     const mesh = this.art(parent, "shade" + strength, x, y, z, w, w, (ctx, size) => {
       const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
@@ -106,7 +117,7 @@ export class Models {
     room.updateMatrixWorld();
     const batches = new Map<T.BufferGeometry, T.Mesh<T.BufferGeometry, T.MeshStandardMaterial>[]>();
     room.traverse((obj) => {
-      if (!(obj instanceof T.Mesh) || !(obj.material instanceof T.MeshStandardMaterial)) return;
+      if (!(obj instanceof T.Mesh) || !(obj.material instanceof T.MeshStandardMaterial) || obj.material.map) return;
       if (!batches.has(obj.geometry)) batches.set(obj.geometry, []);
       batches.get(obj.geometry)!.push(obj);
     });

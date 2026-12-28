@@ -32,7 +32,8 @@ type prefs struct {
 	// BrowserProfile chooses "per-agent" (isolated per agent, default) or "shared".
 	BrowserProfile string `json:"browserProfile,omitempty"`
 	// OpenLinksIn chooses "builtin" (open chat links in side-panel browser, default) or "external".
-	OpenLinksIn string `json:"openLinksIn,omitempty"`
+	OpenLinksIn string      `json:"openLinksIn,omitempty"`
+	StudioDock  *studioDock `json:"studioDock,omitempty"`
 }
 
 func loadPrefs() *prefs {
