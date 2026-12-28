@@ -52,7 +52,7 @@ const (
 type shell struct {
 	machineCtx     context.Context
 	machineWindows map[Machine]*mygo.Window // UI thread only
-	ball           *studioBall              // UI thread only, a non-activating child of the main window
+	ball           *studioBall              // UI thread only, non-activating desktop panel
 	panelTerm      *ui.Signal[*panelTerminal]
 	documentWindow *mygo.Window // UI thread only, modal to the workbench
 	prefs          *prefs
@@ -122,7 +122,9 @@ func main() {
 		}
 	})
 	mygo.App.OnActivate(func(hasVisibleWindows bool) { // Dock icon click
-		if !hasVisibleWindows {
+		// The studio panel may be the only visible window.
+		win := s.window()
+		if !hasVisibleWindows || (win != nil && (!win.IsVisible() || win.IsMinimized())) {
 			s.showWindow()
 		}
 	})

@@ -2,7 +2,7 @@ import "../styles/30a-studio-ball.css";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { desktop } from "../api";
 import { t } from "../i18n";
-import { openDesk } from "../store";
+import { openDesk, useStore } from "../store";
 import { dockAt, readDock, type Dock, type Point } from "../lib/studioBall";
 
 const storageKey = "crewbase.studioBallPosition";
@@ -16,6 +16,10 @@ export default function StudioBall() {
   const bridge = desktop();
   const native = bridge?.platform === "darwin" && bridge.setStudioBall && bridge.onStudioOpen;
   const [fallback, setFallback] = useState(false);
+  // The native panel can be on a different display and stays available to
+  // restore the workbench. Only the in-page button follows the current view.
+  const inline = useStore(s => !s.palette && s.view !== "settings" &&
+    s.view !== "newAgent" && !(s.view === "desk" && s.desk === "office"));
   useEffect(() => {
     if (!native || !bridge?.setStudioBall) return;
     const setVisible = bridge.setStudioBall;
@@ -41,7 +45,7 @@ export default function StudioBall() {
       hide();
     };
   }, [native, bridge]);
-  return !native || fallback ? <WebBall /> : null;
+  return inline && (!native || fallback) ? <WebBall /> : null;
 }
 
 type Drag = { id: number; start: Point; origin: Point; moved: boolean };

@@ -125,8 +125,7 @@ function Shell() {
   const onTemplate = useCallback((d: Partial<Draft>) => setDraft({ ...emptyDraft(), ...d }), []);
   const showPanel = view === "chat" && panelOpen && hasAgent;
   const showList = listOpen && view !== "settings";
-  const studioBall = useStore((s) => s.tier === "desktop" && s.studioShortcut && s.routed && !s.palette &&
-    s.view !== "settings" && s.view !== "newAgent" && !(s.view === "desk" && s.desk === "office"));
+  const studioBall = useStore((s) => s.tier === "desktop" && s.studioShortcut && s.routed);
   const { n: needs } = useNeedsYou();
 
   // Back first closes what is open on top (a dialog, ⌘K, an overlay), like

@@ -396,6 +396,7 @@ export default [
   ["set.bubbles", "气泡颜色", "Bubble colour"],
   ["set.bubblesDesc", "只有你发的消息显示气泡，默认使用 Agent 或频道的浅色。", "Only your messages have bubbles. By default they use a light shade of the agent or channel colour."],
   ["set.studioShortcut", "工作室悬浮球", "Floating studio companion"],
+  ["set.studioShortcutMacDesc", "小黑球会悬浮在其他窗口上方，可拖到桌面任意位置。点击进入 Agent 工作室，关闭后仍可从命令面板打开。", "The ball floats above other windows. Drag it anywhere on your desktop or click it to open Agent Studio. When hidden, open the studio from the command palette."],
   ["set.studioShortcutDesc", "拖动小黑球调整位置，点击进入 Agent 工作室。关闭后仍可从命令面板打开。", "Drag the black ball to move it or click to enter Agent Studio. You can still open the studio from the command palette when hidden."],
   ["set.linkCards", "显示链接预览", "Show link previews"],
   ["set.suggest", "预测下一句", "Suggest next message"],

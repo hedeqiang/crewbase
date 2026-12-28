@@ -188,7 +188,7 @@ export function General() {
           </Row>
           <LinkCardsRow />
           {manage && (
-            <Row title={t("set.studioShortcut")} desc={t("set.studioShortcutDesc")}>
+            <Row title={t("set.studioShortcut")} desc={t(desktop()?.platform === "darwin" ? "set.studioShortcutMacDesc" : "set.studioShortcutDesc")}>
               <Switch checked={studioShortcut} aria-label={t("set.studioShortcut")} onToggle={() => setStudioShortcut(!studioShortcut)} />
             </Row>
           )}

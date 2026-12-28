@@ -23,35 +23,69 @@ const (
 type studioDock struct {
 	Left bool
 	Y    float64
+	// Older preferences and the initial placement have no DisplayID.
+	// A drag switches to coordinates relative to the display's work area.
+	DisplayID *int64  `json:",omitempty"`
+	X         float64 `json:",omitempty"`
 }
 
-// Keep the ball attached to the app, including while moving between displays.
-// A window flush with the screen edge has no room for an overhang.
-func ballLimits(parent mygo.Rectangle) (left, top, right, bottom int) {
-	left = parent.X - ballOverhang - ballMargin
-	right = parent.X + parent.Width - ballDiameter + ballOverhang - ballMargin
-	top = parent.Y + titleBarHeight + 4 - ballMargin
+func ballWorkArea(display mygo.Display) mygo.Rectangle {
+	if display.WorkArea.Width < ballWindow || display.WorkArea.Height < ballWindow {
+		return display.Bounds
+	}
+	return display.WorkArea
+}
+
+func dropBall(at mygo.Point, display mygo.Display) studioDock {
+	area := ballWorkArea(display)
+	fraction := func(offset, span int) float64 {
+		return min(1, max(0, float64(offset)/float64(max(1, span-ballWindow))))
+	}
+	return studioDock{
+		DisplayID: &display.ID,
+		X:         fraction(at.X-area.X, area.Width),
+		Y:         fraction(at.Y-area.Y, area.Height),
+	}
+}
+
+func (d studioDock) position(parent, area mygo.Rectangle) mygo.Point {
+	axis := func(start, length int, fraction float64) int {
+		return start + int(math.Round(float64(max(0, length-ballWindow))*min(1, max(0, fraction))))
+	}
+	if d.DisplayID != nil {
+		return mygo.Point{X: axis(area.X, area.Width, d.X), Y: axis(area.Y, area.Height, d.Y)}
+	}
+
+	// Until the first drag, sit on the workbench edge, clear of the composer.
+	x := parent.X + parent.Width - ballDiameter + ballOverhang - ballMargin
+	if d.Left {
+		x = parent.X - ballOverhang - ballMargin
+	}
+	top := parent.Y + titleBarHeight + 4 - ballMargin
 	floor := 20
 	if parent.Width < 1140 && parent.Height >= 500 {
-		// Leave room for the send button when the composer reaches the window edge.
 		floor = 136
 	}
-	bottom = parent.Y + parent.Height - floor - ballDiameter - ballMargin
-	return left, top, max(left, right), max(top, bottom)
-}
-
-func (d studioDock) position(parent, display mygo.Rectangle) mygo.Point {
-	left, top, right, bottom := ballLimits(parent)
-	x := right
-	if d.Left {
-		x = left
-	}
-	y := top + int(math.Round(float64(bottom-top)*min(1, max(0, d.Y))))
-	if display.Width >= ballWindow && display.Height >= ballWindow {
-		x = max(display.X, min(x, display.X+display.Width-ballWindow))
-		y = max(display.Y, min(y, display.Y+display.Height-ballWindow))
+	bottom := parent.Y + parent.Height - floor - ballDiameter - ballMargin
+	y := top + int(math.Round(float64(max(0, bottom-top))*min(1, max(0, d.Y))))
+	if area.Width >= ballWindow && area.Height >= ballWindow {
+		x = max(area.X, min(x, area.X+area.Width-ballWindow))
+		y = max(area.Y, min(y, area.Y+area.Height-ballWindow))
 	}
 	return mygo.Point{X: x, Y: y}
+}
+
+// Only the disk takes clicks. Its transparent corners and soft shadow let
+// presses through to the desktop or whatever window is underneath.
+func ballInputRegion() []mygo.Rectangle {
+	const radius = ballDiameter / 2
+	region := make([]mygo.Rectangle, 0, ballDiameter)
+	for y := 0; y < ballDiameter; y++ {
+		dy := float64(y) + .5 - radius
+		half := int(math.Round(math.Sqrt(radius*radius - dy*dy)))
+		region = append(region, mygo.Rectangle{X: ballWindow/2 - half, Y: ballMargin + y, Width: 2 * half, Height: 1})
+	}
+	return region
 }
 
 type ballFace struct {
@@ -59,19 +93,31 @@ type ballFace struct {
 	Shut bool
 }
 
-type studioBall struct {
-	parent, child                      *mygo.Window
-	dock                               studioDock
-	face                               *ui.Signal[ballFace]
-	save                               func(studioDock)
-	open                               func()
-	timer                              *time.Timer
-	visible, reduced, pressed, dragged bool
-	start, origin                      mygo.Point
+type ballDrag struct {
+	start, origin mygo.Point
+	moved         bool
 }
 
-// SetStudioBall is restricted to the trusted workbench. Other clients use the
-// in-page control. This is a child window, never a system-wide floating panel.
+// Keep the grab point under the cursor, including across display boundaries.
+// Once a drag starts, returning to the press position must not open the studio.
+func (d *ballDrag) move(cursor mygo.Point) mygo.Point {
+	dx, dy := cursor.X-d.start.X, cursor.Y-d.start.Y
+	d.moved = d.moved || dx*dx+dy*dy >= 25
+	return mygo.Point{X: d.origin.X + dx, Y: d.origin.Y + dy}
+}
+
+type studioBall struct {
+	parent, panel    *mygo.Window
+	dock             studioDock
+	face             *ui.Signal[ballFace]
+	save             func(studioDock)
+	open             func()
+	timer            *time.Timer
+	visible, reduced bool
+	drag             *ballDrag
+}
+
+// Only the trusted workbench can show the desktop panel.
 func (d Desktop) SetStudioBall(ctx context.Context, visible, reduced bool) bool {
 	if runtime.GOOS != "darwin" {
 		return false
@@ -96,6 +142,7 @@ func (d Desktop) SetStudioBall(ctx context.Context, visible, reduced bool) bool 
 			d.s.ball = newStudioBall(parent, dock, func(at studioDock) {
 				prefs.change(func() { prefs.StudioDock = &at })
 			}, func() {
+				d.s.showWindow()
 				if page := d.s.mainPage(); page != nil {
 					_ = studioOpenEvent.EmitPage(page, true)
 				}
@@ -111,25 +158,35 @@ func (d Desktop) SetStudioBall(ctx context.Context, visible, reduced bool) bool 
 
 func newStudioBall(parent *mygo.Window, dock studioDock, save func(studioDock), open func()) *studioBall {
 	b := &studioBall{parent: parent, dock: dock, save: save, open: open, face: ui.NewSignal(ballFace{})}
-	b.child = mygo.NewWindow(mygo.WindowOptions{
-		Parent: parent, Title: "Agent Studio", Width: ballWindow, Height: ballWindow, Hidden: true,
-		Frameless: true, Transparent: true, SkipTaskbar: true, DisableResize: true,
-		DisableMinimize: true, DisableMaximize: true, DisableShadow: true, DisableFocus: true,
+	b.panel = mygo.NewWindow(mygo.WindowOptions{
+		Panel: true, Title: "Agent Studio", Width: ballWindow, Height: ballWindow, Hidden: true,
+		Frameless: true, Transparent: true, DisableResize: true,
+		DisableShadow: true, DisableFocus: true,
 		Content: ui.View(b.draw),
 	})
-	parent.OnMove(b.place)
-	parent.OnResize(b.place)
-	parent.OnShow(func() {
-		if b.visible {
+	b.panel.SetInputRegion(ballInputRegion())
+	follow := func() {
+		if b.dock.DisplayID == nil {
 			b.place()
-			b.child.ShowInactive()
 		}
+	}
+	parent.OnMove(follow)
+	parent.OnResize(follow)
+	parent.OnShow(b.reveal)
+	parent.OnClosed(b.panel.Destroy)
+	off := mygo.Screen.OnDisplaysChanged(b.place)
+	b.panel.OnClosed(func() {
+		off()
+		b.visible = false
+		b.stopBlink()
 	})
-	b.child.OnClosed(func() { b.visible = false; b.stopBlink() })
 	return b
 }
 
 func (b *studioBall) draw() {
+	// Transparent clears the native window, but MyGo's root also paints a
+	// theme background unless the view explicitly opts out.
+	ui.Current().Root().Style(s.Background(s.Transparent))
 	ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 		ui.Row().Style(
 			s.Width(ballDiameter), s.Height(ballDiameter), s.Radius(ballDiameter/2),
@@ -140,12 +197,12 @@ func (b *studioBall) draw() {
 			s.PaddingBottom(func() float32 { return 6 - 2*b.face.Get().Y }),
 		).Role(ui.RoleButton).Label("Agent Studio").OnPointer(b.pointer).
 			OnHover(func(inside bool) {
-				if !inside && !b.pressed {
+				if !inside && b.drag == nil {
 					b.rest()
 				}
 			}).
 			OnPointerMove(func(x, y float32) {
-				if b.reduced || b.pressed {
+				if b.reduced || b.drag != nil {
 					return
 				}
 				b.face.Set(ballFace{X: (x - 26) / 5, Y: (y - 26) / 7})
@@ -165,7 +222,7 @@ func (b *studioBall) draw() {
 
 func (b *studioBall) rest() {
 	x := float32(-4)
-	if b.dock.Left {
+	if b.dock.Left || b.dock.DisplayID != nil && b.dock.X < .5 {
 		x = 4
 	}
 	b.face.Set(ballFace{X: x})
@@ -173,18 +230,26 @@ func (b *studioBall) rest() {
 
 func (b *studioBall) show(visible, reduced bool) {
 	b.visible, b.reduced = visible, reduced
-	b.pressed = false
+	b.drag = nil
 	b.stopBlink()
 	if !visible {
-		b.child.Hide()
+		b.panel.Hide()
+		return
+	}
+	// A login launch stays hidden until the workbench is shown the first time.
+	if b.parent.IsVisible() || b.panel.IsVisible() {
+		b.reveal()
+	}
+}
+
+func (b *studioBall) reveal() {
+	if !b.visible || b.drag != nil {
 		return
 	}
 	b.place()
-	b.child.Update(b.rest)
-	if b.parent.IsVisible() && !b.parent.IsMinimized() {
-		b.child.ShowInactive()
-	}
-	if !reduced {
+	b.panel.Update(b.rest)
+	b.panel.ShowInactive()
+	if !b.reduced && b.timer == nil {
 		b.blink(false)
 	}
 }
@@ -203,11 +268,11 @@ func (b *studioBall) blink(closed bool) {
 	}
 	var timer *time.Timer
 	timer = time.AfterFunc(delay, func() {
-		b.child.Update(func() {
+		b.panel.Update(func() {
 			if b.timer != timer || !b.visible || b.reduced {
 				return
 			}
-			if !b.pressed && b.child.IsVisible() {
+			if b.drag == nil && b.panel.IsVisible() {
 				face := b.face.Peek()
 				face.Shut = !closed
 				b.face.Set(face)
@@ -219,12 +284,21 @@ func (b *studioBall) blink(closed bool) {
 }
 
 func (b *studioBall) place() {
-	if !b.visible || b.pressed || b.parent.IsDestroyed() {
+	if !b.visible || b.drag != nil || b.parent.IsDestroyed() {
 		return
 	}
 	r := b.parent.Bounds()
-	at := b.dock.position(r, mygo.Screen.DisplayMatching(r).Bounds)
-	b.child.SetPosition(at.X, at.Y)
+	display := mygo.Screen.DisplayMatching(r)
+	if id := b.dock.DisplayID; id != nil {
+		for _, candidate := range mygo.Screen.Displays() {
+			if candidate.ID == *id {
+				display = candidate
+				break
+			}
+		}
+	}
+	at := b.dock.position(r, ballWorkArea(display))
+	b.panel.SetPosition(at.X, at.Y)
 }
 
 func (b *studioBall) pointer(e ui.PointerEvent) {
@@ -233,38 +307,36 @@ func (b *studioBall) pointer(e ui.PointerEvent) {
 	}
 	switch e.Kind {
 	case ui.PointerPress:
-		b.pressed, b.dragged = true, false
-		b.start = mygo.Screen.CursorScreenPoint()
-		b.origin.X, b.origin.Y = b.child.Position()
+		b.drag = &ballDrag{start: mygo.Screen.CursorScreenPoint()}
+		b.drag.origin.X, b.drag.origin.Y = b.panel.Position()
 		if !b.reduced {
 			b.face.Set(ballFace{Shut: true})
 		}
 	case ui.PointerMove:
-		if !b.pressed {
+		if b.drag == nil {
 			return
 		}
-		now := mygo.Screen.CursorScreenPoint()
-		dx, dy := now.X-b.start.X, now.Y-b.start.Y
-		if !b.dragged && dx*dx+dy*dy < 25 {
-			return
+		at := b.drag.move(mygo.Screen.CursorScreenPoint())
+		if b.drag.moved {
+			b.panel.SetPosition(at.X, at.Y)
 		}
-		b.dragged = true
-		left, top, right, bottom := ballLimits(b.parent.Bounds())
-		b.child.SetPosition(max(left, min(right, b.origin.X+dx)), max(top, min(bottom, b.origin.Y+dy)))
 	case ui.PointerRelease, ui.PointerCancel:
-		if !b.pressed {
+		drag := b.drag
+		if drag == nil {
 			return
 		}
-		b.pressed = false
-		if e.Kind == ui.PointerRelease && b.dragged {
-			x, y := b.child.Position()
-			left, top, right, bottom := ballLimits(b.parent.Bounds())
-			b.dock = studioDock{Left: x < (left+right)/2, Y: min(1, max(0, float64(y-top)/float64(max(1, bottom-top))))}
-			b.save(b.dock)
+		b.drag = nil
+		if e.Kind == ui.PointerRelease {
+			now := mygo.Screen.CursorScreenPoint()
+			at := drag.move(now)
+			if drag.moved {
+				b.dock = dropBall(at, mygo.Screen.DisplayNearestPoint(now))
+				b.save(b.dock)
+			}
 		}
 		b.place()
 		b.rest()
-		if e.Kind == ui.PointerRelease && !b.dragged {
+		if e.Kind == ui.PointerRelease && !drag.moved {
 			b.open()
 		}
 	}
