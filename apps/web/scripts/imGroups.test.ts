@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { groupIds, groupMembers, groupPatch, removeGroupPatch, unrestricted } from "../src/components/settings/imGroups.ts";
+import { hasPrivateChat, matchingOpenId, notificationTarget, groupIds, groupMembers, groupPatch, removeGroupPatch, unrestricted } from "../src/components/settings/imGroups.ts";
 
 const bot = {
   id: "lark", platform: "feishu", region: "intl", appId: "cli_1", channel: "oc_main",
@@ -41,4 +41,25 @@ test("legacy unrestricted bots retain configured groups when narrowing scope, br
   assert.equal(unrestricted(brief), false);
   assert.deepEqual(groupIds(brief), ["oc_main"]);
   assert.deepEqual(groupPatch(brief, "oc_new", []).allowChats, ["oc_main", "oc_new"]);
+});
+
+test("a personal bot never inherits group access or a group notification target", () => {
+  const personal = { ...bot, chatMode: "private" as const, channel: "", allowChats: [] };
+  assert.deepEqual(groupIds(personal), []);
+  assert.equal(unrestricted(personal), false);
+  assert.equal(hasPrivateChat(personal), true);
+  assert.equal(hasPrivateChat({ ...bot, chatMode: "groups" }), false);
+  assert.equal(hasPrivateChat({ ...bot, chatMode: "both" }), true);
+  assert.equal(notificationTarget("private"), "off");
+  assert.equal(notificationTarget("private", "group"), "off");
+  assert.equal(notificationTarget("both", "private"), "private");
+  assert.equal(notificationTarget("groups", "off"), "off");
+  assert.equal(notificationTarget("groups", "private"), "off");
+});
+
+test("CLI open_id is valid only for the same app and edition", () => {
+  const auth = { brand: "lark", configured: true, loggedIn: true, appId: "cli_1", openId: "ou_1" };
+  assert.equal(matchingOpenId(auth, "cli_1", "intl"), "ou_1");
+  assert.equal(matchingOpenId(auth, "cli_2", "intl"), undefined);
+  assert.equal(matchingOpenId(auth, "cli_1", "cn"), undefined);
 });

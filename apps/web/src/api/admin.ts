@@ -253,6 +253,11 @@ export interface ImRegion {
 }
 
 export interface ImGateway {
+  chatMode?: "private" | "groups" | "both";
+  notifyTarget?: "private" | "group" | "off";
+  botName?: string;
+  canPair?: boolean;
+  privateLink?: { id: string; user: string; at: string };
   briefRuns?: { day: string; metric: string; chat: string; state: string }[];
   deliveryIssues?: { reason?: string; waiting?: boolean; id: string; agent: string; chat: string; created: string; remaining: number }[];
   id: string;

@@ -357,3 +357,41 @@ func TestFeishuChats(t *testing.T) {
 		t.Fatalf("telegram: %+v", got)
 	}
 }
+
+func TestPrivateWithoutGroup(t *testing.T) {
+	cn, _ := fakeFeishu(t)
+	intl, _ := fakeFeishu(t)
+	withRegions(t, cn.URL, intl.URL)
+	s := imHost(t, t.TempDir(), nil, nil)
+	for _, region := range []string{"cn", "intl"} {
+		t.Run(region, func(t *testing.T) {
+			id := "dm-" + region
+			v, err := s.Save(id, imconfig.Input{Platform: "feishu", Region: region, ChatMode: "private", AppID: "cli_app", BotToken: "secret", Channel: "oc_group", AllowUsers: []string{"ou_x"}, AllowChats: []string{"oc_group"}})
+			if err != nil || v.Channel != "" || len(v.AllowChats)+len(v.AllowUsers) != 0 || !v.RelayReplies || v.Approvals || v.NotifyTarget != "off" || v.PrivateScope == "" {
+				t.Fatal(v, err)
+			}
+			v2, err := s.Save(id, imconfig.Input{NotifyTarget: "private"})
+			if err != nil || v2.PrivateScope != v.PrivateScope || v2.NotifyTarget != "private" {
+				t.Fatal(v2, err)
+			}
+			if _, err := s.Save(id, imconfig.Input{NotifyTarget: "group"}); err == nil {
+				t.Fatal("accepted group notifications without a group")
+			}
+			if _, err := s.Save(id, imconfig.Input{ChatMode: "both", Channel: "oc_group"}); err == nil {
+				t.Fatal("implicit unlimited groups")
+			}
+			both, err := s.Save(id, imconfig.Input{ChatMode: "both", Channel: "oc_group", AllowChats: []string{"oc_group"}})
+			if err != nil || both.PrivateScope != v.PrivateScope || both.NotifyTarget != "private" || both.Approvals {
+				t.Fatal(both, err)
+			}
+			replaced, err := s.Save(id, imconfig.Input{AppID: "cli_new"})
+			if err != nil || replaced.PrivateScope == "" || replaced.PrivateScope == v.PrivateScope {
+				t.Fatal("changed app kept grant", err)
+			}
+			group, err := s.Save(id, imconfig.Input{ChatMode: "groups", NotifyTarget: "group"})
+			if err != nil || group.PrivateScope != "" {
+				t.Fatal(group, err)
+			}
+		})
+	}
+}

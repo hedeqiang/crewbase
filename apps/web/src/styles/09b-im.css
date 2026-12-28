@@ -30,7 +30,6 @@
 .imsteps li.done button { color: var(--text2); }
 .imsteps li.done .wnum { background: var(--ok); color: #fff; }
 .imstep-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.imregion { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .impane { display: flex; flex-direction: column; }
 .impane .fl:first-child { margin-top: 0; }
 .imhow { margin: 0 0 12px; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-13); line-height: 1.5; color: var(--text); }

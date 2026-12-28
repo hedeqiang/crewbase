@@ -8,6 +8,7 @@ package imconfig
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,6 +134,10 @@ func platform(id string) (Platform, bool) {
 
 // Gateway is one configured gateway (no token values).
 type Gateway struct {
+	ChatMode      string              `json:"chatMode,omitempty"`
+	NotifyTarget  string              `json:"notifyTarget,omitempty"`
+	PrivateScope  string              `json:"privateScope,omitempty"`
+	BotName       string              `json:"botName,omitempty"`
 	Approvers     []string            `json:"approvers"`
 	ChatUsers     map[string][]string `json:"chatUsers,omitempty"`
 	AllowChats    []string            `json:"allowChats,omitempty"`
@@ -158,6 +163,9 @@ type Gateway struct {
 
 // Input creates or edits a gateway; tokens are write-only.
 type Input struct {
+	ChatMode      string              `json:"chatMode"`
+	NotifyTarget  string              `json:"notifyTarget"`
+	BotName       string              `json:"botName"`
 	Approvers     []string            `json:"approvers"`
 	ChatUsers     map[string][]string `json:"chatUsers,omitempty"`
 	AllowChats    []string            `json:"allowChats"`
@@ -181,9 +189,17 @@ type Input struct {
 	DefaultAgent *string `json:"defaultAgent"`
 }
 
+type PrivateLink struct {
+	ID   string    `json:"id"`
+	User string    `json:"user"`
+	At   time.Time `json:"at"`
+}
+
 // View is a gateway with whether its tokens are stored.
 type View struct {
 	Gateway
+	PrivateLink    *PrivateLink       `json:"privateLink,omitempty"`
+	CanPair        bool               `json:"canPair,omitempty"`
 	BriefRuns      []im.BriefRun      `json:"briefRuns,omitempty"`
 	DeliveryIssues []im.DeliveryIssue `json:"deliveryIssues,omitempty"`
 	HasToken       bool               `json:"hasToken"`
@@ -277,6 +293,7 @@ func (s *Service) mount(g Gateway) {
 		return
 	}
 	cfg := map[string]any{
+		"chatMode": g.ChatMode, "notifyTarget": g.NotifyTarget, "privateScope": g.PrivateScope,
 		"approvers": g.Approvers, "chatUsers": g.ChatUsers, "allowChats": g.AllowChats, "briefOnly": g.BriefOnly, "primaryGroups": g.PrimaryGroups,
 		"name": g.ID, "channel": g.Channel, "allowUsers": g.AllowUsers, "relayReplies": g.RelayReplies,
 		"approvals": g.Approvals, "botTokenRef": botRef(g.ID), "stateDir": filepath.Dir(s.path),
@@ -328,11 +345,75 @@ func (s *Service) unmount(id string) {
 	}
 }
 
+// Empty mode keeps the exact semantics of pre-existing gateways. Switching
+// to the explicit group modes must never turn an empty list into all chats.
+func (g *Gateway) configureChats(prev Gateway, in Input) error {
+	if in.ChatMode != "" {
+		g.ChatMode = in.ChatMode
+	}
+	if in.NotifyTarget != "" {
+		g.NotifyTarget = in.NotifyTarget
+	} else if (g.ChatMode == "private" && g.NotifyTarget == "group") || (g.ChatMode == "groups" && g.NotifyTarget == "private") {
+		// Never redirect an existing notification to a new audience implicitly.
+		g.NotifyTarget = "off"
+	}
+	if prev.AppID != g.AppID || prev.Region != g.Region {
+		g.PrivateScope, g.BotName = "", ""
+	}
+	if in.BotName != "" {
+		g.BotName = strings.TrimSpace(in.BotName)
+	}
+	if g.ChatMode == "" && g.NotifyTarget == "" {
+		return nil
+	}
+	if g.Platform != "feishu" {
+		return errors.New("chat modes require Feishu or Lark")
+	}
+	switch g.ChatMode {
+	case "private", "both":
+		if g.PrivateScope == "" {
+			g.PrivateScope = rand.Text()
+		}
+		if g.ChatMode == "private" {
+			g.Channel, g.DefaultAgent, g.Team, g.Listen = "", "", "", nil
+			g.AllowUsers, g.AllowChats, g.ChatUsers = []string{}, nil, nil
+			g.PrimaryGroups, g.Approvers = nil, nil
+		}
+		g.RelayReplies, g.BriefOnly = true, false
+	case "groups":
+		g.PrivateScope = ""
+	default:
+		return errors.New("unknown chat mode")
+	}
+	if g.ChatMode != "private" && len(g.AllowChats) == 0 {
+		return errors.New("select at least one allowed group")
+	}
+	if g.NotifyTarget == "" {
+		g.NotifyTarget = "off"
+		if g.ChatMode != "private" {
+			g.NotifyTarget = "group"
+		}
+	}
+	switch g.NotifyTarget {
+	case "private":
+		if g.PrivateScope == "" {
+			return errors.New("private notifications require private chat")
+		}
+		g.Approvals = false
+	case "group":
+		if g.Channel == "" {
+			return errors.New("select a group for notifications")
+		}
+	case "off":
+		g.Approvals = false
+	default:
+		return errors.New("unknown notification destination")
+	}
+	return nil
+}
+
 // Save creates or updates a gateway.
 func (s *Service) Save(id string, in Input) (View, error) {
-	s.mu.Lock()
-	prev, exists := s.items[id]
-	s.mu.Unlock()
 	in.Platform, in.Region = legacy(in.Platform, in.Region)
 	if id == "" {
 		id = in.Platform
@@ -341,6 +422,9 @@ func (s *Service) Save(id string, in Input) (View, error) {
 	if !idRe.MatchString(id) {
 		return View{}, errors.New("id must be lower-case letters, digits and dashes")
 	}
+	s.mu.Lock()
+	prev, exists := s.items[id]
+	s.mu.Unlock()
 	g := prev
 	if !exists {
 		p, ok := platform(in.Platform)
@@ -415,6 +499,14 @@ func (s *Service) Save(id string, in Input) (View, error) {
 			g.Listen = &l
 		}
 	}
+	if err := g.configureChats(prev, in); err != nil {
+		return View{}, err
+	}
+	if g.ChatMode == "both" {
+		if dm, _ := s.privateContact(g); dm != "" && slices.Contains(g.AllowChats, dm) {
+			return View{}, errors.New("a paired private chat cannot be an allowed group")
+		}
+	}
 	for _, chat := range g.PrimaryGroups {
 		if !g.BriefOnly || !slices.Contains(g.AllowChats, chat) || len(g.ChatUsers[chat]) == 0 || len(g.AllowUsers) == 0 {
 			return View{}, errors.New("primary groups require a restricted Feishu gateway, explicit chats and members")
@@ -429,7 +521,7 @@ func (s *Service) Save(id string, in Input) (View, error) {
 	if len(g.AllowChats) > 0 && !slices.Contains(g.AllowChats, g.Channel) {
 		return View{}, errors.New("channel must be in allowed chats")
 	}
-	if g.Channel == "" {
+	if g.Channel == "" && g.ChatMode != "private" {
 		return View{}, errors.New("a channel is required")
 	}
 	if p.AppID && g.AppID == "" {
@@ -463,7 +555,18 @@ func (s *Service) Save(id string, in Input) (View, error) {
 		return View{}, err
 	}
 	s.mount(g)
+	if exists && (prev.PrivateScope != g.PrivateScope || prev.ChatMode == "" && g.ChatMode != "" || prev.AppID != g.AppID || prev.Region != g.Region) {
+		s.forgetPrivate(prev)
+	}
 	return s.view(g), nil
+}
+
+func (s *Service) forgetPrivate(g Gateway) {
+	if p, ok := kernel.Lookup[interface{ ForgetPrivate(string, string) error }](s.c, "primary"); ok && g.ID != "" {
+		if err := p.ForgetPrivate(g.ID, g.PrivateScope); err != nil {
+			s.c.Log().Warn("could not remove inactive IM link", "gateway", g.ID, "err", err)
+		}
+	}
 }
 
 func (s *Service) hasRef(ref string) bool {
@@ -480,7 +583,7 @@ func (s *Service) hasRef(ref string) bool {
 // Remove deletes a gateway and its tokens.
 func (s *Service) Remove(id string) error {
 	s.mu.Lock()
-	_, ok := s.items[id]
+	prev, ok := s.items[id]
 	if ok {
 		delete(s.items, id)
 	}
@@ -490,6 +593,7 @@ func (s *Service) Remove(id string) error {
 		return os.ErrNotExist
 	}
 	s.unmount(id)
+	s.forgetPrivate(prev)
 	if cs, cerr := s.creds(); cerr == nil {
 		_ = cs.Delete(botRef(id))
 		_ = cs.Delete(appRef(id))
@@ -497,8 +601,22 @@ func (s *Service) Remove(id string) error {
 	return err
 }
 
+func (s *Service) privateContact(g Gateway) (string, *PrivateLink) {
+	if g.PrivateScope != "" {
+		if p, ok := kernel.Lookup[interface {
+			PrivateContact(string, string) (string, string, string, time.Time)
+		}](s.c, "primary"); ok {
+			if chat, user, id, at := p.PrivateContact(g.ID, g.PrivateScope); id != "" {
+				return chat, &PrivateLink{ID: id, User: user, At: at}
+			}
+		}
+	}
+	return "", nil
+}
+
 func (s *Service) view(g Gateway) View {
 	v := View{Gateway: g, HasToken: s.hasRef(botRef(g.ID))}
+	_, v.PrivateLink = s.privateContact(g)
 	if p, _ := platform(g.Platform); p.App {
 		v.HasAppToken = s.hasRef(appRef(g.ID))
 	}
@@ -510,6 +628,7 @@ func (s *Service) view(g Gateway) View {
 		if gw, ok := kernel.Lookup[*im.Gateway](s.c, im.ServicePrefix+g.ID); ok {
 			st := gw.Status()
 			v.Connected, v.Error = st.Connected, st.Error
+			_, v.CanPair = gw.PairingScope()
 			v.BriefRuns = gw.BriefRuns()
 			v.DeliveryIssues = gw.DeliveryIssues()
 		}

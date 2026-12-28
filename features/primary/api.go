@@ -27,7 +27,21 @@ func (s *Service) update(b action) (any, error) {
 	case "introduce", "meet":
 		return s.introduce(b)
 	case "pair":
-		return map[string]string{"code": s.issueCode()}, nil
+		// Old clients can still pair allowlisted users, never enroll a
+		// previously unknown identity on a managed private gateway.
+		var scope string
+		if b.ID != "" {
+			gw, ok := kernel.Lookup[interface{ PairingScope() (string, bool) }](s.c, "im."+b.ID)
+			if !ok {
+				return nil, gateway.BadRequest("gateway unavailable")
+			}
+			scope, ok = gw.PairingScope()
+			if !ok {
+				return nil, gateway.BadRequest("gateway is not ready for private pairing")
+			}
+		}
+		code, expires := s.issueCode(b.ID, scope)
+		return map[string]any{"code": code, "expiresAt": expires}, nil
 	case "dismiss", "snooze":
 		if err := s.hideSuggestion(b.ID, b.Action == "dismiss"); err != nil {
 			return nil, gateway.Conflict("%v", err)

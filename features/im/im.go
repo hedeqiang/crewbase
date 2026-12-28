@@ -252,6 +252,10 @@ func parseClock(s string) (int, bool) {
 
 // Config is the common gateway config. Providers embed it.
 type Config struct {
+	// An empty mode preserves the original channel and allowlist policy.
+	ChatMode     string `json:"chatMode,omitempty"`
+	PrivateScope string `json:"privateScope,omitempty"`
+	NotifyTarget string `json:"notifyTarget,omitempty"`
 	// Name overrides the gateway name (default: the provider, e.g.
 	// "telegram"); it is the notify channel name and the API path segment.
 	Name string `json:"name,omitempty"`
@@ -319,7 +323,9 @@ const ListenPrompt = "[Listening in on the team chat — you were not addressed]
 	"or offer something useful you have. Your reply goes under that message in the chat. Otherwise reply with exactly " + NoReply +
 	" and nothing else. When unsure, stay quiet."
 
-func (c Config) approvals() bool { return !c.BriefOnly && (c.Approvals == nil || *c.Approvals) }
+func (c Config) approvals() bool {
+	return !c.BriefOnly && c.ChatMode != "private" && (c.NotifyTarget == "" || c.NotifyTarget == "group") && (c.Approvals == nil || *c.Approvals)
+}
 
 // ---------------------------------------------------------------- gateway
 
@@ -621,10 +627,10 @@ func Start(c *kernel.Context, provider string, cfg Config, mk func(g *Gateway) (
 			return nil, err
 		}
 	}
-	if len(cfg.AllowUsers) == 0 {
+	if len(cfg.AllowUsers) == 0 && !g.privateEnabled() {
 		g.log.Warn("im gateway has no allowUsers: nobody can approve or talk to agents")
 	}
-	if n, ok := kernel.Lookup[*notify.Service](c, notify.ServiceKey); ok && !cfg.BriefOnly {
+	if n, ok := kernel.Lookup[*notify.Service](c, notify.ServiceKey); ok && !cfg.BriefOnly && cfg.NotifyTarget != "off" {
 		n.AddChannel(c, channel{g})
 		if len(cfg.NotifyKinds) > 0 {
 			for _, k := range notify.Kinds {
@@ -791,6 +797,17 @@ func (g *Gateway) Allowed(userID string) bool {
 }
 
 func (g *Gateway) allowsChat(chat string) bool {
+	if g.allowsGroup(chat) {
+		return true
+	}
+	dm, _ := g.privateContact()
+	return chat != "" && chat == dm
+}
+
+func (g *Gateway) allowsGroup(chat string) bool {
+	if g.cfg.ChatMode != "" {
+		return (g.cfg.ChatMode == "groups" || g.cfg.ChatMode == "both") && chat != "" && slices.Contains(g.cfg.AllowChats, chat)
+	}
 	if len(g.cfg.AllowChats) > 0 {
 		return slices.Contains(g.cfg.AllowChats, chat)
 	}
@@ -805,14 +822,30 @@ func (g *Gateway) Post(ctx context.Context, m Message) (Ref, error) {
 // A rate limit can outlive a pairing or a publishing grant. Revalidate
 // after waiting and immediately before handing content to the transport.
 func (g *Gateway) postChecked(ctx context.Context, m Message, check func() error) (Ref, error) {
-	if m.Chat == "" {
-		m.Chat = g.cfg.Channel
+	notification := m.Chat == ""
+	if notification {
+		switch g.cfg.NotifyTarget {
+		case "off":
+			return Ref{}, errors.New("im: notifications disabled")
+		case "private":
+			m.Chat, _ = g.privateContact()
+		default:
+			m.Chat = g.cfg.Channel
+		}
 	}
 	if m.Chat == "" || !g.allowsChat(m.Chat) {
 		return Ref{}, errors.New("im: no authorized channel configured")
 	}
 	if err := g.limiter.Wait(ctx); err != nil {
 		return Ref{}, err
+	}
+	if g.c.Context().Err() != nil || !g.allowsChat(m.Chat) {
+		return Ref{}, errors.New("im: destination no longer authorized")
+	}
+	if notification && g.cfg.NotifyTarget == "private" {
+		if chat, _ := g.privateContact(); chat != m.Chat {
+			return Ref{}, errors.New("im: private chat unlinked")
+		}
 	}
 	if check != nil {
 		if err := check(); err != nil {
@@ -845,7 +878,7 @@ func (g *Gateway) edit(ctx context.Context, ref Ref, m Message, review *approval
 
 // Test posts a test message to the configured channel.
 func (g *Gateway) Test(ctx context.Context) (Ref, error) {
-	return g.Post(ctx, Message{Title: "Crewbase 测试消息", Body: "IM 网关「" + g.name + "」已连接，通知和审批会发到这里。"})
+	return g.Post(ctx, Message{Title: "Crewbase 测试消息", Body: "IM 网关「" + g.name + "」已连接，通知会发到这里。"})
 }
 
 func (g *Gateway) agentName(id string) string {
@@ -1427,6 +1460,10 @@ func (g *Gateway) PrimaryGroupWorker(in agent.Input) (string, bool) {
 }
 
 func (g *Gateway) member(chat, user string) bool {
+	if g.cfg.ChatMode != "" && !g.allowsGroup(chat) {
+		dm, owner := g.privateContact()
+		return chat != "" && chat == dm && user != "" && user == owner
+	}
 	return g.Allowed(user) && (len(g.cfg.ChatUsers) == 0 || slices.Contains(g.cfg.ChatUsers[chat], user))
 }
 
@@ -1516,7 +1553,16 @@ func (g *Gateway) DispatchMessage(ev Events, in Inbound) {
 
 // Message implements Events.
 func (g *Gateway) Message(ctx context.Context, in Inbound) {
-	if g.c.Context().Err() != nil || in.Chat == "" || !g.allowsChat(in.Chat) {
+	if g.c.Context().Err() != nil || in.Chat == "" || g.handlePair(ctx, in) {
+		return
+	}
+	ownerDM := in.Private && g.cfg.ChatMode != ""
+	if ownerDM {
+		dm, owner := g.privateContact()
+		if dm != in.Chat || owner != in.User.ID || owner == "" {
+			return
+		}
+	} else if !g.allowsGroup(in.Chat) {
 		return
 	}
 	if len(g.cfg.ChatUsers) > 0 && !g.member(in.Chat, in.User.ID) {
@@ -1537,7 +1583,13 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	name, rest, mention := ParseMention(in.Text)
 	var target *agent.Agent
 	var b *binding
-	if groupPrimary {
+	if ownerDM {
+		target = g.linkedAssistant(in.Chat, in.User.ID)
+		if target == nil {
+			return
+		}
+		rest = strings.TrimSpace(in.Text)
+	} else if groupPrimary {
 		p, ok := kernel.Lookup[interface{ Assistant() *agent.Agent }](g.c, "primary")
 		if !ok {
 			return
@@ -1574,30 +1626,14 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	if reply.Thread == "" {
 		reply.Thread = in.MessageID
 	}
-	// Only an explicitly paired direct identity can use the owner assistant.
-	if in.Private && in.User.ID != "" && !g.cfg.BriefOnly && g.cfg.RelayReplies {
-		if p, ok := kernel.Lookup[interface {
-			Assistant() *agent.Agent
-			Linked(string) bool
-			Pair(string, string, string) bool
-		}](g.c, "primary"); ok {
-			a := p.Assistant()
-			if g.cfg.Team == "" || a.Spec().TeamID() == agent.TeamOf(g.cfg.Team) {
-				key := a.PersonalAudience("dm", g.name, in.Chat, in.User.ID)
-				if code, cmd := strings.CutPrefix(strings.TrimSpace(in.Text), "/pair "); cmd {
-					reply.Body = "配对码无效或已过期。"
-					if p.Pair(key, g.name, strings.TrimSpace(code)) {
-						reply.Body = "已连接主助理。此私聊将使用主人的个人记忆，可在桌面解除连接。"
-					}
-					g.postLog(ctx, reply)
-					return
-				}
-				if p.Linked(key) && (target == nil && b == nil && !mention || b != nil && b.agent == a.ID() || mention && (name == a.ID() || name == a.Spec().Name)) {
-					target = a
-					if !mention {
-						rest = strings.TrimSpace(in.Text)
-					}
-				}
+	// Legacy allowlisted chats also support a paired primary alongside
+	// ordinary agents. A managed private chat always routes to the owner.
+	if in.Private && !ownerDM && in.User.ID != "" {
+		if a := g.linkedAssistant(in.Chat, in.User.ID); a != nil &&
+			(target == nil && b == nil && !mention || b != nil && b.agent == a.ID() || mention && (name == a.ID() || name == a.Spec().Name)) {
+			target = a
+			if !mention {
+				rest = strings.TrimSpace(in.Text)
 			}
 		}
 	}
@@ -1640,7 +1676,7 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 	}
 	var personal string
 	if in.Private && in.User.ID != "" && !g.cfg.BriefOnly {
-		personal = a.PersonalAudience("dm", g.name, in.Chat, in.User.ID)
+		personal = g.dmKey(a, in.Chat, in.User.ID)
 		if personal != "" && (rest == "/memory" || strings.HasPrefix(rest, "/memory ")) {
 			if svc, ok := kernel.Lookup[interface {
 				DirectCommand(*agent.Agent, string, string) string

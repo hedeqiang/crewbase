@@ -1,8 +1,10 @@
-import { validGroupId } from "./imGroups";
+import { PairRow, usePairing } from "./ImPairing";
+import { ChatModePicker, DestinationPicker } from "./ImChatMode";
+import { hasPrivateChat, matchingOpenId, notificationTarget, validGroupId, type ChatMode, type Destination } from "./imGroups";
 import { BotAvatar, FeishuBot, FirstGroupPicker, type BotHeader } from "./ImBotGroups";
 import { Switch } from "./Switch";
 import { Skeleton } from "../Skeleton";
-import { Check, ChevronUp, ExternalLink, KeyRound, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Play, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, ExternalLink, KeyRound, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Play, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { API, type ImGateway, type ImPlatform, type ImRegion, type LarkAuthInfo, teamOf } from "../../api";
 import { getLang, t, type Key, uiLocale } from "../../i18n";
@@ -78,7 +80,7 @@ type Load = { platforms: ImPlatform[]; gateways: ImGateway[] };
 export function Im() {
   const [data, setData] = useState<Load | null>(null);
   const [err, setErr] = useState("");
-  const [dlg, setDlg] = useState<{ p: ImPlatform; g?: ImGateway } | null>(null);
+  const [dlg, setDlg] = useState<{ p: ImPlatform; g?: ImGateway; enablePrivate?: boolean } | null>(null);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
 
   const load = async () => {
@@ -92,6 +94,17 @@ export function Im() {
   useEffect(() => {
     void load();
   }, []);
+  const tab = useStore((s) => s.settingsTab);
+  useEffect(() => {
+    if (!data || !(tab === "new/feishu" || tab?.startsWith("bot/"))) return;
+    const p = data.platforms.find((p) => p.id === "feishu");
+    const g = data.gateways.find((g) => g.id === tab.slice(4));
+    if (p && (tab === "new/feishu" || g)) {
+      setDlg({ p, g, enablePrivate: g?.enabled && !g.error && !g.briefOnly && !hasPrivateChat(g) });
+    }
+    setState({ settingsTab: null });
+  }, [tab, data]);
+  const pairing = usePairing(data?.gateways ?? [], load);
   // a gateway that was just enabled takes a few seconds to reach its platform
   const pending = !!data?.gateways.some((g) => g.enabled && g.running && !g.connected && !g.error);
   const [gaveUp, setGaveUp] = useState(false);
@@ -101,7 +114,7 @@ export function Im() {
     const stop = window.setTimeout(() => setGaveUp(true), 60_000);
     return () => window.clearTimeout(stop);
   }, [pending]);
-  usePolling(load, pending && !gaveUp ? 3000 : 15000, { enabled: !!data?.gateways.some((g) => g.running), immediate: false });
+  usePolling(load, pairing.ticket ? 2000 : pending && !gaveUp ? 3000 : 15000, { enabled: !!data?.gateways.some((g) => g.running), immediate: false });
 
   const gateways = data?.gateways ?? [];
   const connected = new Set(gateways.map((g) => g.platform));
@@ -131,6 +144,7 @@ export function Im() {
                 key={p.id}
                 p={p}
                 list={mine}
+                pairing={pairing}
                 open={mine.length > 0 && !closed[p.id]}
                 onToggle={() => setClosed({ ...closed, [p.id]: !closed[p.id] })}
                 onConnect={(g) => setDlg({ p, g })}
@@ -153,10 +167,12 @@ export function Im() {
         <ConnectDialog
           p={dlg.p}
           g={dlg.g}
+          enablePrivate={dlg.enablePrivate}
           gateways={gateways}
           onClose={() => setDlg(null)}
           onSaved={async () => {
             setDlg(null);
+            pairing.clear();
             setClosed({ ...closed, [dlg.p.id]: false });
             await load();
           }}
@@ -185,6 +201,7 @@ function platformStatus(p: ImPlatform, list: ImGateway[]): { text: string; tone:
 function PlatformCard({
   p,
   list,
+  pairing,
   open,
   onToggle,
   onConnect,
@@ -192,6 +209,7 @@ function PlatformCard({
 }: {
   p: ImPlatform;
   list: ImGateway[];
+  pairing: ReturnType<typeof usePairing>;
   open: boolean;
   onToggle: () => void;
   onConnect: (g?: ImGateway) => void;
@@ -234,10 +252,13 @@ function PlatformCard({
             {list.map((g) => {
               const row = { p, g, onEdit: () => onConnect(g), onChanged };
               return p.id === "feishu" ? (
-                <FeishuBot key={[g.id, g.region, g.appId].join("/")} g={g} placeholder={channelPh(p)} onChanged={onChanged}
+                <FeishuBot key={[g.id, g.region, g.appId, g.chatMode].join("/")} g={g} placeholder={channelPh(p)} onChanged={onChanged}
                   editing={editor?.bot === g.id ? editor.chat : null}
                   onEdit={(chat) => setEditor((prev) => chat !== null ? { bot: g.id, chat } : prev?.bot === g.id ? null : prev)}>
-                  {(bot) => <GatewayRow {...row} bot={bot} />}
+                  {(bot) => <>
+                    <GatewayRow {...row} bot={bot} />
+                    {hasPrivateChat(g) && <PairRow g={g} name={bot.name} pairing={pairing} />}
+                  </>}
                 </FeishuBot>
               ) : <GatewayRow key={g.id} {...row} />;
             })}
@@ -281,11 +302,15 @@ function GatewayRow({ p, g, bot, onEdit, onChanged }: { p: ImPlatform; g: ImGate
   const dot = !g.enabled ? "idle" : g.error ? "err" : g.connected ? "ok" : "wait";
   const state = !g.enabled ? t("imx.paused") : g.error ? t("imx.st.error", { error: errText(g.error) }) : g.connected ? t("imx.live") : t("imx.st.connecting");
   const meta = [
-    teams.length > 1 ? (team ? t("imx.inTeam", { team }) : t("imx.anyTeam")) : "",
-    bot ? t("imx.botGroups", { n: bot.count }) : t("imx.allowN", { n: g.allowUsers.length }),
-    dfltName && t("imx.defaultIs", { name: dfltName }),
-    listener && t("imx.listening", { name: listener }),
-    g.relayReplies ? t("imx.relayOn") : "",
+    g.chatMode && t(g.chatMode === "private" ? "imx.modePrivate" : g.chatMode === "both" ? "imx.modeBoth" : "imx.modeGroups"),
+    !g.briefOnly && g.notifyTarget && t(g.notifyTarget === "private" ? "imx.notifyPrivate" : g.notifyTarget === "group" ? "imx.notifyGroup" : "imx.notifyOff"),
+    ...(g.chatMode === "private" ? [] : [
+      teams.length > 1 ? (team ? t("imx.inTeam", { team }) : t("imx.anyTeam")) : "",
+      bot ? t("imx.botGroups", { n: bot.count }) : t("imx.allowN", { n: g.allowUsers.length }),
+      dfltName && t("imx.defaultIs", { name: dfltName }),
+      listener && t("imx.listening", { name: listener }),
+      g.relayReplies && !g.chatMode ? t("imx.relayOn") : "",
+    ]),
   ].filter(Boolean);
 
   const save = async (b: Record<string, unknown>, ok?: string) => {
@@ -356,10 +381,11 @@ function GatewayRow({ p, g, bot, onEdit, onChanged }: { p: ImPlatform; g: ImGate
           <Pencil size={15} />
           <span className="g">{t(botName ? "imx.editBot" : "imx.edit")}</span>
         </button>
-        <button className="mi" type="button" disabled={!g.running} onClick={() => void test()}>
+        {!g.briefOnly && g.notifyTarget !== "off" && <button className="mi" type="button"
+          disabled={!g.running || (g.notifyTarget === "private" && !g.privateLink)} onClick={() => void test()}>
           <Send size={15} />
           <span className="g">{t(botName ? "imx.testNotify" : "imx.test")}</span>
-        </button>
+        </button>}
         <button
           className="mi"
           type="button"
@@ -387,20 +413,25 @@ function newId(p: ImPlatform, region: string | undefined, taken: string[]) {
   for (let i = 2; ; i++) if (!taken.includes(`${base}-${i}`)) return `${base}-${i}`;
 }
 
+const BOT_STEPS = ["imx.modeStep", "imx.step2", "imx.accessStep"] as const;
 const STEPS = ["imx.step1", "imx.step2", "imx.step3"] as const;
 
-function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?: ImGateway; gateways: ImGateway[]; onClose: () => void; onSaved: () => void }) {
+function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p: ImPlatform; g?: ImGateway; enablePrivate?: boolean; gateways: ImGateway[]; onClose: () => void; onSaved: () => void }) {
   const editing = !!g;
   const editingBot = editing && p.id === "feishu";
   const agents = useStore((s) => s.agents);
   const teams = useStore((s) => s.teams);
   const team = Object.values(agents).filter((a) => a.kind !== "chat");
+  const [mode, setMode] = useState<ChatMode | undefined>(enablePrivate ? "both" : p.id === "feishu" && !g ? "private" : g?.chatMode);
+  const [destination, setDestination] = useState<Destination | undefined>(g?.notifyTarget);
+  const privateOnly = mode === "private";
+  const target = notificationTarget(mode, destination);
   const [step, setStep] = useState(editing ? 2 : 0);
   const [region, setRegion] = useState(g?.region ?? p.regions?.[0]?.id);
   const [appId, setAppId] = useState(g?.appId ?? "");
   const [bot, setBot] = useState("");
   const [app, setApp] = useState("");
-  const [check, setCheck] = useState<{ busy?: boolean; ok?: boolean; msg?: string } | null>(null);
+  const [check, setCheck] = useState<{ busy?: boolean; ok?: boolean; bot?: string; msg?: string } | null>(null);
   const [channel, setChannel] = useState(g?.channel ?? "");
   const [users, setUsers] = useState((g?.allowUsers ?? []).join(", "));
   const [chats, setChats] = useState<string | null>(null);
@@ -411,7 +442,7 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
   const [listen, setListen] = useState(g?.listen?.agent ?? "");
   const [dflt, setDflt] = useState(g?.defaultAgent ?? "");
   const [keywords, setKeywords] = useState((g?.listen?.keywords ?? []).join(", "));
-  const [relay, setRelay] = useState(g?.relayReplies ?? true);
+  const [relay, setRelay] = useState(enablePrivate || (g?.relayReplies ?? true));
   const [approvals, setApprovals] = useState(g?.approvals ?? true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -448,28 +479,44 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
   const regionChanged = editing && !!p.regions?.length && region !== g?.region;
   const duplicate = p.id === "feishu" && !!appId.trim() && (appId.trim() !== g?.appId || regionChanged) &&
     gateways.some((x) => x.id !== g?.id && x.platform === p.id && regionOf(p, x.region)?.id === region && x.appId === appId.trim());
-  const invalidGroup = p.id === "feishu" && !editing && !!channel.trim() && !validGroupId(channel.trim());
+  const invalidGroup = p.id === "feishu" && !privateOnly && !g?.channel && !!channel.trim() && !validGroupId(channel.trim());
+
+  const canSave = !busy && credsOk && !duplicate && !invalidGroup && (privateOnly || !!channel.trim());
+  const restrictLegacy = !!(mode && !privateOnly && g && !g.chatMode && !g.allowChats?.length && !g.briefOnly);
+  const appChanged = !!g && (regionChanged || appId.trim() !== g.appId);
+  const chatList = chats ?? (g?.allowChats?.length || (!mode && g) ? g.allowChats?.join(", ") ?? "" : channel);
 
   const verify = async () => {
     setCheck({ busy: true });
     try {
       const res = await API.verifyIm({ platform: p.id, region, appId: appId.trim() || undefined, botToken: bot.trim() || undefined, appToken: app.trim() || undefined, id: g?.id });
-      setCheck(res.ok ? { ok: true, msg: res.bot ? t("imx.checkOkAs", { bot: res.bot }) : t("imx.checkOk") } : { ok: false, msg: res.error ?? "" });
+      setCheck(res.ok ? { ok: true, bot: res.bot, msg: res.bot ? t("imx.checkOkAs", { bot: res.bot }) : t("imx.checkOk") } : { ok: false, msg: res.error ?? "" });
     } catch (e) {
       setCheck({ ok: false, msg: errMsg(e) });
     }
   };
   const save = async () => {
-    if (busy || duplicate || invalidGroup || !channel.trim()) return;
+    if (!canSave || check?.busy) return;
+    if (g?.briefOnly && mode === "both" && !(await confirmDialog(t("imx.endBriefConfirm")))) return;
+    if (restrictLegacy && !(await confirmDialog(t("imx.limitLegacyConfirm")))) return;
+    if (privateOnly && g?.channel && !(await confirmDialog(t("imx.dropGroups")))) return;
+    if (g?.privateLink && (mode === "groups" || appChanged) && !(await confirmDialog(t("imx.unlinkConfirm")))) return;
     setBusy(true);
     setErr("");
     try {
       const id = g?.id ?? newId(p, region, gateways.map((x) => x.id));
       const chatUsers: Record<string, string[]> = Object.create(null);
-      for (const line of (members ?? "").split("\n").filter((s) => s.trim())) {
+      for (const line of (privateOnly ? "" : members ?? "").split("\n").filter((s) => s.trim())) {
         const [chat, ids, extra] = line.split("=").map((s) => s.trim());
         if (!chat || ids === undefined || extra !== undefined || chat in chatUsers) throw new Error(t("imx.membersHint"));
         chatUsers[chat] = [ids];
+      }
+      let botName = check?.bot;
+      if (mode && !botName && (!g?.botName || appChanged || bot.trim())) {
+        // Name lookup needs no group directory permission. Offline setups
+        // can still be saved and will use their app ID until verified.
+        const info = await API.verifyIm({ platform: p.id, region, appId: appId.trim(), botToken: bot.trim() || undefined, id: g?.id }).catch(() => null);
+        if (info?.ok) botName = info.bot;
       }
       await API.saveIm(id, {
         platform: p.id,
@@ -477,19 +524,25 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
         appId: p.appId ? appId.trim() || undefined : undefined,
         botToken: bot.trim() || undefined,
         appToken: (p.app && app.trim()) || undefined,
-        channel: channel.trim(),
-        allowUsers: [users],
-        ...(p.id === "feishu" ? {
-          ...(!editing || chats !== null ? { allowChats: [chats ?? channel.trim()] } : {}),
-          ...(members !== null ? { chatUsers } : {}),
-          ...(g && approvers === (g.approvers ?? g.allowUsers ?? []).join(", ") ? {} : { approvers: [approvers] }),
-          briefOnly,
-        } : {}),
-        team: teamId,
-        defaultAgent: dflt,
-        listen: { ...(g?.listen ?? {}), agent: listen, keywords: listen ? [keywords] : [] },
-        relayReplies: relay,
-        approvals,
+        chatMode: mode,
+        notifyTarget: mode ? target : undefined,
+        botName,
+        channel: privateOnly ? "" : channel.trim(),
+        ...(privateOnly ? {} : {
+          allowUsers: [users],
+          ...(p.id === "feishu" ? {
+            ...(!g?.channel || chats !== null || (mode && !g.allowChats?.length) ? { allowChats: [chatList] } : {}),
+            ...(members !== null ? { chatUsers } : {}),
+            ...(g && approvers === (g.approvers ?? g.allowUsers ?? []).join(", ") ? {} : { approvers: [approvers] }),
+            ...(g?.briefOnly && mode === "both" ? { primaryGroups: [] } : {}),
+            briefOnly: mode === "both" ? false : briefOnly,
+          } : {}),
+          team: teamId,
+          defaultAgent: dflt,
+          listen: { ...(g?.listen ?? {}), agent: listen, keywords: listen ? [keywords] : [] },
+          relayReplies: mode === "both" || relay,
+          approvals: target === "group" && approvals,
+        }),
         ...(editing ? {} : { enabled: true }),
       });
       toast(editing ? t("imx.savedEdit") : t("imx.saved", { name: brand }));
@@ -524,9 +577,8 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
     setAppId(larkAuth.appId);
     setCheck(null);
     setReusedFromLark(true);
-    const addedUser = larkAuth.openId ? mergeOpenId(larkAuth.openId) : false;
     if (step === 0) setStep(1);
-    toast(t(addedUser ? "imx.larkReusedWithUser" : "imx.larkReused"));
+    toast(t("imx.larkReused"));
     window.setTimeout(() => botRef.current?.focus(), 60);
   };
 
@@ -549,52 +601,48 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
     </div>
   );
   const feishuCredsUrl = p.id === "feishu" && appId.trim() ? `${(r?.domain ?? "https://open.feishu.cn").replace(/\/+$/, "")}/app/${encodeURIComponent(appId.trim())}/baseinfo` : "";
-  const canQuickFillOpenId =
-    p.id === "feishu" &&
-    !!larkAuth?.openId &&
-    !users
-      .split(/[\s,，]+/)
-      .map((s) => s.trim())
-      .includes(larkAuth.openId);
+  const openId = matchingOpenId(larkAuth, appId, region);
+  const canQuickFillOpenId = openId && !users.split(/[\s,，]+/).includes(openId);
+  const changeMode = (value: ChatMode) => {
+    setMode(value);
+    setErr("");
+    if (value !== "groups") {
+      setBriefOnly(false);
+      setRelay(true);
+    }
+  };
 
-  const regionSeg = !!p.regions?.length && step < 2 && (
-    <div className="imregion">
-      <span className="small muted">{t("imx.region")}</span>
-      <div className="seg sm" role="radiogroup" aria-label={t("imx.region")}>
-        {p.regions!.map((x) => (
-          <button
-            key={x.id}
-            type="button"
-            role="radio"
-            aria-checked={region === x.id}
-            aria-pressed={region === x.id}
-            onClick={() => {
-              setRegion(x.id);
-              setCheck(null);
-            }}
-          >
-            {rname(x)} · {rbrand(x)}
-          </button>
+  const regionPicker = !!p.regions?.length && step < 2 && (
+    <label className="im-edition">
+      <select value={region} aria-label={t("imx.region")} onChange={(e) => {
+        setRegion(e.target.value);
+        setCheck(null);
+        setReusedFromLark(false);
+      }}>
+        {p.regions.map((x) => (
+          <option key={x.id} value={x.id}>{rbrand(x)} · {rname(x)}</option>
         ))}
-      </div>
-    </div>
+      </select>
+      <ChevronDown size={13} aria-hidden />
+    </label>
   );
 
   const canNext = step === 0 || (step === 1 && credsOk && !duplicate);
-  const stepsKey = `imx.how.${p.id}` as Key;
+  const stepsKey = privateOnly ? "imx.how.private" : `imx.how.${p.id}` as Key;
   return (
     <>
       <Dialog onClose={onClose} className="imdlg" labelledBy="imTitle">
         <div className="mhd">
           {editingBot ? <BotAvatar g={g} /> : <ImMark platform={p.id} label={brand} size={24} />}
-          <h3 id="imTitle">{editingBot ? t(step === 1 ? "imx.botCredentials" : "imx.editBot") : editing ? t("imx.editTitle", { name: brand }) : t("imx.connectTitle", { name: brand })}</h3>
+          <h3 id="imTitle">{editingBot ? t(step === 1 ? "imx.botCredentials" : "imx.editBot") : editing ? t("imx.editTitle", { name: brand }) : regionPicker ? t("imx.connectBot") : t("imx.connectTitle", { name: brand })}</h3>
+          {regionPicker}
           <button className="ix" type="button" aria-label={t("common.close")} onClick={onClose}>
             <X size={15} />
           </button>
         </div>
         <div className="mbd">
           {!editingBot && <ol className="imsteps">
-            {STEPS.map((k, i) => (
+            {(p.id === "feishu" ? BOT_STEPS : STEPS).map((k, i) => (
               <li key={k} className={i === step ? "on" : i < step ? "done" : ""}>
                 <button type="button" disabled={i > step && !(i === 2 && credsOk && !duplicate && step === 1)} onClick={() => setStep(i)} aria-current={i === step ? "step" : undefined}>
                   <span className="wnum">{i < step ? <Check size={12} /> : i + 1}</span>
@@ -603,7 +651,7 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
               </li>
             ))}
           </ol>}
-          {regionSeg}
+          {step === 0 && p.id === "feishu" && <ChatModePicker mode={mode} change={changeMode} />}
           {larkReuseBanner}
 
           {step === 0 && (
@@ -614,6 +662,7 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
                   .map((line, i) => (
                     <li key={i}>{line}</li>
                   ))}
+                {mode === "both" && <li>{t("imx.bothPermission")}</li>}
               </ol>
               <a className="btn sm imdoc" href={docOf(p, region)} target="_blank" rel="noreferrer noopener">
                 {t("imx.openDoc", { site: new URL(docOf(p, region)).host })} <ExternalLink size={12} />
@@ -692,7 +741,7 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
               </div>
               {duplicate && <div className="ferr">{t("imx.botExists")}</div>}
               {regionChanged && <p className="small muted">{t("imx.regionChanged")}</p>}
-              {reusedFromLark && <p className="small muted imreusetip">{t("imx.larkReuseTip")}</p>}
+              {reusedFromLark && <p className="small muted imreusetip">{t(privateOnly ? "imx.privatePermission" : "imx.larkReuseTip")}</p>}
               <p className="small muted imkeynote">{t("imx.keyNote")}</p>
               <button type="submit" hidden />
             </form>
@@ -706,20 +755,33 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
               }}
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!busy && channel.trim()) void save();
+                void save();
               }}
             >
+              {p.id === "feishu" && <>
+                {editing && <ChatModePicker mode={mode} change={changeMode} />}
+                {mode && <div className="im-summary">
+                  <b>{check?.bot || (!appChanged && g?.botName) || appId}</b>
+                  <span className="small muted">{brand} · {t(privateOnly ? "imx.modePrivate" : mode === "both" ? "imx.modeBoth" : "imx.modeGroups")}</span>
+                  {mode !== "groups" && (!g?.privateLink || appChanged) && <span className="small">{t("imx.afterSave")}</span>}
+                  {restrictLegacy && <span className="small muted">{t("imx.limitLegacy")}</span>}
+                  {editing && mode !== "groups" && (!g?.chatMode || g.chatMode === "groups") && <span className="small muted">{t("imx.privatePermission")}</span>}
+                </div>}
+                {mode && !briefOnly && <DestinationPicker mode={mode} target={target} change={setDestination} />}
+              </>}
+              {!privateOnly && <>
               {p.id === "feishu" ? (
-                g ? (
+                g?.channel ? (
                   <div className="im-notify">
-                    <span className="small muted">{brand} · {appId}</span>
-                    <span className="fl">{t("imx.notifyGroup")}</span>
+                    {!mode && <span className="small muted">{brand} · {appId}</span>}
+                    <span className="fl">{t(target === "group" && !briefOnly ? "imx.notifyGroup" : "imx.mainGroup")}</span>
                     <span className="mono imch">{channel}</span>
                     <span className="small muted">{t("imx.manageGroupsHint")}</span>
                   </div>
                 ) : (
                   <FirstGroupPicker
-                    query={{ platform: p.id, region, appId: appId.trim() || undefined, botToken: bot.trim() || undefined }}
+                    mainOnly={briefOnly || target !== "group"}
+                    query={{ id: g?.id, platform: p.id, region, appId: appId.trim() || undefined, botToken: bot.trim() || undefined }}
                     value={channel}
                     onChange={setChannel}
                     placeholder={channelPh(p)}
@@ -738,32 +800,32 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
               {invalidGroup && <div className="ferr">{t("imx.invalidGroup")}</div>}
               <div className="imlabelrow">
                 <label className="fl" htmlFor="im-users">
-                  {t("imx.users")}
+                  {t(mode ? "imx.groupUsers" : "imx.users")}
                 </label>
                 {canQuickFillOpenId && (
-                  <button type="button" className="linkbtn small" onClick={() => mergeOpenId(larkAuth!.openId!)}>
+                  <button type="button" className="linkbtn small" onClick={() => mergeOpenId(openId)}>
                     {t("imx.useMyOpenId")}
                   </button>
                 )}
               </div>
               <input id="im-users" className="fi sm mono" value={users} placeholder={t("imx.usersPh")} onChange={(e) => setUsers(e.target.value)} />
-              <div className="small muted imhint">{t("imx.usersHint")}</div>
+              <div className="small muted imhint">{t(mode ? "imx.groupUsersHint" : "imx.usersHint")}</div>
 
               {p.id === "feishu" && <>
                 <details className="im-extended">
                   <summary>{t("imx.advancedScope")}</summary>
                   <label className="fl" htmlFor="im-chats">{t("imx.chats")}</label>
-                  <input id="im-chats" className="fi sm mono" value={chats ?? (g ? g.allowChats?.join(", ") ?? "" : channel)} onChange={(e) => setChats(e.target.value)} />
-                  <div className="small muted imhint">{t("imx.openScopeHint")}</div>
+                  <input id="im-chats" className="fi sm mono" value={chatList} onChange={(e) => setChats(e.target.value)} />
+                  <div className="small muted imhint">{t(mode ? "imx.explicitScopeHint" : "imx.openScopeHint")}</div>
                   <label className="fl" htmlFor="im-members">{t("imx.members")}</label>
                   <textarea id="im-members" className="fi sm mono" rows={2} value={members ?? Object.entries(g?.chatUsers ?? {}).map(([chat, ids]) => chat + "=" + ids.join(", ")).join("\n")} onChange={(e) => setMembers(e.target.value)} />
                   <div className="small muted imhint">{t("imx.membersHint")}</div>
                 </details>
-                <label className="imtg">
+                {mode !== "both" && <label className="imtg">
                   <span className="g"><b>{t("imx.briefOnly")}</b><span>{t("imx.briefOnlyHint")}</span></span>
                   <Switch checked={briefOnly} aria-label={t("imx.briefOnly")} onToggle={() => { setBriefOnly(!briefOnly); if (!briefOnly) { setRelay(true); setApprovals(false); } }} />
-                </label>
-                {!briefOnly && approvals && <>
+                </label>}
+                {!briefOnly && target === "group" && approvals && <>
                   <label className="fl" htmlFor="im-approvers">{t("imx.approvers")}</label>
                   <input id="im-approvers" className="fi sm mono" value={approvers} onChange={(e) => setApprovers(e.target.value)} />
                 </>}
@@ -846,16 +908,17 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
                     <span>{t("imx.relayDesc")}</span>
                     {p.id === "feishu" && relay && <span>{t("imx.feishuReactions")}</span>}
                   </span>
-                  <Switch disabled={briefOnly} checked={relay} aria-label={t("imx.relay")} onToggle={() => setRelay(!relay)} />
+                  <Switch disabled={briefOnly || mode === "both"} checked={relay} aria-label={t("imx.relay")} onToggle={() => setRelay(!relay)} />
                 </label>
                 <label className="imtg">
                   <span className="g">
                     <b>{t("imx.approvals")}</b>
-                    <span>{t("imx.approvalsDesc")}</span>
+                    <span>{t(target === "group" ? "imx.approvalsDesc" : "imx.approvalsOff")}</span>
                   </span>
-                  <Switch disabled={briefOnly} checked={approvals} aria-label={t("imx.approvals")} onToggle={() => setApprovals(!approvals)} />
+                  <Switch disabled={briefOnly || target !== "group"} checked={target === "group" && approvals} aria-label={t("imx.approvals")} onToggle={() => setApprovals(!approvals)} />
                 </label>
               </div>
+              </>}
               {err && <div className="ferr">{err}</div>}
               <button type="submit" hidden />
             </form>
@@ -876,7 +939,7 @@ function ConnectDialog({ p, g, gateways, onClose, onSaved }: { p: ImPlatform; g?
                 {editingBot ? t("imx.editBot") : step === 0 ? t("imx.haveBot") : t("imx.next")}
               </button>
             ) : (
-              <button className="btn pri" type="button" disabled={busy || duplicate || invalidGroup || !channel.trim()} onClick={() => void save()}>
+              <button className="btn pri" type="button" disabled={!canSave || check?.busy} onClick={() => void save()}>
                 {busy && <Loader2 size={13} className="spin" />}
                 {editing ? t("common.save") : t("imx.save")}
               </button>

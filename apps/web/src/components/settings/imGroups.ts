@@ -1,18 +1,19 @@
-import type { ImGateway } from "../../api";
+import type { ImGateway, LarkAuthInfo } from "../../api";
 
 export function validGroupId(id: string) {
   return /^oc_[a-zA-Z0-9_-]+$/.test(id);
 }
 
 export function unrestricted(g: ImGateway) {
-  return !g.briefOnly && !g.allowChats?.length;
+  return !g.chatMode && !g.briefOnly && !g.allowChats?.length;
 }
 
 // The platform directory is for names and discovery only. A bot being in
 // a chat does not mean that chat is authorized to use this gateway.
 export function groupIds(g: ImGateway): string[] {
+  if (g.chatMode === "private") return [];
   const others = unrestricted(g) ? Object.keys(g.chatUsers ?? {}) : g.allowChats ?? [];
-  return [...new Set([g.channel, ...others])];
+  return [...new Set([g.channel, ...others].filter(Boolean))];
 }
 
 export function perGroup(g: ImGateway) {
@@ -55,4 +56,23 @@ export function removeGroupPatch(g: ImGateway, id: string) {
   }
   if (g.primaryGroups?.includes(id)) patch.primaryGroups = g.primaryGroups.filter((chat) => chat !== id);
   return patch;
+}
+
+
+export type ChatMode = NonNullable<ImGateway["chatMode"]>;
+export type Destination = NonNullable<ImGateway["notifyTarget"]>;
+
+export function hasPrivateChat(g: ImGateway) {
+  return g.chatMode === "private" || g.chatMode === "both";
+}
+
+export function notificationTarget(mode: ChatMode | undefined, value?: Destination): Destination {
+  if (value === "private") return mode === "groups" ? "off" : value;
+  if (value === "off") return value;
+  return mode === "private" ? "off" : "group";
+}
+
+// The CLI's open_id belongs to a single app on a single platform.
+export function matchingOpenId(auth: LarkAuthInfo | null, appId: string, region?: string) {
+  return auth?.appId && auth.appId === appId.trim() && (auth.brand === "lark" ? "intl" : "cn") === region ? auth.openId : undefined;
 }

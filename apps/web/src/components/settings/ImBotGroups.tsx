@@ -38,14 +38,14 @@ function useDirectory(query: Query, active: boolean, onOnly?: (id: string) => vo
   return { list, busy, error, load };
 }
 
-type PickerProps = { value: string; onChange: (id: string) => void; placeholder: string };
+type PickerProps = { mainOnly?: boolean; value: string; onChange: (id: string) => void; placeholder: string };
 
 export function FirstGroupPicker({ query, ...props }: PickerProps & { query: Query }) {
   const directory = useDirectory(query, true, (id) => { if (!props.value) props.onChange(id); });
   return <GroupPicker {...props} directory={directory} />;
 }
 
-function GroupPicker({ value, onChange, placeholder, directory, exclude }: PickerProps & {
+function GroupPicker({ value, onChange, placeholder, directory, exclude, mainOnly }: PickerProps & {
   directory: ReturnType<typeof useDirectory>;
   exclude?: string[];
 }) {
@@ -61,7 +61,7 @@ function GroupPicker({ value, onChange, placeholder, directory, exclude }: Picke
   return (
     <div className="imgroups">
       <div className="img-picker-tools">
-        <span>{t(exclude ? "imx.pickGroup" : "imx.notifyGroup")}</span>
+        <span>{t(exclude ? "imx.pickGroup" : mainOnly ? "imx.mainGroup" : "imx.notifyGroup")}</span>
         {choices.length > 0 && (
           <button className="linkbtn small" type="button" onClick={() => { onChange(""); setManual(!typing); setSearch(""); }}>
             {t(typing ? "imx.groupList" : "imx.groupPaste")}
@@ -111,7 +111,7 @@ function GroupPicker({ value, onChange, placeholder, directory, exclude }: Picke
       {typing && (
         <input className="fi sm mono" value={value} placeholder={placeholder} onChange={(e) => { setManual(true); onChange(e.target.value); }} aria-label={t("imx.group")} />
       )}
-      {!exclude && <span className="small muted imhint">{t(typing ? "imx.chHint.feishu" : "imx.notifyHint")}</span>}
+      {!exclude && <span className="small muted imhint">{t(typing ? "imx.chHint.feishu" : mainOnly ? "imx.mainHint" : "imx.notifyHint")}</span>}
     </div>
   );
 }
@@ -131,8 +131,10 @@ type BotProps = {
   children: (bot: BotHeader) => ReactNode;
 };
 
+function sendsToGroup(g: ImGateway) { return !g.briefOnly && (!g.notifyTarget || g.notifyTarget === "group"); }
+
 export function FeishuBot({ g, placeholder, onChanged, children, editing, onEdit }: BotProps) {
-  const directory = useDirectory({ id: g.id }, g.enabled && g.hasToken);
+  const directory = useDirectory({ id: g.id }, g.enabled && g.hasToken && g.chatMode !== "private");
   const opener = useRef<HTMLButtonElement | null>(null);
   const panelId = useId();
   const close = () => {
@@ -146,7 +148,8 @@ export function FeishuBot({ g, placeholder, onChanged, children, editing, onEdit
     if (!chat) void directory.load();
   };
   const [busy, setBusy] = useState(false);
-  const bot = directory.list?.bot || g.appId || g.id;
+  const bot = directory.list?.bot || g.botName || g.appId || g.id;
+  if (g.chatMode === "private") return <div className="imbot">{children({ name: bot, count: 0, busy })}</div>;
   const chats = new Map(directory.list?.chats.map((c) => [c.id, c]));
   const groups = groupIds(g);
   const label = (id: string) => chats.get(id)?.name || id;
@@ -163,11 +166,11 @@ export function FeishuBot({ g, placeholder, onChanged, children, editing, onEdit
   };
   const changeGroup = async (id: string, remove: boolean) => {
     const name = label(id);
-    const text = remove ? t("imx.removeGroupConfirm", { name }) : t("imx.notifyConfirm", { name });
+    const text = remove ? t("imx.removeGroupConfirm", { name }) : t(sendsToGroup(g) ? "imx.notifyConfirm" : "imx.mainConfirm", { name });
     if (!(await confirmDialog({
       text: text + (remove && unrestricted(g) ? " " + t("imx.limitChats") : ""),
       danger: remove,
-      ok: t(remove ? "imx.removeGroup" : "imx.makeNotify"),
+      ok: t(remove ? "imx.removeGroup" : sendsToGroup(g) ? "imx.makeNotify" : "imx.makeMain"),
     }))) return;
     await save(remove ? removeGroupPatch(g, id) : { channel: id });
   };
@@ -185,12 +188,12 @@ export function FeishuBot({ g, placeholder, onChanged, children, editing, onEdit
           const main = id === g.channel;
           const n = groupMembers(g, id).length;
           const external = chats.get(id)?.external;
-          const details = [label(id), main && t("imx.notifyGroup"), external && t("imx.groupExternal"), t("imx.allowN", { n })].filter(Boolean).join(" · ");
+          const details = [label(id), main && t(sendsToGroup(g) ? "imx.notifyGroup" : "imx.mainGroup"), external && t("imx.groupExternal"), t("imx.allowN", { n })].filter(Boolean).join(" · ");
           return (
             <button type="button" className="imbot-chip" key={id} disabled={busy} onClick={(e) => toggle(id, e.currentTarget)}
               aria-expanded={editing === id} aria-controls={editing === id ? panelId : undefined}
               aria-label={details} title={details + " · " + id}>
-              {main && <Bell className="imbot-bell" size={13} />}
+              {main && sendsToGroup(g) && <Bell className="imbot-bell" size={13} />}
               <span className="imch">{label(id)}</span>
               {external && <span className="pill sm amber">{t("imx.groupExternal")}</span>}
               <span className="imbot-count"><Users size={12} />{n}</span>
@@ -291,10 +294,10 @@ function GroupEditor({ g, id, name, panelId, placeholder, directory, busy, onClo
       {(message || error) && <div className="ferr" role="alert">{message || error}</div>}
       <div className="im-editor-foot">
         {!adding && (id === g.channel ? (
-          <span className="small muted im-current"><Bell size={13} />{t("imx.notifyGroup")}</span>
+          <span className="small muted im-current">{sendsToGroup(g) && <Bell size={13} />}{t(sendsToGroup(g) ? "imx.notifyGroup" : "imx.mainGroup")}</span>
         ) : (
           <div className="im-group-tools">
-            <button type="button" disabled={busy || !unchanged} onClick={() => onChange(false)}><Bell size={13} />{t("imx.makeNotify")}</button>
+            <button type="button" disabled={busy || !unchanged} onClick={() => onChange(false)}>{sendsToGroup(g) && <Bell size={13} />}{t(sendsToGroup(g) ? "imx.makeNotify" : "imx.makeMain")}</button>
             <button type="button" disabled={busy || !unchanged} onClick={() => onChange(true)}><Trash2 size={13} />{t("imx.removeGroup")}</button>
           </div>
         ))}

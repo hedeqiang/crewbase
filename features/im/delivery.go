@@ -139,6 +139,9 @@ func (g *Gateway) DeliveryIssues() []DeliveryIssue {
 
 func (g *Gateway) deliveryScope() [32]byte {
 	fields := []any{g.provider, g.name, g.cfg.Channel, g.cfg.Team, g.cfg.BotTokenRef, g.cfg.AllowUsers}
+	if g.cfg.PrivateScope != "" {
+		fields = append(fields, g.cfg.PrivateScope)
+	}
 	if len(g.cfg.ChatUsers) > 0 || g.cfg.Approvers != nil {
 		fields = append(fields, g.cfg.ChatUsers, g.cfg.Approvers)
 	}
@@ -178,26 +181,23 @@ func (g *Gateway) newDelivery(b *binding, reply string, parts []string) delivery
 // delayed retries. Ordinary name lookup must never expose this assistant.
 func (g *Gateway) deliveryAgent(j delivery) (*agent.Agent, bool) {
 	if j.PrimarySender == "" {
-		if j.PrimaryGroup {
+		if j.PrimaryGroup || !g.allowsGroup(j.Chat) {
 			return nil, false
 		}
 		return g.findAgent(j.Agent)
 	}
-	p, ok := kernel.Lookup[interface {
-		Assistant() *agent.Agent
-		Linked(string) bool
-	}](g.c, "primary")
+	p, ok := kernel.Lookup[interface{ Assistant() *agent.Agent }](g.c, "primary")
 	if !ok || !g.member(j.Chat, j.PrimarySender) {
 		return nil, false
 	}
 	a := p.Assistant()
-	if a.ID() != j.Agent || len(j.Files) > 0 || j.Brief != nil || g.cfg.Team != "" && agent.TeamOf(g.cfg.Team) != a.Spec().TeamID() {
+	if a == nil || a.ID() != j.Agent || len(j.Files) > 0 || j.Brief != nil || j.PrimaryGroup && g.cfg.Team != "" && agent.TeamOf(g.cfg.Team) != a.Spec().TeamID() {
 		return nil, false
 	}
 	if j.PrimaryGroup {
 		return a, g.primaryGroup(j.Chat, j.PrimarySender)
 	}
-	return a, !g.cfg.BriefOnly && p.Linked(a.PersonalAudience("dm", g.name, j.Chat, j.PrimarySender))
+	return a, g.linkedAssistant(j.Chat, j.PrimarySender) == a
 }
 func (g *Gateway) stageDelivery(b *binding, reply string, parts []string, atts []Attachment, card *streamCard, input agent.Input, completed bool) {
 	j := g.newDelivery(b, reply, parts)

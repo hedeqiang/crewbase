@@ -179,11 +179,10 @@ func (g *Gateway) authorizedBinding(in agent.Input) *binding {
 			return nil
 		}
 	} else if a.Spec().Primary {
-		p, ok := kernel.Lookup[interface{ Linked(string) bool }](g.c, "primary")
-		if !ok || !g.cfg.RelayReplies || (g.cfg.Team != "" && agent.TeamOf(g.cfg.Team) != a.Spec().TeamID()) || in.Personal != a.PersonalAudience("dm", g.name, b.chat, in.SenderID) || !p.Linked(in.Personal) {
+		if g.linkedAssistant(b.chat, in.SenderID) != a || in.Personal != g.dmKey(a, b.chat, in.SenderID) {
 			return nil
 		}
-	} else if !g.reachable(a) {
+	} else if !g.allowsGroup(b.chat) || !g.reachable(a) {
 		return nil
 	}
 	if b.listen != "" && b.listen == msg {
@@ -200,7 +199,7 @@ func (g *Gateway) authorizedBinding(in agent.Input) *binding {
 // A parked review may outlive its turn. Use the original queue entry,
 // even if a different user has since spoken in the same thread.
 func (g *Gateway) reviewInOriginalRoom(ss *session.Session, agentID, origin string) bool {
-	if origin == "" || g.cfg.Channel == "" {
+	if origin == "" || g.cfg.Channel == "" || g.cfg.NotifyTarget == "private" || g.cfg.NotifyTarget == "off" {
 		return false
 	}
 	for ev := range ss.Backward() {

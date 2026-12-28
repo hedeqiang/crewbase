@@ -75,7 +75,7 @@ export default [
   ["pilot.daily", "每天自动生成简报", "Generate a daily brief"],
   ["pilot.hour", "生成时间（主机当地时间）", "Schedule (host local time)"],
   ["pilot.pair", "连接私聊", "Link a private chat"],
-  ["pilot.pairHint", "在已允许的飞书或 Telegram 私聊发送以下指令。5 分钟内有效，仅可用一次。连接后可使用你的个人记忆和调度权限。", "Send this command in an allowed Feishu or Telegram DM. Single use, valid for 5 minutes. Linking grants access to your memory and delegation rights."],
+  ["pilot.pairHint", "配对后，私聊可使用搭档的个人记忆和调度权限。请只绑定自己的账号。", "A linked chat can use your partner’s personal memory and delegation rights. Only link your own account."],
   ["pilot.code", "生成配对码", "Generate pairing code"],
   ["pilot.unlink", "解除", "Unlink"],
   ["pilot.access", "跨团队授权", "Cross-team access"],

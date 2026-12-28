@@ -44,6 +44,9 @@ func (v Settings) valid() bool {
 
 type Link struct {
 	Gateway string    `json:"gateway"`
+	Scope   string    `json:"scope,omitempty"`
+	Chat    string    `json:"chat,omitempty"`
+	User    string    `json:"user,omitempty"`
 	ID      string    `json:"id"`
 	At      time.Time `json:"at"`
 }
@@ -85,6 +88,8 @@ type Service struct {
 	reviewers   sync.Map
 	current     agent.Input
 	code        string
+	codeGateway string
+	codeScope   string
 	expires     time.Time
 }
 
@@ -145,26 +150,73 @@ func (s *Service) Linked(key string) bool {
 	return ok
 }
 
-func (s *Service) issueCode() string {
+func (s *Service) issueCode(gateway, scope string) (string, time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.code = rand.Text()
+	s.codeGateway, s.codeScope = gateway, scope
 	s.expires = time.Now().Add(5 * time.Minute)
-	return s.code
+	return s.code, s.expires
 }
 
 func (s *Service) Pair(key, gateway, code string) bool {
+	return s.pair(key, Link{Gateway: gateway}, code)
+}
+
+// PairPrivate receives the identity from the authenticated transport. The
+// browser can select a bot, but cannot supply the user or the conversation.
+func (s *Service) PairPrivate(gateway, scope, chat, user, code string) bool {
+	key := s.a.PersonalAudience("dm", gateway, chat, user, scope)
+	return s.pair(key, Link{Gateway: gateway, Scope: scope, Chat: chat, User: user}, code)
+}
+
+func (s *Service) pair(key string, link Link, code string) bool {
 	if !s.a.OwnsAudience(key, "dm") || code == "" {
 		return false
 	}
 	return s.change(func(d *state) error {
-		if code != s.code || !time.Now().Before(s.expires) {
+		if code != s.code || !time.Now().Before(s.expires) || s.codeScope != link.Scope ||
+			(s.codeGateway != "" && s.codeGateway != link.Gateway) {
 			return errors.New("invalid code")
 		}
+		if link.Scope != "" {
+			for _, other := range d.Links {
+				if other.Gateway == link.Gateway && other.Scope == link.Scope {
+					return errors.New("unlink the current account first")
+				}
+			}
+		}
 		s.code = ""
-		d.Links[key] = Link{Gateway: gateway, ID: session.NewID("link"), At: time.Now()}
+		link.ID, link.At = session.NewID("link"), time.Now()
+		d.Links[key] = link
 		return nil
 	}) == nil
+}
+
+func (s *Service) PrivateContact(gateway, scope string) (chat, user, id string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, l := range s.data.Links {
+		if scope != "" && l.Gateway == gateway && l.Scope == scope &&
+			key == s.a.PersonalAudience("dm", gateway, l.Chat, l.User, scope) {
+			return l.Chat, l.User, l.ID, l.At
+		}
+	}
+	return "", "", "", time.Time{}
+}
+
+func (s *Service) ForgetPrivate(gateway, scope string) error {
+	return s.change(func(d *state) error {
+		if s.codeGateway == gateway && s.codeScope == scope {
+			s.code = ""
+		}
+		for key, l := range d.Links {
+			if gateway != "" && l.Gateway == gateway && l.Scope == scope {
+				delete(d.Links, key)
+			}
+		}
+		return nil
+	})
 }
 
 func identity(sp agent.Spec) string {

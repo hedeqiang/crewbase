@@ -23,6 +23,7 @@ function channelName(ch: string, im?: ImInfo) {
   const g = im?.gateways.find((x) => x.id === ch);
   if (!g) return ch === "feishu" ? t("imx.feishu") : (FIXED[ch] ?? ch); // gateways from the config file
   const name = imGatewayName(g, im!.platforms);
+  if (g.notifyTarget === "private") return [name, g.botName || g.appId || g.id, t("imx.modePrivate")].join(" · ");
   return im!.gateways.filter((x) => imGatewayName(x, im!.platforms) === name).length > 1 ? `${name} · ${g.channel}` : name;
 }
 
@@ -101,6 +102,7 @@ export function Notify() {
   };
 
   const channels = st?.channels ?? [];
+  const needsPairing = (ch: string) => im?.gateways.some((g) => g.id === ch && g.notifyTarget === "private" && !g.privateLink);
 
   return (
     <>
@@ -130,10 +132,14 @@ export function Notify() {
               {channels.map((ch) => (
                 <span key={ch} className="ntc">
                   <b>{channelName(ch, im)}</b>
-                  <button type="button" className="btn sm" disabled={testing !== ""} onClick={() => void test(ch)} title={t("nt.testTitle", { channel: channelName(ch, im) })}>
-                    <Send size={11} />
-                    {testing === ch ? t("nt.testing") : t("nt.test")}
-                  </button>
+                  {needsPairing(ch) ? (
+                    <button type="button" className="btn sm" onClick={() => setState({ settings: "im", settingsTab: null })}>{t("imx.pairFirst")}</button>
+                  ) : (
+                    <button type="button" className="btn sm" disabled={testing !== ""} onClick={() => void test(ch)} title={t("nt.testTitle", { channel: channelName(ch, im) })}>
+                      <Send size={11} />
+                      {testing === ch ? t("nt.testing") : t("nt.test")}
+                    </button>
+                  )}
                 </span>
               ))}
             </div>

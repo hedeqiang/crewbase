@@ -17,7 +17,6 @@ import {
   CircleCheck,
   Clock3,
   GitBranch,
-  Link2,
   NotebookText,
   RefreshCw,
   Settings2,
@@ -30,12 +29,13 @@ import {
 import { teamOf, type AgentView } from "../api";
 import { api } from "../api/client";
 import { kfmt } from "../format";
-import { t, type Key, uiLocale } from "../i18n";
+import { PairingSettings } from "./settings/ImPairing";
+import { t, type Key } from "../i18n";
 import { stepDelivery, type StepDelivery } from "../lib/delivery";
 import { executing as active, groupMatters, stages, type ReportState } from "../lib/matters";
 import { lazyRetry } from "../lib/chunks";
 import { errMsg } from "../lib/errors";
-import { getState, openDesk, openSession, openSubRun, setDraftState, setState, toast, toastError, useStore } from "../store";
+import { getState, openDesk, openSession, openSettings, openSubRun, setDraftState, setState, toast, toastError, useStore } from "../store";
 import { Dialog, DialogTitle } from "./Dialog";
 import { GoalDialog, fmtUsd } from "./GoalBanner";
 import { Avatar } from "./Avatar";
@@ -81,7 +81,7 @@ type Overview = {
     busy: boolean;
     score: number;
   }[];
-  links: { id: string; gateway: string; at: string }[];
+  links: { id: string; gateway: string; at: string; scope?: string }[];
 };
 const path = "/api/primary";
 const statusLabel = (value: string) => t(("pilot." + value) as Key);
@@ -625,7 +625,6 @@ function Preferences({
   close: () => void;
 }) {
   const [prefs, set] = useState(data.settings);
-  const [code, setCode] = useState("");
   const external = data.workers.filter((w) => w.team !== team);
   return (
     <Dialog className="pilot-dialog" portal onClose={close}>
@@ -735,21 +734,10 @@ function Preferences({
           <p>
             {t("pilot.pairHint")} {t("pilot.immediate")}
           </p>
-          <button type="button" className="btn sm" disabled={busy} onClick={async () => setCode((await act({ action: "pair" }))?.code ?? "")}>
-            <Link2 size={16} />
-            {t("pilot.code")}
-          </button>
-          {code && <code>/pair {code}</code>}
-          {data.links.map((link) => (
-            <div key={link.id} className="pilot-line">
-              <span>
-                {link.gateway} · {new Date(link.at).toLocaleString(uiLocale())}
-              </span>
-              <button type="button" className="warn" disabled={busy} onClick={() => void act({ action: "unlink", id: link.id })}>
-                {t("pilot.unlink")}
-              </button>
-            </div>
-          ))}
+          <PairingSettings links={data.links} manage={(id) => {
+            close();
+            openSettings("im", id ? "bot/" + id : "new/feishu");
+          }} />
         </div>
         <footer>
           <button type="button" className="btn" onClick={close}>
