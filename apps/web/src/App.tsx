@@ -17,7 +17,6 @@ import { emptyDraft, type Draft } from "./components/agentDraft";
 import { pairParams } from "./lib/pairParams";
 import { savedRelay, enableRelay } from "./tunnel";
 import { ConfirmHost } from "./components/Confirm";
-import { AchievementToastHost } from "./components/AchievementToast";
 import { Logo } from "./components/Logo";
 import { Skeleton } from "./components/Skeleton";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -28,6 +27,7 @@ const Panel = lazyRetry(() => import("./components/Panel").then((m) => ({ defaul
 const Settings = lazyRetry(() => import("./components/Settings").then((m) => ({ default: m.Settings })));
 const Desk = lazyRetry(() => import("./components/Desk").then((m) => ({ default: m.Desk })));
 const StudioBall = lazyRetry(() => import("./components/StudioBall"));
+const AchievementToastHost = lazyRetry(() => import("./components/AchievementToast").then((m) => ({ default: m.AchievementToastHost })));
 const AddProviderDialog = lazyRetry(() => import("./components/settings/AddProvider").then((m) => ({ default: m.AddProviderDialog })));
 const NewAgent = lazyRetry(() => import("./components/NewAgent").then((m) => ({ default: m.NewAgent })));
 const Palette = lazyRetry(() => import("./components/Palette").then((m) => ({ default: m.Palette })));
@@ -297,7 +297,7 @@ function Shell() {
       <ConnectModel />
       <LazyNewChannel />
       <Toasts />
-      <AchievementToastHost />
+      <LazyAchievementToasts />
       <LazyUpdateNotes />
       <ConfirmHost />
     </div>
@@ -320,6 +320,16 @@ function LazyNewChannel() {
   return (
     <Suspense fallback={null}>
       <NewChannel />
+    </Suspense>
+  );
+}
+
+function LazyAchievementToasts() {
+  const pending = useStore((s) => s.achToasts.length > 0);
+  if (!pending) return null;
+  return (
+    <Suspense fallback={null}>
+      <AchievementToastHost />
     </Suspense>
   );
 }
