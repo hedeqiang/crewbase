@@ -75,3 +75,38 @@ func TestChannelSummaryVisibility(t *testing.T) {
 		t.Fatal("deleted channel listed")
 	}
 }
+
+func TestIMSummaryChatType(t *testing.T) {
+	st, _ := session.NewStore(nil, t.TempDir())
+	defer st.Close()
+	c := newSummaryCache()
+	for _, tc := range []struct {
+		name, kind, explicit, tag, personal, scope, want string
+	}{
+		{"legacy private thread", "im", "", "im:lark:b:msg", "dm:private", "scope", "private"},
+		{"legacy group", "im", "", "im:lark:b:msg", "", "scope", "group"},
+		{"no proof of source", "im", "", "im:lark:b:msg", "", "", ""},
+		{"unrelated input", "im", "", "job:other", "dm:private", "scope", ""},
+		{"desktop", "agent", "", "im:lark:b:msg", "dm:private", "scope", ""},
+		{"explicit type wins", "im", "private", "im:lark:b:msg", "", "scope", "private"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ss, err := st.Create(session.Meta{Kind: tc.kind, Title: "Feishu / Lark · Kai", IMChatType: tc.explicit})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := ss.Meta()
+			_, _ = c.of(st, m)
+			ss.MustAppend(session.TypeInputQueued, "kai", map[string]string{
+				"tag": tc.tag, "senderId": "sender", "personal": tc.personal, "scope": tc.scope,
+			})
+			for i := 0; i < 2; i++ {
+				row, ok := c.of(st, m)
+				if !ok || row.IMChatType != tc.want || ss.Meta().IMChatType != tc.explicit {
+					t.Fatalf("summary type %q, stored type %q", row.IMChatType, ss.Meta().IMChatType)
+				}
+				ss.MustAppend(session.TypeUserMessage, "kai", session.UserMessage{Text: "hello"})
+			}
+		})
+	}
+}

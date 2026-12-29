@@ -1,9 +1,11 @@
+import { AgentWorkLink } from "./AgentSessions";
 import { WaitingFor } from "./WaitingFor";
 import { TodoBar } from "./TodoBar";
 import { FeedCtx, PinnedBar, SelectionActions } from "./MsgExtras";
 import { Skeleton } from "./Skeleton";
 import type { Draft } from "./agentDraft";
 import { Suspense, useCallback, useEffect, useMemo } from "react";
+import { Info } from "lucide-react";
 import { lazyRetry } from "../lib/chunks";
 import { ownSend } from "../lib/ownSend";
 import { meetingLayout } from "../lib/primaryAgent";
@@ -13,7 +15,7 @@ const GoalBanner = lazyRetry(() => import("./GoalBanner").then((m) => ({ default
 import { API, type AgentView, type ChannelView } from "../api";
 import { t } from "../i18n";
 import { project } from "../projection";
-import { loadSession, setOpenTopic, toast, useStore, agentOfSession } from "../store";
+import { loadSession, openSession, setOpenTopic, toast, useStore, agentOfSession } from "../store";
 import { splitTopics } from "../lib/topics";
 import { TopicCtx } from "./conversation/topicCard";
 const TopicPane = lazyRetry(() => import("./conversation/TopicPane").then((m) => ({ default: m.TopicPane })));
@@ -51,6 +53,7 @@ export function Conversation({ onTemplate }: { onTemplate?: (d: Partial<Draft>) 
         </div>
       </section>
     );
+  if (current && sessions[current]?.kind === "im") return <IMHistory key={current} sessionId={current} agent={agent} />;
   if (!current || !agent)
     return (
       <section className="main">
@@ -60,6 +63,25 @@ export function Conversation({ onTemplate }: { onTemplate?: (d: Partial<Draft>) 
       </section>
     );
   return <ConversationView key={current} sessionId={current} agent={agent} channel={channel} />;
+}
+
+/** IM delivery belongs to the gateway. Reuse the live transcript and its
+ * search/read position, without desktop reply actions or file drops. */
+function IMHistory({ sessionId, agent }: { sessionId: string; agent?: AgentView }) {
+  const events = useStore((s) => s.events[sessionId]);
+  const err = useStore((s) => s.loadErr[sessionId]);
+  const slots = useSlot("conversation.node");
+  const proj = useMemo(() => project(events ?? [], new Set(slots.map((c) => c.key))), [events, slots]);
+  return (
+    <section className="main">
+      <Feed sessionId={sessionId} agent={agent} items={proj.items} working={proj.openTurns} loading={!events} error={err} />
+      <WaitingFor runs={proj.subruns} />
+      <div className="im-history-note">
+        <span><Info size={14} aria-hidden />{t("im.historyNote")}</span>
+        {agent && <button className="linkbtn" type="button" onClick={() => openSession(agent.session)}>{t("im.backToAgent", { name: agent.name })}</button>}
+      </div>
+    </section>
+  );
 }
 
 function ConversationView({ sessionId, agent, channel }: { sessionId: string; agent: AgentView; channel?: ChannelView }) {
@@ -145,6 +167,7 @@ function ConversationView({ sessionId, agent, channel }: { sessionId: string; ag
       <MsgCtx.Provider value={actions}>
         <FeedCtx.Provider value={feedCtx}>
           <TopicCtx.Provider value={topicScope}>
+            {!channel && <AgentWorkLink agent={agent} />}
             <PinnedBar items={pinned} />
             <Suspense fallback={null}>
               <GoalBanner sessionId={sessionId} agentId={agent.id} />

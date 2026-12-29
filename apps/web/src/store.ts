@@ -43,7 +43,7 @@ import { notifyApprovals } from "./companion";
 import { getLang, loadLang, setLang as setLangRaw, t, type Lang } from "./i18n";
 import { localAgentLabel, modelKind, setUserProviders } from "./format";
 import { argsPreview } from "./projection";
-import { agentActivity, restoreTools, updateTools, type ActiveTools, type Activity } from "./lib/agentActivity";
+import { agentActivity, workElsewhere, restoreTools, updateTools, type ActiveTools, type Activity } from "./lib/agentActivity";
 import { errMsg } from "./lib/errors";
 import { localizePrimaries } from "./lib/primaryAgent";
 import { createSessionSync } from "./lib/sessionSync";
@@ -784,6 +784,16 @@ export async function setLang(l: Lang) {
   void refreshAgents().catch(() => {});
 }
 
+export function openAgentWork(agent: AgentView) {
+  const work = workElsewhere(agent, state.sessions);
+  if (work?.kind === "subagent" && work.parent) {
+    openSession(work.parent);
+    openSubRun(work.id);
+  } else {
+    openSession(work?.id ?? agent.session);
+  }
+}
+
 export function openSession(id: string) {
   setState((s) => ({
     view: "chat",
@@ -856,7 +866,7 @@ export function switchTeam(id: string) {
   setState((s) => {
     // a conversation of another team closes
     const meta = s.current ? s.sessions[s.current] : undefined;
-    const owner = meta?.kind === "channel" ? meta : Object.values(s.agents).find((a) => a.session === s.current);
+    const owner = meta?.kind === "channel" || meta?.kind === "im" ? meta : Object.values(s.agents).find((a) => a.session === s.current);
     const keep = !!owner && teamOf(owner) === id;
     return { team: id, current: keep ? s.current : null, view: s.view === "settings" || s.view === "desk" ? s.view : "chat" };
   });

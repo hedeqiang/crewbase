@@ -421,3 +421,24 @@ func TestBindingEvictionKeepsActiveConversations(t *testing.T) {
 		t.Fatalf("direct chat restarted in a new session (%s -> %s)", dm.Session, last.Session)
 	}
 }
+
+func TestIMSessionSource(t *testing.T) {
+	e := imtest.New(t)
+	a := e.Agent("Kai")
+	_, g := start(t, e, map[string]any{"defaultAgent": a.ID()})
+	for i, tc := range []struct{ chat, thread, want string }{
+		{"D1", "", "private"},
+		{"D1", "other", "private"},
+		{"C1", "", "group"},
+	} {
+		g.Message(t.Context(), im.Inbound{User: im.User{ID: "u-ada"}, Chat: tc.chat, MessageID: strconv.Itoa(i), Thread: tc.thread, Private: tc.chat == "D1", Direct: true, Text: "hello"})
+		q := a.Queue()
+		if len(q) != i+1 {
+			t.Fatal("missing input")
+		}
+		m, err := e.Agents.Sessions().Meta(q[i].Session)
+		if err != nil || m.Kind != "im" || m.IMPlatform != "fake" || m.IMChatType != tc.want {
+			t.Fatalf("source for %s: %+v, %v", tc.chat, m, err)
+		}
+	}
+}

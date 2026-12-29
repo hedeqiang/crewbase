@@ -34,6 +34,7 @@ test("only the first companion alone gets a collapsed conversation list", () => 
   assert.equal(soloMeeting({ ...first, agents: { primary: { ...primary, introducing: false } } }), false);
   assert.equal(soloMeeting({ ...first, agents: { primary, chat: { session: "chat" } } }), false);
   assert.equal(soloMeeting({ ...first, sessions: { ...first.sessions, channel: { kind: "channel" } } }), false);
+  assert.equal(soloMeeting({ ...first, sessions: { ...first.sessions, dm: { kind: "im" } } }), false);
   assert.equal(soloMeeting({ ...first, agents: { primary, worker: { session: "child", ephemeral: true } } }), true);
 });
 

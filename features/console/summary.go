@@ -8,15 +8,17 @@ package console
 // appended since the previous one.
 
 import (
+	"strings"
 	"sync"
 
 	"github.com/hedeqiang/crewbase/core/session"
 )
 
 type summaryEntry struct {
-	seq     int64     // events folded into last / deleted
-	last    *LastLine // latest visible line
-	deleted bool      // a channel's latest channel/state says deleted
+	seq        int64     // events folded into last / deleted
+	last       *LastLine // latest visible line
+	deleted    bool      // a channel's latest channel/state says deleted
+	imChatType string    // older IM logs lack the chat type in their metadata
 
 	read int64 // the read position unread counts from
 	useq int64 // events folded into unread
@@ -29,6 +31,25 @@ type summaryCache struct {
 }
 
 func newSummaryCache() *summaryCache { return &summaryCache{m: map[string]*summaryEntry{}} }
+
+// Older IM sessions only stored the platform in the title. The gateway
+// recorded a DM audience even for replies inside private threads. Only use
+// scoped, identified gateway inputs from transports that distinguished DMs.
+// These labels are for display, never for routing or granting access.
+func legacyIMChatType(title string, ev session.Event) string {
+	var in struct{ Tag, SenderID, Scope, Personal string }
+	if ev.Decode(&in) != nil || !strings.HasPrefix(in.Tag, "im:") || in.SenderID == "" {
+		return ""
+	}
+	if strings.HasPrefix(in.Personal, "dm:") {
+		return "private"
+	}
+	platform, _, _ := strings.Cut(title, " · ")
+	if in.Scope != "" && in.Personal == "" && (platform == "Feishu / Lark" || platform == "Slack" || platform == "Telegram") {
+		return "group"
+	}
+	return ""
+}
 
 func (e *summaryEntry) fold(ev session.Event) {
 	switch ev.Type {
@@ -67,6 +88,9 @@ func (c *summaryCache) of(st *session.Store, m session.Meta) (SessionSummary, bo
 				return false
 			}
 			if ev.Seq > e.seq {
+				if m.Kind == "im" && m.IMChatType == "" && e.imChatType == "" && ev.Type == session.TypeInputQueued {
+					e.imChatType = legacyIMChatType(m.Title, ev)
+				}
 				e.fold(ev)
 				e.seq = ev.Seq
 			}
@@ -83,6 +107,9 @@ func (c *summaryCache) of(st *session.Store, m session.Meta) (SessionSummary, bo
 	}
 	if m.Kind == "channel" && e.deleted {
 		return SessionSummary{}, false
+	}
+	if m.Kind == "im" && m.IMChatType == "" {
+		m.IMChatType = e.imChatType
 	}
 	sum := SessionSummary{Meta: m, Updated: m.Created, Events: in.LastSeq, Read: read, Unread: e.u.n}
 	if e.last != nil {

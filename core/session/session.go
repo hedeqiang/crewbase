@@ -92,10 +92,13 @@ func (e Event) Decode(v any) error {
 type Meta struct {
 	ID     string   `json:"id"`
 	Title  string   `json:"title,omitempty"`
-	Kind   string   `json:"kind"` // agent | channel
+	Kind   string   `json:"kind"` // agent | channel | im | ...
 	Agents []string `json:"agents,omitempty"`
 	Folder string   `json:"folder,omitempty"`
-	// Team of a channel ("" = the default team).
+	// Display metadata only. IM routing addresses stay with the gateway.
+	IMPlatform string `json:"imPlatform,omitempty"`
+	IMChatType string `json:"imChatType,omitempty"` // private | group, empty if unknown
+	// Team of a channel or IM conversation ("" = the default team).
 	Team string `json:"team,omitempty"`
 	// Teams that supplied the original workflow context, including in forks.
 	SourceTeams []string `json:"sourceTeams,omitempty"`

@@ -33,7 +33,19 @@ func (g *Gateway) conversation(in Inbound, a *agent.Agent, listen bool) (*bindin
 			}
 		}
 	}
-	ss, err := st.Create(session.Meta{Kind: "im", Agents: []string{a.ID()}, Title: fmt.Sprintf("%s · %s", g.platform(), sp.Name), Team: sp.TeamID(), Folder: sp.Folder})
+	// A private reply can have a thread. The binding's dm flag only means
+	// top-level DM reuse, so it cannot tell the UI which kind of chat this is.
+	chatType := "group"
+	if in.Private {
+		chatType = "private"
+	} else if g.provider == "discord" {
+		// The Discord transport does not distinguish DMs from mentions.
+		chatType = ""
+	}
+	ss, err := st.Create(session.Meta{
+		Kind: "im", Agents: []string{a.ID()}, Title: fmt.Sprintf("%s · %s", g.platform(), sp.Name),
+		Team: sp.TeamID(), Folder: sp.Folder, IMPlatform: g.platform(), IMChatType: chatType,
+	})
 	if err != nil {
 		return nil, err
 	}

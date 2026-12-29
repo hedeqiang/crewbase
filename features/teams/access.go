@@ -145,6 +145,11 @@ func (s *Service) SessionVisible(w Who, id string) bool {
 	if m.Kind == "channel" {
 		return s.TeamVisible(w, m.Team)
 	}
+	// Moving an agent must not move its old IM transcripts into the new
+	// team's search results. Also keep the agent check below (e.g. primary).
+	if m.Kind == "im" && !s.TeamVisible(w, m.Team) {
+		return false
+	}
 	if m.Kind == "workflow" && len(m.Agents) > 0 {
 		return s.allAgents(w, m.Agents, false)
 	}
@@ -182,6 +187,9 @@ func (s *Service) sessionAct(w Who, id string) bool {
 	}
 	if m.Kind == "channel" {
 		return s.CanAct(w, m.Team)
+	}
+	if m.Kind == "im" && !s.CanAct(w, m.Team) {
+		return false
 	}
 	for _, x := range m.Agents {
 		if a, ok := s.agents.Get(x); ok {

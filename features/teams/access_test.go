@@ -340,6 +340,37 @@ func TestWorkflowHistoryRequiresAllParticipants(t *testing.T) {
 	}
 }
 
+func TestIMHistoryRetainsOriginalTeamAfterAgentMoves(t *testing.T) {
+	e := astart(t, t.TempDir())
+	_, bob := e.member(t, "Bob", "member")
+	_, priv := e.do(t, tok, "POST", "/api/teams", map[string]any{"name": "Original", "visibility": "private"})
+	reg := kernel.Use[*agent.Registry](e.h.Root(), agent.ServiceKey)
+	a, err := reg.Create(agent.Spec{Name: "Writer", Team: priv["id"].(string)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, err := reg.Sessions().Create(session.Meta{Kind: "im", Team: a.Spec().TeamID(), Agents: []string{a.ID()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss.MustAppend(session.TypeUserMessage, a.ID(), session.UserMessage{Text: "private input"})
+	if err = a.Update(func(sp *agent.Spec) { sp.Team = "" }); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/sessions", "/api/sessions/summary", "/api/search?q=private"} {
+		for token, visible := range map[string]bool{tok: true, bob: false} {
+			code, out := e.do(t, token, "GET", path, nil)
+			b, _ := json.Marshal(out)
+			if code != 200 || strings.Contains(string(b), ss.ID()) != visible {
+				t.Fatalf("%s: status %d, wanted visible=%v", path, code, visible)
+			}
+		}
+	}
+	if code, _ := e.do(t, bob, "GET", "/api/sessions/"+ss.ID()+"/events", nil); code != 404 {
+		t.Fatalf("the new team can read old IM messages: %d", code)
+	}
+}
+
 func TestWorkflowRetainsSourceTeamAfterAgentMoves(t *testing.T) {
 	e := astart(t, t.TempDir())
 	_, bob := e.member(t, "Bob", "member")

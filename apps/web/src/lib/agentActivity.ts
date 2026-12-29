@@ -1,4 +1,14 @@
-import type { AgentView, SessionEvent, ToolCall } from "../api/types";
+import type { AgentView, SessionEvent, SessionMeta, ToolCall } from "../api/types";
+
+/** Only link to work in a session the caller can actually see. An agent
+ * status alone is not evidence of access to that agent's current job. */
+export function workElsewhere(a: Pick<AgentView, "id" | "status" | "statusSession" | "session">, sessions: Record<string, SessionMeta>) {
+  if ((a.status !== "running" && a.status !== "waiting") || !a.statusSession || a.statusSession === a.session) return;
+  const m = sessions[a.statusSession];
+  if (!m || (m.kind !== "channel" && !m.agents?.includes(a.id))) return;
+  if (m.kind === "subagent") return m.parent && sessions[m.parent] ? m : undefined;
+  if (m.kind === "im" || m.kind === "channel" || m.kind === "agent" || m.kind === "routine") return m;
+}
 
 export type Activity = "idle" | "thinking" | "executing" | "writing" | "waiting" | "failed" | "paused";
 

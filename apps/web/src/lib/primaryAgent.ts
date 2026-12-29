@@ -42,7 +42,7 @@ export function soloMeeting(s: {
 }) {
   const rows = Object.values(s.agents).filter((a) => !a.ephemeral);
   return rows.length === 1 && !!rows[0].primary && !!rows[0].introducing && rows[0].session === s.current &&
-    !Object.values(s.sessions).some((m) => m.kind === "channel");
+    !Object.values(s.sessions).some((m) => m.kind === "channel" || m.kind === "im");
 }
 
 /** Only the first direct session may request a model-generated opening.

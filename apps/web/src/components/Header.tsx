@@ -2,11 +2,13 @@ import { approvalKey } from "../lib/approvalIdentity";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { lazyRetry } from "../lib/chunks";
 import { Check, ChevronDown, CornerUpLeft, GitFork, Server, ShieldCheck, Trash2, Users } from "lucide-react";
+import { AgentSessions } from "./AgentSessions";
+import { imRow } from "../lib/imSessions";
 import { keyLabel } from "../shortcuts";
 import { SidebarIcon } from "./SidebarIcon";
 import { getLang, t } from "../i18n";
-import { activityLabel, ago } from "../format";
-import { agentOfSession, chatTitle, forgetSession, isChat, openSession, refreshNudges, refreshSessions, setState, toast, toastError, useAgentActivity, useStore } from "../store";
+import { activityLabel, ago, statusLabel } from "../format";
+import { agentOfSession, chatTitle, forgetSession, isChat, openAgentWork, openSession, refreshNudges, refreshSessions, setState, toast, toastError, useAgentActivity, useStore } from "../store";
 import { confirmDialog } from "./Confirm";
 import { Avatar, LookAvatar } from "./Avatar";
 import { usePreferredModel } from "./agentDraft";
@@ -104,13 +106,14 @@ export function ConvHeader({ panelVisible, draftColor, draftShape, draftFace, dr
   const meta = current ? sessions[current] : undefined;
   const isChannel = meta?.kind === "channel";
   const agent = useMemo(() => agentOfSession(current, { sessions, agents, channels }), [current, sessions, agents, channels]);
+  const im = meta?.kind === "im" ? imRow(meta, summaries[meta.id], agent) : null;
   const ch = current ? channels[current] : undefined;
   const owner = ch ? agents[ch.owner] : undefined;
 
   // Compute branch tree rooted at the original conversation so the user can
   // hop cleanly between the main thread and any forked branches.
   const branchTree = useMemo(() => {
-    if (!current || !meta || meta.kind === "subagent") return null;
+    if (!current || !meta || meta.kind === "subagent" || meta.kind === "im") return null;
     const rootOf = (id: string) => {
       let cur = id;
       const seen = new Set<string>();
@@ -130,8 +133,8 @@ export function ConvHeader({ panelVisible, draftColor, draftShape, draftFace, dr
 
   const panelLabel = t(panelVisible ? "panel.closePanel" : "tb.showPanel");
   let state: { cls: string; text: string } | null = null;
-  const phase = useAgentActivity(view === "chat" && !isChannel ? agent ?? undefined : undefined);
-  if (view === "chat" && agent && !isChannel) {
+  const phase = useAgentActivity(view === "chat" && !isChannel && !im ? agent : undefined);
+  if (view === "chat" && agent && !isChannel && !im) {
     const tk = takeoverReason(agent);
     const pend = approvals.filter((r) => r.agent === agent.id);
     // only questions from servers: 等你回答
@@ -145,7 +148,7 @@ export function ConvHeader({ panelVisible, draftColor, draftShape, draftFace, dr
   }
 
   return (
-    <header className={"chead" + (view === "chat" && !agent ? " bare" : "") + (desktop() ? "" : " web")}>
+    <header className={"chead" + (view === "chat" && !agent && !im ? " bare" : "") + (desktop() ? "" : " web")}>
       <ListToggle className="lt" />
       <div className="who">
         {view === "chat" && isChannel && (
@@ -166,7 +169,17 @@ export function ConvHeader({ panelVisible, draftColor, draftShape, draftFace, dr
             )}
           </>
         )}
-        {view === "chat" && !isChannel && agent && (
+        {view === "chat" && im && (
+          <>
+            <Avatar agent={agent} size={24} animated={!agent?.statusSession || !!im.status} />
+            <span className="im-heading nm">
+              <b title={im.title}>{im.title}</b>
+              <span title={im.source}>{im.source}</span>
+            </span>
+            {im.status && <span className={"hst " + (im.status === "waiting" ? "amber" : "blue")}><i />{statusLabel(im.status)}</span>}
+          </>
+        )}
+        {view === "chat" && !isChannel && !im && agent && (
           <>
             <Avatar agent={agent} size={24} animated />
             <b className="nm">{isChat(agent) ? chatTitle(agent, summaries[agent.session]?.topic) : agent.name}</b>
@@ -294,6 +307,7 @@ export function ConvHeader({ panelVisible, draftColor, draftShape, draftFace, dr
         )}
       </div>
       <div className="tr">
+        {view === "chat" && !isChannel && !im && agent && <AgentSessions key={agent.id} agent={agent} />}
         {view === "chat" && ch && current && (
           <Suspense fallback={null}><TopicMenu key={current} session={current} /></Suspense>
         )}
@@ -354,7 +368,7 @@ export function ConvHeader({ panelVisible, draftColor, draftShape, draftFace, dr
                   type="button"
                   onClick={() => {
                     inbox.close();
-                    openSession(a.session);
+                    openAgentWork(a);
                   }}
                 >
                   {t("tb.goTakeover")}

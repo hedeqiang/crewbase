@@ -299,7 +299,8 @@ export function Composer({
     : plain ? t("chat.chatPh")
     : t("chat.placeholder", { name: agent.name });
 
-  const busy = !channel && (agent.status === "running" || agent.status === "waiting");
+  const agentBusy = !channel && (agent.status === "running" || agent.status === "waiting");
+  const busy = agentBusy && (!agent.statusSession || agent.statusSession === sessionId);
   const guess = ghostText(held, {
     enabled: suggestOn && !quote,
     draft,
@@ -613,7 +614,7 @@ export function Composer({
         text: sendText,
         acceptanceCriteria: checks.length ? checks.filter((c) => !c.startsWith("file:")) : undefined,
         deliverables: checks.length ? checks.filter((c) => c.startsWith("file:")) : undefined,
-        queue: queue && busy ? true : undefined,
+        queue: queue && agentBusy ? true : undefined,
         model: override ?? undefined,
         remote: remote?.id,
         session: !remote && sessionId === agent.session ? undefined : sessionId,
@@ -1163,7 +1164,7 @@ export function Composer({
               e.target.value = "";
             }}
           />
-          {manage && !archived && !thread && <Suspense fallback={null}><RunLocation agent={agent.id} session={sessionId} locked={busy || !!agent.queue.length || sending} allowSSH={!plain && !channel} hideLocal={simple} /></Suspense>}
+          {manage && !archived && !thread && <Suspense fallback={null}><RunLocation agent={agent.id} session={sessionId} locked={agentBusy || !!agent.queue.length || sending} allowSSH={!plain && !channel} hideLocal={simple} /></Suspense>}
           {(!simple || permM.open) && !plain && !thread && (<>
           {/* where and how it runs, in one chip: permission · folder */}
           <button

@@ -8,6 +8,7 @@ import { SidebarIcon } from "./SidebarIcon";
 import { API, type SearchHit } from "../api";
 import { t, type Key } from "../i18n";
 import { ago, modeLabel } from "../format";
+import { imRow, imRows, imSender } from "../lib/imSessions";
 import { newChat, openDesk, openNewAgent, openSession, openSettings, sessionAgent, setState, setTheme, stopAgent, toast, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { SlotIcon, runCommand, useSlot } from "./UISlots";
@@ -48,6 +49,8 @@ export function Palette() {
 function PaletteInner() {
   const agents = useStore((s) => s.agents);
   const sessions = useStore((s) => s.sessions);
+  const summaries = useStore((s) => s.summaries);
+  const team = useStore((s) => s.team);
   const approvals = useStore((s) => s.approvals);
   const current = useStore((s) => s.current);
   const theme = useStore((s) => s.theme);
@@ -140,13 +143,15 @@ function PaletteInner() {
     const ql = q.trim().toLowerCase();
     if (!ql) return it;
     const found = it.filter((x) => x.keywords?.some((word) => word.toLowerCase().includes(ql)) || x.title.toLowerCase().includes(ql) || x.sub?.toLowerCase().includes(ql) || x.group.toLowerCase().includes(ql));
+    for (const row of imRows(sessions, summaries, agents, team, ql))
+      found.push({ group: t("im.history"), icon: <Avatar agent={row.agentId ? agents[row.agentId] : undefined} size={20} />, title: row.title, sub: row.source, run: () => openSession(row.id) });
     // then the messages that say it
     if (hits?.q === q.trim())
       for (const h of hits.list) {
         const where = sessions[h.session];
         const owner = sessionAgent(h.session);
-        const place = where?.kind === "channel" ? "# " + (where.title || where.id) : owner?.name ?? h.session;
-        const who = h.agent ? agents[h.agent]?.name ?? h.agent : h.from || t("rx.you");
+        const place = where?.kind === "im" ? imRow(where, summaries[h.session], owner).source : where?.kind === "channel" ? "# " + (where.title || where.id) : owner?.name ?? h.session;
+        const who = h.agent ? agents[h.agent]?.name ?? h.agent : where?.kind === "im" && h.from ? imSender(h.from) : h.from || t("rx.you");
         found.push({
           group: t("pal.messages"),
           icon: h.agent && agents[h.agent] ? <Avatar agent={agents[h.agent]} size={20} /> : <MessageSquare size={16} />,
@@ -160,7 +165,7 @@ function PaletteInner() {
         });
       }
     return found;
-  }, [agents, sessions, approvals, current, theme, q, paletteCmds, hits, manage, docs, artifacts, artideck]);
+  }, [agents, sessions, summaries, team, approvals, current, theme, q, paletteCmds, hits, manage, docs, artifacts, artideck]);
 
   const selected = Math.max(0, Math.min(sel, items.length - 1));
   useEffect(() => {

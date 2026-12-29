@@ -1,6 +1,16 @@
 // UI strings: 即时通讯 and channels.
 
 export default [
+  ["im.history", "外部会话", "External chats"],
+  ["im.backToAgent", "与{name}对话", "Chat with {name}"],
+  ["im.openSource", "查看原会话", "Open original chat"],
+  ["im.viewWork", "查看进度", "View progress"],
+  ["im.activeWork", "正在处理的外部会话", "Active external chats"],
+  ["im.dm", "私聊", "Direct message"],
+  ["im.groupChat", "群聊", "Group chat"],
+  ["im.senderId", "用户 …{id}", "User …{id}"],
+  ["im.historyNote", "仅显示已记录的消息，请在原聊天中回复。", "Only saved messages appear here. Reply in the original chat."],
+  ["im.historyEmpty", "暂时没有可显示的消息", "No messages to show yet"],
   ["ch.owner", "负责人", "Owner"],
   ["ch.ownerSec", "任务负责人", "Task owner"],
   ["ch.ownerIs", "负责人：{name}", "Owner: {name}"],

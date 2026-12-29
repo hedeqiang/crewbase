@@ -7,6 +7,11 @@
 .chown .av { border-radius: var(--r-4); box-shadow: 0 0 0 2px var(--raised); }
 .ci[aria-current="true"] .chown .av { box-shadow: 0 0 0 2px var(--raised); }
 
+/* Reserve the lower right for the platform, leaving the agent's face unchanged. */
+.im-agent-avatar { position: relative; display: inline-flex; flex: none; }
+.im-agent-avatar .immark { position: absolute; right: -4px; bottom: -4px; border-radius: var(--r-4); box-shadow: none; }
+.im-agent-avatar .avw .sd { left: -3px; right: auto; }
+
 /* long lists: rows out of view skip layout and paint (keyboard ↑ ↓ and
    scrolling the current row into view still work: the rows stay in the DOM) */
 .lscroll.long .cirow { content-visibility: auto; contain-intrinsic-size: auto 52px; }

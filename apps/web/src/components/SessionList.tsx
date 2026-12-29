@@ -10,8 +10,11 @@ import type { AgentView, ChannelView, SessionMeta, SessionSummary, UsageStats } 
 import { API, desktop, mobile, openExternal, setToken, teamOf, type TeamView } from "../api";
 import { getLang, t, type Key } from "../i18n";
 import { isComposing } from "../ime";
-import { activityLabel, hhmm, kfmt, listTime, nextMorning, plainPreview, sinceLabel } from "../format";
+import { activityLabel, hhmm, kfmt, listTime, nextMorning, plainPreview, sinceLabel, statusLabel } from "../format";
 import { takeoverReason } from "../lib/takeover";
+import { workElsewhere } from "../lib/agentActivity";
+import { imRow, imRows } from "../lib/imSessions";
+import { IMAvatar } from "./AgentSessions";
 import { lastSnippet } from "../projection";
 import { leaveTo } from "../router";
 import {
@@ -27,6 +30,7 @@ import {
   openDesk,
   openNewChannel,
   openSession,
+  openAgentWork,
   openSettings,
   patchProfile,
   refreshProfile,
@@ -101,6 +105,10 @@ function useSnippet(sid: string, sm: SessionSummary | undefined): Snip {
  *  right now re-renders that row only, not the whole list. */
 const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting }: { a: AgentView; summary?: SessionSummary; unread: number; selected: boolean; waiting: boolean }) {
   const snip = useSnippet(a.session, summary);
+  const work = useStore((s) => workElsewhere(a, s.sessions));
+  const im = work?.kind === "im" ? work : undefined;
+  const imSummary = useStore((s) => im && s.summaries[im.id]);
+  const viewingIM = useStore((s) => im && s.view === "chat" && s.current === im.id);
   const phase = useAgentActivity(a);
   const doing = useAgentDoing(phase === "executing" ? a.id : undefined);
   const topic = summary?.topic;
@@ -110,6 +118,7 @@ const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting 
     const verb = toolLabel(doing.tool) || t("list.working");
     working = doing.arg ? `${verb} ${doing.arg.split("\n")[0].slice(0, 60)}…` : `${verb}…`;
   }
+  if (im) working = imRow(im, imSummary, a).label + " · " + (working || statusLabel(a.status));
   return (
     <div className="cirow">
       <button
@@ -117,7 +126,7 @@ const AgentRow = memo(function AgentRow({ a, summary, unread, selected, waiting 
         data-session={a.session}
         type="button"
         aria-current={selected}
-        onClick={() => openSession(a.session)}
+        onClick={() => openSession(im && !viewingIM ? im.id : a.session)}
         onContextMenu={(e) => openRowMenu(e, { kind: "agent", agent: a })}
       >
         <Avatar agent={a} size={32} status={!isChat(a) || !!a.localAgent} />
@@ -184,6 +193,56 @@ const ChannelRow = memo(function ChannelRow({ m, ch, summary, unread, selected }
   );
 });
 
+function IMSection({ rows, current, searching, unread }: {
+  rows: ReturnType<typeof imRows>;
+  current: string | null;
+  searching: boolean;
+  unread: (id: string) => number;
+}) {
+  const agents = useStore((s) => s.agents);
+  // A gateway can create a thread per mention. Keep long histories from
+  // pushing the rest of the sidebar off screen on first load.
+  const [expanded, setExpanded] = useState<boolean>();
+  const open = expanded ?? (searching || rows.length <= 5 || rows.some((r) => r.status || r.id === current));
+  return (
+    <div className="lgrp">
+      <button className="lsec grp" type="button" aria-expanded={open} onClick={() => setExpanded(!open)}>
+        <ChevronRight size={12} className="fold" />
+        <span>{t("im.history")}</span>
+        <span className="cnt">{rows.length}</span>
+        {!open && <UnreadCount n={rows.reduce((n, r) => n + unread(r.id), 0)} />}
+      </button>
+      {open && rows.map((r) => {
+        const n = unread(r.id);
+        return (
+          <div className="cirow" key={r.id}>
+            <button
+              className={"ci" + (n ? " unread" : "")}
+              type="button"
+              data-session={r.id}
+              aria-current={current === r.id}
+              title={[r.source, r.title, r.preview !== r.title && r.preview].filter(Boolean).join("\n")}
+              onClick={() => openSession(r.id)}
+            >
+              <IMAvatar agent={r.agentId ? agents[r.agentId] : undefined} row={r} size={32} />
+              <span className="ct">
+                <span className="l1">
+                  <b>{r.title}</b>
+                  <span className="tm">{listTime(r.updated)}</span>
+                </span>
+                <span className="l2">
+                  {r.status ? <span className="l2t doing">{r.label} · {statusLabel(r.status)}</span> : <span className="l2t">{r.source}</span>}
+                  <UnreadCount n={n} />
+                </span>
+              </span>
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function SessionList() {
   const drawer = useSwipeDismiss(-1, () => setState({ listOpen: false }));
   const agents = useStore((s) => s.agents);
@@ -213,6 +272,7 @@ export function SessionList() {
   const savedFolders = useStore((s) => s.savedFolders);
   const team = useStore((s) => s.team);
   const teams = useStore((s) => s.teams);
+  const external = useMemo(() => imRows(sessions, summaries, agents, team, q), [sessions, summaries, agents, team, q]);
   const groups = useMemo(() => {
     const ql = q.trim().toLowerCase();
     const match = (...xs: (string | undefined)[]) => !ql || xs.some((x) => x?.toLowerCase().includes(ql));
@@ -273,11 +333,11 @@ export function SessionList() {
   }, [groups, unreadSet, summaries]);
   const totalUnread = unreadRows.reduce((n, r) => n + unreadN("a" in r ? r.a.session : r.m.id), 0);
 
-  const empty = Object.keys(agents).length === 0;
+  const empty = Object.keys(agents).length === 0 && !external.length;
   // a long list lets the rows out of view skip layout and paint (07a-list.css)
-  const rowCount = groups.reduce((n, [, g]) => n + g.agents.length + g.channels.length, 0);
+  const rowCount = groups.reduce((n, [, g]) => n + g.agents.length + g.channels.length, external.length);
   const primary = Object.values(agents).find((a) => a.primary && [a.name, a.role, t("pilot.title")].some((v) => v?.toLowerCase().includes(q.trim().toLowerCase())));
-  const noMatch = !primary && !empty && groups.length === 0;
+  const noMatch = !primary && !empty && groups.length === 0 && !external.length;
   const missed = useMissedCount(manage && connected);
   const needs = approvals.length + takeovers.length + missed;
   const sel = (sid: string) => view === "chat" && current === sid;
@@ -336,6 +396,7 @@ export function SessionList() {
               if (isComposing(e) || !q) return;
               if (e.key === "Enter" && q.trim()) {
                 const matches = groups.flatMap(([, g]) => [...g.channels.map((m) => m.id), ...g.agents.map((a) => a.session)]);
+                for (const r of external) matches.push(r.id);
                 if (primary) matches.unshift(primary.session);
                 if (matches.length === 1) {
                   e.preventDefault();
@@ -403,7 +464,7 @@ export function SessionList() {
               </button>
             )}
             {takeovers.map((a) => (
-              <button key={"tk" + a.id} className="ci" type="button" aria-current={false} onClick={() => openSession(a.session)}>
+              <button key={"tk" + a.id} className="ci" type="button" aria-current={false} onClick={() => openAgentWork(a)}>
                 <Avatar agent={a} size={32} status />
                 <span className="ct">
                   <span className="l1">
@@ -461,6 +522,9 @@ export function SessionList() {
             })}
           </>
         )}
+        {external.length > 0 && (
+          <IMSection key={team + ":" + !!q.trim()} rows={external} current={view === "chat" ? current : null} searching={!!q.trim()} unread={unreadN} />
+        )}
         {unreadRows.length > 0 && (
           <div className="lgrp lunread">
             <div className="lsec">
@@ -477,7 +541,7 @@ export function SessionList() {
           // blank chats are conversations, not team members: their own section
           const crew = g.agents.filter((a) => !isChat(a));
           const chats = g.agents.filter((a) => isChat(a));
-          const both = !folder && [g.channels.length, crew.length, chats.length].filter((n) => n > 0).length > 1;
+          const showHeadings = !folder && (external.length > 0 || [g.channels.length, crew.length, chats.length].filter((n) => n > 0).length > 1);
           return (
             <div key={folder || "_"} className="lgrp">
               {folder && (
@@ -496,21 +560,21 @@ export function SessionList() {
                   <RowMenuButton target={{ kind: "folder", name: folder }} />
                 </div>
               )}
-              {both && g.channels.length > 0 && (
+              {showHeadings && g.channels.length > 0 && (
                 <div className="lsec">
                   <span>{t("list.channels")}</span>
                   <span className="cnt">{g.channels.length}</span>
                 </div>
               )}
               {!folded[folder] && g.channels.map(channelRow)}
-              {both && crew.length > 0 && (
+              {showHeadings && crew.length > 0 && (
                 <div className="lsec">
                   <span>{t("list.agents")}</span>
                   <span className="cnt">{crew.length}</span>
                 </div>
               )}
               {!folded[folder] && (folder ? g.agents : crew).map(agentRow)}
-              {!folder && both && chats.length > 0 && (
+              {showHeadings && chats.length > 0 && (
                 <div className="lsec">
                   <span>{t("list.chats")}</span>
                   <span className="cnt">{chats.length}</span>

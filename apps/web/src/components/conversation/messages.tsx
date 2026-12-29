@@ -8,6 +8,7 @@ import { ReplyAction, ReplyMenu } from "./ReplyMenu";
 import { MAC } from "../../shortcuts";
 import { isComposing } from "../../ime";
 import { followReply } from "../../lib/replyReader";
+import { imSender } from "../../lib/imSessions";
 import { desktop, mobile, type AgentView } from "../../api";
 import { UsedCmds } from "../SlashMenu";
 import { t, uiLocale } from "../../i18n";
@@ -241,6 +242,8 @@ const LONG_MSG = 400;
 
 export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const acts = useContext(MsgCtx);
+  const sid = useContext(SessionCtx);
+  const im = useStore((s) => s.sessions[sid]?.kind === "im");
   const version = useContext(VersionCtx);
   const pager = version?.id === it.id ? version.pager : null;
   const cut = useMemo(() => {
@@ -337,7 +340,7 @@ export function UserMsg({ it }: { it: Extract<FeedItem, { k: "user" }> }) {
   const showBubble = !!(it.text || it.use?.length || !it.attachments?.length);
   const bubble = showBubble ? (
     <div className={"bubble" + (long && !expanded ? " clipped" : "")} title={topicScope && mine ? hhmm(it.time) : undefined}>
-      {it.from && !topicScope && <span className="from">{it.from}</span>}
+      {it.from && !topicScope && <span className="from" title={im ? it.from : undefined}>{im ? imSender(it.from) + " · " + hhmm(it.time) : it.from}</span>}
       <UsedCmds use={it.use} />
       {it.joined && <div className="user-checks">{t("steer.joined")}</div>}
       {it.checks && <details className="user-checks"><summary>{t("verify.planned", { n: it.checks.length })}</summary>

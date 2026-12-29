@@ -113,10 +113,12 @@ export interface AgentView {
 export interface SessionMeta {
   id: string;
   title?: string;
-  kind: "agent" | "channel" | string;
+  kind: "agent" | "channel" | "im" | string;
+  imPlatform?: string;
+  imChatType?: "private" | "group";
   agents?: string[];
   folder?: string;
-  /** channel's team ("" / unset = the default team) */
+  /** channel or IM conversation's team ("" / unset = the default team) */
   team?: string;
   parent?: string;
   parentSeq?: number;

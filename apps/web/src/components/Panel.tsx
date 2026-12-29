@@ -15,7 +15,9 @@ import { API, teamOf, type AgentView, type BoardView, type ChannelView } from ".
 import { t } from "../i18n";
 import { activeModel, detailLabel, effortLabel, hhmm, modeLabel, modelLabel, pillTone, statusLabel, until } from "../format";
 import { project, type SubRun } from "../projection";
-import { agentOfSession, docsEmbeddable, openSubRun, type PanelTab, refreshChannel, sessionAgent, setState, stopAgent, toast, toastError, useStore } from "../store";
+import { AgentWorkLink } from "./AgentSessions";
+import { imRow } from "../lib/imSessions";
+import { agentOfSession, docsEmbeddable, openSession, openSubRun, type PanelTab, refreshChannel, sessionAgent, setState, stopAgent, toast, toastError, useStore } from "../store";
 import { scheduleCount, useSchedule } from "./scheduleUtil";
 import { Avatar } from "./Avatar";
 import { Popover, useMenu } from "./Popover";
@@ -764,6 +766,8 @@ function SubRunView({ session, parentSession }: { session: string; parentSession
 
 function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) {
   const models = useStore((s) => s.models);
+  const sessions = useStore((s) => s.sessions);
+  const summaries = useStore((s) => s.summaries);
   const m = activeModel(models, agent);
   const chat = agent.kind === "chat";
   const act = async (a: "stop" | "pause" | "resume") => {
@@ -784,6 +788,7 @@ function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) 
   return (
     <>
       <div className="psec"><PanelLabel icon={Activity}>{t("panel.overview")}</PanelLabel></div>
+      <AgentWorkLink agent={agent} />
       <div className="taskcard">
         <dl className="kv">
           <dt>{t("panel.status")}</dt>
@@ -862,13 +867,17 @@ function TaskTab({ agent, workspace }: { agent: AgentView; workspace: string }) 
           <div className="qi" key={q.id}>
             <span className="n">{i + 1}</span>
             <span className="g">
-              <span className="qt">{q.text}</span>
+              {sessions[q.session]?.kind === "im" ? (
+                <button type="button" className="linkbtn qt" onClick={() => openSession(q.session)}>
+                  {imRow(sessions[q.session], summaries[q.session], agent).label} · {t("im.openSource")}
+                </button>
+              ) : <span className="qt">{q.text}</span>}
               <span className="small pn-blk">
                 {i === 0 ? t("panel.queueNext") : ""}
                 {q.model ? `${i === 0 ? " · " : ""}${modelLabel(models, q.model)}` : ""}
               </span>
             </span>
-            {!q.acceptanceCriteria?.length && !q.deliverables?.length && (agent.status === "running" || agent.status === "waiting") && (
+            {(!agent.statusSession || agent.statusSession === q.session) && sessions[q.session]?.kind !== "im" && !q.acceptanceCriteria?.length && !q.deliverables?.length && (agent.status === "running" || agent.status === "waiting") && (
               <button
                 className="ix"
                 type="button"

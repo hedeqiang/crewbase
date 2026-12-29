@@ -1,6 +1,36 @@
 /* ===== conversation ===== */
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; background: var(--surface); }
 .feedwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.im-heading > * { display: block; overflow: hidden; text-overflow: ellipsis; }
+.im-heading b { line-height: 18px; font-weight: 600; }
+.im-heading span { line-height: 15px; font-size: var(--fs-11); font-weight: 400; color: var(--muted); }
+.im-history-note { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 12px; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--border); color: var(--muted); font-size: var(--fs-12); line-height: 1.5; }
+.im-history-note > span { display: flex; align-items: center; gap: 6px; text-wrap: balance; }
+.im-history-note svg { flex: none; }
+.im-history-note button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.im-switch { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 5px; border-radius: var(--r-6); color: var(--text2); font-size: var(--fs-13); font-weight: 500; white-space: nowrap; }
+.im-switch-icon { display: none; }
+.im-switch-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.im-switch:hover, .im-switch[aria-expanded="true"] { color: var(--text); }
+.im-switch[aria-expanded="true"] .im-switch-arrow { transform: rotate(180deg); }
+@media (max-width: 360px) {
+  .im-switch-label { display: none; }
+  .im-switch-icon { display: block; }
+}
+@media (max-width: 640px) {
+  .tr:has(.inboxbtn, .mhostchip) .im-switch :is(.im-switch-label, .im-switch-arrow) { display: none; }
+  .tr:has(.inboxbtn, .mhostchip) .im-switch-icon { display: block; }
+  .tr:has(.im-switch) .mhostchip { max-width: 22vw; }
+}
+.menu.im-menu { width: 336px; }
+.menu.im-menu .mi { gap: 12px; padding: 8px; }
+.im-menu .mi .g > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.im-menu .mi > .small { flex: none; font-size: var(--fs-11); }
+.agent-work-link { display: flex; width: 100%; align-items: center; gap: 6px; border-bottom: 1px solid var(--border); color: var(--accent-text); font-size: var(--fs-13); padding: 9px 16px; text-align: left; white-space: nowrap; }
+.pbody .agent-work-link { padding: 8px 0; margin-bottom: 8px; }
+.pbody .agent-work-link b { display: none; }
+.agent-work-link:hover span { text-decoration: underline; }
+.agent-work-link span { flex: 1; color: var(--text2); overflow: hidden; text-overflow: ellipsis; }
 .feed { flex: 1; overflow: auto; padding: 24px max(24px, calc((100% - 760px) / 2)) 16px; display: flex; flex-direction: column; gap: 16px; min-height: 0; }
 /* Keep the hit area stationary while the pill shrinks into an arrow. */
 .jumpbot { position: absolute; bottom: 9px; left: 50%; transform: translateX(-50%); z-index: var(--z-sticky); width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { AgentView, SessionEvent } from "../src/api/types.ts";
-import { agentActivity, restoreTools, updateTools, type ActiveTools } from "../src/lib/agentActivity.ts";
+import { agentActivity, workElsewhere, restoreTools, updateTools, type ActiveTools } from "../src/lib/agentActivity.ts";
 
 const agent = { id: "a", session: "home", statusSession: "channel", status: "running", paused: false } as AgentView;
 const preview = (arg: unknown) => String(arg);
@@ -66,4 +66,19 @@ test("a gap before a pushed call is repaired even when that call already finishe
   assert.deepEqual(repaired.a?.calls.map((c) => c.id), ["long"]);
   const complete = restoreTools(repaired, "channel", [...log, ev(5, "turn/end")], { a: agent }, preview);
   assert.equal(complete.a, undefined);
+});
+
+test("agent work links require a visible live session and a visible parent for delegated work", () => {
+  const im = { id: "dm", agents: [agent.id], kind: "im", created: "" };
+  const child = { ...im, id: "child", kind: "subagent", parent: im.id };
+  const sessions = { dm: im, child };
+  const working = { ...agent, statusSession: im.id };
+  assert.equal(workElsewhere(working, sessions), im);
+  assert.equal(workElsewhere({ ...working, status: "waiting" }, sessions), im);
+  assert.equal(workElsewhere({ ...working, status: "idle" }, sessions), undefined);
+  assert.equal(workElsewhere({ ...working, session: im.id }, sessions), undefined);
+  assert.equal(workElsewhere({ ...working, id: "another" }, sessions), undefined);
+  assert.equal(workElsewhere(working, {}), undefined);
+  assert.equal(workElsewhere({ ...working, statusSession: child.id }, sessions), child);
+  assert.equal(workElsewhere({ ...working, statusSession: child.id }, { child }), undefined);
 });

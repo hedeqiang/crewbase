@@ -28,14 +28,16 @@ import {
 } from "lucide-react";
 import { teamOf, type AgentView } from "../api";
 import { api } from "../api/client";
-import { kfmt } from "../format";
+import { workElsewhere } from "../lib/agentActivity";
+import { imRow } from "../lib/imSessions";
+import { kfmt, statusLabel as agentStatusLabel } from "../format";
 import { PairingSettings } from "./settings/ImPairing";
 import { t, type Key } from "../i18n";
 import { stepDelivery, type StepDelivery } from "../lib/delivery";
 import { executing as active, groupMatters, stages, type ReportState } from "../lib/matters";
 import { lazyRetry } from "../lib/chunks";
 import { errMsg } from "../lib/errors";
-import { getState, openDesk, openSession, openSettings, openSubRun, setDraftState, setState, toast, toastError, useStore } from "../store";
+import { getState, openAgentWork, openDesk, openSession, openSettings, openSubRun, setDraftState, setState, toast, toastError, useStore } from "../store";
 import { Dialog, DialogTitle } from "./Dialog";
 import { GoalDialog, fmtUsd } from "./GoalBanner";
 import { Avatar } from "./Avatar";
@@ -93,6 +95,14 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
   const desktop = useStore((s) => s.tier === "desktop");
   const agents = useStore((s) => s.agents);
   const team = useStore((s) => s.team);
+  const sessions = useStore((s) => s.sessions);
+  const summaries = useStore((s) => s.summaries);
+  const liveIM = Object.values(agents).flatMap((a) => {
+    const m = workElsewhere(a, sessions);
+    if (m?.kind !== "im" || teamOf(m) !== team) return [];
+    const row = imRow(m, summaries[m.id], a);
+    return [{ ...row, status: a.status }];
+  });
   const approvals = useStore((s) => s.approvals);
   const connected = useStore((s) => s.connected);
   const missed = useMissedCount(desktop && connected);
@@ -103,7 +113,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
   const [dialog, setDialog] = useState<"settings" | "goal" | null>(initial === "settings" ? "settings" : null);
   const [selected, setTab] = useState<"tasks" | "jobs" | "workers" | "today">();
   const matters = groupMatters(data?.jobs ?? []);
-  const tab = selected ?? (needs || matters.length || !data?.signals.length ? "jobs" : "tasks");
+  const tab = selected ?? (needs || liveIM.length || matters.length || !data?.signals.length ? "jobs" : "tasks");
   const [proposal, setProposal] = useState<{ kind: "routine" | "skill"; source: Proposal }>();
   const [expanded, setExpanded] = useState("");
   const [all, setAll] = useState(false);
@@ -286,7 +296,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                 }}
               >
                 {t(("pilot." + k) as Key)}
-                {k !== "today" && <span>{k === "tasks" ? data.signals.length : k === "jobs" ? matters.length + needs : workers.length}</span>}
+                {k !== "today" && <span>{k === "tasks" ? data.signals.length : k === "jobs" ? matters.length + needs + liveIM.length : workers.length}</span>}
               </button>
             ))}
           </div>
@@ -332,7 +342,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
                   disabled={!agents[w.id]}
                   onClick={() => {
                     onClose();
-                    openSession(agents[w.id].session);
+                    openAgentWork(agents[w.id]);
                   }}
                 >
                   {agents[w.id] && <Avatar agent={agents[w.id]} size={30} />}
@@ -370,7 +380,7 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
               {takeovers.map((a) => (
                 <button type="button" key={a.id} className="pilot-trigger" onClick={() => {
                   onClose();
-                  openSession(a.session);
+                  openAgentWork(a);
                 }}>
                   <Bell size={16} />
                   <span>{takeoverReason(a)}<small>{a.name}</small></span>
@@ -388,7 +398,20 @@ export default function PrimaryPanel({ agent, initial, onClose }: { agent: Agent
               )}
             </section>
           )}
-          {tab === "jobs" && !needs && !matters.length && (
+          {tab === "jobs" && liveIM.length > 0 && (
+            <section className="pilot-stage" data-stage="progress">
+              <h4>{t("im.activeWork")}</h4>
+              {liveIM.map((r) => (
+                <button type="button" key={r.id} className="pilot-trigger" onClick={() => { onClose(); openSession(r.id); }}>
+                  <CircleDashed size={16} />
+                  <span>{r.title}<small>{r.source}</small></span>
+                  <small>{agentStatusLabel(r.status)}</small>
+                  <ChevronRight size={15} />
+                </button>
+              ))}
+            </section>
+          )}
+          {tab === "jobs" && !needs && !liveIM.length && !matters.length && (
             <div className="pilot-empty"><GitBranch size={18} />{t("pilot.noJobs")}</div>
           )}
           {tab === "jobs" && stages.map((stage) => {
@@ -560,6 +583,7 @@ function JobSummary({ job, worker, onClose }: { job: Work; worker: string; onClo
   const { review, evidence, elapsed } = stepDelivery(job);
   const Status = waiting(job.status) ? CircleAlert : job.status === "completed" ? CircleCheck : Clock3;
   const child = job.childSession;
+  const im = useStore((s) => s.sessions[job.session]?.kind === "im");
   return (
     <>
       <span className="pilot-job-status" data-state={waiting(job.status) ? "warning" : job.status}>
@@ -576,6 +600,7 @@ function JobSummary({ job, worker, onClose }: { job: Work; worker: string; onClo
             <b>{job.title}</b> <ArrowUpRight size={16} />
           </button>
         ) : <b>{job.title}</b>}
+        {im && <button type="button" onClick={() => { onClose(); openSession(job.session); }}>{t("im.openSource")} <ArrowUpRight size={14} /></button>}
         <small>
           {[
             job.remote ? t("pilot.workerNode") : worker,

@@ -81,7 +81,7 @@ function LiveTail({
   shows,
 }: {
   sessionId: string;
-  agent: AgentView;
+  agent?: AgentView;
   channel?: ChannelView;
   working?: Set<string>;
   openTurns: Set<string>;
@@ -95,8 +95,8 @@ function LiveTail({
   const approvals = useStore((s) => s.approvals);
   // who is working with nothing on screen yet: in a chat the agent; in a
   // channel every member whose turn here is open (each says so on its own line)
-  const typingIds = (channel ? channel.members.filter((m) => working?.has(m)) : agent.status === "running" && (!agent.statusSession || agent.statusSession === sessionId) ? [agent.id] : [])
-    .filter((id) => agents[id]?.status === "running" || id === agent.id)
+  const typingIds = (channel ? channel.members.filter((m) => working?.has(m)) : agent?.status === "running" && (!agent.statusSession || agent.statusSession === sessionId) ? [agent.id] : [])
+    .filter((id) => agents[id]?.status === "running" || id === agent?.id)
     .filter((id) => !approvals.some((a) => a.agent === id && a.session === sessionId))
     .filter((id) => !live.some(([k, v]) => k.endsWith("|" + id) && (v.text || v.thinking)))
     .filter((id) => !openTurns.has(id))
@@ -143,7 +143,7 @@ function LiveTail({
         );
       })}
       {typingIds.map((id) => {
-        const a = id === agent.id ? agent : agents[id];
+        const a = id === agent?.id ? agent : agents[id];
         if (!a) return null;
         return (
           <div className="typing" key={"ty" + id} role="status" aria-live="polite">
@@ -297,7 +297,8 @@ export function Feed({
   elsewhere,
 }: {
   sessionId: string;
-  agent: AgentView;
+  /** IM history can outlive the original agent. */
+  agent?: AgentView;
   channel?: ChannelView;
   items: FeedItem[];
   /** agents whose turn here is open (turn/start without turn/end) */
@@ -358,6 +359,7 @@ export function Feed({
   };
   // 新消息: where the person stopped reading, as it was when they opened it
   const readAtOpen = useRef<number | null>(null);
+  const im = useStore((s) => s.sessions[sessionId]?.kind === "im");
   const summary = useStore((s) => s.summaries[sessionId]);
   if (readAtOpen.current === null && summary) readAtOpen.current = summary.unread && !topic ? summary.read ?? 0 : Infinity;
   const agents = useStore((s) => s.agents);
@@ -366,7 +368,7 @@ export function Feed({
   const openTurns = useMemo(() => new Set(items.filter((i): i is Extract<FeedItem, { k: "turn" }> => i.k === "turn" && i.open).map((i) => i.agent)), [items]);
   // Agents in this conversation that wait for a person to take over their browser.
   const takeovers = useMemo(() => {
-    if (topic) return [];
+    if (topic || !agent) return [];
     const ids = channel ? channel.members : [agent.id];
     const pendingCall = new Set<string>();
     for (const it of items)
@@ -378,7 +380,7 @@ export function Feed({
         (a): a is AgentView =>
           !!a && !!takeoverReason(a) && (a.statusSession ? a.statusSession === sessionId : pendingCall.has(a.id) || (!channel && a.session === sessionId)),
       );
-  }, [items, agents, channel, agent.id, sessionId, topic]);
+  }, [items, agents, channel, agent, sessionId, topic]);
 
   // A long conversation renders its latest blocks only; 显示更早的 adds more
   // above, keeping what is on screen where it was.
@@ -566,7 +568,7 @@ export function Feed({
     };
   }, [sessionId, loading]);
 
-  const meeting = agent.primary && agent.introducing && agent.session === sessionId && hidden === 0;
+  const meeting = agent?.primary && agent.introducing && agent.session === sessionId && hidden === 0;
   // your bubbles can take the agent's colour (a channel's own colour)
   return (
     <div className="feedwrap">
@@ -599,8 +601,8 @@ export function Feed({
         onTouchCancel={() => {
           touch.current = null;
         }}
-        data-bubbles={bubbles}
-        style={bubbleVars(bubbles, bubbleColor(agent, channel)) as CSSProperties | undefined}
+        data-bubbles={agent ? bubbles : "neutral"}
+        style={agent ? bubbleVars(bubbles, bubbleColor(agent, channel)) as CSSProperties : undefined}
       >
       {error && (
         <div className="sys err">
@@ -612,11 +614,12 @@ export function Feed({
         </div>
       )}
       {loading && items.length === 0 && <Skeleton kind="chat" />}
-      {!loading && !topic && !channel && agent.kind === "chat" && !agent.localAgent && hidden === 0 && <ChatOpening agent={agent} empty={items.length === 0} />}
+      {!loading && !error && im && !items.length && <div className="feedintro">{t("im.historyEmpty")}</div>}
+      {!loading && !im && !topic && !channel && agent?.kind === "chat" && !agent.localAgent && hidden === 0 && <ChatOpening agent={agent} empty={items.length === 0} />}
       {!loading && !error && !topic && !channel && meeting && (
         <PrimaryMeeting agent={agent} />
       )}
-      {!loading && !topic && items.length === 0 && !channel && !meeting && (agent.kind !== "chat" || !!agent.localAgent) && (
+      {!loading && !im && !topic && items.length === 0 && !channel && !meeting && agent && (agent.kind !== "chat" || !!agent.localAgent) && (
         <div className="feedintro">
           <Avatar agent={agent} size={56} />
           <b>{agent.kind === "chat" && agent.localAgent ? speaker(agent) : agent.name}</b>
