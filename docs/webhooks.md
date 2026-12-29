@@ -35,7 +35,7 @@ Each request goes through these steps in order. Nothing wakes an agent before st
 4. **Hold back.** A cooldown per key (e.g. `repository.full_name`) and a rate limit per minute (30 by default) stop alert storms from waking agents again and again.
 5. **Fan out.** The event goes to any number of targets:
    - **a channel:** a message to its owner or to the @member you chose
-   - **a routine:** a check that stays silent with `NO_ISSUES` when nothing is wrong
+   - **a routine:** a check that can stay silent with `NO_ISSUES` after verification. An event payload can supply the evidence. Unresolved tool failures produce `incomplete` and notify the owner
    - **a workflow:** a run, with the prompt as `{{input}}`
 
 What the agents receive is the person's instruction, with `{{path}}` placeholders filled from the event (quoted). After it comes the event itself, fenced as `EXTERNAL EVENT DATA` and labelled as data, not instructions. The work it starts runs in sandbox mode, or read-only if you choose. It never runs in host mode.
@@ -103,7 +103,7 @@ A subscription sends internal events to a URL:
 | Event | When |
 |---|---|
 | `workflow.finished` | a workflow run ends (completed, failed, cancelled) |
-| `routine.finished` | a routine run ends (quiet, attention, failed) |
+| `routine.finished` | a routine run ends (quiet, attention, incomplete, failed) |
 | `approval.asked` / `approval.decided` | an agent waits for approval / it was decided |
 | `agent.turn_ended` | an agent finished a turn |
 | `channel.owner_changed` | a channel changed hands |

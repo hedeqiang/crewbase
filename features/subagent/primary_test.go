@@ -26,6 +26,11 @@ import (
 func TestPrimaryReviewedDelivery(t *testing.T) {
 	e := newEnv(t, nil, sandboxnone.Plugin, fslocal.Plugin, shelllocal.Plugin, toolsbasic.Plugin, primary.Plugin)
 	p := kernel.Use[*primary.Service](e.h.Root(), primary.Key)
+	st := p.CurrentSettings()
+	st.Review = true
+	if err := p.SetSettings(st); err != nil {
+		t.Fatal(err)
+	}
 	lead := p.Assistant()
 	for _, name := range []string{"east", "west", "writer"} {
 		if _, err := e.agents.Create(agent.Spec{Name: name}); err != nil {
@@ -122,5 +127,54 @@ func TestPrimaryReviewedDelivery(t *testing.T) {
 	writer, _ := e.agents.Get("writer")
 	if b, err := os.ReadFile(filepath.Join(writer.Workspace(), "total.txt")); err != nil || string(b) != "42" {
 		t.Fatalf("file %q: %v", b, err)
+	}
+}
+
+// Emulate a small deployment whose child limit is below the coordinator's
+// parallelism. Waiting steps must run, and host writes must reach the actual FS.
+func TestPrimaryTemporaryWriteAndQueuedSteps(t *testing.T) {
+	e := newEnv(t, map[string]any{"maxConcurrent": 1}, sandboxnone.Plugin, fslocal.Plugin, shelllocal.Plugin, toolsbasic.Plugin, primary.Plugin)
+	p := kernel.Use[*primary.Service](e.h.Root(), primary.Key)
+	a := p.Assistant()
+	out := filepath.Join(t.TempDir(), "outside.txt")
+	plan := json.RawMessage(`{"tasks":[{"id":"save","agent":"temporary","task":"write fixture","write":true},{"id":"check","agent":"temporary","task":"review"},{"id":"count","agent":"temporary","task":"count"},{"id":"read","agent":"temporary","task":"read"}]}`)
+	e.mock.SetDelay(25 * time.Millisecond)
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		tool := func(name string, args json.RawMessage) (llm.Response, error) {
+			tc := &llm.ToolCall{ID: name, Name: name, Args: args}
+			return llm.Response{StopReason: "tool_use", Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "tool_call", ToolCall: tc}}}}, nil
+		}
+		last := req.Messages[len(req.Messages)-1]
+		if last.Role != llm.RoleTool {
+			if req.Agent == a.ID() {
+				return tool("coordinate", plan)
+			}
+			if strings.Contains(last.Text(), "write fixture") {
+				if req.Mode != agent.ModeHost {
+					return llm.Response{}, fmt.Errorf("write worker mode %q", req.Mode)
+				}
+				args, _ := json.Marshal(map[string]string{"path": out, "content": "delegated"})
+				return tool("write_file", args)
+			}
+			if req.Mode != agent.ModeReadOnly {
+				return llm.Response{}, fmt.Errorf("reader unexpectedly got %q", req.Mode)
+			}
+		}
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "done")}, nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	_, err := agentloop.RunInput(ctx, e.h.Root(), a, agent.Input{Text: "execute", Personal: a.PersonalAudience("desktop", "owner"), OwnerConfirmed: true}, nil)
+	jobs := p.Overview(true).Jobs
+	if err != nil || len(jobs) != 4 {
+		t.Fatalf("jobs %+v: %v", jobs, err)
+	}
+	for _, j := range jobs {
+		if j.Status != "completed" {
+			t.Fatalf("step failed: %+v", j)
+		}
+	}
+	if b, err := os.ReadFile(out); err != nil || string(b) != "delegated" {
+		t.Fatalf("delegated write %q: %v", b, err)
 	}
 }

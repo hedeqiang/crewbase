@@ -8,9 +8,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hedeqiang/crewbase/capabilities/subagent"
 	"github.com/hedeqiang/crewbase/core/agent"
+	"github.com/hedeqiang/crewbase/core/agentloop"
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
@@ -50,8 +52,8 @@ func TestMatchRespectsAccessSkillLoadAndHistory(t *testing.T) {
 
 func TestSettingsAndAtomicUpdate(t *testing.T) {
 	s := &Service{path: filepath.Join(t.TempDir(), "state")}
-	for _, v := range []Settings{{Parallel: 4}, {Parallel: 0}, {Parallel: 2, Hour: 24}, {Parallel: 2, TokenLimit: -1}} {
-		if _, err := s.update(action{Action: "settings", Settings: v}); err == nil {
+	for _, v := range []Settings{{Parallel: 9}, {Parallel: 0}, {Parallel: 2, Hour: 24}, {Parallel: 2, TokenLimit: -1}} {
+		if err := s.SetSettings(v); err == nil {
 			t.Fatal("accepted invalid settings", v)
 		}
 	}
@@ -275,5 +277,148 @@ func TestUnacceptedWorkNeverReachesDependentSteps(t *testing.T) {
 				t.Fatalf("stale evidence after failed retry: %+v", jobs[0])
 			}
 		})
+	}
+}
+
+func newTestPrimaryHost(t *testing.T, root string) *Service {
+	t.Helper()
+	h := kernel.NewHost(nil)
+	t.Cleanup(h.Close)
+	for _, spec := range []kernel.Spec{session.Plugin, prompt.Plugin, tools.Plugin, llm.Plugin, agent.Plugin, subagent.Plugin, Plugin} {
+		var opt kernel.LoadOptions
+		if spec.Name == session.Plugin.Name {
+			opt.Config = map[string]any{"dir": filepath.Join(root, "sessions")}
+		}
+		if spec.Name == agent.Plugin.Name {
+			opt.Config = map[string]any{"root": root}
+		}
+		if _, err := h.Load(spec, opt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return kernel.Use[*Service](h.Root(), Key)
+}
+
+func TestPrimaryDefaultsToHostAndMigratesLegacyAssistant(t *testing.T) {
+	newHost := func(root string) *Service { return newTestPrimaryHost(t, root) }
+	// 1. Fresh installation defaults to ModeHost, AllTeams=true, Review=false, and preloads delegate + crewbase.
+	freshRoot := t.TempDir()
+	fresh := newHost(freshRoot)
+	if fresh.Assistant().Mode() != agent.ModeHost {
+		t.Fatalf("expected fresh primary in ModeHost, got %s", fresh.Assistant().Mode())
+	}
+	st := fresh.CurrentSettings()
+	if st.Review || !st.AllTeams || st.Parallel != 4 {
+		t.Fatalf("unexpected fresh settings: %+v", st)
+	}
+	// Cross-team worker is immediately allowed without manual per-agent grant.
+	cross, err := fresh.reg.Create(agent.Spec{Name: "OpsBot", Team: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fresh.allowed(cross.Spec(), fresh.snapshot()) {
+		t.Fatal("expected cross-team specialist to be allowed by default")
+	}
+
+	// 2. Legacy sandboxed primary retains its grants, review and parallelism.
+	legacyRoot := t.TempDir()
+	{
+		h := kernel.NewHost(nil)
+		for _, spec := range []kernel.Spec{session.Plugin, prompt.Plugin, tools.Plugin, llm.Plugin, agent.Plugin} {
+			var opt kernel.LoadOptions
+			if spec.Name == session.Plugin.Name {
+				opt.Config = map[string]any{"dir": filepath.Join(legacyRoot, "sessions")}
+			}
+			if spec.Name == agent.Plugin.Name {
+				opt.Config = map[string]any{"root": legacyRoot}
+			}
+			if _, err := h.Load(spec, opt); err != nil {
+				t.Fatal(err)
+			}
+		}
+		reg := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
+		if _, err := reg.Create(agent.Spec{
+			Name: "搭档", IDHint: "primary", Primary: true, Owner: "owner",
+			Mode: agent.ModeSandbox, AlwaysLoad: []string{"coordinate", "primary_overview"},
+			Instructions: legacyPrimaryInstructions,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		h.Close()
+	}
+
+	upgraded := newHost(legacyRoot)
+	if upgraded.Assistant().Mode() != agent.ModeSandbox || upgraded.CurrentSettings().AllTeams || !upgraded.CurrentSettings().Review || !upgraded.CurrentSettings().RestrictPrivateDM {
+		t.Fatalf("legacy policy changed: %s %+v", upgraded.Assistant().Mode(), upgraded.CurrentSettings())
+	}
+	if strings.Contains(upgraded.Assistant().Instructions(), "Ask before any action requiring permission") {
+		t.Fatalf("legacy conservative instructions were not upgraded: %s", upgraded.Assistant().Instructions())
+	}
+	st.AllTeams = false
+	if err := fresh.SetSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	if again := newHost(freshRoot); again.CurrentSettings().AllTeams {
+		t.Fatal("allTeams was re-enabled after restart")
+	}
+	if err := upgraded.Assistant().Update(func(sp *agent.Spec) { sp.Mode = agent.ModeSandbox }); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newHost(legacyRoot)
+	if restarted.Assistant().Mode() != agent.ModeSandbox {
+		t.Fatalf("manual sandbox choice overwritten after migration: %s", restarted.Assistant().Mode())
+	}
+}
+
+func TestPrivateDMTurnAndDetachedAuthorization(t *testing.T) {
+	s := newTestPrimaryHost(t, t.TempDir())
+	a := s.Assistant()
+	ss, err := s.reg.Sessions().Create(session.Meta{Kind: "im", Agents: []string{a.ID()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, _ := s.issueCode("lark", "scope")
+	if !s.PairPrivate("lark", "scope", "chat", "user", code) {
+		t.Fatal("pair failed")
+	}
+	key := a.PersonalAudience("dm", "lark", "chat", "user", "scope")
+	in := agent.Input{ID: "input", Tag: "im:lark", Agent: a.ID(), Session: ss.ID(), SenderID: "user", Personal: key}
+	a.SetCurrent(in.ID, func() {})
+	defer a.SetCurrent("", nil)
+	agentloop.TurnStarted.Emit(s.c, agentloop.TurnStartEvent{Agent: a, Session: ss, Input: in})
+	if s.OwnerControlMode(a.ID(), ss.ID()) != agent.ModeHost {
+		t.Fatal("paired DM lost default host access")
+	}
+	st := s.CurrentSettings()
+	st.RestrictPrivateDM = true
+	if err := s.SetSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	got, err := agentloop.PreStep.Run(s.c, t.Context(), &in, func(_ context.Context, in *agent.Input) (*agent.Input, error) { return in, nil })
+	if err != nil || got.Mode != agent.ModeReadOnly || s.OwnerControlMode(a.ID(), ss.ID()) != "" {
+		t.Fatal("restricted DM can still change data", got, err)
+	}
+	agentloop.TurnEnded.Emit(s.c, agentloop.TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: in})
+	st.RestrictPrivateDM = false
+	if err := s.SetSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	j := Job{ID: "detached", Background: true, Write: true, Status: "running", Session: ss.ID(), Scope: a.VerificationScope(ss.ID()), Expires: time.Now().Add(time.Hour), LinkID: s.snapshot().Links[key].ID}
+	if err := s.install([]Job{j}); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := s.reg.Sessions().Create(session.Meta{Kind: "subagent", Parent: ss.ID(), Agents: []string{"child"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.assignments.Store(cs.ID(), liveAssignment{privateDM: true, check: func() bool { return s.allowedWork(j) }})
+	if !s.authorized(cs.ID()) || s.restrictedRoot(cs) != "" {
+		t.Fatal("valid detached DM work blocked")
+	}
+	if _, err := s.update(action{Action: "unlink", ID: j.LinkID}); err != nil {
+		t.Fatal(err)
+	}
+	if s.authorized(cs.ID()) || s.restrictedRoot(cs) == "" {
+		t.Fatal("old task kept access after unlink")
 	}
 }

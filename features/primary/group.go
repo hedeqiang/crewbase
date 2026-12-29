@@ -58,6 +58,17 @@ func (s *Service) restrictedRoot(ss *session.Session) string {
 		m = parent
 	}
 	if m.Kind == "im" && len(m.Agents) == 1 && m.Agents[0] == s.a.ID() && !s.private(root) {
+		// Detached work has no current DM turn. Require its live assignment
+		// and the original pairing, or a queued text-only report receipt.
+		if v, ok := s.assignments.Load(ss.ID()); ok {
+			job := v.(liveAssignment)
+			if job.privateDM && job.check() {
+				return ""
+			}
+		}
+		if in := s.activeInput(); root == ss.ID() && in.Session == root && strings.HasPrefix(in.Tag, reportTag) && s.validReport(in) {
+			return ""
+		}
 		return root
 	}
 	return ""

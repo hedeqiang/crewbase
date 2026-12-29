@@ -45,7 +45,7 @@ import { Avatar } from "./Avatar";
 const RoutineDraft = lazyRetry(() => import("./conversation/autoDraftCard").then((m) => ({ default: m.AutoDraftCard })));
 const SkillDraft = lazyRetry(() => import("./conversation/skillDraftCard").then((m) => ({ default: m.SkillDraftCard })));
 type Proposal = { id: string; title: string; count: number; upto: number; session: string };
-type Prefs = { remote?: boolean; parallel: number; tokenLimit: number; autoBrief: boolean; hour: number; review: boolean; economy: boolean };
+type Prefs = { remote?: boolean; restrictPrivateDm?: boolean; allTeams?: boolean; parallel: number; tokenLimit: number; autoBrief: boolean; hour: number; review: boolean; economy: boolean };
 type Work = StepDelivery & ReportState & {
   matter?: string;
   goal?: string;
@@ -694,7 +694,7 @@ function Preferences({
           <label>
             {t("pilot.parallel")}
             <select value={prefs.parallel} onChange={(e) => set({ ...prefs, parallel: +e.target.value })}>
-              {[1, 2, 3].map((n) => (
+              {[1, 2, 3, 4, 6, 8].map((n) => (
                 <option key={n}>{n}</option>
               ))}
             </select>
@@ -717,6 +717,10 @@ function Preferences({
               <input type="checkbox" checked={prefs[k]} onChange={(e) => set({ ...prefs, [k]: e.target.checked })} />
             </label>
           ))}
+          <label>
+            {t("pilot.allTeams")}
+            <input type="checkbox" checked={!!prefs.allTeams} onChange={(e) => set({ ...prefs, allTeams: e.target.checked })} />
+          </label>
           {data.canRemote && (
             <>
               <label>
@@ -738,7 +742,7 @@ function Preferences({
               </select>
             </label>
           )}
-          {external.length > 0 && (
+          {external.length > 0 && !prefs.allTeams && (
             <>
               <h4>{t("pilot.access")}</h4>
               <p>{t("pilot.grantHint")}</p>
@@ -759,6 +763,14 @@ function Preferences({
           <p>
             {t("pilot.pairHint")} {t("pilot.immediate")}
           </p>
+          <label>
+            {t("pilot.restrictDm")}
+            <input
+              type="checkbox"
+              checked={!!prefs.restrictPrivateDm}
+              onChange={(e) => set({ ...prefs, restrictPrivateDm: e.target.checked })}
+            />
+          </label>
           <PairingSettings links={data.links} manage={(id) => {
             close();
             openSettings("im", id ? "bot/" + id : "new/feishu");

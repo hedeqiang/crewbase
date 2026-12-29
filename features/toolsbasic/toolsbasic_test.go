@@ -277,6 +277,18 @@ func TestMappings(t *testing.T) {
 	if _, err := toolsbasic.ResolvePath(tools.Call{}, "rel"); err == nil {
 		t.Fatal("relative without workspace")
 	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		if p, err := toolsbasic.ResolvePath(tools.Call{Mode: "host", Workspace: "/w"}, "~/.config/clash/config.yaml"); err != nil || p != filepath.Join(home, ".config/clash/config.yaml") {
+			t.Fatalf("host tilde expansion failed: %q %v", p, err)
+		}
+		if p, err := toolsbasic.ResolvePath(tools.Call{Mode: "host"}, "sub/file.txt"); err != nil || p != filepath.Join(home, "sub/file.txt") {
+			t.Fatalf("host fallback workspace failed: %q %v", p, err)
+		}
+		// Confined modes must NOT expand ~ outside workspace.
+		if p, err := toolsbasic.ResolvePath(tools.Call{Mode: "sandbox", Workspace: "/w"}, "~/.config/clash"); err != nil || p != filepath.Join("/w", "~/.config/clash") {
+			t.Fatalf("sandbox should not expand ~: %q %v", p, err)
+		}
+	}
 }
 
 func TestPendingWithoutCapabilities(t *testing.T) {

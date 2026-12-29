@@ -94,7 +94,13 @@ func (r *runner) createEphemeral(parent *agent.Agent, mode string, fork bool, re
 	if mode == "" {
 		mode = agent.ModeSandbox
 	}
+	// The registry forbids creating a host-mode agent. Only a trusted
+	// primary delegation may inherit the parent's live grant after creation.
+	inheritHost := mode == agent.ModeHost && parent != nil && parent.Spec().Primary && !fork && req.InternalDelegation
 	spec.Mode = mode
+	if inheritHost {
+		spec.Mode = agent.ModeSandbox
+	}
 	if fork {
 		spec.Instructions = "You are a forked sub-agent. The transcript above is the parent's history — inherited reference, not your situation. You are NOT a continuation of the parent agent. Execute ONE directive, then stop.\n" +
 			"Hard rules:\n" +
@@ -123,6 +129,15 @@ func (r *runner) createEphemeral(parent *agent.Agent, mode string, fork bool, re
 		a, err := r.agents.Create(spec)
 		if err != nil && strings.Contains(err.Error(), "exists") {
 			continue
+		}
+		if err == nil && inheritHost {
+			err = a.Update(func(sp *agent.Spec) {
+				sp.Mode = agent.Stricter(parent.Mode(), mode)
+				sp.ModeUntil = parent.Spec().ModeUntil
+			})
+			if err != nil {
+				return nil, errors.Join(err, r.agents.Delete(a.ID()))
+			}
 		}
 		return a, err
 	}
@@ -208,6 +223,9 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 	if req.Revision != nil && req.Revision.Previous != "" {
 		mode = agent.Stricter(mode, agent.Stricter(req.Revision.Mode, agent.ModeSandbox))
 	}
+	if req.CheckAssignment != nil && !req.CheckAssignment() {
+		return subagent.Result{}, errors.New("coordination permission changed")
+	}
 	// Pick the child agent.
 	var child *agent.Agent
 	ephemeral := req.Agent == ""
@@ -261,11 +279,13 @@ func (r *runner) spawn(ctx context.Context, provName string, fork bool, req suba
 		// Only the owner coordinator may bridge teams. Never fork a
 		// private conversation or pass a model-controlled grant.
 		allowed := false
-		if parent != nil && parent.Spec().Primary && !fork && pss != nil && req.Coordinated {
-			if grants, ok := kernel.Lookup[interface{ Allows(string, string) bool }](r.c, "primary"); ok {
+		if parent != nil && parent.Spec().Primary && !fork && pss != nil {
+			if req.Coordinated && req.CheckAssignment != nil {
+				allowed = req.CheckAssignment()
+			} else if grants, ok := kernel.Lookup[interface{ Allows(string, string) bool }](r.c, "primary"); ok {
 				allowed = grants.Allows(pss.ID(), a.ID())
 			}
-			if !allowed {
+			if !allowed && req.Coordinated {
 				return subagent.Result{}, errors.New("coordination permission changed")
 			}
 		}
@@ -679,7 +699,10 @@ var DelegatePlugin = kernel.Register(kernel.Spec{
 				if a.Agent != "" {
 					if to, ok := agents.Get(a.Agent); ok {
 						if me, ok := agents.Get(call.Agent); ok && !to.Spec().Ephemeral && to.Spec().TeamID() != me.Spec().TeamID() {
-							return tools.Errorf("%s is in another team; you can only hand work to your own team's agents", to.Spec().Name), nil
+							grants, ok := kernel.Lookup[interface{ Allows(string, string) bool }](c, "primary")
+							if !me.Spec().Primary || !ok || call.Session == nil || a.Provider == "fork" || !grants.Allows(call.Session.ID(), a.Agent) {
+								return tools.Errorf("%s is in another team; no delegation grant", to.Spec().Name), nil
+							}
 						}
 					}
 				}

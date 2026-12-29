@@ -1063,7 +1063,7 @@ export interface RoutineRun {
   routine: string;
   key: string;
   input: string;
-  status: "running" | "quiet" | "attention" | "failed" | string;
+  status: "running" | "quiet" | "attention" | "incomplete" | "failed" | string;
   summary?: string;
   started: string;
   ended?: string;

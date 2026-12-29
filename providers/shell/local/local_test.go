@@ -254,15 +254,25 @@ func TestBlockedSignature(t *testing.T) {
 	}
 	r, _ = l.Exec(context.Background(), shell.ExecRequest{Command: "echo 'Operation not permitted'; exit 0", Cwd: dir, Policy: ws})
 	if r.Blocked {
-		t.Fatal("successful command is never blocked")
+		t.Fatal("plain output is not a sandbox diagnostic")
+	}
+	for _, command := range []string{
+		"echo '/bin/sh: /bin/ps: Operation not permitted' >&2; echo ok",
+		"echo '/bin/sh: /usr/bin/top: Operation not permitted' 2>&1 | head -1",
+	} {
+		r, err := l.Exec(context.Background(), shell.ExecRequest{Command: command, Cwd: dir, Policy: ws})
+		if err != nil || !r.Blocked || r.ExitCode != 0 {
+			t.Fatalf("missed partial failure: %+v, %v", r, err)
+		}
 	}
 	r, _ = l.Exec(context.Background(), shell.ExecRequest{Command: "echo 'syntax error' >&2; exit 2", Cwd: dir, Policy: ws})
 	if r.Blocked {
 		t.Fatal("broken command is not blocked")
 	}
 	// full mode bypasses the sandbox
+	before := fs.calls
 	l.Exec(context.Background(), shell.ExecRequest{Command: "true", Cwd: dir, Policy: full})
-	if fs.calls != 3 {
+	if fs.calls != before {
 		t.Fatal("full mode must not call Confine", fs.calls)
 	}
 }

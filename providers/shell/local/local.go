@@ -281,8 +281,22 @@ func (l *Local) run(ctx context.Context, conf sandbox.Confined, cwd string, time
 	}
 	res.Stdout, res.Stderr = stdout.String(), stderr.String()
 	res.Truncated = stdout.truncated() || stderr.truncated()
-	if res.ExitCode != 0 && conf.Enforcement != sandbox.EnforcementNone {
-		res.Blocked = sandbox.MatchBlocked(conf.BlockedSignatures, res.Stderr, res.Stdout)
+	if conf.Enforcement != sandbox.EnforcementNone {
+		// Pipelines and command lists can exit zero after an earlier denial.
+		// A successful command may also be reading a log, so only consider
+		// shell diagnostics on stdout (e.g. a command with 2>&1).
+		res.Blocked = sandbox.MatchBlocked(conf.BlockedSignatures, res.Stderr)
+		if !res.Blocked && res.ExitCode != 0 {
+			res.Blocked = sandbox.MatchBlocked(conf.BlockedSignatures, res.Stdout)
+		} else if !res.Blocked {
+			for line := range strings.SplitSeq(res.Stdout, "\n") {
+				if (strings.HasPrefix(line, "/bin/sh:") || strings.HasPrefix(line, "sh:")) &&
+					sandbox.MatchBlocked(conf.BlockedSignatures, line) {
+					res.Blocked = true
+					break
+				}
+			}
+		}
 	}
 	return res, nil
 }

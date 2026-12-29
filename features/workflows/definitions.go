@@ -111,7 +111,7 @@ type triggerRef struct {
 
 // syncJob changes a trigger in one scheduler operation. In-place edits keep
 // delivery history and idempotency keys. An unchanged spec keeps its deadline.
-func (s *Service) syncJob(wf Workflow) (string, error) {
+func (s *Service) syncJob(wf Workflow, webhookRef string) (string, error) {
 	id := jobID(wf.ID)
 	j, exists := s.sched.Get(id)
 	if exists && j.Owner != Owner {
@@ -142,7 +142,7 @@ func (s *Service) syncJob(wf Workflow) (string, error) {
 			j.Name, j.Spec, j.MissPolicy, j.Payload = wf.Name, wf.Trigger, wf.MissPolicy, payload
 		})
 	} else {
-		j, err = s.sched.Add(schedule.Job{ID: id, Owner: Owner, Name: wf.Name, Spec: wf.Trigger, MissPolicy: wf.MissPolicy, Payload: payload})
+		j, err = s.sched.AddWithState(schedule.Job{ID: id, Owner: Owner, Name: wf.Name, Spec: wf.Trigger, MissPolicy: wf.MissPolicy, Payload: payload}, true, webhookRef)
 	}
 	return j.Secret, err
 }
@@ -169,7 +169,7 @@ func (s *Service) writeDefinition(id string, wf Workflow) error {
 // failed writes. Restore the previous definition file as well and publish
 // only after both writes have succeeded. Startup reconciliation handles a
 // process exit between the two writes.
-func (s *Service) commitDefinition(before, after Workflow) (View, error) {
+func (s *Service) commitDefinition(before, after Workflow, webhookRef string) (View, error) {
 	id := after.ID
 	trigger := after
 	if id == "" {
@@ -179,7 +179,7 @@ func (s *Service) commitDefinition(before, after Workflow) (View, error) {
 	if err := s.writeDefinition(id, after); err != nil {
 		return View{}, err
 	}
-	secret, err := s.syncJob(trigger)
+	secret, err := s.syncJob(trigger, webhookRef)
 	if err != nil {
 		if restore := s.writeDefinition(id, before); restore != nil {
 			return View{}, errors.Join(err, fmt.Errorf("restore workflow %s: %w", id, restore))
@@ -203,9 +203,22 @@ func (s *Service) commitDefinition(before, after Workflow) (View, error) {
 
 // Create validates, persists and schedules a workflow.
 func (s *Service) Create(wf Workflow) (View, error) {
+	return s.create(wf, "", false)
+}
+
+// Restore checks that the original participants still own their roles.
+func (s *Service) Restore(wf Workflow, webhookRef string) (View, error) {
+	return s.create(wf, webhookRef, true)
+}
+
+func (s *Service) create(wf Workflow, webhookRef string, restore bool) (View, error) {
+	saved := wf.Participants
 	wf, err := s.Check(wf)
 	if err != nil {
 		return View{}, err
+	}
+	if restore && !maps.EqualFunc(saved, wf.Participants, func(a, b Participant) bool { return a.Team == b.Team && a.Created.Equal(b.Created) }) {
+		return View{}, errors.New("workflow participants changed, review the definition before restoring")
 	}
 	if err := upcoming(wf.Trigger); err != nil {
 		return View{}, err
@@ -235,7 +248,7 @@ func (s *Service) Create(wf Workflow) (View, error) {
 	}
 	now := time.Now().UTC()
 	wf.Created, wf.Updated = now, now
-	return s.commitDefinition(Workflow{}, wf)
+	return s.commitDefinition(Workflow{}, wf, webhookRef)
 }
 
 // upcoming refuses a trigger that would never start the workflow, such as
@@ -285,7 +298,7 @@ func (s *Service) Update(id string, wf Workflow) (View, error) {
 		}
 	}
 	wf.Created, wf.Updated = cur.Created, time.Now().UTC()
-	return s.commitDefinition(cur, wf)
+	return s.commitDefinition(cur, wf, "")
 }
 
 // Delete removes a definition and its trigger (run sessions stay).
@@ -298,7 +311,7 @@ func (s *Service) Delete(id string) error {
 	if !ok {
 		return fmt.Errorf("workflow %s not found", id)
 	}
-	_, err := s.commitDefinition(cur, Workflow{})
+	_, err := s.commitDefinition(cur, Workflow{}, "")
 	return err
 }
 
@@ -345,7 +358,7 @@ func (s *Service) reconcileJobs() {
 		}
 	}
 	for _, v := range s.List() {
-		if _, err := s.syncJob(v.Workflow); err != nil {
+		if _, err := s.syncJob(v.Workflow, ""); err != nil {
 			s.c.Log().Warn("workflow trigger", "workflow", v.ID, "err", err)
 		}
 	}

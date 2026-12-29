@@ -257,3 +257,43 @@ func TestPrimaryIdentitySurvivesEditsAndRestart(t *testing.T) {
 		t.Fatal("lost or deleted primary")
 	}
 }
+
+func TestRestoreArchivedWorkspaceAndDirectHistory(t *testing.T) {
+	root := t.TempDir()
+	reg := startAgents(t, root)
+	a, err := reg.Create(agent.Spec{Name: "Notes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp := a.Spec()
+	if _, err := a.Enqueue(agent.Input{Text: "do not replay"}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(a.Home(), "agent.json")
+	if err := os.WriteFile(path, []byte("workspace document"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Delete(a.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.SetWorkspaceBase(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	b, err := reg.Restore(sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "workspace document" {
+		t.Fatal("workspace file lost", err)
+	}
+	if b.Spec().Session != sp.Session || len(b.Queue()) != 0 {
+		t.Fatal("history lost or old work requeued")
+	}
+	if _, err := reg.Restore(sp); err == nil {
+		t.Fatal("duplicate restore overwrote an active agent")
+	}
+	reg2 := startAgents(t, root)
+	if c, ok := reg2.Get(sp.ID); !ok || c.Spec().Session != sp.Session || len(c.Queue()) != 0 {
+		t.Fatal("restored state did not survive restart")
+	}
+}

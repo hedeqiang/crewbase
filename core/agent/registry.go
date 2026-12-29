@@ -132,6 +132,70 @@ func isASCII(s string) bool {
 	return true
 }
 
+// Restore reopens a deleted agent's own archived workspace and conversation.
+// Match the exact instance, not just its reusable ID. A fresh creation time
+// invalidates old grants, queued inputs and delayed jobs.
+func (r *Registry) Restore(spec Spec) (*Agent, error) {
+	m, err := r.sessions.Meta(spec.Session)
+	if err != nil || m.Deleted || m.Kind != "agent" || len(m.Agents) != 1 || m.Agents[0] != spec.ID || spec.Primary || spec.Ephemeral || !validID(spec.ID) {
+		return nil, errors.New("original agent conversation unavailable")
+	}
+	r.mu.Lock()
+	if _, exists := r.agents[spec.ID]; exists {
+		r.mu.Unlock()
+		return nil, fmt.Errorf("agent %s already exists", spec.ID)
+	}
+	r.agents[spec.ID] = nil
+	r.mu.Unlock()
+	defer r.unreserve(spec.ID)
+	// The default for new workspaces may have changed since deletion.
+	home := spec.Home
+	if home == "" {
+		home = filepath.Join(r.DefaultWorkspaceBase(), spec.ID)
+	}
+	if filepath.Base(home) != spec.ID {
+		return nil, errors.New("invalid agent workspace")
+	}
+	base := filepath.Dir(home)
+	if _, err := os.Lstat(home); !os.IsNotExist(err) {
+		return nil, errors.New("agent workspace already in use")
+	}
+	entries, err := os.ReadDir(base)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".deleted-"+spec.ID+"-") {
+			continue
+		}
+		archive := filepath.Join(base, entry.Name())
+		marker := archiveSpec
+		raw, err := os.ReadFile(filepath.Join(archive, marker))
+		if os.IsNotExist(err) {
+			marker = legacySpec
+			raw, err = os.ReadFile(filepath.Join(archive, marker))
+		}
+		var old Spec
+		if err != nil || json.Unmarshal(raw, &old) != nil || old.ID != spec.ID || old.Session != spec.Session || !old.Created.Equal(spec.Created) {
+			continue
+		}
+		if err := os.Rename(archive, home); err != nil {
+			return nil, err
+		}
+		spec.Created = time.Now().UTC()
+		if err := r.persist(spec); err != nil {
+			return nil, errors.Join(err, os.Rename(home, archive))
+		}
+		a, err := r.publish(spec)
+		if err != nil {
+			return nil, errors.Join(err, os.Remove(r.specPath(spec.ID)), os.Rename(home, archive))
+		}
+		_ = os.Remove(filepath.Join(home, marker))
+		return a, nil
+	}
+	return nil, errors.New("matching workspace archive not found")
+}
+
 // Create makes, persists and publishes an agent.
 func (r *Registry) Create(spec Spec) (*Agent, error) {
 	switch spec.Kind {
@@ -349,6 +413,10 @@ func (r *Registry) restoreQueueWith(a *Agent, extraSessions []string) {
 		logged := map[string]bool{}
 		running := "" // input whose turn started and has not ended
 		for e := range ss.All() {
+			// Do not replay work belonging to a restored agent's previous instance.
+			if e.Time.Before(a.created) {
+				continue
+			}
 			if e.Type == session.TypeUserMessage {
 				var msg struct {
 					InputID string
@@ -470,6 +538,7 @@ const (
 	// legacySpec and legacyEphemeral are where older versions kept them,
 	// inside the workspace; loadAll migrates them.
 	legacySpec      = "agent.json"
+	archiveSpec     = ".crewbase-archived.json"
 	legacyEphemeral = ".ephemeral"
 )
 
@@ -573,6 +642,30 @@ func (r *Registry) ProjectDir(dir string) (string, error) {
 	return real, nil
 }
 
+// archive preserves user files (including a workspace agent.json) and works
+// when the workspace and the registry are on different volumes.
+func (r *Registry) archive(ws, id string) error {
+	raw, err := os.ReadFile(r.specPath(id))
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(filepath.Join(ws, archiveSpec)); !os.IsNotExist(err) {
+		return errors.New("agent archive marker already in use")
+	}
+	archive := filepath.Join(filepath.Dir(ws), fmt.Sprintf(".deleted-%s-%d", id, time.Now().UnixNano()))
+	if err := os.Rename(ws, archive); err != nil {
+		return err
+	}
+	marker := filepath.Join(archive, archiveSpec)
+	if err := atomicfile.WriteFile(marker, raw, 0600); err != nil {
+		return errors.Join(err, os.Rename(archive, ws))
+	}
+	if err := os.Remove(r.specPath(id)); err != nil {
+		return errors.Join(err, os.Remove(marker), os.Rename(archive, ws))
+	}
+	return nil
+}
+
 // Delete unpublishes an agent and disposes its scope. Its workspace stays
 // on disk (archived as workspaces/.deleted-<id>-<ts>).
 func (r *Registry) Delete(id string) error {
@@ -582,11 +675,12 @@ func (r *Registry) Delete(id string) error {
 		r.mu.Unlock()
 		return errors.New("the primary assistant cannot be deleted")
 	}
-	delete(r.agents, id)
-	r.mu.Unlock()
 	if a == nil {
+		r.mu.Unlock()
 		return fmt.Errorf("agent %s not found", id)
 	}
+	r.agents[id] = nil // keep the ID reserved until the archive is durable
+	r.mu.Unlock()
 	a.Stop()
 	if tr, ok := kernel.Lookup[*tools.Registry](r.c, tools.ServiceKey); ok {
 		tr.CancelParked(id)
@@ -600,15 +694,12 @@ func (r *Registry) Delete(id string) error {
 		// its own (delegate): drop it rather than list an empty
 		// conversation per delegation.
 		r.dropUnusedSession(a.Spec().Session)
-	} else {
-		// the spec is archived with the workspace (nothing loads it there)
-		archive := filepath.Join(filepath.Dir(ws), fmt.Sprintf(".deleted-%s-%d", id, time.Now().Unix()))
-		if os.Rename(ws, archive) == nil {
-			_ = os.Rename(r.specPath(id), filepath.Join(archive, legacySpec))
-		}
-		_ = os.Remove(r.specPath(id))
+	} else if err := r.archive(ws, id); err != nil {
+		_, restartErr := r.publish(a.Spec())
+		return errors.Join(fmt.Errorf("archive agent: %w", err), restartErr)
 	}
 	_ = os.Remove(r.specPath(id) + ".queue")
+	r.unreserve(id)
 	Deleted.Emit(r.c, id)
 	return nil
 }

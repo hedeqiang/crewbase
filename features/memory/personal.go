@@ -336,11 +336,11 @@ func mergePersonal(f *personalFile, it personalItem) bool {
 // Private turns may not implicitly publish personal notes. Preserve the
 // explicit workspace/team memory workflow when the user names that target.
 func (*personalService) HideTool(in agent.Input, name string) bool {
-	if in.Personal != "" && privateListRequest(in.Text) {
-		return true
-	}
 	if name != "memory_add" && name != "team_memory_add" {
 		return false
+	}
+	if in.Personal != "" && privateListRequest(in.Text) {
+		return true
 	}
 	match := sharedRequest.FindStringSubmatch(strings.TrimSpace(in.Text))
 	if match == nil || optOut.MatchString(in.Text) {
@@ -369,7 +369,7 @@ func (s *personalService) Recall(in agent.Input) string {
 	if err != nil || f.Paused {
 		return "Automatic personal memory is paused or unavailable. Do not save personal notes anywhere."
 	}
-	policy := "Crewbase manages personal memory automatically after a successful reply. For a statement of preferences, personal details or project conventions, acknowledge briefly without searching files, using tools or writing workspace notes. Do not publish private notes. Do not claim a save succeeded before it happens. Pending items only trigger private review reminders, never external actions. For an overdue item, briefly flag its status if relevant."
+	policy := "Crewbase manages personal memory automatically after a successful reply. If a message ONLY states a personal preference or private reminder with no action requested, acknowledge briefly without writing extra workspace notes; whenever the user also asks to inspect, fix, configure, or execute anything, use your tools normally. Do not publish private notes. Pending items only trigger private review reminders, never unsolicited external actions. For an overdue item, briefly flag its status if relevant."
 	if privateListRequest(in.Text) {
 		policy += " This is a private follow-up. Acknowledge the item and requested review time briefly. Do not create a file, schedule an automation, or contact anyone."
 	}

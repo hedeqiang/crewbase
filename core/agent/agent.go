@@ -365,6 +365,11 @@ func (a *Agent) whereLine() string {
 	if p := a.ProjectDir(); p != "" {
 		return "You work in the project folder " + p + " (the user chose it): relative paths and commands start there."
 	}
+	if a.Mode() == ModeHost {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			return fmt.Sprintf("User home is %s. Relative paths resolve in %s. When this turn permits full host access, you may use ~ or absolute paths outside the workspace.", home, a.Workspace())
+		}
+	}
 	return "Workspace directory: " + a.Workspace()
 }
 

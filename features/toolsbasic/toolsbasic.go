@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -132,19 +133,45 @@ func AccessFor(call tools.Call) (fs.Access, error) {
 	return a, nil
 }
 
+// ExpandHome expands a leading "~" or "~/..." to the current user's home
+// directory. Used only in host mode so confined modes never escape their root.
+func ExpandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
+		if h, err := os.UserHomeDir(); err == nil && h != "" {
+			if p == "~" {
+				return filepath.Clean(h)
+			}
+			return filepath.Join(h, p[2:])
+		}
+	}
+	return p
+}
+
 // ResolvePath resolves p against the call's workspace. Absolute paths are
-// kept; `~` is not expanded (it would escape the workspace silently).
+// kept; in confined modes `~` is not expanded (it would escape the workspace
+// silently), whereas in host mode `~` expands to the user's home directory
+// and an unset workspace falls back to the home directory.
 func ResolvePath(call tools.Call, p string) (string, error) {
+	host := EffectiveMode(call.Mode) == agent.ModeHost
+	if host && p != "" {
+		p = ExpandHome(p)
+	}
 	if p == "" {
 		p = "."
 	}
 	if filepath.IsAbs(p) {
 		return filepath.Clean(p), nil
 	}
-	if call.Workspace == "" {
+	base := call.Workspace
+	if base == "" && host {
+		if h, err := os.UserHomeDir(); err == nil && filepath.IsAbs(h) {
+			base = h
+		}
+	}
+	if base == "" {
 		return "", fmt.Errorf("relative path %q needs a workspace", p)
 	}
-	return filepath.Join(call.Workspace, p), nil
+	return filepath.Join(base, p), nil
 }
 
 func (b *basic) clip(s string) (string, bool) {
@@ -217,6 +244,11 @@ func (b *basic) bash(ctx context.Context, call tools.Call) (tools.Result, error)
 	cwd := args.Cwd
 	if cwd == "" {
 		cwd = call.Workspace
+	}
+	if cwd == "" && mode == agent.ModeHost {
+		if h, err := os.UserHomeDir(); err == nil && filepath.IsAbs(h) {
+			cwd = h
+		}
 	}
 	if cwd == "" {
 		return tools.Errorf("no workspace is set; pass an absolute cwd"), nil
@@ -311,7 +343,7 @@ func (b *basic) formatRun(r shell.RunResult) tools.Result {
 		s.WriteString(".\n")
 	}
 	out, _ := b.clip(s.String())
-	return tools.Result{Content: out, IsError: r.ExitCode != 0 || r.TimedOut || r.Cancelled, Data: r}
+	return tools.Result{Content: out, IsError: r.ExitCode != 0 || r.TimedOut || r.Cancelled || r.Blocked, Blocked: r.Blocked, Data: r}
 }
 
 // ---------------------------------------------------------------- files
@@ -560,7 +592,7 @@ var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/tools-basic",
 	Description: "bash, read_file, write_file, edit_file, list_dir, delete_file, glob_files, grep_search, request_secret, ask_user (consumers of shell + fs).",
 	Inject:      []string{tools.ServiceKey, shell.ServiceKey, fs.ServiceKey},
-	Optional:    []string{credentials.ServiceKey, approval.ServiceKey},
+	Optional:    []string{credentials.ServiceKey, approval.ServiceKey, agent.ServiceKey},
 	Apply: func(c *kernel.Context) error {
 		cfg, err := kernel.Decode[Config](c)
 		if err != nil {
@@ -603,6 +635,9 @@ var Plugin = kernel.Register(kernel.Spec{
 			t.Load, t.Group = tools.LoadDeferred, "jobs"
 			reg.Register(c, t)
 		}
+		tools.Guard.Listen(c, func(_ context.Context, d *tools.Decision) (string, bool) {
+			return b.guardDaemonSecrets(d)
+		})
 		agent.Deleted.Listen(c, b.jobs.stopAll)
 		if pa, ok := kernel.Lookup[*prompt.Assembler](c, prompt.ServiceKey); ok {
 			env := Environment(c)
@@ -637,4 +672,67 @@ func Environment(c *kernel.Context) string {
 		s = fmt.Sprintf("In read-only and sandbox modes commands (bash) run with /bin/sh inside a Linux container with the workspace mounted; in host mode they run on %s %s%s.", host, runtime.GOARCH, userland)
 	}
 	return s
+}
+
+func (b *basic) guardDaemonSecrets(d *tools.Decision) (string, bool) {
+	if d == nil || d.Call == nil || d.Tool == nil || len(d.Tool.PathArgs) == 0 {
+		return "", false
+	}
+	var roots []string
+	if ag, ok := kernel.Lookup[*agent.Registry](b.c, agent.ServiceKey); ok && ag.Root() != "" {
+		roots = append(roots, ag.Root())
+	}
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		roots = append(roots, filepath.Join(h, ".crewbase"))
+	}
+	if envHome := os.Getenv("CREWBASE_HOME"); envHome != "" {
+		roots = append(roots, envHome)
+	}
+	if len(roots) == 0 {
+		return "", false
+	}
+	var protected []string
+	for _, r := range roots {
+		abs, err := filepath.Abs(r)
+		if err != nil {
+			continue
+		}
+		base := resolveReal(abs)
+		for _, secret := range []string{"vault", "token", "relay-key.pem"} {
+			protected = append(protected, filepath.Join(base, secret))
+		}
+	}
+	var raw map[string]any
+	if d.Call.Decode(&raw) != nil {
+		return "", false
+	}
+	for _, key := range d.Tool.PathArgs {
+		val, ok := raw[key].(string)
+		if !ok || val == "" {
+			continue
+		}
+		resolved, err := ResolvePath(*d.Call, val)
+		if err != nil {
+			continue
+		}
+		real := resolveReal(resolved)
+		for _, p := range protected {
+			if real == p || strings.HasPrefix(real, p+string(filepath.Separator)) {
+				return fmt.Sprintf("path %q is inside Crewbase's encrypted secret storage; use request_secret or crew_* control tools instead of direct file access", val), true
+			}
+		}
+	}
+	return "", false
+}
+
+func resolveReal(p string) string {
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(resolveReal(parent), filepath.Base(p))
 }

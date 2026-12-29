@@ -174,7 +174,7 @@ func TestRemoteWaitAndRevocation(t *testing.T) {
 	s.peer = &nodeConfig{Port: port, Key: fingerprint("peer")}
 	setRemote := func(enabled bool) {
 		t.Helper()
-		_, err := s.update(action{Action: "settings", Settings: Settings{Parallel: 1, Remote: enabled}})
+		err := s.SetSettings(Settings{Parallel: 1, Remote: enabled})
 		if err != nil {
 			t.Fatal(err)
 		}

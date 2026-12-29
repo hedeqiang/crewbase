@@ -28,6 +28,7 @@ type workRef struct {
 	Version int    `json:"version"`
 }
 type ticket struct {
+	Mode string `json:"mode,omitempty"`
 	workRef
 	Task         assignment `json:"task"`
 	Requirements contract   `json:"requirements"`
@@ -139,6 +140,10 @@ func backgroundTask(t assignment) bool {
 	return true
 }
 
+func ownerBackgroundTask(t assignment) bool {
+	return len(t.After) == 0
+}
+
 func (s *Service) install(jobs []Job) error {
 	s.delivery.Lock()
 	defer s.delivery.Unlock()
@@ -198,16 +203,22 @@ func (s *Service) stopWorkers(ids []string) {
 
 func (s *Service) enqueueWork(ctx context.Context, c tools.Call, jobs []Job, tasks []assignment) tools.Result {
 	in := s.activeInput()
-	if ctx.Err() != nil || !s.privateInput(in) || in.Tag != "" || in.Session != s.a.Spec().Session || c.CheckAccess != nil && !c.CheckAccess() {
-		return tools.Errorf("private desktop conversation required for background work")
+	if ctx.Err() != nil || !s.ownerRootInput(in, s.snapshot()) || (in.Tag != "" && !strings.HasPrefix(in.Tag, "im:")) || c.CheckAccess != nil && !c.CheckAccess() {
+		return tools.Errorf("authorized private owner conversation required for background work")
 	}
 	now := time.Now()
 	for i, t := range tasks {
 		j := &jobs[i]
+		if strings.HasPrefix(in.Tag, "im:") {
+			j.LinkID = s.snapshot().Links[in.Personal].ID
+			if j.LinkID == "" {
+				return tools.Errorf("private link revoked")
+			}
+		}
 		j.Background = true
 		j.Updated, j.Expires = now, now.Add(24*time.Hour)
 		j.Scope = s.a.VerificationScope(j.Session)
-		ev, err := c.Session.Append(requested, c.Agent, ticket{workRef: workRef{j.ID, j.Version}, Task: t, Requirements: t.contract})
+		ev, err := c.Session.Append(requested, c.Agent, ticket{Mode: agent.Stricter(c.Mode, s.a.Mode()), workRef: workRef{j.ID, j.Version}, Task: t, Requirements: t.contract})
 		if err != nil {
 			return tools.Errorf("cannot save background work")
 		}
@@ -222,11 +233,31 @@ func (s *Service) enqueueWork(ctx context.Context, c tools.Call, jobs []Job, tas
 }
 
 func (s *Service) sameScope(j Job) bool {
-	if !j.Background || j.Agent != "" || s.a.Spec().Session != j.Session || j.Scope == "" || s.a.VerificationScope(j.Session) != j.Scope {
+	if !j.Background || j.Scope == "" || s.a.VerificationScope(j.Session) != j.Scope {
 		return false
 	}
+	if j.Agent != "" {
+		a, ok := s.reg.Get(j.Agent)
+		if !ok || identity(a.Spec()) != j.Identity || !s.allowed(a.Spec(), s.snapshot()) {
+			return false
+		}
+	}
 	m, err := s.reg.Sessions().Meta(j.Session)
-	return err == nil && !m.Deleted && m.Kind == "agent" && len(m.SourceTeams) == 0 && len(m.Agents) == 1 && m.Agents[0] == s.a.ID()
+	if err != nil || m.Deleted || len(m.Agents) != 1 || m.Agents[0] != s.a.ID() || len(m.SourceTeams) > 0 {
+		return false
+	}
+	if m.Kind == "im" && j.LinkID != "" {
+		d := s.snapshot()
+		if d.Settings.RestrictPrivateDM {
+			return false
+		}
+		for key, link := range d.Links {
+			if link.ID == j.LinkID && s.a.OwnsAudience(key, "dm") {
+				return true
+			}
+		}
+	}
+	return m.Kind == "agent" && s.a.Spec().Session == j.Session && j.LinkID == ""
 }
 func (s *Service) allowedWork(j Job) bool {
 	if !s.sameScope(j) || !time.Now().Before(j.Expires) {
@@ -291,15 +322,24 @@ func (s *Service) startWork() {
 func (s *Service) runWork(ctx context.Context, j Job) {
 	ss, err := s.reg.Sessions().Get(j.Session)
 	var t ticket
-	if err != nil || !s.allowedWork(j) || !readWorkEvent(ss, j.Ticket, requested, j.ID, &t) || t.Version != j.Version || t.Requirements.Matter != j.Matter || !backgroundTask(t.Task) {
+	if err != nil || !s.allowedWork(j) || !readWorkEvent(ss, j.Ticket, requested, j.ID, &t) || t.Version != j.Version || t.Requirements.Matter != j.Matter || (!backgroundTask(t.Task) && !ownerBackgroundTask(t.Task)) {
 		j.Status = "cancelled"
 		_ = s.record(j)
 		return
 	}
 	t.Task.contract = t.Requirements
-	c := tools.Call{ID: j.ID, Agent: s.a.ID(), Session: ss, Mode: agent.ModeReadOnly}
+	mode := agent.ModeReadOnly
+	if j.Write {
+		if (t.Mode != agent.ModeAsk && t.Mode != agent.ModeSandbox && t.Mode != agent.ModeHost) || s.a.Mode() == agent.ModeReadOnly {
+			j.Status = "cancelled"
+			_ = s.record(j)
+			return
+		}
+		mode = agent.Stricter(s.a.Mode(), t.Mode)
+	}
+	c := tools.Call{ID: j.ID, Agent: s.a.ID(), Session: ss, Mode: mode, OwnerConfirmed: j.Write}
 	settings := s.snapshot().Settings
-	settings.Review = true
+	settings.Review = settings.Review || j.Status == "reviewing"
 	s.execute(ctx, c, t.Task, j, "", settings)
 }
 
@@ -380,7 +420,7 @@ func (s *Service) reportWork(jobs []Job) {
 	var ids []string
 	for _, j := range batch {
 		var result submission
-		if j.Status == "completed" && (!readWorkEvent(ss, j.Submission, submitted, j.ID, &result) || result.Version != j.Version || !j.Reviewed || !result.Complete && strings.HasSuffix(result.Output, "…")) {
+		if j.Status == "completed" && (!readWorkEvent(ss, j.Submission, submitted, j.ID, &result) || result.Version != j.Version || !result.Complete && strings.HasSuffix(result.Output, "…")) {
 			j.Status, j.Issue, j.Pending, j.Report = "blocked", "evidence", false, "failed"
 			_ = s.record(j)
 			continue

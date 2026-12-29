@@ -322,7 +322,7 @@ func (out *dailyWork) collectRoutine(w dayWindow, rt routines.Routine, ss *sessi
 				continue
 			}
 			row := dayEntry{Kind: "routine", At: run.Ended, Agent: rt.Agent, Session: ss.ID(), Title: rt.Name, Seq: answers[run.Input], Status: run.Status}
-			if run.Status == routines.StatusAttention {
+			if run.Status == routines.StatusAttention || run.Status == routines.StatusIncomplete {
 				row.Summary = summary(run.Summary)
 			}
 			out.Entries = append(out.Entries, row)

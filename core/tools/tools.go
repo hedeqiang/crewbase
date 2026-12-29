@@ -104,7 +104,8 @@ func (c Call) String(key string) string {
 type Result struct {
 	Content string `json:"content"`
 	IsError bool   `json:"isError,omitempty"`
-	Data    any    `json:"data,omitempty"` // structured, for UI cards
+	Data    any    `json:"data,omitempty"`    // structured, for UI cards
+	Blocked bool   `json:"blocked,omitempty"` // sandbox refused at least one operation
 	// PersistData opts a compact, non-sensitive UI payload into the session
 	// after post-processing. Other tools' Data may contain raw command output.
 	PersistData bool `json:"-"`
@@ -683,6 +684,7 @@ func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Executio
 				Data json.RawMessage `json:"data,omitempty"`
 			}{}
 			record.Category = exe.Category
+			record.Blocked = exe.Result.Blocked
 			if exe.Call.TestVersion != nil && !exe.Denied && !exe.Parked && !exe.Result.IsError {
 				record.TestVersion = exe.Call.TestVersion()
 			}

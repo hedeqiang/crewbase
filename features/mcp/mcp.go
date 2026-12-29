@@ -860,12 +860,8 @@ func SecretRef(server, key string) string {
 	return "vault:crewbase/mcp-" + server + "-" + key
 }
 
-// dropOwnSecrets deletes the SecretRef values srv's env and headers name.
-func (s *Service) dropOwnSecrets(srv Server) {
-	cs := s.creds()
-	if cs == nil {
-		return
-	}
+func (srv Server) ownRefs() []string {
+	var out []string
 	prefix := SecretRef(srv.Name, "")
 	for _, m := range []map[string]string{srv.Env, srv.Headers} {
 		for _, v := range m {
@@ -875,11 +871,101 @@ func (s *Service) dropOwnSecrets(srv Server) {
 			}
 			for _, r := range refs {
 				if strings.HasPrefix(r[1], prefix) {
-					_ = cs.Delete(r[1])
+					out = append(out, r[1])
 				}
 			}
 		}
 	}
+	return out
+}
+
+func (s *Service) dropOwnSecrets(srv Server) {
+	if cs := s.creds(); cs != nil {
+		for _, ref := range srv.ownRefs() {
+			_ = cs.Delete(ref)
+		}
+	}
+}
+
+// A view is masked and cannot be replayed as a definition. Keep both the
+// original server and its private credentials inside the vault.
+type serverBackup struct {
+	Server  Server
+	Secrets map[string]string
+}
+
+func (s *Service) Backup(ctx context.Context, name, ref string) error {
+	s.mu.Lock()
+	e := s.entries[name]
+	if e == nil {
+		s.mu.Unlock()
+		return ErrNotFound
+	}
+	if e.fromConfig {
+		s.mu.Unlock()
+		return ErrDeclared
+	}
+	srv := e.srv.clone()
+	s.mu.Unlock()
+	cs := s.creds()
+	if cs == nil {
+		return errors.New("MCP backup requires credentials service")
+	}
+	b := serverBackup{Server: srv, Secrets: map[string]string{}}
+	for _, key := range srv.ownRefs() {
+		value, err := cs.Resolve(ctx, key)
+		if err != nil {
+			return err
+		}
+		b.Secrets[key] = value
+	}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return err
+	}
+	return cs.Set(ref, string(raw))
+}
+
+func (s *Service) Restore(ctx context.Context, name, ref string) (View, error) {
+	cs := s.creds()
+	if cs == nil {
+		return View{}, errors.New("MCP recovery requires credentials service")
+	}
+	raw, err := cs.Resolve(ctx, ref)
+	if err != nil {
+		return View{}, err
+	}
+	var b serverBackup
+	if json.Unmarshal([]byte(raw), &b) != nil || b.Server.Name != name {
+		return View{}, errors.New("invalid MCP server backup")
+	}
+	if _, exists := s.Get(name); exists {
+		return View{}, ErrExists
+	}
+	var added []string
+	defer func() {
+		for _, key := range added {
+			_ = cs.Delete(key)
+		}
+	}()
+	for _, key := range b.Server.ownRefs() {
+		old, err := cs.Resolve(ctx, key)
+		if err == nil && old == b.Secrets[key] {
+			continue
+		}
+		if !errors.Is(err, credentials.ErrNotFound) {
+			return View{}, errors.New("MCP credential already in use or unavailable")
+		}
+		if err := cs.Set(key, b.Secrets[key]); err != nil {
+			return View{}, err
+		}
+		added = append(added, key)
+	}
+	v, err := s.Add(b.Server)
+	if err == nil {
+		added = nil
+	}
+	return v, err
 }
 
 // Probe connects to srv without registering anything and returns the

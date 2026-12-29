@@ -98,14 +98,14 @@ func TestDayLibraryAndRoutine(t *testing.T) {
 		t.Fatalf("documents %+v", day)
 	}
 	rt := routines.Routine{Session: ss.ID(), ID: "routine", Name: "monitor", Agent: s.a.ID()}
-	for _, status := range []string{"quiet", "failed", "attention"} {
+	for _, status := range []string{"quiet", "failed", "attention", "incomplete"} {
 		ss.Append(session.TypeTurnStart, rt.Agent, agentloop.TurnStart{Input: status})
 		ss.Append(session.TypeAssistantMessage, rt.Agent, session.AssistantMessage{Message: llm.TextMessage(llm.RoleAssistant, status)})
 		ss.Append(session.TypeTurnEnd, rt.Agent, agentloop.TurnEnd{InputID: status, Status: "completed"})
 		ss.Append(routines.TypeRun, rt.Agent, routines.Run{Routine: rt.ID, Input: status, Ended: time.Now(), Status: status, Summary: "output " + status})
 	}
 	day.collectRoutine(w, rt, ss)
-	if len(day.Entries) != 4 || day.Entries[1].Status != "quiet" || day.Entries[2].Summary != "" || !strings.Contains(day.Entries[3].Summary, "attention") || day.Entries[3].Seq == 0 {
+	if len(day.Entries) != 5 || day.Entries[4].Summary != "output incomplete" || day.Entries[1].Status != "quiet" || day.Entries[2].Summary != "" || !strings.Contains(day.Entries[3].Summary, "attention") || day.Entries[3].Seq == 0 {
 		t.Fatal(day)
 	}
 }

@@ -35,6 +35,7 @@ import (
 	_ "github.com/hedeqiang/crewbase/features/compaction"
 	_ "github.com/hedeqiang/crewbase/features/computertools"
 	_ "github.com/hedeqiang/crewbase/features/console"
+	_ "github.com/hedeqiang/crewbase/features/control"
 	_ "github.com/hedeqiang/crewbase/features/datasources"
 	_ "github.com/hedeqiang/crewbase/features/deepseek"
 	_ "github.com/hedeqiang/crewbase/features/devices"
@@ -174,7 +175,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "im-telegram", Name: "@crewbase/im-telegram", Config: map[string]any{"stateDir": "${root}", "botTokenRef": "vault:crewbase/telegram-bot"}, Disabled: true},
 	{ID: "im-discord", Name: "@crewbase/im-discord", Config: map[string]any{"stateDir": "${root}", "botTokenRef": "vault:crewbase/discord-bot"}, Disabled: true},
 	{ID: "im-feishu", Name: "@crewbase/im-feishu", Config: map[string]any{"stateDir": "${root}", "botTokenRef": "vault:crewbase/feishu-app"}, Disabled: true},
-	{ID: "subagent", Name: "@crewbase/subagent", Config: map[string]any{"maxDepth": 2, "maxConcurrent": 3}},
+	{ID: "subagent", Name: "@crewbase/subagent", Config: map[string]any{"maxDepth": 2, "maxConcurrent": 3, "maxCoordinated": 8}},
 	{ID: "subagent-runner", Name: "@crewbase/subagent-runner"},
 	{ID: "subagent-local", Name: "@crewbase/subagent-local"},
 	{ID: "subagent-fork", Name: "@crewbase/subagent-fork"},
@@ -210,6 +211,7 @@ var Base = kernel.Bundle{Name: "base", Entries: []kernel.Entry{
 	{ID: "memory-tidy", Name: "@crewbase/memory-tidy"},
 	{ID: "memory-working", Name: "@crewbase/memory-working"},
 	{ID: "memory-agent", Name: "@crewbase/memory-agent"},
+	{ID: "control", Name: "@crewbase/control"},
 }}
 
 // Desktop adds the local gateway, API and desktop approval cards.

@@ -195,7 +195,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 			"mode":     tools.Prop("string", "sandbox (default: run inside your workspace sandbox) or ask (confirm before writes and commands)."),
 			"model":    tools.Prop("string", "Optional provider/model or provider/model@effort for each run. Omit for normal routine routing."),
 		}, "name", "prompt", "schedule"),
-		Category: tools.CategoryNone,
+		Category: tools.CategoryWrite,
 		Group:    "routines",
 		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
 			var a routineArgs
@@ -239,7 +239,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 		Load:        tools.LoadDeferred,
 		Description: "List routines managed from this conversation: id, name, schedule, mode, model, on/off, next run, prompt.",
 		Params:      tools.Schema(map[string]any{}),
-		Category:    tools.CategoryNone,
+		Category:    tools.CategoryRead,
 		Group:       "routines",
 		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
 			var b strings.Builder
@@ -268,7 +268,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 			"model":    tools.Prop("string", "New provider/model or provider/model@effort. An empty string restores normal routine routing. Omit to keep the current selection."),
 			"enabled":  tools.Prop("boolean", "false pauses it, true resumes it."),
 		}, "id"),
-		Category: tools.CategoryNone,
+		Category: tools.CategoryWrite,
 		Group:    "routines",
 		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
 			var a routineArgs
@@ -298,12 +298,23 @@ func (s *Service) registerTools(c *kernel.Context) {
 		Load:        tools.LoadDeferred,
 		Description: "Ask the person to confirm permanent deletion of one of your routines (when the person no longer wants it). To pause it instead, use routine_update with enabled: false.",
 		Params:      tools.Schema(map[string]any{"id": tools.Prop("string", "Routine id (routine_list).")}, "id"),
-		Category:    tools.CategoryNone,
+		Category:    tools.CategoryDelete,
 		Group:       "routines",
-		Execute: func(_ context.Context, call tools.Call) (tools.Result, error) {
+		Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
 			r, err := s.own(call, call.String("id"))
 			if err != nil {
 				return tools.Errorf("%v", err), nil
+			}
+			if a, ok := s.agents.Get(call.Agent); ok && a.Spec().Primary {
+				if control, ok := kernel.Lookup[interface {
+					DeleteRoutine(context.Context, string) (string, error)
+				}](c, "control"); ok {
+					sid, err := control.DeleteRoutine(ctx, r.ID)
+					if err != nil {
+						return tools.Errorf("%v", err), nil
+					}
+					return tools.Text(fmt.Sprintf("Deleted routine %s. Recovery snapshot %s.", r.ID, sid)), nil
+				}
 			}
 			if err := s.Delete(r.ID); err != nil {
 				return tools.Errorf("%v", err), nil
@@ -325,6 +336,11 @@ func (s *Service) registerTools(c *kernel.Context) {
 		out, err := next(ctx, d)
 		if err != nil || out == nil || out.Verdict == tools.Deny {
 			return out, err
+		}
+		// Profiles can load routines without the optional runmode guard.
+		// Even a pause changes daemon state.
+		if d.Call.Mode == agent.ModeReadOnly {
+			return out.DenyWith("read-only mode does not allow schedule changes"), nil
 		}
 		var a routineArgs
 		if err := d.Call.Decode(&a); err != nil {

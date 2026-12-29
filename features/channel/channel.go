@@ -168,6 +168,32 @@ func (s *Service) channel(id string) (*session.Session, error) {
 	return ss, nil
 }
 
+// Restore unhides the original log without enqueuing a resume message.
+func (s *Service) Restore(id, state, by string) (View, error) {
+	ss, err := s.sessions.Get(id)
+	if err != nil || ss.Meta().Kind != "channel" || !ss.Meta().Deleted || State(ss) != StateDeleted {
+		return View{}, fmt.Errorf("archived channel %s unavailable", id)
+	}
+	m := ss.Meta()
+	team := agent.TeamOf(m.Team)
+	for _, member := range m.Agents {
+		a, ok := s.agents.Get(member)
+		if !ok || a.IsChat() || a.Spec().Primary || a.Spec().TeamID() != team {
+			return View{}, fmt.Errorf("channel member %q is no longer available in its team", member)
+		}
+	}
+	if state != StateArchived && state != StateActive {
+		state = StatePaused
+	}
+	if err := s.setState(ss, state, by); err != nil {
+		return View{}, err
+	}
+	if err := ss.UpdateMeta(func(m *session.Meta) { m.Deleted = false }); err != nil {
+		return View{}, errors.Join(err, s.setState(ss, StateDeleted, by))
+	}
+	return s.view(ss), nil
+}
+
 // Delete stops the channel's work and hides it. Messages are not erased:
 // the session log stays on disk for audit.
 func (s *Service) Delete(id, by string) error {

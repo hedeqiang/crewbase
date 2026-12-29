@@ -513,7 +513,7 @@ export function HeartbeatDash({ focus }: { focus?: string }) {
             <div className="brief-items">
               {preview.attention!.slice(0, 5).map((r) => (
                 <div key={r.key + r.started} className="brief-item">
-                  <span className="pill amber">{t("auto.st.attention")}</span>
+                  <span className="pill amber">{t(r.status === "incomplete" ? "auto.st.incomplete" : "auto.st.attention")}</span>
                   <span className="g">
                     <b>{r.routine}</b> · {r.summary || ago(r.started)}
                   </span>

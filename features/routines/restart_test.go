@@ -118,8 +118,9 @@ func TestQueuedRunSurvivesRestart(t *testing.T) {
 		t.Fatalf("a queued check was closed by the restart: %+v %v", runs, err)
 	}
 	ad, _ := kernel.Use[*llm.Registry](r, llm.ServiceKey).Get("mock")
-	ad.(*mock.Adapter).Script = func(llm.Request) (llm.Response, error) {
-		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "NO_ISSUES")}, nil
+	verified := verifiedQuiet(r)
+	ad.(*mock.Adapter).Script = func(req llm.Request) (llm.Response, error) {
+		return verified(req), nil
 	}
 	otto, _ = kernel.Use[*agent.Registry](r, agent.ServiceKey).Get(otto.ID())
 	otto.Resume()

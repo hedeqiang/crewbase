@@ -47,7 +47,7 @@ export default [
   ["primary.defaultName", "主助理", "Assistant"],
   ["primary.companion", "搭档", "Companion"],
   ["primary.meeting", "初次见面", "Nice to meet you"],
-  ["primary.reply", "回复搭档…", "Reply to your companion…"],
+  ["primary.reply", "交代本机操作、系统管理或团队任务…", "Ask for local machine actions, Crewbase setup, or team tasks…"],
   ["primary.meet", "认识一下", "Get acquainted"],
   ["primary.connect", "连接一个对话模型，让你的 AI 搭档来打个招呼。", "Connect a chat model to meet your AI companion."],
   ["primary.introducing", "正在准备和你打招呼…", "Getting ready to say hello…"],

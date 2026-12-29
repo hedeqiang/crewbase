@@ -186,6 +186,7 @@ export default [
   ["auto.wd.sun", "周日", "Sunday"],
   ["auto.st.running", "运行中", "Running"],
   ["auto.st.quiet", "安静", "Quiet"],
+  ["auto.st.incomplete", "检查不完整", "Incomplete check"],
   ["auto.st.attention", "需要关注", "Needs attention"],
   ["auto.st.failed", "失败", "Failed"],
   ["auto.st.completed", "完成", "Completed"],

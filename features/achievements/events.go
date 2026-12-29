@@ -479,10 +479,10 @@ func (s *Service) applySessionEvent(sessID string, e session.Event, silent bool)
 		switch r.Status {
 		case "quiet":
 			inc("routine_quiet_runs", 1)
-		case "attention":
+		case "attention", "incomplete":
 			inc("routine_alerts", 1)
 		}
-		add(s.bumpAutonomyLocked(r.Status != "failed", atISO, ag, silent))
+		add(s.bumpAutonomyLocked(r.Status == "quiet" || r.Status == "attention", atISO, ag, silent))
 
 	case "workflow/run":
 		var w struct {

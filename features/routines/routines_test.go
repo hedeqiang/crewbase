@@ -56,8 +56,9 @@ func TestQuietAttentionAndBrief(t *testing.T) {
 	tools.OnCall.Listen(r, func(c tools.Call) { modes = append(modes, c.Mode) })
 
 	// 1) normal → quiet, no notification
+	verified := verifiedQuiet(r)
 	m.Script = func(req llm.Request) (llm.Response, error) {
-		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "NO_ISSUES")}, nil
+		return verified(req), nil
 	}
 	svc.RunNow(context.Background(), rt.ID)
 	agentloop.WaitIdle(otto, 2*time.Second)

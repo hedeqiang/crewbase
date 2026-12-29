@@ -213,6 +213,48 @@ func (s *Service) creds() (*credentials.Service, error) {
 
 func keyRef(id string) string { return "vault:crewbase/provider-" + id }
 
+func (s *Service) bindKey(id, apiKey, ref string) (string, error) {
+	cs, err := s.creds()
+	if err != nil {
+		return "", err
+	}
+	if apiKey != "" {
+		dst := keyRef(id)
+		if err := cs.Set(dst, apiKey); err != nil {
+			return "", fmt.Errorf("store API key: %w", err)
+		}
+		return dst, nil
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(ref, "env:") {
+		if _, err := cs.Resolve(context.Background(), ref); err != nil {
+			return "", fmt.Errorf("resolve %s: %w", ref, err)
+		}
+		return ref, nil
+	}
+	if strings.HasPrefix(ref, "vault:") {
+		dst := keyRef(id)
+		if ref == dst {
+			if _, err := cs.Resolve(context.Background(), ref); err != nil {
+				return "", fmt.Errorf("resolve %s: %w", ref, err)
+			}
+			return dst, nil
+		}
+		val, err := cs.Resolve(context.Background(), ref)
+		if err != nil {
+			return "", fmt.Errorf("resolve %s: %w", ref, err)
+		}
+		if err := cs.Set(dst, val); err != nil {
+			return "", fmt.Errorf("store API key: %w", err)
+		}
+		return dst, nil
+	}
+	return "", errors.New("keyRef must start with vault: or env:")
+}
+
 // adapter builds the llm adapter for p (not registered).
 func (s *Service) adapter(ctx *kernel.Context, p Provider) (llm.Adapter, error) {
 	switch p.API {
@@ -294,7 +336,8 @@ type Input struct {
 	Preset  string   `json:"preset"` // a Presets id, or "" for custom
 	API     string   `json:"api"`
 	BaseURL string   `json:"baseURL"`
-	APIKey  string   `json:"apiKey"` // write-only; never echoed or stored in config
+	APIKey  string   `json:"apiKey"`           // write-only; never echoed or stored in config
+	KeyRef  string   `json:"keyRef,omitempty"` // optional vault:... or env:... credential reference
 	Models  []string `json:"models"`
 	// Kinds: see Provider.Kinds.
 	Kinds map[string]string `json:"kinds,omitempty"`
@@ -427,6 +470,18 @@ func (s *Service) Test(ctx context.Context, in Input) TestResult {
 		}
 		defer cs.Delete(temp)
 		p.KeyRef = temp
+	} else if ref := strings.TrimSpace(in.KeyRef); ref != "" {
+		cs, err := s.creds()
+		if err != nil {
+			return TestResult{Error: err.Error(), Models: []llm.ModelInfo{}}
+		}
+		if !strings.HasPrefix(ref, "vault:") && !strings.HasPrefix(ref, "env:") {
+			return TestResult{Error: "keyRef must start with vault: or env:", Models: []llm.ModelInfo{}}
+		}
+		if _, err := cs.Resolve(ctx, ref); err != nil {
+			return TestResult{Error: fmt.Sprintf("resolve %s: %v", ref, err), Models: []llm.ModelInfo{}}
+		}
+		p.KeyRef = ref
 	} else if cur, ok := s.Get(in.ID); ok {
 		p.KeyRef = cur.KeyRef // re-test an existing provider with its stored key
 	}
@@ -484,15 +539,12 @@ func (s *Service) Add(in Input) (Provider, error) {
 	if exists {
 		p.Created, p.KeyRef = prev.Created, prev.KeyRef
 	}
-	if in.APIKey != "" {
-		cs, err := s.creds()
+	if in.APIKey != "" || strings.TrimSpace(in.KeyRef) != "" {
+		bound, err := s.bindKey(p.ID, in.APIKey, in.KeyRef)
 		if err != nil {
 			return Provider{}, err
 		}
-		p.KeyRef = keyRef(p.ID)
-		if err := cs.Set(p.KeyRef, in.APIKey); err != nil {
-			return Provider{}, fmt.Errorf("store API key: %w", err)
-		}
+		p.KeyRef = bound
 	}
 	if p.KeyRef == "" && !isKeyOptional(p.Preset, p.BaseURL) {
 		return Provider{}, errors.New("an API key is required")
@@ -572,8 +624,9 @@ type Patch struct {
 	Name    *string `json:"name"`
 	Icon    *string `json:"icon"`
 	BaseURL *string `json:"baseURL"`
-	// APIKey replaces the stored key; "" keeps the one in the vault.
+	// APIKey replaces the stored key; "" keeps the one in the vault unless KeyRef is supplied.
 	APIKey string    `json:"apiKey"`
+	KeyRef string    `json:"keyRef,omitempty"`
 	Models *[]string `json:"models"`
 	// Kinds replaces the per-model kind marks (with Models or alone).
 	Kinds *map[string]string `json:"kinds"`
@@ -634,15 +687,12 @@ func (s *Service) Update(id string, pt Patch) (Provider, error) {
 	}
 	p := cur
 	p.Name, p.Icon, p.BaseURL, p.Models, p.Kinds, p.Responses = in.Name, in.Icon, in.BaseURL, in.Models, in.Kinds, in.Responses
-	if pt.APIKey != "" {
-		cs, err := s.creds()
+	if pt.APIKey != "" || strings.TrimSpace(pt.KeyRef) != "" {
+		bound, err := s.bindKey(p.ID, pt.APIKey, pt.KeyRef)
 		if err != nil {
 			return Provider{}, err
 		}
-		p.KeyRef = keyRef(p.ID)
-		if err := cs.Set(p.KeyRef, pt.APIKey); err != nil {
-			return Provider{}, fmt.Errorf("store API key: %w", err)
-		}
+		p.KeyRef = bound
 	}
 	s.mu.Lock()
 	s.items[p.ID] = p

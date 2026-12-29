@@ -86,7 +86,7 @@ function DayRow({ row, close }: { row: DayEntry; close: () => void }) {
   };
   const status = row.kind === "review" ? t(("git.rv." + row.status) as Key)
     : row.kind === "file" ? t("pilot.dayFile")
-    : row.kind === "routine" ? t(row.status === "failed" ? "pilot.failed" : row.status === "quiet" ? "pilot.dayQuiet" : "pilot.dayWatch")
+    : row.kind === "routine" ? t(row.status === "failed" ? "pilot.failed" : row.status === "incomplete" ? "auto.st.incomplete" : row.status === "quiet" ? "pilot.dayQuiet" : "pilot.dayWatch")
     : "";
   return (
     <article>

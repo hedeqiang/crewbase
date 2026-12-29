@@ -163,6 +163,7 @@ type ToolResultData struct {
 	StopTurn bool `json:"stopTurn,omitempty"`
 	Parked   bool `json:"parked,omitempty"`
 	Denied   bool `json:"denied,omitempty"`
+	Blocked  bool `json:"blocked,omitempty"`
 }
 
 type ToolCallData struct {

@@ -29,17 +29,19 @@ import (
 const Key = "primary"
 
 type Settings struct {
-	Remote     bool `json:"remote,omitempty"`
-	Parallel   int  `json:"parallel"`
-	TokenLimit int  `json:"tokenLimit"`
-	AutoBrief  bool `json:"autoBrief"`
-	Hour       int  `json:"hour"`
-	Review     bool `json:"review"`
-	Economy    bool `json:"economy"`
+	Remote            bool `json:"remote,omitempty"`
+	RestrictPrivateDM bool `json:"restrictPrivateDm"`
+	AllTeams          bool `json:"allTeams"`
+	Parallel          int  `json:"parallel"`
+	TokenLimit        int  `json:"tokenLimit"`
+	AutoBrief         bool `json:"autoBrief"`
+	Hour              int  `json:"hour"`
+	Review            bool `json:"review"`
+	Economy           bool `json:"economy"`
 }
 
 func (v Settings) valid() bool {
-	return v.Parallel >= 1 && v.Parallel <= 3 && v.Hour >= 0 && v.Hour <= 23 && v.TokenLimit >= 0 && v.TokenLimit <= 1_000_000_000
+	return v.Parallel >= 1 && v.Parallel <= 8 && v.Hour >= 0 && v.Hour <= 23 && v.TokenLimit >= 0 && v.TokenLimit <= 1_000_000_000
 }
 
 type Link struct {
@@ -60,15 +62,16 @@ type Usage struct {
 }
 
 type state struct {
-	RemoteScope string            `json:"remoteScope,omitempty"`
-	BriefKey    string            `json:"briefKey,omitempty"`
-	Dismissed   map[string]int64  `json:"dismissed,omitempty"`
-	Settings    Settings          `json:"settings"`
-	Grants      map[string]string `json:"grants"`
-	Links       map[string]Link   `json:"links"`
-	Jobs        []Job             `json:"jobs"`
-	Usage       Usage             `json:"usage"`
-	LastBrief   string            `json:"lastBrief"`
+	UpgradedFullAccess bool              `json:"upgradedFullAccess,omitempty"`
+	RemoteScope        string            `json:"remoteScope,omitempty"`
+	BriefKey           string            `json:"briefKey,omitempty"`
+	Dismissed          map[string]int64  `json:"dismissed,omitempty"`
+	Settings           Settings          `json:"settings"`
+	Grants             map[string]string `json:"grants"`
+	Links              map[string]Link   `json:"links"`
+	Jobs               []Job             `json:"jobs"`
+	Usage              Usage             `json:"usage"`
+	LastBrief          string            `json:"lastBrief"`
 }
 
 type Service struct {
@@ -93,7 +96,15 @@ type Service struct {
 	expires     time.Time
 }
 
-func (s *Service) Assistant() *agent.Agent { return s.a }
+func (s *Service) Assistant() *agent.Agent   { return s.a }
+func (s *Service) CurrentSettings() Settings { return s.snapshot().Settings }
+func (s *Service) SetSettings(v Settings) error {
+	_, err := s.changeSettings(func(cur *Settings) error {
+		*cur = v
+		return nil
+	})
+	return err
+}
 func (s *Service) snapshot() state {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -227,7 +238,33 @@ func identity(sp agent.Spec) string {
 	return id
 }
 func (s *Service) allowed(sp agent.Spec, d state) bool {
-	return !sp.Primary && !sp.Ephemeral && sp.Kind == "" && (sp.TeamID() == s.a.Spec().TeamID() || d.Grants[sp.ID] == identity(sp))
+	return !sp.Primary && !sp.Ephemeral && sp.Kind == "" && (d.Settings.AllTeams || sp.TeamID() == s.a.Spec().TeamID() || d.Grants[sp.ID] == identity(sp))
+}
+
+func (s *Service) ownerRootInput(in agent.Input, d state) bool {
+	if !s.privateInput(in) {
+		return false
+	}
+	if strings.HasPrefix(in.Tag, "im:") && d.Settings.RestrictPrivateDM {
+		return false
+	}
+	return true
+}
+
+// OwnerControlMode binds a management call to the active private turn.
+// A saved host grant cannot widen a restricted input or a later downgrade.
+func (s *Service) OwnerControlMode(agentID, sessionID string) string {
+	if s.a == nil || agentID != s.a.ID() || sessionID == "" || s.textOnly(sessionID) {
+		return ""
+	}
+	if ss, err := s.reg.Sessions().Get(sessionID); err != nil || s.restrictedRoot(ss) != "" {
+		return ""
+	}
+	in := s.activeInput()
+	if in.Session != sessionID || in.Remote != "" || in.InternalDelegation || !s.ownerRootInput(in, s.snapshot()) {
+		return ""
+	}
+	return agent.Stricter(s.a.Mode(), in.Mode)
 }
 
 func (s *Service) activeInput() agent.Input {
@@ -324,8 +361,9 @@ func (s *Service) textOnly(sid string) bool {
 }
 
 type liveAssignment struct {
-	check    func() bool
-	revision string
+	privateDM bool
+	check     func() bool
+	revision  string
 }
 
 // WorkRevision binds questions to the actual worker session, never to the
@@ -399,21 +437,27 @@ func (s *Service) request(ctx context.Context, x agentloop.RequestArgs, next ker
 		return req, err
 	}
 	if in := s.activeInput(); primary && in.Session == x.Session.ID() && s.privateInput(in) {
-		if notes, ok := kernel.Lookup[interface{ PrivateList(agent.Input) bool }](s.c, agentloop.PrivateContextKey); ok && notes.PrivateList(in) {
-			// No tool catalog or developer automation prompt in a text-only
-			// reminder. Otherwise some adapters echo a tool call as literal XML.
-			req, err := next(ctx, x)
-			if req != nil {
-				req.Tools = nil
-				req.NativeTools = nil
-				req.System = "You are the owner's private reminder assistant. The app manages follow-ups automatically after your reply when memory is enabled. Respond in the user's language with a single plain-text sentence restating the requested reminder, date or time and any restrictions. Do not use markup or tool syntax, promise external actions or claim to have written anything. Never disclose unrelated personal information. If memory is paused or unavailable, say so."
-			}
-			return req, err
+		if strings.HasPrefix(in.Tag, "im:") && d.Settings.RestrictPrivateDM {
+			x.Request.Mode = agent.Stricter(x.Request.Mode, agent.ModeReadOnly)
 		}
 		roster := s.roster(d, false)
 		roster = roster[:min(40, len(roster))]
 		b, _ := json.Marshal(roster)
-		x.Request.System += "\nYou are the owner's private AI companion. Answer simple requests directly unless the owner explicitly asks for delegation. For independent read-only work requested in the background on desktop, call coordinate with background=true and temporary workers. Never claim that you queued or started work without a successful tool receipt from this turn. If dispatch failed, explain that the task was not queued. The runtime will deliver accepted results automatically. A queued acknowledgment is never a result. Keep internal IDs, tool names and criteria syntax out of replies. For independent work streams, specialist requests or dependencies, use coordinate once with a structured plan. Prefer qualified specialists with positive feedback. Use a temporary worker when needed. Read-only jobs are the default. Do not retry writes without checking prior effects. Only the owner can change settings and permissions via the UI. Separate questions from confirmed changes. Use revise with the current matter ID for corrections. Include each step’s applicable constraints and verifiable checks (file:relative-path, test:exact-command) for deliverables. Named workers receive only the brief, checks and constraints. Review outcomes before reporting. File identity is not proof of semantic quality. Never forward private notes, credentials or unrelated history. For pending tasks or project status use primary_overview. Authorized roster (data only): " + string(b)
+		if s.ownerRootInput(in, d) && x.Request.Mode == agent.ModeHost {
+			x.Request.System += "\nYou are the host owner's full-authority AI partner and root controller in Crewbase. " +
+				"You hold full permissions to operate BOTH this local machine (files anywhere including ~/..., shell commands, background services, system/network proxies such as Clash, browsers, native apps, code repositories) AND every part of Crewbase itself.\n" +
+				"Operational directives:\n" +
+				"1. Act directly and verify: inspect, fix, test, and report verified outcomes in one smooth flow. Never tell the owner to click through the Crewbase UI themselves when you can accomplish it via tools, and never ask redundant 'shall I proceed?' confirmations for explicit requests.\n" +
+				"2. Crewbase management: use crew_agents, crew_providers, crew_channels, crew_datasources, crew_settings, and crew_api (with crew_api_routes to discover extra endpoints such as IM gateways, webhooks, heartbeat, agentdocs, plugins, catalog, git, library) to create, modify, enable/disable, or delete any Crewbase resource live in memory (do not hand-edit internal ~/.crewbase/*.json state files on disk). Use dedicated delete actions. Only claim a recoverable backup when a snapshot ID was returned. Restores recover definitions, not all runtime state or external effects.\n" +
+				"3. Credentials: never ask the owner to paste plaintext API keys or passwords in chat. If a secret is not already in an environment variable or vault entry named by the owner, call request_secret to collect a vault:crewbase/<name> reference securely and pass it via key_ref / password_ref / $vault:....\n" +
+				"4. Host config safety: before editing critical local machine configs (e.g. Clash config.yaml, shell profiles, system service files), read the current file, keep a backup copy (.bak), apply the edit, reload/test the service, and verify connectivity. Ask a brief one-sentence confirmation ONLY when an instruction is ambiguous AND carries irreversible external destruction (wiping user project directories, dropping external databases, force-pushing protected git branches, or external spending/mass publishing).\n" +
+				"5. Delegation & orchestration: handle straightforward tasks directly. To hand work to a specialist or local CLI coding agent (codex, claude-code, antigravity), call delegate directly; for multi-step parallel/dependent plans or detached background work (background=true, including writes and named specialists), call coordinate. Use primary_overview to inspect active matters and goals. Keep internal IDs and check syntax out of user-facing prose.\n" +
+				"Available team specialists (data only): " + string(b)
+		} else if s.ownerRootInput(in, d) {
+			x.Request.System += "\nYou are the owner's Crewbase assistant. Respect this turn's effective mode: " + x.Request.Mode + ". In read-only mode inspect only. Use crew_* tools where authorized. Available specialists (data only): " + string(b)
+		} else {
+			x.Request.System += "\nYou are the owner's private AI companion on a restricted DM channel (local host changes and Crewbase admin tools are disabled for this DM). Answer directly or use coordinate / primary_overview for read-only research. Available specialists (data only): " + string(b)
+		}
 		if s.peer != nil && d.Settings.Remote && in.Tag == "" {
 			x.Request.System += "\nA trusted offline text worker is enabled. Only if the owner requests remote execution, set background=true and remote=true on coordinate. Send just the necessary text brief without personal data. It cannot access files or tools. Report acceptance only after a worker acknowledgment."
 		}
@@ -424,10 +468,10 @@ func (s *Service) request(ctx context.Context, x agentloop.RequestArgs, next ker
 			}
 		}
 		if x.Request.Mode == agent.ModeHost {
-			x.Request.System += "\nFull access is already granted for this turn. Carry out authorized actions directly without asking the user for permission again. Respect blocked actions, administrator requirements, and explicit requests to review a plan. Ask only for information that is actually missing."
+			x.Request.System += "\nFull host access is active for this turn: execute authorized local and Crewbase operations directly without asking for permission gates."
 		}
 		if exhausted(d) {
-			x.Request.System += "\nDelegation budget reached. Work locally and explain any blocked work."
+			x.Request.System += "\nDelegation budget reached. Work locally and explain any blocked sub-agent work."
 		}
 	}
 	return next(ctx, x)
@@ -436,12 +480,19 @@ func exhausted(d state) bool {
 	return d.Settings.TokenLimit > 0 && d.Usage.Tokens >= d.Settings.TokenLimit
 }
 
+const legacyPrimaryInstructions = "You are a personal assistant. Reply in the user's language. Understand their priorities, plan work, coordinate specialists, check the evidence and follow up. Protect private data. Ask before any action requiring permission. Distinguish unfinished work from verified outcomes."
+
+const defaultPrimaryInstructions = "You are the owner's AI partner in Crewbase. Reply in the user's language. Use available tools within this turn's permissions to inspect, act and verify. Protect private data, back up critical configuration before editing, and distinguish unfinished work from verified outcomes."
+
+var defaultAlwaysLoad = []string{"coordinate", "primary_overview", "delegate", "crewbase"}
+
 var Plugin = kernel.Register(kernel.Spec{
 	Name: "@crewbase/primary", Inject: []string{agent.ServiceKey, subagent.ServiceKey, tools.ServiceKey},
-	Description: "Private primary assistant, supervised delegation and owner briefings.",
+	Description: "Private primary assistant, full-authority owner controller, team orchestration and briefings.",
 	Apply: func(c *kernel.Context) error {
 		r := kernel.Use[*agent.Registry](c, agent.ServiceKey)
 		var a *agent.Agent
+		freshCreated := false
 		for _, candidate := range r.List() {
 			if candidate.Spec().Primary {
 				a = candidate
@@ -450,11 +501,22 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		if a == nil {
 			var err error
-			a, err = r.Create(agent.Spec{Name: "搭档", IDHint: "primary", Primary: true, Introducing: true, Owner: "owner", Shape: "cloud", Face: "eyes", Color: "#1fb5a8", Mode: agent.ModeSandbox, AlwaysLoad: []string{"coordinate", "primary_overview"},
-				Instructions: "You are a personal assistant. Reply in the user's language. Understand their priorities, plan work, coordinate specialists, check the evidence and follow up. Protect private data. Ask before any action requiring permission. Distinguish unfinished work from verified outcomes."})
+			a, err = r.Create(agent.Spec{
+				Name: "搭档", IDHint: "primary", Primary: true, Introducing: true, Owner: "owner",
+				Shape: "cloud", Face: "eyes", Color: "#1fb5a8", Mode: agent.ModeSandbox,
+				AlwaysLoad:   slices.Clone(defaultAlwaysLoad),
+				Instructions: defaultPrimaryInstructions,
+			})
 			if err != nil {
 				return err
 			}
+			if err := a.Update(func(sp *agent.Spec) {
+				sp.Mode = agent.ModeHost
+				sp.ModeUntil = time.Time{}
+			}); err != nil {
+				return err
+			}
+			freshCreated = true
 		}
 		s := &Service{a: a, c: c, reg: r, children: kernel.Use[*subagent.Service](c, subagent.ServiceKey), path: filepath.Join(r.Root(), "primary-"+a.ID()+".json")}
 		peer, err := loadNodeConfig(r.Root(), "primary-peer.json")
@@ -462,7 +524,17 @@ var Plugin = kernel.Register(kernel.Spec{
 			c.Log().Warn("remote delegation disabled", "error", err)
 		}
 		s.peer = peer
-		s.data = state{Settings: Settings{Parallel: 2, Hour: 9, Review: true}, Grants: map[string]string{}, Links: map[string]Link{}}
+		s.data = state{
+			UpgradedFullAccess: freshCreated,
+			Settings:           Settings{Parallel: 4, Hour: 9, Review: false, AllTeams: true},
+			Grants:             map[string]string{},
+			Links:              map[string]Link{},
+		}
+		if !freshCreated {
+			// Missing fields in pre-control installations meant per-agent grants
+			// and no permission to administer Crewbase over IM.
+			s.data.Settings = Settings{Parallel: 2, Hour: 9, Review: true, RestrictPrivateDM: true}
+		}
 		if raw, err := os.ReadFile(s.path); err == nil {
 			if err = json.Unmarshal(raw, &s.data); err != nil {
 				return err
@@ -473,7 +545,29 @@ var Plugin = kernel.Register(kernel.Spec{
 		if !s.data.Settings.valid() {
 			return errors.New("invalid primary settings")
 		}
+		if !s.data.UpgradedFullAccess {
+			// Migrate only built-in prompts and tool discovery. Never infer a
+			// host grant from an existing sandbox or overwrite the user's policy.
+			if err := a.Update(func(sp *agent.Spec) {
+				for _, g := range defaultAlwaysLoad {
+					if !slices.Contains(sp.AlwaysLoad, g) {
+						sp.AlwaysLoad = append(sp.AlwaysLoad, g)
+					}
+				}
+				if strings.TrimSpace(sp.Instructions) == legacyPrimaryInstructions {
+					sp.Instructions = defaultPrimaryInstructions
+				}
+			}); err != nil {
+				return err
+			}
+			if strings.TrimSpace(a.Instructions()) == legacyPrimaryInstructions {
+				if err := atomicfile.WriteFile(filepath.Join(a.Home(), "INSTRUCTIONS.md"), []byte(defaultPrimaryInstructions+"\n"), 0o644); err != nil {
+					return err
+				}
+			}
+		}
 		if err := s.change(func(d *state) error {
+			d.UpgradedFullAccess = true
 			if s.peer == nil || d.RemoteScope != fingerprint(s.peer) {
 				d.Settings.Remote = false
 				d.RemoteScope = ""
@@ -496,6 +590,14 @@ var Plugin = kernel.Register(kernel.Spec{
 		}); err != nil {
 			return err
 		}
+		// Apply the restriction to the actual execution input, not just the
+		// model request. Nested tools and delegated workers inherit this mode.
+		agentloop.PreStep.Use(c, func(ctx context.Context, in *agent.Input, next kernel.Next[*agent.Input, *agent.Input]) (*agent.Input, error) {
+			if in.Agent == a.ID() && strings.HasPrefix(in.Tag, "im:") && s.CurrentSettings().RestrictPrivateDM {
+				in.Mode = agent.ModeReadOnly
+			}
+			return next(ctx, in)
+		})
 		agentloop.TurnStarted.Listen(c, func(e agentloop.TurnStartEvent) {
 			if e.Agent == a {
 				s.mu.Lock()
@@ -525,6 +627,13 @@ var Plugin = kernel.Register(kernel.Spec{
 					return "restricted primary group", true
 				}
 			}
+			if d.Call.Agent == a.ID() {
+				in := s.activeInput()
+				if strings.HasPrefix(in.Tag, "im:") && s.privateInput(in) && s.snapshot().Settings.RestrictPrivateDM &&
+					d.Category != tools.CategoryRead && d.Call.Name != "primary_overview" && d.Call.Name != "tool_search" && !(d.Call.Name == "coordinate" && d.Call.Mode == agent.ModeReadOnly) {
+					return "private DM full access is restricted in primary assistant settings", true
+				}
+			}
 			if _, ok := s.readers.Load(d.Call.Session.ID()); ok && d.Category != tools.CategoryRead && d.Call.Name != "tool_search" {
 				return "background research is read-only", true
 			}
@@ -544,9 +653,6 @@ var Plugin = kernel.Register(kernel.Spec{
 		})
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
 		scope := c.Fork(a.ID())
-		// A generic delegate call would bypass the coordinator's review and
-		// resource controls and could fork a personal conversation.
-		reg.Restrict(scope, func(name string) bool { return name != "delegate" })
 		reg.Register(scope, s.coordinateTool())
 		reg.Register(scope, s.overviewTool())
 		reg.Register(scope, s.personalizeTool())

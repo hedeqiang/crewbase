@@ -94,7 +94,7 @@ export function Automation() {
 
 const PRESETS = ["daily 08:30", "every 1h", "weekly mon 09:00", "webhook"];
 
-const RUN_TONE: Record<string, string> = { running: "blue", quiet: "", attention: "amber", failed: "red", completed: "ok", waiting: "amber", rejected: "red", cancelled: "" };
+const RUN_TONE: Record<string, string> = { running: "blue", quiet: "", attention: "amber", incomplete: "amber", failed: "red", completed: "ok", waiting: "amber", rejected: "red", cancelled: "" };
 export function runPill(status: string) {
   const k = `auto.st.${status}` as Key;
   return <span className={"pill " + (RUN_TONE[status] ?? "")}>{t(k) === k ? status : t(k)}</span>;

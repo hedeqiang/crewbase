@@ -2,6 +2,7 @@ package primary
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/hedeqiang/crewbase/features/gateway"
@@ -9,19 +10,81 @@ import (
 )
 
 type action struct {
-	Version  int      `json:"version"`
-	Session  string   `json:"session"`
-	Language string   `json:"language"`
-	Retry    bool     `json:"retry"`
-	Action   string   `json:"action"`
-	ID       string   `json:"id"`
-	Enabled  bool     `json:"enabled"`
-	Settings Settings `json:"settings"`
-	Rating   int      `json:"rating"`
+	Version  int             `json:"version"`
+	Session  string          `json:"session"`
+	Language string          `json:"language"`
+	Retry    bool            `json:"retry"`
+	Action   string          `json:"action"`
+	ID       string          `json:"id"`
+	Enabled  bool            `json:"enabled"`
+	Settings json.RawMessage `json:"settings"`
+	Rating   int             `json:"rating"`
+}
+
+// PatchSettings merges only the requested fields with the latest persisted
+// preferences. Desktop and tool callers share validation and side effects.
+func (s *Service) PatchSettings(raw json.RawMessage) (Settings, error) {
+	var patch map[string]json.RawMessage
+	if json.Unmarshal(raw, &patch) != nil || len(patch) == 0 {
+		return Settings{}, gateway.BadRequest("expected a non-empty primary settings object")
+	}
+	return s.changeSettings(func(v *Settings) error {
+		fields := map[string]any{
+			"parallel": &v.Parallel, "review": &v.Review, "economy": &v.Economy,
+			"tokenLimit": &v.TokenLimit, "autoBrief": &v.AutoBrief, "hour": &v.Hour,
+			"allTeams": &v.AllTeams, "restrictPrivateDm": &v.RestrictPrivateDM, "remote": &v.Remote,
+		}
+		for key, value := range patch {
+			dst, ok := fields[key]
+			if !ok || string(value) == "null" || json.Unmarshal(value, dst) != nil {
+				return gateway.BadRequest("invalid primary setting %q", key)
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Service) changeSettings(apply func(*Settings) error) (Settings, error) {
+	s.delivery.Lock()
+	defer s.delivery.Unlock()
+	var saved Settings
+	var cancelled []string
+	err := s.change(func(d *state) error {
+		if err := apply(&d.Settings); err != nil {
+			return err
+		}
+		saved = d.Settings
+		if !saved.valid() {
+			return gateway.BadRequest("invalid settings: parallel 1–8, hour 0–23, tokenLimit 0–1000000000")
+		}
+		if saved.Remote {
+			if s.peer == nil {
+				return gateway.BadRequest("remote worker unavailable")
+			}
+			d.RemoteScope = fingerprint(s.peer)
+		} else {
+			d.RemoteScope = ""
+			cancelled = d.cancelRemote()
+		}
+		return nil
+	})
+	if err != nil {
+		return Settings{}, err
+	}
+	if len(cancelled) > 0 {
+		s.stopWorkers(cancelled)
+	}
+	s.notifyChange()
+	return saved, nil
 }
 
 func (s *Service) update(b action) (any, error) {
 	switch b.Action {
+	case "settings":
+		if _, err := s.PatchSettings(b.Settings); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"ok": true}, nil
 	case "result", "report":
 		return s.reportAction(b)
 	case "introduce", "meet":
@@ -65,11 +128,6 @@ func (s *Service) update(b action) (any, error) {
 		}
 		return map[string]string{"input": in.ID}, nil
 	}
-	var cancelled []string
-	if b.Action == "settings" {
-		s.delivery.Lock()
-		defer s.delivery.Unlock()
-	}
 	var grant string
 	if b.Action == "grant" {
 		a, ok := s.reg.Get(b.ID)
@@ -84,18 +142,6 @@ func (s *Service) update(b action) (any, error) {
 	}
 	err := s.change(func(d *state) error {
 		switch b.Action {
-		case "settings":
-			v := b.Settings
-			if !v.valid() || v.Remote && s.peer == nil {
-				return gateway.BadRequest("invalid settings")
-			}
-			d.Settings = v
-			if v.Remote {
-				d.RemoteScope = fingerprint(s.peer)
-			} else {
-				d.RemoteScope = ""
-				cancelled = d.cancelRemote()
-			}
 		case "grant":
 			if b.Enabled {
 				d.Grants[b.ID] = grant
@@ -128,10 +174,6 @@ func (s *Service) update(b action) (any, error) {
 	})
 	if err != nil {
 		return nil, err
-	}
-	if len(cancelled) > 0 {
-		s.stopWorkers(cancelled)
-		s.notifyChange()
 	}
 	return map[string]bool{"ok": true}, nil
 }

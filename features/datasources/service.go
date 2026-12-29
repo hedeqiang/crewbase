@@ -375,17 +375,58 @@ func normalizeConfig(c *DataSourceConfig, isNew bool) error {
 	return c.validateMetrics()
 }
 
+func (s *Service) bindPassword(id, password, ref string) (string, error) {
+	if s.creds == nil {
+		if password != "" {
+			return "", errors.New("credentials vault is not available")
+		}
+		return strings.TrimSpace(ref), nil
+	}
+	if password != "" {
+		dst := "vault:datasources/" + id
+		if err := s.creds.Set(dst, password); err != nil {
+			return "", fmt.Errorf("store credential in vault: %w", err)
+		}
+		return dst, nil
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(ref, "env:") {
+		if _, err := s.creds.Resolve(context.Background(), ref); err != nil {
+			return "", fmt.Errorf("resolve %s: %w", ref, err)
+		}
+		return ref, nil
+	}
+	if strings.HasPrefix(ref, "vault:") {
+		if ref == "vault:datasources/"+id {
+			return ref, nil
+		}
+		val, err := s.creds.Resolve(context.Background(), ref)
+		if err != nil {
+			return "", fmt.Errorf("resolve %s: %w", ref, err)
+		}
+		dst := "vault:datasources/" + id
+		if err := s.creds.Set(dst, val); err != nil {
+			return "", fmt.Errorf("store credential in vault: %w", err)
+		}
+		return dst, nil
+	}
+	return "", errors.New("passwordRef must start with vault: or env:")
+}
+
 func (s *Service) Create(req SaveRequest) (DataSourceView, error) {
 	cfg := req.DataSourceConfig
 	if err := normalizeConfig(&cfg, true); err != nil {
 		return DataSourceView{}, err
 	}
-	if req.Password != "" && s.creds != nil {
-		ref := "vault:datasources/" + cfg.ID
-		if err := s.creds.Set(ref, req.Password); err != nil {
-			return DataSourceView{}, fmt.Errorf("store credential in vault: %w", err)
+	if req.Password != "" || strings.TrimSpace(req.PasswordRef) != "" {
+		bound, err := s.bindPassword(cfg.ID, req.Password, req.PasswordRef)
+		if err != nil {
+			return DataSourceView{}, err
 		}
-		cfg.PasswordRef = ref
+		cfg.PasswordRef = bound
 	}
 	s.mu.Lock()
 	s.sources[cfg.ID] = cfg
@@ -429,15 +470,17 @@ func (s *Service) Update(id string, req SaveRequest) (DataSourceView, error) {
 		return DataSourceView{}, err
 	}
 
-	if req.ClearPassword && cfg.PasswordRef != "" && s.creds != nil {
-		_ = s.creds.Delete(cfg.PasswordRef)
-		cfg.PasswordRef = ""
-	} else if req.Password != "" && s.creds != nil {
-		ref := "vault:datasources/" + id
-		if err := s.creds.Set(ref, req.Password); err != nil {
-			return DataSourceView{}, fmt.Errorf("update credential in vault: %w", err)
+	if req.ClearPassword {
+		if strings.HasPrefix(cfg.PasswordRef, "vault:datasources/") && s.creds != nil {
+			_ = s.creds.Delete(cfg.PasswordRef)
 		}
-		cfg.PasswordRef = ref
+		cfg.PasswordRef = ""
+	} else if req.Password != "" || (strings.TrimSpace(req.PasswordRef) != "" && strings.TrimSpace(req.PasswordRef) != existing.PasswordRef) {
+		bound, err := s.bindPassword(id, req.Password, req.PasswordRef)
+		if err != nil {
+			return DataSourceView{}, err
+		}
+		cfg.PasswordRef = bound
 	}
 
 	s.mu.Lock()
@@ -486,7 +529,7 @@ func (s *Service) Delete(id string) error {
 	s.mu.Unlock()
 	s.pools.invalidate(id)
 	s.chs.invalidate(id)
-	if c.PasswordRef != "" && s.creds != nil {
+	if strings.HasPrefix(c.PasswordRef, "vault:datasources/") && s.creds != nil {
 		_ = s.creds.Delete(c.PasswordRef)
 	}
 	_ = os.Remove(s.schemaPath(id))
@@ -516,7 +559,7 @@ func (s *Service) resolveConn(ctx context.Context, cfg DataSourceConfig, inlineP
 
 func (s *Service) Test(ctx context.Context, req SaveRequest) TestResult {
 	cfg := req.DataSourceConfig
-	if cfg.ID != "" && req.Password == "" && !req.ClearPassword {
+	if cfg.ID != "" && req.Password == "" && strings.TrimSpace(cfg.PasswordRef) == "" && !req.ClearPassword {
 		s.mu.RLock()
 		if existing, ok := s.sources[cfg.ID]; ok {
 			cfg.PasswordRef = existing.PasswordRef

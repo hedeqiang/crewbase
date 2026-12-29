@@ -25,10 +25,11 @@ func TestRunNowWhileRunningIsRefused(t *testing.T) {
 	started, release := make(chan struct{}, 4), make(chan struct{})
 	free := sync.OnceFunc(func() { close(release) })
 	t.Cleanup(free) // before the host closes: it waits for the turn
-	ad.(*mock.Adapter).Script = func(llm.Request) (llm.Response, error) {
+	verified := verifiedQuiet(r)
+	ad.(*mock.Adapter).Script = func(req llm.Request) (llm.Response, error) {
 		started <- struct{}{}
 		<-release
-		return llm.Response{Message: llm.TextMessage(llm.RoleAssistant, "NO_ISSUES")}, nil
+		return verified(req), nil
 	}
 	otto, _ := kernel.Use[*agent.Registry](r, agent.ServiceKey).Create(agent.Spec{Name: "Otto"})
 	rt, err := svc.Create(routines.Routine{Name: "probe", Agent: otto.ID(), Prompt: "Check.", Schedule: "daily 09:00"})

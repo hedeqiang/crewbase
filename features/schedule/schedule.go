@@ -123,6 +123,13 @@ func (s *Service) changed() {
 
 // Add creates a job. Only the creator receives the webhook secret.
 func (s *Service) Add(j Job) (Job, error) {
+	return s.AddWithState(j, true, "")
+}
+
+// AddWithState also supports restoring a paused job without making it
+// runnable between two writes. On recovery copy the saved webhook credential
+// to a fresh per-job vault entry without returning its value.
+func (s *Service) AddWithState(j Job, enabled bool, webhookRef string) (Job, error) {
 	if err := j.MissPolicy.Validate(); err != nil {
 		return Job{}, err
 	}
@@ -132,14 +139,32 @@ func (s *Service) Add(j Job) (Job, error) {
 	if j.ID == "" {
 		j.ID = ids.New("job_", 6)
 	}
-	j = Job{ID: j.ID, Owner: j.Owner, Name: j.Name, Spec: j.Spec, Payload: bytes.Clone(j.Payload), MissPolicy: j.MissPolicy, Enabled: true, Created: s.now().UTC()}
+	j = Job{ID: j.ID, Owner: j.Owner, Name: j.Name, Spec: j.Spec, Payload: bytes.Clone(j.Payload), MissPolicy: j.MissPolicy, Enabled: enabled, Created: s.now().UTC()}
 	var secret string
 	if j.IsWebhook() {
 		if _, ok := s.Get(j.ID); ok {
 			return Job{}, fmt.Errorf("job %s exists", j.ID)
 		}
 		var err error
-		secret, err = s.issueSecret(&j)
+		if webhookRef == "" {
+			secret, err = s.issueSecret(&j)
+		} else {
+			cs, ok := s.creds()
+			if !ok {
+				return Job{}, errors.New("webhook credential vault unavailable")
+			}
+			value, err := cs.Resolve(context.Background(), webhookRef)
+			if err != nil {
+				return Job{}, err
+			}
+			j.SecretRef, err = s.storeSecret(j.ID, value)
+			if err != nil {
+				return Job{}, err
+			}
+			if j.SecretRef == "" {
+				return Job{}, errors.New("cannot store webhook credential")
+			}
+		}
 		if err != nil {
 			return Job{}, err
 		}

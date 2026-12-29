@@ -134,11 +134,13 @@ type ReviewData struct {
 
 // Request asks a provider to run one task.
 type Request struct {
-	OwnerConfirmed     bool     `json:"-"`
-	Coordinated        bool     `json:"-"`
-	InternalDelegation bool     `json:"-"`
-	AcceptanceCriteria []string `json:"acceptanceCriteria,omitempty"`
-	Deliverables       []string `json:"deliverables,omitempty"`
+	OwnerConfirmed bool `json:"-"`
+	Coordinated    bool `json:"-"`
+	// Revalidate a detached coordinator ticket after waiting for capacity.
+	CheckAssignment    func() bool `json:"-"`
+	InternalDelegation bool        `json:"-"`
+	AcceptanceCriteria []string    `json:"acceptanceCriteria,omitempty"`
+	Deliverables       []string    `json:"deliverables,omitempty"`
 
 	// Internal linkage, never accepted from model arguments or client JSON.
 	Revision            *RevisionContext `json:"-"`
@@ -212,8 +214,9 @@ var (
 
 // Limits are the shared admission limits.
 type Limits struct {
-	MaxDepth      int `json:"maxDepth"`
-	MaxConcurrent int `json:"maxConcurrent"` // per parent
+	MaxDepth       int `json:"maxDepth"`
+	MaxConcurrent  int `json:"maxConcurrent"`            // per parent
+	MaxCoordinated int `json:"maxCoordinated,omitempty"` // optional ceiling for primary plans
 }
 
 // Service is the `subagent` service: a registry of providers by name with
@@ -225,6 +228,7 @@ type Service struct {
 	providers map[string]Provider
 	order     []string
 	active    map[string]int // parent key → running children
+	changed   chan struct{}  // coordinated waiters only
 }
 
 // NewService creates a service; zero limits take the defaults.
@@ -325,10 +329,27 @@ func (s *Service) Spawn(ctx context.Context, provider string, req Request) (Resu
 		return Result{}, fmt.Errorf("%w: %q", ErrNoProvider, provider)
 	}
 	key := parentKey(req)
+	limit := s.limits.MaxConcurrent
+	if req.Coordinated && s.limits.MaxCoordinated > 0 {
+		limit = s.limits.MaxCoordinated
+	}
 	s.mu.Lock()
-	if s.active[key] >= s.limits.MaxConcurrent {
+	for s.active[key] >= limit {
+		if !req.Coordinated {
+			s.mu.Unlock()
+			return Result{}, fmt.Errorf("%w (max %d)", ErrBusy, limit)
+		}
+		if s.changed == nil {
+			s.changed = make(chan struct{})
+		}
+		ready := s.changed
 		s.mu.Unlock()
-		return Result{}, fmt.Errorf("%w (max %d)", ErrBusy, s.limits.MaxConcurrent)
+		select {
+		case <-ctx.Done():
+			return Result{StopReason: StopCancelled}, ctx.Err()
+		case <-ready:
+		}
+		s.mu.Lock()
 	}
 	s.active[key]++
 	s.mu.Unlock()
@@ -336,6 +357,10 @@ func (s *Service) Spawn(ctx context.Context, provider string, req Request) (Resu
 		s.mu.Lock()
 		if s.active[key]--; s.active[key] <= 0 {
 			delete(s.active, key)
+		}
+		if s.changed != nil {
+			close(s.changed)
+			s.changed = nil
 		}
 		s.mu.Unlock()
 	}

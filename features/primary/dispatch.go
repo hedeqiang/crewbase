@@ -45,6 +45,7 @@ type Job struct {
 
 	Write      bool      `json:"write,omitempty"`
 	Goal       string    `json:"goal,omitempty"`
+	LinkID     string    `json:"linkId,omitempty"`
 	Background bool      `json:"background,omitempty"`
 	Scope      string    `json:"scope,omitempty"`
 	Ticket     int64     `json:"ticket,omitempty"`
@@ -215,11 +216,11 @@ func (s *Service) coordinateTool() *tools.Tool {
 		"agent": tools.Prop("string", "Authorized specialist ID. Omit for automatic matching. Use temporary for an isolated worker."),
 		"after": list, "checks": list,
 		"constraints": list,
-		"write":       tools.Prop("boolean", "Allow sandbox changes only when requested. Defaults to read-only."),
+		"write":       tools.Prop("boolean", "Allow file writes, shell mutations, and host changes when needed. Defaults to false (read-only) unless true."),
 	}, "id", "task")
 	return &tools.Tool{Name: "coordinate", Category: tools.CategoryNone, SessionKinds: []string{"agent", "im"},
-		Description: "Plan and execute up to six specialist tasks. Independent reads run in parallel. after lists earlier step IDs whose results are required. checks accepts only answer:literal, json:key, tool:name, test:exact command or file:relative path. Optional independent review. Report failed or blocked steps accurately.",
-		Params:      tools.Schema(map[string]any{"tasks": map[string]any{"type": "array", "minItems": 1, "maxItems": 6, "items": item}, "goal": tools.Prop("string", "Short user-facing name of the overall matter in the user’s language. No credentials, quotes or private details."), "remote": tools.Prop("boolean", "Only when enabled and explicitly requested. Send a self-contained text brief to the configured worker. Requires background=true. No tools or private data."), "background": tools.Prop("boolean", "Owner desktop only. Queue independent temporary read-only research and return immediately. No writes, dependencies, persistent agents, tests or file outputs."), "revise": tools.Prop("string", "Existing matter ID in this conversation, only when the user confirms a correction. Omit for new work or a question.")}, "tasks"),
+		Description: "Plan and execute up to 16 specialist or sub-agent tasks. Independent tasks run in parallel. after lists earlier step IDs whose results are required. Optional checks accepts answer:literal, json:key, tool:name, test:exact command or file:relative path. With background=true in an owner session, queues detached tasks (including write tasks and named specialists) and returns immediately.",
+		Params:      tools.Schema(map[string]any{"tasks": map[string]any{"type": "array", "minItems": 1, "maxItems": 16, "items": item}, "goal": tools.Prop("string", "Short user-facing name of the overall matter in the user’s language. No credentials, quotes or private details."), "remote": tools.Prop("boolean", "Only when enabled and explicitly requested. Send a self-contained text brief to the configured worker. Requires background=true. No tools or private data."), "background": tools.Prop("boolean", "Owner conversation only. Queue detached background tasks (research, specialist tasks, or writes) and return immediately; completed results are reported automatically."), "revise": tools.Prop("string", "Existing matter ID in this conversation, only when the user confirms a correction. Omit for new work or a question.")}, "tasks"),
 		Execute:     s.coordinate}
 }
 
@@ -228,6 +229,7 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 		return tools.Errorf("authorized primary session required"), nil
 	}
 
+	c.Mode = agent.Stricter(s.a.Mode(), agent.Stricter(c.Mode, s.activeInput().Mode))
 	var args struct {
 		Remote     bool         `json:"remote"`
 		Goal       string       `json:"goal"`
@@ -235,8 +237,8 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 		Background bool         `json:"background"`
 		Tasks      []assignment `json:"tasks"`
 	}
-	if c.Decode(&args) != nil || len(args.Tasks) < 1 || len(args.Tasks) > 6 {
-		return tools.Errorf("expected 1 to 6 tasks"), nil
+	if c.Decode(&args) != nil || len(args.Tasks) < 1 || len(args.Tasks) > 16 {
+		return tools.Errorf("expected 1 to 16 tasks"), nil
 	}
 	if !args.Background {
 		if !s.planMu.TryLock() {
@@ -267,6 +269,9 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 		if err := contract.bind(t); err != nil {
 			return tools.Errorf("%v", err), nil
 		}
+		if t.Write && c.Mode == agent.ModeReadOnly {
+			return tools.Errorf("read-only mode does not allow write tasks"), nil
+		}
 		if group && !groupTask(*t) {
 			return tools.Errorf("group tasks allow text checks only and no writes"), nil
 		}
@@ -288,10 +293,15 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 		}
 		ids[t.ID] = i
 		if args.Background {
-			if group || !backgroundTask(*t) {
-				return tools.Errorf("background work requires independent, temporary read-only tasks from the private desktop"), nil
+			ownerRoot := !group && s.ownerRootInput(s.activeInput(), d) && !args.Remote
+			if group || (!backgroundTask(*t) && (!ownerRoot || !ownerBackgroundTask(*t))) {
+				return tools.Errorf("background work requires independent tasks in an authorized owner conversation"), nil
 			}
-			t.Agent = ""
+			if t.Agent == "temporary" {
+				t.Agent = ""
+			} else if t.Agent == "" && t.Write {
+				t.Agent = choose(t.Task, roster, used)
+			}
 		} else if t.Agent == "" {
 			t.Agent = choose(t.Task, roster, used)
 		} else if t.Agent == "temporary" {
@@ -609,6 +619,12 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 // Recheck access both before a child call and when its result returns.
 // A grant may expire while the worker or reviewer is running.
 func (s *Service) assignmentAllowed(ctx context.Context, c tools.Call, j Job) bool {
+	if j.Write && (c.Mode == agent.ModeReadOnly || agent.Stricter(c.Mode, s.a.Mode()) != c.Mode) {
+		return false
+	}
+	if j.Write && !j.Background && strings.HasPrefix(s.activeInput().Tag, "im:") && s.CurrentSettings().RestrictPrivateDM {
+		return false
+	}
 	if j.Background {
 		return ctx.Err() == nil && s.allowedWork(j) && !s.a.Paused()
 	}
@@ -623,15 +639,17 @@ func (s *Service) assignmentAllowed(ctx context.Context, c tools.Call, j Job) bo
 }
 
 func (s *Service) spawn(ctx context.Context, c tools.Call, j Job, req subagent.Request, review bool) (subagent.Result, error) {
+	req.Coordinated = true
+	req.CheckAssignment = func() bool { return s.assignmentAllowed(ctx, c, j) }
 	req.OnStart = func(_, sid string) {
 		s.holds.Store(sid, j.Hold)
-		if j.Background {
+		if j.Background && !j.Write {
 			s.readers.Store(sid, true)
 		}
 		if review {
 			s.reviewers.Store(sid, true)
 		}
-		s.assignments.Store(sid, liveAssignment{revision: j.ID + "@" + strconv.Itoa(j.Version), check: func() bool {
+		s.assignments.Store(sid, liveAssignment{privateDM: j.Background && j.LinkID != "", revision: j.ID + "@" + strconv.Itoa(j.Version), check: func() bool {
 			return s.assignmentAllowed(ctx, c, j)
 		}})
 	}
