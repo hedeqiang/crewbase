@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { localizePrimaries, localizePrimary, meetingLayout, meetingView, PRIMARY_SEED, soloMeeting } from "../src/lib/primaryAgent.ts";
+import { LEGACY_PRIMARY_ROLE, localizePrimaries, localizePrimary, meetingLayout, meetingView, PRIMARY_SEED, soloMeeting } from "../src/lib/primaryAgent.ts";
 import { memberHandles, mentionHandle } from "../src/lib/channelRouting.ts";
 
-const en = { name: "Assistant", role: "Plans, coordinates and reviews" };
+const en = { name: "Assistant", role: "Local machine ops, Crewbase admin & team orchestration" };
 const seeded = { id: "primary", primary: true, name: PRIMARY_SEED.name, role: PRIMARY_SEED.role };
 
 test("the greeting and naming replies stay simple, work and failures retain their controls", () => {
@@ -52,6 +52,13 @@ test("a first meeting only opens in the original private conversation", () => {
 
 test("the seeded primary assistant reads in English, and keeps the daemon's name", () => {
   assert.deepEqual(localizePrimary(seeded, en), { id: "primary", primary: true, name: "Assistant", role: en.role, serverName: "主助理" });
+  assert.deepEqual(localizePrimary({ ...seeded, name: "搭档", role: LEGACY_PRIMARY_ROLE }, { ...en, companion: "Companion" }), {
+    id: "primary",
+    primary: true,
+    name: "Companion",
+    role: en.role,
+    serverName: "搭档",
+  });
 });
 
 test("a Chinese interface, an edited name and other agents stay as they are", () => {

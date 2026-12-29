@@ -34,7 +34,7 @@ Crewbase 在你自己的电脑或服务器上运行一支 Agent 团队。每个 
 
 ## 亮点
 
-- **[认识你的 AI 搭档](docs/primary-assistant.md)**。初次见面时聊聊彼此怎么称呼、习惯怎样合作，也可以直接交代任务。搭档固定在会话列表顶部，能记住你的偏好、调度授权成员、复核结果并跟进待办。
+- **[认识你的 AI 搭档](docs/primary-assistant.md)**。初次见面时聊聊彼此怎么称呼、习惯怎样合作，也可以直接交代任务。搭档固定在会话列表顶部，默认拥有本机与 Crewbase 完全管理权限——既能直接排查修改本机文件、命令与服务（如代理、环境变量、进程），也能在对话里创建和调整 Agent、模型提供商、频道、数据源、例行与工作流，还能记住偏好、跨团队调度专员并跟进待办。
 - **任意模型。** 原生接入 Anthropic、OpenAI、Gemini、DeepSeek、xAI、Kimi、智谱、MiniMax、通义千问、火山引擎；聚合平台 OpenRouter、硅基流动、Groq；以及任何 OpenAI 兼容接口、[magpie](https://github.com/yetone/magpie) 网关、本地模型（Ollama、LM Studio）。按任务类型路由，失败自动切换到下一个模型。
 - **是团队，不只是聊天。** 频道单一负责人与显式交接、子 Agent 委派、可视化画布编排工作流，每棵委派树共享一块任务板（依赖图）。**新对话**（⌘N）用于纯聊天，不调用工具。需要读写文件或运行命令时，请选择 Agent。
 - **代码先评审再合入。** Agent 默认在所选项目目录里工作。需要并行开发时，可在 Git 设置中为子 Agent 开启独立工作树和分支。Agent 之间用行评论互相评审、有上限地多轮返修；谁也不能批准自己（或自己子 Agent）的工作，合入前先预览且不碰任何工作区，冻结的代码行改不动，推送前都会先问你。接上 GitHub 后：评审通过的分支一键开 PR、把评审发到 PR 上、CI 通过再合入、CI 失败自动返修；来自 fork 的 PR 只读审阅，代码绝不在本机运行（[详情](docs/git.md)）。
@@ -138,7 +138,7 @@ make check          # go vet + race 测试
 
 ## 安全
 
-Crewbase 会代你执行代码、调用服务，所以默认设置很保守：Agent 默认在沙箱中运行，除回环地址外不监听任何端口，支付永远不能远程批准。发现漏洞请通过 [GitHub 安全公告](https://github.com/hedeqiang/crewbase/security/advisories/new) 私下报告，不要公开提 issue。详见[安全模型](docs/06-security-model.md)。
+Crewbase 会代你执行代码、调用服务，所以普通团队 Agent 默认在沙箱中运行（机主私有的新建搭档默认启用完全权限，可随时切换），除回环地址外不监听任何端口，支付永远不能远程批准。发现漏洞请通过 [GitHub 安全公告](https://github.com/hedeqiang/crewbase/security/advisories/new) 私下报告，不要公开提 issue。详见[安全模型](docs/06-security-model.md)。
 
 ## 参与贡献
 

@@ -52,7 +52,7 @@ export default [
   ["primary.connect", "连接一个对话模型，让你的 AI 搭档来打个招呼。", "Connect a chat model to meet your AI companion."],
   ["primary.introducing", "正在准备和你打招呼…", "Getting ready to say hello…"],
   ["primary.retry", "重新打个招呼", "Try the greeting again"],
-  ["primary.defaultRole", "规划、协调与验收", "Plans, coordinates and reviews"],
+  ["primary.defaultRole", "本机操作、系统管理与团队调度", "Local machine ops, Crewbase admin & team orchestration"],
   ["teams.tokens", "本期 {n} tokens", "{n} tokens this period"],
   ["teams.defaultMode", "新 Agent 默认权限", "New agents start in"],
   ["teams.memory", "团队记忆", "Team memory"],

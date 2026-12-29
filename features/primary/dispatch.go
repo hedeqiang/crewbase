@@ -293,7 +293,7 @@ func (s *Service) coordinate(ctx context.Context, c tools.Call) (tools.Result, e
 		}
 		ids[t.ID] = i
 		if args.Background {
-			ownerRoot := !group && s.ownerRootInput(s.activeInput(), d) && !args.Remote
+			ownerRoot := !group && s.ownerTurnInput(s.activeInput(), d) && !args.Remote
 			if group || (!backgroundTask(*t) && (!ownerRoot || !ownerBackgroundTask(*t))) {
 				return tools.Errorf("background work requires independent tasks in an authorized owner conversation"), nil
 			}
@@ -506,7 +506,8 @@ func (s *Service) execute(ctx context.Context, c tools.Call, t assignment, j Job
 				return
 			}
 
-			req := subagent.Request{OwnerConfirmed: s.private(j.Session) && (c.OwnerConfirmed || c.CheckAccess != nil && c.CheckAccess()), InternalDelegation: true, Coordinated: true, Parent: c.Agent, ParentSession: j.Session, CallID: c.ID, Agent: j.Agent, Depth: 1, Task: brief, AcceptanceCriteria: t.Checks, Mode: mode}
+			ownerConfirmed := (s.private(j.Session) || s.ownerTurn(j.Session) || (j.Background && j.Write && s.allowedWork(j))) && (c.OwnerConfirmed || c.CheckAccess != nil && c.CheckAccess())
+			req := subagent.Request{OwnerConfirmed: ownerConfirmed, InternalDelegation: true, Coordinated: true, Parent: c.Agent, ParentSession: j.Session, CallID: c.ID, Agent: j.Agent, Depth: 1, Task: brief, AcceptanceCriteria: t.Checks, Mode: mode}
 			req.RevisionContextText = t.instructions(j.Agent == "", revision)
 			if settings.Economy && j.Agent == "" {
 				req.Models = s.economy()

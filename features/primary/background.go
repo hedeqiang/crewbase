@@ -203,7 +203,7 @@ func (s *Service) stopWorkers(ids []string) {
 
 func (s *Service) enqueueWork(ctx context.Context, c tools.Call, jobs []Job, tasks []assignment) tools.Result {
 	in := s.activeInput()
-	if ctx.Err() != nil || !s.ownerRootInput(in, s.snapshot()) || (in.Tag != "" && !strings.HasPrefix(in.Tag, "im:")) || c.CheckAccess != nil && !c.CheckAccess() {
+	if ctx.Err() != nil || !s.ownerTurnInput(in, s.snapshot()) || c.CheckAccess != nil && !c.CheckAccess() {
 		return tools.Errorf("authorized private owner conversation required for background work")
 	}
 	now := time.Now()

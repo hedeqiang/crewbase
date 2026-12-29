@@ -12,6 +12,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/teams"
 	"github.com/hedeqiang/crewbase/features/toolsbasic"
 	"github.com/hedeqiang/crewbase/internal/atomicfile"
 	"github.com/hedeqiang/crewbase/kernel"
@@ -260,8 +261,12 @@ func (s *Service) execAgents(ctx context.Context, call tools.Call) (tools.Result
 		if args.Instructions != nil {
 			sp.Instructions = *args.Instructions
 		}
-		if args.Team != nil && *args.Team != "default" {
-			sp.Team = strings.TrimSpace(*args.Team)
+		if args.Team != nil && strings.TrimSpace(*args.Team) != "" && *args.Team != "default" {
+			t := strings.TrimSpace(*args.Team)
+			if ts, ok := kernel.Lookup[*teams.Service](s.c, teams.ServiceKey); ok && !ts.Exists(t) {
+				return tools.Errorf("team %q does not exist (create it via crew_settings domain='teams' first, or omit team for default)", t), nil
+			}
+			sp.Team = t
 		}
 		if args.Folder != nil {
 			sp.Folder = strings.TrimSpace(*args.Folder)
@@ -348,6 +353,14 @@ func (s *Service) execAgents(ctx context.Context, call tools.Call) (tools.Result
 		}
 		if args.WorktreeMode != nil && !agent.ValidWorktreeMode(*args.WorktreeMode) {
 			return tools.Errorf("invalid worktree_mode %q", *args.WorktreeMode), nil
+		}
+		if args.Team != nil && !prev.Primary {
+			t := strings.TrimSpace(*args.Team)
+			if t != "" && t != "default" {
+				if ts, ok := kernel.Lookup[*teams.Service](s.c, teams.ServiceKey); ok && !ts.Exists(t) {
+					return tools.Errorf("team %q does not exist", t), nil
+				}
+			}
 		}
 		prevMode := a.Mode()
 		err := a.Update(func(sp *agent.Spec) {

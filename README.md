@@ -34,7 +34,7 @@ Crewbase runs a team of agents on your own machine or server. Each agent has its
 
 ## Highlights
 
-- **[Meet your AI companion](docs/primary-assistant.md).** Decide what to call each other and how to work together, or jump straight into a task. Your pinned private conversation supports personal memory, supervised delegation, daily briefs and follow-ups.
+- **[Meet your AI companion](docs/primary-assistant.md).** Decide what to call each other and how to work together, or jump straight into a task. Pinned at the top of your sidebar with full local-machine and Crewbase control by default — inspect or fix host configs and services, manage agents, model providers, channels, data sources and automations right from chat, delegate across teams, and track personal memory, daily briefs and follow-ups.
 - **Any model.** Native Anthropic, OpenAI, Gemini, DeepSeek, xAI, Kimi, Zhipu, MiniMax, Qwen and Volcengine providers; aggregators such as OpenRouter, SiliconFlow and Groq; any OpenAI-compatible endpoint, the [magpie](https://github.com/yetone/magpie) gateway, and local models (Ollama, LM Studio). Routes by task type and fails over to the next model.
 - **A crew, not a chatbot.** Channels with a single owner and explicit handover, sub-agent delegation, workflows on a visual canvas, and a shared task board (dependency graph) per delegation tree. **New chat** (⌘N) is for conversation without tools. Choose an agent to work with files or run commands.
 - **Code that is reviewed before it lands.** Agents use the selected checkout by default. For parallel work, you can give sub-agents separate worktrees and branches in Git settings. Agents review each other's branches with line comments and bounded fix rounds; nobody approves their own work, merges are previewed without touching a working tree, frozen lines stay frozen, and pushes ask first. With GitHub: open pull requests from reviewed branches, publish reviews on them, merge when CI is green, get a fix round when it is red — and review pull requests from forks without ever running their code ([details](docs/git.md)).
@@ -139,7 +139,7 @@ The design documents are written in Chinese; English versions will follow.
 
 ## Security
 
-Crewbase runs code and calls services on your behalf, so its defaults are conservative: agents start in the sandbox, nothing listens beyond loopback, and payments can never be approved remotely. Please report vulnerabilities privately through [GitHub security advisories](https://github.com/hedeqiang/crewbase/security/advisories/new) rather than public issues. See the [security model](docs/06-security-model.md).
+Crewbase runs code and calls services on your behalf: regular team agents start in the sandbox (while a newly created private owner companion starts with full host and Crewbase control, switchable anytime), nothing listens beyond loopback, and payments can never be approved remotely. Please report vulnerabilities privately through [GitHub security advisories](https://github.com/hedeqiang/crewbase/security/advisories/new) rather than public issues. See the [security model](docs/06-security-model.md).
 
 ## Contributing
 

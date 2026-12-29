@@ -339,7 +339,7 @@ func TestPrimaryDefaultsToHostAndMigratesLegacyAssistant(t *testing.T) {
 		reg := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
 		if _, err := reg.Create(agent.Spec{
 			Name: "搭档", IDHint: "primary", Primary: true, Owner: "owner",
-			Mode: agent.ModeSandbox, AlwaysLoad: []string{"coordinate", "primary_overview"},
+			Role: legacyPrimaryRole, Mode: agent.ModeSandbox, AlwaysLoad: []string{"coordinate", "primary_overview"},
 			Instructions: legacyPrimaryInstructions,
 		}); err != nil {
 			t.Fatal(err)
@@ -347,7 +347,13 @@ func TestPrimaryDefaultsToHostAndMigratesLegacyAssistant(t *testing.T) {
 		h.Close()
 	}
 
+	if fresh.Assistant().Spec().Role != defaultPrimaryRole {
+		t.Fatalf("unexpected fresh primary role: %q", fresh.Assistant().Spec().Role)
+	}
 	upgraded := newHost(legacyRoot)
+	if upgraded.Assistant().Spec().Role != defaultPrimaryRole {
+		t.Fatalf("legacy primary role was not upgraded: %q", upgraded.Assistant().Spec().Role)
+	}
 	if upgraded.Assistant().Mode() != agent.ModeSandbox || upgraded.CurrentSettings().AllTeams || !upgraded.CurrentSettings().Review || !upgraded.CurrentSettings().RestrictPrivateDM {
 		t.Fatalf("legacy policy changed: %s %+v", upgraded.Assistant().Mode(), upgraded.CurrentSettings())
 	}
@@ -420,5 +426,40 @@ func TestPrivateDMTurnAndDetachedAuthorization(t *testing.T) {
 	}
 	if s.authorized(cs.ID()) || s.restrictedRoot(cs) == "" {
 		t.Fatal("old task kept access after unlink")
+	}
+}
+
+func TestContinuationTurnsPreserveOwnerModeBounds(t *testing.T) {
+	s := newTestPrimaryHost(t, t.TempDir())
+	a := s.Assistant()
+	ss, err := a.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Record an originating host-mode owner turn in the session log.
+	orig := agent.Input{ID: "orig-host", Agent: a.ID(), Session: ss.ID(), Text: "check clash in background", Personal: a.PersonalAudience("desktop", "owner"), OwnerConfirmed: true}
+	if _, err := ss.Append(session.TypeInputQueued, a.ID(), orig); err != nil {
+		t.Fatal(err)
+	}
+	cont := agent.Input{ID: "cont-job", Agent: a.ID(), Session: ss.ID(), Tag: "job:job1", Text: "[Background command finished]"}
+	a.SetCurrent(cont.ID, func() {})
+	agentloop.TurnStarted.Emit(s.c, agentloop.TurnStartEvent{Agent: a, Session: ss, Input: cont})
+	if got := s.OwnerControlMode(a.ID(), ss.ID()); got != agent.ModeHost {
+		t.Fatalf("expected ModeHost on continuation of owner host turn, got %q", got)
+	}
+	agentloop.TurnEnded.Emit(s.c, agentloop.TurnEndEvent{Agent: a.ID(), Session: ss.ID(), Input: cont})
+	a.SetCurrent("", nil)
+
+	// If the latest user turn was tightened to read-only, continuation must NOT widen back to host.
+	ro := agent.Input{ID: "orig-ro", Agent: a.ID(), Session: ss.ID(), Mode: agent.ModeReadOnly, Text: "inspect only", Personal: a.PersonalAudience("desktop", "owner")}
+	if _, err := ss.Append(session.TypeInputQueued, a.ID(), ro); err != nil {
+		t.Fatal(err)
+	}
+	cont2 := agent.Input{ID: "cont-approval", Agent: a.ID(), Session: ss.ID(), Tag: "approval:c1", Text: "approved"}
+	a.SetCurrent(cont2.ID, func() {})
+	defer a.SetCurrent("", nil)
+	agentloop.TurnStarted.Emit(s.c, agentloop.TurnStartEvent{Agent: a, Session: ss, Input: cont2})
+	if got := s.OwnerControlMode(a.ID(), ss.ID()); got != agent.ModeReadOnly {
+		t.Fatalf("expected ModeReadOnly clamp on continuation of read-only turn, got %q", got)
 	}
 }

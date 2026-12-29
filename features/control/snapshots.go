@@ -365,6 +365,9 @@ func (s *Service) restore(ctx context.Context, snap Snapshot) error {
 			return err
 		}
 		_, err := svc.Restore(id, v.State, "desktop")
+		if err == nil {
+			s.publishSSE("control.changed", map[string]any{"channel": id})
+		}
 		return err
 	case "routine":
 		svc, ok := kernel.Lookup[*routines.Service](s.c, routines.ServiceKey)

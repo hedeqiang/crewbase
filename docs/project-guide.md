@@ -9,6 +9,7 @@ Crewbase 在本地或自托管服务器上运行。用户从桌面、Web、CLI �
 | 这个版本加载了哪些插件？ | [入口](../apps/crewd/main.go) → [配置解析](../apps/launch/launch.go) → [内置组合](../bundles/bundles.go) → [插件宿主](../kernel/kernel.go) | 生效的 Profile、补丁和服务注册 |
 | 为什么消息已发出却没完成？ | [消息 API](../features/api/api_messages.go) → [输入队列](../core/agent/queue.go) → [执行循环](../core/agentloop/loop.go) → [验收](../core/agentloop/verification.go) | 输入 ID、终态、缺失证据和失败原因 |
 | 主助理为什么选了这个成员？ | [成员授权](../features/primary/primary.go) → [任务分配与复核](../features/primary/dispatch.go) → [子任务](../features/subagent/subagent.go) | 授权、依赖、读写模式、预算、复核和返工次数 |
+| 搭档如何直接管理 Crewbase 配置与恢复快照？ | [主助理权限](../features/primary/primary.go) → [控制面工具](../features/control/control.go) → [网关内调](../features/gateway/invoke.go) → [删除快照](../features/control/snapshots.go) | 本轮有效模式、机主会话校验、对象变更与快照编号 |
 | 为什么有审批卡或普通提醒？ | [工具执行](../core/tools/tools.go) → [审批](../capabilities/approval/) → [提醒](../features/alerts/alerts.go) → [IM 发送](../features/im/im.go) | 原会话、接收团队、发送时权限和最终决定 |
 | 定时工作为什么没按时到达？ | [计算触发时间](../features/schedule/cron.go) → [处理错过的触发](../features/schedule/missed.go) → [记录投递](../features/schedule/delivery.go) → [跟进](../features/followups/followups.go) | 计划时刻、补跑策略、投递键、失败记录和原会话 |
 | SSH 断线后还剩什么？ | [编辑器](../apps/web/src/components/RemoteWorkspace.tsx) → [草稿](../features/sshwork/drafts.go) → [恢复原绑定](../features/sshwork/resume.go) → [重启识别](../core/agentloop/ssh_reboot.go) | 草稿版本、原连接、主机启动标记和实际产物 |
@@ -23,7 +24,7 @@ CREWBASE_PATCH='' go run ./apps/crewd -root "$root" -profile desktop -dump-confi
 ## 追踪一次委派
 
 1. 在[会话日志](../core/session/session.go)找到 `input/queued` 和 `input/claimed`。沿同一输入 ID 查看 `turn/start` 和 `turn/end`。重启可能产生多次尝试。
-2. 如果使用了 `coordinate`，从主助理工作概览定位步骤、依赖和子会话。每个计划最多六步。独立只读任务可以并行，写任务单独执行。验收条件格式有误时整份计划在派发前退出。
+2. 如果使用了 `coordinate`，从主助理工作概览定位步骤、依赖和子会话。每个计划最多 16 步。独立只读任务可以并行，写任务单独执行。验收条件格式有误时整份计划在派发前退出。
 3. 在对应会话用调用 ID 配对 `tool/call` 和 `tool/result`。若只看见调用，先核对是否已经产生外部效果。检查 [恢复逻辑](../core/agentloop/recovery.go) 后再决定能否继续。
 4. 核对 [验收条件](agent-reliability.md) 和 [独立复核](primary-assistant.md)。只有 `completed` 表示本轮成功。外发任务还要检查接收端是否真正收到、是否重复。SSH 任务要在原远端工作区核对，交互终端快照无法证明测试通过。
 

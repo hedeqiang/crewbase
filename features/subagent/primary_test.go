@@ -178,3 +178,75 @@ func TestPrimaryTemporaryWriteAndQueuedSteps(t *testing.T) {
 		t.Fatalf("delegated write %q: %v", b, err)
 	}
 }
+
+func TestPrimaryDetachedBackgroundNamedSpecialistWrite(t *testing.T) {
+	e := newEnv(t, nil, sandboxnone.Plugin, fslocal.Plugin, shelllocal.Plugin, toolsbasic.Plugin, primary.Plugin)
+	p := kernel.Use[*primary.Service](e.h.Root(), primary.Key)
+	lead := p.Assistant()
+	writer, err := e.agents.Create(agent.Spec{Name: "writer", Team: "ops"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = writer.Update(func(sp *agent.Spec) { sp.Mode = agent.ModeHost })
+
+	var toolErr string
+	targetFile := filepath.Join(t.TempDir(), "bg-specialist.txt")
+	plan := json.RawMessage(`{"background":true,"tasks":[{"id":"bg","agent":"writer","write":true,"task":"write background output"}]}`)
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		tool := func(name string, args json.RawMessage) (llm.Response, error) {
+			tc := &llm.ToolCall{ID: name, Name: name, Args: args}
+			return llm.Response{StopReason: "tool_use", Message: llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{{Type: "tool_call", ToolCall: tc}}}}, nil
+		}
+		last := req.Messages[len(req.Messages)-1]
+		switch req.Agent {
+		case lead.ID():
+			if last.Role == llm.RoleTool {
+				if len(last.Parts) > 0 && last.Parts[0].ToolResult != nil && last.Parts[0].ToolResult.IsError {
+					toolErr = "lead: " + last.Parts[0].ToolResult.Content
+				}
+				return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "queued in background")}, nil
+			}
+			// Automatic report delivery turn is text-only (no tools offered).
+			if len(req.Tools) == 0 {
+				return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "background fix delivered")}, nil
+			}
+			return tool("coordinate", plan)
+		case writer.ID():
+			if req.Mode != agent.ModeHost {
+				return llm.Response{}, fmt.Errorf("expected ModeHost for detached writer, got %q", req.Mode)
+			}
+			if last.Role == llm.RoleTool {
+				if len(last.Parts) > 0 && last.Parts[0].ToolResult != nil && last.Parts[0].ToolResult.IsError {
+					toolErr = fmt.Sprintf("writer(mode=%s): %s", req.Mode, last.Parts[0].ToolResult.Content)
+					return llm.Response{}, fmt.Errorf("%s", toolErr)
+				}
+				return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "wrote "+targetFile)}, nil
+			}
+			args, _ := json.Marshal(map[string]string{"path": targetFile, "content": "fixed-by-specialist"})
+			return tool("write_file", args)
+		default:
+			return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, "PASS")}, nil
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	end, err := agentloop.RunInput(ctx, e.h.Root(), lead, agent.Input{
+		Text: "run writer in background", Personal: lead.PersonalAudience("desktop", "owner"), OwnerConfirmed: true,
+	}, nil)
+	if err != nil || end.Status != "completed" {
+		t.Fatalf("foreground queue turn failed: %+v %v", end, err)
+	}
+
+	// Wait for the detached background worker (which runs AFTER lead's foreground turn ended!) to complete.
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		b, rerr := os.ReadFile(targetFile)
+		jobs := p.Overview(true).Jobs
+		if rerr == nil && string(b) == "fixed-by-specialist" && len(jobs) == 1 && jobs[0].Status == "completed" {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("detached specialist background job did not complete (toolErr=%q): jobs=%+v", toolErr, p.Overview(true).Jobs)
+}

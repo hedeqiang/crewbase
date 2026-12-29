@@ -2,7 +2,8 @@ import type { FeedItem } from "../projection";
 
 // Preserve legacy labels for existing assistants. New ones start with
 // a neutral companion label until the owner chooses a name.
-export const PRIMARY_SEED = { name: "主助理", role: "规划、协调与验收" } as const;
+export const LEGACY_PRIMARY_ROLE = "规划、协调与验收";
+export const PRIMARY_SEED = { name: "主助理", role: "本机操作、系统管理与团队调度" } as const;
 
 type Seeded = { primary?: boolean; introducing?: boolean; name: string; role?: string; serverName?: string };
 type Words = { name: string; role: string; companion?: string };
@@ -13,9 +14,11 @@ type Words = { name: string; role: string; companion?: string };
  *  mentions resolve against that one. */
 export function localizePrimary<T extends Seeded>(a: T, words: Words | null): T {
   if (!words || !a.primary) return a;
-  if (a.name === "搭档" && words.companion) return { ...a, name: words.companion, serverName: a.name };
+  const role = a.role === PRIMARY_SEED.role || a.role === LEGACY_PRIMARY_ROLE;
+  if (a.name === "搭档" && words.companion) {
+    return { ...a, name: words.companion, serverName: a.name, ...(role ? { role: words.role } : null) };
+  }
   const name = a.name === PRIMARY_SEED.name;
-  const role = a.role === PRIMARY_SEED.role;
   if (!name && !role) return a;
   return { ...a, ...(name ? { name: words.name, serverName: a.name } : null), ...(role ? { role: words.role } : null) };
 }

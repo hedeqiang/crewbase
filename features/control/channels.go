@@ -139,7 +139,7 @@ func (s *Service) execChannels(ctx context.Context, call tools.Call) (tools.Resu
 		}
 		v, _ = svc.Get(v.ID)
 		s.recordAudit("control/channel.create", map[string]any{"id": v.ID, "title": v.Meta.Title, "members": v.Members})
-		s.publishSSE("sessions.changed", map[string]any{"channel": v.ID})
+		s.publishSSE("control.changed", map[string]any{"channel": v.ID})
 		return jsonResult(map[string]any{"created": true, "channel": v, "posted": posted}), nil
 
 	case "update":
@@ -165,7 +165,7 @@ func (s *Service) execChannels(ctx context.Context, call tools.Call) (tools.Resu
 			}
 		}
 		v, _ = svc.Get(v.ID)
-		s.publishSSE("sessions.changed", map[string]any{"channel": v.ID})
+		s.publishSSE("control.changed", map[string]any{"channel": v.ID})
 		return jsonResult(map[string]any{"updated": true, "channel": v}), nil
 
 	case "add_members":
@@ -186,7 +186,7 @@ func (s *Service) execChannels(ctx context.Context, call tools.Call) (tools.Resu
 			}
 		}
 		v, _ = svc.Get(v.ID)
-		s.publishSSE("sessions.changed", map[string]any{"channel": v.ID})
+		s.publishSSE("control.changed", map[string]any{"channel": v.ID})
 		return jsonResult(map[string]any{"ok": true, "channel": v}), nil
 
 	case "reassign":
@@ -245,7 +245,7 @@ func (s *Service) execChannels(ctx context.Context, call tools.Call) (tools.Resu
 			return tools.Errorf("%s channel: %v", args.Action, err), nil
 		}
 		v, _ = svc.Get(v.ID)
-		s.publishSSE("sessions.changed", map[string]any{"channel": v.ID})
+		s.publishSSE("control.changed", map[string]any{"channel": v.ID})
 		return jsonResult(map[string]any{"ok": true, "action": args.Action, "channel": v}), nil
 
 	case "delete":
@@ -258,7 +258,7 @@ func (s *Service) execChannels(ctx context.Context, call tools.Call) (tools.Resu
 			return tools.Errorf("delete channel: %v", err), nil
 		}
 		s.recordAudit("control/channel.delete", map[string]any{"id": v.ID, "title": v.Meta.Title, "snapshot": snapID})
-		s.publishSSE("sessions.changed", map[string]any{"channel": v.ID})
+		s.publishSSE("control.changed", map[string]any{"channel": v.ID})
 		return jsonResult(map[string]any{"deleted": true, "id": v.ID, "snapshot": snapID}), nil
 
 	default:

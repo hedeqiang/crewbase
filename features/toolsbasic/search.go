@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hedeqiang/crewbase/core/agent"
 	"github.com/hedeqiang/crewbase/core/tools"
 )
 
@@ -72,6 +73,13 @@ func (b *basic) globTool() *tools.Tool {
 			if pat == "" {
 				return tools.Errorf("glob_files: pattern is required"), nil
 			}
+			basePath := strings.TrimSpace(args.Path)
+			if basePath == "" && EffectiveMode(call.Mode) == agent.ModeHost {
+				expanded := ExpandHome(pat)
+				if filepath.IsAbs(expanded) {
+					basePath, pat = splitStaticGlobPrefix(expanded)
+				}
+			}
 			limit := args.Limit
 			if limit <= 0 {
 				limit = defaultGlobLimit
@@ -79,7 +87,7 @@ func (b *basic) globTool() *tools.Tool {
 			if limit > maxGlobLimit {
 				limit = maxGlobLimit
 			}
-			a, root, err := b.fileCtx(call, args.Path)
+			a, root, err := b.fileCtx(call, basePath)
 			if err != nil {
 				return tools.Errorf("%v", err), nil
 			}
@@ -579,4 +587,21 @@ func globToRegex(pat string) string {
 		}
 	}
 	return sb.String()
+}
+
+// splitStaticGlobPrefix splits an absolute glob expression (such as
+// "/Users/me/.config/*clash*/*.yaml") into its static directory root
+// ("/Users/me/.config") and relative glob pattern ("*clash*/*.yaml").
+func splitStaticGlobPrefix(absPat string) (string, string) {
+	slashed := filepath.ToSlash(absPat)
+	idx := strings.IndexAny(slashed, "*?[")
+	if idx < 0 {
+		return filepath.Dir(absPat), filepath.Base(absPat)
+	}
+	prefix := slashed[:idx]
+	slash := strings.LastIndex(prefix, "/")
+	if slash <= 0 {
+		return "/", strings.TrimPrefix(slashed, "/")
+	}
+	return filepath.FromSlash(slashed[:slash]), slashed[slash+1:]
 }

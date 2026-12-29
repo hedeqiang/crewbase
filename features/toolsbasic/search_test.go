@@ -53,6 +53,19 @@ func TestGlobFilesRespectsGitignoreAndSortOrder(t *testing.T) {
 	if exe.Result.IsError || !strings.Contains(exe.Result.Content, "debug.log") {
 		t.Fatalf("include_ignored failed: %+v", exe.Result)
 	}
+
+	// ModeHost expands absolute / tilde static prefixes in pattern when path is omitted.
+	hostDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(hostDir, "clash"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostDir, "clash", "config.yaml"), []byte("mixed-port: 7890\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	exe, _ = e.run(agent.ModeHost, "glob_files", map[string]any{"pattern": filepath.Join(hostDir, "*clash*/*.yaml")})
+	if exe.Result.IsError || !strings.Contains(exe.Result.Content, "clash/config.yaml") {
+		t.Fatalf("host absolute glob pattern failed: %+v", exe.Result)
+	}
 }
 
 func TestGrepSearchRegexLiteralContextBinaryAndSymlinkSafety(t *testing.T) {
