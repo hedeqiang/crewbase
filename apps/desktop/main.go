@@ -272,6 +272,33 @@ func watchTitleBar(bar ui.Reader[ui.TitleBar], panelOpen ui.Reader[bool], docume
 	})
 }
 
+// WebView2's browser process is shared. Each affected page must ask MyGo
+// to recreate its own view. Only opt our local app pages into automatic
+// recovery, never replay a browsing or sign-in page.
+func (s *shell) recoverAppPage(win *mygo.Window, page *mygo.Page) {
+	page.OnRenderProcessGone(reloadOnBrowserExit(time.Now, func() {
+		if !s.quitting.Load() && !win.IsDestroyed() {
+			page.Reload()
+		}
+	}))
+}
+
+func reloadOnBrowserExit(now func() time.Time, reload func()) func(string) {
+	var last time.Time // per page, on the UI thread
+	return func(reason string) {
+		if reason != "browser-exited" {
+			return
+		}
+		t := now()
+		if !last.IsZero() && t.Sub(last) < 30*time.Second {
+			slog.Warn("desktop: WebView2 exited repeatedly, stopping automatic reload")
+			return
+		}
+		last = t
+		reload()
+	}
+}
+
 // newWindow runs on the main thread, so its listeners are in place before
 // the page can be ready. The window uses MyGo 1.0's native Content layout so
 // Crewbase's main React WebView and the collapsible native Built-in Browser
@@ -358,6 +385,7 @@ func (s *shell) newWindow() {
 		win.Hide()
 	})
 	page := av.Page()
+	s.recoverAppPage(win, page)
 	page.OnDOMReady(func() {
 		win.Update(func() { document.Set(document.Peek() + 1) })
 	})

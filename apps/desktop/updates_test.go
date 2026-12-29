@@ -97,13 +97,84 @@ func TestUpdateDownloadsInPlaceAndRestarts(t *testing.T) {
 	if f.installed != 1 {
 		t.Fatal("installed must be told once (quitting then is not deferred)")
 	}
-	// ready: no more checks, and a check asked for just shows it
+	// An explicit recheck of the running version's feed must not install
+	// the same update again.
 	u.check(true)
-	if f.checks != 1 || u.state().State != updReady {
+	if f.checks != 2 || f.installed != 1 || u.state().State != updReady {
 		t.Fatalf("checks %d, state %s", f.checks, u.state().State)
 	}
 	if err := u.restart(); err != nil || f.relaunch != 1 {
 		t.Fatalf("restart: %v, relaunches %d", err, f.relaunch)
+	}
+}
+
+func TestUpdateBeforeRestart(t *testing.T) {
+	f := &fakeFeed{enabled: true}
+	u := newTestUpdates(f)
+	u.firstWait = time.Hour
+	u.start()
+	defer u.stop()
+	var downloads []string
+	offer := func(v string, err error) {
+		f.found = &release{version: v, notes: "notes for " + v, install: func(ctx context.Context, progress func(int64, int64)) error {
+			downloads = append(downloads, v)
+			return installer(err)(ctx, progress)
+		}}
+	}
+	ready := func(version string, wantError bool) {
+		t.Helper()
+		st := u.state()
+		if st.State != updReady || st.Version != version || st.Notes != "notes for "+version ||
+			st.Progress != 1 || (st.Error != "") != wantError || st.Current != "0.5.8" {
+			t.Fatalf("ready %s: %+v", version, st)
+		}
+	}
+	offer("0.9.9", nil)
+	u.check(false)
+	ready("0.9.9", false)
+	if u.timer == nil {
+		t.Fatal("a running app should keep checking after staging")
+	}
+	f.found = nil
+	u.check(false)
+	ready("0.9.9", false)
+	for _, v := range []string{"0.9.8", "0.9.9-beta.2", "v0.9.9+build"} {
+		offer(v, nil)
+		u.check(true)
+		ready("0.9.9", false)
+	}
+	u.setAutoDownload(false)
+	offer("0.9.10", nil)
+	u.check(false)
+	ready("0.9.9", false)
+	if u.timer != nil {
+		t.Fatal("automatic updates disabled with a version ready")
+	}
+	u.setAutoDownload(true)
+	if u.timer == nil {
+		t.Fatal("automatic checks did not resume")
+	}
+	f.enabled = false
+	u.check(true)
+	ready("0.9.9", true)
+	f.enabled = true
+	f.checkErr = errors.New("offline")
+	u.check(false)
+	ready("0.9.9", false)
+	u.check(true)
+	ready("0.9.9", true)
+	f.checkErr = nil
+	offer("0.9.10", errors.New("bad signature"))
+	u.check(true)
+	ready("0.9.9", true)
+	if err := u.restart(); err != nil || f.relaunch != 1 {
+		t.Fatal("failed replacement lost the previous restart")
+	}
+	offer("0.9.10", nil)
+	u.check(false)
+	ready("0.9.10", false)
+	if f.installed != 1 || !slices.Equal(downloads, []string{"0.9.9", "0.9.10", "0.9.10"}) {
+		t.Fatalf("installed callbacks %d, downloaded %v", f.installed, downloads)
 	}
 }
 

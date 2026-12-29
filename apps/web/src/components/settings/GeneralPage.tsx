@@ -354,12 +354,16 @@ function DesktopUpdates({ st, setAuto }: { st: DesktopUpdateState; setAuto: (on:
         <span className="updst">
           <i className="upddot" />
           {t("upd.stReady", { v })} · {notes}
+          {st.error && <span className="updst err">{t("upd.keptReady", { error: st.error })}</span>}
         </span>
       );
       action = (
-        <button className="btn pri" type="button" onClick={() => void restartToUpdate()}>
-          {t("upd.restart")}
-        </button>
+        <>
+          {st.autoDownload && check}
+          <button className="btn pri" type="button" onClick={() => void restartToUpdate()}>
+            {t("upd.restart")}
+          </button>
+        </>
       );
       break;
     case "error":

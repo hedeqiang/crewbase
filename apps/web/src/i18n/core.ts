@@ -263,6 +263,7 @@ export default [
   ["upd.stDownloading", "正在下载 {v} · {pct}%", "Downloading {v} · {pct}%"],
   ["upd.stInstalling", "正在准备 {v}…", "Preparing {v}…"],
   ["upd.stReady", "{v} 已就绪，重启以完成更新", "{v} is ready: restart to update"],
+  ["upd.keptReady", "未能获取更新版本，已保留就绪版本。{error}", "Could not get a newer update. The previous download is ready. {error}"],
   ["upd.stCheckFailed", "检查失败：{error}", "Check failed: {error}"],
   ["upd.stDownloadFailed", "下载 {v} 失败：{error}", "Downloading {v} failed: {error}"],
   ["upd.pillDownloading", "正在下载更新", "Downloading update"],

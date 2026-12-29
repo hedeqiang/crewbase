@@ -74,6 +74,9 @@ jobs:
           module=$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)
           git -C "$module" apply --check --unidiff-zero "$PWD/.github/scripts/mygo-universal.patch"
       - run: go vet ./...
+      - name: Check MyGo UI bindings and thread access
+        if: runner.os == 'macOS'
+        run: make vet-native
       - run: go test -race -count=1 ./...
       - name: Cross-compile for Windows
         if: runner.os == 'Linux'

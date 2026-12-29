@@ -108,7 +108,8 @@ type updates struct {
 
 	mu      sync.Mutex
 	st      updateState
-	rel     *release // found, downloading or installed
+	rel     *release // found or downloading
+	staged  *release // last successful install, retained until a newer one succeeds
 	busy    bool     // checking or downloading
 	cancel  context.CancelFunc
 	timer   *time.Timer
@@ -179,7 +180,7 @@ func (u *updates) schedule() {
 		u.timer.Stop()
 		u.timer = nil
 	}
-	if !u.started || u.stopped || u.busy || u.st.State == updReady {
+	if !u.started || u.stopped || u.busy || (u.staged != nil && !u.st.AutoDownload) {
 		return
 	}
 	wait := u.firstWait
@@ -212,17 +213,26 @@ func (u *updates) check(user bool) {
 		u.mu.Unlock()
 		return
 	}
-	if !u.d.enabled() {
-		u.set(func(s *updateState) {
-			*s = updateState{State: updDisabled, Current: u.d.current, AutoDownload: s.AutoDownload, LastCheck: s.LastCheck, User: user}
-		})
-		u.mu.Unlock()
-		return
-	}
-	if u.busy || u.st.State == updReady {
+	if u.busy || (u.staged != nil && !u.st.AutoDownload) {
 		if user {
 			u.set(func(s *updateState) { s.User = true }) // shows where it is
 		}
+		u.mu.Unlock()
+		return
+	}
+	if !u.d.enabled() {
+		// A transient failure of MyGo's write probe cannot undo the
+		// previous Install. Keep the restart action and try again later.
+		if u.staged != nil {
+			u.failed = u.d.now()
+			u.reportError("check", mygo.ErrUpdatesDisabled, user)
+			u.mu.Unlock()
+			u.schedule()
+			return
+		}
+		u.set(func(s *updateState) {
+			*s = updateState{State: updDisabled, Current: u.d.current, AutoDownload: s.AutoDownload, LastCheck: s.LastCheck, User: user}
+		})
 		u.mu.Unlock()
 		return
 	}
@@ -232,9 +242,12 @@ func (u *updates) check(user bool) {
 		u.timer.Stop()
 		u.timer = nil
 	}
-	u.set(func(s *updateState) {
-		s.State, s.User, s.UpToDate, s.Error, s.ErrorDuring = updChecking, user, false, "", ""
-	})
+	// Keep Restart available during a silent recheck.
+	if u.staged == nil || user {
+		u.set(func(s *updateState) {
+			s.State, s.User, s.UpToDate, s.Error, s.ErrorDuring = updChecking, user, false, "", ""
+		})
+	}
 	u.mu.Unlock()
 
 	r, err := u.d.check(ctx)
@@ -249,9 +262,7 @@ func (u *updates) check(user bool) {
 	if err != nil {
 		slog.Warn("desktop: update check", "err", err)
 		u.failed = u.d.now()
-		u.set(func(s *updateState) {
-			s.State, s.Error, s.ErrorDuring = updError, err.Error(), "check"
-		})
+		u.reportError("check", err, user)
 		u.mu.Unlock()
 		u.schedule()
 		return
@@ -260,6 +271,17 @@ func (u *updates) check(user bool) {
 	u.failed = time.Time{}
 	u.prefs.setLastUpdateCheck(t)
 	auto := u.st.AutoDownload
+	// MyGo compares the feed with the running binary. The next launch
+	// may already be ahead of it, even when the feed is temporarily stale.
+	if u.staged != nil && (!auto || r == nil || mygo.CompareUpdateVersions(r.version, u.staged.version) <= 0) {
+		u.set(func(s *updateState) {
+			s.State, s.User, s.LastCheck = updReady, user, t.UTC().Format(time.RFC3339)
+			s.Error, s.ErrorDuring = "", ""
+		})
+		u.mu.Unlock()
+		u.schedule()
+		return
+	}
 	if r == nil {
 		u.rel = nil
 		u.set(func(s *updateState) {
@@ -273,6 +295,7 @@ func (u *updates) check(user bool) {
 	u.rel = r
 	u.set(func(s *updateState) {
 		s.State, s.Version, s.Notes, s.Progress, s.Downloaded, s.Total = updAvailable, r.version, r.notes, 0, 0, 0
+		s.User, s.Error, s.ErrorDuring = user, "", ""
 		s.LastCheck = t.UTC().Format(time.RFC3339)
 	})
 	u.mu.Unlock()
@@ -281,6 +304,25 @@ func (u *updates) check(user bool) {
 		return
 	}
 	u.schedule()
+}
+
+// A failed second check or install must never hide the version that can
+// still be launched. Only show a recheck failure when explicitly requested.
+// u.mu is held.
+func (u *updates) reportError(during string, err error, user bool) {
+	if u.staged != nil {
+		u.rel = nil
+	}
+	u.set(func(s *updateState) {
+		s.State, s.Error, s.ErrorDuring = updError, err.Error(), during
+		if r := u.staged; r != nil {
+			s.State, s.Version, s.Notes = updReady, r.version, r.notes
+			s.Progress, s.Downloaded, s.Total, s.User = 1, 0, 0, user
+			if !user {
+				s.Error, s.ErrorDuring = "", ""
+			}
+		}
+	})
 }
 
 // download downloads and installs the version found. It returns once it
@@ -330,20 +372,21 @@ func (u *updates) download() {
 	}
 	if err != nil {
 		slog.Warn("desktop: update download", "version", r.version, "err", err)
-		u.set(func(s *updateState) {
-			s.State, s.Error, s.ErrorDuring = updError, err.Error(), "download"
-		})
+		u.reportError("download", err, u.st.User)
 		u.mu.Unlock()
 		u.schedule()
 		return
 	}
 	slog.Info("desktop: update ready", "version", r.version)
+	first := u.staged == nil
+	u.staged, u.rel = r, nil
 	u.set(func(s *updateState) { s.State, s.Progress = updReady, 1 })
 	installed := u.d.installed
 	u.mu.Unlock()
-	if installed != nil {
+	if first && installed != nil {
 		installed()
 	}
+	u.schedule()
 }
 
 // retry downloads the version found (automatic downloads off, or its
@@ -382,9 +425,12 @@ func (u *updates) setAutoDownload(on bool) updateState {
 	u.set(func(s *updateState) { s.AutoDownload = on })
 	st := u.st
 	pending := on && st.State == updAvailable && !u.busy
+	staged := u.staged != nil
 	u.mu.Unlock()
 	if pending {
 		go u.download()
+	} else if staged {
+		u.schedule()
 	}
 	return st
 }

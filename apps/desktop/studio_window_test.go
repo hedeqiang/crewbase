@@ -3,9 +3,35 @@ package main
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 )
+
+func TestWebViewRecovery(t *testing.T) {
+	now := time.Unix(100, 0)
+	clock := func() time.Time { return now }
+	var main, studio int
+	workbenchGone := reloadOnBrowserExit(clock, func() { main++ })
+	studioGone := reloadOnBrowserExit(clock, func() { studio++ })
+	workbenchGone("unresponsive")
+	workbenchGone("crashed")
+	if main != 0 {
+		t.Fatal("a renderer event should not restart the workbench")
+	}
+	workbenchGone("browser-exited")
+	studioGone("browser-exited")
+	now = now.Add(time.Second)
+	workbenchGone("browser-exited")
+	if main != 1 || studio != 1 {
+		t.Fatalf("expected one recovery per page, got %d and %d", main, studio)
+	}
+	now = now.Add(time.Minute)
+	workbenchGone("browser-exited")
+	if main != 2 {
+		t.Fatal("a later process loss should be recoverable")
+	}
+}
 
 func TestStudioDefaultPlacement(t *testing.T) {
 	area := mygo.Rectangle{X: -1440, Y: 25, Width: 1440, Height: 800}

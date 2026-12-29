@@ -166,6 +166,9 @@ func (a *mobileApp) openHostSheet(startWithScanner bool) {
 		}
 
 		submitDirect := func() {
+			// Read one submission on the UI thread. The fields can change
+			// while the token is being verified.
+			name := strings.TrimSpace(directName.Get())
 			u := strings.TrimSpace(directURL.Get())
 			tok := strings.TrimSpace(directTok.Get())
 			if u == "" || tok == "" {
@@ -184,7 +187,7 @@ func (a *mobileApp) openHostSheet(startWithScanner bool) {
 				cancel()
 				if err == nil {
 					_, err = a.store.Upsert(HostProfile{
-						Name:       strings.TrimSpace(directName.Get()),
+						Name:       name,
 						Mode:       "lan",
 						URL:        u,
 						DeviceName: defaultDeviceName(),

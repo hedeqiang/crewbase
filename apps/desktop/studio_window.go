@@ -116,6 +116,7 @@ func (s *shell) openStudio() {
 	st := &studioWindow{win: win, settings: cfg}
 	s.studio = st
 	page := win.Page()
+	s.recoverAppPage(win, page)
 	page.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
 		if e.URL != addr {

@@ -1,7 +1,7 @@
 # Build this module independently of unrelated parent workspaces.
 export GOWORK ?= off
 
-.PHONY: build test vet fmt fmt-check check web desktop ios-sim ios-dev ios-ipa bin/crewd bin/crew
+.PHONY: build test vet vet-native fmt fmt-check check web desktop ios-sim ios-dev ios-ipa bin/crewd bin/crew
 
 apps/web/node_modules/.modules.yaml: apps/web/package.json apps/web/pnpm-lock.yaml apps/web/.pnpmfile.cjs apps/web/.npmrc
 	cd apps/web && pnpm install --frozen-lockfile
@@ -21,8 +21,12 @@ build:
 test:
 	go test -race ./...
 
-vet:
+vet: vet-native
 	go vet ./...
+
+vet-native:
+	go tool mygo vet apps/desktop
+	go tool mygo vet apps/mobile
 
 GOFILES = $(wildcard $(shell git ls-files --cached --others --exclude-standard -- '*.go'))
 
