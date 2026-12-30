@@ -2,7 +2,7 @@ import { approvalKey } from "../lib/approvalIdentity";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { lazyRetry } from "../lib/chunks";
 import { Check, ChevronDown, CornerUpLeft, GitFork, Server, ShieldCheck, Trash2, Users } from "lucide-react";
-import { AgentSessions } from "./AgentSessions";
+import { AgentSessions, IMSessionMenu } from "./AgentSessions";
 import { imRow } from "../lib/imSessions";
 import { keyLabel } from "../shortcuts";
 import { SidebarIcon } from "./SidebarIcon";
@@ -308,6 +308,7 @@ export function ConvHeader({ panelVisible, draftColor, draftShape, draftFace, dr
       </div>
       <div className="tr">
         {view === "chat" && !isChannel && !im && agent && <AgentSessions key={agent.id} agent={agent} />}
+        {view === "chat" && im && tier === "desktop" && <IMSessionMenu key={im.id} row={im} />}
         {view === "chat" && ch && current && (
           <Suspense fallback={null}><TopicMenu key={current} session={current} /></Suspense>
         )}

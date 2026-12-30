@@ -422,6 +422,39 @@ func TestBindingEvictionKeepsActiveConversations(t *testing.T) {
 	}
 }
 
+func TestDeletedIMConversationStartsFresh(t *testing.T) {
+	for _, chat := range []string{"D1", "C1"} {
+		t.Run(chat, func(t *testing.T) {
+			e := imtest.New(t)
+			a := e.Agent("Kai")
+			_, g := start(t, e, map[string]any{"defaultAgent": a.ID()})
+			in := im.Inbound{User: im.User{ID: "u-ada"}, Chat: chat, Private: chat == "D1", Direct: true, MessageID: "first", Text: "hello"}
+			g.Message(t.Context(), in)
+			first := a.Queue()[0]
+			ss, err := e.Agents.Sessions().Get(first.Session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := ss.UpdateMeta(func(m *session.Meta) { m.Deleted = true }); err != nil {
+				t.Fatal(err)
+			}
+			a.Cancel(first.ID)
+			g.Message(t.Context(), in) // a platform retry must not resurrect the conversation
+			if !in.Private {
+				in.Thread, in.Direct = in.MessageID, false
+			}
+			for _, id := range []string{"second", "third"} {
+				in.MessageID = id
+				g.Message(t.Context(), in)
+			}
+			q := a.Queue()
+			if len(q) != 2 || q[0].Session == first.Session || q[0].Session == a.Spec().Session || q[1].Session != q[0].Session {
+				t.Fatalf("expected both new messages in a fresh IM session, got %+v", q)
+			}
+		})
+	}
+}
+
 func TestIMSessionSource(t *testing.T) {
 	e := imtest.New(t)
 	a := e.Agent("Kai")

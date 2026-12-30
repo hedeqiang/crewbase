@@ -23,6 +23,12 @@
   .tr:has(.im-switch) .mhostchip { max-width: 22vw; }
 }
 .menu.im-menu { width: 336px; }
+.im-menu-row { position: relative; }
+.im-menu-row .fork-del { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); }
+.im-menu-row:has(.fork-del) .small { min-width: 26px; text-align: right; }
+.im-menu-row:has(.fork-del):is(:hover, :focus-within) .small { visibility: hidden; }
+.im-menu-row:not(:hover, :focus-within) .fork-del { visibility: hidden; }
+.im-menu-row:hover .fork-del { opacity: 1; }
 .menu.im-menu .mi { gap: 12px; padding: 8px; }
 .im-menu .mi .g > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .im-menu .mi > .small { flex: none; font-size: var(--fs-11); }

@@ -749,6 +749,12 @@ func TestClearConversationBusyAndRollback(t *testing.T) {
 }
 
 func TestDeleteSessionStopsItsWork(t *testing.T) {
+	for _, kind := range []string{"fork", "im"} {
+		t.Run(kind, func(t *testing.T) { testDeleteSessionStopsItsWork(t, kind) })
+	}
+}
+
+func testDeleteSessionStopsItsWork(t *testing.T, kind string) {
 	base, h := start(t)
 	do(t, base, tok, "POST", "/api/agents", map[string]any{"name": "Kai"})
 	a, _ := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey).Get("kai")
@@ -757,15 +763,30 @@ func TestDeleteSessionStopsItsWork(t *testing.T) {
 		t.Fatal(code, out)
 	}
 	agentloop.WaitIdle(a, 5*time.Second)
-	code, out := do(t, base, tok, "POST", "/api/sessions/"+a.Spec().Session+"/fork", map[string]any{})
-	if code != 200 {
-		t.Fatal(code, out)
+	var sid string
+	if kind == "im" {
+		ss, err := st.Create(session.Meta{Kind: "im", Agents: []string{a.ID()}, Team: a.Spec().TeamID()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid = ss.ID()
+		if code, _ := do(t, base, "mobile-token-xxxxxxxxxxxxxxxxxxxxxxxx", "DELETE", "/api/sessions/"+sid, nil); code != 403 || ss.Meta().Deleted {
+			t.Fatalf("mobile deletion of IM history: %d", code)
+		}
+		if code, _ := do(t, base, tok, "DELETE", "/api/sessions/"+a.Spec().Session, nil); code != 400 {
+			t.Fatalf("main conversation deletion: %d", code)
+		}
+	} else {
+		code, out := do(t, base, tok, "POST", "/api/sessions/"+a.Spec().Session+"/fork", map[string]any{})
+		if code != 200 {
+			t.Fatal(code, out)
+		}
+		sid = out["meta"].(map[string]any)["id"].(string)
 	}
-	fork := out["meta"].(map[string]any)["id"].(string)
 	ad, _ := kernel.Use[*llm.Registry](h.Root(), llm.ServiceKey).Get("mock")
 	ad.(*mock.Adapter).SetDelay(30 * time.Second)
 	for _, text := range []string{"slow", "waiting"} {
-		if code, out := do(t, base, tok, "POST", "/api/agents/kai/messages", map[string]any{"session": fork, "text": text, "queue": true}); code != 200 {
+		if code, out := do(t, base, tok, "POST", "/api/agents/kai/messages", map[string]any{"session": sid, "text": text, "queue": true}); code != 200 {
 			t.Fatal(code, out)
 		}
 	}
@@ -777,10 +798,13 @@ func TestDeleteSessionStopsItsWork(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	cur := a.CurrentInput()
-	if code, out := do(t, base, tok, "DELETE", "/api/sessions/"+fork, nil); code != 200 {
+	if code, out := do(t, base, tok, "DELETE", "/api/sessions/"+sid, nil); code != 200 {
 		t.Fatal(code, out)
 	}
-	ss, _ := st.Get(fork)
+	ss, _ := st.Get(sid)
+	if code, _ := do(t, base, tok, "GET", "/api/sessions/"+sid+"/events", nil); code != 404 || !ss.Meta().Deleted {
+		t.Fatalf("deleted session events: %d", code)
+	}
 	var te agentloop.TurnEnd
 	deadline = time.Now().Add(2 * time.Second)
 	for te.InputID != cur && time.Now().Before(deadline) {
@@ -790,11 +814,11 @@ func TestDeleteSessionStopsItsWork(t *testing.T) {
 		}
 	}
 	if te.InputID != cur || te.Status != "cancelled" {
-		t.Fatalf("the turn in the deleted branch kept running (last turn end %+v)", te)
+		t.Fatalf("the turn in the deleted session kept running (last turn end %+v)", te)
 	}
 	for _, in := range a.Queue() {
-		if in.Session == fork {
-			t.Fatalf("a message still waits for the deleted branch: %+v", in)
+		if in.Session == sid {
+			t.Fatalf("a message still waits for the deleted session: %+v", in)
 		}
 	}
 	// work for other conversations is left alone

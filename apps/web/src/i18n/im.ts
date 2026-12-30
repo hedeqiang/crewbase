@@ -2,6 +2,9 @@
 
 export default [
   ["im.history", "外部会话", "External chats"],
+  ["im.delete", "删除外部会话", "Delete external chat"],
+  ["im.deleteAsk", "删除这条外部会话？\n{source} · {title}\n\n将从 Crewbase 移除这条会话，并停止其中运行或排队的任务。原平台消息和机器人绑定不受影响。收到新消息后会新建会话。", "Delete this external chat?\n{source} · {title}\n\nThis removes the chat from Crewbase and stops its active and queued tasks. Messages on the original platform and the bot connection are unaffected. New messages will start a fresh chat."],
+  ["im.deleted", "已删除外部会话", "External chat deleted"],
   ["im.backToAgent", "与{name}对话", "Chat with {name}"],
   ["im.openSource", "查看原会话", "Open original chat"],
   ["im.viewWork", "查看进度", "View progress"],

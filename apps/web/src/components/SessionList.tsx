@@ -200,6 +200,7 @@ function IMSection({ rows, current, searching, unread }: {
   unread: (id: string) => number;
 }) {
   const agents = useStore((s) => s.agents);
+  const manage = useStore((s) => s.tier === "desktop");
   // A gateway can create a thread per mention. Keep long histories from
   // pushing the rest of the sidebar off screen on first load.
   const [expanded, setExpanded] = useState<boolean>();
@@ -223,6 +224,7 @@ function IMSection({ rows, current, searching, unread }: {
               aria-current={current === r.id}
               title={[r.source, r.title, r.preview !== r.title && r.preview].filter(Boolean).join("\n")}
               onClick={() => openSession(r.id)}
+              onContextMenu={manage ? (e) => openRowMenu(e, { kind: "im", row: r }) : undefined}
             >
               <IMAvatar agent={r.agentId ? agents[r.agentId] : undefined} row={r} size={32} />
               <span className="ct">
@@ -236,6 +238,7 @@ function IMSection({ rows, current, searching, unread }: {
                 </span>
               </span>
             </button>
+            {manage && <RowMenuButton target={{ kind: "im", row: r }} />}
           </div>
         );
       })}

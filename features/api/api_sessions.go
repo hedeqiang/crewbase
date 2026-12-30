@@ -121,16 +121,30 @@ func (h *handlers) forkSession(_ context.Context, r *gateway.Request) (any, erro
 	return map[string]any{"meta": forked.Meta()}, nil
 }
 
-// deleteSession deletes a forked session.
+// deleteSession retires a branch or a dedicated external conversation.
+// The IM gateway starts a fresh session when a binding points at a deleted
+// log. Keep the binding for routing and duplicate message detection.
 func (h *handlers) deleteSession(_ context.Context, r *gateway.Request) (any, error) {
 	id := r.Params["id"]
 	if acc, ok := kernel.Lookup[Access](h.c, "access"); ok && !acc.Session(r.DeviceID, id) {
 		return nil, gateway.NotFound()
 	}
-	if _, err := h.sessions.Get(id); err != nil {
+	ss, err := h.sessions.Get(id)
+	if err != nil {
 		return nil, gateway.NotFound()
 	}
-	if err := h.sessions.DeleteFork(id); err != nil {
+	m := ss.Meta()
+	if m.Kind == "im" && !m.IsBranch() {
+		if r.Device != "desktop" {
+			return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: "external conversations can only be deleted on desktop"}
+		}
+		if !m.Deleted {
+			if err := ss.UpdateMeta(func(m *session.Meta) { m.Deleted = true }); err != nil {
+				return nil, err
+			}
+			h.sessions.ReparentBranches(id, "")
+		}
+	} else if err := h.sessions.DeleteFork(id); err != nil {
 		return nil, gateway.BadRequest("%v", err)
 	}
 	h.ssh.CloseMatching("", id)

@@ -1276,6 +1276,16 @@ export function forgetAgent(id: string) {
   if (agent) forgetSession(agent.session, id);
 }
 
+// An IM conversation has its own log. Return to the same agent's desktop
+// chat only if the deleted conversation is open and the agent is still here.
+export function forgetIMSession(id: string) {
+  const m = state.sessions[id];
+  if (m?.kind !== "im") return;
+  const a = sessionAgent(id);
+  const home = a && teamOf(a) === state.team && state.sessions[a.session] ? a.session : undefined;
+  forgetSession(id, undefined, home);
+}
+
 export function forgetSession(id: string, agent?: string, replacement?: string) {
   sessionSync.forget(id);
   suggestionReads.delete(id);
@@ -1505,8 +1515,9 @@ const SUMMARY_TYPES = new Set(["message/user", "message/assistant", "approval/as
 function applySessionEvent(ev: SessionEvent) {
   observeTurnEnd(ev);
   // The stream can arrive before the clear response, or in another window.
-  if (ev.type === "session/meta" && ev.data?.deleted && ev.data.replacedBy) {
-    forgetSession(ev.session, undefined, ev.data.replacedBy);
+  if (ev.type === "session/meta" && ev.data?.deleted && (ev.data.replacedBy || ev.data.kind === "im")) {
+    if (ev.data.kind === "im") forgetIMSession(ev.session);
+    else forgetSession(ev.session, undefined, ev.data.replacedBy);
     void refreshSessions();
     scheduleSummaries();
     return;
