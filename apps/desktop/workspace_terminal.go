@@ -14,7 +14,6 @@ import (
 	"github.com/coder/websocket"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/terminal"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hedeqiang/crewbase/features/sshwork"
 )
@@ -238,7 +237,10 @@ func (d Desktop) OpenTerminal(ctx context.Context, t workspaceTerminal) error {
 	if err != nil {
 		return err
 	}
-	term, err := terminal.New(terminalOptions(conn))
+	var find terminalFind
+	opts := terminalOptions(conn)
+	find.bind(&opts)
+	term, err := terminal.New(opts)
 	if err != nil {
 		_ = conn.Close()
 		return err
@@ -257,7 +259,7 @@ func (d Desktop) OpenTerminal(ctx context.Context, t workspaceTerminal) error {
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Parent: parent, Title: title, Width: 900, Height: 560, MinWidth: 360, MinHeight: 200,
 			Content: ui.View(func() {
-				terminal.View(term).Style(s.Width(s.Fill), s.Height(s.Fill)).Focus()
+				find.view(term).Focus()
 			}),
 		})
 		win.OnClosed(func() { close(closed) })

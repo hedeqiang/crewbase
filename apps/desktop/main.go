@@ -84,14 +84,17 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
-	// Opened from Finder or the Dock, the app has the system's minimal PATH;
-	// take the login shell's so Claude Code, Codex, Gemini CLI, npx… are
-	// found (by the host in this process and everything it starts).
-	loginpath.Fix()
 	if mygo.App.Version() == "" { // go run / go build: no mygo.json linked in
 		mygo.App.SetName(appName)
 		mygo.App.SetVersion(devVersion)
 	}
+	// Cover failures before App.Run too. A second launch returning above
+	// must never count as a failed first start of an update.
+	mygo.Updater.JudgeStart()
+	// Opened from Finder or the Dock, the app has the system's minimal PATH;
+	// take the login shell's so Claude Code, Codex, Gemini CLI, npx… are
+	// found (by the host in this process and everything it starts).
+	loginpath.Fix()
 	// the in-process host (and its API) report the app's version
 	kernel.Version = mygo.App.Version()
 	mygo.App.SetLanguages(mygoLang())
@@ -367,6 +370,9 @@ func (s *shell) newWindow() {
 	s.appView = av
 	s.mu.Unlock()
 
+	// A login launch can remain in the tray indefinitely. Only consume the
+	// one-shot rollback notice when the workbench is actually visible.
+	win.OnShow(sync.OnceFunc(func() { go showRollbackNotice(win) }))
 	win.OnReadyToShow(func() {
 		if !s.hidden {
 			win.Show()

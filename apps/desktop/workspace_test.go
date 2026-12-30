@@ -129,6 +129,9 @@ func TestWorkspaceLargeMarkdown(t *testing.T) {
 
 func TestWorkspaceBoundary(t *testing.T) {
 	d := Desktop{&shell{}}
+	if err := d.WorkbenchReady(context.Background()); err == nil {
+		t.Fatal("untrusted page could confirm an update")
+	}
 	if _, err := d.EditDocument(context.Background(), workspaceDocument{}); err == nil {
 		t.Fatal("untrusted editor request")
 	}

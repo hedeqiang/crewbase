@@ -130,6 +130,12 @@ function Shell() {
   const studioBall = useStore((s) => s.tier === "desktop" && s.studioShortcut && s.routed);
   const { n: needs } = useNeedsYou();
 
+  // A hidden login window never triggers the native first-show check.
+  const ready = useStore((s) => s.routed && s.agentsLoaded && s.connected);
+  useEffect(() => {
+    if (ready) desktop()?.workbenchReady?.();
+  }, [ready]);
+
   // Back first closes what is open on top (a dialog, ⌘K, an overlay), like
   // a native app: the same as Esc.
   useEffect(() => {

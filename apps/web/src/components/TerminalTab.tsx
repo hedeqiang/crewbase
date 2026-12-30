@@ -18,6 +18,7 @@ export interface TerminalControls {
   running: boolean;
   cwd?: string;
   interrupt?: () => void;
+  find?: () => void;
   clear?: () => void;
   restart?: () => void;
   detach?: () => void;
@@ -367,6 +368,9 @@ export function TerminalTab({ agent, ssh, renderToolbar }: {
         cwd: status.cwd || agent.workspace,
         running,
         interrupt: !observe && running ? sendCtrlC : undefined,
+        find: inline && desktop()?.panelFind && (connState === "open" || connState === "exited")
+          ? () => { void panel.current?.send({ op: "find" }).catch(toastError); }
+          : undefined,
         clear: clearTerm,
         detach,
         restart: !observe && connState !== "connecting" ? restartTerm : undefined,

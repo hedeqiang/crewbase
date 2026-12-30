@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -27,6 +28,24 @@ import (
 // updateEvent carries the update state to the page (window.crewbaseDesktop
 // .onUpdate).
 var updateEvent = mygo.NewEvent[updateState]("crewbase:update")
+
+func showRollbackNotice(win *mygo.Window) {
+	if mygo.IsDev() {
+		return
+	}
+	version := mygo.Updater.RolledBack()
+	if version == "" {
+		return
+	}
+	slog.Warn("desktop: update rolled back", "version", version)
+	_, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Parent: win, Type: mygo.MessageInfo, Message: tr("updRollback"),
+		Detail: fmt.Sprintf(tr("updRestoreMsg"), version, mygo.App.Version()),
+	})
+	if err != nil {
+		slog.Warn("desktop: rollback notice", "err", err)
+	}
+}
 
 // The states of an update.
 const (

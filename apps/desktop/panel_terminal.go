@@ -43,6 +43,8 @@ type panelTerminal struct {
 	term        *terminal.Terminal
 	box         *ui.Signal[terminalBox]
 	view        ui.Element
+	find        terminalFind
+	findOnShow  bool
 	focusOnShow bool
 }
 
@@ -64,11 +66,17 @@ func panelTerminalView(current *ui.Signal[*panelTerminal]) {
 			if p == nil {
 				return
 			}
-			p.view = terminal.View(p.term).Style(s.Width(s.Fill), s.Height(s.Fill))
+			p.view = p.find.view(p.term)
 			// Window.Update batches the visibility change. Focus can only
 			// move from the WebView once the new box has been laid out.
 			ui.AfterFrame(func() {
-				if p.focusOnShow && p.box.Peek().visible() {
+				if !p.box.Peek().visible() {
+					return
+				}
+				if p.findOnShow {
+					p.findOnShow, p.focusOnShow = false, false
+					p.find.show()
+				} else if p.focusOnShow {
 					p.focusOnShow = false
 					p.view.Focus()
 				}
@@ -95,6 +103,14 @@ func (p *panelTerminal) command(cmd terminalCommand) {
 			p.focusOnShow = false
 		}
 		p.box.Set(b)
+	case "find":
+		// The toolbar popover temporarily hides a covered native view.
+		if p.box.Peek().visible() && p.find.bar != nil {
+			p.find.show()
+		} else {
+			p.findOnShow = true
+		}
+		return
 	case "clear":
 		p.term.ClearScreen()
 	case "interrupt":
@@ -131,13 +147,15 @@ func (d Desktop) PanelTerminal(ctx context.Context, t workspaceTerminal, mode st
 	}
 	opts := terminalOptions(conn)
 	opts.NoExitMessage = true // The panel shows a localized restart action.
+	p := &panelTerminal{box: ui.NewSignal(terminalBox{})}
+	p.find.bind(&opts)
 	term, err := terminal.New(opts)
 	if err != nil {
 		_ = conn.Close()
 		return err
 	}
 	defer term.Close()
-	p := &panelTerminal{term: term, box: ui.NewSignal(terminalBox{})}
+	p.term = term
 	win.Update(func() {
 		if ctx.Err() == nil {
 			slot.Set(p)

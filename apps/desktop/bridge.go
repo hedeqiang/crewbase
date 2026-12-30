@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/url"
@@ -17,6 +18,20 @@ type Desktop struct{ s *shell }
 
 // Quit quits the app (as the menu's Quit: in-process agents stop with it).
 func (d Desktop) Quit() { mygo.App.Quit() }
+
+// WorkbenchReady confirms a login launch that stays in the tray. MyGo
+// already confirms visible windows. Only the main workbench can report it.
+func (d Desktop) WorkbenchReady(ctx context.Context) error {
+	if _, err := d.workspaceParent(ctx); err != nil {
+		return err
+	}
+	mygo.RunOnMain(func() {
+		if d.s.hidden && !d.s.quitting.Load() {
+			mygo.Updater.ConfirmStart()
+		}
+	})
+	return nil
+}
 
 // OpenExternal opens an http(s) or mailto URL in the system's default app.
 func (d Desktop) OpenExternal(rawURL string) error {
@@ -109,12 +124,18 @@ func preloadScript(origin, version string) string {
   });
   const call = (m, ...a) => window.mygo.call("Desktop." + m, ...a).catch((e) => console.warn("crewbaseDesktop." + m, e));
   let studioSync = Promise.resolve();
+  let reportedReady = false;
   Object.defineProperty(window, "crewbaseDesktop", {
     configurable: false, enumerable: false, writable: false,
     value: Object.freeze({
       version: ` + string(v) + `,
       platform: ` + string(p) + `,
       quit: () => { call("Quit"); },
+      workbenchReady: () => {
+        if (reportedReady) return;
+        reportedReady = true;
+        call("WorkbenchReady");
+      },
       openExternal: (url) => { call("OpenExternal", String(url)); },
       setBadge: (n) => { call("SetBadge", Math.max(0, Math.floor(Number(n) || 0))); },
       setStudioBall: (visible, reduced) => {
@@ -130,6 +151,7 @@ func preloadScript(origin, version string) string {
         const done = window.mygo.call("Desktop.ReadReply", initial, live, changes);
         return { done, send: delta => changes.send(delta), close: () => changes.close() };
       },
+      panelFind: true,
       panelTerminal: (target, mode, notify) => {
         const updates = window.mygo.source();
         const events = window.mygo.channel(notify);

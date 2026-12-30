@@ -62,11 +62,13 @@ go test ./apps/desktop -run '^$' -bench '^BenchmarkBrowser' -benchmem -count=5
 - SSH 文件工具栏的「在原生编辑器中打开」将修改应用到草稿。对比时，左侧为远程版本，右侧为可编辑的草稿。完成对比后仍需点「保存」，服务端会检查远程文件的版本。
 - 桌面端的本地和 SSH 交互终端直接在面板内使用 Ghostty。Go 连接原有网关，网页只同步面板位置、主题和工具栏操作。切换标签页或菜单、对话框遮住终端时，原生视图会让出输入区域。浏览器、Agent 只读终端和原生库加载失败时按需加载 xterm.js。
 - 在本地终端工具栏或 SSH 终端的「更多」菜单中选择「在原生终端窗口中打开」。MyGo 的 Ghostty 终端接管现有 PTY，面板暂停渲染和输入。关闭窗口后面板重新连接，已退出的进程不会自动重启。Agent 的只读终端不能切换为交互终端。
+- 在本地或 SSH 终端的「更多」菜单里点「在终端中查找」，可以搜索当前屏幕和滚动历史。原生面板和独立终端窗口都支持 macOS 的 `⌘F` 和 Windows、Linux 的 `Ctrl+Shift+F`。`Ctrl+F` 仍交给终端里的程序处理。查找词只留在本地原生窗口。
 - 在回复操作栏点「在阅读窗口中打开」，可单独阅读原生 Markdown。生成期间可从消息标题旁打开，窗口随当前回复更新。离开会话后保留已收到的正文。图表、HTML 预览和引用等交互仍在聊天页使用。
+- 在阅读窗口按 `⌘F`（Windows、Linux 用 `Ctrl+F`）查找已渲染的正文。生成中的回复也会更新匹配数。阅读窗口和原生终端都可以在查找框里用 `Enter` 和 `Shift+Enter` 跳到下一处和上一处，按 `Esc` 关闭查找。
 - 正式包由 MyGo 下载、校验并内置各平台的 libghostty-vt。直接用 `go run` 开发时首次打开终端可能需要下载。运行以下测试会加载真实原生库，使用本地模拟网关验证历史回放与实时输入。
 
 ```sh
-CREWBASE_TEST_GHOSTTY=1 go test -race ./apps/desktop -run '^Test(Workspace|TerminalStream|Ghostty|PanelTerminal|ReplyReader)'
+CREWBASE_TEST_GHOSTTY=1 go test -race ./apps/desktop -run '^Test(Workspace|TerminalStream|Ghostty|PanelTerminal|NativeTerminalFind|ReplyReader)'
 ```
 
 ## 菜单
@@ -122,6 +124,8 @@ window.crewbaseDesktop = {
 [桌面更新逻辑](../apps/desktop/updates.go) 用 `mygo.Updater.Enabled` 判断当前构建是否支持自更新。支持时，客户端通过 `mygo.Updater.Check` 查询新版本，由 `Update.Install` 校验并安装更新。重启只影响桌面壳与进程内宿主。附着模式下的外部 `crewd` 需要单独升级。
 
 开启自动下载时，即使已有版本等待重启，客户端也会每天检查更新。也可以在「设置 › 关于」手动检查。只有更高的版本才会替换已就绪的版本。检查、下载或签名校验失败时，之前的版本仍然可以重启安装。关闭自动下载后，已就绪的版本会保留到重启。
+
+支持自更新的构建在取得单实例锁后立即调用 `Updater.JudgeStart()`。更新后的首次启动由 MyGo 在首个窗口显示或正常退出时确认。登录后静默启动时，主工作台完成路由、加载 Agent 列表并连上事件流后也会主动确认。若确认前进程异常退出且上一版本已保留，MyGo 会在下次启动时恢复上一版本，跳过失败的版本。恢复后首次打开主窗口时会显示一次提示。
 
 `apps/desktop/mygo.json` 已配置更新公钥和 GitHub 仓库。发布标签、签名和更新清单的生成流程见[发版说明](release.md)。
 

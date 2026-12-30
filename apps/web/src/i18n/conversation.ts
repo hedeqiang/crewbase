@@ -1255,6 +1255,7 @@ export default [
   ["term.initialDir", "启动目录 {path}", "Started in {path}"],
   ["term.expand", "展开终端", "Expand terminal"],
   ["term.actions", "终端操作", "Terminal actions"],
+  ["term.find", "在终端中查找", "Find in terminal"],
   ["term.collapse", "收起终端，保持运行", "Hide terminal and keep it running"],
   ["term.max", "最大化终端", "Maximize terminal"],
   ["term.restore", "显示文件和终端", "Show files and terminal"],

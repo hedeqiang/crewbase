@@ -42,7 +42,31 @@ func (r *replyReader) update(change replyDelta) {
 }
 
 func (r *replyReader) view() {
-	scroll := ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill))
+	open, query, current := ui.NewSignal(false), ui.NewSignal(""), ui.NewSignal(0)
+	matches := &ui.TextHighlight{
+		Terms: func() []string {
+			if !open.Get() || query.Get() == "" {
+				return nil
+			}
+			return []string{query.Get()}
+		},
+		Current: current.Get,
+	}
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
+	root.Children(func() {
+		bar := ui.FindBar(open, query, matches.Count, current)
+		fitFindBar(root, bar)
+		ui.Shortcut(ui.Cmd, ui.KeyF, func() {
+			open.Set(true)
+			bar.Focus()
+		})
+		ui.Watch(query.Get, func(_, _ string) { current.Set(0) })
+		r.document(matches)
+	})
+}
+
+func (r *replyReader) document(matches *ui.TextHighlight) {
+	scroll := ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 	if !r.done.Peek() {
 		scroll.FollowEnd()
 	}
@@ -51,9 +75,9 @@ func (r *replyReader) view() {
 			// No file or remote image loader for untrusted model output.
 			opts := &markdown.Options{PreserveLineBreaks: true, WrapCode: true}
 			if r.done.Peek() {
-				markdown.View(r.text.Get, opts)
+				markdown.View(r.text.Get, opts).HighlightText(matches)
 			} else {
-				markdown.Stream(r.text.Get, r.done.Get, opts)
+				markdown.Stream(r.text.Get, r.done.Get, opts).HighlightText(matches)
 			}
 		})
 	})

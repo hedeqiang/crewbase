@@ -84,6 +84,8 @@ var words = map[string][2]string{ // key → {zh, en}
 	"notifyTest":     {"通知已开启：Agent 等你批准或完成任务时会在这里提醒你。", "Notifications are on: Crewbase tells you here when an agent needs you or finishes."},
 	"updCheck":       {"检查更新…", "Check for Updates…"},
 	"updRestart":     {"重启以完成更新", "Restart to Update"},
+	"updRollback":    {"已恢复到之前的版本", "Previous version restored"},
+	"updRestoreMsg":  {"版本 %s 更新后未能完成首次启动。Crewbase 已自动恢复到 %s。", "Version %s did not finish starting after the update. Crewbase has automatically restored version %s."},
 	"pickFolder":     {"选择项目文件夹", "Choose a project folder"},
 	"pick":           {"选择", "Choose"},
 	"pickFolderMsg":  {"Agent 会在这个文件夹里读写文件、运行命令（按它的运行权限）。", "The agent reads, writes and runs commands in this folder, within its run mode."},
