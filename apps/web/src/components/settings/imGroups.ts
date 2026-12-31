@@ -1,4 +1,5 @@
-import type { ImGateway, LarkAuthInfo } from "../../api";
+import type { ImGroupAgents } from "../../api/admin";
+import type { AgentView, ImGateway, LarkAuthInfo } from "../../api";
 
 export function validGroupId(id: string) {
   return /^oc_[a-zA-Z0-9_-]+$/.test(id);
@@ -113,4 +114,32 @@ export function changeMemberRole(users: string[], approvers: string[] | undefine
   if (role === "approve") approvals.add(id);
   else approvals.delete(id);
   return { users: [...next], approvers: approvers && [...approvals].filter((user) => next.has(user)) };
+}
+
+export function eligibleAgents(g: ImGateway, agents: AgentView[]) {
+  return agents.filter((a) => !a.primary && !a.ephemeral && a.kind !== "chat" && (!g.team || (a.team || "default") === g.team));
+}
+
+export function groupDefault(g: ImGateway, rule: ImGroupAgents, agents: AgentView[]) {
+  const id = rule.defaultAgent ?? g.defaultAgent;
+  return id && (!rule.allowed || rule.allowed.includes(id)) ? agents.find((a) => a.id === id) : undefined;
+}
+
+// Explicit mention-only is distinct from inheriting a bot with no default.
+export function groupRouting(g: ImGateway, rule: ImGroupAgents, agents: AgentView[]) {
+  const ids = rule.allowed && new Set(rule.allowed);
+  const available = ids ? agents.filter((a) => ids.has(a.id)) : agents;
+  const count = available.length;
+  const mode = !count ? "empty" : rule.defaultAgent === "" ? "manual" : count === 1 ? "single" : "smart";
+  const agent = mode === "single" ? available[0] : groupDefault(g, rule, agents);
+  return { mode, agent, count };
+}
+
+// Revoking a fallback must not also force the group into mention-only mode.
+export function toggleGroupAgent(rule: ImGroupAgents, agents: AgentView[], id: string): ImGroupAgents {
+  const allowed = new Set(rule.allowed ?? agents.map((a) => a.id));
+  if (allowed.has(id)) allowed.delete(id);
+  else allowed.add(id);
+  if (rule.defaultAgent === id && !allowed.has(id)) return { allowed: [...allowed] };
+  return { ...rule, allowed: [...allowed] };
 }

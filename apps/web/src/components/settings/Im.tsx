@@ -1,6 +1,6 @@
 import { PairRow, usePairing } from "./ImPairing";
 import { ChatModePicker, DestinationPicker } from "./ImChatMode";
-import { groupAccessPatch, groupIds, groupMembers, hasPrivateChat, matchingOpenId, notificationTarget, perGroup, splitMemberIds, unrestricted, validGroupId, type ChatMode, type Destination } from "./imGroups";
+import { eligibleAgents, groupAccessPatch, groupDefault, groupIds, groupMembers, hasPrivateChat, matchingOpenId, notificationTarget, perGroup, splitMemberIds, unrestricted, validGroupId, type ChatMode, type Destination } from "./imGroups";
 import { BotAvatar, FeishuBot, FirstGroupPicker, type BotHeader } from "./ImBotGroups";
 import { ImMemberPicker } from "./ImMemberPicker";
 import { Switch } from "./Switch";
@@ -94,12 +94,20 @@ export function Im() {
 
   const gateways = data?.gateways ?? [];
   const connected = new Set(gateways.map((g) => g.platform));
-  const platforms = data?.platforms.slice().sort((a, b) => Number(connected.has(b.id)) - Number(connected.has(a.id)));
+  const agentId = tab?.startsWith("agent/") ? tab.slice(6) : "";
+  const focusAgent = useStore((s) => s.agents[agentId]);
+  const rank = (p: ImPlatform) => focusAgent && p.id === "feishu" ? 2 : Number(connected.has(p.id));
+  const platforms = data?.platforms.slice().sort((a, b) => rank(b) - rank(a));
   return (
     <>
       <Head title={t("set.im")} sub={t("imx.sub")} />
       <div className="vb im-page">
         {err && <p className="small errt">{err}</p>}
+        {focusAgent && <div className="im-focus-bar">
+          <MessagesSquare size={16} />
+          <span>{t("imx.forAgent", { name: focusAgent.name })}</span>
+          <button type="button" className="ix" aria-label={t("common.close")} onClick={() => setState({ settingsTab: null })}><X size={14} /></button>
+        </div>}
         {data && gateways.length === 0 && (
           <div className="imintro">
             <span className="imintro-i">
@@ -275,7 +283,7 @@ function GatewayRow({ p, g, bot, onEdit, onChanged, children }: { children?: Rea
   const r = p.regions?.length ? regionOf(p, g.region) : undefined;
   const team = g.team ? teams.find((x) => x.id === g.team)?.name ?? g.team : "";
   const listener = g.listen?.agent ? agents[g.listen.agent]?.name ?? g.listen.agent : "";
-  const dfltName = g.defaultAgent ? agents[g.defaultAgent]?.name ?? g.defaultAgent : "";
+  const dfltName = groupDefault(g, {}, eligibleAgents(g, Object.values(agents)))?.name;
   const dot = !g.enabled ? "idle" : g.error ? "err" : g.connected ? "ok" : "wait";
   const state = !g.enabled ? t("imx.paused") : g.error ? t("imx.st.error", { error: errText(g.error) }) : g.connected ? t("imx.live") : t("imx.st.connecting");
   const meta = [
@@ -416,7 +424,7 @@ function ConnectDialog({ p, g, mainName, gateways, enablePrivate, onClose, onSav
   const editingBot = editing && p.id === "feishu";
   const agents = useStore((s) => s.agents);
   const teams = useStore((s) => s.teams);
-  const team = Object.values(agents).filter((a) => a.kind !== "chat");
+  const team = Object.values(agents).filter((a) => a.kind !== "chat" && !a.primary && !a.ephemeral);
   const [mode, setMode] = useState<ChatMode | undefined>(enablePrivate ? "both" : p.id === "feishu" && !g ? "private" : g?.chatMode);
   const [destination, setDestination] = useState<Destination | undefined>(g?.notifyTarget);
   const privateOnly = mode === "private";
@@ -434,8 +442,10 @@ function ConnectDialog({ p, g, mainName, gateways, enablePrivate, onClose, onSav
   const [approvers, setApprovers] = useState<string[]>(g?.approvers ?? g?.allowUsers ?? []);
   const [briefOnly, setBriefOnly] = useState(g?.briefOnly ?? false);
   const [teamId, setTeamId] = useState(g?.team ?? "");
-  const [listen, setListen] = useState(g?.listen?.agent ?? "");
   const [dflt, setDflt] = useState(g?.defaultAgent ?? "");
+  const defaultChoices = team.filter((a) => !teamId || teamOf(a) === teamId);
+  const defaultAvailable = !!dflt && defaultChoices.some((a) => a.id === dflt);
+  const [listen, setListen] = useState(g?.listen?.agent ?? "");
   const [keywords, setKeywords] = useState((g?.listen?.keywords ?? []).join(", "));
   const [relay, setRelay] = useState(enablePrivate || (g?.relayReplies ?? true));
   const [approvals, setApprovals] = useState(g?.approvals ?? true);
@@ -843,16 +853,15 @@ function ConnectDialog({ p, g, mainName, gateways, enablePrivate, onClose, onSav
               <span className="ssel imdflt">
                 <select id="im-default" value={dflt} onChange={(e) => setDflt(e.target.value)}>
                   <option value="">{t("imx.defaultNone")}</option>
-                  {team
-                    .filter((a) => !teamId || teamOf(a) === teamId)
-                    .map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.name}
-                      </option>
-                    ))}
+                  {dflt && !defaultAvailable && (
+                    <option disabled value={dflt}>{t("imx.agentUnavailable")}</option>
+                  )}
+                  {defaultChoices.map((a) => (
+                    <option key={a.id} value={a.id}>{a.name}</option>
+                  ))}
                 </select>
               </span>
-              <div className="small muted imhint">{dflt ? t(p.id === "feishu" ? "imx.groupDefaultHint" : "imx.defaultHint", { name: agents[dflt]?.name ?? dflt }) : t(p.id === "feishu" ? "imx.groupDefaultOffHint" : "imx.defaultOffHint")}</div>
+              <div className="small muted imhint">{defaultAvailable ? t(p.id === "feishu" ? "imx.groupDefaultHint" : "imx.defaultHint", { name: agents[dflt]?.name ?? dflt }) : t(p.id === "feishu" ? "imx.groupDefaultOffHint" : "imx.defaultOffHint")}</div>
 
               <div className="imtwo">
                 {teams.length > 1 && (

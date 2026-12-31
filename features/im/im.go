@@ -267,8 +267,9 @@ type Config struct {
 	Channel string `json:"channel"`
 	// Approvers narrows AllowUsers for card actions (nil inherits, [] denies).
 	// A nonempty ChatUsers map requires explicit membership in each chat.
-	Approvers []string            `json:"approvers"`
-	ChatUsers map[string][]string `json:"chatUsers,omitempty"`
+	Approvers  []string               `json:"approvers"`
+	ChatUsers  map[string][]string    `json:"chatUsers,omitempty"`
+	ChatAgents map[string]GroupAgents `json:"chatAgents,omitempty"`
 	// AllowUsers are platform user ids allowed to talk to
 	// agents. Empty = nobody (fail closed).
 	AllowUsers []string `json:"allowUsers"`
@@ -1096,7 +1097,7 @@ func (g *Gateway) approvable(req approval.Request) bool {
 				a = p
 			}
 		}
-		if !g.reachable(a) {
+		if !g.reachable(a) || !g.cfg.ChatAgents[g.cfg.Channel].Allows(a.ID()) {
 			return false
 		}
 		seen = true
@@ -1437,7 +1438,7 @@ func (b *binding) trimKeysLocked(m map[threadKey]*binding) {
 // Restricted Feishu groups require all three explicit allowlists. This never
 // authorizes the owner's DM audience or enables gateway approvals.
 func (g *Gateway) primaryChat(chat string) bool {
-	return g.provider == "feishu" && g.cfg.BriefOnly && g.cfg.RelayReplies && g.cfg.DefaultAgent != "" &&
+	return g.provider == "feishu" && g.cfg.BriefOnly && g.cfg.RelayReplies && g.cfg.DefaultAgent != "" && g.cfg.ChatAgents[chat].Allows(g.cfg.DefaultAgent) &&
 		chat != "" && slices.Contains(g.cfg.PrimaryGroups, chat) && slices.Contains(g.cfg.AllowChats, chat) &&
 		len(g.cfg.ChatUsers[chat]) > 0 && len(g.cfg.AllowUsers) > 0
 }
@@ -1580,7 +1581,12 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		return
 	}
 	defer g.releaseMessage(in)
-	name, rest, mention := ParseMention(in.Text)
+	group := g.provider == "feishu" && !in.Private && !g.cfg.BriefOnly
+	parse := ParseMention
+	if group && in.Direct {
+		parse = g.groupMention
+	}
+	name, rest, mention := parse(in.Text)
 	var target *agent.Agent
 	var b *binding
 	if ownerDM {
@@ -1603,19 +1609,27 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 		// Always route a brief to the designated data agent, even in a primary thread.
 		var ok bool
 		target, ok = g.defaultAgent()
-		if !ok {
+		if !ok || !g.cfg.ChatAgents[in.Chat].Allows(target.ID()) {
 			return
 		}
 		rest = strings.TrimSpace(in.Text)
 	} else if mention {
 		target, _ = g.findAgent(name)
+		if target != nil && !g.cfg.ChatAgents[in.Chat].Allows(target.ID()) {
+			target = nil
+		}
 	}
-	if target == nil {
+	// A blocked mention must not silently run on the thread's previous agent.
+	_, scoped := g.cfg.ChatAgents[in.Chat]
+	blockedMention := target == nil && mention && (scoped || group)
+	if target == nil && !blockedMention {
 		b = g.lookupBinding(in, in.Thread)
 	}
 	addressed := in.Direct || target != nil || b != nil
 	if !addressed {
-		g.listen(in)
+		if !blockedMention {
+			g.listen(in)
+		}
 		return
 	}
 	if !g.member(in.Chat, in.User.ID) {
@@ -1637,11 +1651,13 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 			}
 		}
 	}
-	// nothing named, not a reply in a known thread: the default agent
-	// takes it, when there is one and it may be reached from here. A name
-	// that is no agent ("@someone …") is said to be unknown, not passed on.
+	// Never let the classifier override an explicit address or a known thread.
 	if target == nil && b == nil && !mention {
-		if d, ok := g.defaultAgent(); ok {
+		d, ok := g.routeQuestion(ctx, in)
+		if ctx.Err() != nil || g.c.Context().Err() != nil {
+			return
+		}
+		if ok {
 			rest = strings.TrimSpace(in.Text)
 			if rest == "" && len(in.Attachments) == 0 {
 				return
@@ -1657,15 +1673,28 @@ func (g *Gateway) Message(ctx context.Context, in Inbound) {
 			return
 		}
 	case b != nil:
-		target, _ = g.findAgent(b.agent)
+		target, _ = g.chatAgentByID(in.Chat, b.agent)
+		if target == nil && (scoped || group) {
+			reply.Body = "原助手已不可用，请重新点名。" + g.agentHelp(in.Chat)
+			g.postLog(ctx, reply)
+			return
+		}
 		if rest == "" {
 			rest = strings.TrimSpace(in.Text)
 		}
 	default:
-		if mention {
-			reply.Body = "找不到 Agent「" + name + "」。" + g.agentHelp()
-		} else {
-			reply.Body = "用「@agent 消息」把消息发给某个 Agent。" + g.agentHelp()
+		help := g.agentHelp(in.Chat)
+		switch {
+		case (scoped || group) && help == "":
+			reply.Body = "本群暂无可用助手，请联系管理员。"
+		case scoped && mention:
+			reply.Body = "本群无法使用该助手。" + help
+		case mention:
+			reply.Body = "找不到 Agent「" + name + "」。" + help
+		case group:
+			reply.Body = "请用「助手ID：问题」或「@助手ID 问题」指定助手。" + help
+		default:
+			reply.Body = "用「@agent 消息」把消息发给某个 Agent。" + help
 		}
 		g.postLog(ctx, reply)
 		return
@@ -1773,14 +1802,14 @@ func (g *Gateway) defaultAgent() (*agent.Agent, bool) {
 	return g.findAgent(g.cfg.DefaultAgent)
 }
 
-func (g *Gateway) agentHelp() string {
+func (g *Gateway) agentHelp(chat string) string {
 	r, ok := kernel.Lookup[*agent.Registry](g.c, agent.ServiceKey)
 	if !ok {
 		return ""
 	}
 	var ids []string
 	for _, a := range r.List() {
-		if g.reachable(a) {
+		if g.reachable(a) && g.cfg.ChatAgents[chat].Allows(a.ID()) {
 			ids = append(ids, "@"+a.ID())
 		}
 	}
@@ -2043,7 +2072,7 @@ func (g *Gateway) listen(in Inbound) {
 		return
 	}
 	a, found := g.findAgent(l.Agent)
-	if !found {
+	if !found || !g.cfg.ChatAgents[in.Chat].Allows(a.ID()) {
 		return
 	}
 	b, err := g.conversation(in, a, true)

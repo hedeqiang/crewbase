@@ -477,3 +477,41 @@ func TestFeishuMembers(t *testing.T) {
 		t.Fatalf("invalid path: %v", err)
 	}
 }
+
+func TestGroupAgentPatches(t *testing.T) {
+	dir := t.TempDir()
+	s := imHost(t, dir, nil, nil)
+	save := func(raw string, wantOK bool) imconfig.View {
+		t.Helper()
+		var in imconfig.Input
+		if err := json.Unmarshal([]byte(raw), &in); err != nil {
+			t.Fatal(err)
+		}
+		v, err := s.Save("lark", in)
+		if (err == nil) != wantOK {
+			t.Fatalf("expected success %v, got %v", wantOK, err)
+		}
+		return v
+	}
+	save(`{"platform":"lark","chatMode":"both","appId":"cli_ok","botToken":"test","enabled":false,"channel":"oc_a","allowChats":["oc_a","oc_b"],"defaultAgent":"bot","chatAgents":{"oc_a":{"defaultAgent":"sls","allowed":["sls"]}}}`, true)
+	save(`{"chatAgents":{"oc_b":{"allowed":[]}}}`, true)
+	save(`{"chatAgents":{"oc_a":{"defaultAgent":"db","allowed":["sls"]}}}`, false)
+	save(`{"chatAgents":{"oc_unknown":{"defaultAgent":"db"}}}`, false)
+	save(`{"channel":"oc_a"}`, true)
+	saved := imHost(t, dir, nil, nil).List()[0]
+	rule := saved.ChatAgents["oc_a"]
+	if saved.DefaultAgent != "bot" || rule.DefaultAgent == nil || *rule.DefaultAgent != "sls" || !rule.Allows("sls") || rule.Allows("db") || saved.ChatAgents["oc_b"].Allows("db") {
+		t.Fatal("other patches or reload lost group settings", saved.ChatAgents)
+	}
+	v := save(`{"chatAgents":{"oc_a":{}}}`, true)
+	if len(v.ChatAgents) != 1 || v.ChatAgents["oc_b"].Allows("sls") {
+		t.Fatal("reset affected another group")
+	}
+	if v = save(`{"allowChats":["oc_a"]}`, true); len(v.ChatAgents) != 0 {
+		t.Fatal("removed group retained a rule")
+	}
+	save(`{"chatAgents":{"oc_a":{"defaultAgent":""}}}`, true)
+	if v = save(`{"chatMode":"private"}`, true); len(v.ChatAgents) != 0 {
+		t.Fatal("private-only bot retained group settings")
+	}
+}

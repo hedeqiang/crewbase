@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changeMemberRole, hasPrivateChat, matchingOpenId, notificationTarget, groupIds, groupMembers, groupPatch, groupAccessPatch, splitMemberIds, removeGroupPatch, unrestricted } from "../src/components/settings/imGroups.ts";
+import type { AgentView } from "../src/api/types.ts";
+import { eligibleAgents, groupDefault, groupRouting, toggleGroupAgent, changeMemberRole, hasPrivateChat, matchingOpenId, notificationTarget, groupIds, groupMembers, groupPatch, groupAccessPatch, splitMemberIds, removeGroupPatch, unrestricted } from "../src/components/settings/imGroups.ts";
 
 const bot = {
   id: "lark", platform: "feishu", region: "intl", appId: "cli_1", channel: "oc_main",
@@ -95,4 +96,48 @@ test("changing a role saves membership and approval together", () => {
   assert.deepEqual(changeMemberRole(original, undefined, "ou_2", "chat"),
     { users: ["ou_1", "ou_2"], approvers: undefined });
   assert.deepEqual(original, ["ou_1"]);
+});
+
+const roster = [
+  { id: "sls", team: "ops" }, { id: "db", team: "ops" }, { id: "audit" },
+  { id: "owner", primary: true, team: "ops" }, { id: "chat", kind: "chat" }, { id: "worker", ephemeral: true },
+] as AgentView[];
+
+test("the group picker mirrors gateway reachability before applying any room limits", () => {
+  assert.deepEqual(eligibleAgents(bot, roster).map((a) => a.id), ["sls", "db", "audit"]);
+  assert.deepEqual(eligibleAgents({ ...bot, team: "default" }, roster).map((a) => a.id), ["audit"]);
+  assert.deepEqual(eligibleAgents({ ...bot, team: "ops" }, roster).map((a) => a.id), ["sls", "db"]);
+});
+
+test("groups inherit only an eligible and allowed default, and can require a mention", () => {
+  const g = { ...bot, team: "ops", defaultAgent: "db" };
+  const agents = eligibleAgents(g, roster);
+  assert.equal(groupDefault(g, {}, agents)?.id, "db");
+  assert.equal(groupDefault(g, { defaultAgent: "sls" }, agents)?.id, "sls");
+  assert.equal(groupDefault(g, { allowed: ["sls"] }, agents), undefined);
+  assert.equal(groupDefault(g, { defaultAgent: "" }, agents), undefined);
+  assert.equal(groupDefault(g, { defaultAgent: "audit" }, agents), undefined);
+  assert.equal(groupDefault(g, { defaultAgent: "deleted" }, agents), undefined);
+});
+
+test("narrowing a group snapshots allowed agents and removing the last one keeps access closed", () => {
+  const agents = eligibleAgents({ ...bot, team: "ops" }, roster);
+  const first = toggleGroupAgent({ defaultAgent: "db" }, agents, "sls");
+  assert.deepEqual(first, { defaultAgent: "db", allowed: ["db"] });
+  const none = toggleGroupAgent(first, agents, "db");
+  assert.deepEqual(none, { allowed: [] });
+  assert.deepEqual(toggleGroupAgent(none, agents, "sls"), { allowed: ["sls"] });
+});
+
+test("group routing uses only available agents and preserves a deliberate mention-only choice", () => {
+  const g = { ...bot, team: "ops" };
+  const agents = eligibleAgents(g, roster);
+  assert.equal(groupRouting(g, {}, agents).mode, "smart");
+  assert.equal(groupRouting(g, { defaultAgent: "sls" }, agents).agent?.id, "sls");
+  assert.equal(groupRouting(g, { allowed: ["audit", "deleted"] }, agents).mode, "empty");
+  const single = groupRouting(g, { allowed: ["db", "audit"] }, agents);
+  assert.equal(single.mode, "single");
+  assert.equal(single.agent?.id, "db");
+  assert.equal(groupRouting(g, { defaultAgent: "", allowed: ["db"] }, agents).mode, "manual");
+  assert.equal(groupRouting(g, { defaultAgent: "" }, agents).mode, "manual");
 });

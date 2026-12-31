@@ -122,7 +122,7 @@ func (g *Gateway) runDueBriefs() {
 	}
 	now := g.now()
 	for _, s := range ds.DueBriefs(g.name, a.ID(), now) {
-		if !s.Valid() || s.Gateway != g.name || s.Agent != a.ID() || s.Day != brief.Date(now) || s.Version == "" || !g.allowsChat(s.Chat) || !g.recordRun(s, "preparing") {
+		if !s.Valid() || s.Gateway != g.name || s.Agent != a.ID() || s.Day != brief.Date(now) || s.Version == "" || !g.allowsChat(s.Chat) || !g.cfg.ChatAgents[s.Chat].Allows(s.Agent) || !g.recordRun(s, "preparing") {
 			continue
 		}
 		// A scheduled post has no inbound parent. Never pass a synthetic

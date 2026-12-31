@@ -1,15 +1,17 @@
 import { Bell, Check, CheckCheck, ChevronDown, ChevronRight, Globe2, Loader2, MoreHorizontal, Plus, RefreshCw, Search, Trash2, Users } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
-import { API, type ImGateway } from "../../api";
+import type { ImGroupAgents } from "../../api/admin";
+import { API, type AgentView, type ImGateway } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
 import { errMsg } from "../../lib/errors";
-import { toast } from "../../store";
+import { toast, useStore } from "../../store";
 import { AvatarRaw, channelColor } from "../Avatar";
 import { Popover, useMenu } from "../Popover";
 import { confirmDialog } from "../Confirm";
 import { ImMemberPicker } from "./ImMemberPicker";
-import { groupAccessPatch, groupIds, groupMembers, removeGroupPatch, unrestricted, validGroupId } from "./imGroups";
+import { GroupAgentPicker } from "./ImGroupAgents";
+import { eligibleAgents, groupRouting, groupAccessPatch, groupIds, groupMembers, removeGroupPatch, unrestricted, validGroupId } from "./imGroups";
 
 type Directory = Awaited<ReturnType<typeof API.imChats>>;
 type Query = Parameters<typeof API.imChats>[0];
@@ -132,12 +134,27 @@ type BotProps = {
   children: (bot: BotHeader) => ReactNode;
 };
 
+function routeLabel({ mode, agent, count }: ReturnType<typeof groupRouting>) {
+  if (mode === "empty") return t("imx.noAgents");
+  if (mode === "manual") return t("imx.requireMention");
+  if (mode === "smart") return t("imx.smartCount", { n: count });
+  return agent?.name ?? t("imx.noAgents");
+}
+
 function sendsToGroup(g: ImGateway) { return !g.briefOnly && (!g.notifyTarget || g.notifyTarget === "group"); }
 
 export function FeishuBot({ g, placeholder, onChanged, children, initiallyOpen }: BotProps) {
-  const [open, setOpen] = useState(initiallyOpen);
+  const roster = useStore((s) => s.agents);
+  const agents = eligibleAgents(g, Object.values(roster));
+  const tab = useStore((s) => s.settingsTab);
+  const focus = !g.briefOnly && tab?.startsWith("agent/") ? tab.slice(6) : undefined;
+  const pinned = agents.find((a) => a.id === focus);
+  const [open, setOpen] = useState(initiallyOpen || !!pinned);
+  const [showAgents, setShowAgents] = useState(!!pinned);
+  const [pending, setPending] = useState<ImGroupAgents>();
   const directory = useDirectory({ id: g.id }, g.chatMode !== "private" && g.hasToken && (g.enabled || open));
-  const [active, setActive] = useState(g.channel);
+  const [active, setActive] = useState(() =>
+    (pinned && groupIds(g).find((chat) => g.chatAgents?.[chat]?.defaultAgent === pinned.id)) || g.channel);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
@@ -165,6 +182,7 @@ export function FeishuBot({ g, placeholder, onChanged, children, initiallyOpen }
   const save = async (patch: Partial<ImGateway>, next?: string) => {
     if (busy) return;
     setBusy(true);
+    setPending(patch.chatAgents?.[id]);
     setError("");
     setSaved(false);
     try {
@@ -184,6 +202,7 @@ export function FeishuBot({ g, placeholder, onChanged, children, initiallyOpen }
     } catch (e) {
       setError(errMsg(e));
     } finally {
+      setPending(undefined);
       setBusy(false);
     }
   };
@@ -226,11 +245,15 @@ export function FeishuBot({ g, placeholder, onChanged, children, initiallyOpen }
             {groups.map((chat) => {
               const Icon = chat === g.channel && notify ? Bell : chats.get(chat)?.external ? Globe2 : Users;
               const n = groupMembers(g, chat).length;
+              const route = groupRouting(g, (chat === id && pending) || g.chatAgents?.[chat] || {}, agents);
               return (
                 <button type="button" className="imbot-row" key={chat} aria-pressed={chat === id} aria-controls={panelId} title={label(chat) + " · " + chat}
                   disabled={busy} onClick={() => select(chat)}>
                   <span className="im-room-icon" style={{ color: channelColor(chat) }}><Icon size={15} /></span>
-                  <span className="imch">{label(chat)}</span>
+                  <span className="im-room-label">
+                    <span className="imch">{label(chat)}</span>
+                    {!g.briefOnly && <span className="small muted imch">{routeLabel(route)}</span>}
+                  </span>
                   <span className="small muted" aria-label={t("imx.allowN", { n })}>{n}</span>
                 </button>
               );
@@ -267,12 +290,26 @@ export function FeishuBot({ g, placeholder, onChanged, children, initiallyOpen }
             </>}
           </div>
           {error && <div className="ferr" role="alert">{error}</div>}
-          {id ? (
+          {id && !g.briefOnly && <div className="im-group-tabs">
+            <button type="button" disabled={busy} aria-pressed={!showAgents} onClick={() => setShowAgents(false)}>
+              {t("imx.groupPeople")}
+            </button>
+            <button type="button" disabled={busy} aria-pressed={showAgents} onClick={() => setShowAgents(true)}>
+              {t("imx.agentRouting")}
+            </button>
+          </div>}
+          {id && showAgents && !g.briefOnly ? (
+            <GroupAgentPicker key={id} g={g} agents={agents} rule={pending ?? g.chatAgents?.[id] ?? {}} focus={focus} disabled={busy}
+              onChange={(rule) => void save({ chatAgents: { [id]: rule } })} />
+          ) : id ? (
             <ImMemberPicker query={{ id: g.id }} chatId={id} known={g.allowUsers} live disabled={busy}
               value={selected} approvers={approvers} onChange={changeAccess} title={t("imx.accessTitle")} />
           ) : (
-            <AddGroup g={g} placeholder={placeholder} directory={directory} busy={busy} onClose={() => select(g.channel)}
-              onSave={(chat, members) => void save(groupAccessPatch(g, chat, members), chat)} />
+            <AddGroup g={g} agents={agents} focus={focus} placeholder={placeholder} directory={directory} busy={busy} onClose={() => select(g.channel)}
+              onSave={(chat, members, rule) => void save({
+                ...groupAccessPatch(g, chat, members),
+                ...(rule && { chatAgents: { [chat]: rule } }),
+              }, chat)} />
           )}
         </div>
       </div>}
@@ -281,12 +318,14 @@ export function FeishuBot({ g, placeholder, onChanged, children, initiallyOpen }
   );
 }
 
-function AddGroup({ g, placeholder, directory, busy, onClose, onSave }: {
+function AddGroup({ g, agents, focus, placeholder, directory, busy, onClose, onSave }: {
   g: ImGateway; placeholder: string; directory: ReturnType<typeof useDirectory>;
-  busy: boolean; onClose: () => void; onSave: (chat: string, members: string[]) => void;
+  agents: AgentView[]; focus?: string;
+  busy: boolean; onClose: () => void; onSave: (chat: string, members: string[], rule?: ImGroupAgents) => void;
 }) {
   const [value, setValue] = useState("");
   const [members, setMembers] = useState<string[]>([]);
+  const [rule, setRule] = useState<ImGroupAgents>();
   const chat = value.trim();
   const message = groupIds(g).includes(chat) ? t("imx.alreadyAdded") : chat && !validGroupId(chat) ? t("imx.invalidGroup") : "";
   return (
@@ -298,16 +337,20 @@ function AddGroup({ g, placeholder, directory, busy, onClose, onSave }: {
       }
     }}>
       <GroupPicker value={value} onChange={(next) => {
-        if (next.trim() !== chat) setMembers([]);
+        if (next.trim() !== chat) { setMembers([]); setRule(undefined); }
         setValue(next);
       }} directory={directory} placeholder={placeholder} exclude={groupIds(g)} />
       {message ? <div className="ferr" role="alert">{message}</div> : <ImMemberPicker query={{ id: g.id }} chatId={chat}
         known={g.allowUsers} value={members} onChange={setMembers} disabled={busy} title={t("imx.accessTitle")}
         hint={t(members.length ? "imx.groupMembersHint" : "imx.emptyAccess")} />}
+      {chat && !message && !g.briefOnly && <details className="im-extended" key={chat}>
+        <summary>{t("imx.agentRouting")} · {routeLabel(groupRouting(g, rule ?? {}, agents))}</summary>
+        <GroupAgentPicker g={g} agents={agents} rule={rule ?? {}} focus={focus} disabled={busy} onChange={setRule} />
+      </details>}
       {unrestricted(g) && <span className="small imscope-warning">{t("imx.limitChats")}</span>}
       <div className="im-group-submit">
         <button className="btn sm ghost" type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
-        <button className="btn sm pri" type="button" disabled={busy || !chat || !!message} onClick={() => onSave(chat, members)}>
+        <button className="btn sm pri" type="button" disabled={busy || !chat || !!message} onClick={() => onSave(chat, members, rule)}>
           {busy && <Loader2 size={13} className="spin" />}{t("imx.addBotGroup")}
         </button>
       </div>

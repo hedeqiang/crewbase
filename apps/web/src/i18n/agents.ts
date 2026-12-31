@@ -397,6 +397,7 @@ export default [
   ["prof.aux.compaction", "上下文压缩", "Compaction"],
   ["prof.aux.title", "会话标题", "Conversation titles"],
   ["prof.aux.agent-brief", "Agent 简介", "Agent briefs"],
+  ["prof.aux.im-route", "群聊智能路由", "Group chat routing"],
   ["prof.aux.im-brief", "消息简报", "IM briefs"],
   ["prof.aux.metric-brief", "指标分析", "Metrics"],
   ["prof.aux.library", "资料摘要", "Library summaries"],

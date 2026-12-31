@@ -159,6 +159,8 @@ type Gateway struct {
 	Team string `json:"team,omitempty"`
 	// DefaultAgent takes direct messages and "@bot …" naming no agent.
 	DefaultAgent string `json:"defaultAgent,omitempty"`
+	// ChatAgents holds per-group overrides for Feishu and Lark.
+	ChatAgents map[string]im.GroupAgents `json:"chatAgents,omitempty"`
 }
 
 // Input creates or edits a gateway; tokens are write-only.
@@ -187,6 +189,8 @@ type Input struct {
 	Team *string `json:"team"`
 	// DefaultAgent ("" = none). nil = unchanged.
 	DefaultAgent *string `json:"defaultAgent"`
+	// ChatAgents patches only the supplied group IDs.
+	ChatAgents map[string]im.GroupAgents `json:"chatAgents,omitempty"`
 }
 
 type PrivateLink struct {
@@ -222,10 +226,11 @@ type Service struct {
 	// extra config merged into every provider config (tests: apiBase)
 	extra map[string]any
 
-	mu    sync.Mutex
-	items map[string]Gateway
-	live  map[string]string // id → loaded plugin id
-	errs  map[string]string
+	editMu sync.Mutex // serialize read-modify-write patches and remounts
+	mu     sync.Mutex
+	items  map[string]Gateway
+	live   map[string]string // id → loaded plugin id
+	errs   map[string]string
 }
 
 func (s *Service) creds() (*credentials.Service, error) {
@@ -294,7 +299,8 @@ func (s *Service) mount(g Gateway) {
 	}
 	cfg := map[string]any{
 		"chatMode": g.ChatMode, "notifyTarget": g.NotifyTarget, "privateScope": g.PrivateScope,
-		"approvers": g.Approvers, "chatUsers": g.ChatUsers, "allowChats": g.AllowChats, "briefOnly": g.BriefOnly, "primaryGroups": g.PrimaryGroups,
+		"chatAgents": g.ChatAgents,
+		"approvers":  g.Approvers, "chatUsers": g.ChatUsers, "allowChats": g.AllowChats, "briefOnly": g.BriefOnly, "primaryGroups": g.PrimaryGroups,
 		"name": g.ID, "channel": g.Channel, "allowUsers": g.AllowUsers, "relayReplies": g.RelayReplies,
 		"approvals": g.Approvals, "botTokenRef": botRef(g.ID), "stateDir": filepath.Dir(s.path),
 	}
@@ -414,6 +420,8 @@ func (g *Gateway) configureChats(prev Gateway, in Input) error {
 
 // Save creates or updates a gateway.
 func (s *Service) Save(id string, in Input) (View, error) {
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	in.Platform, in.Region = legacy(in.Platform, in.Region)
 	if id == "" {
 		id = in.Platform
@@ -502,6 +510,9 @@ func (s *Service) Save(id string, in Input) (View, error) {
 	if err := g.configureChats(prev, in); err != nil {
 		return View{}, err
 	}
+	if err := g.patchChatAgents(in.ChatAgents); err != nil {
+		return View{}, err
+	}
 	if g.ChatMode == "both" {
 		if dm, _ := s.privateContact(g); dm != "" && slices.Contains(g.AllowChats, dm) {
 			return View{}, errors.New("a paired private chat cannot be an allowed group")
@@ -582,6 +593,8 @@ func (s *Service) hasRef(ref string) bool {
 
 // Remove deletes a gateway and its tokens.
 func (s *Service) Remove(id string) error {
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	s.mu.Lock()
 	prev, ok := s.items[id]
 	if ok {

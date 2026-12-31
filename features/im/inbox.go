@@ -182,7 +182,7 @@ func (g *Gateway) authorizedBinding(in agent.Input) *binding {
 		if g.linkedAssistant(b.chat, in.SenderID) != a || in.Personal != g.dmKey(a, b.chat, in.SenderID) {
 			return nil
 		}
-	} else if !g.allowsGroup(b.chat) || !g.reachable(a) {
+	} else if !g.allowsGroup(b.chat) || !g.reachable(a) || !g.cfg.ChatAgents[b.chat].Allows(a.ID()) {
 		return nil
 	}
 	if b.listen != "" && b.listen == msg {

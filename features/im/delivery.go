@@ -184,7 +184,7 @@ func (g *Gateway) deliveryAgent(j delivery) (*agent.Agent, bool) {
 		if j.PrimaryGroup || !g.allowsGroup(j.Chat) {
 			return nil, false
 		}
-		return g.findAgent(j.Agent)
+		return g.chatAgentByID(j.Chat, j.Agent)
 	}
 	p, ok := kernel.Lookup[interface{ Assistant() *agent.Agent }](g.c, "primary")
 	if !ok || !g.member(j.Chat, j.PrimarySender) {

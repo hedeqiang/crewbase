@@ -252,6 +252,13 @@ export interface ImRegion {
   tokenDoc: string;
 }
 
+export interface ImGroupAgents {
+  /** Omitted inherits the bot, "" requires an explicit mention. */
+  defaultAgent?: string;
+  /** Null inherits team access; [] grants no agent access. */
+  allowed?: string[] | null;
+}
+
 export interface ImGateway {
   chatMode?: "private" | "groups" | "both";
   notifyTarget?: "private" | "group" | "off";
@@ -266,6 +273,7 @@ export interface ImGateway {
   allowUsers: string[];
   approvers?: string[] | null;
   chatUsers?: Record<string, string[]>;
+  chatAgents?: Record<string, ImGroupAgents>;
   allowChats?: string[];
   primaryGroups?: string[];
   briefOnly?: boolean;

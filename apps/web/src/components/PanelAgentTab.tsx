@@ -9,7 +9,7 @@ import { t, type Key } from "../i18n";
 import { isComposing } from "../ime";
 import { activeModel, ago, allModels, effortLabel, quotaWarning, kfmt, localAgentLabel, modeLabel, modelLabel, modelMeta, modelOff, sameRef } from "../format";
 import { PanelContext } from "./PanelContext";
-import { chatTitle, forgetAgent, isChat, refreshAgents, refreshSessions, setState, toast, toastError, useStore } from "../store";
+import { chatTitle, forgetAgent, isChat, openSettings, refreshAgents, refreshSessions, setState, toast, toastError, useStore } from "../store";
 import { Avatar } from "./Avatar";
 import { LookPicker } from "./AvatarEditor";
 import { Popover, useMenu } from "./Popover";
@@ -144,6 +144,11 @@ export function AgentTab({ agent, sessionId, ssh }: { agent: AgentView; sessionI
             {agent.id}
           </div>
         </div>
+        {desktopTier && !ssh && !agent.primary && !agent.ephemeral && !isChat(agent) && (
+          <button type="button" className="btn sm" onClick={() => openSettings("im", "agent/" + agent.id)}>
+            <Link2 size={14} />{t("imx.manageAgentGroups")}
+          </button>
+        )}
       </div>
       {agent.kind === "chat" && !agent.localAgent && <p className="small">{t("chat.blankNote")}</p>}
       {!ssh && agent.kind !== "chat" && <div className="psec"><PanelLabel icon={ClipboardList}>{t("panel.role")}</PanelLabel></div>}
