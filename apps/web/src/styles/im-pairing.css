@@ -1,3 +1,5 @@
+.im-paired { display: flex; align-items: center; gap: 5px; font-size: var(--fs-12); color: var(--muted); }
+.im-paired .ix { width: 24px; height: 24px; }
 .im-edition { position: relative; display: inline-flex; min-width: 0; max-width: 60%; color: var(--text2); }
 .im-edition select { appearance: none; font: inherit; font-size: var(--fs-12); padding: 5px 25px 5px 10px; background: var(--raised); color: inherit; border: 1px solid var(--border); border-radius: var(--r-8); cursor: pointer; text-overflow: ellipsis; }
 .im-edition select:hover { background: var(--active); }
@@ -15,13 +17,15 @@
 .im-pair-list { display: flex; flex-direction: column; gap: 8px; }
 .im-pair-list > .btn { align-self: flex-start; }
 .im-pair { border-radius: var(--r-12); border: 1px solid var(--border); padding: 10px 12px; color: var(--text); font-size: var(--fs-12); line-height: 1.5; background: var(--surface); overflow-wrap: anywhere; }
-.imbot .im-pair { margin: 10px 0 0 38px; }
+.imbot .im-pair { margin: 0 16px 14px; }
 .im-pair-line, .im-command-line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .im-pair-icon { background: var(--accent-soft); color: var(--accent-text); border-radius: 50%; padding: 7px; display: grid; }
 .im-pair-icon.linked { color: var(--ok-text); background: color-mix(in srgb, currentColor 10%, transparent); }
 .im-pair-desc { display: flex; flex-direction: column; flex: 1 1 120px; min-width: 0; }
 .im-pair-desc b { font-size: var(--fs-13); font-weight: 500; }
 .im-command { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
+.im-pair-help { margin-top: 6px; color: var(--text2); }
+.im-pair-help summary { cursor: pointer; color: var(--accent-text); }
 .im-command-line { background: var(--raised); padding: 6px 8px; border-radius: var(--r-8); margin: 8px 0; }
 .im-command-line code, .im-pair .im-command-line code { color: var(--accent-text); font-size: var(--fs-14); font-weight: 600; padding: 0; margin: 0; user-select: all; flex: 1 1 auto; overflow-wrap: anywhere; word-break: normal; }
 @media (max-width: 540px) {
@@ -30,7 +34,6 @@
   .im-modes svg { flex: none; }
   .im-edition { max-width: 51%; }
   .im-command-line .btn { margin-left: auto; }
-  .imbot .im-pair { margin-left: 0; }
   .im-pair-line .btn { margin-left: auto; }
   .imhow { overflow-wrap: anywhere; }
 }

@@ -395,3 +395,85 @@ func TestPrivateWithoutGroup(t *testing.T) {
 		})
 	}
 }
+
+func TestFeishuMembers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/tenant_access_token/internal") {
+			var b map[string]string
+			json.NewDecoder(r.Body).Decode(&b)
+			if b["app_id"] != "cli_test" || b["app_secret"] != appSecret {
+				io.WriteString(w, `{"code":1,"msg":"rejected invalid-secret"}`)
+				return
+			}
+			io.WriteString(w, `{"code":0,"tenant_access_token":"test-token"}`)
+			return
+		}
+		q := r.URL.Query()
+		if r.Method != "GET" || r.URL.Path != "/open-apis/im/v1/chats/oc_demo/members" ||
+			q.Get("member_id_type") != "open_id" || q.Get("page_size") != "100" || r.Header.Get("Authorization") != "Bearer test-token" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL)
+			w.WriteHeader(400)
+			return
+		}
+		switch q.Get("page_token") {
+		case "":
+			io.WriteString(w, `{"code":0,"data":{"items":[{"member_id":"ou_a","member_id_type":"open_id","name":" 小周 "},{"member_id":"ou_a"},{"member_id":"ou_b","member_id_type":"user_id"},{"member_id":"user_1"},{"member_id":""}],"has_more":true,"page_token":"p+2&"}}`)
+		case "p+2&":
+			io.WriteString(w, `{"code":0,"data":{"items":[{"member_id":"ou_c"}],"has_more":false}}`)
+		case "denied":
+			w.WriteHeader(403)
+			io.WriteString(w, `{"code":99991672}`)
+		case "loop":
+			io.WriteString(w, `{"code":0,"data":{"has_more":true,"page_token":"loop"}}`)
+		default:
+			io.WriteString(w, `{"code":232003,"msg":"test-token"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	withRegions(t, "http://127.0.0.1:1", srv.URL)
+	s := imHost(t, t.TempDir(), nil, nil)
+	check := imconfig.Check{Platform: "feishu", Region: "intl", AppID: "cli_test", BotToken: appSecret}
+	q := imconfig.MemberQuery{Check: check, ChatID: "oc_demo"}
+	first, err := s.Members(t.Context(), q)
+	if err != nil || len(first.Members) != 1 || first.Members[0] != (imconfig.ChatMember{ID: "ou_a", Name: "小周"}) || first.NextPageToken != "p+2&" || len(s.List()) != 0 {
+		t.Fatalf("setup: %+v %v", first, err)
+	}
+	off := false
+	if _, err := s.Save("ops", imconfig.Input{Platform: "feishu", Region: "intl", Channel: "oc_demo", AppID: "cli_test", BotToken: appSecret, Enabled: &off}); err != nil {
+		t.Fatal(err)
+	}
+	q.Check = imconfig.Check{ID: "ops"}
+	q.PageToken = first.NextPageToken
+	next, err := s.Members(t.Context(), q)
+	if err != nil || len(next.Members) != 1 || next.Members[0].ID != "ou_c" || next.NextPageToken != "" || len(s.List()[0].AllowUsers) != 0 {
+		t.Fatalf("saved: %+v %v", next, err)
+	}
+	q.PageToken = "denied"
+	if got, err := s.Members(t.Context(), q); err != nil || got.Hint != imconfig.HintNoPermission || got.Members == nil {
+		t.Fatalf("denied: %+v %v", got, err)
+	}
+	q.PageToken = "loop"
+	if got, err := s.Members(t.Context(), q); err != nil || got.Hint != "limited" || got.NextPageToken != "" {
+		t.Fatalf("loop: %+v %v", got, err)
+	}
+	q.PageToken = "error"
+	if _, err := s.Members(t.Context(), q); err == nil || strings.Contains(err.Error(), "test-token") {
+		t.Fatalf("unexpected failure: %v", err)
+	}
+	q.PageToken = ""
+	q.AppID = "cli_other"
+	if _, err := s.Members(t.Context(), q); err == nil {
+		t.Fatal("reused saved secret across apps")
+	}
+	q.Check = check
+	q.BotToken = "invalid-secret"
+	if _, err := s.Members(t.Context(), q); err == nil || strings.Contains(err.Error(), "invalid-secret") {
+		t.Fatalf("secret: %v", err)
+	}
+	q.Check = check
+	q.ChatID = "oc_demo/../other"
+	if _, err := s.Members(t.Context(), q); err == nil || !strings.Contains(err.Error(), "chat_id") {
+		t.Fatalf("invalid path: %v", err)
+	}
+}

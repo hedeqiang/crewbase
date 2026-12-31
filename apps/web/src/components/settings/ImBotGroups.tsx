@@ -1,13 +1,15 @@
-import { Bell, Check, ChevronDown, Loader2, Plus, RefreshCw, Search, Trash2, Users } from "lucide-react";
+import { Bell, Check, CheckCheck, ChevronDown, ChevronRight, Globe2, Loader2, MoreHorizontal, Plus, RefreshCw, Search, Trash2, Users } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { API, type ImGateway } from "../../api";
 import { t } from "../../i18n";
 import { isComposing } from "../../ime";
 import { errMsg } from "../../lib/errors";
-import { toast, toastError } from "../../store";
+import { toast } from "../../store";
 import { AvatarRaw, channelColor } from "../Avatar";
+import { Popover, useMenu } from "../Popover";
 import { confirmDialog } from "../Confirm";
-import { groupIds, groupMembers, groupPatch, perGroup, removeGroupPatch, unrestricted, validGroupId } from "./imGroups";
+import { ImMemberPicker } from "./ImMemberPicker";
+import { groupAccessPatch, groupIds, groupMembers, removeGroupPatch, unrestricted, validGroupId } from "./imGroups";
 
 type Directory = Awaited<ReturnType<typeof API.imChats>>;
 type Query = Parameters<typeof API.imChats>[0];
@@ -77,7 +79,7 @@ function GroupPicker({ value, onChange, placeholder, directory, exclude, mainOnl
           <label className="img-search">
             <Search size={15} />
             <input type="search" value={search} placeholder={t("imx.searchGroups")} aria-label={t("imx.searchGroups")}
-              onChange={(e) => { setSearch(e.target.value); onChange(""); }}
+              onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key !== "Enter" && e.key !== "ArrowDown") return;
                 if (isComposing(e)) return;
@@ -120,193 +122,194 @@ export function BotAvatar({ g }: { g: ImGateway }) {
   return <AvatarRaw color={channelColor(g.appId || g.id)} shape="sq" face="eyes" size={34} animated={false} />;
 }
 
-export type BotHeader = { name: string; count: number; busy: boolean };
+export type BotHeader = { name: string; mainName?: string; count: number; busy: boolean };
 
 type BotProps = {
   g: ImGateway;
   placeholder: string;
-  onChanged: () => Promise<void>;
-  editing: string | null;
-  onEdit: (id: string | null) => void;
+  onChanged: (updated: ImGateway) => Promise<void>;
+  initiallyOpen: boolean;
   children: (bot: BotHeader) => ReactNode;
 };
 
 function sendsToGroup(g: ImGateway) { return !g.briefOnly && (!g.notifyTarget || g.notifyTarget === "group"); }
 
-export function FeishuBot({ g, placeholder, onChanged, children, editing, onEdit }: BotProps) {
-  const directory = useDirectory({ id: g.id }, g.enabled && g.hasToken && g.chatMode !== "private");
-  const opener = useRef<HTMLButtonElement | null>(null);
-  const panelId = useId();
-  const close = () => {
-    onEdit(null);
-    opener.current?.focus({ preventScroll: true });
-  };
-  const toggle = (chat: string, button: HTMLButtonElement) => {
-    opener.current = button;
-    if (editing === chat) return close();
-    onEdit(chat);
-    if (!chat) void directory.load();
-  };
+export function FeishuBot({ g, placeholder, onChanged, children, initiallyOpen }: BotProps) {
+  const [open, setOpen] = useState(initiallyOpen);
+  const directory = useDirectory({ id: g.id }, g.chatMode !== "private" && g.hasToken && (g.enabled || open));
+  const [active, setActive] = useState(g.channel);
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState("");
+  const menu = useMenu();
+  const panelId = useId();
   const bot = directory.list?.bot || g.botName || g.appId || g.id;
   if (g.chatMode === "private") return <div className="imbot">{children({ name: bot, count: 0, busy })}</div>;
+
   const chats = new Map(directory.list?.chats.map((c) => [c.id, c]));
   const groups = groupIds(g);
-  const label = (id: string) => chats.get(id)?.name || id;
-  const save = async (patch: Partial<ImGateway>) => {
+  const id = active && !groups.includes(active) ? g.channel : active;
+  const label = (chat: string) => chats.get(chat)?.name || chat;
+  const main = id === g.channel;
+  const notify = sendsToGroup(g);
+  const selected = groupMembers(g, id);
+  const approvers = main && notify && g.approvals ? (g.approvers ?? g.allowUsers).filter((user) => selected.includes(user)) : undefined;
+  const select = (chat: string) => {
+    menu.close();
+    setActive(chat);
+    setSaved(false);
+    setError("");
+    if (!chat) void directory.load();
+  };
+
+  const save = async (patch: Partial<ImGateway>, next?: string) => {
+    if (busy) return;
     setBusy(true);
+    setError("");
+    setSaved(false);
     try {
-      await API.saveIm(g.id, patch);
-      close();
-      toast(t("imx.savedEdit"));
-      await onChanged();
+      // Removing a group already confirms the scope change in changeGroup.
+      if (unrestricted(g) && patch.allowChats && (!id || patch.allowChats.includes(id))) {
+        const names = patch.allowChats.map(label).join(" · ");
+        if (!(await confirmDialog({ text: t("imx.limitConfirm", { groups: names }), ok: t("common.save") }))) return;
+      }
+      const updated = await API.saveIm(g.id, patch);
+      await onChanged(updated);
+      if (next !== undefined) {
+        setActive(next);
+        toast(t("imx.savedEdit"));
+      } else {
+        setSaved(true);
+      }
+    } catch (e) {
+      setError(errMsg(e));
     } finally {
       setBusy(false);
     }
   };
-  const changeGroup = async (id: string, remove: boolean) => {
+  const changeGroup = async (remove: boolean) => {
+    menu.close();
     const name = label(id);
-    const text = remove ? t("imx.removeGroupConfirm", { name }) : t(sendsToGroup(g) ? "imx.notifyConfirm" : "imx.mainConfirm", { name });
+    const text = t(remove ? "imx.removeGroupConfirm" : notify ? "imx.notifyConfirm" : "imx.mainConfirm", { name });
     if (!(await confirmDialog({
       text: text + (remove && unrestricted(g) ? " " + t("imx.limitChats") : ""),
       danger: remove,
-      ok: t(remove ? "imx.removeGroup" : sendsToGroup(g) ? "imx.makeNotify" : "imx.makeMain"),
+      ok: t(remove ? "imx.removeGroup" : notify ? "imx.makeNotify" : "imx.makeMain"),
     }))) return;
-    await save(remove ? removeGroupPatch(g, id) : { channel: id });
+    await save(remove ? removeGroupPatch(g, id) : { channel: id }, remove ? g.channel : id);
   };
+  const changeAccess = (members: string[], nextApprovers?: string[]) => {
+    if (g.primaryGroups?.includes(id) && !members.length) {
+      setSaved(false);
+      setError(t("imx.primaryMembers"));
+      return;
+    }
+    const patch = groupAccessPatch(g, id, members);
+    if (nextApprovers) patch.approvers = nextApprovers;
+    void save(patch);
+  };
+  const add = (
+    <button className="ix" type="button" disabled={busy || !id} title={t("imx.addBotGroup")} aria-label={t("imx.addBotGroup")} onClick={() => select("")}>
+      <Plus size={16} />
+    </button>
+  );
   return (
-    <div className="imbot" onKeyDown={(e) => {
-      if (editing !== null && e.key === "Escape" && !isComposing(e) && !busy) {
-        e.preventDefault();
-        e.stopPropagation();
-        close();
-      }
-    }}>
-      {children({ name: bot, count: groups.length, busy })}
-      <div className="imbot-groups">
-        {groups.map((id) => {
-          const main = id === g.channel;
-          const n = groupMembers(g, id).length;
-          const external = chats.get(id)?.external;
-          const details = [label(id), main && t(sendsToGroup(g) ? "imx.notifyGroup" : "imx.mainGroup"), external && t("imx.groupExternal"), t("imx.allowN", { n })].filter(Boolean).join(" · ");
-          return (
-            <button type="button" className="imbot-chip" key={id} disabled={busy} onClick={(e) => toggle(id, e.currentTarget)}
-              aria-expanded={editing === id} aria-controls={editing === id ? panelId : undefined}
-              aria-label={details} title={details + " · " + id}>
-              {main && sendsToGroup(g) && <Bell className="imbot-bell" size={13} />}
-              <span className="imch">{label(id)}</span>
-              {external && <span className="pill sm amber">{t("imx.groupExternal")}</span>}
-              <span className="imbot-count"><Users size={12} />{n}</span>
-            </button>
-          );
-        })}
-        <button type="button" className="imbot-add" disabled={busy} aria-expanded={editing === ""}
-          aria-controls={editing === "" ? panelId : undefined} onClick={(e) => toggle("", e.currentTarget)}>
-          <Plus size={14} />{t("imx.addBotGroup")}
-        </button>
-      </div>
-      {unrestricted(g) && editing === null && <span className="small muted imscope">{t("imx.openScope")}</span>}
-      {editing !== null && (!editing || groups.includes(editing)) && (
-        <GroupEditor key={editing} g={g} id={editing} name={label(editing)} panelId={panelId} placeholder={placeholder}
-          directory={directory} busy={busy} onClose={close} onSave={save}
-          onChange={(remove) => void changeGroup(editing, remove).catch(toastError)} />
-      )}
+    <div className="imbot">
+      {children({ name: bot, mainName: chats.get(g.channel)?.name, count: groups.length, busy })}
+      {!open && <button type="button" className="imbot-expand" onClick={() => setOpen(true)}>
+        <Users size={15} />{t("imx.groupAccess")}<ChevronRight size={14} />
+      </button>}
+      {open && <div className="imbot-groups">
+        <div className="imbot-rail">
+          <div className="imbot-heading"><span>{t("imx.groupAccess")}</span>{add}</div>
+          <div className="imbot-choices" role="group" aria-label={t("imx.groupAccess")}>
+            {groups.map((chat) => {
+              const Icon = chat === g.channel && notify ? Bell : chats.get(chat)?.external ? Globe2 : Users;
+              const n = groupMembers(g, chat).length;
+              return (
+                <button type="button" className="imbot-row" key={chat} aria-pressed={chat === id} aria-controls={panelId} title={label(chat) + " · " + chat}
+                  disabled={busy} onClick={() => select(chat)}>
+                  <span className="im-room-icon" style={{ color: channelColor(chat) }}><Icon size={15} /></span>
+                  <span className="imch">{label(chat)}</span>
+                  <span className="small muted" aria-label={t("imx.allowN", { n })}>{n}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        <div className="im-group-panel" id={panelId} role="region" aria-label={id ? label(id) : t("imx.addBotGroup")}>
+          <div className="im-group-head">
+            <b className="imch" title={id}>{id ? label(id) : t("imx.addBotGroup")}</b>
+            <div className="im-room-switch">
+              <select value={id} disabled={busy} aria-label={t("imx.pickGroup")} onChange={(e) => select(e.target.value)}>
+                {!id && <option value="">{t("imx.addBotGroup")}</option>}
+                {groups.map((chat) => <option key={chat} value={chat}>{label(chat)}</option>)}
+              </select>
+              <ChevronDown size={14} />
+            </div>
+            {id && <>
+              {main && <span className="im-room-status">{notify && <Bell size={12} />}{t(notify ? "imx.notifyGroup" : "imx.mainGroup")}</span>}
+              {chats.get(id)?.external && <span className="pill sm amber">{t("imx.groupExternal")}</span>}
+              <span className="small muted im-group-count">{t("imx.allowN", { n: selected.length })}</span>
+              <span className="im-save-state" role="status">
+                {busy ? <><Loader2 className="spin" size={13} />{t("run.saving")}</> : !error && <><CheckCheck size={15} />{t(saved ? "imx.savedEdit" : "imx.autoSave")}</>}
+              </span>
+            </>}
+            <span className="im-room-add">{add}</span>
+            {id && !main && <>
+              <button className="ix" type="button" ref={menu.ref} disabled={busy} onClick={menu.toggle} aria-label={t("imx.groupActions")} title={t("imx.groupActions")}>
+                <MoreHorizontal size={16} />
+              </button>
+              <Popover open={menu.open} anchor={menu.anchor} onClose={menu.close} width={196} align="end">
+                <button className="mi" type="button" onClick={() => void changeGroup(false)}><Bell size={14} />{t(notify ? "imx.makeNotify" : "imx.makeMain")}</button>
+                <button className="mi dng" type="button" onClick={() => void changeGroup(true)}><Trash2 size={14} />{t("imx.removeGroup")}</button>
+              </Popover>
+            </>}
+          </div>
+          {error && <div className="ferr" role="alert">{error}</div>}
+          {id ? (
+            <ImMemberPicker query={{ id: g.id }} chatId={id} known={g.allowUsers} live disabled={busy}
+              value={selected} approvers={approvers} onChange={changeAccess} title={t("imx.accessTitle")} />
+          ) : (
+            <AddGroup g={g} placeholder={placeholder} directory={directory} busy={busy} onClose={() => select(g.channel)}
+              onSave={(chat, members) => void save(groupAccessPatch(g, chat, members), chat)} />
+          )}
+        </div>
+      </div>}
+      {unrestricted(g) && <span className="small muted imscope">{t("imx.openScope")}</span>}
     </div>
   );
 }
 
-function GroupEditor({ g, id, name, panelId, placeholder, directory, busy, onClose, onSave, onChange }: {
-  g: ImGateway; id: string; name: string; panelId: string; placeholder: string; directory: ReturnType<typeof useDirectory>;
-  busy: boolean; onClose: () => void; onSave: (patch: Partial<ImGateway>) => Promise<void>; onChange: (remove: boolean) => void;
+function AddGroup({ g, placeholder, directory, busy, onClose, onSave }: {
+  g: ImGateway; placeholder: string; directory: ReturnType<typeof useDirectory>;
+  busy: boolean; onClose: () => void; onSave: (chat: string, members: string[]) => void;
 }) {
-  const adding = !id;
-  const panel = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = panel.current;
-    if (!el) return;
-    el.querySelector<HTMLElement>('input[type="search"],input[type="checkbox"],input[type="text"]')?.focus({ preventScroll: true });
-    el.scrollIntoView({ block: "nearest" });
-  }, []);
-  const [value, setValue] = useState(id);
-  const [members, setMembers] = useState(() => groupMembers(g, id));
-  const [expanded, setExpanded] = useState(!adding || perGroup(g));
-  const [error, setError] = useState("");
+  const [value, setValue] = useState("");
+  const [members, setMembers] = useState<string[]>([]);
   const chat = value.trim();
-  const selected = g.allowUsers.filter((user) => members.includes(user));
-  const all = selected.length === g.allowUsers.length;
-  const inherit = !perGroup(g) && all;
-  const current = groupMembers(g, id);
-  const unchanged = !adding && selected.length === current.length && current.every((user) => selected.includes(user));
-  const duplicated = adding && groupIds(g).includes(chat);
-  const primary = g.primaryGroups?.includes(chat);
-  const invalid = adding && !!chat && !validGroupId(chat);
-  const message = duplicated ? t("imx.alreadyAdded") : invalid ? t("imx.invalidGroup") : primary && !selected.length ? t("imx.primaryMembers") : "";
-  const patch = groupPatch(g, chat, inherit ? null : selected);
-  const restrict = unrestricted(g) && !!patch.allowChats;
-  const save = async () => {
-    if (restrict && patch.allowChats) {
-      const groups = patch.allowChats.map((chat) => directory.list?.chats.find((c) => c.id === chat)?.name || chat);
-      if (!(await confirmDialog({ text: t("imx.limitConfirm", { groups: groups.join(" · ") }), ok: t("common.save") }))) return;
-    }
-    setError("");
-    try {
-      await onSave(patch);
-    } catch (e) {
-      setError(errMsg(e));
-    }
-  };
+  const message = groupIds(g).includes(chat) ? t("imx.alreadyAdded") : chat && !validGroupId(chat) ? t("imx.invalidGroup") : "";
   return (
-    <div className="im-group-editor" ref={panel} id={panelId} role="region" aria-label={adding ? t("imx.addBotGroup") : t("imx.groupAccess") + " · " + name}>
-      {adding && <GroupPicker value={value} onChange={setValue} directory={directory} placeholder={placeholder} exclude={groupIds(g)} />}
-      <div className="imaccess">
-        <button type="button" className="imaccess-title" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          <b>{t("imx.accessTitle")}</b>
-          <span className="small muted">
-            {inherit && selected.length ? t("imx.followBot", { n: selected.length }) : t("imx.memberCount", { n: selected.length, total: g.allowUsers.length })}
-          </span>
-          <ChevronDown size={14} />
+    <div className="im-group-editor" onKeyDown={(e) => {
+      if (e.key === "Escape" && !busy && !isComposing(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    }}>
+      <GroupPicker value={value} onChange={(next) => {
+        if (next.trim() !== chat) setMembers([]);
+        setValue(next);
+      }} directory={directory} placeholder={placeholder} exclude={groupIds(g)} />
+      {message ? <div className="ferr" role="alert">{message}</div> : <ImMemberPicker query={{ id: g.id }} chatId={chat}
+        known={g.allowUsers} value={members} onChange={setMembers} disabled={busy} title={t("imx.accessTitle")}
+        hint={t(members.length ? "imx.groupMembersHint" : "imx.emptyAccess")} />}
+      {unrestricted(g) && <span className="small imscope-warning">{t("imx.limitChats")}</span>}
+      <div className="im-group-submit">
+        <button className="btn sm ghost" type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
+        <button className="btn sm pri" type="button" disabled={busy || !chat || !!message} onClick={() => onSave(chat, members)}>
+          {busy && <Loader2 size={13} className="spin" />}{t("imx.addBotGroup")}
         </button>
-        {expanded && !!g.allowUsers.length && (
-          <>
-            <div className="imaccess-actions">
-              <span className="small muted">{t("imx.groupMembersHint")}</span>
-              <button type="button" className="linkbtn small" onClick={() => setMembers(all ? [] : g.allowUsers)}>
-                {t(all ? "imx.selectNone" : "imx.selectAll")}
-              </button>
-            </div>
-            <div className="im-members">
-              {g.allowUsers.map((user) => (
-                <label key={user}>
-                  <span className="img-check">
-                    <input type="checkbox" checked={members.includes(user)}
-                      onChange={(e) => setMembers(e.target.checked ? [...members, user] : members.filter((v) => v !== user))} />
-                    <Check size={12} strokeWidth={2.6} />
-                  </span>
-                  <span className="mono">{user}</span>
-                </label>
-              ))}
-            </div>
-          </>
-        )}
-        {!selected.length && <span className="small muted imhint">{t(g.allowUsers.length ? "imx.emptyAccess" : "imx.noBotMembers")}</span>}
-      </div>
-      {restrict && <span className="small imscope-warning">{t("imx.limitChats")}</span>}
-      {(message || error) && <div className="ferr" role="alert">{message || error}</div>}
-      <div className="im-editor-foot">
-        {!adding && (id === g.channel ? (
-          <span className="small muted im-current">{sendsToGroup(g) && <Bell size={13} />}{t(sendsToGroup(g) ? "imx.notifyGroup" : "imx.mainGroup")}</span>
-        ) : (
-          <div className="im-group-tools">
-            <button type="button" disabled={busy || !unchanged} onClick={() => onChange(false)}>{sendsToGroup(g) && <Bell size={13} />}{t(sendsToGroup(g) ? "imx.makeNotify" : "imx.makeMain")}</button>
-            <button type="button" disabled={busy || !unchanged} onClick={() => onChange(true)}><Trash2 size={13} />{t("imx.removeGroup")}</button>
-          </div>
-        ))}
-        <div className="im-group-submit">
-          <button className="btn sm ghost" type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
-          <button className="btn sm pri" type="button" disabled={busy || unchanged || !chat || !!message} onClick={() => void save()}>
-            {busy && <Loader2 size={13} className="spin" />}{t(adding ? "imx.addBotGroup" : "common.save")}
-          </button>
-        </div>
       </div>
     </div>
   );

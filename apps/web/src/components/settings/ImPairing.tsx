@@ -45,7 +45,7 @@ export function usePairing(gateways: ImGateway[], reload: () => Promise<void>) {
   return { ticket, busy, run, clear };
 }
 
-function PairCommand({ ticket, name, brand }: { ticket: Ticket; name: string; brand: string }) {
+function PairCommand({ ticket, name, brand, feishu }: { ticket: Ticket; name: string; brand: string; feishu: boolean }) {
   const remaining = useCallback(() => Math.max(0, Math.ceil((Date.parse(ticket.expiresAt) - Date.now()) / 1000)), [ticket]);
   const [seconds, setSeconds] = useState(remaining);
   const { copied, copy } = useCopy();
@@ -68,13 +68,17 @@ function PairCommand({ ticket, name, brand }: { ticket: Ticket; name: string; br
         </button>
       </div>
       <span className="muted">{t("imx.singleUse")}</span>
+      {feishu && <details className="im-pair-help">
+        <summary>{t("imx.pairHelp")}</summary>
+        {t("imx.pairCheck")}
+      </details>}
     </div>
   );
 }
 
 type Pairing = ReturnType<typeof usePairing>;
-export function PairRow({ g, name, pairing, manage }: {
-  g: ImGateway; name: string; pairing: Pairing; manage?: (id: string) => void;
+export function PairRow({ g, name, pairing, manage, compact }: {
+  g: ImGateway; name: string; pairing: Pairing; manage?: (id: string) => void; compact?: boolean;
 }) {
   const link = g.privateLink;
   const ticket = pairing.ticket?.gateway === g.id ? pairing.ticket : undefined;
@@ -83,6 +87,16 @@ export function PairRow({ g, name, pairing, manage }: {
   const status = !g.enabled ? t("imx.paused") : g.error ? t("imx.st.error", { error: g.error }) :
     blocked ? t("imx.groupOnly") : !g.connected ? t("imx.st.connecting") :
     link ? t("imx.paired") : !g.canPair ? t("imx.pairUnavailable") : t("imx.waitingPair");
+  if (compact) return link ? (
+    <span className="im-paired" title={link.user + " · " + new Date(link.at).toLocaleString(uiLocale())}>
+      <Link2 size={14} />{t("imx.privatePaired")}
+      <button type="button" className="ix" title={t("pilot.unlink")} aria-label={t("pilot.unlink")}
+        disabled={pairing.busy} onClick={() => void pairing.run("unlink", link.id)}><Unlink size={13} /></button>
+    </span>
+  ) : (
+    <button className="btn sm ghost" type="button" title={t("pilot.code")} disabled={pairing.busy || !g.canPair}
+      onClick={() => void pairing.run("pair", g.id)}><Link2 size={14} />{t("imx.pairPrivate")}</button>
+  );
   const canManage = manage && (!g.enabled || g.error || blocked);
   return (
     <div className="im-pair">
@@ -105,7 +119,7 @@ export function PairRow({ g, name, pairing, manage }: {
           </button>
         )}
       </div>
-      {ticket && !link && <PairCommand key={ticket.code} ticket={ticket} name={name} brand={brand} />}
+      {ticket && !link && <PairCommand key={ticket.code} ticket={ticket} name={name} brand={brand} feishu={g.platform === "feishu"} />}
     </div>
   );
 }

@@ -662,10 +662,12 @@ type Config struct {
 
 // Plugin manages UI-configured IM gateways and exposes:
 //
-//	GET    /api/im/config               → {platforms, gateways}
-//	POST   /api/im/config/verify Check  check credentials (nothing saved)
-//	PUT    /api/im/config/{id}  Input   create / update (tokens write-only)
-//	DELETE /api/im/config/{id}          remove (and its tokens)
+//	GET    /api/im/config                      → {platforms, gateways}
+//	POST   /api/im/config/chats   Check        list bot groups
+//	POST   /api/im/config/members MemberQuery  list group members
+//	POST   /api/im/config/verify  Check        check credentials (nothing saved)
+//	PUT    /api/im/config/{id}    Input        create / update (tokens write-only)
+//	DELETE /api/im/config/{id}                 remove (and its tokens)
 var Plugin = kernel.Register(kernel.Spec{
 	Name:        "@crewbase/im-config",
 	Inject:      []string{gateway.ServiceKey, credentials.ServiceKey},
@@ -716,6 +718,14 @@ var Plugin = kernel.Register(kernel.Spec{
 					return nil, err
 				}
 				return gateway.ClientResult(s.Chats(ctx, in))
+			}})
+		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/im/config/members",
+			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+				var in MemberQuery
+				if err := r.Decode(&in); err != nil {
+					return nil, err
+				}
+				return gateway.ClientResult(s.Members(ctx, in))
 			}})
 		g.Handle(c, gateway.Route{Method: "PUT", Path: "/api/im/config/{id}",
 			Handle: func(_ context.Context, r *gateway.Request) (any, error) {

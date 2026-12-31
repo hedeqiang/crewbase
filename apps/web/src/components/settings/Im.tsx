@@ -1,11 +1,12 @@
 import { PairRow, usePairing } from "./ImPairing";
 import { ChatModePicker, DestinationPicker } from "./ImChatMode";
-import { hasPrivateChat, matchingOpenId, notificationTarget, validGroupId, type ChatMode, type Destination } from "./imGroups";
+import { groupAccessPatch, groupIds, groupMembers, hasPrivateChat, matchingOpenId, notificationTarget, perGroup, splitMemberIds, unrestricted, validGroupId, type ChatMode, type Destination } from "./imGroups";
 import { BotAvatar, FeishuBot, FirstGroupPicker, type BotHeader } from "./ImBotGroups";
+import { ImMemberPicker } from "./ImMemberPicker";
 import { Switch } from "./Switch";
 import { Skeleton } from "../Skeleton";
 import { Check, ChevronDown, ChevronUp, ExternalLink, KeyRound, Loader2, MessagesSquare, MoreHorizontal, Pause, Pencil, Play, Plus, Send, Sparkles, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { API, type ImGateway, type ImPlatform, type ImRegion, type LarkAuthInfo, teamOf } from "../../api";
 import { getLang, t, type Key, uiLocale } from "../../i18n";
 import { isComposing } from "../../ime";
@@ -46,15 +47,24 @@ type Load = { platforms: ImPlatform[]; gateways: ImGateway[] };
 export function Im() {
   const [data, setData] = useState<Load | null>(null);
   const [err, setErr] = useState("");
-  const [dlg, setDlg] = useState<{ p: ImPlatform; g?: ImGateway; enablePrivate?: boolean } | null>(null);
+  const [dlg, setDlg] = useState<{ p: ImPlatform; g?: ImGateway; mainName?: string; enablePrivate?: boolean } | null>(null);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
 
-  const load = async () => {
+  // A slow status poll must not roll back a newer permission change.
+  const revision = useRef(0);
+  const load = async (updated?: ImGateway) => {
+    const request = ++revision.current;
+    if (updated) {
+      setData((prev) => prev && { ...prev, gateways: prev.gateways.map((g) => g.id === updated.id ? updated : g) });
+      return;
+    }
     try {
-      setData(await API.imConfig());
+      const config = await API.imConfig();
+      if (request !== revision.current) return;
+      setData(config);
       setErr("");
     } catch (e) {
-      setErr(errStatus(e) === 404 ? t("dev.old") : errMsg(e));
+      if (request === revision.current) setErr(errStatus(e) === 404 ? t("dev.old") : errMsg(e));
     }
   };
   useEffect(() => {
@@ -113,7 +123,7 @@ export function Im() {
                 pairing={pairing}
                 open={mine.length > 0 && !closed[p.id]}
                 onToggle={() => setClosed({ ...closed, [p.id]: !closed[p.id] })}
-                onConnect={(g) => setDlg({ p, g })}
+                onConnect={(g, mainName) => setDlg({ p, g, mainName })}
                 onChanged={load}
               />
             );
@@ -133,6 +143,7 @@ export function Im() {
         <ConnectDialog
           p={dlg.p}
           g={dlg.g}
+          mainName={dlg.mainName}
           enablePrivate={dlg.enablePrivate}
           gateways={gateways}
           onClose={() => setDlg(null)}
@@ -178,15 +189,13 @@ function PlatformCard({
   pairing: ReturnType<typeof usePairing>;
   open: boolean;
   onToggle: () => void;
-  onConnect: (g?: ImGateway) => void;
-  onChanged: () => Promise<void>;
+  onConnect: (g?: ImGateway, mainName?: string) => void;
+  onChanged: (updated?: ImGateway) => Promise<void>;
 }) {
-  const [editor, setEditor] = useState<{ bot: string; chat: string } | null>(null);
   const st = platformStatus(p, list);
   const connected = list.length > 0;
   const bots = connected && p.id === "feishu";
   const act = () => {
-    setEditor(null);
     if (connected) onToggle();
     else onConnect();
   };
@@ -215,15 +224,17 @@ function PlatformCard({
       {open && (
         <div className="tbody">
           <div className="tlist">
-            {list.map((g) => {
-              const row = { p, g, onEdit: () => onConnect(g), onChanged };
+            {list.map((g, index) => {
+              const row = { p, g, onEdit: (name?: string) => onConnect(g, name), onChanged };
+              const compact = g.chatMode === "both" && pairing.ticket?.gateway !== g.id && (g.privateLink || g.canPair);
               return p.id === "feishu" ? (
-                <FeishuBot key={[g.id, g.region, g.appId, g.chatMode].join("/")} g={g} placeholder={channelPh(p)} onChanged={onChanged}
-                  editing={editor?.bot === g.id ? editor.chat : null}
-                  onEdit={(chat) => setEditor((prev) => chat !== null ? { bot: g.id, chat } : prev?.bot === g.id ? null : prev)}>
+                <FeishuBot key={[g.id, g.region, g.appId, g.chatMode].join("/")} g={g} placeholder={channelPh(p)}
+                  initiallyOpen={index === 0 && g.enabled && g.hasToken} onChanged={onChanged}>
                   {(bot) => <>
-                    <GatewayRow {...row} bot={bot} />
-                    {hasPrivateChat(g) && <PairRow g={g} name={bot.name} pairing={pairing} />}
+                    <GatewayRow {...row} bot={bot}>
+                      {compact && <PairRow g={g} name={bot.name} pairing={pairing} compact />}
+                    </GatewayRow>
+                    {!compact && hasPrivateChat(g) && <PairRow g={g} name={bot.name} pairing={pairing} />}
                   </>}
                 </FeishuBot>
               ) : <GatewayRow key={g.id} {...row} />;
@@ -241,7 +252,7 @@ function PlatformCard({
   );
 }
 
-function GatewayRow({ p, g, bot, onEdit, onChanged }: { p: ImPlatform; g: ImGateway; bot?: BotHeader; onEdit: () => void; onChanged: () => Promise<void> }) {
+function GatewayRow({ p, g, bot, onEdit, onChanged, children }: { children?: ReactNode; p: ImPlatform; g: ImGateway; bot?: BotHeader; onEdit: (name?: string) => void; onChanged: () => Promise<void> }) {
   const botName = bot?.name;
   const more = useMenu();
   const [busy, setBusy] = useState(false);
@@ -269,7 +280,7 @@ function GatewayRow({ p, g, bot, onEdit, onChanged }: { p: ImPlatform; g: ImGate
   const state = !g.enabled ? t("imx.paused") : g.error ? t("imx.st.error", { error: errText(g.error) }) : g.connected ? t("imx.live") : t("imx.st.connecting");
   const meta = [
     g.chatMode && t(g.chatMode === "private" ? "imx.modePrivate" : g.chatMode === "both" ? "imx.modeBoth" : "imx.modeGroups"),
-    !g.briefOnly && g.notifyTarget && t(g.notifyTarget === "private" ? "imx.notifyPrivate" : g.notifyTarget === "group" ? "imx.notifyGroup" : "imx.notifyOff"),
+    !g.briefOnly && g.notifyTarget && !(bot && g.notifyTarget === "group") && t(g.notifyTarget === "private" ? "imx.notifyPrivate" : g.notifyTarget === "group" ? "imx.notifyGroup" : "imx.notifyOff"),
     ...(g.chatMode === "private" ? [] : [
       teams.length > 1 ? (team ? t("imx.inTeam", { team }) : t("imx.anyTeam")) : "",
       bot ? t("imx.botGroups", { n: bot.count }) : t("imx.allowN", { n: g.allowUsers.length }),
@@ -332,11 +343,15 @@ function GatewayRow({ p, g, bot, onEdit, onChanged }: { p: ImPlatform; g: ImGate
           </span>
         ))}
       </span>
+      {children}
+      {bot && <button className="btn sm ghost im-settings" type="button" disabled={bot.busy} onClick={() => onEdit(bot.mainName)} aria-label={t("imx.editBot")} title={t("imx.editBot")}>
+        <Pencil size={14} /><span>{t("imx.editBot")}</span>
+      </button>}
       <button className="ix" type="button" ref={more.ref} disabled={bot?.busy} aria-label={botName ? botName + " · " + t("rm.more") : t("rm.more")} title={t("rm.more")} onClick={more.toggle}>
         <MoreHorizontal size={15} />
       </button>
       <Popover anchor={more.anchor} open={more.open} onClose={more.close} width={200} align="end">
-        <button
+        {!bot && <button
           className="mi"
           type="button"
           onClick={() => {
@@ -345,8 +360,8 @@ function GatewayRow({ p, g, bot, onEdit, onChanged }: { p: ImPlatform; g: ImGate
           }}
         >
           <Pencil size={15} />
-          <span className="g">{t(botName ? "imx.editBot" : "imx.edit")}</span>
-        </button>
+          <span className="g">{t("imx.edit")}</span>
+        </button>}
         {!g.briefOnly && g.notifyTarget !== "off" && <button className="mi" type="button"
           disabled={!g.running || (g.notifyTarget === "private" && !g.privateLink)} onClick={() => void test()}>
           <Send size={15} />
@@ -382,7 +397,21 @@ function newId(p: ImPlatform, region: string | undefined, taken: string[]) {
 const BOT_STEPS = ["imx.modeStep", "imx.step2", "imx.accessStep"] as const;
 const STEPS = ["imx.step1", "imx.step2", "imx.step3"] as const;
 
-function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p: ImPlatform; g?: ImGateway; enablePrivate?: boolean; gateways: ImGateway[]; onClose: () => void; onSaved: () => void }) {
+function parseGroupRules(text: string) {
+  const rules: Record<string, string[]> = Object.create(null);
+  for (const line of text.split("\n").filter((s) => s.trim())) {
+    const [chat, ids, extra] = line.split("=").map((s) => s.trim());
+    if (!chat || ids === undefined || extra !== undefined || chat in rules) return null;
+    rules[chat] = splitMemberIds(ids);
+  }
+  return rules;
+}
+
+function formatGroupRules(rules: Record<string, string[]>) {
+  return Object.entries(rules).map(([chat, ids]) => chat + "=" + ids.join(", ")).join("\n");
+}
+
+function ConnectDialog({ p, g, mainName, gateways, enablePrivate, onClose, onSaved }: { p: ImPlatform; g?: ImGateway; mainName?: string; enablePrivate?: boolean; gateways: ImGateway[]; onClose: () => void; onSaved: () => void }) {
   const editing = !!g;
   const editingBot = editing && p.id === "feishu";
   const agents = useStore((s) => s.agents);
@@ -402,7 +431,7 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
   const [users, setUsers] = useState((g?.allowUsers ?? []).join(", "));
   const [chats, setChats] = useState<string | null>(null);
   const [members, setMembers] = useState<string | null>(null);
-  const [approvers, setApprovers] = useState((g?.approvers ?? g?.allowUsers ?? []).join(", "));
+  const [approvers, setApprovers] = useState<string[]>(g?.approvers ?? g?.allowUsers ?? []);
   const [briefOnly, setBriefOnly] = useState(g?.briefOnly ?? false);
   const [teamId, setTeamId] = useState(g?.team ?? "");
   const [listen, setListen] = useState(g?.listen?.agent ?? "");
@@ -452,6 +481,34 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
   const appChanged = !!g && (regionChanged || appId.trim() !== g.appId);
   const chatList = chats ?? (g?.allowChats?.length || (!mode && g) ? g.allowChats?.join(", ") ?? "" : channel);
 
+  const query = { id: g?.id, platform: p.id, region, appId: appId.trim() || undefined, botToken: bot.trim() || undefined };
+  const chatUsers = members === null ? g?.chatUsers : parseGroupRules(members);
+  const allowed = splitMemberIds(users);
+  const draft = g?.channel && p.id === "feishu" ? { ...g, allowUsers: allowed, chatUsers: chatUsers ?? undefined } : undefined;
+  const scoped = draft && (perGroup(draft) || (!unrestricted(draft) && groupIds(draft).length > 1));
+  const selected = scoped ? groupMembers(draft, channel) : allowed;
+  const selectMembers = (next: string[], approvals?: string[]) => {
+    if (scoped) {
+      const patch = groupAccessPatch(draft, channel, next);
+      // Don't persist a newly selected ID if it was unchecked again before saving.
+      const keep = new Set([...(g?.allowUsers ?? []), ...Object.values(patch.chatUsers ?? {}).flat()]);
+      setUsers((patch.allowUsers ?? allowed).filter((id) => keep.has(id) || !selected.includes(id)).join(", "));
+      if (patch.chatUsers) setMembers(formatGroupRules(patch.chatUsers));
+    } else {
+      setUsers(next.join(", "));
+    }
+    setApprovers(approvals ?? approvers.filter((id) => selected.includes(id) && next.includes(id)));
+  };
+  const changeGroup = (id: string) => {
+    if (id.trim() !== channel.trim()) {
+      setUsers("");
+      setApprovers([]);
+      setMembers(null);
+      setChats(null);
+    }
+    setChannel(id);
+  };
+
   const verify = async () => {
     setCheck({ busy: true });
     try {
@@ -471,12 +528,7 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
     setErr("");
     try {
       const id = g?.id ?? newId(p, region, gateways.map((x) => x.id));
-      const chatUsers: Record<string, string[]> = Object.create(null);
-      for (const line of (privateOnly ? "" : members ?? "").split("\n").filter((s) => s.trim())) {
-        const [chat, ids, extra] = line.split("=").map((s) => s.trim());
-        if (!chat || ids === undefined || extra !== undefined || chat in chatUsers) throw new Error(t("imx.membersHint"));
-        chatUsers[chat] = [ids];
-      }
+      if (!privateOnly && chatUsers === null) throw new Error(t("imx.membersHint"));
       let botName = check?.bot;
       if (mode && !botName && (!g?.botName || appChanged || bot.trim())) {
         // Name lookup needs no group directory permission. Offline setups
@@ -495,11 +547,11 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
         botName,
         channel: privateOnly ? "" : channel.trim(),
         ...(privateOnly ? {} : {
-          allowUsers: [users],
+          allowUsers: p.id === "feishu" ? allowed : [users],
           ...(p.id === "feishu" ? {
             ...(!g?.channel || chats !== null || (mode && !g.allowChats?.length) ? { allowChats: [chatList] } : {}),
             ...(members !== null ? { chatUsers } : {}),
-            ...(g && approvers === (g.approvers ?? g.allowUsers ?? []).join(", ") ? {} : { approvers: [approvers] }),
+            ...(g && approvers === (g.approvers ?? g.allowUsers) && users === g.allowUsers.join(", ") ? {} : { approvers }),
             ...(g?.briefOnly && mode === "both" ? { primaryGroups: [] } : {}),
             briefOnly: mode === "both" ? false : briefOnly,
           } : {}),
@@ -524,21 +576,10 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
     setCheck(null);
   };
 
-  const mergeOpenId = (openId: string) => {
-    const id = openId.trim();
-    if (!id) return false;
-    const list = users
-      .split(/[\s,，]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (list.includes(id)) return false;
-    setUsers([...list, id].join(", "));
-    return true;
-  };
-
   const reuseLark = () => {
     if (!larkAuth?.appId) return;
     const nextRegion = larkAuth.brand === "lark" ? "intl" : "cn";
+    if (!g?.channel && (nextRegion !== region || appId !== larkAuth.appId)) changeGroup("");
     setRegion(nextRegion);
     setAppId(larkAuth.appId);
     setCheck(null);
@@ -568,7 +609,6 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
   );
   const feishuCredsUrl = p.id === "feishu" && appId.trim() ? `${(r?.domain ?? "https://open.feishu.cn").replace(/\/+$/, "")}/app/${encodeURIComponent(appId.trim())}/baseinfo` : "";
   const openId = matchingOpenId(larkAuth, appId, region);
-  const canQuickFillOpenId = openId && !users.split(/[\s,，]+/).includes(openId);
   const changeMode = (value: ChatMode) => {
     setMode(value);
     setErr("");
@@ -581,6 +621,7 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
   const regionPicker = !!p.regions?.length && step < 2 && (
     <label className="im-edition">
       <select value={region} aria-label={t("imx.region")} onChange={(e) => {
+        if (!g?.channel) changeGroup("");
         setRegion(e.target.value);
         setCheck(null);
         setReusedFromLark(false);
@@ -606,7 +647,7 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
             <X size={15} />
           </button>
         </div>
-        <div className="mbd">
+        <div className="mbd" key={step}>
           {!editingBot && <ol className="imsteps">
             {(p.id === "feishu" ? BOT_STEPS : STEPS).map((k, i) => (
               <li key={k} className={i === step ? "on" : i < step ? "done" : ""}>
@@ -652,7 +693,7 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
                   <label className="fl" htmlFor="im-appid">
                     App ID
                   </label>
-                  <input id="im-appid" ref={first} className="fi sm mono" value={appId} placeholder="cli_…" autoComplete="off" onChange={credChange(setAppId)} />
+                  <input id="im-appid" ref={first} className="fi sm mono" value={appId} placeholder="cli_…" autoComplete="off" onChange={credChange((id) => { if (!g?.channel && id.trim() !== appId.trim()) changeGroup(""); setAppId(id); })} />
                 </>
               )}
               <div className="imlabelrow">
@@ -741,15 +782,15 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
                   <div className="im-notify">
                     {!mode && <span className="small muted">{brand} · {appId}</span>}
                     <span className="fl">{t(target === "group" && !briefOnly ? "imx.notifyGroup" : "imx.mainGroup")}</span>
-                    <span className="mono imch">{channel}</span>
+                    <span className="imch" title={channel}>{(!appChanged && mainName) || channel}</span>
                     <span className="small muted">{t("imx.manageGroupsHint")}</span>
                   </div>
                 ) : (
                   <FirstGroupPicker
                     mainOnly={briefOnly || target !== "group"}
-                    query={{ id: g?.id, platform: p.id, region, appId: appId.trim() || undefined, botToken: bot.trim() || undefined }}
+                    query={query}
                     value={channel}
-                    onChange={setChannel}
+                    onChange={changeGroup}
                     placeholder={channelPh(p)}
                   />
                 )
@@ -764,37 +805,36 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
               )}
 
               {invalidGroup && <div className="ferr">{t("imx.invalidGroup")}</div>}
-              <div className="imlabelrow">
-                <label className="fl" htmlFor="im-users">
-                  {t(mode ? "imx.groupUsers" : "imx.users")}
-                </label>
-                {canQuickFillOpenId && (
-                  <button type="button" className="linkbtn small" onClick={() => mergeOpenId(openId)}>
-                    {t("imx.useMyOpenId")}
-                  </button>
-                )}
-              </div>
-              <input id="im-users" className="fi sm mono" value={users} placeholder={t("imx.usersPh")} onChange={(e) => setUsers(e.target.value)} />
-              <div className="small muted imhint">{t(mode ? "imx.groupUsersHint" : "imx.usersHint")}</div>
-
-              {p.id === "feishu" && <>
+              {p.id !== "feishu" ? <>
+                <label className="fl" htmlFor="im-users">{t("imx.users")}</label>
+                <input id="im-users" className="fi sm mono" value={users} placeholder={t("imx.usersPh")} onChange={(e) => setUsers(e.target.value)} />
+                <div className="small muted imhint">{t("imx.usersHint")}</div>
+              </> : <>
+                {chatUsers === null ? <span className="small errt">{t("imx.membersHint")}</span> :
+                  <ImMemberPicker query={query} chatId={channel.trim()} mine={openId}
+                    value={selected} onChange={selectMembers} known={g?.allowUsers}
+                    title={t(scoped ? "imx.mainAccess" : "imx.groupUsers")}
+                    hint={t(scoped ? "imx.mainAccessHint" : draft && unrestricted(draft) ? "imx.globalAccessHint" : "imx.groupUsersHint")}
+                    approvers={!briefOnly && target === "group" && approvals ? approvers.filter((id) => selected.includes(id)) : undefined} />}
                 <details className="im-extended">
                   <summary>{t("imx.advancedScope")}</summary>
                   <label className="fl" htmlFor="im-chats">{t("imx.chats")}</label>
                   <input id="im-chats" className="fi sm mono" value={chatList} onChange={(e) => setChats(e.target.value)} />
                   <div className="small muted imhint">{t(mode ? "imx.explicitScopeHint" : "imx.openScopeHint")}</div>
+                  <label className="fl" htmlFor="im-allowed">{t("imx.botAllowList")}</label>
+                  <input id="im-allowed" className="fi sm mono" value={users} onChange={(e) => {
+                    setUsers(e.target.value);
+                    const ids = splitMemberIds(e.target.value);
+                    setApprovers(approvers.filter((id) => ids.includes(id)));
+                  }} />
                   <label className="fl" htmlFor="im-members">{t("imx.members")}</label>
-                  <textarea id="im-members" className="fi sm mono" rows={2} value={members ?? Object.entries(g?.chatUsers ?? {}).map(([chat, ids]) => chat + "=" + ids.join(", ")).join("\n")} onChange={(e) => setMembers(e.target.value)} />
+                  <textarea id="im-members" className="fi sm mono" rows={2} value={members ?? formatGroupRules(g?.chatUsers ?? {})} onChange={(e) => setMembers(e.target.value)} />
                   <div className="small muted imhint">{t("imx.membersHint")}</div>
                 </details>
                 {mode !== "both" && <label className="imtg">
                   <span className="g"><b>{t("imx.briefOnly")}</b><span>{t("imx.briefOnlyHint")}</span></span>
                   <Switch checked={briefOnly} aria-label={t("imx.briefOnly")} onToggle={() => { setBriefOnly(!briefOnly); if (!briefOnly) { setRelay(true); setApprovals(false); } }} />
                 </label>}
-                {!briefOnly && target === "group" && approvals && <>
-                  <label className="fl" htmlFor="im-approvers">{t("imx.approvers")}</label>
-                  <input id="im-approvers" className="fi sm mono" value={approvers} onChange={(e) => setApprovers(e.target.value)} />
-                </>}
               </>}
 
               <label className="fl" htmlFor="im-default">
@@ -885,32 +925,32 @@ function ConnectDialog({ p, g, gateways, enablePrivate, onClose, onSaved }: { p:
                 </label>
               </div>
               </>}
-              {err && <div className="ferr">{err}</div>}
               <button type="submit" hidden />
             </form>
           )}
 
-          <div className="mft">
-            {step > (editingBot ? 1 : 0) && (
-              <button className="btn" type="button" onClick={() => setStep(step - 1)}>
-                {editingBot ? <><KeyRound size={14} />{t("imx.botCredentials")}</> : t("imx.back")}
-              </button>
-            )}
-            <span className="sp" />
-            <button className="btn" type="button" onClick={onClose}>
-              {t("common.cancel")}
+        </div>
+        {err && <div className="ferr" role="alert">{err}</div>}
+        <div className="mft">
+          {step > (editingBot ? 1 : 0) && (
+            <button className="btn" type="button" onClick={() => setStep(step - 1)}>
+              {editingBot ? <><KeyRound size={14} />{t("imx.botCredentials")}</> : t("imx.back")}
             </button>
-            {step < 2 ? (
-              <button className="btn pri" type="button" disabled={!canNext} onClick={() => setStep(step + 1)}>
-                {editingBot ? t("imx.editBot") : step === 0 ? t("imx.haveBot") : t("imx.next")}
-              </button>
-            ) : (
-              <button className="btn pri" type="button" disabled={!canSave || check?.busy} onClick={() => void save()}>
-                {busy && <Loader2 size={13} className="spin" />}
-                {editing ? t("common.save") : t("imx.save")}
-              </button>
-            )}
-          </div>
+          )}
+          <span className="sp" />
+          <button className="btn" type="button" onClick={onClose}>
+            {t("common.cancel")}
+          </button>
+          {step < 2 ? (
+            <button className="btn pri" type="button" disabled={!canNext} onClick={() => setStep(step + 1)}>
+              {editingBot ? t("imx.editBot") : step === 0 ? t("imx.haveBot") : t("imx.next")}
+            </button>
+          ) : (
+            <button className="btn pri" type="button" disabled={!canSave || check?.busy} onClick={() => void save()}>
+              {busy && <Loader2 size={13} className="spin" />}
+              {editing ? t("common.save") : t("imx.save")}
+            </button>
+          )}
         </div>
       </Dialog>
     </>

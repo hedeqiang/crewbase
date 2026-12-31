@@ -25,6 +25,8 @@ export { type GitCheck, type GitComment, type GitCommentInput, type GitCommit, t
 export { type AddonUpdate, type AddonUpdates, type AgentDocsStatus, type BoardView, type DeviceView, type DocPageCard, type Followup, type ImGateway, type ImPlatform, type ImRegion, type MemberView, type PairingCode, type ProxyCheck, type ProxyFound, type ProxyInput, type ProxySettings, type ProxyType, type RelayStatus, type TailscaleStatus, type TaskView, type WhDelivery, type WhEndpoint, type WhEndpointInput, type WhSettings, type WhSubscription, type WhTarget, type Working } from "./api/admin";
 
 
+type ImDirectoryQuery = { platform?: string; region?: string; appId?: string; botToken?: string; id?: string };
+
 export const API = {
   steer: (agent: string, input: string) => api<AgentView>("POST", `/api/agents/${enc(agent)}/queue/${enc(input)}/steer`),
   addonUpdates: () => api<AddonUpdates>("GET", "/api/addons/updates"),
@@ -137,8 +139,10 @@ export const API = {
   testIm: (id: string) => api<{ ok: boolean; error?: string }>("POST", `/api/im/${enc(id)}/test`),
   verifyIm: (b: { platform?: string; region?: string; appId?: string; botToken?: string; appToken?: string; id?: string }) =>
     api<{ ok: boolean; bot?: string; error?: string }>("POST", "/api/im/config/verify", b),
-  imChats: (b: { platform?: string; region?: string; appId?: string; botToken?: string; id?: string }) =>
+  imChats: (b: ImDirectoryQuery) =>
     api<{ bot?: string; chats: { id: string; name: string; description?: string; external?: boolean }[]; hint?: "permission" | "empty" | "unsupported" }>("POST", "/api/im/config/chats", b),
+  imMembers: (b: ImDirectoryQuery & { chatId: string; pageToken?: string }, signal?: AbortSignal) =>
+    api<{ members: { id: string; name: string }[]; nextPageToken?: string; hint?: "permission" | "limited" | "unsupported" }>("POST", "/api/im/config/members", b, signal),
   health: () => api<{ ok: boolean }>("GET", "/api/health"),
   pair: (b: { code: string; name: string; platform: string }) => api<{ token: string; device: DeviceView }>("POST", "/api/pair", b),
   whoami: () => api<{ tier: string; device?: DeviceView }>("GET", "/api/whoami"),

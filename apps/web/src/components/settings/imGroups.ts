@@ -43,6 +43,30 @@ export function groupPatch(g: ImGateway, id: string, members: string[] | null) {
   return patch;
 }
 
+// A newly selected open_id must pass both the bot and group checks. Keep
+// dormant grants in other groups and inherited approval rights from becoming
+// active as a side effect of adding a member to this group.
+export function groupAccessPatch(g: ImGateway, id: string, selected: string[]): Partial<ImGateway> {
+  const members = [...new Set(selected)];
+  const existing = new Set(g.allowUsers);
+  const added = new Set(members.filter((user) => !existing.has(user)));
+  const inherit = !perGroup(g) && !added.size && members.length === existing.size;
+  const patch = groupPatch(g, id, inherit ? null : members);
+  if (!added.size || !patch.chatUsers) return patch;
+  for (const [chat, users] of Object.entries(patch.chatUsers)) {
+    patch.chatUsers[chat] = chat === id ? members : users.filter((user) => !added.has(user));
+  }
+  return {
+    ...patch,
+    allowUsers: [...g.allowUsers, ...added],
+    approvers: (g.approvers ?? g.allowUsers).filter((user) => !added.has(user)),
+  };
+}
+
+export function splitMemberIds(text: string): string[] {
+  return [...new Set(text.split(/[\s,，]+/).filter(Boolean))];
+}
+
 export function removeGroupPatch(g: ImGateway, id: string) {
   if (id === g.channel || !groupIds(g).includes(id)) throw new Error("Invalid group removal");
   const patch: Pick<ImGateway, "allowChats" | "chatUsers" | "primaryGroups"> = {
@@ -75,4 +99,18 @@ export function notificationTarget(mode: ChatMode | undefined, value?: Destinati
 // The CLI's open_id belongs to a single app on a single platform.
 export function matchingOpenId(auth: LarkAuthInfo | null, appId: string, region?: string) {
   return auth?.appId && auth.appId === appId.trim() && (auth.brand === "lark" ? "intl" : "cn") === region ? auth.openId : undefined;
+}
+
+export type MemberRole = "none" | "chat" | "approve";
+
+// A single role change is one write. Never grant approval by adding a
+// member or leave approval behind after revoking their chat permission.
+export function changeMemberRole(users: string[], approvers: string[] | undefined, id: string, role: MemberRole) {
+  const next = new Set(users);
+  const approvals = new Set(approvers);
+  if (role === "none") next.delete(id);
+  else next.add(id);
+  if (role === "approve") approvals.add(id);
+  else approvals.delete(id);
+  return { users: [...next], approvers: approvers && [...approvals].filter((user) => next.has(user)) };
 }
