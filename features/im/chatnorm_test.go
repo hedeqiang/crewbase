@@ -34,7 +34,14 @@ func TestChatNormOnlyForChatTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, g := start(t, e, map[string]any{"relayReplies": true})
+	f := imtest.NewFake()
+	if _, err := e.Host.Load(imtest.Plugin("feishu", f), kernel.LoadOptions{Config: map[string]any{
+		"channel": "C1", "allowUsers": []string{"u-ada"}, "relayReplies": true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	f.Events(t)
+	g := kernel.Use[*im.Gateway](e.Host.Root(), im.ServicePrefix+"feishu")
 	ad, _ := kernel.Use[*llm.Registry](e.Host.Root(), llm.ServiceKey).Get("m")
 	m := ad.(*mock.Adapter)
 	kernel.Use[*prompt.Assembler](e.Host.Root(), prompt.ServiceKey).Register(e.Host.Root(), prompt.Static("working-memory", 22, "desktop-only-test"))
@@ -44,8 +51,14 @@ func TestChatNormOnlyForChatTurns(t *testing.T) {
 	if !agentloop.WaitIdle(a, 3*time.Second) {
 		t.Fatal("timed out")
 	}
-	if sys := m.Requests()[0].System; !strings.Contains(sys, "team chat (fake)") || !strings.Contains(sys, "about 100 words") {
-		t.Fatalf("chat turn without the chat norm:\n%s", sys)
+	sys := m.Requests()[0].System
+	if !strings.Contains(sys, "team chat (Feishu / Lark)") || !strings.Contains(sys, "tables") || !strings.Contains(sys, "workspace paths") {
+		t.Fatalf("missing chat capabilities:\n%s", sys)
+	}
+	for _, rule := range []string{"100 words", "no headings", "give its path"} {
+		if strings.Contains(sys, rule) {
+			t.Errorf("chat still prescribes %q", rule)
+		}
 	}
 
 	for _, in := range []im.Inbound{

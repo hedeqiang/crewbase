@@ -222,6 +222,30 @@ func TestAPI(t *testing.T) {
 	}
 }
 
+func TestSplitTableReply(t *testing.T) {
+	header := "| 渠道 | 金额 (U) |\n| --- | ---: |\n"
+	rows := "| 甲 | 1.20 |\n| 乙 | 2.30 |\n| 丙 | 4.56 |\n"
+	// A compact table fits on the next page, including its header.
+	parts := im.SplitReply(strings.Repeat("简", 34)+"\n"+header+rows, 85, 4)
+	if len(parts) != 2 || strings.Contains(parts[0], "|") || !strings.HasPrefix(parts[1], header+strings.TrimSpace(rows)) {
+		t.Fatalf("split a short table: %q", parts)
+	}
+	// A longer table continues with its original header, without dropping
+	// or duplicating any data. Page numbers stay outside the table.
+	parts = im.SplitReply(header+strings.Repeat(rows, 5), 100, 6)
+	var got strings.Builder
+	for _, p := range parts {
+		body, _, ok := strings.Cut(p, "\n\n（")
+		if !ok || !strings.HasPrefix(body, header) || !strings.HasSuffix(body, "|") || utf8.RuneCountInString(body) > 100 {
+			t.Fatalf("broken table part: %q", p)
+		}
+		got.WriteString(strings.TrimPrefix(body, header) + "\n")
+	}
+	if got.String() != strings.Repeat(rows, 5) {
+		t.Fatalf("changed data: %q", got.String())
+	}
+}
+
 func TestSplitReply(t *testing.T) {
 	if p := im.SplitReply("短消息", 100, 4); len(p) != 1 || p[0] != "短消息" {
 		t.Fatalf("%q", p)

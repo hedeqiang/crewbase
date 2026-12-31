@@ -348,7 +348,7 @@ func messageContent(m im.Message) (string, string) {
 		// Both plain messages and Markdown interpret <at user_id="all">.
 		// Keep model-generated or quoted mentions literal.
 		tag = "text"
-	} else if !markdownSyntax.MatchString(text) {
+	} else if !markdownSyntax.MatchString(text) && len(textutil.MarkdownTables(text)) == 0 {
 		body, _ := json.Marshal(map[string]string{"text": text})
 		return "text", string(body)
 	}

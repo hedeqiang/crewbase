@@ -224,6 +224,9 @@ func TestCatalogGuidanceAndSemanticRecall(t *testing.T) {
 	if !strings.Contains(prompt, "ds_list_targets") || !strings.Contains(prompt, "all_scopes") || strings.Contains(prompt, "hidden") {
 		t.Fatal("missing discovery instructions or unfiltered prompt")
 	}
+	if !strings.Contains(prompt, "desktop") || !strings.Contains(prompt, "IM") || strings.Contains(prompt, "unless the user explicitly asks for a Markdown table") {
+		t.Fatal("data presentation guidance must distinguish desktop results from IM replies")
+	}
 	hit := SearchSchema(ds.DataSourceConfig, nil, "流水", 8)
 	if len(hit.Verified) > 0 || len(hit.Glossary) > 0 {
 		t.Fatal("hidden sources recalled")

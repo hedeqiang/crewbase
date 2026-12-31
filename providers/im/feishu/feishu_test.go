@@ -325,6 +325,8 @@ func TestFeishuNativeRichReplies(t *testing.T) {
 	for _, tc := range []struct{ body, tag string }{
 		{"**状态**\n- [链接](https://example.com)\n- `code`", "md"},
 		{"| 时间 | 数量 |\n| --- | --- |\n| 今日 | 42 |", "md"},
+		{"今天有 2 笔处理中。\n\n渠道 | 笔数\n:--- | ---:\n甲 | 2\n\n截至 17:35", "md"},
+		{"**充值**\n\n| 渠道 | 笔数 |\n| --- | ---: |\n| 甲 | 58 |\n\n**提现**\n\n| 渠道 | 金额 (U) |\n| --- | ---: |\n| 乙 | 42 |\n\n- 有 2 笔处理中", "md"},
 		{`引用 <at user_id="all">所有人</at>`, "text"},
 	} {
 		api := &fakeMediaAPI{}
@@ -358,14 +360,15 @@ func TestFeishuNativeLongReply(t *testing.T) {
 	if !ok {
 		t.Fatal("expected queued message")
 	}
-	body := strings.Repeat("长", im.MaxRelay+10)
+	body := strings.Repeat("长", im.MaxRelay*im.MaxRelayParts+10)
+	wantParts := im.MaxRelayParts + 1
 	e.EndTurn(a, q, body)
-	imtest.Eventually(t, func() bool { _, r, _ := api.snap(); return len(r) >= 2 })
+	imtest.Eventually(t, func() bool { _, r, _ := api.snap(); return len(r) >= wantParts })
 	created, replies, patches := api.snap()
-	if len(created)+len(patches) != 0 || len(replies) != 2 {
+	if len(created)+len(patches) != 0 || len(replies) != wantParts {
 		t.Fatalf("creates=%d replies=%d patches=%d", len(created), len(replies), len(patches))
 	}
-	for i, part := range im.SplitReply(body, im.MaxRelay, im.MaxRelayParts) {
+	for i, part := range im.SplitReply(body, im.MaxRelay, 0) {
 		want, _ := json.Marshal(map[string]string{"text": part})
 		if replies[i] != [2]string{in.MessageID, string(want)} {
 			t.Fatalf("part %d was not a native text reply to the original message", i+1)
