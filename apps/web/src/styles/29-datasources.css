@@ -49,7 +49,7 @@
 
 /* Studio Header */
 
-.ds-head { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 14px 20px 12px; border-bottom: 1px solid var(--border); }
+.ds-head { flex: none; display: flex; flex-direction: column; }
 
 .ds-head-top { display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap; }
 
@@ -395,13 +395,11 @@
   .ds-empty { padding: 24px 16px; }
   .ds-quickstart { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); margin-top: 8px; }
   .ds-qcard { padding: 12px; }
-  .ds-head { padding: 12px 14px 10px; }
   .ds-head-acts { flex: 1 1 100%; gap: 3px; }
   .ds-head-acts .btn { padding-inline: 6px; }
   .ds-tabs { padding: 0 8px; }
   .ds-body { padding: 12px 14px 24px; }
   .ds-body.schema-mode { padding: 10px 12px 12px; }
-  .ds-main.is-playground .ds-head { padding: 7px 12px; }
   .ds-main.is-playground .ds-body { padding: 8px 10px; gap: 6px; }
 
   .ds-secbox-h { flex-wrap: wrap; }

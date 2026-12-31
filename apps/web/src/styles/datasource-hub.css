@@ -104,9 +104,12 @@
 .setwrap.spage:has(.ds-main) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .setwrap.spage:has(.ds-main) > :is(.snav, .sback) { display: none; }
 .ds-page > .ds-main { flex: 1; }
-.ds-head .dx-back { font-size: var(--fs-13); color: var(--text2); width: fit-content; gap: 3px; }
+/* With settings navigation hidden, the back row owns the window title bar. */
+.ds-main > .ds-head { --ds-gutter: 26px; gap: 7px; padding-bottom: 8px; }
+.ds-titlebar { display: flex; align-items: center; min-height: var(--tbh); padding: 0 var(--inset-r) 0 max(var(--ds-gutter), calc(var(--inset-l) + 10px)); }
+.ds-head .dx-back { font-size: var(--fs-13); color: var(--text2); min-height: 32px; gap: 3px; }
+.ds-head-top { padding-inline: var(--ds-gutter); }
 .ds-head-acts select.fi { max-width: 144px; height: 31px; }
-.ds-main > .ds-head { border: 0; gap: 13px; padding: 18px 26px 8px; }
 .ds-main .ds-head-row h2 { font-size: var(--fs-20); }
 .ds-main > .ds-tabs button[aria-selected=true] { color: var(--accent-text); }
 .ds-main.is-playground .ds-body { display: flex; flex-direction: row; gap: 0; min-height: 0; overflow: hidden; padding: 0; }
@@ -148,7 +151,8 @@
   .dx-sources { display: flex; flex-direction: row; max-height: none; border-bottom: 1px solid var(--border); border-right: none; gap: 6px; }
   .dx-sources button { flex: none; width: min(258px, 78cqi); }
   .dx-footnote { gap: 12px; }
-  .ds-main > .ds-head { gap: 8px; padding: 10px 14px; }
+  .ds-main > .ds-head { --ds-gutter: 14px; gap: 0; padding-bottom: 10px; }
+  .ds-titlebar { min-height: max(38px, var(--mygo-titlebar-height, 0px)); }
   .ds-main .ds-head-row h2 { font-size: var(--fs-16); }
   .ds-head-acts select.fi { flex: 1; }
 }

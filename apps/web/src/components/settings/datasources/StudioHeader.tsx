@@ -26,7 +26,9 @@ export function StudioHeader({ ds, list, onBack, onSwitch, onAccess, onManage }:
   const writable = ds.privilegeNote === "writable_guarded";
   return (
     <header className="ds-head">
-      <button type="button" className="dx-back" onClick={onBack}><ChevronLeft size={15} />{t("ds.title")}</button>
+      <div className="ds-titlebar drag">
+        <button type="button" className="dx-back nodrag" onClick={onBack}><ChevronLeft size={15} />{t("ds.title")}</button>
+      </div>
       <div className="ds-head-top">
         <div className="ds-head-l">
           <DriverBadge driver={ds.driver} size="lg" />
