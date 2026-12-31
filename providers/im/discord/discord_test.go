@@ -165,3 +165,27 @@ func TestUnknownDiscordChannelCannotAuthorizeMemory(t *testing.T) {
 		t.Fatal("unknown channel classified as a verified DM")
 	}
 }
+
+func TestTableReply(t *testing.T) {
+	body := "**结果**\n\n渠道 | 笔数\n:---|---:\n中文 | 甲\nABCDE | 乙\n\n**备注**"
+	embeds, _ := discord.Render(im.Message{Body: body})
+	got := embeds[0].Description
+	if got != "**结果**\n\n```\n渠道   笔数\n中文   甲\nABCDE  乙\n```\n\n**备注**" {
+		t.Fatalf("unexpected compact table: %q", got)
+	}
+	wide := "| 渠道 | 备注 |\n|---|---|\n| A | " + strings.Repeat("长", 40) + " |"
+	embeds, _ = discord.Render(im.Message{Body: wide})
+	if want := "• 渠道 A · 备注 " + strings.Repeat("长", 40); embeds[0].Description != want {
+		t.Fatalf("unexpected wide table: %q", embeds[0].Description)
+	}
+	inline := "| 表 | 字段 |\n|---|---|\n| `orders` | `updated_at` |"
+	embeds, _ = discord.Render(im.Message{Body: inline})
+	if embeds[0].Description != "• 表 `orders` · 字段 `updated_at`" {
+		t.Fatal("inline code lost its Markdown context")
+	}
+	code := "```sql\n" + body + "\n```"
+	embeds, _ = discord.Render(im.Message{Body: code})
+	if embeds[0].Description != code {
+		t.Fatal("changed fenced code")
+	}
+}

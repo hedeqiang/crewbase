@@ -39,6 +39,9 @@ type fakeBot struct {
 	badAuth int
 	offsets []int // of each getUpdates call
 	failGet int   // getUpdates calls left to fail
+
+	richError    int
+	richAttempts int
 }
 
 func newFakeBot(t *testing.T) (*fakeBot, *httptest.Server) {
@@ -104,8 +107,17 @@ func (f *fakeBot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-	case "sendMessage":
+	case "sendMessage", "sendRichMessage":
 		f.mu.Lock()
+		if method == "sendRichMessage" {
+			f.richAttempts++
+			if code := f.richError; code != 0 {
+				f.mu.Unlock()
+				w.WriteHeader(code)
+				json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": code, "description": "rejected"})
+				return
+			}
+		}
 		f.nextMID++
 		id := f.nextMID
 		f.sent = append(f.sent, body)
@@ -516,5 +528,47 @@ func TestReconnectResumesAfterHandledUpdates(t *testing.T) {
 	bot.mu.Unlock()
 	if after < 2 {
 		t.Fatalf("poll after reconnect asked from offset %d: handled updates are fetched again", after)
+	}
+}
+
+func TestRichReplyAndSafeFallback(t *testing.T) {
+	e, bot := setup(t, true)
+	g := kernel.Use[*im.Gateway](e.Host.Root(), im.ServicePrefix+"telegram")
+	m := im.Message{Chat: "42", ReplyTo: "10", Body: "**结果**\n\n渠道 | 笔数\n--- | ---\nA | B"}
+	for i, code := range []int{0, 404, 400, 502} {
+		bot.mu.Lock()
+		bot.richError = code
+		bot.mu.Unlock()
+		ref, err := g.Post(t.Context(), m)
+		sent := bot.Sent()
+		if code == 502 {
+			if err == nil || len(sent) != i {
+				t.Fatal("uncertain outcome must not send a second message")
+			}
+			continue
+		}
+		if err != nil || ref.ID == "" || len(sent) != i+1 {
+			t.Fatalf("error %v sent %d", err, len(sent))
+		}
+		p := sent[i]
+		if p["reply_parameters"].(map[string]any)["message_id"] != float64(10) {
+			t.Fatal("reply target changed")
+		}
+		if code == 0 {
+			if p["rich_message"].(map[string]any)["markdown"] != m.Body || p["text"] != nil {
+				t.Fatal("missing native Markdown")
+			}
+		} else if p["text"] != m.Body || p["rich_message"] != nil {
+			t.Fatal("expected plain text fallback")
+		}
+	}
+	m.Body = "![attachment](https://example.com/image)"
+	if _, err := g.Post(t.Context(), m); err != nil {
+		t.Fatal(err)
+	}
+	bot.mu.Lock()
+	defer bot.mu.Unlock()
+	if bot.richAttempts != 4 || bot.sent[3]["text"] != m.Body {
+		t.Fatal("media reference must remain literal")
 	}
 }

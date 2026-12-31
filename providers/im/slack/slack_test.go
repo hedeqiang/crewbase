@@ -76,6 +76,8 @@ type fakeSlack struct {
 	ready chan struct{}
 	acks  chan string
 	seq   int
+
+	rejectMarkdown bool
 }
 
 func newFakeSlack(t *testing.T) *fakeSlack {
@@ -114,6 +116,11 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 	mux.HandleFunc("/api/chat.postMessage", func(w http.ResponseWriter, r *http.Request) {
 		m := form(r)
 		f.mu.Lock()
+		if f.rejectMarkdown && strings.Contains(m["blocks"], `"type":"markdown"`) {
+			f.mu.Unlock()
+			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_blocks"})
+			return
+		}
 		f.seq++
 		ts := fmt.Sprintf("100.%04d", f.seq)
 		f.posts = append(f.posts, m)
@@ -261,6 +268,20 @@ func TestSocketModeEndToEnd(t *testing.T) {
 		}
 		return false
 	})
+	m := im.Message{Chat: "C1", Thread: "200.1", Body: "**统计**\n\n| 渠道 | 笔数 |\n|---|---|\n| A | B |"}
+	for _, reject := range []bool{false, true} {
+		f.mu.Lock()
+		f.rejectMarkdown = reject
+		f.mu.Unlock()
+		if _, err := g.Post(t.Context(), m); err != nil {
+			t.Fatal(err)
+		}
+		posts := f.Posts()
+		p := posts[len(posts)-1]
+		if p["thread_ts"] != m.Thread || p["text"] != m.Body || strings.Contains(p["blocks"], `"type":"markdown"`) == reject {
+			t.Fatalf("rich reply or fallback lost its content or thread: %v", p)
+		}
+	}
 	if strings.Contains(e.Logs.String(), "xoxb-test") || strings.Contains(e.Logs.String(), "xapp-test") {
 		t.Fatal("token in logs")
 	}

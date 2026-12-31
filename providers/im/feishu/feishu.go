@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 	"sync"
 
@@ -333,8 +332,6 @@ func Card(m im.Message) string {
 	return string(b)
 }
 
-var markdownSyntax = regexp.MustCompile(`(?m)^ {0,3}(?:(?:#{1,6}|[-+*>]|[0-9]+[.)])[ \t]|\|.*\|)|\*\*|__|~~|\x60|\]\(|\*[^*\n]+\*`)
-
 // Text and rich text are both native chat messages. Only a report or
 // actionable approval needs the interactive card layout.
 func messageContent(m im.Message) (string, string) {
@@ -348,7 +345,7 @@ func messageContent(m im.Message) (string, string) {
 		// Both plain messages and Markdown interpret <at user_id="all">.
 		// Keep model-generated or quoted mentions literal.
 		tag = "text"
-	} else if !markdownSyntax.MatchString(text) && len(textutil.MarkdownTables(text)) == 0 {
+	} else if !textutil.HasMarkdown(text) {
 		body, _ := json.Marshal(map[string]string{"text": text})
 		return "text", string(body)
 	}

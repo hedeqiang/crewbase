@@ -34,6 +34,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/time/rate"
@@ -91,6 +92,16 @@ type Message struct {
 	Footer      string // status line, e.g. "已批准 · Ada"
 	Buttons     []Button
 	Attachments []Attachment
+}
+
+// ChatReply distinguishes ordinary text from structured cards and reports.
+func (m Message) ChatReply() bool {
+	return m.Title == "" && m.Footer == "" && !m.Report && len(m.Buttons) == 0
+}
+
+// MarkdownReply reports whether this chat body benefits from rich rendering.
+func (m Message) MarkdownReply() bool {
+	return m.ChatReply() && textutil.HasMarkdown(m.Body)
 }
 
 // Text renders m as plain text (used by transports without rich layout and
@@ -854,7 +865,9 @@ func (g *Gateway) postChecked(ctx context.Context, m Message, check func() error
 			return Ref{}, err
 		}
 	}
-	ref, err := g.t.Post(ctx, m)
+	writeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	ref, err := g.t.Post(writeCtx, m)
 	return ref, g.ScrubErr(err)
 }
 
@@ -1850,33 +1863,33 @@ func (g *Gateway) tag(bindingID, msgID string) string {
 }
 
 // MaxRelay leaves room in a 3000-rune Slack section for code fences
-// and the part number. MaxRelayParts is the default across transports.
-const (
-	MaxRelay      = 2950
-	MaxRelayParts = 4
-)
+// and the part number, including when rich formatting falls back to text.
+const MaxRelay = 2950
 
-// SplitReply budgets n runes per chunk before numbering and balancing
+// SplitReply budgets n UTF-16 units per chunk before numbering and balancing
 // code fences. It prefers paragraphs, then lines, sentences and spaces.
 // Long tables repeat their headers. Split code fences are closed and reopened.
-// A positive maxParts replaces overflow with a pointer to the desktop.
-func SplitReply(text string, n, maxParts int) []string {
-	if n <= 0 || maxParts < 0 {
+func SplitReply(text string, n int) []string {
+	if n <= 0 {
 		return nil
 	}
 	r := []rune(strings.TrimSpace(text))
 	var out []string
 	open := false
 	for len(r) > 0 {
-		cut := len(r)
-		var header []rune
-		last := maxParts > 0 && len(out) == maxParts-1 && cut > n
-		if cut > n {
-			limit := n
-			if last {
-				limit = max(n-30, 1)
+		// Supplementary characters use two units in clients such as Discord.
+		// Never cut in the middle of a rune, even with a one-unit budget.
+		limit := 0
+		for used := 0; limit < len(r); limit++ {
+			used += utf16.RuneLen(r[limit])
+			if used > n {
+				break
 			}
-			cut, header = replyCut(r, limit, last, open)
+		}
+		cut := max(1, limit)
+		var header []rune
+		if cut < len(r) {
+			cut, header = replyCut(r, cut, open)
 		}
 		part := strings.TrimSpace(string(r[:cut]))
 		if open {
@@ -1885,10 +1898,6 @@ func SplitReply(text string, n, maxParts int) []string {
 		open = strings.Count(part, "```")%2 == 1
 		if open {
 			part += "\n```"
-		}
-		if last {
-			out = append(out, part+"\n\n…（完整回复请在桌面查看）")
-			break
 		}
 		out = append(out, part)
 		// Reuse the consumed rows for the next header without copying
@@ -1911,11 +1920,8 @@ func SplitReply(text string, n, maxParts int) []string {
 	return out
 }
 
-func replyCut(r []rune, limit int, last, inCode bool) (int, []rune) {
-	cut := limit
-	if !last {
-		cut = bestCut(r[:limit])
-	}
+func replyCut(r []rune, limit int, inCode bool) (int, []rune) {
+	cut := bestCut(r[:limit])
 	if inCode {
 		return cut, nil
 	}
@@ -1927,7 +1933,7 @@ func replyCut(r []rune, limit int, last, inCode bool) (int, []rune) {
 		if t.End <= limit {
 			return t.End, nil
 		}
-		if !last && t.Start > 0 && t.End-t.Start <= limit {
+		if t.Start > 0 && t.End-t.Start <= limit {
 			return t.Start, nil
 		}
 		// Continue on a row boundary. Always make progress even if a single
@@ -2009,13 +2015,7 @@ func (g *Gateway) onTurnEnded(e agentloop.TurnEndEvent) {
 			text = "本次任务没有返回可发送的内容，请在桌面查看。"
 		}
 	}
-	maxParts := MaxRelayParts
-	if g.provider == "feishu" {
-		// Chat readers don't have the desktop transcript. Keep the per-message
-		// budget and existing rate limit, but deliver every part to the thread.
-		maxParts = 0
-	}
-	g.stageDelivery(b, msgID, SplitReply(text, MaxRelay, maxParts), atts, sc, e.Input, completed)
+	g.stageDelivery(b, msgID, SplitReply(text, MaxRelay), atts, sc, e.Input, completed)
 }
 
 // ChatNorm describes delivery and visibility. Layout depends on the request.
@@ -2056,8 +2056,9 @@ func (g *Gateway) chatNorm(ctx context.Context, args agentloop.RequestArgs, next
 	g.mu.Unlock()
 	if mine {
 		req.System = strings.TrimRight(req.System, "\n") + "\n\n" + fmt.Sprintf(ChatNorm, g.platform())
-		if g.provider == "feishu" {
-			req.System += " Feishu and Lark support plain text and Markdown. You can combine prose, headings, lists and tables in one reply."
+		switch g.provider {
+		case "feishu", "slack", "telegram", "discord":
+			req.System += " You can combine plain text, Markdown headings, lists, code and pipe tables in one reply. Crewbase adapts the layout for this chat."
 		}
 	}
 	return req, nil

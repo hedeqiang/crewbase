@@ -251,7 +251,9 @@ func (g *Gateway) queueDelivery(j delivery, b *binding, card *streamCard) {
 		g.log.Warn("saving IM delivery", "err", err)
 		return
 	}
-	g.later(func(ctx context.Context) {
+	// The rate limiter may take longer than one network timeout to drain a
+	// long reply. Limit individual writes, not the lifetime of the whole job.
+	g.c.Go(func(ctx context.Context) {
 		defer g.endDelivery(j.ID)
 		if err := g.sendDelivery(ctx, j, b, card); err != nil {
 			g.log.Warn("IM delivery waiting for confirmation", "id", j.ID, "err", g.ScrubErr(err))
@@ -472,7 +474,9 @@ func (g *Gateway) sendDelivery(ctx context.Context, j delivery, b *binding, card
 			if err := check(); err != nil {
 				return Ref{}, err
 			}
-			return mt.SendAttachment(ctx, j.Chat, j.ReplyTo, att)
+			writeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			return mt.SendAttachment(writeCtx, j.Chat, j.ReplyTo, att)
 		})
 		if err != nil {
 			return err

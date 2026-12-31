@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -99,6 +100,14 @@ type apiResp struct {
 	} `json:"parameters"`
 }
 
+// A negative response from the Bot API, distinct from a lost receipt.
+type apiError struct {
+	code int
+	msg  string
+}
+
+func (e *apiError) Error() string { return e.msg }
+
 var errNotConnected = errors.New("telegram: not connected")
 
 func (t *Transport) currentToken() string {
@@ -144,7 +153,7 @@ func (t *Transport) call(ctx context.Context, token, method string, payload, out
 		if r.Parameters != nil && r.Parameters.RetryAfter > 0 {
 			msg += fmt.Sprintf(" (retry after %ds)", r.Parameters.RetryAfter)
 		}
-		return errors.New(msg)
+		return &apiError{code: r.ErrorCode, msg: msg}
 	}
 	if out != nil {
 		return json.Unmarshal(r.Result, out)
@@ -347,10 +356,14 @@ func Render(m im.Message) (string, *inlineKeyboard) {
 	return text, &inlineKeyboard{InlineKeyboard: [][]inlineButton{row}}
 }
 
+// Rich Markdown also accepts embedded media and HTML. Quoted content must
+// not become an implicit file upload, mention, or an external media fetch.
+var richDirective = regexp.MustCompile(`(?i)!\[|</?[a-z]|tg://`)
+
 // Post implements im.Transport.
 func (t *Transport) Post(ctx context.Context, m im.Message) (im.Ref, error) {
 	text, kb := Render(m)
-	p := map[string]any{"chat_id": m.Chat, "text": text}
+	p := map[string]any{"chat_id": m.Chat}
 	if kb != nil {
 		p["reply_markup"] = kb
 	}
@@ -362,7 +375,28 @@ func (t *Transport) Post(ctx context.Context, m im.Message) (im.Ref, error) {
 		p["reply_parameters"] = map[string]any{"message_id": id, "allow_sending_without_reply": true}
 	}
 	var out tgMessage
-	if err := t.call(ctx, t.currentToken(), "sendMessage", p, &out); err != nil {
+	token := t.currentToken()
+	if m.MarkdownReply() && !richDirective.MatchString(text) {
+		markdown := text
+		if m.Agent != "" && strings.HasPrefix(text, m.Body+"\n") {
+			// Without a paragraph break the signature can become a table row.
+			markdown = m.Body + "\n\n— " + m.Agent
+		}
+		p["rich_message"] = map[string]string{"markdown": markdown}
+		err := t.call(ctx, token, "sendRichMessage", p, &out)
+		if err == nil {
+			return im.Ref{Chat: strconv.FormatInt(out.Chat.ID, 10), ID: strconv.FormatInt(out.MessageID, 10), Thread: m.Thread}, nil
+		}
+		// Older self-hosted Bot APIs may lack sendRichMessage. Fall back
+		// only on an explicit rejection, never on an unknown send result.
+		var rejected *apiError
+		if !errors.As(err, &rejected) || (rejected.code != 400 && rejected.code != 404) {
+			return im.Ref{}, err
+		}
+		delete(p, "rich_message")
+	}
+	p["text"] = text
+	if err := t.call(ctx, token, "sendMessage", p, &out); err != nil {
 		return im.Ref{}, err
 	}
 	return im.Ref{Chat: strconv.FormatInt(out.Chat.ID, 10), ID: strconv.FormatInt(out.MessageID, 10), Thread: m.Thread}, nil

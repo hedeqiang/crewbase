@@ -360,15 +360,15 @@ func TestFeishuNativeLongReply(t *testing.T) {
 	if !ok {
 		t.Fatal("expected queued message")
 	}
-	body := strings.Repeat("长", im.MaxRelay*im.MaxRelayParts+10)
-	wantParts := im.MaxRelayParts + 1
+	body := strings.Repeat("长", im.MaxRelay*4+10)
+	wantParts := 5
 	e.EndTurn(a, q, body)
 	imtest.Eventually(t, func() bool { _, r, _ := api.snap(); return len(r) >= wantParts })
 	created, replies, patches := api.snap()
 	if len(created)+len(patches) != 0 || len(replies) != wantParts {
 		t.Fatalf("creates=%d replies=%d patches=%d", len(created), len(replies), len(patches))
 	}
-	for i, part := range im.SplitReply(body, im.MaxRelay, 0) {
+	for i, part := range im.SplitReply(body, im.MaxRelay) {
 		want, _ := json.Marshal(map[string]string{"text": part})
 		if replies[i] != [2]string{in.MessageID, string(want)} {
 			t.Fatalf("part %d was not a native text reply to the original message", i+1)

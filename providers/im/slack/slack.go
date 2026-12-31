@@ -289,7 +289,16 @@ func Blocks(m im.Message) []slack.Block {
 		bs = append(bs, slack.NewHeaderBlock(slack.NewTextBlockObject(slack.PlainTextType, textutil.FitRunes(m.Title, 150), true, false)))
 	}
 	if m.Body != "" {
-		bs = append(bs, slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, textutil.FitRunes(m.Body, 3000), false, true), nil, nil))
+		// Slack's markdown block understands standard Markdown (including
+		// pipe tables). A section's mrkdwn is a different dialect.
+		switch {
+		case m.MarkdownReply():
+			bs = append(bs, slack.NewMarkdownBlock("", m.Body))
+		case m.ChatReply():
+			bs = append(bs, slack.NewSectionBlock(slack.NewTextBlockObject(slack.PlainTextType, m.Body, false, false), nil, nil))
+		default:
+			bs = append(bs, slack.NewSectionBlock(slack.NewTextBlockObject(slack.MarkdownType, textutil.FitRunes(m.Body, 3000), false, true), nil, nil))
+		}
 	}
 	if m.Agent != "" {
 		bs = append(bs, slack.NewContextBlock("", slack.NewTextBlockObject(slack.MarkdownType, "Crewbase · "+m.Agent, false, true)))
@@ -316,7 +325,7 @@ func Blocks(m im.Message) []slack.Block {
 }
 
 func options(m im.Message) []slack.MsgOption {
-	return []slack.MsgOption{slack.MsgOptionText(textutil.FitRunes(m.Text(), 3000), false), slack.MsgOptionBlocks(Blocks(m)...)}
+	return []slack.MsgOption{slack.MsgOptionText(textutil.FitRunes(m.Text(), 3000), true), slack.MsgOptionBlocks(Blocks(m)...)}
 }
 
 // Post implements im.Transport.
@@ -330,6 +339,16 @@ func (t *Transport) Post(ctx context.Context, m im.Message) (im.Ref, error) {
 		opts = append(opts, slack.MsgOptionTS(m.Thread))
 	}
 	ch, ts, err := api.PostMessageContext(ctx, m.Chat, opts...)
+	// A server rejecting the translated blocks did not post anything.
+	// Never re-post after a timeout or an ambiguous write.
+	var rejected slack.SlackErrorResponse
+	if errors.As(err, &rejected) && rejected.Err == "invalid_blocks" && m.MarkdownReply() {
+		plain := []slack.MsgOption{slack.MsgOptionText(m.Text(), true), slack.MsgOptionDisableMarkdown()}
+		if m.Thread != "" {
+			plain = append(plain, slack.MsgOptionTS(m.Thread))
+		}
+		ch, ts, err = api.PostMessageContext(ctx, m.Chat, plain...)
+	}
 	if err != nil {
 		return im.Ref{}, t.err("chat.postMessage", err)
 	}

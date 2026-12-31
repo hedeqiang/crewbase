@@ -6,6 +6,13 @@ import (
 	"unicode/utf8"
 )
 
+var markdownSyntax = regexp.MustCompile(`(?m)^ {0,3}(?:(?:#{1,6}|[-+*>]|[0-9]+[.)])[ \t]|\|.*\|)|\*\*|__|~~|\x60|\]\(|\*[^*\n]+\*`)
+
+// HasMarkdown detects formatted replies, including tables without outer pipes.
+func HasMarkdown(text string) bool {
+	return markdownSyntax.MatchString(text) || len(MarkdownTables(text)) != 0
+}
+
 // MarkdownTable gives rune offsets for a pipe table, including its header
 // and alignment row. Body is the start of the first data row.
 type MarkdownTable struct{ Start, Body, End int }

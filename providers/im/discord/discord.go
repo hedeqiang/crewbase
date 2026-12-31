@@ -211,7 +211,11 @@ func (t *Transport) OnInteraction(ctx context.Context, ev im.Events, i *discordg
 
 // Render builds the embed and button row for m.
 func Render(m im.Message) ([]*discordgo.MessageEmbed, []discordgo.MessageComponent) {
-	em := &discordgo.MessageEmbed{Title: textutil.FitRunes(m.Title, 256), Description: textutil.FitRunes(m.Body, 4000)}
+	body := textutil.FitRunes(m.Body, 4000)
+	if m.MarkdownReply() {
+		body = renderTables(body)
+	}
+	em := &discordgo.MessageEmbed{Title: textutil.FitRunes(m.Title, 256), Description: body}
 	if m.Agent != "" {
 		em.Footer = &discordgo.MessageEmbedFooter{Text: "Crewbase · " + m.Agent}
 	}

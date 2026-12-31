@@ -226,13 +226,13 @@ func TestSplitTableReply(t *testing.T) {
 	header := "| 渠道 | 金额 (U) |\n| --- | ---: |\n"
 	rows := "| 甲 | 1.20 |\n| 乙 | 2.30 |\n| 丙 | 4.56 |\n"
 	// A compact table fits on the next page, including its header.
-	parts := im.SplitReply(strings.Repeat("简", 34)+"\n"+header+rows, 85, 4)
+	parts := im.SplitReply(strings.Repeat("简", 34)+"\n"+header+rows, 85)
 	if len(parts) != 2 || strings.Contains(parts[0], "|") || !strings.HasPrefix(parts[1], header+strings.TrimSpace(rows)) {
 		t.Fatalf("split a short table: %q", parts)
 	}
 	// A longer table continues with its original header, without dropping
 	// or duplicating any data. Page numbers stay outside the table.
-	parts = im.SplitReply(header+strings.Repeat(rows, 5), 100, 6)
+	parts = im.SplitReply(header+strings.Repeat(rows, 5), 100)
 	var got strings.Builder
 	for _, p := range parts {
 		body, _, ok := strings.Cut(p, "\n\n（")
@@ -247,11 +247,11 @@ func TestSplitTableReply(t *testing.T) {
 }
 
 func TestSplitReply(t *testing.T) {
-	if p := im.SplitReply("短消息", 100, 4); len(p) != 1 || p[0] != "短消息" {
+	if p := im.SplitReply("短消息", 100); len(p) != 1 || p[0] != "短消息" {
 		t.Fatalf("%q", p)
 	}
 	long := strings.Repeat("第一段内容。", 30) + "\n\n" + strings.Repeat("第二段内容。", 30)
-	p := im.SplitReply(long, 200, 4)
+	p := im.SplitReply(long, 200)
 	if len(p) < 2 || !strings.HasSuffix(p[0], "（1/"+strconv.Itoa(len(p))+"）") {
 		t.Fatalf("%d parts: %q", len(p), p)
 	}
@@ -265,15 +265,15 @@ func TestSplitReply(t *testing.T) {
 	}
 	// code fences stay balanced
 	code := "看代码：\n```go\n" + strings.Repeat("fmt.Println(1)\n", 40) + "```\n完"
-	for _, x := range im.SplitReply(code, 200, 6) {
+	for _, x := range im.SplitReply(code, 200) {
 		if strings.Count(x, "```")%2 != 0 {
 			t.Fatalf("unbalanced fence: %q", x)
 		}
 	}
-	// too long: last part points to the desktop
-	p = im.SplitReply(strings.Repeat("字", 2000), 200, 3)
-	if len(p) != 3 || !strings.Contains(p[2], "完整回复请在桌面查看") {
-		t.Fatalf("%d %q", len(p), p[len(p)-1])
+	// No reply cap. Supplementary characters count as two UTF-16 units.
+	p = im.SplitReply(strings.Repeat("📊", 1000)+"尾", 200)
+	if len(p) != 11 || !strings.HasPrefix(p[10], "尾") || strings.Count(strings.Join(p, ""), "📊") != 1000 {
+		t.Fatalf("lost content across %d parts", len(p))
 	}
 }
 
@@ -406,7 +406,7 @@ func TestSplitReplyPartsFitTransportBody(t *testing.T) {
 		b.WriteString("fmt.Println(\"字字字字字字字字字字字字字字字字字字字字字字字字字字\")\n")
 	}
 	for _, text := range []string{b.String(), strings.Repeat("字", 3213), strings.Repeat("长段落没有换行", 2000)} {
-		parts := im.SplitReply(text, im.MaxRelay, im.MaxRelayParts)
+		parts := im.SplitReply(text, im.MaxRelay)
 		for i, p := range parts {
 			if n := utf8.RuneCountInString(p); n > 3000 {
 				t.Fatalf("part %d/%d has %d runes, over 3000", i+1, len(parts), n)
@@ -496,6 +496,47 @@ func TestIMSessionSource(t *testing.T) {
 		m, err := e.Agents.Sessions().Meta(q[i].Session)
 		if err != nil || m.Kind != "im" || m.IMPlatform != "fake" || m.IMChatType != tc.want {
 			t.Fatalf("source for %s: %+v, %v", tc.chat, m, err)
+		}
+	}
+}
+
+func TestRelayDoesNotCapGroupOrPrivateReplies(t *testing.T) {
+	for _, provider := range []string{"feishu", "slack", "telegram", "discord"} {
+		for _, private := range []bool{false, true} {
+			t.Run(provider+"/private="+strconv.FormatBool(private), func(t *testing.T) {
+				e := imtest.New(t)
+				a := e.Agent("Kai")
+				f := imtest.NewFake()
+				cfg := im.Config{Channel: "room", AllowUsers: []string{"ada"}, RelayReplies: true, RatePerMinute: 60000}
+				g, err := im.Start(e.Host.Root(), provider, cfg, func(*im.Gateway) (im.Transport, error) { return f, nil })
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.Events(t)
+				g.Message(t.Context(), im.Inbound{Chat: "room", User: im.User{ID: "ada"}, MessageID: "question", Text: "@kai report", Direct: true, Private: private})
+				in, ok := a.Claim()
+				if !ok {
+					t.Fatal("missing input")
+				}
+				body := strings.Repeat("长", 5*im.MaxRelay) + "结束"
+				e.EndTurn(a, in, body)
+				var replies []im.Message
+				imtest.Eventually(t, func() bool {
+					replies = replies[:0]
+					for _, post := range f.Posts() {
+						if post.Msg.Agent == a.Spec().Name {
+							replies = append(replies, post.Msg)
+						}
+					}
+					return len(replies) >= 6
+				})
+				for i, part := range im.SplitReply(body, im.MaxRelay) {
+					m := replies[i]
+					if m.Body != part || m.Chat != "room" || m.ReplyTo != "question" {
+						t.Fatalf("incorrect content or destination for part %d", i+1)
+					}
+				}
+			})
 		}
 	}
 }
