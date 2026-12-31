@@ -9,7 +9,6 @@ import { chatTitle, getState, isChat, newChat, openNewAgent, openNewChannel, ope
 import { requestAutoDraft } from "./conversation/autoDraft";
 import { teamOf } from "../api";
 import { Avatar } from "./Avatar";
-import { IMSessionActions, type IMRow } from "./AgentSessions";
 import { confirmDialog } from "./Confirm";
 import { Dialog } from "./Dialog";
 import { menuArrowKey } from "./Popover";
@@ -20,12 +19,11 @@ import { lazyRetry } from "../lib/chunks";
 const PrimaryPanel = lazyRetry(() => import("./PrimaryPanel"));
 
 type Target = { kind: "agent"; agent: AgentView } | { kind: "channel"; meta: SessionMeta } | { kind: "folder"; name: string };
-type MenuTarget = Target | { kind: "im"; row: IMRow };
 
 interface Open {
   x: number;
   y: number;
-  target: MenuTarget;
+  target: Target;
 }
 
 let opener: ((o: Open) => void) | null = null;
@@ -38,7 +36,7 @@ export function openNewFolder() {
 
 /** Opens the row menu for a target at the pointer (right click) or below an
  *  element (the ⋯ button, keyboard). */
-export function openRowMenu(e: MouseEvent, target: MenuTarget) {
+export function openRowMenu(e: MouseEvent, target: Target) {
   e.preventDefault();
   e.stopPropagation();
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -47,7 +45,7 @@ export function openRowMenu(e: MouseEvent, target: MenuTarget) {
 }
 
 /** The ⋯ button shown on hover at the end of a list row. */
-export function RowMenuButton({ target }: { target: MenuTarget }) {
+export function RowMenuButton({ target }: { target: Target }) {
   return (
     <button
       type="button"
@@ -144,12 +142,10 @@ export function RowMenuHost() {
     if (!open) return null;
     const tg = open.target;
     const left = Math.max(8, Math.min(open.x, window.innerWidth - 220));
-    const top = Math.max(8, Math.min(open.y, window.innerHeight - (tg.kind === "im" ? 92 : 280)));
+    const top = Math.max(8, Math.min(open.y, window.innerHeight - 280));
     return (
       <div ref={ref} className="pop menu rowmenu" style={{ left, top, width: 210 }} role="menu" tabIndex={-1}>
-        {tg.kind === "im" ? (
-          <IMSessionActions row={tg.row} close={shut} />
-        ) : tg.kind === "folder" ? (
+        {tg.kind === "folder" ? (
           <>
             {item(<MessageSquare size={15} />, t("rm.folderNewChat"), () => void newChat(tg.name))}
             {item(<Bot size={15} />, t("rm.folderNewAgent"), () => openNewAgent(tg.name))}

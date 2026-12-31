@@ -13,8 +13,7 @@ import { isComposing } from "../ime";
 import { activityLabel, hhmm, kfmt, listTime, nextMorning, plainPreview, sinceLabel, statusLabel } from "../format";
 import { takeoverReason } from "../lib/takeover";
 import { workElsewhere } from "../lib/agentActivity";
-import { imRow, imRows } from "../lib/imSessions";
-import { IMAvatar } from "./AgentSessions";
+import { imRow } from "../lib/imSessions";
 import { lastSnippet } from "../projection";
 import { leaveTo } from "../router";
 import {
@@ -193,59 +192,6 @@ const ChannelRow = memo(function ChannelRow({ m, ch, summary, unread, selected }
   );
 });
 
-function IMSection({ rows, current, searching, unread }: {
-  rows: ReturnType<typeof imRows>;
-  current: string | null;
-  searching: boolean;
-  unread: (id: string) => number;
-}) {
-  const agents = useStore((s) => s.agents);
-  const manage = useStore((s) => s.tier === "desktop");
-  // A gateway can create a thread per mention. Keep long histories from
-  // pushing the rest of the sidebar off screen on first load.
-  const [expanded, setExpanded] = useState<boolean>();
-  const open = expanded ?? (searching || rows.length <= 5 || rows.some((r) => r.status || r.id === current));
-  return (
-    <div className="lgrp">
-      <button className="lsec grp" type="button" aria-expanded={open} onClick={() => setExpanded(!open)}>
-        <ChevronRight size={12} className="fold" />
-        <span>{t("im.history")}</span>
-        <span className="cnt">{rows.length}</span>
-        {!open && <UnreadCount n={rows.reduce((n, r) => n + unread(r.id), 0)} />}
-      </button>
-      {open && rows.map((r) => {
-        const n = unread(r.id);
-        return (
-          <div className="cirow" key={r.id}>
-            <button
-              className={"ci" + (n ? " unread" : "")}
-              type="button"
-              data-session={r.id}
-              aria-current={current === r.id}
-              title={[r.source, r.title, r.preview !== r.title && r.preview].filter(Boolean).join("\n")}
-              onClick={() => openSession(r.id)}
-              onContextMenu={manage ? (e) => openRowMenu(e, { kind: "im", row: r }) : undefined}
-            >
-              <IMAvatar agent={r.agentId ? agents[r.agentId] : undefined} row={r} size={32} />
-              <span className="ct">
-                <span className="l1">
-                  <b>{r.title}</b>
-                  <span className="tm">{listTime(r.updated)}</span>
-                </span>
-                <span className="l2">
-                  {r.status ? <span className="l2t doing">{r.label} · {statusLabel(r.status)}</span> : <span className="l2t">{r.source}</span>}
-                  <UnreadCount n={n} />
-                </span>
-              </span>
-            </button>
-            {manage && <RowMenuButton target={{ kind: "im", row: r }} />}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 export function SessionList() {
   const drawer = useSwipeDismiss(-1, () => setState({ listOpen: false }));
   const agents = useStore((s) => s.agents);
@@ -275,7 +221,6 @@ export function SessionList() {
   const savedFolders = useStore((s) => s.savedFolders);
   const team = useStore((s) => s.team);
   const teams = useStore((s) => s.teams);
-  const external = useMemo(() => imRows(sessions, summaries, agents, team, q), [sessions, summaries, agents, team, q]);
   const groups = useMemo(() => {
     const ql = q.trim().toLowerCase();
     const match = (...xs: (string | undefined)[]) => !ql || xs.some((x) => x?.toLowerCase().includes(ql));
@@ -336,13 +281,15 @@ export function SessionList() {
   }, [groups, unreadSet, summaries]);
   const totalUnread = unreadRows.reduce((n, r) => n + unreadN("a" in r ? r.a.session : r.m.id), 0);
 
-  const empty = Object.keys(agents).length === 0 && !external.length;
+  const empty = Object.keys(agents).length === 0;
   // a long list lets the rows out of view skip layout and paint (07a-list.css)
-  const rowCount = groups.reduce((n, [, g]) => n + g.agents.length + g.channels.length, external.length);
+  const rowCount = groups.reduce((n, [, g]) => n + g.agents.length + g.channels.length, 0);
   const primary = Object.values(agents).find((a) => a.primary && [a.name, a.role, t("pilot.title")].some((v) => v?.toLowerCase().includes(q.trim().toLowerCase())));
-  const noMatch = !primary && !empty && groups.length === 0 && !external.length;
+  const noMatch = !primary && !empty && groups.length === 0;
   const missed = useMissedCount(manage && connected);
   const needs = approvals.length + takeovers.length + missed;
+  const active = view === "chat" && current ? sessions[current] : undefined;
+  const activeAgent = active?.kind === "agent" || active?.kind === "im" ? active.agents?.[0] : undefined;
   const sel = (sid: string) => view === "chat" && current === sid;
   const dnd = dndActive(profile);
   const host = profile.system?.hostname;
@@ -371,7 +318,7 @@ export function SessionList() {
       a={a}
       summary={summaries[a.session]}
       unread={unreadN(a.session)}
-      selected={sel(a.session) || (view === "chat" && !!current && sessions[current]?.kind === "agent" && sessions[current]?.agents?.[0] === a.id)}
+      selected={sel(a.session) || activeAgent === a.id}
       // the 需要你 section already lists what it waits for: no second chip here
       waiting={needs === 0 && ((pendingBy[a.id] ?? 0) > 0 || !!takeoverReason(a))}
     />
@@ -399,7 +346,6 @@ export function SessionList() {
               if (isComposing(e) || !q) return;
               if (e.key === "Enter" && q.trim()) {
                 const matches = groups.flatMap(([, g]) => [...g.channels.map((m) => m.id), ...g.agents.map((a) => a.session)]);
-                for (const r of external) matches.push(r.id);
                 if (primary) matches.unshift(primary.session);
                 if (matches.length === 1) {
                   e.preventDefault();
@@ -525,9 +471,6 @@ export function SessionList() {
             })}
           </>
         )}
-        {external.length > 0 && (
-          <IMSection key={team + ":" + !!q.trim()} rows={external} current={view === "chat" ? current : null} searching={!!q.trim()} unread={unreadN} />
-        )}
         {unreadRows.length > 0 && (
           <div className="lgrp lunread">
             <div className="lsec">
@@ -544,7 +487,7 @@ export function SessionList() {
           // blank chats are conversations, not team members: their own section
           const crew = g.agents.filter((a) => !isChat(a));
           const chats = g.agents.filter((a) => isChat(a));
-          const showHeadings = !folder && (external.length > 0 || [g.channels.length, crew.length, chats.length].filter((n) => n > 0).length > 1);
+          const showHeadings = !folder && [g.channels.length, crew.length, chats.length].filter((n) => n > 0).length > 1;
           return (
             <div key={folder || "_"} className="lgrp">
               {folder && (

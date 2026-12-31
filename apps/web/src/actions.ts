@@ -77,7 +77,8 @@ export function runShortcut(id: ActionId) {
     case "nextChat": {
       const list = listedSessions();
       if (!list.length) break;
-      const i = s.current ? list.indexOf(s.current) : -1;
+      const current = s.current && s.sessions[s.current]?.kind === "im" ? sessionAgent(s.current)?.session : s.current;
+      const i = current ? list.indexOf(current) : -1;
       const j = id === "nextChat" ? Math.min(list.length - 1, i + 1) : i < 0 ? 0 : Math.max(0, i - 1);
       leaveEditor(() => openSession(list[j]));
       break;

@@ -11,7 +11,7 @@ import { Popover, useMenu } from "./Popover";
 import { Avatar } from "./Avatar";
 import { ImMark } from "./ImMark";
 
-export type IMRow = ReturnType<typeof imRow>;
+type IMRow = ReturnType<typeof imRow>;
 
 async function deleteIMSession(row: IMRow) {
   const title = row.title.length > 80 ? row.title.slice(0, 80) + "…" : row.title;
@@ -30,7 +30,7 @@ async function deleteIMSession(row: IMRow) {
   }
 }
 
-export function IMSessionActions({ row, close }: { row: IMRow; close: () => void }) {
+function IMSessionActions({ row, close }: { row: IMRow; close: () => void }) {
   const agent = useStore((s) => row.agentId ? s.agents[row.agentId] : undefined);
   return (
     <>
@@ -61,13 +61,13 @@ export function IMSessionMenu({ row }: { row: IMRow }) {
   );
 }
 
-export function IMAvatar({ agent, row, size }: { agent?: AgentView; row: IMRow; size: number }) {
-  const avatar = <Avatar agent={agent} size={size} status={!!row.status} />;
+function IMAvatar({ agent, row }: { agent: AgentView; row: IMRow }) {
+  const avatar = <Avatar agent={agent} size={24} status={!!row.status} />;
   if (!row.provider) return avatar;
   return (
     <span className="im-agent-avatar">
       {avatar}
-      <ImMark platform={row.provider} label={row.brand} size={size >= 32 ? 14 : 12} />
+      <ImMark platform={row.provider} label={row.brand} size={12} />
     </span>
   );
 }
@@ -101,7 +101,7 @@ export function AgentSessions({ agent }: { agent: AgentView }) {
         {rows.map((r) => (
           <div key={r.id} className="im-menu-row">
             <button type="button" className="mi" title={r.title} onClick={() => { menu.close(); openSession(r.id); }}>
-              <IMAvatar agent={agent} row={r} size={24} />
+              <IMAvatar agent={agent} row={r} />
               <span className="g"><b>{r.title}</b><span>{r.label}</span></span>
               <span className="small muted">{r.status ? statusLabel(r.status) : listTime(r.updated)}</span>
             </button>
