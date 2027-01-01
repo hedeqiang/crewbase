@@ -111,21 +111,30 @@ func TestFeishuNetworkRecovery(t *testing.T) {
 				up.CloseNow()
 				return
 			}
+			pipeCtx, cancelPipe := context.WithCancel(t.Context())
+			defer cancelPipe()
+			var wg sync.WaitGroup
 			pipe := func(dst, src *websocket.Conn) {
+				defer cancelPipe()
 				for {
-					typ, data, err := src.Read(context.Background())
+					typ, data, err := src.Read(pipeCtx)
 					if err != nil {
 						dst.CloseNow()
 						return
 					}
-					if err := dst.Write(context.Background(), typ, data); err != nil {
+					if err := dst.Write(pipeCtx, typ, data); err != nil {
 						src.CloseNow()
 						return
 					}
 				}
 			}
-			go pipe(up, down)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				pipe(up, down)
+			}()
 			pipe(down, up)
+			wg.Wait()
 		default:
 			reverseProxy.ServeHTTP(w, r)
 		}

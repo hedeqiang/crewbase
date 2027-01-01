@@ -312,12 +312,12 @@ func (a *Adapter) GenerateVideo(ctx context.Context, req llm.VideoRequest, progr
 			return llm.Video{}, ctx.Err()
 		case <-time.After(every):
 		}
-		id := job.ID
+		id, prevProgress := job.ID, job.Progress
 		job = videoJob{}
 		if err := cl.Get(ctx, "videos/"+url.PathEscape(id), nil, &job); err != nil {
 			cerr := a.classifyErr(ctx, err, key)
 			if llm.KindOf(cerr) == llm.ErrRateLimited || llm.KindOf(cerr) == llm.ErrUnavailable {
-				job = videoJob{ID: id, Status: "in_progress", Progress: job.Progress}
+				job = videoJob{ID: id, Status: "in_progress", Progress: prevProgress}
 				continue // a blip while polling: keep waiting
 			}
 			return llm.Video{}, cerr

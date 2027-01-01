@@ -394,6 +394,8 @@ func TestFeishuChats(t *testing.T) {
 				io.WriteString(w, `{"code":99991672,"msg":"Access denied. One of the following scopes is required: [im:chat:readonly]"}`)
 			case mode == "none":
 				io.WriteString(w, `{"code":0,"data":{"items":[],"has_more":false}}`)
+			case mode == "loop":
+				io.WriteString(w, `{"code":0,"data":{"items":[{"chat_id":"oc_1","name":"发布群","chat_status":"normal"}],"has_more":true,"page_token":"same"}}`)
 			case r.URL.Query().Get("page_token") == "":
 				io.WriteString(w, `{"code":0,"data":{"items":[{"chat_id":"oc_1","name":"发布群","chat_status":"normal"},{"chat_id":"oc_gone","name":"旧群","chat_status":"dissolved"}],"has_more":true,"page_token":"p2"}}`)
 			default:
@@ -419,6 +421,10 @@ func TestFeishuChats(t *testing.T) {
 	mode = "none"
 	if got, _ := s.Chats(ctx, imconfig.Check{Platform: "feishu", Region: "cn", AppID: "cli_ok", BotToken: appSecret}); got.Hint != imconfig.HintNotInGroups {
 		t.Fatalf("none: %+v", got)
+	}
+	mode = "loop"
+	if got, err := s.Chats(ctx, imconfig.Check{Platform: "feishu", Region: "cn", AppID: "cli_ok", BotToken: appSecret}); err != nil || len(got.Chats) != 2 {
+		t.Fatalf("loop: %+v %v", got, err)
 	}
 	if _, err := s.Chats(ctx, imconfig.Check{Platform: "feishu", Region: "cn", AppID: "cli_ok", BotToken: "wrong"}); err == nil || strings.Contains(err.Error(), "wrong") {
 		t.Fatalf("bad secret: %v", err)

@@ -29,6 +29,7 @@ type fakeGitHub struct {
 	expires  int // expires_in in answers (0 = token does not expire)
 	gotScope []string
 	slowAt   map[int]bool
+	pollBusy int // answer this many device polls with 503
 	busy     int // answer this many refreshes with 503
 }
 
@@ -76,6 +77,11 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 			}
 			f.polls++
 			switch {
+			case f.pollBusy > 0:
+				f.pollBusy--
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"message":"try later"}`))
 			case f.deny:
 				answer(w, map[string]any{"error": "access_denied", "error_description": "The authorization request was denied."})
 			case f.slowAt[f.polls]:
@@ -262,6 +268,7 @@ func TestGitHubDeviceFlowAgainAndDenied(t *testing.T) {
 	t.Setenv("CREWBASE_GITHUB_CLIENT_ID", "")
 	f := newFakeGitHub(t)
 	f.slowAt = nil
+	f.pollBusy = 1
 	withPresets(t, githubPreset(f.ts.URL+"/mcp"))
 	e := newEnv(t)
 	e.useFake(t, f, "Iv1.test", "")

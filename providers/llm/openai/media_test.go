@@ -241,3 +241,58 @@ func TestGenerateVideoFailedAndTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGenerateVideoPollTransientErrorKeepsProgress(t *testing.T) {
+	var mu sync.Mutex
+	polls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == "POST" && r.URL.Path == "/videos":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"id":"v_retry","status":"queued","progress":0}`)
+		case r.Method == "GET" && r.URL.Path == "/videos/v_retry":
+			polls++
+			w.Header().Set("Content-Type", "application/json")
+			switch polls {
+			case 1:
+				fmt.Fprint(w, `{"id":"v_retry","status":"in_progress","progress":40}`)
+			case 2:
+				w.WriteHeader(http.StatusTooManyRequests)
+				fmt.Fprint(w, `{"error":{"message":"rate limited"}}`)
+			case 3:
+				w.WriteHeader(http.StatusServiceUnavailable)
+				fmt.Fprint(w, `{"error":{"message":"temporarily unavailable"}}`)
+			default:
+				fmt.Fprint(w, `{"id":"v_retry","status":"completed","progress":100}`)
+			}
+		case r.Method == "GET" && r.URL.Path == "/videos/v_retry/content":
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write([]byte("\x00\x00\x00\x18ftypmp42ok"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	a := newAdapter(t, srv.URL, nil)
+	a.SetPollInterval(time.Millisecond)
+	var seen []int
+	v, err := a.GenerateVideo(context.Background(), llm.VideoRequest{Model: "sora-2", Prompt: "a cat"},
+		func(p llm.VideoProgress) { seen = append(seen, p.Percent) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Body.Close()
+
+	want := []int{0, 40, 40, 40, 100}
+	if len(seen) != len(want) {
+		t.Fatalf("progress=%v, want %v", seen, want)
+	}
+	for i := range want {
+		if seen[i] != want[i] {
+			t.Fatalf("progress=%v, want %v", seen, want)
+		}
+	}
+}

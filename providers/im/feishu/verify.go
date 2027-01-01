@@ -171,10 +171,14 @@ func (platformHelper) ListChats(ctx context.Context, creds im.PlatformCredential
 				})
 			}
 		}
-		if resp.Data == nil || resp.Data.HasMore == nil || !*resp.Data.HasMore || str(resp.Data.PageToken) == "" {
+		if resp.Data == nil || resp.Data.HasMore == nil || !*resp.Data.HasMore {
 			break
 		}
-		page = str(resp.Data.PageToken)
+		nextPage := str(resp.Data.PageToken)
+		if nextPage == "" || nextPage == page {
+			break
+		}
+		page = nextPage
 	}
 	if len(out.Chats) == 0 {
 		out.Hint = im.HintNotInGroups

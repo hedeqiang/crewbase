@@ -294,19 +294,44 @@ func (g *githubSignIn) set(f *deviceFlow, fn func(*SignInView)) {
 	g.mu.Unlock()
 }
 
+func isTransientDevicePollErr(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) {
+		// Definite OAuth error codes (access_denied, expired_token,
+		// incorrect_device_code, etc.) are terminal; HTTP 5xx without an
+		// OAuth error code is transient.
+		return re.ErrorCode == "" && re.Response != nil && re.Response.StatusCode >= http.StatusInternalServerError
+	}
+	// Non-RetrieveError (network hiccup, EOF, temporary dial failure) is transient.
+	return true
+}
+
 func (g *githubSignIn) poll(ctx context.Context, f *deviceFlow, p Preset, scope string, cfg *oauth2.Config, da *oauth2.DeviceAuthResponse) {
 	defer f.cancel()
 	fail := func(state string, err error) {
 		g.set(f, func(v *SignInView) { v.State, v.Error = state, err.Error() })
 	}
-	tok, err := cfg.DeviceAccessToken(g.oauthContext(ctx), da)
-	if err != nil {
+	var tok *oauth2.Token
+	for {
+		var err error
+		tok, err = cfg.DeviceAccessToken(g.oauthContext(ctx), da)
+		if err == nil {
+			break
+		}
 		if ctx.Err() != nil {
 			return
 		}
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) || (!da.Expiry.IsZero() && time.Now().After(da.Expiry)) {
 			fail("expired", errors.New("the code expired before it was entered"))
 			return
+		}
+		if isTransientDevicePollErr(err) {
+			// Network hiccup or GitHub 5xx: keep polling until da.Expiry;
+			// DeviceAccessToken waits da.Interval before the next request.
+			continue
 		}
 		var re *oauth2.RetrieveError
 		if errors.As(err, &re) {
