@@ -12,6 +12,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/rules"
 	"github.com/hedeqiang/crewbase/features/taskboard"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -175,5 +176,132 @@ func TestTools(t *testing.T) {
 		func(_ context.Context, x agentloop.RequestArgs) (*llm.Request, error) { return x.Request, nil })
 	if err != nil || !strings.Contains(req.System, "#2 [ready] build") || !strings.HasPrefix(req.System, "base") {
 		t.Fatalf("system: %v %q", err, req.System)
+	}
+}
+
+// Regression guard: task_list is CategoryRead and task_add / task_update are
+// CategoryWrite so they cannot fall into CategoryNone and bypass read-only or
+// rules policies.
+func TestTaskToolsCategoryAndPolicyGuard(t *testing.T) {
+	h := kernel.NewHost(nil)
+	defer h.Close()
+	root := t.TempDir()
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, map[string]any{"dir": root + "/sessions"}},
+		{prompt.Plugin, nil},
+		{tools.Plugin, nil},
+		{llm.Plugin, nil},
+		{agent.Plugin, map[string]any{"root": root}},
+		{rules.Plugin, map[string]any{"global": map[string]any{"write": "block"}}},
+		{taskboard.Plugin, nil},
+	} {
+		if _, err := h.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatalf("load %s: %v", x.s.Name, err)
+		}
+	}
+	agents := kernel.Use[*agent.Registry](h.Root(), agent.ServiceKey)
+	lead, err := agents.Create(agent.Spec{Name: "lead"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss, err := lead.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := kernel.Use[*tools.Registry](h.Root(), tools.ServiceKey)
+
+	wantCategories := map[string]string{
+		"task_list":   tools.CategoryRead,
+		"task_add":    tools.CategoryWrite,
+		"task_update": tools.CategoryWrite,
+	}
+	for name, want := range wantCategories {
+		tl, ok := reg.Get(lead.ID(), name)
+		if !ok {
+			t.Fatalf("tool %s missing", name)
+		}
+		if tl.Category != want {
+			t.Fatalf("tool %s category = %q, want %q", name, tl.Category, want)
+		}
+		if tl.Category == tools.CategoryNone {
+			t.Fatalf("tool %s must not use CategoryNone", name)
+		}
+	}
+
+	run := func(name string, args any) tools.Execution {
+		b, _ := json.Marshal(args)
+		return reg.Run(context.Background(), h.Root(), tools.Call{
+			ID:      "call-" + name,
+			Name:    name,
+			Args:    b,
+			Agent:   lead.ID(),
+			Mode:    agent.ModeSandbox,
+			Session: ss,
+		})
+	}
+
+	// Read-only rule (write=block): task_list succeeds, task_add and task_update are denied.
+	if exe := run("task_list", map[string]any{}); exe.Denied || exe.Result.IsError {
+		t.Fatalf("task_list should be allowed under write=block, got %+v", exe)
+	}
+	if exe := run("task_add", map[string]any{"title": "blocked task", "owner": lead.ID()}); !exe.Denied {
+		t.Fatalf("task_add bypassed write=block policy: %+v", exe)
+	}
+	if exe := run("task_update", map[string]any{"id": "1", "status": "done"}); !exe.Denied {
+		t.Fatalf("task_update bypassed write=block policy: %+v", exe)
+	}
+
+	// Fail-closed policy mode (policy engine missing): only CategoryRead / CategoryNone may run.
+	// task_list (CategoryRead) is allowed; task_add / task_update (CategoryWrite) are denied.
+	h2 := kernel.NewHost(nil)
+	defer h2.Close()
+	root2 := t.TempDir()
+	for _, x := range []struct {
+		s   kernel.Spec
+		cfg map[string]any
+	}{
+		{session.Plugin, map[string]any{"dir": root2 + "/sessions"}},
+		{prompt.Plugin, nil},
+		{tools.Plugin, map[string]any{"requirePolicy": "missing-policy"}},
+		{llm.Plugin, nil},
+		{agent.Plugin, map[string]any{"root": root2}},
+		{taskboard.Plugin, nil},
+	} {
+		if _, err := h2.Load(x.s, kernel.LoadOptions{Config: x.cfg}); err != nil {
+			t.Fatalf("load %s: %v", x.s.Name, err)
+		}
+	}
+	agents2 := kernel.Use[*agent.Registry](h2.Root(), agent.ServiceKey)
+	lead2, err := agents2.Create(agent.Spec{Name: "lead2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss2, err := lead2.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg2 := kernel.Use[*tools.Registry](h2.Root(), tools.ServiceKey)
+	runFailClosed := func(name string, args any) tools.Execution {
+		b, _ := json.Marshal(args)
+		return reg2.Run(context.Background(), h2.Root(), tools.Call{
+			ID:      "fc-" + name,
+			Name:    name,
+			Args:    b,
+			Agent:   lead2.ID(),
+			Mode:    agent.ModeSandbox,
+			Session: ss2,
+		})
+	}
+	if exe := runFailClosed("task_list", map[string]any{}); exe.Denied || exe.Result.IsError {
+		t.Fatalf("task_list should be allowed when policy engine is unavailable, got %+v", exe)
+	}
+	if exe := runFailClosed("task_add", map[string]any{"title": "fail-closed write"}); !exe.Denied {
+		t.Fatalf("task_add bypassed fail-closed policy guard: %+v", exe)
+	}
+	if exe := runFailClosed("task_update", map[string]any{"id": "1", "status": "done"}); !exe.Denied {
+		t.Fatalf("task_update bypassed fail-closed policy guard: %+v", exe)
 	}
 }

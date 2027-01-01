@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -487,7 +488,7 @@ func (h *browserStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	conn, err := gateway.AcceptWS(w, r, h.g.WSOrigins()...)
 	if err != nil {
 		return
 	}
@@ -495,7 +496,29 @@ func (h *browserStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 	ctx, cancel := context.WithCancel(auth.Hold(r.Context()))
 	defer cancel()
 
-	// Reader goroutine: accepts low-latency human takeover inputs.
+	var writeMu sync.Mutex
+	writeJSON := func(v any) error {
+		payload, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		wctx, wcancel := context.WithTimeout(ctx, 3*time.Second)
+		defer wcancel()
+		return conn.Write(wctx, websocket.MessageText, payload)
+	}
+
+	writeError := func(code, msg string) {
+		_ = writeJSON(map[string]any{
+			"type":    "error",
+			"code":    code,
+			"message": msg,
+		})
+	}
+
+	// Reader goroutine: accepts low-latency human takeover inputs only when
+	// the caller has write permission on the agent AND holds the active takeover.
 	go func() {
 		defer cancel()
 		for {
@@ -504,14 +527,43 @@ func (h *browserStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 				return
 			}
 			var in browser.Input
-			if json.Unmarshal(msg, &in) == nil && in.Type != "" {
-				_ = h.b.Input(agentID, callerID, in)
+			if json.Unmarshal(msg, &in) != nil || in.Type == "" {
+				continue
+			}
+			if _, err := h.g.AuthorizeMount(r.WithContext(ctx), "/api/agents/{id}/browser/input", http.MethodPost, map[string]string{"id": agentID}); err != nil {
+				writeError("forbidden", "write access required to control the browser")
+				continue
+			}
+			st := h.b.State(agentID)
+			if st.TakenOverBy == "" {
+				writeError("conflict", "take over the browser first")
+				continue
+			}
+			if st.TakenOverBy != callerID {
+				writeError("forbidden", "the browser is controlled by someone else")
+				continue
+			}
+			switch in.Type {
+			case browser.InputClick, browser.InputScroll:
+			case browser.InputKey:
+				if in.Text == "" {
+					continue
+				}
+			case browser.InputNavigate:
+				if in.URL == "" {
+					continue
+				}
+			default:
+				continue
+			}
+			if err := h.b.Input(agentID, callerID, in); err != nil {
+				writeError("error", err.Error())
 			}
 		}
 	}()
 
 	writeFrame := func(f browser.ScreencastFrame) error {
-		payload, err := json.Marshal(map[string]any{
+		return writeJSON(map[string]any{
 			"type":   "frame",
 			"mime":   f.Mime,
 			"data":   base64.StdEncoding.EncodeToString(f.Data),
@@ -521,12 +573,6 @@ func (h *browserStreamHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 			"title":  f.Title,
 			"seq":    f.Seq,
 		})
-		if err != nil {
-			return err
-		}
-		wctx, wcancel := context.WithTimeout(ctx, 3*time.Second)
-		defer wcancel()
-		return conn.Write(wctx, websocket.MessageText, payload)
 	}
 
 	// Prefer native CDP Screencast (15-30fps JPEG push), fallback to fast 160ms capture loop.

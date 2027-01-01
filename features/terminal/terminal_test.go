@@ -2,9 +2,16 @@ package terminal
 
 import (
 	"bytes"
+	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/hedeqiang/crewbase/features/gateway"
+	"github.com/hedeqiang/crewbase/kernel"
 )
 
 type outputProcess struct {
@@ -119,4 +126,46 @@ func TestPTYAttachStartWriteStreamAndStop(t *testing.T) {
 	}
 
 	svc.Stop("nova")
+}
+
+func TestTerminalWSOriginCheck(t *testing.T) {
+	h := kernel.NewHost(nil)
+	defer h.Close()
+
+	const tok = "term-ws-origin-test-token"
+	if _, err := h.Load(gateway.Plugin, kernel.LoadOptions{Config: map[string]any{"addr": "127.0.0.1:0", "token": tok}}); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(nil)
+	t.Cleanup(svc.CloseAll)
+	if err := h.Root().Provide(ServiceKey, svc); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.Load(APIPlugin, kernel.LoadOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	gw := kernel.Use[*gateway.Gateway](h.Root(), gateway.ServiceKey)
+	wsURL := "ws://" + gw.Addr() + "/ws/terminal?agent=nova&token=" + tok
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+
+	// Malicious third-party web Origin must be rejected with 403.
+	if c, resp, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"https://evil.example"}},
+	}); err == nil {
+		c.CloseNow()
+		t.Fatal("malicious third-party origin was accepted on /ws/terminal")
+	} else if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("malicious origin on /ws/terminal: resp=%v err=%v, want 403", resp, err)
+	}
+
+	// Same-origin (or local dev loopback origin) is accepted.
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"http://localhost:5173"}},
+	})
+	if err != nil {
+		t.Fatalf("loopback origin rejected on /ws/terminal: %v", err)
+	}
+	conn.Close(websocket.StatusNormalClosure, "")
 }

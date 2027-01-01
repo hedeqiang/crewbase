@@ -190,6 +190,7 @@ type Gateway struct {
 	addr      string // bound address (host:port)
 	guard     Guard
 	mounts    map[string]http.Handler // exact path → handler (see Mount)
+	wsOrigins []*string               // extra allowed WebSocket origins (e.g. relay URL)
 
 	kickMu    sync.Mutex
 	kickWatch map[*kickWatch]struct{} // held mounted connections (see Mounted.Hold)
@@ -306,6 +307,43 @@ func (g *Gateway) SetGuard(f Guard) {
 	g.mu.Lock()
 	g.guard = f
 	g.mu.Unlock()
+}
+
+// AllowWSOrigin registers an extra allowed WebSocket Origin (URL or host) for
+// ctx's lifetime, e.g. the configured relay server origin.
+func (g *Gateway) AllowWSOrigin(c *kernel.Context, origin string) {
+	origin = strings.TrimSpace(origin)
+	if origin == "" {
+		return
+	}
+	p := &origin
+	g.mu.Lock()
+	g.wsOrigins = append(g.wsOrigins, p)
+	g.mu.Unlock()
+	c.Defer(func() {
+		g.mu.Lock()
+		for i, x := range g.wsOrigins {
+			if x == p {
+				g.wsOrigins = append(g.wsOrigins[:i:i], g.wsOrigins[i+1:]...)
+				break
+			}
+		}
+		g.mu.Unlock()
+	})
+}
+
+// WSOrigins returns the extra allowed WebSocket origins registered on g.
+func (g *Gateway) WSOrigins() []string {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if len(g.wsOrigins) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(g.wsOrigins))
+	for _, p := range g.wsOrigins {
+		out = append(out, *p)
+	}
+	return out
 }
 
 // Hub returns the SSE hub.
