@@ -3,6 +3,7 @@
 package live
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
 	ws "github.com/larksuite/oapi-sdk-go/v3/ws"
 
 	"github.com/hedeqiang/crewbase/capabilities/approval"
@@ -36,8 +37,7 @@ func TestLocalFeishuReconnect(t *testing.T) {
 	outcomes := make(chan string, 4)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/socket" {
-			up := websocket.Upgrader{}
-			c, err := up.Upgrade(w, r, nil)
+			c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 			if err != nil {
 				t.Error(err)
 				return
@@ -102,7 +102,7 @@ func TestLocalFeishuReconnect(t *testing.T) {
 	}
 	connect := func() *websocket.Conn {
 		c := imtest.Recv(t, (<-chan *websocket.Conn)(conns))
-		t.Cleanup(func() { c.Close() })
+		t.Cleanup(func() { c.CloseNow() })
 		imtest.Eventually(t, func() bool { return g.Status().Connected })
 		return c
 	}
@@ -112,12 +112,13 @@ func TestLocalFeishuReconnect(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = c.WriteMessage(websocket.BinaryMessage, b); err != nil {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if err = c.Write(ctx, websocket.MessageBinary, b); err != nil {
 			t.Fatal(err)
 		}
-		c.SetReadDeadline(time.Now().Add(5 * time.Second))
 		for {
-			_, b, err := c.ReadMessage()
+			_, b, err := c.Read(ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,7 +174,7 @@ func TestLocalFeishuReconnect(t *testing.T) {
 	if allow == "" {
 		t.Fatal("missing approval button")
 	}
-	c.Close()
+	c.CloseNow()
 	again := connect()
 	send(again, "redelivery")
 	click := func(id, user, chat, msg, want string) {

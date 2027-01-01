@@ -64,6 +64,7 @@ func TestGenerateImages(t *testing.T) {
 		auth = r.Header.Get("Authorization")
 		mu.Unlock()
 		img := base64.StdEncoding.EncodeToString(pngBytes)
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"created":1,"data":[{"b64_json":%q},{"b64_json":%q}],"output_format":"png","usage":{"input_tokens":12,"output_tokens":272}}`, img, img)
 	}))
 	defer srv.Close()
@@ -106,6 +107,7 @@ func TestEditImagesAndURLResult(t *testing.T) {
 			for _, fh := range r.MultipartForm.File["image[]"] {
 				files = append(files, fh.Filename+"|"+fh.Header.Get("Content-Type"))
 			}
+			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"data":[{"url":%q,"revised_prompt":"a cat in a hat"}]}`, srvURL+"/dl/x.png")
 		case "/dl/x.png":
 			if r.Header.Get("Authorization") != "" {
@@ -144,6 +146,7 @@ func TestGenerateImagesErrors(t *testing.T) {
 	}
 	// a link to somewhere odd is refused
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"data":[{"url":"file:///etc/passwd"}]}`)
 	}))
 	defer srv2.Close()
@@ -163,9 +166,11 @@ func TestGenerateVideoCreatePollDownload(t *testing.T) {
 		case r.Method == "POST" && r.URL.Path == "/videos":
 			b, _ := io.ReadAll(r.Body)
 			_ = json.Unmarshal(b, &created)
+			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"id":"video_123","object":"video","status":"queued","progress":0}`)
 		case r.Method == "GET" && r.URL.Path == "/videos/video_123":
 			polls++
+			w.Header().Set("Content-Type", "application/json")
 			if polls < 3 {
 				fmt.Fprintf(w, `{"id":"video_123","status":"in_progress","progress":%d}`, polls*30)
 				return
@@ -202,6 +207,7 @@ func TestGenerateVideoCreatePollDownload(t *testing.T) {
 
 func TestGenerateVideoFailedAndTimeout(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/videos":
 			fmt.Fprint(w, `{"id":"v1","status":"queued"}`)
@@ -219,6 +225,7 @@ func TestGenerateVideoFailedAndTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/videos" {
 			fmt.Fprint(w, `{"id":"v2","status":"queued"}`)
 			return

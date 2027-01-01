@@ -255,6 +255,76 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+func TestVerifySlackAndDiscord(t *testing.T) {
+	slackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = r.ParseForm()
+		authed := func(tok string) bool {
+			return r.Header.Get("Authorization") == "Bearer "+tok || r.PostForm.Get("token") == tok
+		}
+		switch r.URL.Path {
+		case "/api/auth.test":
+			if !authed("xoxb-good") {
+				io.WriteString(w, `{"ok":false,"error":"invalid_auth"}`)
+				return
+			}
+			io.WriteString(w, `{"ok":true,"user":"crewbot","team":"CrewHQ"}`)
+		case "/api/apps.connections.open":
+			if !authed("xapp-good") {
+				io.WriteString(w, `{"ok":false,"error":"invalid_auth"}`)
+				return
+			}
+			io.WriteString(w, `{"ok":true,"url":"wss://example.invalid/ws"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(slackSrv.Close)
+
+	discordSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/api/v9/users/@me" && r.URL.Path != "/api/v10/users/@me" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bot disc-good" {
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"code":0,"message":"401: Unauthorized"}`)
+			return
+		}
+		io.WriteString(w, `{"id":"123","username":"CrewDiscord"}`)
+	}))
+	t.Cleanup(discordSrv.Close)
+
+	s := imHost(t, t.TempDir(), map[string]any{
+		"apiURL":     slackSrv.URL + "/api/",
+		"discordAPI": discordSrv.URL,
+	}, nil)
+	ctx := t.Context()
+
+	r, err := s.Verify(ctx, imconfig.Check{Platform: "slack", BotToken: "xoxb-good", AppToken: "xapp-good"})
+	if err != nil || !r.OK || r.Bot != "crewbot · CrewHQ" {
+		t.Fatalf("slack ok: %+v %v", r, err)
+	}
+	r, err = s.Verify(ctx, imconfig.Check{Platform: "slack", BotToken: "xoxb-bad", AppToken: "xapp-good"})
+	if err != nil || r.OK || !strings.Contains(r.Error, "bot token") || strings.Contains(r.Error, "xoxb-bad") {
+		t.Fatalf("slack bad bot: %+v %v", r, err)
+	}
+	r, err = s.Verify(ctx, imconfig.Check{Platform: "slack", BotToken: "xoxb-good", AppToken: "xapp-bad"})
+	if err != nil || r.OK || !strings.Contains(r.Error, "app-level token") || strings.Contains(r.Error, "xapp-bad") {
+		t.Fatalf("slack bad app: %+v %v", r, err)
+	}
+
+	r, err = s.Verify(ctx, imconfig.Check{Platform: "discord", BotToken: "disc-good"})
+	if err != nil || !r.OK || r.Bot != "CrewDiscord" {
+		t.Fatalf("discord ok: %+v %v", r, err)
+	}
+	r, err = s.Verify(ctx, imconfig.Check{Platform: "discord", BotToken: "disc-bad"})
+	if err != nil || r.OK || !strings.Contains(r.Error, "401") || strings.Contains(r.Error, "disc-bad") {
+		t.Fatalf("discord bad: %+v %v", r, err)
+	}
+}
+
 func TestManageSavedBotGroups(t *testing.T) {
 	for _, region := range []string{"cn", "intl"} {
 		t.Run(region, func(t *testing.T) {

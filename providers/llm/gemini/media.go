@@ -26,7 +26,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,6 +34,13 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"google.golang.org/genai"
+	"google.golang.org/genai/interactions"
+	"google.golang.org/genai/interactions/models/apierrors"
+	imodel "google.golang.org/genai/interactions/models/interactions"
+	"google.golang.org/genai/interactions/models/operations"
+	"google.golang.org/genai/interactions/retry"
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
@@ -44,7 +51,6 @@ const APIRevision = "2026-05-20"
 
 const (
 	defaultAPIBase = "https://generativelanguage.googleapis.com/"
-	maxMediaJSON   = 400 << 20 // inline base64 video / images
 	maxImageBytes  = 40 << 20
 	maxImagesPerGo = 4
 )
@@ -71,109 +77,110 @@ func (a *Adapter) version() string {
 	return "v1beta"
 }
 
-func (a *Adapter) send(ctx context.Context, method, u string, body []byte) (*http.Response, string, error) {
-	key, err := a.keys.Key(ctx, a.id)
-	if err != nil {
-		return nil, "", err
+func (a *Adapter) classifyInteractionErr(ctx context.Context, err error, key string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	if key == "" {
-		return nil, "", &llm.Error{Kind: llm.ErrAuth, Provider: a.id, Message: "no API key configured"}
+	var ce *apierrors.CreateInteractionClientError
+	if errors.As(err, &ce) {
+		code := 400
+		var hdr http.Header
+		if ce.HTTPMeta.Response != nil {
+			code = ce.HTTPMeta.Response.StatusCode
+			hdr = ce.HTTPMeta.Response.Header
+		}
+		return common.Classify(a.id, code, hdr, deref(ce.Error_.Message), deref(ce.Error_.Code), key)
 	}
-	var rd io.Reader
-	if body != nil {
-		rd = bytes.NewReader(body)
+	var se *apierrors.CreateInteractionServerError
+	if errors.As(err, &se) {
+		code := 500
+		var hdr http.Header
+		if se.HTTPMeta.Response != nil {
+			code = se.HTTPMeta.Response.StatusCode
+			hdr = se.HTTPMeta.Response.Header
+		}
+		return common.Classify(a.id, code, hdr, deref(se.Error_.Message), deref(se.Error_.Code), key)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u, rd)
-	if err != nil {
-		return nil, key, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "bad request url"}
+	var ae *apierrors.APIError
+	if errors.As(err, &ae) {
+		var hdr http.Header
+		if ae.RawResponse != nil {
+			hdr = ae.RawResponse.Header
+		}
+		return common.Classify(a.id, ae.StatusCode, hdr, ae.Message, "", key)
 	}
-	req.Header.Set("x-goog-api-key", key)
-	req.Header.Set("Api-Revision", APIRevision)
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for k, v := range a.headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := a.httpClient.Do(req)
-	if err != nil {
-		return nil, key, common.TransportError(ctx, a.id, err, key)
-	}
-	if resp.StatusCode/100 != 2 {
-		defer resp.Body.Close()
-		return nil, key, common.HTTPError(a.id, resp, key)
-	}
-	return resp, key, nil
+	return a.classifyErr(ctx, err, key)
 }
 
-type contentBlock struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
-	MimeType string `json:"mime_type,omitempty"`
-	Data     string `json:"data,omitempty"`
-	URI      string `json:"uri,omitempty"`
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
-type interaction struct {
-	ID     string `json:"id"`
-	Status string `json:"status"`
-	Steps  []struct {
-		Type    string         `json:"type"`
-		Content []contentBlock `json:"content"`
-	} `json:"steps"`
-	// Outputs is the flat form some revisions answer with.
-	Outputs []contentBlock `json:"outputs"`
+func (a *Adapter) createInteraction(ctx context.Context, req imodel.CreateModelInteraction) (*imodel.Interaction, error) {
+	cl, key, err := a.client(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := cl.Interactions.Create(ctx, operations.CreateInteractionRequest{
+		APIVersion: interactions.String(a.version()),
+		Body:       operations.NewCreateInteractionRequestBody(req),
+	}, operations.WithRetries(retry.Config{Strategy: "none"}))
+	if err != nil {
+		return nil, a.classifyInteractionErr(ctx, err, key)
+	}
+	it := resp.GetInteraction()
+	if it == nil {
+		return nil, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "unexpected response"}
+	}
+	if it.Status != "" && it.Status != imodel.InteractionStatusCompleted {
+		return it, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "the generation ended " + string(it.Status)}
+	}
+	return it, nil
 }
 
-func (it interaction) blocks(typ string) []contentBlock {
-	var out []contentBlock
+func imageInputContent(in llm.InputImage) imodel.Content {
+	data := base64.StdEncoding.EncodeToString(in.Data)
+	mt := imodel.ImageContentMimeType(in.Mime)
+	return imodel.NewContent(imodel.ImageContent{MimeType: &mt, Data: &data})
+}
+
+func outputImages(it *imodel.Interaction) []*imodel.ImageContent {
+	var out []*imodel.ImageContent
 	for _, s := range it.Steps {
-		if s.Type != "" && s.Type != "model_output" {
+		if s.ModelOutputStep == nil {
 			continue
 		}
-		for _, c := range s.Content {
-			if c.Type == typ {
-				out = append(out, c)
+		for _, c := range s.ModelOutputStep.Content {
+			if c.ImageContent != nil {
+				out = append(out, c.ImageContent)
 			}
 		}
 	}
-	for _, c := range it.Outputs {
-		if c.Type == typ {
-			out = append(out, c)
-		}
+	if len(out) == 0 && it.OutputImage != nil {
+		out = append(out, it.OutputImage)
 	}
 	return out
 }
 
-func (a *Adapter) interact(ctx context.Context, body map[string]any) (interaction, string, error) {
-	b, err := json.Marshal(body)
-	if err != nil {
-		return interaction{}, "", err
+func outputVideos(it *imodel.Interaction) []*imodel.VideoContent {
+	var out []*imodel.VideoContent
+	for _, s := range it.Steps {
+		if s.ModelOutputStep == nil {
+			continue
+		}
+		for _, c := range s.ModelOutputStep.Content {
+			if c.VideoContent != nil {
+				out = append(out, c.VideoContent)
+			}
+		}
 	}
-	resp, key, err := a.send(ctx, http.MethodPost, a.apiBase()+a.version()+"/interactions", b)
-	if err != nil {
-		return interaction{}, key, err
+	if len(out) == 0 && it.OutputVideo != nil {
+		out = append(out, it.OutputVideo)
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxMediaJSON+1))
-	if err != nil {
-		return interaction{}, key, common.StreamReadError(ctx, a.id, err)
-	}
-	if len(raw) > maxMediaJSON {
-		return interaction{}, key, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "response too large"}
-	}
-	var it interaction
-	if err := json.Unmarshal(raw, &it); err != nil {
-		return interaction{}, key, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "unexpected response"}
-	}
-	if it.Status != "" && it.Status != "completed" {
-		return it, key, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "the generation ended " + it.Status}
-	}
-	return it, key, nil
-}
-
-func imageBlock(in llm.InputImage) contentBlock {
-	return contentBlock{Type: "image", MimeType: in.Mime, Data: base64.StdEncoding.EncodeToString(in.Data)}
+	return out
 }
 
 // aspectOf turns "1536x1024" into "3:2" when it is a common ratio.
@@ -198,41 +205,52 @@ func gcd(a, b int) int {
 	return a
 }
 
-// GenerateImages implements llm.ImageGenerator. Gemini answers one image
-// per call, so N > 1 makes N calls (at most 4).
+// GenerateImages implements llm.ImageGenerator via google.golang.org/genai
+// Interactions. Gemini answers one image per call, so N > 1 makes N calls (at most 4).
 func (a *Adapter) GenerateImages(ctx context.Context, req llm.ImageRequest) (llm.ImageResult, error) {
-	input := []contentBlock{{Type: "text", Text: req.Prompt}}
+	contents := make([]imodel.Content, 0, 1+len(req.Inputs))
+	contents = append(contents, imodel.NewContent(imodel.TextContent{Text: req.Prompt}))
 	for _, in := range req.Inputs {
-		input = append(input, imageBlock(in))
+		contents = append(contents, imageInputContent(in))
 	}
-	body := map[string]any{"model": req.Model, "input": input, "store": false}
-	rf := map[string]any{}
+	in := imodel.NewInteractionsInput(contents)
+	body := imodel.CreateModelInteraction{
+		Model: imodel.Model(req.Model),
+		Input: &in,
+		Store: interactions.Bool(false),
+	}
+	var imgRF imodel.ImageResponseFormat
+	hasRF := false
 	aspect := req.Aspect
 	if aspect == "" {
 		aspect = aspectOf(req.Size)
 	}
 	if aspect != "" {
-		rf["aspect_ratio"] = aspect
+		ar := imodel.ImageResponseFormatAspectRatio(aspect)
+		imgRF.AspectRatio = &ar
+		hasRF = true
 	}
 	if imageSizeRe.MatchString(req.Size) {
-		rf["image_size"] = req.Size
+		sz := imodel.ImageResponseFormatImageSize(req.Size)
+		imgRF.ImageSize = &sz
+		hasRF = true
 	}
-	if len(rf) > 0 {
-		rf["type"] = "image"
-		body["response_format"] = rf
+	if hasRF {
+		rf := imodel.NewCreateModelInteractionResponseFormat(imodel.NewResponseFormat(imgRF))
+		body.ResponseFormat = &rf
 	}
 	n := min(max(req.N, 1), maxImagesPerGo)
 	var res llm.ImageResult
 	for range n {
-		it, _, err := a.interact(ctx, body)
+		it, err := a.createInteraction(ctx, body)
 		if err != nil {
 			if len(res.Images) > 0 {
 				return res, nil // keep what was already paid for
 			}
 			return res, err
 		}
-		for _, c := range it.blocks("image") {
-			data, err := base64.StdEncoding.DecodeString(c.Data)
+		for _, c := range outputImages(it) {
+			data, err := base64.StdEncoding.DecodeString(deref(c.Data))
 			if err != nil || len(data) == 0 || len(data) > maxImageBytes {
 				continue
 			}
@@ -245,54 +263,74 @@ func (a *Adapter) GenerateImages(ctx context.Context, req llm.ImageRequest) (llm
 	return res, nil
 }
 
-// GenerateVideo implements llm.VideoGenerator.
+// GenerateVideo implements llm.VideoGenerator via google.golang.org/genai Interactions.
 func (a *Adapter) GenerateVideo(ctx context.Context, req llm.VideoRequest, progress func(llm.VideoProgress)) (llm.Video, error) {
-	var input any = req.Prompt
+	var in imodel.InteractionsInput
 	if req.Image != nil {
-		input = []contentBlock{{Type: "text", Text: req.Prompt}, imageBlock(*req.Image)}
+		in = imodel.NewInteractionsInput([]imodel.Content{
+			imodel.NewContent(imodel.TextContent{Text: req.Prompt}),
+			imageInputContent(*req.Image),
+		})
+	} else {
+		in = imodel.NewInteractionsInput(req.Prompt)
 	}
-	rf := map[string]any{"type": "video"}
+	var vidRF imodel.VideoResponseFormat
 	if req.Aspect != "" {
-		rf["aspect_ratio"] = req.Aspect
+		ar := imodel.VideoResponseFormatAspectRatio(req.Aspect)
+		vidRF.AspectRatio = &ar
 	}
 	if req.Resolution != "" {
-		rf["resolution"] = req.Resolution
+		res := imodel.Resolution(req.Resolution)
+		vidRF.Resolution = &res
 	}
 	if req.Seconds > 0 {
-		rf["duration"] = fmt.Sprintf("%ds", req.Seconds)
+		dur := fmt.Sprintf("%ds", req.Seconds)
+		vidRF.Duration = &dur
 	}
 	// Large results must come by URI (inline answers are limited).
-	byURI := req.Resolution == "1080p" || req.Resolution == "4k"
-	if byURI {
-		rf["delivery"] = "uri"
+	if req.Resolution == "1080p" || req.Resolution == "4k" {
+		del := imodel.VideoResponseFormatDeliveryURI
+		vidRF.Delivery = &del
 	}
+	rf := imodel.NewCreateModelInteractionResponseFormat(imodel.NewResponseFormat(vidRF))
 	if progress != nil {
 		progress(llm.VideoProgress{Status: "in_progress", Percent: -1})
 	}
-	it, _, err := a.interact(ctx, map[string]any{"model": req.Model, "input": input, "response_format": rf, "store": false, "background": false})
+	it, err := a.createInteraction(ctx, imodel.CreateModelInteraction{
+		Model:          imodel.Model(req.Model),
+		Input:          &in,
+		ResponseFormat: &rf,
+		Store:          interactions.Bool(false),
+		Background:     interactions.Bool(false),
+	})
 	if err != nil {
 		return llm.Video{}, err
 	}
-	vs := it.blocks("video")
+	vs := outputVideos(it)
 	if len(vs) == 0 {
 		return llm.Video{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "the model returned no video (it may have declined the prompt)"}
 	}
 	v := vs[0]
-	mime := v.MimeType
+	mime := ""
+	if v.MimeType != nil {
+		mime = string(*v.MimeType)
+	}
 	if !strings.HasPrefix(mime, "video/") {
 		mime = "video/mp4"
 	}
-	if v.Data != "" {
-		data, err := base64.StdEncoding.DecodeString(v.Data)
+	if dataB64 := deref(v.Data); dataB64 != "" {
+		data, err := base64.StdEncoding.DecodeString(dataB64)
 		if err != nil {
 			return llm.Video{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "the video is not valid base64"}
 		}
 		return llm.Video{Mime: mime, Body: io.NopCloser(bytes.NewReader(data)), Size: int64(len(data))}, nil
 	}
-	return a.downloadFile(ctx, v.URI, mime, progress)
+	return a.downloadFile(ctx, deref(v.URI), mime, progress)
 }
 
-// downloadFile waits for a URI-delivered file to be ACTIVE and opens it.
+// downloadFile waits for a URI-delivered file to be ACTIVE via Files.Get and
+// streams it directly after enforcing same-origin validation (preventing SSRF
+// and API key leakage to non-API hosts).
 func (a *Adapter) downloadFile(ctx context.Context, uri, mime string, progress func(llm.VideoProgress)) (llm.Video, error) {
 	u, err := url.Parse(uri)
 	base, _ := url.Parse(a.apiBase())
@@ -304,31 +342,24 @@ func (a *Adapter) downloadFile(ctx context.Context, uri, mime string, progress f
 	if m == nil {
 		return llm.Video{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "unexpected video link"}
 	}
+	cl, key, err := a.client(ctx)
+	if err != nil {
+		return llm.Video{}, err
+	}
 	every := a.pollEvery
 	if every <= 0 {
 		every = 5 * time.Second
 	}
+	getCfg := &genai.GetFileConfig{HTTPOptions: &genai.HTTPOptions{APIVersion: a.version()}}
 	for {
-		resp, key, err := a.send(ctx, http.MethodGet, a.apiBase()+a.version()+"/"+m[1], nil)
+		f, err := cl.Files.Get(ctx, m[1], getCfg)
 		if err != nil {
-			return llm.Video{}, err
-		}
-		var f struct {
-			State string `json:"state"`
-		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		resp.Body.Close()
-		if json.Unmarshal(raw, &f) != nil {
-			return llm.Video{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: common.Sanitize("unexpected file status", key)}
+			return llm.Video{}, a.classifyErr(ctx, err, key)
 		}
 		switch f.State {
-		case "ACTIVE":
-			resp, _, err := a.send(ctx, http.MethodGet, u.String(), nil)
-			if err != nil {
-				return llm.Video{}, err
-			}
-			return llm.Video{Mime: mime, Body: resp.Body, Size: resp.ContentLength}, nil
-		case "FAILED":
+		case genai.FileStateActive:
+			return a.streamAPIFile(ctx, u.String(), mime, key)
+		case genai.FileStateFailed:
 			return llm.Video{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "the video file failed to process"}
 		}
 		if progress != nil {
@@ -340,4 +371,28 @@ func (a *Adapter) downloadFile(ctx context.Context, uri, mime string, progress f
 		case <-time.After(every):
 		}
 	}
+}
+
+// streamAPIFile opens a streaming GET to a verified same-origin file download
+// URI so large videos are not buffered wholly in RAM (genai.Files.Download
+// reads the entire response into []byte).
+func (a *Adapter) streamAPIFile(ctx context.Context, addr, mime, key string) (llm.Video, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
+	if err != nil {
+		return llm.Video{}, &llm.Error{Kind: llm.ErrBadRequest, Provider: a.id, Message: "bad request url"}
+	}
+	req.Header.Set("x-goog-api-key", key)
+	req.Header.Set("Api-Revision", APIRevision)
+	for k, v := range a.headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return llm.Video{}, common.TransportError(ctx, a.id, err, key)
+	}
+	if resp.StatusCode/100 != 2 {
+		defer resp.Body.Close()
+		return llm.Video{}, common.HTTPError(a.id, resp, key)
+	}
+	return llm.Video{Mime: mime, Body: resp.Body, Size: resp.ContentLength}, nil
 }

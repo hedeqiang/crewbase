@@ -1,6 +1,7 @@
 package slack_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -10,7 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 	goslack "github.com/slack-go/slack"
 	"github.com/slack-go/slack/slackevents"
 
@@ -82,7 +84,6 @@ type fakeSlack struct {
 
 func newFakeSlack(t *testing.T) *fakeSlack {
 	f := &fakeSlack{ready: make(chan struct{}, 4), acks: make(chan string, 16)}
-	up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 	mux := http.NewServeMux()
 	reply := func(w http.ResponseWriter, v map[string]any) {
 		v["ok"] = true
@@ -142,18 +143,19 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 		reply(w, map[string]any{"message_ts": "1"})
 	})
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		c, err := up.Upgrade(w, r, nil)
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
 			return
 		}
-		c.WriteJSON(map[string]any{"type": "hello", "num_connections": 1})
+		defer c.CloseNow()
+		_ = wsjson.Write(r.Context(), c, map[string]any{"type": "hello", "num_connections": 1})
 		f.mu.Lock()
 		f.conn = c
 		f.mu.Unlock()
 		f.ready <- struct{}{}
 		for {
 			var m map[string]any
-			if err := c.ReadJSON(&m); err != nil {
+			if err := wsjson.Read(r.Context(), c, &m); err != nil {
 				return
 			}
 			if id, _ := m["envelope_id"].(string); id != "" {
@@ -169,8 +171,11 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 func (f *fakeSlack) send(t *testing.T, env map[string]any) {
 	t.Helper()
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.conn.WriteJSON(env); err != nil {
+	c := f.conn
+	f.mu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := wsjson.Write(ctx, c, env); err != nil {
 		t.Fatal(err)
 	}
 }

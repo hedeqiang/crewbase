@@ -3,33 +3,16 @@ package openai
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"sort"
+
+	sdk "github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/packages/param"
 
 	"github.com/hedeqiang/crewbase/core/llm"
 	"github.com/hedeqiang/crewbase/providers/llm/internal/common"
 )
 
-const maxEmbedJSON = 64 << 20
-
 var _ llm.Embedder = (*Adapter)(nil)
-
-type embedReqBody struct {
-	Model      string   `json:"model"`
-	Input      []string `json:"input"`
-	Dimensions int      `json:"dimensions,omitempty"`
-}
-
-type embedRespBody struct {
-	Data []struct {
-		Index     int       `json:"index"`
-		Embedding []float32 `json:"embedding"`
-	} `json:"data"`
-	Usage struct {
-		PromptTokens int `json:"prompt_tokens"`
-		TotalTokens  int `json:"total_tokens"`
-	} `json:"usage"`
-}
 
 // Embed calls POST /embeddings on OpenAI and OpenAI-compatible APIs
 // (OpenAI, SiliconFlow, Qwen, Zhipu, OpenRouter, LM Studio, vLLM, etc.).
@@ -40,14 +23,21 @@ func (a *Adapter) Embed(ctx context.Context, req llm.EmbedRequest) (llm.EmbedRes
 	if len(req.Input) == 0 {
 		return llm.EmbedResponse{}, nil
 	}
-	body := embedReqBody{
-		Model:      req.Model,
-		Input:      req.Input,
-		Dimensions: req.Dimensions,
-	}
-	var resp embedRespBody
-	if err := a.doJSON(ctx, http.MethodPost, "/embeddings", body, &resp, maxEmbedJSON); err != nil {
+	opts, key, err := a.options(ctx)
+	if err != nil {
 		return llm.EmbedResponse{}, err
+	}
+	params := sdk.EmbeddingNewParams{
+		Model: sdk.EmbeddingModel(req.Model),
+		Input: sdk.EmbeddingNewParamsInputUnion{OfArrayOfStrings: req.Input},
+	}
+	if req.Dimensions > 0 {
+		params.Dimensions = param.NewOpt(int64(req.Dimensions))
+	}
+	svc := sdk.NewEmbeddingService(opts...)
+	resp, err := svc.New(ctx, params)
+	if err != nil {
+		return llm.EmbedResponse{}, a.classifyErr(ctx, err, key)
 	}
 	if len(resp.Data) != len(req.Input) {
 		return llm.EmbedResponse{}, &llm.Error{
@@ -56,19 +46,21 @@ func (a *Adapter) Embed(ctx context.Context, req llm.EmbedRequest) (llm.EmbedRes
 			Message:  fmt.Sprintf("embeddings count mismatch: got %d, want %d", len(resp.Data), len(req.Input)),
 		}
 	}
-	sort.SliceStable(resp.Data, func(i, j int) bool {
-		return resp.Data[i].Index < resp.Data[j].Index
+	data := append([]sdk.Embedding(nil), resp.Data...)
+	sort.SliceStable(data, func(i, j int) bool {
+		return data[i].Index < data[j].Index
 	})
-	vecs := make([][]float32, len(resp.Data))
-	for i, d := range resp.Data {
-		if len(d.Embedding) == 0 {
+	vecs := make([][]float32, len(data))
+	for i, d := range data {
+		v, err := d.Float32()
+		if err != nil || len(v) == 0 {
 			return llm.EmbedResponse{}, &llm.Error{Kind: llm.ErrUnavailable, Provider: a.id, Message: "empty embedding vector in response"}
 		}
-		vecs[i] = d.Embedding
+		vecs[i] = v
 	}
-	inTok := resp.Usage.PromptTokens
+	inTok := int(resp.Usage.PromptTokens)
 	if inTok == 0 {
-		inTok = resp.Usage.TotalTokens
+		inTok = int(resp.Usage.TotalTokens)
 	}
 	return llm.EmbedResponse{
 		Vectors: vecs,

@@ -21,24 +21,23 @@ func TestGeminiEmbedSingleAndBatch(t *testing.T) {
 		lastKey = r.Header.Get("x-goog-api-key")
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case strings.HasSuffix(r.URL.Path, ":embedContent"):
-			var body map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body["outputDimensionality"] != float64(4) {
-				http.Error(w, "missing dim", 400)
-				return
-			}
-			_, _ = io.WriteString(w, `{"embedding":{"values":[0.1,0.2,0.3,0.4]}}`)
 		case strings.HasSuffix(r.URL.Path, ":batchEmbedContents"):
 			var body struct {
 				Requests []map[string]any `json:"requests"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if len(body.Requests) != 2 {
-				http.Error(w, "want 2", 400)
-				return
+			switch len(body.Requests) {
+			case 1:
+				if body.Requests[0]["outputDimensionality"] != float64(4) {
+					http.Error(w, "missing dim", 400)
+					return
+				}
+				_, _ = io.WriteString(w, `{"embeddings":[{"values":[0.1,0.2,0.3,0.4]}]}`)
+			case 2:
+				_, _ = io.WriteString(w, `{"embeddings":[{"values":[1.0,0.0]},{"values":[0.0,1.0]}]}`)
+			default:
+				http.Error(w, "unexpected batch size", 400)
 			}
-			_, _ = io.WriteString(w, `{"embeddings":[{"values":[1.0,0.0]},{"values":[0.0,1.0]}]}`)
 		case strings.HasSuffix(r.URL.Path, "/models"):
 			_, _ = io.WriteString(w, `{"models":[
 				{"name":"models/gemini-2.5-flash","displayName":"Gemini 2.5 Flash","supportedGenerationMethods":["generateContent"],"inputTokenLimit":1048576},
