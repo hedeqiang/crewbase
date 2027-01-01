@@ -125,3 +125,52 @@ func TestHostCredentialPathsAndAllowRead(t *testing.T) {
 		t.Errorf("daemon secret must never appear in AllowedHostReadSubpaths: %q", sub)
 	}
 }
+
+func TestHostCredentialMaliciousParentSymlinkIgnoredAndNestedDeduplicated(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(parent, "alice")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CREWBASE_HOME", "")
+
+	// Malicious symlink ~/.ssh -> parent of $HOME must NEVER cause parent to be denied.
+	if err := os.Symlink(parent, filepath.Join(home, ".ssh")); err != nil {
+		t.Fatal(err)
+	}
+	got := HostCredentialPaths(nil, nil)
+	if slices.Contains(got, parent) {
+		t.Fatalf("malicious symlink caused ancestor of $HOME (%q) to be denied: %q", parent, got)
+	}
+
+	// Nested paths under a covered directory must be deduplicated in ExistingWithAllow
+	// so bubblewrap never mounts children onto a read-only tmpfs (EROFS).
+	nestedRoot := filepath.Join(home, ".aws")
+	if err := os.MkdirAll(filepath.Join(nestedRoot, "vault"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedRoot, "token"), []byte("t"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".netrc"), []byte("n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dirs, files := ExistingWithAllow(nestedRoot, nil, nil)
+	if !slices.Contains(dirs, nestedRoot) {
+		t.Fatalf("expected %s in dirs: %q", nestedRoot, dirs)
+	}
+	if slices.Contains(dirs, filepath.Join(nestedRoot, "vault")) {
+		t.Fatalf("nested dir under covered parent must be omitted: %q", dirs)
+	}
+	if slices.Contains(files, filepath.Join(nestedRoot, "token")) {
+		t.Fatalf("nested file under covered parent must be omitted: %q", files)
+	}
+	if !slices.Contains(files, filepath.Join(home, ".netrc")) {
+		t.Fatalf("sibling file .netrc should still be covered: %q", files)
+	}
+}

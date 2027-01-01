@@ -193,3 +193,85 @@ func TestBashLargeOutputClipsAndSpills(t *testing.T) {
 		t.Fatalf("expected spill notice in bash output: %s", exe.Result.Content)
 	}
 }
+
+func TestClipOutputRedactsBeforeSlicingBoundaryPEMAndSecrets(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	ws := t.TempDir()
+
+	// Build a PEM private key that starts inside the head window (before 350B)
+	// and extends into the tail window so slicing BEFORE redaction would sever
+	// the BEGIN/END headers and leak raw key body lines past post-execute redact.
+	const marker = "SUPERSECRETPEMBODY1234567890"
+	pemBlock := "-----BEGIN RSA PRIVATE KEY-----\n" +
+		strings.Repeat(marker+"\n", 120) +
+		"-----END RSA PRIVATE KEY-----\n"
+	extraSecret := "MY_EXPLICIT_VAULT_TOKEN_987654"
+	raw := "head-prefix\n" +
+		pemBlock +
+		"extra=" + extraSecret + "\n" +
+		strings.Repeat("tail log line\n", 150)
+
+	out, spill, truncated := toolsbasic.ClipOutput(tools.Call{Workspace: ws}, "bash", raw, 1000, extraSecret)
+	if !truncated || spill == "" {
+		t.Fatalf("expected truncation and spill, truncated=%v spill=%q", truncated, spill)
+	}
+	if strings.Contains(out, marker) || strings.Contains(out, extraSecret) {
+		t.Fatalf("secret leaked into inline clipped output: %s", out)
+	}
+	if !strings.Contains(out, "[redacted]") {
+		t.Fatalf("expected [redacted] marker in inline output: %s", out)
+	}
+	spilled, err := os.ReadFile(spill)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(spilled), marker) || strings.Contains(string(spilled), extraSecret) || !strings.Contains(string(spilled), "[redacted]") {
+		t.Fatalf("secret leaked or not redacted in spilled file")
+	}
+
+	// If redaction shrinks raw below maxBytes, return clean output without spilling.
+	onlyPEM := "prefix\n" + pemBlock + "suffix\n"
+	out2, spill2, trunc2 := toolsbasic.ClipOutput(tools.Call{Workspace: ws}, "bash", onlyPEM, 200)
+	if trunc2 || spill2 != "" {
+		t.Fatalf("expected redacted output to fit inline without spill, trunc=%v spill=%q", trunc2, spill2)
+	}
+	if strings.Contains(out2, marker) || !strings.Contains(out2, "[redacted]") {
+		t.Fatalf("unexpected redacted inline output: %q", out2)
+	}
+}
+
+func TestSpillBaseSymlinkRejected(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	victim := t.TempDir()
+	if err := os.Symlink(victim, toolsbasic.SpillBaseDir()); err != nil {
+		t.Fatal(err)
+	}
+	raw := strings.Repeat("a", 2000)
+	out, spill, truncated := toolsbasic.ClipOutput(tools.Call{Workspace: t.TempDir()}, "bash", raw, 500)
+	if !truncated {
+		t.Fatal("expected truncation")
+	}
+	if spill != "" {
+		t.Fatalf("must not spill through symlinked SpillBaseDir, got %q", spill)
+	}
+	if strings.Contains(out, "full output saved to") {
+		t.Fatalf("notice should not advertise spill path when rejected: %s", out)
+	}
+	ents, _ := os.ReadDir(victim)
+	if len(ents) != 0 {
+		t.Fatalf("wrote into symlink target: %v", ents)
+	}
+}
+
+func TestGrepSearchLargeSingleFileReturnsExplicitHint(t *testing.T) {
+	e := setup(t, sandboxnone.Plugin)
+	bigPath := filepath.Join(e.ws, "huge.log")
+	if err := os.WriteFile(bigPath, make([]byte, (2<<20)+1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exe, _ := e.run("sandbox", "grep_search", map[string]any{"pattern": "needle", "path": "huge.log"})
+	if !exe.Result.IsError || !strings.Contains(exe.Result.Content, "too large") || !strings.Contains(exe.Result.Content, "read_file") {
+		t.Fatalf("expected explicit too-large hint, got: %+v", exe.Result)
+	}
+}

@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"sort"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/hedeqiang/crewbase/core/tools"
@@ -21,6 +25,17 @@ const DefaultMaxResultBytes = 32 << 10
 const (
 	clipHeadPercent = 35
 	spillRootName   = "crewbase-tool-outputs"
+
+	defaultSpillMaxFiles = 64
+	defaultSpillMaxBytes = 64 << 20 // 64 MiB per session
+	defaultSpillMaxAge   = 24 * time.Hour
+)
+
+var (
+	spillMu       sync.Mutex
+	spillMaxFiles = defaultSpillMaxFiles
+	spillMaxBytes = int64(defaultSpillMaxBytes)
+	spillMaxAge   = defaultSpillMaxAge
 )
 
 // SpillBaseDir returns the base temporary directory under which
@@ -66,10 +81,12 @@ func sanitizeSpillSegment(s string) string {
 
 // ClipOutput caps raw to maxBytes using a UTF-8-safe head+tail strategy
 // (35% head + 65% tail) so trailing compiler errors, test summaries and
-// stack traces are preserved. When truncated and the call has a session or
-// workspace scope, the complete raw output (after secret redaction) is
-// written to a 0600 temporary file inside that scope and referenced in the
-// inline truncation notice.
+// stack traces are preserved. When raw exceeds maxBytes, secret redaction
+// runs on the complete text before slicing so credentials or PEM keys
+// straddling a cut boundary are never exposed. If the redacted output still
+// exceeds maxBytes and the call has a session or workspace scope, the full
+// redacted output is written to a 0600 temporary file inside that scope and
+// referenced in the inline truncation notice.
 func ClipOutput(call tools.Call, label, raw string, maxBytes int, extraSecrets ...string) (out, spillPath string, truncated bool) {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxResultBytes
@@ -77,24 +94,28 @@ func ClipOutput(call tools.Call, label, raw string, maxBytes int, extraSecrets .
 	if len(raw) <= maxBytes {
 		return raw, "", false
 	}
-	totalBytes := len(raw)
-	totalLines := countLines(raw)
+	clean := redact.With(redact.Redact(raw), extraSecrets)
+	if len(clean) <= maxBytes {
+		return clean, "", false
+	}
+	totalBytes := len(clean)
+	totalLines := countLines(clean)
 
 	headBudget := maxBytes * clipHeadPercent / 100
 	tailBudget := maxBytes - headBudget
-	head := cutHeadUTF8(raw, headBudget)
-	tail := cutTailUTF8(raw, tailBudget)
-	if len(head)+len(tail) >= len(raw) {
-		return raw, "", false
+	head := cutHeadUTF8(clean, headBudget)
+	tail := cutTailUTF8(clean, tailBudget)
+	if len(head)+len(tail) >= len(clean) {
+		return clean, "", false
 	}
 
 	if dir := SpillDir(call); dir != "" {
-		if p, err := writeSpillFile(dir, label, redact.With(redact.Redact(raw), extraSecrets)); err == nil {
+		if p, err := writeSpillFile(dir, label, clean); err == nil {
 			spillPath = p
 		}
 	}
 
-	omittedBytes := len(raw) - len(head) - len(tail)
+	omittedBytes := len(clean) - len(head) - len(tail)
 	var notice string
 	if spillPath != "" {
 		notice = fmt.Sprintf("…[output truncated: omitted %d bytes (%d bytes, %d lines total); full output saved to %s — use read_file or grep_search to inspect]\n",
@@ -170,18 +191,42 @@ func cutTailUTF8(s string, maxBytes int) string {
 	return s[i:]
 }
 
+func ensurePrivateDir(path string) error {
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return fmt.Errorf("spill directory %q is not a regular directory", path)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
+		if err := os.Chmod(path, 0o700); err != nil {
+			return err
+		}
+		fi2, err := os.Lstat(path)
+		if err != nil || fi2.Mode()&os.ModeSymlink != 0 || !fi2.IsDir() || fi2.Mode().Perm() != 0o700 {
+			return fmt.Errorf("spill directory %q has unsafe permissions", path)
+		}
+	}
+	return nil
+}
+
 func writeSpillFile(dir, label, content string) (string, error) {
+	spillMu.Lock()
+	defer spillMu.Unlock()
+
 	base := SpillBaseDir()
-	if err := os.MkdirAll(base, 0o700); err != nil {
+	if err := ensurePrivateDir(base); err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := ensurePrivateDir(dir); err != nil {
 		return "", err
 	}
-	// Guard against symlink replacement of the session spill directory.
-	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("spill directory %q is not a regular directory", dir)
-	}
+	pruneStaleSpillDirs(base, dir, spillMaxAge)
+
 	prefix := sanitizeSpillSegment(label)
 	if prefix == "" {
 		prefix = "output"
@@ -205,5 +250,95 @@ func writeSpillFile(dir, label, content string) (string, error) {
 		_ = os.Remove(name)
 		return "", err
 	}
+	enforceSessionSpillQuota(dir, name, spillMaxFiles, spillMaxBytes)
 	return name, nil
+}
+
+type spillEntry struct {
+	path    string
+	size    int64
+	modTime time.Time
+}
+
+func enforceSessionSpillQuota(dir, keepPath string, maxFiles int, maxBytes int64) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	keepClean := filepath.Clean(keepPath)
+	var others []spillEntry
+	var totalFiles int
+	var totalBytes int64
+	for _, e := range ents {
+		if e.Type()&os.ModeSymlink != 0 || e.IsDir() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		p := filepath.Clean(filepath.Join(dir, e.Name()))
+		totalFiles++
+		totalBytes += info.Size()
+		if p == keepClean {
+			continue
+		}
+		others = append(others, spillEntry{path: p, size: info.Size(), modTime: info.ModTime()})
+	}
+	if (maxFiles <= 0 || totalFiles <= maxFiles) && (maxBytes <= 0 || totalBytes <= maxBytes) {
+		return
+	}
+	sort.Slice(others, func(i, j int) bool {
+		if !others[i].modTime.Equal(others[j].modTime) {
+			return others[i].modTime.Before(others[j].modTime)
+		}
+		return others[i].path < others[j].path
+	})
+	for _, o := range others {
+		if (maxFiles <= 0 || totalFiles <= maxFiles) && (maxBytes <= 0 || totalBytes <= maxBytes) {
+			break
+		}
+		if os.Remove(o.path) == nil {
+			totalFiles--
+			totalBytes -= o.size
+		}
+	}
+}
+
+func pruneStaleSpillDirs(base, currentDir string, maxAge time.Duration) {
+	if maxAge <= 0 {
+		return
+	}
+	ents, err := os.ReadDir(base)
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-maxAge)
+	curClean := filepath.Clean(currentDir)
+	for _, e := range ents {
+		if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {
+			continue
+		}
+		p := filepath.Clean(filepath.Join(base, e.Name()))
+		if p == curClean {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		newest := info.ModTime()
+		children, err := os.ReadDir(p)
+		if err != nil {
+			continue
+		}
+		for _, ch := range children {
+			if ci, err := ch.Info(); err == nil && ci.ModTime().After(newest) {
+				newest = ci.ModTime()
+			}
+		}
+		if newest.Before(cutoff) {
+			_ = os.RemoveAll(p)
+		}
+	}
 }

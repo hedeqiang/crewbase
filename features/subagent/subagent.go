@@ -36,6 +36,7 @@ import (
 	"github.com/hedeqiang/crewbase/core/prompt"
 	"github.com/hedeqiang/crewbase/core/session"
 	"github.com/hedeqiang/crewbase/core/tools"
+	"github.com/hedeqiang/crewbase/features/redact"
 	"github.com/hedeqiang/crewbase/features/toolsbasic"
 	"github.com/hedeqiang/crewbase/kernel"
 )
@@ -785,7 +786,7 @@ func (b *background) start(call tools.Call, a DelegateArgs, req subagent.Request
 		if r.IsError {
 			status = "failed"
 		}
-		text := fmt.Sprintf("[Delegation result] %s (%s) %s:\n\n%s", id, who, status, r.Content)
+		text := fmt.Sprintf("[Delegation result] %s (%s) %s:\n\n%s", id, who, status, redact.Redact(r.Content))
 		_, _ = parent.Enqueue(agent.Input{Session: session, Thread: call.Thread, Text: text, From: "delegation", Tag: "delegation:" + id})
 	})
 	return tools.Text(fmt.Sprintf("Delegated as %s to %s, running in the background. Do not duplicate this agent's work or poll it — its result will arrive automatically as a message. "+

@@ -638,3 +638,89 @@ func TestValidateArgumentsEnhanced(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateEnumUncomparableTypesAndMCPCombinators(t *testing.T) {
+	h, reg, ss := setup(t)
+	// 1. Array / object enum values must not panic (previously used ==).
+	reg.Register(h.Root(), &tools.Tool{
+		Name: "complex_enum",
+		Params: tools.Schema(map[string]any{
+			"pair": map[string]any{
+				"type": "array",
+				"enum": []any{[]any{"a", "b"}, []any{"c", "d"}},
+			},
+			"filter": map[string]any{
+				"type": "object",
+				"enum": []any{map[string]any{"kind": "exact"}, map[string]any{"kind": "prefix"}},
+			},
+		}),
+		Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("enum-ok"), nil },
+	})
+
+	if exe := reg.Run(t.Context(), h.Root(), call(ss, "a", "complex_enum", map[string]any{
+		"pair":   []any{"a", "b"},
+		"filter": map[string]any{"kind": "exact"},
+	})); exe.Result.IsError || exe.Result.Content != "enum-ok" {
+		t.Fatalf("valid array/object enum failed: %+v", exe.Result)
+	}
+	if exe := reg.Run(t.Context(), h.Root(), call(ss, "a", "complex_enum", map[string]any{
+		"pair": []any{"x", "y"},
+	})); !exe.Result.IsError || !strings.Contains(exe.Result.Content, "pair must be one of:") {
+		t.Fatalf("invalid array enum should error cleanly without panic: %+v", exe.Result)
+	}
+	if exe := reg.Run(t.Context(), h.Root(), call(ss, "a", "complex_enum", map[string]any{
+		"filter": map[string]any{"kind": "regex"},
+	})); !exe.Result.IsError || !strings.Contains(exe.Result.Content, "filter must be one of:") {
+		t.Fatalf("invalid object enum should error cleanly without panic: %+v", exe.Result)
+	}
+
+	// 2. FastMCP / Pydantic v2 / Zod nullable required field using anyOf / oneOf.
+	reg.Register(h.Root(), &tools.Tool{
+		Name: "fastmcp_nullable",
+		Params: tools.Schema(map[string]any{
+			"cursor": map[string]any{
+				"anyOf": []any{
+					map[string]any{"type": "string"},
+					map[string]any{"type": "null"},
+				},
+			},
+			"tag": map[string]any{
+				"oneOf": []any{
+					map[string]any{"type": "string"},
+					map[string]any{"type": "null"},
+				},
+			},
+		}, "cursor", "tag"),
+		Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("nullable-ok"), nil },
+	})
+	if exe := reg.Run(t.Context(), h.Root(), call(ss, "a", "fastmcp_nullable", map[string]any{
+		"cursor": nil,
+		"tag":    nil,
+	})); exe.Result.IsError || exe.Result.Content != "nullable-ok" {
+		t.Fatalf("FastMCP nullable required anyOf/oneOf should accept null: %+v", exe.Result)
+	}
+
+	// 3. Top-level oneOf / anyOf / allOf / patternProperties allow extra keys.
+	for _, combinator := range []string{"oneOf", "anyOf", "allOf", "patternProperties"} {
+		name := "mcp_" + combinator
+		params := map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"common": tools.Prop("string", "common")},
+			combinator:   []any{map[string]any{"properties": map[string]any{"branch_arg": tools.Prop("string", "branch")}}},
+		}
+		if combinator == "patternProperties" {
+			params[combinator] = map[string]any{"^x-": map[string]any{"type": "string"}}
+		}
+		reg.Register(h.Root(), &tools.Tool{
+			Name:    name,
+			Params:  params,
+			Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text(combinator + "-ok"), nil },
+		})
+		if exe := reg.Run(t.Context(), h.Root(), call(ss, "a", name, map[string]any{
+			"common":     "ok",
+			"branch_arg": "value",
+		})); exe.Result.IsError || exe.Result.Content != combinator+"-ok" {
+			t.Fatalf("%s combinator should allow extra top-level keys: %+v", combinator, exe.Result)
+		}
+	}
+}

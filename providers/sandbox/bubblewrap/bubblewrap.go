@@ -211,8 +211,20 @@ func (b *Bubblewrap) args(p sandbox.Policy, cwd string, env []string, acquire bo
 	// Last, so no writable root uncovers them. Reading a covered file finds
 	// nothing: /dev/null bound without device access cannot be opened.
 	dirs, files := secrets.ExistingWithAllow(b.root, env, b.allowRead)
+	allowedSubs := secrets.AllowedHostReadSubpaths(b.root, env, b.allowRead)
 	for _, r := range dirs {
-		args = append(args, "--tmpfs", r, "--remount-ro", r)
+		args = append(args, "--tmpfs", r)
+		prefix := r + string(filepath.Separator)
+		for _, sub := range allowedSubs {
+			if !strings.HasPrefix(sub, prefix) {
+				continue
+			}
+			if _, err := os.Stat(sub); err != nil {
+				continue
+			}
+			args = append(args, "--ro-bind", sub, sub)
+		}
+		args = append(args, "--remount-ro", r)
 	}
 	for _, r := range files {
 		args = append(args, "--ro-bind", "/dev/null", r)

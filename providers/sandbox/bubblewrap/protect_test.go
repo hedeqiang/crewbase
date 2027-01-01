@@ -308,3 +308,44 @@ func TestArgsCoverHostCredentialsAndRespectAllowRead(t *testing.T) {
 		t.Errorf("non-exempted ~/.aws must stay covered: %q", argsAllow)
 	}
 }
+
+func TestArgsNestedSecretsDeduplicatedAndAllowReadSubpath(t *testing.T) {
+	home := realDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("CREWBASE_HOME", "")
+
+	sshDir := filepath.Join(home, ".ssh")
+	if err := os.MkdirAll(filepath.Join(sshDir, "vault"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	knownHosts := filepath.Join(sshDir, "known_hosts")
+	if err := os.WriteFile(knownHosts, []byte("github.com ssh-ed25519 AAAA"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sshDir, "token"), []byte("daemon-tok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := realDir(t)
+	p := sandbox.Policy{Mode: sandbox.ModeWorkspaceWrite, WritableRoots: []string{ws}}
+	args := bubblewrap.New(bubblewrap.Config{
+		Root:           sshDir,
+		AllowReadPaths: []string{"~/.ssh/known_hosts", filepath.Join(sshDir, "token")},
+	}).Args(p, ws, nil)
+
+	// Nested vault/token under covered ~/.ssh must not generate duplicate mounts.
+	if index(args, "--tmpfs", filepath.Join(sshDir, "vault")) >= 0 {
+		t.Fatalf("nested vault dir must not be mounted inside read-only tmpfs: %q", args)
+	}
+	if index(args, "--ro-bind", "/dev/null", filepath.Join(sshDir, "token")) >= 0 {
+		t.Fatalf("nested token file must not be mounted inside read-only tmpfs: %q", args)
+	}
+	// Allowed host subpath known_hosts is bound read-only BEFORE --remount-ro,
+	// while daemon secret token is never exposed.
+	if index(args, "--tmpfs", sshDir, "--ro-bind", knownHosts, knownHosts, "--remount-ro", sshDir) < 0 {
+		t.Fatalf("expected --tmpfs <dir> --ro-bind <subpath> <subpath> --remount-ro <dir>, got: %q", args)
+	}
+	if index(args, "--ro-bind", filepath.Join(sshDir, "token"), filepath.Join(sshDir, "token")) >= 0 {
+		t.Fatalf("daemon secret token must never be exposed via AllowReadPaths: %q", args)
+	}
+}

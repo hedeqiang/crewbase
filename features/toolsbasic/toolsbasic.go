@@ -180,11 +180,6 @@ func ResolvePath(call tools.Call, p string) (string, error) {
 	return filepath.Join(base, p), nil
 }
 
-func (b *basic) clip(s string) (string, bool) {
-	out, _, truncated := ClipOutput(tools.Call{}, "", s, b.maxRes)
-	return out, truncated
-}
-
 func (b *basic) clipFor(call tools.Call, label, s string, extraSecrets ...string) (string, bool) {
 	out, _, truncated := ClipOutput(call, label, s, b.maxRes, extraSecrets...)
 	return out, truncated

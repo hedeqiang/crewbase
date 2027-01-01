@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -812,8 +813,9 @@ func validateParams(params map[string]any, args json.RawMessage) error {
 		if !ok {
 			continue
 		}
-		// Optional parameters sent as null are tolerated (matches Go json.Unmarshal zero-value behavior).
-		if val == nil && !reqSet[k] {
+		// Optional parameters sent as null are tolerated (matches Go json.Unmarshal zero-value behavior),
+		// as are required parameters whose schema explicitly allows null (including anyOf/oneOf).
+		if val == nil && (!reqSet[k] || schemaAllowsNull(prop)) {
 			continue
 		}
 		if types := schemaTypes(prop["type"]); len(types) > 0 && !matchesAnyType(val, types) {
@@ -852,6 +854,11 @@ func explicitNoAdditionalProperties(params map[string]any) bool {
 }
 
 func allowsAdditionalProperties(params map[string]any) bool {
+	for _, k := range []string{"oneOf", "anyOf", "allOf", "patternProperties"} {
+		if _, exists := params[k]; exists {
+			return true
+		}
+	}
 	ap, exists := params["additionalProperties"]
 	if !exists {
 		return false
@@ -883,7 +890,26 @@ func schemaAllowsNull(prop map[string]any) bool {
 	if prop == nil {
 		return false
 	}
-	return slices.Contains(schemaTypes(prop["type"]), "null")
+	if slices.Contains(schemaTypes(prop["type"]), "null") {
+		return true
+	}
+	for _, key := range []string{"anyOf", "oneOf"} {
+		switch branches := prop[key].(type) {
+		case []any:
+			for _, b := range branches {
+				if sub, ok := b.(map[string]any); ok && schemaAllowsNull(sub) {
+					return true
+				}
+			}
+		case []map[string]any:
+			for _, sub := range branches {
+				if schemaAllowsNull(sub) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func matchesAnyType(val any, types []string) bool {
@@ -968,13 +994,13 @@ func schemaEnum(raw any) ([]any, bool) {
 
 func matchesEnum(val any, allowed []any) bool {
 	for _, a := range allowed {
-		if val == a {
-			return true
-		}
 		if vf, ok := asFloat(val); ok {
 			if af, ok := asFloat(a); ok && vf == af {
 				return true
 			}
+		}
+		if reflect.DeepEqual(val, a) {
+			return true
 		}
 	}
 	return false

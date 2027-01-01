@@ -189,10 +189,23 @@ func (s *Seatbelt) Profile(p sandbox.Policy, env []string) (string, []string) {
 		fmt.Fprintf(&b, "(deny file-read* file-write* (subpath (param %q)))\n", key)
 		hold(r)
 	}
+	for i, r := range secrets.AllowedHostReadSymlinks(s.root, env, s.allowRead) {
+		key := fmt.Sprintf("ALLOW_CRED_LINK_%d", i)
+		params = append(params, "-D", key+"="+r)
+		fmt.Fprintf(&b, "(allow file-read* (literal (param %q)))\n", key)
+	}
 	for i, r := range secrets.AllowedHostReadSubpaths(s.root, env, s.allowRead) {
 		key := fmt.Sprintf("ALLOW_CRED_READ_%d", i)
 		params = append(params, "-D", key+"="+r)
 		fmt.Fprintf(&b, "(allow file-read* (subpath (param %q)))\n", key)
+	}
+	// Spilled tool outputs live in a host-managed temp directory; sandboxed
+	// commands must neither read other sessions' outputs nor tamper with them.
+	for i, r := range s.spillBasePaths(env) {
+		key := fmt.Sprintf("DENY_SPILL_%d", i)
+		params = append(params, "-D", key+"="+r)
+		fmt.Fprintf(&b, "(deny file-read* file-write* (subpath (param %q)))\n", key)
+		hold(r)
 	}
 	// Crewbase's own secret files (vault, token, relay key) come last so they
 	// can never be read, moved, or uncovered by an allowReadPaths entry.
@@ -314,6 +327,26 @@ func isAllowedTempDir(v string) bool {
 		}
 	}
 	return false
+}
+
+// spillBasePaths returns the resolved locations of Crewbase's spilled tool
+// output directory under the temp roots allowed for sandboxed commands.
+func (s *Seatbelt) spillBasePaths(env []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, dir := range tempDirs(sandbox.ModeWorkspaceWrite, env) {
+		r := resolve(dir)
+		if r == "" || r == "/" {
+			continue
+		}
+		p := filepath.Join(r, "crewbase-tool-outputs")
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
 }
 
 // secretPaths resolves Crewbase's secret storage paths.

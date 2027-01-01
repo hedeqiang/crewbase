@@ -355,6 +355,9 @@ func (b *basic) grepTool() *tools.Tool {
 			}
 
 			if !info.IsDir() {
+				if info.Size() > maxSearchFileSize {
+					return tools.Errorf("grep_search: file %s is too large (%d bytes, max %d bytes); use read_file with offset/limit to inspect", args.Path, info.Size(), maxSearchFileSize), nil
+				}
 				rel := filepath.Base(target)
 				if call.Workspace != "" {
 					if r, err := filepath.Rel(call.Workspace, target); err == nil && !strings.HasPrefix(r, "..") {

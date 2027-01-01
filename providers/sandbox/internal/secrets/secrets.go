@@ -11,6 +11,7 @@ package secrets
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -63,19 +64,18 @@ func Paths(root string, env []string) []string {
 	return out
 }
 
-// HostCredentialPaths returns normalized sensitive host credential paths
-// (such as ~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, ~/.netrc, ~/.npmrc, ~/.pypirc,
-// ~/.config/gh, ~/.docker/config.json) whose path or safe parent directory
-// exists on disk. Entries matching allowRead (equal to or an ancestor of a
-// credential path) are omitted.
-func HostCredentialPaths(env, allowRead []string) []string {
+type credMapping struct {
+	resolved string
+	lexical  string
+}
+
+func hostCredentialMappings(env, allowRead []string) []credMapping {
 	homes := userHomes(env)
 	if len(homes) == 0 {
 		return nil
 	}
 	allowed := normalizeAllowList(allowRead, homes)
-	seen := map[string]bool{}
-	var out []string
+	var out []credMapping
 	for _, home := range homes {
 		realHome := resolvePath(home)
 		if realHome == "" || realHome == "/" {
@@ -92,23 +92,40 @@ func HostCredentialPaths(env, allowRead []string) []string {
 				continue
 			}
 			resolved := resolvePath(cand)
-			if resolved == "" || resolved == "/" || resolved == realHome || hasControlChar(resolved) {
+			// Guard against malicious symlinks pointing to / or an ancestor of
+			// $HOME (e.g. ~/.ssh -> /Users), which would lock out $HOME itself.
+			if resolved == "" || resolved == "/" || resolved == realHome || strictlyUnder(realHome, resolved) || hasControlChar(resolved) {
 				continue
 			}
 			lexical := filepath.Join(resolvePath(filepath.Dir(cand)), filepath.Base(cand))
 			if isExempt(resolved, allowed) || (lexical != "" && isExempt(lexical, allowed)) {
 				continue
 			}
-			if !seen[resolved] {
-				seen[resolved] = true
-				out = append(out, resolved)
-			}
-			// If the credential entry is itself a symlink, also cover its
-			// symlink location (when safe) so readlink/lstat cannot leak it.
-			if lexical != resolved && lexical != "" && lexical != "/" && lexical != realHome && !hasControlChar(lexical) && !seen[lexical] {
-				seen[lexical] = true
-				out = append(out, lexical)
-			}
+			out = append(out, credMapping{resolved: resolved, lexical: lexical})
+		}
+	}
+	return out
+}
+
+// HostCredentialPaths returns normalized sensitive host credential paths
+// (such as ~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, ~/.netrc, ~/.npmrc, ~/.pypirc,
+// ~/.config/gh, ~/.docker/config.json) whose path or safe parent directory
+// exists on disk. Entries matching allowRead (equal to or an ancestor of a
+// credential path) are omitted.
+func HostCredentialPaths(env, allowRead []string) []string {
+	mappings := hostCredentialMappings(env, allowRead)
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range mappings {
+		if !seen[m.resolved] {
+			seen[m.resolved] = true
+			out = append(out, m.resolved)
+		}
+		// If the credential entry is itself a symlink, also cover its
+		// symlink location (when safe) so readlink/lstat cannot leak it.
+		if m.lexical != m.resolved && m.lexical != "" && m.lexical != "/" && !hasControlChar(m.lexical) && !seen[m.lexical] {
+			seen[m.lexical] = true
+			out = append(out, m.lexical)
 		}
 	}
 	return out
@@ -116,9 +133,7 @@ func HostCredentialPaths(env, allowRead []string) []string {
 
 // AllowedHostReadSubpaths returns normalized entries from allowRead that lie
 // strictly inside a denied host credential path (e.g. "~/.ssh/known_hosts"),
-// excluding anything overlapping Crewbase's own daemon secrets. Sandbox
-// backends with last-rule-wins semantics (such as Seatbelt) can emit targeted
-// allow-read rules for these subpaths.
+// excluding anything overlapping Crewbase's own daemon secrets.
 func AllowedHostReadSubpaths(root string, env, allowRead []string) []string {
 	if len(allowRead) == 0 {
 		return nil
@@ -149,6 +164,34 @@ func AllowedHostReadSubpaths(root string, env, allowRead []string) []string {
 	return out
 }
 
+// AllowedHostReadSymlinks returns symlink paths of denied host credential
+// directories (e.g. ~/.ssh when ~/.ssh is a symlink to another directory)
+// that must be traversable via literal read in Seatbelt so that an allowed
+// subpath inside them (e.g. ~/.ssh/known_hosts) can be resolved.
+func AllowedHostReadSymlinks(root string, env, allowRead []string) []string {
+	subs := AllowedHostReadSubpaths(root, env, allowRead)
+	if len(subs) == 0 {
+		return nil
+	}
+	mappings := hostCredentialMappings(env, allowRead)
+	daemon := resolvedDaemonSecrets(root, env)
+	seen := map[string]bool{}
+	var out []string
+	for _, m := range mappings {
+		if m.lexical == "" || m.lexical == m.resolved || seen[m.lexical] || overlapsAny(m.lexical, daemon) {
+			continue
+		}
+		for _, sub := range subs {
+			if strictlyUnder(sub, m.resolved) {
+				seen[m.lexical] = true
+				out = append(out, m.lexical)
+				break
+			}
+		}
+	}
+	return out
+}
+
 // Existing splits the Crewbase secret and default host credential paths that
 // exist into directories and files, with symlinks resolved and duplicates
 // removed: what a mount can cover.
@@ -157,10 +200,14 @@ func Existing(root string, env []string) (dirs, files []string) {
 }
 
 // ExistingWithAllow is like Existing, exempting host credential paths covered
-// by allowRead. Crewbase's own daemon secrets are never exempted.
+// by allowRead. Crewbase's own daemon secrets are never exempted. Nested
+// directories and files that lie strictly under an already-covered directory
+// are omitted so mount-based sandboxes (like bubblewrap) never attempt to
+// mount children on top of a read-only tmpfs (which would fail with EROFS).
 func ExistingWithAllow(root string, env, allowRead []string) (dirs, files []string) {
 	seen := map[string]bool{}
 	all := append(Paths(root, env), HostCredentialPaths(env, allowRead)...)
+	var rawDirs, rawFiles []string
 	for _, p := range all {
 		r, err := filepath.EvalSymlinks(p)
 		if err != nil || r == "" || r == "/" || seen[r] {
@@ -172,9 +219,42 @@ func ExistingWithAllow(root string, env, allowRead []string) (dirs, files []stri
 		}
 		seen[r] = true
 		if st.IsDir() {
-			dirs = append(dirs, r)
+			rawDirs = append(rawDirs, r)
 		} else {
-			files = append(files, r)
+			rawFiles = append(rawFiles, r)
+		}
+	}
+	// Keep only top-level directories; any directory strictly inside another
+	// covered directory is already hidden by the parent empty tmpfs.
+	sort.Slice(rawDirs, func(i, j int) bool {
+		if len(rawDirs[i]) != len(rawDirs[j]) {
+			return len(rawDirs[i]) < len(rawDirs[j])
+		}
+		return rawDirs[i] < rawDirs[j]
+	})
+	for _, d := range rawDirs {
+		covered := false
+		for _, parent := range dirs {
+			if strictlyUnder(d, parent) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			dirs = append(dirs, d)
+		}
+	}
+	// Omit files already strictly inside any covered directory.
+	for _, f := range rawFiles {
+		covered := false
+		for _, parent := range dirs {
+			if strictlyUnder(f, parent) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			files = append(files, f)
 		}
 	}
 	return dirs, files

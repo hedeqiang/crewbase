@@ -550,3 +550,42 @@ func TestDelegateLargeOutputTruncatedAndSpilled(t *testing.T) {
 		t.Fatalf("missing spill path in delegate output: %s", res.Content)
 	}
 }
+
+func TestBackgroundDelegateRedactsSecretAcrossBoundary(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	e := newEnv(t, nil)
+	lead, _ := e.agents.Create(agent.Spec{Name: "Lead"})
+	ss, _ := lead.Session()
+	lead.Pause()
+
+	const marker = "BGDELEGATESECRETPEM999999"
+	pem := "-----BEGIN RSA PRIVATE KEY-----\n" +
+		strings.Repeat(marker+"\n", 600) +
+		"-----END RSA PRIVATE KEY-----\n"
+	output := "header\n" + pem + strings.Repeat("tail line padding\n", 1200)
+
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, output)}, nil
+	}
+	b, _ := json.Marshal(map[string]any{"task": "bg task", "background": true})
+	res := e.tools.Run(t.Context(), e.h.Root(), tools.Call{
+		ID: "delegate-bg-secret", Name: "delegate", Session: ss, Agent: lead.ID(), Workspace: lead.Workspace(), Args: b,
+	}).Result
+	if res.IsError {
+		t.Fatalf("unexpected error: %+v", res)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for len(lead.Queue()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	q := lead.Queue()
+	if len(q) != 1 {
+		t.Fatalf("expected 1 queued background delegation result, got %d", len(q))
+	}
+	if strings.Contains(q[0].Text, marker) {
+		t.Fatalf("secret leaked into background delegation result: %s", q[0].Text)
+	}
+	if !strings.Contains(q[0].Text, "[redacted]") {
+		t.Fatalf("expected [redacted] in background delegation result: %s", q[0].Text)
+	}
+}

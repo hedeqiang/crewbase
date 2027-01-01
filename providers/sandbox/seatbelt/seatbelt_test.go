@@ -475,3 +475,68 @@ func TestDefaultSandboxDeniesHostCredentialReads(t *testing.T) {
 		t.Fatalf("non-allowed ~/.aws/credentials must stay denied: %v %q", err, out)
 	}
 }
+
+func TestSeatbeltDeniesSpillBaseDirAndAllowsSymlinkedCredentialSubpath(t *testing.T) {
+	darwin(t)
+	ws, outside := dirs(t)
+
+	// 1. Spilled tool output directory under TMPDIR must be denied read AND write inside sandbox.
+	customTmp, err := os.MkdirTemp("/tmp", "cb-spill-sb-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(customTmp)
+	t.Setenv("TMPDIR", customTmp)
+	spillDir := filepath.Join(customTmp, "crewbase-tool-outputs", "sess-other")
+	if err := os.MkdirAll(spillDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	spillFile := filepath.Join(spillDir, "bash-1.txt")
+	if err := os.WriteFile(spillFile, []byte("OTHER_SESSION_SPILL_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Symlinked ~/.ssh -> realSSH with AllowReadPaths: ["~/.ssh/known_hosts"].
+	fakeHome := filepath.Join(outside, "home-symlink")
+	realSSH := filepath.Join(outside, "dotfiles-ssh")
+	if err := os.MkdirAll(fakeHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(realSSH, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realSSH, "known_hosts"), []byte("KNOWN_HOST_OK"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realSSH, "id_rsa"), []byte("PRIVATE_KEY_SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realSSH, filepath.Join(fakeHome, ".ssh")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fakeHome)
+
+	sb := seatbelt.New(seatbelt.Config{
+		AllowReadPaths: []string{"~/.ssh/known_hosts"},
+	})
+	p := sandbox.PolicyFor("sandbox", ws, nil)
+
+	// Sandbox must deny reading and tampering with SpillBaseDir, while regular mktemp still works.
+	if out, err, _ := run(t, sb, ws, "cat "+spillFile, p); err == nil || strings.Contains(out, "OTHER_SESSION_SPILL_SECRET") {
+		t.Fatalf("sandbox must deny reading spill file: err=%v out=%q", err, out)
+	}
+	if out, err, _ := run(t, sb, ws, "echo tamper > "+filepath.Join(spillDir, "tamper.txt"), p); err == nil {
+		t.Fatalf("sandbox must deny writing into SpillBaseDir: out=%q", out)
+	}
+	if out, err, _ := run(t, sb, ws, `f=$(mktemp) && echo scratch > "$f" && cat "$f" && rm "$f"`, p); err != nil || !strings.Contains(out, "scratch") {
+		t.Fatalf("regular temp files must stay writable: %v %q", err, out)
+	}
+
+	// Symlink traversal for allowed subpath ~/.ssh/known_hosts must succeed, while id_rsa stays denied.
+	if out, err, _ := run(t, sb, ws, "cat "+filepath.Join(fakeHome, ".ssh", "known_hosts"), p); err != nil || !strings.Contains(out, "KNOWN_HOST_OK") {
+		t.Fatalf("allowed subpath under symlinked ~/.ssh should be readable: %v %q", err, out)
+	}
+	if out, err, _ := run(t, sb, ws, "cat "+filepath.Join(fakeHome, ".ssh", "id_rsa"), p); err == nil || strings.Contains(out, "PRIVATE_KEY_SECRET") {
+		t.Fatalf("private key under symlinked ~/.ssh must remain denied: %v %q", err, out)
+	}
+}
