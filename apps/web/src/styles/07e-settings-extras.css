@@ -35,6 +35,9 @@
 .runrow code { font-size: var(--fs-12); flex: none; }
 .runrow.off code, .runrow.off .g { opacity: .5; }
 .runrow > .pill { flex: none; }
+.routine-result { min-width: 0; overflow-wrap: anywhere; }
+.routine-result .runrow { flex-wrap: wrap; }
+.routine-result > .small { margin-block: 4px; }
 .wfi { width: 30px; height: 30px; border-radius: var(--r-8); background: var(--active); display: grid; place-items: center; color: var(--text2); flex: none; }
 .form { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
 .fgrid { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px 14px; align-items: start; margin-top: 10px; }

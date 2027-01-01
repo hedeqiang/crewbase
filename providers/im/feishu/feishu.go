@@ -425,11 +425,18 @@ type sdkAPI struct {
 // NewAPI wraps an SDK client.
 func NewAPI(g *im.Gateway, c *lark.Client) API { return sdkAPI{g: g, c: c} }
 
+type responseError struct {
+	error
+	code int
+}
+
+func (e responseError) PlatformCode() int { return e.code }
+
 func (a sdkAPI) fail(op string, err error, code int, msg string) error {
 	if err != nil {
 		return fmt.Errorf("feishu %s: %s", op, a.g.Scrub(err.Error()))
 	}
-	return fmt.Errorf("feishu %s: code %d %s", op, code, a.g.Scrub(msg))
+	return responseError{fmt.Errorf("feishu %s: code %d %s", op, code, a.g.Scrub(msg)), code}
 }
 
 func (a sdkAPI) Create(ctx context.Context, chat, msgType, content string) (string, error) {

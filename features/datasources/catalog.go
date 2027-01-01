@@ -265,7 +265,7 @@ func (r catalogReader) scope(q CatalogRequest) (catalogKey, error) {
 		}
 		if k.project != cfg.Database {
 			if r.restricted() {
-				return k, errors.New("agent is not authorized to switch SLS projects")
+				return k, errSLSProjectSwitch
 			}
 			if slsConfigRegion(cfg) == "" {
 				return k, errors.New("switching SLS projects requires a regional Aliyun endpoint")

@@ -137,3 +137,42 @@ func TestSLSTimesAreLocalAndSaySo(t *testing.T) {
 		t.Fatalf("__time__ column %+v value %v", res.Columns[0], res.Rows[0][0])
 	}
 }
+
+func TestSLSRoutineScopeAndPhraseHints(t *testing.T) {
+	cfg := DataSourceConfig{ID: "main", Name: "logs", Enabled: true, Driver: DriverAliyunSLS, Database: "one"}
+	other := DataSourceConfig{ID: "jobs", Name: "jobs", Enabled: true, Driver: DriverAliyunSLS, Database: "two", Agents: []string{"worker"}}
+	svc, _ := newTestService(t)
+	svc.sources[cfg.ID], svc.sources[other.ID] = cfg, other
+	for _, name := range []string{"ds_describe", "ds_query"} {
+		res := catalogCall(t, svc, name, "reader", map[string]any{"datasource": "logs", "project": "two", "index": "events", "targets": []string{"events"}, "query": "*"})
+		if !res.IsError || !strings.Contains(res.Content, "ds_list") || strings.Contains(res.Content, "jobs") {
+			t.Fatalf("%s: %s", name, res.Content)
+		}
+	}
+	prompt := svc.RenderPrompt("reader")
+	if !strings.Contains(prompt, "only this project") || strings.Contains(prompt, "jobs") {
+		t.Fatal(prompt)
+	}
+	now := time.Now()
+	if svc.CanExportReport("reader", "jobs", now) || !svc.CanExportReport("worker", "jobs", now) || !svc.CanExportReport("worker", "logs", now) {
+		t.Fatal("access check failed")
+	}
+	other.BlockExternalExport = true
+	svc.sources["jobs"] = other
+	if svc.CanExportReport("worker", "jobs", now) {
+		t.Fatal("blocked source allowed")
+	}
+	other.BlockExternalExport = false
+	other.UpdatedAt = now.Add(time.Minute).Format(time.RFC3339)
+	svc.sources["jobs"] = other
+	if svc.CanExportReport("worker", "jobs", now) {
+		t.Fatal("changed source allowed")
+	}
+	for _, reason := range []string{"cannot use phrase query among with sql", "unexpected NUMBER_SIGN"} {
+		conn := slsFailing(t, reason)
+		_, err := queryAliyunSLS(t.Context(), conn, QueryRequest{Index: "app", Query: `#"ERROR" | SELECT count(*)`})
+		if err == nil || !strings.Contains(err.Error(), "without SQL") || !strings.Contains(err.Error(), "keyword hits") {
+			t.Error(err)
+		}
+	}
+}

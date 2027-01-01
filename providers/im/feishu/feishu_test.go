@@ -73,12 +73,13 @@ func TestCardAndConversions(t *testing.T) {
 }
 
 type fakeAPI struct {
-	mu      sync.Mutex
-	created []string
-	replies [][2]string
-	patches [][2]string
-	seq     int
-	react   func(context.Context, string, string) error
+	mu         sync.Mutex
+	created    []string
+	replies    [][2]string
+	patches    [][2]string
+	seq        int
+	react      func(context.Context, string, string) error
+	failCreate func(int) error
 }
 
 func (f *fakeAPI) AddReaction(ctx context.Context, id, emoji string) error {
@@ -92,6 +93,11 @@ func (f *fakeAPI) Create(_ context.Context, chat, _, content string) (string, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.seq++
+	if f.failCreate != nil {
+		if err := f.failCreate(f.seq); err != nil {
+			return "", err
+		}
+	}
 	f.created = append(f.created, content)
 	return "om_c" + strconv.Itoa(f.seq), nil
 }
@@ -588,5 +594,65 @@ func TestSDKBriefRequestIDs(t *testing.T) {
 		if got := imtest.Recv(t, requests); got != want {
 			t.Fatalf("got %+v want %+v", got, want)
 		}
+	}
+}
+
+func TestFeishuReportPreservesMarkdownAndTables(t *testing.T) {
+	e := imtest.New(t)
+	api, _ := approvalGateway(t, e, "ou_7")
+	a := e.Agent("Monitor")
+	title := "生产巡检"
+	header := "| 服务 | 错误数 |\n| --- | ---: |"
+	body := "## 日报\n\n" + header + "\n" + strings.Repeat("| 测试服务 | 123 |\n", 410) + "\n**待办** 核实尾部数据。"
+	got := e.Notify.SendReport(t.Context(), notify.Notification{Title: title, Body: "preview", Kind: notify.KindRoutine, Agent: a.ID()}, notify.Report{Body: body, Allowed: func() bool { return true }})
+	created, _, _ := api.snap()
+	if len(created) < 2 || len(got) != 1 || got[0].Status != "sent" || got[0].Sent != len(created) {
+		t.Fatal(len(created), got)
+	}
+	var joined strings.Builder
+	for i, raw := range created {
+		var post map[string]struct{ Content [][]map[string]string }
+		if err := json.Unmarshal([]byte(raw), &post); err != nil {
+			t.Fatal(err)
+		}
+		rows := post["zh_cn"].Content
+		if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0]["tag"] != "md" {
+			t.Fatal("not a native Markdown post", i)
+		}
+		text := rows[0][0]["text"]
+		if !strings.Contains(text, fmt.Sprintf("（%d/%d）", i+1, len(created))) || strings.Contains(text, "测试服务") && !strings.Contains(text, header) {
+			t.Fatal("missing numbering or table header", i)
+		}
+		joined.WriteString(text)
+	}
+	if !strings.HasPrefix(joined.String(), title+"\n") || strings.Count(joined.String(), "测试服务") != 410 || !strings.Contains(joined.String(), "核实尾部数据") {
+		t.Fatal("report text was clipped")
+	}
+}
+
+type rejectedReport struct{}
+
+func (rejectedReport) Error() string     { return "sensitive response" }
+func (rejectedReport) PlatformCode() int { return 98765 }
+
+func TestFeishuReportStopsOnUnconfirmedPage(t *testing.T) {
+	e := imtest.New(t)
+	api, _ := approvalGateway(t, e, "ou_7")
+	a := e.Agent("Monitor")
+	api.failCreate = func(seq int) error {
+		if seq == 2 {
+			return rejectedReport{}
+		}
+		return nil
+	}
+	report := notify.Report{Body: strings.Repeat("长", im.MaxRelay*3), Allowed: func() bool { return true }}
+	got := e.Notify.SendReport(t.Context(), notify.Notification{Agent: a.ID(), Kind: notify.KindRoutine}, report)
+	created, _, _ := api.snap()
+	if len(created) != 1 || len(got) != 1 || got[0].Status != "failed" || got[0].Code != 98765 || got[0].Sent != 1 || got[0].Total != 3 {
+		t.Fatalf("failed receipt: %+v, %d sent", got, len(created))
+	}
+	raw, _ := json.Marshal(got)
+	if strings.Contains(string(raw), "sensitive") {
+		t.Fatal("provider message leaked into report history")
 	}
 }

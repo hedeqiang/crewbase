@@ -125,6 +125,29 @@ type Channel interface {
 	Send(ctx context.Context, n Notification) error
 }
 
+// Report is short-lived. Never put full reports or policy callbacks in
+// Notification, the recent list, the desktop stream or mobile push payloads.
+type Report struct {
+	Body    string
+	Allowed func() bool
+}
+
+// Receipt records confirmed sends only. Do not persist chat IDs, credentials,
+// provider error bodies or the report itself in delivery diagnostics.
+type Receipt struct {
+	Channel string `json:"channel"`
+	Status  string `json:"status"`           // sent, muted, denied, failed
+	Code    int    `json:"code,omitempty"`   // numeric provider error only
+	Reason  string `json:"reason,omitempty"` // target, policy
+	Sent    int    `json:"sent"`
+	Total   int    `json:"total"`
+}
+
+type ReportChannel interface {
+	Channel
+	SendReport(context.Context, Notification, Report) Receipt
+}
+
 // Follower is a channel that is another channel's second half (the desktop
 // app's system notifications follow "desktop"): it is not listed on its
 // own, follows that channel's choices and is part of its test.
@@ -308,6 +331,18 @@ func defaultOn(kind string) bool { return kind != KindModelSwitch }
 
 // Send delivers n to every enabled channel; errors are joined.
 func (s *Service) Send(ctx context.Context, n Notification) []error {
+	errs, _ := s.send(ctx, n, nil)
+	return errs
+}
+
+// SendReport uses the same preferences and quiet hours as ordinary notices.
+// Only channels with an explicit report policy receive more than the preview.
+func (s *Service) SendReport(ctx context.Context, n Notification, report Report) []Receipt {
+	_, receipts := s.send(ctx, n, &report)
+	return receipts
+}
+
+func (s *Service) send(ctx context.Context, n Notification, report *Report) ([]error, []Receipt) {
 	s.mu.Lock()
 	s.seq++
 	if n.ID == "" {
@@ -317,13 +352,16 @@ func (s *Service) Send(ctx context.Context, n Notification) []error {
 		n.Time = time.Now().UTC()
 	}
 	var targets []Channel
+	var receipts []Receipt
 	quiet := !n.Urgent && s.quietLocked()
 	for _, ch := range s.channels {
-		if quiet {
-			break
+		if !n.allows(ch) {
+			continue
 		}
-		if n.allows(ch) && s.enabledLocked(n.Kind, settingsName(ch)) {
+		if !quiet && s.enabledLocked(n.Kind, settingsName(ch)) {
 			targets = append(targets, ch)
+		} else if _, ok := ch.(ReportChannel); ok && report != nil {
+			receipts = append(receipts, Receipt{Channel: ch.Name(), Status: "muted"})
 		}
 	}
 	s.recent = append(s.recent, n)
@@ -333,6 +371,10 @@ func (s *Service) Send(ctx context.Context, n Notification) []error {
 	s.mu.Unlock()
 
 	errs := make([]error, len(targets))
+	var results []Receipt
+	if report != nil {
+		results = make([]Receipt, len(targets))
+	}
 	var wg sync.WaitGroup
 	for i, ch := range targets {
 		wg.Add(1)
@@ -343,6 +385,16 @@ func (s *Service) Send(ctx context.Context, n Notification) []error {
 					errs[i] = context.Canceled
 				}
 			}()
+			if rc, ok := ch.(ReportChannel); ok && report != nil {
+				results[i] = Receipt{Channel: ch.Name(), Status: "failed"}
+				// A long report can span several rate-limited messages.
+				cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+				defer cancel()
+				result := rc.SendReport(cctx, n, *report)
+				result.Channel = ch.Name()
+				results[i] = result
+				return
+			}
 			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 			errs[i] = ch.Send(cctx, n)
@@ -355,7 +407,12 @@ func (s *Service) Send(ctx context.Context, n Notification) []error {
 			out = append(out, e)
 		}
 	}
-	return out
+	for _, receipt := range results {
+		if receipt.Channel != "" {
+			receipts = append(receipts, receipt)
+		}
+	}
+	return out, receipts
 }
 
 // Recent returns the latest notifications, newest last.

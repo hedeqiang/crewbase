@@ -4,10 +4,11 @@ import "../../styles/22a-chat-to-routine.css";
 import { CatchUp, PolicyPicker, TriggerNote } from "./CatchUp";
 import { EmptyState } from "../EmptyState";
 import { Skeleton } from "../Skeleton";
+import { Markdown } from "../Markdown";
 import { Activity, Suspense, useEffect, useId, useRef, useState } from "react";
 import { lazyRetry } from "../../lib/chunks";
 import { CalendarClock, ChevronRight, Pencil, Play, Plus, Trash, X } from "lucide-react";
-import { API, refString, type Routine, type RoutineRun } from "../../api";
+import { API, refString, type Routine, type RoutineDelivery, type RoutineRun } from "../../api";
 import { t, type Key } from "../../i18n";
 import { ago, effortLabel, modeLabel, plainPreview, until } from "../../format";
 import { openSession, toast, toastError, useStore, refreshSchedules } from "../../store";
@@ -444,17 +445,46 @@ export function RoutineRuns({ r }: { r: Routine }) {
     <div className="runs">
       {runs.length === 0 && <p className="small">{t("auto.noRuns")}</p>}
       {runs.slice(0, 10).map((x) => (
-        <div className="runrow" key={x.key + x.started}>
-          {runPill(x.status)}
-          <span className="small tm">{ago(x.started)}</span>
-          <span className="g small">{x.status === "quiet" ? t("auto.quietNote") : plainPreview(x.summary || "")}</span>
-          {r.session && (
-            <button className="btn sm ghost" type="button" onClick={() => openSession(r.session)}>
-              {t("appr.open")}
-            </button>
-          )}
-        </div>
+        <RoutineResult key={x.input || x.key + x.started} run={x} session={r.session} />
       ))}
+    </div>
+  );
+}
+
+function deliveryNote({ channel, status, reason, code, sent, total }: RoutineDelivery) {
+  if (status === "sent") return t("auto.deliverySent", { channel, sent, total });
+  let message = t("auto.deliveryFailed", { channel });
+  if (status === "muted") message = t("auto.deliveryMuted", { channel });
+  if (status === "denied") message = t(reason === "target" ? "auto.deliveryTarget" : "auto.deliveryDenied", { channel });
+  if (code) message += " · " + t("auto.deliveryCode", { code });
+  if (total) message += " · " + t("auto.deliveryParts", { sent, total });
+  return message;
+}
+
+function RoutineResult({ run, session }: { run: RoutineRun; session: string }) {
+  const [open, setOpen] = useState(false);
+  const report = run.status !== "quiet" && run.summary;
+  return (
+    <div className="routine-result">
+      <div className="runrow">
+        {runPill(run.status)}
+        <span className="small tm">{ago(run.started)}</span>
+        <span className="g small">{run.status === "quiet" ? t("auto.quietNote") : !open && plainPreview(run.summary?.slice(0, 400) || "")}</span>
+        {report && (
+          <button className="btn sm ghost" type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {t(open ? "auto.hideReport" : "auto.viewReport")}
+          </button>
+        )}
+        {session && (
+          <button className="btn sm ghost" type="button" onClick={() => openSession(session)}>
+            {t("appr.open")}
+          </button>
+        )}
+      </div>
+      {run.deliveries?.map((d) => (
+        <div className="small" key={d.channel}>{deliveryNote(d)}</div>
+      ))}
+      {open && report && <Markdown text={report} />}
     </div>
   );
 }

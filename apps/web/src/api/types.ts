@@ -1061,12 +1061,21 @@ export interface Routine extends TriggerState {
   by?: string;
   origin?: string;
 }
+export interface RoutineDelivery {
+  channel: string;
+  status: "sent" | "muted" | "denied" | "failed";
+  reason?: "target" | "policy";
+  code?: number;
+  sent: number;
+  total: number;
+}
 export interface RoutineRun {
   routine: string;
   key: string;
   input: string;
   status: "running" | "quiet" | "attention" | "incomplete" | "failed" | string;
   summary?: string;
+  deliveries?: RoutineDelivery[];
   started: string;
   ended?: string;
 }

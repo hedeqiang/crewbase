@@ -540,3 +540,25 @@ func TestRelayDoesNotCapGroupOrPrivateReplies(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutineReportChecksGroupAndRechecksEachPart(t *testing.T) {
+	e := imtest.New(t)
+	monitor, other := e.Agent("Monitor"), e.Agent("Other")
+	f, _ := start(t, e, map[string]any{"chatAgents": map[string]any{"C1": map[string]any{"allowed": []string{monitor.ID()}}}})
+	n := notify.Notification{Kind: notify.KindRoutine, Agent: other.ID(), Title: "report", Body: "preview"}
+	report := notify.Report{Body: strings.Repeat("界", im.MaxRelay*2), Allowed: func() bool { return len(f.Posts()) == 0 }}
+	got := e.Notify.SendReport(t.Context(), n, report)
+	if len(got) != 1 || got[0].Status != "denied" || len(f.Posts()) != 0 {
+		t.Fatalf("group restriction bypassed: %+v", got)
+	}
+	n.Agent = monitor.ID()
+	got = e.Notify.SendReport(t.Context(), n, report)
+	if len(got) != 1 || got[0].Status != "denied" || got[0].Sent != 1 || got[0].Total != 3 || len(f.Posts()) != 1 {
+		t.Fatalf("report continued after revocation: %+v", got)
+	}
+	n.DesktopOnly = true
+	report.Allowed = func() bool { return true }
+	if got := e.Notify.SendReport(t.Context(), n, report); len(got) != 0 || len(f.Posts()) != 1 {
+		t.Fatal("private notification leaked", got)
+	}
+}

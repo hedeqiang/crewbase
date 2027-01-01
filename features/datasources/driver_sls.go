@@ -284,6 +284,8 @@ func parseSLSTime(raw string, fallback time.Time) (int64, error) {
 	return 0, fmt.Errorf("invalid SLS time %q (use e.g. '-1h', '-24h', '-7d', RFC3339, '2006-01-02 15:04:05' in %s, or Unix seconds)", raw, slsZone(time.Now()))
 }
 
+var errSLSProjectSwitch = errors.New("agent is not authorized to switch SLS projects on this connection. Check ds_list for a separate authorized datasource matching that project and omit project there. Otherwise report the coverage gap")
+
 // A saved connection is the default target. Switching projects must never
 // inherit its Logstore, change the saved schema or redirect the credentials.
 func slsQueryTarget(cfg DataSourceConfig, req QueryRequest, agentID string) (QueryRequest, error) {
@@ -297,7 +299,7 @@ func slsQueryTarget(cfg DataSourceConfig, req QueryRequest, agentID string) (Que
 	}
 	if req.Project != cfg.Database {
 		if agentID != "" && !cfg.AllowAgentTargetSwitch {
-			return req, errors.New("agent is not authorized to switch SLS projects on this connection")
+			return req, errSLSProjectSwitch
 		}
 		if slsConfigRegion(cfg) == "" {
 			return req, errors.New("switching SLS projects requires a regional Aliyun endpoint")
@@ -645,6 +647,9 @@ var (
 // queryHint adds the way out to the SLS errors a model cannot act on
 // by itself. Other errors pass through unchanged.
 func (c *slsClient) queryHint(cfg DataSourceConfig, logstore, query string, err error) error {
+	if strings.Contains(err.Error(), "cannot use phrase query among with sql") || strings.Contains(err.Error(), "unexpected NUMBER_SIGN") {
+		return fmt.Errorf("%w. Use exact phrase search (#\"text\") without SQL. For counts use an indexed level field or a keyword search with SQL. Label keyword hits as such, not exact matches", err)
+	}
 	if strings.Contains(err.Error(), "LogStoreNotExist") {
 		return c.similarLogstores(cfg, logstore, err)
 	}
