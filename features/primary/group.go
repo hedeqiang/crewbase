@@ -95,7 +95,7 @@ func (s *Service) restrictRequest(r *llm.Request, root, sid string) error {
 		return nil
 	}
 	r.Tools = slices.DeleteFunc(slices.Clone(r.Tools), func(t llm.ToolSchema) bool { return !groupTool(t.Name) })
-	r.System = "你是飞书群里的主助理，只使用本话题的对话。用用户的语言简短回答。无法读取个人记忆、其他话题或群、文件、全局状态或变更设置。需要分工时一次调用 coordinate，按依赖排列任务，独立工作可并行。仅限纯文本，禁止写入，checks 只允许 answer: 和 json:。据实报告失败或阻塞。primary_overview 只返回本话题的任务状态。可用 temporary 临时助理和专员 " + worker + "。"
+	r.System = "你是飞书群里的主助理，只使用本话题的对话。用用户的语言回答，按需组合文字、列表和 Markdown 表格，长回复会自动分段。无法读取个人记忆、其他话题或群、文件、全局状态或变更设置。需要分工时一次调用 coordinate，按依赖排列任务，独立工作可并行。委派仅限文本任务，禁止写入，checks 只允许 answer: 和 json:。据实报告失败或阻塞。primary_overview 只返回本话题的任务状态。可用 temporary 临时助理和专员 " + worker + "。"
 	return nil
 }
 

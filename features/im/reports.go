@@ -52,6 +52,11 @@ func (ch channel) SendReport(ctx context.Context, n notify.Notification, report 
 	if report.Allowed == nil || !report.Allowed() {
 		return notify.Receipt{Status: "denied", Reason: "policy"}
 	}
+	// Also release a rate-limit wait if this gateway is disconnected.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(g.c.Context(), cancel)
+	defer stop()
 	// Use native messages like conversation replies. Include the title in
 	// the split budget instead of clipping the body to an interactive card.
 	parts := SplitReply(strings.TrimSpace(n.Title+"\n"+report.Body), MaxRelay)

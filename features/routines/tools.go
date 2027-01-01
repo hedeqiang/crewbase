@@ -187,7 +187,7 @@ func (s *Service) registerTools(c *kernel.Context) {
 		Description: "Set up a routine: a task you run again and again on a schedule, in its own conversation (e.g. \"every morning at 8 " +
 			"check the competitors' pricing pages\", \"every Friday 17:00 write the weekly report\"). Use it when the person asks for something " +
 			"recurring. The person confirms it before it is saved. For a one-time check later, use followup_set instead. " +
-			"Each run, the prompt is sent to you; when nothing needs attention you answer NO_ISSUES and the run stays quiet, otherwise the person is notified.",
+			"Specify whether the person wants a report each run or alerts only. A verified normal check with nothing to report stays quiet via NO_ISSUES.",
 		Params: tools.Schema(map[string]any{
 			"name":     tools.Prop("string", "Short name, e.g. Competitor pricing check."),
 			"prompt":   tools.Prop("string", "What to do each run, written for your future self: what to check, how, and what counts as worth reporting."),

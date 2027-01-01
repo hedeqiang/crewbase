@@ -8,6 +8,28 @@ import (
 
 type rec struct{ got []string }
 
+type reportRecorder struct {
+	rec
+	deadline time.Time
+}
+
+func (r *reportRecorder) SendReport(ctx context.Context, _ Notification, _ Report) Receipt {
+	r.deadline, _ = ctx.Deadline()
+	return Receipt{Status: "sent"}
+}
+
+func TestLongReportKeepsCallerDeadline(t *testing.T) {
+	s := NewService()
+	r := &reportRecorder{}
+	s.channels = append(s.channels, r)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+	defer cancel()
+	s.SendReport(ctx, Notification{Kind: KindRoutine}, Report{Body: "full report"})
+	if want, _ := ctx.Deadline(); !r.deadline.Equal(want) {
+		t.Fatalf("report deadline %v, want caller deadline %v", r.deadline, want)
+	}
+}
+
 func (r *rec) Name() string { return "rec" }
 func (r *rec) Send(_ context.Context, n Notification) error {
 	r.got = append(r.got, n.Title)

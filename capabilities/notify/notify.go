@@ -387,10 +387,9 @@ func (s *Service) send(ctx context.Context, n Notification, report *Report) ([]e
 			}()
 			if rc, ok := ch.(ReportChannel); ok && report != nil {
 				results[i] = Receipt{Channel: ch.Name(), Status: "failed"}
-				// A long report can span several rate-limited messages.
-				cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-				defer cancel()
-				result := rc.SendReport(cctx, n, *report)
+				// Report channels bound each write. A single deadline for all
+				// pages would drop the tail of a rate-limited report.
+				result := rc.SendReport(ctx, n, *report)
 				result.Channel = ch.Name()
 				results[i] = result
 				return

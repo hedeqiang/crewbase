@@ -541,6 +541,49 @@ func TestRelayDoesNotCapGroupOrPrivateReplies(t *testing.T) {
 	}
 }
 
+type reportContact struct{}
+
+func (reportContact) PrivateContact(string, string) (string, string, string, time.Time) {
+	return "dm", "owner", "pair", time.Now()
+}
+
+func TestRoutineReportDeliversEveryPage(t *testing.T) {
+	for _, target := range []string{"feishu", "feishu-dm", "slack", "telegram", "discord"} {
+		t.Run(target, func(t *testing.T) {
+			e := imtest.New(t)
+			a := e.Agent("Monitor")
+			f := imtest.NewFake()
+			cfg := im.Config{Channel: "room", AllowUsers: []string{"ada"}, RatePerMinute: 60000}
+			provider, chat := target, cfg.Channel
+			if target == "feishu-dm" {
+				provider, chat = "feishu", "dm"
+				cfg.NotifyTarget, cfg.ChatMode, cfg.PrivateScope, cfg.RelayReplies = "private", "both", "scope", true
+				e.Host.Root().MustProvide("primary", reportContact{})
+			}
+			if _, err := im.Start(e.Host.Root(), provider, cfg, func(*im.Gateway) (im.Transport, error) { return f, nil }); err != nil {
+				t.Fatal(err)
+			}
+			f.Events(t)
+			n := notify.Notification{Kind: notify.KindRoutine, Agent: a.ID(), Title: "日报", Body: "preview"}
+			body := "## 对比\n\n" + strings.Repeat("完整数据。", im.MaxRelay) + "\n\n最后一行"
+			got := e.Notify.SendReport(t.Context(), n, notify.Report{Body: body, Allowed: func() bool { return true }})
+			posts := f.Posts()
+			want := im.SplitReply(n.Title+"\n"+body, im.MaxRelay)
+			if len(want) < 6 || len(posts) != len(want) || len(got) != 1 || got[0].Status != "sent" || got[0].Sent != len(want) || got[0].Total != len(want) {
+				t.Fatalf("posts=%d want=%d receipt=%+v", len(posts), len(want), got)
+			}
+			for i, p := range posts {
+				if p.Msg.Chat != chat || !p.Msg.ChatReply() || p.Msg.Body != want[i] {
+					t.Fatalf("incorrect destination, format or content for page %d", i+1)
+				}
+			}
+			if !strings.Contains(posts[len(posts)-1].Msg.Body, "最后一行") {
+				t.Fatal("missing report tail")
+			}
+		})
+	}
+}
+
 func TestRoutineReportChecksGroupAndRechecksEachPart(t *testing.T) {
 	e := imtest.New(t)
 	monitor, other := e.Agent("Monitor"), e.Agent("Other")
