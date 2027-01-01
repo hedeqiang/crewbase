@@ -80,6 +80,47 @@ func TestGitHubRESTPagination(t *testing.T) {
 	}
 }
 
+func TestGitHubRESTPaginationCycleGuard(t *testing.T) {
+	t.Parallel()
+	var reqs atomic.Int32
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reqs.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		page := r.URL.Query().Get("page")
+		switch page {
+		case "":
+			w.Header().Set("Link", fmt.Sprintf(`<%s%s?per_page=100&page=2>; rel="next"`, srv.URL, r.URL.Path))
+			_ = json.NewEncoder(w).Encode([]ghFile{{Filename: "p1.go"}})
+		case "2":
+			// Cycle back to the initial page URL.
+			w.Header().Set("Link", fmt.Sprintf(`<%s%s?per_page=100>; rel="next"`, srv.URL, r.URL.Path))
+			_ = json.NewEncoder(w).Encode([]ghFile{{Filename: "p2.go"}})
+		default:
+			t.Fatalf("unexpected cycle request %s", r.URL.String())
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	c := &ghClient{
+		host: "github.com",
+		repo: gitcli.Remote{Host: "github.com", Owner: "acme", Repo: "api"},
+		restCfg: &ghRESTConfig{
+			BaseURL:   srv.URL,
+			AuthToken: "tok",
+			Transport: srv.Client().Transport,
+		},
+	}
+
+	files, err := c.prFiles(context.Background(), 42)
+	if err != nil {
+		t.Fatalf("prFiles: %v", err)
+	}
+	if reqs.Load() != 2 || len(files) != 2 {
+		t.Fatalf("expected cycle stopped at 2 pages, reqs=%d files=%+v", reqs.Load(), files)
+	}
+}
+
 func TestGitHubRESTErrorCodes(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

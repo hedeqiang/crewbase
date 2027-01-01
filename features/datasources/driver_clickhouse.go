@@ -136,6 +136,9 @@ func buildClickHouseOptions(conn ResolvedConn) (*clickhouse.Options, string, err
 				}
 			} else {
 				protocol = clickhouse.HTTP
+				if portStr == "8443" {
+					urlTLS = true
+				}
 			}
 		}
 	} else if host := strings.TrimSpace(cfg.Host); host != "" {
@@ -151,6 +154,9 @@ func buildClickHouseOptions(conn ResolvedConn) (*clickhouse.Options, string, err
 			}
 		} else {
 			protocol = clickhouse.HTTP
+			if port == 8443 {
+				urlTLS = true
+			}
 		}
 	} else {
 		return nil, "", errors.New("ClickHouse URL or host is required")
@@ -208,6 +214,16 @@ func buildClickHouseOptions(conn ResolvedConn) (*clickhouse.Options, string, err
 	return opts, fingerprint, nil
 }
 
+// chDatabasePredicate returns a ClickHouse WHERE predicate matching the
+// effective database (explicit config Database, else URL-parsed database,
+// else currentDatabase() on the server).
+func chDatabasePredicate(conn ResolvedConn) string {
+	if opts, _, err := buildClickHouseOptions(conn); err == nil && opts.Auth.Database != "" {
+		return fmt.Sprintf("database = '%s'", strings.ReplaceAll(opts.Auth.Database, "'", "''"))
+	}
+	return "database = currentDatabase()"
+}
+
 func testClickHouse(ctx context.Context, conn ResolvedConn) TestResult {
 	start := time.Now()
 	tctx, cancel := context.WithTimeout(ctx, minDur(conn.Timeout, 10*time.Second))
@@ -225,13 +241,9 @@ func testClickHouse(ctx context.Context, conn ResolvedConn) TestResult {
 	}
 	ver := chAnyString(verRaw)
 
-	dbName := conn.Config.Database
-	if dbName == "" {
-		dbName = "default"
-	}
 	tblCount := 0
 	var cntRaw any
-	q := fmt.Sprintf("SELECT count() FROM system.tables WHERE database = '%s'", strings.ReplaceAll(dbName, "'", "''"))
+	q := "SELECT count() FROM system.tables WHERE " + chDatabasePredicate(conn)
 	if err := db.QueryRowContext(tctx, q).Scan(&cntRaw); err == nil {
 		tblCount = int(chAnyInt64(cntRaw))
 	}
@@ -254,18 +266,14 @@ func syncClickHouseSchema(ctx context.Context, pools *sqlPoolCache, conn Resolve
 	}
 	defer release()
 
-	dbName := conn.Config.Database
-	if dbName == "" {
-		dbName = "default"
-	}
-	escDB := strings.ReplaceAll(dbName, "'", "''")
+	dbPred := chDatabasePredicate(conn)
 
 	tRows, err := db.QueryContext(tctx, fmt.Sprintf(`
 		SELECT name, engine, comment, total_rows
 		FROM system.tables
-		WHERE database = '%s'
+		WHERE %s
 		ORDER BY name
-		LIMIT 300`, escDB))
+		LIMIT 300`, dbPred))
 	if err != nil {
 		return nil, err
 	}
@@ -296,8 +304,8 @@ func syncClickHouseSchema(ctx context.Context, pools *sqlPoolCache, conn Resolve
 	cRows, err := db.QueryContext(tctx, fmt.Sprintf(`
 		SELECT table, name, type, is_in_primary_key, is_in_sorting_key, comment
 		FROM system.columns
-		WHERE database = '%s'
-		ORDER BY table, position`, escDB))
+		WHERE %s
+		ORDER BY table, position`, dbPred))
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +384,21 @@ func queryClickHouseWithByteLimit(ctx context.Context, pools *sqlPoolCache, conn
 			return nil, fmt.Errorf("ClickHouse query error: %w", err)
 		}
 	}
-	defer rows.Close()
+	rowsClosed := false
+	closeRows := func(abort bool) {
+		if rowsClosed {
+			return
+		}
+		rowsClosed = true
+		if abort {
+			// Cancel qctx BEFORE closing rows so clickhouse-go aborts the
+			// remaining HTTP stream / sends Native ClientCancel instead of
+			// draining all unread server blocks until EOF/timeout.
+			cancel()
+		}
+		_ = rows.Close()
+	}
+	defer func() { closeRows(false) }()
 
 	colTypes, err := rows.ColumnTypes()
 	if err != nil {
@@ -423,21 +445,25 @@ func queryClickHouseWithByteLimit(ctx context.Context, pools *sqlPoolCache, conn
 			row[i] = cell
 			rowBytes += estimateCellBytes(cell)
 		}
-		if maxBytes > 0 && len(outRows) > 0 && totalBytes+rowBytes > maxBytes {
+		if maxBytes > 0 && totalBytes+rowBytes > maxBytes {
+			if len(outRows) == 0 {
+				closeRows(true)
+				return nil, fmt.Errorf("ClickHouse query result exceeds the %s payload limit on the first row; narrow selected columns or aggregate in SQL", formatByteLimit(maxBytes))
+			}
 			truncated = true
 			truncatedByBytes = true
 			break
 		}
 		totalBytes += rowBytes
 		outRows = append(outRows, row)
-		if maxBytes > 0 && totalBytes > maxBytes {
-			truncated = true
-			truncatedByBytes = true
-			break
-		}
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if truncated {
+		closeRows(true)
+	} else {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		closeRows(false)
 	}
 
 	res := &QueryResult{
@@ -452,11 +478,18 @@ func queryClickHouseWithByteLimit(ctx context.Context, pools *sqlPoolCache, conn
 		DurationMs:     time.Since(start).Milliseconds(),
 	}
 	if truncatedByBytes {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("Result truncated at %d rows after reaching the %d MiB payload limit. Narrow selected columns or aggregate in SQL.", len(outRows), maxBytes/(1<<20)))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("Result truncated at %d rows after reaching the %s payload limit. Narrow selected columns or aggregate in SQL.", len(outRows), formatByteLimit(maxBytes)))
 	} else if truncated {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("Result truncated at %d rows. Use SQL aggregation (SUM/COUNT/GROUP BY) instead of summing a truncated sample.", maxRows))
 	}
 	return res, nil
+}
+
+func formatByteLimit(n int64) string {
+	if n >= 1<<20 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MiB", n/(1<<20))
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 // normalizeClickHouseValue converts ClickHouse Native/HTTP decoded Go values

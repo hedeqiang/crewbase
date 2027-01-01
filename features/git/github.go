@@ -238,24 +238,24 @@ func (c *ghClient) ensureREST() (*api.RESTClient, error) {
 	return c.rest, c.restErr
 }
 
-func (c *ghClient) doRaw(ctx context.Context, method, path string, body []byte) ([]byte, string, error) {
+func (c *ghClient) doRaw(ctx context.Context, method, path string, body []byte) ([]byte, string, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	if c.call != nil {
 		status, b, err := c.call(ctx, method, path, body)
 		if err != nil {
-			return nil, "", err
+			return nil, "", "", err
 		}
 		if status >= 300 {
-			return nil, "", parseGHErrorBody(status, b)
+			return nil, "", "", parseGHErrorBody(status, b)
 		}
-		return b, "", nil
+		return b, path, "", nil
 	}
 
 	rc, err := c.ensureREST()
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 
 	endpoint := path
@@ -276,18 +276,22 @@ func (c *ghClient) doRaw(ctx context.Context, method, path string, body []byte) 
 	if err != nil {
 		var he *api.HTTPError
 		if errors.As(err, &he) {
-			return nil, "", ghErrorFromAPI(he)
+			return nil, "", "", ghErrorFromAPI(he)
 		}
-		return nil, "", err
+		return nil, "", "", err
 	}
 	defer resp.Body.Close()
 
 	b, err := io.ReadAll(io.LimitReader(resp.Body, ghMaxResponseBytes))
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
+	}
+	reqURL := ""
+	if resp.Request != nil && resp.Request.URL != nil {
+		reqURL = resp.Request.URL.String()
 	}
 	next := nextPageLink(resp.Header.Get("Link"), resp.Request.URL)
-	return b, next, nil
+	return b, reqURL, next, nil
 }
 
 func (c *ghClient) do(ctx context.Context, method, path string, in, out any) error {
@@ -299,7 +303,7 @@ func (c *ghClient) do(ctx context.Context, method, path string, in, out any) err
 		}
 		body = b
 	}
-	b, _, err := c.doRaw(ctx, method, path, body)
+	b, _, _, err := c.doRaw(ctx, method, path, body)
 	if err != nil {
 		return err
 	}
@@ -311,11 +315,19 @@ func (c *ghClient) do(ctx context.Context, method, path string, in, out any) err
 
 func ghDoPaginated[T any](ctx context.Context, c *ghClient, path string) ([]T, error) {
 	var all []T
+	seen := map[string]bool{}
 	cur := path
 	for page := 0; page < ghMaxPages && cur != ""; page++ {
-		b, next, err := c.doRaw(ctx, http.MethodGet, cur, nil)
+		if seen[cur] {
+			break
+		}
+		seen[cur] = true
+		b, resolvedURL, next, err := c.doRaw(ctx, http.MethodGet, cur, nil)
 		if err != nil {
 			return nil, err
+		}
+		if resolvedURL != "" {
+			seen[resolvedURL] = true
 		}
 		if len(b) > 0 {
 			var items []T

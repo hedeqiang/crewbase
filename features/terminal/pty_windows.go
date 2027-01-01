@@ -13,13 +13,12 @@ import (
 )
 
 type winPTY struct {
-	pty       pty.Pty
-	cmd       *pty.Cmd
-	mu        sync.Mutex
-	closed    bool
-	closeOnce sync.Once
-	waitOnce  sync.Once
-	waitErr   error
+	pty     pty.Pty
+	cmd     *pty.Cmd
+	mu      sync.Mutex
+	closed  bool
+	done    chan struct{}
+	waitErr error
 }
 
 type winPipeProc struct {
@@ -71,7 +70,27 @@ func startCommand(cmd *exec.Cmd, cols, rows int) (Process, string, error) {
 		_ = p.Close()
 		return nil, sh, err
 	}
-	return &winPTY{pty: p, cmd: pcmd}, sh, nil
+	return newWinPTY(p, pcmd, pcmd.Wait), sh, nil
+}
+
+// newWinPTY starts a background waiter goroutine so that when the attached
+// child exits naturally, ConPTY is closed immediately (releasing conhost.exe's
+// write end of outPipe) and termSession.readLoop() unblocks instead of hanging.
+func newWinPTY(p pty.Pty, cmd *pty.Cmd, waitFn func() error) *winPTY {
+	wp := &winPTY{
+		pty:  p,
+		cmd:  cmd,
+		done: make(chan struct{}),
+	}
+	go func() {
+		if waitFn != nil {
+			wp.waitErr = waitFn()
+		}
+		close(wp.done)
+		// Child already exited; close the pseudo-console without killing.
+		_ = wp.closePTY(false)
+	}()
+	return wp
 }
 
 func mergeWinTerminalEnv(base []string) []string {
@@ -104,11 +123,12 @@ func mergeWinTerminalEnv(base []string) []string {
 func (w *winPTY) Read(p []byte) (int, error)  { return w.pty.Read(p) }
 func (w *winPTY) Write(p []byte) (int, error) { return w.pty.Write(p) }
 
+// Resize holds w.mu across the entire ResizePseudoConsole call so it cannot
+// race with Close() and touch a closed HPCON handle.
 func (w *winPTY) Resize(cols, rows int) error {
 	w.mu.Lock()
-	closed := w.closed
-	w.mu.Unlock()
-	if closed {
+	defer w.mu.Unlock()
+	if w.closed {
 		return nil
 	}
 	return w.pty.Resize(clamp(cols, 20, 400), clamp(rows, 8, 200))
@@ -122,25 +142,26 @@ func (w *winPTY) PID() int {
 }
 
 func (w *winPTY) Wait() error {
-	w.waitOnce.Do(func() {
-		if w.cmd != nil {
-			w.waitErr = w.cmd.Wait()
-		}
-	})
+	<-w.done
 	return w.waitErr
 }
 
 func (w *winPTY) Close() error {
-	var err error
-	w.closeOnce.Do(func() {
-		w.mu.Lock()
-		w.closed = true
+	return w.closePTY(true)
+}
+
+func (w *winPTY) closePTY(kill bool) error {
+	w.mu.Lock()
+	if w.closed {
 		w.mu.Unlock()
-		if w.cmd != nil && w.cmd.Process != nil {
-			_ = w.cmd.Process.Kill()
-		}
-		err = w.pty.Close()
-	})
+		return nil
+	}
+	w.closed = true
+	if kill && w.cmd != nil && w.cmd.Process != nil {
+		_ = w.cmd.Process.Kill()
+	}
+	err := w.pty.Close()
+	w.mu.Unlock()
 	return err
 }
 

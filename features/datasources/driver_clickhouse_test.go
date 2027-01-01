@@ -180,6 +180,30 @@ func TestBuildClickHouseOptions(t *testing.T) {
 			wantAddr:  "127.0.0.1:18123",
 			wantExec:  15,
 		},
+		{
+			name:      "bare host:8443 URL infers HTTP TLS",
+			conn:      ResolvedConn{Config: DataSourceConfig{URL: "ch.cloud:8443"}, Timeout: 15 * time.Second},
+			wantProto: clickhouse.HTTP,
+			wantAddr:  "ch.cloud:8443",
+			wantTLS:   true,
+			wantExec:  15,
+		},
+		{
+			name:      "host with port 8443 infers HTTP TLS",
+			conn:      ResolvedConn{Config: DataSourceConfig{Host: "ch.cloud", Port: 8443}, Timeout: 15 * time.Second},
+			wantProto: clickhouse.HTTP,
+			wantAddr:  "ch.cloud:8443",
+			wantTLS:   true,
+			wantExec:  15,
+		},
+		{
+			name:      "host with port 8443 respects explicit TLS disable",
+			conn:      ResolvedConn{Config: DataSourceConfig{Host: "ch.local", Port: 8443, TLSMode: "disable"}, Timeout: 15 * time.Second},
+			wantProto: clickhouse.HTTP,
+			wantAddr:  "ch.local:8443",
+			wantTLS:   false,
+			wantExec:  15,
+		},
 	}
 
 	for _, tc := range cases {
@@ -420,6 +444,79 @@ func TestClickHouseRowAndByteLimits(t *testing.T) {
 	}
 	if !res.Truncated || res.RowCount != 2 || len(res.Warnings) == 0 || !strings.Contains(res.Warnings[0], "payload limit") {
 		t.Fatalf("expected byte truncation at 2 rows, got count=%d truncated=%v warnings=%v", res.RowCount, res.Truncated, res.Warnings)
+	}
+
+	// First row alone exceeding maxBytes must be rejected instead of bypassing the cap.
+	if _, err := queryClickHouseWithByteLimit(context.Background(), pools, conn, QueryRequest{Query: "SELECT id, payload FROM t"}, 200); err == nil || !strings.Contains(err.Error(), "first row") {
+		t.Fatalf("expected first-row payload limit error, got %v", err)
+	}
+}
+
+func TestClickHouseEarlyTruncationCancelsStream(t *testing.T) {
+	firstBlock := encodeCHNativeBlock(t, []chTestCol{
+		{"id", "UInt32"},
+		{"payload", "String"},
+	}, [][]any{
+		{uint32(1), "a"},
+		{uint32(2), "b"},
+		{uint32(3), "c"},
+	})
+	canceled := make(chan struct{}, 1)
+	srv, _ := newCHMockServer(t, func(w http.ResponseWriter, r *http.Request, query string) {
+		flusher, _ := w.(http.Flusher)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(firstBlock)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		// Stall subsequent blocks until the client cancels the request.
+		select {
+		case <-r.Context().Done():
+			select {
+			case canceled <- struct{}{}:
+			default:
+			}
+		case <-time.After(3 * time.Second):
+		}
+	})
+	pools := newSQLPoolCache()
+	t.Cleanup(pools.closeAll)
+	conn := ResolvedConn{
+		Config:  DataSourceConfig{ID: "ds_trunc_cancel", Name: "CH", Driver: DriverClickHouse, URL: srv.URL, MaxRows: 2},
+		Timeout: 5 * time.Second,
+	}
+
+	start := time.Now()
+	res, err := queryClickHouse(context.Background(), pools, conn, QueryRequest{Query: "SELECT id, payload FROM t"})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("queryClickHouse: %v", err)
+	}
+	if !res.Truncated || res.RowCount != 2 {
+		t.Fatalf("expected truncation at 2 rows, got %+v", res)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("early truncation drained stalled stream instead of canceling (%v)", elapsed)
+	}
+	select {
+	case <-canceled:
+	case <-time.After(time.Second):
+		t.Fatal("server request context was not canceled on early truncation")
+	}
+}
+
+func TestClickHouseDatabasePredicate(t *testing.T) {
+	if got := chDatabasePredicate(ResolvedConn{Config: DataSourceConfig{Host: "ch", Database: "bi"}}); got != "database = 'bi'" {
+		t.Fatalf("explicit db = %q", got)
+	}
+	if got := chDatabasePredicate(ResolvedConn{Config: DataSourceConfig{URL: "https://ch:8443/?database=from_url"}}); got != "database = 'from_url'" {
+		t.Fatalf("url db = %q", got)
+	}
+	if got := chDatabasePredicate(ResolvedConn{Config: DataSourceConfig{URL: "clickhouse://ch:9000/native_db"}}); got != "database = 'native_db'" {
+		t.Fatalf("native url db = %q", got)
+	}
+	if got := chDatabasePredicate(ResolvedConn{Config: DataSourceConfig{Host: "ch"}}); got != "database = currentDatabase()" {
+		t.Fatalf("default db = %q", got)
 	}
 }
 

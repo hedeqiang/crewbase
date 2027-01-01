@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -57,11 +58,32 @@ func TestESClientReusedPerDatasource(t *testing.T) {
 		t.Fatalf("cache size %d, want 1", cache.size())
 	}
 
-	// TLS mode change replaces the pooled client.
-	changed := conn
-	changed.Config.TLSMode = "skip-verify"
-	if c, _ := cache.acquire(changed); c == first {
-		t.Fatal("client kept across TLSMode change")
+	// TLS mode, target host, auth type, username, or rotated Vault password
+	// changes must immediately replace the pooled client.
+	for _, tc := range []struct {
+		name   string
+		mutate func(*ResolvedConn)
+	}{
+		{"TLSMode", func(c *ResolvedConn) { c.Config.TLSMode = "skip-verify" }},
+		{"URL", func(c *ResolvedConn) { c.Config.URL = srv.URL + "/alt" }},
+		{"AuthType", func(c *ResolvedConn) { c.Config.AuthType = "bearer" }},
+		{"Username", func(c *ResolvedConn) { c.Config.Username = "analyst" }},
+		{"Password", func(c *ResolvedConn) { c.Password = "rotated-secret" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prev, _ := cache.acquire(conn)
+			changed := conn
+			tc.mutate(&changed)
+			next, _ := cache.acquire(changed)
+			if next == prev {
+				t.Fatalf("client kept across %s change", tc.name)
+			}
+			// Key must be a hashed digest and never embed plaintext secrets.
+			k := esClientKey(changed)
+			if len(k) != 64 || (changed.Password != "" && strings.Contains(k, changed.Password)) {
+				t.Fatalf("unexpected cache key: %q", k)
+			}
+		})
 	}
 
 	// Invalidate drops the entry.

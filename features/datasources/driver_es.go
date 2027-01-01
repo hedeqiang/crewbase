@@ -3,6 +3,8 @@ package datasources
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,8 +37,8 @@ type esClientEntry struct {
 // esClientCache keeps one *http.Client per Elasticsearch/OpenSearch data source
 // so queries reuse keep-alive connections and TLS sessions instead of creating
 // a fresh http.Transport on every request. Entries are keyed by data source ID
-// and replaced whenever TLSMode changes; invalidate and closeAll release idle
-// connections.
+// and replaced whenever endpoint, TLS mode, or credentials change; invalidate
+// and closeAll release idle connections.
 type esClientCache struct {
 	mu      sync.Mutex
 	clients map[string]*esClientEntry
@@ -48,7 +50,16 @@ func newESClientCache() *esClientCache {
 }
 
 func esClientKey(conn ResolvedConn) string {
-	return strings.ToLower(strings.TrimSpace(conn.Config.TLSMode))
+	base, _ := esBaseURL(conn.Config)
+	raw := strings.Join([]string{
+		base,
+		strings.ToLower(strings.TrimSpace(conn.Config.TLSMode)),
+		strings.ToLower(strings.TrimSpace(conn.Config.AuthType)),
+		conn.Config.Username,
+		conn.Password,
+	}, "\x00")
+	sum := sha256.Sum256([]byte(raw))
+	return hex.EncodeToString(sum[:])
 }
 
 func newESHTTPClient(conn ResolvedConn) *http.Client {
