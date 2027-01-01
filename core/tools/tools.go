@@ -10,10 +10,13 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -490,8 +493,14 @@ func (r *Registry) Run(ctx context.Context, c *kernel.Context, call Call) Execut
 	if !ok {
 		return r.finish(ctx, d, Execution{Call: call, Result: Errorf("unknown tool: %s", call.Name)}, true)
 	}
-	if err := validate(tool, call.Args); err != nil {
-		return r.finish(ctx, d, Execution{Call: call, Result: Errorf("invalid arguments for %s: %v", call.Name, err)}, true)
+	if !tool.Native {
+		params := tool.Params
+		if remote != nil && call.Name == "bash" {
+			params = sshBashValidateParams(tool.Params)
+		}
+		if err := validateParams(params, call.Args); err != nil {
+			return r.finish(ctx, d, Execution{Call: call, Result: Errorf("invalid arguments for %s: %v", call.Name, err)}, true)
+		}
 	}
 
 	dec := &Decision{Call: &call, Tool: tool, Category: tool.Category, Verdict: Allow, Rememberable: true}
@@ -722,33 +731,269 @@ func (r *Registry) finish(ctx context.Context, d kernel.Dispatcher, exe Executio
 }
 
 func validate(t *Tool, args json.RawMessage) error {
-	var m map[string]any
-	if len(args) == 0 {
-		args = []byte("{}")
+	return validateParams(t.Params, args)
+}
+
+func validateParams(params map[string]any, args json.RawMessage) error {
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte("{}")
 	}
-	if err := json.Unmarshal(args, &m); err != nil {
+	var m map[string]any
+	if err := json.Unmarshal(trimmed, &m); err != nil || m == nil {
 		return fmt.Errorf("arguments must be a JSON object")
 	}
-	req, _ := t.Params["required"].([]string)
-	if req == nil {
-		if xs, ok := t.Params["required"].([]any); ok {
-			for _, x := range xs {
-				if s, ok := x.(string); ok {
-					req = append(req, s)
-				}
-			}
-		}
+	if len(params) == 0 {
+		return nil
 	}
+
+	props, hasProps := params["properties"].(map[string]any)
+	req := schemaStrings(params["required"])
+	reqSet := make(map[string]bool, len(req))
 	var missing []string
 	for _, k := range req {
-		if _, ok := m[k]; !ok {
+		reqSet[k] = true
+		val, ok := m[k]
+		if !ok {
 			missing = append(missing, k)
+			continue
+		}
+		if val == nil {
+			prop, _ := props[k].(map[string]any)
+			if !schemaAllowsNull(prop) {
+				missing = append(missing, k)
+			}
 		}
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("missing required: %s", strings.Join(missing, ", "))
 	}
+
+	if hasProps && (len(props) > 0 || explicitNoAdditionalProperties(params)) && !allowsAdditionalProperties(params) {
+		var unknown []string
+		for k := range m {
+			if _, ok := props[k]; !ok {
+				unknown = append(unknown, k)
+			}
+		}
+		if len(unknown) > 0 {
+			sort.Strings(unknown)
+			quoted := make([]string, len(unknown))
+			for i, k := range unknown {
+				quoted[i] = fmt.Sprintf("%q", k)
+			}
+			label := "unknown parameter"
+			if len(unknown) > 1 {
+				label = "unknown parameters"
+			}
+			if len(props) == 0 {
+				return fmt.Errorf("%s %s; this tool takes no parameters", label, strings.Join(quoted, ", "))
+			}
+			valid := make([]string, 0, len(props))
+			for k := range props {
+				valid = append(valid, k)
+			}
+			sort.Strings(valid)
+			return fmt.Errorf("%s %s; valid parameters: %s", label, strings.Join(quoted, ", "), strings.Join(valid, ", "))
+		}
+	}
+
+	if !hasProps {
+		return nil
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		val := m[k]
+		prop, ok := props[k].(map[string]any)
+		if !ok {
+			continue
+		}
+		// Optional parameters sent as null are tolerated (matches Go json.Unmarshal zero-value behavior).
+		if val == nil && !reqSet[k] {
+			continue
+		}
+		if types := schemaTypes(prop["type"]); len(types) > 0 && !matchesAnyType(val, types) {
+			return fmt.Errorf("parameter %q must be %s, got %s", k, strings.Join(types, " or "), jsonTypeName(val))
+		}
+		if allowed, hasEnum := schemaEnum(prop["enum"]); hasEnum && !matchesEnum(val, allowed) {
+			disp := make([]string, len(allowed))
+			for i, v := range allowed {
+				disp[i] = fmt.Sprint(v)
+			}
+			return fmt.Errorf("%s must be one of: %s (got %q)", k, strings.Join(disp, ", "), fmt.Sprint(val))
+		}
+	}
 	return nil
+}
+
+func schemaStrings(raw any) []string {
+	switch xs := raw.(type) {
+	case []string:
+		return xs
+	case []any:
+		out := make([]string, 0, len(xs))
+		for _, x := range xs {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func explicitNoAdditionalProperties(params map[string]any) bool {
+	ap, ok := params["additionalProperties"].(bool)
+	return ok && !ap
+}
+
+func allowsAdditionalProperties(params map[string]any) bool {
+	ap, exists := params["additionalProperties"]
+	if !exists {
+		return false
+	}
+	switch v := ap.(type) {
+	case bool:
+		return v
+	case map[string]any:
+		return true
+	}
+	return false
+}
+
+func schemaTypes(raw any) []string {
+	switch t := raw.(type) {
+	case string:
+		if t != "" {
+			return []string{t}
+		}
+	case []string:
+		return t
+	case []any:
+		return schemaStrings(t)
+	}
+	return nil
+}
+
+func schemaAllowsNull(prop map[string]any) bool {
+	if prop == nil {
+		return false
+	}
+	return slices.Contains(schemaTypes(prop["type"]), "null")
+}
+
+func matchesAnyType(val any, types []string) bool {
+	for _, typ := range types {
+		switch typ {
+		case "string":
+			if _, ok := val.(string); ok {
+				return true
+			}
+		case "boolean":
+			if _, ok := val.(bool); ok {
+				return true
+			}
+		case "number":
+			if f, ok := val.(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				return true
+			}
+		case "integer":
+			if f, ok := val.(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) && math.Trunc(f) == f {
+				return true
+			}
+		case "array":
+			if _, ok := val.([]any); ok {
+				return true
+			}
+		case "object":
+			if _, ok := val.(map[string]any); ok {
+				return true
+			}
+		case "null":
+			if val == nil {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+func jsonTypeName(val any) string {
+	switch v := val.(type) {
+	case nil:
+		return "null"
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	case float64:
+		if math.Trunc(v) == v {
+			return "integer"
+		}
+		return "number"
+	case []any:
+		return "array"
+	case map[string]any:
+		return "object"
+	default:
+		return fmt.Sprintf("%T", val)
+	}
+}
+
+func schemaEnum(raw any) ([]any, bool) {
+	switch xs := raw.(type) {
+	case []string:
+		if len(xs) == 0 {
+			return nil, false
+		}
+		out := make([]any, len(xs))
+		for i, s := range xs {
+			out[i] = s
+		}
+		return out, true
+	case []any:
+		if len(xs) == 0 {
+			return nil, false
+		}
+		return xs, true
+	}
+	return nil, false
+}
+
+func matchesEnum(val any, allowed []any) bool {
+	for _, a := range allowed {
+		if val == a {
+			return true
+		}
+		if vf, ok := asFloat(val); ok {
+			if af, ok := asFloat(a); ok && vf == af {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func asFloat(v any) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	}
+	return 0, false
 }
 
 // Plugin provides the `tools` service. Config: {"requirePolicy": "rules"}

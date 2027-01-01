@@ -403,3 +403,75 @@ func TestCustomTMPDIRAllowsDarwinUserTempDir(t *testing.T) {
 		t.Fatal("write outside workspace succeeded under custom TMPDIR")
 	}
 }
+
+func TestDefaultSandboxDeniesHostCredentialReads(t *testing.T) {
+	darwin(t)
+	ws, outside := dirs(t)
+	fakeHome := filepath.Join(outside, "home")
+	for _, rel := range []string{
+		".ssh/id_rsa",
+		".ssh/known_hosts",
+		".aws/credentials",
+		".gnupg/secring.gpg",
+		".kube/config",
+		".netrc",
+		".npmrc",
+		".pypirc",
+		".config/gh/hosts.yml",
+		".docker/config.json",
+	} {
+		full := filepath.Join(fakeHome, rel)
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("SECRET_CREDENTIAL_"+rel), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", fakeHome)
+
+	sb := seatbelt.New(seatbelt.Config{})
+	p := sandbox.PolicyFor("sandbox", ws, nil)
+
+	// Default sandbox denies reading every default sensitive credential path.
+	for _, rel := range []string{
+		".ssh/id_rsa",
+		".aws/credentials",
+		".gnupg/secring.gpg",
+		".kube/config",
+		".netrc",
+		".npmrc",
+		".pypirc",
+		".config/gh/hosts.yml",
+		".docker/config.json",
+	} {
+		target := filepath.Join(fakeHome, rel)
+		out, err, _ := run(t, sb, ws, "cat "+target, p)
+		if err == nil || strings.Contains(out, "SECRET_CREDENTIAL_") {
+			t.Errorf("default sandbox must deny reading %s, got err=%v out=%q", rel, err, out)
+		}
+	}
+
+	// Workspace and temp dir reads/writes remain unaffected.
+	if out, err, _ := run(t, sb, ws, `echo ok > work.txt && cat work.txt && f=$(mktemp) && echo tmp > "$f" && cat "$f" && rm "$f"`, p); err != nil || !strings.Contains(out, "ok") || !strings.Contains(out, "tmp") {
+		t.Fatalf("workspace and temp dir operations failed: %v %q", err, out)
+	}
+
+	// Explicit AllowReadPaths allows opted-in paths (whole dir and targeted sub-file)
+	// while keeping other credentials denied.
+	sbAllow := seatbelt.New(seatbelt.Config{
+		AllowReadPaths: []string{"~/.config/gh", "~/.ssh/known_hosts"},
+	})
+	if out, err, _ := run(t, sbAllow, ws, "cat "+filepath.Join(fakeHome, ".config/gh/hosts.yml"), p); err != nil || !strings.Contains(out, "SECRET_CREDENTIAL_.config/gh/hosts.yml") {
+		t.Fatalf("explicitly allowed ~/.config/gh should be readable: %v %q", err, out)
+	}
+	if out, err, _ := run(t, sbAllow, ws, "cat "+filepath.Join(fakeHome, ".ssh/known_hosts"), p); err != nil || !strings.Contains(out, "SECRET_CREDENTIAL_.ssh/known_hosts") {
+		t.Fatalf("explicitly allowed ~/.ssh/known_hosts should be readable: %v %q", err, out)
+	}
+	if out, err, _ := run(t, sbAllow, ws, "cat "+filepath.Join(fakeHome, ".ssh/id_rsa"), p); err == nil || strings.Contains(out, "SECRET_CREDENTIAL_") {
+		t.Fatalf("non-allowed ~/.ssh/id_rsa must stay denied: %v %q", err, out)
+	}
+	if out, err, _ := run(t, sbAllow, ws, "cat "+filepath.Join(fakeHome, ".aws/credentials"), p); err == nil || strings.Contains(out, "SECRET_CREDENTIAL_") {
+		t.Fatalf("non-allowed ~/.aws/credentials must stay denied: %v %q", err, out)
+	}
+}

@@ -40,7 +40,7 @@ type Config struct {
 	MaxTimeout     string `json:"maxTimeout,omitempty"`
 	// MaxReadLines caps read_file output lines (default 2000).
 	MaxReadLines int `json:"maxReadLines,omitempty"`
-	// MaxResultBytes caps any tool result shown to the model (default 100KiB).
+	// MaxResultBytes caps any tool result shown to the model (default 32KiB).
 	MaxResultBytes int `json:"maxResultBytes,omitempty"`
 }
 
@@ -130,6 +130,12 @@ func AccessFor(call tools.Call) (fs.Access, error) {
 			a.Protected = append(a.Protected, r) // the whole folder: read only
 		}
 	}
+	if sd := SpillDir(call); sd != "" {
+		if fi, err := os.Lstat(sd); err == nil && fi.IsDir() {
+			a.Roots = append(a.Roots, sd)
+			a.Protected = append(a.Protected, sd) // spilled tool outputs: read only
+		}
+	}
 	return a, nil
 }
 
@@ -175,10 +181,13 @@ func ResolvePath(call tools.Call, p string) (string, error) {
 }
 
 func (b *basic) clip(s string) (string, bool) {
-	if len(s) <= b.maxRes {
-		return s, false
-	}
-	return s[:b.maxRes] + fmt.Sprintf("\n…[output truncated, %d bytes total]", len(s)), true
+	out, _, truncated := ClipOutput(tools.Call{}, "", s, b.maxRes)
+	return out, truncated
+}
+
+func (b *basic) clipFor(call tools.Call, label, s string, extraSecrets ...string) (string, bool) {
+	out, _, truncated := ClipOutput(call, label, s, b.maxRes, extraSecrets...)
+	return out, truncated
 }
 
 // ---------------------------------------------------------------- bash
@@ -197,7 +206,7 @@ func (b *basic) bashTool() *tools.Tool {
 		Params: tools.Schema(map[string]any{
 			"command":         tools.Prop("string", "The command line to run."),
 			"cwd":             tools.Prop("string", "Working directory (relative to the workspace). Default: the workspace."),
-			"timeout_seconds": tools.Prop("integer", "Timeout in seconds (default 120; background jobs 1800, at most 7200)."),
+			"timeout_seconds": tools.Prop("number", "Timeout in seconds (default 120; background jobs 1800, at most 7200)."),
 			"background":      tools.Prop("boolean", "Run in the background and return at once (default false)."),
 			"secrets": map[string]any{
 				"type":                 "object",
@@ -301,10 +310,10 @@ func (b *basic) bash(ctx context.Context, call tools.Call) (tools.Result, error)
 		}
 		return tools.Errorf("command could not be run: %v", err), nil
 	}
-	return b.formatRun(res), nil
+	return b.formatRun(call, res, secretVals), nil
 }
 
-func (b *basic) formatRun(r shell.RunResult) tools.Result {
+func (b *basic) formatRun(call tools.Call, r shell.RunResult, secretVals []string) tools.Result {
 	var s strings.Builder
 	switch {
 	case r.TimedOut:
@@ -342,7 +351,7 @@ func (b *basic) formatRun(r shell.RunResult) tools.Result {
 		}
 		s.WriteString(".\n")
 	}
-	out, _ := b.clip(s.String())
+	out, _ := b.clipFor(call, "bash", s.String(), secretVals...)
 	return tools.Result{Content: out, IsError: r.ExitCode != 0 || r.TimedOut || r.Cancelled || r.Blocked, Blocked: r.Blocked, Data: r}
 }
 
@@ -367,9 +376,10 @@ func (b *basic) readTool() *tools.Tool {
 			"offset": tools.Prop("integer", "First line to return (1-based, default 1)."),
 			"limit":  tools.Prop("integer", "Maximum number of lines (default 2000)."),
 		}, "path"),
-		Category: tools.CategoryRead,
-		PathArgs: []string{"path"},
-		Classify: func(call tools.Call) (string, string) { return tools.CategoryRead, "read " + call.String("path") },
+		Category:     tools.CategoryRead,
+		PathArgs:     []string{"path"},
+		AllowedRoots: []string{SpillBaseDir()},
+		Classify:     func(call tools.Call) (string, string) { return tools.CategoryRead, "read " + call.String("path") },
 		Execute: func(ctx context.Context, call tools.Call) (tools.Result, error) {
 			var args struct {
 				Path   string `json:"path"`
@@ -544,7 +554,7 @@ func (b *basic) listTool() *tools.Tool {
 					fmt.Fprintf(&s, "%s\t%d\n", e.Name, e.Size)
 				}
 			}
-			out, _ := b.clip(s.String())
+			out, _ := b.clipFor(call, "list_dir", s.String())
 			return tools.Text(out), nil
 		},
 	}
@@ -620,7 +630,7 @@ var Plugin = kernel.Register(kernel.Spec{
 			b.lines = 2000
 		}
 		if b.maxRes <= 0 {
-			b.maxRes = 100 << 10
+			b.maxRes = DefaultMaxResultBytes
 		}
 		b.jobs = &jobs{b: b, c: c, all: map[string]*job{}}
 		reg := kernel.Use[*tools.Registry](c, tools.ServiceKey)
@@ -636,7 +646,10 @@ var Plugin = kernel.Register(kernel.Spec{
 			reg.Register(c, t)
 		}
 		tools.Guard.Listen(c, func(_ context.Context, d *tools.Decision) (string, bool) {
-			return b.guardDaemonSecrets(d)
+			if reason, denied := b.guardDaemonSecrets(d); denied {
+				return reason, true
+			}
+			return b.guardSpillIsolation(d)
 		})
 		agent.Deleted.Listen(c, b.jobs.stopAll)
 		if pa, ok := kernel.Lookup[*prompt.Assembler](c, prompt.ServiceKey); ok {
@@ -719,6 +732,47 @@ func (b *basic) guardDaemonSecrets(d *tools.Decision) (string, bool) {
 		for _, p := range protected {
 			if real == p || strings.HasPrefix(real, p+string(filepath.Separator)) {
 				return fmt.Sprintf("path %q is inside Crewbase's encrypted secret storage; use request_secret or crew_* control tools instead of direct file access", val), true
+			}
+		}
+	}
+	return "", false
+}
+
+func (b *basic) guardSpillIsolation(d *tools.Decision) (string, bool) {
+	if d == nil || d.Call == nil || d.Tool == nil || len(d.Tool.PathArgs) == 0 {
+		return "", false
+	}
+	if EffectiveMode(d.Call.Mode) == agent.ModeHost {
+		return "", false
+	}
+	baseReal := resolveReal(SpillBaseDir())
+	if baseReal == "" || baseReal == "/" {
+		return "", false
+	}
+	ownDir := ""
+	if sd := SpillDir(*d.Call); sd != "" {
+		ownDir = resolveReal(sd)
+	}
+	var raw map[string]any
+	if d.Call.Decode(&raw) != nil {
+		return "", false
+	}
+	for _, key := range d.Tool.PathArgs {
+		val, ok := raw[key].(string)
+		if !ok || val == "" {
+			continue
+		}
+		resolved, err := ResolvePath(*d.Call, val)
+		if err != nil {
+			continue
+		}
+		real := resolveReal(resolved)
+		if real == baseReal || strings.HasPrefix(real, baseReal+string(filepath.Separator)) {
+			if d.Category != tools.CategoryRead {
+				return fmt.Sprintf("path %q is inside read-only spilled tool output storage", val), true
+			}
+			if ownDir == "" || (real != ownDir && !strings.HasPrefix(real, ownDir+string(filepath.Separator))) {
+				return fmt.Sprintf("path %q belongs to another session's spilled tool output", val), true
 			}
 		}
 	}

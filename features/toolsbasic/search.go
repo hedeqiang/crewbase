@@ -54,8 +54,9 @@ func (b *basic) globTool() *tools.Tool {
 			"limit":           tools.Prop("integer", "Maximum files to return (default 200, max 1000)."),
 			"include_ignored": tools.Prop("boolean", "Include files normally ignored by .gitignore or default skip lists."),
 		}, "pattern"),
-		Category: tools.CategoryRead,
-		PathArgs: []string{"path"},
+		Category:     tools.CategoryRead,
+		PathArgs:     []string{"path"},
+		AllowedRoots: []string{SpillBaseDir()},
 		Classify: func(call tools.Call) (string, string) {
 			return tools.CategoryRead, "find files " + call.String("pattern")
 		},
@@ -147,7 +148,7 @@ func (b *basic) globTool() *tools.Tool {
 			if total > len(hits) {
 				fmt.Fprintf(&sb, "…[%d more matching files omitted; refine pattern or raise limit]\n", total-len(hits))
 			}
-			out, _ := b.clip(sb.String())
+			out, _ := b.clipFor(call, "glob_files", sb.String())
 			return tools.Text(out), nil
 		},
 	}
@@ -169,8 +170,9 @@ func (b *basic) grepTool() *tools.Tool {
 			"limit":           tools.Prop("integer", "Maximum matching lines (or files when files_only=true) to return (default 100, max 500)."),
 			"include_ignored": tools.Prop("boolean", "Include files normally ignored by .gitignore or default skip lists."),
 		}, "pattern"),
-		Category: tools.CategoryRead,
-		PathArgs: []string{"path"},
+		Category:     tools.CategoryRead,
+		PathArgs:     []string{"path"},
+		AllowedRoots: []string{SpillBaseDir()},
 		Classify: func(call tools.Call) (string, string) {
 			return tools.CategoryRead, "search " + call.String("pattern")
 		},
@@ -382,7 +384,7 @@ func (b *basic) grepTool() *tools.Tool {
 			if truncated {
 				fmt.Fprintf(&sb, "…[truncated at %d matches across %d files; narrow path or pattern]\n", matchedCount, filesMatched)
 			}
-			out, _ := b.clip(sb.String())
+			out, _ := b.clipFor(call, "grep_search", sb.String())
 			return tools.Text(out), nil
 		},
 	}

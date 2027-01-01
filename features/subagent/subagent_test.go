@@ -510,3 +510,43 @@ func TestDelegateBoardLinkAndPartialOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestDelegateLargeOutputTruncatedAndSpilled(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	e := newEnv(t, nil)
+	lead, _ := e.agents.Create(agent.Spec{Name: "Lead"})
+	ss, _ := lead.Session()
+
+	var big strings.Builder
+	big.WriteString("SUBAGENT-HEADER: analysis started\n")
+	for i := range 1000 {
+		big.WriteString("中间详细分析日志条目：包含大量多字节中文内容与数据行 0123456789\n")
+		_ = i
+	}
+	big.WriteString("SUBAGENT-CONCLUSION: root cause is race in worker.go:88\n")
+	full := big.String()
+
+	e.mock.Script = func(req llm.Request) (llm.Response, error) {
+		return llm.Response{StopReason: "end", Message: llm.TextMessage(llm.RoleAssistant, full)}, nil
+	}
+
+	b, _ := json.Marshal(map[string]any{"task": "deep analysis"})
+	res := e.tools.Run(t.Context(), e.h.Root(), tools.Call{
+		ID: "delegate-big", Name: "delegate", Session: ss, Agent: lead.ID(), Workspace: lead.Workspace(), Args: b,
+	}).Result
+	if res.IsError {
+		t.Fatalf("unexpected error: %+v", res)
+	}
+	if len(res.Content) >= len(full) {
+		t.Fatalf("delegate output was not truncated: got %d bytes, full %d bytes", len(res.Content), len(full))
+	}
+	if !strings.Contains(res.Content, "SUBAGENT-HEADER: analysis started") {
+		t.Fatal("missing head of sub-agent output")
+	}
+	if !strings.Contains(res.Content, "SUBAGENT-CONCLUSION: root cause is race in worker.go:88") {
+		t.Fatal("missing tail conclusion of sub-agent output")
+	}
+	if !strings.Contains(res.Content, "full output saved to ") {
+		t.Fatalf("missing spill path in delegate output: %s", res.Content)
+	}
+}

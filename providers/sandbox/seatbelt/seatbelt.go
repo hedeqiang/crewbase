@@ -42,13 +42,18 @@ type Config struct {
 	ExtraWritable []string `json:"extraWritable,omitempty"`
 	// Root is the daemon's data directory: its secret files are hidden.
 	Root string `json:"root,omitempty"`
+	// AllowReadPaths exempts specific host credential paths (e.g. "~/.ssh",
+	// "~/.config/gh") from the default sensitive-credential deny-read list.
+	// Crewbase's own daemon secrets can never be exempted.
+	AllowReadPaths []string `json:"allowReadPaths,omitempty"`
 }
 
 // Seatbelt implements sandbox.Sandbox.
 type Seatbelt struct {
-	binary string
-	extra  []string
-	root   string
+	binary    string
+	extra     []string
+	root      string
+	allowRead []string
 
 	mu      sync.Mutex
 	probed  time.Time
@@ -61,7 +66,12 @@ func New(cfg Config) *Seatbelt {
 	if cfg.Binary == "" {
 		cfg.Binary = DefaultBinary
 	}
-	return &Seatbelt{binary: cfg.Binary, extra: cfg.ExtraWritable, root: cfg.Root}
+	return &Seatbelt{
+		binary:    cfg.Binary,
+		extra:     cfg.ExtraWritable,
+		root:      cfg.Root,
+		allowRead: append([]string(nil), cfg.AllowReadPaths...),
+	}
 }
 
 func (s *Seatbelt) Name() string { return "seatbelt" }
@@ -171,8 +181,21 @@ func (s *Seatbelt) Profile(p sandbox.Policy, env []string) (string, []string) {
 		fmt.Fprintf(&b, "(deny file-write* (subpath (param %q)))\n", key)
 		hold(r)
 	}
-	// Crewbase's own secret files (vault, token, relay key) are neither
-	// read nor moved to where they could be.
+	// Host sensitive credential directories/files (~/.ssh, ~/.aws, etc.) are
+	// denied read/write by default in confined modes unless explicitly exempted.
+	for i, r := range secrets.HostCredentialPaths(env, s.allowRead) {
+		key := fmt.Sprintf("DENY_CRED_%d", i)
+		params = append(params, "-D", key+"="+r)
+		fmt.Fprintf(&b, "(deny file-read* file-write* (subpath (param %q)))\n", key)
+		hold(r)
+	}
+	for i, r := range secrets.AllowedHostReadSubpaths(s.root, env, s.allowRead) {
+		key := fmt.Sprintf("ALLOW_CRED_READ_%d", i)
+		params = append(params, "-D", key+"="+r)
+		fmt.Fprintf(&b, "(allow file-read* (subpath (param %q)))\n", key)
+	}
+	// Crewbase's own secret files (vault, token, relay key) come last so they
+	// can never be read, moved, or uncovered by an allowReadPaths entry.
 	for i, r := range s.secretPaths(env) {
 		key := fmt.Sprintf("DENY_READ_%d", i)
 		params = append(params, "-D", key+"="+r)

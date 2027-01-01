@@ -45,13 +45,18 @@ type Config struct {
 	ExtraWritable []string `json:"extraWritable,omitempty"`
 	// Root is the daemon's data directory: its secret files are hidden.
 	Root string `json:"root,omitempty"`
+	// AllowReadPaths exempts specific host credential paths (e.g. "~/.ssh",
+	// "~/.config/gh") from the default sensitive-credential deny-read list.
+	// Crewbase's own daemon secrets can never be exempted.
+	AllowReadPaths []string `json:"allowReadPaths,omitempty"`
 }
 
 // Bubblewrap implements sandbox.Sandbox.
 type Bubblewrap struct {
-	binary string
-	extra  []string
-	root   string
+	binary    string
+	extra     []string
+	root      string
+	allowRead []string
 
 	mu      sync.Mutex
 	probed  time.Time
@@ -61,7 +66,12 @@ type Bubblewrap struct {
 
 // New creates a provider.
 func New(cfg Config) *Bubblewrap {
-	return &Bubblewrap{binary: cfg.Binary, extra: cfg.ExtraWritable, root: cfg.Root}
+	return &Bubblewrap{
+		binary:    cfg.Binary,
+		extra:     cfg.ExtraWritable,
+		root:      cfg.Root,
+		allowRead: append([]string(nil), cfg.AllowReadPaths...),
+	}
 }
 
 func (b *Bubblewrap) Name() string { return "bubblewrap" }
@@ -200,7 +210,7 @@ func (b *Bubblewrap) args(p sandbox.Policy, cwd string, env []string, acquire bo
 	}
 	// Last, so no writable root uncovers them. Reading a covered file finds
 	// nothing: /dev/null bound without device access cannot be opened.
-	dirs, files := secrets.Existing(b.root, env)
+	dirs, files := secrets.ExistingWithAllow(b.root, env, b.allowRead)
 	for _, r := range dirs {
 		args = append(args, "--tmpfs", r, "--remount-ro", r)
 	}

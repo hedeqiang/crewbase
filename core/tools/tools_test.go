@@ -521,3 +521,120 @@ func TestSSHNeverFallsBackToLocal(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateArgumentsEnhanced(t *testing.T) {
+	h, reg, ss := setup(t)
+	reg.Register(h.Root(), &tools.Tool{
+		Name: "read_sample",
+		Params: tools.Schema(map[string]any{
+			"path":       tools.Prop("string", "file path"),
+			"start_line": tools.Prop("integer", "first line"),
+			"ratio":      tools.Prop("number", "sample ratio"),
+			"verbose":    tools.Prop("boolean", "verbose output"),
+			"tags":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"meta":       map[string]any{"type": "object"},
+			"mode":       map[string]any{"type": "string", "enum": []string{"fast", "thorough"}},
+		}, "path"),
+		Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("ok"), nil },
+	})
+	reg.Register(h.Root(), &tools.Tool{
+		Name: "open_schema",
+		Params: map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{"known": tools.Prop("string", "known")},
+			"additionalProperties": true,
+		},
+		Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("open-ok"), nil },
+	})
+	reg.Register(h.Root(), &tools.Tool{
+		Name:    "no_props",
+		Params:  map[string]any{"type": "object"},
+		Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("noprops-ok"), nil },
+	})
+	reg.Register(h.Root(), &tools.Tool{
+		Name: "strict_empty",
+		Params: map[string]any{
+			"type":                 "object",
+			"properties":           map[string]any{},
+			"additionalProperties": false,
+		},
+		Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("strict-empty-ok"), nil },
+	})
+	reg.Register(h.Root(), &tools.Tool{
+		Name:    "empty_props",
+		Params:  tools.Schema(map[string]any{}),
+		Execute: func(context.Context, tools.Call) (tools.Result, error) { return tools.Text("empty-ok"), nil },
+	})
+
+	// Valid call with all types + optional null.
+	exe := reg.Run(t.Context(), h.Root(), call(ss, "a", "read_sample", map[string]any{
+		"path":       "main.go",
+		"start_line": 10,
+		"ratio":      0.5,
+		"verbose":    true,
+		"tags":       []string{"go"},
+		"meta":       map[string]any{"k": "v"},
+		"mode":       "fast",
+	}))
+	if exe.Result.IsError || exe.Result.Content != "ok" {
+		t.Fatalf("valid call failed: %+v", exe.Result)
+	}
+
+	// Optional null is tolerated.
+	exe = reg.Run(t.Context(), h.Root(), call(ss, "a", "read_sample", map[string]any{
+		"path": "main.go", "start_line": nil, "mode": nil,
+	}))
+	if exe.Result.IsError || exe.Result.Content != "ok" {
+		t.Fatalf("optional null should succeed: %+v", exe.Result)
+	}
+
+	// Unknown parameter lists valid parameters.
+	exe = reg.Run(t.Context(), h.Root(), call(ss, "a", "read_sample", map[string]any{
+		"path": "main.go", "file_path": "typo.go",
+	}))
+	if !exe.Result.IsError || !strings.Contains(exe.Result.Content, `unknown parameter "file_path"`) || !strings.Contains(exe.Result.Content, "valid parameters:") || !strings.Contains(exe.Result.Content, "path") {
+		t.Fatalf("expected unknown parameter hint, got: %+v", exe.Result)
+	}
+
+	// Tool with empty properties and additionalProperties:false rejects unknown args;
+	// plain empty properties (e.g. schemaless MCP tools) allows args.
+	exe = reg.Run(t.Context(), h.Root(), call(ss, "a", "strict_empty", map[string]any{"extra": 1}))
+	if !exe.Result.IsError || !strings.Contains(exe.Result.Content, "takes no parameters") {
+		t.Fatalf("expected takes no parameters error, got: %+v", exe.Result)
+	}
+	if exe := reg.Run(t.Context(), h.Root(), call(ss, "a", "empty_props", map[string]any{"extra": 1})); exe.Result.IsError || exe.Result.Content != "empty-ok" {
+		t.Fatalf("plain empty properties should allow extras: %+v", exe.Result)
+	}
+
+	// additionalProperties: true and missing properties both allow unknown params.
+	if exe := reg.Run(t.Context(), h.Root(), call(ss, "a", "open_schema", map[string]any{"extra": "allowed"})); exe.Result.IsError || exe.Result.Content != "open-ok" {
+		t.Fatalf("additionalProperties:true should allow extras: %+v", exe.Result)
+	}
+	if exe := reg.Run(t.Context(), h.Root(), call(ss, "a", "no_props", map[string]any{"anything": 123})); exe.Result.IsError || exe.Result.Content != "noprops-ok" {
+		t.Fatalf("missing properties should allow extras: %+v", exe.Result)
+	}
+
+	// Type checks.
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"string", map[string]any{"path": 123}, `parameter "path" must be string`},
+		{"integer-string", map[string]any{"path": "a", "start_line": "10"}, `parameter "start_line" must be integer`},
+		{"integer-float", map[string]any{"path": "a", "start_line": 1.5}, `parameter "start_line" must be integer`},
+		{"number-string", map[string]any{"path": "a", "ratio": "0.5"}, `parameter "ratio" must be number`},
+		{"boolean-string", map[string]any{"path": "a", "verbose": "true"}, `parameter "verbose" must be boolean`},
+		{"array-object", map[string]any{"path": "a", "tags": map[string]any{}}, `parameter "tags" must be array`},
+		{"object-array", map[string]any{"path": "a", "meta": []string{"x"}}, `parameter "meta" must be object`},
+		{"enum", map[string]any{"path": "a", "mode": "turbo"}, `mode must be one of: fast, thorough`},
+		{"required-null", map[string]any{"path": nil}, `missing required: path`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exe := reg.Run(t.Context(), h.Root(), call(ss, "a", "read_sample", tc.args))
+			if !exe.Result.IsError || !strings.Contains(exe.Result.Content, tc.want) {
+				t.Fatalf("case %s: want %q, got %+v", tc.name, tc.want, exe.Result)
+			}
+		})
+	}
+}

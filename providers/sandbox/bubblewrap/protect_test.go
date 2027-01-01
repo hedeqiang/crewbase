@@ -267,3 +267,44 @@ func TestLiveSecretFilesAreHidden(t *testing.T) {
 		}
 	}
 }
+
+func TestArgsCoverHostCredentialsAndRespectAllowRead(t *testing.T) {
+	home := realDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("CREWBASE_HOME", "")
+	for _, d := range []string{".ssh", ".aws", filepath.Join(".config", "gh"), ".docker"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{".netrc", filepath.Join(".docker", "config.json")} {
+		if err := os.WriteFile(filepath.Join(home, f), []byte("secret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws := realDir(t)
+	p := sandbox.Policy{Mode: sandbox.ModeWorkspaceWrite, WritableRoots: []string{ws}}
+
+	args := bubblewrap.New(bubblewrap.Config{}).Args(p, ws, nil)
+	for _, d := range []string{filepath.Join(home, ".ssh"), filepath.Join(home, ".aws"), filepath.Join(home, ".config", "gh")} {
+		if index(args, "--tmpfs", d, "--remount-ro", d) < 0 {
+			t.Errorf("host credential dir %s not covered: %q", d, args)
+		}
+	}
+	for _, f := range []string{filepath.Join(home, ".netrc"), filepath.Join(home, ".docker", "config.json")} {
+		if index(args, "--ro-bind", "/dev/null", f) < 0 {
+			t.Errorf("host credential file %s not covered: %q", f, args)
+		}
+	}
+
+	argsAllow := bubblewrap.New(bubblewrap.Config{AllowReadPaths: []string{"~/.ssh", "~/.docker/config.json"}}).Args(p, ws, nil)
+	if index(argsAllow, "--tmpfs", filepath.Join(home, ".ssh")) >= 0 {
+		t.Errorf("exempted ~/.ssh should not be covered: %q", argsAllow)
+	}
+	if index(argsAllow, "--ro-bind", "/dev/null", filepath.Join(home, ".docker", "config.json")) >= 0 {
+		t.Errorf("exempted ~/.docker/config.json should not be covered: %q", argsAllow)
+	}
+	if index(argsAllow, "--tmpfs", filepath.Join(home, ".aws"), "--remount-ro", filepath.Join(home, ".aws")) < 0 {
+		t.Errorf("non-exempted ~/.aws must stay covered: %q", argsAllow)
+	}
+}

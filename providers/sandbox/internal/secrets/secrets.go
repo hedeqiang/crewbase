@@ -1,6 +1,11 @@
-// Package secrets names the files a sandboxed command must not read:
-// Crewbase's own vault, gateway token and relay key. A command that has the
-// token could drive the gateway as the owner and approve its own requests.
+// Package secrets names the files and directories a sandboxed command must
+// not read:
+//
+//   - Crewbase's own vault, gateway token and relay key (a command with the
+//     token could drive the gateway as the owner and approve its own requests);
+//   - Sensitive host user credential directories and files (~/.ssh, ~/.aws,
+//     ~/.gnupg, ~/.kube, ~/.netrc, ~/.npmrc, ~/.pypirc, ~/.config/gh,
+//     ~/.docker/config.json), unless explicitly exempted via allowRead.
 package secrets
 
 import (
@@ -9,11 +14,25 @@ import (
 	"strings"
 )
 
-// names are the secret entries of a data directory.
+// names are the secret entries of a Crewbase data directory.
 var names = []string{"vault", "token", "relay-key.pem"}
 
-// Paths lists the secret paths of every data directory known here: root
-// (the running daemon's), ~/.crewbase and CREWBASE_HOME, of this process
+// hostCredentialRelPaths are the default host sensitive credential
+// directories and files relative to the user's home directory.
+var hostCredentialRelPaths = []string{
+	".ssh",
+	".aws",
+	".gnupg",
+	".kube",
+	".netrc",
+	".npmrc",
+	".pypirc",
+	filepath.Join(".config", "gh"),
+	filepath.Join(".docker", "config.json"),
+}
+
+// Paths lists the secret paths of every Crewbase data directory known here:
+// root (the running daemon's), ~/.crewbase and CREWBASE_HOME, of this process
 // and of the command's env. They may not exist, and are not resolved.
 func Paths(root string, env []string) []string {
 	homes := []string{root}
@@ -29,7 +48,7 @@ func Paths(root string, env []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, dir := range homes {
-		if dir == "" {
+		if dir == "" || hasControlChar(dir) {
 			continue
 		}
 		dir, err := filepath.Abs(dir)
@@ -44,13 +63,107 @@ func Paths(root string, env []string) []string {
 	return out
 }
 
-// Existing splits the paths that exist into directories and files, with
-// symlinks resolved and duplicates removed: what a mount can cover.
-func Existing(root string, env []string) (dirs, files []string) {
+// HostCredentialPaths returns normalized sensitive host credential paths
+// (such as ~/.ssh, ~/.aws, ~/.gnupg, ~/.kube, ~/.netrc, ~/.npmrc, ~/.pypirc,
+// ~/.config/gh, ~/.docker/config.json) whose path or safe parent directory
+// exists on disk. Entries matching allowRead (equal to or an ancestor of a
+// credential path) are omitted.
+func HostCredentialPaths(env, allowRead []string) []string {
+	homes := userHomes(env)
+	if len(homes) == 0 {
+		return nil
+	}
+	allowed := normalizeAllowList(allowRead, homes)
 	seen := map[string]bool{}
-	for _, p := range Paths(root, env) {
+	var out []string
+	for _, home := range homes {
+		realHome := resolvePath(home)
+		if realHome == "" || realHome == "/" {
+			continue
+		}
+		if fi, err := os.Stat(realHome); err != nil || !fi.IsDir() {
+			continue
+		}
+		for _, rel := range hostCredentialRelPaths {
+			cand := filepath.Join(home, rel)
+			// Only emit rules when the target itself or a safe existing parent
+			// under home exists, keeping sandbox profiles clean and valid.
+			if !hasSafeParent(cand, realHome) {
+				continue
+			}
+			resolved := resolvePath(cand)
+			if resolved == "" || resolved == "/" || resolved == realHome || hasControlChar(resolved) {
+				continue
+			}
+			lexical := filepath.Join(resolvePath(filepath.Dir(cand)), filepath.Base(cand))
+			if isExempt(resolved, allowed) || (lexical != "" && isExempt(lexical, allowed)) {
+				continue
+			}
+			if !seen[resolved] {
+				seen[resolved] = true
+				out = append(out, resolved)
+			}
+			// If the credential entry is itself a symlink, also cover its
+			// symlink location (when safe) so readlink/lstat cannot leak it.
+			if lexical != resolved && lexical != "" && lexical != "/" && lexical != realHome && !hasControlChar(lexical) && !seen[lexical] {
+				seen[lexical] = true
+				out = append(out, lexical)
+			}
+		}
+	}
+	return out
+}
+
+// AllowedHostReadSubpaths returns normalized entries from allowRead that lie
+// strictly inside a denied host credential path (e.g. "~/.ssh/known_hosts"),
+// excluding anything overlapping Crewbase's own daemon secrets. Sandbox
+// backends with last-rule-wins semantics (such as Seatbelt) can emit targeted
+// allow-read rules for these subpaths.
+func AllowedHostReadSubpaths(root string, env, allowRead []string) []string {
+	if len(allowRead) == 0 {
+		return nil
+	}
+	denied := HostCredentialPaths(env, allowRead)
+	if len(denied) == 0 {
+		return nil
+	}
+	daemon := resolvedDaemonSecrets(root, env)
+	allowed := normalizeAllowList(allowRead, userHomes(env))
+	seen := map[string]bool{}
+	var out []string
+	for _, a := range allowed {
+		if a == "" || a == "/" || hasControlChar(a) || seen[a] {
+			continue
+		}
+		if overlapsAny(a, daemon) {
+			continue
+		}
+		for _, d := range denied {
+			if strictlyUnder(a, d) {
+				seen[a] = true
+				out = append(out, a)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Existing splits the Crewbase secret and default host credential paths that
+// exist into directories and files, with symlinks resolved and duplicates
+// removed: what a mount can cover.
+func Existing(root string, env []string) (dirs, files []string) {
+	return ExistingWithAllow(root, env, nil)
+}
+
+// ExistingWithAllow is like Existing, exempting host credential paths covered
+// by allowRead. Crewbase's own daemon secrets are never exempted.
+func ExistingWithAllow(root string, env, allowRead []string) (dirs, files []string) {
+	seen := map[string]bool{}
+	all := append(Paths(root, env), HostCredentialPaths(env, allowRead)...)
+	for _, p := range all {
 		r, err := filepath.EvalSymlinks(p)
-		if err != nil || seen[r] {
+		if err != nil || r == "" || r == "/" || seen[r] {
 			continue
 		}
 		st, err := os.Stat(r)
@@ -65,4 +178,145 @@ func Existing(root string, env []string) (dirs, files []string) {
 		}
 	}
 	return dirs, files
+}
+
+func userHomes(env []string) []string {
+	var raw []string
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		raw = append(raw, h)
+	}
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "HOME="); ok && v != "" {
+			raw = append(raw, v)
+		}
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, h := range raw {
+		if h == "" || hasControlChar(h) {
+			continue
+		}
+		abs, err := filepath.Abs(h)
+		if err != nil || abs == "/" || seen[abs] {
+			continue
+		}
+		seen[abs] = true
+		out = append(out, abs)
+	}
+	return out
+}
+
+func normalizeAllowList(allowRead, homes []string) []string {
+	if len(allowRead) == 0 {
+		return nil
+	}
+	primaryHome := ""
+	if len(homes) > 0 {
+		primaryHome = homes[0]
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		r := resolvePath(p)
+		if r == "" || r == "/" || hasControlChar(r) || seen[r] {
+			return
+		}
+		seen[r] = true
+		out = append(out, r)
+	}
+	for _, entry := range allowRead {
+		entry = strings.TrimSpace(entry)
+		if entry == "" || hasControlChar(entry) {
+			continue
+		}
+		if entry == "~" || strings.HasPrefix(entry, "~/") || strings.HasPrefix(entry, `~\`) {
+			if primaryHome == "" {
+				continue
+			}
+			for _, h := range homes {
+				if entry == "~" {
+					add(h)
+				} else {
+					add(filepath.Join(h, entry[2:]))
+				}
+			}
+			continue
+		}
+		if !filepath.IsAbs(entry) {
+			continue
+		}
+		add(entry)
+	}
+	return out
+}
+
+func resolvedDaemonSecrets(root string, env []string) []string {
+	var out []string
+	for _, p := range Paths(root, env) {
+		if r := resolvePath(p); r != "" && r != "/" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func hasSafeParent(p, realHome string) bool {
+	if _, err := os.Lstat(p); err == nil {
+		return true
+	}
+	// Walk up until we hit an existing directory; it must be home or under home.
+	for cur := filepath.Dir(p); cur != "" && cur != "/" && cur != filepath.Dir(cur); cur = filepath.Dir(cur) {
+		if fi, err := os.Stat(cur); err == nil && fi.IsDir() {
+			r := resolvePath(cur)
+			return r == realHome || strictlyUnder(r, realHome)
+		}
+	}
+	return false
+}
+
+func resolvePath(p string) string {
+	if p == "" || !filepath.IsAbs(p) || hasControlChar(p) {
+		return ""
+	}
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(r)
+	}
+	dir := filepath.Dir(p)
+	if dir == p || dir == "" {
+		return p
+	}
+	if r := resolvePath(dir); r != "" {
+		return filepath.Join(r, filepath.Base(p))
+	}
+	return p
+}
+
+func isExempt(p string, allowed []string) bool {
+	for _, a := range allowed {
+		if p == a || strictlyUnder(p, a) {
+			return true
+		}
+	}
+	return false
+}
+
+func overlapsAny(p string, targets []string) bool {
+	for _, t := range targets {
+		if p == t || strictlyUnder(p, t) || strictlyUnder(t, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func strictlyUnder(p, dir string) bool {
+	if dir == "" || dir == "/" {
+		return false
+	}
+	return strings.HasPrefix(p, dir+string(filepath.Separator))
+}
+
+func hasControlChar(s string) bool {
+	return strings.ContainsAny(s, "\x00\r\n")
 }
