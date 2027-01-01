@@ -10,7 +10,7 @@
   - **SSH 隧道**：`ssh -N -L 7788:127.0.0.1:7788 user@host`，然后打开 `http://127.0.0.1:7788`；
   - **Tailscale** 支持在「设置 → 主机与设备」开启私网访问，也可使用 Compose 的 `tailscale` sidecar。已有 WireGuard 的环境可沿用私有隧道。
   - **AWS SSM 端口转发**：不需要 SSH，也不需要入站规则；
-  - **出站 WebSocket 中继**（推荐给手机和外出使用，见 §6）：crewd 主动连到中继，手机也连到中继，中继只转发端到端加密的数据。
+  - **出站 WebSocket 中继**（推荐给手机和外出使用，见 §7）：crewd 主动连到中继，手机也连到中继，中继只转发端到端加密的数据。
 - 安全组 / 防火墙建议：入站全部拒绝；确需 SSH 时只放行自己的 IP，优先用云厂商的会话管理（阿里云 Workbench、AWS SSM）。
 - 部署后运行 `crew doctor`：网关地址不是回环地址时会给出警告。
 
@@ -208,42 +208,7 @@ CREWBASE_RUNTIME=chromium docker compose up -d --build
 - 加固：`readonlyRootFilesystem`、`user 65532`、`capabilities.drop: ALL`、`initProcessEnabled`。Fargate 不支持自定义 seccomp profile 与 `shm_size`（使用平台默认 seccomp），也不支持 tmpfs，因此 `TMPDIR` 指向 EFS 上的 `/data/tmp`；需要浏览器或完整加固时请用 EC2 + Compose；
 - 访问：在任务中加入 Tailscale sidecar（userspace 模式），或使用 ECS Exec（`aws ecs execute-command ... --command "crew agents"`）。
 
-## 7. 可选插件
-
-server 部署建议启用审计日志；以下插件尚未进入默认组合包时，用补丁启用：
-
-```yaml
-# 审计日志：只追加、哈希链，${dir}/audit/audit-YYYYMM.jsonl
-- id: audit
-  name: '@crewbase/audit'
-  config: { dir: /var/lib/crewbase }
-# 审计导出 API（仅桌面端设备）：GET /api/audit?from=&to=&type=&limit=，GET /api/audit/verify
-- id: audit-api
-  name: '@crewbase/audit-api'
-# 持久目标（R-4）
-- id: goals
-  name: '@crewbase/goals'
-- id: goals-api
-  name: '@crewbase/goals-api'
-# OpenTelemetry 导出（默认关闭；默认不导出消息内容与工具参数 / 结果）
-- id: otel
-  name: '@crewbase/otel'
-  config:
-    endpoint: http://127.0.0.1:4318
-    headers: { Authorization: 'Bearer ${env:OTEL_TOKEN}' }
-    includeContent: false
-```
-
-审计记录不写入会话日志，也不会进入模型上下文。校验哈希链：`GET /api/audit/verify`。
-
-## 8. 升级与备份
-
-- systemd：`git pull && sudo ./deploy/install-server.sh`；Compose：`git pull && docker compose up -d --build`。
-- 备份数据目录即可（`/var/lib/crewbase` 或 compose 的数据卷 / ESSD / EFS）。会话日志与审计日志都是只追加的 JSONL，可以直接增量备份；恢复后用 `/api/audit/verify` 校验审计链。
-- 重启或恢复后，持久目标的自动续跑默认关闭，需要人通过 `POST /api/sessions/{id}/goal/authorize` 重新授权（[06-security-model.md §9](06-security-model.md)）。
-
-
-## 6. 中继：零入站端口的远程访问（`crew-relay`）
+## 7. 中继：零入站端口的远程访问（`crew-relay`）
 
 手机或其他电脑要在外面连到你的 Crewbase，而 Crewbase 所在的机器不开放任何入站端口：两边都**主动连出**到一台中继服务器。
 
@@ -275,6 +240,40 @@ go build -o crew-relay ./apps/relayd          # 先 make web 可内置网页应�
 ```
 
 重启 crewd 后，「设置 › 主机与设备」会显示「已连接中继」。点「配对手机」，用手机扫二维码，输入配对码（5 分钟内有效，只能用一次）即可。手机上可以「添加到主屏幕」作为应用使用；在「设置 › 通用」里开启通知后，有审批等你时会提醒。
+
+## 8. 可选插件
+
+server 部署建议启用审计日志；以下插件尚未进入默认组合包时，用补丁启用：
+
+```yaml
+# 审计日志：只追加、哈希链，${dir}/audit/audit-YYYYMM.jsonl
+- id: audit
+  name: '@crewbase/audit'
+  config: { dir: /var/lib/crewbase }
+# 审计导出 API（仅桌面端设备）：GET /api/audit?from=&to=&type=&limit=，GET /api/audit/verify
+- id: audit-api
+  name: '@crewbase/audit-api'
+# 持久目标（R-4）
+- id: goals
+  name: '@crewbase/goals'
+- id: goals-api
+  name: '@crewbase/goals-api'
+# OpenTelemetry 导出（默认关闭；默认不导出消息内容与工具参数 / 结果）
+- id: otel
+  name: '@crewbase/otel'
+  config:
+    endpoint: http://127.0.0.1:4318
+    headers: { Authorization: 'Bearer ${env:OTEL_TOKEN}' }
+    includeContent: false
+```
+
+审计记录不写入会话日志，也不会进入模型上下文。校验哈希链：`GET /api/audit/verify`。
+
+## 9. 升级与备份
+
+- systemd：`git pull && sudo ./deploy/install-server.sh`；Compose：`git pull && docker compose up -d --build`。
+- 备份数据目录即可（`/var/lib/crewbase` 或 compose 的数据卷 / ESSD / EFS）。会话日志与审计日志都是只追加的 JSONL，可以直接增量备份；恢复后用 `/api/audit/verify` 校验审计链。
+- 重启或恢复后，持久目标的自动续跑默认关闭，需要人通过 `POST /api/sessions/{id}/goal/authorize` 重新授权（[06-security-model.md §9](06-security-model.md)）。
 
 ## 远端文本节点
 

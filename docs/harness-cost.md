@@ -28,7 +28,18 @@
 
 压缩前后读数使用同一套请求估算。自动压缩评估可回收空间和摘要开销，接近窗口上限、手动压缩和溢出恢复仍优先处理。摘要附带有预算的历史事件摘录，包括最新更正、撤销和未完成要求。历史授权不能代替当次授权。原文保留在会话日志中，可回查。
 
-可选的后台压缩默认关闭。在 `compaction` 中把 `backgroundTokens` 设为正数，首次达到该估计量才考虑压缩。成功后需要从压缩后的大小再增长同样的量。`keepRecentTokens` 是原样保留的下限，后台只按整轮切分。普通直聊成功后等待 750 毫秒，满足空闲、可切分和预期节省条件才发起摘要。摘要有额外用量且会影响缓存。估算输入下降并不保证费用同步下降，见[三策略对照](assistant-cache.md)。开启后默认 `backgroundPolicy: adaptive`，按实际输入校准估计，比较未来四次读缓存的预期节省与摘要及缓存重写价格。窗口紧张时优先回收空间。`interval` 保留原先的固定增量策略。新输入、撤回或切换模型会取消在途请求。会话变化、摘要不完整或无收益时不写回。标题更新允许通过，提交前仍要复核会话。配置与实测见[改造记录](assistant-rollout.md)。
+可选的后台压缩默认关闭。在 `compaction` 中把 `backgroundTokens` 设为正数，首次达到该估计量才考虑压缩。成功后需要从压缩后的大小再增长同样的量。`keepRecentTokens` 是原样保留的下限，后台只按整轮切分。普通直聊成功后等待 750 毫秒，满足空闲、可切分和预期节省条件才发起摘要。摘要有额外用量且会影响缓存，估算输入下降并不保证总费用同步下降。开启后默认 `backgroundPolicy: adaptive`，按实际输入校准估计，比较未来四次读缓存的预期节省与摘要及缓存重写价格；窗口紧张时优先回收空间。`interval` 保留原先的固定增量策略。新输入、撤回或切换模型会取消在途请求。会话变化、摘要不完整或无收益时不写回。标题更新允许通过，提交前仍要复核会话。
+
+如需在本地桌面端按需启用，可在 `~/.crewbase/profiles/desktop/crewbase.patch.yml` 中配置（将 `backgroundTokens` 改回 `0` 即可关闭）：
+
+```yaml
+- id: compaction
+  config:
+    backgroundPolicy: adaptive
+    backgroundTokens: 24000
+    backgroundKeepRecentTokens: 5000
+    backgroundSummaryMaxTokens: 1200
+```
 
 压缩后恢复当前任务的 Skill 时会比对来源与版本，最多 3 个、共 1,500 个估算 token。历史事件摘录和工作记忆也有上限，超长任务仍需核对关键约束。涉及交付时使用显式验收条件。
 
@@ -49,6 +60,9 @@
 ```sh
 CREWBASE_TEST_MAGPIE=1 go test -tags live -count=1 -timeout=12m ./test/live -v \
   -run '^TestMagpie(Harness|Compaction)$'
+# 更长任务与缓存策略对照：
+make test-assistant-rollout
+make test-assistant-cache
 ```
 
 对照模型本身可使用[48 项合成评测](agent-reliability.md#质量评测)。这套评测直接调用适配器，独立于 Agent 执行循环。比较前固定模型、输出上限和判分方式。每项按精确结果判断，截断照常计错。工具选对、参数可用、最终答案正确分开报告。报告里的总输入含缓存读取，输入降幅不能直接换算成账单降幅。

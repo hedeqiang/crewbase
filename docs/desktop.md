@@ -47,7 +47,7 @@ make desktop PLATFORM=darwin/universal,windows/amd64,linux/amd64   # 交叉构�
 
 ### 内置浏览器
 
-主页面与内置浏览器使用 MyGo 的 `ui.Split` 分栏。右侧控件在首次展开时创建，收起时由 `Collapsed` 隐藏右栏和分隔线。主页面恢复全宽，当前标签页和页面内输入仍保留。拖动分隔线可以调整宽度，双击恢复默认宽度 520。标签标题显示不全时，悬停可查看完整标题。
+实现拆分为状态与协调（`builtin_browser.go`）、视图布局（`builtin_browser_view.go`）、输入与导航（`builtin_browser_input.go`）及登录弹窗（`builtin_browser_popup.go`）。主页面与内置浏览器使用 MyGo 的 `ui.Split` 分栏。右侧控件在首次展开时创建，收起时由 `Collapsed` 隐藏右栏和分隔线。主页面恢复全宽，当前标签页和页面内输入仍保留。拖动分隔线可以调整宽度，双击恢复默认宽度 520。标签标题显示不全时，悬停可查看完整标题。
 
 标签栏用 `ui.For` 按标签 ID 保留控件，标题和加载状态各自绑定信号。标签按可用宽度分配空间，网页改标题时其他标签的位置保持不变。回归测试覆盖焦点释放、窄窗口按钮边界、宽度恢复、标签提示、连续事件合并和页面重载。基准测试测量面板开合，以及 12 个标签页下的后台标题更新、用户标签和 Agent 标签切换，均不含网页加载与渲染。
 
@@ -81,10 +81,10 @@ CREWBASE_TEST_GHOSTTY=1 go test -race ./apps/desktop -run '^Test(Workspace|Termi
 
 ## 菜单栏图标（托盘）
 
-模板图标（16pt，黑色透明底，由 Relay 标识的三个圆点与底座生成，macOS 自动适配深浅色菜单栏）。菜单：
+模板图标（16pt，黑色透明底，由 Lookout 标识的眼睛与底座从 `docs/brand/crewbase-mark.svg` 生成，macOS 自动适配深浅色菜单栏）。菜单：
 
 - 打开 Crewbase
-- 需要你 (N)：待批准的工具调用与等待接管的浏览器，例如「Kai 等你批准：git push…」「Mia 等你接管浏览器：登录 GitHub」；点击后显示窗口并跳到对应会话（见下方「待补齐」）
+- 需要你 (N)：待批准的工具调用与等待接管的浏览器，例如「Kai 等你批准：git push…」「Mia 等你接管浏览器：登录 GitHub」；点击后显示窗口并跳到对应会话（见下方「路由与位置」）
 - 开机时启动（`App.SetOpenAtLogin`；macOS 13+ 需要打包后的 .app）
 - 关闭窗口后继续运行（默认开启，保存在用户数据目录的 `desktop.json`；关闭后，关闭窗口即退出应用）
 - 退出 Crewbase
@@ -142,7 +142,7 @@ mygo-automation menu 窗口 关闭窗口                # 关闭 → 隐藏
 mygo-automation menu Crewbase "退出 Crewbase"
 ```
 
-## 待补齐（Web UI）
+## 路由与位置（Web UI）
 
 - **打开指定位置**：托盘「需要你」与通知点击时，壳会显示窗口并把页面 hash 设为 `#/session/<id>`，⌘, 设为 `#/settings`。Web UI 的路由（`apps/web/src/router.ts`）把它们当作一次跳转：打开那个会话或设置页，并记一条历史，返回能回到原来的位置。
 - **地址就是位置**：每个位置都有地址——`#/c/<会话>`（右侧面板 `?panel=<标签>&file=<路径>&doc=<文档>&sub=<子任务>`）、`#/settings/<分区>`（文档库条目 `?item=<id>`）、`#/new-agent`。切换位置记一条历史，只开关右侧面板时只替换当前这条（手机宽度下面板是盖在上面的一层，打开记一条，返回即关闭）。桌面主窗口、内置浏览器和登录弹窗均关闭滑动翻页，触控板横向滚动到边界时仍留在当前页。可用返回和前进按钮、⌘[ 和 ⌘] 或鼠标侧键导航。手机端保留返回手势。刷新和重启按地址恢复位置。有对话框、⌘K 或侧边浮层开着时，返回先关掉它们。旧链接 `#/session/<id>`、`#/settings/<分区>/<标签>`、`#/library` 仍可用。

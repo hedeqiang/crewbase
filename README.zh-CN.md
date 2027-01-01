@@ -30,7 +30,7 @@
 
 Crewbase 在你自己的电脑或服务器上运行一支 Agent 团队。每个 Agent 有自己的工作区、模型和权限；它们在频道里交接工作、把任务委派给子 Agent，遇到有风险的操作会先停下来问你。所做的一切都写入本地只追加的日志。
 
-> **状态：** 1.0 之前（0.9.x），持续发布中。小版本之间接口与存储格式仍可能调整；每个版本的改动见[更新日志](CHANGELOG.md)。
+> **状态：** 1.0 之前（0.10.x），持续发布中。小版本之间接口与存储格式仍可能调整；每个版本的改动见[更新日志](CHANGELOG.md)。
 
 ## 亮点
 
@@ -42,7 +42,8 @@ Crewbase 在你自己的电脑或服务器上运行一支 Agent 团队。每个 
 - **默认安全。** 三档运行模式：只读、沙箱（macOS 用 Seatbelt，Linux 用 bubblewrap，其他平台用 Docker）、本机。规则引擎与审批拦住推送、删除、对外发布和支付；密钥加密保存在数据目录的保管库里，并在日志中脱敏；哈希链审计日志记录谁批准了什么。
 - **真能干活的工具。** 工作区里的命令与文件、每个 Agent 一个可随时接管的 Chrome、MCP 服务器（支持 OAuth 与 resources / prompts）、技能、长期记忆，以及附件（图片、PDF、Office）——能直接读的模型收到原文件。
 - **文档库与定时。** 对话里上传的文件、Agent 生成的图片和视频、Agent 保存的文档，按团队归档进文档库：全文搜索（中文也能搜）、历史版本、可设为私有，每个 Agent 都能搜到。在对话里让 Agent 做周期性的事（「每天早上 8 点检查……」），你确认后它会建一个例行巡检。
-- **和 Agent 一起写文档。** 连接自己部署的 [Open Agent Docs](https://github.com/kadaliao/open-agent-docs)：每个 Agent 在里面有自己的身份，在评论里 @ 它就会收到任务（[说明](docs/agentdocs.md)）。
+- **和 Agent 一起写文档与作品。** 连接自己部署的 [Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts)：每个 Agent 在里面有自己的身份，在评论里 @ 它就会收到任务（[说明](docs/agentdocs.md)）。
+- **可直接编辑的交互产物。** 开启 [Open Artifacts](https://github.com/openartifactsai/open-artifacts) 后，Agent 可在工作区生成幻灯片、设计稿、白板、表格、仪表盘、文档和短片并在右侧预览面板中直接编辑、批注与导出，页面上的追问会回到原对话（[说明](docs/open-artifact.md)）。
 - **DeepSeek 工具 API，任何模型可用。** 配好 DeepSeek Key 后，所有 Agent 都能用 `web_search`、`web_fetch`、`ocr_file`；扫描版 PDF 与图片会为不能看图的模型做 OCR；语音听写与朗读走 DeepSeek ASR / TTS。
 - **一切皆插件。** 内核是插件宿主：内置 Go 插件、Go / TypeScript / Python 进程外插件、沙箱化的 **WebAssembly** 钩子，以及声明式界面插槽。插件市场的包固定校验和并带发布者签名。
 - **随处可达，零入站端口。** 在「设置 → 主机与设备」通过 Tailscale 私网或端到端加密的中继配对手机（可安装的 PWA，用于审批和对话），或在 Slack、Telegram、Discord、飞书、Lark 里和团队对话。
@@ -107,7 +108,9 @@ crew doctor                     # 检查安装
 git clone https://github.com/hedeqiang/crewbase.git && cd crewbase
 make build          # 网页界面 + bin/crewd + bin/crew
 make desktop        # Crewbase.app / 安装包，输出到 apps/desktop/build
-make check          # go vet + race 测试
+make check          # gofmt + go vet + race 测试
+make check-web      # CSS token、i18n 与前端类型 / lint / 单元测试
+make check-all      # make check + make check-web
 ./bin/crewd         # 守护进程，监听 127.0.0.1:7788（令牌在 ~/.crewbase/token）
 ```
 
@@ -131,8 +134,8 @@ make check          # go vet + race 测试
 
 - [项目地图与验收](docs/project-guide.md) · [产品需求](docs/01-product-requirements.md) · [交互设计](docs/03-ux-design.md) · [当前待办](TODO.md)
 - [技术架构](docs/04-architecture.md) · [插件系统](docs/05-plugin-system.md) · [安全模型](docs/06-security-model.md)
-- [桌面应用](docs/desktop.md) · [部署](docs/deploy.md) · [发版](docs/release.md)
-- 功能说明：[预览](docs/previews.md) · [电脑操作](docs/computer-use.md) · [Open Agent Docs](docs/agentdocs.md)
+- [桌面应用](docs/desktop.md) · [iOS 客户端](docs/ios.md) · [部署](docs/deploy.md) · [发版](docs/release.md)
+- 功能说明：[主助理](docs/primary-assistant.md) · [Git](docs/git.md) · [Webhook](docs/webhooks.md) · [预览](docs/previews.md) · [电脑操作](docs/computer-use.md) · [Open Agent Artifacts](docs/agentdocs.md) · [Open Artifacts](docs/open-artifact.md) · [Artideck](docs/artideck.md)
 
 完整目录见 [docs/README.md](docs/README.md)。
 
@@ -142,7 +145,7 @@ Crewbase 会代你执行代码、调用服务，所以普通团队 Agent 默认�
 
 ## 参与贡献
 
-欢迎提 issue 和 PR。提交前请运行 `make check`，并在 `apps/web` 下运行 `pnpm build`；CI 会在 Linux 与 macOS 上跑同样的检查。
+欢迎提 issue 和 PR。提交前请运行 `make check-all`，并在 `apps/web` 下运行 `pnpm build`；CI 会在 Linux 与 macOS 上跑同样的检查。
 
 ## 许可证
 

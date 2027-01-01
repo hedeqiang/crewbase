@@ -30,7 +30,7 @@
 
 Crewbase runs a team of agents on your own machine or server. Each agent has its own workspace, models and permissions; they hand work to each other in channels, delegate to sub-agents, and stop to ask you before anything risky. Everything they do is written to a local, append-only log.
 
-> **Status:** pre-1.0 (0.9.x), released often. Interfaces and storage formats may still change between minor versions; the [changelog](CHANGELOG.md) lists every release.
+> **Status:** pre-1.0 (0.10.x), released often. Interfaces and storage formats may still change between minor versions; the [changelog](CHANGELOG.md) lists every release.
 
 ## Highlights
 
@@ -42,8 +42,8 @@ Crewbase runs a team of agents on your own machine or server. Each agent has its
 - **Safe by default.** Three run modes — read-only, sandbox (Seatbelt on macOS, bubblewrap on Linux, Docker elsewhere) and host. A rules engine and approvals gate pushes, deletes, publishing and payments; secrets live in an encrypted vault in the data folder and are redacted from logs; a hash-chained audit log records who approved what.
 - **Tools that do real work.** Shell and files in the workspace, a per-agent Chrome you can take over at any time, MCP servers (including OAuth and resources/prompts), skills, long-term memory, and attachments (images, PDF, Office) loaded natively for models that can read them.
 - **A shared library and schedules.** Files uploaded in conversations, images and videos agents generate, and documents they save land in a per-team library with full-text search (Chinese too), versions and private items; every agent can search it. Ask an agent for something recurring ("every morning at 8, check …") and it sets up a routine after you confirm.
-- **Docs written with your agents.** Connect a self-hosted [Open Agent Docs](https://github.com/kadaliao/open-agent-docs) server: each agent gets its own identity there, and @mentioning one in a comment gives it the task ([details](docs/agentdocs.md)).
-- **Artifacts you edit, not just read.** With [Open Artifact](https://github.com/JimLiu/open-artifact) on, agents make slide decks, designs, whiteboards, sheets, dashboards, docs and short films as folders in their workspace; they open in the 预览 panel, where you retype, comment and export, and what you ask from the page comes back to the conversation that made it ([details](docs/open-artifact.md)).
+- **Docs and artifacts written with your agents.** Connect a self-hosted [Open Agent Artifacts](https://github.com/kadaliao/open-agent-artifacts) server: each agent gets its own identity there, and @mentioning one in a comment gives it the task ([details](docs/agentdocs.md)).
+- **Artifacts you edit, not just read.** With [Open Artifacts](https://github.com/openartifactsai/open-artifacts) on, agents make slide decks, designs, whiteboards, sheets, dashboards, docs and short films as folders in their workspace; they open in the 预览 panel, where you retype, comment and export, and what you ask from the page comes back to the conversation that made it ([details](docs/open-artifact.md)).
 - **DeepSeek tool APIs for any model.** With a DeepSeek key, every agent gets `web_search`, `web_fetch` and `ocr_file`; scanned PDFs and images are OCR'd for text-only models; dictation and read-aloud use DeepSeek ASR / TTS.
 - **Plugins all the way down.** The kernel is a plugin host: built-in Go plugins, out-of-process plugins in Go, TypeScript or Python, sandboxed **WebAssembly** hooks, and declarative UI slots. Marketplace packages are checksum-pinned and publisher-signed.
 - **Reach it from anywhere — with zero inbound ports.** In Settings → Hosts & devices, pair a phone over Tailscale or an end-to-end encrypted relay (installable PWA for approvals and chat), or talk to your crew from Slack, Telegram, Discord, Feishu and Lark.
@@ -108,7 +108,9 @@ Requires Go 1.27, Node 22 and pnpm 10.
 git clone https://github.com/hedeqiang/crewbase.git && cd crewbase
 make build          # web UI + bin/crewd + bin/crew
 make desktop        # Crewbase.app / installer in apps/desktop/build
-make check          # go vet + race tests
+make check          # gofmt + go vet + race tests
+make check-web      # CSS tokens, i18n, and (when installed) typecheck, lint & web tests
+make check-all      # make check + make check-web
 ./bin/crewd         # daemon on 127.0.0.1:7788 (token in ~/.crewbase/token)
 ```
 
@@ -134,8 +136,10 @@ The design documents are written in Chinese; English versions will follow.
 
 - [Project map and acceptance checks](docs/project-guide.md) · [Product requirements](docs/01-product-requirements.md) · [UX design](docs/03-ux-design.md) · [Open tasks](TODO.md)
 - [Architecture](docs/04-architecture.md) · [Plugin system](docs/05-plugin-system.md) · [Security model](docs/06-security-model.md)
-- [Desktop app](docs/desktop.md) · [Deployment](docs/deploy.md) · [Releasing](docs/release.md)
-- Features: [Previews](docs/previews.md) · [Computer use](docs/computer-use.md) · [Open Agent Docs](docs/agentdocs.md) · [Open Artifact](docs/open-artifact.md)
+- [Desktop app](docs/desktop.md) · [iOS app](docs/ios.md) · [Deployment](docs/deploy.md) · [Releasing](docs/release.md)
+- Features: [Primary assistant](docs/primary-assistant.md) · [Git](docs/git.md) · [Webhooks](docs/webhooks.md) · [Previews](docs/previews.md) · [Computer use](docs/computer-use.md) · [Open Agent Artifacts](docs/agentdocs.md) · [Open Artifacts](docs/open-artifact.md) · [Artideck](docs/artideck.md)
+
+See [docs/README.md](docs/README.md) for the complete index.
 
 ## Security
 
@@ -143,7 +147,7 @@ Crewbase runs code and calls services on your behalf: regular team agents start 
 
 ## Contributing
 
-Issues and pull requests are welcome. Run `make check` and `pnpm build` in `apps/web` before sending a change; CI runs the same checks on Linux and macOS.
+Issues and pull requests are welcome. Run `make check-all` and `pnpm build` in `apps/web` before sending a change; CI runs the same checks on Linux and macOS.
 
 ## License
 

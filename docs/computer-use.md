@@ -1,6 +1,6 @@
 # 电脑操作（computer use）设计
 
-状态：方案，待确认（2026-11-16）。调研依据见文末。
+状态：macOS 桌面端已实现（`capabilities/computer`、`providers/computer/macos`、`features/computertools`），Windows / 进阶能力见[当前待办](../TODO.md#电脑操作)。调研依据见文末。
 
 ## 1. 目标
 

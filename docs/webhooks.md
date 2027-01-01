@@ -94,7 +94,7 @@ A walkthrough that has an agent review new pull requests and triage new issues.
 - Open a test PR or issue. It should show 已处理, and the agent starts in the channel.
 - While adjusting a condition, open a delivery in 投递记录 and use 试运行 to see where it would go without running anything, then 重新处理. GitHub's Recent Deliveries can send one again too.
 
-For the agent to comment or push on GitHub as well, give github.com a token under 推送凭据 in Git settings ([git](git.md)). Without one it reports in the channel only.
+For the agent to comment on or merge GitHub PRs, sign in with `gh auth login` (or set `GH_TOKEN`); to push branches, configure a push credential under 推送凭据 in Git settings ([git](git.md)). Without them it reports in the channel only.
 
 ## Outbound
 

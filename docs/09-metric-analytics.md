@@ -32,7 +32,7 @@ GROUP BY business_day, channel
 在「设置 → 数据源」新增连接时，选择 MySQL、PostgreSQL、ClickHouse 或 Elasticsearch，粘贴连接串，按 Enter 或点击「解析」。连接串默认隐藏，可点右侧眼睛图标核对。解析只填充表单，检查目标地址、数据库、环境和 TLS 后，再点「测试连接」和「保存」。手动填写时请清空连接串。
 
 - 支持 `mysql://reader@db:3306/orders?tls=true`、`postgresql://reader@db/finance?sslmode=verify-full&search_path=ledger` 等格式。密码中的特殊字符需要 URL 编码，也可以在解析后单独填入密码。
-- ClickHouse 使用 HTTP 接口。可粘贴 `clickhouse://db:8123/orders` 或 `https://db:8443/?database=orders`。HTTP(S) 地址按端口识别，8123 和 8443 对应 ClickHouse，其他端口对应 Elasticsearch。若端口用途不同，请手动填写。
+- ClickHouse 基于官方 `clickhouse-go/v2` 驱动，同时支持 Native（默认端口 `9000` / TLS `9440`）与 HTTP(S)（默认端口 `8123` / TLS `8443`）协议。表单连接串可粘贴 `clickhouse://db:8123/orders`、`clickhouse://db:9000/orders` 或 `https://db:8443/?database=orders`。解析 `http(s)://` 地址时按端口区分，8123 和 8443 识别为 ClickHouse，其他端口识别为 Elasticsearch；若端口用途不同或需指定 `clickhouses://` / `tcp://`，请手动填写连接字段。
 - Elasticsearch 使用不带查询参数的服务地址，如 `https://search:9200`。API Key 或 Bearer Token 在认证方式中单独填写。
 - 解析会替换原有连接字段和凭证，保留手动填写的名称和业务简介。解析失败时可以修正后重试，已填好的连接字段保持不变。
 

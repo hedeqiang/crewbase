@@ -1,6 +1,6 @@
 # ADR-0005 从 MiniMax Code 看 Crewbase 主助理与执行循环的演进
 
-2026-12-25 核对源码。本文记录调研时的基线与取舍。后续已在当前工作区完成四项改造，配置、实测和回退方式见[落地与真机验收](../assistant-rollout.md)。
+2026-12-25 核对源码（已采纳并落地）。本文记录调研时的基线与取舍；四项改造的现行配置与行为见[主助理](../primary-assistant.md)与[上下文与模型用量](../harness-cost.md)。
 
 **建议继续用 Go 的 crewd，先改主助理看到的任务状态，再优化通用模型的上下文。** 适合局部重写的是从任务记录生成摘要的逻辑。保留会话日志、工具执行与审批、子任务、模型适配器、桌面端和移动端。暂缓引入第二个 Agent 运行时、全量 JavaScript 工具编排和数据库迁移。
 
@@ -9,7 +9,7 @@
 ## 取样与证据
 
 - MiniMax Code 固定到 [83d6ef8][src]。读取 Git 树、最近 60 个提交及相关源码、测试、配置与说明，按 Git 对象校验了抽取的 62 个文件。根包和 [TUI 清单][pkg] 均为 0.8.5。[旧状态页][status] 还在写 0.7.2。[0.8.5 同步提交][sync] 比论文使用的版本更新，Bunny 在公开说明里仍标为预览。
-- Crewbase 基线为当前检出的 `2c4496e5`（v0.9.71）。另对照了本机同一仓库的 `ddf1725f`，其中已有 [2.0 交互提案][v2]。两点之间 `core/` 没有差异，`features/primary` 仅初次见面流程和对应测试有变化。本次只修改当前检出。
+- Crewbase 基线为当时的 `2c4496e5`（v0.9.71）。本次只针对现有 Go 宿主与执行循环做增量改造。
 - 跨产品的数字取自作者的[论文][paper]。本地实测包括 Crewbase 离线用例、目录规模实验、MiniMax 的两个独立 TypeScript 模块。没有用同一批真实用户任务跑两套完整产品，没有测真实模型账单、真人耗时或托管服务。
 
 ### 怎样理解「省 57%」
@@ -67,7 +67,7 @@ MiniMax 的 [task-delta.ts][delta] 将变化按类别排序，只列十条，剩
 - 生成摘要时只选有权展示的记录。按会话、事项、版本、步骤、回报尝试号和状态生成可比较的标识。只计数的步骤不推进已展示位置。
 - 用输入 ID 关联本次选中的标识，等非空答复与成功的 `turn/end` 都落盘后，才记录本次答复覆盖范围。不能凭入队、模型开始返回文字或工具执行成功推进。进入上下文并不能证明模型逐条提到了它，必要时由 UI 显示确定性的明细。
 - 重启从日志重建。新版本、撤权、工作区切换、撤回和分支都重新核对。状态文件可加速查询，不覆盖日志。只有回报失败时允许重报已有证据，不能自动重做写入。
-- 2.0 指挥台可复用该读模型显示「正在做、卡在哪里、交付了什么」。待决中心只放当前用户确实能处理的审批、提问和接管。执行失败可以进入跟进列表，无须生成一条新的审批。
+- 后续工作台视图可复用该读模型显示「正在做、卡在哪里、交付了什么」。待处理队列只放当前用户确实能处理的审批、提问和接管。执行失败可以进入跟进列表，无须生成一条新的审批。
 
 ## 上下文和工具的实测
 
@@ -134,7 +134,6 @@ GOWORK=off go test -race -count=1 ./...
 [bench]: https://arxiv.org/html/2612.13801v1#S6.SS5
 [attention]: https://arxiv.org/html/2612.13801v1#S4.SS2
 [ptcbench]: https://arxiv.org/html/2612.13801v1#S3.SS3
-[v2]: https://github.com/hedeqiang/crewbase/blob/6e81199428f95c1255898ea054cbf0b3aa84b054/docs/03-ux-design-v2.md
 [src]: https://github.com/MiniMax-AI/minimax-code/tree/83d6ef829e74471eef2ab0adfac9fad361c71967
 [pkg]: https://github.com/MiniMax-AI/minimax-code/blob/83d6ef829e74471eef2ab0adfac9fad361c71967/packages/tui/package.json
 [status]: https://github.com/MiniMax-AI/minimax-code/blob/83d6ef829e74471eef2ab0adfac9fad361c71967/docs/open-source-status.md

@@ -38,8 +38,8 @@ root and port:
 ## Testing
 
 ```sh
-make check                        # go vet + go test -race ./...
-(cd apps/web && pnpm test && pnpm build)
+make check-all                    # gofmt + go vet + go test -race ./... + web checks
+(cd apps/web && pnpm build)
 ```
 
 CI runs Go checks on Linux and macOS and cross-compiles for Windows.

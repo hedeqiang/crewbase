@@ -7,10 +7,10 @@ Crewbase 在本地或自托管服务器上运行。用户从桌面、Web、CLI �
 | 想弄清的问题 | 阅读顺序 | 要核对的结果 |
 |---|---|---|
 | 这个版本加载了哪些插件？ | [入口](../apps/crewd/main.go) → [配置解析](../apps/launch/launch.go) → [内置组合](../bundles/bundles.go) → [插件宿主](../kernel/kernel.go) | 生效的 Profile、补丁和服务注册 |
-| 为什么消息已发出却没完成？ | [消息 API](../features/api/api_messages.go) → [输入队列](../core/agent/queue.go) → [执行循环](../core/agentloop/loop.go) → [验收](../core/agentloop/verification.go) | 输入 ID、终态、缺失证据和失败原因 |
+| 为什么消息已发出却没完成？ | [消息 API](../features/api/api_messages.go) → [输入队列](../core/agent/queue.go) → [执行循环](../core/agentloop/loop.go)（分阶段：`turn_prepare.go` / `turn_step.go` / `turn_tools.go` / `turn_finish.go`） → [验收](../core/agentloop/verification.go) | 输入 ID、终态、缺失证据和失败原因 |
 | 主助理为什么选了这个成员？ | [成员授权](../features/primary/primary.go) → [任务分配与复核](../features/primary/dispatch.go) → [子任务](../features/subagent/subagent.go) | 授权、依赖、读写模式、预算、复核和返工次数 |
 | 搭档如何直接管理 Crewbase 配置与恢复快照？ | [主助理权限](../features/primary/primary.go) → [控制面工具](../features/control/control.go) → [网关内调](../features/gateway/invoke.go) → [删除快照](../features/control/snapshots.go) | 本轮有效模式、机主会话校验、对象变更与快照编号 |
-| 为什么有审批卡或普通提醒？ | [工具执行](../core/tools/tools.go) → [审批](../capabilities/approval/) → [提醒](../features/alerts/alerts.go) → [IM 发送](../features/im/im.go) | 原会话、接收团队、发送时权限和最终决定 |
+| 为什么有审批卡或普通提醒？ | [工具执行](../core/tools/tools.go) → [审批](../capabilities/approval/) → [提醒](../features/alerts/alerts.go) → [IM 网关](../features/im/im.go)（[路由](../features/im/routing.go) / [审批](../features/im/approval.go) / [投递](../features/im/delivery.go)） | 原会话、接收团队、发送时权限和最终决定 |
 | 定时工作为什么没按时到达？ | [计算触发时间](../features/schedule/cron.go) → [处理错过的触发](../features/schedule/missed.go) → [记录投递](../features/schedule/delivery.go) → [跟进](../features/followups/followups.go) | 计划时刻、补跑策略、投递键、失败记录和原会话 |
 | SSH 断线后还剩什么？ | [编辑器](../apps/web/src/components/RemoteWorkspace.tsx) → [草稿](../features/sshwork/drafts.go) → [恢复原绑定](../features/sshwork/resume.go) → [重启识别](../core/agentloop/ssh_reboot.go) | 草稿版本、原连接、主机启动标记和实际产物 |
 
@@ -69,11 +69,11 @@ API 和对话工具都接受 `model`，例如 `provider/model@high`。更新时�
 下列命令在仓库根目录执行，需已安装 [构建依赖](../CONTRIBUTING.md)。它们不启用真实模型或 IM 联调。
 
 ```sh
-make check
-(cd apps/web && pnpm test && pnpm build)
+make check-all
+(cd apps/web && pnpm build)
 ```
 
-定位问题时可用较小范围，关闭测试缓存以重新执行。
+`make check-all` 等价于 `make check`（`gofmt` + `go vet` + `go test -race ./...`）加 `make check-web`（CSS token、i18n 与前端类型、lint、单元测试）。定位问题时可用较小范围，关闭测试缓存以重新执行。
 
 ```sh
 go test -race -count=1 ./features/schedule ./features/followups ./features/routines

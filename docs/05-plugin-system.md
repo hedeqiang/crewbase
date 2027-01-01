@@ -61,8 +61,8 @@
 
 - 每个注册（工具、提示词片段、适配器、监听器、界面组件、定时器、子进程）都返回撤销函数，由 `ctx` 记录。
 - 插件卸载时按**注册的逆序**撤销。有顺序要求的资源放进同一个 `ctx.Effect(func() (dispose func()))` 中。
-- 插件的 goroutine 必须使用 `ctx.Go(...)` 启动，卸载时会取消其 `context.Context` 并等待退出。
-- 静态检查：CI 中运行 `crew lint plugins`，检测未通过 `ctx` 注册的全局副作用（例如直接写包级变量、裸 `go` 语句）。
+- 插件的 goroutine 必须使用 `ctx.Go(...)` 或 `ctx.GoLoop(...)` 启动，卸载时会取消其 `context.Context` 并等待退出。
+- 代码审查与测试验证插件卸载时所有副作用已逆序撤销，避免直接写包级变量或使用裸 `go` 语句。
 
 ### 2.6 作用域：全局与每个 Agent
 
@@ -218,7 +218,7 @@ flowchart TD
 ```
 
 - 每个条目都应带稳定的 `id`，否则每次编辑配置都会被当成「先删再加」而重新挂载。
-- `crew --profile desktop --dump-config` 打印完整插件树，其中每一项都可以被补丁替换。
+- `crew dump-config --profile desktop`（或 `crewd -profile desktop -dump-config`）打印完整插件树，其中每一项都可以被补丁替换。
 - 桌面端、无头服务器、SDK共用同一套插件，只是 Profile 不同。
 
 ## 7. 插件运行形态
@@ -306,7 +306,6 @@ credentials = ["feishu-bot"]
 - `crew plugin new <name> --runtime process --lang go|ts|py` 生成插件骨架。
 - `crew dev` 监视插件源码，保存后自动卸载并重新加载（内置插件除外）。
 - `crew plugins` 列出插件树、状态（ACTIVE / PENDING / FAILED）、提供的服务与监听的事件。
-- 每个能力和事件的类型签名由代码生成文档，CI 检查文档与代码一致（借鉴 Harness 的 `verify-type-equiv`）。
 - 为插件仓库添加 `crewbase-plugin` GitHub topic，市场生成器会自动收录。
 
 ## 附：包完整性与发布者签名

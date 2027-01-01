@@ -70,7 +70,7 @@ Sandbox and ask modes request approval before pushes. Full access runs pushes, c
 
 ## GitHub pull requests
 
-When the repository's `origin` is on GitHub (github.com or GitHub Enterprise Server), the 代码 tab gets a 拉取请求 section and agents get six more tools. The token is the one already set for the host under push credentials (a `vault:` reference). An internal GHE needs its address range allowed in Settings › Git.
+When the repository's `origin` is on GitHub (github.com or GitHub Enterprise Server), the 代码 tab gets a 拉取请求 section and agents get six more tools. Pull request API calls use GitHub's official `go-gh/v2` SDK (`pkg/api` and `pkg/auth`), which reuses your local `gh` login (`hosts.yml`, system keyring, or `GH_TOKEN` / `GH_ENTERPRISE_TOKEN`) and routes outbound requests through Crewbase's configured network proxy (Settings › 网络代理) without spawning a `gh` subprocess per call. Pushing branches (`git_push` / `git_pr_create`) uses the push credential configured for the remote's host in Settings › Git (or git's own credential setup when none is configured).
 
 | Tool | Does | Asks |
 |---|---|---|

@@ -13,6 +13,8 @@ Requires the Go version in `go.mod`, Node 22 and pnpm 10.
 ```sh
 make build          # web UI, then bin/crewd and bin/crew
 make check          # gofmt check + go vet + go test -race ./...
+make check-web      # CSS tokens + i18n checks, plus typecheck/lint/test when node_modules exists
+make check-all      # make check + make check-web
 make fmt            # gofmt all Go files
 make desktop        # app/installer in apps/desktop/build (PLATFORM=... to cross-build)
 
@@ -41,7 +43,7 @@ node --test --experimental-strip-types scripts/duration.test.ts    # one test fi
 
 ## Architecture
 
-The design docs in `docs/` are in Chinese. Start with `docs/project-guide.md` (which files to read for a given symptom), then `04-architecture.md`, `05-plugin-system.md` and `06-security-model.md`. `docs/glossary.md` fixes the terminology. Docs can run ahead of the code (for example, `crew lint plugins` is described but not implemented), so check the code.
+The design docs in `docs/` are in Chinese. Start with `docs/project-guide.md` (which files to read for a given symptom), then `04-architecture.md`, `05-plugin-system.md` and `06-security-model.md`. `docs/glossary.md` fixes the terminology. When a doc and the code disagree, the code is authoritative.
 
 ### Everything is a plugin
 
@@ -57,9 +59,9 @@ The design docs in `docs/` are in Chinese. Start with `docs/project-guide.md` (w
 
 ### Layers
 
-- `core/`: session log, agents and input queues, agent loop, tool registry, prompt assembly, LLM vocabulary and adapter contract.
+- `core/`: session log, agents and input queues, agent loop (`core/agentloop/loop.go` plus staged turn files `turn_prepare.go`, `turn_step.go`, `turn_tools.go`, `turn_finish.go`), tool registry, prompt assembly, LLM vocabulary and adapter contract.
 - `capabilities/`: interfaces with swappable implementations (sandbox, approval, credentials, browser, fs, shell, ...). `providers/` holds the implementations, including the model adapters.
-- `features/`: product features (channels, workflows, memory, MCP, IM, git, ...).
+- `features/`: product features (channels, workflows, memory, MCP, IM — split into `im.go`, `types.go`, `bindings.go`, `routing.go`, `approval.go`, `format.go`, git, ...).
 - `bridge/`: third-party plugins, run out of process (JSON-RPC over stdio) or in WASM. SDKs are in `sdk/`, examples in `examples/plugins/`.
 
 ### The session log is the source of truth
@@ -89,7 +91,7 @@ Credentials are stored as references (`vault:crewbase/<name>`, `env:VAR`) and re
 
 ### Web UI (`apps/web/src`)
 
-- `store.ts` is the global state (`useSyncExternalStore`), refreshed from REST and SSE. `projection.ts` folds session events into conversation items; a new event type shown in chat is handled there. `api.ts` re-exports the modules in `api/`, whose types mirror the Go structs by hand.
+- `store.ts` is the barrel for global state (`useSyncExternalStore`), backed by domain submodules in `src/store/` (`types.ts`, `core.ts`, `actions.ts`, `sync.ts`, `sse.ts`, `persist.ts`) and refreshed from REST and SSE. `projection.ts` folds session events into conversation items; a new event type shown in chat is handled there. `api.ts` re-exports the modules in `api/`, whose types mirror the Go structs by hand.
 - All user-visible text goes through `t()`. Add `[key, Chinese, English]` rows in `src/i18n/<feature>.ts`, and register new files in `src/i18n.catalog.ts`.
 - CSS lives in `src/styles`. `index.css` holds the boot styles; feature sheets are imported by their lazy component. The build fails on undefined tokens, hard-coded colours outside token definitions, raw px font sizes (use `--fs-*`), `prefers-color-scheme` (use `:root[data-theme="dark"]`), unused classes, classes styled only in a sheet the component's chunk doesn't load, and boot JS/CSS over the gzip budget.
 - Icons come from `lucide-react`, never emoji. Check light and dark themes and a phone-width window (about 390px).

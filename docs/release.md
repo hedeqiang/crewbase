@@ -8,7 +8,7 @@
 | 命令行 | `crewd` / `crew` / `crew-relay`，macOS / Linux / Windows × amd64 / arm64，名为 `crewbase-cli-<版本>-<系统>-<架构>`，附校验和（不可与桌面更新包 `crewbase-<版本>-<系统>-<架构>.tar.gz` 同名） |
 | 服务端镜像 | `ghcr.io/hedeqiang/crewbase:<version>`（distroless）与 `:<version>-chromium` |
 
-`.github/workflows/ci.yml` 在每次推送 main 与 PR 时跑 `go vet`、带 race 的全量测试（Linux + macOS）、Windows 交叉编译与网页构建。
+`.github/workflows/ci.yml` 在每次推送 main 与 PR 时跑 `gofmt`、`go vet`、macOS 原生检查（`make vet-native`）、带 race 的全量测试（Linux + macOS）、Windows 交叉编译、`govulncheck` 与网页构建/测试。
 
 ## 并行打包与增量更新
 
@@ -42,12 +42,12 @@ macOS 签名用一张固定的自签名代码签名证书（`MACOS_SIGNING_P12`�
 
 ## 发一个版本
 
-1. 改 `apps/desktop/mygo.json` 的 `version`（例如 `0.2.0`），`apps/web/package.json` 的 `version` 改成同一个（流水线会核对两者一致）
-2. 在 `CHANGELOG.md` 加 `## 0.2.0` 一节——这就是应用内"查看更新内容"显示的说明
+1. 改 `apps/desktop/mygo.json`、`apps/web/package.json`、`apps/mobile/mygo.json` 的 `version` 以及 `apps/mobile/main.go` 中的 `mobileDevVersion` 为同一版本号（例如 `0.10.0`，流水线会核对桌面与 Web 一致）
+2. 在 `CHANGELOG.md` 加 `## 0.10.0` 一节——这就是应用内"查看更新内容"显示的说明
 3. 提交并推送标签：
 
 ```sh
-git tag v0.2.0 && git push origin v0.2.0
+git tag v0.10.0 && git push origin v0.10.0
 ```
 
 标签与 `mygo.json` 版本、CHANGELOG 小节、密钥三者任一不对，流水线在第一步就停下；发布前还会核对每个更新清单里的归档与 Release 中的文件一致，不一致则不发布。各平台并行构建、上传到草稿 Release，全部成功后自动发布；已安装的客户端随即检查到更新（启动 10 秒后、之后每天一次，或菜单「检查更新…」）。带 `-` 的标签（`v0.2.0-beta.1`）发布为预发布版，普通用户不会收到。

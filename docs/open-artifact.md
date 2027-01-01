@@ -2,7 +2,7 @@
 
 [Open Artifacts](https://github.com/openartifactsai/open-artifacts) turns what an agent makes into a live page instead of an answer you read once: a slide deck, a design canvas, a design system, a whiteboard, a sheet, a data dashboard, a doc, a short animated film or a free HTML page. Each is a plain folder of files. You open it, retype it, drag things, comment, export PDF / PPTX / PNG, and what you ask from the page goes back to the conversation that made it.
 
-The plugin is `@crewbase/open-artifact`. Like Open Agent Docs it is set up under Settings › 插件与技能 › 应用 (Open Artifact › 添加), and it is idle until you install the runtime there. Once it is on, Settings › Open Artifact shows the library itself (every artifact on this computer, and the types), like the Open Agent Docs section; 管理 opens the setup dialog.
+The plugin is `@crewbase/open-artifact`. Like Open Agent Artifacts it is set up under Settings › 插件与技能 › 应用 (Open Artifact › 添加), and it is idle until you install the runtime there. Once it is on, Settings › Open Artifact shows the library itself (every artifact on this computer, and the types), like the Open Agent Artifacts section; 管理 opens the setup dialog.
 
 ## Setting it up
 
