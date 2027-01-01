@@ -68,13 +68,12 @@ func (t *turnSink) emitChunk(ctx context.Context, typ, text string) {
 	// Match the standard model path. StreamChunk owns streaming policy,
 	// and Response processes the complete reply before it is recorded.
 	ch := llm.Chunk{Type: typ, Text: text}
-	out, err := llm.StreamChunk.Run(t.disp, ctx, ch, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
-	if err != nil {
-		return
-	}
-	if out.Text != "" {
-		agentloop.Stream.Emit(t.disp, agentloop.StreamEvent{Agent: t.a.ID(), Session: t.ss.ID(), Chunk: out})
-	}
+	_, _ = llm.StreamChunk.Run(t.disp, ctx, ch, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) {
+		if c.Text != "" {
+			agentloop.Stream.Emit(t.disp, agentloop.StreamEvent{Agent: t.a.ID(), Session: t.ss.ID(), Chunk: c})
+		}
+		return c, nil
+	})
 }
 
 func (t *turnSink) emitThinking(ctx context.Context, delta string) {

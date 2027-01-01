@@ -812,6 +812,7 @@ export interface AchievementUnlockEvent {
   totalXp: number;
   rankUp?: { prev: number; next: number };
   agentId?: string;
+  agent?: string;
   at: string;
 }
 

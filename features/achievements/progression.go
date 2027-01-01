@@ -80,6 +80,32 @@ func (s *Service) setViewsLocked(scope string) []SetView {
 	return out
 }
 
+func setViewsFromTiers(tiers map[string]int) []SetView {
+	out := make([]SetView, 0, len(Sets))
+	for _, set := range Sets {
+		members := setMembersFor("agent", set)
+		if len(members) < 2 {
+			continue
+		}
+		lv := MaxTier
+		for _, m := range members {
+			if t := tiers[m]; t < lv {
+				lv = t
+			}
+		}
+		v := SetView{ID: set.ID, Members: members, Level: lv, XP: SetXP[lv]}
+		if lv < MaxTier {
+			for _, m := range members {
+				if tiers[m] == lv {
+					v.Lagging = append(v.Lagging, m)
+				}
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
 func (s *Service) setXPLocked(scope string) int {
 	total := 0
 	for _, set := range Sets {
@@ -509,6 +535,45 @@ func (s *Service) journalLocked(scope string) []JournalEntry {
 				continue
 			}
 			out = append(out, JournalEntry{BadgeID: id, Tier: lv, At: u.At, Agent: u.Agent})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At > out[j].At
+		}
+		if out[i].BadgeID != out[j].BadgeID {
+			return out[i].BadgeID < out[j].BadgeID
+		}
+		return out[i].Tier > out[j].Tier
+	})
+	if len(out) > JournalLimit {
+		out = out[:JournalLimit]
+	}
+	if out == nil {
+		out = []JournalEntry{}
+	}
+	return out
+}
+
+func (s *Service) journalForScopesLocked(scopes []string) []JournalEntry {
+	var out []JournalEntry
+	for _, sc := range scopes {
+		for id, b := range s.badges[sc] {
+			d, ok := catalogByID[id]
+			if !ok || d.Scope == ScopeGlobalOnly {
+				continue
+			}
+			for k, u := range b.unlocked {
+				lv, err := strconv.Atoi(k)
+				if err != nil || u.At == "" {
+					continue
+				}
+				ag := u.Agent
+				if ag == "" {
+					ag = sc
+				}
+				out = append(out, JournalEntry{BadgeID: id, Tier: lv, At: u.At, Agent: ag})
+			}
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

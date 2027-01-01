@@ -44,6 +44,56 @@ func TestPatterns(t *testing.T) {
 	if out := redact.Redact("plain text sk-short"); out != "plain text sk-short" {
 		t.Error("over-redaction", out)
 	}
+	// PEM private keys must have their entire Base64 body and footer removed.
+	pemBody := "MIIEowIBAAKCAQEAsecretBase64PayloadLine1\nSecondLineOfPrivateKeyBody=="
+	for name, tc := range map[string]struct {
+		in   string
+		want string
+	}{
+		"ec": {
+			in:   "before\n-----BEGIN EC PRIVATE KEY-----\n" + pemBody + "\n-----END EC PRIVATE KEY-----\nafter",
+			want: "before\n[redacted]\nafter",
+		},
+		"rsa_unclosed": {
+			in:   "key:\n-----BEGIN RSA PRIVATE KEY-----\n" + pemBody,
+			want: "key:\n[redacted]",
+		},
+		"encrypted_and_openssh": {
+			in:   "-----BEGIN ENCRYPTED PRIVATE KEY-----\n" + pemBody + "\n-----END ENCRYPTED PRIVATE KEY-----\nmid\n-----BEGIN OPENSSH PRIVATE KEY-----\nSECRET2\n-----END OPENSSH PRIVATE KEY-----",
+			want: "[redacted]\nmid\n[redacted]",
+		},
+		"public_key_untouched": {
+			in:   "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n-----END PUBLIC KEY-----",
+			want: "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n-----END PUBLIC KEY-----",
+		},
+	} {
+		out := redact.Redact(tc.in)
+		if out != tc.want {
+			t.Errorf("pem %s: got %q want %q", name, out, tc.want)
+		}
+		if name != "public_key_untouched" && (strings.Contains(out, "secretBase64PayloadLine1") || strings.Contains(out, "SecondLineOfPrivateKeyBody") || strings.Contains(out, "END ") || strings.Contains(out, "SECRET2")) {
+			t.Errorf("pem %s leaked key body: %q", name, out)
+		}
+	}
+	// Structured tool result containing a PEM key (including truncated) stays valid JSON and loses body.
+	res := redact.Result(tools.Result{
+		Content: "-----BEGIN PRIVATE KEY-----\n" + pemBody + "\n-----END PRIVATE KEY-----",
+		Data:    map[string]string{"pem": "-----BEGIN RSA PRIVATE KEY-----\n" + pemBody, "ok": "keep"},
+	}, nil)
+	if strings.Contains(res.Content, "secretBase64PayloadLine1") {
+		t.Fatalf("result content leaked PEM body: %q", res.Content)
+	}
+	raw, ok := res.Data.(json.RawMessage)
+	if !ok {
+		t.Fatalf("expected redacted json.RawMessage, got %T", res.Data)
+	}
+	var decoded map[string]string
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("redacted Data is not valid JSON: %v (%s)", err, raw)
+	}
+	if decoded["pem"] != redact.Placeholder || decoded["ok"] != "keep" || strings.Contains(string(raw), "secretBase64PayloadLine1") {
+		t.Fatalf("unexpected redacted Data: %s", raw)
+	}
 }
 
 func TestWithKnownValues(t *testing.T) {
@@ -262,5 +312,150 @@ func TestSecretSpanningResponsePhases(t *testing.T) {
 	r := redact.Response(llm.Response{Message: llm.Message{Role: llm.RoleAssistant, Parts: parts}}, []string{"fixture_boundary"})
 	if len(r.Message.Parts) != 2 || r.Message.FinalText() != redact.Placeholder || strings.Contains(r.Message.Text(), "fixture_") {
 		t.Fatal(r.Message)
+	}
+}
+
+func TestStreamPEMAcrossChunks(t *testing.T) {
+	h, _, _, _ := setup(t)
+	collect := func(chunks []llm.Chunk) []llm.Chunk {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var emitted []llm.Chunk
+		sink := func(_ context.Context, c llm.Chunk) (llm.Chunk, error) {
+			emitted = append(emitted, c)
+			return c, nil
+		}
+		for _, ch := range chunks {
+			if _, err := llm.StreamChunk.Run(h, ctx, ch, sink); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return emitted
+	}
+
+	// 1. Multi-chunk PEM with split BEGIN header, multi-chunk Base64 body, and split END footer.
+	emitted := collect([]llm.Chunk{
+		{Type: "text", Text: "Here is the key:\n-----BEGIN RSA PR"},
+		{Type: "text", Text: "IVATE KEY-----\nMIIEowIBAAKCAQEA"},
+		{Type: "text", Text: "SuperSecretBase64BodyChunk1\nBodyChunk2"},
+		{Type: "text", Text: "\n-----END RSA PRI"},
+		{Type: "text", Text: "VATE KEY-----\nAll done."},
+		{Type: "done"},
+	})
+	var sb strings.Builder
+	for _, c := range emitted {
+		if c.Type == "text" {
+			sb.WriteString(c.Text)
+		}
+		if strings.Contains(c.Text, "MIIEow") || strings.Contains(c.Text, "SuperSecretBase64BodyChunk1") || strings.Contains(c.Text, "BodyChunk2") {
+			t.Fatalf("PEM body leaked in chunk: %+v", c)
+		}
+	}
+	if got, want := sb.String(), "Here is the key:\n[redacted]\nAll done."; got != want {
+		t.Fatalf("stream PEM joined = %q, want %q", got, want)
+	}
+
+	// 2. BEGIN header split inside its trailing dashes ("----" + "-").
+	emitted = collect([]llm.Chunk{
+		{Type: "text", Text: "k=-----BEGIN PRIVATE KEY----"},
+		{Type: "text", Text: "-\nSECRET_LINE_A\n-----END PRIVATE KEY-----"},
+		{Type: "text", Text: "nextword"},
+		{Type: "done"},
+	})
+	sb.Reset()
+	for _, c := range emitted {
+		if c.Type == "text" {
+			sb.WriteString(c.Text)
+		}
+	}
+	if got, want := sb.String(), "k=[redacted]nextword"; got != want {
+		t.Fatalf("dash-split PEM joined = %q, want %q", got, want)
+	}
+
+	// 3. Unclosed PEM at stream end must not flush any body fragment on "done".
+	emitted = collect([]llm.Chunk{
+		{Type: "text", Text: "start\n-----BEGIN EC PRIVATE KEY-----\nUNCLOSED_BODY_1"},
+		{Type: "text", Text: "\nUNCLOSED_BODY_2"},
+		{Type: "done"},
+	})
+	sb.Reset()
+	for _, c := range emitted {
+		if c.Type == "text" {
+			sb.WriteString(c.Text)
+		}
+		if strings.Contains(c.Text, "UNCLOSED_BODY") {
+			t.Fatalf("unclosed PEM leaked: %+v", c)
+		}
+	}
+	if got, want := sb.String(), "start\n[redacted]"; got != want {
+		t.Fatalf("unclosed PEM joined = %q, want %q", got, want)
+	}
+}
+
+func TestStreamFlushesPendingOnEndAndTypeSwitch(t *testing.T) {
+	h, _, _, _ := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var emitted []llm.Chunk
+	sink := func(_ context.Context, c llm.Chunk) (llm.Chunk, error) {
+		emitted = append(emitted, c)
+		return c, nil
+	}
+
+	// thinking ends with held-back prefix "Bear", then switches to text ending with "---", then tool_call.
+	inputs := []llm.Chunk{
+		{Type: "thinking", Text: "Consider Bear"},
+		{Type: "text", Text: "Final answer ---"},
+		{Type: "tool_call", ToolCall: &llm.ToolCall{ID: "c1", Name: "echo"}},
+	}
+	for _, ch := range inputs {
+		if _, err := llm.StreamChunk.Run(h, ctx, ch, sink); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var thinking, text strings.Builder
+	sawTool := false
+	for _, c := range emitted {
+		switch c.Type {
+		case "thinking":
+			thinking.WriteString(c.Text)
+		case "text":
+			text.WriteString(c.Text)
+		case "tool_call":
+			sawTool = true
+		}
+	}
+	if thinking.String() != "Consider Bear" {
+		t.Fatalf("thinking tail truncated: got %q want %q (emitted=%+v)", thinking.String(), "Consider Bear", emitted)
+	}
+	if text.String() != "Final answer ---" {
+		t.Fatalf("text tail truncated before tool_call: got %q want %q (emitted=%+v)", text.String(), "Final answer ---", emitted)
+	}
+	if !sawTool {
+		t.Fatalf("missing tool_call chunk: %+v", emitted)
+	}
+
+	// Also test plain text ending in a held-back prefix followed by "done".
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	emitted = nil
+	for _, ch := range []llm.Chunk{
+		{Type: "text", Text: "Remember to check Bear"},
+		{Type: "done"},
+	} {
+		if _, err := llm.StreamChunk.Run(h, ctx2, ch, sink); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text.Reset()
+	for _, c := range emitted {
+		if c.Type == "text" {
+			text.WriteString(c.Text)
+		}
+	}
+	if text.String() != "Remember to check Bear" {
+		t.Fatalf("text tail truncated on done: got %q (emitted=%+v)", text.String(), emitted)
 	}
 }

@@ -63,6 +63,71 @@ var Plugin = kernel.Register(kernel.Spec{
 	},
 })
 
+type accessChecker interface {
+	Agent(deviceID string, a *agent.Agent) bool
+}
+
+type adminChecker interface {
+	Admin(deviceID string) bool
+}
+
+func isDocsAdmin(c *kernel.Context, r *gateway.Request) bool {
+	if r.Device == "viewer" {
+		return false
+	}
+	if r.LocalOwner() {
+		return true
+	}
+	if adm, ok := kernel.Lookup[adminChecker](c, "access"); ok {
+		return adm.Admin(r.DeviceID)
+	}
+	return r.Device == "desktop" && r.DeviceID == ""
+}
+
+func (s *Service) statusFor(c *kernel.Context, r *gateway.Request) Status {
+	st := s.Status()
+	admin := isDocsAdmin(c, r)
+	if acc, ok := kernel.Lookup[accessChecker](c, "access"); ok {
+		allow := func(agentID string) bool {
+			if s.agents != nil {
+				if a, ok := s.agents.Get(agentID); ok {
+					return acc.Agent(r.DeviceID, a)
+				}
+			}
+			return admin
+		}
+		ids := make([]Identity, 0, len(st.Identities))
+		for _, id := range st.Identities {
+			if allow(id.Agent) {
+				ids = append(ids, id)
+			}
+		}
+		st.Identities = ids
+		if len(st.Settings.Agents) > 0 {
+			ags := make([]string, 0, len(st.Settings.Agents))
+			for _, aid := range st.Settings.Agents {
+				if allow(aid) {
+					ags = append(ags, aid)
+				}
+			}
+			st.Settings.Agents = ags
+		}
+	} else if !admin {
+		st.Identities = []Identity{}
+		st.Settings.Agents = nil
+	}
+	if !admin {
+		st.Error = ""
+		st.NeedsAdmin = false
+		st.Woken = 0
+		st.Local.Email = ""
+		st.Local.URL = ""
+		st.Local.Update = nil
+		st.Local.Error = ""
+	}
+	return st
+}
+
 // APIPlugin is the settings page's API:
 //
 //	GET    /api/agentdocs            status
@@ -81,7 +146,7 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		g := kernel.Use[*gateway.Gateway](c, gateway.ServiceKey)
 		s := kernel.Use[*Service](c, ServiceKey)
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agentdocs", Devices: []string{"mobile"},
-			Handle: func(context.Context, *gateway.Request) (any, error) { return s.Status(), nil }})
+			Handle: func(_ context.Context, r *gateway.Request) (any, error) { return s.statusFor(c, r), nil }})
 		g.Handle(c, gateway.Route{Method: "POST", Path: "/api/agentdocs",
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
 				var b ConnectRequest
@@ -141,6 +206,9 @@ var APIPlugin = kernel.Register(kernel.Spec{
 		// a card for a link to a docs page (a conversation)
 		g.Handle(c, gateway.Route{Method: "GET", Path: "/api/agentdocs/page", Devices: []string{"mobile"},
 			Handle: func(ctx context.Context, r *gateway.Request) (any, error) {
+				if !isDocsAdmin(c, r) {
+					return nil, &gateway.Error{Status: 403, Code: "forbidden", Message: "not allowed from this device"}
+				}
 				q := r.HTTP.URL.Query()
 				n, _ := strconv.Atoi(q.Get("blocks"))
 				if n == 0 {

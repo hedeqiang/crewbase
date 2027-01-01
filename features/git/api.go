@@ -757,9 +757,18 @@ var APIPlugin = kernel.Register(kernel.Spec{
 				return gateway.ClientResult(s.SetSettings(b))
 			}})
 
-		// live updates: the panel asks again when its repository changes
+		// live updates: the panel asks again when its repository changes.
+		// Omit ev.Repo (local filesystem path) from SSE broadcasts and attach
+		// routing keys so the hub filters events per subscriber.
 		vcs.Changed.Listen(c, func(ev vcs.Event) {
-			g.Hub().Publish("git.changed", map[string]any{"type": ev.Type, "repo": ev.Repo, "id": ev.ID})
+			payload := map[string]any{"type": ev.Type, "id": ev.ID}
+			if ev.Agent != "" {
+				payload["agent"] = ev.Agent
+			}
+			if ev.Session != "" {
+				payload["session"] = ev.Session
+			}
+			g.Hub().Publish("git.changed", payload)
 		})
 		return nil
 	},

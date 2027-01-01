@@ -350,3 +350,56 @@ func TestSecretFilesOfTheDataDirectoryAreHidden(t *testing.T) {
 		})
 	}
 }
+
+// H4: When the host sets a custom TMPDIR (e.g. /tmp/...), os.TempDir() no
+// longer points at macOS's DARWIN_USER_TEMP_DIR (/var/folders/.../T/).
+// Seatbelt must still include DARWIN_USER_TEMP_DIR so mktemp and Foundation
+// temp APIs keep working without weakening outside-workspace blocking.
+func TestCustomTMPDIRAllowsDarwinUserTempDir(t *testing.T) {
+	sb := darwin(t)
+	ws, outside := dirs(t)
+	customTmp, err := os.MkdirTemp("/tmp", "cb-custom-tmp-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(customTmp)
+	t.Setenv("TMPDIR", customTmp)
+
+	darwinRaw, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output()
+	if err != nil {
+		t.Fatalf("getconf DARWIN_USER_TEMP_DIR: %v", err)
+	}
+	darwinDir := strings.TrimSpace(string(darwinRaw))
+	if darwinDir == "" {
+		t.Fatal("empty DARWIN_USER_TEMP_DIR")
+	}
+	resolvedDarwin, err := filepath.EvalSymlinks(darwinDir)
+	if err != nil {
+		resolvedDarwin = filepath.Clean(darwinDir)
+	}
+
+	p := sandbox.Policy{Mode: sandbox.ModeWorkspaceWrite, WritableRoots: []string{ws}, Network: sandbox.NetworkNone}
+	_, params := sb.Profile(p, []string{"TMPDIR=" + filepath.Join(darwinDir, "sub"), "TMPDIR=" + outside})
+	joined := strings.Join(params, " ")
+	if !strings.Contains(joined, resolvedDarwin) {
+		t.Fatalf("profile params missing DARWIN_USER_TEMP_DIR %q: %v", resolvedDarwin, params)
+	}
+	if strings.Contains(joined, outside) {
+		t.Fatalf("profile promoted non-temp TMPDIR %q: %v", outside, params)
+	}
+
+	// Both default mktemp (using DARWIN_USER_TEMP_DIR when TMPDIR is unset)
+	// and mktemp under custom TMPDIR must work.
+	for _, script := range []string{
+		`f=$(mktemp) && echo ok > "$f" && rm "$f"`,
+		`unset TMPDIR && f=$(mktemp) && echo ok > "$f" && rm "$f"`,
+	} {
+		if out, err, _ := run(t, sb, ws, script, p); err != nil {
+			t.Fatalf("%q failed with custom TMPDIR=%s: %v %s", script, customTmp, err, out)
+		}
+	}
+	// Writes outside the workspace stay blocked.
+	if _, err, _ := run(t, sb, ws, "echo x > "+filepath.Join(outside, "nope.txt"), p); err == nil {
+		t.Fatal("write outside workspace succeeded under custom TMPDIR")
+	}
+}

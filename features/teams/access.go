@@ -209,9 +209,26 @@ func (s *Service) guard(r *gateway.Request, route string) error {
 	w := s.WhoIs(r.DeviceID)
 	if w.HostRole == "owner" {
 		// the owner reaches everything except other people's chats
-		if strings.HasPrefix(route, "/api/agents/{id}") {
+		switch {
+		case strings.HasPrefix(route, "/api/agents/{id}"):
 			if a, ok := s.agents.Get(r.Params["id"]); ok && !s.AgentVisible(w, a) {
 				return errHidden
+			}
+		case strings.HasPrefix(route, "/api/sessions/{id}"), strings.HasPrefix(route, "/api/channels/{id}"):
+			id := r.Params["id"]
+			if _, err := s.agents.Sessions().Meta(id); err == nil && !s.SessionVisible(w, id) {
+				return errHidden
+			}
+		case strings.HasPrefix(route, "/api/approvals/{"):
+			if in, ok := kernel.Lookup[*approval.Inbox](s.c, approval.InboxKey); ok {
+				for _, p := range in.Pending() {
+					if p.CallID != r.Params["callId"] {
+						continue
+					}
+					if !s.SessionVisible(w, p.Session) {
+						return errHidden
+					}
+				}
 			}
 		}
 		return nil
@@ -231,7 +248,7 @@ func (s *Service) guard(r *gateway.Request, route string) error {
 		}
 	case strings.HasPrefix(route, "/api/sessions/{id}"), strings.HasPrefix(route, "/api/channels/{id}"):
 		id := r.Params["id"]
-		if _, err := s.agents.Sessions().Get(id); err != nil {
+		if _, err := s.agents.Sessions().Meta(id); err != nil {
 			return nil
 		}
 		if !s.SessionVisible(w, id) {
@@ -314,10 +331,12 @@ func (s *Service) guard(r *gateway.Request, route string) error {
 // streamed token, so an event that names nothing is let through without
 // resolving who the subscriber is.
 func (s *Service) eventVisible(deviceID string, e *gateway.Event) bool {
-	adminOnly := e.Type == "devices.changed" || e.Type == "members.changed"
+	adminOnly := e.Type == "devices.changed" || e.Type == "members.changed" || e.Type == "computer.state"
+	scopedType := e.Type == "agent.updated" || e.Type == "agent.deleted" ||
+		e.Type == "achievement.unlocked" || e.Type == "git.changed"
 	k := e.Keys
-	if !adminOnly && !e.Malformed && k.Team == "" && k.Agent == "" && k.Session == "" &&
-		k.Channel == "" && k.Root == "" && (e.Type != "agent.updated" || k.ID == "") {
+	if !adminOnly && !scopedType && !e.Malformed && k.Team == "" && k.Agent == "" && k.Session == "" &&
+		k.Channel == "" && k.Root == "" {
 		return true
 	}
 	w := s.WhoIs(deviceID)
@@ -329,23 +348,96 @@ func (s *Service) eventVisible(deviceID string, e *gateway.Event) bool {
 		return false
 	}
 	if k.Agent != "" {
-		if a, ok := s.agents.Get(k.Agent); ok && !s.AgentVisible(w, a) {
+		if s.agents == nil {
+			if !w.admin() {
+				return false
+			}
+		} else if a, ok := s.agents.Get(k.Agent); !ok {
+			// unknown or deleted agent: fail closed (admins only)
+			if !w.admin() {
+				return false
+			}
+		} else if !s.AgentVisible(w, a) {
 			return false
 		}
 	}
 	if e.Type == "agent.updated" {
-		if a, ok := s.agents.Get(k.ID); ok && !s.AgentVisible(w, a) {
+		if k.ID == "" || s.agents == nil {
+			if !w.admin() {
+				return false
+			}
+		} else if a, ok := s.agents.Get(k.ID); !ok {
+			if !w.admin() {
+				return false
+			}
+		} else if !s.AgentVisible(w, a) {
 			return false
 		}
 	}
-	for _, id := range [...]string{k.Session, k.Channel, k.Root} {
-		if id != "" && !s.SessionVisible(w, id) {
-			if _, err := s.agents.Sessions().Get(id); err == nil {
+	if e.Type == "agent.deleted" {
+		if k.ID != "" && s.agents != nil {
+			if a, ok := s.agents.Get(k.ID); ok {
+				if !s.AgentVisible(w, a) {
+					return false
+				}
+				goto checkSessions
+			}
+		}
+		if owner := eventOwner(e); owner != "" {
+			if w.ID != owner {
+				return false
+			}
+		} else if k.Team == "" {
+			// deleted agent without scope metadata: fail closed (admins only)
+			if !w.admin() {
 				return false
 			}
 		}
 	}
+	if e.Type == "achievement.unlocked" && k.Agent == "" && k.Team == "" {
+		if !w.admin() {
+			return false
+		}
+	}
+	if e.Type == "git.changed" && k.Agent == "" && k.Session == "" && k.Team == "" {
+		if !w.admin() {
+			return false
+		}
+	}
+checkSessions:
+	for _, id := range [...]string{k.Session, k.Channel, k.Root} {
+		if id == "" {
+			continue
+		}
+		if s.agents == nil || s.agents.Sessions() == nil {
+			if !w.admin() {
+				return false
+			}
+			continue
+		}
+		if _, err := s.agents.Sessions().Meta(id); err != nil {
+			// unknown or deleted session: fail closed (admins only)
+			if !w.admin() {
+				return false
+			}
+			continue
+		}
+		if !s.SessionVisible(w, id) {
+			return false
+		}
+	}
 	return true
+}
+
+func eventOwner(e *gateway.Event) string {
+	switch d := e.Data.(type) {
+	case map[string]string:
+		return d["owner"]
+	case map[string]any:
+		v, _ := d["owner"].(string)
+		return v
+	}
+	return ""
 }
 
 // Visible is what the list endpoints use (the `access` service).
@@ -373,6 +465,11 @@ func (v Visible) Team(deviceID, team string, act bool) bool {
 	return v.s.TeamVisible(w, team) && (!act || v.s.CanAct(w, team))
 }
 
+// Admin reports whether the person behind deviceID is the host owner or an admin.
+func (v Visible) Admin(deviceID string) bool {
+	return v.s.WhoIs(deviceID).admin()
+}
+
 // Agents reports whether the person behind deviceID may see (act=false)
 // or work with (act=true) every agent of ids: what routines and workflows
 // need, since they run those agents. Unknown ids count as unreachable
@@ -382,12 +479,15 @@ func (v Visible) Agents(deviceID string, ids []string, act bool) bool {
 	return v.s.allAgents(v.s.WhoIs(deviceID), ids, act)
 }
 func (s *Service) allAgents(w Who, ids []string, act bool) bool {
-	if w.HostRole == "owner" {
-		return true
-	}
 	for _, id := range ids {
 		a, ok := s.agents.Get(id)
-		if !ok || !s.AgentVisible(w, a) || (act && !s.agentAct(w, a)) {
+		if !ok {
+			if w.HostRole == "owner" {
+				continue
+			}
+			return false
+		}
+		if !s.AgentVisible(w, a) || (act && !s.agentAct(w, a)) {
 			return false
 		}
 	}

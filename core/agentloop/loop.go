@@ -1369,20 +1369,25 @@ func (l *loop) step(ctx context.Context, a *agent.Agent, ss *session.Session, re
 		// it, after the chunk listeners): kept if they stop the reply.
 		var shown strings.Builder
 
+		emitChunk := func(_ context.Context, c llm.Chunk) (llm.Chunk, error) {
+			if c.Type == "text" {
+				shown.WriteString(c.Text)
+			}
+			if c.Type != "done" {
+				Stream.Emit(d, StreamEvent{Agent: a.ID(), Session: ss.ID(), Chunk: c})
+			}
+			return c, nil
+		}
 		resp, err := ad.Stream(ctx, req, func(ch llm.Chunk) error {
 			if ch.Text != "" || ch.ToolCall != nil {
 				firstOnce.Do(func() { first = time.Since(started) })
 			}
-			out, err := llm.StreamChunk.Run(d, ctx, ch, func(_ context.Context, c llm.Chunk) (llm.Chunk, error) { return c, nil })
-			if err != nil {
-				return err
-			}
-			if out.Type == "text" {
-				shown.WriteString(out.Text)
-			}
-			Stream.Emit(d, StreamEvent{Agent: a.ID(), Session: ss.ID(), Chunk: out})
-			return nil
+			_, err := llm.StreamChunk.Run(d, ctx, ch, emitChunk)
+			return err
 		})
+		if err == nil {
+			_, _ = llm.StreamChunk.Run(d, ctx, llm.Chunk{Type: "done"}, emitChunk)
+		}
 		recordFailure := func(cause error) {
 			llm.TrackExtra(d, llm.ExtraCall{Purpose: "attempt", Agent: a.ID(), Session: ss.ID(), InputID: in.ID, Model: ref, Kind: ad.Kind(), Usage: resp.Usage}, started, ctx, cause)
 		}
