@@ -68,7 +68,7 @@ brew install --cask hedeqiang/tap/crewbase
 
 **Windows：** 在 [Releases](https://github.com/hedeqiang/crewbase/releases/latest) 下载 `crewbase-setup-<版本>-amd64.exe`（或 `arm64`）。安装程序暂未签名，SmartScreen 提示时选择「更多信息 › 仍要运行」。
 
-**Linux：** 同样使用 `install.sh`（装到 `~/.local`），或使用 `.deb` / `.rpm` 包。需要 WebKitGTK 4.1。
+**Linux** 需要 GTK 4.6 或更高版本及 WebKitGTK 6.0。可用 `install.sh` 安装到 `~/.local`，也可使用 `.deb` 或 `.rpm` 包。
 
 已安装的应用会自动更新（也可以在应用菜单点 **检查更新…**）。界面默认中文，可在设置中切换为英文。
 

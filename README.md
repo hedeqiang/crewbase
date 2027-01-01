@@ -69,7 +69,7 @@ You can also download `crewbase-<version>.dmg` — a universal app that runs nat
 
 **Windows:** download `crewbase-setup-<version>-amd64.exe` (or `arm64`) from [Releases](https://github.com/hedeqiang/crewbase/releases/latest). The installer is unsigned for now; choose *More info › Run anyway* in SmartScreen.
 
-**Linux:** use the same `install.sh` (installs to `~/.local`), or the `.deb` / `.rpm` packages. Requires WebKitGTK 4.1.
+**Linux** requires GTK 4.6 or later and WebKitGTK 6.0. Use the same `install.sh` to install to `~/.local`, or use the `.deb` or `.rpm` package.
 
 Installed apps update themselves (or check from the app menu: **检查更新…**). The interface is currently in Chinese; English is available in Settings.
 
