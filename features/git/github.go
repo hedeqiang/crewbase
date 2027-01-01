@@ -1,13 +1,13 @@
 package git
 
-// A small GitHub REST v3 client (github.com and GitHub Enterprise Server),
-// only what pull requests need. Every request goes through the local GitHub
-// CLI (gh api): its login (gh auth login), its hosts and its network setup,
-// so no token is kept in Crewbase for it. Tests swap the transport
-// (Service.ghCallFor) for a fake server.
+// GitHub REST v3 client (github.com and GitHub Enterprise Server) built on
+// GitHub's official go-gh/v2 SDK (pkg/api + pkg/auth). It reuses the user's
+// local gh login (hosts.yml, system keyring, GH_TOKEN / GH_ENTERPRISE_TOKEN)
+// and routes outbound HTTP requests through Crewbase's netproxy without
+// spawning a `gh api` subprocess on every call. Tests can inject a mock HTTP
+// RoundTripper / baseURL via Service.ghRESTFor (or legacy Service.ghCallFor).
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -23,18 +23,44 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hedeqiang/crewbase/internal/netproxy"
+	"github.com/cli/go-gh/v2/pkg/api"
+	"github.com/cli/go-gh/v2/pkg/auth"
+	"golang.org/x/sync/singleflight"
+
+	// Importing netproxy points http.DefaultTransport.Proxy at netproxy.Func,
+	// so go-gh's RESTClient automatically honors Settings › 网络代理.
+	_ "github.com/hedeqiang/crewbase/internal/netproxy"
 	"github.com/hedeqiang/crewbase/providers/gitcli"
 )
 
+const (
+	ghMaxResponseBytes = 16 << 20
+	ghMaxPages         = 10
+)
+
 // ghCall answers one REST request (path from the API root): the HTTP
-// status and the body.
+// status and the body. Retained as a lightweight test hook.
 type ghCall func(ctx context.Context, method, path string, body []byte) (int, []byte, error)
 
+// ghRESTConfig customizes the go-gh REST client (used by tests to inject a
+// mock HTTP transport and/or httptest.Server baseURL).
+type ghRESTConfig struct {
+	BaseURL   string
+	AuthToken string
+	Transport http.RoundTripper
+	Headers   map[string]string
+}
+
 type ghClient struct {
-	host string
-	repo gitcli.Remote
-	call ghCall
+	host    string
+	repo    gitcli.Remote
+	call    ghCall
+	restCfg *ghRESTConfig
+
+	restOnce sync.Once
+	rest     *api.RESTClient
+	baseURL  string
+	restErr  error
 }
 
 // GHError is an error answer from GitHub.
@@ -146,51 +172,7 @@ type ghFile struct {
 	Deletions int    `json:"deletions"`
 }
 
-func (c *ghClient) do(ctx context.Context, method, path string, in, out any) error {
-	var body []byte
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
-		body = b
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	status, b, err := c.call(ctx, method, path, body)
-	if err != nil {
-		return err
-	}
-	if status >= 300 {
-		var e struct {
-			Message string `json:"message"`
-			Errors  []struct {
-				Message string `json:"message"`
-				Field   string `json:"field"`
-				Code    string `json:"code"`
-			} `json:"errors"`
-		}
-		_ = json.Unmarshal(b, &e)
-		msg := e.Message
-		for _, x := range e.Errors {
-			if x.Message != "" {
-				msg += "; " + x.Message
-			} else if x.Field != "" {
-				msg += "; " + x.Field + " " + x.Code
-			}
-		}
-		if msg == "" {
-			msg = http.StatusText(status)
-		}
-		return &GHError{Status: status, Msg: msg}
-	}
-	if out != nil && len(b) > 0 {
-		return json.Unmarshal(b, out)
-	}
-	return nil
-}
-
-// ErrNoGH: the GitHub CLI is not installed on this machine.
+// ErrNoGH: the GitHub CLI is not installed on this machine (and no token env is set).
 var ErrNoGH = errors.New("the GitHub CLI (gh) is not installed: install it (https://cli.github.com) and run gh auth login")
 
 // ghLoginError: gh is not signed in to the host.
@@ -200,101 +182,277 @@ func (e *ghLoginError) Error() string {
 	return fmt.Sprintf("gh is not signed in to %s: run gh auth login --hostname %s", e.host, e.host)
 }
 
-// ghCLI is the transport through the local gh: gh api --include, the
-// status line and headers read off the top of its output.
-func ghCLI(host string) ghCall {
-	return func(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
-		bin, err := exec.LookPath("gh")
-		if err != nil {
-			return 0, nil, ErrNoGH
-		}
-		args := []string{"api", "--hostname", host, "--method", method, "--include",
-			"-H", "Accept: application/vnd.github+json", "-H", "X-GitHub-Api-Version: 2022-11-28", strings.TrimPrefix(path, "/")}
-		if body != nil {
-			args = append(args, "--input", "-")
-		}
-		cmd := exec.CommandContext(ctx, bin, args...)
-		// its own login and config; the proxy Crewbase is set to (Settings › 网络代理)
-		cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
-		cmd.Env = append(cmd.Env, netproxy.Env()...)
-		if body != nil {
-			cmd.Stdin = bytes.NewReader(body)
-		}
-		var stdout, stderr bytes.Buffer
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		runErr := cmd.Run()
-		status, rest, ok := parseIncluded(stdout.Bytes())
-		if !ok {
-			msg := strings.TrimSpace(stderr.String())
-			if strings.Contains(msg, "gh auth login") || strings.Contains(msg, "not logged") || strings.Contains(msg, "authentication") {
-				return 0, nil, &ghLoginError{host: host}
-			}
-			if ctx.Err() != nil {
-				return 0, nil, ctx.Err()
-			}
-			if msg == "" && runErr != nil {
-				msg = runErr.Error()
-			}
-			return 0, nil, fmt.Errorf("gh api: %s", msg)
-		}
-		return status, rest, nil
+func hasGHBinary() bool {
+	if p := strings.TrimSpace(os.Getenv("GH_PATH")); p != "" {
+		_, err := os.Stat(p)
+		return err == nil
 	}
+	_, err := exec.LookPath("gh")
+	return err == nil
 }
 
-// parseIncluded splits gh api --include output: "HTTP/2.0 404 Not Found",
-// headers, a blank line, the body.
-func parseIncluded(out []byte) (int, []byte, bool) {
-	r := bufio.NewReader(bytes.NewReader(out))
-	line, err := r.ReadString('\n')
-	if err != nil && line == "" {
-		return 0, nil, false
+func (c *ghClient) ensureREST() (*api.RESTClient, error) {
+	c.restOnce.Do(func() {
+		host := c.host
+		if host == "" {
+			host = "github.com"
+		}
+		headers := map[string]string{
+			"Accept":               "application/vnd.github+json",
+			"X-GitHub-Api-Version": "2022-11-28",
+		}
+		opts := api.ClientOptions{
+			Host:         host,
+			Timeout:      30 * time.Second,
+			Headers:      headers,
+			LogIgnoreEnv: true,
+		}
+		if c.restCfg != nil {
+			c.baseURL = strings.TrimRight(c.restCfg.BaseURL, "/")
+			opts.AuthToken = c.restCfg.AuthToken
+			opts.Transport = c.restCfg.Transport
+			for k, v := range c.restCfg.Headers {
+				headers[k] = v
+			}
+			// When tests point BaseURL at an httptest server (127.0.0.1), set
+			// Host to match so go-gh's domain guard attaches Authorization.
+			if c.baseURL != "" {
+				if u, err := url.Parse(c.baseURL); err == nil && u.Hostname() != "" {
+					opts.Host = u.Hostname()
+				}
+			}
+		} else {
+			tok, _ := auth.TokenForHost(host)
+			if tok == "" {
+				if !hasGHBinary() {
+					c.restErr = ErrNoGH
+					return
+				}
+				c.restErr = &ghLoginError{host: host}
+				return
+			}
+			opts.AuthToken = tok
+		}
+		c.rest, c.restErr = api.NewRESTClient(opts)
+	})
+	return c.rest, c.restErr
+}
+
+func (c *ghClient) doRaw(ctx context.Context, method, path string, body []byte) ([]byte, string, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	if c.call != nil {
+		status, b, err := c.call(ctx, method, path, body)
+		if err != nil {
+			return nil, "", "", err
+		}
+		if status >= 300 {
+			return nil, "", "", parseGHErrorBody(status, b)
+		}
+		return b, path, "", nil
 	}
-	f := strings.Fields(line)
-	if len(f) < 2 || !strings.HasPrefix(f[0], "HTTP/") {
-		return 0, nil, false
-	}
-	status, err := strconv.Atoi(f[1])
+
+	rc, err := c.ensureREST()
 	if err != nil {
-		return 0, nil, false
+		return nil, "", "", err
 	}
-	for {
-		h, err := r.ReadString('\n')
-		if strings.TrimSpace(h) == "" || err != nil {
+
+	endpoint := path
+	if !strings.HasPrefix(path, "http://") && !strings.HasPrefix(path, "https://") {
+		trimmed := strings.TrimPrefix(path, "/")
+		if c.baseURL != "" {
+			endpoint = c.baseURL + "/" + trimmed
+		} else {
+			endpoint = trimmed
+		}
+	}
+
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	resp, err := rc.RequestWithContext(ctx, method, endpoint, rd)
+	if err != nil {
+		var he *api.HTTPError
+		if errors.As(err, &he) {
+			return nil, "", "", ghErrorFromAPI(he)
+		}
+		return nil, "", "", err
+	}
+	defer resp.Body.Close()
+
+	b, err := io.ReadAll(io.LimitReader(resp.Body, ghMaxResponseBytes))
+	if err != nil {
+		return nil, "", "", err
+	}
+	reqURL := ""
+	if resp.Request != nil && resp.Request.URL != nil {
+		reqURL = resp.Request.URL.String()
+	}
+	next := nextPageLink(resp.Header.Get("Link"), resp.Request.URL)
+	return b, reqURL, next, nil
+}
+
+func (c *ghClient) do(ctx context.Context, method, path string, in, out any) error {
+	var body []byte
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = b
+	}
+	b, _, _, err := c.doRaw(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	if out != nil && len(b) > 0 {
+		return json.Unmarshal(b, out)
+	}
+	return nil
+}
+
+func ghDoPaginated[T any](ctx context.Context, c *ghClient, path string) ([]T, error) {
+	var all []T
+	seen := map[string]bool{}
+	cur := path
+	for page := 0; page < ghMaxPages && cur != ""; page++ {
+		if seen[cur] {
 			break
 		}
+		seen[cur] = true
+		b, resolvedURL, next, err := c.doRaw(ctx, http.MethodGet, cur, nil)
+		if err != nil {
+			return nil, err
+		}
+		if resolvedURL != "" {
+			seen[resolvedURL] = true
+		}
+		if len(b) > 0 {
+			var items []T
+			if err := json.Unmarshal(b, &items); err != nil {
+				return nil, err
+			}
+			all = append(all, items...)
+		}
+		cur = next
 	}
-	rest, _ := io.ReadAll(r)
-	return status, rest, true
+	return all, nil
 }
 
-// ghReach is whether the local gh can reach a host: "ok", "missing" (not
-// installed) or "login" (not signed in to it).
-func ghReach(ctx context.Context, host string) string {
+func ghErrorFromAPI(he *api.HTTPError) *GHError {
+	msg := strings.TrimSpace(he.Message)
+	if msg != "" {
+		parts := strings.Split(msg, "\n")
+		cleaned := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if p = strings.TrimSpace(p); p != "" {
+				cleaned = append(cleaned, p)
+			}
+		}
+		msg = strings.Join(cleaned, "; ")
+	}
+	if msg == "" {
+		msg = http.StatusText(he.StatusCode)
+	}
+	return &GHError{Status: he.StatusCode, Msg: msg}
+}
+
+func parseGHErrorBody(status int, b []byte) *GHError {
+	var e struct {
+		Message string `json:"message"`
+		Errors  []struct {
+			Message string `json:"message"`
+			Field   string `json:"field"`
+			Code    string `json:"code"`
+		} `json:"errors"`
+	}
+	_ = json.Unmarshal(b, &e)
+	msg := e.Message
+	for _, x := range e.Errors {
+		if x.Message != "" {
+			msg += "; " + x.Message
+		} else if x.Field != "" {
+			msg += "; " + x.Field + " " + x.Code
+		}
+	}
+	if msg == "" {
+		msg = http.StatusText(status)
+	}
+	return &GHError{Status: status, Msg: msg}
+}
+
+// nextPageLink extracts the RFC 8288 rel="next" URL from a GitHub Link header,
+// rejecting cross-origin links so tokens/requests stay on the same host.
+func nextPageLink(header string, reqURL *url.URL) string {
+	if header == "" || reqURL == nil {
+		return ""
+	}
+	for _, part := range strings.Split(header, ",") {
+		segs := strings.Split(strings.TrimSpace(part), ";")
+		if len(segs) < 2 {
+			continue
+		}
+		isNext := false
+		for _, attr := range segs[1:] {
+			a := strings.TrimSpace(attr)
+			if a == `rel="next"` || a == "rel=next" {
+				isNext = true
+				break
+			}
+		}
+		if !isNext {
+			continue
+		}
+		raw := strings.TrimSpace(segs[0])
+		if !strings.HasPrefix(raw, "<") || !strings.HasSuffix(raw, ">") {
+			continue
+		}
+		raw = raw[1 : len(raw)-1]
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		if !strings.EqualFold(u.Scheme, reqURL.Scheme) || !strings.EqualFold(u.Host, reqURL.Host) {
+			continue
+		}
+		return u.String()
+	}
+	return ""
+}
+
+// ghReach reports whether local gh / go-gh auth can reach a host:
+// "ok", "missing" (gh not installed and no token env), or "login" (not signed in).
+func ghReach(_ context.Context, host string) string {
 	ghStatusCache.Lock()
 	if e, ok := ghStatusCache.m[host]; ok && time.Since(e.at) < time.Minute {
 		ghStatusCache.Unlock()
 		return e.st
 	}
 	ghStatusCache.Unlock()
-	st := "ok"
-	if bin, err := exec.LookPath("gh"); err != nil {
-		st = "missing"
-	} else {
-		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(cctx, bin, "auth", "status", "--hostname", host)
-		cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "NO_COLOR=1")
-		if err := cmd.Run(); err != nil {
-			st = "login"
+
+	v, _, _ := ghReachFlight.Do(host, func() (any, error) {
+		st := probeGHReach(host)
+		ghStatusCache.Lock()
+		if ghStatusCache.m == nil {
+			ghStatusCache.m = map[string]ghStatusEntry{}
 		}
+		ghStatusCache.m[host] = ghStatusEntry{st: st, at: time.Now()}
+		ghStatusCache.Unlock()
+		return st, nil
+	})
+	return v.(string)
+}
+
+func probeGHReach(host string) string {
+	if tok, _ := auth.TokenForHost(host); tok != "" {
+		return "ok"
 	}
-	ghStatusCache.Lock()
-	if ghStatusCache.m == nil {
-		ghStatusCache.m = map[string]ghStatusEntry{}
+	if !hasGHBinary() {
+		return "missing"
 	}
-	ghStatusCache.m[host] = ghStatusEntry{st: st, at: time.Now()}
-	ghStatusCache.Unlock()
-	return st
+	return "login"
 }
 
 type ghStatusEntry struct {
@@ -306,6 +464,8 @@ var ghStatusCache struct {
 	sync.Mutex
 	m map[string]ghStatusEntry
 }
+
+var ghReachFlight singleflight.Group
 
 func (c *ghClient) repoPath() string {
 	return "/repos/" + url.PathEscape(c.repo.Owner) + "/" + url.PathEscape(c.repo.Repo)
@@ -370,9 +530,7 @@ func (c *ghClient) getPRMergeable(ctx context.Context, n int, tries int, wait ti
 }
 
 func (c *ghClient) prFiles(ctx context.Context, n int) ([]ghFile, error) {
-	var out []ghFile
-	err := c.do(ctx, "GET", fmt.Sprintf("%s/pulls/%d/files?per_page=100", c.repoPath(), n), nil, &out)
-	return out, err
+	return ghDoPaginated[ghFile](ctx, c, fmt.Sprintf("%s/pulls/%d/files?per_page=100", c.repoPath(), n))
 }
 
 func (c *ghClient) createPR(ctx context.Context, title, head, base, body string, draft bool) (ghPR, error) {
@@ -392,15 +550,11 @@ func (c *ghClient) updatePR(ctx context.Context, n int, title, body string) (ghP
 }
 
 func (c *ghClient) reviews(ctx context.Context, n int) ([]ghReview, error) {
-	var out []ghReview
-	err := c.do(ctx, "GET", fmt.Sprintf("%s/pulls/%d/reviews?per_page=100", c.repoPath(), n), nil, &out)
-	return out, err
+	return ghDoPaginated[ghReview](ctx, c, fmt.Sprintf("%s/pulls/%d/reviews?per_page=100", c.repoPath(), n))
 }
 
 func (c *ghClient) reviewComments(ctx context.Context, n int) ([]ghReviewComment, error) {
-	var out []ghReviewComment
-	err := c.do(ctx, "GET", fmt.Sprintf("%s/pulls/%d/comments?per_page=100", c.repoPath(), n), nil, &out)
-	return out, err
+	return ghDoPaginated[ghReviewComment](ctx, c, fmt.Sprintf("%s/pulls/%d/comments?per_page=100", c.repoPath(), n))
 }
 
 type ghReviewIn struct {
@@ -432,9 +586,7 @@ func (c *ghClient) checkRuns(ctx context.Context, sha string) ([]ghCheckRun, err
 }
 
 func (c *ghClient) annotations(ctx context.Context, id int64) ([]ghAnnotation, error) {
-	var out []ghAnnotation
-	err := c.do(ctx, "GET", c.repoPath()+"/check-runs/"+strconv.FormatInt(id, 10)+"/annotations?per_page=50", nil, &out)
-	return out, err
+	return ghDoPaginated[ghAnnotation](ctx, c, c.repoPath()+"/check-runs/"+strconv.FormatInt(id, 10)+"/annotations?per_page=50")
 }
 
 func (c *ghClient) statuses(ctx context.Context, sha string) (string, []ghStatus, error) {
@@ -511,7 +663,7 @@ func (s *Service) reach(ctx context.Context, host string) string {
 }
 
 // github is the GitHub client for the repository dir lies in (its origin),
-// through the local gh.
+// backed by GitHub's official go-gh/v2 REST client.
 func (s *Service) github(ctx context.Context, dir string) (*ghClient, error) {
 	g, err := s.vcs()
 	if err != nil {
@@ -528,8 +680,8 @@ func (s *Service) github(ctx context.Context, dir string) (*ghClient, error) {
 	c := &ghClient{host: rm.Host, repo: rm}
 	if s.ghCallFor != nil {
 		c.call = s.ghCallFor(rm.Host)
-	} else {
-		c.call = ghCLI(rm.Host)
+	} else if s.ghRESTFor != nil {
+		c.restCfg = s.ghRESTFor(rm.Host)
 	}
 	return c, nil
 }

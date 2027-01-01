@@ -30,7 +30,7 @@ func esAnswering(t *testing.T, status int, body string) ResolvedConn {
 // The lower bound must not be passed on as the number of matches.
 func TestESLowerBoundTotalIsNotACount(t *testing.T) {
 	conn := esAnswering(t, 200, `{"hits":{"total":{"value":10000,"relation":"gte"},"hits":[]}}`)
-	res, err := queryElasticsearch(context.Background(), conn, QueryRequest{Index: "orders", Query: `{"query":{"match_all":{}},"size":0}`})
+	res, err := queryElasticsearch(context.Background(), nil, conn, QueryRequest{Index: "orders", Query: `{"query":{"match_all":{}},"size":0}`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestESLowerBoundTotalIsNotACount(t *testing.T) {
 	}
 	// an exact total needs no remark
 	conn = esAnswering(t, 200, `{"hits":{"total":{"value":42,"relation":"eq"},"hits":[]}}`)
-	res, err = queryElasticsearch(context.Background(), conn, QueryRequest{Index: "orders", Query: `{"query":{"match_all":{}},"size":0}`})
+	res, err = queryElasticsearch(context.Background(), nil, conn, QueryRequest{Index: "orders", Query: `{"query":{"match_all":{}},"size":0}`})
 	if err != nil || res.TotalHits != 42 || len(res.Warnings) != 0 {
 		t.Fatalf("exact total: %+v %v", res, err)
 	}
@@ -49,7 +49,7 @@ func TestESLowerBoundTotalIsNotACount(t *testing.T) {
 // in the buckets left out must be mentioned, or the rows read as the whole.
 func TestESTermsBucketsLeftOutAreReported(t *testing.T) {
 	conn := esAnswering(t, 200, `{"hits":{"total":{"value":900,"relation":"eq"},"hits":[]},"aggregations":{"by_city":{"doc_count_error_upper_bound":0,"sum_other_doc_count":350,"buckets":[{"key":"杭州","doc_count":300},{"key":"上海","doc_count":250}]}}}`)
-	res, err := queryElasticsearch(context.Background(), conn, QueryRequest{Index: "orders", Query: `{"size":0,"aggs":{"by_city":{"terms":{"field":"city.keyword","size":2}}}}`})
+	res, err := queryElasticsearch(context.Background(), nil, conn, QueryRequest{Index: "orders", Query: `{"size":0,"aggs":{"by_city":{"terms":{"field":"city.keyword","size":2}}}}`})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestESTermsBucketsLeftOutAreReported(t *testing.T) {
 		t.Fatalf("rows %d truncated %v warnings %v", res.RowCount, res.Truncated, res.Warnings)
 	}
 	conn = esAnswering(t, 200, `{"hits":{"total":{"value":550,"relation":"eq"},"hits":[]},"aggregations":{"by_city":{"sum_other_doc_count":0,"buckets":[{"key":"杭州","doc_count":300},{"key":"上海","doc_count":250}]}}}`)
-	res, err = queryElasticsearch(context.Background(), conn, QueryRequest{Index: "orders", Query: `{"size":0,"aggs":{"by_city":{"terms":{"field":"city.keyword"}}}}`})
+	res, err = queryElasticsearch(context.Background(), nil, conn, QueryRequest{Index: "orders", Query: `{"size":0,"aggs":{"by_city":{"terms":{"field":"city.keyword"}}}}`})
 	if err != nil || res.Truncated || len(res.Warnings) != 0 {
 		t.Fatalf("all buckets returned: %+v %v", res, err)
 	}
@@ -68,12 +68,12 @@ func TestESTermsBucketsLeftOutAreReported(t *testing.T) {
 func TestESTextFieldAggregationPointsToKeyword(t *testing.T) {
 	const fielddata = `{"error":{"root_cause":[{"type":"illegal_argument_exception","reason":"Text fields are not optimised for operations that require per-document field data like aggregations and sorting, so these operations are disabled by default. Please use a keyword field instead. Alternatively, set fielddata=true on [%s] in order to load field data by uninverting the inverted index. Note that this can use significant memory."}],"type":"search_phase_execution_exception","reason":"all shards failed"},"status":400}`
 	conn := esAnswering(t, 400, strings.Replace(fielddata, "%s", "city", 1))
-	_, err := queryElasticsearch(context.Background(), conn, QueryRequest{Index: "orders", Query: `{"size":0,"aggs":{"c":{"terms":{"field":"city"}}}}`})
+	_, err := queryElasticsearch(context.Background(), nil, conn, QueryRequest{Index: "orders", Query: `{"size":0,"aggs":{"c":{"terms":{"field":"city"}}}}`})
 	if err == nil || !strings.Contains(err.Error(), "fielddata=true on [city]") || !strings.Contains(err.Error(), `use "city.keyword" instead of "city"`) {
 		t.Fatalf("error: %v", err)
 	}
 	conn = esAnswering(t, 400, strings.Replace(fielddata, "%s", "note", 1))
-	_, err = queryElasticsearch(context.Background(), conn, QueryRequest{Index: "orders", Query: `{"size":0,"aggs":{"c":{"terms":{"field":"note"}}}}`})
+	_, err = queryElasticsearch(context.Background(), nil, conn, QueryRequest{Index: "orders", Query: `{"size":0,"aggs":{"c":{"terms":{"field":"note"}}}}`})
 	if err == nil || !strings.Contains(err.Error(), `"note" has no keyword subfield`) || strings.Contains(err.Error(), "note.keyword") {
 		t.Fatalf("error: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestESTextFieldAggregationPointsToKeyword(t *testing.T) {
 
 func TestESMissingIndexPointsToTheCatalog(t *testing.T) {
 	conn := esAnswering(t, 404, `{"error":{"root_cause":[{"type":"index_not_found_exception","reason":"no such index [order]"}],"type":"index_not_found_exception","reason":"no such index [order]"},"status":404}`)
-	_, err := queryElasticsearch(context.Background(), conn, QueryRequest{Index: "order", Query: `{"size":1}`})
+	_, err := queryElasticsearch(context.Background(), nil, conn, QueryRequest{Index: "order", Query: `{"size":1}`})
 	if err == nil || !strings.Contains(err.Error(), "no such index [order]") || !strings.Contains(err.Error(), "ds_list_targets") {
 		t.Fatalf("error: %v", err)
 	}

@@ -11,10 +11,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	sls "github.com/aliyun/aliyun-log-go-sdk"
+	"golang.org/x/sync/errgroup"
 )
 
 // slsEndpoint builds the scheme + host for an Alibaba Cloud SLS project.
@@ -134,18 +134,16 @@ func syncAliyunSLSSchema(ctx context.Context, conn ResolvedConn) (*SchemaSnapsho
 	// project with ~80 logstores used up the whole sync timeout and the
 	// rest silently lost their indexed fields.
 	tables := make([]TableSchema, len(stores))
-	sem := make(chan struct{}, slsIndexConcurrency)
-	var wg sync.WaitGroup
+	var g errgroup.Group
+	g.SetLimit(slsIndexConcurrency)
 	for i, ls := range stores {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func() {
-			defer func() { <-sem; wg.Done() }()
+		g.Go(func() error {
 			cols, _ := client.indexCols(ls)
 			tables[i] = TableSchema{Name: ls, Kind: "logstore", Columns: cols}
-		}()
+			return nil
+		})
 	}
-	wg.Wait()
+	_ = g.Wait()
 	return &SchemaSnapshot{
 		DatasourceID: conn.Config.ID,
 		SyncedAt:     time.Now().UTC().Format(time.RFC3339),

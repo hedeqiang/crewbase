@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -29,6 +30,7 @@ const (
 type sqlOpenSpec struct {
 	driver DriverKind
 	dsn    string
+	chOpts *clickhouse.Options
 	key    string
 }
 
@@ -49,6 +51,13 @@ func buildSQLOpenSpec(ctx context.Context, conn ResolvedConn) (sqlOpenSpec, erro
 			return spec, err
 		}
 		spec.dsn = dsn
+	case DriverClickHouse:
+		opts, fp, err := buildClickHouseOptions(conn)
+		if err != nil {
+			return spec, err
+		}
+		spec.chOpts = opts
+		spec.dsn = fp
 	case DriverSQLite:
 		dbPath, err := resolveSQLitePath(ctx, conn)
 		if err != nil {
@@ -96,6 +105,10 @@ func (s sqlOpenSpec) open() (*sql.DB, error) {
 			return nil, err
 		}
 		db = sql.OpenDB(stdlib.GetConnector(*pc, stdlib.OptionResetSession(resetPGSession)))
+		db.SetMaxOpenConns(4)
+		db.SetMaxIdleConns(2)
+	case DriverClickHouse:
+		db = clickhouse.OpenDB(s.chOpts)
 		db.SetMaxOpenConns(4)
 		db.SetMaxIdleConns(2)
 	case DriverSQLite:

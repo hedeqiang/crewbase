@@ -49,11 +49,13 @@ func (f *fakeGitHub) handler(t *testing.T) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if r.Header.Get("Authorization") != "Bearer gh-test-token" {
+		if auth := r.Header.Get("Authorization"); auth != "Bearer gh-test-token" && auth != "token gh-test-token" {
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(401)
 			_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
 		p := strings.TrimPrefix(r.URL.Path, "/repos/acme/api")
 		send := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 		var body map[string]any
@@ -200,8 +202,14 @@ func setupPR(t *testing.T) *prRig {
 	gh.prs[7] = fork
 	srv := httptest.NewServer(gh.handler(t))
 	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
-	// the local gh, swapped for the fake GitHub (signed in to its host only)
-	r.s.ghCallFor = func(string) ghCall { return fakeCall(srv.URL) }
+	// the local gh, routed through real go-gh RESTClient to the fake GitHub server
+	r.s.ghRESTFor = func(string) *ghRESTConfig {
+		return &ghRESTConfig{
+			BaseURL:   srv.URL,
+			AuthToken: "gh-test-token",
+			Transport: srv.Client().Transport,
+		}
+	}
 	r.s.ghReachFor = func(host string) string {
 		if host == "127.0.0.1" {
 			return "ok"

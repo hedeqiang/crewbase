@@ -11,19 +11,19 @@ importers:
   .:
     dependencies:
       '@lobehub/icons-static-svg':
-        specifier: ^1.107.0
+        specifier: 1.107.0
         version: 1.107.0
       '@mermaid-js/layout-elk':
         specifier: 13.0.0
         version: 13.0.0(@mermaid-js/core@13.0.0)
       '@xterm/addon-fit':
-        specifier: ^0.11.0
+        specifier: 0.11.0
         version: 0.11.0
       '@xterm/addon-web-links':
-        specifier: ^0.12.0
+        specifier: 0.12.0
         version: 0.12.0
       '@xterm/xterm':
-        specifier: ^6.0.0
+        specifier: 6.0.0
         version: 6.0.0
       dompurify:
         specifier: 3.5.2
@@ -35,7 +35,7 @@ importers:
         specifier: 0.19.1
         version: 0.19.1
       lucide-react:
-        specifier: ^1.94.0
+        specifier: 1.94.0
         version: 1.94.0(@types/react@19.3.4)(react@19.3.1)
       mermaid:
         specifier: 13.0.0
@@ -44,13 +44,13 @@ importers:
         specifier: 6.5.438
         version: 6.5.438
       qrcode-generator:
-        specifier: ^2.0.4
+        specifier: 2.0.4
         version: 2.0.4
       react:
-        specifier: ^19.3.1
+        specifier: 19.3.1
         version: 19.3.1
       react-dom:
-        specifier: ^19.3.1
+        specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
       three:
         specifier: 0.180.0
@@ -63,16 +63,16 @@ importers:
         specifier: 0.0.14
         version: 0.0.14
       '@types/react':
-        specifier: ^19.3.4
+        specifier: 19.3.4
         version: 19.3.4
       '@types/react-dom':
-        specifier: ^19.3.0
+        specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.4)
       '@types/three':
         specifier: 0.180.0
         version: 0.180.0
       '@vitejs/plugin-react':
-        specifier: ^6.3.1
+        specifier: 6.3.1
         version: 6.3.1(vite@8.4.4)
       eslint:
         specifier: 10.17.0
@@ -84,13 +84,13 @@ importers:
         specifier: 5.41.0
         version: 5.41.0
       typescript:
-        specifier: ^7.1.2
+        specifier: 7.1.2
         version: 7.1.2
       typescript-eslint:
         specifier: 8.76.0
         version: 8.76.0(eslint@10.17.0)
       vite:
-        specifier: ^8.4.4
+        specifier: 8.4.4
         version: 8.4.4
 
 packages:

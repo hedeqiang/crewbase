@@ -3,7 +3,6 @@ package datasources
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 )
@@ -41,14 +40,14 @@ func (r catalogReader) read(ctx context.Context, k catalogKey) catalogData {
 		}
 		return catalogData{TargetOptions: opts}
 	case "aliases":
-		return catalogAliases(ctx, conn)
+		return catalogAliases(ctx, r.svc.es, conn)
 	default:
 		return r.sqlCatalog(ctx, k, conn)
 	}
 }
 
-func catalogAliases(ctx context.Context, conn ResolvedConn) catalogData {
-	body, status, err := esDo(ctx, conn, http.MethodGet, "/_cat/aliases?format=json&h=alias,index", nil)
+func catalogAliases(ctx context.Context, clients *esClientCache, conn ResolvedConn) catalogData {
+	body, status, err := esDo(ctx, clients, conn, http.MethodGet, "/_cat/aliases?format=json&h=alias,index", nil)
 	if status == http.StatusForbidden {
 		return catalogData{TargetOptions: TargetOptions{Issue: "denied"}}
 	}
@@ -122,28 +121,33 @@ func (r catalogReader) sqlCatalog(ctx context.Context, k catalogKey, conn Resolv
 		}
 		tbl.Columns = append(tbl.Columns, ColumnSchema{Name: col, PrimaryKey: primary, Type: typ, Comment: description})
 	}
-	if cfg.Driver == DriverClickHouse {
-		res, err := chDoJSON(ctx, r.svc.chs, conn, chCatalog)
-		if err != nil {
-			return catalogFailure()
-		}
-		for i, row := range res.Data {
-			if i == 20000 {
-				d.Issue = "partial"
-				break
-			}
-			if len(row) != 6 {
-				return catalogFailure()
-			}
-			add(fmt.Sprint(row[0]), fmt.Sprint(row[1]), fmt.Sprint(row[2]), fmt.Sprint(row[3]), fmt.Sprint(row[4]), fmt.Sprint(row[5]), false)
-		}
-		return d
-	}
 	db, release, err := r.svc.pools.acquire(ctx, conn)
 	if err != nil {
 		return catalogFailure()
 	}
 	defer release()
+	if cfg.Driver == DriverClickHouse {
+		rows, err := db.QueryContext(ctx, chCatalog)
+		if err != nil {
+			return catalogFailure()
+		}
+		defer rows.Close()
+		for n := 0; rows.Next(); n++ {
+			if n == 20000 {
+				d.Issue = "partial"
+				break
+			}
+			var name, kind, comment, col, typ, desc any
+			if rows.Scan(&name, &kind, &comment, &col, &typ, &desc) != nil {
+				return catalogFailure()
+			}
+			add(chAnyString(name), chAnyString(kind), chAnyString(comment), chAnyString(col), chAnyString(typ), chAnyString(desc), false)
+		}
+		if rows.Err() != nil {
+			return catalogFailure()
+		}
+		return d
+	}
 	query := mysqlCatalog
 	var args []any
 	switch cfg.Driver {
