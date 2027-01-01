@@ -33,13 +33,9 @@ type ReviewScope struct {
 }
 
 var ReviewRejected = kernel.NewEmit[ReviewRequest]("agent/review-rejected")
+var ReviewUnavailable = kernel.NewEmit[ReviewRequest]("agent/review-unavailable")
 var BeforeReview = kernel.NewBail[ReviewRequest, ReviewScope]("agent/before-review")
 
-// Match only direct, unambiguous write destinations. Open-ended requests,
-// alternative delivery methods and corrections are evaluated by the reviewer.
-var destination = regexp.MustCompile("(?i)(?:写入|写到|写进|保存为|保存到|输出到|生成文件|创建文件|新建文件|\\b(?:write(?: to)?|save (?:as|to)|create(?: file)?)\\s+)\\s*[\"`'“]?([a-z0-9_./-]+\\.[a-z0-9]{1,10})")
-var discussion = regexp.MustCompile(`(?i)不要|不用|无需|请勿|先别|禁止|如何|怎样|怎么|只.{0,3}(讨论|分析|解释|计划)|\b(how (do|would|can|to)|do not|don't|never|example|explain|instead of|plan only)\b`)
-var actionRequest = regexp.MustCompile(`(?i)写入|写到|写进|保存到|保存为|新建|创建|删除|更改|修改|修复|重构|核对|核验|运行|执行|发给|发送|部署|发布到|导出|汇总|调研|排查|\b(create|save|write to|edit|modify|delete|run|verify|fix|refactor|investigate|deploy|send|export|reconcile|implement|build)\b`)
 var actionClaim = regexp.MustCompile(`(?i)已.{0,6}(写入|写进|写到|保存|创建文件|删除文件|修改文件|执行命令|运行测试|发送|部署|导出)|测试通过|\b(i (ran|wrote to|sent|created the file|updated the file|deleted|deployed)|tests? passed|saved to|file created)\b`)
 var numericOnly = regexp.MustCompile(`(?i)只写数字|只包含数字|只保留数字|\b(?:digits only|only digits)\b`)
 var scalar = regexp.MustCompile(`^-?[0-9]+(?:\.[0-9]+)?$`)
@@ -314,46 +310,34 @@ func (l *loop) assess(ctx context.Context, ag *agent.Agent, ss *session.Session,
 	if gap == "" {
 		gap = a.checkWrites(ag.Workspace())
 	}
-	// A clear destination requires evidence even when the agent skips every tool.
-	// For shell / delegated work, evaluate observations rather than synthesizing
-	// a write_file receipt. Respect amended requests and plan-only instructions.
-	if gap == "" && !a.indirect && in.Remote == "" && !discussion.MatchString(a.Request) && len(updates) == 0 {
-		for _, match := range destination.FindAllStringSubmatch(a.Request, 16) {
-			name := filepath.Clean(match[1])
-			if !filepath.IsLocal(name) {
-				continue
-			}
-			x := checkEvidence(agent.Input{Deliverables: []string{"file:" + name}}, a.Answer, events, ag.Workspace(), nil, changed...)
-			if !x.Passed {
-				gap = "artifact"
-				break
-			}
-			for _, ref := range x.Evidence {
-				if !slices.Contains(v.Evidence, ref) {
-					v.Evidence = append(v.Evidence, ref)
-				}
-			}
-		}
-	}
-	needs := a.action || a.goal || a.Plan != "" || len(a.Observations) >= 2 || actionClaim.MatchString(a.Answer) ||
-		actionRequest.MatchString(a.Request) && !discussion.MatchString(a.Request) || len(workingPlan(in)) > 0
-	for _, update := range updates {
-		needs = needs || actionRequest.MatchString(update)
-	}
+	// Only run synchronous ModelReview for turns backed by an explicit
+	// delivery contract (goal_complete, BeforeReview objective, or explicit
+	// acceptanceCriteria / deliverables). Ordinary conversations and
+	// investigations are not intercepted.
+	needs := a.goal || scope.Objective != "" || len(in.AcceptanceCriteria)+len(in.Deliverables) > 0
 	external := in.Model == nil && (in.LocalAgent != "" || ag.Spec().LocalAgent != "")
 	if gap == "" && needs && l.cfg.ModelReview && a.model.Provider != "" && !external {
 		var refs []string
 		gap, refs = l.review(ctx, in, a)
-		v.Reviewed = gap == ""
-		if len(in.AcceptanceCriteria)+len(in.Deliverables) > 0 && len(v.Evidence) > 0 {
-			refs = nil
-		}
-		if v.Reviewed && len(refs) == 0 && len(v.Evidence) == 0 {
-			refs = []string{"review:answer"}
-		}
-		for _, ref := range refs {
-			if !slices.Contains(v.Evidence, ref) {
-				v.Evidence = append(v.Evidence, ref)
+		if gap == "unavailable" {
+			if ctx.Err() == nil {
+				l.c.Log().Warn("model review unavailable; allowing turn to complete",
+					"agent", ag.ID(), "session", ss.ID(), "input", in.ID, "model", a.model.String())
+				ReviewUnavailable.Emit(kernel.For(l.c, ag.ID()), ReviewRequest{Agent: ag, Session: ss})
+			}
+			gap = ""
+		} else {
+			v.Reviewed = gap == ""
+			if len(in.AcceptanceCriteria)+len(in.Deliverables) > 0 && len(v.Evidence) > 0 {
+				refs = nil
+			}
+			if v.Reviewed && len(refs) == 0 && len(v.Evidence) == 0 {
+				refs = []string{"review:answer"}
+			}
+			for _, ref := range refs {
+				if !slices.Contains(v.Evidence, ref) {
+					v.Evidence = append(v.Evidence, ref)
+				}
 			}
 		}
 	}

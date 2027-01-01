@@ -203,8 +203,16 @@ func (l *loop) planToolsWith(a *agent.Agent, ss *session.Session, ad llm.Adapter
 				promoted[n] = true
 			}
 		}
+		if cfg.Mode == tools.DeferAuto && ps.ui != 0 {
+			for _, t := range deferred {
+				if !promoted[t.Name] && ps.ui.includes(t) {
+					out = append(out, t.Schema())
+					promoted[t.Name] = true
+				}
+			}
+		}
 		for _, t := range deferred {
-			if !promoted[t.Name] && !(cfg.Mode == tools.DeferAuto && ps.ui.includes(t)) {
+			if !promoted[t.Name] {
 				s := t.Schema()
 				s.Deferred, s.Group = true, tools.GroupOf(t)
 				out = append(out, s)

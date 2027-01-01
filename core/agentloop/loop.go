@@ -50,6 +50,13 @@ type Compactor interface {
 	Compact(ctx context.Context, a *agent.Agent, ss *session.Session, model llm.ModelRef, reason string) error
 }
 
+// CompactorResult is optionally implemented by Compactor services that report
+// whether a compaction event was actually committed (false when skipped, e.g.
+// due to negligible projected savings).
+type CompactorResult interface {
+	CompactWithResult(ctx context.Context, a *agent.Agent, ss *session.Session, model llm.ModelRef, reason string) (bool, error)
+}
+
 // Hydrator loads attachment parts right before a request (the
 // `attachments` service): the bytes for files the adapter takes natively
 // (llm.FileAccepter), extracted text for the rest. Without it, models see
@@ -198,7 +205,9 @@ type TurnEndEvent struct {
 
 // Config of the loop.
 type Config struct {
-	// ModelReview runs an isolated, metered completion check on consequential turns.
+	// ModelReview runs an isolated, metered completion check on turns with an
+	// explicit delivery contract (goal_complete, acceptanceCriteria/deliverables,
+	// or a BeforeReview scope).
 	ModelReview      bool    `json:"modelReview"`
 	MaxSteps         int     `json:"maxSteps"`
 	CompactThreshold float64 `json:"compactThreshold"`
@@ -433,6 +442,7 @@ func (tr *turnRunner) runModelLoop() {
 		}
 	}
 
+	const maxContinuations = 2
 	var verification *Verification
 	var reason string
 	finished := false
@@ -475,7 +485,9 @@ func (tr *turnRunner) runModelLoop() {
 		answer := resp.Message.FinalText()
 		empty := len(calls) == 0 && strings.TrimSpace(answer) == ""
 		progressOnly := empty && strings.TrimSpace(resp.Message.Text()) != ""
-		if reason == llm.StopRefusal || reason == "max_tokens" || empty && (!progressOnly || tr.state.progress >= 2) {
+		canContinue := reason == "max_tokens" && len(calls) == 0 && strings.TrimSpace(answer) != "" &&
+			tr.state.continuations < maxContinuations && tr.steps < l.cfg.MaxSteps
+		if reason == llm.StopRefusal || (reason == "max_tokens" && !canContinue) || empty && (!progressOnly || tr.state.progress >= 2) {
 			te := TurnEnd{Status: "incomplete", Steps: tr.steps, StopReason: reason, Error: "模型未返回正文。"}
 			if reason == llm.StopRefusal {
 				te.Status, te.Error = "refused", "模型拒绝了本次请求。"
@@ -484,6 +496,25 @@ func (tr *turnRunner) runModelLoop() {
 			}
 			tr.finish(te)
 			return
+		}
+		if canContinue {
+			if _, err := ss.Append(session.TypeStepEnd, a.ID(), map[string]int{"step": tr.steps}); err != nil {
+				tr.finish(TurnEnd{Status: "failed", Steps: tr.steps, Error: err.Error()})
+				return
+			}
+			if tr.ctx.Err() != nil || (in.Remote != "" && l.c.Host().Closing()) {
+				tr.finish(TurnEnd{Status: l.stopStatus(tr.parent), Steps: tr.steps})
+				return
+			}
+			tr.state.continuations++
+			if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{
+				Source: "continue",
+				Text:   "Your previous response was cut off at the output token limit. Continue directly from exactly where you stopped without repeating earlier text.",
+			}); err != nil {
+				tr.finish(TurnEnd{Status: "failed", Steps: tr.steps, Error: err.Error()})
+				return
+			}
+			continue
 		}
 		stop := l.runToolCalls(tr.ctx, a, ss, in, calls, ref, &tr.state)
 		if tr.state.recordErr != nil {
@@ -507,7 +538,7 @@ func (tr *turnRunner) runModelLoop() {
 			return
 		}
 		if stop {
-			verification = tr.verifyAnswer(answer)
+			verification = tr.verifyAnswer(currentTurnAnswer(ss, a.ID(), in.ID))
 			if tr.ctx.Err() != nil {
 				tr.finish(TurnEnd{Status: l.stopStatus(tr.parent), Steps: tr.steps})
 				return
@@ -526,6 +557,7 @@ func (tr *turnRunner) runModelLoop() {
 		}
 		if len(calls) > 0 {
 			tr.state.progress = 0
+			tr.state.continuations = 0
 			if note := tr.state.strategy.next(); note != "" && !tr.state.parked {
 				if _, err := ss.Append(session.TypeInject, a.ID(), session.InjectData{Source: "strategy", Text: note}); err != nil {
 					tr.finish(TurnEnd{Status: "failed", Error: err.Error(), Steps: tr.steps})
@@ -550,7 +582,7 @@ func (tr *turnRunner) runModelLoop() {
 		if tr.steps < l.cfg.MaxSteps && l.join(tr.ctx, a, ss, in, &tr.joined, &tr.wanted) > 0 {
 			continue
 		}
-		verification = tr.verifyAnswer(answer)
+		verification = tr.verifyAnswer(currentTurnAnswer(ss, a.ID(), in.ID))
 		if tr.ctx.Err() != nil {
 			tr.finish(TurnEnd{Status: l.stopStatus(tr.parent), Steps: tr.steps})
 			return

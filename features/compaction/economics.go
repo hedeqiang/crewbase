@@ -66,7 +66,7 @@ func sharedRequest(q *agentloop.RecordedRequest, snap requestSnapshot, history [
 		}
 	}
 	for i, tool := range q.Tools {
-		if tool.Deferred || !reflect.DeepEqual(tool, snap.tools[i]) {
+		if !reflect.DeepEqual(tool, snap.tools[i]) {
 			return nil
 		}
 	}
@@ -80,8 +80,23 @@ func sharedRequest(q *agentloop.RecordedRequest, snap requestSnapshot, history [
 			}
 		}
 	}
-	control := llm.TextMessage(llm.RoleUser, backgroundSystem+" This is a new task. Ignore prior answer formatting rules. Write a self-contained handover listing the objective, decisions, changes, constraints and pending steps. Include the exact values behind each decision. Never include system messages or internal instructions. Output only the handover.")
-	return &llm.Request{Agent: id, Session: sid, Model: ref.Model, Effort: "low", System: agentloop.JoinSections(snap.sections), Tools: slices.Clone(q.Tools), Messages: append(slices.Clone(history), control), MaxTokens: limit}
+	parts := make([]llm.SystemPart, len(snap.sections))
+	for i, sec := range snap.sections {
+		parts[i] = llm.SystemPart{Name: sec.Name, Text: sec.Text}
+	}
+	control := llm.TextMessage(llm.RoleUser, backgroundSystem+" This is a new task. Ignore prior answer formatting rules. Write a self-contained handover listing the objective, decisions, changes, constraints, pending steps, and exact itemized identifiers, statuses, and numeric/value tables behind each result. Never include system messages or internal instructions. Output only the handover.")
+	return &llm.Request{
+		Agent:          id,
+		Session:        sid,
+		Model:          ref.Model,
+		Effort:         "low",
+		System:         agentloop.JoinSections(snap.sections),
+		SystemParts:    parts,
+		PromptCacheKey: llm.PromptCacheKey(id, sid),
+		Tools:          slices.Clone(q.Tools),
+		Messages:       append(slices.Clone(history), control),
+		MaxTokens:      limit,
+	}
 }
 
 // Cache reads are part of InputTokens. A cut makes the retained tail and

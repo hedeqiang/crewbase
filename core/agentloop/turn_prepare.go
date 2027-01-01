@@ -275,16 +275,17 @@ func (l *loop) buildWith(a *agent.Agent, ss *session.Session, ad llm.Adapter, re
 		restorer.RestoreSkills(a, ss, ss.View(), messages, win)
 	}
 	return llm.Request{
-		Model:       ref.Model,
-		Effort:      ref.Effort,
-		System:      system,
-		Messages:    messages,
-		Tools:       plan.Tools,
-		NativeTools: a.Spec().NativeTools,
-		Agent:       a.ID(),
-		Session:     ss.ID(),
-		Workspace:   a.Workspace(),
-		Mode:        mode,
+		Model:          ref.Model,
+		Effort:         ref.Effort,
+		System:         system,
+		Messages:       messages,
+		Tools:          plan.Tools,
+		NativeTools:    a.Spec().NativeTools,
+		Agent:          a.ID(),
+		Session:        ss.ID(),
+		Workspace:      a.Workspace(),
+		Mode:           mode,
+		PromptCacheKey: llm.PromptCacheKey(a.ID(), ss.ID()),
 	}, plan.Section
 }
 
@@ -320,6 +321,22 @@ type preparedStep struct {
 	win int
 }
 
+func runCompaction(ctx context.Context, cp Compactor, a *agent.Agent, ss *session.Session, ref llm.ModelRef, reason string) (bool, error) {
+	if cr, ok := cp.(CompactorResult); ok {
+		return cr.CompactWithResult(ctx, a, ss, ref, reason)
+	}
+	before := ss.LastSeq()
+	if err := cp.Compact(ctx, a, ss, ref, reason); err != nil {
+		return false, err
+	}
+	for _, e := range ss.Since(before) {
+		if e.Type == session.TypeCompaction && (e.Agent == a.ID() || e.Agent == "") {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // prepareStepRequest assembles prompt sections, tool schemas, SSH workspace
 // overrides, attachments, compaction checks, Request middleware, private
 // context, prefix-keeping metadata, and the sent.json snapshot for one step.
@@ -335,7 +352,7 @@ func (l *loop) prepareStepRequest(
 	in agent.Input,
 	state *turnState,
 	win int,
-	compacted *bool,
+	thresholdTried *bool,
 	compactions *int,
 	maxCompactions int,
 ) (ps preparedStep, retryCompact bool, err error) {
@@ -381,17 +398,19 @@ func (l *loop) prepareStepRequest(
 	}
 	est := EstimateContext(req)
 	threshold := CompactRatio(ss.View(), a.ID(), ref, a.Spec().CompactRatio(l.cfg.CompactThreshold)) * float64(win)
-	if !*compacted && *compactions < maxCompactions && float64(est) > threshold {
+	if !*thresholdTried && *compactions < maxCompactions && float64(est) > threshold {
 		if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
-			*compacted = true
-			*compactions++
-			if err := cp.Compact(ctx, a, ss, ref, "threshold"); err != nil {
-				l.c.Log().Warn("compaction failed", "agent", a.ID(), "err", err)
+			*thresholdTried = true
+			didCompact, cerr := runCompaction(ctx, cp, a, ss, ref, "threshold")
+			if cerr != nil {
+				l.c.Log().Warn("compaction failed", "agent", a.ID(), "err", cerr)
+			} else if didCompact {
+				*compactions++
+				return ps, true, nil
 			}
-			return ps, true, nil
 		}
 	}
-	preSys, preMsgs, preTools := req.System, len(req.Messages), len(req.Tools)
+	preSys, preMsgs, preTools, preReminders := req.System, len(req.Messages), len(req.Tools), len(req.Reminders)
 	reqp, err := Request.Run(d, ctx, RequestArgs{Agent: a, Session: ss, Request: &req}, func(_ context.Context, x RequestArgs) (*llm.Request, error) {
 		return x.Request, nil
 	})
@@ -406,7 +425,7 @@ func (l *loop) prepareStepRequest(
 	}
 	if a.IsChat() {
 		// a plain chat stays plain whatever a Request listener added
-		req.System, req.Tools, req.NativeTools = "", nil, nil
+		req.System, req.Tools, req.NativeTools, req.Reminders = "", nil, nil, nil
 	}
 	// Only the adapter receives private notes. Include them in sizing and
 	// prefix validation, but don't persist them in sent.json or the log.
@@ -420,24 +439,34 @@ func (l *loop) prepareStepRequest(
 		}
 	}
 	// Re-estimate after Request middleware only if it altered the request.
-	if req.System != preSys || len(req.Messages) != preMsgs || len(req.Tools) != preTools {
+	if req.System != preSys || len(req.Messages) != preMsgs || len(req.Tools) != preTools || len(req.Reminders) != preReminders {
 		est = EstimateContext(req)
-		if !*compacted && *compactions < maxCompactions && float64(est) > threshold {
+		if !*thresholdTried && *compactions < maxCompactions && float64(est) > threshold {
 			if cp, ok := kernel.Lookup[Compactor](l.c, CompactionKey); ok {
-				*compacted = true
-				*compactions++
-				if err := cp.Compact(ctx, a, ss, ref, "threshold"); err != nil {
-					l.c.Log().Warn("compaction failed", "agent", a.ID(), "err", err)
+				*thresholdTried = true
+				didCompact, cerr := runCompaction(ctx, cp, a, ss, ref, "threshold")
+				if cerr != nil {
+					l.c.Log().Warn("compaction failed", "agent", a.ID(), "err", cerr)
+				} else if didCompact {
+					*compactions++
+					return ps, true, nil
 				}
-				return ps, true, nil
 			}
 		}
 	}
+	storeBound := false
 	if llm.KeepsPrefix(ad, ref.Model) {
 		// what an append-only provider needs to keep its requests'
 		// start as it was (see llm.PrefixKeeper)
 		req.SystemParts = systemParts(secs, section, req.System)
-		req.Store = sessionStore{ss: ss, agent: a.ID()}
+		base := sessionStore{ss: ss, agent: a.ID()}
+		storeBound = base.hasState()
+		req.Store = &trackingStore{
+			base: base,
+			onSave: func() {
+				l.sent.markNotReusable(a.ID(), ss.ID())
+			},
+		}
 	}
 	snapshot := req
 	snapshot.System = publicSystem
@@ -446,7 +475,13 @@ func (l *loop) prepareStepRequest(
 	if section != "" {
 		secs = append(secs, prompt.Section{Name: "tool-search", Text: section})
 	}
-	reusable := publicSystem == req.System && len(req.NativeTools) == 0 && req.Store == nil && in.Remote == "" && in.LocalAgent == "" && req.System == JoinSections(secs)
+	reusable := publicSystem == req.System && len(req.NativeTools) == 0 && !storeBound && in.Remote == "" && in.LocalAgent == "" && req.System == JoinSections(secs)
 	l.recordWith(a, ss, snapshot, secs, plannedTools, reusable)
+	// Materialize transient reminders onto the outgoing request's tail message
+	// without mutating System, sent.json, or the persisted session log.
+	if len(req.Reminders) > 0 {
+		req.Messages = llm.ApplyReminders(req.Messages, req.Reminders)
+		req.Reminders = nil
+	}
 	return preparedStep{req: req, est: est, win: win}, false, nil
 }
