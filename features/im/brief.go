@@ -67,7 +67,7 @@ func (g *Gateway) startBrief(in Inbound, a *agent.Agent, b *binding, scope brief
 				g.log.Warn("scheduled brief stopped", "reason", text)
 				return
 			}
-			g.postLog(ctx, Message{Chat: b.chat, ReplyTo: in.MessageID, Body: text})
+			g.postLog(ctx, Message{Chat: b.chat, Thread: b.threadFor(in.MessageID), ReplyTo: in.MessageID, Private: in.Private, Body: text})
 		}
 		if question != "" && !in.Private && len(in.Attachments) == 0 && g.cfg.RelayReplies {
 			resolver, ok := kernel.Lookup[brief.QuestionResolver](g.c, "datasources")

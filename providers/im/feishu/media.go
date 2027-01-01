@@ -97,16 +97,20 @@ func (t *Transport) SendAttachment(ctx context.Context, chat, replyTo string, at
 		msgType, content = "file", string(b)
 	}
 
-	var id string
-	if replyTo != "" {
-		id, err = api.Reply(ctx, replyTo, msgType, content)
+	reply := replyTo
+	if strings.HasPrefix(reply, "omt_") {
+		reply = ""
+	}
+	var id, thread string
+	if reply != "" {
+		id, thread, err = api.Reply(ctx, reply, msgType, content, t.shouldReplyInThread(ctx, chat, false))
 	} else {
 		id, err = api.Create(ctx, chat, msgType, content)
 	}
 	if err != nil {
 		return im.Ref{}, err
 	}
-	return im.Ref{Chat: chat, ID: id}, nil
+	return im.Ref{Chat: chat, ID: id, Thread: thread}, nil
 }
 
 func feishuFileType(name string) string {

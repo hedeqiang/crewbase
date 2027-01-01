@@ -153,10 +153,17 @@ func (g *Gateway) AuthorizeInput(in agent.Input) (context.Context, bool) {
 	return g.c.Context(), true
 }
 
+func (g *Gateway) parseTag(tag string) (bindingID, msgID string, ok bool) {
+	rest, ok := strings.CutPrefix(tag, "im:"+g.name+":")
+	if !ok {
+		return "", "", false
+	}
+	return strings.Cut(rest, ":")
+}
+
 func (g *Gateway) authorizedBinding(in agent.Input) *binding {
-	tag, ok := strings.CutPrefix(in.Tag, "im:"+g.name+":")
-	id, msg, valid := strings.Cut(tag, ":")
-	if !ok || !valid || g.c.Context().Err() != nil || in.Scope == "" {
+	id, msg, valid := g.parseTag(in.Tag)
+	if !valid || g.c.Context().Err() != nil || in.Scope == "" {
 		return nil
 	}
 	g.mu.Lock()
@@ -199,8 +206,13 @@ func (g *Gateway) authorizedBinding(in agent.Input) *binding {
 // A parked review may outlive its turn. Use the original queue entry,
 // even if a different user has since spoken in the same thread.
 func (g *Gateway) reviewInOriginalRoom(ss *session.Session, agentID, origin string) bool {
+	b, _ := g.originReview(ss, agentID, origin)
+	return b != nil
+}
+
+func (g *Gateway) originReview(ss *session.Session, agentID, origin string) (*binding, string) {
 	if origin == "" || g.cfg.Channel == "" || g.cfg.NotifyTarget == "private" || g.cfg.NotifyTarget == "off" {
-		return false
+		return nil, ""
 	}
 	for ev := range ss.Backward() {
 		if ev.Agent != agentID || ev.Type != session.TypeInputQueued {
@@ -209,8 +221,12 @@ func (g *Gateway) reviewInOriginalRoom(ss *session.Session, agentID, origin stri
 		var in agent.Input
 		if ev.Decode(&in) == nil && in.ID == origin {
 			b := g.authorizedBinding(in)
-			return b != nil && b.agent == agentID && b.session == ss.ID() && b.chat == g.cfg.Channel
+			if b != nil && b.agent == agentID && b.session == ss.ID() && b.chat == g.cfg.Channel {
+				_, msgID, _ := g.parseTag(in.Tag)
+				return b, msgID
+			}
+			return nil, ""
 		}
 	}
-	return false
+	return nil, ""
 }

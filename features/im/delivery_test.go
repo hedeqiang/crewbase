@@ -287,3 +287,85 @@ func TestUnpairStopsPrimaryDelivery(t *testing.T) {
 		})
 	}
 }
+
+type privateAwareUpload struct {
+	streamMediaTransport
+	privateSeen []bool
+	failOnce    bool
+}
+
+func (s *privateAwareUpload) SendAttachment(ctx context.Context, chat, _ string, att im.Attachment) (im.Ref, error) {
+	priv, ok := im.PrivateChat(ctx)
+	if !ok {
+		return im.Ref{}, errors.New("missing private chat context")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.privateSeen = append(s.privateSeen, priv)
+	s.sentAtt = append(s.sentAtt, att)
+	if s.failOnce && len(s.sentAtt) == 1 {
+		return im.Ref{}, errors.New("transient upload error")
+	}
+	return im.Ref{Chat: chat, ID: "sent"}, nil
+}
+
+func TestDeliveryPersistsPrivateChatContextAcrossRestart(t *testing.T) {
+	for _, private := range []bool{false, true} {
+		t.Run("private="+map[bool]string{false: "false", true: "true"}[private], func(t *testing.T) {
+			e := imtest.New(t)
+			a := e.Agent("Kai")
+			tr := &privateAwareUpload{failOnce: true}
+			cfg := im.Config{Channel: "room", DefaultAgent: a.ID(), AllowUsers: []string{"ada"}, RelayReplies: true, StateDir: t.TempDir(), RatePerMinute: 6000}
+			reload := func() *im.Gateway {
+				t.Helper()
+				p := kernel.Spec{Name: "test-priv-delivery", Apply: func(c *kernel.Context) error {
+					_, err := im.Start(c, "feishu", cfg, func(*im.Gateway) (im.Transport, error) { return tr, nil })
+					return err
+				}}
+				if _, err := e.Host.Load(p, kernel.LoadOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				return kernel.Use[*im.Gateway](e.Host.Root(), im.ServicePrefix+"feishu")
+			}
+			g := reload()
+			// Quote-reply in P2P has Thread != "" so dm=false, exercising binding.private persistence.
+			thread := ""
+			if private {
+				thread = "m_prev"
+			}
+			g.Message(t.Context(), im.Inbound{User: im.User{ID: "ada"}, Chat: "room", MessageID: "m1", Thread: thread, Private: private, Direct: true, Text: "report"})
+			in, ok := a.Claim()
+			if !ok {
+				t.Fatal("missing input")
+			}
+			ss, err := kernel.Use[*session.Store](e.Host.Root(), session.ServiceKey).Get(in.Session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(a.Workspace(), "out.txt"), []byte("data"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = ss.Append(session.TypeTurnStart, a.ID(), map[string]string{"input": in.ID})
+			_, _ = ss.Append(session.TypeToolResult, a.ID(), llm.ToolResult{Attachments: []llm.Attachment{{Path: "out.txt"}}})
+			e.EndTurn(a, in, "done")
+			imtest.Eventually(t, func() bool { return len(g.DeliveryIssues()) == 1 })
+			issue := g.DeliveryIssues()[0]
+
+			if !e.Host.Unload("test-priv-delivery") {
+				t.Fatal("unload")
+			}
+			g = reload()
+			if err := g.RetryDelivery(t.Context(), issue.ID); err != nil {
+				t.Fatal(err)
+			}
+			tr.mu.Lock()
+			defer tr.mu.Unlock()
+			if len(tr.posts) != 1 || tr.posts[0].Private != private {
+				t.Fatalf("post private = %v, want %v", tr.posts, private)
+			}
+			if len(tr.privateSeen) != 2 || tr.privateSeen[0] != private || tr.privateSeen[1] != private {
+				t.Fatalf("attachment private flags = %v, want [%v %v]", tr.privateSeen, private, private)
+			}
+		})
+	}
+}

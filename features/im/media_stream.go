@@ -181,11 +181,12 @@ func (g *Gateway) onStreamChunk(e agentloop.StreamEvent) {
 		preview = string([]rune(preview)[:MaxRelay-24]) + "…"
 	}
 	g.queuePreview(sc, Message{
-		Chat:   b.chat,
-		Thread: sc.thread,
-		Agent:  agentName,
-		Body:   preview + " ▍",
-		Footer: "生成中…",
+		Chat:    b.chat,
+		Thread:  sc.thread,
+		Private: b.private,
+		Agent:   agentName,
+		Body:    preview + " ▍",
+		Footer:  "生成中…",
 	})
 }
 

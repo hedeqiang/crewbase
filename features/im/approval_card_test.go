@@ -256,8 +256,8 @@ func TestIMReviewsStayInOriginRoom(t *testing.T) {
 		if room == "A" {
 			imtest.Eventually(t, func() bool { return len(f.Posts()) == 2 })
 			card := f.Posts()[1]
-			if card.Ref.Chat != "A" || len(card.Msg.Buttons) == 0 {
-				t.Fatal("wrong card destination")
+			if card.Ref.Chat != "A" || card.Msg.ReplyTo != "question" || card.Msg.Thread != "question" || len(card.Msg.Buttons) == 0 {
+				t.Fatalf("wrong card destination: %+v", card)
 			}
 			g.Action(t.Context(), im.Action{User: im.User{ID: "u-ada"}, Ref: card.Ref, Value: card.Msg.Buttons[0].Value})
 			if imtest.Recv(t, (<-chan tools.Execution)(done)).Outcome != approval.OutcomeAllowedOnce {
