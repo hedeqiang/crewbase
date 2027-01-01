@@ -127,7 +127,7 @@ func matchExtraOrigin(allowed, scheme, originHost, originHostname string) bool {
 	}
 	// Bare host or host:port.
 	if _, _, err := net.SplitHostPort(allowed); err == nil {
-		return strings.EqualFold(allowed, originHost)
+		return strings.EqualFold(normalizeHostPort(allowed, scheme), normalizeHostPort(originHost, scheme))
 	}
 	allowedHost := strings.TrimSuffix(strings.ToLower(strings.Trim(allowed, "[]")), ".")
 	return allowedHost != "" && allowedHost == originHostname

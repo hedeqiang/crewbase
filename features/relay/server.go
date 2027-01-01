@@ -92,12 +92,16 @@ func (s *Server) Close() error {
 	for _, h := range hosts {
 		h.cancel()
 		h.mu.Lock()
+		clients := make([]*clientConn, 0, len(h.clients))
 		for _, cc := range h.clients {
-			cc.cancel()
-			_ = cc.c.Close(websocket.StatusGoingAway, "relay shutting down")
+			clients = append(clients, cc)
 		}
 		h.mu.Unlock()
-		_ = h.c.Close(websocket.StatusGoingAway, "relay shutting down")
+		for _, cc := range clients {
+			cc.cancel()
+			_ = cc.c.CloseNow()
+		}
+		_ = h.c.CloseNow()
 		s.dropHostHooks(h)
 	}
 	return nil
@@ -215,13 +219,22 @@ func (s *Server) serveHost(w http.ResponseWriter, r *http.Request) {
 		if s.hosts[id] == h {
 			delete(s.hosts, id)
 		}
+		closing := s.closed
 		s.mu.Unlock()
 		h.mu.Lock()
+		clients := make([]*clientConn, 0, len(h.clients))
 		for _, cc := range h.clients {
-			cc.cancel()
-			cc.c.Close(websocket.StatusGoingAway, "host offline")
+			clients = append(clients, cc)
 		}
 		h.mu.Unlock()
+		for _, cc := range clients {
+			cc.cancel()
+			if closing {
+				_ = cc.c.CloseNow()
+			} else {
+				_ = cc.c.Close(websocket.StatusGoingAway, "host offline")
+			}
+		}
 		s.dropHostHooks(h)
 		s.cfg.Log.Info("host offline", "host", id)
 	}()

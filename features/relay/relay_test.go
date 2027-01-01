@@ -295,3 +295,73 @@ func TestRelayServerCloseTerminatesActiveLinks(t *testing.T) {
 		t.Fatalf("new client after Close: resp=%v err=%v, want 503", resp, err)
 	}
 }
+
+func TestRelayServerCloseDoesNotBlockOnStalledPeers(t *testing.T) {
+	rs := relay.NewServer(relay.ServerConfig{})
+	srv := httptest.NewServer(rs.Handler())
+	defer srv.Close()
+
+	id, err := relay.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Authenticate a raw host WebSocket and then stop reading so the host peer is stalled.
+	wsBase := "ws" + strings.TrimPrefix(srv.URL, "http")
+	hostWS, _, err := websocket.Dial(ctx, wsBase+"/v1/host?pub="+id.PublicB64(), nil)
+	if err != nil {
+		t.Fatalf("dial host: %v", err)
+	}
+	defer hostWS.CloseNow()
+
+	_, rawChal, err := hostWS.Read(ctx)
+	if err != nil {
+		t.Fatalf("read challenge: %v", err)
+	}
+	var chal struct {
+		Challenge []byte `json:"challenge"`
+	}
+	if err := json.Unmarshal(rawChal, &chal); err != nil || len(chal.Challenge) == 0 {
+		t.Fatalf("bad challenge %q: %v", string(rawChal), err)
+	}
+	sig, err := id.Sign(chal.Challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ans, _ := json.Marshal(map[string]any{"sig": sig})
+	if err := hostWS.Write(ctx, websocket.MessageText, ans); err != nil {
+		t.Fatalf("write auth answer: %v", err)
+	}
+	if _, _, err := hostWS.Read(ctx); err != nil {
+		t.Fatalf("read auth ok: %v", err)
+	}
+	if !rs.Online(id.HostID()) {
+		t.Fatal("stalled host not marked online")
+	}
+
+	// Attach multiple client WebSockets that also never read or answer close frames.
+	clients := make([]*websocket.Conn, 0, 3)
+	for range 3 {
+		c, _, err := websocket.Dial(ctx, wsBase+"/v1/client?host="+id.HostID(), nil)
+		if err != nil {
+			t.Fatalf("dial stalled client: %v", err)
+		}
+		defer c.CloseNow()
+		clients = append(clients, c)
+	}
+	// Let serveClient register every client in h.clients before closing.
+	time.Sleep(50 * time.Millisecond)
+
+	start := time.Now()
+	if err := rs.Close(); err != nil {
+		t.Fatalf("Server.Close() error: %v", err)
+	}
+	if took := time.Since(start); took >= time.Second {
+		t.Fatalf("Server.Close() blocked for %v on stalled peers, want < 1s", took)
+	}
+	if rs.Online(id.HostID()) {
+		t.Fatal("host still online after Close")
+	}
+}

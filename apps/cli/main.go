@@ -60,15 +60,15 @@ var (
 	// apiClient bounds standard REST calls so a hung daemon never blocks the CLI forever.
 	apiClient = &http.Client{Timeout: 60 * time.Second}
 	// sseClient exempts long-lived SSE streams from a whole-request timeout while
-	// still bounding TCP connect, TLS handshake, and initial response headers.
-	sseClient = &http.Client{
-		Transport: &http.Transport{
-			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
-		},
-	}
+	// cloning DefaultTransport to preserve ProxyFromEnvironment, HTTP/2, and dial defaults.
+	sseClient = newSSEClient()
 )
+
+func newSSEClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.ResponseHeaderTimeout = 30 * time.Second
+	return &http.Client{Transport: tr}
+}
 
 func env(k, d string) string {
 	if v := os.Getenv(k); v != "" {

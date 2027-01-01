@@ -85,6 +85,12 @@ type appBackend interface {
 	UpdateLocal(ctx context.Context) (agentdocs.Status, error)
 }
 
+var (
+	_ pluginBackend = (*plugins.Manager)(nil)
+	_ skillBackend  = (*catalog.Service)(nil)
+	_ appBackend    = (*agentdocs.Service)(nil)
+)
+
 func (s *Service) plugins() pluginBackend {
 	v, _ := kernel.Lookup[pluginBackend](s.c, plugins.ServiceKey)
 	return v

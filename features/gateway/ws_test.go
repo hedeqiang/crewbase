@@ -34,6 +34,8 @@ func TestValidateWSOrigin(t *testing.T) {
 		{name: "extra relay url exact", host: "127.0.0.1:7788", origin: "https://relay.example.org", extra: []string{"https://relay.example.org"}, wantOK: true},
 		{name: "extra relay url wrong scheme", host: "127.0.0.1:7788", origin: "http://relay.example.org", extra: []string{"https://relay.example.org"}, wantOK: false},
 		{name: "extra bare host", host: "127.0.0.1:7788", origin: "https://relay.example.org:8443", extra: []string{"relay.example.org"}, wantOK: true},
+		{name: "extra host:443 matches https default port", host: "127.0.0.1:7788", origin: "https://relay.example.org", extra: []string{"relay.example.org:443"}, wantOK: true},
+		{name: "extra host:443 rejects http default port", host: "127.0.0.1:7788", origin: "http://relay.example.org", extra: []string{"relay.example.org:443"}, wantOK: false},
 		{name: "evil third party", host: "127.0.0.1:7788", origin: "https://evil.example", wantOK: false},
 		{name: "evil localhost suffix spoof", host: "127.0.0.1:7788", origin: "http://localhost.evil.example", wantOK: false},
 		{name: "evil userinfo spoof", host: "127.0.0.1:7788", origin: "http://localhost@evil.example", wantOK: false},

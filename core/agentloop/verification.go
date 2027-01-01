@@ -281,6 +281,8 @@ func checkEvidence(in agent.Input, answer string, events []session.Event, worksp
 						}
 					}
 					invalidate(name)
+				case c.Name == "task_add" || c.Name == "task_update":
+					// Internal taskboard bookkeeping does not modify workspace files.
 				case r.Category == tools.CategoryWrite || r.Category == tools.CategoryDelete || r.Category == tools.CategoryInstall:
 					invalidate("")
 				}

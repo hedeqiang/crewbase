@@ -142,7 +142,10 @@ var Plugin = kernel.Register(kernel.Spec{
 		}
 		registerPlanPropose(c, reg, s)
 		reg.Register(c, &tools.Tool{
-			Name:        "task_plan",
+			Name: "task_plan",
+			// Intentionally CategoryNone: task_plan only updates the agent's own
+			// live progress checklist (no workspace edits or cross-agent mutations),
+			// so it remains usable during read-only planning and exploration.
 			Category:    tools.CategoryNone,
 			Description: "Set the live checklist shown above the composer and synced to the task board. Send the full list in order. Matches by id or title, so include the id when renaming. Set replace=false to merge.",
 			Params: tools.Schema(map[string]any{

@@ -14,6 +14,9 @@ func TestHTTPClientsTimeoutPolicy(t *testing.T) {
 	if sseClient.Timeout != 0 {
 		t.Fatalf("sseClient.Timeout = %v, want 0 (SSE exempt from whole-request read timeout)", sseClient.Timeout)
 	}
+	if tr, ok := sseClient.Transport.(*http.Transport); !ok || tr.Proxy == nil || tr.ResponseHeaderTimeout <= 0 {
+		t.Fatalf("sseClient.Transport must clone DefaultTransport (preserve Proxy) and bound response headers: %+v", sseClient.Transport)
+	}
 
 	unblock := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
